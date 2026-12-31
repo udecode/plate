@@ -182,9 +182,9 @@ export const platejsEntrypointsFS = {
   ),
   outline: headless(privateDirectory('outline', ['core'], [])),
   'page-chrome': headless(
-    privateDirectory(
+    directory(
       'page-chrome',
-      ['edge-crypto', 'engine-kit', 'pagination-core'],
+      ['core', 'edge-crypto', 'engine-kit', 'pagination'],
       [],
       {
         edgeSafe: true,
@@ -192,19 +192,17 @@ export const platejsEntrypointsFS = {
     )
   ),
   pagination: headless(
-    directory('subpaths/pagination', ['page-chrome', 'pagination-core'], [], {
-      edgeSafe: true,
-    })
-  ),
-  'pagination-core': headless(
-    privateDirectory('pagination', ['core'], [], { edgeSafe: true })
+    directory('pagination', ['core', 'engine-kit'], [], { edgeSafe: true })
   ),
   'pagination/react': client(
     directory(
-      'subpaths/pagination/react',
-      ['core', 'dom', 'pagination-core', 'react-core'],
+      'pagination/react',
+      ['core', 'dom', 'pagination', 'react-core'],
       [],
-      { peerDependencies: ['react'], runtimeProof: 'plate-plugin-client' }
+      {
+        peerDependencies: ['react', 'react-dom'],
+        runtimeProof: 'plate-plugin-client',
+      }
     )
   ),
   react: client(
@@ -217,8 +215,6 @@ export const platejsEntrypointsFS = {
         'footnote',
         'non-printing',
         'outline',
-        'pagination-core',
-        'pagination/react',
         'react-core',
         'root',
         'static',

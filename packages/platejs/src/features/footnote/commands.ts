@@ -22,8 +22,8 @@ import {
   textOf,
   type Transaction,
 } from '../../core';
+import { getPagedFootnoteOrdinals } from '../../core/page-flow';
 import { selectionRoot } from '../../core/tree-selection';
-import { getPagedFootnoteOrdinals } from '../../pagination/footnote-host';
 import {
   collectFootnoteIndex,
   extractFootnoteRef,
@@ -179,7 +179,8 @@ export const footnoteNextRef = (editor: Editor): string =>
 export const footnoteLabel = (
   editor: Editor,
   input: Readonly<{ ref: string }>,
-  stateOverride?: Partial<FootnotePluginState>
+  stateOverride?: Partial<FootnotePluginState> &
+    Readonly<{ ordinals?: ReadonlyMap<string, number> | null }>
 ): string | undefined => {
   const { ref } = input;
   if (!ref) return undefined;
@@ -187,16 +188,14 @@ export const footnoteLabel = (
   const orderedIndex = orderedRefs.indexOf(ref);
   if (orderedIndex === -1) return undefined;
   const st = stateOverride ?? resolveFootnoteState(editor);
+  const { ordinals = getPagedFootnoteOrdinals(editor) } = stateOverride ?? {};
   const numbering = st.numbering ?? 'literal';
   const format = st.numberingFormat ?? 'decimal';
   if (numbering === 'literal') return ref;
-  if (numbering === 'page') {
-    const ordinals = getPagedFootnoteOrdinals(editor);
-    if (ordinals !== null) {
-      const def = definitions.find(byRef(ref));
-      const ord = def ? ordinals.get(def.key) : undefined;
-      return ord !== undefined ? formatFootnoteOrdinal(ord, format) : ref;
-    }
+  if (numbering === 'page' && ordinals) {
+    const def = definitions.find(byRef(ref));
+    const ord = def ? ordinals.get(def.key) : undefined;
+    return ord !== undefined ? formatFootnoteOrdinal(ord, format) : ref;
   }
   return formatFootnoteOrdinal(orderedIndex + 1, format);
 };

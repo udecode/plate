@@ -41,7 +41,6 @@ import { setDismissedTableToolbar } from '../use-toolbar';
 import type { SurfaceRefs, TableSurfaceContext } from './context';
 import {
   canMoveTableColumn,
-  getContentTableRowsDom,
   getElementTransformScale,
   getTableAxisAnchor,
   isTableColumnSpanFree,
@@ -489,7 +488,7 @@ export function useSurfaceMenus(ctx: TableSurfaceContext): SurfaceMenus {
       let resolvedRowIndex: number | null = null;
       const tr = target.closest('tr');
       if (tr && tableEl) {
-        const rows = getContentTableRowsDom(tableEl);
+        const rows = [...tableEl.rows];
         const idx = rows.indexOf(tr);
         if (idx !== -1) resolvedRowIndex = idx;
       } else if (hoveredRowKey && element && editor) {

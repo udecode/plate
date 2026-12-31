@@ -169,12 +169,12 @@ export const pressFacet =
   /*#__PURE__*/
   defineFacet<(tx: Transaction, key: NodeKey) => boolean>('press');
 
-/** Finds text that is drawn away from its line box, for one view. */
+/** Finds text that is drawn away from its line box, for the element of one view. */
 export const aimFacet =
   /*#__PURE__*/
   defineFacet<
-    (scope: ViewScope) => Aim | undefined,
-    ((scope: ViewScope) => Aim | undefined) | undefined
+    (host: object) => Aim | undefined,
+    ((host: object) => Aim | undefined) | undefined
   >('aim', only);
 /** What several carets do. Without it, a view edits at the primary one. */
 export interface MultiCursorEntry extends MultiCursor {
@@ -350,6 +350,8 @@ export interface DecorationEntry {
   readonly decorate: (
     context: Readonly<{
       editor: Editor;
+      /** The element of the view. Two views can share a scope. Static output has none. */
+      host?: object;
       scope: ViewScope;
       state: EditorState;
       visible: readonly Span[];

@@ -73,27 +73,20 @@ export function moveTableColumnInEditor(
   return tableMoveColumn(editor, { at: loc.tableKey, from, to });
 }
 
-export function getContentTableRowsDom(
-  table: HTMLTableElement
-): HTMLTableRowElement[] {
-  const rows: HTMLTableRowElement[] = [];
-  const collect = (section: HTMLTableSectionElement | null) => {
-    if (!section) return;
-    for (const child of section.children) {
-      if (
-        child instanceof HTMLTableRowElement &&
-        child.getAttribute('data-editor-page-gap-row') !== 'true' &&
-        child.getAttribute('data-editor-page-header-mirror') !== 'true'
-      ) {
-        rows.push(child);
-      }
-    }
-  };
-  collect(table.tHead);
-  for (const tbody of table.tBodies) collect(tbody);
-  collect(table.tFoot);
-  return rows;
-}
+/** The space above the text of a row that starts a page. It lies inside of the row, as pages add it to each cell. */
+export const pageSpaceOf = (row: Element | null | undefined): number =>
+  Number(
+    row?.querySelector<HTMLElement>('[data-page-row]')?.dataset.pageSpace
+  ) || 0;
+
+/** The height of a row as its table has it, without the zoom and the space of a page. */
+export const rowHeightOf = (table: HTMLTableElement, index: number) => {
+  const row = table.rows[index];
+  return row
+    ? row.getBoundingClientRect().height / getElementTransformScale(table).y -
+        pageSpaceOf(row)
+    : 0;
+};
 
 export function sumColumnWidths(
   widths: readonly number[],
@@ -197,75 +190,35 @@ export function sameTablePageSlicesList(
   );
 }
 
+const roundPx = (value: number) => Math.round(value * 100) / 100;
+
+/** The parts of a table that lie on one page each, or none when it lies on a single one. */
 export function measureTablePageSlicesDom(
   table: HTMLTableElement,
   wrapper: HTMLDivElement
-): TablePageSlice[] | null {
-  if (table.closest('[data-editor-pagination-measuring="true"]')) return null;
-  const sections: HTMLTableSectionElement[] = [];
-  if (table.tHead) sections.push(table.tHead);
-  for (const tbody of table.tBodies) sections.push(tbody);
-  if (sections.length === 0) return [];
-
-  let hasGapRow = false;
-  for (const section of sections) {
-    for (const node of section.children) {
-      if (
-        node instanceof HTMLTableRowElement &&
-        node.getAttribute('data-editor-page-gap-row') === 'true'
-      ) {
-        hasGapRow = true;
-        break;
-      }
-    }
-    if (hasGapRow) break;
-  }
-  if (!hasGapRow) return [];
-
-  const wrapperRect = wrapper.getBoundingClientRect();
+): TablePageSlice[] {
+  const rows = [...table.rows];
+  const spaces = rows.map(pageSpaceOf);
+  if (!spaces.some(Boolean)) return [];
+  const origin = wrapper.getBoundingClientRect().top;
   const zoom = getElementTransformScale(wrapper).y;
-  const slices: TablePageSlice[] = [];
-  let currentId: string | null = null;
-  let currentTop: number | null = null;
-  let currentBottom = 0;
-
-  const flush = () => {
-    if (currentTop === null || currentBottom <= currentTop + 0.5) return;
-    slices.push({
-      height: Math.round((currentBottom - currentTop) * 100) / 100,
-      id: currentId ?? `slice-${slices.length}`,
-      top: Math.round(currentTop * 100) / 100,
-    });
-    currentId = null;
-    currentTop = null;
-    currentBottom = 0;
-  };
-
-  for (const section of sections) {
-    for (const node of section.children) {
-      if (!(node instanceof HTMLTableRowElement)) continue;
-      if (node.getAttribute('data-editor-page-gap-row') === 'true') {
-        if (node.getBoundingClientRect().height > 0.5) flush();
-        continue;
-      }
-      const rect = node.getBoundingClientRect();
-      if (rect.height <= 0) continue;
-      const top = Math.max(0, (rect.top - wrapperRect.top) / zoom);
-      const bottom = Math.max(top, (rect.bottom - wrapperRect.top) / zoom);
-      const nodeKey = node.getAttribute('data-editor-node-key');
-      if (currentTop === null) {
-        currentId = nodeKey;
-        currentTop = top;
-        currentBottom = bottom;
-      } else {
-        if (currentId === null && nodeKey) currentId = nodeKey;
-        currentTop = Math.min(currentTop, top);
-        currentBottom = Math.max(currentBottom, bottom);
-      }
+  const slices: Array<{ id: string; top: number; height: number }> = [];
+  let slice: (typeof slices)[number] | undefined;
+  for (const [i, row] of rows.entries()) {
+    const rect = row.getBoundingClientRect();
+    if (rect.height <= 0) continue;
+    const bottom = (rect.bottom - origin) / zoom;
+    if (!slice || spaces[i]) {
+      slice = {
+        id: row.dataset.editorNodeKey ?? `slice-${slices.length}`,
+        top: roundPx(Math.max(0, (rect.top - origin) / zoom + spaces[i])),
+        height: 0,
+      };
+      slices.push(slice);
     }
+    slice.height = roundPx(bottom - slice.top);
   }
-  flush();
-  return slices.length > 1 ? slices : [];
+  return slices;
 }
 
 export function getColumnEntriesFromMap(

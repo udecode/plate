@@ -28,8 +28,8 @@ export const ScopeContext =
 
 /** The view around a component. */
 export interface ViewState {
-  /** Null outside of a view, and while the view is not on the page. */
-  readonly mounted: Mounted | null;
+  /** Null while the view is not on the page. Undefined in an `EditorRoot` and in no view of it. */
+  readonly mounted?: Mounted | null;
   readonly readOnly: boolean;
 }
 export const ViewContext =

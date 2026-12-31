@@ -204,11 +204,12 @@
       ],
       "platejs/media": ["../../packages/platejs/src/features/media/index.ts"],
       "platejs/migrations": ["../../packages/platejs/src/migrations/index.ts"],
-      "platejs/pagination": [
-        "../../packages/platejs/src/subpaths/pagination/index.ts"
+      "platejs/page-chrome": [
+        "../../packages/platejs/src/page-chrome/index.ts"
       ],
+      "platejs/pagination": ["../../packages/platejs/src/pagination/index.ts"],
       "platejs/pagination/react": [
-        "../../packages/platejs/src/subpaths/pagination/react/index.ts"
+        "../../packages/platejs/src/pagination/react/index.ts"
       ],
       "platejs/react": ["../../packages/platejs/src/react/index.ts"],
       "platejs/react/external-text": [

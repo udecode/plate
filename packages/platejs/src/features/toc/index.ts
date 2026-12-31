@@ -12,7 +12,6 @@ import {
   getPluginStore,
   hasPlugin,
   insertBlocks,
-  isElementNode,
   type Json,
   type NodeKey,
   nodeSchema,
@@ -27,7 +26,6 @@ import {
   select,
   setProps,
   type Span,
-  stateOf,
   textOf,
   type Transaction,
   type ViewScope,
@@ -92,15 +90,8 @@ export type TocPageBlockLocation = Readonly<{
 
 /** Pagination layout introspector interface consumed by table of contents queries. */
 export type TocLayoutIntrospector = Readonly<{
-  converged: boolean;
   getDisplayPageNumber: (pageIndex: number) => number | null;
   getPageOfBlock: (key: string) => TocPageBlockLocation | null;
-  getRunningMarker: (
-    pageIndex: number,
-    kind: string,
-    policy?: 'first' | 'last'
-  ) => string | null;
-  iterations: number;
   pageCount: number;
 }>;
 
@@ -578,32 +569,6 @@ export const TocPlugin = definePlugin<TocPluginOptions>({
           null,
       }),
       key: 'toc',
-    }),
-    provide(contributionFacet, {
-      id: 'pagination-flow-source',
-      pluginKey: 'toc',
-      value: {
-        compute: (read: Reader) => {
-          const blocks = new Map<string, { layoutDependent: true }>();
-          const st = stateOf(read);
-          for (const [key, , node] of st.doc.nodes({
-            anchor: point(0),
-            focus: point(st.doc.size()),
-          })) {
-            if (isElementNode(node) && node.type === 'toc') {
-              blocks.set(key, { layoutDependent: true });
-            }
-          }
-          return { blocks };
-        },
-        equals: (
-          prev: { blocks: ReadonlyMap<string, unknown> },
-          next: { blocks: ReadonlyMap<string, unknown> }
-        ) =>
-          prev.blocks.size === next.blocks.size &&
-          [...prev.blocks.keys()].every((key) => next.blocks.has(key)),
-        name: 'toc.pagination',
-      },
     }),
     provide(contributionFacet, {
       id: 'dom.revealTarget',

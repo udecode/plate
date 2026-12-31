@@ -76,6 +76,11 @@ export interface Aim {
   ): readonly [x: number, y: number, ...unknown[]] | null;
   /** What the press that goes on selects, or null when the browser is right itself. */
   selection(): Span | null;
+  /**
+   * What goes on from the text at a place stays between these lines on the screen, and lies `aside` to the right of the
+   * element of its block.
+   */
+  area?(at: Point): Readonly<{ top: number; bottom: number; aside: number }>;
 }
 /** Edits at several carets. A view without it edits at the primary one. */
 export interface MultiCursor {
@@ -196,6 +201,8 @@ export interface ViewportPolicy {
     row: HTMLElement,
     top: number
   ) => (() => number | null) | null;
+  /** Gets what the view observes the sizes of rows with, and the elements that it observes, after each draw. */
+  readonly watch?: (sizes: ResizeObserver, els: Iterable<Element>) => void;
 }
 /** The rows on the page, by why they are there. */
 export interface RowCounts {

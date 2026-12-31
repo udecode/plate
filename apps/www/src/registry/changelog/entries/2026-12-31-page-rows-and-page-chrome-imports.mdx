@@ -1,0 +1,26 @@
+---
+id: 2026-12-31-page-rows-and-page-chrome-imports
+date: 2026-12-31
+status: draft
+kind: fix
+summary: 'Follow the new page layout in tables and page chrome'
+change: { 'type': 'source', 'date': '2026-12-31', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-31-table-page-end-borders-6e29d051","kind":"fix","migrationNotes":[]} -->
+
+- **`table`**: Fix cell borders, cell selection, and row heights where a table goes on to the next page
+
+<!-- entry: {"id":"2026-12-31-page-chrome-entrypoint-3c81f7d2","kind":"wiring","migrationNotes":[]} -->
+
+- **`page-chrome`**, **`pagination-demo`**: Import page chrome helpers from `platejs/page-chrome`
+
+<!-- entry: {"id":"2026-12-31-page-print-and-keys-5b7de820","kind":"wiring","migrationNotes":[]} -->
+
+- **`page-chrome`**, **`document-tabs`**, **`book-studio`**: Add `pagedPrint()` to print the pages of the screen, and `spreadKeys()` to `page-chrome` for Up and Down between pages side by side
+
+<!-- entry: {"id":"2026-12-31-book-studio-paper-position-9a4be016","kind":"fix","migrationNotes":[]} -->
+
+- **`book-studio`**: Fix the position of turned pages on paper with a top margin

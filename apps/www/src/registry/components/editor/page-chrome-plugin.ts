@@ -45,9 +45,6 @@ import {
   PAGE_CHROME_INLINE_CAPTION_TYPE,
   PAGE_CHROME_SECTION_BREAK_TYPE,
   PAGE_CHROME_TABLE_OF_CAPTIONS_TYPE,
-  PAGE_SETTINGS_FIELD_KEY,
-  PageBreakPlugin,
-  pageBreakInsert,
   buildCaptionSeqInstruction,
   buildCrossRefInstruction,
   formatCrossRefLabel,
@@ -56,11 +53,16 @@ import {
   isInlineCaptionKind,
   isValidBookmarkSlug,
   normalizeLineNumbersConfig,
-  normalizePageNumbering,
   parseCaptionSeqCategory,
   parseCaptionSeqInstruction,
   parseCrossRefInstruction,
   UNRESOLVED_CROSS_REF_LABEL,
+} from 'platejs/page-chrome';
+import {
+  PAGE_SETTINGS_FIELD_KEY,
+  PageBreakPlugin,
+  pageBreakInsert,
+  normalizePageNumbering,
   DEFAULT_PAGE_SETTINGS,
   PAGE_PRESETS,
   type PageColumns,
@@ -80,7 +82,6 @@ type DocxInline =
 type DocxBlock = Readonly<{ kind: string; [key: string]: unknown }>;
 
 type Path = readonly number[];
-type RootKey = string;
 
 const SECTION_BREAK_TYPES = [
   'continuous',
@@ -100,8 +101,7 @@ const KEEP_LINES_TOGETHER_ATTR = 'data-editor-keep-lines-together';
 const PAGE_BREAK_BEFORE_ATTR = 'data-editor-page-break-before';
 const WIDOW_CONTROL_ATTR = 'data-editor-widow-control';
 
-// Table rows and cells sit inside their table's own anchor; bookmarking them
-// would scatter ids across structural wrappers.
+// Table rows and cells lie inside the anchor of their table.
 const STRUCTURAL_TYPES = new Set([
   'tableCell',
   'tableHeaderCell',
@@ -238,7 +238,7 @@ export function readSectionBreakProps(raw: unknown): SectionBreakProps {
 
 const rootChildren = (
   document: DocumentJSON,
-  root: RootKey
+  root: string
 ): readonly PageChromeNodeLike[] =>
   root === 'main' ? document.children : (document.roots?.[root] ?? []);
 
@@ -594,7 +594,7 @@ export const BaseInlineCaptionPlugin = definePlugin({
         encodeInlines: (children: unknown) => readonly DocxInline[];
         node: PageChromeNodeLike;
         path: Path;
-        root?: RootKey;
+        root?: string;
       }>) => {
         const kind = isInlineCaptionKind(node.captionKind)
           ? node.captionKind

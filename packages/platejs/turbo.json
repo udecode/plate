@@ -745,7 +745,6 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:html-engine",
-        "source-hash:partition:pagination-core",
         "source-hash:tsconfig"
       ],
       "inputs": [
@@ -1685,12 +1684,7 @@
     },
     "source-hash:partition:page-chrome": {
       "cache": true,
-      "dependsOn": [
-        "source-hash:partition:edge-crypto",
-        "source-hash:partition:engine-kit",
-        "source-hash:partition:pagination-core",
-        "source-hash:tsconfig"
-      ],
+      "dependsOn": ["source-hash:partition:pagination", "source-hash:tsconfig"],
       "inputs": [
         "src/page-chrome/**",
         "!src/**/*.spec.*",
@@ -1704,25 +1698,13 @@
     "source-hash:partition:pagination": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:page-chrome",
+        "source-hash:partition:core",
+        "source-hash:partition:engine-kit",
         "source-hash:tsconfig"
       ],
       "inputs": [
-        "src/subpaths/pagination/**",
-        "!src/subpaths/pagination/react/**",
-        "!src/**/*.spec.*",
-        "!src/**/*.test.*",
-        "!src/**/*-contract.*",
-        "!src/**/__tests__/**"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "source-hash:partition:pagination-core": {
-      "cache": true,
-      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
-      "inputs": [
         "src/pagination/**",
+        "!src/pagination/react/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -1734,12 +1716,12 @@
     "source-hash:partition:pagination-react": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:pagination-core",
+        "source-hash:partition:pagination",
         "source-hash:partition:react-core",
         "source-hash:tsconfig"
       ],
       "inputs": [
-        "src/subpaths/pagination/react/**",
+        "src/pagination/react/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -1981,9 +1963,8 @@
         "!src/features/non-printing/**",
         "!src/outline/**",
         "!src/page-chrome/**",
-        "!src/subpaths/pagination/**",
         "!src/pagination/**",
-        "!src/subpaths/pagination/react/**",
+        "!src/pagination/react/**",
         "!src/react/**",
         "!src/safety/**",
         "!src/search/**",
@@ -2755,26 +2736,18 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
-    "source-hash:test-files:pagination-core": {
+    "source-hash:test-files:pagination": {
       "cache": true,
       "dependsOn": [],
       "inputs": [
         "src/pagination/**",
+        "!src/pagination/react/**",
         "test/pagination/**",
         "test/pagination.*",
-        "test/pagination-*"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "source-hash:test-files:pagination-react": {
-      "cache": true,
-      "dependsOn": [],
-      "inputs": [
-        "src/subpaths/pagination/react/**",
-        "test/subpaths/pagination/react/**",
-        "test/subpaths/pagination/react.*",
-        "test/subpaths/pagination/react-*"
+        "test/pagination-*",
+        "!test/pagination/react/**",
+        "!test/pagination/react.*",
+        "!test/pagination/react-*"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -3047,8 +3020,7 @@
         "test:partition:math",
         "test:partition:media",
         "test:partition:migrations",
-        "test:partition:pagination-core",
-        "test:partition:pagination-react",
+        "test:partition:pagination",
         "test:partition:react-core",
         "test:partition:root",
         "test:partition:safety",
@@ -4951,33 +4923,7 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
-    "test:partition:pagination-core": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:root",
-        "source-hash:partition:test",
-        "source-hash:test-harness"
-      ],
-      "inputs": [
-        "src/pagination/**",
-        "test/pagination/**",
-        "test/pagination.*",
-        "test/pagination-*"
-      ],
-      "env": [
-        "BENCH_MEASURE",
-        "CI",
-        "FAST_CHECK_SEED",
-        "FILL_LAW_*",
-        "NODE_ENV",
-        "PLATE_*",
-        "PLITE_*",
-        "TZ"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "test:partition:pagination-react": {
+    "test:partition:pagination": {
       "cache": true,
       "dependsOn": [
         "source-hash:partition:pagination-react",
@@ -4986,10 +4932,14 @@
         "source-hash:test-harness"
       ],
       "inputs": [
-        "src/subpaths/pagination/react/**",
-        "test/subpaths/pagination/react/**",
-        "test/subpaths/pagination/react.*",
-        "test/subpaths/pagination/react-*"
+        "src/pagination/**",
+        "!src/pagination/react/**",
+        "test/pagination/**",
+        "test/pagination.*",
+        "test/pagination-*",
+        "!test/pagination/react/**",
+        "!test/pagination/react.*",
+        "!test/pagination/react-*"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -5200,9 +5150,8 @@
         "!src/features/non-printing/**",
         "!src/outline/**",
         "!src/page-chrome/**",
-        "!src/subpaths/pagination/**",
         "!src/pagination/**",
-        "!src/subpaths/pagination/react/**",
+        "!src/pagination/react/**",
         "!src/react/**",
         "!src/safety/**",
         "!src/search/**",
@@ -5533,15 +5482,12 @@
         "!test/page-chrome/**",
         "!test/page-chrome.*",
         "!test/page-chrome-*",
-        "!test/subpaths/pagination/**",
-        "!test/subpaths/pagination.*",
-        "!test/subpaths/pagination-*",
         "!test/pagination/**",
         "!test/pagination.*",
         "!test/pagination-*",
-        "!test/subpaths/pagination/react/**",
-        "!test/subpaths/pagination/react.*",
-        "!test/subpaths/pagination/react-*",
+        "!test/pagination/react/**",
+        "!test/pagination/react.*",
+        "!test/pagination/react-*",
         "!test/react/index/**",
         "!test/react/index.*",
         "!test/react/index-*",
@@ -6265,8 +6211,7 @@
         "source-hash:test-files:docx-import",
         "source-hash:test-files:docx-paste",
         "source-hash:test-files:math",
-        "source-hash:test-files:pagination-core",
-        "source-hash:test-files:pagination-react",
+        "source-hash:test-files:pagination",
         "source-hash:test-files:table",
         "source-hash:test-files:table-react",
         "source-hash:test-harness",

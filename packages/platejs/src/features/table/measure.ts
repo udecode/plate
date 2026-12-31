@@ -70,15 +70,8 @@ export function measureDomColumnWidths(
       readonly colSpan?: number;
       readonly getBoundingClientRect?: () => { readonly width: number };
     }>;
-    readonly getAttribute?: (name: string) => string | null;
   }>;
   for (const row of rows) {
-    if (
-      row.getAttribute?.('data-editor-page-gap-row') === 'true' ||
-      row.getAttribute?.('data-editor-page-header-mirror') === 'true'
-    ) {
-      continue;
-    }
     const cells = row.cells ? Array.from(row.cells) : [];
     if (
       cells.length === columnCount &&
@@ -91,12 +84,6 @@ export function measureDomColumnWidths(
     }
   }
   for (const row of rows) {
-    if (
-      row.getAttribute?.('data-editor-page-gap-row') === 'true' ||
-      row.getAttribute?.('data-editor-page-header-mirror') === 'true'
-    ) {
-      continue;
-    }
     const cells = row.cells ? Array.from(row.cells) : [];
     const widths: number[] = [];
     for (const cell of cells) {

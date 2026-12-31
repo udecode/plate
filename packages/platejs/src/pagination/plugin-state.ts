@@ -3,159 +3,109 @@ import {
   type Editor,
   getPluginStore,
   hasPlugin,
-  pluginOptions,
   pluginStoreFacet,
   provide,
   recordGet,
   recordSet,
-  schemaContribution,
   type StateStore,
-  valueOf,
 } from '../core';
-import { NOOP, type PaginationState } from './flow-types';
+import { schemaFacet } from '../core/schema';
 import {
   DEFAULT_PAGE_GAP,
   DEFAULT_PAGE_SETTINGS,
+  decodeStoredPageSettings,
   PAGE_SETTINGS_FIELD_KEY,
   type PageSettings,
   pageSettingsCodec,
-  tryDecodePageSettings,
 } from './page-settings';
 
-const readStoredPageSettings = (editor: Editor): PageSettings | null => {
-  for (const set of ['shared-state', 'v4.registers'] as const) {
-    const entry = recordGet(editor, set, PAGE_SETTINGS_FIELD_KEY);
-    if (!entry || typeof entry !== 'object') continue;
-    const raw = 'value' in entry ? entry.value : entry;
-    const decoded = tryDecodePageSettings(
-      raw && typeof raw === 'object' && 'value' in raw
-        ? (raw as Readonly<{ value?: unknown }>).value
-        : raw
-    );
-    if (decoded) return decoded;
-  }
-  const { meta } = valueOf(editor);
-  if (meta && PAGE_SETTINGS_FIELD_KEY in meta) {
-    return tryDecodePageSettings(meta[PAGE_SETTINGS_FIELD_KEY]);
-  }
-  return null;
+/** What the pagination plugin keeps: whether pages show, the paper of a document that says none, and the gap. */
+export type PaginationState = {
+  enabled: boolean;
+  page: PageSettings;
+  pageGap: number;
 };
 
-function getPaginationStore(editor: Editor): StateStore<PaginationState> {
-  const store = getPluginStore(editor, PaginationBasePlugin);
-  const cur = store.get();
-  if (
-    cur.enabled === undefined ||
-    cur.page === undefined ||
-    cur.pageGap === undefined
-  ) {
-    const init = pluginOptions<{
-      readonly initialState?: Partial<PaginationState>;
-    }>(editor, 'pagination')?.initialState;
-    store.set({
-      enabled: cur.enabled ?? init?.enabled ?? true,
-      page: cur.page ?? init?.page ?? DEFAULT_PAGE_SETTINGS,
-      pageGap: cur.pageGap ?? init?.pageGap ?? DEFAULT_PAGE_GAP,
-    });
+const INITIAL_STATE: Readonly<PaginationState> = Object.freeze({
+  enabled: true,
+  page: DEFAULT_PAGE_SETTINGS,
+  pageGap: DEFAULT_PAGE_GAP,
+});
+
+/** The settings of the last record that was read. It is a new object after each change. */
+const decoded = new WeakMap<object, PageSettings | null>();
+const decodeStored = (entry: unknown): PageSettings | null => {
+  if (!entry || typeof entry !== 'object') return null;
+  let page = decoded.get(entry);
+  if (page === undefined) {
+    decoded.set(entry, (page = decodeStoredPageSettings(entry)));
   }
-  return store;
-}
+  return page;
+};
+const readStoredPageSettings = (editor: Editor): PageSettings | null =>
+  decodeStored(recordGet(editor, 'shared-state', PAGE_SETTINGS_FIELD_KEY)) ??
+  decodeStored(recordGet(editor, 'v4.registers', PAGE_SETTINGS_FIELD_KEY)) ??
+  // An older document has them in its `meta`.
+  decodeStored(editor.state.doc.meta()?.[PAGE_SETTINGS_FIELD_KEY]);
+
+/** The store that holds `PaginationState`, filled from the options of the plugin. */
+export const paginationStore = (editor: Editor): StateStore<PaginationState> =>
+  getPluginStore(editor, PaginationBasePlugin);
 
 /** Returns whether pagination layout is currently enabled on `editor`. */
 export const paginationIsEnabled = (editor: Editor): boolean =>
-  getPaginationStore(editor).get('enabled');
+  paginationStore(editor).get('enabled');
 
 /** Enables or disables pagination layout on `editor`. */
 export const paginationSetEnabled = (
   editor: Editor,
   enabled: boolean
 ): void => {
-  getPaginationStore(editor).set('enabled', enabled);
+  paginationStore(editor).set('enabled', enabled);
 };
 
 /** Toggles pagination layout on `editor` and returns the new enabled state. */
 export const paginationToggle = (editor: Editor): boolean => {
-  const store = getPaginationStore(editor);
-  const next = !store.get('enabled');
-  store.set('enabled', next);
+  const next = !paginationIsEnabled(editor);
+  paginationSetEnabled(editor, next);
   return next;
 };
 
 /** Reads the active document page settings from `editor`. */
-export function paginationGetPage(editor: Editor): PageSettings {
-  return (
-    readStoredPageSettings(editor) ??
-    (hasPlugin(editor, 'pagination')
-      ? getPaginationStore(editor).get('page')
-      : DEFAULT_PAGE_SETTINGS)
-  );
-}
+export const paginationGetPage = (editor: Editor): PageSettings =>
+  readStoredPageSettings(editor) ??
+  (hasPlugin(editor, 'pagination')
+    ? paginationStore(editor).get('page')
+    : DEFAULT_PAGE_SETTINGS);
 
 /** Validates and stores document page settings on `editor`. */
 export function paginationSetPage(editor: Editor, page: PageSettings): void {
   if (editor.readOnly) return;
-  const validated = pageSettingsCodec.decode(page);
-  if (hasPlugin(editor, 'pagination')) {
-    getPaginationStore(editor).set('page', validated);
-  }
+  const value = pageSettingsCodec.decode(page);
   editor.update((tx) => {
-    recordSet(tx, 'shared-state', PAGE_SETTINGS_FIELD_KEY, {
-      value: validated,
-    });
+    recordSet(tx, 'shared-state', PAGE_SETTINGS_FIELD_KEY, { value });
   });
 }
 
-/** Returns the configured vertical gap (in px) between rendered pages on `editor`. */
-export const paginationGetPageGap = (editor: Editor): number =>
-  getPaginationStore(editor).get('pageGap');
-
 /** Sets the vertical gap (in px) between rendered pages on `editor`. */
 export const paginationSetPageGap = (editor: Editor, pageGap: number): void => {
-  getPaginationStore(editor).set('pageGap', pageGap);
+  paginationStore(editor).set('pageGap', pageGap);
 };
 
-export const readPaginationPluginState = (
-  editor: Editor | null
-): PaginationState =>
-  !editor || !hasPlugin(editor, 'pagination')
-    ? { enabled: true, page: DEFAULT_PAGE_SETTINGS, pageGap: DEFAULT_PAGE_GAP }
-    : {
-        enabled: paginationIsEnabled(editor),
-        page: paginationGetPage(editor),
-        pageGap: paginationGetPageGap(editor),
-      };
-
-export function subscribePaginationPluginStore(
-  editor: Editor | null,
-  listener: () => void
-): () => void {
-  if (!editor) return NOOP;
-  const unsubStore = hasPlugin(editor, 'pagination')
-    ? getPaginationStore(editor).subscribe(() => listener())
-    : null;
-  const unsubCommit = editor.subscribe(() => listener());
-  const unsubCfg = editor.onConfigure(() => listener());
-  return () => {
-    unsubStore?.();
-    unsubCommit();
-    unsubCfg();
-  };
-}
-
-const INITIAL_PAGINATION_STATE: PaginationState = {
-  enabled: true,
-  page: DEFAULT_PAGE_SETTINGS,
-  pageGap: DEFAULT_PAGE_GAP,
-};
+/** The store of the plugin, and the record that holds the page settings of a document. */
+export const paginationFacets = () =>
+  [
+    provide(schemaFacet, ({ records }) => {
+      records.push({ names: ['shared-state'] });
+    }),
+    provide(pluginStoreFacet, {
+      initialState: INITIAL_STATE,
+      key: 'pagination',
+    }),
+  ] as const;
 
 /** Base editor plugin registering pagination state and document page settings. */
 export const PaginationBasePlugin = definePlugin({
-  build: () => [
-    schemaContribution({ records: { names: ['shared-state'] } }, 'pagination'),
-    provide(pluginStoreFacet, {
-      initialState: INITIAL_PAGINATION_STATE,
-      key: 'pagination',
-    }),
-  ],
+  build: paginationFacets,
   key: 'pagination',
 });

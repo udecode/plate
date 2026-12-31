@@ -10,11 +10,10 @@ import {
 import { hasPlugin } from 'platejs';
 import type {
   LineNumberRestartMode,
-  PageColumns,
-  PagePreset,
   PagelessWidthPreset,
   WatermarkLayout,
-} from 'platejs/pagination';
+} from 'platejs/page-chrome';
+import type { PageColumns, PagePreset } from 'platejs/pagination';
 import { PAGE_PRESETS, paginationGetPage } from 'platejs/pagination';
 import { PaginationPlugin } from 'platejs/pagination/react';
 import type { Editor } from 'platejs/react';

@@ -21,9 +21,9 @@ import {
   active,
   ends,
   focused,
-  hit,
   isAt,
   Paint,
+  placeAt,
   selection,
   sideOf,
   writeSelection,
@@ -886,7 +886,8 @@ export class View implements MountedView {
   hit(x: number, y: number) {
     if (!this.live) return null;
     const [left = x, top = y] = this.hooks.aim?.()?.at(x, y) ?? [];
-    return hit(this.renderer, left, top);
+    const at = placeAt(this.host, left, top);
+    return at && this.at(...at);
   }
   rects(range: Span) {
     return this.live ? this.paint.rects(range) : [];

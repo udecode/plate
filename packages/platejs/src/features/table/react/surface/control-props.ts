@@ -30,9 +30,9 @@ import type {
 import { setDismissedTableToolbar } from '../use-toolbar';
 import type { SurfaceRefs } from './context';
 import {
-  getContentTableRowsDom,
   getElementTransformScale,
   isTableColumnSpanFree,
+  rowHeightOf,
   TABLE_SURFACE_EXTEND_COL_STEP,
   TABLE_SURFACE_EXTEND_ROW_STEP,
   TABLE_SURFACE_EXTEND_THRESHOLD,
@@ -382,10 +382,8 @@ export function buildResizeHandleProps(params: {
         ) {
           return;
         }
-        const rawH =
-          getContentTableRowsDom(t)[rowIndex]?.getBoundingClientRect().height;
-        if (!rawH) return;
-        const h = rawH / getElementTransformScale(t).y;
+        const h = rowHeightOf(t, rowIndex);
+        if (!h) return;
         // native-override: resize focused row separator with arrow keys instead of scrolling the viewport
         event.preventDefault();
         event.stopPropagation();

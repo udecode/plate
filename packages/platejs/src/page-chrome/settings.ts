@@ -1,11 +1,9 @@
+import { escapeHtmlAttr } from '../core/render-values';
 import { isRecord } from '../internal/engine-kit';
 import type {
   PageSectionSettings,
   PageSettings,
-} from './pagination-bridge.internal';
-
-/** Version tag included in page-chrome digests and compiled print seals. */
-export const PAGE_CHROME_ENGINE_VERSION = 1 as const;
+} from '../pagination/page-settings';
 
 /** Canonical Plate element type (`sectionBreak`) dividing document pagination sections. */
 export const PAGE_CHROME_SECTION_BREAK_TYPE = 'sectionBreak' as const;
@@ -82,10 +80,9 @@ export const LINE_NUMBER_RESTART_MODES = [
 /** Union of supported legal line-numbering restart modes. */
 export type LineNumberRestartMode = (typeof LINE_NUMBER_RESTART_MODES)[number];
 
-/** Supported page watermark layout styles (`diagonal`, `tiled`, `banner`). */
-export const WATERMARK_LAYOUTS = ['diagonal', 'tiled', 'banner'] as const;
+const WATERMARK_LAYOUTS = ['diagonal', 'tiled', 'banner'] as const;
 
-/** Union of supported page watermark layout modes. */
+/** Supported page watermark layout modes. */
 export type WatermarkLayout = (typeof WATERMARK_LAYOUTS)[number];
 
 /** Legal line-numbering configuration (enabled flag, restart mode, start number, and step). */
@@ -112,15 +109,6 @@ export type PageCoverConfig = Readonly<{
   alt?: string;
   focalY?: number;
   url: string;
-}>;
-
-/** Paragraph pagination-flow attributes (`pageBreakBefore`, `pageBreakAfter`, `keepWithNext`, `keepLinesTogether`, `widowControl`). */
-export type PageFlowProps = Readonly<{
-  keepLinesTogether?: boolean;
-  keepWithNext?: boolean;
-  pageBreakAfter?: boolean;
-  pageBreakBefore?: boolean;
-  widowControl?: boolean;
 }>;
 
 /** Per-section page geometry, orientation, columns, headers/footers, and line-numbering settings. */
@@ -205,64 +193,15 @@ export type PageChromeDocumentIndex = Readonly<{
   tablesOfCaptions: readonly IndexedTableOfCaptions[];
 }>;
 
-/** Single block-level structural line-number record used to build a legal line-number seal. */
-export type StructuralLineNumberEntry = Readonly<{
-  blockIndex: number;
-  blockType: string;
-  displayNumber: number | null;
-  lineNumber: number;
-  sectionIndex: number;
-}>;
-
-/** SHA-256-sealed structural line-number manifest binding numbered blocks to section line-number configs. */
-export type StructuralLineNumberSeal = Readonly<{
-  entries: readonly StructuralLineNumberEntry[];
-  lineNumberDigestSha256: string;
-  sectionConfigs: readonly PageLineNumbersConfig[];
-  totalLines: number;
-}>;
-
 /** Options for compiling browser `@media print` `@page` rules from live page settings and story roots. */
 export type PageChromeBrowserPrintCssOptions = Readonly<{
   pageSettings?: PageSettings | null;
   roots?: Readonly<Record<string, readonly PageChromeNodeLike[]>>;
 }>;
 
-/** Options for compiling print HTML or Typst output, including chrome config and classification banners. */
-export type PageChromePrintCompileOptions = Readonly<{
-  chrome?: PageChromeConfig;
-  classificationBanner?: string;
-  footerTextFallback?: string;
-  headerTextFallback?: string;
-  pageSettings?: PageSettings;
-  roots?: Readonly<Record<string, readonly PageChromeNodeLike[]>>;
-  title?: string;
-  watermarkOverride?: PageWatermarkConfig;
-}>;
-
-/** Compiled print HTML result with document index, line-number seal, and canonical chrome SHA-256 digest. */
-export type PageChromePrintCompileResult = Readonly<{
-  chromeDigestSha256: string;
-  html: string;
-  index: PageChromeDocumentIndex;
-  lineNumberSeal: StructuralLineNumberSeal;
-  sections: readonly PageChromeSectionSettings[];
-}>;
-
-/** Compiled Typst markup result with document index, line-number seal, and canonical chrome SHA-256 digest. */
-export type PageChromeTypstCompileResult = Readonly<{
-  chromeDigestSha256: string;
-  index: PageChromeDocumentIndex;
-  lineNumberSeal: StructuralLineNumberSeal;
-  sections: readonly PageChromeSectionSettings[];
-  typst: string;
-}>;
-
 const BOOKMARK_SLUG_RE = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 
 const AUTO_BOOKMARK_RE = /^bookmark_\d+$/i;
-
-const TYPST_LABEL_RE = /^[A-Za-z][A-Za-z0-9_-]{0,39}$/;
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
@@ -273,44 +212,8 @@ export const MAX_TREE_NODES = 25_000;
 
 const MAX_WATERMARK_TEXT_CHARS = 200;
 
-const stripIllegalXmlControlChars = (value: string): string => {
-  let out = '';
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i);
-    if (
-      code <= 0x08 ||
-      code === 0x0b ||
-      code === 0x0c ||
-      (code >= 0x0e && code <= 0x1f) ||
-      code === 0x7f
-    ) {
-      continue;
-    }
-    out += value[i] ?? '';
-  }
-  return out;
-};
-
-const stripInvisibleFormatChars = (value: string): string => {
-  let out = '';
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i);
-    if (
-      code === 0x00_ad ||
-      code === 0x03_4f ||
-      code === 0x06_1c ||
-      code === 0x18_0e ||
-      (code >= 0x20_0b && code <= 0x20_0f) ||
-      (code >= 0x20_2a && code <= 0x20_2e) ||
-      (code >= 0x20_60 && code <= 0x20_6f) ||
-      code === 0xfe_ff
-    ) {
-      continue;
-    }
-    out += value[i] ?? '';
-  }
-  return out;
-};
+/** Control characters that XML has no place for. */
+const ILLEGAL_RE = /[^\P{Cc}\t\n\r\u0080-\u009F]/gu;
 
 /** Fallback display text (`[Unresolved reference]`) rendered when a cross-reference target is missing. */
 export const UNRESOLVED_CROSS_REF_LABEL = '[Unresolved reference]' as const;
@@ -336,15 +239,15 @@ export const DEFAULT_WATERMARK_CONFIG: PageWatermarkConfig = Object.freeze({
   text: 'CONFIDENTIAL',
 });
 
-export const clampFinite = (
+const clampFinite = (
   value: unknown,
   min: number,
   max: number,
   fallback: number
-): number => {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
-  return Math.min(max, Math.max(min, value));
-};
+): number =>
+  typeof value === 'number' && Number.isFinite(value)
+    ? Math.min(max, Math.max(min, value))
+    : fallback;
 
 const clampInt = (
   value: unknown,
@@ -353,33 +256,16 @@ const clampInt = (
   fallback: number
 ): number => Math.round(clampFinite(value, min, max, fallback));
 
-/** Serializes a JSON value with deterministically sorted object keys for chrome digest calculation. */
-export function canonicalPageChromeJson(value: unknown): string {
-  if (value === null || typeof value !== 'object') {
-    return JSON.stringify(value);
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map((item) => canonicalPageChromeJson(item)).join(',')}]`;
-  }
-  const keys = Object.keys(value).sort();
-  const parts: string[] = [];
-  for (const key of keys) {
-    const v = (value as Record<string, unknown>)[key];
-    if (v === undefined) continue;
-    parts.push(`${JSON.stringify(key)}:${canonicalPageChromeJson(v)}`);
-  }
-  return `{${parts.join(',')}}`;
-}
-
 // Validators and normalizers
 
+const isOneOf = <T>(all: readonly T[], value: unknown): value is T =>
+  all.some((each) => each === value);
+
 /** Type guard validating safe OOXML/HTML bookmark slug syntax. */
-export function isValidBookmarkSlug(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  if (!BOOKMARK_SLUG_RE.test(value)) return false;
-  if (AUTO_BOOKMARK_RE.test(value)) return false;
-  return true;
-}
+export const isValidBookmarkSlug = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  BOOKMARK_SLUG_RE.test(value) &&
+  !AUTO_BOOKMARK_RE.test(value);
 
 /** Normalizes arbitrary text into a valid bookmark slug, returning `null` if empty. */
 export function normalizeBookmarkSlug(value: string): string | null {
@@ -391,53 +277,29 @@ export function normalizeBookmarkSlug(value: string): string | null {
   return isValidBookmarkSlug(cleaned) ? cleaned : null;
 }
 
-/** Type guard verifying whether a string is safe to emit as a Typst `<label>` identifier. */
-export function isValidTypstLabelSlug(value: unknown): value is string {
-  return typeof value === 'string' && TYPST_LABEL_RE.test(value);
-}
-
 /** Type guard checking whether an unknown value is a supported `InlineCaptionKind`. */
-export function isInlineCaptionKind(
+export const isInlineCaptionKind = (
   value: unknown
-): value is InlineCaptionKind {
-  return (
-    value === 'figure' ||
-    value === 'table' ||
-    value === 'equation' ||
-    value === 'listing'
-  );
-}
+): value is InlineCaptionKind => isOneOf(INLINE_CAPTION_KINDS, value);
 
 /** Type guard checking whether an unknown value is a supported `CrossRefFormat`. */
-export function isCrossRefFormat(value: unknown): value is CrossRefFormat {
-  return (
-    value === 'label-and-number' ||
-    value === 'full' ||
-    value === 'page-number' ||
-    value === 'text'
-  );
-}
+export const isCrossRefFormat = (value: unknown): value is CrossRefFormat =>
+  isOneOf(CROSS_REF_FORMATS, value);
 
 /** Validates a cover image URL against safe scheme allowlists before rendering or export. */
 export function isSafeCoverImageUrl(
   url: unknown,
-  options?: Readonly<{ allowHttps?: boolean }>
+  { allowHttps = true }: Readonly<{ allowHttps?: boolean }> = {}
 ): url is string {
   if (typeof url !== 'string') return false;
   const trimmed = url.trim();
   if (trimmed.length === 0 || trimmed.length > 4_000_000) return false;
-  if (RASTER_DATA_URL_RE.test(trimmed)) return true;
-  if (options?.allowHttps !== false) {
-    try {
-      const parsed = new URL(trimmed);
-      if (parsed.protocol === 'https:' && parsed.hostname.length > 0) {
-        return true;
-      }
-    } catch {
-      return false;
-    }
-  }
-  return false;
+  return (
+    RASTER_DATA_URL_RE.test(trimmed) ||
+    (allowHttps &&
+      URL.canParse(trimmed) &&
+      new URL(trimmed).protocol === 'https:')
+  );
 }
 
 /** Sanitizes and bounds raw line-numbering config input into a valid `PageLineNumbersConfig`. */
@@ -445,15 +307,11 @@ export function normalizeLineNumbersConfig(
   input: unknown
 ): PageLineNumbersConfig {
   if (!isRecord(input)) return DEFAULT_LINE_NUMBERS_CONFIG;
-  const restart: LineNumberRestartMode =
-    input.restart === 'continuous' ||
-    input.restart === 'newPage' ||
-    input.restart === 'newSection'
-      ? input.restart
-      : 'newPage';
   return {
     enabled: input.enabled === true,
-    restart,
+    restart: isOneOf(LINE_NUMBER_RESTART_MODES, input.restart)
+      ? input.restart
+      : 'newPage',
     start: clampInt(input.start, 1, 99_999, 1),
     step: clampInt(input.step, 1, 100, 1),
   };
@@ -464,17 +322,12 @@ export function normalizeWatermarkConfig(input: unknown): PageWatermarkConfig {
   if (!isRecord(input)) return DEFAULT_WATERMARK_CONFIG;
   const rawText =
     typeof input.text === 'string'
-      ? stripIllegalXmlControlChars(input.text)
+      ? input.text
+          .replace(ILLEGAL_RE, '')
           .replace(/\s+/g, ' ')
           .trim()
           .slice(0, MAX_WATERMARK_TEXT_CHARS)
       : DEFAULT_WATERMARK_CONFIG.text;
-  const layout: WatermarkLayout =
-    input.layout === 'diagonal' ||
-    input.layout === 'tiled' ||
-    input.layout === 'banner'
-      ? input.layout
-      : 'diagonal';
   const color =
     typeof input.color === 'string' && HEX_COLOR_RE.test(input.color)
       ? input.color.toLowerCase()
@@ -484,23 +337,11 @@ export function normalizeWatermarkConfig(input: unknown): PageWatermarkConfig {
     color,
     enabled: input.enabled === true,
     fontSizePx: clampInt(input.fontSizePx, 14, 96, 44),
-    layout,
+    layout: isOneOf(WATERMARK_LAYOUTS, input.layout)
+      ? input.layout
+      : 'diagonal',
     opacity: Number(clampFinite(input.opacity, 0.04, 0.5, 0.14).toFixed(3)),
     text: rawText || DEFAULT_WATERMARK_CONFIG.text,
-  };
-}
-
-/** Extracts boolean paragraph pagination-flow attributes from an arbitrary block node. */
-export function normalizePageFlowProps(node: unknown): PageFlowProps {
-  if (!isRecord(node)) return {};
-  return {
-    ...(node.keepLinesTogether === true ? { keepLinesTogether: true } : {}),
-    ...(node.keepWithNext === true ? { keepWithNext: true } : {}),
-    ...(node.pageBreakAfter === true ? { pageBreakAfter: true } : {}),
-    ...(node.pageBreakBefore === true ? { pageBreakBefore: true } : {}),
-    ...(typeof node.widowControl === 'boolean'
-      ? { widowControl: node.widowControl }
-      : {}),
   };
 }
 
@@ -538,204 +379,114 @@ export function buildCrossRefInstruction(
   format: CrossRefFormat
 ): string {
   const slug = isValidBookmarkSlug(targetId) ? targetId : 'ref_target';
-  if (format === 'page-number') {
-    return `PAGEREF ${slug} \\h`;
-  }
-  return `REF ${slug} \\h`;
+  return `${format === 'page-number' ? 'PAGEREF' : 'REF'} ${slug} \\h`;
 }
 
 /** Parses a Word `REF` or `PAGEREF` field instruction into its target bookmark slug and `CrossRefFormat`. */
 export function parseCrossRefInstruction(
   instruction: string
 ): Readonly<{ format: CrossRefFormat; targetId: string }> | null {
-  const match =
+  const [, field, targetId] =
     /^\s*(PAGEREF|REF)\s+([A-Za-z][A-Za-z0-9_]{0,39})(?:\s|$)/i.exec(
       instruction
-    );
-  if (!match?.[1] || !match[2]) return null;
-  if (!isValidBookmarkSlug(match[2])) return null;
-  const fieldType = match[1].toUpperCase();
-  return {
-    format: fieldType === 'PAGEREF' ? 'page-number' : 'label-and-number',
-    targetId: match[2],
-  };
-}
-
-// 4-Context Escaping (HTML, CSS @page, SVG/XML, Typst)
-
-/** Escapes XML-illegal controls and HTML metacharacters for injection-safe print HTML output. */
-export function escapePageChromeHtml(value: string): string {
-  return stripIllegalXmlControlChars(value)
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
+    ) ?? [];
+  return isValidBookmarkSlug(targetId)
+    ? {
+        format:
+          field.toUpperCase() === 'PAGEREF'
+            ? 'page-number'
+            : 'label-and-number',
+        targetId,
+      }
+    : null;
 }
 
 /** Escapes characters for safe interpolation inside CSS quoted string literals. */
-export function escapePageChromeCssString(value: string): string {
-  let out = '';
-  for (const ch of stripIllegalXmlControlChars(value)) {
-    const code = ch.codePointAt(0) ?? 0;
-    if (ch === '\\') out += '\\\\';
-    else if (ch === '"') out += '\\"';
-    else if (ch === "'") out += "\\'";
-    else if (ch === '<') out += '\\3C ';
-    else if (ch === '>') out += '\\3E ';
-    else if (ch === '/') out += '\\2F ';
-    else if (code === 0x0a) out += '\\A ';
-    else if (code === 0x0d) out += '\\D ';
-    else if (code === 0x20_28) out += '\\2028 ';
-    else if (code === 0x20_29) out += '\\2029 ';
-    else out += ch;
-  }
-  return out;
-}
-
-/** Escapes Typst markup characters so untrusted document text cannot inject Typst directives. */
-export function escapePageChromeTypstMarkup(value: string): string {
-  return stripIllegalXmlControlChars(value).replace(
-    /([\\#*_$@`<>[\]/~=\-+])/g,
-    '\\$1'
-  );
-}
-
-/** Escapes backslashes and quotes for safe interpolation inside Typst string literals. */
-export function escapePageChromeTypstString(value: string): string {
-  return stripIllegalXmlControlChars(value)
-    .replaceAll('\\', '\\\\')
-    .replaceAll('"', '\\"')
-    .replaceAll('\r', '\\r')
-    .replaceAll('\n', '\\n')
-    .replaceAll('\t', '\\t');
-}
+export const escapePageChromeCssString = (value: string): string =>
+  value
+    .replace(ILLEGAL_RE, '')
+    .replace(/[\\"']/g, '\\$&')
+    .replace(
+      /[<>/\n\r\u2028\u2029]/g,
+      (ch) => `\\${ch.charCodeAt(0).toString(16).toUpperCase()} `
+    );
 
 /** Renders a self-contained inline SVG overlay for a normalized `PageWatermarkConfig`. */
 export function renderWatermarkSvg(configInput: PageWatermarkConfig): string {
-  const cfg = normalizeWatermarkConfig(configInput);
-  if (!cfg.enabled) return '';
-  const safeText = escapePageChromeHtml(cfg.text);
-  const { opacity } = cfg;
-  const fontSize = cfg.fontSizePx;
-  const angle = cfg.angleDeg;
-  const { color } = cfg;
-
-  if (cfg.layout === 'banner') {
-    return (
-      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 60" width="100%" height="60" aria-hidden="true">` +
-      `<text x="400" y="36" text-anchor="middle" fill="${color}" fill-opacity="${opacity}" ` +
-      `font-family="ui-sans-serif, system-ui, sans-serif" font-size="${Math.min(fontSize, 20)}" font-weight="600" letter-spacing="1.2">${safeText}</text>` +
-      `</svg>`
+  const { angleDeg, color, enabled, fontSizePx, layout, opacity, text } =
+    normalizeWatermarkConfig(configInput);
+  if (!enabled) return '';
+  const safeText = escapeHtmlAttr(text);
+  const svg = (height: number, size: string, content: string) =>
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 ${height}" width="100%" ${size} aria-hidden="true">${content}</svg>`;
+  const look = (most: number, weight: number, spacing: number) =>
+    `fill="${color}" fill-opacity="${opacity}" font-family="ui-sans-serif, system-ui, sans-serif" font-size="${Math.min(fontSizePx, most)}" font-weight="${weight}" letter-spacing="${spacing}"`;
+  const at = (x: number, y: number) =>
+    `x="${x}" y="${y}" text-anchor="middle" transform="rotate(${angleDeg} ${x} ${y})"`;
+  if (layout === 'banner') {
+    return svg(
+      60,
+      'height="60"',
+      `<text x="400" y="36" text-anchor="middle" ${look(20, 600, 1.2)}>${safeText}</text>`
     );
   }
-
-  if (cfg.layout === 'tiled') {
-    return (
-      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1000" width="100%" height="100%" preserveAspectRatio="xMidYMid slice" aria-hidden="true">` +
-      `<g fill="${color}" fill-opacity="${opacity}" font-family="ui-sans-serif, system-ui, sans-serif" font-size="${Math.min(fontSize, 26)}" font-weight="700" letter-spacing="2">` +
-      `<text x="200" y="220" text-anchor="middle" transform="rotate(${angle} 200 220)">${safeText}</text>` +
-      `<text x="600" y="220" text-anchor="middle" transform="rotate(${angle} 600 220)">${safeText}</text>` +
-      `<text x="200" y="540" text-anchor="middle" transform="rotate(${angle} 200 540)">${safeText}</text>` +
-      `<text x="600" y="540" text-anchor="middle" transform="rotate(${angle} 600 540)">${safeText}</text>` +
-      `<text x="200" y="860" text-anchor="middle" transform="rotate(${angle} 200 860)">${safeText}</text>` +
-      `<text x="600" y="860" text-anchor="middle" transform="rotate(${angle} 600 860)">${safeText}</text>` +
-      `</g></svg>`
+  if (layout === 'tiled') {
+    const tiles = [220, 540, 860].flatMap((y) =>
+      [200, 600].map((x) => `<text ${at(x, y)}>${safeText}</text>`)
+    );
+    return svg(
+      1000,
+      'height="100%" preserveAspectRatio="xMidYMid slice"',
+      `<g ${look(26, 700, 2)}>${tiles.join('')}</g>`
     );
   }
-
-  return (
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1000" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" aria-hidden="true">` +
-    `<text x="400" y="500" text-anchor="middle" dominant-baseline="middle" ` +
-    `transform="rotate(${angle} 400 500)" fill="${color}" fill-opacity="${opacity}" ` +
-    `font-family="ui-sans-serif, system-ui, sans-serif" font-size="${fontSize}" font-weight="700" letter-spacing="3">${safeText}</text>` +
-    `</svg>`
+  return svg(
+    1000,
+    'height="100%" preserveAspectRatio="xMidYMid meet"',
+    `<text ${at(400, 500)} dominant-baseline="middle" ${look(fontSizePx, 700, 3)}>${safeText}</text>`
   );
 }
 
 // Visible text extraction and classification normalization (anti-spoofing)
 
-const normalizeColorToken = (value: unknown): string | null => {
-  if (typeof value !== 'string') return null;
-  const trimmed = value.trim().toLowerCase();
-  return trimmed.length > 0 ? trimmed : null;
-};
+const nameOf = (color: unknown) =>
+  typeof color === 'string' ? color.trim().toLowerCase() : '';
+const isAtMost = (value: unknown, most: number) =>
+  Number.parseFloat(String(value)) <= most;
 
 const isVisuallySuppressedLeaf = (node: PageChromeNodeLike): boolean => {
-  if (node.hidden === true) return true;
-  if (typeof node.opacity === 'number' && node.opacity <= 0.05) return true;
-  if (typeof node.fontSize === 'number' && node.fontSize <= 1) return true;
-  if (typeof node.fontSize === 'string') {
-    const parsed = Number.parseFloat(node.fontSize);
-    if (Number.isFinite(parsed) && parsed <= 1) return true;
-  }
-  if (typeof node.fontSizePt === 'number' && node.fontSizePt <= 1) return true;
-  const color = normalizeColorToken(node.color);
-  const bg = normalizeColorToken(node.backgroundColor);
-  if (color && bg && color === bg) return true;
-  if (
-    color === 'transparent' ||
-    color === 'rgba(0,0,0,0)' ||
-    color === 'rgba(0, 0, 0, 0)'
-  ) {
-    return true;
-  }
-  const { authored } = node;
-  if (isRecord(authored) && authored.kind === 'delete') return true;
-  const { suggestion } = node;
-  if (isRecord(suggestion) && suggestion.type === 'remove') return true;
-  return false;
+  const { authored, suggestion } = node;
+  const color = nameOf(node.color);
+  return (
+    node.hidden === true ||
+    isAtMost(node.opacity, 0.05) ||
+    isAtMost(node.fontSize, 1) ||
+    isAtMost(node.fontSizePt, 1) ||
+    (!!color && color === nameOf(node.backgroundColor)) ||
+    /^(transparent|rgba\(0, ?0, ?0, ?0\))$/.test(color) ||
+    (isRecord(authored) && authored.kind === 'delete') ||
+    (isRecord(suggestion) && suggestion.type === 'remove')
+  );
 };
 
-/** Applies NFKC normalization and strips invisible characters when comparing classification banners. */
-export function normalizeClassificationText(raw: string): string {
-  return stripInvisibleFormatChars(
-    stripIllegalXmlControlChars(raw.normalize('NFKC'))
-  )
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-/** Extracts visible plain text from page-chrome nodes while optionally skipping visually suppressed runs. */
+/** Extracts the plain text that a reader can see from page-chrome nodes. */
 export function extractVisiblePlainText(
-  nodes: readonly PageChromeNodeLike[] | undefined,
-  options?: Readonly<{ includeSuppressed?: boolean }>
+  nodes: readonly PageChromeNodeLike[] | undefined
 ): string {
-  if (!Array.isArray(nodes) || nodes.length === 0) return '';
-  const parts: string[] = [];
-  let visited = 0;
-
-  const walk = (list: readonly PageChromeNodeLike[]) => {
-    for (const node of list) {
-      if (visited >= MAX_TREE_NODES) return;
-      visited += 1;
-      if (!isRecord(node)) continue;
-      if (!options?.includeSuppressed && isVisuallySuppressedLeaf(node)) {
-        continue;
-      }
-      if (typeof node.text === 'string') {
-        parts.push(node.text);
-        continue;
-      }
-      if (Array.isArray(node.children)) {
-        walk(node.children);
-      }
-    }
-  };
-
-  walk(nodes);
-  return parts.join('');
-}
-
-/** Checks whether header, footer, or banner nodes visibly contain required classification text. */
-export function hasRequiredClassificationText(
-  nodes: readonly PageChromeNodeLike[] | undefined,
-  requiredText: string
-): boolean {
-  const expected = normalizeClassificationText(requiredText).toLowerCase();
-  if (!expected) return true;
-  const actual = normalizeClassificationText(
-    extractVisiblePlainText(nodes)
-  ).toLowerCase();
-  return actual.includes(expected);
+  let left = MAX_TREE_NODES;
+  const textOf = (list: unknown): string =>
+    Array.isArray(list)
+      ? list
+          .map((node) => {
+            left -= 1;
+            if (left < 0 || !isRecord(node) || isVisuallySuppressedLeaf(node)) {
+              return '';
+            }
+            return typeof node.text === 'string'
+              ? node.text
+              : textOf(node.children);
+          })
+          .join('')
+      : '';
+  return textOf(nodes);
 }

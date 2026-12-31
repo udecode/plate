@@ -1,0 +1,136 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-31-page-rows-and-page-chrome-imports",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-31-page-rows-and-page-chrome-imports.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-31",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Follow the new page layout in tables and page chrome",
+  "targets": [
+    {
+      "name": "table",
+      "files": [
+        "apps/www/src/registry/components/editor/table-spec.ts",
+        "apps/www/src/registry/components/editor/table.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "page-chrome",
+      "files": ["apps/www/src/registry/components/editor/page-chrome.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "pagination-demo",
+      "files": [
+        "apps/www/src/registry/examples/pagination-demo.tsx",
+        "apps/www/src/registry/examples/values/page-chrome-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "document-tabs",
+      "files": [
+        "apps/www/src/registry/components/editor/document-tabs-plugin.ts",
+        "apps/www/src/registry/components/editor/document-tabs-shell.tsx",
+        "apps/www/src/registry/components/editor/document-tabs.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "book-studio",
+      "files": [
+        "apps/www/src/registry/components/editor/book-studio-mirror.tsx",
+        "apps/www/src/registry/components/editor/book-studio-model.ts",
+        "apps/www/src/registry/components/editor/book-studio.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-31-table-page-end-borders-6e29d051",
+      "kind": "fix",
+      "summary": "Fix cell borders, cell selection, and row heights where a table goes on to the next page",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["table"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-31",
+          "entry": "2026-12-31-page-rows-and-page-chrome-imports",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-31-page-chrome-entrypoint-3c81f7d2",
+      "kind": "wiring",
+      "summary": "Import page chrome helpers from `platejs/page-chrome`",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["page-chrome", "pagination-demo"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-31",
+          "entry": "2026-12-31-page-rows-and-page-chrome-imports",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-31-page-print-and-keys-5b7de820",
+      "kind": "wiring",
+      "summary": "Add `pagedPrint()` to print the pages of the screen, and `spreadKeys()` to `page-chrome` for Up and Down between pages side by side",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["page-chrome", "document-tabs", "book-studio"],
+      "source": {
+        "line": 22,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-31",
+          "entry": "2026-12-31-page-rows-and-page-chrome-imports",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-31-book-studio-paper-position-9a4be016",
+      "kind": "fix",
+      "summary": "Fix the position of turned pages on paper with a top margin",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["book-studio"],
+      "source": {
+        "line": 26,
+        "row": 4,
+        "legacyRelease": {
+          "date": "2026-12-31",
+          "entry": "2026-12-31-page-rows-and-page-chrome-imports",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

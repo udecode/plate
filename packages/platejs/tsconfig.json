@@ -89,8 +89,9 @@
       "platejs/markdown/react": ["./src/markdown/react/index.ts"],
       "platejs/media": ["./src/features/media/index.ts"],
       "platejs/migrations": ["./src/migrations/index.ts"],
-      "platejs/pagination": ["./src/subpaths/pagination/index.ts"],
-      "platejs/pagination/react": ["./src/subpaths/pagination/react/index.ts"],
+      "platejs/page-chrome": ["./src/page-chrome/index.ts"],
+      "platejs/pagination": ["./src/pagination/index.ts"],
+      "platejs/pagination/react": ["./src/pagination/react/index.ts"],
       "platejs/react": ["./src/react/index.ts"],
       "platejs/react/external-text": [
         "./src/features/code-block/react/codemirror/external-text-stage.ts"

@@ -770,7 +770,7 @@ export function createSensitivityLens(options: {
       ? {}
       : {
           allowWrite: ({ change, start }) => {
-            const beforeMeta = start.doc.toJSON().meta;
+            const beforeMeta = start.doc.meta();
             for (const step of change.steps) {
               if (
                 step.kind === 'meta' &&

@@ -235,12 +235,12 @@ function split(nodes: Nodes, at: number): readonly [Nodes, Nodes] {
   const head: NodeJSON[] = [];
   const tail: NodeJSON[] = [];
   for (const node of nodes) {
-    if (!isTextNode(node)) (left > 0 ? head : tail).push(node);
+    if (!isTextNode(node)) (left ? head : tail).push(node);
     else {
-      push(head, { ...node, text: node.text.slice(0, Math.max(0, left)) });
-      push(tail, { ...node, text: node.text.slice(Math.max(0, left)) });
+      push(head, { ...node, text: node.text.slice(0, left) });
+      push(tail, { ...node, text: node.text.slice(left) });
     }
-    left -= isTextNode(node) ? node.text.length : 1;
+    left = Math.max(0, left - lineOf([node]).length);
   }
   return [head, tail];
 }
@@ -290,16 +290,18 @@ function blockFrom(
   return null;
 }
 
+const caretOf = ({ selection }: EditorState): Point | null => {
+  const range = rangeOf(selection);
+  return range && isCollapsed(range) ? range.focus : null;
+};
 /** Finds the block of text of a place, and the position in it. Null when it is not in one. */
 function placeIn(
   state: EditorState,
   at: CopilotCaret | undefined
 ): readonly [Block, Point] | null {
   let place: Point | null = null;
-  if (!at) {
-    const range = rangeOf(state.selection);
-    if (range && isCollapsed(range)) place = range.focus;
-  } else if ('offset' in at) {
+  if (!at) place = caretOf(state);
+  else if ('offset' in at) {
     const { affinity = 'after', offset } = at;
     const block = blockOf(state, at.key);
     if (
@@ -490,10 +492,6 @@ interface Request {
 export const takesInput = ({ host }: Mounted): boolean =>
   !host.matches('[aria-disabled=true],[contenteditable=false]');
 
-const caretOf = ({ selection }: EditorState): Point | null => {
-  const range = rangeOf(selection);
-  return range && isCollapsed(range) ? range.focus : null;
-};
 /** The completion after an edit. Letters that it starts with are taken from it, and any other change ends it. */
 function follow({ ghost, state }: Held, next: EditorState): Ghost | null {
   if (!ghost || state === next) return ghost;
@@ -542,7 +540,6 @@ function isTaken(editor: Editor): boolean {
 }
 
 const IDLE = {
-  isLoading: false,
   suggestionNodeKey: null,
   suggestionNodes: NONE,
   suggestionText: null,
@@ -550,6 +547,7 @@ const IDLE = {
 /** What the options are when nobody sets them, with nothing going on. */
 export const copilotState = {
   ...IDLE,
+  isLoading: false,
   autoTriggerQuery: ({ editor }) => {
     const block = blockOf(editor);
     return (
@@ -610,19 +608,17 @@ function start(editor: Editor) {
   };
   const hold = (ghost: Ghost | null): void => {
     held = { ghost, state: editor.state };
-    const nodes = ghost?.nodes ?? NONE;
-    if (!ghost || !nodes.length) {
-      const { isLoading: _, ...none } = IDLE;
-      store.set(none);
-      return;
-    }
-    store.set({
-      suggestionNodeKey: ghost.key,
-      suggestionNodes: nodes,
-      suggestionText: nodes
-        .map((node) => plainText(editor.state, node))
-        .join(''),
-    });
+    store.set(
+      ghost?.nodes.length
+        ? {
+            suggestionNodeKey: ghost.key,
+            suggestionNodes: ghost.nodes,
+            suggestionText: ghost.nodes
+              .map((node) => plainText(editor.state, node))
+              .join(''),
+          }
+        : IDLE
+    );
   };
   const endRequest = (): void => {
     stopWaiting?.();
@@ -811,8 +807,7 @@ function start(editor: Editor) {
       if (from.ghost) {
         const ghost = follow(from, after);
         if (!ghost || own?.isDone || isTaken(editor)) reject();
-        else if (ghost.nodes.length || request) hold(ghost);
-        else hold(null);
+        else hold(ghost.nodes.length || request ? ghost : null);
       } else if (own) reject();
       const isMoved = !sameJson(before.selection, after.selection);
       if (isMoved && origin !== 'remote') stopWaiting?.();

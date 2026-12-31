@@ -33,7 +33,7 @@ const mergeVerticalBands = (
 
 /**
  * Collect every non-content vertical page-break zone in layer coordinates when
- * `editable` sits inside a paged `PaginationSurface`: inter-page gutters,
+ * `editable` lies on the pages of `PaginationContent`: inter-page gutters,
  * headers, footers, footnotes, and page top/bottom margin bands.
  */
 export const pageGutterBandsOf = (

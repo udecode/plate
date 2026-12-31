@@ -1,5 +1,4 @@
 import {
-  chainAt,
   componentFacet,
   type DataTransferFormat,
   dataTransferFormatFacet,
@@ -7,7 +6,6 @@ import {
   domElementSpecFacet,
   draw,
   type Editor,
-  elementOf,
   type ElementNode,
   InsertSlice,
   isElementNode,
@@ -17,7 +15,6 @@ import {
   override,
   type Plugin,
   pluginStoreFacet,
-  point,
   provide,
   renderStaticFacet,
   replace,
@@ -27,11 +24,9 @@ import {
   transferFacet,
 } from '../../core';
 import {
-  type PagedFlowIndex,
-  type PagedFlowSnapshot,
+  type PagedFlowSource,
   paginationFlowSource,
-  sameStringSet,
-} from '../../pagination/footnote-host';
+} from '../../core/page-flow';
 import {
   createFootnoteHtmlRules,
   defaultFootnoteTransferFormat,
@@ -50,33 +45,12 @@ import {
 } from './model';
 
 export {
-  clearPendingPagedFootnoteFocus,
-  getPagedFootnoteHostEditor,
   getPagedFootnoteOrdinals,
-  getPendingPagedFootnoteFocus,
-  getProjectedFootnoteTarget,
-  isPagedFootnoteHostActive,
-  type PagedFlowBlockHint,
-  type PagedFlowFootnoteCitation,
-  type PagedFlowIndex,
   type PagedFlowMarker,
-  type PagedFlowSnapshot,
-  type PagedFootnoteItem,
-  type PagedFootnoteRenderContext,
-  type PagedFootnoteRenderer,
+  type PagedFlowSource,
   paginationFlowSource,
-  paginationFootnotesRenderer,
-  type PendingPagedFootnoteFocus,
-  type ProjectedFootnoteTarget,
-  registerPagedFootnoteHostLink,
-  registerProjectedFootnoteTargets,
-  resolveContributedFootnotesRenderer,
-  resolveContributedPaginationFlow,
-  setPagedFootnoteHostActive,
-  setPagedFootnoteOrdinals,
-  setPendingPagedFootnoteFocus,
   subscribePagedFootnoteOrdinals,
-} from '../../pagination/footnote-host';
+} from '../../core/page-flow';
 export * from './commands';
 export type {
   FootnoteAnchor,
@@ -94,86 +68,16 @@ export type {
 } from './model';
 export { formatFootnoteOrdinal } from './model';
 
-/** Model-only footnote citation emitted by `footnotePageFlowIndex` for pagination flow budgets. */
-export type FootnotePageFlowCitation = Readonly<{
-  definitionKey: string;
-  id: string;
-}>;
-/** Model-only per-block footnote flow hint emitted by `footnotePageFlowIndex`. */
-export type FootnotePageFlowBlockHint = Readonly<{
-  footnotes: readonly FootnotePageFlowCitation[];
-}>;
-/** Snapshot produced by `footnotePageFlowIndex`, structurally compatible with `PagedFlowSnapshot`. */
-export type FootnotePageFlowSnapshot = Readonly<{
-  blocks: ReadonlyMap<string, FootnotePageFlowBlockHint>;
-  footnoteDefinitionKeys: ReadonlySet<string>;
-}>;
-
-const EMPTY_FLOW: FootnotePageFlowSnapshot = Object.freeze({
-  blocks: new Map<string, FootnotePageFlowBlockHint>(),
-  footnoteDefinitionKeys: new Set<string>(),
-});
-
-const sameFlow = (
-  prev: PagedFlowSnapshot,
-  next: PagedFlowSnapshot
-): boolean => {
-  if (prev === next) return true;
-  if (
-    !sameStringSet(prev.footnoteDefinitionKeys, next.footnoteDefinitionKeys) ||
-    prev.blocks.size !== next.blocks.size
-  ) {
-    return false;
-  }
-  for (const [key, prevHint] of prev.blocks) {
-    const a = prevHint.footnotes ?? [];
-    const b = next.blocks.get(key)?.footnotes ?? [];
-    if (!next.blocks.has(key) || a.length !== b.length) return false;
-    if (a.some((c, i) => c.definitionKey !== b[i].definitionKey)) return false;
-  }
-  return true;
-};
-
-/** Reactive flow index projecting top-level footnote citations and canonical definition keys. */
-export const footnotePageFlowIndex: PagedFlowIndex = Object.freeze({
-  compute: (ctx: Editor): FootnotePageFlowSnapshot => {
-    const index = collectFootnoteIndex(ctx);
-    if (index.definitions.length === 0) return EMPTY_FLOW;
-    const defKeyByRef = new Map<string, string>();
-    const footnoteDefinitionKeys = new Set<string>();
-    for (const def of index.definitions) {
-      const ref = extractFootnoteRef(def.node);
-      if (ref && !defKeyByRef.has(ref)) {
-        defKeyByRef.set(ref, def.key);
-        footnoteDefinitionKeys.add(def.key);
-      }
-    }
-    if (footnoteDefinitionKeys.size === 0) return EMPTY_FLOW;
-    const byBlock = new Map<string, FootnotePageFlowCitation[]>();
-    const seen = new Map<string, Set<string>>();
-    for (const refEntry of index.references) {
-      const defKey = defKeyByRef.get(extractFootnoteRef(refEntry.node));
-      if (!defKey) continue;
-      const blockKey =
-        chainAt(ctx, point(refEntry.pos, refEntry.root))[0]?.key ??
-        elementOf(ctx, refEntry.key)?.key;
-      if (!blockKey || blockKey === defKey) continue;
-      let blockSeen = seen.get(blockKey);
-      if (!blockSeen) seen.set(blockKey, (blockSeen = new Set()));
-      if (blockSeen.has(defKey)) continue;
-      blockSeen.add(defKey);
-      let list = byBlock.get(blockKey);
-      if (!list) byBlock.set(blockKey, (list = []));
-      list.push(Object.freeze({ definitionKey: defKey, id: defKey }));
-    }
-    const blocks = new Map<string, FootnotePageFlowBlockHint>();
-    for (const [key, list] of byBlock) {
-      blocks.set(key, Object.freeze({ footnotes: Object.freeze(list) }));
-    }
-    return Object.freeze({ blocks, footnoteDefinitionKeys });
-  },
-  equals: sameFlow,
-  name: 'footnote.pageFlow',
+/** Tells pagination which inline elements cite a footnote and which blocks hold one, from each node alone. */
+const flowSource = (refType: string): PagedFlowSource => ({
+  cites: (node) =>
+    isElementNode(node) && (node.type === refType || node.type === 'footnote')
+      ? extractFootnoteRef(node) || undefined
+      : undefined,
+  holds: (node) =>
+    isElementNode(node) && isFootnoteDefinitionType(node.type)
+      ? extractFootnoteRef(node) || undefined
+      : undefined,
 });
 
 const escapeHtmlAttr = (v: string): string =>
@@ -238,7 +142,7 @@ export const FootnotePlugin = definePlugin<FootnotePluginOptions>({
         initialViewState: () => ({}),
         key: 'footnote',
       }),
-      paginationFlowSource.provide(footnotePageFlowIndex, 'footnote'),
+      paginationFlowSource.provide(flowSource(refType)),
       provide(transferFacet, {
         allow: (op, at, state) => {
           if (op !== 'move' || !at) return true;

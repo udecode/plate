@@ -7,6 +7,7 @@ import { CommentsPlugin } from 'platejs/comments/react';
 import type { PagePreset } from 'platejs/pagination';
 import { paginationSetPage } from 'platejs/pagination';
 import {
+  pagedPrint,
   PaginationContent,
   PaginationPlugin,
   usePageLayout,
@@ -290,6 +291,7 @@ function PaginationPagesPanel({ switcher }: { switcher: React.ReactNode }) {
           pageGap: 24,
         },
       }),
+      pagedPrint(),
       slotView('wrapRoot', createPaginationWrap),
     ],
     userId: 'jordan',

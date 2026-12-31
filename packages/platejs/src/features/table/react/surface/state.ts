@@ -190,18 +190,8 @@ export function useSurfaceState(
     if (!tableEl || !wrapperEl) return undefined;
     const tbody = tableEl.tBodies[0];
     if (!tbody) return undefined;
-    let frameId: number | null = null;
     const measure = () => {
       const next = measureTablePageSlicesDom(tableEl, wrapperEl);
-      if (next === null) {
-        if (frameId === null && typeof requestAnimationFrame === 'function') {
-          frameId = requestAnimationFrame(() => {
-            frameId = null;
-            measure();
-          });
-        }
-        return;
-      }
       setPageSlices((prev) =>
         sameTablePageSlicesList(prev, next) ? prev : next
       );
@@ -223,9 +213,6 @@ export function useSurfaceState(
     const stopResize = observeTableElementResize([tableEl, wrapperEl], measure);
     measure();
     return () => {
-      if (frameId !== null && typeof cancelAnimationFrame === 'function') {
-        cancelAnimationFrame(frameId);
-      }
       stopDomWatch();
       stopResize();
     };

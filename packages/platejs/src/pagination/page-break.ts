@@ -14,14 +14,12 @@ import {
   htmlRule,
   insertBlocks,
   isCollapsed,
-  isElementNode,
   keymap,
   nodeSchema,
   override,
   point,
   provide,
   rangeOf,
-  type Reader,
   removeNode,
   renderStaticFacet,
   select,
@@ -30,8 +28,6 @@ import {
   type Shortcuts,
   span,
   split,
-  stateOf,
-  textOf,
   type Transaction,
   widthOf,
 } from '../core';
@@ -71,164 +67,92 @@ const emptyPara = (): ElementNode => ({
 const normRoot = (r?: string): string | undefined =>
   r === 'main' || !r ? undefined : r;
 
-function isVoidType(tx: Transaction, type: string): boolean {
-  return Boolean(tx.state.schema.nodes[type]?.void);
+const isVoid = (tx: Transaction, { node }: Block): boolean =>
+  !!tx.state.schema.nodes[node.type]?.void;
+
+/** The top block at an index of a root. */
+function topBlock(tx: Transaction, index: number, root?: string): Block | null {
+  const { doc } = tx.state;
+  const at = index < 0 ? null : doc.point([index], 0, root);
+  if (!at || at.pos >= doc.size(root)) return null;
+  const [first] = doc.nodes(span(at.pos, at.pos + 1, root));
+  return first ? elementOf(tx, first[0]) : null;
 }
 
-/** Returns all direct top-level element blocks in a root (including void blocks like `page_break`). */
-export function topLevelBlocks(
-  reader: Reader,
-  root?: string
-): readonly Block[] {
-  const state = stateOf(reader);
-  const size = state.doc.size(root);
-  const out: Block[] = [];
-  let cursor = 0;
-  for (const [key, at, node] of state.doc.nodes(span(0, size, root))) {
-    if (!isElementNode(node)) continue;
-    if (at.pos < cursor) continue;
-    const width = widthOf(state, node);
-    out.push({
-      at: at.pos,
-      end: at.pos + Math.max(1, width - 1),
-      key,
-      node,
-      root: at.root,
-      start: at.pos + 1,
-    });
-    cursor = at.pos + width;
+/** The index of a top block in its root, or -1 for a block inside of another one. */
+const indexOf = (tx: Transaction, { at, root }: Block): number => {
+  const path = tx.state.doc.path(point(at, root))?.path;
+  return path?.length === 1 ? path[0] : -1;
+};
+
+/** Where a page break goes: after selected blocks, or where the caret is, which splits its block when it has to. */
+function placeAtSelection(
+  tx: Transaction
+): Readonly<{ index: number; root?: string | undefined }> | null {
+  const selection = selectionOf(tx);
+  if (selection?.kind === 'node') {
+    const last = selection.keys.at(-1);
+    const block = last ? elementOf(tx, last) : null;
+    const index = block ? indexOf(tx, block) : -1;
+    return index < 0 ? null : { index: index + 1, root: block?.root };
   }
-  return out;
+  const held = rangeOf(selection);
+  if (held && !isCollapsed(held)) deleteRange(tx, held);
+  const focus = rangeOf(selectionOf(tx))?.focus;
+  const [top, inner] = focus ? chainAt(tx, focus) : [];
+  if (!focus || !top) return null;
+  const { root } = top;
+  const index = indexOf(tx, top);
+  if (!inner && !isVoid(tx, top)) {
+    if (focus.pos <= top.start) return { index, root };
+    if (focus.pos < top.end) {
+      split(tx);
+      const head = topBlock(tx, index, root);
+      const tail = topBlock(tx, index + 1, root);
+      if (head && tail && top.node.pageBreakAfter === true) {
+        setProps(tx, head.key, { pageBreakAfter: null });
+        setProps(tx, tail.key, { pageBreakAfter: true });
+      }
+      if (tail && top.node.pageBreakBefore === true) {
+        setProps(tx, tail.key, { pageBreakBefore: null });
+      }
+    }
+  }
+  return { index: index + 1, root };
 }
 
 function insertPageBreakTx(
   tx: Transaction,
-  opts?: PageBreakInsertOptions
+  {
+    atIndex,
+    root: name,
+    select: isSelected = true,
+  }: PageBreakInsertOptions = {}
 ): boolean {
   if (!tx.state.schema.nodes[PAGE_BREAK_TYPE]) return false;
-  const sel = selectionOf(tx);
-  const selRange = rangeOf(sel);
-  const root = normRoot(
-    opts?.root ?? (selRange ? selectionRoot(selRange) : undefined)
-  );
-  const shouldSelect = opts?.select !== false;
-
-  const insertAtBlockIndex = (idx: number): boolean => {
-    const blocks = topLevelBlocks(tx, root);
-    if (idx < 0 || idx > blocks.length) return false;
-    const target = blocks[idx];
-    if (target) {
-      insertBlocks(tx, [createBreak()], target.key, 'before');
-    } else {
-      const prev = blocks.at(-1);
-      if (prev) {
-        insertBlocks(tx, [createBreak()], prev.key, 'after');
-      } else {
-        insertBlocks(tx, [createBreak(), emptyPara()], point(0, root));
-      }
-    }
-    const afterBlocks = topLevelBlocks(tx, root);
-    let nextBlock = afterBlocks[idx + 1];
-    if (!nextBlock || isVoidType(tx, nextBlock.node.type)) {
-      const breakBlk = afterBlocks[idx];
-      if (breakBlk) {
-        insertBlocks(tx, [emptyPara()], breakBlk.key, 'after');
-        nextBlock = topLevelBlocks(tx, root)[idx + 1];
-      }
-    }
-    if (shouldSelect && nextBlock) {
-      select(tx, point(nextBlock.start, root));
-    }
-    return true;
-  };
-
-  if (opts?.atIndex !== undefined) {
-    return insertAtBlockIndex(opts.atIndex);
+  const held = rangeOf(selectionOf(tx));
+  const place =
+    atIndex === undefined
+      ? placeAtSelection(tx)
+      : {
+          index: atIndex,
+          root: normRoot(name ?? (held ? selectionRoot(held) : undefined)),
+        };
+  if (!place) return false;
+  const { index, root } = place;
+  const next = topBlock(tx, index, root);
+  const prior = topBlock(tx, index - 1, root);
+  if (next) insertBlocks(tx, [createBreak()], next.key, 'before');
+  else if (prior) insertBlocks(tx, [createBreak()], prior.key, 'after');
+  else if (index) return false;
+  else insertBlocks(tx, [createBreak(), emptyPara()], point(0, root));
+  const added = topBlock(tx, index, root);
+  // A caret has to have a place after the break.
+  if (added && (!next || isVoid(tx, next)) && (prior || next)) {
+    insertBlocks(tx, [emptyPara()], added.key, 'after');
   }
-
-  if (sel?.kind === 'node' && sel.keys.length > 0) {
-    const lastKey = sel.keys.at(-1);
-    const blk = lastKey ? elementOf(tx, lastKey) : null;
-    if (!blk) return false;
-    const blocks = topLevelBlocks(tx, blk.root);
-    const idx = blocks.findIndex((b) => b.key === blk.key);
-    return idx !== -1 ? insertAtBlockIndex(idx + 1) : false;
-  }
-
-  if (!selRange) return false;
-  if (!isCollapsed(selRange)) {
-    deleteRange(tx, selRange);
-  }
-
-  const postRange = rangeOf(selectionOf(tx));
-  if (!postRange) return false;
-  const chain = chainAt(tx, postRange.focus);
-  const topBlock = chain[0];
-  if (!topBlock) return false;
-
-  const blocks = topLevelBlocks(tx, topBlock.root);
-  const idx = blocks.findIndex((b) => b.key === topBlock.key);
-  if (idx === -1) return false;
-
-  if (chain.length > 1) {
-    return insertAtBlockIndex(idx + 1);
-  }
-
-  if (isVoidType(tx, topBlock.node.type)) {
-    return insertAtBlockIndex(idx + 1);
-  }
-
-  const nodeRec = topBlock.node as Readonly<Record<string, unknown>>;
-  const text = textOf(tx, topBlock.key);
-  if (
-    topBlock.node.type === 'paragraph' &&
-    !nodeRec.listType &&
-    !nodeRec.indent &&
-    !nodeRec.pageBreakBefore &&
-    !nodeRec.pageBreakAfter &&
-    text === ''
-  ) {
-    insertBlocks(tx, [createBreak()], topBlock.key, 'before');
-    const nextPara = topLevelBlocks(tx, topBlock.root)[idx + 1];
-    if (shouldSelect && nextPara) {
-      select(tx, point(nextPara.start, topBlock.root));
-    }
-    return true;
-  }
-
-  if (postRange.focus.pos <= topBlock.start) {
-    insertBlocks(tx, [createBreak()], topBlock.key, 'before');
-    const nextPara = topLevelBlocks(tx, topBlock.root)[idx + 1];
-    if (shouldSelect && nextPara) {
-      select(tx, point(nextPara.start, topBlock.root));
-    }
-    return true;
-  }
-
-  if (postRange.focus.pos >= topBlock.end) {
-    return insertAtBlockIndex(idx + 1);
-  }
-
-  const hadAfter = nodeRec.pageBreakAfter === true;
-  const hadBefore = nodeRec.pageBreakBefore === true;
-  split(tx);
-  const afterSplit = topLevelBlocks(tx, topBlock.root);
-  const firstHalf = afterSplit[idx];
-  const secondHalf = afterSplit[idx + 1];
-  if (hadAfter && firstHalf && secondHalf) {
-    setProps(tx, firstHalf.key, { pageBreakAfter: null });
-    setProps(tx, secondHalf.key, { pageBreakAfter: true });
-  }
-  if (hadBefore && secondHalf) {
-    setProps(tx, secondHalf.key, { pageBreakBefore: null });
-  }
-  if (secondHalf) {
-    insertBlocks(tx, [createBreak()], secondHalf.key, 'before');
-    const finalTail = topLevelBlocks(tx, topBlock.root)[idx + 2];
-    if (shouldSelect && finalTail) {
-      select(tx, point(finalTail.start, topBlock.root));
-    }
-  }
+  const after = topBlock(tx, index + 1, root);
+  if (isSelected && after) select(tx, point(after.start, root));
   return true;
 }
 
@@ -333,30 +257,21 @@ export const PageBreakPlugin = definePlugin({
             ...options.shortcuts,
           }),
         ]),
-    override(Delete, ({ input, next, tx }) => {
+    override(Delete, ({ input: { backward }, next, tx }) => {
       const range = rangeOf(selectionOf(tx));
-      if (!range || !isCollapsed(range)) return next();
-      const blk = blockOf(tx, range.focus);
-      if (!blk) return next();
-      const blocks = topLevelBlocks(tx, blk.root);
-      const idx = blocks.findIndex((b) => b.key === blk.key);
-      if (idx === -1) return next();
-
-      const atEdge = input.backward
-        ? range.focus.pos === blk.start
-        : range.focus.pos === blk.end;
-      if (!atEdge) return next();
-
-      const neighborIdx = input.backward ? idx - 1 : idx + 1;
-      const neighbor = blocks[neighborIdx];
-      if (!neighbor || neighbor.node.type !== PAGE_BREAK_TYPE) return next();
-
-      const removedWidth = widthOf(tx.state, neighbor.node);
-      removeNode(tx, neighbor.key);
-      const nextPos = input.backward
-        ? Math.max(0, blk.start - removedWidth)
-        : blk.end;
-      select(tx, point(nextPos, blk.root));
+      const block =
+        range && isCollapsed(range) ? blockOf(tx, range.focus) : null;
+      if (!block) return next();
+      const edge = backward ? block.start : block.end;
+      const index = range?.focus.pos === edge ? indexOf(tx, block) : -1;
+      const beside =
+        index < 0
+          ? null
+          : topBlock(tx, index + (backward ? -1 : 1), block.root);
+      if (beside?.node.type !== PAGE_BREAK_TYPE) return next();
+      const width = backward ? widthOf(tx.state, beside.node) : 0;
+      removeNode(tx, beside.key);
+      select(tx, point(edge - width, block.root));
       return true;
     }),
   ],

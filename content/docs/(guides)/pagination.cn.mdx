@@ -134,8 +134,7 @@ export const PaginationKit = [
   `paginationSetPageGap(editor, px)` 更新视图本地的展示状态，不会修改文档。
 
 `usePageLayout()` 读取 `<EditorRoot>` 内主挂载可编辑区域的已提交
-`PageLayoutSnapshot`；当多个编辑器共享同一棵树时，也可传入显式的 `editableRef`
-以读取特定表面。分页禁用时返回 `null`。
+`PageLayoutSnapshot`。分页禁用时返回 `null`。
 
 ## 表格与块流
 
@@ -144,10 +143,7 @@ export const PaginationKit = [
 其推至下一页的内容起始处（兼容严格的 `style-src 'self'` CSP 与原生
 `@media print`）。
 
-表格按行跨页拆分。在自定义表格行组件内部，调用 `platejs/pagination/react` 中
-的 `useTableRowPageBreak(element)`，即可在位于新页开头的行前渲染一个由 React
-管理的占位 `<tr>`。Plate UI 中复制的 `TableRowElement` 会自动接入此能力，并
-恢复每页续接第一行的顶部边框。
+表格按行跨页拆分。
 
 ## 嵌套 root 与 SSR
 
@@ -162,8 +158,8 @@ export const PaginationKit = [
 ### `platejs/pagination`
 
 - `pageSettingsCodec`：用于持久化经校验 `PageSettings` 值的 codec。
-- `PagePreset`、`PageMargins`、`PageSettings`、`PageSettingsJson`、
-  `PageSettingsSource`、`PageRect`、`PageLayoutPage`、`PageLayoutSnapshot`。
+- `PagePreset`、`PageMargins`、`PageSettings`、`PageRect`、`PageLayoutPage`、
+  `PageLayoutSnapshot`。
 
 ### `platejs/pagination/react`
 
@@ -171,9 +167,8 @@ export const PaginationKit = [
   `PaginationContent` 包裹器的插件。
 - `PaginationContent`：`slots.wrapContent` 组件，接收 `renderPage`、
   `renderHeader`、`renderFooter`、`page`、`className` 与 `style`。
-- `usePageLayout(editableRef?)`：订阅宿主已提交的 `PageLayoutSnapshot`（禁用时
+- `usePageLayout()`：订阅宿主已提交的 `PageLayoutSnapshot`（禁用时
   为 `null`）。
-- `useTableRowPageBreak(element)`：返回从新页开始的表格行元素的占位高度（像素）。
 
 ## Pro 与 Business
 

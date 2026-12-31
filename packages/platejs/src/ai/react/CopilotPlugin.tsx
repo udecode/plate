@@ -13,6 +13,7 @@ import {
   definePlugin,
   type Editor,
   editorOf,
+  facet,
   keymap,
   lifecycleFacet,
   type NodeKey,
@@ -21,6 +22,7 @@ import {
   slotFacet,
   type Transaction,
 } from '../../core';
+import { aimFacet } from '../../core/facets';
 import { domEvents, type Mounted } from '../../dom';
 import { caretBox } from '../../dom/focus';
 import type { SlotProps } from '../../react';
@@ -91,10 +93,15 @@ function placeGhost(box: HTMLElement, mounted: Mounted): void {
   const place = at && view.toDOM(at);
   if (!place) return;
   const caret = caretBox(mounted, at.pos, true);
-  // Only what the view and the scrollers around it show counts. The page itself scrolls as a whole.
+  // Text that lies on pages goes on inside of the page that it is drawn on.
+  const page = facet(editor, aimFacet)?.(host)?.area?.(at) ?? {
+    top: -1e9,
+    bottom: 1e9,
+    aside: 0,
+  };
+  let { top, bottom } = page;
+  // Only what the view and the scrollers around it show counts. The browser's page itself scrolls as a whole.
   let { left, right } = host.getBoundingClientRect();
-  let top = -1e9;
-  let bottom = 1e9;
   for (
     let around: HTMLElement | null = host;
     around && around !== host.ownerDocument.body;
@@ -122,7 +129,7 @@ function placeGhost(box: HTMLElement, mounted: Mounted): void {
   const read = (name: 'lineHeight' | 'paddingLeft' | 'paddingRight') =>
     Number.parseFloat(type[name]) * scale;
   const px = (size: number) => `${size / scale}px`;
-  const inside = area.left + block.clientLeft * scale;
+  const inside = area.left + block.clientLeft * scale + page.aside;
   left = Math.max(left, inside + read('paddingLeft'));
   right = Math.min(
     right,
@@ -178,7 +185,6 @@ function CopilotOverlay({ editor, mounted }: SlotProps) {
       switches.observe(host, {
         attributeFilter: ['aria-disabled', 'contenteditable'],
         attributeOldValue: true,
-        attributes: true,
       });
       const win = host.ownerDocument.defaultView as typeof globalThis;
       const sizes = new win.ResizeObserver(place);

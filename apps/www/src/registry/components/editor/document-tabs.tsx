@@ -49,6 +49,7 @@ import {
 } from 'platejs/labs/workspace/document-tabs';
 import { MarkdownPlugin, serializeMarkdown } from 'platejs/markdown';
 import {
+  pagedPrint,
   PaginationContent,
   PaginationPlugin,
   usePageLayout,
@@ -138,13 +139,11 @@ export function useDocumentTabs(): DocumentTabsContextValue {
 }
 
 /**
- * Stable module-level `slots.wrapContent` component for `PaginationPlugin`
- * inside `<DocumentTabsWorkspace>`. Keeps `<Editable>` mounted across
- * Pageless <-> Paged switches and paginates only `'main'` and `'tab:*'` roots.
+ * Slot `wrapRoot` for `PaginationPlugin` inside `<DocumentTabsWorkspace>`: shows
+ * only the `'main'` and `'tab:*'` roots on pages.
  */
 export function DocumentTabPaginationContent({ children }: SlotProps) {
-  const tabsCtx = React.useContext(DocumentTabsContext);
-  const activeTab = tabsCtx?.activeTab;
+  const activeTab = React.useContext(DocumentTabsContext)?.activeTab;
 
   return (
     <PaginationContent
@@ -169,6 +168,7 @@ export const DocumentTabsKit = [
       pageGap: 24,
     },
   }),
+  pagedPrint(),
   slotView('wrapRoot', DocumentTabPaginationContent),
 ];
 

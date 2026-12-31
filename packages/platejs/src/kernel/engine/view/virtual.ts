@@ -155,6 +155,10 @@ export class VirtualViewport extends Viewport {
     const { win, signal } = view;
     // The view keeps the rows still itself.
     this.host.style.overflowAnchor = 'none';
+    // The renderer skips gaps, so the next view of the same element would keep them.
+    signal.addEventListener('abort', () => {
+      for (const el of this.#gaps) el.remove();
+    });
     // The browser prints what is on the page. Rows have other heights there, so the first one waits for the screen.
     this.#isFull = onPaper(win, signal, (isOn) => {
       this.#isFull = isOn;
@@ -407,5 +411,6 @@ export class VirtualViewport extends Viewport {
       if (!this.#watched.has(el)) observer.observe(el, { box: 'border-box' });
     }
     this.#watched = hosts;
+    this.#policy.watch?.(observer, hosts);
   }
 }

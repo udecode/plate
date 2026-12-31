@@ -235,7 +235,7 @@ export function EditorRoot({
     [editor, outer, root]
   );
   const readOnly = ownReadOnly ?? !!around?.readOnly;
-  const view = useMemo(() => ({ mounted: null, readOnly }), [readOnly]);
+  const view = useMemo(() => ({ readOnly }), [readOnly]);
   const shared = useContext(ActiveContext);
   const ownActive = useMemo(() => createActive(scope), [scope]);
   const active = shared ?? ownActive;

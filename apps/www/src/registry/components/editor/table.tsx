@@ -2715,100 +2715,30 @@ export function TableActiveOverlay() {
   return <ActiveTableOverlay />;
 }
 
+/** Leaves out the space between pages, which lies above the text of each row that starts a page. */
 function buildTableScrollFadeMask(
-  frameEl: HTMLElement,
   wrapperEl: HTMLElement,
   table: HTMLTableElement
 ): string {
-  const sections: HTMLTableSectionElement[] = [];
+  const origin = wrapperEl.getBoundingClientRect();
+  const scale = origin.height / wrapperEl.offsetHeight || 1;
+  const stops = [...table.rows].flatMap((row) => {
+    const start = row.querySelector<HTMLElement>('[data-page-row]');
 
-  if (table.tHead) sections.push(table.tHead);
-  for (const tbody of table.tBodies) sections.push(tbody);
-  if (sections.length === 0) return '';
+    if (!start) return [];
 
-  let hasGapRow = false;
+    const top = (row.getBoundingClientRect().top - origin.top) / scale;
+    const bottom = top + Number(start.dataset.pageSpace);
 
-  for (const section of sections) {
-    for (const node of section.children) {
-      if (
-        node instanceof HTMLTableRowElement &&
-        node.getAttribute('data-editor-page-gap-row') === 'true'
-      ) {
-        hasGapRow = true;
-        break;
-      }
-    }
-    if (hasGapRow) break;
-  }
+    return [
+      `#000 ${top}px`,
+      `transparent ${top}px`,
+      `transparent ${bottom}px`,
+      `#000 ${bottom}px`,
+    ];
+  });
 
-  if (!hasGapRow) return '';
-
-  const frameRect = frameEl.getBoundingClientRect();
-  const wrapperRect = wrapperEl.getBoundingClientRect();
-  const scaleY =
-    wrapperEl.offsetHeight > 0 && wrapperRect.height > 0
-      ? wrapperRect.height / wrapperEl.offsetHeight
-      : 1;
-  const safeScaleY = scaleY > 0.01 ? scaleY : 1;
-  const beforeTop = Number.parseFloat(
-    getComputedStyle(frameEl, '::before').top
-  );
-  const originTop = Number.isFinite(beforeTop)
-    ? frameRect.top + beforeTop * safeScaleY
-    : wrapperRect.top;
-
-  const slices: Array<{ bottom: number; top: number }> = [];
-  let currentTop: number | null = null;
-  let currentBottom = 0;
-
-  const flush = () => {
-    if (currentTop === null || currentBottom <= currentTop + 0.5) return;
-    slices.push({
-      bottom: Math.round(currentBottom * 100) / 100,
-      top: Math.round(currentTop * 100) / 100,
-    });
-    currentTop = null;
-    currentBottom = 0;
-  };
-
-  for (const section of sections) {
-    for (const node of section.children) {
-      if (!(node instanceof HTMLTableRowElement)) continue;
-      if (node.getAttribute('data-editor-page-gap-row') === 'true') {
-        if (node.getBoundingClientRect().height > 0.5) flush();
-        continue;
-      }
-      const rect = node.getBoundingClientRect();
-
-      if (rect.height <= 0) continue;
-      const top = Math.max(0, (rect.top - originTop) / safeScaleY);
-      const bottom = Math.max(top, (rect.bottom - originTop) / safeScaleY);
-
-      if (currentTop === null) {
-        currentTop = top;
-        currentBottom = bottom;
-      } else {
-        currentTop = Math.min(currentTop, top);
-        currentBottom = Math.max(currentBottom, bottom);
-      }
-    }
-  }
-  flush();
-
-  if (slices.length <= 1) return '';
-
-  const stops: string[] = [];
-
-  for (const slice of slices) {
-    stops.push(
-      `transparent ${slice.top}px`,
-      `#000 ${slice.top}px`,
-      `#000 ${slice.bottom}px`,
-      `transparent ${slice.bottom}px`
-    );
-  }
-
-  return `linear-gradient(to bottom, ${stops.join(', ')})`;
+  return stops.length ? `linear-gradient(to bottom, ${stops.join(', ')})` : '';
 }
 
 function useTableScrollIndicators(editor: Editor) {
@@ -2887,7 +2817,7 @@ function useTableScrollIndicators(editor: Editor) {
           table &&
           wrapperEl &&
           root.getAttribute('data-editor-paged') === 'true'
-            ? buildTableScrollFadeMask(frameEl, wrapperEl, table)
+            ? buildTableScrollFadeMask(wrapperEl, table)
             : '';
         const currentMask = frameEl.style.getPropertyValue(
           '--table-scroll-fade-mask'
@@ -2903,10 +2833,6 @@ function useTableScrollIndicators(editor: Editor) {
       }
     };
     const sync = () => {
-      if (root.getAttribute('data-editor-pagination-measuring') === 'true') {
-        scheduleSync();
-        return;
-      }
       for (const el of observed) {
         if (el.isConnected) continue;
         observed.delete(el);
@@ -2959,12 +2885,7 @@ function useTableScrollIndicators(editor: Editor) {
     const mutationObserver = new MutationObserver(scheduleSync);
 
     mutationObserver.observe(root, {
-      attributeFilter: [
-        'style',
-        'data-table-fit-width',
-        'data-editor-paged',
-        'data-editor-pagination-measuring',
-      ],
+      attributeFilter: ['style', 'data-table-fit-width', 'data-editor-paged'],
       attributes: true,
       childList: true,
       subtree: true,

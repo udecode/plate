@@ -53,8 +53,10 @@ import {
   isSafeCoverImageUrl,
   projectPageSettingsFromSectionBreaks,
   resolvePageHeaderFooterRoots,
-  resolvePageNumberDisplay,
   type PageChromeSectionBreakEntry,
+} from 'platejs/page-chrome';
+import {
+  resolvePageNumberDisplay,
   DEFAULT_PAGE_SETTINGS,
   PAGE_PRESETS,
   PageBreakPlugin,
@@ -69,12 +71,14 @@ import {
 } from 'platejs/pagination';
 import {
   type PageBox,
+  pagedPrint,
   PageOverlay,
   type PageOverlayProps,
   type PaginationContentProps,
   type PaginationRenderPageProps,
   PaginationContent,
   PaginationPlugin,
+  spreadKeys,
   useIsInsidePagination,
   useLayoutIntrospector,
   usePageLayout,
@@ -1095,44 +1099,17 @@ export type PageChromeContentProps = PaginationContentProps &
   }>;
 
 /**
- * `PaginationPlugin` `wrapContent` slot: Paged headers/footers with one
- * editable story at a time, watermark, line numbers, and Pageless width and
- * cover. Sections re-derive from `sectionBreak` blocks on every edit.
+ * Slot `wrapRoot` for `PaginationPlugin`: headers and footers, one of them
+ * editable at a time, watermark, line numbers, and Pageless width and cover.
  */
-export function PageChromeContent({
-  children,
-  constrainPagelessWidth = true,
-  extraStyle,
-  fitToContainer = true,
-  matchRoot,
-  pageColor,
-  pageSurfaceClassName,
-  pageSurfaceProps,
-  renderOverlay,
-  ...rest
-}: PageChromeContentProps) {
+export function PageChromeContent(props: PageChromeContentProps) {
   const insidePagination = useIsInsidePagination();
-  const currentRoot = 'main';
-  const isMatched = matchRoot ? matchRoot(currentRoot) : currentRoot === 'main';
 
-  if (insidePagination || !isMatched) return <>{children}</>;
+  if (insidePagination || props.matchRoot?.('main') === false) {
+    return <>{props.children}</>;
+  }
 
-  return (
-    <PageChromeMainContent
-      {...rest}
-      constrainPagelessWidth={constrainPagelessWidth}
-      currentRoot={currentRoot}
-      extraStyle={extraStyle}
-      fitToContainer={fitToContainer}
-      matchRoot={matchRoot}
-      pageColor={pageColor}
-      pageSurfaceClassName={pageSurfaceClassName}
-      pageSurfaceProps={pageSurfaceProps}
-      renderOverlay={renderOverlay}
-    >
-      {children}
-    </PageChromeMainContent>
-  );
+  return <PageChromeMainContent {...props} currentRoot="main" />;
 }
 
 function PageChromeMainContent({
@@ -1202,8 +1179,8 @@ function PageChromeMainContent({
       style={containerStyle}
     >
       <style>{PAGE_CHROME_PRINT_CSS}</style>
-      <style>{`@media screen { [data-slot="page-chrome-content"][data-story-editing] [data-editor-paged-id] { opacity: 0.55; transition: opacity 150ms ease; } [data-slot="page-chrome-content"][data-print-layout="false"] [data-editor-page-surface="true"] { box-shadow: none !important; border-bottom: 1px dashed var(--border, #cbd5e1) !important; } [data-slot="page-chrome-content"][data-print-layout="false"] [data-editor-page-gutter] { background: transparent !important; } }${extraStyle ? `\n${extraStyle}` : ''}`}</style>
-      <style data-slot="page-chrome-print-style">{printCss}</style>
+      <style>{`@media screen { [data-slot="page-chrome-content"][data-story-editing] [data-editor][data-editor-paged] { opacity: 0.55; transition: opacity 150ms ease; } [data-slot="page-chrome-content"][data-print-layout="false"] [data-editor-page-surface="true"] { box-shadow: none !important; border-bottom: 1px dashed var(--border, #cbd5e1) !important; } [data-slot="page-chrome-content"][data-print-layout="false"] [data-editor-page-gutter] { background: transparent !important; } }${extraStyle ? `\n${extraStyle}` : ''}`}</style>
+      {!paged && <style data-slot="page-chrome-print-style">{printCss}</style>}
       {!paged && cover && isSafeCoverImageUrl(cover.url) ? (
         // oxlint-disable-next-line nextjs/no-img-element -- Copied UI renders the vetted cover URL without the Next image loader.
         <img
@@ -1223,7 +1200,6 @@ function PageChromeMainContent({
         fitToContainer={fitToContainer}
         matchRoot={matchRoot}
         page={page}
-        printPageRule={false}
         renderFooter={(props) => (
           <PageChromeStoryBand area="footer" props={props} />
         )}
@@ -2001,6 +1977,8 @@ export const PageChromeKit = [
     component: PageBreakElement,
     type: PageBreakPlugin.key,
   }),
+  pagedPrint(),
+  spreadKeys(),
   PageFlowPlugin,
   BookmarkPlugin,
   InlineCaptionPlugin,

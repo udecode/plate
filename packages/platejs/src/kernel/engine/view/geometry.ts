@@ -9,7 +9,7 @@ export function selection(host: HTMLElement) {
   const tree = host.getRootNode() as ShadowRoot & {
     getSelection?(): Selection | null;
   };
-  return tree.getSelection?.() ?? host.ownerDocument.getSelection?.() ?? null;
+  return tree.getSelection?.() ?? host.ownerDocument.getSelection?.();
 }
 type End = readonly [node: Node, offset: number];
 /** Where the browser's selection starts and ends, when an element holds all of it. */
@@ -59,21 +59,24 @@ export function active(host: HTMLElement) {
 /** A caret after the last character of a text stays in that text, not at the start of the next one. */
 export const sideOf = (node: Node, offset: number) =>
   offset && offset === node.nodeValue?.length ? -1 : 1;
-export function hit(draw: Renderer, x: number, y: number) {
-  const doc = draw.host.ownerDocument;
-  const tree = draw.host.getRootNode() as ShadowRoot;
-  const caret = doc.caretPositionFromPoint?.(
-    x,
-    y,
-    tree.host ? { shadowRoots: [tree] } : {}
-  );
-  const webkit: { caretRangeFromPoint?(x: number, y: number): Range | null } =
-    doc;
-  const range = caret ? null : webkit.caretRangeFromPoint?.(x, y);
+/** The place that the browser finds at a point, when it is in an element. */
+export function placeAt(
+  host: HTMLElement,
+  x: number,
+  y: number
+): readonly [Node, number] | null {
+  const doc: Partial<Pick<Document, 'caretPositionFromPoint'>> & {
+    caretRangeFromPoint?(x: number, y: number): Range | null;
+  } = host.ownerDocument;
+  const tree = host.getRootNode() as ShadowRoot;
+  const caret = doc.caretPositionFromPoint?.(x, y, {
+    shadowRoots: tree.host ? [tree] : [],
+  });
+  const range = caret ? null : doc.caretRangeFromPoint?.(x, y);
   const node = caret?.offsetNode ?? range?.startContainer;
-  if (!node || !draw.host.contains(node)) return null;
-  const offset = caret?.offset ?? range?.startOffset ?? 0;
-  return draw.fromDOM(node, offset, sideOf(node, offset));
+  return node && host.contains(node)
+    ? [node, caret?.offset ?? range?.startOffset ?? 0]
+    : null;
 }
 
 type Edges = Pick<DOMRectReadOnly, 'bottom' | 'left' | 'right' | 'top'>;

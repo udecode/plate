@@ -188,7 +188,7 @@ Large-scale Plate apps tune four independent axes instead of reaching for one kn
 | --- | --- | --- | --- |
 | **1. Surface / host** | `<EditorRoot><PlateView /></EditorRoot>` for a single full editor with toolbars/chrome | Bare `<Plate editor={editor}><PlateView /></Plate>` (100+ editor grids/feeds, skips `<EditorRoot>` overhead) or `mountEditor` (`platejs/dom`, zero React) | [Editor Configuration](/docs/editor#choosing-a-host-and-view-features), [DOM API](/docs/api/dom#framework-free-dom-mount) |
 | **2. Node rendering (`nodeView`)** | `nodeView({ type, spec })` for styled blocks | `nodeView({ type, component })` for blocks with hooks or interactive controls | [Choose a rendering tier](/docs/plugin-components#choose-a-rendering-tier) |
-| **3. Large-doc DOM windowing** | No `virtual` prop below 500 blocks: every block is on the page | `virtual={virtual({ estimate: 32, overscan: 4 })}` on `<PlateView>` or the copied `<Editor>` for scrollable or paged documents of 500 or more blocks | [Usage](#usage), [Pagination](/docs/pagination#scaling-long-paged-documents) |
+| **3. Large-doc DOM windowing** | No `virtual` prop below 500 blocks: every block is on the page | `virtual={virtual({ estimate: 32, overscan: 4 })}` on `<PlateView>` or the copied `<Editor>` for scrollable documents of 500 or more blocks, and `virtual={pagedRows()}` for paged ones | [Usage](#usage), [Pagination](/docs/pagination#scaling-long-paged-documents) |
 | **4. React subscriptions** | `useEditorSelector(fn, { dependsOn })` and `useNodeSelection({ mode })` | Separate `usePluginStore` (`initialState`) from `useViewStore` (`initialViewState`) and `pluginStoreFacet` | [React Hooks](/docs/api/react-hooks) |
 
 ## Multiple editors and benchmarks

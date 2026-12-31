@@ -1031,24 +1031,19 @@
         {
           "items": [
             {
+              "id": "PAG-08",
+              "text": "Pageless and Paged keep the editor, the caret, and the next letters"
+            },
+            {
               "id": "PAG-03",
               "text": "Pagination demo supports live typing, Enter split, undo reflow, control clicks, and print media cleanly"
+            },
+            {
+              "id": "PAG-01",
+              "text": "Typing in a paragraph leaves all page breaks alone"
             }
           ],
           "title": "L2: pagination, TOC, and footnotes black-box journeys"
-        },
-        {
-          "items": [
-            {
-              "id": "PAG-01",
-              "text": "Syncs and shifts 1,000 page breaks with 1 root replaceSync and zero per-break stylesheet rules"
-            },
-            {
-              "id": "PAG-08",
-              "text": "Toggling paged/pageless stylesheets keeps base sheet clean and emits zero spacer rows in static copy"
-            }
-          ],
-          "title": "Verified behavior"
         }
       ]
     },

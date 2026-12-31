@@ -23,13 +23,13 @@
   "include": ["../src/page-chrome/**/*"],
   "references": [
     {
-      "path": "./edge-crypto.json"
+      "path": "./core.json"
     },
     {
       "path": "./engine-kit.json"
     },
     {
-      "path": "./pagination-core.json"
+      "path": "./pagination.json"
     }
   ]
 }

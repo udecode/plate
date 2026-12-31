@@ -105,7 +105,8 @@ editor.update((tx) => toggleMark(tx, 'bold'));
 | `platejs/react` | React runtime (`Plate`, `PlateView`, `useCreateEditor`, `nodeView`) and standard React plugins |
 | `platejs/static` | Server-safe static rendering (`EditorStatic`, `renderStaticHtml`) without React client hooks |
 | `platejs/table` | Tables (`TablePlugin`, `TableRowPlugin`, `TableCellPlugin`) and React bindings in `platejs/table/react` |
-| `platejs/pagination` | Real multi-page layout and page chrome (`pageSettingsCodec`), with React layout components in `platejs/pagination/react` |
+| `platejs/pagination` | Page settings (`pageSettingsCodec`) and page breaks, with real multi-page layout in `platejs/pagination/react` |
+| `platejs/page-chrome` | Watermarks, line numbers, captions, cross-references, section breaks, and page print compilers |
 | `platejs/markdown` | Markdown parsing and serialization (`parseMarkdown`, `serializeMarkdown`, `MarkdownPlugin`) |
 | `platejs/html` | Universal HTML parsing and serialization (`HtmlPlugin`, `parseHtml`, `serializeHtml`) across browser, Node.js, and Workers |
 | `platejs/docx` | Word DOCX import and export (`importDocx`, `exportDocx`), plus clipboard paste in `platejs/docx/paste` |

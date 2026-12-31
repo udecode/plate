@@ -1,29 +1,35 @@
-import type { Json } from '../core';
+import type { Json, Point } from '../core';
+import { isRecord } from '../internal/engine-kit';
 
 /** Document field key storing persisted page layout settings. */
 export const PAGE_SETTINGS_FIELD_KEY = 'layout.page';
 /** Default vertical pixel gap rendered between consecutive pages. */
 export const DEFAULT_PAGE_GAP = 24;
-/** Maximum pagination convergence passes allowed during layout introspection. */
-export const MAX_LAYOUT_INTROSPECTION_ITERS = 6;
 
-/** All 11 Google Docs paper size presets supported by pagination. */
-export const PAGE_PRESETS = [
-  'letter',
-  'tabloid',
-  'legal',
-  'statement',
-  'executive',
-  'folio',
-  'a3',
-  'a4',
-  'a5',
-  'b4',
-  'b5',
-] as const;
+/** The width and the height of each paper in CSS pixels, upright. */
+const PAPER = {
+  letter: [816, 1056],
+  tabloid: [1056, 1632],
+  legal: [816, 1344],
+  statement: [528, 816],
+  executive: [696, 1008],
+  folio: [816, 1248],
+  a3: [1123, 1587],
+  a4: [794, 1123],
+  a5: [559, 794],
+  b4: [945, 1334],
+  b5: [665, 945],
+} as const;
 
 /** Standard paper size preset identifier. */
-export type PagePreset = (typeof PAGE_PRESETS)[number];
+export type PagePreset = keyof typeof PAPER;
+/** All 11 Google Docs paper size presets supported by pagination. */
+export const PAGE_PRESETS: readonly PagePreset[] =
+  /*#__PURE__*/
+  Object.freeze(
+    /*#__PURE__*/
+    Object.keys(PAPER) as PagePreset[]
+  );
 /** Page orientation controlling width and height swapping. */
 export type PageOrientation = 'landscape' | 'portrait';
 /** Column balancing mode for multi-column sections. */
@@ -107,13 +113,6 @@ export type PageSettings = Readonly<{
   sections?: readonly PageSectionSettings[];
   size?: PageSizePx;
 }>;
-
-/** JSON-serializable representation of `PageSettings`. */
-export type PageSettingsJson = Readonly<{
-  [key: string]: Json;
-  margins: PageMargins;
-  preset: PagePreset;
-}>;
 /** Axis-aligned rectangle in page or viewport pixel coordinates. */
 export type PageRect = Readonly<{
   height: number;
@@ -122,31 +121,13 @@ export type PageRect = Readonly<{
   width: number;
 }>;
 
-/** Measured viewport and content box geometry for one rendered page. */
-export type PageBox = Readonly<{
-  clipRect?: PageRect | null;
-  contentRect: PageRect;
-  effectiveScale?: number;
-  margins?: NormalizedPageMargins;
-  mode?: 'paged' | 'pageless';
-  pageIndex: number;
-  pageRect: PageRect;
-  scaleX?: number;
-  scaleY?: number;
-  trapped?: boolean;
-  visibleContentRect?: PageRect | null;
-  visiblePageRect?: PageRect | null;
-}>;
-
-/** Column geometry box within a multi-column page band. */
+/** One column of a page with several. */
 export type PageLayoutColumn = Readonly<{
-  bandIndex: number;
   columnIndex: number;
   rect: PageRect;
 }>;
 /** Vertical rule coordinates drawn between adjacent columns on a page. */
 export type PageLayoutColumnSeparator = Readonly<{
-  bandIndex: number;
   height: number;
   top: number;
   x: number;
@@ -167,48 +148,54 @@ export type PageBlockLocation = Readonly<{
   sectionPageIndex: number;
 }>;
 
-/** Read-only query interface for resolved page counts, block locations, and running markers. */
+/** Geometry, section, columns and footnotes of one laid-out page. Every length is in unscaled CSS pixels. */
+export type PageLayoutPage = Readonly<{
+  columns?: readonly PageLayoutColumn[] | undefined;
+  columnSeparators?: readonly PageLayoutColumnSeparator[] | undefined;
+  contentRect: PageRect;
+  footnotes?: readonly PagePlacedFootnote[];
+  height: number;
+  index: number;
+  /** Left edge of the page on the desk. */
+  left: number;
+  sectionIndex: number;
+  sectionPageIndex: number;
+  /** The row of pages that this one lies in when pages face each other. */
+  spreadIndex?: number | undefined;
+  top: number;
+  width: number;
+}>;
+
+/** Answers where pages and blocks lie, from the layout alone. It never reads the DOM. */
 export type LayoutIntrospector = Readonly<{
-  converged: boolean;
-  ensureSettled?: (options?: {
-    readonly signal?: { readonly aborted: boolean };
-  }) => Promise<PageLayoutSnapshot>;
+  /** The printed number of a page, or null for a page that does not exist. */
   getDisplayPageNumber: (pageIndex: number) => number | null;
   getPageOfBlock: (key: string) => PageBlockLocation | null;
+  /** The first or the last value that the blocks of a page have for a running header or footer. */
   getRunningMarker: (
     pageIndex: number,
     kind: string,
     policy?: PageRunningMarkerPolicy
   ) => string | null;
-  iterations: number;
   pageCount: number;
+  /** The index of the page that a place in the document is drawn on. */
+  pageOfPoint: (point: Point) => number | null;
+  /** The unscaled box of a page on the desk. */
+  rectOf: (pageIndex: number) => PageRect | null;
 }>;
 
-/** Geometry, section metadata, columns, and footnotes for a single laid-out page. */
-export type PageLayoutPage = Readonly<{
-  bodyRect?: PageRect;
-  columns?: readonly PageLayoutColumn[];
-  columnSeparators?: readonly PageLayoutColumnSeparator[];
-  contentRect: PageRect;
-  footnoteRect?: PageRect;
-  footnotes?: readonly PagePlacedFootnote[];
-  height: number;
-  index: number;
-  sectionIndex: number;
-  sectionPageIndex: number;
-  top: number;
-  width: number;
-}>;
-
-/** Complete pagination layout snapshot emitted after a layout pass. */
+/** All pages of a document as they lie on the desk. */
 export type PageLayoutSnapshot = Readonly<{
-  converged: boolean;
-  iterations: number;
   pageCount: number;
   pageGap: number;
+  /** The index of the page that a place in the document is drawn on. */
+  pageOfPoint: (point: Point) => number | null;
   pages: readonly PageLayoutPage[];
-  settled: boolean;
+  /** The unscaled box of a page on the desk. */
+  rectOf: (pageIndex: number) => PageRect | null;
   settings: PageSettings;
+  /** How many screen pixels a CSS pixel of a page takes. */
+  zoom: number;
 }>;
 
 /** Measured header and footer chrome heights used to expand effective page margins. */
@@ -216,14 +203,11 @@ export type ChromeMarginInsets = Readonly<{
   footerHeight?: number;
   headerHeight?: number;
 }>;
-/** Resolved pixel dimensions, margins, content box, and vertical stride for a page. */
-export type ResolvedPageMetrics = Readonly<{
+type ResolvedPageMetrics = Readonly<{
   contentHeight: number;
   contentWidth: number;
   margins: NormalizedPageMargins;
-  pageGap: number;
   pageHeight: number;
-  pageStride: number;
   pageWidth: number;
 }>;
 /** Resolved page number value and placement metadata for rendering page chrome. */
@@ -235,244 +219,103 @@ export type ResolvedPageNumberDisplay = Readonly<{
   startAt: number;
 }>;
 
-/** Per-pass and total budget limits for layout-driven page insertions. */
-export type PageInsertionBudget = Readonly<{
-  maxInsertionsPerPass?: number;
-  maxPasses?: number;
-}>;
-/** Pagination break and keep constraints attached to a flow block. */
-export type PageBlockFlowHint = Readonly<{
-  breakAfter?: boolean;
-  breakBefore?: boolean;
-  keepTogether?: boolean;
-  keepWithNext?: boolean;
-}>;
-/** Footnote citation reference declared on a flow block. */
-export type PageBlockFootnoteCitation = Readonly<{
-  definitionKey: string;
-  height?: number;
-  ref: string;
-}>;
-/** Block-level flow hints, citations, and optional height override for pagination. */
-export type PageFlowBlock = Readonly<{
-  blockKey: string;
-  citations?: readonly PageBlockFootnoteCitation[];
-  flow?: PageBlockFlowHint;
-  height?: number;
-}>;
-/** Standalone footnote entry supplied in a `PageFlowSnapshot`. */
-export type PageFlowFootnote = Readonly<{
-  height?: number;
-  id: string;
-  originBlockKey?: string;
-}>;
-/** Running marker emitted by a block for page header and footer lookup. */
-export type PageFlowMarker = Readonly<{
-  blockKey: string;
-  kind: string;
-  value: string;
-}>;
-/** Snapshot of block flow hints, footnotes, and running markers fed into pagination. */
-export type PageFlowSnapshot = Readonly<{
-  blocks?: readonly PageFlowBlock[];
-  footnotes?: readonly PageFlowFootnote[];
-  markers?: readonly PageFlowMarker[];
-}>;
-/** Static snapshot or getter supplying pagination flow hints and markers. */
-export type PageFlowSource =
-  | PageFlowSnapshot
-  | (() => PageFlowSnapshot | null | undefined);
-/** Minimal state-field descriptor accepted as a `PageSettingsSource`. */
-export type PageSettingsStateField = Readonly<{
-  initial: () => PageSettings;
-  key: string;
-}>;
-/** Static settings, state field, or getter supplying active `PageSettings`. */
-export type PageSettingsSource =
-  | PageSettings
-  | PageSettingsStateField
-  | (() => PageSettings | null | undefined);
-/** Section break boundary pairing a top-level block index with optional section overrides. */
-export type PageSectionBreakEntry = Readonly<{
-  blockIndex: number;
-  override?: PageSectionOverride | null;
-}>;
-
 /** Default US Letter page settings with 72px margins. */
 export const DEFAULT_PAGE_SETTINGS: PageSettings = Object.freeze({
   margins: 72,
   preset: 'letter',
 });
-/** Default pass and insertion limits for pagination footnote and marker placement. */
-export const DEFAULT_PAGE_INSERTION_BUDGET: PageInsertionBudget = Object.freeze(
-  { maxInsertionsPerPass: 64, maxPasses: 16 }
-);
 
-const PAGE_PRESET_SET: ReadonlySet<string> = new Set(PAGE_PRESETS);
 const isPagePreset = (v: unknown): v is PagePreset =>
-  typeof v === 'string' && PAGE_PRESET_SET.has(v);
-
-const PAGE_PRESET_SIZES: Readonly<
-  Record<PagePreset, Readonly<{ height: number; width: number }>>
-> = Object.freeze({
-  a3: { height: 1587, width: 1123 },
-  a4: { height: 1123, width: 794 },
-  a5: { height: 794, width: 559 },
-  b4: { height: 1334, width: 945 },
-  b5: { height: 945, width: 665 },
-  executive: { height: 1008, width: 696 },
-  folio: { height: 1248, width: 816 },
-  legal: { height: 1344, width: 816 },
-  letter: { height: 1056, width: 816 },
-  statement: { height: 816, width: 528 },
-  tabloid: { height: 1632, width: 1056 },
-});
-
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v);
-const isPos = (v: unknown): v is number =>
-  typeof v === 'number' && Number.isFinite(v) && v > 0;
-const isNonNeg = (v: unknown): v is number =>
-  typeof v === 'number' && Number.isFinite(v) && v >= 0;
-const clampM = (v: number) => (Number.isFinite(v) && v >= 0 ? v : 0);
+  typeof v === 'string' && Object.hasOwn(PAPER, v);
 
 /** Normalizes uniform or partial page margins into non-negative four-sided pixel values. */
 export const normalizePageMargins = (
   m: PageMargins | null | undefined
-): NormalizedPageMargins =>
-  m == null
-    ? { bottom: 0, left: 0, right: 0, top: 0 }
-    : typeof m === 'number'
-      ? { bottom: clampM(m), left: clampM(m), right: clampM(m), top: clampM(m) }
-      : {
-          bottom: clampM(m.bottom),
-          left: clampM(m.left),
-          right: clampM(m.right),
-          top: clampM(m.top),
-        };
+): NormalizedPageMargins => {
+  const sideOf = (side: keyof NormalizedPageMargins) =>
+    length(typeof m === 'number' ? m : m?.[side]) ?? 0;
+  return {
+    bottom: sideOf('bottom'),
+    left: sideOf('left'),
+    right: sideOf('right'),
+    top: sideOf('top'),
+  };
+};
 
+/** Makes the margins hold a header and a footer, as far as a page keeps room for text. */
 function applyChromeInsets(
   margins: NormalizedPageMargins,
   pageH: number,
-  insets?: ChromeMarginInsets
+  { footerHeight, headerHeight }: ChromeMarginInsets = {}
 ): NormalizedPageMargins {
-  if (!insets) return margins;
-  const h = isPos(insets.headerHeight) ? Math.ceil(insets.headerHeight) : 0;
-  const f = isPos(insets.footerHeight) ? Math.ceil(insets.footerHeight) : 0;
-  if (h <= margins.top && f <= margins.bottom) return margins;
-  const maxBand = Math.floor(pageH * 0.35);
-  let top = Math.min(Math.max(margins.top, maxBand), Math.max(margins.top, h));
-  let bottom = Math.min(
-    Math.max(margins.bottom, maxBand),
-    Math.max(margins.bottom, f)
-  );
-  const maxCombined = Math.max(
-    margins.top + margins.bottom,
-    pageH - Math.min(120, Math.max(1, Math.floor(pageH * 0.25)))
-  );
-  if (top + bottom > maxCombined) {
-    const et = Math.max(0, top - margins.top);
-    const eb = Math.max(0, bottom - margins.bottom);
-    if (et + eb > 0) {
-      const scale =
-        Math.max(0, maxCombined - margins.top - margins.bottom) / (et + eb);
-      top = margins.top + Math.floor(et * scale);
-      bottom = margins.bottom + Math.floor(eb * scale);
-    }
-  }
-  return top === margins.top && bottom === margins.bottom
-    ? margins
-    : { ...margins, bottom, top };
-}
-
-function resolveMetricsFromSpec(
-  rawSize: PageSizePx | undefined,
-  preset: PagePreset | undefined,
-  orientation: PageOrientation | undefined,
-  rawMargins: PageMargins,
-  pageGap: number,
-  chromeInsets?: ChromeMarginInsets
-): ResolvedPageMetrics {
-  const base =
-    rawSize && isPos(rawSize.heightPx) && isPos(rawSize.widthPx)
-      ? { height: rawSize.heightPx, width: rawSize.widthPx }
-      : (PAGE_PRESET_SIZES[preset ?? 'letter'] ?? PAGE_PRESET_SIZES.letter);
-  const flip =
-    (orientation === 'landscape' && base.height > base.width) ||
-    (orientation === 'portrait' && base.width > base.height);
-  const size = flip ? { height: base.width, width: base.height } : base;
-  const margins = applyChromeInsets(
-    normalizePageMargins(rawMargins),
-    size.height,
-    chromeInsets
-  );
-  const safeGap = isNonNeg(pageGap) ? pageGap : DEFAULT_PAGE_GAP;
+  const most = Math.floor(pageH * 0.35);
+  const more = (margin: number, band?: number) =>
+    Math.max(0, Math.min(most, Math.ceil(length(band) ?? 0)) - margin);
+  const top = more(margins.top, headerHeight);
+  const bottom = more(margins.bottom, footerHeight);
+  if (!top && !bottom) return margins;
+  const text = Math.min(120, Math.max(1, Math.floor(pageH * 0.25)));
+  const free = Math.max(0, pageH - text - margins.top - margins.bottom);
+  const fit = (inset: number) =>
+    top + bottom > free ? Math.floor((inset * free) / (top + bottom)) : inset;
   return {
-    contentHeight: Math.max(1, size.height - margins.top - margins.bottom),
-    contentWidth: Math.max(1, size.width - margins.left - margins.right),
-    margins,
-    pageGap: safeGap,
-    pageHeight: size.height,
-    pageStride: size.height + safeGap,
-    pageWidth: size.width,
+    ...margins,
+    bottom: margins.bottom + fit(bottom),
+    top: margins.top + fit(top),
   };
 }
 
-/** Computes pixel page size, margins, content dimensions, and stride from page settings. */
-export const resolvePageMetrics = (
+/** The paper and the margins of a section. */
+export const paperOf = (
   settings: PageSettings,
-  pageGap = DEFAULT_PAGE_GAP,
+  own: PageSectionSettings | undefined,
   chromeInsets?: ChromeMarginInsets
-): ResolvedPageMetrics =>
-  resolveMetricsFromSpec(
-    settings?.size,
-    settings?.preset,
-    settings?.orientation,
-    settings?.margins ?? DEFAULT_PAGE_SETTINGS.margins,
-    pageGap,
+): Pick<ResolvedPageMetrics, 'margins' | 'pageHeight' | 'pageWidth'> => {
+  const size = own?.size ?? (own?.preset ? undefined : settings.size);
+  const preset = own?.preset ?? settings.preset;
+  const orientation = own?.orientation ?? settings.orientation;
+  const [width, height]: readonly number[] =
+    size && length(size.heightPx) && length(size.widthPx)
+      ? [size.widthPx, size.heightPx]
+      : PAPER[isPagePreset(preset) ? preset : 'letter'];
+  const isTurned =
+    orientation === 'landscape'
+      ? height > width
+      : orientation === 'portrait' && width > height;
+  const [pageWidth, pageHeight] = isTurned ? [height, width] : [width, height];
+  const margins = applyChromeInsets(
+    normalizePageMargins(
+      own?.margins ?? settings.margins ?? DEFAULT_PAGE_SETTINGS.margins
+    ),
+    pageHeight,
     chromeInsets
   );
-
-/** Finds which page section index owns a given top-level block index. */
-export const resolveBlockSectionIndex = (
-  settingsOrSections: PageSettings | readonly PageSectionSettings[] | undefined,
-  blockIndex: number,
-  fromSection = 0
-): number => {
-  const sections = Array.isArray(settingsOrSections)
-    ? settingsOrSections
-    : (settingsOrSections as PageSettings | undefined)?.sections;
-  if (!sections || sections.length <= 1) return fromSection;
-  let sec = fromSection;
-  while (sec < sections.length - 1) {
-    const boundary = sections[sec]?.afterBlockIndex;
-    if (boundary === undefined || blockIndex <= boundary) break;
-    sec += 1;
-  }
-  return sec;
+  return { margins, pageHeight, pageWidth };
 };
 
-/** Resolves effective pixel page metrics for a specific document section. */
-export const resolveSectionPageMetrics = (
+/** Computes pixel page size, margins and content dimensions from page settings. */
+export const resolvePageMetrics = (
   settings: PageSettings,
-  sectionOrIndex: number | PageSectionSettings,
-  pageGap = DEFAULT_PAGE_GAP,
   chromeInsets?: ChromeMarginInsets
 ): ResolvedPageMetrics => {
-  const sec =
-    typeof sectionOrIndex === 'number'
-      ? settings.sections?.[sectionOrIndex]
-      : sectionOrIndex;
-  return sec
-    ? resolveMetricsFromSpec(
-        sec.size ?? (sec.preset ? undefined : settings.size),
-        sec.preset ?? settings.preset,
-        sec.orientation ?? settings.orientation,
-        sec.margins ?? settings.margins,
-        pageGap,
-        chromeInsets
-      )
-    : resolvePageMetrics(settings, pageGap, chromeInsets);
+  const paper = paperOf(settings, undefined, chromeInsets);
+  const { margins, pageHeight, pageWidth } = paper;
+  return {
+    contentHeight: Math.max(1, pageHeight - margins.top - margins.bottom),
+    contentWidth: Math.max(1, pageWidth - margins.left - margins.right),
+    ...paper,
+  };
+};
+
+/** Finds the section that a top-level block lies in. Each one ends after its `afterBlockIndex`. */
+export const resolveBlockSectionIndex = (
+  sections: readonly PageSectionSettings[],
+  blockIndex: number
+): number => {
+  const index = sections.findIndex(
+    ({ afterBlockIndex: last }) => last === undefined || blockIndex <= last
+  );
+  return index === -1 ? Math.max(0, sections.length - 1) : index;
 };
 
 /** Computes displayed page numbers across all laid-out pages respecting section restarts. */
@@ -482,16 +325,12 @@ export const computeDisplayPageNumbers = (
   >,
   settings: PageSettings
 ): readonly number[] => {
-  const out = new Array<number>(pages.length);
-  let num = settings.pageNumbering?.startAt ?? 1;
-  for (let i = 0; i < pages.length; i += 1) {
-    const s =
-      settings.sections?.[pages[i].sectionIndex]?.pageNumbering?.startAt;
-    if (pages[i].sectionPageIndex === 0 && s !== undefined) num = s;
-    else if (i > 0) num += 1;
-    out[i] = num;
-  }
-  return out;
+  let num = (settings.pageNumbering?.startAt ?? 1) - 1;
+  return pages.map(({ sectionIndex, sectionPageIndex }) => {
+    const { pageNumbering } = settings.sections?.[sectionIndex] ?? {};
+    num = (sectionPageIndex ? undefined : pageNumbering?.startAt) ?? num + 1;
+    return num;
+  });
 };
 
 /** Resolves visibility, position, and number metadata for rendering a page's number. */
@@ -508,218 +347,233 @@ export const resolvePageNumberDisplay = (
     sectionPageIndex: number;
   }>
 ): ResolvedPageNumberDisplay => {
-  const d = input.pageSettings.pageNumbering;
-  const s = input.section?.pageNumbering;
-  const position: PageNumberPosition = s?.position ?? d?.position ?? 'footer';
-  const showOnFirstPage = s?.showOnFirstPage ?? d?.showOnFirstPage ?? true;
-  const startAt = s?.startAt ?? d?.startAt ?? 1;
-  const pageNumber =
-    !showOnFirstPage && input.sectionPageIndex === 0
-      ? null
-      : typeof input.displayPageNumber === 'number'
-        ? input.displayPageNumber
-        : input.pages &&
-            input.pageIndex >= 0 &&
-            input.pageIndex < input.pages.length
-          ? (computeDisplayPageNumbers(input.pages, input.pageSettings)[
-              input.pageIndex
-            ] ?? startAt + input.pageIndex)
-          : startAt +
-            Math.max(
-              0,
-              s?.startAt !== undefined
-                ? input.sectionPageIndex
-                : input.pageIndex
-            );
+  const { displayPageNumber, pageCount, pageIndex, pages, pageSettings } =
+    input;
+  const own = input.section?.pageNumbering;
+  const {
+    position = 'footer',
+    showOnFirstPage = true,
+    startAt = 1,
+  }: PageNumbering = {
+    ...compact({ ...pageSettings.pageNumbering }),
+    ...compact({ ...own }),
+  };
+  const isHidden = !showOnFirstPage && input.sectionPageIndex === 0;
+  const counted =
+    own?.startAt === undefined ? pageIndex : input.sectionPageIndex;
   return {
-    pageCount: input.pageCount,
-    pageNumber,
+    pageCount,
+    pageNumber: isHidden
+      ? null
+      : (displayPageNumber ??
+        (pages && computeDisplayPageNumbers(pages, pageSettings)[pageIndex]) ??
+        startAt + Math.max(0, counted)),
     position,
     showOnFirstPage,
     startAt,
   };
 };
 
-/** Validates and normalizes an unknown page numbering configuration object. */
-export const normalizePageNumbering = (
-  v: unknown
-): PageNumbering | undefined => {
-  if (!isRecord(v)) return undefined;
-  const out = compact({
-    position:
-      v.position === 'header' || v.position === 'footer'
-        ? v.position
-        : undefined,
-    showOnFirstPage:
-      typeof v.showOnFirstPage === 'boolean' ? v.showOnFirstPage : undefined,
-    startAt:
-      typeof v.startAt === 'number' && Number.isFinite(v.startAt)
-        ? Math.min(99_999, Math.max(0, Math.floor(v.startAt)))
-        : undefined,
-  });
-  return Object.keys(out).length > 0 ? (out as PageNumbering) : undefined;
-};
-
-const tryMargins = (v: unknown): PageMargins | undefined =>
-  isNonNeg(v)
-    ? v
-    : isRecord(v) && [v.bottom, v.left, v.right, v.top].every(isNonNeg)
-      ? {
-          bottom: v.bottom as number,
-          left: v.left as number,
-          right: v.right as number,
-          top: v.top as number,
-        }
-      : undefined;
-const tryColumns = (v: unknown): PageColumns | undefined =>
-  isRecord(v) &&
-  typeof v.count === 'number' &&
-  Number.isSafeInteger(v.count) &&
-  v.count >= 1 &&
-  v.count <= 12
-    ? {
-        count: v.count,
-        ...(v.fill === 'auto' || v.fill === 'balance' ? { fill: v.fill } : {}),
-        ...(typeof v.separator === 'boolean' ? { separator: v.separator } : {}),
-        ...(isNonNeg(v.spacePx) ? { spacePx: v.spacePx } : {}),
-      }
-    : undefined;
-const tryRoots = (v: unknown): PageStoryRoots | undefined => {
-  if (!isRecord(v)) return undefined;
-  const out = compact({
-    default:
-      typeof v.default === 'string' && v.default.trim()
-        ? v.default.trim()
-        : undefined,
-    even:
-      typeof v.even === 'string' && v.even.trim() ? v.even.trim() : undefined,
-    first:
-      typeof v.first === 'string' && v.first.trim()
-        ? v.first.trim()
-        : undefined,
-  });
-  return Object.keys(out).length > 0 ? out : undefined;
-};
-
 const compact = <T extends Record<string, unknown>>(obj: T): T =>
-  Object.fromEntries(
-    Object.entries(obj).filter(([, v]) => v !== undefined)
+  Object.freeze(
+    Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined))
   ) as T;
 
-const mergeStoryRoots = (
-  fallback?: PageStoryRoots,
-  own?: PageStoryRoots
-): PageStoryRoots | undefined =>
-  own && fallback ? { ...fallback, ...own } : (own ?? fallback);
+/** What a value says, or undefined when it is not valid. */
+type Read<T> = (v: unknown) => T | undefined;
+/** Reads the valid fields of a record. Undefined when it has fewer than it needs. */
+const fields =
+  <T extends object>(
+    readers: { readonly [K in keyof T]-?: Read<T[K]> },
+    least = 1
+  ): Read<T> =>
+  (v) => {
+    if (!isRecord(v)) return undefined;
+    const out = compact(
+      Object.fromEntries(
+        Object.entries<Read<unknown>>(readers).map(([k, read]) => [
+          k,
+          read(v[k]),
+        ])
+      )
+    );
+    return Object.keys(out).length < least ? undefined : (out as T);
+  };
+const oneOf =
+  <T extends string>(...all: readonly T[]): Read<T> =>
+  (v) =>
+    all.find((each) => each === v);
+const bool: Read<boolean> = (v) => (typeof v === 'boolean' ? v : undefined);
+const numberIn =
+  (least: number, most = Number.MAX_VALUE): Read<number> =>
+  (v) =>
+    typeof v === 'number' && v >= least && v <= most ? v : undefined;
+const wholeIn =
+  (least: number, most?: number): Read<number> =>
+  (v) =>
+    Number.isSafeInteger(v) ? numberIn(least, most)(v) : undefined;
+const length =
+  /*#__PURE__*/
+  numberIn(0);
+const band =
+  /*#__PURE__*/
+  numberIn(0, 288);
+const sides =
+  /*#__PURE__*/
+  fields<NormalizedPageMargins>(
+    { bottom: length, left: length, right: length, top: length },
+    4
+  );
+const columns =
+  /*#__PURE__*/
+  fields<PageColumns>({
+    count: wholeIn(1, 12),
+    fill: oneOf('auto', 'balance'),
+    separator: bool,
+    spacePx: length,
+  });
+const rootName: Read<string> = (v) =>
+  (typeof v === 'string' && v.trim()) || undefined;
+const roots =
+  /*#__PURE__*/
+  fields<PageStoryRoots>({
+    default: rootName,
+    even: rootName,
+    first: rootName,
+  });
 
-const BREAK_TYPES = new Set(['continuous', 'evenPage', 'nextPage', 'oddPage']);
+/** Validates and normalizes an unknown page numbering configuration object. */
+export const normalizePageNumbering: (v: unknown) => PageNumbering | undefined =
+  /*#__PURE__*/
+  fields<PageNumbering>({
+    position: oneOf('header', 'footer'),
+    showOnFirstPage: bool,
+    startAt: (v) =>
+      typeof v === 'number' && Number.isFinite(v)
+        ? Math.min(99_999, Math.max(0, Math.floor(v)))
+        : undefined,
+  });
+
+/** What a document and a section can both say. */
+const SHARED =
+  /*#__PURE__*/
+  Object.freeze({
+    columns: ((v) => {
+      const read = columns(v);
+      return read?.count && read;
+    }) as Read<PageColumns>,
+    differentFirstPage: bool,
+    footerMarginPx: band,
+    footerRoots: roots,
+    headerMarginPx: band,
+    headerRoots: roots,
+    margins: (v: unknown) => length(v) ?? sides(v),
+    orientation: oneOf<PageOrientation>('landscape', 'portrait'),
+    pageNumbering: normalizePageNumbering,
+    preset: (v: unknown) => (isPagePreset(v) ? v : undefined),
+    size: fields<PageSizePx>(
+      {
+        heightPx: numberIn(Number.MIN_VALUE),
+        widthPx: numberIn(Number.MIN_VALUE),
+      },
+      2
+    ),
+  });
+const section =
+  /*#__PURE__*/
+  fields<PageSectionSettings>(
+    {
+      afterBlockIndex: wholeIn(-1),
+      breakType: oneOf('continuous', 'evenPage', 'nextPage', 'oddPage'),
+      ...SHARED,
+      linkFooterToPrevious: bool,
+      linkHeaderToPrevious: bool,
+    },
+    0
+  );
+const settings =
+  /*#__PURE__*/
+  fields<PageSettings>({
+    ...SHARED,
+    differentOddEven: bool,
+    sections: (v) => {
+      const read = Array.isArray(v)
+        ? v.flatMap((each) => section(each) ?? [])
+        : [];
+      return read.length ? read : undefined;
+    },
+  });
 
 /** Safely decodes an unknown value into `PageSectionSettings`, or null if invalid. */
 export const tryDecodePageSectionSettings = (
   raw: unknown
-): PageSectionSettings | null => {
-  if (!isRecord(raw)) return null;
-  const bool = (v: unknown) => (typeof v === 'boolean' ? v : undefined);
-  const band = (v: unknown) => (isNonNeg(v) && v <= 288 ? v : undefined);
-  return compact({
-    afterBlockIndex:
-      typeof raw.afterBlockIndex === 'number' &&
-      Number.isSafeInteger(raw.afterBlockIndex) &&
-      raw.afterBlockIndex >= -1
-        ? raw.afterBlockIndex
-        : undefined,
-    breakType:
-      typeof raw.breakType === 'string' && BREAK_TYPES.has(raw.breakType)
-        ? (raw.breakType as PageSectionBreak)
-        : undefined,
-    columns: tryColumns(raw.columns),
-    differentFirstPage: bool(raw.differentFirstPage),
-    footerMarginPx: band(raw.footerMarginPx),
-    footerRoots: tryRoots(raw.footerRoots),
-    headerMarginPx: band(raw.headerMarginPx),
-    headerRoots: tryRoots(raw.headerRoots),
-    linkFooterToPrevious: bool(raw.linkFooterToPrevious),
-    linkHeaderToPrevious: bool(raw.linkHeaderToPrevious),
-    margins: tryMargins(raw.margins),
-    orientation:
-      raw.orientation === 'portrait' || raw.orientation === 'landscape'
-        ? raw.orientation
-        : undefined,
-    pageNumbering: normalizePageNumbering(raw.pageNumbering),
-    preset: isPagePreset(raw.preset) ? raw.preset : undefined,
-    size:
-      isRecord(raw.size) && isPos(raw.size.widthPx) && isPos(raw.size.heightPx)
-        ? { heightPx: raw.size.heightPx, widthPx: raw.size.widthPx }
-        : undefined,
-  }) as PageSectionSettings;
-};
+): PageSectionSettings | null => section(raw) ?? null;
 
 /** Safely decodes an unknown value into `PageSettings`, or null if invalid. */
-export const tryDecodePageSettings = (raw: unknown): PageSettings | null => {
-  if (!isRecord(raw)) return null;
-  const preset = isPagePreset(raw.preset) ? raw.preset : null;
-  const margins = tryMargins(raw.margins);
-  const base =
-    preset && margins !== undefined ? tryDecodePageSectionSettings(raw) : null;
-  if (!preset || margins === undefined || !base) return null;
-  const sections = Array.isArray(raw.sections)
-    ? raw.sections
-        .map(tryDecodePageSectionSettings)
-        .filter((s): s is PageSectionSettings => s !== null)
-    : undefined;
-  const {
-    afterBlockIndex: _a,
-    breakType: _b,
-    linkFooterToPrevious: _lf,
-    linkHeaderToPrevious: _lh,
-    ...rest
-  } = base;
-  return compact({
-    ...rest,
-    differentOddEven:
-      typeof raw.differentOddEven === 'boolean'
-        ? raw.differentOddEven
-        : undefined,
-    margins,
-    preset,
-    sections: sections?.length ? sections : undefined,
+const tryDecodePageSettings = (raw: unknown): PageSettings | null => {
+  const read = settings(raw);
+  return read?.preset && read.margins !== undefined ? read : null;
+};
+
+/** The settings in a stored record: `{ value }`, the same inside of another `value`, or the settings alone. */
+export const decodeStoredPageSettings = (
+  entry: unknown
+): PageSettings | null => {
+  const raw = isRecord(entry) && 'value' in entry ? entry.value : entry;
+  return tryDecodePageSettings(
+    isRecord(raw) && 'value' in raw ? raw.value : raw
+  );
+};
+
+/** Codec validating, freezing and encoding `PageSettings` values for persistence. */
+export const pageSettingsCodec =
+  /*#__PURE__*/
+  Object.freeze({
+    decode(value: unknown): PageSettings {
+      const decoded = tryDecodePageSettings(value);
+      if (!decoded) throw new Error('Invalid page settings.');
+      return decoded;
+    },
+    encode: (value: PageSettings): Json =>
+      pageSettingsCodec.decode(value) as unknown as Json,
   });
-};
-
-/** Decodes an unknown value into `PageSettings`, throwing on invalid input. */
-export const decodePageSettings = (value: unknown): PageSettings => {
-  const decoded = tryDecodePageSettings(value);
-  if (!decoded) throw new Error('Invalid page settings.');
-  return decoded;
-};
-
-/** Codec validating and encoding `PageSettings` values for persistence. */
-export const pageSettingsCodec = Object.freeze({
-  decode: decodePageSettings,
-  encode: (value: PageSettings) =>
-    decodePageSettings(value) as unknown as PageSettingsJson,
-});
 
 /** Shared editor state field descriptor persisting document page settings. */
-export const paginationPageField = Object.freeze({
-  initial: (): PageSettings | null => null,
-  key: PAGE_SETTINGS_FIELD_KEY,
-  persist: Object.freeze({
-    decode: (value: unknown) => {
-      const s =
-        isRecord(value) &&
-        value.version === 1 &&
-        'value' in value &&
-        Object.keys(value).length === 2
-          ? value.value
-          : value;
-      return s === null ? null : pageSettingsCodec.decode(s);
-    },
-    encode: (value: PageSettings | null) =>
-      value === null ? null : pageSettingsCodec.encode(value),
-    version: 1,
-  }),
-});
+export const paginationPageField =
+  /*#__PURE__*/
+  Object.freeze({
+    initial: (): PageSettings | null => null,
+    key: PAGE_SETTINGS_FIELD_KEY,
+    persist:
+      /*#__PURE__*/
+      Object.freeze({
+        decode: (value: unknown) => {
+          const s =
+            isRecord(value) &&
+            value.version === 1 &&
+            'value' in value &&
+            Object.keys(value).length === 2
+              ? value.value
+              : value;
+          return s === null ? null : pageSettingsCodec.decode(s);
+        },
+        encode: (value: PageSettings | null) =>
+          value === null ? null : pageSettingsCodec.encode(value),
+        version: 1,
+      }),
+  });
+
+/** What a section takes from the document when it does not say it itself. */
+const INHERITED = [
+  'columns',
+  'differentFirstPage',
+  'footerMarginPx',
+  'headerMarginPx',
+  'margins',
+  'orientation',
+  'preset',
+  'size',
+] as const;
 
 /** Projects base page settings and section break markers into ordered section configs. */
 export const projectPageSections = (
@@ -728,110 +582,39 @@ export const projectPageSections = (
     Readonly<{ blockIndex: number; override?: PageSectionOverride | null }>
   >
 ): readonly PageSectionSettings[] => {
-  const inhNum = base.pageNumbering
-    ? compact({
-        position: base.pageNumbering.position,
-        showOnFirstPage: base.pageNumbering.showOnFirstPage,
-      })
-    : undefined;
-  const pickRoots = (
-    own: PageStoryRoots | undefined,
-    link: boolean | undefined,
-    baseRoots: PageStoryRoots | undefined,
-    prevRoots: PageStoryRoots | undefined,
-    isFollow?: boolean
-  ) =>
-    !isFollow
-      ? mergeStoryRoots(baseRoots, own)
-      : link === false
-        ? own
-        : mergeStoryRoots(prevRoots, own);
-  const mergeSec = (
-    cur?: PageSectionOverride | null,
-    afterBlockIndex?: number,
-    isFollow?: boolean,
-    prev?: PageSectionSettings
-  ): PageSectionSettings =>
-    compact({
-      afterBlockIndex,
-      breakType: isFollow ? (cur?.breakType ?? 'nextPage') : undefined,
-      columns: cur?.columns ?? base.columns,
-      differentFirstPage: cur?.differentFirstPage ?? base.differentFirstPage,
-      footerMarginPx: cur?.footerMarginPx ?? base.footerMarginPx,
-      footerRoots: pickRoots(
-        cur?.footerRoots,
-        cur?.linkFooterToPrevious,
-        base.footerRoots,
-        prev?.footerRoots,
-        isFollow
-      ),
-      headerMarginPx: cur?.headerMarginPx ?? base.headerMarginPx,
-      headerRoots: pickRoots(
-        cur?.headerRoots,
-        cur?.linkHeaderToPrevious,
-        base.headerRoots,
-        prev?.headerRoots,
-        isFollow
-      ),
-      linkFooterToPrevious: cur?.linkFooterToPrevious,
-      linkHeaderToPrevious: cur?.linkHeaderToPrevious,
-      margins: cur?.margins ?? base.margins,
-      orientation: cur?.orientation ?? base.orientation,
-      pageNumbering:
-        cur?.pageNumbering ?? (isFollow ? inhNum : base.pageNumbering),
-      preset: cur?.preset ?? base.preset,
-      size: cur?.size ?? base.size,
-    });
-  if (breaks.length === 0) {
-    if (!base.sections?.length) return [mergeSec()];
-    const out: PageSectionSettings[] = [];
-    for (let i = 0; i < base.sections.length; i += 1) {
-      const s = base.sections[i];
-      out.push(mergeSec(s, s?.afterBlockIndex, i > 0, out.at(-1)));
-    }
-    return out;
-  }
-  const out: PageSectionSettings[] = [
-    mergeSec(undefined, breaks[0].blockIndex, false),
-  ];
-  for (let i = 0; i < breaks.length; i += 1) {
+  const own: readonly PageSectionSettings[] = breaks.length
+    ? [undefined, ...breaks].map((each, i) => ({
+        ...each?.override,
+        afterBlockIndex: breaks[i]?.blockIndex,
+      }))
+    : base.sections?.length
+      ? base.sections
+      : [{}];
+  const out: PageSectionSettings[] = [];
+  for (const each of own) {
+    const prior = out.at(-1);
+    const rootsOf = (kind: 'footerRoots' | 'headerRoots', isLinked = true) =>
+      (isLinked || !prior) && (prior ?? base)[kind]
+        ? { ...(prior ?? base)[kind], ...each[kind] }
+        : each[kind];
     out.push(
-      mergeSec(breaks[i].override, breaks[i + 1]?.blockIndex, true, out.at(-1))
+      compact({
+        ...Object.fromEntries(
+          INHERITED.map((key) => [key, each[key] ?? base[key]])
+        ),
+        afterBlockIndex: each.afterBlockIndex,
+        breakType: prior && (each.breakType ?? 'nextPage'),
+        footerRoots: rootsOf('footerRoots', each.linkFooterToPrevious),
+        headerRoots: rootsOf('headerRoots', each.linkHeaderToPrevious),
+        linkFooterToPrevious: each.linkFooterToPrevious,
+        linkHeaderToPrevious: each.linkHeaderToPrevious,
+        pageNumbering:
+          each.pageNumbering ??
+          (prior && base.pageNumbering
+            ? compact({ ...base.pageNumbering, startAt: undefined })
+            : base.pageNumbering),
+      })
     );
   }
   return out;
-};
-
-/** Resolves effective header and footer story roots for `sectionIndex` across `linkHeaderToPrevious`/`linkFooterToPrevious` chains. */
-export const resolveSectionStoryRoots = (
-  settings: PageSettings,
-  sectionIndex: number
-): Readonly<{ footerRoots?: PageStoryRoots; headerRoots?: PageStoryRoots }> => {
-  const { sections } = settings;
-  let { footerRoots, headerRoots } = settings;
-  if (!sections?.length || sectionIndex < 0) {
-    return { footerRoots, headerRoots };
-  }
-  const step = (
-    i: number,
-    prev: PageStoryRoots | undefined,
-    own: PageStoryRoots | undefined,
-    link: boolean | undefined
-  ) => (i > 0 && link === false ? own : mergeStoryRoots(prev, own));
-  for (let i = 0; i <= Math.min(sectionIndex, sections.length - 1); i += 1) {
-    const sec = sections[i];
-    headerRoots = step(
-      i,
-      headerRoots,
-      sec?.headerRoots,
-      sec?.linkHeaderToPrevious
-    );
-    footerRoots = step(
-      i,
-      footerRoots,
-      sec?.footerRoots,
-      sec?.linkFooterToPrevious
-    );
-  }
-  return { footerRoots, headerRoots };
 };

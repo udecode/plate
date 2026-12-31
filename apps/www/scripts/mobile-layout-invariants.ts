@@ -100,7 +100,6 @@ const runMobileLayoutInvariants = async ({
     casesChecked += 1;
     if (
       sourceText.includes('PaginationContent') ||
-      sourceText.includes('PaginationSurface') ||
       sourceText.includes('PaginationPlugin.configure')
     ) {
       reachedPagedSurfaces += 1;

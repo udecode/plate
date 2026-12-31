@@ -18,7 +18,7 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/subpaths/pagination/react/**/*"],
+  "include": ["../src/pagination/react/**/*"],
   "references": [
     {
       "path": "./core.json"
@@ -27,7 +27,7 @@
       "path": "./dom.json"
     },
     {
-      "path": "./pagination-core.json"
+      "path": "./pagination.json"
     },
     {
       "path": "./react-core.json"

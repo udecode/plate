@@ -23,7 +23,6 @@ import { anchorAt, locate, mapCapture } from './anchor';
 import type { Indexed } from './anchor';
 import type { Draft } from './author';
 import {
-  META_RECORD_KEY,
   assertValidSelection,
   assertValidSpan,
   compileProgram,
@@ -397,11 +396,7 @@ function inverseOf(
       return { kind: 'selection', value: old.selection };
     }
     case 'meta': {
-      return {
-        kind: 'meta',
-        value:
-          (oldDoc.records[META_RECORD_KEY] as DocumentJSON['meta']) ?? null,
-      };
+      return { kind: 'meta', value: doc.meta() ?? null };
     }
     case 'root': {
       return {

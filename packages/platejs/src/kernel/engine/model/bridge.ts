@@ -749,6 +749,7 @@ export function wrapDoc(
     record(collection: string, id: string): Json | undefined {
       return doc.records[recordKey(collection, id)] as Json | undefined;
     },
+    meta: () => doc.records[META_RECORD_KEY] as DocumentJSON['meta'],
     resolve(at: Point) {
       const { pos, root, tree } = assertValidPoint(doc, at);
       return g3Resolve(tree, pos)

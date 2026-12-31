@@ -1,4 +1,4 @@
-/** How long rows for paper stay once the page has the styles of a screen and no event said why. */
+/** How long rows for paper stay before the page is asked again whether it has the styles of paper. */
 const WAIT = 500;
 
 /**
@@ -17,10 +17,10 @@ export function onPaper(
   let timer: ReturnType<typeof setTimeout> | undefined;
   const hear = ({ type }: { readonly type: string }) => {
     clearTimeout(timer);
-    const isWaiting =
-      !paper.matches && (type === 'beforeprint' || (isOn && type === 'change'));
-    if (isWaiting) timer = setTimeout(hear, WAIT, { type: 'late' });
-    const isNext = isWaiting || paper.matches;
+    const isNext =
+      paper.matches || type === 'beforeprint' || (isOn && type === 'change');
+    // Firefox does not say that the styles went when they were there for less than a frame.
+    if (isNext) timer = setTimeout(hear, WAIT, { type: 'late' });
     if (isNext !== isOn) set((isOn = isNext));
   };
   win.addEventListener('beforeprint', hear, { signal });

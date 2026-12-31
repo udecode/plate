@@ -90,6 +90,8 @@ export interface Doc {
   records(
     collection: string
   ): Readonly<Record<string, Readonly<Record<string, Json>>>>;
+  /** The `meta` of the whole document. */
+  meta(): DocumentJSON['meta'];
   anchor(target: Span | Point): Anchor;
   locate(anchor: Anchor): Mapping;
   toJSON(): DocumentJSON;

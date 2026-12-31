@@ -364,7 +364,6 @@ export const collectGuardedMobileFiles = (rootDir: string): string[] => {
     const text = fs.readFileSync(path.join(rootDir, rel), 'utf-8');
     if (
       text.includes('PaginationContent') ||
-      text.includes('PaginationSurface') ||
       text.includes('PaginationPlugin.configure')
     ) {
       files.add(rel);

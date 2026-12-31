@@ -22,7 +22,8 @@ npm install platejs
 
 ## Render a paged editor
 
-Install `PaginationPlugin` in `useCreateEditor` and render your normal
+Install `PaginationPlugin` from `platejs/pagination/react` in
+`useCreateEditor` and render your normal
 `<PlateView />` or `<Editor />`. Read page counts anywhere inside
 `<EditorRoot>` with `usePageLayout()`, and toggle between Pageless and Paged
 mode through `paginationToggle(editor)` without unmounting
@@ -33,10 +34,8 @@ the editable host.
 
 import {
   PaginationPlugin,
-} from 'platejs/pagination';
-import {
-  usePageLayout,
   paginationToggle,
+  usePageLayout,
 } from 'platejs/pagination/react';
 import {
   PlateView,
@@ -94,12 +93,7 @@ Provide `PaginationContent` to `slotFacet` to customize page sheets,
 headers, and footers:
 
 ```tsx title="pagination-kit.tsx" showLineNumbers
-import {
-  PaginationContent,
-} from 'platejs/pagination/react';
-import {
-  PaginationPlugin,
-} from 'platejs/pagination';
+import { PaginationContent, PaginationPlugin } from 'platejs/pagination/react';
 import { provide, slotFacet } from 'platejs';
 import type { SlotProps } from 'platejs/react';
 
@@ -147,6 +141,11 @@ editors (which renders `PageChromeContent`, `PageNumbersDialog`, and
 page chrome. For interactive margin and paragraph indent drag handles above the
 page canvas, add `@plate/page-ruler` (`PageRuler`).
 
+The headless part of page chrome lives in `platejs/page-chrome`: watermarks,
+line numbers, captions, cross-references, section breaks, and their print CSS. An
+app that imports only `platejs/pagination` or
+`platejs/pagination/react` does not load it.
+
 ## Page settings and persistence
 
 `PaginationPlugin` persists `page` (`preset`, `margins`, `orientation`,
@@ -184,102 +183,108 @@ paginationSetPage(editor, {
 - `paginationToggle(editor)`, `paginationSetEnabled(editor, bool)`, and
   `paginationSetPageGap(editor, px)` update view-local presentation state without mutating the
   document.
-- `definePageSettingsIndex` from `platejs/pagination` builds an incremental
-  reactive `EditorIndex<PageSettings>` over `paginationPageField` and top-level
-  section-break blocks (`sectionBreakTypes`), skipping full-document scans on
-  unrelated body edits. Pass the index directly to `<PaginationContent page={index} />`.
+- `<PaginationContent page={settings} />` shows a page setup of your own in
+  place of the one in the document.
 
-`usePageLayout()` reads the committed `PageLayoutSnapshot` for the primary
-mounted editable inside `<EditorRoot>`, or pass an explicit `editableRef` to
-read one specific surface when multiple editors share a tree. It returns `null`
-when pagination is disabled.
+`usePageLayout()` returns the `PageLayoutSnapshot` of the pages around the
+component, or of the editor in the nearest `<EditorRoot>`. It returns `null`
+while the editor shows no pages.
 
-## Tables and block flow
+A `"continuous"` section goes on where the last one ends when both have the same
+page size, margins, and columns. With other values it starts on the next page.
 
-All top-level blocks lay out through native browser CSS flow. When a block
-crosses a page bottom margin, pagination pushes it to the next page's content
-start through a constructed `@media screen` stylesheet attached to the
-editable's document or shadow root (compatible with strict `style-src 'self'`
-CSP and native `@media print`).
+## Page breaks
 
-`PaginationContent` reads paragraph-flow DOM attributes on top-level blocks
-(`=== "true"` on the block element or `[data-editor-node="element"]`):
+Blocks stay whole in the DOM. When a page ends inside a paragraph, the rest of
+its lines moves down to the next page and the paragraph stays one element, so
+selection, undo, and input methods work across the page end. At least two lines
+of a paragraph stay together at the end and at the start of a page.
 
-- `data-editor-page-break-before="true"` (`pageBreakBefore`): forces the block
-  onto the top of a new page on screen and in print/export.
-- `data-editor-keep-with-next="true"` (`keepWithNext`): stored by
-  `PageFlowPlugin` and emitted for `@media print` (`break-after: avoid`), HTML,
-  and DOCX round-trips. `computeNativePageBreaks` does not enforce
-  `keepWithNext` on screen yet.
-- `data-editor-keep-lines-together="true"` (`keepLinesTogether`): keeps a table
-  whole on one page on screen when it fits on a single page, and emits
-  `break-inside: avoid` for `@media print`, HTML, DOCX, and Typst export. On
-  screen, only tables split across pages (`solveMeasuredTableBreaks`);
-  paragraphs, headings, blockquotes, and lists already push whole on screen.
-- `data-editor-column-break-before="true"`: advances to the next column inside a
-  multi-column section (or to the next page from the last column).
-- `data-editor-column-span="all"`: spans the full page content width across all
-  columns, balancing the column band above it before resuming columns below.
+`PageFlowPlugin` from `platejs/react` stores the flow rules of a block as
+properties. `LineHeightKit` and `PageChromeKit` include it:
 
-Multi-column page and section settings (`page.columns` or
-`page.sections[i].columns`) accept `{ count, fill, spacePx, separator }`:
+| Property | Effect |
+| --- | --- |
+| `pageBreakBefore` | The block starts a new page. |
+| `columnBreakBefore` | The block starts the next column, or the next page after the last column. |
+| `keepWithNext` | The block stays on the page of the block after it. Headings do this unless you set `false`. |
+| `keepLinesTogether` | The block is not split when it fits on one page. |
+| `widowControl` | `false` lets one line of the block stand alone on a page. |
 
-- `count`: integer from `1` to `12`.
-- `fill`: `"balance"` (default) balances column heights on the final page of a
-  section and before continuous section breaks or `column-span="all"` blocks;
-  `"auto"` fills columns sequentially left to right.
-- `spacePx`: column gutter width in CSS pixels (default `36`).
-- `separator`: renders vertical column divider rules between columns on each
-  page sheet.
+The plugin also round-trips these properties through HTML and DOCX.
 
-Each `PageLayoutPage` in `usePageLayout()` exposes page-relative `columns`
-(`PageLayoutColumn[]`) and `columnSeparators` (`PageLayoutColumnSeparator[]`)
-when a page contains multi-column bands. Under `@media print`, single-section
-multi-column layouts emit native CSS `column-count`, `column-gap`,
-`column-fill`, and `column-rule` declarations; heterogeneous multi-section
-column changes print in single-column sequential flow.
+### Columns
 
-Both `LineHeightKit` and `PageChromeKit` include first-party `PageFlowPlugin` (`PageFlowPlugin` from `platejs`, `PageFlowPlugin` from `platejs/react`), which stores `pageBreakBefore`, `keepWithNext`, `keepLinesTogether`, and `widowControl` as block properties, emits these DOM attributes and `@media print` break hints (`break-after: avoid`, `break-inside: avoid`, `break-before: page`), and round-trips them through HTML and DOCX. `PaginationContent` also re-measures incremental paragraph margin changes across active page-break gaps so `spaceBefore` and `spaceAfter` updates reflow pages accurately.
+`page.columns` and `page.sections[i].columns` accept
+`{ count, spacePx, separator }`:
 
-Tables split row by row across page breaks. Inside a custom table row component,
-call `useTableRowPageBreak(element)` from `platejs/pagination/react` to render a
-React-owned spacer `<tr>` before rows that begin on a new page. Plate UI's
-copied `TableRowElement` wires this automatically and restores the top border on
-the first row of each continued page.
+- `count`: an integer from `1` to `12`.
+- `spacePx`: the space between columns in CSS pixels (default `24`).
+- `separator`: draws a line between columns.
 
-When a table enables `stickyHeader` (or **Repeat header on pages** in the leading
-header row menu), `TableElement` and `TableElementStatic` group safe leading
-header rows (without `rowSpan` cells crossing into the body) into `<thead>` and
-set `data-editor-repeat-header-rows` on `<table>`. `PaginationContent` measures
-the pinned header height, deducts it from continuation page slices (skipping
-headers taller than 50% of page content height), and renders non-editable,
-clipboard-isolated header mirrors at the top of each continued page. Edits to
-Page 1 header cells mirror live onto continuation pages without duplicating
-document rows or resize handles, clicking a continuation header focuses the real
-Page 1 cell, and `@media print` hands off to native `<thead>` repetition.
+Text fills columns from left to right. Each `PageLayoutPage` lists its
+`columns` and `columnSeparators`.
 
-## Footnotes and live page references
+### Tables
 
-`PaginationContent` accepts a `#2` reactive `flow` index (`PageFlowSource`) and
-optional `budget` (`PageInsertionBudget`) and `renderFootnotes` slot to reserve
-per-page footnote bands without mutating the document AST:
+Tables split between rows, and a row that is taller than a page splits between
+the lines of its cells. A table with a `<thead>`, or with
+`data-editor-repeat-header-rows` on the `<table>`, shows its header rows again
+on top of each page it goes on to. A header taller than half a page does not
+repeat. The repeated rows are drawn copies of the real header, outside of the
+document and the clipboard. They show each edit of the header, and a click on one
+goes to the text below it.
 
-- **Page-bottom footnotes:** Footnote citations resolve to canonical definition
-  block keys. Overflowing citations migrate with their block to the next page,
-  oversized footnotes defer cleanly onto the next page, transitive citations
-  within footnote definitions follow their citing footnote, and uncited or
-  duplicate definitions remain at endmatter.
-- **Print and export flow hints:** `keepWithNext` and `keepLinesTogether`
-  round-trip through HTML and DOCX and emit `@media print` break hints
-  (`break-after: avoid`, `break-inside: avoid`); on screen, only tables split
-  across pages and `computeNativePageBreaks` does not enforce `keepWithNext`
-  yet.
-- **Bounded fixed-point introspection (`MAX_LAYOUT_INTROSPECTION_ITERS = 5`):**
-  `useLayoutIntrospector()`, `usePageOfBlock(key)`, and
-  `useRunningMarker(pageIndex, kind, options)` read converged display page
-  numbers and `STYLEREF` running markers (`"first"` or `"last"`) from the
-  host's committed layout store for live TOC page numbers, `PAGEREF`
-  cross-references, and dynamic running headers.
+A row that starts a page has the space of the page end inside it. The `<tr>`
+then carries two values for your own cell styles:
+
+- `--page-space`: the height of that space. It does not inherit, so a cell reads
+  it with `--page-space: inherit`.
+- `data-page-top`: `"head"` below a repeated header, or `"bare"` without one.
+
+Cells that draw borders or fills with pseudo-elements start them below the
+space:
+
+```tsx title="table-cell.tsx"
+<td className="relative group-data-page-top/row:[--page-space:inherit] before:absolute before:inset-x-0 before:top-(--page-space) before:bottom-0 before:border-b" />
+```
+
+The copied `TableElement` from `@plate/table` already does this.
+
+### Footnotes
+
+With `FootnotePlugin`, each footnote definition lies at the bottom of the page
+that cites it. A note that does not fit goes on at the bottom of the next page.
+Definitions that nothing cites stay where they are in the document.
+
+### Page numbers in the document
+
+`useLayoutIntrospector()` returns what tells where blocks, points, and pages lie:
+`getPageOfBlock(key)`, `pageOfPoint(point)`, `rectOf(pageIndex)`,
+`getDisplayPageNumber(pageIndex)`, and `getRunningMarker(pageIndex, kind)`. Use
+`usePageOfBlock(key)` or `usePageOfPoint(point)` when a component needs one
+answer: it renders again only when that answer changes.
+
+### Printing
+
+Add `pagedPrint()` to put the pages of the screen on paper, with the same breaks,
+headers, footers, columns, and notes:
+
+```ts
+import { pagedPrint, PaginationPlugin } from 'platejs/pagination/react';
+
+export const PrintablePagesKit = [PaginationPlugin, pagedPrint()];
+```
+
+Without it the browser breaks the text by itself, on paper of the same size and
+without headers, footers, and columns. `PageChromeKit` includes `pagedPrint()`.
+
+### Pages side by side
+
+`spread` on `PaginationContent` puts two pages side by side. Add `spreadKeys()` to
+your plugins with it, or with columns, so Up and Down go from the last line of a
+page to the first line of the page or column beside it. `PageChromeKit` includes
+it.
 
 ## Scaling long paged documents
 
@@ -295,9 +300,11 @@ instead of mounting eager React components for every block:
    reserve `hydrate: 'eager'` for always-interactive widgets (see
    [Choose a rendering tier](/docs/plugin-components#choose-a-rendering-tier)).
 3. **DOM windowing:** for paged documents of 500 or more blocks, pass
-   `virtual={virtual({ estimate: 32, overscan: 4 })}` from `platejs/dom` to
-   `<PlateView>` or the copied Plate UI `<Editor>`, so only the blocks near the
-   viewport are in the DOM (see [Virtualized Rendering](/docs/virtualized-rendering#4-axis-scaling-architecture)).
+   `virtual={pagedRows()}` from `platejs/pagination/react` to `<PlateView>` or
+   the copied Plate UI `<Editor>`, so only the blocks of the pages in sight are
+   in the DOM. `pagedRows` takes the same options as `virtual` from
+   `platejs/dom` (see [Virtualized Rendering](/docs/virtualized-rendering#4-axis-scaling-architecture)).
+   Create it once, outside of the component.
 4. **Scoped subscriptions:** pass `{ dependsOn }` to `useEditorSelector` on
    page chrome and toolbar controls.
 
@@ -311,13 +318,14 @@ import {
   draw,
   provide,
 } from 'platejs';
-import { virtual } from 'platejs/dom';
-import { PaginationPlugin } from 'platejs/pagination';
+import { pagedRows, PaginationPlugin } from 'platejs/pagination/react';
 import {
   EditorRoot,
   PlateView,
   useCreateEditor,
 } from 'platejs/react';
+
+const VISIBLE_ROWS = pagedRows();
 
 export function LargePagedEditor({
   initialValue,
@@ -346,7 +354,7 @@ export function LargePagedEditor({
     <EditorRoot editor={editor}>
       <PlateView
         style={{ height: 720, overflowY: 'auto' }}
-        virtual={virtual({ estimate: 32, overscan: 4 })}
+        virtual={VISIBLE_ROWS}
       />
     </EditorRoot>
   );
@@ -355,9 +363,9 @@ export function LargePagedEditor({
 
 ## Nested roots and SSR
 
-`PaginationContent` wraps only the primary document root. Nested roots (such as
-comments, boards, or popovers) pass through untouched without extra wrappers or
-page gaps.
+`PaginationContent` puts only the main root of the document on pages. Other
+roots, such as comments, boards, or popovers, stay as they are. Pass `matchRoot`
+to choose other roots.
 
 Server rendering outputs the editor without measured page breaks; client
 measurement activates after hydration without swapping the editable DOM node.
@@ -366,77 +374,59 @@ measurement activates after hydration without swapping the editable DOM node.
 
 ### `platejs/pagination`
 
-- `PaginationPlugin`: headless pagination plugin registering `layout.page`
-  and `header:*` / `footer:*` roots for server and DOCX pipelines.
-- `DEFAULT_PAGE_SETTINGS`, `DEFAULT_PAGE_INSERTION_BUDGET`,
-  `MAX_LAYOUT_INTROSPECTION_ITERS`, `PAGE_SETTINGS_FIELD_KEY`,
-  `paginationPageField`, `pageSettingsCodec`, `tryDecodePageSettings`,
-  `tryDecodePageSectionSettings`, `normalizePageMargins`,
-  `normalizePageNumbering`, `definePageSettingsIndex`, `projectPageSections`,
-  `resolvePageMetrics`, `resolveSectionPageMetrics`, `resolveBlockSectionIndex`,
-  `computeDisplayPageNumbers`, `resolvePageNumberDisplay`, `convergePageLayout`:
-  default page settings, insertion budgets, state field, codecs, section
-  projection, page metrics, display page numbering, incremental section-settings
-  index, and bounded headless convergence.
-- `ConvergePageLayoutOptions`, `ConvergePageLayoutOutput`,
-  `DefinePageSettingsIndexOptions`, `LayoutIntrospector`, `PageBlockFlowHint`,
-  `PageBlockFootnoteCitation`, `PageBlockLocation`, `PageColumnFill`,
-  `PageColumns`, `PageFlowBlock`, `PageFlowFootnote`, `PageFlowMarker`,
-  `PageFlowSnapshot`, `PageFlowSource`, `PageInsertionBudget`,
-  `PageLayoutColumn`, `PageLayoutColumnSeparator`, `PageLayoutPage`,
-  `PageLayoutSnapshot`, `PageMargins`, `PageNumbering`, `PageNumberPosition`,
-  `PageOrientation`, `PagePlacedFootnote`, `PagePreset`, `PageRect`,
-  `PageRunningMarkerPolicy`, `PageSectionBreak`, `PageSectionBreakEntry`,
-  `PageSectionOverride`, `PageSectionSettings`, `PageSettings`,
-  `PageSettingsJson`, `PageSettingsSource`, `PageSizePx`, `PageStoryRoots`,
-  `ResolvedPageMetrics`, `ResolvedPageNumberDisplay`.
+Runs without React or a DOM, for servers and DOCX pipelines.
+
+- `PaginationPlugin`: the `layout.page` state field and the `header:*` and
+  `footer:*` roots.
+- `pageSettingsCodec`, `paginationPageField`, `PAGE_SETTINGS_FIELD_KEY`,
+  `DEFAULT_PAGE_SETTINGS`, `PAGE_PRESETS`: the page setup, its field, and its
+  defaults.
+- `paginationGetPage`, `paginationSetPage`: read and write the page setup of an
+  editor.
+- `normalizePageMargins`, `normalizePageNumbering`,
+  `resolvePageNumberDisplay`: resolve margins and printed page numbers.
+- `formatCssPageSize`, `formatPaginationPrintCss`: the `@page` rules of a page
+  setup.
+- `PageBreakPlugin`, `pageBreakInsert`: a block that ends its page.
 
 ### `platejs/pagination/react`
 
-- `PaginationPlugin`: plugin installing `layout.page` state, view toggles, and
-  default `PaginationContent` wrapper.
-- `PaginationContent`: `slotFacet` component accepting `renderPage`,
-  `renderHeader`, `renderFooter`, `renderFootnotes`, `flow`, `budget`, `page`,
-  `matchRoot`, `enabled`, `fitToContainer`, `className`, and `style`. Set
-  `fitToContainer` as a static mount-time prop to scale paged sheets to narrow
-  viewports without remounting `<PlateView />` across `Paged <-> Pageless`
-  toggles.
-- `PaginationRenderPageProps`, `PaginationRenderFootnotesProps`: render prop
-  payloads including the committed `introspector`.
-- `usePageLayout(editableRef?)`: subscribes to the host's committed
-  `PageLayoutSnapshot` (or `null` when disabled).
-- `usePageBox(options?)`: subscribes to the rendered viewport `PageBox`
-  (`pageRect`, `contentRect`, `visiblePageRect`, `visibleContentRect`,
-  `clipRect`, `margins`, `effectiveScale`, `scaleX`, `scaleY`, `trapped`,
-  `mode`, `pageIndex`) for the active, pinned, or most-visible page across
-  paged and pageless modes. Multiple subscribers on the same editable share one
-  host-keyed observer registration and O(log N) visible-page lookup.
-  (`PageBox`, `PageBoxMargins`, `UsePageBoxOptions`).
-- `PageOverlay`: zoom-invariant overlay slot anchored to `'visible-content'`
-  (default), `'visible-page'`, `'content'`, or `'page'`. Automatically portals
-  to `ShadowRoot` or `document.body` whenever an ancestor establishes a
-  `position: fixed` containing-block trap such as `transform: scale(...)`,
-  keeping overlay UI at unscaled 1:1 CSS pixels (`PageOverlayAnchor`,
-  `PageOverlayProps`).
-- `useLayoutIntrospector(editableRef?)`: subscribes to the host's committed
-  `LayoutIntrospector` (`getPageOfBlock`, `getDisplayPageNumber`,
-  `getRunningMarker`, `converged`, `iterations`).
-- `usePageOfBlock(key, editableRef?)`: fine-grained reactive subscription to one
-  block's `PageBlockLocation`.
-- `useRunningMarker(pageIndex, kind, options?)`: subscribes to the active
-  `STYLEREF` running marker for a page and kind.
-- `useTableRowPageBreak(element)`: returns the spacer height in pixels for a
-  table row element starting on a new page.
-- `usePaginationZoom(options?)`: manages controlled or uncontrolled user zoom
-  combined with container-fit scaling (`effectiveZoom`, `fitZoom`, `zoom`,
-  `setZoom`, `canvasRef`, `contentRef`, `contentStyle`, `sizerStyle`) using a
-  shared `ResizeObserver` pool with bounded scrollbar hysteresis
-  (`PaginationZoomState`, `UsePaginationZoomOptions`).
-- `useVisiblePageNumber(options?)`: returns the 1-based page number currently
-  occupying the most viewport area (backed by `usePageBox({ pageIndex: 'visible' })`),
-  or `null` when pageless or disabled (`UseVisiblePageNumberOptions`).
-- Re-exports all data, codec, and index symbols from `platejs/pagination`
-  (excluding `PaginationPlugin`).
+- `PaginationPlugin`: the headless plugin with pages on screen, and
+  `PaginationContent` around the editable.
+- `paginationIsEnabled`, `paginationSetEnabled`, `paginationToggle`,
+  `paginationSetPageGap`: read and change what the view shows.
+- `PaginationContent`: the pages. It accepts `renderPage`, `renderHeader`,
+  `renderFooter`, `page`, `matchRoot`, `enabled`, `fitToContainer`, `spread`,
+  `className`, and `style`. `fitToContainer` makes the pages smaller when they are
+  wider than their container. `spread` puts two pages side by side.
+- `pagedPrint()`: a plugin list entry that prints the pages of the screen.
+- `spreadKeys()`: a plugin list entry for Up and Down between pages and columns
+  that lie side by side.
+- `pagedRows(options?)`: a `virtual` value that keeps the blocks of the pages in
+  sight in the DOM.
+- `usePageLayout()`: the `PageLayoutSnapshot`, with `pages`, `pageCount`,
+  `pageOfPoint(point)`, and `rectOf(pageIndex)`. Lengths are CSS pixels before
+  zoom.
+- `useLayoutIntrospector()`, `usePageOfBlock(key)`, `usePageOfPoint(point)`: where
+  blocks and points lie.
+- `useVisiblePageNumber(options?)`: the printed number of the page that fills
+  most of the screen.
+- `useIsInsidePagination()`: whether a component renders inside pages, as a
+  header does.
+- `usePageBox(options?)`: a page and its text area in screen pixels, for the
+  page that fills most of the screen (`'visible'`), the page of the selection
+  (`'active'`), or a page index. It also works while the editor shows no pages.
+- `PageOverlay`: lays an element over a page at the size of the screen, whatever
+  the zoom is. `anchor` is `'page'` (default), `'content'`, `'visible-page'`, or
+  `'visible-content'`.
+- `usePaginationZoom(options?)`: zoom for the pages, with the refs and styles that
+  apply it (`zoom`, `setZoom`, `fitZoom`, `effectiveZoom`, `canvasRef`,
+  `contentRef`, `contentStyle`, `sizerStyle`).
+
+### `platejs/page-chrome`
+
+Types, normalizers, and print CSS for watermarks, line numbers, captions,
+cross-references, and section breaks.
 
 ## Pro and Business
 

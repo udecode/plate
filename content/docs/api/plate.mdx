@@ -31,6 +31,7 @@ the React and static paths need React.
 | `platejs/comments`, `platejs/comments/react`, `platejs/lock`, `platejs/lock/react` | Anchored comment threads and client-side block locks. | `react`, `react-dom` for `/react` |
 | `platejs/markdown`, `platejs/html`, `platejs/docx`, `platejs/docx/paste` | Markdown, HTML (browser & Node.js/Edge), and Word DOCX serialization and import codecs. | Optional `parse5` for strict Node.js HTML5 recovery diagnostics |
 | `platejs/pagination`, `platejs/pagination/react` | Page settings codec, `PaginationPlugin`, `PaginationContent`, and page layout hooks. | `react`, `react-dom` for `/react` |
+| `platejs/page-chrome` | Watermarks, line numbers, captions, cross-references, section breaks, and page print compilers. | None |
 | `platejs/diff` | Document diff and three-way merge helpers. | None |
 | `platejs/<feature>`, `platejs/<feature>/react` | Per-feature plugin subpaths (`board`, `callout`, `code-block/codemirror`, `column`, `combobox/react`, `date`, `details`, `field`, `find`, `footnote`, `format-painter/react`, `ink`, `lint`, `math`, `media`, `mention`, `reference`, `resizable/react`, `tabbable/react`, `table`, `toc`, `upload`). | Feature-specific (`perfect-freehand` for `/board` and `/ink`, `katex` for `/math`, `@codemirror/*` for `/code-block/codemirror`, `tabbable` for `/tabbable/react`, plus `react` / `react-dom` for `/react`) |
 | `@platejs/playwright` | Playwright browser editor harness, selection/clipboard assertions, and failure state capture. | `@playwright/test` |

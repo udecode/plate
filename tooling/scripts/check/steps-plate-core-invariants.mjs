@@ -177,7 +177,7 @@ export const plateCoreInvariantSteps = [
       'packages/platejs/src/features/dnd/dnd-pointer.ts',
       'packages/platejs/src/features/dnd/react/node-selection.ts',
       'packages/platejs/src/features/footnote/react/index.ts',
-      'packages/platejs/src/subpaths/pagination/react/'
+      'packages/platejs/src/pagination/react/'
     ),
   },
   {
@@ -199,7 +199,7 @@ export const plateCoreInvariantSteps = [
       'packages/platejs/src/features/dnd/react/',
       'packages/platejs/src/sync/react/index.ts',
       'packages/platejs/src/ai/react/useEditorAI.ts',
-      'packages/platejs/src/subpaths/pagination/react/',
+      'packages/platejs/src/pagination/react/',
       'packages/platejs/src/ink/react/inkScrollClip.internal.ts'
     ),
   },
@@ -308,12 +308,12 @@ export const plateCoreInvariantSteps = [
     run: 'pnpm check:pagination-solver-invariants',
     light: true,
     invariant:
-      'Headless Typst pagination solver (packages/platejs/src/pagination/{solver,estimate}.ts) upholds PAG-INV-1..PAG-INV-6: sticky keepWithNext rollback with deferred-note capacity safety and fresh-page termination, Typst widowControl lookahead (3-line atomic, 4+ line >=2 orphan/widow) and per-line footnote placement, genoffice#2114 table row split guards, monotonic multi-column balancing with columnSpan:all non-overlap, multi-section pageBreakBefore/pageBreakAfter, and incremental checkpoint equivalence, calibrated 6/6 against injected mutants.',
-    fix: 'Fix the failing flow invariant in packages/platejs/src/pagination/{solver,estimate}.ts and rerun pnpm check pagination-solver-invariants',
+      'The headless page solver (packages/platejs/src/pagination/compose.ts) upholds PAG-INV-1..PAG-INV-9: every line, row and note is placed once, in order and inside its page; two lines stay together at a page end and start; table rows and repeated heads; headings stay with the text after them; page breaks, sections and left/right rooms; an edit gives the same pages as a cold run over every document of up to 3 blocks and over 9,000 random edits; the cost of an edit and of a long note is bounded; DOCX keeps page breaks and whole rows; paper sizes, sections and page numbers. Seven calibrations prove that each checker sees a fault.',
+    fix: 'Fix the named law in packages/platejs/src/pagination/ and rerun pnpm check pagination-solver-invariants',
     affected: runsScript(
       'packages/platejs/scripts/pagination-solver-invariants.ts',
-      'packages/platejs/src/pagination/solver.ts',
-      'packages/platejs/src/pagination/estimate.ts'
+      'packages/platejs/src/page-chrome/',
+      'packages/platejs/src/pagination/'
     ),
   },
   {

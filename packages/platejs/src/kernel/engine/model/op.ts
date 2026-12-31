@@ -117,13 +117,14 @@ export type RefusalCode =
   | 'crowded'
   | 'malformed';
 export class RefusedError extends KernelRefusalError {
-  declare readonly code: RefusalCode;
+  override readonly code: RefusalCode;
   constructor(
     code: RefusalCode,
     message: string,
     proposals?: readonly string[]
   ) {
     super(code, message, proposals);
+    this.code = code;
     this.name = 'RefusedError';
   }
 }

@@ -104,7 +104,7 @@ const ISOLATED_MENU_EVENTS = [
 const stopEditorPropagation = (event: Event) => event.stopPropagation();
 
 const AI_MENU_FLOATING_ANCESTOR_SELECTOR =
-  'td, th, [data-editor-paged-id], [data-board], [data-board-shape]';
+  'td, th, [data-editor-paged], [data-board], [data-board-shape]';
 
 const AI_MENU_SURFACE_SELECTOR =
   '[data-editor-ai-surface], [data-editor-ai-menu], [data-editor-ai-preview], [data-editor-ai-preview-label], [data-slot="ai-loading-bar"]';
@@ -132,8 +132,8 @@ export const isInsideAIMenuSurface = (
 /**
  * The in-flow slot below an anchored block where `AIMenu` renders, so the menu
  * pushes the blocks below down instead of covering them.
- * Sole owner of in-flow vs floating host eligibility (`td, th, [data-editor-paged-id]`),
- * observing live `data-editor-paged-id` toggles on the editor root.
+ * Sole owner of in-flow vs floating host eligibility (`td, th, [data-editor-paged]`),
+ * observing live `data-editor-paged` toggles on the editor root.
  */
 export function AIMenuHost({
   nodeKey,
@@ -175,7 +175,7 @@ export function AIMenuHost({
 
     if (observer && editorRoot) {
       observer.observe(editorRoot, {
-        attributeFilter: ['data-editor-paged-id'],
+        attributeFilter: ['data-editor-paged'],
         attributes: true,
       });
     }

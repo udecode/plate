@@ -170,7 +170,7 @@ export function mountEditor(
     },
     readOnly,
     foreign,
-    aim: () => facet(editor, aimFacet)?.(scope),
+    aim: () => facet(editor, aimFacet)?.(host),
     get multi() {
       return facet(editor, multiFacet);
     },
@@ -192,6 +192,7 @@ export function mountEditor(
       for (const { decorate } of facet(editor, decorationFacet)) {
         for (const item of decorate({
           editor,
+          host,
           scope,
           state,
           visible,

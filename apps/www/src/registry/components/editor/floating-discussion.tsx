@@ -272,7 +272,7 @@ const useMarginColumn = (
     const attrObserver = new MutationObserver(schedule);
 
     attrObserver.observe(editable, {
-      attributeFilter: ['data-editor-paged', 'data-editor-paged-id'],
+      attributeFilter: ['data-editor-paged'],
       attributes: true,
     });
     if (container) {

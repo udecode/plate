@@ -14,7 +14,6 @@ import { useResizeGesture } from '../use-resize';
 import type { TableSurfaceContext } from './context';
 import {
   getColumnEntriesFromMap,
-  getContentTableRowsDom,
   paintLogicalTableIndicator,
   paintTableIndicatorLine,
   placeTableControlBox,
@@ -81,7 +80,7 @@ export function useSurfaceResize(
         undefined,
         editor
       );
-      const rows = getContentTableRowsDom(tableEl);
+      const rows = [...tableEl.rows];
       for (const row of refs.get('resizedRows')) {
         const idx = rows.indexOf(row);
         const rowNode = idx !== -1 ? liveTable.children[idx] : null;
@@ -184,7 +183,7 @@ export function useSurfaceResize(
       custom?.onResize(resize);
       if (!tableEl || !wrapperEl || !element) return;
       if (resize.rowIndex !== undefined) {
-        const row = getContentTableRowsDom(tableEl)[resize.rowIndex];
+        const row = tableEl.rows[resize.rowIndex];
         if (row) {
           refs.get('resizedRows').add(row);
           row.style.setProperty(
@@ -287,10 +286,9 @@ export function useSurfaceResize(
       );
       if (entries.length === 0) return false;
 
-      const contentRows = getContentTableRowsDom(t);
       const domCells: HTMLTableCellElement[] = [];
       for (const entry of entries) {
-        const tr = contentRows[entry.physRow];
+        const tr = t.rows[entry.physRow];
         const cell = tr?.cells[entry.physCol];
         if (cell) domCells.push(cell);
       }

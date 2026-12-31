@@ -15,9 +15,9 @@ import type {
   TableSurfaceContext,
 } from './context';
 import {
-  getContentTableRowsDom,
   getElementTransformScale,
   measureTableWidths,
+  pageSpaceOf,
   paintTableIndicatorLine,
   placeTableControlBox,
   sumColumnWidths,
@@ -69,7 +69,7 @@ function readTableCellCoords(
   }
   const tr = cellEl.closest('tr');
   if (!tr) return null;
-  const contentRows = getContentTableRowsDom(table);
+  const contentRows = [...table.rows];
   const rowIdx = contentRows.indexOf(tr);
   if (rowIdx === -1) return null;
   let colIdx = 0;
@@ -131,23 +131,22 @@ function applyControlsPlacementForEdge(params: {
   const scale = getElementTransformScale(w);
   const cellLeft = (rect.left - origin.left) / scale.x;
   const cellRight = (rect.right - origin.left) / scale.x;
-  const cellTop = (rect.top - origin.top) / scale.y;
+  const rowEl = target.cell.closest('tr');
+  const pageSpace = pageSpaceOf(rowEl);
+  const cellTop = (rect.top - origin.top) / scale.y + pageSpace;
   const cellBottom = (rect.bottom - origin.top) / scale.y;
   const cellWidth = rect.width / scale.x;
-  const cellHeight = rect.height / scale.y;
+  const cellHeight = cellBottom - cellTop;
   const tableLeft = (tableRect.left - origin.left) / scale.x;
   const tableRight = (tableRect.right - origin.left) / scale.x;
   const tableTop = (tableRect.top - origin.top) / scale.y;
-  const rowEl = target.cell.closest('tr');
-  const atPageBreakStart =
-    rowEl?.getAttribute('data-editor-page-break-start') === 'true';
+  const atPageBreakStart = pageSpace > 0;
   const nextRow =
     rowEl?.nextElementSibling ??
     (rowEl?.parentElement?.tagName === 'THEAD'
       ? t.tBodies[0]?.firstElementChild
       : null);
-  const beforePageBreak =
-    nextRow?.getAttribute('data-editor-page-gap-row') === 'true';
+  const beforePageBreak = pageSpaceOf(nextRow) > 0;
   const previousCol = target.colAtStart && info.col > 0;
   const previousRow = target.rowAtStart && info.row > 0 && !atPageBreakStart;
   const startX = rtl ? cellRight : cellLeft;
@@ -476,7 +475,7 @@ export function useSurfacePlacement(
     }
 
     const measure = () => {
-      const rows = getContentTableRowsDom(tableEl);
+      const rows = [...tableEl.rows];
       const rowEl = rows.find(
         (candidate) =>
           candidate.getAttribute('data-editor-node-key') ===
@@ -488,9 +487,9 @@ export function useSurfacePlacement(
         return;
       }
       const wrapperRect = wrapperEl.getBoundingClientRect();
-      const rowRect = rowEl.getBoundingClientRect();
+      const { top, height } = rowEl.getBoundingClientRect();
       const scaleY = getElementTransformScale(wrapperEl).y;
-      slotEl.style.top = `${(rowRect.top - wrapperRect.top + rowRect.height / 2) / scaleY}px`;
+      slotEl.style.top = `${(top - wrapperRect.top + height / 2) / scaleY + pageSpaceOf(rowEl) / 2}px`;
       slotEl.style.visibility = 'visible';
     };
 

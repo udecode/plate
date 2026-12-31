@@ -4,7 +4,6 @@ import type { NodeKey } from '../../../../core';
 import { isRtlDomElement, useIsomorphicLayoutEffect } from '../dom-utils';
 import type { TableSurfaceContext } from './context';
 import {
-  getContentTableRowsDom,
   getElementTransformScale,
   paintTableIndicatorLine,
   TABLE_SURFACE_CELL_SELECTOR,
@@ -283,7 +282,7 @@ export function useSurfacePointer(
         refs.get('overlay')?.contains(target)
       ) {
         let hitKey: NodeKey | null = null;
-        for (const candidate of getContentTableRowsDom(tableEl)) {
+        for (const candidate of tableEl.rows) {
           const rect = candidate.getBoundingClientRect();
           if (event.clientY >= rect.top && event.clientY <= rect.bottom) {
             hitKey = (candidate.getAttribute('data-editor-node-key') ??

@@ -24,9 +24,9 @@ import {
   useIsomorphicLayoutEffect,
 } from './dom-utils';
 import {
-  getContentTableRowsDom,
   getElementTransformScale,
   measureTableWidths,
+  rowHeightOf,
 } from './surface/geometry';
 import type { ResizeHandle, TableResizeOptions } from './types';
 
@@ -87,15 +87,11 @@ export function useResizeGesture({
       const { element: current, key: tableKey } = entry;
       const isRow = handle.rowIndex !== undefined;
       const scale = getElementTransformScale(table);
-      const rawHeight = isRow
-        ? getContentTableRowsDom(table)[
-            handle.rowIndex
-          ]?.getBoundingClientRect().height
-        : 0;
-      const height = rawHeight
-        ? Math.max(1, Math.round(rawHeight / scale.y))
-        : 0;
-      if (isRow && !height) return false;
+      const height =
+        handle.rowIndex === undefined
+          ? 0
+          : Math.round(rowHeightOf(table, handle.rowIndex));
+      if (isRow && height < 1) return false;
 
       const storedWidths = readStoredTableWidths(current);
       const widths = !isRow

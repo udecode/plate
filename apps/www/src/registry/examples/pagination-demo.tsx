@@ -12,8 +12,8 @@ import {
 } from 'lucide-react';
 import { IndentPlugin } from 'platejs';
 import { ImagePlugin } from 'platejs/media';
+import { DEFAULT_WATERMARK_CONFIG } from 'platejs/page-chrome';
 import {
-  DEFAULT_WATERMARK_CONFIG,
   type PagePreset,
   paginationGetPage,
   paginationSetPage,

@@ -147,7 +147,7 @@ export const scanMobileSourceFacts = (
       const tag = node.tagName.getText(sourceFile);
       const className = getJsxAttrString(node.attributes, 'className') ?? '';
 
-      if (tag === 'PaginationContent' || tag === 'PaginationSurface') {
+      if (tag === 'PaginationContent') {
         mountsPagedSurface = true;
         if (!firstPagedNode) firstPagedNode = node;
         const fitAttr = node.attributes.properties.find(

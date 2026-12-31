@@ -54,6 +54,7 @@ import {
   paginationSetPage,
 } from 'platejs/pagination';
 import {
+  pagedPrint,
   PaginationContent,
   PaginationPlugin,
   paginationGetPage,
@@ -98,6 +99,7 @@ import {
   ForeEdgeScrubber,
   PageMirror,
   PageStack,
+  paperOf,
   pickRewriteTarget,
   proposeBookRewrite,
   readScrollMetrics,
@@ -294,9 +296,7 @@ const BOOK_PLUGINS = [
   provide(viewFacet, ({ host }) => {
     const classes = BOOK_DIFF_CLASS.split(/\s+/).filter(Boolean);
     host.classList.add(...classes);
-    return () => {
-      host.classList.remove(...classes);
-    };
+    return () => host.classList.remove(...classes);
   }),
   PaginationPlugin.configure({
     initialState: {
@@ -309,6 +309,7 @@ const BOOK_PLUGINS = [
       pageGap: BOOK_PAGE_GEOMETRY.pageGap,
     },
   }),
+  pagedPrint(),
   slotView('wrapRoot', BookPaginationContent),
 ];
 
@@ -818,7 +819,7 @@ function BookReader({
     return true;
   };
 
-  // Resolve a pending block jump as PaginationSurface settles its layout and introspector.
+  // Resolve a pending block jump once the pages are laid out.
   const resolvePendingJump = React.useEffectEvent(() => {
     const pendingJump =
       stage.kind === 'cover' ? null : pendingBlockJumpRef.current;
@@ -1449,17 +1450,11 @@ function BookReader({
           range.getClientRects()[0] ?? range.getBoundingClientRect();
 
         if (caretRect.height > 0) {
-          const editRect = editable.getBoundingClientRect();
-          const invScale =
-            editRect.width > 0 && editable.offsetWidth > 0
-              ? editable.offsetWidth / editRect.width
-              : scale > 0
-                ? 1 / scale
-                : 1;
+          const { top, zoom } = paperOf(editable);
 
           realPage = findPageIndexForOffsetTop(
             layout.pages,
-            (caretRect.top - editRect.top) * invScale
+            (caretRect.top - top) / (zoom || scale || 1)
           );
         }
       }

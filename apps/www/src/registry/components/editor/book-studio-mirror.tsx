@@ -359,6 +359,13 @@ export function findPageIndexForOffsetTop(
   return best;
 }
 
+/** Where page coordinates start on the screen, above the margin of the first page. The zoom is 0 before it is drawn. */
+export const paperOf = (editable: HTMLElement) => {
+  const desk = editable.closest<HTMLElement>('[data-page-desk]') ?? editable;
+  const { left, top, width } = desk.getBoundingClientRect();
+  return { left, top, zoom: desk.offsetWidth && width / desk.offsetWidth };
+};
+
 /** Clones only the mounted live blocks overlapping one page in O(blocks-on-page). */
 export function cloneBookPage(
   editor: PlateEditor,
@@ -382,24 +389,18 @@ export function cloneBookPage(
 
   if (blocks.length === 0) return clones;
 
-  const editableRect = editable.getBoundingClientRect();
-  const useRects = editableRect.width > 0 && editable.offsetWidth > 0;
-  const invScale = useRects ? editable.offsetWidth / editableRect.width : 1;
+  const { left, top, zoom } = paperOf(editable);
 
   for (const child of blocks) {
-    const rect = useRects ? child.getBoundingClientRect() : null;
-    const exactTop = rect
-      ? (rect.top - editableRect.top) * invScale
-      : child.offsetTop;
-    const exactHeight = rect ? rect.height * invScale : child.offsetHeight;
+    const rect = zoom ? child.getBoundingClientRect() : null;
+    const exactTop = rect ? (rect.top - top) / zoom : child.offsetTop;
+    const exactHeight = rect ? rect.height / zoom : child.offsetHeight;
 
     if (exactTop >= maxTop) continue;
     if (exactTop + exactHeight <= minTop) continue;
 
-    const exactLeft = rect
-      ? (rect.left - editableRect.left) * invScale
-      : child.offsetLeft;
-    const exactWidth = rect ? rect.width * invScale : child.offsetWidth;
+    const exactLeft = rect ? (rect.left - left) / zoom : child.offsetLeft;
+    const exactWidth = rect ? rect.width / zoom : child.offsetWidth;
     const clone = child.cloneNode(true) as HTMLElement;
 
     clone.removeAttribute('contenteditable');
@@ -1978,15 +1979,11 @@ export function readScrollMetrics(
 ): Readonly<{ fitZoom: number; offset: number }> {
   if (!editable) return { fitZoom: 1, offset: 0 };
   const frameRect = frame.getBoundingClientRect();
-  const editRect = editable.getBoundingClientRect();
-  const rawOffset = editRect.top - frameRect.top + frame.scrollTop;
-  const fitZoom =
-    editable.offsetWidth > 0 && editRect.width > 0
-      ? editRect.width / editable.offsetWidth
-      : 1;
+  const { top, zoom } = paperOf(editable);
+  const rawOffset = top - frameRect.top + frame.scrollTop;
 
   return {
-    fitZoom,
+    fitZoom: zoom || 1,
     offset: Number.isFinite(rawOffset) ? rawOffset : 0,
   };
 }

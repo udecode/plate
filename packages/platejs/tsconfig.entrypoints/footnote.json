@@ -26,9 +26,6 @@
     },
     {
       "path": "./html-engine.json"
-    },
-    {
-      "path": "./pagination-core.json"
     }
   ]
 }

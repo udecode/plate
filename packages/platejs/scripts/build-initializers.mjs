@@ -22,12 +22,12 @@ const factories = new Set(
   createMediaPluginUpdate createNativeAuthoredCapability createPlateDocProjection
   createPluginPoint createPortToken createRemoteCursorDecorate createSyncReactPlugin
   customAlphabet defineBoardShape defineBuiltinPlugin defineCommand defineContributionPoint defineFacet defineLens definePlugin definePluginPoint defineSchema defineStore defineTxExtension
-  domEvents failure hasOne highlights inexact inputRules inputRuleVeto inputRuleVeto.of inputStages inputSurfaces isApplePlatform isFunction
+  domEvents failure fields hasOne highlights inexact inputRules inputRuleVeto inputRuleVeto.of inputStages inputSurfaces isApplePlatform isFunction
   isStoredInterchangeUrl keymap lockWriteExemption makeAround makeStandaloneBlock
-  makeStandaloneMark mediaFormats mediaNode nestedRoots numeric oneOf paginationFlowSource.of
-  paginationFootnotesRenderer.of peerViews pluginNodeType provide recordSetSchema relSet
+  makeStandaloneMark mediaFormats mediaNode nestedRoots numberIn numeric oneOf paginationFlowSource.provide
+  peerViews pluginNodeType provide recordSetSchema relSet
   sBool sEnum sInt sStr sStrArr sStrRecord sha256HexSync tableInputSlots tagMap text
-  transferVeto transferVeto.of withoutPrototype words wrapReactHandle
+  transferVeto transferVeto.of withoutPrototype words wholeIn wrapReactHandle
 `
     .trim()
     .split(/\s+/u)

@@ -213,7 +213,7 @@ export const platejsEntrypointsAF = {
         'html/engine',
         'interchange',
         'page-chrome',
-        'pagination-core',
+        'pagination',
         'table',
       ],
       []
@@ -228,7 +228,7 @@ export const platejsEntrypointsAF = {
         'core',
         'docx-core',
         'page-chrome',
-        'pagination-core',
+        'pagination',
         'table',
       ],
       []
@@ -243,7 +243,7 @@ export const platejsEntrypointsAF = {
         'core',
         'docx-core',
         'page-chrome',
-        'pagination-core',
+        'pagination',
         'table',
       ],
       []
@@ -304,7 +304,7 @@ export const platejsEntrypointsAF = {
   footnote: headless(
     privateDirectory(
       'features/footnote',
-      ['core', 'html/engine', 'labs/lens', 'pagination-core'],
+      ['core', 'html/engine', 'labs/lens', 'pagination'],
       []
     )
   ),

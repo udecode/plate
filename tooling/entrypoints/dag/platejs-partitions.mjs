@@ -150,7 +150,6 @@ export const platejsTaskPartitions = singletonPartitions([
   'outline',
   'page-chrome',
   'pagination',
-  'pagination-core',
   'pagination/react',
   'react',
   'react/external-text',

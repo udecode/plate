@@ -67,6 +67,7 @@ export const LAYER_BUCKETS = Object.freeze({
     'features/preview/react',
     'features/table/react',
     'history/react',
+    'pagination/react',
     'react/navigation',
     'react/nodes',
     'react/resizable',
