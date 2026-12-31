@@ -96,12 +96,13 @@ export class Sorted<V> {
     this.#owner = {};
     return copy;
   }
-  floor(key: number): Entry<V> | null {
+  /** Goes down from the top, in each page to the item that `pick` names. */
+  #down(pick: (page: Page<V>, start: number) => number): Entry<V> | null {
     let page = this.#root;
     let start = 0;
     for (;;) {
       work.pages += 1;
-      const i = lastUpTo(page.keys, key);
+      const i = pick(page, start);
       if (i < 0) return null;
       if (i) start += must(page.ends[i - 1]);
       const item = must(page.items[i]);
@@ -110,26 +111,19 @@ export class Sorted<V> {
       }
       page = item as Page<V>;
     }
+  }
+  floor(key: number): Entry<V> | null {
+    return this.#down(({ keys }) => lastUpTo(keys, key));
   }
   get(key: number): V | undefined {
     const found = this.floor(key);
     return found?.key === key ? found.value : undefined;
   }
   below(key: number): Entry<V> | null {
-    let page = this.#root;
-    let start = 0;
-    for (;;) {
-      work.pages += 1;
-      let i = lastUpTo(page.keys, key);
-      if (i >= 0 && page.keys[i] === key) i -= 1;
-      if (i < 0) return null;
-      if (i) start += must(page.ends[i - 1]);
-      const item = must(page.items[i]);
-      if (page.height === 0) {
-        return { key: must(page.keys[i]), value: item as V, start };
-      }
-      page = item as Page<V>;
-    }
+    return this.#down(({ keys }) => {
+      const i = lastUpTo(keys, key);
+      return keys[i] === key ? i - 1 : i;
+    });
   }
   above(key: number): Entry<V> | null {
     const search = (page: Page<V>, start: number): Entry<V> | null => {
@@ -157,18 +151,7 @@ export class Sorted<V> {
   }
   at(offset: number): Entry<V> | null {
     if (offset >= this.weight) return null;
-    let page = this.#root;
-    let start = 0;
-    for (;;) {
-      work.pages += 1;
-      const i = lastUpTo(page.ends, offset - start) + 1;
-      if (i) start += must(page.ends[i - 1]);
-      const item = must(page.items[i]);
-      if (page.height === 0) {
-        return { key: must(page.keys[i]), value: item as V, start };
-      }
-      page = item as Page<V>;
-    }
+    return this.#down(({ ends }, start) => lastUpTo(ends, offset - start) + 1);
   }
   *from(key = -Infinity): Generator<Entry<V>> {
     this.#owner = {};
@@ -213,22 +196,20 @@ export class Sorted<V> {
       const keys = level.map((page) => must(page.keys[0]));
       level = this.#paged(must(level[0]).height + 1, keys, level);
     }
-    this.#root = level[0] ?? this.#page(0);
-    while (this.#root.height > 0 && this.#root.items.length === 1) {
-      this.#root = this.#root.items[0] as Page<V>;
-    }
+    this.#top(level[0]);
   }
   delete(key: number): void {
     if (this.get(key) === undefined) return;
     this.#count -= 1;
     this.#root = this.#owned(this.#root);
     this.#drop(this.#root, key);
-    while (this.#root.height > 0 && this.#root.items.length === 1) {
-      this.#root = this.#root.items[0] as Page<V>;
-    }
-    if (this.#root.height > 0 && !this.#root.items.length) {
-      this.#root = this.#page(0);
-    }
+    this.#top(this.#root);
+  }
+  /** Puts a page on top, without those that hold one page only. */
+  #top(page: Page<V> | undefined): void {
+    let top = page;
+    while (top?.height && top.items.length < 2) top = top.items[0] as Page<V>;
+    this.#root = top ?? this.#page(0);
   }
   #owned(page: Page<V>): Page<V> {
     if (page.owner === this.#owner) return page;

@@ -8,7 +8,6 @@ import {
   withPromptCiteComment,
 } from '../../agent/prompt';
 import {
-  allBlocks,
   deleteRange,
   type Editor,
   elementOf,
@@ -17,6 +16,7 @@ import {
   isCollapsed,
   isElementNode,
   type Json,
+  lastBlock,
   type NodeJSON,
   type NodeKey,
   point,
@@ -29,6 +29,7 @@ import {
   setProps,
   span,
   type Transaction,
+  visitBlocks,
 } from '../../core';
 import { selectionRoot } from '../../core/tree-selection';
 import {
@@ -74,18 +75,17 @@ export function splitPromptMessageAtPoint(
   at: Point
 ): { message: string; prefix: string; suffix: string } {
   const mentionType = getMentionType(editor);
-  const blocks = allBlocks(editor, at.root);
   const prefixLines: string[] = [];
   const suffixLines: string[] = [];
 
-  for (const block of blocks) {
+  visitBlocks(editor, at.root, (block) => {
     if (block.end < at.pos) {
       prefixLines.push(
         block.node.children
           .map((n) => serializePromptNodeCompact(n, mentionType))
           .join('')
       );
-      continue;
+      return;
     }
     if (block.at > at.pos) {
       suffixLines.push(
@@ -93,7 +93,7 @@ export function splitPromptMessageAtPoint(
           .map((n) => serializePromptNodeCompact(n, mentionType))
           .join('')
       );
-      continue;
+      return;
     }
 
     let prefixLine = '';
@@ -124,7 +124,7 @@ export function splitPromptMessageAtPoint(
     }
     prefixLines.push(prefixLine);
     suffixLines.push(suffixLine);
-  }
+  });
 
   const prefix = prefixLines.join('\n');
   const suffix = suffixLines.join('\n');
@@ -160,7 +160,7 @@ function charAfter(tx: Transaction, at: Point): string {
 }
 
 function endPoint(tx: Transaction): Point {
-  const last = allBlocks(tx).at(-1);
+  const last = lastBlock(tx);
   return last ? point(last.end, last.root) : point(0);
 }
 

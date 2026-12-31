@@ -5,6 +5,12 @@ import {
   walkSameFunctionScope,
   writtenValues,
 } from '../shared.mjs';
+import {
+  collectPlateImports,
+  matchFullScanCall,
+  PLATE_AUTHORED_EXPORTS,
+  resolvePlateSymbol,
+} from './hot-path-full-scan.mjs';
 
 const returnedLiteral = (fn) => {
   if (
@@ -76,23 +82,38 @@ const hasDependsOnProperty = (optionsNode) => {
   );
 };
 
-const findHeavySelectorCall = (node, visited = new Set()) => {
+const AUTHORED_EXPORT_SET = new Set(PLATE_AUTHORED_EXPORTS);
+
+const findHeavySelectorCall = (node, imports, visited = new Set()) => {
   if (!node || typeof node !== 'object' || typeof node.type !== 'string') {
     return null;
   }
   if (visited.has(node)) return null;
   visited.add(node);
 
-  if (node.type === 'CallExpression' && node.callee?.type === 'Identifier') {
-    if (node.callee.name === 'valueGet') {
-      return { kind: 'value', node };
-    }
-    if (
-      node.callee.name === 'authoredChanges' ||
-      node.callee.name === 'authoredChange'
-    ) {
+  const fullScan = matchFullScanCall(node, imports);
+  if (fullScan) {
+    return { kind: 'value', node: fullScan.node };
+  }
+
+  if (node.type === 'CallExpression') {
+    const authoredFn = resolvePlateSymbol(
+      node.callee,
+      imports,
+      AUTHORED_EXPORT_SET,
+      { allowUnshadowedCanonical: true }
+    );
+    if (authoredFn) {
       return { kind: 'authored', node };
     }
+  }
+
+  if (
+    node.type === 'CallExpression' &&
+    node.callee?.type === 'Identifier' &&
+    node.callee.name === 'valueGet'
+  ) {
+    return { kind: 'value', node };
   }
 
   if (
@@ -133,7 +154,7 @@ const findHeavySelectorCall = (node, visited = new Set()) => {
           typeof item.type === 'string' &&
           !isFunction(item)
         ) {
-          const hit = findHeavySelectorCall(item, visited);
+          const hit = findHeavySelectorCall(item, imports, visited);
           if (hit) return hit;
         }
       }
@@ -143,7 +164,7 @@ const findHeavySelectorCall = (node, visited = new Set()) => {
       typeof value.type === 'string' &&
       !isFunction(value)
     ) {
-      const hit = findHeavySelectorCall(value, visited);
+      const hit = findHeavySelectorCall(value, imports, visited);
       if (hit) return hit;
     }
   }
@@ -153,12 +174,25 @@ const findHeavySelectorCall = (node, visited = new Set()) => {
 
 export const noUnscopedHeavySelector = {
   create(context) {
+    let imports = {
+      hasImports: false,
+      localToImported: new Map(),
+      namespaces: new Set(),
+      nonPlateLocals: new Set(),
+    };
+
     return {
+      Program(node) {
+        imports = collectPlateImports(node, context.filename);
+      },
       CallExpression(node) {
-        if (
-          node.callee?.type !== 'Identifier' ||
-          node.callee.name !== 'useEditorSelector'
-        ) {
+        const selectorHook = resolvePlateSymbol(
+          node.callee,
+          imports,
+          new Set(['useEditorSelector']),
+          { allowUnshadowedCanonical: true }
+        );
+        if (!selectorHook) {
           return;
         }
 
@@ -176,7 +210,7 @@ export const noUnscopedHeavySelector = {
 
         if (!selectorArg || hasDependsOnProperty(optionsArg)) return;
 
-        const hit = findHeavySelectorCall(selectorArg.body);
+        const hit = findHeavySelectorCall(selectorArg.body, imports);
 
         if (!hit) return;
 
@@ -194,7 +228,7 @@ export const noUnscopedHeavySelector = {
   meta: {
     docs: {
       description:
-        'Require an explicit `dependsOn` scope on `useEditorSelector` calls that read `.read.value()`, `.can(...)`, or authored `.read.changes(...)` / `.read.change(...)`.',
+        'Require an explicit `dependsOn` scope on `useEditorSelector` calls that read `valueOf()`, `allBlocks()`, `.toJSON()`, `doc.nodes(span(0, ...))`, `.can(...)`, or authored changes.',
     },
     messages: {
       unscopedAuthored:
@@ -202,7 +236,7 @@ export const noUnscopedHeavySelector = {
       unscopedCan:
         "Scope `useEditorSelector` calling `.can()` with `dependsOn` (such as `['structure', 'properties', 'readOnly', 'authored']`) so plain text typing does not run dry-run transactions on every keystroke.",
       unscopedValue:
-        "Scope `useEditorSelector` reading `.read.value()` with `{ dependsOn: 'document' }` (or a narrower recordSet/nodeKey dependency) so selection, focus, and composition events do not re-read the whole document.",
+        "Scope `useEditorSelector` reading whole-document state (`valueOf()`, `allBlocks()`, `.toJSON()`, or `doc.nodes(span(0, ...))`) with `{ dependsOn: 'document' }` (or a narrower recordSet/nodeKey dependency) so selection, focus, and composition events do not re-read the whole document.",
     },
     type: 'problem',
   },

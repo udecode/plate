@@ -1,10 +1,11 @@
 import {
-  allBlocks,
   deleteRange,
   deleteUnit,
+  firstBlock,
   historyOf,
   InsertBreak,
   insertText,
+  lastBlock,
   type NodeJSON,
   type NodeKey,
   point,
@@ -16,6 +17,7 @@ import {
   span,
   textOf,
   valueOf,
+  visitBlocks,
 } from '../core';
 import { selectionRoot } from '../core/tree-selection';
 import { focusEditor, type Mounted, resolveDOMNode } from '../dom';
@@ -65,20 +67,20 @@ function toTestRange(
   ) => {
     const direct = doc.path(pt);
     if (direct && isTextLeafPath(direct.path)) return direct;
-    const blocks = allBlocks(mounted.editor, viewRoot);
-    if (blocks.length === 0) return null;
-    const first = blocks[0];
-    const last = blocks.at(-1);
-    if (first && pt.pos <= first.start) {
+    const first = firstBlock(mounted.editor, viewRoot);
+    const last = lastBlock(mounted.editor, viewRoot);
+    if (!first || !last) return null;
+    if (pt.pos <= first.start) {
       return doc.path(point(first.start, viewRoot, 1));
     }
-    if (last && pt.pos >= last.end) {
+    if (pt.pos >= last.end) {
       return doc.path(point(last.end, viewRoot, -1));
     }
-    const edge = fallbackEdge === 'start' ? first?.start : last?.end;
-    return edge === undefined
-      ? null
-      : doc.path(point(edge, viewRoot, fallbackEdge === 'start' ? 1 : -1));
+    return doc.path(
+      fallbackEdge === 'start'
+        ? point(first.start, viewRoot, 1)
+        : point(last.end, viewRoot, -1)
+    );
   };
   const a = resolvePath(selSpan.anchor, 'start');
   const f = resolvePath(selSpan.focus, 'end');
@@ -274,10 +276,13 @@ export function browserHandle(mounted: Mounted): () => void {
     getNodeKey: (path) => keyAtPath(mounted, path),
     getPhysicsViolations: () => physicsMonitor.getViolations(),
     getSelection,
-    getText: () =>
-      allBlocks(editor, root)
-        .map((b) => textOf(editor, b.key))
-        .join(''),
+    getText: () => {
+      let text = '';
+      visitBlocks(editor, root, ({ key }) => {
+        text += textOf(editor, key);
+      });
+      return text;
+    },
     getValue: () => valueOf(editor),
     insertBreak: () => {
       editor.update((tx) => tx.run(InsertBreak, { soft: false }));

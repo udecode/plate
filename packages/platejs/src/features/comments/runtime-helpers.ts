@@ -1,5 +1,4 @@
 import {
-  allBlocks,
   byId,
   contributionFacet,
   type Doc,
@@ -22,6 +21,7 @@ import {
   type Span,
   type Transaction,
 } from '../../core';
+import { textblockOf } from '../../core/read';
 import {
   cloneJsonValue,
   getCommentBodyText,
@@ -208,14 +208,11 @@ export const scanCommentRecordKeys = (
   anchors: readonly string[];
   messages: readonly string[];
   threads: readonly string[];
-}> => {
-  const { records } = doc.toJSON();
-  return {
-    anchors: Object.keys(records?.[COMMENT_ANCHORS_COLLECTION] ?? {}),
-    messages: Object.keys(records?.[COMMENT_MESSAGES_COLLECTION] ?? {}),
-    threads: Object.keys(records?.[COMMENT_THREADS_COLLECTION] ?? {}),
-  };
-};
+}> => ({
+  anchors: Object.keys(doc.records(COMMENT_ANCHORS_COLLECTION)),
+  messages: Object.keys(doc.records(COMMENT_MESSAGES_COLLECTION)),
+  threads: Object.keys(doc.records(COMMENT_THREADS_COLLECTION)),
+});
 
 const commentIdsFromMarkValue = (value: unknown): readonly string[] => {
   if (typeof value === 'string' && value.length > 0) return [value];
@@ -449,8 +446,7 @@ export const resolveCreateTargetRange = (
       return { ok: false, reason: 'root-not-found' };
     }
     const key = byId(editor.state, target.id, root);
-    const blocks = allBlocks(editor.state, root);
-    const block = key ? blocks.find((b) => b.key === key) : undefined;
+    const block = key && textblockOf(editor, key);
     if (!block) return { ok: false, reason: 'element-not-found' };
     const text = innerText(editor.state, block);
     if (target.quote !== undefined) {
@@ -509,12 +505,8 @@ export const addSimpleCommentRecord = (
   } else if (isPointLike(target)) {
     range = span(target.pos, target.pos, target.root);
   } else if (typeof target === 'string') {
-    const entry = editor.state.doc.node(target);
-    if (entry) {
-      const blocks = allBlocks(editor.state, entry.at.root);
-      const block = blocks.find((b) => b.key === target);
-      if (block) range = span(block.start, block.end, block.root);
-    }
+    const block = textblockOf(editor, target);
+    if (block) range = span(block.start, block.end, block.root);
   }
   const now = new Date().toISOString();
   const actorId = readActorId(editor);
@@ -756,10 +748,7 @@ export const commentIdsAtLocation = (
   if (location === null || location === undefined) return [];
   if (typeof location === 'string') {
     const key = byId(editor.state, location) ?? (location as NodeKey);
-    const entry = editor.state.doc.node(key);
-    if (!entry) return [];
-    const blocks = allBlocks(editor.state, entry.at.root);
-    const block = blocks.find((b) => b.key === key);
+    const block = textblockOf(editor, key);
     if (!block) return [];
     const ids = new Set<string>();
     for (const run of runsIn(

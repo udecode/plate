@@ -4,6 +4,14 @@ export {
   effectRafLoopNeedsCancel,
 } from './react-hooks/effect-observers-raf.mjs';
 export {
+  noHotPathFullScan,
+  PLATE_AUTHORED_EXPORTS,
+  PLATE_FULL_SCAN_EXPORTS,
+  PLATE_HOT_FACET_EXPORTS,
+  PLATE_SPAN_EXPORT,
+  PLATE_VISIT_BLOCKS_EXPORT,
+} from './react-hooks/hot-path-full-scan.mjs';
+export {
   noCloneOnValueChange,
   noHooklessUseFunction,
   noInlineHydrationFlag,

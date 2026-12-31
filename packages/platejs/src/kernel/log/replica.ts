@@ -4,7 +4,7 @@ import { type Core, coreOf } from '../engine/model/core';
 import { isTextPiece, same } from '../engine/model/doc';
 import { applyOp } from '../engine/model/fold';
 import { type Op, idOf, ownOp, partsOf } from '../engine/model/op';
-import { type Session, mapSelection } from '../engine/model/session';
+import type { Session } from '../engine/model/session';
 import { promote, shared } from '../engine/model/shared';
 import { type Sum, sumOf } from '../engine/model/sum';
 import type { DocumentSession } from '../model/types';
@@ -829,7 +829,6 @@ export class Replica {
       op: null,
       origin: 'remote',
       arrived,
-      selection: mapSelection(rec.state.selection, rec.engine, frame),
     });
   }
 }

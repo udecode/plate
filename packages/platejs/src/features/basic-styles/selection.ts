@@ -1,13 +1,13 @@
 import {
-  allBlocks,
   type Block,
   blockOf,
   blocksIn,
   byId,
   covered,
   type Editor,
-  elementOf,
   type ElementNode,
+  elementOf,
+  firstBlock,
   isCollapsed,
   type Json,
   marksAt,
@@ -86,7 +86,7 @@ function resolveTargetBlocks(
   }
   const selected = blocksIn(reader);
   if (selected.length > 0) return selected;
-  const first = allBlocks(reader)[0];
+  const first = firstBlock(reader);
   return first ? [first] : [];
 }
 
@@ -173,6 +173,6 @@ export function readSelectionBlockValue<T = unknown>(
   editor: Editor,
   key: string
 ): T | undefined {
-  const block = blockOf(editor) ?? allBlocks(editor)[0];
+  const block = blockOf(editor) ?? firstBlock(editor);
   return block?.node[key] as T | undefined;
 }

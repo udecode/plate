@@ -1,9 +1,16 @@
-import { type Core, type OpRecord, type Suggested, recordOf } from './core';
+import {
+  type Core,
+  type OpRecord,
+  type Suggested,
+  recordAt,
+  recordOf,
+} from './core';
 import { type RootId, MAIN } from './doc';
 import { must } from './loom-helpers';
 import {
   type Act,
   type Op,
+  type Token,
   type TokenRun,
   type Verdict,
   RefusedError,
@@ -52,14 +59,10 @@ function outsideNeeds(
   }
   return [...needs];
 }
-export function proposalAt(
+export const proposalAt = (
   suggested: Core['suggested'],
-  writer: string,
-  at: number
-): Suggested | null {
-  const found = suggested.get(writer)?.floor(at);
-  return found && at < found.key + found.value.op.size ? found.value : null;
-}
+  ...token: Token
+): Suggested | null => recordAt(suggested, token);
 export const submittedAt = (
   suggested: Core['suggested'],
   { op, order }: OpRecord

@@ -46,11 +46,15 @@ export function indexedDBStore(
     lost ??= cause instanceof StoreError ? cause : new StoreError(cause);
     throw lost;
   };
+  const stores = (tx: IDBTransaction) =>
+    NAMES.map((each) => tx.objectStore(each)) as [
+      IDBObjectStore,
+      IDBObjectStore,
+      IDBObjectStore,
+    ];
   function put(tx: IDBTransaction, batch: Batch): void {
     const { isFresh, head, added = [], dropped = [], trimmed = 0 } = batch;
-    const [heads, parts, records] = NAMES.map((each) =>
-      tx.objectStore(each)
-    ) as [IDBObjectStore, IDBObjectStore, IDBObjectStore];
+    const [heads, parts, records] = stores(tx);
     if (isFresh) {
       for (const each of [heads, parts, records]) each.clear();
       first = next;
@@ -102,14 +106,13 @@ export function indexedDBStore(
   return {
     async load(): Promise<Image | null> {
       const open = await db;
-      const tx = open.transaction(NAMES);
-      const parts = tx.objectStore('parts');
+      const [heads, parts, records] = stores(open.transaction(NAMES));
       const [head, history, ids, bytes, log] = await Promise.all([
-        result<Uint8Array | undefined>(tx.objectStore('head').get('head')),
-        result<string | undefined>(tx.objectStore('head').get('history')),
+        result<Uint8Array | undefined>(heads.get('head')),
+        result<string | undefined>(heads.get('history')),
         result(parts.getAllKeys()),
         result<Uint8Array[]>(parts.getAll()),
-        result<Uint8Array[]>(tx.objectStore('log').getAll()),
+        result<Uint8Array[]>(records.getAll()),
       ]);
       if (!head) return null;
       const pages = ids.map((id, i) => [Number(id), must(bytes[i])] as const);

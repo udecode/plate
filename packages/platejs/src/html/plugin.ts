@@ -4,13 +4,14 @@ import {
   editorOf,
   facet,
   formatFacet,
-  type NodeJSON,
   provide,
   schemaFacet,
 } from '../core';
-import { readHtml, toHtml, toSlice } from './convert';
+import { readHtml, toSlice } from './convert';
 import { adjustHtmlSlice, hasHtmlContent } from './plugin-slice';
+import { resolveCodecs } from './registry';
 import type { HtmlTreeReader } from './tree';
+import { writeHtml } from './write';
 
 export const createHtmlPlugin = (read: HtmlTreeReader, recovery = false) =>
   definePlugin({
@@ -28,8 +29,6 @@ export const createHtmlPlugin = (read: HtmlTreeReader, recovery = false) =>
             });
             return r.ok && r.content ? [...r.content.nodes] : [];
           },
-          serialize: (g: unknown) =>
-            toHtml((Array.isArray(g) ? g : [g]) as NodeJSON[]),
         },
       }),
       provide(dataTransferFormatFacet, {
@@ -54,12 +53,16 @@ export const createHtmlPlugin = (read: HtmlTreeReader, recovery = false) =>
             state
           );
         },
-        encode: (slice, state) => {
+        encode: ({ value }, state) => {
           const editor = editorOf(state);
-          return toHtml(slice.value, {
-            compiledPlugins: editor.plugins,
+          return writeHtml(value, {
+            codecs: resolveCodecs({
+              compiledPlugins: editor.plugins,
+              schema: facet(editor, schemaFacet),
+            }),
             editor,
-            schema: facet(editor, schemaFacet),
+            lossPolicy: 'allow',
+            report() {},
           });
         },
         type: 'text/html',

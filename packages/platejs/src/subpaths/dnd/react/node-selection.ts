@@ -11,11 +11,11 @@ import {
 import ReactDOM from 'react-dom';
 
 import {
-  allBlocks,
   type Editor,
   type NodeKey,
   select,
   selectionOf,
+  visitBlocks,
 } from '../../../core';
 import {
   focusEditor,
@@ -196,14 +196,14 @@ export function NodeSelectionDrag({
       const ed = editorRef.current;
       if (!ed) return;
       const keys: NodeKey[] = [];
-      for (const block of allBlocks(ed, mounted?.root)) {
+      visitBlocks(ed, mounted?.root, (block) => {
         const el = resolveDOMNode(ed, block.key);
-        if (!el || !el.isConnected) continue;
+        if (!el || !el.isConnected) return;
         const r = el.getBoundingClientRect();
         if (rectsIntersect(bounds, r)) {
           keys.push(block.key);
         }
-      }
+      });
       if (keys.length > 0) {
         ed.update((tx) => select(tx, { keys, kind: 'node' }), { save: false });
       }

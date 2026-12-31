@@ -31,6 +31,7 @@ import {
   type Step,
   unwrap,
 } from '../../core';
+import { siblingBlocks } from '../../core/read';
 import { LIST_MARKER, num, resolveIndentOptions } from '../../html/engine/list';
 import { normalizeParagraphTabStops } from '../basic-styles/paragraph';
 import { getIndentStoreOptions, registerIndentStoreGetter } from './api';
@@ -40,7 +41,6 @@ import {
   indentTargetTypes,
   isIndentListBlock,
   lockedIndentTarget,
-  resolveIndentSiblings,
 } from './indent-commands';
 import { readListMarker } from './numbering';
 
@@ -238,6 +238,8 @@ export const IndentPlugin =
                 check: (old, next, dirty) =>
                   clampIndent(old, next, dirty, configuredIndentMax),
                 id: 'indent-max-clamp',
+                // A block that goes can leave the ones below it too deep.
+                scope: 'document',
                 type: '*',
               }),
             ]
@@ -347,10 +349,8 @@ export const handleIndentKey = (
       if (shouldLift && parent) lifted.add(parent.key);
       if (backwards && listed && depth === 1 && !shouldLift) continue;
       if (listed) {
-        const { index, siblings } = resolveIndentSiblings(tx, block);
-        for (let i = index + 1; i < siblings.length; i += 1) {
-          const child = siblings[i];
-          if (!child || num(child.node.indent) <= depth) break;
+        for (const child of siblingBlocks(tx.state, block, 1)) {
+          if (num(child.node.indent) <= depth) break;
           visited.add(child.key);
         }
       }

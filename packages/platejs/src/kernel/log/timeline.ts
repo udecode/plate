@@ -146,7 +146,8 @@ export class Timeline {
     return seen === op.seen ? op : ownOp({ ...op, seen });
   }
   apply(op: Op): Folded {
-    if (partsOf(op.id)[1] !== this.endOf(partsOf(op.id)[0])) {
+    const [writer, clock] = partsOf(op.id);
+    if (clock !== this.endOf(writer)) {
       throw new BadBytesError('Edit out of order');
     }
     const folded = applyOp(this.core, op, this.order + 1);

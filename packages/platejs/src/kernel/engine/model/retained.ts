@@ -2,7 +2,7 @@ import type { DocumentSession } from '../../model/types';
 import { canonicalStringify, refuse } from './canonical';
 import { type DocumentJSON as Seed, toJSON } from './doc';
 import type { Op } from './op';
-import { getInternalSession, saveHeader } from './session';
+import { getInternalSession, isOwn, saveHeader } from './session';
 
 export type Retained = ReturnType<typeof saveHeader> & {
   local?: { doc: Seed; ops: readonly Op[] };
@@ -31,16 +31,7 @@ export function resume(
   const rec = getInternalSession(session);
   const { engine } = rec;
   const sameActor = data.actor === rec.actor;
-  if (
-    !('core' in engine) ||
-    data.version !== 1 ||
-    data.schema !== session.state.schema.id ||
-    (!anyActor && !sameActor) ||
-    data.epoch !== rec.epoch ||
-    data.room !== data.document ||
-    !Number.isSafeInteger(data.clock) ||
-    data.clock < 0
-  ) {
+  if (!('core' in engine) || !isOwn(rec, data, anyActor)) {
     refuse('schema-mismatch');
   }
   if (

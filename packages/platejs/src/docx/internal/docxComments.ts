@@ -1,7 +1,5 @@
 import {
-  allBlocks,
   type Anchor,
-  byId as nodeKeyById,
   contributionFacet,
   type Editor,
   facet,
@@ -16,6 +14,7 @@ import {
   textOf,
   type TextQuoteAnchor,
 } from '../../core';
+import { blockOfAnchorId } from '../../core/anchors';
 import { selectionRoot } from '../../core/tree-selection';
 import { reviewOf } from './review';
 import type { DocxComment } from './types';
@@ -353,24 +352,10 @@ const resolveStoredCommentAnchor = (
       : undefined;
   const quote = isRecord(raw.quote) ? raw.quote : null;
   const exact = typeof quote?.exact === 'string' ? quote.exact : '';
-  const blocks = allBlocks(editor.state, root);
-  const findBlock = (elementId: unknown) => {
-    if (typeof elementId !== 'string' || !elementId) return null;
-    const key = nodeKeyById(editor.state, elementId, root);
-    if (key) {
-      const hit = blocks.find((b) => b.key === key);
-      if (hit) return hit;
-    }
-    for (let i = 0; i < blocks.length; i += 1) {
-      const b = blocks[i];
-      const bid =
-        typeof b.node.id === 'string' && b.node.id.length > 0
-          ? b.node.id
-          : `block:${i}`;
-      if (bid === elementId) return b;
-    }
-    return null;
-  };
+  const findBlock = (elementId: unknown) =>
+    typeof elementId === 'string' && elementId
+      ? blockOfAnchorId(editor.state, elementId, root)
+      : null;
   const startBlock = findBlock(raw.start.elementId);
   const endBlock = findBlock(raw.end.elementId);
   if (

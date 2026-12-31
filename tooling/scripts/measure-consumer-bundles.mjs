@@ -23,8 +23,11 @@ import {
 } from './consumer-bundle/entries.mjs';
 import { detectStaleDist } from './consumer-bundle/freshness.mjs';
 import {
+  FORBIDDEN_LOCAL_KERNEL_CRDT,
+  FORBIDDEN_UNIMPORTED_FEATURES,
   measureAppBundleArtifacts,
   measureConsumerEntry,
+  parseMeasureConsumerOutput,
   startPackageConsumerBundles,
 } from './consumer-bundle/package-bundles.mjs';
 import {
@@ -41,8 +44,11 @@ export {
   evaluateShrinkOnlyBudget,
   findClientChunkCycles,
   findClientChunkTopLevelAwaits,
+  FORBIDDEN_LOCAL_KERNEL_CRDT,
+  FORBIDDEN_UNIMPORTED_FEATURES,
   measureAppBundleArtifacts,
   measureConsumerEntry,
+  parseMeasureConsumerOutput,
   parseNextRouteInitialJs,
   parseSpaceDocumentPreloads,
   parseTanstackDocumentPreloads,
@@ -113,7 +119,10 @@ export async function runConsumerBundleCheck({
         'Refusing --write: browser consumer bundle pulls forbidden modules:'
       );
       for (const item of result.details.forbiddenImports) {
-        console.error(`  LEAK ${item.entry}: ${item.modules.join(', ')}`);
+        const formatted = item.modules.map((mod) =>
+          typeof mod === 'string' ? mod : `${mod.file} (${mod.bytesInOutput} B)`
+        );
+        console.error(`  LEAK ${item.entry}: ${formatted.join(', ')}`);
       }
       return 1;
     }

@@ -1,5 +1,4 @@
 import {
-  allBlocks,
   correctionFacet,
   definePlugin,
   type Doc,
@@ -7,11 +6,12 @@ import {
   type ElementNode,
   hasEdits,
   hasPlugin,
-  InsertBreak,
   insertBlocks,
+  InsertBreak,
   insertText,
   isElementNode,
   isTextNode,
+  lastBlock,
   lifecycleFacet,
   type NodeJSON,
   override,
@@ -210,6 +210,7 @@ const hasAnyLineBreak = (doc: Doc, size: number): boolean => {
 
 function singleBlockCorrection(stripNewlines: boolean): Rule {
   return {
+    scope: 'document',
     check: (_before, doc) => {
       const size = doc.size();
       if (size === 0) return [];
@@ -362,8 +363,7 @@ export const TrailingBlockPlugin =
             ) {
               return;
             }
-            const blocks = allBlocks(editor);
-            const last = blocks.at(-1);
+            const last = lastBlock(editor);
             if (
               !last ||
               !needsTrailingBlock(
@@ -398,8 +398,7 @@ export const TrailingBlockPlugin =
             ) {
               return false;
             }
-            const blocks = allBlocks(editor, root);
-            const last = blocks.at(-1);
+            const last = lastBlock(editor, root);
             if (last) {
               const dom = resolveDOMNode(editor, last.key);
               if (!dom) return false;

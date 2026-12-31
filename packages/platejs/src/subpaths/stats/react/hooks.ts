@@ -1,9 +1,9 @@
 import {
-  allBlocks,
   isCollapsed,
   rangeOf,
   selectionOf,
   textOf,
+  visitBlocks,
 } from '../../../core';
 import { useEditor } from '../../../react/context';
 import { useEditorSelector } from '../../../react/selectors';
@@ -64,23 +64,24 @@ export function useDocumentStats(options?: {
 
   return useEditorSelector(
     (ed): DocumentStats => {
-      const blocks = allBlocks(ed);
+      let blocks = 0;
       let characters = 0;
       let charactersExcludingSpaces = 0;
       let words = 0;
-      for (const block of blocks) {
-        const c = countText(textOf(ed, block.key));
+      visitBlocks(ed, undefined, ({ key }) => {
+        const c = countText(textOf(ed, key));
+        blocks += 1;
         characters += c.characters;
         charactersExcludingSpaces += c.charactersExcludingSpaces;
         words += c.words;
-      }
+      });
 
       const range = includeSelection ? rangeOf(selectionOf(ed)) : null;
       const selectionCounts =
         range && !isCollapsed(range) ? countText(textOf(ed, range)) : null;
 
       return {
-        blocks: blocks.length,
+        blocks,
         characters,
         charactersExcludingSpaces,
         readingMinutes: Math.ceil(words / wpm),

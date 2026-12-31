@@ -72,7 +72,7 @@ import {
   isText,
   sizeOf,
 } from './tree';
-import { type Span, type Weave, REPAIR } from './weave';
+import { type Span, type Weave, REPAIR, nextTo } from './weave';
 
 export interface Draft extends Omit<Edit, 'taken'> {
   readonly writes?: Writes;
@@ -254,7 +254,7 @@ export class Author {
   #enact(root: RootId, drafts: readonly Draft[]): void {
     const edits = joined(drafts);
     const loom = this.fold.loom(root);
-    const { tree, settled, weave } = loom;
+    const { tree, before: settled, weave } = loom;
     const own = edits.map(({ insert }) => insert?.map((p) => this.#own(p)));
     // Only what cuts an element open has open and close tokens that need a partner.
     const pieces = this.#isWhole(tree, edits)
@@ -380,7 +380,6 @@ export class Author {
     token: Token | null,
     step: -1 | 1
   ): Token | null {
-    const { spans } = weave;
     let place = token && weave.find(...token);
     if (token && place) {
       const at = token[1] + step;
@@ -388,10 +387,11 @@ export class Author {
       const within = at >= value.at && at < value.at + value.size;
       if (within && value.writer !== REPAIR) return [value.writer, at];
     }
-    const next = (key: number) =>
-      step > 0 ? spans.above(key) : spans.below(key);
-    place = place ? next(place.key) : step > 0 ? spans.first() : spans.last();
-    for (; place; place = next(place.key)) {
+    for (
+      place = nextTo(weave, place?.key ?? -step * Infinity, step);
+      place;
+      place = nextTo(weave, place.key, step)
+    ) {
       const { writer, at, size, bracket, shown, gone } = place.value;
       const { saw } = this.#op;
       const isMine = (claim: string) =>
@@ -686,7 +686,7 @@ export class Author {
     );
     const repair: Repair = {
       owns: (root, edits) => {
-        const { settled } = this.fold.loom(root);
+        const { before: settled } = this.fold.loom(root);
         const isNamed = (run: TokenRun) =>
           run[0] === REPAIR || this.#named(settled, run)[0]?.[2] === run[2];
         return edits.every(({ from, to }) =>

@@ -5,7 +5,7 @@ import { changeFor } from '../engine/model/change';
 import { type Core, coreOf } from '../engine/model/core';
 import { type Folded, applyOp } from '../engine/model/fold';
 import { indexed } from '../engine/model/lineage';
-import { type Op, partsOf } from '../engine/model/op';
+import { type Op, isWriter, partsOf } from '../engine/model/op';
 import { withProposals } from '../engine/model/review';
 import { fieldsOf, reduceFields, stateOf } from '../engine/model/session';
 import { canSettle } from '../engine/model/settle';
@@ -66,7 +66,7 @@ export const BATCH = 64;
 export const PAGES = 4;
 /** A name that a client may write under. */
 export const isClientName = (name: string): boolean =>
-  /^[\p{L}\p{N}][^#~]*$/u.test(name) && name.length < 256;
+  isWriter(name) && !name.includes('~') && name.length < 256;
 
 /** Thrown when a stored log does not lead to the document that the room had. Opening it would lose confirmed edits. */
 export class StoredLogError extends Error {

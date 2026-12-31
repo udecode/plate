@@ -13,6 +13,7 @@ import type {
   Program,
   Receipt,
   Result,
+  Rule,
   Selection,
   Span,
   Step,
@@ -33,7 +34,7 @@ import {
   wrapDoc,
 } from './bridge';
 import { KernelRefusalError, copyJson, refuse } from './canonical';
-import type { Arrival } from './change';
+import { type Arrival, propsOf } from './change';
 import type { Core } from './core';
 import { dirtyKeys } from './dirty';
 import {
@@ -66,8 +67,8 @@ type Mutation = {
   origin: Change['origin'];
   steps?: readonly Step[];
   inverse?: readonly Step[];
-  /** What repairs added to the steps. A receipt tells it, and a replay makes it again. */
-  repaired?: Readonly<{ steps: readonly Step[]; inverse: readonly Step[] }>;
+  /** How many of the steps are repairs. They are the last ones. */
+  repairs?: number;
   selection?: Selection | null | undefined;
   storedMarks?: Marks;
   effects?: Change['effects'];
@@ -80,16 +81,24 @@ type Mutation = {
 type Observer = (
   receipt: Receipt,
   meta: UpdateMeta | undefined,
-  before: Local | Shared
+  before: Local | Shared,
+  stored: LocalChange
 ) => void;
 
 type Guard = { element: string; plan: unknown };
 type Plans = Record<number, { count: number; guard?: Guard }>;
+/** An edit as a session without a log keeps it. It has no selections, because an undo has its own. */
 export type LocalChange = Change & {
-  plans?: Plans;
+  plans?: Plans | undefined;
+  /** How many of the steps are repairs. They are the last ones, and a replay makes them again. */
+  repairs?: number | undefined;
   /** How many numbers it took, when it is more than one edit. */
   size?: number;
+  /** The edits that were joined in it: how many letters each typed or deleted, below zero for those before the caret. */
+  parts?: number[];
 };
+/** What a replay needs of a change. */
+export type Replay = Pick<LocalChange, 'steps' | 'plans' | 'repairs'>;
 interface Batch {
   steps: Step[];
   plans?: Plans;
@@ -151,10 +160,9 @@ function lowerBatch(
 // would assign different tokens to its cells and lose the topology check.
 export function replayEdits(
   draft: Writer,
-  steps: readonly Step[],
-  plans: Plans | undefined
+  { steps, plans, repairs = 0 }: Replay
 ) {
-  for (let i = 0; i < steps.length;) {
+  for (let i = 0; i < steps.length - repairs;) {
     const plan = plans?.[i];
     if (plan) {
       const stop = i + plan.count;
@@ -192,6 +200,20 @@ export function saveHeader(rec: Session) {
   };
 }
 
+/** Whether what was saved is of the same kind of document, and by the same person. */
+export const isOwn = (
+  rec: Session,
+  data: ReturnType<typeof saveHeader>,
+  anyActor = false
+) =>
+  data.version === 1 &&
+  data.schema === rec.state.schema.id &&
+  (anyActor || data.actor === rec.actor) &&
+  data.epoch === rec.epoch &&
+  data.room === data.document &&
+  Number.isSafeInteger(data.clock) &&
+  data.clock >= 0;
+
 export function getInternalSession(session: DocumentSession): Session {
   const internal = sessions.get(session);
   if (!internal) {
@@ -200,9 +222,13 @@ export function getInternalSession(session: DocumentSession): Session {
   return internal;
 }
 
+export const refused = (
+  code: string,
+  blockers: readonly string[] = []
+): Result<never> => ({ blockers, code, status: 'refused' });
 export function toRefusal(error: unknown): Result<never> {
   if (error instanceof KernelRefusalError) {
-    return { blockers: error.blockers, code: error.code, status: 'refused' };
+    return refused(error.code, error.blockers);
   }
   throw error;
 }
@@ -272,13 +298,7 @@ function repairSteps({ root, edits, was, now }: Repaired) {
   ) {
     return order.map(({ from, to, attrs, insert = [] }) => {
       if (!attrs) return replace(from, to, insert);
-      const set: Record<string, Json> = {};
-      const unset: string[] = [];
-      for (const [name, value] of Object.entries(attrs)) {
-        if (value === null) unset.push(name);
-        else set[name] = value as Json;
-      }
-      const edit: Step = { kind: 'props', at: at(from), set, unset };
+      const edit: Step = { kind: 'props', at: at(from), ...propsOf(attrs) };
       return { edit, delta: 0 };
     });
   }
@@ -294,7 +314,43 @@ function repairSteps({ root, edits, was, now }: Repaired) {
   ];
 }
 
-export function mapSelection(
+type Ends<P> = { readonly anchor: P; readonly focus: P };
+/** A selection of text whose points are held as `P`. */
+export type Ranged<P> =
+  | { kind: 'text'; range: Ends<P> }
+  | { kind: 'multi-range'; ranges: ReadonlyArray<Ends<P>>; primary: number };
+/** Puts each point of a selection through a function. A range that loses an end is left out. */
+export function mapEnds<P, Q extends object>(
+  held: Ranged<P>,
+  point: (value: P) => Q | null | undefined
+): Ranged<Q> | null {
+  const span = (range: Ends<P>) => {
+    const anchor = point(range.anchor);
+    const focus = point(range.focus);
+    return anchor && focus ? { anchor, focus } : null;
+  };
+  if (held.kind === 'text') {
+    const range = span(held.range);
+    return range && { ...held, range };
+  }
+  const ranges = held.ranges.flatMap((range) => span(range) ?? []);
+  const primary = Math.min(held.primary, ranges.length - 1);
+  return ranges.length ? { ...held, ranges, primary } : null;
+}
+/** What a rule asks for after a change. Most rules read only what is new or different, so without that they do not run. */
+export const fixesOf = (
+  rule: Rule,
+  old: Doc,
+  next: Doc,
+  dirty: readonly NodeKey[]
+): readonly Step[] =>
+  dirty.length || rule.scope === 'document' ? rule.check(old, next, dirty) : [];
+/** The nodes around a place, and the one that starts there. */
+export const nodesAt = (doc: Doc, anchor: Point) => [
+  ...doc.nodes({ anchor, focus: { ...anchor, pos: anchor.pos + 1 } }),
+];
+
+function mapSelection(
   selection: Selection | null,
   before: Indexed,
   after: Indexed
@@ -306,7 +362,7 @@ export function mapSelection(
   ) {
     return selection;
   }
-  function point(value: Point) {
+  const next = mapEnds(selection, (value: Point) => {
     const { root = MAIN } = value;
     // An edit that moves nothing leaves the order of the tokens as it is.
     if (
@@ -320,26 +376,8 @@ export function mapSelection(
       anchorAt(before, value.pos, value.assoc, value.root)
     );
     return pos === null ? null : { ...value, pos };
-  }
-  function map(range: Span) {
-    const anchor = point(range.anchor);
-    const focus = point(range.focus);
-    return anchor && focus ? { anchor, focus } : null;
-  }
-  const ranges = (
-    selection.kind === 'text' ? [selection.range] : selection.ranges
-  ).flatMap((range) => map(range) ?? []);
-  const [range] = ranges;
-  if (!range) return null;
-  return snapshot(
-    selection.kind === 'text'
-      ? { kind: 'text', range }
-      : {
-          ...selection,
-          ranges,
-          primary: Math.min(selection.primary, ranges.length - 1),
-        }
-  );
+  });
+  return snapshot(next);
 }
 
 function snapshot<T>(value: T): T {
@@ -356,11 +394,8 @@ function inverseOf(edit: Step, old: EditorState, delta: number): Step {
       return { kind: 'meta', value: doc.toJSON().meta ?? null };
     }
     case 'root': {
-      const [, children = null] =
-        Object.entries(doc.toJSON().roots ?? {}).find(
-          ([name]) => name === edit.name
-        ) ?? [];
-      return { ...edit, children };
+      const roots = new Map(Object.entries(doc.toJSON().roots ?? {}));
+      return { ...edit, children: roots.get(edit.name) ?? null };
     }
     case 'record': {
       return {
@@ -384,19 +419,13 @@ function inverseOf(edit: Step, old: EditorState, delta: number): Step {
       };
     }
     case 'mark': {
-      return { kind: 'mark', range: edit.range, add: edit.rem, rem: edit.add };
+      return { ...edit, add: edit.rem, rem: edit.add };
     }
     case 'props': {
       const set: Record<string, Json> = {};
       const unset: string[] = [];
-      // The nodes around the place come first. The one that starts there is the one the edit names.
-      const near = [
-        ...doc.nodes({
-          anchor: edit.at,
-          focus: { ...edit.at, pos: edit.at.pos + 1 },
-        }),
-      ];
-      const hit = near.find(([, at]) => at.pos === edit.at.pos) ?? near.at(-1);
+      // The nodes around the place come first, so the one that starts there is the last.
+      const hit = nodesAt(doc, edit.at).at(-1);
       for (const name of [...edit.unset, ...Object.keys(edit.set)]) {
         const value = hit?.[2][name];
         if (value === undefined) unset.push(name);
@@ -489,6 +518,8 @@ export function reduceFields(
 }
 
 export interface Keeper {
+  /** Called when a room has edits one by one that were joined without it, with the names of each. */
+  split(names: ReadonlyMap<string, readonly string[]>): void;
   /** Called when a checkpoint forgets confirmed edits, with the confirmed state before and after. */
   settle(last: Core, next: Core): void;
   /**
@@ -527,7 +558,6 @@ export class Session implements DocumentSession {
   /** Histories. They have to outlast the edits that they name. */
   readonly keepers = new Set<Keeper>();
   readonly #listeners = new Set<(receipt: Receipt) => void>();
-  readonly #journal: Receipt[] = [];
   /** One document for each frame, so an edit that changes no text or element leaves the same document. */
   #docs = new WeakMap<Indexed, Doc>();
   #slots = new Map<symbol, CapabilitySlot<unknown>>();
@@ -611,7 +641,7 @@ export class Session implements DocumentSession {
       'core' in engine
         ? engine.index({ ...engine.core, schema: g3 })
         : { ...engine, schema: g3 };
-    this.detached = false;
+    this.detached = this.destroyed;
     this.connect(this.room);
   }
   detach() {
@@ -625,14 +655,10 @@ export class Session implements DocumentSession {
     this.observers.clear();
     this.keepers.clear();
     this.changes.length = 0;
-    this.#journal.length = 0;
     this.#values = new Map();
     this.#slots.clear();
   }
-  subscribe(listener: (r: Receipt) => void, since?: number) {
-    if (since !== undefined) {
-      for (const r of this.#journal) if (r.after.version > since) listener(r);
-    }
+  subscribe(listener: (r: Receipt) => void) {
     this.#listeners.add(listener);
     return () => {
       this.#listeners.delete(listener);
@@ -653,11 +679,8 @@ export class Session implements DocumentSession {
         (m.size ? idOf(this.writer, this.clock) : `${this.id}/${version}`),
       effects: Object.freeze(m.effects ?? []),
       origin: m.origin,
-      steps: Object.freeze([...(m.steps ?? []), ...(m.repaired?.steps ?? [])]),
-      inverse: Object.freeze([
-        ...(m.repaired?.inverse ?? []),
-        ...(m.inverse ?? []),
-      ]),
+      steps: Object.freeze([...(m.steps ?? [])]),
+      inverse: Object.freeze([...(m.inverse ?? [])]),
       tags: Object.freeze([...(m.meta?.tags ?? [])]),
     });
     const selection =
@@ -709,20 +732,22 @@ export class Session implements DocumentSession {
     this.#values = values;
     this.state = after;
     if (!isRemote) this.clock += m.size ?? m.op?.size ?? 0;
-    if (m.size && !m.op) {
-      this.changes.push({
-        ...change,
-        steps: m.steps ?? [],
-        inverse: m.inverse ?? [],
-        ...(m.plans && { plans: m.plans }),
-      });
-    }
-    this.#journal.push(receipt);
-    if (this.#journal.length > 128) this.#journal.shift();
+    const { plans, repairs } = m;
+    // A plan counts all steps.
+    const edits = (steps: readonly Step[]) =>
+      plans ? steps : [...steps.filter(({ kind }) => kind !== 'selection')];
+    const stored: LocalChange = {
+      ...change,
+      steps: edits(change.steps),
+      inverse: edits(change.inverse),
+      plans,
+      repairs,
+    };
+    if (m.size && !m.op) this.changes.push(stored);
     try {
       if (m.op || m.size || (m.effects?.length && !isRemote)) {
         for (const observe of this.observers) {
-          observe(receipt, m.meta, previous);
+          observe(receipt, m.meta, previous, stored);
         }
         if (m.op) for (const observe of this.opListeners) observe(m.op);
       }
@@ -753,12 +778,8 @@ export class Session implements DocumentSession {
   ): Result<T> {
     const outer = this.#active;
     const running = this.#running;
-    if (this.destroyed || this.detached || (running && !dry)) {
-      return {
-        status: 'refused',
-        code: running ? 'reentrant-update' : 'session-closed',
-        blockers: [],
-      };
+    if (this.detached || (running && !dry)) {
+      return refused(running ? 'reentrant-update' : 'session-closed');
     }
     this.#running = true;
     try {
@@ -826,7 +847,7 @@ export class Session implements DocumentSession {
       if (!steps.length && !effects.length && marks === start.storedMarks) {
         return { status: 'unchanged', value };
       }
-      let dirty: readonly NodeKey[] | undefined;
+      let dirty: readonly NodeKey[] = [];
       let read = view.doc;
       for (let pass = 0; ; pass++) {
         const count = steps.length;
@@ -836,8 +857,8 @@ export class Session implements DocumentSession {
             read = author.frame.doc;
             dirty = dirtyKeys(view.doc, read, this.id);
           }
-          for (const fix of rule.check(start.doc, state.doc, dirty ?? [])) {
-            tx.step(fix);
+          for (const step of fixesOf(rule, start.doc, state.doc, dirty)) {
+            tx.step(step);
           }
         }
         if (steps.length === count) break;
@@ -848,12 +869,11 @@ export class Session implements DocumentSession {
         if (!made.op) return { status: 'unchanged', value };
         ({ selection } = start);
       } else selection = mapSelection(selection, author.frame, made.frame);
-      const repaired = { steps: [] as Step[], inverse: [] as Step[] };
+      const count = steps.length;
       for (const each of 'repairs' in made ? made.repairs : []) {
         const old = this.#read(each.was);
         for (const { edit, delta } of repairSteps(each)) {
-          repaired.steps.push(edit);
-          repaired.inverse.unshift(inverseOf(edit, old, delta));
+          collect(edit, delta, old);
         }
       }
       const receipt = this.publish(
@@ -864,7 +884,7 @@ export class Session implements DocumentSession {
           steps,
           plans: builder.plans,
           inverse: inverse.reverse(),
-          repaired,
+          repairs: steps.length - count,
           effects,
           selection,
           storedMarks: marks,
@@ -898,7 +918,7 @@ export function openSession(
     },
     update: (run, meta) => session.update(run, meta),
     can: (run) => session.can(run),
-    subscribe: (listener, since) => session.subscribe(listener, since),
+    subscribe: (listener) => session.subscribe(listener),
     reconfigure: (next) => session.reconfigure(next),
     detach: () => session.detach(),
     destroy: () => session.destroy(),

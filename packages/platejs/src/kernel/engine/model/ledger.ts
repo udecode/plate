@@ -25,7 +25,7 @@ import { partsOf, type TokenRun, idOf, ownOp } from './op';
 import { opsOf } from './proposal';
 import { type Retained, retained, resume } from './retained';
 import { viewWith, shownIn, suggestionOf, withProposals } from './review';
-import { mapPointAcrossCores } from './session';
+import { mapPointAcrossCores, refused } from './session';
 import { control, promote, shared } from './shared';
 
 function proposalRanges(core: Core, view: Core, p: G3Proposal): Mapping {
@@ -125,17 +125,15 @@ export function ledgerOn(session: DocumentSession): Omit<OpenLedger, 'save'> {
   return {
     decide(expected, action): Result<void> {
       if (detached || rec.destroyed) {
-        return { blockers: [], code: 'session-closed', status: 'refused' };
+        return refused('session-closed');
       }
       const { core } = rec;
       for (const [id, rev] of expected) {
         const p = core.proposals.get(id);
-        if (!p) return { blockers: [id], code: 'missing', status: 'refused' };
-        if (p.parts.length !== rev) {
-          return { blockers: [id], code: 'grown', status: 'refused' };
-        }
+        if (!p) return refused('missing', [id]);
+        if (p.parts.length !== rev) return refused('grown', [id]);
       }
-      const result = control(
+      return control(
         rec,
         [
           {
@@ -146,7 +144,6 @@ export function ledgerOn(session: DocumentSession): Omit<OpenLedger, 'save'> {
         ],
         'review'
       );
-      return result;
     },
     detach(): void {
       detached = true;
@@ -204,14 +201,14 @@ export function ledgerOn(session: DocumentSession): Omit<OpenLedger, 'save'> {
       meta?: Parameters<DocumentSession['update']>[1]
     ): Result<T> {
       if (detached || rec.destroyed) {
-        return { blockers: [], code: 'session-closed', status: 'refused' };
+        return refused('session-closed');
       }
       const existing = rec.core.proposals.get(id);
       if (
         expectedRevision !== undefined &&
         expectedRevision !== (existing ? existing.parts.length : 0)
       ) {
-        return { blockers: [id], code: 'grown', status: 'refused' };
+        return refused('grown', [id]);
       }
       const base = rec.core;
       const view = lens.kind === 'base' ? base : withProposals(base, lens.ids);

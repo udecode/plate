@@ -39,39 +39,135 @@ export const FORBIDDEN_NON_LENS_MODULES = [
   'lens-elements',
 ];
 
-/** A name with `npm:` is a package. Any other name is the start of a file name. */
+/** A name with `npm:` is a package. A name with `/` is a path prefix/segment. Any other name is an exact file stem. */
 export const FORBIDDEN_BROWSER_HTML_MODULES = ['npm:parse5', 'npm:entities'];
+
+/** CRDT/collab kernel modules that must stay out of local-only core/React bundles (excludes `loom-helpers.ts` and `shared.ts`). */
+export const FORBIDDEN_LOCAL_KERNEL_CRDT = [
+  'admit',
+  'author',
+  'collab',
+  'fold',
+  'ledger',
+  'lineage',
+  'loom',
+  'loom-moves',
+  'loom-repair',
+  'mend',
+  'proposal',
+  'review',
+  'settle',
+  'sorted',
+  'suggestions',
+  'trace',
+  'untyped',
+  'weave',
+  'written',
+];
+
+/** Feature and interchange trees that must stay out of minimal local core/React entries. */
+export const FORBIDDEN_UNIMPORTED_FEATURES = [
+  'features/table/',
+  'features/list/',
+  'features/find/',
+  'html/',
+  'interchange/',
+  'markdown/',
+  'docx/',
+];
+
 export const CRITICAL_VENDOR_CHUNK_RE =
   /^(?:ui-sdk|ui-vendor|tanstack-vendor)\b/u;
 
-function parseMeasureConsumerOutput({ forbiddenModules, metaPath, outPath }) {
+const matchesForbiddenModule = (normalizedPath, forbiddenModules) => {
+  const base = path.basename(normalizedPath);
+  return forbiddenModules.some((name) => {
+    if (name.startsWith('npm:')) {
+      return normalizedPath.includes(`/node_modules/${name.slice(4)}/`);
+    }
+    if (name.includes('/')) {
+      return (
+        normalizedPath === name ||
+        normalizedPath.startsWith(name) ||
+        normalizedPath.includes(`/${name}`)
+      );
+    }
+    return base === name || base.startsWith(`${name}.`);
+  });
+};
+
+export function parseMeasureConsumerOutput({
+  forbiddenModules,
+  metaPath,
+  outPath,
+}) {
   const buf = readFileSync(outPath);
   const gzipBytes = gzipSync(buf, { level: 9 }).length;
-  const meta = existsSync(metaPath)
-    ? JSON.parse(readFileSync(metaPath, 'utf-8'))
-    : null;
-  const inputFiles = Object.keys(meta?.inputs ?? {});
+  if (!existsSync(metaPath)) {
+    throw new Error(
+      `Missing Bun build metafile at ${metaPath}; refusing to skip bundle leak check.`
+    );
+  }
+  const meta = JSON.parse(readFileSync(metaPath, 'utf-8'));
+  const outputs = meta?.outputs;
+  if (
+    !outputs ||
+    typeof outputs !== 'object' ||
+    Object.keys(outputs).length === 0
+  ) {
+    throw new Error(
+      `Invalid Bun build metafile at ${metaPath}: missing outputs map.`
+    );
+  }
+
+  const emittedBytesByFile = new Map();
+  for (const [outputPath, output] of Object.entries(outputs)) {
+    if (
+      !output ||
+      typeof output !== 'object' ||
+      !output.inputs ||
+      typeof output.inputs !== 'object' ||
+      Array.isArray(output.inputs)
+    ) {
+      throw new Error(
+        `Invalid Bun build metafile at ${metaPath}: output ${outputPath} is missing inputs map.`
+      );
+    }
+    for (const [input, info] of Object.entries(output.inputs)) {
+      if (
+        !info ||
+        typeof info !== 'object' ||
+        !Number.isSafeInteger(info.bytesInOutput) ||
+        info.bytesInOutput < 0
+      ) {
+        throw new Error(
+          `Invalid Bun build metafile at ${metaPath}: input ${input} in ${outputPath} has invalid bytesInOutput.`
+        );
+      }
+      if (info.bytesInOutput === 0) continue;
+      const normalized = input.replaceAll('\\', '/');
+      emittedBytesByFile.set(
+        normalized,
+        (emittedBytesByFile.get(normalized) ?? 0) + info.bytesInOutput
+      );
+    }
+  }
+
   const forbiddenImports =
     forbiddenModules.length > 0
-      ? inputFiles
-          .filter((input) => {
-            const normalized = input.replaceAll('\\', '/');
-            const base = path.basename(normalized);
-            return forbiddenModules.some((name) =>
-              name.startsWith('npm:')
-                ? normalized.includes(`/node_modules/${name.slice(4)}/`)
-                : base === name ||
-                  base.startsWith(`${name}.`) ||
-                  base.startsWith(`${name}-`)
-            );
-          })
-          .sort((a, b) => a.localeCompare(b))
+      ? [...emittedBytesByFile.entries()]
+          .filter(([file]) => matchesForbiddenModule(file, forbiddenModules))
+          .map(([file, bytesInOutput]) => ({ bytesInOutput, file }))
+          .sort(
+            (a, b) =>
+              b.bytesInOutput - a.bytesInOutput || a.file.localeCompare(b.file)
+          )
       : [];
   return {
     forbiddenImports,
     gzipBytes,
     gzipKb: round1(gzipBytes / 1024),
-    inputCount: inputFiles.length,
+    inputCount: emittedBytesByFile.size,
     rawBytes: buf.length,
     rawKb: round1(buf.length / 1024),
     sha256: sha256Short(buf),
@@ -146,10 +242,9 @@ await Promise.all(
     }
     const output = result.outputs[0];
     if (!output) throw new Error(job.name + ': missing build output');
+    if (!result.metafile) throw new Error(job.name + ': missing build metafile');
     writeFileSync(job.outPath, Buffer.from(await output.arrayBuffer()));
-    if (result.metafile) {
-      writeFileSync(job.metaPath, JSON.stringify(result.metafile));
-    }
+    writeFileSync(job.metaPath, JSON.stringify(result.metafile));
   })
 );
 `;
@@ -226,7 +321,11 @@ export function startPackageConsumerBundles(
     pliteIndex && existsSync(pliteIndex)
       ? {
           entryCode: `import { createEditor } from ${JSON.stringify(pliteIndex)};\nconsole.log(createEditor);\n`,
-          forbiddenModules: FORBIDDEN_NON_LENS_MODULES,
+          forbiddenModules: [
+            ...FORBIDDEN_NON_LENS_MODULES,
+            ...FORBIDDEN_LOCAL_KERNEL_CRDT,
+            ...FORBIDDEN_UNIMPORTED_FEATURES,
+          ],
           name: 'plite-core',
         }
       : null,
@@ -236,6 +335,8 @@ export function startPackageConsumerBundles(
           forbiddenModules: [
             ...FORBIDDEN_NON_LENS_MODULES,
             ...FORBIDDEN_BROWSER_HTML_MODULES,
+            ...FORBIDDEN_LOCAL_KERNEL_CRDT,
+            ...FORBIDDEN_UNIMPORTED_FEATURES,
           ],
           name: 'plate-react',
         }
@@ -243,7 +344,10 @@ export function startPackageConsumerBundles(
     pliteOutlineIndex && existsSync(pliteOutlineIndex)
       ? {
           entryCode: `import { extractOutline } from ${JSON.stringify(pliteOutlineIndex)};\nconsole.log(extractOutline);\n`,
-          forbiddenModules: FORBIDDEN_NON_LENS_MODULES,
+          forbiddenModules: [
+            ...FORBIDDEN_NON_LENS_MODULES,
+            ...FORBIDDEN_LOCAL_KERNEL_CRDT,
+          ],
           name: 'plite-outline-fold',
         }
       : null,
@@ -253,6 +357,7 @@ export function startPackageConsumerBundles(
           forbiddenModules: [
             ...FORBIDDEN_NON_LENS_MODULES,
             ...FORBIDDEN_BROWSER_HTML_MODULES,
+            ...FORBIDDEN_LOCAL_KERNEL_CRDT,
           ],
           name: 'plate-static',
         }

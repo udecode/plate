@@ -15,12 +15,14 @@ import {
   toJSON,
 } from './doc';
 import { type Edit, applyEdits } from './edit';
-import { ByWriter, type Local } from './local';
+import { ByWriter, type Local, type Run, type Stamp, local } from './local';
 import { must } from './loom-helpers';
-import { idOf, partsOf } from './op';
+import { partsOf } from './op';
 import {
   type LocalChange,
+  type Replay,
   type Session,
+  isOwn,
   replayEdits,
   mapPointAcrossCores,
   saveHeader,
@@ -31,13 +33,52 @@ export type Saved = ReturnType<typeof saveHeader> & {
   seed?: Seed;
   changes?: LocalChange[];
 };
+/** An edit, and without a log what the document was before and after it. */
 export type Item = {
   change: LocalChange;
-  before?: Local;
-  after?: Local;
   size?: number;
+  from?: Stamp;
+  to?: Stamp;
 };
 export type Items = Map<string, Item>;
+/** An undo makes no more than about this many steps again, which takes a millisecond or two. A run keeps one frame. */
+const LONG = 64;
+/** The frames of the last run that an undo went through. */
+let made: { run: Run; frames: Local[] } | undefined;
+
+/** Puts an edit in the run of the one before it, or in a new one. */
+export function place(
+  change: LocalChange,
+  size: number,
+  base: Local,
+  { stamp: to }: Local
+): Item {
+  const { stamp: from, schema } = base;
+  made = undefined;
+  if (
+    !from.run ||
+    from.run.changes.length !== from.at ||
+    from.run.base.schema !== schema ||
+    from.run.changes.flatMap(({ steps }) => steps).length >= LONG
+  ) {
+    from.run = { base, changes: [] };
+    from.at = 0;
+  }
+  if (size) {
+    to.run = from.run;
+    to.at = to.run.changes.push(change);
+  }
+  return { change, size, from, to };
+}
+export function frameOf(stamp: Stamp): Local {
+  const run = must(stamp.run);
+  if (made?.run !== run) made = { run, frames: [run.base] };
+  const { frames } = made;
+  for (const change of run.changes.slice(frames.length - 1, stamp.at)) {
+    frames.push(applyLocal(must(frames.at(-1)), change.id, change).frame);
+  }
+  return must(frames[must(stamp.at)]);
+}
 export type Switch = { ops: readonly string[]; on: boolean };
 const turnOf = ({ origin, effects }: Change) =>
   origin === 'undo' || origin === 'redo'
@@ -59,11 +100,12 @@ type Typing = Extract<Step, { kind: 'replace' }>;
 const isText = ({ openStart, openEnd, value }: Slice): boolean =>
   !openStart && !openEnd && value.children.every((node) => 'text' in node);
 /** The edit and its inverse, when all it does is to put text in the place of text. */
-function typingOf({ steps, inverse, effects }: Change) {
+function typingOf({ steps, inverse, effects, plans }: LocalChange) {
   const [step, back] = [steps[0], inverse[0]];
   return steps.length === 1 &&
     inverse.length === 1 &&
     !effects.length &&
+    !plans &&
     step?.kind === 'replace' &&
     back?.kind === 'replace' &&
     isText(step.insert) &&
@@ -89,16 +131,13 @@ function putting(step: Typing, from: number, to: number, texts: Typing[]) {
  */
 export function join(rec: Session, a: Item, b: Item): Item | null {
   const [one, two] = [typingOf(a.change), typingOf(b.change)];
-  const [writer, clock] = partsOf(a.change.id);
   if (
     !one ||
     !two ||
-    !a.before ||
     !a.size ||
-    !b.after ||
     !b.size ||
-    a.after !== b.before ||
-    b.change.id !== idOf(writer, clock + a.size) ||
+    rec.changes.at(-2) !== a.change ||
+    'core' in rec.engine ||
     one.at.root !== two.at.root ||
     !same(a.change.tags, b.change.tags)
   ) {
@@ -106,38 +145,47 @@ export function join(rec: Session, a: Item, b: Item): Item | null {
   }
   const endsOf = ({ range: { anchor, focus } }: Typing) =>
     [anchor.pos, focus.pos].sort((x, y) => x - y) as [number, number];
-  const [from, to] = endsOf(one.step);
+  const [start, end] = endsOf(one.step);
   const [low, high] = endsOf(two.step);
   const [size, more] = [one, two].map(({ step }) => piecesSize(piecesOf(step)));
   let step: Typing;
   let back: Typing;
   if (more) {
     // What it typed has to have the numbers that one edit would give it.
-    if (size !== a.size || low !== high || low !== from + size) return null;
-    step = putting(one.step, from, to, [one.step, two.step]);
-    back = putting(one.back, from, low + more, [one.back]);
+    if (size !== a.size || low !== high || low !== start + size) return null;
+    step = putting(one.step, start, end, [one.step, two.step]);
+    back = putting(one.back, start, low + more, [one.back]);
   } else {
-    if (size || (high !== from && low !== from)) return null;
-    const texts = low < from ? [two.back, one.back] : [one.back, two.back];
-    step = putting(one.step, low, to + high - Math.max(low, from), []);
+    if (size || (high !== start && low !== start)) return null;
+    const texts = low < start ? [two.back, one.back] : [one.back, two.back];
+    step = putting(one.step, low, end + high - Math.max(low, start), []);
     back = putting(one.back, low, low, texts);
   }
   const total = a.size + b.size;
-  const { id } = a.change;
-  const change = { ...a.change, steps: [step], inverse: [back], size: total };
-  const { changes } = rec;
-  if (changes.at(-1)?.id === b.change.id && changes.at(-2)?.id === id) {
-    changes.splice(-2, 2, change);
-  }
-  let { after } = b;
+  const { id, parts = [size || end - start] } = a.change;
+  parts.push(more || (low < start ? low - high : high - low));
+  const change: LocalChange = {
+    ...a.change,
+    steps: [step],
+    inverse: [back],
+    size: total,
+    parts,
+  };
+  rec.changes.splice(-2, 2, change);
+  const to = Object.assign(rec.engine.stamp, a.to);
+  must(to.run).changes.splice(-1, 1, change);
+  made = undefined;
   if (!more) {
     const { root = 'main' } = one.at;
-    const line = must(after.lines[root]);
+    const { lines } = rec.engine;
+    const line = must(lines[root]);
     const weave = line.weave.renamed(b.change.id, id);
-    after = { ...after, lines: { ...after.lines, [root]: { ...line, weave } } };
-    if (rec.engine === b.after) rec.engine = after;
+    rec.engine = {
+      ...rec.engine,
+      lines: { ...lines, [root]: { ...line, weave } },
+    };
   }
-  return { change, before: a.before, after, size: total };
+  return { ...a, change, size: total, to };
 }
 /** The change that an edit is a part of. Edits in a row have the name of the first one. */
 export function changeWith(items: Items, id: string): string {
@@ -168,14 +216,9 @@ export function saveLocal(rec: Session, frame: Local): Saved {
   return { ...saveHeader(rec), order, seed: toJSON(frame.seed), changes };
 }
 
-export function applyLocal(
-  frame: Local,
-  id: string,
-  steps: readonly Step[],
-  plans?: LocalChange['plans']
-) {
+export function applyLocal(frame: Local, id: string, change: Replay) {
   const draft = frame.begin(id);
-  replayEdits(draft, steps, plans);
+  replayEdits(draft, change);
   return draft.finish();
 }
 
@@ -212,19 +255,20 @@ function unique(base: Local, back: ReadonlyArray<[string, Segment]>): Local {
   return frame;
 }
 
+/** The frame with edits taken back, or done again. The order is for the caller to set. */
 export function switchLocal(
-  base: Local,
+  first: Local,
   items: Items,
   { ops, on }: Switch
 ): Local {
-  let frame = base;
+  let frame = first;
   for (const id of on ? ops : [...ops].reverse()) {
     const item = items.get(id);
-    if (!item?.before || !item.after) invalid();
-    const [source, target] = on
-      ? [item.before, item.after]
-      : [item.after, item.before];
-    if (frame.doc === source.doc) {
+    if (!item?.from || !item.to) invalid();
+    const [held, stamp] = on ? [item.from, item.to] : [item.to, item.from];
+    if (held === stamp) continue;
+    const target = frameOf(stamp);
+    if (frame.stamp === held) {
       const lines = { ...target.lines };
       for (const [root, line] of Object.entries(frame.lines)) {
         const next = lines[root];
@@ -233,9 +277,11 @@ export function switchLocal(
           ? { ...next, weave: next.weave.keeping(line.weave, line.tree, name) }
           : { ...line, gone: name };
       }
-      frame = { ...target, added: frame.added, lines };
+      const { added, schema } = frame;
+      frame = { ...target, added, lines, schema, stamp };
       continue;
     }
+    const source = frameOf(held);
     const edits = on ? item.change.steps : item.change.inverse;
     const point = (p: Point, side: 1 | -1 = 1) => {
       const { root = 'main' } = p;
@@ -310,7 +356,7 @@ export function switchLocal(
       }
       return edit.kind === 'root' ? edit : [];
     });
-    if (mapped.length) ({ frame } = applyLocal(frame, id, mapped));
+    if (mapped.length) ({ frame } = applyLocal(frame, id, { steps: mapped }));
     const [writer, clock] = partsOf(id);
     const end = clock + must(item.size);
     const [only, ...others] = item.change.steps;
@@ -333,7 +379,7 @@ export function switchLocal(
     const revived: Array<[string, Segment]> = [];
     for (const [root, line] of Object.entries(frame.lines)) {
       if (
-        item.before.lines[root] === item.after.lines[root] ||
+        source.lines[root] === target.lines[root] ||
         edits.some(
           (e) =>
             (e.kind === 'root' && e.name === root) ||
@@ -358,7 +404,7 @@ export function switchLocal(
             const token =
               typeof node.id === 'string'
                 ? frame.find(node.id)?.token
-                : item.after.lines[root]?.weave.tokenAt(edit.range.anchor.pos);
+                : source.lines[root]?.weave.tokenAt(edit.range.anchor.pos);
             const p = token && line.weave.positionOf(token);
             if (
               !p?.shown ||
@@ -376,7 +422,7 @@ export function switchLocal(
         }
       }
       const removed = new ByWriter(
-        on ? (item.after.lines[root]?.weave.parts ?? []) : [],
+        on ? (target.lines[root]?.weave.parts ?? []) : [],
         ({ gone }) => gone.includes(id)
       );
       for (const { start, value: v } of line.weave.places()) {
@@ -429,9 +475,10 @@ export function switchLocal(
       lines[root] = { ...line, tree, weave: line.weave.with(parts) };
       if (!line.gone) roots[root] = tree;
     }
-    frame = unique({ ...frame, lines, doc: { ...frame.doc, roots } }, revived);
+    const doc = { ...frame.doc, roots };
+    frame = unique({ ...frame, lines, doc, stamp: {} }, revived);
   }
-  return { ...frame, order: base.order + 1 };
+  return frame;
 }
 
 export function restoreLocal(
@@ -443,44 +490,27 @@ export function restoreLocal(
   if (
     !data.seed ||
     !data.changes ||
-    data.version !== 1 ||
-    data.epoch !== rec.epoch ||
-    data.actor !== rec.actor ||
+    !isOwn(rec, data) ||
     data.writer !== rec.writer ||
-    data.schema !== rec.state.schema.id ||
-    data.document !== data.room ||
     data.changes.length !== data.order ||
-    !Number.isSafeInteger(data.clock) ||
-    data.clock < 0 ||
     engine.order
   ) {
     invalid();
   }
-  let before = engine.open(fromJSON(data.seed));
+  let before = local(engine.schema, fromJSON(data.seed));
   for (const change of data.changes) {
     const op = turnOf(change);
     if (op) {
+      const { order } = before;
       before = switchLocal(before, items, op);
       if (op.patches) {
-        before = {
-          ...applyLocal(before, change.id, canonicalParse<Step[]>(op.patches))
-            .frame,
-          order: before.order,
-        };
+        const steps = canonicalParse<Step[]>(op.patches);
+        before = applyLocal(before, change.id, { steps }).frame;
       }
+      before = { ...before, order: order + 1 };
     } else {
-      const { frame: after, size } = applyLocal(
-        before,
-        change.id,
-        change.steps,
-        change.plans
-      );
-      items.set(change.id, {
-        change,
-        before,
-        after,
-        size: change.size ?? size,
-      });
+      const { frame: after, size } = applyLocal(before, change.id, change);
+      items.set(change.id, place(change, change.size ?? size, before, after));
       before = after;
     }
   }

@@ -1,5 +1,4 @@
 import {
-  allBlocks,
   type Block,
   blockOf,
   chainAt,
@@ -7,8 +6,8 @@ import {
   domElementSpecFacet,
   draw,
   type Editor,
-  elementOf,
   type ElementNode,
+  elementOf,
   hasEdits,
   inject,
   isElementNode,
@@ -27,6 +26,7 @@ import {
   span,
   textOf,
   type Transaction,
+  visitBlocks,
 } from '../../core';
 import {
   focusEditorHost as focusEditor,
@@ -422,6 +422,27 @@ export function bookmarkSet(
   });
 }
 
+const dedupeDuplicateBookmarks = (editor: Editor): void => {
+  const seen = new Set<string>();
+  const dupKeys: NodeKey[] = [];
+  visitBlocks(editor, undefined, (block) => {
+    if (!isValidBookmarkSlug(block.node.bookmark)) return;
+    const lower = block.node.bookmark.toLowerCase();
+    if (seen.has(lower)) dupKeys.push(block.key);
+    else seen.add(lower);
+  });
+  if (dupKeys.length > 0) {
+    editor.update(
+      (tx) => {
+        for (const key of dupKeys) {
+          setProps(tx, key, { bookmark: null });
+        }
+      },
+      { save: false, tags: ['bookmark:dedupe'] }
+    );
+  }
+};
+
 /** Core plugin managing named document bookmarks and anchor navigation. */
 export const BookmarkPlugin =
   /*#__PURE__*/
@@ -490,23 +511,19 @@ export const BookmarkPlugin =
             ) {
               return;
             }
-            const seen = new Set<string>();
-            const dupKeys: NodeKey[] = [];
-            for (const block of allBlocks(editor)) {
-              if (!isValidBookmarkSlug(block.node.bookmark)) continue;
-              const lower = block.node.bookmark.toLowerCase();
-              if (seen.has(lower)) dupKeys.push(block.key);
-              else seen.add(lower);
-            }
-            if (dupKeys.length > 0) {
-              editor.update(
-                (tx) => {
-                  for (const key of dupKeys) {
-                    setProps(tx, key, { bookmark: null });
-                  }
-                },
-                { save: false, tags: ['bookmark:dedupe'] }
-              );
+            const hasChangedBookmark = receipt.dirty.some((key) => {
+              const afterNode = receipt.after.doc.node(key);
+              if (
+                !afterNode ||
+                !isValidBookmarkSlug(afterNode.value.bookmark)
+              ) {
+                return false;
+              }
+              const beforeNode = receipt.before.doc.node(key);
+              return beforeNode?.value.bookmark !== afterNode.value.bookmark;
+            });
+            if (hasChangedBookmark) {
+              dedupeDuplicateBookmarks(editor);
             }
           },
         }),

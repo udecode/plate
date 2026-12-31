@@ -1,10 +1,10 @@
 import {
-  allBlocks,
   type Block,
   blocksIn,
   chainAt,
-  elementOf,
+  type EditorState,
   type ElementNode,
+  elementOf,
   facet,
   isElementNode,
   type Json,
@@ -17,6 +17,7 @@ import {
   type Span,
   type Transaction,
 } from '../../core';
+import { siblingBlocks } from '../../core/read';
 import {
   indentTargetTypes,
   num,
@@ -89,59 +90,55 @@ const listExitProps: Props = {
   listType: null,
 };
 
-export function resolveIndentSiblings(
-  tx: Transaction,
-  block: Block
-): { readonly index: number; readonly siblings: readonly Block[] } {
-  const chain = chainAt(tx, point(block.at, block.root));
-  const parent = chain.at(-1);
-  const all = allBlocks(tx, block.root);
-  const siblings = parent
-    ? all.filter((b) => {
-        const c = chainAt(tx, point(b.at, b.root));
-        return c.at(-1)?.key === parent.key;
-      })
-    : all.filter((b) => chainAt(tx, point(b.at, b.root)).length === 0);
-  const index = siblings.findIndex((b) => b.key === block.key);
-  return { index, siblings };
-}
-
 function inListFamily(tx: Transaction, block: Block): boolean {
   if (isIndentListBlock(block.node)) return true;
   const depth = num(block.node.indent);
   if (depth <= 1) return false;
-  const { index, siblings } = resolveIndentSiblings(tx, block);
-  for (let i = index - 1; i >= 0; i -= 1) {
-    const prev = siblings[i];
-    if (!prev) break;
-    const prevDepth = num(prev.node.indent);
-    if (prevDepth < depth) {
-      return isIndentListBlock(prev.node);
-    }
+  for (const { node } of siblingBlocks(tx.state, block, -1)) {
+    if (num(node.indent) < depth) return isIndentListBlock(node);
   }
   return false;
 }
 
+type SiblingAt = (distance: number) => Block | undefined;
+/** Reads the siblings of a block by their distance from it, which is negative for those before it. */
+function siblingsAround(state: EditorState, block: Block): SiblingAt {
+  const side = (to: -1 | 1) => ({
+    found: [] as Block[],
+    rest: siblingBlocks(state, block, to),
+  });
+  const [before, after] = [side(-1), side(1)];
+  return (distance) => {
+    if (distance === 0) return block;
+    const { found, rest } = distance < 0 ? before : after;
+    while (found.length < Math.abs(distance)) {
+      const { value } = rest.next();
+      if (!value) return undefined;
+      found.push(value);
+    }
+    return found[Math.abs(distance) - 1];
+  };
+}
+
 const siblingListStyle = (
   node: ElementNode,
-  siblings: readonly Block[],
+  siblingAt: SiblingAt,
   at: number,
   depth: number
 ): Json | undefined => {
-  for (let distance = 1; distance < siblings.length; distance += 1) {
-    for (const i of [at - distance, at + distance]) {
-      const sibling = siblings[i]?.node;
-      if (
-        sibling &&
-        sibling.listType === node.listType &&
-        sibling.listId === node.listId &&
-        num(sibling.indent, 1) === depth
-      ) {
-        return sibling.listStyle;
-      }
-    }
+  for (let distance = 1; ; distance += 1) {
+    const near = [at - distance, at + distance].flatMap(
+      (each) => siblingAt(each)?.node ?? []
+    );
+    if (!near.length) return undefined;
+    const match = near.find(
+      ({ indent, listId, listType }) =>
+        listType === node.listType &&
+        listId === node.listId &&
+        num(indent, 1) === depth
+    );
+    if (match) return match.listStyle;
   }
-  return undefined;
 };
 
 function resolveIndentTargets(
@@ -265,13 +262,13 @@ export const createIndentTxActions = (tx: Transaction, options: unknown) => {
         continue;
       }
 
-      const { index, siblings } = resolveIndentSiblings(tx, block);
+      const siblingAt = siblingsAround(tx.state, block);
       const family: Array<readonly [Block, number, number]> = [
-        [block, index, current],
+        [block, 0, current],
       ];
-      if (listed && index >= 0) {
-        for (let i = index + 1; i < siblings.length; i += 1) {
-          const child = siblings[i];
+      if (listed) {
+        for (let i = 1; ; i += 1) {
+          const child = siblingAt(i);
           if (!child || num(child.node.indent) <= current) break;
           family.push([child, i, num(child.node.indent)]);
         }
@@ -286,7 +283,7 @@ export const createIndentTxActions = (tx: Transaction, options: unknown) => {
       ) {
         continue;
       }
-      for (const [member, sibIdx, level] of family) {
+      for (const [member, at, level] of family) {
         const next = Math.max(
           0,
           delta === 1 ? Math.min(indentMax, level + 1) : level - 1
@@ -297,7 +294,7 @@ export const createIndentTxActions = (tx: Transaction, options: unknown) => {
             ? { ...listExitProps }
             : { indent: next || null, indentStart: null };
         if (next && isIndentListBlock(member.node) && !member.node.listLevels) {
-          const style = siblingListStyle(member.node, siblings, sibIdx, next);
+          const style = siblingListStyle(member.node, siblingAt, at, next);
           patch.listStyle = style ?? null;
         }
         setProps(tx, member.key, patch);

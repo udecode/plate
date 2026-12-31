@@ -474,6 +474,8 @@ export const footnoteBandRules: readonly FacetNode[] = [
         return [];
       },
       id: 'footnote-edge',
+      // Deleting an empty paragraph after the note leaves no element that differs.
+      scope: 'document',
       type: 'footnoteDefinition',
     },
     { precedence: 'highest' }

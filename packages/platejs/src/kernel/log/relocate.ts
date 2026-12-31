@@ -28,14 +28,15 @@ import {
   actsOf,
   carried,
   holdsAll,
+  includes,
   lostOf,
-  nextTo,
   sizeIn,
   tipOf,
   traceOf,
+  unitsHere,
   withHalves,
 } from '../engine/model/trace';
-import { REPAIR, type Span } from '../engine/model/weave';
+import { nextTo, REPAIR, type Span } from '../engine/model/weave';
 
 /** The edits that a proposal holds. */
 const heldBy = (core: Core, id: string): Set<string> =>
@@ -205,14 +206,7 @@ class Relocation {
     if (act.do === 'guard') return [act];
     if (act.do === 'insert') return this.#insert(act);
     if (act.do === 'move') {
-      // What was hidden at an end inside one can be gone, and the rest stands together then.
-      const units = act.units
-        .map((unit) =>
-          unit.every((token) => this.#isHere(root, token))
-            ? unit
-            : [must(unit[0]), must(unit.at(-1))]
-        )
-        .filter((unit) => unit.every((token) => this.#isHere(root, token)));
+      const units = unitsHere(act.units, (token) => this.#isHere(root, token));
       if (units.length !== act.units.length) this.#lose();
       if (!units.length) return [];
       return [{ ...act, units, gap: this.#gap(root, act.gap) }];
@@ -395,15 +389,10 @@ class Relocation {
     );
   }
   /** Whether this edit itself brings a token back. */
-  #isKept(root: RootId, [writer, at]: Token): boolean {
+  #isKept(root: RootId, token: Token): boolean {
     return this.#op.acts.some(
       (act) =>
-        act.do === 'keep' &&
-        act.root === root &&
-        act.runs.some(
-          ([name, first, size]) =>
-            name === writer && at >= first && at < first + size
-        )
+        act.do === 'keep' && act.root === root && includes(act.runs, token)
     );
   }
   /** The next token that has a lasting place. */

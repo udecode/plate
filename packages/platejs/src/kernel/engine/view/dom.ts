@@ -44,23 +44,25 @@ export function put(c: Cursor, node: Node) {
     const host = parent as HTMLElement & {
       moveBefore?(node: Node, next: Node | null): void;
     };
-    const active = (parent.getRootNode() as Document)
-      .activeElement as HTMLElement | null;
-    const isFocused = !!active && node.contains(active);
     // A plain move reloads the iframes in a node and blurs it.
     if (host.moveBefore && node.isConnected && parent.isConnected) {
       host.moveBefore(node, c.next);
-    } else if (isFocused && node.parentNode === parent) {
-      // Here the nodes before the focused node move instead.
-      while (c.next && c.next !== node) {
-        const before = c.next;
-        advance(c, before.nextSibling);
-        (node as ChildNode).after(before);
-      }
     } else {
-      if (c.next) c.next.before(node);
-      else parent.append(node);
-      if (isFocused) active.focus({ preventScroll: true });
+      const active = (parent.getRootNode() as Document)
+        .activeElement as HTMLElement | null;
+      const isFocused = !!active && node.contains(active);
+      if (isFocused && node.parentNode === parent) {
+        // Here the nodes before the focused node move instead.
+        while (c.next && c.next !== node) {
+          const before = c.next;
+          advance(c, before.nextSibling);
+          (node as ChildNode).after(before);
+        }
+      } else {
+        if (c.next) c.next.before(node);
+        else parent.append(node);
+        if (isFocused) active.focus({ preventScroll: true });
+      }
     }
     if (c.next !== node) return;
   }

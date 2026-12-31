@@ -9,7 +9,7 @@ import type {
   Transaction,
 } from '../../model/types';
 import { refuse } from './canonical';
-import { locate, plainGrid } from './grid';
+import { type Columns, locate, plainGrid } from './grid';
 import { type Cell, type Row, columnPlan, columnCells } from './rectangular';
 import { batch } from './session';
 import { sizeOf } from './tree';
@@ -124,17 +124,21 @@ export function readGrid(
       tx: Transaction,
       here: Location,
       edits: ReturnType<typeof change>
-    ) => void
+    ) => void,
+    only?: Columns
   ): GridPlan => ({
     table,
     get topology() {
       return initial().topology;
     },
     apply(tx: Transaction) {
-      const own = initial();
+      const now = tx.state.doc;
+      const isOwn = now === doc;
       const live =
-        tx.state.doc === doc ? own : locate(tx.state.doc, table, roles);
-      if (!live || (live !== own && live.topology !== own.topology)) {
+        isOwn && !only
+          ? initial()
+          : locate(now, table, roles, isOwn ? only : undefined);
+      if (!live || (!isOwn && live.topology !== initial().topology)) {
         tx.refuse('stale-plan');
       }
       run(tx, live, change(tx, live));
@@ -208,11 +212,17 @@ export function readGrid(
       });
     },
     plan(axis, action, at, count, to) {
+      const vertical = axis === 'row';
+      const width = plain?.columns;
+      // Rows come and go whole. A column that moves goes past others.
+      const only: Columns | undefined =
+        width === undefined || (!vertical && action === 'move')
+          ? undefined
+          : [at, vertical ? at : at + count, width];
       return plan((tx: Transaction, here, edits) => {
         const { grid } = here;
-        const { rows, width, slots } = grid;
-        const vertical = axis === 'row';
-        const length = vertical ? rows.length : width;
+        const { rows, slots } = grid;
+        const length = vertical ? rows.length : grid.width;
         const stop = at + count;
         const bad = (n: number, min: number, max = length) =>
           !Number.isSafeInteger(n) || n < min || n > max;
@@ -249,7 +259,7 @@ export function readGrid(
         }
         const crossing = new Set<Cell>();
         if (action === 'insert') {
-          const across = vertical ? width : rows.length;
+          const across = vertical ? grid.width : rows.length;
           let space = across;
           for (let i = 0; i < across; i++) {
             const cell = vertical ? slots[at]?.[i] : slots[i]?.[at];
@@ -308,7 +318,7 @@ export function readGrid(
             ? { element: named.node.id, plan: columnPlan(cells, at) }
             : undefined
         );
-      });
+      }, only);
     },
   };
 }

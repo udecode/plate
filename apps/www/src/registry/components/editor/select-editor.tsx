@@ -548,12 +548,11 @@ export const SelectTagPlugin = definePlugin({
   key: 'selectTag',
   requires: [TagPlugin],
   build() {
-    const type = TagPlugin.key;
-
     return [
       provide(correctionFacet, {
         id: 'select-tag',
         type: '*',
+        scope: 'document',
         check(_old, next, _change) {
           const steps: Step[] = [];
           const seen = new Set<string>();
@@ -563,7 +562,7 @@ export const SelectTagPlugin = definePlugin({
           > = [];
 
           for (const [, pos, node] of next.nodes(span(0, next.size()))) {
-            if (!isTag(node, type)) continue;
+            if (!isTag(node, TagPlugin.key)) continue;
             const key = tagKey(node.value);
             if (seen.has(key)) {
               ops.push({ at: pos.pos, end: pos.pos + 1, kind: 'delete' });
@@ -628,17 +627,16 @@ export const SelectTagPlugin = definePlugin({
         return next();
       }),
       override(Delete, ({ next, tx }) => {
-        const beforeCount = tagNodesOf(tx, type).length;
+        const beforeCount = tagNodesOf(tx, TagPlugin.key).length;
         const result = next();
-        const afterCount = tagNodesOf(tx, type).length;
-        if (beforeCount === afterCount) {
+        if (beforeCount === tagNodesOf(tx, TagPlugin.key).length) {
           skipHistory(tx);
         }
         return result;
       }),
       provide(lifecycleFacet, {
         mount({ editor }) {
-          const entries = tagNodesOf(editor, type);
+          const entries = tagNodesOf(editor, TagPlugin.key);
           const seen = new Set<string>();
           const dupes: NodeKey[] = [];
           for (const entry of entries) {

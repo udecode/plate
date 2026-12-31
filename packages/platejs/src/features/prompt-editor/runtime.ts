@@ -1,12 +1,12 @@
 import type { PromptSlotSpec } from '../../agent/prompt';
 import {
-  allBlocks,
   blockOf,
   type Editor,
   getPluginStore,
   hasEdits,
   hasPlugin,
   isCollapsed,
+  lastBlock,
   type NodeJSON,
   pluginOptions,
   point,
@@ -116,7 +116,7 @@ const applySetMessageInTx = (
   replace(tx, 0, size, undefined, nextChildren);
 
   if (hadSelection) {
-    const last = allBlocks(tx).at(-1);
+    const last = lastBlock(tx);
     if (last) select(tx, point(last.end, last.root));
   }
 };

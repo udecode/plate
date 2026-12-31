@@ -8,6 +8,7 @@ import {
   slicePieces,
   sliceTree,
 } from './doc';
+import type { Stamp } from './local';
 import { must } from './loom-helpers';
 import type { Gap, Token, TokenRun } from './op';
 import { type ElementJSON, type Tree, childBy } from './tree';
@@ -29,6 +30,8 @@ export interface Locations {
   within(run: TokenRun): Iterable<Place>;
 }
 export interface Indexed extends Pick<Core, 'doc' | 'schema' | 'order'> {
+  /** The same object in all frames of a session without a log that read the same. */
+  readonly stamp?: Stamp;
   readonly lines: Readonly<Record<string, { tree: Tree; weave: Locations }>>;
   find(id: string): Home | undefined;
   removal(root: string): readonly string[];

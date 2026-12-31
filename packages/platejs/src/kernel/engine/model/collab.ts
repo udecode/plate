@@ -27,8 +27,8 @@ import { type CoreJSON, loadCore, saveCore } from './save';
 import {
   fieldsOf,
   getInternalSession,
-  mapSelection,
   reduceFields,
+  refused,
   stateOf,
   toRefusal,
 } from './session';
@@ -371,7 +371,7 @@ export function connectReplica(
     snapshot?: Checkpoint
   ): Result<Received> {
     if (detached || rec.destroyed) {
-      return { status: 'refused', code: 'session-closed', blockers: [] };
+      return refused('session-closed');
     }
     try {
       // A server echo confirms the existing immutable prefix. Republishing an
@@ -504,11 +504,6 @@ export function connectReplica(
                   op: null,
                   origin: 'remote',
                   arrived,
-                  selection: mapSelection(
-                    rec.state.selection,
-                    rec.engine,
-                    frame
-                  ),
                 }),
               };
         refusals.push(...rejected);

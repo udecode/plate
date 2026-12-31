@@ -133,12 +133,15 @@ export class Paint {
       this.ranges(range).flatMap((r) => [...r.getClientRects()])
     );
   }
-  /** The part of the document near the viewport. A view that is not virtual has rows far from it. */
+  /**
+   * The part of the document near the window. A view without a policy has rows far from it. What scrolls them does not
+   * matter for this, so a new style around the view leaves no row on the screen without its colors.
+   */
   #near() {
     const { hooks, viewport } = this.#draw;
     const { rows, spans, root } = viewport;
     if (hooks.viewport || !rows.length) return spans;
-    const { top, bottom, height } = viewport.frame();
+    const { innerHeight: height } = this.#win;
     /** The first row whose end is below a line on the screen. */
     const below = (y: number) => {
       const isAbove = (index: number) => {
@@ -155,8 +158,8 @@ export class Paint {
       };
       return required(rows[firstNot(rows.length - 1, isAbove)]);
     };
-    const { start } = below(top - height);
-    const { end } = below(bottom + height);
+    const { start } = below(-height);
+    const { end } = below(2 * height);
     return [{ anchor: point(start, root), focus: point(end, root, -1) }];
   }
   clear() {
@@ -229,9 +232,9 @@ export class Paint {
     const layers = [...overlays].map(
       ([name, boxes]) => [name, this.#seen(boxes)] as const
     );
+    const { doc } = this.#draw;
     for (const [name, boxes] of layers) {
       for (const { left, top, width, height } of boxes) {
-        const { doc } = this.#draw;
         const el = doc.createElement('div');
         el.setAttribute('data-highlight', name);
         el.setAttribute('aria-hidden', 'true');

@@ -1,9 +1,8 @@
 import {
-  allBlocks,
   type Block,
   componentFacet,
-  decorationFacet,
   type DecorationEntry,
+  decorationFacet,
   definePlugin,
   type Editor,
   editorOf,
@@ -28,6 +27,7 @@ import {
   type Span,
   type StateStore,
   type Transaction,
+  visitBlocks,
 } from '../../core';
 import { selectionRoot } from '../../core/tree-selection';
 
@@ -332,8 +332,13 @@ function createLintController(
     queues.clear();
   };
 
-  const collectProjected = (): ProjectedBlock[] =>
-    allBlocks(editor).map((block) => projectBlock(editor, block));
+  const collectProjected = (): ProjectedBlock[] => {
+    const projected: ProjectedBlock[] = [];
+    visitBlocks(editor, undefined, (block) => {
+      projected.push(projectBlock(editor, block));
+    });
+    return projected;
+  };
 
   const rebuildSnapshot = (projectedOverride?: readonly ProjectedBlock[]) => {
     const blocks = projectedOverride ?? collectProjected();

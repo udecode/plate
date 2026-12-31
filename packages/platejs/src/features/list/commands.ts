@@ -6,9 +6,10 @@ import {
   selectionOf,
   type Transaction,
 } from '../../core';
+import { siblingBlocks } from '../../core/read';
 import { num } from '../../html/engine/list';
 import { indentDecrease } from './api';
-import { lockedIndentTarget, resolveIndentSiblings } from './indent-commands';
+import { lockedIndentTarget } from './indent-commands';
 import { normalizeElementListKind } from './markers';
 
 export const exitListOnBackwardDelete = (
@@ -22,11 +23,9 @@ export const exitListOnBackwardDelete = (
   if (!block || range.focus.pos !== block.start) return false;
   if (!normalizeElementListKind(block.node)) return false;
   if (tx) {
-    const { index, siblings } = resolveIndentSiblings(tx, block);
-    for (let i = index + 1; i < siblings.length; i += 1) {
-      const child = siblings[i];
-      if (!child || num(child.node.indent) <= num(block.node.indent)) break;
-      if (lockedIndentTarget(child.node)) return true;
+    for (const { node } of siblingBlocks(tx.state, block, 1)) {
+      if (num(node.indent) <= num(block.node.indent)) break;
+      if (lockedIndentTarget(node)) return true;
     }
   }
   return indentDecrease(tx ?? editor, { at: block.key });

@@ -92,26 +92,28 @@ import {
   type Weave,
   REPAIR,
   UNDONE,
+  nextTo,
 } from './weave';
 import { attrsOf, writtenOf } from './written';
 
 export type { Repair, Run } from './loom-helpers';
-export class Loom {
-  static near = 1000;
-  #before: Weave;
+export class Loom implements LoomMoveHost, LoomRepairHost {
+  before: Weave;
   weave: Weave;
   readonly patches: Array<readonly Edit[]> = [];
-  readonly #dirty = new Set<number>();
-  readonly #moved = new Set<number>();
-  readonly #rewritten = new Set<number>();
-  #removed: Range[] = [];
-  readonly #cut = new Set<number>();
-  #unchecked: Ranges = [];
+  readonly dirty = new Set<number>();
+  readonly moved = new Set<number>();
+  readonly rewritten = new Set<number>();
+  removed: Range[] = [];
+  readonly cut = new Set<number>();
+  unchecked: Ranges = [];
   disputed = false;
   #structural = false;
-  #unpaired = false;
-  #checking = false;
-  readonly #first: { readonly tree: Tree; readonly weave: Weave };
+  unpaired = false;
+  checking = false;
+  readonly first: Weave;
+  readonly #firstTree: Tree;
+  readonly near = 1000;
   readonly run: Run;
   readonly root: RootId;
   public tree: Tree;
@@ -128,15 +130,13 @@ export class Loom {
     this.tree = tree;
     this.made = made;
 
-    this.#first = { tree, weave };
-    this.#before = weave;
+    this.first = weave;
+    this.#firstTree = tree;
+    this.before = weave;
     this.weave = this.#ahead(weave);
   }
-  get settled(): Weave {
-    return this.#before;
-  }
   get contested(): boolean {
-    const owed = this.#first.weave.debts.size + this.weave.debts.size > 0;
+    const owed = this.first.debts.size + this.weave.debts.size > 0;
     return this.#structural && (this.disputed || owed);
   }
   get schema(): Schema {
@@ -146,10 +146,10 @@ export class Loom {
     const next = weave.fork();
     weave.onSplit = null;
     next.onSplit = (rank, right) => {
-      for (const set of [this.#dirty, this.#moved, this.#rewritten]) {
+      for (const set of [this.dirty, this.moved, this.rewritten]) {
         if (set.has(rank)) set.add(right);
       }
-      this.#cut.add(rank).add(right);
+      this.cut.add(rank).add(right);
     };
     return next;
   }
@@ -166,20 +166,25 @@ export class Loom {
     else if (act.do === 'keep') this.#keep(act.runs);
     else if (act.do === 'write') {
       for (const run of [...act.runs, ...(extra[index] ?? [])]) {
-        for (const { key } of [...this.weave.within(run)]) this.#refresh(key);
+        for (const { key } of [...this.weave.within(run)]) this.refresh(key);
       }
     }
   }
-  holdsText([writer, at, size]: TokenRun): boolean {
-    for (const { value } of this.weave.within([writer, at, size])) {
+  /** Whether all of a run fits, as it was written. */
+  #isMadeOf(run: TokenRun, fits: (piece: Piece) => boolean): boolean {
+    const [writer, at, size] = run;
+    for (const { value } of this.weave.within(run)) {
       const from = Math.max(at, value.at);
       const to = Math.min(at + size, value.at + value.size);
-      const run = [writer, from, to - from] as const;
-      if (!birthOf(this.run, this.root, run).every(isTextPiece)) return false;
+      const own = [writer, from, to - from] as const;
+      if (!birthOf(this.run, this.root, own).every(fits)) return false;
     }
     return true;
   }
-  #homeOf(id: string): Home | undefined {
+  holdsText(run: TokenRun): boolean {
+    return this.#isMadeOf(run, isTextPiece);
+  }
+  homeOf(id: string): Home | undefined {
     const { inserted, base, ops } = this.run;
     return homeOf({ inserted, made: this.made, base, ops }, id);
   }
@@ -193,7 +198,7 @@ export class Loom {
       return;
     }
     const lead = leadOf(this.schema, pieces);
-    let after = this.#along(gap, pieces, lead) ?? this.#slot(gap, lead);
+    let after = this.#along(gap, pieces, lead) ?? this.slot(gap, lead);
     const joined = lead === 'text' ? joinedAt(this, gap) : undefined;
     after = joined?.after ?? after;
     const rank = weave.insert(after, {
@@ -203,15 +208,15 @@ export class Loom {
       hidden: pieces,
       ...(joined?.gone.length && { gone: joined.gone, shown: false }),
     });
-    this.#dirty.add(rank);
-    this.#cut.add(rank);
+    this.dirty.add(rank);
+    this.cut.add(rank);
     if (pieces.length === 1 && isTextPiece(must(pieces[0]))) {
       this.#adoptWrites(rank);
     }
   }
   #adoptWrites(rank: number): void {
     const { weave } = this;
-    const [left, right] = [this.#nextTo(rank, -1), this.#nextTo(rank, 1)];
+    const [left, right] = [this.nextTo(rank, -1), this.nextTo(rank, 1)];
     const text = must(weave.spans.get(rank));
     const taken = (left?.writes ?? []).filter((name) => {
       const found = writeOf(this.run.ops, name);
@@ -222,7 +227,7 @@ export class Loom {
     if (!taken.length) return;
     weave.put(rank, { ...text, writes: taken });
     for (const name of taken) this.#noteExtra(name, text);
-    this.#refresh(rank);
+    this.refresh(rank);
   }
   #noteExtra(name: string, { writer, at, size }: Span): void {
     const { record, index } = must(writeOf(this.run.ops, name));
@@ -242,16 +247,16 @@ export class Loom {
           known.set(span.gone, gone);
         }
         const next = { ...span, gone, forced: false };
-        return { ...next, shown: !this.#claimsOf(next).length };
+        return { ...next, shown: !this.claimsOf(next).length };
       }
     );
     for (const rank of ranks) {
-      this.#dirty.add(rank);
-      this.#cut.add(rank);
+      this.dirty.add(rank);
+      this.cut.add(rank);
     }
   }
   putBack(lost: readonly Lost[]): PutBack {
-    return putBack(this.#moveHost(), lost);
+    return putBack(this, lost);
   }
   /** Takes the writes and keeps of an operation that is off from its tokens. */
   forget(runs: readonly TokenRun[], prefix: string): void {
@@ -262,13 +267,13 @@ export class Loom {
           names.filter(isOther)
         ) as [string[], string[]];
         this.weave.put(key, { ...value, writes, kept });
-        this.#cut.add(key);
+        this.cut.add(key);
       }
     }
   }
   /** Takes out the brackets of a move that is off. */
   unbracket(numbers: readonly number[]): void {
-    for (const number of numbers) this.weave.remove(this.#bracket(number));
+    for (const number of numbers) this.weave.remove(this.bracket(number));
   }
   #keep(runs: readonly TokenRun[], name?: string): void {
     for (const rank of runs.flatMap((run) => this.weave.isolate(run))) {
@@ -276,23 +281,20 @@ export class Loom {
       const own = name
         ? ['', ...span.gone].map((claim) => `${name}#${claim}`)
         : [];
-      this.#show(
-        { ...span, kept: [...span.kept, ...own], forced: false },
-        rank
-      );
-      const old = this.#old(span);
+      this.show({ ...span, kept: [...span.kept, ...own], forced: false }, rank);
+      const old = this.old(span);
       if (old?.shown) {
-        this.#unchecked = mergeRanges([...this.#unchecked, [old.from, old.to]]);
+        this.unchecked = mergeRanges([...this.unchecked, [old.from, old.to]]);
       }
     }
   }
-  #claimsOf(span: Span): readonly string[] {
+  claimsOf(span: Span): readonly string[] {
     return claimsOf(this.run.ops, span);
   }
-  #show(span: Span, rank: number, shown = !this.#claimsOf(span).length): void {
+  show(span: Span, rank: number, shown = !this.claimsOf(span).length): void {
     this.weave.put(rank, { ...span, shown });
-    this.#dirty.add(rank);
-    this.#cut.add(rank);
+    this.dirty.add(rank);
+    this.cut.add(rank);
   }
   #write(act: ActOf<'write'>, index: number): void {
     const { weave } = this;
@@ -301,7 +303,7 @@ export class Loom {
       const span = must(weave.spans.get(rank));
       if (span.writes.includes(name)) return;
       weave.put(rank, { ...span, writes: [...span.writes, name] });
-      this.#refresh(rank);
+      this.refresh(rank);
     };
     this.#checkTargets(act);
     const own = act.runs.flatMap((run) => weave.isolate(run));
@@ -317,12 +319,12 @@ export class Loom {
         !stopped && next && !mine.has(next.key);
         next = weave.spans.above(next.key)
       ) {
-        if (next.value.bracket || this.#isMade(next.value)) continue;
+        if (next.value.bracket || this.isMade(next.value)) continue;
         for (const stroke of this.strokes(next.value)) {
           if (this.isPast(stroke)) continue;
           const first = [stroke.writer, stroke.at, 1] as const;
           const [piece] = birthOf(this.run, this.root, first);
-          if (!this.#isUnseen(stroke) || !isTextPiece(must(piece))) {
+          if (!this.isUnseen(stroke) || !isTextPiece(must(piece))) {
             stopped = true;
             break;
           }
@@ -332,7 +334,7 @@ export class Loom {
       const inside = !stopped && next !== null && mine.has(next.key);
       for (const stroke of passed) {
         const { writer, at, size } = stroke;
-        const props = this.#written(stroke)[0] as Props;
+        const props = this.written(stroke)[0] as Props;
         if (!inside && !follows(act.writes, props)) break;
         weave.isolate([writer, at, size]).forEach(add);
         this.#noteExtra(name, stroke);
@@ -351,40 +353,30 @@ export class Loom {
         spec !== undefined && isOpen(piece) === (spec.content !== undefined)
       );
     };
-    for (const [writer, at, size] of runs) {
-      for (const { value } of this.weave.within([writer, at, size])) {
-        const from = Math.max(at, value.at);
-        const to = Math.min(at + size, value.at + value.size);
-        const run = [writer, from, to - from] as const;
-        if (!birthOf(this.run, this.root, run).every(fits)) {
-          throw new RefusedError(
-            'malformed',
-            'This cannot have such attributes'
-          );
-        }
-      }
+    if (!runs.every((run) => this.#isMadeOf(run, fits))) {
+      throw new RefusedError('malformed', 'This cannot have such attributes');
     }
   }
-  #refresh(rank: number): void {
+  refresh(rank: number): void {
     const span = must(this.weave.spans.get(rank));
-    this.#dirty.add(rank);
-    this.#cut.add(rank);
+    this.dirty.add(rank);
+    this.cut.add(rank);
     if (span.hidden) {
-      this.weave.put(rank, { ...span, hidden: this.#written(span) });
-    } else this.#rewritten.add(rank);
+      this.weave.put(rank, { ...span, hidden: this.written(span) });
+    } else this.rewritten.add(rank);
   }
-  #written(span: Span): readonly Piece[] {
+  written(span: Span): readonly Piece[] {
     return writtenOf(this.run, this.root, span);
   }
   isNew({ op, order }: OpRecord): boolean {
     return this.run.isNews(op.id, order);
   }
-  #isMade({ writer }: Span): boolean {
+  isMade({ writer }: Span): boolean {
     return writer === REPAIR;
   }
-  #isUnseen(span: Span): boolean {
+  isUnseen(span: Span): boolean {
     const { writer, at, shown } = span;
-    if (this.#isMade(span)) return true;
+    if (this.isMade(span)) return true;
     const suggested = shown ? null : this.run.suggestionAt([writer, at]);
     if (suggested && this.run.waits(suggested) && !this.run.saw(suggested)) {
       return true;
@@ -392,12 +384,12 @@ export class Loom {
     const record = recordAt(this.run.ops, [writer, at]);
     return record !== null && this.isNew(record);
   }
-  #isForeign({ move }: Bracket): boolean {
+  isForeign({ move }: Bracket): boolean {
     return this.run.hasChanged(must(recordOf(this.run.ops, move)));
   }
   isPast(stroke: Stroke): boolean {
     const { writer, at, shown, gone } = stroke;
-    if (shown || this.#isUnseen(stroke)) return false;
+    if (shown || this.isUnseen(stroke)) return false;
     const { ops } = this.run;
     const isKnown = (claim: string) => {
       const record =
@@ -406,14 +398,16 @@ export class Loom {
     };
     return !gone.length || gone.some(isKnown);
   }
-  #nextTo(rank: number, step: -1 | 1): Stroke | null {
-    const { spans } = this.weave;
-    const next = (key: number) =>
-      step > 0 ? spans.above(key) : spans.below(key);
-    for (let place = next(rank); place; place = next(place.key)) {
+  nextTo(rank: number, step: -1 | 1): Stroke | null {
+    const { weave } = this;
+    for (
+      let place = nextTo(weave, rank, step);
+      place;
+      place = nextTo(weave, place.key, step)
+    ) {
       const { bracket } = place.value;
       for (const stroke of this.strokes(place.value, step)) {
-        if (bracket ? this.#isForeign(bracket) : !this.isPast(stroke)) {
+        if (bracket ? this.isForeign(bracket) : !this.isPast(stroke)) {
           return stroke;
         }
       }
@@ -452,7 +446,7 @@ export class Loom {
       else high = from;
     }
   }
-  #slot({ after, before }: Gap, lead: Lead): number | null {
+  slot({ after, before }: Gap, lead: Lead): number | null {
     const { weave } = this;
     const { spans } = weave;
     // The start first, because its span keeps its rank when a cut behind it follows.
@@ -484,11 +478,11 @@ export class Loom {
       !stopped && next && next.key !== right;
       next = spans.above(next.key)
     ) {
-      if (this.#isMade(next.value)) continue;
+      if (this.isMade(next.value)) continue;
       for (const stroke of this.strokes(next.value)) {
         const { writer, at, size, bracket, act } = stroke;
         const last = [writer, bracket ? at : at + size - 1] as const;
-        if (bracket && !this.#isForeign(bracket)) {
+        if (bracket && !this.isForeign(bracket)) {
           if (!hasPassed) must(slots.at(-1)).edges.push(at);
           continue;
         }
@@ -499,7 +493,7 @@ export class Loom {
           foreign = Math.max(0, foreign + step);
           isTorn = true;
         } else if (foreign) continue;
-        else if (this.#isUnseen(stroke)) {
+        else if (this.isUnseen(stroke)) {
           depth += dip(birthOf(this.run, this.root, [writer, at, size]))[0];
         } else if (!isTorn || this.isPast(stroke)) {
           hasPassed = true;
@@ -545,7 +539,7 @@ export class Loom {
       if (!must(value.bracket).end || this.#isInner(key)) high = at;
       else if (edges.indexOf(partnerOf(number)) < low) low = at + 1;
     }
-    return low ? this.#bracket(must(edges[low - 1])) : null;
+    return low ? this.bracket(must(edges[low - 1])) : null;
   }
   #isInner(rank: number): boolean {
     const { spans, brackets } = this.weave;
@@ -595,7 +589,7 @@ export class Loom {
         for (const part of away ? parts : []) {
           const start = part[2];
           const end = part[3];
-          if (this.#bracket(start) < rank && rank < this.#bracket(end)) {
+          if (this.bracket(start) < rank && rank < this.bracket(end)) {
             return start;
           }
         }
@@ -603,57 +597,19 @@ export class Loom {
     }
     return null;
   }
-  #moveHost(): LoomMoveHost {
-    // oxlint-disable-next-line unicorn/no-this-assignment, typescript/no-this-alias -- exposes live Loom fields via getters on host interface
-    const self = this;
-    return {
-      get run() {
-        return self.run;
-      },
-      get root() {
-        return self.root;
-      },
-      get schema() {
-        return self.schema;
-      },
-      get weave() {
-        return self.weave;
-      },
-      get dirty() {
-        return self.#dirty;
-      },
-      get moved() {
-        return self.#moved;
-      },
-      get rewritten() {
-        return self.#rewritten;
-      },
-      get cut() {
-        return self.#cut;
-      },
-      isMade: (span) => self.#isMade(span),
-      isUnseen: (span) => self.#isUnseen(span),
-      isForeign: (bracket) => self.#isForeign(bracket),
-      isPast: (stroke) => self.isPast(stroke),
-      nextTo: (rank, step) => self.#nextTo(rank, step),
-      strokes: (span, step) => self.strokes(span, step),
-      slot: (gap, lead) => self.#slot(gap, lead),
-      bracket: (number) => self.#bracket(number),
-    };
-  }
-  #bracket(number: number): number {
+  bracket(number: number): number {
     return must(this.weave.find('[', number)).key;
   }
   #move(act: ActOf<'move'>, index: number): void {
-    performMove(this.#moveHost(), act, index);
+    performMove(this, act, index);
   }
   arrange(changed: ReadonlySet<string>, since: number): readonly string[] {
-    return arrangeMoves(this.#moveHost(), changed, since);
+    return arrangeMoves(this, changed, since);
   }
-  #old(
+  old(
     span: Span
   ): { from: Pos; to: Pos; shown: boolean; owed: boolean } | null {
-    const place = this.#before.find(span.writer, span.at);
+    const place = this.before.find(span.writer, span.at);
     if (!place || span.bracket) return null;
     const { start, value } = place;
     const from = start + (value.shown ? span.at - value.at : 0);
@@ -661,41 +617,41 @@ export class Loom {
     const owed = forced || refit !== null;
     return { from, to: shown ? from + span.size : from, shown, owed };
   }
-  #gapAt(rank: number, known?: { rank: number; pos: Pos }): Pos {
+  gapAt(rank: number, known?: { rank: number; pos: Pos }): Pos {
     const { spans } = this.weave;
     for (let p = spans.below(rank); p; p = spans.below(p.key)) {
       if (p.key === known?.rank) return known.pos;
-      if (p.value.bracket || this.#moved.has(p.key)) continue;
-      const old = this.#old(p.value);
+      if (p.value.bracket || this.moved.has(p.key)) continue;
+      const old = this.old(p.value);
       if (old) return old.to;
     }
     return 0;
   }
-  #commit(): void {
+  commit(): void {
     const { weave } = this;
-    const edits: Edit[] = this.#removed.map(([from, to]) => ({ from, to }));
+    const edits: Edit[] = this.removed.map(([from, to]) => ({ from, to }));
     const puts: Put[] = [];
     const filled: Array<Setting<Span>> = [];
     let known: { rank: number; pos: Pos } | undefined;
-    for (const rank of [...this.#dirty].sort((a, b) => a - b)) {
+    for (const rank of [...this.dirty].sort((a, b) => a - b)) {
       const span = weave.spans.get(rank);
       if (!span || span.bracket) continue;
-      const old = this.#old(span);
+      const old = this.old(span);
       const was = old?.shown ? old : null;
-      const carried = this.#moved.has(rank);
-      const written = this.#rewritten.has(rank);
+      const carried = this.moved.has(rank);
+      const written = this.rewritten.has(rank);
       if (was && span.shown && !carried) {
         known = { rank, pos: was.to };
         if (written) edits.push(...this.#attrEdits(span, was.from));
         continue;
       }
-      const pos = old && !carried ? old.from : this.#gapAt(rank, known);
+      const pos = old && !carried ? old.from : this.gapAt(rank, known);
       known = { rank, pos: old && !carried ? old.to : pos };
       if (was) edits.push({ from: was.from, to: was.to });
       if (!span.shown) {
         if (!was) continue;
         const hidden = written
-          ? this.#written(span)
+          ? this.written(span)
           : sliceTree(this.tree, was.from, was.to);
         filled.push([rank, { ...span, hidden }]);
         continue;
@@ -704,7 +660,7 @@ export class Loom {
       if (put?.pos !== pos) puts.push((put = { pos, parts: [] }));
       const last = put.parts.at(-1);
       const pieces =
-        was && !written ? null : (span.hidden ?? this.#written(span));
+        was && !written ? null : (span.hidden ?? this.written(span));
       if (
         was &&
         !pieces &&
@@ -743,19 +699,19 @@ export class Loom {
     if (ordered.length) {
       this.tree = applyEdits(this.tree, ordered, inlineGaps(this.schema));
       this.patches.push(ordered);
-      const moved = this.#unchecked.map(([from, to]) => {
+      const moved = this.unchecked.map(([from, to]) => {
         const ends = [mapEdits(ordered, from, -1), mapEdits(ordered, to, 1)];
         return [Math.min(...ends), Math.max(...ends)] as const;
       });
-      this.#unchecked = mergeRanges([...moved, ...changedRanges(ordered)]);
-      this.#structural ||= this.#unchecked.some(([pos]) => this.#emptied(pos));
+      this.unchecked = mergeRanges([...moved, ...changedRanges(ordered)]);
+      this.#structural ||= this.unchecked.some(([pos]) => this.#emptied(pos));
     }
-    this.#before = weave;
+    this.before = weave;
     this.weave = this.#ahead(weave);
-    this.#dirty.clear();
-    this.#moved.clear();
-    this.#rewritten.clear();
-    this.#removed = [];
+    this.dirty.clear();
+    this.moved.clear();
+    this.rewritten.clear();
+    this.removed = [];
   }
   #emptied(pos: Pos): boolean {
     const { node, content } = frameAt(this.tree, pos);
@@ -765,7 +721,7 @@ export class Loom {
   }
   #attrEdits(span: Span, start: Pos): Edit[] {
     const { writer, at, size } = span;
-    const { refit } = must(this.#before.find(writer, at)).value;
+    const { refit } = must(this.before.find(writer, at)).value;
     const out: Edit[] = [];
     let from = start;
     for (const piece of birthOf(this.run, this.root, [writer, at, size])) {
@@ -783,146 +739,56 @@ export class Loom {
     }
     return out;
   }
-  #repairHost(): LoomRepairHost {
-    // oxlint-disable-next-line unicorn/no-this-assignment, typescript/no-this-alias -- exposes live Loom fields via getters on host interface
-    const self = this;
-    return {
-      get run() {
-        return self.run;
-      },
-      get root() {
-        return self.root;
-      },
-      get schema() {
-        return self.schema;
-      },
-      get near() {
-        return Loom.near;
-      },
-      get first() {
-        return self.#first.weave;
-      },
-      get before() {
-        return self.#before;
-      },
-      get weave() {
-        return self.weave;
-      },
-      get tree() {
-        return self.tree;
-      },
-      get made() {
-        return self.made;
-      },
-      set made(value) {
-        self.made = value;
-      },
-      get dirty() {
-        return self.#dirty;
-      },
-      get moved() {
-        return self.#moved;
-      },
-      get rewritten() {
-        return self.#rewritten;
-      },
-      get removed() {
-        return self.#removed;
-      },
-      get cut() {
-        return self.#cut;
-      },
-      get unchecked() {
-        return self.#unchecked;
-      },
-      set unchecked(value) {
-        self.#unchecked = value;
-      },
-      get disputed() {
-        return self.disputed;
-      },
-      set disputed(value) {
-        self.disputed = value;
-      },
-      get unpaired() {
-        return self.#unpaired;
-      },
-      set unpaired(value) {
-        self.#unpaired = value;
-      },
-      get checking() {
-        return self.#checking;
-      },
-      set checking(value) {
-        self.#checking = value;
-      },
-      homeOf: (id) => self.#homeOf(id),
-      claimsOf: (span) => self.#claimsOf(span),
-      show: (span, rank, shown) => self.#show(span, rank, shown),
-      refresh: (rank) => self.#refresh(rank),
-      written: (span) => self.#written(span),
-      old: (span) => self.#old(span),
-      gapAt: (rank) => self.#gapAt(rank),
-      isOwed: (frame) => self.#isOwed(frame),
-      unmake: (rank) => self.#unmake(rank),
-      commit: () => self.#commit(),
-      isPast: (stroke) => self.isPast(stroke),
-      isKept: (start) => self.isKept(start),
-      isRevived: (start) => self.isRevived(start),
-      was: (start) => self.was(start),
-    };
-  }
   finish(repair?: Repair): void {
     this.advance();
-    if (this.#structural) checkLoomGrammar(this.#repairHost(), repair);
-    this.#unchecked = [];
+    if (this.#structural) checkLoomGrammar(this, repair);
+    this.unchecked = [];
     const { weave } = this;
     const old = this.run.floor?.lines[this.root]?.weave;
     const ownerOf = (writer: string, at: number) =>
       this.run.suggestionAt([writer, at])?.proposal;
     weave.join(
-      [...this.#cut].sort((a, b) => a - b),
+      [...this.cut].sort((a, b) => a - b),
       ({ writer, at }) =>
         old?.find(writer, at)?.value.at === at ||
         ownerOf(writer, at) !== ownerOf(writer, at - 1)
     );
-    this.#cut.clear();
-    this.#before = weave;
+    this.cut.clear();
+    this.before = weave;
   }
   advance(): void {
     this.#take();
-    if (this.#unpaired && !this.#checking) pairLoom(this.#repairHost());
-    this.#commit();
+    if (this.unpaired && !this.checking) pairLoom(this);
+    this.commit();
   }
   step(): void {
     this.#take();
-    this.#commit();
+    this.commit();
   }
   #take(): void {
     const [walls, owing] = [0, 1].map((): Walls => ({
       below: new Map(),
       above: new Map(),
     })) as [Walls, Walls];
-    const structural = [...this.#dirty].some(
+    const structural = [...this.dirty].some(
       (rank) => !this.#isPrecise(rank, walls, owing)
     );
     this.#structural ||= structural;
-    this.#unpaired ||=
-      structural && !this.#checking && !this.#leavesPairs(walls);
+    this.unpaired ||= structural && !this.checking && !this.#leavesPairs(walls);
   }
   #leavesPairs(walls: Walls): boolean {
     const { weave, tree } = this;
-    const before = this.#before;
+    const { before } = this;
     const { spans } = weave;
     if (weave.debts.size || before.debts.size) return false;
-    if (this.#moved.size || this.#removed.length) return false;
+    if (this.moved.size || this.removed.length) return false;
     const gone: Array<[Pos, Pos]> = [];
     let comes = false;
     let read = -Infinity;
-    for (const rank of [...this.#dirty].sort((a, b) => a - b)) {
+    for (const rank of [...this.dirty].sort((a, b) => a - b)) {
       const span = spans.get(rank);
       if (!span || rank <= read) continue;
-      const old = this.#old(span);
+      const old = this.old(span);
       if (span.bracket) return false;
       if (span.shown === (old?.shown === true)) {
         const isText = span.hidden
@@ -956,8 +822,8 @@ export class Loom {
     });
   }
   #wholeFrom(first: Place): number | null {
-    const old = this.#old(first.value);
-    const pos = old ? old.from : this.#gapAt(first.key);
+    const old = this.old(first.value);
+    const pos = old ? old.from : this.gapAt(first.key);
     const parent = frameAt(this.tree, pos).node?.type ?? null;
     const { writer } = first.value;
     let next = first.value.at;
@@ -986,8 +852,8 @@ export class Loom {
   #isPrecise(rank: number, walls: Walls, owing: Walls): boolean {
     const span = this.weave.spans.get(rank);
     if (!span) return true;
-    if (span.bracket || this.#moved.has(rank)) return false;
-    const old = this.#old(span);
+    if (span.bracket || this.moved.has(rank)) return false;
+    const old = this.old(span);
     if (old?.owed) return false;
     if (!span.shown && !old?.shown) {
       return hidesText(span);
@@ -998,11 +864,11 @@ export class Loom {
     if (debts.size && (isOwing('below') || isOwing('above'))) return false;
     const isWithin = (side: keyof Walls) => this.#meetsWall(rank, side, walls);
     if (span.shown && isWithin('below') && isWithin('above')) return false;
-    const pos = old ? old.from : this.#gapAt(rank);
+    const pos = old ? old.from : this.gapAt(rank);
     const path = resolve(this.tree, pos);
     const frame = must(path.at(-1));
     const { node } = frame;
-    if (!this.schema.isTextblock(node) || this.#isOwed(frame)) return false;
+    if (!this.schema.isTextblock(node) || this.isOwed(frame)) return false;
     if (
       this.schema.corrections.some(
         ({ type, ignoresText }) =>
@@ -1052,45 +918,45 @@ export class Loom {
   }
   #isEmptied(frame: Frame): boolean {
     const [open, close] = [frame.start - 1, endOf(frame) - 1].map(
-      (pos) => must(this.weave.positionOf(must(this.#before.tokenAt(pos)))).pos
+      (pos) => must(this.weave.positionOf(must(this.before.tokenAt(pos)))).pos
     );
     return (must(close) - must(open) === 1) !== (frame.content.size === 0);
   }
-  #isOwed(frame: Frame): boolean {
+  isOwed(frame: Frame): boolean {
     return [frame.start - 1, endOf(frame) - 1].some((pos) => {
-      const { writer, forced } = must(this.#before.spans.at(pos)).value;
+      const { writer, forced } = must(this.before.spans.at(pos)).value;
       return writer === REPAIR || forced;
     });
   }
   drop(run: TokenRun): void {
-    for (const rank of this.weave.isolate(run)) this.#unmake(rank);
+    for (const rank of this.weave.isolate(run)) this.unmake(rank);
     this.#structural = true;
-    this.#unpaired = true;
+    this.unpaired = true;
     this.disputed = true;
   }
-  #unmake(rank: number): void {
-    const old = this.#old(must(this.weave.spans.get(rank)));
-    if (old) this.#removed.push([old.from, old.to]);
+  unmake(rank: number): void {
+    const old = this.old(must(this.weave.spans.get(rank)));
+    if (old) this.removed.push([old.from, old.to]);
     this.weave.remove(rank);
-    for (const set of [this.#dirty, this.#moved, this.#cut]) set.delete(rank);
+    for (const set of [this.dirty, this.moved, this.cut]) set.delete(rank);
   }
   isKept(start: Pos): boolean {
     return (
-      keepsOf(this.run.ops, must(this.#before.spans.at(start)).value).length > 0
+      keepsOf(this.run.ops, must(this.before.spans.at(start)).value).length > 0
     );
   }
   isRevived(start: Pos): boolean {
-    return this.#claimsOf(must(this.#before.spans.at(start)).value).length > 0;
+    return this.claimsOf(must(this.before.spans.at(start)).value).length > 0;
   }
   was(start: Pos): ElementJSON | null {
-    const token = must(this.#before.tokenAt(start));
-    const was = this.#first.weave.positionOf(token);
+    const token = must(this.before.tokenAt(start));
+    const was = this.first.positionOf(token);
     if (!was?.shown) return null;
-    const frame = frameAt(this.#first.tree, was.pos);
+    const frame = frameAt(this.#firstTree, was.pos);
     return childBy(frame.content, frame.index).node as ElementJSON;
   }
   elementsAt(token: Token): readonly ElementJSON[] {
-    const found = this.#before.positionOf(token);
+    const found = this.before.positionOf(token);
     if (!found?.shown) return [];
     return resolve(this.tree, found.pos + 1).flatMap(({ node }) => node ?? []);
   }

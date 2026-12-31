@@ -14,6 +14,173 @@
   "plate/no-existence-only-test": {},
   "plate/no-fixed-sleep": {},
   "plate/no-hookless-use-function": {},
+  "plate/no-hot-path-full-scan": {
+    "apps/www/src/registry/blocks/editor-basic/components/editor/rich-text-editor.tsx": [
+      "if (hasEdits(receipt)) onValueChange(valueOf(editor).children);"
+    ],
+    "apps/www/src/registry/blocks/editor-comment/components/editor/comment-editor.tsx": [
+      "(current) => extractCommentParts(valueOf(current).children).length > 0,"
+    ],
+    "apps/www/src/registry/components/editor/align-toolbar-button.tsx": [
+      ": allBlocks(current);",
+      ": allBlocks(current);"
+    ],
+    "apps/www/src/registry/components/editor/approval-panel.tsx": [
+      "const documentValue = useEditorSelector((inner) => valueOf(inner), {"
+    ],
+    "apps/www/src/registry/components/editor/artifact-design.tsx": [
+      "(current) => !isBlankArtifactDocument(valueOf(current)),",
+      "(current) => readArtifactDesignRecord(valueOf(current), DESIGN_FRAME_ID),"
+    ],
+    "apps/www/src/registry/components/editor/artifact-doc-pane.tsx": [
+      "(current) => !isBlankArtifactDocument(valueOf(current)),",
+      "handleEditorValueChange(valueOf(editor));"
+    ],
+    "apps/www/src/registry/components/editor/artifact-sheets.tsx": [
+      "valueOf(current).children.some("
+    ],
+    "apps/www/src/registry/components/editor/artifact-slides.tsx": [
+      "onSlideChange(structuredClone(valueOf(editor)));"
+    ],
+    "apps/www/src/registry/components/editor/artifact-whiteboard.tsx": [
+      "valueOf(current).children.some("
+    ],
+    "apps/www/src/registry/components/editor/citation.tsx": [
+      "const doc = useEditorSelector((cur) => valueOf(cur) as CitationDocumentLike, {"
+    ],
+    "apps/www/src/registry/components/editor/comment-composer.tsx": [
+      "const nextBody = normalizeBody(valueOf(commentEditor).children);"
+    ],
+    "apps/www/src/registry/components/editor/deck-presenter.tsx": [
+      "const rawValue = valueOf(current);"
+    ],
+    "apps/www/src/registry/components/editor/deck-workbench.tsx": [
+      "const block = valueOf(current).children[firstIndex] as",
+      "valueOf(current) as unknown as Parameters<typeof projectDeck>[0],"
+    ],
+    "apps/www/src/registry/components/editor/diff.tsx": [
+      "const afterChildren = useEditorSelector((view) => valueOf(view).children, {",
+      "const beforeChildren = useEditorSelector((view) => valueOf(view).children, {",
+      "const children = useEditorSelector((view) => valueOf(view).children, {",
+      "for (const [key, , node] of state.doc.nodes(docSpan(0, size))) {",
+      "for (const [key, at, node] of state.doc.nodes(",
+      "valueOf(editor).children,"
+    ],
+    "apps/www/src/registry/components/editor/discussion.tsx": [
+      "for (const [key, at, node] of state.doc.nodes(span(0, size, root))) {"
+    ],
+    "apps/www/src/registry/components/editor/dnd.tsx": [
+      "const { children } = valueOf(tx);",
+      "const docVal = valueOf(editor);"
+    ],
+    "apps/www/src/registry/components/editor/doc-share-dialog.tsx": [
+      "const targetValue = useEditorSelector((current) => valueOf(current), {",
+      "for (const blk of allBlocks(state)) {"
+    ],
+    "apps/www/src/registry/components/editor/document-tabs.tsx": [
+      "const doc = valueOf(editor);"
+    ],
+    "apps/www/src/registry/components/editor/gitsync.tsx": [
+      "const { children } = valueOf(state);",
+      "for (const blk of allBlocks(state)) {"
+    ],
+    "apps/www/src/registry/components/editor/guardrails.tsx": [
+      "const docValue = useEditorSelector((current) => valueOf(current));"
+    ],
+    "apps/www/src/registry/components/editor/lazy-editor-kits.tsx": [
+      "for (const [key, at, node] of state.doc.nodes("
+    ],
+    "apps/www/src/registry/components/editor/meeting-notes-workspace.tsx": [
+      "const result = verifyBoldAnchorsPreserved(baseline, valueOf(current));"
+    ],
+    "apps/www/src/registry/components/editor/merge-view.tsx": [
+      "const { children } = valueOf(editorState);"
+    ],
+    "apps/www/src/registry/components/editor/mobile-webview-bridge.ts": [
+      "value: valueOf(editor).children,"
+    ],
+    "apps/www/src/registry/components/editor/page-chrome.tsx": [
+      "(e) => allBlocks(e).findIndex((block) => block.key === nodeKey),",
+      "const { roots } = valueOf(e);",
+      "const doc = valueOf(e);",
+      "const idx = allBlocks(e).findIndex((block) => block.key === nodeKey);",
+      "readPageChromeIndex(valueOf(e).children).captions.filter(",
+      "return idx !== -1 ? getCaptionNumber(valueOf(e).children, [idx]) : 1;"
+    ],
+    "apps/www/src/registry/components/editor/playbook.tsx": [
+      "const document = useEditorSelector((innerEditor) => valueOf(innerEditor));"
+    ],
+    "apps/www/src/registry/components/editor/row-automations.tsx": [
+      "const table = useEditorSelector((ed) => findTable(valueOf(ed).children), {"
+    ],
+    "apps/www/src/registry/components/editor/select-editor.tsx": [
+      "projectItems(receipt.before.doc.toJSON().children, TagPlugin.key),",
+      "receipt.after.doc.toJSON().children,"
+    ],
+    "apps/www/src/registry/components/editor/synced-block-plugin.ts": [
+      "for (const entry of editor.doc.nodes(span(0, editor.doc.size()))) {",
+      "for (const entry of next.doc.nodes(span(0, size, rootKey))) {"
+    ],
+    "apps/www/src/registry/components/editor/synced-block.tsx": [
+      "const rootNodes = valueOf(currentEditor).roots?.[bodyKey];"
+    ],
+    "apps/www/src/registry/components/editor/template.tsx": [
+      "for (const [, at, node] of editor.state.doc.nodes(span(0, size))) {"
+    ],
+    "apps/www/src/registry/examples/board-demo.tsx": [
+      "const shapes = valueOf(current).roots?.['board:demo'] ?? [];"
+    ],
+    "apps/www/src/registry/examples/code-block-demo-tabs.tsx": [
+      "for (const block of allBlocks(editor)) {"
+    ],
+    "apps/www/src/registry/examples/editable-voids-demo.tsx": [
+      "const decision = valueOf(editor).children.find(",
+      "const value = valueOf(rationaleEditor).children;"
+    ],
+    "apps/www/src/registry/examples/emailpress-demo.tsx": [
+      "const doc = useEditorSelector((editor) => valueOf(editor), {",
+      "const doc = useEditorSelector((editor) => valueOf(editor), {"
+    ],
+    "apps/www/src/registry/examples/field-demo-tabs.tsx": [
+      "children: valueOf(c).children,",
+      "const live = useEditorSelector((c) => valueOf(c), {"
+    ],
+    "apps/www/src/registry/examples/merge-demo.tsx": [
+      "if (hasEdits(receipt)) setCurrent(valueOf(editor));"
+    ],
+    "apps/www/src/registry/examples/preview-markdown-demo.tsx": [
+      "(editor) => valueOf(editor).children.at(-1) === props.element,",
+      "for (const block of allBlocks(editor)) {"
+    ],
+    "apps/www/src/registry/examples/reference-demo.tsx": [
+      "if (hasEdits(receipt)) onChange(valueOf(editor));"
+    ],
+    "apps/www/src/registry/examples/slash-command-items-demo.tsx": [
+      "(editor) => valueOf(editor).children.at(-1) === props.element,"
+    ],
+    "apps/www/src/registry/examples/template-demo.tsx": [
+      "(editor) => valueOf(editor) as TemplateDocumentInput,"
+    ],
+    "apps/www/src/registry/examples/version-history-demo.tsx": [
+      "const current = useEditorSelector((live) => valueOf(live), {"
+    ],
+    "packages/platejs/src/features/media/media-guard.ts": [
+      "for (const entry of next.doc.nodes(span(0, next.doc.size()))) {"
+    ],
+    "packages/platejs/src/lens/index.ts": [
+      "const beforeMeta = start.doc.toJSON().meta;"
+    ],
+    "packages/platejs/src/markdown/react/index.ts": [
+      "const nextDoc = valueOf(editor);"
+    ],
+    "packages/platejs/src/subpaths/stats/react/hooks.ts": [
+      "visitBlocks(ed, undefined, ({ key }) => {"
+    ],
+    "packages/platejs/src/test/browser-handle.ts": ["valueOf(editor)"],
+    "packages/platejs/src/workspace/app/transclusion-host.ts": [
+      "const cur = readTransclusionRoots(valueOf(b.ctx.editor).roots, config);"
+    ]
+  },
   "plate/no-list-landing-copy": {},
   "plate/no-low-value-comments": {},
   "plate/no-one-off-editor-type": {},
@@ -34,6 +201,19 @@
   "plate/no-unjustified-prevent-default": {},
   "plate/no-unreasoned-state-sync": {},
   "plate/no-unscoped-has": {},
+  "plate/no-unscoped-heavy-selector": {
+    "apps/www/src/registry/components/editor/diff.tsx": [
+      "const afterChildren = useEditorSelector((view) => valueOf(view).children, {",
+      "const beforeChildren = useEditorSelector((view) => valueOf(view).children, {",
+      "const children = useEditorSelector((view) => valueOf(view).children, {"
+    ],
+    "apps/www/src/registry/components/editor/guardrails.tsx": [
+      "const docValue = useEditorSelector((current) => valueOf(current));"
+    ],
+    "apps/www/src/registry/components/editor/playbook.tsx": [
+      "const document = useEditorSelector((innerEditor) => valueOf(innerEditor));"
+    ]
+  },
   "plate/no-wall-clock-bound": {},
   "plate/require-suppression-reason": {}
 }

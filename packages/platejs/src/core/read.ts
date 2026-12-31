@@ -177,21 +177,33 @@ export function blockOf(reader: Reader, at?: Point | NodeKey): Block | null {
   const [key] = selection?.kind === 'node' ? selection.keys : [];
   return key ? blockOf(state, key) : null;
 }
-/** The blocks of text that a range touches, in document order. */
-export function textblocksIn(state: EditorState, range: Span): Block[] {
+/** Reads the blocks of text that a range touches one by one, so whoever stops early leaves the rest unread. */
+function* walkBlocks(
+  state: EditorState,
+  range: Span
+): Generator<Block, undefined> {
   const { from, to, root } = ends(range);
-  const found: Block[] = [];
   const first = textblockAt(state, point(from, root));
-  if (first) found.push(first);
-  if (from === to) return found;
-  for (const [key, , node] of state.doc.nodes(span(from, to, root))) {
-    if (key === first?.key || !isElementNode(node)) continue;
-    if (!isTextblock(state, node.type)) continue;
-    const block = elementAt(state, key);
-    if (block) found.push(block);
+  if (first) yield first;
+  const nodes = state.doc.nodes(span(from, to, root))[Symbol.iterator]();
+  for (let step = nodes.next(); !step.done;) {
+    const [key, { pos: at }, node] = step.value;
+    const isBlock = isElementNode(node) && isTextblock(state, node.type);
+    if (isBlock && key !== first?.key) {
+      const end = at + widthOf(state, node) - 1;
+      yield { key, at, start: at + 1, end, root, node };
+    }
+    // Text alone holds no further blocks.
+    step = nodes.next(isBlock && !node.children.some(isElementNode));
   }
-  return found;
+  return undefined;
 }
+const wholeOf = ({ doc }: EditorState, root?: string): Span =>
+  span(0, doc.size(root), root);
+/** The blocks of text that a range touches, in document order. */
+export const textblocksIn = (state: EditorState, range: Span): Block[] => [
+  ...walkBlocks(state, range),
+];
 /** The blocks of text in a range, or in everything that is selected. */
 export function blocksIn(reader: Reader, range?: Span): readonly Block[] {
   const state = stateOf(reader);
@@ -199,9 +211,109 @@ export function blocksIn(reader: Reader, range?: Span): readonly Block[] {
     textblocksIn(state, each)
   );
 }
-/** The blocks of text of the whole document or of a root. It visits all of them. */
+/**
+ * Calls `fn` with each block of text and its index, in document order, until `fn` returns false. `within` is a range, or
+ * the name of a root for all of it. Without one it is the whole main document.
+ */
+export function visitBlocks(
+  reader: Reader,
+  within: Span | string | undefined,
+  fn: (block: Block, index: number) => unknown
+): void {
+  const state = stateOf(reader);
+  const range = typeof within === 'object' ? within : wholeOf(state, within);
+  let index = 0;
+  for (const block of walkBlocks(state, range)) {
+    if (fn(block, index) === false) return;
+    index += 1;
+  }
+}
+/** The first block of text of the document or of a root, or null when it has none. */
+export function firstBlock(reader: Reader, root?: string): Block | null {
+  const state = stateOf(reader);
+  return walkBlocks(state, wholeOf(state, root)).next().value ?? null;
+}
+/** The last block of text of the document or of a root, or null when it has none. */
+export function lastBlock(reader: Reader, root?: string): Block | null {
+  const state = stateOf(reader);
+  /** The last block of text in a node that ends at a position. */
+  const lastIn = (node: NodeJSON, end: number): Block | null => {
+    if (!isElementNode(node) || state.schema.nodes[node.type]?.void) {
+      return null;
+    }
+    let pos = end - 1;
+    for (const child of node.children.toReversed()) {
+      const found = lastIn(child, pos);
+      if (found) return found;
+      pos -= widthOf(state, child);
+    }
+    return isTextblock(state, node.type)
+      ? textblockAt(state, point(end - 1, root))
+      : null;
+  };
+  let end = state.doc.size(root);
+  for (;;) {
+    const beside = childBeside(state, point(end, root), -1);
+    if (!beside) return null;
+    const found = lastIn(beside.node, end);
+    if (found) return found;
+    end = beside.at;
+  }
+}
+/** The nodes next to a block in the same parent, the closest first. */
+function* nodesBeside(
+  state: EditorState,
+  { at, end, root }: Block,
+  side: -1 | 1
+): Generator<{ at: number; node: NodeJSON }, undefined> {
+  const parent = chainAt(state, point(at, root)).at(-1);
+  if (parent) {
+    let pos = parent.start;
+    const places = parent.node.children.map((node) => {
+      const place = { at: pos, node };
+      pos += widthOf(state, node);
+      return place;
+    });
+    yield* side < 0
+      ? places.filter((each) => each.at < at).reverse()
+      : places.filter((each) => each.at > end);
+    return undefined;
+  }
+  let pos = side < 0 ? at : end + 1;
+  for (;;) {
+    const beside = childBeside(state, point(pos, root), side);
+    if (!beside) return undefined;
+    yield beside;
+    pos = side < 0 ? beside.at : beside.at + widthOf(state, beside.node);
+  }
+}
+/** The blocks of text next to a block of text in the same parent, the closest first. Any other block has none. */
+export function* siblingBlocks(
+  state: EditorState,
+  block: Block,
+  side: -1 | 1
+): Generator<Block, undefined> {
+  if (!isTextblock(state, block.node.type)) return undefined;
+  for (const { at, node } of nodesBeside(state, block, side)) {
+    if (!isElementNode(node) || !isTextblock(state, node.type)) continue;
+    const found = textblockAt(state, point(at + 1, block.root));
+    if (found) yield found;
+  }
+  return undefined;
+}
+/** The block of text of a key, or null when the key has another node or none. */
+export function textblockOf(reader: Reader, key: NodeKey): Block | null {
+  const state = stateOf(reader);
+  const block = elementAt(state, key);
+  return block && isTextblock(state, block.node.type) ? block : null;
+}
+/**
+ * The blocks of text of the whole document or of a root. It visits all of them, so nothing that runs for each edit
+ * should call it. `firstBlock` and `lastBlock` read one end, `blocksIn` reads a range, and `visitBlocks` goes through all
+ * of them without a list.
+ */
 export const allBlocks = (reader: Reader, root?: string): readonly Block[] =>
-  blocksIn(reader, span(0, stateOf(reader).doc.size(root), root));
+  blocksIn(reader, wholeOf(stateOf(reader), root));
 
 /** The text of a node, of a range, or of the block with the selection. Blocks are lines. */
 export function textOf(reader: Reader, target?: NodeKey | Span): string {

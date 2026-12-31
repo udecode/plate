@@ -7,16 +7,17 @@ import {
 } from 'react';
 
 import {
-  allBlocks,
   blocksIn,
   byId,
   type Editor,
   elementOf,
+  firstBlock,
   getPluginStore,
   getPluginViewStore,
   hasEdits,
   isElementNode,
   isTextblock,
+  lastBlock,
   type NodeJSON,
   type NodeKey,
   point,
@@ -221,8 +222,7 @@ export function caretPointForRoot(
   end = false,
   root?: string
 ): Point | null {
-  const blocks = allBlocks(reader, root);
-  const target = end ? blocks.at(-1) : blocks[0];
+  const target = end ? lastBlock(reader, root) : firstBlock(reader, root);
   return target ? point(end ? target.end : target.start, target.root) : null;
 }
 

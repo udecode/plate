@@ -1,15 +1,14 @@
 import {
-  allBlocks,
   blockOf,
   caretInto,
   contributionFacet,
   decorationFacet,
   definePlugin,
-  draw,
   domElementSpecFacet,
+  draw,
   type Editor,
-  elementOf,
   type ElementNode,
+  elementOf,
   getPluginStore,
   hasPlugin,
   insertBlocks,
@@ -32,6 +31,7 @@ import {
   textOf,
   type Transaction,
   type ViewScope,
+  visitBlocks,
 } from '../../core';
 import {
   buildFoldingRegions,
@@ -423,9 +423,9 @@ export const tocPageOfHeading = (
 export const tocGetHeadings = (editor: Editor): readonly Heading[] => {
   const introspector = resolveTocLayoutIntrospector(editor);
   const headings: Heading[] = [];
-  for (const block of allBlocks(editor)) {
+  visitBlocks(editor, undefined, (block) => {
     const level = getHeadingLevel(block.node);
-    if (level === null) continue;
+    if (level === null) return;
     const idx = headings.length;
     const pageNumber =
       resolvePageForHeadingEntry(editor, block.key, introspector)
@@ -440,7 +440,7 @@ export const tocGetHeadings = (editor: Editor): readonly Heading[] => {
       title: textOf(editor, block.key),
       type: `h${level}`,
     });
-  }
+  });
   return headings;
 };
 
@@ -658,11 +658,11 @@ export function readTocHeadings(
   const targetRoot =
     options?.root && options.root !== 'main' ? options.root : undefined;
   const result: TocHeading[] = [];
-  for (const block of allBlocks(state, targetRoot)) {
+  visitBlocks(state, targetRoot, (block) => {
     const level = readHeadingLevel(block.node);
-    if (!level || level > maxDepth) continue;
+    if (!level || level > maxDepth) return;
     const title = textOf(state, block.key).trim();
-    if (!title) continue;
+    if (!title) return;
     const pageNumber = introspector?.getPageOfBlock(
       block.key
     )?.displayPageNumber;
@@ -672,6 +672,6 @@ export function readTocHeadings(
       title,
       ...(pageNumber != null ? { pageNumber } : {}),
     });
-  }
+  });
   return result;
 }

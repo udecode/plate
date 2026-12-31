@@ -49,8 +49,8 @@ export const isClose = (piece: Piece): piece is Close =>
 export const isShell = (piece: Piece): boolean =>
   isOpen(piece) || isClose(piece);
 export const isTextPiece = (piece: Piece): boolean => isText(piece as NodeJSON);
-export const pieceSize = (piece: Piece): number =>
-  isOpen(piece) || isClose(piece) ? 1 : sizeOf(piece);
+/** A boundary has no children, so it is one place like an atom. */
+export const pieceSize = sizeOf as (piece: Piece) => number;
 export const piecesSize = (pieces: readonly Piece[]): number =>
   pieces.reduce((sum, piece) => sum + pieceSize(piece), 0);
 export function elementsIn(

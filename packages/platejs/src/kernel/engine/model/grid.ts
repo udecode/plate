@@ -2,8 +2,20 @@ import type { Doc, NodeKey } from '../../model/types';
 import { tableNode } from './bridge';
 import { canonicalStringify } from './canonical';
 import type { Roles } from './grid-plan';
-import { gridOf, plainWidth, type Cell } from './rectangular';
-import { type ElementJSON, contentOf } from './tree';
+import {
+  cellKinds,
+  gridOf,
+  plainWidth,
+  type Cell,
+  type Grid,
+} from './rectangular';
+import {
+  type ElementJSON,
+  type Tree,
+  childBy,
+  contentOf,
+  eachChild,
+} from './tree';
 
 type TableReader = Pick<Doc, 'node' | 'byId'>;
 
@@ -35,7 +47,7 @@ export function plainGrid(doc: TableReader, table: NodeKey, roles: Roles) {
       (row) =>
         row.type === roles.row &&
         plainWidth(row) === columns &&
-        row.children?.every(({ type }) => roles.cells.includes(String(type)))
+        cellKinds(row).every((kind) => roles.cells.includes(kind))
     )
   ) {
     return null;
@@ -51,7 +63,46 @@ export function plainGrid(doc: TableReader, table: NodeKey, roles: Roles) {
     },
   };
 }
-export function locate(doc: TableReader, table: NodeKey, roles: Roles) {
+/** Some columns of a table without spans, and how many it has. */
+export type Columns = readonly [from: number, to: number, width: number];
+/** Every row of a table without spans, with the cells of some columns only. */
+function columnsOf(
+  content: Tree,
+  start: number,
+  [from, to, width]: Columns
+): Grid {
+  const slots: Cell[][] = [];
+  const rows: Array<Grid['rows'][number]> = [];
+  eachChild(content, 0, content.size, (child, at) => {
+    const node = child as ElementJSON;
+    const row = rows.length;
+    const own: Cell[] = [];
+    const cells: Cell[] = [];
+    for (let i = Math.max(from, 0); i < Math.min(to, width);) {
+      const hit = childBy(contentOf(node), i);
+      const cell = {
+        node: hit.node as ElementJSON,
+        start: start + at + 1 + hit.start,
+        row,
+        column: i,
+        width: 1,
+        height: 1,
+      };
+      own[i] = cell;
+      cells.push(cell);
+      i += 1;
+    }
+    slots.push(own);
+    rows.push({ node, start: start + at, cells });
+  });
+  return { rows, slots, width, overlaps: [], overflows: [] };
+}
+export function locate(
+  doc: TableReader,
+  table: NodeKey,
+  roles: Roles,
+  only?: Columns
+) {
   const native = tableNode(doc, table);
   const found = native ?? tableView(doc, table);
   if (!found) return null;
@@ -60,17 +111,21 @@ export function locate(doc: TableReader, table: NodeKey, roles: Roles) {
     1,
     Math.min(1000, Math.floor(250_000 / content.count))
   );
-  const grid = gridOf(
-    content,
-    found.at + 1,
-    native
-      ? undefined
-      : (slots, start, width) => {
-          let n = 0;
-          while (n < width && start + n < limit && !slots[start + n]) n += 1;
-          return n;
-        }
-  );
+  const grid = only
+    ? columnsOf(content, found.at + 1, only)
+    : gridOf(
+        content,
+        found.at + 1,
+        native
+          ? undefined
+          : (slots, start, width) => {
+              let n = 0;
+              while (n < width && start + n < limit && !slots[start + n]) {
+                n += 1;
+              }
+              return n;
+            }
+      );
   const keys = new Map<NodeKey, Cell>();
   for (const row of grid.rows) {
     if (row.node.type !== roles.row) return null;

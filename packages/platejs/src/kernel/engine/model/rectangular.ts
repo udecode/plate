@@ -8,6 +8,8 @@ import {
   type Tree,
   contentOf,
   eachChild,
+  keptContent,
+  leaf,
   sizeOf,
 } from './tree';
 
@@ -85,21 +87,36 @@ export function gridOf(
   const width = slots.reduce((n, row) => Math.max(n, row.length), 0);
   return { rows, width, slots, overlaps, overflows };
 }
-const plainRows = new WeakMap<object, number>();
-/** How many cells a row has, or -1 when one of them spans more than one place. */
-export function plainWidth(row: ElementJSON): number {
-  let width = plainRows.get(row);
-  if (width !== undefined) return width;
-  const cells = (row.children ?? []) as readonly ElementJSON[];
-  width = cells.length;
-  for (const { colspan, rowspan, colSpan, rowSpan } of cells) {
-    if ([colspan, rowspan, colSpan, rowSpan].some((n) => (n ?? 1) !== 1)) {
-      width = -1;
-    }
+const SPANS = ['colspan', 'rowspan', 'colSpan', 'rowSpan'];
+const kinds = new WeakMap<object, readonly string[]>();
+/**
+ * The types of the cells of a row, with '' for a cell that spans more than one place. Each page of a row is read once,
+ * so a change of a column reads the page of each row that it changed.
+ */
+export function cellKinds(
+  row: ElementJSON,
+  page = keptContent(row)
+): readonly string[] {
+  let own = kinds.get(page ?? row);
+  if (!own) {
+    const { height, items } = page ?? leaf(row.children ?? []);
+    const found = (items as ReadonlyArray<ElementJSON & Tree>).flatMap(
+      (item) =>
+        height
+          ? cellKinds(row, item)
+          : SPANS.some((name) => (item[name] ?? 1) !== 1)
+            ? ''
+            : item.type
+    );
+    kinds.set(page ?? row, (own = [...new Set(found)]));
   }
-  plainRows.set(row, width);
-  return width;
+  return own;
 }
+/** How many cells a row has, or -1 when one of them spans more than one place. */
+export const plainWidth = (row: ElementJSON): number =>
+  cellKinds(row).includes('')
+    ? -1
+    : (keptContent(row)?.count ?? row.children?.length ?? 0);
 function commonWidth(widths: readonly number[]): number {
   const votes = new Map<number, number>();
   for (const width of widths) votes.set(width, (votes.get(width) ?? 0) + 1);

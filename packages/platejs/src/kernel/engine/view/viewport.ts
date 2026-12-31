@@ -5,22 +5,28 @@ import { point, required, span } from './edit';
 import type { View } from './index';
 import { blocks, type Row } from './rows';
 
-export function parent(el: Element) {
-  return el.parentElement ?? (el.getRootNode() as ShadowRoot).host ?? null;
-}
-export function ancestors(host: HTMLElement) {
-  const win = required(host.ownerDocument.defaultView);
-  const clipping: Element[] = [];
-  for (let el: Element | null = host; el; el = parent(el)) {
-    if (/auto|scroll|clip|hidden/.test(win.getComputedStyle(el).overflow)) {
-      clipping.push(el);
-    }
+export function trail(el: Element | null, stop?: Element | null) {
+  const out: HTMLElement[] = [];
+  for (
+    let at = el;
+    at && at !== stop;
+    at = at.parentElement ?? (at.getRootNode() as ShadowRoot).host ?? null
+  ) {
+    out.push(at as HTMLElement);
   }
-  return clipping;
+  return out;
+}
+export function ancestors(host: HTMLElement, scroll?: boolean) {
+  const win = required(host.ownerDocument.defaultView);
+  return trail(host).filter((el) =>
+    (scroll ? /auto|scroll/ : /auto|scroll|clip|hidden/).test(
+      win.getComputedStyle(el)[scroll ? 'overflowY' : 'overflow']
+    )
+  );
 }
 
 export class Viewport {
-  scroller!: Element;
+  found: Element | undefined;
   rows: Row[] = [];
   spans: Span[] = [];
   counts: RowCounts = { visible: 0, overscan: 0, pinned: 0 };
@@ -35,18 +41,13 @@ export class Viewport {
     this.host = host;
     this.win = required(host.ownerDocument.defaultView);
     this.root = root;
-    this.locate();
   }
-  /** Finds the element that scrolls the rows. A new style can change it. */
-  locate() {
-    const { host, win } = this;
-    this.scroller =
+  /** To find it the page works out the styles around the host, so a view without a policy seldom asks. */
+  get scroller() {
+    const { host } = this;
+    return (this.found ??=
       // One that only clips never moves.
-      ancestors(host).find((el) =>
-        /auto|scroll/.test(win.getComputedStyle(el).overflowY)
-      ) ??
-      host.ownerDocument.scrollingElement ??
-      host;
+      ancestors(host, true)[0] ?? host.ownerDocument.scrollingElement ?? host);
   }
   /** The part of the page that shows rows. */
   frame() {

@@ -10,7 +10,7 @@ import {
   factOf,
   keepsOf,
   lineAt,
-  mateOf,
+  matesOf,
   namesOf,
   ordered,
   recordAt,
@@ -369,10 +369,6 @@ class Settling {
   #shell({ writer, at, hidden, gone }: Span): Item {
     const token = [writer, at] as const;
     const [piece] = must(hidden) as [Piece];
-    const joins = gone.flatMap((name) => {
-      const mate = mateOf(this.#floor, name, token);
-      return mate ? [[name, mate] as const] : [];
-    });
     const kind = isOpen(piece) ? 'open' : 'close';
     return {
       kind,
@@ -381,7 +377,7 @@ class Settling {
       by: gone,
       types: [],
       line: must(lineOf(piece)),
-      joins,
+      joins: matesOf(this.#floor, gone, token),
     };
   }
   /** Settles one span. In a hidden one, each lone shell gets a span of its own. */

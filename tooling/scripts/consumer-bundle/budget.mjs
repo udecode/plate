@@ -202,8 +202,11 @@ export function printConsumerBundleReport({
     );
   }
   for (const item of budget.forbiddenImports ?? []) {
+    const formatted = item.modules.map((mod) =>
+      typeof mod === 'string' ? mod : `${mod.file} (${mod.bytesInOutput} B)`
+    );
     console.error(
-      `  FORBIDDEN MODULE LEAK ${item.entry}: ${item.modules.join(', ')}`
+      `  FORBIDDEN MODULE LEAK ${item.entry}: ${formatted.join(', ')}`
     );
   }
   for (const item of budget.vendorChunkCycles ?? []) {

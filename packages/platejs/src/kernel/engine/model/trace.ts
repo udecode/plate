@@ -50,6 +50,7 @@ import {
   REPAIR,
   SETTLED,
   UNDONE,
+  nextTo,
 } from './weave';
 
 /** The part of a run that one span holds. */
@@ -60,8 +61,6 @@ export function meet(
   const from = Math.max(first, at);
   return [writer, from, Math.min(first + size, at + length) - from];
 }
-export const nextTo = ({ spans }: Weave, key: number, step: -1 | 1) =>
-  step < 0 ? spans.below(key) : spans.above(key);
 /** The token of a span that comes first on the way there. */
 export const tipOf = ({ writer, at, size }: Span, step: -1 | 1): Token => [
   writer,
@@ -192,10 +191,23 @@ export function withHalves(
   }
   return out;
 }
-const includes = (runs: readonly TokenRun[], [writer, at]: Token): boolean =>
+export const includes = (
+  runs: readonly TokenRun[],
+  [writer, at]: Token
+): boolean =>
   runs.some(
     ([name, first, size]) => name === writer && at >= first && at < first + size
   );
+/** What is left of units that move. What was hidden at an end inside one can be gone, and the rest stands together then. */
+export const unitsHere = (
+  units: ReadonlyArray<readonly Token[]>,
+  isHere: (token: Token) => boolean
+): ReadonlyArray<readonly Token[]> =>
+  units
+    .map((unit) =>
+      unit.every(isHere) ? unit : [must(unit[0]), must(unit.at(-1))]
+    )
+    .filter((unit) => unit.every(isHere));
 /** The content of some runs, one part for each place, between tokens that an edit on the state `to` can name. */
 export function lostOf(
   core: Core,
@@ -707,12 +719,7 @@ export function actsOf(
         const place = weave.find(...token);
         return place !== null && canName(act.root, place);
       };
-      // What was hidden at an end inside it can be gone, and the rest stands together then.
-      const units = act.units
-        .map((unit) =>
-          unit.every(isHere) ? unit : [must(unit[0]), must(unit.at(-1))]
-        )
-        .filter((unit) => unit.every(isHere));
+      const units = unitsHere(act.units, isHere);
       return units.length ? [{ ...act, units }] : [];
     }
     return [act];

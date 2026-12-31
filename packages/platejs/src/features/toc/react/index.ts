@@ -10,10 +10,9 @@ import React, {
 } from 'react';
 
 import {
-  allBlocks,
   contributionFacet,
-  decorationFacet,
   type DecorationEntry,
+  decorationFacet,
   definePlugin,
   type Editor,
   elementOf,
@@ -28,6 +27,7 @@ import {
   type Span,
   textOf,
   type ViewScope,
+  visitBlocks,
 } from '../../../core';
 import { selectionRoot } from '../../../core/tree-selection';
 import { resolveDOMNode, scrollEditorIntoView } from '../../../dom';
@@ -306,9 +306,9 @@ export function useTocHeadings(
     (ed: Editor): readonly Heading[] => {
       const target = resolvedEditor ?? ed;
       const all: Heading[] = [];
-      for (const block of allBlocks(target, targetRoot)) {
+      visitBlocks(target, targetRoot, (block) => {
         const level = getHeadingLevel(block.node);
-        if (level === null) continue;
+        if (level === null) return;
         const idx = all.length;
         all.push({
           depth: level,
@@ -319,7 +319,7 @@ export function useTocHeadings(
           title: textOf(target, block.key),
           type: `h${level}`,
         });
-      }
+      });
       if (!hasPlugin(target, CoreTocPlugin)) return all;
       const byKey = new Map(all.map((h) => [h.key, h]));
       return tocHeadings(

@@ -1,7 +1,6 @@
 import { useCallback, useRef, useSyncExternalStore } from 'react';
 
 import {
-  allBlocks,
   definePlugin,
   type Editor,
   ends,
@@ -13,6 +12,7 @@ import {
   type Point,
   provide,
   span,
+  visitBlocks,
   widthOf,
 } from '../../../core';
 import { domEvents, type MountedHost, viewFacet } from '../../../core/mounted';
@@ -455,11 +455,12 @@ function buildCommentThreadIndex(
       for (const block of blocks) {
         if (pt.pos >= block.at && pt.pos <= block.end) return block.index;
       }
-      const fallback = allBlocks(editor.state, pt.root);
-      for (let i = 0; i < fallback.length; i += 1) {
-        if (pt.pos >= fallback[i].at && pt.pos <= fallback[i].end) return i;
-      }
-      return undefined;
+      let found: number | undefined;
+      visitBlocks(editor, pt.root, ({ at, end }, index) => {
+        if (pt.pos >= at && pt.pos <= end) found = index;
+        return pt.pos > end;
+      });
+      return found;
     },
     blockThreads,
     groupThreads,

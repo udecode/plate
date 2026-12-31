@@ -197,16 +197,15 @@ export class Journal {
     parts: readonly Part[],
     log: readonly Uint8Array[]
   ): Journal {
-    const { identity, names } = this;
-    const shelf = this.#shelf;
-    const store = this.#store;
-    const onLost = this.#onLost;
     const from = { order: this.horizon, top: this.#top, edge: this.#edge };
-    const own = new Journal(identity, writer, names, shelf, from, {
-      store,
-      onLost,
-      holds: false,
-    });
+    const own = new Journal(
+      this.identity,
+      writer,
+      this.names,
+      this.#shelf,
+      from,
+      { store: this.#store, onLost: this.#onLost, holds: false }
+    );
     own.next = log.length;
     own.#opening = { isFresh: true, head: own.head, added: parts, log };
     return own;
@@ -256,10 +255,8 @@ export class Journal {
   }
   /** The stored checkpoint, for a new client. */
   writeParts(out: Out): void {
-    const { head } = this;
-    const shelf = this.#shelf;
-    const pages = [...shelf.held()];
-    out.u(head.length).raw(head).u(pages.length);
+    const pages = [...this.#shelf.held()];
+    out.u(this.head.length).raw(this.head).u(pages.length);
     for (const [id, bytes] of pages) out.u(id).u(bytes.length).raw(bytes);
   }
 }

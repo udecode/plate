@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useSyncExternalStore } from 'react';
 
-import { allBlocks, definePlugin, getPluginStore } from '../../../core';
+import { definePlugin, getPluginStore, visitBlocks } from '../../../core';
 import { resolveDOMNode } from '../../../dom';
 import {
   type ListActiveOptions,
@@ -78,20 +78,19 @@ function ListNumberWriter({ editor, mounted }: SlotProps) {
     const content = mounted?.host ?? null;
     if (!content) return;
     const root = mounted?.root;
-    const blocks = allBlocks(editor, root);
-    for (const block of blocks) {
+    visitBlocks(editor, root, (block) => {
       const { node } = block;
       const { listType } = node as Readonly<{ listType?: unknown }>;
-      if (typeof listType !== 'string' || listType === 'task') continue;
+      if (typeof listType !== 'string' || listType === 'task') return;
       const local =
         content.querySelector<HTMLElement>(
           `[data-editor-node-key="${block.key.replaceAll('"', '\\"')}"]`
         ) ?? resolveDOMNode(editor, block.key);
-      if (!local || !content.contains(local)) continue;
+      if (!local || !content.contains(local)) return;
       const target = findOwnListMarkerTarget(local, listType === 'numbered');
-      if (!target) continue;
+      if (!target) return;
       const marker = listMarker(editor, block.key, root);
-      if (!marker) continue;
+      if (!marker) return;
       if (target.tagName === 'OL') {
         if (marker.ordinal === undefined) target.removeAttribute('start');
         else if (target.getAttribute('start') !== String(marker.ordinal)) {
@@ -107,7 +106,7 @@ function ListNumberWriter({ editor, mounted }: SlotProps) {
       if (marker.label) target.setAttribute('data-list-marker', marker.label);
       else target.removeAttribute('data-list-marker');
       target.style.listStyleType = marker.cssStyle;
-    }
+    });
   }, [defaultLevelStyles, editor, mounted, version]);
 
   return null;

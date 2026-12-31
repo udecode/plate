@@ -289,7 +289,10 @@ export function coreOf(schema: Schema, doc: Doc): Core {
 export const ordered = <V>(): Sorted<V> => new Sorted<V>(() => 0);
 type Ops = Core['ops'];
 /** The operation that wrote a token, or that has this id. */
-export const recordAt = (ops: Ops, [writer, at]: Token): OpRecord | null => {
+export const recordAt = <V extends { readonly op: Op }>(
+  ops: ReadonlyMap<string, Sorted<V>>,
+  [writer, at]: Token
+): V | null => {
   const found = ops.get(writer)?.floor(at);
   return found && at < found.key + found.value.op.size ? found.value : null;
 };
@@ -501,6 +504,16 @@ export function mateOf(
     ? joinsOf(source.op, !undone).get(idOf(...token))
     : factAt(core, token)?.mates?.[claim];
 }
+/** Which of some claims on a token hide a boundary, each with the other half of it. */
+export const matesOf = (
+  core: Sources,
+  claims: readonly string[],
+  token: Token
+) =>
+  claims.flatMap((name) => {
+    const mate = mateOf(core, name, token);
+    return mate ? [[name, mate] as const] : [];
+  });
 /** Whether a close only stands in for another one: its operation did not open anything with that line. */
 export function isExtraAt(core: Sources, token: Token, line: string): boolean {
   const source = sourceOf(core, token);

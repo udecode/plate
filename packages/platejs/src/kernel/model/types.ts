@@ -75,6 +75,10 @@ export interface Doc {
   >;
   slice(range: Span): Slice;
   record(collection: string, id: string): Json | undefined;
+  /** All records of a collection by their id. A collection that does not exist has none. */
+  records(
+    collection: string
+  ): Readonly<Record<string, Readonly<Record<string, Json>>>>;
   anchor(target: Span | Point): Anchor;
   locate(anchor: Anchor): Mapping;
   toJSON(): DocumentJSON;
@@ -107,6 +111,11 @@ export interface Schema {
 export interface Rule {
   readonly id: string;
   readonly type: string;
+  /**
+   * What the rule reads. A `dirty` rule, the default, only looks at the elements it is given, and does not run without
+   * any. A `document` rule looks at the whole document, and runs in every update.
+   */
+  readonly scope?: 'dirty' | 'document';
   readonly fills?: string;
   readonly builtin?:
     | 'required-child'
@@ -248,7 +257,7 @@ export interface DocumentSession {
     }>
   ): Result<T>;
   can(run: (tx: Transaction) => void): boolean;
-  subscribe(onCommit: (r: Receipt) => void, since?: number): () => void;
+  subscribe(onCommit: (r: Receipt) => void): () => void;
   reconfigure(program: Program): void;
   detach(): void;
   destroy(): void;
@@ -291,7 +300,7 @@ export interface History {
   /** Takes back the last group and brings back the selection from before it. */
   undo(): Turn;
   redo(): Turn;
-  /** Takes back one change, or brings it back. Edits typed in a row are one change. */
+  /** Takes back one change, or brings it back. Edits typed in a row are one change, until the document goes into a room. */
   revert(changeId: string): Turn;
   clear(): void;
   save(): string;

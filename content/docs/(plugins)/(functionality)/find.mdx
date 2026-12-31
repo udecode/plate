@@ -142,8 +142,12 @@ store selectors read the plugin's private index. Each `FindMatch` contains a
 range and an opaque ID preserved across unrelated edits and block shifts. A
 commit that leaves every match, the active result, and `error` unchanged
 notifies no store subscriber. Match data is transient and never stored as
-document marks. Custom renderers can style `data-find-match` and
-`data-find-active` attributes.
+document marks. In browsers with the CSS Custom Highlight API, style non-active
+matches with `::highlight(editor-search)` and the active `<mark>` element with
+`data-find-match` and `data-find-active`. Browsers without the CSS Custom
+Highlight API fall back to `<mark>` elements with `data-find-match` and
+`data-find-active`, while static HTML renders (`renderStaticHtml`) emit `<span>`
+elements with those attributes.
 
 ## Custom controls
 

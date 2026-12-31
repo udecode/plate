@@ -1,11 +1,10 @@
 import {
-  allBlocks,
   type Block,
   byId,
   deleteRange,
   type Editor,
-  elementOf,
   type ElementNode,
+  elementOf,
   insertText,
   type NodeKey,
   point,
@@ -17,6 +16,7 @@ import {
   type Span,
   textOf,
   type Transaction,
+  visitBlocks,
 } from '../core';
 import type {
   ApplyDiagnosticActionOptions,
@@ -122,7 +122,7 @@ export function collectDiagnosticBlocks(
   root?: string
 ): CollectedDiagnosticBlock[] {
   const out: CollectedDiagnosticBlock[] = [];
-  for (const blk of allBlocks(editor, root)) {
+  visitBlocks(editor, root, (blk) => {
     const blockId =
       typeof blk.node.id === 'string' && blk.node.id.length > 0
         ? blk.node.id
@@ -138,7 +138,7 @@ export function collectDiagnosticBlocks(
       start: blk.start,
       text: textOf(editor, blk.key),
     });
-  }
+  });
   return out;
 }
 

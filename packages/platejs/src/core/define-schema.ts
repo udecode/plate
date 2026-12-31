@@ -313,6 +313,7 @@ function kernelParts({
 const NEVER_EMPTY: Rule = {
   id: 'never-empty',
   type: '*',
+  scope: 'document',
   check: (_, next) =>
     next.size()
       ? []

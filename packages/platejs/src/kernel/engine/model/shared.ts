@@ -8,18 +8,29 @@ import type {
 } from '../../model/types';
 import type { Indexed } from './anchor';
 import { Author, authoring } from './author';
-import { META_RECORD_KEY, stepRecord, writeOn } from './bridge';
+import { META_RECORD_KEY, piecesToSlice, stepRecord, writeOn } from './bridge';
 import { KernelRefusalError, canonicalStringify } from './canonical';
 import { changeFor } from './change';
 import { type Core, coreOf, recordOf } from './core';
 import { isSameDoc } from './dirty';
-import { type DocumentJSON, frameAt, fromJSON, isClose, isOpen } from './doc';
+import {
+  type DocumentJSON,
+  type Piece,
+  frameAt,
+  fromJSON,
+  isClose,
+  isOpen,
+  slicePieces,
+} from './doc';
 import { applyOp, metaPatch, withRoom } from './fold';
 import { indexed } from './lineage';
 import { must } from './loom-helpers';
 import { type Op, idOf, ownOp, partsOf } from './op';
 import {
   getInternalSession,
+  type LocalChange,
+  refused,
+  type Replay,
   replayEdits,
   type Session,
   toRefusal,
@@ -106,8 +117,8 @@ export function control(
   bookmark?: (doc: Doc) => Selection | null | undefined,
   linear?: Pick<Change, 'steps' | 'inverse'>
 ): Result<void> {
-  if (rec.destroyed || rec.detached) {
-    return { status: 'refused', code: 'session-closed', blockers: [] };
+  if (rec.detached) {
+    return refused('session-closed');
   }
   try {
     const folded = simulate(rec, rec.core, acts);
@@ -249,6 +260,42 @@ function replay(
   );
 }
 
+/** The edits that a change consists of, each under the name that its receipt gave it. */
+function editsIn(
+  change: LocalChange
+): ReadonlyArray<Replay & Pick<Change, 'id'>> {
+  const { id, parts, steps } = change;
+  const [step] = steps;
+  if (!parts || step?.kind !== 'replace') return [change];
+  const [writer, clock] = partsOf(id);
+  const { anchor, focus } = step.range;
+  const pieces = step.insert.value.children as readonly Piece[];
+  const isPut = pieces.length > 0;
+  let pos = Math.min(anchor.pos, focus.pos);
+  let end = Math.max(anchor.pos, focus.pos);
+  // What was deleted before the caret went from the last letter on.
+  if (!isPut) for (const n of parts) pos -= Math.min(0, n);
+  let at = 0;
+  return parts.map((n) => {
+    if (!isPut) {
+      if (n < 0) pos += n;
+      end = pos + Math.abs(n);
+    }
+    const edit: Edit = {
+      ...step,
+      range: { anchor: { ...anchor, pos }, focus: { ...focus, pos: end } },
+      insert: piecesToSlice(slicePieces(pieces, at, at + n)),
+    };
+    const name = idOf(writer, clock + at);
+    // Each edit takes the numbers of its letters, and a deletion takes one.
+    at += isPut ? n : 1;
+    if (isPut) {
+      pos += n;
+      end = pos;
+    }
+    return { id: name, steps: [edit] };
+  });
+}
 // Re-author the local prefix exactly once. No user hook, subscription or
 // capability reducer runs again while the new lineage is being assembled.
 export function promote(session: DocumentSession) {
@@ -256,8 +303,9 @@ export function promote(session: DocumentSession) {
   const local = rec.engine;
   if ('core' in local) return rec;
   let core = coreOf(local.schema, local.seed);
+  const names = new Map<string, readonly string[]>();
   for (const change of rec.changes) {
-    const { id, steps, origin, effects } = change;
+    const { id, origin, effects } = change;
     if (origin === 'undo' || origin === 'redo') {
       const { ops, on } = must(effects[0]).value as {
         ops: string[];
@@ -269,16 +317,25 @@ export function promote(session: DocumentSession) {
           id,
           size: 1,
           seen: 0,
-          acts: [{ do: 'switch', ops, on }],
+          acts: [
+            { do: 'switch', ops: ops.flatMap((op) => names.get(op) ?? op), on },
+          ],
         })
       ));
       continue;
     }
-    const draft = shared(core).begin(id, 0);
-    replayEdits(draft, steps, change.plans);
-    const { op, frame } = draft.finish();
-    const { size } = change;
-    ({ core } = size && op ? applyOp(core, ownOp({ ...op, size })) : frame);
+    const edits = editsIn(change);
+    for (const edit of edits) {
+      const draft = shared(core).begin(edit.id, 0);
+      replayEdits(draft, edit);
+      ({ core } = draft.finish().frame);
+    }
+    if (change.parts) {
+      names.set(
+        id,
+        edits.map((edit) => edit.id)
+      );
+    }
   }
   const frame = shared(core);
   if (
@@ -293,6 +350,7 @@ export function promote(session: DocumentSession) {
   }
   rec.engine = frame;
   rec.changes.length = 0;
+  for (const keeper of rec.keepers) keeper.split(names);
   rec.connect(rec.room);
   return rec;
 }

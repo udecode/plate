@@ -1,6 +1,6 @@
-import { allBlocks, ends, innerText, point } from './read';
+import { byId, ends, innerText, point, textblockOf, visitBlocks } from './read';
 import { type Reader, stateOf } from './reader';
-import type { Span } from './types';
+import type { Block, EditorState, Span } from './types';
 
 /** A quote of the document that can be found again in another version of it, or after an export. */
 export interface TextQuoteAnchor {
@@ -32,7 +32,7 @@ function flatten(reader: Reader, root?: string): Flat {
   const state = stateOf(reader);
   const spans: Array<{ start: number; end: number; pos: number }> = [];
   let text = '';
-  for (const block of allBlocks(state, root)) {
+  visitBlocks(state, root, (block) => {
     const line = innerText(state, block);
     let from = 0;
     // Edges of inline elements and atoms take a position but are no text.
@@ -48,7 +48,7 @@ function flatten(reader: Reader, root?: string): Flat {
       }
       from += part.length + 1;
     }
-  }
+  });
   return {
     text,
     at: (offset, side) => {
@@ -64,6 +64,39 @@ function flatten(reader: Reader, root?: string): Flat {
       return hit ? Math.min(hit.end, hit.start + pos - hit.pos) : 0;
     },
   };
+}
+
+/** The id that a block has of its own, or null. */
+export const idOf = ({ node: { id } }: Block): string | null =>
+  typeof id === 'string' && id.length > 0 ? id : null;
+/** What a saved anchor calls a block: its own id, or its place among the blocks of its root when it has none. */
+export function anchorIdOf(state: EditorState, block: Block): string {
+  const id = idOf(block);
+  if (id !== null) return id;
+  let place = 0;
+  visitBlocks(state, block.root, ({ key }, index) => {
+    place = index;
+    return key !== block.key;
+  });
+  return `block:${place}`;
+}
+/** The block of text that a saved anchor names. */
+export function blockOfAnchorId(
+  state: EditorState,
+  id: string,
+  root?: string
+): Block | null {
+  const key = byId(state, id, root);
+  const block = key && textblockOf(state, key);
+  if (block) return block;
+  let found = null as Block | null;
+  if (!id.startsWith('block:')) return found;
+  visitBlocks(state, root, (each, index) => {
+    if (`block:${index}` !== id) return true;
+    if (idOf(each) === null) found = each;
+    return false;
+  });
+  return found;
 }
 
 /** Quotes a range with some text around it. */

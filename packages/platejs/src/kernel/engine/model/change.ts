@@ -11,8 +11,18 @@ import { applyEdits } from './edit';
 import type { Folded } from './fold';
 import { inlineGaps } from './inline-gaps';
 import { type Op, partsOf } from './op';
-import { deepFreeze, toArray } from './tree';
+import { type Props, deepFreeze, toArray } from './tree';
 
+/** What an edit of attributes sets and what it takes away. */
+export function propsOf(attrs: Props) {
+  const set: Record<string, Json> = {};
+  const unset: string[] = [];
+  for (const [key, value] of Object.entries(attrs)) {
+    if (value === null) unset.push(key);
+    else set[key] = value as Json;
+  }
+  return { set, unset };
+}
 /** An edit that came from the room. */
 export interface Arrival {
   readonly op: Op;
@@ -96,12 +106,7 @@ export function changeFor(
         const old = sliceTree(previous, from, to);
         const value = sliceTree(next, at, at + delta);
         if (attrs) {
-          const set: Record<string, Json> = {};
-          const unset: string[] = [];
-          for (const [key, item] of Object.entries(attrs)) {
-            if (item === null) unset.push(key);
-            else set[key] = item as Json;
-          }
+          const { set, unset } = propsOf(attrs);
           if (node) {
             forward.push({ kind: 'props', at: point(from), set, unset });
           } else {

@@ -4,7 +4,6 @@ import type {
   EditorState,
   NodeKey,
   Point,
-  Step,
   DocumentSession,
   History,
   Receipt,
@@ -24,10 +23,12 @@ import type { Local } from './local';
 import {
   applyLocal,
   changeWith,
+  frameOf,
   type Item,
   type Items,
   join,
   localStatus,
+  place,
   restoreLocal,
   type Saved,
   saveLocal,
@@ -37,44 +38,35 @@ import { must } from './loom-helpers';
 import { idOf, partsOf } from './op';
 import { retained, resume } from './retained';
 import {
-  type Session,
+  type LocalChange,
+  type Ranged,
+  fixesOf,
   getInternalSession,
-  saveHeader,
+  isOwn,
+  mapEnds,
+  nodesAt,
   toRefusal,
 } from './session';
 import { COUNTER, type Shared, idIn } from './shared';
 import type { Trace } from './trace';
 import { deepFreeze } from './tree';
 
-type Ends<P> = { readonly anchor: P; readonly focus: P };
 /** A selection whose points and nodes are held as `P` and `K`. */
 type Held<P, K> =
   | Extract<Selection, { kind: 'record' }>
-  | { kind: 'text'; range: Ends<P> }
-  | { kind: 'multi-range'; ranges: ReadonlyArray<Ends<P>>; primary: number }
+  | Ranged<P>
   | { kind: 'node'; keys: readonly K[]; mode?: string }
   | { kind: 'grid'; table: K; anchor: K; focus: K }
   | null;
 type Bookmark = Held<Anchor, Anchor>;
-function convert<P, K, Q, L>(
+function convert<P, K, Q extends object, L>(
   held: Held<P, K>,
   point: (value: P) => Q | undefined,
   node: (value: K) => L | undefined
 ): Held<Q, L> {
   if (!held || held.kind === 'record') return held;
-  const span = (range: Ends<P>) => {
-    const anchor = point(range.anchor);
-    const focus = point(range.focus);
-    return anchor && focus ? { anchor, focus } : undefined;
-  };
-  if (held.kind === 'text') {
-    const range = span(held.range);
-    return range ? { ...held, range } : null;
-  }
-  if (held.kind === 'multi-range') {
-    const ranges = held.ranges.flatMap((range) => span(range) ?? []);
-    const primary = Math.min(held.primary, ranges.length - 1);
-    return ranges.length ? { ...held, ranges, primary } : null;
+  if (held.kind === 'text' || held.kind === 'multi-range') {
+    return mapEnds(held, point);
   }
   if (held.kind === 'node') {
     const keys = held.keys.flatMap((key) => node(key) ?? []);
@@ -85,7 +77,10 @@ function convert<P, K, Q, L>(
   const focus = node(held.focus);
   return table && anchor && focus ? { ...held, table, anchor, focus } : null;
 }
-const remember = ({ doc, selection }: EditorState): Bookmark =>
+const remember = ({
+  doc,
+  selection,
+}: Pick<EditorState, 'doc' | 'selection'>): Bookmark =>
   convert(
     selection,
     (value: Point) => doc.anchor(value),
@@ -99,137 +94,27 @@ function recall(doc: Doc, bookmark: Bookmark): Selection | null {
   return convert(bookmark, at, (held) => {
     const anchor = at(held);
     if (!anchor || anchor.pos >= doc.size(anchor.root)) return undefined;
-    const focus = { ...anchor, pos: anchor.pos + 1 };
-    for (const [key, { pos }] of doc.nodes({ anchor, focus })) {
-      if (pos === anchor.pos) return key;
-    }
-    return undefined;
+    return nodesAt(doc, anchor).find(([, { pos }]) => pos === anchor.pos)?.[0];
   });
 }
 
+/** The selection at a local frame. It gets anchors only when the document reads otherwise by the time it is needed. */
+type Near = Pick<Local, 'stamp'> & Pick<EditorState, 'selection'>;
 interface Group {
   id: string;
   group?: string;
   operations: string[];
-  before: Bookmark;
-  after: Bookmark;
+  before: Bookmark | Near;
+  after: Bookmark | Near;
 }
-/** Edits from before the session had a log, for a history that takes over there. */
-export interface Taken {
-  /** The first and the last of them. The log knows those between. */
-  readonly first: string;
-  readonly last: string;
-  /** They took something back, and switching them off does it again. */
-  readonly counters?: boolean;
-  readonly before: EditorState;
-  readonly after: EditorState;
-  readonly group?: string | undefined;
-}
+const idsOf = (groups: readonly Group[]) =>
+  groups.flatMap(({ operations }) => operations);
 const without = (groups: readonly Group[], ids: readonly string[]) =>
   groups.flatMap((group) => {
     const operations = group.operations.filter((id) => !ids.includes(id));
     return operations.length ? { ...group, operations } : [];
   });
 
-/** What a history needs on a session without a log, and to bring a log back from its own saved text. */
-type OffLog = {
-  applyLocal: typeof applyLocal;
-  changeWith: typeof changeWith;
-  join: typeof join;
-  localStatus: typeof localStatus;
-  restoreLocal: typeof restoreLocal;
-  saveLocal: typeof saveLocal;
-  switchLocal: typeof switchLocal;
-  resume: typeof resume;
-  retained: typeof retained;
-  revert: typeof revert;
-  turnLocal: typeof turnLocal;
-};
-export const attachHistory = (
-  session: DocumentSession,
-  options: Pick<HistoryOptions, 'limit' | 'saved'>
-): History =>
-  historyOn(session, options, {
-    applyLocal,
-    changeWith,
-    join,
-    localStatus,
-    restoreLocal,
-    saveLocal,
-    switchLocal,
-    resume,
-    retained,
-    revert,
-    turnLocal,
-  });
-/**
- * Switches groups of a session without a log, up to the first one that makes a difference. Only the last one when none
- * does, because something outside of the history has deleted what they wrote.
- */
-function turnLocal(
-  rec: Session,
-  base: Local,
-  items: Items,
-  groups: ReadonlyArray<readonly string[]>,
-  on: boolean,
-  repairs: (frame: Indexed) => readonly Step[],
-  bookmark: (doc: Doc, count: number) => Selection | null,
-  linear?: Pick<Receipt['change'], 'steps' | 'inverse'>
-): Receipt {
-  let frame = base;
-  let probe = base;
-  let count = 1;
-  for (const [i, ops] of groups.entries()) {
-    probe = switchLocal(probe, items, { ops, on });
-    const changes =
-      !isSameDoc(probe.doc, base.doc) ||
-      ops.some((id) => items.get(id)?.change.effects.length);
-    if (!i || changes) [frame, count] = [probe, i + 1];
-    if (changes) break;
-  }
-  const turned = groups.slice(0, count);
-  const ops = (on ? turned : turned.reverse()).flat();
-  const customEffects = ops.flatMap(
-    (id) =>
-      items
-        .get(id)
-        ?.change.effects.filter((effect) => effect.key !== 'switch') ?? []
-  );
-  const hasDocOps = ops.some((id) => items.get(id)?.size);
-  frame = { ...frame, order: base.order + (hasDocOps ? 1 : 0) };
-  const patches = hasDocOps ? repairs(frame) : [];
-  let size = hasDocOps ? 1 : 0;
-  if (patches.length) {
-    const edit = applyLocal(frame, idOf(rec.writer, rec.clock), patches);
-    frame = { ...edit.frame, order: frame.order };
-    ({ size } = edit);
-  }
-  return rec.publish({
-    frame,
-    op: null,
-    size,
-    origin: on ? 'redo' : 'undo',
-    ...(count === 1 && linear),
-    effects: deepFreeze([
-      ...(hasDocOps
-        ? [
-            {
-              key: 'switch',
-              value: {
-                ops,
-                on,
-                ...(patches.length && {
-                  patches: canonicalStringify(patches),
-                }),
-              },
-            },
-          ]
-        : []),
-      ...customEffects,
-    ]),
-    selection: bookmark(rec.wrap(frame), count),
-  });
-}
 const nothing = (reason: string, blockers: readonly string[] = []): Turn => ({
   ok: false,
   reason,
@@ -244,59 +129,34 @@ const turned = (result: Result<void>): Turn => {
     ? nothing(result.code, result.blockers)
     : nothing('empty');
 };
-/** Takes back one change, or brings it back, wherever it is in the history. */
-function revert(
-  { engine, changes }: Session,
-  items: Items,
-  name: string,
-  turn: (operations: string[], on: boolean) => Turn
-): Turn {
-  const changeId = 'core' in engine ? name : changeWith(items, name);
-  const status = (id: string) => {
-    if (!('core' in engine)) return localStatus(changes, id);
-    const record = recordOf(engine.core.ops, id);
-    return (
-      record && {
-        on: record.on,
-        turn: record.op.acts.find((act) => act.do === 'switch'),
-      }
-    );
-  };
-  const hit = status(changeId);
-  const operations = [...(hit?.turn?.ops ?? [changeId])];
-  if (!hit || !('core' in engine || operations.every((id) => items.has(id)))) {
-    return nothing('missing', [name]);
-  }
-  const on = hit.turn?.on === false;
-  if (status(must(operations[0]))?.on === on) return nothing('empty');
-  return turn(operations, on);
-}
-/** Undo stack depth, serialized history state, and handoff options for a document session. */
-export interface HistoryOptions {
+interface HistoryStart {
+  /** How many steps each side keeps. */
   readonly limit: number;
   readonly saved?: string;
-  /** What another history had, for one that goes on from there with the log. */
-  readonly taken?: {
-    readonly undo: readonly Taken[];
-    readonly redo: readonly Taken[];
-  };
+  readonly undo?: Group[] | undefined;
+  readonly redo?: Group[] | undefined;
 }
-/** The history of a session. Without `local` it only works on one that has a log. */
-export function historyOn(
+/** The history of a session, with or without a log. */
+export function attachHistory(
   session: DocumentSession,
-  options: HistoryOptions,
-  local?: OffLog
+  options: HistoryStart
 ): History {
   const rec = getInternalSession(session);
-  if (!local && !('core' in rec.engine)) {
-    throw new KernelRefusalError('wrong-session', 'This history needs a log');
-  }
   const closed = nothing('session-closed');
   /** Whether groups are gone that nobody has taken back. */
   const lost = { undo: false, redo: false };
-  let undo: Group[] = [];
-  let redo: Group[] = [];
   const items: Items = new Map();
+  const anchored = (held: Group['before']): Bookmark => {
+    if (!held || !('stamp' in held)) return held;
+    const { selection, stamp } = held;
+    return remember({ doc: rec.wrap(frameOf(stamp)), selection });
+  };
+  const saved = (groups: readonly Group[]) =>
+    groups.map((group) => ({
+      ...group,
+      before: anchored(group.before),
+      after: anchored(group.after),
+    }));
   /** How to switch edits that the log has forgotten. */
   const traces = new Map<string, readonly Trace[]>();
   let open = false;
@@ -304,30 +164,10 @@ export function historyOn(
   /** Moves the steps of a running undo or redo to the other side. */
   let settling: ((id: string) => void) | null = null;
   const limit = Math.max(0, Math.trunc(options.limit));
-  if (options.taken && limit) {
-    const take = (groups: readonly Taken[]) =>
-      groups
-        .slice(-limit)
-        .map(({ first, last, counters, before, after, group }): Group => {
-          const [writer, from] = partsOf(first);
-          const operations: string[] = [];
-          for (const { key, value } of rec.core.ops.get(writer)?.from(from) ??
-            []) {
-            if (key > partsOf(last)[1]) break;
-            operations.push(
-              counters ? `${COUNTER}${value.op.id}` : value.op.id
-            );
-          }
-          const held = { before: remember(before), after: remember(after) };
-          return {
-            id: first,
-            operations,
-            ...held,
-            ...(group !== undefined && { group }),
-          };
-        });
-    [undo, redo] = [take(options.taken.undo), take(options.taken.redo)];
-  }
+  const kept = (groups: Group[] = []) => (limit ? groups.slice(-limit) : []);
+  let undo = kept(options.undo);
+  let redo = kept(options.redo);
+  const all = () => [...undo, ...redo];
   if (options.saved) {
     const data = canonicalParse<
       Saved & { undo: Group[]; redo: Group[]; traces?: Record<string, Trace[]> }
@@ -336,27 +176,14 @@ export function historyOn(
       throw new KernelRefusalError('malformed', 'Invalid history');
     }
     const isShared = 'core' in rec.engine && rec.seen !== undefined;
-    if (
-      isShared &&
-      rec.room === data.room &&
-      rec.actor === data.actor &&
-      rec.epoch === data.epoch &&
-      data.schema === session.state.schema.id
-    ) {
+    if (isShared && rec.room === data.room && isOwn(rec, data)) {
       // The replica has brought the edits back, and the history only names them.
       for (const [name, steps] of Object.entries(data.traces ?? {})) {
         traces.set(name, steps);
       }
-    } else if (!local) {
-      throw new KernelRefusalError(
-        'wrong-session',
-        'It is the history of another document'
-      );
-    } else if ('core' in rec.engine) {
-      local.resume(session, data);
-    } else local.restoreLocal(rec, rec.engine, items, data);
-    undo = limit ? data.undo.slice(-limit) : [];
-    redo = limit ? data.redo.slice(-limit) : [];
+    } else if ('core' in rec.engine) resume(session, data);
+    else restoreLocal(rec, rec.engine, items, data);
+    [undo, redo] = [kept(data.undo), kept(data.redo)];
     if (isShared) forget();
   }
   function left(nextUndo: Group[], nextRedo: Group[]) {
@@ -375,9 +202,7 @@ export function historyOn(
         groups.findLastIndex(({ operations }) => !operations.every(isKnown)) + 1
       );
     left(cut(undo), cut(redo));
-    const named = new Set(
-      [...undo, ...redo].flatMap(({ operations }) => operations)
-    );
+    const named = new Set(idsOf(all()));
     for (const name of traces.keys()) if (!named.has(name)) traces.delete(name);
   }
   function keep(last: Core, next: Core | null, refused: readonly string[]) {
@@ -398,7 +223,7 @@ export function historyOn(
       [undo, false],
       [redo, true],
     ] as const) {
-      for (const name of groups.flatMap(({ operations }) => operations)) {
+      for (const name of idsOf(groups)) {
         const id = idIn(name);
         if (traces.has(name) || recordOf(next.ops, id)) continue;
         const steps = engine.traceOf(last, id, on !== name.startsWith(COUNTER));
@@ -425,31 +250,33 @@ export function historyOn(
   function clear() {
     items.clear();
     traces.clear();
-    undo.length = 0;
-    redo.length = 0;
+    undo = [];
+    redo = [];
     lost.undo = false;
     lost.redo = false;
     open = false;
   }
   function observe(
-    receipt: Receipt,
+    { before, after }: Receipt,
     meta: Parameters<DocumentSession['update']>[1],
-    previous: typeof rec.engine
+    previous: typeof rec.engine,
+    change: LocalChange
   ) {
-    const { change, before, after } = receipt;
     const isTurn = change.origin === 'undo' || change.origin === 'redo';
     if (isTurn) settling?.(change.id);
     if (isTurn || meta?.save === false) return;
     const next = rec.engine;
-    const item: Item =
-      !('core' in previous) && !('core' in next)
-        ? {
-            change,
-            before: previous,
-            after: next,
-            size: change.steps.length ? rec.clock - partsOf(change.id)[1] : 0,
-          }
-        : { change };
+    // Not a number when it took none.
+    const item: Item = { change, size: rec.clock - partsOf(change.id)[1] };
+    const add = () =>
+      items.set(
+        change.id,
+        'core' in previous || 'core' in next
+          ? item
+          : place(change, must(item.size), previous, next)
+      );
+    const near = (state: EditorState, { stamp }: Indexed) =>
+      stamp ? { selection: state.selection, stamp } : remember(state);
     const prev = undo.at(-1);
     if (
       open &&
@@ -458,44 +285,46 @@ export function historyOn(
       (meta?.merge || (meta?.group !== undefined && meta.group === prev.group))
     ) {
       const last = items.get(must(prev.operations.at(-1)));
-      const joined = last && local?.join(rec, last, item);
+      const joined = last && join(rec, last, item);
       if (joined) items.set(joined.change.id, joined);
       else {
-        items.set(change.id, item);
+        add();
         prev.operations.push(change.id);
       }
-      prev.after = remember(after);
+      prev.after = near(after, next);
     } else {
-      items.set(change.id, item);
+      add();
       undo.push({
         id: change.id,
         operations: [change.id],
-        before: remember(before),
-        after: remember(after),
+        before: near(before, previous),
+        after: near(after, next),
         ...(meta?.group !== undefined && { group: meta.group }),
       });
-      if (undo.length > limit) {
-        for (const id of must(undo.shift()).operations) items.delete(id);
-      }
     }
-    for (const group of redo) {
-      for (const id of group.operations) items.delete(id);
-    }
-    redo.length = 0;
+    const drop = (groups: readonly Group[]) => {
+      for (const id of idsOf(groups)) items.delete(id);
+    };
+    if (undo.length > limit) drop(undo.splice(0, 1));
+    drop(redo.splice(0));
     lost.redo = false;
     open = true;
   }
   rec.observers.add(observe);
-  const keeper = { settle, keep };
+  function split(names: ReadonlyMap<string, readonly string[]>) {
+    for (const group of all()) {
+      group.operations = group.operations.flatMap((id) => names.get(id) ?? id);
+    }
+    for (const id of names.keys()) items.delete(id);
+  }
+  const keeper = { settle, keep, split };
   rec.keepers.add(keeper);
   const unsubscribe = session.subscribe(({ change }) => {
     if (change.origin === 'remote') {
       items.clear();
       // The authority refused operations of this writer, and their numbers are free again.
       const isGone = (id: string) => partsOf(id)[1] >= rec.clock;
-      const gone = [...undo, ...redo].flatMap((group) =>
-        group.operations.filter(isGone)
-      );
+      const gone = idsOf(all()).filter(isGone);
       if (gone.length) left(without(undo, gone), without(redo, gone));
     }
     if (
@@ -509,8 +338,8 @@ export function historyOn(
   const repairs = (frame: Indexed) => {
     const next = rec.wrap(frame);
     const dirty = dirtyKeys(rec.engine.doc, frame.doc, rec.id);
-    return rec.state.schema.rules.flatMap((r) =>
-      r.check(rec.state.doc, next, dirty)
+    return rec.state.schema.rules.flatMap((rule) =>
+      fixesOf(rule, rec.state.doc, next, dirty)
     );
   };
   function replay(
@@ -519,7 +348,7 @@ export function historyOn(
     on: boolean,
     settled?: () => void
   ): Turn {
-    if (detached || rec.destroyed || rec.detached) return closed;
+    if (detached || rec.detached) return closed;
     const group = source.at(-1);
     if (!group) {
       return nothing(lost[on ? 'redo' : 'undo'] ? 'dropped' : 'empty');
@@ -533,11 +362,12 @@ export function historyOn(
         ? { steps: on ? forward : backward, inverse: on ? backward : forward }
         : undefined;
     let count = 1;
-    const bookmark = (doc: Doc, n: number) => {
+    const bookmark = (doc: Doc, n: number, stamp?: object) => {
       count = n;
-      return deepFreeze(
-        recall(doc, must(source.at(-n))[on ? 'after' : 'before'])
-      );
+      const held = must(source.at(-n))[on ? 'after' : 'before'];
+      return held && 'stamp' in held && held.stamp === stamp
+        ? held.selection
+        : deepFreeze(recall(doc, anchored(held)));
     };
     // Listeners hear of the change next, and what they write is a step after this one.
     settling = (id) => {
@@ -545,7 +375,7 @@ export function historyOn(
       // The oldest first.
       const popped = source.splice(-count);
       if (on) popped.reverse();
-      const names = popped.flatMap((g) => g.operations);
+      const names = idsOf(popped);
       const forgotten = names.filter((name) => traces.has(name));
       dest.push({
         ...must(popped[0]),
@@ -560,45 +390,69 @@ export function historyOn(
       open = false;
       settled?.();
     };
-    const current = rec.engine;
     const groups = source.map(({ operations }) => operations).reverse();
-    try {
-      if ('core' in current) {
-        const customEffects = ops.flatMap(
-          (id) =>
-            items
-              .get(id)
-              ?.change.effects.filter((effect) => effect.key !== 'switch') ?? []
-        );
-        const isEffectOnly =
-          customEffects.length > 0 &&
-          ops.every((name) => recordOf(current.core.ops, idIn(name)) === null);
-        if (isEffectOnly) {
-          const receipt = rec.publish({
-            frame: current,
-            op: null,
-            size: 0,
-            origin: on ? 'redo' : 'undo',
-            effects: deepFreeze(customEffects),
-            selection: bookmark(rec.wrap(current), 1),
-          });
-          return turned({ status: 'committed', value: undefined, receipt });
-        }
-        return turned(
-          current.replay(rec, groups, on, bookmark, repairs, linear, traces)
-        );
-      }
-      const receipt = must(local).turnLocal(
-        rec,
-        current,
-        items,
-        groups,
-        on,
-        repairs,
-        bookmark,
-        linear
+    const effectsOf = (names: readonly string[]) =>
+      names.flatMap(
+        (id) =>
+          items.get(id)?.change.effects.filter(({ key }) => key !== 'switch') ??
+          []
       );
-      return turned({ status: 'committed', value: undefined, receipt });
+    try {
+      let frame = rec.engine;
+      let effects = effectsOf(ops);
+      let size = 0;
+      if ('core' in frame) {
+        const { core } = frame;
+        if (
+          !effects.length ||
+          ops.some((name) => recordOf(core.ops, idIn(name)))
+        ) {
+          return turned(
+            frame.replay(rec, groups, on, bookmark, repairs, linear, traces)
+          );
+        }
+      } else {
+        // Up to the first group that makes a difference. Only the last one when none does, because something outside of
+        // the history has deleted what they wrote.
+        const base = frame;
+        let probe = base;
+        for (const [i, names] of groups.entries()) {
+          probe = switchLocal(probe, items, { ops: names, on });
+          const isOther =
+            !isSameDoc(probe.doc, base.doc) || effectsOf(names).length > 0;
+          if (!i || isOther) [frame, count] = [probe, i + 1];
+          if (isOther) break;
+        }
+        const names = groups.slice(0, count);
+        if (!on) names.reverse();
+        const switched = names.flat();
+        effects = effectsOf(switched);
+        if (frame !== base) {
+          size = 1;
+          const patches = repairs(frame);
+          if (patches.length) {
+            const id = idOf(rec.writer, rec.clock);
+            ({ frame, size } = applyLocal(frame, id, { steps: patches }));
+          }
+          frame = { ...frame, order: base.order + 1 };
+          const value = {
+            ops: switched,
+            on,
+            ...(patches.length && { patches: canonicalStringify(patches) }),
+          };
+          effects.unshift({ key: 'switch', value });
+        }
+      }
+      const receipt = rec.publish({
+        frame,
+        op: null,
+        size,
+        origin: on ? 'redo' : 'undo',
+        ...(count === 1 && linear),
+        effects: deepFreeze(effects),
+        selection: bookmark(rec.wrap(frame), count, frame.stamp),
+      });
+      return { ok: true, receipt };
     } catch (error) {
       return turned(toRefusal(error));
     } finally {
@@ -624,31 +478,85 @@ export function historyOn(
       unsubscribe();
     },
     redo: () => replay(redo, undo, true),
-    revert: (changeId) =>
-      must(local).revert(rec, items, changeId, (operations, on) => {
-        if (detached) return closed;
-        const before = remember(session.state);
-        return replay(
-          [{ id: changeId, operations, before, after: before }],
-          [],
-          on,
-          () => {
-            undo = without(undo, operations);
-            redo = without(redo, operations);
+    revert(name) {
+      const { engine, changes } = rec;
+      const isLocal = !('core' in engine);
+      const id = isLocal ? changeWith(items, name) : name;
+      const status = (each: string) => {
+        if (isLocal) return localStatus(changes, each);
+        const record = recordOf(engine.core.ops, each);
+        return (
+          record && {
+            on: record.on,
+            turn: record.op.acts.find((act) => act.do === 'switch'),
           }
         );
-      }),
+      };
+      const hit = status(id);
+      const operations = [...(hit?.turn?.ops ?? [id])];
+      if (!hit || (isLocal && !operations.every((each) => items.has(each)))) {
+        return nothing('missing', [name]);
+      }
+      const on = hit.turn?.on === false;
+      if (status(must(operations[0]))?.on === on) return nothing('empty');
+      const before = remember(session.state);
+      return replay([{ id, operations, before, after: before }], [], on, () => {
+        undo = without(undo, operations);
+        redo = without(redo, operations);
+      });
+    },
     save: () =>
       canonicalStringify({
-        ...(!local
-          ? saveHeader(rec)
-          : 'core' in rec.engine
-            ? local.retained(session)
-            : local.saveLocal(rec, rec.engine)),
-        redo,
-        undo,
+        ...('core' in rec.engine
+          ? retained(session)
+          : saveLocal(rec, rec.engine)),
+        redo: saved(redo),
+        undo: saved(undo),
         ...(traces.size > 0 && { traces: Object.fromEntries(traces) }),
       }),
     undo: () => replay(undo, redo, false),
   };
+}
+/** Edits from before the session had a log, for a history that takes over there. */
+export interface Taken {
+  /** The first and the last of them. The log knows those between. */
+  readonly first: string;
+  readonly last: string;
+  readonly before: EditorState;
+  readonly after: EditorState;
+}
+/** Undo stack depth, serialized history state, and handoff options for a document session. */
+export interface HistoryOptions extends Omit<HistoryStart, 'undo' | 'redo'> {
+  /** What another history had, for one that goes on from there with the log. */
+  readonly taken?: {
+    readonly undo: readonly Taken[];
+    readonly redo: readonly Taken[];
+  };
+}
+/** The history of a session with a log. */
+export function historyOn(
+  session: DocumentSession,
+  { taken, ...options }: HistoryOptions
+): History {
+  const { ops } = getInternalSession(session).core;
+  const groupOf = ({ first, last, before, after }: Taken): Group => {
+    const [writer, from] = partsOf(first);
+    const to = partsOf(last)[1];
+    const operations: string[] = [];
+    for (const { key, value } of ops.get(writer)?.from(from) ?? []) {
+      if (key > to) break;
+      operations.push(value.op.id);
+    }
+    return {
+      id: first,
+      operations,
+      before: remember(before),
+      after: remember(after),
+    };
+  };
+  return attachHistory(session, {
+    ...options,
+    undo: taken?.undo.map(groupOf),
+    redo: taken?.redo.map(groupOf),
+  });
 }

@@ -32,7 +32,7 @@ import { Input } from './input';
 import { Renderer } from './render';
 import { type Row, blockAt } from './rows';
 import { Transfers } from './transfer';
-import { ancestors, parent, Viewport } from './viewport';
+import { trail, Viewport } from './viewport';
 
 const mounted = new WeakMap<EventTarget, View>();
 const claimed = new WeakMap<Event, HTMLElement>();
@@ -128,7 +128,7 @@ export class View implements MountedView {
     this.on('blur', () => {
       this.input.finish();
       this.#blurred = true;
-      this.paint.clear();
+      this.#show();
     });
     const views = pages.get(this.doc) ?? new Set();
     pages.set(this.doc, views.add(this));
@@ -139,6 +139,7 @@ export class View implements MountedView {
       signal,
     });
     const now = () => {
+      this.viewport.found = undefined;
       // A resize frame can run between pointer movement and selectionchange.
       this.flush();
       if (hooks.viewport) this.decorate();
@@ -152,7 +153,7 @@ export class View implements MountedView {
       });
     };
     // The browser sends one scroll event a frame, before it paints. Rows drawn now are in that paint.
-    for (const target of [...ancestors(host), this.win]) {
+    for (const target of [...trail(host), this.win]) {
       target.addEventListener('scroll', now, { signal });
     }
     this.#resize = new this.win.ResizeObserver(() => {
@@ -166,7 +167,7 @@ export class View implements MountedView {
     this.win.visualViewport?.addEventListener(
       'resize',
       () => {
-        this.viewport.locate();
+        this.viewport.found = undefined;
         if (active(host) && this.range) this.#scroll(this.range.focus);
         schedule();
       },
@@ -300,12 +301,10 @@ export class View implements MountedView {
   }
   /** The elements around a node in the host. */
   #path(node: Node) {
-    const path: HTMLElement[] = [];
-    let el = node.nodeType === 1 ? (node as Element) : node.parentElement;
-    for (; el && el !== this.host; el = parent(el)) {
-      path.push(el as HTMLElement);
-    }
-    return path;
+    return trail(
+      node.nodeType === 1 ? (node as Element) : node.parentElement,
+      this.host
+    );
   }
   project() {
     const review = this.hooks.review?.();
@@ -618,12 +617,12 @@ export class View implements MountedView {
   /** Paints highlights over the rows, and tells those who place something next to them. */
   #show() {
     if (this.composing) return;
-    if (!this.#blurred) {
-      this.paint.paint(
-        this.#decorations,
-        active(this.host) ? this.range : null
-      );
-    }
+    this.paint.paint(
+      this.#blurred
+        ? this.#decorations.filter((d) => d.kind === 'find')
+        : this.#decorations,
+      active(this.host) ? this.range : null
+    );
     if (!this.#drawing) this.notify();
   }
   /** WebKit retains stale selection paint when folds inside the range open during a drag. */

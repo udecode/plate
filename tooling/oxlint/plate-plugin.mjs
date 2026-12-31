@@ -29,6 +29,7 @@ import {
   effectRafLoopNeedsCancel,
   noCloneOnValueChange,
   noHooklessUseFunction,
+  noHotPathFullScan,
   noInlineHydrationFlag,
   noUnreasonedStateSync,
   noUnscopedHeavySelector,
@@ -147,6 +148,12 @@ const PLATE_TEXT_GUARDS = {
   'no-fixed-sleep': (t) =>
     t.includes('waitForTimeout') || t.includes('setTimeout'),
   'no-hookless-use-function': (t) => PLATE_HOOK_NAME_RE.test(t),
+  'no-hot-path-full-scan': (t) =>
+    t.includes('valueOf') ||
+    t.includes('allBlocks') ||
+    t.includes('visitBlocks') ||
+    t.includes('.toJSON') ||
+    t.includes('.nodes'),
   'no-inline-hydration-flag': (t) => t.includes('useSyncExternalStore'),
   'no-list-landing-copy': (t) => t.includes('listType'),
   'no-low-value-comments': (t) => t.includes('//') || t.includes('/*'),
@@ -318,6 +325,10 @@ export default {
       'no-hookless-use-function',
       noHooklessUseFunction
     ),
+    'no-hot-path-full-scan': withBaseline(
+      'no-hot-path-full-scan',
+      noHotPathFullScan
+    ),
     'no-inline-hydration-flag': withTextGuard(
       'no-inline-hydration-flag',
       noInlineHydrationFlag
@@ -396,7 +407,7 @@ export default {
       noUnreasonedStateSync
     ),
     'no-unscoped-has': withBaseline('no-unscoped-has', noUnscopedHas),
-    'no-unscoped-heavy-selector': withTextGuard(
+    'no-unscoped-heavy-selector': withBaseline(
       'no-unscoped-heavy-selector',
       noUnscopedHeavySelector
     ),

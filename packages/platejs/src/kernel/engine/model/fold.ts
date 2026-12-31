@@ -119,6 +119,16 @@ const withTexts = (op: Op, change: (act: Insert) => Insert): Op => {
     ? op
     : ownOp({ ...op, acts });
 };
+/** Writes in a copy of one list, because others read the old one. */
+function note<T>(
+  lists: Map<string, Sorted<T>>,
+  [writer, at]: Token,
+  value: T
+): void {
+  const list = lists.get(writer)?.fork() ?? ordered<T>();
+  list.set(at, value);
+  lists.set(writer, list);
+}
 export class Fold implements Run {
   readonly schema;
   base;
@@ -315,15 +325,6 @@ export class Fold implements Run {
     const facts = new Map(this.base.facts);
     const told = new Map(this.base.told);
     const weave = weaves[root]?.fork() ?? Weave.of('', 0, 0);
-    const note = <T>(
-      lists: Map<string, Sorted<T>>,
-      [writer, at]: Token,
-      value: T
-    ) => {
-      const list = lists.get(writer)?.fork() ?? ordered<T>();
-      list.set(at, value);
-      lists.set(writer, list);
-    };
     for (const [init, isNew] of spans) {
       if (isNew) weave.insert(weave.spans.last()?.key ?? null, init);
       const { writer, hidden } = init;
@@ -494,10 +495,7 @@ export class Fold implements Run {
     for (const each of sent) {
       const op = this.#placed(each);
       ops.push(op);
-      const [writer, clock] = partsOf(op.id);
-      const list = suggested.get(writer)?.fork() ?? ordered();
-      list.set(clock, { op, proposal: id, order, by });
-      suggested.set(writer, list);
+      note(suggested, partsOf(op.id), { op, proposal: id, order, by });
     }
     if (!ops.every(({ acts }) => acts.every((act) => this.#knows(act)))) {
       throw new RefusedError('missing', 'It names something unknown');
@@ -1040,7 +1038,7 @@ export class Fold implements Run {
       lines[root] = {
         ...must(lines[root]),
         tree: loom.tree,
-        weave: loom.settled,
+        weave: loom.before,
       };
     }
     for (const [root, line] of Object.entries(lines)) {

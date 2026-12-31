@@ -1,5 +1,4 @@
 import {
-  allBlocks,
   type Block,
   type Editor,
   type EditorState,
@@ -17,6 +16,7 @@ import {
   selectionOf,
   type StateStore,
   type Transaction,
+  visitBlocks,
   widthOf,
 } from '../../core';
 import { nodePlainText } from '../../interchange/json-helpers';
@@ -124,7 +124,10 @@ export const readLive = (
   const { nodes, version } = live;
   if (target === editor && version === docVersion) return live;
   DOCUMENTS.set(editor, roots.set(rootKey, live));
-  const nextBlocks = allBlocks(target, root);
+  const nextBlocks: Block[] = [];
+  visitBlocks(target, root, (block) => {
+    nextBlocks.push(block);
+  });
   const count = nextBlocks.length;
   let from = 0;
   let to = count;
@@ -152,7 +155,7 @@ export const readLive = (
   } else {
     live.nodes = nodes.slice(0, from).concat(fresh, nodes.slice(end));
   }
-  live.blocks = [...nextBlocks];
+  live.blocks = nextBlocks;
   for (const index of others) live.stale.add(live.nodes[index] ?? null);
   live.version = target === editor ? docVersion : -1;
   return live;

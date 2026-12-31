@@ -1,13 +1,9 @@
 import { type Base, type Fact, Homes, hiddenIn } from '../engine/model/core';
-import type {
-  Decision,
-  Part as ProposalPart,
-  Proposal,
-} from '../engine/model/dependencies';
+import type { Proposal } from '../engine/model/dependencies';
 import type { Doc, RootId } from '../engine/model/doc';
 import { must } from '../engine/model/loom-helpers';
-import { ownOp } from '../engine/model/op';
-import { Names as Dictionary, Roster, Rows } from '../engine/model/persistent';
+import { Names as Dictionary, Roster } from '../engine/model/persistent';
+import { type ProposalJSON, proposalOf } from '../engine/model/save';
 import { KEPT } from '../engine/model/settle';
 import { type Page, Sorted } from '../engine/model/sorted';
 import {
@@ -346,21 +342,10 @@ export class Shelf {
     const closed = dictionary<true>();
     const proposals: Proposal[] = [];
     for (let count = top.u(); count; count -= 1) {
-      const held = page(topId(), (input) => {
-        const data = input.json() as Pick<Proposal, 'id' | 'author'> & {
-          parts: readonly ProposalPart[];
-        };
-        const proposal: Proposal = {
-          id: data.id,
-          author: data.author,
-          status: 'pending',
-          decisions: Rows.of<Decision>(),
-          parts: Rows.of(
-            data.parts.map((part) => ({ ...part, ops: part.ops.map(ownOp) }))
-          ),
-        };
-        return { proposal, place: null };
-      });
+      const held = page(topId(), (input) => ({
+        proposal: proposalOf(input.json() as ProposalJSON),
+        place: null,
+      }));
       this.#proposals.set(held.proposal, held);
       proposals.push(held.proposal);
     }

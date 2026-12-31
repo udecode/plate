@@ -1,9 +1,10 @@
 import {
+  type Block,
   type DocumentJSON,
   type Editor,
   type Plugin,
-  allBlocks,
   setProps,
+  visitBlocks,
 } from '../../../core';
 import { throwIfDocxAborted } from '../../internal/abort';
 import {
@@ -189,22 +190,18 @@ const namedRootDiagnostics = (
     }));
 
 const refreshPagedBookmarks = (editor: Editor): void => {
-  const blocks = allBlocks(editor);
+  const captions: Block[] = [];
   const taken = new Set<string>();
-  for (const b of blocks) {
-    if (
-      typeof b.node.bookmark === 'string' &&
-      isValidUserBookmarkSlug(b.node.bookmark)
-    ) {
-      taken.add(b.node.bookmark);
+  visitBlocks(editor, undefined, (block) => {
+    const { bookmark, type } = block.node;
+    if (typeof bookmark === 'string' && isValidUserBookmarkSlug(bookmark)) {
+      taken.add(bookmark);
     }
-  }
+    if (type === 'inlineCaption') captions.push(block);
+  });
   const counters: Record<string, number> = {};
-  const updates: Array<
-    Readonly<{ key: (typeof blocks)[number]['key']; slug: string }>
-  > = [];
-  for (const b of blocks) {
-    if (b.node.type !== 'inlineCaption') continue;
+  const updates: Array<Readonly<{ key: Block['key']; slug: string }>> = [];
+  for (const b of captions) {
     const kind =
       typeof b.node.captionKind === 'string' ? b.node.captionKind : 'figure';
     counters[kind] = (counters[kind] ?? 0) + 1;

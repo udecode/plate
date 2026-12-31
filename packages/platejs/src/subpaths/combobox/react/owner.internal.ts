@@ -1,13 +1,13 @@
 import type React from 'react';
 
 import {
-  allBlocks,
   blockOf,
   deleteRange,
   type Editor,
   ends,
   insertText,
   isCollapsed,
+  lastBlock,
   point,
   type Point,
   rangeOf,
@@ -275,7 +275,7 @@ export class ComboboxOwner {
 
     let caret = this.currentCaret();
     if (!caret) {
-      const last = allBlocks(this.view).at(-1);
+      const last = lastBlock(this.view);
       if (!last) return false;
       caret = point(last.end, last.root);
       this.view.update((tx) => select(tx, caret), { save: false });

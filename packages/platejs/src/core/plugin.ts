@@ -63,6 +63,7 @@ export interface PluginHandle<
 /** Definition object passed to `definePlugin` declaring key, options, dependencies, and facets. */
 export interface PluginSpec<O extends object, B extends readonly Plugin[]> {
   readonly key: string;
+  /** Defaults of its options. Plain objects and arrays in them are copied and frozen, here and in `configure`. */
   readonly options?: O;
   /** Plugins it brings along. They come before it. */
   readonly requires?: ReadonlyArray<DefinitionNode | ConfiguredNode>;
@@ -89,14 +90,14 @@ export function definePlugin<
   > = {
     kind: 'plugin',
     key: spec.key,
-    defaultOptions: spec.options ?? ({} as O),
-    requires: spec.requires ?? [],
+    defaultOptions: fixedOptions(spec.options ?? ({} as O), spec.key),
+    requires: Object.freeze([...(spec.requires ?? [])]),
     build: spec.build,
     configure: (options) => ({
       kind: 'configured',
       key: spec.key,
       plugin,
-      options,
+      options: fixedOptions(options, spec.key),
     }),
   };
   return plugin;
@@ -125,53 +126,45 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> => {
   return proto === Object.prototype || proto === null;
 };
 
-/** An array or a plain object that a compilation read, with what it held then. */
-interface Held {
-  readonly source: Record<string, unknown>;
-  readonly keys: readonly string[];
-  readonly values: readonly unknown[];
-}
 /**
- * Lists what somebody can still write to in a value, however deep. Each object is in the list once, so a check of the
- * list needs no walk.
+ * A frozen copy of options. A plugin is put together once for all editors, so what it was given cannot change later.
+ * Only data is copied. An object with functions, a component or an instance of a class stays the object it is.
  */
-const hasAccessor = (
-  source: Record<string, unknown>,
-  keys: readonly string[]
-): boolean =>
-  keys.some((key) => {
-    const desc = Object.getOwnPropertyDescriptor(source, key);
-    return desc !== undefined && ('get' in desc || 'set' in desc);
-  });
-const hold = (value: unknown, seen: Set<unknown>, held: Held[]): void => {
-  if (seen.has(value) || !(Array.isArray(value) || isPlainObject(value))) {
-    return;
-  }
-  seen.add(value);
-  const source = value as Record<string, unknown>;
-  const keys = Object.keys(source);
-  const values = Object.values(source);
-  if (!Object.isFrozen(source) || hasAccessor(source, keys)) {
-    held.push({ source, keys, values });
-  }
-  for (const inner of values) hold(inner, seen, held);
-};
-const isUnchanged = ({ source, keys, values }: Held): boolean => {
-  // The keys of an array would be made as texts first. Most of what is held are short arrays.
-  if (Array.isArray(source)) {
-    return (
-      source.length === values.length &&
-      values.every((value, i) => Object.is(source[i], value))
-    );
-  }
-  const now = Object.keys(source);
-  if (now.length !== keys.length) return false;
-  for (let i = 0; i < now.length; i += 1) {
-    const key = now[i];
-    if (key !== keys[i] || !Object.is(source[key], values[i])) return false;
-  }
-  return true;
-};
+function fixedOptions<O extends object>(options: O, plugin: string): O {
+  const copies = new Map<object, object>();
+  const copy = <T extends object>(value: T, path: string): T => {
+    const out: T = Array.isArray(value)
+      ? []
+      : Object.create(Object.getPrototypeOf(value));
+    copies.set(value, out);
+    for (const [name, own] of propertiesOf(value)) {
+      const at = `${path}${String(name)}`;
+      if (!('value' in own)) {
+        throw new TypeError(
+          `Option "${at}" of plugin "${plugin}" is a getter, and options are read once. Pass its value, or a function to call later.`
+        );
+      }
+      const held: unknown = own.value;
+      Object.defineProperty(out, name, {
+        ...own,
+        value: isData(held) ? (copies.get(held) ?? copy(held, `${at}.`)) : held,
+      });
+    }
+    return Object.freeze(out);
+  };
+  return copy(options, '');
+}
+/** Its own properties, without a read of any. The length of an array and names that are symbols are among them. */
+const propertiesOf = (value: object) =>
+  Reflect.ownKeys(value).map(
+    (name) =>
+      [name, Object.getOwnPropertyDescriptor(value, name) ?? {}] as const
+  );
+const isData = (value: unknown): value is object =>
+  Array.isArray(value) ||
+  (isPlainObject(value) &&
+    !('$$typeof' in value) &&
+    !propertiesOf(value).some(([, own]) => typeof own.value === 'function'));
 
 const sameValue = (
   a: unknown,
@@ -192,8 +185,8 @@ const sameValue = (
     return true;
   }
   if (isPlainObject(a) && isPlainObject(b)) {
-    const keysA = Object.keys(a);
-    const keysB = Object.keys(b);
+    const keysA = Reflect.ownKeys(a) as string[];
+    const keysB = Reflect.ownKeys(b);
     if (keysA.length !== keysB.length) return false;
     const tracked = seen ?? new WeakMap<object, WeakSet<object>>();
     let pairs = tracked.get(a);
@@ -234,16 +227,11 @@ const extendsPlugin = (
 
 const flat = (input: readonly Plugin[]): readonly PluginNode[] =>
   input.flatMap((item) => (isList(item) ? flat(item) : [item]));
-interface Compilation {
-  /** Every options object and dependency list read during compilation, and all that is in them. */
-  readonly watched: readonly Held[];
-  readonly compiled: CompiledPlugins;
-}
 /**
  * The last compilation that ended with a plugin. Callers build a new list for each editor around the same plugins, so
  * the list itself names nothing.
  */
-const compilations = new WeakMap<PluginNode, Compilation>();
+const compilations = new WeakMap<PluginNode, CompiledPlugins>();
 /**
  * Puts plugins in order and reads what they provide. Lists of the same plugins with the same options share one result,
  * so `build` keeps no state: what belongs to one editor goes into a store or a `WeakMap` by editor.
@@ -253,17 +241,16 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
   const last = input.at(-1);
   const known = last && compilations.get(last);
   if (
-    known?.compiled.input.length === input.length &&
-    input.every((item, i) => item === known.compiled.input[i]) &&
-    known.watched.every(isUnchanged)
+    known?.input.length === input.length &&
+    input.every((item, i) => item === known.input[i])
   ) {
-    return known.compiled;
+    return known;
   }
-  const result = compile(input);
-  if (last) compilations.set(last, result);
-  return result.compiled;
+  const compiled = compile(input);
+  if (last) compilations.set(last, compiled);
+  return compiled;
 }
-function compile(input: readonly Plugin[]): Compilation {
+function compile(input: readonly PluginNode[]): CompiledPlugins {
   /** One walk over all plugins. A plugin can configure one before it, so its options come from the walk before. */
   const walk = (settled: ReadonlyMap<string, Options>) => {
     const plugins = new Map<string, Set<PluginHandle>>();
@@ -273,22 +260,16 @@ function compile(input: readonly Plugin[]): Compilation {
     const options = new Map<string, Options>();
     const facets = new Map<unknown, FacetNode[]>();
     const keys = new Set<string>();
-    const watched: Held[] = [];
-    const seen = new Set<unknown>();
-    const watch = (source: unknown) => {
-      hold(source, seen, watched);
-    };
     const syncOptions = (key: string): Options => {
-      const merged: Record<string, unknown> = {
+      const merged: Options = Object.freeze({
         ...defaults.get(key),
         ...explicit.get(key),
-      };
+      });
       options.set(key, merged);
       return merged;
     };
     const visit = (item: Plugin): void => {
       if (isList(item)) {
-        watch(item);
         item.forEach(visit);
         return;
       }
@@ -314,7 +295,6 @@ function compile(input: readonly Plugin[]): Compilation {
         }
       }
       if (isConfigured) {
-        watch(item.options);
         const overrides = explicit.get(key) ?? {};
         for (const [name, value] of Object.entries(item.options)) {
           if (value !== undefined) overrides[name] = value;
@@ -326,15 +306,13 @@ function compile(input: readonly Plugin[]): Compilation {
         return;
       }
       visited.add(plugin);
-      watch(plugin.defaultOptions);
-      watch(plugin.requires);
       if (family) family.add(plugin);
       else plugins.set(key, new Set([plugin]));
-      const preview: Record<string, unknown> = {
+      const preview: Options = Object.freeze({
         ...defaults.get(key),
         ...plugin.defaultOptions,
         ...explicit.get(key),
-      };
+      });
       const initial = settled.get(key) ?? preview;
       if (initial.enabled === false) {
         options.set(key, preview);
@@ -353,13 +331,7 @@ function compile(input: readonly Plugin[]): Compilation {
       plugin.build({ options: now }).forEach(visit);
     };
     input.forEach(visit);
-    return {
-      plugins,
-      options,
-      facets,
-      keys,
-      watched,
-    };
+    return { plugins, options, facets, keys };
   };
 
   let settled: ReadonlyMap<string, Options> = new Map();
@@ -373,7 +345,7 @@ function compile(input: readonly Plugin[]): Compilation {
     settled = pass.options;
     pass = walk(settled);
   }
-  const { plugins, options, facets, keys, watched } = pass;
+  const { plugins, options, facets, keys } = pass;
   for (const key of keys) {
     for (const handle of plugins.get(key) ?? []) {
       for (const needed of handle.requires) {
@@ -400,6 +372,6 @@ function compile(input: readonly Plugin[]): Compilation {
       return values.get(token) as Out;
     },
   };
-  return { compiled, watched };
+  return compiled;
 }
 const isList = (item: Plugin): item is readonly Plugin[] => Array.isArray(item);

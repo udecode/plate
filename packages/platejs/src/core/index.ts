@@ -187,12 +187,14 @@ export {
   elementOf,
   ends,
   findAbove,
+  firstBlock,
   flatText,
   hasEdits,
   innerText,
   isCollapsed,
   isInline,
   isTextblock,
+  lastBlock,
   marksAt,
   nodeOf,
   point,
@@ -203,6 +205,7 @@ export {
   span,
   textOf,
   valueOf,
+  visitBlocks,
   widthOf,
 } from './read';
 export { editorOf, type Reader, stateOf } from './reader';

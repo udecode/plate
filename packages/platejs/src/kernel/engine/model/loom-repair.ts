@@ -3,7 +3,7 @@ import {
   birthOf,
   isExtraAt,
   lineAt,
-  mateOf,
+  matesOf,
   namesOf,
   wrapsAt,
 } from './core';
@@ -427,10 +427,7 @@ function shellItem(
   const line = lineAt(host.run, host.root, token);
   const half = head !== undefined && head.id !== line;
   const by = namesOf(host.run, how.by, token);
-  const mates = by.flatMap((name) => {
-    const mate = mateOf(host.run, name, token);
-    return mate ? [[name, mate] as const] : [];
-  });
+  const mates = matesOf(host.run, by, token);
   const joins = mates.filter(([name, mate]) => {
     const other = partsOf(mate);
     return head

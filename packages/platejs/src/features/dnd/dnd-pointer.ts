@@ -1,5 +1,4 @@
 import {
-  allBlocks,
   allowsTransfer,
   chainAt,
   type Editor,
@@ -14,6 +13,7 @@ import {
   selectionOf,
   span,
 } from '../../core';
+import { textblockOf } from '../../core/read';
 import {
   domEvents,
   focusEditor,
@@ -104,16 +104,14 @@ const resolveTopLevelBlockKey = (
 ): readonly [NodeKey, HTMLElement] | null => {
   let cur = mounted.closest(target);
   if (!cur) return null;
-  const blocks = allBlocks(mounted.editor.state, mounted.root);
-  const topKeys = new Set(
-    blocks
-      .filter(
-        (b) =>
-          chainAt(mounted.editor.state, point(b.start, b.root)).length === 1
-      )
-      .map((b) => b.key)
-  );
-  while (cur && !topKeys.has(cur[0])) {
+  const { state } = mounted.editor;
+  const isTop = (key: NodeKey): boolean => {
+    const block = textblockOf(state, key);
+    return (
+      !!block && chainAt(state, point(block.start, block.root)).length === 1
+    );
+  };
+  while (cur && !isTop(cur[0])) {
     const parent = cur[1].parentElement;
     if (!parent || !mounted.host.contains(parent)) break;
     const next = mounted.closest(parent);

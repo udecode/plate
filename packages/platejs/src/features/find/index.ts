@@ -31,14 +31,24 @@ import {
   type Transaction,
   widthOf,
 } from '../../core';
+import { viewFacet } from '../../core/mounted';
 import { selectionRoot } from '../../core/tree-selection';
 import {
+  assertSafeSearchRegex,
+  expandSearchReplacement,
+} from '../../search/text';
+import {
+  CURRENT_HIGHLIGHT,
+  MATCH_HIGHLIGHT,
+  paintsMatches,
+  startPainting,
+} from './paint';
+
+export {
   applyPreserveCase,
   assertSafeSearchRegex,
   expandSearchReplacement,
-} from '../../search';
-
-export { applyPreserveCase, assertSafeSearchRegex, expandSearchReplacement };
+} from '../../search/text';
 
 type Decoration =
   ReturnType<DecorationEntry['decorate']> extends Iterable<infer D> ? D : never;
@@ -105,13 +115,10 @@ const toQuery = (query: string, opts?: FindOptions): Query => ({
   wholeWord: Boolean(opts?.wholeWord),
 });
 
-interface FindHit {
-  readonly groups?: ReadonlyArray<string | undefined>;
+interface FindHit extends Omit<FindSearchMatch, 'anchor' | 'focus'> {
   readonly key: NodeKey;
   readonly match: FindMatch;
-  readonly namedGroups?: Readonly<Record<string, string | undefined>>;
   readonly range: Span;
-  readonly text: string;
 }
 
 type FindController = ReturnType<typeof createFindController>;
@@ -320,12 +327,11 @@ function isRangeWritable(
   range: Span
 ): boolean {
   if (!allowsTransfer(state, 'cut', range)) return false;
-  const checks = facet(editor, contributionFacet)
-    .filter(
-      (item) =>
-        item.id === 'content.non-writable' && typeof item.value === 'function'
-    )
-    .map((item) => item.value as (node: ElementNode) => unknown);
+  const checks = facet(editor, contributionFacet).flatMap(({ id, value }) =>
+    id === 'content.non-writable' && typeof value === 'function'
+      ? (value as (node: ElementNode) => unknown)
+      : []
+  );
   if (checks.length === 0) return true;
   for (const entry of state.doc.nodes(range)) {
     const node = entry[2];
@@ -346,8 +352,7 @@ const CURRENT =
     tag: 'mark',
   });
 
-function revealActiveMatch(editor: Editor, match: FindMatch | null): void {
-  if (!match) return;
+function revealActiveMatch(editor: Editor, match: FindMatch): void {
   for (const { id, value } of facet(editor, contributionFacet)) {
     if (id === 'dom.revealTarget' && typeof value === 'function') {
       (value as (ed: Editor, range: Span) => void)(editor, match.range);
@@ -362,12 +367,7 @@ function createFindController(editor: Editor) {
   ) as unknown as StateStore<FindPluginState>;
   const observers = new Set<() => void>();
 
-  let options: Query = {
-    caseSensitive: store.get('caseSensitive') ?? false,
-    query: store.get('query') ?? '',
-    regexp: store.get('regexp') ?? false,
-    wholeWord: store.get('wholeWord') ?? false,
-  };
+  let options = toQuery(store.get('query'), store.get());
   /** Null while the query is new or wrong. */
   let pattern: RegExp | null = null;
   let scan: Scan | null = null;
@@ -401,11 +401,10 @@ function createFindController(editor: Editor) {
         : Math.max(0, Math.min(nextHits.length - 1, nextIndex));
     lastError = error;
     if (bump) version += 1;
-    const activeMatch = matchList[activeIndex] ?? null;
     store.set({
       ...options,
       activeIndex,
-      activeMatch,
+      activeMatch: matchList[activeIndex] ?? null,
       count: matchList.length,
       error: lastError,
       version,
@@ -421,39 +420,21 @@ function createFindController(editor: Editor) {
     try {
       scan = scanNow(editor.state);
       const nextHits = hitsOf(scan);
-      let nextIndex = -1;
-      if (nextHits.length > 0) {
-        const prev = reset ? undefined : hits[activeIndex];
-        const byIdIdx = prev
-          ? nextHits.findIndex((h) => h.match.id === prev.match.id)
-          : -1;
-        nextIndex = reset
-          ? 0
-          : byIdIdx >= 0
-            ? byIdIdx
-            : Math.min(Math.max(0, activeIndex), nextHits.length - 1);
-      }
-      publish(nextHits, nextIndex, null, true);
+      const last = reset ? -1 : activeIndex;
+      const id = hits[last]?.match.id;
+      const index = nextHits.findIndex(({ match }) => match.id === id);
+      publish(nextHits, index === -1 ? last : index, null, true);
     } catch (error) {
       scan = null;
-      publish(
-        [],
-        -1,
-        error instanceof Error ? error : new Error(String(error)),
-        true
-      );
+      const reason = error instanceof Error ? error : new Error(String(error));
+      publish([], -1, reason, true);
     }
   };
 
   const search = (query: string, opts?: FindOptions) => {
-    const next = toQuery(query, opts);
-    const changed =
-      next.query !== options.query ||
-      next.caseSensitive !== options.caseSensitive ||
-      next.wholeWord !== options.wholeWord ||
-      next.regexp !== options.regexp;
-    options = next;
-    rescan(changed);
+    const last = JSON.stringify(options);
+    options = toQuery(query, opts);
+    rescan(JSON.stringify(options) !== last);
     notify();
   };
 
@@ -463,7 +444,7 @@ function createFindController(editor: Editor) {
     }
     publish(hits, index, lastError, false);
     notify();
-    revealActiveMatch(editor, matchList[index] ?? null);
+    revealActiveMatch(editor, matchList[index]);
     return true;
   };
 
@@ -475,17 +456,13 @@ function createFindController(editor: Editor) {
   ): number => {
     if (!options.query) return 0;
     let changed = 0;
-    let nextAfter: { readonly pos: number; readonly root: string } | null =
-      null;
+    let end = 0;
+    let endRoot: string | undefined;
     const run = (tx: Transaction) => {
       const liveHits = hitsOf(scanNow(tx.state));
-      if (liveHits.length === 0) return;
-      const currentIdx = Math.max(
-        0,
-        Math.min(liveHits.length - 1, activeIndex)
-      );
-      const targets = all ? [...liveHits].reverse() : [liveHits[currentIdx]];
-      for (const hit of targets) {
+      const current = liveHits[Math.max(0, activeIndex)] ?? liveHits.at(-1);
+      if (!current) return;
+      for (const hit of all ? [...liveHits].reverse() : [current]) {
         const text = expandSearchReplacement(hit, replacement, {
           ...opts,
           regexp: options.regexp,
@@ -498,12 +475,8 @@ function createFindController(editor: Editor) {
         }
         const { from, to, root } = ends(hit.range);
         replace(tx, from, to, root, text ? [{ text }] : []);
-        if (!all) {
-          nextAfter = {
-            pos: from + text.length,
-            root: normalizeRootKey(root) ?? 'main',
-          };
-        }
+        end = from + text.length;
+        endRoot = normalizeRootKey(root);
         changed += 1;
       }
     };
@@ -512,53 +485,53 @@ function createFindController(editor: Editor) {
       return 0;
     }
     if (!all && matchList.length > 0) {
-      if (changed > 0 && nextAfter !== null) {
-        const after: { readonly pos: number; readonly root: string } =
-          nextAfter;
-        const nextIdx = matchList.findIndex((m) => {
-          const me = ends(m.range);
-          return (
-            (normalizeRootKey(me.root) ?? 'main') === after.root &&
-            me.from >= after.pos
-          );
-        });
-        const targetIdx = nextIdx !== -1 ? nextIdx : 0;
-        if (targetIdx !== activeIndex) setActiveIndex(targetIdx);
-      } else if (changed === 0) {
-        setActiveIndex((activeIndex + 1) % matchList.length);
+      const next = changed
+        ? matchList.findIndex(({ range }) => {
+            const { from, root } = ends(range);
+            return normalizeRootKey(root) === endRoot && from >= end;
+          })
+        : (activeIndex + 1) % matchList.length;
+      if (!changed || Math.max(0, next) !== activeIndex) {
+        setActiveIndex(Math.max(0, next));
       }
     }
     return changed;
   };
 
   return {
-    decorate: (visible: readonly Span[]): readonly Decoration[] => {
+    decorate: (
+      visible: readonly Span[],
+      isPainted: boolean
+    ): readonly Decoration[] => {
       if (hits.length === 0) return [];
       const activeMatch = matchList[activeIndex] ?? null;
-      const ranges =
-        visible.length > 0 ? visible : [span(0, editor.doc.size())];
+      const all = visible.length > 0 ? visible : [span(0, editor.doc.size())];
+      const shown = all.map(ends);
       const out: Decoration[] = [];
       for (const hit of hits) {
-        const he = ends(hit.range);
-        const isVisible = ranges.some((v) => {
-          const ve = ends(v);
-          return ve.root === he.root && he.to >= ve.from && he.from <= ve.to;
-        });
-        if (!isVisible) continue;
+        const { from, to, root } = ends(hit.range);
+        if (
+          !shown.some((v) => v.root === root && to >= v.from && from <= v.to)
+        ) {
+          continue;
+        }
         const isActive = activeMatch === hit.match;
-        out.push(
-          {
-            highlight: isActive ? 'editor-search-current' : 'editor-search',
+        if (isPainted) {
+          out.push({
+            highlight: isActive ? CURRENT_HIGHLIGHT : MATCH_HIGHLIGHT,
             key: hit.match.id,
             kind: 'find',
             range: hit.range,
-          },
-          {
+          });
+        }
+        // The active match is an element everywhere, for what has to find it on the page, such as a scroll to it.
+        if (isActive || !isPainted) {
+          out.push({
             kind: 'mark',
             range: hit.range,
             spec: isActive ? CURRENT : MATCH,
-          }
-        );
+          });
+        }
       }
       return out;
     },
@@ -572,12 +545,11 @@ function createFindController(editor: Editor) {
         null,
         () => (localSeq += 1)
       );
-      return hitsOf(all).map((hit) => ({
-        anchor: hit.range.anchor,
-        focus: hit.range.focus,
-        ...(hit.groups && { groups: hit.groups }),
-        ...(hit.namedGroups && { namedGroups: hit.namedGroups }),
-        text: hit.text,
+      return hitsOf(all).map(({ groups, namedGroups, range, text }) => ({
+        ...range,
+        ...(groups && { groups }),
+        ...(namedGroups && { namedGroups }),
+        text,
       }));
     },
     getQuery: () => options.query,
@@ -616,16 +588,7 @@ function createFindController(editor: Editor) {
       // An undo of several edits lists no steps, so the documents have to tell.
       if (options.query && before.doc !== after.doc) rescan(false);
     },
-    replace: (
-      replacement: string,
-      opts?: FindReplaceOptions,
-      activeTx?: Transaction
-    ) => applyReplace(replacement, opts, false, activeTx) > 0,
-    replaceAll: (
-      replacement: string,
-      opts?: FindReplaceOptions,
-      activeTx?: Transaction
-    ) => applyReplace(replacement, opts, true, activeTx),
+    replace: applyReplace,
     search,
     select: (activeTx?: Transaction) => {
       const active = matchList[activeIndex];
@@ -665,13 +628,10 @@ export const FindPlugin = definePlugin<FindPluginOptions>({
         initialState: (): FindPluginState => ({
           activeIndex: -1,
           activeMatch: null,
-          caseSensitive: options.caseSensitive ?? false,
           count: 0,
           error: null,
-          query: options.query ?? '',
-          regexp: options.regexp ?? false,
           version: 0,
-          wholeWord: options.wholeWord ?? false,
+          ...toQuery(options.query ?? '', options),
         }),
         key: 'find',
       }),
@@ -692,11 +652,17 @@ export const FindPlugin = definePlugin<FindPluginOptions>({
         },
       }),
       provide(decorationFacet, {
-        decorate: ({ editor, visible }) =>
-          FIND_RUNTIMES.get(editor)?.decorate(visible) ?? [],
+        decorate: ({ editor, scope, visible }) =>
+          FIND_RUNTIMES.get(editor)?.decorate(visible, paintsMatches(scope)) ??
+          [],
         observe: ({ editor, refresh }) =>
           FIND_RUNTIMES.get(editor)?.observe(refresh) ?? (() => {}),
         pluginKey: 'find',
+      }),
+      provide(viewFacet, (mounted) => {
+        // The view drew itself before this. Matches it has from then are marks.
+        const isLate = FIND_RUNTIMES.get(mounted.editor)?.matches().length;
+        if (startPainting(mounted) && isLate) mounted.view.decorate();
       }),
     ];
     if (options.component != null) {
@@ -761,7 +727,7 @@ export const findReplace = (
   opts?: FindReplaceOptions
 ): boolean => {
   const { ctrl, tx } = writableController(target);
-  return ctrl.replace(replacement, opts, tx);
+  return ctrl.replace(replacement, opts, false, tx) > 0;
 };
 
 /** Replaces every search match on `target` and returns the number of replacements applied. */
@@ -771,7 +737,7 @@ export const findReplaceAll = (
   opts?: FindReplaceOptions
 ): number => {
   const { ctrl, tx } = writableController(target);
-  return ctrl.replaceAll(replacement, opts, tx);
+  return ctrl.replace(replacement, opts, true, tx);
 };
 
 /** Selects the active search match range in `target`. */

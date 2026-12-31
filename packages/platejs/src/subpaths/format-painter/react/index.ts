@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect } from 'react';
 
 import {
-  allBlocks,
   definePlugin,
+  firstBlock,
+  lastBlock,
   point,
   rangeOf,
   selectionOf,
@@ -132,14 +133,13 @@ function useFormatPainter(
             const range = rangeOf(selectionOf(editor));
             if (range) {
               const rangeRoot = selectionRoot(range);
-              const blocks = allBlocks(editor, rangeRoot);
               const pos = host.compareDocumentPosition(domSel.focusNode);
               const edgeBlock =
                 pos & host.DOCUMENT_POSITION_FOLLOWING
-                  ? blocks.at(-1)
+                  ? lastBlock(editor, rangeRoot)
                   : pos & host.DOCUMENT_POSITION_PRECEDING
-                    ? blocks[0]
-                    : undefined;
+                    ? firstBlock(editor, rangeRoot)
+                    : null;
               if (edgeBlock) {
                 const edgePos =
                   pos & host.DOCUMENT_POSITION_FOLLOWING

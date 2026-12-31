@@ -6,7 +6,6 @@ import {
 } from 'react';
 
 import {
-  allBlocks,
   definePlugin,
   type Editor,
   type ElementNode,
@@ -16,6 +15,7 @@ import {
   isTextblock,
   isTextNode,
   type NodeJSON,
+  visitBlocks,
 } from '../../../core';
 import { resolveDOMNode } from '../../../dom';
 import {
@@ -88,11 +88,11 @@ function syncNonPrintingBlockWidgets(
   const ownerDoc = host.ownerDocument;
   const { state } = editor;
 
-  for (const block of allBlocks(state)) {
+  visitBlocks(state, undefined, (block) => {
     const node: NodeJSON = block.node;
-    if (!isElementNode(node) || isInline(state, node)) continue;
+    if (!isElementNode(node) || isInline(state, node)) return;
     const domEl = resolveDOMNode(editor, block.key);
-    if (!domEl) continue;
+    if (!domEl) return;
 
     const breakEl = getNonPrintingBreakElementKind(node, symbols);
     if (breakEl) {
@@ -105,7 +105,7 @@ function syncNonPrintingBlockWidgets(
           createZeroHeightBreakWidget(ownerDoc, breakEl.kind, breakEl.label)
         );
       }
-      continue;
+      return;
     }
 
     if (
@@ -120,7 +120,7 @@ function syncNonPrintingBlockWidgets(
     }
 
     if (state.schema.nodes[node.type]?.void || !isTextblock(state, node.type)) {
-      continue;
+      return;
     }
 
     if (
@@ -128,7 +128,7 @@ function syncNonPrintingBlockWidgets(
         '[data-editor-decoration-widget][data-non-printing="paragraph"]'
       )
     ) {
-      continue;
+      return;
     }
 
     const pilcrow = ownerDoc.createElement('span');
@@ -149,7 +149,7 @@ function syncNonPrintingBlockWidgets(
     } else {
       domEl.append(pilcrow);
     }
-  }
+  });
 }
 
 function NonPrintingBlockWidgets({ editor, mounted }: SlotProps) {

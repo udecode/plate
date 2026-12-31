@@ -9,12 +9,9 @@ import {
   setProps,
   valueOf,
 } from '../../core';
+import { siblingBlocks } from '../../core/read';
 import { num } from '../../html/engine/list';
-import {
-  indentTargetTypes,
-  lockedIndentTarget,
-  resolveIndentSiblings,
-} from './indent-commands';
+import { indentTargetTypes, lockedIndentTarget } from './indent-commands';
 import { readListMarker } from './numbering';
 
 function listPrefixRule(
@@ -38,18 +35,18 @@ function listPrefixRule(
         1,
         num(block.node.indent) + (block.node.listType ? 0 : 1)
       );
-      const { index, siblings } = resolveIndentSiblings(tx, block);
       let listId =
         typeof block.node.listId === 'string' ? block.node.listId : undefined;
       let levels = block.node.listLevels;
       let joined = Boolean(block.node.listType);
-      for (let i = index - 1; i >= 0 && !joined; i -= 1) {
-        const previous = siblings[i]?.node;
-        if (!previous) break;
+      let isBeside = true;
+      for (const { node: previous } of siblingBlocks(tx.state, block, -1)) {
+        if (joined) break;
         if (!previous.listType) {
           if (start === undefined || previous.children.some(isElementNode)) {
             break;
           }
+          isBeside = false;
           continue;
         }
         if (
@@ -59,7 +56,7 @@ function listPrefixRule(
           break;
         }
         if (
-          i === index - 1 ||
+          isBeside ||
           (start !== undefined &&
             readListMarker(valueOf(tx).children, previous)?.ordinal ===
               start - 1)

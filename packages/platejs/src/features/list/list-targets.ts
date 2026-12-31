@@ -1,13 +1,13 @@
 import {
-  allBlocks,
   type Block,
   blocksIn,
   elementOf,
   type NodeKey,
   type Span,
   type Transaction,
+  visitBlocks,
 } from '../../core';
-import { resolveIndentSiblings } from './indent-commands';
+import { siblingBlocks } from '../../core/read';
 import { normalizeElementListKind } from './markers';
 
 export const resolveListTargetBlocks = (
@@ -50,7 +50,7 @@ export const collectSameListTargets = (
 
   if (targetIds.size > 0) {
     const root = blocks[0]?.root;
-    for (const block of allBlocks(tx, root)) {
+    visitBlocks(tx, root, (block) => {
       const kind = normalizeElementListKind(block.node);
       if (
         kind &&
@@ -59,27 +59,17 @@ export const collectSameListTargets = (
       ) {
         byKey.set(block.key, block);
       }
-    }
+    });
   }
 
   for (const [seed, seedKind] of anonymousSeeds) {
-    const { index, siblings } = resolveIndentSiblings(tx, seed);
-    if (index < 0) continue;
-    const matchesAnon = (cand: Block | undefined): cand is Block =>
-      Boolean(
-        cand &&
-        normalizeElementListKind(cand.node) === seedKind &&
-        !(typeof cand.node.listId === 'string' && cand.node.listId.length > 0)
-      );
-    for (let i = index - 1; i >= 0; i -= 1) {
-      const sib = siblings[i];
-      if (!matchesAnon(sib)) break;
-      byKey.set(sib.key, sib);
-    }
-    for (let i = index + 1; i < siblings.length; i += 1) {
-      const sib = siblings[i];
-      if (!matchesAnon(sib)) break;
-      byKey.set(sib.key, sib);
+    for (const side of [-1, 1] as const) {
+      for (const sibling of siblingBlocks(tx.state, seed, side)) {
+        const { node } = sibling;
+        if (normalizeElementListKind(node) !== seedKind) break;
+        if (typeof node.listId === 'string' && node.listId.length > 0) break;
+        byKey.set(sibling.key, sibling);
+      }
     }
   }
 

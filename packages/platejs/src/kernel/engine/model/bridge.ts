@@ -328,19 +328,17 @@ const recordSets = new WeakMap<
   G3Doc['records'],
   Pick<DocumentJSON, 'records' | 'meta'>
 >();
-function projectRecords(source: G3Doc['records']) {
+const NO_RECORDS = Object.freeze(Object.create(null));
+function projectRecords(
+  source: G3Doc['records']
+): Pick<DocumentJSON, 'records' | 'meta'> {
   const known = recordSets.get(source);
   if (known) return known;
   const records: Record<
     string,
     Record<string, Readonly<Record<string, Json>>>
   > = Object.create(null);
-  let meta: Readonly<Record<string, Json>> | undefined;
   for (const [k, v] of Object.entries(source)) {
-    if (k === META_RECORD_KEY) {
-      meta = v as typeof meta;
-      continue;
-    }
     const parsed = parseRecordKey(k);
     if (!parsed || v === undefined || v === null) continue;
     (records[parsed[0]] ??= Object.create(null))[parsed[1]] = v as Readonly<
@@ -348,6 +346,7 @@ function projectRecords(source: G3Doc['records']) {
     >;
   }
   for (const collection of Object.values(records)) Object.freeze(collection);
+  const meta = source[META_RECORD_KEY] as DocumentJSON['meta'];
   const result = { ...filled('records', records), ...(meta && { meta }) };
   recordSets.set(source, result);
   return result;
@@ -383,10 +382,8 @@ function assertValidPoint(
     invalidPoint();
   }
   const root = toRootId(point.root);
-  const tree = Object.hasOwn(doc.roots, root) ? doc.roots[root] : undefined;
-  if (!tree) {
-    invalidPoint();
-  }
+  if (!Object.hasOwn(doc.roots, root)) invalidPoint();
+  const tree = treeIn(doc, point.root);
   assertBoundary(tree, point.pos);
   return { pos: point.pos, root, tree };
 }
@@ -408,7 +405,7 @@ export function assertValidSpan(
   span: Span
 ): { readonly root: RootId; readonly from: number; readonly to: number } {
   const a = assertValidPoint(doc, span.anchor);
-  const f = span.focus === span.anchor ? a : assertValidPoint(doc, span.focus);
+  const f = assertValidPoint(doc, span.focus);
   if (a.root !== f.root) {
     invalidPoint();
   }
@@ -712,6 +709,8 @@ export function wrapDoc(
       if (!path.length && offset > tree.size) return null;
       return { assoc, pos: pos + offset, ...(root !== undefined && { root }) };
     },
+    records: (collection) =>
+      projectRecords(doc.records).records?.[collection] ?? NO_RECORDS,
     record(collection: string, id: string): Json | undefined {
       return doc.records[recordKey(collection, id)] as Json | undefined;
     },
@@ -919,16 +918,14 @@ function lowerStep(
     if (!shell || 'text' in shell || typeof shell.type !== 'string') {
       refuse('malformed', 'Invalid wrapper');
     }
-    return {
-      g3Steps: [
-        [
-          { from, insert: [opening(shell)], to: from },
-          { from: to, insert: [CLOSE], to },
-        ],
-      ],
-      repair: true,
+    return lowered(
       root,
-    };
+      [
+        { from, insert: [opening(shell)], to: from },
+        { from: to, insert: [CLOSE], to },
+      ],
+      true
+    );
   }
   if (step.kind === 'unwrap') {
     const { from, root, to } = assertValidSpan(doc, step.range);
@@ -940,16 +937,14 @@ function lowerStep(
     if (!isContainer(outer.node) || from !== start || to !== end) {
       invalidPoint();
     }
-    return {
-      g3Steps: [
-        [
-          { from: start, to: start + 1 },
-          { from: end - 1, to: end },
-        ],
-      ],
-      repair: true,
+    return lowered(
       root,
-    };
+      [
+        { from: start, to: start + 1 },
+        { from: end - 1, to: end },
+      ],
+      true
+    );
   }
   return refuse('malformed');
 }

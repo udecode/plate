@@ -7,7 +7,7 @@ import {
   hiddenIn,
   ordered,
 } from './core';
-import type { Decision, Part } from './dependencies';
+import type { Decision, Part, Proposal } from './dependencies';
 import { type DocumentJSON, type RootId, fromJSON, toJSON } from './doc';
 import { applyOp } from './fold';
 import { must } from './loom-helpers';
@@ -21,7 +21,7 @@ import { type SpanInit, Weave } from './weave';
 
 // Sharing a state with a new client
 /** A pending proposal without its past: what counts in it, and no decisions. */
-interface ProposalJSON {
+export interface ProposalJSON {
   readonly id: string;
   readonly author: string;
   readonly parts: readonly Part[];
@@ -87,6 +87,14 @@ export function saveCore(core: Core): CoreJSON {
     ops: [...log.from()].map(({ key, value }) => [key, value]),
   };
 }
+/** A proposal as it was saved. */
+export const proposalOf = ({ id, author, parts }: ProposalJSON): Proposal => ({
+  id,
+  author,
+  status: 'pending',
+  decisions: Rows.of<Decision>(),
+  parts: Rows.of(parts.map((part) => ({ ...part, ops: part.ops.map(ownOp) }))),
+});
 export function loadCore(schema: Schema, json: CoreJSON): Core {
   const { order, floor, spans, proposals: pending, ops } = json;
   const doc = fromJSON(json.doc);
@@ -98,17 +106,7 @@ export function loadCore(schema: Schema, json: CoreJSON): Core {
     weaves[root] = weave;
     lines[root] = { ...must(start.lines[root]), weave };
   }
-  const { proposals, suggested } = suggestions(
-    pending.map(({ id, author, parts }) => ({
-      id,
-      author,
-      status: 'pending' as const,
-      decisions: Rows.of<Decision>(),
-      parts: Rows.of(
-        parts.map((part) => ({ ...part, ops: part.ops.map(ownOp) }))
-      ),
-    }))
-  );
+  const { proposals, suggested } = suggestions(pending.map(proposalOf));
   const closed = json.closed.reduce(
     (names, id) => names.with(id, true),
     Names.empty<true>()

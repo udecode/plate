@@ -1,5 +1,4 @@
 import {
-  allBlocks,
   type Block,
   blockOf,
   contributionFacet,
@@ -8,6 +7,7 @@ import {
   facet,
   isCollapsed,
   type Json,
+  lastBlock,
   type NodeKey,
   point,
   rangeOf,
@@ -17,10 +17,12 @@ import {
   type Span,
   type Transaction,
   valueOf,
+  visitBlocks,
 } from '../../core';
+import { siblingBlocks } from '../../core/read';
 import { num } from '../../html/engine/list';
 import { type BlockUpsertOptions, upsertBlockInTx } from '../basic/block-utils';
-import { lockedIndentTarget, resolveIndentSiblings } from './indent-commands';
+import { lockedIndentTarget } from './indent-commands';
 import {
   collectSameListTargets,
   resolveListTargetBlocks,
@@ -54,8 +56,7 @@ const assignInsertedListId = (
   block: Block,
   listType: 'bulleted' | 'numbered' | 'task'
 ) => {
-  const { index, siblings } = resolveIndentSiblings(tx, block);
-  const previous = index > 0 ? siblings[index - 1] : undefined;
+  const previous = siblingBlocks(tx.state, block, -1).next().value;
   const id =
     previous && normalizeElementListKind(previous.node) === listType
       ? previous.node.listId
@@ -111,29 +112,26 @@ export function createListUpdateActions(ctx: {
       for (const block of blocks) {
         if (lockedIndentTarget(block.node)) continue;
         if (normalizeElementListKind(block.node) !== 'numbered') continue;
-        const { index, siblings } = resolveIndentSiblings(tx, block);
-        for (let i = index - 1; i >= 0; i -= 1) {
-          const prev = siblings[i];
+        const { state } = tx;
+        for (const prev of siblingBlocks(state, block, -1)) {
           if (
-            !prev ||
             normalizeElementListKind(prev.node) !== 'numbered' ||
             prev.node.indent !== block.node.indent
           ) {
             continue;
           }
           if (prev.node.listId !== block.node.listId) {
-            for (let j = index; j < siblings.length; j += 1) {
-              const next = siblings[j];
-              if (
-                !next ||
-                next.node.listId !== block.node.listId ||
-                !next.node.listType
-              ) {
-                break;
+            const rest = siblingBlocks(state, block, 1);
+            let next: Block | undefined = block;
+            while (
+              next?.node.listType &&
+              next.node.listId === block.node.listId
+            ) {
+              if (!lockedIndentTarget(next.node)) {
+                setProps(tx, next.key, { listId: prev.node.listId ?? null });
+                changed = true;
               }
-              if (lockedIndentTarget(next.node)) continue;
-              setProps(tx, next.key, { listId: prev.node.listId ?? null });
-              changed = true;
+              next = rest.next().value;
             }
           }
           break;
@@ -271,14 +269,14 @@ export function createListUpdateActions(ctx: {
           }
         }
         if (targetKindById.size > 0) {
-          for (const other of allBlocks(tx, root)) {
-            if (targetKeys.has(other.key)) continue;
+          visitBlocks(tx, root, (other) => {
+            if (targetKeys.has(other.key)) return;
             const otherId =
               typeof other.node.listId === 'string' &&
               other.node.listId.length > 0
                 ? other.node.listId
                 : undefined;
-            if (!otherId || !targetKindById.has(otherId)) continue;
+            if (!otherId || !targetKindById.has(otherId)) return;
             const otherKind = normalizeElementListKind(other.node);
             if (
               otherKind &&
@@ -287,7 +285,7 @@ export function createListUpdateActions(ctx: {
             ) {
               splitIdByOld.set(otherId, freshListId());
             }
-          }
+          });
         }
       }
       let changed = false;
@@ -445,16 +443,10 @@ export function createListUpdateActions(ctx: {
             current !== listType &&
             !(realHeading && block.node.type === 'heading')
           ) {
-            const { index, siblings } = resolveIndentSiblings(tx, block);
-            for (const dir of [-1, 1]) {
-              for (
-                let i = index + dir;
-                i >= 0 && i < siblings.length;
-                i += dir
-              ) {
-                const sib = siblings[i];
+            for (const side of [-1, 1] as const) {
+              let last = block;
+              for (const sib of siblingBlocks(tx.state, block, side)) {
                 if (
-                  !sib ||
                   normalizeElementListKind(sib.node) !== current ||
                   sib.node.listId !== block.node.listId ||
                   sib.node.indent !== block.node.indent ||
@@ -462,15 +454,15 @@ export function createListUpdateActions(ctx: {
                 ) {
                   break;
                 }
-                const boundary = dir === 1 ? sib : siblings[i + 1];
+                const { node } = side === 1 ? sib : last;
                 if (
-                  boundary &&
-                  (boundary.node.listRestart !== undefined ||
-                    boundary.node.listStart !== undefined)
+                  node.listRestart !== undefined ||
+                  node.listStart !== undefined
                 ) {
                   break;
                 }
                 blocks.push(sib);
+                last = sib;
               }
             }
           }
@@ -502,9 +494,8 @@ export function createListUpdateActions(ctx: {
               ? node.listId
               : undefined;
           if (!resolvedListId) {
-            const { index, siblings } = resolveIndentSiblings(tx, block);
-            for (const sibIdx of [index - 1, index + 1]) {
-              const sib = siblings[sibIdx];
+            for (const side of [-1, 1] as const) {
+              const sib = siblingBlocks(tx.state, block, side).next().value;
               if (
                 sib &&
                 normalizeElementListKind(sib.node) === listType &&
@@ -576,7 +567,7 @@ export function createListUpdateActions(ctx: {
         ...opts,
       });
       if (!ok) return false;
-      const inserted = blockOf(tx) ?? allBlocks(tx, opts?.root).at(-1);
+      const inserted = blockOf(tx) ?? lastBlock(tx, opts?.root);
       if (inserted) assignInsertedListId(tx, inserted, listType);
       return true;
     },

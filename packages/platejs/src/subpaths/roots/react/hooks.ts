@@ -6,8 +6,8 @@ import {
 } from 'react';
 
 import {
-  allBlocks,
   type ElementNode,
+  lastBlock,
   point,
   select,
   selectionOf,
@@ -118,8 +118,7 @@ export function useRootChrome<const TRoot extends string = string>(
       if (hit) {
         editor.update((tx) => select(tx, hit), { save: false });
       } else if (selection === 'end' || !selectionOf(editor)) {
-        const blocks = allBlocks(editor, root);
-        const last = blocks.at(-1);
+        const last = lastBlock(editor, root);
         if (last) {
           editor.update((tx) => select(tx, point(last.end, root)), {
             save: false,

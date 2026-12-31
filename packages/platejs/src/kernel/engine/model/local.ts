@@ -37,6 +37,7 @@ import {
   isShallow,
 } from './op';
 import { type Schema, named, checkContent } from './schema';
+import type { LocalChange } from './session';
 import type { Step } from './state';
 import {
   type ElementJSON,
@@ -90,13 +91,15 @@ export class ByWriter {
   }
 }
 
-/** The parts of a list in order, with an index by position and one by who wrote them. */
+/** The list that was last searched by writer, and its index. An index for each frame would outweigh the frames. */
+let searched: { parts: readonly Segment[]; index: ByWriter } | undefined;
+
+/** The parts of a list in order, with an index by position. */
 class Runs implements LocalRuns {
   readonly spans = this;
   readonly parts: readonly Segment[];
   /** Where each part starts, and where the last one ends. */
   readonly #starts: number[] = [0];
-  #known?: ByWriter;
   constructor(parts: readonly Segment[]) {
     this.parts = parts;
     let end = 0;
@@ -149,8 +152,11 @@ class Runs implements LocalRuns {
     return out;
   }
   *within([writer, at, size]: TokenRun): Generator<Place> {
-    this.#known ??= new ByWriter(this.parts);
-    for (const [i, value] of this.#known.in({ writer, at, size })) {
+    const { parts } = this;
+    if (searched?.parts !== parts) {
+      searched = { parts, index: new ByWriter(parts) };
+    }
+    for (const [i, value] of searched.index.in({ writer, at, size })) {
       yield { start: must(this.#starts[i]), value };
     }
   }
@@ -256,7 +262,8 @@ class Runs implements LocalRuns {
         const { shown } = part;
         if (pos === to && (shown || !past)) return;
         const size = shown ? Math.min(part.size - used, to - pos) : part.size;
-        each(shown ? { ...part, at: part.at + used, size } : part, pos);
+        const isWhole = size === part.size;
+        each(isWhole ? part : { ...part, at: part.at + used, size }, pos);
         if (shown) pos += size;
         used += size;
         if (used < part.size) return;
@@ -339,7 +346,18 @@ interface LocalRuns extends Locations {
     make: (pieces: readonly Piece[]) => Segment
   ): LocalRuns;
 }
+/** Edits in a row. A history keeps the frame before the first one, and makes the others again when an undo needs them. */
+export interface Run {
+  readonly base: Local;
+  readonly changes: LocalChange[];
+}
+/** What frames that read the same have in common. A history notes here after how many edits of which run they come. */
+export interface Stamp {
+  run?: Run;
+  at?: number;
+}
 export interface Local extends Indexed {
+  readonly stamp: Stamp;
   readonly lines: Readonly<
     Record<string, { weave: LocalRuns; tree: Tree; gone?: string }>
   >;
@@ -353,8 +371,6 @@ export interface Local extends Indexed {
       { frame: Local; size: number; op: null; repairs: readonly Repaired[] }
     >
   >;
-  /** The document as it was before any change. */
-  open(doc: Doc): Local;
 }
 
 export function local(schema: Schema, doc: Doc): Local {
@@ -372,15 +388,13 @@ export function local(schema: Schema, doc: Doc): Local {
   return {
     doc,
     seed: doc,
+    stamp: {},
     schema,
     lines,
     order: 0,
     added: new Map(),
     begin(id) {
       return draftOn(this, id);
-    },
-    open(from) {
-      return local(this.schema, from);
     },
     find(id) {
       let home = this.added.get(id);
@@ -616,7 +630,7 @@ function draftOn(base: Local, id: string) {
       }
       const size = frame === base ? 0 : Math.max(1, count);
       return {
-        frame: size ? { ...frame, order: base.order + 1 } : base,
+        frame: size ? { ...frame, order: base.order + 1, stamp: {} } : base,
         size,
         op: null,
         repairs,

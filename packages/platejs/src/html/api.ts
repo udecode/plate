@@ -12,12 +12,9 @@ import {
   assertOptionsObject,
   isLiveEditor,
 } from '../interchange/conversion-laws';
-import {
-  parseHtmlDocument,
-  parseHtmlSlice,
-  serializeDocument,
-} from './convert';
+import { parseHtmlDocument, parseHtmlSlice } from './convert';
 import { resolveCompiledPlugins } from './registry';
+import { serializeDocument } from './serialize';
 import type {
   HtmlDocumentParseResult,
   HtmlParseOptions,

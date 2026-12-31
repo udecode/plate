@@ -9,7 +9,6 @@ import React, {
 } from 'react';
 
 import {
-  allBlocks,
   allowsTransfer,
   byId,
   copySlice,
@@ -19,11 +18,13 @@ import {
   elementOf,
   getPluginViewStore,
   hasPlugin,
+  lastBlock,
   type NodeKey,
   type Plugin,
   pluginStoreFacet,
   provide,
   span,
+  visitBlocks,
   widthOf,
 } from '../../../core';
 import {
@@ -170,18 +171,18 @@ function resolveDropEdgeFromPointer(
   clientY: number,
   root?: string
 ): DOMDropEdge {
-  const blocks = allBlocks(editor, root);
-  for (const block of blocks) {
-    const el = resolveDOMNode(editor, block.key);
-    if (!el) continue;
-    const rect = el.getBoundingClientRect();
-    const mid = rect.top + rect.height / 2;
-    if (clientY <= mid) {
-      return { key: block.key, position: 'before', root };
-    }
-  }
-  const last = blocks.at(-1);
-  return { key: last?.key ?? null, position: 'after', root };
+  let below = null as NodeKey | null;
+  visitBlocks(editor, root, ({ key }) => {
+    const rect = resolveDOMNode(editor, key)?.getBoundingClientRect();
+    if (rect && clientY <= rect.top + rect.height / 2) below = key;
+    return !below;
+  });
+  if (below) return { key: below, position: 'before', root };
+  return {
+    key: lastBlock(editor, root)?.key ?? null,
+    position: 'after',
+    root,
+  };
 }
 
 function detectEdgeDropSide(

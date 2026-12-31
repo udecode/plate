@@ -106,6 +106,8 @@ const continues = (a: Span, b: Span): boolean =>
   sameList(a.gone, b.gone) &&
   sameList(a.kept, b.kept) &&
   sameList(a.writes, b.writes);
+export const nextTo = ({ spans }: Weave, key: number, step: -1 | 1) =>
+  step < 0 ? spans.below(key) : spans.above(key);
 export class Weave {
   /** Sorted by rank, a number that only orders spans within this copy. Weights are the tokens that show. */
   readonly spans: Sorted<Span>;
@@ -356,8 +358,7 @@ export class Weave {
   put(rank: number, value: Span): void {
     this.#last = null;
     this.spans.set(rank, value);
-    if (isOwed(value)) this.debts.set(rank, true);
-    else if (this.debts.size) this.debts.delete(rank);
+    this.#owe(rank, value);
     if (value.bracket) this.brackets.set(rank, true);
     const { writer, at, size } = value;
     if (writer === REPAIR) this.#repairs = Math.max(this.#repairs, at + size);
@@ -572,8 +573,7 @@ export class Weave {
     }
     for (const [writer, list] of names) this.#namesOf(writer).setAll(list);
     for (const [rank, value] of spans) {
-      if (value && isOwed(value)) this.debts.set(rank, true);
-      else if (this.debts.size) this.debts.delete(rank);
+      this.#owe(rank, value);
     }
     this.fill(spans);
   }
@@ -581,6 +581,10 @@ export class Weave {
   fill(spans: ReadonlyArray<Setting<Span>>): void {
     this.spans.setAll(spans);
     this.#last = null;
+  }
+  #owe(rank: number, value: Span | undefined): void {
+    if (value && isOwed(value)) this.debts.set(rank, true);
+    else if (this.debts.size) this.debts.delete(rank);
   }
   /** The names of a writer in a copy that this weave may change. */
   #namesOf(writer: string): Sorted<number> {

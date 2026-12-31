@@ -701,6 +701,7 @@ const config = defineConfig({
         'plate/no-clone-on-value-change': 'error',
         'plate/no-dom-window-timer': 'error',
         'plate/no-hookless-use-function': 'error',
+        'plate/no-hot-path-full-scan': 'error',
         'plate/no-raw-resize-observer': 'error',
         'plate/no-unreasoned-state-sync': 'error',
         'plate/no-unscoped-has': 'error',

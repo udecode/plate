@@ -5,7 +5,6 @@ import {
 } from '#dnd-platform-source';
 
 import {
-  allBlocks,
   allowsTransfer,
   type Block,
   byId,
@@ -20,10 +19,12 @@ import {
   hasPlugin,
   insertBlocks,
   isElementNode,
+  isTextblock,
   keymap,
   move,
   type NodeJSON,
   type NodeKey,
+  type Point,
   pluginStoreFacet,
   point,
   provide,
@@ -31,10 +32,12 @@ import {
   selectionOf,
   sliceOf,
   span,
+  type Span,
   type StateStore,
   transferFacet,
+  visitBlocks,
 } from '../../core';
-import { selectionRoot } from '../../core/tree-selection';
+import { siblingBlocks } from '../../core/read';
 import { containsLocked, isLocked, isOwnLocked } from '../lock';
 
 /** Enables pointer selection and native text and void dragging in an editor. */
@@ -159,8 +162,12 @@ const resolveBlock = (
       if (hit) return hit;
     }
   }
-  const blocks = allBlocks(editor.state);
-  return blocks.find((b) => b.node === target) ?? null;
+  let found = null as Block | null;
+  visitBlocks(editor, undefined, (block) => {
+    if (block.node === target) found = block;
+    return !found;
+  });
+  return found;
 };
 
 const resolveSelectedBlockKeys = (editor: Editor): readonly NodeKey[] => {
@@ -183,23 +190,40 @@ const resolveTransferKeys = (
 const depthOf = (state: EditorState, block: Block): number =>
   chainAt(state, point(block.start, block.root)).length;
 
-const parentKeyOf = (state: EditorState, block: Block): NodeKey | null => {
-  const chain = chainAt(state, point(block.start, block.root));
-  return chain.at(-2)?.key ?? null;
-};
-
 const siblingBeside = (
   state: EditorState,
   block: Block,
   side: -1 | 1
+): Block | null => siblingBlocks(state, block, side).next().value ?? null;
+
+/** The block of text around the anchor of a range, or the one that starts there, unless it is inside another block. */
+const topBlockAtAnchor = (
+  state: EditorState,
+  { anchor: { pos, root } }: Span
 ): Block | null => {
-  const parentKey = parentKeyOf(state, block);
-  const siblings = allBlocks(state, block.root).filter(
-    (b) => parentKeyOf(state, b) === parentKey
-  );
-  const idx = siblings.findIndex((b) => b.key === block.key);
-  if (idx === -1) return null;
-  return siblings[idx + side] ?? null;
+  const outermostAt = (at: number) => chainAt(state, point(at, root)).at(0);
+  const block =
+    outermostAt(pos) ??
+    (pos < state.doc.size(root) ? outermostAt(pos + 1) : undefined);
+  return block && isTextblock(state, block.node.type) ? block : null;
+};
+
+/** The place before the top block of text with an index, or after the last one. */
+const topPlaceAt = (
+  state: EditorState,
+  target: number,
+  root?: string
+): Point | null => {
+  let index = 0;
+  let place = null as Point | null;
+  visitBlocks(state, root, (block) => {
+    if (depthOf(state, block) !== 1) return true;
+    const isTarget = index >= target;
+    place = point(isTarget ? block.at : block.end + 1, root);
+    index += 1;
+    return !isTarget;
+  });
+  return place;
 };
 
 const lockStateOf = (
@@ -409,13 +433,7 @@ export function dndMenuBlocks(
   }
   const sel = selectionOf(editor.state);
   if (sel?.kind === 'text') {
-    const blocks = allBlocks(editor.state, selectionRoot(sel.range));
-    const hit = blocks.find(
-      (b) =>
-        depthOf(editor.state, b) === 1 &&
-        sel.range.anchor.pos >= b.at &&
-        sel.range.anchor.pos <= b.end
-    );
+    const hit = topBlockAtAnchor(editor.state, sel.range);
     if (hit) return [[hit.node, hit.key]];
   }
   return [];
@@ -439,13 +457,16 @@ export function dndInsertBlockBelow(
   };
   const res = editor.updateResult((tx) => {
     insertBlocks(tx, [defaultBlock], insertAt);
-    const afterBlocks = allBlocks(tx.state, block.root);
-    const inserted = afterBlocks.find(
-      (b) => depthOf(tx.state, b) === blockDepth && b.at >= block.end
-    );
-    if (inserted) {
-      select(tx, span(inserted.start, inserted.start, inserted.root));
-    }
+    const { state } = tx;
+    const rest = span(insertAt.pos, state.doc.size(block.root), block.root);
+    let start: number | null = null;
+    visitBlocks(state, rest, (each) => {
+      if (each.at >= block.end && depthOf(state, each) === blockDepth) {
+        ({ start } = each);
+      }
+      return start === null;
+    });
+    if (start !== null) select(tx, point(start, block.root));
   });
 
   if (res.status !== 'refused') {
@@ -503,19 +524,9 @@ export function dndDropBlock(
   const fromBlock = elementOf(editor.state, fromKey);
   if (!fromBlock) return false;
 
-  let dest: ReturnType<typeof point> | null = null;
+  let dest: Point | null;
   if (typeof target === 'number') {
-    const topBlocks = allBlocks(editor.state, fromBlock.root).filter(
-      (b) => depthOf(editor.state, b) === 1
-    );
-    const lastTop = topBlocks.at(-1);
-    if (target <= 0 && topBlocks.length > 0) {
-      dest = point(topBlocks[0].at, fromBlock.root);
-    } else if (target >= topBlocks.length && lastTop) {
-      dest = point(lastTop.end + 1, fromBlock.root);
-    } else if (topBlocks[target]) {
-      dest = point(topBlocks[target].at, fromBlock.root);
-    }
+    dest = topPlaceAt(editor.state, target, fromBlock.root);
   } else {
     if (target === fromKey) return false;
     const targetBlock = elementOf(editor.state, target);
