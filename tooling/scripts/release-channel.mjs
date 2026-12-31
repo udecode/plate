@@ -5,7 +5,7 @@
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const DEFAULT_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 
@@ -69,6 +69,7 @@ export function resolveReleaseChannel(root = DEFAULT_ROOT) {
 
 const BUYER_SINGLE_FILES = [
   'README.md',
+  'packages/platejs/README.md',
   'packages/cli/README.md',
   'apps/www/src/lib/pricing.ts',
   'apps/www/src/app/(app)/account/account-catalog.ts',
@@ -88,6 +89,11 @@ const BUYER_SCANNED_DIRS = [
 
 const CLI_INVOCATION_RE =
   /\b(?:npx|pnpm\s+dlx|bunx|yarn\s+dlx|pnpm\s+add(?:\s+(?:-D|--save-dev))?|npm\s+i(?:nstall)?(?:\s+(?:-D|--save-dev))?)\s+(@platejs\/cli(?:@[a-z0-9.-]+)?)(?=$|[\s`'")])/gu;
+
+const PLATEJS_INSTALL_CMD_RE =
+  /\b(?:pnpm\s+add|npm\s+i(?:nstall)?|bun\s+add|yarn\s+add)\b(?:\s+(?:-[A-Za-z]+|--[a-z0-9-]+))*\s+([^\n`'")|;&]+)/gu;
+
+const PLATEJS_SPEC_RE = /(?:^|\s)(platejs(?:@[a-z0-9.-]+)?)(?=$|[\s`'")])/gu;
 
 const CHANNEL_ENDPOINT_URL_RE =
   /https:\/\/(beta\.)?platejs\.org(?=\/(?:r|docs|pricing(?:\.md)?|llms\.txt|registry|\.well-known|terms|privacy)\b)/gu;
@@ -156,7 +162,13 @@ export function checkBuyerReleaseChannel(root = DEFAULT_ROOT) {
     const checkShadcnCreate =
       (isContentDoc && !rel.endsWith('.cn.mdx')) ||
       rel === 'README.md' ||
+      rel === 'packages/platejs/README.md' ||
       rel === 'packages/cli/README.md';
+    const checkPlatePackageInstall =
+      rel === 'README.md' ||
+      rel === 'packages/platejs/README.md' ||
+      rel === 'packages/cli/README.md' ||
+      rel.startsWith('skills/plate/');
     const lines = raw.split(/\r?\n/u);
     for (let i = 0; i < lines.length; i += 1) {
       const line = lines[i];
@@ -181,6 +193,19 @@ export function checkBuyerReleaseChannel(root = DEFAULT_ROOT) {
             errors.push(
               `${rel}:${i + 1}: CLI command uses "${found}" while active release channel is "${active.channel}" (expected "${active.cliPackage}").`
             );
+          }
+        }
+      }
+
+      if (checkPlatePackageInstall && line.includes('platejs')) {
+        for (const cmdMatch of line.matchAll(PLATEJS_INSTALL_CMD_RE)) {
+          for (const specMatch of cmdMatch[1].matchAll(PLATEJS_SPEC_RE)) {
+            const found = specMatch[1];
+            if (found !== active.platePackage) {
+              errors.push(
+                `${rel}:${i + 1}: package install command uses "${found}" while active release channel is "${active.channel}" (expected "${active.platePackage}").`
+              );
+            }
           }
         }
       }
@@ -252,4 +277,17 @@ export function checkBuyerReleaseChannel(root = DEFAULT_ROOT) {
   }
 
   return errors;
+}
+
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+) {
+  const errors = checkBuyerReleaseChannel();
+  if (errors.length > 0) {
+    for (const error of errors) console.error(error);
+    process.exitCode = 1;
+  } else {
+    console.log('ok: buyer release-channel contracts verified.');
+  }
 }

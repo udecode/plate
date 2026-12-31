@@ -2926,7 +2926,6 @@
         "test:partition:footnote",
         "test:partition:history",
         "test:partition:html",
-        "test:partition:kernel-engine-view",
         "test:partition:labs-approvals",
         "test:partition:labs-board",
         "test:partition:labs-board-react",
@@ -4023,32 +4022,6 @@
         "!test/html/engine/**",
         "!test/html/engine.*",
         "!test/html/engine-*"
-      ],
-      "env": [
-        "BENCH_MEASURE",
-        "CI",
-        "FAST_CHECK_SEED",
-        "FILL_LAW_*",
-        "NODE_ENV",
-        "PLATE_*",
-        "PLITE_*",
-        "TZ"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "test:partition:kernel-engine-view": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:root",
-        "source-hash:partition:test",
-        "source-hash:test-harness"
-      ],
-      "inputs": [
-        "src/kernel/engine/view/**",
-        "test/kernel/engine/view/**",
-        "test/kernel/engine/view.*",
-        "test/kernel/engine/view-*"
       ],
       "env": [
         "BENCH_MEASURE",

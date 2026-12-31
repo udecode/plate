@@ -616,7 +616,6 @@
     "test:partition:footnote": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs footnote",
     "test:partition:history": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs history",
     "test:partition:html": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs html",
-    "test:partition:kernel-engine-view": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs kernel-engine-view",
     "test:partition:labs-approvals": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-approvals",
     "test:partition:labs-board": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-board",
     "test:partition:labs-board-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-board-react",

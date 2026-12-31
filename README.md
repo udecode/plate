@@ -37,10 +37,10 @@ See live mount, typing, memory, and bundle measurements on the [benchmarks page]
 
 ## Quick start
 
-Install `platejs`:
+Install `platejs@beta`:
 
 ```bash
-npm install platejs
+npm install platejs@beta
 ```
 
 ### React

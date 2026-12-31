@@ -4,19 +4,19 @@ The document editor SDK with collaboration, AI, and shadcn/ui.
 
 Plate ships as a single package with zero root runtime dependencies, typed plugins, headless codecs, real pagination, tracked authored changes, local-first offline sync, and copy-owned shadcn/ui components.
 
-- [Documentation](https://platejs.org/docs)
-- [Benchmarks](https://platejs.org/bench)
-- [Playground and Blocks](https://platejs.org/blocks)
-- [Upgrade from v53](https://platejs.org/docs/migration-v54)
+- [Documentation](https://beta.platejs.org/docs)
+- [Benchmarks](https://beta.platejs.org/bench)
+- [Playground and Blocks](https://beta.platejs.org/blocks)
+- [Upgrade from v53](https://beta.platejs.org/docs/migration-v54)
 - [GitHub](https://github.com/udecode/plate)
 - [Discord](https://discord.gg/mAZRuBzGM3)
 
 ## Install
 
-Install `platejs` for headless, Vanilla DOM, or React usage. React usage (`platejs/react` and Plate UI) requires React and React DOM 19.2 or later.
+Install `platejs@beta` for headless, Vanilla DOM, or React usage. React usage (`platejs/react` and Plate UI) requires React and React DOM 19.2 or later.
 
 ```bash
-npm install platejs
+npm install platejs@beta
 ```
 
 Add copy-owned Plate UI components and kits with shadcn/ui:
@@ -128,10 +128,10 @@ Every `platejs` release ships version-matched Markdown documentation and a codin
 Use [`@platejs/cli`](https://www.npmjs.com/package/@platejs/cli) for v53-to-v54 codemods, typed schema generation, document migrations, and three-way Plate UI sync:
 
 ```bash
-npx @platejs/cli codemod v53-to-v54
+npx @platejs/cli@beta codemod v53-to-v54
 ```
 
-See the [v54 migration guide](https://platejs.org/docs/migration-v54) for step-by-step upgrade instructions.
+See the [v54 migration guide](https://beta.platejs.org/docs/migration-v54) for step-by-step upgrade instructions.
 
 ## Credits
 
