@@ -1,5 +1,15 @@
 # platejs
 
+## 54.0.0-beta.198
+
+### Patch Changes
+
+- [`0bc9c9e`](https://github.com/udecode/plate/commit/0bc9c9e48bee9911c18c3e6a43b71ad040fa9496) by [@zbeyens](https://github.com/zbeyens) –
+  - Speed up mounting of large documents and tables, and of pages with many editors
+  - Add `doc.blocks(range)` to read top-level blocks with their key, position, size and nested nodes
+  - Add the `drawn` option to `mountEditor`: the element types that `portal` is called for (all of them by default)
+  - Fix inserting text that has a mark named `open` or `close`
+
 ## 54.0.0-beta.197
 
 ### Patch Changes
