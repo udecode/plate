@@ -15,7 +15,7 @@ import {
   stepRecord,
   writeOn,
 } from './bridge';
-import { KernelRefusalError, canonicalStringify } from './canonical';
+import { canonicalStringify, refuse } from './canonical';
 import { changeFor } from './change';
 import { type Core, coreOf, recordOf } from './core';
 import { isSameDoc } from './dirty';
@@ -358,7 +358,7 @@ export function promote(session: DocumentSession) {
     canonicalStringify(rec.wrap(frame).toJSON()) !==
       canonicalStringify(rec.state.doc.toJSON())
   ) {
-    throw new KernelRefusalError(
+    refuse(
       'wrong-session',
       'Local prefix does not reproduce the live document'
     );

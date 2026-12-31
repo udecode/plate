@@ -1,3 +1,5 @@
+export { isLazyChildrenGetter } from '../kernel/model/slice';
+
 export const hasAsciiControl = (raw: string, includeC1 = false): boolean => {
   for (let i = 0; i < raw.length; i += 1) {
     const c = raw.charCodeAt(i);

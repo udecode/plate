@@ -23,7 +23,7 @@ import {
   partnerOf,
   reads,
 } from './loom-helpers';
-import { type Gap, type Lost, type Token, RefusedError, partsOf } from './op';
+import { type Gap, type Lost, type Token, partsOf, refuseOp } from './op';
 import type { Schema } from './schema';
 import type { ElementJSON } from './tree';
 import {
@@ -95,7 +95,7 @@ function sourcesOf(
   const out: Array<[number, number]> = [];
   for (const unit of units) {
     if (!unit.every((token) => weave.find(...token))) {
-      throw new RefusedError('missing', 'A moved element is unknown');
+      refuseOp('missing', 'A moved element is unknown');
     }
     const [head, tail] = [must(unit[0]), must(unit.at(-1))].map(
       ([writer, at]) => must(birthOf(host.run, host.root, [writer, at, 1])[0])
@@ -105,7 +105,7 @@ function sourcesOf(
       : head === tail &&
         !isClose(must(head)) &&
         !isInline(host.schema, must(head));
-    if (!whole) throw new RefusedError('malformed', 'Only elements move');
+    if (!whole) refuseOp('malformed', 'Only elements move');
     let last: number | null = null;
     for (let i = 0; i < unit.length; i += 2) {
       let start = must(weave.startAt(must(unit[i])));
@@ -451,7 +451,7 @@ function frontOf(host: LoomMoveHost, { after, before }: Gap): number | null {
   if (rank === null) {
     const left = after && weave.endAt(after);
     if (left === null && (after || before)) {
-      throw new RefusedError('missing', 'Its place is unknown');
+      refuseOp('missing', 'Its place is unknown');
     }
     return left ?? spans.last()?.key ?? null;
   }

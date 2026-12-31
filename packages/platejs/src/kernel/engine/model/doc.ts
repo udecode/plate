@@ -81,36 +81,98 @@ export interface Doc {
   readonly roots: Readonly<Record<RootId, Tree>>;
   readonly records: Readonly<Record<string, unknown>>;
 }
+export function rangeError(message: string): never {
+  throw new RangeError(message);
+}
+export const isInt = (
+  value: unknown,
+  min = 0,
+  max = Number.POSITIVE_INFINITY
+): boolean =>
+  Number.isSafeInteger(value) &&
+  (value as number) >= min &&
+  (value as number) <= max;
 export const MAIN: RootId = 'main';
 export const isName = (name: unknown): name is string =>
   typeof name === 'string' && name !== '' && !(name in Object.prototype);
-export const rootOf = (doc: Doc, root: RootId = MAIN): Tree => {
-  const tree = Object.hasOwn(doc.roots, root) ? doc.roots[root] : undefined;
-  if (!tree) throw new RangeError(`No root "${root}"`);
-  return tree;
-};
+export const rootOf = (doc: Doc, root: RootId = MAIN): Tree =>
+  (Object.hasOwn(doc.roots, root) ? doc.roots[root] : undefined) ??
+  rangeError(`No root "${root}"`);
+const RECORD_PREFIX = '\0rec:';
+export const recordKey = (collection: string, id: string) =>
+  `${RECORD_PREFIX + encodeURIComponent(collection)}:${encodeURIComponent(id)}`;
+export function parseRecordKey(key: string): readonly [string, string] | null {
+  if (!key.startsWith(RECORD_PREFIX)) return null;
+  const [col, id] = key.slice(5).split(':');
+  return id === undefined
+    ? null
+    : [decodeURIComponent(must(col)), decodeURIComponent(id)];
+}
+export const dict = <T = unknown>(
+  from?: Readonly<Record<string, T>>
+): Record<string, T> => Object.assign(Object.create(null), from);
+export const recordBuckets = new WeakMap<
+  object,
+  Readonly<Record<string, Readonly<Record<string, unknown>>>>
+>();
+export function indexedRecords(
+  source: Doc['records']
+): Readonly<Record<string, Readonly<Record<string, unknown>>>> {
+  let records = recordBuckets.get(source);
+  if (!records) {
+    const built = dict<Record<string, unknown>>();
+    for (const [k, v] of Object.entries(source)) {
+      const pair = parseRecordKey(k);
+      if (pair && v != null) (built[pair[0]] ??= dict())[pair[1]] = v;
+    }
+    recordBuckets.set(source, (records = deepFreeze(built)));
+  }
+  return records;
+}
 export function withKey<T>(
   map: Readonly<Record<string, T>>,
   key: string,
   value: T | undefined
 ): Readonly<Record<string, T>> {
-  const next: Record<string, T> = { ...map };
+  const next: Record<string, T> = Object.getPrototypeOf(map)
+    ? { ...map }
+    : dict(map);
   if (value === undefined) delete next[key];
   else next[key] = value;
+  const prev = recordBuckets.get(map);
+  if (prev) {
+    const pair = parseRecordKey(key);
+    let buckets = prev;
+    if (pair) {
+      const bucket = withKey<unknown>(prev[pair[0]] ?? dict(), pair[1], value);
+      buckets = withKey(
+        prev,
+        pair[0],
+        Object.keys(bucket).length ? bucket : undefined
+      );
+    }
+    recordBuckets.set(next, buckets);
+  }
   return Object.freeze(next);
+}
+export function docOf(
+  roots: Readonly<Record<RootId, Tree>>,
+  raw?: Readonly<Record<string, unknown>>
+): Doc {
+  const prev = raw && recordBuckets.get(raw);
+  const records = prev ? raw : deepFreeze({ ...raw });
+  if (!prev) indexedRecords(records);
+  return Object.freeze({ roots: Object.freeze(roots), records });
 }
 export function fromJSON(json: DocumentJSON): Doc {
   const load = (children: readonly NodeJSON[]): Tree =>
     treeOf(children.map(adopt));
   const roots: Record<RootId, Tree> = { [MAIN]: load(json.children) };
   for (const [id, children] of Object.entries(json.roots ?? {})) {
-    if (!isName(id)) throw new RangeError(`Bad root name "${id as string}"`);
+    if (!isName(id)) rangeError(`Bad root name "${id as string}"`);
     roots[id] = load(children);
   }
-  return Object.freeze({
-    roots: Object.freeze(roots),
-    records: deepFreeze({ ...json.records }),
-  });
+  return docOf(roots, json.records);
 }
 /** A document for a room or a file, with every id written out. */
 export function toJSON({ roots, records }: Doc): DocumentJSON {
@@ -130,8 +192,8 @@ export function toJSON({ roots, records }: Doc): DocumentJSON {
   };
 }
 function pathTo(root: Tree, pos: Pos): readonly Frame[] {
-  if (!Number.isSafeInteger(pos) || pos < 0 || pos > root.size) {
-    throw new RangeError(`Position ${pos} is outside [0, ${root.size}]`);
+  if (!isInt(pos, 0, root.size)) {
+    rangeError(`Position ${pos} is outside [0, ${root.size}]`);
   }
   root.path ??= [];
   const { path } = root;

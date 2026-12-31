@@ -1,5 +1,5 @@
 import { type ContentMatch, compileContent } from './content';
-import { type Doc, type Pos, CLOSE, isOpen } from './doc';
+import { type Doc, type Pos, CLOSE, dict, isOpen, rangeError } from './doc';
 import type { Edit } from './edit';
 import { must } from './loom-helpers';
 import {
@@ -54,7 +54,7 @@ export class Schema {
   /** Smallest generated content per type. Missing when a repair cannot build that type. */
   readonly #minimum = new Map<string, readonly string[]>();
   /** Bits of the types that a repair can take away again. What a rule fills its container with is not one of them. */
-  readonly #spares: number;
+  readonly #spares: bigint;
   readonly top: ContentMatch;
   readonly partialIds: boolean;
   readonly nodes: Readonly<Record<string, NodeSpec>>;
@@ -78,7 +78,7 @@ export class Schema {
         : names.filter((type) =>
             must(nodes[type]).group?.split(' ').includes(name)
           );
-    const matches: Record<string, ContentMatch> = Object.create(null);
+    const matches = dict<ContentMatch>();
     const compile = (content = '') =>
       (matches[content] ??= compileContent(content, members));
     for (const name of names) {
@@ -95,7 +95,7 @@ export class Schema {
     const filled = new Set(corrections.map(({ fills }) => fills));
     this.#spares = names
       .filter((name) => !filled.has(name))
-      .reduce((bits, name) => bits | typeBit(name), 0);
+      .reduce((bits, name) => bits | typeBit(name), 0n);
     for (let size = -1; size !== this.#minimum.size;) {
       ({ size } = this.#minimum);
       for (const { name, spec, match } of this.types.values()) {
@@ -109,9 +109,11 @@ export class Schema {
     }
   }
   type(name: string): NodeType {
-    const type = this.types.get(name) ?? this.types.get('*');
-    if (!type) throw new RangeError(`Invalid type ${name}`);
-    return type;
+    return (
+      this.types.get(name) ??
+      this.types.get('*') ??
+      rangeError(`Invalid type ${name}`)
+    );
   }
   isTextblock(node: ElementJSON | null): boolean {
     return node !== null && this.type(node.type).textblock;
@@ -144,7 +146,7 @@ export class Schema {
   }
   /** Whether one of these children can be spare. In a table row their types alone say no. */
   canHoldSpares({ types }: Tree): boolean {
-    return (types & this.#spares) !== 0;
+    return (types & this.#spares) !== 0n;
   }
   /** Whether an extra rule governs the children of this type, as for a table. */
   isGoverned(type: string): boolean {
@@ -227,7 +229,7 @@ export function isHollow(node: NodeJSON): boolean {
 export function checkContent(schema: Schema, doc: Doc) {
   function check(node: ElementJSON | null, content: Tree) {
     if (!advance(content, schema.matchOf(node))?.validEnd) {
-      throw new RangeError(`Illegal content in ${node?.type ?? 'root'}`);
+      rangeError(`Illegal content in ${node?.type ?? 'root'}`);
     }
     eachChild(content, 0, content.size, (child) => {
       if (isContainer(child)) check(child, contentOf(child));
@@ -241,7 +243,7 @@ export function checkContent(schema: Schema, doc: Doc) {
             isRevived: () => false,
           }).length
         ) {
-          throw new RangeError(`Invalid ${node.type}`);
+          rangeError(`Invalid ${node.type}`);
         }
       }
     }

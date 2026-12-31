@@ -1,5 +1,5 @@
 import { META_RECORD_KEY } from './bridge';
-import { KernelRefusalError, copyJson } from './canonical';
+import { copyJson, refuse as fail } from './canonical';
 import {
   type Core,
   type Home,
@@ -23,6 +23,7 @@ import {
   frameAt,
   innermost,
   isClose,
+  isInt,
   isName,
   isOpen,
   isTextPiece,
@@ -89,14 +90,13 @@ type AdmissionCode =
   | 'illegal-content'
   | 'selection'
   | 'read-only';
-const refuse = (code: AdmissionCode, message: string): never => {
-  throw new KernelRefusalError(
+const refuse = (code: AdmissionCode, message: string): never =>
+  fail(
     code === 'position' || code === 'selection' ? 'invalid-point' : code,
     message
   );
-};
 function checkPosition(tree: Tree, pos: Pos): void {
-  if (!Number.isSafeInteger(pos) || pos < 0 || pos > tree.size) {
+  if (!isInt(pos, 0, tree.size)) {
     refuse('position', `Position ${pos} is outside [0, ${tree.size}]`);
   }
 }

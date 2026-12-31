@@ -1,12 +1,5 @@
 import { KernelRefusalError } from './canonical';
-import {
-  type Piece,
-  type RootId,
-  boundariesIn,
-  isClose,
-  isOpen,
-  same,
-} from './doc';
+import { type Piece, type RootId, boundariesIn, isShell, same } from './doc';
 import { type NodeJSON, type Props, adopt, deepFreeze } from './tree';
 
 export type Token = readonly [writer: string, at: number];
@@ -124,16 +117,22 @@ export type RefusalCode =
   | 'crowded'
   | 'malformed';
 export class RefusedError extends KernelRefusalError {
-  override readonly code: RefusalCode;
+  declare readonly code: RefusalCode;
   constructor(
     code: RefusalCode,
     message: string,
     proposals?: readonly string[]
   ) {
     super(code, message, proposals);
-    this.code = code;
     this.name = 'RefusedError';
   }
+}
+export function refuseOp(
+  code: RefusalCode,
+  message: string,
+  proposals?: readonly string[]
+): never {
+  throw new RefusedError(code, message, proposals);
 }
 export const idOf = (writer: string, at: number): string => `${writer}:${at}`;
 /** Other first characters belong to the kernel, and `#` divides the name of an act. */
@@ -146,7 +145,7 @@ export function partsOf(id: string): Token {
 const OWNED = Symbol('owned');
 /** Whether nobody can change an operation any more. */
 export const isOwned = (value: unknown): boolean =>
-  typeof value === 'object' && value !== null && Object.hasOwn(value, OWNED);
+  !!value && typeof value === 'object' && Object.hasOwn(value, OWNED);
 /** Notes that an operation consists of parts that nobody can change. */
 export function seal(op: Op): Op {
   for (const names of [op.saw, op.loose]) deepFreeze(names);
@@ -160,13 +159,11 @@ export const ownOp = (op: Op): Op =>
  * about a third of what fits the call stack that browsers and Node start with.
  */
 export const DEEPEST = 1000;
-export const isShallow = (value: unknown, levels = DEEPEST): boolean => {
-  if (typeof value !== 'object' || value === null) return true;
-  return (
-    levels > 0 &&
-    Object.values(value).every((inner) => isShallow(inner, levels - 1))
-  );
-};
+export const isShallow = (value: unknown, levels = DEEPEST): boolean =>
+  !value ||
+  typeof value !== 'object' ||
+  (levels > 0 &&
+    Object.values(value).every((inner) => isShallow(inner, levels - 1)));
 export function ownAct(act: Act): Act {
   if (act.do === 'insert') {
     const pieces = Object.freeze(act.pieces.map(ownPiece));
@@ -198,7 +195,7 @@ export function ownAct(act: Act): Act {
   return deepFreeze(act);
 }
 const ownPiece = (piece: Piece): Piece =>
-  isOpen(piece) || isClose(piece) ? deepFreeze(piece) : adopt(piece);
+  isShell(piece) ? deepFreeze(piece) : adopt(piece);
 /** Adds a token run. Runs that continue each other join. */
 export function addRun(out: TokenRun[], run: TokenRun): void {
   const last = out.at(-1);
@@ -269,8 +266,5 @@ export function foldWrites(first: unknown, writes: readonly Write[]): unknown {
 export const follows = (writes: Writes, text: Props): boolean =>
   Object.entries(writes).some(
     ([name, write]) =>
-      'to' in write &&
-      write.was !== undefined &&
-      write.was !== null &&
-      same(text[name], write.was)
+      'to' in write && write.was != null && same(text[name], write.was)
   );

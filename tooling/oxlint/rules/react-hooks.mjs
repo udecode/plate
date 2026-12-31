@@ -12,6 +12,10 @@ export {
   PLATE_VISIT_BLOCKS_EXPORT,
 } from './react-hooks/hot-path-full-scan.mjs';
 export {
+  noForcedLayoutRead,
+  noStepInLoop,
+} from './react-hooks/perf-hot-paths.mjs';
+export {
   noCloneOnValueChange,
   noHooklessUseFunction,
   noInlineHydrationFlag,

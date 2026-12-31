@@ -7,6 +7,7 @@ import {
   domElementSpecFacet,
   draw,
   type Editor,
+  type EditorState,
   editorOf,
   elementOf,
   ends,
@@ -33,6 +34,7 @@ import {
   type Transaction,
 } from '../../core';
 import { viewFacet } from '../../core/mounted';
+import { hasAnyType } from '../../kernel/model/slice';
 import { registerTableConfigGetter, resolveTableConfig } from './api';
 import { highlightTableSelection } from './highlight';
 import {
@@ -77,9 +79,12 @@ function stripEmptyRowTextNodes(
 }
 
 function stripEmptyTableRowsExport(
-  _state: unknown,
+  state: EditorState,
   value: DocumentJSON
 ): DocumentJSON {
+  if (state?.doc && !hasAnyType(state.doc, state.schema, ['tableRow', 'tr'])) {
+    return value;
+  }
   let out = value;
   const children = stripEmptyRowTextNodes(value.children);
   if (children !== value.children) out = { ...out, children };

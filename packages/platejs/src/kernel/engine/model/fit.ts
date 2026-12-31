@@ -1,5 +1,5 @@
 import type { ContentMatch } from './content';
-import type { Pos } from './doc';
+import { type Pos, rangeError } from './doc';
 import type { Edit } from './edit';
 import { must } from './loom-helpers';
 import { type Child, type Schema, advance, repair } from './schema';
@@ -84,7 +84,7 @@ export function neededEdits(
       : (windowed && repairRange(node, content, start, low, high + 1)) ||
         repairRange(node, content, start, 0, content.count);
     if (!fixes && !node) {
-      throw new RangeError('The top content cannot be repaired');
+      rangeError('The top content cannot be repaired');
     }
     if (!fixes) {
       edits.push({ from: start - 1, to: start }, { from: end, to: end + 1 });

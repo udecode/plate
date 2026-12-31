@@ -43,11 +43,17 @@ import {
   type RootId,
   CLOSE,
   MAIN,
+  dict,
   frameAt,
   fromJSON as g3FromJSON,
+  indexedRecords,
   isClose,
+  isInt,
   isName,
   isOpen,
+  parseRecordKey,
+  recordBuckets,
+  recordKey,
   resolve as g3Resolve,
   rootOf,
   same,
@@ -74,14 +80,17 @@ import {
   isContainer,
   isText,
   keptContent,
+  knownTypeBit,
+  ownProps,
   putChildren,
   sizeOf,
   toArray,
+  deepFreeze,
   emptyContainers,
 } from './tree';
 
 export const META_RECORD_KEY = '\u0000meta';
-const RECORD_PREFIX = '\u0000rec:';
+export { parseRecordKey };
 const SYNTHETIC_ID_PREFIX = '\u0001k:';
 
 function invalidPoint(): never {
@@ -98,17 +107,8 @@ function toRootId(root?: string): RootId {
 
 const fromRootId = (root: RootId): string | undefined =>
   root === MAIN ? undefined : root;
-const recordKey = (collection: string, id: string) =>
-  `${RECORD_PREFIX + encodeURIComponent(collection)}:${encodeURIComponent(id)}`;
 export const stepRecord = (step: Extract<Step, { kind: 'meta' | 'record' }>) =>
   step.kind === 'meta' ? META_RECORD_KEY : recordKey(step.collection, step.id);
-export function parseRecordKey(key: string): readonly [string, string] | null {
-  if (!key.startsWith(RECORD_PREFIX)) return null;
-  const [col, id] = key.slice(RECORD_PREFIX.length).split(':');
-  return id === undefined
-    ? null
-    : [decodeURIComponent(must(col)), decodeURIComponent(id)];
-}
 
 export const makeNodeKey = (
   sessionPrefix: string,
@@ -131,7 +131,7 @@ export function compileProgram(hooks: Program) {
 }
 function compileSchema(schema: Program['schema']) {
   const id = validateSchemaContract(schema);
-  const nodes: Record<string, NodeSpec> = Object.create(null);
+  const nodes = dict<NodeSpec>();
   for (const [name, spec] of Object.entries(schema.nodes)) {
     const content = spec.void ? undefined : (spec.content ?? 'text*');
     nodes[name] = {
@@ -201,11 +201,12 @@ function toG3Node(
     refuse('malformed', `Duplicate id ${id}`);
   }
   seenIds.add(id);
-  const out: Record<string, unknown> = { ...node };
+  let out: Record<string, unknown>;
   if (isHidden && id !== node.id) {
+    out = ownProps(node);
     delete out.id;
     hideId(out, id);
-  } else out.id = id;
+  } else out = { ...node, id };
   const { content } = type.spec;
   if (above) {
     if (above.includes(node)) refuse('malformed', 'Cyclic JSON');
@@ -226,7 +227,7 @@ function toG3Node(
       if (above) copyJson(child, above);
       return [];
     });
-  } else delete out.children;
+  } else if ('children' in out) delete out.children;
   above?.pop();
   // A node that came from a document stays the object that views already hold.
   if (node.id && isFixed(node) && isPlain(node) && same(out, node)) {
@@ -237,8 +238,8 @@ function toG3Node(
 }
 
 const isFixed = (value: unknown): boolean =>
+  !value ||
   typeof value !== 'object' ||
-  value === null ||
   (Object.isFrozen(value) && Object.values(value).every(isFixed));
 /** Such an element of a document reads the same on both sides. Most of them do, and go without the map below. */
 const isPlain = (node: G3NodeJSON): boolean =>
@@ -256,16 +257,17 @@ export function fromG3Node(node: G3NodeJSON): NodeJSON {
   if (prior) return prior;
   if (isPlain(node)) return node as NodeJSON;
   const el = node;
-  const out: Record<string, unknown> = { ...el };
-  const { children = [] } = el;
-  const read = () =>
-    children.length || emptyContainers.has(el)
+  const out = ownProps(el);
+  if (el.id?.startsWith(SYNTHETIC_ID_PREFIX)) delete out.id;
+  const read = () => {
+    const { children = [] } = el;
+    return children.length || emptyContainers.has(el)
       ? sequence(children)
       : Object.freeze([Object.freeze({ text: '' })]);
+  };
   // Reading a table does not read its cells.
   if (keptContent(el)) putChildren(out, read);
   else out.children = read();
-  if (el.id?.startsWith(SYNTHETIC_ID_PREFIX)) delete out.id;
   const result = Object.freeze(out) as NodeJSON;
   projected.set(result, result);
   projected.set(node, result);
@@ -296,6 +298,7 @@ export function toG3Document(
     roots[name] = convert(list);
   }
   const records: Record<string, unknown> = {};
+  const buckets = dict<Record<string, unknown>>();
   if (input.meta) records[META_RECORD_KEY] = copyJson(input.meta);
   for (const [col, entries] of Object.entries(copyJson(input.records ?? {}))) {
     if (!isName(col) || !entries || typeof entries !== 'object') {
@@ -303,8 +306,10 @@ export function toG3Document(
     }
     for (const [id, val] of Object.entries(entries)) {
       records[recordKey(col, id)] = val;
+      if (val != null) (buckets[col] ??= dict())[id] = val;
     }
   }
+  recordBuckets.set(deepFreeze(records), deepFreeze(buckets));
   return g3FromJSON({ children, roots, records });
 }
 
@@ -317,7 +322,7 @@ function sequence(nodes: readonly G3NodeJSON[], key: object = nodes) {
   }
   return result;
 }
-const projectRoot = (tree: Tree) =>
+export const projectRoot = (tree: Tree) =>
   sequences.get(tree) ?? sequence(toArray(tree), tree);
 /** Nodes that a snapshot or a rebase built again without a change stay the objects that views already hold. */
 export function keepBlocks(held: G3Doc, next: G3Doc) {
@@ -335,41 +340,18 @@ export function keepBlocks(held: G3Doc, next: G3Doc) {
 }
 const filled = <K extends string, T extends object>(key: K, part: T) =>
   Object.keys(part).length ? { [key]: Object.freeze(part) } : {};
-const recordSets = new WeakMap<
-  G3Doc['records'],
-  Pick<DocumentJSON, 'records' | 'meta'>
->();
-const NO_RECORDS = Object.freeze(Object.create(null));
-function projectRecords(
-  source: G3Doc['records']
-): Pick<DocumentJSON, 'records' | 'meta'> {
-  const known = recordSets.get(source);
-  if (known) return known;
-  const records: Record<
-    string,
-    Record<string, Readonly<Record<string, Json>>>
-  > = Object.create(null);
-  for (const [k, v] of Object.entries(source)) {
-    const parsed = parseRecordKey(k);
-    if (!parsed || v === undefined || v === null) continue;
-    (records[parsed[0]] ??= Object.create(null))[parsed[1]] = v as Readonly<
-      Record<string, Json>
-    >;
-  }
-  for (const collection of Object.values(records)) Object.freeze(collection);
-  const meta = source[META_RECORD_KEY] as DocumentJSON['meta'];
-  const result = { ...filled('records', records), ...(meta && { meta }) };
-  recordSets.set(source, result);
-  return result;
-}
+type RecordMap = Readonly<Record<string, Readonly<Record<string, Json>>>>;
+const NO_RECORDS: RecordMap = Object.freeze(Object.create(null));
 function fromG3Document(doc: G3Doc): DocumentJSON {
   const { [MAIN]: children, ...roots } = Object.fromEntries(
     Object.entries(doc.roots).map(([name, tree]) => [name, projectRoot(tree)])
   );
+  const meta = doc.records[META_RECORD_KEY] as DocumentJSON['meta'];
   return Object.freeze({
     children: must(children),
     ...filled('roots', roots),
-    ...projectRecords(doc.records),
+    ...filled('records', indexedRecords(doc.records)),
+    ...(meta && { meta }),
   });
 }
 
@@ -391,8 +373,9 @@ function assertValidPoint(
     invalidPoint();
   }
   const root = toRootId(point.root);
-  if (!Object.hasOwn(doc.roots, root)) invalidPoint();
-  const tree = treeIn(doc, point.root);
+  const tree = Object.hasOwn(doc.roots, root)
+    ? must(doc.roots[root])
+    : invalidPoint();
   assertBoundary(tree, point.pos);
   return { pos: point.pos, root, tree };
 }
@@ -480,18 +463,31 @@ export function mappedToMapping(
   };
 }
 
-const keyParts = (key: NodeKey) =>
-  typeof key === 'string' ? key.split('\0') : [];
+const splitKey = (key: NodeKey) => {
+  const [prefix, root, ...ids] = typeof key === 'string' ? key.split('\0') : [];
+  return root && ids.length ? ([prefix, root, ids.join('\0')] as const) : null;
+};
 const documents = new WeakMap<
   Pick<Doc, 'node'>,
   { core: Core; prefix: string }
 >();
+export function hasAnyType(
+  doc: Doc,
+  _schema: Schema,
+  targets: readonly string[]
+): boolean {
+  const g3Doc = documents.get(doc)?.core.doc;
+  if (!g3Doc) return true;
+  let mask = 0n;
+  for (const type of targets) mask |= knownTypeBit(type);
+  if (!mask) return false;
+  return Object.values(g3Doc.roots).some((tree) => (tree.deep & mask) !== 0n);
+}
 export function tableNode(doc: Pick<Doc, 'node'>, key: NodeKey) {
   const found = documents.get(doc);
-  if (!found) return null;
-  const [prefix, root, ...ids] = keyParts(key);
-  if (prefix !== found.prefix || !root || !ids.length) return null;
-  const id = ids.join('\0');
+  const parsed = found && splitKey(key);
+  if (!parsed || parsed[0] !== found.prefix) return null;
+  const [, root, id] = parsed;
   const location = positionOf(found.core, id);
   if (!location || location.root !== root) return null;
   const node = elementOf(found.core, id);
@@ -615,17 +611,16 @@ export function wrapDoc(
         : res;
     },
     node(key: NodeKey) {
-      const [prefix, root, ...ids] = keyParts(key);
+      const parsed = splitKey(key);
+      if (!parsed) return null;
+      const [prefix, root, id] = parsed;
       const element = prefix === ctx.sessionPrefix;
       if (
         (!element && prefix !== `${ctx.sessionPrefix}-text`) ||
-        !root ||
-        !ids.length ||
         !Object.hasOwn(doc.roots, root)
       ) {
         return null;
       }
-      const id = ids.join('\0');
       const line = must(core.lines[root]);
       const location = element
         ? positionOf(core, id)
@@ -710,11 +705,7 @@ export function wrapDoc(
     },
     point(path, offset, root, assoc = 1) {
       const r = root ?? MAIN;
-      if (
-        !Object.hasOwn(doc.roots, r) ||
-        !Number.isSafeInteger(offset) ||
-        offset < 0
-      ) {
+      if (!Object.hasOwn(doc.roots, r) || !isInt(offset)) {
         return null;
       }
       let tree = must(doc.roots[r]);
@@ -725,7 +716,7 @@ export function wrapDoc(
         left -= 1;
         // The place inside of an empty container.
         if (!left && pos && !tree.count && index === 0 && !offset) break;
-        if (!Number.isSafeInteger(index) || index < 0 || index >= tree.count) {
+        if (!isInt(index, 0, tree.count - 1)) {
           return null;
         }
         const { node, start } = childBy(tree, index);
@@ -749,7 +740,7 @@ export function wrapDoc(
       return { assoc, pos: pos + offset, ...(root !== undefined && { root }) };
     },
     records: (collection) =>
-      projectRecords(doc.records).records?.[collection] ?? NO_RECORDS,
+      (indexedRecords(doc.records)[collection] ?? NO_RECORDS) as RecordMap,
     record(collection: string, id: string): Json | undefined {
       return doc.records[recordKey(collection, id)] as Json | undefined;
     },
@@ -923,7 +914,7 @@ function lowerStep(
     const { pos, root, tree } = assertValidPoint(doc, step.at);
     const frames = g3Resolve(tree, pos);
     const { depth } = step;
-    if (!Number.isSafeInteger(depth) || depth < 1 || depth >= frames.length) {
+    if (!isInt(depth, 1, frames.length - 1)) {
       invalidPoint();
     }
     const pieces: Piece[] = Array.from({ length: depth }, () => CLOSE);
@@ -940,10 +931,7 @@ function lowerStep(
     const { pos, root, tree } = assertValidPoint(doc, step.at);
     const { depth } = step;
     if (
-      !Number.isSafeInteger(depth) ||
-      depth < 1 ||
-      depth > pos ||
-      pos + depth > tree.size ||
+      !isInt(depth, 1, Math.min(pos, tree.size - pos)) ||
       !sliceTree(tree, pos - depth, pos).every(isClose) ||
       !sliceTree(tree, pos, pos + depth).every(isOpen)
     ) {

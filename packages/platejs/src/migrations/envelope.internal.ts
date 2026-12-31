@@ -1,3 +1,4 @@
+import { isLazyChildrenGetter } from '../core/render-values';
 import {
   type Descendant,
   type DocumentValue,
@@ -148,9 +149,8 @@ export const snapshotEditorJsonValue = <T = unknown>(
         const getter: unknown = Reflect.get(desc, 'get');
         if (
           k === 'children' &&
-          typeof getter === 'function' &&
           desc.set === undefined &&
-          Symbol.for('lazy.c') in getter
+          isLazyChildrenGetter(getter)
         ) {
           val = Reflect.apply(getter, rec, []);
         } else bad();

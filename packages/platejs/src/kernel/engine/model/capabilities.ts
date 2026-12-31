@@ -12,11 +12,7 @@ import type {
   Turn,
 } from '../../model/types';
 import type { Indexed } from './anchor';
-import {
-  KernelRefusalError,
-  canonicalParse,
-  canonicalStringify,
-} from './canonical';
+import { canonicalParse, canonicalStringify, refuse } from './canonical';
 import { type Core, recordOf } from './core';
 import { dirtyKeys, isSameDoc } from './dirty';
 import type { Local } from './local';
@@ -172,7 +168,7 @@ export function attachHistory(
       Saved & { undo: Group[]; redo: Group[]; traces?: Record<string, Trace[]> }
     >(options.saved);
     if (!Array.isArray(data.undo) || !Array.isArray(data.redo)) {
-      throw new KernelRefusalError('malformed', 'Invalid history');
+      refuse('malformed', 'Invalid history');
     }
     const isShared = 'core' in rec.engine && rec.seen !== undefined;
     if (isShared && rec.room === data.room && isOwn(rec, data)) {

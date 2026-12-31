@@ -10,6 +10,7 @@ import type {
 } from '../../model/types';
 import { refuse } from './canonical';
 import { columnCells, columnPlan } from './column-plan';
+import { isInt } from './doc';
 import { type Columns, locate, plainGrid } from './grid';
 import type { Cell, Row } from './rectangular';
 import { batch } from './session';
@@ -226,7 +227,7 @@ export function readGrid(
         const length = vertical ? rows.length : grid.width;
         const stop = at + count;
         const bad = (n: number, min: number, max = length) =>
-          !Number.isSafeInteger(n) || n < min || n > max;
+          !isInt(n, min, max);
         if (
           bad(at, 0) ||
           bad(count, 1, Number.POSITIVE_INFINITY) ||

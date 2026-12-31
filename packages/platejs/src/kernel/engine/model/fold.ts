@@ -60,6 +60,7 @@ import {
   addRun,
   ownOp,
   partsOf,
+  refuseOp as fail,
 } from './op';
 import { type Names, Rows } from './persistent';
 import type { Sorted } from './sorted';
@@ -75,9 +76,7 @@ export interface Folded {
   /** Something came in whose neighbors do not stand side by side any more. */
   readonly isApart?: boolean;
 }
-export const refuseChanged = (): never => {
-  throw new RefusedError('changed', 'Its text changed');
-};
+export const refuseChanged = (): never => fail('changed', 'Its text changed');
 /** Which suggestion set a field of a record last in one decision, by record and field. */
 type Setters = Record<string, Record<string, string>>;
 /** All that shows in a root. */
@@ -234,7 +233,7 @@ export class Fold implements Run {
     let loom = this.#looms.get(root);
     if (!loom) {
       const line = this.#lines[root];
-      if (!line) throw new RefusedError('missing', `No root "${root}"`);
+      if (!line) fail('missing', `No root "${root}"`);
       loom = new Loom(this, root, line.tree, line.weave, this.made);
       this.#looms.set(root, loom);
     }
@@ -340,7 +339,7 @@ export class Fold implements Run {
         const { root: other, token } = homeOf(this, id) ?? {};
         const line = other && this.#lines[other];
         if (line && token && line.weave.positionOf(token)?.shown) {
-          throw new RefusedError('taken', `Id "${id}" is in use`);
+          fail('taken', `Id "${id}" is in use`);
         }
         homes = homes.with([[id, { root, token: [writer, first] }]]);
       }
@@ -361,9 +360,7 @@ export class Fold implements Run {
     for (const by of suggestedIn(this.suggested, run)) {
       const { op, proposal } = by;
       if (!this.#isApplied(op) && !this.#isOver(by)) {
-        throw new RefusedError('requires', `It works on "${proposal}"`, [
-          proposal,
-        ]);
+        fail('requires', `It works on "${proposal}"`, [proposal]);
       }
     }
   }
@@ -499,7 +496,7 @@ export class Fold implements Run {
       note(suggested, partsOf(op.id), { op, proposal: id, order, by });
     }
     if (!ops.every(({ acts }) => acts.every((act) => this.#knows(act)))) {
-      throw new RefusedError('missing', 'It names something unknown');
+      fail('missing', 'It names something unknown');
     }
     if (this.base.closed.get(id)) throw this.#unknown(id);
     const old = this.proposals.get(id) ?? {
@@ -510,7 +507,7 @@ export class Fold implements Run {
       status: 'pending' as const,
     };
     if (old.status !== 'pending') {
-      throw new RefusedError('decided', `Proposal "${id}" was decided`);
+      fail('decided', `Proposal "${id}" was decided`);
     }
     const isFree = (op: Op, named: Named) => this.#isFree(op, named);
     const part = { by, order, ops, needs: needsOf(suggested, ops, isFree) };
@@ -599,7 +596,7 @@ export class Fold implements Run {
     this.#revise(ids, (proposal) => {
       const { id, status, parts, decisions } = proposal;
       if (status === verdict) {
-        throw new RefusedError('decided', `"${id}" is ${verdict}`, [id]);
+        fail('decided', `"${id}" is ${verdict}`, [id]);
       }
       const unseen: string[] = [];
       let used = 0;
@@ -611,13 +608,11 @@ export class Fold implements Run {
         // A verdict is about what its author has read. A part that came and went since then was never part of that.
         const isKnown = isUsed || !this.isNews(part.by, part.order);
         if (verdict !== 'pending' && isKnown && !this.#hasSeen(part)) {
-          throw new RefusedError('grown', `"${id}" has changed since then`, [
-            id,
-          ]);
+          fail('grown', `"${id}" has changed since then`, [id]);
         }
       }
       if (!used) {
-        throw new RefusedError('missing', `"${id}" was withdrawn`, [id]);
+        fail('missing', `"${id}" was withdrawn`, [id]);
       }
       const decision = { by, order, verdict, unseen };
       return { ...proposal, decisions: decisions.with(decision) };
@@ -696,7 +691,7 @@ export class Fold implements Run {
         }
       } catch (error) {
         if (!(error instanceof RefusedError)) throw error;
-        throw new RefusedError(error.code, error.message, [id]);
+        fail(error.code, error.message, [id]);
       }
     }
     this.#settle();
@@ -711,7 +706,7 @@ export class Fold implements Run {
       const isNew = (part: Part) =>
         (part.order > last.order || unseen.has(part.by)) && isOn(this, part);
       if ([...parts].some(isNew)) {
-        throw new RefusedError('grown', `"${id}" has grown since then`, [id]);
+        fail('grown', `"${id}" has grown since then`, [id]);
       }
     }
     return { ...proposal, status };
@@ -887,7 +882,7 @@ export class Fold implements Run {
     const nodes = home ? loom.elementsAt(home.token) : [];
     const node = nodes.findLast(({ type }) => this.schema.isGoverned(type));
     if (!node || !isCurrent(node, plan)) {
-      throw new RefusedError('stale-plan', `"${element}" has changed`);
+      fail('stale-plan', `"${element}" has changed`);
     }
   }
   /** Puts moved content where it belongs now. */
@@ -943,10 +938,10 @@ export class Fold implements Run {
     const old = this.#lines[root];
     let line: Line;
     if (!turned && children && old) {
-      throw new RefusedError('taken', `Root "${root}" exists`);
+      fail('taken', `Root "${root}" exists`);
     }
     if (!children && !old) {
-      throw new RefusedError('missing', `No root "${root}"`);
+      fail('missing', `No root "${root}"`);
     }
     if (children && !turned) {
       const tree = treeOf(children.map(adopt));
@@ -1014,7 +1009,7 @@ export class Fold implements Run {
           old.token[0] !== REPAIR &&
           this.#lines[old.root]?.weave.find(...old.token)
         ) {
-          throw new RefusedError('taken', `Id "${id}" is in use`);
+          fail('taken', `Id "${id}" is in use`);
         }
       }
       this.inserted = this.inserted.with(id, {
@@ -1135,7 +1130,7 @@ export function withRoom<T>(core: Core, work: (core: Core) => T): T {
     } catch (error) {
       if (!(error instanceof CrowdedError)) throw error;
       if (round > LOCAL_ROUNDS) {
-        throw new RefusedError('crowded', 'Too much for one operation');
+        fail('crowded', 'Too much for one operation');
       }
       const isLocal = round < LOCAL_ROUNDS;
       space((weave) => (isLocal ? weave.spacedAt(error.rank) : weave.spaced()));

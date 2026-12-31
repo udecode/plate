@@ -28,9 +28,11 @@ import {
   effectObserverNeedsDisconnect,
   effectRafLoopNeedsCancel,
   noCloneOnValueChange,
+  noForcedLayoutRead,
   noHooklessUseFunction,
   noHotPathFullScan,
   noInlineHydrationFlag,
+  noStepInLoop,
   noUnreasonedStateSync,
   noUnscopedHeavySelector,
 } from './rules/react-hooks.mjs';
@@ -123,6 +125,10 @@ const PLATE_TS_SUPPRESSION_RE = /@ts-(?:ignore|nocheck|expect-error)/iu;
 const PLATE_EQUALS_RE = /equals/iu;
 const PLATE_HOOK_NAME_RE = /\buse[A-Z]/u;
 const PLATE_KIT_EXPORT_RE = /Kit|\\u(?:\{?(?:0*4[bB]|0*69|0*74)\}?)/u;
+const PLATE_LAYOUT_READ_RE =
+  /\b(?:getBoundingClientRect|offsetTop|offsetHeight|offsetWidth|getComputedStyle)\b/u;
+const PLATE_STEP_CALL_RE =
+  /(?:\.\s*step|(?:\?\.)?\s*\[\s*['"`]step['"`]\s*\])\s*(?:\?\.)?\s*\(/u;
 
 const PLATE_TEXT_GUARDS = {
   'client-passive-event-listeners': (t) => t.includes('addEventListener'),
@@ -147,6 +153,7 @@ const PLATE_TEXT_GUARDS = {
     t.includes('toBeDefined') || t.includes('toBeTruthy'),
   'no-fixed-sleep': (t) =>
     t.includes('waitForTimeout') || t.includes('setTimeout'),
+  'no-forced-layout-read': (t) => PLATE_LAYOUT_READ_RE.test(t),
   'no-hookless-use-function': (t) => PLATE_HOOK_NAME_RE.test(t),
   'no-hot-path-full-scan': (t) =>
     t.includes('valueOf') ||
@@ -177,6 +184,7 @@ const PLATE_TEXT_GUARDS = {
   'no-selection-root-copy': (t) => t.includes('root'),
   'no-snapshot': (t) => t.includes('Snapshot'),
   'no-source-text-test': (t) => t.includes('readFile'),
+  'no-step-in-loop': (t) => PLATE_STEP_CALL_RE.test(t),
   'no-ts-suppression': (t) => PLATE_TS_SUPPRESSION_RE.test(t),
   'no-unguarded-keyboard-event-key': (t) =>
     PLATE_DOT_KEY_RE.test(t) && PLATE_KEYBOARD_CONTEXT_RE.test(t),
@@ -321,6 +329,10 @@ export default {
       noExistenceOnlyTest
     ),
     'no-fixed-sleep': withBaseline('no-fixed-sleep', noFixedSleep),
+    'no-forced-layout-read': withBaseline(
+      'no-forced-layout-read',
+      noForcedLayoutRead
+    ),
     'no-hookless-use-function': withBaseline(
       'no-hookless-use-function',
       noHooklessUseFunction
@@ -389,6 +401,7 @@ export default {
       'no-source-text-test',
       noSourceTextTest
     ),
+    'no-step-in-loop': withBaseline('no-step-in-loop', noStepInLoop),
     'no-structural-mark-copy': withBaseline(
       'no-structural-mark-copy',
       noStructuralMarkCopy

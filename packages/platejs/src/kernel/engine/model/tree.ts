@@ -1,3 +1,4 @@
+import { markLazyChildren } from '../../model/types';
 import { type Run, ownText } from './chunks';
 import { must } from './loom-helpers';
 
@@ -22,8 +23,8 @@ export type NodeJSON = ElementJSON | TextJSON;
 const FANOUT = 32;
 const PROMOTE = 64;
 const LIGHT = 8;
-const CONTENT = Symbol.for('lazy.c');
-const ID = Symbol.for('lazy.id');
+const CONTENT = Symbol('c');
+const ID = Symbol('id');
 /**
  * What was found out about a page. It is here because a WeakMap with an entry for each page stops everything for up to
  * 100 ms when it grows, and makes each garbage collection longer.
@@ -51,7 +52,8 @@ export interface Leaf extends Notes {
   readonly ends: readonly number[];
   readonly count: number;
   readonly size: number;
-  readonly types: number;
+  readonly types: bigint;
+  readonly deep: bigint;
   /** Two numbers for each item: its checksum, once it was read. */
   sums: number[] | null;
 }
@@ -61,7 +63,8 @@ export interface Branch extends Notes {
   readonly ends: readonly number[];
   readonly count: number;
   readonly size: number;
-  readonly types: number;
+  readonly types: bigint;
+  readonly deep: bigint;
 }
 export type Tree = Leaf | Branch;
 export const isText = (node: NodeJSON): node is TextJSON =>
@@ -70,19 +73,17 @@ export const isContainer = (node: NodeJSON): node is ElementJSON =>
   'children' in node;
 /** The id of an element that came without one. Nobody outside sees it, so the element can go out as it is. */
 export const hiddenId = (node: object) => (node as { [ID]?: string })[ID];
-export const hideId = (node: object, id: string) =>
+export const hideId = <T extends object>(node: T, id: string): T =>
   Object.defineProperty(node, ID, { value: id });
 export const elementId = (node: object): string =>
   hiddenId(node) ?? ((node as ElementJSON).id as string);
-const typeBits = new Map<string, number>([['text', 1]]);
-export function typeBit(type: string): number {
+const typeBits = new Map<string, bigint>([['text', 1n]]);
+export function typeBit(type: string): bigint {
   let bit = typeBits.get(type);
-  if (bit === undefined) {
-    bit = typeBits.size < 31 ? 1 << typeBits.size : 1 << 31;
-    typeBits.set(type, bit);
-  }
+  if (!bit) typeBits.set(type, (bit = 1n << BigInt(typeBits.size)));
   return bit;
 }
+export const knownTypeBit = (type: string): bigint => typeBits.get(type) ?? 0n;
 export const typeOf = (node: NodeJSON): string =>
   isText(node) ? 'text' : node.type;
 export function typesBetween(
@@ -95,7 +96,7 @@ export function typesBetween(
     const end = start + page.size;
     if (end <= from || start >= to) return;
     work.pages += 1;
-    if (from <= start && end <= to && page.types >= 0) {
+    if (from <= start && end <= to) {
       for (const [type, bit] of typeBits) if (page.types & bit) found.add(type);
       return;
     }
@@ -136,6 +137,13 @@ export function sizeOf(node: NodeJSON): number {
   for (const child of children) size += sizeOf(child);
   return size;
 }
+const deepTypes = (node: NodeJSON): bigint =>
+  isText(node)
+    ? 1n
+    : typeBit(node.type) |
+      (keptContent(node)?.deep ??
+        node.children?.reduce((b, c) => b | deepTypes(c), 0n) ??
+        0n);
 export function leaf(
   items: readonly NodeJSON[],
   sizes?: readonly number[],
@@ -143,23 +151,23 @@ export function leaf(
 ): Leaf {
   const ends: number[] = new Array(items.length);
   let size = 0;
-  let types = 0;
-  let last = '';
+  let types = 0n;
+  let deep = 0n;
   for (let i = 0; i < items.length; i += 1) {
-    size += sizes ? must(sizes[i]) : sizeOf(must(items[i]));
+    const item = must(items[i]);
+    size += sizes ? must(sizes[i]) : sizeOf(item);
     ends[i] = size;
-    const type = typeOf(must(items[i]));
-    if (type !== last) types |= typeBit(type);
-    last = type;
+    types |= typeBit(typeOf(item));
+    deep |= deepTypes(item);
   }
-  const count = items.length;
   return {
     height: 0,
     items,
     ends,
-    count,
+    count: items.length,
     size,
     types,
+    deep,
     sums,
     sum: null,
     path: null,
@@ -170,22 +178,24 @@ export function branch(items: readonly Tree[]): Branch {
   const ends: number[] = new Array(items.length);
   let size = 0;
   let count = 0;
-  let types = 0;
+  let types = 0n;
+  let deep = 0n;
   for (let i = 0; i < items.length; i += 1) {
     const item = must(items[i]);
     size += item.size;
     count += item.count;
     types |= item.types;
+    deep |= item.deep;
     ends[i] = size;
   }
-  const height = must(items[0]).height + 1;
   return {
-    height,
+    height: must(items[0]).height + 1,
     items,
     ends,
     count,
     size,
     types,
+    deep,
     sum: null,
     path: null,
     place: null,
@@ -377,9 +387,8 @@ export function toArray(tree: Tree): readonly NodeJSON[] {
   if (tree.height === 0) return Object.freeze((tree as Leaf).items);
   const out: NodeJSON[] = [];
   const walk = (node: Tree): void => {
-    if (node.height === 0) {
-      for (const item of (node as Leaf).items) out.push(item);
-    } else for (const item of (node as Branch).items) walk(item);
+    if (node.height === 0) out.push(...(node as Leaf).items);
+    else for (const item of (node as Branch).items) walk(item);
   };
   walk(tree);
   return Object.freeze(out);
@@ -393,16 +402,20 @@ export function putChildren(
   make: () => readonly unknown[]
 ): void {
   let memo: readonly unknown[] | undefined;
-  const get: (() => readonly unknown[]) & { [CONTENT]?: 1 } = () =>
-    (memo ??= make());
-  get[CONTENT] = 1;
-  Object.defineProperty(node, 'children', { get, enumerable: true });
+  Object.defineProperty(node, 'children', {
+    get: markLazyChildren(() => (memo ??= make())),
+    enumerable: true,
+  });
+}
+export function ownProps(source: Props): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(source)) {
+    if (key !== 'children') out[key] = source[key];
+  }
+  return out;
 }
 export function element(head: Props, content: Tree): ElementJSON {
-  const node: Record<string, unknown> = {};
-  for (const key of Object.keys(head)) {
-    node[key] = key === 'children' ? undefined : head[key];
-  }
+  const node = ownProps(head);
   const id = hiddenId(head);
   if (id) hideId(node, id);
   const wide = content.count > PROMOTE;
@@ -410,23 +423,22 @@ export function element(head: Props, content: Tree): ElementJSON {
   else node.children = toArray(content);
   const heavy =
     wide ||
-    (!(content.types & 1) &&
+    (!(content.types & 1n) &&
       (content.count > LIGHT ||
         weigh(node.children as readonly NodeJSON[], LIGHT + 1) > LIGHT));
   if (heavy) Object.defineProperty(node, CONTENT, { value: content });
   return Object.freeze(node) as unknown as ElementJSON;
 }
 export function headOf(node: Props): Props {
-  const head: Record<string, unknown> = {};
-  for (const key of Object.keys(node)) {
-    if (key !== 'children') head[key] = node[key];
-  }
+  const head = ownProps(node);
   const id = hiddenId(node);
   if (id) head.id = id;
   return head;
 }
 export function deepFreeze<T>(value: T): T {
-  if (typeof value !== 'object' || value === null) return value;
+  if (!value || typeof value !== 'object' || Object.isFrozen(value)) {
+    return value;
+  }
   for (const item of Object.values(value)) deepFreeze(item);
   return Object.freeze(value);
 }

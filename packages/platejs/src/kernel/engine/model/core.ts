@@ -9,6 +9,7 @@ import {
   isClose,
   isOpen,
   pieceSize,
+  rangeError,
   rootOf,
   slicePieces,
   sliceTree,
@@ -19,10 +20,10 @@ import {
   type Op,
   type Token,
   type TokenRun,
-  RefusedError,
   idOf,
   joinsOf,
   partsOf,
+  refuseOp,
 } from './op';
 import { Names, Roster, Rows } from './persistent';
 import { type Schema, checkContent } from './schema';
@@ -54,7 +55,7 @@ export function checkDoc(schema: Schema, doc: Doc): void {
               !Object.hasOwn(schema.marks, key)
           )
         ) {
-          throw new RefusedError('malformed', 'Invalid text');
+          refuseOp('malformed', 'Invalid text');
         }
         return;
       }
@@ -66,7 +67,7 @@ export function checkDoc(schema: Schema, doc: Doc): void {
         (schema.type(node.type).spec.content !== undefined) !==
           isContainer(node)
       ) {
-        throw new RefusedError('malformed', 'Invalid element');
+        refuseOp('malformed', 'Invalid element');
       }
       ids.add(node.id);
       if (isContainer(node)) visit(contentOf(node));
@@ -76,7 +77,7 @@ export function checkDoc(schema: Schema, doc: Doc): void {
   try {
     checkContent(schema, doc);
   } catch (error) {
-    throw new RefusedError('malformed', String(error));
+    refuseOp('malformed', String(error));
   }
 }
 export interface Home {
@@ -425,7 +426,7 @@ export function actAt({ op }: Pick<OpRecord, 'op'>, at: number) {
   if (act && offset >= 0 && offset < must(endsOf(contentOfAct(act)).at(-1))) {
     return { act, offset };
   }
-  throw new RangeError(`No act of ${op.id} inserted token ${at}`);
+  return rangeError(`No act of ${op.id} inserted token ${at}`);
 }
 export const contentOfAct = (act: Act): readonly Piece[] =>
   act.do === 'insert'
@@ -461,7 +462,7 @@ function lineIn(pieces: readonly Piece[], offset: number): string {
       ? elementId(node)
       : lineInTree(contentOf(node), rest - 1);
   }
-  throw new RangeError('There is no such token');
+  return rangeError('There is no such token');
 }
 function lineInTree(tree: Tree, pos: number): string {
   const { node, content, index } = frameAt(tree, pos);

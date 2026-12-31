@@ -489,3 +489,14 @@ export type DOMSpec = Readonly<{
 }>;
 /** The widths of containers that came from a document, keyed by schema. */
 export const widths = new WeakMap<object, WeakMap<object, number>>();
+const LAZY = Symbol('c');
+export const markLazyChildren = (
+  fn: () => readonly unknown[]
+): (() => readonly unknown[]) => {
+  (fn as { [LAZY]?: 1 })[LAZY] = 1;
+  return fn;
+};
+export const isLazyChildrenGetter = (
+  value: unknown
+): value is () => readonly unknown[] =>
+  typeof value === 'function' && LAZY in value;

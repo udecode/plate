@@ -15,6 +15,7 @@ import {
   type Verdict,
   RefusedError,
   partsOf,
+  refuseOp,
 } from './op';
 import type { Roster, Rows } from './persistent';
 
@@ -236,5 +237,5 @@ export function checkStates(
     ({ status }) => status === 'accepted' || (status === 'pending' && gone)
   );
   const proposals = [...own, ...waiting].map(({ id }) => id);
-  throw new RefusedError('dependents', 'Others build on it', proposals);
+  refuseOp('dependents', 'Others build on it', proposals);
 }

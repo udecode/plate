@@ -13,6 +13,17 @@
   "plate/no-editor-pick": {},
   "plate/no-existence-only-test": {},
   "plate/no-fixed-sleep": {},
+  "plate/no-forced-layout-read": {
+    "apps/www/src/registry/components/editor/book-studio-mirror.tsx": [
+      "const rect = event.currentTarget.getBoundingClientRect();"
+    ],
+    "apps/www/src/registry/components/editor/deck-presenter.tsx": [
+      "stageContainerRef.current?.getBoundingClientRect();"
+    ],
+    "packages/platejs/src/features/table/react/surface/pointer.ts": [
+      "const rect = candidate.getBoundingClientRect();"
+    ]
+  },
   "plate/no-hookless-use-function": {},
   "plate/no-hot-path-full-scan": {
     "apps/www/src/registry/blocks/editor-basic/components/editor/rich-text-editor.tsx": [
@@ -193,6 +204,29 @@
   "plate/no-selection-root-copy": {},
   "plate/no-snapshot": {},
   "plate/no-source-text-test": {},
+  "plate/no-step-in-loop": {
+    "packages/platejs/src/authored/hydrate-review.ts": [
+      "tx.step({",
+      "tx.step({",
+      "tx.step({",
+      "tx.step({",
+      "tx.step({",
+      "tx.step({",
+      "tx.step({ at: p, kind: 'props', set, unset });",
+      "tx.step({ children: null, kind: 'root', name: rootName });",
+      "tx.step({ children: rootNodes, kind: 'root', name: rootName });"
+    ],
+    "packages/platejs/src/core/verbs.ts": [
+      "tx.step({",
+      "tx.step({ kind: 'split', at: point(pos, root), depth: 1, props: own });"
+    ],
+    "packages/platejs/src/features/comments/runtime-helpers.ts": [
+      "tx.step({",
+      "tx.step({"
+    ],
+    "packages/platejs/src/features/table/ops.ts": ["tx.step({"],
+    "packages/platejs/src/kernel/engine/model/session.ts": ["tx.step(step);"]
+  },
   "plate/no-structural-mark-copy": {},
   "plate/no-ts-suppression": {},
   "plate/no-unjustified-prevent-default": {},

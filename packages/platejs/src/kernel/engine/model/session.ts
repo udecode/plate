@@ -23,11 +23,13 @@ import { anchorAt, locate, mapCapture } from './anchor';
 import type { Indexed } from './anchor';
 import type { Draft } from './author';
 import {
+  META_RECORD_KEY,
   assertValidSelection,
   assertValidSpan,
   compileProgram,
   mappedToMapping,
   piecesToSlice,
+  projectRoot,
   toG3Document,
   type Lowered,
   type Writer,
@@ -38,12 +40,13 @@ import { type Arrival, propsOf } from './change';
 import type { Core } from './core';
 import { dirtyKeys } from './dirty';
 import {
+  type Doc as G3Doc,
   MAIN,
   type Piece,
   type RootId,
   endOf,
-  isClose,
-  isOpen,
+  isInt,
+  isShell,
   piecesSize,
   resolve,
   rootOf,
@@ -166,7 +169,7 @@ export function replayEdits(
     const plan = plans?.[i];
     if (plan) {
       const stop = i + plan.count;
-      if (!Number.isSafeInteger(stop) || stop <= i || stop > steps.length) {
+      if (!isInt(stop, i + 1, steps.length)) {
         refuse('invalid-plan');
       }
       draft.apply(lowerBatch(steps.slice(i, stop), draft.lower, plan.guard));
@@ -211,8 +214,7 @@ export const isOwn = (
   (anyActor || data.actor === rec.actor) &&
   data.epoch === rec.epoch &&
   data.room === data.document &&
-  Number.isSafeInteger(data.clock) &&
-  data.clock >= 0;
+  isInt(data.clock);
 
 export function getInternalSession(session: DocumentSession): Session {
   const internal = sessions.get(session);
@@ -287,8 +289,7 @@ function repairSteps({ root, edits, was, now }: Repaired) {
     } as Step,
     delta: piecesSize(insert) - (to - from),
   });
-  const isWhole = (pieces: readonly Piece[]) =>
-    !pieces.some((piece) => isOpen(piece) || isClose(piece));
+  const isWhole = (pieces: readonly Piece[]) => !pieces.some(isShell);
   const order = [...edits].sort((a, b) => b.from - a.from || b.to - a.to);
   if (
     order.every(
@@ -384,18 +385,31 @@ function snapshot<T>(value: T): T {
   return deepFreeze(copyJson(value));
 }
 
-function inverseOf(edit: Step, old: EditorState, delta: number): Step {
+function inverseOf(
+  edit: Step,
+  old: EditorState,
+  delta: number,
+  oldDoc: G3Doc
+): Step {
   const { doc } = old;
   switch (edit.kind) {
     case 'selection': {
       return { kind: 'selection', value: old.selection };
     }
     case 'meta': {
-      return { kind: 'meta', value: doc.toJSON().meta ?? null };
+      return {
+        kind: 'meta',
+        value:
+          (oldDoc.records[META_RECORD_KEY] as DocumentJSON['meta']) ?? null,
+      };
     }
     case 'root': {
-      const roots = new Map(Object.entries(doc.toJSON().roots ?? {}));
-      return { ...edit, children: roots.get(edit.name) ?? null };
+      return {
+        ...edit,
+        children: Object.hasOwn(oldDoc.roots, edit.name)
+          ? projectRoot(must(oldDoc.roots[edit.name]))
+          : null,
+      };
     }
     case 'record': {
       return {
@@ -650,13 +664,17 @@ export class Session implements DocumentSession {
   destroy() {
     this.detached = true;
     this.destroyed = true;
-    this.#listeners.clear();
-    this.opListeners.clear();
-    this.observers.clear();
-    this.keepers.clear();
+    for (const set of [
+      this.#listeners,
+      this.opListeners,
+      this.observers,
+      this.keepers,
+      this.#slots,
+    ]) {
+      set.clear();
+    }
     this.changes.length = 0;
     this.#values = new Map();
-    this.#slots.clear();
   }
   subscribe(listener: (r: Receipt) => void) {
     this.#listeners.add(listener);
@@ -806,8 +824,13 @@ export class Session implements DocumentSession {
         selection = mapSelection(selection, author.frame, author.apply(tr));
         refresh();
       };
-      const collect = (edit: Step, delta: number, old = state) => {
-        inverse.push(inverseOf(edit, old, delta));
+      const collect = (
+        edit: Step,
+        delta: number,
+        old = state,
+        oldDoc = author.frame.doc
+      ) => {
+        inverse.push(inverseOf(edit, old, delta, oldDoc));
         steps.push(edit);
       };
       const tx: Transaction = {
@@ -831,10 +854,11 @@ export class Session implements DocumentSession {
         step(raw) {
           const edit = snapshot(raw);
           const old = state;
+          const oldDoc = author.frame.doc;
           const tr = lower(edit);
           apply(tr);
           const root = tr.root === 'main' ? undefined : tr.root;
-          collect(edit, state.doc.size(root) - old.doc.size(root), old);
+          collect(edit, state.doc.size(root) - old.doc.size(root), old, oldDoc);
         },
       };
       const builder: Batch = { lower, apply, collect, steps };
@@ -873,7 +897,7 @@ export class Session implements DocumentSession {
       for (const each of 'repairs' in made ? made.repairs : []) {
         const old = this.#read(each.was);
         for (const { edit, delta } of repairSteps(each)) {
-          collect(edit, delta, old);
+          collect(edit, delta, old, each.was.doc);
         }
       }
       const receipt = this.publish(
@@ -918,12 +942,12 @@ export function openSession(
     get epoch() {
       return session.epoch;
     },
-    update: (run, meta) => session.update(run, meta),
-    can: (run) => session.can(run),
-    subscribe: (listener) => session.subscribe(listener),
-    reconfigure: (next) => session.reconfigure(next),
-    detach: () => session.detach(),
-    destroy: () => session.destroy(),
+    update: session.update.bind(session),
+    can: session.can.bind(session),
+    subscribe: session.subscribe.bind(session),
+    reconfigure: session.reconfigure.bind(session),
+    detach: session.detach.bind(session),
+    destroy: session.destroy.bind(session),
   };
   sessions.set(facade, session);
   return Object.freeze(facade);

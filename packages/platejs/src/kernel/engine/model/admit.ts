@@ -7,6 +7,7 @@ import {
   type RootId,
   MAIN,
   elementsIn,
+  isInt,
   isName,
   piecesSize,
 } from './doc';
@@ -24,17 +25,17 @@ import {
   isWriter,
   ownOp,
   partsOf,
+  refuseOp,
 } from './op';
 import { REPAIR, SETTLED } from './weave';
 
 type Fields = Readonly<Record<string, unknown>>;
 const isObject = (value: unknown): value is Fields =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
+  !!value && typeof value === 'object' && !Array.isArray(value);
 const listOf = (value: unknown, test: (item: unknown) => boolean): boolean =>
   Array.isArray(value) && value.every(test);
 const isString = (value: unknown) => typeof value === 'string';
-const isCount = (value: unknown) =>
-  Number.isSafeInteger(value) && (value as number) >= 0;
+const isCount = (value: unknown) => isInt(value);
 const isToken = (value: unknown): boolean =>
   Array.isArray(value) &&
   value.length === 2 &&
@@ -218,7 +219,7 @@ export function admitNames(
         if (
           isWriter(writer) ? at + size > endOf(writer) : !writer.startsWith('@')
         ) {
-          throw new RefusedError('malformed', 'It puts back what never was');
+          refuseOp('malformed', 'It puts back what never was');
         }
       }
     }
@@ -230,12 +231,12 @@ export function admitOp(
   around?: { readonly roots: Set<RootId>; readonly ids: Set<string> }
 ): void {
   const malformed = (message: string): never => {
-    throw new RefusedError('malformed', message);
+    refuseOp('malformed', message);
   };
   const [writer, clock] = partsOf(op.id);
   if (op.seen > core.order) malformed(`Nobody has seen update ${op.seen} yet`);
   if (op.seen < core.base.order) {
-    throw new RefusedError('expired', 'It was made before the horizon');
+    refuseOp('expired', 'It was made before the horizon');
   }
   const checker = new Author(core, op.id, op.seen, false);
   const { roots, ids } = around ?? { roots: new Set(), ids: new Set() };

@@ -5,6 +5,7 @@ import {
   type RootId,
   MAIN,
   frameAt,
+  rangeError,
   slicePieces,
   sliceTree,
 } from './doc';
@@ -66,7 +67,7 @@ function lastingFrom({ spans }: Locations, pos: Pos, side: Side) {
 }
 function lineOf({ lines }: Indexed, root: RootId) {
   const line = lines[root];
-  if (!line) throw new RangeError(`No root "${root}"`);
+  if (!line) rangeError(`No root "${root}"`);
   return line;
 }
 function removalOf(core: Indexed, root: RootId) {

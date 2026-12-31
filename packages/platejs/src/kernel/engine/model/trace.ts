@@ -24,6 +24,7 @@ import {
   isTextPiece,
   pieceSize,
   piecesSize,
+  rangeError,
   same,
   slicePieces,
   sliceTree,
@@ -405,7 +406,7 @@ function joinsIn(runs: readonly TokenRun[], pieces: readonly Piece[]): Join[] {
       if (rest < size) return [writer, at + rest];
       rest -= size;
     }
-    throw new RangeError('There is no such token');
+    return rangeError('There is no such token');
   };
   return boundariesIn(pieces).map(([close, open]) => [
     nameOf(close),

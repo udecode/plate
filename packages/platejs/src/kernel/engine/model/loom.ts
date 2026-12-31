@@ -69,9 +69,9 @@ import {
   type Lost,
   type Token,
   type TokenRun,
-  RefusedError,
   follows,
   partsOf,
+  refuseOp,
 } from './op';
 import type { Names } from './persistent';
 import { holds, type Schema, isGenerated } from './schema';
@@ -352,7 +352,7 @@ export class Loom implements LoomMoveHost, LoomRepairHost {
       );
     };
     if (!runs.every((run) => this.#isMadeOf(run, fits))) {
-      throw new RefusedError('malformed', 'This cannot have such attributes');
+      refuseOp('malformed', 'This cannot have such attributes');
     }
   }
   refresh(rank: number): void {
@@ -452,7 +452,7 @@ export class Loom implements LoomMoveHost, LoomRepairHost {
     const left = after && weave.endAt(after);
     if (after && left === null) {
       if (before && right === null) {
-        throw new RefusedError('missing', 'Both neighbors are unknown');
+        refuseOp('missing', 'Both neighbors are unknown');
       }
       return (right === null ? spans.last() : spans.below(right))?.key ?? null;
     }
@@ -875,7 +875,7 @@ export class Loom implements LoomMoveHost, LoomRepairHost {
     const { loop } = this.schema.matchOf(node);
     const types = this.schema.matchOf(node).next;
     return (
-      loop !== 0 &&
+      loop !== 0n &&
       (span.hidden ?? []).every(
         (piece) =>
           isInline(this.schema, piece) && types.has(typeOf(piece as NodeJSON))

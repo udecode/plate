@@ -4,7 +4,7 @@ import { typeBit } from './tree';
 export interface ContentMatch {
   readonly validEnd: boolean;
   readonly next: ReadonlyMap<string, ContentMatch>;
-  readonly loop: number;
+  readonly loop: bigint;
 }
 type Expr =
   | { readonly kind: 'name'; readonly types: readonly string[] }
@@ -158,7 +158,7 @@ export function compileContent(
     const found = known.get(key);
     if (found) return found;
     const next = new Map<string, State>();
-    const match: State = { validEnd: states.includes(accept), next, loop: 0 };
+    const match: State = { validEnd: states.includes(accept), next, loop: 0n };
     known.set(key, match);
     const targets = new Map<string, Set<number>>();
     for (const from of states) {
@@ -186,6 +186,5 @@ function markLoop(match: State): void {
     if (!state.validEnd || !same) return;
     for (const next of state.next.values()) seen.add(next);
   }
-  match.loop =
-    types.reduce((mask, type) => mask | typeBit(type), 0) & 0x7f_ff_ff_ff;
+  match.loop = types.reduce((mask, type) => mask | typeBit(type), 0n);
 }

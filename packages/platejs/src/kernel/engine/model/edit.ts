@@ -9,6 +9,7 @@ import {
   isOpen,
   isTextPiece,
   piecesSize,
+  rangeError,
   resolve,
   shared,
   sameMarks,
@@ -133,7 +134,7 @@ function partOf(tree: Tree, cluster: Cluster): Part {
   const { content, start } = outer;
   let { index: from, childStart: low } = outer;
   let { index: to, childStart: high } = must(must(last)[depth]);
-  if (from > 0 && content.types & 1 && low === cluster.from) {
+  if (from > 0 && content.types & 1n && low === cluster.from) {
     const { node, start: at } = childBy(content, from - 1);
     const next = from < content.count && childBy(content, from).node;
     if (
@@ -208,7 +209,7 @@ function rebuilt(
   };
   let pos = low;
   for (const { from, to, insert, attrs, node } of cluster.edits) {
-    if (from < pos) throw new RangeError('Overlapping edits');
+    if (from < pos) rangeError('Overlapping edits');
     add(cut(pos, from));
     pos = to;
     insert?.forEach((piece, i) => builder.piece(piece, i > 0));

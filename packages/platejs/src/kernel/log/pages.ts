@@ -1,6 +1,6 @@
 import { type Base, type Fact, Homes, hiddenIn } from '../engine/model/core';
 import type { Proposal } from '../engine/model/dependencies';
-import type { Doc, RootId } from '../engine/model/doc';
+import { type RootId, docOf } from '../engine/model/doc';
 import { must } from '../engine/model/loom-helpers';
 import { Names as Dictionary, Roster } from '../engine/model/persistent';
 import { type ProposalJSON, proposalOf } from '../engine/model/save';
@@ -355,10 +355,7 @@ export class Shelf {
       this.#next = Math.max(this.#next, id + 1);
       if (!this.pages.has(id)) this.strays.push(id);
     }
-    const doc: Doc = Object.freeze({
-      roots: Object.freeze(roots),
-      records: Object.freeze(Object.fromEntries(this.#records.all())),
-    });
+    const doc = docOf(roots, Object.fromEntries(this.#records.all()));
     return {
       doc,
       weaves,

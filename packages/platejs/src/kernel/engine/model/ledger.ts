@@ -11,11 +11,7 @@ import type {
 } from '../../model/types';
 import { mapCapture } from './anchor';
 import { mappedToMapping } from './bridge';
-import {
-  KernelRefusalError,
-  canonicalParse,
-  canonicalStringify,
-} from './canonical';
+import { canonicalParse, canonicalStringify, refuse } from './canonical';
 import type { Core } from './core';
 import { type Proposal as G3Proposal, requirementsOf } from './dependencies';
 import { piecesSize } from './doc';
@@ -97,7 +93,7 @@ export function openLedger(
   if (saved) {
     const data = canonicalParse<Retained & { proposals: unknown[] }>(saved);
     if (!Array.isArray(data.proposals)) {
-      throw new KernelRefusalError('malformed', 'Invalid ledger');
+      refuse('malformed', 'Invalid ledger');
     }
     resume(session, data, true);
   }

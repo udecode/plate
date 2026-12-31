@@ -42,7 +42,7 @@ import {
   widened,
 } from './loom-helpers';
 import { Between, type Item, OUTSIDE, condensed, mend } from './mend';
-import { type Token, RefusedError, partsOf } from './op';
+import { type Token, partsOf, refuseOp } from './op';
 import { type Names, hashOf } from './persistent';
 import { type Schema, RESERVED, named } from './schema';
 import {
@@ -563,7 +563,7 @@ export function checkLoomGrammar(host: LoomRepairHost, repair?: Repair): void {
     else deriveEdits(host, edits);
     host.commit();
   }
-  throw new RefusedError('malformed', 'The repair did not settle');
+  refuseOp('malformed', 'The repair did not settle');
 }
 function namer(host: LoomRepairHost): (type: string, pos: Pos) => string {
   const used = new Set<string>();

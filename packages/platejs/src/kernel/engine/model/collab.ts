@@ -17,9 +17,11 @@ import {
   copyJson,
   canonicalParse,
   canonicalStringify,
+  refuse as fail,
 } from './canonical';
 import { type Arrival, arrivalOf, changeFor } from './change';
 import { type Core, coreOf, recordOf } from './core';
+import { isInt } from './doc';
 import { applyOp, type Folded } from './fold';
 import { indexed } from './lineage';
 import { type Op, isWriter, partsOf } from './op';
@@ -47,9 +49,6 @@ type Snapshot = {
 type Log = ReadonlyArray<readonly [number, Update | Checkpoint]>;
 type Identity = Pick<Update, 'epoch' | 'room' | 'schema' | 'version'>;
 
-function fail(code: string): never {
-  throw new KernelRefusalError(code, code);
-}
 function checkIdentity(frame: Update | Checkpoint, identity: Identity) {
   if (!frame || frame.version !== 1) fail('malformed');
   if (frame.room !== identity.room) fail('room-mismatch');
@@ -73,10 +72,8 @@ const isHidden = ({ lines }: Core, { id, acts }: Op): boolean => {
 function decode(update: Update, identity: Identity): Op {
   checkIdentity(update, identity);
   if (
-    !Number.isSafeInteger(update.sequence) ||
-    update.sequence < 1 ||
-    !Number.isSafeInteger(update.seen) ||
-    update.seen < 0 ||
+    !isInt(update.sequence, 1) ||
+    !isInt(update.seen) ||
     typeof update.writer !== 'string' ||
     !isWriter(update.writer)
   ) {
@@ -111,10 +108,8 @@ function restore(
     data.document !== identity.room ||
     !data.runs ||
     !data.clocks ||
-    !Number.isSafeInteger(order) ||
-    !Number.isSafeInteger(horizon) ||
-    horizon > order ||
-    horizon < 0
+    !isInt(order) ||
+    !isInt(horizon, 0, order)
   ) {
     fail('malformed');
   }
@@ -178,11 +173,7 @@ export function openAuthority(
       order: core.order,
       doc: wrap(core),
       since(order) {
-        if (
-          !Number.isSafeInteger(order) ||
-          order < core.order - log.length ||
-          order > core.order
-        ) {
+        if (!isInt(order, core.order - log.length, core.order)) {
           return null;
         }
         return log.slice(order - (core.order - log.length));
@@ -405,7 +396,7 @@ export function connectReplica(
       };
       if (snapshot) reload(snapshot);
       for (const [order, frame] of log) {
-        if (!Number.isSafeInteger(order) || order < 1) fail('malformed');
+        if (!isInt(order, 1)) fail('malformed');
         if (order <= head.order) continue;
         if (order !== head.order + 1) fail('missing-predecessor');
         if ('horizon' in frame) {
