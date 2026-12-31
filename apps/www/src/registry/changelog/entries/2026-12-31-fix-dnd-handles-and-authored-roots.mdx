@@ -1,0 +1,13 @@
+---
+id: 2026-12-31-fix-dnd-handles-and-authored-roots
+date: 2026-12-31
+status: draft
+kind: fix
+summary: 'Fix DnD handle key lookup and wrap authored EditorRoot views'
+change: { 'type': 'source', 'date': '2026-12-31', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+- **`dnd`**: Match `data-editor-node-key` and `data-dnd-gutter-for` attributes directly when keys contain NUL separators so block drag handles stay visible and interactive on hover.
+- **`book-studio`**, **`agent-artifact-workspace`**: Pass `authoredEditor(editor)` to `EditorRoot` when `AuthoredPlugin` is enabled so suggestion projections render without runtime errors.

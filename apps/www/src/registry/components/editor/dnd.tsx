@@ -919,8 +919,18 @@ const DND_BLOCK_STYLES = `
 }
 `;
 
-const escapeAttrValue = (value: string): string =>
-  value.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
+const findByAttr = (
+  root: ParentNode,
+  attr: string,
+  value: string,
+  selector = `[${attr}]`,
+  match?: (el: HTMLElement) => boolean
+): HTMLElement | null => {
+  for (const el of root.querySelectorAll<HTMLElement>(selector)) {
+    if (el.getAttribute(attr) === value && (!match || match(el))) return el;
+  }
+  return null;
+};
 
 const rootOfEditable = (editable: HTMLElement | null): string | undefined => {
   const raw = editable?.getAttribute('data-editor-root');
@@ -1059,19 +1069,14 @@ const isBlockGutterEligible = (
   if (path.length > 1 && path.at(-1) === 0 && nodeKey) {
     const parent = parentBlockOf(editor, nodeKey)?.node;
 
-    if (parent) {
-      if (
-        hasPlugin(editor, CalloutPlugin) &&
-        parent.type === pluginElementType(editor, CalloutPlugin)
-      ) {
-        return false;
-      }
-      if (
-        hasPlugin(editor, FootnoteDefinitionPlugin) &&
-        parent.type === pluginElementType(editor, FootnoteDefinitionPlugin)
-      ) {
-        return false;
-      }
+    if (
+      parent &&
+      ((hasPlugin(editor, CalloutPlugin) &&
+        parent.type === pluginElementType(editor, CalloutPlugin)) ||
+        (hasPlugin(editor, FootnoteDefinitionPlugin) &&
+          parent.type === pluginElementType(editor, FootnoteDefinitionPlugin)))
+    ) {
+      return false;
     }
   }
 
@@ -1081,20 +1086,15 @@ const isBlockGutterEligible = (
 const findBlockElement = (
   editable: HTMLElement | null,
   nodeKey: NodeKey
-): HTMLElement | null => {
-  if (!editable) return null;
-
-  const escapedKey = escapeAttrValue(nodeKey);
-  const match = editable.querySelector<HTMLElement>(
-    `[data-editor-node="element"][data-editor-node-key="${escapedKey}"]`
+): HTMLElement | null =>
+  editable &&
+  findByAttr(
+    editable,
+    'data-editor-node-key',
+    nodeKey,
+    '[data-editor-node="element"][data-editor-node-key]',
+    (el) => el.closest('[data-editor="true"]') === editable
   );
-
-  if (!match || match.closest('[data-editor="true"]') !== editable) {
-    return null;
-  }
-
-  return match;
-};
 
 let markerMeasureContext: CanvasRenderingContext2D | null | undefined;
 
@@ -2742,9 +2742,10 @@ const isInsideActiveGutter = (
 ): boolean => {
   if (!(node instanceof Node)) return false;
   const el = node instanceof HTMLElement ? node : node.parentElement;
-
   return (
-    el?.closest(`[data-dnd-gutter-for="${escapeAttrValue(key)}"]`) !== null
+    el
+      ?.closest('[data-dnd-gutter-for]')
+      ?.getAttribute('data-dnd-gutter-for') === key
   );
 };
 
@@ -3556,9 +3557,7 @@ function ActiveDndOverlayController({
 
       if (!key || !blockEl) return;
 
-      const gutterEl = doc.querySelector<HTMLElement>(
-        `[data-dnd-gutter-for="${escapeAttrValue(key)}"]`
-      );
+      const gutterEl = findByAttr(doc, 'data-dnd-gutter-for', key);
 
       if (!gutterEl) return;
 

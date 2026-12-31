@@ -3,8 +3,6 @@ import {
   ends,
   hasEdits,
   isCollapsed,
-  point,
-  type Point,
   type Receipt,
   span,
   type Span,
@@ -17,16 +15,6 @@ import {
   mountedViewsOf,
 } from '../core/mounted';
 
-type TypedInsertion = Readonly<{
-  caret: Point;
-  insertStart: Point;
-  length: number;
-  range: Span;
-  root?: string;
-  text: string;
-}>;
-
-const TYPED_ORIGINS = new Set(['user']);
 const TYPED_INPUT_TYPES = new Set([
   '',
   'insertCompositionText',
@@ -35,38 +23,20 @@ const TYPED_INPUT_TYPES = new Set([
 ]);
 
 function extractTypedInsertion(
-  receipt: Receipt,
-  options?: Readonly<{
-    allowNonCollapsedBefore?: boolean;
-    origins?: ReadonlySet<string>;
-  }>
-): TypedInsertion | null {
+  receipt: Receipt
+): Readonly<{ range: Span; text: string }> | null {
   const sel = receipt.after.selection;
   if (
-    !(options?.origins ?? TYPED_ORIGINS).has(receipt.change.origin) ||
+    receipt.change.origin !== 'user' ||
     sel?.kind !== 'text' ||
     !isCollapsed(sel.range)
   ) {
     return null;
   }
   const sb = receipt.before.selection;
-  if (
-    !options?.allowNonCollapsedBefore &&
-    sb?.kind === 'text' &&
-    !isCollapsed(sb.range)
-  ) {
-    return null;
-  }
+  if (sb?.kind === 'text' && !isCollapsed(sb.range)) return null;
   const caret = sel.range.focus;
   const { root } = caret;
-  const make = (from: number, text: string): TypedInsertion => ({
-    caret,
-    insertStart: point(from, root, 1),
-    length: text.length,
-    range: span(from, caret.pos, root),
-    ...(root !== undefined ? { root } : {}),
-    text,
-  });
   const replaces = receipt.change.steps.filter((s) => s.kind === 'replace');
   if (replaces.length === 1) {
     const { from, root: stepRoot } = ends(replaces[0].range);
@@ -75,18 +45,18 @@ function extractTypedInsertion(
       replaces[0].insert.value.children.length > 0 &&
       caret.pos > from
     ) {
-      const inserted = textOf(receipt.after, span(from, caret.pos, root));
-      if (inserted.length > 0) return make(from, inserted);
+      const text = textOf(receipt.after, span(from, caret.pos, root));
+      if (text.length > 0) return { range: span(from, caret.pos, root), text };
     }
   }
   if (sb?.kind === 'text') {
     const { from, to, root: beforeRoot } = ends(sb.range);
     if (beforeRoot === root && caret.pos > from) {
-      const inserted = textOf(receipt.after, span(from, caret.pos, root));
+      const text = textOf(receipt.after, span(from, caret.pos, root));
       const delta =
         receipt.after.doc.size(root) - receipt.before.doc.size(root);
-      if (inserted.length > 0 && delta === inserted.length - (to - from)) {
-        return make(from, inserted);
+      if (text.length > 0 && delta === text.length - (to - from)) {
+        return { range: span(from, caret.pos, root), text };
       }
     }
   }
@@ -171,10 +141,15 @@ export function subscribeTypedText(
   }) => void
 ): () => void {
   let pendingHost: HostElement | null = null;
-  let clearScheduled = false;
+  let clearTimer: ReturnType<typeof setTimeout> | null = null;
   const ac = new AbortController();
   const attached = new WeakSet<HostElement>();
-  const attachHost = ({ host }: MountedHost) => {
+  const clearPending = () => {
+    pendingHost = null;
+    if (clearTimer !== null) globalThis.clearTimeout(clearTimer);
+    clearTimer = null;
+  };
+  const stopObserve = observeMountedHosts(editor, ({ host }) => {
     if (attached.has(host)) return;
     attached.add(host);
     host.addEventListener(
@@ -183,44 +158,25 @@ export function subscribeTypedText(
         const event = raw as unknown as StructuralEvent;
         if (eventHost(editor, event) !== host) return;
         const type = typeof event.inputType === 'string' ? event.inputType : '';
-        pendingHost = TYPED_INPUT_TYPES.has(type) ? host : null;
-        if (!pendingHost || clearScheduled) return;
-        clearScheduled = true;
-        queueMicrotask(() => {
-          clearScheduled = false;
-          pendingHost = null;
-        });
+        clearPending();
+        if (!TYPED_INPUT_TYPES.has(type)) return;
+        pendingHost = host;
+        clearTimer = globalThis.setTimeout(clearPending, 0);
       },
       { capture: true, signal: ac.signal }
     );
-    host.addEventListener(
-      'input',
-      (raw: Event) => {
-        if (pendingHost === host && eventHost(editor, raw) === host) {
-          pendingHost = null;
-        }
-      },
-      { signal: ac.signal }
-    );
-  };
-  const stopObserve = observeMountedHosts(editor, attachHost);
+  });
   const unsubscribe = editor.subscribe((receipt) => {
     if (mountedViewsOf(editor).size > 0 && pendingHost === null) return;
     const editable = pendingHost;
-    if (hasEdits(receipt)) pendingHost = null;
+    if (hasEdits(receipt)) clearPending();
     const inserted = extractTypedInsertion(receipt);
-    if (inserted) {
-      fn({
-        ...(editable ? { editable } : {}),
-        range: inserted.range,
-        text: inserted.text,
-      });
-    }
+    if (inserted) fn({ ...(editable ? { editable } : {}), ...inserted });
   });
   return () => {
     stopObserve();
     ac.abort();
-    pendingHost = null;
+    clearPending();
     unsubscribe();
   };
 }

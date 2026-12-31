@@ -1,8 +1,8 @@
 'use client';
 
 import { MessageSquareTextIcon, MessagesSquareIcon } from 'lucide-react';
-import { type DocumentJSON, type NodeJSON, valueOf } from 'platejs';
-import { authoredSetView } from 'platejs/authored';
+import type { DocumentJSON, NodeJSON } from 'platejs';
+import { authoredEditor, authoredSetView } from 'platejs/authored';
 import { useAuthoredChanges } from 'platejs/authored/react';
 import {
   type CommentThread,
@@ -50,13 +50,6 @@ import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { Toolbar } from '@/registry/components/editor/toolbar';
 import { aiUser } from '@/registry/components/editor/use-chat';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
-
-type AuthoredMark = Readonly<{
-  at: number;
-  author: string;
-  change: string;
-  kind: 'delete' | 'insert';
-}>;
 
 const reviewer = (id: string, name: string) => ({
   avatarUrl: `https://api.dicebear.com/9.x/glass/svg?seed=${id}`,
@@ -143,7 +136,7 @@ function OpenReviewSummary() {
 
 export default function DiscussionDemo() {
   const editor = useCreateEditor({
-    initialValue: valueOf(fixture),
+    initialValue: launchBrief,
     plugins: [
       ...documentKits,
       CommentsPlugin.configure({ initialState: { initialComments } }),
@@ -153,7 +146,7 @@ export default function DiscussionDemo() {
 
   return (
     <UserDirectoryProvider initialUsers={demoUsers}>
-      <EditorRoot editor={editor}>
+      <EditorRoot editor={authoredEditor(editor)}>
         <InitialDesktopReview />
         <EditorFrame className="min-h-[650px] in-data-[block-preview]:min-h-0">
           <Toolbar
@@ -233,22 +226,6 @@ const threads = [
   ]),
 ];
 
-// Text removed and added under one change ID reviews as a single replacement.
-const propose = (
-  change: string,
-  author: string,
-  time: string,
-  removed: string,
-  added = ''
-) => {
-  const mark = (kind: 'delete' | 'insert'): { authored: AuthoredMark[] } => ({
-    authored: [{ at: Date.parse(at(time)), author, change, kind }],
-  });
-  const deletion = { text: removed, ...mark('delete') };
-
-  return added ? [deletion, { text: added, ...mark('insert') }] : [deletion];
-};
-
 const paragraph = (...children: NodeJSON[]) => ({
   children,
   type: 'paragraph',
@@ -262,37 +239,85 @@ const supportText =
   'Support receives the macro pack two days before launch and staffs the migration queue through the first weekend. ';
 const pricingText = 'Billing emails the pricing notice';
 
+const nodeWidth = (node: NodeJSON | undefined): number => {
+  if (!node) return 0;
+  if ('text' in node && typeof node.text === 'string') return node.text.length;
+  const children =
+    'children' in node && Array.isArray(node.children) ? node.children : [];
+  let sum = 2;
+  for (const child of children) sum += nodeWidth(child);
+  return sum;
+};
+
+const datePrefix = 'v3.4 goes live on Wednesday, ';
+const dateOld = 'October 14';
+const dateNew = 'October 21';
+const scopePrefix = 'Wave one opens to ';
+const scopeOld = 'all';
+const scopeNew = 'enterprise';
+const scopeMid = ' workspaces on the new sync engine';
+const stepsOld = ', with zero migration steps';
+
+const launchChildren: readonly NodeJSON[] = [
+  { children: [{ text: 'v3.4 Launch Brief' }], level: 1, type: 'heading' },
+  paragraph({
+    text: `${datePrefix}${dateNew} at 09:00 PT. The changelog, status page and in-app banner publish in the same window, and every flag stays off until the release captain clears the staging dashboard.`,
+  }),
+  paragraph({
+    text: `${scopePrefix}${scopeNew}${scopeMid}. Workspaces on the legacy SSO connector follow in wave two, once the identity team finishes the token cutover.`,
+  }),
+  { children: [{ text: 'Rollout & sign-off' }], level: 2, type: 'heading' },
+  paragraph({
+    text: `${supportText}${pricingText} to Business plan owners 30 days ahead of any invoice change.`,
+  }),
+  bullet('Canary at 5% of workspaces for 24 hours, then 25%'),
+  bullet('Maya signs off on design QA, David on error budgets'),
+  bullet('Rollback owner stays on call for 48 hours after the final wave'),
+  { children: [{ text: 'Post-launch checks' }], level: 2, type: 'heading' },
+  paragraph({
+    text: 'Hold general availability for 24 hours if sync p95 latency exceeds 180 ms or support receives more than five migration tickets in the first wave.',
+  }),
+];
+
+const block1Start = nodeWidth(launchChildren[0]);
+const dateFrom = block1Start + 1 + datePrefix.length;
+const block2Start = block1Start + nodeWidth(launchChildren[1]);
+const scopeFrom = block2Start + 1 + scopePrefix.length;
+const stepsAt = scopeFrom + scopeNew.length + scopeMid.length;
+
 const launchBrief: DocumentJSON = {
-  children: [
-    { children: [{ text: 'v3.4 Launch Brief' }], level: 1, type: 'heading' },
-    paragraph(
-      { text: 'v3.4 goes live on Wednesday, ' },
-      ...propose('launch-date', 'elena', '09:12', 'October 14', 'October 21'),
-      {
-        text: ' at 09:00 PT. The changelog, status page and in-app banner publish in the same window, and every flag stays off until the release captain clears the staging dashboard.',
-      }
-    ),
-    paragraph(
-      { text: 'Wave one opens to ' },
-      ...propose('launch-scope', 'elena', '09:20', 'all', 'enterprise'),
-      { text: ' workspaces on the new sync engine' },
-      ...propose('no-steps', 'david', '10:02', ', with zero migration steps'),
-      {
-        text: '. Workspaces on the legacy SSO connector follow in wave two, once the identity team finishes the token cutover.',
-      }
-    ),
-    { children: [{ text: 'Rollout & sign-off' }], level: 2, type: 'heading' },
-    paragraph({
-      text: `${supportText}${pricingText} to Business plan owners 30 days ahead of any invoice change.`,
-    }),
-    bullet('Canary at 5% of workspaces for 24 hours, then 25%'),
-    bullet('Maya signs off on design QA, David on error budgets'),
-    bullet('Rollback owner stays on call for 48 hours after the final wave'),
-    { children: [{ text: 'Post-launch checks' }], level: 2, type: 'heading' },
-    paragraph({
-      text: 'Hold general availability for 24 hours if sync p95 latency exceeds 180 ms or support receives more than five migration tickets in the first wave.',
-    }),
-  ],
+  children: launchChildren,
+  records: {
+    'review-proposals': {
+      'launch-date': {
+        author: 'elena',
+        createdAt: Date.parse(at('09:12')),
+        id: 'launch-date',
+        ops: [
+          { at: dateFrom, kind: 'delete', nodes: [{ text: dateOld }] },
+          { from: dateFrom, kind: 'insert', to: dateFrom + dateNew.length },
+        ],
+        order: 0,
+      },
+      'launch-scope': {
+        author: 'elena',
+        createdAt: Date.parse(at('09:20')),
+        id: 'launch-scope',
+        ops: [
+          { at: scopeFrom, kind: 'delete', nodes: [{ text: scopeOld }] },
+          { from: scopeFrom, kind: 'insert', to: scopeFrom + scopeNew.length },
+        ],
+        order: 1,
+      },
+      'no-steps': {
+        author: 'david',
+        createdAt: Date.parse(at('10:02')),
+        id: 'no-steps',
+        ops: [{ at: stepsAt, kind: 'delete', nodes: [{ text: stepsOld }] }],
+        order: 2,
+      },
+    },
+  },
 };
 
 const fixture = createEditor({
@@ -300,8 +325,11 @@ const fixture = createEditor({
   plugins: documentKits,
   userId: 'maya',
 });
-const scopeStart = fixture.doc.point([2, 2], 0);
-const scopeEnd = fixture.doc.point([2, 3], ' workspaces'.length);
+const scopeStart = fixture.doc.point([2, 0], scopePrefix.length);
+const scopeEnd = fixture.doc.point(
+  [2, 0],
+  scopePrefix.length + scopeOld.length + ' workspaces'.length
+);
 const scopeAnchor =
   scopeStart && scopeEnd
     ? encodeCommentAnchor(fixture, { anchor: scopeStart, focus: scopeEnd })

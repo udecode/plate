@@ -11,8 +11,14 @@ import {
   type Editor as PlateEditor,
   ItalicPlugin,
   type NodeJSON,
+  replace,
 } from 'platejs';
-import { authoredSetView, authoredView } from 'platejs/authored';
+import {
+  authoredEditor,
+  authoredPropose,
+  authoredSetView,
+  authoredView,
+} from 'platejs/authored';
 import { commentsApplyRemote, encodeCommentAnchor } from 'platejs/comments';
 import {
   createEditor,
@@ -120,7 +126,7 @@ function ExportEditor() {
   const [editor, setEditor] = React.useState<PlateEditor>(createBriefEditor);
 
   return (
-    <EditorRoot editor={editor}>
+    <EditorRoot editor={authoredEditor(editor)}>
       <ImportDropzone
         className="h-full min-h-[650px] in-data-[block-preview]:min-h-0"
         onImport={setEditor}
@@ -192,29 +198,15 @@ const row = (cells: readonly string[], header = false) => ({
   })),
   type: 'tableRow',
 });
-const mayaEdit = (kind: 'delete' | 'insert', text: string) => ({
-  authored: [
-    {
-      at: Date.parse('2026-12-18T09:12:00.000Z'),
-      author: 'maya',
-      change: 'launch-date',
-      kind,
-    },
-  ],
-  text,
-});
-
 const residency = 'EU data residency';
+const launchLeadPrefix = 'Launch moves to ';
+const launchOldDate = 'March 3';
+const launchNewDate = 'March 10';
 const launchBrief: readonly NodeJSON[] = [
   heading(1, 'Q3 Launch Brief'),
-  paragraph(
-    { text: 'Launch moves to ' },
-    mayaEdit('delete', 'March 3'),
-    mayaEdit('insert', 'March 10'),
-    {
-      text: ' across all Enterprise workspaces. Sales briefs named accounts one week ahead, and support staffs the migration queue through quarter end.',
-    }
-  ),
+  paragraph({
+    text: `${launchLeadPrefix}${launchOldDate} across all Enterprise workspaces. Sales briefs named accounts one week ahead, and support staffs the migration queue through quarter end.`,
+  }),
   heading(2, 'Rollout Plan'),
   bullet(
     { bold: true, text: residency },
@@ -262,6 +254,22 @@ function createBriefEditor() {
     plugins: ExportKit,
     userId: 'priya',
   });
+  const dateStart = editor.doc.point([1, 0], launchLeadPrefix.length);
+  if (dateStart) {
+    authoredPropose(
+      editor,
+      (tx) => {
+        replace(
+          tx,
+          dateStart.pos,
+          dateStart.pos + launchOldDate.length,
+          dateStart.root,
+          [{ text: launchNewDate }]
+        );
+      },
+      { data: { authorId: 'maya' }, id: 'launch-date' }
+    );
+  }
   const path = [3, 0];
   const createdAt = '2026-12-18T10:05:00.000Z';
 

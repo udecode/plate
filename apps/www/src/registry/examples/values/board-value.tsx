@@ -175,7 +175,7 @@ export const boardValue = {
         zIndex: 'a9',
       },
       {
-        children: [{ text: '' }],
+        children: [paragraph('')],
         dash: 'dashed',
         end: { anchor: [0.32, 1], shape: 'geo-1', x: 634, y: 204 },
         opacity: 0.9,
@@ -340,7 +340,7 @@ const mobileShapes = [
     zIndex: 'a9',
   },
   {
-    children: [{ text: '' }],
+    children: [paragraph('')],
     dash: 'dashed',
     end: { anchor: [1, 0.72], shape: 'geo-1', x: 292, y: 373 },
     opacity: 0.9,

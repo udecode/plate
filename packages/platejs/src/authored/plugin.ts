@@ -88,6 +88,9 @@ export const AuthoredPlugin = definePlugin({
     provide(decorationFacet, suggestions),
     provide(contributionFacet, { id: 'authored.changes', value: review }),
     provide(contributionFacet, { id: 'authored.view', value: authoredView }),
+    ...(saved !== undefined
+      ? [provide(contributionFacet, { id: 'authored.saved', value: saved })]
+      : []),
     provide(contributionFacet, {
       id: 'core.exportValue',
       value: exportThreads,

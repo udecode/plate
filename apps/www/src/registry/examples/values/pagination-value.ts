@@ -80,9 +80,9 @@ export const proposalValue: readonly NodeJSON[] = [
   },
   {
     children: [
-      {
-        text: 'Q3 telemetry: median dashboard load fell from 2.4 s to 0.9 s after the EU-West move, and analysts reported 61% less time waiting on queries.',
-      },
+      paragraph(
+        'Q3 telemetry: median dashboard load fell from 2.4 s to 0.9 s after the EU-West move, and analysts reported 61% less time waiting on queries.'
+      ),
     ],
     type: 'blockquote',
   },

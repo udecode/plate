@@ -4,7 +4,7 @@ import { cn } from 'cn';
 import { Columns2Icon, GitCompareArrowsIcon } from 'lucide-react';
 import type { EditorOptions } from 'platejs';
 import { rootsReplace, valueOf } from 'platejs';
-import { authoredSetView } from 'platejs/authored';
+import { authoredEditor, authoredSetView } from 'platejs/authored';
 import type { DocShareStoredRole } from 'platejs/labs/doc-share';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
@@ -111,7 +111,7 @@ export default function DocShareDemo() {
   return (
     <UserDirectoryProvider initialUsers={DOC_SHARE_USERS}>
       <EditorRoot
-        editor={editor}
+        editor={authoredEditor(editor)}
         readOnly={!access.allowed || access.syncAccess === 'read'}
       >
         <DocActiveSuggestionSync />

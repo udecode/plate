@@ -16,19 +16,18 @@ import {
   SquarePenIcon,
   XIcon,
 } from 'lucide-react';
-import {
-  BoldPlugin,
-  type EditorOptions,
-  HistoryPlugin,
-  valueOf,
-} from 'platejs';
+import { BoldPlugin, HistoryPlugin } from 'platejs';
 import {
   type AuthoredChange,
+  AuthoredPlugin,
   type AuthoredView,
   authoredChange,
   authoredChanges,
+  authoredEditor,
   authoredSetView,
   authoredView,
+  type SavedAuthored,
+  saveAuthored,
 } from 'platejs/authored';
 import { useActiveAuthored, useAuthoredChanges } from 'platejs/authored/react';
 import {
@@ -888,13 +887,16 @@ export function SuggestionWorkspace({
   tools,
 }: {
   'aria-label': string;
-  createDocument: () => EditorOptions['initialValue'];
+  createDocument: () => SavedAuthored;
   tools?: React.ReactNode;
 }) {
-  const [initialValue] = React.useState(createDocument);
+  const [initial] = React.useState(createDocument);
   const editor = useCreateEditor({
-    initialValue,
-    plugins: suggestionDemoKit,
+    initialValue: initial.value,
+    plugins: [
+      ...suggestionDemoKit,
+      AuthoredPlugin.configure({ saved: initial.ledger }),
+    ],
     userId: suggestionUserId,
   });
 
@@ -904,7 +906,7 @@ export function SuggestionWorkspace({
 
   return (
     <UserDirectoryProvider initialUsers={suggestionUsers}>
-      <EditorRoot editor={editor}>
+      <EditorRoot editor={authoredEditor(editor)}>
         <SuggestionShell aria-label={ariaLabel} tools={tools} />
       </EditorRoot>
     </UserDirectoryProvider>
@@ -940,15 +942,19 @@ export function SuggestionTableTab() {
 }
 
 export function SuggestionViewTab() {
-  const [initialValue] = React.useState(createProjectionDocument);
+  const [initial] = React.useState(createProjectionDocument);
   const editor = useCreateEditor({
-    initialValue,
-    plugins: [...BasicBlocksKit, ...SuggestionKit],
+    initialValue: initial.value,
+    plugins: [
+      ...BasicBlocksKit,
+      ...SuggestionKit,
+      AuthoredPlugin.configure({ saved: initial.ledger }),
+    ],
     userId: 'alice',
   });
 
   return (
-    <EditorRoot editor={editor} readOnly>
+    <EditorRoot editor={authoredEditor(editor)} readOnly>
       <SuggestionShell
         aria-label="Suggestion projection document"
         projectionOnly
@@ -958,21 +964,22 @@ export function SuggestionViewTab() {
 }
 
 type SuggestionSnapshot = {
+  authored: SavedAuthored;
   comments: SavedComments | null;
-  document: EditorOptions['initialValue'];
 };
 
 export function SuggestionPersistenceTab() {
   const [saved, setSaved] = React.useState<SuggestionSnapshot | null>(null);
   const [loaded, setLoaded] = React.useState<SuggestionSnapshot>(() => ({
+    authored: createSuggestionDocument(),
     comments: null,
-    document: createSuggestionDocument(),
   }));
   const editor = useCreateEditor(
     {
-      initialValue: loaded.document,
+      initialValue: loaded.authored.value,
       plugins: [
         ...suggestionDemoKit,
+        AuthoredPlugin.configure({ saved: loaded.authored.ledger }),
         CommentsPlugin.configure({
           initialState: { initialComments: loaded.comments },
         }),
@@ -988,7 +995,7 @@ export function SuggestionPersistenceTab() {
 
   return (
     <UserDirectoryProvider initialUsers={suggestionUsers}>
-      <EditorRoot key={editor.id} editor={editor}>
+      <EditorRoot key={editor.id} editor={authoredEditor(editor)}>
         <SuggestionShell
           aria-label="Saved suggestions document"
           tools={
@@ -1000,11 +1007,11 @@ export function SuggestionPersistenceTab() {
                 onClick={() => {
                   setSaved(
                     structuredClone({
+                      authored: saveAuthored(editor),
                       comments: {
                         anchors: commentsAnchors(editor),
                         threads: commentsGetThreads(editor),
                       },
-                      document: valueOf(editor),
                     })
                   );
                   toast('Snapshot saved with its suggestions and replies.', {

@@ -1,4 +1,5 @@
 import { type Editor, historyOf, sessionOf } from '../core/editor';
+import { contributionFacet } from '../core/facets';
 import { nanoid } from '../core/nanoid';
 import { hostOf } from '../core/reader';
 import type {
@@ -137,16 +138,26 @@ export function withScratchDesk<T>(
   }
 }
 
+const savedOf = (editor: Editor): string | undefined => {
+  const entry = editor.plugins
+    .getFacet(contributionFacet)
+    .findLast(
+      (item) => item.id === 'authored.saved' && typeof item.value === 'string'
+    );
+  return entry?.value as string | undefined;
+};
+
 /** Opens the ledger of an editor. The first call can bring back a saved one. */
 export function deskOf(from: Editor, saved?: string): Desk {
   const editor = originalOf(from);
   const session = sessionOf(editor);
   const known = desks.get(session);
   if (known) return known;
-  if (saved !== undefined && !resumed.has(session)) {
-    openLedger(session, saved);
+  const effectiveSaved = saved ?? savedOf(editor);
+  if (effectiveSaved !== undefined && !resumed.has(session)) {
+    openLedger(session, effectiveSaved);
     try {
-      const parsed = JSON.parse(saved) as Readonly<{
+      const parsed = JSON.parse(effectiveSaved) as Readonly<{
         authoredVisit?: unknown;
       }>;
       if (

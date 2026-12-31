@@ -10,6 +10,7 @@ import {
   isTextNode,
   point,
   replace,
+  runsIn,
   select,
   setBlock,
   setMark,
@@ -382,7 +383,17 @@ export const LinkRules =
           const linkStart = to - tailLen - label.length;
           const linkEnd = linkStart + label.length;
           if (linkStart < block.start) return false;
-          wrap(tx, { type: 'link', url }, span(linkStart, linkEnd, root));
+          const linkSpan = span(linkStart, linkEnd, root);
+          const children = [...runsIn(tx.state.doc, linkSpan)].map(
+            ({ marks, text }) => ({ ...marks, text })
+          );
+          replace(tx, linkStart, linkEnd, root, [
+            {
+              children: children.length > 0 ? children : [{ text: label }],
+              type: 'link',
+              url,
+            },
+          ]);
           select(tx, point(to + 2, root));
           if (onBreak) {
             insertBlocks(

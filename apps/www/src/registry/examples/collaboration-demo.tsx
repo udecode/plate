@@ -4,7 +4,7 @@ import { cn } from 'cn';
 import { Loader2Icon, RefreshCwIcon, UnplugIcon } from 'lucide-react';
 import { byId, elementOf, point, select } from 'platejs';
 import { createEditorAI } from 'platejs/ai';
-import { AuthoredPlugin } from 'platejs/authored';
+import { authoredEditor, AuthoredPlugin } from 'platejs/authored';
 import { MarkdownPlugin } from 'platejs/markdown';
 import { createEditor, EditorRoot } from 'platejs/react';
 import {
@@ -266,7 +266,7 @@ export default function CollaborativeEditingDemo(): React.ReactNode {
           />
           <div className="grid min-w-0 grid-cols-1 divide-y divide-border lg:min-h-0 lg:flex-1 lg:grid-cols-2 lg:divide-x lg:divide-y-0">
             {runtime?.editors.map((editor, index) => (
-              <EditorRoot editor={editor} key={PEERS[index].id}>
+              <EditorRoot editor={authoredEditor(editor)} key={PEERS[index].id}>
                 <PeerPane editor={editor} peer={PEERS[index]} />
               </EditorRoot>
             ))}

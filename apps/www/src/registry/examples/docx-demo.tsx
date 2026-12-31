@@ -1,7 +1,11 @@
 'use client';
 
 import type { Editor as PlateEditor } from 'platejs';
-import { authoredSetView, authoredView } from 'platejs/authored';
+import {
+  authoredEditor,
+  authoredSetView,
+  authoredView,
+} from 'platejs/authored';
 import { EditorRoot, useEditor, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 
@@ -80,7 +84,7 @@ function DocxEditor() {
   React.useEffect(() => browserUploads.dispose, [browserUploads]);
 
   return (
-    <EditorRoot editor={editor}>
+    <EditorRoot editor={authoredEditor(editor)}>
       <ImportDropzone
         className="h-[680px]"
         onImport={setEditor}

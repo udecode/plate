@@ -15,6 +15,7 @@ import {
   select,
   selectionOf,
 } from 'platejs';
+import { authoredEditor } from 'platejs/authored';
 import {
   LockPlugin as CoreLockPlugin,
   isLocked,
@@ -259,7 +260,7 @@ export default function LockDemo() {
   }, [editor]);
 
   return (
-    <EditorRoot editor={editor}>
+    <EditorRoot editor={authoredEditor(editor)}>
       <EditorFrame className="h-[540px]">
         <LockToolbar />
         <EditorContainer>

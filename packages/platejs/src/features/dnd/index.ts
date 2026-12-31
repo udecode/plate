@@ -285,15 +285,14 @@ const moveSelectionByKeyboard = (
   }
   const sel = selectionOf(editor.state);
   if (!sel || sel.kind !== 'text') return false;
-  const blocks = allBlocks(editor.state, selectionRoot(sel.range));
-  const current = blocks.find(
-    (b) =>
-      depthOf(editor.state, b) === 1 &&
-      sel.range.anchor.pos >= b.at &&
-      sel.range.anchor.pos <= b.end
-  );
-  if (!current) return false;
-  return moveKeys(editor, [current.key], direction);
+  const chain = chainAt(editor.state, sel.range.anchor);
+  for (let i = chain.length - 1; i >= 0; i -= 1) {
+    const candidate = chain[i];
+    if (!candidate || !dndIsDraggable(editor, candidate.key)) continue;
+    if (moveKeys(editor, [candidate.key], direction)) return true;
+    return false;
+  }
+  return false;
 };
 
 /** Computes semantic block-handle menu actions and lock state for `target` on `editor`. */

@@ -97,15 +97,20 @@ const linkDemoValue: readonly NodeJSON[] = [
   {
     children: [
       {
-        text: 'From review: every link must make sense on its own. No "click here", no bare "docs". See ',
+        children: [
+          {
+            text: 'From review: every link must make sense on its own. No "click here", no bare "docs". See ',
+          },
+          {
+            children: [{ text: 'WCAG 2.2: Link Purpose (In Context)' }],
+            target: '_blank',
+            type: 'link',
+            url: 'https://www.w3.org/WAI/WCAG22/Understanding/link-purpose-in-context.html',
+          },
+          { text: '.' },
+        ],
+        type: 'paragraph',
       },
-      {
-        children: [{ text: 'WCAG 2.2: Link Purpose (In Context)' }],
-        target: '_blank',
-        type: 'link',
-        url: 'https://www.w3.org/WAI/WCAG22/Understanding/link-purpose-in-context.html',
-      },
-      { text: '.' },
     ],
     type: 'blockquote',
   },

@@ -1,20 +1,26 @@
 import {
   allBlocks,
   deleteRange,
+  HistoryPlugin,
   insertBlocks,
   insertText,
+  type Plugin,
   point,
   setMark,
   span,
   type Span,
   type Transaction,
-  valueOf,
 } from 'platejs';
-import { authoredPropose } from 'platejs/authored';
+import {
+  authoredPropose,
+  type SavedAuthored,
+  saveAuthored,
+} from 'platejs/authored';
 import { createEditor, type Editor } from 'platejs/react';
 
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
 import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
+import { FloatingDiscussionKit } from '@/registry/components/editor/floating-discussion';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { TableKit } from '@/registry/components/editor/table';
 
@@ -92,18 +98,23 @@ const findPhrase = (
   throw new Error(`No block contains "${phrase}".`);
 };
 
+const DEFAULT_PROPOSAL_PLUGINS: readonly Plugin[] = [
+  HistoryPlugin,
+  ...BasicBlocksKit,
+  ...BasicMarksKit,
+  ...TableKit,
+  ...SuggestionKit,
+  ...FloatingDiscussionKit,
+];
+
 function createProposedDocument(
   blocks: Block[],
-  proposals: readonly Proposal[]
-) {
+  proposals: readonly Proposal[],
+  plugins: readonly Plugin[] = DEFAULT_PROPOSAL_PLUGINS
+): SavedAuthored {
   const editor = createEditor({
     initialValue: blocks,
-    plugins: [
-      ...BasicBlocksKit,
-      ...BasicMarksKit,
-      ...TableKit,
-      ...SuggestionKit,
-    ],
+    plugins,
     userId: suggestionUserId,
   });
 
@@ -117,7 +128,7 @@ function createProposedDocument(
     );
   }
 
-  return valueOf(editor);
+  return saveAuthored(editor);
 }
 
 const proposeReadinessRow = (tableIndex: number): Proposal => ({
@@ -338,5 +349,5 @@ export function createProjectionDocument() {
   // Keep point helper referenced for type parity
   void point;
 
-  return valueOf(editor);
+  return saveAuthored(editor);
 }

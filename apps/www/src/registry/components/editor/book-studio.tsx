@@ -37,7 +37,7 @@ import {
   type Transaction,
   valueOf,
 } from 'platejs';
-import { authoredChange } from 'platejs/authored';
+import { authoredChange, authoredEditor } from 'platejs/authored';
 import { AuthoredReactPlugin } from 'platejs/authored/react';
 import {
   blurEditor,
@@ -3252,7 +3252,7 @@ export function BookStudioWorkspace() {
   );
 
   return (
-    <EditorRoot editor={editor}>
+    <EditorRoot editor={authoredEditor(editor)}>
       <BookReader
         asset={asset}
         key={asset === BOOK_INITIAL_EXCERPT ? 'seed' : 'full'}

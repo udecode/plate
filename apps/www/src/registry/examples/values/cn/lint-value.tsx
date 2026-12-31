@@ -20,8 +20,10 @@ export const lintValue: readonly NodeJSON[] = (
       status page on our web site for live updates.
     </hp>
     <hblockquote>
-      Automated payouts really saved our operations team hours every week ,
-      especially during quarter-end close.
+      <hp>
+        Automated payouts really saved our operations team hours every week ,
+        especially during quarter-end close.
+      </hp>
     </hblockquote>
     <hp>Webhook 配置：</hp>
     <hcodeblock language="javascript">

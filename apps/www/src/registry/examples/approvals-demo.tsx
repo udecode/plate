@@ -4,6 +4,7 @@ import { cn } from 'cn';
 import { ChevronDownIcon } from 'lucide-react';
 import type { EditorOptions } from 'platejs';
 import { valueOf } from 'platejs';
+import { authoredEditor } from 'platejs/authored';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -116,7 +117,7 @@ function ApprovalsWorkbench({
   });
 
   return (
-    <EditorRoot editor={editor}>
+    <EditorRoot editor={authoredEditor(editor)}>
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-3 p-3 in-data-[block-preview]:h-full in-data-[block-preview]:min-h-0">
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           <div

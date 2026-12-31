@@ -8,6 +8,7 @@ import {
   ScrollTextIcon,
   ShieldCheckIcon,
 } from 'lucide-react';
+import { authoredEditor } from 'platejs/authored';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { FieldPlugin } from 'platejs/field/react';
 import { EditorRoot, useCreateEditor, nodeView } from 'platejs/react';
@@ -153,7 +154,7 @@ function PlaybookWorkbench({
   });
 
   return (
-    <EditorRoot editor={editor}>
+    <EditorRoot editor={authoredEditor(editor)}>
       <PlaybookProvider playbook={preset.playbook}>
         <div className="@container w-full">
           <div className="mx-auto flex w-full max-w-6xl flex-col gap-2.5 px-4 py-3">

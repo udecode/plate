@@ -64,72 +64,20 @@ export const richTextEditorValue: DocumentJSON = {
       type: 'paragraph',
       children: [
         {
-          text: 'Ship webhooks to staging first',
-        },
-        {
-          authored: [
-            {
-              at: 1_789_665_010_655,
-              author: 'user',
-              change: 'sug_user_2',
-              kind: 'insert',
-            },
-          ],
-          text: ' with ',
+          text: 'Ship webhooks to staging first with ',
         },
         {
           type: 'link',
           url: '/docs/suggestion',
-          authored: [
-            {
-              at: 1_789_665_010_656,
-              author: 'user',
-              change: 'sug_user_2',
-              kind: 'insert',
-            },
-          ],
           children: [
             {
               text: 'batch retries',
-              authored: [
-                {
-                  at: 1_789_665_010_657,
-                  author: 'user',
-                  change: 'sug_user_2',
-                  kind: 'insert',
-                },
-              ],
             },
           ],
           id: 'e969f08d-6e97-4375-a41f-84db6bdea8b2.0',
         },
         {
-          authored: [
-            {
-              at: 1_789_665_010_658,
-              author: 'user',
-              change: 'sug_user_2',
-              kind: 'insert',
-            },
-          ],
-          text: ' and exponential backoff',
-        },
-        {
-          text: '. Deprecate ',
-        },
-        {
-          text: 'legacy ',
-          authored: [
-            {
-              at: 1_789_665_010_637,
-              author: 'ai',
-              change: 'sug_ai_1',
-              kind: 'delete',
-            },
-          ],
-        },
-        {
-          text: 'polling endpoints and flag breaking changes in ',
+          text: ' and exponential backoff. Deprecate polling endpoints and flag breaking changes in ',
         },
         {
           id: 'fill.6',
@@ -142,21 +90,7 @@ export const richTextEditorValue: DocumentJSON = {
           ],
         },
         {
-          text: ' and migration guides before GA. Keep ',
-        },
-        {
-          authored: [
-            {
-              at: 1_789_665_010_644,
-              author: 'user',
-              change: 'sug_user_1',
-              kind: 'insert',
-            },
-          ],
-          text: 'HMAC-signed ',
-        },
-        {
-          text: 'payloads enabled by default.',
+          text: ' and migration guides before GA. Keep HMAC-signed payloads enabled by default.',
         },
       ],
     },

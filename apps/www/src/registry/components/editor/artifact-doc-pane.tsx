@@ -23,6 +23,7 @@ import {
   authoredAccept,
   authoredChange,
   authoredChanges,
+  authoredEditor,
   authoredReject,
 } from 'platejs/authored';
 import {
@@ -588,16 +589,18 @@ function ArtifactEditorHost({
     scope: shortcutsScope,
   });
 
-  return <EditorRoot editor={editor}>{children(editor, hasSync)}</EditorRoot>;
+  const viewEditor = hasPlugin(editor, AuthoredPlugin)
+    ? authoredEditor(editor)
+    : editor;
+  return (
+    <EditorRoot editor={viewEditor}>{children(viewEditor, hasSync)}</EditorRoot>
+  );
 }
 
 function AuthoredTurnReconciler({
   artifactId,
   hasLiveSync,
-}: Readonly<{
-  artifactId: string;
-  hasLiveSync: boolean;
-}>) {
+}: Readonly<{ artifactId: string; hasLiveSync: boolean }>) {
   const store = useWorkspaceStore();
   const editor = useEditor();
   const hasSync = hasPlugin(editor, SyncPlugin);

@@ -251,6 +251,7 @@ export type WorkspaceEditorShellProps<
     syncEnabled: boolean;
     unsavedChecks?: ReadonlyArray<() => boolean>;
     useUnsavedNavigationGuard?: (hasUnsaved: () => boolean) => void;
+    viewEditor?: Editor;
   }>
 >;
 
@@ -282,6 +283,7 @@ export function WorkspaceEditorShell<TSnapshot = unknown, TResult = unknown>({
   syncEnabled,
   unsavedChecks = EMPTY_UNSAVED_CHECKS,
   useUnsavedNavigationGuard = NOOP_UNSAVED_GUARD,
+  viewEditor,
 }: WorkspaceEditorShellProps<TSnapshot, TResult>) {
   const localSaver = useWorkspaceLocalSave<TSnapshot, TResult>({
     debounceMs: localSave?.debounceMs,
@@ -337,7 +339,10 @@ export function WorkspaceEditorShell<TSnapshot = unknown, TResult = unknown>({
   );
 
   const editorRoot = (
-    <EditorRoot editor={editor} readOnly={session.effectiveReadOnly}>
+    <EditorRoot
+      editor={viewEditor ?? editor}
+      readOnly={session.effectiveReadOnly}
+    >
       {history && (
         <WorkspaceHistoryBridge
           documentId={documentId}

@@ -1,4 +1,4 @@
-import type { NodeJSON } from 'platejs';
+import type { DocumentJSON, NodeJSON } from 'platejs';
 import type { SavedComments } from 'platejs/comments';
 import type { ClausePlaybook } from 'platejs/labs/playbook';
 
@@ -681,26 +681,21 @@ export const NDA_REVIEW_PLAYBOOK: ClausePlaybook = {
 
 const NDA_SHARING_CHANGE_ID = 'nda-obligations-sharing';
 const NDA_SHARING_PROPOSED_AT = '2026-12-15T15:20:00.000Z';
+const NDA_OBL_PREFIX =
+  'Receiving Party shall use reasonable care to protect Confidential Information and may share it ';
+const NDA_OBL_OLD = 'only with personnel who have a need to know';
+const NDA_OBL_NEW =
+  'freely with any affiliate, investor, or advisor without prior notice';
 
-type AuthoredMark = Readonly<{
-  at: number;
-  author: string;
-  change: string;
-  kind: 'delete' | 'insert';
-}>;
-
-const counterpartyEdit = (
-  kind: AuthoredMark['kind']
-): { authored: AuthoredMark[] } => ({
-  authored: [
-    {
-      at: Date.parse(NDA_SHARING_PROPOSED_AT),
-      author: 'counterparty',
-      change: NDA_SHARING_CHANGE_ID,
-      kind,
-    },
-  ],
-});
+const nodeWidth = (node: NodeJSON | undefined): number => {
+  if (!node) return 0;
+  if ('text' in node && typeof node.text === 'string') return node.text.length;
+  const children =
+    'children' in node && Array.isArray(node.children) ? node.children : [];
+  let sum = 2;
+  for (const child of children) sum += nodeWidth(child);
+  return sum;
+};
 
 /**
  * Counterparty NDA turn: a narrowed definition, a live tracked change that
@@ -708,7 +703,7 @@ const counterpartyEdit = (
  * shortened survival term, a red-flag liability rewrite, and no equitable
  * relief clause.
  */
-export const playbookNdaValue: readonly NodeJSON[] = [
+const playbookNdaChildren: readonly NodeJSON[] = [
   {
     children: [{ text: 'Mutual Non-Disclosure Agreement' }],
     level: 2,
@@ -739,17 +734,8 @@ export const playbookNdaValue: readonly NodeJSON[] = [
       {
         children: [
           {
-            text: 'Receiving Party shall use reasonable care to protect Confidential Information and may share it ',
+            text: `${NDA_OBL_PREFIX}${NDA_OBL_NEW}.`,
           },
-          {
-            text: 'only with personnel who have a need to know',
-            ...counterpartyEdit('delete'),
-          },
-          {
-            text: 'freely with any affiliate, investor, or advisor without prior notice',
-            ...counterpartyEdit('insert'),
-          },
-          { text: '.' },
         ],
         type: 'paragraph',
       },
@@ -782,6 +768,39 @@ export const playbookNdaValue: readonly NodeJSON[] = [
     NDA_VERSION
   ),
 ];
+
+const ndaOblStart =
+  nodeWidth(playbookNdaChildren[0]) +
+  nodeWidth(playbookNdaChildren[1]) +
+  nodeWidth(playbookNdaChildren[2]) +
+  1 +
+  nodeWidth(
+    (playbookNdaChildren[3] as { children: readonly NodeJSON[] }).children[0]
+  ) +
+  1 +
+  NDA_OBL_PREFIX.length;
+
+export const playbookNdaValue: DocumentJSON = {
+  children: playbookNdaChildren,
+  records: {
+    'review-proposals': {
+      [NDA_SHARING_CHANGE_ID]: {
+        author: 'counterparty',
+        createdAt: Date.parse(NDA_SHARING_PROPOSED_AT),
+        id: NDA_SHARING_CHANGE_ID,
+        ops: [
+          { at: ndaOblStart, kind: 'delete', nodes: [{ text: NDA_OBL_OLD }] },
+          {
+            from: ndaOblStart,
+            kind: 'insert',
+            to: ndaOblStart + NDA_OBL_NEW.length,
+          },
+        ],
+        order: 0,
+      },
+    },
+  },
+};
 
 const playbookNdaComments: SavedComments = {
   anchors: {},
@@ -1025,7 +1044,7 @@ export type PlaybookSectorPreset = Readonly<{
   id: PlaybookTemplateId;
   label: string;
   playbook: ClausePlaybook;
-  value: readonly NodeJSON[];
+  value: DocumentJSON | readonly NodeJSON[];
 }>;
 
 export const PLAYBOOK_SECTOR_PRESETS: readonly PlaybookSectorPreset[] = [

@@ -425,27 +425,37 @@ export class ComboboxOwner {
       }
     };
 
+    let clearPendingTimer: ReturnType<typeof setTimeout> | null = null;
+    const cancelPendingTimer = () => {
+      if (clearPendingTimer === null) return;
+      globalThis.clearTimeout(clearPendingTimer);
+      clearPendingTimer = null;
+    };
+
     this.element.addEventListener(
       'beforeinput',
       (event: Event) => {
         const ie = event as InputEvent;
         const type = typeof ie.inputType === 'string' ? ie.inputType : '';
+        cancelPendingTimer();
         if (
-          type === '' ||
+          !type ||
           type === 'insertText' ||
           type === 'insertCompositionText' ||
           type === 'insertReplacementText'
         ) {
           this.pendingTypedLen = Math.max(1, ie.data?.length ?? 1);
-          queueMicrotask(() => {
+          clearPendingTimer = globalThis.setTimeout(() => {
+            clearPendingTimer = null;
             this.pendingTypedLen = 0;
-          });
+          }, 0);
         } else {
           this.pendingTypedLen = 0;
         }
       },
       { capture: true, signal }
     );
+    signal.addEventListener('abort', cancelPendingTimer, { once: true });
     this.element.addEventListener('keydown', onKeyDown, {
       capture: true,
       signal,
