@@ -1,5 +1,11 @@
 # @platejs/suggestion
 
+## 53.6.9
+
+### Patch Changes
+
+- [#5632](https://github.com/udecode/plate/pull/5632) by [@zbeyens](https://github.com/zbeyens) – Mark a following block void element for removal when a forward delete crosses into it in suggestion mode, so the reviewer sees the block that will be removed instead of a hidden line-break removal stored on the preceding block.
+
 ## 53.6.1
 
 ### Patch Changes
