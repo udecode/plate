@@ -40,8 +40,6 @@ export const arrowEndOn = (
 ): BoardPlacedEnd =>
   shape ? { anchor: anchorIn(at, shape.box), shape: shape.id } : at;
 
-const DEGREES = 180 / Math.PI;
-
 export const frontmostAround = (
   layouts: readonly BoardShapeLayout[],
   start: BoardBox
@@ -56,6 +54,8 @@ export const frontmostAround = (
 
   return top;
 };
+
+const DEGREES = 180 / Math.PI;
 
 export const pickInDirection = (
   layouts: readonly BoardShapeLayout[],

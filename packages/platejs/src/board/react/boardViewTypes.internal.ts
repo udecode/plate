@@ -1,17 +1,17 @@
-import * as React from 'react';
-
-import type { BoardMemberEntry, BoardPlace, BoardRestackDirection } from '..';
 import type {
-  Editor,
-  ElementNode,
-  NodeKey,
-  Plugin,
-  Slice,
-  Transaction,
-} from '../../core';
+  BoardArrowEndInput,
+  BoardStrokeInsertInput,
+  BoardMemberEntry,
+  BoardPlace,
+  BoardRestackDirection,
+} from '..';
+import type { Editor, NodeKey, Plugin, Slice, Transaction } from '../../core';
 import type { BoardIndex, BoardShapeLayout } from '../boardIndex.internal';
 import type { BoardBox, BoardCorner } from '../lib/boardBounds.internal';
-import type { BoardCamera } from './boardCamera.internal';
+import type { boardAccess } from './boardAccess.internal';
+import type { BoardCamera, createBoardCamera } from './boardCamera.internal';
+import type { createBoardLanding } from './boardLanding.internal';
+import type { createBoardSelection } from './boardSelection.internal';
 import type { BoardShownStyles, BoardStyle } from './boardStyleView.internal';
 import type { BoardVoice } from './boardVoice.internal';
 
@@ -107,17 +107,16 @@ export type BoardPictureOptions = Readonly<{
   /** `png` draws pixels, and `svg` keeps the shapes as markup. */
   format: 'png' | 'svg';
   /**
-   * The static plugins that draw each shape and its content, as
-   * `renderStaticHtml`'s `presentation` takes them, or a promise of them, such
-   * as a dynamic import. The export reads the selection before it waits for
-   * the promise.
+   * Shape and content plugins supported in the picture. The SVG renderer
+   * uses their schemas and draws portable shapes and text. It reads the
+   * selection before waiting for a kit loaded by dynamic import.
    */
   kit: Promise<readonly Plugin[]> | readonly Plugin[];
 }>;
 
 /**
  * Something the picture shows differently from the board. `content-undrawn`
- * means the kit has no static drawing for some content, `downscaled` that the
+ * means some content fell back to plain text, `downscaled` that the
  * PNG is the SVG drawn at less than twice its size, and `font-missing` that a
  * font the text uses could not be read. `image-unreadable` means an image in
  * `shapeId` could not be read and draws as a gray box, or stays a web link in
@@ -188,22 +187,6 @@ export type BoardViewActions = Readonly<{
   zoomOut: () => void;
 }>;
 
-export type BoardWrite =
-  | Readonly<{
-      kind: 'move';
-      delta: BoardPlace;
-      ids: readonly string[];
-      merge?: boolean;
-    }>
-  | Readonly<{ kind: 'remove'; ids: readonly string[] }>
-  | Readonly<{ kind: 'removeFrame'; id: string }>
-  | Readonly<{ kind: 'resize'; id: string; rect: BoardBox }>
-  | Readonly<{
-      kind: 'restack';
-      direction: BoardRestackDirection;
-      ids: readonly string[];
-    }>;
-
 export type BoardInteraction = Readonly<
   {
     cancel: () => void;
@@ -216,113 +199,72 @@ export type BoardInteraction = Readonly<
   )
 >;
 
-export type BoardViewCore = Readonly<{
-  board: NodeKey;
-  boardPointAt: (client: BoardPlace) => BoardPlace;
-  replaceInteraction: (interaction: BoardInteraction) => () => void;
-  boardSelected: () => boolean;
-  cancelInteraction: () => boolean;
-  interactionKind: () => BoardInteraction['kind'] | undefined;
-  isClipboardBridge: (node: globalThis.Node | null) => boolean;
-  /** Unmark every shape the eraser marked, and return their ids. */
-  clearErasing: () => readonly string[];
-  viewCenter: () => BoardPlace;
-  viewBox: () => BoardBox;
-  commit: (change: BoardWrite) => void;
-  edit: (key: NodeKey, edge?: 'end' | 'start') => void;
-  editedShape: () => BoardShapeLayout | null;
-  editor: Editor;
-  fit: () => void;
-  focusBoard: () => boolean;
-  focusTarget: React.RefObject<HTMLDivElement | null>;
-  hasLocks: () => boolean;
-  inView: (layout: BoardShapeLayout) => boolean;
-  index: BoardIndex;
-  insertAndSelect: (
-    insert: (tx: Transaction) => string | undefined,
-    after?: (id: string) => void
-  ) => boolean;
-  deselectOnBoard: () => boolean;
-  land: (slice: Slice, place?: BoardPlace) => boolean;
-  landPictureFiles: (
-    files: readonly File[],
-    point: BoardPlace,
-    refused?: () => void
-  ) => void;
-  landPictures: (
-    images: readonly ElementNode[],
-    point: BoardPlace,
-    fallbackFiles?: readonly File[]
-  ) => void;
-  leaveBoard: (backward: boolean) => boolean;
-  /** Mark the shapes `ids` as ones the eraser will remove. */
-  markErasing: (ids: readonly string[]) => void;
-  /** Unmark any erasing shapes for which `keep(id)` returns false. */
-  pruneErasing: (keep: (id: string) => boolean) => void;
-  measure: () => void;
-  mounted: Editor;
-  pan: (viewFraction: BoardPlace) => void;
-  paste: (data: DataTransfer) => boolean;
-  pasteNote: (data: DataTransfer, point: BoardPlace) => boolean;
-  penStyle: () => BoardStyle;
-  place: (
-    tool: BoardPlaceTool,
-    box: BoardBox,
-    options: Readonly<{
-      autoSize?: boolean;
-      ephemeral?: boolean;
-      style: BoardStyle;
-      takesShapes?: boolean;
-    }>
-  ) => boolean;
-  redo: () => void;
-  resetZoom: () => void;
-  reveal: (
-    path: readonly number[],
-    align?: 'auto' | 'center' | 'end' | 'start'
-  ) => boolean;
-  select: (keys: readonly NodeKey[]) => void;
-  selectBoard: () => void;
-  selectedShapes: () => BoardShapeLayout[];
-  setCamera: (camera: BoardCamera) => void;
-  setStyle: (style: BoardStyle) => void;
-  setTool: (tool: BoardTool) => void;
-  setToolLocked: (locked: boolean) => void;
-  canRemove: (ids: readonly string[]) => boolean;
-  shapeAt: (at: BoardPlace, except?: string) => BoardShapeLayout | undefined;
-  shapeLocked: (key: NodeKey) => boolean;
-  shapeWritable: (key: NodeKey) => boolean;
-  shapesAlong: (from: BoardPlace, to: BoardPlace) => readonly string[];
-  slice: (ids: readonly string[]) => Slice | null;
-  state: () => BoardViewState;
-  styleFor: (type: string | undefined, style: BoardStyle) => BoardStyle;
-  syncTextSize: (id: string) => void;
-  takesPictureFiles: () => boolean;
-  toggleSelected: (key: NodeKey) => void;
-  undo: () => void;
-  voice: Pick<
-    BoardVoice,
-    | 'aim'
-    | 'connecting'
-    | 'free'
-    | 'hold'
-    | 'pick'
-    | 'picking'
-    | 'quiet'
-    | 'release'
-    | 'repeatSelection'
-    | 'resize'
-    | 'resizing'
-    | 'sayShape'
-    | 'starting'
-  >;
-  writable: () => boolean;
-  /**
-   * Run `change` as one undo step when the view can write, and return its
-   * result.
-   */
-  write: <T>(change: (tx: Transaction) => T) => T | undefined;
-  zoomIn: () => void;
-  zoomLayer: () => HTMLElement | null;
-  zoomOut: () => void;
-}>;
+export type Insert = (
+  insert: (tx: Transaction) => string | undefined,
+  after?: (id: string) => void
+) => boolean;
+export type BoardSession = ReturnType<typeof createBoardSelection> &
+  ReturnType<typeof createBoardCamera> &
+  Omit<ReturnType<typeof boardAccess>, 'canRemove'> & {
+    editor: Editor;
+    board: NodeKey;
+    index: BoardIndex;
+    state: () => BoardViewState;
+    isClipboardBridge: (node: Node | null) => boolean;
+    write: <T>(
+      fn: (tx: Transaction) => T,
+      history?: 'merge' | 'new-batch'
+    ) => T | undefined;
+  };
+export type BoardViewCore = BoardSession &
+  ReturnType<typeof createBoardLanding> &
+  Pick<
+    BoardViewActions,
+    | 'zoomIn'
+    | 'zoomOut'
+    | 'setStyle'
+    | 'setTool'
+    | 'setToolLocked'
+    | 'resetZoom'
+  > & {
+    replaceInteraction: (interaction: BoardInteraction) => () => void;
+    cancelInteraction: () => boolean;
+    interactionKind: () => BoardInteraction['kind'] | undefined;
+    clearErasing: () => readonly string[];
+    markErasing: (ids: readonly string[]) => void;
+    pruneErasing: (keep: (id: string) => boolean) => void;
+    move: (ids: readonly string[], delta: BoardPlace, repeat?: boolean) => void;
+    resize: (id: string, box: BoardBox) => void;
+    restack: (ids: readonly string[], direction: BoardRestackDirection) => void;
+    remove: (ids: readonly string[]) => void;
+    hasLocks: () => boolean;
+    arrow: (
+      start: BoardArrowEndInput,
+      end: BoardArrowEndInput,
+      style: BoardStyle
+    ) => void;
+    stroke: (
+      points: BoardStrokeInsertInput['points'],
+      style: BoardStyle
+    ) => void;
+    penStyle: () => BoardStyle;
+    place: (
+      tool: BoardPlaceTool,
+      box: BoardBox,
+      options: Readonly<{
+        autoSize?: boolean;
+        ephemeral?: boolean;
+        style: BoardStyle;
+        takesShapes?: boolean;
+      }>
+    ) => boolean;
+
+    redo: () => void;
+    canRemove: (ids: readonly string[]) => boolean;
+    shapeAt: (at: BoardPlace, except?: string) => BoardShapeLayout | undefined;
+    shapesAlong: (from: BoardPlace, to: BoardPlace) => readonly string[];
+    slice: (ids: readonly string[]) => Slice | null;
+    syncTextSize: (id: string) => void;
+    undo: () => void;
+    voice: BoardVoice;
+  };

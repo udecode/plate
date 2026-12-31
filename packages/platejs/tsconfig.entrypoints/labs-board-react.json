@@ -33,10 +33,7 @@
       "path": "./react.json"
     },
     {
-      "path": "./static.json"
-    },
-    {
-      "path": "./upload.json"
+      "path": "./spatial.json"
     }
   ]
 }

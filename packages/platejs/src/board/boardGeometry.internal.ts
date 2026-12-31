@@ -1,32 +1,22 @@
 import {
-  BASE_62_DIGITS,
-  generateKeyBetween,
-  generateNKeysBetween,
-} from 'fractional-indexing';
-
-import {
   byId,
-  type DocumentJSON,
   type Editor,
   editorOf,
   type EditorState,
+  transferFacet,
   type ElementNode,
   hasPlugin,
   isElementNode,
   isTextNode,
-  type Json,
   type NodeJSON,
   type NodeKey,
   nodeOf,
   pluginElementType,
   pluginOptions,
   type Reader,
-  replace,
   span,
   stateOf,
   type Transaction,
-  valueOf,
-  widthOf,
 } from '../core';
 
 /** A point on a board, in board coordinates. */
@@ -38,6 +28,21 @@ export type BoardSize = Readonly<{ height: number; width: number }>;
 /** Where `restack` moves shapes in paint order. */
 export type BoardRestackDirection = 'back' | 'backward' | 'forward' | 'front';
 
+export function boardLocked(
+  editor: Editor,
+  key: NodeKey,
+  state = editor.state
+) {
+  if (!hasPlugin(editor, 'lock')) return false;
+  const entry = state.doc.node(key);
+  if (!entry) return false;
+  if (isElementNode(entry.value) && entry.value.locked === true) return true;
+  const { pos, root } = entry.at;
+  const rule = editor.plugins
+    .getFacet(transferFacet)
+    .find((entryRule) => entryRule.pluginKey === 'lock');
+  return rule?.allow?.('cut', span(pos, pos + 1, root), state) === false;
+}
 export const BOARD_SHAPES_SLOT = 'shapes';
 
 export const BOARD_NOTE_SIZE: BoardSize = { height: 200, width: 200 };
@@ -94,15 +99,10 @@ export const boardRootEntries = (
   const size = doc.size(root);
   if (size <= 0) return [];
   const out: Array<readonly [NodeKey, number, ElementNode]> = [];
-  let nextPos = 0;
-  let index = 0;
-  for (const [key, at, node] of doc.nodes(span(0, size, root))) {
-    if (at.pos !== nextPos) continue;
-    if (isElementNode(node)) {
-      out.push([key, index, node] as const);
-    }
-    nextPos = at.pos + widthOf(state, node);
-    index += 1;
+  const nodes = doc.nodes(span(0, size, root))[Symbol.iterator]();
+  for (let item = nodes.next(); !item.done; item = nodes.next(true)) {
+    const [key, , node] = item.value;
+    if (isElementNode(node)) out.push([key, out.length, node]);
   }
   return out;
 };
@@ -151,6 +151,38 @@ export const isBoardSize = (value: unknown): value is BoardSize =>
   (value as BoardSize).height > 0 &&
   (value as BoardSize).width > 0;
 
+export function resolveBoardElementRoot(element: ElementNode) {
+  const fallback = element.contentRoots as Record<string, unknown> | undefined;
+  const root =
+    element.childRoots?.[BOARD_SHAPES_SLOT] || fallback?.[BOARD_SHAPES_SLOT];
+  return typeof root === 'string' ? root : '';
+}
+
+export function boardOwnerOf(
+  { doc }: EditorState,
+  root: string,
+  shown?: ElementNode
+) {
+  for (const name of [undefined, ...doc.roots()]) {
+    if (shown && name === root) continue;
+    const size = doc.size(name);
+    if (!size) continue;
+    for (const [key, , node] of doc.nodes(span(0, size, name))) {
+      if (!isElementNode(node)) continue;
+      if (
+        shown
+          ? (root && resolveBoardElementRoot(node) === root) ||
+            (shown.id && node.id === shown.id)
+          : node.type === 'board' &&
+            node.childRoots?.[BOARD_SHAPES_SLOT] === root
+      ) {
+        return key;
+      }
+    }
+  }
+  return undefined;
+}
+
 const shapesSlotOf = (node: NodeJSON): string | undefined => {
   if (!isElementNode(node)) return undefined;
 
@@ -161,41 +193,6 @@ const shapesSlotOf = (node: NodeJSON): string | undefined => {
     slot !== BOARD_SHAPES_SLOT
     ? slot
     : undefined;
-};
-
-const scanDocShapesRoot = (
-  doc: DocumentJSON,
-  matches: (node: ElementNode, slot: string) => boolean
-): string | undefined => {
-  const visit = (nodes: readonly NodeJSON[]): string | undefined => {
-    for (const node of nodes) {
-      if (!isElementNode(node)) continue;
-
-      const slot = shapesSlotOf(node);
-
-      if (slot && matches(node, slot)) return slot;
-      if (node.children.length > 0) {
-        const hit = visit(node.children);
-
-        if (hit) return hit;
-      }
-    }
-
-    return undefined;
-  };
-
-  const mainHit = visit(doc.children);
-
-  if (mainHit) return mainHit;
-  if (doc.roots) {
-    for (const nodes of Object.values(doc.roots)) {
-      const rootHit = visit(nodes);
-
-      if (rootHit) return rootHit;
-    }
-  }
-
-  return undefined;
 };
 
 /** The content root that holds the members of the board block `board`. */
@@ -221,50 +218,7 @@ export const boardShapesRootOf = (
     if (idSlot) return idSlot;
   }
 
-  const json = valueOf(state);
-  return scanDocShapesRoot(
-    json,
-    (node, slot) => node.id === target || slot === target
-  );
-};
-
-/** Add `node` after the last member of the board root `root`. */
-export const appendBoardMember = (
-  tx: Transaction,
-  root: string,
-  node: ElementNode
-) => {
-  const end = tx.state.doc.size(root);
-
-  replace(tx, end, end, root, [node]);
-};
-
-export const createBoardNode = (
-  state: EditorState,
-  type: string,
-  props: Readonly<Record<string, unknown>>,
-  children?: readonly NodeJSON[]
-): ElementNode => {
-  const elDef = state.schema.nodes[type];
-  const defaults: Record<string, Json> = {};
-
-  for (const [key, def] of Object.entries(elDef?.defaults ?? {})) {
-    if (props[key] === undefined && def !== undefined) {
-      defaults[key] = def;
-    }
-  }
-
-  return {
-    ...defaults,
-    ...(props as Readonly<Record<string, Json | undefined>>),
-    children:
-      children && children.length > 0
-        ? [...children]
-        : elDef?.void === true
-          ? [{ text: '' }]
-          : [{ children: [{ text: '' }], type: 'paragraph' }],
-    type,
-  };
+  return undefined;
 };
 
 export const resolveBoardTarget = (
@@ -292,6 +246,17 @@ export const readInstalledBoardNodeType = (
   return pluginElementType(editor, key);
 };
 
+export const resolveMemberTypes = (
+  targets: readonly unknown[],
+  read: (key: string) => string | undefined
+) =>
+  targets.flatMap((target) => {
+    const plugin = target as { key?: string; name?: string } | undefined;
+    const key =
+      typeof target === 'string' ? target : (plugin?.key ?? plugin?.name);
+    return key ? (read(key) ?? []) : [];
+  });
+
 export const getBoardMemberTypes = (editor: Editor): readonly string[] => {
   if (!hasPlugin(editor, 'board')) return [];
   const opts = pluginOptions<{ readonly targetPlugins?: readonly unknown[] }>(
@@ -299,72 +264,104 @@ export const getBoardMemberTypes = (editor: Editor): readonly string[] => {
     'board'
   );
   const rawTargets = opts?.targetPlugins ?? DEFAULT_BOARD_MEMBER_KEYS;
-  return rawTargets.flatMap((target) => {
-    const name =
-      typeof target === 'string'
-        ? target
-        : ((target as { readonly key?: string; readonly name?: string })?.key ??
-          (target as { readonly name?: string })?.name);
-    if (!name) return [];
-    const type = readInstalledBoardNodeType(editor, name);
-    return type ? [type] : [];
-  });
-};
-
-const BASE_62 = /^[\dA-Za-z]+$/;
-const SMALLEST_KEY = `A${'0'.repeat(26)}`;
-
-const integerLength = (head: string) => {
-  if (head >= 'a' && head <= 'z') return head.charCodeAt(0) - 95;
-  if (head >= 'A' && head <= 'Z') return 92 - head.charCodeAt(0);
-
-  return 0;
-};
-
-/**
- * Whether `value` is a fractional-indexing key: a head letter, the integer
- * digits its head counts, then fraction digits that do not end in `0`, all
- * base 62.
- */
-export const isStackingKey = (value: unknown): value is string => {
-  if (typeof value !== 'string' || !BASE_62.test(value)) return false;
-
-  const length = integerLength(value[0]);
-
-  return (
-    length > 0 &&
-    value.length >= length &&
-    !value.slice(length).endsWith('0') &&
-    value !== SMALLEST_KEY
+  return resolveMemberTypes(rawTargets, (key) =>
+    readInstalledBoardNodeType(editor, key)
   );
 };
 
-const randomDigit = (from: number, to: number) =>
-  BASE_62_DIGITS[from + Math.floor(Math.random() * (to - from))];
+const digits = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+const floor = `A${'0'.repeat(26)}`;
+const integerLength = (key: string) =>
+  key[0] < 'a' ? 92 - key.charCodeAt(0) : key.charCodeAt(0) - 95;
 
-const prefixBelowExtension = (key: string, upper: string) => {
-  const rest = upper.slice(key.length);
-  const zeros = rest.length - rest.replace(/^0+/, '').length;
+export const isStackingKey = (key: unknown): key is string =>
+  typeof key === 'string' &&
+  /^[a-zA-Z][\da-zA-Z]+$/.test(key) &&
+  key !== floor &&
+  key.length >= integerLength(key) &&
+  !key.slice(integerLength(key)).endsWith('0');
 
-  if (zeros >= rest.length) return key;
+function stepInteger(key: string, direction: 1 | -1) {
+  const fill = direction === 1 ? '0' : 'z';
+  for (let i = key.length - 1; i > 0; i -= 1) {
+    const next = digits[digits.indexOf(key[i]) + direction];
+    if (next) return key.slice(0, i) + next + fill.repeat(key.length - i - 1);
+  }
+  const head = digits[digits.indexOf(key[0]) + direction];
+  return !head || head < 'A'
+    ? null
+    : head + fill.repeat(integerLength(head) - 1);
+}
 
-  const limit = BASE_62_DIGITS.indexOf(rest[zeros]);
+function midpoint(a: string, b: string | null): string {
+  let i = 0;
+  while ((a[i] ?? '0') === b?.[i]) i += 1;
+  const prefix = b?.slice(0, i) ?? '';
+  const lo = digits.indexOf(a[i] ?? '0');
+  const hi = b ? digits.indexOf(b[i]) : 62;
+  if (hi - lo > 1) return prefix + digits[Math.round((lo + hi) / 2)];
+  if (b && b.length > i + 1) return b.slice(0, i + 1);
+  // A run of maximal digits can grow arbitrarily long at the top of a layer.
+  let j = i + 1;
+  while (a[j] === 'z') j += 1;
+  const mid = Math.round((digits.indexOf(a[j] ?? '0') + 62) / 2);
+  return prefix + digits[lo] + a.slice(i + 1, j) + digits[mid];
+}
 
-  if (limit <= 0) return `${key}${rest.slice(0, zeros)}0`;
+function generateKeyBetween(a: string | null, b: string | null) {
+  if (!a) {
+    if (!b) return 'a0';
+    const upper = b.slice(0, integerLength(b));
+    if (upper === floor) return floor + midpoint('', b.slice(upper.length));
+    if (upper !== b) return upper;
+    const prev = stepInteger(upper, -1);
+    return !prev || prev === floor ? floor + digits[31] : prev;
+  }
+  const lower = a.slice(0, integerLength(a));
+  const next = stepInteger(lower, 1);
+  if (next && (!b || next < b)) return next;
+  return (
+    lower +
+    midpoint(
+      a.slice(lower.length),
+      b?.startsWith(lower) ? b.slice(lower.length) : null
+    )
+  );
+}
 
-  return `${key}${rest.slice(0, zeros)}${randomDigit(0, limit)}`;
-};
+function generateNKeysBetween(
+  a: string | null,
+  b: string | null,
+  n: number
+): string[] {
+  const keys: string[] = [];
+  if (a && b) {
+    if (n === 0) return [];
+    const key = generateKeyBetween(a, b);
+    const mid = n >>> 1;
+    return [
+      ...generateNKeysBetween(a, key, mid),
+      key,
+      ...generateNKeysBetween(key, b, n - mid - 1),
+    ];
+  }
+  let edge = a ?? b;
+  for (let i = 0; i < n; i += 1) {
+    edge = b ? generateKeyBetween(null, edge) : generateKeyBetween(edge, null);
+    keys.push(edge);
+  }
+  return b ? keys.reverse() : keys;
+}
 
-const distinctPeerKey = (key: string, upper: string | null) => {
-  const tail = `${randomDigit(0, 62)}${randomDigit(0, 62)}${randomDigit(
-    1,
-    62
-  )}`;
-
-  return upper?.startsWith(key)
-    ? prefixBelowExtension(key, upper) + tail
-    : key + tail;
-};
+function distinctPeerKey(key: string, upper: string | null) {
+  const random = (from: number, to = 62) =>
+    digits[from + Math.floor(Math.random() * (to - from))];
+  const rest = upper?.startsWith(key) ? upper.slice(key.length) : '';
+  const at = rest.search(/[^0]/);
+  const prefix =
+    at < 0 ? '' : rest.slice(0, at) + random(0, digits.indexOf(rest[at]));
+  return key + prefix + random(0) + random(0) + random(1);
+}
 
 export const stackingKeysBetween = (
   lower: string | null,
@@ -378,39 +375,26 @@ export const stackingKeysBetween = (
   );
 };
 
-const topKeyInLayer = (
+/** Generate one key above the last member on the same paint layer. */
+export function stackingKeyAboveLayer(
   members: readonly NodeJSON[],
   layer: 0 | 1,
-  frameType: string | undefined
-) => {
+  frameType?: string
+) {
   let top: string | null = null;
-
-  for (const member of members) {
-    if (!isElementNode(member)) continue;
-    const { zIndex } = member;
-
+  for (const node of members) {
+    const z = node.zIndex;
     if (
-      boardLayerOf(member.type, frameType) === layer &&
-      typeof zIndex === 'string' &&
-      (top === null || zIndex > top)
+      isElementNode(node) &&
+      boardLayerOf(node.type, frameType) === layer &&
+      typeof z === 'string' &&
+      (!top || z > top)
     ) {
-      top = zIndex;
+      top = z;
     }
   }
-
-  return top;
-};
-
-/** A stacking key above every member of `members` that paints in `layer`. */
-export const stackingKeyAboveLayer = (
-  members: readonly NodeJSON[],
-  layer: 0 | 1,
-  frameType: string | undefined
-) =>
-  distinctPeerKey(
-    generateKeyBetween(topKeyInLayer(members, layer, frameType), null),
-    null
-  );
+  return distinctPeerKey(generateKeyBetween(top, null), null);
+}
 
 /**
  * New stacking keys for the `moving` members of one paint layer `group`,
@@ -422,47 +406,29 @@ export const restackKeys = <T extends Readonly<{ id: string; zIndex: string }>>(
   moving: ReadonlySet<string>,
   direction: BoardRestackDirection
 ): Array<readonly [T, string]> => {
-  const stacked = group.filter(({ id }) => moving.has(id));
-  const others = group.filter(({ id }) => !moving.has(id));
-  const lowest = others[0];
-  const highest = others.at(-1);
-
-  if (stacked.length === 0 || !lowest || !highest) return [];
-
-  let bounds: readonly [string | null, string | null] | null = null;
-
-  if (direction === 'front') {
-    bounds = [highest.zIndex, null];
-  } else if (direction === 'back') {
-    bounds = [null, lowest.zIndex];
-  } else if (direction === 'forward') {
-    const top = group.findLastIndex(({ id }) => moving.has(id));
-    const next = group.slice(top + 1).find(({ id }) => !moving.has(id));
-
-    if (next) {
-      bounds = [
-        next.zIndex,
-        others.find(({ zIndex }) => zIndex > next.zIndex)?.zIndex ?? null,
-      ];
-    }
-  } else {
-    const bottom = group.findIndex(({ id }) => moving.has(id));
-    const previous = group
-      .slice(0, bottom)
-      .findLast(({ id }) => !moving.has(id));
-
-    if (previous) {
-      bounds = [
-        others.findLast(({ zIndex }) => zIndex < previous.zIndex)?.zIndex ??
-          null,
-        previous.zIndex,
-      ];
-    }
-  }
-  if (!bounds) return [];
-
-  const keys = stackingKeysBetween(...bounds, stacked.length);
-
+  const chosen = ({ id }: T) => moving.has(id);
+  const stacked = group.filter(chosen);
+  const others = group.filter((item) => !chosen(item));
+  if (!stacked.length || !others.length) return [];
+  const up = direction === 'front' || direction === 'forward';
+  const pivot =
+    direction === 'front'
+      ? others.at(-1)
+      : direction === 'back'
+        ? others[0]
+        : up
+          ? group[group.findLastIndex(chosen) + 1]
+          : group[group.findIndex(chosen) - 1];
+  if (!pivot) return [];
+  const lower = up
+    ? pivot
+    : others.findLast((item) => item.zIndex < pivot.zIndex);
+  const upper = up ? others.find((item) => item.zIndex > pivot.zIndex) : pivot;
+  const keys = stackingKeysBetween(
+    lower?.zIndex ?? null,
+    upper?.zIndex ?? null,
+    stacked.length
+  );
   return stacked.map((member, index) => [member, keys[index]] as const);
 };
 
@@ -475,9 +441,6 @@ export const writeBoard = <T>(
   const { editor, tx } = resolveBoardTarget(target);
   const type = key ? (readInstalledBoardNodeType(editor, key) ?? key) : 'board';
   if (tx) return change(editor, tx, type);
-  let result = fallback;
-  const commit = editor.updateResult((inner) => {
-    result = change(editor, inner, type);
-  });
-  return commit.status === 'committed' ? result : fallback;
+  const commit = editor.updateResult((inner) => change(editor, inner, type));
+  return commit.status === 'committed' ? commit.value : fallback;
 };

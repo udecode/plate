@@ -1,53 +1,21 @@
-import { type BoardGeo, type BoardMemberEntry, boardShapes } from '..';
+import type { BoardGeo, BoardMemberEntry } from '..';
 import {
   type Editor,
-  type EditorSchema,
-  type ElementNode,
   facet,
   hasPlugin,
   isElementNode,
-  type NodeJSON,
   type NodeKey,
   nodeOf,
-  type PropertySchema,
   schemaFacet,
   setProps,
   type Transaction,
 } from '../../core';
 import { isBoardGeo } from '../boardGeometry.internal';
-import { findUniqueShapeHolder } from '../boardMember.internal';
 import {
   BOARD_STYLE_KEYS,
   type BoardStyles,
   parseBoardStyle,
 } from '../boardStyle.internal';
-
-const getBoardSchemaPropertyDef = (
-  schema: EditorSchema,
-  type: string,
-  key: string
-): PropertySchema | undefined => {
-  const nodeSpec = schema.nodes.get(type);
-  const own = nodeSpec?.properties?.[key];
-  if (own) return own;
-  const shared = schema.properties.get(key);
-  return shared?.find(({ targets }) => targets?.includes(type) ?? true);
-};
-
-const getBoardPropertyDefault = (
-  schema: EditorSchema,
-  type: string,
-  key: string
-): unknown => schema.nodes.get(type)?.defaults?.[key];
-
-const getBoardNodeProperty = (
-  schema: EditorSchema,
-  node: ElementNode,
-  key: string
-): unknown =>
-  (node as Record<string, unknown>)[key] ??
-  getBoardPropertyDefault(schema, node.type, key);
-
 /**
  * Board styles by name, as a pick sets them or as the next shape a board view
  * adds gets them. A shape takes the styles its kind stores, and `geo`, the
@@ -83,238 +51,126 @@ export const sameBoardValue = (a: unknown, b: unknown): boolean =>
       sameBoardValue(value, (b as Readonly<Record<string, unknown>>)[field])
     ));
 
-const parseStyle: {
-  readonly [K in keyof BoardStyle]-?: (value: unknown) => BoardStyle[K];
-} = {
-  dash: (value) => parseBoardStyle('dash', value),
-  fill: (value) => parseBoardStyle('fill', value),
-  geo: (value) => (isBoardGeo(value) ? value : undefined),
-  opacity: (value) => parseBoardStyle('opacity', value),
-  strokeColor: (value) => parseBoardStyle('strokeColor', value),
-  strokeWidth: (value) => parseBoardStyle('strokeWidth', value),
-  textSize: (value) => parseBoardStyle('textSize', value),
-};
+const keys = [...BOARD_STYLE_KEYS, 'geo' as const];
+type Key = keyof BoardStyle;
+const parse = (key: Key, value: unknown) =>
+  key === 'geo'
+    ? isBoardGeo(value)
+      ? value
+      : undefined
+    : parseBoardStyle(key, value);
 
-const STYLE_KEYS = [...BOARD_STYLE_KEYS, 'geo' as const];
-
-// Under a union key, such as a loop over STYLE_KEYS, TypeScript requires a
-// written value to fit every key's type at once (microsoft/TypeScript#30769),
-// so each write goes through a helper generic over K. showAs also types its
-// target as a mapped type over K, because the full styles map rejects a
-// BoardShownStyle<NonNullable<BoardStyle[K]>> write even under a generic K.
-const setDefined = <K extends keyof BoardStyle>(
-  style: { [P in K]?: BoardStyle[P] },
-  key: K,
-  value: BoardStyle[K]
-) => {
-  if (value !== undefined) style[key] = value;
-};
-
-const validStyle = (style: BoardStyle) => {
-  const valid: { -readonly [K in keyof BoardStyle]?: BoardStyle[K] } = {};
-
-  for (const key of STYLE_KEYS) {
-    setDefined(valid, key, parseStyle[key](style[key]));
-  }
-
-  return valid;
-};
-
-const showAs = <K extends keyof BoardStyle>(
-  styles: { [P in K]?: BoardShownStyle<NonNullable<BoardStyle[P]>> },
-  key: K,
-  shown: BoardShownStyle<NonNullable<BoardStyle[K]>>
-) => {
-  styles[key] = shown;
-};
-
-export const createBoardStyleView = ({
-  board,
-  editedKey,
-  editedShape,
+function collect(read: (key: Key) => unknown) {
+  return Object.fromEntries(
+    keys.flatMap((key) => {
+      const value = read(key);
+      return value === undefined ? [] : [[key, value]];
+    })
+  );
+}
+export function createBoardStyleView({
   editor,
+  editedKey,
   geoType,
-  keyOf,
-  mounted,
-  selectedNodes,
+  selectedKeys,
   shapeWritable,
   writable,
   write,
-}: Readonly<{
-  board: NodeKey;
-  editedKey: () => NodeKey | null | undefined;
-  editedShape: () => Readonly<{ id: string; key: NodeKey }> | null;
+}: {
   editor: Editor;
+  editedKey: () => NodeKey | undefined;
   geoType: () => string | undefined;
-  keyOf: (node: NodeJSON) => NodeKey;
-  mounted: Editor;
-  selectedNodes: () => ReadonlyArray<readonly [NodeJSON, unknown]>;
+  selectedKeys: () => ReadonlySet<NodeKey>;
   shapeWritable: (key: NodeKey) => boolean;
   writable: () => boolean;
-  write: <T>(change: (tx: Transaction) => T) => T | undefined;
-}>) => {
-  const readEditorSchema = () => facet(editor, schemaFacet);
-  const takes = (type: string, key: keyof BoardStyle) =>
-    key === 'geo'
-      ? type === geoType()
-      : getBoardSchemaPropertyDef(readEditorSchema(), type, key) !== undefined;
-
-  let storedStylesSchema = editor.state.schema.id;
-  let storedStylesByNode = new WeakMap<
-    ElementNode,
-    Partial<Record<keyof BoardStyle, unknown>>
-  >();
-
-  const storedStylesOf = (node: ElementNode) => {
-    const schema = editor.state.schema.id;
-
-    if (schema !== storedStylesSchema) {
-      storedStylesSchema = schema;
-      storedStylesByNode = new WeakMap();
-    }
-
-    let stored = storedStylesByNode.get(node);
-
-    if (!stored) {
-      stored = {};
-      const editorSchema = readEditorSchema();
-      for (const key of STYLE_KEYS) {
-        if (takes(node.type, key)) {
-          stored[key] = getBoardNodeProperty(editorSchema, node, key);
-        }
-      }
-      storedStylesByNode.set(node, stored);
-    }
-
-    return stored;
-  };
-
-  const styleFor = (type: string | undefined, style: BoardStyle) => {
-    const taken: { -readonly [K in keyof BoardStyle]?: BoardStyle[K] } = {};
-
-    if (type === undefined) return taken;
-
-    const take = <K extends keyof BoardStyle>(key: K) => {
-      if (style[key] !== undefined && takes(type, key)) taken[key] = style[key];
-    };
-
-    for (const key of STYLE_KEYS) take(key);
-
-    return taken;
-  };
-
-  const styleTargets = (selected: readonly BoardMemberEntry[]) => {
-    const edited = editedShape();
-    const node = edited ? nodeOf(mounted, edited.key) : null;
-    const all =
-      !edited ||
-      !isElementNode(node) ||
-      selected.some(({ id }) => id === edited.id)
-        ? selected
-        : [...selected, { id: edited.id, key: edited.key, node }];
-
-    return hasPlugin(editor, 'lock')
-      ? all.filter(({ key }) => shapeWritable(key))
-      : all;
-  };
-
-  const stylesOf = ({
+  write: <T>(fn: (tx: Transaction) => T) => T | undefined;
+}) {
+  const schema = () => facet(editor, schemaFacet);
+  function takes(type: string, key: Key) {
+    if (key === 'geo') return type === geoType();
+    const spec = schema();
+    return (
+      !!spec.nodes.get(type)?.properties?.[key] ||
+      spec.properties
+        .get(key)
+        ?.some((p) => !p.targets || p.targets.includes(type))
+    );
+  }
+  function styleFor(type: string | undefined, style: BoardStyle): BoardStyle {
+    return type
+      ? collect((key) =>
+          style[key] !== undefined && takes(type, key) ? style[key] : undefined
+        )
+      : {};
+  }
+  function stylesOf({
     isSelect,
     nextStyle,
     nextType,
     previous,
     selectedShapes,
-  }: Readonly<{
+  }: {
     isSelect: boolean;
     nextStyle: BoardStyle;
     nextType: string | undefined;
     previous: BoardShownStyles;
     selectedShapes: readonly BoardMemberEntry[];
-  }>): BoardShownStyles => {
+  }): BoardShownStyles {
     const targets = isSelect
-      ? styleTargets(selectedShapes).map(({ node }) => storedStylesOf(node))
+      ? selectedShapes.map(({ key, node }) => ({ key, node }))
       : [];
-    const styles: {
-      -readonly [K in keyof BoardStyle]?: BoardShownStyle<
-        NonNullable<BoardStyle[K]>
-      >;
-    } = {};
-    const valuesOf = <K extends keyof BoardStyle>(key: K) => {
-      if (!nextType) {
-        return targets.flatMap((stored) =>
-          Object.hasOwn(stored, key) ? [parseStyle[key](stored[key])] : []
-        );
-      }
-      if (!takes(nextType, key)) return [];
-
-      const defaultVal = getBoardPropertyDefault(
-        readEditorSchema(),
-        nextType,
-        key
-      );
-
-      return [nextStyle[key] ?? parseStyle[key](defaultVal)];
-    };
-    const show = <K extends keyof BoardStyle>(key: K) => {
-      const [first, ...rest] = valuesOf(key).filter(
-        (value): value is NonNullable<BoardStyle[K]> => value !== undefined
-      );
-
-      if (first === undefined) return;
-
-      showAs(
-        styles,
-        key,
-        rest.every((value) => value === first)
-          ? { mixed: false, value: first }
-          : { mixed: true }
-      );
-    };
-
-    for (const key of STYLE_KEYS) show(key);
-
-    return sameBoardValue(styles, previous) ? previous : styles;
-  };
-
-  const applyStyle = (style: BoardStyle, isSelect: boolean) => {
-    if (!writable()) return null;
-
-    const valid = validStyle(style);
-
-    if (Object.keys(valid).length === 0) return null;
-
-    const edited = editedKey();
-    const ownerKeys = new Set(
-      edited ? [edited] : selectedNodes().map(([node]) => keyOf(node))
-    );
-    const picks = isSelect
-      ? (boardShapes(editor, board) as readonly BoardMemberEntry[])
-          .filter(({ key }) => ownerKeys.has(key) && shapeWritable(key))
-          .flatMap(({ id, node }) => {
-            const taken = styleFor(node.type, valid);
-
-            return Object.keys(taken).length > 0 ? [{ id, taken }] : [];
-          })
-      : [];
-
-    if (picks.length > 0) {
-      write((tx) => {
-        for (const { id, taken } of picks) {
-          const holder = findUniqueShapeHolder(tx, id)?.[0];
-
-          if (holder) {
-            setProps(tx, holder.key, taken);
-          }
-        }
-      });
+    const edited = isSelect && editedKey();
+    if (edited && !targets.some((t) => t.key === edited)) {
+      const node = nodeOf(editor, edited);
+      if (isElementNode(node)) targets.push({ key: edited, node });
     }
-
+    const visible = hasPlugin(editor, 'lock')
+      ? targets.filter((t) => shapeWritable(t.key))
+      : targets;
+    const defaults = (type: string, key: Key) =>
+      schema().nodes.get(type)?.defaults?.[key];
+    const shown = collect((key) => {
+      let value: BoardStyle[Key];
+      if (nextType) {
+        if (!takes(nextType, key)) return undefined;
+        value = nextStyle[key] ?? parse(key, defaults(nextType, key));
+      } else {
+        for (const { node } of visible) {
+          if (!takes(node.type, key)) continue;
+          const next = parse(key, node[key] ?? defaults(node.type, key));
+          if (next === undefined) continue;
+          if (value !== undefined && value !== next) return { mixed: true };
+          value = next;
+        }
+      }
+      return value === undefined ? undefined : { mixed: false, value };
+    });
+    return sameBoardValue(shown, previous) ? previous : shown;
+  }
+  function applyStyle(style: BoardStyle, isSelect: boolean): BoardStyle | null {
+    if (!writable()) return null;
+    const valid = collect((key) => parse(key, style[key]));
+    if (!Object.keys(valid).length) return null;
+    if (isSelect) {
+      const editing = editedKey();
+      const targets = editing ? [editing] : [...selectedKeys()];
+      const writes = targets.flatMap((key) => {
+        const node = nodeOf(editor, key);
+        if (!shapeWritable(key) || !isElementNode(node)) return [];
+        const taken = styleFor(node.type, valid);
+        return Object.keys(taken).length ? [{ key, taken }] : [];
+      });
+      if (
+        writes.length &&
+        !write((tx) => {
+          for (const { key, taken } of writes) setProps(tx, key, taken);
+          return true;
+        })
+      ) {
+        return null;
+      }
+    }
     return valid;
-  };
-
-  return {
-    applyStyle,
-    styleFor,
-    stylesOf,
-  };
-};
+  }
+  return { stylesOf, styleFor, applyStyle };
+}

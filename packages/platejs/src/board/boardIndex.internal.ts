@@ -3,9 +3,15 @@ import type {
   BoardMemberEntry,
   BoardPlace,
   BoardShapeEntry,
-  BoardSize,
 } from '.';
-import type { ElementNode, NodeKey } from '../core';
+import {
+  type Doc,
+  type Editor,
+  type ElementNode,
+  type NodeKey,
+  isElementNode,
+  nodeOf as readNode,
+} from '../core';
 import { type AABB, aabbFromRect, createSpatialTree } from '../spatial';
 import {
   ARROW_SIDES,
@@ -17,6 +23,7 @@ import {
   resolveBoardArrow,
 } from './boardArrow.internal';
 import { paintKeyOf, paintOrder } from './boardCopy.internal';
+import { collectNodeText } from './boardGeometry.internal';
 import {
   type BoardLentHeight,
   type BoardNoteHeightStamp,
@@ -24,6 +31,7 @@ import {
   isAutoSizeBoardText,
   measuredBoardSize,
 } from './boardHeights.internal';
+import { boardMembersOf } from './boardMember.internal';
 import {
   BOARD_STROKE_MAX_REACH,
   boardStrokePath,
@@ -33,7 +41,7 @@ import {
   boardStrokeWidthOf,
 } from './boardStroke.internal';
 import type { BoardStyleSize } from './boardStyle.internal';
-import type { BoardTypes } from './boardTypes.internal';
+import { boardTypesOf } from './boardTypes.internal';
 import {
   type BoardBox,
   sameBox,
@@ -74,47 +82,7 @@ export type BoardArrowPath = BoardArrowEnds & Readonly<{ path: string }>;
 
 type ArrowEnds = Readonly<{ end: BoardArrowEnd; start: BoardArrowEnd }>;
 
-type ArrowRecord = ArrowEnds &
-  Readonly<{ bound: readonly string[]; drawn: BoardArrowPath }>;
-
-const sameEnd = (a: BoardArrowEnd, b: BoardArrowEnd) =>
-  a.x === b.x &&
-  a.y === b.y &&
-  (isBoundArrowEnd(a)
-    ? isBoundArrowEnd(b) &&
-      a.shape === b.shape &&
-      a.anchor[0] === b.anchor[0] &&
-      a.anchor[1] === b.anchor[1]
-    : !isBoundArrowEnd(b));
-
-const sameArrowDrawing = (
-  a: BoardArrowPath | undefined,
-  b: BoardArrowPath | undefined
-) =>
-  a === b ||
-  (!!a &&
-    !!b &&
-    a.path === b.path &&
-    a.start.x === b.start.x &&
-    a.start.y === b.start.y &&
-    a.end.x === b.end.x &&
-    a.end.y === b.end.y);
-
-const sameTarget = (a: BoardArrowTarget, b: BoardArrowTarget) =>
-  a.outline === b.outline &&
-  sameBox({ ...a.place, ...a.size }, { ...b.place, ...b.size });
-
-const memberTarget = (
-  entry: BoardFrameEntry | BoardShapeEntry,
-  size: BoardSize
-) =>
-  boardArrowTargetOf({
-    geo: entry.node.geo,
-    place: entry.place,
-    size,
-  });
-
-const drawArrow = (
+export const drawArrow = (
   ends: ArrowEnds,
   targetOf: (id: string) => BoardArrowTarget | undefined
 ): BoardArrowPath => {
@@ -126,64 +94,70 @@ const drawArrow = (
 const sameInk = (a: BoardStrokePoints, b: BoardStrokePoints) =>
   a === b || (a.length === b.length && a.every((value, at) => value === b[at]));
 
-// An unchanged member keeps its layout object, so its line in board
-// coordinates is computed once, not on every press or eraser move.
-/**
- * The board's derived geometry, rebuilt from its members when its root
- * changes: each member's layout and paint rank, the spatial index the window
- * and hit tests read, frame membership, and where each arrow draws, with the
- * preview a gesture shows in place of the stored drawing.
- */
-export const createBoardIndex = ({
-  children: childrenOf,
-  takesText: takesTextIn,
-  isEmpty,
-  keepsRatio: keepsRatioIn,
-  members: membersRead,
-  nodeOf,
-  previewCleared,
-  types,
-}: Readonly<{
-  /** The board root's top-level blocks, whose identity changes with them. */
-  children: () => readonly unknown[];
-  takesText: (node: BoardMemberEntry['node']) => boolean;
-  isEmpty: (block: ElementNode) => boolean;
-  keepsRatio: (node: BoardMemberEntry['node']) => boolean;
-  members: () => readonly BoardMemberEntry[];
-  /** A member's current node, which a text commit changes without an update. */
-  nodeOf: (key: NodeKey) => ElementNode | undefined;
-  previewCleared: (ids: readonly string[]) => void;
-  types: BoardTypes;
-}>) => {
+function previewOf<T extends { box: BoardBox }>() {
+  const cache = new WeakMap<T, T>();
+  return (base: T | undefined, box?: BoardBox) => {
+    if (!base || !box) return base;
+    const hit = cache.get(base);
+    if (hit?.box === box) return hit;
+    const shown = { ...base, box };
+    cache.set(base, shown);
+    return shown;
+  };
+}
+export function createBoardIndex(
+  editor: Editor,
+  root: string,
+  previewCleared: (ids: readonly string[]) => void
+) {
+  const types = boardTypesOf(editor);
+  const nodeOf = (key: NodeKey) => {
+    const node = readNode(editor, key);
+    return isElementNode(node) ? node : undefined;
+  };
   const tree = createSpatialTree<NodeKey>();
-  let children: readonly unknown[] | null = null;
+  let indexedDoc: Doc | undefined;
+  let schemaId: string | undefined;
+  let exists = false;
   let entries: readonly BoardMemberEntry[] = [];
-  let layouts = new Map<NodeKey, BoardShapeLayout>();
-  let byId = new Map<string, BoardShapeLayout>();
-  let membersOf = new Map<string, readonly string[]>();
-  let targets = new Map<string, BoardArrowTarget>();
-  let arrows = new Map<NodeKey, ArrowRecord>();
-  let arrowsTo = new Map<string, ReadonlySet<NodeKey>>();
+  const positions = new Map<NodeKey, number>();
+  const position = (key: NodeKey) => positions.get(key) ?? -1;
+  const entryOf = (key: NodeKey) => entries[position(key)];
+  const layouts = new Map<NodeKey, BoardShapeLayout>();
+  const byId = new Map<string, BoardShapeLayout>();
+  const membersOf = new Map<string, string[]>();
+  const targets = new Map<string, BoardArrowTarget>();
+  const arrows = new Map<NodeKey, BoardArrowPath>();
+  const arrowsTo = new Map<string, Set<NodeKey>>();
   let previewed = new Map<NodeKey, BoardArrowPath>();
-  let previewedBoxes = new Map<
+  const previewedBoxes = new Map<
     string,
-    Readonly<{ drawn: BoardBox; placed: BoardBox }>
+    { drawn: BoardBox; placed: BoardBox }
   >();
-  const shownLayouts = new WeakMap<BoardShapeLayout, BoardShapeLayout>();
-  let placements = new Map<string, BoardShapePlacement>();
-  const previewPlacements = new WeakMap<BoardBox, BoardShapePlacement>();
+  const showLayout = previewOf<BoardShapeLayout>();
+  const placements = new Map<string, BoardShapePlacement>();
+  const showPlacement = previewOf<BoardShapePlacement>();
   const arrowListeners = createBoardListeners<NodeKey>();
   const strokePaths = new WeakMap<
     BoardStrokePoints,
     Readonly<{ path: BoardStrokePath; strokeWidth: BoardStyleSize }>
   >();
-  const measuredSizes = new Map<
-    string,
-    Readonly<{ height: number; width?: number }>
-  >();
-  const measuredStamps = new Map<string, BoardNoteHeightStamp>();
-  const stamps = new Map<string, BoardNoteHeightStamp>();
-  let shapeEntries = new Map<string, BoardFrameEntry | BoardShapeEntry>();
+  const heights = new Map<string, BoardLentHeight>();
+  const unmounted = new Set<string>();
+  type Shape = BoardShapeEntry | BoardFrameEntry;
+  function shapeEntry(id: string) {
+    const layout = byId.get(id);
+    const entry = layout && entryOf(layout.key);
+    return entry?.kind === 'arrow' ? undefined : entry;
+  }
+  const lookup = (id: string) => targets.get(id);
+  function redraw(key: NodeKey, ends: ArrowEnds) {
+    const path = drawArrow(ends, lookup);
+    const last = arrows.get(key);
+    if (last?.path === path.path) return last;
+    arrows.set(key, path);
+    return path;
+  }
   let version = 0;
 
   const stampOf = (
@@ -199,639 +173,346 @@ export const createBoardIndex = ({
     type: node.type,
   });
 
-  const stampMatches = (
-    stamp: BoardNoteHeightStamp,
-    entry: BoardFrameEntry | BoardShapeEntry,
-    node: ElementNode = nodeOf(entry.key) ?? entry.node
-  ) => boardNoteStampMatches(stamp, entry, node);
+  const valid = (entry: Shape, stamp: BoardNoteHeightStamp) =>
+    boardNoteStampMatches(stamp, entry, nodeOf(entry.key) ?? entry.node);
 
-  const growOf = (
-    node: ElementNode,
-    noteType: string | undefined,
-    textType: string | undefined
-  ): BoardShapeGrow => {
-    if (isAutoSizeBoardText(node, textType)) return 'both';
-    if (
-      (noteType !== undefined && node.type === noteType) ||
-      (textType !== undefined && node.type === textType)
-    ) {
-      return 'height';
-    }
-
-    return 'none';
+  const hits: NodeKey[] = [];
+  const searchTree = (area: AABB) => tree.queryViewport(area, hits);
+  const targetOf = (entry: Shape) => {
+    const measured = heights.get(entry.id);
+    return boardArrowTargetOf({
+      place: entry.place,
+      geo: entry.node.geo,
+      size: measured
+        ? measuredBoardSize(entry, measured, types.text())
+        : entry.size,
+    });
   };
-
-  const laidOutSize = (entry: BoardFrameEntry | BoardShapeEntry) => {
-    const measured = measuredSizes.get(entry.id);
-
-    return measured
-      ? measuredBoardSize(entry, measured, types.text())
-      : entry.size;
-  };
-
-  const targetOf = (entry: BoardFrameEntry | BoardShapeEntry) =>
-    memberTarget(entry, laidOutSize(entry));
-
-  const relayout = (layout: BoardShapeLayout, box: BoardBox) => {
-    const next = { ...layout, box };
+  type Batch = Array<{ id: NodeKey; bounds: AABB }>;
+  function store(layout: BoardShapeLayout, bulk?: Batch) {
+    const { id, key, box } = layout;
+    layouts.set(key, layout);
+    byId.set(id, layout);
     const bounds = aabbFromRect(box);
-
-    layouts.set(layout.key, next);
-    byId.set(layout.id, next);
-    tree.update(layout.key, bounds);
-  };
-
-  const syncTree = (
-    previousLayouts: ReadonlyMap<NodeKey, BoardShapeLayout>,
-    nextLayouts: ReadonlyMap<NodeKey, BoardShapeLayout>
-  ) => {
-    const previousSize = tree.size;
-    const removed: NodeKey[] = [];
-    const updated: BoardShapeLayout[] = [];
-    const inserted: BoardShapeLayout[] = [];
-
-    if (previousSize && nextLayouts.size) {
-      for (const key of previousLayouts.keys()) {
-        if (!nextLayouts.has(key)) removed.push(key);
-      }
-      for (const layout of nextLayouts.values()) {
-        const previous = previousLayouts.get(layout.key);
-
-        if (!previous) inserted.push(layout);
-        else if (!sameBox(previous.box, layout.box)) updated.push(layout);
-      }
+    if (bulk) bulk.push({ id: key, bounds });
+    else tree.update(key, bounds);
+  }
+  function affected(ids: Iterable<string>) {
+    const bound = new Set<NodeKey>();
+    for (const id of ids) {
+      for (const key of arrowsTo.get(id) ?? []) bound.add(key);
     }
+    return bound;
+  }
+  function forget(id: string) {
+    heights.delete(id);
+    unmounted.delete(id);
+  }
 
-    const changes = removed.length + updated.length + inserted.length;
-    if (!changes && previousSize === nextLayouts.size) return;
+  function syncHeight(entry: Shape) {
+    const { id, key, node, size } = entry;
+    const measured = heights.get(id);
+    if (!measured) return;
+    const { stamp } = measured;
+    if (stamp.key !== key || (unmounted.has(id) && !valid(entry, stamp))) {
+      forget(id);
+    } else if ((stamp.autoSize !== false) !== (node.autoSize !== false)) {
+      const width = isAutoSizeBoardText(node, types.text())
+        ? stamp.sizeWidth
+        : Math.max(stamp.sizeWidth, measured.width ?? 0);
+      if (
+        stamp.type === node.type &&
+        stamp.textSize === node.textSize &&
+        stamp.children === node.children &&
+        size.width === width &&
+        (size.height >= stamp.sizeHeight || measured.height > stamp.sizeHeight)
+      ) {
+        heights.set(id, { height: measured.height, stamp: stampOf(entry) });
+      } else forget(id);
+    }
+  }
 
+  function update() {
+    const { doc, schema } = editor.state;
+    const before = indexedDoc;
+    if (before === doc && schemaId === schema.id) return;
+    indexedDoc = doc;
+    const present = doc.roots().includes(root);
     if (
-      !previousSize ||
-      !nextLayouts.size ||
-      changes > Math.max(previousSize, nextLayouts.size) / 4
+      before &&
+      exists === present &&
+      schemaId === schema.id &&
+      (!present || !doc.splices(before, root).length)
     ) {
-      if (!nextLayouts.size) tree.clear();
-      else {
-        tree.load(
-          Array.from(nextLayouts.values(), ({ box, key }) => ({
-            bounds: aabbFromRect(box),
-            id: key,
-          }))
-        );
-      }
-
       return;
     }
-
-    for (const key of removed) tree.remove(key);
-    for (const { key, box } of updated) tree.update(key, aabbFromRect(box));
-    for (const { key, box } of inserted) tree.insert(key, aabbFromRect(box));
-  };
-
-  const searchTree = (bounds: AABB): readonly NodeKey[] =>
-    tree.queryViewport(bounds);
-
-  const isStroke = (entry: BoardMemberEntry) =>
-    entry.node.type === types.stroke();
-
-  const inkOf = (entry: BoardMemberEntry) =>
-    boardStrokePointsOf(entry, types.stroke());
-
-  const sameMember = (entry: BoardMemberEntry, previous: BoardMemberEntry) => {
-    if (
-      entry.key !== previous.key ||
-      entry.id !== previous.id ||
-      entry.zIndex !== previous.zIndex
-    ) {
-      return false;
-    }
-    if (entry.kind === 'arrow') {
-      return (
-        previous.kind === 'arrow' &&
-        sameEnd(entry.start, previous.start) &&
-        sameEnd(entry.end, previous.end)
-      );
-    }
-
-    const stamp = stamps.get(entry.id);
-
-    if (stamp && !stampMatches(stamp, entry)) return false;
-
-    const shown = targets.get(entry.id);
-    const placement = placements.get(entry.id);
-
-    return (
-      entry.node.type === previous.node.type &&
-      growOf(entry.node, types.note(), types.text()) ===
-        growOf(previous.node, types.note(), types.text()) &&
-      (!isStroke(entry) ||
-        (entry.node.points === previous.node.points &&
-          boardStrokeWidthOf(entry) === boardStrokeWidthOf(previous))) &&
-      (entry.kind === 'frame' ||
-        (previous.kind === 'shape' && previous.frame === entry.frame)) &&
-      !!shown &&
-      !!placement &&
-      sameBox(placement.box, { ...entry.place, ...entry.size }) &&
-      sameTarget(targetOf(entry), shown)
-    );
-  };
-
-  const update = () => {
-    const next = childrenOf();
-
-    if (next === children) return;
-    children = next;
-
-    const read = membersRead();
-    const same =
-      read.length === entries.length &&
-      read.every((entry, at) => sameMember(entry, entries[at]));
-
-    entries = read;
-    if (same) return;
-    version += 1;
-
-    const nextTargets = new Map<string, BoardArrowTarget>();
-    const nextShapes = new Map<string, BoardFrameEntry | BoardShapeEntry>();
-    const changed = new Set<string>();
-    const noteType = types.note();
-    const textType = types.text();
-
-    for (const entry of read) {
-      if (entry.kind === 'arrow') continue;
-
-      nextShapes.set(entry.id, entry);
-      if (growOf(entry.node, noteType, textType) === 'none') {
-        measuredSizes.delete(entry.id);
-        measuredStamps.delete(entry.id);
-        stamps.delete(entry.id);
-      } else {
-        const measured = measuredStamps.get(entry.id);
-        const stamp = stamps.get(entry.id);
-
-        if (
-          (measured && measured.key !== entry.key) ||
-          (stamp && !stampMatches(stamp, entry))
-        ) {
-          measuredSizes.delete(entry.id);
-          measuredStamps.delete(entry.id);
-          stamps.delete(entry.id);
-        } else if (
-          measured &&
-          (measured.autoSize !== false) !== (entry.node.autoSize !== false)
-        ) {
-          const currentSize = measuredSizes.get(entry.id);
-          const sameContent =
-            currentSize !== undefined &&
-            measured.type === entry.node.type &&
-            measured.textSize === entry.node.textSize &&
-            measured.children === entry.node.children;
-          const expectedWidth = isAutoSizeBoardText(entry.node, textType)
-            ? measured.sizeWidth
-            : Math.max(
-                measured.sizeWidth,
-                currentSize?.width ?? measured.sizeWidth
-              );
-
-          if (
-            sameContent &&
-            entry.size.width === expectedWidth &&
-            (entry.size.height >= measured.sizeHeight ||
-              currentSize.height > measured.sizeHeight)
-          ) {
-            measuredSizes.set(entry.id, { height: currentSize.height });
-            measuredStamps.set(entry.id, stampOf(entry));
-          } else {
-            measuredSizes.delete(entry.id);
-            measuredStamps.delete(entry.id);
-            stamps.delete(entry.id);
-          }
-        }
-      }
-
-      const target = targetOf(entry);
-      const previous = targets.get(entry.id);
-
-      if (previous && sameTarget(previous, target)) {
-        nextTargets.set(entry.id, previous);
-      } else {
-        nextTargets.set(entry.id, target);
-        changed.add(entry.id);
-      }
-    }
-    for (const id of targets.keys()) {
-      if (!nextTargets.has(id)) changed.add(id);
-    }
-    for (const id of measuredSizes.keys()) {
-      if (!nextTargets.has(id)) {
-        measuredSizes.delete(id);
-        measuredStamps.delete(id);
-        stamps.delete(id);
-      }
-    }
-    targets = nextTargets;
-    shapeEntries = nextShapes;
-
-    const redraw = new Set<NodeKey>();
-
-    for (const id of changed) {
-      for (const key of arrowsTo.get(id) ?? []) redraw.add(key);
-    }
-
-    const nextArrows = new Map<NodeKey, ArrowRecord>();
-    const nextArrowsTo = new Map<string, Set<NodeKey>>();
-
-    for (const entry of read) {
-      if (entry.kind !== 'arrow') continue;
-
-      const previous = arrows.get(entry.key);
-      const record =
-        previous &&
-        !redraw.has(entry.key) &&
-        sameEnd(previous.start, entry.start) &&
-        sameEnd(previous.end, entry.end)
-          ? previous
-          : {
-              bound: ARROW_SIDES.flatMap((side) => {
-                const end = entry[side];
-
-                return isBoundArrowEnd(end) ? [end.shape] : [];
-              }),
-              drawn: drawArrow(entry, (id) => targets.get(id)),
-              end: entry.end,
-              start: entry.start,
-            };
-
-      nextArrows.set(entry.key, record);
-      for (const id of record.bound) {
-        const keys = nextArrowsTo.get(id) ?? new Set();
-
-        keys.add(entry.key);
-        nextArrowsTo.set(id, keys);
-      }
-    }
-    arrows = nextArrows;
-    arrowsTo = nextArrowsTo;
-
+    exists = present;
+    schemaId = schema.id;
     const frameType = types.frame();
-    const ranks = new Map(
-      read
-        .map((member) => ({ key: paintKeyOf(member, frameType), member }))
-        .sort((a, b) => paintOrder(a.key, b.key))
-        .map(({ member }, at) => [member.key, at + 1])
-    );
-    const nextLayouts = new Map<NodeKey, BoardShapeLayout>();
-    const nextById = new Map<string, BoardShapeLayout>();
-    const nextMembers = new Map<string, string[]>();
-    const nextPlacements = new Map<string, BoardShapePlacement>();
+    const imageType = types.image();
+    const strokeType = types.stroke();
+    const textType = types.text();
+    const noteType = types.note();
+    entries = present
+      ? boardMembersOf(editor, types.links()).membersIn(root)
+      : [];
+    version += 1;
+    targets.clear();
+    arrowsTo.clear();
+    membersOf.clear();
+    byId.clear();
+    positions.clear();
 
-    for (const entry of read) {
-      const arrow = arrows.get(entry.key);
-      const box = arrow
-        ? spanOf(arrow.drawn)
-        : entry.kind === 'arrow'
-          ? null
-          : {
-              ...entry.place,
-              ...laidOutSize(entry),
-            };
-      const rank = ranks.get(entry.key) ?? 0;
-      const previous = layouts.get(entry.key);
-      const stored = inkOf(entry);
-      // A write to a stroke copies its points, so equal points keep the
-      // previous array, which the path cache holds.
-      const ink =
-        stored && previous?.ink && sameInk(previous.ink, stored)
-          ? previous.ink
-          : stored;
-      const strokeWidth = ink ? boardStrokeWidthOf(entry) : undefined;
-      const takesText = takesTextIn(entry.node);
-      const keepsRatio = keepsRatioIn(entry.node);
-
-      if (!box) continue;
-
-      const placed =
-        entry.kind === 'arrow'
-          ? NO_BOX
-          : {
-              ...entry.place,
-              height: entry.size.height,
-              width: entry.size.width,
-            };
-      const grow =
-        entry.kind === 'arrow'
-          ? ('none' as const)
-          : growOf(entry.node, noteType, textType);
-      const placement = placements.get(entry.id);
-
-      nextPlacements.set(
-        entry.id,
-        placement &&
-          placement.grow === grow &&
-          placement.id === entry.id &&
-          placement.key === entry.key &&
-          placement.kind === entry.kind &&
-          placement.rank === rank &&
-          sameBox(placement.box, placed)
-          ? placement
-          : {
-              box: placed,
-              grow,
-              id: entry.id,
-              key: entry.key,
-              kind: entry.kind,
-              rank,
-            }
-      );
-      if (entry.kind === 'shape' && entry.frame !== undefined) {
-        const members = nextMembers.get(entry.frame);
-
-        if (members) members.push(entry.id);
-        else nextMembers.set(entry.frame, [entry.id]);
+    const order = entries
+      .map((entry, at) => {
+        const { id, key } = entry;
+        positions.set(key, at);
+        if (entry.kind === 'arrow') {
+          for (const side of ARROW_SIDES) {
+            const end = entry[side];
+            if (!isBoundArrowEnd(end)) continue;
+            const keys = arrowsTo.get(end.shape) ?? new Set<NodeKey>();
+            keys.add(key);
+            arrowsTo.set(end.shape, keys);
+          }
+        } else {
+          arrows.delete(key);
+          if (entry.kind === 'shape' && entry.frame) {
+            const members = membersOf.get(entry.frame) ?? [];
+            members.push(id);
+            membersOf.set(entry.frame, members);
+          }
+          syncHeight(entry);
+          targets.set(id, targetOf(entry));
+        }
+        return { ...paintKeyOf(entry, frameType), entry };
+      })
+      .sort(paintOrder);
+    for (const key of layouts.keys()) {
+      if (!positions.has(key)) {
+        tree.remove(key);
+        layouts.delete(key);
+        arrows.delete(key);
       }
-      const layout =
-        previous &&
-        previous.rank === rank &&
-        previous.id === entry.id &&
-        previous.kind === entry.kind &&
-        previous.takesText === takesText &&
-        previous.keepsRatio === keepsRatio &&
-        previous.ink === ink &&
-        previous.strokeWidth === strokeWidth &&
-        sameBox(previous.box, box)
-          ? previous
-          : {
-              box,
-              takesText,
-              id: entry.id,
-              keepsRatio,
-              ...(ink ? { ink, strokeWidth } : {}),
-              key: entry.key,
-              kind: entry.kind,
-              rank,
-            };
-      nextLayouts.set(entry.key, layout);
-      nextById.set(entry.id, layout);
     }
-    const previousLayouts = layouts;
-
-    layouts = nextLayouts;
-    membersOf = nextMembers;
-    placements = nextPlacements;
-    byId = nextById;
-    syncTree(previousLayouts, nextLayouts);
-  };
+    for (const id of heights.keys()) if (!targets.has(id)) forget(id);
+    const bulk: Batch | undefined = tree.size ? undefined : [];
+    let rank = 0;
+    for (const { entry } of order) {
+      const { id, key, kind, node } = entry;
+      rank += 1;
+      const old = layouts.get(key);
+      const placed =
+        entry.kind === 'arrow' ? NO_BOX : { ...entry.place, ...entry.size };
+      const grow = isAutoSizeBoardText(node, textType)
+        ? 'both'
+        : node.type === textType || node.type === noteType
+          ? 'height'
+          : 'none';
+      const last = placements.get(id);
+      const stable =
+        last?.key === key && last.rank === rank && last.kind === kind;
+      if (!stable || last.grow !== grow || !sameBox(last.box, placed)) {
+        placements.set(id, { box: placed, grow, id, key, kind, rank });
+      }
+      const box =
+        entry.kind === 'arrow'
+          ? spanOf(redraw(key, entry))
+          : { ...entry.place, ...(lookup(id)?.size ?? entry.size) };
+      const points = boardStrokePointsOf(entry, strokeType);
+      const ink =
+        old?.ink && points && sameInk(old.ink, points) ? old.ink : points;
+      const strokeWidth = ink ? boardStrokeWidthOf(entry) : undefined;
+      const keepsRatio = node.type === imageType;
+      const takesText =
+        !keepsRatio &&
+        node.type !== frameType &&
+        node.type !== strokeType &&
+        !schema.nodes[node.type]?.void;
+      if (
+        stable &&
+        old &&
+        old.ink === ink &&
+        old.strokeWidth === strokeWidth &&
+        old.takesText === takesText &&
+        old.keepsRatio === keepsRatio &&
+        sameBox(old.box, box)
+      ) {
+        byId.set(id, old);
+      } else {
+        store(
+          { id, key, box, kind, rank, takesText, keepsRatio, ink, strokeWidth },
+          bulk
+        );
+      }
+    }
+    if (bulk) tree.load(bulk);
+    for (const id of placements.keys()) {
+      if (!byId.has(id)) placements.delete(id);
+    }
+  }
 
   const measure = (
-    measured: ReadonlyMap<
-      string,
-      Readonly<{ height: number; width?: number }> | null
-    >
-  ): Readonly<{
-    moved: ReadonlySet<string>;
-    redrawn: ReadonlySet<NodeKey>;
-  }> => {
+    measured: ReadonlyMap<string, { height: number; width?: number } | null>
+  ) => {
     const moved = new Set<string>();
     const redrawn = new Set<NodeKey>();
 
     for (const [id, nextSize] of measured) {
-      const entry = shapeEntries.get(id);
+      const entry = shapeEntry(id);
       const layout = byId.get(id);
 
-      if (nextSize === null) {
-        measuredSizes.delete(id);
-        measuredStamps.delete(id);
-      } else {
-        measuredSizes.set(id, nextSize);
-        if (entry) measuredStamps.set(id, stampOf(entry));
-      }
-      stamps.delete(id);
-
       if (!entry || !layout) continue;
-
-      const box = { ...layout.box, ...laidOutSize(entry) };
-
+      if (nextSize) heights.set(id, { ...nextSize, stamp: stampOf(entry) });
+      else heights.delete(id);
+      unmounted.delete(id);
+      const target = targetOf(entry);
+      const box = { ...entry.place, ...target.size };
       if (sameBox(box, layout.box)) continue;
-      targets.set(id, targetOf(entry));
-      relayout(layout, box);
+      targets.set(id, target);
+      store({ ...layout, box });
       moved.add(id);
     }
-    if (moved.size === 0) return { moved, redrawn };
+    if (!moved.size) return moved;
 
-    const bound = new Set<NodeKey>();
-
-    for (const id of moved) {
-      for (const key of arrowsTo.get(id) ?? []) bound.add(key);
-    }
-    for (const key of bound) {
-      const arrow = arrows.get(key);
+    for (const key of affected(moved)) {
+      const arrow = entryOf(key);
       const layout = layouts.get(key);
-
-      if (!arrow) continue;
-
-      const drawn = drawArrow(arrow, (id) => targets.get(id));
-
-      if (sameArrowDrawing(drawn, arrow.drawn)) continue;
-      arrows.set(key, { ...arrow, drawn });
+      if (arrow.kind !== 'arrow' || !layout) continue;
+      const last = arrows.get(key);
+      const drawn = redraw(key, arrow);
+      if (last === drawn) continue;
       redrawn.add(key);
-      if (!layout) continue;
-
-      const span = spanOf(drawn);
-
-      if (sameBox(span, layout.box)) continue;
-      relayout(layout, span);
-      moved.add(layout.id);
+      const box = spanOf(drawn);
+      if (!sameBox(box, layout.box)) {
+        store({ ...layout, box });
+        moved.add(layout.id);
+      }
     }
     version += 1;
     arrowListeners.notifyMany(redrawn);
 
-    return { moved, redrawn };
+    return moved;
   };
 
   const drawnTo = (end: BoardArrowEnd) =>
     isBoundArrowEnd(end) && targets.has(end.shape) ? end.shape : undefined;
 
+  function showArrows(next: Map<NodeKey, BoardArrowPath>, cleared?: string[]) {
+    const changed: NodeKey[] = [];
+    for (const key of new Set([...previewed.keys(), ...next.keys()])) {
+      const before = previewed.get(key) ?? arrows.get(key);
+      const after = next.get(key) ?? arrows.get(key);
+      if (before?.path !== after?.path) changed.push(key);
+      else if (before && next.has(key)) next.set(key, before);
+    }
+    previewed = next;
+    if (cleared?.length) previewCleared(cleared);
+    arrowListeners.notifyMany(changed);
+  }
+
   return {
     arrowPathOf: (key: NodeKey) => {
       if (!arrows.has(key)) update();
 
-      return previewed.get(key) ?? arrows.get(key)?.drawn;
+      return previewed.get(key) ?? arrows.get(key);
     },
     arrowsTo: (id: string) => arrowsTo.get(id),
     byId: (id: string) => byId.get(id),
     clearPreview: () => {
-      const cleared = previewedBoxes.size > 0 ? [...previewedBoxes.keys()] : [];
-      const changed: NodeKey[] = [];
-
-      if (cleared.length > 0) previewedBoxes = new Map();
-      if (previewed.size > 0) {
-        for (const [key, drawn] of previewed) {
-          if (!sameArrowDrawing(drawn, arrows.get(key)?.drawn)) {
-            changed.push(key);
-          }
-        }
-        previewed = new Map();
-      }
-      if (cleared.length > 0) previewCleared(cleared);
-      if (changed.length > 0) arrowListeners.notifyMany(changed);
+      const cleared = [...previewedBoxes.keys()];
+      previewedBoxes.clear();
+      if (previewed.size) showArrows(new Map(), cleared);
+      else if (cleared.length) previewCleared(cleared);
     },
-    clearStamp: (id: string) => {
-      stamps.delete(id);
-    },
+    clearStamp: (id: string) => unmounted.delete(id),
     confirmMountedHeights: (ids: Iterable<string>) => {
       for (const id of ids) {
-        if (!measuredSizes.has(id) || previewedBoxes.has(id)) continue;
-
-        const entry = shapeEntries.get(id);
-
-        if (entry) measuredStamps.set(id, stampOf(entry));
+        const measured = heights.get(id);
+        const entry = shapeEntry(id);
+        if (measured && entry && !previewedBoxes.has(id)) {
+          heights.set(id, { ...measured, stamp: stampOf(entry) });
+        }
       }
     },
     drawnTo,
     dropUnmountedHeights: (visible: (key: NodeKey) => boolean) => {
-      if (stamps.size === 0) return false;
-      for (const [id, stamp] of stamps) {
-        if (visible(stamp.key)) continue;
-        measuredSizes.delete(id);
-        measuredStamps.delete(id);
+      if (!unmounted.size) return false;
+      for (const id of unmounted) {
+        const height = heights.get(id);
+        if (height && !visible(height.stamp.key)) heights.delete(id);
       }
-      stamps.clear();
-      children = null;
-
+      unmounted.clear();
+      indexedDoc = undefined;
       return true;
     },
     entries: () => entries,
-    hasHeight: (id: string) => measuredSizes.has(id),
-    hasHeights: () => measuredSizes.size > 0,
-    hasUnmountedHeights: () => stamps.size > 0,
-    isPreviewing: (id: string) => previewedBoxes.has(id),
-    isStaleStamp: (id: string) => {
-      const stamp = stamps.get(id);
-      const entry = shapeEntries.get(id);
-
-      return !!stamp && (!entry || !stampMatches(stamp, entry));
+    position,
+    ordered(keys: Iterable<NodeKey>) {
+      return Array.from(keys, (key) => position(key))
+        .filter((i) => i >= 0)
+        .sort((a, b) => a - b)
+        .map((i) => entries[i]);
     },
+    hasHeight: (id: string) => heights.has(id),
+    hasHeights: () => heights.size > 0,
+    isPreviewing: (id: string) => previewedBoxes.has(id),
     layout: (key: NodeKey) => layouts.get(key),
     layouts: () => layouts.values(),
-    lentHeightOf: (id: string): BoardLentHeight | undefined => {
-      const measured = measuredSizes.get(id);
-      const stamp = stamps.get(id) ?? measuredStamps.get(id);
-
-      return measured !== undefined && stamp
-        ? {
-            height: measured.height,
-            stamp,
-            ...(measured.width !== undefined ? { width: measured.width } : {}),
-          }
-        : undefined;
-    },
+    lentHeightOf: (id: string) => heights.get(id),
     measure,
 
-    placementOf: (id: string) => {
-      const placement = placements.get(id);
-      const box = previewedBoxes.get(id)?.placed;
-
-      if (!placement || !box) return placement;
-
-      const cached = previewPlacements.get(box);
-
-      if (
-        cached?.grow === placement.grow &&
-        cached.id === placement.id &&
-        cached.key === placement.key &&
-        cached.kind === placement.kind &&
-        cached.rank === placement.rank
-      ) {
-        return cached;
-      }
-
-      const shown = { ...placement, box };
-
-      previewPlacements.set(box, shown);
-
-      return shown;
-    },
-    /**
-     * Show the arrows that `ids` carry or bind as if each shape `boxOf`
-     * names sat at that box and each carried arrow's free ends moved by
-     * `delta`, until the next preview or `clearPreview`.
-     */
+    placementOf: (id: string) =>
+      showPlacement(placements.get(id), previewedBoxes.get(id)?.placed),
     previewArrows: (
       ids: readonly string[],
       boxOf: (id: string) => BoardBox | undefined,
       delta: BoardPlace
     ) => {
-      const moving = new Set<NodeKey>();
-      const reached = new Set<NodeKey>();
-
+      const moving = new Set(ids);
+      const reached = affected(ids);
       for (const id of ids) {
         const layout = byId.get(id);
-
-        if (layout?.kind === 'arrow') {
-          moving.add(layout.key);
-          reached.add(layout.key);
-        }
-        for (const key of arrowsTo.get(id) ?? []) reached.add(key);
+        if (layout?.kind === 'arrow') reached.add(layout.key);
       }
-
       const shift = (end: BoardArrowEnd) =>
         drawnTo(end) === undefined
           ? { x: end.x + delta.x, y: end.y + delta.y }
           : end;
       const next = new Map<NodeKey, BoardArrowPath>();
-      const changed: NodeKey[] = [];
-
       for (const key of reached) {
-        const arrow = arrows.get(key);
-
-        if (!arrow) continue;
-
-        const drawn = drawArrow(
-          moving.has(key)
-            ? { end: shift(arrow.end), start: shift(arrow.start) }
-            : arrow,
-          (id) => {
-            const target = targets.get(id);
+        const arrow = entryOf(key);
+        if (arrow.kind !== 'arrow') continue;
+        const ends = moving.has(arrow.id)
+          ? { end: shift(arrow.end), start: shift(arrow.start) }
+          : arrow;
+        next.set(
+          key,
+          drawArrow(ends, (id) => {
+            const target = lookup(id);
             const box = target && boxOf(id);
-
-            return box
-              ? {
-                  ...target,
-                  place: { x: box.x, y: box.y },
-                  size: { height: box.height, width: box.width },
-                }
+            return target && box
+              ? { ...target, place: box, size: box }
               : target;
-          }
+          })
         );
-        const previous = previewed.get(key);
-        const shown = previous ?? arrow.drawn;
-
-        if (sameArrowDrawing(shown, drawn)) {
-          next.set(key, shown);
-          continue;
-        }
-        next.set(key, drawn);
-        changed.push(key);
       }
-
-      for (const [key, drawn] of previewed) {
-        if (
-          !next.has(key) &&
-          !sameArrowDrawing(drawn, arrows.get(key)?.drawn)
-        ) {
-          changed.push(key);
-        }
-      }
-
-      previewed = next;
-      if (changed.length > 0) arrowListeners.notifyMany(changed);
+      showArrows(next);
     },
     previewShape: (id: string, placed: BoardBox, drawn: BoardBox = placed) => {
       previewedBoxes.set(id, { drawn, placed });
     },
-    resolveArrow: (ends: ArrowEnds) =>
-      resolveBoardArrow(ends, (id) => targets.get(id)),
+    resolveArrow: (ends: ArrowEnds) => resolveBoardArrow(ends, lookup),
     search: (box: BoardBox) => searchTree(aabbFromRect(box)),
+    ahead: (box: BoardBox, { x, y }: BoardPlace) => {
+      const bounds = aabbFromRect(box);
+      return searchTree({
+        minX: x > 0 ? bounds.minX : -Infinity,
+        maxX: x < 0 ? bounds.maxX : Infinity,
+        minY: y > 0 ? bounds.minY : -Infinity,
+        maxY: y < 0 ? bounds.maxY : Infinity,
+      }).flatMap((key) => layouts.get(key) ?? []);
+    },
     withFrameMembers: (ids: Iterable<string>) => {
       const result = new Set(ids);
       for (const id of result) {
@@ -839,13 +520,6 @@ export const createBoardIndex = ({
       }
       return result;
     },
-    /**
-     * The ids of the members the segment from board point `from` to `to`
-     * passes over, or within `INK_SLOP_PX` screen pixels of at `zoom`: a
-     * stroke near its line, an arrow near its drawn line, any other shape
-     * inside or near its outline, and a geo shape with no fill or label only
-     * near its outline. A frame is never among them.
-     */
     shapesAlong: (from: BoardPlace, to: BoardPlace, zoom: number) => {
       // A stroke resized below twice its line's radius draws past its box,
       // by up to that radius.
@@ -857,7 +531,17 @@ export const createBoardIndex = ({
 
         if (
           layout &&
-          along(layout, from, to, zoom, arrows, targets, nodeOf, types, isEmpty)
+          along(
+            layout,
+            from,
+            to,
+            zoom,
+            arrows.get(key),
+            lookup(layout.id),
+            nodeOf,
+            types,
+            (block) => !collectNodeText(block)
+          )
         ) {
           ids.push(layout.id);
         }
@@ -865,10 +549,6 @@ export const createBoardIndex = ({
 
       return ids;
     },
-    /**
-     * The frontmost member other than `except` that a press at `at` reaches:
-     * no arrow, a frame only on its edge, and a stroke only on its line.
-     */
     shapeAt: (at: BoardPlace, zoom: number, except?: string) => {
       // A press within the slop of a stroke's line can fall past its box.
       const slop = INK_SLOP_PX / zoom;
@@ -889,22 +569,8 @@ export const createBoardIndex = ({
 
       return top;
     },
-    shownLayout: (id: string) => {
-      const layout = byId.get(id);
-      const box = previewedBoxes.get(id)?.drawn;
-
-      if (!layout || !box) return layout;
-
-      const cached = shownLayouts.get(layout);
-
-      if (cached?.box === box) return cached;
-
-      const shown = { ...layout, box };
-
-      shownLayouts.set(layout, shown);
-
-      return shown;
-    },
+    shownLayout: (id: string) =>
+      showLayout(byId.get(id), previewedBoxes.get(id)?.drawn),
     snapTargets: (area: BoardBox, except: ReadonlySet<string>) => {
       const boxes: BoardBox[] = [];
 
@@ -924,16 +590,11 @@ export const createBoardIndex = ({
       return boxes;
     },
     stampHeight: (id: string) => {
-      if (!measuredSizes.has(id)) return true;
-
-      const entry = shapeEntries.get(id);
-      const measured = measuredStamps.get(id);
-
-      if (!entry || (measured && !stampMatches(measured, entry))) {
-        return false;
-      }
-      stamps.set(id, measured ?? stampOf(entry));
-
+      const measured = heights.get(id);
+      if (!measured) return true;
+      const entry = shapeEntry(id);
+      if (!entry || !valid(entry, measured.stamp)) return false;
+      unmounted.add(id);
       return true;
     },
     storedBoxOf: (id: string) => {
@@ -943,11 +604,6 @@ export const createBoardIndex = ({
         ? placement.box
         : undefined;
     },
-    /**
-     * Where the stroke `key` draws its line within its box. The path is
-     * computed once per points and size, so a write that keeps both, such as
-     * a move, returns the same path.
-     */
     strokePathOf: (key: NodeKey) => {
       if (!layouts.has(key)) update();
 
@@ -979,6 +635,6 @@ export const createBoardIndex = ({
     update,
     version: () => version,
   };
-};
+}
 
 export type BoardIndex = ReturnType<typeof createBoardIndex>;

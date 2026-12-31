@@ -1,11 +1,25 @@
-import type { BoardGeo, BoardPlace, BoardSize } from '..';
+import type { BoardArrowEnds, BoardGeo, BoardPlace, BoardSize } from '..';
+import type { SnapGuide } from '../../spatial';
 import { BOARD_GEO_DEFAULT } from '../boardGeometry.internal';
 import type { BoardIndex } from '../boardIndex.internal';
 import type { BoardBox, BoardCorner } from '../lib/boardBounds.internal';
-import type { BoardGuide } from '../lib/boardSnap.internal';
 import type { BoardPlaceTool } from './boardViewTypes.internal';
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
+export const endTransform = ({ end, start }: BoardArrowEnds) =>
+  `translate(${end.x} ${end.y}) rotate(${(Math.atan2(end.y - start.y, end.x - start.x) * 180) / Math.PI})`;
+
+export const svgNode =
+  (doc: Document) =>
+  <K extends keyof SVGElementTagNameMap>(
+    tag: K,
+    attrs: Record<string, string | number | undefined>
+  ) => {
+    const element = doc.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [name, value] of Object.entries(attrs)) {
+      if (value !== undefined) element.setAttribute(name, String(value));
+    }
+    return element;
+  };
 
 export const elementOf = (host: HTMLElement, id: string) =>
   host.querySelector<HTMLElement>(`[data-board-shape="${CSS.escape(id)}"]`);
@@ -19,7 +33,7 @@ export const placeElement = (element: HTMLElement, box: BoardBox) => {
 
 export const hostOf = (shape: HTMLElement) => shape.parentElement ?? shape;
 
-export const placeShape = (shape: HTMLElement, box: BoardBox) =>
+const placeShape = (shape: HTMLElement, box: BoardBox) =>
   placeElement(hostOf(shape), box);
 
 const noteHeightTolerance = (zoom: number) => Math.max(1 / 32, 1 / (32 * zoom));
@@ -42,18 +56,6 @@ const measuredAxis = (
   return extent - placedExtent > noteHeightTolerance(zoom)
     ? extent
     : placedExtent;
-};
-
-const measuredNoteHeight = (
-  shape: HTMLElement,
-  placedHeight: number,
-  zoom: number
-): number | null => {
-  const rootRect = shape.getBoundingClientRect();
-  const host = hostOf(shape);
-  const hostHeight = host !== shape ? host.getBoundingClientRect().height : 0;
-
-  return measuredAxis(rootRect.height, hostHeight, placedHeight, zoom);
 };
 
 export const measuredTextSize = (
@@ -85,7 +87,7 @@ export const measuredTextSize = (
   return width === null ? { height } : { height, width };
 };
 
-export const setResizeTextWrap = (
+const setResizeTextWrap = (
   shape: HTMLElement,
   wrapping: boolean,
   autoWidth: boolean
@@ -123,43 +125,42 @@ export const restoreResizeElement = (
   if (box) placeShape(element, box);
 };
 
-export const drawnNoteHeight = (
-  shape: HTMLElement,
-  placedHeight: number,
-  zoom: number
-) => measuredNoteHeight(shape, placedHeight, zoom) ?? placedHeight;
-
-export const placedAndDrawn = (
+export function resizeBoxes(
+  shape: HTMLElement | null,
+  grow: 'both' | 'height' | 'none',
   dragged: BoardBox,
-  anchor: Readonly<{ bottom: number; centerY: number }>,
+  start: BoardBox,
   corner: BoardCorner,
-  center: boolean,
-  drawnHeight: number
-): Readonly<{ drawn: BoardBox; placed: BoardBox }> => {
-  const height = Math.max(dragged.height, drawnHeight);
+  zoom: number,
+  center = false,
+  offset = 0
+) {
+  if (!shape || grow === 'none') return { drawn: dragged, placed: dragged };
+  setResizeTextWrap(shape, true, grow === 'both');
+  placeShape(shape, dragged);
+  const height = Math.max(
+    dragged.height,
+    measuredTextSize(shape, dragged, zoom, false)?.height ?? 0
+  );
+  const bottom = start.y + start.height + offset;
   const top = corner === 'topLeft' || corner === 'topRight';
   const y =
     height > dragged.height
       ? center
-        ? anchor.centerY - height / 2
+        ? start.y + start.height / 2 - height / 2
         : top
-          ? anchor.bottom - height
+          ? bottom - height
           : dragged.y
-      : top && !center && Math.abs(dragged.y + height - anchor.bottom) > 1e-9
-        ? anchor.bottom - height
+      : top && !center && Math.abs(dragged.y + height - bottom) > 1e-9
+        ? bottom - height
         : dragged.y;
-  const placed: BoardBox = {
-    height: dragged.height,
-    width: dragged.width,
-    x: dragged.x,
-    y,
-  };
+  const placed = { ...dragged, y };
 
   return {
     drawn: height > dragged.height ? { ...placed, height } : placed,
     placed,
   };
-};
+}
 
 export const previewCopy = (
   shape: HTMLElement,
@@ -183,242 +184,164 @@ export const previewCopy = (
     }
   }
   preview.inert = true;
-  preview.setAttribute('aria-hidden', 'true');
-  preview.setAttribute('data-board-copy-preview', '');
-  preview.setAttribute('data-editor-root-chrome-ignore', 'true');
-  preview.style.pointerEvents = 'none';
-  preview.style.zIndex = String(rank);
-  layer?.append(preview);
-
-  return preview;
+  return overlay(layer, preview, 'copy-preview', rank);
 };
 
-const previewSvg = (layer: HTMLElement | null, name: string, rank: number) => {
-  const svg = (layer?.ownerDocument ?? document).createElementNS(SVG_NS, 'svg');
-
-  svg.setAttribute('aria-hidden', 'true');
-  svg.setAttribute(name, '');
-  svg.setAttribute('data-editor-root-chrome-ignore', 'true');
-  svg.setAttribute('height', '1');
-  svg.setAttribute('width', '1');
-  Object.assign(svg.style, {
-    left: '0',
-    overflow: 'visible',
-    pointerEvents: 'none',
-    position: 'absolute',
-    top: '0',
-    zIndex: String(rank),
-  });
-  layer?.append(svg);
-
-  return svg;
-};
-
-/** The line an arrow drag shows in `layer` from board point `from`. */
-export const previewArrowLine = (
+function overlay<T extends HTMLElement | SVGSVGElement>(
   layer: HTMLElement | null,
-  from: BoardPlace,
-  rank: number
-) => {
-  const svg = previewSvg(layer, 'data-board-arrow-preview', rank);
-  const line = svg.ownerDocument.createElementNS(SVG_NS, 'line');
-
-  for (const [name, value] of [
-    ['stroke', 'currentColor'],
-    ['stroke-width', '2'],
-    ['x1', from.x],
-    ['x2', from.x],
-    ['y1', from.y],
-    ['y2', from.y],
-  ] as const) {
-    line.setAttribute(name, String(value));
-  }
-  svg.append(line);
-
-  return line;
-};
-
-export const previewArrowMark = (line: SVGLineElement, at: BoardPlace) => {
-  const mark = line.ownerDocument.createElementNS(SVG_NS, 'circle');
-
-  for (const [name, value] of [
-    ['cx', at.x],
-    ['cy', at.y],
-    ['fill', 'currentColor'],
-    ['r', '4'],
-  ] as const) {
-    mark.setAttribute(name, String(value));
-  }
-  line.after(mark);
-
-  return mark;
-};
-
-const previewOutline = (
-  layer: HTMLElement | null,
+  node: T,
   name: string,
-  value: string,
-  from: BoardPlace,
-  rank: number
-) => {
-  const outline = (layer?.ownerDocument ?? document).createElement('div');
-
-  outline.setAttribute('aria-hidden', 'true');
-  outline.setAttribute(name, value);
-  outline.setAttribute('data-editor-root-chrome-ignore', 'true');
-  Object.assign(outline.style, {
-    boxSizing: 'border-box',
-    pointerEvents: 'none',
+  rank: number,
+  value = ''
+) {
+  node.setAttribute('aria-hidden', 'true');
+  node.setAttribute('data-editor-root-chrome-ignore', 'true');
+  node.setAttribute(`data-board-${name}`, value);
+  Object.assign(node.style, {
     position: 'absolute',
+    pointerEvents: 'none',
     zIndex: String(rank),
   });
-  placeElement(outline, { ...from, height: 0, width: 0 });
-  layer?.append(outline);
-
-  return outline;
-};
-
-const SHAPE_OUTLINES: Readonly<
-  Record<BoardGeo, readonly [string, Readonly<Record<string, string>>]>
-> = {
-  diamond: ['polygon', { points: '50,0 100,50 50,100 0,50' }],
-  ellipse: ['ellipse', { cx: '50', cy: '50', rx: '50', ry: '50' }],
-  rectangle: ['rect', { height: '100', width: '100' }],
-  triangle: ['polygon', { points: '50,0 100,100 0,100' }],
-};
-
-const previewShapeOutline = (
+  layer?.append(node);
+  return node;
+}
+function previewSvg(layer: HTMLElement | null, name: string, rank: number) {
+  const svg = svgNode(layer?.ownerDocument ?? document)('svg', {
+    width: 1,
+    height: 1,
+  });
+  Object.assign(svg.style, { left: '0', top: '0', overflow: 'visible' });
+  return overlay(layer, svg, name, rank);
+}
+export function previewArrowLine(
+  layer: HTMLElement | null,
+  { x, y }: BoardPlace,
+  rank: number
+) {
+  const svg = previewSvg(layer, 'arrow-preview', rank);
+  const line = svgNode(svg.ownerDocument)('line', {
+    stroke: 'currentColor',
+    'stroke-width': 2,
+    x1: x,
+    x2: x,
+    y1: y,
+    y2: y,
+  });
+  svg.append(line);
+  return line;
+}
+export function previewArrowMark(line: SVGLineElement, { x, y }: BoardPlace) {
+  const mark = svgNode(line.ownerDocument)('circle', {
+    cx: x,
+    cy: y,
+    fill: 'currentColor',
+    r: 4,
+  });
+  line.after(mark);
+  return mark;
+}
+function outline(
   layer: HTMLElement | null,
   from: BoardPlace,
   rank: number,
-  kind: BoardGeo | 'note' | 'text'
-) => {
-  const outline = previewOutline(
-    layer,
-    'data-board-shape-preview',
-    kind,
-    from,
-    rank
-  );
-  const { ownerDocument } = outline;
-  const svg = ownerDocument.createElementNS(SVG_NS, 'svg');
-  const [tag, attributes] =
-    SHAPE_OUTLINES[kind === 'note' || kind === 'text' ? 'rectangle' : kind];
-  const shape = ownerDocument.createElementNS(SVG_NS, tag);
-
-  for (const [name, value] of [
-    ['fill', 'none'],
-    ['height', '100%'],
-    ['preserveAspectRatio', 'none'],
-    ['stroke', 'currentColor'],
-    ['stroke-width', '2'],
-    ['viewBox', '0 0 100 100'],
-    ['width', '100%'],
-  ] as const) {
-    svg.setAttribute(name, value);
-  }
-  svg.style.display = 'block';
-  svg.style.overflow = 'visible';
-  for (const [name, value] of Object.entries(attributes)) {
-    shape.setAttribute(name, value);
-  }
-  shape.setAttribute('vector-effect', 'non-scaling-stroke');
-  svg.append(shape);
-  outline.append(svg);
-
-  return outline;
-};
-
-export const previewPlaceOutline = (
+  name: string,
+  value = ''
+) {
+  const box = (layer?.ownerDocument ?? document).createElement('div');
+  box.style.boxSizing = 'border-box';
+  placeElement(box, { ...from, width: 0, height: 0 });
+  return overlay(layer, box, name, rank, value);
+}
+export function previewPlaceOutline(
   layer: HTMLElement | null,
   from: BoardPlace,
   rank: number,
   tool: BoardPlaceTool,
   geo: BoardGeo = BOARD_GEO_DEFAULT
-) => {
-  if (tool === 'frame') {
-    return previewOutline(layer, 'data-board-frame-preview', '', from, rank);
-  }
-
-  return previewShapeOutline(
-    layer,
-    from,
-    rank,
-    tool === 'note' || tool === 'text' ? tool : geo
-  );
-};
-
-/** The box a selection drag shows in `layer` from board point `from`. */
+) {
+  if (tool === 'frame') return outline(layer, from, rank, 'frame-preview');
+  const kind = tool === 'geo' ? geo : tool;
+  const box = outline(layer, from, rank, 'shape-preview', kind);
+  const make = svgNode(box.ownerDocument);
+  const svg = make('svg', {
+    fill: 'none',
+    stroke: 'currentColor',
+    'stroke-width': 2,
+    viewBox: '0 0 100 100',
+    width: '100%',
+    height: '100%',
+    preserveAspectRatio: 'none',
+  });
+  const shape =
+    kind === 'ellipse'
+      ? make('ellipse', { cx: 50, cy: 50, rx: 50, ry: 50 })
+      : kind === 'diamond' || kind === 'triangle'
+        ? make('polygon', {
+            points:
+              kind === 'diamond'
+                ? '50,0 100,50 50,100 0,50'
+                : '50,0 100,100 0,100',
+          })
+        : make('rect', { width: 100, height: 100 });
+  shape.setAttribute('vector-effect', 'non-scaling-stroke');
+  Object.assign(svg.style, { display: 'block', overflow: 'visible' });
+  svg.append(shape);
+  box.append(svg);
+  return box;
+}
 export const previewSelectBox = (
   layer: HTMLElement | null,
   from: BoardPlace,
   rank: number
-) => previewOutline(layer, 'data-board-select-box', '', from, rank);
-
+) => outline(layer, from, rank, 'select-box');
 export const previewGuides = (layer: HTMLElement | null, rank: number) =>
-  previewSvg(layer, 'data-board-guides', rank);
-
-export const drawGuides = (
+  previewSvg(layer, 'guides', rank);
+export function drawGuides(
   svg: SVGSVGElement,
-  guides: readonly BoardGuide[],
+  guides: readonly SnapGuide[],
   zoom: number
-) => {
-  const tick = 4 / zoom;
-
+) {
+  const make = svgNode(svg.ownerDocument);
+  const line = { stroke: 'currentColor', 'stroke-width': 1 / zoom };
   svg.replaceChildren(
-    ...guides.map(({ from, gap, to }) => {
-      const mark = svg.ownerDocument.createElementNS(
-        SVG_NS,
-        gap ? 'path' : 'line'
-      );
-      const across = from.y === to.y ? { x: 0, y: tick } : { x: tick, y: 0 };
-      const ticked = ({ x, y }: BoardPlace) =>
-        `M${x - across.x} ${y - across.y}L${x + across.x} ${y + across.y}`;
-      const shape: Record<string, number | string> = gap
-        ? {
-            d: `${ticked(from)}M${from.x} ${from.y}L${to.x} ${to.y}${ticked(to)}`,
-            fill: 'none',
-          }
-        : { x1: from.x, x2: to.x, y1: from.y, y2: to.y };
-
-      for (const [name, value] of Object.entries({
-        stroke: 'currentColor',
-        'stroke-width': 1 / zoom,
-        ...shape,
-      })) {
-        mark.setAttribute(name, String(value));
+    ...guides.map(({ from, kind, to }) => {
+      if (kind === 'line') {
+        return make('line', {
+          ...line,
+          x1: from.x,
+          x2: to.x,
+          y1: from.y,
+          y2: to.y,
+        });
       }
-
-      return mark;
+      const dx = from.y === to.y ? 0 : 4 / zoom;
+      const dy = dx ? 0 : 4 / zoom;
+      const tick = ({ x, y }: BoardPlace) =>
+        `M${x - dx} ${y - dy}L${x + dx} ${y + dy}`;
+      return make('path', {
+        ...line,
+        fill: 'none',
+        d: `${tick(from)}M${from.x} ${from.y}L${to.x} ${to.y}${tick(to)}`,
+      });
     })
   );
-};
-
-const BOARD_NAMED_COLOR = /^[a-z][a-z0-9-]*$/i;
-
-const previewColorOf = (color: string | undefined) => {
-  if (!color || color === 'currentColor') return 'currentColor';
-
-  return BOARD_NAMED_COLOR.test(color)
-    ? `var(--board-${color}, ${color})`
-    : color;
-};
-
-/** The line a pen drag shows in `layer`, drawn in board coordinates. */
-export const previewStroke = (
+}
+export function previewStroke(
   layer: HTMLElement | null,
   rank: number,
   style?: Readonly<{ opacity?: number; strokeColor?: string }>
-) => {
-  const svg = previewSvg(layer, 'data-board-stroke-preview', rank);
-  const path = svg.ownerDocument.createElementNS(SVG_NS, 'path');
-  const strokeColor = style?.strokeColor;
-
-  path.setAttribute('fill', 'currentColor');
-  path.style.color = previewColorOf(strokeColor);
-  if (strokeColor) path.setAttribute('data-board-stroke-color', strokeColor);
+) {
+  const svg = previewSvg(layer, 'stroke-preview', rank);
+  const color = style?.strokeColor;
+  const path = svgNode(svg.ownerDocument)('path', {
+    fill: 'currentColor',
+    'data-board-stroke-color': color || undefined,
+  });
+  path.style.color =
+    color && color !== 'currentColor' && /^[a-z][a-z0-9-]*$/i.test(color)
+      ? `var(--board-${color}, ${color})`
+      : color || 'currentColor';
   if (style?.opacity !== undefined) path.style.opacity = String(style.opacity);
   svg.append(path);
-
   return path;
-};
+}

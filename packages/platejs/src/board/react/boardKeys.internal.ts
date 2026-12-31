@@ -1,9 +1,8 @@
 import type * as React from 'react';
 
-import type { BoardPlace, BoardRestackDirection, BoardSize } from '..';
+import type { BoardPlace, BoardRestackDirection } from '..';
 import {
   blocksIn,
-  type Editor,
   elementOf,
   hasPlugin,
   pluginOptions,
@@ -17,16 +16,19 @@ import {
 } from '../../dom';
 import type { BoardShapeLayout } from '../boardIndex.internal';
 import type { BoardStyleSize } from '../boardStyle.internal';
-import type { BoardBox } from '../lib/boardBounds.internal';
+import { unionOf } from '../lib/boardBounds.internal';
 import {
   BOARD_PLACE_SIZE,
   freePointFrom,
   frontmostAround,
   pickInDirection,
 } from '../lib/boardPick.internal';
-import { attachBoardConnect } from './boardConnect.internal';
-import { attachBoardPicking } from './boardPicking.internal';
-import { attachBoardResize } from './boardResize.internal';
+import {
+  attachBoardConnect,
+  attachBoardPicking,
+  attachBoardResize,
+  revealShape,
+} from './boardModes.internal';
 import type {
   BoardPlaceTool,
   BoardTool,
@@ -35,6 +37,7 @@ import type {
 import { activeElementOf } from './boardVoice.internal';
 import {
   boardLetterOf,
+  listen,
   isDOMElement,
   isDOMNode,
   isOpenPopupBlockingEscape,
@@ -43,14 +46,6 @@ import {
 
 const usesAppleDOMHotkeys = (event: KeyboardEvent) =>
   isApple(event.view ?? undefined);
-
-const Hotkeys = {
-  isRedo: (event: KeyboardEvent) =>
-    usesAppleDOMHotkeys(event)
-      ? isHotkey('mod+shift+z', event)
-      : isHotkey(['mod+shift+z', 'ctrl+y'], event),
-  isUndo: (event: KeyboardEvent) => isHotkey('mod+z', event),
-};
 
 const TOOL_KEYS: Readonly<Record<string, BoardTool>> = {
   a: 'arrow',
@@ -71,42 +66,17 @@ const ARROWS: Readonly<Record<string, BoardPlace>> = {
   ArrowUp: { x: 0, y: -1 },
 };
 
-const MODIFIER_KEYS: ReadonlySet<string> = new Set([
-  'Alt',
-  'AltGraph',
-  'CapsLock',
-  'Control',
-  'Meta',
-  'Shift',
-]);
-
+const MODIFIER_KEYS = /^(Alt|AltGraph|CapsLock|Control|Meta|Shift)$/;
 const PLACE_GAP = 24;
-
-const NUDGE = 1;
-const SHIFT_NUDGE = 10;
-
-const RESTACK_KEYS: Readonly<Record<string, BoardRestackDirection>> = {
-  '[': 'backward',
-  ']': 'forward',
-};
 
 const TOOLBAR_CONTROLS =
   'a[href], button, input:not([type="hidden"]), select, textarea';
 
-const TEXT_INPUT_TYPES: ReadonlySet<string> = new Set([
-  'email',
-  'number',
-  'password',
-  'search',
-  'tel',
-  'text',
-  'url',
-]);
-
+const TEXT_INPUT_TYPES = /^(email|number|password|search|tel|text|url)$/;
 const isTextField = (target: Element) =>
   target.localName === 'textarea' ||
   (target.localName === 'input' &&
-    TEXT_INPUT_TYPES.has((target as HTMLInputElement).type)) ||
+    TEXT_INPUT_TYPES.test((target as HTMLInputElement).type)) ||
   ('isContentEditable' in target && target.isContentEditable === true);
 
 const plainKey = (event: KeyboardEvent) =>
@@ -127,7 +97,7 @@ const isDuplicateKey = (event: KeyboardEvent) =>
 
 export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
   const { index } = core;
-  const connect = attachBoardConnect(host, core);
+  const connect = attachBoardConnect(core);
   const resize = attachBoardResize(host, core);
   const picking = attachBoardPicking(host, core);
   let spacePress: { action: 'start' | 'toggle' | null } | null = null;
@@ -170,23 +140,24 @@ export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
     return !!edited;
   };
 
-  const endConnectOnHistoryKey = (event: KeyboardEvent) => {
-    const history = Hotkeys.isUndo(event) || Hotkeys.isRedo(event);
-
-    if (history && connect.active()) core.cancelInteraction();
-
-    return history;
-  };
-
-  // Shift+Tab leaves the toolbar here instead of through the browser, because
-  // Firefox moves focus before a roving-focus toolbar takes its own container
-  // out of the Tab order, and the container sends focus back to the control.
+  function historyKey(event: KeyboardEvent) {
+    const redo = usesAppleDOMHotkeys(event)
+      ? 'mod+shift+z'
+      : ['mod+shift+z', 'ctrl+y'];
+    const action = isHotkey('mod+z', event)
+      ? 'undo'
+      : isHotkey(redo, event)
+        ? 'redo'
+        : undefined;
+    if (action && connect.active()) core.cancelInteraction();
+    return action;
+  }
   const toolbarKey = (
     event: KeyboardEvent,
     target: Element,
     bar: HTMLElement
   ) => {
-    if (endConnectOnHistoryKey(event)) return false;
+    if (historyKey(event)) return false;
     if (event.key === 'Escape') {
       const popup = target.closest(OPEN_POPUP);
 
@@ -213,577 +184,343 @@ export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
 
   const selectFirst = () => {
     const [first] = index.entries();
-
     if (first) core.select([first.key]);
-
     return !!first;
   };
-
-  const stepOut = (event: KeyboardEvent) => {
-    if (event.repeat) return;
-    if (core.state().tool === 'select') core.selectBoard();
-    else core.setTool('select');
-  };
-
-  const historyKey = (event: KeyboardEvent) => {
-    if (!endConnectOnHistoryKey(event)) return false;
-    if (Hotkeys.isUndo(event)) core.undo();
-    else core.redo();
-
-    return true;
-  };
-
-  const tab = (shapes: readonly BoardShapeLayout[], backward: boolean) => {
+  const reveal = (shape: BoardShapeLayout) => revealShape(core, shape);
+  function adjacent(
+    from: BoardShapeLayout | undefined,
+    back: boolean,
+    wrap: boolean
+  ) {
     const entries = index.entries();
-    const at = entries.findIndex(
-      (entry) => entry.key === (backward ? shapes[0] : shapes.at(-1))?.key
-    );
-    const next = index.layout(entries[at + (backward ? -1 : 1)]?.key ?? '');
-
-    if (next) {
-      if (!core.inView(next)) core.reveal([at + (backward ? -1 : 1)]);
-      core.select([next.key]);
-
-      return true;
-    }
-
-    return core.leaveBoard(backward);
-  };
-
-  const pick = (
-    from: BoardBox | undefined,
-    direction: BoardPlace,
-    layouts: readonly BoardShapeLayout[]
-  ) => {
-    const start = from ?? { height: 0, width: 0, ...core.viewCenter() };
-
+    const at = (from ? index.position(from.key) : -1) + (back ? -1 : 1);
+    const entry = entries[wrap ? (at + entries.length) % entries.length : at];
+    return entry && index.layout(entry.key);
+  }
+  function nearest(from: BoardShapeLayout | undefined, direction: BoardPlace) {
+    const start = from?.box ?? { ...core.viewCenter(), height: 0, width: 0 };
+    const own = from && index.entries()[index.position(from.key)];
+    const frame = own?.kind === 'shape' ? own.frame : undefined;
+    const layouts = index.ahead(start, direction).filter((e) => e.id !== frame);
     return (
       pickInDirection(layouts, start, direction) ??
       (from
         ? undefined
         : (core.shapeAt(start) ?? frontmostAround(layouts, start)))
     );
-  };
-
-  const nearestFrom = (
-    from: BoardShapeLayout | undefined,
-    direction: BoardPlace
-  ) => {
-    const entries = index.entries();
-    const own = from && entries.find(({ key }) => key === from.key);
-    const frame = own?.kind === 'shape' ? own.frame : undefined;
-
-    return pick(
-      from?.box,
-      direction,
-      entries.flatMap(({ id, key }) =>
-        id === frame ? [] : (index.layout(key) ?? [])
-      )
-    );
-  };
-
-  const pickSelection = (
-    shapes: readonly BoardShapeLayout[],
-    direction: BoardPlace
-  ) => {
-    const next = nearestFrom(shapes[0], direction);
-
-    if (!next) {
-      core.voice.repeatSelection();
-
-      return true;
-    }
-    if (!core.inView(next)) {
-      core.reveal([index.entries().findIndex(({ key }) => key === next.key)]);
-    }
-    core.select([next.key]);
-
-    return true;
-  };
-
-  const spanOfShapes = (shapes: readonly BoardShapeLayout[]) => {
-    if (shapes.length === 0) return undefined;
-
-    let left = Number.POSITIVE_INFINITY;
-    let top = Number.POSITIVE_INFINITY;
-    let right = Number.NEGATIVE_INFINITY;
-    let bottom = Number.NEGATIVE_INFINITY;
-
-    for (const { box } of shapes) {
-      left = Math.min(left, box.x);
-      top = Math.min(top, box.y);
-      right = Math.max(right, box.x + box.width);
-      bottom = Math.max(bottom, box.y + box.height);
-    }
-
-    return { height: bottom - top, width: right - left, x: left, y: top };
-  };
-
-  const centeredOnView = (size: BoardSize): BoardBox => {
-    const center = core.viewCenter();
-
-    return {
-      height: size.height,
-      width: size.width,
-      x: center.x - size.width / 2,
-      y: center.y - size.height / 2,
-    };
-  };
-
-  const placeBeside = (
-    tool: Exclude<BoardPlaceTool, 'frame'>,
-    around?: BoardBox
-  ) => {
+  }
+  function placeWith(tool: BoardPlaceTool) {
+    core.cancelInteraction();
+    const around = unionOf(core.selectedShapes().map((s) => s.box));
+    const { x, y } = core.viewCenter();
     const size = BOARD_PLACE_SIZE[tool];
-    const start = around
-      ? { x: around.x + around.width + PLACE_GAP, y: around.y }
-      : centeredOnView(size);
-    const point = freePointFrom(start, size, index.entries());
-
-    return (
-      !!point &&
-      core.place(
-        tool,
-        { ...point, ...size },
-        {
-          ...(tool === 'text' ? { ephemeral: true } : {}),
-          style: core.state().nextStyle,
-        }
-      )
-    );
-  };
-
-  const placeFrame = (around?: BoardBox) =>
-    around
-      ? core.place(
-          'frame',
-          {
-            height: around.height + 2 * PLACE_GAP,
-            width: around.width + 2 * PLACE_GAP,
+    const center = { x: x - size.width / 2, y: y - size.height / 2 };
+    const frame = tool === 'frame';
+    const box =
+      frame && around
+        ? {
+            height: around.height + PLACE_GAP * 2,
+            width: around.width + PLACE_GAP * 2,
             x: around.x - PLACE_GAP,
             y: around.y - PLACE_GAP,
-          },
-          { style: core.state().nextStyle, takesShapes: true }
-        )
-      : core.place('frame', centeredOnView(BOARD_PLACE_SIZE.frame), {
-          style: core.state().nextStyle,
-        });
-
-  const placeWith = (tool: BoardPlaceTool) => {
-    core.cancelInteraction();
-
-    const around = spanOfShapes(core.selectedShapes());
-    const placed =
-      tool === 'frame' ? placeFrame(around) : placeBeside(tool, around);
-
-    if (!placed) {
+          }
+        : null;
+    const point = frame
+      ? center
+      : freePointFrom(
+          around
+            ? { x: around.x + around.width + PLACE_GAP, y: around.y }
+            : center,
+          size,
+          index.entries()
+        );
+    if (
+      !point ||
+      !core.place(tool, box ?? { ...point, ...size }, {
+        style: core.state().nextStyle,
+        takesShapes: !!box,
+        ephemeral: tool === 'text',
+      })
+    ) {
       core.voice.repeatSelection();
-
       return;
     }
-
     const shape = core.selectedShapes()[0] ?? core.editedShape();
 
     if (tool === 'text' && shape) core.voice.sayShape(shape.key);
-    if (shape && !core.inView(shape)) {
-      core.reveal([index.entries().findIndex(({ key }) => key === shape.key)]);
-    }
-  };
+    if (shape) reveal(shape);
+  }
 
-  const placeKey = (event: KeyboardEvent) => {
-    const { tool } = core.state();
-
-    if (
-      event.key !== 'Enter' ||
-      event.shiftKey ||
-      !plainKey(event) ||
-      (tool !== 'frame' &&
-        tool !== 'geo' &&
-        tool !== 'note' &&
-        tool !== 'text') ||
-      !core.writable()
-    ) {
-      return false;
-    }
-    if (!event.repeat) placeWith(tool);
-
-    return true;
-  };
-
-  const aimInOrder = (backward: boolean) => {
-    const entries = index.entries();
-    const { length } = entries;
-    const from = connect.aimFrom();
-    const found = from ? entries.findIndex(({ key }) => key === from.key) : -1;
-    const step = backward ? -1 : 1;
-    let at = found === -1 && backward ? length : found;
-
-    for (let moved = 0; moved < length; moved++) {
-      at = (at + step + length) % length;
-      const next = connect.aimable(entries[at]);
-
-      if (next) {
-        connect.aimAt(next);
-
-        return;
-      }
-    }
-    connect.sayPlaced();
-  };
-
-  const connectKey = (
-    event: KeyboardEvent,
-    selected: readonly BoardShapeLayout[]
-  ) => {
-    const arrow = ARROWS[event.key];
-    const enter = event.key === 'Enter' && !event.shiftKey && plainKey(event);
-
-    if (connect.active()) {
-      if (event.key === 'Tab' && plainKey(event)) {
-        aimInOrder(event.shiftKey);
-      } else if (arrow && pickKey(event)) {
-        const next = pick(connect.searchFrom(), arrow, connect.candidates());
-
-        if (next) connect.aimAt(next);
-        else connect.sayPlaced();
-      } else if (arrow && plainKey(event)) {
-        const step = event.shiftKey ? SHIFT_NUDGE : NUDGE;
-
-        connect.move({ x: arrow.x * step, y: arrow.y * step });
-      } else if (enter) {
-        if (!event.repeat) connect.finish();
-      } else return false;
-
-      return true;
-    }
-    if (!enter || core.state().tool !== 'arrow' || !core.writable()) {
-      return false;
-    }
-    if (selected.length > 1) {
-      if (!event.repeat) core.voice.repeatSelection();
-
-      return true;
-    }
-
-    const [from] = selected;
-
-    if (!from) {
-      if (!event.repeat) connect.startFree();
-
-      return true;
-    }
-    if (from.kind === 'arrow') return false;
-    if (!event.repeat) connect.start(from);
-
-    return true;
-  };
-
-  const resizeKey = (event: KeyboardEvent) => {
-    const arrow = ARROWS[event.key];
-    const heldStart =
-      event.repeat && boardLetterOf(event) === 's' && !event.shiftKey;
-
-    if (!plainKey(event)) return false;
-    if (event.key === 'Tab') resize.turn(event.shiftKey);
-    else if (arrow) {
-      const step = event.shiftKey ? SHIFT_NUDGE : NUDGE;
-
-      resize.move({ x: arrow.x * step, y: arrow.y * step });
-    } else if (event.key === 'Enter' && !event.shiftKey) {
-      if (!event.repeat) resize.finish();
-    } else return heldStart;
-
-    return true;
-  };
-
-  const pickingKey = (event: KeyboardEvent) => {
-    const arrow = ARROWS[event.key];
-    const from = picking.shape();
-
-    if (!from) return false;
-    if (isSpace(event) && !event.shiftKey && plainKey(event)) return true;
-    if (event.key === 'Tab' && plainKey(event)) {
-      const entries = index.entries();
-      const { length } = entries;
-      const at = entries.findIndex(({ key }) => key === from.key);
-      const next = index.layout(
-        entries[(at + (event.shiftKey ? length - 1 : 1)) % length]?.key ?? ''
-      );
-
-      if (next) picking.moveTo(next);
-    } else if (arrow && pickKey(event)) {
-      const next = nearestFrom(from, arrow);
-
-      if (next) picking.moveTo(next);
-      else picking.sayAgain();
-    } else if (event.key === 'Enter' && !event.shiftKey && plainKey(event)) {
-      if (!event.repeat) core.cancelInteraction();
-    } else return false;
-
-    return true;
-  };
-
-  const startResizeKey = (
-    event: KeyboardEvent,
-    selected: readonly BoardShapeLayout[]
-  ) => {
-    const [shape] = selected;
-
-    if (
-      boardLetterOf(event) !== 's' ||
-      event.shiftKey ||
-      !plainKey(event) ||
-      selected.length !== 1 ||
-      !shape ||
-      shape.kind === 'arrow' ||
-      !core.shapeWritable(shape.key) ||
-      connect.active()
-    ) {
-      return false;
-    }
-    if (!event.repeat) resize.start(shape);
-
-    return true;
-  };
-
-  // Shift with 0 or 1 types another character on many layouts, such as = for
-  // Shift+0 on a German one, so those two read the physical key. A Swiss
-  // layout types + only with Shift+1, so a + there zooms in.
-  const cameraKey = (event: KeyboardEvent) => {
-    if (!plainKey(event)) return false;
-    if (event.shiftKey && event.code === 'Digit0') core.resetZoom();
-    else if (event.shiftKey && event.code === 'Digit1' && event.key !== '+') {
-      core.fit();
-    } else if (event.key === '=' || event.key === '+') core.zoomIn();
-    else if (event.key === '-') core.zoomOut();
-    else if (event.key === 'PageDown' || event.key === 'PageUp') {
-      const page = event.key === 'PageDown' ? 0.8 : -0.8;
-
-      core.pan(event.shiftKey ? { x: page, y: 0 } : { x: 0, y: page });
-    } else return false;
-
-    return true;
-  };
-
-  const PEN_WIDTH_ORDER: readonly BoardStyleSize[] = ['s', 'm', 'l', 'xl'];
-
-  const stepPenWidth = (
-    current: BoardStyleSize,
-    delta: -1 | 1
-  ): BoardStyleSize =>
-    PEN_WIDTH_ORDER[
-      Math.min(
-        PEN_WIDTH_ORDER.length - 1,
-        Math.max(0, PEN_WIDTH_ORDER.indexOf(current) + delta)
-      )
-    ] ?? current;
-
-  const shapeKey = (
-    event: KeyboardEvent,
-    shapes: readonly BoardShapeLayout[]
-  ) => {
-    const ids = shapes.map((shape) => shape.id);
-    const mod = event.ctrlKey || event.metaKey;
-    const arrow = ARROWS[event.key];
-    const letter = !event.shiftKey ? boardLetterOf(event) : undefined;
-
-    if (event.altKey) return false;
-    if (mod && event.shiftKey && arrow?.y) {
-      core.commit({
-        direction: arrow.y < 0 ? 'front' : 'back',
-        ids,
-        kind: 'restack',
-      });
-    } else if (mod) {
-      return false;
-    } else if (event.key === 'Tab') {
-      return tab(shapes, event.shiftKey);
-    } else if (event.key === 'Escape') {
-      stepOut(event);
-    } else if (arrow) {
-      const step = event.shiftKey ? SHIFT_NUDGE : NUDGE;
-      const merge = Boolean(
-        event.repeat &&
-        heldNudge &&
-        heldNudge.key === event.key &&
-        heldNudge.ids.length === ids.length &&
-        heldNudge.ids.every((id, at) => id === ids[at])
-      );
-
-      heldNudge = { ids, key: event.key };
-      core.commit({
-        delta: { x: arrow.x * step, y: arrow.y * step },
-        ids,
-        kind: 'move',
-        merge,
-      });
-    } else if (letter === 'q') {
-      if (!event.repeat) core.setToolLocked(!core.state().toolLocked);
-    } else if (letter && TOOL_KEYS[letter]) {
-      core.setTool(TOOL_KEYS[letter]);
-    } else if (
-      (event.key === '[' || event.key === ']') &&
-      core.state().tool === 'pen' &&
-      core.writable()
-    ) {
-      const current = core.penStyle().strokeWidth ?? 'm';
-      const next = stepPenWidth(current, event.key === ']' ? 1 : -1);
-
-      if (next !== current) core.setStyle({ strokeWidth: next });
-    } else if (RESTACK_KEYS[event.key]) {
-      core.commit({ direction: RESTACK_KEYS[event.key], ids, kind: 'restack' });
-    } else if (event.key === 'Delete' || event.key === 'Backspace') {
-      core.commit({ ids, kind: 'remove' });
-    } else if (event.key === 'Enter') {
-      if (
-        !event.repeat &&
-        shapes.length === 1 &&
-        shapes[0].takesText &&
-        core.shapeWritable(shapes[0].key)
-      ) {
-        core.edit(shapes[0].key);
-      }
-    } else if (typeof event.key !== 'string' || event.key.length !== 1) {
-      return false;
-    }
-
-    return true;
-  };
-
-  const focusKey = (event: KeyboardEvent) => {
-    const letter = !event.shiftKey ? boardLetterOf(event) : undefined;
-
-    if (event.altKey || event.ctrlKey || event.metaKey) {
-      return false;
-    } else if (event.key === 'Enter') {
-      return selectFirst();
-    } else if (event.key === 'Escape') {
-      stepOut(event);
-    } else if (letter === 'q') {
-      if (!event.repeat) core.setToolLocked(!core.state().toolLocked);
-    } else if (letter && TOOL_KEYS[letter]) {
-      core.setTool(TOOL_KEYS[letter]);
-    } else if (
-      (event.key === '[' || event.key === ']') &&
-      core.state().tool === 'pen' &&
-      core.writable()
-    ) {
-      const current = core.penStyle().strokeWidth ?? 'm';
-      const next = stepPenWidth(current, event.key === ']' ? 1 : -1);
-
-      if (next !== current) core.setStyle({ strokeWidth: next });
-    } else if (
-      // WebKit navigates back on Backspace outside an editable element.
-      event.key !== 'Backspace' &&
-      event.key !== 'Delete' &&
-      (typeof event.key !== 'string' || event.key.length !== 1)
-    ) {
-      return false;
-    }
-
-    return true;
-  };
-
-  const duplicate = (
-    event: KeyboardEvent,
-    selected: readonly BoardShapeLayout[]
-  ) => {
-    if (event.repeat || !core.writable()) return;
-    if (selected.length === 0) {
-      core.voice.repeatSelection();
-
+  function aimInOrder(backward: boolean) {
+    const choices = connect.candidates();
+    if (!choices.length) {
+      connect.sayPlaced();
       return;
     }
-    core.cancelInteraction();
+    const allIds = core.index
+      .entries()
+      .filter((entry) => entry.kind !== 'arrow')
+      .map((entry) => entry.id);
+    const originId = connect.aimFrom()?.id;
+    const startAt = originId ? allIds.indexOf(originId) : -1;
+    const byId = new Map(choices.map((choice) => [choice.id, choice]));
+    if (startAt !== -1) {
+      const step = backward ? -1 : 1;
+      for (let offset = 1; offset <= allIds.length; offset += 1) {
+        const candidate = byId.get(
+          allIds[(startAt + step * offset + allIds.length) % allIds.length]
+        );
+        if (candidate) {
+          connect.aimAt(candidate);
+          return;
+        }
+      }
+    }
+    connect.aimAt(choices[backward ? choices.length - 1 : 0]);
+  }
 
-    const slice = core.slice(selected.map(({ id }) => id));
-
-    if (slice) core.land(slice);
+  type KeyInput = {
+    event: KeyboardEvent;
+    shapes: readonly BoardShapeLayout[];
+    delta: BoardPlace;
+    direction: BoardPlace;
+  };
+  type Action = (input: KeyInput) => boolean | void;
+  const widths: readonly BoardStyleSize[] = ['s', 'm', 'l', 'xl'];
+  const idsOf = (shapes: readonly BoardShapeLayout[]) =>
+    shapes.map((shape) => shape.id);
+  const layer =
+    (direction: BoardRestackDirection): Action =>
+    ({ shapes }) => {
+      const step = direction === 'forward' || direction === 'backward';
+      if (step && core.state().tool === 'pen' && core.writable()) {
+        const at = widths.indexOf(core.penStyle().strokeWidth ?? 'm');
+        const strokeWidth = widths[at + (direction === 'forward' ? 1 : -1)];
+        if (strokeWidth) core.setStyle({ strokeWidth });
+      } else if (shapes.length) core.restack(idsOf(shapes), direction);
+      else return step;
+      return true;
+    };
+  const once =
+    (action: () => void): Action =>
+    ({ event }) => {
+      if (!event.repeat) action();
+    };
+  const page =
+    (by: number): Action =>
+    ({ event }) =>
+      core.pan(event.shiftKey ? { x: by, y: 0 } : { x: 0, y: by });
+  const remove: Action = ({ shapes }) => {
+    if (shapes.length) {
+      core.remove(idsOf(shapes));
+    }
+  };
+  const enter: Action = ({ event, shapes }) => {
+    const { tool } = core.state();
+    const [shape] = shapes;
+    if (core.writable() && Object.hasOwn(BOARD_PLACE_SIZE, tool)) {
+      if (!event.repeat) placeWith(tool as BoardPlaceTool);
+    } else if (
+      core.writable() &&
+      tool === 'arrow' &&
+      (shapes.length !== 1 || shape.kind !== 'arrow')
+    ) {
+      if (event.repeat) return true;
+      if (shapes.length > 1) core.voice.repeatSelection();
+      else if (shape) connect.start(shape);
+      else connect.startFree();
+    } else if (!shape) return selectFirst();
+    else if (
+      !event.repeat &&
+      shapes.length === 1 &&
+      shape.takesText &&
+      core.shapeWritable(shape.key)
+    ) {
+      core.edit(shape.key);
+    }
+    return true;
+  };
+  const move: Action = ({ event, delta, shapes }) => {
+    if (!shapes.length) return false;
+    const ids = idsOf(shapes);
+    const merge = !!(
+      event.repeat &&
+      heldNudge?.key === event.key &&
+      heldNudge.ids.length === ids.length &&
+      heldNudge.ids.every((id, i) => id === ids[i])
+    );
+    heldNudge = { ids, key: event.key };
+    core.move(ids, delta, merge);
+    return true;
   };
 
+  const keymap: Record<string, Record<string, Action>> = {
+    resize: {
+      Tab: ({ event }) => resize.turn(event.shiftKey),
+      Arrow: ({ delta }) => resize.move(delta),
+      Enter: once(resize.finish),
+      s: ({ event }) => event.repeat,
+    },
+    pick: {
+      Space: () => true,
+      Tab: ({ event }) => {
+        const next = adjacent(picking.shape(), event.shiftKey, true);
+        if (next) picking.moveTo(next);
+      },
+      ModArrow: ({ direction }) => {
+        const next = nearest(picking.shape(), direction);
+        if (next) picking.moveTo(next);
+        else picking.sayAgain();
+      },
+      Enter: once(core.cancelInteraction),
+    },
+    connect: {
+      Tab: ({ event }) => aimInOrder(event.shiftKey),
+      ModArrow: ({ direction }) => {
+        const from = connect.searchFrom();
+        const next =
+          from && pickInDirection(connect.candidates(), from, direction);
+        if (next) connect.aimAt(next);
+        else connect.sayPlaced();
+      },
+      Arrow: ({ delta }) => connect.move(delta),
+      Enter: once(connect.finish),
+    },
+    board: {
+      Enter: enter,
+      ShiftEnter: ({ event }) => event.repeat || focusToolbar(),
+      Escape: ({ event }) => {
+        if (event.repeat) return;
+        if (core.state().tool === 'select') core.selectBoard();
+        else core.setTool('select');
+      },
+      Tab: ({ event, shapes }) => {
+        if (!shapes.length) return false;
+        const back = event.shiftKey;
+        const next = adjacent(back ? shapes[0] : shapes.at(-1), back, false);
+        if (!next) return core.leaveBoard(back);
+        reveal(next);
+        core.select([next.key]);
+        return true;
+      },
+      Arrow: move,
+      ModArrow: ({ shapes, direction }) => {
+        const next = nearest(shapes[0], direction);
+        if (!next) {
+          core.voice.repeatSelection();
+          return;
+        }
+        reveal(next);
+        core.select([next.key]);
+      },
+      ModA: () => {
+        const keys = index.entries().map((e) => e.key);
+        if (keys.length) core.select(keys);
+        else core.voice.repeatSelection();
+      },
+      ModD: ({ event, shapes }) => {
+        if (event.repeat || !core.writable()) return;
+        if (!shapes.length) {
+          core.voice.repeatSelection();
+          return;
+        }
+        core.cancelInteraction();
+        const slice = core.slice(idsOf(shapes));
+        if (slice) core.land(slice);
+      },
+      q: once(() => core.setToolLocked(!core.state().toolLocked)),
+      s: ({ event, shapes }) => {
+        const [shape] = shapes;
+        if (
+          shapes.length === 1 &&
+          shape.kind !== 'arrow' &&
+          core.shapeWritable(shape.key) &&
+          !connect.active() &&
+          !event.repeat
+        ) {
+          resize.start(shape);
+        }
+      },
+      '=': core.zoomIn,
+      '+': core.zoomIn,
+      '-': core.zoomOut,
+      Shift0: core.resetZoom,
+      Shift1: core.fit,
+      PageDown: page(0.8),
+      PageUp: page(-0.8),
+      '[': layer('backward'),
+      ']': layer('forward'),
+      Front: layer('front'),
+      Back: layer('back'),
+      Backspace: remove,
+      Delete: remove,
+    },
+  };
+  function chord(event: KeyboardEvent) {
+    const { key, shiftKey, code } = event;
+    const letter = boardLetterOf(event);
+    if (!plainKey(event)) {
+      if (event.altKey) return '';
+      if (shiftKey && ARROWS[key]?.y) {
+        return ARROWS[key].y < 0 ? 'Front' : 'Back';
+      }
+      if (ARROWS[key] && pickKey(event)) return 'ModArrow';
+      if (isDuplicateKey(event)) return 'ModD';
+      return !shiftKey && letter === 'a' ? 'ModA' : '';
+    }
+    if (shiftKey) {
+      if (code === 'Digit0') return 'Shift0';
+      if (code === 'Digit1' && key !== '+') return 'Shift1';
+      if (key === 'Enter') return 'ShiftEnter';
+    }
+    if (ARROWS[key]) return 'Arrow';
+    if (isSpace(event) && !shiftKey) return 'Space';
+    return letter ? (shiftKey ? '' : letter) : key;
+  }
+  function boardTakes(event: KeyboardEvent, target: Element) {
+    if (!inThisBoard(target)) return false;
+    if (event.key === 'Escape' && selectEdited()) return true;
+    const direction = ARROWS[event.key];
+    const step = event.shiftKey ? 10 : 1;
+    const delta = direction && { x: direction.x * step, y: direction.y * step };
+    const key = chord(event);
+    const mode = core.interactionKind();
+    const run = (name: string, shapes: readonly BoardShapeLayout[]) => {
+      const map = keymap[name];
+      return (
+        Object.hasOwn(map, key) &&
+        map[key]({ event, shapes, delta, direction }) !== false
+      );
+    };
+    if (mode === 'pick' || mode === 'resize') {
+      if (run(mode, [])) return true;
+      if (MODIFIER_KEYS.test(event.key)) return false;
+      core.cancelInteraction();
+    }
+    const shapes = core.selectedShapes();
+    const focused = target === core.focusTarget.current;
+    if (!focused && !shapes.length) return false;
+    const replay = focused && historyKey(event);
+    if (replay) {
+      core[replay]();
+      return true;
+    }
+    if (mode === 'connect' && run(mode, shapes)) return true;
+    if (Object.hasOwn(TOOL_KEYS, key)) {
+      core.setTool(TOOL_KEYS[key]);
+      return true;
+    }
+    return run('board', shapes) || (plainKey(event) && event.key?.length === 1);
+  }
   const boardKey = (event: KeyboardEvent) => {
     if (!plainKey(event) || !core.boardSelected()) return false;
     if (event.key === 'Tab' && !event.shiftKey) {
       core.focusBoard();
-
       return true;
     }
-
     return event.key === 'Enter' && (selectFirst() || core.deselectOnBoard());
   };
-
-  const takes = (
-    event: KeyboardEvent,
-    selected: readonly BoardShapeLayout[],
-    target: Element
-  ) => {
-    const onTarget = target === core.focusTarget.current;
-
-    if (onTarget && historyKey(event)) return true;
-    if (
-      (onTarget || selected.length > 0) &&
-      event.key === 'Enter' &&
-      event.shiftKey &&
-      plainKey(event)
-    ) {
-      return event.repeat || focusToolbar();
-    }
-
-    if (
-      (onTarget || selected.length > 0) &&
-      (placeKey(event) ||
-        connectKey(event, selected) ||
-        startResizeKey(event, selected))
-    ) {
-      return true;
-    }
-
-    const arrow = ARROWS[event.key];
-
-    if ((onTarget || selected.length > 0) && arrow && pickKey(event)) {
-      return pickSelection(selected, arrow);
-    }
-    if (
-      (onTarget || selected.length > 0) &&
-      !event.altKey &&
-      !event.shiftKey &&
-      (event.ctrlKey || event.metaKey) &&
-      boardLetterOf(event) === 'a'
-    ) {
-      const entries = index.entries();
-
-      if (entries.length > 0) core.select(entries.map((entry) => entry.key));
-      else core.voice.repeatSelection();
-
-      return true;
-    }
-    if ((onTarget || selected.length > 0) && isDuplicateKey(event)) {
-      duplicate(event, selected);
-
-      return true;
-    }
-    if ((onTarget || selected.length > 0) && cameraKey(event)) return true;
-    if (selected.length > 0) return shapeKey(event, selected);
-
-    return onTarget && focusKey(event);
-  };
-
-  const boardTakes = (event: KeyboardEvent, target: Element) => {
-    if (!inThisBoard(target)) return false;
-    if (event.key === 'Escape' && selectEdited()) return true;
-    const modeKey = resize.active()
-      ? resizeKey
-      : picking.active() && pickingKey;
-
-    if (modeKey) {
-      if (modeKey(event)) return true;
-      if (MODIFIER_KEYS.has(event.key)) return false;
-      core.cancelInteraction();
-    }
-
-    return takes(event, core.selectedShapes(), target);
-  };
-
   const keyTaken = (event: KeyboardEvent, target: Element) => {
     const bar = target.closest<HTMLElement>('[data-board-toolbar]');
 
@@ -826,7 +563,7 @@ export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
   ) => {
     if (isSpace(event)) holdSpace(event, rawTarget);
     else if (spacePress) spacePress.action = null;
-    if (!MODIFIER_KEYS.has(event.key) && !(event.key in ARROWS)) {
+    if (!MODIFIER_KEYS.test(event.key) && !(event.key in ARROWS)) {
       heldNudge = null;
     }
   };
@@ -870,13 +607,9 @@ export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
     core.voice.quiet();
   };
 
-  host.addEventListener('focusout', onFocusOut);
-
   return {
     cancelDrag,
-    detach: () => {
-      host.removeEventListener('focusout', onFocusOut);
-    },
+    detach: listen(host, 'focusout', onFocusOut),
     onAncestorKeyDown: (event: KeyboardEvent) => boardKey(event),
     onBlur: releaseKeys,
     onKeyDown: keyTaken,
@@ -904,83 +637,67 @@ export const keepToolbarArrowFromBrowser = (event: React.KeyboardEvent) => {
   }
 };
 
-export const takeTextTab = (
+function indentText(
   core: BoardViewCore,
-  _shapes: Editor,
-  event: React.KeyboardEvent
-) => {
+  key: BoardShapeLayout['key'],
+  delta: number
+) {
+  const { editor } = core;
+  const sel = selectionOf(editor);
+  if (
+    sel?.kind !== 'text' ||
+    !hasPlugin(editor, 'indent') ||
+    !core.shapeWritable(key)
+  ) {
+    return false;
+  }
+  const block = elementOf(editor, key);
+  const { anchor, focus } = sel.range;
+  if (
+    !block ||
+    [anchor, focus].some(
+      (p) => p.root !== block.root || p.pos < block.start || p.pos > block.end
+    )
+  ) {
+    return false;
+  }
+  const max = pluginOptions<{ indentMax?: number }>(
+    editor,
+    'indent'
+  )?.indentMax;
+  const limit = typeof max === 'number' && Number.isFinite(max) ? max : 8;
+  return core.write((tx) => {
+    let changed = false;
+    for (const entry of blocksIn(tx, sel.range)) {
+      const { indent } = entry.node;
+      const before =
+        typeof indent === 'number' && Number.isFinite(indent) ? indent : 0;
+      const next = Math.max(0, Math.min(limit, before + delta));
+      if (next === before) continue;
+      setProps(tx, entry.key, { indent: next || null });
+      changed = true;
+    }
+    return changed;
+  });
+}
+export function takeTextTab(core: BoardViewCore, event: React.KeyboardEvent) {
   if (
     event.key !== 'Tab' ||
     event.isDefaultPrevented() ||
-    isComposingKeyEvent(event.nativeEvent) ||
-    event.altKey ||
-    event.ctrlKey ||
-    event.metaKey
+    !plainKey(event.nativeEvent) ||
+    isComposingKeyEvent(event.nativeEvent)
   ) {
     return;
   }
-
-  const edited = core.editedShape();
-
-  if (!edited) return;
-  if (!edited.takesText) {
-    // native-override: deselect non-text board shape on Tab instead of moving focus outside the board
-    event.preventDefault();
-    core.deselectOnBoard();
-    return;
-  }
-
-  const editor = core.mounted;
-  const indentEntry = hasPlugin(editor, 'indent');
-  if (
-    indentEntry &&
-    edited.kind === 'shape' &&
-    core.shapeWritable(edited.key)
-  ) {
-    const sel = selectionOf(editor);
-    if (sel?.kind === 'text') {
-      const shapeBlock = elementOf(editor, edited.key);
-      if (
-        shapeBlock &&
-        sel.range.anchor.root === shapeBlock.root &&
-        sel.range.anchor.pos >= shapeBlock.start &&
-        sel.range.anchor.pos <= shapeBlock.end &&
-        sel.range.focus.pos >= shapeBlock.start &&
-        sel.range.focus.pos <= shapeBlock.end
-      ) {
-        const opts =
-          pluginOptions<{ readonly indentMax?: number }>(editor, 'indent') ??
-          {};
-        const indentMax =
-          typeof opts.indentMax === 'number' && Number.isFinite(opts.indentMax)
-            ? opts.indentMax
-            : 8;
-        const delta = event.shiftKey ? -1 : 1;
-        const changed = core.write((tx) => {
-          let didChange = false;
-          for (const block of blocksIn(tx, sel.range)) {
-            const cur =
-              typeof block.node.indent === 'number' &&
-              Number.isFinite(block.node.indent)
-                ? block.node.indent
-                : 0;
-            const next = Math.max(0, Math.min(indentMax, cur + delta));
-            if (next === cur) continue;
-            setProps(tx, block.key, { indent: next > 0 ? next : null });
-            didChange = true;
-          }
-          return didChange;
-        });
-        if (changed) {
-          // native-override: consume Tab after updating block indentation inside shape text
-          event.preventDefault();
-          return;
-        }
-      }
-    }
-  }
-
-  // native-override: exit shape text editing into shape selection instead of letting native Tab focus escape the board
+  const shape = core.editedShape();
+  if (!shape) return;
+  // native-override: Tab changes indentation or returns focus to the board.
   event.preventDefault();
-  core.select([edited.key]);
-};
+  if (!shape.takesText) core.deselectOnBoard();
+  else if (
+    shape.kind !== 'shape' ||
+    !indentText(core, shape.key, event.shiftKey ? -1 : 1)
+  ) {
+    core.select([shape.key]);
+  }
+}

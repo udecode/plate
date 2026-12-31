@@ -25,17 +25,15 @@ import {
   resolveBoardArrow,
 } from './boardArrow.internal';
 import {
-  moveShapesTo,
   paintKeyOf,
   paintOrder,
   placeShapeCopies,
-  shapeIdOf,
   withFreshRootShapeIds,
   withSliceContent,
-  withSourcePaintOrder,
+  copyBoardMembers,
 } from './boardCopy.internal';
 import {
-  type BoardShapePlace,
+  type BoardFrameBox,
   boxesOverlap,
   isBoardShapePlace,
   placeAmong,
@@ -43,8 +41,8 @@ import {
 import {
   BOARD_SHAPES_SLOT,
   type BoardPlace,
+  type BoardSize,
   type BoardRestackDirection,
-  boardRootChildren,
   boardRootEntries,
   boardShapesRootOf,
   resolveBoardTarget,
@@ -52,55 +50,48 @@ import {
   shapeSelectionMode,
   writeBoard,
 } from './boardGeometry.internal';
+import { isAutoSizeBoardText, lentBoardSizeFor } from './boardHeights.internal';
 import {
-  type BoardPictureMeasuredSize,
-  getBoardPresentationToken,
-  isAutoSizeBoardText,
-  lentBoardSizeFor,
-  pictureBoardHeightsOf,
-  resolvePictureBoardSize,
-} from './boardHeights.internal';
-import {
-  type BoardFrameEntry,
   type BoardMemberEntry,
   type BoardMembers,
   boardMembersOf,
+  boardSliceMembers,
+  shapeIdOf,
   type BoardShapeEntry,
 } from './boardMember.internal';
-import {
-  flooredSizeKeepingRatio,
-  keepsBoardRatio,
-} from './boardRatio.internal';
-import { boardShapesOf, boardSliceMembers } from './boardShape.internal';
 import {
   type BoardStrokePath,
   boardStrokePointsOf,
   boardStrokeWidthOf,
   boardStrokePath as computeBoardStrokePath,
 } from './boardStroke.internal';
-import { boardTypesOf, type BoardTypes } from './boardTypes.internal';
+import { boardTypesOf } from './boardTypes.internal';
+import { flooredSizeKeepingRatio } from './lib/boardBounds.internal';
+
+type Target = Editor | Transaction;
+type ResizeBox = BoardSize & Partial<BoardPlace>;
+type CopyDestination = Readonly<{
+  board: NodeKey | string;
+  place?: BoardPlace;
+}>;
+type BoardProps = Readonly<{
+  height?: number;
+  id?: string;
+  [key: string]: unknown;
+}>;
+type InsertOptions = Readonly<{
+  at?: readonly number[];
+  root?: string;
+  select?: boolean;
+}>;
 /** Commands exposed by the board plugin to mutate shapes. */
 export type BoardPluginCommands = Readonly<{
-  insert: (
-    props?: Readonly<{ height?: number; id?: string; [key: string]: unknown }>,
-    opts?: Readonly<{ at?: readonly number[]; root?: string; select?: boolean }>
-  ) => NodeKey | null;
-  insertCopy: (
-    slice: Slice,
-    options: Readonly<{ board: NodeKey | string; place?: BoardPlace }>
-  ) => string[] | undefined;
+  insert: (props?: BoardProps, opts?: InsertOptions) => NodeKey | null;
+  insertCopy: (slice: Slice, options: CopyDestination) => string[] | undefined;
   move: (ids: readonly string[], delta: BoardPlace) => boolean;
   remove: (ids: readonly string[]) => boolean;
   removeFrame: (frameId: string) => boolean;
-  resize: (
-    id: string,
-    rect: Readonly<{
-      height: number;
-      width: number;
-      x?: number;
-      y?: number;
-    }>
-  ) => boolean;
+  resize: (id: string, rect: ResizeBox) => boolean;
   restack: (
     ids: readonly string[],
     direction: BoardRestackDirection
@@ -120,37 +111,32 @@ export type BoardPluginApi = Readonly<{
 
 const boardContext = (editor: Editor, tx?: Transaction) => {
   const types = boardTypesOf(editor);
-  const resolvedTypes = { arrow: types.arrow(), frame: types.frame() };
+  const resolvedTypes = types.links();
 
   return {
+    editor,
     members: boardMembersOf(tx ?? editor, resolvedTypes),
     resolvedTypes,
     types,
   };
 };
 
-const sized = (
-  types: BoardTypes,
-  entry: BoardMemberEntry,
-  heights: ReadonlyMap<string, BoardPictureMeasuredSize> | undefined
-): BoardMemberEntry => {
-  if (!heights || entry.kind === 'arrow') return entry;
-
-  const size = resolvePictureBoardSize(entry, heights, types.text());
-
-  return size === entry.size ? entry : { ...entry, size };
-};
-
 const entriesOf = (members: BoardMembers, ids: readonly string[]) =>
   ids.flatMap((id) => members.member(id) ?? []);
 
-const membersOf = (members: BoardMembers, frame: BoardFrameEntry) =>
-  members
-    .membersIn(frame.root)
-    .filter(
-      (member): member is BoardShapeEntry =>
-        member.kind === 'shape' && member.frame === frame.id
-    );
+function reparent(
+  entry: BoardShapeEntry,
+  frames: readonly BoardFrameBox[],
+  place: BoardPlace,
+  size = entry.size
+) {
+  const current = entry.node.place;
+  return placeAmong(
+    frames,
+    { place, size },
+    { current: isBoardShapePlace(current) ? current : undefined }
+  );
+}
 
 const byRoot = (entries: readonly BoardMemberEntry[]) => {
   const groups = new Map<string, BoardMemberEntry[]>();
@@ -162,96 +148,110 @@ const byRoot = (entries: readonly BoardMemberEntry[]) => {
   return groups;
 };
 
-const removeEntries = (
-  editor: Editor,
-  tx: Transaction,
-  members: BoardMembers,
-  types: BoardTypes,
-  removed: readonly BoardMemberEntry[]
-) => {
-  const gone = new Set(removed.map(({ id }) => id));
-  const presentation = getBoardPresentationToken(editor);
+function mutate(
+  target: Target,
+  ids: readonly string[],
+  apply: (
+    tx: Transaction,
+    context: ReturnType<typeof boardContext>,
+    root: string,
+    group: BoardMemberEntry[],
+    selected: Set<string>
+  ) => boolean
+) {
+  return writeBoard(
+    target,
+    (editor, tx) => {
+      const context = boardContext(editor, tx);
+      const entries = entriesOf(context.members, ids);
+      let changed = false;
+      for (const [root, group] of byRoot(entries)) {
+        const selected = new Set(group.map((entry) => entry.id));
+        if (apply(tx, context, root, group, selected)) changed = true;
+      }
+      return changed;
+    },
+    false
+  );
+}
 
-  const groups = byRoot(removed);
-  for (const root of groups.keys()) {
-    const targetOnBoard = boardTargetsOn(members.member, root, (member) =>
-      lentBoardSizeFor(presentation, root, member, types.text())
-    );
-
-    for (const arrow of members.membersIn(root)) {
-      if (arrow.kind !== 'arrow' || gone.has(arrow.id)) continue;
-
-      const loose = ARROW_SIDES.filter((side) => {
-        const end = arrow[side];
-
-        return isBoundArrowEnd(end) && gone.has(end.shape);
-      });
-      const drawn =
-        loose.length > 0 ? resolveBoardArrow(arrow, targetOnBoard) : null;
-
-      if (!drawn) continue;
-      setProps(
-        tx,
-        arrow.key,
-        Object.fromEntries(
-          loose.map((side) => [side, { ...arrow[side], ...drawn[side] }])
-        )
+function remove(target: Target, ids: readonly string[], release = false) {
+  return mutate(
+    target,
+    ids,
+    (tx, { editor, members, types }, root, group, gone) => {
+      if (release && group[0].kind !== 'frame') return false;
+      const all = members.membersIn(root);
+      const removed = new Map(group.map((entry) => [entry.id, entry]));
+      const frames = new Set(
+        group.filter((e) => e.kind === 'frame').map((e) => e.id)
       );
+      for (const entry of all) {
+        if (
+          entry.kind !== 'shape' ||
+          !entry.frame ||
+          !frames.has(entry.frame)
+        ) {
+          continue;
+        }
+        if (release) setProps(tx, entry.key, { place: entry.place });
+        else {
+          gone.add(entry.id);
+          removed.set(entry.id, entry);
+        }
+      }
+      const targetOf = boardTargetsOn(members.member, root, (member) =>
+        lentBoardSizeFor(editor, root, member, types.text())
+      );
+      for (const arrow of all) {
+        if (arrow.kind !== 'arrow' || gone.has(arrow.id)) continue;
+        const loose = ARROW_SIDES.filter((side) => {
+          const end = arrow[side];
+          return isBoundArrowEnd(end) && gone.has(end.shape);
+        });
+        if (!loose.length) continue;
+        const drawn = resolveBoardArrow(arrow, targetOf);
+        setProps(
+          tx,
+          arrow.key,
+          Object.fromEntries(
+            loose.map((side) => [side, { ...arrow[side], ...drawn[side] }])
+          )
+        );
+      }
+      for (const entry of [...removed.values()].sort(
+        (a, b) => b.path[0] - a.path[0]
+      )) {
+        removeNode(tx, entry.key);
+      }
+      return true;
     }
-  }
-
-  for (const [, list] of groups) {
-    const sorted = list.sort((a, b) => b.path[0] - a.path[0]);
-    for (const entry of sorted) {
-      removeNode(tx, entry.key);
-    }
-  }
-};
+  );
+}
 
 /** Resolves the drawn start and end coordinates of board arrow `id` on `editor`. */
 export const boardArrowEnds = (
   editor: Editor,
   id: string
-): BoardArrowEnds | null => {
-  const { members, types } = boardContext(editor);
-
-  const heights = pictureBoardHeightsOf(editor);
-
-  return members.arrowEnds(
-    id,
-    heights
-      ? (member) => resolvePictureBoardSize(member, heights, types.text())
-      : undefined
-  );
-};
+): BoardArrowEnds | null => boardContext(editor).members.arrowEnds(id);
 
 /** Looks up a board member (shape, frame, or arrow) by `shapeId` on `target`. */
 export const boardShape = (
-  target: Editor | Transaction,
+  target: Target,
   id: string
 ): BoardMemberEntry | null => {
   const { editor, tx } = resolveBoardTarget(target);
-  const { members, types } = boardContext(editor, tx);
-  const entry = members.member(id);
-
-  return entry && !tx
-    ? sized(types, entry, pictureBoardHeightsOf(editor))
-    : entry;
+  return boardContext(editor, tx).members.member(id);
 };
 
 /** Lists all members belonging to `board` (key or root name) on `target`. */
 export const boardShapes = (
-  target: Editor | Transaction,
+  target: Target,
   board: NodeKey | string
 ): BoardMemberEntry[] => {
   const { editor, tx } = resolveBoardTarget(target);
-  const { members, types } = boardContext(editor, tx);
-  const entries = boardShapesOf(tx ?? editor, members, board);
-  const heights = tx ? undefined : pictureBoardHeightsOf(editor);
-
-  return heights
-    ? entries.map((entry) => sized(types, entry, heights))
-    : entries;
+  const root = boardShapesRootOf(target, board);
+  return root ? boardContext(editor, tx).members.membersIn(root) : [];
 };
 
 /** Builds a closed transferable `Slice` containing the board shapes with `ids` on `editor`. */
@@ -272,55 +272,7 @@ export const boardSlice = (
     return null;
   }
 
-  const frames = new Set(
-    found.flatMap((entry) => (entry.kind === 'frame' ? [entry.id] : []))
-  );
-  const pickedIds = new Set(found.map(({ id }) => id));
-  const held =
-    frames.size > 0
-      ? members
-          .membersIn(root)
-          .filter(
-            (entry) =>
-              entry.kind === 'shape' &&
-              entry.frame !== undefined &&
-              frames.has(entry.frame) &&
-              !pickedIds.has(entry.id)
-          )
-      : [];
-  const sources =
-    held.length > 0
-      ? [...found, ...held].toSorted((a, b) => a.path[0] - b.path[0])
-      : found;
-  const roots: Record<string, readonly NodeJSON[]> = Object.create(null);
-  const collect = (node: NodeJSON) => {
-    if (!isElementNode(node)) return;
-    for (const childRoot of Object.values(node.childRoots ?? {})) {
-      if (!childRoot || Object.hasOwn(roots, childRoot)) continue;
-      const children = boardRootChildren(editor, childRoot);
-      roots[childRoot] = children;
-      children.forEach(collect);
-    }
-    node.children.forEach(collect);
-  };
-  const content = sources.map(({ node }) => node);
-  content.forEach(collect);
-  const base: Slice = {
-    openEnd: 0,
-    openStart: 0,
-    value: {
-      children: content,
-      ...(Object.keys(roots).length ? { roots } : {}),
-    },
-  };
-
-  return withSourcePaintOrder(
-    base,
-    content,
-    sources,
-    members.arrowEnds,
-    resolvedTypes
-  );
+  return copyBoardMembers(editor, members, resolvedTypes, found, root);
 };
 
 /** Computes the rendered SVG stroke outline path for board stroke shape `id` on `editor`. */
@@ -343,9 +295,9 @@ export const boardStrokePath = (
 
 /** Inserts a new board block and its exclusive shapes root into `target` and returns its node key. */
 export const boardInsert = (
-  target: Editor | Transaction,
-  props?: Readonly<{ height?: number; id?: string; [key: string]: unknown }>,
-  opts?: Readonly<{ at?: readonly number[]; root?: string; select?: boolean }>
+  target: Target,
+  props?: BoardProps,
+  opts?: InsertOptions
 ): NodeKey | null =>
   writeBoard(
     target,
@@ -401,9 +353,9 @@ export const boardInsert = (
 
 /** Inserts copies of board shapes from `slice` onto `options.board` on `target`, returning fresh shape IDs. */
 export const boardInsertCopy = (
-  target: Editor | Transaction,
+  target: Target,
   slice: Slice,
-  options: Readonly<{ board: NodeKey | string; place?: BoardPlace }>
+  options: CopyDestination
 ): string[] | undefined =>
   writeBoard(
     target,
@@ -416,14 +368,12 @@ export const boardInsertCopy = (
 
       if (!root || !shapes) return undefined;
 
-      const positioned = place
-        ? moveShapesTo(shapes, place, resolvedTypes)
-        : shapes;
       const landed = placeShapeCopies(
-        positioned,
+        shapes,
         members.membersIn(root),
         members.arrowEnds,
-        resolvedTypes
+        resolvedTypes,
+        place
       );
       const count = boardRootEntries(tx, root).length;
 
@@ -477,226 +427,126 @@ export const boardInsertCopy = (
     undefined
   );
 
-/** Translates the board members identified by `ids` by `delta` on `target`. */
-export const boardMove = (
-  target: Editor | Transaction,
+/** Translate shapes and the origins of the frames they carry. */
+export function boardMove(
+  target: Target,
   ids: readonly string[],
   delta: BoardPlace
-): boolean =>
-  writeBoard(
-    target,
-    (editor, tx) => {
-      const { members } = boardContext(editor, tx);
-      const shift = ({ x, y }: BoardPlace) => ({
-        x: x + delta.x,
-        y: y + delta.y,
-      });
-      const entries = entriesOf(members, ids);
-
-      if (entries.length === 0) return false;
-      const moved = new Set(
-        entries.flatMap((entry) => (entry.kind === 'frame' ? [entry.id] : []))
+) {
+  const shift = ({ x, y }: BoardPlace) => ({ x: x + delta.x, y: y + delta.y });
+  return mutate(target, ids, (tx, { members }, root, group, selected) => {
+    const frames = members
+      .framesIn(root)
+      .map((frame) =>
+        selected.has(frame.id)
+          ? { ...frame, origin: shift(frame.origin), place: shift(frame.place) }
+          : frame
       );
-      const framesAfter = new Map(
-        [...new Set(entries.map(({ root }) => root))].map((root) => [
-          root,
-          members.framesIn(root).map((frame) =>
-            moved.has(frame.id)
-              ? {
-                  ...frame,
-                  origin: shift(frame.origin),
-                  place: shift(frame.place),
-                }
-              : frame
-          ),
-        ])
-      );
-
-      for (const entry of entries) {
-        if (entry.kind === 'frame') {
-          setProps(tx, entry.key, {
-            place: {
-              ...shift(entry.place),
-              origin: shift(entry.origin),
-            },
+    const targetOf = boardTargetsOn(members.member, root);
+    for (const entry of group) {
+      const { key } = entry;
+      if (entry.kind === 'frame') {
+        setProps(tx, key, {
+          place: { ...shift(entry.place), origin: shift(entry.origin) },
+        });
+      } else if (entry.kind === 'shape') {
+        if (!entry.frame || !selected.has(entry.frame)) {
+          setProps(tx, key, {
+            place: reparent(entry, frames, shift(entry.place)),
           });
-        } else if (entry.kind === 'shape') {
-          if (entry.frame !== undefined && moved.has(entry.frame)) continue;
-          const current = entry.node.place as BoardShapePlace | undefined;
-
-          setProps(tx, entry.key, {
-            place: placeAmong(
-              framesAfter.get(entry.root) ?? [],
-              { place: shift(entry.place), size: entry.size },
-              { current: isBoardShapePlace(current) ? current : undefined }
-            ),
-          });
-        } else {
-          const targetOnBoard = boardTargetsOn(members.member, entry.root);
-          const ends = Object.fromEntries(
-            ARROW_SIDES.flatMap((side) => {
-              const end = entry[side];
-
-              return isBoundArrowEnd(end) && targetOnBoard(end.shape)
-                ? []
-                : [[side, { ...end, ...shift(end) }]];
-            })
-          );
-
-          if (Object.keys(ends).length > 0) {
-            setProps(tx, entry.key, ends);
-          }
         }
+      } else {
+        const loose = ARROW_SIDES.flatMap((side) => {
+          const end = entry[side];
+          return isBoundArrowEnd(end) && targetOf(end.shape)
+            ? []
+            : [[side, { ...end, ...shift(end) }]];
+        });
+        if (loose.length) setProps(tx, key, Object.fromEntries(loose));
       }
+    }
+    return true;
+  });
+}
 
-      return true;
-    },
-    false
-  );
+/** Remove shapes and the contents of selected frames. */
+export const boardRemove = (target: Target, ids: readonly string[]) =>
+  remove(target, ids);
 
-/** Removes the board members identified by `ids` (and any shapes held by removed frames) on `target`. */
-export const boardRemove = (
-  target: Editor | Transaction,
-  ids: readonly string[]
-): boolean =>
-  writeBoard(
-    target,
-    (editor, tx) => {
-      const { members, types } = boardContext(editor, tx);
-      const removed = entriesOf(members, ids);
+/** Release the contents in board coordinates and remove the frame. */
+export const boardRemoveFrame = (target: Target, frameId: string) =>
+  remove(target, [frameId], true);
 
-      if (removed.length === 0) return false;
-      const held = removed.flatMap((entry) =>
-        entry.kind === 'frame' ? membersOf(members, entry) : []
-      );
-
-      removeEntries(editor, tx, members, types, [
-        ...new Map(
-          [...removed, ...held].map((entry) => [entry.id, entry])
-        ).values(),
-      ]);
-
-      return true;
-    },
-    false
-  );
-
-/** Removes board frame `frameId` on `target` while releasing its held shapes to board coordinates. */
-export const boardRemoveFrame = (
-  target: Editor | Transaction,
-  frameId: string
-): boolean =>
-  writeBoard(
-    target,
-    (editor, tx) => {
-      const { members, types } = boardContext(editor, tx);
-      const frame = members.member(frameId);
-
-      if (frame?.kind !== 'frame') return false;
-      for (const member of membersOf(members, frame)) {
-        setProps(tx, member.key, { place: member.place });
-      }
-      removeEntries(editor, tx, members, types, [frame]);
-
-      return true;
-    },
-    false
-  );
-
-/** Resizes (and optionally repositions) board member `id` to `rect` on `target`. */
-export const boardResize = (
-  target: Editor | Transaction,
-  id: string,
-  rect: Readonly<{
-    height: number;
-    width: number;
-    x?: number;
-    y?: number;
-  }>
-): boolean =>
-  writeBoard(
+/** Resize and optionally reposition one member. */
+export function boardResize(target: Target, id: string, rect: ResizeBox) {
+  return writeBoard(
     target,
     (editor, tx) => {
       const { members, types } = boardContext(editor, tx);
       const entry = members.member(id);
-
       if (!entry || entry.kind === 'arrow') return false;
-      const box = {
-        place: { x: rect.x ?? entry.place.x, y: rect.y ?? entry.place.y },
-        size: { height: rect.height, width: rect.width },
-      };
-
+      const { node, root, key } = entry;
+      const place = { x: rect.x ?? entry.place.x, y: rect.y ?? entry.place.y };
+      const size =
+        entry.kind === 'shape' && node.type === types.image()
+          ? flooredSizeKeepingRatio(entry.size, 'width', rect.width)
+          : { height: rect.height, width: rect.width };
       if (entry.kind === 'shape') {
-        const shape = keepsBoardRatio(editor)(entry.node)
-          ? {
-              ...box,
-              size: flooredSizeKeepingRatio(entry.size, 'width', rect.width),
-            }
-          : box;
-        const current = entry.node.place as BoardShapePlace | undefined;
-
-        setProps(tx, entry.key, {
-          ...(isAutoSizeBoardText(entry.node, types.text())
+        setProps(tx, key, {
+          ...(isAutoSizeBoardText(node, types.text())
             ? { autoSize: false }
             : {}),
-          place: placeAmong(members.framesIn(entry.root), shape, {
-            current: isBoardShapePlace(current) ? current : undefined,
-          }),
-          size: shape.size,
+          place: reparent(entry, members.framesIn(root), place, size),
+          size,
         });
-
-        return true;
-      }
-
-      setProps(tx, entry.key, {
-        place: { ...box.place, origin: entry.origin },
-        size: box.size,
-      });
-      for (const member of membersOf(members, entry)) {
-        if (!boxesOverlap(box, member)) {
-          setProps(tx, member.key, { place: member.place });
+      } else {
+        setProps(tx, key, { place: { ...place, origin: entry.origin }, size });
+        for (const member of members.membersIn(root)) {
+          if (
+            member.kind === 'shape' &&
+            member.frame === id &&
+            !boxesOverlap({ place, size }, member)
+          ) {
+            setProps(tx, member.key, { place: member.place });
+          }
         }
       }
-
       return true;
     },
     false
   );
+}
 
-/** Reorders the z-index stacking order of board members `ids` in `direction` on `target`. */
-export const boardRestack = (
-  target: Editor | Transaction,
+/** Change stacking order within each paint layer. */
+export function boardRestack(
+  target: Target,
   ids: readonly string[],
   direction: BoardRestackDirection
-): boolean =>
-  writeBoard(
+) {
+  return mutate(
     target,
-    (editor, tx) => {
-      const { members, resolvedTypes } = boardContext(editor, tx);
+    ids,
+    (tx, { members, resolvedTypes }, root, _, selected) => {
+      const order = members
+        .membersIn(root)
+        .map((entry) => ({
+          ...paintKeyOf(entry, resolvedTypes.frame),
+          key: entry.key,
+        }))
+        .sort(paintOrder);
       let changed = false;
-      for (const [root, group] of byRoot(entriesOf(members, ids))) {
-        const targetIds = new Set(group.map((entry) => entry.id));
-        const order = members
-          .membersIn(root)
-          .map((member) => ({
-            ...paintKeyOf(member, resolvedTypes.frame),
-            key: member.key,
-          }))
-          .sort(paintOrder);
-
-        for (const layer of [0, 1] as const) {
-          for (const [{ key }, zIndex] of restackKeys(
-            order.filter((member) => member.layer === layer),
-            targetIds,
-            direction
-          )) {
-            setProps(tx, key, { zIndex });
-            changed = true;
-          }
+      for (const layer of [0, 1]) {
+        const group = order.filter((item) => item.layer === layer);
+        for (const [{ key }, zIndex] of restackKeys(
+          group,
+          selected,
+          direction
+        )) {
+          setProps(tx, key, { zIndex });
+          changed = true;
         }
       }
-
       return changed;
-    },
-    false
+    }
   );
+}

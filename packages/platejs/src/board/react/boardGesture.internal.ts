@@ -1,19 +1,15 @@
-import {
-  type BoardArrowEndInput,
-  boardArrowInsert,
-  type BoardPlace,
-  boardStrokeInsert,
-} from '..';
+import type { BoardPlace } from '..';
 import type { NodeKey } from '../../core';
+import { type SnapGuide, PenTrack, simulatedPressure } from '../../spatial';
 import type { BoardShapeLayout } from '../boardIndex.internal';
-import { type BoardInkPoint, boardStrokePen } from '../boardStroke.internal';
+import { boardStrokePen, drawStroke } from '../boardStroke.internal';
 import { boardTypesOf } from '../boardTypes.internal';
 import {
   type BoardBox,
-  type BoardBoxModifiers,
-  type BoardCorner,
   CORNERS_CLOCKWISE,
   draggedBox,
+  snapMove,
+  snapResize,
   holds,
   resized,
   sameBox,
@@ -22,156 +18,118 @@ import {
 } from '../lib/boardBounds.internal';
 import { arrowEndOn, BOARD_PLACE_SIZE } from '../lib/boardPick.internal';
 import {
-  type BoardGuide,
-  snapMove,
-  snapResize,
-} from '../lib/boardSnap.internal';
-import {
-  addPenPoint,
-  drawPen,
-  extendPen,
-  type PenGesture,
-} from './boardPen.internal';
-import {
   applyResizePreview,
   drawGuides,
-  drawnNoteHeight,
   elementOf,
   hostOf,
-  placedAndDrawn,
   placeElement,
-  placeShape,
   previewArrowLine,
   previewCopy,
   previewGuides,
   previewPlaceOutline,
   previewSelectBox,
   previewStroke,
+  resizeBoxes,
   restoreResizeElement,
-  setResizeTextWrap,
 } from './boardPreview.internal';
-import type {
-  BoardPlaceTool,
-  BoardStyle,
-  BoardViewCore,
-} from './boardViewTypes.internal';
+import type { BoardViewCore } from './boardViewTypes.internal';
 import { activeElementOf } from './boardVoice.internal';
 import {
   isDOMElement,
+  listen,
   isDOMNode,
   SHAPES_EDITABLE,
 } from './boardWindow.internal';
 
-type Gesture = Readonly<{ pointerId: number }> & { pointer: BoardPlace } & (
-    | {
-        kind: 'arrow';
-        from: BoardPlace;
-        line: SVGLineElement;
-        press: BoardPlace;
-        start: BoardArrowEndInput;
-        style: BoardStyle;
-      }
-    | {
-        kind: 'box';
-        base: readonly NodeKey[];
-        from: BoardPlace;
-        outline: HTMLElement;
-      }
-    | {
-        kind: 'erase';
-      }
-    | {
-        kind: 'place';
-        from: BoardPlace;
-        modifiers: BoardBoxModifiers;
-        outline: HTMLElement;
-        press: BoardPlace;
-        style: BoardStyle;
-        tool: BoardPlaceTool;
-      }
-    | {
-        kind: 'move';
-        carried: ReadonlySet<string>;
-        copied: BoardBox | null;
-        copy: boolean;
-        delta: BoardPlace;
-        elements: readonly HTMLElement[];
-        free: boolean;
-        grab: BoardPlace;
-        guides: SVGSVGElement;
-        ids: readonly string[];
-        left: boolean;
-        press: BoardPlace;
-      }
-    | PenGesture
-    | {
-        kind: 'pan';
-      }
-    | {
-        kind: 'resize';
-        corner: BoardCorner;
-        element: HTMLElement;
-        free: boolean;
-        grab: BoardPlace;
-        guides: SVGSVGElement;
-        id: string;
-        keepsRatio: boolean;
-        lastAt: BoardPlace;
-        left: boolean;
-        modifiers: BoardBoxModifiers;
-        textFit: boolean;
-        placed: BoardBox;
-        press: BoardPlace;
-        start: BoardBox;
-      }
-  );
-
-const CLICK_SLOP_PX = 8;
-const MOVED_EPS = 1e-6;
-
-const MODIFIER_KEYS: ReadonlySet<string> = new Set([
-  'Alt',
-  'Control',
-  'Meta',
-  'Shift',
-]);
-
-const dragged = (press: BoardPlace, pointer: BoardPlace) =>
-  Math.hypot(pointer.x - press.x, pointer.y - press.y) >= CLICK_SLOP_PX;
-
-const NOTHING: ReadonlySet<string> = new Set();
-
-const modifiersOf = (
-  event: KeyboardEvent | PointerEvent
-): BoardBoxModifiers => ({ center: event.altKey, keepRatio: event.shiftKey });
-
-const placedBox = (
-  {
-    from,
-    modifiers,
-    pointer,
-    press,
-    tool,
-  }: Extract<Gesture, { kind: 'place' }>,
-  at: BoardPlace
-): BoardBox => {
-  if (dragged(press, pointer)) return draggedBox(from, at, modifiers);
-
-  const { height, width } = BOARD_PLACE_SIZE[tool];
-
-  return {
-    height,
-    width,
-    x: tool === 'text' ? at.x : at.x - width / 2,
-    y: at.y - height / 2,
-  };
+type StateNode = {
+  kind: 'box' | 'move' | 'resize' | 'pan' | 'pen' | 'erase' | 'arrow' | 'place';
+  move?: (event: PointerEvent, previous: BoardPlace) => void;
+  follow?: () => void;
+  finish?: () => void;
+  exit?: () => void;
+  writable?: () => boolean;
 };
 
-/**
- * The board's pointer gestures on `host`: pan, the selection box, move, copy
- * drag, resize, the pen's line, the eraser and the other tools' drags, each
- * previewed with no write and committed once on release.
- */
+const client = ({ clientX: x, clientY: y }: PointerEvent) => ({ x, y });
+const dragged = (a: BoardPlace, b: BoardPlace) =>
+  Math.hypot(a.x - b.x, a.y - b.y) >= 8;
+const modifiersOf = (e: PointerEvent | KeyboardEvent) => ({
+  center: e.altKey,
+  keepRatio: e.shiftKey,
+});
+const pressure = (e: PointerEvent, fallback: number) =>
+  e.pointerType === 'pen' ? Math.max(0, Math.min(1, e.pressure)) : fallback;
+function penStroke(
+  core: BoardViewCore,
+  event: PointerEvent,
+  start: BoardPlace,
+  path: SVGPathElement
+): StateNode {
+  const style = core.penStyle();
+  const width = style.strokeWidth ?? 'm';
+  const { size } = boardStrokePen(width);
+  const track = new PenTrack();
+  track.push([start.x, start.y, pressure(event, 0.5)]);
+  const paint = () =>
+    path.setAttribute('d', drawStroke(track.points(), width, false));
+  paint();
+  let straight: ReturnType<typeof track.mark> | undefined;
+  let heading: number | undefined;
+  function extend(e: PointerEvent) {
+    if (!e.shiftKey) {
+      straight = undefined;
+      heading = undefined;
+      const batch = e.getCoalescedEvents?.();
+      for (const sample of batch?.length ? batch : [e]) {
+        const { last } = track;
+        if (!last) continue;
+        const { x, y } = core.boardPointAt(client(sample));
+        const distance = Math.hypot(x - last[0], y - last[1]);
+        if (!distance) continue;
+        track.push([
+          x,
+          y,
+          pressure(sample, simulatedPressure(last[2], distance, size)),
+        ]);
+      }
+      return;
+    }
+    straight ??= track.mark();
+    const anchor = straight.last;
+    if (!anchor) return;
+    const at = core.boardPointAt(client(e));
+    const dx = at.x - anchor[0];
+    const dy = at.y - anchor[1];
+    if (heading === undefined) {
+      if (Math.hypot(dx, dy) * core.state().camera.zoom < 16) return;
+      const step = Math.PI / 4;
+      heading = Math.round(Math.atan2(dy, dx) / step) * step;
+    }
+    const x = Math.cos(heading);
+    const y = Math.sin(heading);
+    const length = Math.max(0, dx * x + dy * y);
+    const steps = Math.ceil(length / Math.max(3, size / 2));
+    track.rewind(straight);
+    for (let i = 1; i <= steps; i++) {
+      const d = (length * i) / steps;
+      track.push([
+        anchor[0] + x * d,
+        anchor[1] + y * d,
+        pressure(e, anchor[2]),
+      ]);
+    }
+  }
+  return {
+    kind: 'pen',
+    move(e) {
+      extend(e);
+      paint();
+    },
+    exit: () => path.ownerSVGElement?.remove(),
+    finish: () => core.stroke(track.points(), style),
+  };
+}
+const NOTHING = new Set<string>();
 export const attachBoardGestures = (
   host: HTMLElement,
   core: BoardViewCore,
@@ -180,39 +138,74 @@ export const attachBoardGestures = (
   const { index } = core;
   const previewRank = () => index.entries().length + 1;
 
-  let gesture: Gesture | null = null;
-  let free: (() => void) | null = null;
-  let swallowClick = false;
+  let active: StateNode | null = null;
+  let pointerId: number | undefined;
+  let pointer: BoardPlace;
+  let modifiers = { center: false, keepRatio: false };
+  let free = false;
+  let leave: (() => void) | undefined;
   let clicker: number | undefined;
+  let swallow: number | undefined;
   let pressed: BoardShapeLayout | undefined;
   let lastPress: 'blocked' | 'empty' | 'shape' | undefined;
-
-  // Both client points go through the current camera, so a pan mid-drag
-  // cannot stretch the segment across the board.
-  const erase = (from: BoardPlace, to: BoardPlace) => {
-    core.markErasing(
-      core
-        .shapesAlong(core.boardPointAt(from), core.boardPointAt(to))
-        .filter((id) => {
-          const layout = index.byId(id);
-
-          return !!layout && core.shapeWritable(layout.key);
-        })
-    );
+  const writable = (id: string) => {
+    const shape = index.byId(id);
+    return !!shape && core.shapeWritable(shape.key);
   };
-
-  const pan = (pointer: BoardPlace, pointerId: number): Gesture => ({
+  function exit(commit = false, releaseCapture = true) {
+    const state = active;
+    if (!state) return;
+    active = null;
+    const captured = pointerId;
+    if (releaseCapture) pointerId = undefined;
+    leave?.();
+    leave = undefined;
+    core.voice.release();
+    try {
+      if (commit) state.finish?.();
+    } finally {
+      state.exit?.();
+      index.clearPreview();
+      if (
+        releaseCapture &&
+        captured !== undefined &&
+        host.hasPointerCapture?.(captured)
+      ) {
+        host.releasePointerCapture(captured);
+      }
+    }
+  }
+  function enter(next: StateNode) {
+    const { kind } = next;
+    const draws =
+      kind === 'erase' ||
+      kind === 'arrow' ||
+      kind === 'pen' ||
+      kind === 'place';
+    leave = core.replaceInteraction({
+      cancel: () => exit(false, false),
+      kind: draws ? 'draw' : 'drag',
+    });
+    active = next;
+    core.voice.hold(kind === 'box');
+  }
+  const atPointer = () => core.boardPointAt(pointer);
+  const pan: StateNode = {
     kind: 'pan',
-    pointer,
-    pointerId,
-  });
-
-  const placeAtModel = (element: HTMLElement, id: string) => {
-    const box = index.storedBoxOf(id);
-
-    if (box) placeShape(element, box);
+    move: (_, previous) => {
+      const { camera } = core.state();
+      core.setCamera({
+        ...camera,
+        x: camera.x - (pointer.x - previous.x) / camera.zoom,
+        y: camera.y - (pointer.y - previous.y) / camera.zoom,
+      });
+    },
   };
-
+  const erase = (from: BoardPlace) =>
+    core.markErasing(
+      core.shapesAlong(core.boardPointAt(from), atPointer()).filter(writable)
+    );
+  const arrowEndAt = (at: BoardPlace) => arrowEndOn(at, core.shapeAt(at));
   const heldBox = (ids: Iterable<string>, includeArrows = false) =>
     unionOf(
       [...ids].flatMap((id) => {
@@ -228,343 +221,6 @@ export const attachBoardGestures = (
     if (keys.length > 0) core.select(keys);
     else core.deselectOnBoard();
     core.voice.hold(true);
-  };
-
-  const follow = () => {
-    if (
-      !gesture ||
-      gesture.kind === 'erase' ||
-      gesture.kind === 'pan' ||
-      gesture.kind === 'pen'
-    ) {
-      return;
-    }
-
-    const at = core.boardPointAt(gesture.pointer);
-
-    if (gesture.kind === 'box') {
-      const span = spanOf({ end: at, start: gesture.from });
-      const keys = new Set(gesture.base.filter((key) => index.layout(key)));
-
-      placeElement(gesture.outline, span);
-      for (const key of index.search(span)) {
-        const layout = index.layout(key);
-
-        if (layout && holds(span, layout.box)) keys.add(key);
-      }
-
-      const selected = core.selectedShapes();
-
-      if (
-        keys.size !== selected.length ||
-        selected.some(({ key }) => !keys.has(key))
-      ) {
-        pick([...keys]);
-      }
-
-      return;
-    }
-
-    if (gesture.kind === 'arrow') {
-      gesture.line.setAttribute('x2', String(at.x));
-      gesture.line.setAttribute('y2', String(at.y));
-
-      return;
-    }
-
-    if (gesture.kind === 'place') {
-      placeElement(
-        gesture.outline,
-        dragged(gesture.press, gesture.pointer)
-          ? placedBox(gesture, at)
-          : { ...gesture.from, height: 0, width: 0 }
-      );
-
-      return;
-    }
-
-    const dx = at.x - gesture.grab.x;
-    const dy = at.y - gesture.grab.y;
-
-    if (gesture.kind === 'move') {
-      const { carried, copied, copy } = gesture;
-
-      gesture.left ||= dragged(gesture.press, gesture.pointer);
-
-      const raw = gesture.left ? { x: dx, y: dy } : { x: 0, y: 0 };
-      const held = copy ? copied : heldBox(gesture.ids);
-      const { zoom } = core.state().camera;
-      const { delta, guides } =
-        gesture.left && !gesture.free && held
-          ? snapMove(held, raw, {
-              boxesIn: (area) =>
-                index.snapTargets(area, copy ? NOTHING : carried),
-              view: core.viewBox(),
-              zoom,
-            })
-          : { delta: raw, guides: [] };
-
-      gesture.delta = delta;
-      drawGuides(gesture.guides, guides, zoom);
-      for (const shape of gesture.elements) {
-        shape.style.translate = `${delta.x}px ${delta.y}px`;
-      }
-      if (!copy) {
-        index.previewArrows(
-          [...carried],
-          (id) => {
-            const box = carried.has(id) ? index.byId(id)?.box : undefined;
-
-            return box && { ...box, x: box.x + delta.x, y: box.y + delta.y };
-          },
-          delta
-        );
-      }
-    } else {
-      const { corner, element, id, keepsRatio, start, textFit } = gesture;
-      const autoWidth = index.placementOf(id)?.grow === 'both';
-      const modifiers = keepsRatio
-        ? { ...gesture.modifiers, keepRatio: true }
-        : gesture.modifiers;
-
-      gesture.left ||= dragged(gesture.press, gesture.pointer);
-
-      const { zoom } = core.state().camera;
-      const moved =
-        gesture.left && (Math.abs(dx) > MOVED_EPS || Math.abs(dy) > MOVED_EPS);
-
-      gesture.lastAt = at;
-      if (!moved) {
-        gesture.placed = start;
-        drawGuides(gesture.guides, [], zoom);
-        setResizeTextWrap(element, false, autoWidth);
-        placeAtModel(element, id);
-        index.clearPreview();
-
-        return;
-      }
-
-      const field = {
-        boxesIn: (area: BoardBox) => index.snapTargets(area, new Set([id])),
-        view: core.viewBox(),
-        zoom,
-      };
-      let placed: BoardBox;
-      let drawn: BoardBox;
-      let guides: readonly BoardGuide[] = [];
-
-      if (textFit) {
-        setResizeTextWrap(element, true, autoWidth);
-        const anchor = {
-          bottom: start.y + start.height,
-          centerY: start.y + start.height / 2,
-        };
-        let lastRect: BoardBox | null = null;
-        let lastBoxes: Readonly<{ drawn: BoardBox; placed: BoardBox }> | null =
-          null;
-        const measureNote = (box: BoardBox) => {
-          if (lastRect && lastBoxes && sameBox(box, lastRect)) {
-            return lastBoxes;
-          }
-          placeShape(element, box);
-          lastRect = box;
-          lastBoxes = placedAndDrawn(
-            box,
-            anchor,
-            corner,
-            modifiers.center,
-            drawnNoteHeight(element, box.height, zoom)
-          );
-
-          return lastBoxes;
-        };
-        let boxes = measureNote(resized(start, corner, dx, dy, modifiers));
-
-        if (!gesture.free) {
-          const drawnBox = (rect: BoardBox) => measureNote(rect).drawn;
-          const snap = (lockY: boolean) => {
-            const result = snapResize(
-              start,
-              corner,
-              { x: dx, y: dy },
-              modifiers,
-              field,
-              { drawnBox, lockY }
-            );
-
-            return { boxes: measureNote(result.rect), guides: result.guides };
-          };
-          const locked = boxes.drawn.height > boxes.placed.height;
-          const first = snap(locked);
-          const firstLocked =
-            first.boxes.drawn.height > first.boxes.placed.height;
-
-          if (firstLocked === locked) {
-            ({ boxes, guides } = first);
-          } else if (firstLocked) {
-            ({ boxes, guides } = snap(true));
-          } else {
-            const unlocked = snap(false);
-
-            ({ boxes, guides } =
-              unlocked.boxes.drawn.height > unlocked.boxes.placed.height
-                ? first
-                : unlocked);
-          }
-        }
-        ({ drawn, placed } = boxes);
-      } else {
-        const snapped = gesture.free
-          ? null
-          : snapResize(start, corner, { x: dx, y: dy }, modifiers, field);
-
-        placed = snapped?.rect ?? resized(start, corner, dx, dy, modifiers);
-        drawn = placed;
-        guides = snapped?.guides ?? [];
-      }
-
-      gesture.placed = placed;
-      drawGuides(gesture.guides, guides, zoom);
-      if (sameBox(placed, start)) {
-        restoreResizeElement(index, id, element);
-        index.clearPreview();
-
-        return;
-      }
-      applyResizePreview(index, id, placed, drawn, element);
-    }
-  };
-
-  const cancel = () => {
-    const done = gesture;
-
-    if (!done) return false;
-    gesture = null;
-    free?.();
-    core.voice.release();
-    if (done.kind === 'move') {
-      done.guides.remove();
-      for (const shape of done.elements) {
-        if (done.copy) shape.remove();
-        else shape.style.translate = '';
-      }
-    } else if (done.kind === 'resize') {
-      done.guides.remove();
-      restoreResizeElement(index, done.id, done.element);
-    } else if (done.kind === 'arrow') {
-      done.line.ownerSVGElement?.remove();
-    } else if (done.kind === 'box' || done.kind === 'place') {
-      done.outline.remove();
-    } else if (done.kind === 'pen') {
-      done.path.ownerSVGElement?.remove();
-    } else if (done.kind === 'erase') {
-      core.clearErasing();
-    }
-    index.clearPreview();
-
-    return true;
-  };
-
-  const arrowEndAt = (at: BoardPlace) => arrowEndOn(at, core.shapeAt(at));
-
-  const release = () => {
-    const done = gesture;
-
-    if (!done || done.kind === 'pan') {
-      gesture = null;
-      free?.();
-      core.voice.release();
-
-      return;
-    }
-
-    if (done.kind === 'resize' && !sameBox(done.placed, done.start)) {
-      gesture = null;
-      free?.();
-      core.voice.release();
-      done.guides.remove();
-      core.commit({ id: done.id, kind: 'resize', rect: done.placed });
-      restoreResizeElement(index, done.id, done.element);
-      index.clearPreview();
-
-      return;
-    }
-
-    const erased = done.kind === 'erase' ? core.clearErasing() : [];
-
-    cancel();
-    if (done.kind === 'box') return;
-    if (done.kind === 'erase') {
-      index.update();
-
-      // Since the drag marked them, a shape may be gone, locked, or retyped into a frame.
-      const ids = erased.filter((id) => {
-        const layout = index.byId(id);
-
-        return (
-          !!layout &&
-          (layout.kind === 'arrow' || layout.kind === 'shape') &&
-          core.shapeWritable(layout.key)
-        );
-      });
-
-      if (ids.length > 0) core.commit({ ids, kind: 'remove' });
-
-      return;
-    }
-    if (done.kind === 'pen') {
-      core.write((tx) =>
-        boardStrokeInsert(
-          tx,
-          {
-            ...core.styleFor(boardTypesOf(core.editor).stroke(), done.style),
-            points: done.points,
-          },
-          { board: core.board }
-        )
-      );
-    } else if (done.kind === 'arrow') {
-      if (dragged(done.press, done.pointer)) {
-        const end = arrowEndAt(core.boardPointAt(done.pointer));
-
-        core.insertAndSelect((tx) =>
-          boardArrowInsert(
-            tx,
-            {
-              ...core.styleFor(boardTypesOf(core.editor).arrow(), done.style),
-              end,
-              start: done.start,
-            },
-            { board: core.board }
-          )
-        );
-      }
-    } else if (done.kind === 'place') {
-      const wasDragged = dragged(done.press, done.pointer);
-
-      core.place(done.tool, placedBox(done, core.boardPointAt(done.pointer)), {
-        ...(done.tool === 'text'
-          ? { autoSize: !wasDragged, ephemeral: !wasDragged }
-          : {}),
-        style: done.style,
-      });
-    } else if (done.kind === 'move') {
-      const { carried, copy, delta, ids, left } = done;
-
-      if (!left) return;
-      if (!copy) {
-        if (delta.x === 0 && delta.y === 0) return;
-        core.commit({ delta, ids, kind: 'move' });
-
-        return;
-      }
-
-      const box = heldBox(carried, true);
-      const slice = core.slice(ids);
-      if (slice && box) {
-        core.land(slice, { x: box.x + delta.x, y: box.y + delta.y });
-      }
-    }
   };
 
   const pressTargetAt = (
@@ -640,53 +296,38 @@ export const attachBoardGestures = (
       !!owner && index.byId(owner.dataset.boardShape ?? '')?.takesText === false
     );
   };
+
   const onPointerDown = (event: PointerEvent) => {
-    if (gesture) return;
+    if (active) return;
     pressed = undefined;
     lastPress = 'blocked';
-    swallowClick = false;
+    swallow = undefined;
+    const { button, target } = event;
     if (
-      (event.button !== 0 && event.button !== 1) ||
-      !isDOMElement(event.target)
+      (button !== 0 && button !== 1) ||
+      !isDOMElement(target) ||
+      target.closest('[data-board-toolbar], [data-editor-root-chrome-ignore]')
     ) {
       return;
     }
-    if (
-      event.target.closest(
-        '[data-board-toolbar], [data-editor-root-chrome-ignore]'
-      )
-    ) {
-      return;
-    }
-
     core.measure();
-
-    const { pointerId } = event;
-    const { tool } = core.state();
-    const pointer = { x: event.clientX, y: event.clientY };
-    const at = core.boardPointAt(pointer);
-    const handleName = event.target.closest<HTMLElement>('[data-board-handle]')
-      ?.dataset.boardHandle;
-    const handle = CORNERS_CLOCKWISE.find((corner) => corner === handleName);
-    const { element: shapeElement, shape } = pressTargetAt(
-      event.target,
-      at,
-      !!handle
-    );
+    const { tool, nextStyle: style } = core.state();
+    const press = client(event);
+    pointer = press;
+    modifiers = modifiersOf(event);
+    free = event.ctrlKey || event.metaKey;
+    const at = atPointer();
+    const name = target.closest<HTMLElement>('[data-board-handle]')?.dataset
+      .boardHandle;
+    const handle = CORNERS_CLOCKWISE.find((c) => c === name);
+    const { element, shape } = pressTargetAt(target, at, !!handle);
     const selecting = tool === 'select';
-    const typing = core.writable() && !!core.editedShape();
-    const spacePan = !typing && spaceHeld();
-
-    if (
-      selecting &&
-      event.button === 0 &&
-      !spacePan &&
-      buttonOwnsPress(event.target)
-    ) {
+    const spacePan = !(core.writable() && core.editedShape()) && spaceHeld();
+    if (selecting && button === 0 && !spacePan && buttonOwnsPress(target)) {
       return;
     }
     if (
-      event.button === 0 &&
+      !button &&
       !spacePan &&
       !handle &&
       (selecting || tool === 'text') &&
@@ -695,335 +336,358 @@ export const attachBoardGestures = (
     ) {
       pressed = shape;
       lastPress = 'shape';
-
-      const edge =
-        shapeElement && nonTextEdgeInEditedShape(shapeElement, event);
-
+      const edge = element && nonTextEdgeInEditedShape(element, event);
       if (edge) {
-        // native-override: keep text editing active and place the caret at the shape edge when clicking non-text padding
+        // native-override: keep the caret in the edited shape when its padding is pressed
         event.preventDefault();
         event.stopPropagation();
         core.edit(shape.key, edge);
       }
-
       return;
     }
-    if (event.button === 1 || tool === 'hand' || spacePan) {
+    const layer = core.zoomLayer();
+    const rank = previewRank();
+    const field = (except: ReadonlySet<string>) => ({
+      boxesIn: (area: BoardBox) => index.snapTargets(area, except),
+      view: core.viewBox(),
+      zoom: core.state().camera.zoom,
+    });
+    let moved = false;
+    const started = () => {
+      moved ||= dragged(press, pointer);
+      return moved;
+    };
+    if (button === 1 || tool === 'hand' || spacePan) {
       if (tool === 'hand' && !inOwnText(activeElementOf(host))) {
         core.focusBoard();
       }
-      gesture = pan(pointer, pointerId);
-    } else if (selecting && shapeElement && shape && handle) {
+      enter(pan);
+    } else if (selecting && element && shape && handle) {
       if (!core.shapeWritable(shape.key)) return;
       core.focusBoard();
-
-      const grow = index.placementOf(shape.id)?.grow ?? 'none';
+      const { id, keepsRatio } = shape;
+      const grow = index.placementOf(id)?.grow ?? 'none';
       const textFit = grow !== 'none';
-
-      if (textFit) core.syncTextSize(shape.id);
-
-      const start = index.byId(shape.id)?.box ?? shape.box;
-
-      gesture = {
-        corner: handle,
-        element: shapeElement,
-        free: event.ctrlKey || event.metaKey,
-        grab: at,
-        guides: previewGuides(core.zoomLayer(), previewRank()),
-        id: shape.id,
-        keepsRatio: shape.keepsRatio,
+      if (textFit) core.syncTextSize(id);
+      const start = index.byId(id)?.box ?? shape.box;
+      const lines = previewGuides(layer, rank);
+      const except = new Set([id]);
+      let placed = start;
+      const restore = () => restoreResizeElement(index, id, element);
+      enter({
         kind: 'resize',
-        lastAt: at,
-        left: false,
-        modifiers: modifiersOf(event),
-        placed: start,
-        pointer,
-        pointerId,
-        press: pointer,
-        start,
-        textFit,
-      };
-    } else if (selecting && shapeElement && shape) {
+        writable: () => writable(id),
+        follow: () => {
+          const p = atPointer();
+          const dx = p.x - at.x;
+          const dy = p.y - at.y;
+          const { zoom } = core.state().camera;
+          if (!started() || (Math.abs(dx) <= 1e-6 && Math.abs(dy) <= 1e-6)) {
+            placed = start;
+            drawGuides(lines, [], zoom);
+            restore();
+            index.clearPreview();
+            return;
+          }
+          const mods = keepsRatio
+            ? { ...modifiers, keepRatio: true }
+            : modifiers;
+          const measure = (box: BoardBox) =>
+            resizeBoxes(element, grow, box, start, handle, zoom, mods.center);
+          let boxes = measure(resized(start, handle, dx, dy, mods));
+          let guides: readonly SnapGuide[] = [];
+          if (!free) {
+            const solve = (lockY: boolean) => {
+              const snap = snapResize(
+                start,
+                handle,
+                { x: dx, y: dy },
+                mods,
+                field(except),
+                {
+                  lockY,
+                  drawnBox: textFit ? (box) => measure(box).drawn : undefined,
+                }
+              );
+              return { ...measure(snap.rect), guides: snap.guides };
+            };
+            const locked = boxes.drawn.height > boxes.placed.height;
+            let result = solve(locked);
+            if (locked !== result.drawn.height > result.placed.height) {
+              const other = solve(!locked);
+              if (!locked || other.drawn.height <= other.placed.height) {
+                result = other;
+              }
+            }
+            boxes = result;
+            ({ guides } = result);
+          }
+          ({ placed } = boxes);
+          drawGuides(lines, guides, zoom);
+          if (sameBox(placed, start)) {
+            restore();
+            index.clearPreview();
+          } else applyResizePreview(index, id, placed, boxes.drawn, element);
+        },
+        finish: () => {
+          if (!sameBox(placed, start)) {
+            core.resize(id, placed);
+          }
+        },
+        exit: () => {
+          lines.remove();
+          restore();
+        },
+      });
+    } else if (selecting && element && shape) {
       pressed = shape;
       lastPress = 'shape';
-      if (core.editedShape()?.key === shape.key) return;
-
       const selected = core.selectedShapes();
-      const held = selected.some(({ key }) => key === shape.key);
+      const held = selected.some((s) => s.key === shape.key);
       let moving = held ? selected : [shape];
-
       if (event.shiftKey) {
         moving = held ? [] : [...selected, shape];
         core.toggleSelected(shape.key);
-      } else if (held) {
-        core.focusBoard();
-      } else {
-        core.select([shape.key]);
-      }
-
-      const ids = new Set(moving.map(({ id }) => id));
+      } else if (held) core.focusBoard();
+      else core.select([shape.key]);
+      const ids = moving.map((s) => s.id);
       const carried = index.withFrameMembers(ids);
-      const copying = event.altKey;
-      const canMove =
-        ids.size > 0 &&
-        core.writable() &&
-        (copying ||
-          !core.hasLocks() ||
-          [...carried].every((id) => {
-            const layout = index.byId(id);
-
-            return !layout || core.shapeWritable(layout.key);
-          }));
-
-      if (canMove) {
+      const { altKey: copy } = event;
+      const canMove = () =>
+        copy ||
+        !core.hasLocks() ||
+        [...carried].every((id) => !index.byId(id) || writable(id));
+      if (ids.length && core.writable() && canMove()) {
         const elements = [
           ...host.querySelectorAll<HTMLElement>('[data-board-shape]'),
-        ].filter((candidate) =>
-          carried.has(candidate.dataset.boardShape ?? '')
-        );
-        const boxesOnly = (candidate: HTMLElement) =>
-          index.byId(candidate.dataset.boardShape ?? '')?.kind !== 'arrow';
-
-        gesture = {
-          carried,
-          copied: copying ? heldBox(ids) : null,
-          copy: copying,
-          delta: { x: 0, y: 0 },
-          elements: copying
-            ? elements.map((element) =>
-                previewCopy(element, core.zoomLayer(), previewRank())
+        ].filter((el) => carried.has(el.dataset.boardShape ?? ''));
+        const ghosts = copy
+          ? elements.map((el) => previewCopy(el, layer, rank))
+          : elements
+              .filter(
+                (el) =>
+                  index.byId(el.dataset.boardShape ?? '')?.kind !== 'arrow'
               )
-            : elements.filter(boxesOnly).map(hostOf),
-          free: event.ctrlKey || event.metaKey,
-          grab: at,
-          guides: previewGuides(core.zoomLayer(), previewRank()),
-          ids: [...ids],
+              .map(hostOf);
+        const copied = copy ? heldBox(ids) : null;
+        const lines = previewGuides(layer, rank);
+        let delta = { x: 0, y: 0 };
+        const shift = (box: BoardBox) => ({
+          ...box,
+          x: box.x + delta.x,
+          y: box.y + delta.y,
+        });
+        enter({
           kind: 'move',
-          left: false,
-          pointer,
-          pointerId,
-          press: pointer,
-        };
+          writable: canMove,
+          follow: () => {
+            const p = atPointer();
+            const raw = started()
+              ? { x: p.x - at.x, y: p.y - at.y }
+              : { x: 0, y: 0 };
+            const group = copy ? copied : heldBox(ids);
+            const result =
+              moved && !free && group
+                ? snapMove(group, raw, field(copy ? NOTHING : carried))
+                : { delta: raw, guides: [] };
+            ({ delta } = result);
+            drawGuides(lines, result.guides, core.state().camera.zoom);
+            for (const el of ghosts) {
+              el.style.translate = `${delta.x}px ${delta.y}px`;
+            }
+            if (!copy) {
+              index.previewArrows(
+                [...carried],
+                (id) => {
+                  const box = carried.has(id) ? index.byId(id)?.box : undefined;
+                  return box && shift(box);
+                },
+                delta
+              );
+            }
+          },
+          finish: () => {
+            if (!moved) return;
+            if (copy) {
+              const box = heldBox(carried, true);
+              const slice = core.slice(ids);
+              if (slice && box) core.land(slice, shift(box));
+            } else if (delta.x || delta.y) {
+              core.move(ids, delta);
+            }
+          },
+          exit: () => {
+            lines.remove();
+            for (const el of ghosts) {
+              if (copy) el.remove();
+              else el.style.translate = '';
+            }
+          },
+        });
       }
-    } else {
-      switch (tool) {
-        case 'arrow': {
-          if (!core.writable()) return;
-          gesture = {
-            from: at,
-            kind: 'arrow',
-            line: previewArrowLine(core.zoomLayer(), at, previewRank()),
-            pointer,
-            pointerId,
-            press: pointer,
-            start: arrowEndAt(at),
-            style: core.state().nextStyle,
-          };
-          break;
-        }
-        case 'eraser': {
-          if (!core.writable()) return;
-          core.deselectOnBoard();
-          gesture = { kind: 'erase', pointer, pointerId };
-          erase(pointer, pointer);
-          break;
-        }
-        case 'frame':
-        case 'geo':
-        case 'note':
-        case 'text': {
-          if (!core.writable()) return;
-
-          const style = core.state().nextStyle;
-
-          gesture = {
-            from: at,
-            kind: 'place',
-            modifiers: modifiersOf(event),
-            outline: previewPlaceOutline(
-              core.zoomLayer(),
-              at,
-              previewRank(),
-              tool,
-              style.geo
-            ),
-            pointer,
-            pointerId,
-            press: pointer,
-            style,
-            tool,
-          };
-          break;
-        }
-        case 'pen': {
-          if (!core.writable()) return;
-          core.deselectOnBoard();
-
-          const style = core.penStyle();
-          const strokeWidth = style.strokeWidth ?? 'm';
-          const pen = boardStrokePen(strokeWidth);
-          const points: BoardInkPoint[] = [];
-
-          addPenPoint(points, at, event, pen.size);
-          gesture = {
-            kind: 'pen',
-            path: previewStroke(core.zoomLayer(), previewRank(), {
-              opacity: style.opacity,
-              strokeColor: style.strokeColor,
-            }),
-            pointerId,
-            points,
-            pointer,
-            strokeWidth,
-            style,
-          };
-          drawPen(gesture);
-          break;
-        }
-        case 'select': {
-          if (!handle) lastPress = 'empty';
-          if (event.pointerType === 'touch') {
-            core.deselectOnBoard();
-            gesture = pan(pointer, pointerId);
-            break;
-          }
-
-          const base = event.shiftKey
-            ? core.selectedShapes().map(({ key }) => key)
-            : [];
-
-          pick(base);
-          gesture = {
-            base,
-            from: at,
-            kind: 'box',
-            outline: previewSelectBox(core.zoomLayer(), at, previewRank()),
-            pointer,
-            pointerId,
-          };
-          break;
-        }
+    } else if (selecting) {
+      if (!handle) lastPress = 'empty';
+      if (event.pointerType === 'touch') {
+        core.deselectOnBoard();
+        enter(pan);
+      } else {
+        const base = event.shiftKey
+          ? core.selectedShapes().map((s) => s.key)
+          : [];
+        pick(base);
+        const outline = previewSelectBox(layer, at, rank);
+        enter({
+          kind: 'box',
+          exit: () => outline.remove(),
+          follow: () => {
+            const span = spanOf({ start: at, end: atPointer() });
+            const keys = new Set(base.filter((key) => index.layout(key)));
+            placeElement(outline, span);
+            for (const key of index.search(span)) {
+              const layout = index.layout(key);
+              if (layout && holds(span, layout.box)) keys.add(key);
+            }
+            const selected = core.selectedShapes();
+            if (
+              keys.size !== selected.length ||
+              selected.some((s) => !keys.has(s.key))
+            ) {
+              pick([...keys]);
+            }
+          },
+        });
       }
-    }
-
-    if (gesture) {
-      const { kind } = gesture;
-
-      free = core.replaceInteraction({
-        cancel,
-        kind:
-          kind === 'arrow' ||
-          kind === 'erase' ||
-          kind === 'pen' ||
-          kind === 'place'
-            ? 'draw'
-            : 'drag',
+    } else if (!core.writable()) return;
+    else if (tool === 'pen') {
+      core.deselectOnBoard();
+      enter(
+        penStroke(core, event, at, previewStroke(layer, rank, core.penStyle()))
+      );
+    } else if (tool === 'eraser') {
+      core.deselectOnBoard();
+      erase(press);
+      enter({
+        kind: 'erase',
+        move: (_, prev) => erase(prev),
+        exit: () => core.clearErasing(),
+        finish: () => {
+          index.update();
+          const ids = core
+            .clearErasing()
+            .filter((id) => writable(id) && index.byId(id)?.kind !== 'frame');
+          if (ids.length) core.remove(ids);
+        },
       });
-      core.voice.hold(kind === 'box');
+    } else if (tool === 'arrow') {
+      const start = arrowEndAt(at);
+      const line = previewArrowLine(layer, at, rank);
+      enter({
+        kind: 'arrow',
+        exit: () => line.ownerSVGElement?.remove(),
+        follow: () => {
+          const p = atPointer();
+          line.setAttribute('x2', String(p.x));
+          line.setAttribute('y2', String(p.y));
+        },
+        finish: () => {
+          if (!dragged(press, pointer)) return;
+          const end = arrowEndAt(atPointer());
+          core.arrow(start, end, style);
+        },
+      });
+    } else {
+      const outline = previewPlaceOutline(layer, at, rank, tool, style.geo);
+      const rect = () => draggedBox(at, atPointer(), modifiers);
+      enter({
+        kind: 'place',
+        exit: () => outline.remove(),
+        follow: () =>
+          placeElement(
+            outline,
+            dragged(press, pointer) ? rect() : { ...at, width: 0, height: 0 }
+          ),
+        finish: () => {
+          const { width, height } = BOARD_PLACE_SIZE[tool];
+          const p = atPointer();
+          const drag = dragged(press, pointer);
+          const box = drag
+            ? rect()
+            : {
+                x: tool === 'text' ? p.x : p.x - width / 2,
+                y: p.y - height / 2,
+                width,
+                height,
+              };
+          core.place(tool, box, {
+            style,
+            ...(tool === 'text' ? { autoSize: !drag, ephemeral: !drag } : {}),
+          });
+        },
+      });
     }
-    // native-override: board canvas gestures own pointerdown to block native text selection, focus steal, and middle-click autoscroll
+    ({ pointerId } = event);
+    clicker = button === 0 ? pointerId : undefined;
+    // native-override: capture the gesture before the browser selects text or starts middle-button scrolling
     event.preventDefault();
     event.stopPropagation();
     host.setPointerCapture(pointerId);
-    // A middle press ends in auxclick, not click.
-    clicker = event.button === 0 ? pointerId : undefined;
   };
-  const takeModifiers = (event: KeyboardEvent | PointerEvent) => {
-    if (gesture?.kind === 'move' || gesture?.kind === 'resize') {
-      gesture.free = event.ctrlKey || event.metaKey;
-    }
-    if (gesture?.kind === 'move') return true;
-    if (gesture?.kind !== 'place' && gesture?.kind !== 'resize') return false;
-    gesture.modifiers = modifiersOf(event);
 
-    return true;
-  };
-  const owns = (event: PointerEvent) => gesture?.pointerId === event.pointerId;
-  const onPointerMove = (event: PointerEvent) => {
-    if (!gesture || !owns(event)) return;
-
-    const previous = gesture.pointer;
-
-    takeModifiers(event);
-
-    gesture.pointer = { x: event.clientX, y: event.clientY };
-    if (gesture.kind === 'pen') {
-      extendPen(core, gesture, event);
-      drawPen(gesture);
-    } else if (gesture.kind === 'erase') {
-      erase(previous, gesture.pointer);
-    } else if (gesture.kind === 'pan') {
-      const { camera } = core.state();
-      const { pointer } = gesture;
-
-      core.setCamera({
-        ...camera,
-        x: camera.x - (pointer.x - previous.x) / camera.zoom,
-        y: camera.y - (pointer.y - previous.y) / camera.zoom,
-      });
-    } else {
-      follow();
-    }
-  };
-  const onPointerUp = (event: PointerEvent) => {
-    if (event.pointerId === clicker) {
-      clicker = undefined;
-      swallowClick = true;
-    }
-    if (!owns(event)) return;
-    if (gesture?.kind === 'erase') {
-      const previous = gesture.pointer;
-
-      gesture.pointer = { x: event.clientX, y: event.clientY };
-      erase(previous, gesture.pointer);
-    } else if (gesture?.kind === 'place') {
-      takeModifiers(event);
-      gesture.pointer = { x: event.clientX, y: event.clientY };
-      follow();
-    } else if (gesture?.kind === 'resize') {
-      const nextPointer = { x: event.clientX, y: event.clientY };
-
-      core.measure();
-
-      const after = core.boardPointAt(nextPointer);
-      const modifiersChanged =
-        gesture.free !== (event.ctrlKey || event.metaKey) ||
-        gesture.modifiers.center !== event.altKey ||
-        gesture.modifiers.keepRatio !== event.shiftKey;
-
-      if (
-        modifiersChanged ||
-        after.x !== gesture.lastAt.x ||
-        after.y !== gesture.lastAt.y ||
-        (gesture.textFit && gesture.left)
-      ) {
-        takeModifiers(event);
-        gesture.pointer = nextPointer;
-        follow();
-      }
-    }
-    release();
-  };
-  const onPointerCancel = (event: PointerEvent) => {
-    if (event.pointerId === clicker) clicker = undefined;
-    if (owns(event)) cancel();
-  };
-  const onLostPointerCapture = (event: PointerEvent) => {
-    if (event.pointerId === clicker) clicker = undefined;
-  };
-  const onClick = (event: MouseEvent, rawTarget: EventTarget | null) => {
-    const swallow = swallowClick;
-
-    swallowClick = false;
+  function route(event: PointerEvent) {
+    const up = event.type === 'pointerup';
+    if (up && event.pointerId === clicker) swallow = clicker;
     if (
-      !swallow ||
-      !event.detail ||
-      !isDOMNode(rawTarget) ||
-      !host.contains(rawTarget)
+      event.pointerId !== pointerId ||
+      (event.type === 'lostpointercapture' && event.target !== host)
     ) {
       return;
     }
-    // native-override: suppress the synthesized pointer click after a board-captured press so links inside shapes do not activate
+    if (event.type === 'pointercancel' || event.type === 'lostpointercapture') {
+      exit();
+      pointerId = undefined;
+      clicker = undefined;
+      return;
+    }
+    const node = active;
+    if (!node) {
+      if (up) {
+        if (host.hasPointerCapture?.(event.pointerId)) {
+          host.releasePointerCapture(event.pointerId);
+        }
+        pointerId = undefined;
+        clicker = undefined;
+      }
+      return;
+    }
+    const previous = pointer;
+    pointer = client(event);
+    modifiers = modifiersOf(event);
+    free = event.ctrlKey || event.metaKey;
+    if (
+      !up ||
+      node.kind === 'erase' ||
+      node.kind === 'place' ||
+      node.kind === 'resize'
+    ) {
+      if (up && node.kind === 'resize') core.measure();
+      node.move?.(event, previous);
+      node.follow?.();
+    }
+    if (up && node === active) exit(true);
+  }
+
+  const onClick = (event: MouseEvent, target: EventTarget | null) => {
+    if (
+      swallow === undefined ||
+      !event.detail ||
+      !isDOMNode(target) ||
+      !host.contains(target)
+    ) {
+      return;
+    }
+    if ('pointerId' in event && event.pointerId !== swallow) return;
+    swallow = undefined;
+    // native-override: a captured drag must not activate a link in its shape
     event.preventDefault();
     event.stopPropagation();
   };
@@ -1096,56 +760,34 @@ export const attachBoardGestures = (
       { autoSize: true, ephemeral: true, style: core.state().nextStyle }
     );
   };
-  const onModifierKey = (event: KeyboardEvent) => {
-    if (MODIFIER_KEYS.has(event.key) && takeModifiers(event)) follow();
-  };
 
-  host.addEventListener('pointerdown', onPointerDown, true);
-  host.addEventListener('pointermove', onPointerMove);
-  host.addEventListener('pointerup', onPointerUp);
-  host.addEventListener('pointercancel', onPointerCancel);
-  host.addEventListener('lostpointercapture', onLostPointerCapture);
-
+  const events = [
+    'pointermove',
+    'pointerup',
+    'pointercancel',
+    'lostpointercapture',
+  ] as const;
+  const down = listen(host, 'pointerdown', onPointerDown, true);
+  const stop = listen(host, events, route);
   return {
-    detach: () => {
-      cancel();
-      host.removeEventListener('pointerdown', onPointerDown, true);
-      host.removeEventListener('pointermove', onPointerMove);
-      host.removeEventListener('pointerup', onPointerUp);
-      host.removeEventListener('pointercancel', onPointerCancel);
-      host.removeEventListener('lostpointercapture', onLostPointerCapture);
-    },
-    /** Redraw the gesture's preview after the camera or the shapes moved. */
-    follow,
     onClick,
     onDoubleClick,
-    onModifierKey,
-    /** End a gesture that would write once the view or target can no longer write. */
+    follow: () => active?.follow?.(),
+    onModifierKey: (event: KeyboardEvent) => {
+      if (!['Alt', 'Control', 'Meta', 'Shift'].includes(event.key)) return;
+      modifiers = modifiersOf(event);
+      free = event.ctrlKey || event.metaKey;
+      active?.follow?.();
+    },
     refuseWrites: () => {
-      if (!gesture || gesture.kind === 'pan' || gesture.kind === 'box') return;
-      if (!core.writable()) {
-        cancel();
-        return;
-      }
-      if (gesture.kind === 'resize') {
-        const layout = index.byId(gesture.id);
-
-        if (!layout || !core.shapeWritable(layout.key)) cancel();
-      } else if (gesture.kind === 'move' && !gesture.copy) {
-        const blocked = [...gesture.carried].some((id) => {
-          const layout = index.byId(id);
-
-          return !!layout && !core.shapeWritable(layout.key);
-        });
-
-        if (blocked) cancel();
-      } else if (gesture.kind === 'erase') {
-        core.pruneErasing((id) => {
-          const layout = index.byId(id);
-
-          return !!layout && core.shapeWritable(layout.key);
-        });
-      }
+      if (!active || active.kind === 'pan' || active.kind === 'box') return;
+      if (!core.writable() || active.writable?.() === false) exit();
+      else if (active.kind === 'erase') core.pruneErasing(writable);
+    },
+    detach: () => {
+      exit();
+      down();
+      stop();
     },
   };
 };

@@ -269,12 +269,12 @@ The board takes picture files only in a view that can write, in an editor that i
 The copied toolbar's Export menu saves the board as `board.png` or `board.svg`. Its Copy as PNG and Copy as SVG items put the same picture on the clipboard. The SVG goes on the clipboard as text, because Firefox and Safari cannot copy an SVG image.
 
 - The picture holds the selected shapes and every shape of a selected frame, or the whole board when nothing is selected. Shapes off screen are included.
-- The picture measures each note and free-text shape from its own static drawing, so notes off screen, notes whose text grew past their stored height, and auto-sized or wrapped free text draw whole and bound arrows meet the grown outline. A custom static renderer (`BoardNoteElementStatic` or `BoardTextElementStatic`) opts into this measurement by keeping the outer `data-board-picture`, `data-board-box`, and direct-child `<svg>` structure and placing `data-board-text` on its text wrapper (plus `min-width: 100%; width: max-content` for auto-sized free text), as [API Reference](#api-reference) describes; without that mark, a static copy draws each note or text shape at its stored box in a picture.
+- The picture measures each note and free-text shape against its wrapped text lines, so notes off screen, notes whose text grew past their stored height, and auto-sized or wrapped free text draw whole and bound arrows meet the grown outline.
 - It draws the board's background in the current light or dark theme, without the dot grid.
-- The file holds the fonts its text uses and the board's images, so it looks the same on another computer.
+- The file inlines readable board images as data URLs so the export renders self-contained.
 - The PNG is twice the board's size. A board too large for the browser's canvas draws smaller, and the menu says so.
-- An image that cannot be read draws as a gray box in the PNG and stays a web link in the SVG. A shape type with no static component draws as a gray box. Note content whose plugin `BoardPictureKit` lacks shows as plain text, and a font that cannot be read leaves its text in another font. The menu shows a warning for each.
-- Note cards (including their paper and shadow) and free text are HTML inside an SVG `foreignObject`. Browsers render them, but an importer or design tool that skips `foreignObject` drops them and shows only the non-HTML shapes.
+- An image that cannot be read draws as a gray box in the PNG and stays a web link in the SVG. A shape type `BoardPictureKit` lacks draws as a gray box. Rich note content beyond paragraphs, headings, lists, inline text marks, links, and inline labels falls back to plain text and emits a `content-undrawn` warning, and custom font families emit `font-missing`. The menu shows a warning for each.
+- Shapes, notes, frames, arrows, strokes, and text render as native SVG elements (`rect`, `ellipse`, `polygon`, `path`, `image`, `text`, and `tspan`) without `foreignObject`, so both browsers and external vector editors open the SVG cleanly.
 - On an empty board, the menu says there is nothing to export or copy.
 - When the browser refuses a copy, the menu says the board could not be copied. Export as PNG and Export as SVG still save it.
 
@@ -846,7 +846,7 @@ Call standalone mutators from `platejs/labs/board` inside `editor.update(...)` (
 | `boardMove(target, ids, delta)` / `boardResize(target, id, box)` / `boardRestack(target, ids, dir)` | Moves shapes (updating frame membership), sets stored place/size (min edge `8`, sets `autoSize: false` on free text), or reorders paint stack (`'front'`, `'back'`, `'forward'`, `'backward'`). |
 | `boardRemove(target, ids)` / `boardRemoveFrame(target, id)` / `boardInsertCopy(target, slice, opts)` | Removes shapes (frames with children), ungroups a frame, or pastes copied shapes with fresh ids. |
 | `useBoardView(selector)` / `useBoardActions()` | Inside `BoardSurface` `toolbar`, read `tool`, `toolLocked`, `camera`, `nextStyle`, `selectedShapes`, `styles`, `writable`, `takesPictureFiles`; call `setTool`, `setToolLocked`, `setStyle`, `fit`, `zoomIn`, `zoomOut`, `resetZoom`, `removeFrame`, `focus`, `upload`, `exportPicture`. |
-| `data-board-text` / `data-board-dock` | `data-board-text` marks the static note/free-text block inside `board-static.tsx` so `exportPicture` measures grown boxes; `data-board-dock` marks a `"left"` or `"right"` docked toolbar element so `fit` and caret auto-pan clear it. |
+| `data-board-text` / `data-board-dock` | `data-board-text` marks the static note/free-text block inside `board-static.tsx`; `data-board-dock` marks a `"left"` or `"right"` docked toolbar element so `fit` and caret auto-pan clear it. |
 | `BoardArrowPath`, `BoardArrowhead`, `BoardArrowLabel` | Render arrow geometry inside an arrow's `BoardShape` (in a 1x1 visible-overflow `<svg>` with `pointer-events: none` and `pointerEvents="stroke"` on the hit path). |
 
 ## Components

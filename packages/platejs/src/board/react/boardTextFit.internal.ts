@@ -1,13 +1,10 @@
-import { boardRemove, boardShape, type BoardSize } from '..';
-import { type Editor, type ElementNode, select } from '../../core';
-import type { BoardIndex, BoardShapeLayout } from '../boardIndex.internal';
-import type {
-  BoardCamera,
-  BoardToolbarClearance,
-} from './boardCamera.internal';
+import { boardRemove } from '..';
+import { type ElementNode, nodeOf, select } from '../../core';
 import { elementOf, measuredTextSize } from './boardPreview.internal';
+import type { BoardSession } from './boardViewTypes.internal';
+import { captureDOMSelection } from './boardWindow.internal';
 
-const CARET_INSET = 24;
+type TextSize = { height: number; width?: number };
 
 type PendingEphemeralText = {
   id: string;
@@ -23,45 +20,27 @@ const verticalWriting = (target: HTMLElement) => {
   return mode.startsWith('vertical') || mode.startsWith('sideways');
 };
 
-export const createBoardTextFit = ({
-  camera,
-  clearOfToolbar,
-  deselectOnBoard,
-  editedShape,
-  editor,
-  hasInteraction,
-  index,
-  isAnimating,
-  isConnected,
-  measure,
-  mounted,
-  onLayoutChanged,
-  selectedShapes,
-  setCamera,
-  size,
-  suggesting,
-  surface,
-  writable,
-}: Readonly<{
-  camera: () => BoardCamera;
-  clearOfToolbar: () => BoardToolbarClearance;
-  deselectOnBoard: () => boolean;
-  editedShape: () => BoardShapeLayout | null;
-  editor: Editor;
-  hasInteraction: () => boolean;
-  index: BoardIndex;
-  isAnimating: () => boolean;
-  isConnected: () => boolean;
-  measure: () => void;
-  mounted: Editor;
-  onLayoutChanged: (changed: boolean, allShapes: boolean) => void;
-  selectedShapes: () => readonly BoardShapeLayout[];
-  setCamera: (next: BoardCamera) => void;
-  size: () => BoardSize;
-  suggesting: () => boolean;
-  surface: () => HTMLElement | null;
-  writable: () => boolean;
-}>) => {
+export function createBoardTextFit(
+  session: BoardSession,
+  hasInteraction: () => boolean,
+  isConnected: () => boolean,
+  onLayoutChanged: (changed: boolean, allShapes: boolean) => void
+) {
+  const {
+    clearOfToolbar,
+    deselectOnBoard,
+    editedShape,
+    editor,
+    index,
+    isAnimating,
+    measure,
+    selectedShapes,
+    setCamera,
+    size,
+    surface,
+    writable,
+  } = session;
+  const camera = () => session.state().camera;
   const observedText = new Map<HTMLElement, string>();
   const mountedText = new Map<string, HTMLElement>();
   const pendingConfirm = new Set<string>();
@@ -109,17 +88,15 @@ export const createBoardTextFit = ({
 
     if (!shapeElement) return;
 
-    const selection = host.ownerDocument.getSelection();
-
-    if (!selection || selection.rangeCount === 0) return;
-
+    const tree = host.getRootNode();
+    const selection = captureDOMSelection(
+      tree.nodeType === 11 ? (tree as ShadowRoot) : host.ownerDocument
+    );
+    if (!selection || !shapeElement.contains(selection.focusNode)) return;
     const { focusNode, focusOffset } = selection;
-
-    if (!focusNode || !shapeElement.contains(focusNode)) return;
-
     const focusElement =
-      focusNode instanceof globalThis.Element
-        ? focusNode
+      focusNode.nodeType === 1
+        ? (focusNode as Element)
         : focusNode.parentElement;
 
     if (focusElement?.closest('[data-board]') !== host) return;
@@ -167,30 +144,34 @@ export const createBoardTextFit = ({
       }
     }
 
-    const hostRect = host.getBoundingClientRect();
-    const originX = hostRect.left + host.clientLeft;
-    const originY = hostRect.top + host.clientTop;
+    const { left, top } = host.getBoundingClientRect();
     const clear = clearOfToolbar();
-    const clearWidth = clear.right - clear.left;
-    const clearHeight = clear.bottom - clear.top;
-    const insetX = Math.min(CARET_INSET, Math.max(0, clearWidth / 4));
-    const insetY = Math.min(CARET_INSET, Math.max(0, clearHeight / 4));
-    const safeLeft = originX + clear.left + insetX;
-    const safeRight = originX + clear.right - insetX;
-    const safeTop = originY + clear.top + insetY;
-    const safeBottom = originY + clear.bottom - insetY;
-
-    if (safeLeft >= safeRight || safeTop >= safeBottom) return;
-
-    let dx = 0;
-    let dy = 0;
-
-    if (rect.right > safeRight) dx = rect.right - safeRight;
-    else if (rect.left < safeLeft) dx = rect.left - safeLeft;
-
-    if (rect.bottom > safeBottom) dy = rect.bottom - safeBottom;
-    else if (rect.top < safeTop) dy = rect.top - safeTop;
-
+    function overflow(
+      origin: number,
+      min: number,
+      max: number,
+      start: number,
+      end: number
+    ) {
+      const inset = Math.min(24, (max - min) / 4);
+      const far = end - (origin + max - inset);
+      return far > 0 ? far : Math.min(0, start - (origin + min + inset));
+    }
+    if (clear.right <= clear.left || clear.bottom <= clear.top) return;
+    const dx = overflow(
+      left + host.clientLeft,
+      clear.left,
+      clear.right,
+      rect.left,
+      rect.right
+    );
+    const dy = overflow(
+      top + host.clientTop,
+      clear.top,
+      clear.bottom,
+      rect.top,
+      rect.bottom
+    );
     if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return;
 
     const current = camera();
@@ -217,30 +198,31 @@ export const createBoardTextFit = ({
     });
   };
 
+  const unchanged = (pending: PendingEphemeralText) => {
+    const shape = index.byId(pending.id);
+    return (
+      shape?.kind === 'shape' && nodeOf(editor, shape.key) === pending.node
+    );
+  };
   const removeEphemeralText = (
     pending: PendingEphemeralText,
     keepSelection: boolean
   ) => {
-    if (!isConnected() || !writable() || suggesting()) return;
+    if (!isConnected() || !writable()) return;
 
-    const latest = boardShape(editor, pending.id);
-
-    if (!latest || latest.kind !== 'shape' || latest.node !== pending.node) {
-      return;
-    }
+    if (!unchanged(pending)) return;
 
     const selected = selectedShapes();
     const onlySelf =
       keepSelection && selected.length === 1 && selected[0]?.id === pending.id;
 
-    mounted.update(
+    const result = editor.updateResult(
       (tx) => {
-        boardRemove(tx, [pending.id]);
-        if (onlySelf) select(tx, null);
+        if (boardRemove(tx, [pending.id]) && onlySelf) select(tx, null);
       },
       { save: false }
     );
-    if (onlySelf) deselectOnBoard();
+    if (onlySelf && result.status === 'committed') deselectOnBoard();
   };
 
   const flushEphemeralText = () => {
@@ -265,16 +247,14 @@ export const createBoardTextFit = ({
 
     if (!pending) return;
 
-    const entry = boardShape(editor, pending.id);
-
-    if (!entry || entry.kind !== 'shape' || entry.node !== pending.node) {
+    if (!unchanged(pending)) {
       ephemeralText = null;
 
       return;
     }
 
     if (editedShape()?.id === pending.id || pending.scheduled) return;
-    if (!writable() || suggesting()) {
+    if (!writable()) {
       ephemeralText = null;
 
       return;
@@ -336,26 +316,18 @@ export const createBoardTextFit = ({
   };
 
   const layOutText = (
-    measured: ReadonlyMap<
-      string,
-      Readonly<{ height: number; width?: number }> | null
-    >
+    measured: ReadonlyMap<string, TextSize | null>,
+    preview = false
   ) => {
-    const { moved: relaidOut, redrawn } = index.measure(measured);
-
-    if (relaidOut.size === 0 && redrawn.size === 0) return;
-    onLayoutChanged(true, false);
-
+    const moved = index.measure(measured);
+    if (!moved.size && !preview) return;
+    onLayoutChanged(!!moved.size, preview);
     const edited = editedShape();
-
-    if (edited && relaidOut.has(edited.id)) keepCaretInView();
+    if (!preview && edited && moved.has(edited.id)) keepCaretInView();
   };
 
   const deliverText = (records: readonly ResizeObserverEntry[]) => {
-    const measured = new Map<
-      string,
-      Readonly<{ height: number; width?: number }>
-    >();
+    const measured = new Map<string, TextSize>();
 
     for (const record of records) {
       const target = record.target as HTMLElement;
@@ -406,101 +378,52 @@ export const createBoardTextFit = ({
     };
   };
 
-  const syncTextSize = (id: string) => {
-    const target = mountedText.get(id);
-
-    if (!target) return;
-
-    const storedBox = index.storedBoxOf(id);
-    const current = index.byId(id)?.box;
-
-    if (!storedBox || !current) return;
-
-    const autoWidth = index.placementOf(id)?.grow === 'both';
-    const next = measuredTextSize(target, storedBox, camera().zoom, autoWidth);
-
-    if (
-      next !== null &&
-      (Math.abs(next.height - current.height) > 1e-6 ||
-        (next.width !== undefined &&
-          Math.abs(next.width - current.width) > 1e-6))
-    ) {
-      layOutText(new Map([[id, next]]));
-    }
-  };
-
-  const previewCleared = (cleared: readonly string[]) => {
-    const measured = new Map<
-      string,
-      Readonly<{ height: number; width?: number }>
-    >();
+  function measureText(ids: readonly string[], preview: boolean) {
+    const measured = new Map<string, TextSize>();
     const confirmed: string[] = [];
-
-    for (const id of cleared) {
+    for (const id of ids) {
       const target = mountedText.get(id);
-
       if (!target) continue;
-
-      const { zoom } = camera();
-      const storedBox = index.storedBoxOf(id);
-      const autoWidth = index.placementOf(id)?.grow === 'both';
-      const nextSize = storedBox
-        ? measuredTextSize(target, storedBox, zoom, autoWidth)
-        : null;
       const current = index.byId(id)?.box;
-
-      if (nextSize !== null) {
-        const height =
-          current !== undefined &&
-          Math.abs(nextSize.height - current.height) <= 1e-6
-            ? current.height
-            : nextSize.height;
+      const stored = index.storedBoxOf(id);
+      const auto = index.placementOf(id)?.grow === 'both';
+      const drawn =
+        stored && measuredTextSize(target, stored, camera().zoom, auto);
+      if (drawn) {
+        const near = (a: number, b?: number) =>
+          b !== undefined && Math.abs(a - b) <= 1e-6 ? b : a;
+        const height = near(drawn.height, current?.height);
         const width =
-          nextSize.width === undefined
+          drawn.width === undefined
             ? undefined
-            : current !== undefined &&
-                Math.abs(nextSize.width - current.width) <= 1e-6
-              ? current.width
-              : nextSize.width;
-
-        measured.set(id, {
-          height,
-          ...(width !== undefined ? { width } : {}),
-        });
-      } else {
-        const height = target.offsetHeight;
-        const width = autoWidth ? target.offsetWidth : undefined;
-
+            : near(drawn.width, current?.width);
         if (
-          height > 0 &&
-          (current === undefined ||
-            Math.abs(height - current.height) >= 1 ||
-            (width !== undefined &&
-              width > 0 &&
-              Math.abs(width - current.width) >= 1))
+          preview ||
+          height !== current?.height ||
+          (width !== undefined && width !== current?.width)
         ) {
-          measured.set(id, {
-            height,
-            ...(width !== undefined && width > 0 ? { width } : {}),
-          });
-        } else if (height > 0) {
-          confirmed.push(id);
+          measured.set(id, { height, width });
         }
+      } else if (preview && target.offsetHeight > 0) {
+        const height = target.offsetHeight;
+        const width =
+          auto && target.offsetWidth > 0 ? target.offsetWidth : undefined;
+        if (
+          !current ||
+          Math.abs(height - current.height) >= 1 ||
+          (width !== undefined && Math.abs(width - current.width) >= 1)
+        ) {
+          measured.set(id, { height, width });
+        } else confirmed.push(id);
       }
-      if (textObserver && observedText.has(target)) {
+      if (preview && textObserver && observedText.has(target)) {
         textObserver.unobserve(target);
         textObserver.observe(target, { box: 'border-box' });
       }
     }
-    if (confirmed.length > 0) index.confirmMountedHeights(confirmed);
-
-    const changed = measured.size > 0 ? index.measure(measured) : undefined;
-    const relaidOut =
-      !!changed && (changed.moved.size > 0 || changed.redrawn.size > 0);
-
-    onLayoutChanged(relaidOut, true);
-  };
-
+    index.confirmMountedHeights(confirmed);
+    if (preview || measured.size) layOutText(measured, preview);
+  }
   const detach = () => {
     cancelSettle();
     cancelCaretPan();
@@ -525,16 +448,14 @@ export const createBoardTextFit = ({
     dropText: (id: string) => layOutText(new Map([[id, null]])),
     flushEphemeralText,
     flushPendingConfirm,
-    hasMountedText: (id: string) => mountedText.has(id),
-    layOutText,
     mountedTextIds: () => mountedText.keys(),
     observeText,
-    previewCleared,
+    previewCleared: (ids: readonly string[]) => measureText(ids, true),
     queueConfirm,
     requeuePendingConfirm,
     scheduleCaretPan,
     syncEphemeralText,
-    syncTextSize,
+    syncTextSize: (id: string) => measureText([id], false),
     trackEphemeralText,
   };
-};
+}

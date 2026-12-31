@@ -7,104 +7,113 @@ import {
 } from '..';
 import {
   applyInputRules,
-  decodeSlice,
   type Editor,
+  hasPlugin,
+  pluginElementType,
+  safeUrl,
+  selectionOf,
+  decodeSlice,
   type ElementNode,
   elementOf,
-  hasPlugin,
+  contributionFacet,
+  hasEdits,
   insertSlice,
-  insertText,
   isElementNode,
   type NodeJSON,
   type NodeKey,
   point as makePoint,
-  replace,
   select,
   type Slice,
   SLICE_FORMAT,
   span,
   type Transaction,
 } from '../../core';
-import { uploadAdmit, UploadPlugin } from '../../features/upload';
-import { findUniqueShapeHolder } from '../boardMember.internal';
+import {
+  collectNodeText,
+  readInstalledBoardNodeType,
+} from '../boardGeometry.internal';
+import {
+  boardSliceMembers,
+  findUniqueShapeHolder,
+} from '../boardMember.internal';
 import { BOARD_PLACE_SIZE } from '../lib/boardPick.internal';
-import { createPendingPictures } from './boardPictures.internal';
 import type { BoardStyle } from './boardStyleView.internal';
+import type { BoardSession, Insert } from './boardViewTypes.internal';
+import { activeElementOf } from './boardVoice.internal';
+import { listen } from './boardWindow.internal';
 
-const readDataTransferMap = (
-  data: Pick<DataTransfer, 'getData' | 'types'>
-): Map<string, string> => {
-  const out = new Map<string, string>();
-  for (const type of Array.from(data.types ?? [])) {
-    const val = data.getData(type);
-    if (val) out.set(type, val);
-  }
-  for (const mime of [SLICE_FORMAT, 'text/html', 'text/plain']) {
-    if (!out.has(mime)) {
-      const val = data.getData(mime);
-      if (val) out.set(mime, val);
-    }
-  }
-  return out;
+type AdmitImages = (
+  tx: Transaction,
+  files: readonly File[],
+  options: { kind: 'image' }
+) =>
+  | { drafts: readonly ElementNode[]; fill: (keys: readonly NodeKey[]) => void }
+  | { failure: { code: string; files: readonly File[] } }
+  | undefined;
+
+const IMAGE_URL_RE =
+  /^(?:https?:\/\/\S+\.(?:avif|bmp|gif|jpe?g|png|svg|webp)(?:[?#]\S*)?|data:image\/(?:avif|bmp|gif|jpeg|png|webp);base64,[A-Za-z0-9+/=]+)$/iu;
+
+const readImageLink = (
+  editor: Editor,
+  rawText: string
+): ElementNode | undefined => {
+  const text = rawText.trim();
+
+  if (!text || !IMAGE_URL_RE.test(text)) return undefined;
+  const imageType =
+    readInstalledBoardNodeType(editor, 'image') ??
+    readInstalledBoardNodeType(editor, 'img');
+  if (!imageType) return undefined;
+  const normalized = text.startsWith('data:image/') ? text : safeUrl(text);
+  if (!normalized) return undefined;
+
+  return {
+    children: [{ text: '' }],
+    type: imageType,
+    url: normalized,
+  };
 };
+
+function readDataTransferMap(data: DataTransfer) {
+  const values = new Map<string, string>();
+  for (const type of new Set([
+    ...(data.types ?? []),
+    SLICE_FORMAT,
+    'text/html',
+    'text/plain',
+  ])) {
+    const value = data.getData(type);
+    if (value) values.set(type, value);
+  }
+  return values;
+}
 
 const PICTURE_GAP = 16;
 
 export const FILE_DRAG_EVENTS = ['dragenter', 'dragover', 'drop'] as const;
 
-export const createBoardLanding = ({
-  board,
-  boardPointAt,
-  editedShape,
-  editor,
-  insertAndSelect,
-  isClipboardBridge,
-  measure,
-  mounted,
-  noteStyle,
-  root: _root,
-  selectIds,
-  selectedKeys,
-  setShapeSelection,
-  shapes,
-  shownView,
-  surface,
-  takesPictureFiles,
-  writable,
-  write,
-}: Readonly<{
-  board: NodeKey;
-  boardPointAt: (client: BoardPlace) => BoardPlace;
-  editedShape: () => unknown;
-  editor: Editor;
-  insertAndSelect: (
-    insert: (tx: Transaction) => string | undefined,
-    after?: (id: string) => void
-  ) => boolean;
-  isClipboardBridge: (node: Node | null) => boolean;
-  measure: () => void;
-  mounted: Editor;
-  noteStyle: () => BoardStyle;
-  root: string;
-  selectIds: (ids: readonly string[]) => void;
-  selectedKeys: () => readonly NodeKey[];
-  setShapeSelection: (tx: Transaction, keys: readonly NodeKey[]) => void;
-  shapes: Editor;
-  shownView: () => Editor;
-  surface: () => HTMLElement | null;
-  takesPictureFiles: () => boolean;
-  writable: () => boolean;
-  write: <T>(
-    change: (tx: Transaction) => T,
-    historyMode?: 'merge' | 'new-batch'
-  ) => T | undefined;
-}>) => {
-  const pendingPictures = createPendingPictures({
+export function createBoardLanding(
+  session: BoardSession,
+  insertAndSelect: Insert,
+  noteStyle: () => BoardStyle
+) {
+  const {
+    board,
+    boardPointAt,
+    editedShape,
     editor,
-    isClipboardBridge,
-    shapes,
+    measure,
+    selectIds,
+    selectedShapes,
+    setShapeSelection,
+    surface,
+    viewCenter,
+    takesPictureFiles,
     writable,
-  });
+    write,
+  } = session;
+  const pendingPictures = createPendingPictures(session);
 
   const land = (slice: Slice, place?: BoardPlace) => {
     const ids = write((tx) =>
@@ -152,11 +161,14 @@ export const createBoardLanding = ({
     if (!host || files.length === 0) return;
     pendingPictures.load(host, files, (sizes) => {
       const ids = write((tx) => {
-        const hasUpload = hasPlugin(editor, UploadPlugin);
+        const admit = editor.plugins
+          .getFacet(contributionFacet)
+          .find(
+            ({ id, pluginKey }) =>
+              id === 'upload.admit' && pluginKey === 'upload'
+          )?.value as AdmitImages | undefined;
         let taken = files;
-        let batch = hasUpload
-          ? uploadAdmit(tx, taken, { kind: 'image' })
-          : undefined;
+        let batch = admit?.(tx, taken, { kind: 'image' });
 
         if (
           batch &&
@@ -166,9 +178,7 @@ export const createBoardLanding = ({
           const others = new Set(batch.failure.files);
 
           taken = files.filter((file) => !others.has(file));
-          batch = hasUpload
-            ? uploadAdmit(tx, taken, { kind: 'image' })
-            : undefined;
+          batch = admit?.(tx, taken, { kind: 'image' });
         }
         if (!batch || 'failure' in batch) return [];
 
@@ -226,95 +236,147 @@ export const createBoardLanding = ({
     );
   };
 
-  const paste = (data: DataTransfer) => {
-    if (!writable()) return false;
+  function picturesIn(text: string, rich: readonly NodeJSON[]) {
+    const link = readImageLink(editor, text);
+    if (link) return [link];
+    if (!rich.length) return [];
+    const spec =
+      editor.state.schema.nodes[
+        pluginElementType(editor, 'boardImage') ?? 'boardImage'
+      ];
+    const holds =
+      typeof spec?.content === 'string'
+        ? spec.content.split(/[()*+?\s|]+/u)
+        : ['img', 'image', 'upload'];
+    const installed =
+      readInstalledBoardNodeType(editor, 'img') ??
+      readInstalledBoardNodeType(editor, 'image');
+    const pictures: ElementNode[] = [];
+    for (const block of rich) {
+      if (!isElementNode(block)) return [];
+      if (typeof block.url === 'string' && holds.includes(block.type)) {
+        pictures.push(
+          installed && (block.type === 'img' || block.type === 'image')
+            ? { ...block, type: installed }
+            : block
+        );
+      } else if (collectNodeText(block)) return [];
+    }
+    return pictures;
+  }
 
-    const decoded = decodeSlice(editor, readDataTransferMap(data));
-    if (!decoded) return false;
-    const view = shownView();
-    const keys = selectedKeys();
-
-    return (
-      view.update((tx) => {
-        setShapeSelection(tx, keys);
-        insertSlice(tx, decoded);
-      }) !== null
-    );
-  };
-
-  const pasteNote = (data: DataTransfer, point: BoardPlace) => {
-    const { height, width } = BOARD_PLACE_SIZE.note;
-    const html = data.getData('text/html');
-    const normalized = data
-      .getData('text/plain')
-      .replaceAll('\r\n', '\n')
-      .replaceAll('\r', '\n');
-
-    const fillNote = (tx: Transaction, holderKey: NodeKey) => {
-      const block = elementOf(tx, holderKey);
-      if (!block) return;
-
-      if (html) {
-        const parsedSlice = decodeSlice(editor, new Map([['text/html', html]]));
-
-        if (parsedSlice && parsedSlice.value.children.length > 0) {
-          const blocks: NodeJSON[] = parsedSlice.value.children.map((item) =>
-            isElementNode(item) ? item : { children: [item], type: 'paragraph' }
+  function paste(
+    data: DataTransfer,
+    hover: BoardPlace | null,
+    focused: boolean
+  ) {
+    const files = Array.from(data.files);
+    if (files.length && !focused) return false;
+    const values = readDataTransferMap(data);
+    let slice = values.has(SLICE_FORMAT) ? decodeSlice(editor, values) : null;
+    const html = values.get('text/html');
+    const text = values.get('text/plain') ?? '';
+    const rich =
+      (!slice &&
+      html &&
+      (!files.length ||
+        (!editedShape() && writable() && hasPlugin(editor, 'boardImage')))
+        ? decodeSlice(editor, new Map([['text/html', html]]))?.value.children
+        : undefined) ?? [];
+    if (!slice && !files.length && html?.includes('data-editor-html-board')) {
+      const shapes = rich.filter(boardSliceMembers(editor).isShape);
+      if (shapes.length) {
+        slice = { openEnd: 0, openStart: 0, value: { children: shapes } };
+      }
+    }
+    measure();
+    const point = hover ? boardPointAt(hover) : viewCenter();
+    if (slice) return land(slice, hover ? point : undefined) || focused;
+    const open = !editedShape();
+    if (open && writable() && hasPlugin(editor, 'boardImage')) {
+      const images = picturesIn(text, rich);
+      const upload = takesPictureFiles();
+      if (images.length) {
+        landPictures(images, point, upload ? files : []);
+        return true;
+      }
+      if (
+        upload &&
+        files.length &&
+        !Array.from(data.types ?? []).includes('text/html')
+      ) {
+        landPictureFiles(files, point);
+        return true;
+      }
+    }
+    if (!focused) return open && !selectionOf(editor);
+    if (files.length || ![...values.values()].some((value) => value.trim())) {
+      return true;
+    }
+    if (open && text.trim() && pasteNote(text, point, rich, !!html)) {
+      return true;
+    }
+    const selected = selectedShapes();
+    if (selected.length && writable()) {
+      const decoded = decodeSlice(editor, values);
+      if (decoded) {
+        write((tx) => {
+          setShapeSelection(
+            tx,
+            selected.map((s) => s.key)
           );
-
-          replace(tx, block.start, block.end, block.root, blocks);
-
-          return;
-        }
+          insertSlice(tx, decoded);
+        });
       }
+    }
+    return true;
+  }
 
-      if (normalized.length > 0) {
-        const paragraphs: NodeJSON[] = normalized.split('\n').map((line) => ({
-          children: [{ text: line }],
-          type: 'paragraph',
-        }));
-
-        replace(tx, block.start, block.end, block.root, paragraphs);
-      }
-    };
-
+  function pasteNote(
+    plain: string,
+    point: BoardPlace,
+    rich: readonly NodeJSON[],
+    html: boolean
+  ) {
+    const { height, width } = BOARD_PLACE_SIZE.note;
+    const normalized = plain.replaceAll(/\r\n?/g, '\n');
+    const children: NodeJSON[] = rich.length
+      ? rich.map((node) =>
+          isElementNode(node) ? node : { type: 'paragraph', children: [node] }
+        )
+      : normalized
+          .split('\n')
+          .map((text) => ({ type: 'paragraph', children: [{ text }] }));
     return insertAndSelect(
-      (tx) => {
-        const id = boardNoteInsert(
+      (tx) =>
+        boardNoteInsert(
           tx,
           {
             height,
             width,
+            children,
             x: point.x - width / 2,
             y: point.y - height / 2,
             ...noteStyle(),
           },
           { board }
-        );
-        const holder = id ? findUniqueShapeHolder(tx, id)?.[0] : undefined;
-
-        if (!holder) return id;
-        fillNote(tx, holder.key);
-
-        return id;
-      },
+        ),
       normalized.length > 0 && !normalized.includes('\n') && !html
         ? (id) => {
-            const holder = findUniqueShapeHolder(mounted, id)?.[0];
-            const block = holder ? elementOf(mounted, holder.key) : null;
+            const holder = findUniqueShapeHolder(editor, id)?.[0];
+            const block = holder ? elementOf(editor, holder.key) : null;
             if (!holder || !block) return;
-            mounted.update(
+            editor.update(
               (tx) => {
                 select(tx, makePoint(block.end - 1, block.root));
               },
               { save: false }
             );
-            applyInputRules(mounted);
-            void insertText;
+            applyInputRules(editor);
           }
         : undefined
     );
-  };
+  }
 
   const onFileDrag = (event: DragEvent) => {
     const data = event.dataTransfer;
@@ -336,48 +398,147 @@ export const createBoardLanding = ({
             (mime.endsWith('-slice') || mime.endsWith('-fragment'))
         ));
 
-    if (!hasFiles && !hasHtmlSlice) {
-      return;
-    }
-    if (hasHtmlSlice) {
-      if (event.type === 'drop') {
+    if (!hasFiles && !hasHtmlSlice) return;
+    if (event.type === 'drop') {
+      measure();
+      const at = boardPointAt({ x: event.clientX, y: event.clientY });
+      if (hasFiles) landPictureFiles(Array.from(data.files), at);
+      else {
         const decoded = decodeSlice(editor, readDataTransferMap(data));
-
-        if (!decoded) return;
-        measure();
-        const landed = land(
-          decoded,
-          boardPointAt({ x: event.clientX, y: event.clientY })
-        );
-
-        if (!landed) return;
+        if (!decoded || !land(decoded, at)) return;
       }
-      // native-override: accept dropped board shapes as new shapes instead of letting the editable drop into a selected shape
-      event.preventDefault();
-      event.stopPropagation();
-      data.dropEffect = 'copy';
-
-      return;
     }
-    // native-override: HTML5 file drag-and-drop requires preventDefault to accept the drop and stop browser file navigation
+    // native-override: keep board drops out of the selected shape's editable.
     event.preventDefault();
     event.stopPropagation();
     data.dropEffect = 'copy';
-    if (event.type !== 'drop') return;
-    measure();
-    landPictureFiles(
-      Array.from(data.files),
-      boardPointAt({ x: event.clientX, y: event.clientY })
-    );
   };
-
   return {
     cancel: pendingPictures.cancel,
     land,
     landPictureFiles,
-    landPictures,
     onFileDrag,
     paste,
-    pasteNote,
   };
+}
+
+const LONGEST_SIDE = 480;
+const UNLOADED: BoardSize = { height: 240, width: 320 };
+
+const fit = ({ naturalHeight, naturalWidth }: HTMLImageElement): BoardSize => {
+  if (!(naturalWidth > 0 && naturalHeight > 0)) return UNLOADED;
+
+  const scale = Math.min(
+    1,
+    LONGEST_SIDE / Math.max(naturalWidth, naturalHeight)
+  );
+
+  return { height: naturalHeight * scale, width: naturalWidth * scale };
 };
+
+function createPendingPictures({
+  editor,
+  isClipboardBridge,
+  writable,
+}: BoardSession) {
+  let stop: (() => void) | null = null;
+
+  const cancel = () => {
+    const held = stop;
+
+    stop = null;
+    held?.();
+  };
+
+  const load = (
+    host: HTMLElement,
+    sources: ReadonlyArray<File | string>,
+    loaded: (sizes: readonly BoardSize[], failed: boolean) => void
+  ) => {
+    cancel();
+
+    const view = host.ownerDocument.defaultView;
+
+    if (!view) return;
+
+    const urls = sources.map((source) =>
+      typeof source === 'string' ? source : view.URL.createObjectURL(source)
+    );
+    const sizes: Array<BoardSize | undefined> = sources.map(() => undefined);
+    const images = sources.map(() => new view.Image());
+    let failed = false;
+    // happy-dom still runs a listener removed during the event it is handling,
+    // so each handler acts only while its own batch is the pending one.
+    const drop = () => {
+      if (stop === halt) cancel();
+    };
+    const settle = (at: number, size: BoardSize) => {
+      if (stop !== halt) return;
+      sizes[at] = size;
+      if (sizes.includes(undefined)) return;
+      cancel();
+      loaded(
+        sizes.map((box) => box ?? UNLOADED),
+        failed
+      );
+    };
+    const onPress = (event: Event) => {
+      if (event.composedPath().includes(host)) drop();
+    };
+    // A window that loses focus fires focusout with no relatedTarget and keeps
+    // its active element, so the wait goes on when the window comes back.
+    const onFocusOut = ({ relatedTarget }: FocusEvent) => {
+      const next =
+        relatedTarget instanceof view.Node
+          ? relatedTarget
+          : activeElementOf(host);
+
+      if (isClipboardBridge(next) || host.contains(next)) return;
+      drop();
+    };
+    const detach = [
+      listen(view, ['keydown', 'pointerdown'], onPress, true),
+      listen(view, 'paste', drop, true),
+      listen(host, 'focusout', onFocusOut),
+    ];
+    const halt = () => {
+      for (const remove of detach) remove();
+      images.forEach((image, at) => {
+        image.src = '';
+        if (typeof sources[at] !== 'string') view.URL.revokeObjectURL(urls[at]);
+      });
+      stopCommits();
+      stopViewState();
+    };
+    const stopCommits = editor.subscribe((receipt) => {
+      const { tags } = receipt.change;
+      const isUploadCommit =
+        tags.includes('upload:complete') ||
+        tags.includes('upload:cancel') ||
+        tags.includes('upload');
+      const selectionChanged =
+        receipt.before.selection !== receipt.after.selection;
+
+      if (!isUploadCommit && (hasEdits(receipt) || selectionChanged)) {
+        drop();
+      }
+    });
+    const stopViewState = editor.onConfigure(() => {
+      if (!writable()) drop();
+    });
+
+    stop = halt;
+    images.forEach((image, at) => {
+      detach.push(
+        listen(image, 'load', () => settle(at, fit(image))),
+        listen(image, 'error', () => {
+          failed = true;
+          settle(at, UNLOADED);
+        })
+      );
+      image.src = urls[at];
+    });
+  };
+
+  return { cancel, load };
+}

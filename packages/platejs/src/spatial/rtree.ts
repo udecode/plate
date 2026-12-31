@@ -3,602 +3,394 @@ import {
   type Vec2,
   aabbContains,
   aabbEquals,
+  boundsOf,
   aabbExpand,
-  aabbIntersects,
   isFiniteAabb,
   polygonBounds,
-  polygonContainsAabb,
-  polygonIntersectsAabb,
+  polygonMatches,
   segmentIntersectsAabb,
 } from './geometry';
-import {
-  type HamtNode,
-  hamtDelete,
-  hamtGet,
-  hamtSet,
-  hashKey,
-} from './rtree-hamt';
-import {
-  buildOmt,
-  createEmptyLeaf,
-  insertEntry,
-  removeEntry,
-  type RTreeBranchNode,
-  type RTreeLeafNode,
-  type RTreeNode,
-} from './rtree-ops';
 
-type SpatialEntry<TId = string> = Readonly<{
-  bounds: AABB;
-  id: TId;
-}>;
+type Entry<T> = { id: T; bounds: AABB };
+type Filter<T, P extends unknown[]> = {
+  hitTest?: (id: T, ...args: [...P, AABB]) => boolean;
+  mode?: 'intersect' | 'contain';
+  tolerance?: number;
+};
+const check = (box: AABB) => {
+  if (!isFiniteAabb(box)) throw new RangeError('Invalid spatial bounds');
+};
 
-type SpatialTreeOptions = Readonly<{
+// Each binary node occupies four links. Leaves hold a contiguous run of exact
+// rectangles so a viewport scan needs no entry lookups or per-shape tree traversal.
+const capacity = 12;
+const pad = 18;
+function copy({ minX, minY, maxX, maxY }: AABB) {
+  return { minX, minY, maxX, maxY };
+}
+type Slot<T> = Entry<T> & { at: number; node: number };
+
+export function createSpatialTree<T = string>(_options?: {
   maxEntries?: number;
-}>;
+}) {
+  let index = new Map<T, Slot<T>>();
+  const ids: Array<T | undefined> = [];
+  let root = 0;
+  let free = 0;
+  let used = 0;
+  let links = new Int32Array(128);
+  let boxes = new Float64Array(128);
+  let rects = new Float64Array(128 * capacity);
+  // AVL height stays below 64 for every addressable Int32Array node.
+  const stack = new Int32Array(64);
 
-type SpatialPointQueryOptions<TId = string> = Readonly<{
-  hitTest?: (id: TId, point: Vec2, bounds: AABB) => boolean;
-  tolerance?: number;
-}>;
+  function reserve(length: number) {
+    if (length <= links.length) return;
+    const next = new Int32Array(length);
+    const bounds = new Float64Array(length);
+    const data = new Float64Array(length * capacity);
+    next.set(links);
+    bounds.set(boxes);
+    data.set(rects);
+    links = next;
+    boxes = bounds;
+    rects = data;
+  }
 
-type SpatialSegmentQueryOptions<TId = string> = Readonly<{
-  hitTest?: (id: TId, from: Vec2, to: Vec2, bounds: AABB) => boolean;
-  tolerance?: number;
-}>;
+  function allocate() {
+    let i = free;
+    if (i) free = links[i];
+    else {
+      used += 4;
+      i = used;
+      if (i === links.length) reserve(i * 2);
+    }
+    links.fill(0, i, i + 4);
+    return i;
+  }
 
-type SpatialMarqueeQueryOptions = Readonly<{
-  mode?: 'contain' | 'intersect';
-}>;
+  function release(i: number) {
+    links[i] = free;
+    free = i;
+  }
 
-type SpatialLassoQueryOptions<TId = string> = Readonly<{
-  hitTest?: (id: TId, polygon: readonly Vec2[], bounds: AABB) => boolean;
-  mode?: 'contain' | 'intersect';
-}>;
+  function replace(parent: number, child: number, next: number) {
+    if (!parent) root = next;
+    else links[links[parent] === child ? parent : parent + 1] = next;
+    links[next + 2] = parent;
+  }
 
-interface ReadonlySpatialTree<TId = string> {
-  readonly size: number;
-  bounds(): AABB | null;
-  clone(): SpatialTree<TId>;
-  entries(): IterableIterator<SpatialEntry<TId>>;
-  get(id: TId): AABB | undefined;
-  has(id: TId): boolean;
-  queryLasso(
-    polygon: readonly Vec2[],
-    options?: SpatialLassoQueryOptions<TId>
-  ): readonly TId[];
-  queryMarquee(
-    bounds: AABB,
-    options?: SpatialMarqueeQueryOptions
-  ): readonly TId[];
-  queryPoint(
-    point: Vec2,
-    options?: SpatialPointQueryOptions<TId>
-  ): readonly TId[];
-  querySegment(
-    from: Vec2,
-    to: Vec2,
-    options?: SpatialSegmentQueryOptions<TId>
-  ): readonly TId[];
-  queryViewport(bounds: AABB): readonly TId[];
-}
+  function join(i: number, a: number, b: number) {
+    links[i] = a;
+    links[i + 1] = b;
+    links[a + 2] = i;
+    links[b + 2] = i;
+    links[i + 3] = 1 + Math.max(links[a + 3], links[b + 3]);
+    boxes[i] = Math.min(boxes[a], boxes[b]);
+    boxes[i + 1] = Math.min(boxes[a + 1], boxes[b + 1]);
+    boxes[i + 2] = Math.max(boxes[a + 2], boxes[b + 2]);
+    boxes[i + 3] = Math.max(boxes[a + 3], boxes[b + 3]);
+  }
 
-/** Mutable persistent R-tree supporting OMT bulk-load, incremental updates, and O(1) immutable snapshots. */
-export interface SpatialTree<TId = string> extends ReadonlySpatialTree<TId> {
-  clear(): void;
-  insert(id: TId, bounds: AABB): void;
-  load(entries: Iterable<SpatialEntry<TId>>): void;
-  remove(id: TId): boolean;
-  snapshot(): ReadonlySpatialTree<TId>;
-  update(id: TId, bounds: AABB): boolean;
-}
+  function refit(start: number) {
+    let i = start;
+    while (i) {
+      const a = links[i];
+      const b = links[i + 1];
+      const skew = links[a + 3] - links[b + 3];
+      const parent = links[i + 2];
+      if (Math.abs(skew) > 1) {
+        const high = skew > 0 ? a : b;
+        const low = skew > 0 ? b : a;
+        const x = links[high];
+        const y = links[high + 1];
+        const left = links[x + 3] > links[y + 3];
+        replace(parent, i, high);
+        join(i, low, left ? y : x);
+        join(high, i, left ? x : y);
+      } else join(i, a, b);
+      i = parent;
+    }
+  }
 
-const assertFiniteBounds = (bounds: AABB): void => {
-  if (!isFiniteAabb(bounds)) {
-    throw new RangeError(
-      'SpatialTree bounds must be finite with minX <= maxX and minY <= maxY'
+  function remove(id: T, move = false) {
+    const slot = index.get(id);
+    if (!slot) return false;
+    const { node: i, at } = slot;
+    const end = links[i + 1] - 4;
+    links[i + 1] = end;
+    if (end !== at) {
+      const last = ids[end / 4] as T;
+      ids[at / 4] = last;
+      const moved = index.get(last);
+      if (moved) moved.at = at;
+      rects.copyWithin(at, end, end + 4);
+    }
+    ids[end / 4] = undefined;
+    if (end === i * capacity) {
+      const p = links[i + 2];
+      if (p) {
+        const grand = links[p + 2];
+        replace(grand, p, links[p] === i ? links[p + 1] : links[p]);
+        release(p);
+        refit(grand);
+      } else root = 0;
+      release(i);
+    } else {
+      // Shrink the old leaf after a relocation so it cannot cover abandoned space forever.
+      const start = i * capacity;
+      for (let j = start; j < end; j += 4) include(i, j, 0);
+      refit(links[i + 2]);
+    }
+    return move || index.delete(id);
+  }
+
+  function write(at: number, { minX, minY, maxX, maxY }: AABB) {
+    rects[at] = minX;
+    rects[at + 1] = minY;
+    rects[at + 2] = maxX;
+    rects[at + 3] = maxY;
+  }
+  function growth(i: number, b: AABB) {
+    return (
+      Math.max(0, boxes[i] - b.minX) +
+      Math.max(0, boxes[i + 1] - b.minY) +
+      Math.max(0, b.maxX - boxes[i + 2]) +
+      Math.max(0, b.maxY - boxes[i + 3])
     );
   }
-};
-
-const collectAllIds = <TId>(node: RTreeNode<TId>, out: TId[]): void => {
-  const stack: Array<RTreeNode<TId>> = [node];
-
-  while (stack.length > 0) {
-    const cur = stack.pop();
-
-    if (!cur) break;
-
-    if (cur.height === 1) {
-      for (const item of (cur as RTreeLeafNode<TId>).children) {
-        out.push(item.id);
+  function add(i: number, slot: Slot<T>, padding: number) {
+    const start = i * capacity;
+    const at = links[i + 1] || start;
+    slot.node = i;
+    slot.at = at;
+    links[i + 1] = at + 4;
+    ids[at / 4] = slot.id;
+    write(at, slot.bounds);
+    include(i, at, padding);
+  }
+  function include(i: number, at: number, padding: number) {
+    if (at === i * capacity) {
+      boxes[i] = Infinity;
+      boxes[i + 1] = Infinity;
+      boxes[i + 2] = -Infinity;
+      boxes[i + 3] = -Infinity;
+    }
+    boxes[i] = Math.min(boxes[i], rects[at] - padding);
+    boxes[i + 1] = Math.min(boxes[i + 1], rects[at + 1] - padding);
+    boxes[i + 2] = Math.max(boxes[i + 2], rects[at + 2] + padding);
+    boxes[i + 3] = Math.max(boxes[i + 3], rects[at + 3] + padding);
+  }
+  function update(id: T, bounds: AABB) {
+    check(bounds);
+    const slot = index.get(id);
+    if (slot) {
+      const { at, node } = slot;
+      if (aabbEquals(slot.bounds, bounds)) return false;
+      if (!growth(node, bounds)) {
+        write(at, bounds);
+        slot.bounds = copy(bounds);
+        return true;
       }
+      remove(id, true);
+    }
+    const next = { id, bounds: copy(bounds), node: 0, at: 0 };
+    index.set(id, next);
+    let sibling = root;
+    while (links[sibling]) {
+      const a = links[sibling];
+      const b = links[sibling + 1];
+      sibling = growth(a, bounds) < growth(b, bounds) ? a : b;
+    }
+    if (sibling && links[sibling + 1] < (sibling + 4) * capacity) {
+      add(sibling, next, pad);
+      refit(links[sibling + 2]);
     } else {
-      const { children } = cur as RTreeBranchNode<TId>;
-
-      for (let i = children.length - 1; i >= 0; i -= 1) {
-        stack.push(children[i]);
+      const i = allocate();
+      add(i, next, pad);
+      if (!root) root = i;
+      else {
+        const p = allocate();
+        replace(links[sibling + 2], sibling, p);
+        join(p, sibling, i);
+        refit(links[p + 2]);
       }
     }
+    return true;
   }
-};
-
-function* iterateEntries<TId>(
-  root: RTreeNode<TId>
-): IterableIterator<SpatialEntry<TId>> {
-  const stack: Array<RTreeNode<TId>> = [root];
-
-  while (stack.length > 0) {
-    const cur = stack.pop();
-
-    if (!cur) break;
-
-    if (cur.height === 1) {
-      for (const item of (cur as RTreeLeafNode<TId>).children) {
-        yield item;
-      }
-    } else {
-      const { children } = cur as RTreeBranchNode<TId>;
-
-      for (let i = children.length - 1; i >= 0; i -= 1) {
-        stack.push(children[i]);
-      }
-    }
-  }
-}
-
-const pointDistanceSqToAabb = (point: Vec2, bounds: AABB): number => {
-  const dx = Math.max(bounds.minX - point.x, 0, point.x - bounds.maxX);
-  const dy = Math.max(bounds.minY - point.y, 0, point.y - bounds.maxY);
-
-  return dx * dx + dy * dy;
-};
-
-class ReadonlySpatialTreeView<TId> implements ReadonlySpatialTree<TId> {
-  protected count: number;
-  protected idIndex: HamtNode<TId> | null;
-  protected readonly maxEntries: number;
-  protected readonly minEntries: number;
-  protected root: RTreeNode<TId>;
-
-  constructor(
-    root: RTreeNode<TId>,
-    idIndex: HamtNode<TId> | null,
-    count: number,
-    maxEntries: number,
-    minEntries: number
-  ) {
-    this.root = root;
-    this.idIndex = idIndex;
-    this.count = count;
-    this.maxEntries = maxEntries;
-    this.minEntries = minEntries;
-  }
-
-  get size(): number {
-    return this.count;
-  }
-
-  bounds(): AABB | null {
-    if (this.count === 0) return null;
-
-    return {
-      maxX: this.root.maxX,
-      maxY: this.root.maxY,
-      minX: this.root.minX,
-      minY: this.root.minY,
-    };
-  }
-
-  clone(): SpatialTree<TId> {
-    return new SpatialTreeImpl<TId>(
-      this.root,
-      this.idIndex,
-      this.count,
-      this.maxEntries,
-      this.minEntries
-    );
-  }
-
-  entries(): IterableIterator<SpatialEntry<TId>> {
-    return iterateEntries(this.root);
-  }
-
-  get(id: TId): AABB | undefined {
-    return hamtGet(this.idIndex, id);
-  }
-
-  has(id: TId): boolean {
-    return hamtGet(this.idIndex, id) !== undefined;
-  }
-
-  queryLasso(
-    polygon: readonly Vec2[],
-    options?: SpatialLassoQueryOptions<TId>
-  ): readonly TId[] {
-    if (this.count === 0 || polygon.length < 3) return [];
-
-    const polyBox = polygonBounds(polygon);
-
-    if (!polyBox || !aabbIntersects(this.root, polyBox)) return [];
-
-    const contain = options?.mode === 'contain';
-    const hitTest = options?.hitTest;
-    const out: TId[] = [];
-    const stack: Array<RTreeNode<TId>> = [this.root];
-
-    while (stack.length > 0) {
-      const cur = stack.pop();
-
-      if (!cur) break;
-
-      if (cur.height === 1) {
-        for (const item of (cur as RTreeLeafNode<TId>).children) {
-          const matches = contain
-            ? aabbContains(polyBox, item.bounds) &&
-              polygonContainsAabb(polygon, item.bounds)
-            : aabbIntersects(polyBox, item.bounds) &&
-              polygonIntersectsAabb(polygon, item.bounds);
-
-          if (matches && (!hitTest || hitTest(item.id, polygon, item.bounds))) {
-            out.push(item.id);
-          }
-        }
-      } else {
-        const { children } = cur as RTreeBranchNode<TId>;
-
-        for (let i = children.length - 1; i >= 0; i -= 1) {
-          const child = children[i];
-
-          if (aabbIntersects(child, polyBox)) {
-            stack.push(child);
-          }
-        }
-      }
-    }
-
-    return out;
-  }
-
-  queryMarquee(
-    bounds: AABB,
-    options?: SpatialMarqueeQueryOptions
-  ): readonly TId[] {
-    if (options?.mode !== 'contain') {
-      return this.queryViewport(bounds);
-    }
-    if (this.count === 0 || !aabbIntersects(this.root, bounds)) return [];
-
-    const out: TId[] = [];
-    const stack: Array<RTreeNode<TId>> = [this.root];
-
-    while (stack.length > 0) {
-      const cur = stack.pop();
-
-      if (!cur) break;
-
-      if (aabbContains(bounds, cur)) {
-        collectAllIds(cur, out);
+  function queryViewport({ minX, minY, maxX, maxY }: AABB, out: T[] = []) {
+    const nodes = links;
+    const areas = boxes;
+    const data = rects;
+    let count = 0;
+    let sp = root ? 1 : 0;
+    stack[0] = root;
+    while (sp > 0) {
+      sp -= 1;
+      const i = stack[sp];
+      if (
+        areas[i] > maxX ||
+        areas[i + 2] < minX ||
+        areas[i + 1] > maxY ||
+        areas[i + 3] < minY
+      ) {
         continue;
       }
-
-      if (cur.height === 1) {
-        for (const item of (cur as RTreeLeafNode<TId>).children) {
-          if (aabbContains(bounds, item.bounds)) {
-            out.push(item.id);
-          }
-        }
+      if (nodes[i]) {
+        stack[sp] = nodes[i];
+        stack[sp + 1] = nodes[i + 1];
+        sp += 2;
       } else {
-        const { children } = cur as RTreeBranchNode<TId>;
-
-        for (let i = children.length - 1; i >= 0; i -= 1) {
-          const child = children[i];
-
-          if (aabbIntersects(child, bounds)) {
-            stack.push(child);
-          }
-        }
-      }
-    }
-
-    return out;
-  }
-
-  queryPoint(
-    point: Vec2,
-    options?: SpatialPointQueryOptions<TId>
-  ): readonly TId[] {
-    if (this.count === 0) return [];
-
-    const tolerance = Math.max(0, options?.tolerance ?? 0);
-    const tolSq = tolerance * tolerance;
-    const hitTest = options?.hitTest;
-    const searchBox: AABB = {
-      maxX: point.x + tolerance,
-      maxY: point.y + tolerance,
-      minX: point.x - tolerance,
-      minY: point.y - tolerance,
-    };
-
-    if (!aabbIntersects(this.root, searchBox)) return [];
-
-    const out: TId[] = [];
-    const stack: Array<RTreeNode<TId>> = [this.root];
-
-    while (stack.length > 0) {
-      const cur = stack.pop();
-
-      if (!cur) break;
-
-      if (cur.height === 1) {
-        for (const item of (cur as RTreeLeafNode<TId>).children) {
+        const end = nodes[i + 1];
+        for (let j = i * capacity; j < end; j += 4) {
           if (
-            pointDistanceSqToAabb(point, item.bounds) <= tolSq &&
-            (!hitTest || hitTest(item.id, point, item.bounds))
+            data[j] <= maxX &&
+            data[j + 2] >= minX &&
+            data[j + 1] <= maxY &&
+            data[j + 3] >= minY
           ) {
-            out.push(item.id);
-          }
-        }
-      } else {
-        const { children } = cur as RTreeBranchNode<TId>;
-
-        for (let i = children.length - 1; i >= 0; i -= 1) {
-          const child = children[i];
-
-          if (aabbIntersects(child, searchBox)) {
-            stack.push(child);
+            out[count] = ids[j / 4] as T;
+            count += 1;
           }
         }
       }
     }
-
+    out.length = count;
     return out;
   }
 
-  querySegment(
-    from: Vec2,
-    to: Vec2,
-    options?: SpatialSegmentQueryOptions<TId>
-  ): readonly TId[] {
-    if (this.count === 0) return [];
-
-    const tolerance = Math.max(0, options?.tolerance ?? 0);
-    const hitTest = options?.hitTest;
-    const segBox: AABB = {
-      maxX: Math.max(from.x, to.x) + tolerance,
-      maxY: Math.max(from.y, to.y) + tolerance,
-      minX: Math.min(from.x, to.x) - tolerance,
-      minY: Math.min(from.y, to.y) - tolerance,
-    };
-
-    if (!aabbIntersects(this.root, segBox)) return [];
-
-    const out: TId[] = [];
-    const stack: Array<RTreeNode<TId>> = [this.root];
-
-    while (stack.length > 0) {
-      const cur = stack.pop();
-
-      if (!cur) break;
-
-      if (cur.height === 1) {
-        for (const item of (cur as RTreeLeafNode<TId>).children) {
-          const expanded =
-            tolerance > 0 ? aabbExpand(item.bounds, tolerance) : item.bounds;
-
-          if (
-            segmentIntersectsAabb(from, to, expanded) &&
-            (!hitTest || hitTest(item.id, from, to, item.bounds))
-          ) {
-            out.push(item.id);
-          }
-        }
-      } else {
-        const { children } = cur as RTreeBranchNode<TId>;
-
-        for (let i = children.length - 1; i >= 0; i -= 1) {
-          const child = children[i];
-          const expanded = tolerance > 0 ? aabbExpand(child, tolerance) : child;
-
-          if (
-            aabbIntersects(child, segBox) &&
-            segmentIntersectsAabb(from, to, expanded)
-          ) {
-            stack.push(child);
-          }
-        }
-      }
+  function load(items: Iterable<Entry<T>>) {
+    const input = new Map<T, Slot<T>>();
+    for (const { id, bounds } of items) {
+      check(bounds);
+      input.set(id, { id, bounds: copy(bounds), node: 0, at: 0 });
     }
-
-    return out;
-  }
-
-  queryViewport(bounds: AABB): readonly TId[] {
-    if (this.count === 0 || !aabbIntersects(this.root, bounds)) return [];
-
-    const out: TId[] = [];
-    const stack: Array<RTreeNode<TId>> = [this.root];
-
-    while (stack.length > 0) {
-      const cur = stack.pop();
-
-      if (!cur) break;
-
-      if (aabbContains(bounds, cur)) {
-        collectAllIds(cur, out);
-        continue;
-      }
-
-      if (cur.height === 1) {
-        for (const item of (cur as RTreeLeafNode<TId>).children) {
-          if (aabbIntersects(item.bounds, bounds)) {
-            out.push(item.id);
-          }
-        }
-      } else {
-        const { children } = cur as RTreeBranchNode<TId>;
-
-        for (let i = children.length - 1; i >= 0; i -= 1) {
-          const child = children[i];
-
-          if (aabbIntersects(child, bounds)) {
-            stack.push(child);
-          }
-        }
-      }
-    }
-
-    return out;
-  }
-}
-
-class SpatialTreeImpl<TId>
-  extends ReadonlySpatialTreeView<TId>
-  implements SpatialTree<TId>
-{
-  private owner: object;
-
-  constructor(
-    root: RTreeNode<TId>,
-    idIndex: HamtNode<TId> | null,
-    count: number,
-    maxEntries: number,
-    minEntries: number
-  ) {
-    super(root, idIndex, count, maxEntries, minEntries);
-    this.owner = {};
-  }
-
-  clear(): void {
-    this.owner = {};
-    this.root = createEmptyLeaf(this.owner);
-    this.idIndex = null;
-    this.count = 0;
-  }
-
-  override clone(): SpatialTree<TId> {
-    // Rotating owner freezes every existing node in O(1) so neither this tree
-    // nor the clone can mutate shared nodes in place.
-    this.owner = {};
-
-    return new SpatialTreeImpl<TId>(
-      this.root,
-      this.idIndex,
-      this.count,
-      this.maxEntries,
-      this.minEntries
+    index = input;
+    root = 0;
+    used = 0;
+    free = 0;
+    ids.length = 0;
+    const sorted = [...input.values()].sort(
+      (a, b) => a.bounds.minX - b.bounds.minX
     );
+    const n = sorted.length;
+    if (!n) return;
+    const width =
+      capacity * 2 ** Math.floor(Math.log2(Math.max(1, n / capacity)) / 2);
+    const nodes: number[] = [];
+    reserve(Math.ceil(n / capacity) * 8);
+    for (let i = 0; i < n; i += width) {
+      const strip = sorted
+        .slice(i, i + width)
+        .sort((a, b) => a.bounds.minY - b.bounds.minY);
+      for (let j = 0; j < strip.length; j += capacity) {
+        const leaf = allocate();
+        nodes.push(leaf);
+        for (let k = j; k < Math.min(j + capacity, strip.length); k += 1) {
+          add(leaf, strip[k], 0);
+        }
+      }
+    }
+    function pack(start: number, end: number): number {
+      if (end - start === 1) return nodes[start];
+      const mid = (start + end) >>> 1;
+      const parent = allocate();
+      join(parent, pack(start, mid), pack(mid, end));
+      return parent;
+    }
+    root = pack(0, nodes.length);
   }
-
-  insert(id: TId, bounds: AABB): void {
-    this.update(id, bounds);
+  function get(id: T) {
+    const bounds = index.get(id)?.bounds;
+    return bounds && Object.freeze(bounds);
   }
-
-  load(entries: Iterable<SpatialEntry<TId>>): void {
-    const owner = {};
-    const dedup = new Map<TId, AABB>();
-
-    for (const entry of entries) {
-      assertFiniteBounds(entry.bounds);
-      dedup.set(
-        entry.id,
-        Object.freeze({
-          maxX: entry.bounds.maxX,
-          maxY: entry.bounds.maxY,
-          minX: entry.bounds.minX,
-          minY: entry.bounds.minY,
-        })
+  function* entries() {
+    for (const { id, bounds } of index.values()) {
+      yield { id, bounds: Object.freeze(bounds) };
+    }
+  }
+  function clone(): ReturnType<typeof createSpatialTree<T>> {
+    const tree = createSpatialTree<T>();
+    tree.load(entries());
+    return tree;
+  }
+  function select(area: AABB, test: (id: T, box: AABB) => boolean) {
+    const hits = queryViewport(area);
+    let count = 0;
+    for (const id of hits) {
+      const box = get(id);
+      if (box && test(id, box)) {
+        hits[count] = id;
+        count += 1;
+      }
+    }
+    hits.length = count;
+    return hits;
+  }
+  return {
+    get size() {
+      return index.size;
+    },
+    has: (id: T) => index.has(id),
+    get,
+    entries,
+    clone,
+    snapshot: () => {
+      const {
+        clear: _clear,
+        load: _load,
+        update: _update,
+        insert: _insert,
+        remove: _remove,
+        snapshot: _snapshot,
+        ...read
+      } = clone();
+      return Object.freeze(read);
+    },
+    clear: () => load([]),
+    load,
+    update,
+    queryViewport,
+    insert: (id: T, box: AABB) => {
+      update(id, box);
+    },
+    remove: (id: T) => remove(id),
+    bounds: () =>
+      index.size ? boundsOf(index.values(), (slot) => slot.bounds) : null,
+    queryMarquee(area: AABB, opts?: { mode?: 'contain' | 'intersect' }) {
+      return opts?.mode === 'contain'
+        ? select(area, (_, b) => aabbContains(area, b))
+        : queryViewport(area);
+    },
+    queryPoint(p: Vec2, opts?: Filter<T, [Vec2]>) {
+      const r = Math.max(0, opts?.tolerance ?? 0);
+      return select(
+        { minX: p.x - r, minY: p.y - r, maxX: p.x + r, maxY: p.y + r },
+        (id, b) => {
+          const x = Math.max(0, b.minX - p.x, p.x - b.maxX);
+          const y = Math.max(0, b.minY - p.y, p.y - b.maxY);
+          return x * x + y * y <= r * r && (opts?.hitTest?.(id, p, b) ?? true);
+        }
       );
-    }
-
-    const items: Array<SpatialEntry<TId>> = [];
-    let idIndex: HamtNode<TId> | null = null;
-
-    for (const [id, bounds] of dedup) {
-      items.push({ bounds, id });
-      idIndex = hamtSet(idIndex, id, bounds, hashKey(id), 0, owner);
-    }
-
-    this.owner = owner;
-    this.idIndex = idIndex;
-    this.count = items.length;
-    this.root =
-      items.length === 0
-        ? createEmptyLeaf(owner)
-        : buildOmt(items, 0, items.length - 1, 0, this.maxEntries, owner);
-  }
-
-  remove(id: TId): boolean {
-    const hash = hashKey(id);
-    const prev = hamtGet(this.idIndex, id, hash);
-
-    if (prev === undefined) return false;
-
-    this.root = removeEntry(this.root, id, prev, this.owner);
-    this.idIndex = hamtDelete(this.idIndex, id, hash, 0, this.owner);
-    this.count -= 1;
-
-    return true;
-  }
-
-  snapshot(): ReadonlySpatialTree<TId> {
-    this.owner = {};
-
-    return new ReadonlySpatialTreeView<TId>(
-      this.root,
-      this.idIndex,
-      this.count,
-      this.maxEntries,
-      this.minEntries
-    );
-  }
-
-  update(id: TId, bounds: AABB): boolean {
-    assertFiniteBounds(bounds);
-
-    const frozenBounds: AABB = Object.freeze({
-      maxX: bounds.maxX,
-      maxY: bounds.maxY,
-      minX: bounds.minX,
-      minY: bounds.minY,
-    });
-    const hash = hashKey(id);
-    const prev = hamtGet(this.idIndex, id, hash);
-
-    if (prev !== undefined) {
-      if (aabbEquals(prev, frozenBounds)) return false;
-
-      this.root = removeEntry(this.root, id, prev, this.owner);
-    } else {
-      this.count += 1;
-    }
-
-    this.root = insertEntry(
-      this.root,
-      { bounds: frozenBounds, id },
-      this.maxEntries,
-      this.minEntries,
-      this.owner
-    );
-    this.idIndex = hamtSet(this.idIndex, id, frozenBounds, hash, 0, this.owner);
-
-    return true;
-  }
+    },
+    querySegment(a: Vec2, b: Vec2, opts?: Filter<T, [Vec2, Vec2]>) {
+      const r = Math.max(0, opts?.tolerance ?? 0);
+      return select(
+        aabbExpand(polygonBounds([a, b]), r),
+        (id, box) =>
+          segmentIntersectsAabb(a, b, r ? aabbExpand(box, r) : box) &&
+          (opts?.hitTest?.(id, a, b, box) ?? true)
+      );
+    },
+    queryLasso(points: readonly Vec2[], opts?: Filter<T, [readonly Vec2[]]>) {
+      return points.length < 3
+        ? []
+        : select(
+            polygonBounds(points),
+            (id, b) =>
+              polygonMatches(points, b, opts?.mode === 'contain') &&
+              (opts?.hitTest?.(id, points, b) ?? true)
+          );
+    },
+  };
 }
-
-/** Create an empty persistent R-tree with optional node fan-out (`maxEntries`, minimum 4, default 9). */
-export const createSpatialTree = <TId = string>(
-  options?: SpatialTreeOptions
-): SpatialTree<TId> => {
-  const maxEntries = Math.max(4, Math.floor(options?.maxEntries ?? 9));
-  const minEntries = Math.max(2, Math.ceil(maxEntries * 0.4));
-  const owner = {};
-
-  return new SpatialTreeImpl<TId>(
-    createEmptyLeaf<TId>(owner),
-    null,
-    0,
-    maxEntries,
-    minEntries
-  );
-};

@@ -1,4 +1,10 @@
-import type { ElementNode, NodeJSON, Slice } from '../core';
+import {
+  type Editor,
+  type ElementNode,
+  type NodeJSON,
+  type Slice,
+  isElementNode,
+} from '../core';
 import { nanoid } from '../core/nanoid';
 import {
   arrowEndsOf,
@@ -12,21 +18,21 @@ import {
   boardFrameOf,
   boardLayerOf,
   boardPointOf,
-  type BoardShapePlace,
-  framedPlace,
   isFrameable,
   placeAmong,
   savedPointOf,
 } from './boardFrame.internal';
 import {
+  boardRootChildren,
   type BoardPlace,
-  type BoardSize,
   isStackingKey,
   stackingKeysBetween,
 } from './boardGeometry.internal';
-import type {
-  BoardMemberEntry,
-  BoardMemberTypes,
+import {
+  type BoardMembers,
+  type BoardMemberEntry,
+  type BoardMemberTypes,
+  shapeIdOf,
 } from './boardMember.internal';
 
 export const withSliceContent = (
@@ -41,138 +47,6 @@ export const withSliceContent = (
 const BOARD_COPY_OFFSET = 24;
 
 const slotOf = (index: number) => `#${index}`;
-
-const slotIndexOf = (link: string) =>
-  link.startsWith('#') ? Number(link.slice(1)) : undefined;
-
-export const shapeIdOf = (node: ElementNode) =>
-  typeof node.shapeId === 'string'
-    ? node.shapeId
-    : typeof node.id === 'string'
-      ? node.id
-      : '';
-
-type Copied =
-  | Readonly<{
-      end: BoardArrowEnd;
-      kind: 'arrow';
-      node: ElementNode;
-      start: BoardArrowEnd;
-    }>
-  | Readonly<{ frame: BoardFrameBox; kind: 'frame'; node: ElementNode }>
-  | Readonly<{
-      kind: 'shape';
-      link?: string;
-      node: ElementNode;
-      point: BoardPlace;
-      size: BoardSize;
-    }>
-  | Readonly<{ kind: 'other'; node: ElementNode }>;
-
-const linkedFrameIn =
-  <T>(nodes: readonly T[], frameOf: (node: T) => BoardFrameBox | undefined) =>
-  (link: string) => {
-    const slot = slotIndexOf(link);
-
-    if (slot !== undefined) {
-      const node = nodes[slot];
-
-      return node === undefined ? undefined : frameOf(node);
-    }
-    for (const node of nodes) {
-      const frame = frameOf(node);
-
-      if (frame?.id === link) return frame;
-    }
-
-    return undefined;
-  };
-
-const copiedOf = (
-  shapes: readonly ElementNode[],
-  memberTypes: BoardMemberTypes
-): Copied[] => {
-  const frameAt = linkedFrameIn(shapes, (node) =>
-    boardFrameOf(node, memberTypes.frame)
-  );
-
-  return shapes.map((node) => {
-    const arrow = arrowEndsOf(node, memberTypes.arrow);
-
-    if (arrow) return { ...arrow, kind: 'arrow', node };
-
-    const frame = boardFrameOf(node, memberTypes.frame);
-
-    if (frame) return { frame, kind: 'frame', node };
-    if (!isFrameable(node, memberTypes.frame)) return { kind: 'other', node };
-
-    const { frame: framed, point } = boardPointOf(node.place, frameAt);
-
-    return {
-      kind: 'shape',
-      ...(framed !== undefined && 'frame' in node.place
-        ? { link: node.place.frame }
-        : {}),
-      node,
-      point,
-      size: node.size,
-    };
-  });
-};
-
-const pointsOf = (copied: Copied): BoardPlace[] => {
-  if (copied.kind === 'arrow') return [copied.start, copied.end];
-  if (copied.kind === 'frame') return [copied.frame.place];
-
-  return copied.kind === 'shape' ? [copied.point] : [];
-};
-
-const shifted = (copied: Copied, delta: BoardPlace): Copied => {
-  const shift = ({ x, y }: BoardPlace) => ({ x: x + delta.x, y: y + delta.y });
-
-  if (copied.kind === 'arrow') {
-    return {
-      ...copied,
-      end: { ...copied.end, ...shift(copied.end) },
-      start: { ...copied.start, ...shift(copied.start) },
-    };
-  }
-  if (copied.kind === 'frame') {
-    return {
-      ...copied,
-      frame: {
-        ...copied.frame,
-        origin: shift(copied.frame.origin),
-        place: shift(copied.frame.place),
-      },
-    };
-  }
-
-  return copied.kind === 'shape'
-    ? { ...copied, point: shift(copied.point) }
-    : copied;
-};
-
-const nodeOf = (
-  copied: Copied,
-  placeOf: (shape: Extract<Copied, { kind: 'shape' }>) => BoardShapePlace
-): ElementNode => {
-  if (copied.kind === 'arrow') {
-    return { ...copied.node, end: copied.end, start: copied.start };
-  }
-  if (copied.kind === 'frame') {
-    const { origin, place } = copied.frame;
-
-    return { ...copied.node, place: { ...place, origin } };
-  }
-
-  return copied.kind === 'shape'
-    ? { ...copied.node, place: placeOf(copied) }
-    : copied.node;
-};
-
-const frameOfCopied = (copied: Copied) =>
-  copied.kind === 'frame' ? copied.frame : undefined;
 
 const compare = (a: string, b: string) => (a === b ? 0 : a < b ? -1 : 1);
 
@@ -200,7 +74,7 @@ const nodePaintKey = (node: ElementNode, frameType: string | undefined) =>
     frameType
   );
 
-export type DrawnEndsOf = (id: string) => BoardArrowEnds | null;
+type DrawnEndsOf = (id: string) => BoardArrowEnds | null;
 
 const relinked = (
   shapes: readonly ElementNode[],
@@ -245,36 +119,21 @@ const relinked = (
     return { ...shape, end: relink('end'), start: relink('start') };
   });
 
-export const withSourcePaintOrder = (
-  slice: Slice,
+function toSlots(
   shapes: readonly ElementNode[],
   sources: readonly BoardMemberEntry[],
-  drawnOf: DrawnEndsOf,
-  memberTypes: BoardMemberTypes
-) => {
-  const order = sources
-    .map((source, index) => ({ index, source }))
-    .sort((a, b) =>
-      paintOrder(
-        paintKeyOf(a.source, memberTypes.frame),
-        paintKeyOf(b.source, memberTypes.frame)
-      )
-    );
-  const slots = new Map(
-    order.map(({ source }, slot) => [source.id, slotOf(slot)])
+  drawn: DrawnEndsOf,
+  types: BoardMemberTypes
+) {
+  const slots = new Map(sources.map(({ id }, index) => [id, slotOf(index)]));
+  return relinked(
+    shapes,
+    (id) => slots.get(id),
+    types,
+    (i) => sources[i],
+    drawn
   );
-
-  return withSliceContent(
-    slice,
-    relinked(
-      order.map(({ index }) => shapes[index]),
-      (shape) => slots.get(shape),
-      memberTypes,
-      (at) => order[at].source,
-      drawnOf
-    )
-  );
-};
+}
 
 const withFreshShapeIds = (
   shapes: readonly ElementNode[],
@@ -295,121 +154,121 @@ const withFreshShapeIds = (
   ).map((shape, index) => ({ ...shape, shapeId: fresh[index] }));
 };
 
-const offsetTo = (copies: readonly Copied[], place: BoardPlace) => {
-  const points = copies.flatMap(pointsOf);
-
-  return {
-    x: place.x - Math.min(...points.map(({ x }) => x)),
-    y: place.y - Math.min(...points.map(({ y }) => y)),
-  };
-};
-
-export const moveShapesTo = (
+function stackingOf(
   shapes: readonly ElementNode[],
-  place: BoardPlace,
-  memberTypes: BoardMemberTypes
-): ElementNode[] => {
-  const copies = copiedOf(shapes, memberTypes);
-  const delta = offsetTo(copies, place);
-  const moved = copies.map((copied) => shifted(copied, delta));
-  const frameAt = linkedFrameIn(moved, frameOfCopied);
-
-  return moved.map((copied) =>
-    nodeOf(copied, ({ link, point }) => {
-      const frame = link === undefined ? undefined : frameAt(link);
-
-      return frame && link !== undefined
-        ? framedPlace({ id: link, origin: frame.origin }, point)
-        : point;
-    })
-  );
-};
-
-export const placeShapeCopies = (
+  board: readonly BoardMemberEntry[],
+  frameType: string | undefined
+) {
+  const result: string[] = [];
+  const order = shapes
+    .map((node, i) => ({ i, key: nodePaintKey(node, frameType) }))
+    .sort((a, b) => paintOrder(a.key, b.key));
+  for (const layer of [0, 1] as const) {
+    let top: string | null = null;
+    for (const { node, zIndex } of board) {
+      if (
+        boardLayerOf(node.type, frameType) === layer &&
+        zIndex &&
+        (!top || zIndex > top)
+      ) {
+        top = zIndex;
+      }
+    }
+    const group = order.filter(({ key }) => key.layer === layer);
+    const keys = stackingKeysBetween(top, null, group.length);
+    group.forEach(({ i }, at) => {
+      result[i] = keys[at];
+    });
+  }
+  return result;
+}
+export function placeShapeCopies(
   shapes: readonly ElementNode[],
   board: readonly BoardMemberEntry[],
   drawnOf: DrawnEndsOf,
-  memberTypes: BoardMemberTypes
-): ElementNode[] => {
-  const copies = copiedOf(withFreshShapeIds(shapes, memberTypes), memberTypes);
-  const taken = new Set(
-    board.map((member) => {
-      const { x, y } =
-        member.kind === 'arrow'
-          ? (drawnOf(member.id)?.start ?? member.start)
-          : member.place;
-
-      return JSON.stringify({ x, y });
-    })
-  );
-  const firsts = copies.flatMap((copied) => pointsOf(copied).slice(0, 1));
-  const maxSteps = board.length + 1;
-  let step = 0;
-
-  while (
-    step < maxSteps &&
-    firsts.some(({ x, y }) => {
-      const nextX = x + step * BOARD_COPY_OFFSET;
-      const nextY = y + step * BOARD_COPY_OFFSET;
-
-      return (
-        Number.isFinite(nextX) &&
-        Number.isFinite(nextY) &&
-        taken.has(JSON.stringify({ x: nextX, y: nextY }))
-      );
-    })
-  ) {
-    step += 1;
+  types: BoardMemberTypes,
+  place?: BoardPlace
+): ElementNode[] {
+  const z = stackingOf(shapes, board, types.frame);
+  const nodes = withFreshShapeIds(shapes, types).map((node, i) => ({
+    ...node,
+    zIndex: z[i],
+  }));
+  const frames = new Map<string, BoardFrameBox>();
+  for (const node of nodes) {
+    const frame = boardFrameOf(node, types.frame);
+    if (frame) frames.set(frame.id, frame);
   }
-
-  const delta = { x: step * BOARD_COPY_OFFSET, y: step * BOARD_COPY_OFFSET };
-  const zIndexes: string[] = [];
-
-  for (const layer of [0, 1] as const) {
-    const top = board
-      .map((member) => paintKeyOf(member, memberTypes.frame))
-      .filter((key) => key.layer === layer)
-      .reduce<PaintKey | null>(
-        (highest, key) =>
-          !highest || paintOrder(highest, key) < 0 ? key : highest,
-        null
-      );
-    const sourceOrder = shapes
-      .map((node, index) => ({
-        index,
-        key: nodePaintKey(node, memberTypes.frame),
-      }))
-      .filter(({ key }) => key.layer === layer)
-      .sort((a, b) => paintOrder(a.key, b.key));
-    const keys = stackingKeysBetween(
-      top?.zIndex || null,
-      null,
-      sourceOrder.length
-    );
-
-    sourceOrder.forEach(({ index }, rank) => {
-      zIndexes[index] = keys[rank];
+  const points: BoardPlace[] = [];
+  let left = Infinity;
+  let top = Infinity;
+  const copies = nodes.map((node) => {
+    const arrow = arrowEndsOf(node, types.arrow);
+    const frame = frames.get(shapeIdOf(node));
+    const shape = isFrameable(node, types.frame)
+      ? { ...boardPointOf(node.place, (id) => frames.get(id)), size: node.size }
+      : undefined;
+    const point = arrow?.start ?? frame?.place ?? shape?.point;
+    if (point) {
+      points.push(point);
+      left = Math.min(left, point.x, arrow?.end.x ?? Infinity);
+      top = Math.min(top, point.y, arrow?.end.y ?? Infinity);
+    }
+    return { node, arrow, frame, shape };
+  });
+  let dx = place ? place.x - left : 0;
+  let dy = place ? place.y - top : 0;
+  const shifted = ({ x, y }: BoardPlace) => ({ x: x + dx, y: y + dy });
+  const at = ({ x, y }: BoardPlace) => `${x},${y}`;
+  const taken = new Set(
+    board.map((m) =>
+      at(m.kind === 'arrow' ? (drawnOf(m.id)?.start ?? m.start) : m.place)
+    )
+  );
+  for (
+    let step = 0;
+    step <= board.length && points.some((p) => taken.has(at(shifted(p))));
+    step += 1
+  ) {
+    dx += BOARD_COPY_OFFSET;
+    dy += BOARD_COPY_OFFSET;
+  }
+  const candidates: BoardFrameBox[] = [];
+  for (const frame of frames.values()) {
+    candidates.push({
+      ...frame,
+      origin: shifted(frame.origin),
+      place: shifted(frame.place),
     });
   }
-
-  const moved = copies.map((copied) => shifted(copied, delta));
-  const frames = [
-    ...moved.flatMap((copied, index) =>
-      copied.kind === 'frame'
-        ? [{ ...copied.frame, zIndex: zIndexes[index] }]
-        : []
-    ),
-    ...board.flatMap((member) => (member.kind === 'frame' ? [member] : [])),
-  ];
-
-  return moved.map((copied, index) => ({
-    ...nodeOf(copied, ({ link, point, size }) =>
-      placeAmong(frames, { place: point, size }, { requested: link })
-    ),
-    zIndex: zIndexes[index],
-  }));
-};
-
+  for (const member of board) {
+    if (member.kind === 'frame') candidates.push(member);
+  }
+  return copies.map(({ node, arrow, frame, shape }) => {
+    if (arrow) {
+      return {
+        ...node,
+        start: { ...arrow.start, ...shifted(arrow.start) },
+        end: { ...arrow.end, ...shifted(arrow.end) },
+      };
+    }
+    if (frame) {
+      return {
+        ...node,
+        place: { ...shifted(frame.place), origin: shifted(frame.origin) },
+      };
+    }
+    if (!shape) return node;
+    return {
+      ...node,
+      place: placeAmong(
+        candidates,
+        { place: shifted(shape.point), size: shape.size },
+        { requested: shape.frame }
+      ),
+    };
+  });
+}
 type IsShape = (node: NodeJSON) => node is ElementNode;
 
 const withShapeRoots = (
@@ -461,15 +320,64 @@ export const withCarriedRootSlots = (
 
     if (sources.length !== shapes.length) return undefined;
 
-    const slots = new Map(
-      sources.map((source, index) => [source.id, slotOf(index)])
-    );
-
-    return relinked(
-      shapes,
-      (shape) => slots.get(shape),
-      memberTypes,
-      (index) => sources[index],
-      drawnOf
-    );
+    return toSlots(shapes, sources, drawnOf, memberTypes);
   });
+
+export const copyBoardMembers = (
+  editor: Editor,
+  members: BoardMembers,
+  resolvedTypes: BoardMemberTypes,
+  found: BoardMemberEntry[],
+  root: string,
+  slice?: Slice
+) => {
+  const frames = new Set(
+    found.flatMap((entry) => (entry.kind === 'frame' ? [entry.id] : []))
+  );
+  const pickedIds = new Set(found.map(({ id }) => id));
+  const held =
+    frames.size > 0
+      ? members
+          .membersIn(root)
+          .filter(
+            (entry) =>
+              entry.kind === 'shape' &&
+              entry.frame !== undefined &&
+              frames.has(entry.frame) &&
+              !pickedIds.has(entry.id)
+          )
+      : [];
+  const sources = [...found, ...held]
+    .sort((a, b) => a.path[0] - b.path[0])
+    .map((source) => ({ ...paintKeyOf(source, resolvedTypes.frame), source }))
+    .sort(paintOrder)
+    .map(({ source }) => source);
+  const content = toSlots(
+    sources.map(({ node }) => node),
+    sources,
+    members.arrowEnds,
+    resolvedTypes
+  );
+  if (slice) return withSliceContent(slice, content);
+  const roots: Record<string, readonly NodeJSON[]> = Object.create(null);
+  const collect = (node: NodeJSON) => {
+    if (!isElementNode(node)) return;
+    for (const childRoot of Object.values(node.childRoots ?? {})) {
+      if (!childRoot || Object.hasOwn(roots, childRoot)) continue;
+      const children = boardRootChildren(editor, childRoot);
+      roots[childRoot] = children;
+      children.forEach(collect);
+    }
+    node.children.forEach(collect);
+  };
+
+  content.forEach(collect);
+  return {
+    openEnd: 0,
+    openStart: 0,
+    value: {
+      children: content,
+      ...(Object.keys(roots).length ? { roots } : {}),
+    },
+  };
+};

@@ -8,41 +8,36 @@ import {
   useEditorSelector,
   useSelected,
 } from '../../react';
-import { shapeIdOf } from '../boardCopy.internal';
 import type { BoardShapeGrow } from '../boardIndex.internal';
+import { shapeIdOf } from '../boardMember.internal';
 import type { BoardCorner } from '../lib/boardBounds.internal';
+import { endTransform } from './boardPreview.internal';
 import { useBoardView } from './BoardSurface';
 import { BoardViewContext, useBoardViewContext } from './boardView.internal';
 import type { BoardArrowPath as ArrowPath } from './boardViewTypes.internal';
 
-const assignRef = <T,>(
-  ref: React.Ref<T> | undefined,
-  node: T | null
-): (() => void) | undefined => {
-  if (!ref) return undefined;
-  if (typeof ref === 'function') {
-    const res = ref(node);
-    return typeof res === 'function' ? res : undefined;
-  }
-  (ref as { current: T | null }).current = node;
-  return undefined;
-};
-
 function useComposedRef<T>(
-  refA: React.Ref<T> | undefined,
-  refB: React.Ref<T> | undefined
+  first: React.Ref<T> | undefined,
+  second: React.Ref<T> | undefined
 ): React.RefCallback<T> {
   return React.useCallback(
     (node: T | null) => {
-      const cleanupA = assignRef(refA, node);
-      const cleanupB = assignRef(refB, node);
-      if (!cleanupA && !cleanupB) return undefined;
+      function assign(ref: React.Ref<T> | undefined, value: T | null) {
+        if (typeof ref === 'function') return ref(value);
+        if (ref) ref.current = value;
+        return undefined;
+      }
+      const a = assign(first, node);
+      const b = assign(second, node);
+      if (!node || (!a && !b)) return undefined;
       return () => {
-        cleanupA?.();
-        cleanupB?.();
+        if (a) a();
+        else assign(first, null);
+        if (b) b();
+        else assign(second, null);
       };
     },
-    [refA, refB]
+    [first, second]
   );
 }
 
@@ -58,17 +53,8 @@ function Handles({ id }: { id: string }) {
   const canShow = useBoardView(
     (state) => state.writable && state.tool === 'select'
   );
-  const subscribeResize = React.useCallback(
-    (listener: () => void) => view.subscribeResize(id, listener),
-    [id, view]
-  );
-  const readResizing = () => view.resizeCorner(id) !== undefined;
-  const resizing = React.useSyncExternalStore(
-    subscribeResize,
-    readResizing,
-    readResizing
-  );
-
+  const resizing =
+    useShapeValue(view.subscribeResize, id, view.resizeCorner) !== undefined;
   if ((!canShow && !resizing) || !view.shapeWritable(id)) return null;
 
   return CORNERS.map(([corner, place]) => (
@@ -95,64 +81,8 @@ function AloneHandles({ id }: { id: string }) {
   return alone && <Handles id={id} />;
 }
 
-const FIXED_STYLE_KEYS: ReadonlySet<string> = new Set([
-  'alignSelf',
-  'all',
-  'blockSize',
-  'bottom',
-  'boxSizing',
-  'gridArea',
-  'gridColumn',
-  'gridColumnEnd',
-  'gridColumnStart',
-  'gridRow',
-  'gridRowEnd',
-  'gridRowStart',
-  'height',
-  'inlineSize',
-  'inset',
-  'insetBlock',
-  'insetBlockEnd',
-  'insetBlockStart',
-  'insetInline',
-  'insetInlineEnd',
-  'insetInlineStart',
-  'justifySelf',
-  'left',
-  'margin',
-  'marginBlock',
-  'marginBlockEnd',
-  'marginBlockStart',
-  'marginBottom',
-  'marginInline',
-  'marginInlineEnd',
-  'marginInlineStart',
-  'marginLeft',
-  'marginRight',
-  'marginTop',
-  'placeSelf',
-  'position',
-  'right',
-  'top',
-  'width',
-]);
-
-const NOTE_FIXED_STYLE_KEYS: ReadonlySet<string> = new Set([
-  ...FIXED_STYLE_KEYS,
-  'maxBlockSize',
-  'maxHeight',
-  'minBlockSize',
-  'minHeight',
-]);
-
-const TEXT_AUTO_FIXED_STYLE_KEYS: ReadonlySet<string> = new Set([
-  ...NOTE_FIXED_STYLE_KEYS,
-  'maxInlineSize',
-  'maxWidth',
-  'minInlineSize',
-  'minWidth',
-]);
-
+const LAYOUT_PROPERTY =
+  /^(?:all|alignSelf|placeSelf|justifySelf|blockSize|inlineSize|boxSizing|width|height|position|top|left|right|bottom|gridArea|grid(?:Column|Row)(?:End|Start)?|(?:inset|margin)(?:Block|Inline)?(?:End|Start)?|margin(?:Top|Left|Right|Bottom))$/;
 const ROOT_FIXED_STYLE: React.CSSProperties = {
   alignSelf: 'start',
   bottom: 0,
@@ -201,7 +131,6 @@ const WRAPPER_STYLE: React.CSSProperties = {
 };
 
 const rootStyle = (
-  attrStyle: React.CSSProperties | undefined,
   propStyle: React.CSSProperties | undefined,
   grow: BoardShapeGrow
 ): React.CSSProperties => {
@@ -212,38 +141,19 @@ const rootStyle = (
         ? ROOT_NOTE_FIXED_STYLE
         : ROOT_FIXED_STYLE;
 
-  if (!attrStyle && !propStyle) return fixed;
+  if (!propStyle) return fixed;
 
-  const merged =
-    attrStyle && propStyle
-      ? { ...attrStyle, ...propStyle }
-      : (propStyle ?? attrStyle);
-
-  if (!merged) return fixed;
-
-  const blocked =
-    grow === 'both'
-      ? TEXT_AUTO_FIXED_STYLE_KEYS
-      : grow === 'height'
-        ? NOTE_FIXED_STYLE_KEYS
-        : FIXED_STYLE_KEYS;
-
-  const pointerOverride =
-    merged.pointerEvents !== undefined
-      ? { pointerEvents: merged.pointerEvents }
-      : undefined;
-
-  if (!Object.keys(merged).some((key) => blocked.has(key))) {
-    return { ...merged, ...fixed, ...pointerOverride };
+  const merged = { ...propStyle };
+  for (const key of Object.keys(merged)) {
+    if (
+      LAYOUT_PROPERTY.test(key) ||
+      (grow !== 'none' && /^(min|max)(Height|BlockSize)$/.test(key)) ||
+      (grow === 'both' && /^(min|max)(Width|InlineSize)$/.test(key))
+    ) {
+      delete merged[key as keyof React.CSSProperties];
+    }
   }
-
-  return {
-    ...Object.fromEntries(
-      Object.entries(merged).filter(([key]) => !blocked.has(key))
-    ),
-    ...fixed,
-    ...pointerOverride,
-  };
+  return { ...merged, ...fixed };
 };
 
 type BoardShapeProps = EditorElementProps & {
@@ -281,81 +191,37 @@ function BoardMountedShape({
   id: string;
   view: ReturnType<typeof useBoardViewContext>;
 }) {
-  const subscribeShape = useShapeSubscription(view, id);
-  const readPlacement = React.useMemo(
-    () => createPlacementReader(view, id),
-    [id, view]
-  );
-  const placement = React.useSyncExternalStore(
-    subscribeShape,
-    readPlacement,
-    readPlacement
-  );
-  const subscribeErasing = React.useCallback(
-    (listener: () => void) => view.subscribeErasing(id, listener),
-    [id, view]
-  );
-  const readErasing = () => view.erasing(id);
-  const erasing = React.useSyncExternalStore(
-    subscribeErasing,
-    readErasing,
-    readErasing
-  );
+  const placement = useShapeValue(view.subscribeShape, id, view.placementOf);
+  const erasing = useShapeValue(view.subscribeErasing, id, view.erasing);
   const selected = useSelected() === 'node';
   const arrow = props.element.type === view.arrowType();
   const grow: BoardShapeGrow = placement?.grow ?? 'none';
-  const rootRef = React.useRef<HTMLDivElement>(null);
-  const composedRef = useComposedRef<HTMLElement>(rootRef, ref);
-  const observedRef = React.useRef<{
-    element: HTMLElement;
-    grow: BoardShapeGrow;
-    id: string;
-    stop: () => void;
-    view: ReturnType<typeof useBoardViewContext>;
-  } | null>(null);
+  const dropText = React.useRef<(() => void) | null>(null);
   const arrowChannel = React.useMemo(
     () => (arrow ? createArrowChannel(view, id) : null),
     [arrow, id, view]
   );
 
-  React.useLayoutEffect(() => {
-    const target = grow !== 'none' ? rootRef.current : null;
-    const held = observedRef.current;
+  const mount = React.useCallback(
+    (element: HTMLElement | null) => {
+      if (!element) return undefined;
+      element.toggleAttribute('data-board-cursor', view.isCursor(id));
+      const corner = view.resizeCorner(id);
+      if (corner) element.setAttribute('data-board-resize-corner', corner);
+      else element.removeAttribute('data-board-resize-corner');
+      view.onShapeMounted(id, element);
 
-    if (
-      target === held?.element &&
-      grow === held?.grow &&
-      id === held?.id &&
-      view === held?.view
-    ) {
-      return;
-    }
-    held?.stop();
-    observedRef.current = target
-      ? { element: target, grow, id, stop: view.observeText(id, target), view }
-      : null;
-    if (held && !target) held.view.dropText(held.id);
-  });
-  React.useLayoutEffect(
-    () => () => {
-      observedRef.current?.stop();
-      observedRef.current = null;
+      if (grow === 'none') {
+        dropText.current?.();
+        dropText.current = null;
+        return undefined;
+      }
+      dropText.current = () => view.dropText(id);
+      return view.observeText(id, element);
     },
-    []
+    [grow, id, view]
   );
-
-  React.useLayoutEffect(() => {
-    const element = rootRef.current;
-
-    if (!element) return;
-    if (view.isCursor(id)) element.setAttribute('data-board-cursor', '');
-    else element.removeAttribute('data-board-cursor');
-    const corner = view.resizeCorner(id);
-
-    if (corner) element.setAttribute('data-board-resize-corner', corner);
-    else element.removeAttribute('data-board-resize-corner');
-    view.onShapeMounted(id, element);
-  }, [id, view]);
+  const composedRef = useComposedRef(mount, ref);
 
   React.useLayoutEffect(() => {
     if (!arrowChannel) return undefined;
@@ -382,7 +248,7 @@ function BoardMountedShape({
         data-erasing={erasing || undefined}
         data-selected={selected || undefined}
         ref={composedRef}
-        style={rootStyle(undefined, style, grow)}
+        style={rootStyle(style, grow)}
       >
         {arrowChannel ? (
           <ArrowContext value={arrowChannel}>{props.children}</ArrowContext>
@@ -395,37 +261,18 @@ function BoardMountedShape({
   );
 }
 
-const useShapeSubscription = (
-  view: ReturnType<typeof useBoardViewContext>,
-  id: string
-) =>
-  React.useCallback(
-    (listener: () => void) => view.subscribeShape(id, listener),
-    [id, view]
+function useShapeValue<T>(
+  subscribe: (id: string, listener: () => void) => () => void,
+  id: string,
+  read: (id: string) => T
+) {
+  const listen = React.useCallback(
+    (fn: () => void) => subscribe(id, fn),
+    [id, subscribe]
   );
-
-const createPlacementReader = (
-  view: ReturnType<typeof useBoardViewContext>,
-  id: string
-) => {
-  let held: ReturnType<typeof view.placementOf>;
-
-  return () => {
-    const next = view.placementOf(id);
-
-    if (
-      next?.kind === 'arrow' &&
-      held?.kind === 'arrow' &&
-      held.key === next.key &&
-      held.rank === next.rank
-    ) {
-      return held;
-    }
-    held = next;
-
-    return next;
-  };
-};
+  const current = () => read(id);
+  return React.useSyncExternalStore(listen, current, current);
+}
 
 const ArrowContext = React.createContext<ReturnType<
   typeof createArrowChannel
@@ -443,9 +290,6 @@ const useArrowChannel = (component: string) => {
 
   return channel;
 };
-
-const endTransform = ({ end, start }: ArrowPath) =>
-  `translate(${end.x} ${end.y}) rotate(${(Math.atan2(end.y - start.y, end.x - start.x) * 180) / Math.PI})`;
 
 const createArrowChannel = (
   view: ReturnType<typeof useBoardViewContext>,
@@ -599,8 +443,5 @@ export const useStrokePath = (
 ): BoardStrokePath | undefined => {
   const view = useBoardViewContext();
   const id = shapeIdOf(element);
-  const subscribe = useShapeSubscription(view, id);
-  const read = () => view.strokePathOf(id);
-
-  return React.useSyncExternalStore(subscribe, read, read);
+  return useShapeValue(view.subscribeShape, id, view.strokePathOf);
 };

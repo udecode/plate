@@ -299,7 +299,7 @@ export const platejsEntrypointsAF = {
   ),
   'labs/board': headless(
     directory('board', ['core', 'spatial'], [], {
-      peerDependencies: ['fractional-indexing', 'perfect-freehand'],
+      peerDependencies: ['perfect-freehand'],
       runtimeProof: 'plate-plugin',
       runtimeProofPeers: ['platejs/media'],
     })
@@ -307,17 +307,7 @@ export const platejsEntrypointsAF = {
   'labs/board/react': client(
     directory(
       'board/react',
-      [
-        'core',
-        'dom',
-        'labs/board',
-        'react',
-        'react-core',
-        'root',
-        'spatial',
-        'static',
-        'upload',
-      ],
+      ['core', 'dom', 'labs/board', 'react', 'react-core', 'root', 'spatial'],
       [],
       {
         peerDependencies: ['react', 'react-dom'],

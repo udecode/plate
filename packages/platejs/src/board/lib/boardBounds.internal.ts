@@ -1,56 +1,51 @@
 import type { BoardArrowEnds, BoardPlace, BoardSize } from '..';
 import {
-  MIN_SHAPE_SIZE,
-  flooredSizeKeepingRatio,
-} from '../boardRatio.internal';
+  type AABB,
+  aabbFromRect,
+  rectFromAabb,
+  aabbContains,
+  aabbExpand,
+  boundsOf,
+  polygonBounds,
+  snapBoundsMove,
+  snapBoundsResize,
+} from '../../spatial';
+
+const MIN_SHAPE_SIZE = 8;
+export const flooredSizeKeepingRatio = (
+  size: BoardSize,
+  side: keyof BoardSize,
+  length: number
+): BoardSize => {
+  const floor = Math.min(1, MIN_SHAPE_SIZE / Math.min(size.height, size.width));
+
+  if (length < size[side] * floor) {
+    return { height: size.height * floor, width: size.width * floor };
+  }
+
+  return side === 'width'
+    ? { height: (length / size.width) * size.height, width: length }
+    : { height: length, width: (length / size.height) * size.width };
+};
 
 export type BoardBox = BoardPlace & BoardSize;
 
 export const sameBox = (a: BoardBox, b: BoardBox) =>
   a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 
-export const edgesOf = (boxes: readonly BoardBox[]) => {
-  let left = Number.POSITIVE_INFINITY;
-  let top = Number.POSITIVE_INFINITY;
-  let right = Number.NEGATIVE_INFINITY;
-  let bottom = Number.NEGATIVE_INFINITY;
-
-  for (const { height, width, x, y } of boxes) {
-    left = Math.min(left, x);
-    top = Math.min(top, y);
-    right = Math.max(right, x + width);
-    bottom = Math.max(bottom, y + height);
-  }
-
-  return { bottom, left, right, top };
-};
-
-export const unionOf = (boxes: readonly BoardBox[]) => {
-  if (!boxes.length) return null;
-  const { left, top, right, bottom } = edgesOf(boxes);
-  return { x: left, y: top, width: right - left, height: bottom - top };
-};
-export const segmentBounds = (
-  a: BoardPlace,
-  b: BoardPlace,
-  margin: number
-) => ({
-  maxX: Math.max(a.x, b.x) + margin,
-  maxY: Math.max(a.y, b.y) + margin,
-  minX: Math.min(a.x, b.x) - margin,
-  minY: Math.min(a.y, b.y) - margin,
-});
+export const edgesOf = (boxes: readonly BoardBox[]) =>
+  boundsOf(boxes, aabbFromRect);
+export const unionOf = (boxes: readonly BoardBox[]) =>
+  boxes.length ? rectFromAabb(edgesOf(boxes)) : null;
+export const segmentBounds = (a: BoardPlace, b: BoardPlace, margin: number) =>
+  aabbExpand(polygonBounds([a, b]), margin);
 export const centerOf = (box: BoardBox): BoardPlace => ({
   x: box.x + box.width / 2,
   y: box.y + box.height / 2,
 });
 
 export const holds = (outer: BoardBox, inner: BoardBox) =>
-  inner.x >= outer.x &&
-  inner.x + inner.width <= outer.x + outer.width &&
-  inner.y >= outer.y &&
-  inner.y + inner.height <= outer.y + outer.height;
-
+  aabbContains(aabbFromRect(outer), aabbFromRect(inner));
 export const spanOf = ({ end, start }: BoardArrowEnds): BoardBox => ({
   height: Math.abs(end.y - start.y),
   width: Math.abs(end.x - start.x),
@@ -147,5 +142,72 @@ export const resized = (
     width,
     x: left ? start.x + (start.width - width) : start.x,
     y: top ? start.y + (start.height - height) : start.y,
+  };
+};
+
+type SnapField = Readonly<{
+  boxesIn: (area: BoardBox) => readonly BoardBox[];
+  view: BoardBox;
+  zoom: number;
+}>;
+
+const snapOptions = (field: SnapField) => ({
+  queryCandidates: (band: AABB) =>
+    field.boxesIn(rectFromAabb(band)).map(aabbFromRect),
+  viewport: aabbFromRect(field.view),
+  zoom: field.zoom,
+});
+
+export const snapMove = (held: BoardBox, delta: BoardPlace, field: SnapField) =>
+  snapBoundsMove({ delta, held: aabbFromRect(held), ...snapOptions(field) });
+
+export const snapResize = (
+  start: BoardBox,
+  corner: BoardCorner,
+  offset: BoardPlace,
+  modifiers: BoardBoxModifiers,
+  field: SnapField,
+  options?: Readonly<{
+    drawnBox?: (rect: BoardBox) => BoardBox;
+    lockY?: boolean;
+  }>
+) => {
+  const projected = new Map<AABB, BoardBox>();
+  const project = (
+    nextOffset: BoardPlace,
+    nextModifiers: BoardBoxModifiers
+  ): AABB => {
+    const box = resized(
+      start,
+      corner,
+      nextOffset.x,
+      nextOffset.y,
+      nextModifiers
+    );
+    const bounds = aabbFromRect(box);
+
+    projected.set(bounds, box);
+
+    return bounds;
+  };
+  const drawnBox = options?.drawnBox;
+  const result = snapBoundsResize({
+    axes: options?.lockY ? ['x'] : ['x', 'y'],
+    ...modifiers,
+    handle: corner,
+    initial: aabbFromRect(start),
+    measureDrawnBounds: drawnBox
+      ? (bounds) =>
+          aabbFromRect(drawnBox(projected.get(bounds) ?? rectFromAabb(bounds)))
+      : undefined,
+    minSize: MIN_SHAPE_SIZE,
+    offset,
+    project,
+    ...snapOptions(field),
+  });
+
+  return {
+    guides: result.guides,
+    rect: projected.get(result.bounds) ?? rectFromAabb(result.bounds),
   };
 };

@@ -1,29 +1,23 @@
 import * as React from 'react';
 
-import { boardShape } from '..';
 import {
   caretInto,
   chainAt,
   type Editor,
   elementOf,
   isCollapsed,
-  isElementNode,
-  type NodeJSON,
   type NodeKey,
   nodeOf,
   point,
   select as selectTx,
   selectionOf,
-  type Span,
   type Transaction,
 } from '../../core';
 import { selectionRoot } from '../../core/tree-selection';
 import { blurEditor, focusEditor } from '../../dom';
-import { shapeIdOf } from '../boardCopy.internal';
 import { shapeSelectionMode } from '../boardGeometry.internal';
 import type { BoardIndex, BoardShapeLayout } from '../boardIndex.internal';
-import { findUniqueShapeHolder } from '../boardMember.internal';
-import type { BoardViewCore } from './boardViewTypes.internal';
+import type { createBoardCamera } from './boardCamera.internal';
 import {
   captureDOMSelection,
   isElementFocused,
@@ -32,7 +26,6 @@ import {
 
 export const createBoardSelection = ({
   editor,
-  shapes,
   root,
   board,
   index,
@@ -40,33 +33,15 @@ export const createBoardSelection = ({
   surface,
 }: {
   editor: Editor;
-  shapes: Editor;
   root: string;
   board: NodeKey;
   index: BoardIndex;
-  rootView?: Editor;
   viewWritable: () => boolean;
   surface: () => HTMLElement | null;
 }) => {
   const focusTarget = React.createRef<HTMLDivElement>();
-  const keyOf = (node: NodeJSON): NodeKey => {
-    if (isElementNode(node)) {
-      const id = shapeIdOf(node);
-      if (id) {
-        const hit = index.byId(id);
-        if (hit) return hit.key;
-        const holder = findUniqueShapeHolder(editor, id)?.[0];
-        if (holder) return holder.key;
-      }
-    }
-    return '' as NodeKey;
-  };
   const setShapeSelection = (tx: Transaction, keys: readonly NodeKey[]) => {
-    const nodes = keys.flatMap((key) => {
-      const node = nodeOf(tx, key);
-
-      return node ? [node] : [];
-    });
+    const nodes = keys.flatMap((key) => nodeOf(tx, key) ?? []);
 
     selectTx(tx, {
       keys,
@@ -75,45 +50,21 @@ export const createBoardSelection = ({
     });
   };
 
-  const shownLayoutOf = (node: NodeJSON | null | undefined) =>
-    node && isElementNode(node) ? index.byId(shapeIdOf(node)) : undefined;
-
-  const selectedNodes = (): Array<readonly [NodeJSON, NodeKey]> => {
+  const selectedKeys = () => {
     const sel = selectionOf(editor);
-    if (sel?.kind !== 'node') return [];
-    return sel.keys.flatMap((key) => {
-      const node = nodeOf(editor, key);
-      return node ? ([[node, key]] as const) : [];
-    });
-  };
-
-  const selectedKeys = (): ReadonlySet<NodeKey> =>
-    new Set(
-      selectedNodes().flatMap(([node]) => shownLayoutOf(node)?.key ?? [])
+    return new Set(
+      sel?.kind === 'node' ? sel.keys.filter((key) => index.layout(key)) : []
     );
-
-  const selectedShapes = (): BoardShapeLayout[] => {
-    const keys = selectedKeys();
-    if (keys.size === 0) return [];
-    if (keys.size === 1) {
-      const [key] = keys;
-      const layout = index.layout(key);
-
-      return layout ? [layout] : [];
-    }
-
-    return index.entries().flatMap((entry) => {
-      const layout = keys.has(entry.key) && index.layout(entry.key);
-
-      return layout ? [layout] : [];
-    });
   };
-
-  const textSelection = (): Span | undefined => {
+  const selectedEntries = () => index.ordered(selectedKeys());
+  const selectedShapes = () =>
+    selectedEntries().flatMap(({ key }) => index.layout(key) ?? []);
+  function textSelection() {
     const sel = selectionOf(editor);
-    if (sel?.kind !== 'text') return undefined;
-    return sel.range.focus.root === root ? sel.range : undefined;
-  };
+    return sel?.kind === 'text' && sel.range.focus.root === root
+      ? sel.range
+      : undefined;
+  }
   const editedKey = (): NodeKey | undefined => {
     const range = textSelection();
     if (!range) return undefined;
@@ -122,7 +73,7 @@ export const createBoardSelection = ({
   const editedShape = (): BoardShapeLayout | null => {
     const key = editedKey();
 
-    return (key && shownLayoutOf(nodeOf(editor, key))) || null;
+    return (key && index.layout(key)) || null;
   };
 
   const focusRoot = () => {
@@ -149,28 +100,16 @@ export const createBoardSelection = ({
     return true;
   };
 
-  const selectionEditor = () => (shapes.readOnly ? editor : shapes);
-
   const selectIds = (ids: readonly string[]) => {
-    let sorted = ids;
-    if (ids.length > 1) {
-      const order = new Map(index.entries().map((entry, at) => [entry.id, at]));
-      sorted = ids.toSorted(
-        (a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0)
-      );
-    }
-
+    index.update();
+    const keys = index
+      .ordered(new Set(ids.flatMap((id) => index.byId(id)?.key ?? [])))
+      .map(({ key }) => key);
     deselectOnBoard();
-    selectionEditor().update(
-      (tx) =>
-        setShapeSelection(
-          tx,
-          sorted.flatMap((id) => findUniqueShapeHolder(tx, id)?.[0].key ?? [])
-        ),
-      { save: false }
-    );
+    editor.update((tx) => setShapeSelection(tx, keys), {
+      save: false,
+    });
   };
-
   const select = (keys: readonly NodeKey[]) =>
     selectIds(keys.flatMap((key) => index.layout(key)?.id ?? []));
 
@@ -183,10 +122,19 @@ export const createBoardSelection = ({
     return !!focusTarget.current;
   };
 
-  const actions: Pick<
-    BoardViewCore,
-    'edit' | 'selectBoard' | 'leaveBoard' | 'boardSelected' | 'toggleSelected'
-  > = {
+  return {
+    focusTarget,
+    editedKey,
+    editedShape,
+    selectedKeys,
+    selectedEntries,
+    selectedShapes,
+    setShapeSelection,
+    deselectOnBoard,
+    selectIds,
+    select,
+    focusBoard,
+    textSelection,
     boardSelected: () => {
       const sel = selectionOf(editor);
       if (!sel) return false;
@@ -207,14 +155,11 @@ export const createBoardSelection = ({
         sel.range.anchor.pos === target.at
       );
     },
-    edit: (key, edge = 'end') => {
-      const id = index.layout(key)?.id;
-
-      if (!id || !boardShape(editor, id)) return;
-      selectionEditor().update(
+    edit: (key: NodeKey, edge: 'start' | 'end' = 'end') => {
+      if (!index.layout(key)) return;
+      editor.update(
         (tx) => {
-          const holder = findUniqueShapeHolder(tx, id)?.[0];
-          const block = holder ? elementOf(tx, holder.key) : null;
+          const block = elementOf(tx, key);
           if (!block) return;
           const entered = caretInto(
             tx,
@@ -239,7 +184,7 @@ export const createBoardSelection = ({
       }
       if (viewWritable()) focusDocument();
     },
-    leaveBoard: (backward) => {
+    leaveBoard: (backward: boolean) => {
       if (!viewWritable()) {
         if (!editor.readOnly) {
           editor.update((tx) => selectTx(tx, null), { save: false });
@@ -267,7 +212,7 @@ export const createBoardSelection = ({
 
       return true;
     },
-    toggleSelected: (key) => {
+    toggleSelected: (key: NodeKey) => {
       const keys = selectedShapes().map((shape) => shape.key);
 
       select(
@@ -276,22 +221,6 @@ export const createBoardSelection = ({
           : [...keys, key]
       );
     },
-  };
-  return {
-    ...actions,
-    keyOf,
-    focusTarget,
-    editedKey,
-    editedShape,
-    selectedNodes,
-    selectedKeys,
-    selectedShapes,
-    setShapeSelection,
-    deselectOnBoard,
-    selectIds,
-    select,
-    focusBoard,
-    textSelection,
     focusAfterReplay: () => {
       const { current } = focusTarget;
       if (!current || !isElementFocused(current)) return;
@@ -329,7 +258,7 @@ export const createBoardSelection = ({
     onShapeMounted: (
       id: string,
       shapeElement: HTMLElement | null,
-      reveal: BoardViewCore['reveal'],
+      reveal: ReturnType<typeof createBoardCamera>['reveal'],
       scheduleCaretPan: () => void
     ) => {
       if (!shapeElement || editedShape()?.id !== id) return;

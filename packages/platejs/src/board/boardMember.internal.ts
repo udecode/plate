@@ -1,12 +1,11 @@
 import {
-  componentFacet,
   type Doc,
+  type Editor,
+  type NodeJSON,
+  type Slice,
+  isElementNode,
   type ElementNode,
-  type FormatRule,
-  htmlRule,
   type NodeKey,
-  type Plugin,
-  provide,
   type Reader,
   stateOf,
 } from '../core';
@@ -19,16 +18,14 @@ import {
 } from './boardArrow.internal';
 import {
   boardFrameOf,
-  type BoardFramePlace,
   boardPointOf,
   type BoardShapePlace,
-  isBoardFramePlace,
   isBoardShapePlace,
-  isFrameable,
 } from './boardFrame.internal';
 import {
   type BoardPlace,
   boardRootEntries,
+  getBoardMemberTypes,
   type BoardSize,
   isBoardSize,
 } from './boardGeometry.internal';
@@ -40,101 +37,82 @@ export type BoardUniqueHolder = Readonly<{
   root: string;
 }>;
 
-const getBoardShapeId = (node: ElementNode): string => {
-  if (typeof node.shapeId === 'string' && node.shapeId.length > 0) {
-    return node.shapeId;
-  }
-  if (typeof node.id === 'string' && node.id.length > 0) {
-    return node.id;
-  }
+export const shapeIdOf = (node: ElementNode) =>
+  typeof node.shapeId === 'string' && node.shapeId
+    ? node.shapeId
+    : (node.id ?? '');
 
-  return '';
+type CachedShapeEntry = readonly [BoardUniqueHolder, ElementNode];
+
+type RootMembers = {
+  held: CachedShapeEntry[];
+  byId: Map<string, CachedShapeEntry>;
 };
-
-interface CachedShapeEntry {
-  readonly key: NodeKey;
-  readonly node: ElementNode;
-  readonly path: readonly number[];
-  readonly root: string;
-}
-
-const SHAPE_INDEX_BY_DOC = new WeakMap<Doc, Map<string, CachedShapeEntry>>();
-
-const getShapeIndex = (reader: Reader): Map<string, CachedShapeEntry> => {
-  const state = stateOf(reader);
-  let index = SHAPE_INDEX_BY_DOC.get(state.doc);
-
-  if (!index) {
-    index = new Map();
-    for (const rootName of state.doc.roots()) {
-      for (const [key, i, child] of boardRootEntries(state, rootName)) {
-        const id = getBoardShapeId(child);
-
-        if (id && !index.has(id)) {
-          index.set(id, { key, node: child, path: [i], root: rootName });
-        }
+const cachedRoots = new WeakMap<
+  Reader,
+  { doc: Doc; roots: Map<string, RootMembers> }
+>();
+function rootsOf(reader: Reader) {
+  const { doc } = stateOf(reader);
+  let cache = cachedRoots.get(reader);
+  if (!cache) {
+    cache = { doc, roots: new Map() };
+    cachedRoots.set(reader, cache);
+  } else if (cache.doc !== doc) {
+    const names = new Set(doc.roots());
+    for (const root of cache.roots.keys()) {
+      if (!names.has(root) || doc.splices(cache.doc, root).length) {
+        cache.roots.delete(root);
       }
     }
-    SHAPE_INDEX_BY_DOC.set(state.doc, index);
+    cache.doc = doc;
   }
-
-  return index;
-};
-
-/** O(1)-amortized lookup of a board member by `shapeId` across named roots. */
-export const findUniqueShapeHolder = (
+  return cache.roots;
+}
+function rootMembers(reader: Reader, root: string) {
+  const roots = rootsOf(reader);
+  const old = roots.get(root);
+  if (old) return old;
+  const byId = new Map<string, CachedShapeEntry>();
+  const held = boardRootEntries(reader, root).map(([key, i, node]) => {
+    const pair: CachedShapeEntry = [{ key, path: [i], root }, node];
+    const id = shapeIdOf(node);
+    if (id && !byId.has(id)) byId.set(id, pair);
+    return pair;
+  });
+  const result = { held, byId };
+  roots.set(root, result);
+  return result;
+}
+/** Find a shape in document root order, reusing the index for unchanged roots. */
+export function findUniqueShapeHolder(
   reader: Reader,
   id: string
-): readonly [BoardUniqueHolder, ElementNode] | undefined => {
+): CachedShapeEntry | undefined {
   if (!id) return undefined;
-  const hit = getShapeIndex(reader).get(id);
-
-  if (!hit) return undefined;
-
-  return [
-    {
-      key: hit.key,
-      path: hit.path,
-      root: hit.root,
-    },
-    hit.node,
-  ] as const;
-};
-
-/** Resolved shape member entry with geometry and stacking metadata. */
-export type BoardShapeEntry = BoardUniqueHolder &
-  Readonly<{
-    frame?: string;
-    id: string;
-    kind: 'shape';
-    node: ElementNode;
-    place: BoardPlace;
-    size: BoardSize;
-    zIndex: string;
-  }>;
-
-/** Resolved frame member entry with origin, geometry, and stacking metadata. */
-export type BoardFrameEntry = BoardUniqueHolder &
+  for (const root of stateOf(reader).doc.roots()) {
+    const found = rootMembers(reader, root).byId.get(id);
+    if (found) return found;
+  }
+  return undefined;
+}
+type Member<K extends string> = BoardUniqueHolder &
   Readonly<{
     id: string;
-    kind: 'frame';
+    kind: K;
     node: ElementNode;
-    origin: BoardPlace;
-    place: BoardPlace;
-    size: BoardSize;
     zIndex: string;
   }>;
-
-/** Resolved arrow member entry with start, end, and stacking metadata. */
-export type BoardArrowEntry = BoardUniqueHolder &
-  Readonly<{
-    end: BoardArrowEnd;
-    id: string;
-    kind: 'arrow';
-    node: ElementNode;
-    start: BoardArrowEnd;
-    zIndex: string;
-  }>;
+type BoxMember<K extends string> = Member<K> &
+  Readonly<{ place: BoardPlace; size: BoardSize }>;
+/** Resolved non-frame, non-arrow shape entry on a board. */
+export type BoardShapeEntry = BoxMember<'shape'> & Readonly<{ frame?: string }>;
+/** Resolved grouping frame entry on a board. */
+export type BoardFrameEntry = BoxMember<'frame'> &
+  Readonly<{ origin: BoardPlace }>;
+/** Resolved connector arrow entry on a board. */
+export type BoardArrowEntry = Member<'arrow'> &
+  Readonly<{ end: BoardArrowEnd; start: BoardArrowEnd }>;
 
 /** Union of resolved arrow, frame, and shape entries on a board. */
 export type BoardMemberEntry =
@@ -157,26 +135,10 @@ export const boardMembersOf = (
     holder: BoardUniqueHolder,
     node: ElementNode
   ): BoardFrameEntry | undefined => {
-    if (memberTypes.frame === undefined || node.type !== memberTypes.frame) {
-      return undefined;
-    }
-
-    const place = node.place as BoardFramePlace | undefined;
-    const size = node.size as BoardSize | undefined;
-    const id = getBoardShapeId(node);
-    const zIndex = typeof node.zIndex === 'string' ? node.zIndex : '';
-
-    return isBoardFramePlace(place) && isBoardSize(size) && id && zIndex
-      ? {
-          ...holder,
-          id,
-          kind: 'frame',
-          node,
-          origin: place.origin,
-          place: { x: place.x, y: place.y },
-          size,
-          zIndex,
-        }
+    const frame = boardFrameOf(node, memberTypes.frame);
+    const id = shapeIdOf(node);
+    return frame?.zIndex && id
+      ? { ...holder, ...frame, id, kind: 'frame', node }
       : undefined;
   };
 
@@ -189,7 +151,7 @@ export const boardMembersOf = (
       return frameOf(holder, node) ?? null;
     }
 
-    const id = getBoardShapeId(node);
+    const id = shapeIdOf(node);
     const zIndex = typeof node.zIndex === 'string' ? node.zIndex : '';
     const arrow = arrowEndsOf(node, memberTypes.arrow);
 
@@ -216,31 +178,11 @@ export const boardMembersOf = (
   };
 
   const frameIn = (root: string) => (id: string) => {
-    const found = nodeOf(id);
-
-    return found?.[0].root === root ? frameOf(...found) : undefined;
+    const found = rootMembers(reader, root).byId.get(id);
+    return found && frameOf(...found);
   };
 
-  const heldIn = (root: string) => {
-    const out: Array<readonly [BoardUniqueHolder, ElementNode]> = [];
-
-    for (const [key, i, node] of boardRootEntries(reader, root)) {
-      const id = getBoardShapeId(node);
-
-      if (!id) continue;
-      out.push([
-        {
-          key,
-          path: [i],
-          root,
-        },
-        node,
-      ] as const);
-    }
-
-    return out;
-  };
-
+  const heldIn = (root: string) => rootMembers(reader, root).held;
   const framesIn = (root: string) =>
     heldIn(root).flatMap(([holder, node]) => frameOf(holder, node) ?? []);
 
@@ -264,77 +206,27 @@ export const boardMembersOf = (
     framesIn,
     member,
     membersIn: (root: string): BoardMemberEntry[] => {
-      const held = heldIn(root);
-      const frames = new Map(
-        held.flatMap(([holder, node]) => {
-          const frame = frameOf(holder, node);
-
-          return frame ? [[frame.id, frame] as const] : [];
-        })
+      const frames = new Map(framesIn(root).map((frame) => [frame.id, frame]));
+      return heldIn(root).flatMap(
+        ([holder, node]) => entryOf(holder, node, (id) => frames.get(id)) ?? []
       );
-
-      return held.flatMap(([holder, node]) => {
-        const entry = entryOf(holder, node, (id) => frames.get(id));
-
-        return entry ? [entry] : [];
-      });
     },
   };
 };
 
 export type BoardMembers = ReturnType<typeof boardMembersOf>;
 
-export const boardNodeMembersOf = (
-  reader: Reader,
-  frameType: string | undefined
-) => ({
-  member: (id: string): BoardFrameEntry | BoardShapeEntry | null => {
-    const found = findUniqueShapeHolder(reader, id);
+export const boardSliceMembers = (editor: Editor) => {
+  const memberTypeSet = new Set(getBoardMemberTypes(editor));
+  const isShape = (node: NodeJSON | null | undefined): node is ElementNode =>
+    !!node && isElementNode(node) && memberTypeSet.has(node.type);
+  const shapesOf = (slice: Slice): ElementNode[] | null =>
+    slice.openStart === 0 &&
+    slice.openEnd === 0 &&
+    slice.value.children.length > 0 &&
+    slice.value.children.every(isShape)
+      ? [...slice.value.children]
+      : null;
 
-    if (!found) return null;
-
-    const [holder, node] = found;
-    const frame = boardFrameOf(node, frameType);
-
-    if (frame) return { ...holder, ...frame, kind: 'frame', node };
-    if (!isFrameable(node, frameType) || typeof node.zIndex !== 'string') {
-      return null;
-    }
-
-    const { frame: inFrame, point } = boardPointOf(node.place, (shape) => {
-      const framed = findUniqueShapeHolder(reader, shape);
-
-      return framed?.[0].root === holder.root
-        ? boardFrameOf(framed[1], frameType)
-        : undefined;
-    });
-
-    return {
-      ...holder,
-      ...(inFrame === undefined ? {} : { frame: inFrame }),
-      id,
-      kind: 'shape',
-      node,
-      place: point,
-      size: node.size,
-      zIndex: node.zIndex,
-    };
-  },
-});
-
-export type BoardMemberOptions = {
-  readonly component?: unknown;
-  readonly [key: string]: unknown;
-};
-export const boardMemberPlugins = (
-  key: string,
-  schema: Plugin,
-  codec: FormatRule,
-  { component }: BoardMemberOptions
-) => {
-  const items: Plugin[] = [schema, htmlRule(key, codec)];
-  if (component != null) {
-    items.push(provide(componentFacet, { component, type: key }));
-  }
-  return items;
+  return { isShape, shapesOf };
 };

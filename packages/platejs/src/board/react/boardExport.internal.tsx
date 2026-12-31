@@ -1,36 +1,27 @@
-import { boardArrowEnds, boardShape } from '..';
+import { boardShapes, type BoardMemberEntry } from '..';
 import {
   compilePlugins,
-  componentFacet,
-  type ElementNode as EditorElement,
-  facet,
+  type ElementNode,
+  hasPlugin,
   isElementNode,
+  isTextNode,
+  type NodeJSON,
+  schemaFacet,
+  suggestionFacet,
+  type Doc,
   type Plugin,
-  pluginElementType,
-  slotFacet,
 } from '../../core';
-import { EditorStatic } from '../../static';
-import { renderStaticElementToHtml } from '../../static/element-writer';
-import { arrowEndsOf, isBoundArrowEnd } from '../boardArrow.internal';
-import { shapeIdOf } from '../boardCopy.internal';
+import { boardOutlineOf, boardTargetsOn } from '../boardArrow.internal';
+import { drawArrow } from '../boardIndex.internal';
 import {
-  boardRootChildren,
-  type BoardSize,
-  isBoardSize,
-} from '../boardGeometry.internal';
-import {
-  bindBoardPictureHeights,
-  type BoardPictureMeasuredSize,
-  isAutoSizeBoardText,
-} from '../boardHeights.internal';
+  boardStrokePath,
+  boardStrokePointsOf,
+  boardStrokeWidthOf,
+} from '../boardStroke.internal';
+import { parseBoardStyle } from '../boardStyle.internal';
 import { boardTypesOf } from '../boardTypes.internal';
 import { type BoardBox, edgesOf, spanOf } from '../lib/boardBounds.internal';
-import {
-  PICTURE_ROOT,
-  pictureFrameOf,
-  pictureSheetOf,
-  readPictureStyles,
-} from './boardPictureStyles.internal';
+import { svgNode, endTransform } from './boardPreview.internal';
 import type { BoardView } from './boardView.internal';
 import type {
   BoardPicture,
@@ -38,1156 +29,761 @@ import type {
   BoardPictureWarning,
 } from './boardViewTypes.internal';
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
-const PADDING = 32;
-const UNDRAWN_FOREGROUND_WEIGHT = 0.14;
-const PNG_SCALE = 2;
-const PNG_SIDE = 16_384;
-const PNG_AREA = 16_777_216;
-const FETCHES = 6;
-const FETCH_LIMIT_MS = 5000;
-const FONT_WAIT_MS = 250;
-const COLOR = /(?:oklab|oklch|lab|lch|color)\([^()]*\)/gu;
-const QUOTED = /("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')/u;
-
-type Drawing = Readonly<{ box: BoardBox; drawing: Element | null; id: string }>;
-
-const boxIn = (drawing: Element): BoardBox => {
-  const [x = 0, y = 0, width = 0, height = 0] = (
-    drawing.getAttribute('data-board-box') ?? ''
-  )
-    .split(' ')
-    .map(Number);
-
-  return { height, width, x, y };
+const palette: Record<string, readonly [string, string]> = {
+  blue: ['#4263eb', '#5c7cfa'],
+  green: ['#2f9e44', '#51cf66'],
+  grey: ['#868e96', '#adb5bd'],
+  orange: ['#f76707', '#ff922b'],
+  red: ['#e03131', '#ff6b6b'],
+  violet: ['#7048e8', '#9775fa'],
+  yellow: ['#fab005', '#fcc419'],
 };
-
-const inOrUnder = (element: Element, selector: string) =>
-  element.matches(selector) || element.querySelector(selector) !== null;
-
-const stripEditor = (drawing: Element) => {
-  for (const node of [drawing, ...drawing.querySelectorAll('*')]) {
-    for (const { name } of [...node.attributes]) {
-      if (name === 'contenteditable' || name.startsWith('data-editor')) {
-        node.removeAttribute(name);
-      }
-    }
+const color = (value: unknown, fallback: string, dark: boolean) => {
+  if (typeof value !== 'string' || value === 'currentColor') return fallback;
+  if (Object.hasOwn(palette, value)) {
+    return palette[value][Number(dark)];
   }
-};
-
-const srgbCache = new Map<string, string>();
-
-const srgbOf = (document: Document) => {
-  let paint: CanvasRenderingContext2D | null | undefined;
-
-  const converted = (color: string) => {
-    let srgb = srgbCache.get(color);
-
-    if (srgb !== undefined) return srgb;
-
-    paint ??= document
-      .createElement('canvas')
-      .getContext('2d', { willReadFrequently: true });
-
-    if (!paint || typeof paint.clearRect !== 'function') return color;
-
-    paint.clearRect(0, 0, 1, 1);
-    paint.fillStyle = color;
-    paint.fillRect(0, 0, 1, 1);
-
-    const [r, g, b, a = 0] = paint.getImageData(0, 0, 1, 1).data;
-
-    srgb = `rgba(${r}, ${g}, ${b}, ${Math.round((a / 255) * 1000) / 1000})`;
-    srgbCache.set(color, srgb);
-
-    return srgb;
-  };
-
-  // Generated text keeps its quoted words, such as content: "color(srgb 1 0 0)".
-  return (value: string) =>
+  return /^(?:#[\da-f]{3,8}|[a-z]+|(?:rgba?|hsla?|oklch|oklab)\([\d.,% /+-]+\))$/i.test(
     value
-      .split(QUOTED)
-      .map((part, at) => (at % 2 === 1 ? part : part.replace(COLOR, converted)))
-      .join('');
+  )
+    ? value
+    : fallback;
 };
 
-const rgbChannelsOf = (
-  value: string
-): readonly [number, number, number, number] | null => {
-  const trimmed = value.trim();
+const isXmlControl = (code: number) =>
+  code <= 0x08 ||
+  code === 0x0b ||
+  code === 0x0c ||
+  (code >= 0x0e && code <= 0x1f) ||
+  code === 0xff_fe ||
+  code === 0xff_ff;
 
-  if (trimmed.startsWith('#')) {
-    const hex = trimmed.slice(1);
-
-    if (hex.length === 3 || hex.length === 4) {
-      const pair = (index: number) =>
-        Number.parseInt(`${hex[index]}${hex[index]}`, 16);
-      const r = pair(0);
-      const g = pair(1);
-      const b = pair(2);
-      const a = hex.length === 4 ? pair(3) : 255;
-
-      return Number.isNaN(r + g + b + a) ? null : [r, g, b, a / 255];
-    }
-    if (hex.length === 6 || hex.length === 8) {
-      const r = Number.parseInt(hex.slice(0, 2), 16);
-      const g = Number.parseInt(hex.slice(2, 4), 16);
-      const b = Number.parseInt(hex.slice(4, 6), 16);
-      const a = hex.length === 8 ? Number.parseInt(hex.slice(6, 8), 16) : 255;
-
-      return Number.isNaN(r + g + b + a) ? null : [r, g, b, a / 255];
-    }
-
-    return null;
+const stripXmlControl = (value: string) => {
+  let out = '';
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (!isXmlControl(code)) out += value[i];
   }
-
-  const rgbMatch = /^rgba?\(([^)]+)\)$/iu.exec(trimmed);
-
-  if (!rgbMatch) return null;
-
-  const numbers = rgbMatch[1].match(/[\d.]+%?/gu);
-
-  if (!numbers || numbers.length < 3) return null;
-
-  const channel = (part: string, scale: number) =>
-    part.endsWith('%')
-      ? (Number.parseFloat(part) / 100) * scale
-      : Number.parseFloat(part);
-  const r = channel(numbers[0], 255);
-  const g = channel(numbers[1], 255);
-  const b = channel(numbers[2], 255);
-  const a = numbers[3] === undefined ? 1 : channel(numbers[3], 1);
-
-  return Number.isFinite(r + g + b + a) ? [r, g, b, a] : null;
+  return out;
 };
 
-const isDarkScheme = (value: string, host: Element) => {
-  const tokens = value.trim().toLowerCase().split(/\s+/u);
+type StyledSpan = Readonly<{
+  bold?: boolean;
+  code?: boolean;
+  color?: string;
+  italic?: boolean;
+  link?: boolean;
+  strikethrough?: boolean;
+  text: string;
+  underline?: boolean;
+}>;
 
-  if (!tokens.includes('dark')) return false;
-  if (!tokens.includes('light')) return true;
+type ExportLine = Readonly<{
+  indentPx: number;
+  scale: number;
+  spans: readonly StyledSpan[];
+  text: string;
+  width: number;
+}>;
 
-  return (
-    host.ownerDocument.defaultView?.matchMedia?.('(prefers-color-scheme: dark)')
-      ?.matches ?? false
-  );
+const NUMBERED_LIST_TYPES = new Set([
+  'numbered',
+  'number',
+  'decimal',
+  'decimal-leading-zero',
+  'lower-alpha',
+  'upper-alpha',
+  'lower-roman',
+  'upper-roman',
+]);
+
+const TASK_LIST_TYPES = new Set(['task', 'todo']);
+
+const INLINE_LABEL_KEYS = [
+  'value',
+  'label',
+  'texExpression',
+  'date',
+  'name',
+  'alt',
+] as const;
+
+const HEADING_SCALE: Readonly<Record<string, number>> = {
+  h1: 1.5,
+  h2: 1.35,
+  h3: 1.2,
+  h4: 1.1,
+  h5: 1.05,
+  h6: 1,
 };
 
-const backgroundOf = (host: Element, srgb: (value: string) => string) => {
-  const layers: Array<readonly [number, number, number, number]> = [];
-  let darkScheme: boolean | undefined;
-
-  for (
-    let element: Element | null = host;
-    element;
-    element = element.parentElement
-  ) {
-    const computed = getComputedStyle(element);
-    const scheme =
-      computed.colorScheme ||
-      (element instanceof HTMLElement ? element.style.colorScheme : '');
-
-    if (darkScheme === undefined && scheme) {
-      const trimmed = scheme.trim().toLowerCase();
-
-      if (trimmed && trimmed !== 'normal') {
-        darkScheme = isDarkScheme(trimmed, host);
-      }
-    }
-
-    const parsed = rgbChannelsOf(srgb(computed.backgroundColor));
-
-    if (parsed) {
-      const [r, g, b, a] = parsed;
-
-      if (a > 0) layers.unshift([r, g, b, a]);
-      if (a >= 1) break;
-    }
+const headingScaleOf = (node: ElementNode): number | undefined => {
+  if (node.type === 'heading') {
+    const { level } = node as Readonly<Record<string, unknown>>;
+    return HEADING_SCALE[`h${typeof level === 'number' ? level : 1}`] ?? 1.2;
   }
+  return HEADING_SCALE[node.type];
+};
 
-  let [red, green, blue] = darkScheme ? [0, 0, 0] : [255, 255, 255];
+const RICH_DRAWABLE_BLOCKS = new Set([
+  'paragraph',
+  'p',
+  'heading',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+]);
 
-  for (const [r, g, b, a] of layers) {
-    red = r * a + red * (1 - a);
-    green = g * a + green * (1 - a);
-    blue = b * a + blue * (1 - a);
+const RICH_DRAWABLE_INLINES = new Set(['a', 'link', 'mention', 'date']);
+
+const inlinePlainLabel = (node: ElementNode): string => {
+  for (const key of INLINE_LABEL_KEYS) {
+    const raw = (node as Readonly<Record<string, unknown>>)[key];
+    if (typeof raw === 'string' && raw.length > 0) return stripXmlControl(raw);
   }
-
-  const rgb: readonly [number, number, number] = [red, green, blue];
-
-  return {
-    css: `rgb(${Math.round(red)}, ${Math.round(green)}, ${Math.round(blue)})`,
-    rgb,
-  };
+  return '';
 };
 
-const undrawnFillOf = (
-  host: Element,
-  backgroundRgb: readonly [number, number, number],
-  srgb: (value: string) => string
-) => {
-  const fg = rgbChannelsOf(srgb(getComputedStyle(host).color));
-  const [br, bg, bb] = backgroundRgb;
-  const [fr, fgG, fb] =
-    fg && fg[3] > 0
-      ? fg
-      : (br * 299 + bg * 587 + bb * 114) / 1000 < 128
-        ? ([255, 255, 255] as const)
-        : ([0, 0, 0] as const);
-  const w = UNDRAWN_FOREGROUND_WEIGHT;
-
-  return `rgb(${Math.round(fr * w + br * (1 - w))}, ${Math.round(
-    fgG * w + bg * (1 - w)
-  )}, ${Math.round(fb * w + bb * (1 - w))})`;
-};
-
-const clipRectOf = (
-  node: Element,
-  drawing: Element,
-  origin: DOMRect,
-  scaleX: number,
-  scaleY: number
-): BoardBox | null => {
-  let clip: BoardBox | null = null;
-
-  for (
-    let element: Element | null = node;
-    element && element !== drawing.parentElement;
-    element = element.parentElement
-  ) {
-    const raw = element.getAttribute('clip-path');
-    const match = raw && /^url\(\s*#([^)\s]+)\s*\)$/u.exec(raw);
-
-    if (!match) continue;
-
-    const svg = element.closest('svg');
-
-    if (!svg || svg.getAttribute('viewBox')) continue;
-
-    const clipPath = Array.from(svg.querySelectorAll('clipPath')).find(
-      (candidate) => candidate.getAttribute('id') === match[1]
-    );
-    const rect = clipPath?.querySelector('rect');
-
-    if (!rect) continue;
-
-    const rx = Number(rect.getAttribute('x') ?? 0);
-    const ry = Number(rect.getAttribute('y') ?? 0);
-    const rw = Number(rect.getAttribute('width') ?? 0);
-    const rh = Number(rect.getAttribute('height') ?? 0);
-
-    if (!Number.isFinite(rx + ry + rw + rh)) continue;
-
-    const svgRect = svg.getBoundingClientRect();
-    const next: BoardBox = {
-      height: rh,
-      width: rw,
-      x: (svgRect.left - origin.left) / scaleX + rx,
-      y: (svgRect.top - origin.top) / scaleY + ry,
-    };
-
-    if (!clip) {
-      clip = next;
-    } else {
-      const left = Math.max(clip.x, next.x);
-      const top = Math.max(clip.y, next.y);
-      const right = Math.min(clip.x + clip.width, next.x + next.width);
-      const bottom = Math.min(clip.y + clip.height, next.y + next.height);
-
-      clip = {
-        height: Math.max(0, bottom - top),
-        width: Math.max(0, right - left),
-        x: left,
-        y: top,
-      };
-    }
-  }
-
-  return clip;
-};
-
-const paintedIn = (
-  drawing: Element,
-  origin: DOMRect,
-  scaleX: number,
-  scaleY: number
-): BoardBox[] =>
-  [drawing, ...drawing.querySelectorAll('*')].flatMap((node) => {
-    if (node.closest('defs')) return [];
-
-    const { height, left, top, width } = node.getBoundingClientRect();
-
-    if (width <= 0 && height <= 0) return [];
-
-    const box: BoardBox = {
-      height: height / scaleY,
-      width: width / scaleX,
-      x: (left - origin.left) / scaleX,
-      y: (top - origin.top) / scaleY,
-    };
-    const clip = clipRectOf(node, drawing, origin, scaleX, scaleY);
-
-    if (!clip) return [box];
-
-    const clippedLeft = Math.max(box.x, clip.x);
-    const clippedTop = Math.max(box.y, clip.y);
-    const clippedRight = Math.min(box.x + box.width, clip.x + clip.width);
-    const clippedBottom = Math.min(box.y + box.height, clip.y + clip.height);
-    const clippedWidth = Math.max(0, clippedRight - clippedLeft);
-    const clippedHeight = Math.max(0, clippedBottom - clippedTop);
-
-    return clippedWidth > 0 || clippedHeight > 0
-      ? [
-          {
-            height: clippedHeight,
-            width: clippedWidth,
-            x: clippedLeft,
-            y: clippedTop,
-          },
-        ]
-      : [];
-  });
-
-const rectAt = (document: Document, box: BoardBox, fill: string) => {
-  const rect = document.createElementNS(SVG_NS, 'rect');
-
-  rect.setAttribute('fill', fill);
-  rect.setAttribute('height', String(box.height));
-  rect.setAttribute('width', String(box.width));
-  rect.setAttribute('x', String(box.x));
-  rect.setAttribute('y', String(box.y));
-
-  return rect;
-};
-
-const sourceOf = (image: Element) =>
-  image.localName === 'img' ? 'src' : 'href';
-
-const inSixes = async (tasks: ReadonlyArray<() => Promise<void>>) => {
-  let next = 0;
-
-  await Promise.all(
-    Array.from({ length: FETCHES }, async () => {
-      while (next < tasks.length) {
-        const task = tasks[next];
-        next += 1;
-        await task();
-      }
-    })
-  );
-};
-
-const fetched = async (url: string) => {
-  const response = await fetch(url, {
-    signal: AbortSignal.timeout(FETCH_LIMIT_MS),
-  });
-
-  if (!response.ok) throw new Error(`${url} answered ${response.status}.`);
-
-  return response.blob();
-};
-
-const dataUrlOf = (blob: Blob) =>
-  new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-
-    reader.addEventListener('load', () =>
-      typeof reader.result === 'string'
-        ? resolve(reader.result)
-        : reject(new Error('The file did not read as a data URL.'))
-    );
-    reader.addEventListener('error', () =>
-      reject(reader.error ?? new Error('The file did not read.'))
-    );
-    reader.readAsDataURL(blob);
-  });
-
-const decodedDataUrl = async (
-  document: Document,
-  blob: Blob,
-  size: BoardSize,
-  scale: number | null
-) => {
-  const url = URL.createObjectURL(blob);
-
-  try {
-    const image = document.createElement('img');
-
-    image.src = url;
-    await image.decode();
-
-    const { naturalHeight, naturalWidth } = image;
-    const fit =
-      scale === null
-        ? 1
-        : scale *
-          Math.max(size.width / naturalWidth, size.height / naturalHeight);
-    const canvas = document.createElement('canvas');
-    const paint = fit > 0 && fit < 1 ? canvas.getContext('2d') : null;
-
-    if (!paint) return await dataUrlOf(blob);
-
-    canvas.height = Math.max(1, Math.round(naturalHeight * fit));
-    canvas.width = Math.max(1, Math.round(naturalWidth * fit));
-    paint.drawImage(image, 0, 0, canvas.width, canvas.height);
-
-    return canvas.toDataURL('image/png');
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-};
-
-const grayOf = (
-  document: Document,
-  image: HTMLElement | SVGElement,
-  undrawnFill: string
-) => {
-  if (image.namespaceURI === SVG_NS) {
-    const rect = document.createElementNS(SVG_NS, 'rect');
-
-    for (const name of ['height', 'width', 'x', 'y']) {
-      const value = image.getAttribute(name);
-
-      if (value !== null) rect.setAttribute(name, value);
-    }
-    rect.setAttribute('fill', undrawnFill);
-
-    return rect;
-  }
-
-  const box = document.createElement('span');
-
-  box.style.cssText = image.style.cssText;
-  box.style.backgroundColor = undrawnFill;
-  box.style.display ||= 'inline-block';
-
-  return box;
-};
-
-const pngSizeOf = (width: number, height: number) => {
-  const scale = Math.min(
-    PNG_SCALE,
-    PNG_SIDE / width,
-    PNG_SIDE / height,
-    Math.sqrt(PNG_AREA / (width * height))
-  );
-
-  return {
-    height: Math.max(1, Math.floor(height * scale)),
-    scale,
-    width: Math.max(1, Math.floor(width * scale)),
-  };
-};
-
-const isWebKit = (document: Document) => {
-  const ua = document.defaultView?.navigator?.userAgent ?? '';
-
-  return (
-    /AppleWebKit/iu.test(ua) && !/Chrome|Chromium|Edg|CriOS|FxiOS/iu.test(ua)
-  );
-};
-
-const pngBlobFromDataUrl = (dataUrl: string) => {
-  const prefix = 'data:image/png;base64,';
-
-  if (!dataUrl.startsWith(prefix)) return null;
-
-  const binary = atob(dataUrl.slice(prefix.length));
-  const bytes = new Uint8Array(binary.length);
-
-  for (let i = 0; i < binary.length; i += 1) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-
-  return new Blob([bytes], { type: 'image/png' });
-};
-
-const pngOf = async (
-  document: Document,
-  svg: string,
-  { height, width }: Readonly<{ height: number; width: number }>,
-  { waitForFonts }: Readonly<{ waitForFonts: boolean }>
-) => {
-  const image = document.createElement('img');
-  let fallback: string | undefined;
-
-  try {
-    image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
-    await image.decode().catch(() => {
-      fallback = URL.createObjectURL(
-        new Blob([svg], { type: 'image/svg+xml' })
-      );
-      image.src = fallback;
-
-      return image.decode();
-    });
-    if (waitForFonts && isWebKit(document)) {
-      // WebKit applies an SVG image's embedded fonts some time after decode()
-      // resolves, so the canvas waits before it draws.
-      await new Promise((resolve) => {
-        setTimeout(resolve, FONT_WAIT_MS);
+const collectStyledSpans = (
+  node: NodeJSON,
+  inheritedLink = false,
+  out: StyledSpan[] = []
+): StyledSpan[] => {
+  if (isTextNode(node)) {
+    const text = stripXmlControl(node.text);
+    if (text) {
+      const rec = node as Readonly<Record<string, unknown>>;
+      out.push({
+        bold: Boolean(rec.bold),
+        code: Boolean(rec.code),
+        color: typeof rec.color === 'string' ? rec.color : undefined,
+        italic: Boolean(rec.italic),
+        link: inheritedLink,
+        strikethrough: Boolean(rec.strikethrough),
+        text,
+        underline: Boolean(rec.underline),
       });
     }
+    return out;
+  }
+  if (!isElementNode(node)) return out;
+  const isLink = inheritedLink || node.type === 'a' || node.type === 'link';
+  const before = out.length;
+  for (const child of node.children) {
+    collectStyledSpans(child, isLink, out);
+  }
+  if (out.length === before) {
+    const label = inlinePlainLabel(node);
+    if (label) {
+      out.push({ link: isLink, text: label });
+    }
+  }
+  return out;
+};
 
-    const canvas = document.createElement('canvas');
+function wrapStyledSpans(
+  spans: readonly StyledSpan[],
+  scale: number,
+  indentPx: number,
+  maxWidth: number,
+  measureRun: (span: StyledSpan, text: string, scale: number) => number
+): ExportLine[] {
+  const availWidth = Math.max(1, maxWidth - indentPx);
+  const lines: ExportLine[] = [];
+  let current: StyledSpan[] = [];
+  let lineText = '';
+  let lineWidth = 0;
+  const flush = () => {
+    const trimmed = lineText.trimEnd();
+    const trimDelta = lineText.length - trimmed.length;
+    let width = lineWidth;
+    const last = current.at(-1);
+    if (trimDelta > 0 && last) {
+      const cut = Math.min(trimDelta, last.text.length);
+      width = Math.max(
+        0,
+        width - measureRun(last, last.text.slice(last.text.length - cut), scale)
+      );
+    }
+    lines.push({
+      indentPx,
+      scale,
+      spans: current,
+      text: trimmed,
+      width,
+    });
+    current = [];
+    lineText = '';
+    lineWidth = 0;
+  };
+  const pushPiece = (span: StyledSpan, piece: string, pieceWidth: number) => {
+    if (!piece) return;
+    const prev = current.at(-1);
+    if (
+      prev &&
+      prev.bold === span.bold &&
+      prev.italic === span.italic &&
+      prev.underline === span.underline &&
+      prev.strikethrough === span.strikethrough &&
+      prev.code === span.code &&
+      prev.color === span.color &&
+      prev.link === span.link
+    ) {
+      current[current.length - 1] = { ...prev, text: prev.text + piece };
+    } else {
+      current.push({ ...span, text: piece });
+    }
+    lineText += piece;
+    lineWidth += pieceWidth;
+  };
 
-    canvas.height = height;
-    canvas.width = width;
+  for (const span of spans) {
+    const parts = span.text.split('\n');
+    for (let p = 0; p < parts.length; p += 1) {
+      if (p > 0) flush();
+      for (const word of parts[p].split(/(\s+)/)) {
+        if (!word) continue;
+        const wordWidth = measureRun(span, word, scale);
+        if (lineText && lineWidth + wordWidth > availWidth) {
+          flush();
+          if (/^\s+$/.test(word)) continue;
+        }
+        if (wordWidth <= availWidth) {
+          pushPiece(span, word, wordWidth);
+        } else {
+          for (const letter of word) {
+            const letterWidth = measureRun(span, letter, scale);
+            if (lineText && lineWidth + letterWidth > availWidth) {
+              flush();
+            }
+            pushPiece(span, letter, letterWidth);
+          }
+        }
+      }
+    }
+  }
+  flush();
+  return lines;
+}
 
-    const paint = canvas.getContext('2d');
+function collectExportLines(
+  member: BoardMemberEntry,
+  width: number,
+  measureRun: (span: StyledSpan, text: string, scale: number) => number
+): ExportLine[] {
+  if (member.kind === 'frame') {
+    const raw =
+      typeof member.node.name === 'string' && member.node.name.trim()
+        ? stripXmlControl(member.node.name)
+        : 'Frame';
+    const span: StyledSpan = { text: raw };
+    return [
+      {
+        indentPx: 0,
+        scale: 1,
+        spans: [span],
+        text: raw,
+        width: measureRun(span, raw, 1),
+      },
+    ];
+  }
+  const lines: ExportLine[] = [];
+  const counters = new Map<number, number>();
+  for (const child of member.node.children) {
+    const headingScale = isElementNode(child)
+      ? headingScaleOf(child)
+      : undefined;
+    const scale = headingScale ?? 1;
+    const boldHeading = headingScale !== undefined;
+    const rec = isElementNode(child)
+      ? (child as Readonly<Record<string, unknown>>)
+      : undefined;
+    const rawType =
+      typeof rec?.listType === 'string'
+        ? rec.listType
+        : typeof rec?.listStyleType === 'string'
+          ? rec.listStyleType
+          : undefined;
+    const hasList =
+      rawType !== undefined ||
+      (isElementNode(child) && child.type === 'list') ||
+      rec?.checked !== undefined;
+    const indent =
+      typeof rec?.indent === 'number' && rec.indent > 0
+        ? Math.floor(rec.indent)
+        : hasList
+          ? 1
+          : 0;
+    const indentPx = Math.max(0, indent - (hasList ? 1 : 0)) * 16;
 
-    if (!paint) throw new Error('The browser gave no 2D canvas for the PNG.');
+    let prefix = '';
+    if (hasList) {
+      for (const level of [...counters.keys()]) {
+        if (level > indent) counters.delete(level);
+      }
+      if (
+        (rawType !== undefined && TASK_LIST_TYPES.has(rawType)) ||
+        (rawType === undefined && rec?.checked !== undefined)
+      ) {
+        counters.delete(indent);
+        prefix = rec?.checked ? '\u2611 ' : '\u2610 ';
+      } else if (rawType !== undefined && NUMBERED_LIST_TYPES.has(rawType)) {
+        const restart =
+          typeof rec?.listRestart === 'number'
+            ? rec.listRestart
+            : typeof rec?.listRestartPolite === 'number' &&
+                !counters.has(indent)
+              ? rec.listRestartPolite
+              : undefined;
+        const start = typeof rec?.listStart === 'number' ? rec.listStart : 1;
+        const prev = counters.get(indent);
+        const next =
+          restart !== undefined
+            ? restart
+            : prev !== undefined
+              ? prev + 1
+              : start;
+        counters.set(indent, next);
+        prefix = `${next}. `;
+      } else {
+        counters.delete(indent);
+        prefix = '\u2022 ';
+      }
+    } else {
+      counters.clear();
+    }
 
-    paint.drawImage(image, 0, 0, width, height);
+    const rawSpans = collectStyledSpans(child).map((s) =>
+      boldHeading ? { ...s, bold: true } : s
+    );
+    const spans = prefix ? [{ text: prefix }, ...rawSpans] : rawSpans;
+    if (spans.length === 0) {
+      lines.push({ indentPx, scale, spans: [], text: '', width: 0 });
+    } else {
+      lines.push(...wrapStyledSpans(spans, scale, indentPx, width, measureRun));
+    }
+  }
+  return lines;
+}
 
-    // Blink's canvas.toBlob() queues large PNG encodes onto main-thread idle
-    // tasks, stalling ~6.7s when a tab lacks BeginMainFrame idle periods.
-    const encoded =
-      typeof canvas.toDataURL === 'function'
-        ? pngBlobFromDataUrl(canvas.toDataURL('image/png'))
-        : null;
-
-    if (encoded) return encoded;
-
+async function raster(
+  document: Document,
+  svg: Blob,
+  width: number,
+  height: number
+) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas is unavailable');
+  const source = URL.createObjectURL(svg);
+  try {
+    const image = document.createElement('img');
+    image.src = source;
+    await image.decode();
+    ctx.drawImage(image, 0, 0, width, height);
     return await new Promise<Blob>((resolve, reject) => {
       canvas.toBlob(
         (blob) =>
-          blob ? resolve(blob) : reject(new Error('The PNG did not encode.')),
+          blob ? resolve(blob) : reject(new Error('Cannot encode PNG')),
         'image/png'
       );
     });
   } finally {
-    if (fallback) URL.revokeObjectURL(fallback);
+    URL.revokeObjectURL(source);
   }
-};
+}
 
-// WebKit paints positioned HTML inside a foreignObject from the picture's
-// origin, past every x, y and transform of the svg around it, unless a fixed
-// box inside the foreignObject holds that HTML.
-const pin = (document: Document, object: Element) => {
-  const box = document.createElement('div');
-  const size = (name: 'height' | 'width') => {
-    const value = Number(object.getAttribute(name));
-
-    return Number.isFinite(value) && value > 0 ? `${value}px` : '100%';
-  };
-
-  box.style.cssText = `position: fixed; left: 0px; top: 0px; width: ${size('width')}; height: ${size('height')};`;
-  box.append(...object.childNodes);
-  object.append(box);
-};
-
-const groupOf = (
-  document: Document,
-  { box, drawing, id }: Drawing,
-  labels: ReadonlyMap<Element, BoardSize>,
-  offsets: ReadonlyMap<Element, Readonly<{ left: number; top: number }>>,
-  undrawnFill: string
-) => {
-  const group = document.createElementNS(SVG_NS, 'g');
-
-  group.setAttribute('data-board-picture', id);
-  if (!drawing) {
-    group.append(rectAt(document, box, undrawnFill));
-
-    return group;
+async function inlineImage(url: URL) {
+  const response = await fetch(url, {
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!response.ok) throw new Error('Image fetch failed');
+  const blob = await response.blob();
+  if (
+    !/^image\/(?:png|jpeg|gif|webp|avif|bmp|svg\+xml)(?:;|$)/i.test(blob.type)
+  ) {
+    throw new Error('Unsupported image format');
   }
-  for (const svg of drawing.querySelectorAll<SVGSVGElement>(':scope > svg')) {
-    svg.setAttribute('x', String(box.x + (offsets.get(svg)?.left ?? 0)));
-    svg.setAttribute('y', String(box.y + (offsets.get(svg)?.top ?? 0)));
-    group.append(svg);
-  }
-
-  const label = drawing.querySelector<HTMLElement>(
-    ':scope > [data-board-arrow-label]'
-  );
-
-  if (label) {
-    const object = document.createElementNS(SVG_NS, 'foreignObject');
-    const size = labels.get(label);
-    const height = Math.max(1, Math.ceil(size?.height ?? 0));
-    const width = Math.max(1, Math.ceil(size?.width ?? 0));
-
-    object.setAttribute('height', String(height));
-    object.setAttribute('overflow', 'visible');
-    object.setAttribute('width', String(width));
-    object.setAttribute(
-      'x',
-      String(box.x + (offsets.get(label)?.left ?? 0) - width / 2)
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.addEventListener('error', () =>
+      reject(reader.error ?? new Error('Cannot read image'))
     );
-    object.setAttribute(
-      'y',
-      String(box.y + (offsets.get(label)?.top ?? 0) - height / 2)
+    reader.addEventListener('load', () =>
+      typeof reader.result === 'string'
+        ? resolve(reader.result)
+        : reject(new Error('Cannot read image'))
     );
-    object.append(label);
-    group.append(object);
-  }
-  for (const object of group.querySelectorAll('foreignObject')) {
-    pin(document, object);
-  }
+    reader.readAsDataURL(blob);
+  });
+}
 
-  return group;
-};
+const offPage = 'The board is no longer mounted.';
 
-const OFF_PAGE = 'The board is not on the page.';
-const CSS_TOKEN =
-  /"(?:[^"\\]|\\.)*"?|'(?:[^'\\]|\\.)*'?|\\.?|[(),;]|[^"'\\(),;]+/gsu;
-const URL_SOURCE =
-  /^url\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|((?:[^"'()\s\\]|\\.)*))\s*\)/isu;
-
-const splitTopLevel = (text: string, separator: ',' | ';') => {
-  const parts = [''];
-  let depth = 0;
-
-  for (const [token] of text.matchAll(CSS_TOKEN)) {
-    if (token === '(') depth += 1;
-    if (token === ')') depth = Math.max(0, depth - 1);
-    if (token === separator && depth === 0) parts.push('');
-    else parts[parts.length - 1] += token;
-  }
-
-  return parts;
-};
-
-const inlinedFace = async (face: string, base: string) => {
-  const open = face.indexOf('{') + 1;
-  const close = face.lastIndexOf('}');
-  const declarations = splitTopLevel(face.slice(open, close), ';');
-  const at = declarations.findIndex((declaration) =>
-    /^\s*src\s*:/iu.test(declaration)
-  );
-
-  if (at === -1) return { css: face, missing: false };
-
-  const colon = declarations[at].indexOf(':') + 1;
-  const kept: string[] = [];
-  let urls = 0;
-  let loaded = 0;
-
-  // A face's src is a priority list, and a browser uses the first source it
-  // can load, which need not be the first one that downloads.
-  for (const source of splitTopLevel(declarations[at].slice(colon), ',')) {
-    const written = source.trim();
-    const url = URL_SOURCE.exec(written);
-
-    if (!url) {
-      if (written) kept.push(written);
-      continue;
-    }
-    urls += 1;
-    try {
-      const href = (url[1] ?? url[2] ?? url[3] ?? '').replaceAll(
-        /\\(.)/gsu,
-        '$1'
-      );
-      const inlined = /^data:/iu.test(href)
-        ? href
-        : await dataUrlOf(await fetched(new URL(href, base).href));
-
-      kept.push(
-        `url("${inlined.replaceAll(/["\\]/gu, '\\$&')}")${written.slice(url[0].length)}`
-      );
-      loaded += 1;
-    } catch {
-      continue;
-    }
-  }
-  if (urls === 0) return { css: face, missing: false };
-  declarations[at] = `${declarations[at].slice(0, colon)} ${kept.join(', ')}`;
-
-  return {
-    css:
-      kept.length === 0
-        ? ''
-        : `${face.slice(0, open)}${declarations.join(';')}${face.slice(close)}`,
-    missing: loaded === 0,
-  };
-};
-
-const pageUrlOf = (href: string, base: string) =>
-  URL.canParse(href, base) ? new URL(href, base) : null;
-
-const pixelsOf = (value: string) => {
-  const number = Number.parseFloat(value);
-
-  return Number.isFinite(number) ? number : 0;
-};
-
-const SCALE_PROBE_PX = 1000;
-const EMPTY_BOX: BoardBox = { height: 0, width: 0, x: 0, y: 0 };
-
-const scaleProbeOf = (document: Document) => {
-  const probe = document.createElement('div');
-
-  probe.setAttribute(
-    'style',
-    `position: absolute; left: 0px; top: 0px; box-sizing: border-box; border: 0px; margin: 0px; padding: 0px; width: ${SCALE_PROBE_PX}px; height: ${SCALE_PROBE_PX}px; pointer-events: none; visibility: hidden;`
-  );
-
-  return probe;
-};
-
-const ownTextOf = (drawing: Element, root: string): Element | null => {
-  for (const candidate of drawing.querySelectorAll('[data-board-text]')) {
-    const rootEl = candidate.closest('[data-editor-root]');
-    const ancestorRoot =
-      rootEl && drawing.contains(rootEl)
-        ? (rootEl.getAttribute('data-editor-root') ?? undefined)
-        : undefined;
-
-    if (
-      candidate.closest('[data-board-picture]') === drawing &&
-      (ancestorRoot === undefined || ancestorRoot === root)
-    ) {
-      return candidate;
-    }
-  }
-
-  return null;
-};
-
-const measuredTextSize = (
-  drawing: Element,
-  root: string,
-  scaleX: number,
-  scaleY: number
-): BoardSize | null => {
-  const text = ownTextOf(drawing, root);
-
-  if (!text) return null;
-
-  const rect = text.getBoundingClientRect();
-  const contentHeight = rect.height / scaleY;
-  const contentWidth = rect.width / scaleX;
-
-  if (!Number.isFinite(contentHeight) || !Number.isFinite(contentWidth)) {
-    return null;
-  }
-
-  const card = text.parentElement;
-  const viewWindow = card?.ownerDocument.defaultView ?? globalThis;
-  const style = card ? viewWindow.getComputedStyle(card) : null;
-  const verticalChrome = style
-    ? pixelsOf(style.paddingTop) +
-      pixelsOf(style.paddingBottom) +
-      pixelsOf(style.borderTopWidth) +
-      pixelsOf(style.borderBottomWidth)
-    : 0;
-  const horizontalChrome = style
-    ? pixelsOf(style.paddingLeft) +
-      pixelsOf(style.paddingRight) +
-      pixelsOf(style.borderLeftWidth) +
-      pixelsOf(style.borderRightWidth)
-    : 0;
-
-  return {
-    height: contentHeight + verticalChrome,
-    width: contentWidth + horizontalChrome,
-  };
-};
-
-export const drawBoardPicture = async (
+export async function drawBoardPicture(
   view: Pick<BoardView, 'pictureSource'>,
   selected: readonly string[],
   format: BoardPictureOptions['format'],
   kit: readonly Plugin[]
-): Promise<BoardPicture | null> => {
+): Promise<BoardPicture | null> {
   const source = view.pictureSource(selected);
-
-  if (!source) throw new Error(OFF_PAGE);
-
-  const { editor, host, ids, root } = source;
-  const picture = editor;
-  const shapes = editor;
-  const presentation = compilePlugins(kit);
-  const missing = new Map<string, 'node' | 'slots'>();
-  const types = boardTypesOf(picture);
-  const arrowType = types.arrow();
-  const noteType = types.note();
-  const textType = types.text();
+  if (!source) throw new Error(offPage);
+  const { editor, root, ids, host } = source;
+  if (!ids.length) return null;
   const document = host.ownerDocument;
-  const { baseURI } = document;
-  const nodesById = new Map<string, EditorElement>();
-  for (const node of boardRootChildren(shapes, root)) {
-    if (!isElementNode(node)) continue;
-
-    const id = shapeIdOf(node);
-
-    if (id) nodesById.set(id, node);
-  }
-
-  const storedBoxes = new Map<string, BoardBox>();
-  const storedBoxOf = (id: string): BoardBox => {
-    const cached = storedBoxes.get(id);
-
-    if (cached) return cached;
-
-    const entry = boardShape(picture, id);
-    let box = EMPTY_BOX;
-
-    if (entry?.kind === 'arrow') {
-      const ends = boardArrowEnds(picture, id);
-
-      if (ends) box = spanOf(ends);
-    } else if (entry) {
-      box = { ...entry.place, ...entry.size };
+  const make = svgNode(document);
+  const measure = document.createElement('canvas').getContext('2d');
+  const types = boardTypesOf(editor);
+  const supported = compilePlugins(kit).getFacet(schemaFacet).nodes;
+  const dark = !!host.closest('.dark,[data-theme="dark"]');
+  const foreground = dark ? '#fafafa' : '#202124';
+  const background = dark ? '#171717' : 'white';
+  const measureRun = (span: StyledSpan, value: string, lineSize: number) => {
+    if (!value) return 0;
+    if (!measure) {
+      const factor = span.code ? 0.62 : span.bold ? 0.6 : 0.55;
+      return value.length * lineSize * factor;
     }
-
-    storedBoxes.set(id, box);
-
-    return box;
+    measure.font = `${span.italic ? 'italic ' : ''}${span.bold ? '700 ' : ''}${lineSize}px ${span.code ? 'monospace' : 'sans-serif'}`;
+    return measure.measureText(value).width;
   };
-  const theme = getComputedStyle(host);
-  const resolveStyleValue = (value: string) =>
-    value.replace(
-      /var\((--background|--board-[a-z]+)\)/g,
-      (token, name) => theme.getPropertyValue(name).trim() || token
-    );
-  const renderPass = () => {
-    const template = document.createElement('template');
-    template.innerHTML = renderStaticElementToHtml(
-      EditorStatic({ editor: shapes, presentation: kit, root }),
-      { resolveStyleValue, svg: true }
-    );
-    const shown = new Map(
-      [...template.content.querySelectorAll('[data-board-picture]')].flatMap(
-        (node) => {
-          const id = node.getAttribute('data-board-picture');
-          const parentPicture = node.parentElement?.closest(
-            '[data-board-picture]'
-          );
-
-          return id === null || parentPicture !== null
-            ? []
-            : [[id, node] as const];
-        }
-      )
-    );
-    const passWarnings: BoardPictureWarning[] = [];
-    const passDrawings: Drawing[] = [];
-
-    for (const id of ids) {
-      if (!nodesById.has(id)) continue;
-
-      const drawing = shown.get(id);
-
-      if (drawing) {
-        if (inOrUnder(drawing, '[data-board-image-unreadable]')) {
-          passWarnings.push({ code: 'image-unreadable', shapeId: id });
-        }
-        passDrawings.push({ box: boxIn(drawing), drawing, id });
-      } else {
-        passWarnings.push({ code: 'shape-undrawn', shapeId: id });
-        passDrawings.push({ box: storedBoxOf(id), drawing: null, id });
-      }
-    }
-
-    return { drawings: passDrawings, shown, warnings: passWarnings };
-  };
-
-  const firstPass = renderPass();
-  const { shown } = firstPass;
-  let { drawings, warnings } = firstPass;
-
-  if (drawings.length === 0) return null;
-
-  const editorComponents = facet(editor, componentFacet);
-  const presComponents = presentation.getFacet(componentFacet);
-  for (const [key] of editorComponents) {
-    if (presComponents.has(key)) continue;
-    const type = pluginElementType(editor, key) ?? key;
-    missing.set(type, 'node');
-  }
-  const editorSlots = facet(editor, slotFacet);
-  const presSlots = presentation.getFacet(slotFacet);
-  if (editorSlots.length > presSlots.length) {
-    missing.set('slots', 'slots');
-  }
-
-  const drawnIds = new Set(drawings.map(({ id }) => id));
-  const measureCandidates = new Map<
-    string,
-    Readonly<{ autoWidth: boolean; drawing: Element; storedSize: BoardSize }>
-  >();
-  const extraTargets: Element[] = [];
-  const considerText = (id: string, drawing: Element, extra: boolean) => {
-    if (measureCandidates.has(id)) return;
-
-    const node = nodesById.get(id);
-
-    if (
-      !node ||
-      (node.type !== noteType &&
-        (textType === undefined || node.type !== textType))
-    ) {
-      return;
-    }
-
-    const box = boxIn(drawing);
-    const storedSize = isBoardSize(node.size)
-      ? node.size
-      : { height: box.height, width: box.width };
-
-    measureCandidates.set(id, {
-      autoWidth: isAutoSizeBoardText(node, textType),
-      drawing,
-      storedSize,
-    });
-    if (extra) extraTargets.push(drawing);
-  };
-
-  for (const { drawing, id } of drawings) {
-    if (!drawing) continue;
-
-    const node = nodesById.get(id);
-
-    if (!node) continue;
-
-    const arrow = arrowEndsOf(node, arrowType);
-
-    if (arrow) {
-      for (const end of [arrow.start, arrow.end]) {
-        if (!isBoundArrowEnd(end) || drawnIds.has(end.shape)) continue;
-
-        const targetDrawing = shown.get(end.shape);
-
-        if (targetDrawing) considerText(end.shape, targetDrawing, true);
-      }
-    } else {
-      considerText(id, drawing, false);
-    }
-  }
-
-  const srgb = srgbOf(document);
-  const { background, edges, images, labels, placed, styles, undrawnFill } =
-    (() => {
-      let frame = pictureFrameOf(document);
-      const probe = scaleProbeOf(document);
-
-      try {
-        host.append(probe);
-        const probed = probe.getBoundingClientRect();
-        const scaleX =
-          Number.isFinite(probed.width) && probed.width > 0
-            ? probed.width / SCALE_PROBE_PX
-            : 1;
-        const scaleY =
-          Number.isFinite(probed.height) && probed.height > 0
-            ? probed.height / SCALE_PROBE_PX
-            : 1;
-
-        probe.remove();
-        host.append(
-          ...drawings.flatMap(({ drawing }) => drawing ?? []),
-          frame,
-          ...extraTargets
-        );
-
-        const grownSizes = new Map<string, BoardPictureMeasuredSize>();
-
-        for (const [
-          id,
-          { autoWidth, drawing, storedSize },
-        ] of measureCandidates) {
-          const measured = measuredTextSize(drawing, root, scaleX, scaleY);
-
-          if (!measured) continue;
-
-          const height =
-            measured.height > storedSize.height ? measured.height : undefined;
-          const width =
-            autoWidth && measured.width > storedSize.width
-              ? Math.ceil(measured.width)
-              : undefined;
-
-          if (height !== undefined || width !== undefined) {
-            grownSizes.set(id, {
-              ...(height !== undefined ? { height } : {}),
-              ...(width !== undefined ? { width } : {}),
-            });
-          }
-        }
-
-        if (grownSizes.size > 0) {
-          host.replaceChildren();
-          bindBoardPictureHeights(shapes, grownSizes);
-          ({ drawings, warnings } = renderPass());
-          frame = pictureFrameOf(document);
-          host.append(
-            ...drawings.flatMap(({ drawing }) => drawing ?? []),
-            frame
-          );
-        } else {
-          for (const extra of extraTargets) extra.remove();
-        }
-
-        if (
-          [...missing].some(([name, features]) => {
-            const cls = name ? `editor-${name}` : undefined;
-
-            return drawings.some(
-              ({ drawing }) =>
-                drawing &&
-                (features === 'slots' ||
-                  (cls && inOrUnder(drawing, `.${CSS.escape(cls)}`)) ||
-                  inOrUnder(drawing, `[data-node-type="${CSS.escape(name)}"]`))
-            );
-          })
-        ) {
-          warnings.push({ code: 'content-undrawn' });
-        }
-
-        const elements = drawings.flatMap(({ drawing }) => [
-          ...(drawing?.querySelectorAll<HTMLElement | SVGElement>(
-            ':scope > svg, :scope > [data-board-arrow-label]'
-          ) ?? []),
-        ]);
-        const origin = host.getBoundingClientRect();
-        const resolvedBackground = backgroundOf(host, srgb);
-
-        return {
-          background: resolvedBackground.css,
-          edges: edgesOf(
-            drawings.flatMap(({ box, drawing }) => [
-              box,
-              ...(drawing ? paintedIn(drawing, origin, scaleX, scaleY) : []),
-            ])
-          ),
-          images: elements.flatMap((drawn) =>
-            [...drawn.querySelectorAll<HTMLElement | SVGElement>('image, img')]
-              .filter((image) => image.getAttribute(sourceOf(image)))
-              .map((image) => {
-                const rect = image.getBoundingClientRect();
-
-                return {
-                  id:
-                    image
-                      .closest('[data-board-picture]')
-                      ?.getAttribute('data-board-picture') ?? '',
-                  image,
-                  size: {
-                    height: rect.height / scaleY,
-                    width: rect.width / scaleX,
-                  },
-                };
-              })
-          ),
-          labels: new Map(
-            elements
-              .filter((element) =>
-                element.hasAttribute('data-board-arrow-label')
-              )
-              .map((label) => {
-                const rect = label.getBoundingClientRect();
-
-                return [
-                  label,
-                  { height: rect.height / scaleY, width: rect.width / scaleX },
-                ] as const;
-              })
-          ),
-          placed: elements,
-          styles: readPictureStyles(frame, host, elements),
-          undrawnFill: undrawnFillOf(host, resolvedBackground.rgb, srgb),
-        };
-      } finally {
-        host.replaceChildren();
-      }
-    })();
-  // A node removed from the editor stays watched until its observer's next
-  // delivery, so the attribute removal and the styles wait for that delivery.
-  // The reads came first because a page style sheet can match the editor's
-  // attributes.
-  await Promise.resolve();
-
-  for (const { drawing } of drawings) {
-    if (drawing) stripEditor(drawing);
-  }
-  for (const link of placed.flatMap((drawn) => [
-    ...drawn.querySelectorAll('a[href]'),
-  ])) {
-    const url = pageUrlOf(link.getAttribute('href') ?? '', baseURI);
-
-    if (url) link.setAttribute('href', url.href);
-  }
-
-  const nonce = Math.random().toString(36).slice(2, 10);
-  const rules = styles.write(srgb, nonce);
-
-  const left = Math.floor(edges.left - PADDING);
-  const top = Math.floor(edges.top - PADDING);
-  const width = Math.max(1, Math.ceil(edges.right + PADDING) - left);
-  const height = Math.max(1, Math.ceil(edges.bottom + PADDING) - top);
-  const png = format === 'png' ? pngSizeOf(width, height) : null;
-  const css: string[] = [];
-  let fontMissing = false;
-
-  await inSixes([
-    ...images.map(({ id, image, size }) => async () => {
-      const name = sourceOf(image);
-      const href = image.getAttribute(name) ?? '';
-
-      try {
-        const blob = await fetched(new URL(href, baseURI).href);
-
-        image.setAttribute(
-          name,
-          await decodedDataUrl(document, blob, size, png?.scale ?? null)
-        );
-      } catch {
-        const link = pageUrlOf(href, baseURI);
-
-        warnings.push({ code: 'image-unreadable', shapeId: id });
-        if (!png && link && /^https?:$/u.test(link.protocol)) {
-          image.setAttribute(name, link.href);
-        } else {
-          image.replaceWith(grayOf(document, image, undrawnFill));
-        }
-      }
-    }),
-    ...styles.faces.map(({ base, css: face }, at) => async () => {
-      const inlined = await inlinedFace(face, base);
-
-      if (inlined.missing) fontMissing = true;
-      css[at] = inlined.css;
-    }),
-  ]);
-  if (fontMissing) warnings.push({ code: 'font-missing' });
-
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  const sheet = document.createElementNS(SVG_NS, 'style');
-
-  sheet.textContent = pictureSheetOf(nonce, css, rules);
-  svg.setAttribute(PICTURE_ROOT, nonce);
-  svg.setAttribute('height', String(height));
-  svg.setAttribute('viewBox', `${left} ${top} ${width} ${height}`);
-  svg.setAttribute('width', String(width));
-  svg.append(
-    sheet,
-    rectAt(document, { height, width, x: left, y: top }, background),
-    ...drawings.map((drawing) =>
-      groupOf(document, drawing, labels, styles.offsets, undrawnFill)
-    )
+  const entries = new Map(
+    boardShapes(editor, root).map((entry) => [entry.id, entry])
   );
+  const warnings: BoardPictureWarning[] = [];
+  const text = new Map<string, ExportLine[]>();
+  const sizes = new Map<string, BoardBox>();
+  const fontSize = (node: ElementNode) =>
+    ({ s: 12, m: 14, l: 18, xl: 24 })[
+      parseBoardStyle('textSize', node.textSize) ?? 'm'
+    ];
+  for (const member of entries.values()) {
+    const { id, node } = member;
+    const arrow = member.kind === 'arrow';
+    const box = arrow ? undefined : { ...member.place, ...member.size };
+    const size = fontSize(node);
+    const measureStyled = (span: StyledSpan, value: string, scale: number) =>
+      measureRun(span, value, size * scale);
 
-  const text = new XMLSerializer().serializeToString(svg);
-
-  if (png && png.scale < PNG_SCALE) warnings.push({ code: 'downscaled' });
-
-  const blob = png
-    ? await pngOf(document, text, png, {
-        waitForFonts: css.some(Boolean),
-      })
-    : new Blob([text], { type: 'image/svg+xml' });
-
-  if (host.isConnected) {
-    return {
-      blob,
-      height: png?.height ?? height,
-      warnings,
-      width: png?.width ?? width,
-    };
+    const auto = node.type === types.text() && node.autoSize !== false;
+    if (box && auto) {
+      const probeLines = collectExportLines(
+        member,
+        Number.POSITIVE_INFINITY,
+        measureStyled
+      );
+      for (const line of probeLines) {
+        box.width = Math.max(
+          box.width,
+          Math.ceil(line.width + line.indentPx) + 16
+        );
+      }
+    }
+    const lines = collectExportLines(
+      member,
+      Math.max(1, (box?.width ?? 200) - 16),
+      measureStyled
+    );
+    if (
+      box &&
+      (auto || node.type === types.note() || node.type === types.text())
+    ) {
+      const totalH = lines.reduce(
+        (sum, line) => sum + size * line.scale * 1.35,
+        0
+      );
+      box.height = Math.max(box.height, Math.ceil(totalH) + 16);
+    }
+    if (box) sizes.set(id, box);
+    text.set(id, lines);
   }
-
-  throw new Error(OFF_PAGE);
-};
+  const target = boardTargetsOn(
+    (id) => entries.get(id) ?? null,
+    root,
+    (entry) => sizes.get(entry.id) ?? entry.size
+  );
+  let baseDoc: Doc | undefined;
+  const groups: Element[] = [];
+  const extents: BoardBox[] = [];
+  const images: Array<() => Promise<void>> = [];
+  function warnOnce(code: 'content-undrawn' | 'font-missing') {
+    if (!warnings.some((w) => w.code === code)) warnings.push({ code });
+  }
+  function checkContent(node: NodeJSON) {
+    if (isElementNode(node)) {
+      const isDrawable =
+        RICH_DRAWABLE_BLOCKS.has(node.type) ||
+        RICH_DRAWABLE_INLINES.has(node.type);
+      if (
+        node.type !== 'paragraph' &&
+        (!supported.has(node.type) || !isDrawable)
+      ) {
+        warnOnce('content-undrawn');
+      }
+      node.children.forEach(checkContent);
+    } else if (node.fontFamily) warnOnce('font-missing');
+  }
+  function draw(member: BoardMemberEntry) {
+    const { id, node } = member;
+    const ends =
+      member.kind === 'arrow' ? drawArrow(member, target) : undefined;
+    const box = ends ? spanOf(ends) : sizes.get(id);
+    if (!box) return;
+    const { x, y, width, height } = box;
+    const cx = x + width / 2;
+    const cy = y + height / 2;
+    const group = make('g', {
+      'data-board-picture': id,
+      opacity: parseBoardStyle('opacity', node.opacity),
+    });
+    groups.push(group);
+    extents.push(box);
+    const stroke = color(node.strokeColor, foreground, dark);
+    const fill = color(node.fill, 'none', dark);
+    const weight = { s: 1, m: 2, l: 3.5, xl: 5 }[
+      parseBoardStyle('strokeWidth', node.strokeWidth) ?? 'm'
+    ];
+    const line = {
+      stroke,
+      'stroke-width': weight,
+      'stroke-linecap': 'round',
+      'stroke-dasharray':
+        node.dash === 'dashed'
+          ? `${weight * 3} ${weight * 2}`
+          : node.dash === 'dotted'
+            ? `0 ${weight * 2}`
+            : undefined,
+    };
+    const placeholder = () =>
+      group.append(make('rect', { ...box, fill: '#dee2e6' }));
+    const ink = boardStrokePointsOf(member, types.stroke());
+    if (!supported.has(node.type)) {
+      placeholder();
+      warnings.push({ code: 'shape-undrawn', shapeId: id });
+      return;
+    } else if (ends) {
+      group.append(
+        make('path', {
+          ...line,
+          d: ends.path,
+        }),
+        make('polygon', {
+          fill: stroke,
+          points: '0,0 -10.81,-5.22 -10.81,5.22',
+          transform: endTransform(ends),
+        })
+      );
+    } else if (ink) {
+      const { path } = boardStrokePath(ink, box, boardStrokeWidthOf(member));
+      group.append(
+        make('path', {
+          fill: stroke,
+          d: path,
+          transform: `translate(${x} ${y})`,
+        })
+      );
+    } else if (node.type === types.image()) {
+      const image = node.children.find(isElementNode);
+      const src = image?.url ?? node.url;
+      const paint = (href: string) =>
+        group.append(
+          make('image', {
+            ...box,
+            href,
+            'aria-label':
+              typeof image?.alt === 'string' ? stripXmlControl(image.alt) : '',
+          })
+        );
+      const url =
+        typeof src === 'string' && src && URL.canParse(src, document.baseURI)
+          ? new URL(src, document.baseURI)
+          : null;
+      const web =
+        url && (url.protocol === 'http:' || url.protocol === 'https:');
+      let inert = hasPlugin(editor, 'inertRemoteMedia');
+      const review = editor.plugins.getFacet(suggestionFacet)[0];
+      if (web && review) {
+        // Only fetch a remote URL that exists in the accepted document.
+        baseDoc ??= review.ledger(editor).project({ kind: 'base' }).doc;
+        const base = baseDoc.node(member.key)?.value;
+        inert ||=
+          !base ||
+          !isElementNode(base) ||
+          (base.children.find(isElementNode)?.url ?? base.url) !== src;
+      }
+      images.push(async () => {
+        if (
+          url &&
+          ((web && !inert) ||
+            url.protocol === 'blob:' ||
+            url.protocol === 'data:')
+        ) {
+          try {
+            paint(await inlineImage(url));
+            return;
+          } catch {
+            if (web && format === 'svg') paint(url.href);
+            else placeholder();
+          }
+        } else placeholder();
+        warnings.push({ code: 'image-unreadable', shapeId: id });
+      });
+      return;
+    } else if (node.type === types.geo()) {
+      const style = { ...line, fill, 'fill-opacity': 0.3 };
+      if (node.geo === 'ellipse') {
+        group.append(
+          make('ellipse', { ...style, cx, cy, rx: width / 2, ry: height / 2 })
+        );
+      } else if (node.geo === 'diamond' || node.geo === 'triangle') {
+        const corners = boardOutlineOf(
+          { place: box, size: box, outline: node.geo },
+          1
+        );
+        group.append(
+          make('polygon', {
+            ...style,
+            points: corners.map((p) => `${p.x},${p.y}`).join(' '),
+          })
+        );
+      } else group.append(make('rect', { ...style, ...box, rx: 8 }));
+    } else if (member.kind === 'frame') {
+      group.append(make('rect', { ...box, fill: 'none', stroke: '#868e96' }));
+    } else if (node.type !== types.text()) {
+      group.append(make('rect', { ...box, fill, 'fill-opacity': 0.3, rx: 8 }));
+    }
+    node.children.forEach(checkContent);
+    const lines = text.get(id);
+    if (!lines?.some((entry) => entry.text.length > 0)) return;
+    const size = fontSize(node);
+    const centered = !!ends || node.type === types.geo();
+    const left = centered ? cx : x + 8;
+    const totalH = lines.reduce(
+      (sum, entry) => sum + size * entry.scale * 1.35,
+      0
+    );
+    let cursorY =
+      member.kind === 'frame'
+        ? y - 6
+        : centered
+          ? cy - totalH / 2 + size * lines[0].scale
+          : y + 8 + size * lines[0].scale;
+    const label = make('text', {
+      'font-family': 'sans-serif',
+      'font-size': size,
+      'text-anchor': centered ? 'middle' : 'start',
+      fill: foreground,
+    });
+    let maxLineW = 0;
+    const labelStartY = cursorY;
+    for (const [i, lineItem] of lines.entries()) {
+      const lineSize = size * lineItem.scale;
+      if (i > 0) cursorY += lineSize * 1.35;
+      const lineX = centered ? left : left + lineItem.indentPx;
+      const lineNode = make('tspan', {
+        x: lineX,
+        y: cursorY,
+        ...(lineItem.scale !== 1 ? { 'font-size': lineSize } : {}),
+      });
+      if (lineItem.spans.length === 0) {
+        lineNode.textContent = '';
+      } else {
+        for (const run of lineItem.spans) {
+          const deco = [
+            run.underline || run.link ? 'underline' : '',
+            run.strikethrough ? 'line-through' : '',
+          ]
+            .filter(Boolean)
+            .join(' ');
+          const runFill = run.color
+            ? color(run.color, foreground, dark)
+            : run.link
+              ? dark
+                ? '#74c0fc'
+                : '#1971c2'
+              : undefined;
+          const runSpan = make('tspan', {
+            ...(run.bold ? { 'font-weight': '700' } : {}),
+            ...(run.italic ? { 'font-style': 'italic' } : {}),
+            ...(deco ? { 'text-decoration': deco } : {}),
+            ...(run.code ? { 'font-family': 'monospace' } : {}),
+            ...(runFill ? { fill: runFill } : {}),
+          });
+          runSpan.textContent = run.text;
+          lineNode.append(runSpan);
+        }
+      }
+      label.append(lineNode);
+      const w = lineItem.width;
+      if (w > maxLineW) maxLineW = w;
+      extents.push({
+        x: centered ? lineX - w / 2 : lineX,
+        y: cursorY - lineSize,
+        width: w,
+        height: lineSize * 1.35,
+      });
+    }
+    if (ends && maxLineW > 0) {
+      const padX = 6;
+      const padY = 3;
+      group.append(
+        make('rect', {
+          fill: background,
+          height: totalH + padY * 2,
+          rx: 4,
+          width: maxLineW + padX * 2,
+          x: left - maxLineW / 2 - padX,
+          y: labelStartY - size * lines[0].scale - padY,
+        })
+      );
+    }
+    group.append(label);
+  }
+  for (const id of ids) {
+    const entry = entries.get(id);
+    if (entry) draw(entry);
+  }
+  if (!groups.length) return null;
+  for (let i = 0; i < images.length; i += 6) {
+    await Promise.all(images.slice(i, i + 6).map((load) => load()));
+  }
+  const edges = edgesOf(extents);
+  const x = Math.floor(edges.minX) - 32;
+  const y = Math.floor(edges.minY) - 32;
+  const width = Math.ceil(edges.maxX) + 32 - x;
+  const height = Math.ceil(edges.maxY) + 32 - y;
+  const svg = make('svg', {
+    width,
+    height,
+    viewBox: [x, y, width, height].join(' '),
+  });
+  svg.append(
+    make('rect', { x, y, width, height, fill: background }),
+    ...groups
+  );
+  const blob = new Blob([new XMLSerializer().serializeToString(svg)], {
+    type: 'image/svg+xml',
+  });
+  if (!host.isConnected) throw new Error(offPage);
+  if (format === 'svg') return { blob, width, height, warnings };
+  const scale = Math.min(
+    2,
+    16_384 / width,
+    16_384 / height,
+    Math.sqrt(16_777_216 / (width * height))
+  );
+  if (scale < 2) warnings.push({ code: 'downscaled' });
+  const pixels = {
+    width: Math.max(1, Math.floor(width * scale)),
+    height: Math.max(1, Math.floor(height * scale)),
+  };
+  return raster(document, blob, pixels.width, pixels.height).then((png) => {
+    if (!host.isConnected) throw new Error(offPage);
+    return { ...pixels, blob: png, warnings };
+  });
+}

@@ -6,7 +6,6 @@ import {
   draw,
   type Editor,
   editorOf,
-  type EditorState,
   type ElementNode,
   elementOf,
   hasPlugin,
@@ -30,25 +29,25 @@ import {
   type Transaction,
   transferFacet,
 } from '../core';
+import { nanoid } from '../core/nanoid';
 import { escapeHtmlAttr } from '../core/render-values';
 import { selectionRoot } from '../core/tree-selection';
-import { BoardArrowPlugin } from './BaseBoardArrowPlugin';
-import { BoardFramePlugin } from './BaseBoardFramePlugin';
-import { BoardGeoPlugin } from './BaseBoardGeoPlugin';
-import { BoardImagePlugin } from './BaseBoardImagePlugin';
-import { BoardNotePlugin } from './BaseBoardNotePlugin';
-import { BoardStrokePlugin } from './BaseBoardStrokePlugin';
-import { BoardTextPlugin } from './BaseBoardTextPlugin';
+import { isBoardArrowEnd, isBoundArrowEnd } from './boardArrow.internal';
 import {
-  shapeIdOf,
+  copyBoardMembers,
   withCarriedRootSlots,
   withFreshRootShapeIds,
-  withSliceContent,
-  withSourcePaintOrder,
 } from './boardCopy.internal';
-import { isBoardFramePlace, isBoardShapePlace } from './boardFrame.internal';
+import {
+  type BoardFramePlace,
+  isBoardFramePlace,
+  isBoardShapePlace,
+} from './boardFrame.internal';
 import {
   BOARD_SHAPES_SLOT,
+  boardLocked,
+  boardOwnerOf,
+  resolveMemberTypes,
   boardRootChildren,
   boardRootEntries,
   collectNodeText,
@@ -56,12 +55,15 @@ import {
   getBoardMemberTypes,
   isBoardSize,
   isStackingKey,
-  resolveBoardTarget,
 } from './boardGeometry.internal';
 import { createBoardHtmlCodec } from './boardHtml.internal';
-import { boardMembersOf, findUniqueShapeHolder } from './boardMember.internal';
-import { boardInsertCopy, boardShape, boardSlice } from './boardOperations';
-import { boardSliceMembers } from './boardShape.internal';
+import {
+  boardMembersOf,
+  boardSliceMembers,
+  findUniqueShapeHolder,
+  shapeIdOf,
+} from './boardMember.internal';
+import { boardInsertCopy, boardSlice } from './boardOperations';
 import { boardTypesOf } from './boardTypes.internal';
 
 export type { BoardArrowEnds } from './boardArrow.internal';
@@ -78,8 +80,6 @@ export type {
   BoardMemberEntry,
   BoardShapeEntry,
 } from './boardMember.internal';
-
-export { boardShapeInsert, defineBoardShape } from './boardShape.internal';
 
 export type { BoardStrokePath } from './boardStroke.internal';
 export { findUniqueShapeHolder };
@@ -103,54 +103,31 @@ const defaultBoardOptions: BoardPluginOptions = {
   targetPlugins: undefined,
 };
 
-const DEFAULT_BOARD_MEMBER_TYPES: ReadonlySet<string> = new Set([
-  'boardArrow',
-  'boardFrame',
-  'boardGeo',
-  'boardImage',
-  'boardNote',
-  'boardStroke',
-  'boardText',
-]);
-
 function remapShapeIdsInRoot(items: NodeJSON[]): NodeJSON[] {
-  const shapeIdMap = new Map<string, string>();
-  let seq = 0;
-  for (const item of items) {
-    if (!isElementNode(item)) continue;
-    const rawSid = (item as Readonly<Record<string, unknown>>).shapeId;
-    if (typeof rawSid === 'string' && rawSid.length > 0) {
-      seq += 1;
-      const fresh = `${rawSid}_${Date.now().toString(36)}_${seq}_${Math.random().toString(36).slice(2, 6)}`;
-      shapeIdMap.set(rawSid, fresh);
-    }
+  const ids = new Map<string, string>();
+  for (const { shapeId } of items) {
+    if (typeof shapeId === 'string' && shapeId) ids.set(shapeId, nanoid());
   }
-  if (shapeIdMap.size === 0) return items;
+  if (!ids.size) return items;
   return items.map((item) => {
     if (!isElementNode(item)) return item;
-    let next: ElementNode = item;
-    const id = typeof item.shapeId === 'string' && shapeIdMap.get(item.shapeId);
-    if (id) next = { ...item, shapeId: id };
-    for (const key of ['place', 'start', 'end'] as const) {
-      const target = item[key];
-      if (!target || typeof target !== 'object' || Array.isArray(target)) {
-        continue;
-      }
-      const field = key === 'place' ? 'frame' : 'shape';
-      const targetRecord = target as Readonly<Record<string, unknown>>;
-      const ref = targetRecord[field];
-      const mapped = typeof ref === 'string' && shapeIdMap.get(ref);
-      if (mapped) {
-        next = {
-          ...next,
-          [key]: { ...targetRecord, [field]: mapped },
-        } as ElementNode;
-      }
+    const next = { ...item };
+    if (typeof item.shapeId === 'string') {
+      next.shapeId = ids.get(item.shapeId) ?? item.shapeId;
+    }
+    if (isBoardShapePlace(item.place) && 'frame' in item.place) {
+      const frame = ids.get(item.place.frame);
+      if (frame) next.place = { ...item.place, frame };
+    }
+    for (const side of ['start', 'end'] as const) {
+      const end = item[side];
+      if (!isBoardArrowEnd(end) || !isBoundArrowEnd(end)) continue;
+      const shape = ids.get(end.shape);
+      if (shape) next[side] = { ...end, shape };
     }
     return next;
   });
 }
-
 const boardSliceTransform = Object.freeze({
   beforeDuplicate: ({
     editor,
@@ -165,21 +142,14 @@ const boardSliceTransform = Object.freeze({
     readonly root: string | undefined;
     readonly tx: Transaction;
   }) => {
-    if (
-      !root ||
-      parentPath.length ||
-      !nodes.every((n) => typeof (n as ElementNode).shapeId === 'string')
-    ) {
+    if (!root || parentPath.length || !hasPlugin(editor, 'board')) {
       return undefined;
     }
-    if (!hasPlugin(editor, 'board')) return undefined;
-    const slice = boardSlice(
-      editor,
-      nodes.flatMap((n) => {
-        const id = (n as ElementNode).shapeId;
-        return typeof id === 'string' ? [id] : [];
-      })
+    const ids = nodes.flatMap(({ shapeId }) =>
+      typeof shapeId === 'string' ? [shapeId] : []
     );
+    if (ids.length !== nodes.length) return undefined;
+    const slice = boardSlice(editor, ids);
     if (!slice) return undefined;
     const at = boardRootChildren(tx, root).length;
     return boardInsertCopy(tx, slice, { board: root })?.length ? [at] : false;
@@ -207,24 +177,18 @@ const boardSliceTransform = Object.freeze({
     if (!incomplete.size) return nodes;
     return nodes.map((node) => {
       if (!isElementNode(node) || typeof node.shapeId !== 'string') return node;
-      const copy: Record<string, unknown> = { ...node };
-      for (const k of ['start', 'end'] as const) {
-        const e = node[k];
+      const copy = { ...node };
+      for (const side of ['start', 'end'] as const) {
+        const end = node[side];
         if (
-          e &&
-          typeof e === 'object' &&
-          typeof (e as Record<string, unknown>).shape === 'string' &&
-          incomplete.has((e as Record<string, unknown>).shape as string) &&
-          'x' in e &&
-          'y' in e
+          isBoardArrowEnd(end) &&
+          isBoundArrowEnd(end) &&
+          incomplete.has(end.shape)
         ) {
-          copy[k] = {
-            x: (e as Record<string, unknown>).x,
-            y: (e as Record<string, unknown>).y,
-          };
+          copy[side] = { x: end.x, y: end.y };
         }
       }
-      return copy as ElementNode;
+      return copy;
     });
   },
   rootKeyPrefix: (
@@ -237,68 +201,16 @@ const boardSliceTransform = Object.freeze({
       : undefined,
 });
 
-const isBoardMemberNode = (
-  node: NodeJSON | undefined,
-  memberTypes: ReadonlySet<string> = DEFAULT_BOARD_MEMBER_TYPES
-): boolean =>
-  !!node &&
-  isElementNode(node) &&
-  (memberTypes.has(node.type) ||
-    (typeof node.shapeId === 'string' && node.shapeId.length > 0));
-
-const hasOwnedBoardRoot = (state: EditorState, targetRoot: string): boolean => {
-  const checkRoot = (root?: string): boolean => {
-    const size = state.doc.size(root);
-    if (size <= 0) return false;
-    for (const entry of state.doc.nodes(span(0, size, root))) {
-      const node = entry[2];
-      if (
-        isElementNode(node) &&
-        node.type === 'board' &&
-        node.childRoots?.[BOARD_SHAPES_SLOT] === targetRoot
-      ) {
-        return true;
-      }
-    }
-    return false;
-  };
-  if (checkRoot(undefined)) return true;
-  for (const root of state.doc.roots()) {
-    if (checkRoot(root)) return true;
-  }
-  return false;
-};
-
-const boardShapePlugins = [
-  BoardNotePlugin,
-  BoardTextPlugin,
-  BoardGeoPlugin,
-  BoardImagePlugin,
-  BoardArrowPlugin,
-  BoardFramePlugin,
-  BoardStrokePlugin,
-];
-
-/**
- * A board: a void block that owns one content root (`shapes`), whose top-level
- * blocks are its shapes. Each shape holds a document-wide unique `shapeId` and
- * paints by its `zIndex`, a fractional key.
- */
+/** Headless plugin for a board container block that owns a shapes content root. */
 export const BoardPlugin: PluginNode & PluginHandle<BoardPluginOptions> =
   definePlugin<BoardPluginOptions>({
     build({ options }) {
-      const configuredTargets = options.targetPlugins ?? boardShapePlugins;
+      const configuredTargets =
+        options.targetPlugins ?? DEFAULT_BOARD_MEMBER_KEYS;
 
       const items: Plugin[] = [
         schemaContribution(({ typeOf }) => {
-          const members = configuredTargets.flatMap(
-            (target) =>
-              typeOf(
-                typeof target === 'string'
-                  ? target
-                  : (target as { readonly key: string }).key
-              ) ?? []
-          );
+          const members = resolveMemberTypes(configuredTargets, typeOf);
           const arrow = typeOf('boardArrow');
           const frame = typeOf('boardFrame');
           const boxes = members.filter((type) => type !== arrow);
@@ -356,75 +268,50 @@ export const BoardPlugin: PluginNode & PluginHandle<BoardPluginOptions> =
           allow: (operation, at, state) => {
             if (operation !== 'move' || !at) return true;
             const editor = editorOf(state);
-            const memberSet = new Set(getBoardMemberTypes(editor));
+            const { isShape } = boardSliceMembers(editor);
             for (const entry of state.doc.nodes(at)) {
               const node = entry[2];
-              if (isBoardMemberNode(node, memberSet)) return false;
+              if (
+                isElementNode(node) &&
+                ((typeof node.shapeId === 'string' &&
+                  node.shapeId.length > 0) ||
+                  isShape(node))
+              ) {
+                return false;
+              }
             }
             return true;
           },
           onCopy: (slice, state) => {
             const editor = editorOf(state);
-            const types = boardTypesOf(editor);
-            const resolvedTypes = {
-              arrow: types.arrow(),
-              frame: types.frame(),
-            };
-            const memberTypeSet = new Set(getBoardMemberTypes(editor));
-            const isShape = (node: NodeJSON | undefined): node is ElementNode =>
-              !!node && isElementNode(node) && memberTypeSet.has(node.type);
-
+            const resolvedTypes = boardTypesOf(editor).links();
+            const { isShape } = boardSliceMembers(editor);
             const members = boardMembersOf(state, resolvedTypes);
             const sel = selectionOf(state);
-            let exported = slice;
-
-            if (sel?.kind === 'node' && sel.keys.length > 0) {
-              const firstBlock = elementOf(state, sel.keys[0]);
-              const selRoot = firstBlock?.root;
-              if (selRoot) {
-                const picked = sel.keys.flatMap((key) => {
+            const keys = sel?.kind === 'node' ? sel.keys : [];
+            const root = keys.length
+              ? elementOf(state, keys[0])?.root
+              : undefined;
+            const picked = root
+              ? keys.flatMap((key) => {
                   const node = nodeOf(state, key);
-                  if (!node || !isShape(node)) return [];
-                  const entry = members.member(shapeIdOf(node));
-                  return entry && entry.root === selRoot ? [entry] : [];
-                });
-
-                if (picked.length > 0 && picked.length === sel.keys.length) {
-                  const frames = new Set(
-                    picked.flatMap((m) => (m.kind === 'frame' ? [m.id] : []))
-                  );
-                  const pickedIds = new Set(picked.map(({ id }) => id));
-                  const held =
-                    frames.size > 0
-                      ? members
-                          .membersIn(selRoot)
-                          .filter(
-                            (m) =>
-                              m.kind === 'shape' &&
-                              m.frame !== undefined &&
-                              frames.has(m.frame) &&
-                              !pickedIds.has(m.id)
-                          )
-                      : [];
-                  const sources =
-                    held.length > 0
-                      ? [...picked, ...held].toSorted(
-                          (a, b) => a.path[0] - b.path[0]
-                        )
-                      : picked;
-                  const nodes = sources.map(({ node }) => node);
-
-                  exported = withSourcePaintOrder(
-                    withSliceContent(exported, nodes),
-                    nodes,
-                    sources,
-                    members.arrowEnds,
-                    resolvedTypes
-                  );
-                }
-              }
-            }
-
+                  const entry = isShape(node)
+                    ? members.member(shapeIdOf(node))
+                    : null;
+                  return entry?.root === root ? [entry] : [];
+                })
+              : [];
+            const exported =
+              root && picked.length === keys.length
+                ? copyBoardMembers(
+                    editor,
+                    members,
+                    resolvedTypes,
+                    picked,
+                    root,
+                    slice
+                  )
+                : slice;
             return withCarriedRootSlots(
               exported,
               isShape,
@@ -435,11 +322,7 @@ export const BoardPlugin: PluginNode & PluginHandle<BoardPluginOptions> =
           },
           onPaste: (slice, state) => {
             const editor = editorOf(state);
-            const types = boardTypesOf(editor);
-            const resolvedTypes = {
-              arrow: types.arrow(),
-              frame: types.frame(),
-            };
+            const resolvedTypes = boardTypesOf(editor).links();
             const { isShape } = boardSliceMembers(editor);
             return withFreshRootShapeIds(slice, isShape, resolvedTypes);
           },
@@ -534,79 +417,51 @@ export const BoardPlugin: PluginNode & PluginHandle<BoardPluginOptions> =
               }
             }
 
-            if (touchedRoots.size > 0 && memberSet.size > 0) {
-              const checkLocks =
-                frameType !== undefined &&
-                editor !== null &&
-                hasPlugin(editor, 'lock');
-
-              for (const root of touchedRoots) {
-                const afterNodes = boardRootEntries(next, root)
-                  .map((entry) => entry[2])
-                  .filter((node) => memberSet.has(node.type));
-                if (afterNodes.length === 0) continue;
-
-                const nonFrameIds = new Set<string>();
-                for (const node of afterNodes) {
-                  if (frameType && node.type === frameType) {
-                    if (!isBoardFramePlace(node.place)) {
-                      return 'board-parent-cycle';
-                    }
-                    continue;
-                  }
-                  const id = shapeIdOf(node);
-                  if (id) nonFrameIds.add(id);
-                }
-                for (const node of afterNodes) {
-                  if (frameType && node.type === frameType) continue;
-                  if (
-                    isBoardShapePlace(node.place) &&
-                    'frame' in node.place &&
-                    (node.place.frame === shapeIdOf(node) ||
-                      nonFrameIds.has(node.place.frame))
-                  ) {
+            for (const root of touchedRoots) {
+              if (!memberSet.size) break;
+              const nonFrames = new Set<string>();
+              const parents = new Set<string>();
+              const held = new Set<string>();
+              const frames = new Map<string, BoardFramePlace>();
+              for (const [key, , node] of boardRootEntries(next, root)) {
+                if (!memberSet.has(node.type)) continue;
+                const id = shapeIdOf(node);
+                if (frameType && node.type === frameType) {
+                  if (!isBoardFramePlace(node.place)) {
                     return 'board-parent-cycle';
                   }
+                  frames.set(id, node.place);
+                  continue;
                 }
-
-                if (checkLocks) {
-                  const held = new Set<string>();
-                  for (const node of afterNodes) {
-                    if (
-                      node.locked === true &&
-                      isBoardShapePlace(node.place) &&
-                      'frame' in node.place
-                    ) {
-                      held.add(node.place.frame);
-                    }
-                  }
-                  if (held.size > 0) {
-                    const beforeNodes = boardRootEntries(start, root)
-                      .map((entry) => entry[2])
-                      .filter((node) => memberSet.has(node.type));
-                    for (const node of beforeNodes) {
-                      if (
-                        node.type !== frameType ||
-                        !held.has(shapeIdOf(node)) ||
-                        !isBoardFramePlace(node.place)
-                      ) {
-                        continue;
-                      }
-                      const updated = afterNodes.find(
-                        (child) =>
-                          child.type === frameType &&
-                          child.shapeId === node.shapeId
-                      );
-                      if (
-                        !updated ||
-                        !isBoardFramePlace(updated.place) ||
-                        updated.place.origin.x !== node.place.origin.x ||
-                        updated.place.origin.y !== node.place.origin.y
-                      ) {
-                        return 'block-locked';
-                      }
-                    }
-                  }
+                if (id) nonFrames.add(id);
+                const { place } = node;
+                if (!isBoardShapePlace(place) || !('frame' in place)) continue;
+                parents.add(place.frame);
+                if (editor && frameType && boardLocked(editor, key, next)) {
+                  held.add(place.frame);
+                }
+              }
+              for (const id of parents) {
+                if (nonFrames.has(id)) return 'board-parent-cycle';
+              }
+              if (!held.size) continue;
+              for (const entry of boardRootEntries(start, root)) {
+                const node = entry[2];
+                const id = shapeIdOf(node);
+                if (
+                  node.type !== frameType ||
+                  !held.has(id) ||
+                  !isBoardFramePlace(node.place)
+                ) {
+                  continue;
+                }
+                const moved = frames.get(id);
+                if (
+                  !moved ||
+                  moved.origin.x !== node.place.origin.x ||
+                  moved.origin.y !== node.place.origin.y
+                ) {
+                  return 'block-locked';
                 }
               }
             }
@@ -638,8 +493,8 @@ export const BoardPlugin: PluginNode & PluginHandle<BoardPluginOptions> =
               }
               if (
                 step.at.root &&
-                members.includes(prevNode.type) &&
-                !members.includes(nextType)
+                memberSet.has(prevNode.type) &&
+                !memberSet.has(nextType)
               ) {
                 return 'invalid-board-member';
               }
@@ -649,35 +504,27 @@ export const BoardPlugin: PluginNode & PluginHandle<BoardPluginOptions> =
           pluginKey: 'board',
         }),
         override(InsertSlice, ({ input, next, tx }) => {
-          const { editor: ed } = resolveBoardTarget(tx);
-          const types = boardTypesOf(ed);
-          const resolvedTypes = { arrow: types.arrow(), frame: types.frame() };
+          const ed = editorOf(tx);
+          const resolvedTypes = boardTypesOf(ed).links();
           const { isShape, shapesOf } = boardSliceMembers(ed);
           const slice: Slice = input;
-          const shapes = shapesOf(slice);
-
-          if (shapes) {
+          if (shapesOf(slice)) {
             const sel = selectionOf(tx);
-            const resolveBoardRoot = (): string | undefined => {
-              if (sel?.kind === 'node' && sel.keys.length === 1) {
-                const selected = nodeOf(tx, sel.keys[0]);
-                if (isElementNode(selected) && selected.type === 'board') {
-                  return selected.childRoots?.[BOARD_SHAPES_SLOT];
-                }
-                if (selected && isShape(selected)) {
-                  return boardShape(tx, shapeIdOf(selected))?.root;
-                }
-              }
-              if (sel?.kind === 'text') return selectionRoot(sel.range);
-              if (sel?.kind === 'node' && sel.keys[0]) {
-                return elementOf(tx, sel.keys[0])?.root;
-              }
-              return undefined;
-            };
-            const boardRoot = resolveBoardRoot();
-            if (boardRoot && hasOwnedBoardRoot(tx.state, boardRoot)) {
-              boardInsertCopy(tx, slice, { board: boardRoot });
-              return true;
+            const key = sel?.kind === 'node' ? sel.keys[0] : undefined;
+            const selected =
+              key && sel?.kind === 'node' && sel.keys.length === 1
+                ? nodeOf(tx, key)
+                : undefined;
+            const boardRoot =
+              isElementNode(selected) && selected.type === 'board'
+                ? selected.childRoots?.[BOARD_SHAPES_SLOT]
+                : key
+                  ? elementOf(tx, key)?.root
+                  : sel?.kind === 'text'
+                    ? selectionRoot(sel.range)
+                    : undefined;
+            if (boardRoot && boardOwnerOf(tx.state, boardRoot)) {
+              return !!boardInsertCopy(tx, slice, { board: boardRoot });
             }
           }
 

@@ -1,693 +1,341 @@
 import { type AABB, type Vec2, aabbIntersects } from './geometry';
 
-type SnapAxis = 'x' | 'y';
-
-/** Visual alignment line or equal-spacing gap segment returned for snapped feedback. */
-export type SnapGuide = Readonly<{
-  axis: SnapAxis;
-  from: Vec2;
-  kind: 'gap' | 'line';
-  to: Vec2;
-}>;
-
-type SnapResizeHandle =
-  | 'bottom'
-  | 'bottomLeft'
-  | 'bottomRight'
+type Axis = 'x' | 'y';
+type Handle =
   | 'left'
   | 'right'
   | 'top'
-  | 'topLeft'
-  | 'topRight';
-
-type SnapCandidateSource =
-  | Readonly<{
-      candidates: readonly AABB[];
-      queryCandidates?: undefined;
-    }>
-  | Readonly<{
-      candidates?: undefined;
-      queryCandidates: (band: AABB) => readonly AABB[];
-    }>;
-
-type SnapBoundsMoveInput = SnapCandidateSource &
-  Readonly<{
-    delta: Vec2;
-    enableGaps?: boolean;
-    held: AABB;
-    thresholdPx?: number;
-    viewport?: AABB;
-    zoom: number;
-  }>;
-
-type SnapBoundsMoveResult = Readonly<{
-  delta: Vec2;
-  guides: readonly SnapGuide[];
-  nudge: Vec2;
-}>;
-
-type SnapBoundsResizeInput = SnapCandidateSource &
-  Readonly<{
-    axes?: readonly SnapAxis[];
-    center?: boolean;
-    handle?: SnapResizeHandle;
-    initial: AABB;
-    keepRatio?: boolean;
-    measureDrawnBounds?: (bounds: AABB) => AABB;
-    minSize?: number;
-    offset?: Vec2;
-    project?: (
-      offset: Vec2,
-      modifiers: Readonly<{ center: boolean; keepRatio: boolean }>
-    ) => AABB;
-    proposed?: AABB;
-    thresholdPx?: number;
-    viewport?: AABB;
-    zoom: number;
-  }>;
-
-type SnapBoundsResizeResult = Readonly<{
-  bounds: AABB;
-  guides: readonly SnapGuide[];
-  nudge: Vec2;
-}>;
-
-const DEFAULT_THRESHOLD_PX = 8;
-const AXES: readonly SnapAxis[] = ['x', 'y'];
-const ALIGNED = 1e-6;
-
-type Match = Readonly<{ at: number; gap: number; value: number }>;
-type Targets = Readonly<Record<SnapAxis, readonly AABB[]>>;
-
-const acrossOf = (axis: SnapAxis): SnapAxis => (axis === 'x' ? 'y' : 'x');
-
-const startOf = (box: AABB, axis: SnapAxis): number =>
-  axis === 'x' ? box.minX : box.minY;
-
-const endOf = (box: AABB, axis: SnapAxis): number =>
-  axis === 'x' ? box.maxX : box.maxY;
-
-const lengthOf = (box: AABB, axis: SnapAxis): number =>
-  endOf(box, axis) - startOf(box, axis);
-
-const overlap = (a: AABB, b: AABB, axis: SnapAxis): boolean =>
-  startOf(a, axis) < endOf(b, axis) && startOf(b, axis) < endOf(a, axis);
-
-const spaceBetween = (a: AABB, b: AABB, axis: SnapAxis): number =>
-  startOf(b, axis) - endOf(a, axis);
-
-const valuesOf = (
-  box: AABB,
-  axis: SnapAxis
-): readonly [number, number, number] => {
-  const start = startOf(box, axis);
-  const length = lengthOf(box, axis);
-
-  return [start, start + length / 2, start + length];
+  | 'bottom'
+  | `${'top' | 'bottom'}${'Left' | 'Right'}`;
+export type SnapGuide = {
+  axis: Axis;
+  from: Vec2;
+  to: Vec2;
+  kind: 'gap' | 'line';
 };
+type Field = {
+  viewport?: AABB;
+  thresholdPx?: number;
+  zoom: number;
+} & (
+  | { candidates: readonly AABB[] }
+  | { queryCandidates: (area: AABB) => readonly AABB[] }
+);
 
-const computeReach = (zoom: number, thresholdPx?: number): number => {
-  if (!Number.isFinite(zoom) || zoom <= 0) {
-    throw new RangeError('Snap zoom must be a finite positive number');
-  }
-
-  const threshold = thresholdPx ?? DEFAULT_THRESHOLD_PX;
-
-  if (!Number.isFinite(threshold) || threshold < 0) {
-    throw new RangeError(
-      'Snap thresholdPx must be a finite non-negative number'
-    );
-  }
-
-  return threshold / zoom;
-};
-
-const bandOf = (
-  moved: AABB,
-  axis: SnapAxis,
-  reach: number,
-  viewport?: AABB
-): AABB | null => {
-  const rawStart = startOf(moved, axis) - reach;
-  const rawEnd = endOf(moved, axis) + reach;
-
-  if (!viewport) {
-    return axis === 'x'
-      ? {
-          maxX: rawEnd,
-          maxY: Number.POSITIVE_INFINITY,
-          minX: rawStart,
-          minY: Number.NEGATIVE_INFINITY,
-        }
-      : {
-          maxX: Number.POSITIVE_INFINITY,
-          maxY: rawEnd,
-          minX: Number.NEGATIVE_INFINITY,
-          minY: rawStart,
-        };
-  }
-
-  const start = Math.max(rawStart, startOf(viewport, axis));
-  const end = Math.min(rawEnd, endOf(viewport, axis));
-
-  if (end < start) return null;
-
-  return axis === 'x'
-    ? { maxX: end, maxY: viewport.maxY, minX: start, minY: viewport.minY }
-    : { maxX: viewport.maxX, maxY: end, minX: viewport.minX, minY: start };
-};
-
-const resolveCandidates = (
-  source: SnapCandidateSource,
-  band: AABB
-): readonly AABB[] => {
-  if (source.queryCandidates) {
-    return source.queryCandidates(band);
-  }
-
-  return source.candidates.filter((box) => aabbIntersects(box, band));
-};
-
-const targetsAround = (
-  box: AABB,
-  reach: number,
-  source: SnapCandidateSource,
-  viewport: AABB | undefined,
-  axes: readonly SnapAxis[] = AXES
-): Targets => {
-  const targets: Record<SnapAxis, readonly AABB[]> = { x: [], y: [] };
-
-  for (const axis of axes) {
-    const band = bandOf(box, axis, reach, viewport);
-
-    if (band) targets[axis] = resolveCandidates(source, band);
-  }
-
-  return targets;
-};
-
-const closer = (
-  gap: number,
-  than: Readonly<{ gap: number }> | undefined
-): boolean =>
-  !than ||
-  Math.abs(gap) < Math.abs(than.gap) ||
-  (Math.abs(gap) === Math.abs(than.gap) && gap > than.gap);
-
-const nearest = (
-  targets: readonly AABB[],
-  axis: SnapAxis,
-  from: readonly number[],
-  reach: number
-): Match | undefined => {
-  let best: Match | undefined;
-
-  for (const target of targets) {
-    for (const value of valuesOf(target, axis)) {
-      for (let at = 0; at < from.length; at += 1) {
-        const gap = value - from[at];
-
-        if (Math.abs(gap) <= reach && closer(gap, best)) {
-          best = { at, gap, value };
-        }
-      }
-    }
-  }
-
-  return best;
-};
-
-const guidesAt = (
-  landed: AABB,
-  targets: Targets,
-  valuesFor: (axis: SnapAxis) => readonly number[],
-  axes: readonly SnapAxis[] = AXES
-): SnapGuide[] => {
-  const guides: SnapGuide[] = [];
-
-  for (const axis of axes) {
-    const across = acrossOf(axis);
-
-    for (const at of valuesFor(axis)) {
-      const joined = targets[axis].filter((target) =>
-        valuesOf(target, axis).some((value) => Math.abs(value - at) <= ALIGNED)
-      );
-
-      if (joined.length === 0) continue;
-
-      let from = startOf(landed, across);
-      let to = endOf(landed, across);
-
-      for (const box of joined) {
-        const lo = startOf(box, across);
-        const hi = endOf(box, across);
-
-        if (lo < from) from = lo;
-        if (hi > to) to = hi;
-      }
-
-      guides.push(
-        axis === 'x'
-          ? {
-              axis,
-              from: { x: at, y: from },
-              kind: 'line',
-              to: { x: at, y: to },
-            }
-          : {
-              axis,
-              from: { x: from, y: at },
-              kind: 'line',
-              to: { x: to, y: at },
-            }
-      );
-    }
-  }
-
-  return guides;
-};
-
-const besideOf = (
-  of: AABB,
-  row: readonly AABB[],
-  axis: SnapAxis,
-  after: boolean
-): AABB | undefined => {
-  const across = acrossOf(axis);
-  let found: AABB | undefined;
-
-  for (const box of row) {
-    if (!overlap(box, of, across)) continue;
-
-    if (after) {
-      if (
-        startOf(box, axis) > endOf(of, axis) &&
-        (!found || startOf(box, axis) < startOf(found, axis))
-      ) {
-        found = box;
-      }
-    } else if (
-      endOf(box, axis) < startOf(of, axis) &&
-      (!found || endOf(box, axis) > endOf(found, axis))
-    ) {
-      found = box;
-    }
-  }
-
-  return found;
-};
-
-const neighborsOf = (box: AABB, targets: readonly AABB[], axis: SnapAxis) => {
-  const across = acrossOf(axis);
-  const beforeRow: AABB[] = [];
-  const afterRow: AABB[] = [];
-
-  for (const target of targets) {
-    if (!overlap(target, box, across)) continue;
-    if (endOf(target, axis) < startOf(box, axis)) beforeRow.push(target);
-    else if (startOf(target, axis) > endOf(box, axis)) afterRow.push(target);
-  }
-
-  const before = besideOf(box, beforeRow, axis, false);
-  const after = besideOf(box, afterRow, axis, true);
-
-  return {
-    after,
-    afterNext: after && besideOf(after, afterRow, axis, true),
-    before,
-    beforeNext: before && besideOf(before, beforeRow, axis, false),
-  };
-};
-
-const evenStarts = (
-  moved: AABB,
-  targets: readonly AABB[],
-  axis: SnapAxis
-): number[] => {
-  const { after, afterNext, before, beforeNext } = neighborsOf(
-    moved,
-    targets,
-    axis
-  );
-  const length = lengthOf(moved, axis);
-  const starts: number[] = [];
-
-  if (before && after) {
-    starts.push(
-      endOf(before, axis) + (spaceBetween(before, after, axis) - length) / 2
-    );
-  }
-  if (before && beforeNext) {
-    starts.push(endOf(before, axis) + spaceBetween(beforeNext, before, axis));
-  }
-  if (after && afterNext) {
-    starts.push(
-      startOf(after, axis) - spaceBetween(after, afterNext, axis) - length
-    );
-  }
-
-  return starts;
-};
-
-const evenGuidesAt = (
-  landed: AABB,
-  targets: readonly AABB[],
-  axis: SnapAxis
-): SnapGuide[] => {
-  const across = acrossOf(axis);
-  const { after, afterNext, before, beforeNext } = neighborsOf(
-    landed,
-    targets,
-    axis
-  );
-  const even = (a: AABB, b: AABB, c: AABB) =>
-    Math.abs(spaceBetween(a, b, axis) - spaceBetween(b, c, axis)) <= ALIGNED;
-  const pairs: Array<readonly [AABB, AABB]> = [];
-  const add = (a: AABB, b: AABB) => {
-    if (!pairs.some(([p, q]) => p === a && q === b)) pairs.push([a, b]);
-  };
-
-  if (before && after && even(before, landed, after)) {
-    add(before, landed);
-    add(landed, after);
-  }
-  if (beforeNext && before && even(beforeNext, before, landed)) {
-    add(beforeNext, before);
-    add(before, landed);
-  }
-  if (after && afterNext && even(landed, after, afterNext)) {
-    add(landed, after);
-    add(after, afterNext);
-  }
-
-  return pairs.map(([a, b]): SnapGuide => {
-    const at =
-      (Math.max(startOf(a, across), startOf(b, across)) +
-        Math.min(endOf(a, across), endOf(b, across))) /
-      2;
-
-    return axis === 'x'
-      ? {
-          axis,
-          from: { x: endOf(a, axis), y: at },
-          kind: 'gap',
-          to: { x: startOf(b, axis), y: at },
-        }
-      : {
-          axis,
-          from: { x: at, y: endOf(a, axis) },
-          kind: 'gap',
-          to: { x: at, y: startOf(b, axis) },
-        };
-  });
-};
-
-/** Snap a moving bounding box to nearby neighbor edges, centers, and equal-spacing gaps within zoom-scaled pixel reach. */
-export const snapBoundsMove = (
-  input: SnapBoundsMoveInput
-): SnapBoundsMoveResult => {
-  const { delta, enableGaps = true, held, thresholdPx, viewport, zoom } = input;
-  const reach = computeReach(zoom, thresholdPx);
-  const moved: AABB = {
-    maxX: held.maxX + delta.x,
-    maxY: held.maxY + delta.y,
-    minX: held.minX + delta.x,
-    minY: held.minY + delta.y,
-  };
-  const targets = targetsAround(moved, reach, input, viewport, AXES);
-  const shown = (axis: SnapAxis) =>
-    bandOf(moved, axis, reach, viewport) !== null;
-  const snapped = { x: delta.x, y: delta.y };
-
-  for (const axis of AXES) {
-    const point = nearest(targets[axis], axis, valuesOf(moved, axis), reach);
-    let even: { gap: number; value: number } | undefined;
-
-    if (enableGaps && shown(axis)) {
-      for (const start of evenStarts(moved, targets[acrossOf(axis)], axis)) {
-        const gap = start - startOf(moved, axis);
-
-        if (Math.abs(gap) <= reach && closer(gap, even)) {
-          even = { gap, value: start };
-        }
-      }
-    }
-
-    if (even && (!point || Math.abs(even.gap) < Math.abs(point.gap))) {
-      snapped[axis] = even.value - startOf(held, axis);
-    } else if (point) {
-      snapped[axis] = point.value - valuesOf(held, axis)[point.at];
-    }
-  }
-
-  const landed: AABB = {
-    maxX: held.maxX + snapped.x,
-    maxY: held.maxY + snapped.y,
-    minX: held.minX + snapped.x,
-    minY: held.minY + snapped.y,
-  };
-  const guides: SnapGuide[] = [
-    ...guidesAt(landed, targets, (axis) => valuesOf(landed, axis)),
-    ...(enableGaps
-      ? AXES.flatMap((axis) =>
-          shown(axis) ? evenGuidesAt(landed, targets[acrossOf(axis)], axis) : []
-        )
-      : []),
-  ];
-
-  return {
-    delta: snapped,
-    guides,
-    nudge: {
-      x: snapped.x - delta.x,
-      y: snapped.y - delta.y,
-    },
-  };
-};
-
-const nearIsStart = (handle: SnapResizeHandle, axis: SnapAxis): boolean =>
-  axis === 'x'
-    ? handle === 'left' || handle === 'topLeft' || handle === 'bottomLeft'
-    : handle === 'top' || handle === 'topLeft' || handle === 'topRight';
-
-const defaultAxesForHandle = (
-  handle: SnapResizeHandle
-): readonly SnapAxis[] => {
-  if (handle === 'left' || handle === 'right') return ['x'];
-  if (handle === 'top' || handle === 'bottom') return ['y'];
-
-  return AXES;
-};
-
-const defaultResizeProject =
-  (initial: AABB, handle: SnapResizeHandle, minSize: number) =>
-  (
+type Resize = Field & {
+  axes?: readonly Axis[];
+  center?: boolean;
+  handle?: Handle;
+  initial: AABB;
+  keepRatio?: boolean;
+  measureDrawnBounds?: (box: AABB) => AABB;
+  minSize?: number;
+  offset?: Vec2;
+  project?: (
     offset: Vec2,
-    modifiers: Readonly<{ center: boolean; keepRatio: boolean }>
-  ): AABB => {
-    const startW = initial.maxX - initial.minX;
-    const startH = initial.maxY - initial.minY;
-    const movesX = handle !== 'top' && handle !== 'bottom';
-    const movesY = handle !== 'left' && handle !== 'right';
-    const sides = modifiers.center ? 2 : 1;
-    const minW = Math.min(startW, minSize);
-    const minH = Math.min(startH, minSize);
+    mods: { center: boolean; keepRatio: boolean }
+  ) => AABB;
+  proposed?: AABB;
+};
+type Match = { gap: number; at: number; value: number };
 
-    let nextW = movesX
-      ? Math.max(
-          minW,
-          startW + (nearIsStart(handle, 'x') ? -offset.x : offset.x) * sides
-        )
-      : startW;
-    let nextH = movesY
-      ? Math.max(
-          minH,
-          startH + (nearIsStart(handle, 'y') ? -offset.y : offset.y) * sides
-        )
-      : startH;
+const axes: readonly Axis[] = ['x', 'y'];
+const other = (axis: Axis) => (axis === 'x' ? 'y' : 'x');
+const low = (a: AABB, k: Axis) => (k === 'x' ? a.minX : a.minY);
+const high = (a: AABB, k: Axis) => (k === 'x' ? a.maxX : a.maxY);
+const size = (a: AABB, k: Axis) => high(a, k) - low(a, k);
+const marks = (a: AABB, k: Axis) => [
+  low(a, k),
+  low(a, k) + size(a, k) / 2,
+  low(a, k) + size(a, k),
+];
+const point = (k: Axis, x: number, y: number) =>
+  k === 'x' ? { x, y } : { x: y, y: x };
+const aligned = (n: number) => Math.abs(n) <= 1e-6;
+const closer = (n: number, best?: number) =>
+  best === undefined || Math.abs(n) < Math.abs(best) || (n === -best && n > 0);
+const all = {
+  minX: -Infinity,
+  minY: -Infinity,
+  maxX: Infinity,
+  maxY: Infinity,
+};
 
-    if (modifiers.keepRatio && movesX && movesY && startW > 0 && startH > 0) {
-      const scaleX = nextW / startW;
-      const scaleY = nextH / startH;
-      const minScale = Math.max(minW / startW, minH / startH);
-      const scale = Math.max(minScale, Math.max(scaleX, scaleY));
-
-      nextW = startW * scale;
-      nextH = startH * scale;
-    }
-
-    const span = (
-      axis: SnapAxis,
-      length: number
-    ): readonly [number, number] => {
-      const lo = startOf(initial, axis);
-      const hi = endOf(initial, axis);
-
-      if (modifiers.center) {
-        const mid = (lo + hi) / 2;
-
-        return [mid - length / 2, mid + length / 2];
+function lane(field: Field, box: AABB, k: Axis) {
+  const { thresholdPx = 8, zoom, viewport = all } = field;
+  if (
+    !Number.isFinite(zoom) ||
+    zoom <= 0 ||
+    !Number.isFinite(thresholdPx) ||
+    thresholdPx < 0
+  ) {
+    throw new RangeError('Invalid snap zoom or threshold');
+  }
+  const reach = thresholdPx / zoom;
+  const start = Math.max(low(viewport, k), low(box, k) - reach);
+  const end = Math.min(high(viewport, k), high(box, k) + reach);
+  const area =
+    k === 'x'
+      ? { ...viewport, minX: start, maxX: end }
+      : { ...viewport, minY: start, maxY: end };
+  const targets =
+    end < start
+      ? []
+      : 'queryCandidates' in field
+        ? field.queryCandidates(area)
+        : field.candidates.filter((a) => aabbIntersects(a, area));
+  // Probe at most three marks per moving edge. Keeping candidate order also
+  // resolves ties without sorting the whole band on each pointer move.
+  const edges = targets.map((target) => ({ target, values: marks(target, k) }));
+  function nearest(values: number[]) {
+    let best: Match | undefined;
+    for (const edge of edges) {
+      for (const value of edge.values) {
+        for (let at = 0; at < values.length; at += 1) {
+          const gap = value - values[at];
+          if (Math.abs(gap) <= reach && closer(gap, best?.gap)) {
+            best = { at, gap, value };
+          }
+        }
       }
+    }
+    return best;
+  }
+  function guides(a: AABB, values: number[]) {
+    const lines: SnapGuide[] = [];
+    const across = other(k);
+    for (const at of values) {
+      let from = Infinity;
+      let to = -Infinity;
+      for (const edge of edges) {
+        if (!edge.values.some((n) => aligned(n - at))) continue;
+        from = Math.min(from, low(edge.target, across));
+        to = Math.max(to, high(edge.target, across));
+      }
+      if (from <= to) {
+        lines.push({
+          axis: k,
+          kind: 'line',
+          from: point(k, at, Math.min(from, low(a, across))),
+          to: point(k, at, Math.max(to, high(a, across))),
+        });
+      }
+    }
+    return lines;
+  }
+  return { targets, guides, nearest, reach, visible: end >= start };
+}
 
-      return nearIsStart(handle, axis) ? [hi - length, hi] : [lo, lo + length];
-    };
+function spacing(
+  box: AABB,
+  targets: readonly AABB[],
+  k: Axis,
+  guides?: SnapGuide[]
+) {
+  const across = other(k);
+  const overlap = (a: AABB, b: AABB) =>
+    low(a, across) < high(b, across) && low(b, across) < high(a, across);
+  const gap = (a: AABB, b: AABB) => low(b, k) - high(a, k);
+  const row = targets.filter((t) => overlap(box, t));
+  function beside(a: AABB, after: boolean) {
+    let best: AABB | undefined;
+    let distance = Infinity;
+    for (const b of row) {
+      const d = after ? gap(a, b) : gap(b, a);
+      if (d > 0 && d < distance && overlap(a, b)) {
+        best = b;
+        distance = d;
+      }
+    }
+    return best;
+  }
+  const before = beside(box, false);
+  const after = beside(box, true);
+  const starts: number[] = [];
+  const drawn = new Set<AABB>();
+  function line(a: AABB, b: AABB) {
+    if (!guides || drawn.has(a)) return;
+    drawn.add(a);
+    const at =
+      (Math.max(low(a, across), low(b, across)) +
+        Math.min(high(a, across), high(b, across))) /
+      2;
+    guides.push({
+      axis: k,
+      kind: 'gap',
+      from: point(k, high(a, k), at),
+      to: point(k, low(b, k), at),
+    });
+  }
+  function triple(a?: AABB, b?: AABB, c?: AABB) {
+    if (!a || !b || !c) return;
+    if (!guides) {
+      if (b === box) starts.push(high(a, k) + (gap(a, c) - size(b, k)) / 2);
+      else if (c === box) starts.push(high(b, k) + gap(a, b));
+      else starts.push(low(b, k) - gap(b, c) - size(a, k));
+    } else if (aligned(gap(b, c) - gap(a, b))) {
+      line(a, b);
+      line(b, c);
+    }
+  }
+  triple(before, box, after);
+  if (before) triple(beside(before, false), before, box);
+  if (after) triple(box, after, beside(after, true));
+  return starts;
+}
 
-    const [minX, maxX] = span('x', nextW);
-    const [minY, maxY] = span('y', nextH);
-
-    return { maxX, maxY, minX, minY };
+function translate(a: AABB, { x, y }: Vec2) {
+  return {
+    minX: a.minX + x,
+    maxX: a.maxX + x,
+    minY: a.minY + y,
+    maxY: a.maxY + y,
   };
+}
 
-/** Snap moving resize edges against nearby neighbors while respecting minimum size, center scaling, and aspect-ratio lock. */
-export const snapBoundsResize = (
-  input: SnapBoundsResizeInput
-): SnapBoundsResizeResult => {
+export function snapBoundsMove(
+  input: Field & { held: AABB; delta: Vec2; enableGaps?: boolean }
+) {
+  const { held, delta, enableGaps = true } = input;
+  const moved = translate(held, delta);
+  const lanes = { x: lane(input, moved, 'x'), y: lane(input, moved, 'y') };
+  const fixed = { ...delta };
+  for (const k of axes) {
+    const { nearest, reach, visible } = lanes[k];
+    const edge = nearest(marks(moved, k));
+    let even: { gap: number; start: number } | undefined;
+    if (enableGaps && visible) {
+      for (const start of spacing(moved, lanes[other(k)].targets, k)) {
+        const gap = start - low(moved, k);
+        if (Math.abs(gap) <= reach && closer(gap, even?.gap)) {
+          even = { gap, start };
+        }
+      }
+    }
+    if (even && (!edge || Math.abs(even.gap) < Math.abs(edge.gap))) {
+      fixed[k] = even.start - low(held, k);
+    } else if (edge) fixed[k] = edge.value - marks(held, k)[edge.at];
+  }
+  const box = translate(held, fixed);
+  const guides = axes.flatMap((k) => lanes[k].guides(box, marks(box, k)));
+  if (enableGaps) {
+    for (const k of axes) {
+      if (lanes[k].visible) spacing(box, lanes[other(k)].targets, k, guides);
+    }
+  }
+  return {
+    delta: fixed,
+    guides,
+    nudge: { x: fixed.x - delta.x, y: fixed.y - delta.y },
+  };
+}
+
+export function snapBoundsResize(input: Resize) {
   const {
-    center = false,
     handle = 'bottomRight',
     initial,
+    center = false,
     keepRatio = false,
-    measureDrawnBounds,
     minSize = 0,
-    thresholdPx,
-    viewport,
-    zoom,
+    proposed = initial,
+    measureDrawnBounds: draw = (a) => a,
   } = input;
-  const axes = input.axes ?? defaultAxesForHandle(handle);
-  const reach = computeReach(zoom, thresholdPx);
-  const project =
-    input.project ?? defaultResizeProject(initial, handle, minSize);
-  const offset: Vec2 = input.offset
-    ? input.offset
-    : input.proposed
-      ? {
-          x: axes.includes('x')
-            ? nearIsStart(handle, 'x')
-              ? input.proposed.minX - initial.minX
-              : input.proposed.maxX - initial.maxX
-            : 0,
-          y: axes.includes('y')
-            ? nearIsStart(handle, 'y')
-              ? input.proposed.minY - initial.minY
-              : input.proposed.maxY - initial.maxY
-            : 0,
-        }
-      : { x: 0, y: 0 };
-
-  const modifiers = { center, keepRatio };
-  const raw = project(offset, modifiers);
-  const targets = targetsAround(raw, reach, input, viewport, axes);
-  const movingEdgesOf = (box: AABB, axis: SnapAxis): readonly number[] => {
-    const low = startOf(box, axis);
-    const high = endOf(box, axis);
-    const near = nearIsStart(handle, axis) ? low : high;
-
-    return center ? [near, low + high - near] : [near];
+  const moving = axes.filter((k) =>
+    k === 'x' ? !/^(top|bottom)$/.test(handle) : !/^(left|right)$/.test(handle)
+  );
+  const active = input.axes ?? moving;
+  const near = (k: Axis) =>
+    k === 'x' ? /left/i.test(handle) : /top/i.test(handle);
+  const edges = (a: AABB, k: Axis) => {
+    const from = near(k) ? low(a, k) : high(a, k);
+    return center ? [from, low(a, k) + high(a, k) - from] : [from];
   };
-  const match = (axis: SnapAxis) =>
-    lengthOf(raw, axis) > minSize
-      ? nearest(targets[axis], axis, movingEdgesOf(raw, axis), reach)
-      : undefined;
-  const corrected = (axis: SnapAxis, { at, value }: Match): number =>
-    at === 0
-      ? value - movingEdgesOf(initial, axis)[0]
-      : movingEdgesOf(initial, axis)[1] - value;
-  const lands = (box: AABB, axis: SnapAxis, { at, value }: Match): boolean =>
-    Math.abs(movingEdgesOf(box, axis)[at] - value) <= ALIGNED;
-
-  let bounds = raw;
-
-  if (!keepRatio) {
-    const found: Partial<Record<SnapAxis, Match>> = {};
-    const fixed = { x: offset.x, y: offset.y };
-
-    for (const axis of axes) {
-      const best = match(axis);
-
-      if (best) {
-        found[axis] = best;
-        fixed[axis] = corrected(axis, best);
+  const diff = (a: AABB, b: AABB, k: Axis) =>
+    active.includes(k) ? edges(a, k)[0] - edges(b, k)[0] : 0;
+  const offset = input.offset ?? {
+    x: diff(proposed, initial, 'x'),
+    y: diff(proposed, initial, 'y'),
+  };
+  const sides = center ? 2 : 1;
+  function project(d: Vec2, ratio = keepRatio) {
+    if (input.project) return input.project(d, { center, keepRatio: ratio });
+    const length = (k: Axis) => {
+      const n = size(initial, k);
+      return moving.includes(k)
+        ? Math.max(Math.min(n, minSize), n + d[k] * sides * (near(k) ? -1 : 1))
+        : n;
+    };
+    const scale =
+      ratio && moving.length === 2 && size(initial, 'x') && size(initial, 'y')
+        ? Math.max(...axes.map((k) => length(k) / size(initial, k)))
+        : null;
+    function span(k: Axis) {
+      const n = scale === null ? length(k) : size(initial, k) * scale;
+      const start = low(initial, k);
+      const end = high(initial, k);
+      if (center) {
+        const mid = (start + end) / 2;
+        return [mid - n / 2, mid + n / 2];
       }
+      return near(k) ? [end - n, end] : [start, start + n];
     }
-
-    bounds = project(fixed, modifiers);
-
-    let reverted = false;
-
-    for (const axis of axes) {
-      const best = found[axis];
-
-      if (best && !lands(bounds, axis, best)) {
-        fixed[axis] = offset[axis];
-        reverted = true;
-      }
-    }
-
-    if (reverted) {
-      bounds = project(fixed, modifiers);
-    }
-  } else if (lengthOf(raw, 'x') > minSize && lengthOf(raw, 'y') > minSize) {
-    const drawnRaw = measureDrawnBounds ? measureDrawnBounds(raw) : raw;
-    let chosen: { box: AABB; gap: number } | undefined;
-
-    for (const axis of axes) {
-      const best = match(axis);
-
-      if (!best) continue;
-
-      const across = acrossOf(axis);
-      const startAxisLen = lengthOf(initial, axis);
-
-      if (startAxisLen <= 0) continue;
-
-      const aligned = {
-        x: offset.x,
-        y: offset.y,
-        [axis]: corrected(axis, best),
-      };
-      const scale =
-        lengthOf(project(aligned, { center, keepRatio: false }), axis) /
-        startAxisLen;
-      const grown = lengthOf(initial, across) * (scale - 1);
-
-      aligned[across] =
-        (nearIsStart(handle, across) ? -grown : grown) / (center ? 2 : 1);
-
-      const box = project(aligned, modifiers);
-      const drawnCandidate = measureDrawnBounds ? measureDrawnBounds(box) : box;
-
-      if (
-        lands(box, axis, best) &&
-        Math.abs(
-          movingEdgesOf(drawnCandidate, across)[0] -
-            movingEdgesOf(drawnRaw, across)[0]
-        ) <= reach &&
-        closer(best.gap, chosen)
-      ) {
-        chosen = { box, gap: best.gap };
-      }
-    }
-
-    bounds = chosen?.box ?? raw;
+    const [minX, maxX] = span('x');
+    const [minY, maxY] = span('y');
+    return { minX, minY, maxX, maxY };
   }
-
-  const landed = measureDrawnBounds ? measureDrawnBounds(bounds) : bounds;
-
+  const raw = project(offset);
+  const fixed = { ...offset };
+  const checks = active.map((k) => {
+    const field = lane(input, raw, k);
+    const match =
+      size(raw, k) > minSize ? field.nearest(edges(raw, k)) : undefined;
+    if (match) {
+      fixed[k] =
+        (match.value - edges(initial, k)[match.at]) * (match.at ? -1 : 1);
+    }
+    const lands = (box: AABB) =>
+      !match || aligned(edges(box, k)[match.at] - match.value);
+    return { k, field, match, lands };
+  });
+  let bounds = raw;
+  if (!keepRatio) {
+    bounds = project(fixed);
+    let retry = false;
+    for (const { k, lands } of checks) {
+      if (!lands(bounds)) {
+        fixed[k] = offset[k];
+        retry = true;
+      }
+    }
+    if (retry) bounds = project(fixed);
+  } else if (axes.every((k) => size(raw, k) > minSize)) {
+    let gap: number | undefined;
+    const drawn = draw(raw);
+    for (const { k, field, match, lands } of checks) {
+      if (!match || !size(initial, k) || !closer(match.gap, gap)) continue;
+      const across = other(k);
+      const d = { ...offset, [k]: fixed[k] };
+      const scale = size(project(d, false), k) / size(initial, k);
+      d[across] =
+        (size(initial, across) * (scale - 1) * (near(across) ? -1 : 1)) / sides;
+      const candidate = project(d);
+      if (
+        lands(candidate) &&
+        Math.abs(edges(draw(candidate), across)[0] - edges(drawn, across)[0]) <=
+          field.reach
+      ) {
+        bounds = candidate;
+        ({ gap } = match);
+      }
+    }
+  }
+  const landed = draw(bounds);
+  const guides = checks.flatMap(({ k, field }) =>
+    field.guides(landed, edges(landed, k))
+  );
   return {
     bounds,
-    guides: guidesAt(
-      landed,
-      targets,
-      (axis) => movingEdgesOf(landed, axis),
-      axes
-    ),
-    nudge: {
-      x: axes.includes('x')
-        ? movingEdgesOf(bounds, 'x')[0] - movingEdgesOf(raw, 'x')[0]
-        : 0,
-      y: axes.includes('y')
-        ? movingEdgesOf(bounds, 'y')[0] - movingEdgesOf(raw, 'y')[0]
-        : 0,
-    },
+    guides,
+    nudge: { x: diff(bounds, raw, 'x'), y: diff(bounds, raw, 'y') },
   };
-};
+}

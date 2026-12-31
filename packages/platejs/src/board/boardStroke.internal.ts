@@ -1,8 +1,15 @@
+import { getStroke } from 'perfect-freehand';
+
+import { strokeOutline } from '../spatial';
 import type { BoardPlace, BoardSize } from './boardGeometry.internal';
 import type { BoardMemberEntry } from './boardMember.internal';
 import { type BoardStyleSize, parseBoardStyle } from './boardStyle.internal';
-import { strokeOutline } from './penStroke.internal';
 
+export const drawStroke = (
+  points: readonly BoardInkPoint[],
+  width: BoardStyleSize,
+  last: boolean
+) => strokeOutline(getStroke, points, boardStrokePen(width), last);
 export const BOARD_STROKE_TYPE = 'boardStroke';
 
 /**
@@ -103,9 +110,9 @@ export const boardStrokePath = (
   strokeWidth: BoardStyleSize = 'm'
 ): BoardStrokePath => ({
   height,
-  path: strokeOutline(
+  path: drawStroke(
     boardInkIn(points, { height, width, x: 0, y: 0 }, strokeWidth),
-    boardStrokePen(strokeWidth),
+    strokeWidth,
     true
   ),
   width,

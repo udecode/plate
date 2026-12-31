@@ -1,5 +1,6 @@
 import type { BoardPlace } from '..';
 import { type ElementNode, isElementNode, type NodeKey } from '../../core';
+import { lineSide, segmentGap } from '../../spatial';
 import {
   type BoardArrowEnds,
   type BoardArrowTarget,
@@ -14,7 +15,6 @@ import {
 } from '../boardStroke.internal';
 import type { BoardStyleSize } from '../boardStyle.internal';
 import type { BoardTypes } from '../boardTypes.internal';
-import { lineSide, segmentGap } from '../penStroke.internal';
 import type { BoardBox } from './boardBounds.internal';
 
 /** How many screen pixels past its line a press still reaches a stroke. */
@@ -162,8 +162,8 @@ export const along = (
   from: BoardPlace,
   to: BoardPlace,
   zoom: number,
-  arrows: ReadonlyMap<NodeKey, { drawn: BoardArrowEnds }>,
-  targets: ReadonlyMap<string, BoardArrowTarget>,
+  drawn: BoardArrowEnds | undefined,
+  target: BoardArrowTarget | undefined,
   nodeOf: (key: NodeKey) => ElementNode | undefined,
   types: BoardTypes,
   isEmpty: (block: ElementNode) => boolean
@@ -172,8 +172,6 @@ export const along = (
 
   switch (layout.kind) {
     case 'arrow': {
-      const drawn = arrows.get(layout.key)?.drawn;
-
       return !!drawn && segmentGap(from, to, drawn.start, drawn.end) <= slop;
     }
     case 'frame': {
@@ -189,8 +187,6 @@ export const along = (
           layout.strokeWidth
         );
       }
-
-      const target = targets.get(layout.id);
 
       return (
         !!target &&

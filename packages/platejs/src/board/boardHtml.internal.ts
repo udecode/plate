@@ -1,25 +1,18 @@
 import type { FormatRule as CodecEntry } from '../core';
-import { type BoardArrowEnd, isBoardArrowEnd } from './boardArrow.internal';
+import { isBoardArrowEnd } from './boardArrow.internal';
 import { isBoardFramePlace, isBoardShapePlace } from './boardFrame.internal';
 import {
   BOARD_GEO_DEFAULT,
   BOARD_SHAPES_SLOT,
-  type BoardSize,
   isBoardGeo,
   isBoardSize,
   isStackingKey,
 } from './boardGeometry.internal';
 import { isBoardStrokePoints } from './boardStroke.internal';
 import {
-  BOARD_ARROW_STYLES,
-  BOARD_GEO_STYLES,
-  BOARD_NOTE_STYLES,
-  BOARD_STROKE_STYLES,
-  BOARD_TEXT_STYLES,
   type BoardStyles,
-  decodeBoardStyleAttributes,
-  encodeBoardStyleAttributes,
-  reportInvalidBoardAttribute,
+  BOARD_STYLE_KEYS,
+  parseBoardStyle,
 } from './boardStyle.internal';
 
 type HtmlAttrReader = Readonly<{
@@ -37,95 +30,6 @@ const readJson = (element: HtmlAttrReader, attribute: string): unknown => {
     return undefined;
   }
 };
-
-const encodeBoardShapeAttributes = (
-  node: Readonly<{
-    place?: unknown;
-    shapeId?: unknown;
-    size?: unknown;
-    zIndex?: unknown;
-  }>
-) => ({
-  'data-editor-html-board-place': JSON.stringify(node.place),
-  'data-editor-html-board-shape-id':
-    typeof node.shapeId === 'string' ? node.shapeId : undefined,
-  'data-editor-html-board-size': JSON.stringify(node.size),
-  'data-editor-html-board-z-index':
-    typeof node.zIndex === 'string' ? node.zIndex : undefined,
-});
-
-const decodeBoxAttributes = <TPlace>(
-  element: HtmlAttrReader,
-  isPlace: (value: unknown) => value is TPlace
-):
-  | Readonly<{
-      place: TPlace;
-      shapeId?: string;
-      size: BoardSize;
-      zIndex: string;
-    }>
-  | undefined => {
-  const place = readJson(element, 'data-editor-html-board-place');
-  const size = readJson(element, 'data-editor-html-board-size');
-  const zIndex = element.getAttribute('data-editor-html-board-z-index');
-  const shapeId = element.getAttribute('data-editor-html-board-shape-id');
-
-  if (!isPlace(place) || !isBoardSize(size) || !isStackingKey(zIndex)) {
-    return undefined;
-  }
-
-  return { place, ...(shapeId ? { shapeId } : {}), size, zIndex };
-};
-
-const encodeBoardArrowAttributes = (
-  node: Readonly<{
-    end?: unknown;
-    shapeId?: unknown;
-    start?: unknown;
-    zIndex?: unknown;
-  }>
-) => ({
-  'data-editor-html-board-end': JSON.stringify(node.end),
-  'data-editor-html-board-shape-id':
-    typeof node.shapeId === 'string' ? node.shapeId : undefined,
-  'data-editor-html-board-start': JSON.stringify(node.start),
-  'data-editor-html-board-z-index':
-    typeof node.zIndex === 'string' ? node.zIndex : undefined,
-});
-
-const decodeBoardArrowAttributes = (
-  element: HtmlAttrReader
-):
-  | Readonly<{
-      end: BoardArrowEnd;
-      shapeId?: string;
-      start: BoardArrowEnd;
-      zIndex: string;
-    }>
-  | undefined => {
-  const end = readJson(element, 'data-editor-html-board-end');
-  const start = readJson(element, 'data-editor-html-board-start');
-  const zIndex = element.getAttribute('data-editor-html-board-z-index');
-  const shapeId = element.getAttribute('data-editor-html-board-shape-id');
-
-  if (
-    !isBoardArrowEnd(start) ||
-    !isBoardArrowEnd(end) ||
-    !isStackingKey(zIndex)
-  ) {
-    return undefined;
-  }
-
-  return { end, ...(shapeId ? { shapeId } : {}), start, zIndex };
-};
-
-const BOARD_ARROW_ATTRIBUTES = [
-  'data-editor-html-board',
-  'data-editor-html-board-end',
-  'data-editor-html-board-shape-id',
-  'data-editor-html-board-start',
-  'data-editor-html-board-z-index',
-] as const;
 
 type BoardHtmlReport = (diagnostic: {
   readonly action: string;
@@ -147,6 +51,17 @@ type BoardHtmlEncodeContext = Readonly<{
 }>;
 
 const noop = () => {};
+function reportInvalidBoardAttribute(
+  report: BoardHtmlReport,
+  attribute: string,
+  raw: string
+) {
+  report({
+    action: 'dropped',
+    kind: 'attribute',
+    message: `Board HTML dropped ${attribute}="${raw}", a value the shape does not take, and gave the shape its default.`,
+  });
+}
 
 const renderBoardHtmlDiv = (
   attrs: Readonly<Record<string, number | string | undefined>>,
@@ -209,9 +124,9 @@ const extra = {
   stroke: 'points',
   text: 'auto-size',
 } as const;
-type Member = 'image' | 'note' | 'arrow' | keyof typeof extra;
+export type Member = 'image' | 'note' | 'arrow' | keyof typeof extra;
 
-const memberCodec = (
+export const memberCodec = (
   kind: Member,
   styles?: Partial<BoardStyles>
 ): CodecEntry => {
@@ -219,26 +134,30 @@ const memberCodec = (
     kind === 'frame' || kind === 'geo' || kind === 'stroke' || kind === 'text'
       ? `${marker}-${extra[kind]}`
       : undefined;
-  const attributes =
-    kind === 'arrow'
-      ? BOARD_ARROW_ATTRIBUTES
-      : [
-          `${marker}-place`,
-          marker,
-          `${marker}-shape-id`,
-          `${marker}-size`,
-          `${marker}-z-index`,
-          ...(attribute ? [attribute] : []),
-        ];
-  const fields = {
-    arrow: ['end', 'start', 'zIndex'],
-    frame: ['name', 'place', 'size', 'zIndex'],
-    geo: ['geo', 'place', 'size', 'zIndex'],
-    image: ['place', 'size', 'zIndex'],
-    note: ['place', 'size', 'zIndex'],
-    stroke: ['place', 'points', 'size', 'zIndex'],
-    text: ['autoSize', 'place', 'size', 'zIndex'],
-  }[kind];
+  const geometry = kind === 'arrow' ? ['start', 'end'] : ['place', 'size'];
+  const attributes = [
+    marker,
+    `${marker}-shape-id`,
+    `${marker}-z-index`,
+    ...geometry.map((k) => `${marker}-${k}`),
+  ];
+  const fields = ['shapeId', 'zIndex', ...geometry];
+  const styled = BOARD_STYLE_KEYS.filter((key) => styles && key in styles).map(
+    (key) => ({
+      key,
+      attr: `${marker}-${key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`,
+    })
+  );
+  for (const { key, attr } of styled) {
+    fields.push(key);
+    attributes.push(attr);
+  }
+  if (attribute) {
+    attributes.push(attribute);
+    fields.push(
+      kind === 'text' ? 'autoSize' : attribute.slice(marker.length + 1)
+    );
+  }
   return {
     compilerCodec: true,
     decode: ({
@@ -246,27 +165,38 @@ const memberCodec = (
       preserve = noop,
       report = noop,
     }: BoardHtmlDecodeContext) => {
-      const shape =
-        kind === 'arrow'
-          ? decodeBoardArrowAttributes(element)
-          : kind === 'frame'
-            ? decodeBoxAttributes(element, isBoardFramePlace)
-            : decodeBoxAttributes(element, isBoardShapePlace);
-      if (!shape) return undefined;
+      const zIndex = element.getAttribute(`${marker}-z-index`);
+      if (!isStackingKey(zIndex)) return undefined;
+      const shapeId = element.getAttribute(`${marker}-shape-id`);
+      const member: Record<string, unknown> = { zIndex };
+      if (shapeId) member.shapeId = shapeId;
+      for (const field of geometry) {
+        member[field] = readJson(element, `${marker}-${field}`);
+      }
+      if (kind === 'arrow') {
+        if (!isBoardArrowEnd(member.start) || !isBoardArrowEnd(member.end)) {
+          return undefined;
+        }
+      } else {
+        const isPlace =
+          kind === 'frame' ? isBoardFramePlace : isBoardShapePlace;
+        if (!isBoardSize(member.size) || !isPlace(member.place)) {
+          return undefined;
+        }
+      }
       const raw =
         attribute && kind !== 'stroke' ? element.getAttribute(attribute) : null;
-      let member: Record<string, unknown> = shape;
       if (kind === 'stroke') {
         const points = readJson(element, `${marker}-points`);
         if (!isBoardStrokePoints(points)) return undefined;
-        member = { ...shape, points };
+        member.points = points;
       } else if (kind === 'frame' && raw !== null) {
-        member = { ...shape, name: raw };
+        member.name = raw;
       } else if (kind === 'text') {
         if (raw !== null && raw !== 'true' && raw !== 'false') {
           reportInvalidBoardAttribute(report, `${marker}-auto-size`, raw);
         }
-        member = { autoSize: raw !== 'false', ...shape };
+        member.autoSize = raw !== 'false';
       }
       preserve(...attributes);
       if (kind === 'geo') {
@@ -274,25 +204,29 @@ const memberCodec = (
         if (raw !== null && !known) {
           reportInvalidBoardAttribute(report, `${marker}-geo`, raw);
         }
-        member = { ...shape, geo: known ? raw : BOARD_GEO_DEFAULT };
+        member.geo = known ? raw : BOARD_GEO_DEFAULT;
       }
-      return styles
-        ? {
-            ...member,
-            ...styles,
-            ...decodeBoardStyleAttributes(element, styles, {
-              preserve,
-              report,
-            }),
-          }
-        : member;
+      for (const { key, attr } of styled) {
+        const value = element.getAttribute(attr);
+        const parsed = value === null ? undefined : parseBoardStyle(key, value);
+        if (value !== null && parsed === undefined) {
+          reportInvalidBoardAttribute(report, attr, value);
+        }
+        member[key] = parsed ?? styles?.[key];
+      }
+      return member;
     },
     encode: ({ content, node, preserve = noop }: BoardHtmlEncodeContext) => {
-      preserve('shapeId', ...fields);
-      const attrs: Record<string, string | undefined> =
-        kind === 'arrow'
-          ? encodeBoardArrowAttributes(node)
-          : encodeBoardShapeAttributes(node);
+      preserve(...fields);
+      const attrs: Record<string, string | number | undefined> = {
+        [`${marker}-shape-id`]:
+          typeof node.shapeId === 'string' ? node.shapeId : undefined,
+        [`${marker}-z-index`]:
+          typeof node.zIndex === 'string' ? node.zIndex : undefined,
+      };
+      for (const field of geometry) {
+        attrs[`${marker}-${field}`] = JSON.stringify(node[field]);
+      }
       if (attribute) {
         if (kind === 'text') {
           attrs[attribute] =
@@ -306,11 +240,11 @@ const memberCodec = (
           attrs[attribute] = typeof value === 'string' ? value : undefined;
         }
       }
-      if (styles) {
-        Object.assign(
-          attrs,
-          encodeBoardStyleAttributes(node, styles, preserve)
-        );
+      for (const { key, attr } of styled) {
+        const value = node[key];
+        if (typeof value === 'number' || typeof value === 'string') {
+          attrs[attr] = value;
+        }
       }
       attrs[marker] = kind;
       return renderBoardHtmlDiv(
@@ -321,15 +255,3 @@ const memberCodec = (
     match: [{ attributes: { [marker]: kind }, tag: 'div' }],
   };
 };
-export const createBoardNoteHtmlCodec = () =>
-  memberCodec('note', BOARD_NOTE_STYLES);
-export const createBoardTextHtmlCodec = () =>
-  memberCodec('text', BOARD_TEXT_STYLES);
-export const createBoardGeoHtmlCodec = () =>
-  memberCodec('geo', BOARD_GEO_STYLES);
-export const createBoardImageHtmlCodec = () => memberCodec('image');
-export const createBoardArrowHtmlCodec = () =>
-  memberCodec('arrow', BOARD_ARROW_STYLES);
-export const createBoardFrameHtmlCodec = () => memberCodec('frame');
-export const createBoardStrokeHtmlCodec = () =>
-  memberCodec('stroke', BOARD_STROKE_STYLES);

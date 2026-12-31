@@ -307,7 +307,7 @@ export const createBoardCamera = ({
     if (boxes.length === 0 || size.width === 0 || size.height === 0) return;
 
     const before = camera().zoom;
-    const { left: minX, top: minY, right: maxX, bottom: maxY } = edgesOf(boxes);
+    const { minX, minY, maxX, maxY } = edgesOf(boxes);
     const midX = minX / 2 + maxX / 2;
     const midY = minY / 2 + maxY / 2;
     const along = (from: number, to: number, whole: number, span: number) => {

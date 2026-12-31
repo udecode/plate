@@ -946,7 +946,6 @@
       "dependsOn": [
         "source-hash:partition:labs-board",
         "source-hash:partition:react",
-        "source-hash:partition:upload",
         "source-hash:tsconfig"
       ],
       "inputs": [

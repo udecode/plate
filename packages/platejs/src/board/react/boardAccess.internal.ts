@@ -1,70 +1,17 @@
-import { BoardImagePlugin } from '..';
 import {
   byId,
   type Editor,
   type ElementNode,
   hasPlugin,
-  isElementNode,
   type NodeKey,
   nodeOf,
   pluginOptions,
-  span,
 } from '../../core';
-import { BOARD_SHAPES_SLOT } from '../boardGeometry.internal';
+import { boardLocked, boardOwnerOf } from '../boardGeometry.internal';
 import type { BoardIndex } from '../boardIndex.internal';
 
 export const hasNonWritableContributors = (editor: Editor): boolean =>
   hasPlugin(editor, 'lock');
-
-const isBoardRootNonWritable = (
-  editor: Editor,
-  _root: string,
-  boardKey: NodeKey
-): boolean => {
-  if (!hasPlugin(editor, 'lock')) return false;
-  const node = nodeOf(editor, boardKey);
-  return Boolean(
-    isElementNode(node) && (node as { locked?: boolean }).locked === true
-  );
-};
-
-const hasNonWritableAt = (editor: Editor, target: NodeKey): boolean => {
-  if (!hasPlugin(editor, 'lock')) return false;
-  const node = nodeOf(editor, target);
-  return Boolean(
-    isElementNode(node) && (node as { locked?: boolean }).locked === true
-  );
-};
-
-export const readAuthoredView = (
-  _editor: Editor
-):
-  | Readonly<{
-      intent?: 'edit' | 'propose';
-      preview?: 'accepted' | 'proposed';
-    }>
-  | undefined => undefined;
-
-export const resolveBoardElementRoot = (
-  _editor: Editor,
-  element: ElementNode
-): string => {
-  const fromChildRoots = element.childRoots?.[BOARD_SHAPES_SLOT];
-
-  if (typeof fromChildRoots === 'string' && fromChildRoots.length > 0) {
-    return fromChildRoots;
-  }
-
-  const fromContentRoots = (
-    element as { readonly contentRoots?: Readonly<Record<string, unknown>> }
-  ).contentRoots?.[BOARD_SHAPES_SLOT];
-
-  if (typeof fromContentRoots === 'string' && fromContentRoots.length > 0) {
-    return fromContentRoots;
-  }
-
-  return '';
-};
 
 export const findBoardOwnerKey = (
   editor: Editor,
@@ -79,64 +26,26 @@ export const findBoardOwnerKey = (
     const found = byId(editor, element.id);
     if (found) return found;
   }
-  const { doc } = editor.state;
-  const rootsToScan: Array<string | undefined> = [undefined, ...doc.roots()];
-  for (const rName of rootsToScan) {
-    if (rName === root) continue;
-    const size = doc.size(rName);
-    if (size <= 0) continue;
-    for (const [key, , node] of doc.nodes(span(0, size, rName))) {
-      if (!isElementNode(node)) continue;
-      if (
-        (root && resolveBoardElementRoot(editor, node) === root) ||
-        (element.id && node.id === element.id)
-      ) {
-        return key;
-      }
-    }
-  }
-
-  return shownBoard;
+  return boardOwnerOf(editor.state, root, element) ?? shownBoard;
 };
 
 export const boardAccess = (
   editor: Editor,
-  shapes: Editor,
-  root: string,
   board: NodeKey,
   readOnly: () => boolean
 ) => {
-  const viewWritable = () => {
-    const authored = readAuthoredView(shapes);
-
-    return (
-      !readOnly() && !shapes.readOnly && !(authored && 'preview' in authored)
-    );
-  };
-
-  const rootNonWritable = () => isBoardRootNonWritable(editor, root, board);
-
-  const writable = () => viewWritable() && !rootNonWritable();
-
+  const viewWritable = () => !readOnly() && !editor.readOnly;
+  const writable = () => viewWritable() && !boardLocked(editor, board);
   const shapeLocked = (key: NodeKey) =>
-    hasNonWritableContributors(editor) &&
-    (rootNonWritable() || hasNonWritableAt(editor, key));
-
+    boardLocked(editor, board) || boardLocked(editor, key);
   const shapeWritable = (key: NodeKey) => viewWritable() && !shapeLocked(key);
-
-  const suggesting = () => {
-    const authored = readAuthoredView(shapes);
-
-    return !!authored && 'intent' in authored && authored.intent === 'propose';
-  };
-
   const takesPictureFiles = () => {
-    if (!writable() || !hasPlugin(editor, BoardImagePlugin)) {
+    if (!writable() || !hasPlugin(editor, 'boardImage')) {
       return false;
     }
     const opts = pluginOptions<{
       readonly targetPlugins?: ReadonlyArray<string | { readonly key: string }>;
-    }>(editor, BoardImagePlugin);
+    }>(editor, 'boardImage');
     const targets = opts?.targetPlugins;
     const holds = (key: string) =>
       hasPlugin(editor, key) &&
@@ -147,11 +56,7 @@ export const boardAccess = (
     return holds('upload') && (holds('image') || holds('img'));
   };
 
-  const canRemove = (
-    index: BoardIndex,
-    _rootView: Editor,
-    ids: readonly string[]
-  ) => {
+  const canRemove = (index: BoardIndex, ids: readonly string[]) => {
     if (!writable() || ids.length === 0) return false;
     const removing = index.withFrameMembers(ids);
     const keys = new Set<NodeKey>();
@@ -166,7 +71,7 @@ export const boardAccess = (
     if (keys.size === 0) return false;
     if (!hasNonWritableContributors(editor)) return true;
 
-    return [...keys].every((key) => !hasNonWritableAt(editor, key));
+    return [...keys].every((key) => !boardLocked(editor, key));
   };
   return {
     canRemove,
@@ -174,7 +79,6 @@ export const boardAccess = (
     shapeWritable,
     viewWritable,
     writable,
-    suggesting,
     takesPictureFiles,
   };
 };

@@ -11,10 +11,12 @@ import {
   useEditorReadOnly,
   useSelected,
 } from '../../react';
-import { BOARD_SHAPES_SLOT } from '../boardGeometry.internal';
+import {
+  BOARD_SHAPES_SLOT,
+  resolveBoardElementRoot,
+} from '../boardGeometry.internal';
 import { BOARD_STROKE_WIDTHS } from '../boardStroke.internal';
 import { INK_SLOP_PX } from '../lib/boardHit.internal';
-import { resolveBoardElementRoot } from './boardAccess.internal';
 import { keepToolbarArrowFromBrowser } from './boardKeys.internal';
 import {
   BoardViewContext,
@@ -68,56 +70,20 @@ export function BoardSurface({
   const { element: rawElement, nodeKey } = props;
   const element = rawElement as BoardElement;
   const editor = useEditor();
-  const mounted = editor;
-  const shapesRoot = resolveBoardElementRoot(editor, element);
-  const shapes = editor;
+  const shapesRoot = resolveBoardElementRoot(element);
   const selected = useSelected() !== null;
   const [view] = React.useState(() =>
-    createBoardView(editor, mounted, element, nodeKey, messages, shapes)
+    createBoardView(editor, element, nodeKey, messages)
   );
-  const attach = React.useCallback(
-    (layer: HTMLDivElement | null) => (layer ? view.attach(layer) : undefined),
-    [view]
-  );
-  const holdPictureHost = React.useCallback(
-    (host: HTMLDivElement | null) => view.holdPictureHost(host),
-    [view]
-  );
-  const rawHistory = useEditorHistory({ editor: mounted });
-  const history = React.useMemo(
-    () => ({
-      redo: () => {
-        rawHistory.redo();
-        view.focusAfterReplay();
-      },
-      undo: () => {
-        rawHistory.undo();
-        view.focusAfterReplay();
-      },
-    }),
-    [rawHistory, view]
-  );
+  const history = useEditorHistory({ editor });
   const cursorRef = React.useRef<SVGSVGElement | null>(null);
-  const readTool = () => view.state().tool;
-  const tool = React.useSyncExternalStore(view.subscribe, readTool, readTool);
-  const readWritable = () => view.state().writable;
-  const writable = React.useSyncExternalStore(
-    view.subscribe,
-    readWritable,
-    readWritable
-  );
-  const readZoom = () => view.state().camera.zoom;
-  const zoom = React.useSyncExternalStore(view.subscribe, readZoom, readZoom);
-  const readPenWidth = () => {
-    const shown = view.state().styles.strokeWidth;
-
-    return shown && !shown.mixed ? shown.value : 'm';
-  };
-  const penWidth = React.useSyncExternalStore(
-    view.subscribe,
-    readPenWidth,
-    readPenWidth
-  );
+  const tool = useViewValue(view, (state) => state.tool);
+  const writable = useViewValue(view, (state) => state.writable);
+  const zoom = useViewValue(view, (state) => state.camera.zoom);
+  const penWidth = useViewValue(view, (state) => {
+    const width = state.styles.strokeWidth;
+    return width && !width.mixed ? width.value : 'm';
+  });
   const hand = tool === 'hand';
   const brushCursor =
     writable && (tool === 'pen' || tool === 'eraser') ? tool : null;
@@ -173,9 +139,9 @@ export function BoardSurface({
   const attachWithFill = React.useCallback(
     (layer: HTMLDivElement | null) => {
       layerElRef.current = layer;
-      return attach(layer);
+      return layer ? view.attach(layer) : undefined;
     },
-    [attach]
+    [view]
   );
 
   React.useLayoutEffect(() => {
@@ -256,15 +222,6 @@ export function BoardSurface({
           label={messages.label}
         />
 
-        <div
-          aria-hidden
-          contentEditable={false}
-          data-board-picture-host=""
-          data-editor-root-chrome-ignore="true"
-          inert
-          ref={holdPictureHost}
-          style={PICTURE_HOST}
-        />
         {brushCursor && (
           <svg
             aria-hidden
@@ -284,69 +241,29 @@ export function BoardSurface({
             viewBox={`0 0 ${cursorBox} ${cursorBox}`}
             width={cursorBox}
           >
-            {brushCursor === 'eraser' && (
-              <circle
-                cx={cursorCenter}
-                cy={cursorCenter}
-                fill="rgba(128,128,128,0.08)"
-                r={brushRadius}
-              />
-            )}
-            <circle
-              cx={cursorCenter}
-              cy={cursorCenter}
-              fill="none"
-              r={brushRadius}
-              stroke="rgba(255,255,255,0.9)"
-              strokeWidth={2.5}
-            />
-            <circle
-              cx={cursorCenter}
-              cy={cursorCenter}
-              fill="none"
-              r={brushRadius}
-              stroke="rgba(17,17,17,0.72)"
-              strokeWidth={1}
-            />
-            {brushCursor === 'eraser' && (
-              <>
-                <line
-                  stroke="rgba(255,255,255,0.9)"
-                  strokeLinecap="round"
-                  strokeWidth={2.2}
-                  x1={cursorCenter - 3}
-                  x2={cursorCenter + 3}
-                  y1={cursorCenter}
-                  y2={cursorCenter}
-                />
-                <line
-                  stroke="rgba(255,255,255,0.9)"
-                  strokeLinecap="round"
-                  strokeWidth={2.2}
-                  x1={cursorCenter}
-                  x2={cursorCenter}
-                  y1={cursorCenter - 3}
-                  y2={cursorCenter + 3}
-                />
-                <line
-                  stroke="rgba(17,17,17,0.72)"
-                  strokeLinecap="round"
-                  strokeWidth={1}
-                  x1={cursorCenter - 3}
-                  x2={cursorCenter + 3}
-                  y1={cursorCenter}
-                  y2={cursorCenter}
-                />
-                <line
-                  stroke="rgba(17,17,17,0.72)"
-                  strokeLinecap="round"
-                  strokeWidth={1}
-                  x1={cursorCenter}
-                  x2={cursorCenter}
-                  y1={cursorCenter - 3}
-                  y2={cursorCenter + 3}
-                />
-              </>
+            {['rgba(255,255,255,0.9)', 'rgba(17,17,17,0.72)'].map(
+              (stroke, i) => (
+                <g key={stroke} stroke={stroke}>
+                  <circle
+                    cx={cursorCenter}
+                    cy={cursorCenter}
+                    r={brushRadius}
+                    fill={
+                      !i && brushCursor === 'eraser'
+                        ? 'rgba(128,128,128,0.08)'
+                        : 'none'
+                    }
+                    strokeWidth={i ? 1 : 2.5}
+                  />
+                  {brushCursor === 'eraser' && (
+                    <path
+                      d={`M${cursorCenter - 3} ${cursorCenter}h6m-3 -3v6`}
+                      strokeWidth={i ? 1 : 2.2}
+                      strokeLinecap="round"
+                    />
+                  )}
+                </g>
+              )
             )}
           </svg>
         )}
@@ -366,14 +283,6 @@ export function BoardSurface({
     </BoardViewContext.Provider>
   );
 }
-
-const PICTURE_HOST: React.CSSProperties = {
-  left: 0,
-  opacity: 0,
-  pointerEvents: 'none',
-  position: 'absolute',
-  top: 0,
-};
 
 const WITHOUT_OWN_FOCUS_RING: React.CSSProperties = {
   clipPath: 'inset(50%)',
@@ -445,7 +354,12 @@ export function useBoardView<T>(selector: (view: BoardViewState) => T): T;
 export function useBoardView<T = BoardViewState>(
   selector?: (view: BoardViewState) => T
 ): T {
-  const view = useBoardViewContext();
+  return useViewValue(useBoardViewContext(), selector);
+}
+function useViewValue<T>(
+  view: ReturnType<typeof useBoardViewContext>,
+  selector?: (state: BoardViewState) => T
+): T {
   const read = () =>
     selector ? selector(view.state()) : (view.state() as unknown as T);
 

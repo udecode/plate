@@ -2,6 +2,7 @@ import {
   allowsTransfer,
   blockOf,
   chainAt,
+  contributionFacet,
   definePlugin,
   domElementSpecFacet,
   draw,
@@ -227,6 +228,11 @@ export const UploadPlugin =
           },
           'upload'
         ),
+        provide(contributionFacet, {
+          id: 'upload.admit',
+          pluginKey: 'upload',
+          value: uploadAdmit,
+        }),
         provide(domElementSpecFacet, {
           renderer: (el) =>
             draw({

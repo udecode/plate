@@ -1,6 +1,46 @@
 import { isComposingKeyEvent } from '../../dom';
 import { BOARD_SHAPES_SLOT } from '../boardGeometry.internal';
 
+export function sharedBoardElement<T extends Node>(
+  make: (root: T) => HTMLElement
+) {
+  const mounted = new WeakMap<T, { element: HTMLElement; count: number }>();
+  function mount(root: T) {
+    let entry = mounted.get(root);
+    if (!entry) {
+      entry = { element: make(root), count: 0 };
+      mounted.set(root, entry);
+    }
+    entry.count += 1;
+    return () => {
+      entry.count -= 1;
+      if (!entry.count) {
+        entry.element.remove();
+        mounted.delete(root);
+      }
+    };
+  }
+  return { mount, get: (root: T) => mounted.get(root)?.element };
+}
+
+type BoardEvents = WindowEventMap & DocumentEventMap & HTMLElementEventMap;
+export function listen<K extends keyof BoardEvents>(
+  target: EventTarget,
+  names: K | readonly K[],
+  handler: (event: BoardEvents[K]) => void,
+  options?: boolean | AddEventListenerOptions
+) {
+  const events = typeof names === 'string' ? [names] : names;
+  for (const name of events) {
+    target.addEventListener(name, handler as EventListener, options);
+  }
+  return () => {
+    for (const name of events) {
+      target.removeEventListener(name, handler as EventListener, options);
+    }
+  };
+}
+
 export const SHAPES_EDITABLE = `[data-editor-content-root-slot="${BOARD_SHAPES_SLOT}"] [data-editor="true"][contenteditable="true"]`;
 
 export const isDOMNode = (value: unknown): value is globalThis.Node =>
@@ -136,31 +176,19 @@ const containsFlat = (ancestor: Node, descendant: Node | null): boolean => {
   return false;
 };
 
-const closestBoard = (
+function closestBoard(
   target: EventTarget | null,
   boards: ReadonlyMap<HTMLElement, BoardWindowHandlers>
-): BoardWindowHandlers | undefined => {
+) {
   let node = elementOfTarget(target);
-
   while (node) {
-    const host = node.closest<HTMLElement>('[data-board]');
-
-    if (host) {
-      const entry = boards.get(host);
-
-      if (entry) return entry;
-      node = host.parentElement;
-      continue;
-    }
-
-    const root = node.getRootNode();
-
-    node = isShadowRootNode(root) ? root.host : null;
+    const found = boards.get(node as HTMLElement);
+    if (found) return found;
+    const tree = node.getRootNode();
+    node = node.parentElement ?? (isShadowRootNode(tree) ? tree.host : null);
   }
-
   return undefined;
-};
-
+}
 type WindowRouter = Readonly<{
   boards: Map<HTMLElement, BoardWindowHandlers>;
   detach: () => void;
@@ -198,9 +226,10 @@ const routerFor = (view: Window): WindowRouter => {
     }
 
     const owner = closestBoard(rawTarget, boards);
+    const escape = event.key === 'Escape';
     let taken = false;
 
-    if (event.key === 'Escape') {
+    if (escape) {
       const bar = owner
         ? target.closest<HTMLElement>('[data-board-toolbar]')
         : null;
@@ -214,25 +243,20 @@ const routerFor = (view: Window): WindowRouter => {
           break;
         }
       }
-      if (!taken && owner) {
-        taken = owner.onKeyDown(event, target);
-      }
-    } else {
-      if (owner) taken = owner.onKeyDown(event, target);
-      if (!taken) {
-        for (const entry of boards.values()) {
-          if (
-            entry !== owner &&
-            containsFlat(target, entry.host) &&
-            entry.onAncestorKeyDown(event, target)
-          ) {
-            taken = true;
-            break;
-          }
+    }
+    if (!taken && owner) taken = owner.onKeyDown(event, target);
+    if (!taken && !escape) {
+      for (const entry of boards.values()) {
+        if (
+          entry !== owner &&
+          containsFlat(target, entry.host) &&
+          entry.onAncestorKeyDown(event, target)
+        ) {
+          taken = true;
+          break;
         }
       }
     }
-
     if (taken) {
       // native-override: block browser default actions for keyboard shortcuts and Escape cancels already handled by a board
       event.preventDefault();
@@ -244,95 +268,53 @@ const routerFor = (view: Window): WindowRouter => {
     owner?.onClipboardKeyDown(event, target);
   };
 
-  const onKeyUp = (event: KeyboardEvent) => {
-    const rawTarget = composedTargetOf(event);
-
-    for (const entry of boards.values()) {
-      entry.onKeyUp(event, rawTarget);
-    }
-  };
-
-  const onPointerDown = (event: PointerEvent) => {
-    const rawTarget = composedTargetOf(event);
-
-    for (const entry of boards.values()) {
-      entry.disarmClipboardBridge(false);
-      entry.onPointerDown(event, rawTarget);
-    }
-  };
-
-  const onBlur = () => {
-    for (const entry of boards.values()) {
-      entry.disarmClipboardBridge(false);
-      entry.onBlur();
-    }
-  };
-
-  const onClick = (event: MouseEvent) => {
-    const rawTarget = composedTargetOf(event);
-
-    for (const entry of boards.values()) {
-      entry.onClick(event, rawTarget);
-    }
-  };
-
-  const onDoubleClick = (event: MouseEvent) => {
-    const rawTarget = composedTargetOf(event);
-
-    closestBoard(rawTarget, boards)?.onDoubleClick(event, rawTarget);
-  };
-
-  const onClipboard =
-    (kind: 'copy' | 'cut' | 'paste') => (event: ClipboardEvent) => {
-      const rawTarget = composedTargetOf(event);
-
+  const capture = <K extends keyof BoardEvents>(
+    type: K,
+    handler: (event: BoardEvents[K], target: EventTarget | null) => void
+  ) => listen(view, type, (e) => handler(e, composedTargetOf(e)), true);
+  const dispose = [
+    listen(view, 'keydown', onKeyDown, true),
+    capture('keyup', (e, t) => {
+      for (const entry of boards.values()) entry.onKeyUp(e, t);
+    }),
+    capture('pointerdown', (e, t) => {
       for (const entry of boards.values()) {
-        if (entry.ownsClipboardBridge(rawTarget)) {
-          entry.onClipboard(kind, event, rawTarget);
-
-          return;
+        entry.disarmClipboardBridge(false);
+        entry.onPointerDown(e, t);
+      }
+    }),
+    listen(view, 'blur', () => {
+      for (const entry of boards.values()) {
+        entry.disarmClipboardBridge(false);
+        entry.onBlur();
+      }
+    }),
+    capture('click', (e, t) => {
+      for (const entry of boards.values()) entry.onClick(e, t);
+    }),
+    capture('dblclick', (e, t) => closestBoard(t, boards)?.onDoubleClick(e, t)),
+    ...(['copy', 'cut', 'paste'] as const).map((kind) =>
+      capture(kind, (event, target) => {
+        const handle = (entry: BoardWindowHandlers) =>
+          entry.onClipboard(kind, event, target) || event.defaultPrevented;
+        for (const entry of boards.values()) {
+          if (entry.ownsClipboardBridge(target)) {
+            handle(entry);
+            return;
+          }
         }
-      }
-
-      const owner = closestBoard(rawTarget, boards);
-
-      if (owner) {
-        const handled = owner.onClipboard(kind, event, rawTarget);
-        if (handled || event.defaultPrevented) return;
-      }
-      for (const entry of boards.values()) {
-        if (entry === owner) continue;
-        const handled = entry.onClipboard(kind, event, rawTarget);
-        if (handled || event.defaultPrevented) return;
-      }
-    };
-
-  const onCopy = onClipboard('copy');
-  const onCut = onClipboard('cut');
-  const onPaste = onClipboard('paste');
-
-  view.addEventListener('keydown', onKeyDown, true);
-  view.addEventListener('keyup', onKeyUp, true);
-  view.addEventListener('pointerdown', onPointerDown, true);
-  view.addEventListener('blur', onBlur);
-  view.addEventListener('click', onClick, true);
-  view.addEventListener('dblclick', onDoubleClick, true);
-  view.addEventListener('copy', onCopy, true);
-  view.addEventListener('cut', onCut, true);
-  view.addEventListener('paste', onPaste, true);
-
+        const owner = closestBoard(target, boards);
+        if (owner && handle(owner)) return;
+        for (const entry of boards.values()) {
+          if (entry !== owner && handle(entry)) return;
+        }
+      })
+    ),
+  ];
   const router: WindowRouter = {
     boards,
     detach: () => {
-      view.removeEventListener('keydown', onKeyDown, true);
-      view.removeEventListener('keyup', onKeyUp, true);
-      view.removeEventListener('pointerdown', onPointerDown, true);
-      view.removeEventListener('blur', onBlur);
-      view.removeEventListener('click', onClick, true);
-      view.removeEventListener('dblclick', onDoubleClick, true);
-      view.removeEventListener('copy', onCopy, true);
-      view.removeEventListener('cut', onCut, true);
-      view.removeEventListener('paste', onPaste, true);
+      for (const remove of dispose) remove();
       routers.delete(view);
     },
   };
