@@ -27,8 +27,14 @@ export interface AuthorityOptions {
   readonly store?: Store | undefined;
   /** Names a room that starts without a past, so clients of an older one load it again. */
   readonly epoch: string;
+  /** `proposed` reads the next document with every pending suggestion in it. */
   readonly authorize?:
-    | ((writer: string, change: Change, next: Doc) => boolean)
+    | ((
+        writer: string,
+        change: Change,
+        next: Doc,
+        proposed: () => Doc
+      ) => boolean)
     | undefined;
   /**
    * The store has lost a write. Nothing that this room has decided since the last good one gets out, so it is of no use
@@ -316,7 +322,12 @@ export class Authority {
         change
       );
       if (code !== null) return { status: 'refused', code };
-      if (this.#authorize && !this.#authorize(writer, change, doc)) {
+      if (
+        this.#authorize &&
+        !this.#authorize(writer, change, doc, () =>
+          this.#wrap(withProposals(folded.core))
+        )
+      ) {
         return { status: 'refused', code: 'unauthorized' };
       }
       this.#line.adopt(folded.core, op);

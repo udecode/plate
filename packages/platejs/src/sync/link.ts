@@ -146,7 +146,7 @@ export function openLink(editor: Editor, options: SyncOptions): Link {
       [...next].map(([writer, message]) => {
         const last = before.get(writer);
         if (last && messages.get(writer) === message) return [writer, last];
-        const now = readPresence(writer, message, session.epoch);
+        const now = readPresence(writer, message);
         const isSame =
           JSON.stringify(last?.peer.data) === JSON.stringify(now.peer.data);
         // The same object, so that a list of who is here does not change with each move of a caret.
@@ -181,6 +181,7 @@ export function openLink(editor: Editor, options: SyncOptions): Link {
       ...(before !== peers && { peers }),
     });
     lock(!client.joined || access === 'read' || access === 'comment');
+    if (said !== null && said !== session.epoch) saySoon();
   };
 
   // What this copy says about itself
@@ -188,11 +189,14 @@ export function openLink(editor: Editor, options: SyncOptions): Link {
   let data = options.presence ?? null;
   let pen: Pen | null = null;
   let last = 0;
+  /** The document that the last message was about. In another one its places mean nothing. */
+  let said: string | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const say = () => {
     clearTimeout(timer);
     timer = undefined;
     last = Date.now();
+    said = session.epoch;
     client?.setPresence(writePresence(source, data, pen));
   };
   const saySoon = () => {

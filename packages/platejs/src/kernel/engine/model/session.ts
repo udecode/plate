@@ -530,7 +530,7 @@ export interface Keeper {
 }
 export class Session implements DocumentSession {
   readonly id = `session-${(sessionCounter += 1)}`;
-  readonly epoch = 'epoch-1';
+  epoch = 'epoch-1';
   readonly actor: string;
   writer: string;
   room = this.id;
@@ -912,9 +912,11 @@ export function openSession(
   const session = new Session(program, initial, actor, selection);
   const facade: DocumentSession = {
     id: session.id,
-    epoch: session.epoch,
     get state() {
       return session.state;
+    },
+    get epoch() {
+      return session.epoch;
     },
     update: (run, meta) => session.update(run, meta),
     can: (run) => session.can(run),

@@ -73,13 +73,15 @@ export function writePresence(
 ): string {
   const { doc } = editor;
   const { ranges, side } = selected(editor);
+  let sent: string | null = null;
   const places = ranges.slice(0, LIMIT).map((range) => {
     const { from, to, root } = ends(range);
     const at = from === to ? range.focus : span(from, to, root);
-    const { encoded, root: name } = doc.anchor(at);
+    const { encoded, epoch, root: name } = doc.anchor(at);
+    sent = epoch;
     return name === undefined ? [encoded] : [encoded, name];
   });
-  return JSON.stringify([data, side, places, ...(pen ? [pen] : [])]);
+  return JSON.stringify([data, side, places, pen, sent]);
 }
 function readPen(value: unknown): Pen | null {
   const { pointer, meta } = (value ?? {}) as Partial<Pen>;
@@ -89,26 +91,25 @@ function readPen(value: unknown): Pen | null {
     ...(meta && typeof meta === 'object' && { meta }),
   };
 }
-export function readPresence(
-  writer: string,
-  message: string,
-  epoch: string
-): Presence {
+export function readPresence(writer: string, message: string): Presence {
   const peer = { writer, user: userOf(writer) };
   try {
-    const [data = null, side, places, pen] = JSON.parse(message) as [
+    const [data = null, side, places, pen, sent] = JSON.parse(message) as [
       Json,
       Side,
       ReadonlyArray<readonly [encoded: string, root?: string]>,
       unknown?,
+      unknown?,
     ];
+    // An older version does not say which document its places are in.
+    const known = typeof sent === 'string' ? places.slice(0, LIMIT) : [];
     return {
       peer: { ...peer, data },
       pen: readPen(pen),
       side,
-      places: places.slice(0, LIMIT).map(([encoded, root]) => ({
+      places: known.map(([encoded, root]) => ({
         encoded,
-        epoch,
+        epoch: sent as string,
         version: 0,
         ...(root !== undefined && { root }),
       })),

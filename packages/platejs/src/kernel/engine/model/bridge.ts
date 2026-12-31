@@ -560,9 +560,9 @@ export function wrapDoc(
       const span = 'anchor' in target ? assertValidSpan(doc, target) : null;
       return {
         encoded: canonicalStringify({
-          document: ctx.room,
           room: ctx.room,
           schema: ctx.schema.id,
+          epoch: ctx.epoch,
           ...(span && span.from !== span.to
             ? { runs: must(core.lines[root]).weave.runsIn(span.from, span.to) }
             : placeOf(anchorAt(core, pos, pt.assoc, root))),
@@ -581,8 +581,8 @@ export function wrapDoc(
     locate(anchor: Anchor): Mapping {
       const root = anchor.root ?? MAIN;
       const data = canonicalParse<{
+        epoch: string;
         room: string;
-        schema: string;
         runs?: readonly TokenRun[];
         assoc: -1 | 1;
         left: string | null;
@@ -591,8 +591,8 @@ export function wrapDoc(
       }>(anchor.encoded);
       if (
         anchor.epoch !== ctx.epoch ||
-        (data.room !== ctx.room && data.room !== ctx.sessionPrefix) ||
-        data.schema !== ctx.schema.id
+        data.epoch !== ctx.epoch ||
+        (data.room !== ctx.room && data.room !== ctx.sessionPrefix)
       ) {
         return { conflicts: ['wrong-session'], deleted: [], pieces: [] };
       }

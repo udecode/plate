@@ -370,7 +370,7 @@ export class Shelf {
     };
   }
 }
-function writeSpan(
+export function writeSpan(
   out: Out,
   { writer, at, size, shown, gone, kept, hidden, forced, refit }: Span,
   names: Names

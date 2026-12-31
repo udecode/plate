@@ -502,7 +502,9 @@ function createReader(
   };
   const own: DocumentSession = {
     id: session.id,
-    epoch: session.epoch,
+    get epoch() {
+      return session.epoch;
+    },
     get state() {
       return read().state;
     },

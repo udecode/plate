@@ -12,13 +12,7 @@ import { BATCH, PAGES } from './authority';
 import { BadBytesError, In, type Out, bytesOf } from './bytes';
 import { Names, readOp, writeOp } from './codec';
 import * as F from './frames';
-import {
-  Cuts,
-  type Identity,
-  Journal,
-  type JournalOptions,
-  readParts,
-} from './journal';
+import { Cuts, Journal, type JournalOptions, readParts } from './journal';
 import type { Part } from './pages';
 import { type Kept, admitted, emptied, relocate, textOf } from './relocate';
 import type { Image, Store, StoreError } from './store';
@@ -36,6 +30,12 @@ interface Entry {
   /** The room had confirmed it and has lost it since. */
   readonly isLost?: true;
 }
+const entryOf = (
+  op: Op,
+  place: number,
+  core: Core | null = null,
+  skipped = false
+): Entry => ({ op, core, skipped, place });
 interface Loading {
   readonly line: Timeline;
   readonly journal: Journal;
@@ -208,7 +208,7 @@ export class Replica {
     let core = coreOf(schema, base.doc);
     for (const { value: op } of log.from()) {
       ({ core } = applyOp(core, op));
-      this.#queue.push({ op, core, skipped: false, place: 0 });
+      this.#queue.push(entryOf(op, 0, core));
     }
     if (image) this.#load(image);
     rec.seen = this.#line.order;
@@ -216,25 +216,9 @@ export class Replica {
       // Reads what this edit changed. After a long time offline it would be the whole document at once.
       sumOf(rec.core);
       if (this.#coalesce && this.#send) {
-        const merged = this.#staged
-          ? coalesceInserts(this.#staged.op, op)
-          : null;
-        if (merged) {
-          this.#staged = {
-            op: merged,
-            core: null,
-            skipped: false,
-            place: this.#end,
-          };
-          return;
-        }
-        this.#flushStaged();
-        this.#staged = {
-          op,
-          core: null,
-          skipped: false,
-          place: this.#end,
-        };
+        const merged = this.#staged && coalesceInserts(this.#staged.op, op);
+        if (!merged) this.#flushStaged();
+        this.#staged = entryOf(merged ?? op, 0);
         if (!this.#flushScheduled) {
           this.#flushScheduled = true;
           queueMicrotask(() => {
@@ -244,12 +228,9 @@ export class Replica {
         }
         return;
       }
-      this.#enqueue({
-        op,
-        core: this.#queue.length < LONG ? rec.core : null,
-        skipped: false,
-        place: this.#end,
-      });
+      this.#enqueue(
+        entryOf(op, this.#end, this.#queue.length < LONG ? rec.core : null)
+      );
     };
     rec.opListeners.add(this.#observe);
   }
@@ -403,7 +384,7 @@ export class Replica {
       const waiting = (ops: readonly Op[], place: number) =>
         ops
           .filter(({ id }) => partsOf(id)[1] >= line.endOf(writer))
-          .map((op): Entry => ({ op, core: null, skipped: false, place }));
+          .map((op) => entryOf(op, place));
       const isNew = (order: number) => order > line.order;
       if (kind === F.NAME) F.readName(input, names);
       else if (kind === F.EDIT) {
@@ -467,17 +448,14 @@ export class Replica {
   /** The first message on a new connection. */
   hello(): Uint8Array {
     this.leave();
-    const journal = this.#journal;
-    const doubt = this.#doubt;
-    const line = this.#line;
-    const identity: Identity | undefined = journal?.identity;
+    const known = this.#doubt ? null : this.#journal?.identity;
     return bytesOf((out) => {
-      out.u(F.HELLO).s(this.#rec.program.schema.id);
-      const isFresh = !identity || doubt;
       out
-        .s(isFresh ? '' : identity.epoch)
-        .u(isFresh ? 0 : this.#names.added.length + 1);
-      if (!isFresh) F.writeAt(out, line.order, this.#sum);
+        .u(F.HELLO)
+        .s(this.#rec.program.schema.id)
+        .s(known?.epoch ?? '')
+        .u(known ? this.#names.added.length + 1 : 0);
+      if (known) F.writeAt(out, this.#line.order, this.#sum);
     });
   }
   leave(): void {
@@ -718,8 +696,7 @@ export class Replica {
         seen: order,
         acts: [],
       });
-      const entry = { op, core: null, skipped: false, place: this.#end };
-      this.#queue.unshift(entry);
+      this.#queue.unshift(entryOf(op, this.#end));
       this.#broken = true;
       missing = 1;
     }
@@ -744,8 +721,7 @@ export class Replica {
     for (const { value: op } of this.#line.core.log.from()) {
       const [name, clock] = partsOf(op.id);
       if (name === writer && clock >= from && clock < to) {
-        const entry = { op, core: null, skipped: false, place: this.#end };
-        out.push({ ...entry, isLost: true });
+        out.push({ ...entryOf(op, this.#end), isLost: true });
       }
     }
     return out;
@@ -787,7 +763,7 @@ export class Replica {
               : op;
           core = admitted(core, next);
           changed ||= next !== op;
-          return { op: next, core: state(), skipped: false, place };
+          return entryOf(next, place, state());
         }
       } catch (error) {
         if (!(error instanceof KernelRefusalError)) throw error;
@@ -797,11 +773,11 @@ export class Replica {
       ({ core } = applyOp(core, empty));
       // The room can still take what does not fit here: it has the edit, and its answer is about an earlier state.
       if (this.#send && !refused && !isExpired && !changed) {
-        return { op, core: state(), skipped: true, place };
+        return entryOf(op, place, state(), true);
       }
       changed = true;
       this.#give(op, code);
-      return { op: empty, core: state(), skipped: false, place };
+      return entryOf(empty, place, state());
     });
     this.#broken = false;
     this.#passed = [];
@@ -824,6 +800,8 @@ export class Replica {
       rec.connect(rec.room);
       return;
     }
+    // A room that starts anew has another epoch, so a place in the text of the old one is not looked up in the new one.
+    if (this.#journal) rec.epoch = this.#journal.identity.epoch;
     rec.publish({
       frame,
       op: null,

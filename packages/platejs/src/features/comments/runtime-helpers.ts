@@ -26,6 +26,7 @@ import {
   cloneJsonValue,
   getCommentBodyText,
   isAdmissibleInitialThread,
+  isCommentId,
   isPlainRecord,
   isValidCommentAnchor,
   normalizeCommentBody,
@@ -92,26 +93,14 @@ export const decodeCommentMessageKey = (
   }
 };
 
-export const isValidCommentVersion = (value: unknown): value is number =>
-  typeof value === 'number' &&
-  Number.isSafeInteger(value) &&
-  value >= 0 &&
-  value < Number.MAX_SAFE_INTEGER;
-
 export const isValidCommentMessageRecord = (
   value: unknown
 ): value is CommentMessageRecord =>
   isPlainRecord(value) &&
-  typeof value.id === 'string' &&
-  value.id.length > 0 &&
+  isCommentId(value.id) &&
   typeof value.userId === 'string' &&
   typeof value.createdAt === 'string' &&
   Array.isArray(value.body);
-
-const stripMessageRecordMeta = (raw: CommentMessageRecord): CommentMessage => {
-  const { threadId: _threadId, ...rest } = raw;
-  return rest;
-};
 
 const compareCommentMessages = (
   a: CommentMessage,
@@ -122,9 +111,7 @@ const compareCommentMessages = (
   if (Number.isFinite(aMs) && Number.isFinite(bMs) && aMs !== bMs) {
     return aMs - bMs;
   }
-  if (a.createdAt !== b.createdAt) {
-    return a.createdAt < b.createdAt ? -1 : 1;
-  }
+  if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? -1 : 1;
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 };
 
@@ -133,10 +120,10 @@ export const mergeThreadMessages = (
   perMessageRecords: readonly CommentMessageRecord[]
 ): readonly CommentMessage[] => {
   if (perMessageRecords.length === 0) return inlineMessages;
-  const byMessageId = new Map<string, CommentMessage>();
-  for (const msg of inlineMessages) byMessageId.set(msg.id, msg);
-  for (const rec of perMessageRecords) {
-    const clean = stripMessageRecordMeta(rec);
+  const byMessageId = new Map<string, CommentMessage>(
+    inlineMessages.map((msg) => [msg.id, msg])
+  );
+  for (const { threadId: _threadId, ...clean } of perMessageRecords) {
     byMessageId.set(clean.id, clean);
   }
   return [...byMessageId.values()].sort(compareCommentMessages);
@@ -145,10 +132,7 @@ export const mergeThreadMessages = (
 export const stripInlineMessagesForCrdt = (
   thread: CommentThread,
   keepInline?: readonly CommentMessage[]
-): CommentThread => ({
-  ...thread,
-  messages: keepInline ?? [],
-});
+): CommentThread => ({ ...thread, messages: keepInline ?? [] });
 
 export const nextMonotonicCreatedAt = (
   messages: readonly CommentMessage[]
@@ -166,9 +150,7 @@ const SEQ_ID_RE = /^(?:comment|msg|pending|mut)-(\d+)(?:$|-)/;
 export const extractMaxIdSeq = (ids: Iterable<string>): number => {
   let max = 0;
   for (const id of ids) {
-    const match = SEQ_ID_RE.exec(id);
-    if (!match) continue;
-    const n = Number.parseInt(match[1], 10);
+    const n = Number.parseInt(SEQ_ID_RE.exec(id)?.[1] ?? '', 10);
     if (Number.isSafeInteger(n) && n > max) max = n;
   }
   return max;
@@ -181,25 +163,25 @@ export const collectCommentRecordIds = (
   messages: readonly string[];
   threads: readonly string[];
 }> => {
-  const threads: string[] = [];
-  const anchors: string[] = [];
-  const messages: string[] = [];
+  const out = {
+    anchors: [] as string[],
+    messages: [] as string[],
+    threads: [] as string[],
+  };
+  const byCollection: Record<string, string[]> = {
+    [COMMENT_ANCHORS_COLLECTION]: out.anchors,
+    [COMMENT_MESSAGES_COLLECTION]: out.messages,
+    [COMMENT_THREADS_COLLECTION]: out.threads,
+  };
   const list = receipt.changes.length
     ? [receipt.change, ...receipt.changes]
     : [receipt.change];
   for (const entry of list) {
     for (const step of [...entry.steps, ...entry.inverse]) {
-      if (step.kind !== 'record') continue;
-      if (step.collection === COMMENT_THREADS_COLLECTION) {
-        threads.push(step.id);
-      } else if (step.collection === COMMENT_ANCHORS_COLLECTION) {
-        anchors.push(step.id);
-      } else if (step.collection === COMMENT_MESSAGES_COLLECTION) {
-        messages.push(step.id);
-      }
+      if (step.kind === 'record') byCollection[step.collection]?.push(step.id);
     }
   }
-  return { anchors, messages, threads };
+  return out;
 };
 
 export const scanCommentRecordKeys = (
@@ -214,14 +196,26 @@ export const scanCommentRecordKeys = (
   threads: Object.keys(doc.records(COMMENT_THREADS_COLLECTION)),
 });
 
-const commentIdsFromMarkValue = (value: unknown): readonly string[] => {
-  if (typeof value === 'string' && value.length > 0) return [value];
-  if (Array.isArray(value)) {
-    return value.filter(
-      (item): item is string => typeof item === 'string' && item.length > 0
-    );
+const commentIdsFromMarkValue = (value: unknown): readonly string[] =>
+  isCommentId(value)
+    ? [value]
+    : Array.isArray(value)
+      ? value.filter(isCommentId)
+      : [];
+
+const docRoots = (doc: Doc): ReadonlyArray<string | undefined> => [
+  undefined,
+  ...doc.roots().filter((r) => r !== 'main'),
+];
+
+const markIdsInSpan = (doc: Doc, range: Span): readonly string[] => {
+  const ids = new Set<string>();
+  for (const run of runsIn(doc, range)) {
+    for (const id of commentIdsFromMarkValue(run.marks[COMMENT_MARK])) {
+      ids.add(id);
+    }
   }
-  return [];
+  return [...ids];
 };
 
 export const addCommentIdToMarkRange = (
@@ -231,32 +225,25 @@ export const addCommentIdToMarkRange = (
 ): void => {
   const { from, to, root } = ends(range);
   if (from >= to) return;
-  const runs = [...runsIn(tx.state.doc, span(from, to, root))];
-  for (const run of runs) {
+  for (const run of [...runsIn(tx.state.doc, span(from, to, root))]) {
     if (run.to <= run.from) continue;
     const prevRaw = run.marks[COMMENT_MARK];
     const existing = commentIdsFromMarkValue(prevRaw);
     if (existing.includes(id)) continue;
-    const next = [...existing, id].sort();
     tx.step({
       kind: 'mark',
       range: span(run.from, run.to, root),
       rem: prevRaw !== undefined ? { [COMMENT_MARK]: prevRaw } : {},
-      add: { [COMMENT_MARK]: next },
+      add: { [COMMENT_MARK]: [...existing, id].sort() },
     });
   }
 };
 
 export const removeCommentIdFromDoc = (tx: Transaction, id: string): void => {
-  const roots: Array<string | undefined> = [
-    undefined,
-    ...tx.state.doc.roots().filter((r) => r !== 'main'),
-  ];
-  for (const root of roots) {
+  for (const root of docRoots(tx.state.doc)) {
     const size = tx.state.doc.size(root);
     if (size <= 0) continue;
-    const runs = [...runsIn(tx.state.doc, span(0, size, root))];
-    for (const run of runs) {
+    for (const run of [...runsIn(tx.state.doc, span(0, size, root))]) {
       if (run.to <= run.from) continue;
       const prevRaw = run.marks[COMMENT_MARK];
       const existing = commentIdsFromMarkValue(prevRaw);
@@ -276,19 +263,16 @@ export const findMarkedSpanForComment = (
   editor: Editor,
   id: string
 ): Span | null => {
-  const roots: Array<string | undefined> = [
-    undefined,
-    ...editor.state.doc.roots().filter((r) => r !== 'main'),
-  ];
-  for (const root of roots) {
+  for (const root of docRoots(editor.state.doc)) {
     const size = editor.state.doc.size(root);
     if (size <= 0) continue;
     let firstFrom: number | null = null;
     let lastTo: number | null = null;
     for (const run of runsIn(editor.state.doc, span(0, size, root))) {
-      const ids = commentIdsFromMarkValue(run.marks[COMMENT_MARK]);
-      if (!ids.includes(id)) continue;
-      if (firstFrom === null) firstFrom = run.from;
+      if (!commentIdsFromMarkValue(run.marks[COMMENT_MARK]).includes(id)) {
+        continue;
+      }
+      firstFrom ??= run.from;
       lastTo = run.to;
     }
     if (firstFrom !== null && lastTo !== null && lastTo > firstFrom) {
@@ -303,30 +287,25 @@ export const normalizeExternalDecision = (
   proposed: CommentThread | null
 ): CommentMutationDecision => {
   if (raw === false) return { status: 'reject' };
-  if (raw === true || raw === null || raw === undefined) {
+  if (!raw || typeof raw !== 'object') {
     return { status: 'commit', thread: proposed };
   }
-  if (typeof raw === 'object') {
-    const rec = raw as Readonly<Record<string, unknown>>;
-    if (
-      rec.status === 'reject' ||
-      rec.status === 'rejected' ||
-      rec.ok === false
-    ) {
-      return {
-        status: 'reject',
-        ...(typeof rec.code === 'string' ? { code: rec.code } : {}),
-      };
-    }
-    const thread =
-      'thread' in rec ? (rec.thread as CommentThread | null) : proposed;
+  const rec = raw as Readonly<Record<string, unknown>>;
+  if (
+    rec.status === 'reject' ||
+    rec.status === 'rejected' ||
+    rec.ok === false
+  ) {
     return {
-      status: 'commit',
-      thread,
-      ...(typeof rec.version === 'number' ? { version: rec.version } : {}),
+      status: 'reject',
+      ...(typeof rec.code === 'string' ? { code: rec.code } : {}),
     };
   }
-  return { status: 'commit', thread: proposed };
+  return {
+    status: 'commit',
+    thread: 'thread' in rec ? (rec.thread as CommentThread | null) : proposed,
+    ...(typeof rec.version === 'number' ? { version: rec.version } : {}),
+  };
 };
 
 const readContribution = (editor: Editor, id: string): unknown =>
@@ -401,13 +380,7 @@ export const normalizeIdList = (
 ): readonly string[] => {
   if (!ids) return [];
   const raw = typeof ids === 'string' ? [ids] : ids;
-  const out: string[] = [];
-  for (const id of raw) {
-    if (typeof id === 'string' && id.length > 0 && !out.includes(id)) {
-      out.push(id);
-    }
-  }
-  return out;
+  return [...new Set(raw.filter(isCommentId))];
 };
 
 export const resolveCreateTargetRange = (
@@ -417,9 +390,7 @@ export const resolveCreateTargetRange = (
   | Readonly<{ ok: true; range: Span | null; commentTarget: CommentTarget }>
   | Readonly<{ ok: false; reason: CommentInvalidReason }> => {
   if (target.type === 'change') {
-    if (!target.id || typeof target.id !== 'string') {
-      return { ok: false, reason: 'invalid-target' };
-    }
+    if (!isCommentId(target.id)) return { ok: false, reason: 'invalid-target' };
     return {
       ok: true,
       range: null,
@@ -431,66 +402,58 @@ export const resolveCreateTargetRange = (
       },
     };
   }
-
   if (target.type === 'range') {
     const range = target.range ?? selectionSpan(editor);
     if (!range) return { ok: false, reason: 'invalid-range' };
     const { from, to } = ends(range);
-    if (from >= to) return { ok: false, reason: 'empty-range' };
-    return { ok: true, range, commentTarget: { type: 'range' } };
+    return from >= to
+      ? { ok: false, reason: 'empty-range' }
+      : { ok: true, range, commentTarget: { type: 'range' } };
   }
-
-  if (target.type === 'element') {
-    const root = normalizeCommentRoot(target.root);
-    if (root && !editor.state.doc.roots().includes(root)) {
-      return { ok: false, reason: 'root-not-found' };
+  if (target.type !== 'element') return { ok: false, reason: 'invalid-target' };
+  const root = normalizeCommentRoot(target.root);
+  if (root && !editor.state.doc.roots().includes(root)) {
+    return { ok: false, reason: 'root-not-found' };
+  }
+  const key = byId(editor.state, target.id, root);
+  const block = key && textblockOf(editor, key);
+  if (!block) return { ok: false, reason: 'element-not-found' };
+  const text = innerText(editor.state, block);
+  if (target.quote !== undefined) {
+    if (!target.quote) return { ok: false, reason: 'quote-not-found' };
+    const hits: number[] = [];
+    for (let cursor = 0; cursor <= text.length;) {
+      const idx = text.indexOf(target.quote, cursor);
+      if (idx === -1) break;
+      hits.push(idx);
+      cursor = idx + 1;
     }
-    const key = byId(editor.state, target.id, root);
-    const block = key && textblockOf(editor, key);
-    if (!block) return { ok: false, reason: 'element-not-found' };
-    const text = innerText(editor.state, block);
-    if (target.quote !== undefined) {
-      if (!target.quote) return { ok: false, reason: 'quote-not-found' };
-      const hits: number[] = [];
-      let cursor = 0;
-      while (cursor <= text.length) {
-        const idx = text.indexOf(target.quote, cursor);
-        if (idx === -1) break;
-        hits.push(idx);
-        cursor = idx + 1;
+    if (hits.length === 0) return { ok: false, reason: 'quote-not-found' };
+    let hitIndex = 0;
+    if (target.occurrence !== undefined) {
+      if (!Number.isSafeInteger(target.occurrence) || target.occurrence < 1) {
+        return { ok: false, reason: 'invalid-occurrence' };
       }
-      if (hits.length === 0) return { ok: false, reason: 'quote-not-found' };
-      if (target.occurrence !== undefined) {
-        if (!Number.isSafeInteger(target.occurrence) || target.occurrence < 1) {
-          return { ok: false, reason: 'invalid-occurrence' };
-        }
-        if (target.occurrence > hits.length) {
-          return { ok: false, reason: 'occurrence-out-of-range' };
-        }
-        const start = block.start + hits[target.occurrence - 1];
-        return {
-          ok: true,
-          range: span(start, start + target.quote.length, root),
-          commentTarget: { type: 'range' },
-        };
+      if (target.occurrence > hits.length) {
+        return { ok: false, reason: 'occurrence-out-of-range' };
       }
-      if (hits.length > 1) return { ok: false, reason: 'ambiguous-quote' };
-      const start = block.start + hits[0];
-      return {
-        ok: true,
-        range: span(start, start + target.quote.length, root),
-        commentTarget: { type: 'range' },
-      };
+      hitIndex = target.occurrence - 1;
+    } else if (hits.length > 1) {
+      return { ok: false, reason: 'ambiguous-quote' };
     }
-    if (text.length === 0) return { ok: false, reason: 'empty-range' };
+    const start = block.start + hits[hitIndex];
     return {
       ok: true,
-      range: span(block.start, block.start + text.length, root),
+      range: span(start, start + target.quote.length, root),
       commentTarget: { type: 'range' },
     };
   }
-
-  return { ok: false, reason: 'invalid-target' };
+  if (text.length === 0) return { ok: false, reason: 'empty-range' };
+  return {
+    ok: true,
+    range: span(block.start, block.start + text.length, root),
+    commentTarget: { type: 'range' },
+  };
 };
 
 export const addSimpleCommentRecord = (
@@ -616,21 +579,20 @@ export const seedInitialComments = (
       editor.update(
         (tx) => {
           for (const [id, thread] of seededThreads) {
-            if (!recordGet(tx, COMMENT_THREADS_COLLECTION, id)) {
+            if (recordGet(tx, COMMENT_THREADS_COLLECTION, id)) continue;
+            recordSet(
+              tx,
+              COMMENT_THREADS_COLLECTION,
+              id,
+              cloneJsonValue(stripInlineMessagesForCrdt(thread))
+            );
+            for (const msg of thread.messages) {
               recordSet(
                 tx,
-                COMMENT_THREADS_COLLECTION,
-                id,
-                cloneJsonValue(stripInlineMessagesForCrdt(thread))
+                COMMENT_MESSAGES_COLLECTION,
+                encodeCommentMessageKey(id, msg.id),
+                cloneJsonValue({ ...msg, threadId: id })
               );
-              for (const msg of thread.messages) {
-                recordSet(
-                  tx,
-                  COMMENT_MESSAGES_COLLECTION,
-                  encodeCommentMessageKey(id, msg.id),
-                  cloneJsonValue({ ...msg, threadId: id })
-                );
-              }
             }
           }
           for (const [id, anchor] of seededAnchors) {
@@ -658,22 +620,18 @@ export const resolveChangeAttachment = (
   target: Extract<CommentTarget, { type: 'change' }>
 ): Extract<CommentAttachment, { type: 'change' }> => {
   const bridge = readAuthoredBridge(editor);
-  const members =
-    target.members && target.members.length > 0
-      ? target.members
-      : [
-          {
-            id: target.id,
-            ...(target.incarnation !== undefined
-              ? { incarnations: [target.incarnation] }
-              : {}),
-          },
-        ];
-
-  const locations: Array<{
-    readonly changeId: string;
-    readonly range: Span;
-  }> = [];
+  const members = target.members?.length
+    ? target.members
+    : [
+        {
+          id: target.id,
+          ...(target.incarnation !== undefined
+            ? { incarnations: [target.incarnation] }
+            : {}),
+        },
+      ];
+  const locations: Array<{ readonly changeId: string; readonly range: Span }> =
+    [];
   const ranges: Span[] = [];
   let activeChangeId: string | null = null;
   let groupId: string | null = null;
@@ -682,19 +640,16 @@ export const resolveChangeAttachment = (
     'unavailable';
 
   for (const member of members) {
-    const incarnations =
-      member.incarnations && member.incarnations.length > 0
-        ? member.incarnations
-        : [undefined];
+    const incarnations = member.incarnations?.length
+      ? member.incarnations
+      : [undefined];
     let memberOutcome: ReturnType<
       NonNullable<NonNullable<typeof bridge>['outcome']>
     > = null;
     let memberRanges: readonly Span[] = [];
     for (const inc of incarnations) {
       const info = bridge?.change?.(member.id, inc);
-      if (info?.ranges && info.ranges.length > 0) {
-        memberRanges = info.ranges;
-      }
+      if (info?.ranges?.length) memberRanges = info.ranges;
       const out = bridge?.outcome?.(member.id, inc) ?? null;
       if (out === 'pending') {
         memberOutcome = 'pending';
@@ -702,9 +657,7 @@ export const resolveChangeAttachment = (
       }
       if (out && !memberOutcome) memberOutcome = out;
     }
-
-    const isPending = memberOutcome === 'pending' || memberRanges.length > 0;
-    if (isPending) {
+    if (memberOutcome === 'pending' || memberRanges.length > 0) {
       hasPendingMember = true;
       if (activeChangeId === null) {
         activeChangeId = member.id;
@@ -724,17 +677,13 @@ export const resolveChangeAttachment = (
     }
   }
 
-  if (groupId === null) {
-    groupId = bridge?.groupOf?.(target.id)?.id ?? null;
-  }
-
   return {
     type: 'change',
     id: target.id,
     ...(target.incarnation ? { incarnation: target.incarnation } : {}),
     ...(target.members ? { members: target.members } : {}),
     activeChangeId,
-    groupId,
+    groupId: groupId ?? bridge?.groupOf?.(target.id)?.id ?? null,
     locations,
     ranges,
     status: hasPendingMember ? 'pending' : fallbackStatus,
@@ -745,21 +694,18 @@ export const commentIdsAtLocation = (
   editor: Editor,
   location: Point | Span | Selection | NodeKey | string | null
 ): readonly string[] => {
-  if (location === null || location === undefined) return [];
+  if (!location) return [];
   if (typeof location === 'string') {
-    const key = byId(editor.state, location) ?? (location as NodeKey);
-    const block = textblockOf(editor, key);
-    if (!block) return [];
-    const ids = new Set<string>();
-    for (const run of runsIn(
-      editor.state.doc,
-      span(block.start, block.end, block.root)
-    )) {
-      for (const id of commentIdsFromMarkValue(run.marks[COMMENT_MARK])) {
-        ids.add(id);
-      }
-    }
-    return [...ids];
+    const block = textblockOf(
+      editor,
+      byId(editor.state, location) ?? (location as NodeKey)
+    );
+    return block
+      ? markIdsInSpan(
+          editor.state.doc,
+          span(block.start, block.end, block.root)
+        )
+      : [];
   }
   if (isPointLike(location)) {
     return commentIdsFromMarkValue(
@@ -768,24 +714,18 @@ export const commentIdsAtLocation = (
   }
   if (isSpanLike(location)) {
     const { from, to, root } = ends(location);
-    if (from === to) {
-      return commentIdsFromMarkValue(
-        marksAt(editor.state, point(from, root))[COMMENT_MARK]
-      );
-    }
-    const ids = new Set<string>();
-    for (const run of runsIn(editor.state.doc, span(from, to, root))) {
-      for (const id of commentIdsFromMarkValue(run.marks[COMMENT_MARK])) {
-        ids.add(id);
-      }
-    }
-    return [...ids];
+    return from === to
+      ? commentIdsFromMarkValue(
+          marksAt(editor.state, point(from, root))[COMMENT_MARK]
+        )
+      : markIdsInSpan(editor.state.doc, span(from, to, root));
   }
   if (isPlainRecord(location) && typeof location.kind === 'string') {
-    const sel = location;
-    if (sel.kind === 'text') return commentIdsAtLocation(editor, sel.range);
-    if (sel.kind === 'multi-range') {
-      const primary = sel.ranges[sel.primary];
+    if (location.kind === 'text') {
+      return commentIdsAtLocation(editor, location.range);
+    }
+    if (location.kind === 'multi-range') {
+      const primary = location.ranges[location.primary];
       return primary ? commentIdsAtLocation(editor, primary) : [];
     }
   }
@@ -800,23 +740,17 @@ export const remapPendingSpan = (
 ): Span | null => {
   try {
     const mapped = receipt.map(pendingRange);
-    const nonEmpty = mapped.pieces.filter((piece) => {
-      const b = ends(piece);
+    const nonEmpty = mapped.pieces.filter((p) => {
+      const b = ends(p);
       return b.to > b.from;
     });
-    const first = nonEmpty[0];
-    const last = nonEmpty.at(-1);
-    if (first && last && !mapped.conflicts.includes('root-gone')) {
-      const f = ends(first);
-      const l = ends(last);
-      const maxPos = receipt.after.doc.size(f.root);
-      const from = Math.max(0, Math.min(f.from, maxPos));
-      const to = Math.max(from, Math.min(l.to, maxPos));
-      if (f.root === l.root && to > from) {
-        return span(from, to, f.root);
-      }
-    }
-    return null;
+    const [first, last] = [nonEmpty[0], nonEmpty.at(-1)];
+    if (!first || !last || mapped.conflicts.includes('root-gone')) return null;
+    const [f, l] = [ends(first), ends(last)];
+    const maxPos = receipt.after.doc.size(f.root);
+    const from = Math.max(0, Math.min(f.from, maxPos));
+    const to = Math.max(from, Math.min(l.to, maxPos));
+    return f.root === l.root && to > from ? span(from, to, f.root) : null;
   } catch {
     return pendingAnchor
       ? resolveCommentAnchorSpan(editor, pendingAnchor)

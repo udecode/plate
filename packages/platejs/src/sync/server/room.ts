@@ -28,7 +28,7 @@ import {
   EMPTY,
   hasProposalEffect,
   openAuthority,
-  readSnapshotImage,
+  pastOf,
 } from './room-open.internal';
 
 /** An edit that came in over a connection. */
@@ -73,7 +73,10 @@ export interface RoomOptions<G extends SyncGrant = SyncGrant> {
   readonly store?: Store | undefined;
   /** What `store` holds. */
   readonly saved?: Image | null | undefined;
-  /** Names a room that starts anew, so that clients of an older one load it again. */
+  /**
+   * Names a room that starts without a stored document, so that clients of an older one load it again. A document that
+   * `migrate` rewrites gets a name of its own.
+   */
   readonly epoch?: string | undefined;
   /**
    * Rewrites a stored document that the present schema does not allow. It gets the document with its last edits. The log
@@ -90,11 +93,16 @@ export interface RoomOptions<G extends SyncGrant = SyncGrant> {
   readonly onEditRefused?:
     | ((edit: RoomEdit<G>, code: string) => void)
     | undefined;
-  /** Projects the canonical document for read-only connections before any frame is sent to them. */
+  /**
+   * What a grant may see of the document. A connection that cannot edit gets this instead of the document. One that can,
+   * but cannot decide, gets the document itself with the edits since the last checkpoint. It is closed while this leaves
+   * out anything of those, and an edit of its own with something to leave out is refused. Text that one edit both adds
+   * and removes is in no document, so it is not asked about.
+   */
   readonly projectRead?:
     | ((value: DocumentJSON, grant: G) => ProjectedRoomDocument)
     | undefined;
-  /** Groups read-only connections that share the same projected view. */
+  /** Groups `read` and `comment` connections that share the same projected view. */
   readonly projectionKey?: ((grant: G) => string) | undefined;
   /** Hears of each edit once it is in the store. */
   readonly onEdit?: ((edit: RoomEdit<G>) => void) | undefined;
@@ -203,13 +211,30 @@ interface Seat<G extends SyncGrant> {
   presence: string;
   /** What goes out to this client with the end of the message at hand. */
   box: Held[];
-  /** Projected view for read-only connections when `projectRead` is active. */
+  /** What a connection that cannot edit sees when `projectRead` is active. */
   projection: Projection<G> | null;
 }
 
 const LIMIT = 1024 * 1024;
-type AuthorityOp = ReturnType<Authority['read']>;
 type AuthorityVerdict = ReturnType<Authority['submit']>;
+type Applied = Extract<AuthorityVerdict, { status: 'applied' }>;
+type Fields = Readonly<Record<string, unknown>>;
+const isFields = (value: unknown): value is Fields =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+const isNothing = (value: unknown): boolean =>
+  value === undefined ||
+  (isFields(value) && Object.values(value).every(isNothing));
+/** Whether two documents hold the same. The order of keys can differ, and an empty collection can be missing. */
+function isSame(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((each, i) => isSame(each, b[i]));
+  }
+  if (isFields(a) && isFields(b)) {
+    return Object.keys({ ...a, ...b }).every((key) => isSame(a[key], b[key]));
+  }
+  return isNothing(a) && isNothing(b);
+}
 const text = (kind: number, ...parts: readonly string[]) =>
   bytesOf((out) => {
     out.u(kind);
@@ -240,12 +265,11 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
   const program = compileProgram(options.plugins ?? []);
   const seats = new Map<string, Seat<G>>();
   const projections = new Map<string, Projection<G>>();
-  let projectionSeq = 0;
   let isClosed = false;
   let mayHaveProposals = Boolean(options.saved);
-  let currentOp: AuthorityOp | null = null;
   let probeMode = false;
-  let approvedOp: AuthorityOp | null = null;
+  /** `admit` has let the edit at hand in. */
+  let isApproved = false;
   let queue: Promise<void> = Promise.resolve();
   let inFlight = 0;
   const enqueue = (run: () => Promise<void> | void): Promise<void> => {
@@ -258,6 +282,8 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
   };
   interface TrackedEdit {
     readonly edit: RoomEdit<G>;
+    /** Why it is refused, when that is not about what its writer may do. */
+    refusal?: string;
     prepareCommit(): void;
     markCommitted(): void;
   }
@@ -278,7 +304,7 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
     seat: Seat<G>,
     change: Change,
     doc: Doc,
-    op: AuthorityOp | null
+    proposed: () => Doc
   ): TrackedEdit => {
     const { grant, user, writer } = seat;
     const order = authority.order + 1;
@@ -302,28 +328,7 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
         return beforeProposedCache;
       },
       get proposedDoc(): Doc {
-        if (proposedDocCache !== null) return proposedDocCache;
-        if (committed) {
-          proposedDocCache =
-            authority.order === order ? authority.proposedDoc : doc;
-          return proposedDocCache;
-        }
-        if (!op) {
-          proposedDocCache = authority.proposedDoc;
-          return proposedDocCache;
-        }
-        const shadow = new Authority({
-          program,
-          room: name,
-          value: EMPTY,
-          saved: readSnapshotImage(authority),
-          epoch: '',
-        });
-        const verdict = shadow.submit(writer, op);
-        proposedDocCache =
-          verdict.status === 'applied'
-            ? shadow.proposedDoc
-            : authority.proposedDoc;
+        proposedDocCache ??= proposed();
         return proposedDocCache;
       },
     };
@@ -336,10 +341,6 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
       },
       markCommitted() {
         committed = true;
-        if (hasProposalEffect(change)) mayHaveProposals = true;
-        if (hasProposals && onEdit && store && proposedDocCache === null) {
-          proposedDocCache = authority.proposedDoc;
-        }
       },
     };
   };
@@ -347,18 +348,25 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
     {
       ...options,
       program,
-      authorize(writer, change, doc) {
+      authorize(writer, change, doc, proposed) {
+        mayHaveProposals ||= hasProposalEffect(change);
         const seat = seats.get(writer);
-        if (!seat) return isCopy;
-        if (approvedOp !== null && approvedOp === currentOp) {
-          return true;
+        if (!seat) {
+          if (!isCopy || !allow) return isCopy;
+          const made = makeTrackedEdit(seatOf(writer), change, doc, proposed);
+          return allow(made.edit);
         }
-        const made = makeTrackedEdit(seat, change, doc, currentOp);
+        if (isApproved) return true;
+        const made = makeTrackedEdit(seat, change, doc, proposed);
         tracked = made;
         const allowed =
           (!seat.grant || isAllowed(seat.grant, change)) &&
           allow?.(made.edit) !== false;
         if (!allowed) return false;
+        if (hides(seat, () => textsOf(made.edit))) {
+          made.refusal = 'redacted';
+          return false;
+        }
         if (probeMode) {
           probedEdit = made;
           return false;
@@ -376,25 +384,51 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
   let floorAt = now();
 
   const isRedacted = (grant: G | null): grant is G =>
-    Boolean(projectRead && grant?.access === 'read');
+    Boolean(
+      projectRead && (grant?.access === 'read' || grant?.access === 'comment')
+    );
+  /** Whether a grant gets the document itself without the right to see all of it. */
+  const isGuarded = (grant: G | null): grant is G =>
+    Boolean(
+      projectRead &&
+      (grant?.access === 'suggest' ||
+        (grant?.access === 'edit' && grant.decide === false))
+    );
   const normalizeProjected = (
     projected: ProjectedRoomDocument
   ): DocumentJSON => {
     const doc = projected as unknown as DocumentJSON;
     return doc.children.length > 0 ? doc : { ...doc, children: EMPTY.children };
   };
-  const openProjectionAuthority = (
-    projected: DocumentJSON,
-    key: string
-  ): Authority => {
-    projectionSeq += 1;
-    return new Authority({
+  const openProjectionAuthority = (projected: DocumentJSON): Authority =>
+    new Authority({
       program,
       room: name,
       value: projected,
-      epoch: `${authority.identity.epoch}:read:${key}:${projectionSeq}`,
+      epoch: crypto.randomUUID(),
       authorize: () => false,
     });
+  /** What a connection that can edit reads in a document: what is in it, and what is suggested. */
+  const textsOf = (at: Pick<Room, 'doc' | 'proposedDoc'>) => [
+    at.doc.toJSON(),
+    ...(mayHaveProposals ? [at.proposedDoc.toJSON()] : []),
+  ];
+  /** Whether a guarded connection would get something with these documents that it may not see. */
+  const hides = (
+    { grant, writer }: Seat<G>,
+    documents: () => Iterable<DocumentJSON>
+  ): boolean => {
+    if (!projectRead || !isGuarded(grant)) return false;
+    try {
+      for (const value of documents()) {
+        const seen = normalizeProjected(projectRead(value, grant));
+        if (!isSame(seen, value)) return true;
+      }
+      return false;
+    } catch (error) {
+      options.onError?.(error, writer);
+      return true;
+    }
   };
   const broadcastProjection = (
     projection: Projection<G>,
@@ -405,12 +439,18 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
       if (member.isLive && member !== except) member.box.push(held);
     }
   };
+  /** Everything that a connection needs to go on with a projection it did not have. */
+  const wholeOf = ({ authority: own }: Projection<G>): readonly Held[] => {
+    const { base, after } = own.snapshot();
+    const live = bytesOf((out) => out.u(F.LIVE).u(own.order));
+    return [base, own.names(), after, new Held([live])];
+  };
   const rotateProjection = (
     projection: Projection<G>,
     value: DocumentJSON,
     json: string
   ) => {
-    projection.authority = openProjectionAuthority(value, projection.key);
+    projection.authority = openProjectionAuthority(value);
     projection.json = json;
     for (const member of projection.seats) {
       if (member.isLive) {
@@ -419,15 +459,9 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
         member.from = projection.authority.endOf(member.writer);
       }
     }
-    const { base, after } = projection.authority.snapshot();
-    const names = projection.authority.names();
-    const live = new Held([
-      bytesOf((out) => out.u(F.LIVE).u(projection.authority.order)),
-    ]);
+    const whole = wholeOf(projection);
     for (const member of projection.seats) {
-      if (member.isLive) {
-        member.box.push(base, names, after, live);
-      }
+      if (member.isLive) member.box.push(...whole);
     }
   };
   const projectFor = (
@@ -456,7 +490,7 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
     const created: Projection<G> = {
       key,
       grant,
-      authority: openProjectionAuthority(value, key),
+      authority: openProjectionAuthority(value),
       json,
       seats: new Set([seat]),
     };
@@ -484,13 +518,37 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
       }
     }
   };
-  const broadcastAll = (held: Held, except?: Seat<G>) => {
+  /**
+   * Presence says where in a document somebody is, so only those who have the same document hear of it. Which one that
+   * was is unknown for somebody who left while the room slept, and then all of them hear it.
+   */
+  const tellPresence = (
+    { writer, presence }: Seat<G>,
+    projection: Projection<G> | null | undefined
+  ) => {
+    const held = new Held([text(F.PRESENCE, writer, presence)]);
     for (const seat of seats.values()) {
-      if (seat.isLive && seat !== except) seat.box.push(held);
+      const isWith = projection === undefined || seat.projection === projection;
+      if (seat.isLive && isWith && seat.writer !== writer) seat.box.push(held);
     }
   };
-  function syncProjections() {
-    if (!projectRead || projections.size === 0) return;
+  /** Sends an edit that is in the document to all who may see it. */
+  function publish(seat: Seat<G>, { frame, ack }: Applied) {
+    let texts: DocumentJSON[] | null = null;
+    for (const each of seats.values()) {
+      // The author of an edit was asked about before it came in.
+      if (each === seat || !each.isLive) continue;
+      if (hides(each, () => (texts ??= textsOf(authority)))) {
+        drop(each, CLOSE.forbidden, 'redacted');
+      }
+    }
+    broadcastCanonical(frame, seat);
+    seat.box.push(ack);
+    if (projectRead && projections.size) syncProjections(projectRead);
+  }
+  function syncProjections(
+    project: (value: DocumentJSON, grant: G) => ProjectedRoomDocument
+  ) {
     const current = authority.doc.toJSON();
     for (const projection of [...projections.values()]) {
       if (projection.seats.size === 0) {
@@ -500,7 +558,7 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
       let value: DocumentJSON;
       let json: string;
       try {
-        value = normalizeProjected(projectRead(current, projection.grant));
+        value = normalizeProjected(project(current, projection.grant));
         json = JSON.stringify(value);
       } catch {
         for (const member of [...projection.seats]) {
@@ -528,6 +586,7 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
     }
   }
   function leave(seat: Seat<G>) {
+    const { projection } = seat;
     detachProjection(seat);
     if (!seat.channel) return;
     seat.channel = null;
@@ -536,7 +595,7 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
     seat.left = now();
     if (seats.get(seat.writer) !== seat || !seat.presence) return;
     seat.presence = '';
-    broadcastAll(new Held([text(F.PRESENCE, seat.writer, '')]));
+    tellPresence(seat, projection);
   }
   function drop(seat: Seat<G>, code: number, reason: string) {
     const { channel } = seat;
@@ -608,13 +667,19 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
       seat.from = projAuthority.endOf(seat.writer);
       const live = bytesOf((out) => {
         out.u(F.LIVE).u(projAuthority.order);
-        for (const { writer, presence } of seats.values()) {
+        for (const { writer, presence } of projection.seats) {
           if (presence && writer !== seat.writer) {
             out.u(F.PRESENCE).s(writer).s(presence);
           }
         }
       });
       seat.box.push(new Held([live]));
+      return;
+    }
+    const past = isGuarded(seat.grant) ? pastOf(program, authority) : null;
+    // It gets every edit since the checkpoint, so what somebody has deleted since then counts too.
+    if (past && hides(seat, () => past.documents())) {
+      drop(seat, CLOSE.forbidden, 'redacted');
       return;
     }
     // In a copy, a writer has a number from the first edit on that all copies take.
@@ -624,7 +689,7 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
     else {
       const { base, after } = authority.snapshot();
       // A checkpoint can be older than the latest names.
-      seat.box.push(base, authority.names(), after);
+      seat.box.push(past?.base() ?? base, authority.names(), after);
     }
     // Its edits can be older than this. It says what it has seen after it has sent them.
     seat.seen = 0;
@@ -633,8 +698,8 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
     seat.from = authority.endOf(seat.writer);
     const live = bytesOf((out) => {
       out.u(F.LIVE).u(authority.order);
-      for (const { writer, presence } of seats.values()) {
-        if (presence && writer !== seat.writer) {
+      for (const { writer, presence, projection } of seats.values()) {
+        if (presence && !projection && writer !== seat.writer) {
           out.u(F.PRESENCE).s(writer).s(presence);
         }
       }
@@ -651,19 +716,27 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
       clock < projAuthority.endOf(writer) && clock >= seat.from;
     if (isRepeated || seat.isBlocked) return null;
     const verdict = projAuthority.submit(writer, op);
-    if (verdict.status === 'refused') {
-      const { code } = verdict;
-      if (seat.isBlocked) return code;
-      seat.isBlocked = true;
-      const end = projAuthority.endOf(writer);
-      seat.box.push(
-        new Held([bytesOf((out) => out.u(F.REFUSED).u(end).s(code))])
-      );
-      return code;
-    }
+    if (verdict.status === 'refused') return refuse(seat, verdict.code);
     broadcastProjection(projection, verdict.frame, seat);
     seat.box.push(verdict.ack);
     return null;
+  }
+  /** Tells a client that its edit does not count. The edits after it wait until it has heard that. */
+  function refuse(
+    seat: Seat<G>,
+    reason: string,
+    refused?: TrackedEdit | null
+  ): string {
+    const code = refused?.refusal ?? reason;
+    if (refused) onEditRefused?.(refused.edit, code);
+    if (seat.isBlocked) return code;
+    seat.isBlocked = true;
+    const { authority: own } = seat.projection ?? { authority };
+    const end = own.endOf(seat.writer);
+    seat.box.push(
+      new Held([bytesOf((out) => out.u(F.REFUSED).u(end).s(code))])
+    );
+    return code;
   }
   /** Decides about an edit. The result says why it was refused, or null. */
   function submit(seat: Seat<G>, input: In): string | null {
@@ -678,30 +751,13 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
     if (isRepeated || (seat.isBlocked && !isCopy)) return null;
     seat.seen = Math.max(seat.seen, op.seen);
     takeTracked();
-    currentOp = op;
-    let verdict: AuthorityVerdict;
-    try {
-      verdict = authority.submit(writer, op);
-    } finally {
-      currentOp = null;
-    }
+    const verdict = authority.submit(writer, op);
     if (verdict.status === 'refused') {
-      const refused = takeTracked();
-      const { code } = verdict;
-      if (refused) onEditRefused?.(refused.edit, code);
-      if (seat.isBlocked) return code;
-      seat.isBlocked = true;
-      const end = authority.endOf(writer);
-      seat.box.push(
-        new Held([bytesOf((out) => out.u(F.REFUSED).u(end).s(code))])
-      );
-      return code;
+      return refuse(seat, verdict.code, takeTracked());
     }
     const made = takeTracked();
     made?.markCommitted();
-    broadcastCanonical(verdict.frame, seat);
-    seat.box.push(verdict.ack);
-    syncProjections();
+    publish(seat, verdict);
     if (made && onEdit) {
       if (store) {
         store.saved().then(
@@ -724,19 +780,8 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
     seat.seen = Math.max(seat.seen, op.seen);
     if (!op.acts.length) {
       const verdict = authority.submit(writer, op);
-      if (verdict.status === 'refused') {
-        const { code } = verdict;
-        if (seat.isBlocked) return code;
-        seat.isBlocked = true;
-        const end = authority.endOf(writer);
-        seat.box.push(
-          new Held([bytesOf((out) => out.u(F.REFUSED).u(end).s(code))])
-        );
-        return code;
-      }
-      broadcastCanonical(verdict.frame, seat);
-      seat.box.push(verdict.ack);
-      syncProjections();
+      if (verdict.status === 'refused') return refuse(seat, verdict.code);
+      publish(seat, verdict);
       settle(writer);
       return null;
     }
@@ -744,27 +789,18 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
     takeTracked();
     takeProbed();
     probeMode = true;
-    currentOp = op;
     let probeVerdict: AuthorityVerdict;
     try {
       probeVerdict = authority.submit(writer, op);
     } finally {
       probeMode = false;
-      currentOp = null;
     }
     const candidate = takeProbed();
     const refused = takeTracked();
     if (!candidate) {
       const code =
         probeVerdict.status === 'refused' ? probeVerdict.code : 'unauthorized';
-      if (refused) onEditRefused?.(refused.edit, code);
-      if (seat.isBlocked) return code;
-      seat.isBlocked = true;
-      const end = authority.endOf(writer);
-      seat.box.push(
-        new Held([bytesOf((out) => out.u(F.REFUSED).u(end).s(code))])
-      );
-      return code;
+      return refuse(seat, code, refused);
     }
 
     let isAdmitted = false;
@@ -777,42 +813,21 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
     if (isClosed || seats.get(writer) !== seat || !isOpen(seat)) {
       return null;
     }
-    if (!isAdmitted) {
-      onEditRefused?.(candidate.edit, 'unauthorized');
-      if (seat.isBlocked) return 'unauthorized';
-      seat.isBlocked = true;
-      const end = authority.endOf(writer);
-      seat.box.push(
-        new Held([bytesOf((out) => out.u(F.REFUSED).u(end).s('unauthorized'))])
-      );
-      return 'unauthorized';
-    }
+    if (!isAdmitted) return refuse(seat, 'unauthorized', candidate);
 
     candidate.prepareCommit();
-    approvedOp = op;
-    currentOp = op;
+    isApproved = true;
     let verdict: AuthorityVerdict;
     try {
       verdict = authority.submit(writer, op);
     } finally {
-      approvedOp = null;
-      currentOp = null;
+      isApproved = false;
     }
     if (verdict.status === 'refused') {
-      const { code } = verdict;
-      onEditRefused?.(candidate.edit, code);
-      if (seat.isBlocked) return code;
-      seat.isBlocked = true;
-      const end = authority.endOf(writer);
-      seat.box.push(
-        new Held([bytesOf((out) => out.u(F.REFUSED).u(end).s(code))])
-      );
-      return code;
+      return refuse(seat, verdict.code, candidate);
     }
     candidate.markCommitted();
-    broadcastCanonical(verdict.frame, seat);
-    seat.box.push(verdict.ack);
-    syncProjections();
+    publish(seat, verdict);
     if (onEdit) {
       if (store) {
         try {
@@ -830,10 +845,7 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
   }
   function hear(seat: Seat<G>, input: In) {
     seat.presence = input.s();
-    broadcastAll(
-      new Held([text(F.PRESENCE, seat.writer, seat.presence)]),
-      seat
-    );
+    tellPresence(seat, seat.projection);
   }
   function handle(seat: Seat<G>, input: In) {
     const kind = input.u();
@@ -955,6 +967,8 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
           if (known) {
             broadcastProjection(projection, projection.authority.name(writer));
             seat.from = projection.authority.endOf(writer);
+            // The room has slept since, and nobody has kept the projection that this connection had.
+            seat.box = [...wholeOf(projection)];
           }
         } catch {
           throw new SyncRefusalError(CLOSE.forbidden, 'revoked');
@@ -963,6 +977,7 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
       if (last) drop(last, CLOSE.replaced, 'replaced');
       seats.set(writer, seat);
       if (grant && !known) channel.tell(grantText(grant));
+      if (known) flush();
       return {
         get presence() {
           return seat.presence;
@@ -976,7 +991,7 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
                 return undefined;
               }
               const input = new In(bytes);
-              while (input.more) handle(seat, input);
+              while (input.more && seat.channel) handle(seat, input);
             } catch (error) {
               // What it sent before that in the same message counts.
               drop(seat, CLOSE.restart, 'malformed');
@@ -1055,9 +1070,12 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
         seats.set(writer, seat);
         hear(seat, input);
       } else {
-        // Others can know a writer that this room does not, because the room is younger than their connections.
         seats.delete(writer);
-        broadcastAll(new Held([text(F.PRESENCE, writer, '')]));
+        if (!known) tellPresence(seatOf(writer), undefined);
+        else if (known.presence) {
+          known.presence = '';
+          tellPresence(known, known.projection);
+        }
       }
       flush();
     },

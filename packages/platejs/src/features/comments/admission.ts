@@ -25,9 +25,7 @@ export const isPlainRecord = (
 
 export const cloneJsonValue = <T>(value: T): T => {
   if (value === null || typeof value !== 'object') return value;
-  if (Array.isArray(value)) {
-    return value.map((item) => cloneJsonValue(item)) as unknown as T;
-  }
+  if (Array.isArray(value)) return value.map(cloneJsonValue) as unknown as T;
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(value)) {
     if (v !== undefined) out[k] = cloneJsonValue(v);
@@ -37,27 +35,24 @@ export const cloneJsonValue = <T>(value: T): T => {
 
 export const sameJsonValue = (a: unknown, b: unknown): boolean => {
   if (Object.is(a, b)) return true;
-  if (
-    typeof a !== 'object' ||
-    a === null ||
-    typeof b !== 'object' ||
-    b === null
-  ) {
-    return false;
-  }
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
   if (Array.isArray(a) || Array.isArray(b)) {
-    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
-      return false;
-    }
-    return a.every((item, idx) => sameJsonValue(item, b[idx]));
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((item, idx) => sameJsonValue(item, b[idx]))
+    );
   }
   const recA = a as Record<string, unknown>;
   const recB = b as Record<string, unknown>;
   const keysA = Object.keys(recA).filter((k) => recA[k] !== undefined);
   const keysB = Object.keys(recB).filter((k) => recB[k] !== undefined);
-  if (keysA.length !== keysB.length) return false;
-  return keysA.every(
-    (k) => Object.hasOwn(recB, k) && sameJsonValue(recA[k], recB[k])
+  return (
+    keysA.length === keysB.length &&
+    keysA.every(
+      (k) => Object.hasOwn(recB, k) && sameJsonValue(recA[k], recB[k])
+    )
   );
 };
 
@@ -73,9 +68,7 @@ export const isPlainJsonValue = (
     return true;
   }
   if (typeof value === 'number') return Number.isFinite(value);
-  if (typeof value !== 'object') return false;
-  if (seen.has(value)) return false;
-
+  if (typeof value !== 'object' || seen.has(value)) return false;
   seen.add(value);
   try {
     if (Array.isArray(value)) {
@@ -93,12 +86,9 @@ export const isPlainJsonValue = (
     }
     const proto = Object.getPrototypeOf(value);
     if (proto !== Object.prototype && proto !== null) return false;
-    for (const desc of Object.values(Object.getOwnPropertyDescriptors(value))) {
-      if (!('value' in desc) || !isPlainJsonValue(desc.value, seen)) {
-        return false;
-      }
-    }
-    return true;
+    return Object.values(Object.getOwnPropertyDescriptors(value)).every(
+      (desc) => 'value' in desc && isPlainJsonValue(desc.value, seen)
+    );
   } finally {
     seen.delete(value);
   }
@@ -131,31 +121,28 @@ export function snapshotThread(thread: CommentThread): CommentThread {
   });
 }
 
-export function normalizeCommentBody(
+export const normalizeCommentBody = (
   body: CommentBodyValue | string
-): CommentBodyValue {
-  if (typeof body === 'string') {
-    return [{ children: [{ text: body }], type: 'paragraph' }];
-  }
-  return cloneJsonValue(body);
-}
+): CommentBodyValue =>
+  typeof body === 'string'
+    ? [{ children: [{ text: body }], type: 'paragraph' }]
+    : cloneJsonValue(body);
 
 const nodePlainText = (node: unknown): string => {
   if (!node || typeof node !== 'object') return '';
   if (typeof (node as { text?: unknown }).text === 'string') {
     return (node as { text: string }).text;
   }
-  if ('children' in node && Array.isArray((node as ElementNode).children)) {
-    return (node as ElementNode).children.map(nodePlainText).join('');
-  }
-  return '';
+  return 'children' in node && Array.isArray((node as ElementNode).children)
+    ? (node as ElementNode).children.map(nodePlainText).join('')
+    : '';
 };
 
 /** Extracts plain newline-joined text from a comment body string or node array. */
-export function getCommentBodyText(body: string | readonly unknown[]): string {
-  if (typeof body === 'string') return body;
-  return body.map(nodePlainText).join('\n');
-}
+export const getCommentBodyText = (
+  body: string | readonly unknown[]
+): string =>
+  typeof body === 'string' ? body : body.map(nodePlainText).join('\n');
 
 /** Type guard checking whether a comment body consists of non-empty plain paragraphs. */
 export function isPlainCommentBody(body: unknown): body is CommentBodyValue {
@@ -171,13 +158,13 @@ export function isPlainCommentBody(body: unknown): body is CommentBodyValue {
   );
 }
 
+export const isCommentId = (value: unknown): value is string =>
+  typeof value === 'string' && value.length > 0;
+
 function isValidCommentTarget(value: unknown): value is CommentTarget {
   if (!isPlainRecord(value)) return false;
-  if (value.type === 'range') return true;
   return (
-    value.type === 'change' &&
-    typeof value.id === 'string' &&
-    value.id.length > 0
+    value.type === 'range' || (value.type === 'change' && isCommentId(value.id))
   );
 }
 
@@ -186,104 +173,71 @@ const isIsoTimestamp = (value: unknown): value is string =>
   /^\d{4}-\d{2}-\d{2}T/.test(value) &&
   Number.isFinite(Date.parse(value));
 
-const isValidVersion = (value: unknown): value is number =>
+export const isValidCommentVersion = (value: unknown): value is number =>
   typeof value === 'number' &&
   Number.isSafeInteger(value) &&
   value >= 0 &&
   value < Number.MAX_SAFE_INTEGER;
 
-const isValidCommentNodeList = (nodes: unknown): boolean => {
-  if (!Array.isArray(nodes) || nodes.length === 0) return false;
-  for (const node of nodes) {
-    if (!isPlainRecord(node)) return false;
-    if (typeof node.text === 'string') continue;
-    if (typeof node.type === 'string' && Array.isArray(node.children)) {
-      if (!isValidCommentNodeList(node.children)) return false;
-      continue;
-    }
-    return false;
-  }
-  return true;
-};
+const isValidCommentNodeList = (nodes: unknown): boolean =>
+  Array.isArray(nodes) &&
+  nodes.length > 0 &&
+  nodes.every(
+    (node) =>
+      isPlainRecord(node) &&
+      (typeof node.text === 'string' ||
+        (typeof node.type === 'string' &&
+          Array.isArray(node.children) &&
+          isValidCommentNodeList(node.children)))
+  );
 
-export const hasCommentBodyText = (nodes: readonly unknown[]): boolean => {
-  for (const node of nodes) {
-    if (!isPlainRecord(node)) continue;
-    if (typeof node.text === 'string' && node.text.trim().length > 0) {
-      return true;
-    }
-    if (typeof node.ref === 'string' && node.ref.trim().length > 0) {
-      return true;
-    }
-    if (Array.isArray(node.children) && hasCommentBodyText(node.children)) {
-      return true;
-    }
-  }
-  return false;
-};
+export const hasCommentBodyText = (nodes: readonly unknown[]): boolean =>
+  nodes.some(
+    (node) =>
+      isPlainRecord(node) &&
+      ((typeof node.text === 'string' && node.text.trim().length > 0) ||
+        (typeof node.ref === 'string' && node.ref.trim().length > 0) ||
+        (Array.isArray(node.children) && hasCommentBodyText(node.children)))
+  );
 
 const isValidStrictCommentTarget = (value: unknown): value is CommentTarget => {
   if (!isPlainRecord(value)) return false;
-  if (value.type === 'range') {
-    return Object.keys(value).length === 1;
-  }
-  if (value.type !== 'change') return false;
-  if (typeof value.id !== 'string' || value.id.length === 0) return false;
-  for (const key of Object.keys(value)) {
-    if (
-      key !== 'type' &&
-      key !== 'id' &&
-      key !== 'incarnation' &&
-      key !== 'members'
-    ) {
-      return false;
-    }
-  }
+  if (value.type === 'range') return Object.keys(value).length === 1;
+  if (value.type !== 'change' || !isCommentId(value.id)) return false;
   if (
-    value.incarnation !== undefined &&
-    (typeof value.incarnation !== 'string' || value.incarnation.length === 0)
+    Object.keys(value).some(
+      (k) =>
+        k !== 'type' && k !== 'id' && k !== 'incarnation' && k !== 'members'
+    ) ||
+    (value.incarnation !== undefined && !isCommentId(value.incarnation))
   ) {
     return false;
   }
-  if (value.members !== undefined) {
-    if (!Array.isArray(value.members)) return false;
-    for (const member of value.members) {
-      if (
-        !isPlainRecord(member) ||
-        typeof member.id !== 'string' ||
-        member.id.length === 0
-      ) {
-        return false;
-      }
-      for (const key of Object.keys(member)) {
-        if (key !== 'id' && key !== 'incarnations') return false;
-      }
-      if (
-        member.incarnations !== undefined &&
-        (!Array.isArray(member.incarnations) ||
-          !member.incarnations.every(
-            (inc) => typeof inc === 'string' && inc.length > 0
-          ))
-      ) {
-        return false;
-      }
-    }
-  }
-  return true;
+  return (
+    value.members === undefined ||
+    (Array.isArray(value.members) &&
+      value.members.every(
+        (m) =>
+          isPlainRecord(m) &&
+          isCommentId(m.id) &&
+          Object.keys(m).every((k) => k === 'id' || k === 'incarnations') &&
+          (m.incarnations === undefined ||
+            (Array.isArray(m.incarnations) &&
+              m.incarnations.every(isCommentId)))
+      ))
+  );
 };
 
 export const isAdmissibleInitialThread = (
   value: unknown
 ): value is CommentThread => {
-  if (!isPlainRecord(value)) return false;
   if (
-    typeof value.id !== 'string' ||
-    value.id.length === 0 ||
-    typeof value.userId !== 'string' ||
-    value.userId.length === 0 ||
+    !isPlainRecord(value) ||
+    !isCommentId(value.id) ||
+    !isCommentId(value.userId) ||
     !isIsoTimestamp(value.createdAt) ||
     typeof value.excerpt !== 'string' ||
-    (value.version !== undefined && !isValidVersion(value.version)) ||
+    (value.version !== undefined && !isValidCommentVersion(value.version)) ||
     !isValidStrictCommentTarget(value.target) ||
     (value.data !== undefined &&
       value.data !== null &&
@@ -293,8 +247,7 @@ export const isAdmissibleInitialThread = (
         (value.resolution.resolvedAt !== null &&
           !isIsoTimestamp(value.resolution.resolvedAt)) ||
         (value.resolution.userId !== null &&
-          (typeof value.resolution.userId !== 'string' ||
-            value.resolution.userId.length === 0)))) ||
+          !isCommentId(value.resolution.userId)))) ||
     !Array.isArray(value.messages) ||
     value.messages.length === 0
   ) {
@@ -304,11 +257,9 @@ export const isAdmissibleInitialThread = (
   for (const msg of value.messages) {
     if (
       !isPlainRecord(msg) ||
-      typeof msg.id !== 'string' ||
-      msg.id.length === 0 ||
+      !isCommentId(msg.id) ||
       seenMsgIds.has(msg.id) ||
-      typeof msg.userId !== 'string' ||
-      msg.userId.length === 0 ||
+      !isCommentId(msg.userId) ||
       !isIsoTimestamp(msg.createdAt) ||
       (msg.editedAt !== undefined && !isIsoTimestamp(msg.editedAt)) ||
       (msg.data !== undefined &&
@@ -326,39 +277,30 @@ export const isAdmissibleInitialThread = (
 
 const isValidCommentAnchorEndpoint = (ep: unknown): boolean =>
   isPlainRecord(ep) &&
-  typeof ep.elementId === 'string' &&
-  ep.elementId.length > 0 &&
+  isCommentId(ep.elementId) &&
   typeof ep.offset === 'number' &&
   Number.isSafeInteger(ep.offset) &&
   ep.offset >= 0;
 
-export const isValidCommentAnchor = (
-  value: unknown
-): value is CommentAnchor => {
-  if (!isPlainRecord(value)) return false;
-  return (
-    isValidCommentAnchorEndpoint(value.start) &&
-    isValidCommentAnchorEndpoint(value.end) &&
-    isPlainRecord(value.quote) &&
-    typeof value.quote.exact === 'string' &&
-    (value.quote.prefix === undefined ||
-      typeof value.quote.prefix === 'string') &&
-    (value.quote.suffix === undefined ||
-      typeof value.quote.suffix === 'string') &&
-    (value.revision === undefined ||
-      (typeof value.revision === 'string' && value.revision.length > 0)) &&
-    (value.root === undefined ||
-      (typeof value.root === 'string' && value.root.length > 0))
-  );
-};
+export const isValidCommentAnchor = (value: unknown): value is CommentAnchor =>
+  isPlainRecord(value) &&
+  isValidCommentAnchorEndpoint(value.start) &&
+  isValidCommentAnchorEndpoint(value.end) &&
+  isPlainRecord(value.quote) &&
+  typeof value.quote.exact === 'string' &&
+  (value.quote.prefix === undefined ||
+    typeof value.quote.prefix === 'string') &&
+  (value.quote.suffix === undefined ||
+    typeof value.quote.suffix === 'string') &&
+  (value.revision === undefined || isCommentId(value.revision)) &&
+  (value.root === undefined || isCommentId(value.root));
 
 /** Type guard validating the required shape of a CommentThread object. */
 export function isValidCommentThread(value: unknown): value is CommentThread {
   if (!value || typeof value !== 'object') return false;
   const rec = value as Record<string, unknown>;
   return (
-    typeof rec.id === 'string' &&
-    rec.id.length > 0 &&
+    isCommentId(rec.id) &&
     Array.isArray(rec.messages) &&
     isValidCommentTarget(rec.target)
   );

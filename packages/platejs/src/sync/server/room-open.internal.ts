@@ -1,8 +1,12 @@
 import type { Change, Doc, DocumentJSON, Program } from '../../core/types';
+import { readParts } from '../../kernel/log/journal';
+import { pastOf as openPast } from '../../kernel/log/past';
 import { THREADS } from '../access';
 import {
   Authority,
   BadBytesError,
+  bytesOf,
+  frames as F,
   Held,
   type Image,
   In,
@@ -23,22 +27,28 @@ export const hasProposalEffect = (change: Change): boolean =>
     ({ key }) => key === 'propose' || key === 'decide' || key === 'switch'
   );
 
-export function readSnapshotImage(authority: Authority): Image {
+/** What a copy that loads the room now gets to know of its past. */
+export function pastOf(program: Program, authority: Authority) {
   const { base, after } = authority.snapshot();
-  const [baseFrame] = Held.open([base]);
-  if (!baseFrame) throw new BadBytesError('Missing snapshot base');
-  const input = new In(baseFrame);
+  const [bytes] = Held.open([base]);
+  if (!bytes) throw new BadBytesError('Missing snapshot base');
+  const input = new In(bytes);
   input.u();
-  const head = input.raw(input.u()).slice();
-  const parts = new Map<number, Uint8Array>();
-  for (let count = input.u(); count; count -= 1) {
-    const id = input.u();
-    parts.set(id, input.raw(input.u()));
-  }
+  const image = readParts(input);
+  const past = openPast(program, {
+    ...image,
+    log: Held.open([authority.names(), after]),
+  });
   return {
-    head,
-    parts,
-    log: [...Held.open([authority.names()]), ...Held.open([after])],
+    documents: past.documents,
+    base: () =>
+      new Held([
+        bytesOf((out) => {
+          const pages = past.pages();
+          out.u(F.BASE).u(image.head.length).raw(image.head).u(pages.size);
+          for (const [id, page] of pages) out.u(id).u(page.length).raw(page);
+        }),
+      ]),
   };
 }
 
@@ -56,7 +66,12 @@ function withoutPlaces(value: DocumentJSON): DocumentJSON {
 }
 
 export type RoomOpening = Readonly<{
-  authorize: (writer: string, change: Change, next: Doc) => boolean;
+  authorize: (
+    writer: string,
+    change: Change,
+    next: Doc,
+    proposed: () => Doc
+  ) => boolean;
   epoch?: string | undefined;
   migrate?: ((value: DocumentJSON) => DocumentJSON) | undefined;
   onLost: (error: StoreError) => void;
@@ -81,21 +96,19 @@ export function openAuthority(
   saved: Image | null
 ): Authority {
   const shared = { program, room, authorize, onLost };
-  const start = (first: DocumentJSON, into?: Store) =>
-    new Authority({
-      ...shared,
-      value: first,
-      store: into,
-      epoch: epoch ?? crypto.randomUUID(),
-    });
+  const start = (
+    first: DocumentJSON,
+    into?: Store,
+    name: string = crypto.randomUUID()
+  ) => new Authority({ ...shared, value: first, store: into, epoch: name });
   // A room has no undo history, so that place in its store is free for what its schema can hold.
   const history = describeSchema(program);
-  const startOver = (first: DocumentJSON) => {
-    const authority = start(withoutPlaces(first), store);
+  const startOver = (first: DocumentJSON, name?: string) => {
+    const authority = start(withoutPlaces(first), store, name);
     store?.write({ history });
     return authority;
   };
-  if (!saved) return startOver(value);
+  if (!saved) return startOver(value, epoch);
   const label = labelOf(saved);
   if (label.room !== room) {
     throw new Error(`The store belongs to the room "${label.room}"`);
@@ -147,5 +160,6 @@ export function openAuthority(
       { cause }
     );
   }
+  // The host can have named an earlier document like this one, and places in that would then be looked up here.
   return startOver(migrate(old));
 }
