@@ -212,10 +212,10 @@
           "items": [
             {
               "id": "BRD-11",
-              "text": "Lines up with the nearest edge or center, or spaces evenly beside the nearest neighbors, as a scan of the shapes on screen finds"
+              "text": "Spatial snapBoundsMove and snapBoundsResize handle alignment, equal gaps, center/ratio resize, and bounded queries"
             }
           ],
-          "title": "SnapMove"
+          "title": "Board native sync, invariants, and hot paths"
         },
         {
           "items": [

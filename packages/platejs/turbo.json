@@ -4079,6 +4079,7 @@
       "dependsOn": [
         "source-hash:partition:labs-board-react",
         "source-hash:partition:media",
+        "source-hash:partition:sync-server",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
