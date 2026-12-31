@@ -108,6 +108,7 @@ const WWW_LIST_SPECS = wwwShardSpecs('list');
 export const steps = [
   {
     name: 'lint',
+    lane: 'non-gating',
     quick: true,
     run: 'pnpm exec bun fmt --no-script --disable-nested-config --check .',
     fix: 'pnpm lint:fix',
@@ -120,6 +121,7 @@ export const steps = [
   },
   {
     name: 'lint-type-aware',
+    lane: 'non-gating',
     cores: 8,
     reads: [
       'packages/platejs/dist',
@@ -142,6 +144,7 @@ export const steps = [
   },
   {
     name: 'lint-baseline',
+    lane: 'non-gating',
     quick: true,
     run: 'node tooling/oxlint/plate-baseline.mjs --check',
     scopedRun: 'node tooling/oxlint/plate-baseline.mjs --check --files',
@@ -157,6 +160,7 @@ export const steps = [
   {
     name: 'typecheck',
     land: true,
+    lane: 'shared',
     quick: true,
     cores: 3,
     run: 'pnpm typecheck && node tooling/scripts/check-source-declaration-leaks.mjs',
@@ -174,6 +178,7 @@ export const steps = [
     // tsc reads the route types in the ignored apps/browser-harness/.next/types, so the
     // step clears stale route types and writes them from the app's source first.
     name: 'browser-harness-typecheck',
+    lane: 'packages',
     quick: true,
     holds: ['apps/browser-harness/.next'],
     run: 'pnpm exec rimraf apps/browser-harness/.next/types && pnpm --filter browser-harness exec next typegen && pnpm --filter browser-harness typecheck',
@@ -186,6 +191,7 @@ export const steps = [
   },
   {
     name: 'device-typecheck',
+    lane: 'packages',
     quick: true,
     private: true,
     run: 'pnpm --filter browser-harness typecheck:device',
@@ -197,6 +203,7 @@ export const steps = [
   },
   {
     name: 'type-tests',
+    lane: 'packages',
     quick: true,
     private: true,
     run: 'pnpm test:types',
@@ -209,6 +216,7 @@ export const steps = [
   },
   {
     name: 'test',
+    lane: 'non-gating',
     cores: 6,
     holds: ['apps/www/.source'],
     private: true,
@@ -218,6 +226,7 @@ export const steps = [
   },
   ...TEST_SLOW_SHARDS.map((shard) => ({
     name: shard.name,
+    lane: shard.name === 'test-slow-www' ? 'www' : 'non-gating',
     cores: shard.cores,
     ...(shard.after?.length > 0 ? { after: shard.after } : {}),
     ...(shard.holds.length > 0 ? { holds: shard.holds } : {}),
@@ -232,6 +241,7 @@ export const steps = [
   })),
   {
     name: 'kernel-browser-gauntlet',
+    lane: 'packages',
     cores: 4,
     private: true,
     run: 'node tooling/gauntlet/kernel/browser/run.mjs',
@@ -254,12 +264,16 @@ export const steps = [
   ...[
     {
       name: 'www-tokens-browser',
+      lane: 'www',
+      optIn: '--browser',
       cores: 4,
       run: `node apps/www/scripts/run-www-browser.mjs chromium --fully-parallel --workers=4 ${WWW_TOKENS_SPECS.join(' ')}`,
       files: wwwShardFiles('tokens'),
     },
     {
       name: 'www-focus-browser',
+      lane: 'www',
+      optIn: '--browser',
       cores: 8,
       private: true,
       run: `node apps/www/scripts/run-www-browser.mjs firefox,chromium --fully-parallel --workers=8 ${WWW_FOCUS_SPECS.join(' ')}`,
@@ -270,6 +284,8 @@ export const steps = [
     },
     {
       name: 'www-mobile-browser',
+      lane: 'www',
+      optIn: '--browser',
       cores: 8,
       private: true,
       run: `node apps/www/scripts/run-www-browser.mjs chromium --fully-parallel --workers=8 ${WWW_MOBILE_SPECS.join(' ')}`,
@@ -280,6 +296,8 @@ export const steps = [
     },
     {
       name: 'www-list-browser',
+      lane: 'www',
+      optIn: '--browser',
       cores: 6,
       private: true,
       run: `pnpm --filter www exec node scripts/run-www-browser.mjs chromium --fully-parallel --workers=6 ${WWW_LIST_SPECS.join(' ')}`,
@@ -308,6 +326,8 @@ export const steps = [
     },
     {
       name: 'www-editor-browser',
+      lane: 'www',
+      optIn: '--browser',
       cores: 14,
       private: true,
       run: `pnpm --filter www exec node scripts/run-www-browser.mjs chromium --fully-parallel --workers=14 ${WWW_EDITOR_SPECS.join(' ')}`,
@@ -320,6 +340,8 @@ export const steps = [
     },
     {
       name: 'www-clipboard-browser',
+      lane: 'www',
+      optIn: '--browser',
       cores: 8,
       private: true,
       run: `node apps/www/scripts/run-www-browser.mjs chromium --fully-parallel --workers=8 ${WWW_CLIPBOARD_SPECS.join(' ')}`,
@@ -332,6 +354,7 @@ export const steps = [
     },
   ].map(({ affected, files = [], ...step }) => ({
     ...step,
+    lane: 'www',
     reads: WWW_BROWSER_DEV_MODE
       ? ['packages/platejs/dist']
       : [
@@ -356,6 +379,7 @@ export const steps = [
   })),
   ...PLATEJS_TEST_SHARDS.map((shard) => ({
     name: shard.name,
+    lane: 'packages',
     cores: shard.cores,
     private: true,
     run: platejsShardCommand(shard, shard.cores),
@@ -365,6 +389,7 @@ export const steps = [
   })),
   {
     name: 'package-tests',
+    lane: 'packages',
     partOf: [...PLATEJS_TEST_SHARD_NAMES],
     onlyAffectedFiles: true,
     cores: 2,

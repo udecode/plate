@@ -90,12 +90,29 @@ export const checkBrowserTestImports = ({ files, fix = false, root }) => {
 };
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const fix = process.argv.includes('--fix');
+  const argv = process.argv.slice(2);
+  const fix = argv.includes('--fix');
+  const filesIdx = argv.indexOf('--files');
+  const scopedFiles =
+    filesIdx === -1
+      ? null
+      : argv.slice(filesIdx + 1).filter((arg) => !arg.startsWith('--'));
   const root = path.resolve(import.meta.dirname, '../..');
-  const files = trackedFiles(root, {
-    pathspecs: FOLDERS,
-    untracked: true,
-  }).filter((file) => SOURCE_FILE.test(file));
+  const inWatchedFolder = (file) =>
+    FOLDERS.some((folder) => file === folder || file.startsWith(`${folder}/`));
+  const files = scopedFiles
+    ? scopedFiles
+        .filter(
+          (file) =>
+            SOURCE_FILE.test(file) &&
+            inWatchedFolder(file) &&
+            existsSync(path.join(root, file))
+        )
+        .sort((a, b) => a.localeCompare(b))
+    : trackedFiles(root, {
+        pathspecs: FOLDERS,
+        untracked: true,
+      }).filter((file) => SOURCE_FILE.test(file));
   const specFiles = files.filter((file) => SPEC_FILE.test(file));
 
   const { moved, problems: importProblems } = checkBrowserTestImports({
@@ -137,7 +154,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   }
 
   const { problems: collectionProblems, results } =
-    await checkPlaywrightCollection({ root });
+    await checkPlaywrightCollection({ root, scopedFiles });
 
   if (collectionProblems.length > 0) {
     console.error(collectionProblems.join('\n'));

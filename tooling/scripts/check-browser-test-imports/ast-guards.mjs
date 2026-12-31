@@ -18,7 +18,10 @@ const isPlateRuntimePackage = (node) =>
 const plateRuntimeProblem = (specifier) =>
   `a runtime import of ${specifier}; use import type / export type or define wire constants locally so Playwright's Babel loader never compiles raw platejs source`;
 
+const PLATE_TOKEN_RE = /\b(?:platejs|plitejs)\b/u;
+
 export const findRuntimePlateImports = (fileName, text) => {
+  if (!PLATE_TOKEN_RE.test(text)) return [];
   const file = ts.createSourceFile(
     fileName,
     text,

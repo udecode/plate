@@ -3,6 +3,7 @@ import { PRIVATE_FILES_INPUTS, touches } from './affected.mjs';
 export const createDocsGovernanceSteps = ({ isContractProofScanFile }) => [
   {
     name: 'doc-code-typecheck',
+    lane: 'www',
     run: 'node tooling/scripts/check-doc-code-typecheck.mjs',
     fix: 'Fix the flagged doc/skill code fence errors (or shrink tooling/config/doc-code-typecheck-baseline.json with node tooling/scripts/check-doc-code-typecheck.mjs --lower)',
     invariant:
@@ -37,7 +38,8 @@ export const createDocsGovernanceSteps = ({ isContractProofScanFile }) => [
   },
   {
     name: 'retired-api-teaching',
-    land: true,
+    land: false,
+    lane: 'www',
     run: 'node tooling/scripts/check-retired-api-teaching.mjs',
     fix: 'Replace retired Plate APIs in the flagged doc/skill code fences or inline backticks (or shrink tooling/config/retired-api-teaching-baseline.json with node tooling/scripts/check-retired-api-teaching.mjs --lower)',
     invariant:
@@ -60,7 +62,8 @@ export const createDocsGovernanceSteps = ({ isContractProofScanFile }) => [
   },
   {
     name: 'removed-api-teaching',
-    land: true,
+    land: false,
+    lane: 'non-gating',
     private: true,
     run: 'node tooling/scripts/check-removed-api-teaching.mjs --no-members',
     fix: 'Replace or delete references to removed Plate APIs/entrypoints in the flagged source or docs files',
@@ -80,6 +83,7 @@ export const createDocsGovernanceSteps = ({ isContractProofScanFile }) => [
   },
   {
     name: 'removed-api-teaching-members',
+    lane: 'non-gating',
     private: true,
     run: 'node tooling/scripts/check-removed-api-teaching.mjs',
     fix: 'Replace or delete references to removed Plate API type members in the flagged docs files',
@@ -99,7 +103,8 @@ export const createDocsGovernanceSteps = ({ isContractProofScanFile }) => [
   },
   {
     name: 'third-party-notices',
-    land: true,
+    land: false,
+    lane: 'packages',
     quick: true,
     run: 'node tooling/scripts/third-party-notices.mjs',
     fix: 'Update THIRD_PARTY_NOTICES.md or package.json license metadata for the flagged package',
@@ -118,7 +123,8 @@ export const createDocsGovernanceSteps = ({ isContractProofScanFile }) => [
   },
   {
     name: 'triage',
-    land: true,
+    land: false,
+    lane: 'non-gating',
     private: true,
     run: 'node tooling/scripts/triage.mjs check',
     fix: 'Fix the triage config in .agents/pstack.json and rerun node tooling/scripts/triage.mjs check',
@@ -128,7 +134,8 @@ export const createDocsGovernanceSteps = ({ isContractProofScanFile }) => [
   },
   {
     name: 'verification-index',
-    land: true,
+    land: false,
+    lane: 'non-gating',
     quick: true,
     holds: ['apps/www/.registry-build'],
     private: true,
@@ -167,6 +174,7 @@ export const createDocsGovernanceSteps = ({ isContractProofScanFile }) => [
   {
     name: 'private',
     land: true,
+    lane: 'non-gating',
     run: 'node tooling/scripts/git-private.mjs check',
     fix: 'Run the git rm --cached or node tooling/scripts/git-private.mjs command printed above',
     invariant:

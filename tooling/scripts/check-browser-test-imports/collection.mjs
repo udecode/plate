@@ -103,10 +103,14 @@ export const collectPlaywrightApp = ({
     );
   });
 
-export const checkPlaywrightCollection = async ({ root }) => {
-  const apps = [
+export const checkPlaywrightCollection = async ({
+  root,
+  scopedFiles = null,
+}) => {
+  const allApps = [
     {
       appDir: 'apps/browser-harness',
+      specPrefix: 'apps/browser-harness/tests/sync-m3/',
       expectedFiles: () => {
         const dir = path.join(root, 'apps/browser-harness/tests/sync-m3');
         if (!existsSync(dir)) return [];
@@ -115,6 +119,7 @@ export const checkPlaywrightCollection = async ({ root }) => {
     },
     {
       appDir: 'apps/www',
+      specPrefix: 'apps/www/tests/browser/',
       expectedFiles: () => {
         const dir = path.join(root, 'apps/www/tests/browser');
         if (!existsSync(dir)) return [];
@@ -125,9 +130,46 @@ export const checkPlaywrightCollection = async ({ root }) => {
     existsSync(path.join(root, appDir, 'playwright.config.ts'))
   );
 
+  let targets = allApps.map((app) => ({ ...app, selectors: [] }));
+  if (Array.isArray(scopedFiles) && scopedFiles.length > 0) {
+    const normalized = scopedFiles.map((f) => f.replaceAll('\\', '/'));
+    const perApp = new Map();
+    let allDirectSpecs = true;
+    for (const file of normalized) {
+      const app = allApps.find(
+        (candidate) =>
+          file.startsWith(candidate.specPrefix) &&
+          SPEC_FILE.test(file) &&
+          !file.slice(candidate.specPrefix.length).includes('/')
+      );
+      if (!app) {
+        allDirectSpecs = false;
+        break;
+      }
+      const list = perApp.get(app.appDir) ?? [];
+      list.push(file.slice(app.specPrefix.length));
+      perApp.set(app.appDir, list);
+    }
+    if (allDirectSpecs && perApp.size > 0) {
+      targets = allApps
+        .filter((app) => perApp.has(app.appDir))
+        .map((app) => {
+          const selectors = [...new Set(perApp.get(app.appDir))];
+          return {
+            ...app,
+            expectedFiles: () =>
+              selectors.filter((name) =>
+                existsSync(path.join(root, app.specPrefix, name))
+              ),
+            selectors,
+          };
+        });
+    }
+  }
+
   const results = await Promise.all(
-    apps.map(async ({ appDir, expectedFiles }) => {
-      const result = await collectPlaywrightApp({ appDir, root });
+    targets.map(async ({ appDir, expectedFiles, selectors }) => {
+      const result = await collectPlaywrightApp({ appDir, root, selectors });
       const problems = [...result.problems];
 
       if (problems.length === 0) {

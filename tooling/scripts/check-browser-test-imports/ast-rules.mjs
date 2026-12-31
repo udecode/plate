@@ -108,11 +108,17 @@ const isStatementListItem = (node) =>
     ts.isCaseClause(node.parent) ||
     ts.isDefaultClause(node.parent));
 
+const ALLOW_PLAIN_FAST_RE =
+  /\b(?:connectOverCDP|launch|launchPersistentContext|newContext|connect|newPage)\b|__react(?:Fiber|Props|Container|Events)|browser-test-imports:/u;
+
 export const findProblems = (
   fileName,
   text,
   { allowPlainPlaywright = true } = {}
 ) => {
+  if (allowPlainPlaywright && !ALLOW_PLAIN_FAST_RE.test(text)) {
+    return { file: null, problems: [] };
+  }
   const file = ts.createSourceFile(
     fileName,
     text,

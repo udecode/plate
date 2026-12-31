@@ -100,7 +100,8 @@ const isProdGuardScopedAppFile = (file) =>
 export const steps = [
   {
     name: 'registry-icons',
-    land: true,
+    land: false,
+    lane: 'www',
     run: 'node apps/www/scripts/check-registry-icons.mts',
     fix: 'Render every Lucide icon as a direct JSX element present in all icon libraries (or map it in apps/www/scripts/icon-names.mts)',
     invariant:
@@ -118,7 +119,8 @@ export const steps = [
   },
   {
     name: 'ui-slop',
-    land: true,
+    land: false,
+    lane: 'www',
     run: 'node tooling/scripts/check-ui-slop.mjs',
     fix: "Replace sparkle/wand icons with <PlateAiIcon /> from '@/registry/components/editor/plate-ai-icon', square curved single-side borders (e.g. rounded-r-md rounded-l-none border-l-2), add whitespace-break-spaces break-words on <EditorContent disableDefaultStyles> or direct platejs/static <EditorStatic> mounts, gate leading-separator truncate spans with a container query or shrink-0, move {props.children} outside flex/grid gap-* or space-* pill/card containers in inline/void EditorElements, and replace transition-all/ease-in/scale-0/isAnimating/onAnimationEnd in editor registry components with explicit GPU transitions",
     invariant:
@@ -136,7 +138,8 @@ export const steps = [
   },
   {
     name: 'demo-craft',
-    land: true,
+    land: false,
+    lane: 'www',
     run: 'node tooling/scripts/check-demo-craft.mjs --check',
     fix: 'node tooling/scripts/check-demo-craft.mjs',
     invariant:
@@ -173,7 +176,8 @@ export const steps = [
   },
   {
     name: 'plate-brand',
-    land: true,
+    land: false,
+    lane: 'www',
     run: 'node tooling/scripts/check-plate-brand.mjs',
     fix: 'Remove leaked Plite/v2 codenames, internal blueprints, jargon, or writing-check slop from the flagged public Plate surface',
     invariant:
@@ -215,6 +219,7 @@ export const steps = [
   {
     name: 'no-public-plite',
     land: true,
+    lane: 'shared',
     quick: true,
     run: 'node tooling/scripts/check-no-public-plite.mjs',
     fix: 'Remove user-facing plite/Plite/plitejs identifiers, routes, and strings from the flagged public files and rerun pnpm check no-public-plite',
@@ -227,7 +232,8 @@ export const steps = [
   },
   {
     name: 'lanes',
-    land: true,
+    land: false,
+    lane: 'non-gating',
     quick: true,
     private: true,
     run: 'node tooling/scripts/check-lanes.mjs --verify-map',
@@ -249,7 +255,8 @@ export const steps = [
   },
   {
     name: 'registry-changelog',
-    land: true,
+    land: false,
+    lane: 'www',
     run: 'node tooling/scripts/generate-ui-changelog-entries.mjs --check',
     write: 'node tooling/scripts/generate-ui-changelog-entries.mjs --write',
     invariant:
@@ -270,7 +277,8 @@ export const steps = [
   },
   {
     name: 'skill-mirrors',
-    land: true,
+    land: false,
+    lane: 'non-gating',
     private: true,
     run: 'node tooling/scripts/sync-resources.mjs --check',
     fix: 'pnpm run prepare',
@@ -286,7 +294,8 @@ export const steps = [
   },
   {
     name: 'surface-budget',
-    land: true,
+    land: false,
+    lane: 'packages',
     private: true,
     run: 'node tooling/scripts/ceo/check-surface-budget.mjs --land',
     fix: 'Remove new plitejs/internal bridges, move new *-engine.ts registry engines to platejs/plitejs, remove unsafe runtime internals probes, or add a hack disposition tag to newly done plite-substrate.md rows (run node tooling/scripts/ceo/check-surface-budget.mjs --lower after shrinking debt)',
@@ -294,6 +303,7 @@ export const steps = [
       'plitejs/internal bridges, *-engine.ts registry engines, unsafe internals probes, and undisposed done substrate hacks only shrink.',
     affected: (files) =>
       touches(
+        'apps/www/scripts/www-browser-prod/routes.mjs',
         'business/src/',
         'packages/platejs/package.json',
         'apps/www/src/registry/',
@@ -306,6 +316,7 @@ export const steps = [
   {
     name: 'prod-guard',
     land: true,
+    lane: 'shared',
     private: true,
     run: 'node tooling/scripts/check-prod-guard.mjs',
     scopedRun: 'node tooling/scripts/check-prod-guard.mjs --files',
@@ -330,7 +341,8 @@ export const steps = [
   },
   {
     name: 'agent-contracts',
-    land: true,
+    land: false,
+    lane: 'non-gating',
     private: true,
     run: 'node tooling/scripts/check-agent-contracts.mjs',
     fix: 'Fix the reported agent contract violation above (run pnpm run prepare to sync .claude/skills symlinks) and rerun node tooling/scripts/check-agent-contracts.mjs',
@@ -434,6 +446,7 @@ export const steps = [
   },
   {
     name: 'fix-red-first',
+    lane: 'non-gating',
     private: true,
     run: 'node tooling/scripts/fix-red-first.mjs land',
     fix: 'Strengthen the touched fast spec so it fails on base before the fix, or document why in a substantive "Red-First: <reason>" commit trailer',

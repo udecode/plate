@@ -6,108 +6,166 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 const repo = fileURLToPath(new URL('../..', import.meta.url));
-const { values } = parseArgs({
-  options: {
-    check: { type: 'boolean' },
-    light: { type: 'boolean' },
-    lower: { type: 'boolean' },
-    root: { type: 'string' },
-  },
+export const BASELINE_FILE = 'tooling/scripts/source-sprawl-baseline.json';
+export const MAX_FILE_LOC = 1200;
+export const SCHEMA_VERSION = 2;
+
+export const LAYER_BUCKETS = Object.freeze({
+  'ai-agent': [
+    'agent',
+    'ai',
+    'authored',
+    'diff',
+    'guardrails',
+    'lens',
+    'mcp-apps',
+    'safety',
+  ],
+  codecs: ['docx', 'html', 'interchange', 'markdown'],
+  core: [
+    'compiler',
+    'core',
+    'diagnostics',
+    'history',
+    'internal',
+    'lib',
+    'migrations',
+    'outline',
+    'search',
+    'timeline',
+  ],
+  'dom-react': [
+    'dom',
+    'page-chrome',
+    'pagination',
+    'react',
+    'spatial',
+    'static',
+  ],
+  features: [
+    'calc',
+    'citations',
+    'features',
+    'format-blocks',
+    'live-block',
+    'smart-chip',
+    'template',
+  ],
+  kernel: ['kernel'],
+  subpaths: ['subpaths'],
+  surfaces: [
+    'board',
+    'deck',
+    'doc-audio',
+    'emailpress',
+    'explainer',
+    'ink',
+    'meeting-docs',
+    'playbook',
+  ],
+  'sync-collab': ['approvals', 'doc-share', 'e2ee-vault', 'sync'],
+  workspace: ['workspace'],
 });
-const root = resolve(values.root ?? repo);
-const { lower } = values;
-const file = 'tooling/scripts/source-sprawl-baseline.json';
-const baseline = JSON.parse(readFileSync(join(root, file), 'utf-8'));
+
+const TOP_DIR_TO_LAYER = new Map();
+for (const [layer, dirs] of Object.entries(LAYER_BUCKETS)) {
+  for (const dir of dirs) TOP_DIR_TO_LAYER.set(dir, layer);
+}
+
 const compare = (a, b) => (a < b ? -1 : Number(a > b));
 const numberedShard = /-\d{2,}\.tsx?$/u;
 const isProductionSourcePath = (relPath) =>
   /\.tsx?$/u.test(relPath) &&
-  !/(?:^|\/)(?:__tests__|test)\//u.test(relPath) &&
+  !/(?:^|\/)(?:__tests__|__fixtures__|__snapshots__|test)\//u.test(relPath) &&
   !/\.(?:test|spec)\./u.test(relPath);
 
-function scan() {
+const countLines = (text) =>
+  text.split('\n').length - Number(text.endsWith('\n') || text === '');
+
+export function scanSourceSprawl(root) {
   const src = join(root, 'packages/platejs/src');
-  const loc = new Map();
+  const layerLoc = new Map();
+  const folderSet = new Set();
+  const unclassifiedTopDirs = new Set();
   const numberedShardFiles = [];
   const oversizedFiles = [];
   let totalLoc = 0;
-  for (const entry of readdirSync(src, {
-    recursive: true,
-    withFileTypes: true,
-  })) {
-    if (!entry.isFile() || !/\.tsx?$/u.test(entry.name)) continue;
-    const full = join(entry.parentPath, entry.name);
-    const path = relative(src, full).split(sep).join('/');
-    if (!isProductionSourcePath(path)) {
-      continue;
-    }
-    if (numberedShard.test(entry.name)) numberedShardFiles.push(path);
-    const text = readFileSync(full, 'utf-8');
-    const lines =
-      text.split('\n').length - Number(text.endsWith('\n') || text === '');
-    totalLoc += lines;
-    if (lines > 1200) oversizedFiles.push(path);
-    const parts = path.split('/');
-    const [top, domain] = parts;
-    if (parts.length < 2) continue;
-    loc.set(top, (loc.get(top) ?? 0) + lines);
-    if ((top === 'features' || top === 'subpaths') && parts.length > 2) {
-      const key = `${top}/${domain}`;
-      loc.set(key, (loc.get(key) ?? 0) + lines);
+
+  if (existsSync(src)) {
+    for (const entry of readdirSync(src, {
+      recursive: true,
+      withFileTypes: true,
+    })) {
+      if (!entry.isFile() || !/\.tsx?$/u.test(entry.name)) continue;
+      const full = join(entry.parentPath, entry.name);
+      const rel = relative(src, full).split(sep).join('/');
+      if (!isProductionSourcePath(rel)) continue;
+      if (numberedShard.test(entry.name)) numberedShardFiles.push(rel);
+      const lines = countLines(readFileSync(full, 'utf-8'));
+      totalLoc += lines;
+      if (lines > MAX_FILE_LOC) oversizedFiles.push(rel);
+      const parts = rel.split('/');
+      const [top, domain] = parts;
+      if (parts.length < 2) continue;
+      folderSet.add(top);
+      if ((top === 'features' || top === 'subpaths') && parts.length > 2) {
+        folderSet.add(`${top}/${domain}`);
+      }
+      const layer = TOP_DIR_TO_LAYER.get(top);
+      if (!layer) {
+        unclassifiedTopDirs.add(top);
+      } else {
+        layerLoc.set(layer, (layerLoc.get(layer) ?? 0) + lines);
+      }
     }
   }
-  const folders = [...loc.keys()].sort(compare);
+
+  const folders = [...folderSet].sort(compare);
   const domains = Map.groupBy(folders, (folder) => folder.split('/').at(-1));
   const splitDomains = Object.fromEntries(
     [...domains]
       .filter(([, paths]) => paths.length > 1)
       .sort(([a], [b]) => compare(a, b))
   );
+
+  const registryDir = join(root, 'apps/www/src/registry');
+  const registryMonolithEntries = [];
+  if (existsSync(registryDir)) {
+    for (const entry of readdirSync(registryDir, {
+      recursive: true,
+      withFileTypes: true,
+    })) {
+      if (!entry.isFile() || !/\.tsx?$/u.test(entry.name)) continue;
+      const full = join(entry.parentPath, entry.name);
+      const rel = relative(registryDir, full).split(sep).join('/');
+      if (!isProductionSourcePath(rel)) continue;
+      const lines = countLines(readFileSync(full, 'utf-8'));
+      if (lines > MAX_FILE_LOC) {
+        registryMonolithEntries.push([rel, lines]);
+      }
+    }
+  }
+  registryMonolithEntries.sort(([a], [b]) => compare(a, b));
+  const registryMonoliths = Object.fromEntries(registryMonolithEntries);
+
   return {
     domains,
-    folders,
-    loc,
+    layers: [...layerLoc.keys()].sort(compare),
+    loc: layerLoc,
     numberedShardFiles: numberedShardFiles.sort(compare),
     oversizedFiles: oversizedFiles.sort(compare),
+    registryMonoliths,
     splitDomains,
     totalLoc,
+    unclassifiedTopDirs: [...unclassifiedTopDirs].sort(compare),
   };
 }
 
-function checkExceptions(current, allowed) {
-  for (const path of current.numberedShardFiles) {
-    if (!allowed.numberedShardFiles.includes(path)) {
-      errors.push(`numbered-shard-file ${path}`);
-    }
-  }
-  for (const path of current.oversizedFiles) {
-    if (!allowed.oversizedFiles.includes(path)) {
-      errors.push(`file-over-1200-loc ${path}`);
-    }
-  }
-  for (const [domain, paths] of Object.entries(current.splitDomains)) {
-    const recorded = allowed.splitDomains[domain];
-    if (
-      !Array.isArray(recorded) ||
-      paths.length !== recorded.length ||
-      paths.some((path) => !recorded.includes(path))
-    ) {
-      errors.push(`split-domain-tree ${domain} (${paths.join(', ')})`);
-    }
-  }
-}
-
-let cachedBaseRef;
-function resolveBaseRef() {
-  if (cachedBaseRef !== undefined) return cachedBaseRef;
+function resolveBaseRef(root) {
   if (process.env.PLATE_BASELINE_BASE) {
-    cachedBaseRef = process.env.PLATE_BASELINE_BASE;
-    return cachedBaseRef;
+    return process.env.PLATE_BASELINE_BASE;
   }
-  if (!existsSync(join(root, '.git'))) {
-    cachedBaseRef = null;
-    return cachedBaseRef;
-  }
+  if (!existsSync(join(root, '.git'))) return null;
   const git = (args) =>
     spawnSync('git', args, {
       cwd: root,
@@ -123,8 +181,7 @@ function resolveBaseRef() {
   const mergeBaseRes = git(['merge-base', 'HEAD', 'origin/next']);
   const mergeBase = mergeBaseRes.status === 0 ? mergeBaseRes.stdout.trim() : '';
   if (mergeBase && headSha && mergeBase !== headSha) {
-    cachedBaseRef = mergeBase;
-    return cachedBaseRef;
+    return mergeBase;
   }
   const dirtySrc =
     git([
@@ -133,7 +190,8 @@ function resolveBaseRef() {
       'HEAD',
       '--',
       'packages/platejs/src/',
-      file,
+      'apps/www/src/registry/',
+      BASELINE_FILE,
     ]).stdout.trim() ||
     git([
       'ls-files',
@@ -141,40 +199,33 @@ function resolveBaseRef() {
       '--exclude-standard',
       '--',
       'packages/platejs/src/',
+      'apps/www/src/registry/',
     ]).stdout.trim();
-  if (dirtySrc) {
-    cachedBaseRef = 'HEAD';
-    return cachedBaseRef;
-  }
+  if (dirtySrc) return 'HEAD';
   for (const candidate of [process.env.LOCAL_CI_BASE, 'HEAD~1']) {
     const resolved = resolveCommit(candidate);
-    if (resolved && resolved !== headSha) {
-      cachedBaseRef = resolved;
-      return cachedBaseRef;
-    }
+    if (resolved && resolved !== headSha) return resolved;
   }
-  cachedBaseRef = headSha ? 'HEAD' : null;
-  return cachedBaseRef;
+  return headSha ? 'HEAD' : null;
 }
 
-function readBase() {
-  const base = resolveBaseRef();
+function readBase(root) {
+  const base = resolveBaseRef(root);
   if (!base) return null;
-  const result = spawnSync('git', ['show', `${base}:${file}`], {
+  const result = spawnSync('git', ['show', `${base}:${BASELINE_FILE}`], {
     cwd: root,
     encoding: 'utf-8',
     env: { ...process.env, LC_ALL: 'C' },
   });
   if (result.status === 0) {
     const previous = JSON.parse(result.stdout);
-    // Older baselines predate the rule. Only grandfather paths in that commit.
     previous.numberedShardFiles ??= execFileSync(
       'git',
       ['ls-tree', '-r', '-z', '--name-only', `${base}:packages/platejs/src`],
       { cwd: root, encoding: 'utf-8' }
     )
       .split('\0')
-      .filter((path) => numberedShard.test(path));
+      .filter((rel) => numberedShard.test(rel));
     return previous;
   }
   if (
@@ -187,114 +238,155 @@ function readBase() {
   throw result.error ?? new Error(result.stderr);
 }
 
-const errors = [];
-const current = scan();
-const base = readBase();
-const baselineTotalLoc = Number.isSafeInteger(baseline.totalSrcLoc)
-  ? baseline.totalSrcLoc
-  : Object.entries(baseline.maxLoc)
-      .filter(([folder]) => !folder.includes('/'))
-      .reduce((sum, [, cap]) => sum + (Number.isSafeInteger(cap) ? cap : 0), 0);
-const withinBaselineTotalLoc = current.totalLoc <= baselineTotalLoc;
-const budget = (folder) => Math.ceil((current.loc.get(folder) ?? 0) * 1.05);
-const pendingMerges = new Map();
-const mergedLimits = new Map();
-for (const [domain, paths] of Object.entries((base ?? baseline).splitDomains)) {
-  const live = current.domains.get(domain);
-  if (live?.length !== 1) continue;
-  const [survivor] = live;
-  if (survivor !== domain && !paths.includes(survivor)) {
-    errors.push(`split-domain-tree ${domain} cannot merge into ${survivor}`);
-    continue;
+export function checkSourceSprawl({
+  baseOverride,
+  lower = false,
+  root = repo,
+} = {}) {
+  const baselinePath = join(root, BASELINE_FILE);
+  const baseline = JSON.parse(readFileSync(baselinePath, 'utf-8'));
+  const current = scanSourceSprawl(root);
+  const base = baseOverride !== undefined ? baseOverride : readBase(root);
+  const errors = [];
+
+  const checkExceptions = (candidate, allowed) => {
+    for (const rel of candidate.numberedShardFiles ?? []) {
+      if (!(allowed.numberedShardFiles ?? []).includes(rel)) {
+        errors.push(`numbered-shard-file ${rel}`);
+      }
+    }
+    for (const rel of candidate.oversizedFiles ?? []) {
+      if (!(allowed.oversizedFiles ?? []).includes(rel)) {
+        errors.push(`file-over-1200-loc ${rel}`);
+      }
+    }
+    for (const [domain, paths] of Object.entries(
+      candidate.splitDomains ?? {}
+    )) {
+      const recorded = allowed.splitDomains?.[domain];
+      if (
+        !Array.isArray(recorded) ||
+        paths.length !== recorded.length ||
+        paths.some((rel) => !recorded.includes(rel))
+      ) {
+        errors.push(`split-domain-tree ${domain} (${paths.join(', ')})`);
+      }
+    }
+  };
+
+  for (const dir of current.unclassifiedTopDirs) {
+    errors.push(
+      `unclassified-top-dir ${dir} (assign to one of the ${Object.keys(LAYER_BUCKETS).length} layer buckets in tooling/scripts/check-source-sprawl.mjs)`
+    );
   }
 
-  const pending = Object.hasOwn(baseline.splitDomains, domain);
-  const caps = pending ? baseline.maxLoc : base.maxLoc;
-  let total = 0;
-  for (const path of new Set([...paths, survivor])) {
-    if (!pending && path !== survivor && Object.hasOwn(baseline.maxLoc, path)) {
-      errors.push(`subsystem-loc-ratchet ${path} retained after merge`);
-    }
-    if (base && !Object.hasOwn(base.maxLoc, path)) continue;
-    const cap = caps[path] ?? 0;
-    if (
-      !Number.isSafeInteger(cap) ||
-      cap < 0 ||
-      !Number.isSafeInteger(total + cap)
-    ) {
-      errors.push(`subsystem-loc-ratchet ${path} invalid merge budget`);
+  for (const [domain, paths] of Object.entries(
+    (base ?? baseline).splitDomains ?? {}
+  )) {
+    const live = current.domains.get(domain);
+    if (live?.length !== 1) continue;
+    const [survivor] = live;
+    if (survivor !== domain && !paths.includes(survivor)) {
+      errors.push(`split-domain-tree ${domain} cannot merge into ${survivor}`);
       continue;
     }
-    total += cap;
-  }
-  const lines = current.loc.get(survivor);
-  const limit = Math.min(budget(survivor), lines < total ? total - 1 : total);
-  if (pending) {
-    pendingMerges.set(survivor, limit);
-    if (!lower) {
+    if (Object.hasOwn(baseline.splitDomains ?? {}, domain) && !lower) {
       errors.push(
         `merged domain ${domain}, run node tooling/scripts/check-source-sprawl.mjs --lower`
       );
     }
-  } else {
-    mergedLimits.set(survivor, limit);
   }
-}
-if (base) {
-  checkExceptions(baseline, base);
-  if (
-    Number.isSafeInteger(base.totalSrcLoc) &&
-    Number.isSafeInteger(baseline.totalSrcLoc) &&
-    baseline.totalSrcLoc > base.totalSrcLoc
-  ) {
-    errors.push(
-      `total-src-loc-ratchet raised totalSrcLoc from ${base.totalSrcLoc} to ${baseline.totalSrcLoc}`
-    );
+
+  const sameSchemaBase = base && base.schemaVersion === SCHEMA_VERSION;
+  if (base) {
+    checkExceptions(baseline, base);
   }
-  for (const [folder, cap] of Object.entries(baseline.maxLoc)) {
-    const limit =
-      mergedLimits.get(folder) ?? base.maxLoc[folder] ?? budget(folder);
-    if (cap > limit) {
+  if (sameSchemaBase) {
+    if (
+      Number.isSafeInteger(base.totalSrcLoc) &&
+      Number.isSafeInteger(baseline.totalSrcLoc) &&
+      baseline.totalSrcLoc > base.totalSrcLoc
+    ) {
       errors.push(
-        `subsystem-loc-ratchet ${folder} raised cap from ${limit} to ${cap}`
+        `total-src-loc-ratchet raised totalSrcLoc from ${base.totalSrcLoc} to ${baseline.totalSrcLoc}`
       );
     }
+    for (const [layer, cap] of Object.entries(baseline.maxLoc ?? {})) {
+      const prev = base.maxLoc?.[layer];
+      if (!Number.isSafeInteger(prev)) {
+        errors.push(`layer-loc-ratchet ${layer} added to baseline`);
+      } else if (cap > prev) {
+        errors.push(
+          `layer-loc-ratchet ${layer} raised cap from ${prev} to ${cap}`
+        );
+      }
+    }
+    for (const [rel, cap] of Object.entries(baseline.registryMonoliths ?? {})) {
+      const prev = base.registryMonoliths?.[rel];
+      if (!Number.isSafeInteger(prev)) {
+        errors.push(`registry-monolith-ratchet ${rel} added to baseline`);
+      } else if (cap > prev) {
+        errors.push(
+          `registry-monolith-ratchet ${rel} raised cap from ${prev} to ${cap}`
+        );
+      }
+    }
   }
-}
-checkExceptions(current, baseline);
-const maxLoc = Object.create(null);
-for (const folder of current.folders) {
-  const lines = current.loc.get(folder);
-  const cap = pendingMerges.get(folder) ?? baseline.maxLoc[folder];
-  const isNewSubsystem =
-    cap === undefined &&
-    !mergedLimits.has(folder) &&
-    !Object.hasOwn(base?.maxLoc ?? {}, folder);
-  if (isNewSubsystem && (lower || withinBaselineTotalLoc)) {
-    maxLoc[folder] = budget(folder);
-  } else if (!Number.isSafeInteger(cap) || lines > cap) {
-    errors.push(
-      `subsystem-loc-ratchet ${folder} (${lines} LOC, cap ${cap ?? `missing; total src LOC ${current.totalLoc} exceeds baseline ${baselineTotalLoc}, shrink total LOC or run --lower`})`
-    );
-  } else {
-    maxLoc[folder] = Math.min(cap, budget(folder));
-  }
-}
 
-if (errors.length) {
-  console.error(errors.join('\n'));
-  process.exitCode = 1;
-} else {
-  const { numberedShardFiles, oversizedFiles, splitDomains } = current;
-  if (lower) {
+  checkExceptions(current, baseline);
+
+  if (
+    !Number.isSafeInteger(baseline.totalSrcLoc) ||
+    current.totalLoc > baseline.totalSrcLoc
+  ) {
+    errors.push(
+      `total-src-loc-ratchet (${current.totalLoc} LOC, cap ${baseline.totalSrcLoc ?? 'missing'})`
+    );
+  }
+
+  const budget = (layer) => Math.ceil((current.loc.get(layer) ?? 0) * 1.05);
+  const maxLoc = Object.create(null);
+  for (const layer of current.layers) {
+    const lines = current.loc.get(layer);
+    const cap = baseline.maxLoc?.[layer];
+    if (!Number.isSafeInteger(cap) || lines > cap) {
+      errors.push(
+        `layer-loc-ratchet ${layer} (${lines} LOC, cap ${cap ?? 'missing'})`
+      );
+    } else {
+      maxLoc[layer] = Math.min(cap, budget(layer));
+    }
+  }
+
+  const recordedRegistry = baseline.registryMonoliths ?? {};
+  const nextRegistryMonoliths = Object.create(null);
+  for (const [rel, lines] of Object.entries(current.registryMonoliths)) {
+    const cap = recordedRegistry[rel];
+    if (!Number.isSafeInteger(cap)) {
+      errors.push(
+        `registry-file-over-1200-loc ${rel} (${lines} LOC, max ${MAX_FILE_LOC})`
+      );
+    } else if (lines > cap) {
+      errors.push(`registry-monolith-growth ${rel} (${lines} LOC, cap ${cap})`);
+    } else {
+      nextRegistryMonoliths[rel] = Math.min(cap, lines);
+    }
+  }
+
+  if (errors.length === 0 && lower) {
     const totalSrcLoc = Number.isSafeInteger(baseline.totalSrcLoc)
       ? Math.min(baseline.totalSrcLoc, current.totalLoc)
       : current.totalLoc;
-    const target = join(root, file);
-    writeFileSync(
-      target,
-      `${JSON.stringify({ maxLoc, numberedShardFiles, oversizedFiles, splitDomains, totalSrcLoc }, null, 2)}\n`
-    );
+    const nextBaseline = {
+      maxLoc,
+      numberedShardFiles: current.numberedShardFiles,
+      oversizedFiles: current.oversizedFiles,
+      registryMonoliths: nextRegistryMonoliths,
+      schemaVersion: SCHEMA_VERSION,
+      splitDomains: current.splitDomains,
+      totalSrcLoc,
+    };
+    writeFileSync(baselinePath, `${JSON.stringify(nextBaseline, null, 2)}\n`);
     const bun = join(repo, 'node_modules/.bin/bun');
     if (existsSync(bun)) {
       execFileSync(bun, [
@@ -303,11 +395,37 @@ if (errors.length) {
         '-c',
         join(repo, 'oxfmt.config.ts'),
         '--write',
-        target,
+        baselinePath,
       ]);
     }
   }
-  console.info(
-    `source-sprawl: ${numberedShardFiles.length} numbered shards, ${oversizedFiles.length} oversized files, ${Object.keys(splitDomains).length} split domains, ${current.loc.size} subsystems, ${current.totalLoc} LOC`
-  );
+
+  return { current, errors };
+}
+
+if (
+  process.argv[1] &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  const { values } = parseArgs({
+    options: {
+      check: { type: 'boolean' },
+      light: { type: 'boolean' },
+      lower: { type: 'boolean' },
+      root: { type: 'string' },
+    },
+  });
+  const targetRoot = resolve(values.root ?? repo);
+  const { current, errors } = checkSourceSprawl({
+    lower: Boolean(values.lower),
+    root: targetRoot,
+  });
+  if (errors.length > 0) {
+    console.error(errors.join('\n'));
+    process.exitCode = 1;
+  } else {
+    console.info(
+      `source-sprawl: ${current.numberedShardFiles.length} numbered shards, ${current.oversizedFiles.length} oversized files, ${Object.keys(current.splitDomains).length} split domains, ${current.loc.size} layers, ${current.totalLoc} LOC, ${Object.keys(current.registryMonoliths).length} registry monoliths`
+    );
+  }
 }

@@ -25,6 +25,7 @@ export const plateUiInvariantSteps = [
   {
     name: 'styles-toolbar-invariants',
     cores: 1,
+    lane: 'www',
     invariant:
       'Copied styles toolbar buttons uphold combobox/listbox ARIA, grid boundary keys, caller onClick/defaultPrevented forwarding, sticky format painter, and single ms-auto grouping.',
     fix: "Fix copied toolbar components under apps/www/src/registry/components/editor/; debug with pnpm check:styles-toolbar-invariants --case='<id>'",
@@ -42,7 +43,8 @@ export const plateUiInvariantSteps = [
   {
     name: 'ui-focus-invariants',
     cores: 1,
-    land: true,
+    lane: 'www',
+    landInvariant: true,
     light: true,
     run: 'bun --preload ./config/plate-source-aliases.ts apps/www/scripts/ui-focus-invariants.tsx',
     invariant:
@@ -59,6 +61,7 @@ export const plateUiInvariantSteps = [
   {
     name: 'callout-ui-invariants',
     cores: 1,
+    lane: 'www',
     invariant:
       'Callout and Details registry UI uphold live/static first-line alignment and template parity across Space and Paper, BaseCalloutPlugin highest-mode and cross-container wrap targets, non-hardcoded DnD callout type checks, DetailsToolbarButton selector/disabled/focus invariants, and non-orphaning callout action focus return.',
     fix: "Fix the reported callout/details UI, container wrap, DnD type check, or Space/Paper parity issue and rerun pnpm check callout-ui-invariants (or debug with pnpm check:callout-ui-invariants --case='<id>')",
@@ -89,6 +92,7 @@ export const plateUiInvariantSteps = [
   {
     name: 'database-ui-invariants',
     cores: 1,
+    lane: 'www',
     private: false,
     land: false,
     run: 'pnpm check:database-ui-invariants',
@@ -114,8 +118,9 @@ export const plateUiInvariantSteps = [
   {
     name: 'ui-overlay-invariants',
     cores: 1,
+    lane: 'www',
     private: false,
-    land: true,
+    landInvariant: true,
     run: 'bun apps/www/scripts/check-ui-overlay-invariants.mts',
     light: true,
     invariant:
@@ -182,8 +187,9 @@ export const plateUiInvariantSteps = [
   {
     name: 'mobile-layout-invariants',
     cores: 1,
+    lane: 'www',
     private: false,
-    land: true,
+    landInvariant: true,
     run: 'pnpm check:mobile-layout-invariants',
     invariant:
       'Narrow phone viewports (360px/390px/411px) keep Paged sheets fitted without overflow, offline HTML export padding >= 24px, callout install commands clamped, InkDock expanded pill bounded within 390px, demo toolbars wrapping/scrolling, mobile overflow browser-test contracts in sync with guarded UI sources, Paper status-bar zoom aligned, @ui-sdk/core visualViewport coordinate-normalized, keyboard toolbars touch-isolated with single-line mobile menus, and Space row drawers non-editing on open.',
@@ -235,8 +241,9 @@ export const plateUiInvariantSteps = [
   {
     name: 'ai-core-invariants',
     cores: 1,
+    lane: 'www',
     private: false,
-    land: true,
+    landInvariant: true,
     light: true,
     run: 'bun --preload ./config/plate-source-aliases.ts apps/www/scripts/ai-core-invariants.ts',
     invariant:
@@ -258,6 +265,7 @@ export const plateUiInvariantSteps = [
   {
     name: 'agent-workspace-invariants',
     cores: 1,
+    lane: 'www',
     reads: ['packages/platejs/dist'],
     holds: ['private-apps/agent'],
     private: false,
@@ -295,6 +303,7 @@ export const plateUiInvariantSteps = [
   {
     name: 'space-shell-invariants',
     cores: 1,
+    lane: 'pro',
     holds: ['private-apps/space'],
     land: false,
     light: true,
@@ -312,6 +321,7 @@ export const plateUiInvariantSteps = [
   {
     name: 'paper-shell-invariants',
     cores: 1,
+    lane: 'pro',
     holds: ['private-apps/paper'],
     land: false,
     light: true,
@@ -329,7 +339,8 @@ export const plateUiInvariantSteps = [
   {
     name: 'pricing-launch-invariants',
     cores: 1,
-    land: true,
+    lane: 'www',
+    landInvariant: true,
     light: true,
     run: 'bun --cwd apps/www scripts/pricing-launch-invariants.ts',
     invariant:
@@ -370,7 +381,8 @@ export const plateUiInvariantSteps = [
   {
     name: 'prompt-input-invariants',
     cores: 1,
-    land: true,
+    lane: 'www',
+    landInvariant: true,
     light: true,
     run: 'bun --preload ./config/plate-source-aliases.ts apps/www/scripts/prompt-input-invariants.ts',
     invariant:
@@ -395,6 +407,7 @@ export const plateUiInvariantSteps = [
   {
     name: 'book-studio-invariants',
     cores: 1,
+    lane: 'www',
     private: false,
     land: false,
     invariant:

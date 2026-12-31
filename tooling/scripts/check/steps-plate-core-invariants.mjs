@@ -4,7 +4,8 @@ export const plateCoreInvariantSteps = [
   {
     name: 'combobox-invariants',
     cores: 1,
-    land: true,
+    lane: 'packages',
+    landInvariant: true,
     light: true,
     invariant:
       'Combobox matcher oracle, typed-text extraction, ReactInputPort settlement, unconditional inputRuleVeto and LockPolicyPort enforcement, multi-view/nested-editor focus isolation, zero-extra-render mount, and idle zero-read ARIA hold across all triggers.',
@@ -23,6 +24,7 @@ export const plateCoreInvariantSteps = [
   {
     name: 'menu-ranking-invariants',
     cores: 1,
+    lane: 'www',
     invariant:
       'rankOptions and searchEmojis uphold prefix monotonicity, strict band order, stable tie-breaking, NFC/NFD equivalence, and emoji accent/shortcode parity.',
     fix: "Fix rank-options.ts or emoji-data.ts; debug with pnpm check:menu-ranking-invariants --case='<id>' or --seed=<n>",
@@ -35,6 +37,7 @@ export const plateCoreInvariantSteps = [
   {
     name: 'docx-import-report',
     cores: 4,
+    lane: 'packages',
     private: false,
     light: true,
     invariant:
@@ -48,6 +51,7 @@ export const plateCoreInvariantSteps = [
   {
     name: 'docx-round-trip',
     cores: 4,
+    lane: 'packages',
     private: false,
     light: true,
     invariant:
@@ -61,7 +65,8 @@ export const plateCoreInvariantSteps = [
   {
     name: 'conversion-invariants',
     cores: 1,
-    land: true,
+    lane: 'packages',
+    landInvariant: true,
     light: true,
     invariant:
       'HTML, Markdown, DOCX, and Plain Text share one interchange/conversion-laws.ts owner with upfront TypeError validation parity, verdict-aware authored projection enforcement, lossless-vs-lossy safety and seeded HTML round-trips, and workspace-migrator review oracle parity.',
@@ -85,6 +90,7 @@ export const plateCoreInvariantSteps = [
   {
     name: 'table-grid',
     cores: 4,
+    lane: 'packages',
     invariant:
       'Every table grid command keeps exact slot coverage and routes cell content per the Table editing spec.',
     fix: "Fix packages/platejs/src/features/table/; debug with pnpm check:table-grid --case='<id>' and shrink baseline with --lower",
@@ -98,6 +104,7 @@ export const plateCoreInvariantSteps = [
   {
     name: 'upload-invariants',
     cores: 1,
+    lane: 'packages',
     invariant:
       'Upload MIME routing, locked/deleted draft refusal, retry URL reuse, async teardown hygiene, and suggest-grant sync convergence hold.',
     fix: "Fix packages/platejs/src/features/upload/; debug with pnpm check:upload-invariants --case='<id>'",
@@ -111,6 +118,7 @@ export const plateCoreInvariantSteps = [
   {
     name: 'field-invariants',
     cores: 1,
+    lane: 'packages',
     invariant:
       'Field cycle graphs, Kleene condition folding, name conflict detection, untrusted JSON server boundaries, fillRole admission, and HTML/Markdown codecs stay sound.',
     fix: "Fix packages/platejs/src/features/field/; debug with pnpm check:field-invariants --case='<id>' or --seed=<n>",
@@ -123,6 +131,7 @@ export const plateCoreInvariantSteps = [
   {
     name: 'persistence-invariants',
     cores: 1,
+    lane: 'packages',
     invariant:
       'Persisted JSON round-trips meta/roots/records/selections losslessly, migrateDocument is idempotent, corrupt or mixed authored inputs fail closed, and migrateV54 upgrades cleanly.',
     fix: "Fix packages/platejs/src/migrations/ or packages/platejs/src/core/; debug with pnpm check:persistence-invariants --case='<id>'",
@@ -137,6 +146,7 @@ export const plateCoreInvariantSteps = [
   {
     name: 'board-keyboard-invariants',
     cores: 1,
+    lane: 'packages',
     invariant:
       'Board shortcut decoding, single-Window composedPath routing, Shadow DOM/modal clipboard bridge lifecycle and capability gates, immediate key recovery, and held-nudge/mode state machines hold with zero leaks.',
     fix: "Fix packages/platejs/src/board/react/; debug with pnpm check:board-keyboard-invariants --case='<id>' or --seed=<n>",
@@ -148,7 +158,8 @@ export const plateCoreInvariantSteps = [
   {
     name: 'native-invariants',
     cores: 1,
-    land: true,
+    lane: 'packages',
+    landInvariant: true,
     light: true,
     invariant:
       'Native DOM layer (packages/platejs/src/dom/**) upholds layered runtime style ownership, single-authority focus/target classification (including closed Shadow DOM and nested controls), explicit ImePhase lease transitions and leaf-delete pin survival, WeakMap-backed virtual-hide suppression with zero DOM expandos, pre-reconcile decorator commit barriers, and static single-authority AST guards.',
@@ -170,7 +181,8 @@ export const plateCoreInvariantSteps = [
   {
     name: 'geometry-invariants',
     cores: 1,
-    land: true,
+    lane: 'packages',
+    landInvariant: true,
     light: true,
     invariant:
       'ViewportRect cutting, clip-chain walking (containing blocks, CSS scale, Shadow DOM flat-tree), single-frame GeometryFrameReadCache batching, cross-realm pooled ResizeObserver/ShadowRoot/selection observers, and single-authority geometry ownership across packages/platejs/src/dom/geometry.ts hold without duplicate walkers or bare global listeners.',
@@ -192,6 +204,7 @@ export const plateCoreInvariantSteps = [
   {
     name: 'link-invariants',
     cores: 1,
+    lane: 'packages',
     invariant:
       'Navigation URL floor, autolink/Markdown input rules, atomic per-block link upsert, ref: codecs, and reference drift/extraction hold safely.',
     fix: "Fix packages/platejs/src/interchange/ or packages/platejs/src/features/{basic,reference}/; debug with pnpm check:link-invariants --case='<id>' or --seed=<n>",
@@ -205,7 +218,8 @@ export const plateCoreInvariantSteps = [
   {
     name: 'list-invariants',
     cores: 1,
-    land: true,
+    lane: 'packages',
+    landInvariant: true,
     invariant:
       'List level validation/scoping, kind-safe listLevels, cached list-family indent lookups, host-owned ListNumberWriter DOM sync, direct-child checkbox alignment, and template mirror parity hold.',
     fix: "Fix list engine or copied UI files and rerun pnpm check:list-invariants --case='<id>'",
@@ -248,7 +262,8 @@ export const plateCoreInvariantSteps = [
   {
     name: 'plate-react-stores-invariants',
     cores: 1,
-    land: true,
+    lane: 'packages',
+    landInvariant: true,
     light: true,
     invariant:
       'Plate React providers and PlateView hosts preserve DOM editable identity across readOnly/pane changes, skip context updates for explicit-editor hooks, install default NavigationFeedbackPlugin with opt-out flags, multiplex useEditorKit commits through subscribeReactCommits, preserve stable historySnapshot pending/equality semantics across bare/linear/sync editors, render cleanly on SSR without useLayoutEffect warnings, isolate Shadow DOM / Radix shortcut overlays, and uphold headless EditorRoot named-root identity, bare-host decoration attributes/refresh, chained inject refs with editOnly gating, and portaled widget dragover/drop/dragleave delivery.',
@@ -268,8 +283,9 @@ export const plateCoreInvariantSteps = [
   {
     name: 'editor-fsm-bfs',
     cores: 1,
+    lane: 'packages',
     private: false,
-    land: true,
+    landInvariant: true,
     run: 'pnpm check:editor-fsm-bfs',
     light: true,
     invariant:
@@ -286,8 +302,9 @@ export const plateCoreInvariantSteps = [
   {
     name: 'pagination-solver-invariants',
     cores: 1,
+    lane: 'packages',
     private: false,
-    land: true,
+    landInvariant: true,
     run: 'pnpm check:pagination-solver-invariants',
     light: true,
     invariant:
@@ -302,8 +319,9 @@ export const plateCoreInvariantSteps = [
   {
     name: 'react-tla',
     cores: 1,
+    lane: 'packages',
     private: false,
-    land: true,
+    landInvariant: true,
     run: 'node tooling/formal/run-react-tla.mjs',
     light: true,
     invariant:

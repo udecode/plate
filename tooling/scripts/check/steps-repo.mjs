@@ -30,6 +30,7 @@ export const steps = [
   ...governanceSteps,
   {
     name: 'template-schema-compat',
+    lane: 'non-gating',
     cores: 2,
     reads: ['packages/platejs/dist'],
     holds: ['private-apps/space', 'private-apps/paper'],
@@ -47,6 +48,7 @@ export const steps = [
   },
   {
     name: 'private-space',
+    lane: 'pro',
     cores: 6,
     reads: ['packages/platejs/dist'],
     holds: ['private-apps/space'],
@@ -69,6 +71,7 @@ export const steps = [
   {
     name: 'consumer-bundle-packages',
     land: true,
+    lane: 'packages',
     private: true,
     run: 'node tooling/scripts/measure-consumer-bundles.mjs --from-source --packages-only --leaks-only',
     fix: 'Remove unintended lens-runtime or server parser (parse5/entities) leaks from minimal platejs browser consumer bundles',
@@ -91,6 +94,7 @@ export const steps = [
   {
     name: 'consumer-bundle-startup',
     land: true,
+    lane: 'non-gating',
     private: true,
     run: 'node tooling/scripts/check-consumer-bundle-startup.mjs',
     fix: 'Extract startup helpers into zero-dep leaf modules or move heavy imports behind dynamic import(), or refresh startup baselines with node tooling/scripts/check-consumer-bundle-startup.mjs --write',
@@ -124,6 +128,7 @@ export const steps = [
   },
   {
     name: 'consumer-bundle-budget',
+    lane: 'non-gating',
     cores: 4,
     reads: ['packages/platejs/dist'],
     holds: [
@@ -177,6 +182,7 @@ export const steps = [
   },
   {
     name: 'private-paper',
+    lane: 'pro',
     cores: 4,
     reads: ['packages/platejs/dist'],
     holds: ['private-apps/paper'],
@@ -194,6 +200,7 @@ export const steps = [
   },
   {
     name: 'private-agent',
+    lane: 'pro',
     cores: 4,
     reads: ['packages/platejs/dist'],
     holds: ['private-apps/agent'],
@@ -211,6 +218,7 @@ export const steps = [
   },
   {
     name: 'private-pro-workbench',
+    lane: 'pro',
     cores: 4,
     reads: ['packages/platejs/dist'],
     after: ['public-types'],
@@ -235,6 +243,7 @@ export const steps = [
   {
     name: 'private-template-registry-reachability',
     land: true,
+    lane: 'pro',
     quick: true,
     private: true,
     run: 'node private-apps/shared/template-sync/check-registry-reachability.mjs',
@@ -257,6 +266,7 @@ export const steps = [
   },
   {
     name: 'private-template-consumers',
+    lane: 'pro',
     cores: 2,
     reads: ['packages/platejs/dist'],
     holds: ['private-apps/space', 'private-apps/paper', 'private-apps/agent'],
@@ -281,6 +291,7 @@ export const steps = [
   {
     name: 'private-api-manifests',
     land: true,
+    lane: 'pro',
     private: true,
     run: 'node tooling/scripts/check-api-manifests.mjs',
     fix: 'Run `cd api && pnpm run build:pro-catalog` / `bun business/scripts/build-artifacts.ts` for stale manifests, or bump `plate-verify/package.json` when plate-verify bundle sources changed',
@@ -311,6 +322,7 @@ export const steps = [
   },
   {
     name: 'private-api',
+    lane: 'pro',
     cores: 6,
     reads: ['packages/platejs/dist', 'packages/cli/dist'],
     private: true,
@@ -350,6 +362,7 @@ export const steps = [
   },
   {
     name: 'private-business-tests',
+    lane: 'pro',
     cores: 6,
     reads: ['packages/platejs/dist'],
     private: true,
@@ -375,6 +388,7 @@ export const steps = [
   },
   {
     name: 'private-plate-verify',
+    lane: 'pro',
     cores: 8,
     reads: ['packages/platejs/dist'],
     private: true,
@@ -407,6 +421,7 @@ export const steps = [
   {
     name: 'private-imports',
     land: true,
+    lane: 'non-gating',
     run: 'node tooling/scripts/git-private.mjs imports',
     fix: 'Remove imports from private files or unit test runners in public source, or move the importing file to .gitprivate',
     invariant:
@@ -428,6 +443,7 @@ export const steps = [
   {
     name: 'manifests',
     land: true,
+    lane: 'packages',
     quick: true,
     run: 'pnpm test:manifests',
     fix: 'Fix workspace:* dependency ownership in packages/*/package.json, package names in .changeset/*.md, or run pnpm install --no-frozen-lockfile to sync pnpm-lock.yaml',
@@ -453,6 +469,7 @@ export const steps = [
     // Live-checkout GA cutover readiness assertions are quarantined out of
     // test-slow-tooling-core so pre-GA repo drift never poisons tooling runs.
     name: 'ga-preflight',
+    lane: 'non-gating',
     private: true,
     optIn: '--audit',
     run: 'node --test tooling/scripts/ga-cutover.live.mjs',
@@ -472,6 +489,7 @@ export const steps = [
     // and that service can retire a value with no change here, so its pass
     // lasts one day.
     name: 'create-options',
+    lane: 'non-gating',
     run: 'pnpm --filter www check:create-options',
     fix: 'Drop rejected preset values from apps/www/src/lib/plate-create-config.ts (or retry on transient network error)',
     invariant:
@@ -488,6 +506,7 @@ export const steps = [
   },
   {
     name: 'toolbar-variants',
+    lane: 'www',
     reads: ['packages/platejs/dist', 'packages/cli/dist'],
     run: 'pnpm --filter www check:toolbar-variants',
     fix: 'Fix toolbar variant type/bundle errors in apps/www/src/registry/ and rerun pnpm --filter www check:toolbar-variants',
@@ -498,6 +517,7 @@ export const steps = [
   },
   {
     name: 'barrels',
+    lane: 'packages',
     alone: 'rewrites tracked files',
     run: 'pnpm brl',
     unchangedFiles: packageDiff,

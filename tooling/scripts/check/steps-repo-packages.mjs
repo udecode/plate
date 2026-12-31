@@ -1,17 +1,19 @@
 import { TEST_TIMEOUT_MS } from '../../config/test-suites.mjs';
 import { hasPrivateHalf } from '../private-files.mjs';
-import { CODE, root, source, TEST, touches } from './affected.mjs';
+import { CODE, root, runsScript, source, TEST, touches } from './affected.mjs';
 
 export const steps = [
   {
     name: 'source-sprawl',
     land: true,
+    lane: 'packages',
     quick: true,
     run: 'node tooling/scripts/check-source-sprawl.mjs',
-    fix: 'Name files by responsibility, split oversized files, consolidate domain folders, or cut subsystem LOC. Run node tooling/scripts/check-source-sprawl.mjs --lower after cuts or to record new subsystems.',
+    fix: 'Name files by responsibility, split oversized files, consolidate domain folders, or cut subsystem/registry monolith LOC. Run node tooling/scripts/check-source-sprawl.mjs --lower after cuts.',
     invariant:
-      'Production platejs source adds no numbered shards, files over 1,200 lines or split domains and stays within inclusive subsystem LOC caps.',
+      'Production platejs source adds no numbered shards, files over 1,200 lines, or split domains, stays within layer LOC and totalSrcLoc caps, and apps/www/src/registry adds no new >1,200-LOC files or monolith growth.',
     affected: touches(
+      'apps/www/src/registry/',
       'packages/platejs/src/',
       'tooling/scripts/check-source-sprawl.mjs',
       'tooling/scripts/source-sprawl-baseline.json'
@@ -21,6 +23,7 @@ export const steps = [
   {
     name: 'vnext-dag',
     land: true,
+    lane: 'packages',
     quick: true,
     run: 'node tooling/scripts/check-vnext-dag.mjs',
     fix: 'Fix unidirectional Layer 0-4 DAG or no-edge legacy bridge violations under packages/platejs/src and rerun node tooling/scripts/check-vnext-dag.mjs',
@@ -46,6 +49,7 @@ export const steps = [
   },
   {
     name: 'vnext-dag-budgets',
+    lane: 'packages',
     run: 'node tooling/scripts/check-vnext-dag.mjs --wave-a',
     fix: 'Fix Wave A gzip bundle or substrate/total src LOC ratchets in tooling/scripts/vnext-ratchet.json and rerun node tooling/scripts/check-vnext-dag.mjs --wave-a',
     invariant:
@@ -70,6 +74,7 @@ export const steps = [
   },
   {
     name: 'vnext-behavioral',
+    lane: 'packages',
     run: 'node tooling/scripts/verify-golden-behavioral.mjs && node tooling/scripts/verify-vnext-types.mjs',
     fix: 'Fix vNext golden behavioral parity, P0 regressions, or nominal PluginHandle TS7056/TS2589 type regressions and rerun node tooling/scripts/verify-golden-behavioral.mjs && node tooling/scripts/verify-vnext-types.mjs',
     invariant:
@@ -85,7 +90,85 @@ export const steps = [
     key: [],
   },
   {
+    name: 'kernel-contract',
+    land: true,
+    lane: 'packages',
+    run: 'node tooling/gauntlet/kernel/contract/check.mjs',
+    fix: 'Fix kernel file layout, layer imports, exported symbols, or TypeScript 5/7 declaration errors and rerun node tooling/gauntlet/kernel/contract/check.mjs',
+    invariant:
+      'packages/platejs/src/kernel obeys layer import boundaries, <=1,200 LOC, zero any, exact model/view/log exports, and clean TypeScript 5 & 7 declarations.',
+    affected: touches(
+      'packages/platejs/src/kernel/',
+      'tooling/gauntlet/kernel/contract/',
+      'tooling/gauntlet/kernel/harness/bundle.mjs',
+      'tooling/scripts/vnext-esbuild.mjs',
+      'tooling/scripts/vnext-esbuild/'
+    ),
+    key: [],
+  },
+  {
+    name: 'kernel-bundles',
+    land: true,
+    lane: 'packages',
+    quick: true,
+    run: 'node tooling/gauntlet/kernel/bundles.mjs',
+    fix: 'Trim kernel bundle growth or remove unintended cross-layer imports under packages/platejs/src/kernel and rerun node tooling/gauntlet/kernel/bundles.mjs',
+    invariant:
+      'Kernel local, undo, view, model, and log browser bundles stay within gzip budgets and never retain forbidden layers.',
+    affected: touches(
+      'packages/platejs/package.json',
+      'packages/platejs/scripts/subpath-source-map.json',
+      'packages/platejs/src/kernel/',
+      'packages/platejs/tsconfig.json',
+      'tooling/gauntlet/kernel/bundles.mjs',
+      'tooling/scripts/vnext-esbuild.mjs',
+      'tooling/scripts/vnext-esbuild/',
+      'tooling/scripts/vnext-ratchet.json',
+      'tooling/scripts/vnext-wavea-bundles.mjs'
+    ),
+    key: [],
+  },
+  {
+    name: 'perf-work-counts',
+    land: true,
+    lane: 'packages',
+    quick: true,
+    run: 'bun test packages/platejs/src/core/__tests__/perf-work-counts.spec.ts',
+    fix: 'Eliminate O(n) document scans or uncached plugin rebuilds in packages/platejs/src and rerun bun test packages/platejs/src/core/__tests__/perf-work-counts.spec.ts',
+    invariant:
+      'Core editor typing, splitting, erasing, undo/redo, table edits, multi-editor plugin sharing, and value export hold deterministic O(1) work-count budgets.',
+    affected: runsScript(
+      'packages/platejs/src/core/__tests__/perf-work-counts.spec.ts',
+      'packages/platejs/src/core/',
+      'packages/platejs/src/kernel/'
+    ),
+    key: [],
+  },
+  {
+    name: 'kernel-gauntlet-quick',
+    land: false,
+    lane: 'packages',
+    cores: 4,
+    run: 'node tooling/gauntlet/kernel/run.mjs quick',
+    fix: 'Fix the failing kernel contract, bundle, behavioral, checkpoint, work-count, or settlement regression and rerun node tooling/gauntlet/kernel/run.mjs quick',
+    invariant:
+      'Kernel contract, bundle budgets, behavioral laws, checkpoints, work counts, and seeded settlement sessions pass.',
+    affected: touches(
+      'packages/platejs/package.json',
+      'packages/platejs/scripts/subpath-source-map.json',
+      'packages/platejs/src/kernel/',
+      'packages/platejs/tsconfig.json',
+      'tooling/gauntlet/kernel/',
+      'tooling/scripts/vnext-esbuild.mjs',
+      'tooling/scripts/vnext-esbuild/',
+      'tooling/scripts/vnext-ratchet.json',
+      'tooling/scripts/vnext-wavea-bundles.mjs'
+    ),
+    key: [],
+  },
+  {
     name: 'codecs-gauntlet',
+    lane: 'packages',
     cores: 4,
     run: 'node tooling/gauntlet/codecs/run.mjs',
     fix: 'Fix the failing Markdown, HTML, or static codec suite and rerun node tooling/gauntlet/codecs/run.mjs',
@@ -114,6 +197,7 @@ export const steps = [
   },
   {
     name: 'ai-gauntlet',
+    lane: 'packages',
     alone: 'runs timing-sensitive AI scale and room gauntlet checks',
     cores: 4,
     run: 'node tooling/gauntlet/ai/bundles.mjs --strict && node tooling/gauntlet/ai/run.mjs',
@@ -136,7 +220,8 @@ export const steps = [
   },
   {
     name: 'bench-targets',
-    land: true,
+    land: false,
+    lane: 'non-gating',
     private: true,
     run: 'pnpm bench:targets:check',
     fix: 'Fix benchmarks/targets/slate-v2.json schema/targets and rerun pnpm bench:targets:check',
@@ -148,6 +233,7 @@ export const steps = [
   {
     name: 'public-types',
     land: true,
+    lane: 'packages',
     cores: 4,
     reads: ['packages/platejs/dist'],
     private: true,
@@ -197,6 +283,7 @@ export const steps = [
   },
   {
     name: 'cli-test',
+    lane: 'packages',
     cores: 4,
     reads: ['packages/platejs/dist', 'packages/cli/dist'],
     holds: ['apps/www/.registry-build'],
@@ -222,6 +309,7 @@ export const steps = [
   {
     name: 'react-compiler-contract',
     land: true,
+    lane: 'www',
     quick: true,
     run: 'node tooling/scripts/check-react-compiler-contract.mjs --check',
     fix: 'Use "use no memo" in static renderers, remove manual React.memo/displayName assignments, move render-time state reads into selectors or handlers, or align React 19 config, then rerun node tooling/scripts/check-react-compiler-contract.mjs --check',
@@ -250,6 +338,7 @@ export const steps = [
   },
   {
     name: 'core-audits',
+    lane: 'packages',
     private: true,
     run: 'pnpm check:core',
     fix: 'Fix the failing sub-audit printed above and rerun pnpm check:core',
@@ -267,6 +356,7 @@ export const steps = [
   },
   {
     name: 'release-artifacts',
+    lane: 'packages',
     cores: 8,
     reads: ['packages/platejs/dist', 'packages/cli/dist'],
     after: ['public-types'],
@@ -316,6 +406,7 @@ export const steps = [
   {
     name: 'knip',
     land: true,
+    lane: 'packages',
     run: 'node tooling/scripts/check-knip.mjs',
     fix: 'Delete unused files, exports, types, or dependencies (or run node tooling/scripts/check-knip.mjs --lower after cleaning existing baseline entries)',
     invariant:
@@ -337,6 +428,7 @@ export const steps = [
   },
   {
     name: 'selection-writes',
+    lane: 'packages',
     run: 'node tooling/scripts/check-selection-writes.mjs',
     scopedRun: 'node tooling/scripts/check-selection-writes.mjs --files',
     fix: 'Route native DOM selection writes through writeEditableDOMSelection/clearEditableDOMSelection (platejs/dom), and reads via readDOMSelectionRange',
@@ -366,30 +458,49 @@ export const steps = [
   {
     name: 'browser-test-imports',
     land: true,
+    lane: 'non-gating',
     run: 'node tooling/scripts/check-browser-test-imports.mjs',
+    scopedRun: 'node tooling/scripts/check-browser-test-imports.mjs --files',
     fix: 'node tooling/scripts/check-browser-test-imports.mjs --fix',
     invariant:
       'Playwright browser specs stay free of raw platejs runtime imports and Playwright Babel/collection load errors.',
-    affected: touches(
-      'apps/browser-harness/playwright.config.ts',
-      'apps/browser-harness/scripts/browser-runner.mjs',
-      'apps/browser-harness/tests/sync-m3/',
-      'apps/browser-harness/tsconfig.json',
-      'apps/www/playwright.config.ts',
-      'apps/www/src/lib/block-frame-height.ts',
-      'apps/www/src/lib/plate-create',
-      'apps/www/src/lib/pricing.ts',
-      'apps/www/tests/browser/',
-      'apps/www/tsconfig.json',
-      'packages/platejs/test/docx-zip-test-support.ts',
-      'tooling/scripts/check-browser-test-imports',
-      'tooling/scripts/shared-playwright-browser',
-      'tsconfig.json'
-    ),
+    affected: (files) => {
+      if (
+        touches(
+          'apps/browser-harness/playwright.config.ts',
+          'apps/browser-harness/scripts/browser-runner.mjs',
+          'apps/browser-harness/tsconfig.json',
+          'apps/www/playwright.config.ts',
+          'apps/www/src/lib/block-frame-height.ts',
+          'apps/www/src/lib/plate-create',
+          'apps/www/src/lib/pricing.ts',
+          'apps/www/tsconfig.json',
+          'packages/platejs/test/docx-zip-test-support.ts',
+          'tooling/scripts/check-browser-test-imports',
+          'tooling/scripts/shared-playwright-browser',
+          'tsconfig.json'
+        )(files)
+      ) {
+        return true;
+      }
+      const browserFiles = files.filter(
+        (file) =>
+          file.startsWith('apps/www/tests/browser/') ||
+          file.startsWith('apps/browser-harness/tests/sync-m3/')
+      );
+      if (browserFiles.length === 0) return [];
+      const allDirectSpecs = browserFiles.every((file) =>
+        /^(?:apps\/www\/tests\/browser|apps\/browser-harness\/tests\/sync-m3)\/[^/]+\.(?:spec|test)\.[cm]?[jt]sx?$/u.test(
+          file
+        )
+      );
+      return allDirectSpecs ? browserFiles : true;
+    },
     key: [],
   },
   {
     name: 'hook-generics',
+    lane: 'packages',
     run: 'node tooling/scripts/check-hook-generics.mjs --check',
     scopedRun: 'node tooling/scripts/check-hook-generics.mjs --check --files',
     fix: 'node tooling/scripts/check-hook-generics.mjs',
@@ -426,6 +537,7 @@ export const steps = [
   },
   {
     name: 'value-records',
+    lane: 'packages',
     cores: 2,
     run: 'node tooling/scripts/check-value-records.mjs',
     fix: 'Preserve document records via deriveValue, deriveDocumentValue, withValueRecords, showValueRecords, or explicit records forwarding',
@@ -449,6 +561,7 @@ export const steps = [
   {
     name: 'api-reference-docs',
     land: true,
+    lane: 'packages',
     run: 'node tooling/scripts/check-api-reference-docs.mjs',
     fix: 'Add a JSDoc comment explaining what each newly exported public platejs symbol is for (or run node tooling/scripts/check-api-reference-docs.mjs --lower after documenting or removing baselined exports)',
     invariant:
@@ -472,6 +585,7 @@ export const steps = [
   {
     name: 'entrypoint-owners',
     land: true,
+    lane: 'packages',
     run: 'node tooling/scripts/migrate-platejs-entrypoint-imports.mjs --owners-only',
     fix: 'Remove duplicate public symbol exports so each platejs/* entrypoint (and platejs / platejs/react roots) has a unique owner, then rerun node tooling/scripts/migrate-platejs-entrypoint-imports.mjs --owners-only',
     invariant:
@@ -489,6 +603,7 @@ export const steps = [
   },
   {
     name: 'entrypoint-graph',
+    lane: 'packages',
     private: true,
     run: 'node tooling/scripts/generate-entrypoint-turbo.mjs check --with-imports',
     write: 'pnpm entrypoint:turbo:generate',

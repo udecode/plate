@@ -150,7 +150,6 @@ export const PLATEJS_TEST_SHARDS = Object.freeze([
       'workspace-local',
       'workspace-multibuffer',
       'workspace-search',
-      'workspace-skeleton',
       'workspace-synced-block',
       'workspace-transclusion',
       'workspace-values',

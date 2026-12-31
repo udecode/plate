@@ -4,6 +4,7 @@ import { ENSURE_PLATEJS_DIST_INPUTS, wwwBuildAffected } from './targets.mjs';
 export const steps = [
   {
     name: 'api-reference',
+    lane: 'www',
     cores: 2,
     reads: ['packages/platejs/dist'],
     run: './node_modules/.bin/bun apps/www/scripts/build-api-reference.mts --check',
@@ -23,7 +24,8 @@ export const steps = [
   },
   {
     name: 'component-props',
-    land: true,
+    land: false,
+    lane: 'www',
     holds: ['apps/www/.registry-build'],
     after: ['www'],
     run: 'pnpm --filter www component-props:check',
@@ -50,6 +52,7 @@ export const steps = [
   },
   {
     name: 'spec-evidence',
+    lane: 'www',
     private: true,
     run: 'pnpm --filter www spec-evidence:check',
     write: 'pnpm --filter www spec-evidence',
@@ -70,7 +73,8 @@ export const steps = [
   },
   {
     name: 'www-docs',
-    land: true,
+    land: false,
+    lane: 'www',
     cores: 2,
     holds: ['apps/www/.source'],
     run: './node_modules/.bin/bun --cwd apps/www scripts/check-docs-source-parity.mts --ensure-source --with-color-reads',
@@ -133,6 +137,7 @@ export const steps = [
   {
     name: 'www-registry-source',
     land: true,
+    lane: 'www',
     cores: 1,
     run: './node_modules/.bin/bun --cwd apps/www scripts/check-registry-source.mts --skip-docs',
     readsRun:
@@ -166,6 +171,7 @@ export const steps = [
   },
   {
     name: 'www-registry',
+    lane: 'www',
     cores: 2,
     holds: ['apps/www/.registry-build'],
     run: 'pnpm --filter www typecheck:registry',
@@ -256,6 +262,7 @@ export const steps = [
   {
     name: 'www-editor-schema',
     land: true,
+    lane: 'www',
     cores: 2,
     run: './node_modules/.bin/bun --cwd apps/www ../../packages/cli/src/bin.ts generate --check src/registry/components/editor/plugins.ts',
     readsRun:
@@ -286,6 +293,7 @@ export const steps = [
   {
     name: 'www',
     land: true,
+    lane: 'www',
     cores: 4,
     holds: ['apps/www/.registry-build', 'apps/www/.source', 'apps/www/.next'],
     run: 'node apps/www/scripts/run-typecheck-tsc.mjs',
@@ -343,6 +351,7 @@ export const steps = [
   },
   {
     name: 'www-build',
+    lane: 'www',
     cores: 4,
     reads: ['packages/platejs/dist', 'packages/cli/dist'],
     holds: [
@@ -364,6 +373,7 @@ export const steps = [
   {
     name: 'step-reads-fast',
     land: true,
+    lane: 'non-gating',
     quick: true,
     run: 'node tooling/scripts/check-step-reads.mjs --fast',
     fix: 'Update the failing step affected rule, ignoredReads, or filesOnly in tooling/scripts/check/steps-*.mjs (or narrow the script import) and rerun pnpm check step-reads-fast',
@@ -400,6 +410,7 @@ export const steps = [
     // core share, and traces www fully only once the www step has built
     // packages/cli/dist.
     name: 'step-reads',
+    lane: 'non-gating',
     cores: 8,
     alone: 'reruns the keyed steps',
     run: 'node tooling/scripts/check-step-reads.mjs',
@@ -410,6 +421,7 @@ export const steps = [
   },
   {
     name: 'cross-editor-perf-gate',
+    lane: 'non-gating',
     cores: 4,
     alone:
       'runs sequential single-Chromium deterministic work-count benchmarks',
@@ -421,6 +433,7 @@ export const steps = [
   },
   {
     name: 'www-browser-fuzzer',
+    lane: 'non-gating',
     cores: 2,
     private: true,
     run: 'node tooling/scripts/ceo/verify-fuzzer-recall.mjs --sweep --cases 1 --steps 6 --seed 1337',
