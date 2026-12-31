@@ -77,11 +77,7 @@ const AX_W11_BASE_PLUGIN_TARGETS: Readonly<Record<string, readonly string[]>> =
     ],
     'platejs/comments': ['BaseCommentsPlugin'],
     'platejs/comments/react': ['BaseCommentsPlugin'],
-    'platejs/database': [
-      'BaseDatabasePlugin',
-      'BaseDatabasePluginOptions',
-      'BaseDatabasePluginState',
-    ],
+    'platejs/database': ['BaseDatabasePlugin', 'BaseDatabasePluginOptions'],
     'platejs/date': ['BaseDatePlugin', 'BaseDatePluginOptions'],
     'platejs/details': [
       'BaseDetailsPlugin',

@@ -441,66 +441,38 @@
       ]
     },
     "database": {
-      "count": 12,
+      "count": 5,
       "groups": [
         {
           "items": [
             {
               "id": "DB-09",
-              "text": "Clears the cursor cell or the range with Backspace and Delete"
+              "text": "%s goes from %s to %s"
             },
             {
               "id": "DB-09",
-              "text": "Extends a range from the cursor with Shift arrows"
-            },
-            {
-              "id": "DB-09",
-              "text": "Fills down with either modifier, and not for a header or a reader"
-            },
-            {
-              "id": "DB-09",
-              "text": "Moves one column horizontally and clamps at both ends"
-            },
-            {
-              "id": "DB-09",
-              "text": "Selects the row on Escape, then leaves for the block"
-            },
-            {
-              "id": "DB-09",
-              "text": "Tabs forward along a row and wraps from headers and rows"
-            },
-            {
-              "id": "DB-09",
-              "text": "Turns a cell range into the rows it covers on Escape"
-            },
-            {
-              "id": "DB-09",
-              "text": "Uses either modifier to move to a column edge in the current row"
-            },
-            {
-              "id": "DB-09",
-              "text": "Uses Home and End to move to column edges without changing rows"
+              "text": "%s on %s gives %s"
             }
           ],
-          "title": "GridCommand"
+          "title": "A key in the grid"
         },
         {
           "items": [
             {
               "id": "DB-07",
-              "text": "Reads numbers, dates, and URLs from pasted spreadsheet/TSV cells and drops invalid values"
+              "text": "Reads the days and the numbers of a spreadsheet, and leaves out what is neither"
             }
           ],
-          "title": "PastePlan"
+          "title": "A paste"
         },
         {
           "items": [
             {
               "id": "DB-06",
-              "text": "Computes safe default row values for and filters, pins new rows under filters, and drops conflicting single-value rules"
+              "text": "Give a new row what it needs to show, and nothing where they disagree"
             }
           ],
-          "title": "View config and query engine"
+          "title": "The filters of a view"
         },
         {
           "items": [

@@ -50,12 +50,12 @@ const ROOTS = [
   },
   {
     dir: 'private-apps/space/src/registry/components/editor',
-    omit: new Set<string>(),
+    omit: new Set<string>(['database-shell.tsx']),
     required: false,
   },
   {
     dir: 'private-apps/space/apps/web/src/registry/components/editor',
-    omit: new Set<string>(),
+    omit: new Set<string>(['database-shell.tsx']),
     required: false,
   },
   {
