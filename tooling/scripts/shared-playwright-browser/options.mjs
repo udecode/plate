@@ -152,6 +152,7 @@ export const resolveLinuxDockerMode = ({ env = process.env } = {}) => {
   const normalized = raw.trim().toLowerCase();
   if (normalized === '' || FALSEY_FLAGS.has(normalized)) return 'off';
   if (normalized === 'auto') return 'auto';
+  if (normalized === 'pressure') return 'pressure';
   if (TRUTHY_FLAGS.has(normalized)) return 'on';
   return 'off';
 };
@@ -179,6 +180,12 @@ export const shouldRouteBrowserToLinuxDocker = (
   const mode = resolveLinuxDockerMode({ env });
   if (mode === 'on') return true;
   if (mode === 'auto') return platform === 'darwin';
+  if (mode === 'pressure') {
+    return (
+      platform === 'darwin' &&
+      readWindowServerPressure({ env, platform }).forceSharedBrowser
+    );
+  }
   return false;
 };
 

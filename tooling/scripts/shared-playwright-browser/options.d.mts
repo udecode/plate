@@ -43,7 +43,7 @@ export declare const resolveSharedBrowserScope: (
 
 export declare const resolveLinuxDockerMode: (options?: {
   env?: NodeJS.ProcessEnv;
-}) => 'auto' | 'off' | 'on';
+}) => 'auto' | 'off' | 'on' | 'pressure';
 
 export declare const shouldRouteBrowserToLinuxDocker: (
   browserName: 'chromium' | 'firefox' | 'webkit',
