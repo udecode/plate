@@ -1,0 +1,20 @@
+---
+id: 2026-12-31-shared-overlay-and-command-modules
+date: 2026-12-31
+status: draft
+kind: behavior
+summary: 'Share one overlay host and one command list across popovers, menus, Find and Slash'
+change: { 'type': 'source', 'date': '2026-12-31', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-31-shared-overlay-and-command-modules-new","kind":"wiring","migrationNotes":["Reinstall these items together, for example `npx shadcn@latest add @plate/floating-popover @plate/toolbar-overlay @plate/inline-combobox @plate/slash @plate/block-menu @plate/floating-toolbar --overwrite`. The new files install with them, and every export keeps its name."]} -->
+
+- **`overlay-host`**, **`keyboard-bar`**, **`block-commands`**: Add the files that `floating-popover`, `toolbar-overlay`, `inline-combobox`, `block-menu` and `floating-toolbar` now share.
+<!-- entry: {"id":"2026-12-31-shared-overlay-and-command-modules-menu","kind":"fix","migrationNotes":[]} -->
+- **`block-menu`**: Run menu actions on the selected block when it is a table or a divider, and keep the order of several blocks that you move up.
+<!-- entry: {"id":"2026-12-31-shared-overlay-and-command-modules-combobox","kind":"fix","migrationNotes":[]} -->
+- **`inline-combobox`**, **`slash`**: Send the arrow keys and Enter to the editor when the browser refuses to show the list above an open dialog.
+<!-- entry: {"id":"2026-12-31-shared-overlay-and-command-modules-find","kind":"behavior","migrationNotes":[]} -->
+- **`find`**: Move the search state and commands to `find-commands.ts`. `openFind`, `closeFind`, `useFind` and `FindKit` stay in `find.tsx`.

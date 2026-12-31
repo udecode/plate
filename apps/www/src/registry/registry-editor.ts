@@ -1,5 +1,7 @@
 import type { Registry } from 'shadcn/schema';
 
+import { registrySurfaces } from './registry-surfaces';
+
 export const editorComponents: Registry['items'] = [
   {
     dependencies: [],
@@ -458,6 +460,10 @@ export const editorComponents: Registry['items'] = [
     files: [
       {
         path: 'components/editor/inline-combobox.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/inline-combobox-menu.ts',
         type: 'registry:component',
       },
       {
@@ -1257,18 +1263,6 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    description: 'Provider-neutral anchored floating content for Plate UI.',
-    files: [
-      {
-        path: 'components/editor/floating-popover.tsx',
-        type: 'registry:component',
-      },
-    ],
-    name: 'floating-popover',
-    title: 'Floating Popover',
-    type: 'registry:component',
-  },
-  {
     description:
       'A customizable toolbar component with various button styles and group',
     files: [
@@ -1293,19 +1287,6 @@ export const editorComponents: Registry['items'] = [
     ],
     name: 'block-meta',
     title: 'Block Meta',
-    type: 'registry:component',
-  },
-  {
-    description:
-      'Keeps a toolbar open while one of its overlays, such as a menu, is open or closing.',
-    files: [
-      {
-        path: 'components/editor/toolbar-overlay.tsx',
-        type: 'registry:component',
-      },
-    ],
-    name: 'toolbar-overlay',
-    title: 'Toolbar Overlay',
     type: 'registry:component',
   },
   {
@@ -1660,5 +1641,6 @@ export const editorNodes: Registry['items'] = [
 
 export const registryEditor: Registry['items'] = [
   ...editorComponents,
+  ...registrySurfaces,
   ...editorNodes,
 ];

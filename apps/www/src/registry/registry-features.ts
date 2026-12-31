@@ -132,10 +132,7 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     files: [
-      {
-        path: 'components/editor/block-menu.tsx',
-        type: 'registry:component',
-      },
+      { path: 'components/editor/block-menu.tsx', type: 'registry:component' },
     ],
     name: 'block-menu',
     type: 'registry:component',
@@ -779,8 +776,9 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     files: [
+      { path: 'components/editor/find.tsx', type: 'registry:component' },
       {
-        path: 'components/editor/find.tsx',
+        path: 'components/editor/find-commands.ts',
         type: 'registry:component',
       },
     ],
@@ -1313,8 +1311,9 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     files: [
+      { path: 'components/editor/slash.tsx', type: 'registry:component' },
       {
-        path: 'components/editor/slash.tsx',
+        path: 'components/editor/slash-commands.tsx',
         type: 'registry:component',
       },
     ],

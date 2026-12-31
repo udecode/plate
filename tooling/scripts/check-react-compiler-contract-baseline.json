@@ -4,9 +4,6 @@
       "const rawInput = isRecord(toolCall.input) ? toolCall.input : {};"
     ],
     "apps/www/src/registry/components/editor/ai-block.tsx": ["try {"],
-    "apps/www/src/registry/components/editor/block-menu.tsx": [
-      "return useBlockMenuMatch(...terms) ? children : null;"
-    ],
     "apps/www/src/registry/components/editor/board.tsx": [
       "`Copied the board as ${format === 'png' ? 'a PNG' : 'an SVG'}.`"
     ],
@@ -57,11 +54,7 @@
     "apps/www/src/registry/components/editor/export-toolbar-button.tsx": [
       "try {"
     ],
-    "apps/www/src/registry/components/editor/floating-popover.tsx": [
-      "export function FloatingPopoverAnchor({",
-      "export function FloatingPopoverTrigger({",
-      "try {"
-    ],
+    "apps/www/src/registry/components/editor/floating-popover.tsx": ["try {"],
     "apps/www/src/registry/components/editor/format-blocks.tsx": ["count > 0"],
     "apps/www/src/registry/components/editor/gitsync.tsx": ["try {"],
     "apps/www/src/registry/components/editor/import-toolbar-button.tsx": [
@@ -81,7 +74,6 @@
     "apps/www/src/registry/components/editor/records.tsx": [
       "next?.col === previous?.col && next?.row === previous?.row,"
     ],
-    "apps/www/src/registry/components/editor/slash.tsx": ["try {"],
     "apps/www/src/registry/components/editor/sync-review.tsx": ["try {"],
     "apps/www/src/registry/components/editor/sync-status-indicator.tsx": [
       "try {",

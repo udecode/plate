@@ -18,6 +18,8 @@ export const plateCoreInvariantSteps = [
       'packages/platejs/src/dom/mount-port.ts',
       'packages/platejs/src/dom/input-host.ts',
       'apps/www/src/registry/components/editor/inline-combobox.tsx',
+      'apps/www/src/registry/components/editor/inline-combobox-menu.ts',
+      'apps/www/src/registry/components/editor/overlay-host.tsx',
       'apps/www/src/registry/hooks/use-floating-rect.ts'
     ),
   },

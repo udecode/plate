@@ -326,12 +326,11 @@ export function MediaUrlAlertDialog({
   onOpenChange,
   onSubmit,
   open,
-  title,
-}: {
+  ...fields
+}: MediaUrlFields & {
   onOpenChange: (open: boolean) => void;
   onSubmit: (url: string) => boolean;
   open: boolean;
-  title: string;
 }) {
   const editor = useEditor();
   const restoreFocusRef = React.useRef(false);
@@ -357,28 +356,45 @@ export function MediaUrlAlertDialog({
     <AlertDialog open={open} onOpenChange={handleOpenChange}>
       <AlertDialogContent className="gap-6">
         <MediaUrlDialogContent
+          {...fields}
           onCloseUnmount={restoreEditorFocus}
           onSubmit={(url) => {
             if (onSubmit(url)) handleOpenChange(false);
           }}
-          title={title}
         />
       </AlertDialogContent>
     </AlertDialog>
   );
 }
 
+type MediaUrlFields = {
+  /** Blocks Accept, for example while a file loads. */
+  busy?: boolean;
+  /** Other ways to choose the media, below the URL. */
+  children?: (submit: (url: string) => void) => React.ReactNode;
+  description?: string;
+  label?: string;
+  title: string;
+  onUrlChange?: () => void;
+};
+
 function MediaUrlDialogContent({
+  busy,
+  children,
+  description,
+  label = 'URL',
   onCloseUnmount,
   onSubmit,
+  onUrlChange,
   title,
-}: {
+}: MediaUrlFields & {
   onCloseUnmount: () => void;
   onSubmit: (url: string) => void;
-  title: string;
 }) {
   const [url, setUrl] = React.useState('');
   const urlInputId = React.useId();
+
+  const Field = description ? 'div' : AlertDialogDescription;
 
   React.useEffect(() => onCloseUnmount, [onCloseUnmount]);
 
@@ -386,14 +402,17 @@ function MediaUrlDialogContent({
     <>
       <AlertDialogHeader>
         <AlertDialogTitle>{title}</AlertDialogTitle>
+        {description && (
+          <AlertDialogDescription>{description}</AlertDialogDescription>
+        )}
       </AlertDialogHeader>
 
-      <AlertDialogDescription className="relative w-full focus-within:[&>label]:pointer-events-none focus-within:[&>label]:top-0 focus-within:[&>label]:cursor-default focus-within:[&>label]:text-xs focus-within:[&>label]:font-medium focus-within:[&>label]:text-foreground">
+      <Field className="relative w-full focus-within:[&>label]:pointer-events-none focus-within:[&>label]:top-0 focus-within:[&>label]:cursor-default focus-within:[&>label]:text-xs focus-within:[&>label]:font-medium focus-within:[&>label]:text-foreground">
         <label
           className="absolute top-1/2 block -translate-y-1/2 cursor-text px-1 text-sm text-muted-foreground transition-[top,font-size,color] has-[+input:not(:placeholder-shown)]:pointer-events-none has-[+input:not(:placeholder-shown)]:top-0 has-[+input:not(:placeholder-shown)]:cursor-default has-[+input:not(:placeholder-shown)]:text-xs has-[+input:not(:placeholder-shown)]:font-medium has-[+input:not(:placeholder-shown)]:text-foreground"
           htmlFor={urlInputId}
         >
-          <span className="inline-flex bg-background px-2">URL</span>
+          <span className="inline-flex bg-background px-2">{label}</span>
         </label>
         <Input
           id={urlInputId}
@@ -401,6 +420,7 @@ function MediaUrlDialogContent({
           value={url}
           onChange={(e) => {
             setUrl(e.target.value);
+            onUrlChange?.();
           }}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
@@ -412,11 +432,13 @@ function MediaUrlDialogContent({
           type="url"
           autoFocus
         />
-      </AlertDialogDescription>
+      </Field>
+      {children?.(onSubmit)}
 
       <AlertDialogFooter>
         <AlertDialogCancel>Cancel</AlertDialogCancel>
         <AlertDialogAction
+          disabled={busy}
           onClick={(e) => {
             e.preventDefault();
             onSubmit(url);

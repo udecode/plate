@@ -369,3 +369,51 @@ export function useRecentEditorColors(
 
   return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
+
+export type ColorOption = {
+  isBrightColor: boolean;
+  name: string;
+  value: string;
+};
+
+/** Named text colors for `TextColorToolbarButton`, readable on light and dark pages. */
+export const TEXT_COLORS: readonly ColorOption[] = [
+  { isBrightColor: false, name: 'Gray', value: '#787774' },
+  { isBrightColor: false, name: 'Brown', value: '#9f6b53' },
+  { isBrightColor: false, name: 'Orange', value: '#d9730d' },
+  { isBrightColor: false, name: 'Yellow', value: '#cb912f' },
+  { isBrightColor: false, name: 'Green', value: '#448361' },
+  { isBrightColor: false, name: 'Blue', value: '#337ea9' },
+  { isBrightColor: false, name: 'Purple', value: '#9065b0' },
+  { isBrightColor: false, name: 'Pink', value: '#c14c8a' },
+  { isBrightColor: false, name: 'Red', value: '#d44c47' },
+];
+
+/** Translucent background tints for `TextColorToolbarButton`. */
+export const BACKGROUND_COLORS: readonly ColorOption[] = [
+  { isBrightColor: true, name: 'Gray', value: 'rgba(140, 140, 140, 0.2)' },
+  { isBrightColor: true, name: 'Brown', value: 'rgba(159, 107, 83, 0.2)' },
+  { isBrightColor: true, name: 'Orange', value: 'rgba(217, 115, 13, 0.2)' },
+  { isBrightColor: true, name: 'Yellow', value: 'rgba(223, 171, 1, 0.2)' },
+  { isBrightColor: true, name: 'Green', value: 'rgba(68, 131, 97, 0.2)' },
+  { isBrightColor: true, name: 'Blue', value: 'rgba(51, 126, 169, 0.2)' },
+  { isBrightColor: true, name: 'Purple', value: 'rgba(144, 101, 176, 0.2)' },
+  { isBrightColor: true, name: 'Pink', value: 'rgba(193, 76, 138, 0.2)' },
+  { isBrightColor: true, name: 'Red', value: 'rgba(212, 76, 71, 0.2)' },
+];
+
+/** The same colors by their command name, such as `Blue text`. */
+export const NAMED_COLORS: ReadonlyArray<
+  Readonly<{ kind: RecentEditorColorKind; label: string; value: string }>
+> = [
+  ...TEXT_COLORS.map(({ name, value }) => ({
+    kind: 'text' as const,
+    label: `${name} text`,
+    value,
+  })),
+  ...BACKGROUND_COLORS.map(({ name, value }) => ({
+    kind: 'background' as const,
+    label: `${name} background`,
+    value,
+  })),
+];

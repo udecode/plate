@@ -15,6 +15,7 @@ import * as React from 'react';
 
 type AuthoredViewShape = Readonly<{
   activeId?: string | null;
+  intent?: string;
   mode?: string;
 }>;
 
@@ -89,18 +90,33 @@ const subscribeAuthoredStore = (
   };
 };
 
-/** Subscribes to review preview mode without importing `platejs/authored`. */
-export function useIsEditorPreviewMode(editor: Editor): boolean {
+function useAuthoredView(editor: Editor, read: (editor: Editor) => boolean) {
   const subscribe = React.useCallback(
     (listener: () => void) => subscribeAuthoredStore(editor, listener),
     [editor]
   );
-  const getSnapshot = React.useCallback(
-    () => (hasPlugin(editor, 'authored') ? isEditorPreviewMode(editor) : false),
-    [editor]
-  );
 
-  return React.useSyncExternalStore(subscribe, getSnapshot, alwaysFalse);
+  return React.useSyncExternalStore(
+    subscribe,
+    () => hasPlugin(editor, 'authored') && read(editor),
+    alwaysFalse
+  );
+}
+
+/** Subscribes to review preview mode without importing `platejs/authored`. */
+export function useIsEditorPreviewMode(editor: Editor): boolean {
+  return useAuthoredView(editor, isEditorPreviewMode);
+}
+
+const isEditorSuggesting = (editor: Editor) =>
+  findContribution<(ed: Editor) => AuthoredViewShape>(
+    editor,
+    'authored.view'
+  )?.(editor)?.intent === 'propose';
+
+/** Subscribes to whether edits become suggestions, without importing `platejs/authored`. */
+export function useIsEditorSuggesting(editor: Editor): boolean {
+  return useAuthoredView(editor, isEditorSuggesting);
 }
 
 const entryDeletesNode = (entry: AuthoredReviewEntry, key: NodeKey): boolean =>

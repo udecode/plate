@@ -6,7 +6,9 @@
  *   2. Zero stray `radix-ui` / `@radix-ui/*` imports inside template `ui-sdk` registries.
  *   3. Editor registry source composes with `render` (no `asChild`) and reaches UI vendors
  *      (`@ui-sdk/*`, `@base-ui/*`, `radix-ui`) only through `registry/bases/*`.
- *   4. Real esbuild (`splitting: false`, browser ESM, min+gzip, external React) caps and
+ *   4. Zero `MutationObserver` in the overlay, combobox and find modules, and zero
+ *      `platejs/authored` in them and the command surfaces.
+ *   5. Real esbuild (`splitting: false`, browser ESM, min+gzip, external React) caps and
  *      forbidden-module closures for `editor-basic` and `editor-markdown`.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -46,7 +48,43 @@ function createPlatejsSourcePlugin() {
   };
 }
 
-const HOST_IMPORT_BANS = [
+const EDITOR_DIR = 'apps/www/src/registry/components/editor';
+const OVERLAY_MODULES = [
+  'find-commands.ts',
+  'find.tsx',
+  'floating-popover.tsx',
+  'inline-combobox-menu.ts',
+  'inline-combobox.tsx',
+  'keyboard-bar.tsx',
+  'overlay-host.tsx',
+  'toolbar-group.tsx',
+  'toolbar-overlay.tsx',
+];
+const COMMAND_MODULES = [
+  'block-commands.tsx',
+  'block-menu.tsx',
+  'floating-toolbar-buttons.tsx',
+  'slash-commands.tsx',
+  'slash.tsx',
+];
+
+const SOURCE_BANS = [
+  ...OVERLAY_MODULES.map((name) => ({
+    banned: /\bMutationObserver\b/,
+    file: `${EDITOR_DIR}/${name}`,
+    label: `${name} must follow editor, scroll and resize events, not a MutationObserver`,
+  })),
+  ...[...OVERLAY_MODULES, ...COMMAND_MODULES].map((name) => ({
+    banned: /['"]platejs\/authored(?:\/react)?['"]/,
+    file: `${EDITOR_DIR}/${name}`,
+    label: `${name} must read review state from lib/editor-facets.ts, not platejs/authored`,
+  })),
+  ...['slash-commands.tsx', 'slash.tsx'].map((name) => ({
+    banned:
+      /from\s+['"](?:platejs\/(?:labs\/board|field|table|ai(?:\/react)?)|\.\/ai-block-plugin)['"]/,
+    file: `${EDITOR_DIR}/${name}`,
+    label: `${name} must not hard-import board, field, table, or ai`,
+  })),
   {
     banned: /from\s+['"]platejs\/authored(?:\/react)?['"]/,
     file: 'apps/www/src/registry/components/editor/editor.tsx',
@@ -72,12 +110,6 @@ const HOST_IMPORT_BANS = [
     banned: /from\s+['"]platejs\/(?:table|dnd)['"]/,
     file: 'apps/www/src/registry/components/editor/floating-toolbar.tsx',
     label: 'floating-toolbar.tsx must not import platejs/table or platejs/dnd',
-  },
-  {
-    banned:
-      /from\s+['"](?:platejs\/(?:labs\/board|field|table|ai(?:\/react)?)|\.\/ai-block-plugin)['"]/,
-    file: 'apps/www/src/registry/components/editor/slash.tsx',
-    label: 'slash.tsx must not hard-import board, field, table, or ai',
   },
 ];
 
@@ -206,7 +238,7 @@ async function measureBundle({ entry, forbidden, maxGzipKiB, name }) {
 const startedAt = performance.now();
 const failures = [];
 
-for (const check of HOST_IMPORT_BANS) {
+for (const check of SOURCE_BANS) {
   const content = readFileSync(resolve(REPO_ROOT, check.file), 'utf-8');
   if (check.banned.test(content)) {
     failures.push(`${check.label} (${check.file})`);
@@ -278,7 +310,7 @@ const bundleResults = await Promise.all([
         pattern: /node_modules\/(?:@ui-sdk|@base-ui)\//,
       },
     ],
-    maxGzipKiB: 225,
+    maxGzipKiB: 220,
     name: 'editor-basic',
   }),
   measureBundle({
@@ -307,7 +339,7 @@ const bundleResults = await Promise.all([
         pattern: /node_modules\/(?:@ui-sdk|@base-ui)\//,
       },
     ],
-    maxGzipKiB: 560,
+    maxGzipKiB: 556,
     name: 'editor-markdown',
   }),
 ]);

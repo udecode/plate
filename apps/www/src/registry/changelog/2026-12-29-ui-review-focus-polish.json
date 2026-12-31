@@ -29,14 +29,17 @@
     },
     {
       "name": "find",
-      "files": ["apps/www/src/registry/components/editor/find.tsx"],
+      "files": [
+        "apps/www/src/registry/components/editor/find-commands.ts",
+        "apps/www/src/registry/components/editor/find.tsx"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []
     },
     {
       "name": "floating-popover",
       "files": ["apps/www/src/registry/components/editor/floating-popover.tsx"],
-      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-surfaces.ts"],
       "diagnostics": []
     },
     {
@@ -62,8 +65,11 @@
     },
     {
       "name": "toolbar-overlay",
-      "files": ["apps/www/src/registry/components/editor/toolbar-overlay.tsx"],
-      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "files": [
+        "apps/www/src/registry/components/editor/toolbar-group.tsx",
+        "apps/www/src/registry/components/editor/toolbar-overlay.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-surfaces.ts"],
       "diagnostics": []
     }
   ],

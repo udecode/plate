@@ -1,0 +1,146 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-31-shared-overlay-and-command-modules",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-31-shared-overlay-and-command-modules.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-31",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Share one overlay host and one command list across popovers, menus, Find and Slash",
+  "targets": [
+    {
+      "name": "overlay-host",
+      "files": ["apps/www/src/registry/components/editor/overlay-host.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-surfaces.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "keyboard-bar",
+      "files": ["apps/www/src/registry/components/editor/keyboard-bar.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-surfaces.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "block-commands",
+      "files": ["apps/www/src/registry/components/editor/block-commands.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-surfaces.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "block-menu",
+      "files": ["apps/www/src/registry/components/editor/block-menu.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "inline-combobox",
+      "files": [
+        "apps/www/src/registry/components/editor/inline-combobox-menu.ts",
+        "apps/www/src/registry/components/editor/inline-combobox.tsx",
+        "apps/www/src/registry/components/editor/rank-options.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "slash",
+      "files": [
+        "apps/www/src/registry/components/editor/slash-commands.tsx",
+        "apps/www/src/registry/components/editor/slash.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "find",
+      "files": [
+        "apps/www/src/registry/components/editor/find-commands.ts",
+        "apps/www/src/registry/components/editor/find.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-31-shared-overlay-and-command-modules-new",
+      "kind": "wiring",
+      "summary": "Add the files that `floating-popover`, `toolbar-overlay`, `inline-combobox`, `block-menu` and `floating-toolbar` now share.",
+      "details": [],
+      "migrationNotes": [
+        "Reinstall these items together, for example `npx shadcn@latest add @plate/floating-popover @plate/toolbar-overlay @plate/inline-combobox @plate/slash @plate/block-menu @plate/floating-toolbar --overwrite`. The new files install with them, and every export keeps its name."
+      ],
+      "targets": ["overlay-host", "keyboard-bar", "block-commands"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-31",
+          "entry": "2026-12-31-shared-overlay-and-command-modules",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-31-shared-overlay-and-command-modules-menu",
+      "kind": "fix",
+      "summary": "Run menu actions on the selected block when it is a table or a divider, and keep the order of several blocks that you move up.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["block-menu"],
+      "source": {
+        "line": 16,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-31",
+          "entry": "2026-12-31-shared-overlay-and-command-modules",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-31-shared-overlay-and-command-modules-combobox",
+      "kind": "fix",
+      "summary": "Send the arrow keys and Enter to the editor when the browser refuses to show the list above an open dialog.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["inline-combobox", "slash"],
+      "source": {
+        "line": 18,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-31",
+          "entry": "2026-12-31-shared-overlay-and-command-modules",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-31-shared-overlay-and-command-modules-find",
+      "kind": "behavior",
+      "summary": "Move the search state and commands to `find-commands.ts`. `openFind`, `closeFind`, `useFind` and `FindKit` stay in `find.tsx`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["find"],
+      "source": {
+        "line": 20,
+        "row": 4,
+        "legacyRelease": {
+          "date": "2026-12-31",
+          "entry": "2026-12-31-shared-overlay-and-command-modules",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

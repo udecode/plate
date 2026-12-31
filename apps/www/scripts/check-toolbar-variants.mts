@@ -22,6 +22,14 @@ const cacheRoot = path.join(
   'node_modules/.cache/plate-toolbar-variants'
 );
 const variants = PLATE_REGISTRY_BASES;
+const SHARED_SOURCES = [
+  'components/editor/keyboard-bar.tsx',
+  'components/editor/overlay-host.tsx',
+  'components/editor/toolbar-group.tsx',
+  'components/editor/toolbar-overlay.tsx',
+  'lib/render-element.tsx',
+  'lib/resize-observer.ts',
+];
 
 for (const variant of variants) {
   const fixtureRoot = path.join(cacheRoot, variant);
@@ -101,10 +109,13 @@ for (const variant of variants) {
       path.join(sourceRoot, 'registry', getShadcnCopyPath(variant, name))
     );
   }
-  copyFileSync(
-    path.join(appRoot, 'src/registry/components/editor/toolbar-overlay.tsx'),
-    path.join(sourceRoot, 'registry/components/editor/toolbar-overlay.tsx')
-  );
+  mkdirSync(path.join(sourceRoot, 'registry/lib'));
+  for (const name of SHARED_SOURCES) {
+    copyFileSync(
+      path.join(appRoot, 'src/registry', name),
+      path.join(sourceRoot, 'registry', name)
+    );
+  }
   copyFileSync(
     path.join(appRoot, 'src/lib/utils.ts'),
     path.join(sourceRoot, 'lib/utils.ts')

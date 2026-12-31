@@ -58,7 +58,10 @@
     },
     {
       "name": "slash",
-      "files": ["apps/www/src/registry/components/editor/slash.tsx"],
+      "files": [
+        "apps/www/src/registry/components/editor/slash-commands.tsx",
+        "apps/www/src/registry/components/editor/slash.tsx"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []
     },

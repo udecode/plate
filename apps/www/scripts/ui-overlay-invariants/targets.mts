@@ -151,6 +151,14 @@ export const CORE_UI_MIRROR_MODULES: ReadonlyArray<{
   template: string;
 }> = [
   {
+    canonical: 'components/editor/block-commands.tsx',
+    template: 'components/editor/block-commands.tsx',
+  },
+  {
+    canonical: 'components/editor/block-menu.tsx',
+    template: 'components/editor/block-menu.tsx',
+  },
+  {
     canonical: 'components/editor/block-placeholder.tsx',
     template: 'components/editor/block-placeholder.tsx',
   },
@@ -161,6 +169,14 @@ export const CORE_UI_MIRROR_MODULES: ReadonlyArray<{
   {
     canonical: 'components/editor/editor-shell.tsx',
     template: 'components/editor/editor-shell.tsx',
+  },
+  {
+    canonical: 'components/editor/find-commands.ts',
+    template: 'components/editor/find-commands.ts',
+  },
+  {
+    canonical: 'components/editor/find.tsx',
+    template: 'components/editor/find.tsx',
   },
   {
     canonical: 'components/editor/floating-popover.tsx',
@@ -179,6 +195,14 @@ export const CORE_UI_MIRROR_MODULES: ReadonlyArray<{
     template: 'components/editor/inline-combobox.tsx',
   },
   {
+    canonical: 'components/editor/inline-combobox-menu.ts',
+    template: 'components/editor/inline-combobox-menu.ts',
+  },
+  {
+    canonical: 'components/editor/keyboard-bar.tsx',
+    template: 'components/editor/keyboard-bar.tsx',
+  },
+  {
     canonical: 'components/editor/link.tsx',
     template: 'components/editor/link.tsx',
   },
@@ -189,12 +213,28 @@ export const CORE_UI_MIRROR_MODULES: ReadonlyArray<{
     template: 'components/editor/menu-close-focus.tsx',
   },
   {
+    canonical: 'components/editor/overlay-host.tsx',
+    template: 'components/editor/overlay-host.tsx',
+  },
+  {
+    canonical: 'components/editor/slash-commands.tsx',
+    template: 'components/editor/slash-commands.tsx',
+  },
+  {
+    canonical: 'components/editor/slash.tsx',
+    template: 'components/editor/slash.tsx',
+  },
+  {
     canonical: 'components/editor/suggestion.tsx',
     template: 'components/editor/suggestion.tsx',
   },
   {
     canonical: 'lib/suggestion-review.ts',
     template: 'lib/suggestion-review.ts',
+  },
+  {
+    canonical: 'components/editor/toolbar-group.tsx',
+    template: 'components/editor/toolbar-group.tsx',
   },
   {
     canonical: 'components/editor/toolbar-overlay.tsx',
@@ -386,15 +426,15 @@ export const DND_FILES = new Set([
 ]);
 
 export const HEADING_MENU_FILES = new Set([
-  'apps/www/src/registry/components/editor/block-menu.tsx',
+  'apps/www/src/registry/components/editor/block-commands.tsx',
   'apps/www/src/registry/components/editor/insert-toolbar-button.tsx',
   'apps/www/src/registry/components/editor/turn-into-toolbar-button.tsx',
-  'private-apps/agent/src/registry/components/editor/block-menu.tsx',
+  'private-apps/agent/src/registry/components/editor/block-commands.tsx',
   'private-apps/agent/src/registry/components/editor/turn-into-toolbar-button.tsx',
-  'private-apps/paper/src/registry/components/editor/block-menu.tsx',
+  'private-apps/paper/src/registry/components/editor/block-commands.tsx',
   'private-apps/paper/src/registry/components/editor/insert-toolbar-button.tsx',
   'private-apps/paper/src/registry/components/editor/turn-into-toolbar-button.tsx',
-  'private-apps/space/src/registry/components/editor/block-menu.tsx',
+  'private-apps/space/src/registry/components/editor/block-commands.tsx',
   'private-apps/space/src/registry/components/editor/insert-toolbar-button.tsx',
   'private-apps/space/src/registry/components/editor/turn-into-toolbar-button.tsx',
 ]);

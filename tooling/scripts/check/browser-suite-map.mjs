@@ -81,6 +81,7 @@ const SUITE_EXTRA_TRIGGERS = {
     'packages/platejs/src/features/footnote/react/',
   ],
   'l2-dnd-blocks-columns.spec.ts': [
+    'apps/www/src/registry/components/editor/block-commands.tsx',
     'apps/www/src/registry/components/editor/block-menu.tsx',
     'apps/www/src/registry/components/editor/editor.tsx',
     'apps/www/src/registry/examples/editor-full-width.tsx',
@@ -99,6 +100,7 @@ const SUITE_EXTRA_TRIGGERS = {
     'apps/www/src/registry/components/editor/fixed-toolbar.tsx',
     'apps/www/src/registry/components/editor/fixed-toolbar-buttons.tsx',
     'apps/www/src/registry/components/editor/menu-close-focus.tsx',
+    'apps/www/src/registry/components/editor/overlay-host.tsx',
     'apps/www/src/registry/components/editor/tabbable.tsx',
     'apps/www/src/registry/components/editor/upload.tsx',
     'apps/www/src/registry/examples/discussion-demo.tsx',
@@ -161,6 +163,7 @@ const SUITE_EXTRA_TRIGGERS = {
     'apps/www/src/registry/components/editor/floating-toolbar.tsx',
     'apps/www/src/registry/components/editor/font-color-toolbar-button.tsx',
     'apps/www/src/registry/components/editor/ink-dock.tsx',
+    'apps/www/src/registry/components/editor/keyboard-bar.tsx',
     'apps/www/src/registry/components/editor/page-chrome.tsx',
     'apps/www/src/registry/components/editor/toolbar-overlay.tsx',
     'apps/www/src/registry/components/editor/turn-into-toolbar-button.tsx',

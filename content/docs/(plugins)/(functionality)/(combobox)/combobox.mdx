@@ -224,7 +224,7 @@ While a typed trigger's query is open, the editor reports itself as a combobox. 
 
 ## Registry UI
 
-The copied `inline-combobox` component wraps `useCombobox` with a Floating UI listbox. It owns the active option, viewport clipping, and popup placement at the trigger. By default, when a non-composing, non-loading query ends with whitespace and zero options match, the popup dismisses itself and keeps the typed text.
+The copied `inline-combobox` component wraps `useCombobox` with a listbox. It owns the active option, viewport clipping, and popup placement at the trigger. By default, when a non-composing, non-loading query ends with whitespace and zero options match, the popup dismisses itself and keeps the typed text.
 
 - **`InlineCombobox`**: accepts `useCombobox` options plus `hideWhenNoValue` (wait for a non-empty query before opening), `loading` (keep `Enter` and `Tab` from completing while options load, and hold trailing-space auto-dismiss), and `onKeyDown` (runs before default list keys; return `true` to handle the key, such as `Escape` to pop a submenu).
 - **`InlineComboboxContent`**: renders the portaled listbox, accepts `footer`, `placement` (default `'bottom-start'`), and `sideOffset` (default `4`), and forwards `aria-busy` so child components can signal async searches while keeping keyboard navigation intact.

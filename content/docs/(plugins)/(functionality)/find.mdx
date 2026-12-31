@@ -14,7 +14,7 @@ description: Search and replace text across content roots with highlights and sh
 - Supports literal, case-sensitive (`Aa`), whole-word (`Ab`), and regular-expression (`.*`) queries across the main document and every named content root in document reading order.
 - Replaces the active match or replaces every writable, content-only match in one undo step, with optional Preserve Case (`AB`) and regex capture-group expansion (`$&`, `$1` to `$99`, `$<name>`, `$$`), hiding Replace in read-only and authored preview views and skipping locked ranges, inline voids, and struck suggestions.
 - Highlights every match per mounted view without writing marks into the document or history, and activates any match when clicked in edit or read-only mode.
-- Steps between results with `Enter`, `Shift+Enter`, `Mod+G`, `Shift+Mod+G`, `F3`, `Shift+F3`, or the arrow buttons, clearing the bar with `scrollMargin` and revealing culled targets such as off-camera board notes.
+- Steps between results with `Enter`, `Shift+Enter`, `Mod+G`, `Shift+Mod+G`, `F3`, `Shift+F3`, or the arrow buttons, keeping each match clear of the bar and revealing culled targets such as off-camera board notes.
 - Pressing `Escape` selects the active match (when writable) and focuses its root view so you can continue editing where you landed.
 - Updates results incrementally after each document change, rescanning only the edited root's changed block and keeping the active result on its match through edits.
 - Opens independently in each mounted editor presentation, with `openFind`, `closeFind`, `useFind`, and `<FindToolbarButton>` for custom controls.
@@ -48,7 +48,7 @@ const editor = useCreateEditor({
 });
 ```
 
-`FindPlugin` owns the current query, query options, private per-root match index, navigation, replacement commands, and transient decoration data. `FindKit` supplies the floating Find & Replace bar, shortcuts, click-a-match activation, deferred input, and presentation-scoped `<FindToolbarButton>` bridge (with a fallback corner button when no toolbar opener is mounted). Its configured `decorate.attributes` supplies ordinary and active match styling. Each mounted Editable owns its open bar, draft, focus, and scroll requests (passing the measured bar height via `scrollMargin` with `scrollMode: 'if-needed'`). Views of the same editor share committed queries and results; opening one bar does not open another. Open bars follow the committed query when they have no pending draft. Only the focused bar scrolls its view. Detaching a view preserves the shared search. Search state stays outside the document and history.
+`FindPlugin` owns the current query, query options, private per-root match index, navigation, replacement commands, and transient decoration data. `FindKit` supplies the floating Find & Replace bar, shortcuts, click-a-match activation, deferred input, and presentation-scoped `<FindToolbarButton>` bridge (with a fallback corner button when no toolbar opener is mounted). Its configured `decorate.attributes` supplies ordinary and active match styling. Each mounted presentation owns its open bar, draft, and focus, and scrolls a match clear of its bar only when needed. Views of the same editor share committed queries and results; opening one bar does not open another. Open bars follow the committed query when they have no pending draft. Only the focused bar scrolls its view. Detaching a view preserves the shared search. Search state stays outside the document and history.
 
 <ComponentSource name="find" />
 

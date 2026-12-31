@@ -18,36 +18,26 @@ import { type RangeGeometry, useOptionalEditor } from 'platejs/react';
 import * as React from 'react';
 
 import {
-  resolveOverlayPortalContainer,
+  readEditorMobileInsetBottom,
+  resolveKeyboardAwareAvailableHeight,
   softKeyboardUp,
+  VISUAL_VIEWPORT_PADDING_PX,
   watchViewport,
-} from '@/registry/components/editor/toolbar-overlay';
+} from '@/registry/components/editor/keyboard-bar';
+import {
+  type Box,
+  resolveOverlayPortalContainer,
+} from '@/registry/components/editor/overlay-host';
 import { observeResize } from '@/registry/lib/resize-observer';
+
+export {
+  readEditorMobileInsetBottom,
+  resolveKeyboardAwareAvailableHeight,
+  VISUAL_VIEWPORT_PADDING_PX,
+};
 
 const useIsomorphicLayoutEffect =
   typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
-
-export const VISUAL_VIEWPORT_PADDING_PX = 16;
-
-export function readEditorMobileInsetBottom(
-  doc: Document | null | undefined
-): number {
-  const view = doc?.defaultView;
-  const root = doc?.documentElement;
-
-  if (!view || !root) return 0;
-
-  const raw = view
-    .getComputedStyle(root)
-    .getPropertyValue('--editor-mobile-inset-bottom')
-    .trim();
-
-  if (!raw) return 0;
-
-  const parsed = Number.parseFloat(raw);
-
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
-}
 
 export function visualViewportClampMiddleware({
   enabled = true,
@@ -293,53 +283,39 @@ function readCanvasBoundary(canvas: HTMLElement) {
   };
 }
 
-export function resolveKeyboardAwareAvailableHeight(
-  doc: Document | null | undefined,
-  availableHeight: number,
-  {
-    minHeight = 0,
-    minVisualHeight = 120,
-    paddingMultiplier = 1,
-  }: {
-    minHeight?: number;
-    minVisualHeight?: number;
-    paddingMultiplier?: number;
-  } = {}
-): number {
-  const mobileInsetBottom = readEditorMobileInsetBottom(doc);
-  const rawViewportHeight =
-    doc?.defaultView?.visualViewport?.height ?? doc?.defaultView?.innerHeight;
-  const viewportHeight = rawViewportHeight
-    ? Math.max(0, rawViewportHeight - mobileInsetBottom)
-    : 0;
-  const visualMax = viewportHeight
-    ? Math.max(
-        minVisualHeight,
-        Math.floor(
-          viewportHeight - VISUAL_VIEWPORT_PADDING_PX * paddingMultiplier
-        )
-      )
-    : 0;
-  const resolved =
-    visualMax > 0 && (softKeyboardUp(doc ?? undefined) || mobileInsetBottom > 0)
-      ? availableHeight > 0
-        ? Math.min(availableHeight, visualMax)
-        : visualMax
-      : availableHeight;
+function readCanvasBox(anchor: Element | null) {
+  const canvas = findEditorCanvas(anchor);
+  const box = canvas && readCanvasBoundary(canvas);
 
-  return Math.max(minHeight, resolved);
+  return box && box.width > 0 && box.height > 0 ? box : undefined;
 }
 
-/**
- * Dynamic canvas-bounded flip, shift, mobile viewport clamp, and size
- * middleware for range/trigger popovers that stay below topbars and fixed
- * toolbars.
- */
+/** The part of the page over the anchor's editor, below its topbars and toolbars. */
+export function readCanvasLimits(anchor: Element | null): Box | undefined {
+  const box = readCanvasBox(anchor);
+
+  return (
+    box && {
+      bottom: box.y + box.height,
+      left: box.x,
+      right: box.x + box.width,
+      top: box.y,
+    }
+  );
+}
+
+/** Keeps a Floating UI popover of your own in those limits, and above the soft keyboard. */
 export function createCanvasPopoverMiddleware({
   anchor,
   cssVar = '--popover-available-height',
   padding = 8,
-  sizeApply,
+  sizeApply = ({ availableHeight, elements: { floating } }) => {
+    const height = resolveKeyboardAwareAvailableHeight(
+      floating.ownerDocument,
+      availableHeight
+    );
+    floating.style.setProperty(cssVar, `${height}px`);
+  },
 }: {
   anchor: Element | null | (() => Element | null);
   cssVar?: string;
@@ -349,62 +325,18 @@ export function createCanvasPopoverMiddleware({
     elements: { floating: HTMLElement };
   }) => void;
 }): Middleware[] {
-  const resolveCanvas = () =>
-    findEditorCanvas(typeof anchor === 'function' ? anchor() : anchor);
-  const canvasToken =
-    typeof anchor === 'function' ? null : getCanvasToken(resolveCanvas());
-  const readBoundary = () => {
-    const canvas = resolveCanvas();
-
-    if (!canvas) return undefined;
-
-    const boundary = readCanvasBoundary(canvas);
-
-    return boundary && boundary.width > 0 && boundary.height > 0
-      ? boundary
-      : undefined;
-  };
-  const applySize =
-    sizeApply ??
-    (({
-      availableHeight,
-      elements,
-    }: {
-      availableHeight: number;
-      elements: { floating: HTMLElement };
-    }) => {
-      const resolvedHeight = resolveKeyboardAwareAvailableHeight(
-        elements.floating.ownerDocument,
-        availableHeight
-      );
-
-      elements.floating.style.setProperty(cssVar, `${resolvedHeight}px`);
-    });
+  const isLazy = typeof anchor === 'function';
+  const token = isLazy ? null : getCanvasToken(findEditorCanvas(anchor));
+  const read = () => ({
+    boundary: readCanvasBox(isLazy ? anchor() : anchor),
+    padding,
+  });
 
   return [
-    flip(
-      () => ({
-        boundary: readBoundary(),
-        padding,
-      }),
-      [canvasToken, padding]
-    ),
-    shift(
-      () => ({
-        boundary: readBoundary(),
-        padding,
-      }),
-      [canvasToken, padding]
-    ),
+    flip(read, [token, padding]),
+    shift(read, [token, padding]),
     visualViewportClampMiddleware({ padding }),
-    size(
-      () => ({
-        apply: applySize,
-        boundary: readBoundary(),
-        padding,
-      }),
-      [canvasToken, padding]
-    ),
+    size(() => ({ apply: sizeApply, ...read() }), [token, padding]),
   ];
 }
 

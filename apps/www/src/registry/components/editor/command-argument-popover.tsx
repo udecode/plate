@@ -2,7 +2,8 @@
 
 import { cn } from 'cn';
 import { CornerDownLeftIcon } from 'lucide-react';
-import { isComposingKeyEvent } from 'platejs/dom';
+import { getEditableElement, isComposingKeyEvent } from 'platejs/dom';
+import { useOptionalEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -258,6 +259,7 @@ export function CommandArgumentForm({
 export function CommandArgumentPopover({
   anchorRect,
   arguments: schema,
+  contextElement,
   description,
   inlineArg,
   open,
@@ -269,6 +271,7 @@ export function CommandArgumentPopover({
 }: {
   anchorRect: DOMRect | null;
   arguments: readonly CommandArgument[];
+  contextElement?: Element | null;
   description?: string;
   inlineArg?: string;
   open: boolean;
@@ -279,9 +282,18 @@ export function CommandArgumentPopover({
   onCancel: () => void;
   onSubmit: (values: Record<string, string>) => void;
 }) {
+  const editor = useOptionalEditor();
+  const resolvedContext =
+    contextElement ?? (editor ? getEditableElement(editor) : null);
   const virtualAnchor = React.useMemo(
-    () => (anchorRect ? { getBoundingClientRect: () => anchorRect } : null),
-    [anchorRect]
+    () =>
+      anchorRect
+        ? {
+            contextElement: resolvedContext ?? undefined,
+            getBoundingClientRect: () => anchorRect,
+          }
+        : null,
+    [anchorRect, resolvedContext]
   );
 
   if (!open || !virtualAnchor) return null;

@@ -50,6 +50,7 @@ import {
   CommandList,
   CommandShortcut,
 } from '@/registry/components/editor/command';
+import { isEditorPreviewMode } from '@/registry/lib/editor-facets';
 
 import { CommandArgumentForm } from './command-argument-popover';
 import type { CommandArgument } from './command-arguments';
@@ -57,6 +58,7 @@ import type { MentionSourceItem } from './mention';
 import {
   getAvailableSlashGroups,
   recordSlashColor,
+  runSlashItem,
   type SlashMenuItem,
   SlashPlugin,
 } from './slash';
@@ -472,7 +474,7 @@ export const EditorCommandBar = ({ mounted }: SlotProps) => {
   const restoreAnchorSelection = () => {
     const range = resolveSelectionAnchor(editor, request?.anchor);
 
-    if (range && !editor.readOnly) {
+    if (range && !editor.readOnly && !isEditorPreviewMode(editor)) {
       editor.update(
         (tx) => {
           select(tx, range);
@@ -481,6 +483,11 @@ export const EditorCommandBar = ({ mounted }: SlotProps) => {
       );
     }
   };
+
+  const runItem = (item: SlashMenuItem, args?: Record<string, string>) =>
+    editor.updateResult((tx) => {
+      if (!runSlashItem(editor, tx, item, args)) tx.refuse('slash-refused');
+    }).status !== 'refused';
 
   const hasPending = Boolean(pendingSlash || pendingCustom);
 
@@ -562,9 +569,7 @@ export const EditorCommandBar = ({ mounted }: SlotProps) => {
                   }
                   restoreAnchorSelection();
                   closeDialog();
-                  if (!editor.readOnly) {
-                    editor.update((tx) => chosen.onRun?.(editor, tx, values));
-                  }
+                  runItem(chosen, values);
                 }}
               />
             </div>
@@ -620,11 +625,13 @@ export const EditorCommandBar = ({ mounted }: SlotProps) => {
                           }
                           restoreAnchorSelection();
                           closeDialog();
-                          if (item.onSelect && !editor.readOnly) {
-                            editor.update((tx) => item.onSelect?.(editor, tx));
+                          if (item.onSelect) {
+                            if (!runItem(item)) return;
                             recordSlashColor(editor, modelEditor, item);
                           }
-                          item.onClick?.(editor);
+                          if (!isEditorPreviewMode(editor)) {
+                            item.onClick?.(editor);
+                          }
                         }}
                       >
                         <span
