@@ -88,7 +88,12 @@ export const findSuggestionProps = (
 
         const lineBreakData = lineBreak?.[0].suggestion;
 
-        if (lineBreakData?.isLineBreak) {
+        if (
+          lineBreakData?.isLineBreak &&
+          lineBreakData.type === type &&
+          lineBreakData.userId ===
+            editor.getOptions(BaseSuggestionPlugin).currentUserId
+        ) {
           return {
             id: lineBreakData.id ?? nanoid(),
             createdAt: lineBreakData.createdAt ?? Date.now(),

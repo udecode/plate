@@ -1,4 +1,5 @@
 import {
+  type Path,
   type Point,
   type SlateEditor,
   type TElement,
@@ -84,6 +85,40 @@ export const deleteSuggestion = (
     return reverse
       ? editor.api.isStart(point, range)
       : editor.api.isEnd(point, range);
+  };
+
+  const isBlockVoid = (node: TElement) =>
+    editor.api.isVoid(node) && !editor.api.isInline(node);
+
+  // Walks path siblings directly because editor.api.after/next skip
+  // non-selectable void blocks (e.g. horizontal rules).
+  const getFollowingBlockVoidEntry = (path: Path) => {
+    let siblingBase = path;
+
+    while (siblingBase.length > 0) {
+      let candidatePath = PathApi.next(siblingBase);
+
+      while (true) {
+        const entry = editor.api.node(candidatePath);
+
+        if (!entry) break;
+
+        const [node, nodePath] = entry;
+
+        if (!ElementApi.isElement(node)) return;
+        if (isBlockVoid(node)) return [node, nodePath] as const;
+        if (
+          !ElementApi.isElement(node.children[0]) ||
+          editor.api.isInline(node.children[0])
+        ) {
+          return;
+        }
+
+        candidatePath = [...candidatePath, 0];
+      }
+
+      siblingBase = PathApi.parent(siblingBase);
+    }
   };
 
   editor.tf.withoutNormalizing(() => {
@@ -291,15 +326,51 @@ export const deleteSuggestion = (
           }
 
           if (!isBlockSuggestion) {
-            const isPreviousBlockVoid =
-              editor.api.isVoid(previousAboveNode[0]) &&
-              !editor.api.isInline(previousAboveNode[0]);
+            const isPreviousBlockVoid = isBlockVoid(previousAboveNode[0]);
+            const followingBlockVoidEntry =
+              reverse || isPreviousBlockVoid
+                ? undefined
+                : getFollowingBlockVoidEntry(previousAboveNode[1]);
+
+            if (followingBlockVoidEntry) {
+              const suggestionApi =
+                editor.getApi(BaseSuggestionPlugin).suggestion;
+              const voidSuggestion = suggestionApi.suggestionData(
+                followingBlockVoidEntry[0]
+              );
+              const currentUserId =
+                editor.getOptions(BaseSuggestionPlugin).currentUserId;
+
+              if (
+                voidSuggestion?.type === 'insert' &&
+                voidSuggestion.userId === currentUserId
+              ) {
+                suggestionApi.withoutSuggestions(() => {
+                  editor.tf.removeNodes({ at: followingBlockVoidEntry[1] });
+                });
+              } else if (!voidSuggestion) {
+                editor.tf.setNodes(
+                  {
+                    [KEYS.suggestion]: {
+                      createdAt,
+                      id,
+                      type: 'remove',
+                      userId: currentUserId!,
+                    },
+                  },
+                  { at: followingBlockVoidEntry[1] }
+                );
+              }
+              // Keep selection in the anchor block so expanded text replacement
+              // stays out of a selectable void block.
+              break;
+            }
 
             editor.tf.setNodes(
               {
                 [KEYS.suggestion]: {
-                  id,
                   createdAt,
+                  id,
                   type: 'remove',
                   userId:
                     editor.getOptions(BaseSuggestionPlugin).currentUserId!,

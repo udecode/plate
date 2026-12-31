@@ -1,6 +1,6 @@
 /** @jsx jsxt */
 
-import type { SlateEditor } from 'platejs';
+import type { Path, SlateEditor } from 'platejs';
 
 import { jsxt } from '@platejs/test-utils';
 import {
@@ -22,6 +22,22 @@ const suggestionPlugin = BaseSuggestionPlugin.configure({
   },
 });
 
+const getSuggestionAt = (editor: SlateEditor, at: Path) => {
+  const entry = editor.api.node(at);
+
+  if (!entry) return;
+
+  const [node] = entry;
+
+  if (ElementApi.isElement(node)) {
+    return editor.getApi(BaseSuggestionPlugin).suggestion.suggestionData(node);
+  }
+
+  if (TextApi.isText(node)) {
+    return getInlineSuggestionData(node);
+  }
+};
+
 const MentionPlugin = createSlatePlugin({
   key: KEYS.mention,
   node: { isElement: true, isInline: true, isMarkableVoid: true, isVoid: true },
@@ -35,6 +51,16 @@ const DatePlugin = createSlatePlugin({
 const TocPlugin = createSlatePlugin({
   key: KEYS.toc,
   node: { isElement: true, isVoid: true },
+});
+
+const BlockquotePlugin = createSlatePlugin({
+  key: KEYS.blockquote,
+  node: { isElement: true },
+});
+
+const HrPlugin = createSlatePlugin({
+  key: KEYS.hr,
+  node: { isElement: true, isVoid: true, isSelectable: false },
 });
 
 const testSuggestionData = {
@@ -701,6 +727,323 @@ describe('delete forward when editor.getOptions(SuggestionPlugin).isSuggesting i
       userId: 'testId',
     });
   });
+
+  it('marks the following block void for removal instead of creating a line-break suggestion', () => {
+    const editor = createSlateEditor({
+      plugins: [suggestionPlugin, TocPlugin],
+      selection: {
+        anchor: { offset: 5, path: [0, 0] },
+        focus: { offset: 5, path: [0, 0] },
+      },
+      value: [
+        { type: 'p', children: [{ text: 'test1' }] },
+        { type: 'toc', children: [{ text: '' }] },
+        { type: 'p', children: [{ text: 'test2' }] },
+      ],
+    });
+    editor.setOption(BaseSuggestionPlugin, 'isSuggesting', true);
+
+    editor.tf.deleteForward('character');
+
+    const voidSuggestion = getSuggestionAt(editor, [1]);
+
+    expect(voidSuggestion).toMatchObject({
+      type: 'remove',
+      userId: 'testId',
+    });
+    expect(voidSuggestion).not.toHaveProperty('isLineBreak');
+    expect(getSuggestionAt(editor, [0])).toBeUndefined();
+    expect(editor.selection).toEqual({
+      anchor: { offset: 5, path: [0, 0] },
+      focus: { offset: 5, path: [0, 0] },
+    });
+  });
+
+  it('marks a remove line break when deleting forward at the end of a paragraph before another paragraph', () => {
+    const editor = createSlateEditor({
+      plugins: [suggestionPlugin, TocPlugin],
+      selection: {
+        anchor: { offset: 5, path: [0, 0] },
+        focus: { offset: 5, path: [0, 0] },
+      },
+      value: [
+        { type: 'p', children: [{ text: 'test1' }] },
+        { type: 'p', children: [{ text: 'test2' }] },
+      ],
+    });
+    editor.setOption(BaseSuggestionPlugin, 'isSuggesting', true);
+
+    editor.tf.deleteForward('character');
+
+    const lineBreakSuggestion = getSuggestionAt(editor, [0]);
+
+    expect(lineBreakSuggestion).toMatchObject({
+      type: 'remove',
+      userId: 'testId',
+    });
+    expect(lineBreakSuggestion).toHaveProperty('isLineBreak', true);
+    expect(getSuggestionAt(editor, [1])).toBeUndefined();
+  });
+
+  it('marks the current block void when two block voids follow one another', () => {
+    const editor = createSlateEditor({
+      plugins: [suggestionPlugin, TocPlugin],
+      selection: {
+        anchor: { offset: 0, path: [0, 0] },
+        focus: { offset: 0, path: [0, 0] },
+      },
+      value: [
+        { type: 'toc', children: [{ text: '' }] },
+        { type: 'toc', children: [{ text: '' }] },
+      ],
+    });
+    editor.setOption(BaseSuggestionPlugin, 'isSuggesting', true);
+
+    editor.tf.deleteForward('character');
+
+    expect(getSuggestionAt(editor, [0])).toMatchObject({
+      type: 'remove',
+      userId: 'testId',
+    });
+    expect(getSuggestionAt(editor, [1])).toBeUndefined();
+  });
+
+  it('removes a following block void inserted by the current user on forward delete', () => {
+    const editor = createSlateEditor({
+      plugins: [suggestionPlugin, HrPlugin],
+      selection: {
+        anchor: { offset: 5, path: [0, 0] },
+        focus: { offset: 5, path: [0, 0] },
+      },
+      value: [
+        { type: 'p', children: [{ text: 'test1' }] },
+        {
+          type: 'hr',
+          children: [{ text: '' }],
+          suggestion: {
+            createdAt: 1,
+            id: '1',
+            type: 'insert',
+            userId: 'testId',
+          },
+        },
+        { type: 'p', children: [{ text: 'test2' }] },
+      ],
+    });
+    editor.setOption(BaseSuggestionPlugin, 'isSuggesting', true);
+
+    editor.tf.deleteForward('character');
+
+    expect(editor.children).toEqual([
+      { type: 'p', children: [{ text: 'test1' }] },
+      { type: 'p', children: [{ text: 'test2' }] },
+    ]);
+    expect(editor.selection).toEqual({
+      anchor: { offset: 5, path: [0, 0] },
+      focus: { offset: 5, path: [0, 0] },
+    });
+  });
+
+  it('leaves a block void that already carries a suggestion untouched', () => {
+    const editor = createSlateEditor({
+      plugins: [suggestionPlugin, TocPlugin],
+      selection: {
+        anchor: { offset: 5, path: [0, 0] },
+        focus: { offset: 5, path: [0, 0] },
+      },
+      value: [
+        { type: 'p', children: [{ text: 'test1' }] },
+        {
+          type: 'toc',
+          children: [{ text: '' }],
+          suggestion: {
+            createdAt: 1,
+            id: '1',
+            type: 'remove',
+            userId: 'testId',
+          },
+        },
+        { type: 'p', children: [{ text: 'test2' }] },
+      ],
+    });
+    editor.setOption(BaseSuggestionPlugin, 'isSuggesting', true);
+
+    editor.tf.deleteForward('character');
+
+    expect(getSuggestionAt(editor, [0])).toBeUndefined();
+    expect(getSuggestionAt(editor, [1])).toEqual({
+      createdAt: 1,
+      id: '1',
+      type: 'remove',
+      userId: 'testId',
+    });
+  });
+
+  it('marks a block void at the start of the next container', () => {
+    const editor = createSlateEditor({
+      plugins: [suggestionPlugin, TocPlugin, BlockquotePlugin],
+      selection: {
+        anchor: { offset: 2, path: [0, 0] },
+        focus: { offset: 2, path: [0, 0] },
+      },
+      value: [
+        { type: 'p', children: [{ text: 'ab' }] },
+        {
+          type: 'blockquote',
+          children: [
+            { type: 'toc', children: [{ text: '' }] },
+            { type: 'p', children: [{ text: 'cd' }] },
+          ],
+        },
+      ],
+    });
+    editor.setOption(BaseSuggestionPlugin, 'isSuggesting', true);
+
+    editor.tf.deleteForward('character');
+
+    expect(getSuggestionAt(editor, [0])).toBeUndefined();
+    expect(getSuggestionAt(editor, [1])).toBeUndefined();
+    expect(getSuggestionAt(editor, [1, 0])).toMatchObject({
+      type: 'remove',
+      userId: 'testId',
+    });
+    expect(getSuggestionAt(editor, [1, 1])).toBeUndefined();
+  });
+  it('marks a non-selectable block void for removal', () => {
+    const editor = createSlateEditor({
+      plugins: [suggestionPlugin, HrPlugin],
+      selection: {
+        anchor: { offset: 5, path: [0, 0] },
+        focus: { offset: 5, path: [0, 0] },
+      },
+      value: [
+        { type: 'p', children: [{ text: 'test1' }] },
+        { type: 'hr', children: [{ text: '' }] },
+        { type: 'p', children: [{ text: 'test2' }] },
+      ],
+    });
+    editor.setOption(BaseSuggestionPlugin, 'isSuggesting', true);
+
+    editor.tf.deleteForward('character');
+
+    expect(getSuggestionAt(editor, [0])).toBeUndefined();
+    expect(getSuggestionAt(editor, [1])).toMatchObject({
+      type: 'remove',
+      userId: 'testId',
+    });
+    expect(getSuggestionAt(editor, [2])).toBeUndefined();
+  });
+
+  it('marks a block void after the container that holds the anchor block', () => {
+    const editor = createSlateEditor({
+      plugins: [suggestionPlugin, TocPlugin, BlockquotePlugin],
+      selection: {
+        anchor: { offset: 2, path: [0, 0, 0] },
+        focus: { offset: 2, path: [0, 0, 0] },
+      },
+      value: [
+        {
+          type: 'blockquote',
+          children: [{ type: 'p', children: [{ text: 'ab' }] }],
+        },
+        { type: 'toc', children: [{ text: '' }] },
+        { type: 'p', children: [{ text: 'cd' }] },
+      ],
+    });
+    editor.setOption(BaseSuggestionPlugin, 'isSuggesting', true);
+
+    editor.tf.deleteForward('character');
+
+    expect(getSuggestionAt(editor, [0])).toBeUndefined();
+    expect(getSuggestionAt(editor, [0, 0])).toBeUndefined();
+    expect(getSuggestionAt(editor, [1])).toMatchObject({
+      type: 'remove',
+      userId: 'testId',
+    });
+    expect(getSuggestionAt(editor, [2])).toBeUndefined();
+  });
+
+  it('gives the block void its own removal when the anchor inherits another user line-break id', () => {
+    const editor = createSlateEditor({
+      plugins: [suggestionPlugin, TocPlugin],
+      selection: {
+        anchor: { offset: 0, path: [1, 0] },
+        focus: { offset: 0, path: [1, 0] },
+      },
+      value: [
+        {
+          type: 'p',
+          children: [{ text: 'test1' }],
+          suggestion: {
+            createdAt: 1,
+            id: '1',
+            isLineBreak: true,
+            type: 'insert',
+            userId: 'userA',
+          },
+        },
+        { type: 'p', children: [{ text: '' }] },
+        { type: 'toc', children: [{ text: '' }] },
+        { type: 'p', children: [{ text: 'test2' }] },
+      ],
+    });
+    editor.setOption(BaseSuggestionPlugin, 'currentUserId', 'userB');
+    editor.setOption(BaseSuggestionPlugin, 'isSuggesting', true);
+
+    editor.tf.deleteForward('character');
+
+    const voidSuggestion = getSuggestionAt(editor, [2]);
+
+    expect(voidSuggestion).toMatchObject({
+      type: 'remove',
+      userId: 'userB',
+    });
+    expect(voidSuggestion?.id).not.toBe('1');
+    expect(getSuggestionAt(editor, [0])).toMatchObject({
+      id: '1',
+      type: 'insert',
+      userId: 'userA',
+    });
+  });
+
+  it('joins the removal suggestion the current user already has on the anchor text', () => {
+    const editor = createSlateEditor({
+      plugins: [suggestionPlugin, TocPlugin],
+      selection: {
+        anchor: { offset: 2, path: [0, 0] },
+        focus: { offset: 2, path: [0, 0] },
+      },
+      value: [
+        {
+          type: 'p',
+          children: [
+            {
+              text: 'ab',
+              suggestion: true,
+              suggestion_1: {
+                createdAt: 1,
+                id: '1',
+                type: 'remove',
+                userId: 'testId',
+              },
+            },
+          ],
+        },
+        { type: 'toc', children: [{ text: '' }] },
+        { type: 'p', children: [{ text: 'cd' }] },
+      ],
+    });
+    editor.setOption(BaseSuggestionPlugin, 'isSuggesting', true);
+
+    editor.tf.deleteForward('character');
+
+    expect(getSuggestionAt(editor, [1])).toMatchObject({
+      createdAt: 1,
+      id: '1',
+      type: 'remove',
+      userId: 'testId',
+    });
+  });
 });
 
 describe('delete fragment when editor.getOptions(SuggestionPlugin).isSuggesting is true', () => {
@@ -1058,6 +1401,125 @@ describe('insert text when cursor is expanded', () => {
     expect(trailingText).toEqual(output.children[0].children[5]);
     expect(editor.selection).toEqual(output.selection);
   });
+
+  it('links inserted replacement text to the removal of a block void at the selection end', () => {
+    const editor = createSlateEditor({
+      plugins: [suggestionPlugin, TocPlugin],
+      selection: {
+        anchor: { offset: 5, path: [0, 0] },
+        focus: { offset: 0, path: [1, 0] },
+      },
+      value: [
+        { type: 'p', children: [{ text: 'test1' }] },
+        { type: 'toc', children: [{ text: '' }] },
+        { type: 'p', children: [{ text: 'test2' }] },
+      ],
+    });
+    editor.setOption(BaseSuggestionPlugin, 'isSuggesting', true);
+
+    editor.tf.insertText('X');
+
+    const firstBlock = editor.children[0];
+    const insertData = (
+      ElementApi.isElement(firstBlock) ? firstBlock.children : []
+    )
+      .map((node) =>
+        TextApi.isText(node) ? getInlineSuggestionData(node) : undefined
+      )
+      .find((data) => data?.type === 'insert');
+    const voidSuggestion = getSuggestionAt(editor, [1]);
+
+    expect(voidSuggestion?.type).toBe('remove');
+    expect(insertData?.type).toBe('insert');
+    expect(insertData?.id).toBe(voidSuggestion?.id);
+  });
+
+  it('keeps the removal already carried by the block void when text replaces the boundary', () => {
+    const editor = createSlateEditor({
+      plugins: [suggestionPlugin, TocPlugin],
+      selection: {
+        anchor: { offset: 5, path: [0, 0] },
+        focus: { offset: 0, path: [1, 0] },
+      },
+      value: [
+        { type: 'p', children: [{ text: 'test1' }] },
+        {
+          type: 'toc',
+          children: [{ text: '' }],
+          suggestion: {
+            createdAt: 1,
+            id: '1',
+            type: 'remove',
+            userId: 'testId',
+          },
+        },
+        { type: 'p', children: [{ text: 'test2' }] },
+      ],
+    });
+    editor.setOption(BaseSuggestionPlugin, 'isSuggesting', true);
+
+    editor.tf.insertText('X');
+
+    const insertData = getSuggestionAt(editor, [0, 1]);
+
+    expect(insertData).toMatchObject({ type: 'insert', userId: 'testId' });
+    expect(insertData?.id).not.toBe('1');
+    expect(getSuggestionAt(editor, [1])).toMatchObject({
+      id: '1',
+      type: 'remove',
+      userId: 'testId',
+    });
+  });
+
+  it('keeps the replacement id away from an unrelated suggestion on the block void', () => {
+    const editor = createSlateEditor({
+      plugins: [suggestionPlugin, TocPlugin],
+      selection: {
+        anchor: { offset: 0, path: [1, 0] },
+        focus: { offset: 0, path: [2, 0] },
+      },
+      value: [
+        {
+          type: 'p',
+          children: [{ text: 'test1' }],
+          suggestion: {
+            createdAt: 1,
+            id: '1',
+            isLineBreak: true,
+            type: 'insert',
+            userId: 'userA',
+          },
+        },
+        { type: 'p', children: [{ text: '' }] },
+        {
+          type: 'toc',
+          children: [{ text: '' }],
+          suggestion: {
+            createdAt: 1,
+            id: '2',
+            type: 'insert',
+            userId: 'userA',
+          },
+        },
+        { type: 'p', children: [{ text: 'test2' }] },
+      ],
+    });
+    editor.setOption(BaseSuggestionPlugin, 'currentUserId', 'userB');
+    editor.setOption(BaseSuggestionPlugin, 'isSuggesting', true);
+
+    editor.tf.insertText('X');
+
+    const insertData = getSuggestionAt(editor, [1, 0]);
+
+    expect(insertData).toMatchObject({ type: 'insert', userId: 'userB' });
+    expect(insertData?.id).not.toBe('1');
+    expect(insertData?.id).not.toBe('2');
+    expect(getSuggestionAt(editor, [2])).toMatchObject({
+      id: '2',
+      type: 'insert',
+      userId: 'userA',
+    });
+  });
 });
 
 describe('insertBreak when editor.getOptions(SuggestionPlugin).isSuggesting is true', () => {
@@ -1115,7 +1577,7 @@ describe('insertNodes when editor.getOptions(SuggestionPlugin).isSuggesting is t
       type: 'p',
     } as any);
 
-    expect((editor.children[1] as any).suggestion).toMatchObject({
+    expect(getSuggestionAt(editor, [1])).toMatchObject({
       type: 'insert',
       userId: 'testId',
     });
@@ -1147,7 +1609,7 @@ describe('insertNodes when editor.getOptions(SuggestionPlugin).isSuggesting is t
       children: [{ text: '' }],
       type: 'slash_input',
     });
-    expect((editor.children[1] as any).suggestion).toBeUndefined();
+    expect(getSuggestionAt(editor, [1])).toBeUndefined();
   });
 });
 
@@ -1178,13 +1640,13 @@ describe('removeNodes when editor.getOptions(SuggestionPlugin).isSuggesting is t
       match: (n: any) => n.type === 'p',
     });
 
-    const firstSuggestion = (editor.children[0] as any).suggestion;
-    const secondSuggestion = (editor.children[1] as any).suggestion;
+    const firstSuggestion = getSuggestionAt(editor, [0]);
+    const secondSuggestion = getSuggestionAt(editor, [1]);
 
     expect(firstSuggestion).toMatchObject({ type: 'remove' });
     expect(secondSuggestion).toMatchObject({ type: 'remove' });
-    expect(firstSuggestion.id).toBe(secondSuggestion.id);
-    expect(firstSuggestion.createdAt).toBe(secondSuggestion.createdAt);
+    expect(firstSuggestion?.id).toBe(secondSuggestion?.id);
+    expect(firstSuggestion?.createdAt).toBe(secondSuggestion?.createdAt);
   });
 
   it('bypasses suggestions when removing slash_input nodes', () => {
