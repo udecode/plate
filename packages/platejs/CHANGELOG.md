@@ -1,5 +1,24 @@
 # platejs
 
+## 54.0.0-beta.201
+
+### Patch Changes
+
+- [`1b4a57a`](https://github.com/udecode/plate/commit/1b4a57a033833162bc66e04a8449c1c2a89b697d) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Unify `platejs/database` onto one `RecordSource` core (`createDocRecordSource`, `createExternalRecordSource`, `createMemoryRecordSource`), one `DatabasePlugin` (removing the duplicate `platejs/database/react` plugin override), columnar `createViews` / `useDatabaseView`, exact decimal aggregates, and per-row `orderToken` move safety
+  - Add pending-action reservations (`reserve`) to `createHistoryCoordinator` in `platejs/history`, replacing `databaseHistory`
+  - Enforce non-empty branded `DatabaseId` in `databaseInsert` and transaction record budgets via `DatabasePlugin`
+
+  **Migration:** Import `DatabasePlugin` from `platejs/database` and wrap database views in `<DatabaseProvider host={host}>` from `platejs/database/react`:
+
+  ```tsx
+  import { DatabasePlugin } from 'platejs/database';
+  import { DatabaseProvider } from 'platejs/database/react';
+  ```
+
+- [`c88da1b`](https://github.com/udecode/plate/commit/c88da1b521cf15cdb839f3334a3e2ea74bff6681) by [@zbeyens](https://github.com/zbeyens) – Eliminate O(N) record-bucket scans, table-export walks, and repeated value reads on large documents
+
 ## 54.0.0-beta.200
 
 ### Patch Changes
