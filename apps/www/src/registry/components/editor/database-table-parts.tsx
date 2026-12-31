@@ -21,14 +21,16 @@ import {
   columnCalculation,
   type DatabaseEdit,
   type DatabasePerson,
-  type DatabaseRow,
-  type DatabaseSnapshot,
+  type DatabaseProperties,
+  type DatabaseProperty,
   type DatabaseView,
   type GridCell,
   isReadOnlyPropertyType,
   isSelectProperty,
   MAX_NAME_LENGTH,
   readCell,
+  type RecordRow,
+  titleOf,
   VALUE_TYPES,
   type ValueProperty,
   type ViewConfigPatch,
@@ -69,6 +71,7 @@ import {
   formatTimestamp,
   moveMenuFocusByArrow,
   PROPERTY_TYPES,
+  type TableEdit,
 } from './database-cell';
 import { ListValueCell, SelectCell } from './database-pickers';
 import { ROW_MENU_ITEM_CLASS, RowActionsMenuContent } from './database-views';
@@ -94,8 +97,6 @@ export type GridCellAriaProps = Pick<
   'data-editor-grid-cell'?: string;
 };
 
-type Property = DatabaseSnapshot['properties'][number];
-
 export function PropertyHeader({
   autofill,
   canMoveLeft,
@@ -118,7 +119,7 @@ export function PropertyHeader({
   edit: DatabaseEdit | null;
   onOpenChange: (open: boolean) => void;
   open: boolean;
-  property: Property;
+  property: DatabaseProperty;
   onDelete?: () => void;
   onFilter?: () => void;
   onHide?: () => void;
@@ -237,7 +238,7 @@ function PropertyMenu({
   onReturnFocus?: () => void;
   onSort?: (direction: 'asc' | 'desc') => void;
   open: boolean;
-  property: Property;
+  property: DatabaseProperty;
 }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const skipReturnFocusRef = useRef(false);
@@ -288,11 +289,13 @@ function PropertyMenu({
 
                 if (!name) return false;
 
-                return edit.changeSchema({
+                edit.changeSchema({
                   name,
                   propertyId: property.id,
                   type: 'renameProperty',
                 });
+
+                return true;
               }}
               value={property.name}
             />
@@ -466,12 +469,13 @@ function TitleCell({
   openPage,
   row,
 }: {
-  edit: DatabaseEdit | null;
+  edit: TableEdit | null;
   editing: Editing | null;
   onEnd: (end: EditEnd) => void;
   openPage: (pageId: string) => void;
-  row: DatabaseRow;
+  row: RecordRow;
 }) {
+  const title = titleOf(row);
   const overlayEditing = Boolean(edit && editing?.anchor);
   const inlineEditing = Boolean(edit && editing && !editing.anchor);
   const showOpen = Boolean(edit && row.canOpen && !editing);
@@ -495,10 +499,10 @@ function TitleCell({
             'min-w-0 flex-1 truncate font-medium max-sm:my-1.5 max-sm:line-clamp-2 max-sm:leading-snug max-sm:whitespace-normal',
             showOpen &&
               'group-hover/title:pe-13 group-focus-within/title:pe-13 [@media(hover:none)]:pe-0',
-            !row.title && 'text-muted-foreground'
+            !title && 'text-muted-foreground'
           )}
         >
-          {row.title || 'Untitled'}
+          {title || 'Untitled'}
         </span>
       )}
       {overlayEditing && edit && editing && (
@@ -542,12 +546,12 @@ function TableCell({
   row,
 }: {
   autofill: DatabaseAutofill;
-  edit: DatabaseEdit | null;
+  edit: TableEdit | null;
   editing: Editing | null;
   onEdit: () => void;
   onEnd: (end: EditEnd) => void;
   property: ValueProperty;
-  row: DatabaseRow;
+  row: RecordRow;
   people?: readonly DatabasePerson[];
 }) {
   const value = (() => {
@@ -556,16 +560,13 @@ function TableCell({
 
       return (
         <CellCheckbox
-          aria-label={`${property.name}, ${row.title || 'Untitled'}`}
+          aria-label={`${property.name}, ${titleOf(row) || 'Untitled'}`}
           checked={view.type === 'checkbox' && view.value}
           disabled={!edit}
           onCheckedChange={(checked) =>
-            edit?.write([
-              {
-                cells: { [property.id]: checked ? true : null },
-                rowId: row.id,
-              },
-            ])
+            edit?.setRow(row.id, {
+              cells: { [property.id]: checked || null },
+            })
           }
           onClick={(event) =>
             event.currentTarget.closest<HTMLElement>('[data-column]')?.focus()
@@ -662,7 +663,7 @@ function TableCell({
             : 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100'
         )}
         label={`Run AI autofill for ${property.name} on ${
-          row.title || 'Untitled'
+          titleOf(row) || 'Untitled'
         }`}
         onRun={() => autofill.run(property, [row])}
       />
@@ -693,7 +694,7 @@ function RowActionsMenu({
   onReturnFocus: () => void;
   open: boolean;
   openPage: (pageId: string) => void;
-  row: DatabaseRow;
+  row: RecordRow;
 }) {
   const [anchorEl, setAnchorEl] = useState<HTMLButtonElement | null>(null);
 
@@ -701,7 +702,7 @@ function RowActionsMenu({
     <FloatingPopover onOpenChange={onOpenChange} open={open}>
       <FloatingPopoverAnchor element={anchorEl} />
       <button
-        aria-label={`Row actions for ${row.title || 'Untitled'}`}
+        aria-label={`Row actions for ${titleOf(row) || 'Untitled'}`}
         className={cn(
           'inline-flex h-4.5 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground',
           compact ? 'w-3.5' : 'w-4.5',
@@ -790,7 +791,7 @@ export function TableRow({
   compactGutter?: boolean;
   cursorColumnId: string | null;
   dropPosition: 'above' | 'below' | null;
-  edit: DatabaseEdit | null;
+  edit: TableEdit | null;
   editing: Editing | null;
   getCellAriaProps: (colIndex: number) => GridCellAriaProps;
   getColSpacerProps: (range: GridMissingRange) => GridSpacerDOMProps;
@@ -816,8 +817,8 @@ export function TableRow({
   openPage: (pageId: string) => void;
   people?: readonly DatabasePerson[];
   pinLeftCols?: boolean;
-  properties: DatabaseSnapshot['properties'];
-  row: DatabaseRow;
+  properties: DatabaseProperties;
+  row: RecordRow;
   rowMenuOpen: boolean;
   rowProps: GridRowDOMProps;
   selectedFrom: number | null;
@@ -829,7 +830,7 @@ export function TableRow({
       : dropPosition === 'below'
         ? 'shadow-[inset_0_-2px_0_0_var(--editor-primary,_var(--primary))]'
         : undefined;
-  const cellProps = (property: Property, index: number) => ({
+  const cellProps = (property: DatabaseProperty, index: number) => ({
     ...getCellAriaProps(index),
     'aria-selected':
       selectedFrom !== null &&
@@ -903,7 +904,7 @@ export function TableRow({
           >
             {!compactGutter && (
               <button
-                aria-label={`Insert row below ${row.title || 'Untitled'}`}
+                aria-label={`Insert row below ${titleOf(row) || 'Untitled'}`}
                 className="invisible hidden size-4.5 items-center justify-center rounded text-muted-foreground opacity-0 group-hover/row:visible group-hover/row:opacity-100 hover:bg-accent hover:text-foreground focus-visible:visible focus-visible:opacity-100 sm:inline-flex"
                 data-row-insert={row.id}
                 onClick={(event) => {
@@ -931,7 +932,7 @@ export function TableRow({
               row={row}
             />
             <Checkbox
-              aria-label={`Select row ${row.title || 'Untitled'}`}
+              aria-label={`Select row ${titleOf(row) || 'Untitled'}`}
               checked={isRowSelected}
               className={cn(
                 'after:inset-0 max-sm:hidden',
@@ -1063,8 +1064,8 @@ export function CalculationCell({
   view,
 }: {
   onPatchConfig: (patch: ViewConfigPatch) => void;
-  property: Property;
-  rows: readonly DatabaseRow[];
+  property: DatabaseProperty;
+  rows: readonly RecordRow[];
   view: DatabaseView;
 }) {
   const [open, setOpen] = useState(false);

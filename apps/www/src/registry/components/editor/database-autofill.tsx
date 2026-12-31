@@ -8,35 +8,34 @@ import {
   TagsIcon,
 } from 'lucide-react';
 import {
-  applyDatabaseAutofillResult,
+  type AutofillRequest,
+  columnId,
   type DatabaseAutofillAction,
-  type DatabaseAutofillInput,
   type DatabaseEdit,
   type DatabasePropertyAI,
-  type DatabaseRow,
-  type DatabaseSnapshot,
   DEFAULT_AUTOFILL_LANGUAGE,
   formatDatabaseAutofillPrompt,
   MAX_NAME_LENGTH,
   MAX_TEXT_LENGTH,
+  OPTION_COLORS,
+  type RecordRow,
+  type RecordSource,
   type ValueProperty,
   type ValueType,
 } from 'platejs/database';
-import { DatabasePlugin } from 'platejs/database/react';
-import { usePluginStore } from 'platejs/react';
-import {
-  type ReactNode,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from 'react';
+import { useDatabaseHost } from 'platejs/database/react';
+import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { cn } from '@/lib/utils';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
-import { isCellEmpty, stopNonEscapeKeys } from './database-cell';
+import {
+  isCellEmpty,
+  stopNonEscapeKeys,
+  type TableEdit,
+  takesOps,
+} from './database-cell';
 
 export const AI_ACTIONS: ReadonlyArray<{
   action: DatabaseAutofillAction;
@@ -103,7 +102,7 @@ export type DatabaseAutofill = {
   isRunning: (propertyId: string, rowId?: string) => boolean;
   run: (
     property: ValueProperty,
-    rows: readonly DatabaseRow[],
+    rows: readonly RecordRow[],
     scope?: 'all' | 'empty'
   ) => void;
 };
@@ -114,44 +113,44 @@ export type DatabaseAutofill = {
  * auto-update run is refreshing so they show the same busy state.
  */
 export function useDatabaseAutofill(
-  database: DatabaseSnapshot | null,
-  edit: DatabaseEdit | null,
+  source: RecordSource | null,
+  edit: TableEdit | null,
   autoUpdating?: Readonly<Record<string, readonly string[]>>
 ): DatabaseAutofill {
-  const adapter = usePluginStore(DatabasePlugin, 'aiAutofill') as {
-    run: (
-      input: DatabaseAutofillInput
-    ) => Promise<Parameters<typeof applyDatabaseAutofillResult>[2]>;
-  } | null;
+  const host = useDatabaseHost();
+  const available = Boolean(source?.autofill ?? host?.autofill);
   const [running, setRunning] = useState<
     Readonly<Record<string, readonly string[]>>
   >({});
-  const latest = useRef({ database, edit });
+  const latestEdit = useRef(edit);
   const controllers = useRef(new Map<string, AbortController>());
 
   useLayoutEffect(() => {
-    latest.current = { database, edit };
+    latestEdit.current = edit;
   });
 
-  useEffect(() => {
+  // An answer is about the rows of one table, so it stops with that table.
+  useLayoutEffect(() => {
     const active = controllers.current;
 
     return () => {
       for (const controller of active.values()) controller.abort();
       active.clear();
+      setRunning({});
     };
-  }, []);
+  }, [source]);
 
   const run: DatabaseAutofill['run'] = (property, rows, scope = 'all') => {
     const { ai } = property;
+    const column = columnId(property.id);
 
-    if (!database || !edit) return;
+    if (!source || !edit || !column) return;
     if (!ai) {
       toast.error(`Set an AI rule on ${property.name} first.`);
 
       return;
     }
-    if (!adapter) {
+    if (!available) {
       toast.error('AI autofill is not configured for this editor.');
 
       return;
@@ -171,54 +170,59 @@ export function useDatabaseAutofill(
 
     const controller = new AbortController();
     const prompt = formatDatabaseAutofillPrompt(ai);
-    const input: DatabaseAutofillInput = {
+    const request: AutofillRequest = {
       action: ai.action,
-      database,
-      propertyId: property.id,
-      rowIds: targets.map((row) => row.id),
+      column,
+      rows: targets.map((row) => row.id),
       signal: controller.signal,
       ...(prompt ? { prompt } : {}),
       ...(ai.targetLanguage ? { targetLanguage: ai.targetLanguage } : {}),
     };
+    const ask = async () =>
+      source.autofill
+        ? source.autofill(request)
+        : host?.autofill?.(source, request);
 
     controllers.current.set(property.id, controller);
-    setRunning((current) => ({ ...current, [property.id]: input.rowIds }));
+    setRunning((current) => ({ ...current, [property.id]: request.rows }));
 
-    void adapter
-      .run(input)
-      .then((result: Parameters<typeof applyDatabaseAutofillResult>[2]) => {
-        const { current } = latest;
+    void ask()
+      .then(async (answer) => {
+        const { current } = latestEdit;
 
-        if (controller.signal.aborted || !current.database || !current.edit) {
-          return;
-        }
+        if (controller.signal.aborted || !answer) return;
+        if (current?.source !== source) return;
 
-        const applied = applyDatabaseAutofillResult(
-          current.database,
-          input,
-          result
-        );
+        // One cell that somebody typed into meanwhile does not take the others with it.
+        const ops = answer.ops.filter((op) => takesOps(source, [op]));
 
-        if (applied.rows.length === 0) {
+        if (ops.length === 0) {
           toast('No cells changed.');
 
           return;
         }
-        if (
-          !current.edit.write(applied.rows, {
-            options: applied.options,
-            source: 'autofill',
-          })
-        ) {
+        for (const { color, id, name } of answer.options ?? []) {
+          current.changeSchema({
+            option: {
+              color: OPTION_COLORS.find((known) => known === color) ?? 'gray',
+              id,
+              name,
+            },
+            propertyId: property.id,
+            type: 'addOption',
+          });
+        }
+
+        const result = await current.commit(ops);
+
+        if (!result.ok && result.code !== 'UNKNOWN') {
           toast.error('Could not save the AI results.');
 
           return;
         }
 
         toast.success(
-          `Updated ${applied.rows.length} ${
-            applied.rows.length === 1 ? 'cell' : 'cells'
-          }`
+          `Updated ${ops.length} ${ops.length === 1 ? 'cell' : 'cells'}`
         );
       })
       .catch((error: unknown) => {
@@ -231,6 +235,9 @@ export function useDatabaseAutofill(
         );
       })
       .finally(() => {
+        // The next table can run the same column by now.
+        if (controllers.current.get(property.id) !== controller) return;
+
         controllers.current.delete(property.id);
         setRunning((current) => {
           const next = { ...current };
@@ -243,7 +250,7 @@ export function useDatabaseAutofill(
   };
 
   return {
-    available: adapter !== null,
+    available,
     isRunning: (propertyId, rowId) =>
       [running[propertyId], autoUpdating?.[propertyId]].some(
         (rowIds) =>

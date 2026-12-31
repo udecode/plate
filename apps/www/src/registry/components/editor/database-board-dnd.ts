@@ -1,6 +1,6 @@
 'use client';
 
-import type { DatabaseRow } from 'platejs/database';
+import type { RecordRow, RowId } from 'platejs/database';
 import {
   type PointerEvent as ReactPointerEvent,
   type RefObject,
@@ -121,16 +121,16 @@ export function resolveBoardDropTarget({
 }
 
 export function resolveBoardAfterRowId(
-  allRows: readonly DatabaseRow[],
-  targetColumnRows: readonly DatabaseRow[],
-  rowId: string,
+  allRows: readonly RecordRow[],
+  targetColumnRows: readonly RecordRow[],
+  rowId: RowId,
   targetIndex: number
-): { afterRowId: string | null; needsReorder: boolean } {
+): { afterRowId: RowId | null; needsReorder: boolean } {
   if (targetColumnRows.length === 0) {
     return { afterRowId: null, needsReorder: false };
   }
 
-  let afterRowId: string | null;
+  let afterRowId: RowId | null;
 
   if (targetIndex <= 0) {
     const firstTarget = targetColumnRows[0];
@@ -195,7 +195,7 @@ type ActiveDrag = {
   offsetX: number;
   offsetY: number;
   portalContainer: DocumentFragment | Element | null;
-  rowId: string;
+  rowId: RowId;
   sourceColumnKey: string;
   target: BoardDropTarget | null;
   width: number;
@@ -207,7 +207,7 @@ export function useCardDrag(
   root: RefObject<HTMLElement | null>,
   canReorder: boolean,
   onDrop: (
-    rowId: string,
+    rowId: RowId,
     sourceColumnKey: string,
     target: BoardDropTarget
   ) => void
@@ -230,7 +230,7 @@ export function useCardDrag(
 
   const start = (
     event: ReactPointerEvent<HTMLElement>,
-    rowId: string,
+    rowId: RowId,
     sourceColumnKey: string
   ) => {
     const isTouch = event.pointerType === 'touch';

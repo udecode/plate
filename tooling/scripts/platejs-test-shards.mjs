@@ -15,6 +15,7 @@ export const PLATEJS_TEST_SHARDS = Object.freeze([
       'edge-csv',
       'edge-zip',
       'engine-kit',
+      'exact-number',
       'external-text-host',
       'history',
       'interchange',

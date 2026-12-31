@@ -8,26 +8,38 @@ import {
   Trash2Icon,
 } from 'lucide-react';
 import {
-  type Cell,
-  type OptionColor,
-  type DatabaseEdit,
+  type CellValue,
+  type DatabaseModel,
   type DatabaseProperties,
-  type DatabaseRow,
   type DatabaseRowGroup,
-  type DatabaseSnapshot,
   type DatabaseView,
   type GroupableProperty,
   MAX_TITLE_LENGTH,
+  type OptionColor,
+  positionAtEnd,
+  positionBetween,
   readCell,
+  type RecordOp,
+  type RecordRow,
+  type RecordSource,
+  type RowId,
+  titleOf,
   type ValueProperty,
+  writeOps,
+  type WriteResult,
 } from 'platejs/database';
+import { useDatabaseHost, useDatabaseWrite } from 'platejs/database/react';
+import { useEditorReadOnly } from 'platejs/react';
 import {
   type ReactNode,
   type RefObject,
+  useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 
 import {
@@ -46,6 +58,8 @@ import {
   moveMenuFocusByArrow,
   OPTION_DOT_CLASSES,
   OptionTag,
+  type TableEdit,
+  takesOps,
 } from './database-cell';
 
 export { moveMenuFocusByArrow };
@@ -59,13 +73,133 @@ export const MOBILE_BLEED_CLASS =
   'max-sm:mr-[calc(50%-50vw)] [[data-database-contain]_&]:mr-0';
 
 export type AddRowOptions = {
-  afterRowId?: string;
-  cells?: Record<string, Cell | null>;
+  afterRowId?: RowId;
+  cells?: Record<string, CellValue | null>;
   templateId?: string;
   title?: string | null;
 };
 
 export type AddRow = (options?: AddRowOptions) => void;
+
+const byPosition = (a: RecordRow, b: RecordRow) =>
+  a.pos === b.pos ? (a.id < b.id ? -1 : 1) : a.pos < b.pos ? -1 : 1;
+
+/**
+ * What this person can change in a table. Null for a reader, and in an editor that is read-only.
+ * `onCommit` hears about each write that is on its way.
+ */
+export function useTableEdit(
+  source: RecordSource | null,
+  onCommit?: (answer: Promise<WriteResult>) => void
+): TableEdit | null {
+  const host = useDatabaseHost();
+  const readOnly = useEditorReadOnly();
+  const send = useDatabaseWrite(source);
+  const subscribe = useCallback(
+    (listener: () => void) => host?.subscribe?.(listener) ?? (() => {}),
+    [host]
+  );
+  const read = () => (source && host?.edit?.(source.id)) || null;
+  const own = useSyncExternalStore(subscribe, read, read);
+
+  return useMemo(() => {
+    if (!own || !source || readOnly) return null;
+
+    const commit = (ops: readonly RecordOp[]) => {
+      const answer = send(ops);
+
+      onCommit?.(answer);
+
+      return answer;
+    };
+    const write = (ops: readonly RecordOp[]) => {
+      if (!takesOps(source, ops)) return false;
+      if (ops.length === 0) return true;
+
+      // A table inside of the document answers before `commit` returns, for example that it is full.
+      let isRefused = false;
+      const stop = source.settled((_, answer) => {
+        if (!answer.ok) isRefused = true;
+      });
+
+      void commit(ops);
+      stop();
+
+      return !isRefused;
+    };
+
+    return {
+      ...own,
+      commit,
+      rows: () => [...(source.rows()?.values() ?? [])].sort(byPosition),
+      setRow: (row, values) => write(writeOps(row, values, source.hasPages)),
+      source,
+      write,
+    };
+  }, [onCommit, own, readOnly, send, source]);
+}
+
+/** Whether a write takes long enough to say so, and the callback that takes note of writes. */
+export function useSaving() {
+  const [open, setOpen] = useState(0);
+  const track = useCallback((answer: Promise<unknown>) => {
+    let isSlow = false;
+    const timer = window.setTimeout(() => {
+      isSlow = true;
+      setOpen((count) => count + 1);
+    }, 300);
+    const end = () => {
+      window.clearTimeout(timer);
+      if (isSlow) setOpen((count) => count - 1);
+    };
+
+    answer.then(end, end);
+  }, []);
+
+  return [open > 0, track] as const;
+}
+
+/**
+ * The position right behind a row, or in front of all of them for null. A copy shares the position of its row and
+ * nothing fits between the two, so `shifts` moves such rows on.
+ */
+export function placeAfter(
+  rows: readonly RecordRow[],
+  after: RowId | null,
+  moving?: RowId
+): { pos: string; shifts: RecordOp[] } {
+  const others = rows.filter((row) => row.id !== moving);
+  const at = others.findIndex((row) => row.id === after);
+
+  if (after !== null && at === -1) {
+    return { pos: positionAtEnd(others), shifts: [] };
+  }
+
+  const before = others[at]?.pos ?? null;
+  const behind = others.slice(at + 1);
+  const tied = behind.filter((row) => row.pos === before);
+  const next = behind[tied.length]?.pos ?? null;
+  const pos = positionBetween(before, next);
+  let last = pos;
+  const shifts = tied.map((row): RecordOp => {
+    last = positionBetween(last, next);
+
+    return { kind: 'move', pos: last, row: row.id };
+  });
+
+  return { pos, shifts };
+}
+
+/** Moves a row right behind another one, or in front of all of them for null. */
+export function moveOps(
+  rows: readonly RecordRow[],
+  row: RowId,
+  after: RowId | null
+): RecordOp[] {
+  const { pos, shifts } = placeAfter(rows, after, row);
+
+  return [{ after, kind: 'move', pos, row }, ...shifts];
+}
 
 export type DateProperty = ValueProperty & {
   type: 'created-time' | 'date' | 'edited-time';
@@ -116,9 +250,11 @@ export function parseDayKey(key: string) {
 /** The local day a row lands on for the given date property. */
 export function rowDay(
   property: DateProperty | null,
-  row: DatabaseRow
+  row: RecordRow
 ): string | null {
-  if (!property) return dayKey(row.createdAt);
+  if (!property) {
+    return row.createdAt ? dayKey(new Date(row.createdAt)) : null;
+  }
 
   const view = readCell(property, row.cells[property.id], row);
 
@@ -272,7 +408,7 @@ export function useEditorEdgeBleed(hostRef: RefObject<HTMLDivElement | null>) {
 /** Put a freshly added row's title into edit mode once it renders. */
 export function usePendingTitleEdit(
   pendingNewRowId: string | null | undefined,
-  rows: readonly DatabaseRow[]
+  rows: readonly RecordRow[]
 ) {
   const [handledId, setHandledId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -289,18 +425,24 @@ export function usePendingTitleEdit(
   return [editingId, setEditingId] as const;
 }
 
+/** The table that a layout shows. Its rows come from the view. */
+export interface TableModel extends DatabaseModel {
+  readonly source: RecordSource;
+}
+
 export type LayoutProps = {
-  database: DatabaseSnapshot;
-  edit: DatabaseEdit | null;
+  database: TableModel;
+  edit: TableEdit | null;
   hasActiveQuery: boolean;
   onClearQuery: () => void;
   openPage: (pageId: string) => void;
-  rows: readonly DatabaseRow[];
+  /** What the view shows, in its order. */
+  rows: readonly RecordRow[];
   view: DatabaseView;
   groupBy?: GroupableProperty | null;
   onAddRow?: AddRow;
-  onPinRows?: (rowIds: readonly string[]) => void;
-  pendingNewRowId?: string | null;
+  onPinRows?: (rowIds: readonly RowId[]) => void;
+  pendingNewRowId?: RowId | null;
 };
 
 export const ROW_MENU_ITEM_CLASS =
@@ -309,7 +451,7 @@ export const ROW_MENU_ITEM_CLASS =
 /** Dot color from the first status (or select) value on a row. */
 export function rowAccent(
   properties: DatabaseProperties,
-  row: DatabaseRow
+  row: RecordRow
 ): OptionColor | null {
   const property =
     properties.find((candidate) => candidate.type === 'status') ??
@@ -336,7 +478,7 @@ export function RowActionsMenuContent({
   onDuplicate: () => void;
   onOpenChange: (open: boolean) => void;
   openPage: (pageId: string) => void;
-  row: DatabaseRow;
+  row: RecordRow;
   onReturnFocus?: () => void;
 }) {
   const skipReturnFocusRef = useRef(false);
@@ -418,14 +560,16 @@ export function RowTitle({
   row,
   stretch = false,
 }: {
-  edit: DatabaseEdit | null;
+  edit: TableEdit | null;
   editing: boolean;
   onDone: () => void;
   openPage: (pageId: string) => void;
-  row: DatabaseRow;
+  row: RecordRow;
   className?: string;
   stretch?: boolean;
 }) {
+  const title = titleOf(row);
+
   if (edit && editing) {
     return (
       <CommitInput
@@ -434,10 +578,10 @@ export function RowTitle({
         className={cn('relative z-10 font-medium', className)}
         keepDraftOnFailure
         maxLength={MAX_TITLE_LENGTH}
-        onCommit={(title) => edit.write([{ rowId: row.id, title }])}
+        onCommit={(next) => edit.setRow(row.id, { title: next })}
         onDone={onDone}
         placeholder="Untitled"
-        value={row.title ?? ''}
+        value={title ?? ''}
       />
     );
   }
@@ -446,7 +590,7 @@ export function RowTitle({
     <button
       className={cn(
         'min-w-0 truncate text-left font-medium outline-none focus-visible:underline disabled:cursor-default',
-        !row.title && 'text-muted-foreground',
+        !title && 'text-muted-foreground',
         stretch && 'after:absolute after:inset-0 after:rounded-[inherit]',
         className
       )}
@@ -454,7 +598,7 @@ export function RowTitle({
       onClick={() => openPage(row.id)}
       type="button"
     >
-      {row.title || 'Untitled'}
+      {title || 'Untitled'}
     </button>
   );
 }

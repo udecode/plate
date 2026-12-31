@@ -2,11 +2,10 @@
 
 import { FileTextIcon, PlusIcon } from 'lucide-react';
 import {
-  type DatabaseRow,
   type DatabaseRowGroup,
-  type DatabaseSnapshot,
   groupRowsByProperty,
   readCell,
+  type RecordRow,
   type ValueProperty,
 } from 'platejs/database';
 import { useState } from 'react';
@@ -17,6 +16,7 @@ import {
   GroupHeader,
   type LayoutProps,
   RowTitle,
+  type TableModel,
   useCollapsedGroups,
   usePendingTitleEdit,
   visibleValueProperties,
@@ -24,7 +24,7 @@ import {
 
 const GALLERY_PAGE_SIZE = 30;
 
-function coverImage(database: DatabaseSnapshot, row: DatabaseRow) {
+function coverImage(database: TableModel, row: RecordRow) {
   for (const property of database.properties) {
     if (property.type !== 'files') continue;
 
@@ -47,13 +47,13 @@ function GalleryCard({
   properties,
   row,
 }: {
-  database: DatabaseSnapshot;
+  database: TableModel;
   edit: LayoutProps['edit'];
   editing: boolean;
   onDone: () => void;
   openPage: (pageId: string) => void;
   properties: readonly ValueProperty[];
-  row: DatabaseRow;
+  row: RecordRow;
 }) {
   const cover = coverImage(database, row);
   const shown = properties.filter((property) => !isCellEmpty(property, row));
@@ -142,7 +142,7 @@ export function DatabaseGallery({
   }
 
   const grid = (
-    groupRows: readonly DatabaseRow[],
+    groupRows: readonly RecordRow[],
     group: DatabaseRowGroup | null
   ) => {
     const key = group?.key ?? '\u0000none';
@@ -171,7 +171,7 @@ export function DatabaseGallery({
               onClick={() =>
                 onAddRow(
                   group && groupBy
-                    ? { cells: { [groupBy.id]: group.valueForNewRow } }
+                    ? { cells: { [groupBy.id]: group.value } }
                     : undefined
                 )
               }
@@ -212,7 +212,7 @@ export function DatabaseGallery({
                 onAddRow && groupBy
                   ? () =>
                       onAddRow({
-                        cells: { [groupBy.id]: group.valueForNewRow },
+                        cells: { [groupBy.id]: group.value },
                       })
                   : undefined
               }

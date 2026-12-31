@@ -12,25 +12,34 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/database.tsbuildinfo"
   },
   "exclude": [
-    "../src/features/database/react/**/*",
-    "../src/features/database/records/**/*",
-    "../src/features/database/automations/**/*",
+    "../src/database/react/**/*",
+    "../src/database/records/**/*",
+    "../src/database/automations/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/features/database/**/*"],
+  "include": ["../src/database/**/*"],
   "references": [
     {
       "path": "./core.json"
+    },
+    {
+      "path": "./engine-kit.json"
+    },
+    {
+      "path": "./exact-number.json"
     },
     {
       "path": "./history.json"
     },
     {
       "path": "./html-engine.json"
+    },
+    {
+      "path": "./sync.json"
     }
   ]
 }

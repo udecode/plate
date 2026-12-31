@@ -131,7 +131,7 @@ export function runDatabaseUiInvariants(
     }
   }
 
-  const barrelRel = 'packages/platejs/src/features/database/lib/index.ts';
+  const barrelRel = 'packages/platejs/src/database/index.ts';
   const barrelAbs = path.join(repoRoot, barrelRel);
   if (fs.existsSync(barrelAbs)) {
     violations.push(

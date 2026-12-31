@@ -21,13 +21,6 @@
     "apps/www/src/registry/components/editor/database-board-dnd.ts": [
       "next?.columnKey !== target?.columnKey ||"
     ],
-    "apps/www/src/registry/components/editor/database-row-properties.tsx": [
-      "const data = useDatabase(databaseId);"
-    ],
-    "apps/www/src/registry/components/editor/database.tsx": [
-      "const data = useDatabase(props.element.databaseId);",
-      "const databases = useDatabaseList();"
-    ],
     "apps/www/src/registry/components/editor/deck-presenter.tsx": ["try {"],
     "apps/www/src/registry/components/editor/deck-workbench.tsx": [
       "try {",

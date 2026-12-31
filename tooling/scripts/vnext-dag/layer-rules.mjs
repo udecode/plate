@@ -28,7 +28,13 @@ export const CORE_ADAPTER_IMPORTS = new Map();
 export const LAYER_1 = new Set(['dom']);
 export const LAYER_2_REACT = new Set(['react']);
 export const LAYER_2_STATIC = new Set(['static']);
-export const LAYER_3_ORDERED = ['history', 'sync', 'authored', 'workspace'];
+export const LAYER_3_ORDERED = [
+  'history',
+  'sync',
+  'authored',
+  'database',
+  'workspace',
+];
 export const LAYER_3_SIBLINGS = new Set([
   'calc',
   'compiler',
@@ -136,7 +142,7 @@ export const getDomain = (vnextRoot, absFile) => {
   if (CORE_LEAVES.has(rel.replace(/\.[jt]s$/, ''))) return 'core';
   // Model client adapters separately from the headless engines they compose.
   const adapter =
-    /^(?:workspace\/app|(?:workspace|authored|history|timeline|sync)\/react)(?=\/|$)/.exec(
+    /^(?:workspace\/app|(?:workspace|authored|history|timeline|sync|database)\/react)(?=\/|$)/.exec(
       rel
     );
   return adapter?.[0] ?? rel.split('/')[0];

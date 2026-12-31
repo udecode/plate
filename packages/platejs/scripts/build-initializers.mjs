@@ -6,13 +6,13 @@ const factories = new Set(
   `
   Annotation.define Array.from ArrayBuffer BigInt DataView DiffMatchPatch EditorView.baseTheme Error HANDLE_POS
   Float64Array Int32Array Intl.Collator Intl.Segmenter Map Math.abs Math.floor
-  Math.max Math.sin Math.tan Object.create Object.entries Object.fromEntries
+  Math.max Math.sin Math.tan Number Object.create Object.entries Object.fromEntries
   Object.getPrototypeOf Object.keys Object.values Promise.resolve
   RASTER_SIGNATURES.keys React.createContext React.memo RegExp Set
   StateEffect.define StateField.define String.fromCharCode String.fromCodePoint
   Symbol Symbol.for TextDecoder TextEncoder Uint16Array Uint32Array Uint8Array
   WeakMap WeakSet
-  boardStrokeReach boardStyleProperties canonicalizeMemoryJson compileStaticKit
+  aggregate boardStrokeReach boardStyleProperties canonicalizeMemoryJson compileStaticKit
   compileWordReplacer createAuthoredPointerHandlers createBoardArrowHtmlCodec
   createBoardFrameHtmlCodec createBoardHtmlCodec createBoardImageHtmlCodec
   createBoardStrokeHtmlCodec createCommentPointerHandlers createContext
@@ -22,11 +22,11 @@ const factories = new Set(
   createMediaPluginUpdate createNativeAuthoredCapability createPlateDocProjection
   createPluginPoint createPortToken createRemoteCursorDecorate createSyncReactPlugin
   customAlphabet defineBoardShape defineBuiltinPlugin defineCommand defineContributionPoint defineFacet defineLens definePlugin definePluginPoint defineSchema defineStore defineTxExtension
-  domEvents highlights inputRules inputRuleVeto inputRuleVeto.of inputStages inputSurfaces isApplePlatform isFunction
+  domEvents failure hasOne highlights inexact inputRules inputRuleVeto inputRuleVeto.of inputStages inputSurfaces isApplePlatform isFunction
   isStoredInterchangeUrl keymap lockWriteExemption makeAround makeStandaloneBlock
-  makeStandaloneMark mediaFormats mediaNode nestedRoots oneOf paginationFlowSource.of
+  makeStandaloneMark mediaFormats mediaNode nestedRoots numeric oneOf paginationFlowSource.of
   paginationFootnotesRenderer.of peerViews pluginNodeType provide recordSetSchema relSet
-  sBool sEnum sInt sStr sStrArr sStrRecord sha256HexSync tableInputSlots tagMap
+  sBool sEnum sInt sStr sStrArr sStrRecord sha256HexSync tableInputSlots tagMap text
   transferVeto transferVeto.of withoutPrototype words wrapReactHandle
 `
     .trim()

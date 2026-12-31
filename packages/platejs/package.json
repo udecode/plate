@@ -600,6 +600,7 @@
     "test:partition:comments": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs comments",
     "test:partition:core": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs core",
     "test:partition:database": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs database",
+    "test:partition:database-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs database-react",
     "test:partition:database-records": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs database-records",
     "test:partition:date": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs date",
     "test:partition:details": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs details",
@@ -662,7 +663,7 @@
     "test:partition:workspace-core": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-core",
     "test:partition:workspace-local": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-local",
     "test:partition:workspace-synced-block": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-synced-block",
-    "test:shard:features": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs comments,database,database-records,date,details,dnd-react,field,find,footnote,labs-database-automations,labs-doc-audio,labs-format-blocks,lock --shard-task=test:shard:features",
+    "test:shard:features": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs comments,database,database-react,database-records,date,details,dnd-react,field,find,footnote,labs-database-automations,labs-doc-audio,labs-format-blocks,lock --shard-task=test:shard:features",
     "test:shard:tables-docs": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs docx-core,docx-export,docx-import,docx-paste,math,pagination-core,pagination-react,table,table-react --shard-task=test:shard:tables-docs",
     "test:watch": "node ../../tooling/scripts/plate-pkg.cjs p:test:watch",
     "typecheck": "node ../../tooling/scripts/typecheck.mjs platejs"

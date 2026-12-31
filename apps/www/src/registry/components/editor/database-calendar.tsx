@@ -6,10 +6,12 @@ import {
   MoreHorizontalIcon,
   PlusIcon,
 } from 'lucide-react';
-import type {
-  DatabaseRow,
-  OptionColor,
-  ViewConfigPatch,
+import {
+  type OptionColor,
+  type RecordRow,
+  type RowId,
+  titleOf,
+  type ViewConfigPatch,
 } from 'platejs/database';
 import { type MouseEvent as ReactMouseEvent, useRef, useState } from 'react';
 
@@ -111,7 +113,7 @@ function EventChip({
 }: {
   accent: OptionColor | null;
   onOpen: () => void;
-  row: DatabaseRow;
+  row: RecordRow;
   edit?: LayoutProps['edit'];
   editing?: boolean;
   menuOpen?: boolean;
@@ -120,6 +122,8 @@ function EventChip({
   onOpenKeyboardMenu?: (target: HTMLElement) => void;
   onToggleMenu?: (button: HTMLButtonElement) => void;
 }) {
+  const title = titleOf(row);
+
   if (edit && editing) {
     return (
       <div className="flex w-full min-w-0 items-center gap-1 rounded bg-muted px-1 py-0.5 text-left text-xs leading-4 text-foreground">
@@ -181,7 +185,7 @@ function EventChip({
               }
             : undefined
         }
-        title={row.title || 'Untitled'}
+        title={title || 'Untitled'}
         type="button"
       >
         <span
@@ -191,15 +195,15 @@ function EventChip({
             accent ? OPTION_DOT_CLASSES[accent] : 'bg-muted-foreground/40'
           )}
         />
-        <span className={cn('truncate', !row.title && 'text-muted-foreground')}>
-          {row.title || 'Untitled'}
+        <span className={cn('truncate', !title && 'text-muted-foreground')}>
+          {title || 'Untitled'}
         </span>
       </button>
       {onToggleMenu && (
         <button
           aria-expanded={menuOpen}
           aria-haspopup="menu"
-          aria-label={`Row actions for ${row.title || 'Untitled'}`}
+          aria-label={`Row actions for ${title || 'Untitled'}`}
           className={cn(
             'absolute top-1/2 right-0.5 inline-flex size-4 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-background/80 hover:text-foreground',
             menuOpen
@@ -252,16 +256,14 @@ export function DatabaseCalendar({
       ? { ...rowMenu, row: activeMenuRow }
       : null;
 
-  const duplicateRow = async (rowId: string) => {
-    if (!edit) return;
+  const duplicateRow = async (row: RowId) => {
+    const result = await edit?.commit([{ kind: 'duplicate', row }]);
 
-    const created = await edit.duplicateRows([rowId]);
-
-    if (created.length > 0) onPinRows?.(created);
+    if (result?.ok) onPinRows?.(result.created);
   };
 
   const openContextMenu = (
-    row: DatabaseRow,
+    row: RecordRow,
     event: ReactMouseEvent<HTMLElement>
   ) => {
     returnFocusRef.current =
@@ -275,7 +277,7 @@ export function DatabaseCalendar({
     });
   };
 
-  const openKeyboardMenu = (row: DatabaseRow, target: HTMLElement) => {
+  const openKeyboardMenu = (row: RecordRow, target: HTMLElement) => {
     returnFocusRef.current = target;
     setRowMenu({
       anchor: elementAnchor(target),
@@ -285,7 +287,7 @@ export function DatabaseCalendar({
     });
   };
 
-  const toggleButtonMenu = (row: DatabaseRow, button: HTMLButtonElement) => {
+  const toggleButtonMenu = (row: RecordRow, button: HTMLButtonElement) => {
     if (activeRowMenu?.rowId === row.id && activeRowMenu.trigger === 'button') {
       setRowMenu(null);
 
@@ -301,7 +303,7 @@ export function DatabaseCalendar({
     });
   };
 
-  const chipMenuProps = (row: DatabaseRow) =>
+  const chipMenuProps = (row: RecordRow) =>
     edit
       ? {
           menuOpen: activeRowMenu?.rowId === row.id,
@@ -317,8 +319,8 @@ export function DatabaseCalendar({
   const dateProperty = resolveDateProperty(database.properties, view);
   const canCreateOnDay = Boolean(onAddRow && dateProperty?.type === 'date');
   const [today] = useState(() => dayKey(new Date()));
-  const byDay = new Map<string, DatabaseRow[]>();
-  const undated: DatabaseRow[] = [];
+  const byDay = new Map<string, RecordRow[]>();
+  const undated: RecordRow[] = [];
 
   for (const row of rows) {
     const day = rowDay(dateProperty, row);
@@ -613,7 +615,7 @@ export function DatabaseCalendar({
           {activeRowMenu && (
             <RowActionsMenuContent
               onArchive={() => {
-                void edit.archiveRows([activeRowMenu.row.id]);
+                edit.write([{ kind: 'archive', row: activeRowMenu.row.id }]);
               }}
               onDuplicate={() => {
                 void duplicateRow(activeRowMenu.row.id);

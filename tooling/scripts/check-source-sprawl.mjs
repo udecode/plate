@@ -45,6 +45,7 @@ export const LAYER_BUCKETS = Object.freeze({
   features: [
     'calc',
     'citations',
+    'database',
     'features',
     'format-blocks',
     'live-block',
@@ -56,6 +57,7 @@ export const LAYER_BUCKETS = Object.freeze({
   subpaths: [
     'subpaths',
     'authored/react',
+    'database/react',
     'features/basic/react',
     'features/code-block/react',
     'features/combobox/react',

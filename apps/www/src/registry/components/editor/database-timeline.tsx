@@ -1,7 +1,11 @@
 'use client';
 
 import { FileTextIcon } from 'lucide-react';
-import type { DatabaseRow, ViewConfigPatch } from 'platejs/database';
+import {
+  type RecordRow,
+  titleOf,
+  type ViewConfigPatch,
+} from 'platejs/database';
 import { useLayoutEffect, useRef, useState } from 'react';
 
 import { cn } from '@/lib/utils';
@@ -68,8 +72,8 @@ export function DatabaseTimeline({
   const dateProperty = resolveDateProperty(database.properties, view);
   const { dayWidth, minDays, pad } = SCALES[scale];
   const [today] = useState(() => dayNumber(dayKey(new Date())));
-  const dated: Array<{ day: number; row: DatabaseRow }> = [];
-  const undated: DatabaseRow[] = [];
+  const dated: Array<{ day: number; row: RecordRow }> = [];
+  const undated: RecordRow[] = [];
 
   for (const row of rows) {
     const day = rowDay(dateProperty, row);
@@ -310,7 +314,7 @@ export function DatabaseTimeline({
                     style={{ height: ROW_HEIGHT }}
                   >
                     <button
-                      aria-label={`${row.title || 'Untitled'}, ${dayFromNumber(
+                      aria-label={`${titleOf(row) || 'Untitled'}, ${dayFromNumber(
                         day
                       )
                         .toISOString()
@@ -329,7 +333,7 @@ export function DatabaseTimeline({
                         style={{ width: barWidth }}
                       />
                       <span className="max-w-60 truncate text-xs leading-5 whitespace-nowrap text-foreground group-hover/bar:underline">
-                        {row.title || 'Untitled'}
+                        {titleOf(row) || 'Untitled'}
                       </span>
                     </button>
                   </div>

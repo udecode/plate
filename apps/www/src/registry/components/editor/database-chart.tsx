@@ -5,9 +5,9 @@ import {
   type ChartAggregate,
   type ChartType,
   type DatabaseProperties,
-  type DatabaseRow,
   type OptionColor,
   readCell,
+  type RecordRow,
   type ValueProperty,
   type ViewConfigPatch,
 } from 'platejs/database';
@@ -108,7 +108,7 @@ const bucketColor = (bucket: Bucket, index: number): OptionColor =>
 
 function bucketKeys(
   property: ChartGroupProperty,
-  row: DatabaseRow
+  row: RecordRow
 ): Array<{
   color: OptionColor | null;
   key: string;
@@ -187,7 +187,7 @@ function bucketKeys(
 }
 
 function chartBuckets(
-  rows: readonly DatabaseRow[],
+  rows: readonly RecordRow[],
   group: ChartGroupProperty,
   measure: ValueProperty | null,
   aggregate: ChartAggregate

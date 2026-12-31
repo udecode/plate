@@ -1,5 +1,6 @@
 export {
   createHistoryCoordinator,
+  type Footprint,
   type HistoryCoordinator,
   type HistoryCoordinatorAction,
   type HistoryCoordinatorEntry,
@@ -8,6 +9,14 @@ export {
   type HistoryRevealHandler,
   type HistoryRevealInfo,
   type HistoryRevealResult,
+  type PendingHistoryCoordinator,
+  type PendingInverse,
+  type PendingReservation,
+  type ReplayAnswer,
+  type ReplayContext,
+  type ReplayOutcome,
+  type ReplayUnanswered,
+  type ReserveOptions,
 } from './coordinator';
 export { HistoryPlugin } from './plugin';
 export {

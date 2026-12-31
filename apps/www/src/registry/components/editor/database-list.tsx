@@ -2,9 +2,9 @@
 
 import { FileTextIcon } from 'lucide-react';
 import {
-  type DatabaseRow,
   type DatabaseRowGroup,
   groupRowsByProperty,
+  type RecordRow,
   type ValueProperty,
 } from 'platejs/database';
 import { useState } from 'react';
@@ -37,7 +37,7 @@ function ListRow({
   onDone: () => void;
   openPage: (pageId: string) => void;
   properties: readonly ValueProperty[];
-  row: DatabaseRow;
+  row: RecordRow;
   people?: LayoutProps['database']['people'];
 }) {
   const shown = properties.filter((property) => !isCellEmpty(property, row));
@@ -117,7 +117,7 @@ export function DatabaseList({
   }
 
   const list = (
-    listRows: readonly DatabaseRow[],
+    listRows: readonly RecordRow[],
     group: DatabaseRowGroup | null
   ) => {
     const key = group?.key ?? '\u0000none';
@@ -160,7 +160,7 @@ export function DatabaseList({
             onClick={() =>
               onAddRow(
                 group && groupBy
-                  ? { cells: { [groupBy.id]: group.valueForNewRow } }
+                  ? { cells: { [groupBy.id]: group.value } }
                   : undefined
               )
             }
@@ -182,7 +182,7 @@ export function DatabaseList({
                 onAddRow && groupBy
                   ? () =>
                       onAddRow({
-                        cells: { [groupBy.id]: group.valueForNewRow },
+                        cells: { [groupBy.id]: group.value },
                       })
                   : undefined
               }

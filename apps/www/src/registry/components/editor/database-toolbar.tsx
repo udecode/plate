@@ -28,9 +28,9 @@ import {
   DATABASE_LAYOUTS,
   type DatabaseEdit,
   type DatabaseLayout,
+  type DatabaseModel,
   type DatabaseProperties,
   type DatabaseRowTemplate,
-  type DatabaseSnapshot,
   type DatabaseView,
   isBoardProperty,
   isGroupableProperty,
@@ -96,7 +96,7 @@ export const canGroupLayout = (layout: DatabaseLayout) =>
 
 /** View patch for switching layouts, carrying a board-safe `groupBy`. */
 export function layoutPatch(
-  database: DatabaseSnapshot,
+  database: DatabaseModel,
   view: Pick<DatabaseView, 'groupBy'> | null,
   layout: DatabaseLayout
 ) {
@@ -121,7 +121,7 @@ function LayoutGrid({
   database,
   onPick,
 }: {
-  database: DatabaseSnapshot;
+  database: DatabaseModel;
   onPick: (layout: DatabaseLayout) => void;
   active?: DatabaseLayout;
 }) {
@@ -187,7 +187,7 @@ function ViewMenuPopover({
   viewIndex,
 }: {
   anchorEl: HTMLElement | null;
-  database: DatabaseSnapshot;
+  database: DatabaseModel;
   edit: DatabaseEdit;
   onOpenChange: (open: boolean) => void;
   onSelectView: (viewId: string) => void;
@@ -440,7 +440,7 @@ export function DatabaseViewTabs({
   saving,
 }: {
   activeView: DatabaseView;
-  database: DatabaseSnapshot;
+  database: DatabaseModel;
   edit: DatabaseEdit | null;
   onSelectView: (viewId: string) => void;
   saving?: boolean;
@@ -727,7 +727,7 @@ export function DatabaseQueryToolbar({
   const { sorts } = view.config;
   const showSearchInput = searchOpen || searchQuery.length > 0;
   const hasTemplatesMenu = Boolean(
-    edit && (templates.length > 0 || edit.createTemplate)
+    edit && (templates.length > 0 || edit.templates)
   );
   const { attach: attachToolbar, canScrollRight: canScrollToolbarRight } =
     useHorizontalScrollFade<HTMLDivElement>(

@@ -2,12 +2,13 @@
 
 import {
   type BoardProperty,
-  type DatabaseEdit,
-  type DatabaseRow,
-  type DatabaseSnapshot,
   type DatabaseView,
   groupRows,
   type OptionColor,
+  type RecordOp,
+  type RecordRow,
+  type RowId,
+  titleOf,
 } from 'platejs/database';
 import {
   type KeyboardEvent as ReactKeyboardEvent,
@@ -26,12 +27,20 @@ import {
   resolveBoardDropTarget,
   useCardDrag,
 } from './database-board-dnd';
-import { CellText, CommitInput, isCellEmpty, OptionTag } from './database-cell';
+import {
+  CellText,
+  CommitInput,
+  isCellEmpty,
+  OptionTag,
+  type TableEdit,
+} from './database-cell';
 import {
   type AddRow,
   EmptyRows,
   MOBILE_BLEED_CLASS,
+  moveOps,
   NewRowButton,
+  type TableModel,
   useEditorEdgeBleed,
   useHorizontalScrollFade,
   usePendingTitleEdit,
@@ -72,9 +81,9 @@ function BoardCardProperties({
 }: {
   groupById: string;
   hiddenProperties: ReadonlySet<string>;
-  properties: DatabaseSnapshot['properties'];
-  row: DatabaseRow;
-  people?: DatabaseSnapshot['people'];
+  properties: TableModel['properties'];
+  row: RecordRow;
+  people?: TableModel['people'];
 }) {
   const [, ...columns] = properties;
 
@@ -145,7 +154,7 @@ function BoardCard({
 }: {
   boardDragging: boolean;
   dragging: boolean;
-  edit: DatabaseEdit | null;
+  edit: TableEdit | null;
   editing: boolean;
   groupById: string;
   hiddenProperties: ReadonlySet<string>;
@@ -154,11 +163,12 @@ function BoardCard({
   onKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) => void;
   onPointerDown: ((event: ReactPointerEvent<HTMLElement>) => void) | undefined;
   openPage: (pageId: string) => void;
-  properties: DatabaseSnapshot['properties'];
-  row: DatabaseRow;
-  people?: DatabaseSnapshot['people'];
+  properties: TableModel['properties'];
+  row: RecordRow;
+  people?: TableModel['people'];
 }) {
   const cardRef = useRef<HTMLDivElement>(null);
+  const title = titleOf(row);
 
   return (
     // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Board card is focusable for keyboard navigation, F2 rename, and pointer drag across columns.
@@ -187,7 +197,7 @@ function BoardCard({
           className="font-medium"
           keepDraftOnFailure
           multiline
-          onCommit={(title) => edit.write([{ rowId: row.id, title }])}
+          onCommit={(next) => edit.setRow(row.id, { title: next })}
           onDone={() => {
             onDone();
             requestAnimationFrame(() => {
@@ -200,13 +210,13 @@ function BoardCard({
             });
           }}
           placeholder="Untitled"
-          value={row.title ?? ''}
+          value={title ?? ''}
         />
       ) : (
         <button
           className={cn(
             '-m-2.5 min-h-12 p-2.5 text-left font-medium after:absolute after:inset-0 after:rounded-[inherit] disabled:cursor-default md:m-0 md:min-h-0 md:p-0 pointer-coarse:-m-2.5 pointer-coarse:min-h-12 pointer-coarse:p-2.5',
-            !row.title && 'text-muted-foreground'
+            !title && 'text-muted-foreground'
           )}
           disabled={!row.canOpen}
           onClick={() => openPage(row.id)}
@@ -214,7 +224,7 @@ function BoardCard({
           type="button"
         >
           {row.icon && <span className="mr-1">{row.icon}</span>}
-          {row.title || 'Untitled'}
+          {title || 'Untitled'}
         </button>
       )}
       <BoardCardProperties
@@ -241,20 +251,20 @@ export function DatabaseBoard({
   rows,
   view,
 }: {
-  database: DatabaseSnapshot;
-  edit: DatabaseEdit | null;
+  database: TableModel;
+  edit: TableEdit | null;
   groupBy: BoardProperty;
   hasActiveQuery: boolean;
   onClearQuery: () => void;
-  onPinRows: (rowIds: readonly string[]) => void;
+  onPinRows: (rowIds: readonly RowId[]) => void;
   openPage: (pageId: string) => void;
-  rows: readonly DatabaseRow[];
+  rows: readonly RecordRow[];
   view: DatabaseView;
   onAddRow?: AddRow;
-  pendingNewRowId?: string | null;
+  pendingNewRowId?: RowId | null;
 }) {
   const [limits, setLimits] = useState<Record<string, number>>({});
-  const [pinned, setPinned] = useState<readonly string[]>([]);
+  const [pinned, setPinned] = useState<readonly RowId[]>([]);
   const [editingId, setEditingId] = usePendingTitleEdit(pendingNewRowId, rows);
   const [justDroppedId, setJustDroppedId] = useState<string | null>(null);
   const dropFlashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -289,7 +299,7 @@ export function DatabaseBoard({
     []
   );
 
-  const pin = (rowId: string) => {
+  const pin = (rowId: RowId) => {
     setPinned((current) =>
       current.includes(rowId) ? current : [...current, rowId]
     );
@@ -307,7 +317,7 @@ export function DatabaseBoard({
   };
 
   const shownByColumn = useMemo(() => {
-    const map = new Map<string, readonly DatabaseRow[]>();
+    const map = new Map<string, readonly RecordRow[]>();
 
     for (const { option, rows: columnRows } of columns) {
       const key = option?.id ?? '';
@@ -331,58 +341,27 @@ export function DatabaseBoard({
       const targetShown = shownByColumn.get(target.columnKey) ?? [];
       const changedColumn = target.columnKey !== sourceColumnKey;
 
+      const ops: RecordOp[] = [];
+
       if (changedColumn) {
-        const cellChange = [
-          {
-            cells: {
-              [groupBy.id]: target.columnKey ? [target.columnKey] : null,
-            },
-            rowId,
-          },
-        ];
-        const reorder =
-          canReorder && targetShown.length > 0
-            ? resolveBoardAfterRowId(
-                database.rows,
-                targetShown,
-                rowId,
-                target.index
-              )
-            : null;
-        const wrote =
-          reorder?.needsReorder && edit.writeAndReorder
-            ? edit.writeAndReorder(cellChange, {
-                afterRowId: reorder.afterRowId,
-                rowId,
-              })
-            : edit.write(cellChange);
+        const value = target.columnKey ? [target.columnKey] : null;
 
-        if (!wrote) return;
-
-        pin(rowId);
-
-        if (reorder?.needsReorder && !edit.writeAndReorder) {
-          edit.reorderRows(rowId, reorder.afterRowId);
-        }
-
-        flashDropped(rowId);
-
-        return;
+        ops.push({ cells: { [groupBy.id]: value }, kind: 'set', row: rowId });
       }
+      if (canReorder) {
+        const allRows = edit.rows();
+        const { afterRowId, needsReorder } = resolveBoardAfterRowId(
+          allRows,
+          targetShown,
+          rowId,
+          target.index
+        );
 
-      if (!canReorder) return;
-
-      const { afterRowId, needsReorder } = resolveBoardAfterRowId(
-        database.rows,
-        targetShown,
-        rowId,
-        target.index
-      );
-
-      if (needsReorder) {
-        edit.reorderRows(rowId, afterRowId);
-        flashDropped(rowId);
+        if (needsReorder) ops.push(...moveOps(allRows, rowId, afterRowId));
       }
+      if (ops.length === 0 || !edit.write(ops)) return;
+      if (changedColumn) pin(rowId);
+      flashDropped(rowId);
     }
   );
 
@@ -404,8 +383,8 @@ export function DatabaseBoard({
     event: ReactKeyboardEvent<HTMLDivElement>,
     columnIndex: number,
     cardIndex: number,
-    row: DatabaseRow,
-    columnShown: readonly DatabaseRow[]
+    row: RecordRow,
+    columnShown: readonly RecordRow[]
   ) => {
     if (editingId === row.id) return;
 
@@ -430,12 +409,9 @@ export function DatabaseBoard({
       const targetColumn = columns[targetColumnIndex];
       const targetKey = targetColumn.option?.id ?? '';
 
-      const wrote = edit.write([
-        {
-          cells: { [groupBy.id]: targetKey ? [targetKey] : null },
-          rowId: row.id,
-        },
-      ]);
+      const wrote = edit.setRow(row.id, {
+        cells: { [groupBy.id]: targetKey ? [targetKey] : null },
+      });
 
       if (wrote) {
         pin(row.id);
@@ -460,15 +436,15 @@ export function DatabaseBoard({
       event.preventDefault();
       event.stopPropagation();
 
+      const allRows = edit.rows();
       const { afterRowId, needsReorder } = resolveBoardAfterRowId(
-        database.rows,
+        allRows,
         columnShown,
         row.id,
         targetSlot
       );
 
-      if (needsReorder) {
-        edit.reorderRows(row.id, afterRowId);
+      if (needsReorder && edit.write(moveOps(allRows, row.id, afterRowId))) {
         focusCardById(row.id);
       }
 
@@ -738,13 +714,13 @@ export function DatabaseBoard({
             <div
               className={cn(
                 'text-left font-medium',
-                !draggedRow.title && 'text-muted-foreground'
+                !titleOf(draggedRow) && 'text-muted-foreground'
               )}
             >
               {draggedRow.icon && (
                 <span className="mr-1">{draggedRow.icon}</span>
               )}
-              {draggedRow.title || 'Untitled'}
+              {titleOf(draggedRow) || 'Untitled'}
             </div>
             <BoardCardProperties
               groupById={groupBy.id}

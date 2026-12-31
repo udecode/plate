@@ -26,13 +26,9 @@
         "../platejs/src/features/comments/react/index.ts"
       ],
       "platejs/core": ["../platejs/src/core/index.ts"],
-      "platejs/database": ["../platejs/src/features/database/index.ts"],
-      "platejs/database/react": [
-        "../platejs/src/features/database/react/index.ts"
-      ],
-      "platejs/database/records": [
-        "../platejs/src/features/database/records/index.ts"
-      ],
+      "platejs/database": ["../platejs/src/database/index.ts"],
+      "platejs/database/react": ["../platejs/src/database/react/index.ts"],
+      "platejs/database/records": ["../platejs/src/database/records/index.ts"],
       "platejs/diff": ["../platejs/src/diff/index.ts"],
       "platejs/dnd": ["../platejs/src/features/dnd/index.ts"],
       "platejs/dnd/react": ["../platejs/src/features/dnd/react/index.ts"],
@@ -50,7 +46,7 @@
       "platejs/labs/citations": ["../platejs/src/citations/index.ts"],
       "platejs/labs/compiler": ["../platejs/src/compiler/index.ts"],
       "platejs/labs/database/automations": [
-        "../platejs/src/features/database/automations/index.ts"
+        "../platejs/src/database/automations/index.ts"
       ],
       "platejs/labs/deck": ["../platejs/src/deck/index.ts"],
       "platejs/labs/diagnostics": ["../platejs/src/diagnostics/index.ts"],

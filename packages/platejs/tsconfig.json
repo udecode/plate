@@ -26,9 +26,9 @@
       "platejs/comments": ["./src/features/comments/index.ts"],
       "platejs/comments/react": ["./src/features/comments/react/index.ts"],
       "platejs/core": ["./src/core/index.ts"],
-      "platejs/database": ["./src/features/database/index.ts"],
-      "platejs/database/react": ["./src/features/database/react/index.ts"],
-      "platejs/database/records": ["./src/features/database/records/index.ts"],
+      "platejs/database": ["./src/database/index.ts"],
+      "platejs/database/react": ["./src/database/react/index.ts"],
+      "platejs/database/records": ["./src/database/records/index.ts"],
       "platejs/diff": ["./src/diff/index.ts"],
       "platejs/dnd": ["./src/features/dnd/index.ts"],
       "platejs/dnd/react": ["./src/features/dnd/react/index.ts"],
@@ -46,7 +46,7 @@
       "platejs/labs/citations": ["./src/citations/index.ts"],
       "platejs/labs/compiler": ["./src/compiler/index.ts"],
       "platejs/labs/database/automations": [
-        "./src/features/database/automations/index.ts"
+        "./src/database/automations/index.ts"
       ],
       "platejs/labs/deck": ["./src/deck/index.ts"],
       "platejs/labs/diagnostics": ["./src/diagnostics/index.ts"],

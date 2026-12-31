@@ -33,12 +33,12 @@
         "./packages/platejs/src/features/comments/react/index.ts"
       ],
       "platejs/core": ["./packages/platejs/src/core/index.ts"],
-      "platejs/database": ["./packages/platejs/src/features/database/index.ts"],
+      "platejs/database": ["./packages/platejs/src/database/index.ts"],
       "platejs/database/react": [
-        "./packages/platejs/src/features/database/react/index.ts"
+        "./packages/platejs/src/database/react/index.ts"
       ],
       "platejs/database/records": [
-        "./packages/platejs/src/features/database/records/index.ts"
+        "./packages/platejs/src/database/records/index.ts"
       ],
       "platejs/diff": ["./packages/platejs/src/diff/index.ts"],
       "platejs/dnd": ["./packages/platejs/src/features/dnd/index.ts"],
@@ -63,7 +63,7 @@
       "platejs/labs/citations": ["./packages/platejs/src/citations/index.ts"],
       "platejs/labs/compiler": ["./packages/platejs/src/compiler/index.ts"],
       "platejs/labs/database/automations": [
-        "./packages/platejs/src/features/database/automations/index.ts"
+        "./packages/platejs/src/database/automations/index.ts"
       ],
       "platejs/labs/deck": ["./packages/platejs/src/deck/index.ts"],
       "platejs/labs/diagnostics": [

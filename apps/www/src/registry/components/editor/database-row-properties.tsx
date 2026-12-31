@@ -3,22 +3,26 @@
 import { PlusIcon } from 'lucide-react';
 import { historyOf } from 'platejs';
 import {
-  type DatabaseEdit,
   type DatabasePerson,
-  type DatabaseRow,
   isReadOnlyPropertyType,
   isSelectProperty,
   linkHref,
   readCell,
+  type RecordRow,
+  type RecordSource,
+  rowId as parseRowId,
   type ValueProperty,
 } from 'platejs/database';
-import {
-  DatabasePlugin,
-  type DatabasePluginState,
-} from 'platejs/database/react';
+import { useDatabaseMetadata, useDatabaseSource } from 'platejs/database/react';
 import { isComposingKeyEvent } from 'platejs/dom';
-import { useEditor, useEditorReadOnly, usePluginStore } from 'platejs/react';
-import { useId, useRef, useState } from 'react';
+import { useEditor } from 'platejs/react';
+import {
+  useCallback,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
 import { cn } from '@/lib/utils';
 
@@ -36,38 +40,48 @@ import {
   type EditEnd,
   isTyping,
   PROPERTY_TYPES,
+  type TableEdit,
+  useDraftKey,
 } from './database-cell';
 import { AddPropertyMenu, ListValueCell, SelectCell } from './database-pickers';
+import { useTableEdit } from './database-views';
+
+function useRow(source: RecordSource | null, rowId: string) {
+  const subscribe = useCallback(
+    (listener: () => void) => source?.subscribe(listener) ?? (() => {}),
+    [source]
+  );
+  const id = parseRowId(rowId);
+  const read = () => (id && source?.rows()?.get(id)) || null;
+
+  return useSyncExternalStore(subscribe, read, read);
+}
 
 export function DatabaseRowProperties({
+  autoUpdating,
   databaseId,
   rowId,
 }: {
   databaseId: string;
   rowId: string;
+  /** Cells that the host fills by itself right now, as row ids by property id. */
+  autoUpdating?: Readonly<Record<string, readonly string[]>>;
 }) {
-  const useDatabase = usePluginStore(
-    DatabasePlugin,
-    (state) => (state as unknown as DatabasePluginState).useDatabase
-  );
-  const data = useDatabase(databaseId);
+  const source = useDatabaseSource(databaseId);
+  const model = useDatabaseMetadata(source).meta?.model;
+  const row = useRow(source, rowId);
+  const edit = useTableEdit(source);
   const editor = useEditor();
-  const readOnly = useEditorReadOnly();
   const list = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState<string | null>(null);
-  const autofill = useDatabaseAutofill(
-    data.status === 'ready' ? data.database : null,
-    data.status === 'ready' && !readOnly ? data.edit : null,
-    data.status === 'ready' ? data.autoUpdating : undefined
-  );
+  const autofill = useDatabaseAutofill(source, edit, autoUpdating);
+  const draftKey = useDraftKey(source, rowId);
 
-  if (data.status !== 'ready') return null;
+  if (!model || !row) return null;
 
-  const row = data.database.rows.find((candidate) => candidate.id === rowId);
-  const [, ...properties] = data.database.properties;
-  const edit = readOnly ? null : data.edit;
+  const [, ...properties] = model.properties;
 
-  if (!row || (properties.length === 0 && !edit)) return null;
+  if (properties.length === 0 && !edit) return null;
 
   const focusValue = (index: number) => {
     const property = properties[index];
@@ -153,9 +167,10 @@ export function DatabaseRowProperties({
               <PropertyValue
                 edit={edit}
                 editing={editing === property.id}
+                key={draftKey}
                 onEdit={() => setEditing(property.id)}
                 onEnd={(to) => end(index, to)}
-                people={data.database.people}
+                people={model.people}
                 property={property}
                 row={row}
               />
@@ -192,7 +207,7 @@ function RowAutofillButton({
 }: {
   autofill: DatabaseAutofill;
   property: ValueProperty;
-  row: DatabaseRow;
+  row: RecordRow;
 }) {
   const busy = autofill.isRunning(property.id, row.id);
 
@@ -219,12 +234,12 @@ function PropertyValue({
   property,
   row,
 }: {
-  edit: DatabaseEdit | null;
+  edit: TableEdit | null;
   editing: boolean;
   onEdit: () => void;
   onEnd: (to: EditEnd) => void;
   property: ValueProperty;
-  row: DatabaseRow;
+  row: RecordRow;
   people?: readonly DatabasePerson[];
 }) {
   const checkboxId = useId();
@@ -246,12 +261,9 @@ function PropertyValue({
           disabled={!edit}
           id={checkboxId}
           onCheckedChange={(checked) =>
-            edit?.write([
-              {
-                cells: { [property.id]: checked ? true : null },
-                rowId: row.id,
-              },
-            ])
+            edit?.setRow(row.id, {
+              cells: { [property.id]: checked || null },
+            })
           }
         />
       </label>

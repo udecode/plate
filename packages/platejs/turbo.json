@@ -355,15 +355,18 @@
     "source-hash:partition:database": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:engine-kit",
+        "source-hash:partition:exact-number",
         "source-hash:partition:history",
         "source-hash:partition:html-engine",
+        "source-hash:partition:sync",
         "source-hash:tsconfig"
       ],
       "inputs": [
-        "src/features/database/**",
-        "!src/features/database/react/**",
-        "!src/features/database/records/**",
-        "!src/features/database/automations/**",
+        "src/database/**",
+        "!src/database/react/**",
+        "!src/database/records/**",
+        "!src/database/automations/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -380,7 +383,7 @@
         "source-hash:tsconfig"
       ],
       "inputs": [
-        "src/features/database/react/**",
+        "src/database/react/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -400,7 +403,7 @@
         "source-hash:tsconfig"
       ],
       "inputs": [
-        "src/features/database/records/**",
+        "src/database/records/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -642,6 +645,19 @@
       "dependsOn": ["source-hash:tsconfig"],
       "inputs": [
         "src/internal/engine-kit/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:exact-number": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/internal/exact-number.*",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -1014,7 +1030,7 @@
         "source-hash:tsconfig"
       ],
       "inputs": [
-        "src/features/database/automations/**",
+        "src/database/automations/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -1889,9 +1905,9 @@
         "!src/features/comments/**",
         "!src/features/comments/react/**",
         "!src/core/**",
-        "!src/features/database/**",
-        "!src/features/database/react/**",
-        "!src/features/database/records/**",
+        "!src/database/**",
+        "!src/database/react/**",
+        "!src/database/records/**",
         "!src/features/date/**",
         "!src/features/details/**",
         "!src/diff/**",
@@ -1908,6 +1924,7 @@
         "!src/internal/edge-csv/**",
         "!src/internal/edge-zip/**",
         "!src/internal/engine-kit/**",
+        "!src/internal/exact-number.*",
         "!src/features/basic/**",
         "!src/features/field/**",
         "!src/features/field/react/**",
@@ -1919,7 +1936,7 @@
         "!src/calc/**",
         "!src/citations/**",
         "!src/compiler/**",
-        "!src/features/database/automations/**",
+        "!src/database/automations/**",
         "!src/deck/**",
         "!src/diagnostics/**",
         "!src/doc-audio/**",
@@ -2479,22 +2496,35 @@
       "cache": true,
       "dependsOn": [],
       "inputs": [
-        "src/features/database/**",
-        "!src/features/database/react/**",
-        "!src/features/database/records/**",
-        "!src/features/database/automations/**",
-        "test/features/database/**",
-        "test/features/database.*",
-        "test/features/database-*",
-        "!test/features/database/react/**",
-        "!test/features/database/react.*",
-        "!test/features/database/react-*",
-        "!test/features/database/records/**",
-        "!test/features/database/records.*",
-        "!test/features/database/records-*",
-        "!test/features/database/automations/**",
-        "!test/features/database/automations.*",
-        "!test/features/database/automations-*"
+        "src/database/**",
+        "!src/database/react/**",
+        "!src/database/records/**",
+        "!src/database/automations/**",
+        "test/database/**",
+        "test/database.*",
+        "test/database-*",
+        "!test/database/react/**",
+        "!test/database/react.*",
+        "!test/database/react-*",
+        "!test/database/records/**",
+        "!test/database/records.*",
+        "!test/database/records-*",
+        "!test/database/automations/**",
+        "!test/database/automations.*",
+        "!test/database/automations-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:test-files:database-react": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "src/database/react/**",
+        "test/database/react/**",
+        "test/database/react.*",
+        "test/database/react-*",
+        "src/database/__tests__/server.ts"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -2503,10 +2533,10 @@
       "cache": true,
       "dependsOn": [],
       "inputs": [
-        "src/features/database/records/**",
-        "test/features/database/records/**",
-        "test/features/database/records.*",
-        "test/features/database/records-*"
+        "src/database/records/**",
+        "test/database/records/**",
+        "test/database/records.*",
+        "test/database/records-*"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -2665,10 +2695,10 @@
       "cache": true,
       "dependsOn": [],
       "inputs": [
-        "src/features/database/automations/**",
-        "test/features/database/automations/**",
-        "test/features/database/automations.*",
-        "test/features/database/automations-*"
+        "src/database/automations/**",
+        "test/database/automations/**",
+        "test/database/automations.*",
+        "test/database/automations-*"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -2973,6 +3003,7 @@
         "test:partition:comments",
         "test:partition:core",
         "test:partition:database",
+        "test:partition:database-react",
         "test:partition:database-records",
         "test:partition:date",
         "test:partition:details",
@@ -3597,28 +3628,55 @@
     "test:partition:database": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:database",
-        "source-hash:partition:root",
+        "source-hash:partition:database-react",
+        "source-hash:partition:markdown",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
       "inputs": [
-        "src/features/database/**",
-        "!src/features/database/react/**",
-        "!src/features/database/records/**",
-        "!src/features/database/automations/**",
-        "test/features/database/**",
-        "test/features/database.*",
-        "test/features/database-*",
-        "!test/features/database/react/**",
-        "!test/features/database/react.*",
-        "!test/features/database/react-*",
-        "!test/features/database/records/**",
-        "!test/features/database/records.*",
-        "!test/features/database/records-*",
-        "!test/features/database/automations/**",
-        "!test/features/database/automations.*",
-        "!test/features/database/automations-*"
+        "src/database/**",
+        "!src/database/react/**",
+        "!src/database/records/**",
+        "!src/database/automations/**",
+        "test/database/**",
+        "test/database.*",
+        "test/database-*",
+        "!test/database/react/**",
+        "!test/database/react.*",
+        "!test/database/react-*",
+        "!test/database/records/**",
+        "!test/database/records.*",
+        "!test/database/records-*",
+        "!test/database/automations/**",
+        "!test/database/automations.*",
+        "!test/database/automations-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:database-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:database-react",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/database/react/**",
+        "test/database/react/**",
+        "test/database/react.*",
+        "test/database/react-*",
+        "src/database/__tests__/server.ts"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -3642,10 +3700,10 @@
         "source-hash:test-harness"
       ],
       "inputs": [
-        "src/features/database/records/**",
-        "test/features/database/records/**",
-        "test/features/database/records.*",
-        "test/features/database/records-*"
+        "src/database/records/**",
+        "test/database/records/**",
+        "test/database/records.*",
+        "test/database/records-*"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -4240,10 +4298,10 @@
         "source-hash:test-harness"
       ],
       "inputs": [
-        "src/features/database/automations/**",
-        "test/features/database/automations/**",
-        "test/features/database/automations.*",
-        "test/features/database/automations-*"
+        "src/database/automations/**",
+        "test/database/automations/**",
+        "test/database/automations.*",
+        "test/database/automations-*"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -4998,6 +5056,7 @@
         "source-hash:partition:authored",
         "source-hash:partition:comments",
         "source-hash:partition:dnd",
+        "source-hash:partition:exact-number",
         "source-hash:partition:field",
         "source-hash:partition:labs-lint",
         "source-hash:partition:labs-reference",
@@ -5065,9 +5124,9 @@
         "!src/features/comments/**",
         "!src/features/comments/react/**",
         "!src/core/**",
-        "!src/features/database/**",
-        "!src/features/database/react/**",
-        "!src/features/database/records/**",
+        "!src/database/**",
+        "!src/database/react/**",
+        "!src/database/records/**",
         "!src/features/date/**",
         "!src/features/details/**",
         "!src/diff/**",
@@ -5084,6 +5143,7 @@
         "!src/internal/edge-csv/**",
         "!src/internal/edge-zip/**",
         "!src/internal/engine-kit/**",
+        "!src/internal/exact-number.*",
         "!src/features/basic/**",
         "!src/features/field/**",
         "!src/features/field/react/**",
@@ -5095,7 +5155,7 @@
         "!src/calc/**",
         "!src/citations/**",
         "!src/compiler/**",
-        "!src/features/database/automations/**",
+        "!src/database/automations/**",
         "!src/deck/**",
         "!src/diagnostics/**",
         "!src/doc-audio/**",
@@ -5242,15 +5302,15 @@
         "!test/core/**",
         "!test/core.*",
         "!test/core-*",
-        "!test/features/database/**",
-        "!test/features/database.*",
-        "!test/features/database-*",
-        "!test/features/database/react/**",
-        "!test/features/database/react.*",
-        "!test/features/database/react-*",
-        "!test/features/database/records/**",
-        "!test/features/database/records.*",
-        "!test/features/database/records-*",
+        "!test/database/**",
+        "!test/database.*",
+        "!test/database-*",
+        "!test/database/react/**",
+        "!test/database/react.*",
+        "!test/database/react-*",
+        "!test/database/records/**",
+        "!test/database/records.*",
+        "!test/database/records-*",
         "!test/features/date/**",
         "!test/features/date.*",
         "!test/features/date-*",
@@ -5299,6 +5359,9 @@
         "!test/internal/engine-kit/**",
         "!test/internal/engine-kit.*",
         "!test/internal/engine-kit-*",
+        "!test/internal/exact-number/**",
+        "!test/internal/exact-number.*",
+        "!test/internal/exact-number-*",
         "!test/features/code-block/react/codemirror/external-text-host/**",
         "!test/features/code-block/react/codemirror/external-text-host.*",
         "!test/features/code-block/react/codemirror/external-text-host-*",
@@ -5335,9 +5398,9 @@
         "!test/compiler/**",
         "!test/compiler.*",
         "!test/compiler-*",
-        "!test/features/database/automations/**",
-        "!test/features/database/automations.*",
-        "!test/features/database/automations-*",
+        "!test/database/automations/**",
+        "!test/database/automations.*",
+        "!test/database/automations-*",
         "!test/deck/**",
         "!test/deck.*",
         "!test/deck-*",
@@ -6136,7 +6199,7 @@
       "dependsOn": [
         "source-hash:partition:authored",
         "source-hash:partition:comments",
-        "source-hash:partition:database",
+        "source-hash:partition:database-react",
         "source-hash:partition:database-records",
         "source-hash:partition:dnd",
         "source-hash:partition:dnd-react",
@@ -6146,12 +6209,14 @@
         "source-hash:partition:labs-doc-audio",
         "source-hash:partition:labs-format-blocks",
         "source-hash:partition:lock",
+        "source-hash:partition:markdown",
         "source-hash:partition:react",
         "source-hash:partition:root",
         "source-hash:partition:sync-server-core",
         "source-hash:partition:test",
         "source-hash:test-files:comments",
         "source-hash:test-files:database",
+        "source-hash:test-files:database-react",
         "source-hash:test-files:database-records",
         "source-hash:test-files:date",
         "source-hash:test-files:details",

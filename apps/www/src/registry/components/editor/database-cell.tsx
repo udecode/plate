@@ -19,18 +19,26 @@ import {
   XIcon,
 } from 'lucide-react';
 import {
-  type Cell,
+  applyOps,
+  type CellValue,
   type DatabaseEdit,
   type DatabasePerson,
-  type DatabaseRow,
+  exactNumber,
   linkHref,
   MAX_TEXT_LENGTH,
   MAX_TITLE_LENGTH,
   type OptionColor,
   readCell,
+  type RecordOp,
+  type RecordRow,
+  type RecordSource,
+  type RowId,
+  type RowValues,
   type SelectOption,
+  titleOf,
   type ValueProperty,
   type ValueType,
+  type WriteResult,
 } from 'platejs/database';
 import { isComposingKeyEvent } from 'platejs/dom';
 import {
@@ -50,6 +58,46 @@ import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 import { resolveOverlayPortalContainer } from '@/registry/components/editor/toolbar-overlay';
+
+/** Everything somebody can change in a table: its schema, its views and its rows. */
+export interface TableEdit extends DatabaseEdit {
+  /** The table that takes the changes. */
+  source: RecordSource;
+  /** False when the table refuses the operations. They show at once, and go back if the server refuses them later. */
+  write: (ops: readonly RecordOp[]) => boolean;
+  /** `write` for the title and the cells of one row. */
+  setRow: (row: RowId, values: RowValues) => boolean;
+  /** The answer of the server, for operations that name what they made. */
+  commit: (ops: readonly RecordOp[]) => Promise<WriteResult>;
+  /** Every row of the table in its order, also the ones that the view leaves out. */
+  rows: () => readonly RecordRow[];
+}
+
+/** Whether a table takes operations as it is now. Only its server can still refuse them. */
+export function takesOps(source: RecordSource, ops: readonly RecordOp[]) {
+  const rows = source.rows();
+
+  return (
+    rows !== null &&
+    applyOps((id) => rows.get(id) ?? null, ops, {
+      batchId: '',
+      hasPages: source.hasPages,
+    }).ok
+  );
+}
+
+/** A key for what holds a draft. It is another one for another table, row or property, so no draft moves along to it. */
+export function useDraftKey(
+  source: RecordSource | null,
+  rowId: string,
+  propertyId = ''
+) {
+  const [held, setHeld] = useState({ count: 0, source });
+
+  if (held.source !== source) setHeld({ count: held.count + 1, source });
+
+  return JSON.stringify([held.count, rowId, propertyId]);
+}
 
 export type EditEnd = 'blur' | 'down' | 'left' | 'right' | 'stay';
 
@@ -180,6 +228,8 @@ const TIMESTAMP_FORMAT = new Intl.DateTimeFormat('en-US', {
   month: 'short',
   year: 'numeric',
 });
+
+const NUMBER_FORMAT = new Intl.NumberFormat('en-US');
 
 const DATE_FORMAT = new Intl.DateTimeFormat('en-US', {
   day: 'numeric',
@@ -669,25 +719,25 @@ type Draft = {
 };
 
 function draftFor(
-  edit: DatabaseEdit,
+  edit: TableEdit,
   property: ValueProperty | { type: 'title' },
-  row: DatabaseRow
+  row: RecordRow
 ): Draft | null {
   if (property.type === 'title') {
     return {
-      commit: (text) => edit.write([{ rowId: row.id, title: text }]),
+      commit: (title) => edit.setRow(row.id, { title }),
       label: 'Name',
       maxLength: MAX_TITLE_LENGTH,
       placeholder: 'Untitled',
       type: 'text',
-      value: row.title ?? '',
+      value: titleOf(row) ?? '',
     };
   }
 
   const view = readCell(property, row.cells[property.id], row);
-  const label = `${property.name}, ${row.title || 'Untitled'}`;
-  const save = (cell: Cell | null) =>
-    edit.write([{ cells: { [property.id]: cell }, rowId: row.id }]);
+  const label = `${property.name}, ${titleOf(row) || 'Untitled'}`;
+  const save = (cell: CellValue | null) =>
+    edit.setRow(row.id, { cells: { [property.id]: cell } });
 
   switch (view.type) {
     case 'date': {
@@ -702,17 +752,17 @@ function draftFor(
       return {
         commit: (text) => {
           const trimmed = text.trim();
-          const number = Number(trimmed.replace(',', '.'));
 
           if (trimmed === '') return save(null);
-          if (Number.isFinite(number)) return save(number);
 
-          return 'invalid';
+          const number = exactNumber(trimmed.replace(',', '.'));
+
+          return number === null ? 'invalid' : save(number);
         },
         inputMode: 'decimal',
         label,
         type: 'text',
-        value: view.value === null ? '' : String(view.value),
+        value: view.text,
       };
     }
     case 'text':
@@ -749,7 +799,28 @@ export function canWrapInEditor(property: ValueProperty | { type: 'title' }) {
   );
 }
 
-export function CellEditor({
+type CellEditorProps = {
+  edit: TableEdit;
+  onEnd: (end: EditEnd) => void;
+  property: ValueProperty | { type: 'title' };
+  row: RecordRow;
+  text: string | null;
+  anchor?: HTMLElement | null;
+  numberAlign?: 'left' | 'right';
+};
+
+export function CellEditor(props: CellEditorProps) {
+  const { edit, property, row } = props;
+  const key = useDraftKey(
+    edit.source,
+    row.id,
+    'id' in property ? property.id : undefined
+  );
+
+  return <CellDraft key={key} {...props} />;
+}
+
+function CellDraft({
   anchor,
   edit,
   numberAlign = 'right',
@@ -757,15 +828,7 @@ export function CellEditor({
   property,
   row,
   text,
-}: {
-  edit: DatabaseEdit;
-  onEnd: (end: EditEnd) => void;
-  property: ValueProperty | { type: 'title' };
-  row: DatabaseRow;
-  text: string | null;
-  anchor?: HTMLElement | null;
-  numberAlign?: 'left' | 'right';
-}) {
+}: CellEditorProps) {
   const [draft] = useState(() => draftFor(edit, property, row));
   const [value, setValue] = useState(() =>
     draft ? (draft.type === 'date' ? draft.value : (text ?? draft.value)) : ''
@@ -936,7 +999,7 @@ export function CellText({
   row,
 }: {
   property: ValueProperty;
-  row: DatabaseRow;
+  row: RecordRow;
   numberAlign?: 'left' | 'right';
   people?: readonly DatabasePerson[];
 }) {
@@ -985,7 +1048,8 @@ export function CellText({
             numberAlign === 'right' ? 'text-right' : 'text-left'
           )}
         >
-          {view.value === null ? '' : view.value.toLocaleString('en-US')}
+          {/* The text keeps the digits that a double loses. */}
+          {view.text && NUMBER_FORMAT.format(view.text as `${number}`)}
         </span>
       );
     }
@@ -1040,7 +1104,7 @@ export function CellText({
 }
 
 /** Whether a property's cell is empty for the given row. */
-export function isCellEmpty(property: ValueProperty, row: DatabaseRow) {
+export function isCellEmpty(property: ValueProperty, row: RecordRow) {
   const view = readCell(property, row.cells[property.id], row);
 
   if (view.type === 'checkbox') return !view.value;

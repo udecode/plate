@@ -1,29 +1,51 @@
 'use client';
 
 import { BracesIcon, QuoteIcon, TableIcon, Trash2Icon } from 'lucide-react';
-import type { NodeJSON, Plugin } from 'platejs';
-import { getPluginStore, valueOf } from 'platejs';
+import type { Editor, NodeJSON, Plugin } from 'platejs';
+import { valueOf } from 'platejs';
 import {
-  createMemoryDatabaseStore,
-  type DatabaseAutofillAdapter,
-  type DatabaseData,
+  applyOps,
+  applySchemaChange,
+  applyViewPatch,
+  createDatabaseKey,
   type DatabaseEdit,
-  type DatabaseSummary,
-  type MemoryDatabaseStore,
-  readCell,
-} from 'platejs/database';
-import {
+  type DatabaseHost,
+  type DatabaseId,
+  type DatabaseModel,
   DatabasePlugin,
-  type DatabasePluginState,
-} from 'platejs/database/react';
+  type DatabaseRowTemplate,
+  type DatabaseSummary,
+  type DatabaseView,
+  emptyViewConfig,
+  isStorableText,
+  isWire,
+  MAX_NAME_LENGTH,
+  MAX_VIEWS,
+  mergeViewConfig,
+  parseStoredCells,
+  readCell,
+  type RecordDelta,
+  type RecordMeta,
+  recordMetaOf,
+  type RecordOp,
+  type RecordRow,
+  type RecordSource,
+  type RowId,
+  rowId as parseRowId,
+  type SourceStatus,
+  textOfNumber,
+  type WriteFailure,
+  type WriteSettlement,
+} from 'platejs/database';
+import { DatabaseProvider, useDatabaseSource } from 'platejs/database/react';
 import {
   EditorRoot,
   useCreateEditor,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
-  nodeView,
 } from 'platejs/react';
+import { syncStatus, syncWhenSynced } from 'platejs/sync';
 import * as React from 'react';
 import { toast } from 'sonner';
 
@@ -52,140 +74,440 @@ import {
   createInitialSheetDocument,
   readSheetDatabase,
   readSheetDatabaseFromEditor,
-  type SheetRecordsEditor,
+  sameJson,
+  type SheetDatabase,
   type SheetDatabaseState,
   seedSheetDatabaseRecords,
+  SHEET_RECORD_LIMITS,
   writeSheetDatabaseState,
 } from './artifact-sheets-plugin';
 import { BasicBlocksKit } from './basic-blocks';
 import { BasicMarksKit } from './basic-marks';
-import { DatabaseElement } from './database';
+import { DatabaseKit } from './database';
 import { canAutofill, useDatabaseAutofill } from './database-autofill';
 import { DatabaseRowProperties } from './database-row-properties';
+import { useTableEdit } from './database-views';
 import { PlateAiIcon } from './plate-ai-icon';
 import { LedgerTableKit } from './records';
 
-const SheetsContext = React.createContext<{
-  openPage: (databaseId: string, rowId: string) => void;
-  syncEnabled: boolean;
-}>({ openPage: () => {}, syncEnabled: false });
+const isRecordChange = ({
+  change,
+  changes,
+}: Parameters<Parameters<Editor['subscribe']>[0]>[0]) =>
+  change.origin === 'remote' ||
+  changes.length === 0 ||
+  [change, ...changes].some(({ steps }) =>
+    steps.some((step) => step.kind === 'record')
+  );
 
-const sameState = (
-  next: SheetDatabaseState | null,
-  previous: SheetDatabaseState | null
-) => JSON.stringify(next) === JSON.stringify(previous);
-
-/** Apply one database mutation to the synced records inside a single editor update. */
-function mutateSheet<T>(
-  editor: SheetRecordsEditor,
-  databaseId: string,
-  run: (store: MemoryDatabaseStore, state: SheetDatabaseState) => T
-): T | null {
-  const box: { value: T | null } = { value: null };
-  try {
-    editor.update((tx) => {
-      const state = readSheetDatabase(tx, databaseId);
-      if (!state) return;
-      const store = createMemoryDatabaseStore([state.snapshot]);
-      box.value = run(store, state);
-      const snapshot = store.getSnapshot(databaseId);
-      if (snapshot && snapshot !== state.snapshot) {
-        writeSheetDatabaseState(tx, { ...state, snapshot });
-      }
-    });
-  } catch (error) {
-    toast.error(error instanceof Error ? error.message : 'Could not save.');
-    return null;
-  }
-  return box.value;
-}
-
-/** `DatabaseEdit` whose every mutation writes the synced Sheets records in one editor update. */
-export function createSheetDatabaseEdit(
-  editor: SheetRecordsEditor,
-  id: string
-): DatabaseEdit {
-  const apply = <T,>(run: (store: MemoryDatabaseStore) => T) =>
-    mutateSheet(editor, id, run);
+/** Why the document took nothing of a change, for the person who made it. */
+function refusalOf(code: string): WriteFailure {
+  const isFull = code.startsWith('CAPACITY_EXCEEDED');
 
   return {
-    archiveRows: (rowIds) =>
-      Promise.resolve(apply((s) => s.archiveRows(id, rowIds)) ?? false),
-    changeSchema: (change) => apply((s) => s.changeSchema(id, change)) ?? false,
-    createRowFromTemplate: (templateId, overrides) =>
-      Promise.resolve(
-        apply((s) => s.createRowFromTemplate(id, templateId, overrides))
+    code: isFull ? 'CAPACITY_EXCEEDED' : 'DENIED',
+    message: isFull
+      ? 'This sheet cannot take that many cells at once.'
+      : `This sheet refused the change (${code}).`,
+    ok: false,
+  };
+}
+
+/** The synced records of one Sheets database as a table. The undo of the document takes its writes back. */
+export function createSheetRecordSource(
+  editor: Editor,
+  id: DatabaseId,
+  emptyStatus: SourceStatus = 'missing'
+): RecordSource {
+  const rows = new Map<RowId, RecordRow>();
+  const listeners = new Set<(delta: RecordDelta) => void>();
+  const endings = new Set<
+    (requestId: string, answer: WriteSettlement) => void
+  >();
+  let meta: RecordMeta | null = null;
+  let status: SourceStatus = emptyStatus;
+  let revision = 0;
+
+  const load = () => {
+    const from = revision;
+    const wasStatus = status;
+    const wasMeta = meta;
+    const snapshot = readSheetDatabase(editor, id)?.snapshot;
+    const changed = new Map<RowId, RecordRow | null>(
+      [...rows.keys()].map((key) => [key, null])
+    );
+
+    for (const row of snapshot?.rows ?? []) {
+      if (sameJson(rows.get(row.id), row)) changed.delete(row.id);
+      else changed.set(row.id, row);
+    }
+    for (const [key, row] of changed) {
+      if (row) rows.set(key, row);
+      else rows.delete(key);
+    }
+
+    status = snapshot ? 'ready' : emptyStatus;
+    if (snapshot) {
+      const { id: _, rows: __, ...model } = snapshot;
+
+      if (!sameJson(meta?.model, model)) {
+        const next = recordMetaOf(id, model);
+
+        // The views of the table start again for another schema, so one that says the same stays.
+        meta =
+          meta && sameJson(meta.schema, next.schema)
+            ? { ...next, schema: meta.schema }
+            : next;
+      }
+    }
+    if (status === wasStatus && meta === wasMeta && changed.size === 0) return;
+
+    revision += 1;
+
+    const delta: RecordDelta =
+      status === wasStatus
+        ? {
+            changed,
+            from,
+            kind: 'rows',
+            to: revision,
+            ...(meta && meta !== wasMeta && { meta }),
+          }
+        : { kind: 'reset', reason: 'checkpoint', to: revision };
+
+    for (const listener of [...listeners]) listener(delta);
+  };
+
+  load();
+
+  const stop = editor.subscribe((receipt) => {
+    if (isRecordChange(receipt)) load();
+  });
+
+  const commit = (ops: readonly RecordOp[], requestId: string) => {
+    let isDirty = false;
+    const sent = editor.updateResult((tx) => {
+      const state = readSheetDatabase(tx, id);
+
+      if (!state) {
+        return {
+          code: 'NOT_LOADED',
+          message: 'This sheet is not there yet.',
+          ok: false,
+        } as const;
+      }
+
+      const next = new Map(state.snapshot.rows.map((row) => [row.id, row]));
+      const applied = applyOps((row) => next.get(row) ?? null, ops, {
+        batchId: requestId,
+        // The copy has the position of its row, so the longer id puts it right behind.
+        copyId: (row) => `${row}~${createDatabaseKey()}` as RowId,
+        hasPages: true,
+      });
+
+      if (!applied.ok) return applied;
+
+      const updatedAt = new Date().toISOString();
+
+      for (const [key, row] of applied.after) {
+        const createdAt = next.get(key)?.createdAt ?? updatedAt;
+
+        if (row && !row.isArchived) {
+          next.set(key, { ...row, createdAt, updatedAt });
+        } else {
+          next.delete(key);
+        }
+      }
+      writeSheetDatabaseState(tx, {
+        ...state,
+        snapshot: { ...state.snapshot, rows: [...next.values()] },
+      });
+      isDirty = tx.state.doc !== editor.doc;
+
+      return applied;
+    });
+
+    if (sent.status === 'refused') {
+      return { isOpen: false, result: refusalOf(sent.code) };
+    }
+
+    return {
+      // A larger transaction holds the write, and can still drop it. Nobody has heard an answer until then.
+      isOpen: sent.value.ok && isDirty && sent.status === 'unchanged',
+      result: sent.value,
+    };
+  };
+
+  return {
+    id,
+    hasPages: true,
+    undo: 'document',
+    get meta() {
+      return meta;
+    },
+    get revision() {
+      return revision;
+    },
+    get status() {
+      return status;
+    },
+    rows: () => (status === 'ready' ? rows : null),
+    subscribe: (listener) => {
+      listeners.add(listener);
+
+      return () => listeners.delete(listener);
+    },
+    settled: (listener) => {
+      endings.add(listener);
+
+      return () => endings.delete(listener);
+    },
+    write: (ops, options) => {
+      const requestId =
+        (typeof options === 'string' ? options : options?.requestId) ??
+        createDatabaseKey();
+      const { isOpen, result } = commit(ops, requestId);
+      const answer: WriteSettlement = result.ok
+        ? {
+            batchId: result.batchId,
+            created: result.created,
+            generation: 0,
+            inverse: result.inverse,
+            ok: true,
+            requestId,
+            revision,
+          }
+        : result;
+
+      if (!isOpen) {
+        for (const listener of [...endings]) listener(requestId, answer);
+      }
+
+      return answer;
+    },
+    flush: async () => {
+      try {
+        if (syncStatus(editor).pending) await syncWhenSynced(editor);
+
+        return { generation: 0, ok: true, revision };
+      } catch {
+        return {
+          code: 'UNKNOWN',
+          message: 'The room did not confirm the edits',
+          ok: false,
+        };
+      }
+    },
+    dispose: () => {
+      stop();
+      listeners.clear();
+      endings.clear();
+    },
+  };
+}
+
+/** Changes the properties, views and templates of a Sheets database, each in one editor update. */
+export function createSheetDatabaseEdit(
+  editor: Editor,
+  id: DatabaseId
+): DatabaseEdit {
+  const read = () => readSheetDatabase(editor, id)?.snapshot;
+  const apply = (
+    change: (database: SheetDatabase) => Partial<DatabaseModel>
+  ): boolean => {
+    try {
+      const sent = editor.updateResult((tx) => {
+        const state = readSheetDatabase(tx, id);
+
+        if (!state) return false;
+
+        const snapshot = { ...state.snapshot, ...change(state.snapshot) };
+
+        writeSheetDatabaseState(tx, { ...state, snapshot });
+
+        return true;
+      });
+
+      if (sent.status !== 'refused') return sent.value;
+
+      toast.error(refusalOf(sent.code).message);
+
+      return false;
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not save.');
+
+      return false;
+    }
+  };
+  const setViews = (
+    change: (
+      views: readonly DatabaseView[],
+      database: SheetDatabase
+    ) => readonly DatabaseView[]
+  ) =>
+    apply((database) => {
+      const [first = database.views[0], ...rest] = change(
+        database.views,
+        database
+      ).map((view, position) => ({ ...view, position }));
+
+      return { views: [first, ...rest] };
+    });
+  const addView = (
+    view: Omit<DatabaseView, 'id' | 'position'> | undefined
+  ): DatabaseView | null => {
+    const position = read()?.views.length ?? MAX_VIEWS;
+
+    if (!view || position >= MAX_VIEWS) return null;
+
+    const added = { ...view, id: createDatabaseKey(), position };
+
+    return setViews((views) => [...views, added]) ? added : null;
+  };
+  const saveTemplate = (
+    templateId: string,
+    values: Partial<DatabaseRowTemplate>
+  ): DatabaseRowTemplate | null => {
+    const database = read();
+    const templates = database?.templates ?? [];
+    const before = templates.find((each) => each.id === templateId);
+    const name = (values.name ?? before?.name ?? '')
+      .trim()
+      .slice(0, MAX_NAME_LENGTH);
+
+    if (!database || !name || !isStorableText(name)) return null;
+
+    const template: DatabaseRowTemplate = {
+      icon: null,
+      ...before,
+      ...values,
+      cells: parseStoredCells(
+        database.properties,
+        values.cells ?? before?.cells ?? {}
       ),
-    createTemplate: (input) =>
-      Promise.resolve(apply((s) => s.createTemplate(id, input))),
-    createView: (input) =>
-      Promise.resolve(apply((s) => s.createView(id, input))),
-    deleteTemplate: (templateId) =>
-      Promise.resolve(apply((s) => s.deleteTemplate(id, templateId)) ?? false),
-    deleteView: (viewId) =>
-      Promise.resolve(apply((s) => s.deleteView(id, viewId)) ?? false),
-    duplicateRows: (rowIds) =>
-      Promise.resolve(apply((s) => s.duplicateRows(id, rowIds)) ?? []),
-    duplicateView: (viewId) =>
-      Promise.resolve(apply((s) => s.duplicateView(id, viewId))),
-    reorderRows: (rowId, afterRowId) => {
-      apply((s) => s.reorderRows(id, rowId, afterRowId));
+      id: templateId,
+      name,
+    };
+    const others = templates.map((each) =>
+      template.isDefault ? { ...each, isDefault: false } : each
+    );
+
+    return apply(() => ({
+      templates: before
+        ? others.map((each) => (each.id === templateId ? template : each))
+        : [...others, template],
+    }))
+      ? template
+      : null;
+  };
+
+  return {
+    changeSchema: (change) => {
+      apply(({ properties, views: [first, ...rest] }) => {
+        const next = applySchemaChange(properties, change);
+        const prune = (view: DatabaseView): DatabaseView => ({
+          ...view,
+          config: mergeViewConfig(view.config, {}, next),
+        });
+
+        return { properties: next, views: [prune(first), ...rest.map(prune)] };
+      });
+    },
+    createView: (view) =>
+      Promise.resolve(
+        addView({
+          config: emptyViewConfig(),
+          groupBy: null,
+          name: null,
+          ...view,
+        })
+      ),
+    deleteView: (viewId) => {
+      const views = read()?.views ?? [];
+
+      return Promise.resolve(
+        views.length > 1 &&
+          views.some((view) => view.id === viewId) &&
+          setViews((current) => current.filter((view) => view.id !== viewId))
+      );
+    },
+    duplicateView: (viewId) => {
+      const view = read()?.views.find((each) => each.id === viewId);
+
+      return Promise.resolve(
+        addView(view && { ...view, name: view.name && `${view.name} copy` })
+      );
     },
     reorderViews: (viewIds) => {
-      apply((s) => s.reorderViews(id, viewIds));
+      const rank = (view: DatabaseView) => {
+        const at = viewIds.indexOf(view.id);
+
+        return at === -1 ? viewIds.length : at;
+      };
+
+      setViews((views) => [...views].sort((a, b) => rank(a) - rank(b)));
     },
     setView: (viewId, patch) => {
-      apply((s) => s.setView(id, viewId, patch));
+      setViews((views, { properties }) =>
+        views.map((view) =>
+          view.id === viewId ? applyViewPatch(view, patch, properties) : view
+        )
+      );
     },
-    updateTemplate: (templateId, patch) =>
-      Promise.resolve(apply((s) => s.updateTemplate(id, templateId, patch))),
-    write: (rows, additions) =>
-      rows.length + (additions?.added?.length ?? 0) > 0 &&
-      apply((s) => {
-        s.write(id, rows, additions);
-        return true;
-      }) === true,
-    writeAndReorder: (rows, reorder, additions) =>
-      rows.length + (additions?.added?.length ?? 0) > 0 &&
-      apply((s) => {
-        s.write(id, rows, additions, reorder);
-        return true;
-      }) === true,
+    templates: {
+      create: (values) =>
+        Promise.resolve(saveTemplate(createDatabaseKey(), values)),
+      remove: (templateId) =>
+        Promise.resolve(
+          apply(({ templates = [] }) => ({
+            templates: templates.filter((each) => each.id !== templateId),
+          }))
+        ),
+      update: (templateId, values) =>
+        Promise.resolve(
+          read()?.templates?.some((each) => each.id === templateId)
+            ? saveTemplate(templateId, values)
+            : null
+        ),
+    },
   };
 }
 
-function useSheetDatabase(databaseId: string): DatabaseData {
-  const editor = useEditor();
-  const { openPage, syncEnabled } = React.useContext(SheetsContext);
-  const state = useEditorSelector(
-    (current) => readSheetDatabaseFromEditor(current, databaseId),
-    { dependsOn: 'document', equalityFn: sameState }
-  );
-  const edit = React.useMemo(
-    () => createSheetDatabaseEdit(editor, databaseId),
-    [editor, databaseId]
-  );
-  const openRow = React.useCallback(
-    (rowId: string) => openPage(databaseId, rowId),
-    [databaseId, openPage]
-  );
+type OpenRow = { databaseId: DatabaseId; rowId: RowId };
 
-  if (!state) return { status: syncEnabled ? 'loading' : 'missing' };
+/** Every table in the records of one editor. */
+function createSheetDatabaseHost(
+  editor: Editor,
+  emptyStatus: SourceStatus,
+  onOpenRow: (row: OpenRow) => void
+): DatabaseHost {
+  const tables = new Map<
+    DatabaseId,
+    { edit: DatabaseEdit; source: RecordSource }
+  >();
+  let databases: readonly DatabaseSummary[] = [];
+  const reach = (id: DatabaseId) => {
+    const known = tables.get(id);
+
+    if (known) return known;
+
+    const table = {
+      edit: createSheetDatabaseEdit(editor, id),
+      source: createSheetRecordSource(editor, id, emptyStatus),
+    };
+
+    table.source.settled((_, answer) => {
+      if (!answer.ok) toast.error(answer.message);
+    });
+    tables.set(id, table);
+
+    return table;
+  };
 
   return {
-    database: state.snapshot,
-    edit,
-    openPage: openRow,
-    saving: false,
-    status: 'ready',
-  };
-}
-
-function useSheetDatabaseList(): readonly DatabaseSummary[] {
-  return useEditorSelector(
-    (current): readonly DatabaseSummary[] => {
-      const snapshot = readSheetDatabaseFromEditor(current)?.snapshot;
-      return snapshot
+    databases: () => {
+      const snapshot = readSheetDatabaseFromEditor(editor)?.snapshot;
+      const next = snapshot
         ? [
             {
               icon: null,
@@ -199,42 +521,50 @@ function useSheetDatabaseList(): readonly DatabaseSummary[] {
             },
           ]
         : [];
-    },
-    {
-      dependsOn: 'document',
-      equalityFn: (next, previous) =>
-        JSON.stringify(next) === JSON.stringify(previous),
-    }
-  );
-}
 
-const sheetDatabaseInitialState: Partial<DatabasePluginState> = {
-  useDatabase: useSheetDatabase,
-  useDatabaseList: useSheetDatabaseList,
-};
+      if (!sameJson(databases, next)) databases = next;
+
+      return databases;
+    },
+    edit: (id) => reach(id).edit,
+    openPage: (pageId) => {
+      const page = parseRowId(pageId);
+
+      for (const [id, { source }] of tables) {
+        if (page && source.rows()?.has(page)) {
+          onOpenRow({ databaseId: id, rowId: page });
+        }
+      }
+    },
+    source: (id) => reach(id).source,
+    subscribe: (listener) =>
+      editor.subscribe((receipt) => {
+        if (isRecordChange(receipt)) listener();
+      }),
+  };
+}
 
 /** Client plugins of the Sheets workspace; a synced room server mirrors their schema. */
 export const ArtifactSheetsKit = [
   ...BasicBlocksKit,
   ...BasicMarksKit,
   ...LedgerTableKit,
-  DatabasePlugin.configure({ initialState: sheetDatabaseInitialState }),
-  nodeView({
-    component: DatabaseElement,
-    type: DatabasePlugin.key,
-  }),
+  ...DatabaseKit,
+  DatabasePlugin.configure({ limits: SHEET_RECORD_LIMITS }),
   BaseSheetDatabasePlugin,
 ];
 
 function updateSheetState(
-  editor: SheetRecordsEditor,
+  editor: Editor,
   databaseId: string,
   update: (state: SheetDatabaseState) => SheetDatabaseState
 ) {
-  editor.update((tx) => {
+  const sent = editor.updateResult((tx) => {
     const state = readSheetDatabase(tx, databaseId);
     if (state) writeSheetDatabaseState(tx, update(state));
   });
+
+  if (sent.status === 'refused') toast.error(refusalOf(sent.code).message);
 }
 
 type Draft = { rowId: string; value: string };
@@ -253,11 +583,11 @@ function RowPeekDrawer({
   const editor = useEditor();
   const state = useEditorSelector(
     (current) => readSheetDatabaseFromEditor(current, databaseId),
-    { dependsOn: 'document', equalityFn: sameState }
+    { dependsOn: 'document', equalityFn: sameJson }
   );
-  const data = useSheetDatabase(databaseId);
-  const edit = data.status === 'ready' ? data.edit : null;
-  const autofill = useDatabaseAutofill(state?.snapshot ?? null, edit);
+  const source = useDatabaseSource(databaseId);
+  const edit = useTableEdit(source);
+  const autofill = useDatabaseAutofill(source, edit);
   const row = state?.snapshot.rows.find((r) => r.id === rowId) ?? null;
   const [titleDraft, setTitleDraft] = React.useState<Draft | null>(null);
   const [notesDraft, setNotesDraft] = React.useState<Draft | null>(null);
@@ -267,6 +597,13 @@ function RowPeekDrawer({
     propertyId: string;
   } | null>(null);
   const storedNotes = (row && state?.notes[row.id]) ?? '';
+  const resultOf = (propertyId: string) => {
+    const value = row?.cells[propertyId];
+
+    return typeof value === 'number' || isWire(value)
+      ? textOfNumber(value)
+      : '—';
+  };
   const title =
     titleDraft && titleDraft.rowId === row?.id
       ? titleDraft.value
@@ -284,8 +621,8 @@ function RowPeekDrawer({
     propertyId;
 
   const commitTitle = () => {
-    if (row && edit && title.trim() !== (row.title ?? '')) {
-      edit.write([{ rowId: row.id, title: title.trim() || null }]);
+    if (row && title.trim() !== (row.title ?? '')) {
+      edit?.setRow(row.id, { title: title.trim() || null });
     }
     setTitleDraft(null);
   };
@@ -325,6 +662,10 @@ function RowPeekDrawer({
         }
         case 'multi-select': {
           value = view.value.map((option) => option.name).join(', ');
+          break;
+        }
+        case 'number': {
+          value = view.text;
           break;
         }
         case 'person': {
@@ -425,7 +766,7 @@ function RowPeekDrawer({
                         {nameOf(propertyId)} = {expression}
                       </span>
                       <span className="shrink-0 whitespace-nowrap text-muted-foreground">
-                        = {String(row.cells[propertyId] ?? '—')}
+                        = {resultOf(propertyId)}
                       </span>
                     </button>
                   )
@@ -493,7 +834,7 @@ function RowPeekDrawer({
                 <Button
                   className="text-destructive hover:text-destructive"
                   onClick={() => {
-                    void edit.archiveRows([row.id]);
+                    edit.write([{ kind: 'archive', row: row.id }]);
                     onClose();
                   }}
                   size="sm"
@@ -605,7 +946,8 @@ export function ArtifactSheetsWorkspace({
   syncStatusSlot,
   title = 'Q4 Pricing & Capacity Model',
 }: {
-  aiAutofill?: DatabaseAutofillAdapter;
+  /** Fills the cells of an AI column. */
+  aiAutofill?: DatabaseHost['autofill'];
   className?: string;
   initialDocument?: readonly NodeJSON[];
   onQuoteToChat?: (text: string) => void;
@@ -615,10 +957,7 @@ export function ArtifactSheetsWorkspace({
   syncStatusSlot?: React.ReactNode;
   title?: string;
 }) {
-  const [peek, setPeek] = React.useState<{
-    databaseId: string;
-    rowId: string;
-  } | null>(null);
+  const [peek, setPeek] = React.useState<OpenRow | null>(null);
   const editor = useCreateEditor({
     initialValue: syncEnabled
       ? SYNCED_PLACEHOLDER_SHEET_DOC
@@ -627,19 +966,18 @@ export function ArtifactSheetsWorkspace({
     ...(schema ? { schema } : {}),
   });
 
-  React.useEffect(() => {
-    getPluginStore(editor, DatabasePlugin).set({
-      aiAutofill: aiAutofill ?? null,
-    });
-  }, [aiAutofill, editor]);
-
-  const context = React.useMemo(
-    () => ({
-      openPage: (databaseId: string, rowId: string) =>
-        setPeek({ databaseId, rowId }),
-      syncEnabled,
-    }),
-    [syncEnabled]
+  const tables = React.useMemo(
+    () =>
+      createSheetDatabaseHost(
+        editor,
+        syncEnabled ? 'loading' : 'missing',
+        setPeek
+      ),
+    [editor, syncEnabled]
+  );
+  const host = React.useMemo(
+    () => ({ ...tables, autofill: aiAutofill }),
+    [aiAutofill, tables]
   );
 
   const headerActions = onQuoteToChat ? (
@@ -661,7 +999,7 @@ export function ArtifactSheetsWorkspace({
   ) : null;
 
   return (
-    <SheetsContext value={context}>
+    <DatabaseProvider host={host}>
       <EditorRoot editor={editor}>
         <SheetsShell
           className={className}
@@ -673,11 +1011,12 @@ export function ArtifactSheetsWorkspace({
         <SeedLocalSheet enabled={!syncEnabled} />
         <RowPeekDrawer
           databaseId={peek?.databaseId ?? ''}
+          key={peek?.databaseId}
           onClose={() => setPeek(null)}
           onQuoteToChat={onQuoteToChat}
           rowId={peek?.rowId ?? null}
         />
       </EditorRoot>
-    </SheetsContext>
+    </DatabaseProvider>
   );
 }

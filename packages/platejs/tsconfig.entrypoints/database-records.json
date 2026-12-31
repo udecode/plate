@@ -20,7 +20,7 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/features/database/records/**/*"],
+  "include": ["../src/database/records/**/*"],
   "references": [
     {
       "path": "./edge-crypto.json"

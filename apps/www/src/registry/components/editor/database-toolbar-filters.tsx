@@ -13,7 +13,7 @@ import {
   XIcon,
 } from 'lucide-react';
 import {
-  type Cell,
+  type CellValue,
   type DatabaseEdit,
   type DatabaseProperties,
   type DatabaseRowTemplate,
@@ -812,6 +812,9 @@ const templateFieldClassName =
 
 const NONE = '\u0000none';
 
+const optionIdOf = (cell: CellValue | undefined): string | undefined =>
+  Array.isArray(cell) ? cell[0] : undefined;
+
 export function TemplatesMenu({
   edit,
   onUse,
@@ -826,7 +829,7 @@ export function TemplatesMenu({
   const [creating, setCreating] = useState(templates.length === 0);
   const [name, setName] = useState('');
   const [icon, setIcon] = useState('');
-  const [cells, setCells] = useState<Record<string, Cell | null>>({});
+  const [cells, setCells] = useState<Record<string, CellValue>>({});
   const [saving, setSaving] = useState(false);
   const fields = properties
     .filter(
@@ -836,6 +839,14 @@ export function TemplatesMenu({
         property.type === 'text'
     )
     .slice(0, 4);
+
+  const setCell = (propertyId: string, value: CellValue | null) =>
+    setCells((current) => {
+      const next = { ...current };
+      if (value === null) delete next[propertyId];
+      else next[propertyId] = value;
+      return next;
+    });
 
   const reset = () => {
     setName('');
@@ -847,17 +858,11 @@ export function TemplatesMenu({
   const save = () => {
     const trimmed = name.trim();
 
-    if (!trimmed || !edit.createTemplate || saving) return;
+    if (!trimmed || !edit.templates || saving) return;
 
     setSaving(true);
-    void edit
-      .createTemplate({
-        cells: Object.fromEntries(
-          Object.entries(cells).filter(([, value]) => value !== null)
-        ),
-        icon: icon.trim() || null,
-        name: trimmed,
-      })
+    void edit.templates
+      .create({ cells, icon: icon.trim() || null, name: trimmed })
       .then((created) => {
         if (created) reset();
       })
@@ -894,7 +899,7 @@ export function TemplatesMenu({
               </span>
             )}
           </button>
-          {edit.updateTemplate && (
+          {edit.templates && (
             <button
               aria-label={
                 template.isDefault
@@ -908,7 +913,7 @@ export function TemplatesMenu({
                   : 'opacity-0 group-hover/template:opacity-100'
               )}
               onClick={() =>
-                void edit.updateTemplate?.(template.id, {
+                void edit.templates?.update(template.id, {
                   isDefault: !template.isDefault,
                 })
               }
@@ -923,11 +928,11 @@ export function TemplatesMenu({
               />
             </button>
           )}
-          {edit.deleteTemplate && (
+          {edit.templates && (
             <button
               aria-label={`Delete ${template.name}`}
               className="inline-flex size-12 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 group-hover/template:opacity-100 hover:bg-background hover:text-destructive focus-visible:opacity-100 md:mr-1 md:size-6 pointer-coarse:mr-0 pointer-coarse:size-12 [@media(hover:none)]:opacity-100"
-              onClick={() => void edit.deleteTemplate?.(template.id)}
+              onClick={() => void edit.templates?.remove(template.id)}
               title="Delete template"
               type="button"
             >
@@ -936,7 +941,7 @@ export function TemplatesMenu({
           )}
         </div>
       ))}
-      {edit.createTemplate && (
+      {edit.templates && (
         <div className="border-t border-border pt-1">
           {creating ? (
             <form
@@ -976,10 +981,7 @@ export function TemplatesMenu({
                     key={property.id}
                     maxLength={MAX_TEXT_LENGTH}
                     onChange={(event) =>
-                      setCells((current) => ({
-                        ...current,
-                        [property.id]: event.target.value || null,
-                      }))
+                      setCell(property.id, event.target.value || null)
                     }
                     placeholder={property.name}
                     value={
@@ -994,16 +996,9 @@ export function TemplatesMenu({
                     onValueChange={(value) => {
                       if (value == null) return;
 
-                      setCells((current) => ({
-                        ...current,
-                        [property.id]: value === NONE ? null : [value],
-                      }));
+                      setCell(property.id, value === NONE ? null : [value]);
                     }}
-                    value={
-                      Array.isArray(cells[property.id])
-                        ? ((cells[property.id] as string[])[0] ?? NONE)
-                        : NONE
-                    }
+                    value={optionIdOf(cells[property.id]) ?? NONE}
                   >
                     <SelectTrigger
                       aria-label={`Default ${property.name}`}
@@ -1015,9 +1010,7 @@ export function TemplatesMenu({
                       </span>
                       <SelectValue>
                         {(() => {
-                          const selectedId = Array.isArray(cells[property.id])
-                            ? (cells[property.id] as string[])[0]
-                            : undefined;
+                          const selectedId = optionIdOf(cells[property.id]);
                           const selectedOption = property.options.find(
                             (option) => option.id === selectedId
                           );

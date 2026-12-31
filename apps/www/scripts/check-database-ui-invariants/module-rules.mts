@@ -38,13 +38,13 @@ export function auditDatabaseModuleNode({
   violations: DatabaseUiViolation[];
 }) {
   if (
-    relPath.endsWith('packages/platejs/src/features/database/lib/index.ts') &&
+    relPath.endsWith('packages/platejs/src/database/index.ts') &&
     ts.isExportDeclaration(node) &&
     !node.exportClause
   ) {
     violations.push({
       file: relPath,
-      fix: 'Replace `export *` in packages/platejs/src/features/database/lib/index.ts with explicit curated exports.',
+      fix: 'Replace `export *` in packages/platejs/src/database/index.ts with explicit curated exports.',
       invariant: 'no-barrel-export-star',
       line: lineOf(sf, node.getStart(sf)),
     });

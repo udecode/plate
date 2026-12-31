@@ -1,5 +1,8 @@
 export const isRecord = (x: unknown): x is Record<string, unknown> =>
   typeof x === 'object' && x !== null && !Array.isArray(x);
+const RESERVED = new Set(['__proto__', 'constructor', 'prototype']);
+/** Whether a name could reach `Object.prototype` when somebody uses it as a key. */
+export const isReserved = (name: string): boolean => RESERVED.has(name);
 const plainPrototypes = new Set([null, Object.prototype]);
 export const isPlainRecord = (x: unknown): x is Record<string, unknown> =>
   isRecord(x) && plainPrototypes.has(Object.getPrototypeOf(x));

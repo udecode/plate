@@ -1,53 +1,45 @@
 'use no memo';
 
-import { getPluginStore } from 'platejs';
 import {
-  DatabasePlugin,
-  type DatabaseSnapshot,
   buildDatabaseExportTable,
+  type DatabaseElementNode,
+  databaseHostFacet,
+  databaseId,
+  DatabasePlugin,
 } from 'platejs/database';
 import { EditorElement, type EditorElementProps } from 'platejs/static';
 
 export const createDatabaseElementStatic = (
-  pageUrl?: (databaseId: string) => string
+  pageUrl = (id: string) => `/${encodeURIComponent(id)}`
 ) =>
-  function DatabaseElementStatic(props: EditorElementProps) {
-    const store = getPluginStore(props.editor, DatabasePlugin);
-    const databaseId =
-      typeof props.element.databaseId === 'string'
-        ? props.element.databaseId
-        : '';
-    const viewId =
-      typeof props.element.viewId === 'string'
-        ? props.element.viewId
-        : undefined;
-    const snapshots = store.get('exportSnapshots') as
-      | Readonly<Record<string, DatabaseSnapshot>>
-      | null
-      | undefined;
-    const snapshot = snapshots?.[databaseId];
-    const rawBaseUrl = store.get('exportBaseUrl');
-    const exportBaseUrl = typeof rawBaseUrl === 'string' ? rawBaseUrl : '';
-    const resolveUrl =
-      pageUrl ?? ((id: string) => `${exportBaseUrl}/${encodeURIComponent(id)}`);
+  function DatabaseElementStatic(
+    props: EditorElementProps<DatabaseElementNode>
+  ) {
+    const id = databaseId(props.element.databaseId);
+    const source =
+      id && props.editor.plugins.getFacet(databaseHostFacet)?.source(id);
+    const table =
+      source && buildDatabaseExportTable(source, props.element.viewId);
 
-    if (!snapshot) {
+    if (!table) {
       return (
         <EditorElement {...props} className="my-2">
-          <a className="underline" href={resolveUrl(databaseId)}>
-            Database
-          </a>
+          {id ? (
+            <a className="underline" href={pageUrl(id)}>
+              Database
+            </a>
+          ) : (
+            'Database'
+          )}
           {props.children}
         </EditorElement>
       );
     }
 
-    const table = buildDatabaseExportTable(snapshot, viewId);
-
     return (
       <EditorElement {...props} className="my-4">
         <div className="mb-2 text-base font-semibold">
-          <a className="underline" href={resolveUrl(databaseId)}>
+          <a className="underline" href={pageUrl(source.id)}>
             {table.title}
           </a>
         </div>
@@ -66,7 +58,7 @@ export const createDatabaseElementStatic = (
           </thead>
           <tbody>
             {table.rows.map((cells, rowIndex) => (
-              <tr key={`${databaseId}-${rowIndex}`}>
+              <tr key={rowIndex}>
                 {cells.map((cell, cellIndex) => (
                   <td
                     className="border border-border px-2 py-1"
@@ -87,5 +79,6 @@ export const createDatabaseElementStatic = (
 export const BaseDatabaseKit = [
   DatabasePlugin.configure({
     component: createDatabaseElementStatic(),
+    exportTable: buildDatabaseExportTable,
   }),
 ];

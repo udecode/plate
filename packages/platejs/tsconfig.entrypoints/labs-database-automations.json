@@ -20,7 +20,7 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/features/database/automations/**/*"],
+  "include": ["../src/database/automations/**/*"],
   "references": [
     {
       "path": "./edge-cron.json"

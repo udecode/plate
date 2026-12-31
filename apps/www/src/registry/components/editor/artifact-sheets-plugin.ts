@@ -12,25 +12,32 @@ import {
   valueOf,
 } from 'platejs';
 import {
-  type Cell,
-  type Cells,
+  type CellValue,
   createDatabaseKey,
+  type DatabaseId,
+  type DatabaseModel,
   type DatabasePerson,
   type DatabaseProperties,
-  type DatabaseRow,
   type DatabaseRowTemplate,
-  type DatabaseSnapshot,
   type DatabaseView,
+  databaseId as parseDatabaseId,
   emptyViewConfig,
+  exactNumber,
   isDatabaseLayout,
+  isWire,
   parseDatabaseProperties,
   parseStoredCells,
   parseViewConfig,
+  positionAtEnd,
+  rankKey,
+  type RecordRow,
+  type RowId,
+  rowId as parseRowId,
   type ViewConfig,
 } from 'platejs/database';
 
 export const SHEET_DATABASE_RECORD_SET = 'sheet-database';
-export const DEFAULT_SHEET_DATABASE_ID = 'pilot-pipeline';
+export const DEFAULT_SHEET_DATABASE_ID = 'pilot-pipeline' as DatabaseId;
 
 export const sheetDatabaseRecordSet = SHEET_DATABASE_RECORD_SET;
 
@@ -50,22 +57,43 @@ export const BaseSheetDatabasePlugin = definePlugin({
 /** Formula expressions keyed by the number property they compute. */
 export type SheetFormulas = Readonly<Record<string, string>>;
 
+type Cells = RecordRow['cells'];
+
+/** A table with its rows, in their order. */
+export interface SheetDatabase extends DatabaseModel {
+  readonly id: DatabaseId;
+  readonly rows: readonly RecordRow[];
+}
+
 /** Database snapshot plus the Sheets-only formula map and per-row notes. */
 export type SheetDatabaseState = {
   formulas: SheetFormulas;
   notes: Readonly<Record<string, string>>;
-  snapshot: DatabaseSnapshot;
+  snapshot: SheetDatabase;
 };
 
 export type SheetRecordsTx = Transaction;
-/** Any editor (React or headless) that can run a records transaction. */
-export type SheetRecordsEditor = {
-  update(run: (tx: SheetRecordsTx) => void): unknown;
-};
 type SheetRecordsView = Reader;
+
+/**
+ * What the records of a Sheets room may cost. A cell that somebody edited is a record, so a table of 500 rows can have
+ * thousands. The client and its room both check this, so both need the same numbers.
+ */
+export const SHEET_RECORD_LIMITS = { maxKeys: 8192, maxTxWork: 262_144 };
 
 const rowRecordId = (databaseId: string, rowId: string) =>
   `${databaseId}:${rowId}`;
+
+/** What an edit is about: a cell, or what a row has beside its cells. */
+type EditPart = 'cells' | 'fields';
+
+/** Has no colon, so it is never the id of a row. */
+const editRecordId = (
+  databaseId: string,
+  rowId: string,
+  part: EditPart,
+  key: string
+) => [databaseId, rowId, part, key].map(encodeURIComponent).join('/');
 
 const cell = (text: string, header?: boolean) => ({
   children: [{ children: [{ text }], type: 'paragraph' }],
@@ -118,6 +146,21 @@ export function createInitialSheetDocument(): readonly NodeJSON[] {
 }
 
 const SEED_TIME = Date.UTC(2026, 10, 2, 9, 0, 0);
+
+/** The time of a stored record. A peer can send any number, and one that is no date becomes the first one. */
+function isoOf(time: unknown): string {
+  const date = new Date(typeof time === 'number' ? time : 0);
+
+  return Number.isNaN(date.getTime())
+    ? new Date(0).toISOString()
+    : date.toISOString();
+}
+
+/** Rooms from before positions have the number of each row in `order`. */
+const positionOf = ({ order, pos }: Record<string, unknown>): string =>
+  typeof pos === 'string' && /^[!-~]{1,64}$/.test(pos)
+    ? pos
+    : rankKey({ value: Number.isSafeInteger(order) ? Number(order) : 0 });
 
 const view = (
   id: string,
@@ -187,7 +230,7 @@ export function createInitialSheetDatabaseState(): SheetDatabaseState {
   const formulas = { mrr: 'seats * rate' };
   const seeds: ReadonlyArray<{
     cells: Cells;
-    id: string;
+    id: RowId;
     notes: string;
     title: string;
   }> = [
@@ -203,7 +246,7 @@ export function createInitialSheetDatabaseState(): SheetDatabaseState {
         targetDate: '2026-12-02',
         wave: ['wave-2'],
       },
-      id: 'northwind',
+      id: 'northwind' as RowId,
       notes:
         'First Wave 2 pilot customer on live sync. Weekly check-in Tuesdays.',
       title: 'Northwind Traders',
@@ -218,7 +261,7 @@ export function createInitialSheetDatabaseState(): SheetDatabaseState {
         targetDate: '2026-12-05',
         wave: ['wave-2'],
       },
-      id: 'acme-legal',
+      id: 'acme-legal' as RowId,
       notes: 'Requires WORM audit export and Managed Policy before go-live.',
       title: 'Acme Legal',
     },
@@ -232,7 +275,7 @@ export function createInitialSheetDatabaseState(): SheetDatabaseState {
         targetDate: '2026-12-12',
         wave: ['wave-2'],
       },
-      id: 'studio-kite',
+      id: 'studio-kite' as RowId,
       notes: 'Design team evaluating collaborative live blocks.',
       title: 'Studio Kite',
     },
@@ -246,7 +289,7 @@ export function createInitialSheetDatabaseState(): SheetDatabaseState {
         targetDate: '2027-01-16',
         wave: ['wave-3'],
       },
-      id: 'horizon-ops',
+      id: 'horizon-ops' as RowId,
       notes: 'Waiting on the <4s p95 hydration gate before rollout.',
       title: 'Horizon Ops',
     },
@@ -264,11 +307,12 @@ export function createInitialSheetDatabaseState(): SheetDatabaseState {
       rows: seeds.map((seed, index) => ({
         canOpen: true,
         cells: evaluateSheetRowFormulas(seed, properties, formulas),
-        createdAt: new Date(SEED_TIME + index * 60_000),
+        createdAt: isoOf(SEED_TIME + index * 60_000),
         icon: null,
         id: seed.id,
+        pos: rankKey({ value: index }),
         title: seed.title,
-        updatedAt: new Date(SEED_TIME + index * 60_000),
+        updatedAt: isoOf(SEED_TIME + index * 60_000),
       })),
       templates: [],
       title: 'Pilot Pipeline',
@@ -370,7 +414,9 @@ const fromNumber = (value: number): Rational => {
   return parseDecimal(/e/i.test(text) ? value.toFixed(12) : text);
 };
 
-const toRoundedNumber = ({ d, n }: Rational, places = 2): number => {
+type FormulaResult = ReturnType<typeof exactNumber>;
+
+const toRoundedNumber = ({ d, n }: Rational, places = 2): FormulaResult => {
   const scale = BIGINT_TEN ** BigInt(places);
   const scaled = n * scale;
   const negative = scaled < BIGINT_ZERO;
@@ -379,7 +425,7 @@ const toRoundedNumber = ({ d, n }: Rational, places = 2): number => {
   if ((magnitude % d) * BIGINT_TWO >= d) quotient += BIGINT_ONE;
   const digits = quotient.toString().padStart(places + 1, '0');
   const text = `${digits.slice(0, -places)}.${digits.slice(-places)}`;
-  return Number(negative && quotient !== BIGINT_ZERO ? `-${text}` : text);
+  return exactNumber(negative ? `-${text}` : text);
 };
 
 const normalizeKey = (value: string) =>
@@ -393,9 +439,9 @@ const TOKEN = /\s*(?:(\d+(?:\.\d+)?)|([A-Za-z_]\w*)|([-+*/()]))/y;
 /** Evaluate an arithmetic formula over a row's number cells with exact decimals; `null` when unresolvable. */
 export function evaluateSheetFormula(
   expression: string,
-  row: Pick<DatabaseRow, 'cells'>,
+  row: Pick<RecordRow, 'cells'>,
   properties: DatabaseProperties
-): number | null {
+): FormulaResult {
   const lookup = new Map<string, string>();
   for (const prop of properties) {
     if (prop.type !== 'number') continue;
@@ -445,6 +491,7 @@ export function evaluateSheetFormula(
       if (/^\d/.test(token)) return parseDecimal(token);
       const propertyId = lookup.get(normalizeKey(token));
       const value = propertyId ? row.cells[propertyId] : undefined;
+      if (isWire(value)) return parseDecimal(value.value);
       if (typeof value !== 'number') {
         throw new FormulaError(`Missing value for ${token}`);
       }
@@ -484,9 +531,8 @@ export function evaluateSheetFormula(
 
   try {
     const result = expr();
-    if (index !== tokens.length) return null;
-    const rounded = toRoundedNumber(result);
-    return Number.isFinite(rounded) ? rounded : null;
+
+    return index === tokens.length ? toRoundedNumber(result) : null;
   } catch (error) {
     if (error instanceof FormulaError || error instanceof RangeError) {
       return null;
@@ -497,11 +543,11 @@ export function evaluateSheetFormula(
 
 /** Recompute every formula column of a row in declaration order; unresolvable formulas clear their cell. */
 export function evaluateSheetRowFormulas(
-  row: Pick<DatabaseRow, 'cells'>,
+  row: Pick<RecordRow, 'cells'>,
   properties: DatabaseProperties,
   formulas: SheetFormulas
 ): Cells {
-  const cells: Record<string, Cell> = { ...row.cells };
+  const cells: Record<string, CellValue> = { ...row.cells };
   for (const [propertyId, expression] of Object.entries(formulas)) {
     if (!properties.some((prop) => prop.id === propertyId)) continue;
     const value = evaluateSheetFormula(expression, { cells }, properties);
@@ -571,50 +617,119 @@ const parseTemplates = (
       : []
   );
 
+/** A row as people left it. No formula has run on it, and `cells` has only what its columns can hold. */
+type StoredRow = {
+  cells: Cells;
+  createdAt: unknown;
+  notes: string;
+  pos: string;
+  title: string;
+  updatedAt: number;
+};
+
+/**
+ * A row record keeps the row as somebody added it. Each later edit of a cell, a title, a note or a position is a record
+ * of its own, so two people who edit one row both keep what they wrote. An edit stays when its row goes, because an undo
+ * can bring the row back.
+ */
+function readStoredRows(
+  records: Reader,
+  databaseId: string,
+  properties: DatabaseProperties
+) {
+  const rows = new Map<RowId, StoredRow>();
+  const edits = new Map<string, Map<string, Record<string, unknown>>>();
+  const prefix = `${databaseId}:`;
+  const timeOf = (time: unknown) => (typeof time === 'number' ? time : 0);
+
+  for (const [id, record] of Object.entries(
+    valueOf(records).records?.[SHEET_DATABASE_RECORD_SET] ?? {}
+  )) {
+    if (!isObject(record)) continue;
+    if (
+      record.kind === 'edit' &&
+      record.databaseId === databaseId &&
+      typeof record.rowId === 'string'
+    ) {
+      const known = edits.get(record.rowId) ?? new Map();
+      edits.set(record.rowId, known.set(id, record));
+      continue;
+    }
+    const rowId =
+      record.kind === 'row' && id.startsWith(prefix)
+        ? parseRowId(id.slice(prefix.length))
+        : null;
+    if (!rowId) continue;
+    rows.set(rowId, {
+      cells: isObject(record.cells) ? (record.cells as Cells) : {},
+      createdAt: record.createdAt,
+      notes: typeof record.notes === 'string' ? record.notes : '',
+      pos: positionOf(record),
+      title: typeof record.title === 'string' ? record.title : '',
+      updatedAt: timeOf(record.updatedAt),
+    });
+  }
+  for (const [rowId, row] of rows) {
+    const cells: Record<string, unknown> = { ...row.cells };
+    for (const { at, key, part, value } of edits.get(rowId)?.values() ?? []) {
+      row.updatedAt = Math.max(row.updatedAt, timeOf(at));
+      if (typeof key !== 'string') continue;
+      if (part === 'cells') cells[key] = value;
+      else if (typeof value !== 'string') continue;
+      else if (key === 'title' || key === 'notes') row[key] = value;
+      else if (key === 'pos') row.pos = positionOf({ pos: value });
+    }
+    row.cells = parseStoredCells(properties, cells);
+  }
+
+  return { edits, rows };
+}
+
 /** Read one synced Sheets database from a record reader (client editor, server view, or transaction). */
 export function readSheetDatabase(
   records: Reader,
-  databaseId = DEFAULT_SHEET_DATABASE_ID
+  databaseId: string = DEFAULT_SHEET_DATABASE_ID
 ): SheetDatabaseState | null {
+  const id = parseDatabaseId(databaseId);
   const meta = recordGet(records, sheetDatabaseRecordSet, databaseId) as
     | Record<string, any>
     | undefined;
-  if (meta?.kind !== 'meta') return null;
+  if (!id || meta?.kind !== 'meta') return null;
   const parsedProperties = parseDatabaseProperties(meta.properties);
   const views = parseViews(meta.views).sort((a, b) => a.position - b.position);
   if (!parsedProperties.ok || views.length === 0) return null;
   const properties = parsedProperties.value;
+  const formulas = parseFormulas(meta.formulas);
 
   const notes: Record<string, string> = {};
-  const sheetRecords =
-    valueOf(records).records?.[SHEET_DATABASE_RECORD_SET] ?? {};
-  const rows = Object.entries(sheetRecords)
-    .flatMap(([id, rawRecord]) => {
-      const record = rawRecord as Record<string, any>;
-      const prefix = `${databaseId}:`;
-      if (record.kind !== 'row' || !id.startsWith(prefix)) return [];
-      const rowId = id.slice(prefix.length);
-      if (record.notes) notes[rowId] = record.notes;
-      const row: DatabaseRow = {
+  const rows = [...readStoredRows(records, databaseId, properties).rows]
+    .map(([rowId, row]): RecordRow => {
+      if (row.notes) notes[rowId] = row.notes;
+
+      return {
         canOpen: true,
-        cells: parseStoredCells(properties, record.cells),
-        createdAt: new Date(record.createdAt ?? 0),
+        cells: parseStoredCells(
+          properties,
+          evaluateSheetRowFormulas(row, properties, formulas)
+        ),
+        createdAt: isoOf(row.createdAt),
         icon: null,
         id: rowId,
-        title: record.title || null,
-        updatedAt: new Date(record.updatedAt ?? 0),
+        pos: row.pos,
+        title: row.title || null,
+        updatedAt: isoOf(row.updatedAt),
       };
-      return [{ order: Number(record.order ?? 0), row }];
     })
-    .sort((a, b) => a.order - b.order || a.row.id.localeCompare(b.row.id))
-    .map(({ row }) => row);
+    .sort((a, b) =>
+      a.pos === b.pos ? (a.id < b.id ? -1 : 1) : a.pos < b.pos ? -1 : 1
+    );
 
   return {
-    formulas: parseFormulas(meta.formulas),
+    formulas,
     notes,
     snapshot: {
       icon: null,
-      id: databaseId,
+      id,
       people: parsePeople(meta.people),
       properties,
       role: 'editor',
@@ -629,7 +744,7 @@ export function readSheetDatabase(
 /** Read one synced Sheets database from an editor or server editor view. */
 export const readSheetDatabaseFromEditor = (
   host: SheetRecordsView,
-  databaseId = DEFAULT_SHEET_DATABASE_ID
+  databaseId: string = DEFAULT_SHEET_DATABASE_ID
 ) => readSheetDatabase(host, databaseId);
 
 const toJson = (value: unknown): Json => {
@@ -652,89 +767,117 @@ const toJson = (value: unknown): Json => {
   return null;
 };
 
-const sameJson = (left: unknown, right: unknown) =>
+export const sameJson = (left: unknown, right: unknown) =>
   JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
 
 /**
- * Persist a Sheets database state into its records, recomputing every formula
- * column first. Only changed fields are patched so concurrent edits to other
- * rows or fields merge instead of overwriting each other.
+ * Persist a Sheets database state into its records. Each cell or field that
+ * differs from what is there gets a record of its own, so concurrent edits of
+ * one row merge. Nobody stores a formula column, because every reader computes
+ * it from the merged inputs.
  */
 export function writeSheetDatabaseState(
   tx: SheetRecordsTx,
   state: SheetDatabaseState
-): DatabaseSnapshot {
-  const { formulas, notes, snapshot } = state;
-  const databaseId = snapshot.id;
-  const rows = snapshot.rows.map((row) => ({
-    ...row,
-    cells: parseStoredCells(
-      snapshot.properties,
-      evaluateSheetRowFormulas(row, snapshot.properties, formulas)
-    ),
-  }));
-
-  const upsert = (id: string, next: Record<string, Json>) => {
-    const current = recordGet(tx, sheetDatabaseRecordSet, id);
-    if (!current) {
-      recordSet(tx, SHEET_DATABASE_RECORD_SET, id, next);
-      return;
-    }
-    const currentFields: Readonly<Record<string, unknown>> = current;
-    const set = Object.fromEntries(
-      Object.entries(next).filter(
-        ([key, value]) => !sameJson(currentFields[key], value)
-      )
-    );
-    if (Object.keys(set).length > 0) {
-      recordPatch(tx, SHEET_DATABASE_RECORD_SET, id, set);
-    }
-  };
-
+): void {
+  const { notes, snapshot } = state;
+  const { id: databaseId, properties } = snapshot;
+  // Without an expression, a column holds what people type again.
+  const formulas = parseFormulas(state.formulas);
   const now = Date.now();
+  const timeOf = (iso?: string) => (iso ? Date.parse(iso) : now);
   const meta = recordGet(tx, sheetDatabaseRecordSet, databaseId);
-  upsert(databaseId, {
+  const known = parseDatabaseProperties(meta?.properties);
+  // Another type of a column hides cells and does not write them, so its old type shows them again.
+  const stored = readStoredRows(
+    tx,
+    databaseId,
+    known.ok ? known.value : properties
+  );
+  const nextMeta: Record<string, Json> = {
     createdAt: meta?.createdAt ?? now,
     databaseId,
     formulas: toJson(formulas),
     kind: 'meta',
     people: toJson(snapshot.people ?? []),
-    properties: toJson(snapshot.properties),
+    properties: toJson(properties),
     templates: toJson(snapshot.templates ?? []),
     title: snapshot.title ?? '',
     views: toJson(snapshot.views),
-  });
+  };
 
-  const keep = new Set<string>();
-  rows.forEach((row, order) => {
-    const id = rowRecordId(databaseId, row.id);
-    keep.add(id);
-    upsert(id, {
-      cells: toJson(row.cells),
-      createdAt: row.createdAt.getTime(),
-      databaseId,
-      kind: 'row',
+  if (!sameJson(meta, { ...meta, ...nextMeta })) {
+    recordPatch(tx, SHEET_DATABASE_RECORD_SET, databaseId, nextMeta);
+  }
+
+  const inputsOf = (cells: Readonly<Record<string, unknown>>) =>
+    Object.fromEntries(
+      Object.entries(cells).filter(([key]) => !Object.hasOwn(formulas, key))
+    );
+
+  for (const row of snapshot.rows) {
+    const before = stored.rows.get(row.id);
+    const at = timeOf(row.updatedAt);
+    const fields = {
       notes: notes[row.id] ?? '',
-      order,
+      pos: row.pos,
       title: row.title ?? '',
-      updatedAt: row.updatedAt.getTime(),
-    });
-  });
+    };
 
-  for (const [id, rawRecord] of Object.entries(
-    valueOf(tx).records?.[sheetDatabaseRecordSet] ?? {}
-  )) {
-    const record = rawRecord as Record<string, any>;
-    if (
-      record.kind === 'row' &&
-      record.databaseId === databaseId &&
-      !keep.has(id)
-    ) {
-      recordDelete(tx, sheetDatabaseRecordSet, id);
+    if (!before) {
+      // The row starts over, so edits of an earlier one with this id say nothing about it.
+      for (const id of stored.edits.get(row.id)?.keys() ?? []) {
+        recordDelete(tx, SHEET_DATABASE_RECORD_SET, id);
+      }
+      recordSet(
+        tx,
+        SHEET_DATABASE_RECORD_SET,
+        rowRecordId(databaseId, row.id),
+        {
+          cells: toJson(parseStoredCells(properties, inputsOf(row.cells))),
+          createdAt: timeOf(row.createdAt),
+          databaseId,
+          kind: 'row',
+          updatedAt: at,
+          ...fields,
+        }
+      );
+      continue;
+    }
+
+    const edit = (part: EditPart, key: string, value: unknown) =>
+      recordSet(
+        tx,
+        SHEET_DATABASE_RECORD_SET,
+        editRecordId(databaseId, row.id, part, key),
+        {
+          at,
+          databaseId,
+          key,
+          kind: 'edit',
+          part,
+          rowId: row.id,
+          value: toJson(value),
+        }
+      );
+    const [was, is] = [inputsOf(before.cells), inputsOf(row.cells)];
+    const next = parseStoredCells(properties, is);
+
+    for (const key of Object.keys({ ...was, ...is })) {
+      if (!sameJson(was[key], is[key])) edit('cells', key, next[key] ?? null);
+    }
+    for (const key of ['title', 'notes', 'pos'] as const) {
+      if (before[key] !== fields[key]) edit('fields', key, fields[key]);
     }
   }
 
-  return { ...snapshot, rows };
+  const keep = new Set(snapshot.rows.map((row) => row.id));
+
+  for (const id of stored.rows.keys()) {
+    if (!keep.has(id)) {
+      recordDelete(tx, SHEET_DATABASE_RECORD_SET, rowRecordId(databaseId, id));
+    }
+  }
 }
 
 /** Write a full Sheets database state into an empty room or editor. */
@@ -745,7 +888,7 @@ export const seedSheetDatabaseRecords = (
 
 /** Row mutation accepted by the agent `database_update_rows` tool. */
 export type SheetDatabaseRowUpdate = {
-  cells?: Record<string, Cell | null>;
+  cells?: Record<string, CellValue | null>;
   delete?: boolean;
   notes?: string;
   rowId?: string;
@@ -773,8 +916,8 @@ const resolveCellInput = (
   properties: DatabaseProperties,
   people: readonly DatabasePerson[],
   key: string,
-  value: Cell | null
-): [string, Cell | null] | string => {
+  value: CellValue | null
+): [string, CellValue | null] | string => {
   const lowered = normalizeKey(key);
   const prop = properties.find(
     (candidate) =>
@@ -785,13 +928,19 @@ const resolveCellInput = (
   );
   if (!prop || prop.type === 'title') return `Unknown property "${key}".`;
   if (value === null) return [prop.id, null];
+  const textOf = (item: CellValue): string =>
+    typeof item === 'object' && 'value' in item
+      ? item.value
+      : Array.isArray(item)
+        ? item.join(', ')
+        : String(item);
   if (
     prop.type === 'select' ||
     prop.type === 'status' ||
     prop.type === 'multi-select'
   ) {
     const ids: string[] = [];
-    for (const name of Array.isArray(value) ? value : [String(value)]) {
+    for (const name of Array.isArray(value) ? value : [textOf(value)]) {
       const option = prop.options.find(
         (candidate) =>
           candidate.id === name ||
@@ -803,7 +952,7 @@ const resolveCellInput = (
     return [prop.id, ids];
   }
   if (prop.type === 'person') {
-    const names = Array.isArray(value) ? value : [String(value)];
+    const names = Array.isArray(value) ? value : [textOf(value)];
     return [
       prop.id,
       names.map(
@@ -817,10 +966,12 @@ const resolveCellInput = (
     ];
   }
   if (prop.type === 'number' && typeof value === 'string') {
-    const parsed = Number(value.replace(/[$,\s]/g, ''));
-    return Number.isFinite(parsed)
-      ? [prop.id, parsed]
-      : `Invalid number for "${key}".`;
+    const digits = value.replace(/[$,\s]/g, '');
+    // A double would change the digits of a long number without a word.
+    const parsed = digits ? exactNumber(digits) : null;
+    return parsed === null && digits
+      ? `Invalid number for "${key}".`
+      : [prop.id, parsed];
   }
   return [prop.id, value];
 };
@@ -859,7 +1010,7 @@ export function applySheetDatabaseAgentUpdate(
 
   const notes: Record<string, string> = { ...state.notes };
   let rows = [...snapshot.rows];
-  const now = new Date();
+  const now = new Date().toISOString();
 
   for (const change of input.rows ?? []) {
     const title = change.title?.trim();
@@ -881,7 +1032,7 @@ export function applySheetDatabaseAgentUpdate(
       continue;
     }
 
-    const cells: Record<string, Cell> =
+    const cells: Record<string, CellValue> =
       index === -1 ? {} : { ...rows[index].cells };
     for (const [key, value] of Object.entries(change.cells ?? {})) {
       const resolved = resolveCellInput(
@@ -911,13 +1062,14 @@ export function applySheetDatabaseAgentUpdate(
         );
         continue;
       }
-      const id = createDatabaseKey();
+      const id = createDatabaseKey() as RowId;
       rows.push({
         canOpen: true,
         cells: parsed,
         createdAt: now,
         icon: null,
         id,
+        pos: positionAtEnd(rows),
         title,
         updatedAt: now,
       });
@@ -937,7 +1089,7 @@ export function applySheetDatabaseAgentUpdate(
     updated.push(row.id);
   }
 
-  const written = writeSheetDatabaseState(tx, {
+  writeSheetDatabaseState(tx, {
     formulas,
     notes,
     snapshot: { ...snapshot, rows },
@@ -948,19 +1100,17 @@ export function applySheetDatabaseAgentUpdate(
     deleted,
     errors,
     formulas,
-    rows: written.rows.map((row) => ({
-      cells: row.cells,
-      id: row.id,
-      title: row.title,
-    })),
+    rows: (readSheetDatabase(tx, snapshot.id)?.snapshot.rows ?? []).map(
+      ({ cells, id, title }) => ({ cells, id, title })
+    ),
     updated,
   };
 }
 
 /** Render a row's non-empty cells as `Name: value` facts, skipping the target property. */
 export function describeSheetRow(
-  snapshot: Pick<DatabaseSnapshot, 'people' | 'properties'>,
-  row: Pick<DatabaseRow, 'cells' | 'title'>,
+  snapshot: Pick<SheetDatabase, 'people' | 'properties'>,
+  row: Pick<RecordRow, 'cells' | 'title'>,
   skipPropertyId?: string
 ): string[] {
   const people = snapshot.people ?? [];
@@ -968,7 +1118,9 @@ export function describeSheetRow(
     if (prop.type === 'title' || prop.id === skipPropertyId) return [];
     const value = row.cells[prop.id];
     if (value === undefined || value === true) return [];
-    const parts = Array.isArray(value) ? value : [String(value)];
+    const parts = Array.isArray(value)
+      ? value
+      : [isWire(value) ? value.value : String(value)];
     const named = parts.map(
       (part) =>
         prop.options.find((option) => option.id === part)?.name ??
@@ -984,10 +1136,12 @@ export function describeSheetRow(
  * concise one-line summary for text properties and skips other types.
  */
 export function synthesizeSheetAutofill(input: {
-  database: Pick<DatabaseSnapshot, 'people' | 'properties' | 'rows'>;
+  database: Pick<SheetDatabase, 'people' | 'properties'> & {
+    rows: ReadonlyArray<Pick<RecordRow, 'cells' | 'title'> & { id: string }>;
+  };
   propertyId: string;
   rowIds: readonly string[];
-}): { cells: Array<{ rowId: string; value: Cell | null }> } {
+}): { cells: Array<{ rowId: string; value: string }> } {
   const target = input.database.properties.find(
     (prop) => prop.id === input.propertyId
   );

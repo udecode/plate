@@ -148,13 +148,24 @@ export const platejsEntrypointsAF = {
     })
   ),
   database: headless(
-    directory('features/database', ['core', 'history', 'html/engine'], [], {
-      runtimeProof: 'plate-plugin',
-    })
+    directory(
+      'database',
+      [
+        'core',
+        'database/records',
+        'engine-kit',
+        'exact-number',
+        'history',
+        'html/engine',
+        'sync',
+      ],
+      [],
+      { runtimeProof: 'plate-plugin' }
+    )
   ),
   'database/react': client(
     directory(
-      'features/database/react',
+      'database/react',
       ['core', 'database', 'react', 'react-core'],
       [],
       {
@@ -165,7 +176,7 @@ export const platejsEntrypointsAF = {
   ),
   'database/records': headless(
     directory(
-      'features/database/records',
+      'database/records',
       ['edge-crypto', 'edge-csv', 'edge-zip', 'engine-kit', 'labs/calc'],
       [],
       { edgeSafe: true }
@@ -261,6 +272,9 @@ export const platejsEntrypointsAF = {
   'engine-kit': headless(
     privateDirectory('internal/engine-kit', [], [], { edgeSafe: true })
   ),
+  'exact-number': headless(
+    file('internal/exact-number', [], [], { edgeSafe: true, public: false })
+  ),
   'external-text-host': client(
     file(
       'features/code-block/react/codemirror/external-text-host',
@@ -323,7 +337,7 @@ export const platejsEntrypointsAF = {
   'labs/compiler': headless(directory('compiler', ['core'], [])),
   'labs/database/automations': headless(
     directory(
-      'features/database/automations',
+      'database/automations',
       ['edge-cron', 'edge-crypto', 'engine-kit'],
       [],
       { edgeSafe: true }

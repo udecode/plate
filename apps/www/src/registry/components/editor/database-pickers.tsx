@@ -6,16 +6,18 @@ import {
   type DatabaseAutofillAction,
   type DatabaseEdit,
   type DatabasePerson,
-  type DatabaseRow,
   defaultStatusOptions,
   linkHref,
   MAX_NAME_LENGTH,
+  MAX_OPTIONS,
   MAX_TEXT_LENGTH,
   OPTION_COLORS,
   type OptionColor,
   readCell,
+  type RecordRow,
   type SelectOption,
   type SelectProperty,
+  titleOf,
   VALUE_TYPES,
   type ValueProperty,
   type ValueType,
@@ -43,12 +45,13 @@ import {
   PROPERTY_TYPES,
   resolvePerson,
   stopNonEscapeKeys,
+  type TableEdit,
 } from './database-cell';
 
 const inputClassName =
   'w-full min-w-0 select-text bg-transparent outline-none placeholder:text-muted-foreground';
 
-export function selectedOptions(property: SelectProperty, row: DatabaseRow) {
+export function selectedOptions(property: SelectProperty, row: RecordRow) {
   const view = readCell(property, row.cells[property.id]);
 
   if (view.type === 'select' || view.type === 'status') {
@@ -65,11 +68,11 @@ function SelectPicker({
   query: initialQuery,
   row,
 }: {
-  edit: DatabaseEdit;
+  edit: TableEdit;
   onClose: () => void;
   property: SelectProperty;
   query: string;
-  row: DatabaseRow;
+  row: RecordRow;
 }) {
   const [query, setQuery] = useState(initialQuery);
   const input = useRef<HTMLInputElement>(null);
@@ -87,9 +90,9 @@ function SelectPicker({
   );
 
   const write = (ids: string[]) =>
-    edit.write([
-      { cells: { [property.id]: ids.length > 0 ? ids : null }, rowId: row.id },
-    ]);
+    edit.setRow(row.id, {
+      cells: { [property.id]: ids.length > 0 ? ids : null },
+    });
 
   const toggle = (optionId: string) => {
     if (selected.has(optionId)) {
@@ -103,7 +106,7 @@ function SelectPicker({
   const create = () => {
     const name = query.trim();
 
-    if (!name) return;
+    if (!name || property.options.length >= MAX_OPTIONS) return;
 
     const option: SelectOption = {
       color: OPTION_COLORS[property.options.length % OPTION_COLORS.length],
@@ -111,11 +114,8 @@ function SelectPicker({
       name,
     };
 
-    if (
-      edit.changeSchema({ option, propertyId: property.id, type: 'addOption' })
-    ) {
-      write(multi ? [...selected, option.id] : [option.id]);
-    }
+    edit.changeSchema({ option, propertyId: property.id, type: 'addOption' });
+    write(multi ? [...selected, option.id] : [option.id]);
     setQuery('');
     if (!multi) onClose();
   };
@@ -326,14 +326,14 @@ export function SelectCell({
   stretch = false,
   triggerTabIndex,
 }: {
-  edit: DatabaseEdit;
+  edit: TableEdit;
   onClose: (end: EditEnd) => void;
   onOpen: () => void;
   open: boolean;
   property: SelectProperty;
   query: string;
   returnFocus: boolean;
-  row: DatabaseRow;
+  row: RecordRow;
   stretch?: boolean;
   triggerTabIndex?: number;
 }) {
@@ -348,7 +348,7 @@ export function SelectCell({
     >
       <FloatingPopoverTrigger>
         <button
-          aria-label={`${property.name}, ${row.title || 'Untitled'}`}
+          aria-label={`${property.name}, ${titleOf(row) || 'Untitled'}`}
           className={cn(
             'flex min-h-12 w-full min-w-0 flex-wrap content-center items-center gap-1 overflow-hidden py-1.5 text-left md:min-h-6 md:py-0 pointer-coarse:min-h-12 pointer-coarse:py-1.5',
             stretch && 'after:absolute after:inset-0'
@@ -424,7 +424,7 @@ export function addProperty(
     ? AI_ACTIONS.find((item) => item.action === action)
     : undefined;
 
-  return edit.changeSchema({
+  edit.changeSchema({
     property: {
       id: createDatabaseKey(),
       name: meta?.propertyName ?? PROPERTY_TYPES[type].label,
@@ -507,7 +507,7 @@ export function AddPropertyMenu({
 const pickerInputClassName =
   'min-h-12 w-full min-w-0 border-b border-border bg-transparent px-2 py-1.5 text-sm outline-none select-text placeholder:text-muted-foreground md:min-h-0 pointer-coarse:min-h-12 pointer-coarse:text-base';
 
-function cellValues(property: ValueProperty, row: DatabaseRow) {
+function cellValues(property: ValueProperty, row: RecordRow) {
   const view = readCell(property, row.cells[property.id], row);
 
   return view.type === 'person' || view.type === 'files' ? view.value : [];
@@ -520,11 +520,11 @@ function PersonPicker({
   query: initialQuery,
   row,
 }: {
-  edit: DatabaseEdit;
+  edit: TableEdit;
   people: readonly DatabasePerson[];
   property: ValueProperty;
   query: string;
-  row: DatabaseRow;
+  row: RecordRow;
 }) {
   const [query, setQuery] = useState(initialQuery);
   const input = useRef<HTMLInputElement>(null);
@@ -538,12 +538,9 @@ function PersonPicker({
     selected.some((name) => name.toLowerCase() === search);
 
   const write = (next: readonly string[]) =>
-    edit.write([
-      {
-        cells: { [property.id]: next.length > 0 ? [...next] : null },
-        rowId: row.id,
-      },
-    ]);
+    edit.setRow(row.id, {
+      cells: { [property.id]: next.length > 0 ? next : null },
+    });
   const toggle = (name: string) =>
     write(
       selected.includes(name)
@@ -636,10 +633,10 @@ function FilesPicker({
   query: initialQuery,
   row,
 }: {
-  edit: DatabaseEdit;
+  edit: TableEdit;
   property: ValueProperty;
   query: string;
-  row: DatabaseRow;
+  row: RecordRow;
 }) {
   const [draft, setDraft] = useState(initialQuery);
   const [invalid, setInvalid] = useState(false);
@@ -647,12 +644,9 @@ function FilesPicker({
   const files = cellValues(property, row);
 
   const write = (next: readonly string[]) =>
-    edit.write([
-      {
-        cells: { [property.id]: next.length > 0 ? [...next] : null },
-        rowId: row.id,
-      },
-    ]);
+    edit.setRow(row.id, {
+      cells: { [property.id]: next.length > 0 ? next : null },
+    });
 
   const add = () => {
     const value = draft.trim();
@@ -738,14 +732,14 @@ export function ListValueCell({
   stretch = false,
   triggerTabIndex,
 }: {
-  edit: DatabaseEdit;
+  edit: TableEdit;
   onClose: (end: EditEnd) => void;
   onOpen: () => void;
   open: boolean;
   property: ValueProperty;
   query: string;
   returnFocus: boolean;
-  row: DatabaseRow;
+  row: RecordRow;
   people?: readonly DatabasePerson[];
   stretch?: boolean;
   triggerTabIndex?: number;
@@ -767,7 +761,7 @@ export function ListValueCell({
         >
           <FloatingPopoverTrigger>
             <button
-              aria-label={`${property.name}, ${row.title || 'Untitled'}`}
+              aria-label={`${property.name}, ${titleOf(row) || 'Untitled'}`}
               className="absolute inset-0"
               onClick={(event) => {
                 if (event.shiftKey) event.preventDefault();
@@ -781,7 +775,7 @@ export function ListValueCell({
       ) : (
         <FloatingPopoverTrigger>
           <button
-            aria-label={`${property.name}, ${row.title || 'Untitled'}`}
+            aria-label={`${property.name}, ${titleOf(row) || 'Untitled'}`}
             className={cn(
               'flex min-h-12 w-full min-w-0 flex-wrap content-center items-center gap-1 py-1.5 text-left md:min-h-6 md:py-0 pointer-coarse:min-h-12 pointer-coarse:py-1.5',
               stretch && 'after:absolute after:inset-0'

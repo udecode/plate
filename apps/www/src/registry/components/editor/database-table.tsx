@@ -8,38 +8,40 @@ import {
   Trash2Icon,
 } from 'lucide-react';
 import {
-  type Cell,
+  type CellValue,
   clampColumnWidth,
   clearWrites,
   columnWidth,
-  copyCells,
-  createDatabaseKey,
-  type DatabaseEdit,
-  type DatabaseRow,
+  type DatabaseProperty as Property,
   type DatabaseRowGroup,
-  type DatabaseSnapshot,
   type DatabaseView,
   defaultRowValuesForFilters,
   fillWrites,
   type GridCell,
   type GridRange,
   type GridShape,
+  type GridTable,
   type GroupableProperty,
   gridCommand,
   groupRowsByProperty,
   isReadOnlyPropertyType,
   moveVisiblePropertyIndex,
   pastePlan,
+  positionAtEnd,
   rangeBounds,
   readCell,
-  readPaste,
+  type RecordRow,
   repairCell,
   repairRange,
+  type RowId,
+  rowId as parseRowId,
   startCell,
+  titleOf,
   type ValueProperty,
   type ViewConfigPatch,
   visibleProperties,
 } from 'platejs/database';
+import { copyCells, readPaste } from 'platejs/database/react';
 import { isComposingKeyEvent } from 'platejs/dom';
 import {
   type GridCellCoord,
@@ -70,6 +72,7 @@ import {
   type EditEnd,
   isTyping,
   OptionTag,
+  type TableEdit,
 } from './database-cell';
 import {
   AddPropertyMenu,
@@ -94,7 +97,9 @@ import {
   type AddRow,
   GroupHeader,
   MOBILE_BLEED_CLASS,
+  moveOps,
   NewRowButton,
+  type TableModel,
   useCollapsedGroups,
   useEditorEdgeBleed,
   useHorizontalScrollFade,
@@ -134,6 +139,8 @@ type CursorMemory = {
   read: () => GridCell | null;
   write: (cell: GridCell) => void;
 };
+
+type OverRow = { id: RowId; position: 'above' | 'below' };
 
 const DEFAULT_ROW_HEIGHT = 37;
 const DEFAULT_COL_WIDTH = 160;
@@ -200,11 +207,9 @@ const focusCell = (
   }
 };
 
-type Property = DatabaseSnapshot['properties'][number];
-
 const readCellElement = (element: HTMLElement): GridCell => ({
   columnId: element.dataset.column ?? '',
-  rowId: element.dataset.row || null,
+  rowId: parseRowId(element.dataset.row),
 });
 
 const END_KEYS = {
@@ -218,7 +223,7 @@ const MAX_ROW_DRAG_PREVIEW_HEIGHT = 96;
 function attachRowDragPreview(
   event: DragEvent<HTMLButtonElement>,
   tr: HTMLTableRowElement | null,
-  row: DatabaseRow,
+  row: RecordRow,
   scrollEl: HTMLDivElement | null
 ) {
   const { dataTransfer } = event;
@@ -342,7 +347,7 @@ function attachRowDragPreview(
     const title = doc.createElement('span');
 
     title.className = 'min-w-0 truncate';
-    title.textContent = row.title || 'Untitled';
+    title.textContent = titleOf(row) || 'Untitled';
     preview.append(title);
   }
 
@@ -374,8 +379,8 @@ export function DatabaseTable({
   rows: viewRows,
   view,
 }: {
-  database: DatabaseSnapshot;
-  edit: DatabaseEdit | null;
+  database: TableModel;
+  edit: TableEdit | null;
   hasActiveQuery: boolean;
   memory: CursorMemory;
   groupBy?: GroupableProperty | null;
@@ -383,15 +388,14 @@ export function DatabaseTable({
   onClearQuery: () => void;
   onFilterProperty?: (property: Property) => void;
   onPatchConfig: (patch: ViewConfigPatch) => void;
-  onPinRows: (rowIds: readonly string[]) => void;
+  onPinRows: (rowIds: readonly RowId[]) => void;
   onSortProperty?: (propertyId: string, direction: 'asc' | 'desc') => void;
   openPage: (pageId: string) => void;
-  pendingNewRowId?: string | null;
-  rows: readonly DatabaseRow[];
+  pendingNewRowId?: RowId | null;
+  rows: readonly RecordRow[];
   view: DatabaseView;
   autoUpdating?: Readonly<Record<string, readonly string[]>>;
 }) {
-  const [newRowId, setNewRowId] = useState<string | null>(null);
   const [handledNewRowId, setHandledNewRowId] = useState<string | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
@@ -400,24 +404,18 @@ export function DatabaseTable({
   const [overColId, setOverColId] = useState<string | null>(null);
   const [rowMenuId, setRowMenuId] = useState<string | null>(null);
   const [dragRowId, setDragRowId] = useState<string | null>(null);
-  const dragRowIdRef = useRef<string | null>(null);
-  const [overRow, setOverRow] = useState<{
-    id: string;
-    position: 'above' | 'below';
-  } | null>(null);
-  const overRowRef = useRef<{
-    id: string;
-    position: 'above' | 'below';
-  } | null>(null);
-  const [selectedRowIds, setSelectedRowIds] = useState<Set<string>>(
+  const dragRowIdRef = useRef<RowId | null>(null);
+  const [overRow, setOverRow] = useState<OverRow | null>(null);
+  const overRowRef = useRef<OverRow | null>(null);
+  const [selectedRowIds, setSelectedRowIds] = useState<Set<RowId>>(
     () => new Set()
   );
-  const selectionAnchorIdRef = useRef<string | null>(null);
+  const selectionAnchorIdRef = useRef<RowId | null>(null);
   const shiftSelectRef = useRef(false);
   const resizeCleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(() => () => resizeCleanupRef.current?.(), []);
-  const autofill = useDatabaseAutofill(database, edit, autoUpdating);
+  const autofill = useDatabaseAutofill(database.source, edit, autoUpdating);
   const { isCollapsed, toggle: toggleGroup } = useCollapsedGroups();
   const groups = groupBy ? groupRowsByProperty(viewRows, groupBy) : null;
   const rows = groups
@@ -447,7 +445,7 @@ export function DatabaseTable({
     selectionAnchorIdRef.current = null;
   };
 
-  const toggleRowSelection = (rowId: string, checked: boolean) => {
+  const toggleRowSelection = (rowId: RowId, checked: boolean) => {
     const anchorId = selectionAnchorIdRef.current;
     const useRange = shiftSelectRef.current && anchorId !== null;
     shiftSelectRef.current = false;
@@ -606,10 +604,8 @@ export function DatabaseTable({
     }
   }, [tableScrollRef, visProperties.length]);
 
-  const table = {
-    properties: visProperties,
-    rows,
-  };
+  const { hasPages } = database.source;
+  const table: GridTable = { hasPages, properties: visProperties, rows };
   const shape: GridShape = {
     columns: visProperties.map((property) => ({
       id: property.id,
@@ -650,31 +646,21 @@ export function DatabaseTable({
     });
     setEditing({ anchor: null, cell, text: null });
   } else if (grid.signature !== signature) {
-    const added = newRowId !== null && shape.rowIds.includes(newRowId);
-    const repaired = repairCell(
-      grid.shape,
-      shape,
-      added ? { columnId: title.id, rowId: newRowId } : grid.cell
-    );
-    const cell = repaired.cell ?? startCell(shape, null);
+    const cell =
+      repairCell(grid.shape, shape, grid.cell).cell ?? startCell(shape, null);
 
     setGrid({
       cell,
-      range: added ? null : repairRange(grid.shape, shape, grid.range),
+      range: repairRange(grid.shape, shape, grid.range),
       shape,
       signature,
       repaired:
-        !added &&
-        (cell.rowId !== grid.cell.rowId ||
-          cell.columnId !== grid.cell.columnId),
+        cell.rowId !== grid.cell.rowId || cell.columnId !== grid.cell.columnId,
     });
-    if (added) {
-      setNewRowId(null);
-      setEditing({ anchor: null, cell, text: null });
-    } else if (
+    if (
       editing &&
       !(
-        shape.rowIds.includes(editing.cell.rowId ?? '') &&
+        shape.rowIds.some((id) => id === editing.cell.rowId) &&
         shape.columns.some((column) => column.id === editing.cell.columnId)
       )
     ) {
@@ -693,7 +679,7 @@ export function DatabaseTable({
         dataRowIndex: number;
         key: GridTrackInput['key'];
         kind: 'row';
-        row: DatabaseRow;
+        row: RecordRow;
       };
 
   const gridRows: DatabaseGridRow[] = [{ key: HEADER_ROW_KEY, kind: 'header' }];
@@ -816,7 +802,7 @@ export function DatabaseTable({
 
     if (!tableEl) return;
 
-    const rowById = new Map<string, DatabaseRow>();
+    const rowById = new Map<string, RecordRow>();
     for (const r of rows) rowById.set(r.id, r);
 
     for (const cachedRowId of rowColHeightsRef.current.keys()) {
@@ -831,8 +817,8 @@ export function DatabaseTable({
       if (colId) colWidthById.set(colId, gridMap.colWidthAt(col));
     }
 
-    const readCellValue = (dataRow: DatabaseRow, colId: string): unknown =>
-      colId === titleColId ? dataRow.title : dataRow.cells[colId];
+    const readCellValue = (dataRow: RecordRow, colId: string): unknown =>
+      colId === titleColId ? titleOf(dataRow) : dataRow.cells[colId];
     const sameCellValue = (a: unknown, b: unknown): boolean => {
       if (Object.is(a, b)) return true;
       if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
@@ -847,7 +833,7 @@ export function DatabaseTable({
 
     const viewWin = tableEl.ownerDocument.defaultView;
     const rowEntries: Array<{
-      dataRow: DatabaseRow | null;
+      dataRow: RecordRow | null;
       index: number;
       key: string;
       prevHeight: string;
@@ -1158,20 +1144,11 @@ export function DatabaseTable({
     };
   };
 
-  const toggleCheckbox = (property: ValueProperty, row: DatabaseRow) => {
-    if (!edit) return;
-
+  const toggleCheckbox = (property: ValueProperty, row: RecordRow) => {
     const cellView = readCell(property, row.cells[property.id]);
+    const checked = cellView.type === 'checkbox' && cellView.value;
 
-    edit.write([
-      {
-        cells: {
-          [property.id]:
-            cellView.type === 'checkbox' && cellView.value ? null : true,
-        },
-        rowId: row.id,
-      },
-    ]);
+    edit?.setRow(row.id, { cells: { [property.id]: checked ? null : true } });
   };
 
   const editOnPointer = (target: EventTarget) => {
@@ -1306,69 +1283,37 @@ export function DatabaseTable({
 
     const top = rows.findIndex((row) => row.id === hit.cell.rowId);
     const left = visProperties.indexOf(hit.property);
-    const pasteBounds = bounds ?? { bottom: top, left, right: left, top };
     const plan = pastePlan(
-      { properties: visProperties, rows },
-      pasteBounds,
+      table,
+      bounds ?? { bottom: top, left, right: left, top },
       clip,
-      createDatabaseKey
+      undefined,
+      positionAtEnd(edit.rows())
     );
-    const defaults = defaultRowValuesForFilters(database.properties, view);
-    const added = plan.added.map((row) => ({
-      ...row,
-      cells: { ...defaults.cells, ...row.cells },
-      ...(row.title === undefined && defaults.title !== undefined
-        ? { title: defaults.title }
-        : {}),
-    }));
+    const start = defaultRowValuesForFilters(database.properties, view);
+    const page = start.title === undefined ? null : { title: start.title };
+    const ops = plan.ops.map((op) =>
+      op.kind === 'insert'
+        ? {
+            ...(hasPages && page),
+            ...op,
+            cells: { ...start.cells, ...(!hasPages && page), ...op.cells },
+          }
+        : op
+    );
 
-    if (edit.write(plan.rows, { added, options: plan.options })) {
-      onPinRows(added.map((row) => row.rowId));
-    }
+    for (const option of plan.options) edit.changeSchema(option);
+    if (edit.write(ops)) onPinRows(plan.added);
   };
 
   const addRow = (
-    rowEdit: DatabaseEdit,
-    afterRowId?: string,
-    cells?: Record<string, Cell | null>
+    afterRowId?: RowId,
+    cells?: Record<string, CellValue | null>
   ) => {
-    const targetAfterRowId =
-      afterRowId && canReorderRows && database.rows.at(-1)?.id !== afterRowId
-        ? afterRowId
-        : undefined;
-
-    if (onAddRow) {
-      onAddRow({
-        ...(targetAfterRowId ? { afterRowId: targetAfterRowId } : {}),
-        ...(cells ? { cells } : {}),
-      });
-
-      return;
-    }
-
-    const rowId = createDatabaseKey();
-    const defaults = defaultRowValuesForFilters(database.properties, view);
-    const addedRow = {
-      cells: { ...defaults.cells, ...cells },
-      rowId,
-      ...(defaults.title !== undefined ? { title: defaults.title } : {}),
-    };
-    const wrote =
-      targetAfterRowId && rowEdit.writeAndReorder
-        ? rowEdit.writeAndReorder(
-            [],
-            { afterRowId: targetAfterRowId, rowId },
-            { added: [addedRow] }
-          )
-        : rowEdit.write([], { added: [addedRow] });
-
-    if (wrote) {
-      if (targetAfterRowId && !rowEdit.writeAndReorder) {
-        rowEdit.reorderRows(rowId, targetAfterRowId);
-      }
-      onPinRows([rowId]);
-      setNewRowId(rowId);
-    }
+    onAddRow?.({
+      ...(afterRowId && canReorderRows ? { afterRowId } : {}),
+      ...(cells ? { cells } : {}),
+    });
   };
 
   const startResize = (
@@ -1462,7 +1407,7 @@ export function DatabaseTable({
 
   const handleRowDragStart = (
     event: DragEvent<HTMLButtonElement>,
-    row: DatabaseRow
+    row: RecordRow
   ) => {
     if (!canReorderRows) return;
 
@@ -1480,9 +1425,7 @@ export function DatabaseTable({
     setDragRowId(row.id);
   };
 
-  const updateOverRow = (
-    next: { id: string; position: 'above' | 'below' } | null
-  ) => {
+  const updateOverRow = (next: OverRow | null) => {
     const { current } = overRowRef;
 
     if (
@@ -1499,7 +1442,7 @@ export function DatabaseTable({
     setOverRow(next);
   };
 
-  const commitRowDrop = (targetRowId: string, position: 'above' | 'below') => {
+  const commitRowDrop = (targetRowId: RowId, position: 'above' | 'below') => {
     const sourceId = dragRowIdRef.current;
 
     dragRowIdRef.current = null;
@@ -1514,7 +1457,7 @@ export function DatabaseTable({
 
     if (targetIndex === -1) return;
 
-    let afterRowId: string | null;
+    let afterRowId: RowId | null;
 
     if (position === 'above') {
       const prev = targetIndex > 0 ? rows[targetIndex - 1] : null;
@@ -1528,12 +1471,12 @@ export function DatabaseTable({
       afterRowId = targetRowId;
     }
 
-    edit.reorderRows(sourceId, afterRowId);
+    edit.write(moveOps(edit.rows(), sourceId, afterRowId));
   };
 
   const handleRowDragOver = (
     event: DragEvent<HTMLTableRowElement>,
-    rowId: string
+    rowId: RowId
   ) => {
     if (!canReorderRows || !dragRowIdRef.current) {
       return;
@@ -1560,7 +1503,7 @@ export function DatabaseTable({
 
   const handleRowDrop = (
     event: DragEvent<HTMLTableRowElement>,
-    targetRowId: string
+    targetRowId: RowId
   ) => {
     if (!dragRowIdRef.current) return;
 
@@ -1654,14 +1597,12 @@ export function DatabaseTable({
     commitRowDrop(target.id, target.position);
   };
 
-  const duplicateRows = async (rowIds: readonly string[]) => {
-    if (!edit) return;
+  const duplicateRows = async (rowIds: readonly RowId[]) => {
+    const result = await edit?.commit(
+      rowIds.map((row) => ({ kind: 'duplicate', row }))
+    );
 
-    const created = await edit.duplicateRows(rowIds);
-
-    if (created.length > 0) {
-      onPinRows(created);
-    }
+    if (result?.ok) onPinRows(result.created);
   };
 
   const header = (property: Property, colIndex: number) => {
@@ -1829,7 +1770,7 @@ export function DatabaseTable({
   };
 
   const renderRow = (
-    row: DatabaseRow,
+    row: RecordRow,
     dataRowIndex: number,
     gridRowIndex: number
   ) => {
@@ -1865,7 +1806,7 @@ export function DatabaseTable({
         key={row.id}
         minRowHeight={minRowHeight}
         onArchive={() => {
-          void edit?.archiveRows([row.id]);
+          edit?.write([{ kind: 'archive', row: row.id }]);
         }}
         onDragEnd={(event) => {
           event.stopPropagation();
@@ -1881,9 +1822,7 @@ export function DatabaseTable({
         }}
         onEdit={startEdit}
         onEnd={endEdit}
-        onInsertBelow={() => {
-          if (edit) addRow(edit, row.id);
-        }}
+        onInsertBelow={() => addRow(row.id)}
         onRowMenuOpenChange={(open) => setRowMenuId(open ? row.id : null)}
         onRowMenuReturnFocus={() => focusCell(tableRef.current, cursor)}
         onSelectCheckboxClick={(shiftKey) => {
@@ -1960,9 +1899,13 @@ export function DatabaseTable({
             className="inline-flex min-h-12 items-center gap-1 rounded border border-border bg-background px-2 py-0.5 text-destructive hover:bg-accent disabled:cursor-not-allowed disabled:opacity-40 md:min-h-0 pointer-coarse:min-h-12"
             disabled={activeSelectedIds.length > MAX_BULK_ARCHIVE}
             onClick={() => {
-              void edit.archiveRows(activeSelectedIds).then((ok) => {
-                if (ok) clearRowSelection();
-              });
+              if (
+                edit.write(
+                  activeSelectedIds.map((row) => ({ kind: 'archive', row }))
+                )
+              ) {
+                clearRowSelection();
+              }
             }}
             title={
               activeSelectedIds.length > MAX_BULK_ARCHIVE
@@ -2241,11 +2184,13 @@ export function DatabaseTable({
                     className={cn(
                       cellClassName,
                       'border-r-0 text-muted-foreground',
-                      !hasActiveQuery && edit && 'cursor-pointer hover:bg-muted'
+                      !hasActiveQuery &&
+                        onAddRow &&
+                        'cursor-pointer hover:bg-muted'
                     )}
                     colSpan={colSegments.length + (edit ? 1 : 0)}
                     onClick={
-                      !hasActiveQuery && edit ? () => addRow(edit) : undefined
+                      !hasActiveQuery && onAddRow ? () => addRow() : undefined
                     }
                   >
                     {hasActiveQuery ? (
@@ -2310,10 +2255,10 @@ export function DatabaseTable({
                               collapsed={isCollapsed(group)}
                               group={group}
                               onAdd={
-                                edit && groupBy
+                                onAddRow && groupBy
                                   ? () =>
-                                      addRow(edit, undefined, {
-                                        [groupBy.id]: group.valueForNewRow,
+                                      addRow(undefined, {
+                                        [groupBy.id]: group.value,
                                       })
                                   : undefined
                               }
@@ -2403,11 +2348,11 @@ export function DatabaseTable({
           />
         )}
       </div>
-      {edit && (
+      {onAddRow && (
         <NewRowButton
           aria-label="New row"
           className="rounded-none max-sm:px-0"
-          onClick={() => addRow(edit)}
+          onClick={() => addRow()}
         />
       )}
     </div>
