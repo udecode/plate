@@ -44,7 +44,6 @@ import {
 } from './block-utils';
 import {
   admitLinkUrl,
-  DEFAULT_LINK_ALLOWED_SCHEMES,
   parseLinkDraftUrl,
   resolveLinkAllowedSchemes,
 } from './link-url';
@@ -349,119 +348,116 @@ export function linkUpsert(
 export const LinkPlugin =
   /*#__PURE__*/
   definePlugin<LinkPluginOptions>({
-    build: ({ options }) => [
-      nodeSchema(
-        {
-          inline: true,
-          properties: {
-            target: { kind: 'string' },
-            title: { kind: 'string' },
-            url: { kind: 'string' },
-          },
-          type: 'link',
-        },
-        'link'
-      ),
-      ...(options.inputRules ?? []).flatMap((rule) =>
-        defineInputRule({ ...rule, pluginKey: rule.pluginKey ?? 'link' })
-      ),
-      provide(pluginStoreFacet, {
-        initialState: () => {
-          const allowedSchemes =
-            options.allowedSchemes ??
-            options.initialState?.allowedSchemes ??
-            DEFAULT_LINK_ALLOWED_SCHEMES;
-          const defaultLinkAttributes =
-            options.defaultLinkAttributes ??
-            options.initialState?.defaultLinkAttributes;
-          const keepSelectedTextOnPaste =
-            options.keepSelectedTextOnPaste ??
-            options.initialState?.keepSelectedTextOnPaste;
-          const parseUrl = options.parseUrl ?? options.initialState?.parseUrl;
-          return {
-            allowedSchemes,
-            ...(defaultLinkAttributes !== undefined
-              ? { defaultLinkAttributes }
-              : {}),
-            ...(keepSelectedTextOnPaste !== undefined
-              ? { keepSelectedTextOnPaste }
-              : {}),
-            ...(parseUrl !== undefined ? { parseUrl } : {}),
-          };
-        },
-        key: 'link',
-      }),
-      provide(
-        domElementSpecFacet,
-        {
-          renderer: (el) => {
-            const safe =
-              typeof el.url === 'string'
-                ? admitLinkUrl(
-                    el.url,
-                    resolveLinkAllowedSchemes(undefined, options)
-                  )
-                : null;
-            return draw({
-              attrs: {
-                'data-semantic-link': 'true',
-                ...(safe ? { href: safe } : {}),
-                ...(typeof el.target === 'string' && el.target
-                  ? { target: el.target }
-                  : {}),
+    build: ({ options }) => {
+      const allowedSchemes = resolveLinkAllowedSchemes(undefined, options);
+      return [
+        nodeSchema(
+          {
+            inline: true,
+            properties: {
+              target: { kind: 'string' },
+              title: { kind: 'string' },
+              url: {
+                kind: 'string',
+                validate: (v) =>
+                  typeof v === 'string' &&
+                  (/^ *$/.test(v) || admitLinkUrl(v, allowedSchemes) !== null),
               },
-              tag: 'a',
-            });
+            },
+            type: 'link',
           },
-          type: 'link',
-        },
-        { precedence: 'low' }
-      ),
-      override(InsertSlice, ({ input, next, tx }) => {
-        const range = rangeOf(tx.state.selection);
-        if (!range) return next();
-        const rawText = sliceText(tx.state, input);
-        const text = rawText.trim();
-        if (!/^https?:\/\/\S+$/i.test(text)) return next();
-        const editor = resolveEditorFromTarget(tx);
-        const safe = admitLinkUrl(
-          text,
-          resolveEditorLinkAllowedSchemes(editor)
-        );
-        if (!safe) return next();
-        if (findAbove(tx, 'codeBlock') || findAbove(tx, 'link')) return next();
-        if (!isCollapsed(range)) {
-          if (
-            readLinkPluginStateValue<boolean>(
-              editor,
-              'keepSelectedTextOnPaste'
-            ) === false
-          ) {
+          'link'
+        ),
+        ...(options.inputRules ?? []).flatMap((rule) =>
+          defineInputRule({ ...rule, pluginKey: rule.pluginKey ?? 'link' })
+        ),
+        provide(pluginStoreFacet, {
+          initialState: () => {
+            const init = options.initialState;
+            const res: Record<string, unknown> = { allowedSchemes };
+            for (const key of [
+              'defaultLinkAttributes',
+              'keepSelectedTextOnPaste',
+              'parseUrl',
+            ] as const) {
+              const val = options[key] ?? init?.[key];
+              if (val !== undefined) res[key] = val;
+            }
+            return res;
+          },
+          key: 'link',
+        }),
+        provide(
+          domElementSpecFacet,
+          {
+            renderer: (el) => {
+              const safe =
+                typeof el.url === 'string'
+                  ? admitLinkUrl(el.url, allowedSchemes)
+                  : null;
+              return draw({
+                attrs: {
+                  'data-semantic-link': 'true',
+                  ...(safe ? { href: safe } : {}),
+                  ...(typeof el.target === 'string' && el.target
+                    ? { target: el.target }
+                    : {}),
+                },
+                tag: 'a',
+              });
+            },
+            type: 'link',
+          },
+          { precedence: 'low' }
+        ),
+        override(InsertSlice, ({ input, next, tx }) => {
+          const range = rangeOf(tx.state.selection);
+          if (!range) return next();
+          const rawText = sliceText(tx.state, input);
+          const text = rawText.trim();
+          if (!/^https?:\/\/\S+$/i.test(text)) return next();
+          const editor = resolveEditorFromTarget(tx);
+          const safe = admitLinkUrl(
+            text,
+            resolveEditorLinkAllowedSchemes(editor)
+          );
+          if (!safe) return next();
+          if (findAbove(tx, 'codeBlock') || findAbove(tx, 'link')) {
             return next();
           }
-          wrap(tx, { type: 'link', url: safe }, range);
+          if (!isCollapsed(range)) {
+            if (
+              readLinkPluginStateValue<boolean>(
+                editor,
+                'keepSelectedTextOnPaste'
+              ) === false
+            ) {
+              return next();
+            }
+            wrap(tx, { type: 'link', url: safe }, range);
+            return true;
+          }
+          const hasLink = (nodes: readonly NodeJSON[]): boolean =>
+            nodes.some(
+              (n) =>
+                isElementNode(n) && (n.type === 'link' || hasLink(n.children))
+            );
+          if (hasLink(input.value.children)) return next();
+          const { from, root } = ends(range);
+          const linkNode: LinkElement = {
+            children: [{ text }],
+            type: 'link',
+            url: safe,
+          };
+          replace(tx, from, from, root, [linkNode]);
+          select(tx, point(from + widthOf(tx.state, linkNode), root));
+          if (rawText.includes('\n')) {
+            split(tx);
+          }
           return true;
-        }
-        const hasLink = (nodes: readonly NodeJSON[]): boolean =>
-          nodes.some(
-            (n) =>
-              isElementNode(n) && (n.type === 'link' || hasLink(n.children))
-          );
-        if (hasLink(input.value.children)) return next();
-        const { from, root } = ends(range);
-        const linkNode: LinkElement = {
-          children: [{ text }],
-          type: 'link',
-          url: safe,
-        };
-        replace(tx, from, from, root, [linkNode]);
-        select(tx, point(from + widthOf(tx.state, linkNode), root));
-        if (rawText.includes('\n')) {
-          split(tx);
-        }
-        return true;
-      }),
-    ],
+        }),
+      ];
+    },
     key: 'link',
     options: {
       getAttributes(

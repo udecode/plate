@@ -145,12 +145,20 @@ export function parseSlice(reader: Reader, data: string): Slice | null {
         }
         ids.add(node.id);
       }
-      if (
-        typeof node.url === 'string' &&
-        safeUrl(node.url) === null &&
-        !/^data:image\/(?:png|jpe?g|gif|webp|avif|bmp);base64,/i.test(node.url)
-      ) {
-        return null;
+      if (typeof node.url === 'string') {
+        const isImage = node.type === 'image' || node.type === 'img';
+        const isRaster =
+          isImage &&
+          /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp);base64,/i.test(
+            node.url
+          );
+        const isForeignBlob =
+          !isImage &&
+          /^[\0- ]*b[\0- ]*l[\0- ]*o[\0- ]*b[\0- ]*:/i.test(node.url) &&
+          !/^blob:(?:sha256:)?[0-9a-f]{64}$/.test(node.url.trim());
+        if (isForeignBlob || (safeUrl(node.url) === null && !isRaster)) {
+          return null;
+        }
       }
       if ('childRoots' in node && node.childRoots !== undefined) {
         if (!isPlain(node.childRoots) || !rawRoots) return null;

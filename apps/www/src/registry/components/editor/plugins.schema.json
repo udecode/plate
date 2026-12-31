@@ -3042,7 +3042,8 @@
         "descriptor": {
           "kind": "string",
           "omitDefault": false,
-          "required": false
+          "required": false,
+          "validationVersion": 1
         },
         "exclusiveGroupIds": [],
         "id": "element:url@type:image",
@@ -3217,7 +3218,8 @@
         "descriptor": {
           "kind": "string",
           "omitDefault": false,
-          "required": false
+          "required": false,
+          "validationVersion": 1
         },
         "exclusiveGroupIds": [],
         "id": "element:url@type:mediaEmbed",
@@ -3269,7 +3271,8 @@
         "descriptor": {
           "kind": "string",
           "omitDefault": false,
-          "required": false
+          "required": false,
+          "validationVersion": 1
         },
         "exclusiveGroupIds": [],
         "id": "element:sourceUrl@type:mediaEmbed",
@@ -3286,7 +3289,8 @@
         "descriptor": {
           "kind": "string",
           "omitDefault": false,
-          "required": false
+          "required": false,
+          "validationVersion": 1
         },
         "exclusiveGroupIds": [],
         "id": "element:url@type:video",
@@ -3338,7 +3342,8 @@
         "descriptor": {
           "kind": "string",
           "omitDefault": false,
-          "required": false
+          "required": false,
+          "validationVersion": 1
         },
         "exclusiveGroupIds": [],
         "id": "element:sourceUrl@type:video",
@@ -3355,7 +3360,8 @@
         "descriptor": {
           "kind": "string",
           "omitDefault": false,
-          "required": false
+          "required": false,
+          "validationVersion": 1
         },
         "exclusiveGroupIds": [],
         "id": "element:url@type:audio",
@@ -3390,7 +3396,8 @@
         "descriptor": {
           "kind": "string",
           "omitDefault": false,
-          "required": false
+          "required": false,
+          "validationVersion": 1
         },
         "exclusiveGroupIds": [],
         "id": "element:url@type:file",
@@ -3672,7 +3679,8 @@
         "descriptor": {
           "kind": "string",
           "omitDefault": false,
-          "required": false
+          "required": false,
+          "validationVersion": 1
         },
         "exclusiveGroupIds": [],
         "id": "element:url@type:link",
@@ -4527,7 +4535,8 @@
         "descriptor": {
           "kind": "string",
           "omitDefault": false,
-          "required": false
+          "required": false,
+          "validationVersion": 1
         },
         "exclusiveGroupIds": [],
         "id": "element:url@types:image",
@@ -4741,7 +4750,8 @@
         "descriptor": {
           "kind": "string",
           "omitDefault": false,
-          "required": false
+          "required": false,
+          "validationVersion": 1
         },
         "exclusiveGroupIds": [],
         "id": "element:sourceUrl@types:mediaEmbed",

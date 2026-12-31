@@ -5,6 +5,10 @@ import type {
   PropertySchema,
 } from '../../core';
 import { isCanonicalBlobUri, sanitizeInterchangeUrl } from '../../interchange';
+import {
+  hasDangerousUrlScheme,
+  isWellFormedBlobUrl,
+} from '../../interchange/url-policy';
 import type { ImageCrop, ImageFocus, ImageWrap } from './index';
 
 export function escapeHtmlAttr(value: string): string {
@@ -15,47 +19,39 @@ export function escapeHtmlAttr(value: string): string {
     .replaceAll('>', '&gt;');
 }
 
-const isNonNegativeFiniteNumber = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isFinite(value) && value >= 0;
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
 
-const isImageWrap = (value: unknown): value is ImageWrap =>
-  value === 'left' || value === 'right';
+const isNonNegativeFiniteNumber = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isFinite(v) && v >= 0;
 
-const isImageCrop = (value: unknown): value is ImageCrop => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return false;
-  }
-  const keys = Object.keys(value);
-  if (keys.length !== 4) return false;
-  const { bottom, left, right, top } = value as Record<string, unknown>;
-  if (
-    !isNonNegativeFiniteNumber(top) ||
-    !isNonNegativeFiniteNumber(right) ||
-    !isNonNegativeFiniteNumber(bottom) ||
-    !isNonNegativeFiniteNumber(left)
-  ) {
-    return false;
-  }
-  return top + bottom < 100 && left + right < 100;
+const isImageWrap = (v: unknown): v is ImageWrap =>
+  v === 'left' || v === 'right';
+
+const isImageCrop = (v: unknown): v is ImageCrop => {
+  if (!isRecord(v) || Object.keys(v).length !== 4) return false;
+  const { bottom, left, right, top } = v;
+  return (
+    isNonNegativeFiniteNumber(top) &&
+    isNonNegativeFiniteNumber(right) &&
+    isNonNegativeFiniteNumber(bottom) &&
+    isNonNegativeFiniteNumber(left) &&
+    top + bottom < 100 &&
+    left + right < 100
+  );
 };
 
-const isPercentCoord = (value: unknown): value is number =>
-  typeof value === 'number' &&
-  Number.isFinite(value) &&
-  value >= 0 &&
-  value <= 100;
+const isPercentCoord = (v: unknown): v is number =>
+  isNonNegativeFiniteNumber(v) && v <= 100;
 
-const isImageFocus = (value: unknown): value is ImageFocus => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return false;
-  }
-  if (Object.keys(value).length !== 2) return false;
-  const { x, y } = value as Record<string, unknown>;
-  return isPercentCoord(x) && isPercentCoord(y);
-};
+const isImageFocus = (v: unknown): v is ImageFocus =>
+  isRecord(v) &&
+  Object.keys(v).length === 2 &&
+  isPercentCoord(v.x) &&
+  isPercentCoord(v.y);
 
-const isPositiveSafeInteger = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+const isPositiveSafeInteger = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
 
 type MediaKind = 'image' | 'file' | 'video' | 'audio' | 'mediaEmbed';
 type HtmlElement = {
@@ -78,13 +74,13 @@ function mediaUrl(type: MediaKind, raw: unknown): string | undefined {
   );
 }
 
-const COMMON_MEDIA_PROPS: Readonly<Record<string, PropertySchema>> = {
-  url: { kind: 'string' },
-  width: {
-    kind: 'json',
-    validate: (v) => typeof v === 'number' || typeof v === 'string',
-  },
-};
+const isValidMediaUrl = (type: MediaKind, value: unknown): boolean =>
+  typeof value === 'string' &&
+  (/^ *$/.test(value) ||
+    mediaUrl(type, value) !== undefined ||
+    (type !== 'mediaEmbed' &&
+      isWellFormedBlobUrl(value.trim()) &&
+      !hasDangerousUrlScheme(value)));
 
 export function mediaNode(type: MediaKind): NodeSchema {
   const extra: Readonly<Record<string, PropertySchema>> =
@@ -104,7 +100,12 @@ export function mediaNode(type: MediaKind): NodeSchema {
         : type === 'video' || type === 'mediaEmbed'
           ? {
               provider: { kind: 'string' },
-              sourceUrl: { kind: 'string' },
+              sourceUrl: {
+                kind: 'string',
+                validate: (v) =>
+                  typeof v === 'string' &&
+                  (v === '' || sanitizeInterchangeUrl(v) !== null),
+              },
             }
           : {};
   return {
@@ -112,12 +113,19 @@ export function mediaNode(type: MediaKind): NodeSchema {
     group: 'block',
     isolating: true,
     properties: {
-      ...COMMON_MEDIA_PROPS,
+      url: { kind: 'string', validate: (v) => isValidMediaUrl(type, v) },
+      width: {
+        kind: 'json',
+        validate: (v) => typeof v === 'number' || typeof v === 'string',
+      },
       ...extra,
     },
     type,
   };
 }
+
+const parseNums = (s: string) =>
+  s.split(/[,\s]+/).map((n) => Number(n.replace(/%$/, '')));
 
 function decodeImage(image: HtmlElement, figure: HtmlElement | undefined) {
   const attrs = image.attributes;
@@ -132,34 +140,26 @@ function decodeImage(image: HtmlElement, figure: HtmlElement | undefined) {
   const wrap =
     figure?.attributes['data-editor-html-wrap'] ?? figure?.style.float;
   const wrapMargin = Number(figure?.attributes['data-editor-html-wrap-margin']);
-  const [top, right, bottom, left] = (
+  const [top, right, bottom, left] = parseNums(
     attrs['data-editor-html-crop'] ??
-    image.style.clipPath?.match(/^inset\(([^)]+)\)$/)?.[1] ??
-    ''
-  )
-    .split(/[,\s]+/)
-    .map((x) => Number(x.replace(/%$/, '')));
+      image.style.clipPath?.match(/^inset\(([^)]+)\)$/)?.[1] ??
+      ''
+  );
+  const [x, y] = parseNums(
+    attrs['data-editor-html-focus'] ?? image.style.objectPosition ?? ''
+  );
   const crop = { bottom, left, right, top };
-  const [x, y] = (
-    attrs['data-editor-html-focus'] ??
-    image.style.objectPosition ??
-    ''
-  )
-    .split(/[,\s]+/)
-    .map((n) => Number(n.replace(/%$/, '')));
   const focus = { x, y };
   return {
-    ...(attrs.alt ? { alt: attrs.alt } : {}),
-    ...(attrs.title ? { title: attrs.title } : {}),
-    ...(isPositiveSafeInteger(naturalHeight) ? { naturalHeight } : {}),
-    ...(isPositiveSafeInteger(naturalWidth) ? { naturalWidth } : {}),
-    ...(isPositiveSafeInteger(width) && width !== naturalWidth
-      ? { width }
-      : {}),
-    ...(isImageWrap(wrap) ? { wrap } : {}),
-    ...(isNonNegativeFiniteNumber(wrapMargin) ? { wrapMargin } : {}),
-    ...(isImageCrop(crop) ? { crop } : {}),
-    ...(isImageFocus(focus) ? { focus } : {}),
+    ...(attrs.alt && { alt: attrs.alt }),
+    ...(attrs.title && { title: attrs.title }),
+    ...(isPositiveSafeInteger(naturalHeight) && { naturalHeight }),
+    ...(isPositiveSafeInteger(naturalWidth) && { naturalWidth }),
+    ...(isPositiveSafeInteger(width) && width !== naturalWidth && { width }),
+    ...(isImageWrap(wrap) && { wrap }),
+    ...(isNonNegativeFiniteNumber(wrapMargin) && { wrapMargin }),
+    ...(isImageCrop(crop) && { crop }),
+    ...(isImageFocus(focus) && { focus }),
   };
 }
 
@@ -168,15 +168,17 @@ const attribute = (name: string, value: unknown) =>
     ? ` ${name}="${escapeHtmlAttr(String(value))}"`
     : '';
 
+const findChild = (el: HtmlElement | undefined, name: string) =>
+  el?.children?.find((child) => child.tagName.toLowerCase() === name);
+
 export function mediaFormats(type: MediaKind) {
-  const tag =
-    type === 'image'
-      ? 'img'
-      : type === 'mediaEmbed'
-        ? 'iframe'
-        : type === 'file'
-          ? 'a'
-          : type;
+  const tag = {
+    audio: 'audio',
+    file: 'a',
+    image: 'img',
+    mediaEmbed: 'iframe',
+    video: 'video',
+  }[type];
   const className = `editor-${type === 'mediaEmbed' ? 'media-embed' : type}`;
   return () => ({
     html: {
@@ -196,16 +198,9 @@ export function mediaFormats(type: MediaKind) {
         }) => void;
       }) => {
         const figure = element.tagName === 'FIGURE' ? element : undefined;
-        const media =
-          figure?.children?.find(
-            (child) => child.tagName.toLowerCase() === tag
-          ) ?? element;
-        const source = media.children?.find(
-          (child) => child.tagName === 'SOURCE'
-        );
-        const caption = figure?.children?.find(
-          (child) => child.tagName === 'FIGCAPTION'
-        );
+        const media = findChild(figure, tag) ?? element;
+        const source = findChild(media, 'source');
+        const caption = findChild(figure, 'figcaption');
         const attrs = element.attributes;
         const raw = (
           attrs['data-editor-html-media-url'] ??

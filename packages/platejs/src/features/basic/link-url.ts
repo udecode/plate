@@ -5,8 +5,6 @@ import {
   schemeOf,
 } from '../../interchange/url-policy';
 
-export { DEFAULT_LINK_ALLOWED_SCHEMES };
-
 const DRAFT_HIERARCHICAL_RE = /^[a-z][a-z\d+.-]*:\/\//iu;
 const DRAFT_RELATIVE_RE = /^(?:[#/?]|\.{1,2}\/)/u;
 const DRAFT_WEB_WITHOUT_SLASHES_RE = /^https?:(?!\/\/)/iu;
