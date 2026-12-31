@@ -125,7 +125,10 @@ export const LANE_MAP = Object.freeze({
     ]),
   }),
   react: Object.freeze({
-    exclude: Object.freeze(['packages/platejs/src/react/pagination-*']),
+    exclude: Object.freeze([
+      'packages/platejs/src/react/pagination-*',
+      'packages/platejs/src/react/virtualized/**',
+    ]),
     include: Object.freeze([
       'packages/platejs/scripts/plate-react-*',
       'packages/platejs/src/react/**',

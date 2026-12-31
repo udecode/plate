@@ -97,7 +97,9 @@ type Sub = () => void;
 type Bucket = Set<Sub>;
 type Slot = CapabilitySlot<unknown>;
 const coarse = ['document', 'selection', 'marks', 'configuration'] as const;
-const graphs = new WeakMap<Editor, Graph>();
+const graphs =
+  /*#__PURE__*/
+  new WeakMap<Editor, Graph>();
 let active: { editor: Editor; deps: Dependency[]; seen: number } | undefined;
 
 function link<K>(map: Map<K, Bucket>, key: K, sub: Sub) {
@@ -484,13 +486,23 @@ export function useEditorView<T>(
 /** Whether the editor takes no input here, by itself or because of the view or root around this component. */
 export function useEditorReadOnly(own?: Editor): boolean {
   const view = useContext(ViewContext);
-  const readOnly = useEditorSelector(isReadOnly, {
-    editor: own,
-    dependsOn: 'configuration',
-  });
-  return readOnly || (!own && !!view?.readOnly);
+  const editor = useEditor(own);
+  const read = () => editor.readOnly;
+  const subscribe = useCallback(
+    (notify: () => void) => {
+      const a = editor.onConfigure(notify);
+      const b = editor.subscribe(notify);
+      return () => {
+        a();
+        b();
+      };
+    },
+    [editor]
+  );
+  return (
+    useSyncExternalStore(subscribe, read, read) || (!own && !!view?.readOnly)
+  );
 }
-const isReadOnly = ({ readOnly }: Editor) => readOnly;
 
 type Select<S, T> = keyof S | ((state: Readonly<S>) => T);
 function useStore<S extends object, T>(

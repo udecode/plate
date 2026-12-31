@@ -1258,7 +1258,7 @@
               "text": "TableResize updates column widths with integer pixels and undoes cleanly"
             }
           ],
-          "title": "Subpaths/table/react native mount"
+          "title": "Table/react native mount"
         }
       ]
     }

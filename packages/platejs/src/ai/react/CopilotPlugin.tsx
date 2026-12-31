@@ -18,11 +18,12 @@ import {
   type NodeKey,
   pluginStoreFacet,
   provide,
+  slotFacet,
   type Transaction,
 } from '../../core';
 import { domEvents, type Mounted } from '../../dom';
 import { caretBox } from '../../dom/focus';
-import { type SlotProps, slotView } from '../../react';
+import type { SlotProps } from '../../react';
 import {
   COPILOT,
   type CopilotCaret,
@@ -277,7 +278,12 @@ export const CopilotPlugin =
         key: COPILOT,
         mount: ({ editor }) => mountCopilot(editor),
       }),
-      slotView('afterEditable', CopilotOverlay),
+      provide(slotFacet, ({ children, ...props }: SlotProps) => (
+        <>
+          {children}
+          <CopilotOverlay {...props} />
+        </>
+      )),
       domEvents({
         blur: drop,
         compositionend: compose(false),
