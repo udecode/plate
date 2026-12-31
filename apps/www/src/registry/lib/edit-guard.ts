@@ -1,15 +1,11 @@
 import { chainAt, elementOf, hasPlugin, type NodeKey, point } from 'platejs';
-import { authoredReviewOf } from 'platejs/authored';
 import { isLocked, type LockLocation } from 'platejs/lock';
 import type { Editor } from 'platejs/react';
 
+import { hasAuthoredDeleteReview } from './editor-facets';
+
 export const isEditLocked = (editor: Editor, at: LockLocation) =>
   hasPlugin(editor, 'lock') && isLocked(editor, at);
-
-const hasDeleteReview = (editor: Editor, key: NodeKey): boolean =>
-  authoredReviewOf(editor, key).some((change) =>
-    change.parts.some((part) => part.kind === 'delete' && part.node === key)
-  );
 
 /**
  * Whether the node at `at` (optionally scoped to `root` and element `type`) is
@@ -29,10 +25,10 @@ export const canEditNodeAt = (
   if (options?.root && block.root !== options.root) return false;
   if (options?.type && block.node.type !== options.type) return false;
 
-  if (hasDeleteReview(editor, block.key)) return false;
+  if (hasAuthoredDeleteReview(editor, block.key)) return false;
 
   for (const ancestor of chainAt(editor, point(block.at, block.root))) {
-    if (hasDeleteReview(editor, ancestor.key)) return false;
+    if (hasAuthoredDeleteReview(editor, ancestor.key)) return false;
   }
 
   return true;

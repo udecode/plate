@@ -36,7 +36,12 @@ import { viewFacet } from '../../core/mounted';
 import { registerTableConfigGetter, resolveTableConfig } from './api';
 import { tableAndCellAtPoint } from './grid';
 import { highlightTableSelection } from './highlight';
-import { clearCellsTx, copyGridSelection, pasteSliceIntoGrid } from './ops';
+import {
+  clearCellsTx,
+  copyGridSelection,
+  insertTableTx,
+  pasteSliceIntoGrid,
+} from './ops';
 import { gridSelectionCellSpans, tableSelectionAt } from './queries';
 import {
   defaultTableOptions,
@@ -287,6 +292,28 @@ export const TablePlugin =
       provide(pluginStoreFacet, {
         initialState: () => ({ ...options }),
         key: 'table',
+      }),
+      provide(contributionFacet, {
+        id: 'table.hasCellSelection',
+        pluginKey: 'table',
+        value: (editor: Editor): boolean => {
+          const sel = selectionOf(editor);
+          const cells =
+            sel?.kind === 'node' ? (tableSelectionAt(editor)?.cells ?? []) : [];
+          if (cells.length < 2 || sel?.kind !== 'node') return false;
+          const cellKeys = new Set(cells.map(([, key]) => key));
+          return sel.keys.every((key) => cellKeys.has(key));
+        },
+      }),
+      provide(contributionFacet, {
+        id: 'table.upsert',
+        pluginKey: 'table',
+        value: (editor: Editor, tx: Transaction) =>
+          insertTableTx(
+            { config: resolveTableConfig(editor), ed: editor, tx },
+            { header: true },
+            { select: true }
+          ),
       }),
       provide(lifecycleFacet, {
         key: 'table',

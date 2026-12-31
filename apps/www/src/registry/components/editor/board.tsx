@@ -27,13 +27,17 @@ import {
   ZoomOutIcon,
 } from 'lucide-react';
 import {
+  contributionFacet,
   type ElementNode,
   hasPlugin,
   isElementNode,
+  type Plugin,
   pluginElementType,
+  provide,
+  type Transaction,
 } from 'platejs';
 import { getActiveElement } from 'platejs/dom';
-import { boardShapes } from 'platejs/labs/board';
+import { boardInsert, boardShapes } from 'platejs/labs/board';
 import {
   BoardArrowhead,
   BoardArrowLabel,
@@ -1767,61 +1771,39 @@ export function BoardImageElement(props: EditorElementProps) {
   );
 }
 
+const boardView = <P extends Plugin & { readonly key: string }>(
+  plugin: P,
+  component: React.ComponentType<EditorElementProps>
+): readonly Plugin[] => [plugin, nodeView({ component, type: plugin.key })];
+
 export const BoardShapeKit = [
-  BoardNotePlugin,
-  nodeView({
-    component: BoardNoteElement,
-    type: BoardNotePlugin.key,
-  }),
-  BoardTextPlugin,
-  nodeView({
-    component: BoardTextElement,
-    type: BoardTextPlugin.key,
-  }),
-  BoardGeoPlugin,
-  nodeView({
-    component: BoardGeoElement,
-    type: BoardGeoPlugin.key,
-  }),
-  BoardArrowPlugin,
-  nodeView({
-    component: BoardArrowElement,
-    type: BoardArrowPlugin.key,
-  }),
-  BoardFramePlugin,
-  nodeView({
-    component: BoardFrameElement,
-    type: BoardFramePlugin.key,
-  }),
-  BoardStrokePlugin,
-  nodeView({
-    component: BoardStrokeElement,
-    type: BoardStrokePlugin.key,
-  }),
+  ...boardView(BoardNotePlugin, BoardNoteElement),
+  ...boardView(BoardTextPlugin, BoardTextElement),
+  ...boardView(BoardGeoPlugin, BoardGeoElement),
+  ...boardView(BoardArrowPlugin, BoardArrowElement),
+  ...boardView(BoardFramePlugin, BoardFrameElement),
+  ...boardView(BoardStrokePlugin, BoardStrokeElement),
 ];
 
+const boardInsertAction = provide(contributionFacet, {
+  id: 'board.insert',
+  pluginKey: BoardPlugin.key,
+  value: (tx: Transaction) =>
+    boardInsert(tx, {}, { select: true }) !== undefined,
+});
+
 export const BoardKit = [
-  BoardPlugin,
-  nodeView({
-    component: BoardElement,
-    type: BoardPlugin.key,
-  }),
+  ...boardView(BoardPlugin, BoardElement),
+  boardInsertAction,
   ...BoardShapeKit,
 ];
 
 export const BoardPageKit = [
-  BoardPlugin,
-  nodeView({
-    component: BoardPageElement,
-    type: BoardPlugin.key,
-  }),
+  ...boardView(BoardPlugin, BoardPageElement),
+  boardInsertAction,
   ...BoardShapeKit,
 ];
 
 export const BoardImageKit = [
-  BoardImagePlugin,
-  nodeView({
-    component: BoardImageElement,
-    type: BoardImagePlugin.key,
-  }),
+  ...boardView(BoardImagePlugin, BoardImageElement),
 ];

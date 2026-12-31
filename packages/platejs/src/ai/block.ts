@@ -1,6 +1,7 @@
 import {
   type AgentRefusalCode,
   blockOf,
+  contributionFacet,
   correctionFacet,
   definePlugin,
   type Doc,
@@ -319,6 +320,11 @@ export const BaseAiBlockPlugin =
       provide(lifecycleFacet, {
         key: 'ai-block-ids',
         onCommit: ({ editor, receipt }) => settleIds(editor, receipt),
+      }),
+      provide(contributionFacet, {
+        id: 'ai.insertBlock',
+        pluginKey: 'aiBlock',
+        value: (tx: Transaction) => insertAiBlock(tx, {}, { select: true }),
       }),
       ...htmlRule(AI_BLOCK_TYPE, {
         decode({

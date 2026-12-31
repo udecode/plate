@@ -2,15 +2,13 @@
 
 import { flip, offset, useDismiss, useInteractions } from '@floating-ui/react';
 import { cn } from 'cn';
-import { hasPlugin, isCollapsed, rangeOf, selectionOf } from 'platejs';
-import { DndPlugin, dndHasTableCellSelection } from 'platejs/dnd';
+import { isCollapsed, rangeOf, selectionOf } from 'platejs';
 import {
   focusEditor,
   getEditableElement,
   scrollEditorIntoView,
 } from 'platejs/dom';
 import {
-  type Editor,
   type RangeGeometry,
   useEditor,
   useEditorFocused,
@@ -18,7 +16,6 @@ import {
   useEditorSelector,
   useSelectionGeometry,
 } from 'platejs/react';
-import { TablePlugin, tableSelection } from 'platejs/table';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 
@@ -36,6 +33,7 @@ import {
   watchViewport,
 } from '@/registry/components/editor/toolbar-overlay';
 import { useFloatingRect } from '@/registry/hooks/use-floating-rect';
+import { hasTableCellSelection } from '@/registry/lib/editor-facets';
 
 const useIsomorphicLayoutEffect =
   typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
@@ -57,21 +55,7 @@ function useComposedRef<T>(
   );
 }
 
-export function hasTableCellSelection(editor: Editor): boolean {
-  if (hasPlugin(editor, DndPlugin)) return dndHasTableCellSelection(editor);
-  const cells = hasPlugin(editor, TablePlugin)
-    ? (tableSelection(editor)?.cells ?? [])
-    : [];
-
-  if (cells.length < 2) return false;
-
-  const selection = selectionOf(editor);
-  if (selection?.kind !== 'node') return false;
-
-  const cellKeys = new Set(cells.map(([, key]) => key));
-
-  return selection.keys.every((key) => cellKeys.has(key));
-}
+export { hasTableCellSelection };
 
 const FLOATING_TOOLBAR_MIDDLEWARE = [
   offset(8),

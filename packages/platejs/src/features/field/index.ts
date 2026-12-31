@@ -179,40 +179,43 @@ interface LocatedField {
   readonly root?: string;
 }
 
-function collectFields(
-  target: Editor | Transaction,
-  fieldType: string
-): {
-  readonly byId: Map<string, LocatedField>;
-  readonly entries: LocatedField[];
-  readonly lookup: (fieldId: string) => FieldElement | undefined;
-  readonly nodes: FieldElement[];
-} {
-  const { doc } = target.state;
-  const entries: LocatedField[] = [];
-  const byId = new Map<string, LocatedField>();
-  const nodes: FieldElement[] = [];
+function forEachDocRoot(doc: Doc, visit: (root?: string) => void): void {
+  visit(undefined);
+  for (const name of doc.roots()) {
+    if (name !== 'main') visit(name);
+  }
+}
 
-  const scanRoot = (root?: string) => {
+function collectFieldsInDoc(
+  doc: Doc,
+  fieldType: string
+): Map<NodeKey, Omit<LocatedField, 'key'>> {
+  const out = new Map<NodeKey, Omit<LocatedField, 'key'>>();
+  forEachDocRoot(doc, (root) => {
     const size = doc.size(root);
     if (size <= 0) return;
     for (const [key, at, node] of doc.nodes(span(0, size, root))) {
       if (!isFieldElementNode(node, fieldType)) continue;
-      const entry: LocatedField = {
-        key,
+      out.set(key, {
         node,
         pos: at.pos,
         ...(root !== undefined ? { root } : {}),
-      };
-      entries.push(entry);
-      nodes.push(node);
-      if (!byId.has(node.fieldId)) byId.set(node.fieldId, entry);
+      });
     }
-  };
+  });
+  return out;
+}
 
-  scanRoot(undefined);
-  for (const name of doc.roots()) {
-    if (name !== 'main') scanRoot(name);
+function collectFields(target: Editor | Transaction, fieldType: string) {
+  const entries: LocatedField[] = [];
+  const byId = new Map<string, LocatedField>();
+  const nodes: FieldElement[] = [];
+
+  for (const [key, item] of collectFieldsInDoc(target.state.doc, fieldType)) {
+    const entry: LocatedField = { key, ...item };
+    entries.push(entry);
+    nodes.push(entry.node);
+    if (!byId.has(entry.node.fieldId)) byId.set(entry.node.fieldId, entry);
   }
 
   return {
@@ -501,48 +504,9 @@ function nodeAtPos(doc: Doc, pos: number, root?: string): NodeJSON | undefined {
   return undefined;
 }
 
-function collectFieldsInDoc(
-  doc: Doc,
-  fieldType: string
-): Map<
-  NodeKey,
-  {
-    readonly node: FieldElement;
-    readonly pos: number;
-    readonly root?: string;
-  }
-> {
-  const out = new Map<
-    NodeKey,
-    {
-      readonly node: FieldElement;
-      readonly pos: number;
-      readonly root?: string;
-    }
-  >();
-  const scanRoot = (root?: string) => {
-    const size = doc.size(root);
-    if (size <= 0) return;
-    for (const [key, at, node] of doc.nodes(span(0, size, root))) {
-      if (isFieldElementNode(node, fieldType)) {
-        out.set(key, {
-          node,
-          pos: at.pos,
-          ...(root !== undefined ? { root } : {}),
-        });
-      }
-    }
-  };
-  scanRoot(undefined);
-  for (const name of doc.roots()) {
-    if (name !== 'main') scanRoot(name);
-  }
-  return out;
-}
-
 function collectChildRootOwners(doc: Doc): Map<string, Set<NodeKey>> {
   const owners = new Map<string, Set<NodeKey>>();
-  const scanRoot = (root?: string) => {
+  forEachDocRoot(doc, (root) => {
     const size = doc.size(root);
     if (size <= 0) return;
     for (const [key, , node] of doc.nodes(span(0, size, root))) {
@@ -567,11 +531,7 @@ function collectChildRootOwners(doc: Doc): Map<string, Set<NodeKey>> {
         bucket.add(key);
       }
     }
-  };
-  scanRoot(undefined);
-  for (const name of doc.roots()) {
-    if (name !== 'main') scanRoot(name);
-  }
+  });
   return owners;
 }
 
@@ -889,6 +849,24 @@ export const FieldPlugin = definePlugin<FieldPluginOptions>({
         }),
         key: FIELD_TYPE,
       }),
+      provide(contributionFacet, {
+        id: 'field.insertDefault',
+        pluginKey: FIELD_TYPE,
+        value: (
+          editor: Editor,
+          tx: Transaction,
+          kind: FieldKind,
+          label: string
+        ) => {
+          const role = fieldList(editor)[0]?.node.role ?? 'signer';
+          applyFieldInsert(
+            tx,
+            { kind, label, role },
+            { select: true },
+            fieldType
+          );
+        },
+      }),
       provide(lifecycleFacet, {
         key: FIELD_TYPE,
         mount: ({ editor }) =>
@@ -969,79 +947,73 @@ export const FieldPlugin = definePlugin<FieldPluginOptions>({
   options: defaultFieldOptions,
 });
 
+const readsOf = (target: Editor | Transaction) =>
+  buildFieldReads(target, resolveFieldType(editorOf(target)));
+
 /** Returns the field IDs that `fieldId` can safely target in its visibility condition without creating a cycle. */
 export const fieldConditionTargets = (
   target: Editor | Transaction,
   fieldId: string
-): readonly string[] =>
-  buildFieldReads(target, resolveFieldType(editorOf(target))).conditionTargets(
-    fieldId
-  );
+): readonly string[] => readsOf(target).conditionTargets(fieldId);
 
 /** Evaluates whether `fieldId`'s visibility condition applies, or `null` if the field does not exist. */
 export const fieldEvaluateCondition = (
   target: Editor | Transaction,
   fieldId: string
-): boolean | null =>
-  buildFieldReads(target, resolveFieldType(editorOf(target))).evaluateCondition(
-    fieldId
-  );
+): boolean | null => readsOf(target).evaluateCondition(fieldId);
 
 /** Reads the field node, validation problems, and condition status for `fieldId`, or `null` if missing. */
 export const fieldRead = (
   target: Editor | Transaction,
   fieldId: string
-): FieldRead | null => {
-  if (!isTx(target)) {
-    const accessed = readFieldWithAccess(target, fieldId);
-    if (accessed) return accessed;
-  }
-  return buildFieldReads(target, resolveFieldType(editorOf(target))).field(
-    fieldId
-  );
-};
+): FieldRead | null =>
+  (!isTx(target) && readFieldWithAccess(target, fieldId)) ||
+  readsOf(target).field(fieldId);
 
 /** Lists all fields in document order with their validation problems and condition status. */
 export const fieldList = (target: Editor | Transaction): readonly FieldRead[] =>
-  buildFieldReads(target, resolveFieldType(editorOf(target))).fields();
+  readsOf(target).fields();
 
 /** Returns whether `fieldId` can be edited under the current read-only, fill-role, and lock state. */
 export const isFieldEditable = (
   target: Editor | Transaction,
   fieldId: string
-): boolean =>
-  buildFieldReads(target, resolveFieldType(editorOf(target))).isFieldEditable(
-    fieldId
-  );
+): boolean => readsOf(target).isFieldEditable(fieldId);
 
 /** Lists required applicable fields that do not yet have a filled value, optionally filtered by `role`. */
 export const fieldMissingRequired = (
   target: Editor | Transaction,
   role?: string
-): readonly FieldRead[] =>
-  buildFieldReads(target, resolveFieldType(editorOf(target))).missingRequired(
-    role
-  );
+): readonly FieldRead[] => readsOf(target).missingRequired(role);
 
 /** Collects a `FieldSubmission` payload of filled field values owned by `role` from `target`. */
 export const fieldGetSubmission = (
   target: Editor | Transaction,
   role: string
-): FieldSubmission =>
-  buildFieldReads(target, resolveFieldType(editorOf(target))).submission(role);
+): FieldSubmission => readsOf(target).submission(role);
 
 /** Collects a map of field IDs to filled values from `target`, optionally filtered by `role`. */
 export const fieldValues = (
   target: Editor | Transaction,
   role?: string
-): Readonly<Record<string, FieldValue>> =>
-  buildFieldReads(target, resolveFieldType(editorOf(target))).values(role);
+): Readonly<Record<string, FieldValue>> => readsOf(target).values(role);
 
 /** Clears the value of `fieldId` on `target` (editor or active transaction). */
 export const fieldClearValue = (
   target: Editor | Transaction,
   fieldId: string
 ): boolean => fieldSet(target, fieldId, { value: undefined });
+
+const runFieldTx = <T>(
+  target: Editor | Transaction,
+  run: (editor: Editor, tx: Transaction, type: string) => T
+): T | null => {
+  const editor = editorOf(target);
+  const type = resolveFieldType(editor);
+  if (isTx(target)) return run(editor, target, type);
+  const res = editor.updateResult((tx) => run(editor, tx, type));
+  return res.status !== 'refused' ? res.value : null;
+};
 
 /** Inserts a new field element with `settings` into `target` and returns its generated `fieldId`. */
 export function fieldInsert(
@@ -1059,13 +1031,9 @@ export function fieldInsert(
   settings: FieldSettings,
   options?: FieldInsertOptions
 ): string | null {
-  const editor = editorOf(target);
-  const type = resolveFieldType(editor);
-  if (isTx(target)) return applyFieldInsert(target, settings, options, type);
-  const res = editor.updateResult((tx) =>
+  return runFieldTx(target, (_editor, tx, type) =>
     applyFieldInsert(tx, settings, options, type)
   );
-  return res.status !== 'refused' ? res.value : null;
 }
 
 /** Patches settings or value properties of `fieldId` on `target` (editor or active transaction). */
@@ -1073,17 +1041,10 @@ export const fieldSet = (
   target: Editor | Transaction,
   fieldId: string,
   patch: FieldPatch
-): boolean => {
-  const editor = editorOf(target);
-  const type = resolveFieldType(editor);
-  if (isTx(target)) {
-    return applyFieldUpdate(editor, target, fieldId, patch, type);
-  }
-  const res = editor.updateResult((tx) =>
+): boolean =>
+  runFieldTx(target, (editor, tx, type) =>
     applyFieldUpdate(editor, tx, fieldId, patch, type)
-  );
-  return res.status !== 'refused' && res.value;
-};
+  ) === true;
 
 /** Sets the answer `value` of `fieldId` on `target` (editor or active transaction). */
 export const fieldSetValue = (

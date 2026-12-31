@@ -131,6 +131,14 @@ export const CommentsPlugin =
           };
         },
       }),
+      provide(contributionFacet, {
+        id: 'comments.active',
+        value: (editor: Editor) => ({
+          activeIds: () => getCommentsEditorRuntime(editor).activeIds(),
+          subscribe: (fn: () => void) =>
+            getCommentsEditorRuntime(editor).subscribeActive(fn),
+        }),
+      }),
       provide(pluginStoreFacet, {
         key: COMMENT_MARK,
         initial: (): CommentsPluginViewState => ({ activeIds: [] }),

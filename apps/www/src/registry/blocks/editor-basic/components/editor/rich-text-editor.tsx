@@ -15,12 +15,12 @@ import {
   hasEdits,
   ItalicPlugin,
   type NodeJSON,
+  type Plugin,
   StrikethroughPlugin,
   TrailingBlockPlugin,
   UnderlinePlugin,
   valueOf,
 } from 'platejs';
-import { HtmlPlugin } from 'platejs/html';
 import {
   EditorRoot,
   slotView,
@@ -99,7 +99,6 @@ const BasicEditorKit = [
   ...ListKit,
   ...LinkKit,
   ...ExitBreakKit,
-  HtmlPlugin,
   TrailingBlockPlugin,
   definePlugin({
     key: 'basicFloatingToolbar',
@@ -130,14 +129,19 @@ function EditorCountFooter() {
   );
 }
 
+const EMPTY_PLUGINS: readonly Plugin[] = [];
+
 export function RichTextEditor({
   className,
+  initialPlugins = EMPTY_PLUGINS,
   initialValue = defaultValue,
   onValueChange,
   placeholder = 'Write something...',
   showCount = true,
 }: {
   className?: string;
+  /** Additional plugins appended once when creating the editor instance (for example `HtmlPlugin`). */
+  initialPlugins?: readonly Plugin[];
   initialValue?: readonly NodeJSON[];
   onValueChange?: (value: readonly NodeJSON[]) => void;
   placeholder?: string;
@@ -145,7 +149,10 @@ export function RichTextEditor({
 }) {
   const editor = useCreateEditor({
     initialValue,
-    plugins: BasicEditorKit,
+    plugins:
+      initialPlugins.length > 0
+        ? [...BasicEditorKit, ...initialPlugins]
+        : BasicEditorKit,
   });
 
   React.useEffect(() => {

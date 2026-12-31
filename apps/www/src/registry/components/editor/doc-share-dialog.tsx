@@ -1907,7 +1907,7 @@ export function NamedVersionHistoryPanel({
                   className="group flex w-full items-start gap-1.5 rounded-lg p-2.5 text-start hover:bg-muted/50"
                   data-slot="version-history-cluster"
                 >
-                  <ChevronRightIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
+                  <ChevronRightIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform group-aria-expanded:rotate-90 group-data-[state=open]:rotate-90 group-data-open:rotate-90" />
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="flex items-baseline justify-between gap-2">
                       <span className="text-sm">{group.label}</span>

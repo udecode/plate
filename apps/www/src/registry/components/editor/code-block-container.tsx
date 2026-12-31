@@ -31,7 +31,6 @@ import {
   span,
   textOf,
 } from 'platejs';
-import { AuthoredPlugin, authoredView } from 'platejs/authored';
 import { isComposingKeyEvent } from 'platejs/dom';
 import {
   type Editor,
@@ -69,6 +68,7 @@ import {
   FloatingPopoverTrigger,
 } from '@/registry/components/editor/floating-popover';
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
+import { isEditorReviewReadOnlyMode } from '@/registry/lib/editor-facets';
 
 const nodeText = (node: NodeJSON): string =>
   isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
@@ -425,9 +425,8 @@ const canEditCodeBlock = (
   key?: NodeKey | null
 ) => {
   if (editor.readOnly) return false;
-  if (!hasPlugin(editor, AuthoredPlugin)) return true;
-  const view = authoredView(editor);
-  if (view.mode === 'accepted' || view.mode === 'original') {
+  if (!hasPlugin(editor, 'authored')) return true;
+  if (isEditorReviewReadOnlyMode(editor)) {
     return false;
   }
 

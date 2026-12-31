@@ -1,0 +1,288 @@
+#!/usr/bin/env node
+/**
+ * Fast (<3s) SOTA Surface & Core UI Preflight Gate.
+ * Checks:
+ *   1. Zero cross-domain imports in Core MIT registry host files.
+ *   2. Zero stray `radix-ui` / `@radix-ui/*` imports inside template `ui-sdk` registries.
+ *   3. Real esbuild (`splitting: false`, browser ESM, min+gzip, external React) caps and
+ *      forbidden-module closures for `editor-basic` and `editor-markdown`.
+ */
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
+
+import { resolveEsbuildStrict } from './vnext-esbuild.mjs';
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+const esbuild = resolveEsbuildStrict(REPO_ROOT);
+if (!esbuild) {
+  throw new Error('esbuild not found via resolveEsbuildStrict');
+}
+const subpathSourceMap = JSON.parse(
+  readFileSync(
+    resolve(REPO_ROOT, 'packages/platejs/scripts/subpath-source-map.json'),
+    'utf-8'
+  )
+);
+
+function createPlatejsSourcePlugin() {
+  const plateSrc = resolve(REPO_ROOT, 'packages/platejs/src');
+  return {
+    name: 'sota-platejs-source',
+    setup(build) {
+      build.onResolve({ filter: /^platejs(?:\/.*)?$/ }, (args) => {
+        const key =
+          args.path === 'platejs'
+            ? '.'
+            : `./${args.path.slice('platejs/'.length)}`;
+        const mapped = subpathSourceMap[key];
+        if (!mapped) return undefined;
+        return { path: resolve(plateSrc, mapped.replace(/^\.\/src\//, '')) };
+      });
+    },
+  };
+}
+
+const HOST_IMPORT_BANS = [
+  {
+    banned: /from\s+['"]platejs\/authored(?:\/react)?['"]/,
+    file: 'apps/www/src/registry/components/editor/editor.tsx',
+    label: 'editor.tsx must not import platejs/authored',
+  },
+  {
+    banned: /from\s+['"]platejs\/authored(?:\/react)?['"]/,
+    file: 'apps/www/src/registry/lib/edit-guard.ts',
+    label: 'edit-guard.ts must not import platejs/authored',
+  },
+  {
+    banned: /from\s+['"]platejs\/authored(?:\/react)?['"]/,
+    file: 'apps/www/src/registry/components/editor/code-block-container.tsx',
+    label: 'code-block-container.tsx must not import platejs/authored',
+  },
+  {
+    banned: /from\s+['"]platejs\/(?:authored|comments)\/react['"]/,
+    file: 'apps/www/src/registry/components/editor/link.tsx',
+    label:
+      'link.tsx must not import platejs/authored/react or platejs/comments/react',
+  },
+  {
+    banned: /from\s+['"]platejs\/(?:table|dnd)['"]/,
+    file: 'apps/www/src/registry/components/editor/floating-toolbar.tsx',
+    label: 'floating-toolbar.tsx must not import platejs/table or platejs/dnd',
+  },
+  {
+    banned:
+      /from\s+['"](?:platejs\/(?:labs\/board|field|table|ai(?:\/react)?)|\.\/ai-block-plugin)['"]/,
+    file: 'apps/www/src/registry/components/editor/slash.tsx',
+    label: 'slash.tsx must not hard-import board, field, table, or ai',
+  },
+];
+
+const TEMPLATE_REGISTRY_DIRS = [
+  'private-apps/space/apps/web/src/registry',
+  'private-apps/paper/src/registry',
+  'private-apps/agent/src/registry',
+];
+
+const EXTERNAL_BROWSER_PKGS = [
+  'react',
+  'react-dom',
+  'react/jsx-runtime',
+  'react/jsx-dev-runtime',
+  'next',
+  'next/*',
+  'server-only',
+];
+
+function walkFiles(dir, out = []) {
+  if (!existsSync(dir)) return out;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = resolve(dir, entry.name);
+    if (entry.isDirectory()) walkFiles(full, out);
+    else if (/\.(ts|tsx|mts)$/.test(entry.name)) out.push(full);
+  }
+  return out;
+}
+
+function createWwwAliasPlugin() {
+  const wwwSrc = resolve(REPO_ROOT, 'apps/www/src');
+  const siteRegistryOverrides = new Map([
+    [
+      '@/registry/components/editor/context-menu',
+      'registry/bases/radix/context-menu',
+    ],
+    [
+      '@/registry/components/editor/dropdown-menu',
+      'registry/bases/radix/dropdown-menu',
+    ],
+    ['@/registry/components/editor/toolbar', 'registry/bases/radix/toolbar'],
+    ['@/registry/components/editor/tooltip', 'registry/bases/radix/tooltip'],
+  ]);
+  const exts = ['.tsx', '.ts', '.jsx', '.js', '/index.tsx', '/index.ts'];
+  const tryResolve = (base) => {
+    if (existsSync(base) && !base.endsWith('/')) {
+      for (const ext of ['', ...exts]) {
+        const candidate = base + ext;
+        if (existsSync(candidate)) return candidate;
+      }
+    }
+    for (const ext of exts) {
+      const candidate = base + ext;
+      if (existsSync(candidate)) return candidate;
+    }
+    return null;
+  };
+  return {
+    name: 'sota-www-alias',
+    setup(build) {
+      build.onResolve({ filter: /^@\// }, (args) => {
+        const override = siteRegistryOverrides.get(args.path);
+        const rel = override ?? args.path.slice(2);
+        const hit = tryResolve(resolve(wwwSrc, rel));
+        if (hit) return { path: hit };
+        return undefined;
+      });
+    },
+  };
+}
+
+async function measureBundle({ entry, forbidden, maxGzipKiB, name }) {
+  const result = await esbuild.build({
+    bundle: true,
+    entryPoints: [resolve(REPO_ROOT, entry)],
+    external: EXTERNAL_BROWSER_PKGS,
+    format: 'esm',
+    metafile: true,
+    minify: true,
+    platform: 'browser',
+    plugins: [createPlatejsSourcePlugin(), createWwwAliasPlugin()],
+    splitting: false,
+    target: 'es2022',
+    write: false,
+  });
+  const jsOut =
+    result.outputFiles.find((f) => f.path.endsWith('.js')) ??
+    result.outputFiles[0];
+  const gzipKiB = gzipSync(jsOut.contents, { level: 9 }).byteLength / 1024;
+  const inputs = Object.keys(result.metafile.inputs);
+  const violations = [];
+
+  if (gzipKiB > maxGzipKiB) {
+    violations.push(
+      `${name}: gzip ${gzipKiB.toFixed(1)} KiB exceeds cap ${maxGzipKiB} KiB`
+    );
+  }
+  for (const rule of forbidden) {
+    const matched = inputs.filter((file) => rule.pattern.test(file));
+    if (matched.length > 0) {
+      violations.push(
+        `${name}: forbidden ${rule.label} retained (${matched.slice(0, 3).join(', ')})`
+      );
+    }
+  }
+  return { gzipKiB, name, violations };
+}
+
+const startedAt = performance.now();
+const failures = [];
+
+for (const check of HOST_IMPORT_BANS) {
+  const content = readFileSync(resolve(REPO_ROOT, check.file), 'utf-8');
+  if (check.banned.test(content)) {
+    failures.push(`${check.label} (${check.file})`);
+  }
+}
+
+for (const relDir of TEMPLATE_REGISTRY_DIRS) {
+  for (const file of walkFiles(resolve(REPO_ROOT, relDir))) {
+    const content = readFileSync(file, 'utf-8');
+    if (/from\s+['"](?:radix-ui|@radix-ui\/[^'"]+)['"]/.test(content)) {
+      failures.push(
+        `Stray radix-ui import in ui-sdk template registry: ${file.slice(REPO_ROOT.length + 1)}`
+      );
+    }
+  }
+}
+
+const bundleResults = await Promise.all([
+  measureBundle({
+    entry:
+      'apps/www/src/registry/blocks/editor-basic/components/editor/rich-text-editor.tsx',
+    forbidden: [
+      {
+        label: 'platejs/authored',
+        pattern: /packages\/platejs\/src\/(?:authored|subpaths\/authored)\//,
+      },
+      {
+        label: 'platejs/comments',
+        pattern: /packages\/platejs\/src\/features\/comments\//,
+      },
+      {
+        label: 'platejs/table',
+        pattern:
+          /packages\/platejs\/src\/(?:features\/table|subpaths\/table)\//,
+      },
+      {
+        label: 'platejs/dnd',
+        pattern:
+          /packages\/platejs\/src\/(?:features\/dnd\/|subpaths\/dnd\/react\/(?!node-selection\.ts))/,
+      },
+      {
+        label: 'platejs/html plugin',
+        pattern: /packages\/platejs\/src\/html\/(?!engine\/)/,
+      },
+      {
+        label: '@ui-sdk or @base-ui',
+        pattern: /node_modules\/(?:@ui-sdk|@base-ui)\//,
+      },
+    ],
+    maxGzipKiB: 225,
+    name: 'editor-basic',
+  }),
+  measureBundle({
+    entry:
+      'apps/www/src/registry/blocks/editor-markdown/components/editor/markdown-editor.tsx',
+    forbidden: [
+      {
+        label: 'platejs/authored',
+        pattern: /packages\/platejs\/src\/(?:authored|subpaths\/authored)\//,
+      },
+      {
+        label: 'platejs/comments',
+        pattern: /packages\/platejs\/src\/features\/comments\//,
+      },
+      {
+        label: 'platejs/labs/board',
+        pattern: /packages\/platejs\/src\/board\//,
+      },
+      {
+        label: 'platejs/field',
+        pattern: /packages\/platejs\/src\/features\/field\//,
+      },
+      { label: 'platejs/ai', pattern: /packages\/platejs\/src\/ai\// },
+    ],
+    maxGzipKiB: 600,
+    name: 'editor-markdown',
+  }),
+]);
+
+for (const b of bundleResults) {
+  failures.push(...b.violations);
+  console.log(
+    `${b.violations.length === 0 ? 'PASS' : 'FAIL'}  ${b.name.padEnd(18)} ${b.gzipKiB.toFixed(2).padStart(7)} KiB gzip`
+  );
+}
+
+const elapsedMs = Math.round(performance.now() - startedAt);
+if (failures.length > 0) {
+  for (const msg of failures) console.error(`  FAIL: ${msg}`);
+  console.error(
+    `\n[sota-surface-preflight] FAILED (${failures.length} violation(s), ${elapsedMs}ms)`
+  );
+  process.exitCode = 1;
+} else {
+  console.log(
+    `\n[sota-surface-preflight] PASSED (all checks green, ${elapsedMs}ms)`
+  );
+}

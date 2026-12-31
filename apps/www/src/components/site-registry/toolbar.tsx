@@ -2,21 +2,69 @@
 
 import * as React from 'react';
 
-import * as BaseToolbar from '@/registry/bases/base/toolbar';
+import type { PlateRegistryBase } from '@/lib/plate-registry-styles';
 import * as RadixToolbar from '@/registry/bases/radix/toolbar';
-import * as UiSdkToolbar from '@/registry/bases/ui-sdk/toolbar';
 
 import { useSiteRegistryProvider } from './provider';
 
 type ToolbarModule = typeof RadixToolbar;
 
+const loadedModules = new Map<PlateRegistryBase, ToolbarModule>([
+  ['radix', RadixToolbar],
+]);
+const pendingLoads = new Map<PlateRegistryBase, Promise<ToolbarModule>>();
+const moduleListeners = new Set<() => void>();
+
+function notifyModuleListeners() {
+  for (const listener of moduleListeners) listener();
+}
+
+function subscribeModules(listener: () => void) {
+  moduleListeners.add(listener);
+  return () => {
+    moduleListeners.delete(listener);
+  };
+}
+
+function ensureToolbarModule(provider: PlateRegistryBase): void {
+  if (loadedModules.has(provider) || pendingLoads.has(provider)) return;
+
+  const request = (
+    provider === 'ui-sdk'
+      ? import('@/registry/bases/ui-sdk/toolbar').then(
+          (mod) => mod as unknown as ToolbarModule
+        )
+      : import('@/registry/bases/base/toolbar').then(
+          (mod) => mod as unknown as ToolbarModule
+        )
+  ).then((mod) => {
+    loadedModules.set(provider, mod);
+    pendingLoads.delete(provider);
+    notifyModuleListeners();
+    return mod;
+  });
+
+  pendingLoads.set(provider, request);
+}
+
+const getDefaultToolbarModule = () => RadixToolbar;
+
 function useToolbarModule(): ToolbarModule {
   const provider = useSiteRegistryProvider();
+  const getSnapshot = React.useCallback(
+    () => loadedModules.get(provider) ?? RadixToolbar,
+    [provider]
+  );
 
-  if (provider === 'ui-sdk') return UiSdkToolbar as unknown as ToolbarModule;
-  if (provider === 'base') return BaseToolbar;
+  React.useEffect(() => {
+    ensureToolbarModule(provider);
+  }, [provider]);
 
-  return RadixToolbar;
+  return React.useSyncExternalStore(
+    subscribeModules,
+    getSnapshot,
+    getDefaultToolbarModule
+  );
 }
 
 export function Toolbar(props: React.ComponentProps<ToolbarModule['Toolbar']>) {

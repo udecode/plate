@@ -3,8 +3,6 @@
 import type { VariantProps } from 'class-variance-authority';
 import { cva } from 'class-variance-authority';
 import { cn } from 'cn';
-import { hasPlugin } from 'platejs';
-import { AuthoredPlugin, authoredView } from 'platejs/authored';
 import {
   EditorPreview,
   type EditorPreviewProps,
@@ -12,11 +10,13 @@ import {
   NodeSelectionHighlight,
   PlateView,
   type PlateViewProps,
+  useEditor,
   useEditorReadOnly,
-  useEditorSelector,
   useGlobalHistoryShortcuts,
 } from 'platejs/react';
 import * as React from 'react';
+
+import { useIsEditorPreviewMode } from '@/registry/lib/editor-facets';
 
 const editorContainerVariants = cva(
   'relative isolate w-full cursor-text select-text overflow-y-auto focus-visible:outline-none print:overflow-visible',
@@ -157,15 +157,10 @@ export function Editor({
   VariantProps<typeof editorVariants> & {
     ref?: React.Ref<HTMLDivElement>;
   }) {
+  const editor = useEditor();
   const editorReadOnly = useEditorReadOnly();
   const readOnly = readOnlyProp ?? (editorReadOnly || Boolean(disabled));
-  const isAuthoredPreview = useEditorSelector((current) => {
-    const view = hasPlugin(current, AuthoredPlugin)
-      ? authoredView(current)
-      : null;
-
-    return view !== null && view.mode !== 'all';
-  });
+  const isAuthoredPreview = useIsEditorPreviewMode(editor);
   const handleMount = React.useCallback(
     (mounted: Parameters<NonNullable<PlateViewProps['onMount']>>[0]) => {
       const host = (mounted?.host ?? null) as HTMLDivElement | null;

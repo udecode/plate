@@ -122,20 +122,12 @@ import {
   type Transaction,
   widthOf,
 } from 'platejs';
-import { aiOpen, AIPlugin } from 'platejs/ai/react';
 import {
   focusEditor as plateFocusEditor,
   getEditableElement,
   mountedOf,
   resolveRangeRect,
 } from 'platejs/dom';
-import {
-  FieldPlugin,
-  type FieldKind,
-  fieldInsert,
-  fieldList,
-} from 'platejs/field';
-import { BoardPlugin, boardInsert } from 'platejs/labs/board';
 import {
   AudioPlugin,
   FilePlugin,
@@ -153,7 +145,6 @@ import {
   usePluginStore,
   useViewStore,
 } from 'platejs/react';
-import { TablePlugin, tableUpsert } from 'platejs/table';
 import {
   type UploadKind,
   UploadPlugin,
@@ -178,6 +169,14 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { recordRecentEditorColor } from '@/registry/lib/editor-colors';
+import {
+  hasOptionalContribution,
+  insertOptionalAIBlock,
+  insertOptionalBoard,
+  insertOptionalField,
+  openOptionalAI,
+  upsertOptionalTable,
+} from '@/registry/lib/editor-facets';
 import { observeResize } from '@/registry/lib/resize-observer';
 import {
   applyLeafFormat,
@@ -185,7 +184,6 @@ import {
   type LeafFormat,
 } from '@/registry/lib/turn-into-block';
 
-import { BaseAiBlockPlugin, insertAiBlock } from './ai-block-plugin';
 import { CommandArgumentPopover } from './command-argument-popover';
 import {
   type CommandArgument,
@@ -778,9 +776,19 @@ const turnIntoColumnsItem = (columns: 2 | 3): Item =>
     }
   );
 
+const AI_BLOCK_TYPE = 'ai_block';
+const BOARD_TYPE = 'board';
+const FIELD_TYPE = 'field';
+const TABLE_TYPE = 'table';
+
 const isFieldInsertAvailable = (editor: Editor) =>
-  hasPlugin(editor, FieldPlugin) &&
-  getPluginStore(editor, FieldPlugin).get('fillRole') == null;
+  hasPlugin(editor, FIELD_TYPE) &&
+  hasOptionalContribution(editor, 'field.insertDefault') &&
+  (
+    getPluginStore(editor, FIELD_TYPE).get() as Readonly<{
+      fillRole?: string | null;
+    }>
+  ).fillRole == null;
 
 const fieldSlashItem = ({
   defaultLabel,
@@ -792,7 +800,7 @@ const fieldSlashItem = ({
   defaultLabel: string;
   icon: React.ReactNode;
   keywords: readonly string[];
-  kind: FieldKind;
+  kind: string;
   label: string;
 }): Item =>
   withProbe(
@@ -801,15 +809,12 @@ const fieldSlashItem = ({
       isAvailable: isFieldInsertAvailable,
       keywords: ['field', 'form', ...keywords],
       label,
-      onSelect: (editor, tx) => {
-        const role = fieldList(editor)[0]?.node.role ?? 'signer';
-
-        fieldInsert(tx, { kind, label: defaultLabel, role }, { select: true });
-      },
+      onSelect: (editor, tx) =>
+        insertOptionalField(editor, tx, kind, defaultLabel),
     },
     {
       kind: 'inline',
-      type: (editor) => pluginElementType(editor, FieldPlugin),
+      type: (editor) => pluginElementType(editor, FIELD_TYPE),
     }
   );
 
@@ -978,27 +983,28 @@ const groups: Group[] = [
       {
         focusEditor: false,
         icon: <PlateAiIcon still />,
-        isAvailable: (editor) => hasPlugin(editor, AIPlugin),
+        isAvailable: (editor) =>
+          hasPlugin(editor, 'ai') && hasOptionalContribution(editor, 'ai.open'),
         keywords: ['ask', 'assistant'],
         label: 'AI',
         onClick: (editor) => {
-          if (!hasPlugin(editor, AIPlugin) || editor.readOnly) return;
-
-          aiOpen(editor);
+          if (!hasPlugin(editor, 'ai') || editor.readOnly) return;
+          openOptionalAI(editor);
         },
       },
       withProbe(
         {
           icon: <Table />,
-          isAvailable: (editor) => hasPlugin(editor, TablePlugin),
+          isAvailable: (editor) =>
+            hasPlugin(editor, TABLE_TYPE) &&
+            hasOptionalContribution(editor, 'table.upsert'),
           keywords: ['grid'],
           label: 'Table',
-          onSelect: (_editor, tx) =>
-            tableUpsert(tx, { header: true }, { select: true }),
+          onSelect: (editor, tx) => upsertOptionalTable(editor, tx),
         },
         {
           kind: 'insert',
-          type: (editor) => pluginElementType(editor, TablePlugin),
+          type: (editor) => pluginElementType(editor, TABLE_TYPE),
         }
       ),
       withProbe(
@@ -1336,19 +1342,20 @@ const groups: Group[] = [
       ),
       withProbe(
         {
-          // The new block's prompt field takes focus.
           focusEditor: false,
           icon: <PlateAiIcon still />,
           isAvailable: (editor) =>
-            hasPlugin(editor, BaseAiBlockPlugin) &&
-            !isAboveType(editor, pluginElementType(editor, BaseAiBlockPlugin)),
+            hasPlugin(editor, 'aiBlock') &&
+            hasOptionalContribution(editor, 'ai.insertBlock') &&
+            !isAboveType(editor, pluginElementType(editor, 'aiBlock')),
           keywords: ['ai', 'ai block', 'prompt', 'refresh', 'summary'],
           label: 'AI block',
-          onSelect: (_editor, tx) => insertAiBlock(tx, {}, { select: true }),
+          onSelect: (editor, tx) => insertOptionalAIBlock(editor, tx),
         },
         {
           kind: 'insert',
-          type: (editor) => pluginElementType(editor, BaseAiBlockPlugin),
+          type: (editor) =>
+            pluginElementType(editor, 'aiBlock') || AI_BLOCK_TYPE,
         }
       ),
       withProbe(
@@ -1368,15 +1375,16 @@ const groups: Group[] = [
       withProbe(
         {
           icon: <PenToolIcon />,
-          isAvailable: (editor) => hasPlugin(editor, BoardPlugin),
+          isAvailable: (editor) =>
+            hasPlugin(editor, BOARD_TYPE) &&
+            hasOptionalContribution(editor, 'board.insert'),
           keywords: ['draw', 'diagram', 'sketch', 'whiteboard', 'canvas'],
           label: 'Board',
-          onSelect: (_editor, tx) =>
-            boardInsert(tx, {}, { select: true }) !== undefined,
+          onSelect: (editor, tx) => insertOptionalBoard(editor, tx),
         },
         {
           kind: 'insert',
-          type: (editor) => pluginElementType(editor, BoardPlugin),
+          type: (editor) => pluginElementType(editor, BOARD_TYPE),
         }
       ),
     ],
@@ -1429,64 +1437,56 @@ const groups: Group[] = [
   },
   {
     group: 'Fields',
-    items: [
-      fieldSlashItem({
-        defaultLabel: 'Signature',
-        icon: <PenLineIcon />,
-        keywords: ['signature', 'sign'],
-        kind: 'signature',
-        label: 'Signature field',
-      }),
-      fieldSlashItem({
-        defaultLabel: 'Initials',
-        icon: <PenToolIcon />,
-        keywords: ['initials', 'initial'],
-        kind: 'initials',
-        label: 'Initials field',
-      }),
-      fieldSlashItem({
-        defaultLabel: 'Text',
-        icon: <TypeIcon />,
-        keywords: ['input'],
-        kind: 'text',
-        label: 'Text field',
-      }),
-      fieldSlashItem({
-        defaultLabel: 'Number',
-        icon: <HashIcon />,
-        keywords: ['numeric'],
-        kind: 'number',
-        label: 'Number field',
-      }),
-      fieldSlashItem({
-        defaultLabel: 'Date',
-        icon: <CalendarIcon />,
-        keywords: ['calendar'],
-        kind: 'date',
-        label: 'Date field',
-      }),
-      fieldSlashItem({
-        defaultLabel: 'Checkbox',
-        icon: <CheckSquareIcon />,
-        keywords: ['check', 'boolean'],
-        kind: 'checkbox',
-        label: 'Checkbox field',
-      }),
-      fieldSlashItem({
-        defaultLabel: 'Choice',
-        icon: <ChevronDownIcon />,
-        keywords: ['select', 'dropdown'],
-        kind: 'choice',
-        label: 'Choice field',
-      }),
-      fieldSlashItem({
-        defaultLabel: 'Multiple choice',
-        icon: <ListChecksIcon />,
-        keywords: ['multi', 'select'],
-        kind: 'multiple',
-        label: 'Multiple choice field',
-      }),
-    ],
+    items: (
+      [
+        [
+          'signature',
+          'Signature',
+          'Signature field',
+          <PenLineIcon key="sig" />,
+          ['signature', 'sign'],
+        ],
+        [
+          'initials',
+          'Initials',
+          'Initials field',
+          <PenToolIcon key="init" />,
+          ['initials', 'initial'],
+        ],
+        ['text', 'Text', 'Text field', <TypeIcon key="txt" />, ['input']],
+        [
+          'number',
+          'Number',
+          'Number field',
+          <HashIcon key="num" />,
+          ['numeric'],
+        ],
+        ['date', 'Date', 'Date field', <CalendarIcon key="dt" />, ['calendar']],
+        [
+          'checkbox',
+          'Checkbox',
+          'Checkbox field',
+          <CheckSquareIcon key="chk" />,
+          ['check', 'boolean'],
+        ],
+        [
+          'choice',
+          'Choice',
+          'Choice field',
+          <ChevronDownIcon key="ch" />,
+          ['select', 'dropdown'],
+        ],
+        [
+          'multiple',
+          'Multiple choice',
+          'Multiple choice field',
+          <ListChecksIcon key="mul" />,
+          ['multi', 'select'],
+        ],
+      ] as const
+    ).map(([kind, defaultLabel, label, icon, keywords]) =>
+      fieldSlashItem({ defaultLabel, icon, keywords, kind, label })
+    ),
   },
   {
     group: 'Turn into',

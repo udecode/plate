@@ -22,6 +22,7 @@ import {
   authoredChanges,
   authoredOutcome,
   authoredRanges,
+  authoredReviewOf,
   projectAuthoredDocument,
 } from './changes';
 import { suggestions } from './draw';
@@ -87,6 +88,10 @@ export const AuthoredPlugin = definePlugin({
     ...commentTools.map((tool) => provide(agentToolFacet, tool)),
     provide(decorationFacet, suggestions),
     provide(contributionFacet, { id: 'authored.changes', value: review }),
+    provide(contributionFacet, {
+      id: 'authored.reviewOf',
+      value: authoredReviewOf,
+    }),
     provide(contributionFacet, { id: 'authored.view', value: authoredView }),
     ...(saved !== undefined
       ? [provide(contributionFacet, { id: 'authored.saved', value: saved })]

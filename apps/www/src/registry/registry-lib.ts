@@ -76,6 +76,19 @@ export const registryLib: Registry['items'] = [
     type: 'registry:lib',
   },
   {
+    dependencies: [],
+    description:
+      'Decoupled contribution-facet readers for preview mode, authored guards, active discussions, table selection, and plugin slash items.',
+    files: [
+      {
+        path: 'lib/editor-facets.ts',
+        type: 'registry:lib',
+      },
+    ],
+    name: 'editor-facets',
+    type: 'registry:lib',
+  },
+  {
     files: [{ path: 'lib/katex-stylesheet.ts', type: 'registry:lib' }],
     name: 'katex-stylesheet',
     type: 'registry:lib',

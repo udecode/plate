@@ -2,6 +2,7 @@
 
 import {
   blockOf,
+  contributionFacet,
   defineFacet,
   definePlugin,
   type Editor,
@@ -281,6 +282,11 @@ export const AIPlugin =
     build: ({ options }) => [
       provide(optionsFacet, options),
       provide(pluginStoreFacet, { initialState: CLOSED, key: 'ai' }),
+      provide(contributionFacet, {
+        id: 'ai.open',
+        pluginKey: 'ai',
+        value: aiOpen,
+      }),
       provide(lifecycleFacet, {
         key: 'ai',
         mount:

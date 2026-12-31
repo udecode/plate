@@ -50,8 +50,6 @@ import {
   textOf,
   type Transaction,
 } from 'platejs';
-import { useActiveAuthored } from 'platejs/authored/react';
-import { useActiveCommentIds } from 'platejs/comments/react';
 import {
   domEvents,
   focusEditor,
@@ -86,6 +84,7 @@ import {
   useFloatingRect,
 } from '@/registry/hooks/use-floating-rect';
 import { canEditNodeAt, isEditLocked } from '@/registry/lib/edit-guard';
+import { useHasActiveDiscussionOverlay } from '@/registry/lib/editor-facets';
 import { inlineSuggestionVariants } from '@/registry/lib/inline-suggestion';
 import {
   areAnchorInfosEqual,
@@ -821,9 +820,7 @@ export function LinkFloatingToolbar({ mounted }: SlotProps) {
   const store = getPluginStore(editor, linkUiPlugin);
   const readOnly = useEditorReadOnly();
   const ui = usePluginStore(linkUiPlugin, 'ui');
-  const activeCommentIds = useActiveCommentIds();
-  const activeSuggestion = useActiveAuthored();
-  const activeSuggestionId = activeSuggestion?.id ?? null;
+  const discussing = useHasActiveDiscussionOverlay(editor);
   const selectedLink = useEditorSelector(
     (innerEditor) => {
       const range = rangeOf(selectionOf(innerEditor));
@@ -899,8 +896,6 @@ export function LinkFloatingToolbar({ mounted }: SlotProps) {
       : geometry;
   const ownUi = ui.kind !== 'closed' && ui.editorId === editor.id;
   const formOpen = ownUi && ui.kind === 'form';
-  // An open comment or suggestion owns the text, so its link's actions wait.
-  const discussing = activeCommentIds.length > 0 || activeSuggestionId !== null;
   const open =
     !readOnly &&
     ownUi &&
