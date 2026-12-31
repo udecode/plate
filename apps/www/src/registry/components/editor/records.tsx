@@ -514,122 +514,128 @@ export function LedgerTableElement(
             />
           ) : null
         }
-      >
-        {props.children}
-        {hasSummaries && evaluation.colCount > 0 && (
-          // Table row measurement and pagination filter non-content <tr> via chrome-ignore.
-          <tr
-            {...summaryRowSurfaceProps}
-            ref={attachSummaryRowSurface}
-            className="text-xs text-muted-foreground select-none"
-            data-editor-foreign-surface="true"
-            data-editor-root-chrome-ignore="true"
-            data-ledger-summary-row="true"
-          >
-            {evaluation.summaries.map((summary, idx) => {
-              const header = evaluation.columnHeaders[summary.col];
-              const footerRows = evaluation.footerRowIndices;
-              const hasExplicitFooterFormula =
-                Boolean(footerRows && footerRows.size > 0) &&
-                [...(footerRows ?? [])].some((rowIdx) => {
-                  const footerCell = evaluation.cellByCoord.get(
-                    `${rowIdx}:${summary.col}`
-                  );
-                  return Boolean(footerCell?.isFormula);
-                });
-              const skipSum =
-                isRateLedgerColumn(header) ||
-                hasExplicitFooterFormula ||
-                (Boolean(footerRows && footerRows.size > 0) &&
-                  [...(footerRows ?? [])].every((rowIdx) => {
+        footer={
+          hasSummaries &&
+          evaluation.colCount > 0 && (
+            // Table row measurement and pagination filter non-content <tr> via chrome-ignore.
+            <tr
+              {...summaryRowSurfaceProps}
+              ref={attachSummaryRowSurface}
+              className="text-xs text-muted-foreground select-none"
+              data-editor-foreign-surface="true"
+              data-editor-root-chrome-ignore="true"
+              data-ledger-summary-row="true"
+            >
+              {evaluation.summaries.map((summary, idx) => {
+                const header = evaluation.columnHeaders[summary.col];
+                const footerRows = evaluation.footerRowIndices;
+                const hasExplicitFooterFormula =
+                  Boolean(footerRows && footerRows.size > 0) &&
+                  [...(footerRows ?? [])].some((rowIdx) => {
                     const footerCell = evaluation.cellByCoord.get(
                       `${rowIdx}:${summary.col}`
                     );
-                    return (
-                      !footerCell ||
-                      (!footerCell.isFormula &&
-                        (footerCell.value === null || footerCell.value === ''))
-                    );
-                  }));
-              const currencyCol = isEvaluatedCurrencyColumn(
-                evaluation,
-                summary.col
-              );
-              const avgLabel = summary.avg
-                ? formatLedgerDisplayValue(
-                    formatRoundedDecimal(summary.avg.value, 2),
-                    currencyCol
-                  )
-                : '-';
-              const sumLabel = summary.sum
-                ? formatLedgerDisplayValue(
-                    formatRoundedDecimal(summary.sum.value, 2),
-                    currencyCol
-                  )
-                : null;
+                    return Boolean(footerCell?.isFormula);
+                  });
+                const skipSum =
+                  isRateLedgerColumn(header) ||
+                  hasExplicitFooterFormula ||
+                  (Boolean(footerRows && footerRows.size > 0) &&
+                    [...(footerRows ?? [])].every((rowIdx) => {
+                      const footerCell = evaluation.cellByCoord.get(
+                        `${rowIdx}:${summary.col}`
+                      );
+                      return (
+                        !footerCell ||
+                        (!footerCell.isFormula &&
+                          (footerCell.value === null ||
+                            footerCell.value === ''))
+                      );
+                    }));
+                const currencyCol = isEvaluatedCurrencyColumn(
+                  evaluation,
+                  summary.col
+                );
+                const avgLabel = summary.avg
+                  ? formatLedgerDisplayValue(
+                      formatRoundedDecimal(summary.avg.value, 2),
+                      currencyCol
+                    )
+                  : '-';
+                const sumLabel = summary.sum
+                  ? formatLedgerDisplayValue(
+                      formatRoundedDecimal(summary.sum.value, 2),
+                      currencyCol
+                    )
+                  : null;
 
-              const isNumericSummary = summary.sum !== null;
+                const isNumericSummary = summary.sum !== null;
 
-              return (
-                <td
-                  key={summary.col}
-                  className={cn(
-                    'overflow-hidden border-e border-b border-border bg-muted/40 py-2 pe-[7px]! ps-2! align-middle first:border-s first:ps-[7px]! sm:pe-[9px]! sm:ps-2.5! sm:first:ps-[9px]!',
-                    isNumericSummary &&
-                      'text-right whitespace-nowrap sm:min-w-22'
-                  )}
-                >
-                  <div
+                return (
+                  <td
+                    key={summary.col}
                     className={cn(
-                      'flex min-w-0 flex-col gap-0.5',
-                      isNumericSummary && 'items-end'
+                      'overflow-hidden border-e border-b border-border bg-muted/40 py-2 pe-[7px]! ps-2! align-middle first:border-s first:ps-[7px]! sm:pe-[9px]! sm:ps-2.5! sm:first:ps-[9px]!',
+                      isNumericSummary &&
+                        'text-right whitespace-nowrap sm:min-w-22'
                     )}
                   >
-                    {sumLabel && (
-                      <div
-                        className="flex w-full min-w-0 flex-col items-end gap-0.5"
-                        title={`AVG ${avgLabel} · N=${summary.count}`}
-                      >
-                        {skipSum ? (
-                          <span className="max-w-full truncate text-xs font-medium text-foreground tabular-nums">
-                            AVG {avgLabel}
-                          </span>
-                        ) : (
-                          <>
+                    <div
+                      className={cn(
+                        'flex min-w-0 flex-col gap-0.5',
+                        isNumericSummary && 'items-end'
+                      )}
+                    >
+                      {sumLabel && (
+                        <div
+                          className="flex w-full min-w-0 flex-col items-end gap-0.5"
+                          title={`AVG ${avgLabel} · N=${summary.count}`}
+                        >
+                          {skipSum ? (
                             <span className="max-w-full truncate text-xs font-medium text-foreground tabular-nums">
-                              SUM {sumLabel}
-                            </span>
-                            <span className="hidden max-w-full truncate text-xs text-muted-foreground tabular-nums sm:inline">
                               AVG {avgLabel}
                             </span>
-                          </>
-                        )}
-                      </div>
-                    )}
-                    {idx === 0 && (
-                      <span className="inline-flex min-w-0 items-center gap-1 text-xs font-medium text-foreground">
-                        {evaluation.formulaCount > 0 ? (
-                          <>
-                            <Radical className="size-3 shrink-0 sm:size-3.5" />
-                            <span className="truncate">
-                              <span className="hidden sm:inline">Ledger (</span>
-                              {evaluation.formulaCount} fx
-                              <span className="hidden sm:inline">)</span>
+                          ) : (
+                            <>
+                              <span className="max-w-full truncate text-xs font-medium text-foreground tabular-nums">
+                                SUM {sumLabel}
+                              </span>
+                              <span className="hidden max-w-full truncate text-xs text-muted-foreground tabular-nums sm:inline">
+                                AVG {avgLabel}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      )}
+                      {idx === 0 && (
+                        <span className="inline-flex min-w-0 items-center gap-1 text-xs font-medium text-foreground">
+                          {evaluation.formulaCount > 0 ? (
+                            <>
+                              <Radical className="size-3 shrink-0 sm:size-3.5" />
+                              <span className="truncate">
+                                <span className="hidden sm:inline">
+                                  Ledger (
+                                </span>
+                                {evaluation.formulaCount} fx
+                                <span className="hidden sm:inline">)</span>
+                              </span>
+                            </>
+                          ) : (
+                            <span className="truncate text-muted-foreground">
+                              Summary
                             </span>
-                          </>
-                        ) : (
-                          <span className="truncate text-muted-foreground">
-                            Summary
-                          </span>
-                        )}
-                      </span>
-                    )}
-                  </div>
-                </td>
-              );
-            })}
-          </tr>
-        )}
+                          )}
+                        </span>
+                      )}
+                    </div>
+                  </td>
+                );
+              })}
+            </tr>
+          )
+        }
+      >
+        {props.children}
       </TableElement>
     </LedgerTableContext>
   );

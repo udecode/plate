@@ -3947,8 +3947,9 @@
     "test:partition:footnote": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:authored",
         "source-hash:partition:html",
-        "source-hash:partition:root",
+        "source-hash:partition:react",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],

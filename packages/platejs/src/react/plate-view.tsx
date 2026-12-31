@@ -77,9 +77,42 @@ function Content({ dom }: { dom: HTMLElement }) {
     },
     [dom, mounted]
   );
-  // React puts up with nothing else inside of a table.
-  const Tag = dom.localName === 'tbody' ? 'tbody' : 'span';
-  return <Tag ref={adopt} style={{ display: 'contents' }} />;
+  return <span ref={adopt} style={{ display: 'contents' }} />;
+}
+/**
+ * Draws the rows of a table right in the `<tbody>` that a component puts its `children` in. A table section holds only
+ * rows, so an element around them is not valid there.
+ */
+function Rows({ dom }: { dom: HTMLElement }) {
+  const view = useContext(ViewContext)?.mounted?.view;
+  const [host, setHost] = useState<HTMLElement | null>(null);
+  const find = useCallback((marker: HTMLElement | null) => {
+    if (marker) setHost(marker.parentElement);
+  }, []);
+  useLayoutEffect(() => {
+    if (!host || !view) return undefined;
+    const home = dom.parentElement;
+    view.slice(dom, [{ host, from: 0, to: Infinity }]);
+    // Without its rows it is a stray section beside the table.
+    dom.remove();
+    return () => {
+      home?.append(dom);
+      view.slice(dom, []);
+    };
+  }, [dom, host, view]);
+  // The marker goes away once it has shown the section, because styles count the rows.
+  return host ? null : <template ref={find} />;
+}
+const contentOf = (dom: HTMLElement) =>
+  dom.localName === 'tbody' ? <Rows dom={dom} /> : <Content dom={dom} />;
+/** The tag of the element that holds the content of a drawn node. */
+function holeTag(spec: DOMSpec): string | undefined {
+  for (const child of spec.children ?? [0]) {
+    if (child === 0) return spec.tag;
+    const tag = typeof child === 'object' ? holeTag(child) : undefined;
+    if (tag) return tag;
+  }
+  return undefined;
 }
 function matchNodeWrappers(
   wrappers: readonly NodeWrapperEntry[],
@@ -133,10 +166,10 @@ function PortalView({
   );
   let body: ReactNode = Component ? (
     <Component editor={editor} element={element} nodeKey={nodeKey}>
-      {content && <Content dom={content} />}
+      {content && contentOf(content)}
     </Component>
   ) : (
-    content && <Content dom={content} />
+    content && contentOf(content)
   );
   if (wrappers.length > 0 && isElementNode(element)) {
     for (const Wrapper of matchNodeWrappers(
@@ -346,7 +379,9 @@ function Editable({
         const box = inline ? 'span' : 'div';
         // A row of a table only holds cells, and a table only holds rows.
         const tag = /^t[dh]$/.test(drawn.tag) ? drawn.tag : box;
-        const inner = drawn.tag === 'table' ? 'tbody' : box;
+        const inner = /^(table|tbody)$/.test(holeTag(drawn) ?? '')
+          ? 'tbody'
+          : box;
         const children = isVoid ? [] : [{ tag: inner, children: [0] as const }];
         return { ...drawn, tag, children };
       },

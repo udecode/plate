@@ -37,7 +37,7 @@ Explore sibling Ink demos built on `InkPlugin`:
 
 <ComponentSource name="ink" />
 
-- `InkKit` (`ink.tsx`): wires `InkContent` with per-tool `--ink-cursor` SVG cursors and light/dark `--ink-highlight-blend` classes in `slots.wrapContent`, and mounts `InkDock` in `slots.afterEditable`.
+- `InkKit` (`ink.tsx`): wires `InkContent` with per-tool `--ink-cursor` SVG cursors and light/dark `--ink-highlight-blend` classes through `slotFacet`, and mounts `InkDock` with `slotView('afterEditable', InkDock)`.
 - `DrawToolbarButton` (`draw-toolbar-button.tsx`): one-click toolbar toggle that turns Draw on with the last tool and remembered brush preferences for that editor, disabled in read-only views and Authored Preview.
 - `InkSwitchToolbarButton` (`ink-switch-toolbar-button.tsx`): ink visibility menu with **Hide ink**, a 3-state **Addressed ink** selector (`Hide`, `Dim`, `Show`), and a confirmation-gated **Drop digitized ink** action filtered by `read.canRemoveMark`.
 - `InkDock` (`ink-dock.tsx`): out-of-flow floating bottom dock with Pen, Highlighter, Eraser, and Lasso, Okabe-Ito + adaptive `"Ink"` swatches, a custom color picker, a non-blocking width and **Finger draws** flyout, a 3-state **Dim** toggle for addressed ink, a 1-tap author-scoped **Send** trigger (shown when a host registers `registerInkSendHandler`), an optional **Approve** trigger (shown when a host registers `registerInkApproveHandler`), a collapse toggle, a Done exit button, and contextual lasso actions (count, **Send**, **Delete**, **Bring back**, and clear selection).
@@ -193,7 +193,7 @@ npm install platejs
 
 ### Add plugins
 
-Configure `InkPlugin` with `InkContent` in `slots.wrapContent`. Keep the Editable inside a positioned ancestor that holds the Editable and its margins so `InkContent` aligns over the text and side margins.
+Install `InkPlugin` and provide `InkContent` to `slotFacet`. Keep the Editable inside a positioned ancestor that holds the Editable and its margins so `InkContent` aligns over the text and side margins.
 
 ```tsx
 'use client';
@@ -209,10 +209,8 @@ export function HeadlessInkEditor() {
   const editor = useCreateEditor({
     plugins: [
       InkPlugin,
-      provide(slotFacet, {
-        component: (props: SlotProps) => <InkContent {...props} />,
-        name: 'wrapContent',
-        pluginKey: InkPlugin.key,
+      provide(slotFacet, (props: SlotProps) => <InkContent {...props} />, {
+        precedence: 'lowest',
       }),
     ],
   });
@@ -227,7 +225,7 @@ export function HeadlessInkEditor() {
 }
 ```
 
-Mount `InkDock` in `slots.afterEditable` if you want the floating dock and lasso action bar.
+Mount `InkDock` with `slotView('afterEditable', InkDock)` if you want the floating dock and lasso action bar.
 
 </Steps>
 

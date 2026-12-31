@@ -90,7 +90,7 @@ between Pageless and Paged mode preserves editor focus and caret position.
 
 ## Customize page chrome
 
-Override `slots.wrapContent` with `PaginationContent` to customize page sheets,
+Provide `PaginationContent` to `slotFacet` to customize page sheets,
 headers, and footers:
 
 ```tsx title="pagination-kit.tsx" showLineNumbers
@@ -105,24 +105,20 @@ import type { SlotProps } from 'platejs/react';
 
 export const PaginationKit = [
   PaginationPlugin,
-  provide(slotFacet, {
-    component: (props: SlotProps) => (
-      <PaginationContent
-        {...props}
-        renderFooter={({ page, pageCount, sectionIndex, sectionPageIndex }) => (
-          <div className="flex h-full items-center justify-end px-12 text-xs text-muted-foreground">
-            Section {sectionIndex + 1} (p. {sectionPageIndex + 1}) - Page{' '}
-            {page.index + 1} of {pageCount}
-          </div>
-        )}
-        renderPage={() => (
-          <div className="h-full w-full rounded-sm bg-background shadow-sm ring-1 ring-border" />
-        )}
-      />
-    ),
-    name: 'wrapContent',
-    pluginKey: PaginationPlugin.key,
-  }),
+  provide(slotFacet, (props: SlotProps) => (
+    <PaginationContent
+      {...props}
+      renderFooter={({ page, pageCount, sectionIndex, sectionPageIndex }) => (
+        <div className="flex h-full items-center justify-end px-12 text-xs text-muted-foreground">
+          Section {sectionIndex + 1} (p. {sectionPageIndex + 1}) - Page{' '}
+          {page.index + 1} of {pageCount}
+        </div>
+      )}
+      renderPage={() => (
+        <div className="h-full w-full rounded-sm bg-background shadow-sm ring-1 ring-border" />
+      )}
+    />
+  )),
 ];
 ```
 
@@ -405,7 +401,7 @@ measurement activates after hydration without swapping the editable DOM node.
 
 - `PaginationPlugin`: plugin installing `layout.page` state, view toggles, and
   default `PaginationContent` wrapper.
-- `PaginationContent`: `slots.wrapContent` component accepting `renderPage`,
+- `PaginationContent`: `slotFacet` component accepting `renderPage`,
   `renderHeader`, `renderFooter`, `renderFootnotes`, `flow`, `budget`, `page`,
   `matchRoot`, `enabled`, `fitToContainer`, `className`, and `style`. Set
   `fitToContainer` as a static mount-time prop to scale paged sheets to narrow

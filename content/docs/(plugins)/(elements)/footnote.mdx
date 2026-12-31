@@ -95,18 +95,15 @@ const editor = createEditor({
 Mount `FootnoteCombobox` in the plugin's `afterEditable` slot to open the picker when the reader types `[^`:
 
 ```tsx
-import { createEditor, FootnotePlugin, provide, slotFacet } from 'platejs';
+import { createEditor, FootnotePlugin } from 'platejs';
+import { slotView } from 'platejs/react';
 
 import { FootnoteCombobox } from '@/components/editor/footnote';
 
 createEditor({
   plugins: [
     FootnotePlugin,
-    provide(slotFacet, {
-      component: FootnoteCombobox,
-      name: 'afterEditable',
-      pluginKey: FootnotePlugin.key,
-    }),
+    slotView('afterEditable', FootnoteCombobox),
   ],
 });
 ```
@@ -326,7 +323,9 @@ definitions.
 
 ### Paged page-bottom footnotes and inline lenses
 
-When paired with [Pagination](/docs/pagination), `FootnotePlugin` automatically projects each page's cited footnote definitions into an editable `PagedFootnotesBand` above that page's footer while keeping the stored root-level endmatter schema untouched. Use `createPageFootnotesLens` from `platejs` to mount a writable bidirectional `EditorLens` for one or more footnote refs in custom surfaces such as floating popovers or Tufte margin sidenotes (`TufteSidenoteLayout`).
+When paired with [Pagination](/docs/pagination), `FootnotePlugin` automatically projects each page's cited footnote definitions into an editable `PagedFootnotesBand` above that page's footer while keeping the stored root-level endmatter schema untouched. While the caret is in a band, the selection and every edit stay in that footnote, so blocks that the band does not show are never changed. The caret moves with a footnote that goes to another page, and `Escape` returns to its reference.
+
+Use `createPageFootnotesLens` from `platejs` to mount a writable bidirectional `EditorLens` for one or more footnote refs in custom surfaces such as floating popovers or Tufte margin sidenotes (`TufteSidenoteLayout`).
 
 ### Customize rendering
 

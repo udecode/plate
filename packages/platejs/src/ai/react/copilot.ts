@@ -29,7 +29,7 @@ import {
 import { sameJson } from '../../core/json';
 import { childBeside, plainText, widthOfAll } from '../../core/read';
 import { caretAt, flat } from '../../core/rewrite';
-import { isEditorFocused, mountsOf } from '../../dom';
+import { isEditorFocused, type Mounted, mountsOf } from '../../dom';
 import { inlineScanner, type SpanKind } from '../../markdown/grammar/inline';
 import { references } from '../../markdown/grammar/text';
 import { cleanText } from '../content';
@@ -486,6 +486,10 @@ interface Request {
   source: string;
 }
 
+/** Whether a view takes input. Its element says so before React has drawn it. */
+export const takesInput = ({ host }: Mounted): boolean =>
+  !host.matches('[aria-disabled=true],[contenteditable=false]');
+
 const caretOf = ({ selection }: EditorState): Point | null => {
   const range = rangeOf(selection);
   return range && isCollapsed(range) ? range.focus : null;
@@ -600,7 +604,7 @@ function start(editor: Editor) {
     return (
       controllers.get(editor) === self &&
       !editor.readOnly &&
-      (!hasView || all.some(({ host }) => host.ariaReadOnly !== 'true')) &&
+      (!hasView || all.some(takesInput)) &&
       !isTaken(editor)
     );
   };
@@ -779,14 +783,23 @@ function start(editor: Editor) {
       const ghost = follow(held, state);
       return ghost?.nodes.length ? point(ghost.pos, ghost.root) : null;
     },
-    /** An input method writes into the page itself, so the page has to stay as it is until it is done. */
+    /** Nothing is completed while an input method writes. */
     compose(isOn: boolean): void {
       isComposing = isOn;
-      if (!isOn) hold(null);
-      else {
-        endRequest();
-        held = { ghost: null, state: editor.state };
-      }
+      stop();
+    },
+    /** A view goes away or is turned off. What no other view shows ends with it. */
+    leave(mounted: Mounted): void {
+      const at = held.ghost ?? caretOf(editor.state);
+      const isShown =
+        at &&
+        views().some(
+          (each) =>
+            each !== mounted &&
+            takesInput(each) &&
+            each.view.toDOM(point(at.pos, at.root))
+        );
+      if (!isShown) stop();
     },
     onCommit(receipt: Receipt): void {
       const { effects, origin } = receipt.change;

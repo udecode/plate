@@ -198,7 +198,7 @@ npm install platejs
 
 ```tsx
 import { createEditor } from 'platejs';
-import { nodeView } from 'platejs/react';
+import { nodeView, slotView } from 'platejs/react';
 import { TableCellPlugin, TablePlugin, TableRowPlugin } from 'platejs/table';
 
 import { DndKit } from '@/components/editor/dnd';
@@ -208,7 +208,6 @@ import {
   TableElement,
   TableRowElement,
 } from '@/components/editor/table';
-import { provide, slotFacet } from 'platejs';
 
 const editor = createEditor({
   plugins: [
@@ -222,11 +221,7 @@ const editor = createEditor({
       },
     }),
     nodeView({ component: TableElement, type: TablePlugin.key }),
-    provide(slotFacet, {
-      component: TableActiveOverlay,
-      name: 'afterEditable',
-      pluginKey: TablePlugin.key,
-    }),
+    slotView('afterEditable', TableActiveOverlay),
     TableRowPlugin,
     nodeView({ component: TableRowElement, type: TableRowPlugin.key }),
     TableCellPlugin,

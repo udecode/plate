@@ -125,6 +125,8 @@ export {
   reviewFacet,
   type ReviewSource,
   type ShortcutContext,
+  type SlotComponent,
+  type SlotComponentProps,
   slotFacet,
   transferFacet,
   type TransferRule,

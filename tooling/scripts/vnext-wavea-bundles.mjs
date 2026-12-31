@@ -102,15 +102,15 @@ const waveAEntries = [
   },
   {
     name: 'historyLinear',
-    code: `import { HistoryPlugin } from './history/history-plugin.ts'; export { HistoryPlugin };`,
+    code: `import { HistoryPlugin } from './history/index.ts'; export { HistoryPlugin };`,
   },
   {
     name: 'domMin',
-    code: `import { createEditor, compilePlugins } from './core/index.ts'; import { mountEditor } from './dom/index.ts'; import { HistoryPlugin } from './history/history-plugin.ts'; export { createEditor, compilePlugins, mountEditor, HistoryPlugin };`,
+    code: `import { createEditor, compilePlugins } from './core/index.ts'; import { mountEditor } from './dom/index.ts'; import { HistoryPlugin } from './history/index.ts'; export { createEditor, compilePlugins, mountEditor, HistoryPlugin };`,
   },
   {
     name: 'reactMinPeer',
-    code: `import { createEditor, compilePlugins } from './core/index.ts'; import { mountEditor } from './dom/index.ts'; import { Plate, PlateView } from './react/index.ts'; import { HistoryPlugin } from './history/history-plugin.ts'; export { createEditor, compilePlugins, mountEditor, Plate, PlateView, HistoryPlugin };`,
+    code: `import { createEditor, compilePlugins } from './core/index.ts'; import { mountEditor } from './dom/index.ts'; import { Plate, PlateView } from './react/index.ts'; import { HistoryPlugin } from './history/index.ts'; export { createEditor, compilePlugins, mountEditor, Plate, PlateView, HistoryPlugin };`,
     external: ['react', 'react-dom', 'react/jsx-runtime'],
   },
   {

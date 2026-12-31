@@ -112,12 +112,12 @@ the closing-colon shortcode input rule.
 
 ```tsx
 import { createEditor } from 'platejs';
+import { slotView } from 'platejs/react';
 
 import { EmojiCombobox, EmojiPlugin } from '@/components/editor/emoji';
-import { provide, slotFacet } from 'platejs';
 
 export const editor = createEditor({
-  plugins: [EmojiPlugin, provide(slotFacet, { component: EmojiCombobox, name: 'afterEditable', pluginKey: EmojiPlugin.key })],
+  plugins: [EmojiPlugin, slotView('afterEditable', EmojiCombobox)],
 });
 ```
 

@@ -11,6 +11,7 @@ import type { Decoration, InputIntent, ViewHooks } from '../kernel/view/types';
 import type { Editor } from './editor';
 import { defineFacet, type FacetNode, provide } from './facet';
 import type { Keymap, KeymapEntry, Shortcut } from './keymap';
+import type { MountedHost } from './mounted';
 import type { CompiledPlugins, PluginExtras } from './plugin';
 import type {
   ElementNode,
@@ -403,10 +404,24 @@ export const componentFacet =
         ),
       ])
   );
+/** Props passed to a `SlotComponent` around the view of an editor. */
+export interface SlotComponentProps {
+  readonly children?: unknown;
+  readonly editor: Editor;
+  /** The view, or null while it is not on the page. */
+  readonly mounted: MountedHost | null;
+}
+/** Function or class component that a view renders around itself. */
+export type SlotComponent =
+  | {
+      // A method lets a component narrow its props to the types of its own renderer.
+      render(props: SlotComponentProps): unknown;
+    }['render']
+  | (new (props: never) => unknown);
 /** Components around the view of an editor, the outermost first. Each gets what is inside of it as `children`. */
 export const slotFacet =
   /*#__PURE__*/
-  defineFacet<unknown>('slot');
+  defineFacet<SlotComponent>('slot');
 /** React render hook entry injecting dynamic attributes onto an element type. */
 export interface ReactRenderEntry {
   readonly type: string;

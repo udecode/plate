@@ -87,12 +87,11 @@ npm install platejs
 
 ### Add plugins
 
-Mount the popup in the plugin's `afterEditable` slot:
+Mount the popup in the `afterEditable` slot:
 
 ```tsx
-import { MentionPlugin, provide, slotFacet } from 'platejs';
-import { createEditor } from 'platejs';
-import { nodeView } from 'platejs/react';
+import { createEditor, MentionPlugin } from 'platejs';
+import { nodeView, slotView } from 'platejs/react';
 
 import {
   MentionCombobox,
@@ -103,8 +102,8 @@ export const editor = createEditor({
   plugins: [
     MentionPlugin,
     nodeView({ component: MentionElement, type: MentionPlugin.key }),
-        provide(slotFacet, { component: MentionCombobox, name: 'afterEditable', pluginKey: MentionPlugin.key })
-    ],
+    slotView('afterEditable', MentionCombobox),
+  ],
 });
 ```
 

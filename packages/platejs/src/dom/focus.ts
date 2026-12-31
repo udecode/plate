@@ -1,7 +1,6 @@
-import { directionOf } from '../core/draw';
 import type { Editor } from '../core/editor';
 import { type MountedHost, mountedRegistry } from '../core/mounted';
-import { ends, innerText, point, span, textblockAt } from '../core/read';
+import { ends, point, span, textblockAt } from '../core/read';
 import { selectionRoot } from '../core/tree-selection';
 import type { NodeKey, Point, Span } from '../core/types';
 import { getActiveElement } from './active';
@@ -23,13 +22,27 @@ export interface ViewChoice {
 }
 const hasFocus = ({ host }: Mounted) =>
   getActiveElement(host.ownerDocument) === host;
-/** The view of a root. The one with the focus comes first, then the one that was mounted last. */
+const caretOf = ({ doc, selection }: Editor): Point | undefined => {
+  if (selection?.kind === 'text') return selection.range.focus;
+  const [key] = selection?.kind === 'node' ? selection.keys : [];
+  return key && doc.node(key)?.at;
+};
+/**
+ * The view of a root. The one with the focus comes first, then the last one that draws the caret, since a view can leave
+ * out most of the document, then the one that was mounted last.
+ */
 export function mountedOf(
   editor: Editor,
   { root }: ViewChoice = {}
 ): Mounted | null {
   const views = [...mountsOf(editor)].filter((each) => each.root === root);
-  return views.find(hasFocus) ?? views.at(-1) ?? null;
+  const at = views.length > 1 ? caretOf(editor) : undefined;
+  return (
+    views.find(hasFocus) ??
+    (at && views.findLast(({ view }) => view.toDOM(at))) ??
+    views.at(-1) ??
+    null
+  );
 }
 /** The element that an editor is mounted in, or null when it is not on the page. */
 export const getEditableElement = (
@@ -65,13 +78,7 @@ export function scrollEditorIntoView(
   editor: Editor,
   at?: Point
 ): Promise<boolean> {
-  const { selection, doc } = editor;
-  const [key] = selection?.kind === 'node' ? selection.keys : [];
-  const target =
-    at ??
-    (selection?.kind === 'text'
-      ? selection.range.focus
-      : key && doc.node(key)?.at);
+  const target = at ?? caretOf(editor);
   const mounted = target && mountedOf(editor, { root: target.root });
   return mounted ? mounted.view.reveal(target) : Promise.resolve(false);
 }
@@ -95,42 +102,46 @@ export function resolveDOMNode(
 const edgeOf = (box: DOMRect, isLeft: boolean) =>
   new DOMRect(isLeft ? box.left : box.right, box.top, 0, box.height);
 /**
- * The box of a caret. Browsers have none in an empty line, WebKit has none at the end of a block that reads from the
- * right, and Firefox puts one after a line break on the line before it. There it comes from the text around it.
+ * The box of a caret. Browsers have none in an empty block, WebKit has none at the end of a block that reads from the
+ * right, and Firefox puts one after a line break on the line before it. There it comes from the page around it.
+ * `isWhole` also counts what a scroller hides of it.
  */
-function caretBox({ editor, root, view }: Mounted, pos: number) {
-  const boxes = (from: number, to = pos) => view.rects(span(from, to, root));
-  const block = textblockAt(editor.state, point(pos, root));
-  const [node] = view.toDOM(point(pos, root)) ?? [];
+export function caretBox(
+  { editor, host, root, view }: Mounted,
+  pos: number,
+  isWhole = false
+): DOMRect | undefined {
+  const at = point(pos, root);
+  const [own] = view.rects(span(pos, pos, root));
+  const block = textblockAt(editor.state, at);
+  const [node, offset = 0] = view.toDOM(at) ?? [];
   const el = node?.nodeType === 1 ? (node as Element) : node?.parentElement;
-  if (!block || !el) return boxes(pos)[0];
-  const style = getComputedStyle(el);
-  const text = innerText(editor.state, block);
-  const at = pos - block.start;
-  const isRtl = (from: number, to: number) =>
-    (directionOf({ text: text.slice(from, to) }) ?? style.direction) === 'rtl';
-  const isLineStart = text[at - 1] === '\n';
-  if (!isLineStart) {
-    const [box] = boxes(pos);
-    if (box) return box;
-    for (let index = at - 1; index >= 0; index -= 1) {
-      const last = boxes(block.start + index).at(-1);
-      if (last) return edgeOf(last, isRtl(index, at));
-    }
-  }
-  const [next] = at < text.length ? boxes(pos, pos + 1) : [];
-  if (next) return edgeOf(next, !isRtl(at, at + 1));
-  const around = el.getBoundingClientRect();
-  const above = isLineStart && boxes(pos - 1).at(-1);
-  if (!above) return around;
-  const px = (value: string) => Number.parseFloat(value) || 0;
-  return new DOMRect(
-    style.direction === 'rtl'
-      ? around.right - px(style.paddingRight)
-      : around.left + px(style.paddingLeft),
-    above.top + (px(style.lineHeight) || above.height),
-    0,
-    above.height
+  if (!block || !node || !el) return own;
+  const boxesOf = (...[from, start, to, end]: [Node, number, Node, number]) => {
+    const range = host.ownerDocument.createRange();
+    range.setStart(from, start);
+    range.setEnd(to, end);
+    return [...range.getClientRects()];
+  };
+  const boxes = (from: number, to = pos): readonly DOMRect[] => {
+    if (!isWhole) return view.rects(span(from, to, root));
+    const start = view.toDOM(point(from, root));
+    const end = view.toDOM(point(to, root, -1));
+    return start && end ? boxesOf(...start, ...end) : [];
+  };
+  const isRtl = getComputedStyle(el).direction === 'rtl';
+  // Something always follows a line break on the page, if only another one that keeps the last line open.
+  const isLineStart = (node as Partial<Text>).data?.[offset - 1] === '\n';
+  const next = isLineStart
+    ? boxesOf(node, offset, node, offset + 1)[0]
+    : pos < block.end && boxes(pos, pos + 1)[0];
+  // The last letter, or what is before the end of a link.
+  const last =
+    boxes(Math.max(pos - 1, block.start)).at(-1) ?? boxes(block.start).at(-1);
+  return (
+    (!isLineStart && (boxes(pos)[0] ?? (last && edgeOf(last, isRtl)))) ||
+    (next && edgeOf(next, !isRtl)) ||
+    el.getBoundingClientRect()
   );
 }
 /** The box around a range on the screen, or that of a caret. Null when none of it is on the page. */

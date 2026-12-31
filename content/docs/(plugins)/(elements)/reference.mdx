@@ -36,7 +36,7 @@ Typing `[[` opens an inline popup that searches workspace documents and blocks. 
 
 ### Add the kit
 
-`ReferenceKit` composes `ReferencePlugin` with `nodeView` for `ReferenceElement` and a `slotFacet` provision for the `ReferenceCombobox` (`[[`) slot. Wrap your editor and `BacklinksPanel` in `ReferenceWorkspaceProvider`.
+`ReferenceKit` composes `ReferencePlugin` with `nodeView` for `ReferenceElement` and `slotView` for the `ReferenceCombobox` (`[[`) slot. Wrap your editor and `BacklinksPanel` in `ReferenceWorkspaceProvider`.
 
 <ComponentSource name="reference" />
 
@@ -69,7 +69,7 @@ export const editor = createEditor({
 |-------|-------|--------------|
 | `platejs/labs/reference` | Package | Exports `ReferencePlugin`, `extractDocumentReferences`, `evaluateReferenceDrift`, and reference TypeScript contracts. |
 | `platejs/react` | Package | Exports `useCombobox`, which opens the `[[` popup on typed input. |
-| `reference` | Registry UI | Pairs `ReferencePlugin` with `nodeView` and `slotFacet`, and owns `ReferenceWorkspaceProvider`, `ReferenceElement`, `ReferenceCombobox`, `BacklinksPanel`, and `ReferenceKit`. |
+| `reference` | Registry UI | Pairs `ReferencePlugin` with `nodeView` and `slotView`, and owns `ReferenceWorkspaceProvider`, `ReferenceElement`, `ReferenceCombobox`, `BacklinksPanel`, and `ReferenceKit`. |
 | `reference-static` | Registry UI | Configures `ReferencePlugin` with `ReferenceElementStatic` in `BaseReferenceKit`. |
 | `platejs/markdown` | Package | Serializes references as `ref:` links at priority `11` and parses them back alongside mentions and ordinary links. |
 
@@ -88,13 +88,12 @@ npm install platejs
 ```tsx
 import { ReferencePlugin as CoreReferencePlugin } from 'platejs/labs/reference';
 import { createEditor } from 'platejs';
-import { nodeView } from 'platejs/react';
+import { nodeView, slotView } from 'platejs/react';
 
 import {
   ReferenceCombobox,
   ReferenceElement,
 } from '@/components/editor/reference';
-import { provide, slotFacet } from 'platejs';
 
 const ReferencePlugin = CoreReferencePlugin;
 
@@ -102,8 +101,8 @@ export const editor = createEditor({
   plugins: [
     ReferencePlugin,
     nodeView({ component: ReferenceElement, type: ReferencePlugin.key }),
-        provide(slotFacet, { component: ReferenceCombobox, name: 'afterEditable', pluginKey: ReferencePlugin.key })
-    ],
+    slotView('afterEditable', ReferenceCombobox),
+  ],
 });
 ```
 

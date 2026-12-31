@@ -95,7 +95,7 @@ editor.update((tx) => {
 ```tsx title="components/editor/format-mention-kit.tsx" showLineNumbers
 'use client';
 
-import { MentionPlugin, provide, slotFacet } from 'platejs';
+import { MentionPlugin } from 'platejs';
 import type { SlotProps } from 'platejs/react';
 
 import {
@@ -103,7 +103,7 @@ import {
   createDropdownMentionSource,
 } from '@/components/editor/format-blocks';
 import { MentionCombobox, MentionElement } from '@/components/editor/mention';
-import { nodeView } from 'platejs/react';
+import { nodeView, slotView } from 'platejs/react';
 
 const SOURCES = [
   createDropdownMentionSource(),
@@ -117,11 +117,7 @@ function FormatMentionCombobox(props: SlotProps) {
 export const FormatMentionKit = [
   MentionPlugin,
   nodeView({ component: MentionElement, type: MentionPlugin.key }),
-  provide(slotFacet, {
-    component: FormatMentionCombobox,
-    name: 'afterEditable',
-    pluginKey: MentionPlugin.key,
-  }),
+  slotView('afterEditable', FormatMentionCombobox),
 ];
 ```
 

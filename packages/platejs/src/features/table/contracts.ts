@@ -26,10 +26,10 @@ export interface TableMapContract {
   readonly width: number;
 }
 
-/** Decoupled table extension slot kinds contributed via `slotFacet` without eager imports. */
+/** Decoupled table extension slot kinds contributed via `contributionFacet` without eager imports. */
 export type TableSlotExtensionKind = 'authored' | 'dnd' | 'lock' | 'toolbar';
 
-/** Contribution payload bound to one of the four decoupled table `slotFacet` tokens. */
+/** Contribution payload bound to one of the four decoupled table `contributionFacet` tokens. */
 export interface TableSlotExtension {
   readonly allowWrite?: (tableKey: NodeKey) => boolean;
   readonly kind: TableSlotExtensionKind;
@@ -40,7 +40,7 @@ export interface TableSlotExtension {
   }) => unknown;
 }
 
-/** Frozen `slotFacet` token helper binding an optional table extension without eager coupling. */
+/** Frozen `contributionFacet` token helper binding an optional table extension without eager coupling. */
 export interface TableSlotToken<TKind extends TableSlotExtensionKind> {
   readonly kind: TKind;
   readonly of: (
@@ -66,22 +66,22 @@ const makeTableSlotToken = <TKind extends TableSlotExtensionKind>(
   });
 };
 
-/** Decoupled `slotFacet` extension token for optional table lock policies and indicators. */
+/** Decoupled `contributionFacet` extension token for optional table lock policies and indicators. */
 export const tableLockSlot =
   /*#__PURE__*/
   makeTableSlotToken('lock');
 
-/** Decoupled `slotFacet` extension token for optional table authored-change review hooks. */
+/** Decoupled `contributionFacet` extension token for optional table authored-change review hooks. */
 export const tableAuthoredSlot =
   /*#__PURE__*/
   makeTableSlotToken('authored');
 
-/** Decoupled `slotFacet` extension token for optional table row/column drag-and-drop handles. */
+/** Decoupled `contributionFacet` extension token for optional table row/column drag-and-drop handles. */
 export const tableDndSlot =
   /*#__PURE__*/
   makeTableSlotToken('dnd');
 
-/** Decoupled `slotFacet` extension token for optional table floating toolbar controls. */
+/** Decoupled `contributionFacet` extension token for optional table floating toolbar controls. */
 export const tableToolbarSlot =
   /*#__PURE__*/
   makeTableSlotToken('toolbar');

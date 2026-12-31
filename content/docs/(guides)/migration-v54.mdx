@@ -254,7 +254,7 @@ export const BadgePlugin = definePlugin({
 | `useEditorRef` | `useEditor()` (`platejs/react`) | Stable editor instance reference |
 | `useEditorState` | `useEditorSelector((editor) => ...)` (`platejs/react`) | Subscribes only to the derived slice |
 | `usePluginOption` / `usePluginOptions` / `useEditorPlugin` | `usePluginStore`, `useViewStore`, `pluginOptions`, `getPluginStore`, `getPluginViewStore` | Explicit document-scoped vs view-scoped stores |
-| `withHOC` | `provide(slotFacet, { name: 'wrapRoot', component, pluginKey })` | Wraps the editor root without HOC chains |
+| `withHOC` | `slotView('wrapRoot', Component)` (`platejs/react`) | Wraps the editor root without HOC chains |
 | `useEditorVersion` / word count walks | `useDocumentStats()` (`platejs/react`) | Incremental word, character, and block counts |
 
 Minimal v54 React editor shell:
@@ -356,7 +356,7 @@ Before and after read and write migration:
 ### Feature subsystem notes
 
 - **Combobox, mentions, and slash commands:** v54 replaces temporary `mention_input` / `slash_input` elements and `useComboboxInput` with a text-over-editor combobox model. Drive custom popovers with `useCombobox`, `openComboboxTrigger`, and `getActiveCombobox` from `platejs/react` (or reinstall `@plate/inline-combobox`, `@plate/mention`, and `@plate/slash`).
-- **Classic nested lists (`@platejs/list-classic`):** v54 replaces nested `ul`/`ol`/`li`/`lic` trees with flat blocks carrying `listType` (`'bulleted' | 'numbered' | 'task'`) and `indent` owned by `ListPlugin` + `IndentPlugin`. Replace `unwrapList` / `useListToolbarButton*` with `listToggle`, `indentIncrease`, and `indentDecrease`. To customize list markers, provide a `wrapNodeChildren` slot via `slotFacet` alongside `listMarker` instead of `validLiChildrenTypes`.
+- **Classic nested lists (`@platejs/list-classic`):** v54 replaces nested `ul`/`ol`/`li`/`lic` trees with flat blocks carrying `listType` (`'bulleted' | 'numbered' | 'task'`) and `indent` owned by `ListPlugin` + `IndentPlugin`. Replace `unwrapList` / `useListToolbarButton*` with `listToggle`, `indentIncrease`, and `indentDecrease`. To customize list markers, provide a wrapper via `nodeWrapperFacet` alongside `listMarker` instead of `validLiChildrenTypes`.
 - **Code blocks and math:** `codeBlock` stores a single `\n`-joined text child and `language` (not `code_line` children or `lang`). Configure syntax highlighting via `CodeHighlightPlugin.configure({ lowlight })` instead of passing `lowlight` to `CodeBlockPlugin`. Equations rename `texExpression` to `latex`.
 - **Custom format codecs and test hyperscript:** Register custom Markdown/HTML/DOCX/plain-text codecs inside `definePlugin({ build })` with `markdownRule(key, codec, isMark?)`, `htmlRule(key, codec, isMark?)`, `docxRule(key, codec, isMark?)`, and `plainTextRule(key, codec, isMark?)` from `platejs`. For v53 `jsx` test fixtures (`hp`, `hh1`, `htable`, `himg`), import `jsx` directly from `platejs/test` or register custom tags via `createHyperscript({ elements, creators })` from `platejs/test`.
 

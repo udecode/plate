@@ -119,7 +119,7 @@ const nest = (outer: DOMSpec, inner: DOMSpec): DOMSpec => ({
 
 const RTL = /[\u0590-\u08FF\u200F\uFB1D-\uFDFF\uFE70-\uFEFC]/;
 /** The direction of a text by its first letter. Without one it is that of the page. */
-export function directionOf(node: NodeJSON): 'ltr' | 'rtl' | undefined {
+function directionOf(node: NodeJSON): 'ltr' | 'rtl' | undefined {
   if (!isElementNode(node)) {
     const letter = /[\p{L}\u061C\u200E\u200F]/u.exec(node.text)?.[0];
     if (!letter) return undefined;

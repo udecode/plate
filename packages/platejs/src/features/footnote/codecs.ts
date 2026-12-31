@@ -15,49 +15,53 @@ import {
   isNonBlankFootnoteRef,
 } from './model';
 
-interface HtmlChildNodeLike {
-  readonly childNodes?: ArrayLike<HtmlChildNodeLike>;
-  readonly nextSibling: HtmlChildNodeLike | null;
+interface HtmlNodeLike {
+  readonly childNodes?: ArrayLike<HtmlNodeLike>;
+  readonly nextSibling: HtmlNodeLike | null;
   readonly nodeType: number;
-  readonly previousSibling: HtmlChildNodeLike | null;
-  remove: () => void;
+  readonly previousSibling: HtmlNodeLike | null;
+  remove(): void;
   textContent: string | null;
 }
 
-interface HtmlElementLike extends HtmlChildNodeLike {
-  append: (...nodes: HtmlChildNodeLike[]) => void;
+interface HtmlElementLike extends HtmlNodeLike {
+  append(...nodes: HtmlNodeLike[]): void;
   readonly children: ArrayLike<HtmlElementLike>;
-  getAttribute: (name: string) => string | null;
-  hasAttribute: (name: string) => boolean;
+  getAttribute(name: string): string | null;
+  hasAttribute(name: string): boolean;
   id: string;
-  readonly lastChild: HtmlChildNodeLike | null;
-  matches: (selector: string) => boolean;
-  querySelector: (selector: string) => HtmlElementLike | null;
-  querySelectorAll: (selector: string) => ArrayLike<HtmlElementLike>;
-  removeAttribute: (name: string) => void;
-  replaceWith: (...nodes: HtmlChildNodeLike[]) => void;
-  setAttribute: (name: string, value: string) => void;
+  readonly lastChild: HtmlNodeLike | null;
+  matches(selector: string): boolean;
+  querySelector(selector: string): HtmlElementLike | null;
+  querySelectorAll(selector: string): ArrayLike<HtmlElementLike>;
+  removeAttribute(name: string): void;
+  replaceWith(...nodes: HtmlNodeLike[]): void;
+  setAttribute(name: string, value: string): void;
   readonly tagName: string;
 }
 
 interface HtmlDocumentLike {
-  readonly body: HtmlElementLike | null;
-  createElement: (tagName: string) => HtmlElementLike;
-  getElementById: (id: string) => HtmlElementLike | null;
-  querySelectorAll: (selector: string) => ArrayLike<HtmlElementLike>;
+  createElement(tagName: string): HtmlElementLike;
+  getElementById(id: string): HtmlElementLike | null;
+  querySelectorAll(selector: string): ArrayLike<HtmlElementLike>;
 }
+
+const WS_ONLY_HTML_RE = /^[ \t\r\n\u00A0]*$/u;
+const all = (root: Pick<HtmlDocumentLike, 'querySelectorAll'>, sel: string) =>
+  Array.from(root.querySelectorAll(sel));
+
+const isFnFragment = (fragment: string | undefined): fragment is string =>
+  !!fragment &&
+  (fragment.startsWith('fn-') || fragment.startsWith('user-content-fn-'));
 
 function getGithubFootnoteElement(
   doc: HtmlDocumentLike,
   href: string | null
 ): HtmlElementLike | null {
-  if (!href) return null;
-  const hash = href.indexOf('#');
-  if (hash === -1) return null;
+  const hash = href?.indexOf('#') ?? -1;
+  if (!href || hash === -1) return null;
   const fragment = href.slice(hash + 1);
-  if (!fragment.startsWith('fn-') && !fragment.startsWith('user-content-fn-')) {
-    return null;
-  }
+  if (!isFnFragment(fragment)) return null;
   const fragments = [fragment];
   try {
     const decoded = decodeURIComponent(fragment);
@@ -66,21 +70,16 @@ function getGithubFootnoteElement(
     // Malformed escape can still match literal id.
   }
   for (const id of fragments) {
-    const target =
-      doc.getElementById(id) ??
-      doc.getElementById(
-        id.startsWith('user-content-')
-          ? id.slice('user-content-'.length)
-          : `user-content-${id}`
-      );
+    const alt = id.startsWith('user-content-')
+      ? id.slice('user-content-'.length)
+      : `user-content-${id}`;
+    const target = doc.getElementById(id) ?? doc.getElementById(alt);
     if (target) return target;
   }
   return null;
 }
 
-const WS_ONLY_HTML_RE = /^[ \t\r\n\u00A0]*$/u;
-
-const isWhitespaceOnlyHtmlNode = (node: HtmlChildNodeLike): boolean =>
+const isWsHtmlNode = (node: HtmlNodeLike): boolean =>
   node.nodeType === 8 ||
   (node.nodeType === 3 && WS_ONLY_HTML_RE.test(node.textContent ?? '')) ||
   (node.nodeType === 1 &&
@@ -89,12 +88,12 @@ const isWhitespaceOnlyHtmlNode = (node: HtmlChildNodeLike): boolean =>
     WS_ONLY_HTML_RE.test(node.textContent ?? ''));
 
 function trimBackrefWhitespace(
-  previous: HtmlChildNodeLike | null,
-  next: HtmlChildNodeLike | null
+  previous: HtmlNodeLike | null,
+  next: HtmlNodeLike | null
 ): void {
   let trailing: 'chain' | 'final' | false = 'final';
   for (let cur = next; cur; cur = cur.nextSibling) {
-    if (isWhitespaceOnlyHtmlNode(cur)) continue;
+    if (isWsHtmlNode(cur)) continue;
     trailing =
       cur.nodeType === 1 &&
       (cur as HtmlElementLike).matches('[data-footnote-backref]')
@@ -105,7 +104,7 @@ function trimBackrefWhitespace(
   if (!trailing) return;
 
   let cur = previous;
-  while (cur && isWhitespaceOnlyHtmlNode(cur)) {
+  while (cur && isWsHtmlNode(cur)) {
     const prev = cur.previousSibling;
     if (cur.nodeType !== 8) cur.remove();
     cur = prev;
@@ -134,9 +133,7 @@ function trimBackrefWhitespace(
   if (trailing === 'final') {
     for (let cursor = next; cursor;) {
       const following = cursor.nextSibling;
-      if (cursor.nodeType !== 8 && isWhitespaceOnlyHtmlNode(cursor)) {
-        cursor.remove();
-      }
+      if (cursor.nodeType !== 8 && isWsHtmlNode(cursor)) cursor.remove();
       cursor = following;
     }
   }
@@ -146,17 +143,13 @@ function prepareFootnotes({
   document: doc,
 }: Readonly<{ document: HtmlDocumentLike }>): void {
   const labels = new Map<HtmlElementLike, string>();
-  for (const anchor of Array.from(
-    doc.querySelectorAll('a[data-footnote-ref]')
-  )) {
+  for (const anchor of all(doc, 'a[data-footnote-ref]')) {
     const target = getGithubFootnoteElement(doc, anchor.getAttribute('href'));
     const label = anchor.textContent?.trim();
     if (target && label && !labels.has(target)) labels.set(target, label);
   }
   const used = new Set<string>();
-  for (const section of Array.from(
-    doc.querySelectorAll('section[data-footnotes]')
-  )) {
+  for (const section of all(doc, 'section[data-footnotes]')) {
     const definitions: HtmlElementLike[] = [];
     for (const list of Array.from(section.children)) {
       if (list.tagName !== 'OL') continue;
@@ -177,19 +170,16 @@ function prepareFootnotes({
     }
     section.replaceWith(...definitions);
   }
-  for (const def of Array.from(
-    doc.querySelectorAll('div[data-editor-html-footnote-definition]')
-  )) {
+  for (const def of all(doc, 'div[data-editor-html-footnote-definition]')) {
     if (
       def.querySelector('[data-editor-footnote-body]') &&
       !def.querySelector('[data-editor-html-footnote-chrome="label"]')
     ) {
       def.removeAttribute('data-editor-html-footnote-definition');
     }
-    for (const chrome of Array.from(
-      def.querySelectorAll(
-        '[data-footnote-backref], [data-editor-html-footnote-chrome]'
-      )
+    for (const chrome of all(
+      def,
+      '[data-footnote-backref], [data-editor-html-footnote-chrome]'
     )) {
       const isBackref = chrome.hasAttribute('data-footnote-backref');
       const { previousSibling: prev, nextSibling: next } = chrome;
@@ -197,15 +187,11 @@ function prepareFootnotes({
       if (isBackref) trimBackrefWhitespace(prev, next);
     }
   }
-  for (const anchor of Array.from(
-    doc.querySelectorAll('a[data-footnote-ref]')
-  )) {
+  for (const anchor of all(doc, 'a[data-footnote-ref]')) {
     const href = anchor.getAttribute('href');
-    const fragment = href?.slice(href.indexOf('#') + 1);
     if (
       !href?.includes('#') ||
-      (!fragment?.startsWith('fn-') &&
-        !fragment?.startsWith('user-content-fn-'))
+      !isFnFragment(href.slice(href.indexOf('#') + 1))
     ) {
       continue;
     }
@@ -217,7 +203,7 @@ function prepareFootnotes({
       anchor.setAttribute('data-editor-html-footnote-ref', ref);
     }
   }
-  for (const sup of Array.from(doc.querySelectorAll('sup'))) {
+  for (const sup of all(doc, 'sup')) {
     const significant = Array.from(sup.childNodes ?? []).filter((child) =>
       child.nodeType === 3
         ? Boolean(child.textContent?.trim())
@@ -235,38 +221,35 @@ function prepareFootnotes({
   }
 }
 
+const makeSliceCodec = (
+  type: 'footnoteDefinition' | 'footnoteReference',
+  tag: 'a' | 'div',
+  attr: string
+) => ({
+  decode: ({ element }: { element: HtmlElementLike }) => {
+    const ref = element.getAttribute(attr);
+    if (!isNonBlankFootnoteRef(ref)) return undefined;
+    return type === 'footnoteReference'
+      ? { children: [], ref: ref.trim(), type }
+      : { ref: ref.trim(), type };
+  },
+  match: { attributes: { [attr]: true }, tag },
+});
+
 const FOOTNOTE_SLICE_CODECS = new Map<string, unknown>([
   [
     'footnoteReference',
-    {
-      decode: ({ element }: { element: HtmlElementLike }) => {
-        const ref = element.getAttribute('data-editor-html-footnote-ref');
-        return isNonBlankFootnoteRef(ref)
-          ? { children: [], ref: ref.trim(), type: 'footnoteReference' }
-          : undefined;
-      },
-      match: {
-        attributes: { 'data-editor-html-footnote-ref': true },
-        tag: 'a',
-      },
-    },
+    /*#__PURE__*/
+    makeSliceCodec('footnoteReference', 'a', 'data-editor-html-footnote-ref'),
   ],
   [
     'footnoteDefinition',
-    {
-      decode: ({ element }: { element: HtmlElementLike }) => {
-        const ref = element.getAttribute(
-          'data-editor-html-footnote-definition'
-        );
-        return isNonBlankFootnoteRef(ref)
-          ? { ref: ref.trim(), type: 'footnoteDefinition' }
-          : undefined;
-      },
-      match: {
-        attributes: { 'data-editor-html-footnote-definition': true },
-        tag: 'div',
-      },
-    },
+    /*#__PURE__*/
+    makeSliceCodec(
+      'footnoteDefinition',
+      'div',
+      'data-editor-html-footnote-definition'
+    ),
   ],
 ]);
 
@@ -301,95 +284,61 @@ export const defaultFootnoteTransferFormat: DataTransferFormat = {
   type: 'text/html',
 };
 
-export function createFootnoteReferenceHtmlRule(
-  refType: string
-): readonly FacetNode[] {
-  return htmlRule(refType, {
-    decode: ({
-      element,
-      preserve,
-    }: Readonly<{
-      element: HtmlElementLike;
-      preserve?: (...attrs: string[]) => void;
-    }>) => {
-      const ref = element.getAttribute('data-editor-html-footnote-ref');
-      if (!isNonBlankFootnoteRef(ref)) return undefined;
-      preserve?.('data-editor-html-footnote-ref');
-      return { children: [], ref: ref.trim() };
-    },
-    encode: ({
-      content,
-      node,
-      preserve,
-    }: Readonly<{
-      content?: unknown;
-      node: FootnoteElement;
-      preserve?: (...keys: string[]) => void;
-    }>) => {
-      const ref = extractFootnoteRef(node);
-      if (!ref) return null;
-      preserve?.('ref');
-      return {
-        children: [
-          {
-            attributes: { 'data-editor-html-footnote-ref': ref },
-            children:
-              content !== undefined
-                ? [content, { text: ref }]
-                : [{ text: ref }],
-            tag: 'a',
-          },
-        ],
-        tag: 'sup',
-      };
-    },
-    match: [
-      { attributes: { 'data-editor-html-footnote-ref': true }, tag: 'a' },
-    ],
-    prepareDocument: prepareFootnotes,
-    priority: 10,
-  });
-}
+type HtmlDecodeInput = Readonly<{
+  element: HtmlElementLike;
+  preserve?: (...attrs: string[]) => void;
+}>;
+type HtmlEncodeInput<T> = Readonly<{
+  content?: unknown;
+  node: T;
+  preserve?: (...keys: string[]) => void;
+}>;
 
-export function createFootnoteDefinitionHtmlRule(): readonly FacetNode[] {
-  return htmlRule('footnoteDefinition', {
-    decode: ({
-      element,
-      preserve,
-    }: Readonly<{
-      element: HtmlElementLike;
-      preserve?: (...attrs: string[]) => void;
-    }>) => {
-      const ref = element.getAttribute('data-editor-html-footnote-definition');
+export function createFootnoteHtmlRules(
+  refType?: string
+): readonly FacetNode[] {
+  const isRef = refType !== undefined;
+  const attr = isRef
+    ? 'data-editor-html-footnote-ref'
+    : 'data-editor-html-footnote-definition';
+  const tag = isRef ? 'a' : 'div';
+  return htmlRule(refType ?? 'footnoteDefinition', {
+    decode: ({ element, preserve }: HtmlDecodeInput) => {
+      const ref = element.getAttribute(attr);
       if (!isNonBlankFootnoteRef(ref)) return undefined;
-      preserve?.('data-editor-html-footnote-definition');
-      return { ref: ref.trim() };
+      preserve?.(attr);
+      return isRef ? { children: [], ref: ref.trim() } : { ref: ref.trim() };
     },
     encode: ({
       content,
       node,
       preserve,
-    }: Readonly<{
-      content?: unknown;
-      node: FootnoteDefinitionElement;
-      preserve?: (...keys: string[]) => void;
-    }>) => {
+    }: HtmlEncodeInput<FootnoteElement | FootnoteDefinitionElement>) => {
       const ref = extractFootnoteRef(node);
       if (!ref) return null;
       preserve?.('ref');
-      return {
-        attributes: { 'data-editor-html-footnote-definition': ref },
-        children: content !== undefined ? [content] : [],
-        tag: 'div',
-      };
+      return isRef
+        ? {
+            children: [
+              {
+                attributes: { [attr]: ref },
+                children:
+                  content !== undefined
+                    ? [content, { text: ref }]
+                    : [{ text: ref }],
+                tag: 'a',
+              },
+            ],
+            tag: 'sup',
+          }
+        : {
+            attributes: { [attr]: ref },
+            children: content !== undefined ? [content] : [],
+            tag: 'div',
+          };
     },
-    match: [
-      {
-        attributes: { 'data-editor-html-footnote-definition': true },
-        tag: 'div',
-      },
-    ],
+    match: [{ attributes: { [attr]: true }, tag }],
     prepareDocument: prepareFootnotes,
-    priority: 70,
+    priority: isRef ? 10 : 70,
   });
 }

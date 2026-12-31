@@ -194,7 +194,7 @@ Install the copied kit in the editor plugin list. It includes `CommentKit` and t
 
 ### `DiscussionSlots`
 
-For custom composition, contribute every entry of `DiscussionSlots` to `slotFacet` alongside `CommentsPlugin` (using `Object.entries(DiscussionSlots).map(([name, component]) => provide(slotFacet, { component, name, pluginKey: CommentsPlugin.key }))`, or `createEditor`). It owns the shared discussion index, block triggers, review cards, and Floating Discussion together.
+For custom composition, mount every entry of `DiscussionSlots` alongside `CommentsPlugin` with `slotView('wrapRoot', DiscussionSlots.wrapRoot)` and `slotView('afterEditable', DiscussionSlots.afterEditable)`. It owns the shared discussion index, block triggers, review cards, and Floating Discussion together.
 
 ## Pro and Business
 

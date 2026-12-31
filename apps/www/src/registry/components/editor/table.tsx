@@ -1563,12 +1563,15 @@ function ColorDropdownMenu({
 export function TableElement({
   afterTable,
   beforeTable,
+  footer,
   tableMinWidth,
   ...props
 }: EditorElementProps<TableElementNode> & {
   afterTable?: React.ReactNode;
   beforeTable?: React.ReactNode;
   className?: string;
+  /** Rows of the component's own, below the rows of the document. */
+  footer?: React.ReactNode;
   /** Minimum table width in px so narrow viewports scroll instead of crushing columns. */
   tableMinWidth?: number;
 }) {
@@ -1633,6 +1636,7 @@ export function TableElement({
             ) : (
               <tbody className="min-w-full">{props.children}</tbody>
             )}
+            {footer && <tfoot>{footer}</tfoot>}
           </table>
         </div>
       </div>

@@ -81,26 +81,25 @@ Configure the copied `linkPlugin` descriptor when attaching `LinkFloatingToolbar
 
 ```tsx
 import { createEditor } from 'platejs';
-import { nodeView } from 'platejs/react';
+import { nodeView, slotView } from 'platejs/react';
 import {
   LinkElement,
   LinkFloatingToolbar,
   linkPlugin,
 } from '@/components/editor/link';
-import { provide, slotFacet } from 'platejs';
 
 const editor = createEditor({
   plugins: [
     // ...otherPlugins,
     linkPlugin,
-        nodeView({ component: LinkElement, type: linkPlugin.key }),
-        provide(slotFacet, { component: LinkFloatingToolbar, name: 'caret', pluginKey: linkPlugin.key })
-    ],
+    nodeView({ component: LinkElement, type: linkPlugin.key }),
+    slotView('afterEditable', LinkFloatingToolbar),
+  ],
 });
 ```
 
-- `slots.caret`: Renders [`LinkFloatingToolbar`](#components) after the editable area on the view that holds the caret.
-- `.configure({ component: LinkElement })`: Renders link elements with [`LinkElement`](#components).
+- `slotView('afterEditable', LinkFloatingToolbar)`: Renders [`LinkFloatingToolbar`](#components) after the editable area.
+- `nodeView({ component: LinkElement, type: linkPlugin.key })`: Renders link elements with [`LinkElement`](#components).
 
 ### Input rules
 

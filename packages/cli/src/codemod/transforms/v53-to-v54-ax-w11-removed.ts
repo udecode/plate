@@ -386,7 +386,7 @@ const V53_REMOVED_EXPORTS: Readonly<Record<string, string>> = {
   'platejs/react#useValueVersion':
     '"useValueVersion" was removed in v54; subscribe to derived state with useEditorSelector(editor => ..., { dependsOn }) from platejs/react.',
   'platejs/react#withHOC':
-    '"withHOC" was removed in v54; use provide(slotFacet, { name: "wrapRoot", component, pluginKey }) from platejs or wrap JSX explicitly.',
+    '"withHOC" was removed in v54; use slotView("wrapRoot", Component) from platejs/react or wrap JSX explicitly.',
   'platejs/static#getEditorDOMFromHtmlString':
     '"getEditorDOMFromHtmlString" was removed in v54; use parseHtml(html, { plugins }) or htmlParse(editor, html) from platejs/html.',
   'platejs/sync#YjsConfig': V53_YJS_CONFIG_MESSAGE,
