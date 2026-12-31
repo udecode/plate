@@ -1,4 +1,12 @@
+export {
+  announceViewportJump,
+  gridAttributes,
+  gridPositions,
+  headingOutline,
+  itemPositions,
+} from './aria';
 export { androidKeys } from './android';
+export { dragScroll } from './drag-scroll';
 export { domEvents, viewFacet } from './facets';
 export {
   blurEditor,
@@ -27,5 +35,14 @@ export {
   usesAppleDOMHotkeys,
 } from './hotkeys';
 export { lineKeys } from './keys';
+export { deepLinks, slugOf } from './links';
 export { mountEditor, type MountOptions } from './mount';
+export {
+  MAX_MULTI_CURSOR_PINS,
+  multiCursor,
+  SECONDARY_CARET,
+  SECONDARY_SELECTION,
+} from './multi-cursor';
+export { MAX_NATIVE_FIND_BLOCKS, nativeFind } from './native-find';
 export { writeDataTransferFragment } from './transfer';
+export { type ViewportPolicy, type VirtualRows, virtual } from '../kernel/view';

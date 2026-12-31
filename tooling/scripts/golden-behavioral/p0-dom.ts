@@ -11,6 +11,7 @@ import {
   span,
   valueOf,
 } from 'platejs';
+import { virtual } from 'platejs/dom';
 
 import {
   createEditor,
@@ -226,7 +227,7 @@ export function registerP0DomCases(test: RegisterP0Case): void {
       initialValue: Array.from({ length: 200 }, (_, i) => p(`row-${i}`)),
     });
     const m = mountEditor(host, ed, {
-      virtual: { estimate: 24, overscan: 6 },
+      virtual: virtual({ estimate: 24, overscan: 6 }),
     });
     try {
       const mountedCount = m.view.rows.visible + m.view.rows.overscan;

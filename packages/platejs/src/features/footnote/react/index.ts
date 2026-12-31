@@ -33,6 +33,8 @@ import {
   mountsOf,
   resolveDOMNode,
   scrollEditorIntoView,
+  type ViewportPolicy,
+  virtual,
 } from '../../../dom';
 import {
   FootnotePlugin as CoreFootnotePlugin,
@@ -161,7 +163,6 @@ function focusSelection(editor: Editor): void {
   else focusEditor(editor, { root });
 }
 
-type ViewportPolicy = Exclude<PlateViewProps['virtual'], boolean | undefined>;
 type Coverage = ReturnType<NonNullable<ViewportPolicy['visible']>>[number];
 
 function createBand(initial: readonly PagedFootnoteEntry[]) {
@@ -264,7 +265,7 @@ function createBand(initial: readonly PagedFootnoteEntry[]) {
 
   return {
     connect,
-    policy,
+    rows: virtual(policy),
     show(next: readonly PagedFootnoteEntry[]) {
       entries = next;
       keys = new Set(next.map(({ definitionKey }) => definitionKey));
@@ -307,7 +308,7 @@ function FootnoteBandEditor({
     onPointerDown: (event: React.PointerEvent) => event.stopPropagation(),
     readOnly,
     style: className ? undefined : { outline: 'none' },
-    virtual: band.policy,
+    virtual: band.rows,
   } as PlateViewProps);
 }
 

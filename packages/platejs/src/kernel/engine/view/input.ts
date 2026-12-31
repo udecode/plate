@@ -9,6 +9,7 @@ import type { Line } from './rows';
 
 /** The key that a command handled. Its release can reach another view, because an undo can move focus. */
 let handledKey = '';
+let serial = 0;
 const wordsIn = new Intl.Segmenter(undefined, { granularity: 'word' });
 export function claim(event: Event) {
   // native-override: A model command already consumed this gesture.
@@ -56,9 +57,8 @@ export class Input {
    */
   #over: Span | null | undefined;
   #restores: Array<() => void> = [];
-  #group = 0;
-  /** Where a run of Shift+Up and Shift+Down started, so each line ends at the same place. */
-  #column: number | null = null;
+  /** Names the undo step that the next edit joins. */
+  #history = '';
   #reading = false;
   #suppress = false;
   /** The browser announced an edit, so the next page change is its own. */
@@ -66,9 +66,10 @@ export class Input {
   readonly #view: View;
   constructor(view: View) {
     this.#view = view;
-    const { host, win } = view;
+    const { host, signal, win } = view;
     this.#observer = new win.MutationObserver((records) => this.#read(records));
     this.#watch();
+    this.boundary();
     view.on('compositionstart', () => {
       if (view.readOnly) return;
       this.#wait();
@@ -81,18 +82,22 @@ export class Input {
         view.flush();
         this.boundary();
         const { range } = view;
-        // The page can only write over a range inside one text.
+        // The page can only write over a range inside one text, and not over one of several.
         if (
           range &&
           (!sameBlock(view.state.doc, range) ||
-            view.state.doc.slice(ordered(range)).value.children.length > 1)
+            view.state.doc.slice(ordered(range)).value.children.length >
+              Number(!view.isMulti))
         ) {
-          if (/android/i.test(view.win.navigator.userAgent)) {
-            // An Android keyboard loses its text when the page changes under it, so the edit waits for the end.
-            this.#relocated = true;
-          } else this.#put(DEL, range);
-          const { focusNode = null, focusOffset = 0 } = selection(host) ?? {};
-          this.#start = focusNode && [focusNode, focusOffset];
+          // An Android keyboard loses its text when the page changes under it, so the edit waits for the end. With several
+          // ranges it also waits, because a text that is cancelled leaves all of them.
+          this.#relocated =
+            view.isMulti || /android/i.test(view.win.navigator.userAgent);
+          if (!this.#relocated) this.#put(DEL, range);
+          const sel = selection(host);
+          this.#start = sel?.focusNode
+            ? [sel.focusNode, sel.focusOffset]
+            : null;
         }
       }
       this.composing = true;
@@ -100,14 +105,8 @@ export class Input {
     });
     view.on('compositionend', (e) => {
       this.#finalText = e.data || this.#finalText;
-      const finalText = this.#finalText;
-      // The browser wrote into a node that moved or never held text, so the text is inserted as if typed.
       if (this.#relocated || (this.composing && view.isWhole)) {
-        this.cancel();
-        view.decorate();
-        if (finalText && !(view.isWhole && view.isSet)) {
-          this.#put({ kind: 'insert', text: finalText });
-        }
+        this.#type();
         return;
       }
       if (e.data ? this.changed || view.isBehind : !this.changed) {
@@ -137,37 +136,28 @@ export class Input {
     });
     view.on('beforeinput', (e) => this.#before(e));
     view.on('input', (e) => {
-      if (
+      // TypeScript 5 has only an `Event` here.
+      const { data, inputType }: Partial<InputEvent> = e;
+      const isSuppressed = this.#suppress;
+      const isEmptied =
         !host.firstChild &&
         !this.composing &&
-        !this.#suppress &&
-        e instanceof win.InputEvent &&
-        e.inputType === 'deleteContentBackward'
-      ) {
-        this.#discard();
-        this.#put({ kind: 'delete', backward: true });
-        view.decorate();
-        return;
-      }
-      if (this.#suppress) {
+        inputType === 'deleteContentBackward';
+      if (isSuppressed || isEmptied) {
         this.#suppress = false;
         this.#discard();
+        if (!isSuppressed) this.#put({ kind: 'delete', backward: true });
         view.decorate();
       } else {
         this.drain();
-        this.#correct(e);
+        this.#correct(data);
       }
     });
-    for (const name of [
-      'pointerdown',
-      'pointermove',
-      'pointerup',
-      'pointercancel',
-    ] as const) {
-      view.on(name, (e) => {
-        const isDown = name === 'pointerdown';
-        const isUp = name === 'pointerup';
-        const isMove = name === 'pointermove';
+    for (const name of ['down', 'move', 'up', 'cancel'] as const) {
+      view.on(`pointer${name}`, (e) => {
+        const isDown = name === 'down';
+        const isUp = name === 'up';
+        const isMove = name === 'move';
         const isTouch = e.pointerType === 'touch';
         if (isMove && !e.buttons) return;
         if (isUp && isTouch) view.touchReleased = true;
@@ -193,37 +183,36 @@ export class Input {
         }
       });
     }
+    // The button can come up outside of the host.
+    win.addEventListener('pointerup', () => delete view.pressed, { signal });
   }
   /** Chromium counts from the text before the composition, so its caret can miss the end. */
-  #correct(e: Event) {
-    const sel = selection(this.#view.host);
-    const [node, offset] = this.#start ?? [];
-    const data = 'data' in e && typeof e.data === 'string' ? e.data : '';
+  #correct(data: string | null | undefined) {
+    const { host } = this.#view;
+    const sel = selection(host);
+    const [node, offset = 0] = this.#start ?? [];
+    if (!this.composing || !data || !sel?.isCollapsed) return;
+    const end = offset + data.length;
     if (
-      !this.composing ||
-      !data ||
-      !sel?.isCollapsed ||
-      !node ||
-      sel.focusNode !== node
+      node &&
+      sel.focusNode === node &&
+      sel.focusOffset !== end &&
+      node.nodeValue?.startsWith(data, offset)
     ) {
-      return;
+      writeSelection(host, [node, end]);
     }
-    const end = Number(offset) + data.length;
-    if (sel.focusOffset !== end && node.nodeValue?.startsWith(data, offset)) {
-      writeSelection(this.#view.host, [node, end]);
-    }
-  }
-  get #history() {
-    return `view-${this.#view.id}-${this.#group}`;
   }
   boundary() {
-    this.#group += 1;
+    serial += 1;
+    this.#history = `view-${serial}`;
   }
-  /** Makes one edit where the selection is, or in place of a range. */
-  #put(intent: InputIntent, range?: Span) {
+  /** Makes one edit where the selection is, or in place of a range. Typing in a row is one undo step. */
+  #put(intent: InputIntent, range?: Span, isOwnStep?: boolean) {
     const view = this.#view;
     const at = range ?? (view.isWhole ? null : view.range);
+    if (isOwnStep) this.boundary();
     view.change((tx) => view.put(tx, intent, at), this.#history);
+    if (isOwnStep) this.boundary();
   }
   #watch() {
     if (this.#view.signal.aborted) return;
@@ -278,12 +267,25 @@ export class Input {
     globalThis.clearTimeout(this.#ending);
     this.#ending = undefined;
   }
+  /** The browser wrote into a node that moved or never held text, so the text is inserted as if typed. */
+  #type() {
+    const view = this.#view;
+    const text = this.#finalText;
+    this.cancel();
+    view.decorate();
+    if (text && !(view.isSet && view.isWhole)) {
+      this.#put({ kind: 'insert', text });
+    }
+  }
   finish() {
     this.#wait();
     if (!this.composing) return;
-    this.drain();
-    this.composing = false;
-    this.#commit();
+    if (this.#relocated) this.#type();
+    else {
+      this.drain();
+      this.composing = false;
+      this.#commit();
+    }
     this.boundary();
   }
   drain() {
@@ -403,9 +405,6 @@ export class Input {
     }
     v.flush(true);
     handledKey = '';
-    if (!e.shiftKey || !/^(Shift|Arrow(Up|Down))$/.test(e.key)) {
-      this.#column = null;
-    }
     if (v.intent(e)) {
       handledKey = e.key;
       claim(e);
@@ -438,50 +437,7 @@ export class Input {
         return;
       }
     }
-    if (!v.hooks.viewport) return;
-    void v.reveal(range.focus);
-    v.surround(range.focus);
-    const line = /^Arrow(Up|Down)$/.exec(key)?.[1];
-    if (!line || !e.shiftKey || e.altKey || e.metaKey || e.ctrlKey) return;
-    const box = v.paint.ranges(span(range.focus))[0]?.getBoundingClientRect();
-    this.#column ??= box?.left ?? null;
-    if (box && this.#line(box, line === 'Up' ? -1 : 1)) claim(e);
-  }
-  /** Extends the range by one line. The browser forgets the column when the view writes the selection again. */
-  #line(from: DOMRectReadOnly, dir: -1 | 1) {
-    const v = this.#view;
-    const { range } = v;
-    const { scroller } = v.viewport;
-    const view = v.viewport.frame();
-    const room = 2 * from.height;
-    const { scrollTop } = scroller;
-    // The page only finds text that is on the screen.
-    scroller.scrollTop +=
-      dir > 0
-        ? Math.max(
-            0,
-            from.bottom + room - Math.min(view.bottom, v.win.innerHeight)
-          )
-        : Math.min(0, from.top - room - Math.max(view.top, 0));
-    const moved = scroller.scrollTop - scrollTop;
-    const edge = (dir > 0 ? from.bottom : from.top) - moved;
-    const step = Math.max(4, from.height / 2);
-    const column = this.#column;
-    if (!range || column === null) return false;
-    for (let i = 1; i <= 12; i += 1) {
-      const at = v.hit(column, edge + dir * step * i);
-      const box = at && v.paint.ranges(span(at))[0]?.getBoundingClientRect();
-      if (
-        at &&
-        box &&
-        (dir > 0 ? box.top >= edge - 2 : box.bottom <= edge + 2)
-      ) {
-        v.choose(span(range.anchor, at));
-        void v.reveal(at);
-        return true;
-      }
-    }
-    return false;
+    if (v.hooks.viewport) void v.reveal(range.focus);
   }
   /** The end of the word next to a place, on one side. */
   #word(at: Point, right: boolean) {
@@ -505,8 +461,7 @@ export class Input {
   /** What an edit replaces. At a caret that can be the word before it. */
   #target(e: InputEvent) {
     const v = this.#view;
-    const [range] =
-      typeof e.getTargetRanges === 'function' ? e.getTargetRanges() : [];
+    const [range] = e.getTargetRanges?.() ?? [];
     const a = range && v.at(range.startContainer, range.startOffset);
     const b = range && v.at(range.endContainer, range.endOffset);
     return a &&
@@ -530,7 +485,7 @@ export class Input {
       this.#restores = renderer.beside(over).map(remember);
       this.#over = this.#restores.length ? over : null;
     }
-    if (this.#over) this.#finalText = e.data ?? '';
+    if (this.#over || this.#relocated) this.#finalText = e.data ?? '';
     // Chromium blanks an input type that it does not know.
     const blank = !type && !!e.data;
     if (
@@ -578,16 +533,18 @@ export class Input {
     if (!isContent) return;
     const backward = type.endsWith('Backward');
     const intent: InputIntent = deletion
-      ? { kind: 'delete', backward }
+      ? { kind: 'delete', backward, by: type }
       : enter || type === 'insertLineBreak'
         ? { kind: 'break', soft: !enter }
         : {
             kind: 'insert',
             text: e.data ?? e.dataTransfer?.getData('text/plain') ?? '',
           };
-    if (v.isWhole) {
+    if (v.isWhole || v.isMulti) {
       prevent();
-      if (!v.isSet || deletion) this.#put(intent);
+      if (!v.isSet || deletion) {
+        this.#put(intent, undefined, intent.kind === 'break');
+      }
       return;
     }
     const { doc } = v.state;
@@ -620,9 +577,7 @@ export class Input {
       return;
     }
     prevent();
-    // At the edge of a component this is typing as anywhere else, and typing in a row is one step.
-    if (!isBeside) this.boundary();
-    this.#put(intent, renderer.expandAtomic(range));
-    if (!isBeside) this.boundary();
+    // At the edge of a component this is typing as anywhere else.
+    this.#put(intent, renderer.expandAtomic(range), !isBeside);
   }
 }

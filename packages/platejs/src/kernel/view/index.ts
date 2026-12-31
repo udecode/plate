@@ -1,6 +1,3 @@
-import { mount as engineMount } from '../engine/view';
-import type { Mount } from './types';
-
 export type {
   ContentSlice,
   Coverage,
@@ -12,11 +9,11 @@ export type {
   MountOptions,
   NodeView,
   RowCounts,
+  RowKeeper,
   Transfer,
   ViewHooks,
   ViewportPolicy,
+  VirtualRows,
 } from './types';
-
-const mount: Mount = engineMount;
-
-export { mount };
+export { virtual } from './virtual';
+export { mount } from './mount';

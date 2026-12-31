@@ -87,17 +87,8 @@ export function resolveDOMNode(
   editor: Editor,
   key: NodeKey
 ): HTMLElement | null {
-  const { pos, root } = editor.doc.node(key)?.at ?? {};
-  const mounted = pos !== undefined && mountedOf(editor, { root });
-  if (!mounted) return null;
-  // The first place is inside of the element. One without content only has the place before it.
-  for (const at of [pos + 1, pos]) {
-    const [node, offset = 0] = mounted.view.toDOM(point(at, root)) ?? [];
-    let hit = mounted.closest(node?.childNodes[offset] ?? node ?? null);
-    while (hit && hit[0] !== key) hit = mounted.closest(hit[1].parentNode);
-    if (hit) return hit[1];
-  }
-  return null;
+  const { at } = editor.doc.node(key) ?? {};
+  return (at && mountedOf(editor, at)?.view.elementOf(key)) ?? null;
 }
 const edgeOf = (box: DOMRect, isLeft: boolean) =>
   new DOMRect(isLeft ? box.left : box.right, box.top, 0, box.height);

@@ -99,6 +99,14 @@ function isSafe(el: Element, name: string, value: string) {
       ))
   );
 }
+/** Attributes with those that decorations add. Style and class join, and any other one is replaced. */
+export function merged(own: DOMSpec['attrs'], more: DOMSpec['attrs']) {
+  const joined = (name: string, glue: string) =>
+    own?.[name] && more?.[name] && { [name]: own[name] + glue + more[name] };
+  return own && more
+    ? { ...own, ...more, ...joined('style', ';'), ...joined('class', ' ') }
+    : (own ?? more);
+}
 const written = new WeakMap<HTMLElement, NonNullable<DOMSpec['attrs']>>();
 export function attributes(el: HTMLElement, attrs: DOMSpec['attrs'] = {}) {
   const last = written.get(el);

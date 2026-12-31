@@ -1,7 +1,7 @@
 // The rows on the page. A row looks up where it starts, and its lines and texts count from there, so an edit moves
 // nothing in the rows that it did not draw.
 import type { Doc, NodeJSON, NodeKey, Point } from '../../model';
-import { required } from './edit';
+import { point, required, span } from './edit';
 
 /** The document that places on the page belong to. */
 export interface Place {
@@ -14,6 +14,14 @@ export function blockAt(doc: Doc, at: Point): number | undefined {
     if (found) return found.path[0];
   }
   return undefined;
+}
+/** The key, the place and the value of each block from the one that starts at a place on. */
+export function* blocks(doc: Doc, from: Point) {
+  const to = point(doc.size(from.root), from.root, -1);
+  const all = doc.nodes(span(from, to))[Symbol.iterator]();
+  for (let step = all.next(); !step.done; step = all.next(true)) {
+    yield step.value;
+  }
 }
 /** The first number for which a test fails, up to `end`. */
 export function firstNot(end: number, test: (at: number) => boolean) {
@@ -121,7 +129,17 @@ export class Leaf {
   readonly #line: Line;
   readonly #from: number;
   readonly #size: number;
-  constructor(line: Line, id: string, node: Text, start: number, end: number) {
+  /** What the page shows besides the text: a place for the caret in front of it, or a line break behind it. */
+  readonly pad: string;
+  constructor(
+    line: Line,
+    id: string,
+    node: Text,
+    start: number,
+    end: number,
+    pad: string
+  ) {
+    this.pad = pad;
     this.#line = line;
     this.id = id;
     this.node = node;

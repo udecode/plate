@@ -683,20 +683,23 @@ export function wrapDoc(
       }
       let tree = must(doc.roots[r]);
       let pos = 0;
-      for (const [i, index] of path.entries()) {
-        const last = i === path.length - 1;
-        if (last && i > 0 && !tree.count && index === 0 && !offset) break;
+      let left = path.length;
+      // WebKit 26.5 can crash when it compiles a loop over `path.entries()` here.
+      for (const index of path) {
+        left -= 1;
+        // The place inside of an empty container.
+        if (!left && pos && !tree.count && index === 0 && !offset) break;
         if (!Number.isSafeInteger(index) || index < 0 || index >= tree.count) {
           return null;
         }
         const { node, start } = childBy(tree, index);
         pos += start;
-        if (last) {
+        if (!left) {
           if (
             isText(node)
               ? offset > node.text.length ||
                 isMidSurrogatePair(node.text, offset)
-              : offset !== 0
+              : offset
           ) {
             return null;
           }

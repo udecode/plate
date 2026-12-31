@@ -38,7 +38,7 @@ import {
   authoredPropose,
   projectAuthoredDocument,
 } from 'platejs/authored';
-import { mountEditor } from 'platejs/dom';
+import { mountEditor, virtual } from 'platejs/dom';
 import { createSensitivityLens } from 'platejs/labs/lens';
 import { lockKey, LockPlugin } from 'platejs/lock';
 import { nodeView, Plate, PlateView } from 'platejs/react';
@@ -504,7 +504,7 @@ export function createVnextDriver(): GoldenDriver {
             readOnly: mountOpts.readOnly,
             root: mountOpts.root,
             ...(mountOpts.virtualize
-              ? { virtual: { estimate: 24, overscan: 8 } }
+              ? { virtual: virtual({ estimate: 24, overscan: 8 }) }
               : {}),
           });
           const getBlockElement = (idx: number): HTMLElement | null => {

@@ -294,11 +294,10 @@ instead of mounting eager React components for every block:
    `nodeView({ type, component, spec, hydrate: 'viewport' | 'interact' })`, and
    reserve `hydrate: 'eager'` for always-interactive widgets (see
    [Choose a rendering tier](/docs/plugin-components#choose-a-rendering-tier)).
-3. **DOM windowing:** pass
-   `virtual={{ estimate: 32, overscan: 4 }}` on `<PlateView>` (or copied
-   Plate UI `<Editor>`) for 500+ block paged documents so off-screen DOM windows
-   cleanly with `PaginationPlugin` (omit `virtual` for small documents; see
-   [Virtualized Rendering](/docs/virtualized-rendering#4-axis-scaling-architecture)).
+3. **DOM windowing:** for paged documents of 500 or more blocks, pass
+   `virtual={virtual({ estimate: 32, overscan: 4 })}` from `platejs/dom` to
+   `<PlateView>` or the copied Plate UI `<Editor>`, so only the blocks near the
+   viewport are in the DOM (see [Virtualized Rendering](/docs/virtualized-rendering#4-axis-scaling-architecture)).
 4. **Scoped subscriptions:** pass `{ dependsOn }` to `useEditorSelector` on
    page chrome and toolbar controls.
 
@@ -312,6 +311,7 @@ import {
   draw,
   provide,
 } from 'platejs';
+import { virtual } from 'platejs/dom';
 import { PaginationPlugin } from 'platejs/pagination';
 import {
   EditorRoot,
@@ -346,10 +346,7 @@ export function LargePagedEditor({
     <EditorRoot editor={editor}>
       <PlateView
         style={{ height: 720, overflowY: 'auto' }}
-        virtual={{
-          estimate: 32,
-          overscan: 4,
-        }}
+        virtual={virtual({ estimate: 32, overscan: 4 })}
       />
     </EditorRoot>
   );

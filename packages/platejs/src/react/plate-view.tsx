@@ -361,7 +361,6 @@ function Editable({
       rootKind,
       readOnly,
       placeholder,
-      virtual,
       scope,
       delegateEvents: DELEGATED_DRAG_EVENTS,
       spec(node, key): DOMSpec | null {
@@ -422,13 +421,12 @@ function Editable({
       rootKind,
       readOnly,
       placeholder,
-      virtual,
     ]
   );
   useLayoutEffect(() => mounted.current?.update(options), [options]);
   const portalDragLife = useRef<AbortController | null>(null);
   const start = useEffectEvent((element: HTMLDivElement) => {
-    const now = mountEditor(element, editor, options);
+    const now = mountEditor(element, editor, { ...options, virtual });
     mounted.current = now;
     const ac = new AbortController();
     portalDragLife.current = ac;

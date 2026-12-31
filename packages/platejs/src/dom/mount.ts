@@ -2,9 +2,11 @@ import { drawNode } from '../core/draw';
 import { type Editor, historyOf, sessionOf, startEditor } from '../core/editor';
 import { facet } from '../core/facet';
 import {
+  aimFacet,
   decorationFacet,
   inputFacet,
   keyFacet,
+  multiFacet,
   pressFacet,
   reviewFacet,
 } from '../core/facets';
@@ -131,7 +133,8 @@ export function mountEditor(
         ? { ariaMultiLine: initialMultiLine ?? 'true' }
         : {}),
       ariaPlaceholder: options.placeholder ?? null,
-      ariaReadOnly: `${readOnly()}`,
+      // A feed or a list that can be edited has no such state.
+      ariaReadOnly: role === 'textbox' || readOnly() ? `${readOnly()}` : null,
     });
     host.setAttribute('data-editor', 'true');
     host.setAttribute('data-editor-root', root ?? 'main');
@@ -155,11 +158,13 @@ export function mountEditor(
     },
     readOnly,
     foreign,
+    aim: () => facet(editor, aimFacet)?.(scope),
+    get multi() {
+      return facet(editor, multiFacet);
+    },
     transfer: transferOf(editor, readOnly),
     ...(review && { review: () => review(editor) }),
-    ...(virtual && {
-      viewport: { ...(virtual !== true && virtual), held: foreign.active },
-    }),
+    ...(virtual && { viewport: virtual }),
     portal(slot) {
       if (typeof slot.key === 'string') owners.set(slot.host, slot.key);
       return options.portal?.(slot) ?? null;
@@ -186,7 +191,9 @@ export function mountEditor(
       if (intent.kind !== 'insert') follow();
       return facet(tx, inputFacet).some((run) => run(intent, tx));
     },
-    intent({ type, target }, _, tx) {
+    intent(event, at, tx) {
+      const { type, target } = event;
+      if (facet(tx, multiFacet)?.take(event, at, tx)) return true;
       if (type !== 'pointerdown') return false;
       const [key] = closest(target) ?? [];
       if (!key || !facet(tx, pressFacet).some((take) => take(tx, key))) {

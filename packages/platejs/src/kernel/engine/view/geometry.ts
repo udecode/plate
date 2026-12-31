@@ -1,11 +1,9 @@
-import type { NodeKey, Span } from '../../model';
+import type { Span } from '../../model';
 import type { Decoration } from '../../view/types';
-import { ordered, point, required } from './edit';
+import { isSame, ordered, point, required } from './edit';
 import type { Renderer } from './render';
 import { firstNot } from './rows';
 import { ancestors } from './viewport';
-
-const owners = new WeakMap<Document, Map<string, Map<Paint, StaticRange[]>>>();
 
 export function selection(host: HTMLElement) {
   const tree = host.getRootNode() as ShadowRoot & {
@@ -60,7 +58,7 @@ export function active(host: HTMLElement) {
 }
 /** A caret after the last character of a text stays in that text, not at the start of the next one. */
 export const sideOf = (node: Node, offset: number) =>
-  node.nodeType === 3 && offset && offset === node.nodeValue?.length ? -1 : 1;
+  offset && offset === node.nodeValue?.length ? -1 : 1;
 export function hit(draw: Renderer, x: number, y: number) {
   const doc = draw.host.ownerDocument;
   const tree = draw.host.getRootNode() as ShadowRoot;
@@ -78,16 +76,25 @@ export function hit(draw: Renderer, x: number, y: number) {
   return draw.fromDOM(node, offset, sideOf(node, offset));
 }
 
+type Edges = Pick<DOMRectReadOnly, 'bottom' | 'left' | 'right' | 'top'>;
+/** The part that some boxes share, or the box around all of them. */
+function join(boxes: readonly Edges[], isShared?: boolean) {
+  const [low, high] = isShared ? [Math.max, Math.min] : [Math.min, Math.max];
+  const left = low(...boxes.map((b) => b.left));
+  const top = low(...boxes.map((b) => b.top));
+  const right = high(...boxes.map((b) => b.right));
+  const bottom = high(...boxes.map((b) => b.bottom));
+  return { left, top, right, bottom };
+}
 export class Paint {
   #layers: HTMLElement[] = [];
-  readonly #names = new Set<string>();
-  readonly #doc: Document;
+  /** The ranges it has in the highlights of the page. Other views can have some of the same name. */
+  #ranges: Array<readonly [name: string, range: StaticRange]> = [];
   readonly #win: Window & typeof globalThis;
   readonly #draw: Renderer;
   constructor(draw: Renderer) {
     this.#draw = draw;
-    this.#doc = draw.host.ownerDocument;
-    this.#win = required(this.#doc.defaultView);
+    this.#win = draw.viewport.win;
   }
   ranges(range: Span, spans: readonly Span[] = this.#draw.viewport.spans) {
     const { anchor, focus } = ordered(range);
@@ -101,64 +108,37 @@ export class Paint {
       const a = this.#draw.toDOM(point(start, root));
       const b = this.#draw.toDOM(point(end, root, -1));
       if (!a || !b) continue;
-      const r = this.#doc.createRange();
+      const r = this.#draw.doc.createRange();
       r.setStart(...a);
       r.setEnd(...b);
       if (!r.collapsed || anchor.pos === focus.pos) result.push(r);
     }
     return result;
   }
-  #clip(box: DOMRectReadOnly, limits: DOMRectReadOnly[]) {
-    let { left, right, top, bottom } = box;
-    for (const limit of limits) {
-      left = Math.max(left, limit.left);
-      top = Math.max(top, limit.top);
-      right = Math.min(right, limit.right);
-      bottom = Math.min(bottom, limit.bottom);
-    }
-    return right >= left && bottom > top
-      ? new this.#win.DOMRect(left, top, right - left, bottom - top)
-      : null;
-  }
-  rects(range: Span) {
+  /** The parts of some boxes that nothing around the host cuts off. */
+  #seen(boxes: readonly Edges[]) {
+    if (!boxes.length) return [];
     const limits = ancestors(this.#draw.host).map((el) =>
       el.getBoundingClientRect()
     );
-    return this.ranges(range)
-      .flatMap((r) => [...r.getClientRects()])
-      .map((b) => this.#clip(b, limits))
-      .filter((b) => b !== null);
+    return boxes.flatMap((box) => {
+      const { left, top, right, bottom } = join([box, ...limits], true);
+      return right >= left && bottom > top
+        ? new this.#win.DOMRect(left, top, right - left, bottom - top)
+        : [];
+    });
   }
-  get #highlightWindow() {
-    return this.#doc === globalThis.document && globalThis.CSS?.highlights
-      ? globalThis
-      : this.#win;
+  rects(range: Span) {
+    return this.#seen(
+      this.ranges(range).flatMap((r) => [...r.getClientRects()])
+    );
   }
-  #publish(name: string, ranges: StaticRange[]) {
-    let groups = owners.get(this.#doc);
-    if (!groups) owners.set(this.#doc, (groups = new Map()));
-    let byView = groups.get(name);
-    if (!byView) groups.set(name, (byView = new Map()));
-    if (ranges.length) byView.set(this, ranges);
-    else byView.delete(this);
-    const hw = this.#highlightWindow;
-    const registry = hw.CSS.highlights;
-    if (!byView.size) {
-      groups.delete(name);
-      registry?.delete(name);
-    } else if (registry) {
-      const highlight = new hw.Highlight();
-      for (const batch of byView.values()) {
-        for (const range of batch) highlight.add(range);
-      }
-      registry.set(name, highlight);
-    }
-  }
-  /** The part of the document near the viewport. A view without a policy has rows far from it. */
+  /** The part of the document near the viewport. A view that is not virtual has rows far from it. */
   #near() {
-    const { rows, spans, root, policy } = this.#draw.viewport;
-    if (policy || !rows.length) return spans;
-    const { top, bottom, height } = this.#draw.viewport.frame();
+    const { hooks, viewport } = this.#draw;
+    const { rows, spans, root } = viewport;
+    if (hooks.viewport || !rows.length) return spans;
+    const { top, bottom, height } = viewport.frame();
     /** The first row whose end is below a line on the screen. */
     const below = (y: number) => {
       const isAbove = (index: number) => {
@@ -180,107 +160,84 @@ export class Paint {
     return [{ anchor: point(start, root), focus: point(end, root, -1) }];
   }
   clear() {
-    for (const name of this.#names) this.#publish(name, []);
-    this.#names.clear();
+    const registry = this.#win.CSS?.highlights;
+    for (const [name, range] of this.#ranges) {
+      const highlight = registry?.get(name);
+      highlight?.delete(range);
+      if (!highlight?.size) registry?.delete(name);
+    }
+    this.#ranges = [];
     for (const el of this.#layers) el.remove();
     this.#layers = [];
   }
   paint(decorations: readonly Decoration[], current: Span | null) {
     this.clear();
-    const drawn = decorations.filter(
-      (
-        d
-      ): d is Extract<
-        Decoration,
-        { kind: 'find' | 'review' | 'remote' | 'inactive' }
-      > => /^(find|review|remote|inactive)$/.test(d.kind)
+    const drawn = decorations.filter((d) =>
+      /^(find|review|remote|inactive)$/.test(d.kind)
     );
     if (!drawn.length) return;
     const near = this.#near();
-    const groups = new Map<string, StaticRange[]>();
-    const hw = this.#highlightWindow;
-    const native = hw.CSS?.highlights && hw.Highlight;
-    let limits: DOMRectReadOnly[] | undefined;
-    const overlay = (rect: DOMRectReadOnly, name: string) => {
-      limits ??= ancestors(this.#draw.host).map((el) =>
-        el.getBoundingClientRect()
-      );
-      const box = this.#clip(rect, limits);
-      if (!box) return;
-      const el = this.#doc.createElement('div');
-      el.setAttribute('data-highlight', name);
-      el.setAttribute('aria-hidden', 'true');
-      Object.assign(el.style, {
-        position: 'fixed',
-        pointerEvents: 'none',
-        left: `${box.left}px`,
-        top: `${box.top}px`,
-        width: `${Math.max(box.width, 1)}px`,
-        height: `${box.height}px`,
-        background: `var(--${name}-highlight, rgba(125,155,255,.32))`,
-      });
-      this.#doc.body.append(el);
-      this.#layers.push(el);
+    const win = this.#win;
+    const registry = win.CSS?.highlights;
+    const overlays = new Map<string, Edges[]>();
+    const overlay = (name: string, boxes: Iterable<Edges>) => {
+      const all = overlays.get(name) ?? [];
+      overlays.set(name, all);
+      for (const box of boxes) all.push(box);
     };
-    const nodeBox = (key: NodeKey) =>
-      this.#draw.slots.get(key)?.slot.host.getBoundingClientRect();
     const add = (name: string, range: Span) => {
-      if (name === 'inactive' && current) {
-        const a = ordered(current);
-        const b = ordered(range);
-        if (a.anchor.pos === b.anchor.pos && a.focus.pos === b.focus.pos) {
-          return;
-        }
+      if (
+        name === 'inactive' &&
+        current &&
+        isSame(ordered(current), ordered(range))
+      ) {
+        return;
       }
       const ranges = this.ranges(range, near);
-      if (native && range.anchor.pos !== range.focus.pos) {
-        const batch = groups.get(name) ?? [];
-        // The browser updates a live range at every change of the page. These last until the next draw only.
-        batch.push(...ranges.map((r) => new this.#win.StaticRange(r)));
-        groups.set(name, batch);
-      } else {
-        for (const r of ranges) {
-          for (const box of r.getClientRects()) overlay(box, name);
-        }
+      for (const r of ranges) {
+        if (registry && !r.collapsed) {
+          // The browser updates a live range at every change of the page. These last until the next draw only.
+          const part = new win.StaticRange(r);
+          const highlight = registry.get(name) ?? new win.Highlight();
+          registry.set(name, highlight.add(part));
+          this.#ranges.push([name, part]);
+        } else overlay(name, r.getClientRects());
       }
     };
     for (const d of drawn) {
       const channel = ('highlight' in d && d.highlight) || d.kind;
-      if ('range' in d) add(channel, d.range);
-      else {
-        const sel = d.selection;
-        if (sel.kind === 'text') add(channel, sel.range);
-        else if (sel.kind === 'multi-range') {
-          for (const range of sel.ranges) add(channel, range);
-        } else if (sel.kind === 'grid') {
-          const first = nodeBox(sel.anchor);
-          const last = nodeBox(sel.focus);
-          const a = first ?? last;
-          const b = last ?? first;
-          if (a && b) {
-            const x = Math.min(a.left, b.left);
-            const y = Math.min(a.top, b.top);
-            overlay(
-              new this.#win.DOMRect(
-                x,
-                y,
-                Math.max(a.right, b.right) - x,
-                Math.max(a.bottom, b.bottom) - y
-              ),
-              channel
-            );
-          }
-        } else if (sel.kind === 'node') {
-          for (const key of sel.keys) {
-            const box = nodeBox(key);
-            if (box) overlay(box, channel);
-          }
-        }
+      const sel = 'selection' in d ? d.selection : d;
+      if ('range' in sel) add(channel, sel.range);
+      else if ('ranges' in sel) {
+        for (const range of sel.ranges) add(channel, range);
+      } else {
+        const isGrid = 'table' in sel;
+        const keys = isGrid
+          ? [sel.anchor, sel.focus]
+          : 'keys' in sel
+            ? sel.keys
+            : [];
+        const boxes = keys.flatMap(
+          (key) =>
+            this.#draw.slots.get(key)?.slot.host.getBoundingClientRect() ?? []
+        );
+        overlay(channel, isGrid && boxes.length ? [join(boxes)] : boxes);
       }
     }
-    for (const [name, ranges] of groups) {
-      this.#publish(name, ranges);
-      this.#names.add(name);
+    // An overlay on the page would make each later box cost a layout.
+    const layers = [...overlays].map(
+      ([name, boxes]) => [name, this.#seen(boxes)] as const
+    );
+    for (const [name, boxes] of layers) {
+      for (const { left, top, width, height } of boxes) {
+        const { doc } = this.#draw;
+        const el = doc.createElement('div');
+        el.setAttribute('data-highlight', name);
+        el.setAttribute('aria-hidden', 'true');
+        el.style.cssText = `position:fixed;pointer-events:none;left:${left}px;top:${top}px;width:${Math.max(width, 1)}px;height:${height}px;background:var(--${name}-highlight,rgba(125,155,255,.32))`;
+        doc.body.append(el);
+        this.#layers.push(el);
+      }
     }
   }
 }

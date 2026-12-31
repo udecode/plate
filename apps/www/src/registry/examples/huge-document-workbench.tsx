@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { HeadingPlugin, type NodeJSON, ParagraphPlugin } from 'platejs';
+import { virtual } from 'platejs/dom';
 import {
   EditorElement,
   type EditorElementProps,
@@ -195,7 +196,7 @@ function PlatePaneContent({
           className={viewClass}
           placeholder="Enter some text…"
           spellCheck
-          virtual={config.chunking ? { overscan: 6 } : undefined}
+          virtual={config.chunking ? virtual({ overscan: 6 }) : undefined}
         />
       </EditorContainer>
     </EditorRoot>

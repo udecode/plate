@@ -12,12 +12,11 @@ import type {
   Coverage,
   Decoration,
   InputIntent,
-  Mount,
   MountedView,
   MountOptions,
   ViewHooks,
 } from '../../view/types';
-import { apply, ordered, point, primary, required, select, span } from './edit';
+import { apply, isSame, ordered, point, primary, select, span } from './edit';
 import {
   active,
   ends,
@@ -37,83 +36,11 @@ import { ancestors, parent, Viewport } from './viewport';
 
 const mounted = new WeakMap<EventTarget, View>();
 const claimed = new WeakMap<Event, HTMLElement>();
-const selections = new WeakMap<Document, Set<View>>();
-function trackSelection(view: View) {
-  const { doc } = view;
-  let views = selections.get(doc);
-  if (!views) {
-    views = new Set();
-    selections.set(doc, views);
-    doc.addEventListener('selectionchange', flushSelection);
-    doc.addEventListener('keydown', selectionKey);
-  }
-  views.add(view);
-  view.signal.addEventListener(
-    'abort',
-    () => {
-      views.delete(view);
-      if (!views.size) {
-        doc.removeEventListener('selectionchange', flushSelection);
-        doc.removeEventListener('keydown', selectionKey);
-        selections.delete(doc);
-      }
-    },
-    { once: true }
-  );
-}
-function selectionKey(event: KeyboardEvent) {
-  const doc = event.currentTarget as Document;
-  if (
-    event.defaultPrevented ||
-    (event.target !== doc && event.target !== doc.body)
-  ) {
-    return;
-  }
-  const anchor = doc.getSelection?.()?.anchorNode;
-  const [reader, other] = [...(selections.get(doc) ?? [])].filter(
-    (view) =>
-      view.readOnly &&
-      (anchor ? view.has(anchor) : view.range && view.host.isConnected)
-  );
-  if (anchor || !other) reader?.input.key(event);
-}
-function flushSelection(event: Event) {
-  const doc = event.currentTarget as Document;
-  const host = doc.activeElement;
-  const view = host && mounted.get(host);
-  if (view) {
-    view.flush();
-    return;
-  }
-  const anchor = doc.getSelection?.()?.anchorNode;
-  const views = selections.get(doc);
-  if (!views) return;
-  for (const nested of views) {
-    const { range } = nested;
-    if (
-      nested.readOnly &&
-      !anchor &&
-      views.size === 1 &&
-      range &&
-      range.anchor.pos !== range.focus.pos
-    ) {
-      // A click inside the range removes it, and a read-only view keeps no caret.
-      nested.session.update(
-        (tx) => tx.step({ kind: 'selection', value: null }),
-        { save: false }
-      );
-      return;
-    }
-    // A read-only view never holds the focus.
-    const isRead = nested.readOnly && !!anchor && nested.has(anchor);
-    if (isRead || active(nested.host)) nested.flush(true);
-  }
-}
+/** The views on each page. */
+const pages = new WeakMap<Document, Set<View>>();
 /** Most rounds of drawing that filling the viewport takes. */
 const ROUNDS = 12;
-let serial = 0;
 export class View implements MountedView {
-  readonly id: number;
   readonly doc: Document;
   readonly win: Window & typeof globalThis;
   readonly viewport: Viewport;
@@ -144,7 +71,8 @@ export class View implements MountedView {
   #held = false;
   #blurred = false;
   #frame = 0;
-  #revealed: readonly Point[] = [];
+  /** Rows that stay until the view has scrolled to one of them. */
+  #around: readonly NodeKey[] = [];
   readonly #wasEditable: string | null;
   readonly #whitespace: string;
   state: EditorState;
@@ -160,26 +88,26 @@ export class View implements MountedView {
     hooks: ViewHooks,
     { root, rootKind }: MountOptions = {}
   ) {
-    serial += 1;
-    this.id = serial;
+    mounted.get(host)?.destroy();
     this.session = session;
     this.host = host;
     this.hooks = hooks;
     this.root = root;
     this.isSet = rootKind === 'set';
     this.doc = host.ownerDocument;
-    this.win = required(this.doc.defaultView);
+    // It can come from another copy of this code, so its class says nothing.
+    this.viewport =
+      (hooks.viewport?.(host, root) as Viewport | undefined) ??
+      new Viewport(host, root);
+    this.win = this.viewport.win;
     this.#controller = new this.win.AbortController();
     this.signal = this.#controller.signal;
     this.state = session.state;
-    this.viewport = new Viewport(host, hooks.viewport, root);
     this.renderer = new Renderer(host, hooks, this.viewport, session.state.doc);
     this.paint = new Paint(this.renderer);
     this.#wasEditable = host.getAttribute('contenteditable');
     this.#whitespace = host.style.whiteSpace;
     if (host.getAttribute('style') === null) host.style.whiteSpace = 'pre-wrap';
-    // The view keeps the rows still itself.
-    if (hooks.viewport) host.style.overflowAnchor = 'none';
     this.input = new Input(this);
     this.transfers = new Transfers(this);
     mounted.set(host, this);
@@ -205,12 +133,19 @@ export class View implements MountedView {
       this.#blurred = true;
       this.paint.clear();
     });
-    trackSelection(this);
+    const views = pages.get(this.doc) ?? new Set();
+    pages.set(this.doc, views.add(this));
+    this.doc.addEventListener('selectionchange', () => this.#follow(views), {
+      signal,
+    });
+    this.doc.addEventListener('keydown', (e) => this.#hear(e, views), {
+      signal,
+    });
     const now = () => {
       // A resize frame can run between pointer movement and selectionchange.
       this.flush();
       if (hooks.viewport) this.decorate();
-      else if (!this.composing) this.#show();
+      else this.#show();
     };
     const schedule = () => {
       this.#frame ||= this.win.requestAnimationFrame(() => {
@@ -219,32 +154,21 @@ export class View implements MountedView {
       });
     };
     // The browser sends one scroll event a frame, before it paints. Rows drawn now are in that paint.
-    for (const target of hooks.viewport
-      ? [...ancestors(host), this.win]
-      : ancestors(host)) {
-      target.addEventListener('scroll', hooks.viewport ? now : schedule, {
-        signal,
-        passive: true,
-      });
+    for (const target of [...ancestors(host), this.win]) {
+      target.addEventListener('scroll', now, { signal });
     }
     this.#resize = new this.win.ResizeObserver(() => {
-      if (!this.#drawing) this.viewport.steady();
-      schedule();
+      const { viewport } = this;
+      viewport.steady();
+      // The last draw knows the heights it made itself.
+      if (viewport.measure() || !viewport.filled()) schedule();
+      else this.#show();
     });
-    if (hooks.viewport) {
-      this.#resize.observe(host);
-      this.win.addEventListener(
-        'resize',
-        () => {
-          this.viewport.locate();
-          schedule();
-        },
-        { signal }
-      );
-    }
+    this.viewport.start(this);
     this.win.visualViewport?.addEventListener(
       'resize',
       () => {
+        this.viewport.locate();
         if (active(host) && this.range) this.#scroll(this.range.focus);
         schedule();
       },
@@ -259,6 +183,46 @@ export class View implements MountedView {
   }
   get composing() {
     return this.input.composing;
+  }
+  /** Takes over a selection that the browser changed. */
+  #follow(views: ReadonlySet<View>) {
+    const { doc, host, range } = this;
+    const view = doc.activeElement && mounted.get(doc.activeElement);
+    if (view) {
+      if (view === this) this.flush();
+      return;
+    }
+    const anchor = doc.getSelection?.()?.anchorNode;
+    if (
+      this.readOnly &&
+      !anchor &&
+      views.size === 1 &&
+      range &&
+      range.anchor.pos !== range.focus.pos
+    ) {
+      // A click inside the range removes it, and a read-only view keeps no caret.
+      this.session.update((tx) => tx.step({ kind: 'selection', value: null }), {
+        save: false,
+      });
+    } else if ((anchor && this.readOnly && this.has(anchor)) || active(host)) {
+      this.flush(true);
+    }
+  }
+  /** Takes a key that no element has. A view that only reads never has the focus. */
+  #hear(event: KeyboardEvent, views: ReadonlySet<View>) {
+    const { doc } = this;
+    const { target } = event;
+    if (event.defaultPrevented || (target !== doc && target !== doc.body)) {
+      return;
+    }
+    const anchor = doc.getSelection?.()?.anchorNode;
+    const reads = (view: View) =>
+      view.readOnly &&
+      (anchor ? view.has(anchor) : view.range && view.host.isConnected);
+    // Without a selection on the page, a key is for the only view that has one.
+    if (reads(this) && (anchor || [...views].filter(reads).length < 2)) {
+      this.input.key(event);
+    }
   }
   get live() {
     return (
@@ -296,41 +260,37 @@ export class View implements MountedView {
     return mine;
   }
   #targets(event: Event) {
-    const path = event.composedPath();
-    if (
-      (event.defaultPrevented && event.type !== 'keydown') ||
-      !this.live ||
-      this.hooks.foreign.owns(path.slice(0, path.indexOf(this.host) + 1))
-    ) {
-      return false;
-    }
-    for (const target of path) {
-      if (mounted.has(target)) return target === this.host;
-      if (
-        target instanceof this.win.HTMLElement &&
-        ((target.isContentEditable &&
-          target.getAttribute('contenteditable') !== null) ||
-          /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
-      ) {
-        return false;
-      }
-    }
-    return false;
+    const [target] = event.composedPath() as Node[];
+    return (
+      (!event.defaultPrevented || event.type === 'keydown') &&
+      this.live &&
+      !!target &&
+      !this.foreign(target) &&
+      !this.#path(target).some((el) =>
+        el.matches(
+          'input,textarea,select,[contenteditable]:not([contenteditable=false])'
+        )
+      )
+    );
   }
   has(node: Node) {
     return this.host.contains(node) && !this.foreign(node);
   }
   foreign(node: Node) {
-    const path: EventTarget[] = [];
-    for (
-      let el = node.nodeType === 1 ? (node as Element) : node.parentElement;
-      el && el !== this.host;
-      el = parent(el)
-    ) {
-      if (mounted.has(el)) return true;
-      path.push(el);
+    const path = this.#path(node);
+    return (
+      path.some((el) => mounted.has(el)) ||
+      this.hooks.foreign.owns([...path, this.host])
+    );
+  }
+  /** The elements around a node in the host. */
+  #path(node: Node) {
+    const path: HTMLElement[] = [];
+    let el = node.nodeType === 1 ? (node as Element) : node.parentElement;
+    for (; el && el !== this.host; el = parent(el)) {
+      path.push(el as HTMLElement);
     }
-    return this.hooks.foreign.owns([...path, this.host]);
+    return path;
   }
   project() {
     const review = this.hooks.review?.();
@@ -452,13 +412,21 @@ export class View implements MountedView {
     }
   }
   /** Makes an edit the way the host wants it, or else the way the view does. A range is what the edit replaces. */
-  put(tx: Transaction, intent: InputIntent, range: Span | null = null) {
+  put(
+    tx: Transaction,
+    intent: InputIntent,
+    range: Span | null = null,
+    isOne = false
+  ) {
+    const { multi } = this.hooks;
+    if (multi && !isOne && tx.state.selection?.kind === 'multi-range') {
+      multi.edit(tx, intent, range, (each, at) => this.put(tx, each, at, true));
+      return;
+    }
     const now = primary(tx.state.selection);
     if (
       range &&
-      (now?.anchor.root !== range.anchor.root ||
-        now?.anchor.pos !== range.anchor.pos ||
-        now.focus.pos !== range.focus.pos)
+      (now?.anchor.root !== range.anchor.root || !isSame(now, range))
     ) {
       select(tx, range);
     }
@@ -484,9 +452,7 @@ export class View implements MountedView {
       return;
     }
     const { storedMarks } = this.session.state;
-    const now = primary(this.session.state.selection);
-    const moved =
-      now?.anchor.pos !== range.anchor.pos || now.focus.pos !== range.focus.pos;
+    const moved = !isSame(primary(this.session.state.selection), range);
     const res = this.session.update(
       (tx) => {
         // Marks chosen for the next letter belong to the caret they were chosen at.
@@ -516,22 +482,20 @@ export class View implements MountedView {
           selected?.focus.root === this.root
             ? selected
             : null;
-        const projected =
-          projection && doc !== state.doc && here
-            ? projection.fromBase(here).pieces[0]
-            : null;
         let range =
           projection && doc !== state.doc
-            ? (this.#parked ?? projected ?? here)
+            ? (this.#parked ??
+              (here && projection.fromBase(here).pieces[0]) ??
+              here)
             : (here ?? this.#parked);
         if (
+          !range ||
           !this.live ||
-          (range &&
-            Math.max(range.anchor.pos, range.focus.pos) > doc.size(this.root))
+          ordered(range).focus.pos > doc.size(this.root)
         ) {
           range = null;
         }
-        this.range = range ?? null;
+        this.range = range;
         if (here && !projection) {
           this.#parked = here;
           this.#parkedReview = false;
@@ -544,24 +508,24 @@ export class View implements MountedView {
         if (this.host.contentEditable !== editable) {
           this.host.contentEditable = editable;
         }
-        const keys: NodeKey[] = [];
+        const { hooks } = this;
+        const { selection: held } = this.state;
+        const keys = [...this.#around];
         const pins = range ? [range.anchor, range.focus] : [];
-        pins.push(...this.#revealed);
-        const drag = this.transfers.pin();
-        if (drag) pins.push(drag);
-        if (this.hooks.viewport) {
-          // The row around whatever has focus stays. `held` names rows whose surfaces have it somewhere else.
+        for (const at of [this.transfers.pin(), this.pressed]) {
+          if (at) pins.push(at);
+        }
+        if (hooks.viewport) {
+          // The row around whatever has focus stays.
           let at: Node | null = focused(this.host);
           while (at && at.parentNode !== this.host) at = at.parentNode;
           while (at && !this.renderer.rows.has(at)) at = at.nextSibling;
           const row = at && this.renderer.rows.get(at);
           if (row) keys.push(row.key);
-          if (state.selection?.kind === 'node') {
-            keys.push(...state.selection.keys);
-          }
-          if (state.selection?.kind === 'grid') {
-            keys.push(state.selection.anchor, state.selection.focus);
-          }
+          keys.push(...(hooks.foreign.active?.() ?? []));
+          if (held?.kind === 'node') keys.push(...held.keys);
+          if (held?.kind === 'grid') keys.push(held.anchor, held.focus);
+          if (held) pins.push(...(hooks.multi?.pins(held) ?? []));
         }
         this.viewport.steady();
         this.#ime?.remove();
@@ -569,13 +533,12 @@ export class View implements MountedView {
         const { folds } = this.renderer;
         this.#fill(this.state, pins, keys);
         this.#repairPaint(folds);
-        if (!this.range && active(this.host) && !this.#intended) {
-          const [a, b] = ends(this.host)?.map((end) => this.at(...end)) ?? [];
-          if (a && b) this.#park(span(a, b), !!projection);
-        }
         if (!this.range && active(this.host)) {
+          const native = this.#intended ? null : ends(this.host);
+          const [a, b] = native?.map((end) => this.at(...end)) ?? [];
           const [first] = this.renderer.lines();
-          if (first) {
+          if (a && b) this.#park(span(a, b), !!projection);
+          else if (first) {
             this.range = span(point((first.parent ?? first).start, this.root));
           }
         }
@@ -609,16 +572,14 @@ export class View implements MountedView {
   ) {
     const { viewport } = this;
     for (let round = 0; round < ROUNDS; round += 1) {
-      const restore = viewport.anchor();
-      const spans = this.live
-        ? viewport.visible(state.doc, pins, keys, round > 0)
-        : [];
+      viewport.look();
+      const spans = this.live ? viewport.visible(state.doc, pins, keys) : [];
       this.#render(state, spans, island);
       viewport.measure();
-      restore?.();
+      viewport.keep();
       if (viewport.filled()) break;
     }
-    viewport.settle();
+    viewport.look();
     viewport.watch(this.#resize);
   }
   /** Draws the rows in some ranges, and leaves those alone that nothing changed. */
@@ -641,6 +602,7 @@ export class View implements MountedView {
   }
   /** Paints highlights over the rows, and tells those who place something next to them. */
   #show() {
+    if (this.composing) return;
     if (!this.#blurred) {
       this.paint.paint(
         this.#decorations,
@@ -679,6 +641,14 @@ export class View implements MountedView {
     const { kind } = this.state.selection ?? {};
     return kind === 'node' || kind === 'grid';
   }
+  /** Several ranges are selected. The browser only knows the primary one. */
+  get isMulti() {
+    return !!this.hooks.multi && this.state.selection?.kind === 'multi-range';
+  }
+  /** Makes an edit where the selection is, as input does. */
+  enter(intent: InputIntent) {
+    return this.change((tx) => this.put(tx, intent));
+  }
   #catchText() {
     const native = selection(this.host);
     this.#ime = this.doc.createElement('span');
@@ -696,6 +666,13 @@ export class View implements MountedView {
   }
   get rows() {
     return this.viewport.counts;
+  }
+  get visibleRange() {
+    return this.viewport.shown;
+  }
+  elementOf(key: NodeKey) {
+    const { rows, slots } = this.renderer;
+    return rows.get(key)?.host ?? slots.get(key)?.slot.host ?? null;
   }
   adopt(into: HTMLElement, content: HTMLElement) {
     if (content.parentNode === into) return;
@@ -766,9 +743,10 @@ export class View implements MountedView {
     const native = ends(this.host);
     if (!native) return;
     const isCaret = isAt(...native);
+    const aimed = this.hooks.aim?.()?.selection();
     let hidden: Point | null = null;
     const intended = this.#intended;
-    const [start, end] = (intended && this.#shown(intended)) ?? [];
+    const [start, end] = (!aimed && intended && this.#shown(intended)) || [];
     if (intended && isAt(native[0], start)) {
       if (this.state.selection && isAt(native[1], end)) return;
       if (!isAt(this.toDOM(intended.anchor), start)) hidden = intended.anchor;
@@ -787,15 +765,23 @@ export class View implements MountedView {
           : point(offset && doc.size(this.root), this.root))
       );
     };
-    const a = hidden ?? place(...native[0]);
-    const b = place(...native[1]);
+    const a = aimed?.anchor ?? hidden ?? place(...native[0]);
+    const b = aimed?.focus ?? place(...native[1]);
     if (!a || !b) return;
     const current = this.state.selection && this.#intended;
     const same = (p: Point, q: Point) =>
       p.pos === q.pos && this.toDOM(p)?.[0] === this.toDOM(q)?.[0];
-    if (current && same(current.anchor, a) && same(current.focus, b)) return;
+    if (this.pressed === null || (aimed && this.pressed)) this.pressed = a;
+    if (
+      current &&
+      same(current.anchor, a) &&
+      same(current.focus, b) &&
+      (!aimed || current.focus.assoc === b.assoc)
+    ) {
+      if (aimed) this.write();
+      return;
+    }
     this.input.boundary();
-    if (this.pressed === null) this.pressed = a;
     // A drag covers the place it started at. Across table cells Firefox forgets that place and reports the last cell
     // only.
     const from = this.pressed;
@@ -816,52 +802,46 @@ export class View implements MountedView {
     if (!this.live || anchor.root !== this.root || focus.root !== this.root) {
       return [];
     }
-    const result: Coverage[] = [];
-    const cuts = new Set([anchor.pos, focus.pos]);
     const { folds } = this.renderer;
-    const intervals = [
-      ...this.viewport.collapsed.map((c) => ordered(c.range)),
-      ...folds.map((f) => f.range),
-      ...this.viewport.spans,
-    ];
-    for (const item of intervals) {
-      for (const p of [item.anchor, item.focus]) {
-        if (p.pos > anchor.pos && p.pos < focus.pos) cuts.add(p.pos);
-      }
-    }
-    const sorted = [...cuts].sort((a, b) => a - b);
-    for (let i = 0; i < Math.max(1, sorted.length - 1); i++) {
-      const lo = required(sorted[i]);
-      const hi = sorted[i + 1] ?? lo;
-      const contains = (s: Span) => s.anchor.pos <= lo && s.focus.pos >= hi;
-      const fold = folds.find((f) => contains(f.range));
-      const rule = this.viewport.collapsed.find((c) =>
-        contains(ordered(c.range))
-      );
-      const onPage = this.viewport.spans.some(contains);
-      const reason =
-        fold || rule ? 'app-collapse' : onPage ? 'mounted' : 'virtualized';
-      const selectionPolicy =
-        rule?.selectionPolicy ??
-        (fold || rule ? 'skip' : onPage ? 'native' : 'reveal');
-      const copyPolicy = fold
-        ? fold.atomic
-          ? 'model'
-          : 'exclude'
-        : (rule?.copyPolicy ?? 'model');
-      const prev = result.at(-1);
-      const start =
-        prev?.reason === reason &&
-        prev.copyPolicy === copyPolicy &&
-        prev.selectionPolicy === selectionPolicy
-          ? required(result.pop()).range.anchor
-          : point(lo, this.root);
+    const { spans } = this.viewport;
+    const rules = this.viewport.collapsed.map((c) => ({
+      ...c,
+      range: ordered(c.range),
+    }));
+    const cuts = [...[...rules, ...folds].map((c) => c.range), ...spans]
+      .flatMap((s) => [s.anchor.pos, s.focus.pos])
+      .filter((pos) => pos > anchor.pos && pos < focus.pos);
+    const result: Coverage[] = [];
+    let last = '';
+    let lo = anchor.pos;
+    for (const hi of new Set([...cuts.sort((a, b) => a - b), focus.pos])) {
+      const holds = (s: Span) => s.anchor.pos <= lo && s.focus.pos >= hi;
+      const fold = folds.find((c) => holds(c.range));
+      const rule = rules.find((c) => holds(c.range));
+      const [reason, otherwise] =
+        fold || rule
+          ? (['app-collapse', 'skip'] as const)
+          : spans.some(holds)
+            ? (['mounted', 'native'] as const)
+            : (['virtualized', 'reveal'] as const);
+      const selectionPolicy = rule?.selectionPolicy ?? otherwise;
+      const copyPolicy =
+        fold && !fold.atomic
+          ? 'exclude'
+          : (!fold && rule?.copyPolicy) || 'model';
+      const name = reason + selectionPolicy + copyPolicy;
+      const before = name === last && result.pop();
+      last = name;
       result.push({
         reason,
         selectionPolicy,
         copyPolicy,
-        range: span(start, point(hi, this.root, -1)),
+        range: span(
+          before ? before.range.anchor : point(lo, this.root),
+          point(hi, this.root, -1)
+        ),
       });
+      lo = hi;
     }
     return result;
   }
@@ -879,17 +859,16 @@ export class View implements MountedView {
       !this.has(node) ||
       !Number.isSafeInteger(offset) ||
       offset < 0 ||
-      offset >
-        (node.nodeType === 3
-          ? (node.nodeValue?.length ?? 0)
-          : node.childNodes.length)
+      offset > (node.nodeValue ?? node.childNodes).length
     ) {
       return null;
     }
     return this.renderer.fromDOM(node, offset, assoc);
   }
   hit(x: number, y: number) {
-    return this.live ? hit(this.renderer, x, y) : null;
+    if (!this.live) return null;
+    const [left = x, top = y] = this.hooks.aim?.()?.at(x, y) ?? [];
+    return hit(this.renderer, left, top);
   }
   rects(range: Span) {
     return this.live ? this.paint.rects(range) : [];
@@ -899,20 +878,22 @@ export class View implements MountedView {
     const el = node?.nodeType === 1 ? (node as Element) : node?.parentElement;
     if (!el) return false;
     el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    const viewport = this.win.visualViewport;
-    if (viewport && viewport.height < this.win.innerHeight) {
-      const bottom = this.paint
-        .ranges(span(at))[0]
-        ?.getBoundingClientRect().bottom;
-      if (bottom && bottom > viewport.height + viewport.offsetTop) {
-        this.viewport.scroller.scrollTop +=
-          bottom - viewport.height - viewport.offsetTop;
-      }
+    // A block can be higher than the screen, and a keyboard can lie over a part of that.
+    const box = this.paint.ranges(span(at))[0]?.getBoundingClientRect();
+    const { height = this.win.innerHeight, offsetTop = 0 } =
+      this.win.visualViewport ?? {};
+    const { scroller } = this.viewport;
+    const { top, bottom } = scroller.getBoundingClientRect();
+    if (box?.height) {
+      const by =
+        Math.max(0, box.bottom - Math.min(bottom, height + offsetTop)) ||
+        Math.min(0, box.top - Math.max(top, offsetTop));
+      if (by) scroller.scrollTop += by;
     }
     return true;
   }
   reveal(at: Point) {
-    let ok = false;
+    let isThere = false;
     if (
       this.live &&
       at.root === this.root &&
@@ -920,27 +901,20 @@ export class View implements MountedView {
       at.pos <= this.state.doc.size(this.root)
     ) {
       this.flush();
-      this.hooks.viewport?.reveal?.(at);
-      this.#mountAt([at]);
-      ok = this.#scroll(at);
+      const { viewport } = this;
+      viewport.reveal(at);
+      // The browser moves the caret itself, so the rows it can move into are there too.
+      const { doc } = this.state;
+      const index = blockAt(doc, at) ?? 0;
+      this.#around = [index - 1, index, index + 1].flatMap(
+        (i) => viewport.keyAt(doc, i) ?? []
+      );
+      if (!this.#around.every((key) => this.elementOf(key))) this.#redraw();
+      isThere = this.#scroll(at);
+      this.#around = [];
+      viewport.look(doc.resolve(at)[0]?.key);
     }
-    return Promise.resolve(ok);
-  }
-  #mountAt(points: readonly Point[]) {
-    this.#revealed = points;
-    this.#redraw();
-    this.#revealed = [];
-  }
-  /** Puts the rows around the caret on the page, so that the browser can move into them. */
-  surround(at: Point) {
-    const { doc } = this.state;
-    const index = blockAt(doc, at);
-    if (index === undefined) return;
-    this.#mountAt(
-      [index - 1, index, index + 1].flatMap(
-        (i) => (i >= 0 && doc.point([i], 0, this.root)) || []
-      )
-    );
+    return Promise.resolve(isThere);
   }
   focus() {
     if (!this.live) return;
@@ -963,10 +937,12 @@ export class View implements MountedView {
     const { state } = this.session;
     const at = island && state.doc.node(island.key)?.at;
     // Someone else moved the row into another block, so the page waits for the input method to end.
-    if (!at || state.doc.resolve(at).length) return;
-    this.input.silent(() => {
-      this.#fill(state, [at], [island.key], island);
-    });
+    if (at && !state.doc.resolve(at).length) {
+      this.input.silent(() => {
+        this.#fill(state, [at], [island.key], island);
+      });
+    }
+    this.notify();
   }
   notify() {
     for (const fn of this.#listeners) fn();
@@ -981,7 +957,7 @@ export class View implements MountedView {
     if (this.signal.aborted) return;
     this.#unsubscribe();
     this.#controller.abort();
-    if (this.#frame) this.win.cancelAnimationFrame(this.#frame);
+    this.win.cancelAnimationFrame(this.#frame);
     this.#resize.disconnect();
     this.#listeners.clear();
     this.input.destroy();
@@ -989,6 +965,7 @@ export class View implements MountedView {
     this.paint.clear();
     this.renderer.destroy();
     mounted.delete(this.host);
+    pages.get(this.doc)?.delete(this);
     this.host.style.whiteSpace = this.#whitespace;
     this.host.style.overflowAnchor = '';
     if (this.#wasEditable === null) {
@@ -996,8 +973,3 @@ export class View implements MountedView {
     } else this.host.setAttribute('contenteditable', this.#wasEditable);
   }
 }
-
-export const mount: Mount = (session, host, hooks, options) => {
-  mounted.get(host)?.destroy();
-  return new View(session, host, hooks, options);
-};

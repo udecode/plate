@@ -7,7 +7,13 @@ import type {
   Rule,
   Transaction,
 } from '../kernel/model';
-import type { Decoration, InputIntent, ViewHooks } from '../kernel/view/types';
+import type {
+  Aim,
+  Decoration,
+  InputIntent,
+  MultiCursor,
+  ViewHooks,
+} from '../kernel/view/types';
 import type { Editor } from './editor';
 import { defineFacet, type FacetNode, provide } from './facet';
 import type { Keymap, KeymapEntry, Shortcut } from './keymap';
@@ -17,6 +23,7 @@ import type {
   ElementNode,
   Json,
   NodeKey,
+  Point,
   Slice,
   Span,
   TextNode,
@@ -161,6 +168,23 @@ export const inputFacet =
 export const pressFacet =
   /*#__PURE__*/
   defineFacet<(tx: Transaction, key: NodeKey) => boolean>('press');
+
+/** Finds text that is drawn away from its line box, for one view. */
+export const aimFacet =
+  /*#__PURE__*/
+  defineFacet<
+    (scope: ViewScope) => Aim | undefined,
+    ((scope: ViewScope) => Aim | undefined) | undefined
+  >('aim', only);
+/** What several carets do. Without it, a view edits at the primary one. */
+export interface MultiCursorEntry extends MultiCursor {
+  /** Takes a press or a key that adds a caret or drops all but one. */
+  take(event: Event, at: Point | null, tx: Transaction): boolean;
+}
+/** Facet providing the edits and the look of several carets. */
+export const multiFacet =
+  /*#__PURE__*/
+  defineFacet<MultiCursorEntry, MultiCursorEntry | undefined>('multi', only);
 
 // ---- selections of cells, content that comes and goes
 

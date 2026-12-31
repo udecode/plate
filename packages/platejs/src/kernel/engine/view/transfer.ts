@@ -1,6 +1,14 @@
-import type { Anchor, Mapping, Point, Slice, Span } from '../../model';
+import type {
+  Anchor,
+  Mapping,
+  Point,
+  Slice,
+  Span,
+  Transaction,
+} from '../../model';
 import { elementAt, sliceRange } from '../../model/slice';
-import { DEL, fresh, point, required, select, span } from './edit';
+import type { Transfer } from '../../view/types';
+import { closed, DEL, fresh, point, select, span } from './edit';
 import type { View } from './index';
 import { claim } from './input';
 
@@ -14,31 +22,24 @@ function single(mapped: Mapping) {
     : null;
 }
 export class Transfers {
-  readonly #pending = new Set<(success: boolean) => void>();
-  #pendingDrag: ((success: boolean) => void) | undefined;
+  /** Ends the writes to a clipboard or a drag that are not done. */
+  readonly #pending = new Map<(success: boolean) => void, string>();
   #generation = 0;
   #lifetime = 0;
   readonly #view: View;
   constructor(view: View) {
     this.#view = view;
-    const { host, signal } = view;
     for (const name of ['copy', 'cut', 'paste'] as const) {
       view.on(name, (e) => {
+        const { clipboardData: data } = e;
         view.flush();
-        if (!view.hooks.transfer) {
-          if (name !== 'copy') claim(e);
-          return;
-        }
         // Selected nodes and cells have no text range. What is pasted takes their place.
         const target = view.isWhole ? null : view.range;
-        if (name === 'paste') {
-          if ((!target && !view.isWhole) || !e.clipboardData || view.readOnly) {
-            claim(e);
-            return;
-          }
+        if (name !== 'paste') this.#write(e, data, name);
+        else if ((target || view.isWhole) && data && !view.readOnly) {
           if (target && !view.state.selection) view.choose(target);
-          this.#read(e, e.clipboardData, target);
-        } else this.#write(e, e.clipboardData, name);
+          this.#read(e, data, target);
+        } else claim(e);
       });
     }
     for (const name of [
@@ -89,15 +90,9 @@ export class Transfers {
       });
     }
     // Native dragstart cancels the pointer stream before the browser delivers drop.
-    host.addEventListener(
-      'keydown',
-      (e) => {
-        if (e.key === 'Escape' && !view.foreign(e.target as Node)) {
-          this.#release();
-        }
-      },
-      { signal }
-    );
+    view.on('keydown', (e) => {
+      if (e.key === 'Escape') this.#release();
+    });
   }
   pin() {
     const drag = drags.get(this.#view.doc);
@@ -106,7 +101,7 @@ export class Transfers {
       : null;
   }
   #release() {
-    this.#pendingDrag?.(false);
+    for (const [end, op] of this.#pending) if (op === 'drag') end(false);
     if (drags.get(this.#view.doc)?.source === this) {
       drags.delete(this.#view.doc);
     }
@@ -114,7 +109,7 @@ export class Transfers {
   destroy() {
     this.#release();
     this.#lifetime += 1;
-    for (const end of this.#pending) end(false);
+    for (const [end] of this.#pending) end(false);
   }
   #allowed(anchor: Anchor, op: 'move' | 'paste' | 'drop' | 'copy' | 'cut') {
     const v = this.#view;
@@ -140,10 +135,10 @@ export class Transfers {
           ? [selection.table]
           : [];
     return keys.flatMap((key) => {
-      const { at, end, root } = elementAt(state, key) ?? {};
-      return at === undefined || end === undefined
-        ? []
-        : state.doc.anchor(span(point(at, root), point(end + 1, root)));
+      const found = elementAt(state, key);
+      if (!found) return [];
+      const { at, end, root } = found;
+      return state.doc.anchor(span(point(at, root), point(end + 1, root)));
     });
   }
   #allowsAll(spots: readonly Anchor[], op: 'paste' | 'drop' | 'copy' | 'cut') {
@@ -158,9 +153,45 @@ export class Transfers {
     const children = state.selection.keys.flatMap(
       (key) => state.doc.node(key)?.value ?? []
     );
-    return children.length
-      ? { value: { children }, openStart: 0, openEnd: 0 }
-      : null;
+    return children.length ? closed(children) : null;
+  }
+  /** What a range gives away, or null when it may not. What a view hides stays behind. */
+  take(range: Span, op: 'copy' | 'cut') {
+    const v = this.#view;
+    const at = v.state.doc.anchor(range);
+    if (!this.#allowed(at, op)) return null;
+    const all = v.coverage(range);
+    const parts = all.flatMap((c) => (c.copyPolicy === 'model' ? c.range : []));
+    // Rows that are not drawn split the range, but only an excluded part leaves a gap in it.
+    const isWhole = parts.length === all.length;
+    const slices = (isWhole ? [range] : parts).map((part) =>
+      sliceRange(v.state, part)
+    );
+    const [only] = slices;
+    const slice =
+      only && slices.length === 1
+        ? only
+        : closed(slices.flatMap(({ value }) => value.children));
+    return { at, isWhole, parts, slice };
+  }
+  /** Deletes the parts that a range gave away. */
+  cut(tx: Transaction, parts: readonly Span[]) {
+    const { renderer, root } = this.#view;
+    /** Keeps the surrounding blocks when the cut stops at a hidden block. */
+    const gap = (end: 'anchor' | 'focus', { pos }: Point) =>
+      Number(renderer.folds.some((c) => c.block && c.range[end].pos === pos));
+    for (const { anchor, focus } of [...parts].reverse()) {
+      const from = anchor.pos + gap('focus', anchor);
+      const to = focus.pos - gap('anchor', focus);
+      if (from < to) {
+        this.#view.put(
+          tx,
+          DEL,
+          span(point(from, root), point(to, root, -1)),
+          true
+        );
+      }
+    }
   }
   #write(
     e: ClipboardEvent | DragEvent,
@@ -171,82 +202,47 @@ export class Transfers {
     const { transfer } = v.hooks;
     const isDrag = op === 'drag';
     const use = isDrag ? 'copy' : op;
-    if (transfer && v.isWhole) {
+    if (!transfer) {
+      if (op === 'cut') claim(e);
+      return;
+    }
+    if (v.isWhole) {
       const spots = this.#spots();
       const isAllowed = this.#allowsAll(spots, use);
       if (!isDrag || !isAllowed) claim(e);
       const nodes = !isDrag && isAllowed && this.#whole();
       if (!nodes) return;
-      this.#publish(e, data, op, transfer.encode(nodes, op), () => {
+      this.publish(e, data, op, transfer.encode(nodes, op), () => {
         if (op !== 'cut' || !this.#allowsAll(spots, op)) return;
-        v.change((tx) => v.put(tx, DEL));
+        v.enter(DEL);
       });
       return;
     }
-    if (!transfer || !v.range || v.range.anchor.pos === v.range.focus.pos) {
-      return;
-    }
-    const range = v.renderer.expandAtomic(v.range);
-    const anchor = v.state.doc.anchor(range);
-    const coverage = v.coverage(range);
-    const parts = this.#allowed(anchor, use)
-      ? coverage.filter((c) => c.copyPolicy === 'model')
-      : [];
+    if (!v.range || v.range.anchor.pos === v.range.focus.pos) return;
+    const taken = this.take(v.renderer.expandAtomic(v.range), use);
     // A drag that carries nothing does not start.
-    if (!isDrag || !parts.length) claim(e);
-    if (!parts.length) return;
-    // Rows that are not drawn split the range, but only an excluded part leaves a gap in it.
-    const whole = parts.length === coverage.length;
-    const slice =
-      whole || parts.length === 1
-        ? sliceRange(v.state, whole ? range : required(parts[0]).range)
-        : {
-            openStart: 0,
-            openEnd: 0,
-            value: {
-              children: parts.flatMap(
-                (c) => sliceRange(v.state, c.range).value.children
-              ),
-            },
-          };
-    const encoded = transfer.encode(slice, op);
-    this.#publish(e, data, op, encoded, () => {
-      if (op === 'cut' && this.#allowed(anchor, 'cut')) {
-        v.change((tx) => {
-          for (const part of [...parts].reverse()) {
-            const { anchor: from, focus: to } = part.range;
-            const left = v.renderer.folds.some(
-              (c) => c.block && c.range.focus.pos === from.pos
-            );
-            const right = v.renderer.folds.some(
-              (c) => c.block && c.range.anchor.pos === to.pos
-            );
-            // Keep the surrounding blocks when the cut stops at a hidden block.
-            const a = left ? { ...from, pos: from.pos + 1 } : from;
-            const b = right ? { ...to, pos: to.pos - 1 } : to;
-            if (a.pos < b.pos) {
-              v.put(tx, DEL, span(a, b));
-            }
-          }
-        });
+    const isSome = taken?.parts.length;
+    if (!isDrag || !isSome) claim(e);
+    if (!isSome) return;
+    this.publish(e, data, op, transfer.encode(taken.slice, op), () => {
+      if (op === 'cut' && this.#allowed(taken.at, op)) {
+        v.change((tx) => this.cut(tx, taken.parts));
       }
       if (isDrag) {
         drags.set(v.doc, {
           source: this,
-          anchor,
-          move: whole && !!this.#allowed(anchor, 'move'),
+          anchor: taken.at,
+          move: taken.isWhole && !!this.#allowed(taken.at, 'move'),
         });
       }
     });
   }
-  #publish(
+  /** Writes to a clipboard or a drag, and goes on only once all of it is there. */
+  publish(
     e: ClipboardEvent | DragEvent,
     data: DataTransfer | null,
     op: 'copy' | 'cut' | 'drag',
-    encoded: {
-      data: ReadonlyMap<string, string>;
-      finish(written: boolean): void;
-    },
+    encoded: ReturnType<Transfer['encode']>,
     complete: () => void
   ) {
     const v = this.#view;
@@ -256,7 +252,6 @@ export class Transfers {
     const revision = v.state.version;
     const end = (written: boolean) => {
       if (!this.#pending.delete(end)) return;
-      if (op === 'drag') this.#pendingDrag = undefined;
       const success =
         written &&
         generation === this.#generation &&
@@ -270,21 +265,18 @@ export class Transfers {
       }
       complete();
     };
-    this.#pending.add(end);
-    if (op === 'drag') this.#pendingDrag = end;
+    this.#pending.set(end, op);
     if (!data || !encoded.data.size) {
       end(false);
       return;
     }
-    const writes: Array<Promise<unknown>> = [];
+    const writer: { setData(mime: string, content: string): unknown } = data;
+    const writes: unknown[] = [];
     try {
       for (const [type, value] of encoded.data) {
-        const writer: { setData(mime: string, content: string): unknown } =
-          data;
         const result = writer.setData(type, value);
-        if (result && typeof result === 'object' && 'then' in result) {
-          writes.push(Promise.resolve(result).catch(() => false));
-        } else if (
+        if (result instanceof Object) writes.push(result);
+        else if (
           result === false ||
           (data.types
             ? ![...data.types].includes(type.toLowerCase())
@@ -327,10 +319,6 @@ export class Transfers {
     const move = drag?.move && 'altKey' in e && !e.altKey && !e.ctrlKey;
     const source = drag?.source;
     const same = !!source && source.#view.session === v.session;
-    const inside = (range: Span, at: Point) =>
-      range.anchor.root === at.root &&
-      range.anchor.pos <= at.pos &&
-      at.pos <= range.focus.pos;
     const complete = (slice: Slice | null) => {
       if (
         !slice?.value.children.length ||
@@ -352,7 +340,14 @@ export class Transfers {
       if (!range || !this.#allowsAll(spots, op)) return;
       const original =
         drag && source && source.#allowed(drag.anchor, move ? 'move' : 'copy');
-      if (drag && (!original || (same && inside(original, range.anchor)))) {
+      if (
+        drag &&
+        (!original ||
+          (same &&
+            original.anchor.root === range.anchor.root &&
+            original.anchor.pos <= range.anchor.pos &&
+            range.anchor.pos <= original.focus.pos))
+      ) {
         return;
       }
       if (same && move && original) {

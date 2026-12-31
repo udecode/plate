@@ -2,12 +2,11 @@ import type {
   ForeignSurfaceRegistry,
   MountedView,
   NodeView,
-  ViewportPolicy,
+  VirtualRows,
 } from '../kernel/view/types';
 import type { Editor } from './editor';
 import { defineFacet, type FacetNode, provide } from './facet';
 import type { ViewScope } from './facets';
-import { point } from './read';
 import type { DOMSpec, EditorState, NodeJSON, NodeKey, Point } from './types';
 
 /** Structural element surface used by headless view hooks without importing DOM runtime code. */
@@ -69,8 +68,8 @@ export interface MountOptions {
   readonly readOnly?: boolean | undefined;
   /** Text for an empty document. It is in `data-placeholder` of the first block, for a style to show. */
   readonly placeholder?: string | undefined;
-  /** Mounts only the blocks near the viewport. */
-  readonly virtual?: boolean | Omit<ViewportPolicy, 'held'> | undefined;
+  /** Mounts only the blocks near the viewport, when it is what `virtual` returns. An app without it never loads that. */
+  readonly virtual?: VirtualRows | undefined;
   /** What the state that plugins keep for this view belongs to. The view alone when omitted. */
   readonly scope?: ViewScope | undefined;
   /** Event names whose plugin handlers are dispatched by the host framework (e.g. React `PlateView`) instead of native capture listeners on `host`. */
@@ -274,18 +273,6 @@ export function resolveMountedDOMNode(
   editor: Editor,
   key: NodeKey
 ): HostElement | null {
-  const { pos, root } = editor.doc.node(key)?.at ?? {};
-  const mounted = pos !== undefined && mountedHostOf(editor, { root });
-  if (!mounted) return null;
-  for (const at of [pos + 1, pos]) {
-    const [node, offset = 0] = mounted.view.toDOM(point(at, root)) ?? [];
-    const child = (node as { readonly childNodes?: ArrayLike<EventTarget> })
-      ?.childNodes?.[offset];
-    let hit = mounted.closest(child ?? (node as EventTarget | null) ?? null);
-    while (hit && hit[0] !== key) {
-      hit = mounted.closest(hit[1].parentNode as EventTarget | null);
-    }
-    if (hit) return hit[1];
-  }
-  return null;
+  const { at } = editor.doc.node(key) ?? {};
+  return (at && mountedHostOf(editor, at)?.view.elementOf(key)) ?? null;
 }

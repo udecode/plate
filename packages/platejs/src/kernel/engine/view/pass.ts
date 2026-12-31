@@ -8,8 +8,15 @@ import type {
 } from '../../model';
 import { widthOf } from '../../model/slice';
 import type { Decoration, NodeView, ViewHooks } from '../../view/types';
-import { attributes, type Cursor, cursor, element, finish, put } from './dom';
-import { span } from './edit';
+import {
+  attributes,
+  type Cursor,
+  cursor,
+  element,
+  finish,
+  merged,
+  put,
+} from './dom';
 import type { Renderer } from './render';
 import { Leaf, Line, Row } from './rows';
 
@@ -27,7 +34,7 @@ export interface Look {
 }
 /** The decorations that change rows, with their ranges in order. */
 export interface Extras {
-  readonly attrs: ReadonlyMap<NodeKey, Readonly<Record<string, string>>>;
+  readonly attrs: ReadonlyMap<NodeKey, DOMSpec['attrs']>;
   /** What they do to each top block they touch. */
   readonly looks: ReadonlyMap<NodeKey, Look>;
   /** What they do to a block inside another one. */
@@ -120,7 +127,7 @@ export class Pass {
       s: DOMSpec,
       props?: DOMSpec['attrs']
     ): void => {
-      attributes(node, props ? { ...s.attrs, ...props } : s.attrs);
+      attributes(node, merged(s.attrs, props));
       const was = slot?.portal && slot.slot.contentDOM;
       const c = cursor(
         node,
@@ -162,29 +169,69 @@ export class Pass {
     write(el, spec, extra);
     return hole as HTMLElement | null;
   }
-  #leaf(c: Cursor, key: NodeKey, value: NodeJSON, start: number, line: Line) {
+  /** The element that comes next, unless what is there stands for something else. */
+  #next(c: Cursor, tag: string) {
+    const { doc, ignored } = this.#draw;
+    const el = element(doc, tag, c.next && ignored.has(c.next) ? null : c.next);
+    put(c, el);
+    return el;
+  }
+  /** Draws elements inside of each other, with `body` in the last one. */
+  #wrap(
+    c: Cursor,
+    [spec, ...inner]: readonly DOMSpec[],
+    body: (c: Cursor) => void
+  ) {
+    if (!spec) {
+      body(c);
+      return;
+    }
+    const el = this.#next(c, spec.tag);
+    if (!this.#shell(el, spec, (h) => this.#wrap(h, inner, body))) {
+      throw new TypeError('Missing text hole');
+    }
+    // The text that was next can be in the element now.
+    c.next = el.nextSibling;
+  }
+  /** Draws something that is no text, inside of the marks around it that hold `all`. */
+  #held(c: Cursor, at: number, line: Line, body: (c: Cursor) => void) {
+    const around = this.#parts.flatMap((d) =>
+      d.kind === 'mark' &&
+      d.all &&
+      d.range.anchor.pos <= at &&
+      (at < d.range.focus.pos || d.range.focus.pos === line.end)
+        ? d.spec
+        : []
+    );
+    this.#wrap(c, around, body);
+  }
+  #leaf(
+    c: Cursor,
+    key: NodeKey,
+    value: Extract<NodeJSON, { text: string }>,
+    start: number,
+    line: Line
+  ) {
     const { texts } = this;
     const draw = this.#draw;
     const parts = this.#parts;
     const { text } = value;
-    if (typeof text !== 'string') throw new TypeError('Expected text leaf');
     const end = start + text.length;
     let spec = draw.hooks.spec(value, key);
     if (spec.children?.length === 1 && spec.children[0] === text) {
       spec = { ...spec, children: [0] };
     }
-    const ends = [end];
-    for (const d of parts) {
-      const { anchor, focus } = d.kind === 'widget' ? span(d.at) : d.range;
-      for (const { pos } of [anchor, focus]) {
-        if (pos > start && pos < end && !ends.includes(pos)) ends.push(pos);
-      }
-    }
+    const cuts = parts
+      .flatMap((d) =>
+        d.kind === 'widget' ? d.at : [d.range.anchor, d.range.focus]
+      )
+      .map(({ pos }) => pos)
+      .filter((pos) => pos > start && pos < end);
     let next = start;
-    for (const b of ends.sort((x, y) => x - y)) {
+    for (const b of new Set([...cuts.sort((x, y) => x - y), end])) {
       const a = next;
       next = b;
-      this.#widgets(c, a);
+      this.#widgets(c, a, line);
       const covers = ({ range }: { range: Span }) =>
         range.anchor.pos <= a && range.focus.pos >= b;
       const fold = parts.find(
@@ -202,51 +249,36 @@ export class Pass {
       const wrappers = parts.flatMap((d) =>
         d.kind === 'mark' && covers(d) ? d.spec : []
       );
-      if (spec.tag !== '#text') wrappers.push(spec);
-      const write = (into: Cursor, j: number) => {
-        const wrapper = wrappers[j];
-        if (wrapper) {
-          const el = element(
-            draw.doc,
-            wrapper.tag,
-            into.next && !draw.ignored.has(into.next) ? into.next : null
-          );
-          put(into, el);
-          const hole = this.#shell(
-            el,
-            wrapper,
-            (h) => write(h, j + 1),
-            wrapper === spec ? this.#extras.attrs.get(key) : undefined
-          );
-          if (!hole) throw new TypeError('Missing text hole');
-          // The text that was next can be in the wrapper now.
-          into.next = el.nextSibling;
-          return;
-        }
+      if (spec.tag !== '#text') {
+        const attrs = merged(spec.attrs, this.#extras.attrs.get(key));
+        wrappers.push({ ...spec, ...(attrs && { attrs }) });
+      }
+      this.#wrap(c, wrappers, (into) => {
         const part = text.slice(a - start, b - start);
         // The page shows a last empty line only when something follows its line break.
-        const tail = b === line.end && !line.parent && part.endsWith('\n');
+        const pad =
+          b === line.end && !line.parent && part.endsWith('\n') ? '\n' : '';
         const id = a === start ? key : `${key}:${a - start}`;
         const saved = texts.get(id);
-        const shown = tail ? `${part}\n` : part;
+        const shown = part + pad;
         const node =
           saved && !draw.leaves.has(saved) ? saved : this.#text(into, shown);
         draw.ignored.delete(node);
-        draw.homes.delete(node);
-        if (tail) draw.tails.add(node);
-        else draw.tails.delete(node);
         if (node.data !== shown) node.data = shown;
-        this.#place(new Leaf(line, id, node, a, b), line);
+        this.#place(new Leaf(line, id, node, a, b, pad), line);
         put(into, node);
-      };
-      write(c, 0);
+      });
     }
-    this.#widgets(c, end);
+    this.#widgets(c, end, line);
   }
   /** Draws the inline widgets at a place. */
-  #widgets(c: Cursor, pos: number) {
+  #widgets(c: Cursor, pos: number, line: Line) {
     for (const d of this.#parts) {
-      if (d.kind === 'widget' && d.at.pos === pos) this.widget(c, d.key, false);
+      if (d.kind === 'widget' && d.at.pos === pos) {
+        this.#held(c, pos, line, (h) => {
+          this.widget(h, d.key, false);
+        });
+      }
     }
   }
   #place(leaf: Leaf, line: Line) {
@@ -254,27 +286,23 @@ export class Pass {
     this.#draw.leaves.set(leaf.node, leaf);
   }
   /** Something for the caret to stand in where a line has no letters. */
-  #empty(c: Cursor, line: Line | undefined, pos: number) {
+  #empty(c: Cursor, line: Line, pos: number) {
     const draw = this.#draw;
-    const gap = element(
-      draw.doc,
-      'span',
-      c.next && draw.ignored.has(c.next) ? null : c.next
-    );
-    attributes(gap);
-    put(c, gap);
-    const inner = cursor(gap);
-    if (line && (line.parent || line.text)) {
-      const node = this.#text(inner);
-      if (node.data !== HOME) node.data = HOME;
-      draw.homes.add(node);
-      put(inner, node);
-      this.#place(new Leaf(line, `home:${pos}`, node, pos, pos), line);
-    } else {
-      put(inner, element(draw.doc, 'br', inner.next));
-      if (line) line.gap = gap;
-    }
-    finish(inner);
+    this.#held(c, pos, line, (h) => {
+      const gap = this.#next(h, 'span');
+      attributes(gap);
+      const inner = cursor(gap);
+      if (line.parent || line.text) {
+        const node = this.#text(inner);
+        if (node.data !== HOME) node.data = HOME;
+        put(inner, node);
+        this.#place(new Leaf(line, `home:${pos}`, node, pos, pos, HOME), line);
+      } else {
+        put(inner, element(draw.doc, 'br', inner.next));
+        line.gap = gap;
+      }
+      finish(inner);
+    });
   }
   /** Draws the blocks in a range. */
   rows(range: Span) {
@@ -316,8 +344,7 @@ export class Pass {
       const el = element(
         draw.doc,
         spec.tag,
-        was?.slot.host ??
-          (draw.isFirst ? (c ? c.next : adopted) : c ? null : draw.pool.pop())
+        was?.slot.host ?? (draw.isFirst ? (c ? c.next : adopted) : null)
       );
       if (c) put(c, el);
       const { slots } = this;
@@ -358,17 +385,12 @@ export class Pass {
         const into = (i: number) =>
           slices?.find((s) => s.from <= i && i < s.to)?.c ?? h;
         const lead = into(0);
-        let text = '';
-        if (isLine) {
-          for (const n of value.children) {
-            text +=
-              typeof n.text === 'string'
-                ? n.text
-                : '\uFFFC'.repeat(widthOf(state, n));
-          }
-        }
+        const texts = value.children.map(
+          (n) =>
+            (n.text as string | undefined) ?? '\uFFFC'.repeat(widthOf(state, n))
+        );
         const own = isLine
-          ? new Line(at, key, line, lead.parent, start + 1, text)
+          ? new Line(at, key, line, lead.parent, start + 1, texts.join(''))
           : undefined;
         if (fold) {
           skip();
@@ -385,7 +407,7 @@ export class Pass {
             visit(at, into(i), own);
           }
           if (own) {
-            this.#widgets(lead, own.start);
+            this.#widgets(lead, own.start, own);
             this.#empty(lead, own, own.start);
           }
         }
@@ -400,7 +422,7 @@ export class Pass {
       if (isOpaque) {
         if (!was?.portal && spec.children) {
           this.#shell(el, spec, () => {}, extra);
-        } else attributes(el, { ...spec.attrs, ...extra });
+        } else attributes(el, merged(spec.attrs, extra));
       }
       if (
         hole ||

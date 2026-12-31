@@ -12,7 +12,10 @@ import type {
 import { elementAt, isTextblock, widthOf } from '../../model/slice';
 import type { InputIntent } from '../../view/types';
 
-export const DEL: InputIntent = { kind: 'delete', backward: false };
+export const DEL = {
+  kind: 'delete',
+  backward: false,
+} as const satisfies InputIntent;
 export function required<T>(value: T | null | undefined): T {
   if (value == null) throw new RangeError('Missing view boundary');
   return value;
@@ -26,6 +29,9 @@ export function span(anchor: Point, focus = anchor): Span {
 export function ordered({ anchor, focus }: Span): Span {
   return anchor.pos <= focus.pos ? span(anchor, focus) : span(focus, anchor);
 }
+export function isSame(a: Span | null | undefined, b: Span) {
+  return a?.anchor.pos === b.anchor.pos && a.focus.pos === b.focus.pos;
+}
 export function primary(sel: Selection | null) {
   return sel?.kind === 'text'
     ? sel.range
@@ -36,12 +42,12 @@ export function primary(sel: Selection | null) {
 export function select(tx: Transaction, range: Span) {
   tx.step({ kind: 'selection', value: { kind: 'text', range } });
 }
+/** Content that is whole at both ends. */
+export function closed(children: readonly NodeJSON[]): Slice {
+  return { value: { children }, openStart: 0, openEnd: 0 };
+}
 function inline(text: string, marks: EditorState['storedMarks'] = {}): Slice {
-  return {
-    value: { children: text ? [{ ...marks, text }] : [] },
-    openStart: 0,
-    openEnd: 0,
-  };
+  return closed(text ? [{ ...marks, text }] : []);
 }
 /** The marks that text gets in place of a range: those of the text it replaces, or else of the text before it. */
 function marksFor({ state }: Transaction, range: Span) {

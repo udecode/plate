@@ -142,13 +142,14 @@ export function GridCellEditor({ initialText }: { initialText: string }) {
 
 On full `<EditorRoot>` document editors, enable optional host capabilities directly on `<PlateView>` or via plugins:
 
-- Pass `virtual` on `<PlateView>` to enable viewport windowing on long documents.
+- Pass `virtual()` from `platejs/dom` to the `virtual` prop of `<PlateView>` to window long documents.
 - Import `externalText()` from `platejs/react/external-text` to embed third-party text editors inside a root.
 - Pass `nodeView({ type, component })` plugins to attach custom React element renderers.
 
 ```tsx title="components/long-doc-editor.tsx" showLineNumbers
 'use client';
 
+import { virtual } from 'platejs/dom';
 import {
   EditorRoot,
   PlateView,
@@ -162,10 +163,7 @@ export function LongDocEditor() {
     <EditorRoot editor={editor}>
       <PlateView
         style={{ height: 640, overflowY: 'auto' }}
-        virtual={{
-          estimate: 32,
-          overscan: 10,
-        }}
+        virtual={virtual({ estimate: 32, overscan: 10 })}
       />
     </EditorRoot>
   );
