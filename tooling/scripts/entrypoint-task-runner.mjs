@@ -293,7 +293,7 @@ export const buildBunCommandSpec = ({
       ...extraArgs,
       `--timeout=${timeoutMs}`,
       ...reporterArgs(),
-      `--preload=${path.join(repoRoot, 'config/plite-source-test-setup.ts')}`,
+      `--preload=${path.join(repoRoot, 'config/plate-source-test-setup.ts')}`,
       ...testFiles.map((filename) => `./${filename}`),
     ],
     configFile: path.join(packageRoot, 'bunfig.toml'),

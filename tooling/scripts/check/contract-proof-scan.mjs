@@ -10,7 +10,7 @@ export const PROOF_SCAN_ROOTS = [
   'apps/www/src/registry',
   'apps/www/src/__tests__',
   'apps/www/scripts',
-  'apps/plite/tests',
+  'apps/browser-harness/tests',
   'private-apps/space/apps/web/tests',
   'private-apps/space/apps/web/src',
   'private-apps/paper/tests',

@@ -9,7 +9,7 @@ const toolingRoot = path.dirname(fileURLToPath(import.meta.url));
 export const repoRoot = path.resolve(toolingRoot, '../..');
 export const clientRuntimeProofPath = path.join(
   repoRoot,
-  'apps/plite/src/runtime-entrypoint-proof.generated.ts'
+  'apps/browser-harness/src/runtime-entrypoint-proof.generated.ts'
 );
 
 const quoted = (value) => JSON.stringify(value);

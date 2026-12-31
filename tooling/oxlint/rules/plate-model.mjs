@@ -1,45 +1,10 @@
 import { laterWrites, memberName, resolvedVariable } from './shared.mjs';
 
-export { noBrandedValue } from './plite-brand.mjs';
+export { noBrandedValue } from './plate-brand.mjs';
 export {
   noResolvedPointEquals,
   noStructuralMarkCopy,
-  pliteExampleHistory,
-} from './plite-model-runtime.mjs';
-
-const PLITE_SOURCE_PATH = /^\.{1,2}\/(?:.*\/)?plitejs\/src(?:\/|$)/u;
-
-export const noRelativePliteSource = {
-  create(context) {
-    const check = (source) => {
-      if (typeof source?.value !== 'string') return;
-      if (!PLITE_SOURCE_PATH.test(source.value)) return;
-      context.report({
-        data: { path: source.value },
-        messageId: 'relative',
-        node: source,
-      });
-    };
-
-    return {
-      ExportAllDeclaration: ({ source }) => check(source),
-      ExportNamedDeclaration: ({ source }) => check(source),
-      ImportDeclaration: ({ source }) => check(source),
-      ImportExpression: ({ source }) => check(source),
-    };
-  },
-  meta: {
-    docs: {
-      description:
-        'Plate source and www reach plitejs through its entrypoints, never a relative source path.',
-    },
-    messages: {
-      relative:
-        '`{{path}}` reaches plitejs source by a relative path (baselined in this file: {{baselined}}), which skips the plitejs import ban. Import through a Plate facade bridge, or export the symbol from `plitejs/internal`.',
-    },
-    type: 'problem',
-  },
-};
+} from './plate-model-runtime.mjs';
 
 // `a?.b`, `a!` and the `a` of `a ?? {}` all read the value `a`.
 const readValue = (node) => {

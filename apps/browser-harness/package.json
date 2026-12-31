@@ -1,5 +1,5 @@
 {
-  "name": "plite",
+  "name": "browser-harness",
   "version": "0.0.0-private",
   "private": true,
   "scripts": {
@@ -8,7 +8,7 @@
     "lint": "bun fmt --no-script --check . && bun lint --no-script .",
     "lint:fix": "bun fmt --no-script --write . && bun lint --no-script --fix .",
     "serve": "node scripts/serve.mjs",
-    "serve:lan": "PLITE_SERVE_HOST=0.0.0.0 node scripts/serve.mjs",
+    "serve:lan": "HARNESS_SERVE_HOST=0.0.0.0 node scripts/serve.mjs",
     "test:runner": "node --test scripts/*.test.mjs",
     "test:sync-m3": "playwright test --config playwright.config.ts",
     "typecheck": "../../node_modules/.bin/bun check --no-script -i -p tsconfig.json --no-pretty",

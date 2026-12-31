@@ -2717,9 +2717,9 @@
         "!$TURBO_ROOT$/tooling/config/*.tsbuildinfo",
         "$TURBO_ROOT$/bunfig.toml",
         "$TURBO_ROOT$/config/*",
-        "$TURBO_ROOT$/config/plite-source-aliases.ts",
-        "$TURBO_ROOT$/config/plite-source-test-setup.ts",
-        "$TURBO_ROOT$/config/plite-test-jsx.js",
+        "$TURBO_ROOT$/config/plate-source-aliases.ts",
+        "$TURBO_ROOT$/config/plate-source-test-setup.ts",
+        "$TURBO_ROOT$/config/plate-test-jsx.js",
         "$TURBO_ROOT$/config/workspace-source-entries.mjs",
         "$TURBO_ROOT$/packages/*/package.json",
         "$TURBO_ROOT$/packages/platejs/scripts/subpath-source-map.json",
@@ -5497,6 +5497,7 @@
     "test:partition:sync-server-core": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:authored",
         "source-hash:partition:root",
         "source-hash:partition:sync-server-core",
         "source-hash:partition:test",

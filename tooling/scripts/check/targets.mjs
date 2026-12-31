@@ -37,7 +37,7 @@ export const ENSURE_PLATEJS_DIST_INPUTS = [
   'tooling/scripts/consumer-bundle-parsers.mjs',
   'tooling/scripts/consumer-bundle/',
   'tooling/scripts/ensure-platejs-dist.mjs',
-  'tooling/scripts/plite-internal-symbols.mjs',
+  'tooling/scripts/plate-internal-symbols.mjs',
   'tooling/scripts/template-layout.mjs',
 ];
 
@@ -200,7 +200,6 @@ const OXLINT_IGNORED_PREFIXES = [
   'docs/',
   'private-apps/',
   'skills/',
-  'tooling/plite/donor/',
   'tooling/scripts/__fixtures__/load-trace/',
 ];
 const isOxlintIgnored = (file) =>
@@ -314,29 +313,29 @@ export const lintTypeAwareAffected = (
     } else if (file.startsWith('apps/www/')) {
       targets.add('apps/www');
     } else if (
-      file.startsWith('apps/plite/src/') &&
+      file.startsWith('apps/browser-harness/src/') &&
       existsSync(join(root, file))
     ) {
-      addDirectImportersOrFallback(file, targets, ['apps/plite']);
-    } else if (file.startsWith('apps/plite/')) {
-      targets.add('apps/plite');
+      addDirectImportersOrFallback(file, targets, ['apps/browser-harness']);
+    } else if (file.startsWith('apps/browser-harness/')) {
+      targets.add('apps/browser-harness');
     } else if (file.startsWith('packages/platejs/src/') && !TEST.test(file)) {
       if (!existsSync(join(root, file))) {
         targets.add('packages/platejs');
         targets.add('packages/cli');
         targets.add('apps/www');
-        targets.add('apps/plite');
+        targets.add('apps/browser-harness');
       } else if (PLATEJS_ROOT_SURFACE_RE.test(file)) {
         targets.add('packages/platejs');
         targets.add('packages/cli');
         targets.add('apps/www');
-        targets.add('apps/plite');
+        targets.add('apps/browser-harness');
       } else {
         addDirectImportersOrFallback(file, targets, [
           'packages/platejs',
           'packages/cli',
           'apps/www',
-          'apps/plite',
+          'apps/browser-harness',
         ]);
       }
     } else if (file.startsWith('packages/platejs/')) {
@@ -435,7 +434,7 @@ const WWW_BUILD_TOOLING_SCRIPTS = new Set([
   'tooling/scripts/ensure-platejs-dist.mjs',
   'tooling/scripts/finalize-plate-declarations.mjs',
   'tooling/scripts/generate-ui-changelog-entries.mjs',
-  'tooling/scripts/plite-internal-symbols.mjs',
+  'tooling/scripts/plate-internal-symbols.mjs',
 ]);
 export const wwwBuildAffected = (files) =>
   files.some((file) => {

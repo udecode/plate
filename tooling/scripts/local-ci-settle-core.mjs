@@ -18,10 +18,12 @@ export const RUNNING_STATUSES = new Set([
 ]);
 
 const FOUNDATIONAL_BLOCKERS = {
-  'plite-app-typecheck': (file) =>
-    file.startsWith('apps/plite/') || file.startsWith('packages/platejs/'),
-  'plite-device-typecheck': (file) =>
-    file.startsWith('apps/plite/') || file.startsWith('packages/platejs/'),
+  'browser-harness-typecheck': (file) =>
+    file.startsWith('apps/browser-harness/') ||
+    file.startsWith('packages/platejs/'),
+  'device-typecheck': (file) =>
+    file.startsWith('apps/browser-harness/') ||
+    file.startsWith('packages/platejs/'),
   typecheck: (file) =>
     file.startsWith('packages/') ||
     file.startsWith('apps/') ||

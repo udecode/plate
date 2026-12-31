@@ -4,7 +4,10 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const ts = require('@typescript/typescript6');
 
-export const FOLDERS = ['apps/www/tests/browser', 'apps/plite/tests/sync-m3'];
+export const FOLDERS = [
+  'apps/www/tests/browser',
+  'apps/browser-harness/tests/sync-m3',
+];
 export const HARNESS_FOLDERS = [];
 export const SPEC_FILE = /\.(?:spec|test)\.[cm]?[jt]sx?$/u;
 export const SOURCE_FILE = /\.(?:[cm]?[jt]sx?)$/u;

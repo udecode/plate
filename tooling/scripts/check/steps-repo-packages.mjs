@@ -77,7 +77,7 @@ export const steps = [
     affected: touches(
       'packages/platejs/src/',
       'packages/platejs/package.json',
-      'config/plite-source-aliases.ts',
+      'config/plate-source-aliases.ts',
       'tooling/scripts/golden-behavioral/',
       'tooling/scripts/verify-golden-behavioral.mjs',
       'tooling/scripts/verify-vnext-types.mjs'
@@ -116,8 +116,8 @@ export const steps = [
     name: 'bench-targets',
     land: true,
     private: true,
-    run: 'pnpm plite:bench:targets:check',
-    fix: 'Fix benchmarks/targets/slate-v2.json schema/targets and rerun pnpm plite:bench:targets:check',
+    run: 'pnpm bench:targets:check',
+    fix: 'Fix benchmarks/targets/slate-v2.json schema/targets and rerun pnpm bench:targets:check',
     invariant:
       'Benchmark target definitions in benchmarks/targets/slate-v2.json are valid.',
     affected: touches('benchmarks/targets/slate-v2.json'),
@@ -129,8 +129,8 @@ export const steps = [
     cores: 4,
     reads: ['packages/platejs/dist'],
     private: true,
-    run: 'pnpm plite:public-types',
-    fix: 'Fix packed platejs declaration leaks, TypeScript 5 consumer errors, conditional #imports, package.json dependencies/imports, or release runtime identity assertions and rerun pnpm plite:public-types',
+    run: 'pnpm check:public-types',
+    fix: 'Fix packed platejs declaration leaks, TypeScript 5 consumer errors, conditional #imports, package.json dependencies/imports, or release runtime identity assertions and rerun pnpm check:public-types',
     invariant:
       'Built and packed platejs declarations emit cleanly without private or unexported symbols, compile under TypeScript 5, pass the release runtime identity contract, match package.json dependencies/#imports, bundle with zero optional peers, and resolve all conditional #imports.',
     affected: (files) =>
@@ -208,7 +208,7 @@ export const steps = [
     affected: (files) =>
       touches(
         'apps/www/next.config.ts',
-        'apps/plite/next.config.ts',
+        'apps/browser-harness/next.config.ts',
         'oxlint.config.ts',
         'pnpm-lock.yaml',
         'tooling/scripts/check-react-compiler-contract',
@@ -249,9 +249,9 @@ export const steps = [
     reads: ['packages/platejs/dist', 'packages/cli/dist'],
     after: ['public-types'],
     run: hasPrivateHalf(root)
-      ? `bun tooling/scripts/ensure-platejs-dist.mjs --release-packages && sh -c '(bun tooling/scripts/check-plite-release-artifacts.mjs) & p1=$!; (bun tooling/scripts/measure-browser-handle.mjs --skip-build) & p2=$!; wait "$p1"; s1=$?; wait "$p2"; s2=$?; [ "$s1" -eq 0 ] && [ "$s2" -eq 0 ]'`
-      : 'bun tooling/scripts/ensure-platejs-dist.mjs --release-packages && bun tooling/scripts/check-plite-release-artifacts.mjs',
-    fix: 'Fix packed tarball exports, dependencies, consumer declarations, or browser handle budget and rerun pnpm plite:release:packages',
+      ? `bun tooling/scripts/ensure-platejs-dist.mjs --release-packages && sh -c '(bun tooling/scripts/check-release-artifacts.mjs) & p1=$!; (bun tooling/scripts/measure-browser-handle.mjs --skip-build) & p2=$!; wait "$p1"; s1=$?; wait "$p2"; s2=$?; [ "$s1" -eq 0 ] && [ "$s2" -eq 0 ]'`
+      : 'bun tooling/scripts/ensure-platejs-dist.mjs --release-packages && bun tooling/scripts/check-release-artifacts.mjs',
+    fix: 'Fix packed tarball exports, dependencies, consumer declarations, or browser handle budget and rerun pnpm release:check:packages',
     invariant:
       'Packed workspace tarballs match declared exports, exact runtime/type dependencies, CJS/ESM peer closures, and browser handle size budgets.',
     affected: (files) =>
@@ -274,7 +274,7 @@ export const steps = [
         'tooling/scripts/build-package-docs.mjs',
         'tooling/scripts/package-docs-cache.mjs',
         'tooling/scripts/package-docs-render.mjs',
-        'tooling/scripts/check-plite-release-artifacts.mjs',
+        'tooling/scripts/check-release-artifacts.mjs',
         'tooling/scripts/ensure-platejs-dist.mjs',
         'tooling/scripts/release-artifacts/',
         'tooling/scripts/docs-sources.mjs',
@@ -349,10 +349,10 @@ export const steps = [
     invariant:
       'Playwright browser specs stay free of raw platejs runtime imports and Playwright Babel/collection load errors.',
     affected: touches(
-      'apps/plite/playwright.config.ts',
-      'apps/plite/scripts/plite-browser-runner.mjs',
-      'apps/plite/tests/sync-m3/',
-      'apps/plite/tsconfig.json',
+      'apps/browser-harness/playwright.config.ts',
+      'apps/browser-harness/scripts/browser-runner.mjs',
+      'apps/browser-harness/tests/sync-m3/',
+      'apps/browser-harness/tsconfig.json',
       'apps/www/playwright.config.ts',
       'apps/www/src/lib/block-frame-height.ts',
       'apps/www/src/lib/plate-create',

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { PLITE_EXAMPLES_DIR, readSources } from './docs-sources.mjs';
+import { HARNESS_EXAMPLES_DIR, readSources } from './docs-sources.mjs';
 
 const { hasComponentDocsPage } =
   await import('../../apps/www/src/lib/docs-routes.ts');
@@ -36,10 +36,7 @@ const LAUNCH_OPTIONS = {
 const TIERS = ['Slate', 'Plate', 'New Slate', 'New Plate', 'unresolved'];
 
 const FRAMED_SITE_DEMOS = new Set();
-const EDITORLESS_ROUTES = new Set([
-  '/docs/examples/server-side',
-  '/examples/plite/persistent-annotation-anchors',
-]);
+const EDITORLESS_ROUTES = new Set(['/docs/examples/server-side']);
 
 const BETA_ONLY = new Set([
   '/docs/lint',
@@ -54,11 +51,10 @@ const STABLE_TWINS = new Map([
   ['/docs/find', '/docs/find-replace'],
 ]);
 
-const pliteRegistry = (root) =>
+const harnessRegistry = (root) =>
   import(
-    pathToFileURL(
-      path.join(root, PLITE_EXAMPLES_DIR, 'plite-example-registry.ts')
-    ).href
+    pathToFileURL(path.join(root, HARNESS_EXAMPLES_DIR, 'example-registry.ts'))
+      .href
   );
 
 const docsAppRoutes = (root) =>
@@ -113,7 +109,7 @@ async function sessionPages(
     twins = STABLE_TWINS,
   } = {}
 ) {
-  const registry = await pliteRegistry(root);
+  const registry = await harnessRegistry(root);
   const upstream = new Set(registry.UPSTREAM_PLITE_EXAMPLE_PATHS);
   const hidden = new Set(registry.HIDDEN_EXAMPLES);
   const { previews } = readSources(root);
@@ -158,7 +154,7 @@ async function sessionPages(
     ...[...upstream]
       .filter((name) => !hidden.has(name))
       .map((name) => ({
-        page: `/examples/plite/${name}`,
+        page: `/examples/${name}`,
         tier: 'Slate',
         reference: `https://www.slatejs.org/examples/${name}`,
       })),

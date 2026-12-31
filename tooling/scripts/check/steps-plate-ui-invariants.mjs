@@ -4,7 +4,6 @@ const uiFocusScriptAffected = runsScript(
   'apps/www/scripts/ui-focus-invariants.tsx',
   'apps/www/scripts/ui-focus-invariants/',
   'apps/www/scripts/styles-toolbar-invariants-dom.ts',
-  'apps/plite/src/app/examples/plite/_examples/linting.tsx',
   'apps/www/src/registry/components/editor/align-toolbar-button.tsx',
   'apps/www/src/registry/components/editor/basic-nodes.tsx',
   'apps/www/src/registry/components/editor/clear-formatting-toolbar-button.tsx',
@@ -45,7 +44,7 @@ export const plateUiInvariantSteps = [
     cores: 1,
     land: true,
     light: true,
-    run: 'bun --preload ./config/plite-source-aliases.ts apps/www/scripts/ui-focus-invariants.tsx',
+    run: 'bun --preload ./config/plate-source-aliases.ts apps/www/scripts/ui-focus-invariants.tsx',
     invariant:
       'Editor-coupled UI controls (version-history Restore/Restore selected, discussion CommentComposer submit/cancel, UploadElement cancel/embed, Plite linting Apply first fix, toolbar buttons, and FloatingToolbar selection/Alt+F10/Escape/yield across compact plain-text and wrapped DOM) never orphan focus onto document.body, detached nodes, or disabled buttons, and editor specs never scrape [data-editor-string] wrappers instead of resolveDOMPoint/resolveDOMRange.',
     fix: "Restore focus to the owning editor/control or replace [data-editor-string] queries with resolveDOMPoint/resolveDOMRange from platejs; debug with pnpm check:ui-focus-invariants --case='<id>'",
@@ -239,10 +238,10 @@ export const plateUiInvariantSteps = [
     private: false,
     land: true,
     light: true,
-    run: 'bun --preload ./config/plite-source-aliases.ts apps/www/scripts/ai-core-invariants.ts',
+    run: 'bun --preload ./config/plate-source-aliases.ts apps/www/scripts/ai-core-invariants.ts',
     invariant:
       'AI barrels stay free of .internal imports and duplicate/dead types, SpeculativeLane stages per TxDraft without LANE_TX_FIELD, createBranch records baseValue, lens/lock/proposal/inline/recordRef paths fail closed under hidden prefixes, AuthoredPlugin suggestions flag hasPendingSuggestion, AI Block refresh checks updateResult and structural diff, Copilot type-ahead is rollback-safe and aborts lanes on stop(), AIPlugin fences late writes after error, and registry ai-kit-core/live-block-store avoid showAI/global counter mutations.',
-    fix: "Fix packages/platejs/src/{core/editor-branch,ai/plugin,ai/react}/** or apps/www/src/registry/components/editor/{ai-kit-core,workspace-ai-edits,live-block-store}.ts(x); debug with bun --preload ./config/plite-source-aliases.ts apps/www/scripts/ai-core-invariants.ts --case='<id>'",
+    fix: "Fix packages/platejs/src/{core/editor-branch,ai/plugin,ai/react}/** or apps/www/src/registry/components/editor/{ai-kit-core,workspace-ai-edits,live-block-store}.ts(x); debug with bun --preload ./config/plate-source-aliases.ts apps/www/scripts/ai-core-invariants.ts --case='<id>'",
     affected: runsScript(
       'apps/www/scripts/ai-core-invariants.ts',
       'packages/platejs/src/core/editor-branch.ts',
@@ -373,7 +372,7 @@ export const plateUiInvariantSteps = [
     cores: 1,
     land: true,
     light: true,
-    run: 'bun --preload ./config/plite-source-aliases.ts apps/www/scripts/prompt-input-invariants.ts',
+    run: 'bun --preload ./config/plate-source-aliases.ts apps/www/scripts/prompt-input-invariants.ts',
     invariant:
       'Prompt input keeps single owners for wire/turn-metadata codecs (platejs/ai/prompt), PromptQueueRail (prompt-queue.tsx), usePromptComposer (use-prompt-composer.ts), and paste folding (classifyPromptPaste), forbids DOM aria-controls/menuitem/rawPaste/beforeinput scraping and chat-scroll leaks in prompt-editor, enforces <=500 LOC per prod file and template mirror parity across private-apps/{agent,paper,space}, and verifies headless PromptEditorPlugin, reducePromptQueue, and PromptComposer context-rail/trigger state invariants calibrated 11/11 against mutants.',
     fix: "Fix the reported prompt-input architecture, LOC, mirror-parity, or runtime invariant and rerun pnpm check prompt-input-invariants (or debug with pnpm check:prompt-input-invariants --case='<id>')",

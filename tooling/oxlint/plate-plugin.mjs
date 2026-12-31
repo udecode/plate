@@ -18,13 +18,11 @@ import {
 import {
   noBrandedValue,
   noListLandingCopy,
-  noRelativePliteSource,
   noResolvedPointEquals,
   noSchemaPlacementCopy,
   noSelectionRootCopy,
   noStructuralMarkCopy,
-  pliteExampleHistory,
-} from './rules/plite-model.mjs';
+} from './rules/plate-model.mjs';
 import {
   effectListenerCleanupMismatch,
   effectObserverNeedsDisconnect,
@@ -162,7 +160,6 @@ const PLATE_TEXT_GUARDS = {
     t.includes('setTimeout'),
   'no-raw-resize-observer': (t) => t.includes('ResizeObserver'),
   'no-raw-root-lookup': (t) => PLATE_ROOTS_RE.test(t),
-  'no-relative-plite-source': (t) => t.includes('plitejs/src'),
   'no-resolved-point-equals': (t) => PLATE_EQUALS_RE.test(t),
   'no-schema-placement-copy': (t) =>
     t.includes('schema') || t.includes('getEditorSchema'),
@@ -356,10 +353,6 @@ export default {
       noRawResizeObserver
     ),
     'no-raw-root-lookup': withTextGuard('no-raw-root-lookup', noRawRootLookup),
-    'no-relative-plite-source': withBaseline(
-      'no-relative-plite-source',
-      noRelativePliteSource
-    ),
     'no-resolved-point-equals': withBaseline(
       'no-resolved-point-equals',
       noResolvedPointEquals
@@ -408,7 +401,6 @@ export default {
       'no-zero-monotonic-timestamp',
       noZeroMonotonicTimestamp
     ),
-    'plite-example-history': pliteExampleHistory,
     'radix-state-variant': withTextGuard(
       'radix-state-variant',
       radixStateVariant

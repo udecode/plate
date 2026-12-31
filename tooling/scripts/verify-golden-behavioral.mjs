@@ -4,11 +4,11 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const CWD = process.cwd();
-const hasAliases = existsSync(resolve(CWD, 'config/plite-source-aliases.ts'));
+const hasAliases = existsSync(resolve(CWD, 'config/plate-source-aliases.ts'));
 const args = hasAliases
   ? [
       '--preload',
-      './config/plite-source-aliases.ts',
+      './config/plate-source-aliases.ts',
       'tooling/scripts/golden-behavioral/run.ts',
       ...process.argv.slice(2),
     ]

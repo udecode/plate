@@ -245,7 +245,7 @@ const DOC_CONTRACT_SALT_FILES = [
   'tooling/scripts/doc-contracts/doc-contracts-plugin-schema.mjs',
   'tooling/scripts/doc-contracts/doc-contracts-plugins.mjs',
   'tooling/scripts/doc-contracts/doc-contracts-syntax.mjs',
-  'tooling/scripts/plite-internal-symbols.mjs',
+  'tooling/scripts/plate-internal-symbols.mjs',
   'packages/platejs/src/core/editor-options.ts',
   'packages/platejs/src/core/editor-types.ts',
   'packages/platejs/src/subpaths/editor/react/index.ts',

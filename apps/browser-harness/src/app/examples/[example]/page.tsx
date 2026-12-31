@@ -1,10 +1,7 @@
 import { notFound } from 'next/navigation';
 
-import {
-  EXAMPLE_NAMES_AND_PATHS,
-  type PliteExampleId,
-} from '../plite-example-registry';
-import { PliteExampleClient } from './client';
+import { EXAMPLE_NAMES_AND_PATHS, type ExampleId } from '../example-registry';
+import { ExampleClient } from './client';
 
 const exampleLabels = new Map<string, string>(
   EXAMPLE_NAMES_AND_PATHS.map(([name, slug]) => [slug, name])
@@ -21,10 +18,10 @@ export async function generateMetadata({
 }) {
   const { example } = await params;
 
-  return { title: `${exampleLabels.get(example) ?? example} - Plite` };
+  return { title: `${exampleLabels.get(example) ?? example} - Plate Harness` };
 }
 
-export default async function PliteExamplePage({
+export default async function ExamplePage({
   params,
 }: {
   params: Promise<{ example: string }>;
@@ -35,5 +32,5 @@ export default async function PliteExamplePage({
     notFound();
   }
 
-  return <PliteExampleClient exampleId={example as PliteExampleId} />;
+  return <ExampleClient exampleId={example as ExampleId} />;
 }

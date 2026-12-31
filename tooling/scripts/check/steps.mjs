@@ -22,17 +22,12 @@ export { activeFormalSteps };
 export const manualOnly = {
   'bench:targets:report:check':
     'Checks generated benchmark target history report on demand during benchmark runs.',
+  'check:contracts':
+    'Runs tooling contract tests that the test step already runs.',
   'check:docs':
     'Runs commands that the api-reference, component-props, spec-evidence and www steps already cover.',
   'check:plate-feature':
     'Validates the feature plan passed as its argument; the Build playbook runs it on that plan.',
-  'check:plite':
-    'Plans and runs Plite browser proof, which the kernel-browser-gauntlet step covers.',
-  'check:plite:contracts':
-    'Runs tooling contract tests that the test step already runs.',
-  'check:plite:dev': 'Plans Plite proof from changed paths, for local use.',
-  'check:plite:packages':
-    'Runs plite:typecheck, plite:test and check:plite:contracts, which other steps cover.',
   lint: 'Manual fast untyped lint shortcut; pnpm check runs bun fmt in lint and all untyped + type-aware bun lint rules once in lint-type-aware.',
   'local-ci':
     'Runs Local CI on next after landing; its launchd job and the operator skill start it.',
@@ -40,17 +35,18 @@ export const manualOnly = {
   'p:lint':
     'Template that each package lint script calls; pnpm check covers formatting in lint and all lint rules in lint-type-aware.',
   'p:test': 'Template that each package test script calls.',
+  'release:check:boundaries':
+    'Manual package-boundary subset of release-artifacts; pnpm check release-artifacts covers the full packed release check.',
+  'release:check:packages':
+    'Manual shortcut for release-artifacts; the release-artifacts step runs check-release-artifacts.mjs directly.',
   test: 'Runs every root test file, which the test and test-slow-* shard steps split between them.',
-  'plite:test':
-    'Runs platejs tests together, which the platejs-test-* shard steps cover.',
-  'plite:typecheck': 'Typechecks platejs, which the typecheck step covers.',
   'test:coverage': 'Reports coverage for the root suite; it gates nothing.',
   'test:deferred':
     'Runs quarantined __deferred__ specs, which are kept out of every gate.',
-  'test:plite':
-    'Alias for plite:test, which the platejs-test-* shard steps cover.',
-  'test:plite:full':
-    'Runs plite:test and kernel browser gauntlet, which the platejs-test-* shard and kernel-browser-gauntlet steps cover.',
+  'test:platejs':
+    'Runs platejs tests together, which the platejs-test-* shard steps cover.',
+  'test:platejs:full':
+    'Runs test:platejs and kernel browser gauntlet, which the platejs-test-* shard and kernel-browser-gauntlet steps cover.',
   'test:profile':
     'Timing report; the owner keeps aggregate timing out of the gate.',
   'test:slow':
@@ -67,7 +63,7 @@ export const manualOnly = {
   'test:www-browser:webkit':
     'Runs www Playwright specs against a running www server.',
   'typecheck:all':
-    'Typechecks every workspace, which the typecheck, plite-app-typecheck and www-typecheck steps cover.',
+    'Typechecks every workspace, which the typecheck, browser-harness-typecheck and www-typecheck steps cover.',
   'typecheck:watch': 'Watch mode.',
   'www api-reference:check':
     'Manual shortcut for api-reference; the api-reference step invokes apps/www/scripts/build-api-reference.mts --check directly with Bun.',

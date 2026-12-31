@@ -8,7 +8,6 @@ import { pathToFileURL } from 'node:url';
 import {
   findLayer2OldCoreCoupling,
   findRuntimePlateImports,
-  findShardEnvSkips,
   isLayer2BlackBoxFile,
 } from './check-browser-test-imports/ast-guards.mjs';
 import {
@@ -23,7 +22,6 @@ import {
   checkPlaywrightCollection,
   collectPlaywrightApp,
 } from './check-browser-test-imports/collection.mjs';
-import { PLITE_BROWSER_SHARDS } from './plite-browser-shards.mjs';
 import { trackedFiles } from './private-files.mjs';
 
 export { checkPlaywrightCollection, collectPlaywrightApp };
@@ -59,28 +57,6 @@ export const checkLayer2EngineAgnostic = ({ files, root }) => {
     );
     for (const { column, line, problem } of hits) {
       problems.push(`${relative}:${line}:${column}: ${problem}`);
-    }
-  }
-
-  return { problems };
-};
-
-export const checkShardEnvSkips = ({ root, shards = PLITE_BROWSER_SHARDS }) => {
-  const problems = [];
-
-  for (const shard of shards) {
-    for (const spec of shard.specs) {
-      const relative = path.posix.join('apps/plite', spec);
-      const absolute = path.join(root, relative);
-      if (!existsSync(absolute)) continue;
-      const hits = findShardEnvSkips(
-        absolute,
-        readFileSync(absolute, 'utf-8'),
-        shard.name
-      );
-      for (const { column, line, problem } of hits) {
-        problems.push(`${relative}:${line}:${column}: ${problem}`);
-      }
     }
   }
 
@@ -131,7 +107,6 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     files: specFiles,
     root,
   });
-  const { problems: shardSkipProblems } = checkShardEnvSkips({ root });
   const { problems: layer2Problems } = checkLayer2EngineAgnostic({
     files,
     root,
@@ -139,7 +114,6 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const staticProblems = [
     ...importProblems,
     ...plateRuntimeProblems,
-    ...shardSkipProblems,
     ...layer2Problems,
   ];
 
@@ -153,7 +127,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     console.error(
       `check-browser-test-imports: ${
         staticProblems.length
-      } finding(s). Browser specs take test and expect from ${PACKAGE}, whose test saves editor-state.json when a test fails, and use the test's own context, which that file reads. Harness helpers and browser specs must not import platejs at runtime (use import type / export type instead), and default Plite shards must not gate on process.env. A measurement that needs its own context or browser, request.newContext() included, puts "// browser-test-imports: <reason>" on the line above the statement that opens it.${
+      } finding(s). Browser specs take test and expect from ${PACKAGE}, whose test saves editor-state.json when a test fails, and use the test's own context, which that file reads. Harness helpers and browser specs must not import platejs at runtime (use import type / export type instead). A measurement that needs its own context or browser, request.newContext() included, puts "// browser-test-imports: <reason>" on the line above the statement that opens it.${
         fix
           ? ''
           : ' node tooling/scripts/check-browser-test-imports.mjs --fix moves the named imports.'

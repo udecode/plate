@@ -30,7 +30,7 @@ export { findCurvedSingleSideBorderInClasses };
 
 const SCAN_ROOTS = [
   'apps/www/src',
-  'apps/plite/src',
+  'apps/browser-harness/src',
   'private-apps/space/src',
   'private-apps/space/apps/web/src',
   'private-apps/paper/src',

@@ -29,11 +29,8 @@ export {
 };
 
 // ci-workflow.test.mjs lists tooling/scripts to find check scripts that no
-// step runs, and plite-browser-shards.test.mjs lists apps/plite/tests/plite-browser
-// to verify shard coverage, so both reach those folders without naming each file.
+// step runs, so it reaches that folder without naming each file.
 const CHECK_SCRIPT = /^tooling\/scripts\/(?:check-.*|.*-check)\.mjs$/u;
-const PLITE_BROWSER_SPEC =
-  /^apps\/plite\/tests\/plite-browser\/.*\.(?:spec|test)\.tsx?$/u;
 
 let testImporters;
 const fastTestImporters = () => {
@@ -116,7 +113,7 @@ const namingTests = (file) => {
 };
 
 const SCRIPT_TEST_DIR =
-  /^(?:apps\/(?:plite|www)\/scripts|tooling\/(?:device|oxlint))\//u;
+  /^(?:apps\/(?:browser-harness|www)\/scripts|tooling\/(?:device|oxlint))\//u;
 let scriptDirImporters;
 const scriptDirTests = (file) => {
   if (!scriptDirImporters) {
@@ -293,9 +290,6 @@ export const reachesTestsDetail = (files, versions = null) => {
         : []),
       ...(PACKAGE_TURBO_CONFIG.test(file)
         ? ['tooling/scripts/entrypoint-turbo.test.mjs']
-        : []),
-      ...(PLITE_BROWSER_SPEC.test(file)
-        ? ['tooling/scripts/plite-browser-shards.test.mjs']
         : []),
     ].filter(inTestSuite)) {
       matched.add(test);

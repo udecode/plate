@@ -28,7 +28,6 @@ const plateOxlintIgnorePatterns = [
   // Copied from shadcn new-york-v4.
   'apps/www/src/components/ui/**',
   'benchmarks/slate-v2/donor/**',
-  'tooling/plite/donor/**',
   // The load-trace fixtures hold the CommonJS and computed load forms the
   // trace check must catch.
   'tooling/scripts/__fixtures__/load-trace/**',
@@ -293,7 +292,7 @@ const config = defineConfig({
       // Bun lint does not run JSX/server rules on non-JSX, backend, tooling, or test files.
       files: [
         'apps/www/src/**/*.{jsx,mjsx,tsx}',
-        'apps/plite/src/**/*.{jsx,mjsx,tsx}',
+        'apps/browser-harness/src/**/*.{jsx,mjsx,tsx}',
       ],
       excludeFiles: [
         '**/*.test.*',
@@ -310,7 +309,7 @@ const config = defineConfig({
     {
       files: [
         'apps/www/src/**/*.{cjs,cts,js,mjs,mts,ts}',
-        'apps/plite/src/**/*.{cjs,cts,js,mjs,mts,ts}',
+        'apps/browser-harness/src/**/*.{cjs,cts,js,mjs,mts,ts}',
       ],
       excludeFiles: [
         '**/*.test.*',
@@ -421,10 +420,10 @@ const config = defineConfig({
       // A device case drives the phone only through the device fixture; the
       // lane-owned bypass test is the one case that reaches adb and DevTools.
       files: [
-        'apps/plite/tests/device/*.device.ts',
-        'apps/plite/tests/device/device-reads.ts',
+        'apps/browser-harness/tests/device/*.device.ts',
+        'apps/browser-harness/tests/device/device-reads.ts',
       ],
-      excludeFiles: ['apps/plite/tests/device/bypass.device.ts'],
+      excludeFiles: ['apps/browser-harness/tests/device/bypass.device.ts'],
       rules: {
         'no-restricted-globals': [
           'error',
@@ -511,12 +510,6 @@ const config = defineConfig({
       },
     },
     {
-      files: ['apps/plite/src/app/examples/plite/_examples/**/*.{ts,tsx}'],
-      rules: {
-        'plate/plite-example-history': 'error',
-      },
-    },
-    {
       files: ['packages/platejs/src/**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}'],
       excludeFiles: [
         'packages/platejs/src/docx/**',
@@ -588,15 +581,6 @@ const config = defineConfig({
       rules: {
         'plate/no-annotated-inferred-callback': 'error',
         'plate/no-low-value-comments': 'error',
-      },
-    },
-    {
-      files: [
-        'apps/www/src/**/*.{cjs,cts,js,jsx,mjs,mts,ts,tsx}',
-        'packages/platejs/src/**/*.{cjs,cts,js,jsx,mjs,mts,ts,tsx}',
-      ],
-      rules: {
-        'plate/no-relative-plite-source': 'error',
       },
     },
     {
@@ -1391,23 +1375,4 @@ const config = defineConfig({
   },
 });
 
-const ruleNames = [...(config.extends ?? []), config].flatMap((part) =>
-  [
-    part.rules,
-    ...(part.overrides ?? []).map((override) => override.rules),
-  ].flatMap((rules) => Object.keys(rules ?? {}))
-);
-
-const donorSpecsOnlyDeterminismRules = {
-  files: ['apps/plite/tests/**/donor/**'],
-  rules: {
-    ...Object.fromEntries(ruleNames.map((name) => [name, 'off'])),
-    'plate/no-fixed-sleep': 'error',
-    'plate/no-wall-clock-bound': 'error',
-  },
-};
-
-export default defineConfig({
-  ...config,
-  overrides: [...(config.overrides ?? []), donorSpecsOnlyDeterminismRules],
-});
+export default config;

@@ -17,7 +17,7 @@ const ENSURE_DIST_SCRIPT_FILES = new Set([
   'tooling/scripts/consumer-bundle/freshness.mjs',
   'tooling/scripts/consumer-bundle/route-preloads.mjs',
   'tooling/scripts/ensure-platejs-dist.mjs',
-  'tooling/scripts/plite-internal-symbols.mjs',
+  'tooling/scripts/plate-internal-symbols.mjs',
   'tooling/scripts/template-layout.mjs',
 ]);
 const BASE_CONSUMER_ENTRYPOINTS = new Set([

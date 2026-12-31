@@ -326,9 +326,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     if (needsReleasePackagesBuild(REPO_ROOT, { force })) {
       const buildPlate = needsPlateDistBuild(REPO_ROOT, { force });
       // Turbo cache restores overlay dist/** without removing pre-existing
-      // files, so clear stale dist trees before pnpm plite:packages:build.
+      // files, so clear stale dist trees before pnpm build:packages.
       cleanDistDirs(REPO_ROOT, releaseBuildCleanTargets({ buildPlate }));
-      runOrExit('pnpm', ['plite:packages:build']);
+      runOrExit('pnpm', ['build:packages']);
       refreshRestoredDistMtimes(REPO_ROOT, ['platejs', 'cli']);
     }
   } else if (cli) {

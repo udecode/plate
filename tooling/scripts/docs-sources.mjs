@@ -14,7 +14,7 @@ const { proseChunks } = await import('../../apps/www/src/lib/docs-markdown.ts');
 const { sourcePathToDocsRoute } =
   await import('../../apps/www/src/lib/docs-routes.ts');
 
-export const PLITE_EXAMPLES_DIR = 'apps/plite/src/app/examples/plite';
+export const HARNESS_EXAMPLES_DIR = 'apps/browser-harness/src/app/examples';
 export { proseChunks };
 
 function previewNames(text) {
@@ -88,23 +88,5 @@ export function readSources(root, { ensureRegistryIfMissing = true } = {}) {
     }
   }
 
-  const loadersFile = path.join(
-    root,
-    PLITE_EXAMPLES_DIR,
-    'plite-example-loaders.tsx'
-  );
-  const loaders = existsSync(loadersFile)
-    ? [
-        ...readFileSync(loadersFile, 'utf-8').matchAll(
-          /['"]?([\w-]+)['"]?:\s*createPliteExampleLoader\(\s*\(\)\s*=>\s*import\(\s*['"]([^'"]+)['"]/g
-        ),
-      ].map(([, id, specifier]) => ({
-        base: specifier.startsWith('@/')
-          ? `apps/www/src/${specifier.slice(2)}`
-          : path.posix.join(PLITE_EXAMPLES_DIR, specifier),
-        route: `/examples/plite/${id}`,
-      }))
-    : [];
-
-  return { items, loaders, pages, previews };
+  return { items, loaders: [], pages, previews };
 }

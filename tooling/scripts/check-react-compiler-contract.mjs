@@ -129,10 +129,10 @@ function auditReactCompilerContract() {
         ),
       },
       {
-        file: 'apps/plite/next.config.ts',
+        file: 'apps/browser-harness/next.config.ts',
         name: 'Plite',
         source: readFileSync(
-          resolve(repoRoot, 'apps/plite/next.config.ts'),
+          resolve(repoRoot, 'apps/browser-harness/next.config.ts'),
           'utf-8'
         ),
       },

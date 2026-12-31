@@ -137,7 +137,7 @@ export const collectImportsTreeState = async (root, real) => {
   configHash.update(`private-imports:${SNAPSHOT_VERSION}\0`);
   hashScriptFingerprints(configHash);
   hashPathContent(configHash, real, PRIVATE_LIST, 'cfg');
-  hashPathContent(configHash, real, 'config/plite-source-aliases.ts', 'cfg');
+  hashPathContent(configHash, real, 'config/plate-source-aliases.ts', 'cfg');
 
   const configCandidates = [];
   for (const [rel, blobSha] of trackedBlobs) {

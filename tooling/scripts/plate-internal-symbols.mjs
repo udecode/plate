@@ -1,4 +1,4 @@
-export const internalPliteContractTypeSymbols = new Set([
+export const internalPlateContractTypeSymbols = new Set([
   'PluginTypeLambda',
   'PluginDependencyContractReference',
   'PluginDependencyReferenceFor',

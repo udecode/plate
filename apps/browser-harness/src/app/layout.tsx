@@ -1,8 +1,8 @@
-import './plite-host.css';
+import './host.css';
 import type { ReactNode } from 'react';
 
 export const metadata = {
-  title: 'Plite Device Host',
+  title: 'Plate Device Host',
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

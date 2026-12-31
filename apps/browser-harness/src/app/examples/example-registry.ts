@@ -6,4 +6,4 @@ export const EXAMPLE_NAMES_AND_PATHS = [
   ['Schema Reconfiguration', 'schema-reconfiguration'],
 ] as const;
 
-export type PliteExampleId = (typeof EXAMPLE_NAMES_AND_PATHS)[number][1];
+export type ExampleId = (typeof EXAMPLE_NAMES_AND_PATHS)[number][1];

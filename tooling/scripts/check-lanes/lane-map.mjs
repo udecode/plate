@@ -109,7 +109,7 @@ export const LANE_MAP = Object.freeze({
   pagination: Object.freeze({
     exclude: Object.freeze([]),
     include: Object.freeze([
-      'apps/plite/**',
+      'apps/browser-harness/**',
       'apps/www/src/registry/blocks/editor-paged/**',
       'apps/www/src/registry/components/editor/book-studio*',
       'apps/www/src/registry/components/editor/page-chrome*',

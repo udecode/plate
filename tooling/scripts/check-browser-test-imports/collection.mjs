@@ -106,9 +106,9 @@ export const collectPlaywrightApp = ({
 export const checkPlaywrightCollection = async ({ root }) => {
   const apps = [
     {
-      appDir: 'apps/plite',
+      appDir: 'apps/browser-harness',
       expectedFiles: () => {
-        const dir = path.join(root, 'apps/plite/tests/sync-m3');
+        const dir = path.join(root, 'apps/browser-harness/tests/sync-m3');
         if (!existsSync(dir)) return [];
         return readdirSync(dir).filter((name) => SPEC_FILE.test(name));
       },

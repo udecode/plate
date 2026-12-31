@@ -150,7 +150,6 @@ export const steps = [
         'apps/www/src/app/(app)/account/account-catalog.ts',
         'apps/www/src/app/(app)/account/account-catalog-pro',
         'apps/www/src/app/(app)/account/account-catalog-business.ts',
-        'apps/plite/src/app/examples/plite/plite-example-styles.css',
         'apps/www/src/app/globals.css',
         'apps/www/src/generated/release-index.json',
         'apps/www/src/lib/',
@@ -209,7 +208,6 @@ export const steps = [
         'apps/www/src/app/(app)/account/account-catalog.ts',
         'apps/www/src/app/(app)/account/account-catalog-pro',
         'apps/www/src/app/(app)/account/account-catalog-business.ts',
-        'apps/plite/src/app/examples/plite/plite-example-styles.css',
         'apps/www/src/app/globals.css',
         'apps/www/src/generated/release-index.json',
         'apps/www/public/bench/',
@@ -379,7 +377,7 @@ export const steps = [
         'apps/www/src/lib/docs-markdown.ts',
         'apps/www/src/lib/docs-routes.ts',
         'apps/www/src/lib/releases.ts',
-        'apps/plite/scripts/',
+        'apps/browser-harness/scripts/',
         'api/scripts/',
         'business/scripts/',
         'private-apps/shared/',
@@ -416,9 +414,9 @@ export const steps = [
     alone:
       'runs sequential single-Chromium deterministic work-count benchmarks',
     run: 'node benchmarks/cross-editor/gate.mjs --run',
-    fix: 'Fix the regressed Plate/Plite work-count or DOM leak budget in benchmarks/cross-editor/policy.json and rerun pnpm check cross-editor-perf-gate',
+    fix: 'Fix the regressed Plate work-count or DOM leak budget in benchmarks/cross-editor/policy.json and rerun pnpm check cross-editor-perf-gate',
     invariant:
-      'Plate and Plite hold every deterministic browser work-count and zero-leak DOM budget in benchmarks/cross-editor/policy.json.',
+      'Plate holds every deterministic browser work-count and zero-leak DOM budget in benchmarks/cross-editor/policy.json.',
     optIn: '--perf',
   },
   {

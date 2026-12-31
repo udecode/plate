@@ -20,7 +20,7 @@ const isPublicPliteFile = (file) =>
 
 const UI_SLOP_ROOTS = [
   'apps/www/src/',
-  'apps/plite/src/',
+  'apps/browser-harness/src/',
   'private-apps/space/apps/web/src/',
   'private-apps/paper/src/',
   'private-apps/agent/src/',
@@ -43,7 +43,7 @@ const PROD_GUARD_FULL_TOUCHES = touches(
   'README.md',
   'SECURITY.md',
   'api/',
-  'apps/plite/next.config',
+  'apps/browser-harness/next.config',
   'apps/www/next.config',
   'apps/www/public/.well-known/security.txt',
   'apps/www/src/app/robots.ts',
@@ -86,7 +86,8 @@ const PROD_GUARD_SCOPED_CODE_RE = /\.(?:[cm]?[jt]sx?)$/u;
 const PROD_GUARD_AI_GUARD_RE =
   /(?:^|\/)(?:ai-models|ai-route-guard|bill-protection)\.ts$/u;
 const isProdGuardScopedAppFile = (file) =>
-  (file.startsWith('apps/www/src/') || file.startsWith('apps/plite/src/')) &&
+  (file.startsWith('apps/www/src/') ||
+    file.startsWith('apps/browser-harness/src/')) &&
   !PROD_GUARD_SCOPED_FULL_EXACT.has(file) &&
   !PROD_GUARD_SCOPED_FULL_PREFIXES.some((prefix) => file.startsWith(prefix)) &&
   !/(?:^|\/)(?:__registry__|__tests__)\//u.test(file) &&
@@ -238,7 +239,7 @@ export const steps = [
         'tooling/scripts/check-lanes/'
       )(files) ||
       touches(
-        'apps/plite/',
+        'apps/browser-harness/',
         'apps/www/src/registry/',
         'content/docs/guides/',
         'packages/platejs/'
@@ -318,7 +319,7 @@ export const steps = [
             file
           ) ||
           ((file.startsWith('apps/www/src/') ||
-            file.startsWith('apps/plite/src/')) &&
+            file.startsWith('apps/browser-harness/src/')) &&
             !file.startsWith('apps/www/src/__tests__/') &&
             !TEST.test(file) &&
             !isProdGuardScopedAppFile(file))
@@ -351,7 +352,7 @@ export const steps = [
         '.claude/settings.json',
         '.codex/hooks.json',
         'api/wrangler.jsonc',
-        'apps/plite/package.json',
+        'apps/browser-harness/package.json',
         'apps/www/package.json',
         'apps/www/scripts/',
         'apps/www/source.config.ts',

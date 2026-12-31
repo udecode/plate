@@ -7,8 +7,8 @@ export const TEST_NODE_FILE_PATTERNS = [
   'tooling/oxlint/plate-baseline.test.mjs',
   'tooling/oxlint/plate-plugin.test.mjs',
   'tooling/oxlint/rules/**/*.test.mjs',
-  'apps/plite/scripts/**/*.test.mjs',
-  'benchmarks/editor/benchmarks/{external-text,markdown-streaming}-measurement.test.mjs',
+  'apps/browser-harness/scripts/**/*.test.mjs',
+  'benchmarks/editor/benchmarks/markdown-streaming-measurement.test.mjs',
 ];
 
 export const TEST_ISOLATED_FILE_PATTERNS = [
@@ -19,7 +19,7 @@ export const TEST_FILE_PATTERNS = [
   'apps/**/*.spec.{ts,tsx}',
   'apps/**/*.test.{ts,tsx,mts,mjs}',
   'benchmarks/editor/benchmarks/*.test.ts',
-  'benchmarks/editor/benchmarks/{external-text,markdown-streaming}-measurement.test.mjs',
+  'benchmarks/editor/benchmarks/markdown-streaming-measurement.test.mjs',
   'packages/**/*.spec.{ts,tsx}',
   'tooling/device/**/*.test.{ts,mjs}',
   'tooling/e2e/laws/**/*.test.ts',
@@ -42,7 +42,7 @@ export const TEST_IGNORE_PATTERNS = [
   '**/coverage/**',
   '**/dist/**',
   '**/node_modules/**',
-  '**/tests/plite-browser/**',
+  '**/tests/sync-m3/**',
   '**/tests/browser/**',
   '**/*.browser.test.*',
   '.next/**',

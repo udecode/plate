@@ -7,16 +7,13 @@ import EditableVoidsExample from '../_examples/editable-voids';
 import PlainTextExample from '../_examples/plaintext';
 import RichTextExample from '../_examples/richtext';
 import SchemaReconfigurationExample from '../_examples/schema-reconfiguration';
-import {
-  EXAMPLE_NAMES_AND_PATHS,
-  type PliteExampleId,
-} from '../plite-example-registry';
+import { EXAMPLE_NAMES_AND_PATHS, type ExampleId } from '../example-registry';
 
-const exampleLabels = new Map<PliteExampleId, string>(
+const exampleLabels = new Map<ExampleId, string>(
   EXAMPLE_NAMES_AND_PATHS.map(([name, slug]) => [slug, name])
 );
 
-const exampleComponents: Record<PliteExampleId, ComponentType> = {
+const exampleComponents: Record<ExampleId, ComponentType> = {
   'custom-placeholder': CustomPlaceholderExample,
   'editable-voids': EditableVoidsExample,
   plaintext: PlainTextExample,
@@ -24,11 +21,7 @@ const exampleComponents: Record<PliteExampleId, ComponentType> = {
   'schema-reconfiguration': SchemaReconfigurationExample,
 };
 
-export function PliteExampleClient({
-  exampleId,
-}: {
-  exampleId: PliteExampleId;
-}) {
+export function ExampleClient({ exampleId }: { exampleId: ExampleId }) {
   const Example = exampleComponents[exampleId];
   const title = exampleLabels.get(exampleId) ?? exampleId;
 

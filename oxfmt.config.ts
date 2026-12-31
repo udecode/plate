@@ -32,7 +32,6 @@ const projectIgnorePatterns = [
   '**/*.html',
   // Benchmark runners write these results; nobody edits them by hand.
   'benchmarks/editor/benchmarks/results/**',
-  'apps/plite/tests/**/donor/**',
   'apps/www/src/app/(app)/examples/slate/_examples/**',
   'apps/www/src/registry/**/*.schema.json',
   // Synced byte-for-byte from shadcn; provenance.json holds their hashes.
@@ -40,7 +39,6 @@ const projectIgnorePatterns = [
   'apps/www/src/registry/styles/**',
   'apps/www/tests/slate-browser/donor/**',
   'benchmarks/slate-v2/donor/**',
-  'tooling/plite/donor/**',
   'tooling/slate-v2/donor/**',
 ];
 

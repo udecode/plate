@@ -78,7 +78,7 @@ export const TEST_SLOW_SHARDS = Object.freeze([
     name: 'test-slow-tooling-ops-ci',
   }),
   Object.freeze({
-    areas: ['tooling', 'apps/plite'],
+    areas: ['tooling', 'apps/browser-harness'],
     cores: 8,
     holds: [],
     id: 'tooling-core',

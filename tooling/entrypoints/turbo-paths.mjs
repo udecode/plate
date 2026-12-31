@@ -39,8 +39,8 @@ export const sourceTestInputNegations = [
 
 // The preloads import package source, so the walk starts from them too.
 export const testPreloadFiles = [
-  'config/plite-source-aliases.ts',
-  'config/plite-source-test-setup.ts',
+  'config/plate-source-aliases.ts',
+  'config/plate-source-test-setup.ts',
   'tooling/config/bunTestSetup.ts',
 ].map((filename) => path.join(repoRoot, filename));
 

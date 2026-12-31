@@ -325,8 +325,8 @@ export const planGeneratedDirInvalidation = ({
       dirTargets.add('apps/www');
       continue;
     }
-    if (dir === 'apps/plite/.next/types') {
-      dirTargets.add('apps/plite');
+    if (dir === 'apps/browser-harness/.next/types') {
+      dirTargets.add('apps/browser-harness');
       continue;
     }
     return null;

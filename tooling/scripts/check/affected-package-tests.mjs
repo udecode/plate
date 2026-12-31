@@ -117,7 +117,6 @@ const WORKSPACE_REVERSE_IGNORED_PREFIXES = [
   'docs/',
   'private-apps/',
   'skills/',
-  'tooling/plite/donor/',
   'tooling/scripts/__fixtures__/load-trace/',
 ];
 

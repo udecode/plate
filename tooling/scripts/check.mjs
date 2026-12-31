@@ -263,7 +263,7 @@ const main = async () => {
     const isWwwStep = isWwwBrowserStep(step);
     const wwwServer = isWwwStep ? await ensureSharedWwwServer() : null;
     cache.begin(step.name);
-    const usesPliteBuild = step.holds?.includes('apps/plite/out');
+    const usesPliteBuild = step.holds?.includes('apps/browser-harness/out');
     const forceBuild = fresh && (!usesPliteBuild || !forcedPliteBuild);
     if (usesPliteBuild && forceBuild) forcedPliteBuild = true;
     const forceWwwBuild =

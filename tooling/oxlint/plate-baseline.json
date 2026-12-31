@@ -23,7 +23,6 @@
   "plate/no-polling-loop-in-tests": {},
   "plate/no-raised-test-timeout": {},
   "plate/no-raw-resize-observer": {},
-  "plate/no-relative-plite-source": {},
   "plate/no-resolved-point-equals": {},
   "plate/no-schema-placement-copy": {},
   "plate/no-second-name": {},

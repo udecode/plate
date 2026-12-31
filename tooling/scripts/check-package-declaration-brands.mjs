@@ -4,7 +4,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { internalPliteContractTypeSymbols } from './plite-internal-symbols.mjs';
+import { internalPlateContractTypeSymbols } from './plate-internal-symbols.mjs';
 
 const declarationFilePattern = /\.d\.(?:c|m)?ts$/;
 const privateBrandPatterns = [
@@ -230,7 +230,7 @@ export function auditPrivatePlateDeclarationBrands(
     publicPluginDependencyReferenceTypeAliasPattern.lastIndex = 0;
 
     if (pliteRootDeclarationEntrypointPattern.test(file.path)) {
-      for (const symbol of internalPliteContractTypeSymbols) {
+      for (const symbol of internalPlateContractTypeSymbols) {
         if (new RegExp(`\\b${symbol}\\b`).test(file.source)) {
           errors.push(
             `${file.path}: root declaration exposes internal Plite dependency type ${symbol}`

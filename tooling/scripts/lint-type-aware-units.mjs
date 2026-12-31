@@ -55,7 +55,7 @@ const UNIT_WEIGHT = new Map([
   ['packages/platejs', 100],
   ['apps/www/src', 80],
   ['apps/www', 85],
-  ['apps/plite', 25],
+  ['apps/browser-harness', 25],
   ['api', 20],
   ['tooling', 18],
   ['apps/www/tests', 16],
@@ -170,13 +170,13 @@ export const UNIT_DEPENDENCIES = new Map([
     ],
   ],
   [
-    'apps/plite',
+    'apps/browser-harness',
     [
       'packages/platejs/src',
       'packages/platejs/package.json',
       'apps/www/tsconfig.json',
       'apps/www/src/types',
-      'apps/plite/.next/types',
+      'apps/browser-harness/.next/types',
     ],
   ],
   [
@@ -246,7 +246,7 @@ export const GENERATED_SNAPSHOT_DIRS = [
   'packages/platejs/dist',
   'apps/www/.next/types',
   'apps/www/.source',
-  'apps/plite/.next/types',
+  'apps/browser-harness/.next/types',
 ];
 
 const weightOf = (unit) => {

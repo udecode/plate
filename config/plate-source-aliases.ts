@@ -32,7 +32,7 @@ const plateE2eSourceEntry = path.join(
 const plateDeviceSourceEntry = path.join(repoRoot, 'tooling/device/index.ts');
 
 Bun.plugin({
-  name: 'plite-source-aliases',
+  name: 'plate-source-aliases',
   setup(build) {
     build.onResolve({ filter: /^#html-parser$/ }, () => ({
       path: plateHtmlParserSourceEntry,

@@ -60,7 +60,7 @@ function getReleasePlan(channel) {
     return {
       build: ['pnpm', ['build']],
       hidePreStateForPublish: true,
-      packageProof: ['pnpm', ['plite:release:packages']],
+      packageProof: ['pnpm', ['release:check:packages']],
       publish: ['pnpm', ['changeset', 'publish', '--tag', 'beta']],
     };
   }
@@ -82,7 +82,7 @@ function runBetaRelease(verifyOptions = {}) {
   validateBetaPreState(readBetaPreState());
 
   runCommand('pnpm', ['build']);
-  runCommand('pnpm', ['plite:release:packages']);
+  runCommand('pnpm', ['release:check:packages']);
 
   // Changesets rejects --tag in pre mode, but without it only-pre packages
   // can publish prereleases to latest. Hide pre state only for publish.

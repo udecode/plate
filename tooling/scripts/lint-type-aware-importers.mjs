@@ -78,8 +78,8 @@ const resolveRelativeOrAliasSpec = (importerRel, spec) => {
     return [joined, joined.replace(EXT_STRIP_RE, '')];
   }
   if (spec.startsWith('@/')) {
-    const prefix = importerRel.startsWith('apps/plite/')
-      ? 'apps/plite/src/'
+    const prefix = importerRel.startsWith('apps/browser-harness/')
+      ? 'apps/browser-harness/src/'
       : 'apps/www/src/';
     const joined = `${prefix}${spec.slice(2)}`;
     return [joined, joined.replace(EXT_STRIP_RE, '')];

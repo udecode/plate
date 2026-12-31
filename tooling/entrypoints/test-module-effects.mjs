@@ -7,7 +7,7 @@
 export const testModuleEffects = {
   'benchmarks/slate-v2/donor/shared/stats.mjs':
     'writes the benchmark summary to the path its caller names',
-  'config/plite-source-aliases.ts':
+  'config/plate-source-aliases.ts':
     'points package imports at their source files, which the trace records as they load',
   'config/workspace-source-entries.mjs': {
     reads: [

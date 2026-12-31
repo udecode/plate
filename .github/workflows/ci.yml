@@ -98,7 +98,7 @@ jobs:
 
       - name: 🎭 Install Chromium for package tests
         if: ${{ env.GENERATED_RELEASE_PR != 'true' }}
-        run: pnpm plite:browser:install chromium
+        run: pnpm browser:install chromium
 
       - name: ✅ Check
         if: ${{ env.GENERATED_RELEASE_PR != 'true' }}

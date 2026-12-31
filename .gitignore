@@ -137,7 +137,7 @@ Thumbs.db
 # misc
 .sass-cache
 connect.lock
-/apps/plite/.editor-browser-clipboard.lock
+/apps/browser-harness/.editor-browser-clipboard.lock
 
 #storybook
 storybook-static/

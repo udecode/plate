@@ -137,7 +137,7 @@ export const runsScript = (script, ...paths) => {
     ) {
       return true;
     }
-    if (touches(script, 'config/plite-source-aliases.ts', ...paths)(files)) {
+    if (touches(script, 'config/plate-source-aliases.ts', ...paths)(files)) {
       return true;
     }
     if (!closure) {

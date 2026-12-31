@@ -108,7 +108,7 @@ const runFocused = () => {
         [
           'test',
           '--preload',
-          '../../config/plite-source-test-setup.ts',
+          '../../config/plate-source-test-setup.ts',
           ...(vitestSuites[packageName] ?? []).flatMap(({ folder }) =>
             folder ? [`--path-ignore-patterns=${folder}**`] : []
           ),

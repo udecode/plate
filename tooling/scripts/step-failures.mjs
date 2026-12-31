@@ -30,7 +30,7 @@ export const stepOutput = (log, step) => {
 };
 
 const STEP_ROOTS = {
-  'plite-app-typecheck': 'apps/plite',
+  'browser-harness-typecheck': 'apps/browser-harness',
   'private-agent': 'private-apps/agent',
   'private-api': 'api',
   'private-paper': 'private-apps/paper',
