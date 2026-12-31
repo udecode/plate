@@ -211,7 +211,7 @@ importers:
         version: 6.0.1
       slate-test-utils:
         specifier: 1.3.2
-        version: 1.3.2(@testing-library/jest-dom@6.6.3)(@testing-library/react@16.3.0(@testing-library/dom@10.4.0)(@types/react-dom@19.2.3(@types/react@19.2.7))(@types/react@19.2.7)(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(slate-react@0.148.0(@types/lodash@4.17.17)(@types/react@19.2.7)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(slate-dom@0.148.0(slate@0.148.0))(slate@0.148.0))(slate@0.148.0)
+        version: 1.3.2(@testing-library/jest-dom@6.6.3)(@testing-library/react@16.3.0(@testing-library/dom@10.4.0)(@types/react-dom@19.2.3(@types/react@19.2.7))(@types/react@19.2.7)(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(slate-react@0.148.2(@types/lodash@4.17.17)(@types/react@19.2.7)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(slate-dom@0.148.5(slate@0.148.6))(slate@0.148.6))(slate@0.148.6)
       tailwind-merge:
         specifier: 3.3.1
         version: 3.3.1
@@ -481,7 +481,7 @@ importers:
         version: 1.2.7(@types/react-dom@19.2.3(@types/react@19.2.7))(@types/react@19.2.7)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
       '@slate-yjs/react':
         specifier: 1.1.0
-        version: 1.1.0(@slate-yjs/core@1.0.2(slate@0.148.0)(yjs@13.6.29))(react@19.2.8)(slate-react@0.148.0(@types/lodash@4.17.17)(@types/react@19.2.7)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(slate-dom@0.148.0(slate@0.148.0))(slate@0.148.0))(slate@0.148.0)(yjs@13.6.29)
+        version: 1.1.0(@slate-yjs/core@1.0.2(slate@0.148.6)(yjs@13.6.29))(react@19.2.8)(slate-react@0.148.2(@types/lodash@4.17.17)(@types/react@19.2.7)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(slate-dom@0.148.5(slate@0.148.6))(slate@0.148.6))(slate@0.148.6)(yjs@13.6.29)
       '@tabler/icons-react':
         specifier: 3.34.0
         version: 3.34.0(react@19.2.8)
@@ -642,8 +642,8 @@ importers:
         specifier: 1.0.8
         version: 1.0.8
       slate:
-        specifier: 0.148.0
-        version: 0.148.0
+        specifier: 0.148.6
+        version: 0.148.6
       sonner:
         specifier: 2.0.5
         version: 2.0.5(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
@@ -1000,17 +1000,17 @@ importers:
         specifier: ^1.0.0
         version: 1.0.0(react@19.2.8)
       slate:
-        specifier: 0.148.0
-        version: 0.148.0
+        specifier: 0.148.6
+        version: 0.148.6
       slate-dom:
-        specifier: 0.148.0
-        version: 0.148.0(slate@0.148.0)
+        specifier: 0.148.5
+        version: 0.148.5(slate@0.148.6)
       slate-hyperscript:
         specifier: 0.138.3
-        version: 0.138.3(slate@0.148.0)
+        version: 0.138.3(slate@0.148.6)
       slate-react:
-        specifier: 0.148.0
-        version: 0.148.0(@types/lodash@4.17.17)(@types/react@19.2.7)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(slate-dom@0.148.0(slate@0.148.0))(slate@0.148.0)
+        specifier: 0.148.2
+        version: 0.148.2(@types/lodash@4.17.17)(@types/react@19.2.7)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(slate-dom@0.148.5(slate@0.148.6))(slate@0.148.6)
       use-deep-compare:
         specifier: ^1.3.0
         version: 1.3.0(react@19.2.8)
@@ -1609,11 +1609,11 @@ importers:
         specifier: ^3.1.0
         version: 3.1.0
       slate:
-        specifier: 0.148.0
-        version: 0.148.0
+        specifier: 0.148.6
+        version: 0.148.6
       slate-dom:
-        specifier: 0.148.0
-        version: 0.148.0(slate@0.148.0)
+        specifier: 0.148.5
+        version: 0.148.5(slate@0.148.6)
     devDependencies:
       '@plate/scripts':
         specifier: workspace:*
@@ -1695,11 +1695,11 @@ importers:
         specifier: workspace:*
         version: link:../slate
       slate:
-        specifier: 0.148.0
-        version: 0.148.0
+        specifier: 0.148.6
+        version: 0.148.6
       slate-hyperscript:
         specifier: 0.138.3
-        version: 0.138.3(slate@0.148.0)
+        version: 0.138.3(slate@0.148.6)
     devDependencies:
       '@plate/scripts':
         specifier: workspace:*
@@ -1876,7 +1876,7 @@ importers:
     dependencies:
       '@slate-yjs/core':
         specifier: ^1.0.2
-        version: 1.0.2(slate@0.148.0)(yjs@13.6.29)
+        version: 1.0.2(slate@0.148.6)(yjs@13.6.29)
       react-compiler-runtime:
         specifier: ^1.0.0
         version: 1.0.0(react@19.2.8)
@@ -9634,8 +9634,8 @@ packages:
     resolution: {integrity: sha512-3dOsAHXXUkQTpOYcoAxLIorMTp4gIQr5IW3iVb7A7lFIp0VHhnynm9izx6TssdrIcVIESAlVjtnO2K8bg+Coew==}
     engines: {node: '>=12'}
 
-  slate-dom@0.148.0:
-    resolution: {integrity: sha512-a/RRPCkPdSDz0+LwMUSB+neuSR2paMAknTmdUm2EdGJrbJF/G+iemh2bXoyi0LG9yiW/CGQUZuJ0B+Vs4GcETQ==}
+  slate-dom@0.148.5:
+    resolution: {integrity: sha512-II0D6+GDCR5Ims8Q1MAR5sQlerWtIVtJNmIz1Uaco4XO3KMPujJLkp4pujc04rpN6Fkk1DawIms6mq31f8sVuw==}
     peerDependencies:
       slate: '>=0.121.0'
 
@@ -9644,15 +9644,15 @@ packages:
     peerDependencies:
       slate: '>=0.114.3'
 
-  slate-react@0.148.0:
-    resolution: {integrity: sha512-I+lA1kHl9frp4Y6bnBktCwk2cFuVweATrYsET9xLFFwKmRhZaFdH/MgXHTlExgC23MsA+JbZWNALWHbr6MLqvw==}
+  slate-react@0.148.2:
+    resolution: {integrity: sha512-bAqf1I85h/LEefKADJoKvP0muuClp2yrOmf0FQuKhzXyrydVvHg6kI+ah1ctiV5F29PIm2ZdegPyqkvl/njFVA==}
     peerDependencies:
       '@types/lodash': ^4.14.0
       '@types/react': '>=18.0.0'
       react: '>=18.2.0'
       react-dom: '>=18.2.0'
       slate: '>=0.121.0'
-      slate-dom: '>=0.141.0'
+      slate-dom: '>=0.148.2'
     peerDependenciesMeta:
       '@types/lodash':
         optional: true
@@ -9670,8 +9670,8 @@ packages:
       slate-history: '>=0.66.0'
       slate-react: '>=0.70.0'
 
-  slate@0.148.0:
-    resolution: {integrity: sha512-WbeTs6qStudoIzTBatpzOFKUGKg4QjyomYaedzZ6t+DY4WFHqvlVCnztVy6iMkierE9razNYDkpgD95urIksBw==}
+  slate@0.148.6:
+    resolution: {integrity: sha512-FmxfkTBSoEVvZVCO6YDzVyuOhm7ZX9gLEiehQEAJ27wPq8/pvg8+uYFMCkS6SHAIQyTI4aGsQ0vOFtuFjw91Uw==}
 
   slice-ansi@5.0.0:
     resolution: {integrity: sha512-FC+lgizVPfie0kkhqUScwRu1O/lF6NOgJmlCgK+/LYxDCTk8sGelYaHDhFcDN+Sn3Cv+3VSa4Byeo+IMCzpMgQ==}
@@ -13589,18 +13589,18 @@ snapshots:
 
   '@sindresorhus/merge-streams@4.0.0': {}
 
-  '@slate-yjs/core@1.0.2(slate@0.148.0)(yjs@13.6.29)':
+  '@slate-yjs/core@1.0.2(slate@0.148.6)(yjs@13.6.29)':
     dependencies:
-      slate: 0.148.0
+      slate: 0.148.6
       y-protocols: 1.0.7(yjs@13.6.29)
       yjs: 13.6.29
 
-  '@slate-yjs/react@1.1.0(@slate-yjs/core@1.0.2(slate@0.148.0)(yjs@13.6.29))(react@19.2.8)(slate-react@0.148.0(@types/lodash@4.17.17)(@types/react@19.2.7)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(slate-dom@0.148.0(slate@0.148.0))(slate@0.148.0))(slate@0.148.0)(yjs@13.6.29)':
+  '@slate-yjs/react@1.1.0(@slate-yjs/core@1.0.2(slate@0.148.6)(yjs@13.6.29))(react@19.2.8)(slate-react@0.148.2(@types/lodash@4.17.17)(@types/react@19.2.7)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(slate-dom@0.148.5(slate@0.148.6))(slate@0.148.6))(slate@0.148.6)(yjs@13.6.29)':
     dependencies:
-      '@slate-yjs/core': 1.0.2(slate@0.148.0)(yjs@13.6.29)
+      '@slate-yjs/core': 1.0.2(slate@0.148.6)(yjs@13.6.29)
       react: 19.2.8
-      slate: 0.148.0
-      slate-react: 0.148.0(@types/lodash@4.17.17)(@types/react@19.2.7)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(slate-dom@0.148.0(slate@0.148.0))(slate@0.148.0)
+      slate: 0.148.6
+      slate-react: 0.148.2(@types/lodash@4.17.17)(@types/react@19.2.7)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(slate-dom@0.148.5(slate@0.148.6))(slate@0.148.6)
       use-sync-external-store: 1.6.0(react@19.2.8)
       y-protocols: 1.0.7(yjs@13.6.29)
       yjs: 13.6.29
@@ -19433,7 +19433,7 @@ snapshots:
 
   slash@4.0.0: {}
 
-  slate-dom@0.148.0(slate@0.148.0):
+  slate-dom@0.148.5(slate@0.148.6):
     dependencies:
       '@juggle/resize-observer': 3.4.0
       direction: 1.0.4
@@ -19441,14 +19441,14 @@ snapshots:
       is-plain-object: 5.0.0
       lodash: 4.17.23
       scroll-into-view-if-needed: 3.1.0
-      slate: 0.148.0
+      slate: 0.148.6
       tiny-invariant: 1.3.1
 
-  slate-hyperscript@0.138.3(slate@0.148.0):
+  slate-hyperscript@0.138.3(slate@0.148.6):
     dependencies:
-      slate: 0.148.0
+      slate: 0.148.6
 
-  slate-react@0.148.0(@types/lodash@4.17.17)(@types/react@19.2.7)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(slate-dom@0.148.0(slate@0.148.0))(slate@0.148.0):
+  slate-react@0.148.2(@types/lodash@4.17.17)(@types/react@19.2.7)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(slate-dom@0.148.5(slate@0.148.6))(slate@0.148.6):
     dependencies:
       '@juggle/resize-observer': 3.4.0
       direction: 1.0.4
@@ -19457,14 +19457,14 @@ snapshots:
       react: 19.2.8
       react-dom: 19.2.8(react@19.2.8)
       scroll-into-view-if-needed: 3.1.0
-      slate: 0.148.0
-      slate-dom: 0.148.0(slate@0.148.0)
+      slate: 0.148.6
+      slate-dom: 0.148.5(slate@0.148.6)
       tiny-invariant: 1.3.1
     optionalDependencies:
       '@types/lodash': 4.17.17
       '@types/react': 19.2.7
 
-  slate-test-utils@1.3.2(@testing-library/jest-dom@6.6.3)(@testing-library/react@16.3.0(@testing-library/dom@10.4.0)(@types/react-dom@19.2.3(@types/react@19.2.7))(@types/react@19.2.7)(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(slate-react@0.148.0(@types/lodash@4.17.17)(@types/react@19.2.7)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(slate-dom@0.148.0(slate@0.148.0))(slate@0.148.0))(slate@0.148.0):
+  slate-test-utils@1.3.2(@testing-library/jest-dom@6.6.3)(@testing-library/react@16.3.0(@testing-library/dom@10.4.0)(@types/react-dom@19.2.3(@types/react@19.2.7))(@types/react@19.2.7)(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(slate-react@0.148.2(@types/lodash@4.17.17)(@types/react@19.2.7)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(slate-dom@0.148.5(slate@0.148.6))(slate@0.148.6))(slate@0.148.6):
     dependencies:
       '@testing-library/jest-dom': 6.6.3
       '@testing-library/react': 16.3.0(@testing-library/dom@10.4.0)(@types/react-dom@19.2.3(@types/react@19.2.7))(@types/react@19.2.7)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
@@ -19473,10 +19473,10 @@ snapshots:
       lodash.clonedeep: 4.5.0
       react: 19.2.8
       react-dom: 19.2.8(react@19.2.8)
-      slate: 0.148.0
-      slate-react: 0.148.0(@types/lodash@4.17.17)(@types/react@19.2.7)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(slate-dom@0.148.0(slate@0.148.0))(slate@0.148.0)
+      slate: 0.148.6
+      slate-react: 0.148.2(@types/lodash@4.17.17)(@types/react@19.2.7)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(slate-dom@0.148.5(slate@0.148.6))(slate@0.148.6)
 
-  slate@0.148.0: {}
+  slate@0.148.6: {}
 
   slice-ansi@5.0.0:
     dependencies:
