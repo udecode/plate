@@ -1,9 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import {
   copyFileSync,
+  existsSync,
   mkdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -53,6 +55,41 @@ for (const variant of variants) {
     path.join(sourceRoot, 'components/editor/tooltip.tsx')
   );
   const variantSources = `${readFileSync(toolbarSource, 'utf-8')}\n${readFileSync(tooltipSource, 'utf-8')}`;
+
+  const copiedLibs = new Set<string>();
+  const libQueue = Array.from(
+    variantSources.matchAll(/['"]@\/registry\/lib\/([^'"]+)['"]/g),
+    ([, name]) => name
+  );
+  while (libQueue.length > 0) {
+    const name = libQueue.shift();
+    if (!name || copiedLibs.has(name)) continue;
+    copiedLibs.add(name);
+
+    const sourcePath = ['.tsx', '.ts', '']
+      .map((ext) => path.join(appRoot, `src/registry/lib/${name}${ext}`))
+      .find(
+        (candidate) => existsSync(candidate) && statSync(candidate).isFile()
+      );
+    if (!sourcePath) {
+      throw new Error(
+        `Missing registry lib module imported by ${variant} toolbar/tooltip: @/registry/lib/${name}`
+      );
+    }
+
+    const targetPath = path.join(
+      sourceRoot,
+      path.relative(path.join(appRoot, 'src'), sourcePath)
+    );
+    mkdirSync(path.dirname(targetPath), { recursive: true });
+    copyFileSync(sourcePath, targetPath);
+
+    for (const [, nested] of readFileSync(sourcePath, 'utf-8').matchAll(
+      /['"]@\/registry\/lib\/([^'"]+)['"]/g
+    )) {
+      if (!copiedLibs.has(nested)) libQueue.push(nested);
+    }
+  }
 
   // Some copies import the /create page's icon placeholder, which this
   // fixture's paths do not map, so copy only the ones the toolbar or tooltip imports.
