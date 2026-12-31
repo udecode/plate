@@ -3,6 +3,7 @@
   "components": {
     "table-node": [
       "2026-12-30-static-table-cells-pass-path",
+      "2026-12-17-fix-table-covered-rows",
       "2026-09-06-editor-content-and-service-defaults",
       "2026-07-09-table-toolbar-single-cell-selection",
       "2026-03-22-table-improve-selection-bug-fixed-insert-issue",
@@ -18,15 +19,6 @@
     "slate-to-html": [
       "2026-12-21-update-katex-stylesheet",
       "2026-03-28-render-url-videos-media-node",
-      "2025-11-20-biome-ultracite",
-      "2025-10-17-fix-react-decouple"
-    ],
-    "table-node": [
-      "2026-12-17-fix-table-covered-rows",
-      "2026-09-06-editor-content-and-service-defaults",
-      "2026-07-09-table-toolbar-single-cell-selection",
-      "2026-03-22-table-improve-selection-bug-fixed-insert-issue",
-      "2026-01-20-add-docx-file-import-word-export-support",
       "2025-11-20-biome-ultracite",
       "2025-10-17-fix-react-decouple"
     ],
