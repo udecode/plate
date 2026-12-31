@@ -9,7 +9,7 @@
         "@ariakit/react": "^0.4.46",
         "@emoji-mart/data": "1.2.1",
         "@faker-js/faker": "^10.6.0",
-        "@platejs/ai": "^53.6.7",
+        "@platejs/ai": "^53.6.9",
         "@platejs/autoformat": "^53.0.0",
         "@platejs/basic-nodes": "^53.0.0",
         "@platejs/basic-styles": "^53.6.3",
@@ -39,7 +39,7 @@
         "@platejs/resizable": "^53.0.0",
         "@platejs/selection": "^53.5.8",
         "@platejs/slash-command": "^53.0.0",
-        "@platejs/suggestion": "^53.6.1",
+        "@platejs/suggestion": "^53.6.9",
         "@platejs/table": "^53.6.7",
         "@platejs/toc": "^53.0.0",
         "@platejs/toggle": "^53.0.0",
@@ -440,7 +440,7 @@
 
     "@pdf-lib/upng": ["@pdf-lib/upng@1.0.1", "", { "dependencies": { "pako": "^1.0.10" } }, "sha512-dQK2FUMQtowVP00mtIksrlZhdFXQZPC+taih1q4CvPZ5vqdxR/LKBaFg0oAfzd1GlHZXXSPdQfzQnt+ViGvEIQ=="],
 
-    "@platejs/ai": ["@platejs/ai@53.6.7", "", { "dependencies": { "@platejs/markdown": "^53.5.10", "@platejs/selection": "^53.5.8", "@platejs/suggestion": "^53.6.1", "@platejs/table": "^53.6.7", "fastest-levenshtein": "1.0.16", "lodash": "^4.17.21", "react-compiler-runtime": "^1.0.0" }, "peerDependencies": { "@ai-sdk/react": "^4.0.0", "ai": "^7.0.0", "platejs": ">=53.6.1", "react": ">=18.0.0", "react-dom": ">=18.0.0" }, "optionalPeers": ["@ai-sdk/react", "ai"] }, "sha512-Zi/63uLQnzr9gE3Wolv3b4W4UnrrJZW4BjjoqWD1B4wcXMbDRQ3w0fRXveHk9ClmqyLGmoQCu0XAxHD9RmhAvQ=="],
+    "@platejs/ai": ["@platejs/ai@53.6.9", "", { "dependencies": { "@platejs/markdown": "^53.5.10", "@platejs/selection": "^53.5.8", "@platejs/suggestion": "^53.6.9", "@platejs/table": "^53.6.7", "fastest-levenshtein": "1.0.16", "lodash": "^4.17.21", "react-compiler-runtime": "^1.0.0" }, "peerDependencies": { "@ai-sdk/react": "^4.0.0", "ai": "^7.0.0", "platejs": ">=53.6.1", "react": ">=18.0.0", "react-dom": ">=18.0.0" }, "optionalPeers": ["@ai-sdk/react", "ai"] }, "sha512-9+KjTBC7vep97MSmCo1u2RXWEgLx54H9Vnr8YdQvR3/rblX+8pXahaELN/vC6mGY8UWxiyyJxANRPbVW3dBFZw=="],
 
     "@platejs/autoformat": ["@platejs/autoformat@53.0.0", "", { "peerDependencies": { "platejs": ">=53.0.0" } }, "sha512-0r067yhB5FLcg+p0J8nImzRg/LK0NnMYvfYMBWRAJCoJ8aziWOMQN3TLwX82VC6ykM8MRQj72Y316wOvoS+REQ=="],
 
@@ -506,7 +506,7 @@
 
     "@platejs/slate": ["@platejs/slate@53.6.8", "", { "dependencies": { "@udecode/utils": "^52.3.4", "is-plain-object": "^5.0.0", "lodash": "^4.17.21", "scroll-into-view-if-needed": "^3.1.0", "slate": "0.148.6", "slate-dom": "0.148.5" } }, "sha512-DFnLrf6BxOZ/grWRRc/79D6falIJPfKSZNysjih8XAnKOra3NWGQnNIp/uffB+fpdHPS8jMJUh71SAPwwK52eg=="],
 
-    "@platejs/suggestion": ["@platejs/suggestion@53.6.1", "", { "dependencies": { "@platejs/diff": "^53.0.0", "lodash": "^4.17.21", "react-compiler-runtime": "^1.0.0" }, "peerDependencies": { "platejs": ">=53.6.1", "react": ">=18.0.0", "react-dom": ">=18.0.0" } }, "sha512-KxJk9pnMuARtlosg2PAuRhttLz+FjoOkPwWVxqzdeMtrNhQL3hN2mmr+rge91ulbPzy5nszYWb5dOkqlc71Pjw=="],
+    "@platejs/suggestion": ["@platejs/suggestion@53.6.9", "", { "dependencies": { "@platejs/diff": "^53.0.0", "lodash": "^4.17.21", "react-compiler-runtime": "^1.0.0" }, "peerDependencies": { "platejs": ">=53.6.1", "react": ">=18.0.0", "react-dom": ">=18.0.0" } }, "sha512-keOrdcXhJ17MphZ0C0vACNDsUw9YeVOI0VHPH71oTxGXrwTVIO6Du3K6rJHwsCIF0eLBlOQVmbNKhEiAoTxhkg=="],
 
     "@platejs/table": ["@platejs/table@53.6.7", "", { "dependencies": { "@platejs/resizable": "^53.0.0", "lodash": "^4.17.21", "react-compiler-runtime": "^1.0.0" }, "peerDependencies": { "platejs": ">=53.0.7", "react": ">=18.0.0", "react-dom": ">=18.0.0" } }, "sha512-iZZYB4KaS2eTac7+T7KMkkIRKIXjGRBDzDlYj4QpU0yzUCiD1MIGoUWnsdx1yRtRt/MxxNZ5VzNgmiRfreVOJg=="],
 
