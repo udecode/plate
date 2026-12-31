@@ -64,7 +64,15 @@ export interface Doc {
   path(at: Point): Readonly<{ path: readonly number[]; offset: number }> | null;
   byId(id: string, root?: string): NodeKey | null;
   node(key: NodeKey): Readonly<{ at: Point; value: NodeJSON }> | null;
+  /** All nodes in a range, outer ones first. `next(true)` goes past the nodes inside the last one. */
   nodes(inRange: Span): Iterable<readonly [NodeKey, Point, NodeJSON]>;
+  /** Where the top blocks of a root differ from another document: `from` to `to` there is `start` to `end` here. */
+  splices(
+    before: Doc,
+    root?: string
+  ): ReadonlyArray<
+    readonly [from: number, to: number, start: number, end: number]
+  >;
   slice(range: Span): Slice;
   record(collection: string, id: string): Json | undefined;
   anchor(target: Span | Point): Anchor;
@@ -450,3 +458,5 @@ export type DOMSpec = Readonly<{
   attrs?: Readonly<Record<string, string>>;
   children?: ReadonlyArray<DOMSpec | string | 0>;
 }>;
+/** The widths of containers that came from a document, keyed by schema. */
+export const widths = new WeakMap<object, WeakMap<object, number>>();

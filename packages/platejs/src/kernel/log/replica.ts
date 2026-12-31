@@ -143,50 +143,50 @@ export class OutOfStepError extends Error {
 
 /** One copy of a shared document. Edits take effect at once and wait in a queue until the room has numbered them. */
 export class Replica {
-  private readonly rec: Session;
-  private readonly writer: string;
-  private readonly options: JournalOptions;
-  private line: Timeline;
-  private journal: Journal | null = null;
-  private seed: Sum;
-  private sum: Sum;
+  readonly #rec: Session;
+  readonly #writer: string;
+  readonly #options: JournalOptions;
+  #line: Timeline;
+  #journal: Journal | null = null;
+  #seed: Sum;
+  #sum: Sum;
   /** Records of the message at hand. They go into the store together. */
-  private box: Uint8Array[] = [];
-  private isBusy = false;
-  private cuts = new Cuts();
-  private queue: Entry[] = [];
+  #box: Uint8Array[] = [];
+  #isBusy = false;
+  #cuts = new Cuts();
+  #queue: Entry[] = [];
   /** How many of the queue are on their way to the room. */
-  private sent = 0;
+  #sent = 0;
   /** The last record that holds the whole queue. */
-  private listed = 0;
-  private loading: Loading | null = null;
+  #listed = 0;
+  #loading: Loading | null = null;
   /** Confirmed states that checkpoints have replaced since the queue was last put on top. */
-  private passed: Core[] = [];
+  #passed: Core[] = [];
   /** The states in the queue do not follow the confirmed one any more. */
-  private broken = false;
+  #broken = false;
   /** Something has changed that the editor does not show yet. */
-  private foreign = false;
+  #foreign = false;
   /** Edits by others that the editor does not show yet. */
-  private arrived: Arrival[] = [];
+  #arrived: Arrival[] = [];
   /** The next connection loads the checkpoint of the room. */
-  private doubt = false;
-  private given: readonly Kept[] = [];
-  private rollback: Rollback | null = null;
+  #doubt = false;
+  #given: readonly Kept[] = [];
+  #rollback: Rollback | null = null;
   /** Sends an edit to the room. Null while there is no live connection. */
-  private send: ((bytes: Uint8Array) => void) | null = null;
+  #send: ((bytes: Uint8Array) => void) | null = null;
   /** The last event that the room knows this copy has. */
-  private told = 0;
-  private readonly coalesce: boolean;
-  private staged: Entry | null = null;
-  private flushScheduled = false;
-  private readonly observe: (op: Op) => void;
+  #told = 0;
+  readonly #coalesce: boolean;
+  #staged: Entry | null = null;
+  #flushScheduled = false;
+  readonly #observe: (op: Op) => void;
 
   constructor(
     session: DocumentSession,
     { room, writer, store, image, onLost, coalesce = false }: ReplicaOptions
   ) {
     assertValidUnicode([room, writer]);
-    this.coalesce = coalesce;
+    this.#coalesce = coalesce;
     const rec = promote(session);
     if (rec.seen !== undefined) {
       throw new KernelRefusalError(
@@ -200,114 +200,116 @@ export class Replica {
         'The session has edits by another writer'
       );
     }
-    [this.rec, this.writer] = [rec, writer];
-    this.options = { store, onLost, holds: false };
+    [this.#rec, this.#writer] = [rec, writer];
+    this.#options = { store, onLost, holds: false };
     const { schema, base, log } = rec.core;
-    this.line = Timeline.of(schema, base.doc);
-    this.sum = sumOf(this.line.core);
-    this.seed = this.sum;
+    this.#line = Timeline.of(schema, base.doc);
+    this.#sum = sumOf(this.#line.core);
+    this.#seed = this.#sum;
     rec.connect(room);
     rec.writer = writer;
     let core = coreOf(schema, base.doc);
     for (const { value: op } of log.from()) {
       ({ core } = applyOp(core, op));
-      this.queue.push({ op, core, skipped: false, place: 0 });
+      this.#queue.push({ op, core, skipped: false, place: 0 });
     }
-    if (image) this.load(image);
-    rec.seen = this.line.order;
-    this.observe = (op) => {
+    if (image) this.#load(image);
+    rec.seen = this.#line.order;
+    this.#observe = (op) => {
       // Reads what this edit changed. After a long time offline it would be the whole document at once.
       sumOf(rec.core);
-      if (this.coalesce && this.send) {
-        const merged = this.staged ? coalesceInserts(this.staged.op, op) : null;
+      if (this.#coalesce && this.#send) {
+        const merged = this.#staged
+          ? coalesceInserts(this.#staged.op, op)
+          : null;
         if (merged) {
-          this.staged = {
+          this.#staged = {
             op: merged,
             core: null,
             skipped: false,
-            place: this.end,
+            place: this.#end,
           };
           return;
         }
-        this.flushStaged();
-        this.staged = {
+        this.#flushStaged();
+        this.#staged = {
           op,
           core: null,
           skipped: false,
-          place: this.end,
+          place: this.#end,
         };
-        if (!this.flushScheduled) {
-          this.flushScheduled = true;
+        if (!this.#flushScheduled) {
+          this.#flushScheduled = true;
           queueMicrotask(() => {
-            this.flushScheduled = false;
-            this.flushStaged();
+            this.#flushScheduled = false;
+            this.#flushStaged();
           });
         }
         return;
       }
-      this.enqueue({
+      this.#enqueue({
         op,
-        core: this.queue.length < LONG ? rec.core : null,
+        core: this.#queue.length < LONG ? rec.core : null,
         skipped: false,
-        place: this.end,
+        place: this.#end,
       });
     };
-    rec.opListeners.add(this.observe);
+    rec.opListeners.add(this.#observe);
   }
-  private enqueue(entry: Entry): void {
-    this.queue.push(entry);
-    if (!this.send && !this.journal) return;
-    const bytes = this.edits([entry]);
-    this.append(bytes);
-    if (!this.isBusy) this.write();
-    const isNext = this.sent === this.queue.length - 1;
-    if (!this.send || !isNext || this.sent >= WINDOW) return;
-    this.sent += 1;
-    this.send(bytes);
+  #enqueue(entry: Entry): void {
+    this.#queue.push(entry);
+    if (!this.#send && !this.#journal) return;
+    const bytes = this.#edits([entry]);
+    this.#append(bytes);
+    if (!this.#isBusy) this.#write();
+    const isNext = this.#sent === this.#queue.length - 1;
+    if (!this.#send || !isNext || this.#sent >= WINDOW) return;
+    this.#sent += 1;
+    this.#send(bytes);
   }
-  private flushStaged(): void {
-    const entry = this.staged;
+  #flushStaged(): void {
+    const entry = this.#staged;
     if (!entry) return;
-    this.staged = null;
-    this.enqueue({ ...entry, place: this.end });
+    this.#staged = null;
+    this.#enqueue({ ...entry, place: this.#end });
   }
   get order(): number {
-    return this.line.order;
+    return this.#line.order;
   }
   get horizon(): number {
-    return this.line.horizon;
+    return this.#line.horizon;
   }
   get pending(): number {
-    return this.queue.length + (this.staged ? 1 : 0);
+    return this.#queue.length + (this.#staged ? 1 : 0);
   }
   /** Whether this copy has ever had the document of the room. */
   get joined(): boolean {
-    return this.journal !== null;
+    return this.#journal !== null;
   }
   /** Edits that the room refused, or that have no place in its document any more. */
   get kept(): readonly Kept[] {
-    return this.given;
+    return this.#given;
   }
   /** Why the store stopped, or null while every write gets there. */
   get lost(): StoreError | null {
-    return this.journal?.lost ?? null;
+    return this.#journal?.lost ?? null;
   }
   /** Settles once everything here is in the store. Rejects when some of it never gets there. */
   saved(): Promise<void> {
-    this.flushStaged();
-    return this.journal?.saved() ?? Promise.resolve();
+    this.#flushStaged();
+    return this.#journal?.saved() ?? Promise.resolve();
   }
   dismiss(id: string): void {
-    this.flushStaged();
-    this.given = this.given.filter((kept) => kept.id !== id);
-    this.append(this.keptRecord());
-    this.write();
+    this.#flushStaged();
+    this.#given = this.#given.filter((kept) => kept.id !== id);
+    this.#append(this.#keptRecord());
+    this.#write();
   }
-  private get names(): Names {
-    return this.journal?.names ?? new Names();
+  get #names(): Names {
+    return this.#journal?.names ?? new Names();
   }
-  private edits(entries: readonly Entry[]): Uint8Array {
-    const { names } = this;
+  #edits(entries: readonly Entry[]): Uint8Array {
+    const names = this.#names;
     return bytesOf((out) => {
       for (const { op } of entries) F.writeEdit(out, op, names);
     });
@@ -315,18 +317,20 @@ export class Replica {
 
   // The store
   /** The number of the next record. */
-  private get end(): number {
-    return (this.journal?.next ?? 0) + this.box.length;
+  get #end(): number {
+    return (this.#journal?.next ?? 0) + this.#box.length;
   }
-  private queueRecord(): Uint8Array {
-    const { names, queue } = this;
+  #queueRecord(): Uint8Array {
+    const names = this.#names;
+    const queue = this.#queue;
     return bytesOf((out: Out) => {
       out.u(F.QUEUE).u(queue.length);
       for (const { op } of queue) writeOp(out, op, names, 0);
     });
   }
-  private keptRecord(): Uint8Array {
-    const { names, given } = this;
+  #keptRecord(): Uint8Array {
+    const names = this.#names;
+    const given = this.#given;
     return bytesOf((out: Out) => {
       out.u(F.KEPT).u(given.length);
       for (const { op, code, text } of given) {
@@ -334,45 +338,48 @@ export class Replica {
       }
     });
   }
-  private append(record: Uint8Array): void {
-    this.box.push(record);
+  #append(record: Uint8Array): void {
+    this.#box.push(record);
   }
   /** Writes the queue down as it is now, instead of the edits in it one by one. */
-  private list(): void {
-    this.listed = this.end;
-    this.append(this.queueRecord());
+  #list(): void {
+    this.#listed = this.#end;
+    this.#append(this.#queueRecord());
   }
   /** The oldest record that the queue needs. */
-  private get needed(): number {
-    const [first] = this.queue;
-    return first ? Math.max(first.place, this.listed) : this.end;
+  get #needed(): number {
+    const [first] = this.#queue;
+    return first ? Math.max(first.place, this.#listed) : this.#end;
   }
-  private write(): void {
-    const { box } = this;
-    this.box = [];
-    this.journal?.append(box);
+  #write(): void {
+    const box = this.#box;
+    this.#box = [];
+    this.#journal?.append(box);
   }
   /**
    * Goes on with a checkpoint that is on its way into the store. Every message does a part of it. A copy at rest can
    * call this until it returns false.
    */
   rest(pages = PAGES): boolean {
-    this.flushStaged();
-    const { journal, line, cuts } = this;
+    this.#flushStaged();
+    const journal = this.#journal;
+    const line = this.#line;
+    const cuts = this.#cuts;
     if (!journal?.isStored) return false;
     journal.follow(line.start, cuts.now);
-    return journal.step(pages, this.fits(journal.target ?? 0));
+    return journal.step(pages, this.#fits(journal.target ?? 0));
   }
   /** Whether the queue makes sense on top of the checkpoint at `order`. */
-  private fits(order: number): boolean {
-    const [first] = this.queue;
-    return !first || this.line.seenBy(this.writer, first.op.seen) >= order;
+  #fits(order: number): boolean {
+    const [first] = this.#queue;
+    return !first || this.#line.seenBy(this.#writer, first.op.seen) >= order;
   }
   /** Goes on from what a store held. Records after one that was cut off are of no use, and neither is that one. */
-  private load(image: Image): void {
-    const { rec, writer } = this;
+  #load(image: Image): void {
+    const rec = this.#rec;
+    const writer = this.#writer;
     const { schema } = rec.core;
-    const read = Journal.read(schema, image.head, image.parts, this.options);
+    const read = Journal.read(schema, image.head, image.parts, this.#options);
     if (
       !read ||
       read.journal.identity.room !== rec.room ||
@@ -389,7 +396,7 @@ export class Replica {
     }
     const { names } = journal;
     // What this session did before it opened the store is given up. Stored edits have those numbers.
-    this.queue = [];
+    this.#queue = [];
     let whole = 0;
     const take = (record: Uint8Array): void => {
       const input = new In(record);
@@ -404,12 +411,12 @@ export class Replica {
       if (kind === F.NAME) F.readName(input, names);
       else if (kind === F.EDIT) {
         const op = own();
-        if (!input.more) this.queue.push(...waiting([op], whole));
+        if (!input.more) this.#queue.push(...waiting([op], whole));
       } else if (kind === F.QUEUE) {
         const ops = input.list(own);
-        [this.queue, this.listed] = [waiting(ops, whole), whole];
+        [this.#queue, this.#listed] = [waiting(ops, whole), whole];
       } else if (kind === F.KEPT) {
-        this.given = input.list(() => {
+        this.#given = input.list(() => {
           const [code, text, op] = [input.s(), input.s(), own()];
           return { id: op.id, code, text, op };
         });
@@ -417,10 +424,10 @@ export class Replica {
         const order = input.u();
         F.readSum(input);
         if (isNew(order)) {
-          const [entry] = this.queue;
+          const [entry] = this.#queue;
           if (!entry) throw new BadBytesError('Nothing to confirm');
           line.apply(line.brought(entry.op));
-          this.queue.shift();
+          this.#queue.shift();
         }
       } else if (kind === F.OP || kind === F.SETTLE) {
         const { order, op, horizon } = F.readEvent(kind, input, names);
@@ -428,9 +435,9 @@ export class Replica {
         if (op) line.apply(op);
         else {
           const moved = line.settle(horizon);
-          const [first] = this.queue;
-          const needed = first && Math.max(first.place, this.listed);
-          this.cuts.mark(Math.min(whole + 1, needed ?? Infinity), moved);
+          const [first] = this.#queue;
+          const needed = first && Math.max(first.place, this.#listed);
+          this.#cuts.mark(Math.min(whole + 1, needed ?? Infinity), moved);
         }
       } else throw new BadBytesError('Unknown record');
       if (input.more) throw new BadBytesError('More than one record');
@@ -444,61 +451,63 @@ export class Replica {
         break;
       }
     }
-    [this.line, this.journal] = [line, journal];
+    [this.#line, this.#journal] = [line, journal];
     journal.resume(image.log, whole);
-    this.seed = journal.identity.seed;
-    this.sum = sumOf(line.core);
+    this.#seed = journal.identity.seed;
+    this.#sum = sumOf(line.core);
     rec.clock = Math.max(
       line.endOf(writer),
-      ...this.queue.slice(-1).map(({ op }) => partsOf(op.id)[1] + op.size)
+      ...this.#queue.slice(-1).map(({ op }) => partsOf(op.id)[1] + op.size)
     );
-    this.broken = true;
-    this.foreign = true;
-    this.bring(line.core);
+    this.#broken = true;
+    this.#foreign = true;
+    this.#bring(line.core);
     sumOf(rec.core);
-    this.write();
+    this.#write();
   }
 
   // The connection
   /** The first message on a new connection. */
   hello(): Uint8Array {
     this.leave();
-    const { journal, doubt, line } = this;
+    const journal = this.#journal;
+    const doubt = this.#doubt;
+    const line = this.#line;
     const identity: Identity | undefined = journal?.identity;
     return bytesOf((out) => {
-      out.u(F.HELLO).s(this.rec.program.schema.id);
+      out.u(F.HELLO).s(this.#rec.program.schema.id);
       const isFresh = !identity || doubt;
       out
         .s(isFresh ? '' : identity.epoch)
-        .u(isFresh ? 0 : this.names.added.length + 1);
-      if (!isFresh) F.writeAt(out, line.order, this.sum);
+        .u(isFresh ? 0 : this.#names.added.length + 1);
+      if (!isFresh) F.writeAt(out, line.order, this.#sum);
     });
   }
   leave(): void {
-    this.send = null;
-    this.flushStaged();
-    this.loading = null;
-    this.told = 0;
-    this.sent = 0;
+    this.#send = null;
+    this.#flushStaged();
+    this.#loading = null;
+    this.#told = 0;
+    this.#sent = 0;
   }
   detach(): void {
     this.leave();
-    this.rec.opListeners.delete(this.observe);
-    this.rec.seen = undefined;
+    this.#rec.opListeners.delete(this.#observe);
+    this.#rec.seen = undefined;
   }
   /** Takes one message of the room. Everything in it becomes one change in the editor. */
   receive(bytes: Uint8Array, send: (bytes: Uint8Array) => void): Answer {
-    this.flushStaged();
-    this.isBusy = true;
+    this.#flushStaged();
+    this.#isBusy = true;
     try {
-      return this.take(new In(bytes), send);
+      return this.#take(new In(bytes), send);
     } catch (error) {
       // Whatever went wrong, the message was only half read.
-      this.doubt = true;
-      this.broken = true;
-      this.foreign = true;
+      this.#doubt = true;
+      this.#broken = true;
+      this.#foreign = true;
       this.leave();
-      this.write();
+      this.#write();
       if (
         !(error instanceof BadBytesError) &&
         !(error instanceof KernelRefusalError)
@@ -507,10 +516,10 @@ export class Replica {
       }
       throw new OutOfStepError(error.message, { cause: error });
     } finally {
-      this.isBusy = false;
+      this.#isBusy = false;
     }
   }
-  private take(input: In, send: (bytes: Uint8Array) => void): Answer {
+  #take(input: In, send: (bytes: Uint8Array) => void): Answer {
     const presence: Array<readonly [string, string]> = [];
     let refused: { readonly clock: number; readonly code: string } | null =
       null;
@@ -521,21 +530,21 @@ export class Replica {
     while (input.more) {
       const from = input.offset;
       const kind = input.u();
-      const { loading } = this;
-      const names = loading?.journal.names ?? this.names;
+      const loading = this.#loading;
+      const names = loading?.journal.names ?? this.#names;
       if (kind === F.NAME) {
         const isNew = F.readName(input, names);
         if (loading) loading.rows.push(input.slice(from));
-        else if (isNew) this.append(input.slice(from));
-      } else if (kind === F.BASE) this.start(input);
+        else if (isNew) this.#append(input.slice(from));
+      } else if (kind === F.BASE) this.#start(input);
       else if (kind === F.ACK) {
         const [order, sum] = [input.u(), F.readSum(input)];
-        this.confirm(order, sum);
+        this.#confirm(order, sum);
         last = sum;
         events += 1;
       } else if (kind === F.OP || kind === F.SETTLE) {
         const event = F.readEvent(kind, input, names);
-        this.event(event, input.slice(from));
+        this.#event(event, input.slice(from));
         last = event.sum;
         events += 1;
       } else if (kind === F.REFUSED) {
@@ -549,216 +558,225 @@ export class Replica {
       else if (kind === F.CLOSED) closed = input.s();
       else throw new BadBytesError('Unknown message');
     }
-    const { rec } = this;
-    const { core } = this.loading?.line ?? this.line;
+    const rec = this.#rec;
+    const { core } = this.#loading?.line ?? this.#line;
     // Both sides have applied the same events, so their documents are the same, edits on their way or not.
     if (last !== null && sumOf(core) !== last) {
       throw new OutOfStepError('The documents differ');
     }
-    if (last !== null && !this.loading) this.sum = last;
-    if (live) this.goLive();
+    if (last !== null && !this.#loading) this.#sum = last;
+    if (live) this.#goLive();
     if (refused?.code === 'out-of-order') {
       throw new OutOfStepError('The room expects another edit');
     }
-    const { line } = this;
+    const line = this.#line;
     // What others did waits until this copy has caught up, and while the room works through a long queue: each time it
     // would cost the whole queue again.
     const isLate =
-      (this.queue.length > LONG || !(live || this.send)) &&
-      this.fits(line.horizon);
-    if (refused || (this.broken && !isLate)) this.bring(line.core, refused);
-    if (!this.broken) rec.seen = line.order;
-    this.write();
+      (this.#queue.length > LONG || !(live || this.#send)) &&
+      this.#fits(line.horizon);
+    if (refused || (this.#broken && !isLate)) this.#bring(line.core, refused);
+    if (!this.#broken) rec.seen = line.order;
+    this.#write();
     this.rest(PAGES * Math.max(1, events));
     const reply: Uint8Array[] = [];
     if (refused) reply.push(bytesOf((out) => out.u(F.RESUME)));
-    if (live) [this.send, this.doubt] = [send, false];
-    if (live || refused) this.sent = 0;
-    if (this.send) {
-      const { queue } = this;
-      while (this.sent < Math.min(queue.length, WINDOW)) {
-        const batch = queue.slice(this.sent, this.sent + BATCH);
-        reply.push(this.edits(batch));
-        this.sent += batch.length;
+    if (live) [this.#send, this.#doubt] = [send, false];
+    if (live || refused) this.#sent = 0;
+    if (this.#send) {
+      const queue = this.#queue;
+      while (this.#sent < Math.min(queue.length, WINDOW)) {
+        const batch = queue.slice(this.#sent, this.#sent + BATCH);
+        reply.push(this.#edits(batch));
+        this.#sent += batch.length;
       }
     }
     // The room moves the horizon once every copy has seen the last checkpoint. This goes after all edits from before it.
     const { seen = -1 } = rec;
     if (
-      this.send &&
-      this.sent === this.queue.length &&
-      this.told < line.floor &&
+      this.#send &&
+      this.#sent === this.#queue.length &&
+      this.#told < line.floor &&
       seen >= line.floor
     ) {
-      this.told = seen;
+      this.#told = seen;
       reply.push(bytesOf((out) => out.u(F.SEEN).u(seen)));
     }
-    const { rollback } = this;
-    this.rollback = null;
+    const rollback = this.#rollback;
+    this.#rollback = null;
     return { reply, live, closed, rollback, presence };
   }
-  private start(input: In): void {
+  #start(input: In): void {
     const { head, parts } = readParts(input);
-    const read = Journal.read(this.rec.core.schema, head, parts, this.options);
+    const read = Journal.read(
+      this.#rec.core.schema,
+      head,
+      parts,
+      this.#options
+    );
     if (!read) throw new BadBytesError('Unknown version');
-    this.loading = {
+    this.#loading = {
       ...read,
       parts: [...parts],
       rows: [],
       cuts: new Cuts(),
     };
   }
-  private confirm(order: number, sum: Sum): void {
-    const { line, queue } = this;
+  #confirm(order: number, sum: Sum): void {
+    const line = this.#line;
+    const queue = this.#queue;
     const entry = queue.shift();
     if (!entry) throw new OutOfStepError('Nothing to confirm');
-    this.sent = Math.max(0, this.sent - 1);
+    this.#sent = Math.max(0, this.#sent - 1);
     const op = line.brought(entry.op);
-    if (this.broken || entry.skipped) {
+    if (this.#broken || entry.skipped) {
       line.apply(op);
-      this.broken = true;
-      this.foreign ||= entry.skipped;
+      this.#broken = true;
+      this.#foreign ||= entry.skipped;
     } else if (entry.core) line.adopt(entry.core, op);
     else line.apply(op);
     if (line.order !== order) throw new OutOfStepError('Missed an edit');
-    this.append(F.ackFrame(order, sum));
+    this.#append(F.ackFrame(order, sum));
   }
-  private event({ order, sum, op, horizon }: F.Event, frame: Uint8Array): void {
-    const { loading } = this;
-    const line = loading?.line ?? this.line;
+  #event({ order, sum, op, horizon }: F.Event, frame: Uint8Array): void {
+    const loading = this.#loading;
+    const line = loading?.line ?? this.#line;
     if (order !== line.order + 1) throw new OutOfStepError('Missed an edit');
-    const [first] = this.queue;
+    const [first] = this.#queue;
     if (op && !loading && first?.op.id === op.id) {
       if (JSON.stringify(line.brought(first.op)) === JSON.stringify(op)) {
-        this.confirm(order, sum);
+        this.#confirm(order, sum);
         return;
       }
       // Another copy used this name, and its edit was first.
-      this.queue.shift();
-      this.sent = Math.max(0, this.sent - 1);
-      this.give(first.op, 'conflict');
-      this.list();
+      this.#queue.shift();
+      this.#sent = Math.max(0, this.#sent - 1);
+      this.#give(first.op, 'conflict');
+      this.#list();
     }
     const last = line.core;
     const moved = op ? false : line.settle(horizon);
     const { core } = line;
-    if (moved && !loading) this.tell(last, core);
+    if (moved && !loading) this.#tell(last, core);
     const arrival = op && arrivalOf(core, line.apply(op), op);
     if (loading) {
       loading.rows.push(frame);
       if (!op) loading.cuts.mark(loading.rows.length, moved);
       return;
     }
-    if (arrival) this.arrived.push(arrival);
-    this.broken = true;
-    this.foreign ||= op !== null;
-    this.append(frame);
+    if (arrival) this.#arrived.push(arrival);
+    this.#broken = true;
+    this.#foreign ||= op !== null;
+    this.#append(frame);
     if (op) return;
-    this.cuts.mark(Math.min(this.end, this.needed), moved);
+    this.#cuts.mark(Math.min(this.#end, this.#needed), moved);
     // What was given up has no other record, so it moves along.
-    if (this.given.length) this.append(this.keptRecord());
+    if (this.#given.length) this.#append(this.#keptRecord());
   }
   /** The room is done sending what this copy had missed. */
-  private goLive(): void {
-    const { loading, writer, rec } = this;
+  #goLive(): void {
+    const loading = this.#loading;
+    const writer = this.#writer;
+    const rec = this.#rec;
     let lost: Entry[] = [];
     if (loading) {
       const { line, journal, parts, rows } = loading;
-      const isOther = journal.identity.seed !== this.seed;
+      const isOther = journal.identity.seed !== this.#seed;
       if (isOther) {
-        for (const { op } of this.queue) this.give(op, 'other-document');
-        this.queue = [];
-      } else lost = this.unknownTo(line);
+        for (const { op } of this.#queue) this.#give(op, 'other-document');
+        this.#queue = [];
+      } else lost = this.#unknownTo(line);
       // The checkpoint can hold edits whose confirmation got lost.
-      this.queue = this.queue.filter(
+      this.#queue = this.#queue.filter(
         ({ op }) => partsOf(op.id)[1] >= line.endOf(writer)
       );
-      this.loading = null;
-      if (!isOther) this.tell(this.line.core, line.core);
-      [this.line, this.seed, this.cuts] = [
+      this.#loading = null;
+      if (!isOther) this.#tell(this.#line.core, line.core);
+      [this.#line, this.#seed, this.#cuts] = [
         line,
         journal.identity.seed,
         loading.cuts,
       ];
-      this.sum = sumOf(line.core);
-      this.broken = true;
-      this.foreign = true;
-      this.arrived = [];
+      this.#sum = sumOf(line.core);
+      this.#broken = true;
+      this.#foreign = true;
+      this.#arrived = [];
       if (isOther) {
         for (const each of rec.keepers) each.keep(rec.core, null, []);
       }
-      this.box = [];
-      this.journal = journal.seat(writer, parts, rows);
+      this.#box = [];
+      this.#journal = journal.seat(writer, parts, rows);
     }
-    const end = this.line.endOf(writer);
-    this.queue.unshift(...lost);
-    const [first] = this.queue;
+    const end = this.#line.endOf(writer);
+    this.#queue.unshift(...lost);
+    const [first] = this.#queue;
     const next = first ? partsOf(first.op.id)[1] : rec.clock;
     let missing = 0;
     if (next > end) {
       // The numbers stay used, so later edits keep theirs.
-      const { order } = this.line;
+      const { order } = this.#line;
       const op = ownOp({
         id: idOf(writer, end),
         size: next - end,
         seen: order,
         acts: [],
       });
-      const entry = { op, core: null, skipped: false, place: this.end };
-      this.queue.unshift(entry);
-      this.broken = true;
+      const entry = { op, core: null, skipped: false, place: this.#end };
+      this.#queue.unshift(entry);
+      this.#broken = true;
       missing = 1;
     }
     if (lost.length || missing) {
-      this.rollback = { repeated: lost.length, missing };
+      this.#rollback = { repeated: lost.length, missing };
     }
     rec.clock = Math.max(rec.clock, end);
     if (!loading) return;
-    this.bring(this.line.core, null, true);
+    this.#bring(this.#line.core, null, true);
   }
   /**
    * Edits of this writer that the room had confirmed and that its document does not have any more. They go back into the
    * queue, unless a checkpoint here has taken them in already.
    */
-  private unknownTo(line: Timeline): Entry[] {
-    const { writer, queue } = this;
+  #unknownTo(line: Timeline): Entry[] {
+    const writer = this.#writer;
+    const queue = this.#queue;
     const from = line.endOf(writer);
     const [first] = queue;
     const to = first ? partsOf(first.op.id)[1] : Infinity;
     const out: Entry[] = [];
-    for (const { value: op } of this.line.core.log.from()) {
+    for (const { value: op } of this.#line.core.log.from()) {
       const [name, clock] = partsOf(op.id);
       if (name === writer && clock >= from && clock < to) {
-        const entry = { op, core: null, skipped: false, place: this.end };
+        const entry = { op, core: null, skipped: false, place: this.#end };
         out.push({ ...entry, isLost: true });
       }
     }
     return out;
   }
-  private tell(last: Core, next: Core): void {
-    this.passed.push(last);
-    for (const each of this.rec.keepers) each.settle(last, next);
+  #tell(last: Core, next: Core): void {
+    this.#passed.push(last);
+    for (const each of this.#rec.keepers) each.settle(last, next);
   }
-  private give(op: Op, code: string): void {
+  #give(op: Op, code: string): void {
     if (op.acts.length) {
-      this.given = [...this.given, { id: op.id, code, text: textOf(op), op }];
+      this.#given = [...this.#given, { id: op.id, code, text: textOf(op), op }];
     }
   }
   /** Puts the queue on top of the confirmed state and shows the result. */
-  private bring(
+  #bring(
     head: Core,
     refused: { readonly clock: number; readonly code: string } | null = null,
     /** The store does not have the queue yet. */
     isNew = false
   ): void {
-    const { rec } = this;
+    const rec = this.#rec;
     const last = rec.core;
-    const known = this.given.length;
+    const known = this.#given.length;
     let core = head;
     let changed = false;
-    const state = () => (this.queue.length > LONG ? null : core);
-    this.queue = this.queue.map((entry): Entry => {
-      const op = this.line.brought(entry.op);
+    const state = () => (this.#queue.length > LONG ? null : core);
+    this.#queue = this.#queue.map((entry): Entry => {
+      const op = this.#line.brought(entry.op);
       const { place } = entry;
       const isRefused = refused !== null && partsOf(op.id)[1] === refused.clock;
       const isExpired = entry.isLost || op.seen < head.base.order;
@@ -768,7 +786,7 @@ export class Replica {
         if (code === null) {
           const next =
             isExpired || changed
-              ? relocate(op, last, core, head.order, this.passed)
+              ? relocate(op, last, core, head.order, this.#passed)
               : op;
           core = admitted(core, next);
           changed ||= next !== op;
@@ -781,23 +799,24 @@ export class Replica {
       const empty = emptied(op, head.order);
       ({ core } = applyOp(core, empty));
       // The room can still take what does not fit here: it has the edit, and its answer is about an earlier state.
-      if (this.send && !refused && !isExpired && !changed) {
+      if (this.#send && !refused && !isExpired && !changed) {
         return { op, core: state(), skipped: true, place };
       }
       changed = true;
-      this.give(op, code);
+      this.#give(op, code);
       return { op: empty, core: state(), skipped: false, place };
     });
-    this.broken = false;
-    this.passed = [];
+    this.#broken = false;
+    this.#passed = [];
     if (changed || isNew) {
-      this.list();
-      if (this.given.length) this.append(this.keptRecord());
+      this.#list();
+      if (this.#given.length) this.#append(this.#keptRecord());
     }
-    const { foreign, arrived } = this;
-    [this.foreign, this.arrived] = [false, []];
+    const foreign = this.#foreign;
+    const arrived = this.#arrived;
+    [this.#foreign, this.#arrived] = [false, []];
     if (core === last) return;
-    const gone = this.given.slice(known).map(({ id }) => id);
+    const gone = this.#given.slice(known).map(({ id }) => id);
     if (core.base !== last.base || gone.length) {
       for (const each of rec.keepers) each.keep(last, core, gone);
     }

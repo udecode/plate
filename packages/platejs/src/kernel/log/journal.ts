@@ -32,10 +32,10 @@ interface Job {
 export class Cuts {
   /** For the horizon as it is. */
   now = 0;
-  private next = 0;
+  #next = 0;
   mark(at: number, moved: boolean): void {
-    if (moved) this.now = this.next;
-    this.next = at;
+    if (moved) this.now = this.#next;
+    this.#next = at;
   }
 }
 export interface JournalOptions {
@@ -60,16 +60,16 @@ export class Journal {
   next = 0;
   /** Why the store stopped. Nothing after that is on disk. */
   lost: StoreError | null = null;
-  private readonly shelf: Shelf;
-  private readonly store: Store | undefined;
-  private readonly onLost: JournalOptions['onLost'];
-  private readonly top: Uint8Array;
-  private readonly edge: Edge;
+  readonly #shelf: Shelf;
+  readonly #store: Store | undefined;
+  readonly #onLost: JournalOptions['onLost'];
+  readonly #top: Uint8Array;
+  readonly #edge: Edge;
   /** The number of the oldest record in the store. */
-  private first = 0;
-  private job: Job | null = null;
+  #first = 0;
+  #job: Job | null = null;
   /** The start of a copy that is not in the store yet. It goes there with the first records of its own. */
-  private opening: Batch | null = null;
+  #opening: Batch | null = null;
   head: Uint8Array;
   private constructor(
     identity: Identity,
@@ -80,9 +80,9 @@ export class Journal {
     { store, onLost }: JournalOptions
   ) {
     [this.identity, this.owner, this.names] = [identity, owner, names];
-    [this.shelf, this.store, this.onLost] = [shelf, store, onLost];
-    [this.horizon, this.top, this.edge] = [from.order, from.top, from.edge];
-    this.head = this.encode(from.order, from.edge, from.top);
+    [this.#shelf, this.#store, this.#onLost] = [shelf, store, onLost];
+    [this.horizon, this.#top, this.#edge] = [from.order, from.top, from.edge];
+    this.head = this.#encode(from.order, from.edge, from.top);
   }
   /** Starts the journal of a new document. */
   static of(identity: Identity, start: Start, options: JournalOptions) {
@@ -95,7 +95,7 @@ export class Journal {
     shelf.replace(ids);
     const from = { order: start.base.order, top: bytes, edge: start };
     const journal = new Journal(identity, '', names, shelf, from, options);
-    journal.put({ isFresh: true, head: journal.head, added: shelf.take() });
+    journal.#put({ isFresh: true, head: journal.head, added: shelf.take() });
     return journal;
   }
   /** Reads the head and pages of a checkpoint, from a store or from the room. Null for a version this one cannot read. */
@@ -131,7 +131,7 @@ export class Journal {
     const journal = new Journal(identity, owner, names, shelf, from, options);
     return { line, journal };
   }
-  private encode(order: number, { ends, run }: Edge, top: Uint8Array) {
+  #encode(order: number, { ends, run }: Edge, top: Uint8Array) {
     const { names, identity, owner } = this;
     return bytesOf((out) => {
       out
@@ -156,35 +156,36 @@ export class Journal {
       out.raw(top);
     });
   }
-  private put(batch: Batch): void {
-    const { store, opening } = this;
+  #put(batch: Batch): void {
+    const store = this.#store;
+    const opening = this.#opening;
     if (!store || this.lost) return;
-    this.opening = null;
+    this.#opening = null;
     const log = [...(opening?.log ?? []), ...(batch.log ?? [])];
     store.write(opening ? { ...opening, ...batch, log } : batch);
     store.saved().then(undefined, (error: unknown) => {
       if (this.lost) return;
       this.lost = error instanceof StoreError ? error : new StoreError(error);
-      this.onLost?.(this.lost);
+      this.#onLost?.(this.lost);
     });
   }
   /** Settles once everything so far is on disk, and rejects when some of it never gets there. */
   saved(): Promise<void> {
-    return this.store?.saved() ?? Promise.resolve();
+    return this.#store?.saved() ?? Promise.resolve();
   }
   get isStored(): boolean {
-    return this.store !== undefined;
+    return this.#store !== undefined;
   }
   append(log: readonly Uint8Array[]): void {
     if (!log.length) return;
     this.next += log.length;
-    this.put({ log });
+    this.#put({ log });
   }
   /** Goes on from the records of a store. `whole` of them could be read, and those after that are taken out. */
   resume(log: readonly Uint8Array[], whole = log.length): void {
     this.next = whole;
     if (whole < log.length) {
-      this.put({ trimmed: log.length, log: log.slice(0, whole) });
+      this.#put({ trimmed: log.length, log: log.slice(0, whole) });
     }
   }
   /**
@@ -196,33 +197,37 @@ export class Journal {
     parts: readonly Part[],
     log: readonly Uint8Array[]
   ): Journal {
-    const { identity, names, shelf, store, onLost } = this;
-    const from = { order: this.horizon, top: this.top, edge: this.edge };
+    const { identity, names } = this;
+    const shelf = this.#shelf;
+    const store = this.#store;
+    const onLost = this.#onLost;
+    const from = { order: this.horizon, top: this.#top, edge: this.#edge };
     const own = new Journal(identity, writer, names, shelf, from, {
       store,
       onLost,
       holds: false,
     });
     own.next = log.length;
-    own.opening = { isFresh: true, head: own.head, added: parts, log };
+    own.#opening = { isFresh: true, head: own.head, added: parts, log };
     return own;
   }
   /** Starts to make a checkpoint the stored one, unless another one is still on its way. */
   follow(start: Start, cut: number): void {
-    if (this.job || start.base.order <= this.horizon) return;
-    const pages = this.shelf.save(start.base, this.names);
-    this.job = { start, cut, pages, tops: null };
+    if (this.#job || start.base.order <= this.horizon) return;
+    const pages = this.#shelf.save(start.base, this.names);
+    this.#job = { start, cut, pages, tops: null };
   }
   /** The place of the checkpoint that is on its way, or null. */
   get target(): number | null {
-    return this.job?.start.base.order ?? null;
+    return this.#job?.start.base.order ?? null;
   }
   /**
    * Writes a few pages of the checkpoint that is on its way. With the last one it counts, but only when `isFit`: the
    * records after it have to make sense without what came before. Returns whether there is more to write.
    */
   step(pages: number, isFit = true): boolean {
-    const { job, shelf } = this;
+    const job = this.#job;
+    const shelf = this.#shelf;
     if (!job) return false;
     for (let left = pages; !job.tops && left > 0; left -= 1) {
       const { done, value } = job.pages.next();
@@ -230,16 +235,16 @@ export class Journal {
     }
     const added = shelf.take();
     if (!job.tops || !isFit) {
-      if (added.length) this.put({ added });
+      if (added.length) this.#put({ added });
       return !job.tops;
     }
     const { start, cut, tops } = job;
-    this.job = null;
+    this.#job = null;
     this.horizon = start.base.order;
-    this.head = this.encode(this.horizon, start, tops.bytes);
+    this.head = this.#encode(this.horizon, start, tops.bytes);
     const dropped = [...shelf.strays.splice(0), ...shelf.replace(tops.ids)];
-    this.put({ head: this.head, added, dropped, trimmed: cut - this.first });
-    this.first = cut;
+    this.#put({ head: this.head, added, dropped, trimmed: cut - this.#first });
+    this.#first = cut;
     return false;
   }
   /** Gives a name a number. Returns the record of it, or null when it had one. */
@@ -251,7 +256,8 @@ export class Journal {
   }
   /** The stored checkpoint, for a new client. */
   writeParts(out: Out): void {
-    const { head, shelf } = this;
+    const { head } = this;
+    const shelf = this.#shelf;
     const pages = [...shelf.held()];
     out.u(head.length).raw(head).u(pages.length);
     for (const [id, bytes] of pages) out.u(id).u(bytes.length).raw(bytes);

@@ -28,7 +28,7 @@ import {
   writeSelection,
 } from './geometry';
 import { Input } from './input';
-import { type Changed, Renderer } from './render';
+import { Renderer } from './render';
 import { type Row, blockAt } from './rows';
 import { Transfers } from './transfer';
 import { ancestors, parent, Viewport } from './viewport';
@@ -119,22 +119,6 @@ function flushSelection(event: Event) {
 }
 /** Most rounds of drawing that filling the viewport takes. */
 const ROUNDS = 12;
-/** Whether a commit changed rows in place and took rows out, and did nothing else to the list of them. */
-function keepsRows({ before, after, change, changes }: Receipt) {
-  if (before.doc === after.doc) return true;
-  return (
-    changes.length > 0 &&
-    !/undo|redo/.test(change.origin) &&
-    [change, ...changes].every(({ steps }) =>
-      steps.every(
-        (step) =>
-          /^(selection|mark|props|record|meta)$/.test(step.kind) ||
-          (step.kind === 'replace' &&
-            step.insert.value.children.every((n) => n.text !== undefined))
-      )
-    )
-  );
-}
 let serial = 0;
 export class View implements MountedView {
   readonly id: number;
@@ -146,33 +130,30 @@ export class View implements MountedView {
   readonly input: Input;
   readonly transfers: Transfers;
   readonly signal: AbortSignal;
-  private readonly controller: AbortController;
-  private readonly unsubscribe: () => void;
-  private readonly resize: ResizeObserver;
-  private readonly listeners = new Set<() => void>();
-  private parked: Span | null = null;
-  private intended: Span | null = null;
-  private drawing = false;
-  private pending = false;
-  private writing = false;
-  /** What commits and the host changed since the last draw. */
-  private scope: Changed['scope'] = 'all';
-  private readonly keys = new Set<NodeKey>();
-  /** The state after the last commit that this view heard of. */
-  private heard: EditorState;
-  private decorations: readonly Decoration[] = [];
+  readonly #controller: AbortController;
+  readonly #unsubscribe: () => void;
+  readonly #resize: ResizeObserver;
+  readonly #listeners = new Set<() => void>();
+  #parked: Span | null = null;
+  #intended: Span | null = null;
+  #drawing = false;
+  #pending = false;
+  #writing = false;
+  /** The host may draw every block another way. */
+  #isStale = true;
+  #decorations: readonly Decoration[] = [];
   /** Takes what an input method writes while nodes or cells are selected. */
-  private ime: HTMLElement | undefined;
+  #ime: HTMLElement | undefined;
   touchReleased = false;
   touching = false;
   /** Where the drag in progress started. Null until the browser says. */
   pressed?: Point | null;
-  private held = false;
-  private blurred = false;
-  private frame = 0;
-  private revealed: readonly Point[] = [];
-  private readonly wasEditable: string | null;
-  private readonly whitespace: string;
+  #held = false;
+  #blurred = false;
+  #frame = 0;
+  #revealed: readonly Point[] = [];
+  readonly #wasEditable: string | null;
+  readonly #whitespace: string;
   state: EditorState;
   range: Span | null = null;
   readonly session: DocumentSession;
@@ -195,27 +176,26 @@ export class View implements MountedView {
     this.isSet = rootKind === 'set';
     this.doc = host.ownerDocument;
     this.win = required(this.doc.defaultView);
-    this.controller = new this.win.AbortController();
-    this.signal = this.controller.signal;
+    this.#controller = new this.win.AbortController();
+    this.signal = this.#controller.signal;
     this.state = session.state;
-    this.heard = session.state;
     this.viewport = new Viewport(host, hooks.viewport, root);
     this.renderer = new Renderer(host, hooks, this.viewport, session.state.doc);
     this.paint = new Paint(this.renderer);
-    this.wasEditable = host.getAttribute('contenteditable');
-    this.whitespace = host.style.whiteSpace;
+    this.#wasEditable = host.getAttribute('contenteditable');
+    this.#whitespace = host.style.whiteSpace;
     if (!host.hasAttribute('style')) host.style.whiteSpace = 'pre-wrap';
     // The view keeps the rows still itself.
     if (hooks.viewport) host.style.overflowAnchor = 'none';
     this.input = new Input(this);
     this.transfers = new Transfers(this);
     mounted.set(host, this);
-    this.unsubscribe = session.subscribe((r) => this.receive(r));
+    this.#unsubscribe = session.subscribe((r) => this.#receive(r));
     const { signal } = this;
     host.addEventListener(
       'focus',
       () => {
-        this.blurred = false;
+        this.#blurred = false;
         // A long press selects a word before the page gets the focus.
         if (
           this.touchReleased ||
@@ -225,9 +205,9 @@ export class View implements MountedView {
           this.flush(true);
         }
         // A press places its caret after the focus, and writing the old range first would keep that.
-        this.held = this.pressed !== undefined && !this.touching;
-        this.redraw();
-        this.held = false;
+        this.#held = this.pressed !== undefined && !this.touching;
+        this.#redraw();
+        this.#held = false;
       },
       { signal }
     );
@@ -235,7 +215,7 @@ export class View implements MountedView {
       'blur',
       () => {
         this.input.finish();
-        this.blurred = true;
+        this.#blurred = true;
         this.paint.clear();
       },
       { signal }
@@ -245,11 +225,11 @@ export class View implements MountedView {
       // A resize frame can run between pointer movement and selectionchange.
       this.flush();
       if (hooks.viewport) this.decorate();
-      else if (!this.composing) this.show();
+      else if (!this.composing) this.#show();
     };
     const schedule = () => {
-      this.frame ||= this.win.requestAnimationFrame(() => {
-        this.frame = 0;
+      this.#frame ||= this.win.requestAnimationFrame(() => {
+        this.#frame = 0;
         now();
       });
     };
@@ -262,12 +242,12 @@ export class View implements MountedView {
         passive: true,
       });
     }
-    this.resize = new this.win.ResizeObserver(() => {
-      if (!this.drawing) this.viewport.steady();
+    this.#resize = new this.win.ResizeObserver(() => {
+      if (!this.#drawing) this.viewport.steady();
       schedule();
     });
     if (hooks.viewport) {
-      this.resize.observe(host);
+      this.#resize.observe(host);
       this.win.addEventListener(
         'resize',
         () => {
@@ -280,13 +260,13 @@ export class View implements MountedView {
     this.win.visualViewport?.addEventListener(
       'resize',
       () => {
-        if (active(host) && this.range) this.scroll(this.range.focus);
+        if (active(host) && this.range) this.#scroll(this.range.focus);
         schedule();
       },
       { signal }
     );
     try {
-      this.redraw();
+      this.#redraw();
     } catch (error) {
       this.destroy();
       throw error;
@@ -313,11 +293,11 @@ export class View implements MountedView {
   owns(event: Event) {
     // A handled key can unmount its own host before the event reaches the hosts around it.
     const owner = claimed.get(event);
-    const mine = owner ? owner === this.host : this.targets(event);
+    const mine = owner ? owner === this.host : this.#targets(event);
     if (mine) claimed.set(event, this.host);
     return mine;
   }
-  private targets(event: Event) {
+  #targets(event: Event) {
     const path = event.composedPath();
     if (
       (event.defaultPrevented && event.type !== 'keydown') ||
@@ -354,30 +334,29 @@ export class View implements MountedView {
     const review = this.hooks.review?.();
     return review?.ledger.project(review.lens);
   }
-  private receive(r: Receipt) {
+  #receive(r: Receipt) {
     if (this.signal.aborted) return;
-    for (const key of r.dirty) this.keys.add(key);
-    if (this.scope === 'rows' && !keepsRows(r)) this.scope = 'list';
-    this.heard = r.after;
-    if (this.parked && this.live && !this.hooks.review?.()) {
+    // A view that hides a suggestion still names the block it is in.
+    for (const key of r.dirty) this.renderer.again(key, r.after.doc);
+    if (this.#parked && this.live && !this.hooks.review?.()) {
       const map = (at: Point) => {
         const to = r.map(at).pieces[0]?.anchor;
         // The place of a deleted block can be between two blocks, where no text can go.
         return to && r.after.doc.resolve(to).length ? to : null;
       };
-      const a = map(this.parked.anchor);
-      const b = map(this.parked.focus);
-      this.parked = a && b ? span(a, b) : null;
-      if (!this.parked) this.intended = null;
+      const a = map(this.#parked.anchor);
+      const b = map(this.#parked.focus);
+      this.#parked = a && b ? span(a, b) : null;
+      if (!this.#parked) this.#intended = null;
     } else if (
       r.before.selection !== r.after.selection &&
       r.change.steps.every((step) => step.kind === 'selection')
     ) {
       // A caret set through the session replaces the one that a review view kept.
-      this.parked = null;
+      this.#parked = null;
     }
     if (!this.live) {
-      this.parked = null;
+      this.#parked = null;
       this.transfers.destroy();
       this.input.cancel();
     }
@@ -409,15 +388,15 @@ export class View implements MountedView {
       this.decorate();
       return;
     }
-    if (!this.writing) {
+    if (!this.#writing) {
       this.input.drain();
-      this.redraw();
+      this.#redraw();
     }
   }
   change(run: (tx: Transaction) => void, group?: string) {
     if (this.readOnly) return false;
     const review = this.hooks.review?.();
-    this.writing = true;
+    this.#writing = true;
     let next: Span | null = null;
     try {
       const make = (tx: Transaction) => {
@@ -430,15 +409,15 @@ export class View implements MountedView {
         review && review.into !== undefined
           ? review.ledger.propose(review.into, review.lens, make)
           : this.session.update(make, group === undefined ? {} : { group });
-      if (result.status === 'committed' && review && next) this.parked = next;
+      if (result.status === 'committed' && review && next) this.#parked = next;
       return result.status === 'committed';
     } finally {
-      this.writing = false;
+      this.#writing = false;
       if (
         !this.composing &&
         (this.session.state.version !== this.state.version || review)
       ) {
-        this.redraw();
+        this.#redraw();
       }
     }
   }
@@ -469,7 +448,7 @@ export class View implements MountedView {
   }
   choose(range: Span) {
     if (!this.live) return;
-    this.parked = range;
+    this.#parked = range;
     this.range = range;
     if (!this.hooks.review?.()) {
       const { storedMarks } = this.session.state;
@@ -485,15 +464,15 @@ export class View implements MountedView {
         },
         { save: false }
       );
-    } else this.redraw();
+    } else this.#redraw();
   }
-  private redraw() {
+  #redraw() {
     if (this.signal.aborted || this.composing) return;
-    if (this.drawing) {
-      this.pending = true;
+    if (this.#drawing) {
+      this.#pending = true;
       return;
     }
-    this.drawing = true;
+    this.#drawing = true;
     try {
       this.input.silent(() => {
         const projection = this.project();
@@ -511,8 +490,8 @@ export class View implements MountedView {
             : null;
         let range =
           projection && doc !== state.doc
-            ? (this.parked ?? projected ?? here)
-            : (here ?? this.parked);
+            ? (this.#parked ?? projected ?? here)
+            : (here ?? this.#parked);
         if (
           !this.live ||
           (range &&
@@ -521,14 +500,8 @@ export class View implements MountedView {
           range = null;
         }
         this.range = range ?? null;
-        if (here && !projection) this.parked = here;
-        if (state.schema !== this.state.schema) this.scope = 'all';
-        else if (
-          this.scope === 'rows' &&
-          (projection || state !== this.heard)
-        ) {
-          this.scope = 'list';
-        }
+        if (here && !projection) this.#parked = here;
+        if (state.schema !== this.state.schema) this.#isStale = true;
         this.state = projection
           ? { ...state, doc, selection: range ? { kind: 'text', range } : null }
           : state;
@@ -538,7 +511,7 @@ export class View implements MountedView {
         }
         const keys: NodeKey[] = [];
         const pins = range ? [range.anchor, range.focus] : [];
-        pins.push(...this.revealed);
+        pins.push(...this.#revealed);
         const drag = this.transfers.pin();
         if (drag) pins.push(drag);
         if (this.hooks.viewport) {
@@ -554,12 +527,12 @@ export class View implements MountedView {
           }
         }
         this.viewport.steady();
-        this.ime?.remove();
-        this.ime = undefined;
+        this.#ime?.remove();
+        this.#ime = undefined;
         const { folds } = this.renderer;
-        this.fill(this.state, pins, keys);
-        this.repairPaint(folds);
-        if (!this.range && active(this.host) && !this.intended) {
+        this.#fill(this.state, pins, keys);
+        this.#repairPaint(folds);
+        if (!this.range && active(this.host) && !this.#intended) {
           const native = selection(this.host);
           if (
             native?.anchorNode &&
@@ -571,13 +544,12 @@ export class View implements MountedView {
             const b = this.at(native.focusNode, native.focusOffset);
             if (a && b) {
               this.range = span(a, b);
-              this.parked = this.range;
+              this.#parked = this.range;
             }
           }
         }
         if (!this.range && active(this.host)) {
-          const first = this.viewport.rows.find(({ lines }) => lines.length)
-            ?.lines[0];
+          const [first] = this.renderer.lines();
           if (first) {
             this.range = span(point((first.parent ?? first).start, this.root));
           }
@@ -588,21 +560,21 @@ export class View implements MountedView {
           !this.isSet &&
           !this.readOnly
         ) {
-          this.catchText();
+          this.#catchText();
         } else this.write();
-        this.show();
+        this.#show();
       });
     } finally {
-      this.drawing = false;
+      this.#drawing = false;
     }
     this.notify();
-    if (this.pending) {
-      this.pending = false;
-      this.redraw();
+    if (this.#pending) {
+      this.#pending = false;
+      this.#redraw();
     }
   }
   /** Draws until rows cover the viewport. Heights are known once rows are drawn, so short ones take another round. */
-  private fill(
+  #fill(
     state: EditorState,
     pins: readonly Point[],
     keys: readonly NodeKey[],
@@ -614,16 +586,16 @@ export class View implements MountedView {
       const spans = this.live
         ? viewport.visible(state.doc, pins, keys, round > 0)
         : [];
-      this.render(state, spans, island);
+      this.#render(state, spans, island);
       viewport.measure();
       restore?.();
       if (viewport.filled()) break;
     }
     viewport.settle();
-    viewport.watch(this.resize);
+    viewport.watch(this.#resize);
   }
   /** Draws the rows in some ranges, and leaves those alone that nothing changed. */
-  private render(state: EditorState, spans: Span[], island?: Row) {
+  #render(state: EditorState, spans: Span[], island?: Row) {
     const projection = this.project();
     const decorations = this.live
       ? [...this.hooks.decorations(state, spans)]
@@ -635,27 +607,23 @@ export class View implements MountedView {
         }
       }
     }
-    this.decorations = decorations;
+    this.#decorations = decorations;
     this.viewport.spans = spans;
-    this.renderer.draw(
-      state,
-      spans,
-      decorations,
-      { scope: this.scope, keys: this.keys },
-      island
-    );
-    this.scope = 'rows';
-    this.keys.clear();
+    this.renderer.draw(state, spans, decorations, this.#isStale, island);
+    this.#isStale = false;
   }
   /** Paints highlights over the rows, and tells those who place something next to them. */
-  private show() {
-    if (!this.blurred) {
-      this.paint.paint(this.decorations, active(this.host) ? this.range : null);
+  #show() {
+    if (!this.#blurred) {
+      this.paint.paint(
+        this.#decorations,
+        active(this.host) ? this.range : null
+      );
     }
-    if (!this.drawing) this.notify();
+    if (!this.#drawing) this.notify();
   }
   /** WebKit retains stale selection paint when folds inside the range open during a drag. */
-  private repairPaint(before: Renderer['folds']) {
+  #repairPaint(before: Renderer['folds']) {
     const { range } = this;
     if (!before.length || !range || !active(this.host)) return;
     const { anchor, focus } = ordered(range);
@@ -684,19 +652,19 @@ export class View implements MountedView {
     const { kind } = this.state.selection ?? {};
     return kind === 'node' || kind === 'grid';
   }
-  private catchText() {
+  #catchText() {
     const native = selection(this.host);
-    this.ime = this.doc.createElement('span');
-    this.ime.style.cssText =
+    this.#ime = this.doc.createElement('span');
+    this.#ime.style.cssText =
       'position:absolute;width:0;height:0;overflow:hidden';
-    this.host.append(this.ime);
+    this.host.append(this.#ime);
     if (
       native &&
       (!native.anchorNode ||
         native.isCollapsed ||
         this.host.contains(native.anchorNode))
     ) {
-      writeSelection(this.host, [this.ime, 0]);
+      writeSelection(this.host, [this.#ime, 0]);
     }
   }
   get rows() {
@@ -726,10 +694,10 @@ export class View implements MountedView {
   slice(content: HTMLElement, slices: readonly ContentSlice[]) {
     this.renderer.slices.set(content, slices);
     this.renderer.changed(content);
-    this.redraw();
+    this.#redraw();
   }
   /** A range can end inside a surface that draws its own text. The caret then stands at its other end. */
-  private shown(range: Span) {
+  #shown(range: Span) {
     const a = this.toDOM(range.anchor);
     const b = this.toDOM(range.focus);
     const [anchor, focus] = [a ?? b, b ?? a];
@@ -740,7 +708,7 @@ export class View implements MountedView {
     const sel = selection(this.host);
     if (
       !range ||
-      this.held ||
+      this.#held ||
       this.composing ||
       this.isWhole ||
       !(
@@ -752,7 +720,7 @@ export class View implements MountedView {
     ) {
       return;
     }
-    const shown = this.shown(range);
+    const shown = this.#shown(range);
     if (!sel || !shown) return;
     const [a, b] = shown;
     if (
@@ -773,10 +741,10 @@ export class View implements MountedView {
       const isBefore = focus.assoc < 0 && anchor.pos === focus.pos;
       writeSelection(this.host, a, b, isBefore);
     }
-    this.intended = range;
+    this.#intended = range;
   }
   flush(targeted = false) {
-    if (this.signal.aborted || this.drawing || this.writing) return;
+    if (this.signal.aborted || this.#drawing || this.#writing) return;
     this.input.settle();
     if (this.composing) {
       return;
@@ -801,8 +769,8 @@ export class View implements MountedView {
       return;
     }
     let hidden: Point | null = null;
-    const { intended } = this;
-    const [start, end] = (intended && this.shown(intended)) ?? [];
+    const intended = this.#intended;
+    const [start, end] = (intended && this.#shown(intended)) ?? [];
     if (
       start &&
       end &&
@@ -832,7 +800,7 @@ export class View implements MountedView {
     const a = hidden ?? place(sel.anchorNode, sel.anchorOffset);
     const b = place(sel.focusNode, sel.focusOffset);
     if (!a || !b) return;
-    const current = this.state.selection && this.intended;
+    const current = this.state.selection && this.#intended;
     const same = (p: Point, q: Point) =>
       p.pos === q.pos && this.toDOM(p)?.[0] === this.toDOM(q)?.[0];
     if (current && same(current.anchor, a) && same(current.focus, b)) return;
@@ -940,7 +908,7 @@ export class View implements MountedView {
   rects(range: Span) {
     return this.live ? this.paint.rects(range) : [];
   }
-  private scroll(at: Point) {
+  #scroll(at: Point) {
     const node = this.toDOM(at)?.[0];
     const el = node?.nodeType === 1 ? (node as Element) : node?.parentElement;
     if (!el) return false;
@@ -968,20 +936,20 @@ export class View implements MountedView {
     }
     this.flush();
     this.hooks.viewport?.reveal?.(at);
-    this.mountAt([at]);
-    return Promise.resolve(this.scroll(at));
+    this.#mountAt([at]);
+    return Promise.resolve(this.#scroll(at));
   }
-  private mountAt(points: readonly Point[]) {
-    this.revealed = points;
-    this.redraw();
-    this.revealed = [];
+  #mountAt(points: readonly Point[]) {
+    this.#revealed = points;
+    this.#redraw();
+    this.#revealed = [];
   }
   /** Puts the rows around the caret on the page, so that the browser can move into them. */
   surround(at: Point) {
     const { doc } = this.state;
     const index = blockAt(doc, at);
     if (index === undefined) return;
-    this.mountAt(
+    this.#mountAt(
       [index - 1, index, index + 1].flatMap(
         (i) => (i >= 0 && doc.point([i], 0, this.root)) || []
       )
@@ -993,14 +961,14 @@ export class View implements MountedView {
     if (this.range) this.write();
   }
   invalidate() {
-    this.scope = 'all';
+    this.#isStale = true;
     this.decorate();
   }
   decorate() {
     if (this.signal.aborted) return;
     this.input.drain();
     if (!this.composing || !this.range) {
-      this.redraw();
+      this.#redraw();
       return;
     }
     const pinned = this.state.doc.resolve(this.range.focus)[0]?.key;
@@ -1010,34 +978,35 @@ export class View implements MountedView {
     // Someone else moved the row into another block, so the page waits for the input method to end.
     if (!at || state.doc.resolve(at).length) return;
     this.input.silent(() => {
-      this.fill(state, [at], [island.key], island);
+      this.#fill(state, [at], [island.key], island);
     });
   }
   notify() {
-    for (const fn of this.listeners) fn();
+    for (const fn of this.#listeners) fn();
   }
   subscribe(fn: () => void) {
-    this.listeners.add(fn);
+    this.#listeners.add(fn);
     return () => {
-      this.listeners.delete(fn);
+      this.#listeners.delete(fn);
     };
   }
   destroy() {
     if (this.signal.aborted) return;
-    this.unsubscribe();
-    this.controller.abort();
-    if (this.frame) this.win.cancelAnimationFrame(this.frame);
-    this.resize.disconnect();
-    this.listeners.clear();
+    this.#unsubscribe();
+    this.#controller.abort();
+    if (this.#frame) this.win.cancelAnimationFrame(this.#frame);
+    this.#resize.disconnect();
+    this.#listeners.clear();
     this.input.destroy();
     this.transfers.destroy();
     this.paint.clear();
     this.renderer.destroy();
     mounted.delete(this.host);
-    this.host.style.whiteSpace = this.whitespace;
+    this.host.style.whiteSpace = this.#whitespace;
     this.host.style.overflowAnchor = '';
-    if (this.wasEditable === null) this.host.removeAttribute('contenteditable');
-    else this.host.setAttribute('contenteditable', this.wasEditable);
+    if (this.#wasEditable === null) {
+      this.host.removeAttribute('contenteditable');
+    } else this.host.setAttribute('contenteditable', this.#wasEditable);
   }
 }
 

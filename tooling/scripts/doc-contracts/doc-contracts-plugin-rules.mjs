@@ -1,4 +1,4 @@
-import { internalPliteContractTypeSymbols } from '../plite-internal-symbols.mjs';
+import { internalPlateContractTypeSymbols } from '../plate-internal-symbols.mjs';
 import {
   getPropertyName,
   getStaticFunctionResult,
@@ -251,7 +251,7 @@ const auditImportDeclaration = (node, report) => {
 
   if (pliteRootModulePattern.test(source)) {
     checkSpecifiers(
-      internalPliteContractTypeSymbols,
+      internalPlateContractTypeSymbols,
       (name) =>
         `${name} is internal dependency typing and cannot be imported from the public editor root`
     );

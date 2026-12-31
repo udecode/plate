@@ -2,10 +2,10 @@ import { must } from './loom-helpers';
 import { Sorted } from './sorted';
 
 export class Rows<T> {
-  private readonly all: T[];
+  readonly #all: T[];
   readonly length: number;
   private constructor(all: T[], length: number) {
-    this.all = all;
+    this.#all = all;
     this.length = length;
   }
   static of<T>(items: Iterable<T> = []): Rows<T> {
@@ -14,36 +14,37 @@ export class Rows<T> {
   }
   at(index: number): T | undefined {
     const i = index < 0 ? this.length + index : index;
-    return i < this.length ? this.all[i] : undefined;
+    return i < this.length ? this.#all[i] : undefined;
   }
   with(item: T): Rows<T> {
-    const { all, length } = this;
+    const { length } = this;
+    const all = this.#all;
     const own = all.length === length ? all : all.slice(0, length);
     own.push(item);
     return new Rows(own, length + 1);
   }
   findLast(test: (item: T) => boolean): T | undefined {
     for (let i = this.length - 1; i >= 0; i -= 1) {
-      if (test(must(this.all[i]))) return this.all[i];
+      if (test(must(this.#all[i]))) return this.#all[i];
     }
     return undefined;
   }
   tail(test: (item: T) => boolean): T[] {
     let from = this.length;
-    while (from && test(must(this.all[from - 1]))) from -= 1;
-    return this.all.slice(from, this.length);
+    while (from && test(must(this.#all[from - 1]))) from -= 1;
+    return this.#all.slice(from, this.length);
   }
   toArray(): T[] {
-    return this.all.slice(0, this.length);
+    return this.#all.slice(0, this.length);
   }
   [Symbol.iterator](): Iterator<T> {
     return this.toArray()[Symbol.iterator]();
   }
 }
 export class Names<V> {
-  private readonly byHash: Sorted<ReadonlyArray<readonly [string, V]>>;
+  readonly #byHash: Sorted<ReadonlyArray<readonly [string, V]>>;
   private constructor(byHash: Sorted<ReadonlyArray<readonly [string, V]>>) {
-    this.byHash = byHash;
+    this.#byHash = byHash;
   }
   static empty<V>(): Names<V> {
     return new Names(new Sorted(() => 0));
@@ -54,16 +55,16 @@ export class Names<V> {
     return new Names(byHash);
   }
   get pages(): Sorted<ReadonlyArray<readonly [string, V]>> {
-    return this.byHash;
+    return this.#byHash;
   }
   get(key: string): V | undefined {
-    return this.byHash.get(hashOf(key))?.find(([name]) => name === key)?.[1];
+    return this.#byHash.get(hashOf(key))?.find(([name]) => name === key)?.[1];
   }
   *all(): Generator<readonly [string, V]> {
-    for (const { value } of this.byHash.from()) yield* value;
+    for (const { value } of this.#byHash.from()) yield* value;
   }
   with(key: string, value: V): Names<V> {
-    const next = this.byHash.fork();
+    const next = this.#byHash.fork();
     const hash = hashOf(key);
     const others = next.get(hash)?.filter(([name]) => name !== key) ?? [];
     next.set(hash, [...others, [key, value]]);
@@ -71,20 +72,20 @@ export class Names<V> {
   }
   without(key: string): Names<V> {
     const hash = hashOf(key);
-    const others = this.byHash.get(hash)?.filter(([name]) => name !== key);
+    const others = this.#byHash.get(hash)?.filter(([name]) => name !== key);
     if (!others) return this;
-    const next = this.byHash.fork();
+    const next = this.#byHash.fork();
     if (others.length) next.set(hash, others);
     else next.delete(hash);
     return new Names(next);
   }
 }
 export class Roster<V extends { readonly id: string }> {
-  private readonly numbers: Names<number>;
-  private readonly items: Sorted<V>;
+  readonly #numbers: Names<number>;
+  readonly #items: Sorted<V>;
   private constructor(numbers: Names<number>, items: Sorted<V>) {
-    this.numbers = numbers;
-    this.items = items;
+    this.#numbers = numbers;
+    this.#items = items;
   }
   static of<V extends { readonly id: string }>(
     items: readonly V[] = []
@@ -101,15 +102,15 @@ export class Roster<V extends { readonly id: string }> {
     );
   }
   get(id: string): V | undefined {
-    const number = this.numbers.get(id);
-    return number === undefined ? undefined : this.items.get(number);
+    const number = this.#numbers.get(id);
+    return number === undefined ? undefined : this.#items.get(number);
   }
   with(
     ids: Iterable<string>,
     change: (old: V | undefined, id: string) => V
   ): Roster<V> {
-    let { numbers } = this;
-    const items = this.items.fork();
+    let numbers = this.#numbers;
+    const items = this.#items.fork();
     const all = new Map<number, V>();
     let next = items.size;
     for (const id of ids) {
@@ -128,7 +129,7 @@ export class Roster<V extends { readonly id: string }> {
     return new Roster(numbers, items);
   }
   *[Symbol.iterator](): Generator<V> {
-    for (const { value } of this.items.from()) yield value;
+    for (const { value } of this.#items.from()) yield value;
   }
 }
 export function hashOf(text: string): number {

@@ -47,19 +47,42 @@ function hasRepeat(was: Doc, doc: Doc, steps: readonly Step[]): boolean {
   return false;
 }
 
+const freezeClone = <T>(value: T): T => {
+  if (typeof value !== 'object' || value === null) return value;
+  if (Array.isArray(value)) {
+    return Object.freeze(value.map(freezeClone)) as unknown as T;
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return value;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value)) out[k] = freezeClone(v);
+  return Object.freeze(out) as T;
+};
+
+const schemas = new WeakMap<PluginHost['compiled'], Program['schema']>();
+/** The kernel compiles a frozen schema once, so editors with the same plugins share the result. */
+function schemaOf(compiled: PluginHost['compiled']): Program['schema'] {
+  let schema = schemas.get(compiled);
+  if (!schema) {
+    const parts = compiled.getFacet(schemaFacet);
+    schema = freezeClone({
+      id: 'platejs',
+      ...parts.kernel(parts),
+      rules: [RETURNING_IDS, ...compiled.getFacet(correctionFacet)],
+    });
+    schemas.set(compiled, schema);
+  }
+  return schema;
+}
+
 /** What the kernel runs for these plugins. */
 export function programOf(host: PluginHost): Program {
   const { getFacet } = host.compiled;
   const slots = getFacet(capabilityFacet);
   const invariants = getFacet(invariantFacet);
   const lifecycles = getFacet(lifecycleFacet);
-  const schema = getFacet(schemaFacet);
   return {
-    schema: {
-      id: 'platejs',
-      ...schema.kernel(schema),
-      rules: [RETURNING_IDS, ...getFacet(correctionFacet)],
-    },
+    schema: schemaOf(host.compiled),
     fields(register) {
       register(hostSlot(host));
       for (const slot of slots) register(slot);

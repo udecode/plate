@@ -44,6 +44,29 @@ function fits(value: unknown, spec: PropertySchema): boolean {
           : typeof value === kind);
   return isKind && (!validate || validate(value));
 }
+/** What a schema says about a property of elements of one type. */
+const specFor = (specs: readonly PropertySchema[], type: string) =>
+  specs.find(
+    ({ exclude, targets }) =>
+      (targets?.includes(type) ?? true) && !exclude?.includes(type)
+  );
+const required = new WeakMap<
+  EditorSchema['properties'],
+  Map<string, readonly string[]>
+>();
+/** The properties that each element of a type needs. */
+function requiredOf(properties: EditorSchema['properties'], type: string) {
+  let byType = required.get(properties);
+  if (!byType) required.set(properties, (byType = new Map()));
+  let names = byType.get(type);
+  if (!names) {
+    names = [...properties].flatMap(([name, specs]) =>
+      specFor(specs, type)?.required ? [name] : []
+    );
+    byType.set(type, names);
+  }
+  return names;
+}
 const invalidIn: EditorSchema['invalid'] = (
   { marks, properties },
   node,
@@ -56,13 +79,16 @@ const invalidIn: EditorSchema['invalid'] = (
       return spec && node[name] !== undefined && !fits(node[name], spec);
     });
   }
-  return (only ?? [...properties.keys()]).filter((name) => {
+  // An element has a few properties, and a schema with many plugins has hundreds.
+  const names =
+    only ??
+    Object.keys(node).concat(
+      requiredOf(properties, type).filter((name) => !Object.hasOwn(node, name))
+    );
+  return names.filter((name) => {
     const specs = properties.get(name);
     if (!specs) return false;
-    const spec = specs.find(
-      ({ exclude, targets }) =>
-        (targets?.includes(type) ?? true) && !exclude?.includes(type)
-    );
+    const spec = specFor(specs, type);
     const value = node[name];
     return value === undefined ? spec?.required : !spec || !fits(value, spec);
   });
@@ -256,14 +282,11 @@ function kernelParts({
       const errors: string[] = [];
       const checkNode = (node: NodeJSON) => {
         if (node.type === undefined) return;
-        for (const [name, specs] of properties) {
+        for (const name of Object.keys(node)) {
           const value = node[name];
-          if (value === undefined) continue;
-          const spec = specs.find(
-            ({ exclude, targets }) =>
-              (targets?.includes(node.type) ?? true) &&
-              !exclude?.includes(node.type)
-          );
+          const specs = properties.get(name);
+          if (value === undefined || !specs) continue;
+          const spec = specFor(specs, node.type);
           if (!spec) {
             errors.push(
               `Editor element property "${name}" cannot target element "${node.type}".`

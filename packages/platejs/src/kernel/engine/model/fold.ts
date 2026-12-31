@@ -104,52 +104,52 @@ export class Fold implements Run {
   readonly moves: Core['moves'];
   id: string;
   readonly seen: number;
-  private readonly known: readonly string[];
-  private readonly mine = new Set<string>();
-  private readonly looms = new Map<RootId, Loom>();
-  private readonly patches = new Map<RootId, Array<readonly Edit[]>>();
-  private lines: Core['lines'];
+  readonly #known: readonly string[];
+  readonly #mine = new Set<string>();
+  readonly #looms = new Map<RootId, Loom>();
+  readonly #patches = new Map<RootId, Array<readonly Edit[]>>();
+  #lines: Core['lines'];
   inserted: Core['inserted'];
   made: Core['made'];
-  private records: Names<RecordLine>;
+  #records: Names<RecordLine>;
   values: Doc['records'];
   proposals: Core['proposals'];
   readonly suggested: Map<string, Sorted<Suggested>>;
-  private readonly stuck: Set<string>;
-  private readonly turned = new Set<string>();
+  readonly #stuck: Set<string>;
+  readonly #turned = new Set<string>();
   /** The ids that operations give deleted elements, because their own go to new ones. */
-  private readonly aliases = new Map<string, string>();
-  private readonly core: Core;
-  private readonly outer: Op;
-  private readonly order;
+  readonly #aliases = new Map<string, string>();
+  readonly #core: Core;
+  readonly #outer: Op;
+  readonly #order;
   constructor(core: Core, outer: Op, order = core.order + 1) {
-    this.core = core;
-    this.outer = outer;
-    this.order = order;
+    this.#core = core;
+    this.#outer = outer;
+    this.#order = order;
 
     ({ schema: this.schema, base: this.base, floor: this.floor } = core);
-    ({ id: this.id, seen: this.seen, saw: this.known = [] } = outer);
+    ({ id: this.id, seen: this.seen, saw: this.#known = [] } = outer);
     this.proposals = core.proposals;
     this.suggested = new Map(core.suggested);
     this.ops = new Map(core.ops);
     this.moves = core.moves.fork();
-    this.lines = core.lines;
+    this.#lines = core.lines;
     this.inserted = core.inserted;
     this.made = core.made;
-    this.records = core.records;
+    this.#records = core.records;
     this.values = core.doc.records;
-    this.stuck = new Set(core.stuck);
-    this.enter(outer);
+    this.#stuck = new Set(core.stuck);
+    this.#enter(outer);
   }
-  private enter(op: Op): void {
-    const { order } = this;
+  #enter(op: Op): void {
+    const order = this.#order;
     const [extra, moves] = [NOTHING, NOTHING];
     this.save({ op, order, on: true, turned: null, extra, moves });
   }
   saw({ op, proposal, order }: Suggested): boolean {
     const [writer] = partsOf(op.id);
-    const inTime = order <= this.seen || writer === partsOf(this.outer.id)[0];
-    return inTime && this.known.includes(proposal);
+    const inTime = order <= this.seen || writer === partsOf(this.#outer.id)[0];
+    return inTime && this.#known.includes(proposal);
   }
   /** Whether a suggestion is still there and nobody has accepted it. */
   waits(suggested: Suggested): boolean {
@@ -160,16 +160,16 @@ export class Fold implements Run {
     return proposalAt(this.suggested, writer, at);
   }
   isNews(name: string, order: number): boolean {
-    const [writer, clock] = partsOf(this.outer.id);
-    if (order <= this.seen || order === this.order) return false;
+    const [writer, clock] = partsOf(this.#outer.id);
+    if (order <= this.seen || order === this.#order) return false;
     if (partsOf(name)[0] === writer) return false;
     // Its author also knows what an earlier edit of their own brought in, as when they accepted a suggestion.
-    const event = this.core.log.get(order);
+    const event = this.#core.log.get(order);
     const [by, at] = event ? partsOf(event.id) : [writer, clock];
     if (by === writer && at < clock) return false;
     const suggested = this.suggestionAt(partsOf(name));
     const isNew = !suggested || !this.saw(suggested);
-    if (isNew) this.news = Math.min(this.news, order);
+    if (isNew) this.#news = Math.min(this.#news, order);
     return isNew;
   }
   hasChanged({ op, order, turned }: OpRecord): boolean {
@@ -180,69 +180,69 @@ export class Fold implements Run {
   }
   save(record: OpRecord): void {
     const [writer, clock] = partsOf(record.op.id);
-    this.recordsOf(writer).set(clock, record);
+    this.#recordsOf(writer).set(clock, record);
   }
-  private recordsOf(writer: string): Sorted<OpRecord> {
-    if (!this.mine.has(writer)) {
+  #recordsOf(writer: string): Sorted<OpRecord> {
+    if (!this.#mine.has(writer)) {
       this.ops.set(writer, this.ops.get(writer)?.fork() ?? ordered());
-      this.mine.add(writer);
+      this.#mine.add(writer);
     }
     return must(this.ops.get(writer));
   }
   loom(root: RootId): Loom {
-    let loom = this.looms.get(root);
+    let loom = this.#looms.get(root);
     if (!loom) {
-      const line = this.lines[root];
+      const line = this.#lines[root];
       if (!line) throw new RefusedError('missing', `No root "${root}"`);
       loom = new Loom(this, root, line.tree, line.weave, this.made);
-      this.looms.set(root, loom);
+      this.#looms.set(root, loom);
     }
     return loom;
   }
   contested = false;
-  private news = Infinity;
+  #news = Infinity;
   patchesOf(root: RootId): ReadonlyArray<readonly Edit[]> {
-    const now = this.looms.get(root)?.patches ?? [];
-    return [...(this.patches.get(root) ?? []), ...now];
+    const now = this.#looms.get(root)?.patches ?? [];
+    return [...(this.#patches.get(root) ?? []), ...now];
   }
-  private settle(repair?: Repair): void {
-    this.arrange();
-    for (const [root, loom] of this.looms) {
+  #settle(repair?: Repair): void {
+    this.#arrange();
+    for (const [root, loom] of this.#looms) {
       loom.made = this.made;
       loom.finish(repair);
       const { made, tree, weave } = loom;
       this.made = made;
       this.contested ||= loom.contested;
-      this.lines = {
-        ...this.lines,
-        [root]: { ...must(this.lines[root]), tree, weave },
+      this.#lines = {
+        ...this.#lines,
+        [root]: { ...must(this.#lines[root]), tree, weave },
       };
-      const all = this.patches.get(root) ?? [];
-      this.patches.set(root, all);
+      const all = this.#patches.get(root) ?? [];
+      this.#patches.set(root, all);
       all.push(...loom.patches);
     }
-    this.looms.clear();
+    this.#looms.clear();
   }
   perform(act: Act, index: number): void {
     switch (act.do) {
       case 'switch': {
-        this.flip(act.ops, act.on);
+        this.#flip(act.ops, act.on);
         return;
       }
       case 'record': {
-        this.setRecord(act.id);
+        this.#setRecord(act.id);
         return;
       }
       case 'root': {
-        this.setRoot(act);
+        this.#setRoot(act);
         return;
       }
       case 'propose': {
-        this.propose(act.proposal, act.ops);
+        this.#propose(act.proposal, act.ops);
         return;
       }
       case 'decide': {
-        this.decide(act.proposals, act.verdict);
+        this.#decide(act.proposals, act.verdict);
         return;
       }
       case 'guard': {
@@ -252,31 +252,32 @@ export class Fold implements Run {
     }
     if (act.do === 'insert') {
       const [writer, clock] = partsOf(this.id);
-      this.remember(act.root, contentOfAct(act), [writer, clock + act.at]);
+      this.#remember(act.root, contentOfAct(act), [writer, clock + act.at]);
     }
     if (act.do === 'delete' || act.do === 'write') {
-      for (const run of act.runs) this.demand(run);
+      for (const run of act.runs) this.#demand(run);
     }
     if (act.do === 'write' && act.node) {
       const { id } = act.writes;
       const [run] = act.runs;
       if (run && id && 'to' in id) {
         const home = { root: act.root, token: [run[0], run[1]] as const };
-        this.aliases.set(this.aliasKey(home), id.to as string);
+        this.#aliases.set(this.#aliasKey(home), id.to as string);
       }
     }
-    if (act.do === 'keep' && act.lost) this.putBack(act.root, act.lost);
+    if (act.do === 'keep' && act.lost) this.#putBack(act.root, act.lost);
     this.loom(act.root).perform(act, index);
-    if (hasContent(act)) this.arrive(act.root, [this.id]);
+    if (hasContent(act)) this.#arrive(act.root, [this.id]);
     if (act.do !== 'move') return;
-    const { order, moves, id } = this;
+    const { moves, id } = this;
+    const order = this.#order;
     const own = moves.get(order) ?? [];
     if (!own.includes(id)) moves.set(order, [...own, id]);
-    this.turned.add(`${id}#${index}`);
-    this.arrange();
+    this.#turned.add(`${id}#${index}`);
+    this.#arrange();
   }
   /** Puts back what a checkpoint can have dropped, hidden as it was. The base counts it as known from then on. */
-  private putBack(root: RootId, lost: readonly Lost[]): void {
+  #putBack(root: RootId, lost: readonly Lost[]): void {
     const spans = this.loom(root).putBack(lost);
     if (!spans.length) return;
     const { weaves } = this.base;
@@ -305,7 +306,7 @@ export class Fold implements Run {
       }
       for (const [id, first] of elementsIn(init.hidden ?? [], init.at)) {
         const { root: other, token } = homeOf(this, id) ?? {};
-        const line = other && this.lines[other];
+        const line = other && this.#lines[other];
         if (line && token && line.weave.positionOf(token)?.shown) {
           throw new RefusedError('taken', `Id "${id}" is in use`);
         }
@@ -324,10 +325,10 @@ export class Fold implements Run {
    * Refuses work on suggested content that was never accepted. Its author had counted on an acceptance that failed.
    * What they knew to be over does not count, and a checkpoint forgets it.
    */
-  private demand(run: TokenRun): void {
+  #demand(run: TokenRun): void {
     for (const by of suggestedIn(this.suggested, run)) {
       const { op, proposal } = by;
-      if (!this.isApplied(op) && !this.isOver(by)) {
+      if (!this.#isApplied(op) && !this.#isOver(by)) {
         throw new RefusedError('requires', `It works on "${proposal}"`, [
           proposal,
         ]);
@@ -335,14 +336,14 @@ export class Fold implements Run {
     }
   }
   /** Whether a suggested operation was accepted, now or before. A checkpoint keeps its content, but no record of it. */
-  private isApplied({ id, size }: Op): boolean {
+  #isApplied({ id, size }: Op): boolean {
     if (recordOf(this.ops, id)) return true;
     const run = [...partsOf(id), size] as const;
-    const lines = Object.values(this.lines);
+    const lines = Object.values(this.#lines);
     return lines.some(({ weave }) => !weave.within(run).next().done);
   }
   /** Turns operations on or off. */
-  private flip(names: readonly string[], on: boolean): void {
+  #flip(names: readonly string[], on: boolean): void {
     const found: OpRecord[] = [];
     /** Whether they are in order, each of them once, and change nothing but text. Typing that is undone looks so. */
     let isText = true;
@@ -351,19 +352,19 @@ export class Fold implements Run {
       const record = recordOf(this.ops, name);
       if (!record || record.on === on) continue;
       const { op, order } = record;
-      isText &&= last < order && op.acts.every((act) => this.isPlain(act));
+      isText &&= last < order && op.acts.every((act) => this.#isPlain(act));
       last = order;
       found.push(record);
     }
-    if (isText) this.turn(found, on);
-    else this.flipInOrder(found, on);
+    if (isText) this.#turn(found, on);
+    else this.#flipInOrder(found, on);
   }
   /**
    * Operations that change more than text take effect one at a time, in the order in which they were made or against
    * it, because a repair can depend on what came before. The others take effect together with the next one of these.
    * Proposals follow at the end, because only the final state has to make sense.
    */
-  private flipInOrder(found: OpRecord[], on: boolean): void {
+  #flipInOrder(found: OpRecord[], on: boolean): void {
     const step = on ? 1 : -1;
     found.sort((a, b) => (a.order - b.order) * step);
     let waiting: OpRecord[] = [];
@@ -379,9 +380,9 @@ export class Fold implements Run {
       const { id, acts } = record.op;
       // Settling can write down where moved content is now.
       waiting.push(isStale ? must(recordOf(this.ops, id)) : record);
-      if (acts.every((act) => this.isPlain(act))) continue;
-      this.turn(waiting, on);
-      this.settle();
+      if (acts.every((act) => this.#isPlain(act))) continue;
+      this.#turn(waiting, on);
+      this.#settle();
       waiting = [];
       isStale = true;
       for (const act of acts) {
@@ -393,11 +394,11 @@ export class Fold implements Run {
         }
       }
     }
-    this.turn(waiting, on);
-    if (changed.size) this.revise([...changed], null, withdraws);
+    this.#turn(waiting, on);
+    if (changed.size) this.#revise([...changed], null, withdraws);
   }
   /** True for an act that changes nothing but text and its marks. */
-  private isPlain(act: Act): boolean {
+  #isPlain(act: Act): boolean {
     if (act.do === 'insert') return act.pieces.every(isTextPiece);
     if (act.do === 'write') return !act.node;
     if (act.do !== 'delete' || act.joins) return false;
@@ -405,8 +406,8 @@ export class Fold implements Run {
     return act.runs.every((run) => loom.holdsText(run));
   }
   /** Turns operations on or off together, in any order, but no proposals. Each of them is the other way round so far. */
-  private turn(records: readonly OpRecord[], on: boolean): void {
-    const turned = { id: this.id, order: this.order };
+  #turn(records: readonly OpRecord[], on: boolean): void {
+    const turned = { id: this.id, order: this.#order };
     const lists = new Map<string, Array<readonly [number, OpRecord]>>();
     for (const record of records) {
       const [writer, clock] = partsOf(record.op.id);
@@ -415,7 +416,7 @@ export class Fold implements Run {
       list.push([clock, { ...record, on, turned }]);
     }
     // Every record has to say how it is before any of them takes effect.
-    for (const [writer, list] of lists) this.recordsOf(writer).setAll(list);
+    for (const [writer, list] of lists) this.#recordsOf(writer).setAll(list);
     /** What operations inserted side by side comes and goes as one. */
     const inserted = new Map<RootId, TokenRun[]>();
     /** What shows from now on, by root. */
@@ -441,9 +442,9 @@ export class Fold implements Run {
               last[1] <= clock &&
               clock < last[1] + last[2];
             if (!isIn) addRun(runs, [writer, clock, size]);
-          } else if (act.do === 'record') this.setRecord(act.id);
-          else if (act.do === 'root') this.setRoot(act, record);
-          else if (act.do === 'move') this.turned.add(`${id}#${i}`);
+          } else if (act.do === 'record') this.#setRecord(act.id);
+          else if (act.do === 'root') this.#setRoot(act, record);
+          else if (act.do === 'move') this.#turned.add(`${id}#${i}`);
           else if ('root' in act && act.do !== 'guard') {
             this.loom(act.root).toggle(record, act, i);
           }
@@ -453,24 +454,25 @@ export class Fold implements Run {
     for (const [root, runs] of inserted) {
       this.loom(root).claim(runs, UNDONE, !on);
     }
-    for (const [root, names] of arrivals) this.arrive(root, names);
+    for (const [root, names] of arrivals) this.#arrive(root, names);
   }
   // Proposals
-  private propose(id: string, sent: readonly Op[]): void {
-    const { suggested, order, id: by } = this;
+  #propose(id: string, sent: readonly Op[]): void {
+    const { suggested, id: by } = this;
+    const order = this.#order;
     const ops: Op[] = [];
     for (const each of sent) {
-      const op = this.placed(each);
+      const op = this.#placed(each);
       ops.push(op);
       const [writer, clock] = partsOf(op.id);
       const list = suggested.get(writer)?.fork() ?? ordered();
       list.set(clock, { op, proposal: id, order, by });
       suggested.set(writer, list);
     }
-    if (!ops.every(({ acts }) => acts.every((act) => this.knows(act)))) {
+    if (!ops.every(({ acts }) => acts.every((act) => this.#knows(act)))) {
       throw new RefusedError('missing', 'It names something unknown');
     }
-    if (this.base.closed.get(id)) throw this.unknown(id);
+    if (this.base.closed.get(id)) throw this.#unknown(id);
     const old = this.proposals.get(id) ?? {
       id,
       author: partsOf(by)[0],
@@ -481,7 +483,7 @@ export class Fold implements Run {
     if (old.status !== 'pending') {
       throw new RefusedError('decided', `Proposal "${id}" was decided`);
     }
-    const isFree = (op: Op, named: Named) => this.isFree(op, named);
+    const isFree = (op: Op, named: Named) => this.#isFree(op, named);
     const part = { by, order, ops, needs: needsOf(suggested, ops, isFree) };
     const next = { ...old, parts: old.parts.with(part) };
     this.proposals = this.proposals.with([id], () => next);
@@ -493,16 +495,16 @@ export class Fold implements Run {
    * Whether an operation can do without a proposal that it names something of. Its author says so, but what counts is
    * the document: nobody has accepted that proposal, and what is named shows all the same.
    */
-  private isFree({ loose }: Op, { by, root, run }: Named): boolean {
+  #isFree({ loose }: Op, { by, root, run }: Named): boolean {
     const { proposal } = by;
-    if (this.isOver(by)) return true;
+    if (this.#isOver(by)) return true;
     if (!loose?.includes(proposal)) return false;
     if (this.proposals.get(proposal)?.status === 'accepted') return false;
-    const line = this.lines[root];
-    return line !== undefined && (run ? shows(line, run) : this.isShown(line));
+    const line = this.#lines[root];
+    return line !== undefined && (run ? shows(line, run) : this.#isShown(line));
   }
   /** Whether the author of this operation knew that a suggestion was rejected or taken back. */
-  private isOver({ by, proposal }: Suggested): boolean {
+  #isOver({ by, proposal }: Suggested): boolean {
     const turned = recordOf(this.ops, by);
     if (turned?.on === false) return !this.hasChanged(turned);
     const known = this.proposals.get(proposal);
@@ -510,25 +512,25 @@ export class Fold implements Run {
     return !!last && !this.isNews(last.by, last.order);
   }
   /** Whether everything that a suggested act has to find exists, in the document or in a proposal. */
-  private knows(act: Act): boolean {
+  #knows(act: Act): boolean {
     if (act.do !== 'insert' && act.do !== 'move') return true;
     const has = (token: Token): boolean =>
       proposalAt(this.suggested, ...token) !== null ||
-      this.lines[act.root]?.weave.find(...token) != null;
+      this.#lines[act.root]?.weave.find(...token) != null;
     const sides = [act.gap.after, act.gap.before].filter(
       (side) => side !== null
     );
     if (sides.length && !sides.some(has)) return false;
     return act.do === 'insert' || act.units.flat().every(has);
   }
-  private sidesAt(root: RootId, ends: readonly [Token | null, Token | null]) {
-    const { weave } = this.looms.get(root) ?? this.lines[root] ?? {};
+  #sidesAt(root: RootId, ends: readonly [Token | null, Token | null]) {
+    const { weave } = this.#looms.get(root) ?? this.#lines[root] ?? {};
     return sidesOf(this, root, weave, ends);
   }
   /** A suggestion that says what stands around its text. Text that goes on another suggested one has the same around it. */
-  private placed(op: Op): Op {
+  #placed(op: Op): Op {
     const ofPending = (root: RootId, token: Token | null) => {
-      if (!token || this.lines[root]?.weave.find(...token)) return undefined;
+      if (!token || this.#lines[root]?.weave.find(...token)) return undefined;
       const other = this.suggestionAt(token)?.op;
       const at = other ? token[1] - partsOf(other.id)[1] : 0;
       // An edit that lost its place keeps its numbers, but it has not inserted anything any more.
@@ -546,25 +548,26 @@ export class Fold implements Run {
       const sides =
         ofPending(root, after) ??
         ofPending(root, before) ??
-        this.sidesAt(root, [after, before]);
+        this.#sidesAt(root, [after, before]);
       return { ...act, sides };
     });
   }
   /** A suggestion whose text has the marks that the text around it has got since. */
-  private fitted(op: Op): Op {
+  #fitted(op: Op): Op {
     return withTexts(op, (act) => {
       const { root, pieces, sides } = act;
       if (!sides) return act;
       const ends = sides.map((side) => side?.[0] ?? null) as [Token, Token];
       const text = must(pieces[0]) as Props;
-      const now = this.sidesAt(root, ends);
+      const now = this.#sidesAt(root, ends);
       const attrs = takenOver(this.schema, text, sides, now);
       return { ...act, pieces: patchedWith(pieces, attrs) };
     });
   }
-  private decide(ids: readonly string[], verdict: Verdict): void {
-    const { id: by, order } = this;
-    this.revise(ids, (proposal) => {
+  #decide(ids: readonly string[], verdict: Verdict): void {
+    const { id: by } = this;
+    const order = this.#order;
+    this.#revise(ids, (proposal) => {
       const { id, status, parts, decisions } = proposal;
       if (status === verdict) {
         throw new RefusedError('decided', `"${id}" is ${verdict}`, [id]);
@@ -574,11 +577,11 @@ export class Fold implements Run {
       for (const part of parts) {
         const isUsed = isOn(this, part);
         if (isUsed) used += 1;
-        if (isUsed && this.hasSeen(part)) continue;
+        if (isUsed && this.#hasSeen(part)) continue;
         unseen.push(part.by);
         // A verdict is about what its author has read. A part that came and went since then was never part of that.
         const isKnown = isUsed || !this.isNews(part.by, part.order);
-        if (verdict !== 'pending' && isKnown && !this.hasSeen(part)) {
+        if (verdict !== 'pending' && isKnown && !this.#hasSeen(part)) {
           throw new RefusedError('grown', `"${id}" has changed since then`, [
             id,
           ]);
@@ -592,14 +595,14 @@ export class Fold implements Run {
     });
   }
   /** Whether the author of this operation knew a part as it is now. */
-  private hasSeen({ by, order, turned }: Part): boolean {
+  #hasSeen({ by, order, turned }: Part): boolean {
     const last = recordOf(this.ops, by)?.turned ?? turned;
     // When a checkpoint lost a decision on top of a settled part again, that one can say what happened after both.
-    const isBack = last && last.order < this.order;
+    const isBack = last && last.order < this.#order;
     if (isBack && this.isNews(last.id, last.order)) return false;
     return !this.isNews(by, order);
   }
-  private unknown(proposal: string): RefusedError {
+  #unknown(proposal: string): RefusedError {
     return this.base.closed.get(proposal)
       ? new RefusedError('expired', `Proposal "${proposal}" is settled`)
       : new RefusedError('missing', `No proposal "${proposal}"`);
@@ -608,7 +611,7 @@ export class Fold implements Run {
    * Changes proposals together, checks what builds on what, and brings the document in line. Without a `change` some of
    * their parts or decisions went or came back.
    */
-  private revise(
+  #revise(
     ids: readonly string[],
     change: ((proposal: Proposal) => Proposal) | null,
     withdraws = false
@@ -618,8 +621,8 @@ export class Fold implements Run {
     const comes: Array<Part & { readonly id: string }> = [];
     const goes: OpRecord[] = [];
     this.proposals = this.proposals.with(ids, (old, id) => {
-      if (!old) throw this.unknown(id);
-      const next = this.judged(change?.(old) ?? old);
+      if (!old) throw this.#unknown(id);
+      const next = this.#judged(change?.(old) ?? old);
       changed.push(next);
       const isAccepted = next.status === 'accepted';
       if (isAccepted || old.status === 'accepted') {
@@ -636,32 +639,32 @@ export class Fold implements Run {
       return next;
     });
     checkStates(this, changed, withdraws);
-    this.turn(goes, false);
-    this.settle();
+    this.#turn(goes, false);
+    this.#settle();
     // In the order in which their authors made them. A repair can depend on what came before, so what changes more than
     // text is settled at once.
     for (const { id, ops } of comes.sort((a, b) => a.order - b.order)) {
       try {
         for (const op of ops) {
-          for (const act of op.acts) if (act.do === 'guard') this.guard(act);
+          for (const act of op.acts) if (act.do === 'guard') this.#guard(act);
           const record = recordOf(this.ops, op.id);
-          if (record && !record.on && !change) this.turn([record], true);
+          if (record && !record.on && !change) this.#turn([record], true);
           else if (!record?.on) {
             // A new decision goes for the document of now. What an old one did may be forgotten already.
-            if (record) this.forget(record);
-            this.within(record?.op ?? this.fitted(op));
+            if (record) this.#forget(record);
+            this.#within(record?.op ?? this.#fitted(op));
           }
-          if (!op.acts.every((act) => this.isPlain(act))) this.settle();
+          if (!op.acts.every((act) => this.#isPlain(act))) this.#settle();
         }
       } catch (error) {
         if (!(error instanceof RefusedError)) throw error;
         throw new RefusedError(error.code, error.message, [id]);
       }
     }
-    this.settle();
+    this.#settle();
   }
   /** A proposal with the status that its decisions give it. */
-  private judged(proposal: Proposal): Proposal {
+  #judged(proposal: Proposal): Proposal {
     const { id, parts, decisions } = proposal;
     const last = decisions.findLast((decision) => isOn(this, decision));
     const status = last?.verdict ?? 'pending';
@@ -679,14 +682,14 @@ export class Fold implements Run {
    * Applies a suggestion as part of the outer operation. It goes into the document that its reviewer knew, so nothing
    * has to remember what its author had seen.
    */
-  private within(op: Op): void {
+  #within(op: Op): void {
     this.id = op.id;
-    this.enter(op);
+    this.#enter(op);
     op.acts.forEach((act, i) => this.perform(act, i));
-    this.id = this.outer.id;
+    this.id = this.#outer.id;
   }
   /** Takes out what an operation that is off has left behind, so that it can be applied again. */
-  private forget({ op, order, extra, moves }: OpRecord): void {
+  #forget({ op, order, extra, moves }: OpRecord): void {
     op.acts.forEach((act, i) => {
       if (act.do === 'write' || act.do === 'keep') {
         const runs = [...act.runs, ...(extra[i] ?? [])];
@@ -699,7 +702,7 @@ export class Fold implements Run {
     if (ids) this.moves.set(order, ids);
   }
   /** Lets a rule of the schema compare a plan with the document as it is now. */
-  private guard({ root, element, plan }: Extract<Act, { do: 'guard' }>): void {
+  #guard({ root, element, plan }: Extract<Act, { do: 'guard' }>): void {
     const loom = this.loom(root);
     loom.advance();
     const home = homeOf(this, element);
@@ -714,8 +717,9 @@ export class Fold implements Run {
     }
   }
   /** Puts moved content where it belongs now. */
-  private arrange(): void {
-    const { turned, stuck } = this;
+  #arrange(): void {
+    const turned = this.#turned;
+    const stuck = this.#stuck;
     if (!turned.size) return;
     const roots = new Set<RootId>();
     let since = Infinity;
@@ -734,8 +738,8 @@ export class Fold implements Run {
     }
     turned.clear();
   }
-  private setRecord(id: string): void {
-    const old = this.records.get(id) ?? {
+  #setRecord(id: string): void {
+    const old = this.#records.get(id) ?? {
       first: this.base.doc.records[id] ?? null,
       writes: [],
     };
@@ -746,7 +750,7 @@ export class Fold implements Run {
     const others = old.writes.filter(([op]) => op !== this.id);
     const value = isMeta ? joined(own as MetaPatch[]) : own.at(-1);
     const writes = own.length ? [...others, [this.id, value] as const] : others;
-    this.records = this.records.with(id, { ...old, writes });
+    this.#records = this.#records.with(id, { ...old, writes });
     const live = writes.filter(([op]) => must(recordOf(this.ops, op)).on);
     const shown = isMeta
       ? patched(
@@ -758,11 +762,11 @@ export class Fold implements Run {
         : old.first;
     this.values = withKey(this.values, id, shown ?? undefined);
   }
-  private setRoot(act: Extract<Act, { do: 'root' }>, turned?: OpRecord): void {
+  #setRoot(act: Extract<Act, { do: 'root' }>, turned?: OpRecord): void {
     const { root, at, children } = act;
     const [writer, clock] = partsOf(turned?.op.id ?? this.id);
     const name = `${children ? '+' : ''}${turned?.op.id ?? this.id}`;
-    const old = this.lines[root];
+    const old = this.#lines[root];
     let line: Line;
     if (!turned && children && old) {
       throw new RefusedError('taken', `Root "${root}" exists`);
@@ -775,7 +779,7 @@ export class Fold implements Run {
       checkDoc(this.schema, { roots: { [root]: tree }, records: {} });
       const weave = Weave.of(writer, clock + at, tree.size);
       line = { weave, tree, gone: [], kept: [], arrivals: Rows.of() };
-      this.remember(root, children, [writer, clock + at]);
+      this.#remember(root, children, [writer, clock + at]);
     } else {
       const gone = must(old).gone.filter((item) => item !== name);
       const hides = turned ? turned.on !== (children !== null) : true;
@@ -793,16 +797,17 @@ export class Fold implements Run {
         ],
       };
     }
-    this.lines = withKey(this.lines, root, line);
+    this.#lines = withKey(this.#lines, root, line);
   }
   /**
    * Notes what comes to show in a root. It keeps the root from every removal whose author had not seen it, and from
    * those that its own author had not seen.
    */
-  private arrive(root: RootId, names: readonly string[]): void {
+  #arrive(root: RootId, names: readonly string[]): void {
     if (root === MAIN) return;
-    const line = must(this.lines[root]);
-    const { id: by, order } = this;
+    const line = must(this.#lines[root]);
+    const { id: by } = this;
+    const order = this.#order;
     const news = line.gone.filter((claim) =>
       this.hasChanged(must(namedBy(this.ops, claim)))
     );
@@ -810,12 +815,12 @@ export class Fold implements Run {
     for (const name of names) arrivals = arrivals.with({ name, by, order });
     const pairs = news.flatMap((claim) => names.map((it) => `${it}#${claim}`));
     const kept = pairs.length ? [...line.kept, ...pairs] : line.kept;
-    this.lines = withKey(this.lines, root, { ...line, arrivals, kept });
+    this.#lines = withKey(this.#lines, root, { ...line, arrivals, kept });
   }
-  private isShown(line: Line): boolean {
+  #isShown(line: Line): boolean {
     return !claimsOf(this.ops, line).length;
   }
-  private remember(
+  #remember(
     root: RootId,
     pieces: readonly Piece[],
     [writer, start]: Token
@@ -827,13 +832,13 @@ export class Fold implements Run {
         (id.startsWith(`${this.id}.`) ? undefined : homeOf(this, id));
       if (was && same(was.token, token)) continue;
       for (let old = was; old; old = old.was) {
-        const alias = this.aliases.get(this.aliasKey(old));
+        const alias = this.#aliases.get(this.#aliasKey(old));
         if (alias) this.inserted = this.inserted.with(alias, old);
         // Two proposals can bring one id. Only the first one that is accepted gets it.
         // A generated one leaves with the next repair.
         else if (
           old.token[0] !== REPAIR &&
-          this.lines[old.root]?.weave.find(...old.token)
+          this.#lines[old.root]?.weave.find(...old.token)
         ) {
           throw new RefusedError('taken', `Id "${id}" is in use`);
         }
@@ -845,14 +850,14 @@ export class Fold implements Run {
       });
     }
   }
-  private aliasKey({ root, token }: Pick<Home, 'root' | 'token'>): string {
+  #aliasKey({ root, token }: Pick<Home, 'root' | 'token'>): string {
     return [this.id, root, ...token].join('\0');
   }
   /** Read the in-flight operation without running repairs or advancing the log. */
   preview(): Core {
-    const lines = { ...this.lines };
-    const roots = { ...this.core.doc.roots };
-    for (const [root, loom] of this.looms) {
+    const lines = { ...this.#lines };
+    const roots = { ...this.#core.doc.roots };
+    for (const [root, loom] of this.#looms) {
       lines[root] = {
         ...must(lines[root]),
         tree: loom.tree,
@@ -860,11 +865,11 @@ export class Fold implements Run {
       };
     }
     for (const [root, line] of Object.entries(lines)) {
-      if (this.isShown(line)) roots[root] = line.tree;
+      if (this.#isShown(line)) roots[root] = line.tree;
       else delete roots[root];
     }
     return {
-      ...this.core,
+      ...this.#core,
       base: this.base,
       doc: { roots, records: this.values },
       inserted: this.inserted,
@@ -872,45 +877,46 @@ export class Fold implements Run {
       made: this.made,
       ops: this.ops,
       proposals: this.proposals,
-      records: this.records,
+      records: this.#records,
     };
   }
   /** `repair` takes grammar repairs when they are to be part of the operation. */
   finish(repair?: Repair): Folded {
-    this.settle(repair);
-    const { lines: roots, patches } = this;
-    let shown = this.core.doc.roots;
+    this.#settle(repair);
+    const roots = this.#lines;
+    const patches = this.#patches;
+    let shown = this.#core.doc.roots;
     for (const [root, line] of Object.entries(roots)) {
-      if (line === this.core.lines[root]) continue;
+      if (line === this.#core.lines[root]) continue;
       line.weave.ends = null;
-      const tree = this.isShown(line) ? line.tree : undefined;
+      const tree = this.#isShown(line) ? line.tree : undefined;
       if (shown[root] !== tree) shown = withKey(shown, root, tree);
     }
-    const { roots: was, records } = this.core.doc;
+    const { roots: was, records } = this.#core.doc;
     const isSame = shown === was && records === this.values;
-    const log = this.core.log.fork();
-    const record = must(recordOf(this.ops, this.outer.id));
-    log.set(this.order, record.op);
-    if (this.news < Infinity) this.save({ ...record, news: this.news });
+    const log = this.#core.log.fork();
+    const record = must(recordOf(this.ops, this.#outer.id));
+    log.set(this.#order, record.op);
+    if (this.#news < Infinity) this.save({ ...record, news: this.#news });
     return {
       patches,
       core: {
-        ...this.core,
+        ...this.#core,
         base: this.base,
         doc: isSame
-          ? this.core.doc
+          ? this.#core.doc
           : Object.freeze({ roots: shown, records: this.values }),
         lines: roots,
         ops: this.ops,
-        order: this.order,
+        order: this.#order,
         log,
         moves: this.moves,
         proposals: this.proposals,
         suggested: this.suggested,
         inserted: this.inserted,
         made: this.made,
-        records: this.records,
-        stuck: [...this.stuck],
+        records: this.#records,
+        stuck: [...this.#stuck],
       },
     };
   }

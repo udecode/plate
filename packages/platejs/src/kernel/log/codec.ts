@@ -13,7 +13,7 @@ import { BadBytesError, type In, type Out } from './bytes';
 /** Names that repeat in every edit. The server appends writers, so an index never changes. */
 export class Names {
   readonly list = ['main', '@'];
-  private readonly index = new Map([
+  readonly #index = new Map([
     ['main', 0],
     ['@', 1],
   ]);
@@ -24,18 +24,18 @@ export class Names {
     return this.list.slice(2);
   }
   has(name: string) {
-    return this.index.has(name);
+    return this.#index.has(name);
   }
   /** Returns whether it was new. */
   add(name: string): boolean {
-    if (this.index.has(name)) return false;
-    this.index.set(name, this.list.length);
+    if (this.#index.has(name)) return false;
+    this.#index.set(name, this.list.length);
     this.list.push(name);
     return true;
   }
   /** 0 is reserved for "nothing", and 1 spells out a name that has no number. */
   write(out: Out, name: string) {
-    const index = this.index.get(name);
+    const index = this.#index.get(name);
     if (index === undefined) out.u(1).s(name);
     else out.u(index + 2);
   }

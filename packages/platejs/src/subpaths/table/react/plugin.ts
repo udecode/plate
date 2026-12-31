@@ -33,7 +33,7 @@ import {
   selectAllInTable,
   writeSelectedCells,
 } from './navigate';
-import { TableSelectionAttributesSync } from './selection-sync';
+import { TableCellDragSelection } from './selection-drag';
 
 function handleShiftArrowGridSelection(
   editor: Editor,
@@ -136,13 +136,13 @@ function handleShiftArrowGridSelection(
   return true;
 }
 
-/** React plugin for table row elements with selection attribute syncing. */
+/** React plugin for table rows, with selection of cells by dragging across them. */
 export const TableRowPlugin =
   /*#__PURE__*/
   definePlugin({
     build: () => [
       TableCellPlugin,
-      slotView('afterEditable', TableSelectionAttributesSync),
+      slotView('afterEditable', TableCellDragSelection),
     ],
     key: CoreTableRowPlugin.key,
     options: {},

@@ -67,19 +67,19 @@ export function condensed(items: readonly Item[]): Item[] {
   return out;
 }
 export class Between {
-  private readonly open = [false];
+  readonly #open = [false];
   show(): void {
-    this.open[this.open.length - 1] = true;
+    this.#open[this.#open.length - 1] = true;
   }
   hide(kind: Item['kind']): void {
-    if (kind === 'open') this.open.push(false);
-    else if (kind === 'close' && this.open.length > 1) this.open.pop();
+    if (kind === 'open') this.#open.push(false);
+    else if (kind === 'close' && this.#open.length > 1) this.#open.pop();
   }
   get isSure(): boolean {
-    return must(this.open[0]);
+    return must(this.#open[0]);
   }
   get shows(): boolean {
-    return this.open.includes(true);
+    return this.#open.includes(true);
   }
 }
 interface Waiting {

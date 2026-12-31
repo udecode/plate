@@ -201,7 +201,7 @@ function replay(
   groups: ReadonlyArray<readonly string[]>,
   on: boolean,
   bookmark: (doc: Doc, count: number) => Selection | null | undefined,
-  repairs: (next: Doc) => readonly Edit[],
+  repairs: (frame: Indexed) => readonly Edit[],
   linear?: Pick<Change, 'steps' | 'inverse'>,
   traces?: ReadonlyMap<string, readonly Trace[]>
 ) {
@@ -229,7 +229,7 @@ function replay(
   if (!on) acts.push(...rejoin(rec, ops));
   const id = idOf(rec.writer, rec.clock);
   acts.push(...turning(rec.core, id, ops, on, traces));
-  for (const edit of repairs(rec.wrap(indexed(probe)))) {
+  for (const edit of repairs(indexed(probe))) {
     if (edit.kind === 'record' || edit.kind === 'meta') {
       const name = stepRecord(edit);
       const { value } = edit;

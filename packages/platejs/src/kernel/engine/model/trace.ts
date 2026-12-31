@@ -401,26 +401,26 @@ function joinsIn(runs: readonly TokenRun[], pieces: readonly Piece[]): Join[] {
   ]);
 }
 class Tracer {
-  private readonly core: Core;
-  private readonly record: OpRecord;
+  readonly #core: Core;
+  readonly #record: OpRecord;
   constructor(core: Core, record: OpRecord) {
-    [this.core, this.record] = [core, record];
+    [this.#core, this.#record] = [core, record];
   }
   /** Parts of some runs that `isOwn` picks, and what they are. */
-  private take(
+  #take(
     root: RootId,
     runs: readonly TokenRun[],
     isOwn: (span: Span) => boolean
   ) {
     const found: TokenRun[] = [];
     const pieces: Piece[] = [];
-    const { weave } = must(this.core.lines[root]);
+    const { weave } = must(this.#core.lines[root]);
     for (const whole of runs) {
       for (const place of weave.within(whole)) {
         const { value } = place;
         if (value.writer === REPAIR || !isOwn(value)) continue;
         const run = meet(whole, value);
-        pieces.push(...contentAt(this.core, root, place, run));
+        pieces.push(...contentAt(this.#core, root, place, run));
         addRun(found, run);
       }
     }
@@ -431,7 +431,7 @@ class Tracer {
     runs: readonly TokenRun[],
     isOwn = (_: Span) => true
   ): Trace[] {
-    const taken = this.take(root, runs, isOwn);
+    const taken = this.#take(root, runs, isOwn);
     if (!taken.runs.length) return [];
     const joins = joinsIn(taken.runs, taken.pieces);
     return [
@@ -447,12 +447,13 @@ class Tracer {
   }
   /** Tokens that only one claim hides, or would hide. What somebody else deleted too stays deleted. */
   show(root: RootId, runs: readonly TokenRun[], claim?: string): Trace[] {
-    const { core, record } = this;
+    const core = this.#core;
+    const record = this.#record;
     const { ops } = core;
     const isOwn = (span: Span) =>
       claim === undefined ||
       claimsOf(ops, span).every((name) => name === claim);
-    const { runs: kept } = this.take(root, runs, isOwn);
+    const { runs: kept } = this.#take(root, runs, isOwn);
     if (!kept.length) return [];
     const all = withHalves(core, root, kept);
     const lost = lostOf(core, root, all, core, turnedAt(record));
@@ -460,7 +461,8 @@ class Tracer {
   }
   /** Values that the operation wrote, and those from before it where its own still count. */
   write(act: ActOf<'write'>, index: number, on: boolean): Trace[] {
-    const { core, record } = this;
+    const core = this.#core;
+    const record = this.#record;
     const { ops, suggested } = core;
     const { weave } = must(core.lines[act.root]);
     const own = `${record.op.id}#${index}`;
@@ -503,8 +505,8 @@ class Tracer {
   }
   move(act: ActOf<'move'>, index: number, on: boolean): Trace[] {
     if (on) return [{ act }];
-    const { weave } = must(this.core.lines[act.root]);
-    const move = this.record.moves[index];
+    const { weave } = must(this.#core.lines[act.root]);
+    const move = this.#record.moves[index];
     if (!move) return [];
     const near = (number: number, step: -1 | 1): Token | null => {
       let place = weave.find(BRACKET, number);
@@ -519,14 +521,14 @@ class Tracer {
   }
   setRecord(act: ActOf<'record'>, on: boolean): Trace[] {
     if (on) return [{ act }];
-    const { base, records } = this.core;
+    const { base, records } = this.#core;
     const line = records.get(act.id);
-    const { id } = this.record.op;
+    const { id } = this.#record.op;
     const at = line?.writes.findIndex(([op]) => op === id) ?? -1;
     if (!line || at < 0) return [];
     const live = line.writes
       .slice(0, at)
-      .filter(([op]) => recordOf(this.core.ops, op)?.on);
+      .filter(([op]) => recordOf(this.#core.ops, op)?.on);
     const first = base.doc.records[act.id] ?? null;
     if (act.id !== META_RECORD_KEY) {
       return [

@@ -1,10 +1,11 @@
-import type {
-  EditorState,
-  NodeJSON,
-  NodeKey,
-  Point,
-  Slice,
-  Span,
+import {
+  type EditorState,
+  type NodeJSON,
+  type NodeKey,
+  type Point,
+  type Slice,
+  type Span,
+  widths,
 } from './types';
 
 /** An element and where it is now. */
@@ -24,7 +25,10 @@ export interface Block {
 export function widthOf(state: EditorState, node: NodeJSON): number {
   if (node.type === undefined) return node.text.length;
   if (state.schema.nodes[node.type]?.void) return 1;
-  return node.children.reduce((sum, child) => sum + widthOf(state, child), 2);
+  return (
+    widths.get(state.schema)?.get(node) ??
+    node.children.reduce((sum, child) => sum + widthOf(state, child), 2)
+  );
 }
 /** Whether elements of a type hold text. An inline element is none, though it may hold text. */
 export function isTextblock({ schema }: EditorState, type: string): boolean {

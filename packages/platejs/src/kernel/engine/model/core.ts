@@ -116,23 +116,26 @@ const baseWriter = (root: RootId): string =>
   root === MAIN ? BASE : `${BASE}${root}`;
 /** Elements of a checkpoint by id, deleted ones included, because they can come back. */
 export class Homes {
-  private readonly first: (id: string) => Home | undefined;
+  readonly #first: (id: string) => Home | undefined;
   /** What later checkpoints changed about the first one. Null for an element that is gone. */
-  private readonly changed: Names<Home | null>;
-  private constructor(first: Homes['first'], changed: Homes['changed']) {
-    [this.first, this.changed] = [first, changed];
+  readonly #changed: Names<Home | null>;
+  private constructor(
+    first: (id: string) => Home | undefined,
+    changed: Names<Home | null>
+  ) {
+    [this.#first, this.#changed] = [first, changed];
   }
   static of(doc: Doc, weaves: Base['weaves']): Homes {
     return new Homes(indexOf(doc, weaves), Names.empty());
   }
   get(id: string): Home | undefined {
-    const own = this.changed.get(id);
-    return own === undefined ? this.first(id) : (own ?? undefined);
+    const own = this.#changed.get(id);
+    return own === undefined ? this.#first(id) : (own ?? undefined);
   }
   with(changes: Iterable<readonly [id: string, home: Home | null]>): Homes {
-    let { changed } = this;
+    let changed = this.#changed;
     for (const [id, home] of changes) changed = changed.with(id, home);
-    return new Homes(this.first, changed);
+    return new Homes(this.#first, changed);
   }
 }
 /** What a base that comes from a store has hidden. */

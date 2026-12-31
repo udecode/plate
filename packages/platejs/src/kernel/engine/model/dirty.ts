@@ -59,13 +59,44 @@ function apart(before: Tree, after: Tree) {
     [old, now] = [opened(old, height), opened(now, height)];
   }
 }
+/** The runs of nodes in those pages. As many nodes stand between two runs in both lists, and they are the same ones. */
+export function splices(before: Tree, after: Tree) {
+  /** How many nodes each list has in a run, by the number of shared nodes before it. */
+  const runs = new Map<number, [old: number, now: number]>();
+  for (const [side, list] of apart(before, after).entries()) {
+    for (const [i, [, index]] of list.entries()) {
+      const run = runs.get(index - i) ?? [0, 0];
+      run[side as 0 | 1] += 1;
+      runs.set(index - i, run);
+    }
+  }
+  let from = 0;
+  let start = 0;
+  return [...runs]
+    .sort(([a], [b]) => a - b)
+    .map(([kept, [old, now]]) => {
+      from += old;
+      start += now;
+      return [
+        kept + from - old,
+        kept + from,
+        kept + start - now,
+        kept + start,
+      ] as const;
+    });
+}
 const isSameHead = (a: NodeJSON, b: NodeJSON): boolean =>
   canonicalStringify(headOf(a)) === canonicalStringify(headOf(b));
 
 const content = (from?: ElementJSON) =>
   from && isContainer(from) ? contentOf(from) : EMPTY;
-/** Whether two lists of nodes read differently. Adds the elements of the second one that do. */
-function differs(old: Tree, now: Tree, add: (node: ElementJSON) => void) {
+/** Whether two lists of nodes read differently. Tells the elements of the second one that do, and those built again without a change. */
+export function differs(
+  old: Tree,
+  now: Tree,
+  add: (node: ElementJSON) => void,
+  keep?: (own: ElementJSON, node: ElementJSON) => void
+) {
   if (old === now) return false;
   const [left, right] = apart(old, now);
   const known = new Map(
@@ -83,8 +114,11 @@ function differs(old: Tree, now: Tree, add: (node: ElementJSON) => void) {
     const own = known.get(node.id);
     if (own !== was) isOther = true;
     if (own === node) continue;
-    const isInside = differs(content(own), content(node), add);
-    if (own && !isInside && isSameHead(own, node)) continue;
+    const isInside = differs(content(own), content(node), add, keep);
+    if (own && !isInside && isSameHead(own, node)) {
+      keep?.(own, node);
+      continue;
+    }
     add(node);
     isOther = true;
   }

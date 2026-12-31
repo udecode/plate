@@ -3,6 +3,7 @@ import {
   correctionFacet,
   definePlugin,
   type Doc,
+  type Editor,
   type ElementNode,
   findAbove,
   htmlRule,
@@ -12,8 +13,10 @@ import {
   markdownRule,
   type NodeJSON,
   type NodeKey,
+  type Point,
   point,
   provide,
+  type Receipt,
   replace,
   schemaContribution,
   select,
@@ -214,70 +217,63 @@ export function setAiBlockConfig(
   return true;
 }
 
-const collectAiBlockCorrectionSteps = (doc: Doc): Step[] => {
-  const roots: ReadonlyArray<string | undefined> = [undefined, ...doc.roots()];
+const widthOf = (node: NodeJSON): number =>
+  isElementNode(node)
+    ? node.children.reduce((width, child) => width + widthOf(child), 2)
+    : node.text.length;
 
-  for (const root of roots) {
-    const size = doc.size(root);
-    if (size === 0) continue;
-
-    // Flatten nested ai_blocks from right to left so positions stay exact.
-    const nestedSpans: Array<{
-      readonly children: NodeJSON[];
-      readonly from: number;
-      readonly to: number;
-    }> = [];
-    const seenKeys = new Set<string>();
-
-    for (const [key, at, node] of doc.nodes(span(0, size, root))) {
-      if (seenKeys.has(key) || !isAiBlock(node)) continue;
-      seenKeys.add(key);
-
-      const ancestors = doc.resolve(at);
-      const isNested = ancestors.some((anc) => {
-        if (anc.key === key) return false;
-        const ancNode = doc.node(anc.key)?.value;
-        return isAiBlock(ancNode);
-      });
-
-      if (isNested) {
-        const nodeInfo = doc.node(key);
-        if (nodeInfo) {
-          const flattened = flattenNestedAiBlocks(node.children);
-          const calcWidth = (n: NodeJSON): number =>
-            isElementNode(n)
-              ? n.children.reduce((acc, c) => acc + calcWidth(c), 2)
-              : n.text.length;
-          const width = calcWidth(node);
-          nestedSpans.push({
-            children:
-              flattened.length > 0
-                ? flattened
-                : [{ children: [], type: PARAGRAPH_TYPE }],
-            from: at.pos,
-            to: at.pos + width,
-          });
-        }
-      }
-    }
-
-    if (nestedSpans.length > 0) {
-      const last = nestedSpans.at(-1);
-      if (last) {
-        return [
-          {
-            fit: 'fit',
-            insert: sliceOf(last.children),
-            kind: 'replace',
-            range: span(last.from, last.to, root),
-          },
-        ];
-      }
+/** Takes an AI block out of the one around it, the last in the document first. Only a changed block can have come to be inside another. */
+const unnestAiBlock = (
+  old: Doc,
+  next: Doc,
+  dirty: readonly NodeKey[]
+): Step[] => {
+  let last: { readonly at: Point; readonly node: AiBlockElement } | undefined;
+  const keep = (at: Point, node: NodeJSON) => {
+    if (isAiBlock(node) && at.pos > (last?.at.pos ?? -1)) last = { at, node };
+  };
+  for (const key of dirty) {
+    const found = next.node(key);
+    if (!found || !isAiBlock(found.value)) continue;
+    const { at, value } = found;
+    const isInside = next
+      .resolve(at)
+      .some((around) => isAiBlock(next.node(around.key)?.value));
+    if (isInside) keep(at, value);
+    if (isAiBlock(old.node(key)?.value)) continue;
+    // The block turned into an AI block, so the ones it had in it are nested now without a change of their own.
+    const range = span(at.pos, at.pos + widthOf(value), at.root);
+    for (const [, inner, node] of next.nodes(range)) {
+      if (inner.pos > at.pos) keep(inner, node);
     }
   }
-
-  return [];
+  if (!last) return [];
+  const { at, node } = last;
+  const children = flattenNestedAiBlocks(node.children);
+  return [
+    {
+      fit: 'fit',
+      insert: sliceOf(
+        children.length > 0
+          ? children
+          : [{ children: [], type: PARAGRAPH_TYPE }]
+      ),
+      kind: 'replace',
+      range: span(at.pos, at.pos + widthOf(node), at.root),
+    },
+  ];
 };
+
+/** The editors whose AI blocks were all checked for one id each. */
+const settledEditors = new WeakSet<Editor>();
+
+const hasNewAiBlockId = ({ after, before, dirty }: Receipt): boolean =>
+  dirty.some((key) => {
+    const node = after.doc.node(key)?.value;
+    if (!isAiBlock(node)) return false;
+    const was = before.doc.node(key)?.value;
+    return !isAiBlock(was) || was.blockId !== node.blockId;
+  });
 
 const collectAiBlockIdRepairs = (
   beforeDoc: Doc,
@@ -432,7 +428,7 @@ export const BaseAiBlockPlugin =
           'aiBlock'
         ),
         provide(correctionFacet, {
-          check: (_old, next) => collectAiBlockCorrectionSteps(next),
+          check: unnestAiBlock,
           id: 'ai-block-normalize',
           type: AI_BLOCK_TYPE,
         }),
@@ -447,8 +443,11 @@ export const BaseAiBlockPlugin =
                 (change) => change.origin === 'undo' || change.origin === 'redo'
               )
             ) {
+              settledEditors.delete(editor);
               return;
             }
+            if (settledEditors.has(editor) && !hasNewAiBlockId(receipt)) return;
+            settledEditors.add(editor);
             const isRemote =
               receipt.change.origin === 'remote' ||
               receipt.changes.some((change) => change.origin === 'remote');

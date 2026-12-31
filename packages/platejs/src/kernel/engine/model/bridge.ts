@@ -1,17 +1,19 @@
-import type {
-  Anchor,
-  Doc,
-  DocumentJSON,
-  Json,
-  Mapping,
-  NodeJSON,
-  NodeKey,
-  Point,
-  Program,
-  Selection,
-  Slice,
-  Span,
-  Step,
+import {
+  type Anchor,
+  type Doc,
+  type DocumentJSON,
+  type Json,
+  type Mapping,
+  type NodeJSON,
+  type NodeKey,
+  type Point,
+  type Program,
+  type Schema,
+  type Selection,
+  type Slice,
+  type Span,
+  type Step,
+  widths,
 } from '../../model/types';
 import {
   type Anchor as G3Anchor,
@@ -32,6 +34,7 @@ import {
   isMidSurrogatePair,
   validateSchemaContract,
 } from './canonical';
+import { differs, splices } from './dirty';
 import {
   type Doc as G3Doc,
   type Piece,
@@ -55,6 +58,7 @@ import { gridCorrection } from './rectangular';
 import { type Correction, type NodeSpec, Schema as G3Schema } from './schema';
 import type { Step as G3Step } from './state';
 import {
+  EMPTY,
   type ElementJSON as G3ElementJSON,
   type NodeJSON as G3NodeJSON,
   type Tree,
@@ -106,8 +110,20 @@ export const makeNodeKey = (
   g3Id: string
 ): NodeKey => `${sessionPrefix}\u0000${root}\u0000${g3Id}` as NodeKey;
 
+const compiled = new WeakMap<
+  Program['schema'],
+  ReturnType<typeof compileSchema>
+>();
 export function compileProgram(hooks: Program) {
-  const { schema } = hooks;
+  const known = compiled.get(hooks.schema);
+  const { schema, g3 } = known ?? compileSchema(hooks.schema);
+  // One that is not deeply frozen can have other nodes the next time.
+  if (!known && isFixed(hooks.schema)) {
+    compiled.set(hooks.schema, { schema, g3 });
+  }
+  return { program: { ...hooks, schema }, g3 };
+}
+function compileSchema(schema: Program['schema']) {
   const id = validateSchemaContract(schema);
   const nodes: Record<string, NodeSpec> = Object.create(null);
   for (const [name, spec] of Object.entries(schema.nodes)) {
@@ -120,11 +136,11 @@ export function compileProgram(hooks: Program) {
     };
   }
   const corrections: Correction[] = [];
-  let defer = false;
-  for (const rule of schema.rules) {
-    if (rule.builtin === 'unique-id' && rule.params?.defer === true) {
-      defer = true;
-    }
+  // Such a rule only says that ids can come back. Without others, an edit has no changes to read for them.
+  const rules = schema.rules.filter(
+    ({ builtin, params }) => builtin !== 'unique-id' || params?.defer !== true
+  );
+  for (const rule of rules) {
     if (rule.builtin && rule.fills) {
       if (rule.builtin !== 'table-rect') {
         throw new Error(`Nothing repairs "${rule.builtin}"`);
@@ -133,13 +149,13 @@ export function compileProgram(hooks: Program) {
     }
   }
   return {
-    program: { ...hooks, schema: { ...schema, id } },
+    schema: { ...schema, id, rules },
     g3: new G3Schema(
       nodes,
       schema.marks,
       schema.roots.primary,
       corrections,
-      defer
+      rules.length < schema.rules.length
     ),
   };
 }
@@ -275,19 +291,18 @@ function sequence(key: object, nodes: readonly G3NodeJSON[] = []) {
 }
 const projectRoot = (tree: Tree) =>
   sequences.get(tree) ?? sequence(tree, toArray(tree));
-/** Blocks a snapshot did not change stay the objects that views already hold. */
+/** Nodes that a snapshot or a rebase built again without a change stay the objects that views already hold. */
 export function keepBlocks(held: G3Doc, next: G3Doc) {
   for (const [root, tree] of Object.entries(next.roots)) {
     if (!Object.hasOwn(held.roots, root)) continue;
-    const known = new Map(
-      toArray(rootOf(held, root)).map((node) => [node.id, node])
-    );
-    for (const node of toArray(tree)) {
-      const old = known.get(node.id);
-      if (old && !projected.has(node) && same(old, node)) {
-        projected.set(node, fromG3Node(old));
+    differs(
+      rootOf(held, root),
+      tree,
+      () => {},
+      (old, node) => {
+        if (!projected.has(node)) projected.set(node, fromG3Node(old));
       }
-    }
+    );
   }
 }
 const filled = <K extends string, T extends object>(key: K, part: T) =>
@@ -333,6 +348,11 @@ function fromG3Document(doc: G3Doc): DocumentJSON {
   });
 }
 
+/** The content of a root, empty where the document has none by that name. */
+function treeIn(doc: G3Doc | undefined, root?: string): Tree {
+  const id = toRootId(root);
+  return doc && Object.hasOwn(doc.roots, id) ? must(doc.roots[id]) : EMPTY;
+}
 function assertValidPoint(
   doc: G3Doc,
   point: Point
@@ -468,11 +488,18 @@ export function wrapDoc(
   ctx: {
     readonly epoch: string;
     readonly room: string;
-    readonly schema: string;
+    readonly schema: Schema;
     readonly sessionPrefix: string;
   }
 ): Doc {
   const { doc } = core;
+  let sized = widths.get(ctx.schema);
+  if (!sized) widths.set(ctx.schema, (sized = new WeakMap()));
+  const expose = (node: G3NodeJSON): NodeJSON => {
+    const value = fromG3Node(node);
+    if (!isText(node)) sized.set(value, sizeOf(node));
+    return value;
+  };
   let json: DocumentJSON | undefined;
   const facade: Doc = {
     anchor(target: Span | Point): Anchor {
@@ -484,7 +511,7 @@ export function wrapDoc(
         encoded: canonicalStringify({
           document: ctx.room,
           room: ctx.room,
-          schema: ctx.schema,
+          schema: ctx.schema.id,
           ...(span && span.from !== span.to
             ? { runs: must(core.lines[root]).weave.runsIn(span.from, span.to) }
             : placeOf(anchorAt(core, pos, pt.assoc, root))),
@@ -514,7 +541,7 @@ export function wrapDoc(
       if (
         anchor.epoch !== ctx.epoch ||
         (data.room !== ctx.room && data.room !== ctx.sessionPrefix) ||
-        data.schema !== ctx.schema
+        data.schema !== ctx.schema.id
       ) {
         return { conflicts: ['wrong-session'], deleted: [], pieces: [] };
       }
@@ -562,7 +589,7 @@ export function wrapDoc(
       if (index >= content.count) return null;
       const { node } = childBy(content, index);
       if (isText(node) === !!element) return null;
-      return { at: point(root, childStart), value: fromG3Node(node) };
+      return { at: point(root, childStart), value: expose(node) };
     },
     *nodes(inRange: Span): Iterable<readonly [NodeKey, Point, NodeJSON]> {
       const { from, root, to } = assertValidSpan(doc, inRange);
@@ -587,8 +614,14 @@ export function wrapDoc(
               `${writer}:${n}`
             );
           } else key = makeNodeKey(ctx.sessionPrefix, root, node.id);
-          yield [key, point(root, pos), fromG3Node(node)] as const;
-          if (isContainer(node)) yield* visit(contentOf(node), pos + 1);
+          const isPassed: unknown = yield [
+            key,
+            point(root, pos),
+            expose(node),
+          ] as const;
+          if (!isPassed && isContainer(node)) {
+            yield* visit(contentOf(node), pos + 1);
+          }
         }
       }
       yield* visit(rootOf(doc, root), 0);
@@ -675,8 +708,13 @@ export function wrapDoc(
       return Object.keys(doc.roots).filter((r) => r !== MAIN);
     },
     size(root?: string): number {
-      const r = toRootId(root);
-      return Object.hasOwn(doc.roots, r) ? must(doc.roots[r]).size : 0;
+      return treeIn(doc, root).size;
+    },
+    splices(before, root) {
+      return splices(
+        treeIn(documents.get(before)?.core.doc, root),
+        treeIn(doc, root)
+      );
     },
     slice(range: Span): Slice {
       const { from, root, to } = assertValidSpan(doc, range);

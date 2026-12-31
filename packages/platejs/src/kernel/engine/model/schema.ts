@@ -55,9 +55,9 @@ export const isGenerated = (id: string): boolean =>
 export class Schema {
   readonly types = new Map<string, NodeType>();
   /** Smallest generated content per type. Missing when a repair cannot build that type. */
-  private readonly minimum = new Map<string, readonly string[]>();
+  readonly #minimum = new Map<string, readonly string[]>();
   /** Bits of the types that a repair can take away again. What a rule fills its container with is not one of them. */
-  private readonly spares: number;
+  readonly #spares: number;
   readonly top: ContentMatch;
   readonly partialIds: boolean;
   readonly nodes: Readonly<Record<string, NodeSpec>>;
@@ -96,15 +96,15 @@ export class Schema {
     }
     this.top = compile(top);
     const filled = new Set(corrections.map(({ fills }) => fills));
-    this.spares = names
+    this.#spares = names
       .filter((name) => !filled.has(name))
       .reduce((bits, name) => bits | typeBit(name), 0);
-    for (let size = -1; size !== this.minimum.size;) {
-      ({ size } = this.minimum);
+    for (let size = -1; size !== this.#minimum.size;) {
+      ({ size } = this.#minimum);
       for (const { name, spec, match } of this.types.values()) {
         const fill =
-          !spec.authored && !this.minimum.has(name) && this.fill(match);
-        if (fill) this.minimum.set(name, fill);
+          !spec.authored && !this.#minimum.has(name) && this.fill(match);
+        if (fill) this.#minimum.set(name, fill);
       }
     }
     if (!this.fill(this.top)) {
@@ -131,7 +131,7 @@ export class Schema {
       for (const [state, path] of level) {
         if (state.validEnd) return path;
         for (const [type, to] of state.next) {
-          if (seen.has(to) || !this.minimum.has(type)) continue;
+          if (seen.has(to) || !this.#minimum.has(type)) continue;
           seen.add(to);
           next.push([to, [...path, type]]);
         }
@@ -151,20 +151,20 @@ export class Schema {
   }
   /** Whether one of these children can be spare. In a table row their types alone say no. */
   canHoldSpares({ types }: Tree): boolean {
-    return (types & this.spares) !== 0;
+    return (types & this.#spares) !== 0;
   }
   /** Whether an extra rule governs the children of this type, as for a table. */
   isGoverned(type: string): boolean {
     return this.corrections.some((rule) => rule.type === type);
   }
   canMake(type: string): boolean {
-    return this.minimum.has(type);
+    return this.#minimum.has(type);
   }
   make(type: string, id: string): ElementJSON {
     const { spec } = this.type(type);
     const head = { id, type, ...spec.props };
     if (spec.content === undefined) return Object.freeze(head);
-    const children = must(this.minimum.get(type)).map((child, i) =>
+    const children = must(this.#minimum.get(type)).map((child, i) =>
       this.make(child, `${id}.${i}`)
     );
     return Object.freeze({ ...head, children: Object.freeze(children) });

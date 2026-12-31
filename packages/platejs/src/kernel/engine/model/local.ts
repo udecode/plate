@@ -82,54 +82,64 @@ export class ByWriter {
       if (part.at + part.size > at) high = middle;
       else low = middle + 1;
     }
-    for (const entry of list.slice(low)) {
+    for (; low < list.length; low += 1) {
+      const entry = must(list[low]);
       if (entry[1].at >= at + size) return;
       yield entry;
     }
   }
 }
 
-class Runs implements Locations {
+/** The parts of a list in order, with an index by position and one by who wrote them. */
+class Runs implements LocalRuns {
   readonly spans = this;
   readonly parts: readonly Segment[];
+  /** Where each part starts, and where the last one ends. */
+  readonly #starts: number[] = [0];
+  #known?: ByWriter;
   constructor(parts: readonly Segment[]) {
     this.parts = parts;
+    let end = 0;
+    for (const { shown, size } of parts) {
+      this.#starts.push((end += shown ? size : 0));
+    }
   }
   with(parts: readonly Segment[]) {
     return new Runs(parts);
   }
-  *places(): Generator<Place> {
-    let start = 0;
-    for (const value of this.parts) {
-      yield { start, value };
-      if (value.shown) start += value.size;
+  *places(from = 0): Generator<Place> {
+    for (let i = from; i < this.parts.length; i += 1) {
+      yield { start: must(this.#starts[i]), value: must(this.parts[i]) };
     }
   }
-  at(pos: number) {
-    if (pos >= 0) {
-      for (const entry of this.places()) {
-        if (entry.value.shown && pos < entry.start + entry.value.size) {
-          return entry;
-        }
-      }
+  /** The index of the shown part that has a position, or the number of parts. */
+  #indexAt(pos: number) {
+    const starts = this.#starts;
+    let [low, high] = [0, starts.length];
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (must(starts[middle]) > pos) high = middle;
+      else low = middle + 1;
     }
-    return null;
+    return low - 1;
+  }
+  at(pos: number): Place | null {
+    const from = pos < 0 ? Infinity : this.#indexAt(pos);
+    return this.places(from).next().value ?? null;
   }
   tokenAt(pos: number): Token | null {
     const entry = this.at(pos);
     return entry && [entry.value.writer, entry.value.at + pos - entry.start];
   }
   positionOf([writer, n]: Token) {
-    for (const { start, value: v } of this.places()) {
-      if (v.writer === writer && n >= v.at && n < v.at + v.size) {
-        return { shown: v.shown, pos: v.shown ? start + n - v.at : start };
-      }
-    }
-    return null;
+    const [place] = this.within([writer, n, 1]);
+    if (!place) return null;
+    const { start, value: v } = place;
+    return { shown: v.shown, pos: v.shown ? start + n - v.at : start };
   }
   runsIn(from: number, to: number) {
     const out: TokenRun[] = [];
-    for (const { start, value: v } of this.places()) {
+    for (const { start, value: v } of this.places(this.#indexAt(from))) {
       if (start >= to) break;
       const a = Math.max(0, from - start);
       if (v.shown && a < v.size) {
@@ -138,15 +148,11 @@ class Runs implements Locations {
     }
     return out;
   }
-  *within([writer, at, size]: TokenRun) {
-    const found: Place[] = [];
-    for (const place of this.places()) {
-      const v = place.value;
-      if (v.writer === writer && v.at < at + size && v.at + v.size > at) {
-        found.push(place);
-      }
+  *within([writer, at, size]: TokenRun): Generator<Place> {
+    this.#known ??= new ByWriter(this.parts);
+    for (const [i, value] of this.#known.in({ writer, at, size })) {
+      yield { start: must(this.#starts[i]), value };
     }
-    yield* found.sort((a, b) => a.value.at - b.value.at);
   }
   /** Takes deletions under one name as part of those under another. */
   renamed(from: string, to: string) {
@@ -175,7 +181,7 @@ class Runs implements Locations {
     return this.with(next);
   }
   /** These runs, with what only `other` has. That stays hidden, behind what it follows there. */
-  keeping(other: Runs, tree: Tree, name: string) {
+  keeping(other: LocalRuns, tree: Tree, name: string) {
     const known = new ByWriter(this.parts);
     const more = new Map<number, Array<[offset: number, part: Segment]>>();
     let behind = -1;
@@ -218,7 +224,9 @@ class Runs implements Locations {
         parts.push({ ...part, at: part.at + from, size: to - from, hidden });
         from = to;
       };
-      for (const [to, extra] of more.get(index) ?? []) {
+      // A move in the other runs can turn the order around.
+      const extras = (more.get(index) ?? []).sort(([a], [b]) => a - b);
+      for (const [to, extra] of extras) {
         cut(to);
         parts.push(extra);
       }
@@ -233,65 +241,70 @@ class Runs implements Locations {
     make: (pieces: readonly Piece[]) => Segment
   ) {
     if (edits.every((e) => e.attrs)) return this;
-    const parts = [...this.parts];
-    function split(position: number) {
-      let pos = position;
-      let i = 0;
-      for (const value of parts) {
-        if (!pos) break;
-        if (value.shown) {
-          if (pos < value.size) {
-            parts.splice(
-              i,
-              1,
-              { ...value, size: pos },
-              { ...value, at: value.at + pos, size: value.size - pos }
-            );
-            return i + 1;
-          }
-          pos -= value.size;
-        }
-        i += 1;
+    // Both lists are in order, so one walk does all edits.
+    const { parts } = this;
+    const out: Segment[] = [];
+    let [i, used, pos] = [0, 0, 0];
+    /** Goes on to a place, and with `past` over what was removed there. */
+    const walk = (
+      to: number,
+      each: (part: Segment, at: number) => void,
+      past = false
+    ) => {
+      while (i < parts.length) {
+        const part = must(parts[i]);
+        const { shown } = part;
+        if (pos === to && (shown || !past)) return;
+        const size = shown ? Math.min(part.size - used, to - pos) : part.size;
+        each(shown ? { ...part, at: part.at + used, size } : part, pos);
+        if (shown) pos += size;
+        used += size;
+        if (used < part.size) return;
+        [i, used] = [i + 1, 0];
       }
-      return i;
-    }
-    const partsIn = (from: number, to: number): [number, number] => {
-      let a = split(from);
-      const b = split(to);
-      if (from < to) while (!must(parts[a]).shown) a += 1;
-      return [a, b];
     };
+    const keep = (part: Segment) => out.push(part);
     // What moves takes along what was removed from inside it.
     const moved = new Map<number, Segment[]>();
     for (const { from, size } of edits.flatMap((e) => e.taken ?? [])) {
-      moved.set(from, parts.slice(...partsIn(from, from + size)));
+      const own: Segment[] = [];
+      [i, used] = [this.#indexAt(from), 0];
+      pos = must(this.#starts[i]);
+      walk(from, () => {});
+      walk(from + size, (part) => own.push(part));
+      moved.set(from, own);
     }
-    let shift = 0;
+    [i, used, pos] = [0, 0, 0];
     for (const { from, to, insert, attrs, taken } of edits) {
       if (attrs) continue;
       // What replaces a node goes where the node was, after anything removed before it.
-      const [a, b] = partsIn(from + shift, to + shift);
-      const put: Segment[] = [];
-      if (taken) for (const t of taken) put.push(...must(moved.get(t.from)));
-      else if (insert?.length) put.push(make(insert));
-      let at = from;
-      for (const old of moved.has(from) && from < to ? [] : parts.slice(a, b)) {
-        if (!old.shown) put.push(old);
-        else {
-          put.push({
-            ...old,
-            shown: false,
-            hidden: sliceTree(tree, at, at + old.size),
-            gone: [id],
-          });
-          at += old.size;
-        }
-      }
-      parts.splice(a, b - a, ...put);
-      shift += piecesSize(insert ?? []) - (to - from);
+      walk(from, keep, from < to);
+      let end = out.length;
+      if (from === to) while (end && !must(out[end - 1]).shown) end -= 1;
+      const put = taken
+        ? taken.flatMap((t) => must(moved.get(t.from)))
+        : insert?.length
+          ? [make(insert)]
+          : [];
+      out.splice(end, 0, ...put);
+      const isMoved = from < to && moved.has(from);
+      walk(to, (old, at) => {
+        if (isMoved) return;
+        out.push(
+          old.shown
+            ? {
+                ...old,
+                shown: false,
+                hidden: sliceTree(tree, at, at + old.size),
+                gone: [id],
+              }
+            : old
+        );
+      });
     }
+    walk(Infinity, keep);
     const next: Segment[] = [];
-    for (const part of parts) {
+    for (const part of out) {
       const prev = next.at(-1);
       if (
         prev?.shown &&
@@ -313,9 +326,22 @@ export interface Repaired {
   readonly was: Local;
   readonly now: Local;
 }
+interface LocalRuns extends Locations {
+  readonly parts: readonly Segment[];
+  with(parts: readonly Segment[]): LocalRuns;
+  places(from?: number): Generator<Place>;
+  renamed(from: string, to: string): LocalRuns;
+  keeping(other: LocalRuns, tree: Tree, name: string): LocalRuns;
+  edit(
+    tree: Tree,
+    edits: readonly Edit[],
+    id: string,
+    make: (pieces: readonly Piece[]) => Segment
+  ): LocalRuns;
+}
 export interface Local extends Indexed {
   readonly lines: Readonly<
-    Record<string, { weave: Runs; tree: Tree; gone?: string }>
+    Record<string, { weave: LocalRuns; tree: Tree; gone?: string }>
   >;
   readonly added: ReadonlyMap<string, Home>;
   readonly seed: Doc;
@@ -403,21 +429,30 @@ function draftOn(base: Local, id: string) {
   let repair = false;
   const dirty = new Map<string, Ranges>();
   const reused: Home[] = [];
+  /** The homes that this draft added to, once it has made something. */
+  let added: Map<string, Home> | undefined;
   function make(root: string, pieces: readonly Piece[]) {
     const start = clock + count;
     const size = piecesSize(pieces);
     count += size;
-    let added: Map<string, Home> | undefined;
-    for (const [key, at] of elementsIn(pieces, start)) {
+    const made = [...elementsIn(pieces, start)];
+    let isShared = frame.added === added;
+    for (const [key] of made) {
       if (!key || key.startsWith('~')) refuse('bad-node');
       const home = frame.find(key);
-      if (home && !schema.partialIds) {
-        if (!schema.types.has('*')) refuse('duplicate-id');
-        reused.push(home);
-      }
-      (added ??= new Map(frame.added)).set(key, { root, token: [writer, at] });
+      if (!home) continue;
+      isShared = false;
+      if (schema.partialIds) continue;
+      if (!schema.types.has('*')) refuse('duplicate-id');
+      reused.push(home);
     }
-    if (added) frame = { ...frame, added };
+    // New names go in the map of the frames before, which have no place for them. One that is taken again needs a copy.
+    if (made.length && !isShared) {
+      frame = { ...frame, added: (added = new Map(frame.added)) };
+    }
+    for (const [key, at] of made) {
+      added?.set(key, { root, token: [writer, at] });
+    }
     return run(writer, start, size);
   }
   function apply(root: string, all: readonly Edit[]) {

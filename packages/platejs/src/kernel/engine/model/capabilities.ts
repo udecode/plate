@@ -12,13 +12,14 @@ import type {
   Selection,
   Turn,
 } from '../../model/types';
+import type { Indexed } from './anchor';
 import {
   KernelRefusalError,
   canonicalParse,
   canonicalStringify,
 } from './canonical';
 import { type Core, recordOf } from './core';
-import { isSameDoc } from './dirty';
+import { dirtyKeys, isSameDoc } from './dirty';
 import type { Local } from './local';
 import {
   applyLocal,
@@ -171,7 +172,7 @@ function turnLocal(
   items: Items,
   groups: ReadonlyArray<readonly string[]>,
   on: boolean,
-  repairs: (next: Doc) => readonly Step[],
+  repairs: (frame: Indexed) => readonly Step[],
   bookmark: (doc: Doc, count: number) => Selection | null,
   linear?: Pick<Receipt['change'], 'steps' | 'inverse'>
 ): Receipt {
@@ -197,7 +198,7 @@ function turnLocal(
   );
   const hasDocOps = ops.some((id) => (items.get(id)?.size ?? 0) > 0);
   frame = { ...frame, order: base.order + (hasDocOps ? 1 : 0) };
-  const patches = hasDocOps ? repairs(rec.wrap(frame)) : [];
+  const patches = hasDocOps ? repairs(frame) : [];
   let size = hasDocOps ? 1 : 0;
   if (patches.length) {
     const edit = applyLocal(frame, idOf(rec.writer, rec.clock), patches);
@@ -506,8 +507,13 @@ export function historyOn(
     }
   });
 
-  const repairs = (next: Doc) =>
-    rec.state.schema.rules.flatMap((r) => r.check(rec.state.doc, next, []));
+  const repairs = (frame: Indexed) => {
+    const next = rec.wrap(frame);
+    const dirty = dirtyKeys(rec.engine.doc, frame.doc, rec.id);
+    return rec.state.schema.rules.flatMap((r) =>
+      r.check(rec.state.doc, next, dirty)
+    );
+  };
   function replay(
     source: Group[],
     dest: Group[],

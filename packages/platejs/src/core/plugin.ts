@@ -4,6 +4,7 @@ import type {
   Facet,
   FacetNode,
   Plugin,
+  PluginNode,
   Precedence,
 } from './facet';
 import type { Shortcuts } from './keymap';
@@ -103,7 +104,7 @@ export function definePlugin<
 
 /** The plugins of an editor, ordered once for each configuration. */
 export interface CompiledPlugins {
-  /** What `compilePlugins` was called with. */
+  /** The plugins that `compilePlugins` was called with, as one flat list. */
   readonly input: readonly Plugin[];
   /** Keys of the plugins that are on, in the order they were built. */
   readonly keys: ReadonlySet<string>;
@@ -118,8 +119,80 @@ const ORDER: readonly Precedence[] = [
   'low',
   'lowest',
 ];
+const isPlainObject = (value: unknown): value is Record<string, unknown> => {
+  if (typeof value !== 'object' || value === null) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+};
+
+const cloneValue = (
+  value: unknown,
+  seen?: WeakMap<object, unknown>
+): unknown => {
+  if (Array.isArray(value)) {
+    const tracked = seen ?? new WeakMap<object, unknown>();
+    const known = tracked.get(value);
+    if (known) return known;
+    const copy: unknown[] = [];
+    tracked.set(value, copy);
+    for (let i = 0; i < value.length; i += 1) {
+      copy[i] = cloneValue(value[i], tracked);
+    }
+    return copy;
+  }
+  if (isPlainObject(value)) {
+    const tracked = seen ?? new WeakMap<object, unknown>();
+    const known = tracked.get(value);
+    if (known) return known;
+    const copy: Record<string, unknown> = {};
+    tracked.set(value, copy);
+    for (const key of Object.keys(value)) {
+      copy[key] = cloneValue(value[key], tracked);
+    }
+    return copy;
+  }
+  return value;
+};
+
+const sameValue = (
+  a: unknown,
+  b: unknown,
+  seen?: WeakMap<object, WeakSet<object>>
+): boolean => {
+  if (Object.is(a, b)) return true;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) return false;
+    const tracked = seen ?? new WeakMap<object, WeakSet<object>>();
+    let pairs = tracked.get(a);
+    if (pairs?.has(b)) return true;
+    if (!pairs) tracked.set(a, (pairs = new WeakSet()));
+    pairs.add(b);
+    for (let i = 0; i < a.length; i += 1) {
+      if (!sameValue(a[i], b[i], tracked)) return false;
+    }
+    return true;
+  }
+  if (isPlainObject(a) && isPlainObject(b)) {
+    const keysA = Object.keys(a);
+    const keysB = Object.keys(b);
+    if (keysA.length !== keysB.length) return false;
+    const tracked = seen ?? new WeakMap<object, WeakSet<object>>();
+    let pairs = tracked.get(a);
+    if (pairs?.has(b)) return true;
+    if (!pairs) tracked.set(a, (pairs = new WeakSet()));
+    pairs.add(b);
+    for (const key of keysA) {
+      if (!Object.hasOwn(b, key) || !sameValue(a[key], b[key], tracked)) {
+        return false;
+      }
+    }
+    return true;
+  }
+  return false;
+};
+
 const isSame = (a: Options | undefined, b: Options) =>
-  Object.keys({ ...a, ...b }).every((name) => Object.is(a?.[name], b[name]));
+  Object.keys({ ...a, ...b }).every((name) => sameValue(a?.[name], b[name]));
 
 const unwrapPlugin = (node: DefinitionNode | ConfiguredNode): PluginHandle =>
   (node.kind === 'configured' ? node.plugin : node) as PluginHandle;
@@ -140,8 +213,40 @@ const extendsPlugin = (
   return false;
 };
 
-/** Puts plugins in order and reads what they provide. */
-export function compilePlugins(input: readonly Plugin[]): CompiledPlugins {
+const flat = (input: readonly Plugin[]): readonly PluginNode[] =>
+  input.flatMap((item) => (isList(item) ? flat(item) : [item]));
+interface Compilation {
+  /** Snapshots of every options object and dependency list read during compilation. */
+  readonly watched: ReadonlyArray<
+    readonly [source: unknown, snapshot: unknown]
+  >;
+  readonly compiled: CompiledPlugins;
+}
+/**
+ * The last compilation that ended with a plugin. Callers build a new list for each editor around the same plugins, so
+ * the list itself names nothing.
+ */
+const compilations = new WeakMap<PluginNode, Compilation>();
+/**
+ * Puts plugins in order and reads what they provide. Lists of the same plugins with the same options share one result,
+ * so `build` keeps no state: what belongs to one editor goes into a store or a `WeakMap` by editor.
+ */
+export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
+  const input = flat(plugins);
+  const last = input.at(-1);
+  const known = last && compilations.get(last);
+  if (
+    known?.compiled.input.length === input.length &&
+    input.every((item, i) => item === known.compiled.input[i]) &&
+    known.watched.every(([source, snapshot]) => sameValue(snapshot, source))
+  ) {
+    return known.compiled;
+  }
+  const result = compile(input);
+  if (last) compilations.set(last, result);
+  return result.compiled;
+}
+function compile(input: readonly Plugin[]): Compilation {
   /** One walk over all plugins. A plugin can configure one before it, so its options come from the walk before. */
   const walk = (settled: ReadonlyMap<string, Options>) => {
     const plugins = new Map<string, Set<PluginHandle>>();
@@ -151,6 +256,12 @@ export function compilePlugins(input: readonly Plugin[]): CompiledPlugins {
     const options = new Map<string, Options>();
     const facets = new Map<unknown, FacetNode[]>();
     const keys = new Set<string>();
+    const watched = new Map<unknown, unknown>();
+    const watch = (source: unknown) => {
+      if (source !== undefined && !watched.has(source)) {
+        watched.set(source, cloneValue(source));
+      }
+    };
     const syncOptions = (key: string): Options => {
       const merged: Record<string, unknown> = {
         ...defaults.get(key),
@@ -161,6 +272,7 @@ export function compilePlugins(input: readonly Plugin[]): CompiledPlugins {
     };
     const visit = (item: Plugin): void => {
       if (isList(item)) {
+        watch(item);
         item.forEach(visit);
         return;
       }
@@ -186,6 +298,7 @@ export function compilePlugins(input: readonly Plugin[]): CompiledPlugins {
         }
       }
       if (isConfigured) {
+        watch(item.options);
         const overrides = explicit.get(key) ?? {};
         for (const [name, value] of Object.entries(item.options)) {
           if (value !== undefined) overrides[name] = value;
@@ -197,6 +310,8 @@ export function compilePlugins(input: readonly Plugin[]): CompiledPlugins {
         return;
       }
       visited.add(plugin);
+      watch(plugin.defaultOptions);
+      watch(plugin.requires);
       if (family) family.add(plugin);
       else plugins.set(key, new Set([plugin]));
       const preview: Record<string, unknown> = {
@@ -222,7 +337,13 @@ export function compilePlugins(input: readonly Plugin[]): CompiledPlugins {
       plugin.build({ options: now }).forEach(visit);
     };
     input.forEach(visit);
-    return { plugins, options, facets, keys };
+    return {
+      plugins,
+      options,
+      facets,
+      keys,
+      watched: [...watched.entries()],
+    };
   };
 
   let settled: ReadonlyMap<string, Options> = new Map();
@@ -236,7 +357,7 @@ export function compilePlugins(input: readonly Plugin[]): CompiledPlugins {
     settled = pass.options;
     pass = walk(settled);
   }
-  const { plugins, options, facets, keys } = pass;
+  const { plugins, options, facets, keys, watched } = pass;
   for (const key of keys) {
     for (const handle of plugins.get(key) ?? []) {
       for (const needed of handle.requires) {
@@ -263,6 +384,6 @@ export function compilePlugins(input: readonly Plugin[]): CompiledPlugins {
       return values.get(token) as Out;
     },
   };
-  return compiled;
+  return { compiled, watched };
 }
 const isList = (item: Plugin): item is readonly Plugin[] => Array.isArray(item);

@@ -26,6 +26,7 @@ import {
 import {
   findCellSlotInGrid,
   openTableGrid,
+  openTableCells,
   resolveTableBlock,
   uncrossedGridRect,
 } from './grid';
@@ -172,8 +173,7 @@ export function insertRowTx(
   }
   grid.plan('row', 'insert', at, 1).apply(tx);
   if (opts?.select === true) {
-    const afterGrid = openTableGrid(tx, sel.tableKey);
-    const firstCell = afterGrid?.cell(at, 0);
+    const firstCell = openTableCells(tx, sel.tableKey)?.cell(at, 0);
     const cellBlock = firstCell ? elementOf(tx, firstCell.key) : null;
     if (cellBlock) {
       const inner = blocksIn(
@@ -927,7 +927,7 @@ export function selectTx(
 ): boolean {
   const tableBlock = resolveTableBlock(tx, options.at);
   if (!tableBlock) return false;
-  const grid = openTableGrid(tx, tableBlock.key);
+  const grid = openTableCells(tx, tableBlock.key);
   if (!grid || grid.rows === 0 || grid.columns === 0) return false;
   const scope = options.scope ?? 'range';
   let r1 = options.startRow ?? options.rowIndex ?? 0;
@@ -1153,7 +1153,7 @@ export function pasteCells(
 export function copyGridSelection(state: Editor['state']): Slice | null {
   const sel = readTableSelectionInfo(state);
   if (!sel || sel.cells.length <= 1) return null;
-  const grid = openTableGrid(state, sel.tableKey);
+  const grid = openTableCells(state, sel.tableKey);
   if (!grid) return null;
   const { rowType } = inferTableRowAndCellTypes(sel.table[0]);
   const { minRow, maxRow, minCol, maxCol } = sel.bounds;

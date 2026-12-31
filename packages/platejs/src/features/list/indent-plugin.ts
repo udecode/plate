@@ -6,6 +6,7 @@ import {
   correctionFacet,
   definePlugin,
   Delete,
+  type Doc,
   type Editor,
   editorOf,
   facet,
@@ -15,10 +16,12 @@ import {
   isElementNode,
   keymap,
   lifecycleFacet,
+  type NodeJSON,
   type NodeKey,
   override,
   pluginOptions,
   pluginStoreFacet,
+  type Point,
   point,
   provide,
   rangeOf,
@@ -47,6 +50,96 @@ export interface IndentPluginOptions {
   readonly offset?: number;
   readonly targetPlugins?: readonly unknown[];
   readonly unit?: string;
+}
+
+/** Brings blocks above the deepest level back to it. A block that belongs to a list above it may go deeper. */
+function clampIndent(
+  old: Doc,
+  next: Doc,
+  dirty: readonly NodeKey[],
+  max: number
+): readonly Step[] {
+  const steps: Step[] = [];
+  const depthOf = (node: NodeJSON | undefined) =>
+    node && isElementNode(node) ? num(node.indent) : Infinity;
+  /** A block at depth 1 or less takes nothing from the ones before it, so a change reaches from one such block to the next. */
+  const clamp = (
+    nodeAt: (index: number) => NodeJSON | undefined,
+    placeOf: (index: number) => Point | null,
+    runs: ReturnType<Doc['splices']>
+  ) => {
+    let done = 0;
+    for (const { 2: from, 3: to } of runs) {
+      let i = Math.max(from, done);
+      while (i > done && depthOf(nodeAt(i)) > 1) i -= 1;
+      const stack: Array<{ depth: number; isList: boolean }> = [];
+      for (let node = nodeAt(i); node; node = nodeAt(i)) {
+        const index = i;
+        i += 1;
+        if (!isElementNode(node)) continue;
+        const depth = depthOf(node);
+        if (index >= to && depth <= 1) {
+          i = index;
+          break;
+        }
+        while ((stack.at(-1)?.depth ?? -1) >= depth) stack.pop();
+        const isList =
+          isIndentListBlock(node) || (depth > 1 && !!stack.at(-1)?.isList);
+        stack.push({ depth, isList });
+        const at =
+          depth > max && !isList && !lockedIndentTarget(node)
+            ? placeOf(index)
+            : null;
+        if (!at) continue;
+        steps.push({
+          at,
+          kind: 'props',
+          set: max > 0 ? { indent: max } : {},
+          unset: max > 0 ? [] : ['indent'],
+        });
+      }
+      done = i;
+    }
+  };
+  for (const root of [undefined, ...next.roots()]) {
+    const placeOf = (index: number) => next.point([index], 0, root);
+    clamp(
+      (index) => {
+        const at = placeOf(index);
+        if (!at) return undefined;
+        const [found] = next.nodes(span(at.pos, at.pos + 1, root));
+        return found?.[2];
+      },
+      placeOf,
+      next.splices(old, root)
+    );
+  }
+  for (const key of dirty) {
+    const found = next.node(key);
+    if (!found || !isElementNode(found.value)) continue;
+    const { children } = found.value;
+    if (!children.some(isElementNode)) continue;
+    const was = old.node(key)?.value;
+    const before = was && isElementNode(was) ? was.children : [];
+    let start = 0;
+    let end = children.length;
+    while (start < end && children[start] === before[start]) start += 1;
+    const shift = before.length - end;
+    while (
+      end > start &&
+      end + shift > start &&
+      children[end - 1] === before[end - 1 + shift]
+    ) {
+      end -= 1;
+    }
+    const path = next.path(found.at)?.path ?? [];
+    clamp(
+      (index) => children[index],
+      (index) => next.point([...path, index], 0, found.at.root),
+      [[start, end + shift, start, end]]
+    );
+  }
+  return steps;
 }
 
 /** Core plugin for block indentation and first-line indent properties. */
@@ -142,61 +235,8 @@ export const IndentPlugin =
         configuredIndentMax >= 0
           ? [
               provide(correctionFacet, {
-                check: (_old, next) => {
-                  const steps: Step[] = [];
-                  const scanRoot = (root?: string) => {
-                    const size = next.size(root);
-                    if (size <= 0) return;
-                    const stacks = new Map<
-                      string,
-                      Array<{ depth: number; isList: boolean }>
-                    >();
-                    for (const [, at, node] of next.nodes(
-                      span(0, size, root)
-                    )) {
-                      if (!isElementNode(node)) continue;
-                      const ancestors = next.resolve(at);
-                      const parentKey = ancestors.at(-1)?.key ?? '';
-                      let stack = stacks.get(parentKey);
-                      if (!stack) {
-                        stack = [];
-                        stacks.set(parentKey, stack);
-                      }
-                      const depth = num(node.indent);
-                      const listed = isIndentListBlock(node);
-                      while (
-                        stack.length > 0 &&
-                        (stack.at(-1)?.depth ?? -1) >= depth
-                      ) {
-                        stack.pop();
-                      }
-                      const inFamily =
-                        listed || (depth > 1 && Boolean(stack.at(-1)?.isList));
-                      if (
-                        typeof node.indent === 'number' &&
-                        node.indent > configuredIndentMax &&
-                        !inFamily &&
-                        !lockedIndentTarget(node)
-                      ) {
-                        steps.push({
-                          at,
-                          kind: 'props',
-                          set:
-                            configuredIndentMax > 0
-                              ? { indent: configuredIndentMax }
-                              : {},
-                          unset: configuredIndentMax > 0 ? [] : ['indent'],
-                        });
-                      }
-                      stack.push({ depth, isList: inFamily });
-                    }
-                  };
-                  scanRoot(undefined);
-                  for (const name of next.roots()) {
-                    if (name !== 'main') scanRoot(name);
-                  }
-                  return steps;
-                },
+                check: (old, next, dirty) =>
+                  clampIndent(old, next, dirty, configuredIndentMax),
                 id: 'indent-max-clamp',
                 type: '*',
               }),

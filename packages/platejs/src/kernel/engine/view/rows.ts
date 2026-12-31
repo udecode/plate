@@ -15,7 +15,11 @@ export function blockAt(doc: Doc, at: Point): number | undefined {
   }
   return undefined;
 }
+/** A block on the page. The blocks in it are rows of their own, so an edit draws the ones around it and no others. */
 export class Row {
+  readonly rows: Row[] = [];
+  /** The block around it. */
+  up: Row | undefined;
   readonly key: NodeKey;
   readonly value: NodeJSON;
   readonly size: number;
@@ -26,9 +30,9 @@ export class Row {
   /** The decorations it was drawn with. */
   readonly look: string;
   index = 0;
-  place: Place;
-  private doc: Doc;
-  private at: number;
+  #place: Place;
+  #doc: Doc;
+  #at: number;
   constructor(
     place: Place,
     key: NodeKey,
@@ -38,22 +42,28 @@ export class Row {
     host: HTMLElement,
     look: string
   ) {
-    this.place = place;
-    this.doc = place.doc;
-    this.at = start;
+    this.#place = place;
+    this.#doc = place.doc;
+    this.#at = start;
     this.key = key;
     this.value = value;
     this.size = size;
     this.host = host;
     this.look = look;
   }
+  get place(): Place {
+    return this.up?.place ?? this.#place;
+  }
+  set place(place) {
+    this.#place = place;
+  }
   get start() {
     const { doc } = this.place;
-    if (doc !== this.doc) {
-      this.at = required(doc.node(this.key)).at.pos;
-      this.doc = doc;
+    if (doc !== this.#doc) {
+      this.#at = required(doc.node(this.key)).at.pos;
+      this.#doc = doc;
     }
-    return this.at;
+    return this.#at;
   }
   get end() {
     return this.start + this.size;
@@ -70,7 +80,7 @@ export class Line {
   readonly leaves: Leaf[] = [];
   /** Holds the line break that an empty line shows. */
   gap?: HTMLElement;
-  private readonly from: number;
+  readonly #from: number;
   constructor(
     row: Row,
     key: NodeKey,
@@ -83,11 +93,11 @@ export class Line {
     this.key = key;
     this.parent = parent;
     this.hole = hole;
-    this.from = start - row.start;
+    this.#from = start - row.start;
     this.text = text;
   }
   get start() {
-    return this.row.start + this.from;
+    return this.row.start + this.#from;
   }
   get end() {
     return this.start + this.text.length;
@@ -97,20 +107,20 @@ export class Line {
 export class Leaf {
   readonly id: string;
   readonly node: Text;
-  private readonly line: Line;
-  private readonly from: number;
-  private readonly size: number;
+  readonly #line: Line;
+  readonly #from: number;
+  readonly #size: number;
   constructor(line: Line, id: string, node: Text, start: number, end: number) {
-    this.line = line;
+    this.#line = line;
     this.id = id;
     this.node = node;
-    this.from = start - line.start;
-    this.size = end - start;
+    this.#from = start - line.start;
+    this.#size = end - start;
   }
   get start() {
-    return this.line.start + this.from;
+    return this.#line.start + this.#from;
   }
   get end() {
-    return this.start + this.size;
+    return this.start + this.#size;
   }
 }

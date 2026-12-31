@@ -127,13 +127,13 @@ export function authoring<A extends Author>(
 }
 export class Author {
   readonly fold: Fold;
-  private op: Op;
+  #op: Op;
   /** The acts of the operation. The list only grows, so the work of an act does not depend on those before it. */
-  private acts: Act[] = [];
-  private readonly clock: number;
+  #acts: Act[] = [];
+  readonly #clock: number;
   /** New ids of this operation start with this, so they cannot meet an old one. */
-  private readonly prefix: string;
-  private readonly core: Core;
+  readonly #prefix: string;
+  readonly #core: Core;
   repairs: boolean;
   constructor(
     core: Core,
@@ -143,38 +143,38 @@ export class Author {
     repairs: boolean,
     saw: readonly string[] = []
   ) {
-    this.core = core;
+    this.#core = core;
     this.repairs = repairs;
 
     const known = saw.length > 0 && { saw: [...saw] };
-    this.op = { id, size: 1, seen, ...known, acts: this.acts };
-    this.clock = partsOf(id)[1];
-    this.prefix = `${id}.`;
-    this.fold = new Fold(core, this.op);
+    this.#op = { id, size: 1, seen, ...known, acts: this.#acts };
+    this.#clock = partsOf(id)[1];
+    this.#prefix = `${id}.`;
+    this.fold = new Fold(core, this.#op);
   }
-  private get schema(): Schema {
-    return this.core.schema;
+  get #schema(): Schema {
+    return this.#core.schema;
   }
   tree(root: RootId): Tree {
     return this.fold.loom(root).tree;
   }
   /** Records an act and carries it out here. `shown` is what it does on the screen when that is simpler. */
-  private add(act: Act, tokens = 0, shown?: Act): void {
+  #add(act: Act, tokens = 0, shown?: Act): void {
     const own = ownAct(act);
-    this.numbered += tokens;
-    const index = this.acts.length;
+    this.#numbered += tokens;
+    const index = this.#acts.length;
     // Most operations have one act. A list that starts with it takes no more memory than it needs.
-    if (index) this.acts.push(own);
-    else this.acts = [own];
-    const size = Math.max(1, this.numbered);
-    this.op = { ...this.op, size, acts: this.acts };
-    const record = must(recordOf(this.fold.ops, this.op.id));
-    this.fold.save({ ...record, op: this.op });
+    if (index) this.#acts.push(own);
+    else this.#acts = [own];
+    const size = Math.max(1, this.#numbered);
+    this.#op = { ...this.#op, size, acts: this.#acts };
+    const record = must(recordOf(this.fold.ops, this.#op.id));
+    this.fold.save({ ...record, op: this.#op });
     this.fold.perform(shown ?? own, index);
   }
   /** Tokens numbered so far. */
-  private numbered = 0;
-  private emptyLeaf: { root: RootId; at: number; marks: Props } | undefined;
+  #numbered = 0;
+  #emptyLeaf: { root: RootId; at: number; marks: Props } | undefined;
   /** Edits so far, as a number of lists. */
   steps(root: RootId): number {
     return this.fold.patchesOf(root).length;
@@ -184,15 +184,15 @@ export class Author {
     else if ('record' in step) this.setRecord(step.record, step.value);
     else if ('root' in step) this.setRoot(step.root, step.children);
     else if ('turn' in step) {
-      this.add({ do: 'switch', ops: [...step.turn], on: step.on });
+      this.#add({ do: 'switch', ops: [...step.turn], on: step.on });
     } else if ('decide' in step) {
       const { decide: proposals, verdict } = step;
-      this.add({ do: 'decide', proposals: [...proposals], verdict });
+      this.#add({ do: 'decide', proposals: [...proposals], verdict });
     } else if ('guard' in step) {
       const { guard: element } = step;
       admitDepth(step.plan);
       const plan = cloneJson(step.plan);
-      this.add({ do: 'guard', root, element, plan });
+      this.#add({ do: 'guard', root, element, plan });
     } else this.edit(root, step);
   }
   /** Applies edits that all use the positions of the current document. */
@@ -202,12 +202,12 @@ export class Author {
       // Empty leaves carry marks but own no tokens. Preserve their typing
       // attributes until the next insert into this gap in the same change.
       const { from } = draft;
-      const prior = this.emptyLeaf;
-      this.emptyLeaf = undefined;
+      const prior = this.#emptyLeaf;
+      this.#emptyLeaf = undefined;
       const insert = draft.insert.flatMap((piece): Piece[] => {
         if (!isTextPiece(piece)) return [piece];
         if ('text' in piece && piece.text === '') {
-          this.emptyLeaf = { root, at: from, marks: piece };
+          this.#emptyLeaf = { root, at: from, marks: piece };
           return [];
         }
         if (prior?.root === root && prior.at === from) {
@@ -218,41 +218,41 @@ export class Author {
       return { ...draft, insert };
     });
     const edits = inOrder(canonical) as readonly Draft[];
-    for (const edit of edits) this.admit(this.tree(root), edit);
-    this.claimRepairs(root, edits);
-    this.yieldIds();
-    this.enact(root, edits);
+    for (const edit of edits) this.#admit(this.tree(root), edit);
+    this.#claimRepairs(root, edits);
+    this.#yieldIds();
+    this.#enact(root, edits);
   }
   /** Elements that had an id that this operation gives to a new one. */
-  private readonly former = new Map<string, Home>();
-  private readonly yielded: Home[] = [];
+  readonly #former = new Map<string, Home>();
+  readonly #yielded: Home[] = [];
   /** An element that comes back after another one took its id gets a new one. Undoing this operation gives it back. */
-  private yieldIds(): void {
-    for (const [id, home] of this.former) {
-      this.yielded.push(home);
+  #yieldIds(): void {
+    for (const [id, home] of this.#former) {
+      this.#yielded.push(home);
       let old: Home | undefined = this.fold.inserted.get(id) ?? home;
       for (; old; old = old.was) {
         const { root, token } = old;
         const isKnown = this.fold.loom(root).weave.find(...token);
-        if (!isKnown || !this.hasName(...token)) continue;
-        const to = `${this.prefix}was${this.ids}`;
-        this.ids += 1;
+        if (!isKnown || !this.#hasName(...token)) continue;
+        const to = `${this.#prefix}was${this.#ids}`;
+        this.#ids += 1;
         const runs = [[...token, 1] as const];
         const writes = { id: { to } };
-        this.add({ do: 'write', root, runs, writes, node: true });
+        this.#add({ do: 'write', root, runs, writes, node: true });
       }
     }
-    this.former.clear();
+    this.#former.clear();
   }
-  private enact(root: RootId, drafts: readonly Draft[]): void {
+  #enact(root: RootId, drafts: readonly Draft[]): void {
     const edits = joined(drafts);
     const loom = this.fold.loom(root);
     const { tree, settled, weave } = loom;
-    const own = edits.map(({ insert }) => insert?.map((p) => this.own(p)));
+    const own = edits.map(({ insert }) => insert?.map((p) => this.#own(p)));
     // Only what cuts an element open has open and close tokens that need a partner.
-    const pieces = this.isWhole(tree, edits)
+    const pieces = this.#isWhole(tree, edits)
       ? own
-      : this.label(root, tree, edits, own);
+      : this.#label(root, tree, edits, own);
     /** The last token inserted so far. What comes later stays behind it. */
     let last: { from: Pos; token: Token } | null = null;
     /** Neighboring deletions are one act. */
@@ -261,51 +261,51 @@ export class Author {
       const { runs, joins } = gone;
       if (!runs.length) return;
       const act: Deletion = { do: 'delete', root, runs };
-      this.add(joins.length ? { ...act, joins } : act);
+      this.#add(joins.length ? { ...act, joins } : act);
       [gone.runs, gone.joins] = [[], []];
     };
     edits.forEach(({ from, to, attrs, writes, node }, i) => {
       const insert = pieces[i];
       if (insert?.length) {
         flush();
-        const at = this.numbered;
+        const at = this.#numbered;
         const size = piecesSize(insert);
         const opens = dip(insert)[0] > 0 && last?.from !== from;
         const left = from > 0 ? settled.tokenAt(from - 1) : null;
         const gap = opens
-          ? this.gapBefore(
+          ? this.#gapBefore(
               root,
               weave,
-              this.lasting(root, settled, settled.tokenAt(from), 1)
+              this.#lasting(root, settled, settled.tokenAt(from), 1)
             )
-          : this.gapAfter(
+          : this.#gapAfter(
               root,
               weave,
               later(
                 weave,
-                this.lasting(root, settled, left, -1),
+                this.#lasting(root, settled, left, -1),
                 last?.token ?? null
               )
             );
-        this.add({ do: 'insert', root, gap, at, pieces: insert }, size);
+        this.#add({ do: 'insert', root, gap, at, pieces: insert }, size);
         last = {
           from,
-          token: [partsOf(this.op.id)[0], this.clock + at + size - 1],
+          token: [partsOf(this.#op.id)[0], this.#clock + at + size - 1],
         };
       }
       if (from === to) return;
       const named = settled.runsIn(from, to, true);
-      const runs = named.flatMap((run) => this.named(settled, run));
+      const runs = named.flatMap((run) => this.#named(settled, run));
       const change = attrs || writes;
       if (change) {
         if (!runs.length) return;
         const all = cloneJson({
-          ...this.writesOf(tree, from, attrs),
+          ...this.#writesOf(tree, from, attrs),
           ...writes,
         });
         const act = { do: 'write', root, runs, writes: all } as const;
         flush();
-        this.add(node ? { ...act, node } : act);
+        this.#add(node ? { ...act, node } : act);
         return;
       }
       for (const run of named) if (run[0] === REPAIR) loom.drop(run);
@@ -321,14 +321,14 @@ export class Author {
     loom.step();
   }
   /** Whether edits only add and remove whole siblings, or letters of one block, and none reaches into another. */
-  private isWhole(tree: Tree, edits: readonly Draft[]): boolean {
+  #isWhole(tree: Tree, edits: readonly Draft[]): boolean {
     let end = 0;
     let inText = true;
     let isApart = true;
     return edits.every(({ from, to, insert = [], attrs, writes }) => {
       isApart &&= from >= end;
       end = to;
-      inText &&= insert.every(isTextPiece) && this.inOneBlock(tree, from, to);
+      inText &&= insert.every(isTextPiece) && this.#inOneBlock(tree, from, to);
       if (!inText && !isApart) return false;
       return (
         inText ||
@@ -343,15 +343,15 @@ export class Author {
    * Whether this view may name a token. Generated tokens have no name, and naming something from a proposal that does
    * not show here would build on that proposal.
    */
-  private hasName(writer: string, at: number): boolean {
+  #hasName(writer: string, at: number): boolean {
     if (writer === REPAIR) return false;
-    const { proposals, suggested } = this.core;
+    const { proposals, suggested } = this.#core;
     const owner = proposalAt(suggested, writer, at);
     return !owner || proposals.get(owner.proposal)?.status === 'accepted';
   }
   /** The parts of a run that can be named. */
-  private named(weave: Weave, [writer, first, size]: TokenRun): TokenRun[] {
-    const { suggested } = this.core;
+  #named(weave: Weave, [writer, first, size]: TokenRun): TokenRun[] {
+    const { suggested } = this.#core;
     const out: TokenRun[] = [];
     const to = writer === REPAIR ? first : first + size;
     for (let at = first, end = to; at < to; at = end, end = to) {
@@ -359,12 +359,12 @@ export class Author {
       if (next) end = Math.min(end, next.key);
       const { value } = must(weave.find(writer, at));
       end = Math.min(end, value.at + value.size);
-      if (this.hasName(writer, at)) addRun(out, [writer, at, end - at]);
+      if (this.#hasName(writer, at)) addRun(out, [writer, at, end - at]);
     }
     return out;
   }
   /** The closest token in the whole lineage that can be named, hidden ones included. */
-  private neighbor(
+  #neighbor(
     root: RootId,
     weave: Weave,
     token: Token | null,
@@ -384,34 +384,34 @@ export class Author {
     for (; place; place = next(place.key)) {
       const { writer, at, size, bracket } = place.value;
       const end = step > 0 ? at : at + size - 1;
-      if (bracket || isOver(this.core, root, place.value)) continue;
-      if (this.hasName(writer, end)) return [writer, end];
+      if (bracket || isOver(this.#core, root, place.value)) continue;
+      if (this.#hasName(writer, end)) return [writer, end];
     }
     return null;
   }
   /** The first token from here on that has a lasting name. */
-  private lasting(
+  #lasting(
     root: RootId,
     weave: Weave,
     token: Token | null,
     step: -1 | 1
   ): Token | null {
     return token?.[0] === REPAIR
-      ? this.neighbor(root, weave, token, step)
+      ? this.#neighbor(root, weave, token, step)
       : token;
   }
-  private gapAfter(root: RootId, weave: Weave, after: Token | null): Gap {
-    return { after, before: this.neighbor(root, weave, after, 1) };
+  #gapAfter(root: RootId, weave: Weave, after: Token | null): Gap {
+    return { after, before: this.#neighbor(root, weave, after, 1) };
   }
   /** Something that opens around the next token stays close to that one. */
-  private gapBefore(root: RootId, weave: Weave, before: Token | null): Gap {
-    return { after: this.neighbor(root, weave, before, -1), before };
+  #gapBefore(root: RootId, weave: Weave, before: Token | null): Gap {
+    return { after: this.#neighbor(root, weave, before, -1), before };
   }
-  private inOneBlock(tree: Tree, from: Pos, to: Pos): boolean {
+  #inOneBlock(tree: Tree, from: Pos, to: Pos): boolean {
     const { node, start, content } = frameAt(tree, from);
-    return this.schema.isTextblock(node) && to <= start + content.size;
+    return this.#schema.isTextblock(node) && to <= start + content.size;
   }
-  private writesOf(tree: Tree, from: Pos, attrs: Edit['attrs'] = {}): Writes {
+  #writesOf(tree: Tree, from: Pos, attrs: Edit['attrs'] = {}): Writes {
     const { node } = nodeAt(tree, from);
     const writes: Record<string, Write> = {};
     for (const [name, value] of Object.entries(attrs)) {
@@ -422,7 +422,7 @@ export class Author {
     return writes;
   }
   /** Copies and freezes what comes from outside. */
-  private own(piece: Piece): Piece {
+  #own(piece: Piece): Piece {
     if (isClose(piece)) return CLOSE;
     if (isOpen(piece)) {
       return Object.freeze({
@@ -432,7 +432,7 @@ export class Author {
     return adopt(copy(piece));
   }
   /** Gives each new open or close token the line of the token it pairs with. */
-  private label(
+  #label(
     root: RootId,
     tree: Tree,
     edits: readonly Draft[],
@@ -529,7 +529,7 @@ export class Author {
         const { node, start: at } = childBy(frame.content, i);
         wanted.push([frame.start + at, node]);
       }
-      this.adopt(root, wanted, [dest]);
+      this.#adopt(root, wanted, [dest]);
     }
     const loom = this.fold.loom(root);
     const units: Array<readonly Token[]> = [];
@@ -547,29 +547,30 @@ export class Author {
           must(now.tokenAt(open)),
           must(now.tokenAt(close)),
         ] as const;
-        const strangers = this.strangersIn(root, open, close);
+        const strangers = this.#strangersIn(root, open, close);
         const isNamed = (span: Span) =>
-          this.hasName(span.writer, span.at) && !isOver(this.core, root, span);
+          this.#hasName(span.writer, span.at) &&
+          !isOver(this.#core, root, span);
         const isSeen = (span: Span) => span.shown || isNamed(span);
         // What this author sees moves as a whole. Repairs in it have no name, so they are not in the operation.
         const [all, unit] = [
           now.partsOf(...ends, isSeen),
           now.partsOf(...ends, isNamed, strangers),
         ];
-        this.isRough ||= !same(all, unit);
+        this.#isRough ||= !same(all, unit);
         shown.push(all);
         units.push(unit);
       }
     );
     const left = dest > 0 ? loom.weave.tokenAt(dest - 1) : null;
-    const place = this.lasting(root, loom.weave, left, -1);
-    const gap = this.gapAfter(root, loom.weave, place);
+    const place = this.#lasting(root, loom.weave, left, -1);
+    const gap = this.#gapAfter(root, loom.weave, place);
     const act = { do: 'move', root, units, gap } as const;
-    this.add(act, 0, { ...act, units: shown });
+    this.#add(act, 0, { ...act, units: shown });
     loom.step();
   }
   /** Hidden tokens inside an element that belong to elements around it. They stay behind when it moves. */
-  private strangersIn(root: RootId, open: Pos, close: Pos): Token[] {
+  #strangersIn(root: RootId, open: Pos, close: Pos): Token[] {
     const { tree, weave } = this.fold.loom(root);
     /** Whether an element of this line starts or ends inside the moved one and contains `pos`. */
     const isOwn = (pos: Pos, line: string, opens: boolean): boolean =>
@@ -587,8 +588,8 @@ export class Author {
     )) {
       if (key > last) break;
       const { writer, at, size, shown } = value;
-      if (shown || !size || !this.hasName(writer, at)) continue;
-      if (isOver(this.core, root, value)) continue;
+      if (shown || !size || !this.#hasName(writer, at)) continue;
+      if (isOver(this.#core, root, value)) continue;
       for (const shell of shellsIn(this.fold, root, [writer, at, size])) {
         const { token, line, opens } = shell;
         const partner = findLastIndex(waiting, (other) => other.line === line);
@@ -608,13 +609,13 @@ export class Author {
     const next = cloneJson(value) ?? null;
     const own =
       id === META_RECORD_KEY ? metaPatch(this.fold.values[id], next) : next;
-    this.add({ do: 'record', id, value: own });
+    this.#add({ do: 'record', id, value: own });
   }
   setRoot(root: RootId, children: readonly NodeJSON[] | null): void {
     if (!isName(root) || root === MAIN) {
       refuse('bad-node', `"${root}" is no name for another root`);
     }
-    const exists = this.core.lines[root] !== undefined;
+    const exists = this.#core.lines[root] !== undefined;
     if (exists === (children !== null)) {
       refuse(
         'duplicate-id',
@@ -622,52 +623,52 @@ export class Author {
       );
     }
     admitDepth(children);
-    const own = children?.map((node) => this.own(node) as NodeJSON) ?? null;
+    const own = children?.map((node) => this.#own(node) as NodeJSON) ?? null;
     const fresh = new Set<string>();
-    own?.forEach((node) => this.admitNode(node, null, fresh));
-    this.yieldIds();
-    const at = this.numbered;
-    this.add(
+    own?.forEach((node) => this.#admitNode(node, null, fresh));
+    this.#yieldIds();
+    const at = this.#numbered;
+    this.#add(
       { do: 'root', root, at, children: own },
       own ? piecesSize(own) : 0
     );
   }
   /** Finishes the operation and applies it. */
   finish(): Authored {
-    const { patches, core } = this.settle();
+    const { patches, core } = this.#settle();
     const isShown = ({ root, token }: Home) =>
       core.lines[root]?.weave.positionOf(token)?.shown;
-    if (this.yielded.some(isShown)) {
+    if (this.#yielded.some(isShown)) {
       refuse('duplicate-id', 'Two elements cannot have one id');
     }
-    Object.freeze(this.acts);
-    const op = seal(this.op);
+    Object.freeze(this.#acts);
+    const op = seal(this.#op);
     if (!op.acts.length) {
       return {
         op: null,
-        core: this.core,
+        core: this.#core,
         patches: new Map(),
-        draft: this.core,
+        draft: this.#core,
       };
     }
-    if (!this.isRough && !this.fold.contested) {
+    if (!this.#isRough && !this.fold.contested) {
       return { op, core, patches, draft: core };
     }
     // Others compute the repairs from the whole operation at once. What they get is what counts.
-    const { core: next } = applyOp(this.core, op, core.order);
+    const { core: next } = applyOp(this.#core, op, core.order);
     return { op, core: next, patches, draft: core };
   }
   /** Set when what this author sees can differ from what the operation gives. */
-  private isRough = false;
-  private settle(): Folded {
-    const baked = !this.op.acts.some(
+  #isRough = false;
+  #settle(): Folded {
+    const baked = !this.#op.acts.some(
       (act) => act.do === 'switch' || act.do === 'decide'
     );
     const repair: Repair = {
       owns: (root, edits) => {
         const { settled } = this.fold.loom(root);
         const isNamed = (run: TokenRun) =>
-          run[0] === REPAIR || this.named(settled, run)[0]?.[2] === run[2];
+          run[0] === REPAIR || this.#named(settled, run)[0]?.[2] === run[2];
         return edits.every(({ from, to }) =>
           settled.runsIn(from, to).every(isNamed)
         );
@@ -676,14 +677,14 @@ export class Author {
         if (!this.repairs && !this.fold.loom(root).disputed) {
           refuse('illegal-content', 'The change breaks the grammar');
         }
-        this.isRough = true;
-        this.claimRepairs(root, edits);
-        this.enact(root, edits);
+        this.#isRough = true;
+        this.#claimRepairs(root, edits);
+        this.#enact(root, edits);
       },
       name: () => {
-        const cur = this.ids;
-        this.ids += 1;
-        return `${this.prefix}${RESERVED}${cur}`;
+        const cur = this.#ids;
+        this.#ids += 1;
+        return `${this.#prefix}${RESERVED}${cur}`;
       },
     };
     return this.fold.finish(baked ? repair : undefined);
@@ -693,12 +694,12 @@ export class Author {
    * Elements that a repair made become real before anyone edits them, their inside or a gap beside them. A text block
    * that a repair brought back or added stays from now on, also when it is empty, and so does what is around it.
    */
-  private claimRepairs(root: RootId, edits: readonly Draft[]): void {
+  #claimRepairs(root: RootId, edits: readonly Draft[]): void {
     const { tree, weave } = this.fold.loom(root);
     const kept = new Map<Pos, TokenRun>();
     for (const pos of edits.flatMap(({ from, to }) => [from, to])) {
       const block = frameAt(tree, pos);
-      if (!this.schema.isTextblock(block.node)) continue;
+      if (!this.#schema.isTextblock(block.node)) continue;
       for (const frame of resolve(tree, pos)) {
         const made = frame.node !== null && isGenerated(frame.node.id);
         if (!made && frame.start !== block.start) continue;
@@ -712,7 +713,7 @@ export class Author {
         }
       }
     }
-    if (kept.size) this.add({ do: 'keep', root, runs: [...kept.values()] });
+    if (kept.size) this.#add({ do: 'keep', root, runs: [...kept.values()] });
     else if (!weave.debts.size) return;
     const wanted = edits.flatMap(({ from, to, insert, node }): Shell[] => [
       ...(node || (insert && opensBefore(tree, from, insert))
@@ -724,13 +725,13 @@ export class Author {
     const gaps = edits.flatMap(({ from, insert }) =>
       insert?.length ? [from] : []
     );
-    this.adopt(root, wanted, gaps);
+    this.#adopt(root, wanted, gaps);
   }
   /** Makes generated shells real, and deletes the close tokens that the generated ones stand in for. */
-  private adopt(root: RootId, wanted: readonly Shell[], gaps: readonly Pos[]) {
+  #adopt(root: RootId, wanted: readonly Shell[], gaps: readonly Pos[]) {
     const { tree, weave } = this.fold.loom(root);
     // All at once, so that pairing finds what is on the screen.
-    const drafts = this.adoption(root, wanted, gaps);
+    const drafts = this.#adoption(root, wanted, gaps);
     const lines = new Set(
       drafts.flatMap(({ from, insert }) => {
         if (!insert?.every(isClose)) return [];
@@ -744,20 +745,20 @@ export class Author {
       if (shown) return [];
       return shellsIn(this.fold, root, [writer, at, size]).flatMap(
         ({ token, line, opens }): TokenRun[] =>
-          opens || !lines.has(line) || !this.hasName(...token)
+          opens || !lines.has(line) || !this.#hasName(...token)
             ? []
             : [[...token, 1]]
       );
     });
-    this.enact(root, drafts);
-    if (replaced.length) this.add({ do: 'delete', root, runs: replaced });
+    this.#enact(root, drafts);
+    if (replaced.length) this.#add({ do: 'delete', root, runs: replaced });
   }
   /**
    * Edits that make generated shells real. An insertion is named after the token before it, so the one before each of
    * the `gaps` becomes real as well. An open token is named after the one that follows, so what comes after a shell
    * does too.
    */
-  private adoption(
+  #adoption(
     root: RootId,
     wanted: readonly Shell[],
     gaps: readonly Pos[]
@@ -766,7 +767,7 @@ export class Author {
     const drafts = new Map<Pos, Draft>();
     const take = ([start, node]: Shell): void => {
       if (drafts.has(start)) return;
-      const shell = this.shellOf(weave, start, node);
+      const shell = this.#shellOf(weave, start, node);
       for (const draft of shell) {
         if (drafts.has(draft.from)) continue;
         drafts.set(draft.from, draft);
@@ -799,7 +800,7 @@ export class Author {
     return [...drafts.values()].sort((a, b) => a.from - b.from);
   }
   /** Replaces the generated tokens of an element's shell, if it has any. */
-  private shellOf(weave: Weave, start: Pos, node: NodeJSON): Draft[] {
+  #shellOf(weave: Weave, start: Pos, node: NodeJSON): Draft[] {
     if (isText(node)) return [];
     const last = start + sizeOf(node) - 1;
     const [opens, closes] = [start, last].map(
@@ -813,22 +814,22 @@ export class Author {
         .map((key) => [key, node[key]])
     );
     // Two people can make one element real, so each of them gives it another id.
-    const own = { ...head, id: `${this.prefix}own${this.ids}` };
-    this.ids += 1;
+    const own = { ...head, id: `${this.#prefix}own${this.#ids}` };
+    this.#ids += 1;
     const from = { from: start, to: start + 1 };
     if (!isContainer(node)) {
       return [{ ...from, insert: [own as unknown as ElementJSON] }];
     }
     return [{ ...from, insert: [{ open: own }] }, end];
   }
-  private ids = 0;
+  #ids = 0;
   // Admission
-  private admit(tree: Tree, { from, to, insert, attrs, writes, node }: Draft) {
+  #admit(tree: Tree, { from, to, insert, attrs, writes, node }: Draft) {
     checkPosition(tree, from);
     checkPosition(tree, to);
     if (to < from) refuse('position', `Range [${from}, ${to}) is reversed`);
     admitDepth([insert, attrs, writes]);
-    const { schema } = this;
+    const schema = this.#schema;
     const names = Object.keys({ ...attrs, ...writes });
     if (!names.every(isName)) refuse('bad-node', 'Bad attribute name');
     if (node) {
@@ -851,7 +852,7 @@ export class Author {
       }
     } else if (names.length) {
       this.admitMarks(names);
-      if (!this.inOneBlock(tree, from, to)) {
+      if (!this.#inOneBlock(tree, from, to)) {
         refuse('position', 'Marks are set in one text block at a time');
       }
     }
@@ -864,15 +865,15 @@ export class Author {
       if (isClose(piece)) types.pop();
       else if (isOpen(piece)) {
         const { type } = piece.open;
-        this.admitHead(piece.open, fresh);
+        this.#admitHead(piece.open, fresh);
         if (schema.type(type as string).spec.content === undefined) {
           refuse('bad-node', `"${String(type)}" cannot have children`);
         }
         types.push(type as string);
       } else if (isTextPiece(piece)) {
         if (!inText) refuse('text-outside-block', 'Text needs a text block');
-        this.admitNode(piece, null, fresh);
-      } else this.admitNode(piece, null, fresh);
+        this.#admitNode(piece, null, fresh);
+      } else this.#admitNode(piece, null, fresh);
       const type = types.at(-1);
       if (isOpen(piece) || isClose(piece)) {
         inText =
@@ -884,23 +885,29 @@ export class Author {
   /** `fresh` collects new ids. Content that is put back has none, because it had its own before. */
   admitPieces(pieces: readonly Piece[], fresh: Set<string> | null): void {
     for (const piece of pieces) {
-      if (isOpen(piece)) this.admitHead(piece.open, fresh);
-      else if (!isClose(piece)) this.admitNode(piece, null, fresh);
+      if (isOpen(piece)) this.#admitHead(piece.open, fresh);
+      else if (!isClose(piece)) this.#admitNode(piece, null, fresh);
     }
   }
   admitMarks(names: readonly string[]): void {
     for (const name of names) {
-      if (!this.schema.marks['*'] && !Object.hasOwn(this.schema.marks, name)) {
+      if (
+        !this.#schema.marks['*'] &&
+        !Object.hasOwn(this.#schema.marks, name)
+      ) {
         refuse('unknown-mark', `Unknown mark "${name}"`);
       }
     }
   }
   admitType(type: unknown): void {
-    if (!this.schema.types.has('*') && !this.schema.types.has(type as string)) {
+    if (
+      !this.#schema.types.has('*') &&
+      !this.#schema.types.has(type as string)
+    ) {
       refuse('unknown-type', `Unknown element type "${String(type)}"`);
     }
   }
-  private admitHead(head: Props, fresh: Set<string> | null): void {
+  #admitHead(head: Props, fresh: Set<string> | null): void {
     const { id, type } = head as { id: string; type: string };
     this.admitType(type);
     if (typeof id !== 'string' || !id || id.startsWith(RESERVED)) {
@@ -909,16 +916,16 @@ export class Author {
     if (!fresh) return;
     // The first document cannot have a name that this operation made up. It is not read for that.
     const { inserted, made } = this.fold;
-    const home = id.startsWith(this.prefix)
+    const home = id.startsWith(this.#prefix)
       ? (inserted.get(id) ?? made.get(id))
       : homeOf(this.fold, id);
-    if ((home && !this.schema.types.has('*')) || fresh.has(id)) {
+    if ((home && !this.#schema.types.has('*')) || fresh.has(id)) {
       refuse('duplicate-id', `Id "${id}" is in use`);
     }
     fresh.add(id);
-    if (home) this.former.set(id, home);
+    if (home) this.#former.set(id, home);
   }
-  private admitNode(
+  #admitNode(
     node: NodeJSON,
     parent: string | null,
     fresh: Set<string> | null
@@ -928,21 +935,21 @@ export class Author {
         refuse('bad-node', 'A text needs at least one character');
       }
       this.admitMarks(Object.keys(node).filter((name) => name !== 'text'));
-      if (parent !== null && !this.schema.type(parent).textblock) {
+      if (parent !== null && !this.#schema.type(parent).textblock) {
         refuse('text-outside-block', 'Text needs a text block');
       }
       return;
     }
-    this.admitHead(node, fresh);
+    this.#admitHead(node, fresh);
     const { type, children } = node;
-    const isAtom = this.schema.type(type).spec.content === undefined;
+    const isAtom = this.#schema.type(type).spec.content === undefined;
     if (isAtom === Array.isArray(children)) {
       refuse(
         'bad-node',
         `"${type}" has ${isAtom ? 'no' : 'a list of'} children`
       );
     }
-    children?.forEach((child) => this.admitNode(child, type, fresh));
+    children?.forEach((child) => this.#admitNode(child, type, fresh));
   }
 }
 function admitDepth(value: unknown): void {

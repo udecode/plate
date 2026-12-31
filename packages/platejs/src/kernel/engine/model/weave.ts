@@ -109,10 +109,10 @@ const continues = (a: Span, b: Span): boolean =>
 export class Weave {
   /** Sorted by rank, a number that only orders spans within this copy. Weights are the tokens that show. */
   readonly spans: Sorted<Span>;
-  private readonly names: Map<string, Sorted<number>>;
+  readonly #names: Map<string, Sorted<number>>;
   readonly debts: Sorted<true>;
   readonly brackets: Sorted<true>;
-  private repairs;
+  #repairs;
   private constructor(
     spans: Sorted<Span>,
     names: Map<string, Sorted<number>>,
@@ -123,15 +123,15 @@ export class Weave {
     repairs = 0
   ) {
     this.spans = spans;
-    this.names = names;
+    this.#names = names;
     this.debts = debts;
     this.brackets = brackets;
-    this.repairs = repairs;
+    this.#repairs = repairs;
   }
   /** Only kept for an operation that would run out of ranks without it. */
   ends: Ends | null = null;
   /** Writers whose name list this copy already owns. */
-  private readonly mine = new Set<string>();
+  readonly #mine = new Set<string>();
   /** Told about each span that `split` divides, while an operation works on this copy. */
   onSplit: ((rank: number, next: number) => void) | null = null;
   static of(writer: string, at: number, size: number): Weave {
@@ -180,13 +180,13 @@ export class Weave {
   }
   /** A copy that can change without touching this one. */
   fork(): Weave {
-    this.mine.clear();
+    this.#mine.clear();
     const next = new Weave(
       this.spans.fork(),
-      new Map(this.names),
+      new Map(this.#names),
       this.debts.fork(),
       this.brackets.fork(),
-      this.repairs
+      this.#repairs
     );
     next.ends = this.ends;
     return next;
@@ -236,23 +236,23 @@ export class Weave {
     return next;
   }
   /** The span that was found last. Tokens that stand together are mostly looked up one after the other. */
-  private last: Place | null = null;
+  #last: Place | null = null;
   /** The span that holds a token. */
   find(writer: string, at: number): Place | null {
-    const known = this.last?.value;
+    const known = this.#last?.value;
     if (
       known?.writer === writer &&
       at >= known.at &&
       at < known.at + known.size
     ) {
-      return this.last;
+      return this.#last;
     }
-    const rank = this.names.get(writer)?.floor(at)?.value;
+    const rank = this.#names.get(writer)?.floor(at)?.value;
     if (rank === undefined) return null;
     const place = must(this.spans.floor(rank));
     const { value } = place;
     if (at >= value.at + Math.max(value.size, 1)) return null;
-    this.last = place;
+    this.#last = place;
     return place;
   }
   /** Where a token is in the document, or the gap where it would return. */
@@ -295,7 +295,7 @@ export class Weave {
       yield whole;
       return;
     }
-    const names = this.names.get(writer);
+    const names = this.#names.get(writer);
     let name = names?.floor(at) ?? names?.above(at);
     for (; name && name.key < at + size; name = must(names).above(name.key)) {
       const place = must(this.spans.floor(name.value));
@@ -354,24 +354,24 @@ export class Weave {
     return out;
   }
   put(rank: number, value: Span): void {
-    this.last = null;
+    this.#last = null;
     this.spans.set(rank, value);
     if (isOwed(value)) this.debts.set(rank, true);
     else if (this.debts.size) this.debts.delete(rank);
     if (value.bracket) this.brackets.set(rank, true);
     const { writer, at, size } = value;
-    if (writer === REPAIR) this.repairs = Math.max(this.repairs, at + size);
-    if (this.names.get(writer)?.get(at) !== rank) {
-      this.namesOf(writer).set(at, rank);
+    if (writer === REPAIR) this.#repairs = Math.max(this.#repairs, at + size);
+    if (this.#names.get(writer)?.get(at) !== rank) {
+      this.#namesOf(writer).set(at, rank);
     }
   }
   remove(rank: number): void {
     const { writer, at } = must(this.spans.get(rank));
-    this.last = null;
+    this.#last = null;
     this.spans.delete(rank);
     this.debts.delete(rank);
     this.brackets.delete(rank);
-    this.namesOf(writer).delete(at);
+    this.#namesOf(writer).delete(at);
   }
   /**
    * Free ranks after the span at `after`, or at the front when that is null. They take half of the free space. A chain
@@ -399,7 +399,7 @@ export class Weave {
    * Ranks for the parts of the span at `rank` that start at some offsets. A part takes room by its size, so cuts one
    * after the other do not run out of it.
    */
-  private cut(rank: number, size: number, offsets: readonly number[]) {
+  #cut(rank: number, size: number, offsets: readonly number[]) {
     const next = this.spans.above(rank)?.key;
     const step = ((next ?? rank + size + 1) - rank) / size;
     return ordered(
@@ -415,13 +415,13 @@ export class Weave {
     return must(rank);
   }
   insertBracket(after: number | null, bracket: Bracket): number {
-    const at = (this.names.get(BRACKET)?.last()?.key ?? -1) + 1;
+    const at = (this.#names.get(BRACKET)?.last()?.key ?? -1) + 1;
     return this.insert(after, { writer: BRACKET, at, size: 0, bracket });
   }
   /** Adds tokens that a repair made up. */
   insertRepair(after: number | null, hidden: readonly Piece[]): number {
     const size = piecesSize(hidden);
-    const at = this.repairs;
+    const at = this.#repairs;
     return this.insert(after, { writer: REPAIR, at, size, hidden });
   }
   /** Takes spans out and puts them back after the one at `after`, in order. Returns their new ranks. */
@@ -442,7 +442,7 @@ export class Weave {
       size: size - offset,
       hidden: hidden && slicePieces(hidden, offset, size),
     };
-    const next = must(this.cut(rank, size, [offset])[0]);
+    const next = must(this.#cut(rank, size, [offset])[0]);
     this.put(next, span(right));
     this.put(rank, {
       ...value,
@@ -495,7 +495,7 @@ export class Weave {
       const own = mergeRanges(parts);
       const cuts = new Set([0, ...own.flat(), size]);
       const ends = [...cuts].slice(1);
-      const more = [key, ...this.cut(key, size, ends.slice(0, -1))];
+      const more = [key, ...this.#cut(key, size, ends.slice(0, -1))];
       let from = 0;
       let next = 0;
       for (let i = 0; i < ends.length; i += 1) {
@@ -517,7 +517,7 @@ export class Weave {
         from = to;
       }
     }
-    this.setAll(spans, names);
+    this.#setAll(spans, names);
     return ranks;
   }
   /** Joins the spans at some ranks, which are in order, with neighbors that nothing tells apart from them. */
@@ -558,10 +558,10 @@ export class Weave {
         names.push([each, undefined]);
       }
     }
-    this.setAll(out, names);
+    this.#setAll(out, names);
   }
   /** Sets or removes spans at some ranks, which are in order. */
-  private setAll(
+  #setAll(
     spans: ReadonlyArray<Setting<Span>>,
     renamed: readonly Renamed[]
   ): void {
@@ -570,7 +570,7 @@ export class Weave {
       if (!names.has(writer)) names.set(writer, []);
       must(names.get(writer)).push([at, rank]);
     }
-    for (const [writer, list] of names) this.namesOf(writer).setAll(list);
+    for (const [writer, list] of names) this.#namesOf(writer).setAll(list);
     for (const [rank, value] of spans) {
       if (value && isOwed(value)) this.debts.set(rank, true);
       else if (this.debts.size) this.debts.delete(rank);
@@ -580,15 +580,15 @@ export class Weave {
   /** Gives spans their content while the document does not have it. Nothing else about them changes. */
   fill(spans: ReadonlyArray<Setting<Span>>): void {
     this.spans.setAll(spans);
-    this.last = null;
+    this.#last = null;
   }
   /** The names of a writer in a copy that this weave may change. */
-  private namesOf(writer: string): Sorted<number> {
-    let names = this.names.get(writer);
-    if (!names || !this.mine.has(writer)) {
+  #namesOf(writer: string): Sorted<number> {
+    let names = this.#names.get(writer);
+    if (!names || !this.#mine.has(writer)) {
       names = names?.fork() ?? new Sorted(() => 0);
-      this.names.set(writer, names);
-      this.mine.add(writer);
+      this.#names.set(writer, names);
+      this.#mine.add(writer);
     }
     return names;
   }

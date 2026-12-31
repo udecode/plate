@@ -5,6 +5,7 @@ import {
   RAW_SKIP_HTML_TAGS,
   scanHtmlTokens,
 } from './engine/write';
+import { createHtmlPlugin } from './plugin';
 import { HtmlLimitError, type HtmlTreeReader, sourceLocation } from './tree';
 import type { HtmlWarningDiagnostic } from './types';
 
@@ -401,3 +402,5 @@ export const readTree: HtmlTreeReader = (
     recovery: recovered,
   };
 };
+
+export const createDefaultHtmlPlugin = () => createHtmlPlugin(readTree, true);

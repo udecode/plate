@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useCallback, useEffect } from 'react';
 
 import {
   type Editor,
@@ -12,20 +12,41 @@ import {
   findCellSlotInGrid,
   resolveTableBlock,
 } from '../../../features/table/grid';
+import { type SlotProps, useOptionalEditor } from '../../../react';
 import {
   caretPointForKey,
+  getEditorEditable,
   preserveTableEditorFocus,
   readActiveTableSelection,
+  useTableEditableElement,
 } from './dom-utils';
 
 const DRAG_IGNORE_SELECTOR =
   '[data-table-resize-handle], [data-table-overlay], [data-table-column-handle], [data-table-extend-bar], [data-table-insert-line], .editor-row-drag-handle';
 const CELL_SELECTOR = 'td[data-editor-node-key], th[data-editor-node-key]';
 
-export function useTablePointerDragSelection(
+/** Selects cells while the pointer drags from one to another. Draws nothing. */
+export function TableCellDragSelection({
+  editor: slotEditor,
+  mounted,
+}: Partial<SlotProps> = {}): null {
+  const ctxEditor = useOptionalEditor();
+  const editor = slotEditor ?? ctxEditor;
+  const editableFromHook = useTableEditableElement(editor);
+  const resolveEditable = useCallback(
+    (): HTMLElement | null =>
+      mounted?.host ??
+      editableFromHook ??
+      (editor ? getEditorEditable(editor) : null),
+    [editableFromHook, editor, mounted]
+  );
+  useTablePointerDragSelection(editor, resolveEditable);
+  return null;
+}
+
+function useTablePointerDragSelection(
   editor: Editor | null,
-  resolveEditable: () => HTMLElement | null,
-  syncSelectionAttributes: () => boolean
+  resolveEditable: () => HTMLElement | null
 ): void {
   useEffect(() => {
     if (!editor) return undefined;
@@ -70,7 +91,6 @@ export function useTablePointerDragSelection(
         tags: ['table:selection'],
       });
       preserveTableEditorFocus(editor, root);
-      syncSelectionAttributes();
     };
 
     const finishDrag = (commit: boolean) => {
@@ -184,7 +204,6 @@ export function useTablePointerDragSelection(
             save: false,
             tags: ['table:selection'],
           });
-          syncSelectionAttributes();
         }
       }
 
@@ -205,5 +224,5 @@ export function useTablePointerDragSelection(
       editable.removeEventListener('mousedown', handleMouseDown);
       finishDrag(false);
     };
-  }, [editor, resolveEditable, syncSelectionAttributes]);
+  }, [editor, resolveEditable]);
 }

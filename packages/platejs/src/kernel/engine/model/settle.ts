@@ -139,10 +139,10 @@ function* touched(
 /** Writes down what settled operations say about shells, on top of what earlier checkpoints wrote. */
 class Facts {
   readonly facts: Map<string, Sorted<Fact>>;
-  private readonly mine = new Set<string>();
-  private readonly floor: Core;
+  readonly #mine = new Set<string>();
+  readonly #floor: Core;
   constructor(floor: Core) {
-    this.floor = floor;
+    this.#floor = floor;
     this.facts = new Map(floor.base.facts);
   }
   /** Notes what the document alone would not tell about a shell. `id` is that of its element while it shows. */
@@ -153,20 +153,20 @@ class Facts {
     claims = NONE,
     born?: Piece
   ): string {
-    const { floor } = this;
+    const floor = this.#floor;
     const line = lineAt(floor, root, token);
     const fact: Fact = {
       ...(id !== null && line !== id && { line }),
       ...factOf(floor, token, line, claims),
       ...(born && { born }),
     };
-    if (Object.keys(fact).length) this.of(token[0]).set(token[1], fact);
+    if (Object.keys(fact).length) this.#of(token[0]).set(token[1], fact);
     else this.forget(token);
     return line;
   }
   /** Notes the shells of a hidden element that an operation made or put together, and of those in it. */
   noteInside(root: RootId, writer: string, at: number, node: NodeJSON): void {
-    if (isText(node) || !recordAt(this.floor.ops, [writer, at])) return;
+    if (isText(node) || !recordAt(this.#floor.ops, [writer, at])) return;
     this.note(root, [writer, at], node.id);
     if (!isContainer(node)) return;
     eachChild(contentOf(node), 0, sizeOf(node) - 2, (child, start) =>
@@ -177,14 +177,14 @@ class Facts {
   forget([writer, at]: Token, size = 1): void {
     const list = this.facts.get(writer);
     for (let next = list?.floor(at + size - 1); next && next.key >= at;) {
-      this.of(writer).delete(next.key);
+      this.#of(writer).delete(next.key);
       next = must(this.facts.get(writer)).below(next.key);
     }
   }
-  private of(writer: string): Sorted<Fact> {
-    if (!this.mine.has(writer)) {
+  #of(writer: string): Sorted<Fact> {
+    if (!this.#mine.has(writer)) {
       this.facts.set(writer, this.facts.get(writer)?.fork() ?? ordered());
-      this.mine.add(writer);
+      this.#mine.add(writer);
     }
     return must(this.facts.get(writer));
   }
@@ -215,11 +215,11 @@ function* join(
  */
 class Settling {
   readonly weave: Weave;
-  private readonly floor: Core;
-  private readonly root: RootId;
-  private readonly facts: Facts;
+  readonly #floor: Core;
+  readonly #root: RootId;
+  readonly #facts: Facts;
   /** Operations of the suggestions that go on. */
-  private readonly waiting: Core['suggested'];
+  readonly #waiting: Core['suggested'];
   constructor(
     floor: Core,
     root: RootId,
@@ -227,15 +227,16 @@ class Settling {
     waiting: Core['suggested'],
     weave: Weave
   ) {
-    [this.floor, this.root, this.facts] = [floor, root, facts];
-    [this.waiting, this.weave] = [waiting, weave];
+    [this.#floor, this.#root, this.#facts] = [floor, root, facts];
+    [this.#waiting, this.weave] = [waiting, weave];
   }
   /** Settles what changed, and says what went and what is hidden now. */
   *run(
     runs: readonly TokenRun[],
     needed: readonly TokenRun[]
   ): Paced<{ gone: TokenRun[]; hidden: TokenRun[] }> {
-    const { weave, floor } = this;
+    const { weave } = this;
+    const floor = this.#floor;
     /** Where a move took something from or put it. An element there can end somewhere else since. */
     const ends = new Set<Pos>();
     for (const { key } of [...weave.brackets.from()]) {
@@ -248,8 +249,8 @@ class Settling {
       for (const { key } of weave.within(run)) found.add(key);
       yield;
     }
-    const old = floor.base.hidden[this.root] ?? [];
-    const before = floor.base.weaves[this.root];
+    const old = floor.base.hidden[this.#root] ?? [];
+    const before = floor.base.weaves[this.#root];
     for (const run of old) {
       for (const { key, value } of weave.within(run)) {
         const { writer, at, shown, hidden } = value;
@@ -266,11 +267,11 @@ class Settling {
     }
     const ranks: number[] = [];
     for (const rank of [...found].sort((a, b) => a - b)) {
-      ranks.push(...this.span(rank, named.has(rank)));
+      ranks.push(...this.#span(rank, named.has(rank)));
       yield;
     }
-    yield* this.around(runs, ends);
-    const gone = yield* this.drop(old, needed, ranks);
+    yield* this.#around(runs, ends);
+    const gone = yield* this.#drop(old, needed, ranks);
     yield* join(weave, ranks, floor.suggested);
     const hidden = new Map<number, TokenRun>();
     for (const run of [...old, ...runs]) {
@@ -287,12 +288,13 @@ class Settling {
    * Whoever can still edit knew that checkpoint and brings nothing back from it by name. Lone shells only go in pairs
    * that say nothing any more: all that is left of an element, or the two sides of a split that was joined again.
    */
-  private *drop(
+  *#drop(
     runs: readonly TokenRun[],
     needed: readonly TokenRun[],
     ranks: number[]
   ): Paced<TokenRun[]> {
-    const { weave, waiting } = this;
+    const { weave } = this;
+    const waiting = this.#waiting;
     const { spans } = weave;
     const kept = new Set<number>();
     for (const run of needed) {
@@ -327,7 +329,7 @@ class Settling {
     const gone: TokenRun[] = [];
     const remove = (rank: number): void => {
       const { writer, at, size } = must(spans.get(rank));
-      this.facts.forget([writer, at], size);
+      this.#facts.forget([writer, at], size);
       gone.push([writer, at, size]);
       ranks.push(spans.below(rank)?.key ?? rank);
       weave.remove(rank);
@@ -354,7 +356,7 @@ class Settling {
       if (
         left &&
         old.has(left.key) &&
-        isSpent(this.shell(left.value), this.shell(right))
+        isSpent(this.#shell(left.value), this.#shell(right))
       ) {
         remove(rank);
         remove(left.key);
@@ -364,11 +366,11 @@ class Settling {
     return gone;
   }
   /** A lone hidden shell as the repairs read it. */
-  private shell({ writer, at, hidden, gone }: Span): Item {
+  #shell({ writer, at, hidden, gone }: Span): Item {
     const token = [writer, at] as const;
     const [piece] = must(hidden) as [Piece];
     const joins = gone.flatMap((name) => {
-      const mate = mateOf(this.floor, name, token);
+      const mate = mateOf(this.#floor, name, token);
       return mate ? [[name, mate] as const] : [];
     });
     const kind = isOpen(piece) ? 'open' : 'close';
@@ -383,8 +385,9 @@ class Settling {
     };
   }
   /** Settles one span. In a hidden one, each lone shell gets a span of its own. */
-  private span(rank: number, isNamed: boolean): number[] {
-    const { weave, floor } = this;
+  #span(rank: number, isNamed: boolean): number[] {
+    const { weave } = this;
+    const floor = this.#floor;
     const value = must(weave.spans.get(rank));
     const { writer, forced } = value;
     if (writer === REPAIR) return [];
@@ -392,17 +395,17 @@ class Settling {
     if (value.shown) {
       const kept = keepsOf(floor.ops, value).length ? KEPT : NONE;
       // One that only shows because of a repair can still go.
-      const gone = forced ? this.named([writer, value.at], claims) : NONE;
+      const gone = forced ? this.#named([writer, value.at], claims) : NONE;
       weave.put(rank, { ...value, writes: NONE, gone, kept });
       return [rank];
     }
     // A repair can change attributes only while something shows.
     const hidden = value.refit
-      ? writtenOf(floor, this.root, { ...value, refit: null })
+      ? writtenOf(floor, this.#root, { ...value, refit: null })
       : must(value.hidden);
     if (value.refit) weave.put(rank, { ...value, hidden });
     const isWaiting = (at: number) =>
-      proposalAt(this.waiting, value.writer, at) !== null;
+      proposalAt(this.#waiting, value.writer, at) !== null;
     const out: number[] = [];
     let next = rank;
     let { at } = value;
@@ -417,31 +420,33 @@ class Settling {
       }
       const own = next;
       if (last < hidden.length) next = weave.split(own, size);
-      this.settle(own, claims, waits, isNamed);
+      this.#settle(own, claims, waits, isNamed);
       out.push(own);
       at += size;
     }
     return out;
   }
   /** Claims on a lone shell, each with the name of its operation. */
-  private named(token: Token, claims: readonly string[]): readonly string[] {
-    const isWaiting = proposalAt(this.waiting, ...token) !== null;
-    return isWaiting ? claims : namesOf(this.floor, claims, token);
+  #named(token: Token, claims: readonly string[]): readonly string[] {
+    const isWaiting = proposalAt(this.#waiting, ...token) !== null;
+    return isWaiting ? claims : namesOf(this.#floor, claims, token);
   }
-  private settle(
+  #settle(
     rank: number,
     claims: readonly string[],
     isWaiting: boolean,
     isNamed: boolean
   ): void {
-    const { weave, root, facts } = this;
+    const { weave } = this;
+    const root = this.#root;
+    const facts = this.#facts;
     const value = must(weave.spans.get(rank));
     const { writer, at } = value;
     const plain = { ...value, writes: NONE, kept: NONE };
     const [first] = must(value.hidden) as [Piece];
     if (isShell(first)) {
       const token = [writer, at] as const;
-      const gone = this.named(token, claims);
+      const gone = this.#named(token, claims);
       const line = facts.note(root, token, null, gone);
       const isWhole = isOpen(first) && first.open.id === line;
       const piece = isWhole ? { open: first.open } : { ...first, line };
@@ -457,8 +462,11 @@ class Settling {
     weave.put(rank, { ...plain, gone });
   }
   /** Notes the elements around each shell that came, went or changed hands, and around the ends of each move. */
-  private *around(runs: readonly TokenRun[], ends: Iterable<Pos>): Paced<void> {
-    const { weave, floor, root, facts } = this;
+  *#around(runs: readonly TokenRun[], ends: Iterable<Pos>): Paced<void> {
+    const { weave } = this;
+    const floor = this.#floor;
+    const root = this.#root;
+    const facts = this.#facts;
     const tree = rootOf(floor.doc, root);
     const done = new Set<number>();
     const visit = (pos: number) => {

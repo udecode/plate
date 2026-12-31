@@ -78,17 +78,17 @@ export class StoredLogError extends Error {
 
 /** The copy that decides: it numbers edits, refuses those that do not fit, and moves the horizon. */
 export class Authority {
-  private line: Timeline;
-  private readonly journal: Journal;
-  private readonly program: Program;
-  private readonly authorize: AuthorityOptions['authorize'];
-  private readonly slots;
-  private values;
+  #line: Timeline;
+  readonly #journal: Journal;
+  readonly #program: Program;
+  readonly #authorize: AuthorityOptions['authorize'];
+  readonly #slots;
+  #values;
   /** Events after the stored checkpoint, as every client gets them. */
-  private frames: Uint8Array[] = [];
-  private readonly cuts = new Cuts();
-  private sum: Sum;
-  private held: {
+  #frames: Uint8Array[] = [];
+  readonly #cuts = new Cuts();
+  #sum: Sum;
+  #held: {
     readonly horizon: number;
     readonly bytes: Uint8Array;
   } | null = null;
@@ -104,9 +104,9 @@ export class Authority {
   }: AuthorityOptions) {
     assertValidUnicode(room);
     const { program, g3 } = compileProgram(hooks);
-    this.program = program;
-    this.authorize = authorize;
-    ({ slots: this.slots, values: this.values } = fieldsOf(program));
+    this.#program = program;
+    this.#authorize = authorize;
+    ({ slots: this.#slots, values: this.#values } = fieldsOf(program));
     const options: JournalOptions = { store, holds: true, onLost };
     if (saved) {
       const read = Journal.read(g3, saved.head, saved.parts, options);
@@ -114,9 +114,9 @@ export class Authority {
       if (read.journal.identity.schema !== program.schema.id) {
         throw new BadBytesError('Another schema');
       }
-      ({ line: this.line, journal: this.journal } = read);
-      this.sum = sumOf(this.line.core);
-      this.replay(saved.log);
+      ({ line: this.#line, journal: this.#journal } = read);
+      this.#sum = sumOf(this.#line.core);
+      this.#replay(saved.log);
       return;
     }
     const [issue] = program.schema.validate(value);
@@ -124,72 +124,72 @@ export class Authority {
     let serial = 0;
     const seed = toG3Document(value, g3, () => `seed/${(serial += 1)}`);
     const core = coreOf(g3, seed);
-    this.line = new Timeline(core);
-    this.sum = sumOf(core);
+    this.#line = new Timeline(core);
+    this.#sum = sumOf(core);
     const identity: Identity = {
       room,
       schema: program.schema.id,
       epoch,
-      seed: this.sum,
+      seed: this.#sum,
     };
-    this.journal = Journal.of(identity, this.line.start, options);
-    for (const name of Object.keys(seed.roots)) this.nameRoot(name);
+    this.#journal = Journal.of(identity, this.#line.start, options);
+    for (const name of Object.keys(seed.roots)) this.#nameRoot(name);
   }
   get order(): number {
-    return this.line.order;
+    return this.#line.order;
   }
   get horizon(): number {
-    return this.line.horizon;
+    return this.#line.horizon;
   }
   get identity(): Identity {
-    return this.journal.identity;
+    return this.#journal.identity;
   }
   /** The place of the last checkpoint. The next one moves the horizon here. */
   get floor(): number {
-    return this.line.floor;
+    return this.#line.floor;
   }
   /**
    * Whether the last checkpoint is still being worked out, a part with each edit. Another one now would have to do the
    * rest at once.
    */
   get isSettling(): boolean {
-    return this.line.isBusy;
+    return this.#line.isBusy;
   }
   get doc(): Doc {
-    return this.wrap(this.line.core);
+    return this.#wrap(this.#line.core);
   }
   get proposedDoc(): Doc {
-    return this.wrap(withProposals(this.line.core));
+    return this.#wrap(withProposals(this.#line.core));
   }
   /** Records that name every writer and root so far, from the `from`th on. */
   names(from = 0): Held {
-    const { names } = this.journal;
+    const { names } = this.#journal;
     return new Held(
       names.added.slice(from).map((name) => F.nameFrame(name, names))
     );
   }
   endOf(writer: string): number {
-    return this.line.endOf(writer);
+    return this.#line.endOf(writer);
   }
-  private wrap(core: Core): Doc {
-    const { room, schema, epoch } = this.identity;
+  #wrap(core: Core): Doc {
+    const { room, epoch } = this.identity;
     return wrapDoc(indexed(core), {
       room,
-      schema,
+      schema: this.#program.schema,
       epoch,
       sessionPrefix: `room/${room}`,
     });
   }
-  private nameRoot(name: string): Uint8Array[] {
+  #nameRoot(name: string): Uint8Array[] {
     return name === 'main'
       ? []
-      : [this.journal.name(name), this.journal.name(`@${name}`)].filter(
+      : [this.#journal.name(name), this.#journal.name(`@${name}`)].filter(
           (record) => record !== null
         );
   }
   /** Gives a writer a number that stands for its name in every message. */
   name(name: string): Held {
-    const record = this.journal.name(name);
+    const record = this.#journal.name(name);
     return new Held(record ? [record] : []);
   }
   /**
@@ -201,7 +201,7 @@ export class Authority {
     held: readonly Held[],
     send: (messages: readonly Uint8Array[]) => void
   ): void {
-    const { journal } = this;
+    const journal = this.#journal;
     const open = () => {
       const all = Held.open(held);
       const messages: Uint8Array[] = [];
@@ -228,34 +228,34 @@ export class Authority {
    * Reads the rest of a stored log. A last record that ends too early was never sent, so it is dropped. Any other one
    * that does not fit is an error: this room has promised it to somebody.
    */
-  private replay(log: readonly Uint8Array[]): void {
+  #replay(log: readonly Uint8Array[]): void {
     const { horizon: from } = this;
     let whole = 0;
     for (const record of log) {
-      const event = this.stored(record, whole === log.length - 1);
+      const event = this.#stored(record, whole === log.length - 1);
       if (event === 'torn') break;
       whole += 1;
       if (!event || event.order <= from) continue;
       const { op, order, sum, horizon } = event;
-      if (op) this.line.apply(op);
-      else this.cuts.mark(whole, this.line.settle(horizon));
-      this.sum = this.line.check();
-      if (order !== this.order || sum !== this.sum) {
+      if (op) this.#line.apply(op);
+      else this.#cuts.mark(whole, this.#line.settle(horizon));
+      this.#sum = this.#line.check();
+      if (order !== this.order || sum !== this.#sum) {
         throw new StoredLogError(`Event ${order} of the stored log differs`);
       }
-      this.frames.push(record);
+      this.#frames.push(record);
     }
-    this.journal.resume(log, whole);
+    this.#journal.resume(log, whole);
   }
-  private stored(record: Uint8Array, isLast: boolean): F.Event | 'torn' | null {
+  #stored(record: Uint8Array, isLast: boolean): F.Event | 'torn' | null {
     const input = new In(record);
     try {
       const kind = input.u();
       if (kind === F.NAME) {
-        F.readName(input, this.journal.names);
+        F.readName(input, this.#journal.names);
         return null;
       }
-      const event = F.readEvent(kind, input, this.journal.names);
+      const event = F.readEvent(kind, input, this.#journal.names);
       if (input.more) throw new BadBytesError('More than one event');
       return event;
     } catch (error) {
@@ -268,18 +268,20 @@ export class Authority {
    * this until it returns false.
    */
   rest(pages = PAGES): boolean {
-    const { journal, line, cuts } = this;
+    const journal = this.#journal;
+    const line = this.#line;
+    const cuts = this.#cuts;
     const { horizon } = journal;
     journal.follow(line.start, cuts.now);
     const isMore = journal.step(pages);
     if (journal.horizon > horizon) {
-      this.frames = this.frames.slice(journal.horizon - horizon);
+      this.#frames = this.#frames.slice(journal.horizon - horizon);
     }
     return isMore;
   }
   /** Reads one edit from a client. The name of its writer comes from the connection. */
   read(input: In, writer: string): Op {
-    const { op } = takeIn(readOp(input, writer, this.journal.names, 0));
+    const { op } = takeIn(readOp(input, writer, this.#journal.names, 0));
     if (!op) throw new BadBytesError('Malformed edit');
     return op;
   }
@@ -290,8 +292,8 @@ export class Authority {
     if (clock !== this.endOf(writer)) {
       return { status: 'refused', code: 'out-of-order' };
     }
-    const { core } = this.line;
-    const op = this.line.brought(sent);
+    const { core } = this.#line;
+    const op = this.#line.brought(sent);
     let folded: Folded;
     try {
       admitOp(core, op);
@@ -305,51 +307,50 @@ export class Authority {
     }
     // An edit without acts only gives up its numbers, so there is nothing to allow.
     if (op.acts.length) {
-      const { program, slots, values } = this;
+      const program = this.#program;
+      const slots = this.#slots;
+      const values = this.#values;
       const change = changeFor(core, folded, op, 'remote');
-      const doc = this.wrap(folded.core);
+      const doc = this.#wrap(folded.core);
       const next = reduceFields(slots, values, change, doc);
       const code = program.admit(
-        stateOf(program, this.wrap(core), core.order, values),
+        stateOf(program, this.#wrap(core), core.order, values),
         stateOf(program, doc, folded.core.order, next),
         change
       );
       if (code !== null) return { status: 'refused', code };
-      if (this.authorize && !this.authorize(writer, change, doc)) {
+      if (this.#authorize && !this.#authorize(writer, change, doc)) {
         return { status: 'refused', code: 'unauthorized' };
       }
-      this.line.adopt(folded.core, op);
-      this.values = next;
-    } else this.line.adopt(folded.core, op);
-    return this.record(writer, op);
+      this.#line.adopt(folded.core, op);
+      this.#values = next;
+    } else this.#line.adopt(folded.core, op);
+    return this.#record(writer, op);
   }
-  private record(
-    writer: string,
-    op: Op
-  ): Extract<Verdict, { status: 'applied' }> {
+  #record(writer: string, op: Op): Extract<Verdict, { status: 'applied' }> {
     const names = op.acts.flatMap((act) =>
-      act.do === 'root' && act.children ? this.nameRoot(act.root) : []
+      act.do === 'root' && act.children ? this.#nameRoot(act.root) : []
     );
-    this.sum = this.line.check();
+    this.#sum = this.#line.check();
     const frame = F.opFrame(
       this.order,
-      this.sum,
+      this.#sum,
       writer,
       op,
-      this.journal.names
+      this.#journal.names
     );
-    this.push(frame);
+    this.#push(frame);
     this.rest();
     return {
       status: 'applied',
       seen: op.seen,
       frame: new Held([...names, frame]),
-      ack: new Held([...names, F.ackFrame(this.order, this.sum)]),
+      ack: new Held([...names, F.ackFrame(this.order, this.#sum)]),
     };
   }
-  private push(frame: Uint8Array): void {
-    this.frames.push(frame);
-    this.journal.append([frame]);
+  #push(frame: Uint8Array): void {
+    this.#frames.push(frame);
+    this.#journal.append([frame]);
   }
   /**
    * Takes a checkpoint and returns the message about it. It moves the horizon as far as that can go without a change to
@@ -357,43 +358,43 @@ export class Authority {
    */
   checkpoint(): Held {
     // On a copy, so a checkpoint counts as a whole or not at all.
-    const line = this.line.fork();
+    const line = this.#line.fork();
     const moved = line.settle(
       canSettle(line.core, line.trial) ? line.floor : line.horizon
     );
-    this.line = line;
-    this.sum = sumOf(line.core);
-    const frame = F.settleFrame(this.order, this.sum, this.horizon);
-    this.push(frame);
-    this.cuts.mark(this.journal.next, moved);
+    this.#line = line;
+    this.#sum = sumOf(line.core);
+    const frame = F.settleFrame(this.order, this.#sum, this.horizon);
+    this.#push(frame);
+    this.#cuts.mark(this.#journal.next, moved);
     this.rest();
     return new Held([frame]);
   }
   /** Events after the last one a client has, or null when it has to load the checkpoint first. */
   since(order: number, sum: Sum): Held | null {
-    const count = order - this.journal.horizon;
-    if (count < 0 || count > this.frames.length) return null;
-    const last = this.frames[count - 1];
+    const count = order - this.#journal.horizon;
+    if (count < 0 || count > this.#frames.length) return null;
+    const last = this.#frames[count - 1];
     if (last) {
       const input = new In(last);
       input.u();
       input.u();
       if (F.readSum(input) !== sum) return null;
     }
-    return new Held(this.frames.slice(count));
+    return new Held(this.#frames.slice(count));
   }
   /** The stored checkpoint and everything after it, for a client that starts from nothing. Changes nothing. */
   snapshot(): { readonly base: Held; readonly after: Held } {
-    const { journal } = this;
-    if (this.held?.horizon !== journal.horizon) {
-      this.held = {
+    const journal = this.#journal;
+    if (this.#held?.horizon !== journal.horizon) {
+      this.#held = {
         horizon: journal.horizon,
         bytes: bytesOf((out) => journal.writeParts(out.u(F.BASE))),
       };
     }
     return {
-      base: new Held([this.held.bytes]),
-      after: new Held(this.frames),
+      base: new Held([this.#held.bytes]),
+      after: new Held(this.#frames),
     };
   }
 }

@@ -83,26 +83,25 @@ export function widened({ frame, from, to }: Window): Range {
   ];
 }
 export class Calm {
-  private run: { from: Pos; to: Pos; writer: string; next: number } | null =
-    null;
-  private readonly list: (from: Pos, to: Pos) => void;
+  #run: { from: Pos; to: Pos; writer: string; next: number } | null = null;
+  readonly #list: (from: Pos, to: Pos) => void;
   constructor(list: (from: Pos, to: Pos) => void) {
-    this.list = list;
+    this.#list = list;
   }
   add({ writer, at, size }: Span, [from, to]: Range, isText: boolean): void {
-    const { run } = this;
+    const run = this.#run;
     const follows = run?.writer === writer && run.next === at;
     if (!run || run.to !== from || !(follows || isText)) {
       this.end();
-      this.run = { from, to, writer, next: at + size };
+      this.#run = { from, to, writer, next: at + size };
       return;
     }
     run.to = to;
     if (follows) run.next += size;
   }
   end(): void {
-    if (this.run) this.list(this.run.from, this.run.to);
-    this.run = null;
+    if (this.#run) this.#list(this.#run.from, this.#run.to);
+    this.#run = null;
   }
 }
 export type Shown = Pick<Item, 'on' | 'by' | 'blind' | 'was' | 'news'>;

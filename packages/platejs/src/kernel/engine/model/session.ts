@@ -74,6 +74,8 @@ type Mutation = {
   meta?: UpdateMeta | undefined;
   /** What came from the room, for a commit of origin `remote`. */
   arrived?: readonly Arrival[];
+  /** The elements that differ, when the rules have asked for them. */
+  dirty?: readonly NodeKey[] | undefined;
 };
 type Observer = (
   receipt: Receipt,
@@ -502,7 +504,8 @@ export class Session implements DocumentSession {
   }
   connect(room: string) {
     this.room = room;
-    this.state = this.read(this.engine);
+    this.#docs = new WeakMap();
+    this.state = this.#read(this.engine);
   }
   clock = 0;
   seen: number | undefined;
@@ -516,12 +519,14 @@ export class Session implements DocumentSession {
   readonly observers = new Set<Observer>();
   /** Histories. They have to outlast the edits that they name. */
   readonly keepers = new Set<Keeper>();
-  private readonly listeners = new Set<(receipt: Receipt) => void>();
-  private readonly journal: Receipt[] = [];
-  private slots = new Map<symbol, CapabilitySlot<unknown>>();
-  private values = new Map<symbol, unknown>();
-  private active: Transaction | undefined;
-  private running = false;
+  readonly #listeners = new Set<(receipt: Receipt) => void>();
+  readonly #journal: Receipt[] = [];
+  /** One document for each frame, so an edit that changes no text or element leaves the same document. */
+  #docs = new WeakMap<Indexed, Doc>();
+  #slots = new Map<symbol, CapabilitySlot<unknown>>();
+  #values = new Map<symbol, unknown>();
+  #active: Transaction | undefined;
+  #running = false;
 
   constructor(
     program: Program,
@@ -544,34 +549,39 @@ export class Session implements DocumentSession {
       toG3Document(initial, g3, () => `seed/${(seq += 1)}`)
     );
     assertValidSelection(this.engine.doc, selection);
-    this.program = this.configureFields(compiled);
+    this.program = this.#configureFields(compiled);
     this.state = stateOf(
       compiled,
       this.wrap(this.engine),
       0,
-      this.values,
+      this.#values,
       snapshot(selection)
     );
   }
 
-  private configureFields(program: Program) {
-    ({ slots: this.slots, values: this.values } = fieldsOf(
+  #configureFields(program: Program) {
+    ({ slots: this.#slots, values: this.#values } = fieldsOf(
       program,
-      this.values
+      this.#values
     ));
     return program;
   }
 
   wrap(core: Indexed) {
-    return wrapDoc(core, {
-      room: this.room,
-      epoch: this.epoch,
-      schema: this.program.schema.id,
-      sessionPrefix: this.id,
-    });
+    let doc = this.#docs.get(core);
+    if (!doc) {
+      doc = wrapDoc(core, {
+        room: this.room,
+        epoch: this.epoch,
+        schema: this.program.schema,
+        sessionPrefix: this.id,
+      });
+      this.#docs.set(core, doc);
+    }
+    return doc;
   }
 
-  private read(
+  #read(
     core: Indexed,
     selection = this.state.selection,
     storedMarks = this.state.storedMarks
@@ -580,7 +590,7 @@ export class Session implements DocumentSession {
       this.program,
       this.wrap(core),
       this.state.version,
-      this.values,
+      this.#values,
       selection,
       storedMarks
     );
@@ -588,7 +598,7 @@ export class Session implements DocumentSession {
 
   reconfigure(program: Program) {
     const { program: compiled, g3 } = compileProgram(program);
-    this.program = this.configureFields(compiled);
+    this.program = this.#configureFields(compiled);
     const { engine } = this;
     this.engine =
       'core' in engine
@@ -603,22 +613,22 @@ export class Session implements DocumentSession {
   destroy() {
     this.detached = true;
     this.destroyed = true;
-    this.listeners.clear();
+    this.#listeners.clear();
     this.opListeners.clear();
     this.observers.clear();
     this.keepers.clear();
     this.changes.length = 0;
-    this.journal.length = 0;
-    this.values = new Map();
-    this.slots.clear();
+    this.#journal.length = 0;
+    this.#values = new Map();
+    this.#slots.clear();
   }
   subscribe(listener: (r: Receipt) => void, since?: number) {
     if (since !== undefined) {
-      for (const r of this.journal) if (r.after.version > since) listener(r);
+      for (const r of this.#journal) if (r.after.version > since) listener(r);
     }
-    this.listeners.add(listener);
+    this.#listeners.add(listener);
     return () => {
-      this.listeners.delete(listener);
+      this.#listeners.delete(listener);
     };
   }
 
@@ -652,10 +662,10 @@ export class Session implements DocumentSession {
     const changes = once(() =>
       Object.freeze(isRemote ? arrived.map((each) => each.change()) : [change])
     );
-    let { values } = this;
-    if (this.slots.size) {
+    let values = this.#values;
+    if (this.#slots.size) {
       for (const each of arrived.length ? changes() : [change]) {
-        values = reduceFields(this.slots, values, each, doc);
+        values = reduceFields(this.#slots, values, each, doc);
       }
     }
     const after = stateOf(
@@ -669,7 +679,9 @@ export class Session implements DocumentSession {
     const refusal = isRemote ? null : this.program.admit(before, after, change);
     if (refusal !== null) refuse(refusal);
     const previous = this.engine;
-    const dirty = once(() => dirtyKeys(previous.doc, m.frame.doc, this.id));
+    const dirty = once(
+      () => m.dirty ?? dirtyKeys(previous.doc, m.frame.doc, this.id)
+    );
     const receipt: Receipt = Object.freeze({
       after,
       before,
@@ -687,7 +699,7 @@ export class Session implements DocumentSession {
     });
     if (dry) return receipt;
     this.engine = m.frame;
-    this.values = values;
+    this.#values = values;
     this.state = after;
     if (!isRemote) this.clock += m.size ?? m.op?.size ?? 0;
     if (m.size && !m.op) {
@@ -698,15 +710,15 @@ export class Session implements DocumentSession {
         ...(m.plans && { plans: m.plans }),
       });
     }
-    this.journal.push(receipt);
-    if (this.journal.length > 128) this.journal.shift();
+    this.#journal.push(receipt);
+    if (this.#journal.length > 128) this.#journal.shift();
     if (m.op || m.size || (m.effects?.length && !isRemote)) {
       for (const observe of this.observers) observe(receipt, m.meta, previous);
       if (m.op) for (const observe of this.opListeners) observe(m.op);
     }
-    this.running = false;
+    this.#running = false;
     this.program.after(receipt);
-    for (const listener of [...this.listeners]) listener(receipt);
+    for (const listener of [...this.#listeners]) listener(receipt);
     return receipt;
   }
 
@@ -714,7 +726,7 @@ export class Session implements DocumentSession {
     return this.execute(run, undefined, true).status !== 'refused';
   }
   update<T>(run: (tx: Transaction) => T, meta?: UpdateMeta): Result<T> {
-    if (this.active) return { status: 'unchanged', value: run(this.active) };
+    if (this.#active) return { status: 'unchanged', value: run(this.#active) };
     return this.execute(run, meta, false);
   }
 
@@ -724,7 +736,8 @@ export class Session implements DocumentSession {
     dry = false,
     suggest?: Suggestion
   ): Result<T> {
-    const { active: outer, running } = this;
+    const outer = this.#active;
+    const running = this.#running;
     if (this.destroyed || this.detached || (running && !dry)) {
       return {
         status: 'refused',
@@ -732,41 +745,26 @@ export class Session implements DocumentSession {
         blockers: [],
       };
     }
-    this.running = true;
+    this.#running = true;
     try {
       const base = this.engine;
       const view = suggest?.view ?? base;
-      const start = view === base ? this.state : this.read(view);
+      const start = view === base ? this.state : this.#read(view);
       let state = start;
       const author = view.begin(
         idOf(this.writer, this.clock + (suggest ? 1 : 0)),
         this.seen ?? base.order,
         suggest
       );
-      const dirty = new Set<NodeKey>();
       const steps: Step[] = [];
       const inverse: Step[] = [];
       const effects: Array<{ key: string; value: Json }> = [];
       let marks = start.storedMarks;
       let { selection } = start;
       const refresh = () => {
-        state = this.read(author.frame, selection, marks);
+        state = this.#read(author.frame, selection, marks);
       };
-      const touch = (edit: Step, { doc } = state) => {
-        const ends =
-          'at' in edit
-            ? [edit.at]
-            : 'range' in edit
-              ? [edit.range.anchor, edit.range.focus]
-              : [];
-        for (const end of ends) {
-          for (const { key } of doc.resolve(end)) dirty.add(key);
-        }
-      };
-      const lower = (edit: Step) => {
-        touch(edit);
-        return author.lower(edit);
-      };
+      const lower = (edit: Step) => author.lower(edit);
       const apply = (tr: Lowered) => {
         if (tr.selection !== undefined) ({ selection } = tr);
         selection = mapSelection(selection, author.frame, author.apply(tr));
@@ -805,18 +803,25 @@ export class Session implements DocumentSession {
       };
       const builder: Batch = { lower, apply, collect, steps };
       batches.set(tx, builder);
-      this.active = tx;
+      this.#active = tx;
       this.program.before(tx);
       const value = run(tx);
       batches.delete(tx);
-      this.active = undefined;
+      this.#active = undefined;
       if (!steps.length && !effects.length && marks === start.storedMarks) {
         return { status: 'unchanged', value };
       }
+      let dirty: readonly NodeKey[] | undefined;
+      let read = view.doc;
       for (let pass = 0; ; pass++) {
         const count = steps.length;
         for (const rule of start.schema.rules) {
-          for (const fix of rule.check(start.doc, state.doc, [...dirty])) {
+          // What one rule fixes is a change for the next one.
+          if (read !== author.frame.doc) {
+            read = author.frame.doc;
+            dirty = dirtyKeys(view.doc, read, this.id);
+          }
+          for (const fix of rule.check(start.doc, state.doc, dirty ?? [])) {
             tx.step(fix);
           }
         }
@@ -830,9 +835,8 @@ export class Session implements DocumentSession {
       } else selection = mapSelection(selection, author.frame, made.frame);
       const repaired = { steps: [] as Step[], inverse: [] as Step[] };
       for (const each of 'repairs' in made ? made.repairs : []) {
-        const old = this.read(each.was);
+        const old = this.#read(each.was);
         for (const { edit, delta } of repairSteps(each)) {
-          touch(edit, old);
           repaired.steps.push(edit);
           repaired.inverse.unshift(inverseOf(edit, old, delta));
         }
@@ -840,6 +844,7 @@ export class Session implements DocumentSession {
       const receipt = this.publish(
         {
           ...made,
+          ...(view === base && read === made.frame.doc && { dirty }),
           origin: suggest ? 'review' : 'user',
           steps,
           plans: builder.plans,
@@ -856,9 +861,9 @@ export class Session implements DocumentSession {
     } catch (error) {
       return toRefusal(error);
     } finally {
-      if (this.active) batches.delete(this.active);
-      this.active = outer;
-      this.running = running;
+      if (this.#active) batches.delete(this.#active);
+      this.#active = outer;
+      this.#running = running;
     }
   }
 }

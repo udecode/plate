@@ -64,7 +64,6 @@ import {
   UnderlinePlugin,
   underlineToggle,
 } from 'platejs';
-import { AuthoredPlugin, authoredView } from 'platejs/authored';
 import { focusEditor, getEditableElement, resolveDOMNode } from 'platejs/dom';
 import { isLocked, LockPlugin } from 'platejs/lock';
 import {
@@ -2449,12 +2448,15 @@ function ActiveTableSurfaceView({
               openRowMenu(event.currentTarget);
             }}
             onDragStart={(event) => {
-              if (hasPlugin(editor, AuthoredPlugin)) {
-                const { mode } = authoredView(editor);
-                if (mode === 'accepted' || mode === 'original') {
-                  event.preventDefault();
-                  return;
-                }
+              const readAuthoredView = facet(editor, contributionFacet).find(
+                (entry) => entry.id === 'authored.view'
+              )?.value as
+                | ((editor: Editor) => { readonly mode?: string })
+                | undefined;
+              const authoredMode = readAuthoredView?.(editor)?.mode;
+              if (authoredMode === 'accepted' || authoredMode === 'original') {
+                event.preventDefault();
+                return;
               }
               startTableRowDrag(editor, event, activeRowKey, activeRowElement);
             }}

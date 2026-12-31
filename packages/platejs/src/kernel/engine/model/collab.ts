@@ -146,6 +146,7 @@ export function openAuthority(
   const wrap = (core: Core) =>
     wrapDoc(indexed(core), {
       ...identity,
+      schema: program.schema,
       sessionPrefix: `authority/${room}`,
     });
   const { slots, values: initial } = fieldsOf(program);
@@ -465,7 +466,7 @@ export function connectReplica(
         if (isHidden(next, op)) hidden.push(update);
       }
       if (echoed && !dropped.length) next = rec.core;
-      if (snapshot) keepBlocks(rec.core.doc, next.doc);
+      keepBlocks(rec.core.doc, next.doc);
       const prior = {
         confirmed,
         seen: rec.seen,

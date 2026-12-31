@@ -1,3 +1,4 @@
+import { createHtmlPlugin } from './plugin';
 import type { HtmlTreeReader } from './tree';
 
 export const isServerParser = false;
@@ -44,3 +45,5 @@ export const readTree: HtmlTreeReader = (source, kind) => {
   page.body.replaceChildren(template.content);
   return { document: page };
 };
+
+export const createDefaultHtmlPlugin = () => createHtmlPlugin(readTree, false);

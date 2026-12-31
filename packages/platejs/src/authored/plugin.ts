@@ -21,7 +21,7 @@ import {
 import { suggestions } from './draw';
 import { hydrateReviewProposals, REVIEW_PROPOSALS } from './hydrate-review';
 import { closeDesk, deskOf, ledgerOf, openDeskOf } from './ledger';
-import { KEY, VIEW } from './reading';
+import { authoredView, KEY, VIEW } from './reading';
 import { authoredThreadRange, exportThreads } from './threads';
 
 /** Configuration options for `AuthoredPlugin`. */
@@ -75,6 +75,7 @@ export const AuthoredPlugin = definePlugin({
     }),
     provide(decorationFacet, suggestions),
     provide(contributionFacet, { id: 'authored.changes', value: review }),
+    provide(contributionFacet, { id: 'authored.view', value: authoredView }),
     provide(contributionFacet, {
       id: 'core.exportValue',
       value: exportThreads,

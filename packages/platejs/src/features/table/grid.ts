@@ -1,9 +1,12 @@
 import {
   type Block,
   chainAt,
+  type Doc,
+  type ElementNode,
   elementOf,
   findAbove,
   isElementNode,
+  type NodeJSON,
   type NodeKey,
   point,
   rangeOf,
@@ -28,24 +31,133 @@ export interface TableCellSlot {
   readonly rowSpan: number;
 }
 
-/** Opens Wave 1's live kernel `Grid` directly over `doc` for `tableKey`. */
-export function openTableGrid(reader: Reader, tableKey: NodeKey): Grid | null {
-  const state = stateOf(reader);
-  const entry = state.doc.node(tableKey);
-  if (!entry || !isElementNode(entry.value) || entry.value.type !== 'table') {
-    return null;
-  }
-  const { cellType, rowType } = inferTableRowAndCellTypes(entry.value);
-  try {
-    return readGrid(state.doc, tableKey, {
-      cells: ['tableCell', 'td', 'th', 'tableHeader'],
-      empty: () => createEmptyCell('', cellType),
-      row: rowType,
-    });
-  } catch {
-    return null;
-  }
+/** Where the cells of a table are. All that reading a selection needs. */
+export type TableCells = Pick<Grid, 'cell' | 'columns' | 'rows'>;
+
+/** Reads something about a table once for each state of the document. */
+function perTable<T>(read: (doc: Doc, tableKey: NodeKey) => T | null) {
+  const states = new WeakMap<Doc, Map<NodeKey, T | null>>();
+  return (doc: Doc, tableKey: NodeKey): T | null => {
+    let known = states.get(doc);
+    if (!known) {
+      known = new Map();
+      states.set(doc, known);
+    }
+    let found = known.get(tableKey);
+    if (found === undefined) {
+      found = read(doc, tableKey);
+      known.set(tableKey, found);
+    }
+    return found;
+  };
 }
+
+const tableAt = (doc: Doc, tableKey: NodeKey) => {
+  const found = doc.node(tableKey);
+  return found && isElementNode(found.value) && found.value.type === 'table'
+    ? { at: found.at, node: found.value }
+    : null;
+};
+
+/** The kernel `Grid` of a table in one state of the document. */
+export const readTableGrid =
+  /*#__PURE__*/
+  perTable<Grid>((doc, tableKey) => {
+    const table = tableAt(doc, tableKey);
+    if (!table) return null;
+    const { cellType, rowType } = inferTableRowAndCellTypes(table.node);
+    try {
+      return readGrid(doc, tableKey, {
+        cells: ['tableCell', 'td', 'th', 'tableHeader'],
+        empty: () => createEmptyCell('', cellType),
+        row: rowType,
+      });
+    } catch {
+      // It has something else than rows of cells in it.
+      return null;
+    }
+  });
+
+/** Opens the live kernel `Grid` of a table in the current state. */
+export const openTableGrid = (reader: Reader, tableKey: NodeKey): Grid | null =>
+  readTableGrid(stateOf(reader).doc, tableKey);
+
+const plainRows = new WeakSet<NodeJSON>();
+const isPlainCell = (node: NodeJSON) =>
+  isElementNode(node) &&
+  (node.type === 'tableCell' ||
+    node.type === 'td' ||
+    node.type === 'th' ||
+    node.type === 'tableHeader') &&
+  (node.colSpan ?? node.colspan ?? 1) === 1 &&
+  (node.rowSpan ?? node.rowspan ?? 1) === 1;
+/** A row of single cells. An edit leaves the other rows of its table as they were, so only the edited one is read again. */
+const isPlainRow = (row: NodeJSON): row is ElementNode => {
+  if (plainRows.has(row)) return true;
+  if (!isElementNode(row) || !row.children.every(isPlainCell)) return false;
+  plainRows.add(row);
+  return true;
+};
+
+const plainCells = new WeakMap<
+  TableCells,
+  (key: NodeKey) => TableCellSlot | null
+>();
+const readTableCells =
+  /*#__PURE__*/
+  perTable<TableCells>((doc, tableKey) => {
+    const table = tableAt(doc, tableKey);
+    if (!table) return null;
+    const { at, node } = table;
+    const rows = node.children;
+    const [first] = rows;
+    const path = doc.path(at)?.path;
+    if (
+      !path ||
+      !first ||
+      !isElementNode(first) ||
+      !first.children.length ||
+      !rows.every(
+        (row) =>
+          isPlainRow(row) &&
+          row.type === first.type &&
+          row.children.length === first.children.length
+      )
+    ) {
+      return readTableGrid(doc, tableKey);
+    }
+    // Every cell is its row and its place in it, so no grid has to be laid out.
+    const columns = first.children.length;
+    const cells: TableCells = {
+      cell(row, column) {
+        const start = doc.point([...path, row, column], 0, at.root);
+        const key =
+          start &&
+          doc.resolve({ ...start, pos: start.pos + 1 })[path.length + 1]?.key;
+        return key ? { colSpan: 1, column, key, row, rowSpan: 1 } : null;
+      },
+      columns,
+      rows: rows.length,
+    };
+    plainCells.set(cells, (key) => {
+      const cell = doc.node(key);
+      if (!cell || cell.at.root !== at.root) return null;
+      const place = doc.path(cell.at)?.path;
+      const row = place?.[path.length];
+      const col = place?.[path.length + 1];
+      if (row === undefined || col === undefined) return null;
+      return cells.cell(row, col)?.key === key
+        ? { col, colSpan: 1, key, row, rowSpan: 1 }
+        : null;
+    });
+    return cells;
+  });
+
+/** Where the cells of a table are in the current state. Reads only the rows that changed when the table has no spans. */
+export const openTableCells = (
+  reader: Reader,
+  tableKey: NodeKey
+): TableCells | null => readTableCells(stateOf(reader).doc, tableKey);
 
 /** Resolves the enclosing `table` block for a target `NodeKey`, `Span`, or current selection. */
 export function resolveTableBlock(
@@ -127,31 +239,35 @@ export function resolveCellBlock(
   return above ? (above as Block & Readonly<{ node: TableCellElement }>) : null;
 }
 
+const cellSlots = new WeakMap<
+  TableCells,
+  ReadonlyMap<NodeKey, TableCellSlot>
+>();
 /** Looks up a cell's live `(row, col, rowSpan, colSpan)` slot in `grid` by `cellKey`. */
 export function findCellSlotInGrid(
-  grid: Grid,
+  grid: TableCells,
   cellKey: NodeKey
 ): TableCellSlot | null {
-  for (let r = 0; r < grid.rows; r += 1) {
-    for (let c = 0; c < grid.columns; c += 1) {
-      const cell = grid.cell(r, c);
-      if (cell && cell.key === cellKey && cell.row === r && cell.column === c) {
-        return {
-          col: cell.column,
-          colSpan: cell.colSpan,
-          key: cell.key,
-          row: cell.row,
-          rowSpan: cell.rowSpan,
-        };
-      }
-    }
+  const find = plainCells.get(grid);
+  if (find) return find(cellKey);
+  let slots = cellSlots.get(grid);
+  if (!slots) {
+    const all = collectGridCellsInRect(
+      grid,
+      0,
+      grid.rows - 1,
+      0,
+      grid.columns - 1
+    );
+    slots = new Map(all.map((slot) => [slot.key, slot]));
+    cellSlots.set(grid, slots);
   }
-  return null;
+  return slots.get(cellKey) ?? null;
 }
 
 /** Expands a rectangular grid range until no spanned cell crosses its boundary. */
 export function uncrossedGridRect(
-  grid: Grid,
+  grid: TableCells,
   startRow: number,
   endRow: number,
   startCol: number,
@@ -166,6 +282,7 @@ export function uncrossedGridRect(
   let maxRow = Math.min(grid.rows - 1, endRow);
   let minCol = Math.max(0, startCol);
   let maxCol = Math.min(grid.columns - 1, endCol);
+  if (plainCells.has(grid)) return { maxCol, maxRow, minCol, minRow };
   for (let grown = true; grown;) {
     grown = false;
     for (let r = minRow; r <= maxRow; r += 1) {
@@ -196,7 +313,7 @@ export function uncrossedGridRect(
 
 /** Collects unique cell slots inside an inclusive rectangular grid range in document order. */
 export function collectGridCellsInRect(
-  grid: Grid,
+  grid: TableCells,
   minRow: number,
   maxRow: number,
   minCol: number,

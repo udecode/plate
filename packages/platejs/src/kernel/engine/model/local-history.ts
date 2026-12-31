@@ -211,7 +211,11 @@ function unique(base: Local, back: ReadonlyArray<[string, Segment]>): Local {
   return frame;
 }
 
-export function switchLocal(base: Local, items: Items, { ops, on }: Switch) {
+export function switchLocal(
+  base: Local,
+  items: Items,
+  { ops, on }: Switch
+): Local {
   let frame = base;
   for (const id of on ? ops : [...ops].reverse()) {
     const item = items.get(id);

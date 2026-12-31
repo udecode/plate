@@ -15,7 +15,7 @@ import { resolveCellBorders } from './borders';
 import {
   collectGridCellsInRect,
   findCellSlotInGrid,
-  openTableGrid,
+  openTableCells,
   resolveCellBlock,
   resolveTableBlock,
   tableAndCellAtPoint,
@@ -82,7 +82,7 @@ export function readTableSelectionInfo(reader: Reader): TableSelection | null {
   if (sel.kind === 'grid') {
     const tableBlock = elementOf(state, sel.table);
     if (!tableBlock || tableBlock.node.type !== 'table') return null;
-    const grid = openTableGrid(state, sel.table);
+    const grid = openTableCells(state, sel.table);
     if (!grid) return null;
     const a = findCellSlotInGrid(grid, sel.anchor);
     const b = findCellSlotInGrid(grid, sel.focus);
@@ -130,7 +130,7 @@ export function readTableSelectionInfo(reader: Reader): TableSelection | null {
     if (!startHit || !endHit || startHit.table.key !== endHit.table.key) {
       return null;
     }
-    const grid = openTableGrid(state, startHit.table.key);
+    const grid = openTableCells(state, startHit.table.key);
     if (!grid) return null;
     const a = findCellSlotInGrid(grid, startHit.cell.key);
     const b = findCellSlotInGrid(grid, endHit.cell.key);
@@ -171,7 +171,7 @@ export function readTableSelectionInfo(reader: Reader): TableSelection | null {
     }
     const tableBlock = resolveTableBlock(state, first);
     if (!tableBlock) return null;
-    const grid = openTableGrid(state, tableBlock.key);
+    const grid = openTableCells(state, tableBlock.key);
     if (!grid) return null;
     const pickedSlots = sel.keys
       .map((key) => findCellSlotInGrid(grid, key))
@@ -238,7 +238,7 @@ export function tableSelectionAt(
   }
   const tableBlock = resolveTableBlock(state, at);
   if (!tableBlock) return null;
-  const grid = openTableGrid(state, tableBlock.key);
+  const grid = openTableCells(state, tableBlock.key);
   if (!grid || grid.rows === 0 || grid.columns === 0) return null;
 
   const cellBlock = resolveCellBlock(state, at);
@@ -303,7 +303,7 @@ export function readTableCellInfo(
   if (!cellBlock) return null;
   const tableBlock = resolveTableBlock(editor, cellBlock.key);
   if (!tableBlock) return null;
-  const grid = openTableGrid(editor, tableBlock.key);
+  const grid = openTableCells(editor, tableBlock.key);
   if (!grid) return null;
   const slot = findCellSlotInGrid(grid, cellBlock.key);
   if (!slot) return null;
@@ -347,7 +347,7 @@ export function headerTarget(
   const sel = tableSelectionAt(reader, options.at);
   if (!sel) return null;
   const state = stateOf(reader);
-  const grid = openTableGrid(state, sel.tableKey);
+  const grid = openTableCells(state, sel.tableKey);
   if (!grid) return null;
   const scope = options.scope ?? 'row';
   if (scope === 'cell') {
@@ -389,7 +389,7 @@ export function sortableRows(
   const state = stateOf(reader);
   const tableBlock = elementOf(state, tableKey);
   if (!tableBlock || tableBlock.node.type !== 'table') return null;
-  const grid = openTableGrid(state, tableKey);
+  const grid = openTableCells(state, tableKey);
   if (!grid || grid.rows <= 1) return null;
   const col = colIndex ?? 0;
   if (col < 0 || col >= grid.columns) return null;
@@ -444,7 +444,7 @@ export function computeTableLockState(
 
   const rowIsLocked = (r: number): boolean => Boolean(rows[r]?.locked);
   const anyRowLocked = rows.some((r) => Boolean(r.locked));
-  const grid = openTableGrid(editor, sel.tableKey);
+  const grid = openTableCells(editor, sel.tableKey);
 
   const cellRowOf = (cellKey: NodeKey): number | null => {
     if (!grid) return null;
@@ -640,7 +640,7 @@ export function gridSelectionCellSpans(
   if (state.selection?.kind !== 'grid') return null;
   const sel = readTableSelectionInfo(state);
   if (!sel) return null;
-  const grid = openTableGrid(state, sel.tableKey);
+  const grid = openTableCells(state, sel.tableKey);
   if (!grid) return null;
   const slots = collectGridCellsInRect(
     grid,

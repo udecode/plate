@@ -77,48 +77,48 @@ const readList = (input: In, common: ReadonlyArray<readonly string[]>) => {
  */
 export class Shelf {
   readonly pages = new Map<number, Kept>();
-  private readonly proposals = new WeakMap<Proposal, Placed>();
+  readonly #proposals = new WeakMap<Proposal, Placed>();
   /** Pages of a store that no checkpoint uses. */
   readonly strays: number[] = [];
-  private next = 1;
-  private tops: readonly number[] = [];
-  private added: Part[] = [];
-  private records = Dictionary.empty<unknown>();
-  private readonly holds: boolean;
+  #next = 1;
+  #tops: readonly number[] = [];
+  #added: Part[] = [];
+  #records = Dictionary.empty<unknown>();
+  readonly #holds: boolean;
   /** `holds` keeps the bytes at hand, for a server that hands them to new clients. */
   constructor(holds: boolean) {
-    this.holds = holds;
+    this.#holds = holds;
   }
-  private known({ place }: Placed): number | null {
+  #known({ place }: Placed): number | null {
     return place?.shelf === this && this.pages.has(place.id) ? place.id : null;
   }
-  private *keep(
+  *#keep(
     page: Placed,
     kids: readonly number[],
     write: (out: Out) => void
   ): Paced<number> {
     const bytes = bytesOf(write);
-    const id = this.next;
-    this.next += 1;
+    const id = this.#next;
+    this.#next += 1;
     page.place = { shelf: this, id };
-    this.shelve(id, bytes, kids);
-    this.added.push([id, bytes]);
+    this.#shelve(id, bytes, kids);
+    this.#added.push([id, bytes]);
     yield;
     return id;
   }
-  private shelve(id: number, bytes: Uint8Array, kids: readonly number[]) {
-    this.pages.set(id, { bytes: this.holds ? bytes : null, kids, refs: 0 });
+  #shelve(id: number, bytes: Uint8Array, kids: readonly number[]) {
+    this.pages.set(id, { bytes: this.#holds ? bytes : null, kids, refs: 0 });
     for (const kid of kids) must(this.pages.get(kid)).refs += 1;
   }
-  private *tree(tree: Tree): Paced<number> {
-    const known = this.known(tree);
+  *#tree(tree: Tree): Paced<number> {
+    const known = this.#known(tree);
     if (known !== null) return known;
     const kids: number[] = [];
     if (tree.height) {
       for (const item of tree.items as readonly Tree[]) {
-        kids.push(yield* this.tree(item));
+        kids.push(yield* this.#tree(item));
       }
-      return yield* this.keep(tree, kids, (out) => {
+      return yield* this.#keep(tree, kids, (out) => {
         out.u(tree.height).u(kids.length);
         for (const id of kids) out.u(id);
       });
@@ -127,26 +127,26 @@ export class Shelf {
     for (const node of tree.items as readonly NodeJSON[]) {
       const content = keptContent(node);
       items.push(content ? [headOf(node)] : node);
-      if (content) kids.push(yield* this.tree(content));
+      if (content) kids.push(yield* this.#tree(content));
     }
-    return yield* this.keep(tree, kids, (out) => {
+    return yield* this.#keep(tree, kids, (out) => {
       out.u(0).u(items.length).json(items);
       for (const id of kids) out.u(id);
     });
   }
-  private *sorted<V>(
+  *#sorted<V>(
     top: Page<V>,
     write: (out: Out, value: V) => void
   ): Paced<number> {
-    const known = this.known(top);
+    const known = this.#known(top);
     if (known !== null) return known;
     const kids: number[] = [];
     if (top.height) {
       for (const item of top.items) {
-        kids.push(yield* this.sorted(item as Page<V>, write));
+        kids.push(yield* this.#sorted(item as Page<V>, write));
       }
     }
-    return yield* this.keep(top, kids, (out) => {
+    return yield* this.#keep(top, kids, (out) => {
       out.u(top.height).u(top.items.length);
       top.items.forEach((item, i) => {
         out.f(must(top.keys[i]));
@@ -171,9 +171,9 @@ export class Shelf {
     out.u(roots.length);
     for (const [name, tree] of roots) {
       out.s(name);
-      top(yield* this.tree(tree));
+      top(yield* this.#tree(tree));
       top(
-        yield* this.sorted(must(weaves[name]).spans.top, (page, value) =>
+        yield* this.#sorted(must(weaves[name]).spans.top, (page, value) =>
           writeSpan(page, value, names)
         )
       );
@@ -182,27 +182,27 @@ export class Shelf {
     out.u(lists.length);
     for (const [writer, list] of lists) {
       names.write(out, writer);
-      top(yield* this.sorted(list.top, json));
+      top(yield* this.#sorted(list.top, json));
     }
     for (const id in doc.records) {
-      if (this.records.get(id) !== doc.records[id]) {
-        this.records = this.records.with(id, doc.records[id]);
+      if (this.#records.get(id) !== doc.records[id]) {
+        this.#records = this.#records.with(id, doc.records[id]);
       }
     }
-    for (const [id] of this.records.all()) {
-      if (!(id in doc.records)) this.records = this.records.without(id);
+    for (const [id] of this.#records.all()) {
+      if (!(id in doc.records)) this.#records = this.#records.without(id);
     }
-    top(yield* this.sorted(this.records.pages.top, json));
-    top(yield* this.sorted(closed.pages.top, json));
+    top(yield* this.#sorted(this.#records.pages.top, json));
+    top(yield* this.#sorted(closed.pages.top, json));
     const waiting = [...proposals];
     out.u(waiting.length);
     for (const each of waiting) {
       const { id, author, parts } = each;
-      const at = this.proposals.get(each) ?? { place: null };
-      this.proposals.set(each, at);
+      const at = this.#proposals.get(each) ?? { place: null };
+      this.#proposals.set(each, at);
       top(
-        this.known(at) ??
-          (yield* this.keep(at, [], (page) =>
+        this.#known(at) ??
+          (yield* this.#keep(at, [], (page) =>
             page.json({ id, author, parts: parts.toArray() })
           ))
       );
@@ -211,21 +211,21 @@ export class Shelf {
   }
   /** The pages written since the last call. */
   take(): readonly Part[] {
-    const { added } = this;
-    this.added = [];
+    const added = this.#added;
+    this.#added = [];
     return added;
   }
   /** Lets go of the pages that only the last checkpoint had. */
   replace(ids: readonly number[]): readonly number[] {
     for (const id of ids) must(this.pages.get(id)).refs += 1;
     const dropped: number[] = [];
-    for (const id of this.tops) this.release(id, dropped);
-    this.tops = ids;
+    for (const id of this.#tops) this.#release(id, dropped);
+    this.#tops = ids;
     return dropped;
   }
   /** The pages of the last checkpoint. The next one can be half written already. */
   *held(
-    ids: readonly number[] = this.tops,
+    ids: readonly number[] = this.#tops,
     done = new Set<number>()
   ): Iterable<Part> {
     for (const id of ids) {
@@ -236,13 +236,13 @@ export class Shelf {
       yield* this.held(kids, done);
     }
   }
-  private release(id: number, dropped: number[]) {
+  #release(id: number, dropped: number[]) {
     const page = must(this.pages.get(id));
     page.refs -= 1;
     if (page.refs) return;
     this.pages.delete(id);
     dropped.push(id);
-    for (const kid of page.kids) this.release(kid, dropped);
+    for (const kid of page.kids) this.#release(kid, dropped);
   }
   /** Reads a checkpoint back. This shelf then goes on from its pages. */
   load(
@@ -268,9 +268,9 @@ export class Shelf {
         return kid;
       });
       known.set(id, found);
-      this.next = Math.max(this.next, id + 1);
+      this.#next = Math.max(this.#next, id + 1);
       found.place = { shelf: this, id };
-      this.shelve(id, part, kids);
+      this.#shelve(id, part, kids);
       return found;
     };
     const tree = (id: number): Tree =>
@@ -342,7 +342,7 @@ export class Shelf {
           )
         )
       );
-    this.records = dictionary<unknown>();
+    this.#records = dictionary<unknown>();
     const closed = dictionary<true>();
     const proposals: Proposal[] = [];
     for (let count = top.u(); count; count -= 1) {
@@ -361,18 +361,18 @@ export class Shelf {
         };
         return { proposal, place: null };
       });
-      this.proposals.set(held.proposal, held);
+      this.#proposals.set(held.proposal, held);
       proposals.push(held.proposal);
     }
     this.replace(tops);
     // Pages that nothing leads to come from a checkpoint that was never finished. Their numbers stay used.
     for (const id of bytes.keys()) {
-      this.next = Math.max(this.next, id + 1);
+      this.#next = Math.max(this.#next, id + 1);
       if (!this.pages.has(id)) this.strays.push(id);
     }
     const doc: Doc = Object.freeze({
       roots: Object.freeze(roots),
-      records: Object.freeze(Object.fromEntries(this.records.all())),
+      records: Object.freeze(Object.fromEntries(this.#records.all())),
     });
     return {
       doc,

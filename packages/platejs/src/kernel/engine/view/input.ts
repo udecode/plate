@@ -43,43 +43,43 @@ function remember(node: Node): () => void {
 
 export class Input {
   composing = false;
-  private readonly observer: MutationObserver;
-  private readonly touched = new Set<Line>();
-  private ending: ReturnType<typeof globalThis.setTimeout> | undefined;
-  private finalText = '';
+  readonly #observer: MutationObserver;
+  readonly #touched = new Set<Line>();
+  #ending: ReturnType<typeof globalThis.setTimeout> | undefined;
+  #finalText = '';
   /** Where the page writes the composed text, when starting it changed the page. */
-  private start: readonly [Node, number] | null = null;
-  private relocated = false;
+  #start: readonly [Node, number] | null = null;
+  #relocated = false;
   /**
    * What a composition writes over at the edge of a component. The browser can write it outside of the content, so the
    * page goes back to how it was, and the text goes in at the end. Undefined until the composition writes something.
    */
-  private over: Span | null | undefined;
-  private restores: Array<() => void> = [];
-  private group = 0;
+  #over: Span | null | undefined;
+  #restores: Array<() => void> = [];
+  #group = 0;
   /** Where a run of Shift+Up and Shift+Down started, so each line ends at the same place. */
-  private column: number | null = null;
-  private reading = false;
-  private suppress = false;
+  #column: number | null = null;
+  #reading = false;
+  #suppress = false;
   /** The browser announced an edit, so the next page change is its own. */
-  private asked = false;
-  private readonly view: View;
+  #asked = false;
+  readonly #view: View;
   constructor(view: View) {
-    this.view = view;
+    this.#view = view;
     const { host, signal, win } = view;
-    this.observer = new win.MutationObserver((records) => this.read(records));
-    this.watch();
+    this.#observer = new win.MutationObserver((records) => this.#read(records));
+    this.#watch();
     host.addEventListener(
       'compositionstart',
       (e) => {
         if (!view.owns(e) || view.readOnly) return;
-        globalThis.clearTimeout(this.ending);
-        this.ending = undefined;
+        globalThis.clearTimeout(this.#ending);
+        this.#ending = undefined;
         if (this.composing) return;
-        this.relocated = false;
-        this.finalText = '';
-        this.start = null;
-        this.over = undefined;
+        this.#relocated = false;
+        this.#finalText = '';
+        this.#start = null;
+        this.#over = undefined;
         if (!view.isWhole) {
           view.flush();
           this.boundary();
@@ -92,10 +92,10 @@ export class Input {
           ) {
             if (/android/i.test(view.win.navigator.userAgent)) {
               // An Android keyboard loses its text when the page changes under it, so the edit waits for the end.
-              this.relocated = true;
-            } else this.put({ kind: 'delete', backward: false }, range);
+              this.#relocated = true;
+            } else this.#put({ kind: 'delete', backward: false }, range);
             const { focusNode = null, focusOffset = 0 } = selection(host) ?? {};
-            this.start = focusNode && [focusNode, focusOffset];
+            this.#start = focusNode && [focusNode, focusOffset];
           }
         }
         this.composing = true;
@@ -107,14 +107,14 @@ export class Input {
       'compositionend',
       (e) => {
         if (!view.owns(e)) return;
-        this.finalText = e.data || this.finalText;
-        const { finalText } = this;
+        this.#finalText = e.data || this.#finalText;
+        const finalText = this.#finalText;
         // The browser wrote into a node that moved or never held text, so the text is inserted as if typed.
-        if (this.relocated || (this.composing && view.isWhole)) {
+        if (this.#relocated || (this.composing && view.isWhole)) {
           this.cancel();
           view.decorate();
           if (finalText && !(view.isWhole && view.isSet)) {
-            this.put({ kind: 'insert', text: finalText });
+            this.#put({ kind: 'insert', text: finalText });
           }
           return;
         }
@@ -123,7 +123,7 @@ export class Input {
           return;
         }
         // Korean syllables can restart in the same task while the IME still owns the leaf.
-        this.ending = globalThis.setTimeout(() => this.finish(), 0);
+        this.#ending = globalThis.setTimeout(() => this.finish(), 0);
       },
       { signal }
     );
@@ -154,7 +154,7 @@ export class Input {
       },
       { signal }
     );
-    host.addEventListener('beforeinput', (e) => this.before(e), { signal });
+    host.addEventListener('beforeinput', (e) => this.#before(e), { signal });
     host.addEventListener(
       'input',
       (e) => {
@@ -162,22 +162,22 @@ export class Input {
         if (
           !host.firstChild &&
           !this.composing &&
-          !this.suppress &&
+          !this.#suppress &&
           e instanceof win.InputEvent &&
           e.inputType === 'deleteContentBackward'
         ) {
-          this.discard();
-          this.put({ kind: 'delete', backward: true });
+          this.#discard();
+          this.#put({ kind: 'delete', backward: true });
           view.decorate();
           return;
         }
-        if (this.suppress) {
-          this.suppress = false;
-          this.discard();
+        if (this.#suppress) {
+          this.#suppress = false;
+          this.#discard();
           view.decorate();
         } else {
           this.drain();
-          this.correct(e);
+          this.#correct(e);
         }
       },
       { signal }
@@ -231,9 +231,9 @@ export class Input {
     }
   }
   /** Chromium counts from the text before the composition, so its caret can miss the end. */
-  private correct(e: Event) {
-    const sel = selection(this.view.host);
-    const [node, offset] = this.start ?? [];
+  #correct(e: Event) {
+    const sel = selection(this.#view.host);
+    const [node, offset] = this.#start ?? [];
     const data = 'data' in e && typeof e.data === 'string' ? e.data : '';
     if (
       !this.composing ||
@@ -246,95 +246,95 @@ export class Input {
     }
     const end = Number(offset) + data.length;
     if (sel.focusOffset !== end && node.nodeValue?.startsWith(data, offset)) {
-      writeSelection(this.view.host, [node, end]);
+      writeSelection(this.#view.host, [node, end]);
     }
   }
-  private get history() {
-    return `view-${this.view.id}-${this.group}`;
+  get #history() {
+    return `view-${this.#view.id}-${this.#group}`;
   }
   boundary() {
-    this.group += 1;
+    this.#group += 1;
   }
   /** Makes one edit where the selection is, or in place of a range. */
-  private put(intent: InputIntent, range?: Span) {
-    const { view } = this;
+  #put(intent: InputIntent, range?: Span) {
+    const view = this.#view;
     const at = range ?? (view.isWhole ? null : view.range);
-    view.change((tx) => view.put(tx, intent, at), this.history);
+    view.change((tx) => view.put(tx, intent, at), this.#history);
   }
-  private watch() {
-    if (this.view.signal.aborted) return;
-    this.observer.observe(this.view.host, {
+  #watch() {
+    if (this.#view.signal.aborted) return;
+    this.#observer.observe(this.#view.host, {
       characterData: true,
       childList: true,
       subtree: true,
     });
   }
   /** Drops pending page changes. The next draw puts those rows back. */
-  private discard() {
-    for (const { target } of this.observer.takeRecords()) {
-      this.view.renderer.changed(target);
+  #discard() {
+    for (const { target } of this.#observer.takeRecords()) {
+      this.#view.renderer.changed(target);
     }
   }
   silent(draw: () => void) {
-    this.discard();
-    this.observer.disconnect();
+    this.#discard();
+    this.#observer.disconnect();
     try {
       draw();
     } finally {
-      this.watch();
+      this.#watch();
     }
   }
   destroy() {
     this.cancel();
-    this.observer.disconnect();
+    this.#observer.disconnect();
   }
   relocate() {
     this.cancel();
-    this.relocated = true;
+    this.#relocated = true;
   }
   cancel() {
-    this.relocated = false;
-    globalThis.clearTimeout(this.ending);
-    this.ending = undefined;
+    this.#relocated = false;
+    globalThis.clearTimeout(this.#ending);
+    this.#ending = undefined;
     this.silent(() => {
-      for (const restore of this.restores.splice(0)) restore();
+      for (const restore of this.#restores.splice(0)) restore();
     });
-    this.over = null;
+    this.#over = null;
     this.composing = false;
-    this.touched.clear();
+    this.#touched.clear();
   }
   get changed() {
     this.drain();
-    return this.touched.size > 0;
+    return this.#touched.size > 0;
   }
   settle() {
-    if (this.ending !== undefined) this.finish();
+    if (this.#ending !== undefined) this.finish();
   }
   finish() {
-    globalThis.clearTimeout(this.ending);
-    this.ending = undefined;
+    globalThis.clearTimeout(this.#ending);
+    this.#ending = undefined;
     if (!this.composing) return;
     this.drain();
     this.composing = false;
-    this.commit();
+    this.#commit();
     this.boundary();
   }
   drain() {
-    if (!this.reading) this.read(this.observer.takeRecords());
+    if (!this.#reading) this.#read(this.#observer.takeRecords());
   }
-  private read(records: readonly MutationRecord[]) {
-    if (!records.length || this.reading) return;
-    const { renderer, host } = this.view;
+  #read(records: readonly MutationRecord[]) {
+    if (!records.length || this.#reading) return;
+    const { renderer, host } = this.#view;
     let dirty = false;
-    const foreign = (n: Node) => this.view.foreign(n);
+    const foreign = (n: Node) => this.#view.foreign(n);
     // A script that adds elements broke the page. Only the browser writes new ones as an edit.
     const broken =
       !this.composing &&
-      !this.asked &&
+      !this.#asked &&
       records.some((r) =>
         [...r.addedNodes].some((n) => n.nodeType === 1 && !foreign(n))
       );
-    this.asked = false;
+    this.#asked = false;
     for (const { target, addedNodes, removedNodes } of records) {
       if (
         (addedNodes.length || removedNodes.length) &&
@@ -345,24 +345,24 @@ export class Input {
       renderer.changed(target);
       if (
         (target === host &&
-          (this.view.hooks.viewport || !removedNodes.length)) ||
+          (this.#view.hooks.viewport || !removedNodes.length)) ||
         !host.contains(target) ||
-        this.view.foreign(target)
+        this.#view.foreign(target)
       ) {
         continue;
       }
       const line = renderer.lineOf(target);
       if (line) {
-        if (!broken) this.touched.add(line);
+        if (!broken) this.#touched.add(line);
       } else if (renderer.isInPortal(target)) continue;
       dirty = true;
     }
     if (this.composing || !dirty) return;
-    this.commit();
+    this.#commit();
   }
   /** Where a range of the drawn document is in the one being edited. What others put inside it stays. */
-  private follow(tx: Transaction, at: Span) {
-    const { view } = this;
+  #follow(tx: Transaction, at: Span) {
+    const view = this.#view;
     const { doc } = tx.state;
     const locate = (target: Span | Point) =>
       doc.locate(view.state.doc.anchor(target));
@@ -379,14 +379,15 @@ export class Input {
       first ?? locate(at.anchor).pieces[0] ?? tx.refuse('composition-context')
     );
   }
-  private commit() {
-    const { over, view } = this;
+  #commit() {
+    const over = this.#over;
+    const view = this.#view;
     const { renderer, root } = view;
     const sel = selection(view.host);
-    const lines = [...this.touched].sort((a, b) => b.start - a.start);
+    const lines = [...this.#touched].sort((a, b) => b.start - a.start);
     if (over) this.cancel();
-    this.touched.clear();
-    this.reading = true;
+    this.#touched.clear();
+    this.#reading = true;
     try {
       const written = (line: Line) => {
         const now = renderer.textOf(line);
@@ -404,27 +405,27 @@ export class Input {
         return [{ at, text: text.replaceAll('\uFFFC', '') }];
       };
       const edits = over
-        ? [{ at: over, text: this.finalText }]
+        ? [{ at: over, text: this.#finalText }]
         : lines.flatMap(written);
       const committed =
         edits.length > 0 &&
         view.change((tx) => {
           for (const { at, text } of edits) {
-            const now = view.isBehind ? this.follow(tx, at) : at;
+            const now = view.isBehind ? this.#follow(tx, at) : at;
             if (text) view.put(tx, { kind: 'insert', text }, now);
             else if (now.anchor.pos !== now.focus.pos) {
               view.put(tx, { kind: 'delete', backward: false }, now);
             }
           }
-        }, this.history);
+        }, this.#history);
       // The end of a composition also draws what waited for it.
       if (!committed) view.decorate();
     } finally {
-      this.reading = false;
+      this.#reading = false;
     }
   }
   key(e: KeyboardEvent, fromDocument = false) {
-    const v = this.view;
+    const v = this.#view;
     if (!fromDocument && !v.owns(e)) return;
     if (
       e.defaultPrevented ||
@@ -442,7 +443,7 @@ export class Input {
     v.flush(true);
     handledKey = '';
     if (!e.shiftKey || !/^(Shift|Arrow(Up|Down))$/.test(e.key)) {
-      this.column = null;
+      this.#column = null;
     }
     if (v.intent(e)) {
       handledKey = e.key;
@@ -462,7 +463,7 @@ export class Input {
     if (
       (e.altKey || e.ctrlKey) &&
       (key === 'ArrowLeft' || key === 'ArrowRight') &&
-      this.word(range, key === 'ArrowRight', e.shiftKey)
+      this.#word(range, key === 'ArrowRight', e.shiftKey)
     ) {
       claim(e);
       return;
@@ -489,12 +490,12 @@ export class Input {
     const line = /^Arrow(Up|Down)$/.exec(key)?.[1];
     if (!line || !e.shiftKey || e.altKey || e.metaKey || e.ctrlKey) return;
     const box = v.paint.ranges(span(range.focus))[0]?.getBoundingClientRect();
-    this.column ??= box?.left ?? null;
-    if (box && this.line(box, line === 'Up' ? -1 : 1)) claim(e);
+    this.#column ??= box?.left ?? null;
+    if (box && this.#line(box, line === 'Up' ? -1 : 1)) claim(e);
   }
   /** Extends the range by one line. The browser forgets the column when the view writes the selection again. */
-  private line(from: DOMRectReadOnly, dir: -1 | 1) {
-    const v = this.view;
+  #line(from: DOMRectReadOnly, dir: -1 | 1) {
+    const v = this.#view;
     const { range } = v;
     const { scroller } = v.viewport;
     const view = v.viewport.frame();
@@ -511,7 +512,7 @@ export class Input {
     const moved = scroller.scrollTop - scrollTop;
     const edge = (dir > 0 ? from.bottom : from.top) - moved;
     const step = Math.max(4, from.height / 2);
-    const { column } = this;
+    const column = this.#column;
     if (!range || column === null) return false;
     for (let i = 1; i <= 12; i += 1) {
       const at = v.hit(column, edge + dir * step * i);
@@ -528,8 +529,8 @@ export class Input {
     }
     return false;
   }
-  private word(range: Span, right: boolean, extend: boolean) {
-    const v = this.view;
+  #word(range: Span, right: boolean, extend: boolean) {
+    const v = this.#view;
     const line = v.renderer.lineAt(range.focus);
     if (!line) return false;
     const offset = range.focus.pos - line.start;
@@ -552,8 +553,8 @@ export class Input {
     return true;
   }
   /** What an edit replaces. At a caret that can be the word before it. */
-  private target(e: InputEvent) {
-    const v = this.view;
+  #target(e: InputEvent) {
+    const v = this.#view;
     const [range] =
       typeof e.getTargetRanges === 'function' ? e.getTargetRanges() : [];
     const a = range && v.at(range.startContainer, range.startOffset);
@@ -565,28 +566,28 @@ export class Input {
       ? span(a, b)
       : v.range && ordered(v.range);
   }
-  private before(e: InputEvent) {
-    const v = this.view;
+  #before(e: InputEvent) {
+    const v = this.#view;
     const { renderer } = v;
     if (!v.owns(e)) return;
-    this.suppress = false;
-    this.asked = true;
+    this.#suppress = false;
+    this.#asked = true;
     if (e.inputType === 'insertFromComposition' && e.data) {
-      this.finalText = e.data;
+      this.#finalText = e.data;
     }
-    if (this.composing && this.over === undefined) {
-      const over = this.target(e);
-      this.restores = renderer.beside(over).map(remember);
-      this.over = this.restores.length ? over : null;
+    if (this.composing && this.#over === undefined) {
+      const over = this.#target(e);
+      this.#restores = renderer.beside(over).map(remember);
+      this.#over = this.#restores.length ? over : null;
     }
-    if (this.over) this.finalText = e.data ?? '';
+    if (this.#over) this.#finalText = e.data ?? '';
     // Chromium blanks an input type that it does not know.
     const blank = !e.inputType && !!e.data;
     if (
       e.isComposing ||
       ((blank || e.inputType.includes('Composition')) &&
         this.composing &&
-        this.ending === undefined)
+        this.#ending === undefined)
     ) {
       return;
     }
@@ -597,7 +598,7 @@ export class Input {
     this.finish();
     if (
       e.inputType === 'insertFromComposition' ||
-      (blank && e.data === this.finalText)
+      (blank && e.data === this.#finalText)
     ) {
       // The composition already wrote this text.
       claim(e);
@@ -606,7 +607,7 @@ export class Input {
     v.flush();
     const prevent = () => {
       if (e.cancelable) claim(e);
-      else this.suppress = true;
+      else this.#suppress = true;
     };
     const type = e.inputType;
     if (!v.readOnly && !v.state.selection && v.range && type === 'insertText') {
@@ -637,7 +638,7 @@ export class Input {
           };
     if (v.isWhole) {
       prevent();
-      if (!v.isSet || deletion) this.put(intent);
+      if (!v.isSet || deletion) this.#put(intent);
       return;
     }
     const { doc } = v.state;
@@ -646,7 +647,7 @@ export class Input {
     const { anchor } = range;
     const { pos } = anchor;
     const isCaret = pos === range.focus.pos;
-    const target = this.target(e) ?? range;
+    const target = this.#target(e) ?? range;
     const isBeside =
       intent.kind !== 'break' && renderer.beside(target).length > 0;
     const fold =
@@ -672,7 +673,7 @@ export class Input {
     prevent();
     // At the edge of a component this is typing as anywhere else, and typing in a row is one step.
     if (!isBeside) this.boundary();
-    this.put(intent, renderer.expandAtomic(range));
+    this.#put(intent, renderer.expandAtomic(range));
     if (!isBeside) this.boundary();
   }
 }

@@ -252,54 +252,81 @@ const RawInlineTabGroupPlugin = definePlugin({
         }),
       }),
       provide(correctionFacet, {
-        check: (_prev: Doc, doc: Doc): readonly Step[] => {
+        check: (
+          _prev: Doc,
+          doc: Doc,
+          dirty: readonly NodeKey[]
+        ): readonly Step[] => {
+          if (dirty.length === 0) return [];
           const calcWidth = (n: NodeJSON): number =>
             isElementNode(n)
               ? n.children.reduce((acc, c) => acc + calcWidth(c), 2)
               : n.text.length;
-          const roots: ReadonlyArray<string | undefined> = [
-            undefined,
-            ...doc.roots(),
-          ];
-          for (const root of roots) {
-            const size = doc.size(root);
-            if (size === 0) continue;
-            const nestedSpans: Array<{
-              readonly children: NodeJSON[];
-              readonly from: number;
-              readonly to: number;
-            }> = [];
-            const seenKeys = new Set<string>();
-            for (const [key, at, node] of doc.nodes(span(0, size, root))) {
-              if (seenKeys.has(key) || !isGroup(node)) continue;
-              seenKeys.add(key);
-              const ancestors = doc.resolve(at);
-              const isNested = ancestors.some((anc) => {
-                if (anc.key === key) return false;
-                const ancNode = doc.node(anc.key)?.value;
-                return isGroup(ancNode) || isItem(ancNode);
-              });
-              if (!isNested) continue;
-              const flattened = flattenNestedInlineTabs(tabContentOf(node));
-              nestedSpans.push({
-                children: flattened.length > 0 ? flattened : [emptyParagraph()],
-                from: at.pos,
-                to: at.pos + calcWidth(node),
-              });
+          const isInsideTabs = (at: Point, selfKey?: NodeKey) =>
+            doc.resolve(at).some((anc) => {
+              if (anc.key === selfKey) return false;
+              const ancNode = doc.node(anc.key)?.value;
+              return isGroup(ancNode) || isItem(ancNode);
+            });
+          const nestedSpans: Array<{
+            readonly children: NodeJSON[];
+            readonly from: number;
+            readonly root: string | undefined;
+            readonly to: number;
+          }> = [];
+          const seenKeys = new Set<string>();
+          const recordIfNested = (
+            key: NodeKey,
+            at: Point,
+            node: ElementNode
+          ) => {
+            if (seenKeys.has(key) || !isInsideTabs(at, key)) return;
+            seenKeys.add(key);
+            const flattened = flattenNestedInlineTabs(tabContentOf(node));
+            nestedSpans.push({
+              children: flattened.length > 0 ? flattened : [emptyParagraph()],
+              from: at.pos,
+              root: at.root,
+              to: at.pos + calcWidth(node),
+            });
+          };
+          const scanSubtree = (
+            at: Point,
+            node: ElementNode,
+            includeSelf: boolean
+          ) => {
+            const start = includeSelf ? at.pos : at.pos + 1;
+            const end = at.pos + calcWidth(node) - (includeSelf ? 0 : 1);
+            if (start >= end) return;
+            for (const [k, pos, n] of doc.nodes(span(start, end, at.root))) {
+              if (isGroup(n)) recordIfNested(k, pos, n);
             }
-            const last = nestedSpans.at(-1);
-            if (last) {
-              return [
-                {
-                  fit: 'fit',
-                  insert: sliceOf(last.children),
-                  kind: 'replace',
-                  range: span(last.from, last.to, root),
-                },
-              ];
+          };
+          for (const key of dirty) {
+            const hit = doc.node(key);
+            if (!hit || !isElementNode(hit.value)) continue;
+            const { at, value } = hit;
+            if (isGroup(value)) {
+              recordIfNested(key, at, value);
+              scanSubtree(at, value, false);
+            } else if (isItem(value)) {
+              scanSubtree(at, value, false);
+            } else if (isInsideTabs(at, key)) {
+              scanSubtree(at, value, true);
             }
           }
-          return [];
+          if (nestedSpans.length === 0) return [];
+          nestedSpans.sort((a, b) => a.from - b.from);
+          const last = nestedSpans.at(-1);
+          if (!last) return [];
+          return [
+            {
+              fit: 'fit',
+              insert: sliceOf(last.children),
+              kind: 'replace',
+              range: span(last.from, last.to, last.root),
+            },
+          ];
         },
         id: 'inline-tab-group-no-nesting',
         type: INLINE_TAB_GROUP_TYPE,

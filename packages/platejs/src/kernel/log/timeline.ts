@@ -50,60 +50,61 @@ const CATCH_UP = 2;
 export class Timeline {
   core: Core;
   /** The next free number of each writer. */
-  private readonly ends: Map<string, number>;
+  readonly #ends: Map<string, number>;
   /** Runs since the horizon, oldest first. The first one can start before it. */
-  private runs: Run[];
-  private marked: Omit<Start, 'base'> | null = null;
-  private settled: Omit<Start, 'base'>;
+  #runs: Run[];
+  #marked: Omit<Start, 'base'> | null = null;
+  #settled: Omit<Start, 'base'>;
   /** The state that goes on from the last checkpoint, without the late edits. Null when it cannot take its place. */
-  private other: Core | null = null;
-  private making: Paced<Core | null> | null = null;
-  private late: Late[] = [];
+  #other: Core | null = null;
+  #making: Paced<Core | null> | null = null;
+  #late: Late[] = [];
   constructor(core: Core, ends: Ends = new Map(), run: Run | null = null) {
     this.core = core;
-    this.ends = new Map(ends);
-    this.runs = run ? [run] : [];
-    this.settled = { ends, run };
+    this.#ends = new Map(ends);
+    this.#runs = run ? [run] : [];
+    this.#settled = { ends, run };
   }
   /** A copy that goes its own way. */
   fork(): Timeline {
-    const next = new Timeline(this.core, this.ends);
-    next.runs = [...this.runs];
-    [next.marked, next.settled, next.other] = [
-      this.marked,
-      this.settled,
+    const next = new Timeline(this.core, this.#ends);
+    next.#runs = [...this.#runs];
+    [next.#marked, next.#settled, next.#other] = [
+      this.#marked,
+      this.#settled,
       this.trial,
     ];
     return next;
   }
   /** Whether the state on trial is still being made. */
   get isBusy(): boolean {
-    return this.making !== null || this.late.length > 0;
+    return this.#making !== null || this.#late.length > 0;
   }
   /** The state that goes on from the last checkpoint. Takes all the time that this still needs. */
   get trial(): Core | null {
-    while (this.isBusy) this.step(Infinity);
-    return this.other;
+    while (this.isBusy) this.#step(Infinity);
+    return this.#other;
   }
-  private step(steps: number): void {
-    const { making, late } = this;
+  #step(steps: number): void {
+    const making = this.#making;
+    const late = this.#late;
     if (making) {
       for (let left = steps; left > 0; left -= 1) {
         const { done, value } = making.next();
         if (!done) continue;
-        [this.other, this.making] = [value, null];
+        [this.#other, this.#making] = [value, null];
         break;
       }
     } else {
       const next = late.splice(0, steps === Infinity ? late.length : CATCH_UP);
       for (const { op, order, sum } of next) {
-        this.other = tried(this.other, op, order);
+        this.#other = tried(this.#other, op, order);
         // Without a sum to compare it is read all the same. Later it would be everything at once.
-        const own = this.other && sumOf(this.other);
-        if (sum && own !== sum) this.other = null;
+        const own = this.#other && sumOf(this.#other);
+        if (sum && own !== sum) this.#other = null;
       }
     }
-    if (!this.other && !this.making) this.late = [];
+    if (!this.#other && !this.#making) this.#late = [];
   }
   static of(schema: Schema, doc: Doc): Timeline {
     return new Timeline(coreOf(schema, doc));
@@ -112,7 +113,7 @@ export class Timeline {
     return new Timeline(coreAt(schema, base), ends, run);
   }
   get start(): Start {
-    return { base: this.core.base, ...this.settled };
+    return { base: this.core.base, ...this.#settled };
   }
   get order(): number {
     return this.core.order;
@@ -125,14 +126,14 @@ export class Timeline {
     return this.core.floor?.order ?? this.horizon;
   }
   endOf(writer: string): number {
-    return this.ends.get(writer) ?? 0;
+    return this.#ends.get(writer) ?? 0;
   }
   /**
    * The last event that an edit knew. Its writer knows its own edits, so only one by somebody else is news. Without
    * this a long queue from a time offline would hold the horizon back until the end of it.
    */
   seenBy(writer: string, seen: number): number {
-    const { runs } = this;
+    const runs = this.#runs;
     let i = runs.length - 1;
     while (i > 0 && must(runs[i]).from > seen + 1) i -= 1;
     const run = runs[i];
@@ -158,22 +159,22 @@ export class Timeline {
       throw new BadBytesError('State out of order');
     }
     const [writer, clock] = partsOf(op.id);
-    if (this.other || this.making) {
-      this.late.push({ op, order: core.order, sum: null });
+    if (this.#other || this.#making) {
+      this.#late.push({ op, order: core.order, sum: null });
     }
     // First what can fail, so an edit counts as a whole or not at all.
     try {
-      this.step(STEPS);
+      this.#step(STEPS);
     } catch (error) {
-      [this.other, this.making, this.late] = [null, null, []];
+      [this.#other, this.#making, this.#late] = [null, null, []];
       throw error;
     }
     this.core = core;
-    this.ends.set(writer, clock + op.size);
-    const last = this.runs.at(-1);
-    if (last?.writer === writer) this.runs.pop();
+    this.#ends.set(writer, clock + op.size);
+    const last = this.#runs.at(-1);
+    if (last?.writer === writer) this.#runs.pop();
     const from = last?.writer === writer ? last.from : (last?.to ?? 0) + 1;
-    this.runs.push({ writer, from, to: core.order });
+    this.#runs.push({ writer, from, to: core.order });
   }
   /**
    * The checksum of the document now. The state on trial has to read the same after every single event, decisions about
@@ -182,10 +183,10 @@ export class Timeline {
    */
   check(): Sum {
     const sum = sumOf(this.core);
-    const last = this.late.at(-1);
+    const last = this.#late.at(-1);
     if (last?.order === this.order) last.sum = sum;
-    else if (this.other && !this.isBusy && sumOf(this.other) !== sum) {
-      this.other = null;
+    else if (this.#other && !this.isBusy && sumOf(this.#other) !== sum) {
+      this.#other = null;
     }
     return sum;
   }
@@ -197,14 +198,17 @@ export class Timeline {
     const moves = horizon > this.horizon;
     if (moves && !trial) throw new BadBytesError('The horizon cannot move');
     const next = marked(moves ? must(trial) : core, core.order + 1);
-    [this.other, this.making] = [null, startAt(must(next.floor))];
+    [this.#other, this.#making] = [null, startAt(must(next.floor))];
     this.core = next;
     if (moves) {
-      this.settled = must(this.marked);
-      const first = this.runs.findLastIndex(({ from }) => from <= horizon);
-      this.runs = this.runs.slice(Math.max(first, 0));
+      this.#settled = must(this.#marked);
+      const first = this.#runs.findLastIndex(({ from }) => from <= horizon);
+      this.#runs = this.#runs.slice(Math.max(first, 0));
     }
-    this.marked = { ends: new Map(this.ends), run: this.runs.at(-1) ?? null };
+    this.#marked = {
+      ends: new Map(this.#ends),
+      run: this.#runs.at(-1) ?? null,
+    };
     return moves;
   }
 }

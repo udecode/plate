@@ -64,36 +64,36 @@ export function hit(draw: Renderer, x: number, y: number) {
 }
 
 export class Paint {
-  private layers: HTMLElement[] = [];
-  private readonly names = new Set<string>();
-  private readonly doc: Document;
-  private readonly win: Window & typeof globalThis;
-  private readonly draw: Renderer;
+  #layers: HTMLElement[] = [];
+  readonly #names = new Set<string>();
+  readonly #doc: Document;
+  readonly #win: Window & typeof globalThis;
+  readonly #draw: Renderer;
   constructor(draw: Renderer) {
-    this.draw = draw;
-    this.doc = draw.host.ownerDocument;
-    this.win = required(this.doc.defaultView);
+    this.#draw = draw;
+    this.#doc = draw.host.ownerDocument;
+    this.#win = required(this.#doc.defaultView);
   }
-  ranges(range: Span, spans: readonly Span[] = this.draw.viewport.spans) {
+  ranges(range: Span, spans: readonly Span[] = this.#draw.viewport.spans) {
     const { anchor, focus } = ordered(range);
-    const { root } = this.draw.viewport;
+    const { root } = this.#draw.viewport;
     const result: Range[] = [];
     if (anchor.root !== root || focus.root !== root) return result;
     for (const interval of spans) {
       const start = Math.max(interval.anchor.pos, anchor.pos);
       const end = Math.min(interval.focus.pos, focus.pos);
       if (end < start || (start === end && anchor.pos !== focus.pos)) continue;
-      const a = this.draw.toDOM(point(start, root));
-      const b = this.draw.toDOM(point(end, root, -1));
+      const a = this.#draw.toDOM(point(start, root));
+      const b = this.#draw.toDOM(point(end, root, -1));
       if (!a || !b) continue;
-      const r = this.doc.createRange();
+      const r = this.#doc.createRange();
       r.setStart(...a);
       r.setEnd(...b);
       if (!r.collapsed || anchor.pos === focus.pos) result.push(r);
     }
     return result;
   }
-  private clip(box: DOMRectReadOnly, limits: DOMRectReadOnly[]) {
+  #clip(box: DOMRectReadOnly, limits: DOMRectReadOnly[]) {
     let { left, right, top, bottom } = box;
     for (const limit of limits) {
       left = Math.max(left, limit.left);
@@ -102,36 +102,36 @@ export class Paint {
       bottom = Math.min(bottom, limit.bottom);
     }
     return right >= left && bottom > top
-      ? new this.win.DOMRect(left, top, right - left, bottom - top)
+      ? new this.#win.DOMRect(left, top, right - left, bottom - top)
       : null;
   }
   rects(range: Span) {
-    const limits = ancestors(this.draw.host).map((el) =>
+    const limits = ancestors(this.#draw.host).map((el) =>
       el.getBoundingClientRect()
     );
     return this.ranges(range)
       .flatMap((r) => Array.from(r.getClientRects()))
-      .map((b) => this.clip(b, limits))
+      .map((b) => this.#clip(b, limits))
       .filter((b) => b !== null);
   }
-  private get highlightWindow() {
-    return this.doc === globalThis.document && globalThis.CSS?.highlights
+  get #highlightWindow() {
+    return this.#doc === globalThis.document && globalThis.CSS?.highlights
       ? globalThis
-      : this.win;
+      : this.#win;
   }
-  private publish(name: string, ranges: StaticRange[]) {
-    let groups = owners.get(this.doc);
-    if (!groups) owners.set(this.doc, (groups = new Map()));
+  #publish(name: string, ranges: StaticRange[]) {
+    let groups = owners.get(this.#doc);
+    if (!groups) owners.set(this.#doc, (groups = new Map()));
     let byView = groups.get(name);
     if (!byView) groups.set(name, (byView = new Map()));
     if (ranges.length) byView.set(this, ranges);
     else byView.delete(this);
-    const registry = this.highlightWindow.CSS.highlights;
+    const registry = this.#highlightWindow.CSS.highlights;
     if (!byView.size) {
       groups.delete(name);
       registry?.delete(name);
     } else if (registry) {
-      const highlight = new this.highlightWindow.Highlight();
+      const highlight = new this.#highlightWindow.Highlight();
       for (const batch of byView.values()) {
         for (const range of batch) highlight.add(range);
       }
@@ -139,10 +139,10 @@ export class Paint {
     }
   }
   /** The part of the document near the viewport. A view without a policy has rows far from it. */
-  private near() {
-    const { rows, spans, root, policy } = this.draw.viewport;
+  #near() {
+    const { rows, spans, root, policy } = this.#draw.viewport;
     if (policy || !rows.length) return spans;
-    const { top, bottom, height } = this.draw.viewport.frame();
+    const { top, bottom, height } = this.#draw.viewport.frame();
     /** The first row whose end is below a line on the screen. */
     const below = (y: number) => {
       let low = 0;
@@ -162,10 +162,10 @@ export class Paint {
     return [{ anchor: point(start, root), focus: point(end, root, -1) }];
   }
   clear() {
-    for (const name of this.names) this.publish(name, []);
-    this.names.clear();
-    for (const el of this.layers) el.remove();
-    this.layers = [];
+    for (const name of this.#names) this.#publish(name, []);
+    this.#names.clear();
+    for (const el of this.#layers) el.remove();
+    this.#layers = [];
   }
   paint(decorations: readonly Decoration[], current: Span | null) {
     this.clear();
@@ -173,18 +173,18 @@ export class Paint {
       /^(find|review|remote|inactive)$/.test(d.kind)
     );
     if (!drawn.length) return;
-    const near = this.near();
+    const near = this.#near();
     const groups = new Map<string, StaticRange[]>();
     const native =
-      this.highlightWindow.CSS?.highlights && this.highlightWindow.Highlight;
+      this.#highlightWindow.CSS?.highlights && this.#highlightWindow.Highlight;
     let limits: DOMRectReadOnly[] | undefined;
     const overlay = (rect: DOMRectReadOnly, name: string) => {
-      limits ??= ancestors(this.draw.host).map((el) =>
+      limits ??= ancestors(this.#draw.host).map((el) =>
         el.getBoundingClientRect()
       );
-      const box = this.clip(rect, limits);
+      const box = this.#clip(rect, limits);
       if (!box) return;
-      const el = this.doc.createElement('div');
+      const el = this.#doc.createElement('div');
       el.dataset.highlight = name;
       el.setAttribute('aria-hidden', 'true');
       Object.assign(el.style, {
@@ -196,11 +196,11 @@ export class Paint {
         height: `${box.height}px`,
         background: `var(--${name}-highlight, rgba(125,155,255,.32))`,
       });
-      this.doc.body.append(el);
-      this.layers.push(el);
+      this.#doc.body.append(el);
+      this.#layers.push(el);
     };
     const nodeBox = (key: NodeKey) =>
-      this.draw.slots.get(key)?.slot.host.getBoundingClientRect();
+      this.#draw.slots.get(key)?.slot.host.getBoundingClientRect();
     const add = (name: string, range: Span) => {
       if (
         name === 'inactive' &&
@@ -214,7 +214,7 @@ export class Paint {
       if (native && range.anchor.pos !== range.focus.pos) {
         const batch = groups.get(name) ?? [];
         // The browser updates a live range at every change of the page. These last until the next draw only.
-        batch.push(...ranges.map((r) => new this.win.StaticRange(r)));
+        batch.push(...ranges.map((r) => new this.#win.StaticRange(r)));
         groups.set(name, batch);
       } else {
         for (const r of ranges) {
@@ -238,7 +238,7 @@ export class Paint {
           const x = Math.min(first.left, last.left);
           const y = Math.min(first.top, last.top);
           overlay(
-            new this.win.DOMRect(
+            new this.#win.DOMRect(
               x,
               y,
               Math.max(first.right, last.right) - x,
@@ -255,8 +255,8 @@ export class Paint {
       }
     }
     for (const [name, ranges] of groups) {
-      this.publish(name, ranges);
-      this.names.add(name);
+      this.#publish(name, ranges);
+      this.#names.add(name);
     }
   }
 }

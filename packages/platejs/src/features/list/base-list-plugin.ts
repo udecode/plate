@@ -22,7 +22,6 @@ import {
   rangeOf,
   schemaContribution,
   setProps,
-  span,
   type Step,
   textOf,
   transferFacet,
@@ -90,34 +89,18 @@ export const ListPlugin =
         value: readListMarker,
       }),
       provide(correctionFacet, {
-        check: (_old, next) => {
-          const steps: Step[] = [];
-          const scanRoot = (root?: string) => {
-            const size = next.size(root);
-            if (size <= 0) return;
-            for (const [, at, node] of next.nodes(span(0, size, root))) {
-              if (!isElementNode(node) || node.listLevels === undefined) {
-                continue;
-              }
-              if (
-                normalizeElementListKind(node) === 'task' ||
-                !isPlainListLevels(node.listLevels)
-              ) {
-                steps.push({
-                  at,
-                  kind: 'props',
-                  set: {},
-                  unset: ['listLevels'],
-                });
-              }
-            }
-          };
-          scanRoot(undefined);
-          for (const name of next.roots()) {
-            if (name !== 'main') scanRoot(name);
-          }
-          return steps;
-        },
+        check: (_old, next, dirty) =>
+          dirty.flatMap((key): Step[] => {
+            const found = next.node(key);
+            if (!found) return [];
+            const { at, value: node } = found;
+            return isElementNode(node) &&
+              node.listLevels !== undefined &&
+              (normalizeElementListKind(node) === 'task' ||
+                !isPlainListLevels(node.listLevels))
+              ? [{ at, kind: 'props', set: {}, unset: ['listLevels'] }]
+              : [];
+          }),
         id: 'list-levels-sanitize',
         type: '*',
       }),

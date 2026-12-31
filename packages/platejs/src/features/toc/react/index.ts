@@ -141,91 +141,94 @@ function SharedOutline({
   return children;
 }
 
+/** How often the options of a table of contents changed. A fold draws its placeholder again then. */
+const placeholderVersions = new WeakMap<Editor, number>();
 /** React plugin for document outlines, heading folding, and section hoisting. */
 export const TocPlugin = definePlugin<TocReactPluginConfigOptions>({
-  build: () => {
-    let placeholderVersion = 0;
-    return [
-      provide(decorationFacet, {
-        decorate: ({ editor, scope }) => {
-          if (!hasPlugin(editor, 'toc')) return [];
-          const snap = tocFoldSnapshot(scope ?? editor);
-          if (!snap || snap.collapsedIntervals.length === 0) return [];
-          const blocks = topLevelBlocks(editor);
-          const decorations: Decoration[] = [];
-          for (const interval of snap.collapsedIntervals) {
-            const first = blocks[interval.startIndex];
-            const last = blocks[interval.endIndex];
-            if (!first || !last) continue;
-            decorations.push({
-              block: true,
-              key: `toc-fold:${interval.startIndex}:${interval.endIndex}:${snap.version}:${placeholderVersion}`,
-              kind: 'replace',
-              range: {
-                anchor: point(first.at, first.root),
-                focus: point(last.end + 1, last.root, -1),
-              },
-            });
-          }
-          return decorations;
-        },
-        observe: ({ editor, refresh, scope }) => {
-          if (!hasPlugin(editor, 'toc')) return NOOP_SUBSCRIBE();
-          const view = scope ?? editor;
-          const foldCtrl = tocFoldController(view);
-          const tocStore = getPluginStore(editor, 'toc');
-          const unsubFold = foldCtrl.subscribe(refresh);
-          const unsubStore = tocStore.subscribe(() => {
-            placeholderVersion += 1;
-            refresh();
+  build: () => [
+    provide(decorationFacet, {
+      decorate: ({ editor, scope }) => {
+        if (!hasPlugin(editor, 'toc')) return [];
+        const snap = tocFoldSnapshot(scope ?? editor);
+        if (!snap || snap.collapsedIntervals.length === 0) return [];
+        const blocks = topLevelBlocks(editor);
+        const decorations: Decoration[] = [];
+        const placeholderVersion = placeholderVersions.get(editor) ?? 0;
+        for (const interval of snap.collapsedIntervals) {
+          const first = blocks[interval.startIndex];
+          const last = blocks[interval.endIndex];
+          if (!first || !last) continue;
+          decorations.push({
+            block: true,
+            key: `toc-fold:${interval.startIndex}:${interval.endIndex}:${snap.version}:${placeholderVersion}`,
+            kind: 'replace',
+            range: {
+              anchor: point(first.at, first.root),
+              focus: point(last.end + 1, last.root, -1),
+            },
           });
+        }
+        return decorations;
+      },
+      observe: ({ editor, refresh, scope }) => {
+        if (!hasPlugin(editor, 'toc')) return NOOP_SUBSCRIBE();
+        const view = scope ?? editor;
+        const foldCtrl = tocFoldController(view);
+        const tocStore = getPluginStore(editor, 'toc');
+        const unsubFold = foldCtrl.subscribe(refresh);
+        const unsubStore = tocStore.subscribe(() => {
+          placeholderVersions.set(
+            editor,
+            (placeholderVersions.get(editor) ?? 0) + 1
+          );
+          refresh();
+        });
 
-          let unsubFind: (() => void) | undefined;
-          if (hasPlugin(editor, 'find')) {
-            const findStore = getPluginStore(editor, 'find');
-            let lastMatchKey = '';
-            const revealActiveFindMatch = () => {
-              const match = findStore.get('activeMatch') as
-                | Readonly<{ id?: string; range?: Span }>
-                | null
-                | undefined;
-              if (!match?.range) {
-                lastMatchKey = '';
-                return;
+        let unsubFind: (() => void) | undefined;
+        if (hasPlugin(editor, 'find')) {
+          const findStore = getPluginStore(editor, 'find');
+          let lastMatchKey = '';
+          const revealActiveFindMatch = () => {
+            const match = findStore.get('activeMatch') as
+              | Readonly<{ id?: string; range?: Span }>
+              | null
+              | undefined;
+            if (!match?.range) {
+              lastMatchKey = '';
+              return;
+            }
+            const nextKey = `${match.id ?? ''}:${match.range.anchor.pos}:${match.range.focus.pos}`;
+            if (nextKey === lastMatchKey) return;
+            lastMatchKey = nextKey;
+            const matchRoot = selectionRoot(match.range);
+            if (matchRoot && matchRoot !== 'main') {
+              return;
+            }
+            foldCtrl.revealRange(match.range);
+            const hoistSnap = tocHoistController(view).snapshot();
+            if (hoistSnap.status === 'active' && hoistSnap.range) {
+              const { pos } = match.range.anchor;
+              if (
+                pos < hoistSnap.range.anchor.pos ||
+                pos > hoistSnap.range.focus.pos
+              ) {
+                tocUnhoist(view);
               }
-              const nextKey = `${match.id ?? ''}:${match.range.anchor.pos}:${match.range.focus.pos}`;
-              if (nextKey === lastMatchKey) return;
-              lastMatchKey = nextKey;
-              const matchRoot = selectionRoot(match.range);
-              if (matchRoot && matchRoot !== 'main') {
-                return;
-              }
-              foldCtrl.revealRange(match.range);
-              const hoistSnap = tocHoistController(view).snapshot();
-              if (hoistSnap.status === 'active' && hoistSnap.range) {
-                const { pos } = match.range.anchor;
-                if (
-                  pos < hoistSnap.range.anchor.pos ||
-                  pos > hoistSnap.range.focus.pos
-                ) {
-                  tocUnhoist(view);
-                }
-              }
-            };
-            revealActiveFindMatch();
-            unsubFind = findStore.subscribe(revealActiveFindMatch);
-          }
-
-          return () => {
-            unsubFold();
-            unsubStore();
-            unsubFind?.();
+            }
           };
-        },
-        pluginKey: CoreTocPlugin.key,
-      }),
-    ];
-  },
+          revealActiveFindMatch();
+          unsubFind = findStore.subscribe(revealActiveFindMatch);
+        }
+
+        return () => {
+          unsubFold();
+          unsubStore();
+          unsubFind?.();
+        };
+      },
+      pluginKey: CoreTocPlugin.key,
+    }),
+  ],
   key: CoreTocPlugin.key,
   requires: [CoreTocPlugin],
 });

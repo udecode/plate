@@ -9,7 +9,6 @@ import type {
 import { widthOf } from '../../model/slice';
 import type { Decoration, NodeView, ViewHooks } from '../../view/types';
 import { attributes, type Cursor, cursor, element, finish, put } from './dom';
-import { required } from './edit';
 import type { Renderer } from './render';
 import { Leaf, Line, Row } from './rows';
 
@@ -24,8 +23,10 @@ export interface Extras {
   readonly folds: ReadonlyArray<Of<'replace'>>;
   readonly widgets: ReadonlyArray<Of<'widget'>>;
   readonly attrs: ReadonlyMap<NodeKey, Readonly<Record<string, string>>>;
-  /** What they do to each row they touch. */
+  /** What they do to each top block they touch. */
   readonly looks: ReadonlyMap<NodeKey, string>;
+  /** What they do to a block inside another one. */
+  look(start: number, end: number): string;
 }
 /** Holds the caret in an empty text beside an inline element, where a line break would split the line. */
 export const HOME = '\uFEFF';
@@ -35,25 +36,27 @@ export class Pass {
   readonly old = new Map<string, Slot>();
   readonly texts = new Map<string, Text>();
   readonly next = new Map<string, Slot>();
+  /** Rows inside the ones that are drawn again, which stay as they are. */
+  readonly kept = new Set<Row>();
   /** Where the slots of the part being drawn are listed. */
   slots: string[] = [];
-  private adopted: ChildNode | null;
-  private readonly draw: Renderer;
-  private readonly state: EditorState;
-  private readonly extras: Extras;
+  #adopted: ChildNode | null;
+  readonly #draw: Renderer;
+  readonly #state: EditorState;
+  readonly #extras: Extras;
   constructor(draw: Renderer, state: EditorState, extras: Extras) {
-    this.draw = draw;
-    this.state = state;
-    this.extras = extras;
-    this.adopted = draw.isFirst ? draw.host.firstChild : null;
+    this.#draw = draw;
+    this.#state = state;
+    this.#extras = extras;
+    this.#adopted = draw.isFirst ? draw.host.firstChild : null;
   }
-  private attach(
+  #attach(
     id: string,
     key: NodeView['key'],
     host: HTMLElement,
     contentDOM: HTMLElement | null
   ) {
-    const { hooks, viewport } = this.draw;
+    const { hooks, viewport } = this.#draw;
     let item = this.old.get(id);
     if (
       !item ||
@@ -68,8 +71,8 @@ export class Pass {
         ...(viewport.root !== undefined && { root: viewport.root }),
       };
       item = { slot, portal: hooks.portal(slot) };
-      if (item.portal) this.draw.portals.add(host);
-      else this.draw.portals.delete(host);
+      if (item.portal) this.#draw.portals.add(host);
+      else this.#draw.portals.delete(host);
     }
     this.next.set(id, item);
     this.slots.push(id);
@@ -77,7 +80,8 @@ export class Pass {
   }
   /** Draws a widget, or a fold that stands for `hidden` text. Only the first place that asks for a key gets it. */
   widget(c: Cursor, key: string, block: boolean, hidden = '') {
-    const { draw, old, next } = this;
+    const { old, next } = this;
+    const draw = this.#draw;
     const id = `widget:${key}`;
     if (next.has(id) || (draw.slots.has(id) && !old.has(id))) return;
     const el = element(
@@ -88,17 +92,17 @@ export class Pass {
     el.contentEditable = 'false';
     draw.ignored.set(el, hidden);
     put(c, el);
-    this.attach(id, { widget: key }, el, null);
+    this.#attach(id, { widget: key }, el, null);
   }
   /** Draws a spec, with `body` in its content hole. Returns the hole. */
-  private shell(
+  #shell(
     el: HTMLElement,
     spec: DOMSpec,
     body: (c: Cursor) => void,
     extra?: DOMSpec['attrs'],
     slot?: Slot
   ) {
-    const { draw } = this;
+    const draw = this.#draw;
     let hole: HTMLElement | null = null;
     const write = (
       node: HTMLElement,
@@ -148,14 +152,10 @@ export class Pass {
     write(el, spec, extra);
     return hole as HTMLElement | null;
   }
-  private leaf(
-    c: Cursor,
-    key: NodeKey,
-    value: NodeJSON,
-    start: number,
-    line: Line
-  ) {
-    const { draw, extras, texts } = this;
+  #leaf(c: Cursor, key: NodeKey, value: NodeJSON, start: number, line: Line) {
+    const { texts } = this;
+    const draw = this.#draw;
+    const extras = this.#extras;
     const { text } = value;
     if (typeof text !== 'string') throw new TypeError('Expected text leaf');
     const end = start + text.length;
@@ -202,7 +202,7 @@ export class Pass {
             into.next && !draw.ignored.has(into.next) ? into.next : null
           );
           put(into, el);
-          const hole = this.shell(
+          const hole = this.#shell(
             el,
             wrapper,
             (h) => write(h, j + 1),
@@ -229,19 +229,19 @@ export class Pass {
         else draw.tails.delete(node);
         const shown = tail ? `${part}\n` : part;
         if (node.data !== shown) node.data = shown;
-        this.place(new Leaf(line, id, node, a, b), line);
+        this.#place(new Leaf(line, id, node, a, b), line);
         put(into, node);
       };
       write(c, 0);
     }
   }
-  private place(leaf: Leaf, line: Line) {
+  #place(leaf: Leaf, line: Line) {
     line.leaves.push(leaf);
-    this.draw.leaves.set(leaf.node, leaf);
+    this.#draw.leaves.set(leaf.node, leaf);
   }
   /** Something for the caret to stand in where a line has no letters. */
-  private empty(c: Cursor, line: Line | undefined, pos: number) {
-    const { draw } = this;
+  #empty(c: Cursor, line: Line | undefined, pos: number) {
+    const draw = this.#draw;
     const gap = element(
       draw.doc,
       'span',
@@ -258,7 +258,7 @@ export class Pass {
       if (node.data !== HOME) node.data = HOME;
       draw.homes.add(node);
       put(inner, node);
-      this.place(new Leaf(line, `home:${pos}`, node, pos, pos), line);
+      this.#place(new Leaf(line, `home:${pos}`, node, pos, pos), line);
     } else {
       put(inner, element(draw.doc, 'br', inner.next));
       if (line) line.gap = gap;
@@ -267,8 +267,10 @@ export class Pass {
   }
   /** Draws the blocks in a range. */
   rows(range: Span) {
-    const { draw, extras, state } = this;
-    const { hooks, viewport } = draw;
+    const draw = this.#draw;
+    const extras = this.#extras;
+    const state = this.#state;
+    const { hooks } = draw;
     const { nodes } = state.schema;
     const rows: Row[] = [];
     const iter = state.doc.nodes(range)[Symbol.iterator]();
@@ -277,9 +279,17 @@ export class Pass {
       if (step.done) return;
       const [key, before, value] = step.value;
       const { pos: start } = before;
+      const known = row && c && !line && draw.rows.get(key);
+      if (known && this.kept.delete(known)) {
+        step = iter.next(true);
+        put(c, known.host);
+        known.up = row;
+        row.rows.push(known);
+        return;
+      }
       step = iter.next();
       if (!value.children) {
-        if (c && line) this.leaf(c, key, value, start, line);
+        if (c && line) this.#leaf(c, key, value, start, line);
         return;
       }
       const end = start + widthOf(state, value);
@@ -288,8 +298,8 @@ export class Pass {
       };
       const spec = hooks.spec(value, key);
       const was = this.old.get(key);
-      const { adopted } = this;
-      if (!c && adopted) this.adopted = adopted.nextSibling;
+      const adopted = this.#adopted;
+      if (!c && adopted) this.#adopted = adopted.nextSibling;
       const el = element(
         draw.doc,
         spec.tag,
@@ -297,18 +307,25 @@ export class Pass {
           (draw.isFirst ? (c ? c.next : adopted) : c ? null : draw.pool.pop())
       );
       if (c) put(c, el);
+      const { slots } = this;
       const at =
-        row ??
-        new Row(
-          draw.place,
-          key,
-          value,
-          start,
-          end - start,
-          el,
-          extras.looks.get(key) ?? ''
-        );
-      if (!row) ({ slots: this.slots } = at);
+        row && line
+          ? row
+          : new Row(
+              draw.place,
+              key,
+              value,
+              start,
+              end - start,
+              el,
+              row ? extras.look(start, end) : (extras.looks.get(key) ?? '')
+            );
+      if (at !== row) {
+        this.slots = at.slots;
+        draw.rows.set(key, at).set(el, at);
+        at.up = row;
+        row?.rows.push(at);
+      }
       const fold = extras.folds.find(
         (d) =>
           d.block && d.range.anchor.pos <= start && d.range.focus.pos >= end
@@ -345,7 +362,7 @@ export class Pass {
         } else if (own?.text) {
           let pos = start + 1;
           for (const child of value.children) {
-            if (child.text === '') this.empty(lead, own, pos);
+            if (child.text === '') this.#empty(lead, own, pos);
             else visit(at, lead, own);
             pos += widthOf(state, child);
           }
@@ -359,7 +376,7 @@ export class Pass {
                 this.widget(lead, d.key, false);
               }
             }
-            this.empty(lead, own, own.start);
+            this.#empty(lead, own, own.start);
           }
         }
         // A link ends before the line around it, so this order keeps ends sorted.
@@ -368,12 +385,12 @@ export class Pass {
       };
       const isOpaque = nodes[value.type]?.void || spec.children?.length === 0;
       const extra = extras.attrs.get(key);
-      const hole = isOpaque ? null : this.shell(el, spec, content, extra, was);
+      const hole = isOpaque ? null : this.#shell(el, spec, content, extra, was);
       if (!hole) skip();
       if (isOpaque) {
         attributes(el, { ...spec.attrs, ...extra });
         if (!was?.portal && spec.children) {
-          this.shell(el, spec, () => {}, extra);
+          this.#shell(el, spec, () => {}, extra);
         }
       }
       if (
@@ -387,13 +404,9 @@ export class Pass {
       if (line) draw.ignored.set(el, '\uFFFC'.repeat(end - start));
       else if (hole) draw.ignored.delete(el);
       else draw.ignored.set(el, '\uFFFC');
-      this.attach(key, key, el, hole);
-      if (!row) {
-        if (viewport.policy) {
-          at.index = required(state.doc.path(before)?.path[0]);
-        }
-        rows.push(at);
-      }
+      this.#attach(key, key, el, hole);
+      this.slots = slots;
+      if (!row) rows.push(at);
     };
     while (!step.done) visit();
     return rows;

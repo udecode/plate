@@ -92,7 +92,7 @@ Iterate text runs `{ from, to, text, marks }` clipped to `range`.
 
 #### `doc.nodes(range: Span)`
 
-Iterate `[NodeKey, Point, NodeJSON]` entries inside `range`:
+Iterate `[NodeKey, Point, NodeJSON]` entries inside `range`, outermost first. Pass `true` to the iterator's `next(true)` call to skip descending into the last yielded container:
 
 ```typescript
 import { type Editor, isElementNode, span } from "platejs";
@@ -105,6 +105,18 @@ export function listHeadingKeys(editor: Editor) {
     }
   }
   return keys;
+}
+```
+
+#### `doc.splices(before: Doc, root?: string)`
+
+Return `[from, to, start, end]` top-level block index ranges where `root` (or the primary root) differs from `before`:
+
+```typescript
+import type { Receipt } from "platejs";
+
+export function changedBlockRanges(receipt: Receipt) {
+  return receipt.after.doc.splices(receipt.before.doc);
 }
 ```
 

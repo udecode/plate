@@ -17,13 +17,13 @@ function single(mapped: Mapping) {
     : null;
 }
 export class Transfers {
-  private readonly pending = new Set<(success: boolean) => void>();
-  private pendingDrag: ((success: boolean) => void) | undefined;
-  private generation = 0;
-  private lifetime = 0;
-  private readonly view: View;
+  readonly #pending = new Set<(success: boolean) => void>();
+  #pendingDrag: ((success: boolean) => void) | undefined;
+  #generation = 0;
+  #lifetime = 0;
+  readonly #view: View;
   constructor(view: View) {
-    this.view = view;
+    this.#view = view;
     const { host, signal } = view;
     for (const name of ['copy', 'cut', 'paste'] as const) {
       host.addEventListener(
@@ -47,8 +47,8 @@ export class Transfers {
               return;
             }
             if (target && !view.state.selection) view.choose(target);
-            this.read(e, e.clipboardData, target);
-          } else this.write(e, e.clipboardData, name);
+            this.#read(e, e.clipboardData, target);
+          } else this.#write(e, e.clipboardData, name);
         },
         { signal }
       );
@@ -68,13 +68,13 @@ export class Transfers {
           view.flush();
           const at = view.hit(e.clientX, e.clientY);
           if (view.intent(e, at)) {
-            if (name === 'dragend' || name === 'drop') this.release();
+            if (name === 'dragend' || name === 'drop') this.#release();
             claim(e);
             return;
           }
           if (name === 'dragstart') {
-            this.release();
-            this.write(e, e.dataTransfer, 'drag');
+            this.#release();
+            this.#write(e, e.dataTransfer, 'drag');
           }
           if (
             (name === 'dragover' || name === 'dragenter') &&
@@ -96,11 +96,11 @@ export class Transfers {
           if (name === 'drop' && e.dataTransfer) {
             if (view.readOnly) claim(e);
             else if (at) {
-              this.read(e, e.dataTransfer, span(at), drags.get(view.doc));
+              this.#read(e, e.dataTransfer, span(at), drags.get(view.doc));
             }
             drags.delete(view.doc);
           }
-          if (name === 'dragend') this.release();
+          if (name === 'dragend') this.#release();
         },
         { signal }
       );
@@ -110,32 +110,31 @@ export class Transfers {
       'keydown',
       (e) => {
         if (e.key === 'Escape' && !view.foreign(e.target as Node)) {
-          this.release();
+          this.#release();
         }
       },
       { signal }
     );
   }
   pin() {
-    const drag = drags.get(this.view.doc);
+    const drag = drags.get(this.#view.doc);
     return drag?.source === this
-      ? single(this.view.state.doc.locate(drag.anchor))?.anchor
+      ? single(this.#view.state.doc.locate(drag.anchor))?.anchor
       : null;
   }
-  private release() {
-    this.pendingDrag?.(false);
-    if (drags.get(this.view.doc)?.source === this) drags.delete(this.view.doc);
+  #release() {
+    this.#pendingDrag?.(false);
+    if (drags.get(this.#view.doc)?.source === this) {
+      drags.delete(this.#view.doc);
+    }
   }
   destroy() {
-    this.release();
-    this.lifetime += 1;
-    for (const end of this.pending) end(false);
+    this.#release();
+    this.#lifetime += 1;
+    for (const end of this.#pending) end(false);
   }
-  private allowed(
-    anchor: Anchor,
-    op: 'move' | 'paste' | 'drop' | 'copy' | 'cut'
-  ) {
-    const v = this.view;
+  #allowed(anchor: Anchor, op: 'move' | 'paste' | 'drop' | 'copy' | 'cut') {
+    const v = this.#view;
     if (
       !v.live ||
       (op !== 'copy' && v.readOnly) ||
@@ -148,8 +147,8 @@ export class Transfers {
     return v.hooks.transfer?.allow(op, mapped) ? single(mapped) : null;
   }
   /** The selected nodes, or the table with the selected cells. */
-  private spots(): Anchor[] {
-    const { state } = this.view;
+  #spots(): Anchor[] {
+    const { state } = this.#view;
     const { selection } = state;
     const keys =
       selection?.kind === 'node'
@@ -164,15 +163,12 @@ export class Transfers {
         : state.doc.anchor(span(point(at, root), point(end + 1, root)));
     });
   }
-  private allowsAll(
-    spots: readonly Anchor[],
-    op: 'paste' | 'drop' | 'copy' | 'cut'
-  ) {
-    return spots.length > 0 && spots.every((spot) => this.allowed(spot, op));
+  #allowsAll(spots: readonly Anchor[], op: 'paste' | 'drop' | 'copy' | 'cut') {
+    return spots.length > 0 && spots.every((spot) => this.#allowed(spot, op));
   }
   /** What selected nodes or cells copy. */
-  private whole(): Slice | null {
-    const { hooks, state } = this.view;
+  #whole(): Slice | null {
+    const { hooks, state } = this.#view;
     if (state.selection?.kind !== 'node') {
       return hooks.transfer?.cells?.(state) ?? null;
     }
@@ -183,22 +179,22 @@ export class Transfers {
       ? { value: { children }, openStart: 0, openEnd: 0 }
       : null;
   }
-  private write(
+  #write(
     e: ClipboardEvent | DragEvent,
     data: DataTransfer | null,
     op: 'copy' | 'cut' | 'drag'
   ) {
-    const v = this.view;
+    const v = this.#view;
     const { transfer } = v.hooks;
     if (transfer && v.isWhole) {
-      const spots = this.spots();
-      const isAllowed = this.allowsAll(spots, op === 'drag' ? 'copy' : op);
+      const spots = this.#spots();
+      const isAllowed = this.#allowsAll(spots, op === 'drag' ? 'copy' : op);
       if (op !== 'drag' || !isAllowed) claim(e);
       if (op === 'drag') return;
-      const nodes = isAllowed ? this.whole() : null;
+      const nodes = isAllowed ? this.#whole() : null;
       if (!nodes) return;
-      this.publish(e, data, op, transfer.encode(nodes, op), () => {
-        if (op !== 'cut' || !this.allowsAll(spots, op)) return;
+      this.#publish(e, data, op, transfer.encode(nodes, op), () => {
+        if (op !== 'cut' || !this.#allowsAll(spots, op)) return;
         v.change((tx) => v.put(tx, { kind: 'delete', backward: false }));
       });
       return;
@@ -209,7 +205,7 @@ export class Transfers {
     if (op !== 'drag') claim(e);
     const range = v.renderer.expandAtomic(v.range);
     const anchor = v.state.doc.anchor(range);
-    if (!this.allowed(anchor, op === 'drag' ? 'copy' : op)) {
+    if (!this.#allowed(anchor, op === 'drag' ? 'copy' : op)) {
       if (op === 'drag') claim(e);
       return;
     }
@@ -234,8 +230,8 @@ export class Transfers {
             },
           };
     const encoded = transfer.encode(slice, op);
-    this.publish(e, data, op, encoded, () => {
-      if (op === 'cut' && this.allowed(anchor, 'cut')) {
+    this.#publish(e, data, op, encoded, () => {
+      if (op === 'cut' && this.#allowed(anchor, 'cut')) {
         v.change((tx) => {
           for (const part of [...parts].reverse()) {
             const { anchor: from, focus: to } = part.range;
@@ -258,12 +254,12 @@ export class Transfers {
         drags.set(v.doc, {
           source: this,
           anchor,
-          move: whole && !!this.allowed(anchor, 'move'),
+          move: whole && !!this.#allowed(anchor, 'move'),
         });
       }
     });
   }
-  private publish(
+  #publish(
     e: ClipboardEvent | DragEvent,
     data: DataTransfer | null,
     op: 'copy' | 'cut' | 'drag',
@@ -273,17 +269,17 @@ export class Transfers {
     },
     complete: () => void
   ) {
-    const v = this.view;
+    const v = this.#view;
     const { epoch } = v.session;
-    this.generation += 1;
-    const { generation } = this;
+    this.#generation += 1;
+    const generation = this.#generation;
     const revision = v.state.version;
     const end = (written: boolean) => {
-      if (!this.pending.delete(end)) return;
-      if (op === 'drag') this.pendingDrag = undefined;
+      if (!this.#pending.delete(end)) return;
+      if (op === 'drag') this.#pendingDrag = undefined;
       const success =
         written &&
-        generation === this.generation &&
+        generation === this.#generation &&
         v.live &&
         v.session.epoch === epoch &&
         (op !== 'cut' || revision === v.state.version);
@@ -294,8 +290,8 @@ export class Transfers {
       }
       complete();
     };
-    this.pending.add(end);
-    if (op === 'drag') this.pendingDrag = end;
+    this.#pending.add(end);
+    if (op === 'drag') this.#pendingDrag = end;
     if (!data || !encoded.data.size) {
       end(false);
       return;
@@ -329,28 +325,28 @@ export class Transfers {
       );
     } else end(true);
   }
-  private read(
+  #read(
     e: ClipboardEvent | DragEvent,
     data: DataTransfer,
     target: Span | null,
     drag?: Drag
   ) {
-    const v = this.view;
+    const v = this.#view;
     const { transfer } = v.hooks;
     const op = e.type === 'drop' ? 'drop' : 'paste';
     const spots = target
       ? [v.state.doc.anchor(v.renderer.expandAtomic(target))]
-      : this.spots();
+      : this.#spots();
     const [anchor] = spots;
-    const { lifetime } = this;
+    const lifetime = this.#lifetime;
     const review = v.hooks.review?.();
-    if (!transfer || !anchor || !this.allowsAll(spots, op)) {
+    if (!transfer || !anchor || !this.#allowsAll(spots, op)) {
       claim(e);
       return;
     }
     const move = drag?.move && 'altKey' in e && !e.altKey && !e.ctrlKey;
     const source = drag?.source;
-    const same = source?.view.session === v.session;
+    const same = !!source && source.#view.session === v.session;
     const inside = (range: Span, at: Point) =>
       range.anchor.root === at.root &&
       range.anchor.pos <= at.pos &&
@@ -358,7 +354,7 @@ export class Transfers {
     const complete = (slice: Slice | null) => {
       if (
         !slice?.value.children.length ||
-        this.lifetime !== lifetime ||
+        this.#lifetime !== lifetime ||
         !v.live ||
         v.hooks.transfer !== transfer
       ) {
@@ -372,15 +368,15 @@ export class Transfers {
         return;
       }
       v.flush();
-      const range = this.allowed(anchor, op);
-      if (!range || !this.allowsAll(spots, op)) return;
+      const range = this.#allowed(anchor, op);
+      if (!range || !this.#allowsAll(spots, op)) return;
       const original =
-        drag && source?.allowed(drag.anchor, move ? 'move' : 'copy');
+        drag && source && source.#allowed(drag.anchor, move ? 'move' : 'copy');
       if (drag && (!original || (same && inside(original, range.anchor)))) {
         return;
       }
       if (same && move && original) {
-        if (!this.allowed(anchor, 'move')) return;
+        if (!this.#allowed(anchor, 'move')) return;
         v.change((tx) => {
           // Layer 0 moves whole siblings. An inline move must fit both edits in the same transaction.
           if (
@@ -410,10 +406,10 @@ export class Transfers {
       );
       if (op === 'drop') v.focus();
       if (committed && move && source && drag && !same) {
-        const remove = source.allowed(drag.anchor, 'move');
+        const remove = source.#allowed(drag.anchor, 'move');
         if (remove) {
-          source.view.change((tx) =>
-            source.view.put(tx, { kind: 'delete', backward: false }, remove)
+          source.#view.change((tx) =>
+            source.#view.put(tx, { kind: 'delete', backward: false }, remove)
           );
         }
       }

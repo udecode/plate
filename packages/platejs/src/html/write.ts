@@ -15,7 +15,7 @@ import {
   tableShapeOf,
   writeListItem,
 } from './lists-tables';
-import { unsafeContentDiagnostic } from './policy';
+import { decideSafeUrl, unsafeContentDiagnostic } from './policy';
 import { createStateReader, type HtmlCodec, type HtmlCodecs } from './registry';
 import type { HtmlLoss } from './rules';
 import { encodeParagraphStyle, parseStyleDeclarations } from './style';
@@ -281,12 +281,15 @@ export const writeHtml = (
     const { className, style } = given;
     const own = given.attributes ?? given.attrs;
     if (!own && !className && !style) return NO_LOOK;
-    const [names, ours, flags]: [
-      Record<string, string>,
-      Record<string, string>,
-      Set<string>,
-    ] = [{}, {}, new Set()];
-    for (const [name, value] of Object.entries(isObj(own) ? own : {})) {
+    const byLower = new Map<
+      string,
+      { readonly name: string; readonly value: string | true }
+    >();
+    const classes: string[] = [];
+    const cssParts: string[] = [];
+    const ours: Array<[string, string | true]> = [];
+    for (const [rawName, value] of Object.entries(isObj(own) ? own : {})) {
+      const name = rawName.trim();
       if (
         !RS.SAFE_ATTR_NAME_RE.test(name) ||
         (value !== true &&
@@ -295,20 +298,43 @@ export const writeHtml = (
       ) {
         continue;
       }
+      const lower = name.toLowerCase();
       const safe = safeValue(tag, name, value === true ? '' : String(value));
       if (safe === undefined) continue;
-      if (value === true) flags.add(name.toLowerCase());
-      (OWN_NAME.test(name) ? ours : names)[name] = safe;
+      if (OWN_NAME.test(name)) {
+        ours.push([name, value === true || safe]);
+        continue;
+      }
+      if (lower === 'class') {
+        if (safe.trim()) classes.push(safe.trim());
+        continue;
+      }
+      if (lower === 'style') {
+        if (safe.trim() && !RS.isUnsafeStyleAttr(safe)) {
+          cssParts.push(safe.trim().replace(/;+$/, ''));
+        }
+        continue;
+      }
+      if (/^(?:contenteditable|is|xmlns)$/i.test(lower)) continue;
+      if (
+        /^(?:cite|background|data)$/i.test(lower) &&
+        !decideSafeUrl('navigation', safe).ok
+      ) {
+        continue;
+      }
+      byLower.set(lower, { name, value: value === true || safe });
     }
-    const css: Record<string, string> = {};
+    if (isString(className) && className.trim()) classes.push(className.trim());
     if (isString(style)) {
-      names.style = [names.style, safeValue(tag, 'style', style)]
-        .filter(Boolean)
-        .join('; ');
+      const safe = safeValue(tag, 'style', style);
+      if (safe?.trim() && !RS.isUnsafeStyleAttr(safe)) {
+        cssParts.push(safe.trim().replace(/;+$/, ''));
+      }
     } else if (isObj(style)) {
       for (const [k, v] of Object.entries(style)) {
         if (typeof v !== 'string' && typeof v !== 'number') continue;
-        const text = String(v);
+        const text = String(v).trim();
+        if (!text) continue;
         if (RS.isUnsafeCssValue(text)) {
           tellUnsafe({
             action: 'removed',
@@ -316,24 +342,26 @@ export const writeHtml = (
             kind: 'style',
             message: `Removed unsafe HTML attribute "style" from <${tag}>.`,
           });
-        } else css[k] = text;
+          continue;
+        }
+        const prop = k.startsWith('--')
+          ? k
+          : k.replace(/[A-Z]/g, (ch) => `-${ch.toLowerCase()}`);
+        if (/^-?[a-z][a-z0-9-]*$/i.test(prop)) {
+          cssParts.push(`${prop}: ${text}`);
+        }
       }
     }
-    const safe = RS.resolveSanitizedAttrs(
-      names,
-      isString(className) ? className : undefined,
-      css,
-      ours
-    );
-    const attributes: Record<string, string | true> = safe.className
-      ? { class: safe.className }
-      : {};
-    for (const [k, { name, value }] of safe.attrs) {
-      attributes[name] = flags.has(k) || value;
+    for (const [name, value] of ours) {
+      byLower.set(name.toLowerCase(), { name, value });
     }
+    const attributes: Record<string, string | true> = classes.length
+      ? { class: classes.join(' ') }
+      : {};
+    for (const { name, value } of byLower.values()) attributes[name] = value;
     return {
       attributes,
-      css: safe.style ? parseStyleDeclarations(safe.style) : {},
+      css: cssParts.length ? parseStyleDeclarations(cssParts.join('; ')) : {},
     };
   };
 

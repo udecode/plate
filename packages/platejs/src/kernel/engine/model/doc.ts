@@ -247,30 +247,30 @@ export function addPieces(out: Piece[], pieces: readonly Piece[]): void {
 export class Builder {
   /** Completes the children of an element that closes. */
   settle?: ((items: readonly NodeJSON[]) => readonly NodeJSON[]) | undefined;
-  private readonly stack: Array<{ head: Props; items: NodeJSON[] }> = [];
-  private items: NodeJSON[] = [];
+  readonly #stack: Array<{ head: Props; items: NodeJSON[] }> = [];
+  #items: NodeJSON[] = [];
   add(node: NodeJSON): void {
-    const last = this.items.at(-1);
+    const last = this.#items.at(-1);
     if (isText(node) && last && isText(last) && sameMarks(node, last)) {
-      this.items[this.items.length - 1] = joinText(last, node);
-    } else if (!isText(node) || node.text) this.items.push(node);
+      this.#items[this.#items.length - 1] = joinText(last, node);
+    } else if (!isText(node) || node.text) this.#items.push(node);
   }
   piece(piece: Piece, separate = false): void {
-    if (isOpen(piece)) this.open(piece.open);
-    else if (isClose(piece)) this.close();
-    else if (separate && isText(piece)) this.items.push(piece);
+    if (isOpen(piece)) this.#open(piece.open);
+    else if (isClose(piece)) this.#close();
+    else if (separate && isText(piece)) this.#items.push(piece);
     else this.add(piece);
   }
-  private open(head: Props): void {
-    this.stack.push({ head, items: this.items });
-    this.items = [];
+  #open(head: Props): void {
+    this.#stack.push({ head, items: this.#items });
+    this.#items = [];
   }
-  private close(): void {
-    const outer = this.stack.pop();
+  #close(): void {
+    const outer = this.#stack.pop();
     if (!outer) unbalanced();
-    const content = treeOf(this.settle?.(this.items) ?? this.items);
+    const content = treeOf(this.settle?.(this.#items) ?? this.#items);
     const node = element(outer.head, content);
-    this.items = outer.items;
+    this.#items = outer.items;
     this.add(node);
   }
   copy(tree: Tree, from: number, to: number): void {
@@ -282,18 +282,18 @@ export class Builder {
       else if (isText(node)) {
         this.add(cutText(node, Math.max(from - start, 0), to - start));
       } else {
-        if (start >= from) this.open(headOf(node));
+        if (start >= from) this.#open(headOf(node));
         const content = contentOf(node);
         this.copy(content, from - start - 1, to - start - 1);
-        if (start + size <= to) this.close();
+        if (start + size <= to) this.#close();
       }
     });
   }
   done(): readonly NodeJSON[] {
-    if (this.stack.length) {
+    if (this.#stack.length) {
       unbalanced();
     }
-    return this.items;
+    return this.#items;
   }
 }
 /**

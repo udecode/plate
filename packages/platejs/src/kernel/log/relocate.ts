@@ -109,14 +109,14 @@ export function relocate(
 class Relocation {
   /** Proposals that this edit makes itself. */
   readonly ids = new Set<string>();
-  private readonly from: Core;
-  private readonly to: Core;
-  private readonly op: Op;
-  private readonly seen: number;
-  private readonly passed: readonly Core[];
+  readonly #from: Core;
+  readonly #to: Core;
+  readonly #op: Op;
+  readonly #seen: number;
+  readonly #passed: readonly Core[];
   /** Elements that this edit makes. */
-  private readonly own: ReadonlySet<string>;
-  private readonly roots = new Set<RootId>();
+  readonly #own: ReadonlySet<string>;
+  readonly #roots = new Set<RootId>();
   constructor(
     from: Core,
     to: Core,
@@ -124,19 +124,21 @@ class Relocation {
     seen: number,
     passed: readonly Core[]
   ) {
-    [this.from, this.to, this.op, this.seen] = [from, to, op, seen];
-    this.passed = passed;
+    [this.#from, this.#to, this.#op, this.#seen] = [from, to, op, seen];
+    this.#passed = passed;
     const pieces = op.acts.flatMap((act) =>
       act.do === 'insert' ? act.pieces : []
     );
-    this.own = new Set(
+    this.#own = new Set(
       pieces.flatMap((piece) =>
         isOpen(piece) ? [piece.open.id as string] : []
       )
     );
   }
   act(act: Act): readonly Act[] {
-    const { from, to, seen } = this;
+    const from = this.#from;
+    const to = this.#to;
+    const seen = this.#seen;
     switch (act.do) {
       case 'record': {
         return [act];
@@ -145,17 +147,17 @@ class Relocation {
         const here = act.ops.filter((id) => recordOf(to.ops, id));
         const settled = act.ops.filter((id) => !recordOf(to.ops, id));
         const acts = settled.flatMap((id) => {
-          const source = this.last((core) => recordOf(core.ops, id) !== null);
+          const source = this.#last((core) => recordOf(core.ops, id) !== null);
           const trace = traceOf(source ?? from, id, act.on);
           if (!trace) throw new RefusedError('expired', `"${id}" is settled`);
-          return this.steps(trace);
+          return this.#steps(trace);
         });
         return here.length ? [...acts, { ...act, ops: here }] : acts;
       }
       case 'propose': {
         this.ids.add(act.proposal);
         const ops = act.ops.map((inner) => {
-          const next = relocate(inner, from, to, seen, this.passed);
+          const next = relocate(inner, from, to, seen, this.#passed);
           const saw = inner.saw?.filter(
             (id) => id === act.proposal || next.saw?.includes(id)
           );
@@ -185,107 +187,107 @@ class Relocation {
         return [act];
       }
       case 'root': {
-        if (act.children) this.roots.add(act.root);
+        if (act.children) this.#roots.add(act.root);
         else if (!Object.hasOwn(to.doc.roots, act.root)) return [];
         return [act];
       }
       default:
     }
     const { root } = act;
-    if (this.roots.has(root)) return [act];
+    if (this.#roots.has(root)) return [act];
     const line = to.lines[root];
     if (!line || !Object.hasOwn(to.doc.roots, root)) {
       throw new RefusedError('missing', `No root "${root}"`);
     }
     if (act.do === 'guard') return [act];
-    if (act.do === 'insert') return this.insert(act);
+    if (act.do === 'insert') return this.#insert(act);
     if (act.do === 'move') {
       // What was hidden at an end inside one can be gone, and the rest stands together then.
       const units = act.units
         .map((unit) =>
-          unit.every((token) => this.isHere(root, token))
+          unit.every((token) => this.#isHere(root, token))
             ? unit
             : [must(unit[0]), must(unit.at(-1))]
         )
-        .filter((unit) => unit.every((token) => this.isHere(root, token)));
+        .filter((unit) => unit.every((token) => this.#isHere(root, token)));
       if (!units.length) return [];
-      return [{ ...act, units, gap: this.gap(root, act.gap) }];
+      return [{ ...act, units, gap: this.#gap(root, act.gap) }];
     }
     if (act.do === 'keep') {
-      if (act.lost) return this.steps([{ act }]);
-      const source = this.sourceOf(root, act.runs);
-      const runs = act.runs.flatMap((run) => this.here(root, run));
+      if (act.lost) return this.#steps([{ act }]);
+      const source = this.#sourceOf(root, act.runs);
+      const runs = act.runs.flatMap((run) => this.#here(root, run));
       if (!source || sizeIn(runs) === sizeIn(act.runs)) {
         return runs.length ? [{ ...act, runs }] : [];
       }
       const lost = lostOf(source, root, withHalves(source, root, act.runs));
-      return this.steps([{ act: { ...act, lost } }]);
+      return this.#steps([{ act: { ...act, lost } }]);
     }
-    const runs = act.runs.flatMap((run) => this.here(root, run));
+    const runs = act.runs.flatMap((run) => this.#here(root, run));
     if (act.do === 'write') {
       return runs.length ? [{ ...act, runs }] : [];
     }
     const joins = act.joins?.filter((pair) =>
-      pair.every((token) => this.isHere(root, token))
+      pair.every((token) => this.#isHere(root, token))
     );
     const { joins: _, ...rest } = act;
     return runs.length
       ? [{ ...rest, runs, ...(joins?.length && { joins }) }]
       : [];
   }
-  private readonly steps = (traces: readonly Trace[]): readonly Act[] =>
+  readonly #steps = (traces: readonly Trace[]): readonly Act[] =>
     actsOf(
-      this.to,
+      this.#to,
       traces.map((trace) =>
         carried(
           trace,
-          partsOf(this.op.id)[0],
-          this.from,
-          this.to,
-          this.sourceOf
+          partsOf(this.#op.id)[0],
+          this.#from,
+          this.#to,
+          this.#sourceOf
         )
       ),
-      this.op.id
+      this.#op.id
     );
   /** The last confirmed state that still knew something. */
-  private last(knows: (core: Core) => boolean): Core | undefined {
-    return [...this.passed, this.to].findLast(knows);
+  #last(knows: (core: Core) => boolean): Core | undefined {
+    return [...this.#passed, this.#to].findLast(knows);
   }
-  private readonly sourceOf = (root: RootId, runs: readonly TokenRun[]) =>
-    this.last((core) => holdsAll(core, root, runs));
-  private isOwn(token: Token): boolean {
-    const [writer, clock] = partsOf(this.op.id);
+  readonly #sourceOf = (root: RootId, runs: readonly TokenRun[]) =>
+    this.#last((core) => holdsAll(core, root, runs));
+  #isOwn(token: Token): boolean {
+    const [writer, clock] = partsOf(this.#op.id);
     return (
       token[0] === writer &&
       token[1] >= clock &&
-      token[1] < clock + this.op.size
+      token[1] < clock + this.#op.size
     );
   }
-  private isWaiting(token: Token): boolean {
+  #isWaiting(token: Token): boolean {
     return (
-      this.isOwn(token) || proposalAt(this.to.suggested, ...token) !== null
+      this.#isOwn(token) || proposalAt(this.#to.suggested, ...token) !== null
     );
   }
-  private isHere(root: RootId, token: Token): boolean {
-    const found = this.to.lines[root]?.weave.find(...token);
+  #isHere(root: RootId, token: Token): boolean {
+    const found = this.#to.lines[root]?.weave.find(...token);
     return (
-      this.isWaiting(token) ||
-      (found != null && !isOver(this.to, root, found.value))
+      this.#isWaiting(token) ||
+      (found != null && !isOver(this.#to, root, found.value))
     );
   }
   /** The parts of a run that are somewhere in this document. */
-  private here(root: RootId, [writer, first, size]: TokenRun): TokenRun[] {
+  #here(root: RootId, [writer, first, size]: TokenRun): TokenRun[] {
     const out: TokenRun[] = [];
-    const { weave } = must(this.to.lines[root]);
+    const { weave } = must(this.#to.lines[root]);
     for (let at = first; at < first + size;) {
       const found = weave.find(writer, at);
       if (!found) {
-        if (this.isWaiting([writer, at])) addRun(out, [writer, at, 1]);
+        if (this.#isWaiting([writer, at])) addRun(out, [writer, at, 1]);
         at += 1;
         continue;
       }
       const end = Math.min(first + size, found.value.at + found.value.size);
-      if (!isOver(this.to, root, found.value)) {
+      if (!isOver(this.#to, root, found.value)) {
         addRun(out, [writer, at, end - at]);
       }
       at = end;
@@ -293,15 +295,15 @@ class Relocation {
     return out;
   }
   /** Half of a split says nothing without the block that it split, so it goes when that block is gone. */
-  private insert(act: Extract<Act, { do: 'insert' }>): Act[] {
+  #insert(act: Extract<Act, { do: 'insert' }>): Act[] {
     const { root, pieces } = act;
-    const gap = this.gap(root, act.gap);
+    const gap = this.#gap(root, act.gap);
     const isLost = (piece: Piece) => {
       const line = isOpen(piece) || isClose(piece) ? piece.line : undefined;
-      return line !== undefined && !this.own.has(line);
+      return line !== undefined && !this.#own.has(line);
     };
     if (!pieces.some(isLost)) return [{ ...act, gap }];
-    const around = this.around(root, gap.after);
+    const around = this.#around(root, gap.after);
     if (
       !around ||
       pieces.every(
@@ -325,14 +327,11 @@ class Relocation {
     return out;
   }
   /** Lines of the elements around a place, or null when this edit makes the place itself. */
-  private around(
-    root: RootId,
-    after: Token | null
-  ): ReadonlySet<string> | null {
-    if (after && (this.isWaiting(after) || this.isKept(root, after))) {
+  #around(root: RootId, after: Token | null): ReadonlySet<string> | null {
+    if (after && (this.#isWaiting(after) || this.#isKept(root, after))) {
       return null;
     }
-    const { tree, weave } = must(this.to.lines[root]);
+    const { tree, weave } = must(this.#to.lines[root]);
     const place = after && weave.positionOf(after);
     const out = new Set<string>();
     for (const { node, content, start } of resolve(
@@ -342,43 +341,47 @@ class Relocation {
       if (!node) continue;
       for (const pos of [start - 1, start + content.size]) {
         const token = weave.tokenAt(pos);
-        if (token && token[0] !== REPAIR) out.add(lineAt(this.to, root, token));
+        if (token && token[0] !== REPAIR) {
+          out.add(lineAt(this.#to, root, token));
+        }
       }
     }
     return out;
   }
   /** The place of a gap, as an edit names it that is made today: next to something that shows. */
-  private gap(root: RootId, was: Gap): Gap {
+  #gap(root: RootId, was: Gap): Gap {
     const [after, before] = [
-      this.end(root, was.after, -1),
-      this.end(root, was.before, 1),
+      this.#end(root, was.after, -1),
+      this.#end(root, was.before, 1),
     ];
-    const isLeft = after !== null && this.isLive(root, after);
+    const isLeft = after !== null && this.#isLive(root, after);
     if (
       (!after && !before) ||
       (isLeft &&
-        (this.isWaiting(after) || (before && this.isLive(root, before))))
+        (this.#isWaiting(after) || (before && this.#isLive(root, before))))
     ) {
       return { after, before };
     }
-    if (isLeft) return { after, before: this.beside(root, after, 1) };
-    if (before && this.isWaiting(before)) return { after, before };
-    const { weave } = must(this.to.lines[root]);
-    const isRight = before !== null && this.isLive(root, before);
+    if (isLeft) return { after, before: this.#beside(root, after, 1) };
+    if (before && this.#isWaiting(before)) return { after, before };
+    const { weave } = must(this.#to.lines[root]);
+    const isRight = before !== null && this.#isLive(root, before);
     const from = must(isRight ? before : (after ?? before));
     let place = weave.spans.below(must(weave.find(...from)).key);
     while (place && !isThere(place.value)) place = weave.spans.below(place.key);
     const next = place && tipOf(place.value, -1);
-    return { after: next, before: this.beside(root, next, 1) };
+    return { after: next, before: this.#beside(root, next, 1) };
   }
-  private isLive(root: RootId, token: Token): boolean {
-    if (this.isWaiting(token)) return true;
-    const found = must(this.to.lines[root]).weave.find(...token);
-    return found !== null && (isThere(found.value) || this.isKept(root, token));
+  #isLive(root: RootId, token: Token): boolean {
+    if (this.#isWaiting(token)) return true;
+    const found = must(this.#to.lines[root]).weave.find(...token);
+    return (
+      found !== null && (isThere(found.value) || this.#isKept(root, token))
+    );
   }
   /** Whether this edit itself brings a token back. */
-  private isKept(root: RootId, [writer, at]: Token): boolean {
-    return this.op.acts.some(
+  #isKept(root: RootId, [writer, at]: Token): boolean {
+    return this.#op.acts.some(
       (act) =>
         act.do === 'keep' &&
         act.root === root &&
@@ -389,29 +392,25 @@ class Relocation {
     );
   }
   /** The next token that has a lasting place. */
-  private beside(
-    root: RootId,
-    token: Token | null,
-    step: -1 | 1
-  ): Token | null {
-    const { weave } = must(this.to.lines[root]);
+  #beside(root: RootId, token: Token | null, step: -1 | 1): Token | null {
+    const { weave } = must(this.#to.lines[root]);
     const place = token && weave.find(...token);
     if (token && place) {
       const at = token[1] + step;
       if (at >= place.value.at && at < place.value.at + place.value.size) {
-        return this.lasting(root, [token[0], at], step);
+        return this.#lasting(root, [token[0], at], step);
       }
     }
     const next = place ? nextTo(weave, place.key, step) : weave.spans.first();
-    return next && this.lasting(root, tipOf(next.value, step), step);
+    return next && this.#lasting(root, tipOf(next.value, step), step);
   }
   /** One end of a gap, at the closest place that this document still names. */
-  private end(root: RootId, token: Token | null, step: -1 | 1): Token | null {
-    if (!token || this.isWaiting(token)) return token;
-    const now = must(this.to.lines[root]).weave;
-    if (now.find(...token) !== null) return this.lasting(root, token, step);
+  #end(root: RootId, token: Token | null, step: -1 | 1): Token | null {
+    if (!token || this.#isWaiting(token)) return token;
+    const now = must(this.#to.lines[root]).weave;
+    if (now.find(...token) !== null) return this.#lasting(root, token, step);
     // It came from an edit that was given up. The state of its author knows what stood next to it.
-    const then = this.from.lines[root]?.weave;
+    const then = this.#from.lines[root]?.weave;
     if (!then) return null;
     let place = then.find(...token);
     while (place) {
@@ -420,20 +419,20 @@ class Relocation {
         continue;
       }
       const near = tipOf(place.value, step);
-      if (now.find(...near) !== null) return this.lasting(root, near, step);
+      if (now.find(...near) !== null) return this.#lasting(root, near, step);
     }
     return null;
   }
   /** The closest token from here on that an edit can name. */
-  private lasting(root: RootId, token: Token, step: -1 | 1): Token | null {
-    const { weave } = must(this.to.lines[root]);
+  #lasting(root: RootId, token: Token, step: -1 | 1): Token | null {
+    const { weave } = must(this.#to.lines[root]);
     let place = weave.find(...token);
     let near = token;
     while (
       place &&
       (place.value.bracket ||
         place.value.writer === REPAIR ||
-        isOver(this.to, root, place.value))
+        isOver(this.#to, root, place.value))
     ) {
       place = nextTo(weave, place.key, step);
       if (place) near = tipOf(place.value, step);

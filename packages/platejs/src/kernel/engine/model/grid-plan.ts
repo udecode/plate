@@ -104,10 +104,13 @@ export function readGrid(
     ) => void
   ): GridPlan => ({
     table,
-    topology: initial.topology,
+    get topology() {
+      return initial.topology;
+    },
     apply(tx: Transaction) {
-      const live = locate(tx.state.doc, table, roles);
-      if (!live || live.topology !== initial.topology) {
+      const live =
+        tx.state.doc === doc ? initial : locate(tx.state.doc, table, roles);
+      if (!live || (live !== initial && live.topology !== initial.topology)) {
         tx.refuse('stale-plan');
       }
       run(tx, live, change(tx, live));
