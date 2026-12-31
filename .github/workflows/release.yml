@@ -147,9 +147,9 @@ jobs:
             core.setOutput('enabled', 'false');
 
       - name: ♻️ Setup Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version-file: '.nvmrc'
 
       - name: 🛡️ Guard release channel
         id: release_channel
@@ -555,11 +555,6 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
           token: ${{ secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
-
-      - name: ♻️ Setup Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 22
 
       - name: 📦 Monorepo install
         uses: ./.github/actions/pnpm-install

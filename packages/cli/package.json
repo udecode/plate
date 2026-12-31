@@ -55,7 +55,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@types/node": "24.12.0",
+    "@types/node": "26.6.12",
     "@types/prompts": "2.4.9",
     "platejs": "workspace:^"
   },

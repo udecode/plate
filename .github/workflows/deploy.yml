@@ -208,10 +208,10 @@ jobs:
             echo "Skipped queued deploy for $TARGET_SHA: $skip_reason" >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.recheck.outputs.build == 'true'
         with:
-          node-version: 22
+          node-version-file: '.nvmrc'
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: steps.recheck.outputs.build == 'true'
@@ -227,7 +227,7 @@ jobs:
             node_modules
             apps/*/node_modules
             packages/*/node_modules
-          key: deploy-node-modules-${{ runner.os }}-node22-${{ hashFiles('pnpm-lock.yaml') }}
+          key: deploy-node-modules-${{ runner.os }}-node26-${{ hashFiles('pnpm-lock.yaml') }}
 
       - name: Restore Turbo package cache
         if: steps.recheck.outputs.build == 'true'
@@ -257,7 +257,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.vercel-cli
-          key: vercel-cli-${{ runner.os }}-node22-${{ env.VERCEL_CLI_VERSION }}
+          key: vercel-cli-${{ runner.os }}-node26-${{ env.VERCEL_CLI_VERSION }}
 
       - name: Install Vercel CLI
         if: steps.recheck.outputs.build == 'true'

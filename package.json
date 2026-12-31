@@ -57,8 +57,7 @@
     "check:public-types": "node tooling/scripts/ensure-platejs-dist.mjs && node tooling/scripts/check-declaration-consumer.mjs",
     "ci:release": "node tooling/scripts/release-packages.mjs",
     "ci:version": "pnpm changeset version && bun fmt --no-script .changeset packages/*/CHANGELOG.md && pnpm install --no-frozen-lockfile",
-    "deps:check": "npx npm-check-updates@latest --configFileName config/ncurc.yml --workspaces --root --mergeConfig",
-    "deps:update": "npx npm-check-updates@latest --configFileName config/ncurc.yml -u --workspaces --root --mergeConfig",
+    "deps:check": "npx npm-check-updates@latest --configFileName tooling/config/.ncurc.yml --workspaces --root --mergeConfig",
     "dev": "turbo --filter=www dev",
     "devt": "pnpm --filter www devt",
     "entrypoint:turbo:check": "node tooling/scripts/generate-entrypoint-turbo.mjs check --with-imports",
@@ -114,7 +113,6 @@
     "test:slowest": "bun tooling/scripts/test-slowest.mjs",
     "test:types": "bun check --no-script -i -p tooling/config/tsconfig.type-tests.json --no-pretty",
     "test:watch": "bun tooling/scripts/test-suite.mjs --watch",
-    "translate": "ts-node tooling/scripts/translate.mjs",
     "triage": "node tooling/scripts/triage.mjs",
     "typecheck": "node tooling/scripts/typecheck.mjs",
     "typecheck:all": "turbo typecheck --concurrency=2"
@@ -137,7 +135,7 @@
     "@types/is-hotkey": "0.1.10",
     "@types/jest": "29.5.14",
     "@types/lodash": "4.17.28",
-    "@types/node": "24.12.0",
+    "@types/node": "26.6.12",
     "@types/prismjs": "1.26.6",
     "@types/prompts": "2.4.9",
     "@types/react": "19.2.15",
@@ -171,7 +169,7 @@
     "zod": "4.6.7"
   },
   "engines": {
-    "node": "^22.18.0 || >=24.11.0",
+    "node": ">=26.0.0",
     "pnpm": ">=12.30.1"
   },
   "packageManager": "pnpm@12.30.1"
