@@ -248,6 +248,12 @@ export function registerP0DomCases(test: RegisterP0Case): void {
 
   test('Multi-instance CSS.highlights preserves Editor A highlights when Editor B is destroyed', () => {
     const fakeReg = new Map<string, { readonly ranges?: unknown[] }>();
+    let setCalls = 0;
+    const origSet = fakeReg.set.bind(fakeReg);
+    fakeReg.set = (key, value) => {
+      setCalls += 1;
+      return origSet(key, value);
+    };
     const prevCssDesc = Object.getOwnPropertyDescriptor(globalThis, 'CSS');
     const prevHlDesc = Object.getOwnPropertyDescriptor(globalThis, 'Highlight');
     const prevSrDesc = Object.getOwnPropertyDescriptor(
@@ -303,7 +309,13 @@ export function registerP0DomCases(test: RegisterP0Case): void {
               highlight: 'search',
               key: 'f1',
               kind: 'find',
-              range: span(1, 4),
+              range: span(1, 3),
+            },
+            {
+              highlight: 'search',
+              key: 'f2',
+              kind: 'find',
+              range: span(3, 5),
             },
           ],
         }),
@@ -322,10 +334,11 @@ export function registerP0DomCases(test: RegisterP0Case): void {
     try {
       const hl = fakeReg.get('search') as { size?: number } | undefined;
       assert.ok(hl);
-      assert.equal(hl.size, 2);
+      assert.equal(hl.size, 4);
+      assert.equal(setCalls, 1);
       mB.destroy();
       assert.ok(fakeReg.has('search'));
-      assert.equal((fakeReg.get('search') as { size?: number })?.size, 1);
+      assert.equal((fakeReg.get('search') as { size?: number })?.size, 2);
       mA.destroy();
       assert.equal(fakeReg.has('search'), false);
     } finally {

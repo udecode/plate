@@ -201,9 +201,9 @@ export class Paint {
         if (registry && !r.collapsed) {
           // The browser updates a live range at every change of the page. These last until the next draw only.
           const part = new win.StaticRange(r);
-          const highlight = registry.get(name) ?? new win.Highlight();
-          highlight.add(part);
-          registry.set(name, highlight);
+          const highlight = registry.get(name);
+          if (highlight) highlight.add(part);
+          else registry.set(name, new win.Highlight(part));
           this.#ranges.push([name, part]);
         } else overlay(name, r.getClientRects());
       }
