@@ -12,15 +12,15 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/code-block-codemirror.tsbuildinfo"
   },
   "exclude": [
-    "../src/subpaths/code-block-codemirror/react/external-text-host.*",
-    "../src/subpaths/code-block-codemirror/react/external-text-stage.*",
+    "../src/features/code-block/react/codemirror/external-text-host.*",
+    "../src/features/code-block/react/codemirror/external-text-stage.*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/subpaths/code-block-codemirror/react/**/*"],
+  "include": ["../src/features/code-block/react/codemirror/**/*"],
   "references": [
     {
       "path": "./dom.json"

@@ -1,0 +1,197 @@
+import type * as React from 'react';
+import { useCallback, useRef } from 'react';
+
+import {
+  type TableElement,
+  TableMap,
+  type TableResize,
+  tableCreateResize,
+  tableResize,
+} from '..';
+import { elementOf } from '../../../core';
+import {
+  useEditorReadOnly,
+  useEditorSelector,
+  useOptionalEditor,
+} from '../../../react';
+import { readStoredTableWidths } from '../table-map';
+import {
+  isRtlDomElement,
+  isTableGridLocked,
+  keyOfElement,
+  readAuthoredViewState,
+  resolveTableByKeyOrElement,
+  useIsomorphicLayoutEffect,
+} from './dom-utils';
+import {
+  getContentTableRowsDom,
+  getElementTransformScale,
+  measureTableWidths,
+} from './surface/geometry';
+import type { ResizeHandle, TableResizeOptions } from './types';
+
+/** Previews a pointer resize and commits the last position in one undo step. */
+export const useTableResize = (options: TableResizeOptions) =>
+  useResizeGesture(options);
+
+export function useResizeGesture({
+  containerRef,
+  element,
+  onResize,
+  onResizeEnd,
+  tableRef,
+}: Omit<TableResizeOptions, 'element'> & { element: TableElement | null }) {
+  const editor = useOptionalEditor();
+  const readOnly = useEditorReadOnly();
+  const key = element && (editor ? keyOfElement(editor, element) : undefined);
+  const intent = useEditorSelector(
+    (ed) => {
+      const state = readAuthoredViewState(ed);
+      return state.previewMode ?? (state.suggesting ? 'suggesting' : 'editing');
+    },
+    { dependsOn: ['configuration', 'document'] }
+  );
+  const cancel = useRef<(() => void) | null>(null);
+  useIsomorphicLayoutEffect(
+    () => () => cancel.current?.(),
+    [editor, key, readOnly, intent, tableRef]
+  );
+
+  return useCallback(
+    (event: React.PointerEvent<HTMLElement>, handle: ResizeHandle) => {
+      const table = tableRef.current;
+      const container = containerRef?.current ?? table;
+      const win = table?.ownerDocument.defaultView;
+      if (
+        !editor ||
+        !key ||
+        readOnly ||
+        editor.readOnly ||
+        event.defaultPrevented ||
+        !event.isPrimary ||
+        event.button !== 0 ||
+        !table?.isConnected ||
+        !win ||
+        !container?.contains(event.currentTarget)
+      ) {
+        return false;
+      }
+      const entry = resolveTableByKeyOrElement(editor, key);
+      if (
+        !entry ||
+        isTableGridLocked(entry.element) ||
+        readAuthoredViewState(editor).authoredPreview
+      ) {
+        return false;
+      }
+      const { element: current, key: tableKey } = entry;
+      const isRow = handle.rowIndex !== undefined;
+      const scale = getElementTransformScale(table);
+      const rawHeight = isRow
+        ? getContentTableRowsDom(table)[
+            handle.rowIndex
+          ]?.getBoundingClientRect().height
+        : 0;
+      const height = rawHeight
+        ? Math.max(1, Math.round(rawHeight / scale.y))
+        : 0;
+      if (isRow && !height) return false;
+
+      const storedWidths = readStoredTableWidths(current);
+      const widths = !isRow
+        ? (measureTableWidths(table, TableMap.get(current).width)?.map(
+            (width, i) => {
+              const explicit = storedWidths?.[i];
+              return typeof explicit === 'number' &&
+                Number.isFinite(explicit) &&
+                explicit > 0
+                ? Math.max(1, Math.round(explicit))
+                : Math.max(1, Math.round(width));
+            }
+          ) ?? null)
+        : null;
+      const resize = tableCreateResize(
+        editor,
+        current,
+        isRow
+          ? { height, rowIndex: handle.rowIndex }
+          : { colIndex: handle.colIndex, widths: widths ?? undefined }
+      );
+      const rtl = !isRow && isRtlDomElement(table);
+      const start = isRow ? event.clientY : event.clientX;
+      const computeValue = (ev: PointerEvent): TableResize => {
+        const delta = Math.round(
+          (((isRow ? ev.clientY : ev.clientX) - start) /
+            (isRow ? scale.y : scale.x)) *
+            (rtl ? -1 : 1)
+        );
+        const next = resize(delta);
+        if (next.columns && widths && !current.columnWidths) {
+          const used = new Set(next.columns.map((c) => c.colIndex));
+          return {
+            columns: [
+              ...next.columns,
+              ...widths.flatMap((width, colIndex) =>
+                used.has(colIndex) ? [] : [{ colIndex, width }]
+              ),
+            ],
+          };
+        }
+        return next;
+      };
+      const valid = () =>
+        tableRef.current === table &&
+        table.isConnected &&
+        !editor.readOnly &&
+        elementOf(editor, tableKey) !== null &&
+        !readAuthoredViewState(editor).authoredPreview;
+      const { pointerId } = event;
+      const move = (ev: PointerEvent) => {
+        if (ev.pointerId === pointerId) {
+          if (valid()) onResize(computeValue(ev));
+          else finish();
+        }
+      };
+      const end = (ev: PointerEvent) => {
+        if (ev.pointerId === pointerId) {
+          finish(ev.type === 'pointerup' ? ev : undefined);
+        }
+      };
+      const blur = () => finish();
+      const escape = (ev: KeyboardEvent) => {
+        if (ev.key !== 'Escape') return;
+        // native-override: Escape cancels an active table resize drag gesture
+        ev.preventDefault();
+        ev.stopPropagation();
+        finish();
+      };
+      const finish = (ev?: PointerEvent) => {
+        win.removeEventListener('pointermove', move);
+        win.removeEventListener('pointerup', end);
+        win.removeEventListener('pointercancel', end);
+        win.removeEventListener('blur', blur);
+        win.removeEventListener('keydown', escape, true);
+        cancel.current = null;
+        try {
+          if (ev && valid() && (isRow ? ev.clientY : ev.clientX) !== start) {
+            tableResize(editor, { at: tableKey, ...computeValue(ev) });
+          }
+        } finally {
+          onResizeEnd();
+        }
+      };
+      cancel.current?.();
+      cancel.current = blur;
+      win.addEventListener('pointermove', move);
+      win.addEventListener('pointerup', end);
+      win.addEventListener('pointercancel', end);
+      win.addEventListener('blur', blur);
+      win.addEventListener('keydown', escape, true);
+      // native-override: prevent native text selection while dragging a table resize handle
+      event.preventDefault();
+      event.stopPropagation();
+      return true;
+    },
+    [containerRef, editor, key, onResize, onResizeEnd, readOnly, tableRef]
+  );
+}

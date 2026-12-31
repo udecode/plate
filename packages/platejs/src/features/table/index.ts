@@ -52,7 +52,6 @@ export {
   type TableSlotExtensionKind,
   type TableSlotToken,
 } from './contracts';
-export { openTableGrid, type TableCellSlot } from './grid';
 export { measureDomColumnWidths } from './measure';
 export type {
   InsertTableInput,
@@ -62,6 +61,8 @@ export type {
 } from './ops';
 export { TableCellPlugin, TablePlugin, TableRowPlugin } from './plugin';
 export {
+  openTableGrid,
+  type TableCellSlot,
   countTableLeadingHeaderRows,
   createEmptyCell,
   createEmptyRow,

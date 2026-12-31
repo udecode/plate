@@ -5,8 +5,8 @@ import {
   type Span,
   type Transaction,
 } from '../../core';
-import { openTableGrid } from './grid';
 import { computeTableLockState, tableSelectionAt } from './queries';
+import { openTableGrid } from './table-map';
 import type {
   BorderDirection,
   BorderOptions,

@@ -4,6 +4,8 @@ import {
   blocksIn,
   chainAt,
   contributionFacet,
+  type Doc,
+  type Receipt,
   type Editor,
   type EditorState,
   elementOf,
@@ -23,6 +25,8 @@ import {
   type Step,
   type Transaction,
 } from '../../core';
+import { hostOf, type PluginHost } from '../../core/reader';
+import { elementsIn } from '../../lib/splices';
 
 /** Document location specifier accepted when querying or toggling block locks. */
 export type LockLocation = NodeKey | Point | Selection | Span | string | null;
@@ -79,7 +83,7 @@ export interface LockRuntime {
 
 const LOCK_RUNTIMES =
   /*#__PURE__*/
-  new WeakMap<Editor, LockRuntime>();
+  new WeakMap<PluginHost['stores'], LockRuntime>();
 
 export function isTx(target: Editor | Transaction): target is Transaction {
   return 'step' in target && 'start' in target;
@@ -97,7 +101,7 @@ export function getOrCreateLockRuntime(
   editor: Editor,
   options?: LockPluginOptions
 ): LockRuntime {
-  let rt = LOCK_RUNTIMES.get(editor);
+  let rt = LOCK_RUNTIMES.get(hostOf(editor).stores);
   if (!rt) {
     rt = {
       allowUnlockDepth: 0,
@@ -107,13 +111,13 @@ export function getOrCreateLockRuntime(
       ),
       refusalListeners: new Set(),
     };
-    LOCK_RUNTIMES.set(editor, rt);
+    LOCK_RUNTIMES.set(hostOf(editor).stores, rt);
   }
   return rt;
 }
 
 export function getLockRuntime(editor: Editor): LockRuntime | undefined {
-  return LOCK_RUNTIMES.get(editor);
+  return LOCK_RUNTIMES.get(hostOf(editor).stores);
 }
 
 export function notifyLockRefusal(
@@ -240,6 +244,33 @@ export function isPointLockedInState(
   return false;
 }
 
+const inlineLocks = new WeakMap<Doc, boolean>();
+function docHasInlineLockedProp(doc: Doc, before?: Doc) {
+  const known = inlineLocks.get(doc);
+  if (known !== undefined) return known;
+  for (const root of [undefined, ...doc.roots()]) {
+    const ranges = before
+      ? doc.splices(before, root)
+      : [[0, 0, 0, undefined] as const];
+    for (const { 2: start, 3: end } of ranges) {
+      for (const [, node] of elementsIn(doc, root, before, start, end)) {
+        if (node.locked === true) {
+          inlineLocks.set(doc, true);
+          return true;
+        }
+      }
+    }
+  }
+  inlineLocks.set(doc, false);
+  return false;
+}
+
+export function advanceLocks({ before, after }: Receipt) {
+  if (before.doc !== after.doc && inlineLocks.get(before.doc) === false) {
+    docHasInlineLockedProp(after.doc, before.doc);
+  }
+}
+
 export function isSpanLockedInState(
   state: EditorState,
   rt: LockRuntime | undefined,
@@ -247,6 +278,13 @@ export function isSpanLockedInState(
 ): boolean {
   const { from, to, root } = ends(target);
   if (isRootLockedInRuntime(rt, root)) return true;
+  if (
+    !rt?.lockedKeys.size &&
+    (!root || !rt?.lockedRoots.size) &&
+    !docHasInlineLockedProp(state.doc)
+  ) {
+    return false;
+  }
   const size = state.doc.size(root);
   const clampedFrom = Math.max(0, Math.min(from, size));
   const clampedTo = Math.max(clampedFrom, Math.min(to, size));
@@ -285,7 +323,7 @@ export function resolveTargetBlocks(
   target: Editor | Transaction,
   at?: LockLocation
 ): readonly Block[] {
-  const state = isTx(target) ? target.state : target.state;
+  const { state } = target;
   if (at === null) return [];
   if (typeof at === 'string') {
     const blk = elementOf(state, at as NodeKey);

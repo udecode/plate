@@ -1,17 +1,17 @@
 import {
   useCallback,
   useContext,
-  useEffect,
-  useRef,
+  useLayoutEffect,
+  useMemo,
   useState,
   useSyncExternalStore,
 } from 'react';
 
+import { isElementNode } from '../core';
 import { type Editor, historyOf } from '../core/editor';
 import type { EditorHistory } from '../core/history';
 import type { PluginHandle } from '../core/plugin';
 import { elementOf, hasEdits, rangeOf } from '../core/read';
-import { createSignal } from '../core/signal';
 import {
   getPluginStore,
   getPluginViewStore,
@@ -28,6 +28,7 @@ import type {
   Receipt,
 } from '../core/types';
 import { isEditorFocused } from '../dom/focus';
+import { elementsIn } from '../lib/splices';
 import {
   NodeContext,
   useEditor,
@@ -35,39 +36,6 @@ import {
   useScope,
   ViewContext,
 } from './context';
-
-interface Source {
-  /** Another object after each change to what a selector can read. */
-  readonly snapshot: () => object;
-  readonly subscribe: (
-    listener: (receipt: Receipt | null) => void
-  ) => () => void;
-}
-const sources =
-  /*#__PURE__*/
-  new WeakMap<Editor, Source>();
-/** One subscription for all the selectors of an editor. It ends with the editor. */
-function sourceOf(editor: Editor): Source {
-  const known = sources.get(editor);
-  if (known) return known;
-  const { tell, subscribe } = createSignal<[receipt: Receipt | null]>();
-  let stamp: readonly unknown[] = [];
-  const source: Source = {
-    snapshot: () => {
-      const now = [editor.state, editor.plugins, editor.readOnly];
-      if (now.some((value, at) => value !== stamp[at])) stamp = now;
-      return stamp;
-    },
-    subscribe,
-  };
-  editor.subscribe(tell);
-  editor.onConfigure(() => {
-    stamp = [];
-    tell(null);
-  });
-  sources.set(editor, source);
-  return source;
-}
 
 type Read<S, T> = (from: S) => T;
 type IsEqual<T> = (previous: T, next: T) => boolean;
@@ -110,49 +78,409 @@ export interface EditorSelectorOptions<T> {
   /** The editor around this component when omitted. */
   readonly editor?: Editor | undefined;
   readonly equalityFn?: IsEqual<T> | undefined;
-  /** Runs the selector only when one of these changes. It runs after every change when omitted. */
+  /** Runs the selector only when one of these changes. Omit to track editor reads. */
   readonly dependsOn?: Dependency | readonly Dependency[] | undefined;
 }
-function isTouched(receipt: Receipt | null, dependency: Dependency): boolean {
-  if (!receipt) return dependency === 'configuration';
-  const { before, after } = receipt;
-  if (typeof dependency === 'object') {
-    return before.field(dependency) !== after.field(dependency);
-  }
-  if (dependency === 'selection') return before.selection !== after.selection;
-  if (dependency === 'marks') return before.storedMarks !== after.storedMarks;
-  if (dependency === 'configuration' || !hasEdits(receipt)) return false;
-  const valueIn = ({ doc }: EditorState) =>
-    doc.node(dependency as NodeKey)?.value;
-  // A node that did not change is the same object, so this costs one lookup.
-  return dependency === 'document' || valueIn(before) !== valueIn(after);
-}
-/** Reads something from the editor. The component renders again only when the result differs. */
-export function useEditorSelector<T>(
-  select: (editor: Editor) => T,
-  { editor: own, equalityFn, dependsOn }: EditorSelectorOptions<T> = {}
-): T {
-  const editor = useEditor(own);
-  const source = sourceOf(editor);
-  const dependencies = useRef(dependsOn);
-  useEffect(() => {
-    dependencies.current = dependsOn;
-  });
-  const subscribe = useCallback(
-    (notify: () => void) =>
-      source.subscribe((receipt) => {
-        const { current } = dependencies;
-        const all = current === undefined ? null : [current].flat();
-        if (!all || all.some((each) => isTouched(receipt, each))) {
-          notify();
-        }
-      }),
-    [source]
-  );
-  const read = useCallback(() => select(editor), [select, editor]);
-  return usePart(subscribe, source.snapshot, read, equalityFn);
+/** Auto-tracked read facade passed to `useEditorView` selectors. */
+export interface EditorViewFacade {
+  readonly editor: Editor;
+  readonly selection: Editor['selection'];
+  readonly marks: Editor['state']['storedMarks'];
+  readonly readOnly: boolean;
+  readonly plugins: Editor['plugins'];
+  readonly doc: Editor['doc'];
+  node(key: NodeKey): ElementNode | null;
+  field<V>(slot: CapabilitySlot<V>): V | undefined;
 }
 
+type Sub = () => void;
+type Bucket = Set<Sub>;
+type Slot = CapabilitySlot<unknown>;
+const coarse = ['document', 'selection', 'marks', 'configuration'] as const;
+const graphs = new WeakMap<Editor, Graph>();
+let active: { editor: Editor; deps: Dependency[]; seen: number } | undefined;
+
+function link<K>(map: Map<K, Bucket>, key: K, sub: Sub) {
+  let bucket = map.get(key);
+  if (!bucket) map.set(key, (bucket = new Set()));
+  bucket.add(sub);
+  return () => {
+    bucket.delete(sub);
+    if (!bucket.size && map.get(key) === bucket) map.delete(key);
+  };
+}
+
+// Dirty keys are lazy and omit removals. A projection change can omit even additions.
+function changedNodes(
+  r: Receipt,
+  nodes: Map<NodeKey, Bucket>,
+  send: (b?: Bucket) => void
+) {
+  const old = r.before.doc;
+  const next = r.after.doc;
+  if (nodes.size <= 64 || !r.dirty.length) {
+    for (const [k, bucket] of nodes) {
+      if (old.node(k)?.value !== next.node(k)?.value) send(bucket);
+    }
+    return;
+  }
+  for (const key of r.dirty) {
+    if (nodes.has(key) && old.node(key)?.value !== next.node(key)?.value) {
+      send(nodes.get(key));
+    }
+  }
+  if (
+    r.changes.length &&
+    !r.changes.some((c) =>
+      c.steps.some(
+        (s) =>
+          s.kind === 'join' ||
+          s.kind === 'unwrap' ||
+          s.kind === 'root' ||
+          s.kind === 'move' ||
+          (s.kind === 'replace' && s.range.anchor.pos !== s.range.focus.pos)
+      )
+    )
+  ) {
+    return;
+  }
+  // Step positions can refer to intermediate or remote documents. Skip shared subtrees in old coordinates.
+  for (const root of [undefined, ...old.roots()]) {
+    for (const [from, to] of next.splices(old, root)) {
+      for (const [key] of elementsIn(old, root, next, from, to)) {
+        if (old.node(key)?.value !== next.node(key)?.value) {
+          send(nodes.get(key));
+        }
+      }
+    }
+  }
+}
+
+function field<T>(state: EditorState, slot: CapabilitySlot<T>) {
+  try {
+    return state.field(slot);
+  } catch (error) {
+    if (!(error instanceof Error && error.message === 'missing-slot')) {
+      throw error;
+    }
+    return undefined;
+  }
+}
+
+class Graph {
+  version = 0;
+  nodes = new Map<NodeKey, Bucket>();
+  slots = new Map<Slot, Bucket>();
+  groups = new Map<string, Bucket>();
+  view: EditorViewFacade;
+  start?: () => void;
+
+  constructor(editor: Editor) {
+    function descriptor<K extends keyof Editor>(
+      key: K
+    ): TypedPropertyDescriptor<Editor[K]> {
+      for (let obj = editor; obj; obj = Object.getPrototypeOf(obj)) {
+        const desc = Object.getOwnPropertyDescriptor(obj, key);
+        if (desc) return desc;
+      }
+      throw new Error(`Missing editor property ${key}`);
+    }
+    const raw = descriptor('state').get?.bind(editor) ?? (() => editor.state);
+    const readOnlyOf =
+      descriptor('readOnly').get?.bind(editor) ?? (() => editor.readOnly);
+    const { value: probe, configurable } = descriptor('can');
+    const record = (dep: Dependency) => {
+      if (active?.editor === editor) active.deps.push(dep);
+    };
+    const flag = (bit: number) => {
+      if (active?.editor === editor) active.seen |= bit;
+    };
+    const wrap = (
+      name: 'state' | 'selection' | 'doc' | 'readOnly' | 'plugins',
+      dep?: Dependency
+    ) => {
+      const desc = descriptor(name);
+      if (!desc.configurable || !desc.get) return desc;
+      const get: () => unknown = desc.get;
+      return {
+        ...desc,
+        get() {
+          if (active?.editor === editor) {
+            if (dep) record(dep);
+            else active.deps.push(...coarse);
+          }
+          return get.call(editor);
+        },
+      };
+    };
+    Object.defineProperties(editor, {
+      state: wrap('state'),
+      selection: wrap('selection', 'selection'),
+      doc: wrap('doc', 'document'),
+      readOnly: wrap('readOnly', 'configuration'),
+      plugins: wrap('plugins', 'configuration'),
+    });
+    if (configurable && probe) {
+      editor.can = (run) => {
+        if (active?.editor === editor) active.deps.push(...coarse);
+        return probe.call(editor, run);
+      };
+    }
+    this.view = {
+      editor,
+      get selection() {
+        flag(2);
+        return raw().selection;
+      },
+      get readOnly() {
+        flag(8);
+        return readOnlyOf();
+      },
+      get plugins() {
+        return editor.plugins;
+      },
+      get doc() {
+        flag(1);
+        return raw().doc;
+      },
+      get marks() {
+        flag(4);
+        return raw().storedMarks;
+      },
+      node(key) {
+        record(key);
+        const value = raw().doc.node(key)?.value;
+        return value && isElementNode(value) ? value : null;
+      },
+      field(slot) {
+        record(slot);
+        return field(raw(), slot);
+      },
+    };
+    this.start = () => {
+      this.start = undefined;
+      let last = editor.state;
+      editor.subscribe((r) => {
+        const missed = r.before !== last;
+        last = r.after;
+        this.publish(r, missed);
+      });
+      editor.onConfigure(() => {
+        last = editor.state;
+        this.publish();
+      });
+    };
+  }
+
+  publish(r?: Receipt, missed = false) {
+    this.version += 1;
+    const pending = new Set<Sub>();
+    const send = (bucket?: Bucket) =>
+      bucket?.forEach((sub) => pending.add(sub));
+    if (missed) {
+      for (const map of [this.groups, this.nodes, this.slots]) {
+        map.forEach(send);
+      }
+    } else if (!r) {
+      send(this.groups.get('configuration'));
+      send(this.groups.get('refresh'));
+      this.slots.forEach(send);
+    } else {
+      const { before, after } = r;
+      if (before.selection !== after.selection) {
+        send(this.groups.get('selection'));
+      }
+      if (before.storedMarks !== after.storedMarks) {
+        send(this.groups.get('marks'));
+      }
+      if (hasEdits(r)) {
+        send(this.groups.get('document'));
+        if (this.nodes.size) changedNodes(r, this.nodes, send);
+      } else if (
+        before.selection === after.selection &&
+        before.storedMarks === after.storedMarks
+      ) {
+        send(this.groups.get('effect'));
+      }
+      for (const [slot, bucket] of this.slots) {
+        if (!Object.is(field(before, slot), field(after, slot))) send(bucket);
+      }
+    }
+    for (const notify of pending) {
+      try {
+        notify();
+      } catch (error) {
+        globalThis.reportError?.(error);
+      }
+    }
+  }
+
+  watch(deps: readonly Dependency[], sub: Sub, auto: boolean) {
+    const off = deps.map((d) =>
+      typeof d === 'object'
+        ? link(this.slots, d, sub)
+        : coarse.some((k) => k === d)
+          ? link(this.groups, d, sub)
+          : link(this.nodes, d as NodeKey, sub)
+    );
+    if (auto) off.push(link(this.groups, 'refresh', sub));
+    if (auto && coarse.every((d) => deps.includes(d))) {
+      off.push(link(this.groups, 'effect', sub));
+    }
+    return () => off.forEach((stop) => stop());
+  }
+}
+
+type Snapshot<T> = { value: T; deps: readonly Dependency[] };
+const same = (a: readonly Dependency[], b: readonly Dependency[]) =>
+  a.length === b.length && a.every((d, i) => d === b[i]);
+function graphOf(editor: Editor) {
+  let g = graphs.get(editor);
+  if (!g) graphs.set(editor, (g = new Graph(editor)));
+  return g;
+}
+
+function subscription<T>(g: Graph, auto: boolean) {
+  let current: Snapshot<T> | undefined;
+  let server: Snapshot<T> | undefined;
+  let notify: Sub | undefined;
+  let unlink: Sub | undefined;
+  function detach() {
+    unlink?.();
+    unlink = undefined;
+  }
+  function commit(next: Snapshot<T>) {
+    server = undefined;
+    if (notify && (!unlink || current?.deps !== next.deps)) {
+      detach();
+      unlink = g.watch(next.deps, notify, auto);
+    }
+    current = next;
+  }
+  function subscribe(sub: Sub) {
+    g.start?.();
+    notify = sub;
+    if (current) commit(current);
+    return () => {
+      detach();
+      notify = undefined;
+    };
+  }
+  return {
+    subscribe,
+    commit,
+    // StrictMode can recreate an inline selector before the first hydration commit.
+    hydrate(read: () => Snapshot<T>) {
+      return (server = read());
+    },
+    get current() {
+      return current ?? server;
+    },
+  };
+}
+
+function snapshotOf<S, T>(
+  editor: Editor,
+  g: Graph,
+  input: S,
+  sub: ReturnType<typeof subscription<T>>,
+  select: (input: S) => T,
+  explicit: readonly Dependency[] | undefined,
+  equalityFn: IsEqual<T>
+) {
+  let version = -1;
+  let state: EditorState;
+  let plugins: Editor['plugins'];
+  let readOnly: boolean;
+  let snapshot: Snapshot<T> | undefined;
+  return (): Snapshot<T> => {
+    if (
+      snapshot &&
+      version === g.version &&
+      state === editor.state &&
+      plugins === editor.plugins &&
+      readOnly === editor.readOnly
+    ) {
+      return snapshot;
+    }
+    ({ version } = g);
+    ({ state, plugins, readOnly } = editor);
+    const prev = snapshot ?? sub.current;
+    const next: Dependency[] = [];
+    const outer = active;
+    const reads = { editor, deps: next, seen: 0 };
+    active = explicit ? undefined : reads;
+    let value: T;
+    try {
+      value = select(input);
+    } finally {
+      active = outer;
+    }
+    if (reads.seen) {
+      coarse.forEach((d, i) => {
+        if (reads.seen & (1 << i)) next.push(d);
+      });
+    }
+    const deps = explicit ?? (next.length ? [...new Set(next)] : coarse);
+    if (prev && equalityFn(prev.value, value)) ({ value } = prev);
+    if (prev && same(deps, prev.deps)) {
+      return (snapshot = Object.is(prev.value, value)
+        ? prev
+        : { value, deps: prev.deps });
+    }
+    return (snapshot = { value, deps });
+  };
+}
+
+function useTracked<S, T>(
+  select: (source: S) => T,
+  source: (e: Editor, g: Graph) => S,
+  { editor: own, equalityFn = Object.is, dependsOn }: EditorSelectorOptions<T>
+) {
+  const editor = useEditor(own);
+  const g = graphOf(editor);
+  const auto = dependsOn === undefined;
+  const sub = useMemo(() => subscription<T>(g, auto), [g, auto]);
+  const list = auto ? undefined : [dependsOn].flat();
+  const prior = sub.current?.deps;
+  const explicit = list && prior && same(list, prior) ? prior : list;
+  // Each render owns its selector closure. Only committed snapshots can change the subscription.
+  const read = useMemo(
+    () =>
+      snapshotOf(
+        editor,
+        g,
+        source(editor, g),
+        sub,
+        select,
+        explicit,
+        equalityFn
+      ),
+    [editor, g, source, sub, select, explicit, equalityFn]
+  );
+  const result = useSyncExternalStore(sub.subscribe, read, () =>
+    sub.hydrate(read)
+  );
+  useLayoutEffect(() => sub.commit(result), [sub, result]);
+  return result.value;
+}
+
+const rawEditor = (editor: Editor) => editor;
+const facade = (_: Editor, g: Graph) => g.view;
+/** Reads the editor with automatic or explicit dependencies. */
+export function useEditorSelector<T>(
+  select: (e: Editor) => T,
+  options: EditorSelectorOptions<T> = {}
+) {
+  return useTracked(select, rawEditor, options);
+}
+/** Tracks the node, slot and editor properties read by the selector. */
+export function useEditorView<T>(
+  select: (v: EditorViewFacade) => T,
+  options: Omit<EditorSelectorOptions<T>, 'dependsOn'> = {}
+) {
+  return useTracked(select, facade, options);
+}
 /** Whether the editor takes no input here, by itself or because of the view or root around this component. */
 export function useEditorReadOnly(own?: Editor): boolean {
   const view = useContext(ViewContext);

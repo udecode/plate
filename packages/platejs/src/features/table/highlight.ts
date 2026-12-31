@@ -8,8 +8,12 @@ import {
   span,
 } from '../../core';
 import type { MountedHost } from '../../core/mounted';
-import { findCellSlotInGrid, openTableGrid, type TableCellSlot } from './grid';
 import { readTableSelectionInfo } from './queries';
+import {
+  findCellSlotInGrid,
+  openTableGrid,
+  type TableCellSlot,
+} from './table-map';
 
 type Marks = Readonly<Record<string, string>>;
 interface Highlight {

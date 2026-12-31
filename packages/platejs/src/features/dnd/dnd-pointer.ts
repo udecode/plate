@@ -4,6 +4,8 @@ import {
   type Editor,
   elementOf,
   type FacetNode,
+  getPluginViewStore,
+  type StateStore,
   move,
   type NodeKey,
   point,
@@ -42,41 +44,21 @@ interface ActiveBrowserDrag {
 }
 
 const DRAG_KEY_MIME = 'application/x-editor-block-keys';
-const indicatorByEditor = new WeakMap<Editor, DndDropIndicator | null>();
-const indicatorListeners = new WeakMap<Editor, Set<() => void>>();
 let activeDrag: ActiveBrowserDrag | null = null;
-
-const notifyIndicator = (editor: Editor): void => {
-  const listeners = indicatorListeners.get(editor);
-  if (!listeners) return;
-  for (const listener of listeners) listener();
-};
-
-export const readDropIndicator = (editor: Editor): DndDropIndicator | null =>
-  indicatorByEditor.get(editor) ?? null;
-
+const dragStore = (
+  editor: Editor
+): StateStore<{ drag?: DndDropIndicator | null }> =>
+  getPluginViewStore(editor, 'dnd');
+export const readDropIndicator = (editor: Editor) =>
+  dragStore(editor).get('drag') ?? null;
 export const setDropIndicator = (
   editor: Editor,
   indicator: DndDropIndicator | null
-): void => {
-  indicatorByEditor.set(editor, indicator);
-  notifyIndicator(editor);
-};
-
-export const subscribeDropIndicator = (
-  editor: Editor,
-  listener: () => void
-): (() => void) => {
-  let set = indicatorListeners.get(editor);
-  if (!set) {
-    set = new Set();
-    indicatorListeners.set(editor, set);
-  }
-  set.add(listener);
-  return () => {
-    set?.delete(listener);
-  };
-};
+) => dragStore(editor).set('drag', indicator);
+export const subscribeDropIndicator = (editor: Editor, listener: () => void) =>
+  dragStore(editor).subscribe((current, prev) => {
+    if (current.drag !== prev.drag) listener();
+  });
 
 const isVoidBlock = (editor: Editor, key: NodeKey): boolean => {
   const block = elementOf(editor.state, key);

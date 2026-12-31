@@ -12,6 +12,7 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/docx-core.tsbuildinfo"
   },
   "exclude": [
+    "../src/docx/index.*",
     "../src/docx/export/**/*",
     "../src/docx/import/**/*",
     "../src/docx/paste/**/*",

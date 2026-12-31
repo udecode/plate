@@ -12,6 +12,8 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/dnd.tsbuildinfo"
   },
   "exclude": [
+    "../src/features/dnd/react/node-selection.*",
+    "../src/features/dnd/react/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",

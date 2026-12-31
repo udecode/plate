@@ -88,7 +88,7 @@ export const platejsEntrypointsTZ = {
   ),
   'table/react': client(
     directory(
-      'subpaths/table/react',
+      'features/table/react',
       ['core', 'dom', 'react', 'react-core', 'table'],
       [],
       {

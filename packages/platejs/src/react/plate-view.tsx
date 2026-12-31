@@ -500,9 +500,10 @@ function Editable({
     if (host.current) start(host.current);
     const applied = new Set<HTMLElement>();
     const syncNodeSelectionMode = () => {
+      const sel = selectionOf(editor);
+      if (!applied.size && sel?.kind !== 'node') return;
       const rootEl = host.current;
       const next = new Set<HTMLElement>();
-      const sel = selectionOf(editor);
       if (rootEl && sel?.kind === 'node') {
         for (const key of sel.keys) {
           const escaped = String(key).replace(/["\\]/g, '\\$&');

@@ -17,11 +17,9 @@
       "platejs/ai": ["../platejs/src/ai/index.ts"],
       "platejs/ai/react": ["../platejs/src/ai/react/index.ts"],
       "platejs/authored": ["../platejs/src/authored/index.ts"],
-      "platejs/authored/react": [
-        "../platejs/src/subpaths/authored/react/index.ts"
-      ],
+      "platejs/authored/react": ["../platejs/src/authored/react/index.ts"],
       "platejs/code-block/codemirror": [
-        "../platejs/src/subpaths/code-block-codemirror/react/index.ts"
+        "../platejs/src/features/code-block/react/codemirror/index.ts"
       ],
       "platejs/comments": ["../platejs/src/features/comments/index.ts"],
       "platejs/comments/react": [
@@ -37,8 +35,8 @@
       ],
       "platejs/diff": ["../platejs/src/diff/index.ts"],
       "platejs/dnd": ["../platejs/src/features/dnd/index.ts"],
-      "platejs/dnd/react": ["../platejs/src/subpaths/dnd/react/index.ts"],
-      "platejs/docx": ["../platejs/src/subpaths/docx/index.ts"],
+      "platejs/dnd/react": ["../platejs/src/features/dnd/react/index.ts"],
+      "platejs/docx": ["../platejs/src/docx/index.ts"],
       "platejs/docx/paste": ["../platejs/src/docx/paste/index.ts"],
       "platejs/dom": ["../platejs/src/dom/index.ts"],
       "platejs/field": ["../platejs/src/features/field/index.ts"],
@@ -113,20 +111,18 @@
       ],
       "platejs/react": ["../platejs/src/react/index.ts"],
       "platejs/react/external-text": [
-        "../platejs/src/subpaths/code-block-codemirror/react/external-text-stage.ts"
+        "../platejs/src/features/code-block/react/codemirror/external-text-stage.ts"
       ],
       "platejs/static": ["../platejs/src/static/index.ts"],
       "platejs/sync": ["../platejs/src/sync/index.ts"],
       "platejs/sync/e2ee": ["../platejs/src/sync/e2ee/index.ts"],
-      "platejs/sync/react": ["../platejs/src/subpaths/sync/react/index.ts"],
+      "platejs/sync/react": ["../platejs/src/sync/react/index.ts"],
       "platejs/sync/server": ["../platejs/src/sync/server/index.ts"],
       "platejs/table": ["../platejs/src/features/table/index.ts"],
-      "platejs/table/react": ["../platejs/src/subpaths/table/react/index.ts"],
+      "platejs/table/react": ["../platejs/src/features/table/react/index.ts"],
       "platejs/test": ["../platejs/src/test/index.ts"],
       "platejs/upload": ["../platejs/src/features/upload/index.ts"],
-      "platejs/virtualized": [
-        "../platejs/src/subpaths/virtualized/react/index.ts"
-      ]
+      "platejs/virtualized": ["../platejs/src/react/virtualized/index.ts"]
     },
     "types": ["bun", "node"]
   }

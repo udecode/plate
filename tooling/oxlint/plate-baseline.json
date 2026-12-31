@@ -173,9 +173,6 @@
     "packages/platejs/src/markdown/react/index.ts": [
       "const nextDoc = valueOf(editor);"
     ],
-    "packages/platejs/src/subpaths/stats/react/hooks.ts": [
-      "visitBlocks(ed, undefined, ({ key }) => {"
-    ],
     "packages/platejs/src/test/browser-handle.ts": ["valueOf(editor)"],
     "packages/platejs/src/workspace/app/transclusion-host.ts": [
       "const cur = readTransclusionRoots(valueOf(b.ctx.editor).roots, config);"

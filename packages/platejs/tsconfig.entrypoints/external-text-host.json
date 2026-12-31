@@ -19,7 +19,7 @@
   ],
   "extends": "../tsconfig.json",
   "include": [
-    "../src/subpaths/code-block-codemirror/react/external-text-host.*"
+    "../src/features/code-block/react/codemirror/external-text-host.*"
   ],
   "references": []
 }

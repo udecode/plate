@@ -319,7 +319,7 @@ export const steps = [
         'apps/www/src/registry/components/editor/code-block.tsx',
         'apps/www/src/registry/components/editor/code-block-static.tsx',
         'packages/platejs/src/features/list/',
-        'packages/platejs/src/subpaths/list/react/',
+        'packages/platejs/src/features/list/react/',
         'packages/platejs/src/subpaths/root/plugins.ts',
         'packages/platejs/src/react/index.ts',
       ],

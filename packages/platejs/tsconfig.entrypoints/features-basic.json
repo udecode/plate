@@ -12,6 +12,8 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/features-basic.tsbuildinfo"
   },
   "exclude": [
+    "../src/features/basic/react/placeholder.*",
+    "../src/features/basic/react/plugins.*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",

@@ -212,7 +212,7 @@ const bundleResults = await Promise.all([
     forbidden: [
       {
         label: 'platejs/authored',
-        pattern: /packages\/platejs\/src\/(?:authored|subpaths\/authored)\//,
+        pattern: /packages\/platejs\/src\/authored\//,
       },
       {
         label: 'platejs/comments',
@@ -220,13 +220,12 @@ const bundleResults = await Promise.all([
       },
       {
         label: 'platejs/table',
-        pattern:
-          /packages\/platejs\/src\/(?:features\/table|subpaths\/table)\//,
+        pattern: /packages\/platejs\/src\/features\/table\//,
       },
       {
         label: 'platejs/dnd',
         pattern:
-          /packages\/platejs\/src\/(?:features\/dnd\/|subpaths\/dnd\/react\/(?!node-selection\.ts))/,
+          /packages\/platejs\/src\/features\/dnd\/(?!react\/node-selection\.ts)/,
       },
       {
         label: 'platejs/html plugin',
@@ -246,7 +245,7 @@ const bundleResults = await Promise.all([
     forbidden: [
       {
         label: 'platejs/authored',
-        pattern: /packages\/platejs\/src\/(?:authored|subpaths\/authored)\//,
+        pattern: /packages\/platejs\/src\/authored\//,
       },
       {
         label: 'platejs/comments',

@@ -8,7 +8,7 @@ import {
 
 export const LAYER_0 = new Set(['core', 'internal']);
 
-// Only these relocated modules retain their original headless layer rules.
+// These headless helpers share the core project and cannot be imported back into core.
 export const CORE_LEAVES = new Set([
   'html/engine/builder',
   'html/engine/dom',
@@ -19,6 +19,7 @@ export const CORE_LEAVES = new Set([
   'html/engine/selector',
   'html/engine/spec',
   'html/engine/write',
+  'lib/splices',
 ]);
 
 // Keep moved headless modules separate in the cycle graph.
@@ -86,7 +87,6 @@ export const DEFAULT_REQUIRED_CLOSURE_NAMES = [
   'lens',
   'markdown',
   'docx',
-  'subpaths/docx',
   'docx/paste',
   'html',
 ];
@@ -134,8 +134,11 @@ export const getDomain = (vnextRoot, absFile) => {
   }
   if (rel.startsWith('kernel/')) return 'core';
   if (CORE_LEAVES.has(rel.replace(/\.[jt]s$/, ''))) return 'core';
-  // The workspace app and React entrypoints compose the Layer 3 workspace engine.
-  const adapter = /^workspace\/(?:app|react)(?=\/|$)/.exec(rel);
+  // Model client adapters separately from the headless engines they compose.
+  const adapter =
+    /^(?:workspace\/app|(?:workspace|authored|history|timeline|sync)\/react)(?=\/|$)/.exec(
+      rel
+    );
   return adapter?.[0] ?? rel.split('/')[0];
 };
 
@@ -153,6 +156,9 @@ export const getSubDomain = (vnextRoot, absFile, domain) => {
   }
   if (domain === 'features') {
     const feature = rel.split('/')[1];
+    if (feature && rel.split('/')[2] === 'react') {
+      return `features/${feature}/react`;
+    }
     if (feature) return `features/${feature}`;
   }
   if (domain === 'subpaths') {

@@ -20,8 +20,6 @@ import {
   resolveTableBlock,
   tableAndCellAtPoint,
   uncrossedGridRect,
-} from './grid';
-import {
   countTableLeadingHeaderRows,
   getColSpan,
   getRowSpan,

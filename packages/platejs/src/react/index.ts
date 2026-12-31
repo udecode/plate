@@ -36,6 +36,8 @@ export {
   type Dependency,
   type EditorHistoryState,
   type EditorSelectorOptions,
+  type EditorViewFacade,
+  useEditorView,
   useEditorFocused,
   useEditorHistory,
   useEditorReadOnly,
@@ -47,51 +49,52 @@ export {
   useSelected,
   useViewStore,
 } from './selectors';
+export * from './commands';
 export { useCreateEditor } from './use-create-editor';
 export {
   EditorPreview,
   type EditorPreviewProps,
-} from '../subpaths/preview/react';
+} from '../features/preview/react';
 export {
   NestedContentRootSlot,
   type NestedContentRootSlotProps,
-} from '../subpaths/roots/react/nested-roots';
-export * from '../subpaths/basic/react/plugins';
-export * from '../subpaths/code-block/react/highlight';
-export * from '../subpaths/list/react/markers';
-export * from '../subpaths/basic/react/placeholder';
+} from './roots/nested-roots';
+export * from '../features/basic/react/plugins';
+export * from '../features/code-block/react/highlight';
+export * from '../features/list/react/markers';
+export * from '../features/basic/react/placeholder';
 export {
   navigationFeedbackClear,
   navigationFeedbackFlashTarget,
   NavigationFeedbackPlugin,
-} from '../subpaths/navigation/react/feedback';
-export * from '../subpaths/code-block/react/external-text';
-export * from '../subpaths/dnd/react/node-selection';
+} from './navigation/feedback';
+export * from '../features/code-block/react/external-text';
+export * from '../features/dnd/react/node-selection';
 export * from '../subpaths/anchors/react/types';
 export {
   type EditableHistoryReplayEvent,
   type GlobalHistoryTarget,
   type UseGlobalHistoryShortcutsOptions,
   useGlobalHistoryShortcuts,
-} from '../subpaths/history/react/hooks';
+} from '../history/react/hooks';
 export {
   DEFAULT_CHILD_ROOT_SLOT,
   useElementSelector,
   useSelectionFragmentProp,
-} from '../subpaths/nodes/react/hooks';
+} from './nodes/hooks';
 export {
   type RootChromeController,
   useChildRoot,
   useRootChrome,
   type UseRootChromeOptions,
-} from '../subpaths/roots/react/hooks';
+} from './roots/hooks';
 export {
   isPluginHandleLike,
   type StoreEqOption,
   useSpeculativeLane,
   useSpeculativeLanes,
 } from '../subpaths/store/react/hooks';
-export * from '../subpaths/stats/react/hooks';
+export * from './stats/hooks';
 export * from '../subpaths/anchors/react/clip';
 export {
   measureLineBoxAnchors,
@@ -101,11 +104,11 @@ export {
   resolveAnchorPoint,
 } from '../subpaths/anchors/react/geometry';
 export * from '../subpaths/anchors/react/hooks';
-export * from '../subpaths/timeline/react/hooks';
-export * from '../subpaths/combobox/react';
-export * from '../subpaths/format-painter/react';
-export * from '../subpaths/resizable/react';
+export * from '../timeline/react/hooks';
+export * from '../features/combobox/react';
+export * from '../features/format-painter/react';
+export * from './resizable';
 export * from '../features/footnote/react';
 export * from '../features/non-printing/react';
-export * from '../subpaths/tabbable/react';
+export * from './tabbable';
 export * from '../features/toc/react';

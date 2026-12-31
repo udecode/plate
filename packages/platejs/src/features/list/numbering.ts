@@ -8,13 +8,7 @@ import {
   span,
 } from '../../core';
 import { num } from '../../html/engine/list';
-import {
-  countAll,
-  createLanes,
-  type ListEntry,
-  type ListLanes,
-  readAncestorEntries,
-} from './lib/listNumbering.internal';
+import { elementsIn } from '../../lib/splices';
 import {
   buildMarkerFromOrdinal,
   type DefaultListStyleScheme,
@@ -26,262 +20,257 @@ import {
   resolveExplicitListStyle,
 } from './markers';
 
-type RankedListNode = { element: ElementNode; rank: number };
-type NumberedEntry = ListEntry<RankedListNode>;
+type Numbered = { element: ElementNode; ordinal: number; index: number };
+type Entry = {
+  node: ElementNode;
+  kind: NonNullable<ReturnType<typeof normalizeElementListKind>>;
+  ordinal?: number;
+  ancestors: Map<number, Numbered>;
+  scheme?: DefaultListStyleScheme;
+  marker?: ListMarker;
+};
 type ListIndex = {
-  entries: Map<ElementNode, NumberedEntry>;
-  lanes: Map<string, ListLanes<RankedListNode>>;
-  ranks: Map<NodeJSON, number>;
-  markers: Map<ElementNode, ListMarker>;
+  entries: WeakMap<ElementNode, Entry>;
+  keys: Map<NodeKey, Entry>;
+};
+type Group = {
+  counters: Map<number, Numbered>;
+  stack: Array<{ index: number; level: number }>;
 };
 
-const listMarkerCache =
-  /*#__PURE__*/
-  new WeakMap<readonly NodeJSON[], ListIndex>();
+const lists = new WeakMap<readonly NodeJSON[], ListIndex>();
+const docs = new WeakMap<Doc, Map<string, ListIndex>>();
 
-const compareRank = (a: NumberedEntry, b: NumberedEntry) =>
-  a.key.rank - b.key.rank;
+const latestAtOrAbove = (
+  ancestors: ReadonlyArray<{ index: number; level: number }>,
+  limit: number
+) => {
+  let low = 0;
+  let high = ancestors.length;
 
-const makeListEntry = (
-  element: ElementNode,
-  rank: number
-): NumberedEntry | undefined => {
-  const kind = normalizeElementListKind(element);
-  if (!kind || isStruckListElement(element)) return undefined;
-  return {
-    facts: {
-      id: typeof element.listId === 'string' ? element.listId : '',
-      level: Math.max(1, num(element.indent, 1)),
-      levels: readListLevelsObj(element.listLevels),
-      numbered: kind === 'numbered',
-      restart: isSafeListOrdinal(element.listRestart)
-        ? element.listRestart
-        : undefined,
-      start: isSafeListOrdinal(element.listStart)
-        ? element.listStart
-        : undefined,
-      style: resolveExplicitListStyle(element),
-    },
-    key: { element, rank },
-    ordinal: undefined,
-  };
+  while (low < high) {
+    const middle = (low + high) >> 1;
+
+    if (ancestors[middle].level <= limit) low = middle + 1;
+    else high = middle;
+  }
+
+  return low === 0 ? -1 : ancestors[low - 1].index;
 };
 
-const buildListIndex = (children: readonly NodeJSON[]): ListIndex => {
-  const index: ListIndex = {
-    entries: new Map(),
-    lanes: new Map(),
-    markers: new Map(),
-    ranks: new Map(),
-  };
-  const groups = new Map<string, NumberedEntry[]>();
+function builder() {
+  const index: ListIndex = { entries: new WeakMap(), keys: new Map() };
+  const groups = new Map<string, Group>();
   let rank = 0;
-  const visit = (nodes: readonly NodeJSON[]) => {
-    for (const node of nodes) {
-      if (!isElementNode(node)) continue;
-      rank += 1;
-      index.ranks.set(node, rank);
-      const entry = makeListEntry(node, rank);
-      if (entry) {
-        index.entries.set(node, entry);
-        const group = groups.get(entry.facts.id);
-        if (group) group.push(entry);
-        else groups.set(entry.facts.id, [entry]);
-      }
-      visit(node.children);
-    }
-  };
-  visit(children);
-  for (const [id, entries] of groups) {
-    countAll(entries);
-    index.lanes.set(id, createLanes(entries));
-  }
-  listMarkerCache.set(children, index);
-  return index;
-};
-
-/** Invalidates or refreshes cached list markers after a committed receipt. */
-export const advanceListIndex = (_receipt: Receipt): void => {
-  // Marker indices are WeakMap-keyed by immutable children arrays, so new states rebuild lazily on read.
-};
-
-const listMarkerSchemeCache =
-  /*#__PURE__*/
-  new WeakMap<object, DefaultListStyleScheme | undefined>();
-
-export const readListMarker = (
-  children: readonly NodeJSON[],
-  node: ElementNode,
-  defaultLevelStyles?: DefaultListStyleScheme
-): ListMarker | undefined => {
-  const index = listMarkerCache.get(children) ?? buildListIndex(children);
-  return resolveMarkerFromIndex(index, node, defaultLevelStyles);
-};
-
-type DocListIndex = ListIndex & {
-  entriesByKey: Map<NodeKey, NumberedEntry>;
-  nodesByKey: Map<NodeKey, ElementNode>;
-};
-
-const docListMarkerCache =
-  /*#__PURE__*/
-  new WeakMap<Doc, Map<string, DocListIndex>>();
-
-const buildDocListIndex = (doc: Doc, root?: string): DocListIndex => {
-  const index: DocListIndex = {
-    entries: new Map(),
-    entriesByKey: new Map(),
-    lanes: new Map(),
-    markers: new Map(),
-    nodesByKey: new Map(),
-    ranks: new Map(),
-  };
-  const groups = new Map<string, NumberedEntry[]>();
-  const size = doc.size(root);
-  let rank = 0;
-  if (size > 0) {
-    for (const [key, , node] of doc.nodes(span(0, size, root))) {
-      if (!isElementNode(node)) continue;
-      rank += 1;
-      index.ranks.set(node, rank);
-      index.nodesByKey.set(key, node);
-      const entry = makeListEntry(node, rank);
-      if (entry) {
-        index.entries.set(node, entry);
-        index.entriesByKey.set(key, entry);
-        const group = groups.get(entry.facts.id);
-        if (group) group.push(entry);
-        else groups.set(entry.facts.id, [entry]);
-      }
-    }
-  }
-  for (const [id, entries] of groups) {
-    countAll(entries);
-    index.lanes.set(id, createLanes(entries));
-  }
-  return index;
-};
-
-const resolveMarkerFromIndex = (
-  index: ListIndex,
-  node: ElementNode,
-  defaultLevelStyles?: DefaultListStyleScheme,
-  entryOverride?: NumberedEntry
-): ListMarker | undefined => {
-  const normalizedScheme =
-    defaultLevelStyles &&
-    (defaultLevelStyles.bulleted?.length || defaultLevelStyles.numbered?.length)
-      ? defaultLevelStyles
-      : undefined;
-  if (
-    !listMarkerSchemeCache.has(index) ||
-    listMarkerSchemeCache.get(index) !== normalizedScheme
-  ) {
-    index.markers.clear();
-    listMarkerSchemeCache.set(index, normalizedScheme);
-  }
-  const cached = index.markers.get(node);
-  if (cached) return cached;
-  const kind = normalizeElementListKind(node);
-  const entry = entryOverride ?? index.entries.get(node);
-  if (!kind || (!entry && !index.ranks.has(node))) return undefined;
-  const ancestors = new Map<
-    number,
-    { element: ElementNode; ordinal: number }
-  >();
-  if (
-    entry &&
-    (entry.facts.levels || entry.facts.style === 'decimal-outline')
-  ) {
-    const lanes = index.lanes.get(entry.facts.id);
-    if (lanes) {
-      for (const [level, parent] of readAncestorEntries(
-        lanes,
-        entry,
-        compareRank
-      )) {
-        if (parent.ordinal !== undefined) {
-          ancestors.set(level, {
-            element: parent.key.element,
-            ordinal: parent.ordinal,
-          });
+  function add(node: ElementNode, key?: NodeKey) {
+    const kind = normalizeElementListKind(node);
+    if (!kind) return;
+    const entry: Entry = { node, kind, ancestors: new Map() };
+    index.entries.set(node, entry);
+    if (key) index.keys.set(key, entry);
+    if (isStruckListElement(node)) return;
+    const id = typeof node.listId === 'string' ? node.listId : '';
+    let group = groups.get(id);
+    if (!group) groups.set(id, (group = { counters: new Map(), stack: [] }));
+    const { counters, stack } = group;
+    const level = Math.max(1, num(node.indent, 1));
+    if (kind === 'numbered') {
+      const levels = readListLevelsObj(node.listLevels);
+      const continues = (depth: number, prior: Numbered) => {
+        const restart = (
+          depth === level
+            ? levels
+            : (levels ?? readListLevelsObj(prior.element.listLevels))
+        )?.[depth]?.restartAfter;
+        return (
+          restart === 0 ||
+          latestAtOrAbove(stack, Math.min(depth - 1, restart ?? depth - 1)) <
+            prior.index
+        );
+      };
+      const previous = counters.get(level);
+      const start = isSafeListOrdinal(node.listStart)
+        ? node.listStart
+        : (levels?.[level]?.start ?? 1);
+      entry.ordinal = isSafeListOrdinal(node.listRestart)
+        ? node.listRestart
+        : previous && continues(level, previous)
+          ? previous.ordinal + 1
+          : start;
+      if (
+        level > 1 &&
+        (levels || resolveExplicitListStyle(node) === 'decimal-outline')
+      ) {
+        for (const [depth, parent] of counters) {
+          if (depth < level && continues(depth, parent)) {
+            entry.ancestors.set(depth, parent);
+          }
         }
       }
+      counters.set(level, {
+        element: node,
+        index: rank,
+        ordinal: entry.ordinal,
+      });
     }
+    while (stack.length && (stack.at(-1)?.level ?? 0) >= level) stack.pop();
+    stack.push({ level, index: rank });
+    rank += 1;
   }
-  const value = buildMarkerFromOrdinal(
-    node,
-    kind,
-    entry?.ordinal,
-    ancestors,
-    normalizedScheme
-  );
-  index.markers.set(node, value);
-  return value;
-};
+  return { index, add };
+}
 
-export const readListMarkerInDoc = (
-  doc: Doc,
-  at: NodeKey | ElementNode,
-  root?: string,
-  defaultLevelStyles?: DefaultListStyleScheme
-): ListMarker | undefined => {
-  const resolvedRoot =
-    root ?? (typeof at === 'string' ? doc.node(at)?.at.root : undefined);
-  const cacheKey = resolvedRoot ?? '';
-  let byRoot = docListMarkerCache.get(doc);
-  if (!byRoot) {
-    byRoot = new Map();
-    docListMarkerCache.set(doc, byRoot);
-  }
-  let index = byRoot.get(cacheKey);
-  if (!index) {
-    index = buildDocListIndex(doc, resolvedRoot);
-    byRoot.set(cacheKey, index);
-  }
-  if (typeof at === 'string') {
-    const node = index.nodesByKey.get(at);
-    if (!node) return undefined;
-    return resolveMarkerFromIndex(
-      index,
-      node,
-      defaultLevelStyles,
-      index.entriesByKey.get(at)
+function marker(entry: Entry | undefined, styles?: DefaultListStyleScheme) {
+  if (!entry) return undefined;
+  const scheme =
+    styles?.numbered?.length || styles?.bulleted?.length ? styles : undefined;
+  if (!entry.marker || entry.scheme !== scheme) {
+    entry.scheme = scheme;
+    entry.marker = buildMarkerFromOrdinal(
+      entry.node,
+      entry.kind,
+      entry.ordinal,
+      entry.ancestors,
+      scheme
     );
   }
-  if (index.ranks.has(at)) {
-    return resolveMarkerFromIndex(index, at, defaultLevelStyles);
-  }
-  if (typeof at.id === 'string' && at.id) {
-    const key = doc.byId(at.id, resolvedRoot);
-    if (key) {
-      const node = index.nodesByKey.get(key);
-      if (node) {
-        return resolveMarkerFromIndex(
-          index,
-          node,
-          defaultLevelStyles,
-          index.entriesByKey.get(key)
-        );
+  return entry.marker;
+}
+
+export function readListMarker(
+  children: readonly NodeJSON[],
+  node: ElementNode,
+  scheme?: DefaultListStyleScheme
+) {
+  let index = lists.get(children);
+  if (!index) {
+    const built = builder();
+    function visit(nodes: readonly NodeJSON[]) {
+      for (const child of nodes) {
+        if (!isElementNode(child)) continue;
+        built.add(child);
+        visit(child.children);
       }
     }
+    visit(children);
+    ({ index } = built);
+    lists.set(children, index);
   }
-  const targetJson = JSON.stringify(at);
-  for (const [key, cand] of index.nodesByKey) {
-    if (
-      cand.type === at.type &&
-      cand.listType === at.listType &&
-      cand.listId === at.listId &&
-      cand.indent === at.indent &&
-      JSON.stringify(cand) === targetJson
-    ) {
-      return resolveMarkerFromIndex(
-        index,
-        cand,
-        defaultLevelStyles,
-        index.entriesByKey.get(key)
-      );
+  return marker(index.entries.get(node), scheme);
+}
+
+function sameNumbering(a: ElementNode, b: ElementNode) {
+  return (
+    a === b ||
+    (normalizeElementListKind(a) === normalizeElementListKind(b) &&
+      isStruckListElement(a) === isStruckListElement(b) &&
+      [
+        'listId',
+        'listType',
+        'listStyleType',
+        'listStyle',
+        'indent',
+        'listStart',
+        'listRestart',
+        'listRestartPolite',
+        'listLevels',
+      ].every((k) => Object.is(a[k], b[k])))
+  );
+}
+
+function topKey(doc: Doc, index: number, root?: string): NodeKey | undefined {
+  const pt = doc.point([index], 0, root);
+  if (!pt) return undefined;
+  const nodes = doc.nodes(span(pt.pos, pt.pos + 1, root));
+  const first = nodes[Symbol.iterator]().next();
+  return first.done ? undefined : first.value[0];
+}
+
+/** Numbering depends on list order and marker properties, never on text or distance between items. */
+export function advanceListIndex({ before, after, changes }: Receipt) {
+  const old = before.doc;
+  const { doc } = after;
+  const prior = docs.get(old);
+  if (!prior || old === doc) return;
+  const moved = changes.some((c) =>
+    c.steps.some((step) => step.kind === 'move')
+  );
+  const next = new Map<string, ListIndex>();
+  function reusable(index: ListIndex, root?: string) {
+    const splices = doc.splices(old, root);
+    const single = splices.length === 1;
+    for (const [from, to, start, end] of splices) {
+      const firstKey =
+        !moved && single && to - from === 1 && end - start === 1
+          ? topKey(old, from, root)
+          : undefined;
+      const sameSingleBlock =
+        firstKey !== undefined && firstKey === topKey(doc, start, root);
+      const keys: NodeKey[] = [];
+      for (const [key] of elementsIn(
+        old,
+        root,
+        sameSingleBlock ? doc : undefined,
+        from,
+        to
+      )) {
+        if (index.keys.has(key)) keys.push(key);
+      }
+      let pos = 0;
+      for (const [key, node] of elementsIn(
+        doc,
+        root,
+        sameSingleBlock ? old : undefined,
+        start,
+        end
+      )) {
+        if (!normalizeElementListKind(node)) continue;
+        const entry = index.keys.get(key);
+        if (key !== keys[pos] || !entry || !sameNumbering(node, entry.node)) {
+          return false;
+        }
+        pos += 1;
+        index.entries.set(node, entry);
+      }
+      if (pos !== keys.length) return false;
+    }
+    return true;
+  }
+  for (const [id, index] of prior) {
+    if (reusable(index, id || undefined)) next.set(id, index);
+  }
+  docs.set(doc, next);
+}
+
+export function readListMarkerInDoc(
+  doc: Doc,
+  at: NodeKey | ElementNode,
+  ownRoot?: string,
+  scheme?: DefaultListStyleScheme
+) {
+  const root =
+    ownRoot ?? (typeof at === 'string' ? doc.node(at)?.at.root : undefined);
+  const id = root ?? '';
+  let byRoot = docs.get(doc);
+  if (!byRoot) docs.set(doc, (byRoot = new Map()));
+  let index = byRoot.get(id);
+  if (!index) {
+    const built = builder();
+    for (const [key, node] of elementsIn(doc, root)) built.add(node, key);
+    ({ index } = built);
+    byRoot.set(id, index);
+  }
+  if (typeof at === 'string') return marker(index.keys.get(at), scheme);
+  const entry = index.entries.get(at);
+  if (entry) return marker(entry, scheme);
+  const key = at.id && doc.byId(at.id, root);
+  if (key && index.keys.has(key)) return marker(index.keys.get(key), scheme);
+  if (!normalizeElementListKind(at)) return undefined;
+  const target = JSON.stringify(at);
+  for (const [k, item] of index.keys) {
+    if (JSON.stringify(doc.node(k)?.value) === target) {
+      return marker(item, scheme);
     }
   }
   return undefined;
-};
+}

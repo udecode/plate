@@ -15,6 +15,7 @@
     "../src/sync/e2ee/**/*",
     "../src/sync/server/**/*",
     "../src/sync/cloudflare/**/*",
+    "../src/sync/react/**/*",
     "../src/sync/server/index.*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",

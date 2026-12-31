@@ -32,6 +32,7 @@ import {
   widthOf,
 } from '../../core';
 import { viewFacet } from '../../core/mounted';
+import { hostOf, type PluginHost } from '../../core/reader';
 import { selectionRoot } from '../../core/tree-selection';
 import {
   assertSafeSearchRegex,
@@ -126,6 +127,9 @@ type FindController = ReturnType<typeof createFindController>;
 const FIND_RUNTIMES =
   /*#__PURE__*/
   new WeakMap<Editor, FindController>();
+const FIND_HOSTS =
+  /*#__PURE__*/
+  new WeakMap<PluginHost['stores'], Set<() => void>>();
 
 const isTx = (target: Editor | Transaction): target is Transaction =>
   'step' in target && 'start' in target;
@@ -601,8 +605,25 @@ function createFindController(editor: Editor) {
   };
 }
 
-function controller(editor: Editor): FindController {
+function controllerFor(editor: Editor): FindController | undefined {
   const existing = FIND_RUNTIMES.get(editor);
+  if (existing) return existing;
+  const host = hostOf(editor);
+  const disposers = FIND_HOSTS.get(host.stores);
+  if (!disposers) return undefined;
+  const ctrl = createFindController(editor);
+  FIND_RUNTIMES.set(editor, ctrl);
+  const unsub = editor.subscribe((receipt) => ctrl.onCommit(receipt));
+  disposers.add(() => {
+    unsub();
+    ctrl.dispose();
+    if (FIND_RUNTIMES.get(editor) === ctrl) FIND_RUNTIMES.delete(editor);
+  });
+  return ctrl;
+}
+
+function controller(editor: Editor): FindController {
+  const existing = controllerFor(editor);
   if (existing) return existing;
   throw new Error('Find requires an installed FindPlugin controller.');
 }
@@ -634,8 +655,16 @@ export const FindPlugin = definePlugin<FindPluginOptions>({
         key: 'find',
         mount: ({ editor }) => {
           const ctrl = createFindController(editor);
+          const { stores } = hostOf(editor);
+          const disposers = new Set<() => void>();
           FIND_RUNTIMES.set(editor, ctrl);
+          FIND_HOSTS.set(stores, disposers);
           return () => {
+            for (const dispose of disposers) dispose();
+            disposers.clear();
+            if (FIND_HOSTS.get(stores) === disposers) {
+              FIND_HOSTS.delete(stores);
+            }
             ctrl.dispose();
             if (FIND_RUNTIMES.get(editor) === ctrl) {
               FIND_RUNTIMES.delete(editor);
@@ -648,15 +677,14 @@ export const FindPlugin = definePlugin<FindPluginOptions>({
       }),
       provide(decorationFacet, {
         decorate: ({ editor, scope, visible }) =>
-          FIND_RUNTIMES.get(editor)?.decorate(visible, paintsMatches(scope)) ??
-          [],
+          controllerFor(editor)?.decorate(visible, paintsMatches(scope)) ?? [],
         observe: ({ editor, refresh }) =>
-          FIND_RUNTIMES.get(editor)?.observe(refresh) ?? (() => {}),
+          controllerFor(editor)?.observe(refresh) ?? (() => {}),
         pluginKey: 'find',
       }),
       provide(viewFacet, (mounted) => {
         // The view drew itself before this. Matches it has from then are marks.
-        const isLate = FIND_RUNTIMES.get(mounted.editor)?.matches().length;
+        const isLate = controllerFor(mounted.editor)?.matches().length;
         if (startPainting(mounted) && isLate) mounted.view.decorate();
       }),
     ];

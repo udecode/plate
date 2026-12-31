@@ -24,14 +24,6 @@ import {
   type Transaction,
 } from '../../core';
 import {
-  findCellSlotInGrid,
-  openTableGrid,
-  replaceRows,
-  resolveTableBlock,
-  tableTypesAt,
-  uncrossedGridRect,
-} from './grid';
-import {
   computeEqualTableColumnWidths,
   measureDomTableWidthsFromEditor,
 } from './measure';
@@ -43,6 +35,12 @@ import {
   tableWidths,
 } from './queries';
 import {
+  findCellSlotInGrid,
+  openTableGrid,
+  replaceRows,
+  resolveTableBlock,
+  tableTypesAt,
+  uncrossedGridRect,
   buildTableWidthPatch,
   createEmptyCell,
   createTableNode,

@@ -231,7 +231,7 @@ export const platejsEntrypointsFS = {
   ),
   'react/external-text': client(
     file(
-      'subpaths/code-block-codemirror/react/external-text-stage',
+      'features/code-block/react/codemirror/external-text-stage',
       ['dom', 'external-text-host', 'react-core'],
       [],
       { peerDependencies: ['react', 'react-dom'] }
@@ -294,7 +294,7 @@ export const platejsEntrypointsFS = {
   ),
   'sync/react': client(
     directory(
-      'subpaths/sync/react',
+      'sync/react',
       ['core', 'dom', 'react', 'react-core', 'sync'],
       [],
       {
@@ -306,7 +306,7 @@ export const platejsEntrypointsFS = {
     file('sync/server/index', ['sync-server-core', 'sync/cloudflare'], [])
   ),
   virtualized: client(
-    directory('subpaths/virtualized/react', ['core', 'dom', 'react-core'], [], {
+    directory('react/virtualized', ['core', 'dom', 'react-core'], [], {
       peerDependencies: ['react'],
     })
   ),

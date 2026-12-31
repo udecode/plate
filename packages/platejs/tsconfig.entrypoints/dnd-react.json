@@ -12,15 +12,14 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/dnd-react.tsbuildinfo"
   },
   "exclude": [
-    "../src/subpaths/dnd/react/drop-indicator.*",
-    "../src/subpaths/dnd/react/node-selection.*",
+    "../src/features/dnd/react/node-selection.*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/subpaths/dnd/react/**/*"],
+  "include": ["../src/features/dnd/react/**/*"],
   "references": [
     {
       "path": "./core.json"
@@ -32,7 +31,7 @@
       "path": "./dom.json"
     },
     {
-      "path": "./react.json"
+      "path": "./lock.json"
     },
     {
       "path": "./react-core.json"

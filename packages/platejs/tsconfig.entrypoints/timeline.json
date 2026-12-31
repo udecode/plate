@@ -12,6 +12,7 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/timeline.tsbuildinfo"
   },
   "exclude": [
+    "../src/timeline/react/hooks.*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",

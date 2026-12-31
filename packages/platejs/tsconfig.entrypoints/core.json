@@ -20,7 +20,7 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/core/**/*"],
+  "include": ["../src/core/**/*", "../src/lib/splices.*"],
   "references": [
     {
       "path": "./kernel-model.json"

@@ -94,7 +94,7 @@ export const platejsEntrypointsAF = {
   ),
   'authored/react': client(
     directory(
-      'subpaths/authored/react',
+      'authored/react',
       ['authored', 'core', 'dom', 'react', 'react-core'],
       [],
       {
@@ -106,7 +106,7 @@ export const platejsEntrypointsAF = {
   callout: headless(privateDirectory('features/callout', ['core'], [])),
   'code-block/codemirror': client(
     directory(
-      'subpaths/code-block-codemirror/react',
+      'features/code-block/react/codemirror',
       ['dom', 'external-text-host', 'react-core'],
       [],
       {
@@ -181,14 +181,14 @@ export const platejsEntrypointsAF = {
   ),
   'dnd/react': client(
     directory(
-      'subpaths/dnd/react',
-      ['core', 'dnd', 'dom', 'react', 'react-core'],
+      'features/dnd/react',
+      ['core', 'dnd', 'dom', 'lock', 'react', 'react-core'],
       [],
       { peerDependencies: ['react'], runtimeProof: 'plate-plugin-client' }
     )
   ),
   docx: headless(
-    directory('subpaths/docx', ['docx-core', 'docx/export', 'docx/import'], [])
+    file('docx/index', ['docx-core', 'docx/export', 'docx/import'], [])
   ),
   'docx-core': headless(
     privateDirectory(
@@ -263,7 +263,7 @@ export const platejsEntrypointsAF = {
   ),
   'external-text-host': client(
     file(
-      'subpaths/code-block-codemirror/react/external-text-host',
+      'features/code-block/react/codemirror/external-text-host',
       ['core', 'dom', 'react-core'],
       [],
       { peerDependencies: ['react', 'react-dom'], public: false }

@@ -52,7 +52,29 @@ export const LAYER_BUCKETS = Object.freeze({
     'template',
   ],
   kernel: ['kernel'],
-  subpaths: ['subpaths'],
+  // Client adapters retain their own budget when colocated with the engine.
+  subpaths: [
+    'subpaths',
+    'authored/react',
+    'features/basic/react',
+    'features/code-block/react',
+    'features/combobox/react',
+    'features/dnd/react',
+    'features/format-painter/react',
+    'features/list/react',
+    'features/preview/react',
+    'features/table/react',
+    'history/react',
+    'react/navigation',
+    'react/nodes',
+    'react/resizable',
+    'react/roots',
+    'react/stats',
+    'react/tabbable',
+    'react/virtualized',
+    'sync/react',
+    'timeline/react',
+  ],
   surfaces: [
     'board',
     'deck',
@@ -67,9 +89,9 @@ export const LAYER_BUCKETS = Object.freeze({
   workspace: ['workspace'],
 });
 
-const TOP_DIR_TO_LAYER = new Map();
+const DIR_TO_LAYER = new Map();
 for (const [layer, dirs] of Object.entries(LAYER_BUCKETS)) {
-  for (const dir of dirs) TOP_DIR_TO_LAYER.set(dir, layer);
+  for (const dir of dirs) DIR_TO_LAYER.set(dir, layer);
 }
 
 const compare = (a, b) => (a < b ? -1 : Number(a > b));
@@ -111,7 +133,8 @@ export function scanSourceSprawl(root) {
       if ((top === 'features' || top === 'subpaths') && parts.length > 2) {
         folderSet.add(`${top}/${domain}`);
       }
-      const layer = TOP_DIR_TO_LAYER.get(top);
+      const owner = parts.slice(0, top === 'features' ? 3 : 2).join('/');
+      const layer = DIR_TO_LAYER.get(owner) ?? DIR_TO_LAYER.get(top);
       if (!layer) {
         unclassifiedTopDirs.add(top);
       } else {

@@ -34,7 +34,6 @@ import {
 } from '../../core';
 import { viewFacet } from '../../core/mounted';
 import { registerTableConfigGetter, resolveTableConfig } from './api';
-import { tableAndCellAtPoint } from './grid';
 import { highlightTableSelection } from './highlight';
 import {
   clearCellsTx,
@@ -43,6 +42,7 @@ import {
   pasteSliceIntoGrid,
 } from './ops';
 import { gridSelectionCellSpans, tableSelectionAt } from './queries';
+import { tableAndCellAtPoint } from './table-map';
 import {
   defaultTableOptions,
   type TablePluginOptions,

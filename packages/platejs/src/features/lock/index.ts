@@ -31,6 +31,7 @@ import {
 import { hostOf } from '../../core/reader';
 import { selectionRoot } from '../../core/tree-selection';
 import {
+  advanceLocks,
   collectExemptions,
   getLockRuntime,
   getOrCreateLockRuntime,
@@ -46,6 +47,7 @@ import {
   type LockPluginOptions,
   type LockRefusal,
   type LockRefusalEvent,
+  type LockRuntime,
   type LockTargetOptions,
   type LockWriteExemptionSpec,
   mapPosToStart,
@@ -183,6 +185,7 @@ export function unlockNodes(
   if (blocks.length === 0) return false;
   const apply = (tx: Transaction): boolean => {
     rt.allowUnlockDepth += 1;
+    const { size } = rt.lockedKeys;
     try {
       let changed = false;
       for (const blk of blocks) {
@@ -190,11 +193,15 @@ export function unlockNodes(
           setProps(tx, blk.key, { locked: null });
           changed = true;
         }
-        if (rt.lockedKeys.delete(blk.key)) changed = true;
+        if (rt.lockedKeys.has(blk.key)) {
+          if (!hostOf(editor).isDry) rt.lockedKeys.delete(blk.key);
+          changed = true;
+        }
       }
       return changed;
     } finally {
       rt.allowUnlockDepth -= 1;
+      if (size !== rt.lockedKeys.size) editor.refresh();
     }
   };
   if (isTx(target)) return apply(target);
@@ -215,32 +222,36 @@ export function toggleLock(
     : lockNodes(target, options);
 }
 
+function changeLocks(
+  target: Editor | Transaction,
+  apply: (locks: LockRuntime) => void
+) {
+  const editor = editorOf(target);
+  if (editor.readOnly || hostOf(editor).isDry) return;
+  const rt = getOrCreateLockRuntime(editor);
+  const size = rt.lockedKeys.size + rt.lockedRoots.size;
+  apply(rt);
+  if (size !== rt.lockedKeys.size + rt.lockedRoots.size) editor.refresh();
+}
+
 /** Imperatively locks a specific node key on `target`. */
 export function lockKey(target: Editor | Transaction, key: NodeKey): void {
-  const editor = editorOf(target);
-  if (editor.readOnly) return;
-  getOrCreateLockRuntime(editor).lockedKeys.add(key);
+  changeLocks(target, (rt) => rt.lockedKeys.add(key));
 }
 
 /** Imperatively unlocks a specific node key on `target`. */
 export function unlockKey(target: Editor | Transaction, key: NodeKey): void {
-  const editor = editorOf(target);
-  if (editor.readOnly) return;
-  getOrCreateLockRuntime(editor).lockedKeys.delete(key);
+  changeLocks(target, (rt) => rt.lockedKeys.delete(key));
 }
 
 /** Imperatively locks an entire content `root` on `target`. */
 export function lockRoot(target: Editor | Transaction, root: string): void {
-  const editor = editorOf(target);
-  if (editor.readOnly) return;
-  getOrCreateLockRuntime(editor).lockedRoots.add(normalizeRoot(root));
+  changeLocks(target, (rt) => rt.lockedRoots.add(normalizeRoot(root)));
 }
 
 /** Imperatively unlocks an entire content `root` on `target`. */
 export function unlockRoot(target: Editor | Transaction, root: string): void {
-  const editor = editorOf(target);
-  if (editor.readOnly) return;
-  getOrCreateLockRuntime(editor).lockedRoots.delete(normalizeRoot(root));
+  changeLocks(target, (rt) => rt.lockedRoots.delete(normalizeRoot(root)));
 }
 
 /** Declares a write exemption plugin node allowing specific mutations on locked nodes. */
@@ -293,6 +304,7 @@ export const LockPlugin =
       ...htmlRule('lock', lockHtml),
       provide(lifecycleFacet, {
         key: 'lock',
+        onCommit: ({ receipt }) => advanceLocks(receipt),
         mount: ({ editor }) => {
           getOrCreateLockRuntime(editor, options);
         },
@@ -300,8 +312,11 @@ export const LockPlugin =
       provide(invariantFacet, {
         check: (start, _next, change) => {
           if (change.steps.every((s) => s.kind === 'selection')) return null;
-          const { editor } = hostOf(start);
+          const { editor, isDry } = hostOf(start);
           const rt = editor ? getLockRuntime(editor) : undefined;
+          const refuse = (event: LockRefusalEvent) => {
+            if (!isDry) notifyLockRefusal(rt, event);
+          };
           // Check persisted locked properties on touched nodes in start state.
           for (let i = 0; i < change.steps.length; i += 1) {
             const step = change.steps[i];
@@ -316,7 +331,7 @@ export const LockPlugin =
               const keys = [...Object.keys(step.set), ...step.unset];
               if (keys.length === 1 && keys[0] === 'locked') continue;
               if (rt && isRootLockedInRuntime(rt, step.at.root)) {
-                notifyLockRefusal(rt, {
+                refuse({
                   reason: `root-locked:${step.at.root}`,
                   root: step.at.root,
                 });
@@ -357,7 +372,7 @@ export const LockPlugin =
                   );
                 });
                 if (!exempted) {
-                  notifyLockRefusal(rt, {
+                  refuse({
                     blockingKeys: [lockedAnc.key],
                     reason: 'block-locked',
                     root: step.at.root,
@@ -369,7 +384,7 @@ export const LockPlugin =
             }
             if (step.kind === 'root') {
               if (isRootLockedInRuntime(rt, step.name)) {
-                notifyLockRefusal(rt, {
+                refuse({
                   reason: `root-locked:${step.name}`,
                   root: step.name,
                 });
@@ -418,7 +433,7 @@ export const LockPlugin =
                     }
                   }
                 }
-                notifyLockRefusal(rt, {
+                refuse({
                   ...(keys.size > 0 ? { blockingKeys: [...keys] } : {}),
                   reason: 'block-locked',
                   root,
@@ -444,7 +459,7 @@ export const LockPlugin =
                       Boolean(rt?.lockedKeys.has(anc.key))
                   )
                   .map((anc) => anc.key);
-                notifyLockRefusal(rt, {
+                refuse({
                   ...(keys.length > 0 ? { blockingKeys: keys } : {}),
                   reason: 'block-locked',
                   root: step.at.root,

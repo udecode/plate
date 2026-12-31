@@ -9,10 +9,10 @@ export const plateCoreInvariantSteps = [
     light: true,
     invariant:
       'Combobox matcher oracle, typed-text extraction, ReactInputPort settlement, unconditional inputRuleVeto and LockPolicyPort enforcement, multi-view/nested-editor focus isolation, zero-extra-render mount, and idle zero-read ARIA hold across all triggers.',
-    fix: "Fix packages/platejs/src/{subpaths/combobox/react/,core/typed-text.internal.ts,dom/mount-port.ts} or apps/www/src/registry/components/editor/inline-combobox.tsx; debug with pnpm check:combobox-invariants --case='<id>' or --seed=<n>",
+    fix: "Fix packages/platejs/src/{features/combobox/react/,core/typed-text.internal.ts,dom/mount-port.ts} or apps/www/src/registry/components/editor/inline-combobox.tsx; debug with pnpm check:combobox-invariants --case='<id>' or --seed=<n>",
     affected: runsScript(
       'packages/platejs/scripts/combobox-invariants.ts',
-      'packages/platejs/src/subpaths/combobox/react/',
+      'packages/platejs/src/features/combobox/react/',
       'packages/platejs/src/lib/typed-text.ts',
       'packages/platejs/src/core/queries/editor.ts',
       'packages/platejs/src/dom/mount-port.ts',
@@ -173,7 +173,7 @@ export const plateCoreInvariantSteps = [
       'packages/platejs/src/react/plate-view.tsx',
       'packages/platejs/src/react/shortcuts.ts',
       'packages/platejs/src/features/dnd/dnd-pointer.ts',
-      'packages/platejs/src/subpaths/dnd/react/node-selection.ts',
+      'packages/platejs/src/features/dnd/react/node-selection.ts',
       'packages/platejs/src/features/footnote/react/index.ts',
       'packages/platejs/src/subpaths/pagination/react/'
     ),
@@ -194,8 +194,8 @@ export const plateCoreInvariantSteps = [
       'packages/platejs/src/react/plate-view-shared.ts',
       'packages/platejs/src/react/',
       'packages/platejs/src/subpaths/anchors/react/',
-      'packages/platejs/src/subpaths/dnd/react/',
-      'packages/platejs/src/subpaths/sync/react/index.ts',
+      'packages/platejs/src/features/dnd/react/',
+      'packages/platejs/src/sync/react/index.ts',
       'packages/platejs/src/ai/react/useEditorAI.ts',
       'packages/platejs/src/subpaths/pagination/react/',
       'packages/platejs/src/ink/react/inkScrollClip.internal.ts'
@@ -227,7 +227,6 @@ export const plateCoreInvariantSteps = [
       'packages/platejs/scripts/list-invariants.ts',
       'packages/platejs/src/subpaths/root/plugins.ts',
       'packages/platejs/src/react/index.ts',
-      'packages/platejs/src/subpaths/list/react/',
       'packages/platejs/src/features/list/',
       'apps/www/src/registry/components/editor/block-list.tsx',
       'apps/www/src/registry/components/editor/block-list-static.tsx',
@@ -271,7 +270,6 @@ export const plateCoreInvariantSteps = [
     affected: runsScript(
       'packages/platejs/scripts/plate-react-stores-invariants.tsx',
       'packages/platejs/src/react/',
-      'packages/platejs/src/subpaths/navigation/react/feedback.ts',
       'packages/platejs/src/history/history-plugin.ts',
       'packages/platejs/src/history/effects.ts',
       'packages/platejs/src/history/snapshot.ts',

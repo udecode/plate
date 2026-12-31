@@ -12,6 +12,8 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/history.tsbuildinfo"
   },
   "exclude": [
+    "../src/history/react/hooks.*",
+    "../src/history/react/port.*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",

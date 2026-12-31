@@ -189,6 +189,7 @@ export function authoredChanges(
   editor: Editor,
   { state = 'pending', author }: AuthoredQuery = {}
 ): readonly AuthoredChange[] {
+  void editor.state;
   const found = [...allIn(deskOf(editor)).values()].filter(
     (change) =>
       (state === 'any' || change.state === state) &&
@@ -213,7 +214,10 @@ export function authoredChanges(
 export const authoredChange = (
   editor: Editor,
   id: string
-): AuthoredChange | null => allIn(deskOf(editor)).get(id) ?? null;
+): AuthoredChange | null => {
+  void editor.state;
+  return allIn(deskOf(editor)).get(id) ?? null;
+};
 /** What became of a suggestion, or null when there is none with this id. */
 export const authoredOutcome = (
   editor: Editor,

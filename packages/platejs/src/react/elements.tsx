@@ -23,6 +23,7 @@ import { type ElementNode, isElementNode, type NodeJSON } from '../core/types';
 import type { ContentSlice } from '../kernel/view/types';
 import { NodeContext, usePlugins, ViewContext } from './context';
 import type { NodeViewProps, SlotProps, WidgetProps } from './plate-view';
+import { useEditorSelector } from './selectors';
 
 /** What a component gets that draws an element, together with what `EditorElement` takes. */
 export interface EditorElementProps<E extends NodeJSON = ElementNode>
@@ -138,11 +139,57 @@ const PLACES = {
       </>
     )),
 };
-/** Puts a component around, before or after each view of an editor. */
-export const slotView = (
-  place: keyof typeof PLACES,
+type Place = keyof typeof PLACES;
+type GatedPlace = Exclude<Place, 'wrapRoot'>;
+type SlotOptions =
+  | Readonly<{
+      name: 'wrapRoot';
+      component: ComponentType<SlotProps>;
+      when?: undefined;
+    }>
+  | Readonly<{
+      name: GatedPlace;
+      component: ComponentType<SlotProps>;
+      when?: (editor: Editor) => boolean;
+    }>;
+
+/** Mounts a component around, before or after a view while its condition holds. */
+export function slotView(options: SlotOptions): FacetNode;
+export function slotView(
+  place: Place,
   component: ComponentType<SlotProps>
-): FacetNode => PLACES[place](component);
+): FacetNode;
+export function slotView(
+  place: GatedPlace,
+  component: ComponentType<SlotProps>,
+  when: (editor: Editor) => boolean
+): FacetNode;
+export function slotView(
+  ...args:
+    | [SlotOptions]
+    | [Place, ComponentType<SlotProps>, ((editor: Editor) => boolean)?]
+): FacetNode {
+  const {
+    name,
+    component: Component,
+    when,
+  } = args.length === 1
+    ? args[0]
+    : { name: args[0], component: args[1], when: args[2] };
+  if (name === 'wrapRoot' && when) {
+    throw new Error(
+      'slotView({ name: "wrapRoot" }) does not support `when` because toggling a wrapper remounts the editor.'
+    );
+  }
+  return PLACES[name](
+    when
+      ? (props) =>
+          useEditorSelector(when, { editor: props.editor }) ? (
+            <Component {...props} />
+          ) : null
+      : Component
+  );
+}
 
 /**
  * Draws some of the children of an element where it stands, so that a component can split them, as a summary and what it

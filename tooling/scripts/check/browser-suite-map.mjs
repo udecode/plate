@@ -78,7 +78,6 @@ const SUITE_EXTRA_TRIGGERS = {
     'apps/www/src/registry/components/editor/mention.tsx',
     'packages/platejs/src/features/dnd/',
     'packages/platejs/src/features/footnote/',
-    'packages/platejs/src/subpaths/dnd/react/',
     'packages/platejs/src/features/footnote/react/',
   ],
   'l2-dnd-blocks-columns.spec.ts': [
@@ -106,7 +105,7 @@ const SUITE_EXTRA_TRIGGERS = {
     'apps/www/src/registry/examples/tabbable-demo.tsx',
     'apps/www/src/registry/examples/upload-demo.tsx',
     'apps/www/src/registry/examples/version-history-demo.tsx',
-    'packages/platejs/src/subpaths/tabbable/',
+    'packages/platejs/src/react/tabbable/',
   ],
   'l2-ink-board.spec.ts': [
     'apps/www/src/app/dev/ink-qa/',
@@ -148,7 +147,6 @@ const SUITE_EXTRA_TRIGGERS = {
     'packages/platejs/src/features/basic/',
     'packages/platejs/src/features/basic-styles/',
     'packages/platejs/src/features/list/',
-    'packages/platejs/src/subpaths/list/react/',
   ],
   'l2-ime-mobile-390.spec.ts': [
     'apps/www/src/app/dev/node-selection-container/',
@@ -174,7 +172,6 @@ const SUITE_EXTRA_TRIGGERS = {
     'apps/www/src/registry/components/editor/table.tsx',
     'apps/www/src/registry/components/editor/table-toolbar-button.tsx',
     'packages/platejs/src/features/table/',
-    'packages/platejs/src/subpaths/table/react/',
   ],
   'l2-dark-mobile-layout-physics.spec.ts': [
     'apps/www/src/app/globals.css',

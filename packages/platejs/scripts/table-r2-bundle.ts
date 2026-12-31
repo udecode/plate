@@ -8,7 +8,7 @@ const tableIndex = resolve(
 );
 const tableReactIndex = resolve(
   repoRoot,
-  'packages/platejs/src/subpaths/table/react/index.ts'
+  'packages/platejs/src/features/table/react/index.ts'
 );
 
 async function measureClosure(label: string, code: string) {

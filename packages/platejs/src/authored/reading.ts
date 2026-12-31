@@ -466,19 +466,26 @@ function createReader(
   };
   const can = (edit: (tx: Transaction) => void): boolean => {
     const lens = lensOf(activeView());
-    if (!lens) return session.can(edit);
-    if (isPreview()) return false;
-    let isDone = false;
-    const { selection, storedMarks } = read().state;
-    // The ledger has no way to ask, so this makes the edit and refuses it at the end.
-    deskOf(base).ledger.propose(makeId(), lens, (tx) => {
-      tx.step({ kind: 'selection', value: selection });
-      tx.marks(storedMarks);
-      edit(tx);
-      isDone = true;
-      tx.refuse('only-asked');
-    });
-    return isDone;
+    const baseHost = hostOf(base);
+    const prevDry = baseHost.isDry;
+    baseHost.isDry = true;
+    try {
+      if (!lens) return session.can(edit);
+      if (isPreview()) return false;
+      let isDone = false;
+      const { selection, storedMarks } = read().state;
+      // The ledger has no way to ask, so this makes the edit and refuses it at the end.
+      deskOf(base).ledger.propose(makeId(), lens, (tx) => {
+        tx.step({ kind: 'selection', value: selection });
+        tx.marks(storedMarks);
+        edit(tx);
+        isDone = true;
+        tx.refuse('only-asked');
+      });
+      return isDone;
+    } finally {
+      baseHost.isDry = prevDry;
+    }
   };
   const onCommit = (listener: (receipt: Receipt) => void) => {
     if (!listening) stop = listen();
