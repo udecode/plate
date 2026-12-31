@@ -99,7 +99,6 @@ const ALLOWED_FLAGS = [
   '--build',
   '--compact',
   '--deep',
-  '--fuzz',
   '--light',
   '--list',
   '--perf',
