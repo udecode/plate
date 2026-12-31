@@ -1,5 +1,13 @@
 # @udecode/slate
 
+## 53.6.8
+
+### Patch Changes
+
+- [#5625](https://github.com/udecode/plate/pull/5625) by [@dylans](https://github.com/dylans) –
+  - Fix an endless loop when a node is moved into a new container and a change applied without saving removes the container it came from (ianstormtaylor/slate#6494)
+  - Upgrade `slate` to `0.148.6` and `slate-dom` to `0.148.5`
+
 ## 53.6.6
 
 ### Patch Changes

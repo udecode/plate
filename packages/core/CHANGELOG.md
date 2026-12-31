@@ -1,5 +1,11 @@
 # @platejs/core
 
+## 53.6.8
+
+### Patch Changes
+
+- [#5625](https://github.com/udecode/plate/pull/5625) by [@dylans](https://github.com/dylans) – Upgrade `slate` to `0.148.6`, `slate-dom` to `0.148.5` and `slate-react` to `0.148.2`
+
 ## 53.6.6
 
 ## 53.6.4
