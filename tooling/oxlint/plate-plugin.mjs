@@ -62,6 +62,7 @@ import {
   noEditorPick,
   noLowValueComments,
   noOneOffEditorType,
+  noPackageKitExport,
   noParametersTypeof,
   noPliteJsdoc,
   noSecondName,
@@ -120,6 +121,7 @@ const PLATE_INFERRED_CALLBACK_RE =
 const PLATE_TS_SUPPRESSION_RE = /@ts-(?:ignore|nocheck|expect-error)/iu;
 const PLATE_EQUALS_RE = /equals/iu;
 const PLATE_HOOK_NAME_RE = /\buse[A-Z]/u;
+const PLATE_KIT_EXPORT_RE = /Kit|\\u(?:\{?(?:0*4[bB]|0*69|0*74)\}?)/u;
 
 const PLATE_TEXT_GUARDS = {
   'client-passive-event-listeners': (t) => t.includes('addEventListener'),
@@ -151,6 +153,7 @@ const PLATE_TEXT_GUARDS = {
   'no-one-off-editor-type': (t) => t.includes('Editor'),
   'no-only-or-unconditional-skip': (t) =>
     t.includes('.only') || t.includes('.skip'),
+  'no-package-kit-export': (t) => PLATE_KIT_EXPORT_RE.test(t),
   'no-parameters-typeof': (t) => t.includes('Parameters'),
   'no-plite-jsdoc': (t) =>
     t.includes('/**') && privatePackageNamePattern.test(t),
@@ -334,6 +337,10 @@ export default {
     'no-only-or-unconditional-skip': withBaseline(
       'no-only-or-unconditional-skip',
       noOnlyOrUnconditionalSkip
+    ),
+    'no-package-kit-export': withTextGuard(
+      'no-package-kit-export',
+      noPackageKitExport
     ),
     'no-parameters-typeof': withBaseline(
       'no-parameters-typeof',

@@ -370,3 +370,82 @@ export const noParametersTypeof = {
     type: 'problem',
   },
 };
+
+const collectBindingIdentifiers = (pattern, identifiers = []) => {
+  if (!pattern) return identifiers;
+  switch (pattern.type) {
+    case 'Identifier': {
+      identifiers.push(pattern);
+      break;
+    }
+    case 'ObjectPattern': {
+      for (const property of pattern.properties) {
+        collectBindingIdentifiers(
+          property.type === 'RestElement' ? property.argument : property.value,
+          identifiers
+        );
+      }
+      break;
+    }
+    case 'ArrayPattern': {
+      for (const element of pattern.elements) {
+        collectBindingIdentifiers(element, identifiers);
+      }
+      break;
+    }
+    case 'AssignmentPattern': {
+      collectBindingIdentifiers(pattern.left, identifiers);
+      break;
+    }
+    case 'RestElement': {
+      collectBindingIdentifiers(pattern.argument, identifiers);
+      break;
+    }
+    default: {
+      break;
+    }
+  }
+  return identifiers;
+};
+
+export const noPackageKitExport = {
+  create(context) {
+    const report = (node, name) =>
+      context.report({ data: { name }, messageId: 'kitExport', node });
+
+    return {
+      ExportNamedDeclaration(node) {
+        if (node.exportKind === 'type') return;
+
+        if (node.declaration?.type === 'VariableDeclaration') {
+          for (const declarator of node.declaration.declarations) {
+            for (const id of collectBindingIdentifiers(declarator.id)) {
+              if (id.name.endsWith('Kit')) {
+                report(id, id.name);
+              }
+            }
+          }
+        }
+
+        for (const specifier of node.specifiers ?? []) {
+          if (specifier.exportKind === 'type') continue;
+          const name = specifier.exported?.name ?? specifier.exported?.value;
+          if (typeof name === 'string' && name.endsWith('Kit')) {
+            report(specifier, name);
+          }
+        }
+      },
+    };
+  },
+  meta: {
+    docs: {
+      description:
+        'Packages export individual plugins; app or registry source owns *Kit arrays.',
+    },
+    messages: {
+      kitExport:
+        'Package source must not export a *Kit value ({{name}}). Export individual plugins instead (or rename internal helpers); app or registry source owns *Kit arrays.',
+    },
+    type: 'problem',
+  },
+};

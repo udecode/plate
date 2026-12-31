@@ -11,6 +11,7 @@ export {
   noBuilderSatisfies,
   noEditorPick,
   noOneOffEditorType,
+  noPackageKitExport,
   noParametersTypeof,
   noSecondName,
 } from './types-rules.mjs';

@@ -42,8 +42,8 @@ import {
   buildRegistry,
   createSchemaView,
   getClipboardUnwrapTypes,
-  getDetachedKit,
-  getEditorKit,
+  getDetachedCompilation,
+  getEditorCompilation,
   type MarkdownKit,
   type PluginFormatRegistry,
   projectDocumentForMarkdown,
@@ -465,7 +465,7 @@ export const compileEditorCodec = (
   editor: Editor,
   overrideState?: MarkdownPluginState
 ): MarkdownCodec => {
-  const kit = getEditorKit(editor);
+  const kit = getEditorCompilation(editor);
   return compileCodecFromKit(
     kit,
     overrideState ?? readMarkdownStateFromKit(kit, editor),
@@ -476,7 +476,7 @@ export const compileDetachedCodec = (
   plugins: readonly MarkdownPluginReference[],
   schemaConfig?: SchemaIdentityConfig
 ): MarkdownCodec => {
-  const kit = getDetachedKit(plugins, schemaConfig);
+  const kit = getDetachedCompilation(plugins, schemaConfig);
   return compileCodecFromKit(kit, readMarkdownStateFromKit(kit));
 };
 

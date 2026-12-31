@@ -759,7 +759,7 @@ const buildKit = (
   };
 };
 
-export const getEditorKit = (editor: Editor): MarkdownKit => {
+export const getEditorCompilation = (editor: Editor): MarkdownKit => {
   const { plugins } = editor;
   const schema = facet(editor, schemaFacet);
   let kit = EDITOR_KIT_CACHE.get(plugins);
@@ -770,7 +770,7 @@ export const getEditorKit = (editor: Editor): MarkdownKit => {
   return kit;
 };
 
-export const getDetachedKit = (
+export const getDetachedCompilation = (
   plugins: readonly MarkdownPluginReference[],
   schemaConfig?: SchemaConfig
 ): MarkdownKit => {

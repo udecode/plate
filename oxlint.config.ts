@@ -652,6 +652,19 @@ const config = defineConfig({
       },
     },
     {
+      files: ['packages/*/src/**/*.{cts,mts,ts,tsx}'],
+      excludeFiles: [
+        '**/*.d.{cts,mts,ts}',
+        '**/*.spec.*',
+        '**/*.test.*',
+        '**/__tests__/**',
+        '**/type-tests/**',
+      ],
+      rules: {
+        'plate/no-package-kit-export': 'error',
+      },
+    },
+    {
       files: [
         'packages/*/src/**/*.{cts,mts,ts,tsx}',
         'apps/sync-server/src/**/*.{cts,mts,ts,tsx}',
