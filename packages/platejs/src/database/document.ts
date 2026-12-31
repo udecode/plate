@@ -3,9 +3,11 @@ import {
   type Doc,
   type Editor,
   invariantFacet,
-  type Json,
+  type Props,
   provide,
   type Receipt,
+  recordDelete,
+  recordSet,
   type UpdateMeta,
 } from '../core/index';
 import { createSignal } from '../core/signal';
@@ -314,12 +316,8 @@ export function createDocRecordSource(
         return;
       }
       for (const [id, value] of steps) {
-        tx.step({
-          kind: 'record',
-          collection,
-          id,
-          value: value as Record<string, Json> | null,
-        });
+        if (value) recordSet(tx, collection, id, value as Props);
+        else recordDelete(tx, collection, id);
       }
       ledgers.set(editor, { tx, doc: tx.state.doc, keys: size, work });
     }, options);

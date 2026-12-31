@@ -34,7 +34,7 @@ import {
   type Transaction,
 } from '../../core';
 import { viewFacet } from '../../core/mounted';
-import { hasAnyType } from '../../kernel/model/slice';
+import { hasAnyType } from '../../kernel/model/query';
 import { registerTableConfigGetter, resolveTableConfig } from './api';
 import { highlightTableSelection } from './highlight';
 import {

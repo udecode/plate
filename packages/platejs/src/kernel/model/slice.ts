@@ -8,7 +8,6 @@ import {
   widths,
 } from './types';
 
-export { hasAnyType } from '../engine/model/bridge';
 export { isLazyChildrenGetter } from './types';
 
 /** An element and where it is now. */

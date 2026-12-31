@@ -201,17 +201,16 @@ function toG3Node(
     refuse('malformed', `Duplicate id ${id}`);
   }
   seenIds.add(id);
-  let out: Record<string, unknown>;
+  const out = ownProps(node);
   if (isHidden && id !== node.id) {
-    out = ownProps(node);
     delete out.id;
     hideId(out, id);
-  } else out = { ...node, id };
+  } else out.id = id;
   const { content } = type.spec;
   if (above) {
     if (above.includes(node)) refuse('malformed', 'Cyclic JSON');
     above.push(node);
-    copyKeys(out, above, content !== undefined ? 'children' : undefined);
+    copyKeys(out, above);
   }
   if (content !== undefined) {
     const children = Array.isArray(node.children) ? node.children : [];
@@ -227,7 +226,13 @@ function toG3Node(
       if (above) copyJson(child, above);
       return [];
     });
-  } else if ('children' in out) delete out.children;
+  } else if (
+    above &&
+    Object.hasOwn(node, 'children') &&
+    node.children !== undefined
+  ) {
+    copyJson(node.children, above);
+  }
   above?.pop();
   // A node that came from a document stays the object that views already hold.
   if (node.id && isFixed(node) && isPlain(node) && same(out, node)) {
