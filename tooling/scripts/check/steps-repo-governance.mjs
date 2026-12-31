@@ -382,6 +382,7 @@ export const steps = [
         'docs/vision/',
         'packages/cli/README.md',
         'packages/cli/package.json',
+        'packages/platejs/README.md',
         'skills/plate/',
         'tooling/scripts/ceo/',
         'tooling/scripts/check/steps',
