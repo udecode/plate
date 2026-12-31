@@ -681,7 +681,6 @@
     "commonmark-spec": "0.31.2",
     "entities": "9.0.0",
     "fast-check": "^3.23.2",
-    "fractional-indexing": "3.4.0",
     "katex": "0.19.1",
     "linkedom": "0.18.15",
     "lowlight": "^3.3.0",
@@ -698,7 +697,6 @@
     "@codemirror/state": "^6.7.2",
     "@codemirror/view": "^6.41.0",
     "entities": "^9.0.0",
-    "fractional-indexing": "^3.4.0",
     "parse5": "^8.1.1",
     "perfect-freehand": "^1.2.3",
     "react": ">=19.2.0",
@@ -715,9 +713,6 @@
       "optional": true
     },
     "entities": {
-      "optional": true
-    },
-    "fractional-indexing": {
       "optional": true
     },
     "parse5": {

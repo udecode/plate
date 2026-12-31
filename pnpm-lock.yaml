@@ -852,9 +852,6 @@ importers:
       fast-check:
         specifier: ^3.23.2
         version: 3.23.2
-      fractional-indexing:
-        specifier: 3.4.0
-        version: 3.4.0
       katex:
         specifier: 0.19.1
         version: 0.19.1
@@ -5364,10 +5361,6 @@ packages:
   forwarded@0.2.0:
     resolution: {integrity: sha512-buRG0fpBtRHSTCOASe6hD258tEubFoRLb4ZNA6NxMVHNw2gOcwHo9wyablzMzOA5z9xA9L1KNjk/Nt6MT9aYow==}
     engines: {node: '>= 0.6'}
-
-  fractional-indexing@3.4.0:
-    resolution: {integrity: sha512-8J3glhz2rrpKG6KmI7wmJo3zH1VjeOpN+vTJSw1fOyO+Viqq3zX6/5NGh6oaZB2qIAYdOYuu5Dz9xp4faOO0Pg==}
-    engines: {node: ^14.13.1 || >=16.0.0}
 
   framer-motion@12.17.0:
     resolution: {integrity: sha512-2hISKgDk49yCLStwG1wf4Kdy/D6eBw9/eRNaWFIYoI9vMQ/Mqd1Fz+gzVlEtxJmtQ9y4IWnXm19/+UXD3dAYAA==}
@@ -12808,8 +12801,6 @@ snapshots:
 
   forwarded@0.2.0:
     optional: true
-
-  fractional-indexing@3.4.0: {}
 
   framer-motion@12.17.0(react-dom@19.2.8(react@19.2.8))(react@19.2.8):
     dependencies:
