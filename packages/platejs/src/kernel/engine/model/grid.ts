@@ -2,7 +2,7 @@ import type { Doc, NodeKey } from '../../model/types';
 import { tableNode } from './bridge';
 import { canonicalStringify } from './canonical';
 import type { Roles } from './grid-plan';
-import { gridOf, type Cell } from './rectangular';
+import { gridOf, plainWidth, type Cell } from './rectangular';
 import { type ElementJSON, contentOf } from './tree';
 
 type TableReader = Pick<Doc, 'node' | 'byId'>;
@@ -23,6 +23,34 @@ function tableView(doc: TableReader, key: NodeKey) {
   };
 }
 
+/** Where the cells of a table without spans are. It needs no layout, so it reads a changed row and nothing else. */
+export function plainGrid(doc: TableReader, table: NodeKey, roles: Roles) {
+  const found = tableNode(doc, table);
+  const rows = (found?.node.children ?? []) as readonly ElementJSON[];
+  const columns = rows[0] ? plainWidth(rows[0]) : 0;
+  if (
+    !found ||
+    columns < 1 ||
+    !rows.every(
+      (row) =>
+        row.type === roles.row &&
+        plainWidth(row) === columns &&
+        row.children?.every(({ type }) => roles.cells.includes(String(type)))
+    )
+  ) {
+    return null;
+  }
+  return {
+    rows: rows.length,
+    columns,
+    cell(row: number, column: number) {
+      const cell = rows[row]?.children?.[column] as ElementJSON | undefined;
+      return cell
+        ? { key: found.keyOf(cell.id), column, row, colSpan: 1, rowSpan: 1 }
+        : null;
+    },
+  };
+}
 export function locate(doc: TableReader, table: NodeKey, roles: Roles) {
   const native = tableNode(doc, table);
   const found = native ?? tableView(doc, table);

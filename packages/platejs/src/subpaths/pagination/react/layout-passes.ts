@@ -14,8 +14,10 @@ import {
 import { resolveBlockSectionIndex } from '../../../pagination/page-settings';
 import {
   collectDirectBlocks,
+  countTopLevelBlocks,
   findOwnedTable,
   getDirectBlockKey,
+  getTopLevelBlockAt,
   isVirtualSpacerElement,
   readBlockFlowHints,
   setRuntimeStyle,
@@ -72,18 +74,19 @@ export function tryWarmSingleBlockFastPath(
   prev: PageSliceState,
   zoom: number
 ): boolean {
+  const blockTotal = countTopLevelBlocks(editable);
   if (
     hasChromeChildren ||
     dirtyIndices.length !== 1 ||
-    editable.children.length !== prev.keys.length
+    blockTotal !== prev.keys.length
   ) {
     return false;
   }
   const idx = dirtyIndices[0];
-  if (idx === undefined || idx < 0 || idx >= editable.children.length) {
+  if (idx === undefined || idx < 0 || idx >= blockTotal) {
     return false;
   }
-  const el = editable.children[idx];
+  const el = getTopLevelBlockAt(editable, idx);
   const key = prev.keys[idx] ?? '';
   if (
     !(el instanceof HTMLElement) ||
@@ -134,7 +137,7 @@ export function tryWarmSingleBlockFastPath(
       return false;
     }
   } else {
-    const prevEl = editable.children[idx - 1];
+    const prevEl = getTopLevelBlockAt(editable, idx - 1);
     if (prevEl instanceof HTMLElement) {
       const g = resolveDirectBlockGap(
         breakMarginSig,
@@ -152,8 +155,8 @@ export function tryWarmSingleBlockFastPath(
       }
     }
   }
-  if (idx + 1 < editable.children.length) {
-    const nextEl = editable.children[idx + 1];
+  if (idx + 1 < blockTotal) {
+    const nextEl = getTopLevelBlockAt(editable, idx + 1);
     if (nextEl instanceof HTMLElement) {
       const g = resolveDirectBlockGap(
         breakMarginSig,
@@ -195,7 +198,7 @@ export function trySparseIncrementalLayoutPass(
   const totalCount =
     isVirtualized && editor
       ? blockCount(editor, normRoot)
-      : editable.children.length;
+      : countTopLevelBlocks(editable);
 
   if (
     (!isVirtualized && ctx.hasChromeChildrenRef.current) ||
@@ -218,7 +221,7 @@ export function trySparseIncrementalLayoutPass(
     if (isVirtualized && toroidalHost) {
       return toroidalHost.getMountedSlot?.(idx) ?? undefined;
     }
-    const ch = editable.children[idx];
+    const ch = getTopLevelBlockAt(editable, idx);
     return ch instanceof HTMLElement ? ch : undefined;
   };
 
@@ -557,7 +560,7 @@ export function runUnifiedLayoutPass(
   const directByKey = direct?.blockByKey ?? new Map<string, HTMLElement>();
   ctx.hasChromeChildrenRef.current = isVirtualized
     ? false
-    : elements.length !== editable.children.length;
+    : elements.length !== countTopLevelBlocks(editable);
 
   const totalCount =
     isVirtualized && editor ? blockCount(editor, normRoot) : elements.length;

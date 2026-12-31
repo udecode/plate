@@ -94,12 +94,13 @@ type ListStoreSnapshot = Readonly<{
   defaultLevelStyles?: DefaultListStyleScheme;
 }>;
 
-const LIST_STORE_GETTERS = new WeakMap<
-  Editor,
-  () => ListStoreSnapshot | undefined
->();
+const LIST_STORE_GETTERS =
+  /*#__PURE__*/
+  new WeakMap<Editor, () => ListStoreSnapshot | undefined>();
 
-const INDENT_STORE_GETTERS = new WeakMap<Editor, () => unknown>();
+const INDENT_STORE_GETTERS =
+  /*#__PURE__*/
+  new WeakMap<Editor, () => unknown>();
 
 /** Registers a live list store getter for `editor` during plugin activation. */
 export function registerListStoreGetter(

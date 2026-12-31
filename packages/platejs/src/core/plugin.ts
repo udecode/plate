@@ -125,33 +125,52 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> => {
   return proto === Object.prototype || proto === null;
 };
 
-const cloneValue = (
-  value: unknown,
-  seen?: WeakMap<object, unknown>
-): unknown => {
-  if (Array.isArray(value)) {
-    const tracked = seen ?? new WeakMap<object, unknown>();
-    const known = tracked.get(value);
-    if (known) return known;
-    const copy: unknown[] = [];
-    tracked.set(value, copy);
-    for (let i = 0; i < value.length; i += 1) {
-      copy[i] = cloneValue(value[i], tracked);
-    }
-    return copy;
+/** An array or a plain object that a compilation read, with what it held then. */
+interface Held {
+  readonly source: Record<string, unknown>;
+  readonly keys: readonly string[];
+  readonly values: readonly unknown[];
+}
+/**
+ * Lists what somebody can still write to in a value, however deep. Each object is in the list once, so a check of the
+ * list needs no walk.
+ */
+const hasAccessor = (
+  source: Record<string, unknown>,
+  keys: readonly string[]
+): boolean =>
+  keys.some((key) => {
+    const desc = Object.getOwnPropertyDescriptor(source, key);
+    return desc !== undefined && ('get' in desc || 'set' in desc);
+  });
+const hold = (value: unknown, seen: Set<unknown>, held: Held[]): void => {
+  if (seen.has(value) || !(Array.isArray(value) || isPlainObject(value))) {
+    return;
   }
-  if (isPlainObject(value)) {
-    const tracked = seen ?? new WeakMap<object, unknown>();
-    const known = tracked.get(value);
-    if (known) return known;
-    const copy: Record<string, unknown> = {};
-    tracked.set(value, copy);
-    for (const key of Object.keys(value)) {
-      copy[key] = cloneValue(value[key], tracked);
-    }
-    return copy;
+  seen.add(value);
+  const source = value as Record<string, unknown>;
+  const keys = Object.keys(source);
+  const values = Object.values(source);
+  if (!Object.isFrozen(source) || hasAccessor(source, keys)) {
+    held.push({ source, keys, values });
   }
-  return value;
+  for (const inner of values) hold(inner, seen, held);
+};
+const isUnchanged = ({ source, keys, values }: Held): boolean => {
+  // The keys of an array would be made as texts first. Most of what is held are short arrays.
+  if (Array.isArray(source)) {
+    return (
+      source.length === values.length &&
+      values.every((value, i) => Object.is(source[i], value))
+    );
+  }
+  const now = Object.keys(source);
+  if (now.length !== keys.length) return false;
+  for (let i = 0; i < now.length; i += 1) {
+    const key = now[i];
+    if (key !== keys[i] || !Object.is(source[key], values[i])) return false;
+  }
+  return true;
 };
 
 const sameValue = (
@@ -216,10 +235,8 @@ const extendsPlugin = (
 const flat = (input: readonly Plugin[]): readonly PluginNode[] =>
   input.flatMap((item) => (isList(item) ? flat(item) : [item]));
 interface Compilation {
-  /** Snapshots of every options object and dependency list read during compilation. */
-  readonly watched: ReadonlyArray<
-    readonly [source: unknown, snapshot: unknown]
-  >;
+  /** Every options object and dependency list read during compilation, and all that is in them. */
+  readonly watched: readonly Held[];
   readonly compiled: CompiledPlugins;
 }
 /**
@@ -238,7 +255,7 @@ export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
   if (
     known?.compiled.input.length === input.length &&
     input.every((item, i) => item === known.compiled.input[i]) &&
-    known.watched.every(([source, snapshot]) => sameValue(snapshot, source))
+    known.watched.every(isUnchanged)
   ) {
     return known.compiled;
   }
@@ -256,11 +273,10 @@ function compile(input: readonly Plugin[]): Compilation {
     const options = new Map<string, Options>();
     const facets = new Map<unknown, FacetNode[]>();
     const keys = new Set<string>();
-    const watched = new Map<unknown, unknown>();
+    const watched: Held[] = [];
+    const seen = new Set<unknown>();
     const watch = (source: unknown) => {
-      if (source !== undefined && !watched.has(source)) {
-        watched.set(source, cloneValue(source));
-      }
+      hold(source, seen, watched);
     };
     const syncOptions = (key: string): Options => {
       const merged: Record<string, unknown> = {
@@ -342,7 +358,7 @@ function compile(input: readonly Plugin[]): Compilation {
       options,
       facets,
       keys,
-      watched: [...watched.entries()],
+      watched,
     };
   };
 

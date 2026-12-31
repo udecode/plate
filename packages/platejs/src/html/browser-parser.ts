@@ -28,6 +28,9 @@ const toTrusted = (html: string, win: Window | null): string => {
   return (trustedPolicy ? trustedPolicy.createHTML(html) : html) as string;
 };
 
+const HAS_TABLE_CHILD =
+  /<(?:caption|col|colgroup|tbody|td|tfoot|th|thead|tr)\b/i;
+
 /** Browser-native `DOMParser` / `<template>` HTML tree reader (zero `parse5`, zero DOM-layer import). */
 export const readTree: HtmlTreeReader = (source, kind) => {
   const host = typeof document !== 'undefined' ? document : null;
@@ -37,13 +40,18 @@ export const readTree: HtmlTreeReader = (source, kind) => {
   if (kind === 'document' && view) {
     return {
       document: new view.DOMParser().parseFromString(html, 'text/html'),
+      trustedDom: true,
     };
   }
   const page = host.implementation.createHTMLDocument('');
-  const template = page.createElement('template');
-  template.innerHTML = html;
-  page.body.replaceChildren(template.content);
-  return { document: page };
+  if (HAS_TABLE_CHILD.test(source)) {
+    const template = page.createElement('template');
+    template.innerHTML = html;
+    page.body.replaceChildren(template.content);
+  } else {
+    page.body.innerHTML = html;
+  }
+  return { document: page, trustedDom: true };
 };
 
 export const createDefaultHtmlPlugin = () => createHtmlPlugin(readTree, false);

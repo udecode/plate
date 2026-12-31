@@ -19,6 +19,7 @@ import {
   isShade,
   MARK_TAGS,
   matchesHtml,
+  NO_CSS,
 } from './style';
 
 const NO_VALUE = /^(?:inherit|initial|revert(?:-layer)?|unset)$/i;
@@ -42,6 +43,7 @@ export type HtmlLoss = HtmlCodecLoss &
   }>;
 
 export const without = (own: Own, name: string): Own => {
+  if (!(name in own)) return own;
   const { [name]: _, ...rest } = own;
   return rest;
 };
@@ -89,9 +91,10 @@ export function createHtmlPropReaders(args: {
     tag: string,
     kind: HtmlCodec['kind']
   ): readonly HtmlCodec[] => {
-    if (!codecs) return NO_CODECS;
-    const { any, bare } = codecs.byTag.get(tag) ?? codecs.otherTags;
-    const all = (el.hasAttributes() ? any : bare)[kind];
+    if (!codecs || !codecs.hasReaders) return NO_CODECS;
+    const entry = codecs.byTag.get(tag) ?? codecs.otherTags;
+    if (!entry.any[kind].length) return NO_CODECS;
+    const all = (el.hasAttributes() ? entry.any : entry.bare)[kind];
     if (!all.length) return all;
     const facts = {
       css: () => cssOf(el),
@@ -263,6 +266,7 @@ export function createHtmlPropReaders(args: {
   ): ReadScope => {
     const { heading, isCode, marks: outer } = scope;
     let { isShaded, marks, weight } = scope;
+    const hasAttrs = el.hasAttributes();
     let copiedMarks: Record<string, unknown> | null = null;
     for (const codec of codecsOf(el, tag, 'mark')) {
       const val = valueOf(codec, el, tag);
@@ -272,7 +276,6 @@ export function createHtmlPropReaders(args: {
       }
     }
     if (copiedMarks) marks = copiedMarks;
-    const css = cssOf(el);
     const script = tag === 'sub' || tag === 'sup' ? tag : undefined;
     const semantic =
       isSemantic &&
@@ -280,8 +283,11 @@ export function createHtmlPropReaders(args: {
       !(isCode && tag === 'code')
         ? MARK_TAGS.get(tag)
         : undefined;
-    if (semantic || script || el.hasAttribute('style')) {
+    const hasStyle = hasAttrs && el.hasAttribute('style');
+    if (semantic || script || hasStyle) {
+      const css = hasStyle ? cssOf(el) : NO_CSS;
       isShaded ||=
+        hasStyle &&
         (tag === 'td' ||
           tag === 'th' ||
           (tag === 'p' &&
@@ -293,7 +299,7 @@ export function createHtmlPropReaders(args: {
         heading,
         inherited: weight,
         shaded: isShaded,
-        tab: hasClass(el, 'Apple-tab-span'),
+        tab: hasAttrs && hasClass(el, 'Apple-tab-span'),
       });
       const next: Record<string, unknown> = read.marks;
       weight = read.computed;
@@ -302,6 +308,7 @@ export function createHtmlPropReaders(args: {
         isClipboard &&
         !isGoogleDocs &&
         outer.backgroundColor &&
+        hasStyle &&
         css['background-color']?.trim().toLowerCase() === 'transparent'
       ) {
         next.backgroundColor = outer.backgroundColor;
@@ -322,6 +329,7 @@ export function createHtmlPropReaders(args: {
   };
 
   const entered = (el: Element, scope: ReadScope): ReadScope => {
+    if (!el.hasAttributes()) return scope;
     const dir = el.getAttribute('dir');
     const isPre = isRawSpace(cssOf(el), scope.isPre);
     const isRtl = dir === null ? scope.isRtl : dir.toLowerCase() === 'rtl';
@@ -331,6 +339,7 @@ export function createHtmlPropReaders(args: {
   };
 
   const reportUnknown = (el: Element, tag: string): void => {
+    if (!el.hasAttributes()) return;
     for (const name of el.getAttributeNames()) {
       if (!name.startsWith(OWN)) continue;
       const k = name.slice(OWN.length);

@@ -144,6 +144,7 @@ const holdRight = (tx: Transaction, pos: number, root: string | undefined) =>
 /** Types text in place of the selection or of a range. It takes on the marks around it. */
 export function insertText(tx: Transaction, text: string, target?: Span): void {
   if (!text) return;
+  if (facet(tx, gridFacet)?.type?.(tx, text, target)) return;
   if (!target) hollow(tx);
   const range = rangeIn(tx, target);
   const { root, ...edges } = ends(range);

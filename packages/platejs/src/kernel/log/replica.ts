@@ -1,7 +1,4 @@
-import {
-  KernelRefusalError,
-  assertValidUnicode,
-} from '../engine/model/canonical';
+import { KernelRefusalError, copyJson } from '../engine/model/canonical';
 import { type Arrival, arrivalOf } from '../engine/model/change';
 import { type Core, coreOf } from '../engine/model/core';
 import { isTextPiece, same } from '../engine/model/doc';
@@ -185,7 +182,7 @@ export class Replica {
     session: DocumentSession,
     { room, writer, store, image, onLost, coalesce = false }: ReplicaOptions
   ) {
-    assertValidUnicode([room, writer]);
+    copyJson([room, writer]);
     this.#coalesce = coalesce;
     const rec = promote(session);
     if (rec.seen !== undefined) {

@@ -15,6 +15,17 @@ export function blockAt(doc: Doc, at: Point): number | undefined {
   }
   return undefined;
 }
+/** The first number for which a test fails, up to `end`. */
+export function firstNot(end: number, test: (at: number) => boolean) {
+  let low = 0;
+  let high = end;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (test(mid)) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
 /** A block on the page. The blocks in it are rows of their own, so an edit draws the ones around it and no others. */
 export class Row {
   readonly rows: Row[] = [];

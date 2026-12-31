@@ -8,7 +8,7 @@ import {
   span,
 } from '../../core';
 import type { MountedHost } from '../../core/mounted';
-import { findCellSlotInGrid, openTableCells, type TableCellSlot } from './grid';
+import { findCellSlotInGrid, openTableGrid, type TableCellSlot } from './grid';
 import { readTableSelectionInfo } from './queries';
 
 type Marks = Readonly<Record<string, string>>;
@@ -58,7 +58,7 @@ function highlightOf(state: EditorState): Highlight | null {
     return null;
   }
   const covered = readTableSelectionInfo(state);
-  const grid = covered && openTableCells(state, covered.tableKey);
+  const grid = covered && openTableGrid(state, covered.tableKey);
   if (!covered || !grid) return null;
   const { bounds, cells, rectangular, tableKey } = covered;
   const isMany = cells.length > 1;
@@ -124,11 +124,20 @@ interface HighlightTableEl extends HighlightEl {
   }>;
 }
 
-function clear(el: HighlightEl, marks: Marks, kept: Marks = {}) {
+function clear(
+  el: HighlightEl,
+  marks: Marks,
+  ownedCaret: WeakSet<HighlightEl>,
+  kept: Marks = {}
+) {
   for (const name of Object.keys(marks)) {
     if (kept[name]) continue;
-    if (name === CARET) el.style.removeProperty(name);
-    else el.removeAttribute(name);
+    if (name === CARET) {
+      if (ownedCaret.has(el)) {
+        el.style.removeProperty(name);
+        ownedCaret.delete(el);
+      }
+    } else el.removeAttribute(name);
   }
 }
 
@@ -140,6 +149,7 @@ export function highlightTableSelection(mounted: MountedHost): () => void {
   let state: EditorState | undefined;
   let highlight: Highlight | null = null;
   let shown = new Map<HighlightEl, Marks>();
+  const ownedCaret = new WeakSet<HighlightEl>();
 
   /** The element of a table. In another block only its first line has a place on the page to start from. */
   const tableOf = (key: NodeKey): HighlightEl | null => {
@@ -171,6 +181,7 @@ export function highlightTableSelection(mounted: MountedHost): () => void {
       table.localName === 'table'
         ? (table as HighlightTableEl)
         : table.querySelector('table');
+    const bodies = new Set<HighlightEl | null>();
     let all: ReadonlyMap<NodeKey, HighlightEl> | undefined;
     for (const { slot, marks } of highlight.cells) {
       const near = closest(drawn?.rows[slot.row]?.cells[slot.col] ?? null);
@@ -184,11 +195,25 @@ export function highlightTableSelection(mounted: MountedHost): () => void {
         );
         cell = all.get(slot.key);
       }
-      add(cell, marks);
+      // On the table this would restyle every cell in it.
+      add(cell, { ...marks, ...HIDDEN_CARET });
       const row = cell?.parentElement;
-      if (row && highlight.isRow) add(closest(row)?.[1], ROW);
-      // The browser keeps its caret in one of the cells.
-      add(row?.parentElement, HIDDEN_CARET);
+      if (!row) continue;
+      if (highlight.isRow) add(closest(row)?.[1], ROW);
+      bodies.add(row.parentElement);
+    }
+    // The browser keeps its caret in the text that had it last, which can be in a cell beside the selected ones.
+    const tree = view.host.getRootNode() as Node & {
+      getSelection?(): Selection | null;
+    };
+    const native =
+      tree.getSelection?.() ?? view.host.ownerDocument.getSelection();
+    let around = closest(native?.anchorNode ?? null);
+    while (around) {
+      const [, el] = around;
+      const body = el.parentElement?.parentElement;
+      if (body && bodies.has(body)) add(el, HIDDEN_CARET);
+      around = closest(el.parentNode);
     }
     return found;
   };
@@ -199,11 +224,16 @@ export function highlightTableSelection(mounted: MountedHost): () => void {
     }
     if (!highlight && !shown.size) return;
     const found = find();
-    for (const [el, marks] of shown) clear(el, marks, found.get(el));
+    for (const [el, marks] of shown) {
+      clear(el, marks, ownedCaret, found.get(el));
+    }
     for (const [el, marks] of found) {
       for (const [name, value] of Object.entries(marks)) {
         if (name === CARET) {
-          if (!el.style.caretColor) el.style.setProperty(name, value);
+          if (!el.style.caretColor) {
+            el.style.setProperty(name, value);
+            ownedCaret.add(el);
+          }
         } else if (el.getAttribute(name) !== value) {
           el.setAttribute(name, value);
         }
@@ -221,6 +251,6 @@ export function highlightTableSelection(mounted: MountedHost): () => void {
   show();
   return () => {
     for (const stop of stops) stop();
-    for (const [el, marks] of shown) clear(el, marks);
+    for (const [el, marks] of shown) clear(el, marks, ownedCaret);
   };
 }

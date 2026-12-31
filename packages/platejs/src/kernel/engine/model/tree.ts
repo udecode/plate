@@ -379,17 +379,23 @@ export function toArray(tree: Tree): readonly NodeJSON[] {
 export const contentOf = (node: ElementJSON): Tree =>
   keptContent(node) ?? leaf(must(node.children));
 export const emptyContainers = new WeakSet<object>();
+/** Gives a node children that are made when somebody first reads them. */
+export function putChildren(
+  node: object,
+  make: () => readonly unknown[]
+): void {
+  let memo: readonly unknown[] | undefined;
+  const get = () => (memo ??= make());
+  Object.defineProperty(node, 'children', { get, enumerable: true });
+}
 export function element(head: Props, content: Tree): ElementJSON {
   const node: Record<string, unknown> = {};
   for (const key of Object.keys(head)) {
     node[key] = key === 'children' ? undefined : head[key];
   }
   const wide = content.count > PROMOTE;
-  if (wide) {
-    let memo: readonly NodeJSON[] | undefined;
-    const get = (): readonly NodeJSON[] => (memo ??= toArray(content));
-    Object.defineProperty(node, 'children', { get, enumerable: true });
-  } else node.children = toArray(content);
+  if (wide) putChildren(node, () => toArray(content));
+  else node.children = toArray(content);
   const heavy =
     wide ||
     (!(content.types & 1) &&

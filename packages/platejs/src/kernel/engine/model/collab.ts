@@ -14,7 +14,7 @@ import { admitNames, admitOp, takeIn } from './admit';
 import { compileProgram, keepBlocks, toG3Document, wrapDoc } from './bridge';
 import {
   KernelRefusalError,
-  assertValidUnicode,
+  copyJson,
   canonicalParse,
   canonicalStringify,
 } from './canonical';
@@ -135,7 +135,7 @@ export function openAuthority(
   seed: DocumentJSON | Checkpoint
 ): Authority {
   if (!room) fail('malformed');
-  assertValidUnicode(room);
+  copyJson(room);
   const { program, g3 } = compileProgram(hooks);
   const identity = {
     version: 1,
@@ -308,7 +308,7 @@ export function connectReplica(
   saved?: string
 ): Replica {
   if (!room || !isWriter(writer)) fail('malformed');
-  assertValidUnicode([room, writer]);
+  copyJson([room, writer]);
   const before = getInternalSession(session);
   const initial =
     !saved &&

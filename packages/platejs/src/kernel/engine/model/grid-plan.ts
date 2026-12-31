@@ -8,8 +8,8 @@ import type {
   Step,
   Transaction,
 } from '../../model/types';
-import { KernelRefusalError } from './canonical';
-import { locate } from './grid';
+import { refuse } from './canonical';
+import { locate, plainGrid } from './grid';
 import { type Cell, type Row, columnPlan, columnCells } from './rectangular';
 import { batch } from './session';
 import { sizeOf } from './tree';
@@ -93,9 +93,32 @@ export function readGrid(
   table: NodeKey,
   roles: Roles
 ): Grid {
-  const initial = locate(doc, table, roles);
-  if (!initial) throw new KernelRefusalError('invalid-point', 'Invalid table');
-  const { keyOf, grid: before } = initial;
+  let found: Location | null = null;
+  const initial = (): Location => {
+    found ??= locate(doc, table, roles);
+    if (!found) refuse('invalid-point', 'Invalid table');
+    return found;
+  };
+  const laidOut = () => {
+    const { keyOf, grid } = initial();
+    return {
+      rows: grid.rows.length,
+      columns: grid.width,
+      cell(row: number, column: number) {
+        const c = grid.slots[row]?.[column];
+        return c
+          ? {
+              key: keyOf(c.node.id),
+              column: c.column,
+              row: c.row,
+              colSpan: c.width,
+              rowSpan: c.height,
+            }
+          : null;
+      },
+    };
+  };
+  const plain = plainGrid(doc, table, roles);
   const plan = (
     run: (
       tx: Transaction,
@@ -105,12 +128,13 @@ export function readGrid(
   ): GridPlan => ({
     table,
     get topology() {
-      return initial.topology;
+      return initial().topology;
     },
     apply(tx: Transaction) {
+      const own = initial();
       const live =
-        tx.state.doc === doc ? initial : locate(tx.state.doc, table, roles);
-      if (!live || (live !== initial && live.topology !== initial.topology)) {
+        tx.state.doc === doc ? own : locate(tx.state.doc, table, roles);
+      if (!live || (live !== own && live.topology !== own.topology)) {
         tx.refuse('stale-plan');
       }
       run(tx, live, change(tx, live));
@@ -118,20 +142,8 @@ export function readGrid(
   });
   const repeat = (n: number) => Array.from({ length: n }, () => roles.empty());
   return {
-    rows: before.rows.length,
-    columns: before.width,
-    cell(row, column) {
-      const c = before.slots[row]?.[column];
-      return c
-        ? {
-            key: keyOf(c.node.id),
-            column: c.column,
-            row: c.row,
-            colSpan: c.width,
-            rowSpan: c.height,
-          }
-        : null;
-    },
+    isPlain: !!plain,
+    ...(plain ?? laidOut()),
     merge(first, last) {
       return plan((tx: Transaction, here, edits) => {
         const a = here.keys.get(first);
@@ -173,7 +185,7 @@ export function readGrid(
         if (!now) tx.refuse('stale-plan');
         const current = change(tx, now);
         for (const cell of selected) {
-          const actual = now.keys.get(keyOf(cell.node.id));
+          const actual = now.keys.get(now.keyOf(cell.node.id));
           if (!actual) tx.refuse('stale-plan');
           current.remove(actual);
         }
@@ -202,12 +214,11 @@ export function readGrid(
         const vertical = axis === 'row';
         const length = vertical ? rows.length : width;
         const stop = at + count;
+        const bad = (n: number, min: number, max = length) =>
+          !Number.isSafeInteger(n) || n < min || n > max;
         if (
-          !Number.isSafeInteger(at) ||
-          !Number.isSafeInteger(count) ||
-          at < 0 ||
-          count < 1 ||
-          at > length ||
+          bad(at, 0) ||
+          bad(count, 1, Number.POSITIVE_INFINITY) ||
           (action !== 'insert' && stop > length)
         ) {
           tx.refuse('invalid-point');
@@ -215,13 +226,7 @@ export function readGrid(
         const rowStart = (r: number) =>
           rows[r]?.start ?? here.at + sizeOf(here.node) - 1;
         if (action === 'move') {
-          if (
-            to === undefined ||
-            !Number.isSafeInteger(to) ||
-            to < 0 ||
-            to > length ||
-            (to > at && to < stop)
-          ) {
+          if (to === undefined || bad(to, 0) || (to > at && to < stop)) {
             tx.refuse('invalid-point');
           }
           if (to === at || to === stop) return;

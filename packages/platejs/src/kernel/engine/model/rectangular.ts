@@ -86,18 +86,14 @@ export function gridOf(
   return { rows, width, slots, overlaps, overflows };
 }
 const plainRows = new WeakMap<object, number>();
-function plainWidth(row: ElementJSON): number {
+/** How many cells a row has, or -1 when one of them spans more than one place. */
+export function plainWidth(row: ElementJSON): number {
   let width = plainRows.get(row);
   if (width !== undefined) return width;
-  const cells = row.children as readonly ElementJSON[];
+  const cells = (row.children ?? []) as readonly ElementJSON[];
   width = cells.length;
   for (const { colspan, rowspan, colSpan, rowSpan } of cells) {
-    if (
-      colspan !== undefined ||
-      rowspan !== undefined ||
-      colSpan !== undefined ||
-      rowSpan !== undefined
-    ) {
+    if ([colspan, rowspan, colSpan, rowSpan].some((n) => (n ?? 1) !== 1)) {
       width = -1;
     }
   }

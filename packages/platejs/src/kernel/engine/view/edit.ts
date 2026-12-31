@@ -12,6 +12,7 @@ import type {
 import { elementAt, isTextblock, widthOf } from '../../model/slice';
 import type { InputIntent } from '../../view/types';
 
+export const DEL: InputIntent = { kind: 'delete', backward: false };
 export function required<T>(value: T | null | undefined): T {
   if (value == null) throw new RangeError('Missing view boundary');
   return value;
@@ -90,7 +91,8 @@ function insertAt(tx: Transaction, range: Span, insert: Slice, enter = false) {
   const { root } = a;
   const at = (pos: number) => point(pos, root);
   const { state } = tx;
-  const { doc } = state;
+  const { doc, schema } = state;
+  const { nodes } = schema;
   const endOf = ({ key }: { key: NodeKey }) =>
     required(elementAt(state, key)).end;
   const l = doc.resolve(a);
@@ -102,25 +104,25 @@ function insertAt(tx: Transaction, range: Span, insert: Slice, enter = false) {
     different && (l.length !== r.length || l.at(-2)?.key !== r.at(-2)?.key);
   const { children } = insert.value;
   const blocks = children.some(
-    (n) => n.type !== undefined && !tx.state.schema.nodes[n.type]?.inline
+    (n) => n.type !== undefined && !nodes[n.type]?.inline
   );
   const all = a.pos === 0 && b.pos === doc.size(root);
   let start = a.pos;
   let caret = start;
   if (all && !blocks) {
     // A fitted empty root receives its filler only at publication.
-    const type = Object.keys(tx.state.schema.nodes).find((key) =>
-      isTextblock(tx.state, key)
-    );
-    if (!type) return tx.refuse('missing-text-block');
+    const type = Object.keys(nodes).find((key) => isTextblock(state, key));
+    if (!type) {
+      tx.refuse('missing-text-block');
+      return;
+    }
     const shell = { type, children } as NodeJSON;
     replace(tx, range, {
       ...insert,
       value: { ...insert.value, children: [shell] },
     });
-    const end = at(widthOf(tx.state, shell) - 1);
-    select(tx, span(end));
-    return end;
+    select(tx, span(at(widthOf(state, shell) - 1)));
+    return;
   }
   if (crossing || (different && (enter || blocks))) {
     // Preserve wrappers on both sides when joining would cross list/table depth.
@@ -166,18 +168,16 @@ function insertAt(tx: Transaction, range: Span, insert: Slice, enter = false) {
     }
   }
   if (children.length) {
-    caret = start + children.reduce((sum, n) => sum + widthOf(tx.state, n), 0);
+    caret = start + children.reduce((sum, n) => sum + widthOf(state, n), 0);
     if (blocks) {
       let last = children.at(-1);
-      while (last?.children && !tx.state.schema.nodes[last.type]?.void) {
+      while (last?.children && !nodes[last.type]?.void) {
         caret -= 1;
         last = last.children.at(-1);
       }
     }
   }
-  const position = point(Math.min(caret, tx.state.doc.size(root)), root, -1);
-  select(tx, span(position));
-  return position;
+  select(tx, span(point(Math.min(caret, tx.state.doc.size(root)), root, -1)));
 }
 
 /** Deletes across the edge of a block: joins it with the one next to it when both are of one type. */

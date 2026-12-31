@@ -1,5 +1,4 @@
 import {
-  allBlocks,
   allowsTransfer,
   componentFacet,
   contributionFacet,
@@ -15,20 +14,22 @@ import {
   facet,
   type FacetNode,
   getPluginStore,
-  hasEdits,
+  isElementNode,
+  isTextblock,
   lifecycleFacet,
+  type NodeJSON,
   type NodeKey,
   pluginStoreFacet,
   type Point,
   provide,
   type Receipt,
   replace,
-  runsIn,
   select,
   span,
   type Span,
   type StateStore,
   type Transaction,
+  widthOf,
 } from '../../core';
 import { selectionRoot } from '../../core/tree-selection';
 import {
@@ -96,14 +97,13 @@ export interface FindPluginOptions extends FindOptions {
   readonly [key: string]: unknown;
 }
 
-const DEFAULT_FIND_OPTIONS: FindPluginOptions = {
-  caseSensitive: false,
-  query: '',
-  regexp: false,
-  wholeWord: false,
-};
-
 type Query = Required<FindOptions>;
+const toQuery = (query: string, opts?: FindOptions): Query => ({
+  caseSensitive: Boolean(opts?.caseSensitive),
+  query,
+  regexp: Boolean(opts?.regexp),
+  wholeWord: Boolean(opts?.wholeWord),
+});
 
 interface FindHit {
   readonly groups?: ReadonlyArray<string | undefined>;
@@ -114,44 +114,19 @@ interface FindHit {
   readonly text: string;
 }
 
-interface FindController {
-  readonly decorate: (visible: readonly Span[]) => readonly Decoration[];
-  readonly dispose: () => void;
-  readonly find: (query: string, opts?: FindOptions) => FindSearchMatch[];
-  readonly getQuery: () => string;
-  readonly matchAt: (pt: Point) => FindMatchLocation | null;
-  readonly matches: (opts?: { root?: string }) => readonly FindMatch[];
-  readonly move: (delta: -1 | 1) => void;
-  readonly observe: (refresh: () => void) => () => void;
-  readonly onCommit: (receipt: Receipt) => void;
-  readonly replace: (
-    replacement: string,
-    opts?: FindReplaceOptions,
-    tx?: Transaction
-  ) => boolean;
-  readonly replaceAll: (
-    replacement: string,
-    opts?: FindReplaceOptions,
-    tx?: Transaction
-  ) => number;
-  readonly search: (query: string, opts?: FindOptions) => void;
-  readonly select: (tx?: Transaction) => boolean;
-  readonly setActiveIndex: (index: number) => boolean;
-}
+type FindController = ReturnType<typeof createFindController>;
 
 const FIND_RUNTIMES =
   /*#__PURE__*/
   new WeakMap<Editor, FindController>();
 
-function isTx(target: Editor | Transaction): target is Transaction {
-  return 'step' in target && 'start' in target;
-}
+const isTx = (target: Editor | Transaction): target is Transaction =>
+  'step' in target && 'start' in target;
 
-function normalizeRootKey(root?: string | null): string | undefined {
-  return typeof root === 'string' && root.length > 0 && root !== 'main'
+const normalizeRootKey = (root?: string | null): string | undefined =>
+  typeof root === 'string' && root.length > 0 && root !== 'main'
     ? root
     : undefined;
-}
 
 const WORD_EDGE = String.raw`[\p{L}\p{N}\p{M}_]`;
 
@@ -178,82 +153,165 @@ function compilePattern(options: Query): RegExp {
   return new RegExp(source, flags);
 }
 
-function scanState(
+/** Finds the match that a hit had before an edit, so that it keeps its id. */
+type Recall = (key: NodeKey, from: number, to: number) => FindMatch | undefined;
+
+/** Searches the blocks of text in a range. */
+function scanRange(
   state: EditorState,
-  query: Query,
-  priorHits: readonly FindHit[],
+  pattern: RegExp,
+  range: Span,
+  recall: Recall,
   nextSeq: () => number
 ): FindHit[] {
-  if (!query.query) return [];
-  const re = compilePattern(query);
-  const priorByKeyPos = new Map<string, FindHit>();
-  for (const hit of priorHits) {
-    priorByKeyPos.set(
-      `${hit.key}:${hit.range.anchor.pos}:${hit.range.focus.pos}`,
-      hit
-    );
-  }
-
+  const root = selectionRoot(range);
   const hits: FindHit[] = [];
-  const roots: Array<string | undefined> = [undefined];
-  for (const name of state.doc.roots()) {
-    if (name !== 'main') roots.push(name);
-  }
+  const holdsText = new Map<string, boolean>();
+  const nodes = state.doc.nodes(range)[Symbol.iterator]();
+  for (let step = nodes.next(); !step.done;) {
+    const [key, at, node] = step.value;
+    let isBlock = false;
+    if (isElementNode(node)) {
+      isBlock = holdsText.get(node.type) ?? isTextblock(state, node.type);
+      holdsText.set(node.type, isBlock);
+    }
+    step = nodes.next(isBlock);
+    if (!isBlock || !isElementNode(node)) continue;
 
-  for (const root of roots) {
-    for (const block of allBlocks(state, root)) {
-      const segments: Array<{
-        docFrom: number;
-        textEnd: number;
-        textStart: number;
-      }> = [];
-      let text = '';
-      for (const run of runsIn(
-        state.doc,
-        span(block.start, block.end, block.root)
-      )) {
-        const start = text.length;
-        text += run.text;
-        segments.push({
-          docFrom: run.from,
-          textEnd: text.length,
-          textStart: start,
-        });
+    let text = '';
+    /** Where each text starts, in the block and in the document. */
+    const runs: Array<readonly [start: number, pos: number]> = [];
+    const read = (children: readonly NodeJSON[], start: number) => {
+      let pos = start;
+      for (const child of children) {
+        if (isElementNode(child)) read(child.children, pos + 1);
+        else if (child.text) {
+          runs.push([text.length, pos]);
+          text += child.text;
+        }
+        pos += widthOf(state, child);
       }
-      if (!text) continue;
+    };
+    read(node.children, at.pos + 1);
+    const placeOf = (offset: number) => {
+      const [start, pos] = runs.findLast((run) => run[0] <= offset) ?? [0, 0];
+      return pos + offset - start;
+    };
 
-      re.lastIndex = 0;
-      for (const m of text.matchAll(re)) {
-        if (!m[0] || m.index === undefined) continue;
-        const start = m.index;
-        const end = start + m[0].length;
-        const firstSeg = segments.find(
-          (seg) => seg.textStart <= start && start < seg.textEnd
-        );
-        const lastSeg = segments.find(
-          (seg) => seg.textStart < end && end <= seg.textEnd
-        );
-        if (!firstSeg || !lastSeg) continue;
-        const from = firstSeg.docFrom + (start - firstSeg.textStart);
-        const to = lastSeg.docFrom + (end - lastSeg.textStart);
-        const range = span(from, to, root);
-        const prior = priorByKeyPos.get(`${block.key}:${from}:${to}`);
-        const id = prior ? prior.match.id : `${block.key}:${nextSeq()}`;
-        const match: FindMatch = prior
-          ? prior.match
-          : Object.freeze({ id, range });
-        hits.push({
-          groups: m.length > 1 ? m.slice(1) : undefined,
-          key: block.key,
-          match,
-          namedGroups: m.groups,
-          range,
-          text: m[0],
-        });
+    pattern.lastIndex = 0;
+    for (let m = pattern.exec(text); m; m = pattern.exec(text)) {
+      const [found] = m;
+      if (!found) {
+        const letter = text.codePointAt(m.index) ?? 0;
+        pattern.lastIndex = m.index + (letter > 0xff_ff ? 2 : 1);
+        continue;
       }
+      const from = placeOf(m.index);
+      const to = placeOf(m.index + found.length - 1) + 1;
+      const match =
+        recall(key, from, to) ?? matchOf(`${key}:${nextSeq()}`, from, to, root);
+      hits.push({
+        groups: m.length > 1 ? m.slice(1) : undefined,
+        key,
+        match,
+        namedGroups: m.groups,
+        range: match.range,
+        text: found,
+      });
     }
   }
   return hits;
+}
+
+const matchOf = (
+  id: string,
+  from: number,
+  to: number,
+  root: string | undefined
+): FindMatch => Object.freeze({ id, range: span(from, to, root) });
+
+/** The hits in one document, by root. */
+interface Scan {
+  readonly doc: EditorState['doc'];
+  readonly roots: ReadonlyMap<string | undefined, readonly FindHit[]>;
+}
+const hitsOf = (scan: Scan): FindHit[] => [...scan.roots.values()].flat();
+
+/** Searches the blocks that changed since the last scan. The hits in the others move along with them. */
+function scanDoc(
+  state: EditorState,
+  pattern: RegExp,
+  last: Scan | null,
+  nextSeq: () => number
+): Scan {
+  const { doc } = state;
+  const roots = new Map<string | undefined, readonly FindHit[]>();
+  for (const root of [
+    undefined,
+    ...doc.roots().filter((name) => name !== 'main'),
+  ]) {
+    const prior = last?.roots.get(root) ?? [];
+    const size = doc.size(root);
+    if (!last) {
+      const all = span(0, size, root);
+      roots.set(
+        root,
+        scanRange(state, pattern, all, () => undefined, nextSeq)
+      );
+      continue;
+    }
+    const placeIn = (each: Scan['doc'], index: number) =>
+      each.point([index], 0, root)?.pos ?? each.size(root);
+    const hits: FindHit[] = [];
+    let next = 0;
+    let by = 0;
+    const passed = (until: number) => {
+      const start = next;
+      while ((prior[next]?.range.anchor.pos ?? until) < until) next += 1;
+      return prior.slice(start, next);
+    };
+    const keep = (until: number) => {
+      for (const hit of passed(until)) {
+        const { from, to } = ends(hit.range);
+        const match = by
+          ? matchOf(hit.match.id, from + by, to + by, root)
+          : hit.match;
+        hits.push(by ? { ...hit, match, range: match.range } : hit);
+      }
+    };
+    for (const [from, to, start, end] of doc.splices(last.doc, root)) {
+      keep(placeIn(last.doc, from));
+      const stop = placeIn(last.doc, to);
+      const known = new Map(
+        passed(stop).map((hit) => {
+          const place = ends(hit.range);
+          return [`${hit.key}:${place.from}:${place.to}`, hit.match];
+        })
+      );
+      const before = by;
+      const changed = span(placeIn(doc, start), placeIn(doc, end), root);
+      by = changed.focus.pos - stop;
+      // What stands before the edit in a block moved with the blocks above it, and what stands after with the ones below.
+      const recall: Recall = (key, low, high) => {
+        for (const shift of [before, by]) {
+          const name = `${key}:${low - shift}:${high - shift}`;
+          const match = known.get(name);
+          if (!match) continue;
+          known.delete(name);
+          return shift ? matchOf(match.id, low, high, root) : match;
+        }
+        return undefined;
+      };
+      if (changed.anchor.pos < changed.focus.pos) {
+        for (const hit of scanRange(state, pattern, changed, recall, nextSeq)) {
+          hits.push(hit);
+        }
+      }
+    }
+    keep(Infinity);
+    roots.set(root, hits);
+  }
+  return { doc, roots };
 }
 
 function isRangeWritable(
@@ -271,37 +329,33 @@ function isRangeWritable(
   if (checks.length === 0) return true;
   for (const entry of state.doc.nodes(range)) {
     const node = entry[2];
-    if (
-      typeof node === 'object' &&
-      node !== null &&
-      'type' in node &&
-      typeof node.type === 'string'
-    ) {
-      for (const check of checks) {
-        if (check(node)) return false;
-      }
+    if (isElementNode(node) && checks.some((check) => check(node))) {
+      return false;
     }
   }
   return true;
 }
 
-function pickInitialActiveIndex(matches: readonly FindMatch[]): number {
-  return matches.length > 0 ? 0 : -1;
-}
+const MATCH =
+  /*#__PURE__*/
+  draw({ attrs: { 'data-find-match': 'true' }, tag: 'mark' });
+const CURRENT =
+  /*#__PURE__*/
+  draw({
+    attrs: { 'data-find-active': 'true', 'data-find-match': 'true' },
+    tag: 'mark',
+  });
 
 function revealActiveMatch(editor: Editor, match: FindMatch | null): void {
   if (!match) return;
-  for (const contrib of facet(editor, contributionFacet)) {
-    if (
-      contrib.id === 'dom.revealTarget' &&
-      typeof contrib.value === 'function'
-    ) {
-      (contrib.value as (ed: Editor, range: Span) => void)(editor, match.range);
+  for (const { id, value } of facet(editor, contributionFacet)) {
+    if (id === 'dom.revealTarget' && typeof value === 'function') {
+      (value as (ed: Editor, range: Span) => void)(editor, match.range);
     }
   }
 }
 
-function createFindController(editor: Editor): FindController {
+function createFindController(editor: Editor) {
   const store = getPluginStore(
     editor,
     'find'
@@ -314,6 +368,9 @@ function createFindController(editor: Editor): FindController {
     regexp: store.get('regexp') ?? false,
     wholeWord: store.get('wholeWord') ?? false,
   };
+  /** Null while the query is new or wrong. */
+  let pattern: RegExp | null = null;
+  let scan: Scan | null = null;
   let hits: readonly FindHit[] = [];
   let matchList: readonly FindMatch[] = Object.freeze([]);
   let activeIndex = -1;
@@ -323,6 +380,11 @@ function createFindController(editor: Editor): FindController {
 
   const notify = () => {
     for (const refresh of observers) refresh();
+  };
+
+  const scanNow = (state: EditorState): Scan => {
+    pattern ??= compilePattern(options);
+    return scanDoc(state, pattern, scan, () => (seq += 1));
   };
 
   const publish = (
@@ -348,38 +410,32 @@ function createFindController(editor: Editor): FindController {
       error: lastError,
       version,
     });
-    notify();
   };
 
   const rescan = (reset: boolean) => {
+    if (reset) [pattern, scan] = [null, null];
     if (!options.query) {
       publish([], -1, null, true);
       return;
     }
     try {
-      const nextHits = scanState(
-        editor.state,
-        options,
-        reset ? [] : hits,
-        () => (seq += 1)
-      );
+      scan = scanNow(editor.state);
+      const nextHits = hitsOf(scan);
       let nextIndex = -1;
       if (nextHits.length > 0) {
-        if (reset) {
-          nextIndex = pickInitialActiveIndex(nextHits.map((h) => h.match));
-        } else {
-          const prev = hits[activeIndex];
-          const byIdIdx = prev
-            ? nextHits.findIndex((h) => h.match.id === prev.match.id)
-            : -1;
-          nextIndex =
-            byIdIdx >= 0
-              ? byIdIdx
-              : Math.min(Math.max(0, activeIndex), nextHits.length - 1);
-        }
+        const prev = reset ? undefined : hits[activeIndex];
+        const byIdIdx = prev
+          ? nextHits.findIndex((h) => h.match.id === prev.match.id)
+          : -1;
+        nextIndex = reset
+          ? 0
+          : byIdIdx >= 0
+            ? byIdIdx
+            : Math.min(Math.max(0, activeIndex), nextHits.length - 1);
       }
       publish(nextHits, nextIndex, null, true);
     } catch (error) {
+      scan = null;
       publish(
         [],
         -1,
@@ -390,12 +446,7 @@ function createFindController(editor: Editor): FindController {
   };
 
   const search = (query: string, opts?: FindOptions) => {
-    const next: Query = {
-      caseSensitive: Boolean(opts?.caseSensitive),
-      query,
-      regexp: Boolean(opts?.regexp),
-      wholeWord: Boolean(opts?.wholeWord),
-    };
+    const next = toQuery(query, opts);
     const changed =
       next.query !== options.query ||
       next.caseSensitive !== options.caseSensitive ||
@@ -403,6 +454,7 @@ function createFindController(editor: Editor): FindController {
       next.regexp !== options.regexp;
     options = next;
     rescan(changed);
+    notify();
   };
 
   const setActiveIndex = (index: number): boolean => {
@@ -410,6 +462,7 @@ function createFindController(editor: Editor): FindController {
       return false;
     }
     publish(hits, index, lastError, false);
+    notify();
     revealActiveMatch(editor, matchList[index] ?? null);
     return true;
   };
@@ -425,7 +478,7 @@ function createFindController(editor: Editor): FindController {
     let nextAfter: { readonly pos: number; readonly root: string } | null =
       null;
     const run = (tx: Transaction) => {
-      const liveHits = scanState(tx.state, options, hits, () => (seq += 1));
+      const liveHits = hitsOf(scanNow(tx.state));
       if (liveHits.length === 0) return;
       const currentIdx = Math.max(
         0,
@@ -454,11 +507,9 @@ function createFindController(editor: Editor): FindController {
         changed += 1;
       }
     };
-    if (activeTx) {
-      run(activeTx);
-    } else {
-      const res = editor.updateResult(run, { merge: false });
-      if (res.status === 'refused') return 0;
+    if (activeTx) run(activeTx);
+    else if (editor.updateResult(run, { merge: false }).status === 'refused') {
+      return 0;
     }
     if (!all && matchList.length > 0) {
       if (changed > 0 && nextAfter !== null) {
@@ -472,9 +523,7 @@ function createFindController(editor: Editor): FindController {
           );
         });
         const targetIdx = nextIdx !== -1 ? nextIdx : 0;
-        if (targetIdx !== activeIndex) {
-          setActiveIndex(targetIdx);
-        }
+        if (targetIdx !== activeIndex) setActiveIndex(targetIdx);
       } else if (changed === 0) {
         setActiveIndex((activeIndex + 1) % matchList.length);
       }
@@ -507,38 +556,29 @@ function createFindController(editor: Editor): FindController {
           {
             kind: 'mark',
             range: hit.range,
-            spec: draw({
-              attrs: isActive
-                ? { 'data-find-active': 'true', 'data-find-match': 'true' }
-                : { 'data-find-match': 'true' },
-              tag: 'mark',
-            }),
+            spec: isActive ? CURRENT : MATCH,
           }
         );
       }
       return out;
     },
-    dispose: () => {
-      observers.clear();
-    },
+    dispose: () => observers.clear(),
     find: (query: string, opts?: FindOptions): FindSearchMatch[] => {
       if (!query) return [];
-      const compiled: Query = {
-        caseSensitive: Boolean(opts?.caseSensitive),
-        query,
-        regexp: Boolean(opts?.regexp),
-        wholeWord: Boolean(opts?.wholeWord),
-      };
       let localSeq = 0;
-      return scanState(editor.state, compiled, [], () => (localSeq += 1)).map(
-        (hit) => ({
-          anchor: hit.range.anchor,
-          focus: hit.range.focus,
-          ...(hit.groups ? { groups: hit.groups } : {}),
-          ...(hit.namedGroups ? { namedGroups: hit.namedGroups } : {}),
-          text: hit.text,
-        })
+      const all = scanDoc(
+        editor.state,
+        compilePattern(toQuery(query, opts)),
+        null,
+        () => (localSeq += 1)
       );
+      return hitsOf(all).map((hit) => ({
+        anchor: hit.range.anchor,
+        focus: hit.range.focus,
+        ...(hit.groups && { groups: hit.groups }),
+        ...(hit.namedGroups && { namedGroups: hit.namedGroups }),
+        text: hit.text,
+      }));
     },
     getQuery: () => options.query,
     matchAt: (pt: Point): FindMatchLocation | null => {
@@ -565,21 +605,29 @@ function createFindController(editor: Editor): FindController {
       const next = (activeIndex + delta + matchList.length) % matchList.length;
       setActiveIndex(next);
     },
-    observe: (refresh) => {
+    observe: (refresh: () => void) => {
       observers.add(refresh);
       return () => {
         observers.delete(refresh);
       };
     },
-    onCommit: (receipt) => {
-      if (options.query && hasEdits(receipt)) rescan(false);
+    // A view reads its decorations again after each commit, so this does not ask it to.
+    onCommit: ({ before, after }: Receipt) => {
+      // An undo of several edits lists no steps, so the documents have to tell.
+      if (options.query && before.doc !== after.doc) rescan(false);
     },
-    replace: (replacement, opts, activeTx) =>
-      applyReplace(replacement, opts, false, activeTx) > 0,
-    replaceAll: (replacement, opts, activeTx) =>
-      applyReplace(replacement, opts, true, activeTx),
+    replace: (
+      replacement: string,
+      opts?: FindReplaceOptions,
+      activeTx?: Transaction
+    ) => applyReplace(replacement, opts, false, activeTx) > 0,
+    replaceAll: (
+      replacement: string,
+      opts?: FindReplaceOptions,
+      activeTx?: Transaction
+    ) => applyReplace(replacement, opts, true, activeTx),
     search,
-    select: (activeTx) => {
+    select: (activeTx?: Transaction) => {
       const active = matchList[activeIndex];
       if (!active) return false;
       if (activeTx) {
@@ -599,6 +647,14 @@ function controller(editor: Editor): FindController {
   const existing = FIND_RUNTIMES.get(editor);
   if (existing) return existing;
   throw new Error('Find requires an installed FindPlugin controller.');
+}
+
+function writableController(target: Editor | Transaction) {
+  const editor = editorOf(target);
+  if (!isTx(target) && editor.readOnly) {
+    throw new Error('Cannot update a read-only editor view.');
+  }
+  return { ctrl: controller(editor), tx: isTx(target) ? target : undefined };
 }
 
 /** Document-wide search, navigation and replacement with view-local highlights. */
@@ -654,7 +710,7 @@ export const FindPlugin = definePlugin<FindPluginOptions>({
     return nodes;
   },
   key: 'find',
-  options: DEFAULT_FIND_OPTIONS,
+  options: { caseSensitive: false, query: '', regexp: false, wholeWord: false },
 });
 
 /** Runs a stateless text match scan across every root in `editor` without mutating search state. */
@@ -704,15 +760,8 @@ export const findReplace = (
   replacement: string,
   opts?: FindReplaceOptions
 ): boolean => {
-  const editor = editorOf(target);
-  if (!isTx(target) && editor.readOnly) {
-    throw new Error('Cannot update a read-only editor view.');
-  }
-  return controller(editor).replace(
-    replacement,
-    opts,
-    isTx(target) ? target : undefined
-  );
+  const { ctrl, tx } = writableController(target);
+  return ctrl.replace(replacement, opts, tx);
 };
 
 /** Replaces every search match on `target` and returns the number of replacements applied. */
@@ -721,28 +770,14 @@ export const findReplaceAll = (
   replacement: string,
   opts?: FindReplaceOptions
 ): number => {
-  const editor = editorOf(target);
-  if (!isTx(target) && editor.readOnly) {
-    throw new Error('Cannot update a read-only editor view.');
-  }
-  return controller(editor).replaceAll(
-    replacement,
-    opts,
-    isTx(target) ? target : undefined
-  );
+  const { ctrl, tx } = writableController(target);
+  return ctrl.replaceAll(replacement, opts, tx);
 };
 
 /** Selects the active search match range in `target`. */
-export const findSelect = (target: Editor | Transaction): boolean => {
-  const editor = editorOf(target);
-  return controller(editor).select(isTx(target) ? target : undefined);
-};
+export const findSelect = (target: Editor | Transaction): boolean =>
+  controller(editorOf(target)).select(isTx(target) ? target : undefined);
 
 /** Updates the active search query on `target` using default search options. */
-export const findSetQuery = (
-  target: Editor | Transaction,
-  query: string
-): void => {
-  const editor = editorOf(target);
-  controller(editor).search(query);
-};
+export const findSetQuery = (target: Editor | Transaction, query: string) =>
+  findSearch(editorOf(target), query);

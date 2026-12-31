@@ -4,13 +4,14 @@
 import type { Doc, NodeKey, Point, Span } from '../../model';
 import type { Coverage, RowCounts, ViewportPolicy } from '../../view/types';
 import { ordered, point, required, span } from './edit';
-import { type Row, blockAt } from './rows';
+import { type Row, blockAt, firstNot } from './rows';
 
+const winOf = (el: HTMLElement) => required(el.ownerDocument.defaultView);
 export function parent(el: Element) {
   return el.parentElement ?? (el.getRootNode() as ShadowRoot).host ?? null;
 }
 export function ancestors(host: HTMLElement) {
-  const win = required(host.ownerDocument.defaultView);
+  const win = winOf(host);
   const clipping: Element[] = [];
   for (let el: Element | null = host; el; el = parent(el)) {
     if (/auto|scroll|clip|hidden/.test(win.getComputedStyle(el).overflow)) {
@@ -82,7 +83,7 @@ export class Viewport {
   /** The part of the page that shows rows. */
   frame() {
     const { scroller, host } = this;
-    const win = required(host.ownerDocument.defaultView);
+    const win = winOf(host);
     if (scroller === host.ownerDocument.scrollingElement) {
       return new win.DOMRect(0, 0, win.innerWidth, win.innerHeight);
     }
@@ -179,27 +180,18 @@ export class Viewport {
     keys: readonly NodeKey[],
     again = false
   ) {
-    const size = doc.size(this.root);
+    const { policy, root } = this;
+    const size = doc.size(root);
     this.#folded = [];
     this.collapsed = [];
     if (!size) return [];
     const range = (start: number, end: number) =>
-      span(point(start, this.root), point(end, this.root, -1));
-    const { policy } = this;
+      span(point(start, root), point(end, root, -1));
     if (!policy) return [range(0, size)];
-    let low = 0;
-    let high = size;
-    while (low < high) {
-      const mid = Math.floor((low + high) / 2);
-      if (doc.point([mid], 0, this.root)) low = mid + 1;
-      else high = mid;
-    }
-    this.#count = low;
+    this.#count = firstNot(size, (i) => !!doc.point([i], 0, root));
     const wanted = new Set<number>();
     const indexOf = (at: Point | undefined) =>
-      at && at.root === this.root && at.pos <= size
-        ? blockAt(doc, at)
-        : undefined;
+      at && at.root === root && at.pos <= size ? blockAt(doc, at) : undefined;
     const want = (at: Point | undefined) => {
       const index = indexOf(at);
       if (index !== undefined) wanted.add(index);
@@ -237,7 +229,7 @@ export class Viewport {
         ({ reason }) => reason === 'app-collapse'
       );
       // Something has to be on the page for the caret to go to.
-      if (this.#open(0, this.#count) === 0) {
+      if (!this.#open(0, this.#count)) {
         this.#folded = [];
         this.collapsed = [];
       }
@@ -266,15 +258,15 @@ export class Viewport {
       else left -= 1;
     }
     let to = start;
+    const height = frame.height || 600;
     for (
-      let { y } = this.#first;
-      to < this.#count && (y < (frame.height || 600) || to === start);
+      let { y } = this.#first, left = overscan;
+      to < this.#count && (y < height || to === start || left > 0);
       to += 1
     ) {
-      if (isOpen(to)) y += heightOf(to);
-    }
-    for (let left = overscan; left > 0 && to < this.#count; to += 1) {
-      if (isOpen(to)) left -= 1;
+      if (!isOpen(to)) continue;
+      if (y < height || to === start) y += heightOf(to);
+      else left -= 1;
     }
     this.#near = [from, to];
     for (let i = from; i < to; i += 1) wanted.add(i);
@@ -320,18 +312,18 @@ export class Viewport {
   }
   measure() {
     if (!this.policy) return;
+    const win = winOf(this.host);
     const boxes = this.rows.map(({ host }) => host.getBoundingClientRect());
     const heights = new Map<NodeKey, number>();
     for (const [i, { index, key, host }] of this.rows.entries()) {
       const box = required(boxes[i]);
       this.policy.measured?.(key, box);
-      const style = () =>
-        required(host.ownerDocument.defaultView).getComputedStyle(host);
       // The distance to the next row counts margins. A row before a gap has only its own.
       const height =
         this.rows[i + 1]?.index === index + 1
           ? required(boxes[i + 1]).top - box.top
-          : box.height + (Number.parseFloat(style().marginBottom) || 0);
+          : box.height +
+            (Number.parseFloat(win.getComputedStyle(host).marginBottom) || 0);
       if (height <= 0) continue;
       heights.set(key, height);
       const was = this.#heights.get(key);
@@ -368,14 +360,16 @@ export class Viewport {
     if (!this.policy) return;
     const hosts = new Set<Element>(this.rows.map(({ host }) => host));
     for (const el of this.#watched) {
-      if (hosts.has(el)) continue;
-      observer.unobserve(el);
-      this.#watched.delete(el);
+      if (!hosts.has(el)) {
+        observer.unobserve(el);
+        this.#watched.delete(el);
+      }
     }
     for (const el of hosts) {
-      if (this.#watched.has(el)) continue;
-      observer.observe(el, { box: 'border-box' });
-      this.#watched.add(el);
+      if (!this.#watched.has(el)) {
+        observer.observe(el, { box: 'border-box' });
+        this.#watched.add(el);
+      }
     }
   }
 }

@@ -26,7 +26,7 @@ import {
   inOrder,
   mapEdits,
 } from './edit';
-import { neededEdits, type Ranges } from './fit';
+import { neededEdits } from './fit';
 import { must } from './loom-helpers';
 import {
   type Token,
@@ -359,14 +359,14 @@ export interface Local extends Indexed {
 
 export function local(schema: Schema, doc: Doc): Local {
   checkContent(schema, doc);
-  const names = new Map<string, Home>();
+  const writerOf = (root: string) => (root === 'main' ? '@' : `@${root}`);
+  /** Where the elements of each root are. One object for each element would take longer than the rest of this. */
+  const names = new Map<string, Map<string, number>>();
   const lines = Object.fromEntries(
     Object.entries(doc.roots).map(([root, tree]) => {
-      const writer = root === 'main' ? '@' : `@${root}`;
-      for (const [id, n] of elementsIn(toArray(tree))) {
-        names.set(id, { root, token: [writer, n] });
-      }
-      return [root, { tree, weave: new Runs([run(writer, 0, tree.size)]) }];
+      names.set(root, new Map(elementsIn(toArray(tree))));
+      const weave = new Runs([run(writerOf(root), 0, tree.size)]);
+      return [root, { tree, weave }];
     })
   );
   return {
@@ -383,7 +383,13 @@ export function local(schema: Schema, doc: Doc): Local {
       return local(this.schema, from);
     },
     find(id) {
-      return this.added.get(id) ?? names.get(id);
+      let home = this.added.get(id);
+      if (home) return home;
+      for (const [root, ids] of names) {
+        const n = ids.get(id);
+        if (n !== undefined) home = { root, token: [writerOf(root), n] };
+      }
+      return home;
     },
     removal(root) {
       return [this.lines[root]?.gone ?? 'settled'];
@@ -427,7 +433,7 @@ function draftOn(base: Local, id: string) {
   let frame = base;
   let count = 0;
   let repair = false;
-  const dirty = new Map<string, Ranges>();
+  const dirty = new Map<string, Array<readonly [from: number, to: number]>>();
   const reused: Home[] = [];
   /** The homes that this draft added to, once it has made something. */
   let added: Map<string, Home> | undefined;
@@ -435,7 +441,7 @@ function draftOn(base: Local, id: string) {
     const start = clock + count;
     const size = piecesSize(pieces);
     count += size;
-    const made = [...elementsIn(pieces, start)];
+    const made = elementsIn(pieces, start);
     let isShared = frame.added === added;
     for (const [key] of made) {
       if (!key || key.startsWith('~')) refuse('bad-node');
@@ -459,23 +465,19 @@ function draftOn(base: Local, id: string) {
     const edits = all.filter((e) => e.from < e.to || e.insert?.length);
     if (!edits.length) return;
     const tree = rootOf(frame.doc, root);
-    const weave = must(frame.lines[root]).weave.edit(
-      tree,
-      edits,
-      id,
-      (pieces) => make(root, pieces)
-    );
+    const { weave: was } = must(frame.lines[root]);
+    const weave = was.edit(tree, edits, id, (pieces) => make(root, pieces));
     const next = applyEdits(tree, edits);
-    const prev = dirty.get(root) ?? [];
-    dirty.set(
-      root,
-      [
-        ...prev.map(
-          ([a, b]) => [mapEdits(edits, a, -1), mapEdits(edits, b, 1)] as const
-        ),
-        ...changedRanges(edits),
-      ].sort((a, b) => a[0] - b[0])
-    );
+    let ranges = dirty.get(root) ?? [];
+    // Marks and properties move nothing.
+    if (weave !== was) {
+      ranges = ranges.map(([a, b]) => [
+        mapEdits(edits, a, -1),
+        mapEdits(edits, b, 1),
+      ]);
+    }
+    ranges.push(...changedRanges(edits));
+    dirty.set(root, ranges);
     frame = {
       ...frame,
       lines: { ...frame.lines, [root]: { tree: next, weave } },
@@ -589,12 +591,12 @@ function draftOn(base: Local, id: string) {
       }
       let n = 0;
       const repairs: Repaired[] = [];
-      for (const [root, ranges] of dirty) {
-        let touched = ranges;
+      for (const root of dirty.keys()) {
         for (let pass = 0; ; pass++) {
           if (!Object.hasOwn(frame.doc.roots, root)) break;
           const tree = rootOf(frame.doc, root);
-          const fixes = neededEdits(schema, tree, touched, {
+          const ranges = must(dirty.get(root)).sort((a, b) => a[0] - b[0]);
+          const fixes = neededEdits(schema, tree, ranges, {
             was: () => null,
             isKept: () => false,
             isRevived: () => false,
@@ -610,7 +612,6 @@ function draftOn(base: Local, id: string) {
           });
           apply(root, edits);
           repairs.push({ root, edits, was, now: frame });
-          touched = must(dirty.get(root));
         }
       }
       const size = frame === base ? 0 : Math.max(1, count);

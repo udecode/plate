@@ -32,7 +32,7 @@ import {
   type Writer,
   wrapDoc,
 } from './bridge';
-import { KernelRefusalError, refuse, assertValidUnicode } from './canonical';
+import { KernelRefusalError, copyJson, refuse } from './canonical';
 import type { Arrival } from './change';
 import type { Core } from './core';
 import { dirtyKeys } from './dirty';
@@ -50,7 +50,7 @@ import {
   sliceTree,
 } from './doc';
 import { type Local, type Repaired, local } from './local';
-import { cloneJson, must } from './loom-helpers';
+import { must } from './loom-helpers';
 import { type Op, idOf, isWriter, partsOf } from './op';
 import type { Shared, Suggestion } from './shared';
 import { type Tree, deepFreeze } from './tree';
@@ -307,6 +307,14 @@ export function mapSelection(
     return selection;
   }
   function point(value: Point) {
+    const { root = MAIN } = value;
+    // An edit that moves nothing leaves the order of the tokens as it is.
+    if (
+      Object.hasOwn(after.doc.roots, root) &&
+      after.lines[root]?.weave === before.lines[root]?.weave
+    ) {
+      return value;
+    }
     const pos = locate(
       after,
       anchorAt(before, value.pos, value.assoc, value.root)
@@ -335,8 +343,7 @@ export function mapSelection(
 }
 
 function snapshot<T>(value: T): T {
-  assertValidUnicode(value);
-  return deepFreeze(cloneJson(value));
+  return deepFreeze(copyJson(value));
 }
 
 function inverseOf(edit: Step, old: EditorState, delta: number): Step {
@@ -537,7 +544,7 @@ export class Session implements DocumentSession {
     if (!isWriter(actor)) {
       refuse('malformed', 'Invalid actor');
     }
-    assertValidUnicode(actor);
+    copyJson(actor);
     this.writer = actor;
     this.actor = actor;
     const { program: compiled, g3 } = compileProgram(program);

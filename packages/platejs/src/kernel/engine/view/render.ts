@@ -2,10 +2,25 @@
 import type { Doc, EditorState, NodeKey, Point, Span } from '../../model';
 import { widthOf } from '../../model/slice';
 import type { ContentSlice, Decoration, ViewHooks } from '../../view/types';
-import { advance, attributes, cursor, finish, put } from './dom';
+import { advance, attributes, cursor, finish, put, settle } from './dom';
 import { ordered, point, required, span } from './edit';
-import { type Extras, HOME, type Of, Pass, type Slot } from './pass';
-import { type Leaf, type Line, type Place, type Row, blockAt } from './rows';
+import {
+  type Extras,
+  HOME,
+  type Look,
+  type Of,
+  type Part as Inside,
+  Pass,
+  type Slot,
+} from './pass';
+import {
+  type Leaf,
+  type Line,
+  type Place,
+  type Row,
+  blockAt,
+  firstNot,
+} from './rows';
 import type { Viewport } from './viewport';
 
 type Part = Row | Span;
@@ -17,6 +32,19 @@ interface Run {
   readonly parts: readonly Part[];
 }
 const isRow = (part: Part): part is Row => 'host' in part;
+/**
+ * From this many rows on, the page holds them in chunks, and the browser lays out only the chunks near the viewport.
+ */
+const CHUNKED = 1000;
+const CHUNK = 500;
+const keyOf = (v: unknown): string => {
+  if (v && typeof v === 'object') {
+    const b = Array.isArray(v) ? '[]' : '{}';
+    return `${b[0]}${Object.entries(v).map(([k, x]) => `${k.length}:${k}${keyOf(x)}`)}${b[1]}`;
+  }
+  const s = String(v);
+  return `${typeof v}:${s.length}:${s}`;
+};
 
 function midPair(text: string, offset: number) {
   return (
@@ -38,6 +66,11 @@ export class Renderer {
   /** Elements that the host draws in. */
   readonly portals = new WeakSet<Node>();
   readonly slices = new WeakMap<HTMLElement, readonly ContentSlice[]>();
+  /** The elements that hold rows, and whether they are on the screen. */
+  readonly chunks = new WeakMap<Node, boolean>();
+  #isChunked = false;
+  #sight: IntersectionObserver | undefined;
+  #caret: Node | null = null;
   /** Elements of rows that left the window, for rows that come into it. */
   readonly pool: HTMLElement[] = [];
   readonly place: Place;
@@ -68,6 +101,7 @@ export class Renderer {
     this.place = { doc };
   }
   destroy() {
+    this.#sight?.disconnect();
     for (const { slot, portal } of this.slots.values()) {
       if (!portal) continue;
       portal.destroy();
@@ -80,9 +114,14 @@ export class Renderer {
   }
   /** The innermost block around a node. */
   rowOf(node: Node) {
-    let at: Node | null = node;
-    while (at && at !== this.host && !this.rows.has(at)) at = at.parentNode;
-    return at ? this.rows.get(at) : undefined;
+    const at = this.up(node, this.rows);
+    return at && this.rows.get(at);
+  }
+  /** The nearest node around another one in the host that is one of these. */
+  up(node: Node | null, known: { has(node: Node): boolean }) {
+    let at = node;
+    while (at && !known.has(at)) at = at === this.host ? null : at.parentNode;
+    return at;
   }
   /** The lines in some rows, in order. */
   *lines(rows: readonly Row[] = this.viewport.rows): Generator<Line, void> {
@@ -94,18 +133,6 @@ export class Renderer {
   #linesAt(node: Node) {
     const row = this.rowOf(node);
     return row ? [...this.lines([row])] : [];
-  }
-  /** The top row around a node, or the one after the widget around it. */
-  rowNear(node: Node) {
-    let at: Node | null = node;
-    while (at && at.parentNode !== this.host) at = at.parentNode;
-    while (at && !this.rows.has(at)) at = at.nextSibling;
-    return at ? this.rows.get(at) : undefined;
-  }
-  isInPortal(node: Node) {
-    let at: Node | null = node;
-    while (at && at !== this.host && !this.portals.has(at)) at = at.parentNode;
-    return !!at && at !== this.host;
   }
   lineOf(node: Node) {
     return this.rowOf(node)?.lines.find((l) => l.hole.contains(node));
@@ -135,16 +162,8 @@ export class Renderer {
     const index =
       root === viewport.root ? blockAt(doc, point(pos, root)) : undefined;
     const key = index !== undefined && viewport.keyAt(doc, index);
-    const upTo = <T extends Row | Line>(list: readonly T[]) => {
-      let lo = 0;
-      let hi = list.length;
-      while (lo < hi) {
-        const mid = Math.floor((lo + hi) / 2);
-        if (required(list[mid]).end < pos) lo = mid + 1;
-        else hi = mid;
-      }
-      return list[lo];
-    };
+    const upTo = <T extends Row | Line>(list: readonly T[]) =>
+      list[firstNot(list.length, (i) => required(list[i]).end < pos)];
     let row = key ? this.rows.get(key) : undefined;
     while (row?.rows.length) row = upTo(row.rows);
     let line = row && upTo(row.lines);
@@ -164,48 +183,40 @@ export class Renderer {
   }
   /** What decorations do to each row in the drawn ranges. A row whose block and look are the same stays as it is. */
   #read(
-    doc: Doc,
+    state: EditorState,
     spans: readonly Span[],
     decorations: readonly Decoration[]
   ): Extras {
     const { root } = this.viewport;
-    const marks: Array<Of<'mark'>> = [];
-    const widgets: Array<Of<'widget'>> = [];
+    const { doc } = state;
+    const last = point(doc.size(root), root, -1);
     let folds: Array<Of<'replace'>> = [];
     const attrs = new Map<NodeKey, Record<string, string>>();
-    const looks = new Map<NodeKey, string>();
-    type Touch = readonly [a: number, b: number, what: readonly unknown[]];
+    const looks = new Map<NodeKey, Look>();
+    type Touch = readonly [a: number, b: number, what: string];
     const touched: Touch[] = [];
     const lookOf = ([a, b, what]: Touch, start: number, end: number) =>
-      JSON.stringify([
-        Math.max(a - start, 0),
-        Math.min(b, end) - start,
-        a >= start,
-        ...what,
-      ]);
-    const touch = (range: Span, what: readonly unknown[]) => {
+      `${Math.max(a - start, 0)},${Math.min(b, end) - start},${a >= start},${what};`;
+    const touch = (range: Span, what: unknown, part?: Inside) => {
       const { pos: a } = range.anchor;
       const { pos: b } = range.focus;
-      const one: Touch = [a, b, what];
+      const one: Touch = [a, b, keyOf(what)];
       touched.push(one);
       for (const { anchor, focus } of spans) {
         const lo = Math.max(a, anchor.pos);
         const hi = Math.min(b, focus.pos);
         if (lo > hi || (lo === hi && a !== b)) continue;
-        let index = blockAt(doc, point(lo, root));
-        while (index !== undefined) {
-          const start = doc.point([index], 0, root);
-          if (!start || (a === b ? start.pos > hi : start.pos >= hi)) break;
-          index += 1;
-          const { pos: end } = doc.point([index], 0, root) ?? {
-            pos: doc.size(root),
-          };
-          const [first] = doc.nodes(span(start, point(end, root, -1)));
-          if (!first) break;
-          looks.set(
-            first[0],
-            (looks.get(first[0]) ?? '') + lookOf(one, start.pos, end)
-          );
+        const index = blockAt(doc, point(lo, root));
+        const from = index !== undefined && doc.point([index], 0, root);
+        if (!from) continue;
+        const blocks = doc.nodes(span(from, last))[Symbol.iterator]();
+        for (let step = blocks.next(); !step.done; step = blocks.next(true)) {
+          const [key, { pos: start }, value] = step.value;
+          if (a === b ? start > hi : start >= hi) break;
+          const look = looks.get(key) ?? { text: '', parts: [] };
+          look.text += lookOf(one, start, start + widthOf(state, value));
+          if (part) look.parts.push(part);
+          looks.set(key, look);
         }
       }
     };
@@ -217,11 +228,9 @@ export class Renderer {
         touch(span(at), [d.node, d.attrs]);
       } else if (d.kind === 'mark' && d.range.anchor.root === root) {
         const mark = { ...d, range: ordered(d.range) };
-        marks.push(mark);
-        touch(mark.range, [d.spec]);
-      } else if (d.kind === 'widget' && d.at.root === root) {
-        widgets.push(d);
-        if (!d.block) touch(span(d.at), [d.key]);
+        touch(mark.range, d.spec, mark);
+      } else if (d.kind === 'widget' && !d.block && d.at.root === root) {
+        touch(span(d.at), d.key, d);
       } else if (d.kind === 'replace' && d.range.anchor.root === root) {
         folds.push({ ...d, range: ordered(d.range) });
       }
@@ -235,14 +244,14 @@ export class Renderer {
       );
     // Something has to be on the page for the caret to go to.
     if (spans.every(isHidden)) folds = folds.filter((d) => !d.block);
-    for (const d of folds) touch(d.range, [d.key, d.block, d.atomic]);
+    for (const d of folds) touch(d.range, [d.key, d.block, d.atomic], d);
     this.folds = folds;
     const look = (start: number, end: number) =>
       touched
         .filter(([a, b]) => a <= end && b >= start)
         .map((one) => lookOf(one, start, end))
         .join('');
-    return { marks, widgets, folds, attrs, looks, look };
+    return { attrs, looks, look };
   }
   /** The rows that still show their block, and the ranges to draw around them. */
   #plan(
@@ -288,7 +297,7 @@ export class Renderer {
         const { row } = one;
         if (
           one.pos < pos ||
-          (row !== island && row.look !== (looks.get(row.key) ?? '')) ||
+          (row !== island && row.look !== (looks.get(row.key)?.text ?? '')) ||
           // A row right after another one is a row still. Any other can have moved into a block.
           (one.pos !== pos && doc.resolve(point(one.pos, root)).length)
         ) {
@@ -310,11 +319,11 @@ export class Renderer {
     const { root } = this.viewport;
     const again = new Set([...this.#broken].filter((row) => !row.up));
     for (const row of this.#adorned) {
-      if (row.look !== (looks.get(row.key) ?? '')) again.add(row);
+      if (row.look !== (looks.get(row.key)?.text ?? '')) again.add(row);
     }
-    for (const [key, look] of looks) {
+    for (const [key, { text }] of looks) {
       const row = this.rows.get(key);
-      if (row && row.look !== look) again.add(row);
+      if (row && row.look !== text) again.add(row);
     }
     const moved = doc.splices(before, root);
     const runs = [...moved];
@@ -362,19 +371,21 @@ export class Renderer {
     const { hooks, viewport } = this;
     const { rows: prior } = viewport;
     const { doc } = state;
-    if (this.#island && this.#island !== island) {
-      this.#island.place = this.place;
-      this.#broken.add(this.#island);
+    if (this.#island !== island) {
+      if (this.#island) {
+        this.#island.place = this.place;
+        this.#broken.add(this.#island);
+      }
+      if (island) island.place = { doc: this.place.doc };
+      this.#island = island;
     }
-    if (island && this.#island !== island) {
-      island.place = { doc: this.place.doc };
-    }
-    this.#island = island;
     const { doc: before } = this.place;
     this.place.doc = doc;
-    const extras = this.#read(doc, spans, decorations);
+    const extras = this.#read(state, spans, decorations);
     const { looks } = extras;
-    const blocks = extras.widgets.filter((d) => d.block);
+    const blocks = decorations.filter(
+      (d) => d.kind === 'widget' && d.block && d.at.root === viewport.root
+    ) as Array<Of<'widget'>>;
     const canSplice =
       !isStale &&
       prior.length > 0 &&
@@ -492,57 +503,145 @@ export class Renderer {
     island: Row | undefined,
     runs: readonly Run[]
   ) {
-    const { host, viewport } = this;
+    const { chunks, host, viewport } = this;
     const { rows: prior, root } = viewport;
     // A row can move under a different parent while descendants are being assembled.
     const top = cursor(host);
+    /** Where the next row goes: in the host, or in a chunk with so many rows. */
+    let at = top;
+    let size = 0;
+    let most = CHUNK;
     const between: string[] = [];
     pass.slots = between;
     let index = 0;
+    const open = (chunk: Node, tail?: ChildNode | null) => {
+      if (at !== top && !tail) finish(at);
+      put(top, chunk);
+      at = { ...cursor(chunk as HTMLElement), stop: top.stop };
+      for (let n = tail; n;) {
+        const after = n.nextSibling;
+        put(at, n);
+        n = after;
+      }
+      if (tail) advance(at, chunk.firstChild);
+      size = chunk.childNodes.length;
+    };
     const place = (node: Node) => {
+      // Never reinsert the composing row, even when the previous window moves past it.
+      const isHeld = node === island?.host;
+      const { parentNode: home } = node;
+      if (this.#isChunked) {
+        settle(top);
+        const next: Node | null = top.next;
+        const chunk = isHeld ? home : next;
+        if (
+          chunk &&
+          chunk !== at.parent &&
+          chunks.has(chunk) &&
+          (at === top || (home === next && !(at.next && at.stop)) || isHeld)
+        ) {
+          finish(top, chunk);
+          open(chunk);
+        }
+        if (at === top || (home !== at.parent && size >= most)) {
+          const made = this.doc.createElement('div');
+          made.setAttribute('data-editor-chunk', '');
+          made.style.containIntrinsicSize = `auto ${CHUNK * 28}px`;
+          chunks.set(made, false);
+          this.#sight ??= new IntersectionObserver((entries) => {
+            for (const entry of entries) {
+              chunks.set(entry.target, entry.isIntersecting);
+            }
+            this.show();
+          });
+          this.#sight.observe(made);
+          open(made, at === top ? null : at.next);
+        }
+        if (home !== at.parent) size += 1;
+      }
       const row = rows[index];
       if (row?.host === node) {
-        for (const { at, key } of blocks) {
-          if (at.pos >= row.start && at.pos < row.end) {
-            pass.widget(top, key, true);
+        for (const { at: spot, key } of blocks) {
+          if (spot.pos >= row.start && spot.pos < row.end) {
+            pass.widget(at, key, true);
           }
         }
         index += 1;
       }
-      // Never reinsert the composing row, even when the previous window moves past it.
-      if (node === island?.host && node.parentNode === host) {
-        while (top.next && top.next !== node) {
-          const stale = top.next;
-          top.next = stale.nextSibling;
-          stale.remove();
-        }
-      }
-      put(top, node);
+      if (isHeld && home === at.parent) finish(at, node);
+      put(at, node);
     };
     if (this.hooks.viewport) viewport.layout(rows, place);
     else {
       viewport.rows = rows;
+      viewport.counts = { visible: rows.length, overscan: 0, pinned: 0 };
       const [first] = runs;
       const last = runs.at(-1);
       if (!first || !last) return;
       const by = rows.length - prior.length;
-      const end = last.to + by;
+      let end = last.to + by;
       index = first.start;
-      const before = rows[index - 1];
+      const isChunked = island ? this.#isChunked : rows.length >= CHUNKED;
+      if (isChunked !== this.#isChunked) {
+        this.#isChunked = isChunked;
+        index = 0;
+        end = rows.length;
+      }
+      this.#sweep();
+      const before = rows[index - 1]?.host;
       top.stop = rows[end]?.host;
-      advance(top, before ? before.host.nextSibling : host.firstChild);
+      if (before) {
+        if (isChunked) {
+          top.next = before.parentNode as Element;
+          open(top.next);
+        }
+        advance(at, before.nextSibling);
+      }
+      if (before || top.stop) most *= 2;
+      const start = index;
       for (const { host: node } of rows.slice(index, end)) place(node);
       for (const [i, row] of rows
-        .slice(first.start, by ? undefined : end)
+        .slice(start, by ? undefined : end)
         .entries()) {
-        row.index = first.start + i;
+        row.index = start + i;
       }
     }
-    for (const { at, key } of blocks) {
-      if (at.pos === this.place.doc.size(root)) pass.widget(top, key, true);
+    for (const { at: spot, key } of blocks) {
+      if (spot.pos === this.place.doc.size(root)) pass.widget(at, key, true);
     }
-    finish(top);
+    finish(at);
+    if (!top.stop) finish(top);
+    this.#sweep();
     this.#between = between;
+  }
+  /** Takes the chunks off the page whose last row left. */
+  #sweep() {
+    if (!this.#isChunked) return;
+    for (const el of [...this.host.children]) {
+      if (this.chunks.has(el) && !el.firstChild) el.remove();
+    }
+  }
+  /**
+   * Lets the browser skip the layout of chunks. The ones on the screen would cut off what hangs outside of them, such as
+   * a handle beside a block. A caret cannot move into a chunk without layout, so the ones next to it have one, and the
+   * last one.
+   */
+  show(caret = this.#caret) {
+    this.#caret = caret;
+    if (!this.#isChunked) return;
+    for (const el of this.host.children) {
+      const { nextSibling: next, previousSibling: before } = el;
+      const isSeen = this.chunks.get(el);
+      if (isSeen === undefined) continue;
+      (el as HTMLElement).style.contentVisibility =
+        !next ||
+        isSeen ||
+        before?.contains(caret) ||
+        el.contains(caret) ||
+        next.contains(caret)
+          ? 'visible'
+          : 'auto';
+    }
   }
   expandAtomic(selection: Span): Span {
     let { anchor, focus } = ordered(selection);
@@ -563,31 +662,25 @@ export class Renderer {
   textOf(line: Line, until?: Node, offset = 0) {
     let text = '';
     const visit = (node: Node): boolean => {
-      const hidden = this.ignored.get(node);
-      if (node !== line.hole && hidden !== undefined) {
-        text += hidden;
-        return !!until && node.contains(until);
-      }
-      if (
-        node !== line.hole &&
-        node.nodeType === 1 &&
-        (node as Element).getAttribute('contenteditable') === 'false'
-      ) {
-        return !!until && node.contains(until);
+      if (node !== line.hole) {
+        const hidden = this.ignored.get(node);
+        if (
+          hidden !== undefined ||
+          (node.nodeType === 1 &&
+            (node as Element).getAttribute('contenteditable') === 'false')
+        ) {
+          text += hidden ?? '';
+          return !!until && node.contains(until);
+        }
       }
       if (node.nodeType === 3) {
         const data = node.nodeValue ?? '';
-        const value =
-          this.tails.has(node) && data.endsWith('\n')
-            ? data.slice(0, -1)
-            : data;
+        const value = this.tails.has(node) ? data.replace(/\n$/, '') : data;
         const part = node === until ? value.slice(0, offset) : value;
         text += this.homes.has(node) ? part.replace(HOME, '') : part;
       } else {
-        let i = 0;
-        for (let child = node.firstChild; child; child = child.nextSibling) {
+        for (const [i, child] of node.childNodes.entries()) {
           if ((node === until && i === offset) || visit(child)) return true;
-          i += 1;
         }
       }
       return node === until;
@@ -623,11 +716,10 @@ export class Renderer {
     const before = row ? undefined : rows.findLast((each) => each.end === pos);
     const { host } = row ?? before ?? {};
     if (!host) return null;
-    const index = Array.prototype.indexOf.call(this.host.childNodes, host);
-    return [this.host, index + Number(!row)];
+    const { parentNode: home } = host as { parentNode: ParentNode };
+    return [home, [...home.childNodes].indexOf(host) + Number(!row)];
   }
   fromDOM(node: Node, offset: number, assoc: -1 | 1) {
-    if (!this.host.contains(node)) return null;
     const leaf = this.leaves.get(node);
     const { root } = this.viewport;
     if (leaf) {
@@ -640,10 +732,14 @@ export class Renderer {
       return point(
         line.start + this.textOf(line, node, offset).length,
         root,
-        node.hasChildNodes() ? assoc : -1
+        node.firstChild ? assoc : -1
       );
     }
-    const child = node.childNodes[offset];
+    const rowIn = (
+      at: Node | null | undefined,
+      side: 'firstChild' | 'lastChild'
+    ) => (at && this.chunks.has(at) ? at[side] : at);
+    const child = rowIn(node.childNodes[offset], 'firstChild');
     // A link comes before the line around it, which starts earlier.
     const after =
       child &&
@@ -651,7 +747,7 @@ export class Renderer {
         ({ hole, parent }) =>
           child.contains(hole) && !child.contains(parent?.hole ?? null)
       );
-    const previous = node.childNodes[offset - 1];
+    const previous = rowIn(node.childNodes[offset - 1], 'lastChild');
     const before =
       previous &&
       this.#linesAt(previous).findLast((l) => previous.contains(l.hole));

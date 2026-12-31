@@ -35,7 +35,9 @@ type ListIndex = {
   markers: Map<ElementNode, ListMarker>;
 };
 
-const listMarkerCache = new WeakMap<readonly NodeJSON[], ListIndex>();
+const listMarkerCache =
+  /*#__PURE__*/
+  new WeakMap<readonly NodeJSON[], ListIndex>();
 
 const compareRank = (a: NumberedEntry, b: NumberedEntry) =>
   a.key.rank - b.key.rank;
@@ -103,10 +105,9 @@ export const advanceListIndex = (_receipt: Receipt): void => {
   // Marker indices are WeakMap-keyed by immutable children arrays, so new states rebuild lazily on read.
 };
 
-const listMarkerSchemeCache = new WeakMap<
-  object,
-  DefaultListStyleScheme | undefined
->();
+const listMarkerSchemeCache =
+  /*#__PURE__*/
+  new WeakMap<object, DefaultListStyleScheme | undefined>();
 
 export const readListMarker = (
   children: readonly NodeJSON[],
@@ -122,7 +123,9 @@ type DocListIndex = ListIndex & {
   nodesByKey: Map<NodeKey, ElementNode>;
 };
 
-const docListMarkerCache = new WeakMap<Doc, Map<string, DocListIndex>>();
+const docListMarkerCache =
+  /*#__PURE__*/
+  new WeakMap<Doc, Map<string, DocListIndex>>();
 
 const buildDocListIndex = (doc: Doc, root?: string): DocListIndex => {
   const index: DocListIndex = {

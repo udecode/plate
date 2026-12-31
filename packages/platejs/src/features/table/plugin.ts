@@ -3,14 +3,13 @@ import {
   correctionFacet,
   definePlugin,
   Delete,
-  type Doc,
   type DocumentJSON,
   domElementSpecFacet,
   draw,
   type Editor,
   editorOf,
   elementOf,
-  type ElementNode,
+  ends,
   getPluginStore,
   gridFacet,
   InsertSlice,
@@ -18,8 +17,8 @@ import {
   isElementNode,
   keymap,
   lifecycleFacet,
+  marksAt,
   type NodeJSON,
-  type NodeKey,
   nodeSchema,
   override,
   pluginStoreFacet,
@@ -27,20 +26,18 @@ import {
   provide,
   renderStaticFacet,
   replace,
+  runsIn,
   select,
   selectionOf,
-  sliceOf,
-  span,
-  type Step,
+  type Span,
   type Transaction,
 } from '../../core';
 import { viewFacet } from '../../core/mounted';
 import { registerTableConfigGetter, resolveTableConfig } from './api';
-import { readTableGrid, tableAndCellAtPoint, uncrossedGridRect } from './grid';
+import { tableAndCellAtPoint } from './grid';
 import { highlightTableSelection } from './highlight';
 import { clearCellsTx, copyGridSelection, pasteSliceIntoGrid } from './ops';
-import { gridSelectionCellSpans, readTableSelectionInfo } from './queries';
-import { getTableRows, isCellElement } from './table-map';
+import { gridSelectionCellSpans, tableSelectionAt } from './queries';
 import {
   defaultTableOptions,
   type TablePluginOptions,
@@ -89,211 +86,11 @@ function stripEmptyTableRowsExport(
   return out;
 }
 
-function nodeText(node: NodeJSON): string {
-  if (!isElementNode(node)) return node.text;
-  return node.children.map(nodeText).join('');
-}
-
-function stripNodeIds(nodes: readonly NodeJSON[]): readonly NodeJSON[] {
-  return nodes.map((node) => {
-    if (!isElementNode(node)) return node;
-    const { id: _id, children, ...rest } = node;
-    return { ...rest, children: stripNodeIds(children) };
-  });
-}
-
-/**
- * Text put over a range that starts in one cell and ends in another takes out the cells between them. Does it as a grid
- * edit, with the text in the last cell. With no cell between them the table is whole, and an undo can look the same.
- */
-function repairCrossCellInsertText(
-  old: Doc,
-  next: Doc,
-  dirty: readonly NodeKey[]
-): readonly Step[] {
-  const changed = new Map<NodeKey, Set<NodeKey>>();
-  for (const key of dirty) {
-    const was = old.node(key);
-    if (!was || !isCellElement(was.value)) continue;
-    const now = next.node(key)?.value;
-    if (!now || !isElementNode(now) || now.children === was.value.children) {
-      continue;
-    }
-    const table = old
-      .resolve(was.at)
-      .findLast((around) => isTableAt(old, around.key))?.key;
-    if (!table) continue;
-    const cells = changed.get(table);
-    if (cells) cells.add(key);
-    else changed.set(table, new Set([key]));
-  }
-  const steps: Step[] = [];
-  for (const [tableKey, cells] of changed) {
-    if (cells.size !== 2) continue;
-    const oldEntry = old.node(tableKey);
-    const nextEntry = next.node(tableKey);
-    if (
-      !oldEntry ||
-      !isElementNode(oldEntry.value) ||
-      !nextEntry ||
-      !isElementNode(nextEntry.value) ||
-      nextEntry.value.type !== 'table'
-    ) {
-      continue;
-    }
-    const oldNode = oldEntry.value;
-    const { root } = oldEntry.at;
-    const oldGrid = readTableGrid(old, tableKey);
-    if (!oldGrid) continue;
-
-    const oldCells: Array<{
-      readonly col: number;
-      readonly colSpan: number;
-      readonly key: NodeKey;
-      readonly node: ElementNode;
-      readonly row: number;
-      readonly rowSpan: number;
-    }> = [];
-    const seen = new Set<NodeKey>();
-    for (let r = 0; r < oldGrid.rows; r += 1) {
-      for (let c = 0; c < oldGrid.columns; c += 1) {
-        const slot = oldGrid.cell(r, c);
-        if (!slot || seen.has(slot.key)) continue;
-        seen.add(slot.key);
-        const cellEntry = old.node(slot.key);
-        if (cellEntry && isElementNode(cellEntry.value)) {
-          oldCells.push({
-            col: slot.column,
-            colSpan: slot.colSpan,
-            key: slot.key,
-            node: cellEntry.value,
-            row: slot.row,
-            rowSpan: slot.rowSpan,
-          });
-        }
-      }
-    }
-    if (oldCells.length < 2) continue;
-
-    const deletedIdx = new Set<number>();
-    const modified: number[] = [];
-    for (const [i, { key }] of oldCells.entries()) {
-      if (cells.has(key)) modified.push(i);
-      else if (!next.node(key)) deletedIdx.add(i);
-    }
-    const [firstMod, lastMod] = modified;
-    if (firstMod === undefined || lastMod === undefined || !deletedIdx.size) {
-      continue;
-    }
-
-    let matchesCutPattern = true;
-    for (let i = 0; i < oldCells.length; i += 1) {
-      if (i > firstMod && i < lastMod) {
-        if (!deletedIdx.has(i)) {
-          matchesCutPattern = false;
-          break;
-        }
-      } else if (deletedIdx.has(i)) {
-        matchesCutPattern = false;
-        break;
-      }
-    }
-    if (!matchesCutPattern) continue;
-
-    const anchorCell = oldCells[firstMod];
-    const focusCell = oldCells[lastMod];
-    const nextAnchor = next.node(anchorCell.key)?.value;
-    const nextFocus = next.node(focusCell.key)?.value;
-    if (
-      !nextAnchor ||
-      !isElementNode(nextAnchor) ||
-      !nextFocus ||
-      !isElementNode(nextFocus)
-    ) {
-      continue;
-    }
-    const typedText = nodeText(nextAnchor);
-    const oldAnchorText = nodeText(anchorCell.node);
-    const oldFocusText = nodeText(focusCell.node);
-    const nextFocusText = nodeText(nextFocus);
-    if (
-      !typedText ||
-      typedText === oldAnchorText ||
-      !oldFocusText ||
-      nextFocusText !== ''
-    ) {
-      continue;
-    }
-
-    const rect = uncrossedGridRect(
-      oldGrid,
-      Math.min(anchorCell.row, focusCell.row),
-      Math.max(
-        anchorCell.row + anchorCell.rowSpan - 1,
-        focusCell.row + focusCell.rowSpan - 1
-      ),
-      Math.min(anchorCell.col, focusCell.col),
-      Math.max(
-        anchorCell.col + anchorCell.colSpan - 1,
-        focusCell.col + focusCell.colSpan - 1
-      )
-    );
-    const coveredKeys = new Set<NodeKey>();
-    for (let r = rect.minRow; r <= rect.maxRow; r += 1) {
-      for (let c = rect.minCol; c <= rect.maxCol; c += 1) {
-        const slot = oldGrid.cell(r, c);
-        if (slot) coveredKeys.add(slot.key);
-      }
-    }
-
-    const cellKeyByNode = new Map<ElementNode, NodeKey>();
-    const oldRows = getTableRows(oldNode);
-    let cellIdx = 0;
-    for (const row of oldRows) {
-      for (const child of row.children) {
-        if (isCellElement(child)) {
-          const match = oldCells[cellIdx];
-          if (match) cellKeyByNode.set(child, match.key);
-          cellIdx += 1;
-        }
-      }
-    }
-
-    const typedChildren = stripNodeIds(nextAnchor.children);
-    const repairedRows: ElementNode[] = oldRows.map((row) => ({
-      ...stripNodeIds([{ ...row, children: [] }])[0],
-      children: row.children.filter(isCellElement).map((cell) => {
-        const key = cellKeyByNode.get(cell);
-        const cleanShell = stripNodeIds([
-          { ...cell, children: [] },
-        ])[0] as ElementNode;
-        if (key === focusCell.key) {
-          return { ...cleanShell, children: typedChildren };
-        }
-        if (key && coveredKeys.has(key)) {
-          return {
-            ...cleanShell,
-            children: [{ children: [{ text: '' }], type: 'paragraph' }],
-          };
-        }
-        return { ...cleanShell, children: stripNodeIds(cell.children) };
-      }),
-    })) as ElementNode[];
-
-    const nextTableEnd = nextEntry.at.pos + widthOfNode(nextEntry.value);
-    steps.push({
-      fit: 'fit',
-      insert: sliceOf(repairedRows),
-      kind: 'replace',
-      range: span(nextEntry.at.pos + 1, nextTableEnd - 1, root),
-    });
-  }
-  return steps;
-}
-
 /** The selected cells, when there is more than one. A caret, or a range inside one cell, needs no look at the grid. */
-function cellsAcross({ state }: Transaction): TableSelection | null {
-  const { selection } = state;
+function cellsAcross(
+  { state }: Transaction,
+  selection = state.selection
+): TableSelection | null {
   if (selection?.kind === 'text') {
     const { anchor, focus } = selection.range;
     if (anchor.pos === focus.pos) return null;
@@ -302,22 +99,36 @@ function cellsAcross({ state }: Transaction): TableSelection | null {
       return null;
     }
   }
-  const cells = readTableSelectionInfo(state);
+  const cells = tableSelectionAt(state, selection);
   return cells && (selection?.kind === 'grid' || cells.anchor !== cells.focus)
     ? cells
     : null;
 }
-
-const isTableAt = (doc: Doc, key: NodeKey) => {
-  const node = doc.node(key)?.value;
-  return !!node && isElementNode(node) && node.type === 'table';
-};
-
-function widthOfNode(node: NodeJSON): number {
-  if (!isElementNode(node)) return node.text.length;
-  let total = 2;
-  for (const child of node.children) total += widthOfNode(child);
-  return total;
+/** Clears the cells of a selection or a range over more than one, and puts text in the one that it ends in. */
+function typeOverCells(tx: Transaction, text: string, target?: Span): boolean {
+  const cells = cellsAcross(tx, target && { kind: 'text', range: target });
+  if (!cells) return false;
+  const range =
+    target ??
+    (tx.state.selection?.kind === 'text'
+      ? tx.state.selection.range
+      : undefined);
+  let marks: Record<string, unknown> = {};
+  if (range) {
+    const { from, root } = ends(range);
+    const [first] = runsIn(tx.state.doc, range);
+    marks = first?.marks ?? marksAt(tx.state, point(from, root));
+  }
+  if (target) select(tx, target);
+  const ed = editorOf(tx);
+  clearCellsTx({ config: resolveTableConfig(ed), ed, tx });
+  const last = elementOf(tx, cells.focus);
+  if (!last) return true;
+  replace(tx, last.start, last.end, last.root, [
+    { children: [{ ...marks, text }], type: 'paragraph' },
+  ]);
+  select(tx, point(last.start + 1 + text.length, last.root));
+  return true;
 }
 
 /** Table cell plugin registering isolating cell elements (`tableCell`). */
@@ -492,10 +303,11 @@ export const TablePlugin =
         cells: gridSelectionCellSpans,
         copy: copyGridSelection,
         paste: pasteSliceIntoGrid,
+        type: typeOverCells,
       }),
       provide(correctionFacet, {
         builtin: 'table-rect',
-        check: repairCrossCellInsertText,
+        check: () => [],
         id: 'table-rect',
         type: 'table',
       }),
@@ -537,25 +349,10 @@ export const TablePlugin =
         }
         return next();
       }),
-      override(InsertText, ({ input, next, tx }) => {
-        const sel = cellsAcross(tx);
-        if (sel) {
-          const ed = editorOf(tx);
-          clearCellsTx({ config: resolveTableConfig(ed), ed, tx });
-          const focusCell = elementOf(tx, sel.focus);
-          if (focusCell) {
-            replace(tx, focusCell.start, focusCell.end, focusCell.root, [
-              { children: [{ text: input }], type: 'paragraph' },
-            ]);
-            const updated = elementOf(tx, sel.focus);
-            if (updated) {
-              select(tx, point(updated.start + 1 + input.length, updated.root));
-            }
-          }
-          return true;
-        }
-        return next();
-      }),
+      override(
+        InsertText,
+        ({ input, next, tx }) => typeOverCells(tx, input) || next()
+      ),
       override(InsertSlice, ({ input, next, tx }) => {
         if (pasteSliceIntoGrid(tx, input)) return true;
         return next();

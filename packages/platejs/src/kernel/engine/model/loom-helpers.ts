@@ -135,35 +135,8 @@ export const overlap = (
   some.some(([low, high]) =>
     others.some(([from, to]) => low < to && from < high)
   );
-export function findLast<T>(
-  list: readonly T[],
-  test: (item: T, index: number) => boolean
-): T | undefined {
-  for (let i = list.length - 1; i >= 0; i -= 1) {
-    const item = must(list[i]);
-    if (test(item, i)) return item;
-  }
-  return undefined;
-}
-export function findLastIndex<T>(
-  list: readonly T[],
-  test: (item: T, index: number) => boolean
-): number {
-  for (let i = list.length - 1; i >= 0; i -= 1) {
-    if (test(must(list[i]), i)) return i;
-  }
-  return -1;
-}
 export function must<T>(value: T | null | undefined): T {
   return value as T;
-}
-
-export function cloneJson<T>(value: T): T {
-  if (value === null || typeof value !== 'object') return value;
-  if (Array.isArray(value)) return value.map(cloneJson) as unknown as T;
-  return Object.fromEntries(
-    Object.entries(value).map(([key, item]) => [key, cloneJson(item)])
-  ) as T;
 }
 
 export function mergeMembers(

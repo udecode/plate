@@ -1,9 +1,6 @@
 import { admitNames, admitOp, takeIn } from '../engine/model/admit';
 import { compileProgram, toG3Document, wrapDoc } from '../engine/model/bridge';
-import {
-  KernelRefusalError,
-  assertValidUnicode,
-} from '../engine/model/canonical';
+import { KernelRefusalError, copyJson } from '../engine/model/canonical';
 import { changeFor } from '../engine/model/change';
 import { type Core, coreOf } from '../engine/model/core';
 import { type Folded, applyOp } from '../engine/model/fold';
@@ -102,7 +99,7 @@ export class Authority {
     authorize,
     onLost,
   }: AuthorityOptions) {
-    assertValidUnicode(room);
+    copyJson(room);
     const { program, g3 } = compileProgram(hooks);
     this.#program = program;
     this.#authorize = authorize;

@@ -26,8 +26,9 @@ import {
 import {
   findCellSlotInGrid,
   openTableGrid,
-  openTableCells,
+  replaceRows,
   resolveTableBlock,
+  tableTypesAt,
   uncrossedGridRect,
 } from './grid';
 import {
@@ -163,7 +164,7 @@ export function insertRowTx(
     grid.rows,
     true
   );
-  if (at > 0 && at < grid.rows) {
+  if (!grid.isPlain && at > 0 && at < grid.rows) {
     for (let c = 0; c < grid.columns; c += 1) {
       const slot = grid.cell(at, c);
       if (slot && slot.row < at && elementOf(tx, slot.key)?.node.locked) {
@@ -171,9 +172,16 @@ export function insertRowTx(
       }
     }
   }
-  grid.plan('row', 'insert', at, 1).apply(tx);
+  const table = grid.isPlain && tx.state.doc.node(sel.tableKey);
+  if (table) {
+    const { cellType, rowType } = tableTypesAt(tx.state.doc, table.at);
+    const children = Array.from({ length: grid.columns }, () =>
+      createEmptyCell('', cellType)
+    );
+    replaceRows(tx, grid, sel.tableKey, at, at, [{ type: rowType, children }]);
+  } else grid.plan('row', 'insert', at, 1).apply(tx);
   if (opts?.select === true) {
-    const firstCell = openTableCells(tx, sel.tableKey)?.cell(at, 0);
+    const firstCell = openTableGrid(tx, sel.tableKey)?.cell(at, 0);
     const cellBlock = firstCell ? elementOf(tx, firstCell.key) : null;
     if (cellBlock) {
       const inner = blocksIn(
@@ -218,6 +226,10 @@ export function deleteRowTx(
     return true;
   }
   const stop = at + count;
+  if (grid.isPlain) {
+    replaceRows(tx, grid, sel.tableKey, at, stop, []);
+    return true;
+  }
   const seen = new Set<NodeKey>();
   const shiftedToStop: Array<{
     readonly col: number;
@@ -927,7 +939,7 @@ export function selectTx(
 ): boolean {
   const tableBlock = resolveTableBlock(tx, options.at);
   if (!tableBlock) return false;
-  const grid = openTableCells(tx, tableBlock.key);
+  const grid = openTableGrid(tx, tableBlock.key);
   if (!grid || grid.rows === 0 || grid.columns === 0) return false;
   const scope = options.scope ?? 'range';
   let r1 = options.startRow ?? options.rowIndex ?? 0;
@@ -1153,7 +1165,7 @@ export function pasteCells(
 export function copyGridSelection(state: Editor['state']): Slice | null {
   const sel = readTableSelectionInfo(state);
   if (!sel || sel.cells.length <= 1) return null;
-  const grid = openTableCells(state, sel.tableKey);
+  const grid = openTableGrid(state, sel.tableKey);
   if (!grid) return null;
   const { rowType } = inferTableRowAndCellTypes(sel.table[0]);
   const { minRow, maxRow, minCol, maxCol } = sel.bounds;

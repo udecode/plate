@@ -19,43 +19,24 @@ export function unbalanced(): never {
   refuse('unbalanced');
 }
 
-const hasLoneSurrogate = (value: string) => /[\uD800-\uDFFF]/u.test(value);
-
 export function isMidSurrogatePair(text: string, offset: number): boolean {
   return offset > 0 && (text.codePointAt(offset - 1) ?? 0) > 0xff_ff;
 }
 
-function json(
-  value: unknown,
-  write: boolean,
-  seen = new Set<object>()
-): string {
-  if (value !== null && typeof value === 'object') {
-    if (seen.has(value)) refuse('malformed', 'Cyclic JSON');
-    seen.add(value);
-    const array = Array.isArray(value);
-    const parts: string[] = [];
-    const visit = (v: unknown) => json(v, write, seen);
-    if (array) {
-      for (const v of value) {
-        const part = visit(v);
-        if (write) parts.push(part);
-      }
-    } else {
-      const data = value as Record<string, unknown>;
-      const keys = Object.keys(data);
-      for (const k of write ? keys.sort() : keys) {
-        const name = visit(k);
-        if (data[k] === undefined) continue;
-        const part = visit(data[k]);
-        if (write) parts.push(`${name}:${part}`);
-      }
-    }
-    seen.delete(value);
-    return array ? `[${parts.join(',')}]` : `{${parts.join(',')}}`;
+export function copyJson<T>(value: T, above: unknown[] = []): T {
+  if (value && typeof value === 'object') {
+    if (above.includes(value)) refuse('malformed', 'Cyclic JSON');
+    above.push(value);
+    const copy = Array.isArray(value)
+      ? value.map((item) => copyJson(item, above))
+      : copyKeys({ ...value }, above);
+    above.pop();
+    return copy as T;
   }
   if (typeof value === 'string') {
-    if (hasLoneSurrogate(value)) refuse('invalid-point');
+    if (!(value as unknown as { isWellFormed(): boolean }).isWellFormed()) {
+      refuse('invalid-point');
+    }
   } else if (
     value !== null &&
     typeof value !== 'boolean' &&
@@ -63,14 +44,34 @@ function json(
   ) {
     refuse('malformed', 'Invalid JSON');
   }
-  return write ? JSON.stringify(value) : '';
+  return value;
 }
-export function assertValidUnicode(value: unknown) {
-  json(value, false);
+/** Replaces what a shallow copy shares with its source, except for one key that the caller copies. */
+export function copyKeys<T extends object>(
+  copy: T,
+  above: unknown[],
+  except?: string
+): T {
+  const held = copy as Record<string, unknown>;
+  for (const key of Object.keys(held)) {
+    copyJson(key);
+    if (held[key] !== undefined && key !== except) {
+      held[key] = copyJson(held[key], above);
+    }
+  }
+  return copy;
 }
-export function canonicalStringify(value: unknown) {
-  return json(value, true);
+function write(value: unknown): string {
+  if (!value || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(write)}]`;
+  const data = value as Record<string, unknown>;
+  return `{${Object.keys(data)
+    .filter((k) => data[k] !== undefined)
+    .sort()
+    .map((k) => `${write(k)}:${write(data[k])}`)}}`;
 }
+export const canonicalStringify = (value: unknown): string =>
+  write(copyJson(value));
 
 export function canonicalParse<T = Json>(raw: string): T {
   if (typeof raw !== 'string') {
@@ -114,7 +115,7 @@ export function validateSchemaContract(schema: Schema) {
   if (!Array.isArray(rules) || typeof id !== 'string' || !id) {
     refuse('missing-rule-id', 'Invalid schema');
   }
-  assertValidUnicode(id);
+  copyJson(id);
   const seen = new Set<string>();
   const entries = rules.map((r: Rule) => {
     if (!r || typeof r.id !== 'string' || !r.id || seen.has(r.id)) {

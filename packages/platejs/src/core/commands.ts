@@ -71,7 +71,10 @@ export const override = <In, Out>(
 ): readonly FacetNode[] => [
   provide(
     commandFacet,
-    { command, handler: handler as OverrideHandler<never, unknown> },
+    Object.freeze({
+      command,
+      handler: handler as OverrideHandler<never, unknown>,
+    }),
     options
   ),
   inputCommands,

@@ -37,8 +37,6 @@ import {
   type Stroke,
   WIDE,
   type Window,
-  findLast,
-  findLastIndex,
   hidesText,
   isInline,
   widened,
@@ -145,7 +143,7 @@ function groupsOf(host: LoomRepairHost, extra: readonly Range[]): Window[][] {
   const kept: Window[] = [];
   for (const window of windows) {
     const { frame, from, to } = window;
-    const last = findLast(kept, (w) => w.frame.start <= from);
+    const last = kept.findLast((w) => w.frame.start <= from);
     const inside = kept.some(
       (w) =>
         w.from < frame.start &&
@@ -175,10 +173,9 @@ function owedNear(host: LoomRepairHost, ranges: readonly Range[]): Range[] {
     const rule = outer.findIndex(
       ({ node }) => node && host.schema.isGoverned(node.type)
     );
-    const depth = findLastIndex(
-      outer.slice(0, rule === -1 ? undefined : rule),
-      ({ content }) => content.count > WIDE
-    );
+    const depth = outer
+      .slice(0, rule === -1 ? undefined : rule)
+      .findLastIndex(({ content }) => content.count > WIDE);
     const [first, last] = [must(a), must(b)].map((path) =>
       must(path[Math.max(depth, 0)])
     );

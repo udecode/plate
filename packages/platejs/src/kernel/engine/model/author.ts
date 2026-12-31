@@ -1,5 +1,5 @@
 import { META_RECORD_KEY } from './bridge';
-import { KernelRefusalError } from './canonical';
+import { KernelRefusalError, copyJson } from './canonical';
 import {
   type Core,
   type Home,
@@ -42,7 +42,7 @@ import {
   withRoom,
 } from './fold';
 import type { Repair } from './loom';
-import { must, cloneJson, findLastIndex } from './loom-helpers';
+import { must } from './loom-helpers';
 import {
   type Act,
   type Gap,
@@ -198,7 +198,7 @@ export class Author {
     } else if ('guard' in step) {
       const { guard: element } = step;
       admitDepth(step.plan);
-      const plan = cloneJson(step.plan);
+      const plan = step.plan === undefined ? undefined : copyJson(step.plan);
       this.#add({ do: 'guard', root, element, plan });
     } else this.edit(root, step);
   }
@@ -307,7 +307,7 @@ export class Author {
       const change = attrs || writes;
       if (change) {
         if (!runs.length) return;
-        const all = cloneJson({
+        const all = copyJson({
           ...this.#writesOf(tree, from, attrs),
           ...writes,
         });
@@ -443,7 +443,7 @@ export class Author {
     if (isClose(piece)) return CLOSE;
     if (isOpen(piece)) {
       return Object.freeze({
-        open: Object.freeze(cloneJson(piece.open)),
+        open: Object.freeze(copyJson(piece.open)),
       });
     }
     return adopt(copy(piece));
@@ -609,9 +609,9 @@ export class Author {
       if (isOver(this.#core, root, value)) continue;
       for (const shell of shellsIn(this.fold, root, [writer, at, size])) {
         const { token, line, opens } = shell;
-        const partner = findLastIndex(waiting, (other) => other.line === line);
+        const partner = waiting.findLastIndex((other) => other.line === line);
         if (opens) waiting.push({ token, line, pos });
-        else if (partner >= 0) waiting.splice(partner, 1);
+        else if (partner !== -1) waiting.splice(partner, 1);
         else if (!isOwn(pos, line, false)) out.push(token);
       }
     }
@@ -623,7 +623,7 @@ export class Author {
   setRecord(id: string, value: unknown): void {
     if (!isName(id)) refuse('bad-node', `Bad record name "${String(id)}"`);
     admitDepth(value);
-    const next = cloneJson(value) ?? null;
+    const next = value === undefined ? null : copyJson(value);
     const now = this.fold.values[id] ?? null;
     const own = id === META_RECORD_KEY ? metaPatch(now, next) : next;
     const was = metaPatch(next, now);
@@ -984,14 +984,7 @@ const nodeAt = (tree: Tree, pos: Pos) => {
   const frame: Frame = frameAt(tree, pos);
   return childBy(frame.content, frame.index);
 };
-const copy = (node: NodeJSON): NodeJSON => {
-  if (!isContainer(node)) return cloneJson(node);
-  const { children, ...head } = node;
-  return {
-    ...cloneJson(head),
-    children: must(children).map(copy),
-  };
-};
+const copy = (node: NodeJSON): NodeJSON => copyJson(node);
 /** Makes one deletion of neighboring ones, so a boundary between them counts as one. */
 const joined = (drafts: readonly Draft[]): readonly Draft[] =>
   drafts.reduce<Draft[]>((out, draft) => {

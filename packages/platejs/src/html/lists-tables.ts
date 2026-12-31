@@ -14,7 +14,7 @@ import {
   NUMBERED_ONLY_LIST_STYLES,
   type ResolvedListLevels,
 } from './engine/list';
-import { type Scope, tagOf } from './engine/read';
+import { NO_CSS, type Scope, tagOf } from './engine/read';
 import { isUnsafeCssValue } from './engine/spec';
 import { type HtmlLook, type HtmlShape, writeElement } from './engine/write';
 import { canvasWhite, type Css } from './style';
@@ -158,6 +158,7 @@ export const createListReader = (
     list?: ListPlace,
     isChecked?: boolean
   ): Own | null => {
+    if (!list && isChecked === undefined && !el.hasAttributes()) return null;
     const own = (n: string) => el.getAttribute(`${OWN}${n}`);
     const from = list?.element;
     const isItem = tagOf(el) === 'li';
@@ -491,7 +492,9 @@ const solveWidths = (
   return exact;
 };
 
+const NO_BORDERS: Record<string, Border> = {};
 const bordersOf = (css: Css, isClipboard: boolean): Record<string, Border> => {
+  if (css === NO_CSS) return NO_BORDERS;
   const borders: Record<string, Border> = {};
   for (const s of SIDES) {
     const short = /^([\d.]+)px\s+(solid|dashed|dotted|double)\s+(.+)$/i.exec(
@@ -571,19 +574,26 @@ export const readHtmlTable = (
       const cells: ElementNode[] = [];
       let col = 0;
       for (const [idx, cell] of cellsOf[at].entries()) {
-        const css = cssOf(cell);
-        const rowSpan = spanOf(
-          cell.getAttribute('rowspan'),
-          group === groups.at(-1) ? MAX_ROWS : group.length - at,
-          group.length - at
-        );
-        const wanted = Math.max(
-          1,
-          Math.min(
-            spanOf(cell.getAttribute('colspan'), MAX_COLUMNS),
-            MAX_COLUMNS - col - (rowSpan > 1 && cellsOf[at + 1]?.length ? 1 : 0)
-          )
-        );
+        const hasAttrs = cell.hasAttributes();
+        const css = hasAttrs ? cssOf(cell) : NO_CSS;
+        const rowSpan = hasAttrs
+          ? spanOf(
+              cell.getAttribute('rowspan'),
+              group === groups.at(-1) ? MAX_ROWS : group.length - at,
+              group.length - at
+            )
+          : 1;
+        const wanted = hasAttrs
+          ? Math.max(
+              1,
+              Math.min(
+                spanOf(cell.getAttribute('colspan'), MAX_COLUMNS),
+                MAX_COLUMNS -
+                  col -
+                  (rowSpan > 1 && cellsOf[at + 1]?.length ? 1 : 0)
+              )
+            )
+          : 1;
         let free = 0;
         while (col + free < MAX_COLUMNS && free < wanted) {
           if (taken[col + free] > at) {
@@ -600,7 +610,9 @@ export const readHtmlTable = (
           taken[next] = at + rowSpan;
         }
         while (widths.length < col + colSpan) widths.push(null);
-        const w = pixelsOf(css.width, cell.getAttribute('width'));
+        const w = hasAttrs
+          ? pixelsOf(css.width, cell.getAttribute('width'))
+          : undefined;
         if (w && colSpan === 1) widths[col] ??= w;
         else if (w && work <= MAX_WORK) {
           work += colSpan;
@@ -608,6 +620,17 @@ export const readHtmlTable = (
         }
         const content = contentOf(cell);
         const isH = tagOf(cell) === 'th';
+        if (!hasAttrs) {
+          cells.push({
+            children: content.length
+              ? content
+              : [{ children: [{ text: '' }], type: 'paragraph' }],
+            type: cellTypeOf(isH),
+            ...(isH && { header: true }),
+          });
+          col += colSpan;
+          continue;
+        }
         const [align, color, borders] = [
           css['vertical-align'],
           css['background-color'],
@@ -630,7 +653,9 @@ export const readHtmlTable = (
         });
         col += colSpan;
       }
-      const height = pixelsOf(cssOf(row).height, row.getAttribute('height'));
+      const height = row.hasAttributes()
+        ? pixelsOf(cssOf(row).height, row.getAttribute('height'))
+        : undefined;
       rows.push({ children: cells, type: rowType, ...(height && { height }) });
     }
   }

@@ -1,11 +1,11 @@
+import { attachHistory as engineAttachHistory } from '../engine/model/capabilities';
 import {
-  openSession as engineOpenSession,
-  attachHistory as engineAttachHistory,
-  openAuthority as engineOpenAuthority,
   connectReplica as engineConnectReplica,
-  readGrid as engineReadGrid,
-  openLedger as engineOpenLedger,
-} from '../engine/model';
+  openAuthority as engineOpenAuthority,
+} from '../engine/model/collab';
+import { readGrid as engineReadGrid } from '../engine/model/grid-plan';
+import { openLedger as engineOpenLedger } from '../engine/model/ledger';
+import { openSession as engineOpenSession } from '../engine/model/session';
 import type {
   OpenSession,
   AttachHistory,

@@ -361,6 +361,8 @@ export interface Replica {
 export interface Grid {
   readonly rows: number;
   readonly columns: number;
+  /** Whether each cell takes one place, so its row and its index in the row say where it is. */
+  readonly isPlain: boolean;
   cell(
     row: number,
     column: number

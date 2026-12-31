@@ -46,7 +46,7 @@ import {
 } from './doc';
 import { type Edit, dip, patch as patchedWith } from './edit';
 import { type Repair, type Run, Loom } from './loom';
-import { type Lead, leadOf, must, findLast } from './loom-helpers';
+import { type Lead, leadOf, must } from './loom-helpers';
 import {
   type Act,
   type Op,
@@ -887,7 +887,7 @@ export class Fold implements Run {
     const home = homeOf(this, element);
     const { corrections } = this.schema;
     const nodes = home ? loom.elementsAt(home.token) : [];
-    const node = findLast(nodes, ({ type }) =>
+    const node = nodes.findLast(({ type }) =>
       corrections.some((rule) => rule.type === type)
     );
     const rule = corrections.find(({ type }) => type === node?.type);

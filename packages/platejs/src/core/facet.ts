@@ -39,19 +39,20 @@ export const defineFacet = <In, Out = readonly In[]>(
   combine: (values: readonly In[], plugins: CompiledPlugins) => Out = (
     values
   ) => values as unknown as Out
-): Facet<In, Out> => ({ name, combine });
+): Facet<In, Out> => Object.freeze({ name, combine });
 
 /** Adds a value to a facet. One that several plugins bring along counts once. */
 export const provide = <In, Out, const V extends In = In>(
   facet: Facet<In, Out>,
   value: V,
   options?: Readonly<{ precedence?: Precedence }>
-): FacetNode & Readonly<{ __value?: V }> => ({
-  kind: 'facet',
-  facet,
-  value,
-  precedence: options?.precedence ?? 'default',
-});
+): FacetNode & Readonly<{ __value?: V }> =>
+  Object.freeze({
+    kind: 'facet',
+    facet,
+    value,
+    precedence: options?.precedence ?? 'default',
+  });
 
 /** Reads what the plugins of an editor gave a facet. */
 export const facet = <In, Out>(reader: Reader, token: Facet<In, Out>): Out =>

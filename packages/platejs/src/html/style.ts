@@ -3,7 +3,7 @@ import { words } from '../core/render-values';
 import { DEFAULT_TEXT_PARSE_LIMITS } from '../interchange/conversion-laws';
 import * as CS from '../interchange/css-safety';
 import { getHtmlByteLength, real } from './engine/dom';
-import type { Css } from './engine/read';
+import { type Css, NO_CSS } from './engine/read';
 import { createMatcher, parseSelector, type Selector } from './engine/selector';
 import { isUnsafeCssValue } from './engine/spec';
 import type { HtmlParseLimits } from './types';
@@ -25,6 +25,7 @@ export {
   isRawSpace,
   MARK_TAGS,
   matchesHtml,
+  NO_CSS,
   parseStyleDeclarations,
   PLAIN_TAGS,
 } from './engine/read';
@@ -72,6 +73,23 @@ export function htmlInlineMarks(
   } = {}
 ) {
   const marks = { ...base };
+  if (css === NO_CSS && !docs) {
+    if (semantic === 'bold') {
+      marks.bold = true;
+    } else if (semantic) {
+      marks[semantic] = true;
+    }
+    if (keys.has('script')) {
+      if (tag === 'sub') marks.script = 'sub';
+      else if (tag === 'sup') marks.script = 'sup';
+      delete marks.subscript;
+      delete marks.superscript;
+    }
+    return {
+      computed: semantic === 'bold' ? 700 : inherited,
+      marks,
+    };
+  }
   if (semantic && semantic !== 'bold') marks[semantic] = true;
   const w = css['font-weight'];
   const computed =
@@ -220,6 +238,7 @@ export function decodeParagraphStyle(
   betweenStroke?: string,
   clipboard = false
 ) {
+  if (css === NO_CSS && !between) return {};
   const props: Record<string, unknown> = {};
   const bg = css['background-color'];
   if (

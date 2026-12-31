@@ -20,8 +20,10 @@ import type {
 import { apply, ordered, point, primary, required, select, span } from './edit';
 import {
   active,
+  ends,
   focused,
   hit,
+  isAt,
   Paint,
   selection,
   sideOf,
@@ -68,19 +70,12 @@ function selectionKey(event: KeyboardEvent) {
     return;
   }
   const anchor = doc.getSelection?.()?.anchorNode;
-  if (!anchor) {
-    const readers = Array.from(selections.get(doc) ?? []).filter(
-      (view) => view.readOnly && view.range && view.host.isConnected
-    );
-    if (readers.length === 1) readers[0]?.input.key(event, true);
-    return;
-  }
-  for (const view of selections.get(doc) ?? []) {
-    if (view.readOnly && view.host.contains(anchor) && !view.foreign(anchor)) {
-      view.input.key(event, true);
-      return;
-    }
-  }
+  const [reader, other] = [...(selections.get(doc) ?? [])].filter(
+    (view) =>
+      view.readOnly &&
+      (anchor ? view.has(anchor) : view.range && view.host.isConnected)
+  );
+  if (anchor || !other) reader?.input.key(event);
 }
 function flushSelection(event: Event) {
   const doc = event.currentTarget as Document;
@@ -91,7 +86,8 @@ function flushSelection(event: Event) {
     return;
   }
   const anchor = doc.getSelection?.()?.anchorNode;
-  const views = selections.get(doc) ?? new Set();
+  const views = selections.get(doc);
+  if (!views) return;
   for (const nested of views) {
     const { range } = nested;
     if (
@@ -109,12 +105,8 @@ function flushSelection(event: Event) {
       return;
     }
     // A read-only view never holds the focus.
-    const read =
-      nested.readOnly &&
-      !!anchor &&
-      nested.host.contains(anchor) &&
-      !nested.foreign(anchor);
-    if (read || active(nested.host)) nested.flush(true);
+    const isRead = nested.readOnly && !!anchor && nested.has(anchor);
+    if (isRead || active(nested.host)) nested.flush(true);
   }
 }
 /** Most rounds of drawing that filling the viewport takes. */
@@ -185,7 +177,7 @@ export class View implements MountedView {
     this.paint = new Paint(this.renderer);
     this.#wasEditable = host.getAttribute('contenteditable');
     this.#whitespace = host.style.whiteSpace;
-    if (!host.hasAttribute('style')) host.style.whiteSpace = 'pre-wrap';
+    if (host.getAttribute('style') === null) host.style.whiteSpace = 'pre-wrap';
     // The view keeps the rows still itself.
     if (hooks.viewport) host.style.overflowAnchor = 'none';
     this.input = new Input(this);
@@ -193,34 +185,26 @@ export class View implements MountedView {
     mounted.set(host, this);
     this.#unsubscribe = session.subscribe((r) => this.#receive(r));
     const { signal } = this;
-    host.addEventListener(
-      'focus',
-      () => {
-        this.#blurred = false;
-        // A long press selects a word before the page gets the focus.
-        if (
-          this.touchReleased ||
-          (this.touching && !selection(host)?.isCollapsed)
-        ) {
-          this.touchReleased = false;
-          this.flush(true);
-        }
-        // A press places its caret after the focus, and writing the old range first would keep that.
-        this.#held = this.pressed !== undefined && !this.touching;
-        this.#redraw();
-        this.#held = false;
-      },
-      { signal }
-    );
-    host.addEventListener(
-      'blur',
-      () => {
-        this.input.finish();
-        this.#blurred = true;
-        this.paint.clear();
-      },
-      { signal }
-    );
+    this.on('focus', () => {
+      this.#blurred = false;
+      // A long press selects a word before the page gets the focus.
+      if (
+        this.touchReleased ||
+        (this.touching && !selection(host)?.isCollapsed)
+      ) {
+        this.touchReleased = false;
+        this.flush(true);
+      }
+      // A press places its caret after the focus, and writing the old range first would keep that.
+      this.#held = this.pressed !== undefined && !this.touching;
+      this.#redraw();
+      this.#held = false;
+    });
+    this.on('blur', () => {
+      this.input.finish();
+      this.#blurred = true;
+      this.paint.clear();
+    });
     trackSelection(this);
     const now = () => {
       // A resize frame can run between pointer movement and selectionchange.
@@ -291,7 +275,20 @@ export class View implements MountedView {
       (!!review && review.into === undefined)
     );
   }
-  owns(event: Event) {
+  /** Listens to the events of this view, and not to those of another one inside of it, until it is destroyed. */
+  on<K extends keyof HTMLElementEventMap>(
+    name: K | 'compositioncancel',
+    run: (event: HTMLElementEventMap[K]) => void
+  ) {
+    this.host.addEventListener(
+      name as K,
+      (event) => {
+        if (this.#owns(event)) run(event);
+      },
+      { signal: this.signal }
+    );
+  }
+  #owns(event: Event) {
     // A handled key can unmount its own host before the event reaches the hosts around it.
     const owner = claimed.get(event);
     const mine = owner ? owner === this.host : this.#targets(event);
@@ -311,13 +308,17 @@ export class View implements MountedView {
       if (mounted.has(target)) return target === this.host;
       if (
         target instanceof this.win.HTMLElement &&
-        ((target.isContentEditable && target.hasAttribute('contenteditable')) ||
+        ((target.isContentEditable &&
+          target.getAttribute('contenteditable') !== null) ||
           /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
       ) {
         return false;
       }
     }
     return false;
+  }
+  has(node: Node) {
+    return this.host.contains(node) && !this.foreign(node);
   }
   foreign(node: Node) {
     const path: EventTarget[] = [];
@@ -335,16 +336,22 @@ export class View implements MountedView {
     const review = this.hooks.review?.();
     return review?.ledger.project(review.lens);
   }
+  #unpark() {
+    this.#parked = null;
+    this.#parkedReview = false;
+    this.#intended = null;
+  }
+  #park(range: Span, review: boolean) {
+    this.#parked = range;
+    this.#parkedReview = review;
+    this.range = range;
+  }
   #receive(r: Receipt) {
     if (this.signal.aborted) return;
     // A view that hides a suggestion still names the block it is in.
     for (const key of r.dirty) this.renderer.again(key, r.after.doc);
     const inReview = !!this.hooks.review?.();
-    if (this.#parkedReview && !inReview) {
-      this.#parked = null;
-      this.#parkedReview = false;
-      this.#intended = null;
-    }
+    if (this.#parkedReview && !inReview) this.#unpark();
     if (this.#parked && this.live && !inReview) {
       const map = (at: Point) => {
         try {
@@ -367,9 +374,7 @@ export class View implements MountedView {
       r.change.steps.every((step) => step.kind === 'selection')
     ) {
       // A caret set through the session replaces the one that a review view kept.
-      this.#parked = null;
-      this.#parkedReview = false;
-      this.#intended = null;
+      this.#unpark();
     }
     if (
       !active(this.host) &&
@@ -378,9 +383,7 @@ export class View implements MountedView {
       this.#intended = null;
     }
     if (!this.live) {
-      this.#parked = null;
-      this.#parkedReview = false;
-      this.#intended = null;
+      this.#unpark();
       this.transfers.destroy();
       this.input.cancel();
     }
@@ -475,31 +478,24 @@ export class View implements MountedView {
   }
   choose(range: Span) {
     if (!this.live) return;
-    if (!this.hooks.review?.()) {
-      const { storedMarks } = this.session.state;
-      const now = primary(this.session.state.selection);
-      const moved =
-        now?.anchor.pos !== range.anchor.pos ||
-        now.focus.pos !== range.focus.pos;
-      const res = this.session.update(
-        (tx) => {
-          // Marks chosen for the next letter belong to the caret they were chosen at.
-          if (moved && Object.keys(storedMarks).length) tx.marks({});
-          select(tx, range);
-        },
-        { save: false }
-      );
-      if (res.status !== 'refused') {
-        this.#parked = range;
-        this.#parkedReview = false;
-        this.range = range;
-      }
-    } else {
-      this.#parked = range;
-      this.#parkedReview = true;
-      this.range = range;
+    if (this.hooks.review?.()) {
+      this.#park(range, true);
       this.#redraw();
+      return;
     }
+    const { storedMarks } = this.session.state;
+    const now = primary(this.session.state.selection);
+    const moved =
+      now?.anchor.pos !== range.anchor.pos || now.focus.pos !== range.focus.pos;
+    const res = this.session.update(
+      (tx) => {
+        // Marks chosen for the next letter belong to the caret they were chosen at.
+        if (moved && Object.keys(storedMarks).length) tx.marks({});
+        select(tx, range);
+      },
+      { save: false }
+    );
+    if (res.status !== 'refused') this.#park(range, false);
   }
   #redraw() {
     if (this.signal.aborted || this.composing) return;
@@ -511,11 +507,7 @@ export class View implements MountedView {
     try {
       this.input.silent(() => {
         const projection = this.project();
-        if (this.#parkedReview && !projection) {
-          this.#parked = null;
-          this.#parkedReview = false;
-          this.#intended = null;
-        }
+        if (this.#parkedReview && !projection) this.#unpark();
         const { state } = this.session;
         const doc = projection?.doc ?? state.doc;
         const selected = primary(state.selection);
@@ -559,8 +551,10 @@ export class View implements MountedView {
         if (drag) pins.push(drag);
         if (this.hooks.viewport) {
           // The row around whatever has focus stays. `held` names rows whose surfaces have it somewhere else.
-          const el = focused(this.host);
-          const row = el && this.renderer.rowNear(el);
+          let at: Node | null = focused(this.host);
+          while (at && at.parentNode !== this.host) at = at.parentNode;
+          while (at && !this.renderer.rows.has(at)) at = at.nextSibling;
+          const row = at && this.renderer.rows.get(at);
           if (row) keys.push(row.key);
           if (state.selection?.kind === 'node') {
             keys.push(...state.selection.keys);
@@ -576,21 +570,8 @@ export class View implements MountedView {
         this.#fill(this.state, pins, keys);
         this.#repairPaint(folds);
         if (!this.range && active(this.host) && !this.#intended) {
-          const native = selection(this.host);
-          if (
-            native?.anchorNode &&
-            native.focusNode &&
-            this.host.contains(native.anchorNode) &&
-            this.host.contains(native.focusNode)
-          ) {
-            const a = this.at(native.anchorNode, native.anchorOffset);
-            const b = this.at(native.focusNode, native.focusOffset);
-            if (a && b) {
-              this.range = span(a, b);
-              this.#parked = this.range;
-              this.#parkedReview = !!projection;
-            }
-          }
+          const [a, b] = ends(this.host)?.map((end) => this.at(...end)) ?? [];
+          if (a && b) this.#park(span(a, b), !!projection);
         }
         if (!this.range && active(this.host)) {
           const [first] = this.renderer.lines();
@@ -598,6 +579,8 @@ export class View implements MountedView {
             this.range = span(point((first.parent ?? first).start, this.root));
           }
         }
+        const end = this.range && this.toDOM(this.range.focus);
+        this.renderer.show(end && end[0]);
         if (
           active(this.host) &&
           this.isWhole &&
@@ -716,24 +699,13 @@ export class View implements MountedView {
   }
   adopt(into: HTMLElement, content: HTMLElement) {
     if (content.parentNode === into) return;
-    const native = selection(this.host);
-    const { anchorNode, anchorOffset, focusNode, focusOffset } = native ?? {};
     // A caret written into a page that has the focus elsewhere would take it from there.
-    const holds =
-      (active(this.host) || this.readOnly) &&
-      anchorNode &&
-      focusNode &&
-      content.contains(anchorNode) &&
-      content.contains(focusNode);
+    const held =
+      (active(this.host) || this.readOnly) && ends(this.host, content);
     into.append(content);
     // Moving a node drops the caret it holds.
-    if (holds) {
-      writeSelection(
-        this.host,
-        [anchorNode, required(anchorOffset)],
-        [focusNode, required(focusOffset)]
-      );
-    } else this.write();
+    if (held) writeSelection(this.host, ...held);
+    else this.write();
   }
   slice(content: HTMLElement, slices: readonly ContentSlice[]) {
     this.renderer.slices.set(content, slices);
@@ -757,9 +729,7 @@ export class View implements MountedView {
       this.isWhole ||
       !(
         active(this.host) ||
-        (this.readOnly &&
-          !!sel?.anchorNode &&
-          this.host.contains(sel.anchorNode))
+        (this.readOnly && this.host.contains(sel?.anchorNode ?? null))
       )
     ) {
       return;
@@ -767,20 +737,10 @@ export class View implements MountedView {
     const shown = this.#shown(range);
     if (!sel || !shown) return;
     const [a, b] = shown;
-    if (
-      sel.anchorNode &&
-      sel.anchorNode !== this.host &&
-      !this.host.contains(sel.anchorNode) &&
-      sel.anchorNode === Reflect.get(this.host.getRootNode(), 'host')
-    ) {
-      return;
-    }
-    if (
-      sel.anchorNode !== a[0] ||
-      sel.anchorOffset !== a[1] ||
-      sel.focusNode !== b[0] ||
-      sel.focusOffset !== b[1]
-    ) {
+    // This browser reports the shadow host only, and not where the selection is in the shadow root.
+    if (sel.anchorNode === (this.host.getRootNode() as ShadowRoot).host) return;
+    const now = ends(this.host);
+    if (!isAt(now?.[0], a) || !isAt(now?.[1], b)) {
       const { anchor, focus } = range;
       const isBefore = focus.assoc < 0 && anchor.pos === focus.pos;
       writeSelection(this.host, a, b, isBefore);
@@ -803,46 +763,32 @@ export class View implements MountedView {
     ) {
       return;
     }
-    const sel = selection(this.host);
-    if (
-      !sel?.anchorNode ||
-      !sel.focusNode ||
-      !this.host.contains(sel.anchorNode) ||
-      !this.host.contains(sel.focusNode)
-    ) {
-      return;
-    }
+    const native = ends(this.host);
+    if (!native) return;
+    const isCaret = isAt(...native);
     let hidden: Point | null = null;
     const intended = this.#intended;
     const [start, end] = (intended && this.#shown(intended)) ?? [];
-    if (
-      start &&
-      end &&
-      sel.anchorNode === start[0] &&
-      sel.anchorOffset === start[1]
-    ) {
-      if (
-        this.state.selection &&
-        sel.focusNode === end[0] &&
-        sel.focusOffset === end[1]
-      ) {
-        return;
-      }
-      const own = intended && this.toDOM(intended.anchor);
-      if (intended && (own?.[0] !== start[0] || own[1] !== start[1])) {
-        hidden = intended.anchor;
-      }
+    if (intended && isAt(native[0], start)) {
+      if (this.state.selection && isAt(native[1], end)) return;
+      if (!isAt(this.toDOM(intended.anchor), start)) hidden = intended.anchor;
     }
     /** A range over the whole host can end at a row without text. */
-    const place = (node: Node, offset: number) =>
-      this.at(node, offset) ??
-      (sel.isCollapsed ||
-      node !== this.host ||
-      (offset && node.childNodes[offset])
-        ? null
-        : point(offset && doc.size(this.root), this.root));
-    const a = hidden ?? place(sel.anchorNode, sel.anchorOffset);
-    const b = place(sel.focusNode, sel.focusOffset);
+    const place = (node: Node, offset: number) => {
+      const isEdge = (side: 'previousSibling' | 'nextSibling') =>
+        node === this.host || (this.renderer.chunks.has(node) && !node[side]);
+      return (
+        this.at(node, offset) ??
+        (isCaret ||
+        (offset
+          ? node.childNodes[offset] || !isEdge('nextSibling')
+          : !isEdge('previousSibling'))
+          ? null
+          : point(offset && doc.size(this.root), this.root))
+      );
+    };
+    const a = hidden ?? place(...native[0]);
+    const b = place(...native[1]);
     if (!a || !b) return;
     const current = this.state.selection && this.#intended;
     const same = (p: Point, q: Point) =>
@@ -897,11 +843,7 @@ export class View implements MountedView {
         fold || rule ? 'app-collapse' : onPage ? 'mounted' : 'virtualized';
       const selectionPolicy =
         rule?.selectionPolicy ??
-        (reason === 'mounted'
-          ? 'native'
-          : reason === 'virtualized'
-            ? 'reveal'
-            : 'skip');
+        (fold || rule ? 'skip' : onPage ? 'native' : 'reveal');
       const copyPolicy = fold
         ? fold.atomic
           ? 'model'
@@ -934,7 +876,7 @@ export class View implements MountedView {
   fromDOM(node: Node, offset: number, assoc: -1 | 1) {
     if (
       !this.live ||
-      this.foreign(node) ||
+      !this.has(node) ||
       !Number.isSafeInteger(offset) ||
       offset < 0 ||
       offset >
@@ -970,18 +912,19 @@ export class View implements MountedView {
     return true;
   }
   reveal(at: Point) {
+    let ok = false;
     if (
-      !this.live ||
-      at.root !== this.root ||
-      at.pos < 0 ||
-      at.pos > this.state.doc.size(this.root)
+      this.live &&
+      at.root === this.root &&
+      at.pos >= 0 &&
+      at.pos <= this.state.doc.size(this.root)
     ) {
-      return Promise.resolve(false);
+      this.flush();
+      this.hooks.viewport?.reveal?.(at);
+      this.#mountAt([at]);
+      ok = this.#scroll(at);
     }
-    this.flush();
-    this.hooks.viewport?.reveal?.(at);
-    this.#mountAt([at]);
-    return Promise.resolve(this.#scroll(at));
+    return Promise.resolve(ok);
   }
   #mountAt(points: readonly Point[]) {
     this.#revealed = points;
@@ -1002,7 +945,7 @@ export class View implements MountedView {
   focus() {
     if (!this.live) return;
     this.host.focus({ preventScroll: true });
-    if (this.range) this.write();
+    this.write();
   }
   invalidate() {
     this.#isStale = true;

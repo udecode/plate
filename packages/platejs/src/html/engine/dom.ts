@@ -53,6 +53,21 @@ export const real = <T extends Node>(node: T): T => {
     : new Proxy<T>(node, guard);
 };
 
+const isFormDomNode = (node: Node): boolean =>
+  typeof HTMLFormElement !== 'undefined' && node instanceof HTMLFormElement;
+
+/** Fast DOM clobbering guard for freshly parsed inert browser trees where only `Document` and `<form>` can clobber. */
+export const realParsed = <T extends Node>(node: T): T => {
+  if ('nextIn' in node) return node;
+  if (isFormDomNode(node)) return new Proxy<T>(node, guard);
+  const { nodeType } = node;
+  if (nodeType === 3 || nodeType === 8) return node;
+  if (nodeType === 1 && (node as unknown as Element).localName !== 'form') {
+    return node;
+  }
+  return real(node);
+};
+
 export const isHtmlComment = (n: Node): n is Comment => real(n).nodeType === 8;
 export const isHtmlText = (n: Node): n is Text => real(n).nodeType === 3;
 
@@ -151,8 +166,15 @@ export const withinDomParseLimits = (
   roots: ReadonlyArray<Node | null>,
   maxNodes: number,
   maxDepth: number,
-  exceeded?: (n: 'maxNodes' | 'maxDepth', a: number) => void
+  exceeded?: (n: 'maxNodes' | 'maxDepth', a: number) => void,
+  trustedDom: boolean | 'no-form' = false
 ): boolean => {
+  const safe =
+    trustedDom === 'no-form'
+      ? <T extends Node>(n: T) => n
+      : trustedDom
+        ? realParsed
+        : real;
   let nodes = 1;
   const fail = (n: 'maxNodes' | 'maxDepth', a: number) => {
     exceeded?.(n, a);
@@ -161,18 +183,19 @@ export const withinDomParseLimits = (
   if (nodes > maxNodes) return fail('maxNodes', nodes);
   const walk = (parent: Node, depth: number): boolean => {
     if (depth > maxDepth) return fail('maxDepth', depth);
-    for (let kid = real(parent).firstChild; kid; kid = real(kid).nextSibling) {
-      const node = real(kid);
+    for (let kid = parent.firstChild; kid;) {
+      const node = safe(kid);
+      kid = node.nextSibling;
       if ((nodes += 1) > maxNodes) return fail('maxNodes', nodes);
       if (depth + 1 > maxDepth) return fail('maxDepth', depth + 1);
       if (node.nodeType === 1) {
         const c = templateContent(node as Element);
-        if (!walk(kid, depth + 1)) return false;
+        if (!walk(node, depth + 1)) return false;
         if (
           c &&
           ((nodes += 1) > maxNodes
             ? !fail('maxNodes', nodes)
-            : !walk(c, depth + 2))
+            : !walk(safe(c), depth + 2))
         ) {
           return false;
         }
@@ -180,7 +203,7 @@ export const withinDomParseLimits = (
     }
     return true;
   };
-  return roots.every((root) => !root || walk(root, 0));
+  return roots.every((root) => !root || walk(real(root), 0));
 };
 
 export const getDomPlainText = (root: Element): string | null => {

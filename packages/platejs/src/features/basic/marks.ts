@@ -136,7 +136,10 @@ export const StrikethroughPlugin =
 /** Headless mark plugin toggling inline code formatting. */
 export const CodePlugin =
   /*#__PURE__*/
-  defineMarkPlugin('code', 'code', 'mod+e', [inputRuleVeto({ mark: 'code' })]);
+  defineMarkPlugin('code', 'code', 'mod+e', [
+    /*#__PURE__*/
+    inputRuleVeto({ mark: 'code' }),
+  ]);
 /** Headless mark plugin toggling inline text highlight formatting. */
 export const HighlightPlugin =
   /*#__PURE__*/

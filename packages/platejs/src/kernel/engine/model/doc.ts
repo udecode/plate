@@ -53,20 +53,22 @@ export const pieceSize = (piece: Piece): number =>
   isOpen(piece) || isClose(piece) ? 1 : sizeOf(piece);
 export const piecesSize = (pieces: readonly Piece[]): number =>
   pieces.reduce((sum, piece) => sum + pieceSize(piece), 0);
-export function* elementsIn(
+export function elementsIn(
   pieces: readonly Piece[],
-  start = 0
-): Generator<readonly [id: string, at: number]> {
+  start = 0,
+  found: Array<readonly [id: string, at: number]> = []
+): typeof found {
   let at = start;
   for (const piece of pieces) {
-    if (isOpen(piece)) yield [piece.open.id as string, at];
+    if (isOpen(piece)) found.push([piece.open.id as string, at]);
     else if (!isClose(piece) && !isTextPiece(piece)) {
       const { id, children } = piece as ElementJSON;
-      yield [id, at];
-      if (children) yield* elementsIn(children, at + 1);
+      found.push([id, at]);
+      if (children) elementsIn(children, at + 1, found);
     }
     at += pieceSize(piece);
   }
+  return found;
 }
 export interface DocumentJSON {
   readonly children: readonly NodeJSON[];

@@ -181,10 +181,9 @@ function turnLocal(
   let count = 1;
   for (const [i, ops] of groups.entries()) {
     probe = switchLocal(probe, items, { ops, on });
-    const hasEffects = ops.some(
-      (id) => (items.get(id)?.change.effects.length ?? 0) > 0
-    );
-    const changes = !isSameDoc(probe.doc, base.doc) || hasEffects;
+    const changes =
+      !isSameDoc(probe.doc, base.doc) ||
+      ops.some((id) => items.get(id)?.change.effects.length);
     if (!i || changes) [frame, count] = [probe, i + 1];
     if (changes) break;
   }
@@ -196,7 +195,7 @@ function turnLocal(
         .get(id)
         ?.change.effects.filter((effect) => effect.key !== 'switch') ?? []
   );
-  const hasDocOps = ops.some((id) => (items.get(id)?.size ?? 0) > 0);
+  const hasDocOps = ops.some((id) => items.get(id)?.size);
   frame = { ...frame, order: base.order + (hasDocOps ? 1 : 0) };
   const patches = hasDocOps ? repairs(frame) : [];
   let size = hasDocOps ? 1 : 0;

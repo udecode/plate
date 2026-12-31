@@ -170,6 +170,8 @@ export interface GridReader {
   copy(state: EditorState): Slice | null;
   /** Puts content into cells. False leaves it to the caller. */
   paste(tx: Transaction, content: Slice): boolean;
+  /** Puts text in place of a range over more than one cell. False leaves it to the caller. */
+  type?(tx: Transaction, text: string, target?: Span): boolean;
 }
 /** Facet providing the active grid selection reader and clipboard handler. */
 export const gridFacet =

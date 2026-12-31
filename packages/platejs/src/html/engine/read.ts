@@ -73,11 +73,15 @@ export const MARK_TAGS: ReadonlyMap<string, string> = new Map([
   ['strong', 'bold'],
   ['u', 'underline'],
 ]);
-const NO_CSS: Css = {};
+export const NO_CSS: Css = {};
 const BG_RE = /^(?:#[\da-f]+|[a-z]+(?:\([^()]*\))?)(?=\s|$)/i;
 
-export const tagOf = (element: Element): string =>
-  element.localName.toLowerCase();
+export const tagOf = (element: Element): string => {
+  const local = element.localName;
+  return element.namespaceURI === 'http://www.w3.org/1999/xhtml'
+    ? local
+    : local.toLowerCase();
+};
 export const isInlineTag = (tag: string) =>
   !BLOCK_TAGS.has(tag) && !PLAIN_TAGS.has(tag);
 export const childOf = (parent: Element, tag: string): Element | undefined =>

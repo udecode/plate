@@ -48,6 +48,8 @@ export interface HtmlCodecs {
   readonly byTag: ReadonlyMap<string, TagReaders>;
   readonly elements: ReadonlyMap<string, HtmlCodec>;
   readonly hasHeadingType: boolean;
+  readonly hasPrepare: boolean;
+  readonly hasReaders: boolean;
   readonly hasRowType: boolean;
   readonly hasTableTypes: boolean;
   readonly imageType?: 'image' | 'img';
@@ -257,6 +259,8 @@ const readCodecs = (
     byTag,
     elements,
     hasHeadingType: known.has('heading') && !known.has('h1'),
+    hasPrepare: all.some((c) => c.prepareDocument),
+    hasReaders: readers.length > 0,
     hasRowType:
       (known.has('tableRow') || known.has('table')) && !known.has('tr'),
     hasTableTypes:

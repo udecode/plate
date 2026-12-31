@@ -20,6 +20,7 @@ export type HtmlTreeReader = (
   document: Document;
   locate?: (element: Element) => T.HtmlSourceLocation | null;
   recovery?: readonly T.HtmlWarningDiagnostic[];
+  trustedDom?: boolean;
 }>;
 type HtmlRoot =
   | Readonly<{
@@ -151,20 +152,27 @@ export const readHtmlRoot = (
       page.documentElement,
       kind === 'document',
     ];
+    const trustedDom: boolean | 'no-form' =
+      tree.trustedDom === true
+        ? /<form\b/i.test(source)
+          ? true
+          : 'no-form'
+        : false;
     withinDomParseLimits(
       [isPage ? tree.document : body],
       limits.maxNodes,
       limits.maxDepth,
       (limit, actual) => {
         throw new HtmlLimitError(limit, limits[limit], actual);
-      }
+      },
+      trustedDom
     );
     if (/<style\b/i.test(source)) {
       inlineHtmlDocumentStyleRules(isPage ? tree.document : body, limits, {
         removeStyleNodes: false,
       });
     }
-    const sanitize = (root: Element) =>
+    const sanitize = (root: Element, isTrusted: boolean | 'no-form' = false) =>
       sanitizeHtmlDom(
         root,
         (el, removal, path) => {
@@ -185,19 +193,16 @@ export const readHtmlRoot = (
           admitsMathml: options.admitsMathml,
           allowUploadBlobs: options.allowUploadBlobs,
           base: body,
+          trustedDom: isTrusted,
         }
       );
-    sanitize(isPage ? html : body);
+    sanitize(isPage ? html : body, trustedDom);
     for (const d of tree.recovery ?? []) {
       const { source: place } = d as { source?: T.HtmlSourceLocation };
-      diagnostics.push(
-        place
-          ? ({ ...d, source: without(lead, place) } as T.HtmlWarningDiagnostic)
-          : d
-      );
+      diagnostics.push(place ? { ...d, source: without(lead, place) } : d);
     }
     let content = body;
-    if (isPage) {
+    if (isPage && /data-editor/i.test(source)) {
       const roots = [...html.querySelectorAll('[data-editor="true"]')];
       if (html.getAttribute('data-editor') === 'true') {
         roots.unshift(body);
@@ -226,8 +231,10 @@ export const readHtmlRoot = (
       const kids = Array.from(content.childNodes);
       body.replaceChildren(...kids);
     }
-    for (const name of body.getAttributeNames()) {
-      body.removeAttribute(name);
+    if (body.hasAttributes()) {
+      for (const name of body.getAttributeNames()) {
+        body.removeAttribute(name);
+      }
     }
     if (style) {
       body.setAttribute('style', style);

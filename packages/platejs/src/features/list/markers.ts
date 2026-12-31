@@ -41,7 +41,9 @@ export interface ListMarker {
   readonly type: ListType;
 }
 
-const BULLET_ONLY_LIST_STYLES = new Set(['disc', 'circle', 'square']);
+const BULLET_ONLY_LIST_STYLES =
+  /*#__PURE__*/
+  new Set(['disc', 'circle', 'square']);
 const LIST_LEVEL_PLACEHOLDER_RE = /%[1-9]\d*/;
 const LIST_ROMAN_NUMERALS: ReadonlyArray<readonly [number, string]> = [
   [1000, 'm'],

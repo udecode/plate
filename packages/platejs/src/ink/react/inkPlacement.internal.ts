@@ -454,48 +454,58 @@ export const createInkPlacer = ({
     );
 
     const blocksBetween = (viewportFrom: number, viewportTo: number) => {
-      const top = editable.children;
       const between: NearBlock[] = [];
-
-      for (
-        let at = stacks ? firstChildEndingBelow(top, viewportFrom) : 0;
-        at < top.length;
-        at++
-      ) {
-        let allBelow = true;
-
-        for (const element of lowestBlocks(top[at] as HTMLElement)) {
-          const outer = inkBoxOf(element, origin);
-
-          if (inkToViewportY(outer.top, origin) > viewportTo) continue;
-          allBelow = false;
-          if (inkToViewportY(outer.top + outer.height, origin) < viewportFrom) {
+      const visit = (children: HTMLCollection) => {
+        for (
+          let at = stacks ? firstChildEndingBelow(children, viewportFrom) : 0;
+          at < children.length;
+          at++
+        ) {
+          const child = children[at] as HTMLElement;
+          if (child.hasAttribute('data-editor-chunk')) {
+            if (visit(child.children) && stacks) return true;
             continue;
           }
+          let allBelow = true;
 
-          const key = readInkDomNodeKey(view, element);
-          const block =
-            key && element.getAttribute('data-editor-node') === 'element'
-              ? inkBlock(key)
-              : undefined;
+          for (const element of lowestBlocks(child)) {
+            const outer = inkBoxOf(element, origin);
 
-          if (!key || !block) continue;
+            if (inkToViewportY(outer.top, origin) > viewportTo) continue;
+            allBelow = false;
+            if (
+              inkToViewportY(outer.top + outer.height, origin) < viewportFrom
+            ) {
+              continue;
+            }
 
-          const box = block.isVoid
-            ? inkVoidBoxOf(element, origin)
-            : visibleBox(outer);
+            const key = readInkDomNodeKey(view, element);
+            const block =
+              key && element.getAttribute('data-editor-node') === 'element'
+                ? inkBlock(key)
+                : undefined;
 
-          knownBoxes.set(element, {
-            height: outer.height,
-            left: outer.left + editable.scrollLeft,
-            top: outer.top + editable.scrollTop,
-            width: outer.width,
-          });
-          if (markIndex.byBlock.has(block.id)) markedKeys.add(key);
-          if (box) between.push({ box, element, key, ...block });
+            if (!key || !block) continue;
+
+            const box = block.isVoid
+              ? inkVoidBoxOf(element, origin)
+              : visibleBox(outer);
+
+            knownBoxes.set(element, {
+              height: outer.height,
+              left: outer.left + editable.scrollLeft,
+              top: outer.top + editable.scrollTop,
+              width: outer.width,
+            });
+            if (markIndex.byBlock.has(block.id)) markedKeys.add(key);
+            if (box) between.push({ box, element, key, ...block });
+          }
+          if (allBelow && stacks) return true;
         }
-        if (allBelow && stacks) break;
-      }
+        return false;
+      };
+
+      visit(editable.children);
 
       return between;
     };

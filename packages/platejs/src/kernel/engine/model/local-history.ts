@@ -1,12 +1,7 @@
 import type { Change, Json, Point, Slice, Step } from '../../model/types';
 import { anchorAt, locate, type Segment } from './anchor';
 import { piecesToSlice, stepRecord } from './bridge';
-import {
-  canonicalParse,
-  canonicalStringify,
-  KernelRefusalError,
-} from './canonical';
-import type { Home } from './core';
+import { canonicalParse, canonicalStringify, refuse } from './canonical';
 import {
   frameAt,
   rootOf,
@@ -157,8 +152,14 @@ export function changeWith(items: Items, id: string): string {
 type Fields = Record<string, Json> | undefined;
 const same = (a: unknown, b: unknown) =>
   canonicalStringify(a ?? null) === canonicalStringify(b ?? null);
+const nodeAt = (tree: Local['doc']['roots'][string], pos: number) => {
+  const f = frameAt(tree, pos);
+  return f.index < f.content.count
+    ? childBy(f.content, f.index).node
+    : undefined;
+};
 function invalid(): never {
-  throw new KernelRefusalError('wrong-session', 'Incompatible history');
+  refuse('wrong-session', 'Incompatible history');
 }
 
 export function saveLocal(rec: Session, frame: Local): Saved {
@@ -192,12 +193,12 @@ function unique(base: Local, back: ReadonlyArray<[string, Segment]>): Local {
       if (!held?.shown || same(home?.token, token)) continue;
       let next = n;
       let name: string;
-      let taken: Home | undefined;
-      do {
+      for (;;) {
         name = `${writer}.${next}`;
         next += 1;
-        taken = frame.find(name);
-      } while (taken);
+        const taken = frame.find(name);
+        if (!taken) break;
+      }
       const line = must(lines[root]);
       const from = must(line.weave.positionOf(token)).pos;
       const tree = applyEdits(line.tree, [
@@ -220,8 +221,9 @@ export function switchLocal(
   for (const id of on ? ops : [...ops].reverse()) {
     const item = items.get(id);
     if (!item?.before || !item.after) invalid();
-    const target = on ? item.after : item.before;
-    const source = on ? item.before : item.after;
+    const [source, target] = on
+      ? [item.before, item.after]
+      : [item.after, item.before];
     if (frame.doc === source.doc) {
       const lines = { ...target.lines };
       for (const [root, line] of Object.entries(frame.lines)) {
@@ -276,14 +278,11 @@ export function switchLocal(
       if (edit.kind === 'props') {
         const at = point(edit.at);
         if (!at) return [];
-        const props = (view: Local, p: Point) => {
-          const f = frameAt(rootOf(view.doc, p.root ?? 'main'), p.pos);
-          return f.index < f.content.count
-            ? childBy(f.content, f.index).node
-            : undefined;
-        };
-        const before = props(source, edit.at);
-        const now = props(frame, at);
+        const before = nodeAt(
+          rootOf(source.doc, edit.at.root ?? 'main'),
+          edit.at.pos
+        );
+        const now = nodeAt(rootOf(frame.doc, at.root ?? 'main'), at.pos);
         const unchanged = (key: string) => same(before?.[key], now?.[key]);
         return {
           ...edit,
@@ -322,8 +321,7 @@ export function switchLocal(
       const right = line?.weave.positionOf([writer, clock + 1]);
       if (line && left?.shown && right?.shown && right.pos > left.pos + 1) {
         // Concurrent siblings between the halves stay siblings when the split is undone.
-        const f = frameAt(line.tree, right.pos);
-        const dest = right.pos + sizeOf(childBy(f.content, f.index).node);
+        const dest = right.pos + sizeOf(must(nodeAt(line.tree, right.pos)));
         const draft = frame.begin(id);
         const move = { from: left.pos + 1, to: right.pos, dest };
         draft.apply({ root, g3Steps: [move], repair: false });
@@ -370,10 +368,9 @@ export function switchLocal(
             ) {
               continue;
             }
-            const f = frameAt(line.tree, p.pos);
             shells.push([
               p.pos,
-              p.pos + sizeOf(childBy(f.content, f.index).node),
+              p.pos + sizeOf(must(nodeAt(line.tree, p.pos))),
             ]);
           }
         }

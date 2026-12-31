@@ -1,12 +1,9 @@
 import type { Anchor, Mapping, Point, Slice, Span } from '../../model';
 import { elementAt, sliceRange } from '../../model/slice';
-import { fresh, point, required, select, span } from './edit';
+import { DEL, fresh, point, required, select, span } from './edit';
 import type { View } from './index';
+import { claim } from './input';
 
-function claim(event: Event) {
-  // native-override: Prevent duplicate browser insertion or removal during an owned transfer.
-  event.preventDefault();
-}
 type Drag = { source: Transfers; anchor: Anchor; move: boolean };
 const drags = new WeakMap<Document, Drag>();
 function single(mapped: Mapping) {
@@ -26,32 +23,23 @@ export class Transfers {
     this.#view = view;
     const { host, signal } = view;
     for (const name of ['copy', 'cut', 'paste'] as const) {
-      host.addEventListener(
-        name,
-        (e) => {
-          if (!view.owns(e)) return;
-          view.flush();
-          if (!view.hooks.transfer) {
-            if (name !== 'copy') claim(e);
+      view.on(name, (e) => {
+        view.flush();
+        if (!view.hooks.transfer) {
+          if (name !== 'copy') claim(e);
+          return;
+        }
+        // Selected nodes and cells have no text range. What is pasted takes their place.
+        const target = view.isWhole ? null : view.range;
+        if (name === 'paste') {
+          if ((!target && !view.isWhole) || !e.clipboardData || view.readOnly) {
+            claim(e);
             return;
           }
-          // Selected nodes and cells have no text range. What is pasted takes their place.
-          const target = view.isWhole ? null : view.range;
-          if (name === 'paste') {
-            if (
-              (!target && !view.isWhole) ||
-              !e.clipboardData ||
-              view.readOnly
-            ) {
-              claim(e);
-              return;
-            }
-            if (target && !view.state.selection) view.choose(target);
-            this.#read(e, e.clipboardData, target);
-          } else this.#write(e, e.clipboardData, name);
-        },
-        { signal }
-      );
+          if (target && !view.state.selection) view.choose(target);
+          this.#read(e, e.clipboardData, target);
+        } else this.#write(e, e.clipboardData, name);
+      });
     }
     for (const name of [
       'dragstart',
@@ -61,49 +49,44 @@ export class Transfers {
       'drop',
       'dragend',
     ] as const) {
-      host.addEventListener(
-        name,
-        (e) => {
-          if (!view.owns(e)) return;
-          view.flush();
-          const at = view.hit(e.clientX, e.clientY);
-          if (view.intent(e, at)) {
-            if (name === 'dragend' || name === 'drop') this.#release();
-            claim(e);
-            return;
+      view.on(name, (e) => {
+        view.flush();
+        const at = view.hit(e.clientX, e.clientY);
+        if (view.intent(e, at)) {
+          if (name === 'dragend' || name === 'drop') this.#release();
+          claim(e);
+          return;
+        }
+        if (name === 'dragstart') {
+          this.#release();
+          this.#write(e, e.dataTransfer, 'drag');
+        }
+        if (
+          (name === 'dragover' || name === 'dragenter') &&
+          !view.readOnly &&
+          at &&
+          view.hooks.transfer
+        ) {
+          claim(e);
+          const drag = drags.get(view.doc);
+          if (e.dataTransfer) {
+            e.dataTransfer.dropEffect =
+              drag?.move && !e.altKey && !e.ctrlKey ? 'move' : 'copy';
           }
-          if (name === 'dragstart') {
-            this.#release();
-            this.#write(e, e.dataTransfer, 'drag');
+          const { scroller } = view.viewport;
+          const rect = scroller.getBoundingClientRect();
+          if (e.clientY < rect.top + 16) scroller.scrollTop -= 16;
+          if (e.clientY > rect.bottom - 16) scroller.scrollTop += 16;
+        }
+        if (name === 'drop' && e.dataTransfer) {
+          if (view.readOnly) claim(e);
+          else if (at) {
+            this.#read(e, e.dataTransfer, span(at), drags.get(view.doc));
           }
-          if (
-            (name === 'dragover' || name === 'dragenter') &&
-            !view.readOnly &&
-            at &&
-            view.hooks.transfer
-          ) {
-            claim(e);
-            const drag = drags.get(view.doc);
-            if (e.dataTransfer) {
-              e.dataTransfer.dropEffect =
-                drag?.move && !e.altKey && !e.ctrlKey ? 'move' : 'copy';
-            }
-            const { scroller } = view.viewport;
-            const rect = scroller.getBoundingClientRect();
-            if (e.clientY < rect.top + 16) scroller.scrollTop -= 16;
-            if (e.clientY > rect.bottom - 16) scroller.scrollTop += 16;
-          }
-          if (name === 'drop' && e.dataTransfer) {
-            if (view.readOnly) claim(e);
-            else if (at) {
-              this.#read(e, e.dataTransfer, span(at), drags.get(view.doc));
-            }
-            drags.delete(view.doc);
-          }
-          if (name === 'dragend') this.#release();
-        },
-        { signal }
-      );
+          drags.delete(view.doc);
+        }
+        if (name === 'dragend') this.#release();
+      });
     }
     // Native dragstart cancels the pointer stream before the browser delivers drop.
     host.addEventListener(
@@ -186,35 +169,32 @@ export class Transfers {
   ) {
     const v = this.#view;
     const { transfer } = v.hooks;
+    const isDrag = op === 'drag';
+    const use = isDrag ? 'copy' : op;
     if (transfer && v.isWhole) {
       const spots = this.#spots();
-      const isAllowed = this.#allowsAll(spots, op === 'drag' ? 'copy' : op);
-      if (op !== 'drag' || !isAllowed) claim(e);
-      if (op === 'drag') return;
-      const nodes = isAllowed ? this.#whole() : null;
+      const isAllowed = this.#allowsAll(spots, use);
+      if (!isDrag || !isAllowed) claim(e);
+      const nodes = !isDrag && isAllowed && this.#whole();
       if (!nodes) return;
       this.#publish(e, data, op, transfer.encode(nodes, op), () => {
         if (op !== 'cut' || !this.#allowsAll(spots, op)) return;
-        v.change((tx) => v.put(tx, { kind: 'delete', backward: false }));
+        v.change((tx) => v.put(tx, DEL));
       });
       return;
     }
     if (!transfer || !v.range || v.range.anchor.pos === v.range.focus.pos) {
       return;
     }
-    if (op !== 'drag') claim(e);
     const range = v.renderer.expandAtomic(v.range);
     const anchor = v.state.doc.anchor(range);
-    if (!this.#allowed(anchor, op === 'drag' ? 'copy' : op)) {
-      if (op === 'drag') claim(e);
-      return;
-    }
     const coverage = v.coverage(range);
-    const parts = coverage.filter((c) => c.copyPolicy === 'model');
-    if (!parts.length) {
-      if (op === 'drag') claim(e);
-      return;
-    }
+    const parts = this.#allowed(anchor, use)
+      ? coverage.filter((c) => c.copyPolicy === 'model')
+      : [];
+    // A drag that carries nothing does not start.
+    if (!isDrag || !parts.length) claim(e);
+    if (!parts.length) return;
     // Rows that are not drawn split the range, but only an excluded part leaves a gap in it.
     const whole = parts.length === coverage.length;
     const slice =
@@ -245,12 +225,12 @@ export class Transfers {
             const a = left ? { ...from, pos: from.pos + 1 } : from;
             const b = right ? { ...to, pos: to.pos - 1 } : to;
             if (a.pos < b.pos) {
-              v.put(tx, { kind: 'delete', backward: false }, span(a, b));
+              v.put(tx, DEL, span(a, b));
             }
           }
         });
       }
-      if (op === 'drag') {
+      if (isDrag) {
         drags.set(v.doc, {
           source: this,
           anchor,
@@ -307,7 +287,7 @@ export class Transfers {
         } else if (
           result === false ||
           (data.types
-            ? !Array.from(data.types).includes(type.toLowerCase())
+            ? ![...data.types].includes(type.toLowerCase())
             : data.getData(type) !== value)
         ) {
           end(false);
@@ -384,7 +364,7 @@ export class Transfers {
             original.anchor.root !== range.anchor.root
           ) {
             const content = fresh(sliceRange(tx.state, original));
-            v.put(tx, { kind: 'delete', backward: false }, original);
+            v.put(tx, DEL, original);
             const destination = single(tx.state.doc.locate(anchor));
             if (!destination) tx.refuse('drop-target');
             v.put(tx, { kind: 'paste', slice: content }, destination);
@@ -408,9 +388,7 @@ export class Transfers {
       if (committed && move && source && drag && !same) {
         const remove = source.#allowed(drag.anchor, 'move');
         if (remove) {
-          source.#view.change((tx) =>
-            source.#view.put(tx, { kind: 'delete', backward: false }, remove)
-          );
+          source.#view.change((tx) => source.#view.put(tx, DEL, remove));
         }
       }
     };
@@ -422,7 +400,7 @@ export class Transfers {
           mime.set(type, data.getData(type));
         }
       }
-      result = transfer.decode(mime, Array.from(data.files ?? []), anchor);
+      result = transfer.decode(mime, [...(data.files ?? [])], anchor);
     } catch {
       claim(e);
       return;

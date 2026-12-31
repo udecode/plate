@@ -13,39 +13,39 @@ export function setRuntimeStyle(
   }
 }
 
-function observeElementResize(
+const observeDom = <E>(
   el: Element,
-  callback: (entries: readonly ResizeObserverEntry[]) => void
-): () => void {
-  const Ctor =
-    el.ownerDocument?.defaultView?.ResizeObserver ??
-    (typeof ResizeObserver !== 'undefined' ? ResizeObserver : undefined);
+  key: 'MutationObserver' | 'ResizeObserver',
+  cb: (entries: E) => void,
+  opts?: MutationObserverInit
+): (() => void) => {
+  const Ctor = (el.ownerDocument?.defaultView?.[key] ??
+    globalThis[key]) as unknown as
+    | (new (fn: (entries: E) => void) => {
+        disconnect(): void;
+        observe(target: Element, options?: MutationObserverInit): void;
+      })
+    | undefined;
   if (!Ctor) return () => {};
-  const observer = new Ctor((entries) => callback(entries));
-  observer.observe(el);
+  const observer = new Ctor(cb);
+  observer.observe(el, opts);
   return () => observer.disconnect();
-}
+};
 
-export function subscribeEditableDomMutations(
+export const subscribeEditableDomMutations = (
   editable: HTMLElement,
   callback: (records: MutationRecord[]) => void,
   options?: MutationObserverInit
-): () => void {
-  const Ctor =
-    editable.ownerDocument?.defaultView?.MutationObserver ??
-    (typeof MutationObserver !== 'undefined' ? MutationObserver : undefined);
-  if (!Ctor) return () => {};
-  const observer = new Ctor((records) => callback(records));
-  observer.observe(
+): (() => void) =>
+  observeDom(
     editable,
+    'MutationObserver',
+    callback,
     options
       ? { attributes: true, ...options }
       : { characterData: true, childList: true, subtree: true }
   );
-  return () => observer.disconnect();
-}
 
-/** Reads a cloned DOM Range from Selection endpoints without invoking Selection.getRangeAt. */
 export function readSelectionRangeSafe(
   selection: globalThis.Selection | null
 ): globalThis.Range | null {
@@ -61,14 +61,11 @@ export function readSelectionRangeSafe(
       anchorNode === focusNode
         ? anchorOffset > focusOffset
         : Boolean(anchorNode.compareDocumentPosition(focusNode) & 2);
-    range.setStart(
-      backward ? focusNode : anchorNode,
-      backward ? focusOffset : anchorOffset
-    );
-    range.setEnd(
-      backward ? anchorNode : focusNode,
-      backward ? anchorOffset : focusOffset
-    );
+    const [sn, so, en, eo] = backward
+      ? [focusNode, focusOffset, anchorNode, anchorOffset]
+      : [anchorNode, anchorOffset, focusNode, focusOffset];
+    range.setStart(sn, so);
+    range.setEnd(en, eo);
     return range;
   } catch {
     return null;
@@ -104,14 +101,12 @@ export const createSharedPaginationResizeHandle = (
     },
     track: (el: Element) => {
       if (!cleanups.has(el)) {
-        cleanups.set(el, observeElementResize(el, onBatch));
+        cleanups.set(el, observeDom(el, 'ResizeObserver', onBatch));
       }
     },
     untrack: (el: Element) => {
-      const stop = cleanups.get(el);
-      if (!stop) return;
+      cleanups.get(el)?.();
       cleanups.delete(el);
-      stop();
     },
   };
 };
@@ -131,9 +126,8 @@ export const resolveZoomFromRect = (
   editable: HTMLElement,
   rect: DOMRect
 ): number => {
-  const w = editable.offsetWidth;
-  if (w <= 0) return 1;
-  const ratio = rect.width / w;
+  const ratio =
+    editable.offsetWidth > 0 ? rect.width / editable.offsetWidth : 1;
   return Number.isFinite(ratio) && ratio > 0.05 ? ratio : 1;
 };
 
@@ -142,20 +136,19 @@ export const resolveZoom = (editable: HTMLElement): number =>
     ? resolveZoomFromRect(editable, editable.getBoundingClientRect())
     : 1;
 
-export function getDirectBlockKey(el: HTMLElement, index: number): string {
-  const direct =
-    el.getAttribute('data-editor-node-key') ??
-    el.getAttribute('data-widget-key');
-  if (direct) return direct;
-  const nested = el.querySelector<HTMLElement>(
-    ':scope [data-editor-node="element"][data-editor-node-key], :scope [data-widget-key]'
-  );
-  return (
-    nested?.getAttribute('data-editor-node-key') ??
-    nested?.getAttribute('data-widget-key') ??
-    `idx:${index}`
-  );
-}
+const readBlockKey = (el: Element | null): string | null =>
+  el?.getAttribute('data-editor-node-key') ??
+  el?.getAttribute('data-widget-key') ??
+  null;
+
+export const getDirectBlockKey = (el: HTMLElement, index: number): string =>
+  readBlockKey(el) ??
+  readBlockKey(
+    el.querySelector(
+      ':scope [data-editor-node="element"][data-editor-node-key], :scope [data-widget-key]'
+    )
+  ) ??
+  `idx:${index}`;
 
 export function readBlockFlowHints(el: HTMLElement): BlockFlowHints {
   const target =
@@ -184,6 +177,38 @@ export const isVirtualSpacerElement = (el: Element): boolean =>
   el.hasAttribute('data-editor-viewport-spacer') ||
   el.hasAttribute('data-virtual-spacer');
 
+const isChunk = (el: Element): boolean => el.hasAttribute('data-editor-chunk');
+const hasChunks = (el: HTMLElement): boolean =>
+  Boolean(el.children[0] && isChunk(el.children[0]));
+
+export const countTopLevelBlocks = (el: HTMLElement): number => {
+  if (!hasChunks(el)) return el.children.length;
+  let total = 0;
+  for (const child of el.children) {
+    total += isChunk(child) ? child.children.length : 1;
+  }
+  return total;
+};
+
+export const getTopLevelBlockAt = (
+  el: HTMLElement,
+  index: number
+): Element | undefined => {
+  if (index < 0 || !hasChunks(el)) return el.children[index];
+  let rem = index;
+  for (const child of el.children) {
+    const count = isChunk(child) ? child.children.length : 1;
+    if (rem < count) return isChunk(child) ? child.children[rem] : child;
+    rem -= count;
+  }
+  return undefined;
+};
+
+const topLevelList = (el: HTMLElement): Element[] =>
+  hasChunks(el)
+    ? [...el.children].flatMap((c) => (isChunk(c) ? [...c.children] : [c]))
+    : [...el.children];
+
 export function collectDirectBlocks(
   editable: HTMLElement,
   _editor: Editor | null
@@ -195,7 +220,7 @@ export function collectDirectBlocks(
   const elements: HTMLElement[] = [];
   const keys: string[] = [];
   const blockByKey = new Map<string, HTMLElement>();
-  for (const child of editable.children) {
+  for (const child of topLevelList(editable)) {
     if (
       !(child instanceof HTMLElement) ||
       child.hasAttribute('data-editor-root-chrome-ignore') ||
@@ -222,40 +247,37 @@ export function findOwnedTable(blockEl: HTMLElement): HTMLTableElement | null {
   if (closestEditor && closestEditor !== blockEl.closest('[data-editor]')) {
     return null;
   }
-  const blockKey =
-    blockEl.getAttribute('data-editor-node-key') ??
-    blockEl.getAttribute('data-widget-key');
+  const blockKey = readBlockKey(blockEl);
   const blockNodeType = blockEl.getAttribute('data-node-type');
   const blockIsTableHost =
     blockNodeType === 'table' ||
     (blockNodeType === null &&
       (blockEl.getAttribute('data-editor-widget') === 'element' ||
         blockEl.hasAttribute('data-editor-widget-host')));
-
-  let cur: HTMLElement | null = table;
   let seenTableElement = false;
-  while (cur && cur !== blockEl) {
+  for (
+    let cur: HTMLElement | null = table;
+    cur && cur !== blockEl;
+    cur = cur.parentElement
+  ) {
     if (
-      !cur.hasAttribute('data-editor-widget-host') &&
-      !cur.hasAttribute('data-widget-portal') &&
-      !cur.hasAttribute('data-widget-content') &&
-      (cur.getAttribute('data-editor-node') === 'element' ||
-        cur.getAttribute('data-editor-widget') === 'element')
+      cur.hasAttribute('data-editor-widget-host') ||
+      cur.hasAttribute('data-widget-portal') ||
+      cur.hasAttribute('data-widget-content') ||
+      (cur.getAttribute('data-editor-node') !== 'element' &&
+        cur.getAttribute('data-editor-widget') !== 'element')
     ) {
-      const curKey =
-        cur.getAttribute('data-editor-node-key') ??
-        cur.getAttribute('data-widget-key');
-      if (!(blockKey && curKey && curKey === blockKey)) {
-        if (
-          seenTableElement &&
-          !(blockIsTableHost && cur.getAttribute('data-node-type') === 'table')
-        ) {
-          return null;
-        }
-        seenTableElement = true;
-      }
+      continue;
     }
-    cur = cur.parentElement;
+    const curKey = readBlockKey(cur);
+    if (blockKey && curKey && curKey === blockKey) continue;
+    if (
+      seenTableElement &&
+      !(blockIsTableHost && cur.getAttribute('data-node-type') === 'table')
+    ) {
+      return null;
+    }
+    seenTableElement = true;
   }
   return seenTableElement &&
     !blockIsTableHost &&
@@ -270,62 +292,37 @@ export const readBreakMarginSignature = (
 ): string =>
   `${el.style.marginTop}|${el.className}|${el.tagName}|${prevEl?.style.marginBottom ?? ''}|${prevEl?.className ?? ''}|${prevEl?.tagName ?? ''}`;
 
-const EDITABLE_PAGED_ATTRS = [
-  'data-editor-paged',
-  'data-editor-paged-id',
-  'data-editor-paged-placer',
-  'data-editor-col-width',
-  'data-editor-pagination-measuring',
-];
-const CHILD_PAGED_ATTRS = [
-  'data-editor-page-gap',
-  'data-editor-page-col',
-  'data-editor-page-section',
-  'data-editor-page-cut',
-  'data-editor-page-cut-measuring',
-];
-const CUT_ATTRS = [
-  'data-editor-page-cut',
-  'data-editor-page-cut-measuring',
-  'data-editor-child-gap',
-  'data-editor-table-cell-cut',
-];
+const removeProps = (el: HTMLElement, attrs: string, vars: string) => {
+  for (const attr of attrs.split(' ')) if (attr) el.removeAttribute(attr);
+  for (const prop of vars.split(' ')) if (prop) el.style.removeProperty(prop);
+};
 
 export function clearEditablePaginationAttrs(editable: HTMLElement): void {
-  for (const attr of EDITABLE_PAGED_ATTRS) editable.removeAttribute(attr);
-  setRuntimeStyle(editable, 'pagination', {
-    '--editor-col-width-default': null,
-  });
-  for (const child of Array.from(editable.children)) {
+  removeProps(
+    editable,
+    'data-editor-paged data-editor-paged-id data-editor-paged-placer data-editor-col-width data-editor-pagination-measuring',
+    '--editor-col-width-default'
+  );
+  for (const child of topLevelList(editable)) {
     if (!(child instanceof HTMLElement)) continue;
     if (child.getAttribute('data-editor-paged-spacer') === 'true') {
       child.remove();
       continue;
     }
-    for (const attr of CHILD_PAGED_ATTRS) child.removeAttribute(attr);
-    setRuntimeStyle(child, 'pagination', {
-      '--editor-col-left': null,
-      '--editor-col-top': null,
-      '--editor-col-width': null,
-      '--editor-cut-h': null,
-      '--editor-cut-poly': null,
-      '--editor-page-gap': null,
-    });
+    removeProps(
+      child,
+      'data-editor-page-gap data-editor-page-col data-editor-page-section data-editor-page-cut data-editor-page-cut-measuring',
+      '--editor-col-left --editor-col-top --editor-col-width --editor-cut-h --editor-cut-poly --editor-page-gap'
+    );
   }
   for (const cutEl of editable.querySelectorAll<HTMLElement>(
-    '[data-editor-page-cut], [data-editor-child-gap="true"], [data-editor-table-cell-cut="true"]'
+    '[data-editor-page-cut], [data-editor-child-gap="true"], [data-editor-table-cell-cut="true"], [data-editor-page-placed-insertion="true"]'
   )) {
-    for (const attr of CUT_ATTRS) cutEl.removeAttribute(attr);
-    setRuntimeStyle(cutEl, 'pagination', {
-      '--editor-child-gap': null,
-      '--editor-cut-h': null,
-      '--editor-cut-poly': null,
-    });
-  }
-  for (const el of editable.querySelectorAll<HTMLElement>(
-    '[data-editor-page-placed-insertion="true"]'
-  )) {
-    el.removeAttribute('data-editor-page-placed-insertion');
+    removeProps(
+      cutEl,
+      'data-editor-page-cut data-editor-page-cut-measuring data-editor-child-gap data-editor-table-cell-cut data-editor-page-placed-insertion',
+      '--editor-child-gap --editor-cut-h --editor-cut-poly'
+    );
   }
 }
 
@@ -339,9 +336,11 @@ export function findPaginationScrollContainer(
     cur && cur !== el.ownerDocument.documentElement;
     cur = cur.parentElement
   ) {
-    if (!cur.hasAttribute('data-editor-pagination-shell')) {
-      const oy = win.getComputedStyle(cur).overflowY;
-      if (oy === 'auto' || oy === 'scroll' || oy === 'overlay') return cur;
+    if (
+      !cur.hasAttribute('data-editor-pagination-shell') &&
+      /^(auto|scroll|overlay)$/.test(win.getComputedStyle(cur).overflowY)
+    ) {
+      return cur;
     }
   }
   return null;
@@ -352,10 +351,10 @@ export function readPaginationScrollMetrics(
   scroller: HTMLElement | null
 ): ScrollWindowMetrics {
   const doc = editable.ownerDocument;
-  const win = doc.defaultView;
   const editableRect = editable.getBoundingClientRect();
   const zoom = resolveZoomFromRect(editable, editableRect);
-  const winH = win?.innerHeight || doc.documentElement?.clientHeight || 900;
+  const winH =
+    doc.defaultView?.innerHeight || doc.documentElement?.clientHeight || 900;
   if (!scroller) {
     return {
       scrollTop: Math.max(0, -editableRect.top / zoom),
@@ -363,13 +362,10 @@ export function readPaginationScrollMetrics(
     };
   }
   const scrollerRect = scroller.getBoundingClientRect();
-  const scrollerZoom = resolveZoomFromRect(scroller, scrollerRect);
   const scrollerVh =
     scroller.clientHeight > 0
-      ? scroller.clientHeight * scrollerZoom
-      : scrollerRect.height > 0
-        ? scrollerRect.height
-        : winH;
+      ? scroller.clientHeight * resolveZoomFromRect(scroller, scrollerRect)
+      : scrollerRect.height || winH;
   return {
     scrollTop: Math.max(
       0,
@@ -383,17 +379,15 @@ export function findEditableInside(
   surface: HTMLDivElement | null,
   editor: Editor | null
 ): HTMLElement | null {
-  if (surface) {
-    for (const c of surface.querySelectorAll<HTMLElement>(
-      '[data-editor="true"], [contenteditable="true"]'
-    )) {
-      if (c.closest('[data-editor-page-breaks="true"]') === null) return c;
-    }
+  const ok = (el: unknown): el is HTMLElement =>
+    typeof HTMLElement !== 'undefined' &&
+    el instanceof HTMLElement &&
+    el.closest('[data-editor-page-breaks="true"]') === null;
+  for (const c of surface?.querySelectorAll(
+    '[data-editor="true"], [contenteditable="true"]'
+  ) ?? []) {
+    if (ok(c)) return c;
   }
   const fromApi = editor ? getEditableElement(editor) : undefined;
-  return typeof HTMLElement !== 'undefined' &&
-    fromApi instanceof HTMLElement &&
-    fromApi.closest('[data-editor-page-breaks="true"]') === null
-    ? fromApi
-    : null;
+  return ok(fromApi) ? fromApi : null;
 }

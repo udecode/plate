@@ -2,7 +2,7 @@ import type { Point, Span, Transaction } from '../../model';
 import { textblockAt } from '../../model/slice';
 import type { InputIntent } from '../../view/types';
 import { cursor, finish, put } from './dom';
-import { block, ordered, point, sameBlock, span } from './edit';
+import { block, DEL, ordered, point, sameBlock, span } from './edit';
 import { selection, writeSelection } from './geometry';
 import type { View } from './index';
 import type { Line } from './rows';
@@ -10,7 +10,7 @@ import type { Line } from './rows';
 /** The key that a command handled. Its release can reach another view, because an undo can move focus. */
 let handledKey = '';
 const wordsIn = new Intl.Segmenter(undefined, { granularity: 'word' });
-function claim(event: Event) {
+export function claim(event: Event) {
   // native-override: A model command already consumed this gesture.
   if (!event.defaultPrevented) event.preventDefault();
 }
@@ -66,168 +66,132 @@ export class Input {
   readonly #view: View;
   constructor(view: View) {
     this.#view = view;
-    const { host, signal, win } = view;
+    const { host, win } = view;
     this.#observer = new win.MutationObserver((records) => this.#read(records));
     this.#watch();
-    host.addEventListener(
-      'compositionstart',
-      (e) => {
-        if (!view.owns(e) || view.readOnly) return;
-        globalThis.clearTimeout(this.#ending);
-        this.#ending = undefined;
-        if (this.composing) return;
-        this.#relocated = false;
-        this.#finalText = '';
-        this.#start = null;
-        this.#over = undefined;
-        if (!view.isWhole) {
-          view.flush();
-          this.boundary();
-          const { range } = view;
-          // The page can only write over a range inside one text.
-          if (
-            range &&
-            (!sameBlock(view.state.doc, range) ||
-              view.state.doc.slice(ordered(range)).value.children.length > 1)
-          ) {
-            if (/android/i.test(view.win.navigator.userAgent)) {
-              // An Android keyboard loses its text when the page changes under it, so the edit waits for the end.
-              this.#relocated = true;
-            } else this.#put({ kind: 'delete', backward: false }, range);
-            const { focusNode = null, focusOffset = 0 } = selection(host) ?? {};
-            this.#start = focusNode && [focusNode, focusOffset];
-          }
+    view.on('compositionstart', () => {
+      if (view.readOnly) return;
+      this.#wait();
+      if (this.composing) return;
+      this.#relocated = false;
+      this.#finalText = '';
+      this.#start = null;
+      this.#over = undefined;
+      if (!view.isWhole) {
+        view.flush();
+        this.boundary();
+        const { range } = view;
+        // The page can only write over a range inside one text.
+        if (
+          range &&
+          (!sameBlock(view.state.doc, range) ||
+            view.state.doc.slice(ordered(range)).value.children.length > 1)
+        ) {
+          if (/android/i.test(view.win.navigator.userAgent)) {
+            // An Android keyboard loses its text when the page changes under it, so the edit waits for the end.
+            this.#relocated = true;
+          } else this.#put(DEL, range);
+          const { focusNode = null, focusOffset = 0 } = selection(host) ?? {};
+          this.#start = focusNode && [focusNode, focusOffset];
         }
-        this.composing = true;
-        view.notify();
-      },
-      { signal }
-    );
-    host.addEventListener(
-      'compositionend',
-      (e) => {
-        if (!view.owns(e)) return;
-        this.#finalText = e.data || this.#finalText;
-        const finalText = this.#finalText;
-        // The browser wrote into a node that moved or never held text, so the text is inserted as if typed.
-        if (this.#relocated || (this.composing && view.isWhole)) {
-          this.cancel();
-          view.decorate();
-          if (finalText && !(view.isWhole && view.isSet)) {
-            this.#put({ kind: 'insert', text: finalText });
-          }
-          return;
-        }
-        if (e.data ? this.changed || view.isBehind : !this.changed) {
-          this.finish();
-          return;
-        }
-        // Korean syllables can restart in the same task while the IME still owns the leaf.
-        this.#ending = globalThis.setTimeout(() => this.finish(), 0);
-      },
-      { signal }
-    );
-    host.addEventListener(
-      'compositioncancel',
-      (e) => {
-        if (!view.owns(e)) return;
+      }
+      this.composing = true;
+      view.notify();
+    });
+    view.on('compositionend', (e) => {
+      this.#finalText = e.data || this.#finalText;
+      const finalText = this.#finalText;
+      // The browser wrote into a node that moved or never held text, so the text is inserted as if typed.
+      if (this.#relocated || (this.composing && view.isWhole)) {
         this.cancel();
         view.decorate();
-      },
-      { signal }
-    );
-    host.addEventListener('keydown', (e) => this.key(e), { signal });
-    host.addEventListener(
-      'keyup',
-      (e) => {
-        if (!view.owns(e) || this.composing) return;
-        if (
-          !handledKey &&
-          (e.ctrlKey || e.metaKey) &&
-          /^(z|y)$/i.test(e.key) &&
-          view.intent(e)
-        ) {
-          claim(e);
+        if (finalText && !(view.isWhole && view.isSet)) {
+          this.#put({ kind: 'insert', text: finalText });
         }
-        handledKey = '';
-        view.flush();
-      },
-      { signal }
-    );
-    host.addEventListener('beforeinput', (e) => this.#before(e), { signal });
-    host.addEventListener(
-      'input',
-      (e) => {
-        if (!view.owns(e)) return;
-        if (
-          !host.firstChild &&
-          !this.composing &&
-          !this.#suppress &&
-          e instanceof win.InputEvent &&
-          e.inputType === 'deleteContentBackward'
-        ) {
-          this.#discard();
-          this.#put({ kind: 'delete', backward: true });
-          view.decorate();
-          return;
-        }
-        if (this.#suppress) {
-          this.#suppress = false;
-          this.#discard();
-          view.decorate();
-        } else {
-          this.drain();
-          this.#correct(e);
-        }
-      },
-      { signal }
-    );
+        return;
+      }
+      if (e.data ? this.changed || view.isBehind : !this.changed) {
+        this.finish();
+        return;
+      }
+      // Korean syllables can restart in the same task while the IME still owns the leaf.
+      this.#ending = globalThis.setTimeout(() => this.finish(), 0);
+    });
+    view.on('compositioncancel', () => {
+      this.cancel();
+      view.decorate();
+    });
+    view.on('keydown', (e) => this.key(e));
+    view.on('keyup', (e) => {
+      if (this.composing) return;
+      if (
+        !handledKey &&
+        (e.ctrlKey || e.metaKey) &&
+        /^(z|y)$/i.test(e.key) &&
+        view.intent(e)
+      ) {
+        claim(e);
+      }
+      handledKey = '';
+      view.flush();
+    });
+    view.on('beforeinput', (e) => this.#before(e));
+    view.on('input', (e) => {
+      if (
+        !host.firstChild &&
+        !this.composing &&
+        !this.#suppress &&
+        e instanceof win.InputEvent &&
+        e.inputType === 'deleteContentBackward'
+      ) {
+        this.#discard();
+        this.#put({ kind: 'delete', backward: true });
+        view.decorate();
+        return;
+      }
+      if (this.#suppress) {
+        this.#suppress = false;
+        this.#discard();
+        view.decorate();
+      } else {
+        this.drain();
+        this.#correct(e);
+      }
+    });
     for (const name of [
       'pointerdown',
       'pointermove',
       'pointerup',
       'pointercancel',
     ] as const) {
-      host.addEventListener(
-        name,
-        (e) => {
-          if (!view.owns(e) || (name === 'pointermove' && !e.buttons)) return;
-          if (name === 'pointerup' && e.pointerType === 'touch') {
-            view.touchReleased = true;
+      view.on(name, (e) => {
+        const isDown = name === 'pointerdown';
+        const isUp = name === 'pointerup';
+        const isMove = name === 'pointermove';
+        const isTouch = e.pointerType === 'touch';
+        if (isMove && !e.buttons) return;
+        if (isUp && isTouch) view.touchReleased = true;
+        if (isDown) {
+          view.touchReleased = false;
+          this.finish();
+        }
+        view.flush(isUp);
+        if (!isMove) {
+          if (isDown && !e.shiftKey) view.pressed = null;
+          else delete view.pressed;
+          view.touching = isDown && isTouch;
+        }
+        const taken = e.defaultPrevented;
+        if (view.intent(e, view.hit(e.clientX, e.clientY))) {
+          claim(e);
+          if (!taken && isDown && e.isPrimary && e.buttons && e.isTrusted) {
+            host.setPointerCapture(e.pointerId);
           }
-          if (name === 'pointerdown') {
-            view.touchReleased = false;
-            this.finish();
-          }
-          view.flush(name === 'pointerup');
-          if (name !== 'pointermove') {
-            const isDown = name === 'pointerdown';
-            if (isDown && !e.shiftKey) view.pressed = null;
-            else delete view.pressed;
-            view.touching = isDown && e.pointerType === 'touch';
-          }
-          const taken = e.defaultPrevented;
-          if (view.intent(e, view.hit(e.clientX, e.clientY))) {
-            claim(e);
-            if (
-              !taken &&
-              name === 'pointerdown' &&
-              e.isPrimary &&
-              e.buttons &&
-              e.isTrusted
-            ) {
-              host.setPointerCapture(e.pointerId);
-            }
-          }
-          if (
-            (name === 'pointercancel' || name === 'pointerup') &&
-            host.hasPointerCapture(e.pointerId)
-          ) {
-            host.releasePointerCapture(e.pointerId);
-          }
-        },
-        { signal }
-      );
+        }
+        if (!isMove && !isDown && host.hasPointerCapture(e.pointerId)) {
+          host.releasePointerCapture(e.pointerId);
+        }
+      });
     }
   }
   /** Chromium counts from the text before the composition, so its caret can miss the end. */
@@ -294,8 +258,7 @@ export class Input {
   }
   cancel() {
     this.#relocated = false;
-    globalThis.clearTimeout(this.#ending);
-    this.#ending = undefined;
+    this.#wait();
     this.silent(() => {
       for (const restore of this.#restores.splice(0)) restore();
     });
@@ -310,9 +273,13 @@ export class Input {
   settle() {
     if (this.#ending !== undefined) this.finish();
   }
-  finish() {
+  /** Drops the end of a composition that was going to come by itself. */
+  #wait() {
     globalThis.clearTimeout(this.#ending);
     this.#ending = undefined;
+  }
+  finish() {
+    this.#wait();
     if (!this.composing) return;
     this.drain();
     this.composing = false;
@@ -346,15 +313,14 @@ export class Input {
       if (
         (target === host &&
           (this.#view.hooks.viewport || !removedNodes.length)) ||
-        !host.contains(target) ||
-        this.#view.foreign(target)
+        !this.#view.has(target)
       ) {
         continue;
       }
       const line = renderer.lineOf(target);
       if (line) {
         if (!broken) this.#touched.add(line);
-      } else if (renderer.isInPortal(target)) continue;
+      } else if (renderer.up(target, renderer.portals)) continue;
       dirty = true;
     }
     if (this.composing || !dirty) return;
@@ -371,7 +337,7 @@ export class Input {
     const [first] = pieces;
     if (first && pieces.length > 1) {
       for (const part of [...pieces].reverse()) {
-        view.put(tx, { kind: 'delete', backward: false }, part);
+        view.put(tx, DEL, part);
       }
       return span(first.anchor);
     }
@@ -414,7 +380,7 @@ export class Input {
             const now = view.isBehind ? this.#follow(tx, at) : at;
             if (text) view.put(tx, { kind: 'insert', text }, now);
             else if (now.anchor.pos !== now.focus.pos) {
-              view.put(tx, { kind: 'delete', backward: false }, now);
+              view.put(tx, DEL, now);
             }
           }
         }, this.#history);
@@ -424,19 +390,14 @@ export class Input {
       this.#reading = false;
     }
   }
-  key(e: KeyboardEvent, fromDocument = false) {
+  key(e: KeyboardEvent) {
     const v = this.#view;
-    if (!fromDocument && !v.owns(e)) return;
-    if (
+    const isIme =
       e.defaultPrevented ||
       e.isComposing ||
-      Reflect.get(e, 'keyCode') === 229
-    ) {
-      v.intent(e);
-      return;
-    }
-    this.settle();
-    if (this.composing) {
+      (e as { keyCode?: number }).keyCode === 229;
+    if (!isIme) this.settle();
+    if (isIme || this.composing) {
       v.intent(e);
       return;
     }
@@ -460,27 +421,20 @@ export class Input {
     }
     if (!range || !/^(Arrow|Page|Home|End)/.test(key)) return;
     this.boundary();
-    if (
-      (e.altKey || e.ctrlKey) &&
-      (key === 'ArrowLeft' || key === 'ArrowRight') &&
-      this.#word(range, key === 'ArrowRight', e.shiftKey)
-    ) {
-      claim(e);
-      return;
-    }
-    const dir = key === 'ArrowLeft' ? -1 : key === 'ArrowRight' ? 1 : 0;
-    for (const d of v.renderer.folds) {
-      if (
-        dir &&
-        (dir === 1 ? d.range.anchor : d.range.focus).pos === range.focus.pos
-      ) {
-        const dest = !d.atomic
-          ? point(range.focus.pos + dir, v.root)
-          : dir === 1
-            ? d.range.focus
-            : d.range.anchor;
-        v.choose(e.shiftKey ? span(range.anchor, dest) : span(dest));
+    const isRight = key === 'ArrowRight';
+    if (isRight || key === 'ArrowLeft') {
+      const { pos } = range.focus;
+      const fold = v.renderer.folds.find(
+        (d) => (isRight ? d.range.anchor : d.range.focus).pos === pos
+      );
+      const dest =
+        ((e.altKey || e.ctrlKey) && this.#word(range.focus, isRight)) ||
+        (fold?.atomic
+          ? fold.range[isRight ? 'focus' : 'anchor']
+          : fold && point(pos + (isRight ? 1 : -1), root));
+      if (dest) {
         claim(e);
+        v.choose(e.shiftKey ? span(range.anchor, dest) : span(dest));
         return;
       }
     }
@@ -529,28 +483,24 @@ export class Input {
     }
     return false;
   }
-  #word(range: Span, right: boolean, extend: boolean) {
-    const v = this.#view;
-    const line = v.renderer.lineAt(range.focus);
-    if (!line) return false;
-    const offset = range.focus.pos - line.start;
+  /** The end of the word next to a place, on one side. */
+  #word(at: Point, right: boolean) {
+    const line = this.#view.renderer.lineAt(at);
+    if (!line) return null;
+    const offset = at.pos - line.start;
     const near =
-      (right ? line.text[offset] : line.text[offset - 1]) ??
-      line.text[offset] ??
-      '';
+      line.text[right ? offset : offset - 1] ?? line.text[offset] ?? '';
     const forward = right !== /[\u0590-\u08FF]/.test(near);
     const words = [...wordsIn.segment(line.text)].filter((s) => s.isWordLike);
     const word = forward
       ? words.find((s) => s.index + s.segment.length > offset)
-      : words.reverse().find((s) => s.index < offset);
-    if (!word) return false;
-    const dest = point(
+      : words.findLast((s) => s.index < offset);
+    if (!word) return null;
+    return point(
       line.start + word.index + (forward ? word.segment.length : 0),
-      v.root,
+      at.root,
       forward ? -1 : 1
     );
-    v.choose(extend ? span(range.anchor, dest) : span(dest));
-    return true;
   }
   /** What an edit replaces. At a caret that can be the word before it. */
   #target(e: InputEvent) {
@@ -569,10 +519,10 @@ export class Input {
   #before(e: InputEvent) {
     const v = this.#view;
     const { renderer } = v;
-    if (!v.owns(e)) return;
+    const type = e.inputType;
     this.#suppress = false;
     this.#asked = true;
-    if (e.inputType === 'insertFromComposition' && e.data) {
+    if (type === 'insertFromComposition' && e.data) {
       this.#finalText = e.data;
     }
     if (this.composing && this.#over === undefined) {
@@ -582,22 +532,22 @@ export class Input {
     }
     if (this.#over) this.#finalText = e.data ?? '';
     // Chromium blanks an input type that it does not know.
-    const blank = !e.inputType && !!e.data;
+    const blank = !type && !!e.data;
     if (
       e.isComposing ||
-      ((blank || e.inputType.includes('Composition')) &&
+      ((blank || type.includes('Composition')) &&
         this.composing &&
         this.#ending === undefined)
     ) {
       return;
     }
-    if (e.inputType === 'insertFromPaste' && this.composing) {
+    if (type === 'insertFromPaste' && this.composing) {
       claim(e);
       return;
     }
     this.finish();
     if (
-      e.inputType === 'insertFromComposition' ||
+      type === 'insertFromComposition' ||
       (blank && e.data === this.#finalText)
     ) {
       // The composition already wrote this text.
@@ -609,7 +559,6 @@ export class Input {
       if (e.cancelable) claim(e);
       else this.#suppress = true;
     };
-    const type = e.inputType;
     if (!v.readOnly && !v.state.selection && v.range && type === 'insertText') {
       v.choose(v.range);
     }

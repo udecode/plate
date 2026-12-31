@@ -96,9 +96,10 @@ const addToLine = (kids: Descendant[], kid: Descendant): void => {
   } else kids.push(kid);
 };
 const isHidden = (el: Element, tag: string) =>
-  el.hasAttribute('data-editor-prevent-deserialization') ||
-  el.hasAttribute('data-editor-spacer') ||
-  (tag === 'input' && el.getAttribute('type')?.toLowerCase() === 'checkbox');
+  el.hasAttributes() &&
+  (el.hasAttribute('data-editor-prevent-deserialization') ||
+    el.hasAttribute('data-editor-spacer') ||
+    (tag === 'input' && el.getAttribute('type')?.toLowerCase() === 'checkbox'));
 const sideOf = ({ indent, indentEnd, indentStart }: Own): Own | undefined =>
   indent || indentEnd || indentStart
     ? {
@@ -177,6 +178,8 @@ export const readHtmlContent = (
   const known = codecs?.reads ? codecs.known : COMMON_KEYS;
   const hasList = known.has('list');
   const isGoogleDocs = /docs-internal-guid/i.test(source);
+  const hasAppleSpace = isSlice && source.includes('Apple-converted-space');
+  const hasAppleNewline = source.includes('Apple-interchange-newline');
   const roots: Record<string, Descendant[]> = {};
   let hasLost = false;
   let hasBlocksFn: (el: Element) => boolean = () => false;
@@ -891,36 +894,45 @@ export const readHtmlContent = (
       'p',
       (el, tag, scope) => {
         if (hasList && isStray(el)) return;
-        const css = cssOf(el);
-        const list = hasList ? listPropsOf(el, scope) : null;
-        if (known.has('codeBlock') && isCodeElement(el, css)) {
+        const hasAttrs = el.hasAttributes();
+        const css = hasAttrs ? cssOf(el) : undefined;
+        const list = hasList && hasAttrs ? listPropsOf(el, scope) : null;
+        if (hasAttrs && known.has('codeBlock') && isCodeElement(el, css)) {
           addCode(el, list);
           return;
         }
-        reportUnknown(el, tag);
-        const isCode = MONOSPACE.test(css['font-family']?.trim() ?? '');
-        const inner = styled(
-          el,
-          tag,
-          { ...scope, isCode, isRaw: scope.isPre || isCode },
-          true
-        );
+        if (hasAttrs) reportUnknown(el, tag);
+        const isCode =
+          hasAttrs && MONOSPACE.test(css?.['font-family']?.trim() ?? '');
+        const pScope =
+          isCode === scope.isCode && (scope.isPre || isCode) === scope.isRaw
+            ? scope
+            : { ...scope, isCode, isRaw: scope.isPre || isCode };
+        const inner = styled(el, tag, pScope, true);
         if (out.isInText) {
           transparent(el, tag, inner);
           return;
         }
         const shade = scope.marks.backgroundColor;
+        const hasShade =
+          known.has('paragraphShading') &&
+          isString(shade) &&
+          !(isClipboard && canvasWhite(shade));
+        if (!hasAttrs && !hasShade && !codecs?.hasReaders) {
+          out.open(paragraph(), () => walk(el, inner), paragraph);
+          return;
+        }
         const own = {
-          ...(known.has('paragraphShading') &&
-            isString(shade) &&
-            !(isClipboard && canvasWhite(shade)) && {
-              paragraphShading: shade,
-            }),
+          ...(hasShade && {
+            paragraphShading: shade,
+          }),
           ...propsOf(el, tag, scope, list?.indent === undefined),
         };
+        const side = sideOf(own);
+        const childScope = side ? { ...inner, side } : inner;
         out.open(
           { ...own, ...list, ...paragraph() },
-          () => walk(el, { ...inner, side: sideOf(own) }),
+          () => walk(el, childScope),
           () => ({ ...own, ...paragraph() })
         );
       },
@@ -951,10 +963,20 @@ export const readHtmlContent = (
           out.box(paragraph, () => walk(caption, entered(caption, scope)));
         }
         const hasCellType = codecs?.hasTableTypes ?? true;
+        const cellApart = apart(scope);
+        const bareCellScope: RuleScope = {
+          ...cellApart,
+          isCode: false,
+          isRaw: cellApart.isPre,
+          marks: without(cellApart.marks as Own, 'backgroundColor'),
+        };
         const tableNode = readHtmlTable(el, {
           cellTypeOf: (isH) => (hasCellType ? 'tableCell' : isH ? 'th' : 'td'),
           contentOf: (cell) => {
-            const inner = entered(cell, apart(scope));
+            if (!cell.hasAttributes() && !codecs?.hasReaders) {
+              return blocksOf(() => walk(cell, bareCellScope));
+            }
+            const inner = entered(cell, cellApart);
             const { marks, ...rest } = styled(
               cell,
               tagOf(cell),
@@ -996,12 +1018,15 @@ export const readHtmlContent = (
 
   const readElement: Rule = (el, tag, outer) => {
     if (tag === 'br') {
-      if (!hasClass(el, 'Apple-interchange-newline')) out.br(outer.marks);
+      if (!hasAppleNewline || !hasClass(el, 'Apple-interchange-newline')) {
+        out.br(outer.marks);
+      }
       return;
     }
     if (isHidden(el, tag)) return;
     if (
-      isSlice &&
+      hasAppleSpace &&
+      el.hasAttributes() &&
       hasClass(el, 'Apple-converted-space') &&
       el.textContent === '\u00A0'
     ) {

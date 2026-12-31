@@ -1881,22 +1881,28 @@ const resolveDraggableAtPoint = (
     return null;
   }
 
-  const directChildren = editable.children;
-  const hit = findBoxAtY(
-    directChildren.length,
-    (index) => {
-      const child = directChildren[index];
+  const findChildBoxAtY = (children: HTMLCollection) =>
+    findBoxAtY(
+      children.length,
+      (index) => {
+        const child = children[index];
 
-      if (!(child instanceof HTMLElement)) return null;
+        if (!(child instanceof HTMLElement)) return null;
 
-      const rect = child.getBoundingClientRect();
+        const rect = child.getBoundingClientRect();
 
-      if (rect.width === 0 && rect.height === 0) return null;
+        if (rect.width === 0 && rect.height === 0) return null;
 
-      return { item: child, rect };
-    },
-    clientY
-  );
+        return { item: child, rect };
+      },
+      clientY
+    );
+
+  let hit = findChildBoxAtY(editable.children);
+
+  if (hit?.item.hasAttribute('data-editor-chunk')) {
+    hit = findChildBoxAtY(hit.item.children);
+  }
 
   if (!hit) return null;
 

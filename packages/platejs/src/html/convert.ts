@@ -116,14 +116,22 @@ const fitContent = (
   report: (d: T.HtmlDiagnostic) => void
 ): HtmlContent => {
   let root = 'main';
-  const fitNodes = (
-    given: readonly C.NodeJSON[],
-    path: number[] = []
-  ): readonly C.NodeJSON[] =>
-    given.map((node, i) => {
-      const nextPath = [...path, i];
+  const path: number[] = [];
+  const fitNodes = (given: readonly C.NodeJSON[]): readonly C.NodeJSON[] => {
+    let out: C.NodeJSON[] | null = null;
+    for (let i = 0; i < given.length; i += 1) {
+      const node = given[i];
+      if (!node) continue;
+      path.push(i);
       let fitted = node;
-      if (Object.keys(node).length > 1) {
+      let keyCount = 0;
+      for (const key in node) {
+        if (Object.hasOwn(node, key)) {
+          keyCount += 1;
+          if (keyCount > 1) break;
+        }
+      }
+      if (keyCount > 1) {
         const bad = schema.invalid(schema, node);
         if (bad.length > 0) {
           const own: Record<string, C.Json | undefined> = { ...node };
@@ -145,7 +153,7 @@ const fitContent = (
               impact: 'lossy',
               kind: 'attribute',
               message: `HTML omitted property "${property}" on "${C.isElementNode(node) ? node.type : 'text'}": the schema does not allow it.`,
-              model: { path: nextPath, property, root },
+              model: { path: [...path], property, root },
               owner: property,
               phase: 'parse',
               severity: 'warning',
@@ -154,19 +162,36 @@ const fitContent = (
           if (mutated) fitted = own as unknown as C.NodeJSON;
         }
       }
-      if (!C.isElementNode(fitted)) return fitted;
-      const children = fitNodes(fitted.children, nextPath);
-      return fitted === node && children === fitted.children
-        ? node
-        : { ...fitted, children };
-    });
+      let next = fitted;
+      if (C.isElementNode(fitted)) {
+        const children = fitNodes(fitted.children);
+        if (fitted !== node || children !== fitted.children) {
+          next = { ...fitted, children };
+        }
+      }
+      path.pop();
+      if (next !== node) {
+        out ??= given.slice(0, i);
+        out.push(next);
+      } else if (out) {
+        out.push(node);
+      }
+    }
+    return out ?? given;
+  };
   const top = fitNodes(nodes);
-  const others: Record<string, readonly C.NodeJSON[]> = {};
-  for (const [name, content] of Object.entries(roots)) {
-    root = name;
-    others[name] = fitNodes(content);
+  let others: Record<string, readonly C.NodeJSON[]> = roots;
+  const rootEntries = Object.entries(roots);
+  if (rootEntries.length > 0) {
+    others = {};
+    for (const [name, content] of rootEntries) {
+      root = name;
+      others[name] = fitNodes(content);
+    }
   }
-  return { ...rest, nodes: top, roots: others };
+  return top === nodes && others === roots
+    ? { nodes, roots, ...rest }
+    : { ...rest, nodes: top, roots: others };
 };
 
 export const readHtml = (
@@ -202,7 +227,7 @@ export const readHtml = (
   if (clipboard) prepareNotionClipboardHtml(root, clipboard);
   const report = (loss: HtmlLoss) =>
     diagnostics.push(lossDiag(loss, lossPolicy));
-  if (codecs && prepare(codecs, root, report)) tree.sanitize();
+  if (codecs?.hasPrepare && prepare(codecs, root, report)) tree.sanitize();
   try {
     const read = readHtmlContent(root, {
       codecs,

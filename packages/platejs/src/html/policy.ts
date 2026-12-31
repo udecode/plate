@@ -10,6 +10,7 @@ import {
   MATHML_ELEMENTS,
   MATHML_FIRST_CHILD_DRAWN,
   real,
+  realParsed,
   templateContent,
 } from './engine/dom';
 import type {
@@ -43,12 +44,21 @@ export const sanitizeHtmlDom = (
     admitsMathml = false,
     allowUploadBlobs = false,
     base = root,
+    trustedDom = false,
   }: Readonly<{
     admitsMathml?: boolean;
     allowUploadBlobs?: boolean;
     base?: Element;
+    trustedDom?: boolean | 'no-form';
   }> = {}
 ): void => {
+  const safe =
+    trustedDom === 'no-form'
+      ? <T extends Node>(n: T) => n
+      : trustedDom
+        ? realParsed
+        : real;
+  const safeStyles = new Set<string>();
   let path: number[] | null = null;
   const cleanChildren = (
     parent: Node,
@@ -57,11 +67,16 @@ export const sanitizeHtmlDom = (
     drawsFirst = false
   ): void => {
     let [index, isLater] = [0, false];
-    for (let next: Node | null = real(parent).firstChild; next;) {
+    for (let next: Node | null = parent.firstChild; next;) {
       const raw: Node = next;
-      const node = real(raw);
+      const node = safe(raw);
       next = node.nextSibling;
-      if (node.nodeType === 8) {
+      const { nodeType } = node;
+      if (nodeType === 3) {
+        index += 1;
+        continue;
+      }
+      if (nodeType === 8) {
         const pad = paddingOf(node);
         if (pad && pad === next) {
           next = pad.nextSibling;
@@ -73,10 +88,11 @@ export const sanitizeHtmlDom = (
         continue;
       }
       let stays = true;
-      if (node.nodeType === 1) {
+      if (nodeType === 1) {
         path?.push(index);
         stays = clean(
           raw as Element,
+          node as Element,
           drawsFirst && isLater ? 'hidden' : place,
           isHidden
         );
@@ -91,15 +107,22 @@ export const sanitizeHtmlDom = (
 
   const clean = (
     raw: Element,
+    el: Element,
     place: HtmlMathmlPlace | undefined,
     isInHidden: boolean
   ): boolean => {
-    const [el, isRoot, outer] = [real(raw), raw === root, path];
-    const [tag, space] = [el.localName.toLowerCase(), el.namespaceURI];
-    const isMathTag = MATHML_ELEMENTS.has(tag);
+    const [isRoot, outer] = [raw === root, path];
+    const space = el.namespaceURI;
+    const tag = space === HTML_NS ? el.localName : el.localName.toLowerCase();
+    const isMathTag =
+      place !== undefined || space === MATHML_NS
+        ? MATHML_ELEMENTS.has(tag)
+        : false;
+    const hasAttrs = el.hasAttributes();
     const isHidden =
       isInHidden ||
-      el.getAttribute('aria-hidden')?.trim().toLowerCase() === 'true';
+      (hasAttrs &&
+        el.getAttribute('aria-hidden')?.trim().toLowerCase() === 'true');
     if (raw === base) {
       path = [];
     }
@@ -118,8 +141,10 @@ export const sanitizeHtmlDom = (
         return false;
       }
       el.replaceChildren();
-      for (const n of el.getAttributeNames()) {
-        el.removeAttribute(n);
+      if (hasAttrs) {
+        for (const n of el.getAttributeNames()) {
+          el.removeAttribute(n);
+        }
       }
       return true;
     }
@@ -127,50 +152,59 @@ export const sanitizeHtmlDom = (
       place === 'outside' && (space === MATHML_NS || tag === 'math');
     const isInMath = enters || place === 'inside' || place === 'hidden';
     let lostSrc = false;
-    for (const name of el.getAttributeNames()) {
-      const d = decideHtmlAttribute(
-        tag,
-        name,
-        el.getAttribute(name) ?? '',
-        isInMath,
-        isMathTag,
-        allowUploadBlobs
+    if (hasAttrs) {
+      for (const name of el.getAttributeNames()) {
+        const val = el.getAttribute(name) ?? '';
+        if (name === 'style' && safeStyles.has(val)) {
+          continue;
+        }
+        const d = decideHtmlAttribute(
+          tag,
+          name,
+          val,
+          isInMath,
+          isMathTag,
+          allowUploadBlobs
+        );
+        if (!d) {
+          if (name === 'style') safeStyles.add(val);
+          continue;
+        }
+        if ('value' in d) {
+          el.setAttribute(name, d.value);
+          continue;
+        }
+        report(raw, d.removal, [...(path ?? [])]);
+        if (d.safeStyle) {
+          el.setAttribute(name, d.safeStyle);
+        } else {
+          el.removeAttribute(name);
+        }
+        lostSrc ||= name.toLowerCase() === 'src';
+      }
+      if (lostSrc && !isRoot && (tag === 'img' || tag === 'iframe')) {
+        const alt = tag === 'img' ? el.getAttribute('alt') : null;
+        if (alt) {
+          el.replaceWith(real(el.ownerDocument).createTextNode(alt));
+        } else {
+          el.remove();
+        }
+        return Boolean(alt);
+      }
+    }
+    if (el.firstChild) {
+      cleanChildren(
+        el,
+        enters ? 'inside' : place,
+        isHidden,
+        isInMath && MATHML_FIRST_CHILD_DRAWN.has(tag)
       );
-      if (!d) {
-        continue;
-      }
-      if ('value' in d) {
-        el.setAttribute(name, d.value);
-        continue;
-      }
-      report(raw, d.removal, [...(path ?? [])]);
-      if (d.safeStyle) {
-        el.setAttribute(name, d.safeStyle);
-      } else {
-        el.removeAttribute(name);
-      }
-      lostSrc ||= name.toLowerCase() === 'src';
     }
-    if (lostSrc && !isRoot && (tag === 'img' || tag === 'iframe')) {
-      const alt = tag === 'img' ? el.getAttribute('alt') : null;
-      if (alt) {
-        el.replaceWith(real(el.ownerDocument).createTextNode(alt));
-      } else {
-        el.remove();
-      }
-      return Boolean(alt);
-    }
-    cleanChildren(
-      raw,
-      enters ? 'inside' : place,
-      isHidden,
-      isInMath && MATHML_FIRST_CHILD_DRAWN.has(tag)
-    );
     const content = templateContent(el);
     if (content) {
-      cleanChildren(content, undefined, isHidden);
+      cleanChildren(safe(content), undefined, isHidden);
     }
-    if (tag === 'img' || tag === 'iframe') {
+    if (hasAttrs && (tag === 'img' || tag === 'iframe')) {
       el.removeAttribute('name');
     }
     if (tag === 'form' && space === HTML_NS && !isRoot) {
@@ -189,7 +223,7 @@ export const sanitizeHtmlDom = (
     path = outer;
     return true;
   };
-  clean(root, admitsMathml ? 'outside' : undefined, false);
+  clean(root, safe(root), admitsMathml ? 'outside' : undefined, false);
 };
 
 export const unsafeContentDiagnostic = (

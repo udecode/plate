@@ -19,10 +19,12 @@ import type { PagedFlowIndex } from '../../../pagination/footnote-host';
 import { totalPagesHeight } from '../../../pagination/layout-adapter';
 import { topLevelBlocks } from '../../../pagination/page-break';
 import {
+  countTopLevelBlocks,
   createSharedPaginationResizeHandle,
   findOwnedTable,
   findPaginationScrollContainer,
   getDirectBlockKey,
+  getTopLevelBlockAt,
   isVirtualSpacerElement,
   readBreakMarginSignature,
   readPaginationScrollMetrics,
@@ -629,13 +631,13 @@ export function attachPaginationController(
   updateScrollWindow();
   win?.addEventListener('resize', onWindowResize, { passive: true });
 
-  if (editable.children.length > 200) schedulePass('full');
+  if (countTopLevelBlocks(editable) > 200) schedulePass('full');
   else runLayoutPass('full');
 
   const viewRoot = activeRootOf();
   let lastCommitBlockCount = editor
     ? topLevelBlocks(editor, viewRoot).length
-    : editable.children.length;
+    : countTopLevelBlocks(editable);
 
   const runSyncPrePaint = (
     mode: 'full' | 'incremental',
@@ -751,7 +753,7 @@ export function attachPaginationController(
       !dirty ||
       dirty.length === 0 ||
       dirty.some((idx) => {
-        const ch = editable.children[idx];
+        const ch = getTopLevelBlockAt(editable, idx);
         return (
           ch instanceof HTMLElement &&
           (ch.hasAttribute('data-widget-key') || findOwnedTable(ch) !== null)
