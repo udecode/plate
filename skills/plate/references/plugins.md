@@ -19,13 +19,13 @@ Docs: `dist/docs/plugin.md`, `plugin-methods.md`, `plugin-components.md`, `api/r
 ## React subscription discipline (`platejs/react`)
 
 - **`useEditorSelector(fn, { dependsOn })`:** pass `dependsOn` (`'selection'`, `'document'`, `'marks'`, `'configuration'`, a `NodeKey`, a `CapabilitySlot`, or a non-empty array) so typing skips toolbar re-renders.
-- **`useSelected()`:** returns whether the current element is selected.
+- **`useSelected()`:** returns `'node' | 'text' | null` for the current element's selection state.
 - **Stores & state:** `usePluginStore(MyPlugin, 'key')` (`initialState`, per-editor) vs `useViewStore(MyPlugin, 'key')` (`initialViewState`, per-view); `capabilityFacet` for document-derived state; `useElement()` (takes no argument, returns `null` after deletion); `useNodeKey()`.
 
 ## Subpaths (full list in `package.json` `exports`)
 
-- **React-free (Node/Edge):** `platejs`, `platejs/dom`, `platejs/static`, `platejs/markdown`, `platejs/html`, `platejs/docx`, `platejs/migrations`, `platejs/authored`, `platejs/comments`, `platejs/history`, `platejs/diff`, `platejs/lock`.
-- **UI/features:** `platejs/react`, `platejs/html`, `platejs/table`, `platejs/media`, `platejs/dnd`, `platejs`, `platejs/code-block/codemirror`, `platejs/database/*`, `platejs/board` (`/react`, `/export`), `platejs/labs/deck`, `platejs/pagination/react`, `platejs/page-chrome`, `platejs/ink` (`/react`, `/export`, `/ai`).
+- **React-free (Node/Edge):** `platejs`, `platejs/dom`, `platejs/static`, `platejs/serialize`, `platejs/markdown`, `platejs/html`, `platejs/docx`, `platejs/migrations`, `platejs/authored`, `platejs/comments`, `platejs/history`, `platejs/diff`, `platejs/lock`.
+- **UI/features:** `platejs/react`, `platejs/table`, `platejs/media`, `platejs/dnd`, `platejs/code-block/codemirror`, `platejs/database/*`, `platejs/board` (`/react`, `/export`), `platejs/labs/deck`, `platejs/pagination/react`, `platejs/page-chrome`, `platejs/ink` (`/react`, `/export`, `/ai`).
 
 ## Anti-traps
 
