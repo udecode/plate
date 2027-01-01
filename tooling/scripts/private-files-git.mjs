@@ -94,22 +94,29 @@ export const byCodeUnit = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 /** The paths in `files` that the exclude file `list` matches. */
 export const ignoredPaths = (cwd, list, files, { index = true } = {}) => {
-  const result = run(
-    cwd,
-    [
-      '-c',
-      `core.excludesFile=${list}`,
-      'check-ignore',
-      '-z',
-      ...(index ? [] : ['--no-index']),
-      '--stdin',
-    ],
-    { input: files.join('\0') }
-  );
-  if (result.status > 1) {
-    throw new Error(`git check-ignore failed: ${result.stderr.trim()}`);
-  }
-  return entries(result.stdout);
+  if (files.length === 0) return [];
+  const check = (candidates, useIndex) => {
+    const result = run(
+      cwd,
+      [
+        '-c',
+        `core.excludesFile=${list}`,
+        'check-ignore',
+        '-z',
+        ...(useIndex ? [] : ['--no-index']),
+        '--stdin',
+      ],
+      { input: candidates.join('\0') }
+    );
+    if (result.status > 1) {
+      throw new Error(`git check-ignore failed: ${result.stderr.trim()}`);
+    }
+    return entries(result.stdout);
+  };
+  // Without --no-index, git scans the whole index per candidate path, so pre-filter with --no-index first.
+  const matched = check(files, false);
+  if (!index || matched.length === 0) return matched;
+  return check(matched, true);
 };
 
 export const isSplit = (root) => existsSync(path.join(root, PRIVATE_DIR));

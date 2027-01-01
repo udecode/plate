@@ -10,6 +10,12 @@ const HAS_ANCESTOR_PREFIX = /(?:^|:)in-$/u;
 
 const HAS_ATTR_PREFIX = /(?:^|:)(?:data|aria)-$/u;
 
+const HAS_GROUP_HAS_PREFIX = /(?:^|:)(?:group|peer)-has-$/u;
+
+const HAS_SIBLING_TARGET = /^\s*[~+]\s*&/u;
+
+const HAS_NEGATED_POSITION = /:not\([^()]*:(?:empty|(?:first|last|only|nth)-)/u;
+
 const HAS_QUOTED = /(["'])(?:\\.|(?!\1).)*\1/gu;
 
 const HAS_VARIANT_END = /^(?:\/[\w-]+)?:/u;
@@ -26,10 +32,14 @@ const extractVariantGroups = (token) => {
     } else if (ch === ']' && depth > 0) {
       depth -= 1;
       if (depth === 0 && HAS_VARIANT_END.test(token.slice(i + 1))) {
-        groups.push({
-          group: token.slice(start, i),
-          prefix: token.slice(0, start - 1),
-        });
+        const prefix = token.slice(0, start - 1);
+        if (HAS_ATTR_PREFIX.test(prefix)) continue;
+        const group = token.slice(start, i);
+        const relative = group
+          .toLowerCase()
+          .replace(HAS_QUOTED, '""')
+          .replaceAll('_', ' ');
+        groups.push({ group, prefix, relative });
       }
     }
   }
@@ -138,12 +148,7 @@ const findUnscopedHasVariants = (text) => {
   if (!text.toLowerCase().includes(':has(')) return [];
   const offenders = [];
   for (const token of text.split(/\s+/u)) {
-    for (const { group, prefix } of extractVariantGroups(token)) {
-      if (HAS_ATTR_PREFIX.test(prefix)) continue;
-      const relative = group
-        .toLowerCase()
-        .replace(HAS_QUOTED, '""')
-        .replaceAll('_', ' ');
+    for (const { group, prefix, relative } of extractVariantGroups(token)) {
       const owner = HAS_GROUP_PREFIX.test(prefix) ? '.group' : '.self';
       const selector = HAS_ANCESTOR_PREFIX.test(prefix)
         ? `:is(${relative.replaceAll('&', '*')}) .self`
@@ -160,6 +165,45 @@ const findUnscopedHasVariants = (text) => {
   return offenders;
 };
 
+const extractSiblingCompounds = (selector) => {
+  const compounds = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < selector.length; i += 1) {
+    const ch = selector[i] ?? '';
+    if (ch === '(' || ch === '[') depth += 1;
+    else if (ch === ')' || ch === ']') depth -= 1;
+    else if (depth > 0) continue;
+    else if (HAS_SIBLING_TARGET.test(selector.slice(i))) {
+      compounds.push(selector.slice(start, i));
+    } else if (ch === ',' || HAS_COMBINATOR.test(ch)) {
+      start = i + 1;
+    }
+  }
+  return compounds;
+};
+
+const extractHasArguments = (compound) =>
+  [...compound.matchAll(/:has\(/gu)].map(({ index }) =>
+    compound.slice(index, closingParenIndex(compound, index + ':has'.length))
+  );
+
+const findNegatedPositionVariants = (text) => {
+  if (!text.toLowerCase().includes(':not(')) return [];
+  const offenders = [];
+  for (const token of text.split(/\s+/u)) {
+    for (const { group, prefix, relative } of extractVariantGroups(token)) {
+      const args = HAS_GROUP_HAS_PREFIX.test(prefix)
+        ? [relative]
+        : extractSiblingCompounds(relative).flatMap(extractHasArguments);
+      if (args.some((arg) => HAS_NEGATED_POSITION.test(arg))) {
+        offenders.push(`${prefix}[${group}]`);
+      }
+    }
+  }
+  return offenders;
+};
+
 export const noUnscopedHas = {
   create(context) {
     const check = (node, text) => {
@@ -167,6 +211,13 @@ export const noUnscopedHas = {
         context.report({
           data: { variant },
           messageId: 'unscopedHas',
+          node,
+        });
+      }
+      for (const variant of findNegatedPositionVariants(text)) {
+        context.report({
+          data: { variant },
+          messageId: 'negatedPosition',
           node,
         });
       }
@@ -183,9 +234,11 @@ export const noUnscopedHas = {
   meta: {
     docs: {
       description:
-        'Disallow Tailwind arbitrary variants with an unanchored or root-anchored :has().',
+        'Disallow Tailwind arbitrary variants with an unanchored or root-anchored :has(), or a negated positional pseudo inside group/peer/sibling :has().',
     },
     messages: {
+      negatedPosition:
+        'Rewrite {{variant}} without a negated :empty/:first-child/:last-child/:only-child/:nth-* pseudo (baselined in this file: {{baselined}}). Negated positional selectors inside group/peer/sibling :has() trigger full-page WebKit restyles on child mutations.',
       unscopedHas:
         'Anchor `:has()` in {{variant}} to a class, attribute, id, or tag below the document root (baselined in this file: {{baselined}}). Unanchored `:has()` forces Blink to invalidate styles across ancestors on every DOM edit.',
     },
