@@ -1,5 +1,12 @@
 # platejs
 
+## 54.0.0-beta.208
+
+### Patch Changes
+
+- [`ebf96ba`](https://github.com/udecode/plate/commit/ebf96bae30c2a2833b5472a52ec1e3035e6a99fa) by [@zbeyens](https://github.com/zbeyens) –
+  - Clear stored records in `createWorkspaceQueryStore` when `ingest` receives a full document snapshot with `recordSync: true` and no `records`, while keeping metadata-only updates without `document` unchanged
+
 ## 54.0.0-beta.207
 
 ### Patch Changes
