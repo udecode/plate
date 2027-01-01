@@ -23,12 +23,13 @@ export const transferOf = (
   editor: Editor,
   readOnly: () => boolean
 ): Transfer => ({
-  allow: (operation, { conflicts, pieces: [piece, ...others] }) =>
+  allow: (operation, { conflicts, pieces }) =>
     (operation === 'copy' || !readOnly()) &&
     !conflicts.length &&
-    !others.length &&
-    !!piece &&
-    spotsIn(editor, piece).every((at) => allowsTransfer(editor, operation, at)),
+    pieces.length === 1 &&
+    spotsIn(editor, pieces[0]).every((at) =>
+      allowsTransfer(editor, operation, at)
+    ),
   encode: (slice, op) => ({
     data: encodeSlice(editor, slice, op !== 'drag'),
     finish(ok) {

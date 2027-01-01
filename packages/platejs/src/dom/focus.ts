@@ -1,6 +1,6 @@
 import type { Editor } from '../core/editor';
 import { type MountedHost, mountedRegistry } from '../core/mounted';
-import { ends, point, span, textblockAt } from '../core/read';
+import { ends, point, rangeOf, span, textblockAt } from '../core/read';
 import { selectionRoot } from '../core/tree-selection';
 import type { NodeKey, Point, Span } from '../core/types';
 import { elementAround } from '../kernel/view/parts';
@@ -24,11 +24,9 @@ export interface ViewChoice {
 /** Whether the focus is on a view itself. */
 export const hasFocus = ({ host }: Mounted): boolean =>
   getActiveElement(host.ownerDocument) === host;
-const caretOf = ({ doc, selection }: Editor): Point | undefined => {
-  if (selection?.kind === 'text') return selection.range.focus;
-  const [key] = selection?.kind === 'node' ? selection.keys : [];
-  return key && doc.node(key)?.at;
-};
+const caretOf = ({ doc, selection }: Editor): Point | undefined =>
+  rangeOf(selection)?.focus ??
+  (selection?.kind === 'node' ? doc.node(selection.keys[0])?.at : undefined);
 /**
  * The view of a root. The one with the focus comes first, then the last one that draws the caret, since a view can leave
  * out most of the document, then the one that was mounted last.

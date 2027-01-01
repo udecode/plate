@@ -1,7 +1,15 @@
 'use client';
 
 import { cn } from 'cn';
-import { blockOf, ends, hasPlugin, point, type Span } from 'platejs';
+import {
+  blockOf,
+  ends,
+  hasPlugin,
+  point,
+  rangeOf,
+  selectionOf,
+  type Span,
+} from 'platejs';
 import {
   AuthoredPlugin,
   authoredChange,
@@ -77,7 +85,11 @@ import {
   resolveFloatingDiscussionColumn,
   resolveFloatingDiscussionZoom,
 } from '@/registry/components/editor/floating-discussion-layout';
-import { runWithOutsideFocusRestore } from '@/registry/components/editor/floating-popover';
+import {
+  runWithOutsideFocusRestore,
+  useAnnotationPanelRef,
+  useRegisterAnnotationPanelHost,
+} from '@/registry/components/editor/floating-popover';
 import {
   createSharedResizeObserver,
   observeResize,
@@ -534,7 +546,12 @@ function FloatingColumn({
     activeCommentIds,
     pending,
   });
-  const columnRef = React.useRef<HTMLDivElement>(null);
+  const [columnRef, setColumnRef] = useAnnotationPanelRef<HTMLDivElement>(
+    editor,
+    'floating-discussion',
+    mounted
+  );
+  useRegisterAnnotationPanelHost(editor, 'floating-discussion');
   const cardsRef = React.useRef(new Map<string, HTMLDivElement>());
   const [tops, setTops] = React.useState<ReadonlyMap<string, number>>(
     () => new Map()
@@ -647,7 +664,7 @@ function FloatingColumn({
     return () => {
       cancelMeasure?.();
     };
-  }, [activeId, editableRef, editor, items, suggestions]);
+  }, [activeId, columnRef, editableRef, editor, items, suggestions]);
 
   // One observer watches every card and the editable, so a card that grows and
   // text that reflows, such as after an image loads, both lay the column out
@@ -854,13 +871,20 @@ function FloatingColumn({
         runWithOutsideFocusRestore(
           editableRef.current?.ownerDocument.documentElement,
           () => {
-            if (!focusEditor(editor)) {
+            const selRange = rangeOf(selectionOf(editor));
+            const selRoot = selRange ? ends(selRange).root : undefined;
+            if (
+              !focusEditor(
+                editor,
+                selRoot && selRoot !== 'main' ? { root: selRoot } : undefined
+              )
+            ) {
               editableRef.current?.focus({ preventScroll: true });
             }
           }
         );
       }}
-      ref={columnRef}
+      ref={setColumnRef}
       role="region"
       style={{
         left: column.left,
@@ -914,7 +938,16 @@ function FloatingColumn({
                   navigationFeedbackClear(editor);
                 }
                 if (activeId === item.id) setActiveSuggestionId?.(null);
-                if (!focusEditor(editor)) {
+                const selRange = rangeOf(selectionOf(editor));
+                const selRoot = selRange ? ends(selRange).root : undefined;
+                if (
+                  !focusEditor(
+                    editor,
+                    selRoot && selRoot !== 'main'
+                      ? { root: selRoot }
+                      : undefined
+                  )
+                ) {
                   editableRef.current?.focus({ preventScroll: true });
                 }
               }}

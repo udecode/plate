@@ -361,12 +361,20 @@ export const steps = [
     run: 'node tooling/gauntlet/decorations/run.mjs --laws-only --no-nested',
     fix: 'Fix the failing decoration law and rerun node tooling/gauntlet/decorations/run.mjs --laws-only --no-nested [law]',
     invariant:
-      'Live Comments, Find, Lint and Diagnostics paint without splitting DOM text, dense canvas respects backgrounds, transforms, zoom and IME, RangeLayer tracks two-peer edits, static output stays faithful, and accessibility navigation, live announcements and opt-in Review Accessibility Mode hold across Chromium, Firefox and WebKit.',
+      'Bare editors and paged apps stay within their bundle caps without pulling the lane engine before a plugin brings it. Live Comments, Find, Lint and Diagnostics paint without splitting DOM text, dense canvas respects backgrounds, transforms, zoom and IME, RangeLayer tracks two-peer edits, static output stays faithful, and accessibility navigation, live announcements and opt-in Review Accessibility Mode hold across Chromium, Firefox and WebKit.',
     affected: gauntletReach({
       dir: 'tooling/gauntlet/decorations',
       extraPaths: [
+        'apps/www/src/registry/components/editor/',
         'packages/platejs/package.json',
+        'packages/platejs/src/authored/draw.ts',
+        'packages/platejs/src/markdown/live/decorations.ts',
+        'packages/platejs/src/pagination/react/looks.ts',
+        'packages/platejs/src/sync/react/plugin.tsx',
+        'private-apps/space/apps/web/tests/e2e/comment-history.spec.ts',
         'tooling/gauntlet/decorations/',
+        'tooling/gauntlet/kernel/bundles.mjs',
+        'tooling/gauntlet/pagination/bundles.mjs',
         'tooling/scripts/shared-playwright-browser.mjs',
         'tooling/scripts/shared-playwright-browser/',
         'tooling/scripts/vnext-esbuild.mjs',
@@ -392,6 +400,7 @@ export const steps = [
     affected: touches(
       'tooling/gauntlet/decorations/',
       'tooling/gauntlet/kernel/harness/bundle.mjs',
+      'tooling/scripts/decorations-owners.mjs',
       'tooling/scripts/shared-playwright-browser.mjs',
       'tooling/scripts/shared-playwright-browser/',
       'tooling/scripts/vnext-esbuild.mjs',

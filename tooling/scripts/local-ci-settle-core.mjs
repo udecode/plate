@@ -1,5 +1,6 @@
 // Pure thread settle-check evaluation against Local CI state, active reds, and
 // touched repo areas.
+import { decorationsAffected } from './decorations-owners.mjs';
 import { activeRedEvents } from './local-ci-rules.mjs';
 import { PLATEJS_TEST_SHARDS } from './platejs-test-shards.mjs';
 import { failureFile } from './step-failures.mjs';
@@ -45,7 +46,6 @@ const STEP_AREAS = {
   'ai-bundles': ['packages/platejs', 'tooling/gauntlet'],
   'decorations-bundles': ['packages/platejs', 'tooling/gauntlet'],
   'decorations-faults': ['packages/platejs', 'tooling/gauntlet'],
-  'decorations-gauntlet': ['packages/platejs', 'tooling/gauntlet'],
   'gauntlet-fault-anchors': ['packages/platejs', 'tooling/gauntlet'],
   'kernel-browser-faults': ['packages/platejs', 'tooling/gauntlet'],
   'kernel-browser-gauntlet': ['packages/platejs', 'tooling/gauntlet'],
@@ -68,6 +68,10 @@ const STEP_AREAS = {
   'www-editor-browser': ['apps/www'],
   'www-tokens-browser': ['apps/www'],
 };
+
+export { decorationsAffected };
+// A step that files of several areas can break names them itself.
+const STEP_OWNERS = { 'decorations-gauntlet': decorationsAffected };
 
 const fileArea = (file) => {
   const pkg = /^(?:apps|packages|tooling|benchmarks)\/[^/]+/u.exec(file);
@@ -207,8 +211,10 @@ export const evaluateSettleCheck = ({
         continue;
       }
       const touchedAreas = new Set(files.map(fileArea));
-      const areaRed = unverifiedReds.find((red) =>
-        [...redAreasOf(red)].some((area) => touchedAreas.has(area))
+      const areaRed = unverifiedReds.find(
+        (red) =>
+          STEP_OWNERS[red.step]?.(files) ||
+          [...redAreasOf(red)].some((area) => touchedAreas.has(area))
       );
       if (areaRed) {
         const blocked = {

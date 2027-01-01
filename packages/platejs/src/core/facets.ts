@@ -688,15 +688,9 @@ export const nodeWrapperFacet =
     'nodeWrapper',
     (entries) => {
       const seen = new Set<string>();
-      const out: NodeWrapperEntry[] = [];
-      for (const entry of entries) {
-        if (entry.key !== undefined) {
-          if (seen.has(entry.key)) continue;
-          seen.add(entry.key);
-        }
-        out.push(entry);
-      }
-      return out;
+      return entries.filter(
+        ({ key }) => key === undefined || (!seen.has(key) && !!seen.add(key))
+      );
     }
   );
 type InitialState =

@@ -27,6 +27,347 @@ import { useToolbarScrollDismiss } from '@/registry/components/editor/toolbar-ov
 
 export { runWithOutsideFocusRestore };
 
+export type AnnotationPanelKind =
+  | 'discussion'
+  | 'floating-discussion'
+  | 'guardrails'
+  | 'lint'
+  | 'sidebar';
+
+export type AnnotationPanelRecord = Readonly<{
+  element: HTMLElement;
+  kind: AnnotationPanelKind;
+  mounted?: object | null;
+}>;
+
+type AnnotationPanelHost = Readonly<{
+  kind: AnnotationPanelKind;
+  reopen?: () => void;
+}>;
+
+const annotationPanelsByEditor = new WeakMap<
+  object,
+  Set<AnnotationPanelRecord>
+>();
+const annotationPanelOwnerByElement = new WeakMap<HTMLElement, object>();
+const annotationPanelHostsByEditor = new WeakMap<
+  object,
+  Set<AnnotationPanelHost>
+>();
+
+/** Registers an open annotation panel container strictly under its owning editor. */
+export function registerAnnotationPanel(
+  editor: object,
+  record: AnnotationPanelRecord
+): () => void {
+  let set = annotationPanelsByEditor.get(editor);
+  if (!set) {
+    set = new Set();
+    annotationPanelsByEditor.set(editor, set);
+  }
+  set.add(record);
+  annotationPanelOwnerByElement.set(record.element, editor);
+  return () => {
+    const current = annotationPanelsByEditor.get(editor);
+    if (current) {
+      current.delete(record);
+      if (current.size === 0) annotationPanelsByEditor.delete(editor);
+    }
+    if (annotationPanelOwnerByElement.get(record.element) === editor) {
+      annotationPanelOwnerByElement.delete(record.element);
+    }
+  };
+}
+
+/** Returns connected annotation panel containers registered for `editor`. */
+export function getAnnotationPanels(
+  editor: object,
+  kinds?: readonly AnnotationPanelKind[]
+): readonly AnnotationPanelRecord[] {
+  const set = annotationPanelsByEditor.get(editor);
+  if (!set) return [];
+  const out: AnnotationPanelRecord[] = [];
+  for (const record of set) {
+    if (!record.element.isConnected) continue;
+    if (kinds && !kinds.includes(record.kind)) continue;
+    out.push(record);
+  }
+  return out;
+}
+
+/** Whether `element` sits inside a registered annotation panel owned by another editor. */
+export function isElementOwnedByOtherAnnotationEditor(
+  editor: object,
+  element: Element
+): boolean {
+  for (let cur: Element | null = element; cur; cur = cur.parentElement) {
+    if (cur instanceof HTMLElement) {
+      const owner = annotationPanelOwnerByElement.get(cur);
+      if (owner && owner !== editor) return true;
+    }
+  }
+  return false;
+}
+
+/** Binds a ref to an annotation panel element and registers it under `editor`. */
+export function useAnnotationPanelRef<T extends HTMLElement>(
+  editor: object | null | undefined,
+  kind: AnnotationPanelKind,
+  mounted?: object | null
+): readonly [React.RefObject<T | null>, (node: T | null) => void] {
+  const ref = React.useRef<T | null>(null);
+  const unregisterRef = React.useRef<(() => void) | null>(null);
+  const bind = React.useCallback(
+    (node: T | null) => {
+      ref.current = node;
+      unregisterRef.current?.();
+      unregisterRef.current = null;
+      if (editor && node) {
+        unregisterRef.current = registerAnnotationPanel(editor, {
+          element: node,
+          kind,
+          mounted,
+        });
+      }
+    },
+    [editor, kind, mounted]
+  );
+
+  React.useEffect(
+    () => () => {
+      unregisterRef.current?.();
+      unregisterRef.current = null;
+    },
+    []
+  );
+
+  return [ref, bind] as const;
+}
+
+/** Registers a mounted annotation panel host (even while closed) so shortcuts know a panel can open. */
+export function registerAnnotationPanelHost(
+  editor: object,
+  kind: AnnotationPanelKind,
+  reopen?: () => void
+): () => void {
+  let set = annotationPanelHostsByEditor.get(editor);
+  if (!set) {
+    set = new Set();
+    annotationPanelHostsByEditor.set(editor, set);
+  }
+  const entry: AnnotationPanelHost = { kind, reopen };
+  set.add(entry);
+  return () => {
+    const current = annotationPanelHostsByEditor.get(editor);
+    if (!current) return;
+    current.delete(entry);
+    if (current.size === 0) annotationPanelHostsByEditor.delete(editor);
+  };
+}
+
+/** Hook form of `registerAnnotationPanelHost`, keeping the latest `reopen` callback live. */
+export function useRegisterAnnotationPanelHost(
+  editor: object | null | undefined,
+  kind: AnnotationPanelKind,
+  reopen?: () => void,
+  enabled = true
+): void {
+  const reopenRef = React.useRef(reopen);
+  React.useInsertionEffect(() => {
+    reopenRef.current = reopen;
+  });
+
+  React.useLayoutEffect(() => {
+    if (!editor || !enabled) return undefined;
+    return registerAnnotationPanelHost(editor, kind, () => {
+      reopenRef.current?.();
+    });
+  }, [editor, enabled, kind]);
+}
+
+/** Whether `editor` has a mounted host capable of opening any of `kinds`. */
+export function hasAnnotationPanelHost(
+  editor: object,
+  kinds: readonly AnnotationPanelKind[]
+): boolean {
+  const set = annotationPanelHostsByEditor.get(editor);
+  if (!set) return false;
+  for (const host of set) {
+    if (kinds.includes(host.kind)) return true;
+  }
+  return false;
+}
+
+/** Triggers any registered reopen callbacks for `editor` matching `kinds`. */
+export function reopenAnnotationPanelHost(
+  editor: object,
+  kinds: readonly AnnotationPanelKind[]
+): boolean {
+  const set = annotationPanelHostsByEditor.get(editor);
+  if (!set) return false;
+  let found = false;
+  for (const host of set) {
+    if (!kinds.includes(host.kind)) continue;
+    found = true;
+    host.reopen?.();
+  }
+  return found;
+}
+
+const FOCUSABLE_PANEL_CONTROL_SELECTOR =
+  'textarea:not([disabled]), input:not([disabled]), [contenteditable="true"], button:not([disabled]), [href], select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const pendingPanelFocusCancelByDoc = new WeakMap<Document, () => void>();
+const MAX_PANEL_FOCUS_FRAMES = 4;
+
+/** Focuses the first interactive control inside `container`, or `container` itself. */
+export function focusAnnotationPanelContainer(
+  container: HTMLElement | null
+): boolean {
+  if (!container) return false;
+  const control = container.querySelector<HTMLElement>(
+    FOCUSABLE_PANEL_CONTROL_SELECTOR
+  );
+  if (control) {
+    control.focus({ preventScroll: true });
+    return true;
+  }
+  container.focus({ preventScroll: true });
+  return true;
+}
+
+/** Finds a matching element inside panels registered strictly for `editor`. */
+export function findEditorAnnotationPanel(
+  editor: object,
+  mounted: object,
+  doc: Document,
+  kinds: readonly AnnotationPanelKind[],
+  innerSelectors?: readonly string[],
+  allowUnregisteredSidebar = false
+): HTMLElement | null {
+  const registered = [...getAnnotationPanels(editor, kinds)].sort(
+    (a, b) => Number(b.mounted === mounted) - Number(a.mounted === mounted)
+  );
+  if (!innerSelectors || innerSelectors.length === 0) {
+    return registered[0]?.element ?? null;
+  }
+  for (const selector of innerSelectors) {
+    for (const { element } of registered) {
+      if (element.matches(selector)) return element;
+      const found = element.querySelector<HTMLElement>(selector);
+      if (found) return found;
+    }
+  }
+  if (
+    allowUnregisteredSidebar &&
+    kinds.includes('sidebar') &&
+    !registered.some((panel) => panel.kind === 'sidebar')
+  ) {
+    for (const selector of innerSelectors) {
+      for (const candidate of doc.querySelectorAll<HTMLElement>(selector)) {
+        if (
+          !isElementOwnedByOtherAnnotationEditor(editor, candidate) &&
+          !candidate.closest(
+            '[data-discussion-popover], [data-floating-discussion]'
+          )
+        ) {
+          return candidate;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/** Focuses a panel owned by `editor`, retrying for a few frames and canceling on focus change or teardown. */
+export function scheduleAnnotationPanelFocus(
+  editor: object,
+  originHost: HTMLElement,
+  isAlive: () => boolean,
+  findTarget: () => HTMLElement | null
+): void {
+  const doc = originHost.ownerDocument;
+  pendingPanelFocusCancelByDoc.get(doc)?.();
+
+  if (focusAnnotationPanelContainer(findTarget())) return;
+
+  const win = doc.defaultView;
+  if (!win?.requestAnimationFrame) return;
+
+  let cancelled = false;
+  let frameId = 0;
+  let remaining = MAX_PANEL_FOCUS_FRAMES;
+
+  const cancel = () => {
+    if (cancelled) return;
+    cancelled = true;
+    if (frameId) win.cancelAnimationFrame(frameId);
+    doc.removeEventListener('focusin', onFocusIn, true);
+    if (pendingPanelFocusCancelByDoc.get(doc) === cancel) {
+      pendingPanelFocusCancelByDoc.delete(doc);
+    }
+  };
+  const onFocusIn = (event: FocusEvent) => {
+    const target = event.target instanceof Node ? event.target : null;
+    if (!target || originHost.contains(target)) return;
+    if (getAnnotationPanels(editor).some((p) => p.element.contains(target))) {
+      return;
+    }
+    cancel();
+  };
+
+  pendingPanelFocusCancelByDoc.set(doc, cancel);
+  doc.addEventListener('focusin', onFocusIn, true);
+
+  const tick = () => {
+    frameId = 0;
+    if (cancelled || !originHost.isConnected || !isAlive()) {
+      cancel();
+      return;
+    }
+    const active = doc.activeElement;
+    if (active && active !== originHost && !originHost.contains(active)) {
+      cancel();
+      return;
+    }
+    if (focusAnnotationPanelContainer(findTarget())) {
+      cancel();
+      return;
+    }
+    remaining -= 1;
+    if (remaining > 0) {
+      frameId = win.requestAnimationFrame(tick);
+    } else {
+      cancel();
+    }
+  };
+
+  frameId = win.requestAnimationFrame(tick);
+}
+
+/** Tracks the latest stepped annotation target per mount and clears it on edits, movement, or teardown. */
+export function createSteppedAnnotationTracker<T extends object>() {
+  type Entry = { stop: () => void; target: T };
+  const map = new WeakMap<object, Entry>();
+  const clear = (mount: object) => {
+    const existing = map.get(mount);
+    if (!existing) return;
+    map.delete(mount);
+    existing.stop();
+  };
+  return {
+    clear,
+    get: (mount: object): T | undefined => map.get(mount)?.target,
+    remember: (
+      mount: object,
+      target: T,
+      subscribe: (invalidate: () => void) => () => void
+    ): void => {
+      clear(mount);
+      map.set(mount, { stop: subscribe(() => clear(mount)), target });
+    },
+  };
+}
+
 /** Tracks whether focus currently sits inside `popoverRef` across capture-phase focus transitions. */
 export function usePopoverFocused(
   popoverRef: React.RefObject<HTMLElement | null>,
@@ -111,6 +452,74 @@ export const restartPopoverHoverTimer = (
     callback();
   }, delayMs);
 };
+
+/** Memoizes a stable RefObject pointing at `mounted.host` when it is an HTMLDivElement. */
+export function useMountedHostRef(
+  mounted: Readonly<{ host: HTMLElement }> | null | undefined
+): React.RefObject<HTMLDivElement | null> {
+  return React.useMemo(
+    () => ({
+      current:
+        typeof HTMLDivElement !== 'undefined' &&
+        mounted?.host instanceof HTMLDivElement
+          ? mounted.host
+          : null,
+    }),
+    [mounted]
+  );
+}
+
+/** Shared hover-id state and grace timer controls for diagnostic popovers. */
+export function useDiagnosticHoverState(closeDelayMs: number) {
+  const [hoveredIds, setHoveredIds] = React.useState<readonly string[] | null>(
+    null
+  );
+  const hoverTimerRef = React.useRef<number | null>(null);
+  const hoverTimerKindRef = React.useRef<'close' | 'open' | null>(null);
+  const hoveredKeyRef = React.useRef<string | null>(null);
+
+  const closeHover = React.useCallback(() => {
+    clearPopoverHoverTimer(hoverTimerRef, hoverTimerKindRef);
+    hoveredKeyRef.current = null;
+    setHoveredIds(null);
+  }, []);
+
+  const dismissHover = React.useCallback(() => {
+    clearPopoverHoverTimer(hoverTimerRef, hoverTimerKindRef);
+    setHoveredIds(null);
+  }, []);
+
+  const scheduleHoverClose = React.useCallback(() => {
+    restartPopoverHoverTimer(
+      hoverTimerRef,
+      hoverTimerKindRef,
+      'close',
+      closeDelayMs,
+      () => {
+        hoveredKeyRef.current = null;
+        setHoveredIds(null);
+      }
+    );
+  }, [closeDelayMs]);
+
+  const cancelHoverClose = React.useCallback(() => {
+    if (hoverTimerKindRef.current === 'close') {
+      clearPopoverHoverTimer(hoverTimerRef, hoverTimerKindRef);
+    }
+  }, []);
+
+  return {
+    cancelHoverClose,
+    closeHover,
+    dismissHover,
+    hoveredIds,
+    hoveredKeyRef,
+    hoverTimerKindRef,
+    hoverTimerRef,
+    scheduleHoverClose,
+    setHoveredIds,
+  };
+}
 
 /** Whether a keyboard shortcut should reopen a dismissed diagnostic popover. */
 export const isDiagnosticPopoverReopenKey = (event: KeyboardEvent): boolean =>
@@ -393,6 +802,13 @@ function useFloatingPopover(options: FloatingPopoverOptions) {
     onFocusCapture: (event) => {
       mark(event);
       focusWasInsideRef.current = true;
+      if (!pinned && open) {
+        const index = openPopovers.lastIndexOf(token);
+        if (index !== -1 && index !== openPopovers.length - 1) {
+          openPopovers.splice(index, 1);
+          openPopovers.push(token);
+        }
+      }
     },
     onKeyDown: (event) => {
       if (pinned || event.key !== 'Escape') return;

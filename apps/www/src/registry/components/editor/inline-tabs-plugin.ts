@@ -36,6 +36,7 @@ import {
   stateOf,
   type Step,
   type Transaction,
+  type ViewScope,
   widthOf,
 } from 'platejs';
 import {
@@ -334,8 +335,11 @@ const RawInlineTabGroupPlugin = definePlugin({
       provide(contributionFacet, {
         id: 'dom.revealTarget',
         pluginKey: 'inlineTabGroup',
-        value: (viewEditor: Editor, target: NodeKey | Point | Span) =>
-          inlineTabGroupReveal(viewEditor, target),
+        value: (
+          viewEditor: Editor,
+          target: NodeKey | Point | Span,
+          view?: ViewScope
+        ) => inlineTabGroupReveal(view ?? viewEditor, target),
       }),
       htmlRule(INLINE_TAB_GROUP_TYPE, {
         decode: ({ preserve }: { preserve: (...attrs: string[]) => void }) => {
@@ -433,13 +437,17 @@ const tabBlocksOf = (reader: Reader, groupKey: NodeKey) => {
 const tabKeysOf = (reader: Reader, groupKey: NodeKey): NodeKey[] =>
   tabBlocksOf(reader, groupKey).map((tab) => tab.key);
 
+const editorOfView = (view: Editor | ViewScope): Editor =>
+  'editor' in view ? view.editor : view;
+
 export function inlineTabGroupGetActiveTab(
-  editor: Editor,
+  view: Editor | ViewScope,
   groupKey: NodeKey
 ): NodeKey | undefined {
+  const editor = editorOfView(view);
   const tabKeys = tabKeysOf(editor, groupKey);
   const stored = hasPlugin(editor, BaseInlineTabGroupPlugin)
-    ? getPluginViewStore(editor, BaseInlineTabGroupPlugin)
+    ? getPluginViewStore(view, BaseInlineTabGroupPlugin)
         .get('activeTabs')
         .get(groupKey)
     : undefined;
@@ -448,22 +456,22 @@ export function inlineTabGroupGetActiveTab(
 }
 
 export function inlineTabGroupSetActiveTab(
-  editor: Editor,
+  view: Editor | ViewScope,
   groupKey: NodeKey,
   tabKey: NodeKey
 ): boolean {
+  const editor = editorOfView(view);
   if (!hasPlugin(editor, BaseInlineTabGroupPlugin)) return false;
 
-  const current = getPluginViewStore(editor, BaseInlineTabGroupPlugin).get(
-    'activeTabs'
-  );
+  const store = getPluginViewStore(view, BaseInlineTabGroupPlugin);
+  const current = store.get('activeTabs');
 
   if (current.get(groupKey) === tabKey) return false;
 
   const activeTabs = new Map(current);
 
   activeTabs.set(groupKey, tabKey);
-  getPluginViewStore(editor, BaseInlineTabGroupPlugin).set({ activeTabs });
+  store.set({ activeTabs });
 
   return true;
 }
@@ -473,9 +481,12 @@ export function inlineTabGroupSetActiveTab(
  * scroll to a match inside a hidden tab. Returns whether any tab changed.
  */
 export function inlineTabGroupReveal(
-  editor: Editor,
-  target: NodeKey | Point | Span
+  view: Editor | ViewScope,
+  target: NodeKey | Point | Span,
+  scope?: ViewScope
 ): boolean {
+  const targetView = scope ?? view;
+  const editor = editorOfView(targetView);
   if (!hasPlugin(editor, BaseInlineTabGroupPlugin)) return false;
 
   const points: Point[] = [];
@@ -498,7 +509,7 @@ export function inlineTabGroupReveal(
       if (
         isGroup(parent.node) &&
         isItem(child.node) &&
-        inlineTabGroupGetActiveTab(editor, parent.key) !== child.key
+        inlineTabGroupGetActiveTab(targetView, parent.key) !== child.key
       ) {
         updates.set(parent.key, child.key);
       }
@@ -507,14 +518,13 @@ export function inlineTabGroupReveal(
 
   if (updates.size === 0) return false;
 
-  const activeTabs = new Map(
-    getPluginViewStore(editor, BaseInlineTabGroupPlugin).get('activeTabs')
-  );
+  const store = getPluginViewStore(targetView, BaseInlineTabGroupPlugin);
+  const activeTabs = new Map(store.get('activeTabs'));
 
   for (const [groupKey, tabKey] of updates) {
     activeTabs.set(groupKey, tabKey);
   }
-  getPluginViewStore(editor, BaseInlineTabGroupPlugin).set({ activeTabs });
+  store.set({ activeTabs });
 
   return true;
 }

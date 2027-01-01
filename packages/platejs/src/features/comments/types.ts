@@ -421,11 +421,3 @@ export type AttachmentChange = CommentsChange & {
   readonly reason: 'editor' | 'comments';
   readonly nodeKeys: readonly NodeKey[];
 };
-
-export type NotifyScope = Readonly<{
-  reason?: 'editor' | 'comments';
-  anchors?: boolean;
-  attachments?: boolean;
-  snapshot?: boolean;
-  threads?: boolean;
-}>;

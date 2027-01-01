@@ -14,7 +14,9 @@ import { observeResize } from '@/registry/lib/resize-observer';
 export function DiscussionSheet({
   children,
   host,
+  onAfterClose,
   onDismiss,
+  onElement,
   onFocus,
   onOpen,
   ref,
@@ -22,7 +24,9 @@ export function DiscussionSheet({
 }: {
   children: React.ReactNode;
   host: HTMLElement;
+  onAfterClose?: () => void;
   onDismiss: () => void;
+  onElement?: (node: HTMLDivElement | null) => void;
   onFocus: React.FocusEventHandler<HTMLDivElement>;
   onOpen: () => void;
   ref: React.RefObject<HTMLDivElement | null>;
@@ -33,6 +37,14 @@ export function DiscussionSheet({
   const titleId = React.useId();
   const placed = React.useEffectEvent(onOpen);
   const dismiss = React.useEffectEvent(onDismiss);
+  const afterClose = React.useEffectEvent(() => onAfterClose?.());
+  const setBodyRef = React.useCallback(
+    (node: HTMLDivElement | null) => {
+      ref.current = node;
+      onElement?.(node);
+    },
+    [onElement, ref]
+  );
   React.useLayoutEffect(() => {
     const sheet = dialogRef.current;
     if (!sheet) return undefined;
@@ -100,7 +112,15 @@ export function DiscussionSheet({
       sheet.removeEventListener('pointerdown', onBackdropDown);
       sheet.removeEventListener('mousedown', onBackdropDown);
       sheet.removeEventListener('click', backdrop);
+      const active = doc.activeElement;
+      const shouldRestore =
+        !active ||
+        active === doc.body ||
+        active === doc.documentElement ||
+        !active.isConnected ||
+        sheet.contains(active);
       sheet.close();
+      if (shouldRestore) afterClose();
     };
   }, [container, ref]);
   if (!container) return null;
@@ -124,7 +144,7 @@ export function DiscussionSheet({
       }}
     >
       <div
-        ref={ref}
+        ref={setBodyRef}
         className="flex min-h-0 flex-auto flex-col outline-none"
         tabIndex={-1}
         onFocus={onFocus}

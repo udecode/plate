@@ -21,19 +21,22 @@ import {
 } from 'platejs';
 import {
   canAddInlineTab,
+  INLINE_TAB_GROUP_TYPE,
   INLINE_TAB_ITEM_TYPE,
   INLINE_TABS_MAX_COUNT,
   resolveSurvivingTabIndex,
   sanitizeInlineTabTitle,
 } from 'platejs/ai';
+import { getActiveElement, mountsOf } from 'platejs/dom';
 import {
   type EditorElementProps,
   EditorElement,
-  useEditor,
+  nodeView,
+  SlotSlice,
   useEditorSelector,
   useNodeKey,
+  useScope,
   useViewStore,
-  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -60,7 +63,8 @@ export const InlineTabGroupPlugin = BaseInlineTabGroupPlugin;
 
 export function InlineTabGroupElement(props: EditorElementProps) {
   const { element } = props;
-  const editor = useEditor();
+  const scope = useScope();
+  const { editor } = scope;
   const groupKey = useNodeKey();
   const readOnly = useEditorSelector((current) => current.readOnly, {
     dependsOn: 'configuration',
@@ -81,17 +85,72 @@ export function InlineTabGroupElement(props: EditorElementProps) {
   }
   const storedIndex = storedKey === undefined ? -1 : tabKeys.indexOf(storedKey);
   const activeIndex = storedIndex === -1 ? 0 : storedIndex;
+  const activeTabKey = tabKeys[activeIndex];
   const baseId = React.useId();
   const tabRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
+  const panelRefs = React.useRef<Array<HTMLDivElement | null>>([]);
+  const prevActiveKeyRef = React.useRef<NodeKey | undefined>(activeTabKey);
   const canAdd = canAddInlineTab(element.children.length);
-  const childPanels = React.Children.toArray(props.children);
+
+  React.useLayoutEffect(() => {
+    if (prevActiveKeyRef.current === activeTabKey) return;
+    prevActiveKeyRef.current = activeTabKey;
+
+    const panel = panelRefs.current[activeIndex];
+    if (!panel) return;
+
+    const mount = [...mountsOf(editor)].find(
+      (each) => each.scope === scope && each.host.contains(panel)
+    );
+    if (!mount) return;
+
+    mount.view.decorate();
+
+    if (getActiveElement(mount.host.ownerDocument) !== mount.host) return;
+    const selRange = rangeOf(selectionOf(editor));
+    const activeEl =
+      activeTabKey !== undefined ? elementOf(editor, activeTabKey) : null;
+    if (
+      !selRange ||
+      !activeEl ||
+      selRange.anchor.root !== activeEl.root ||
+      ((selRange.anchor.pos < activeEl.at ||
+        selRange.anchor.pos > activeEl.end) &&
+        (selRange.focus.pos < activeEl.at ||
+          selRange.focus.pos > activeEl.end)) ||
+      panel.getClientRects().length === 0
+    ) {
+      return;
+    }
+
+    const anchorDom = mount.view.toDOM(selRange.anchor);
+    const focusDom = mount.view.toDOM(selRange.focus);
+    if (!anchorDom || !focusDom) return;
+
+    // Re-apply native selection after removing `hidden` so engines like WebKit
+    // recompute the visible caret instead of keeping one snapped while hidden.
+    const rootNode = mount.host.getRootNode() as ShadowRoot & {
+      getSelection?: () => Selection | null;
+    };
+    const nativeSel =
+      rootNode.getSelection?.() ?? panel.ownerDocument.getSelection();
+    if (nativeSel) {
+      nativeSel.removeAllRanges();
+      nativeSel.setBaseAndExtent(
+        anchorDom[0],
+        anchorDom[1],
+        focusDom[0],
+        focusDom[1]
+      );
+    }
+    void mount.view.reveal(selRange.focus);
+  }, [activeIndex, activeTabKey, editor, scope]);
 
   const activate = (index: number, options: { focus?: boolean } = {}) => {
     const tabKey = tabKeys[index];
 
     if (groupKey === undefined || tabKey === undefined) return;
 
-    const activeTabKey = tabKeys[activeIndex];
     const hiddenEl =
       activeTabKey !== undefined ? elementOf(editor, activeTabKey) : null;
     const selRange = rangeOf(selectionOf(editor));
@@ -105,7 +164,7 @@ export function InlineTabGroupElement(props: EditorElementProps) {
         (selRange.focus.pos >= hiddenEl.at &&
           selRange.focus.pos <= hiddenEl.end));
 
-    inlineTabGroupSetActiveTab(editor, groupKey, tabKey);
+    inlineTabGroupSetActiveTab(scope, groupKey, tabKey);
 
     // A caret left in a hidden tab would keep typing into content nobody sees.
     if (caretInHiddenTab) {
@@ -130,7 +189,7 @@ export function InlineTabGroupElement(props: EditorElementProps) {
       added = inlineTabGroupAddTab(tx, groupKey);
     });
     if (added !== undefined) {
-      inlineTabGroupSetActiveTab(editor, groupKey, added);
+      inlineTabGroupSetActiveTab(scope, groupKey, added);
     }
   };
 
@@ -149,7 +208,7 @@ export function InlineTabGroupElement(props: EditorElementProps) {
     ];
 
     if (survivorKey !== undefined) {
-      inlineTabGroupSetActiveTab(editor, groupKey, survivorKey);
+      inlineTabGroupSetActiveTab(scope, groupKey, survivorKey);
     }
   };
 
@@ -286,13 +345,17 @@ export function InlineTabGroupElement(props: EditorElementProps) {
 
         return (
           <div
+            ref={(node) => {
+              panelRefs.current[index] = node;
+            }}
             aria-labelledby={`${baseId}-tab-${index}`}
             className={cn('px-4 py-2', !isActive && 'hidden')}
+            hidden={!isActive}
             id={`${baseId}-panel-${index}`}
-            key={String(tabKey ?? index)}
+            key={String(tabKey)}
             role="tabpanel"
           >
-            {childPanels[index] ?? null}
+            <SlotSlice from={index} to={index + 1} />
           </div>
         );
       })}
@@ -411,6 +474,6 @@ export const InlineTabsKit = [
   InlineTabGroupPlugin,
   nodeView({
     component: InlineTabGroupElement,
-    type: InlineTabGroupPlugin.key,
+    type: INLINE_TAB_GROUP_TYPE,
   }),
 ] as const;

@@ -9,7 +9,6 @@ import {
 } from 'lucide-react';
 import {
   type AnnotationEntry,
-  contributionFacet,
   ends,
   getPluginStore,
   hasPlugin,
@@ -19,7 +18,6 @@ import {
   selectionOf,
   type Span,
   textOf,
-  type ViewScope,
 } from 'platejs';
 import {
   AuthoredPlugin,
@@ -78,6 +76,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/registry/components/editor/dialog';
+import { revealRangeInMount } from '@/registry/components/editor/discussion-store';
 import { useEditorActionGuard } from '@/registry/components/editor/editor-action-guard';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import { useUserDirectory } from '@/registry/components/editor/user-directory';
@@ -401,27 +400,6 @@ function AllCommentsButtonImpl({
     </>
   );
 }
-
-const revealRangeInMount = (
-  editor: Editor,
-  mounted: Mounted | null,
-  range: Span
-): void => {
-  let revealed = false;
-  for (const { id, value } of editor.plugins.getFacet(contributionFacet)) {
-    if (id === 'dom.revealTarget' && typeof value === 'function') {
-      const changed = (
-        value as (
-          targetEditor: Editor,
-          targetRange: Span,
-          targetView?: ViewScope
-        ) => unknown
-      )(editor, range, mounted?.scope);
-      if (changed) revealed = true;
-    }
-  }
-  if (revealed) mounted?.view.decorate();
-};
 
 function RevealSelection({
   onRevealed,

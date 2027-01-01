@@ -45,15 +45,12 @@ import type {
   CommentHistoryMode,
   CommentInvalidReason,
   CommentMessage,
-  CommentMutationDecision,
   CommentsLoadIssue,
   CommentsPluginOptions,
-  CommentsPluginState,
   CommentStorageMode,
   CommentTarget,
   CommentThread,
   CreateCommentThreadInput,
-  ExternalCommentMutateDecision,
   ExternalCommentMutator,
   SavedComments,
 } from './types';
@@ -64,10 +61,7 @@ export const COMMENT_ANCHORS_COLLECTION = 'comment-anchors';
 export const COMMENT_MESSAGES_COLLECTION = 'comment-messages';
 
 const DEFAULT_ACTOR_ID = 'anonymous';
-const DEFAULT_MUTATE: CommentsPluginState['mutate'] = (request) => ({
-  status: 'commit',
-  thread: request.proposed,
-});
+const DEFAULT_MUTATE: ExternalCommentMutator = () => true;
 
 type ChangeTarget = Extract<CommentTarget, { type: 'change' }>;
 export type CommentMessageRecord = CommentMessage &
@@ -78,18 +72,13 @@ export const encodeCommentMessageKey = (
   messageId: string
 ): string => `${encodeURIComponent(threadId)}:${encodeURIComponent(messageId)}`;
 
-export const decodeCommentMessageKey = (
-  key: string
-): readonly [threadId: string, messageId: string] | null => {
-  const idx = key.indexOf(':');
-  if (idx <= 0 || idx === key.length - 1) return null;
+/** The thread that a message key is for. */
+export const threadIdOfMessageKey = (key: string): string | undefined => {
+  const [id, message] = key.split(':');
   try {
-    return [
-      decodeURIComponent(key.slice(0, idx)),
-      decodeURIComponent(key.slice(idx + 1)),
-    ];
+    return message && decodeURIComponent(id);
   } catch {
-    return null;
+    return undefined;
   }
 };
 
@@ -102,18 +91,12 @@ export const isValidCommentMessageRecord = (
   typeof value.createdAt === 'string' &&
   Array.isArray(value.body);
 
-const compareCommentMessages = (
-  a: CommentMessage,
-  b: CommentMessage
-): number => {
-  const aMs = Date.parse(a.createdAt);
-  const bMs = Date.parse(b.createdAt);
-  if (Number.isFinite(aMs) && Number.isFinite(bMs) && aMs !== bMs) {
-    return aMs - bMs;
-  }
-  if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? -1 : 1;
-  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-};
+const order = (a: string, b: string) => (a < b ? -1 : Number(a > b));
+/** The oldest first. A time that is none counts as text. */
+const compareCommentMessages = (a: CommentMessage, b: CommentMessage) =>
+  Date.parse(a.createdAt) - Date.parse(b.createdAt) ||
+  order(a.createdAt, b.createdAt) ||
+  order(a.id, b.id);
 
 export const mergeThreadMessages = (
   inlineMessages: readonly CommentMessage[],
@@ -132,12 +115,8 @@ export const mergeThreadMessages = (
 export const nextMonotonicCreatedAt = (
   messages: readonly CommentMessage[]
 ): string => {
-  let maxMs = 0;
-  for (const msg of messages) {
-    const ms = Date.parse(msg.createdAt);
-    if (Number.isFinite(ms) && ms > maxMs) maxMs = ms;
-  }
-  return new Date(Math.max(Date.now(), maxMs + 1)).toISOString();
+  const times = messages.map(({ createdAt }) => Date.parse(createdAt) + 1 || 0);
+  return new Date(Math.max(Date.now(), ...times)).toISOString();
 };
 
 export const commentIdsFromMarkValue = (value: unknown): readonly string[] =>
@@ -192,32 +171,6 @@ export const removeCommentIdFromDoc = (tx: Transaction, id: string): void => {
   const { doc } = tx.state;
   const all = docRoots(doc).map((root) => span(0, doc.size(root), root));
   markComment(tx, all, id, false);
-};
-
-export const normalizeExternalDecision = (
-  raw: ExternalCommentMutateDecision,
-  proposed: CommentThread | null
-): CommentMutationDecision => {
-  if (raw === false) return { status: 'reject' };
-  if (!raw || typeof raw !== 'object') {
-    return { status: 'commit', thread: proposed };
-  }
-  const rec = raw as Readonly<Record<string, unknown>>;
-  if (
-    rec.status === 'reject' ||
-    rec.status === 'rejected' ||
-    rec.ok === false
-  ) {
-    return {
-      status: 'reject',
-      ...(typeof rec.code === 'string' ? { code: rec.code } : {}),
-    };
-  }
-  return {
-    status: 'commit',
-    thread: 'thread' in rec ? (rec.thread as CommentThread | null) : proposed,
-    ...(typeof rec.version === 'number' ? { version: rec.version } : {}),
-  };
 };
 
 const readContribution = (editor: Editor, id: string): unknown =>
@@ -279,6 +232,21 @@ const isPointLike = (value: unknown): value is Point =>
   typeof value.pos === 'number' &&
   (value.assoc === -1 || value.assoc === 1);
 
+/** What a place names: some text, a caret, or all text of a block, which has a key or an id. */
+const spanAt = (
+  editor: Editor,
+  at: Point | Span | Selection | NodeKey | string | null
+): Span | null => {
+  if (typeof at === 'string') {
+    const block = textblockOf(
+      editor,
+      byId(editor.state, at) ?? (at as NodeKey)
+    );
+    return block && span(block.start, block.end, block.root);
+  }
+  if (isPointLike(at)) return span(at.pos, at.pos, at.root);
+  return isSpanLike(at) ? at : null;
+};
 const spanOfSelection = (sel: Selection | null): Span | null => {
   if (sel?.kind === 'text') return sel.range;
   if (sel?.kind === 'multi-range') return sel.ranges[sel.primary] ?? null;
@@ -374,10 +342,9 @@ export const writeThread = (
   tx: Transaction,
   thread: CommentThread,
   anchor?: CommentAnchor | null,
-  spans: readonly Span[] = [],
-  messages: readonly CommentMessage[] = thread.messages
+  spans: readonly Span[] = []
 ): void => {
-  const { id } = thread;
+  const { id, messages } = thread;
   const own = cloneJsonValue({ ...thread, messages: [] });
   recordSet(tx, COMMENT_THREADS_COLLECTION, id, own);
   for (const message of messages) writeMessage(tx, id, message);
@@ -385,29 +352,16 @@ export const writeThread = (
   markComment(tx, spans, id);
 };
 
-export const addSimpleCommentRecord = (
+/** A thread of one message, in the short form that has its text itself. */
+export const simpleThread = (
   editor: Editor,
   target: Span | Point | NodeKey,
   id: string,
   body: string
-): void => {
-  let range: Span | null = null;
-  if (isSpanLike(target)) {
-    range = target;
-  } else if (isPointLike(target)) {
-    range = span(target.pos, target.pos, target.root);
-  } else if (typeof target === 'string') {
-    const block = textblockOf(editor, target);
-    if (block) range = span(block.start, block.end, block.root);
-  }
+) => {
+  const range = spanAt(editor, target);
   const now = new Date().toISOString();
   const actorId = readActorId(editor);
-  const msg: CommentMessage = {
-    body: normalizeCommentBody(body),
-    createdAt: now,
-    id: `${id}-m1`,
-    userId: actorId,
-  };
   const thread: CommentThread = snapshotThread({
     id,
     userId: actorId,
@@ -418,48 +372,47 @@ export const addSimpleCommentRecord = (
     target: { type: 'range' },
     resolution: null,
     resolved: false,
-    messages: [],
+    messages: [
+      {
+        body: normalizeCommentBody(body),
+        createdAt: now,
+        id: `${id}-m1`,
+        userId: actorId,
+      },
+    ],
   });
   const anchor = range ? encodeCommentAnchor(editor, range) : null;
-  editor.update(
-    (tx) => {
-      writeThread(tx, thread, anchor, range ? [range] : [], [msg]);
-    },
-    { tags: ['comments'] }
-  );
+  return { anchor: anchor ?? undefined, range, thread };
 };
 
+/** Takes the comments that an app gives at first. The document gets them when it stores them, and no room has others. */
 export const seedInitialComments = (
   editor: Editor,
-  initialComments: SavedComments,
-  isCrdt: boolean,
-  localThreads: Map<string, CommentThread>,
-  localAnchors: Map<string, CommentAnchor>,
-  loadIssues: CommentsLoadIssue[]
-): void => {
+  initial: SavedComments | null,
+  isCrdt: boolean
+) => {
+  const anchors = new Map<string, CommentAnchor>();
+  const issues: CommentsLoadIssue[] = [];
   const threads = new Map<string, CommentThread>();
-  for (const thread of initialComments.threads ?? []) {
+  for (const thread of initial?.threads ?? []) {
     const raw: unknown = thread;
     if (!isAdmissibleInitialThread(raw)) {
-      const id =
-        isPlainRecord(raw) && typeof raw.id === 'string' ? raw.id : null;
-      loadIssues.push({ code: 'invalid-thread', id });
+      const id = (raw as { id?: unknown } | null)?.id;
+      issues.push({
+        code: 'invalid-thread',
+        id: typeof id === 'string' ? id : null,
+      });
     } else if (threads.has(raw.id)) {
-      loadIssues.push({ code: 'duplicate-thread', id: raw.id });
+      issues.push({ code: 'duplicate-thread', id: raw.id });
     } else threads.set(raw.id, snapshotThread(raw));
   }
-  const anchors = new Map<string, CommentAnchor>();
-  for (const [id, anchor] of Object.entries(initialComments.anchors ?? {})) {
+  for (const [id, anchor] of Object.entries(initial?.anchors ?? {})) {
     if (!isValidCommentAnchor(anchor)) {
-      loadIssues.push({ code: 'invalid-anchor', id });
-    } else if (!threads.has(id)) {
-      loadIssues.push({ code: 'orphan-anchor', id });
-    } else anchors.set(id, snapshotComment(anchor));
+      issues.push({ code: 'invalid-anchor', id });
+    } else if (!threads.has(id)) issues.push({ code: 'orphan-anchor', id });
+    else anchors.set(id, snapshotComment(anchor));
   }
-  if (!isCrdt || editor.plugins.keys.has('sync')) {
-    for (const [id, thread] of threads) localThreads.set(id, thread);
-    for (const [id, anchor] of anchors) localAnchors.set(id, anchor);
-  } else if (threads.size) {
+  if (isCrdt && threads.size && !editor.plugins.keys.has('sync')) {
     editor.update(
       (tx) => {
         for (const [id, thread] of threads) {
@@ -474,7 +427,10 @@ export const seedInitialComments = (
       },
       { save: false }
     );
+    threads.clear();
+    anchors.clear();
   }
+  return { anchors, issues, threads };
 };
 
 export const resolveChangeAttachment = (
@@ -541,17 +497,8 @@ export const commentIdsAtLocation = (
   location: Point | Span | Selection | NodeKey | string | null
 ): readonly string[] => {
   const { state } = editor;
-  let range: Span | null = null;
-  if (typeof location === 'string') {
-    const block = textblockOf(
-      editor,
-      byId(state, location) ?? (location as NodeKey)
-    );
-    range = block && span(block.start, block.end, block.root);
-  } else if (isPointLike(location)) {
-    range = span(location.pos, location.pos, location.root);
-  } else if (isSpanLike(location)) range = location;
-  else range = spanOfSelection(location);
+  const range =
+    spanAt(editor, location) ?? spanOfSelection(location as Selection | null);
   if (!range) return [];
   const { from, to, root } = ends(range);
   return from < to

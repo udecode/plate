@@ -1,4 +1,5 @@
 import {
+  capabilityFacet,
   contributionFacet,
   decorationFacet,
   definePlugin,
@@ -10,6 +11,7 @@ import {
   provide,
   recordSetSchema,
 } from '../../core';
+import { turnSlot } from './history';
 import {
   COMMENT_ANCHORS_COLLECTION,
   COMMENT_MARK,
@@ -54,6 +56,7 @@ export const CommentsPlugin =
         key: COMMENT_MARK,
         initial: (): CommentsPluginViewState => ({ activeIds: [] }),
       }),
+      provide(capabilityFacet, turnSlot),
       provide(lifecycleFacet, {
         mount: ({ editor }) => {
           getCommentsEditorRuntime(editor);

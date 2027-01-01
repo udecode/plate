@@ -1,7 +1,17 @@
 'use client';
 
 import { cn } from 'cn';
-import { blockOf, ends, type NodeKey, type Span } from 'platejs';
+import {
+  blockOf,
+  ends,
+  hasEdits,
+  isCollapsed,
+  type NodeKey,
+  rangeOf,
+  select,
+  selectionOf,
+  type Span,
+} from 'platejs';
 import {
   authoredChange,
   authoredRanges,
@@ -86,6 +96,9 @@ import {
   FloatingPopover,
   FloatingPopoverAnchor,
   FloatingPopoverContent,
+  getAnnotationPanels,
+  useAnnotationPanelRef,
+  useRegisterAnnotationPanelHost,
 } from '@/registry/components/editor/floating-popover';
 import {
   useCoarsePointer,
@@ -93,6 +106,9 @@ import {
 } from '@/registry/components/editor/toolbar-overlay';
 import { useVisibleAnchor } from '@/registry/hooks/use-visible-anchor';
 import { observeResize } from '@/registry/lib/resize-observer';
+
+const normRoot = (root: string | undefined): string | undefined =>
+  root === 'main' ? undefined : root;
 
 const rangeStart = (r: Span) =>
   r.anchor.pos <= r.focus.pos ? r.anchor : r.focus;
@@ -308,6 +324,18 @@ function useAnnotations(
       }
       return true;
     };
+    const hasExpandedSelection = () => {
+      const domSelection = host.ownerDocument.getSelection();
+      if (
+        domSelection &&
+        !domSelection.isCollapsed &&
+        host.contains(domSelection.anchorNode)
+      ) {
+        return true;
+      }
+      const modelRange = rangeOf(selectionOf(editor));
+      return Boolean(modelRange && !isCollapsed(modelRange));
+    };
     const isEditablePlainTarget = (target: EventTarget | null) =>
       target instanceof Element &&
       !target.closest(
@@ -317,64 +345,166 @@ function useAnnotations(
       !target.closest(
         'button,input,textarea,select,[data-discussion-block-trigger]'
       );
-    let lastPointerDownWasPlain = false;
+    let press: {
+      dragged: boolean;
+      handled: boolean;
+      hit: AnnotationClickHit | null;
+      plain: boolean;
+      pointerId: number;
+      x: number;
+      y: number;
+    } | null = null;
+    const clearActive = () => {
+      if (commentsActiveIds(editor).length > 0) commentsSetActive(editor, []);
+      if (suggestions) authoredSetView(editor, { activeId: null });
+    };
+    const activateReleased = (
+      downHit: AnnotationClickHit | null,
+      upHit: AnnotationClickHit
+    ) => {
+      const commonCommentIds = downHit
+        ? upHit.commentIds.filter((id) => downHit.commentIds.includes(id))
+        : upHit.commentIds;
+      if (commonCommentIds.length > 0) {
+        commentsSetActive(editor, commonCommentIds);
+        if (suggestions) authoredSetView(editor, { activeId: null });
+        return true;
+      }
+      if (
+        !upHit.commentIds.length &&
+        upHit.changeId &&
+        (!downHit || upHit.changeId === downHit.changeId)
+      ) {
+        if (commentsActiveIds(editor).length > 0) commentsSetActive(editor, []);
+        authoredSetView(editor, { activeId: upHit.changeId });
+        return true;
+      }
+      return false;
+    };
+    const pointerDoc = host.ownerDocument;
     host.addEventListener(
       'pointerdown',
       (event) => {
         if (
           event.defaultPrevented ||
           event.button !== 0 ||
-          (narrow && event.pointerType === 'touch')
+          (narrow && event.pointerType === 'touch') ||
+          isCoveredByOpenSheet(pointerDoc, event.clientX, event.clientY)
         ) {
-          lastPointerDownWasPlain = false;
-          return;
-        }
-        if (
-          isCoveredByOpenSheet(host.ownerDocument, event.clientX, event.clientY)
-        ) {
-          lastPointerDownWasPlain = false;
+          press = null;
           return;
         }
         const hit = annotation(event.target, event.clientX, event.clientY);
         if (hit) {
-          lastPointerDownWasPlain = false;
-          activate(hit);
+          const switchSuggestion =
+            !narrow &&
+            !hit.commentIds.length &&
+            !!hit.changeId &&
+            getAnnotationPanels(editor, ['discussion']).length > 0;
+          const handled = switchSuggestion && activate(hit);
+          press = {
+            dragged: false,
+            handled,
+            hit,
+            plain: false,
+            pointerId: event.pointerId,
+            x: event.clientX,
+            y: event.clientY,
+          };
           return;
         }
         if (isEditablePlainTarget(event.target)) {
-          lastPointerDownWasPlain = true;
-          if (commentsActiveIds(editor).length > 0) {
-            commentsSetActive(editor, []);
-          }
-          if (suggestions) authoredSetView(editor, { activeId: null });
+          press = {
+            dragged: false,
+            handled: false,
+            hit: null,
+            plain: true,
+            pointerId: event.pointerId,
+            x: event.clientX,
+            y: event.clientY,
+          };
+          clearActive();
           return;
         }
-        lastPointerDownWasPlain = false;
+        press = null;
+      },
+      options
+    );
+    pointerDoc.addEventListener(
+      'pointermove',
+      (event) => {
+        if (
+          press &&
+          event.pointerId === press.pointerId &&
+          !press.dragged &&
+          Math.hypot(event.clientX - press.x, event.clientY - press.y) > 6
+        ) {
+          press.dragged = true;
+        }
+      },
+      options
+    );
+    pointerDoc.addEventListener(
+      'pointercancel',
+      (event) => {
+        if (press && event.pointerId === press.pointerId) press = null;
+      },
+      options
+    );
+    host.addEventListener(
+      'pointerup',
+      (event) => {
+        if (
+          !press ||
+          event.pointerId !== press.pointerId ||
+          event.button !== 0 ||
+          event.defaultPrevented ||
+          (narrow && event.pointerType === 'touch')
+        ) {
+          return;
+        }
+        if (Math.hypot(event.clientX - press.x, event.clientY - press.y) > 6) {
+          press.dragged = true;
+        }
+        if (
+          !press.hit ||
+          press.dragged ||
+          isCoveredByOpenSheet(pointerDoc, event.clientX, event.clientY) ||
+          hasExpandedSelection()
+        ) {
+          return;
+        }
+        const upHit = annotation(event.target, event.clientX, event.clientY);
+        if (upHit && activateReleased(press.hit, upHit)) press.handled = true;
       },
       options
     );
     host.addEventListener(
       'click',
       (event) => {
-        const wasPlain = lastPointerDownWasPlain;
-        lastPointerDownWasPlain = false;
+        const currentPress = press;
+        press = null;
         if (
-          !wasPlain ||
+          currentPress?.handled ||
           event.defaultPrevented ||
-          isCoveredByOpenSheet(
-            host.ownerDocument,
-            event.clientX,
-            event.clientY
-          ) ||
-          !isEditablePlainTarget(event.target) ||
-          annotation(event.target, event.clientX, event.clientY)
+          isCoveredByOpenSheet(pointerDoc, event.clientX, event.clientY) ||
+          currentPress?.dragged ||
+          hasExpandedSelection()
         ) {
           return;
         }
-        if (commentsActiveIds(editor).length > 0) {
-          commentsSetActive(editor, []);
+        const clickHit = annotation(event.target, event.clientX, event.clientY);
+        if (clickHit) {
+          if (clickHit.commentIds.length > 0) {
+            if (suggestions) authoredSetView(editor, { activeId: null });
+          } else {
+            activateReleased(currentPress?.hit ?? null, clickHit);
+          }
+          return;
         }
-        if (suggestions) authoredSetView(editor, { activeId: null });
+        if (currentPress?.plain && isEditablePlainTarget(event.target)) {
+          clearActive();
+        }
       },
       options
     );
@@ -659,15 +789,145 @@ function DiscussionPopover({
     },
   });
   const open = !!element && !!(pending || items.length);
-  const popover = React.useRef<HTMLDivElement>(null);
+  const [popover, setPopoverPanel] = useAnnotationPanelRef<HTMLDivElement>(
+    editor,
+    'discussion',
+    mounted
+  );
+  useRegisterAnnotationPanelHost(
+    editor,
+    'discussion',
+    undefined,
+    primary && !panel.open
+  );
   const [placed, setPlaced] = React.useState<object | null>(null);
   const blocked = React.useRef(new Set<string>());
+  const returnTargetRef = React.useRef<{
+    mounted: Mounted | null;
+    root: string | undefined;
+    selection: Span | null;
+  } | null>(null);
+  const captureReturnTarget = (originNode?: EventTarget | null) => {
+    const currentSel = rangeOf(selectionOf(editor));
+    const rangeRoot = range ? normRoot(ends(range).root) : undefined;
+    const selRoot = currentSel ? normRoot(ends(currentSel).root) : undefined;
+    const originHost =
+      originNode instanceof Element
+        ? originNode.closest<HTMLElement>('[data-editor="true"]')
+        : null;
+    const allMounts = [...mountsOf(editor)];
+    const originMounted = originHost
+      ? (allMounts.find((m) => m.host === originHost) ?? null)
+      : null;
+    const prev = returnTargetRef.current;
+    const targetRoot =
+      rangeRoot ??
+      (originMounted ? normRoot(originMounted.root) : undefined) ??
+      selRoot ??
+      prev?.root ??
+      normRoot(root);
+    const targetMounted =
+      (originMounted && normRoot(originMounted.root) === targetRoot
+        ? originMounted
+        : null) ??
+      (prev?.mounted &&
+      mountsOf(editor).has(prev.mounted) &&
+      normRoot(prev.mounted.root) === targetRoot
+        ? prev.mounted
+        : null) ??
+      mountedOf(editor, targetRoot ? { root: targetRoot } : undefined) ??
+      (normRoot(mounted.root) === targetRoot ? mounted : null);
+    const selection =
+      currentSel && normRoot(ends(currentSel).root) === targetRoot
+        ? currentSel
+        : prev?.selection && normRoot(ends(prev.selection).root) === targetRoot
+          ? prev.selection
+          : null;
+    returnTargetRef.current = {
+      mounted: targetMounted,
+      root: targetRoot,
+      selection,
+    };
+  };
+  React.useLayoutEffect(() => {
+    if (open) captureReturnTarget(host.ownerDocument.activeElement);
+  });
+  React.useEffect(
+    () =>
+      editor.subscribe((receipt) => {
+        const saved = returnTargetRef.current;
+        if (!saved?.selection || !hasEdits(receipt)) {
+          return;
+        }
+        const mapped = receipt.map(saved.selection);
+        if (mapped.conflicts.includes('root-gone')) {
+          returnTargetRef.current = { ...saved, selection: null };
+          return;
+        }
+        const firstPiece = mapped.pieces[0];
+        const lastPiece = mapped.pieces.at(-1);
+        if (firstPiece && lastPiece) {
+          const reversed =
+            saved.selection.anchor.pos > saved.selection.focus.pos;
+          returnTargetRef.current = {
+            ...saved,
+            selection: reversed
+              ? { anchor: lastPiece.focus, focus: firstPiece.anchor }
+              : { anchor: firstPiece.anchor, focus: lastPiece.focus },
+          };
+          return;
+        }
+        const fallback = mapped.deleted[0]?.at;
+        returnTargetRef.current = {
+          ...saved,
+          selection: fallback ? { anchor: fallback, focus: fallback } : null,
+        };
+      }),
+    [editor]
+  );
   const hold = (id: string, value: boolean) => {
     if (value) blocked.current.add(id);
     else blocked.current.delete(id);
   };
-  const focus = () => {
-    const targetRoot = range ? ends(range).root : root;
+  const focus = (clearSaved = false) => {
+    const saved = returnTargetRef.current;
+    if (clearSaved) returnTargetRef.current = null;
+    const targetRoot =
+      saved?.root ??
+      (range ? normRoot(ends(range).root) : undefined) ??
+      normRoot(root);
+    const targetMounted =
+      (saved?.mounted && mountsOf(editor).has(saved.mounted)
+        ? saved.mounted
+        : null) ??
+      mountedOf(editor, targetRoot ? { root: targetRoot } : undefined) ??
+      (normRoot(mounted.root) === targetRoot ? mounted : null);
+    const liveSel = rangeOf(selectionOf(editor));
+    const targetSel =
+      liveSel && normRoot(ends(liveSel).root) === targetRoot
+        ? liveSel
+        : saved?.selection &&
+            normRoot(ends(saved.selection).root) === targetRoot
+          ? saved.selection
+          : null;
+    if (targetSel && (!liveSel || !rangeEquals(liveSel, targetSel))) {
+      const size = editor.state.doc.size(targetRoot);
+      if (size > 0) {
+        const clamp = (pos: number) => Math.max(0, Math.min(pos, size));
+        editor.update(
+          (tx) =>
+            select(tx, {
+              anchor: { ...targetSel.anchor, pos: clamp(targetSel.anchor.pos) },
+              focus: { ...targetSel.focus, pos: clamp(targetSel.focus.pos) },
+            }),
+          { save: false }
+        );
+      }
+    }
+    if (targetMounted) {
+      targetMounted.view.focus();
+      return;
+    }
     if (
       !plateFocusEditor(editor, targetRoot ? { root: targetRoot } : undefined)
     ) {
@@ -675,12 +935,19 @@ function DiscussionPopover({
     }
   };
   const restoreFocus = (node: HTMLElement | null = host) => {
-    if (isFocusLostOrOnAncestor(node, host.ownerDocument.activeElement)) {
-      focus();
+    const active = host.ownerDocument.activeElement;
+    if (
+      isFocusLostOrOnAncestor(node, active) ||
+      (node !== null && active !== null && node.contains(active))
+    ) {
+      focus(true);
+      return;
     }
+    returnTargetRef.current = null;
   };
   const dismiss = (clear = true) => {
     if (blocked.current.size) return false;
+    captureReturnTarget();
     handoff.clearHandoff();
     setPlaced(null);
     if (clear) store.clearTarget();
@@ -718,11 +985,15 @@ function DiscussionPopover({
   }, [editor, range, replyId]);
   useYieldFloatingToolbar(open && (narrow || !!pending));
   const onFocus = (event: React.FocusEvent<HTMLDivElement>) => {
+    if (event.relatedTarget instanceof Element) {
+      captureReturnTarget(event.relatedTarget);
+    }
     if (event.target === event.currentTarget) return;
     focused.current = event.target;
     if (replyId) handoff.markFocusHandled();
   };
   const decided = () => {
+    captureReturnTarget();
     const remaining = commentsActiveIds(editor).filter((id) => {
       const a = commentsAttachment(editor, id);
       return a?.status === 'attached' || a?.status === 'pending';
@@ -731,7 +1002,7 @@ function DiscussionPopover({
     const active =
       activeId && authoredChange(editor, activeId)?.state === 'pending';
     if (!active) authoredSetView(editor, { activeId: null });
-    if (!target && !remaining.length && !active) focus();
+    if (!target && !remaining.length && !active) focus(true);
     else requestAnimationFrame(() => popover.current?.focus());
   };
   const content = pending ? (
@@ -741,7 +1012,7 @@ function DiscussionPopover({
       pendingRange={pendingRange}
       className="px-3 py-2"
       autoFocus={placed === element}
-      onCancel={focus}
+      onCancel={() => focus(true)}
       onCreated={handoff.onCreated}
       onSubmitFailed={handoff.onSubmitFailed}
       onSubmitStart={() =>
@@ -811,9 +1082,11 @@ function DiscussionPopover({
           open && (
             <DiscussionSheet
               host={host}
+              onAfterClose={() => focus(true)}
               onDismiss={() => {
-                if (dismiss()) restoreFocus(popover.current);
+                dismiss();
               }}
+              onElement={setPopoverPanel}
               onFocus={onFocus}
               onOpen={onPlaced}
               ref={popover}
@@ -837,7 +1110,7 @@ function DiscussionPopover({
           >
             {element && <FloatingPopoverAnchor element={element} />}
             <FloatingPopoverContent
-              ref={popover}
+              ref={setPopoverPanel}
               data-discussion-popover=""
               data-editor-keep-selection-visible=""
               tabIndex={-1}

@@ -3,13 +3,13 @@
 import { MessageSquareTextIcon, PencilLineIcon } from 'lucide-react';
 import {
   type AnnotationHit,
-  contributionFacet,
   decoration,
   definePlugin,
   type DOMPart,
   type Editor,
   ends,
   getPluginStore,
+  hasEdits,
   hasPlugin,
   isElementNode,
   isTextNode,
@@ -23,11 +23,11 @@ import {
   span,
   type Span,
   textOf,
-  type ViewScope,
 } from 'platejs';
 import {
   type AuthoredChange,
   AuthoredPlugin,
+  authoredChange,
   authoredChanges,
   authoredRanges,
   authoredReviewOf,
@@ -47,7 +47,6 @@ import {
   annotationsAt,
   listAnnotations,
   type Mounted,
-  mountedOf,
   mountsOf,
 } from 'platejs/dom';
 import {
@@ -89,8 +88,12 @@ import {
   DiscussionContext,
   DiscussionRoot,
   type DiscussionStore,
+  hasOpenCommentsPanel,
   hasSameEditorAncestor,
+  mountedForEditorEvent,
   NO_IDS,
+  normEditorRoot as normRoot,
+  revealRangeInMount,
   useCommentsPanelState,
   useRegisterCommentsPanel,
   useRegisteredDiscussionStore,
@@ -99,6 +102,15 @@ import {
   DiscussionPanelSuggestion,
   SuggestionDiscussionCard,
 } from '@/registry/components/editor/discussion-suggestion-card';
+import {
+  type AnnotationPanelKind,
+  createSteppedAnnotationTracker,
+  findEditorAnnotationPanel,
+  getAnnotationPanels,
+  hasAnnotationPanelHost,
+  reopenAnnotationPanelHost,
+  scheduleAnnotationPanelFocus,
+} from '@/registry/components/editor/floating-popover';
 import { useUserDirectory } from '@/registry/components/editor/user-directory';
 
 export const ANNOTATION_CHANNELS = [
@@ -112,95 +124,107 @@ export const ANNOTATION_CHANNELS = [
   'lint-error',
 ] as const;
 
-const FOCUSABLE_PANEL_CONTROL_SELECTOR =
-  'textarea:not([disabled]), input:not([disabled]), [contenteditable="true"], button:not([disabled]), [href], select:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
-const mountedForEvent = (editor: Editor, event?: unknown): Mounted | null => {
-  const all = [...mountsOf(editor)];
-  const target =
-    event &&
-    typeof event === 'object' &&
-    'target' in event &&
-    event.target instanceof Element
-      ? event.target.closest('[data-editor="true"]')
-      : null;
-  if (target) {
-    const match = all.find((m) => m.host === target);
-    if (match) return match;
-  }
-  const focused = all.find((m) =>
-    m.host.contains(m.host.ownerDocument.activeElement)
+const focusOwnedPanel = (
+  editor: Editor,
+  mounted: Mounted,
+  kinds: readonly AnnotationPanelKind[],
+  innerSelectors?: readonly string[]
+): void =>
+  scheduleAnnotationPanelFocus(
+    editor,
+    mounted.host,
+    () => mountsOf(editor).has(mounted),
+    () =>
+      findEditorAnnotationPanel(
+        editor,
+        mounted,
+        mounted.host.ownerDocument,
+        kinds,
+        innerSelectors,
+        hasOpenCommentsPanel(editor)
+      )
   );
-  return focused ?? mountedOf(editor);
-};
 
-const focusPanelContainer = (container: HTMLElement | null): boolean => {
-  if (!container) return false;
-  const control = container.querySelector<HTMLElement>(
-    FOCUSABLE_PANEL_CONTROL_SELECTOR
-  );
-  if (control) {
-    control.focus({ preventScroll: true });
-    return true;
-  }
-  container.focus({ preventScroll: true });
-  return true;
-};
-
-const schedulePanelFocus = (
-  doc: Document,
-  selectors: readonly string[]
+const setActiveAnnotation = (
+  editor: Editor,
+  commentIds: readonly string[],
+  suggestionId: string | null
 ): void => {
-  const attempt = () => {
-    for (const selector of selectors) {
-      const container = doc.querySelector<HTMLElement>(selector);
-      if (focusPanelContainer(container)) return true;
-    }
-    return false;
-  };
-  if (attempt()) return;
-  const win = doc.defaultView;
-  if (win?.requestAnimationFrame) {
-    win.requestAnimationFrame(() => {
-      if (!attempt()) {
-        win.requestAnimationFrame(() => {
-          attempt();
-        });
-      }
-    });
+  if (
+    hasPlugin(editor, CommentsPlugin) &&
+    (commentIds.length > 0 || commentsActiveIds(editor).length > 0)
+  ) {
+    commentsSetActive(editor, commentIds);
+  }
+  if (hasPlugin(editor, AuthoredPlugin)) {
+    authoredSetView(editor, { activeId: suggestionId });
   }
 };
 
-const normRoot = (root: string | undefined): string | undefined =>
-  root === 'main' ? undefined : root;
+type SteppedAnnotation = Readonly<{
+  from: number;
+  id: string;
+  key: string;
+  kind: 'comment' | 'diagnostic' | 'suggestion';
+  root: string | undefined;
+  source: string;
+  to: number;
+}>;
 
-const lastVisitedAnnotation = new WeakMap<Mounted, string>();
+const steppedAnnotations = createSteppedAnnotationTracker<SteppedAnnotation>();
 
-const revealTargetInMounted = (mounted: Mounted, range: Span): void => {
-  const { editor, scope } = mounted;
-  let revealed = false;
-  for (const { id, value } of editor.plugins.getFacet(contributionFacet)) {
-    if (id === 'dom.revealTarget' && typeof value === 'function') {
-      const changed = (
-        value as (
-          targetEditor: Editor,
-          targetRange: Span,
-          targetView?: ViewScope
-        ) => unknown
-      )(editor, range, scope);
-      if (changed) revealed = true;
-    }
+const rememberSteppedTarget = (
+  editor: Editor,
+  mounted: Mounted,
+  target: SteppedAnnotation
+) =>
+  steppedAnnotations.remember(mounted, target, (invalidate) =>
+    editor.subscribe((receipt) => {
+      if (
+        !mountsOf(editor).has(mounted) ||
+        !mounted.host.isConnected ||
+        hasEdits(receipt)
+      ) {
+        invalidate();
+        return;
+      }
+      if (receipt.before.selection !== receipt.after.selection) {
+        const next = rangeOf(receipt.after.selection)?.focus;
+        if (
+          !next ||
+          normRoot(next.root) !== target.root ||
+          next.pos !== target.from
+        ) {
+          invalidate();
+        }
+      }
+    })
+  );
+
+const readValidSteppedTarget = (
+  mounted: Mounted,
+  caret: Readonly<{ pos: number; root?: string }>
+): SteppedAnnotation | null => {
+  const target = steppedAnnotations.get(mounted);
+  if (!target) return null;
+  if (
+    normRoot(caret.root) !== target.root ||
+    caret.pos < target.from ||
+    caret.pos > target.to
+  ) {
+    steppedAnnotations.clear(mounted);
+    return null;
   }
-  if (revealed) mounted.view.decorate();
+  return target;
 };
 
 type StepTarget = Readonly<{
-  channel: string;
   from: number;
   id: string;
   key: string;
   kind: 'comment' | 'diagnostic' | 'suggestion';
   range: Span;
+  source: string;
   to: number;
 }>;
 
@@ -223,12 +247,12 @@ const collectStepTargets = (mounted: Mounted): readonly StepTarget[] => {
         ? 'suggestion'
         : 'diagnostic';
     targets.push({
-      channel: entry.channel,
       from,
       id,
       key: entry.key,
       kind,
       range: entry.range,
+      source: entry.source,
       to,
     });
   }
@@ -238,33 +262,29 @@ const collectStepTargets = (mounted: Mounted): readonly StepTarget[] => {
       if (change.state !== 'pending' || seenSuggestions.has(change.id)) {
         continue;
       }
-      const inRoot = authoredRanges(editor, change.id)
+      const earliest = authoredRanges(editor, change.id)
         .filter((r) => normRoot(ends(r).root) === targetRoot)
-        .sort((a, b) => {
-          const ae = ends(a);
-          const be = ends(b);
-          return ae.from - be.from || ae.to - be.to;
-        });
-      const earliest = inRoot[0];
+        .sort(
+          (a, b) => ends(a).from - ends(b).from || ends(a).to - ends(b).to
+        )[0];
       if (!earliest) continue;
       const { from, to } = ends(earliest);
       seenSuggestions.add(change.id);
       targets.push({
-        channel: 'review',
         from,
         id: `authored:${change.id}`,
         key: change.id,
         kind: 'suggestion',
         range: earliest,
+        source: 'authored',
         to,
       });
     }
   }
 
-  targets.sort(
+  return targets.sort(
     (a, b) => a.from - b.from || a.to - b.to || a.id.localeCompare(b.id)
   );
-  return targets;
 };
 
 const stepAnnotation = (
@@ -272,7 +292,7 @@ const stepAnnotation = (
   event: unknown,
   delta: -1 | 1
 ): boolean => {
-  const mounted = mountedForEvent(editor, event);
+  const mounted = mountedForEditorEvent(editor, event);
   if (!mounted) return false;
 
   mounted.view.flush();
@@ -285,7 +305,7 @@ const stepAnnotation = (
       ? caret.pos
       : Number.NaN;
   const ordered = delta > 0 ? targets : [...targets].reverse();
-  const last = lastVisitedAnnotation.get(mounted);
+  const last = steppedAnnotations.get(mounted)?.id;
   const here = ordered.findIndex(
     (item) => item.from === pos && item.id === last
   );
@@ -295,10 +315,18 @@ const stepAnnotation = (
       : ordered[(here + 1) % ordered.length];
   if (!target) return false;
 
-  lastVisitedAnnotation.set(mounted, target.id);
-  revealTargetInMounted(mounted, target.range);
+  revealRangeInMount(editor, mounted, target.range);
   const targetPoint = point(target.from, mounted.root);
   editor.update((tx) => select(tx, targetPoint), { save: false });
+  rememberSteppedTarget(editor, mounted, {
+    from: target.from,
+    id: target.id,
+    key: target.key,
+    kind: target.kind,
+    root: normRoot(mounted.root),
+    source: target.source,
+    to: target.to,
+  });
   void mounted.view.reveal(targetPoint);
 
   if (
@@ -306,46 +334,151 @@ const stepAnnotation = (
     hasPlugin(editor, CommentsPlugin) &&
     commentsGetThread(editor, target.key)
   ) {
-    commentsSetActive(editor, [target.key]);
-    if (hasPlugin(editor, AuthoredPlugin)) {
-      authoredSetView(editor, { activeId: null });
-    }
+    setActiveAnnotation(editor, [target.key], null);
   } else if (
     target.kind === 'suggestion' &&
     hasPlugin(editor, AuthoredPlugin)
   ) {
-    if (
-      hasPlugin(editor, CommentsPlugin) &&
-      commentsActiveIds(editor).length > 0
-    ) {
-      commentsSetActive(editor, []);
-    }
-    authoredSetView(editor, { activeId: target.key });
+    setActiveAnnotation(editor, [], target.key);
   } else {
-    if (
-      hasPlugin(editor, CommentsPlugin) &&
-      commentsActiveIds(editor).length > 0
-    ) {
-      commentsSetActive(editor, []);
-    }
-    if (hasPlugin(editor, AuthoredPlugin)) {
-      authoredSetView(editor, { activeId: null });
-    }
+    setActiveAnnotation(editor, [], null);
   }
 
   return true;
 };
 
+const DISCUSSION_PANEL_KINDS: readonly AnnotationPanelKind[] = [
+  'discussion',
+  'floating-discussion',
+  'sidebar',
+];
+
+const canOpenDiscussionPanel = (editor: Editor): boolean =>
+  hasAnnotationPanelHost(editor, DISCUSSION_PANEL_KINDS) ||
+  hasOpenCommentsPanel(editor) ||
+  getAnnotationPanels(editor, DISCUSSION_PANEL_KINDS).length > 0;
+
+const openCommentPanel = (
+  editor: Editor,
+  mounted: Mounted,
+  commentIds: readonly string[]
+): boolean => {
+  if (commentIds.length === 0 || !canOpenDiscussionPanel(editor)) return false;
+  setActiveAnnotation(editor, commentIds, null);
+  const escaped = CSS.escape(commentIds[0]);
+  focusOwnedPanel(editor, mounted, DISCUSSION_PANEL_KINDS, [
+    `[data-comment-thread="${escaped}"]`,
+    `[data-floating-discussion-card="${escaped}"]`,
+  ]);
+  return true;
+};
+
+const openSuggestionPanel = (
+  editor: Editor,
+  mounted: Mounted,
+  suggestionId: string
+): boolean => {
+  if (!hasPlugin(editor, AuthoredPlugin) || !canOpenDiscussionPanel(editor)) {
+    return false;
+  }
+  setActiveAnnotation(editor, [], suggestionId);
+  const escaped = CSS.escape(suggestionId);
+  focusOwnedPanel(editor, mounted, DISCUSSION_PANEL_KINDS, [
+    `[data-suggestion-review="${escaped}"]`,
+    `[data-floating-discussion-card="${escaped}"]`,
+  ]);
+  return true;
+};
+
+const openDiagnosticPanel = (
+  editor: Editor,
+  mounted: Mounted,
+  hits: readonly AnnotationHit[],
+  preferredSource?: string
+): boolean => {
+  const kinds: AnnotationPanelKind[] =
+    preferredSource === 'lint' || preferredSource === 'guardrails'
+      ? [preferredSource]
+      : [
+          ...new Set(
+            hits
+              .filter(
+                (h): h is AnnotationHit & { source: 'guardrails' | 'lint' } =>
+                  h.channel.startsWith('lint-') &&
+                  (h.source === 'lint' || h.source === 'guardrails')
+              )
+              .map((h) => h.source)
+          ),
+        ];
+  const targets: readonly AnnotationPanelKind[] =
+    kinds.length > 0 ? kinds : ['lint', 'guardrails'];
+  if (
+    !hasAnnotationPanelHost(editor, targets) &&
+    getAnnotationPanels(editor, targets).length === 0
+  ) {
+    return false;
+  }
+  setActiveAnnotation(editor, [], null);
+  reopenAnnotationPanelHost(editor, targets);
+  focusOwnedPanel(editor, mounted, targets);
+  return true;
+};
+
+const hasSuggestionAtCaret = (
+  editor: Editor,
+  id: string,
+  caret: Readonly<{ pos: number; root?: string }>
+): boolean =>
+  authoredRanges(editor, id).some((r) => {
+    const e = ends(r);
+    return (
+      normRoot(e.root) === normRoot(caret.root) &&
+      e.from <= caret.pos &&
+      caret.pos <= e.to
+    );
+  });
+
 const openAnnotationAtCaret = (editor: Editor, event: unknown): boolean => {
-  const mounted = mountedForEvent(editor, event);
+  const mounted = mountedForEditorEvent(editor, event);
   if (!mounted) return false;
   mounted.view.flush();
 
   const caret = rangeOf(selectionOf(editor))?.focus;
   if (!caret) return false;
 
-  const doc = mounted.host.ownerDocument;
   const hits = annotationsAt(mounted, caret, ANNOTATION_CHANNELS);
+  const stepped = readValidSteppedTarget(mounted, caret);
+
+  if (stepped) {
+    if (
+      stepped.kind === 'comment' &&
+      hasPlugin(editor, CommentsPlugin) &&
+      commentsGetThread(editor, stepped.key) &&
+      hits.some((h) => h.channel.startsWith('comment') && h.key === stepped.key)
+    ) {
+      return openCommentPanel(editor, mounted, [stepped.key]);
+    }
+    if (
+      stepped.kind === 'suggestion' &&
+      hasPlugin(editor, AuthoredPlugin) &&
+      authoredChange(editor, stepped.key)?.state === 'pending' &&
+      (hits.some((h) => h.channel === 'review' && h.key === stepped.key) ||
+        hasSuggestionAtCaret(editor, stepped.key, caret))
+    ) {
+      return openSuggestionPanel(editor, mounted, stepped.key);
+    }
+    if (
+      stepped.kind === 'diagnostic' &&
+      hits.some(
+        (h) =>
+          h.channel.startsWith('lint-') &&
+          (h.key === stepped.key || h.source === stepped.source)
+      )
+    ) {
+      return openDiagnosticPanel(editor, mounted, hits, stepped.source);
+    }
+  }
+
   const commentIds = hasPlugin(editor, CommentsPlugin)
     ? [
         ...new Set(
@@ -356,64 +489,26 @@ const openAnnotationAtCaret = (editor: Editor, event: unknown): boolean => {
         ),
       ]
     : [];
-
-  if (commentIds.length > 0) {
-    commentsSetActive(editor, commentIds);
-    if (hasPlugin(editor, AuthoredPlugin)) {
-      authoredSetView(editor, { activeId: null });
-    }
-    const escaped = CSS.escape(commentIds[0]);
-    schedulePanelFocus(doc, [
-      `[data-discussion-popover] [data-comment-thread="${escaped}"]`,
-      `[data-floating-discussion-card="${escaped}"]`,
-      `[data-comment-thread="${escaped}"]`,
-    ]);
+  if (commentIds.length > 0 && openCommentPanel(editor, mounted, commentIds)) {
     return true;
   }
 
   const reviewHit = hits.find((hit) => hit.channel === 'review');
-  const inlineSuggestion =
-    !reviewHit && hasPlugin(editor, AuthoredPlugin)
+  const suggestionId =
+    reviewHit?.key ??
+    (hasPlugin(editor, AuthoredPlugin)
       ? authoredChanges(editor).find(
-          (change) =>
-            change.state === 'pending' &&
-            authoredRanges(editor, change.id).some((r) => {
-              const e = ends(r);
-              return (
-                normRoot(e.root) === normRoot(caret.root) &&
-                e.from <= caret.pos &&
-                caret.pos <= e.to
-              );
-            })
-        )
-      : undefined;
-  const suggestionId = reviewHit?.key ?? inlineSuggestion?.id;
-  if (suggestionId && hasPlugin(editor, AuthoredPlugin)) {
-    if (
-      hasPlugin(editor, CommentsPlugin) &&
-      commentsActiveIds(editor).length > 0
-    ) {
-      commentsSetActive(editor, []);
-    }
-    authoredSetView(editor, { activeId: suggestionId });
-    const escaped = CSS.escape(suggestionId);
-    schedulePanelFocus(doc, [
-      `[data-discussion-popover] [data-suggestion-review="${escaped}"]`,
-      `[data-floating-discussion-card="${escaped}"]`,
-      `[data-suggestion-review="${escaped}"]`,
-    ]);
+          (c) =>
+            c.state === 'pending' && hasSuggestionAtCaret(editor, c.id, caret)
+        )?.id
+      : undefined);
+  if (suggestionId && openSuggestionPanel(editor, mounted, suggestionId)) {
     return true;
   }
 
-  if (hits.some((hit) => hit.channel.startsWith('lint-'))) {
-    schedulePanelFocus(doc, [
-      '[data-slot="lint-popover"]',
-      '[data-slot="guardrails-popover"]',
-    ]);
-    return true;
-  }
-
-  return false;
+  return hits.some((hit) => hit.channel.startsWith('lint-'))
+    ? openDiagnosticPanel(editor, mounted, hits)
+    : false;
 };
 
 type PendingSuggestionHit = Readonly<{
@@ -429,61 +524,47 @@ const describeAnnotationHits = (
 ): string => {
   const parts: string[] = [];
   const seen = new Set<string>();
+  const labelWith = (prefix: string, detail: string) =>
+    detail ? `${prefix}: ${detail}` : prefix;
 
   for (const hit of hits) {
     const idKey = `${hit.source}:${hit.key}`;
     if (seen.has(idKey)) continue;
     seen.add(idKey);
-
     if (
       hit.channel.startsWith('comment') &&
       hasPlugin(editor, CommentsPlugin)
     ) {
       const thread = commentsGetThread(editor, hit.key);
-      if (thread) {
-        const author = getUserName(thread.userId) ?? thread.userId;
-        const firstMessage = thread.messages[0];
-        const preview = firstMessage
-          ? getCommentBodyText(firstMessage.body).trim().slice(0, 80)
-          : '';
-        parts.push(
-          preview ? `Comment by ${author}: ${preview}` : `Comment by ${author}`
-        );
+      if (!thread) {
+        parts.push('Comment');
         continue;
       }
-      parts.push('Comment');
-      continue;
-    }
-
-    if (hit.channel === 'review') {
+      const author = getUserName(thread.userId) ?? thread.userId;
+      const first = thread.messages[0];
+      const preview = first
+        ? getCommentBodyText(first.body).trim().slice(0, 80)
+        : '';
+      parts.push(labelWith(`Comment by ${author}`, preview));
+    } else if (hit.channel === 'review') {
       parts.push('Suggestion');
-      continue;
-    }
-
-    if (hit.channel.startsWith('lint-')) {
+    } else if (hit.channel.startsWith('lint-')) {
       const level =
         hit.channel === 'lint-error'
           ? 'Lint error'
           : hit.channel === 'lint-warning'
             ? 'Lint warning'
             : 'Lint note';
-      const snippet = textOf(editor, hit.range).trim().slice(0, 80);
-      parts.push(snippet ? `${level}: ${snippet}` : level);
+      parts.push(
+        labelWith(level, textOf(editor, hit.range).trim().slice(0, 80))
+      );
     }
   }
 
   for (const { change, range } of suggestions) {
     const author = getUserName(change.author) ?? change.author;
-    const snippet = textOf(editor, range).trim().slice(0, 80);
-    if (author) {
-      parts.push(
-        snippet
-          ? `Suggestion by ${author}: ${snippet}`
-          : `Suggestion by ${author}`
-      );
-    } else {
-      parts.push(snippet ? `Suggestion: ${snippet}` : 'Suggestion');
-    }
+    const prefix = author ? `Suggestion by ${author}` : 'Suggestion';
+    parts.push(labelWith(prefix, textOf(editor, range).trim().slice(0, 80)));
   }
 
   return parts.join('. ');
@@ -594,7 +675,11 @@ function AnnotationAnnouncer({ mounted }: { mounted: SlotProps['mounted'] }) {
 
   React.useEffect(() => {
     if (!mounted) return undefined;
-    return startAnnotationAnnouncer(editor, mounted, describe);
+    const stop = startAnnotationAnnouncer(editor, mounted, describe);
+    return () => {
+      stop?.();
+      steppedAnnotations.clear(mounted);
+    };
   }, [editor, mounted]);
 
   return null;

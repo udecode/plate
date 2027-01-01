@@ -71,50 +71,81 @@ const registerMount = (mounted: MountedHost) => {
 };
 
 const COMMENT_CHANNELS = ['comment', 'comment-active'] as const;
-/** The threads of the commented text that somebody presses. */
-function pressedIds(
-  mounted: Mounted,
-  { clientX, clientY, target }: MouseEvent
-): readonly string[] {
-  const hit = hitTest(mounted, clientX, clientY, COMMENT_CHANNELS);
-  const { height, width } = mounted.host.getBoundingClientRect();
-  let hits = hit?.annotations ?? [];
-  // A key or a script presses at no place, and a page without a layout has none. What was pressed can stand for the
-  // highlight, and otherwise the caret is there.
-  if (!(clientX || clientY) || !(height || width)) {
-    const keys = (target as Element)
-      .closest('[data-highlight^="comment"][data-highlight-key]')
-      ?.getAttribute('data-highlight-key');
-    if (keys) return keys.split(' ').map(decodeURIComponent);
-    const caret = rangeOf(mounted.editor.selection)?.focus;
-    hits = caret ? annotationsAt(mounted, caret, COMMENT_CHANNELS) : [];
-  }
-  return hits.map(({ key }) => key);
-}
+/** A hand moves this many pixels while it only means to press. */
+const STILL = 6;
+type Picked = readonly [Node | null, number, Node | null, number];
+/** Where the last press began, on which threads, and any text already picked before it. */
+const presses =
+  /*#__PURE__*/
+  new WeakMap<
+    Mounted,
+    Readonly<{
+      ids: readonly string[];
+      sel: Picked | null;
+      x: number;
+      y: number;
+    }>
+  >();
+const pickedIn = (doc: Document): Picked | null => {
+  const sel = doc.getSelection();
+  return sel && !sel.isCollapsed
+    ? [sel.anchorNode, sel.anchorOffset, sel.focusNode, sel.focusOffset]
+    : null;
+};
 /**
  * A press on commented text makes its threads the active ones, and not before it is over: what an app opens for them can lie
- * over the text and would get the rest of the press. Beside all comments it leaves them at once. Only a finger has to go up
- * first, since it can start a scroll.
+ * over the text and would get the rest of the press, and a press can turn out to pick text. Beside all comments it leaves
+ * them at once. Only a finger has to go up first, since it can start a scroll.
  */
 const press = ({
   editor,
   event,
   mounted,
 }: Readonly<{ editor: Editor; event: PointerEvent; mounted: Mounted }>) => {
-  const { button, defaultPrevented, pointerType, target, type } = event;
+  const { button, clientX: x, clientY: y, pointerType, type } = event;
+  const target = event.target as Element;
+  const { host } = mounted;
   // Another editor in this one has comments of its own.
-  if ((target as Element).closest('[data-editor="true"]') !== mounted.host) {
-    return;
-  }
-  const ids = pressedIds(mounted, event);
-  if (
-    type === 'click'
-      ? ids.length
-      : !ids.length &&
-        !button &&
-        !defaultPrevented &&
-        (pointerType === 'touch') === (type === 'pointerup') &&
-        commentsActiveIds(editor).length
+  if (target.closest('[data-editor="true"]') !== host) return;
+  const was = presses.get(mounted);
+  const { height, width } = host.getBoundingClientRect();
+  // A key or a script presses at no place, and a page without a layout has none.
+  const isPlaced = !!(x || y) && !!(height || width);
+  const caret = rangeOf(editor.selection)?.focus;
+  const hits = isPlaced
+    ? hitTest(mounted, x, y, COMMENT_CHANNELS)?.annotations
+    : caret && annotationsAt(mounted, caret, COMMENT_CHANNELS);
+  const named =
+    !isPlaced &&
+    target
+      .closest('[data-highlight^="comment"][data-highlight-key]')
+      ?.getAttribute('data-highlight-key');
+  // What was pressed can stand for the highlight, and otherwise the caret is there.
+  const ids = named
+    ? named.split(' ').map(decodeURIComponent)
+    : (hits ?? []).map(({ key }) => key);
+  const sel = pickedIn(host.ownerDocument);
+  if (type === 'pointerdown') presses.set(mounted, { ids, sel, x, y });
+  else if (was && isPlaced && Math.hypot(x - was.x, y - was.y) > STILL) return;
+  if (event.defaultPrevented) return;
+  if (type === 'click') {
+    presses.delete(mounted);
+    // Chromium collapses a prior selection only after a plain click finishes.
+    const isOld =
+      !!sel &&
+      !!was?.sel &&
+      event.detail <= 1 &&
+      !event.shiftKey &&
+      sel.every((part, i) => part === was.sel?.[i]);
+    const isPick = !!sel && !isOld;
+    const own =
+      isPlaced && was ? ids.filter((id) => was.ids.includes(id)) : ids;
+    if (own.length && !(isPlaced && isPick)) commentsSetActive(editor, own);
+  } else if (
+    !ids.length &&
+    !button &&
+    (pointerType === 'touch') === (type === 'pointerup') &&
+    commentsActiveIds(editor).length
   ) {
     commentsSetActive(editor, ids);
   }

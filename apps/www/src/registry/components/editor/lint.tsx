@@ -82,7 +82,10 @@ import {
   isDiagnosticPopoverReopenKey,
   restartPopoverHoverTimer as restartTimer,
   restoreFocusFromPopover,
+  useAnnotationPanelRef,
+  useDiagnosticHoverState,
   usePopoverFocused,
+  useRegisterAnnotationPanelHost,
 } from '@/registry/components/editor/floating-popover';
 import { useYieldFloatingToolbar } from '@/registry/components/editor/toolbar-overlay';
 import { useVisibleAnchor } from '@/registry/hooks/use-visible-anchor';
@@ -307,8 +310,12 @@ export function LintPopover({
     }),
     [mounted]
   );
-  const popoverRef = React.useRef<HTMLDivElement>(null);
   const editor = useEditor();
+  const [popoverRef, setPopoverRef] = useAnnotationPanelRef<HTMLDivElement>(
+    editor,
+    'lint',
+    mounted
+  );
   const lintStore = getPluginStore(editor, LintPlugin);
   const caretFindings = useLintFindingsAt();
   const allFindings = useLintFindings();
@@ -324,43 +331,19 @@ export function LintPopover({
     id: string;
     ruleId: string;
   }> | null>(null);
-  const [hoveredIds, setHoveredIds] = React.useState<readonly string[] | null>(
-    null
-  );
+  useRegisterAnnotationPanelHost(editor, 'lint', () => setClosed(null));
   const [layoutTick, setLayoutTick] = React.useState(0);
-  const hoverTimerRef = React.useRef<number | null>(null);
-  const hoverTimerKindRef = React.useRef<'close' | 'open' | null>(null);
-  const hoveredKeyRef = React.useRef<string | null>(null);
-
-  const closeHover = React.useCallback(() => {
-    clearTimer(hoverTimerRef, hoverTimerKindRef);
-    hoveredKeyRef.current = null;
-    setHoveredIds(null);
-  }, []);
-
-  const dismissHover = React.useCallback(() => {
-    clearTimer(hoverTimerRef, hoverTimerKindRef);
-    setHoveredIds(null);
-  }, []);
-
-  const scheduleHoverClose = React.useCallback(() => {
-    restartTimer(
-      hoverTimerRef,
-      hoverTimerKindRef,
-      'close',
-      HOVER_CLOSE_DELAY_MS,
-      () => {
-        hoveredKeyRef.current = null;
-        setHoveredIds(null);
-      }
-    );
-  }, []);
-
-  const cancelHoverClose = React.useCallback(() => {
-    if (hoverTimerKindRef.current === 'close') {
-      clearTimer(hoverTimerRef, hoverTimerKindRef);
-    }
-  }, []);
+  const {
+    cancelHoverClose,
+    closeHover,
+    dismissHover,
+    hoveredIds,
+    hoveredKeyRef,
+    hoverTimerKindRef,
+    hoverTimerRef,
+    scheduleHoverClose,
+    setHoveredIds,
+  } = useDiagnosticHoverState(HOVER_CLOSE_DELAY_MS);
 
   const { manualRange, matchesFinding } = useEditorSelector(
     (current) => {
@@ -390,12 +373,11 @@ export function LintPopover({
   const caretOpen =
     caretFindings.length > 0 &&
     (focused || popoverFocused) &&
-    !readOnly &&
     !manualRange &&
     closed === null;
 
   const hoveredFindings = React.useMemo(() => {
-    if (caretOpen || readOnly || manualRange || !hoveredIds?.length) {
+    if (caretOpen || manualRange || !hoveredIds?.length) {
       return [];
     }
 
@@ -409,15 +391,7 @@ export function LintPopover({
       .filter((id) => !closedIds?.has(id))
       .map((id) => byId.get(id))
       .filter((finding): finding is LintFinding => finding !== undefined);
-  }, [
-    allFindings,
-    caretFindings,
-    caretOpen,
-    closed,
-    hoveredIds,
-    manualRange,
-    readOnly,
-  ]);
+  }, [allFindings, caretFindings, caretOpen, closed, hoveredIds, manualRange]);
 
   const isHoverMode = !caretOpen && hoveredFindings.length > 0;
   const findings = caretOpen ? caretFindings : hoveredFindings;
@@ -448,7 +422,7 @@ export function LintPopover({
     const editable =
       activeMounted?.host ?? editableElement ?? editableRef.current;
 
-    if (!activeMounted || !editable || readOnly) return undefined;
+    if (!activeMounted || !editable) return undefined;
 
     const resolveLintHitIds = (
       hits: ReadonlyArray<{ readonly key: string; readonly source: string }>
@@ -603,7 +577,16 @@ export function LintPopover({
       view.removeEventListener('pointercancel', onPointerEnd, true);
       resetHover();
     };
-  }, [editableElement, editableRef, editor, mounted, readOnly]);
+  }, [
+    editableElement,
+    editableRef,
+    editor,
+    hoverTimerKindRef,
+    hoverTimerRef,
+    hoveredKeyRef,
+    mounted,
+    setHoveredIds,
+  ]);
 
   React.useEffect(() => {
     if (!isHoverMode) return undefined;
@@ -679,7 +662,7 @@ export function LintPopover({
 
   const isOpen = primary !== undefined && (caretOpen || isHoverMode);
 
-  useYieldFloatingToolbar(caretOpen, {
+  useYieldFloatingToolbar(caretOpen && !readOnly, {
     dismissOnClose: matchesFinding,
     mode: 'desktop',
   });
@@ -740,6 +723,13 @@ export function LintPopover({
       if (target) target.view.focus();
       else focusEditor(editor);
     });
+  const closePopover = () => {
+    dismissHover();
+    if (!isHoverMode) {
+      setClosed({ id: primary.id, ruleId: primary.ruleId });
+    }
+    restoreFocusIfInside();
+  };
 
   return (
     <FloatingPopover
@@ -754,17 +744,12 @@ export function LintPopover({
         boundary={editableElement}
         className="flex w-auto max-w-80 flex-col gap-2 divide-y p-3"
         data-mode={isHoverMode ? 'hover' : 'caret'}
+        data-read-only={readOnly ? '' : undefined}
         data-severity={primary.severity}
         data-slot="lint-popover"
-        ref={popoverRef}
+        ref={setPopoverRef}
         tabIndex={-1}
-        onEscapeKeyDown={() => {
-          dismissHover();
-          if (!isHoverMode) {
-            setClosed({ id: primary.id, ruleId: primary.ruleId });
-          }
-          restoreFocusIfInside();
-        }}
+        onEscapeKeyDown={closePopover}
         onFinalFocus={(event) => event.preventDefault()}
         onInitialFocus={(event) => event.preventDefault()}
         onMouseDown={(event) => event.preventDefault()}
@@ -796,7 +781,15 @@ export function LintPopover({
                   aria-hidden="true"
                   className={`mt-1.5 size-2 shrink-0 rounded-full ${SEVERITY_DOT[finding.severity]}`}
                 />
-                <p className="text-sm">{finding.message}</p>
+                <div className="min-w-0">
+                  {readOnly && (
+                    <p className="text-xs font-medium text-muted-foreground capitalize">
+                      {finding.severity}
+                      {finding.ruleId ? ` · ${finding.ruleId}` : ''}
+                    </p>
+                  )}
+                  <p className="text-sm">{finding.message}</p>
+                </div>
               </div>
               {showDiff && (
                 <div
@@ -827,7 +820,8 @@ export function LintPopover({
                   finding.fixes.length > 1 ? 'flex-wrap' : 'flex-nowrap'
                 )}
               >
-                {!locked &&
+                {!readOnly &&
+                  !locked &&
                   finding.fixes.map((fix, index) => {
                     const fixText = fix.text.trim();
                     const defaultLabel =
@@ -867,7 +861,7 @@ export function LintPopover({
                       </Button>
                     );
                   })}
-                {!locked && finding.fixes.length > 0 && (
+                {!readOnly && !locked && finding.fixes.length > 0 && (
                   <Button
                     className="shrink-0 whitespace-nowrap"
                     onClick={() => {
@@ -891,17 +885,30 @@ export function LintPopover({
                     Required
                   </span>
                 ) : (
+                  !readOnly && (
+                    <Button
+                      className="shrink-0 whitespace-nowrap"
+                      onClick={() => {
+                        lintDismiss(editor, finding.id);
+                        if (isHoverMode) closeHover();
+                        restoreFocusIfInside();
+                      }}
+                      size="sm"
+                      variant="ghost"
+                    >
+                      Dismiss
+                    </Button>
+                  )
+                )}
+                {readOnly && findingIndex === 0 && (
                   <Button
+                    aria-label="Close diagnostic"
                     className="shrink-0 whitespace-nowrap"
-                    onClick={() => {
-                      lintDismiss(editor, finding.id);
-                      if (isHoverMode) closeHover();
-                      restoreFocusIfInside();
-                    }}
+                    onClick={closePopover}
                     size="sm"
                     variant="ghost"
                   >
-                    Dismiss
+                    Close
                   </Button>
                 )}
               </div>

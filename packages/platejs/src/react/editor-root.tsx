@@ -225,7 +225,7 @@ export function EditorRoot({
   const editor = own ?? outer?.editor;
   if (!editor) throw new Error('Pass an editor to the outermost <EditorRoot>');
   const scope = useMemo<Scope>(
-    () => ({ editor, ...(outer ? { parent: outer } : {}), root }),
+    () => ({ editor, parent: outer ?? undefined, root }),
     [editor, outer, root]
   );
   const readOnly = ownReadOnly ?? !!around?.readOnly;

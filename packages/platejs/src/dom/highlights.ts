@@ -26,30 +26,28 @@ export type Shown = ReadonlyMap<HighlightChannel, ReadonlySet<AbstractRange>>;
 export function swap(win: Realm, was: Shown, now: Shown): Shown {
   const registry = win.CSS?.highlights;
   const made = new Map<HighlightChannel, Highlight>();
-  const grown = new Map<Highlight, ReadonlySet<AbstractRange>>();
   try {
     for (const channel of CHANNELS) {
       const before = was.get(channel) ?? new Set();
       const after = now.get(channel) ?? new Set();
-      const isLess = [...before].some((range) => !after.has(range));
-      if (!isLess && before.size === after.size) continue;
-      const old = registry.get(highlightName(channel));
+      if (
+        before.size === after.size &&
+        [...before].every((range) => after.has(range))
+      ) {
+        continue;
+      }
       // Taking ranges out one by one can take a browser seconds, so a new one gets those of other views, and then these.
+      const old = registry.get(highlightName(channel));
       const next = new win.Highlight();
       for (const range of old ?? []) {
         if (!before.has(range)) next.add(range);
       }
       for (const range of after) next.add(range);
-      // One that loses nothing stays. The new one has shown that the browser takes all of the ranges.
-      if (old && !isLess) grown.set(old, after);
-      made.set(channel, old && !isLess ? old : next);
+      made.set(channel, next);
     }
   } catch (error) {
     win.reportError(error);
     return was;
-  }
-  for (const [old, ranges] of grown) {
-    for (const range of ranges) old.add(range);
   }
   let isNew = false;
   for (const channel of made.size ? CHANNELS : []) {
@@ -57,10 +55,11 @@ export function swap(win: Realm, was: Shown, now: Shown): Shown {
     const next = made.get(channel) ?? registry.get(name);
     // The last one registered paints on top. Priorities would say this too, but WebKit 26.5 crashes when they come in some
     // orders, so those above a new one move behind it.
+    const isShown = !!next?.size;
     isNew ||= !!next?.size && !registry.has(name);
     // WebKit works out a style for each piece of text and each highlight, also for one without ranges.
-    if (isNew || !next?.size) registry.delete(name);
-    if (next?.size && registry.get(name) !== next) registry.set(name, next);
+    if (isNew || !isShown) registry.delete(name);
+    if (isShown && registry.get(name) !== next) registry.set(name, next);
   }
   return now;
 }

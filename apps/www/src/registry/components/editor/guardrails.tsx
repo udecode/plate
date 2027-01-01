@@ -105,7 +105,11 @@ import {
   isDiagnosticPopoverReopenKey,
   restartPopoverHoverTimer as restartHoverTimer,
   restoreFocusFromPopover,
+  useAnnotationPanelRef,
+  useDiagnosticHoverState,
+  useMountedHostRef,
   usePopoverFocused,
+  useRegisterAnnotationPanelHost,
 } from '@/registry/components/editor/floating-popover';
 import { useYieldFloatingToolbar } from '@/registry/components/editor/toolbar-overlay';
 import { useVisibleAnchor } from '@/registry/hooks/use-visible-anchor';
@@ -1595,18 +1599,13 @@ export function useGuardrailDiagnosticsAt(): readonly Diagnostic[] {
 }
 
 export function GuardrailsPopover({ mounted }: SlotProps) {
-  const editableRef = React.useMemo(
-    () => ({
-      current:
-        typeof HTMLDivElement !== 'undefined' &&
-        mounted?.host instanceof HTMLDivElement
-          ? mounted.host
-          : null,
-    }),
-    [mounted]
-  );
-  const popoverRef = React.useRef<HTMLDivElement>(null);
+  const editableRef = useMountedHostRef(mounted);
   const editor = useEditor();
+  const [popoverRef, setPopoverRef] = useAnnotationPanelRef<HTMLDivElement>(
+    editor,
+    'guardrails',
+    mounted
+  );
   const caretDiagnostics = useGuardrailDiagnosticsAt();
   const allDiagnostics = useGuardrailDiagnostics();
   const version = usePluginStore(BaseGuardrailsPlugin, 'version');
@@ -1623,46 +1622,22 @@ export function GuardrailsPopover({ mounted }: SlotProps) {
     code: string | undefined;
     id: string;
   }> | null>(null);
-  const [hoveredIds, setHoveredIds] = React.useState<readonly string[] | null>(
-    null
-  );
+  useRegisterAnnotationPanelHost(editor, 'guardrails', () => setClosed(null));
   const [layoutTick, setLayoutTick] = React.useState(0);
   const [resolvedActionsById, setResolvedActionsById] = React.useState<
     Readonly<Record<string, readonly DiagnosticAction[]>>
   >({});
-  const hoverTimerRef = React.useRef<number | null>(null);
-  const hoverTimerKindRef = React.useRef<'close' | 'open' | null>(null);
-  const hoveredKeyRef = React.useRef<string | null>(null);
-
-  const closeHover = React.useCallback(() => {
-    clearHoverTimer(hoverTimerRef, hoverTimerKindRef);
-    hoveredKeyRef.current = null;
-    setHoveredIds(null);
-  }, []);
-
-  const dismissHover = React.useCallback(() => {
-    clearHoverTimer(hoverTimerRef, hoverTimerKindRef);
-    setHoveredIds(null);
-  }, []);
-
-  const scheduleHoverClose = React.useCallback(() => {
-    restartHoverTimer(
-      hoverTimerRef,
-      hoverTimerKindRef,
-      'close',
-      HOVER_CLOSE_DELAY_MS,
-      () => {
-        hoveredKeyRef.current = null;
-        setHoveredIds(null);
-      }
-    );
-  }, []);
-
-  const cancelHoverClose = React.useCallback(() => {
-    if (hoverTimerKindRef.current === 'close') {
-      clearHoverTimer(hoverTimerRef, hoverTimerKindRef);
-    }
-  }, []);
+  const {
+    cancelHoverClose,
+    closeHover,
+    dismissHover,
+    hoveredIds,
+    hoveredKeyRef,
+    hoverTimerKindRef,
+    hoverTimerRef,
+    scheduleHoverClose,
+    setHoveredIds,
+  } = useDiagnosticHoverState(HOVER_CLOSE_DELAY_MS);
 
   const { manualRange, matchesDiagnostic } = useEditorSelector(
     (current) => {
@@ -1692,21 +1667,14 @@ export function GuardrailsPopover({ mounted }: SlotProps) {
   const caretOpen =
     caretPrimary !== undefined &&
     (focused || popoverFocused) &&
-    !readOnly &&
     !manualRange &&
     closed === null;
 
   const hoveredDiagnostics = React.useMemo(() => {
-    if (caretOpen || readOnly || manualRange || !hoveredIds?.length) {
-      return [];
-    }
-
+    if (caretOpen || manualRange || !hoveredIds?.length) return [];
     const closedIds =
       closed !== null ? new Set(caretDiagnostics.map((diag) => diag.id)) : null;
-    const diagnosticById = new Map(
-      allDiagnostics.map((diag) => [diag.id, diag])
-    );
-
+    const diagnosticById = new Map(allDiagnostics.map((d) => [d.id, d]));
     return hoveredIds
       .filter((id) => !closedIds?.has(id))
       .map((id) => diagnosticById.get(id))
@@ -1718,7 +1686,6 @@ export function GuardrailsPopover({ mounted }: SlotProps) {
     closed,
     hoveredIds,
     manualRange,
-    readOnly,
   ]);
 
   const isHoverMode = !caretOpen && hoveredDiagnostics.length > 0;
@@ -1756,7 +1723,7 @@ export function GuardrailsPopover({ mounted }: SlotProps) {
     const editable =
       activeMounted?.host ?? editableElement ?? editableRef.current;
 
-    if (!activeMounted || !editable || readOnly) return undefined;
+    if (!activeMounted || !editable) return undefined;
 
     const resolveDiagnosticHitIds = (
       hits: ReadonlyArray<{ readonly key: string; readonly source: string }>
@@ -1911,7 +1878,16 @@ export function GuardrailsPopover({ mounted }: SlotProps) {
       view.removeEventListener('pointercancel', onPointerEnd, true);
       resetHover();
     };
-  }, [editableElement, editableRef, editor, mounted, readOnly]);
+  }, [
+    editableElement,
+    editableRef,
+    editor,
+    hoverTimerKindRef,
+    hoverTimerRef,
+    hoveredKeyRef,
+    mounted,
+    setHoveredIds,
+  ]);
 
   React.useEffect(() => {
     if (!isHoverMode) return undefined;
@@ -1985,7 +1961,7 @@ export function GuardrailsPopover({ mounted }: SlotProps) {
 
   const isOpen = primary !== undefined && (caretOpen || isHoverMode);
 
-  useYieldFloatingToolbar(caretOpen, {
+  useYieldFloatingToolbar(caretOpen && !readOnly, {
     dismissOnClose: matchesDiagnostic,
     mode: 'desktop',
   });
@@ -2067,6 +2043,11 @@ export function GuardrailsPopover({ mounted }: SlotProps) {
       if (target) target.view.focus();
       else focusEditor(editor);
     });
+  const closePopover = () => {
+    dismissHover();
+    if (!isHoverMode) setClosed({ code: primary.code, id: primary.id });
+    restoreFocusIfInside();
+  };
 
   return (
     <FloatingPopover
@@ -2081,17 +2062,12 @@ export function GuardrailsPopover({ mounted }: SlotProps) {
         boundary={editableElement}
         className="flex w-auto max-w-80 flex-col gap-2 divide-y p-3"
         data-mode={isHoverMode ? 'hover' : 'caret'}
+        data-read-only={readOnly ? '' : undefined}
         data-severity={primary.severity}
         data-slot="guardrails-popover"
-        ref={popoverRef}
+        ref={setPopoverRef}
         tabIndex={-1}
-        onEscapeKeyDown={() => {
-          dismissHover();
-          if (!isHoverMode) {
-            setClosed({ code: primary.code, id: primary.id });
-          }
-          restoreFocusIfInside();
-        }}
+        onEscapeKeyDown={closePopover}
         onFinalFocus={(event) => event.preventDefault()}
         onInitialFocus={(event) => event.preventDefault()}
         onMouseDown={(event) => event.preventDefault()}
@@ -2130,7 +2106,15 @@ export function GuardrailsPopover({ mounted }: SlotProps) {
                   aria-hidden="true"
                   className={`mt-1.5 size-2 shrink-0 rounded-full ${SEVERITY_DOT[diagnostic.severity]}`}
                 />
-                <p className="text-sm">{diagnostic.message}</p>
+                <div className="min-w-0">
+                  {readOnly && (
+                    <p className="text-xs font-medium text-muted-foreground capitalize">
+                      {diagnostic.severity}
+                      {diagnostic.code ? ` · ${diagnostic.code}` : ''}
+                    </p>
+                  )}
+                  <p className="text-sm">{diagnostic.message}</p>
+                </div>
               </div>
               {showDiff && (
                 <div
@@ -2156,7 +2140,8 @@ export function GuardrailsPopover({ mounted }: SlotProps) {
                 </div>
               )}
               <div className="flex flex-wrap gap-1">
-                {!locked &&
+                {!readOnly &&
+                  !locked &&
                   actions.map((action, actionIndex) => (
                     <Button
                       key={action.id}
@@ -2178,7 +2163,7 @@ export function GuardrailsPopover({ mounted }: SlotProps) {
                       {action.title}
                     </Button>
                   ))}
-                {!locked && actions.length > 0 && (
+                {!readOnly && !locked && actions.length > 0 && (
                   <Button
                     onClick={() => {
                       if (
@@ -2204,16 +2189,28 @@ export function GuardrailsPopover({ mounted }: SlotProps) {
                     Required
                   </span>
                 ) : (
+                  !readOnly && (
+                    <Button
+                      onClick={() => {
+                        guardrailsDismiss(editor, diagnostic.id);
+                        if (isHoverMode) closeHover();
+                        restoreFocusIfInside();
+                      }}
+                      size="sm"
+                      variant="ghost"
+                    >
+                      Dismiss
+                    </Button>
+                  )
+                )}
+                {readOnly && index === 0 && (
                   <Button
-                    onClick={() => {
-                      guardrailsDismiss(editor, diagnostic.id);
-                      if (isHoverMode) closeHover();
-                      restoreFocusIfInside();
-                    }}
+                    aria-label="Close diagnostic"
+                    onClick={closePopover}
                     size="sm"
                     variant="ghost"
                   >
-                    Dismiss
+                    Close
                   </Button>
                 )}
               </div>

@@ -2,12 +2,14 @@
 
 import {
   allBlocks,
+  contributionFacet,
   getPluginStore,
   hasPlugin,
   isElementNode,
   type NodeKey,
   span,
   type Span,
+  type ViewScope,
 } from 'platejs';
 import type { AuthoredChange } from 'platejs/authored';
 import {
@@ -29,9 +31,19 @@ import {
   useCommentThreadIndex,
   usePendingComment,
 } from 'platejs/comments/react';
-import { isComposingKeyEvent, mountsOf } from 'platejs/dom';
+import {
+  isComposingKeyEvent,
+  type Mounted,
+  mountedOf,
+  mountsOf,
+} from 'platejs/dom';
 import { type SlotProps, useEditor, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
+
+import {
+  registerAnnotationPanel,
+  registerAnnotationPanelHost,
+} from '@/registry/components/editor/floating-popover';
 
 const useIsomorphicLayoutEffect =
   typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
@@ -168,11 +180,16 @@ const syncCommentsPanelSnapshot = (
  * suggestion cards.
  */
 export const useRegisterCommentsPanel = (
-  options?: Readonly<{ composer?: boolean; suggestions?: boolean }>
+  options?: Readonly<{
+    composer?: boolean;
+    container?: React.RefObject<HTMLElement | null> | HTMLElement | null;
+    suggestions?: boolean;
+  }>
 ) => {
   const editor = useEditor();
   const owner = getCommentsPanelOwner(editor);
   const composer = Boolean(options?.composer);
+  const container = options?.container ?? null;
   const suggestions = Boolean(options?.suggestions);
   const claimRef = React.useRef<CommentsPanelClaim | null>(null);
 
@@ -182,15 +199,24 @@ export const useRegisterCommentsPanel = (
     const registry = getOrCreateCommentsPanelRegistry(owner);
     registry.claims.add(claim);
     syncCommentsPanelSnapshot(owner, registry);
+    const unregisterHost = registerAnnotationPanelHost(editor, 'sidebar');
 
     return () => {
+      unregisterHost();
       if (claimRef.current === claim) {
         claimRef.current = null;
       }
       registry.claims.delete(claim);
       syncCommentsPanelSnapshot(owner, registry);
     };
-  }, [owner]);
+  }, [editor, owner]);
+
+  useIsomorphicLayoutEffect(() => {
+    const element =
+      container instanceof HTMLElement ? container : container?.current;
+    if (!element) return undefined;
+    return registerAnnotationPanel(editor, { element, kind: 'sidebar' });
+  }, [container, editor]);
 
   useIsomorphicLayoutEffect(() => {
     const claim = claimRef.current;
@@ -208,6 +234,12 @@ export const useRegisterCommentsPanel = (
     }
   }, [composer, owner, suggestions]);
 };
+
+/** Whether an application Comments panel is currently registered for this editor. */
+export const hasOpenCommentsPanel = (editor: RuntimeEditor): boolean =>
+  Boolean(
+    commentsPanelByOwner.get(getCommentsPanelOwner(editor))?.snapshot.open
+  );
 
 /** Whether an application Comments panel is registered for this editor's runtime owner. */
 export const useCommentsPanelState = (
@@ -561,6 +593,53 @@ export const resolveBlockPath = (
   }
 
   return null;
+};
+
+export const normEditorRoot = (root?: string): string | undefined =>
+  root === 'main' ? undefined : root;
+
+export const mountedForEditorEvent = (
+  editor: RuntimeEditor,
+  event?: unknown
+): Mounted | null => {
+  const all = [...mountsOf(editor)];
+  const target =
+    event &&
+    typeof event === 'object' &&
+    'target' in event &&
+    event.target instanceof Element
+      ? event.target.closest('[data-editor="true"]')
+      : null;
+  if (target) {
+    const match = all.find((m) => m.host === target);
+    if (match) return match;
+  }
+  return (
+    all.find((m) => m.host.contains(m.host.ownerDocument.activeElement)) ??
+    mountedOf(editor)
+  );
+};
+
+export const revealRangeInMount = (
+  editor: RuntimeEditor,
+  mounted: Mounted | null,
+  range: Span
+): void => {
+  let revealed = false;
+  for (const { id, value } of editor.plugins.getFacet(contributionFacet)) {
+    if (
+      id === 'dom.revealTarget' &&
+      typeof value === 'function' &&
+      (value as (e: RuntimeEditor, r: Span, v?: ViewScope) => unknown)(
+        editor,
+        range,
+        mounted?.scope
+      )
+    ) {
+      revealed = true;
+    }
+  }
+  if (revealed) mounted?.view.decorate();
 };
 
 export const hasSameEditorAncestor = (

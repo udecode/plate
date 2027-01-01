@@ -39,7 +39,7 @@ export function decorationsOf(
   let engine: ReturnType<typeof engineOf>;
   let driver: Driver | undefined;
   /** The parts that blocks get from the whole state. */
-  let wide: ReadonlyMap<NodeKey, readonly DOMPart[]> = new Map();
+  let wide = new Map<NodeKey, DOMPart[]>();
   /** The text that a layout shows as selected. */
   let chosen: Span | null = null;
   const refresh = (blocks: Iterable<NodeKey> | null, isWide = false) => {
@@ -52,9 +52,11 @@ export function decorationsOf(
   /** Nothing on paper has a color of the browser, and some browsers have only a part of what it takes. */
   const canPaint = () =>
     !own.isPaper &&
-    !!win.CSS?.highlights &&
-    !!win.Highlight &&
-    typeof win.CSSStyleSheet?.prototype.replaceSync === 'function';
+    !!(
+      win.CSS?.highlights &&
+      win.Highlight &&
+      win.CSSStyleSheet?.prototype.replaceSync
+    );
   const own: typeof given &
     DrivenView & { reviewAccessibilityMode?: boolean | undefined } = {
     ...given,
@@ -63,15 +65,17 @@ export function decorationsOf(
     isDrawn: () => !canPaint() || !!own.reviewAccessibilityMode,
     refresh,
   };
-  const painter = painterOf(host, layer, {
+  const painter = painterOf(
+    host,
+    layer,
     moved,
-    isPainting: () =>
-      canPaint() && (!!chosen || (!own.isDrawn() && !!driver?.isPainting)),
-    runs: (row) => (own.isDrawn() ? NONE : (driver?.runs(row) ?? NONE)),
-    looks: () => engine?.looks,
-    selected: () => chosen,
-  });
+    () => canPaint() && (!!chosen || (!own.isDrawn() && !!driver?.isPainting)),
+    (row) => (own.isDrawn() ? NONE : (driver?.runs(row) ?? NONE)),
+    () => engine?.looks,
+    () => chosen
+  );
   const over = overOf(
+    editor,
     () => view,
     layer,
     () =>
@@ -80,7 +84,8 @@ export function decorationsOf(
         : [
             ...(driver?.overlays() ?? NONE),
             ...[...overs].flatMap((read) => [...read()]),
-          ]
+          ],
+    painter.composing
   );
   const hear = ({ type }: Event) => {
     const isTurn = type.includes('print');
@@ -90,7 +95,15 @@ export function decorationsOf(
     view?.refresh(isTurn || own.isDrawn() ? null : NONE);
     if (isTurn) painter.update();
   };
-  let heard: ReadonlyArray<() => void> = NONE;
+  const heard = [
+    listen(host, 'focus', hear),
+    listen(host, 'blur', hear),
+    listen(win, 'beforeprint', hear),
+    listen(win, 'afterprint', hear),
+    listen(host, 'input', () => {
+      if (view?.composing) over();
+    }),
+  ];
   return {
     own,
     painter,
@@ -122,15 +135,14 @@ export function decorationsOf(
     },
     stale: (state: EditorState, visible: readonly Span[]) => {
       const { doc } = state;
-      const now = new Map<NodeKey, DOMPart[]>();
+      const now: typeof wide = new Map();
       const add = (key: NodeKey, part: DOMPart) => {
         recall(now, key, () => []).push(part);
       };
       const hint = given.hint();
       if (hint && doc.size(root) === 2) {
-        const attrs = { 'data-placeholder': hint };
         for (const [key] of doc.nodes(span(0, 1, root))) {
-          add(key, { kind: 'node', attrs });
+          add(key, { kind: 'node', attrs: { 'data-placeholder': hint } });
         }
       }
       for (const read of facet(editor, partsFacet)) {
@@ -145,25 +157,19 @@ export function decorationsOf(
         driver = next?.drive(own);
       }
       isOther = !!driver?.survey(state, visible, add) || isOther;
-      const others = new Set([...wide.keys(), ...now.keys()]);
-      for (const [key, parts] of now) {
-        const was = wide.get(key) as DOMPart[] | undefined;
-        if (JSON.stringify(was) !== JSON.stringify(parts)) continue;
+      const others = new Set(now.keys());
+      for (const [key, was] of wide) {
         // A list that says the same stays, so that the block does too.
-        now.set(key, was ?? parts);
-        others.delete(key);
+        if (JSON.stringify(was) === JSON.stringify(now.get(key))) {
+          now.set(key, was);
+          others.delete(key);
+        } else others.add(key);
       }
       wide = now;
       return isOther ? null : others;
     },
     start(mounted: MountedView) {
       view = mounted;
-      heard = [
-        listen(host, 'focus', hear),
-        listen(host, 'blur', hear),
-        listen(win, 'beforeprint', hear),
-        listen(win, 'afterprint', hear),
-      ];
       over();
       view.subscribe(over);
     },

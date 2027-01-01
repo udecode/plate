@@ -18,11 +18,10 @@ import {
   COMMENT_MESSAGES_COLLECTION,
   COMMENT_THREADS_COLLECTION,
   type CommentMessageRecord,
-  decodeCommentMessageKey,
   encodeCommentMessageKey,
   isValidCommentMessageRecord,
   mergeThreadMessages,
-  removeCommentIdFromDoc,
+  threadIdOfMessageKey,
   writeMessage,
   writeThread,
 } from './runtime-helpers';
@@ -63,9 +62,7 @@ const messagesOf = (doc: Doc, id: string): readonly MessageEntry[] => {
     for (const entry of Object.entries(all)) {
       const [key, { threadId }] = entry;
       const own =
-        typeof threadId === 'string'
-          ? threadId
-          : decodeCommentMessageKey(key)?.[0];
+        typeof threadId === 'string' ? threadId : threadIdOfMessageKey(key);
       if (own) recall(found, own, () => []).push(entry);
     }
     return found;
@@ -121,7 +118,6 @@ export const writeRecords = (
     recordDelete(tx, COMMENT_THREADS_COLLECTION, threadId);
     recordDelete(tx, COMMENT_ANCHORS_COLLECTION, threadId);
     removeMessages();
-    removeCommentIdFromDoc(tx, threadId);
   } else if (touchedMessage) {
     writeMessage(tx, threadId, touchedMessage);
   } else if (operation === 'createThread' || operation === 'remoteUpsert') {

@@ -10,9 +10,9 @@ import {
   reviewFacet,
 } from '../core/facets';
 import {
+  delegatedEventNames,
   mountedRegistry,
   type MountOptions,
-  setMountedDelegatedEvents,
   viewFacet,
 } from '../core/mounted';
 import { rangeOf } from '../core/read';
@@ -22,14 +22,13 @@ import { mount, type ViewHooks } from '../kernel/view';
 import { elementAround, listen, stopAll } from '../kernel/view/parts';
 import { decorationsOf, drivers } from './decorate';
 import { editParagraphs } from './edit';
-import { getActiveElement, type Mounted, mountsOf } from './focus';
+import { hasFocus, type Mounted, mountsOf } from './focus';
 import { createForeignSurfaces } from './foreign';
 import { combosOf, isComposingKeyEvent, usesAppleDOMHotkeys } from './hotkeys';
 import { transferOf } from './transfer';
 
 export type { Mounted, MountOptions };
 export { mountsOf };
-
 /** The keys of undo and redo in an editor without the history plugin, and what the menu of a browser sends. */
 export const UNDO: Readonly<Record<string, 'undo' | 'redo'>> = {
   'mod+z': 'undo',
@@ -38,11 +37,9 @@ export const UNDO: Readonly<Record<string, 'undo' | 'redo'>> = {
   historyUndo: 'undo',
   historyRedo: 'redo',
 };
-
 const NONE: ReadonlySet<string> =
   /*#__PURE__*/
   new Set();
-
 /** Shows an editor in an element and takes its input. */
 export function mountEditor(
   host: HTMLElement,
@@ -61,7 +58,7 @@ export function mountEditor(
   const follow = () =>
     queueMicrotask(() => {
       const range = rangeOf(editor.selection);
-      if (range && getActiveElement(doc) === host) {
+      if (range && hasFocus(self)) {
         void view.reveal(range.focus);
       }
     });
@@ -106,30 +103,26 @@ export function mountEditor(
     own('keydown', press),
     own<InputEvent>('beforeinput', ({ inputType }) => replay(inputType)),
   ];
-
   let plugged: ReadonlyArray<(() => void) | void> = [];
   const plug = () => {
     plugged = facet(editor, viewFacet).map((run) => run(self));
   };
-  const unplug = () => stopAll(plugged);
-  const initialRole = host.getAttribute('role');
-  const initialMultiLine = host.getAttribute('aria-multiline');
+  const role = host.getAttribute('role') ?? 'textbox';
+  host.role = role;
+  host.ariaMultiLine =
+    host.getAttribute('aria-multiline') ?? (role === 'textbox' ? 'true' : null);
+  const { dataset } = host;
+  dataset.editor = 'true';
+  dataset.editorRoot = root ?? 'main';
+  if (virtual) dataset.editorVirtualized = 'true';
+  else delete dataset.editorVirtualized;
   const dress = () => {
-    const role = initialRole ?? 'textbox';
     const isReadOnly = readOnly();
-    Object.assign(host, {
-      role,
-      ariaMultiLine: initialMultiLine ?? (role === 'textbox' ? 'true' : null),
-      ariaPlaceholder: options.placeholder ?? null,
-      // A feed or a list that can be edited has no such state.
-      ariaReadOnly: role === 'textbox' || isReadOnly ? `${isReadOnly}` : null,
-    });
-    host.dataset.editor = 'true';
-    host.dataset.editorRoot = root ?? 'main';
-    if (virtual) host.dataset.editorVirtualized = 'true';
-    else delete host.dataset.editorVirtualized;
+    host.ariaPlaceholder = options.placeholder ?? null;
+    // A feed or a list that can be edited has no such state.
+    host.ariaReadOnly =
+      role === 'textbox' || isReadOnly ? `${isReadOnly}` : null;
   };
-
   const decorations = decorationsOf({
     ...initial,
     editor,
@@ -165,8 +158,8 @@ export function mountEditor(
       return facet(editor, multiFacet);
     },
     transfer: transferOf(editor, readOnly),
-    ...(review && { review: () => review(editor) }),
-    ...(virtual && { viewport: virtual }),
+    review: review && (() => review(editor)),
+    viewport: virtual,
     get drawn() {
       return options.portal ? options.drawn : NONE;
     },
@@ -187,8 +180,8 @@ export function mountEditor(
       const el = elementAround(target as Node | null);
       if (
         el &&
-        (el.closest('[data-block-drag],[data-dnd-gutter-for]') ||
-          el.closest('[data-editor]') !== host)
+        el.closest('[data-block-drag],[data-dnd-gutter-for],[data-editor]') !==
+          host
       ) {
         return false;
       }
@@ -225,21 +218,20 @@ export function mountEditor(
     },
     destroy() {
       clearTransferReceipt(editor);
-      setMountedDelegatedEvents(self);
       all.delete(self);
-      unplug();
-      stopAll(owned);
-      stop();
+      stopAll([...plugged, ...owned, stop]);
       view.destroy();
       decorations.destroy();
     },
   };
-  setMountedDelegatedEvents(self, options.delegateEvents);
+  if (options.delegateEvents?.size) {
+    delegatedEventNames.set(self, options.delegateEvents);
+  }
   drivers.set(self, decorations);
   all.add(self);
   plug();
   const stop = editor.onConfigure(() => {
-    unplug();
+    stopAll(plugged);
     plug();
     decorations.reset();
     refresh();

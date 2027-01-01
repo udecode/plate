@@ -123,7 +123,8 @@ export const mountedRegistry =
 export const mountedViewsOf = (editor: Editor): ReadonlySet<MountedHost> =>
   mountedRegistry.get(editor) ?? new Set();
 
-const delegatedEventNames =
+/** Event names a host framework drives directly after React/ancestor listeners. */
+export const delegatedEventNames =
   /*#__PURE__*/
   new WeakMap<MountedHost, ReadonlySet<string>>();
 const mountedDomHandlers =
@@ -133,15 +134,6 @@ const mountedDomHandlers =
     Map<string, Set<DomEventHandler<Event, MountedHost>>>
   >();
 
-/** Registers which event names a host framework drives directly after React/ancestor listeners. */
-export function setMountedDelegatedEvents(
-  mounted: MountedHost,
-  names?: ReadonlySet<string>
-): void {
-  if (names?.size) delegatedEventNames.set(mounted, names);
-  else delegatedEventNames.delete(mounted);
-}
-
 /** Dispatches plugin `domEvents` handlers registered on `mounted` for `name`. */
 export function dispatchMountedDomEvent(
   mounted: MountedHost,
@@ -149,9 +141,7 @@ export function dispatchMountedDomEvent(
   event: Event
 ): boolean {
   const handlers = mountedDomHandlers.get(mounted)?.get(name);
-  if (!handlers?.size || mounted.foreign.owns(event.composedPath())) {
-    return false;
-  }
+  if (!handlers || mounted.foreign.owns(event.composedPath())) return false;
   for (const handle of handlers) {
     if (handle({ editor: mounted.editor, event, mounted })) {
       // native-override: a handler returned true, so what the browser would do is taken
