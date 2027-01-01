@@ -4926,8 +4926,10 @@
     "test:partition:pagination": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:html",
         "source-hash:partition:pagination-react",
         "source-hash:partition:root",
+        "source-hash:partition:table",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],

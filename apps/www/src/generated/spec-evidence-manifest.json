@@ -1026,7 +1026,7 @@
       ]
     },
     "pagination": {
-      "count": 3,
+      "count": 4,
       "groups": [
         {
           "items": [
@@ -1044,6 +1044,15 @@
             }
           ],
           "title": "L2: pagination, TOC, and footnotes black-box journeys"
+        },
+        {
+          "items": [
+            {
+              "id": "PAG-10",
+              "text": "Serializing a split table across a page break emits zero spacer rows or duplicate headers"
+            }
+          ],
+          "title": "Page breaks on pages and print CSS for #350"
         }
       ]
     },

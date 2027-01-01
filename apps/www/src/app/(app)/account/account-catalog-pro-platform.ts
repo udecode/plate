@@ -22,6 +22,7 @@ export const PRO_SLICES_PLATFORM = [
       '@lib/press/format-blocks-worker.ts',
       '@lib/press/gotenberg-adapter.ts',
       '@lib/press/llms-compiler.ts',
+      '@lib/press/page-chrome-compiler.ts',
       '@lib/press/page-chrome-press.ts',
       '@lib/press/page-css.ts',
       '@lib/press/pdf-worker.ts',

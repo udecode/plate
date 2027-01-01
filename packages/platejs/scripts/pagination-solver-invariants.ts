@@ -364,7 +364,7 @@ function runEveryDocument(name: string, room: Rooms): void {
     }
   }
   console.log(
-    `[PASS] PAG-INV-1..4 + PAG-INV-6 ${name}: ${known.size} documents, ${edits} edits`
+    `[PASS] [PAG-02] [PAG-09] PAG-INV-1..4 + PAG-INV-6 ${name}: ${known.size} documents, ${edits} edits`
   );
 }
 
