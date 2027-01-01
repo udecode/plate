@@ -4,10 +4,10 @@
     "codecs": 57696,
     "core": 34551,
     "dom-react": 13211,
-    "features": 91129,
+    "features": 88358,
     "kernel": 28165,
     "subpaths": 20301,
-    "surfaces": 59634,
+    "surfaces": 39812,
     "sync-collab": 18747,
     "workspace": 32023
   },
@@ -23,7 +23,7 @@
     "components/editor/artifact-sandbox.tsx": 1704,
     "components/editor/artifact-turn-controller.ts": 1374,
     "components/editor/artifact-workspace-store.ts": 1678,
-    "components/editor/board.tsx": 1807,
+    "components/editor/board.tsx": 1806,
     "components/editor/book-studio-mirror.tsx": 1347,
     "components/editor/book-studio.tsx": 2782,
     "components/editor/bookmark-toolbar-button.tsx": 1346,
@@ -76,5 +76,5 @@
   },
   "schemaVersion": 2,
   "splitDomains": {},
-  "totalSrcLoc": 381755
+  "totalSrcLoc": 359552
 }

@@ -307,6 +307,8 @@ const walkTsxFiles = (rootDir: string, relDir: string, out: string[]): void => {
     const rel = `${relDir}/${entry.name}`;
     if (entry.isDirectory()) {
       if (entry.name === '__tests__' || entry.name === 'node_modules') continue;
+      // Generated from the apps/www registry, which is scanned itself.
+      if (rel === 'private-apps/paper/src/registry') continue;
       walkTsxFiles(rootDir, rel, out);
     } else if (
       entry.isFile() &&
@@ -337,22 +339,7 @@ export const collectGuardedMobileFiles = (rootDir: string): string[] => {
     'apps/www/src/registry/examples/docx-demo.tsx',
     'apps/www/src/registry/examples/markdown-streaming-demo.tsx',
     'apps/www/src/registry/examples/pagination-demo.tsx',
-    'private-apps/space/apps/web/src/registry/components/editor/dropdown-menu.tsx',
-    'private-apps/space/apps/web/src/registry/components/editor/floating-toolbar.tsx',
-    'private-apps/space/apps/web/src/registry/components/editor/floating-toolbar-buttons.tsx',
-    'private-apps/space/apps/web/src/registry/components/editor/font-color-toolbar-button.tsx',
-    'private-apps/space/apps/web/src/registry/components/editor/turn-into-toolbar-button.tsx',
     'private-apps/space/apps/web/src/components/row-peek/row-peek.tsx',
-    'private-apps/paper/src/registry/components/editor/dropdown-menu.tsx',
-    'private-apps/paper/src/registry/components/editor/floating-toolbar.tsx',
-    'private-apps/paper/src/registry/components/editor/floating-toolbar-buttons.tsx',
-    'private-apps/paper/src/registry/components/editor/font-color-toolbar-button.tsx',
-    'private-apps/paper/src/registry/components/editor/turn-into-toolbar-button.tsx',
-    'private-apps/agent/src/registry/components/editor/dropdown-menu.tsx',
-    'private-apps/agent/src/registry/components/editor/floating-toolbar.tsx',
-    'private-apps/agent/src/registry/components/editor/floating-toolbar-buttons.tsx',
-    'private-apps/agent/src/registry/components/editor/font-color-toolbar-button.tsx',
-    'private-apps/agent/src/registry/components/editor/turn-into-toolbar-button.tsx',
   ]);
 
   const scanned: string[] = [];

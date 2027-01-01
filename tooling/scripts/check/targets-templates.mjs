@@ -60,6 +60,22 @@ const readPrivateTemplateManifest = (name) => {
   return JSON.parse(readFileSync(manifestPath, 'utf-8'));
 };
 
+/** The apps/www registry files a template's generated src/registry copies. */
+const readRegistrySources = (webRoot) => {
+  const lockPath = join(webRoot, '.plate-ui-sync', 'registry-lock.json');
+  if (!existsSync(lockPath)) {
+    throw new Error(
+      `${relative(root, lockPath)} is missing, so no check can tell which registry files the template uses. Run node tooling/scripts/ensure-template-registry.mjs`
+    );
+  }
+  const { files } = JSON.parse(readFileSync(lockPath, 'utf-8'));
+  return new Set(
+    Object.values(files)
+      .filter((file) => file.source)
+      .map((file) => `apps/www/src/registry/${file.source}`)
+  );
+};
+
 const manifestExternalSyncPrefixes = (manifest) => {
   if (!manifest) return [];
   const prefixes = [];
@@ -225,45 +241,21 @@ const getTemplateConsumerIndex = () => {
     )) {
       addSpecifiersFromFile(file);
     }
-    const mirroredFiles = new Set();
-    for (const uiRel of manifest.uiSync?.paths ?? ['src/registry']) {
-      for (const file of walkTemplateFiles(join(templateDir, uiRel))) {
-        if (TEST.test(file)) continue;
-        mirroredFiles.add(relative(webRoot, file).replaceAll('\\', '/'));
-      }
+    const registrySources = manifest.uiSync
+      ? readRegistrySources(webRoot)
+      : new Set();
+    for (const source of registrySources) {
+      addSpecifiersFromFile(join(root, source));
     }
     index.set(name, {
       externalPrefixes: manifestExternalSyncPrefixes(manifest),
       manifest,
-      mirroredFiles,
+      registrySources,
       subpaths: expandConsumerSubpaths(rawSpecifiers),
     });
   }
   templateConsumerIndexCache = index;
   return index;
-};
-
-const wwwMirroredCandidates = (file) => {
-  const baseMatch = /^apps\/www\/src\/registry\/bases\/[^/]+\/(.+)$/u.exec(
-    file
-  );
-  if (baseMatch) {
-    const rest = baseMatch[1];
-    if (rest.startsWith('components/')) return [`src/registry/${rest}`];
-    if (rest.startsWith('ui/')) {
-      const uiRest = rest.slice('ui/'.length);
-      return [`src/registry/ui/${uiRest}`, `src/components/ui/${uiRest}`];
-    }
-    return [];
-  }
-  if (file.startsWith('apps/www/src/components/ui/')) {
-    const uiRest = file.slice('apps/www/src/components/ui/'.length);
-    return [`src/registry/ui/${uiRest}`, `src/components/ui/${uiRest}`];
-  }
-  if (file.startsWith('apps/www/src/registry/')) {
-    return [`src/registry/${file.slice('apps/www/src/registry/'.length)}`];
-  }
-  return [];
 };
 
 export const templateSharedPathsFor = (name) => {
@@ -284,7 +276,9 @@ export const templateOwnedAffected = (name) => (files) => {
   return files.some(
     (file) =>
       ENSURE_DIST_SCRIPT_FILES.has(file) ||
-      prefixes.some((prefix) => file.startsWith(prefix))
+      prefixes.some((prefix) => file.startsWith(prefix)) ||
+      (file.startsWith('apps/www/src/registry/') &&
+        getTemplateConsumerIndex().get(name)?.registrySources.has(file))
   );
 };
 
@@ -339,13 +333,8 @@ export const privateTemplateConsumersAffected = (files) => {
       }
       continue;
     }
-    const candidates = wwwMirroredCandidates(file);
-    if (candidates.length > 0) {
-      for (const [name, entry] of index) {
-        if (candidates.some((cand) => entry.mirroredFiles.has(cand))) {
-          matched.add(name);
-        }
-      }
+    for (const [name, entry] of index) {
+      if (entry.registrySources.has(file)) matched.add(name);
     }
   }
   return PRIVATE_TEMPLATE_NAMES.filter((name) => matched.has(name));

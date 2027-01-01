@@ -195,8 +195,6 @@ export const steps = [
         'apps/www/scripts/registry-build-targets.mts',
         'apps/www/scripts/registry-cache.mjs',
         'apps/www/scripts/registry-cache/',
-        'apps/www/scripts/compile-base-ui.mts',
-        'apps/www/scripts/compile-base-ui-style.mts',
         'apps/www/scripts/registry-dependencies.mts',
         'apps/www/scripts/registry-imports.mts',
         'apps/www/scripts/registry-imports/',

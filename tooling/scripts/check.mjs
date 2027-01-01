@@ -58,6 +58,7 @@ import {
   manualOnly,
   steps,
 } from './check/steps.mjs';
+import { ensureTemplateRegistry } from './ensure-template-registry.mjs';
 import { createIsolatedTempRoot } from './isolated-tmpdir.mjs';
 import {
   ensureSharedPlaywrightBrowserPool,
@@ -131,6 +132,16 @@ const main = async () => {
       );
       return 1;
     }
+  }
+
+  // Step selection and the steps both read the generated template registry.
+  try {
+    await ensureTemplateRegistry(root);
+  } catch (error) {
+    console.error(
+      `[check] The template registry could not be generated:\n${error.message}`
+    );
+    return 1;
   }
 
   const chosenOutcome = chooseCheckSteps({

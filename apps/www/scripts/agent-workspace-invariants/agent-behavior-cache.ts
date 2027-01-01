@@ -20,6 +20,7 @@ const MAX_PASS_ENTRIES = 64;
 const PUBLIC_PATHS = [
   'apps/www/scripts/agent-workspace-invariants.ts',
   'apps/www/scripts/agent-workspace-invariants',
+  'apps/www/src/registry',
   'packages/platejs/package.json',
 ];
 
@@ -32,6 +33,7 @@ const PRIVATE_PATHS = [
   'api/pro/registry',
   'business/src/registry',
   'private-apps/shared/edge-guard',
+  'private-apps/shared/template-sync',
 ];
 
 const IGNORED_PATH_RE = /(?:^|\/)(?:\.next|\.tmp|\.wrangler|node_modules)\//u;

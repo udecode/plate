@@ -44,28 +44,38 @@ import {
   ZERO_PLATEJS_COMMENT_FILES,
 } from './targets.mts';
 
+const TEMPLATE_OVERRIDE_DIRS = [
+  'private-apps/agent/src/registry-overrides',
+  'private-apps/paper/src/registry-overrides',
+  'private-apps/space/apps/web/src/registry-overrides',
+];
+
+/** A template override keeps the rules of the registry file it replaces. */
 export function normalizeTemplateWebPath(normalizedPath: string): string {
-  return normalizedPath.replace(
-    /^private-apps\/([^/]+)\/apps\/web\//u,
-    'private-apps/$1/'
-  );
+  return normalizedPath
+    .replace(/^private-apps\/([^/]+)\/apps\/web\//u, 'private-apps/$1/')
+    .replace(
+      /^private-apps\/[^/]+\/src\/registry-overrides\//u,
+      'apps/www/src/registry/'
+    )
+    .replace(
+      /^apps\/www\/src\/registry\/components\/editor\/(context-menu|dropdown-menu|toolbar|tooltip)\.tsx$/u,
+      'apps/www/src/registry/bases/ui-sdk/$1.tsx'
+    );
 }
 
 export function isRegistryBaseAdapter(normalizedPath: string): boolean {
   const canonical = normalizeTemplateWebPath(normalizedPath);
   return (
-    (/^apps\/www\/src\/registry\/bases\/[^/]+\/[^/]+\.tsx$/u.test(canonical) &&
-      !canonical.includes('/ui/')) ||
-    /^private-apps\/(?:agent|paper|space)\/src\/registry\/components\/editor\/(?:context-menu|dropdown-menu|toolbar|tooltip)\.tsx$/u.test(
-      canonical
-    )
+    /^apps\/www\/src\/registry\/bases\/[^/]+\/[^/]+\.tsx$/u.test(canonical) &&
+    !canonical.includes('/ui/')
   );
 }
 
 export function isRegistryEditorComponent(normalizedPath: string): boolean {
   const canonical = normalizeTemplateWebPath(normalizedPath);
   return (
-    /^(?:apps\/www|private-apps\/(?:agent|paper|space))\/src\/registry\/components\/editor\/[^/]+\.tsx$/u.test(
+    /^apps\/www\/src\/registry\/components\/editor\/[^/]+\.tsx$/u.test(
       canonical
     ) &&
     !canonical.endsWith('.spec.tsx') &&
@@ -274,10 +284,7 @@ export function collectGuardedUiOverlayFiles(rootDir: string): string[] {
 
   for (const relDir of [
     'apps/www/src/registry/components/editor',
-    'private-apps/agent/src/registry/components/editor',
-    'private-apps/paper/src/registry/components/editor',
-    'private-apps/space/src/registry/components/editor',
-    'private-apps/space/apps/web/src/registry/components/editor',
+    ...TEMPLATE_OVERRIDE_DIRS.map((dir) => `${dir}/components/editor`),
   ]) {
     const editorDir = path.join(rootDir, relDir);
     if (!fs.existsSync(editorDir)) continue;

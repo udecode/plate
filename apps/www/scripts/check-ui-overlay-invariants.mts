@@ -23,14 +23,9 @@ import {
   getFileRuleProfileKey,
   normalizeTemplateWebPath,
 } from './ui-overlay-invariants/file-flags.mts';
-import {
-  checkTemplateMirrorParity,
-  normalizeCommentDiscussionParitySource,
-} from './ui-overlay-invariants/parity.mts';
 import { GENERIC_EDITOR_QUICK_TRIGGER_RE } from './ui-overlay-invariants/targets.mts';
 
 export type { UiOverlayViolation };
-export { normalizeCommentDiscussionParitySource };
 
 export function checkUiOverlaySource(
   filePath: string,
@@ -147,26 +142,10 @@ function runUiOverlayInvariants(rootDir: string): Readonly<{
 }> {
   const guardedFiles = collectGuardedUiOverlayFiles(rootDir);
   const violations: UiOverlayViolation[] = [];
-  const sourceCache = new Map<string, string | null>();
   const checkedByProfileAndSource = new Map<string, UiOverlayViolation[]>();
 
-  const readSource = (rel: string): string | null => {
-    const cached = sourceCache.get(rel);
-    if (cached !== undefined) return cached;
-    const abs = path.join(rootDir, rel);
-    if (!fs.existsSync(abs)) {
-      sourceCache.set(rel, null);
-      return null;
-    }
-    const content = fs.readFileSync(abs, 'utf-8');
-    sourceCache.set(rel, content);
-    return content;
-  };
-
   for (const rel of guardedFiles) {
-    const sourceText = readSource(rel);
-    if (sourceText === null) continue;
-
+    const sourceText = fs.readFileSync(path.join(rootDir, rel), 'utf-8');
     const normalized = normalizeTemplateWebPath(rel.replaceAll('\\', '/'));
     const flags = getFileRuleFlags(normalized);
 
@@ -186,11 +165,9 @@ function runUiOverlayInvariants(rootDir: string): Readonly<{
     }
 
     for (const v of fileViolations) {
-      violations.push(v.file === normalized ? v : { ...v, file: normalized });
+      violations.push(v.file === rel ? v : { ...v, file: rel });
     }
   }
-
-  checkTemplateMirrorParity(rootDir, readSource, violations);
 
   return { checkedCount: guardedFiles.length, violations };
 }

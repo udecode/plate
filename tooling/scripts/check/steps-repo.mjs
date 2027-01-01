@@ -249,11 +249,16 @@ export const steps = [
     quick: true,
     private: true,
     run: 'node private-apps/shared/template-sync/check-registry-reachability.mjs',
-    fix: 'Run `bun run sync:plate --local --ui-only` in closure templates, remove bare/escaping imports from private-apps/shared/template-sync/, and untrack git-ignored private-apps/ files with `git --git-dir=.git-private --work-tree=. rm --cached -- <path>`, then rerun pnpm check private-template-registry-reachability',
+    fix: 'Follow the Fix line under each problem (regenerate the registry copies, port the upstream change into a stale override, rebuild the export stylesheet, or untrack generated files), remove bare/escaping imports from private-apps/shared/template-sync/, then rerun pnpm check private-template-registry-reachability',
     invariant:
-      'Every tracked file under private-apps/{space,paper,agent} src/registry is reachable from template app source, buyer sync-engine exports import cleanly in isolation with zero external npm dependencies, and .git-private tracks zero git-ignored files under private-apps/.',
+      'The generated src/registry copies in private-apps/{space,paper,agent} match apps/www/src/registry and are all imported, every registry import resolves, src/registry-overrides stays under 5,000 lines with a current baseHash and a reason per shadowed file, public/css/tailwind.css defines every registry style class, buyer sync-engine exports import cleanly in isolation with zero external npm dependencies, and .git-private tracks zero generated files under private-apps/.',
     affected: touches(
       '.gitignore',
+      'apps/www/src/registry/bases/ui-sdk/',
+      'apps/www/src/registry/components/editor/',
+      'apps/www/src/registry/examples/',
+      'apps/www/src/registry/hooks/',
+      'apps/www/src/registry/lib/',
       'private-apps/',
       'tooling/scripts/local-ci-store.mjs',
       ...PRIVATE_FILES_INPUTS,
@@ -264,6 +269,8 @@ export const steps = [
       'tooling/scripts/template-deploy.do-lexer.mjs',
       'tooling/scripts/template-deploy.guards.mjs'
     ),
+    // pnpm check generates the copies from apps/www/src/registry before any step runs.
+    ignoredReads: [MATERIALIZED_PRIVATE_APP_RE],
     key: [],
   },
   {
@@ -290,9 +297,9 @@ export const steps = [
     scopedRun: 'node private-apps/shared/template-sync/check-consumers.mjs',
     readsRun:
       'node private-apps/shared/template-sync/check-consumers.mjs space paper agent --skip-typecheck',
-    fix: 'Sync affected private-apps/{space,paper,agent} consumers against changed Plate subpaths or mirrored registry files and rerun pnpm check private-template-consumers',
+    fix: 'Fix the type errors in the changed Plate subpaths, apps/www/src/registry files or private-apps/{space,paper,agent} source and rerun pnpm check private-template-consumers',
     invariant:
-      'Every private template (Space, Paper, Agent) whose imported Plate/Plite subpaths or mirrored registry files changed typechecks against local Plate packages.',
+      'Every private template (Space, Paper, Agent) whose imported Plate/Plite subpaths or generated registry files changed typechecks against local Plate packages.',
     affected: privateTemplateConsumersAffected,
     // Template-owned files, sync-plate.mjs/engine.mjs, and Pro/Business/edge-guard
     // sources are checked by private-{space,paper,agent} in --deep.

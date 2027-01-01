@@ -46,6 +46,7 @@ function syncMutatedApp(output) {
     (/Packages: .+ synced dist from /u.test(output) &&
       !/\(runtime unchanged\)/u.test(output)) ||
     /files synced from /u.test(output) ||
+    /^Registry: \d+ files, /mu.test(output) ||
     /Pro slices .+: \d+ files\./u.test(output) ||
     /Business modules .+: \d+ files\./u.test(output) ||
     /Shared edge-guard: \d+ files\./u.test(output)
@@ -197,12 +198,7 @@ export async function syncTemplates(root, baseEnv, { onAppSynced } = {}) {
           const manifestPath = path.join(appRoot, 'tooling/sync-manifest.json');
           const manifest = JSON.parse(readFileSync(manifestPath, 'utf-8'));
           const result = runTemplateSync({
-            argv: [
-              '--local',
-              '--no-build',
-              '--packages-only',
-              '--allow-unused',
-            ],
+            argv: ['--local', '--no-build', '--packages-only'],
             manifest,
             precomputedDist,
             root: appRoot,
@@ -229,13 +225,7 @@ export async function syncTemplates(root, baseEnv, { onAppSynced } = {}) {
     APPS.map((appName) =>
       runBuffered(
         process.execPath,
-        [
-          'tooling/sync-plate.mjs',
-          '--local',
-          '--no-build',
-          '--packages-only',
-          '--allow-unused',
-        ],
+        ['tooling/sync-plate.mjs', '--local', '--no-build', '--packages-only'],
         {
           cwd: path.join(root, 'private-apps', appName),
           env: syncEnv,

@@ -22,8 +22,6 @@ const SKIP_REGISTRY_DIRS = new Set([
 
 const REGISTRY_SCRIPT_INPUTS = [
   'scripts/build-registry.mts',
-  'scripts/compile-base-ui-style.mts',
-  'scripts/compile-base-ui.mts',
   'scripts/create-preview-trees.mts',
   'scripts/ensure-registry.mjs',
   'scripts/icon-names.mts',

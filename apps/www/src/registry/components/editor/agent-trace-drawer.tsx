@@ -10,7 +10,6 @@ import {
   TriangleAlertIcon,
 } from 'lucide-react';
 import {
-  type AgentRefusalCode,
   byId,
   contributionFacet,
   type Editor,
@@ -34,7 +33,7 @@ type AgentTraceEvent = Readonly<{
   actor: string;
   affectedBlockIds?: readonly string[];
   durationMs?: number;
-  errorCode?: AgentRefusalCode;
+  errorCode?: string;
   inputKeys: readonly string[];
   policyCode?: string;
   reason?: string;
@@ -80,9 +79,45 @@ const VALID_TRACE_STATUSES = new Set<AgentTraceStatus>([
   'error',
 ]);
 
+/** Reads the `AITraceEvent` that document rooms broadcast. */
+function parseRoomTraceEvent(
+  record: Record<string, unknown>
+): AgentTraceEvent | null {
+  const { authorId, blockIds, code, ms, status, tool } = record;
+  if (typeof authorId !== 'string' || typeof tool !== 'string') return null;
+  if (status !== 'started' && status !== 'done' && status !== 'refused') {
+    return null;
+  }
+  const isDenied = code === 'denied' || code === 'locked';
+  return {
+    actor: authorId,
+    ...(Array.isArray(blockIds)
+      ? {
+          affectedBlockIds: blockIds.filter(
+            (id): id is string => typeof id === 'string'
+          ),
+        }
+      : {}),
+    ...(typeof ms === 'number' ? { durationMs: Math.round(ms) } : {}),
+    ...(typeof code === 'string' ? { errorCode: code } : {}),
+    inputKeys: [],
+    status:
+      status === 'started'
+        ? 'running'
+        : status === 'done'
+          ? 'done'
+          : isDenied
+            ? 'denied'
+            : 'error',
+    tool,
+    ts: Date.now(),
+  };
+}
+
 function parseAgentTraceEvent(payload: unknown): AgentTraceEvent | null {
   if (!payload || typeof payload !== 'object') return null;
   const record = payload as Record<string, unknown>;
+  if ('authorId' in record) return parseRoomTraceEvent(record);
   if (
     typeof record.actor !== 'string' ||
     typeof record.tool !== 'string' ||
@@ -106,9 +141,7 @@ function parseAgentTraceEvent(payload: unknown): AgentTraceEvent | null {
       ? { durationMs: record.durationMs }
       : {}),
     ...(typeof record.errorCode === 'string'
-      ? {
-          errorCode: record.errorCode as AgentRefusalCode,
-        }
+      ? { errorCode: record.errorCode }
       : {}),
     inputKeys: Array.isArray(record.inputKeys)
       ? record.inputKeys.filter((key): key is string => typeof key === 'string')
@@ -141,6 +174,7 @@ const TRACE_TOOL_LABELS: Readonly<Record<string, string>> = {
   research_verify: 'Verify citations',
   research_workspace_read: 'Read workspace doc',
   set_ink_digitized: 'Mark ink addressed',
+  withdraw: 'Withdraw suggestion',
   withdraw_suggestion: 'Withdraw suggestion',
 };
 

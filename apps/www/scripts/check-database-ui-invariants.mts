@@ -42,28 +42,7 @@ const MIT_DATABASE_FILES = [
   'database-views.tsx',
 ] as const;
 
-const ROOTS = [
-  {
-    dir: 'apps/www/src/registry/components/editor',
-    omit: new Set<string>(),
-    required: true,
-  },
-  {
-    dir: 'private-apps/space/src/registry/components/editor',
-    omit: new Set<string>(['database-shell.tsx']),
-    required: false,
-  },
-  {
-    dir: 'private-apps/space/apps/web/src/registry/components/editor',
-    omit: new Set<string>(['database-shell.tsx']),
-    required: false,
-  },
-  {
-    dir: 'private-apps/agent/src/registry/components/editor',
-    omit: new Set<string>(['database-shell.tsx']),
-    required: false,
-  },
-] as const;
+const DATABASE_DIR = 'apps/www/src/registry/components/editor';
 
 export function auditDatabaseUiSource(
   relPath: string,
@@ -98,37 +77,21 @@ export function runDatabaseUiInvariants(
 ): DatabaseUiViolation[] {
   const violations: DatabaseUiViolation[] = [];
 
-  for (const root of ROOTS) {
-    const absDir = path.join(repoRoot, root.dir);
-    if (!fs.existsSync(absDir)) {
-      if (root.required) {
-        violations.push({
-          file: root.dir,
-          fix: 'Restore missing MIT database registry directory.',
-          invariant: 'template-module-completeness',
-          line: 1,
-        });
-      }
+  for (const file of MIT_DATABASE_FILES) {
+    const rel = `${DATABASE_DIR}/${file}`;
+    const abs = path.join(repoRoot, rel);
+    if (!fs.existsSync(abs)) {
+      violations.push({
+        file: rel,
+        fix: `Restore the missing database module ${file}.`,
+        invariant: 'template-module-completeness',
+        line: 1,
+      });
       continue;
     }
-
-    for (const file of MIT_DATABASE_FILES) {
-      if (root.omit.has(file)) continue;
-      const rel = `${root.dir}/${file}`;
-      const abs = path.join(repoRoot, rel);
-      if (!fs.existsSync(abs)) {
-        violations.push({
-          file: rel,
-          fix: `Sync missing split database module ${file} into ${root.dir}.`,
-          invariant: 'template-module-completeness',
-          line: 1,
-        });
-        continue;
-      }
-      violations.push(
-        ...auditDatabaseUiSource(rel, fs.readFileSync(abs, 'utf-8'))
-      );
-    }
+    violations.push(
+      ...auditDatabaseUiSource(rel, fs.readFileSync(abs, 'utf-8'))
+    );
   }
 
   const barrelRel = 'packages/platejs/src/database/index.ts';

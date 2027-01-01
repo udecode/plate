@@ -225,3 +225,16 @@ packages/platejs/docs/
 # standalone buyer mirrors (plate-plus/{space,paper,agent}) commit a flat copy via publish-templates.mjs.
 /private-apps/*/src/server/edge-guard/
 /private-apps/*/apps/web/src/server/edge-guard/
+
+# Materialized on demand in monorepo worktrees from apps/www/src/registry and each
+# template's src/registry-overrides; standalone buyer mirrors commit a flat copy via publish-templates.mjs.
+/private-apps/*/src/registry/components/editor/
+/private-apps/*/src/registry/examples/
+/private-apps/*/src/registry/hooks/
+/private-apps/*/src/registry/lib/
+/private-apps/*/.plate-ui-sync/
+/private-apps/*/apps/web/src/registry/components/editor/
+/private-apps/*/apps/web/src/registry/examples/
+/private-apps/*/apps/web/src/registry/hooks/
+/private-apps/*/apps/web/src/registry/lib/
+/private-apps/*/apps/web/.plate-ui-sync/

@@ -64,8 +64,8 @@ export const plateUiInvariantSteps = [
     cores: 1,
     lane: 'www',
     invariant:
-      'Callout and Details registry UI uphold live/static first-line alignment and template parity across Space and Paper, BaseCalloutPlugin highest-mode and cross-container wrap targets, non-hardcoded DnD callout type checks, DetailsToolbarButton selector/disabled/focus invariants, and non-orphaning callout action focus return.',
-    fix: "Fix the reported callout/details UI, container wrap, DnD type check, or Space/Paper parity issue and rerun pnpm check callout-ui-invariants (or debug with pnpm check:callout-ui-invariants --case='<id>')",
+      'Callout and Details registry UI uphold live/static first-line alignment, BaseCalloutPlugin highest-mode and cross-container wrap targets, non-hardcoded DnD callout type checks, DetailsToolbarButton selector/disabled/focus invariants, and non-orphaning callout action focus return.',
+    fix: "Fix the reported callout/details UI, container wrap or DnD type check issue and rerun pnpm check callout-ui-invariants (or debug with pnpm check:callout-ui-invariants --case='<id>')",
     affected: runsScript(
       'apps/www/scripts/callout-ui-invariants.tsx',
       'apps/www/scripts/styles-toolbar-invariants-dom.ts',
@@ -76,18 +76,7 @@ export const plateUiInvariantSteps = [
       'apps/www/src/registry/components/editor/details-toolbar-button.tsx',
       'apps/www/src/registry/components/editor/dnd.tsx',
       'packages/platejs/src/features/callout/lib/BaseCalloutPlugin.ts',
-      'packages/platejs/src/features/details/index.ts',
-      'private-apps/space/apps/web/src/registry/components/editor/callout.tsx',
-      'private-apps/space/apps/web/src/registry/components/editor/callout-static.tsx',
-      'private-apps/space/apps/web/src/registry/components/editor/details.tsx',
-      'private-apps/space/apps/web/src/registry/components/editor/details-static.tsx',
-      'private-apps/space/apps/web/src/registry/components/editor/dnd.tsx',
-      'private-apps/paper/src/registry/components/editor/callout.tsx',
-      'private-apps/paper/src/registry/components/editor/callout-static.tsx',
-      'private-apps/paper/src/registry/components/editor/details.tsx',
-      'private-apps/paper/src/registry/components/editor/details-static.tsx',
-      'private-apps/paper/src/registry/components/editor/dnd.tsx',
-      'private-apps/agent/src/registry/components/editor/dnd.tsx'
+      'packages/platejs/src/features/details/index.ts'
     ),
   },
   {
@@ -99,8 +88,8 @@ export const plateUiInvariantSteps = [
     run: 'pnpm check:database-ui-invariants',
     light: true,
     invariant:
-      'Database UI keeps table scrollers and non-title cells isolated, avoids w-max and opacity-50 footer dimming, scopes horizontal table pinning off mobile (plate-private#509), keeps FloatingPopover inputs Escape-safe and touch-visible, clamps CellOverlay to visualViewport, preserves Gallery/List full-card hit targets, enforces an acyclic database-* import DAG with single arrow-focus and scroll-fade owners, bans export * in platejs/database/lib/index.ts, maps mixed Checkbox state on Base UI without childless SelectValue, bounds Timeline date spans, guards Board link/editing drags, and keeps split modules present across Space and Agent.',
-    fix: 'Fix the reported database UI structural invariant or sync Space/Agent and rerun pnpm check:database-ui-invariants',
+      'Database UI keeps table scrollers and non-title cells isolated, avoids w-max and opacity-50 footer dimming, scopes horizontal table pinning off mobile (plate-private#509), keeps FloatingPopover inputs Escape-safe and touch-visible, clamps CellOverlay to visualViewport, preserves Gallery/List full-card hit targets, enforces an acyclic database-* import DAG with single arrow-focus and scroll-fade owners, bans export * in platejs/database/lib/index.ts, maps mixed Checkbox state on Base UI without childless SelectValue, bounds Timeline date spans, guards Board link/editing drags, and keeps every split module present.',
+    fix: 'Fix the reported database UI structural invariant and rerun pnpm check:database-ui-invariants',
     affected: (files) =>
       files.some(
         (file) =>
@@ -110,7 +99,7 @@ export const plateUiInvariantSteps = [
           file === 'apps/www/src/registry/bases/base/ui/checkbox.tsx' ||
           file === 'apps/www/src/registry/registry-features.ts' ||
           file.startsWith('packages/platejs/src/database/') ||
-          /^(?:apps\/www|private-apps\/(?:space(?:\/apps\/web)?|agent))\/src\/registry\/components\/editor\/database(?:-[^/]+)?\.tsx?$/.test(
+          /^apps\/www\/src\/registry\/components\/editor\/database(?:-[^/]+)?\.tsx?$/.test(
             file
           )
       ),
@@ -156,33 +145,15 @@ export const plateUiInvariantSteps = [
       'apps/www/src/registry/bases/ui-sdk/toolbar.tsx',
       'apps/www/src/registry/bases/ui-sdk/tooltip.tsx',
       'private-apps/agent/src/app/globals.css',
-      'private-apps/agent/src/registry/lib/suggestion-review.ts',
-      'private-apps/agent/src/registry/components/editor/discussion-suggestion-card.tsx',
-      'private-apps/agent/src/registry/components/editor/suggestion.tsx',
-      'private-apps/agent/src/registry/components/editor/suggestion-review-bar.tsx',
-      'private-apps/agent/src/registry/components/editor/toolbar.tsx',
-      'private-apps/agent/src/registry/components/editor/tooltip.tsx',
+      'private-apps/agent/src/registry-overrides/',
+      'private-apps/space/apps/web/src/registry-overrides/',
       'private-apps/space/apps/web/src/styles/globals.css',
       'private-apps/space/apps/web/src/components/ui/tooltip.tsx',
       'private-apps/space/apps/web/src/components/navbar/export-dialog.tsx',
-      'private-apps/space/apps/web/src/registry/lib/suggestion-review.ts',
-      'private-apps/space/apps/web/src/registry/components/editor/discussion.tsx',
-      'private-apps/space/apps/web/src/registry/components/editor/discussion-suggestion-card.tsx',
-      'private-apps/space/apps/web/src/registry/components/editor/suggestion.tsx',
-      'private-apps/space/apps/web/src/registry/components/editor/suggestion-review-bar.tsx',
-      'private-apps/space/apps/web/src/registry/components/editor/toolbar.tsx',
-      'private-apps/space/apps/web/src/registry/components/editor/tooltip.tsx',
+      'private-apps/paper/src/registry-overrides/',
       'private-apps/paper/src/styles/globals.css',
       'private-apps/paper/src/components/ui/tooltip.tsx',
-      'private-apps/paper/src/components/navbar/export-dialog.tsx',
-      'private-apps/paper/src/registry/lib/suggestion-review.ts',
-      'private-apps/paper/src/registry/components/editor/discussion.tsx',
-      'private-apps/paper/src/registry/components/editor/discussion-suggestion-card.tsx',
-      'private-apps/paper/src/registry/components/editor/mode-toolbar-button.tsx',
-      'private-apps/paper/src/registry/components/editor/suggestion.tsx',
-      'private-apps/paper/src/registry/components/editor/suggestion-review-bar.tsx',
-      'private-apps/paper/src/registry/components/editor/toolbar.tsx',
-      'private-apps/paper/src/registry/components/editor/tooltip.tsx'
+      'private-apps/paper/src/components/navbar/export-dialog.tsx'
     ),
   },
   {
@@ -219,25 +190,12 @@ export const plateUiInvariantSteps = [
       'apps/www/src/registry/examples/pagination-demo.tsx',
       'apps/www/tests/browser/l2-ime-mobile-390.spec.ts',
       'patches/@ui-sdk__core@0.1.0-beta.24.patch',
-      'private-apps/agent/src/registry/components/editor/floating-toolbar-buttons.tsx',
-      'private-apps/agent/src/registry/components/editor/floating-toolbar.tsx',
-      'private-apps/agent/src/registry/components/editor/font-color-toolbar-button.tsx',
-      'private-apps/agent/src/registry/components/editor/turn-into-toolbar-button.tsx',
       'private-apps/paper/src/components/editor/paper-paged-canvas.tsx',
       'private-apps/paper/src/components/editor/paper-pagination-content.tsx',
       'private-apps/paper/src/components/editor/plate-editor-zoom.ts',
       'private-apps/paper/src/components/editor/plate-editor.tsx',
       'private-apps/paper/src/components/status-bar/docs-status-bar.tsx',
-      'private-apps/paper/src/registry/components/editor/floating-toolbar-buttons.tsx',
-      'private-apps/paper/src/registry/components/editor/floating-toolbar.tsx',
-      'private-apps/paper/src/registry/components/editor/font-color-toolbar-button.tsx',
-      'private-apps/paper/src/registry/components/editor/page-chrome.tsx',
-      'private-apps/paper/src/registry/components/editor/turn-into-toolbar-button.tsx',
-      'private-apps/space/apps/web/src/components/row-peek/row-peek.tsx',
-      'private-apps/space/apps/web/src/registry/components/editor/floating-toolbar-buttons.tsx',
-      'private-apps/space/apps/web/src/registry/components/editor/floating-toolbar.tsx',
-      'private-apps/space/apps/web/src/registry/components/editor/font-color-toolbar-button.tsx',
-      'private-apps/space/apps/web/src/registry/components/editor/turn-into-toolbar-button.tsx'
+      'private-apps/space/apps/web/src/components/row-peek/row-peek.tsx'
     ),
   },
   {
@@ -388,8 +346,8 @@ export const plateUiInvariantSteps = [
     light: true,
     run: 'bun --preload ./config/plate-source-aliases.ts apps/www/scripts/prompt-input-invariants.ts',
     invariant:
-      'Prompt input keeps single owners for wire/turn-metadata codecs (platejs/agent/prompt), PromptQueueRail (prompt-queue.tsx), usePromptComposer (use-prompt-composer.ts), and paste folding (classifyPromptPaste), forbids DOM aria-controls/menuitem/rawPaste/beforeinput scraping and chat-scroll leaks in prompt-editor, enforces <=500 LOC per prod file and template mirror parity across private-apps/{agent,paper,space}, and verifies headless PromptEditorPlugin, reducePromptQueue, and PromptComposer context-rail/trigger state invariants calibrated 11/11 against mutants.',
-    fix: "Fix the reported prompt-input architecture, LOC, mirror-parity, or runtime invariant and rerun pnpm check prompt-input-invariants (or debug with pnpm check:prompt-input-invariants --case='<id>')",
+      'Prompt input keeps single owners for wire/turn-metadata codecs (platejs/agent/prompt), PromptQueueRail (prompt-queue.tsx), usePromptComposer (use-prompt-composer.ts), and paste folding (classifyPromptPaste), forbids DOM aria-controls/menuitem/rawPaste/beforeinput scraping and chat-scroll leaks in prompt-editor, enforces <=500 LOC per prod file, and verifies headless PromptEditorPlugin, reducePromptQueue, and PromptComposer context-rail/trigger state invariants calibrated 11/11 against mutants.',
+    fix: "Fix the reported prompt-input architecture, LOC or runtime invariant and rerun pnpm check prompt-input-invariants (or debug with pnpm check:prompt-input-invariants --case='<id>')",
     affected: runsScript(
       'apps/www/scripts/prompt-input-invariants.ts',
       'apps/www/scripts/prompt-input-invariants/',
@@ -400,10 +358,7 @@ export const plateUiInvariantSteps = [
       'apps/www/src/registry/components/editor/chat-scroll-pin.ts',
       'apps/www/src/registry/components/editor/agent-starter.tsx',
       'apps/www/src/registry/blocks/editor-prompt/',
-      'apps/www/src/registry/registry-editor.ts',
-      'private-apps/agent/src/registry/components/editor/',
-      'private-apps/paper/src/registry/components/editor/',
-      'private-apps/space/apps/web/src/registry/components/editor/'
+      'apps/www/src/registry/registry-editor.ts'
     ),
   },
   {

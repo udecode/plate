@@ -11,6 +11,7 @@ import { basename, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { needsPlateDistBuild } from '../../../../tooling/scripts/ensure-platejs-dist.mjs';
+import { ensureTemplateRegistry } from '../../../../tooling/scripts/ensure-template-registry.mjs';
 import {
   computeAgentBehaviorCacheHash,
   hasAgentBehaviorCacheHit,
@@ -367,6 +368,14 @@ const ensureAgentAppSynced = async (
 ): Promise<BehaviorProofResult> => {
   const syncScript = resolve(agentAppDir, 'tooling/sync-plate.mjs');
   if (!existsSync(syncScript)) return { ok: true, summary: '' };
+  try {
+    await ensureTemplateRegistry(repoRoot);
+  } catch (error) {
+    return {
+      ok: false,
+      summary: error instanceof Error ? error.message : String(error),
+    };
+  }
 
   const platePrebuilt = (process.env.PLATE_DIST_PREBUILT ?? '')
     .split(',')
@@ -403,7 +412,6 @@ const ensureAgentAppSynced = async (
           argv: [
             '--local',
             '--packages-only',
-            '--allow-unused',
             ...(platePrebuilt ? ['--no-build'] : []),
           ],
           manifest,
@@ -433,7 +441,6 @@ const ensureAgentAppSynced = async (
       'tooling/sync-plate.mjs',
       '--local',
       '--packages-only',
-      '--allow-unused',
       ...(platePrebuilt ? ['--no-build'] : []),
     ],
     {

@@ -50,6 +50,20 @@ export {
   unsaved,
 };
 
+// A merge deletes or outdates the templates' generated registry copies.
+const refreshTemplateRegistry = (root) => {
+  const script = path.join(
+    root,
+    'tooling/scripts/ensure-template-registry.mjs'
+  );
+  if (!existsSync(script)) return null;
+  const result = spawnSync(process.execPath, [script], {
+    cwd: root,
+    encoding: 'utf-8',
+  });
+  return result.status === 0 ? null : result.stderr.trim();
+};
+
 const hook = (root, name, args) => {
   if (name === 'pre-commit') {
     return { blocking: true, errors: checkPreCommit(root) };
@@ -66,7 +80,7 @@ const hook = (root, name, args) => {
       isTeamClone(root) &&
       !lacksList(root, 'HEAD')
     ) {
-      return attach(root);
+      return attach(root) ?? refreshTemplateRegistry(root);
     }
     if (isSplit(root) && lacksList(root, previous)) restore(root);
     return null;
@@ -80,7 +94,8 @@ const hook = (root, name, args) => {
   ]).stdout.trim();
   const note = name === 'post-merge' ? sync(root) : null;
   if (lacksList(root, original)) restore(root);
-  return note;
+  const stale = refreshTemplateRegistry(root);
+  return [note, stale].filter(Boolean).join('\n') || null;
 };
 
 const USAGE = `Usage: node tooling/scripts/git-private.mjs <command>

@@ -407,8 +407,6 @@ const WWW_BUILD_SCRIPTS = new Set([
   'apps/www/scripts/build-registry.mts',
   'apps/www/scripts/build-search-index.mts',
   'apps/www/scripts/check-page-load.mts',
-  'apps/www/scripts/compile-base-ui.mts',
-  'apps/www/scripts/compile-base-ui-style.mts',
   'apps/www/scripts/create-preview-trees.mts',
   'apps/www/scripts/ensure-registry.mjs',
   'apps/www/scripts/icon-names.mts',

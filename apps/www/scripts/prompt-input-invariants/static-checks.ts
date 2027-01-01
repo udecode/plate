@@ -120,49 +120,6 @@ export const scanStaticLaws = (
   return found;
 };
 
-const importSpecifier = (line: string) =>
-  /from\s+'([^']+)'/u.exec(line)?.[1] ?? line;
-
-const sortAdjacentAliasImports = (source: string) =>
-  source.replace(/(?:^import [^;]+ from '@\/[^\n]+;\n){2,}/gmu, (block) =>
-    block
-      .split(/(?<=;\n)/u)
-      .sort((a, b) => importSpecifier(a).localeCompare(importSpecifier(b)))
-      .join('')
-  );
-
-// oxfmt sorts Tailwind class tokens differently between apps/www and private-apps.
-// Sorting whitespace-separated class tokens inside single-quoted class literals keeps
-// class membership exact while ignoring cross-app oxfmt class-order drift.
-const sortTailwindStringTokens = (source: string) =>
-  source.replace(/'([^'\n]*\s[^'\n]*)'/gu, (full, body: string) => {
-    if (
-      !/(?:^|\s)(?:\[&_|data-|ring-|text-|bg-|px-|py-|flex|inline-|block|grid|rounded|border|transition)/u.test(
-        body
-      )
-    ) {
-      return full;
-    }
-    return `'${body.trim().split(/\s+/u).sort().join(' ')}'`;
-  });
-
-const normalizeMirror = (source: string, mode: 'agent' | 'registry-ui') => {
-  // The ui-sdk variants of these parts only re-export the primitives, which the
-  // templates import directly.
-  const primitives = source.replaceAll(
-    /@\/registry\/components\/editor\/(dialog|popover|sheet)'/gu,
-    "@/components/ui/$1'"
-  );
-
-  return sortTailwindStringTokens(
-    sortAdjacentAliasImports(
-      mode === 'registry-ui'
-        ? primitives.replaceAll('@/components/ui/', '@/registry/ui/')
-        : primitives
-    )
-  );
-};
-
 export const runStaticChecks = (check: CheckFn) => {
   const prodPaths = [
     ...listFiles(
@@ -218,11 +175,6 @@ export const runStaticChecks = (check: CheckFn) => {
     'apps/www/src/registry/components/editor/chat-turn-metadata.ts',
     'packages/platejs/src/agent/prompt/prompt-01.ts',
     'private-apps/agent/src/components/agent-composer-queue.ts',
-    'private-apps/agent/src/registry/components/editor/chat-turn-metadata.ts',
-    'private-apps/paper/src/registry/components/editor/chat-turn-metadata.ts',
-    'private-apps/paper/src/registry/components/editor/use-prompt-queue.ts',
-    'private-apps/space/apps/web/src/registry/components/editor/chat-turn-metadata.ts',
-    'private-apps/space/apps/web/src/registry/components/editor/use-prompt-queue.ts',
   ];
   for (const rel of deletedOwners) {
     check(
@@ -371,98 +323,5 @@ export const runStaticChecks = (check: CheckFn) => {
       `${fileName} compact control ${slot} is missing extend-touch-target`,
       `Add extend-touch-target to ${slot} in ${fileName}`
     );
-  }
-
-  const sharedMirrorFiles = [
-    'prompt-editor.tsx',
-    'prompt-editor-types.ts',
-    'prompt-editor-chips.tsx',
-    'prompt-editor-menus.tsx',
-    'prompt-editor-source-menus.tsx',
-    'use-prompt-async-search.ts',
-    'use-prompt-editor-controller.ts',
-    'prompt-cite.tsx',
-    'prompt-cite-dom.ts',
-    'prompt-token-chip.tsx',
-    'prompt-queue.tsx',
-    'prompt-composer-attachments.ts',
-    'prompt-composer-state.ts',
-    'use-prompt-composer.ts',
-    'chat-cite-reader.tsx',
-    'chat-scroll-pin.ts',
-  ];
-  const mirrorTargets: ReadonlyArray<
-    Readonly<{
-      dir: string;
-      extra: readonly string[];
-      mode: 'agent' | 'registry-ui';
-      name: string;
-    }>
-  > = [
-    {
-      dir: resolve(
-        REPO_ROOT,
-        'private-apps/agent/src/registry/components/editor'
-      ),
-      extra: [
-        'prompt-composer-bar.tsx',
-        'prompt-composer-menus.tsx',
-        'prompt-voice-button.tsx',
-        'artifact-turn-controller.ts',
-      ],
-      mode: 'agent',
-      name: 'agent',
-    },
-    {
-      dir: resolve(
-        REPO_ROOT,
-        'private-apps/paper/src/registry/components/editor'
-      ),
-      extra: [
-        'chat-inline-citations.tsx',
-        'workspace-ai-drawer-controller.tsx',
-      ],
-      mode: 'registry-ui',
-      name: 'paper',
-    },
-    {
-      dir: resolve(
-        REPO_ROOT,
-        'private-apps/space/apps/web/src/registry/components/editor'
-      ),
-      extra: [
-        'chat-inline-citations.tsx',
-        'workspace-ai-drawer-controller.tsx',
-      ],
-      mode: 'registry-ui',
-      name: 'space',
-    },
-  ];
-  for (const target of mirrorTargets) {
-    if (!existsSync(target.dir)) continue;
-    for (const fileName of [...sharedMirrorFiles, ...target.extra]) {
-      const canonical = readFileSync(resolve(WWW_EDITOR, fileName), 'utf-8');
-      const mirrorPath = resolve(target.dir, fileName);
-      const exists = existsSync(mirrorPath);
-      check(
-        'PRM-MIRROR-PARITY',
-        `mirror-exists:${target.name}:${fileName}`,
-        exists,
-        `Missing mirror ${relative(REPO_ROOT, mirrorPath)}`,
-        `Sync ${fileName} from apps/www into private-apps/${target.name}`
-      );
-      if (!exists) continue;
-      const mirrored = readFileSync(mirrorPath, 'utf-8');
-      const ok =
-        normalizeMirror(canonical, target.mode) ===
-        normalizeMirror(mirrored, target.mode);
-      check(
-        'PRM-MIRROR-PARITY',
-        `mirror-parity:${target.name}:${fileName}`,
-        ok,
-        `Mirror drift in ${relative(REPO_ROOT, mirrorPath)}`,
-        `Resync ${fileName} from apps/www into private-apps/${target.name}`
-      );
-    }
   }
 };

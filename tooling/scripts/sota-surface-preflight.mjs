@@ -3,17 +3,20 @@
  * Fast (<3s) SOTA Surface & Core UI Preflight Gate.
  * Checks:
  *   1. Zero cross-domain imports in Core MIT registry host files.
- *   2. Zero stray `radix-ui` / `@radix-ui/*` imports inside template `ui-sdk` registries.
+ *   2. Zero stray `radix-ui` / `@radix-ui/*` imports in the `ui-sdk` base, the template
+ *      primitives and the template overrides.
  *   3. Editor registry source composes with `render` (no `asChild`) and reaches UI vendors
  *      (`@ui-sdk/*`, `@base-ui/*`, `radix-ui`) only through `registry/bases/*`.
  *   4. Zero `MutationObserver` in the overlay, combobox, find and table modules, and zero
  *      `platejs/authored` in them and the command surfaces.
  *   5. Browser ESM size and dependency budgets for Basic, Markdown and AI.
  *      Count each synchronously imported JS file once, gzipped separately.
+ *   6. Template registries: no tracked copies, fresh override base hashes and the override
+ *      line cap. A public clone has no templates and skips this.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
 
@@ -141,11 +144,17 @@ const UI_VENDOR_IMPORT_EXCEPTIONS = new Set([
   'components/editor/chrome-webmcp.ts',
 ]);
 
-const TEMPLATE_REGISTRY_DIRS = [
-  'private-apps/space/apps/web/src/registry',
-  'private-apps/paper/src/registry',
-  'private-apps/agent/src/registry',
+const UI_SDK_DIRS = [
+  'apps/www/src/registry/bases/ui-sdk',
+  'private-apps/agent/src/components/ui',
+  'private-apps/agent/src/registry-overrides',
+  'private-apps/paper/src/registry-overrides',
+  'private-apps/paper/src/registry/ui',
+  'private-apps/space/apps/web/src/registry-overrides',
+  'private-apps/space/apps/web/src/registry/ui',
 ];
+const TEMPLATE_GATE =
+  'private-apps/shared/template-sync/check-registry-reachability.mjs';
 
 const EXTERNAL_BROWSER_PKGS = [
   'react',
@@ -321,14 +330,36 @@ for (const check of SOURCE_BANS) {
   }
 }
 
-for (const relDir of TEMPLATE_REGISTRY_DIRS) {
+for (const relDir of UI_SDK_DIRS) {
   for (const file of walkFiles(resolve(REPO_ROOT, relDir))) {
     const content = readFileSync(file, 'utf-8');
     if (/from\s+['"](?:radix-ui|@radix-ui\/[^'"]+)['"]/.test(content)) {
       failures.push(
-        `Stray radix-ui import in ui-sdk template registry: ${file.slice(REPO_ROOT.length + 1)}`
+        `Stray radix-ui import in ui-sdk source: ${file.slice(REPO_ROOT.length + 1)}`
       );
     }
+  }
+}
+
+if (existsSync(resolve(REPO_ROOT, TEMPLATE_GATE))) {
+  const { checkOverrides, listTrackedGeneratedFiles, MAX_OVERRIDE_LINES } =
+    await import(pathToFileURL(resolve(REPO_ROOT, TEMPLATE_GATE)).href);
+  try {
+    const overrides = checkOverrides();
+    const tracked = listTrackedGeneratedFiles();
+    failures.push(
+      ...overrides.errors,
+      ...tracked.map(
+        (file) => `Generated file tracked in .git-private: ${file}`
+      )
+    );
+    const isOk = overrides.errors.length + tracked.length === 0;
+    console.log(
+      `${isOk ? 'PASS' : 'FAIL'}  template registries: ${tracked.length} tracked copies, ${overrides.lines}/${MAX_OVERRIDE_LINES} override lines`
+    );
+  } catch (error) {
+    failures.push(error.message);
+    console.log('FAIL  template registries: sync settings');
   }
 }
 
