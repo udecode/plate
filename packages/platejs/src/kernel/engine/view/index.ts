@@ -712,9 +712,7 @@ export class View implements MountedView {
     if (
       (held?.kind === 'grid' ||
         (held?.kind === 'node' && held.keys.some((key) => doc.node(key)))) &&
-      (this.#ime
-        ? this.#ime.contains(native[0][0])
-        : this.pressed === undefined)
+      (this.pressed === undefined || this.#ime?.contains(native[0][0]))
     ) {
       return;
     }

@@ -664,6 +664,7 @@
     "test:partition:media": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs media",
     "test:partition:migrations": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs migrations",
     "test:partition:pagination": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs pagination",
+    "test:partition:react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs react",
     "test:partition:react-core": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs react-core",
     "test:partition:root": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs root",
     "test:partition:safety": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs safety",

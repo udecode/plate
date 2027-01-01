@@ -89,8 +89,18 @@ const getOwnedEntrypoints = (definition) => {
 
 export const classifyEntrypoint = (definition, relativePath) => {
   const normalizedRelativePath = normalizeSourcePath(relativePath);
+  const baseRelativePath = normalizedRelativePath.replace(
+    /\.(?:spec|test)$/u,
+    ''
+  );
   if (Object.hasOwn(definition.sourceOwners ?? {}, normalizedRelativePath)) {
     return definition.sourceOwners[normalizedRelativePath];
+  }
+  if (
+    baseRelativePath !== normalizedRelativePath &&
+    Object.hasOwn(definition.sourceOwners ?? {}, baseRelativePath)
+  ) {
+    return definition.sourceOwners[baseRelativePath];
   }
   const ownedEntrypoints = getOwnedEntrypoints(definition);
 
@@ -98,6 +108,7 @@ export const classifyEntrypoint = (definition, relativePath) => {
     if (
       entrypoint.sourceKind === 'file' &&
       (normalizedRelativePath === entrypoint.source ||
+        baseRelativePath === entrypoint.source ||
         `${normalizedRelativePath}/index` === entrypoint.source)
     ) {
       return entrypointName;
