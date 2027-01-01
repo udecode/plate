@@ -102,7 +102,7 @@ If your interactive editor uses client-side components (e.g., with `use client` 
 ```tsx title="components/editor/paragraph-static.tsx"
 import React from 'react';
 import { ParagraphPlugin } from 'platejs';
-import { EditorElement, type EditorElementProps } from 'platejs/react';
+import { EditorElement, type EditorElementProps } from 'platejs/static';
 
 export function ParagraphElementStatic(props: EditorElementProps) {
   return <EditorElement {...props}>{props.children}</EditorElement>;

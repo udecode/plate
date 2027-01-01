@@ -224,7 +224,15 @@ const V53_IS_UNDEFINED_MESSAGE =
 const V53_COMPOSE_REFS_MESSAGE =
   '"composeRefs" was removed in v54; use useComposedRef from copied @plate/editor UI or combine refs in a callback ref.';
 
+const V53_BASIC_BLOCKS_PLUGIN_MESSAGE =
+  '"BasicBlocksPlugin" was removed in v54; import individual block plugins (ParagraphPlugin, HeadingPlugin, BlockquotePlugin, HorizontalRulePlugin) from platejs or use copied @plate/basic-blocks (BasicBlocksKit / BaseBasicBlocksKit).';
+
+const V53_BASIC_MARKS_PLUGIN_MESSAGE =
+  '"BasicMarksPlugin" was removed in v54; import individual mark plugins (BoldPlugin, ItalicPlugin, UnderlinePlugin, CodePlugin, StrikethroughPlugin, ScriptPlugin) from platejs or use copied @plate/basic-marks (BasicMarksKit / BaseBasicMarksKit).';
+
 const V53_REMOVED_EXPORTS: Readonly<Record<string, string>> = {
+  'platejs#BaseBasicBlocksPlugin': V53_BASIC_BLOCKS_PLUGIN_MESSAGE,
+  'platejs#BaseBasicMarksPlugin': V53_BASIC_MARKS_PLUGIN_MESSAGE,
   'platejs#BaseCodeLinePlugin': V53_CODE_SUBPLUGIN_MESSAGE,
   'platejs#BaseCodeSyntaxPlugin': V53_CODE_SUBPLUGIN_MESSAGE,
   'platejs#BaseH1Plugin': V53_HEADING_PLUGIN_MESSAGE,
@@ -254,6 +262,8 @@ const V53_REMOVED_EXPORTS: Readonly<Record<string, string>> = {
     '"TNode" was removed in v54; use Descendant (ElementNode | TextNode) or NodeRoot from platejs.',
   'platejs#TextApi':
     '"TextApi" was removed in v54; use standalone helpers from platejs (isTextNode, isTextList, textEquals, textMatches).',
+  'platejs#Value':
+    '"Value" was removed in v54; use NodeJSON[] for initialValue or DocumentJSON from valueOf(editor) in platejs.',
   'platejs#composeRefs': V53_COMPOSE_REFS_MESSAGE,
   'platejs#getEditorDOMFromHtmlString':
     '"getEditorDOMFromHtmlString" was removed in v54; use parseHtml(html, { plugins }) or htmlParse(editor, html) from platejs/html.',
@@ -336,6 +346,8 @@ const V53_REMOVED_EXPORTS: Readonly<Record<string, string>> = {
     '"MentionInputPlugin" was removed in v54; use MentionPlugin from platejs with useCombobox from platejs/react and copied @plate/mention UI.',
   'platejs/mention#MentionInputPlugin':
     '"MentionInputPlugin" was removed in v54; use MentionPlugin from platejs with useCombobox from platejs/react and copied @plate/mention UI.',
+  'platejs/react#BasicBlocksPlugin': V53_BASIC_BLOCKS_PLUGIN_MESSAGE,
+  'platejs/react#BasicMarksPlugin': V53_BASIC_MARKS_PLUGIN_MESSAGE,
   'platejs/react#CodeLinePlugin': V53_CODE_SUBPLUGIN_MESSAGE,
   'platejs/react#CodeSyntaxPlugin': V53_CODE_SUBPLUGIN_MESSAGE,
   'platejs/react#ExtendConfig': V53_EXTEND_CONFIG_MESSAGE,

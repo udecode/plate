@@ -250,6 +250,20 @@ export function DropdownMenuRadioItem({
   );
 }
 
+function resolveBasePortalContainer(
+  container: Element | DocumentFragment | null
+): HTMLElement | ShadowRoot | null {
+  if (!container) return null;
+  if (container.nodeType === 11 && 'host' in container) {
+    return container as ShadowRoot;
+  }
+  if (container.nodeType === 1 && 'style' in container) {
+    return container as HTMLElement;
+  }
+
+  return null;
+}
+
 export function DropdownMenuContent({
   avoidCollisions,
   children,
@@ -276,6 +290,8 @@ export function DropdownMenuContent({
     container,
     root?.focusTriggerRef.current ?? root?.toolbar
   );
+  const portalContainer: BaseMenuPrimitive.Portal.Props['container'] =
+    resolveBasePortalContainer(resolvedContainer);
   const isKeyboardToolbar = useIsKeyboardToolbar();
   const keyboardMenuSide = useKeyboardToolbarMenuSide();
   const resolvedSide =
@@ -291,7 +307,7 @@ export function DropdownMenuContent({
 
   return (
     <FinalFocusContext.Provider value={finalFocusRef}>
-      <ShadcnDropdownMenuPortal container={resolvedContainer}>
+      <ShadcnDropdownMenuPortal container={portalContainer}>
         <BaseDropdownMenuContent
           data-editor-keep-selection-visible={root?.toolbar ? '' : undefined}
           {...props}
