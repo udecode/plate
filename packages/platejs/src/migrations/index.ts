@@ -1,6 +1,5 @@
 export * from './detect-document-format';
 export * from './document-migrations';
-export * from './extract-legacy-comment-marks';
 export * from './extract-legacy-comment-ranges';
 export * from './import-blocknote';
 export * from './import-editorjs';

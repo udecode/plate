@@ -69,7 +69,6 @@ import {
   reconcileMessageCheckpoints,
   reduceArtifactHydration,
   resolveHydratedWorkspaceDocument,
-  stripLegacyAuthoredNodes,
   writeCachedWorkspaceArtifact,
   writeCachedWorkspaceVersion,
 } from './artifact-hydration';
@@ -969,21 +968,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
       ? state.history.snapshots[found.checkpoint.id]
       : undefined;
     if (!found || !snapshot) return null;
-    const cloned = cloneDocumentJson(snapshot);
-    const cleanSnapshot: DocumentJSON = {
-      ...cloned,
-      children: stripLegacyAuthoredNodes(cloned.children),
-      ...(cloned.roots
-        ? {
-            roots: Object.fromEntries(
-              Object.entries(cloned.roots).map(([name, children]) => [
-                name,
-                stripLegacyAuthoredNodes(children),
-              ])
-            ),
-          }
-        : {}),
-    };
+    const cleanSnapshot = cloneDocumentJson(snapshot);
     const pendingChanges = hasPlugin(editor, AuthoredPlugin)
       ? authoredChanges(editor)
       : [];

@@ -17,7 +17,6 @@ export {
   type SyncRoomHostOptions,
 } from '../cloudflare/sync-room-host';
 export { openRoomCopy, type RoomCopy, type RoomCopyOptions } from './copy';
-export { cutOverRoom, type Retired, type RoomCutover } from './cutover';
 export {
   createRoom,
   type Member,

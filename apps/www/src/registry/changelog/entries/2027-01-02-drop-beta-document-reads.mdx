@@ -1,0 +1,16 @@
+---
+id: 2027-01-02-drop-beta-document-reads
+date: 2027-01-02
+status: draft
+kind: remove
+summary: 'Remove support for model ids and agent artifacts that earlier betas stored'
+change: { 'type': 'source', 'date': '2027-01-02', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2027-01-02-drop-beta-document-reads-models","kind":"remove","migrationNotes":["Replace a stored `claude-sonnet`, `gpt-5` or `gemini-2.5-flash` with its full gateway id, such as `anthropic/claude-sonnet-5.5`."]} -->
+
+- **`ai-models`**: Remove the short model ids `claude-sonnet`, `gpt-5` and `gemini-2.5-flash`. They now resolve to the default model.
+<!-- entry: {"id":"2027-01-02-drop-beta-document-reads-artifacts","kind":"remove","migrationNotes":["Delete the `projection` prop wherever you render `AgentArtifactWorkspaceStatic`."]} -->
+- **`agent-artifact-workspace`**: Remove support for artifacts with suggestions stored as `authored` marks in the document. `AgentArtifactWorkspaceStatic` no longer takes the `projection` prop, and it renders the document as it is stored.

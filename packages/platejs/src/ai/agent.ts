@@ -11,13 +11,7 @@ import {
 import { createActivity } from './activity';
 import { isSmall, refuse, schemaFault } from './content';
 import { draft } from './draft';
-import {
-  blockAround,
-  blockIn,
-  lensOf,
-  type Target,
-  withoutCommentMarks,
-} from './shown';
+import { blockAround, blockIn, lensOf, type Target } from './shown';
 import { coreTools, offered } from './tools';
 import type {
   AIEdit,
@@ -62,11 +56,7 @@ function withdraw(owner: Owner, id: string): AIRefusal | AIWritten {
 }
 
 const agentBlock = (block: Target | null): AgentBlock | null =>
-  block && {
-    ...block,
-    node: withoutCommentMarks(block.node),
-    revision: revisionOf(block),
-  };
+  block && { ...block, revision: revisionOf(block) };
 /** What a tool of a plugin or of the app can see. It is looked up when it is asked for, as the document changes. */
 function contextFor(
   owner: Owner,

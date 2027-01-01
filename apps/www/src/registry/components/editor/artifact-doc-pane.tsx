@@ -320,7 +320,6 @@ function TurnDiff({
 
 function VersionPreviewPane({
   againstLabel,
-  againstProjection: _againstProjection = 'proposed',
   againstSnapshot,
   artifact,
   checkpoint,
@@ -329,11 +328,9 @@ function VersionPreviewPane({
   onRestore,
   onToggleCompare,
   plugins,
-  projection = 'proposed',
   snapshot,
 }: Readonly<{
   againstLabel: string;
-  againstProjection?: 'accepted' | 'proposed';
   againstSnapshot: DocumentJSON;
   artifact: AgentArtifactDescriptor;
   checkpoint: ArtifactCheckpoint;
@@ -342,7 +339,6 @@ function VersionPreviewPane({
   onRestore: () => void;
   onToggleCompare: () => void;
   plugins: readonly Plugin[];
-  projection?: 'accepted' | 'proposed';
   snapshot: DocumentJSON;
 }>) {
   const designDiffs = diffArtifactDesignRecords(
@@ -466,7 +462,6 @@ function VersionPreviewPane({
               'm-0 sm:m-0'
             )}
             permissionTier={checkpoint.permissionTier}
-            projection={projection}
           />
         </div>
       )}
@@ -887,7 +882,6 @@ export function ArtifactDocPane({
     previewCheckpoint,
     previewSnapshot,
     proposedCheckpointIds,
-    rejectedCheckpointIds,
     savedVersion,
   } = derived;
   const baselineDoc = active
@@ -1138,12 +1132,6 @@ export function ArtifactDocPane({
                       ? `v${activeCheckpoints.find((item) => item.id === activePreview.againstId)?.version ?? '?'}`
                       : `v${liveCheckpoint?.version ?? active.version} live`
                   }
-                  againstProjection={
-                    activePreview.againstId &&
-                    rejectedCheckpointIds.has(activePreview.againstId)
-                      ? 'accepted'
-                      : 'proposed'
-                  }
                   againstSnapshot={againstSnapshot ?? liveDoc}
                   artifact={active}
                   checkpoint={previewCheckpoint}
@@ -1154,11 +1142,6 @@ export function ArtifactDocPane({
                   }
                   onToggleCompare={store.toggleCompare}
                   plugins={diffPlugins}
-                  projection={
-                    rejectedCheckpointIds.has(activePreview.checkpointId)
-                      ? 'accepted'
-                      : 'proposed'
-                  }
                   snapshot={previewSnapshot}
                 />
               ) : state.paneMode === 'edit' ? (

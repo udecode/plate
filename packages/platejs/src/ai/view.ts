@@ -47,8 +47,6 @@ import {
   type Target,
   topKeyOf,
   topOf,
-  withoutCommentMarks,
-  withoutComments,
 } from './shown';
 import type {
   AIBlock,
@@ -120,7 +118,7 @@ function viewFrom(
       shown.docAt(key),
     idsAt,
     pending,
-    value: withoutComments(shown.state, image?.value ?? raw),
+    value: image?.value ?? raw,
   };
 }
 /** The document without suggestions. */
@@ -441,8 +439,7 @@ export function dataIn(
   const { type } = block.node;
   const adapter =
     blocks && Object.hasOwn(blocks, type) ? blocks[type] : undefined;
-  const data =
-    adapter?.read?.(withoutCommentMarks(block.node), view.value) ?? null;
+  const data = adapter?.read?.(block.node, view.value) ?? null;
   const revision = revisionOf(block);
   return {
     data,

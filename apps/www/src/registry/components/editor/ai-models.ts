@@ -86,13 +86,6 @@ export const isAllowedClientAiModel = (
   return getAvailableAiModels(options).some((option) => option.id === modelId);
 };
 
-/** Model ids earlier versions stored, mapped to their current gateway slug. */
-const LEGACY_GATEWAY_MODEL_IDS: Readonly<Record<string, string>> = {
-  'claude-sonnet': 'anthropic/claude-sonnet-5.5',
-  'gemini-2.5-flash': DEFAULT_GATEWAY_MODEL,
-  'gpt-5': 'openai/gpt-6.2-sol',
-};
-
 const GATEWAY_MODEL_SLUG_RE = /^[a-z0-9._-]+\/[a-z0-9._:-]+$/i;
 
 /**
@@ -104,10 +97,7 @@ export const resolveAiGatewayModelId = (modelId?: string): string => {
 
   if (!id || id === DEFAULT_AI_MODEL_ID) return DEFAULT_GATEWAY_MODEL;
 
-  return (
-    LEGACY_GATEWAY_MODEL_IDS[id] ??
-    (GATEWAY_MODEL_SLUG_RE.test(id) ? id : DEFAULT_GATEWAY_MODEL)
-  );
+  return GATEWAY_MODEL_SLUG_RE.test(id) ? id : DEFAULT_GATEWAY_MODEL;
 };
 
 export type AIConfig = Readonly<{

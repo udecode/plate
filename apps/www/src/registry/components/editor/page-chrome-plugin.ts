@@ -9,7 +9,6 @@ import {
   htmlRule,
   injectFacet,
   isElementNode,
-  lifecycleFacet,
   markdownRule,
   type NodeJSON,
   type NodeKey,
@@ -372,109 +371,84 @@ const stripCaptionPrefix = (
  */
 export const BaseSectionBreakPlugin = definePlugin({
   key: PAGE_CHROME_SECTION_BREAK_TYPE,
-  build: () => {
-    const clearLegacySections = (editor: Editor) => {
-      const field = tryReadPaginationPage(editor);
-      if (!field.installed || !field.value?.sections?.length) return;
-      if (!hasSectionBreak(valueOf(editor).children)) return;
-
-      try {
-        editor.update(
-          (tx) => {
-            if (!hasSectionBreak(valueOf(tx).children)) return;
-            clearBakedSectionsIfInstalled(tx);
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          properties: {
+            breakType: { kind: 'enum', values: SECTION_BREAK_TYPES },
+            columns: { kind: 'json', validate: isPageColumns },
+            differentFirstPage: { kind: 'boolean' },
+            footerMarginPx: { kind: 'number' },
+            footerRoots: { kind: 'json', validate: isStoryRoots },
+            headerMarginPx: { kind: 'number' },
+            headerRoots: { kind: 'json', validate: isStoryRoots },
+            lineNumbers: { kind: 'json', validate: isLineNumbersConfig },
+            linkFooterToPrevious: { kind: 'boolean' },
+            linkHeaderToPrevious: { kind: 'boolean' },
+            margins: { kind: 'json', validate: isPageMargins },
+            orientation: { kind: 'enum', values: ['landscape', 'portrait'] },
+            pageNumbering: { kind: 'json', validate: isPageNumbering },
+            preset: { kind: 'enum', values: PAGE_PRESETS },
           },
-          { save: false }
-        );
-      } catch {
-        // Opening sync or read-only views leave legacy baked sections untouched until writable.
-      }
-    };
-
-    return [
-      schemaContribution(
-        {
-          element: {
-            properties: {
-              breakType: { kind: 'enum', values: SECTION_BREAK_TYPES },
-              columns: { kind: 'json', validate: isPageColumns },
-              differentFirstPage: { kind: 'boolean' },
-              footerMarginPx: { kind: 'number' },
-              footerRoots: { kind: 'json', validate: isStoryRoots },
-              headerMarginPx: { kind: 'number' },
-              headerRoots: { kind: 'json', validate: isStoryRoots },
-              lineNumbers: { kind: 'json', validate: isLineNumbersConfig },
-              linkFooterToPrevious: { kind: 'boolean' },
-              linkHeaderToPrevious: { kind: 'boolean' },
-              margins: { kind: 'json', validate: isPageMargins },
-              orientation: { kind: 'enum', values: ['landscape', 'portrait'] },
-              pageNumbering: { kind: 'json', validate: isPageNumbering },
-              preset: { kind: 'enum', values: PAGE_PRESETS },
-            },
-            group: 'block',
-            void: true,
-          },
-          roots: Object.fromEntries(
-            ['header', 'footer'].flatMap((area) =>
-              ['default', 'even', 'first'].map((slot) => [
-                `${area}:${slot}`,
-                'block+',
-              ])
-            )
+          group: 'block',
+          void: true,
+        },
+        roots: Object.fromEntries(
+          ['header', 'footer'].flatMap((area) =>
+            ['default', 'even', 'first'].map((slot) => [
+              `${area}:${slot}`,
+              'block+',
+            ])
+          )
+        ),
+      },
+      PAGE_CHROME_SECTION_BREAK_TYPE
+    ),
+    docxRule(PAGE_CHROME_SECTION_BREAK_TYPE, {
+      encode: () => null,
+    }),
+    htmlRule(PAGE_CHROME_SECTION_BREAK_TYPE, {
+      decode: ({
+        element,
+        preserve,
+      }: Readonly<{
+        element: Readonly<{ getAttribute: (name: string) => string | null }>;
+        preserve: (...attrs: string[]) => void;
+      }>) => {
+        const raw = element.getAttribute(HTML_SECTION_BREAK_ATTR);
+        if (raw === null) return undefined;
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(raw || '{}');
+        } catch {
+          return undefined;
+        }
+        preserve(HTML_SECTION_BREAK_ATTR);
+        return {
+          children: [{ text: '' }],
+          ...readSectionBreakProps(parsed),
+        };
+      },
+      encode: ({
+        content,
+        node,
+      }: Readonly<{ content: unknown; node: unknown }>) => ({
+        attributes: {
+          [HTML_SECTION_BREAK_ATTR]: JSON.stringify(
+            readSectionBreakProps(node)
           ),
         },
-        PAGE_CHROME_SECTION_BREAK_TYPE
-      ),
-      docxRule(PAGE_CHROME_SECTION_BREAK_TYPE, {
-        encode: () => null,
+        children: content,
+        tag: 'div',
       }),
-      htmlRule(PAGE_CHROME_SECTION_BREAK_TYPE, {
-        decode: ({
-          element,
-          preserve,
-        }: Readonly<{
-          element: Readonly<{ getAttribute: (name: string) => string | null }>;
-          preserve: (...attrs: string[]) => void;
-        }>) => {
-          const raw = element.getAttribute(HTML_SECTION_BREAK_ATTR);
-          if (raw === null) return undefined;
-          let parsed: unknown;
-          try {
-            parsed = JSON.parse(raw || '{}');
-          } catch {
-            return undefined;
-          }
-          preserve(HTML_SECTION_BREAK_ATTR);
-          return {
-            children: [{ text: '' }],
-            ...readSectionBreakProps(parsed),
-          };
-        },
-        encode: ({
-          content,
-          node,
-        }: Readonly<{ content: unknown; node: unknown }>) => ({
-          attributes: {
-            [HTML_SECTION_BREAK_ATTR]: JSON.stringify(
-              readSectionBreakProps(node)
-            ),
-          },
-          children: content,
-          tag: 'div',
-        }),
-        match: [{ attributes: { [HTML_SECTION_BREAK_ATTR]: true } }],
-        priority: 31,
-      }),
-      markdownRule(PAGE_CHROME_SECTION_BREAK_TYPE, {
-        tag: PAGE_CHROME_SECTION_BREAK_TYPE,
-      }),
-      provide(lifecycleFacet, {
-        mount: ({ editor }) => {
-          clearLegacySections(editor);
-        },
-      }),
-    ];
-  },
+      match: [{ attributes: { [HTML_SECTION_BREAK_ATTR]: true } }],
+      priority: 31,
+    }),
+    markdownRule(PAGE_CHROME_SECTION_BREAK_TYPE, {
+      tag: PAGE_CHROME_SECTION_BREAK_TYPE,
+    }),
+  ],
 });
 
 /**

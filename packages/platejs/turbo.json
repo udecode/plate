@@ -3398,7 +3398,6 @@
         "source-hash:partition:lock",
         "source-hash:partition:markdown",
         "source-hash:partition:media",
-        "source-hash:partition:migrations",
         "source-hash:partition:root",
         "source-hash:partition:table",
         "source-hash:partition:test",
@@ -5138,11 +5137,8 @@
     "test:partition:migrations": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:authored",
-        "source-hash:partition:comments",
         "source-hash:partition:migrations",
         "source-hash:partition:root",
-        "source-hash:partition:sync-server",
         "source-hash:partition:table",
         "source-hash:partition:test",
         "source-hash:test-harness"
@@ -5151,8 +5147,7 @@
         "src/migrations/**",
         "test/migrations/**",
         "test/migrations.*",
-        "test/migrations-*",
-        "src/sync/cloudflare/__tests__/platform.ts"
+        "test/migrations-*"
       ],
       "env": [
         "BENCH_MEASURE",

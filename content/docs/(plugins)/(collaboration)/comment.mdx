@@ -627,37 +627,6 @@ export function migrateLegacyComments(
 
 Review every report row, then save `migrated.output` together with the non-null entries of `migrated.anchors` as its `CommentAnchors`. A thread split by visible text without its mark gets no range and a `split-group` row that lists each part's range. The extractor never invents missing thread IDs. Run the migration offline; the runtime plugin has no legacy fallback. See [Migrate comment anchors](/docs/editor#migrate-comment-anchors).
 
-### Rooms that hold comments in the document
-
-A sync room from an earlier version can hold comments as `comment` marks and records in its document. `cutOverRoom` from `platejs/sync/server` takes them out, pending suggestions included, and hands them to your `save` callback. Name a room that nobody has open, or pass an open `Room`, which it closes for good. The document loses its comments only after `save` is done, so a failed attempt can run again. `save` then gets the same comments once more.
-
-The store takes the new document in one step. When somebody wrote to the room meanwhile, `cutOverRoom` throws and the store keeps what they wrote. A server that still has the room open with the old plugins cannot save to it afterwards, so it confirms no edit that would be lost.
-
-```ts
-import type { Plugin } from 'platejs';
-import { CommentsPlugin } from 'platejs/comments';
-import { type LegacyComments, legacyComments } from 'platejs/migrations';
-import type { RoomStore } from 'platejs/sync';
-import { cutOverRoom } from 'platejs/sync/server';
-
-export function moveCommentsOut(
-  room: string,
-  store: RoomStore,
-  documentPlugins: readonly Plugin[],
-  saveComments: (comments: LegacyComments) => Promise<void>
-) {
-  return cutOverRoom({
-    plugins: [...documentPlugins, CommentsPlugin],
-    retired: legacyComments,
-    room,
-    save: saveComments,
-    store,
-  });
-}
-```
-
-Until you run it, add `LegacyCommentsPlugin` from `platejs/migrations` beside `CommentsPlugin` in the editors and the server of such a room, so that they keep its schema.
-
 ## API Reference
 
 ### Headless exports (`platejs/comments`)
