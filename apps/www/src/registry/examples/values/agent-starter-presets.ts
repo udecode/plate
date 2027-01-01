@@ -25,7 +25,11 @@ import {
   type StarterInkPayload,
   type StarterTablePayload,
 } from 'platejs/agent/starter';
-import { authoredPropose } from 'platejs/authored';
+import {
+  AuthoredPlugin,
+  authoredPropose,
+  saveAuthored,
+} from 'platejs/authored';
 import { createEditor } from 'platejs/react';
 
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
@@ -308,7 +312,7 @@ const proposeLaunchDocEdits = () => {
     { id: 'agent-usage-alert', save: false }
   );
 
-  return valueOf(editor);
+  return saveAuthored(editor);
 };
 
 const LAUNCH_DOC_V3 = proposeLaunchDocEdits();
@@ -733,17 +737,31 @@ const SKILL_LEADS: Readonly<Record<string, string>> = {
 
 const readSnapshotDoc = (
   payload: string
-): EditorOptions['initialValue'] | null => {
+): { initialValue: EditorOptions['initialValue']; saved?: string } | null => {
   try {
     const raw: unknown = JSON.parse(payload);
-    if (Array.isArray(raw) && raw.length > 0) return raw as readonly NodeJSON[];
-    if (
-      typeof raw === 'object' &&
-      raw !== null &&
-      'children' in raw &&
-      Array.isArray(raw.children)
-    ) {
-      return raw as DocumentJSON;
+    if (Array.isArray(raw) && raw.length > 0) {
+      return { initialValue: raw as readonly NodeJSON[] };
+    }
+    if (typeof raw === 'object' && raw !== null) {
+      if (
+        'value' in raw &&
+        typeof raw.value === 'object' &&
+        raw.value !== null &&
+        'children' in raw.value &&
+        Array.isArray((raw.value as { children?: unknown }).children)
+      ) {
+        return {
+          initialValue: raw.value as DocumentJSON,
+          saved:
+            'ledger' in raw && typeof raw.ledger === 'string'
+              ? raw.ledger
+              : undefined,
+        };
+      }
+      if ('children' in raw && Array.isArray(raw.children)) {
+        return { initialValue: raw as DocumentJSON };
+      }
     }
   } catch {
     // ignore invalid snapshot payload
@@ -820,12 +838,19 @@ const applyDocInsertions = ({
   }>;
 }): { focusChangeId: string; payload: string } | null => {
   if (access === 'read') return null;
-  const initialValue = readSnapshotDoc(docArtifact.payload);
-  if (!initialValue) return null;
+  const parsed = readSnapshotDoc(docArtifact.payload);
+  if (!parsed) return null;
 
   const editor = createEditor({
-    initialValue,
-    plugins: [...BasicBlocksKit, ...BasicMarksKit, ...SuggestionKit],
+    initialValue: parsed.initialValue,
+    plugins: [
+      ...BasicBlocksKit,
+      ...BasicMarksKit,
+      ...SuggestionKit,
+      ...(parsed.saved
+        ? [AuthoredPlugin.configure({ saved: parsed.saved })]
+        : []),
+    ],
     userId: 'ai',
   });
   const doc = valueOf(editor);
@@ -872,7 +897,7 @@ const applyDocInsertions = ({
 
   return {
     focusChangeId: insertions[0].changeId,
-    payload: JSON.stringify(valueOf(editor)),
+    payload: JSON.stringify(saveAuthored(editor)),
   };
 };
 

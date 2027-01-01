@@ -289,7 +289,14 @@ export function createBrowserLruCache<T>({
         memory.delete(key);
         memory.set(key, hit);
         touchMemoryRecency(key);
-        return clone(hit.value);
+        try {
+          return clone(hit.value);
+        } catch {
+          memory.delete(key);
+          memoryBytes -= hit.bytes;
+          removeMemoryRecency(key);
+          return undefined;
+        }
       }
       if (typeof window === 'undefined') return undefined;
       try {
@@ -306,8 +313,14 @@ export function createBrowserLruCache<T>({
 
     set: (key, value) => {
       if (storagePersistenceBlocked) return;
-      const cloned = clone(value);
-      const serialized = serialize(cloned);
+      let cloned: T;
+      let serialized: string | null;
+      try {
+        cloned = clone(value);
+        serialized = serialize(cloned);
+      } catch {
+        return;
+      }
       if (serialized === null) return;
       const bytes = utf8ByteLength(serialized);
       if (bytes > maxBytes) {

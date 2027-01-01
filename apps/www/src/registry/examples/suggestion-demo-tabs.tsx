@@ -283,7 +283,7 @@ function useSuggestionReview(frame: HTMLElement | null) {
   }, [marginCards, setActiveId]);
 
   const nameOf = (id: string) => userDirectory.getUser(id)?.name ?? id;
-  const canStep = !isPreview && groups.length > 1;
+  const canStep = !isPreview && groups.length > 0;
   const canDecide = !readOnly && !viewing && !isPreview && current !== null;
 
   const queueOf = (author: string | null) =>

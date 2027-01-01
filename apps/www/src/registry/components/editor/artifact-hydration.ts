@@ -1,4 +1,4 @@
-import type { DocumentJSON } from 'platejs';
+import { type DocumentJSON, isElementNode, type NodeJSON } from 'platejs';
 import {
   type AgentPermissionTier,
   type ArtifactCheckpoint,
@@ -94,9 +94,41 @@ const MAX_WORKSPACE_SNAPSHOT_CACHE_BYTES = 524_288;
 const MAX_WORKSPACE_VERSION_CACHE_BYTES = 131_072;
 const MAX_WORKSPACE_VERSION_INLINE_DOC_BYTES = 65_536;
 
+export const cloneDocumentJson = (value: DocumentJSON): DocumentJSON => {
+  try {
+    return structuredClone(value);
+  } catch {
+    return JSON.parse(JSON.stringify(value)) as DocumentJSON;
+  }
+};
+
+export const stripLegacyAuthoredNodes = (
+  nodes: readonly NodeJSON[]
+): NodeJSON[] => {
+  const out: NodeJSON[] = [];
+  for (const node of nodes) {
+    const raw = node as Record<string, unknown>;
+    const marks = Array.isArray(raw.authored)
+      ? (raw.authored as ReadonlyArray<Readonly<{ kind?: string }>>)
+      : null;
+    if (marks?.some((entry) => entry?.kind === 'insert')) continue;
+    const { authored: _drop, ...rest } = raw;
+    if (isElementNode(node)) {
+      const nextChildren = stripLegacyAuthoredNodes(node.children);
+      out.push({
+        ...rest,
+        children: nextChildren.length > 0 ? nextChildren : [{ text: '' }],
+      } as unknown as NodeJSON);
+    } else {
+      out.push(rest as unknown as NodeJSON);
+    }
+  }
+  return out;
+};
+
 const cloneWorkspaceSnapshot = (value: DocumentJSON): DocumentJSON | null => {
   if (isBlankArtifactDocument(value)) return null;
-  return {
+  const raw: DocumentJSON = {
     children: value.children,
     ...(value.records && Object.keys(value.records).length > 0
       ? { records: value.records }
@@ -105,9 +137,15 @@ const cloneWorkspaceSnapshot = (value: DocumentJSON): DocumentJSON | null => {
       ? { roots: value.roots }
       : {}),
   };
+  try {
+    return JSON.parse(JSON.stringify(raw)) as DocumentJSON;
+  } catch {
+    return null;
+  }
 };
 
 const workspaceSnapshotCache = createBrowserLruCache<DocumentJSON>({
+  clone: (value) => cloneWorkspaceSnapshot(value) ?? value,
   indexKey: 'artifact-workspace-snapshot:v1:index',
   maxBytes: MAX_WORKSPACE_SNAPSHOT_CACHE_BYTES,
   maxEntries: MAX_WORKSPACE_SNAPSHOT_CACHE_ENTRIES,

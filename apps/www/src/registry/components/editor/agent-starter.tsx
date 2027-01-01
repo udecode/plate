@@ -22,12 +22,7 @@ import {
   UnplugIcon,
   XIcon,
 } from 'lucide-react';
-import {
-  type DocumentJSON,
-  type EditorOptions,
-  type NodeJSON,
-  valueOf,
-} from 'platejs';
+import type { DocumentJSON, EditorOptions, NodeJSON } from 'platejs';
 import {
   classifyPromptChipKind,
   expandPromptCitations,
@@ -59,7 +54,13 @@ import {
   type StarterTableRow,
   toAskUserToolOutput,
 } from 'platejs/agent/starter';
-import { authoredChanges, authoredSetView } from 'platejs/authored';
+import {
+  AuthoredPlugin,
+  authoredChanges,
+  authoredEditor,
+  authoredSetView,
+  saveAuthored,
+} from 'platejs/authored';
 import { useActiveAuthored } from 'platejs/authored/react';
 import { EditorRoot, useCreateEditor, useEditor } from 'platejs/react';
 import * as React from 'react';
@@ -258,125 +259,116 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 const parseJson = (payload: string): unknown => {
   try {
-    const value: unknown = JSON.parse(payload);
-
-    return value;
+    return JSON.parse(payload);
   } catch {
     return null;
   }
 };
-
 const toNumber = (value: unknown) =>
   typeof value === 'number' && Number.isFinite(value) ? value : 0;
-
 const toText = (value: unknown) => (typeof value === 'string' ? value : '');
-
 const isDocValue = (value: unknown): value is readonly NodeJSON[] =>
   Array.isArray(value) &&
   value.length > 0 &&
   value.every((node) => isRecord(node) && Array.isArray(node.children));
-
-/** A saved document keeps its proposal records beside `children`. */
 const isDocDocument = (value: unknown): value is DocumentJSON =>
   isRecord(value) && isDocValue(value.children);
-
-const readDoc = (payload: string): EditorOptions['initialValue'] => {
+const readDoc = (
+  payload: string
+): { initialValue: EditorOptions['initialValue']; saved?: string } => {
   const raw = parseJson(payload);
-
-  return isDocValue(raw) || isDocDocument(raw)
-    ? raw
-    : [{ children: [{ text: '' }], type: 'paragraph' }];
+  if (
+    isRecord(raw) &&
+    isDocDocument(raw.value) &&
+    typeof raw.ledger === 'string'
+  ) {
+    return { initialValue: raw.value, saved: raw.ledger };
+  }
+  return {
+    initialValue:
+      isDocValue(raw) || isDocDocument(raw)
+        ? raw
+        : [{ children: [{ text: '' }], type: 'paragraph' }],
+  };
 };
-
 const readBoard = (payload: string): StarterBoardPayload => {
   const raw = parseJson(payload);
-
   if (!isRecord(raw) || !Array.isArray(raw.cards)) {
     return { cards: [], frameTitle: 'Board' };
   }
-
   return {
-    cards: raw.cards.flatMap((card) => {
-      if (!isRecord(card) || typeof card.id !== 'string') return [];
-
-      return [
-        {
-          color: BOARD_COLORS.find((tone) => tone === card.color) ?? 'neutral',
-          id: card.id,
-          note: toText(card.note),
-          title: toText(card.title),
-          x: toNumber(card.x),
-          y: toNumber(card.y),
-        },
-      ];
-    }),
+    cards: raw.cards.flatMap((card) =>
+      isRecord(card) && typeof card.id === 'string'
+        ? [
+            {
+              color:
+                BOARD_COLORS.find((tone) => tone === card.color) ?? 'neutral',
+              id: card.id,
+              note: toText(card.note),
+              title: toText(card.title),
+              x: toNumber(card.x),
+              y: toNumber(card.y),
+            },
+          ]
+        : []
+    ),
     frameTitle: toText(raw.frameTitle) || 'Board',
   };
 };
-
 const readInk = (payload: string): StarterInkPayload => {
   const raw = parseJson(payload);
-
   if (!isRecord(raw)) return { passage: '', strokes: [] };
-
   return {
     passage: toText(raw.passage),
     strokes: Array.isArray(raw.strokes)
-      ? raw.strokes.flatMap((stroke) => {
-          if (
-            !isRecord(stroke) ||
-            typeof stroke.id !== 'string' ||
-            !Array.isArray(stroke.points)
-          ) {
-            return [];
-          }
-
-          return [
-            {
-              color: toText(stroke.color) || 'currentColor',
-              id: stroke.id,
-              ...(typeof stroke.label === 'string'
-                ? { label: stroke.label }
-                : {}),
-              ...(typeof stroke.targetText === 'string' && stroke.targetText
-                ? { targetText: stroke.targetText }
-                : {}),
-              points: stroke.points.flatMap((point) =>
-                isRecord(point)
-                  ? [{ x: toNumber(point.x), y: toNumber(point.y) }]
-                  : []
-              ),
-            },
-          ];
-        })
+      ? raw.strokes.flatMap((stroke) =>
+          isRecord(stroke) &&
+          typeof stroke.id === 'string' &&
+          Array.isArray(stroke.points)
+            ? [
+                {
+                  color: toText(stroke.color) || 'currentColor',
+                  id: stroke.id,
+                  ...(typeof stroke.label === 'string'
+                    ? { label: stroke.label }
+                    : {}),
+                  ...(typeof stroke.targetText === 'string' && stroke.targetText
+                    ? { targetText: stroke.targetText }
+                    : {}),
+                  points: stroke.points.flatMap((point) =>
+                    isRecord(point)
+                      ? [{ x: toNumber(point.x), y: toNumber(point.y) }]
+                      : []
+                  ),
+                },
+              ]
+            : []
+        )
       : [],
   };
 };
-
 const readTable = (payload: string): StarterTablePayload => {
   const raw = parseJson(payload);
-
   if (!isRecord(raw) || !Array.isArray(raw.rows)) {
     return { rows: [], view: 'table' };
   }
-
   return {
-    rows: raw.rows.flatMap((row) => {
-      if (!isRecord(row) || typeof row.id !== 'string') return [];
-
-      return [
-        {
-          id: row.id,
-          metric: toText(row.metric),
-          owner: toText(row.owner),
-          q1: toNumber(row.q1),
-          q2: toNumber(row.q2),
-          status:
-            TABLE_STATUSES.find((status) => status === row.status) ??
-            'On Track',
-        },
-      ];
-    }),
+    rows: raw.rows.flatMap((row) =>
+      isRecord(row) && typeof row.id === 'string'
+        ? [
+            {
+              id: row.id,
+              metric: toText(row.metric),
+              owner: toText(row.owner),
+              q1: toNumber(row.q1),
+              q2: toNumber(row.q2),
+              status:
+                TABLE_STATUSES.find((status) => status === row.status) ??
+                'On Track',
+            },
+          ]
+        : []
+    ),
     view: raw.view === 'chart' ? 'chart' : 'table',
   };
 };
@@ -628,72 +620,59 @@ function ActiveProposalFocus({
   preferredChangeId?: string | null;
 }) {
   const editor = useEditor();
-  const active = useActiveAuthored();
-  const activeId = active?.id ?? null;
+  const activeId = useActiveAuthored()?.id ?? null;
   const setActiveId = React.useCallback(
-    (nextId: string | null) => {
-      authoredSetView(editor, { activeId: nextId });
-    },
+    (nextId: string | null) => authoredSetView(editor, { activeId: nextId }),
     [editor]
   );
   const initializedEditorRef = React.useRef<typeof editor | null>(null);
   const lastScrolledKeyRef = React.useRef<string | null>(null);
+  const appliedPreferredIdRef = React.useRef<string | null>(null);
 
   React.useEffect(() => {
+    if (!preferredChangeId) appliedPreferredIdRef.current = null;
     const groups = authoredChanges(editor);
-
     if (groups.length === 0) return;
-
-    const preferred = preferredChangeId
-      ? groups.find((group) => group.id === preferredChangeId)
-      : undefined;
-
+    const preferred =
+      preferredChangeId && appliedPreferredIdRef.current !== preferredChangeId
+        ? groups.find((group) => group.id === preferredChangeId)
+        : undefined;
     if (preferred) {
+      appliedPreferredIdRef.current = preferred.id;
       initializedEditorRef.current = editor;
       setActiveId(preferred.id);
-
       return;
     }
-
-    const currentValid =
-      activeId !== null && groups.some((group) => group.id === activeId);
-
-    if (!currentValid) {
-      if (initializedEditorRef.current !== editor) {
-        initializedEditorRef.current = editor;
-        // Skip auto-scroll on cold initial mount when no preferred change was requested.
-        lastScrolledKeyRef.current = `init:${groups[0].id}`;
-      }
-      setActiveId(groups[0].id);
+    if (activeId !== null && groups.some((group) => group.id === activeId)) {
+      return;
     }
+    if (initializedEditorRef.current !== editor) {
+      initializedEditorRef.current = editor;
+      // Skip auto-scroll on cold initial mount when no preferred change was requested.
+      lastScrolledKeyRef.current = `init:${groups[0].id}`;
+    }
+    setActiveId(groups[0].id);
   }, [activeId, editor, preferredChangeId, setActiveId]);
 
   React.useEffect(() => {
     if (!activeId) return undefined;
-
     const key = preferredChangeId === activeId ? `pref:${activeId}` : activeId;
-
     if (lastScrolledKeyRef.current === `init:${activeId}`) {
       lastScrolledKeyRef.current = activeId;
-
       return undefined;
     }
     if (lastScrolledKeyRef.current === key) return undefined;
     lastScrolledKeyRef.current = key;
-
     let innerFrame = 0;
     const outerFrame = requestAnimationFrame(() => {
       // Wait a second frame so newly mounted proposal spans and review bar
       // scroll adjustments settle before measuring the full group bounds.
       innerFrame = requestAnimationFrame(() => {
-        const docRoot = docRef.current;
-
-        if (docRoot) {
-          scrollAuthoredGroupIntoView(docRoot, activeId);
+        if (docRef.current) {
+          scrollAuthoredGroupIntoView(docRef.current, activeId);
         }
       });
     });
-
     return () => {
       cancelAnimationFrame(outerFrame);
       cancelAnimationFrame(innerFrame);
@@ -701,9 +680,7 @@ function ActiveProposalFocus({
   }, [activeId, docRef, preferredChangeId]);
 
   if (!activeId) return null;
-
   const escaped = activeId.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
-
   return (
     <style>{`[data-slot="agent-starter-doc"] [data-editor-suggestion-scope] [data-suggestion]:not([data-suggestion~="${escaped}"]){--suggestion-bg:transparent;}`}</style>
   );
@@ -720,7 +697,7 @@ function subscribeDebouncedDocCommit(
     clearTimeout(timer);
     timer = setTimeout(() => {
       timer = undefined;
-      onSave(JSON.stringify(valueOf(editor)));
+      onSave(JSON.stringify(saveAuthored(editor)));
     }, delayMs);
   });
   return () => {
@@ -740,10 +717,21 @@ function DocPane({
   preferredChangeId?: string | null;
   onCommit: (payload: string) => void;
 }) {
+  const parsedDoc = React.useMemo(
+    () => readDoc(artifact.payload),
+    [artifact.payload]
+  );
   // The viewer is `user`, so the agent's `ai` proposals stay reviewable.
   const editor = useCreateEditor({
-    initialValue: readDoc(artifact.payload),
-    plugins: [...BasicBlocksKit, ...BasicMarksKit, ...SuggestionKit],
+    initialValue: parsedDoc.initialValue,
+    plugins: [
+      ...BasicBlocksKit,
+      ...BasicMarksKit,
+      ...SuggestionKit,
+      ...(parsedDoc.saved
+        ? [AuthoredPlugin.configure({ saved: parsedDoc.saved })]
+        : []),
+    ],
     userId: 'user',
   });
   const docRef = React.useRef<HTMLDivElement | null>(null);
@@ -763,7 +751,7 @@ function DocPane({
       }}
     >
       <AgentAuthorName name={agentName} />
-      <EditorRoot editor={editor}>
+      <EditorRoot editor={authoredEditor(editor)}>
         <div
           ref={docRef}
           className="flex h-full min-h-0 flex-col"

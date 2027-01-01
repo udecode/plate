@@ -1,10 +1,9 @@
 'use client';
 
-import type { DocumentJSON, NodeJSON } from 'platejs';
+import type { DocumentJSON } from 'platejs';
 import {
   hasPlugin,
   historyOf,
-  isElementNode,
   recordSet,
   rootsReplace,
   valueOf,
@@ -59,6 +58,7 @@ import {
   type ArtifactHydrationMap,
   buildInitialWorkspaceDocs,
   buildInitialWorkspaceHistory,
+  cloneDocumentJson,
   createInitialHydrationMap,
   createSerializedPersistQueue,
   getArtifactHydratedRevision,
@@ -69,6 +69,7 @@ import {
   reconcileMessageCheckpoints,
   reduceArtifactHydration,
   resolveHydratedWorkspaceDocument,
+  stripLegacyAuthoredNodes,
   writeCachedWorkspaceArtifact,
   writeCachedWorkspaceVersion,
 } from './artifact-hydration';
@@ -957,30 +958,6 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
     host.onActiveArtifactChange?.(id);
   };
 
-  const stripLegacyAuthoredNodes = (nodes: readonly NodeJSON[]): NodeJSON[] => {
-    const out: NodeJSON[] = [];
-    for (const node of nodes) {
-      const raw = node as Record<string, unknown>;
-      const marks = Array.isArray(raw.authored)
-        ? (raw.authored as ReadonlyArray<Readonly<{ kind?: string }>>)
-        : null;
-      if (marks?.some((entry) => entry?.kind === 'insert')) {
-        continue;
-      }
-      const { authored: _drop, ...rest } = raw;
-      if (isElementNode(node)) {
-        const nextChildren = stripLegacyAuthoredNodes(node.children);
-        out.push({
-          ...rest,
-          children: nextChildren.length > 0 ? nextChildren : [{ text: '' }],
-        } as unknown as NodeJSON);
-      } else {
-        out.push(rest as unknown as NodeJSON);
-      }
-    }
-    return out;
-  };
-
   const rewind = (editor: Editor, checkpointId: string) => {
     const active = getActiveDoc();
     if (!active) return null;
@@ -992,7 +969,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
       ? state.history.snapshots[found.checkpoint.id]
       : undefined;
     if (!found || !snapshot) return null;
-    const cloned = structuredClone(snapshot);
+    const cloned = cloneDocumentJson(snapshot);
     const cleanSnapshot: DocumentJSON = {
       ...cloned,
       children: stripLegacyAuthoredNodes(cloned.children),
@@ -1227,7 +1204,12 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
           resolveSettledOutcome(outcomes) ??
           (options?.settledSync || wasPending ? 'approved' : null);
         if (!nextStatus) return item;
-        if (wasPending) {
+        if (
+          wasPending ||
+          outcomes.some(
+            (outcome, idx) => outcome !== null && !persistedVerdicts?.[ids[idx]]
+          )
+        ) {
           const verdict = nextStatus === 'rejected' ? 'rejected' : 'accepted';
           for (const id of ids) newlySettledVerdicts.push([id, verdict]);
         }
@@ -1281,7 +1263,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
       }
       return item;
     });
-    if (newlySettledVerdicts.length > 0 && !hasPlugin(editor, SyncPlugin)) {
+    if (newlySettledVerdicts.length > 0 && !editor.readOnly) {
       editor.update(
         (tx) => {
           for (const [id, outcome] of newlySettledVerdicts) {
@@ -1294,7 +1276,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
     if (changed) {
       if (liveSettledCheckpointId) {
         const checkpointId = liveSettledCheckpointId;
-        const settledDoc = structuredClone(valueOf(editor));
+        const settledDoc = cloneDocumentJson(valueOf(editor));
         const documentJson = canonicalizeWorkspaceJson(settledDoc);
         update((prev) => ({
           docs: { ...prev.docs, [artifactId]: settledDoc },
@@ -1321,7 +1303,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
         }
         host.onDocumentChange?.(artifactId, settledDoc);
       } else if (hasDocSync) {
-        const settledDoc = structuredClone(valueOf(editor));
+        const settledDoc = cloneDocumentJson(valueOf(editor));
         update((prev) => ({
           docs: { ...prev.docs, [artifactId]: settledDoc },
           messages: nextMessages,
