@@ -38,6 +38,7 @@ export const PLATEJS_TEST_SHARDS = Object.freeze([
       'react-core',
       'react-external-text',
       'search',
+      'serialize',
       'spatial',
       'test',
       'timeline',
