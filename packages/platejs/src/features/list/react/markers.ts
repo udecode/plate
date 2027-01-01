@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useSyncExternalStore } from 'react';
 
-import { definePlugin, getPluginStore, visitBlocks } from '../../../core';
+import { definePlugin, getPluginStore, span, visitBlocks } from '../../../core';
 import { slotView } from '../../../react/elements';
 import type { SlotProps } from '../../../react/plate-view';
 import { ListPlugin as CoreListPlugin } from '../../../subpaths/root/base';
@@ -54,29 +54,33 @@ function ListNumberWriter({ editor, mounted }: SlotProps) {
     void version;
     if (!mounted) return;
     const { root } = mounted;
-    visitBlocks(editor, root, ({ key, node }) => {
-      const { indent, listType } = node as Readonly<{
-        indent?: unknown;
-        listType?: unknown;
-      }>;
-      if (typeof listType !== 'string' || listType === 'task') return;
-      const local = mounted.view.elementOf(key);
-      const target =
-        local && findOwnListMarkerTarget(local, listType === 'numbered');
-      const marker = target && listMarker(editor, key, root);
-      if (!target || !marker) return;
-      if (target.tagName === 'OL') {
-        if (marker.ordinal === undefined) target.removeAttribute('start');
-        else if (target.getAttribute('start') !== String(marker.ordinal)) {
-          target.setAttribute('start', String(marker.ordinal));
+    visitBlocks(
+      editor,
+      span(0, editor.doc.size(root), root),
+      ({ key, node }) => {
+        const { indent, listType } = node as Readonly<{
+          indent?: unknown;
+          listType?: unknown;
+        }>;
+        if (typeof listType !== 'string' || listType === 'task') return;
+        const local = mounted.view.elementOf(key);
+        const target =
+          local && findOwnListMarkerTarget(local, listType === 'numbered');
+        const marker = target && listMarker(editor, key, root);
+        if (!target || !marker) return;
+        if (target.tagName === 'OL') {
+          if (marker.ordinal === undefined) target.removeAttribute('start');
+          else if (target.getAttribute('start') !== String(marker.ordinal)) {
+            target.setAttribute('start', String(marker.ordinal));
+          }
+          const overflow = getListMarkerOverflowPx(marker.label, indent);
+          target.style.paddingInlineStart = overflow > 0 ? `${overflow}px` : '';
         }
-        const overflow = getListMarkerOverflowPx(marker.label, indent);
-        target.style.paddingInlineStart = overflow > 0 ? `${overflow}px` : '';
+        if (marker.label) target.setAttribute('data-list-marker', marker.label);
+        else target.removeAttribute('data-list-marker');
+        target.style.listStyleType = marker.cssStyle;
       }
-      if (marker.label) target.setAttribute('data-list-marker', marker.label);
-      else target.removeAttribute('data-list-marker');
-      target.style.listStyleType = marker.cssStyle;
-    });
+    );
   }, [defaultLevelStyles, editor, mounted, version]);
 
   return null;

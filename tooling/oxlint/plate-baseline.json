@@ -171,17 +171,7 @@
     ],
     "apps/www/src/registry/examples/version-history-demo.tsx": [
       "const current = useEditorSelector((live) => valueOf(live), {"
-    ],
-    "packages/platejs/src/features/media/media-guard.ts": [
-      "for (const entry of next.doc.nodes(span(0, next.doc.size()))) {"
-    ],
-    "packages/platejs/src/lens/index.ts": [
-      "const beforeMeta = start.doc.toJSON().meta;"
-    ],
-    "packages/platejs/src/markdown/react/index.ts": [
-      "const nextDoc = valueOf(editor);"
-    ],
-    "packages/platejs/src/test/browser-handle.ts": ["valueOf(editor)"]
+    ]
   },
   "plate/no-list-landing-copy": {},
   "plate/no-low-value-comments": {},
@@ -198,29 +188,7 @@
   "plate/no-selection-root-copy": {},
   "plate/no-snapshot": {},
   "plate/no-source-text-test": {},
-  "plate/no-step-in-loop": {
-    "packages/platejs/src/authored/hydrate-review.ts": [
-      "tx.step({",
-      "tx.step({",
-      "tx.step({",
-      "tx.step({",
-      "tx.step({",
-      "tx.step({",
-      "tx.step({ at: p, kind: 'props', set, unset });",
-      "tx.step({ children: null, kind: 'root', name: rootName });",
-      "tx.step({ children: rootNodes, kind: 'root', name: rootName });"
-    ],
-    "packages/platejs/src/core/verbs.ts": [
-      "tx.step({",
-      "tx.step({ kind: 'split', at: point(pos, root), depth: 1, props: own });"
-    ],
-    "packages/platejs/src/features/comments/runtime-helpers.ts": [
-      "tx.step({",
-      "tx.step({"
-    ],
-    "packages/platejs/src/features/table/ops.ts": ["tx.step({"],
-    "packages/platejs/src/kernel/engine/model/session.ts": ["tx.step(step);"]
-  },
+  "plate/no-step-in-loop": {},
   "plate/no-structural-mark-copy": {},
   "plate/no-ts-suppression": {},
   "plate/no-unjustified-prevent-default": {},

@@ -5,9 +5,14 @@ import {
   historyOf,
   InsertBreak,
   insertText,
+  isElementNode,
+  isInline,
+  isTextblock,
+  isTextNode,
   lastBlock,
   type NodeJSON,
   type NodeKey,
+  type Point,
   point,
   rangeOf,
   replace,
@@ -42,31 +47,21 @@ function toTestRange(
   const selRoot = rawSelRoot === 'main' ? undefined : rawSelRoot;
   const viewRoot = mounted.root === 'main' ? undefined : mounted.root;
   if (selRoot !== viewRoot) return null;
-  const { doc } = mounted.editor.state;
-  const isTextLeafPath = (path: readonly number[]): boolean => {
-    const json = valueOf(mounted.editor);
-    const rootChildren =
-      viewRoot &&
-      viewRoot !== 'main' &&
-      json.roots &&
-      Object.hasOwn(json.roots, viewRoot)
-        ? json.roots[viewRoot]
-        : json.children;
-    let cur: readonly NodeJSON[] | undefined = rootChildren;
-    let node: NodeJSON | undefined;
-    for (const idx of path) {
-      node = cur?.[idx];
-      if (!node) return false;
-      cur = 'children' in node ? node.children : undefined;
-    }
-    return Boolean(node && 'text' in node && typeof node.text === 'string');
+  const { state } = mounted.editor;
+  const { doc } = state;
+  /** Whether the path of a point ends in text. It reads the element around the point, because this runs at each commit. */
+  const isInText = (pt: Point, path: readonly number[]): boolean => {
+    const around = doc.resolve(pt).at(-1);
+    const node = around && doc.node(around.key)?.value;
+    return (
+      isElementNode(node) &&
+      (isTextblock(state, node.type) || isInline(state, node)) &&
+      isTextNode(node.children[path.at(-1) ?? 0])
+    );
   };
-  const resolvePath = (
-    pt: typeof selSpan.anchor,
-    fallbackEdge: 'start' | 'end'
-  ) => {
+  const resolvePath = (pt: Point, fallbackEdge: 'start' | 'end') => {
     const direct = doc.path(pt);
-    if (direct && isTextLeafPath(direct.path)) return direct;
+    if (direct && isInText(pt, direct.path)) return direct;
     const first = firstBlock(mounted.editor, viewRoot);
     const last = lastBlock(mounted.editor, viewRoot);
     if (!first || !last) return null;
@@ -155,7 +150,7 @@ export function browserHandle(mounted: Mounted): () => void {
       height: doc.defaultView?.innerHeight ?? 0,
       width: doc.defaultView?.innerWidth ?? 0,
     }),
-    initialDoc: valueOf(editor),
+    initial: editor.state,
     isVirtualized: false,
     root: root ?? 'main',
   });
@@ -210,7 +205,7 @@ export function browserHandle(mounted: Mounted): () => void {
         selectionAfter: getSelection(),
         stepKinds: receipt.change.steps.map((s) => s.kind),
       },
-      valueOf(editor)
+      receipt.after
     );
   });
 
@@ -240,7 +235,7 @@ export function browserHandle(mounted: Mounted): () => void {
       view.flush();
     },
     checkPhysics: (opts) => physicsMonitor.check(opts),
-    clearCrashCapsule: () => crashCapsule.clear(valueOf(editor)),
+    clearCrashCapsule: () => crashCapsule.clear(editor.state),
     clearPhysicsViolations: () => physicsMonitor.clearViolations(),
     deleteBackward: () => {
       editor.update((tx) => deleteUnit(tx, -1, 'character'));
@@ -255,7 +250,7 @@ export function browserHandle(mounted: Mounted): () => void {
       view.flush();
     },
     exportCrashCapsule: (opts) =>
-      crashCapsule.exportCapsule(valueOf(editor), getSelection(), opts),
+      crashCapsule.exportCapsule(editor.state, getSelection(), opts),
     flush: () => view.flush(),
     getBlockTexts: () => {
       const json = valueOf(editor);
@@ -278,7 +273,7 @@ export function browserHandle(mounted: Mounted): () => void {
     getSelection,
     getText: () => {
       let text = '';
-      visitBlocks(editor, root, ({ key }) => {
+      visitBlocks(editor, span(0, editor.doc.size(root), root), ({ key }) => {
         text += textOf(editor, key);
       });
       return text;

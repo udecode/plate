@@ -1,6 +1,6 @@
 import {
-  allBlocks,
   type Block,
+  blocksIn,
   byId,
   deleteRange,
   type Editor,
@@ -144,7 +144,13 @@ export function resolveDiagnosticTarget(
       if (!range || to > editor.doc.size(root)) return ORPHANED;
       return !quote?.exact || textOf(editor, range) === quote.exact
         ? resolvedAt(range, 'exact')
-        : onlyOf(placesOf(editor.state, allBlocks(editor, root), quote));
+        : onlyOf(
+            placesOf(
+              editor.state,
+              blocksIn(editor, span(0, editor.doc.size(root), root)),
+              quote
+            )
+          );
     }
     case 'record': {
       const { field, kind, recordId, recordSet } = target;
@@ -166,7 +172,11 @@ export function resolveDiagnosticTarget(
         : ORPHANED;
     }
     case 'quote': {
-      const [first] = placesOf(editor.state, allBlocks(editor), target.anchor);
+      const [first] = placesOf(
+        editor.state,
+        blocksIn(editor, span(0, editor.doc.size())),
+        target.anchor
+      );
       return first ?? ORPHANED;
     }
     case 'block-text': {

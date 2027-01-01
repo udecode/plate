@@ -528,10 +528,15 @@ export type DOMPart =
 /** The widths of containers that came from a document, keyed by schema. */
 export const widths = new WeakMap<object, WeakMap<object, number>>();
 type Mark = Extract<Step, { kind: 'mark' }>;
+/** A step that leaves every position where it is. */
+export type StillStep = Extract<
+  Step,
+  { kind: 'mark' | 'props' | 'record' | 'root' }
+>;
 /** What an open update can do in one pass over the document. */
 export interface Batch {
   /** Copies and freezes a value for a step. */
-  own(value: Json): Json;
+  own<T>(value: T): T;
   /** Puts in marks on runs of one root that do not overlap, each frozen and with the step that undoes it. */
   mark(edits: ReadonlyArray<readonly [edit: Mark, inverse: Mark]>): void;
 }

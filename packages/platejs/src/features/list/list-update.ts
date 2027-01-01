@@ -15,6 +15,7 @@ import {
   select,
   setProps,
   type Span,
+  span,
   type Transaction,
   valueOf,
   visitBlocks,
@@ -269,7 +270,7 @@ export function createListUpdateActions(ctx: {
           }
         }
         if (targetKindById.size > 0) {
-          visitBlocks(tx, root, (other) => {
+          visitBlocks(tx, span(0, tx.state.doc.size(root), root), (other) => {
             if (targetKeys.has(other.key)) return;
             const otherId =
               typeof other.node.listId === 'string' &&

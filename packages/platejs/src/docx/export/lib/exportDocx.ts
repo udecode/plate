@@ -4,6 +4,7 @@ import {
   type Editor,
   type Plugin,
   setProps,
+  span,
   visitBlocks,
 } from '../../../core';
 import { throwIfDocxAborted } from '../../internal/abort';
@@ -199,7 +200,7 @@ const namedRootDiagnostics = (
 const refreshPagedBookmarks = (editor: Editor): void => {
   const captions: Block[] = [];
   const taken = new Set<string>();
-  visitBlocks(editor, undefined, (block) => {
+  visitBlocks(editor, span(0, editor.doc.size()), (block) => {
     const { bookmark, type } = block.node;
     if (typeof bookmark === 'string' && isValidUserBookmarkSlug(bookmark)) {
       taken.add(bookmark);

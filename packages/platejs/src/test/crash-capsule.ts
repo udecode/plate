@@ -1,4 +1,4 @@
-import type { DocumentJSON } from '../core';
+import { type EditorState, valueOf } from '../core';
 import type { TestPoint, TestRange } from './hyperscript-core';
 import type { PhysicsViolation } from './physics';
 
@@ -306,9 +306,10 @@ function redactEvent(
 }
 
 function materializeRootBlocks(
-  doc: DocumentJSON,
+  state: EditorState,
   root: string
 ): ReadonlyArray<Record<string, unknown>> {
+  const doc = valueOf(state);
   if (root && root !== 'main') {
     const named =
       doc.roots && Object.hasOwn(doc.roots, root) ? doc.roots[root] : undefined;
@@ -317,16 +318,17 @@ function materializeRootBlocks(
   return doc.children;
 }
 
+/** Holds the states that it is given, and reads a document out of them only for an export. */
 export interface CrashCapsuleRecorder {
-  readonly clear: (nextInitialDoc: DocumentJSON) => void;
+  readonly clear: (nextInitial: EditorState) => void;
   readonly exportCapsule: (
-    finalDoc: DocumentJSON,
+    final: EditorState,
     finalSelection: TestRange | null,
     options?: CrashCapsuleOptions
   ) => CrashCapsuleV1;
   readonly push: (
     event: Omit<CrashCapsuleEvent, 'dtMs' | 'seq'>,
-    docAfter?: DocumentJSON
+    after?: EditorState
   ) => void;
 }
 
@@ -343,24 +345,22 @@ export function createCrashCapsuleRecorder(params: {
     readonly height: number;
     readonly width: number;
   };
-  readonly initialDoc: DocumentJSON;
+  readonly initial: EditorState;
   readonly isVirtualized: boolean;
   readonly root: string;
 }): CrashCapsuleRecorder {
   let startedAt = nowMs();
   let seq = 0;
   let droppedEvents = 0;
-  let initialDoc: DocumentJSON = params.initialDoc;
-  let lastDoc: DocumentJSON = params.initialDoc;
+  let { initial } = params;
+  let last = initial;
   const events: CrashCapsuleEvent[] = [];
-  const slotDocs: DocumentJSON[] = [];
+  const slots: EditorState[] = [];
   const violations: PhysicsViolation[] = [];
 
-  const push: CrashCapsuleRecorder['push'] = (rawEvent, docAfter) => {
+  const push: CrashCapsuleRecorder['push'] = (rawEvent, after) => {
     seq += 1;
-    if (docAfter !== undefined) {
-      lastDoc = docAfter;
-    }
+    if (after) last = after;
     const entry: CrashCapsuleEvent = {
       ...rawEvent,
       dtMs: Math.max(0, Math.round(nowMs() - startedAt)),
@@ -375,15 +375,12 @@ export function createCrashCapsuleRecorder(params: {
 
     if (events.length >= CRASH_CAPSULE_CAPACITY) {
       events.shift();
-      const evictedDoc = slotDocs.shift();
-      if (evictedDoc !== undefined) {
-        initialDoc = evictedDoc;
-      }
+      initial = slots.shift() ?? initial;
       droppedEvents += 1;
     }
 
     events.push(entry);
-    slotDocs.push(lastDoc);
+    slots.push(last);
     if (entry.violation) {
       if (violations.length >= CRASH_CAPSULE_CAPACITY) {
         violations.shift();
@@ -393,29 +390,28 @@ export function createCrashCapsuleRecorder(params: {
   };
 
   return {
-    clear: (nextInitialDoc) => {
+    clear: (nextInitial) => {
       startedAt = nowMs();
       seq = 0;
       droppedEvents = 0;
-      initialDoc = nextInitialDoc;
-      lastDoc = nextInitialDoc;
+      initial = nextInitial;
+      last = nextInitial;
       events.length = 0;
-      slotDocs.length = 0;
+      slots.length = 0;
       violations.length = 0;
     },
-    exportCapsule: (finalDoc, finalSelection, options = {}) => {
+    exportCapsule: (final, finalSelection, options = {}) => {
       const redactText = options.redactText !== false;
       // If eviction stranded leading commit events whose causing input was already dropped,
-      // advance exportInitialDoc past those commits so replay starts from the exact pre-event state.
+      // advance exportInitial past those commits so replay starts from the exact pre-event state.
       let startIdx = 0;
-      let exportInitialDoc = initialDoc;
+      let exportInitial = initial;
       if (droppedEvents > 0) {
         while (
           startIdx < events.length &&
           events[startIdx]?.kind === 'commit'
         ) {
-          const snap = slotDocs[startIdx];
-          if (snap !== undefined) exportInitialDoc = snap;
+          exportInitial = slots[startIdx] ?? exportInitial;
           startIdx += 1;
         }
       }
@@ -436,13 +432,13 @@ export function createCrashCapsuleRecorder(params: {
         },
         events: outEvents,
         finalDocument: redactDocumentValue(
-          materializeRootBlocks(finalDoc, params.root),
+          materializeRootBlocks(final, params.root),
           redactText
         ),
         finalSelection: cloneRangeSafe(finalSelection),
         formatVersion: 1,
         initialDocument: redactDocumentValue(
-          materializeRootBlocks(exportInitialDoc, params.root),
+          materializeRootBlocks(exportInitial, params.root),
           redactText
         ),
         kind: 'editor-crash-capsule',

@@ -286,20 +286,24 @@ export function useTocHeadings(
     (ed: Editor): readonly Heading[] => {
       const target = resolvedEditor ?? ed;
       const all: Heading[] = [];
-      visitBlocks(target, targetRoot, (block) => {
-        const level = getHeadingLevel(block.node);
-        if (level === null) return;
-        const idx = all.length;
-        all.push({
-          depth: level,
-          id: `heading-${idx}`,
-          key: block.key,
-          level,
-          pos: block.at,
-          title: textOf(target, block.key),
-          type: `h${level}`,
-        });
-      });
+      visitBlocks(
+        target,
+        span(0, target.doc.size(targetRoot), targetRoot),
+        (block) => {
+          const level = getHeadingLevel(block.node);
+          if (level === null) return;
+          const idx = all.length;
+          all.push({
+            depth: level,
+            id: `heading-${idx}`,
+            key: block.key,
+            level,
+            pos: block.at,
+            title: textOf(target, block.key),
+            type: `h${level}`,
+          });
+        }
+      );
       if (!hasPlugin(target, CoreTocPlugin)) return all;
       const byKey = new Map(all.map((h) => [h.key, h]));
       return tocHeadings(

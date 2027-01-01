@@ -163,7 +163,7 @@ const resolveBlock = (
     }
   }
   let found = null as Block | null;
-  visitBlocks(editor, undefined, (block) => {
+  visitBlocks(editor, span(0, editor.doc.size()), (block) => {
     if (block.node === target) found = block;
     return !found;
   });
@@ -216,7 +216,7 @@ const topPlaceAt = (
 ): Point | null => {
   let index = 0;
   let place = null as Point | null;
-  visitBlocks(state, root, (block) => {
+  visitBlocks(state, span(0, state.doc.size(root), root), (block) => {
     if (depthOf(state, block) !== 1) return true;
     const isTarget = index >= target;
     place = point(isTarget ? block.at : block.end + 1, root);

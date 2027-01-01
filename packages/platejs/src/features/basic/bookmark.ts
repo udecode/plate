@@ -425,7 +425,7 @@ export function bookmarkSet(
 const dedupeDuplicateBookmarks = (editor: Editor): void => {
   const seen = new Set<string>();
   const dupKeys: NodeKey[] = [];
-  visitBlocks(editor, undefined, (block) => {
+  visitBlocks(editor, span(0, editor.doc.size()), (block) => {
     if (!isValidBookmarkSlug(block.node.bookmark)) return;
     const lower = block.node.bookmark.toLowerCase();
     if (seen.has(lower)) dupKeys.push(block.key);

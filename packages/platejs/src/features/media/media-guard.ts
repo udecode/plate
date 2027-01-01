@@ -27,6 +27,7 @@ import {
   type InterchangeUrlRole,
 } from '../../interchange';
 import { parseInterchangeSrcset } from '../../interchange/url-policy';
+import { changedKeys } from '../../lib/splices';
 
 /** Reason a media URL was dropped, capped, or failed rehosting. */
 export type MediaGuardRejectionReason =
@@ -473,12 +474,17 @@ export const MediaGuardPlugin =
 
       return [
         provide(invariantFacet, {
-          check: (_start, next, change) => {
-            if (change.steps.every((s) => s.kind === 'selection')) return null;
+          check: ({ doc: before }, { doc }) => {
             const rejected: string[] = [];
-            for (const entry of next.doc.nodes(span(0, next.doc.size()))) {
-              const node = entry[2];
-              if (isElementNode(node) && isMedia(node)) {
+            for (const key of changedKeys(before, doc)) {
+              const { at, value: node } = doc.node(key) ?? {};
+              // One that only moved is the same node.
+              if (
+                !at?.root &&
+                isElementNode(node) &&
+                isMedia(node) &&
+                before.node(key)?.value !== node
+              ) {
                 rejected.push(
                   ...checkNodeMediaUrls(node, settings.isAllowedUrl)
                 );

@@ -9,7 +9,7 @@ export {
   PLATE_FULL_SCAN_EXPORTS,
   PLATE_HOT_FACET_EXPORTS,
   PLATE_SPAN_EXPORT,
-  PLATE_VISIT_BLOCKS_EXPORT,
+  PLATE_SPAN_READ_EXPORTS,
 } from './react-hooks/hot-path-full-scan.mjs';
 export {
   noForcedLayoutRead,

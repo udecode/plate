@@ -112,7 +112,7 @@ export type LocalChange = Change & {
 };
 /** What a replay needs of a change. */
 export type Replay = Pick<LocalChange, 'steps' | 'plans' | 'repairs'>;
-interface Builder extends Batch {
+export interface Builder extends Batch {
   readonly lower: (step: Step) => Lowered;
   readonly collect: (edit: Step, delta: number) => void;
   readonly apply: (tr: Lowered) => void;
@@ -801,7 +801,7 @@ export class Session implements DocumentSession {
       const refresh = () => {
         state = this.#read(author.frame, selection, marks);
       };
-      const lower = (edit: Step) => author.lower(edit);
+      const { lower } = author;
       const apply = (tr: Lowered) => {
         if (tr.selection !== undefined) ({ selection } = tr);
         selection = mapSelection(selection, author.frame, author.apply(tr));

@@ -168,15 +168,15 @@ const createSpanCodec = (opts: {
           })
         : result;
     },
-    save: ({
-      baseDoc,
-      baseSpans,
-      baseText,
-      nextDoc,
-    }: Omit<
-      MarkdownSpanSerializeInput,
-      'options' | 'parseOptions'
-    >): MarkdownSpanSerializeResult => {
+    save: (
+      {
+        baseDoc,
+        baseSpans,
+        baseText,
+        nextDoc,
+      }: Omit<MarkdownSpanSerializeInput, 'options' | 'parseOptions'>,
+      hasSpans = true
+    ): MarkdownSpanSerializeResult => {
       const known = sources.get(baseSpans);
       const base =
         known?.text === baseText
@@ -195,7 +195,9 @@ const createSpanCodec = (opts: {
       const failure = saved.diagnostics.failure();
       if (failure) return Object.freeze({ diagnostics: failure, ok: false });
       return Object.freeze({
-        ...(saved.source ? describe(saved.source) : { blockSpans: [] }),
+        ...(hasSpans && saved.source
+          ? describe(saved.source)
+          : { blockSpans: [] }),
         diagnostics: saved.diagnostics.warnings(),
         fellBackToFresh: saved.isFresh,
         ok: true,
@@ -397,12 +399,16 @@ export const createInternalSpanSession = (
   return Object.freeze({
     getBase: () => base,
     parse,
-    serialize: (nextDoc: EditorDocumentValue) =>
-      codec.save({
-        baseDoc: base.doc,
-        baseSpans: blockSpans,
-        baseText: base.text,
-        nextDoc,
-      }),
+    /** Without `hasSpans` it gives just the text, and makes no new span for each block. */
+    serialize: (nextDoc: EditorDocumentValue, hasSpans?: boolean) =>
+      codec.save(
+        {
+          baseDoc: base.doc,
+          baseSpans: blockSpans,
+          baseText: base.text,
+          nextDoc,
+        },
+        hasSpans
+      ),
   });
 };

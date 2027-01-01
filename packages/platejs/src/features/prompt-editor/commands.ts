@@ -78,7 +78,7 @@ export function splitPromptMessageAtPoint(
   const prefixLines: string[] = [];
   const suffixLines: string[] = [];
 
-  visitBlocks(editor, at.root, (block) => {
+  visitBlocks(editor, span(0, editor.doc.size(at.root), at.root), (block) => {
     if (block.end < at.pos) {
       prefixLines.push(
         block.node.children

@@ -158,6 +158,7 @@ const PLATE_TEXT_GUARDS = {
   'no-hot-path-full-scan': (t) =>
     t.includes('valueOf') ||
     t.includes('allBlocks') ||
+    t.includes('blocksIn') ||
     t.includes('visitBlocks') ||
     t.includes('.toJSON') ||
     t.includes('.nodes'),

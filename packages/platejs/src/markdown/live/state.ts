@@ -14,6 +14,7 @@ import {
   type Point,
   rangeOf,
   selectionOf,
+  span,
   type StateStore,
   type Transaction,
   visitBlocks,
@@ -123,7 +124,7 @@ export const readLive = (
   if (target === editor && version === docVersion) return live;
   DOCUMENTS.set(editor, roots.set(rootKey, live));
   const nextBlocks: Block[] = [];
-  visitBlocks(target, root, (block) => {
+  visitBlocks(target, span(0, target.state.doc.size(root), root), (block) => {
     nextBlocks.push(block);
   });
   const count = nextBlocks.length;

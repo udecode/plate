@@ -1,4 +1,4 @@
-import { batchOf } from '../kernel/model/bulk';
+import { batchOf, type Builder } from '../kernel/model/bulk';
 import { facet } from './facet';
 import { gridFacet } from './facets';
 import { sameJson } from './json';
@@ -43,7 +43,7 @@ import {
   type Selection,
   type Slice,
   type Span,
-  type Step,
+  type StillStep,
   type Transaction,
 } from './types';
 
@@ -192,15 +192,14 @@ function cleave(tx: Transaction, at: Point, props: Props = {}): number {
   const block = chain.findLastIndex(({ node }) =>
     isTextblock(tx.state, node.type)
   );
-  // One step for each level, the innermost first. Only the new block gets the properties.
-  for (let level = chain.length - 1; ; level -= 1) {
-    const isBlock = level <= block;
-    const { node } = chain[level] ?? tx.refuse('no-text-block');
-    const own = isBlock ? withType(tx, node, props) : {};
-    tx.step({ kind: 'split', at: point(pos, root), depth: 1, props: own });
-    if (isBlock) return pos;
-    pos += 1;
-  }
+  const { node } = chain[block] ?? tx.refuse('no-text-block');
+  // Only the new block gets the properties, so the inline elements in it are split on their own.
+  const depth = chain.length - 1 - block;
+  if (depth) tx.step({ kind: 'split', at: point(pos, root), depth, props: {} });
+  pos += depth;
+  const own = withType(tx, node, props);
+  tx.step({ kind: 'split', at: point(pos, root), depth: 1, props: own });
+  return pos;
 }
 
 /** Content without the marks that the schema does not let its elements have. `allows` speaks for what is around it. */
@@ -229,21 +228,16 @@ const fitTo = (
   pos: number,
   root: string | undefined
 ) => fitMarks(state, nodes, (name) => canMark(state, name, point(pos, root)));
-/** Each run gets its own step, since undo turns a step around and the runs can have other marks. */
-function markRuns(
-  tx: Transaction,
-  runs: ReadonlyArray<
-    Pick<Extract<Step, { kind: 'mark' }>, 'add' | 'range' | 'rem'>
-  >
-): void {
-  for (const { add, range, rem } of runs) {
-    tx.step({
-      kind: 'mark',
-      range,
-      add,
-      rem,
-    });
-  }
+/** Puts in steps that leave every position where it is. Each reads what the one before it left, for its undo. */
+export function putAll(tx: Transaction, edits: readonly StillStep[]): void {
+  const open = batchOf(tx) as Builder | undefined;
+  if (open) {
+    for (const edit of open.own(edits)) {
+      const tr = open.lower(edit);
+      open.collect(edit, 0);
+      open.apply(tr);
+    }
+  } else for (const edit of edits) tx.step(edit);
 }
 /**
  * Sets a mark on the text in some ranges, and null removes it. A toggle removes it when all of the text has it. A step
@@ -289,7 +283,7 @@ export function markRanges(
       });
     if (open) open.mark(edits);
     else {
-      markRuns(
+      putAll(
         tx,
         edits.map(([edit]) => edit)
       );
@@ -300,15 +294,18 @@ export function markRanges(
 function unmark(tx: Transaction, range: Span, type: string): void {
   if (!tx.state.schema.nodes[type]?.allowMarks) return;
   const { root } = ends(range);
-  markRuns(
+  putAll(
     tx,
+    // Each run gets its own step, since undo turns a step around and the runs can have other marks.
     [...runsIn(tx.state.doc, range)].flatMap(({ from, to, marks }) => {
       const rem = Object.fromEntries(
         Object.entries(marks).filter(
           ([name]) => !allowsMark(tx.state, type, name)
         )
       );
-      return hasAny(rem) ? { range: span(from, to, root), add: {}, rem } : [];
+      return hasAny(rem)
+        ? { kind: 'mark' as const, range: span(from, to, root), add: {}, rem }
+        : [];
     })
   );
 }

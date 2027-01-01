@@ -192,7 +192,7 @@ function resolveDropEdgeFromPointer(
   root?: string
 ): DOMDropEdge {
   let below = null as NodeKey | null;
-  visitBlocks(editor, root, ({ key }) => {
+  visitBlocks(editor, span(0, editor.doc.size(root), root), ({ key }) => {
     const rect = resolveDOMNode(editor, key)?.getBoundingClientRect();
     if (rect && clientY <= rect.top + rect.height / 2) below = key;
     return !below;

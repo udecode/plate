@@ -659,6 +659,7 @@
     "test:partition:markdown": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs markdown",
     "test:partition:markdown-grammar": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs markdown-grammar",
     "test:partition:markdown-live": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs markdown-live",
+    "test:partition:markdown-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs markdown-react",
     "test:partition:math": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs math",
     "test:partition:media": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs media",
     "test:partition:migrations": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs migrations",

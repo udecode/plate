@@ -10,7 +10,7 @@ import {
   assertReached,
 } from '../../../tooling/scripts/oracle-assertions';
 import {
-  allBlocks,
+  blocksIn,
   correctionFacet,
   createEditor,
   decorationFacet,
@@ -158,7 +158,7 @@ runCase('mount-rendering-inject-and-safe-url', () => {
       assert.equal(getEditableElement(editor), host);
       assert.equal(host.getAttribute('contenteditable'), 'true');
 
-      const pKey = allBlocks(editor)[0].key;
+      const pKey = blocksIn(editor, span(0, editor.doc.size()))[0].key;
       const pDom = resolveDOMNode(editor, pKey);
       assert.ok(pDom, 'resolveDOMNode must resolve mounted paragraph');
       assert.equal(pDom.getAttribute('data-tag'), 'intro');
@@ -388,7 +388,7 @@ runCase('decorations-lifecycle-invariants-and-position-mapping', () => {
             ) {
               return;
             }
-            const first = allBlocks(state)[0];
+            const first = blocksIn(state, span(0, state.doc.size()))[0];
             if (!first) return;
             yield [
               first.key,
@@ -424,7 +424,7 @@ runCase('decorations-lifecycle-invariants-and-position-mapping', () => {
         }),
         provide(invariantFacet, {
           check: (_start, next) => {
-            const first = allBlocks(next)[0];
+            const first = blocksIn(next, span(0, next.doc.size()))[0];
             if (first && textOf(next, first.key).includes('FORBIDDEN')) {
               return 'forbidden-text';
             }
@@ -477,7 +477,10 @@ runCase('decorations-lifecycle-invariants-and-position-mapping', () => {
         insertText(tx, 'FORBIDDEN', span(1, 1));
       });
       assert.equal(refused.status, 'refused');
-      assert.equal(textOf(editor, allBlocks(editor)[0].key), 'hello world');
+      assert.equal(
+        textOf(editor, blocksIn(editor, span(0, editor.doc.size()))[0].key),
+        'hello world'
+      );
 
       // Valid edit fires before -> onCommit, and receipt.map maps points accurately.
       const rng = createRng(selectedSeed ?? 20_261_221);
@@ -498,7 +501,7 @@ runCase('decorations-lifecycle-invariants-and-position-mapping', () => {
       reachedInsertMap = true;
 
       for (let i = 0; i < trials; i += 1) {
-        const block = allBlocks(editor)[0];
+        const block = blocksIn(editor, span(0, editor.doc.size()))[0];
         const len = block.end - block.start;
         if (len > 4 && rng.int(2) === 0) {
           const cutPos = block.start + 1 + rng.int(len - 2);
@@ -534,9 +537,11 @@ runCase('decorations-lifecycle-invariants-and-position-mapping', () => {
 
       // Correction facet runs automatically on commit.
       editor.update((tx) => {
-        setProps(tx, allBlocks(editor)[0].key, { needsRepair: true });
+        setProps(tx, blocksIn(editor, span(0, editor.doc.size()))[0].key, {
+          needsRepair: true,
+        });
       });
-      const blockAfter = allBlocks(editor)[0];
+      const blockAfter = blocksIn(editor, span(0, editor.doc.size()))[0];
       assert.equal(blockAfter.node.needsRepair, undefined);
       assert.equal(blockAfter.node.repaired, true);
 
@@ -601,12 +606,15 @@ runCase('dom-events-and-multi-mount-isolation', () => {
       assert.equal(clicks, 3);
 
       // Removing a block updates surviving mountA without throwing.
-      const secondKey = allBlocks(editor)[1].key;
+      const secondKey = blocksIn(editor, span(0, editor.doc.size()))[1].key;
       editor.update((tx) => {
         removeNode(tx, secondKey);
       });
-      assert.equal(allBlocks(editor).length, 1);
-      assert.equal(isElementNode(allBlocks(editor)[0].node), true);
+      assert.equal(blocksIn(editor, span(0, editor.doc.size())).length, 1);
+      assert.equal(
+        isElementNode(blocksIn(editor, span(0, editor.doc.size()))[0].node),
+        true
+      );
     } finally {
       mountA.destroy();
       editor.destroy();

@@ -208,18 +208,16 @@ export function blocksIn(reader: Reader, range?: Span): readonly Block[] {
   );
 }
 /**
- * Calls `fn` with each block of text and its index, in document order, until `fn` returns false. `within` is a range, or
- * the name of a root for all of it. Without one it is the whole main document.
+ * Calls `fn` with each block of text that a range touches and its index, in document order, until `fn` returns false. A
+ * walk of a whole root has to say so: `span(0, editor.doc.size(root), root)`.
  */
 export function visitBlocks(
   reader: Reader,
-  within: Span | string | undefined,
+  range: Span,
   fn: (block: Block, index: number) => unknown
 ): void {
-  const state = stateOf(reader);
-  const range = typeof within === 'object' ? within : wholeOf(state, within);
   let index = 0;
-  for (const block of walkBlocks(state, range)) {
+  for (const block of walkBlocks(stateOf(reader), range)) {
     if (fn(block, index) === false) return;
     index += 1;
   }
@@ -305,8 +303,8 @@ export function textblockOf(reader: Reader, key: NodeKey): Block | null {
 }
 /**
  * The blocks of text of the whole document or of a root. It visits all of them, so nothing that runs for each edit
- * should call it. `firstBlock` and `lastBlock` read one end, `blocksIn` reads a range, and `visitBlocks` goes through all
- * of them without a list.
+ * should call it. `firstBlock` and `lastBlock` read one end, `blocksIn` reads a range, and `visitBlocks` goes through one
+ * without a list.
  */
 export const allBlocks = (reader: Reader, root?: string): readonly Block[] =>
   blocksIn(reader, wholeOf(stateOf(reader), root));

@@ -1,1 +1,1 @@
-export { hasAnyType } from '../engine/model/bridge';
+export { changedKeys, hasAnyType } from '../engine/model/bridge';

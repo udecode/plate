@@ -464,10 +464,14 @@ function buildCommentThreadIndex(
         if (pt.pos >= block.at && pt.pos <= block.end) return block.index;
       }
       let found: number | undefined;
-      visitBlocks(editor, pt.root, ({ at, end }, index) => {
-        if (pt.pos >= at && pt.pos <= end) found = index;
-        return pt.pos > end;
-      });
+      visitBlocks(
+        editor,
+        span(0, editor.doc.size(pt.root), pt.root),
+        ({ at, end }, index) => {
+          if (pt.pos >= at && pt.pos <= end) found = index;
+          return pt.pos > end;
+        }
+      );
       return found;
     },
     blockThreads,

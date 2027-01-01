@@ -15,6 +15,7 @@ import {
   type NodeKey,
   select,
   selectionOf,
+  span,
   visitBlocks,
 } from '../../../core';
 import {
@@ -195,8 +196,9 @@ export function NodeSelectionDrag({
     const selectIntersectingBlocks = (bounds: Bounds) => {
       const ed = editorRef.current;
       if (!ed) return;
+      const root = mounted?.root;
       const keys: NodeKey[] = [];
-      visitBlocks(ed, mounted?.root, (block) => {
+      visitBlocks(ed, span(0, ed.doc.size(root), root), (block) => {
         const el = resolveDOMNode(ed, block.key);
         if (!el || !el.isConnected) return;
         const r = el.getBoundingClientRect();

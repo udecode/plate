@@ -15,6 +15,7 @@ import {
   isTextblock,
   isTextNode,
   type NodeJSON,
+  span,
   visitBlocks,
 } from '../../../core';
 import { resolveDOMNode } from '../../../dom';
@@ -88,7 +89,7 @@ function syncNonPrintingBlockWidgets(
   const ownerDoc = host.ownerDocument;
   const { state } = editor;
 
-  visitBlocks(state, undefined, (block) => {
+  visitBlocks(state, span(0, state.doc.size()), (block) => {
     const node: NodeJSON = block.node;
     if (!isElementNode(node) || isInline(state, node)) return;
     const domEl = resolveDOMNode(editor, block.key);

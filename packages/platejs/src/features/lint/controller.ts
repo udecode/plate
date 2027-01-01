@@ -1,5 +1,5 @@
 import {
-  allBlocks,
+  blocksIn,
   type Editor,
   editorOf,
   ends,
@@ -265,7 +265,7 @@ export function createDiagnosticStore(): DiagnosticStore {
 }
 
 const blocksOf = (editor: Editor, within?: string) =>
-  allBlocks(editor, within).map((block) => {
+  blocksIn(editor, span(0, editor.doc.size(within), within)).map((block) => {
     const { key, node, root, start } = block;
     return given({
       block: node,

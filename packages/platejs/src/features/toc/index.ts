@@ -26,6 +26,8 @@ import {
   select,
   setProps,
   type Span,
+  span,
+  stateOf,
   textOf,
   type Transaction,
   type ViewScope,
@@ -414,7 +416,7 @@ export const tocPageOfHeading = (
 export const tocGetHeadings = (editor: Editor): readonly Heading[] => {
   const introspector = resolveTocLayoutIntrospector(editor);
   const headings: Heading[] = [];
-  visitBlocks(editor, undefined, (block) => {
+  visitBlocks(editor, span(0, editor.doc.size()), (block) => {
     const level = getHeadingLevel(block.node);
     if (level === null) return;
     const idx = headings.length;
@@ -626,20 +628,24 @@ export function readTocHeadings(
   const targetRoot =
     options?.root && options.root !== 'main' ? options.root : undefined;
   const result: TocHeading[] = [];
-  visitBlocks(state, targetRoot, (block) => {
-    const level = readHeadingLevel(block.node);
-    if (!level || level > maxDepth) return;
-    const title = textOf(state, block.key).trim();
-    if (!title) return;
-    const pageNumber = introspector?.getPageOfBlock(
-      block.key
-    )?.displayPageNumber;
-    result.push({
-      key: block.key,
-      level: clampHeadingLevel(level),
-      title,
-      ...(pageNumber != null ? { pageNumber } : {}),
-    });
-  });
+  visitBlocks(
+    state,
+    span(0, stateOf(state).doc.size(targetRoot), targetRoot),
+    (block) => {
+      const level = readHeadingLevel(block.node);
+      if (!level || level > maxDepth) return;
+      const title = textOf(state, block.key).trim();
+      if (!title) return;
+      const pageNumber = introspector?.getPageOfBlock(
+        block.key
+      )?.displayPageNumber;
+      result.push({
+        key: block.key,
+        level: clampHeadingLevel(level),
+        title,
+        ...(pageNumber != null ? { pageNumber } : {}),
+      });
+    }
+  );
   return result;
 }

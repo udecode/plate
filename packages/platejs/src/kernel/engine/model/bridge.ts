@@ -39,7 +39,7 @@ import {
   validateSchemaContract,
 } from './canonical';
 import type { Home } from './core';
-import { differs, splices } from './dirty';
+import { differs, dirtyKeys, splices } from './dirty';
 import {
   type Doc as G3Doc,
   type Piece,
@@ -581,6 +581,12 @@ const documents = new WeakMap<
 export function pagesOf(doc: Doc): Tree | undefined {
   const { core } = documents.get(doc) ?? {};
   return core && treeIn(core.doc);
+}
+/** The elements that an edit made or changed, and all elements around them. It reads no page that both documents share. */
+export function changedKeys(before: Doc, after: Doc): readonly NodeKey[] {
+  const old = must(documents.get(before));
+  const now = must(documents.get(after));
+  return dirtyKeys(old.core.doc, now.core.doc, now.prefix);
 }
 export function hasAnyType(
   doc: Doc,

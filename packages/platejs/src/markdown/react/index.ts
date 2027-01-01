@@ -170,17 +170,27 @@ export type UseMarkdownSpanSessionResult = Readonly<{
   setMarkdown: (nextMarkdown: string) => void;
 }>;
 
-type SyncState = { editorMarkdown: string; pendingEmits: string[] };
+type SyncState = {
+  editorMarkdown: string;
+  /** Writes out the edits that no Markdown has yet. Null when there are none. */
+  flush: (() => void) | null;
+  pendingEmits: string[];
+};
 const SYNC_STATES =
   /*#__PURE__*/
   new WeakMap<object, SyncState>();
 const getSync = (editor: object, initial: string): SyncState => {
   let s = SYNC_STATES.get(editor);
   if (!s) {
-    s = { editorMarkdown: initial, pendingEmits: [] };
+    s = { editorMarkdown: initial, flush: null, pendingEmits: [] };
     SYNC_STATES.set(editor, s);
   }
   return s;
+};
+/** Hands over the edits that no Markdown has yet. */
+const settle = (editor: object): void => {
+  const sync = SYNC_STATES.get(editor);
+  for (let flush = sync?.flush; flush; flush = sync?.flush) flush();
 };
 
 /** Manages a live React session mapping editor changes back to Markdown source spans. */
@@ -262,8 +272,12 @@ export function useMarkdownSpanSession(
     serializeOptions,
   });
   useIsoLayoutEffect(() => {
+    // An edit goes to the `onChange` that it was made under.
+    const flushed =
+      !isControlled && Boolean(getSync(editor, session.getBase().text).flush);
+    settle(editor);
     refs.current = {
-      current,
+      current: flushed ? refs.current.current : current,
       identity,
       isControlled,
       onChange,
@@ -297,11 +311,11 @@ export function useMarkdownSpanSession(
 
   useIsoLayoutEffect(() => {
     const sync = getSync(editor, session.getBase().text);
-    return editor.subscribe((receipt) => {
-      if (receipt.change.tags.includes(SYNC_TAG)) return;
-      if (!hasEdits(receipt)) return;
+    const flush = () => {
+      if (!sync.flush) return;
+      sync.flush = null;
       const nextDoc = valueOf(editor);
-      const span = session.serialize(nextDoc);
+      const span = session.serialize(nextDoc, false);
       let nextMd: string;
       if (span.ok) nextMd = span.text;
       else {
@@ -328,17 +342,36 @@ export function useMarkdownSpanSession(
         setUncontrolled({ key: refs.current.identity, value: nextMd });
         refs.current.onChange?.(nextMd);
       }
+    };
+    // Writing out the document costs as much as it is long, so the edits up to the next microtask share it. Whoever owns
+    // the `value` hears of each at once, or else the `value` that it sets next would come before the edit.
+    const stop = editor.subscribe((receipt) => {
+      if (receipt.change.tags.includes(SYNC_TAG)) return;
+      if (!hasEdits(receipt)) return;
+      const isFirst = !sync.flush;
+      sync.flush = flush;
+      if (refs.current.isControlled) flush();
+      else if (isFirst) queueMicrotask(flush);
     });
+    return () => {
+      stop();
+      flush();
+    };
   }, [editor, session]);
 
-  const setMarkdown = useCallback((nextMd: string) => {
-    if (nextMd === refs.current.current) return;
-    if (!refs.current.isControlled) {
-      refs.current.current = nextMd;
-      setUncontrolled({ key: refs.current.identity, value: nextMd });
-    }
-    refs.current.onChange?.(nextMd);
-  }, []);
+  const setMarkdown = useCallback(
+    (nextMd: string) => {
+      settle(editor);
+      if (nextMd === refs.current.current) return;
+      if (!refs.current.isControlled) {
+        refs.current.current = nextMd;
+        setUncontrolled({ key: refs.current.identity, value: nextMd });
+        setTick((t) => t + 1);
+      }
+      refs.current.onChange?.(nextMd);
+    },
+    [editor]
+  );
 
   return { editor, markdown: current, setMarkdown };
 }

@@ -1,4 +1,12 @@
-import { byId, ends, innerText, point, textblockOf, visitBlocks } from './read';
+import {
+  byId,
+  ends,
+  innerText,
+  point,
+  span,
+  textblockOf,
+  visitBlocks,
+} from './read';
 import { type Reader, stateOf } from './reader';
 import type { Block, EditorState, Span } from './types';
 
@@ -32,7 +40,7 @@ function flatten(reader: Reader, root?: string): Flat {
   const state = stateOf(reader);
   const spans: Array<{ start: number; end: number; pos: number }> = [];
   let text = '';
-  visitBlocks(state, root, (block) => {
+  visitBlocks(state, span(0, state.doc.size(root), root), (block) => {
     const line = innerText(state, block);
     let from = 0;
     // Edges of inline elements and atoms take a position but are no text.
@@ -74,7 +82,7 @@ export function anchorIdOf(state: EditorState, block: Block): string {
   const id = idOf(block);
   if (id !== null) return id;
   let place = 0;
-  visitBlocks(state, block.root, ({ key }, index) => {
+  visitBlocks(state, span(0, block.end, block.root), ({ key }, index) => {
     place = index;
     return key !== block.key;
   });
@@ -91,7 +99,7 @@ export function blockOfAnchorId(
   if (block) return block;
   let found = null as Block | null;
   if (!id.startsWith('block:')) return found;
-  visitBlocks(state, root, (each, index) => {
+  visitBlocks(state, span(0, state.doc.size(root), root), (each, index) => {
     if (`block:${index}` !== id) return true;
     if (idOf(each) === null) found = each;
     return false;

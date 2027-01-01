@@ -84,14 +84,14 @@ const hasDependsOnProperty = (optionsNode) => {
 
 const AUTHORED_EXPORT_SET = new Set(PLATE_AUTHORED_EXPORTS);
 
-const findHeavySelectorCall = (node, imports, visited = new Set()) => {
+const findHeavySelectorCall = (context, node, imports, visited = new Set()) => {
   if (!node || typeof node !== 'object' || typeof node.type !== 'string') {
     return null;
   }
   if (visited.has(node)) return null;
   visited.add(node);
 
-  const fullScan = matchFullScanCall(node, imports);
+  const fullScan = matchFullScanCall(context, node, imports);
   if (fullScan) {
     return { kind: 'value', node: fullScan.node };
   }
@@ -154,7 +154,7 @@ const findHeavySelectorCall = (node, imports, visited = new Set()) => {
           typeof item.type === 'string' &&
           !isFunction(item)
         ) {
-          const hit = findHeavySelectorCall(item, imports, visited);
+          const hit = findHeavySelectorCall(context, item, imports, visited);
           if (hit) return hit;
         }
       }
@@ -164,7 +164,7 @@ const findHeavySelectorCall = (node, imports, visited = new Set()) => {
       typeof value.type === 'string' &&
       !isFunction(value)
     ) {
-      const hit = findHeavySelectorCall(value, imports, visited);
+      const hit = findHeavySelectorCall(context, value, imports, visited);
       if (hit) return hit;
     }
   }
@@ -210,7 +210,7 @@ export const noUnscopedHeavySelector = {
 
         if (!selectorArg || hasDependsOnProperty(optionsArg)) return;
 
-        const hit = findHeavySelectorCall(selectorArg.body, imports);
+        const hit = findHeavySelectorCall(context, selectorArg.body, imports);
 
         if (!hit) return;
 

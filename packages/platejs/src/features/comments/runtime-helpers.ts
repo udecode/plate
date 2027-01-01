@@ -21,6 +21,8 @@ import {
   type Transaction,
 } from '../../core';
 import { textblockOf } from '../../core/read';
+import type { StillStep } from '../../core/types';
+import { putAll } from '../../core/verbs';
 import {
   cloneJsonValue,
   getCommentBodyText,
@@ -150,20 +152,27 @@ export const markComment = (
 ): void => {
   for (const range of spans) {
     const { root } = ends(range);
-    for (const { from, marks, to } of [...runsIn(tx.state.doc, range)]) {
-      const was = marks[COMMENT_MARK];
-      const ids = commentIdsFromMarkValue(was);
-      if (ids.includes(id) === isOn) continue;
-      const next = isOn
-        ? [...ids, id].sort()
-        : ids.filter((entry) => entry !== id);
-      tx.step({
-        kind: 'mark',
-        range: span(from, to, root),
-        rem: was === undefined ? {} : { [COMMENT_MARK]: was },
-        add: next.length > 0 ? { [COMMENT_MARK]: next } : {},
-      });
-    }
+    putAll(
+      tx,
+      [...runsIn(tx.state.doc, range)].flatMap(
+        ({ from, marks, to }): StillStep[] => {
+          const was = marks[COMMENT_MARK];
+          const ids = commentIdsFromMarkValue(was);
+          if (ids.includes(id) === isOn) return [];
+          const next = isOn
+            ? [...ids, id].sort()
+            : ids.filter((entry) => entry !== id);
+          return [
+            {
+              kind: 'mark',
+              range: span(from, to, root),
+              rem: was === undefined ? {} : { [COMMENT_MARK]: was },
+              add: next.length > 0 ? { [COMMENT_MARK]: next } : {},
+            },
+          ];
+        }
+      )
+    );
   }
 };
 

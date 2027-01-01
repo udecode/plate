@@ -90,21 +90,25 @@ const markedIn = (editor: Editor) => {
     const ended = new Map<string, readonly [block: NodeKey, run: number]>();
     let count = 0;
     for (const root of docRoots(doc)) {
-      visitBlocks(editor, root, ({ end, key, start }) => {
-        for (const run of runsIn(doc, span(start, end, root))) {
-          count += 1;
-          for (const id of commentIdsFromMarkValue(run.marks[COMMENT_MARK])) {
-            const spans = recall(found, id, () => []);
-            const [block, last] = ended.get(id) ?? [];
-            if (spans[0] && spans[0].anchor.root !== root) continue;
-            // Text without the mark is a part of it in the same block. Between blocks it is something that moved there.
-            const isOn = block === key || last === count - 1;
-            const { from } = ends((isOn && spans.pop()) || span(run.from));
-            spans.push(span(from, run.to, root));
-            ended.set(id, [key, count]);
+      visitBlocks(
+        editor,
+        span(0, doc.size(root), root),
+        ({ end, key, start }) => {
+          for (const run of runsIn(doc, span(start, end, root))) {
+            count += 1;
+            for (const id of commentIdsFromMarkValue(run.marks[COMMENT_MARK])) {
+              const spans = recall(found, id, () => []);
+              const [block, last] = ended.get(id) ?? [];
+              if (spans[0] && spans[0].anchor.root !== root) continue;
+              // Text without the mark is a part of it in the same block. Between blocks it is something that moved there.
+              const isOn = block === key || last === count - 1;
+              const { from } = ends((isOn && spans.pop()) || span(run.from));
+              spans.push(span(from, run.to, root));
+              ended.set(id, [key, count]);
+            }
           }
         }
-      });
+      );
     }
     return found;
   });

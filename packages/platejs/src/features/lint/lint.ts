@@ -20,6 +20,7 @@ import {
   select,
   selectionOf,
   type Span,
+  span,
   type StateStore,
   type Transaction,
   visitBlocks,
@@ -160,7 +161,7 @@ const normalizeFix = (fix: LintFix | string): LintFix =>
 
 function projectBlocks(editor: Editor): Projection[] {
   const all: Projection[] = [];
-  visitBlocks(editor, undefined, (block) => {
+  visitBlocks(editor, span(0, editor.doc.size()), (block) => {
     all.push(project(editor.state, block));
   });
   return all;

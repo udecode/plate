@@ -4,6 +4,7 @@ import {
   elementOf,
   type NodeKey,
   type Span,
+  span,
   type Transaction,
   visitBlocks,
 } from '../../core';
@@ -50,7 +51,7 @@ export const collectSameListTargets = (
 
   if (targetIds.size > 0) {
     const root = blocks[0]?.root;
-    visitBlocks(tx, root, (block) => {
+    visitBlocks(tx, span(0, tx.state.doc.size(root), root), (block) => {
       const kind = normalizeElementListKind(block.node);
       if (
         kind &&

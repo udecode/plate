@@ -7,7 +7,7 @@ import {
 } from '../shared.mjs';
 
 export const PLATE_FULL_SCAN_EXPORTS = ['valueOf', 'allBlocks'];
-export const PLATE_VISIT_BLOCKS_EXPORT = 'visitBlocks';
+export const PLATE_SPAN_READ_EXPORTS = ['blocksIn', 'visitBlocks'];
 export const PLATE_SPAN_EXPORT = 'span';
 export const PLATE_HOT_FACET_EXPORTS = [
   'correctionFacet',
@@ -20,6 +20,7 @@ export const PLATE_HOT_FACET_EXPORTS = [
 export const PLATE_AUTHORED_EXPORTS = ['authoredChanges', 'authoredChange'];
 
 const PLATE_FULL_SCAN_SET = new Set(PLATE_FULL_SCAN_EXPORTS);
+const PLATE_SPAN_READ_SET = new Set(PLATE_SPAN_READ_EXPORTS);
 const PLATE_HOT_FACET_SET = new Set(PLATE_HOT_FACET_EXPORTS);
 
 const HOT_CALLBACK_NAMES = new Set([
@@ -202,44 +203,81 @@ const receiverNameOf = (expr) => {
   return null;
 };
 
-const isConstantEnd = (arg) => {
-  const node = stripTsWrappers(arg);
-  return node?.type === 'Literal' && typeof node.value === 'number';
+/** How far into a root a position can be: at its start, no further than a fixed number, unknown, or at its end. */
+const REACH = { start: 0, capped: 1, unknown: 2, end: 3 };
+
+const reachOf = (context, expr, above = new Set()) => {
+  const node = stripTsWrappers(expr);
+  if (!node || above.has(node)) return REACH.unknown;
+  const reaches = (exprs) => {
+    const path = new Set(above).add(node);
+    return exprs.map((each) => reachOf(context, each, path));
+  };
+  const furthest = (exprs) =>
+    exprs.length ? Math.max(...reaches(exprs)) : REACH.unknown;
+  switch (node.type) {
+    case 'Literal': {
+      if (typeof node.value !== 'number') return REACH.unknown;
+      return node.value === 0 ? REACH.start : REACH.capped;
+    }
+    case 'Identifier': {
+      return furthest(writtenValues(context, node));
+    }
+    case 'BinaryExpression':
+    case 'LogicalExpression': {
+      return furthest([node.left, node.right]);
+    }
+    case 'ConditionalExpression': {
+      return furthest([node.consequent, node.alternate]);
+    }
+    case 'CallExpression': {
+      const callee = stripTsWrappers(node.callee);
+      const name = memberName(callee);
+      if (name === 'size') return REACH.end;
+      if (!callee.object || callee.object.name !== 'Math') {
+        return REACH.unknown;
+      }
+      if (name === 'max') return furthest(node.arguments);
+      return name === 'min' && node.arguments.length
+        ? Math.min(...reaches(node.arguments))
+        : REACH.unknown;
+    }
+    default: {
+      return REACH.unknown;
+    }
+  }
 };
 
-const isFullSpanArg = (arg, imports) => {
+/** From the start of a root to a place that nothing caps, or from a fixed place to the end of it, in either order. */
+const isFullSpanArg = (context, arg, imports, above = new Set()) => {
   const node = stripTsWrappers(arg);
-  if (node?.type !== 'CallExpression') return false;
+  if (!node || above.has(node)) return false;
+  if (node.type === 'Identifier') {
+    const path = new Set(above).add(node);
+    return writtenValues(context, node).some((value) =>
+      isFullSpanArg(context, value, imports, path)
+    );
+  }
+  if (node.type !== 'CallExpression' || node.arguments.length < 2) return false;
   const spanName = resolvePlateSymbol(
     node.callee,
     imports,
     new Set([PLATE_SPAN_EXPORT]),
     { allowUnshadowedCanonical: true }
   );
-  const startArg = stripTsWrappers(node.arguments[0]);
-  const endArg = node.arguments[1];
-  return Boolean(
-    spanName &&
-    startArg?.type === 'Literal' &&
-    startArg.value === 0 &&
-    endArg &&
-    !isConstantEnd(endArg)
+  if (!spanName) return false;
+  const reaches = node.arguments
+    .slice(0, 2)
+    .map((each) => reachOf(context, each));
+  const near = Math.min(...reaches);
+  const far = Math.max(...reaches);
+  return (
+    (near === REACH.start && far >= REACH.unknown) ||
+    (near === REACH.capped && far === REACH.end)
   );
 };
 
-const isUnboundedVisitWithin = (arg, imports) => {
-  const node = stripTsWrappers(arg);
-  if (!node) return true;
-  if (node.type === 'Identifier' && node.name === 'undefined') return true;
-  if (node.type === 'UnaryExpression' && node.operator === 'void') return true;
-  if (node.type === 'Literal') {
-    return node.value === null || typeof node.value === 'string';
-  }
-  if (node.type === 'TemplateLiteral') return true;
-  return isFullSpanArg(node, imports);
-};
-
-export const matchFullScanCall = (node, imports) => {
+export const matchFullScanCall = (context, node, imports) => {
   if (node?.type !== 'CallExpression') return null;
 
   const fullScanFn = resolvePlateSymbol(
@@ -251,17 +289,17 @@ export const matchFullScanCall = (node, imports) => {
     return { kind: fullScanFn, label: `${fullScanFn}()`, node };
   }
 
-  const visitFn = resolvePlateSymbol(
+  const spanReadFn = resolvePlateSymbol(
     node.callee,
     imports,
-    new Set([PLATE_VISIT_BLOCKS_EXPORT])
+    PLATE_SPAN_READ_SET
   );
-  if (
-    visitFn &&
-    node.arguments.length >= 2 &&
-    isUnboundedVisitWithin(node.arguments[1], imports)
-  ) {
-    return { kind: 'visitBlocks', label: 'visitBlocks()', node };
+  if (spanReadFn && isFullSpanArg(context, node.arguments[1], imports)) {
+    return {
+      kind: spanReadFn,
+      label: `${spanReadFn}(span(0, ...))`,
+      node,
+    };
   }
 
   const callee = stripTsWrappers(node.callee);
@@ -277,8 +315,7 @@ export const matchFullScanCall = (node, imports) => {
 
     if (
       prop === 'nodes' &&
-      node.arguments.length >= 1 &&
-      isFullSpanArg(node.arguments[0], imports)
+      isFullSpanArg(context, node.arguments[0], imports)
     ) {
       return {
         kind: 'docNodesFullSpan',
@@ -390,7 +427,7 @@ export const noHotPathFullScan = {
     const checkHotFn = (fnNode, hookLabel) => {
       if (!fnNode?.body) return;
       walkHotBody(fnNode.body, (child) => {
-        const hit = matchFullScanCall(child, imports);
+        const hit = matchFullScanCall(context, child, imports);
         if (!hit || reported.has(hit.node)) return;
         reported.add(hit.node);
         context.report({
@@ -514,7 +551,7 @@ export const noHotPathFullScan = {
   meta: {
     docs: {
       description:
-        'Disallow O(N) full-document scans (`valueOf`, `allBlocks`, `.toJSON()`, `doc.nodes(span(0, ...))`) inside hot editor callbacks.',
+        'Disallow O(N) full-document scans (`valueOf`, `allBlocks`, `.toJSON()`, and `blocksIn`, `visitBlocks` or `doc.nodes` over `span(0, ...)`) inside hot editor callbacks.',
     },
     messages: {
       hotPathFullScan:

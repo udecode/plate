@@ -1,5 +1,6 @@
 import type { Json, NodeJSON } from '../kernel/model';
 
+export type { StillStep } from '../kernel/model/bulk';
 export type { Block } from '../kernel/model/slice';
 export type {
   Anchor,

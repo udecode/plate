@@ -6,6 +6,8 @@ import {
   type NodeKey,
 } from '../core/types';
 
+export { changedKeys } from '../kernel/model/query';
+
 /** Visits just the changed branches in one side of a top-level splice. */
 export function* elementsIn(
   doc: Doc,

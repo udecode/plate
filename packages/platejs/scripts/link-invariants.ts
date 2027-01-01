@@ -1,5 +1,5 @@
 import {
-  allBlocks,
+  blocksIn,
   BoldPlugin,
   BookmarkPlugin,
   CodeBlockPlugin,
@@ -526,7 +526,7 @@ const runLinkRulesAndWrapFamily = async (
           `expected url ${tc.expectedUrl} for ${JSON.stringify(tc.input)}, got ${JSON.stringify(linkEntry)}`
         );
       }
-      const block0 = allBlocks(editor)[0];
+      const block0 = blocksIn(editor, span(0, editor.doc.size()))[0];
       const pText = block0 ? textOf(editor, block0.key) : '';
       if (!pText.endsWith(tc.expectedTail)) {
         push(
@@ -666,7 +666,7 @@ const runLinkRulesAndWrapFamily = async (
         LinkPlugin,
       ],
     });
-    const [b0, b1] = allBlocks(editor);
+    const [b0, b1] = blocksIn(editor, span(0, editor.doc.size()));
     editor.update((tx) => {
       tx.step({
         kind: 'selection',
@@ -764,7 +764,7 @@ const runLinkRulesAndWrapFamily = async (
         `seed autolink for ${JSON.stringify(token)} expected ${expectedUrl}, got ${JSON.stringify(found?.url)}`
       );
     }
-    const block0 = allBlocks(editor)[0];
+    const block0 = blocksIn(editor, span(0, editor.doc.size()))[0];
     const text = block0 ? textOf(editor, block0.key) : '';
     if (text !== `hi ${token} `) {
       push(

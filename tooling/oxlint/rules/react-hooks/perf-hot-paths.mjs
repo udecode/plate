@@ -1,9 +1,13 @@
 import {
   callHookName,
   isFunction,
+  isFunctionValue,
   memberName,
+  relativeFilename,
+  resolvedVariable,
   staticKeyName,
   stripTsWrappers,
+  writtenValues,
 } from '../shared.mjs';
 
 const LOOP_STATEMENT_TYPES = new Set([
@@ -246,6 +250,62 @@ const enclosingHotLayoutHook = (readNode, measurePhases) => {
   return null;
 };
 
+const KERNEL_SESSION = 'packages/platejs/src/kernel/engine/model/session.ts';
+const CORE_VERBS = 'packages/platejs/src/core/verbs.ts';
+
+/** In the session of the kernel, the transaction that it defines `step` on. Each repair has to be in before the next rule reads. */
+const isKernelTransaction = (context, receiver) => {
+  const values = writtenValues(context, receiver).map(stripTsWrappers);
+  return (
+    relativeFilename(context) === KERNEL_SESSION &&
+    values.length === 1 &&
+    values[0].type === 'ObjectExpression' &&
+    values[0].properties.some(
+      (prop) => prop.method && staticKeyName(prop.key, prop.computed) === 'step'
+    )
+  );
+};
+
+/** Whether a name only ever holds `batchOf(tx)` of the kernel. */
+const isBatchOf = (context, test, receiver) => {
+  const values = writtenValues(context, test).map(stripTsWrappers);
+  const [call] = values;
+  if (
+    values.length !== 1 ||
+    call.type !== 'CallExpression' ||
+    call.callee.type !== 'Identifier' ||
+    call.arguments[0]?.type !== 'Identifier' ||
+    resolvedVariable(context, call.arguments[0]) !==
+      resolvedVariable(context, receiver)
+  ) {
+    return false;
+  }
+  const [binding] = resolvedVariable(context, call.callee)?.defs ?? [];
+  return (
+    binding?.type === 'ImportBinding' &&
+    binding.node.imported?.name === 'batchOf' &&
+    binding.parent.source.value.endsWith('/kernel/model/bulk')
+  );
+};
+
+/** In `putAll` of the core, the `else` of a test for a batch. A wrapped transaction has none, so its steps go one at a time. */
+const isPutAllFallback = (context, node, receiver) => {
+  if (relativeFilename(context) !== CORE_VERBS) return false;
+  let isFallback = false;
+  for (let child = node; child.parent; child = child.parent) {
+    const { parent } = child;
+    isFallback ||=
+      parent.type === 'IfStatement' &&
+      parent.alternate === child &&
+      parent.test.type === 'Identifier' &&
+      isBatchOf(context, parent.test, receiver);
+    if (isFunctionValue(parent)) {
+      return isFallback && parent.id?.name === 'putAll';
+    }
+  }
+  return false;
+};
+
 export const noStepInLoop = {
   create(context) {
     return {
@@ -262,6 +322,14 @@ export const noStepInLoop = {
         if (!receiver || !TX_RECEIVER_RE.test(receiver)) return;
         const loop = enclosingLoopKind(node);
         if (!loop) return;
+        const tx = stripTsWrappers(callee.object);
+        if (
+          tx.type === 'Identifier' &&
+          (isKernelTransaction(context, tx) ||
+            isPutAllFallback(context, node, tx))
+        ) {
+          return;
+        }
         context.report({
           data: { call: `${receiver}.step(...)`, loop },
           messageId: 'stepInLoop',
@@ -277,7 +345,7 @@ export const noStepInLoop = {
     },
     messages: {
       stepInLoop:
-        '`{{call}}` inside a loop ({{loop}}) creates N snapshots and N inverses (baselined in this file: {{baselined}}). Prefer bulk verbs (`setMark`, `GridPlan.apply`) or hoisting steps out of loops.',
+        '`{{call}}` inside a loop ({{loop}}) creates N snapshots and N inverses (baselined in this file: {{baselined}}). Prefer bulk verbs (`setMark`, `GridPlan.apply`, `putAll` inside platejs) or hoisting steps out of loops.',
     },
     type: 'problem',
   },
