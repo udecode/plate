@@ -2,6 +2,28 @@ import { TEST_TIMEOUT_MS } from '../../config/test-suites.mjs';
 import { hasPrivateHalf } from '../private-files.mjs';
 import { CODE, root, runsScript, source, TEST, touches } from './affected.mjs';
 
+const codecsSourceAffected = (files) =>
+  touches(
+    'tooling/gauntlet/codecs/',
+    'packages/platejs/package.json',
+    '.nvmrc'
+  )(files) ||
+  files.some(
+    (file) =>
+      !TEST.test(file) &&
+      (file.startsWith('packages/platejs/src/markdown/') ||
+        file.startsWith('packages/platejs/src/html/') ||
+        file.startsWith('packages/platejs/src/static/') ||
+        file.startsWith('packages/platejs/src/interchange/') ||
+        file.startsWith('packages/platejs/src/dom/') ||
+        file.startsWith('packages/platejs/src/migrations/') ||
+        file.startsWith('packages/platejs/src/subpaths/root/') ||
+        file === 'packages/platejs/src/core/transfer.ts' ||
+        /^packages\/platejs\/src\/features\/(?:basic|callout|column|date|dnd|field|footnote|layout|list|lock|math|media|mention|reference|table|toc|toggle)\//u.test(
+          file
+        ))
+  );
+
 export const steps = [
   {
     name: 'source-sprawl',
@@ -167,33 +189,30 @@ export const steps = [
     key: [],
   },
   {
+    name: 'codecs-gauntlet-quick',
+    land: true,
+    lane: 'packages',
+    light: true,
+    private: true,
+    quick: true,
+    cores: 4,
+    run: 'node tooling/gauntlet/codecs/run.mjs --quick',
+    fix: 'Fix the failing Markdown, HTML, or clipboard-trust codec regression and rerun node tooling/gauntlet/codecs/run.mjs --quick',
+    invariant:
+      'Deterministic pre-land codec canary: Plate Markdown, HTML, MDX, live, stream, save, and clipboard-trust codecs match independent CommonMark, GFM, remark, MDX, parse5, and security oracles.',
+    affected: codecsSourceAffected,
+  },
+  {
     name: 'codecs-gauntlet',
     lane: 'packages',
+    private: true,
     cores: 4,
     run: 'node tooling/gauntlet/codecs/run.mjs',
     fix: 'Fix the failing Markdown, HTML, or static codec suite and rerun node tooling/gauntlet/codecs/run.mjs',
     invariant:
       'Plate Markdown, HTML, and static codecs match independent CommonMark, GFM, remark, MDX, parse5, and platform URL parsers across spec, random round-trip, save, stream, live, security policy, and clipboard-trust suites.',
     affected: (files) =>
-      touches(
-        'tooling/gauntlet/codecs/',
-        'packages/platejs/package.json',
-        'content/docs/'
-      )(files) ||
-      files.some(
-        (file) =>
-          !TEST.test(file) &&
-          (file.startsWith('packages/platejs/src/markdown/') ||
-            file.startsWith('packages/platejs/src/html/') ||
-            file.startsWith('packages/platejs/src/static/') ||
-            file.startsWith('packages/platejs/src/interchange/') ||
-            file.startsWith('packages/platejs/src/dom/') ||
-            file.startsWith('packages/platejs/src/migrations/') ||
-            file.startsWith('packages/platejs/src/subpaths/root/') ||
-            /^packages\/platejs\/src\/features\/(?:dnd|field|lock|media|reference|table)\//u.test(
-              file
-            ))
-      ),
+      touches('content/docs/')(files) || codecsSourceAffected(files),
   },
   {
     name: 'ai-gauntlet',
