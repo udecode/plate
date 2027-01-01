@@ -8,10 +8,10 @@ function connected(editor: Editor): Link {
   if (!link) throw new Error('This editor has no SyncPlugin that is mounted');
   return link;
 }
-const withClient = (
+const withClient = async (
   editor: Editor,
   run: (client: Client) => void | Promise<void>
-): Promise<void> => connected(editor).client.then(run);
+): Promise<void> => run(await connected(editor).client);
 
 /** Returns the current synchronization connection, access, pending-edit, and peer state. */
 export const syncStatus = (editor: Editor): Readonly<SyncState> =>
