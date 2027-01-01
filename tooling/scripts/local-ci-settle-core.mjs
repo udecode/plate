@@ -52,6 +52,7 @@ const STEP_AREAS = {
   ...Object.fromEntries(
     TEST_SLOW_SHARDS.map((shard) => [shard.name, shard.areas])
   ),
+  'ws-db-gauntlet': ['packages/platejs', 'tooling/gauntlet'],
   www: ['apps/www'],
   'www-clipboard-browser': ['apps/www'],
   'www-editor-browser': ['apps/www'],

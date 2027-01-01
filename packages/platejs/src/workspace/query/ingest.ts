@@ -62,7 +62,7 @@ async function readKnownLabels(
 
 /** The records that replace those of the document, or undefined when they stay. */
 function readRecordSync({ document, recordSync }: WorkspaceQueryIngestDoc) {
-  if (recordSync === true) return document?.records;
+  if (recordSync === true) return document && (document.records ?? {});
   if (!isRecord(recordSync)) return undefined;
   if (recordSync.kind === 'clear') return {};
   return recordSync.kind === 'replace' ? (recordSync.records ?? {}) : undefined;

@@ -176,6 +176,41 @@ export function recordCellWrite(
 
 `coordinator.record(...)` returns the recorded entry ID synchronously and clears any pending redo stack. If `undo()` or `redo()` returns a `Promise`, concurrent `undo()` / `redo()` calls return `{ status: "busy" }` until the active step settles.
 
+When the server can still refuse an optimistic write, call `coordinator.reserve(scopeKey, requestId, options?)` before you send it. The write takes its place in the undo order synchronously, and the redo steps are kept until you settle it:
+
+```typescript
+import type { HistoryCoordinator } from 'platejs/history';
+
+export async function renameCard(
+  coordinator: HistoryCoordinator,
+  card: Readonly<{ id: string; before: string; after: string }>,
+  saveTitle: (id: string, title: string) => Promise<boolean>,
+  requestId = crypto.randomUUID()
+) {
+  const step = coordinator.reserve(card.id, requestId, {
+    label: 'Rename card',
+  });
+  const save = async (title: string) =>
+    (await saveTitle(card.id, title)) ? 'applied' : 'skipped';
+
+  try {
+    if ((await save(card.after)) === 'skipped') {
+      step.reject();
+      return step;
+    }
+    step.accept({
+      redo: () => save(card.after),
+      undo: () => save(card.before),
+    });
+  } catch {
+    step.unknown();
+  }
+  return step;
+}
+```
+
+`accept(...)` makes the step undoable and drops the kept redo steps. `reject()` removes the step and brings them back, unless another step was added in the meantime. `unknown()` is for a lost connection: it drops the redo steps and blocks undo at this step until a later `accept(...)` or `reject()` (keep the returned handle or pass the same `requestId` back to `coordinator.reserve(...)` on reconnect to settle it). An `undo()` that reaches a pending write waits for its answer for up to `timeoutMs` (default `10000`), then resolves to `{ status: "blocked", entry }`.
+
 ## Comments, authored changes, and previews
 
 ### Comments
@@ -315,7 +350,7 @@ export function useWorkspaceHistory({
 }
 ```
 
-`target` accepts any `GlobalHistoryTarget` (`{ canUndo?, canRedo?, undo, redo }`), including `HistoryCoordinator` and `WorkspaceUndoManager`.
+`target` accepts any `GlobalHistoryTarget` (`{ canUndo?, canRedo?, undo, redo }`), including a `HistoryCoordinator`.
 
 When a detached editor attached with `preserve: true` remounts, the coordinator restores its saved document history via `historyOf(editor)?.save()` and `historyOf(editor)?.restore(saved)` (recorded external actions stay scoped to the live coordinator). If the document changed incompatibly while unmounted so `restore(saved)` throws, the coordinator drops retained entries for that key.
 

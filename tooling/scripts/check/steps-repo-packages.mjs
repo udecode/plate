@@ -273,6 +273,37 @@ export const steps = [
     ignoredReads: ['packages/platejs/dist/'],
   },
   {
+    name: 'ws-db-gauntlet',
+    lane: 'packages',
+    cores: 4,
+    reads: ['packages/platejs/dist'],
+    private: true,
+    run: 'node tooling/gauntlet/workspace-database/bundles.mjs --strict && node tooling/gauntlet/workspace-database/contract/check.mjs && node tooling/gauntlet/workspace-database/run.mjs',
+    fix: 'Fix the failing Workspace or Database bundle budget, public type or law and rerun node tooling/gauntlet/workspace-database/bundles.mjs --strict && node tooling/gauntlet/workspace-database/contract/check.mjs && node tooling/gauntlet/workspace-database/run.mjs [script[:law,law]]. Add --write to the contract check after an intended change of the public names.',
+    invariant:
+      'Every Workspace and Database entry stays within its bundle budget, exports its listed names and compiles for strict TypeScript 5 and 7 apps. Views match a brute-force oracle with bounded work, moves undo next to peers, front matter and formulas stay exact, and sync, ZIP, query and redaction refuse what they must. Every planted fault makes its law fail.',
+    affected: (files) =>
+      touches(
+        'tooling/gauntlet/workspace-database/',
+        'tooling/scripts/consumer-bundle/freshness.mjs',
+        'tooling/scripts/vnext-esbuild.mjs',
+        'tooling/scripts/vnext-esbuild/',
+        'packages/platejs/package.json',
+        'packages/platejs/scripts/subpath-source-map.json'
+      )(files) ||
+      files.some(
+        (file) =>
+          !TEST.test(file) &&
+          (file.startsWith('packages/platejs/src/database/') ||
+            file.startsWith('packages/platejs/src/workspace/') ||
+            file.startsWith('packages/platejs/src/history/') ||
+            /^packages\/platejs\/src\/internal\/(?:edge-[a-z]+\/|engine-kit\/|(?:doc-source|exact-number|frontmatter-cst)\.ts$)/u.test(
+              file
+            ))
+      ),
+    ignoredReads: ['packages/platejs/dist/'],
+  },
+  {
     name: 'bench-targets',
     land: false,
     lane: 'non-gating',

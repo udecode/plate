@@ -9,7 +9,7 @@
     "subpaths": 20301,
     "surfaces": 39812,
     "sync-collab": 18747,
-    "workspace": 32023
+    "workspace": 23719
   },
   "numberedShardFiles": [],
   "oversizedFiles": [],
@@ -76,5 +76,5 @@
   },
   "schemaVersion": 2,
   "splitDomains": {},
-  "totalSrcLoc": 359552
+  "totalSrcLoc": 351838
 }
