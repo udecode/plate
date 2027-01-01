@@ -18,6 +18,7 @@ import path from 'node:path';
 
 import {
   isWatchedSourcePath,
+  SOURCE_WATCH_PREFIXES,
   tryDocCodeProgramDeltaHit,
   writeDocCodeProgramSnapshot,
 } from './doc-code-typecheck-delta.mjs';
@@ -32,15 +33,10 @@ export { tryDocCodeProgramDeltaHit, writeDocCodeProgramSnapshot };
 const CACHE_VERSION = 'v1';
 const MAX_PASS_ENTRIES = 64;
 
-const PASS_GIT_PATHS = [
-  'api/pro/registry',
-  'apps/www/src/components',
-  'apps/www/src/lib',
-  'apps/www/src/registry',
+export const PASS_GIT_PATHS = [
+  ...SOURCE_WATCH_PREFIXES.map((prefix) => prefix.replace(/\/$/u, '')),
   'apps/www/tsconfig.json',
-  'business/src/registry',
   'content/docs',
-  'packages/platejs/src',
   'skills/plate',
   AMBIENT_DECLS_PATH,
   'tooling/config/doc-code-external-modules.d.ts',

@@ -32,6 +32,7 @@ export const SOURCE_WATCH_PREFIXES = [
   'apps/www/src/lib/',
   'apps/www/src/registry/',
   'business/src/registry/',
+  'packages/cli/src/compiler/',
   'packages/platejs/src/',
 ];
 
