@@ -1,17 +1,52 @@
+const stripInlineLinks = (text: string) => {
+  const parts: string[] = [];
+  let cursor = 0;
+  let start = text.indexOf('[');
+
+  while (start !== -1) {
+    const labelEnd = text.indexOf(']', start + 1);
+
+    if (labelEnd === -1) break;
+
+    if (labelEnd === start + 1 || text[labelEnd + 1] !== '(') {
+      start = text.indexOf('[', labelEnd + 1);
+      continue;
+    }
+
+    const end = text.indexOf(')', labelEnd + 2);
+
+    if (end === -1) break;
+    if (end === labelEnd + 2) {
+      start = text.indexOf('[', end + 1);
+      continue;
+    }
+
+    parts.push(text.slice(cursor, start), text.slice(start + 1, labelEnd));
+    cursor = end + 1;
+    start = text.indexOf('[', cursor);
+  }
+
+  if (cursor === 0) return text;
+
+  parts.push(text.slice(cursor));
+
+  return parts.join('');
+};
+
 export const stripMarkdownBlocks = (text: string) => {
   let result = text;
 
   // Remove headers
-  result = result.replaceAll(/^#{1,6}\s+/gm, '');
+  result = result.replaceAll(/^#{1,6}[^\S\r\n]+/gm, '');
 
   // Remove blockquotes
-  result = result.replaceAll(/^\s*>\s?/gm, '');
+  result = result.replaceAll(/^[^\S\r\n]*>[^\S\r\n]?/gm, '');
 
   // Remove horizontal rules
-  result = result.replaceAll(/^([*_-]){3,}\s*$/gm, '');
+  result = result.replaceAll(/^([*_-]){3,}[^\S\r\n]*$/gm, '');
 
   // Remove list symbols
-  result = result.replaceAll(/^(\s*)([*+-]|\d+\.)\s/gm, '$1');
+  result = result.replaceAll(/^([^\S\r\n]*)([*+-]|\d+\.)[^\S\r\n]/gm, '$1');
 
   // Remove code blocks
   result = result.replaceAll(/^```[\S\s]*?^```/gm, '');
@@ -30,7 +65,7 @@ export const stripMarkdownInline = (text: string) => {
   result = result.replaceAll(/(\*|_)(.*?)\1/g, '$2');
 
   // Remove links
-  result = result.replaceAll(/\[([^\]]+)]\(([^)]+)\)/g, '$1');
+  result = stripInlineLinks(result);
 
   // Remove inline code
   result = result.replaceAll(/`(.+?)`/g, '$1');

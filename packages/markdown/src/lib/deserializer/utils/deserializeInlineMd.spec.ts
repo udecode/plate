@@ -17,4 +17,14 @@ describe('deserializeInlineMd', () => {
 
     expect(deserializeInlineMd(editor, '   ')).toEqual([{ text: '   ' }]);
   });
+
+  it('handles long leading whitespace without trailing whitespace', () => {
+    const editor = createTestEditor();
+    const spaces = ' '.repeat(50_000);
+
+    expect(deserializeInlineMd(editor, `${spaces}**bold**`)).toEqual([
+      { text: spaces },
+      { bold: true, text: 'bold' },
+    ]);
+  });
 });
