@@ -301,13 +301,6 @@ export function textblockOf(reader: Reader, key: NodeKey): Block | null {
   const block = elementAt(state, key);
   return block && isTextblock(state, block.node.type) ? block : null;
 }
-/**
- * The blocks of text of the whole document or of a root. It visits all of them, so nothing that runs for each edit
- * should call it. `firstBlock` and `lastBlock` read one end, `blocksIn` reads a range, and `visitBlocks` goes through one
- * without a list.
- */
-export const allBlocks = (reader: Reader, root?: string): readonly Block[] =>
-  blocksIn(reader, wholeOf(stateOf(reader), root));
 
 /** The text of a node, of a range, or of the block with the selection. Blocks are lines. */
 export function textOf(reader: Reader, target?: NodeKey | Span): string {

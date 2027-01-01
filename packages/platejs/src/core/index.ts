@@ -192,7 +192,6 @@ export {
 } from './plugins';
 export { compileProgram } from './program';
 export {
-  allBlocks,
   blockOf,
   blocksIn,
   byId,
