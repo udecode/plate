@@ -177,6 +177,7 @@ export const PLATEJS_TEST_SHARDS = Object.freeze([
       'labs-doc-audio',
       'labs-emailpress',
       'labs-format-blocks',
+      'labs-lint',
       'labs-reference',
       'labs-smart-chip',
       'labs-template',
