@@ -846,6 +846,7 @@
     "workspace-multibuffer-plate",
     "workspace-optimistic-document-store",
     "workspace-persisted-document-cohorts-plate",
+    "workspace-query-empty-snapshot-clear",
     "workspace-save-queue-history-version-controllers",
     "workspace-share-qr-search-controllers",
     "workspace-sidebar-flat-tree-controller",
