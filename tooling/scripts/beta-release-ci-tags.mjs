@@ -11,13 +11,15 @@ import {
   resolveReleaseMode,
 } from './beta-release-ci-plan.mjs';
 import {
-  BETA,
   checkNpmPackagePublished,
   checkNpmPublished,
   fetchNext,
+  isChannelVersion,
   makeRunner,
   PACKAGE,
   publishedFacts,
+  RELEASE_BRANCH,
+  RELEASE_CHANNEL,
   REPO,
   tagOf,
   versionAt,
@@ -25,7 +27,12 @@ import {
 
 const BATCH_OBJECT_HEADER = /^[0-9a-f]{40,64} (\S+) (\d+)$/u;
 
-const resolveBetaVersionCommit = (runner, { repo = REPO, version }) => {
+const resolveBetaVersionCommit = (
+  runner,
+  { branch = RELEASE_BRANCH, repo = REPO, version }
+) => {
+  const versionBranch = `changeset-release/${branch}`;
+  const originRef = `origin/${branch}`;
   const versionAtSafe = (ref) => {
     try {
       return versionAt(runner, ref);
@@ -58,7 +65,7 @@ const resolveBetaVersionCommit = (runner, { repo = REPO, version }) => {
       '--format=%H',
       '-S',
       version,
-      'origin/next',
+      originRef,
       '--',
       `packages/${PACKAGE}/package.json`,
     ]) ??
@@ -68,14 +75,14 @@ const resolveBetaVersionCommit = (runner, { repo = REPO, version }) => {
       '--format=%H',
       '-S',
       version,
-      'origin/next',
+      originRef,
       '--',
       `packages/${PACKAGE}/package.json`,
     ]);
 
   if (!introSha) {
     throw new Error(
-      `Could not find commit introducing ${tagOf(version)} on origin/next.`
+      `Could not find commit introducing ${tagOf(version)} on ${originRef}.`
     );
   }
 
@@ -86,6 +93,7 @@ const resolveBetaVersionCommit = (runner, { repo = REPO, version }) => {
       headSha: introSha,
       repo,
       version,
+      versionBranch,
     }),
   };
 };
@@ -169,7 +177,7 @@ const readChangelogsBatch = (runner, targetSha, sortedPackages) => {
 
 const buildFinalizeReleaseNotes = (
   runner,
-  { packages, releaseMode, targetSha, version }
+  { channel = RELEASE_CHANNEL, packages, releaseMode, targetSha, version }
 ) => {
   const sortedPackages = [...packages].toSorted((a, b) => a.localeCompare(b));
   const changelogs = readChangelogsBatch(runner, targetSha, sortedPackages);
@@ -184,11 +192,14 @@ const buildFinalizeReleaseNotes = (
     lines.push(section || `Published \`${pkg}@${version}\`.`);
     lines.push('');
   }
-  lines.push(`<!-- beta-release:${releaseMode} -->`);
+  const marker = channel === 'beta' ? 'beta-release' : 'plate-release';
+  lines.push(`<!-- ${marker}:${releaseMode} -->`);
   return `${lines.join('\n')}\n`;
 };
 
 export function finalizeBetaTags({
+  branch = undefined,
+  channel = undefined,
   dryRun = false,
   env = process.env,
   now = new Date(),
@@ -196,11 +207,19 @@ export function finalizeBetaTags({
   runner = makeRunner(),
   version: explicitVersion,
 } = {}) {
-  fetchNext(runner);
+  const resolvedBranch = branch || env.GITHUB_REF_NAME || RELEASE_BRANCH;
+  const resolvedChannel =
+    channel ||
+    env.PLATE_RELEASE_CHANNEL ||
+    (resolvedBranch === 'main' ? 'latest' : RELEASE_CHANNEL);
+  fetchNext(runner, resolvedBranch);
   const facts = publishedFacts(runner);
-  const version = explicitVersion || facts['dist-tags']?.beta || '';
-  if (!BETA.test(version)) {
-    throw new Error(`Expected a beta version to finalize, got "${version}".`);
+  const version =
+    explicitVersion || facts['dist-tags']?.[resolvedChannel] || '';
+  if (!isChannelVersion(version, resolvedChannel)) {
+    throw new Error(
+      `Expected a ${resolvedChannel === 'beta' ? 'beta' : 'stable'} version to finalize, got "${version}".`
+    );
   }
   if (explicitVersion && !checkNpmPublished(runner, version).published) {
     throw new Error(
@@ -209,6 +228,7 @@ export function finalizeBetaTags({
   }
   const publishedAt = facts.time?.[version] ?? null;
   const { releaseMode, targetSha } = resolveBetaVersionCommit(runner, {
+    branch: resolvedBranch,
     repo,
     version,
   });
@@ -261,8 +281,12 @@ export function finalizeBetaTags({
   let releaseCreated = false;
   if (!releaseExisted && !dryRun) {
     const releaseDate = (publishedAt || now.toISOString()).slice(0, 10);
-    const title = `${releaseTag} (${releaseDate})`;
+    const title =
+      resolvedChannel === 'beta'
+        ? `${releaseTag} (${releaseDate})`
+        : releaseTag;
     const notes = buildFinalizeReleaseNotes(runner, {
+      channel: resolvedChannel,
       packages: fixedPackages,
       releaseMode,
       targetSha,
@@ -273,6 +297,10 @@ export function finalizeBetaTags({
       `beta-finalize-notes-${version}.md`
     );
     writeFileSync(notesFile, notes);
+    const pageFlags =
+      resolvedChannel === 'beta'
+        ? ['--prerelease', '--latest=false']
+        : ['--latest'];
     runner.out('gh', [
       'release',
       'create',
@@ -285,8 +313,7 @@ export function finalizeBetaTags({
       notesFile,
       '--target',
       targetSha,
-      '--prerelease',
-      '--latest=false',
+      ...pageFlags,
     ]);
     releaseCreated = true;
   }

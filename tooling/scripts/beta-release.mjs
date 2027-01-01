@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import {
   hasCommitsAhead,
   isPrPinnedToGreen,
+  majorChangesetsAt,
   primeReleaseBlobs,
   unreleasedChangesetsAt,
   versionAt,
@@ -25,10 +26,15 @@ import {
   fetchTag,
   GREEN_REF,
   greenTipMarker,
+  isChannelVersion,
   LEGACY_GREEN_REF,
   makeRunner,
   PACKAGE,
+  PRO_GREEN_REF,
+  RELEASE_BRANCH,
+  RELEASE_CHANNEL,
   REPO,
+  STABLE,
   syncOriginRefs,
   tagOf,
   tagRef,
@@ -46,16 +52,22 @@ export {
   GREEN_REF,
   greenTipMarker,
   hasCommitsAhead,
+  isChannelVersion,
   isPrPinnedToGreen,
   LEGACY_GREEN_REF,
+  majorChangesetsAt,
   makeRunner,
   missingTagStatus,
   PACKAGE,
   primeReleaseBlobs,
+  PRO_GREEN_REF,
   published,
   publishedFacts,
+  RELEASE_BRANCH,
+  RELEASE_CHANNEL,
   releaseDue,
   REPO,
+  STABLE,
   syncOriginRefs,
   tagOf,
   tagRef,
@@ -82,7 +94,7 @@ const usage = (message, error = console.error) => {
   return 2;
 };
 
-const dispatchReleaseWorkflow = (runner, mode) =>
+const dispatchReleaseWorkflow = (runner, mode, branch = RELEASE_BRANCH) =>
   runner.out('gh', [
     'workflow',
     'run',
@@ -90,7 +102,7 @@ const dispatchReleaseWorkflow = (runner, mode) =>
     '--repo',
     REPO,
     '--ref',
-    'next',
+    branch,
     '-f',
     `mode=${mode}`,
   ]);
@@ -207,7 +219,7 @@ const trigger = (
   }
   const { green, nextSha } = syncOriginRefs(runner);
   if (!green || (green !== nextSha && runner.contains(green, nextSha) !== 0)) {
-    error(`origin has no ${GREEN_REF} commit on next to release.`);
+    error(`origin has no ${GREEN_REF} commit on ${RELEASE_BRANCH} to release.`);
     return 1;
   }
   if (dry) {

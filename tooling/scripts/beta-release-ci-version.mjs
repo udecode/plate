@@ -27,6 +27,8 @@ import {
   hasCommitsAhead,
   makeRunner,
   PACKAGE,
+  RELEASE_BRANCH,
+  RELEASE_CHANNEL,
   REPO,
   tagOf,
   unreleasedChangesetsAt,
@@ -87,6 +89,11 @@ export function runBetaVersion({
   runner = makeRunner(),
 } = {}) {
   const repo = env.GITHUB_REPOSITORY || REPO;
+  const branch = env.GITHUB_REF_NAME || RELEASE_BRANCH;
+  const channel =
+    env.PLATE_RELEASE_CHANNEL ||
+    (branch === 'main' ? 'latest' : RELEASE_CHANNEL);
+  const versionBranch = `changeset-release/${branch}`;
   const token = env.GH_TOKEN || env.GITHUB_TOKEN || '';
   const currentHead =
     runner.revParseCommit('HEAD') ?? runner.git('rev-parse', 'HEAD');
@@ -118,14 +125,15 @@ export function runBetaVersion({
       setOutputs({ headSha: '', pullRequestNumber: '' }, env.GITHUB_OUTPUT);
       return 0;
     }
+    const syntheticPrefix = channel === 'beta' ? 'beta' : 'release';
     const syntheticPath = join(
       runner.cwd,
       '.changeset',
-      `beta-${targetSha.slice(0, 10)}.md`
+      `${syntheticPrefix}-${targetSha.slice(0, 10)}.md`
     );
     writeFileSync(
       syntheticPath,
-      `---\n'${PACKAGE}': patch\n---\n\nShip [every change on \`next\` since \`${publishedVersion}\`](https://github.com/${repo}/compare/${tagOf(publishedVersion)}...${targetSha}).\n`
+      `---\n'${PACKAGE}': patch\n---\n\nShip [every change on \`${branch}\` since \`${publishedVersion}\`](https://github.com/${repo}/compare/${tagOf(publishedVersion)}...${targetSha}).\n`
     );
     console.info(
       `Added ${syntheticPath} for green tip ${targetSha.slice(0, 10)}.`
@@ -152,7 +160,7 @@ export function runBetaVersion({
     ])
   );
 
-  runner.git('checkout', '-B', VERSION_BRANCH);
+  runner.git('checkout', '-B', versionBranch);
   const versionEnv =
     !env.GITHUB_TOKEN && token ? { ...env, GITHUB_TOKEN: token } : env;
   const versioned = runStreaming('pnpm', ['ci:version'], {
@@ -187,32 +195,31 @@ export function runBetaVersion({
     changedPackages.find((pkg) => pkg.name === PACKAGE)?.version ??
     changedPackages[0].version;
 
+  const prTitle =
+    channel === 'beta'
+      ? '[Release] Version packages (beta)'
+      : '[Release] Version packages';
   configureBotGitUser(runner);
   runner.git('add', '-A');
-  runner.git(
-    'commit',
-    '-m',
-    '[Release] Version packages (beta)',
-    '-m',
-    `Green-Tip: ${targetSha}`
-  );
+  runner.git('commit', '-m', prTitle, '-m', `Green-Tip: ${targetSha}`);
   runner.git(
     'push',
     '--force',
     remoteUrl(repo, token),
-    `HEAD:${VERSION_BRANCH}`
+    `HEAD:${versionBranch}`
   );
 
-  const prTitle = '[Release] Version packages (beta)';
   const prBody = buildVersionPrBody({
+    branch,
     changedPackages: changedPackages.filter((pkg) => !pkg.private),
+    channel,
     greenSha: targetSha,
     version: nextVersion,
   });
   const bodyFile = join(env.RUNNER_TEMP || '/tmp', 'beta-version-pr-body.md');
   writeFileSync(bodyFile, prBody);
 
-  const existingPr = versionPr(runner, repo);
+  const existingPr = versionPr(runner, repo, { branch, versionBranch });
   let prNumber;
   if (existingPr) {
     prNumber = String(existingPr.number);
@@ -234,9 +241,9 @@ export function runBetaVersion({
         'POST',
         `repos/${repo}/pulls`,
         '-f',
-        'base=next',
+        `base=${branch}`,
         '-f',
-        `head=${VERSION_BRANCH}`,
+        `head=${versionBranch}`,
         '-f',
         `title=${prTitle}`,
         '-F',
@@ -260,7 +267,10 @@ export function runBetaVersion({
   return 0;
 }
 
-const findMergedVersionPrNumber = (runner, { publishCommitSha, repo }) => {
+const findMergedVersionPrNumber = (
+  runner,
+  { publishCommitSha, repo, versionBranch = VERSION_BRANCH }
+) => {
   if (!publishCommitSha) return null;
   const result = runner.sh('gh', [
     'api',
@@ -273,9 +283,9 @@ const findMergedVersionPrNumber = (runner, { publishCommitSha, repo }) => {
     const match =
       list.find(
         (pr) =>
-          pr?.head?.ref === VERSION_BRANCH &&
+          pr?.head?.ref === versionBranch &&
           pr?.merge_commit_sha === publishCommitSha
-      ) ?? list.find((pr) => pr?.head?.ref === VERSION_BRANCH);
+      ) ?? list.find((pr) => pr?.head?.ref === versionBranch);
     return Number.isInteger(match?.number) ? match.number : null;
   } catch {
     return null;
@@ -287,6 +297,8 @@ export function runBetaSyncReleaseIndex({
   runner = makeRunner(),
 } = {}) {
   const repo = env.GITHUB_REPOSITORY || REPO;
+  const branch = env.GITHUB_REF_NAME || RELEASE_BRANCH;
+  const versionBranch = `changeset-release/${branch}`;
   const token = env.GH_TOKEN || env.GITHUB_TOKEN || '';
   const remote = remoteUrl(repo, token);
   const publishCommitSha = env.PUBLISH_COMMIT_SHA || env.GITHUB_SHA || '';
@@ -294,6 +306,7 @@ export function runBetaSyncReleaseIndex({
   const prNumber = findMergedVersionPrNumber(runner, {
     publishCommitSha,
     repo,
+    versionBranch,
   });
   const syncArgs = prNumber
     ? ['--pr', String(prNumber), '--from', 'v49']
@@ -316,14 +329,16 @@ export function runBetaSyncReleaseIndex({
   const worktreeBase = mkdtempSync(
     join(env.RUNNER_TEMP || tmpdir(), 'beta-release-index-')
   );
-  const worktreeDir = join(worktreeBase, 'next');
+  const worktreeDir = join(worktreeBase, branch);
+  const branchHeadRef = `refs/heads/${branch}`;
+  const branchRemoteRef = `refs/remotes/origin/${branch}`;
 
   try {
     runner.git(
       'fetch',
       '--quiet',
       remote,
-      '+refs/heads/next:refs/remotes/origin/next'
+      `+${branchHeadRef}:${branchRemoteRef}`
     );
     runner.git(
       'worktree',
@@ -331,7 +346,7 @@ export function runBetaSyncReleaseIndex({
       '--quiet',
       '--detach',
       worktreeDir,
-      'refs/remotes/origin/next'
+      branchRemoteRef
     );
 
     let lastPushError = '';
@@ -341,7 +356,7 @@ export function runBetaSyncReleaseIndex({
           'fetch',
           '--quiet',
           remote,
-          '+refs/heads/next:refs/remotes/origin/next'
+          `+${branchHeadRef}:${branchRemoteRef}`
         );
         runner.git(
           '-C',
@@ -349,7 +364,7 @@ export function runBetaSyncReleaseIndex({
           'reset',
           '--hard',
           '--quiet',
-          'refs/remotes/origin/next'
+          branchRemoteRef
         );
       }
 
@@ -401,11 +416,11 @@ export function runBetaSyncReleaseIndex({
         worktreeDir,
         'push',
         remote,
-        'HEAD:refs/heads/next',
+        `HEAD:${branchHeadRef}`,
       ]);
       if (pushed.status === 0) {
         console.info(
-          `Synced ${RELEASE_INDEX_PATH} on next${version ? ` for v${version}` : ''}.`
+          `Synced ${RELEASE_INDEX_PATH} on ${branch}${version ? ` for v${version}` : ''}.`
         );
         return 0;
       }
@@ -413,7 +428,7 @@ export function runBetaSyncReleaseIndex({
     }
 
     throw new Error(
-      `Failed to push ${RELEASE_INDEX_PATH} to next after ${SYNC_RELEASE_INDEX_ATTEMPTS} attempts: ${lastPushError}`
+      `Failed to push ${RELEASE_INDEX_PATH} to ${branch} after ${SYNC_RELEASE_INDEX_ATTEMPTS} attempts: ${lastPushError}`
     );
   } finally {
     runner.sh('git', ['worktree', 'remove', '--force', worktreeDir]);
@@ -425,11 +440,19 @@ export function runBetaPublish({
   env = process.env,
   runner = makeRunner(),
 } = {}) {
+  const branch = env.GITHUB_REF_NAME || RELEASE_BRANCH;
+  const channel =
+    env.PLATE_RELEASE_CHANNEL ||
+    (branch === 'main' ? 'latest' : RELEASE_CHANNEL);
   configureBotGitUser(runner);
   ensureNpmAuth(env);
   const result = runStreaming('pnpm', ['ci:release'], {
     cwd: runner.cwd,
-    env: { ...env, PLATE_RELEASE_CHANNEL: 'beta' },
+    env: {
+      ...env,
+      ...(channel === 'latest' ? { NPM_CONFIG_TAG: 'latest' } : {}),
+      PLATE_RELEASE_CHANNEL: channel,
+    },
     runner,
   });
   const packages = parsePublishedTags(result.stdout ?? '');

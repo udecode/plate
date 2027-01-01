@@ -1,23 +1,25 @@
 import {
   isPrPinnedToGreen,
+  majorChangesetsAt,
   primeReleaseBlobs,
   unreleasedChangesetsAt,
   versionAt,
 } from './beta-release-blobs.mjs';
 import {
-  BETA,
+  isChannelVersion,
   makeRunner,
   PACKAGE,
+  RELEASE_BRANCH,
+  RELEASE_CHANNEL,
   REPO,
   syncOriginRefs,
   tagOf,
-  VERSION_BRANCH,
 } from './beta-release-git.mjs';
 
 const AUTO_RELEASE_COOLDOWN_MS = 60 * 60_000;
 const PUBLISH_TAG_GRACE_MS = 30 * 60_000;
-const BETA_RELEASE_AUTO_RE = /<!--\s*beta-release:auto\s*-->/u;
-const BETA_RELEASE_MANUAL_RE = /<!--\s*beta-release:manual\s*-->/u;
+const BETA_RELEASE_AUTO_RE = /<!--\s*(?:beta|plate)-release:auto\s*-->/u;
+const BETA_RELEASE_MANUAL_RE = /<!--\s*(?:beta|plate)-release:manual\s*-->/u;
 
 const onNpm = (runner, version) =>
   runner.sh('npm', ['view', tagOf(version), 'version']).stdout.trim() ===
@@ -47,9 +49,9 @@ export const publishedFacts = (runner) =>
     runner.out('npm', ['view', PACKAGE, 'dist-tags', 'time', '--json'])
   );
 
-export const published = (runner) => {
+export const published = (runner, channel = RELEASE_CHANNEL) => {
   const facts = publishedFacts(runner);
-  const version = facts['dist-tags'].beta;
+  const version = facts['dist-tags'][channel];
   return { at: facts.time?.[version], version };
 };
 
@@ -81,12 +83,19 @@ export const missingTagStatus = (beta, now = new Date()) => {
   };
 };
 
-export const versionPr = (runner, repo = REPO) => {
+export const versionPr = (
+  runner,
+  repo = REPO,
+  {
+    branch = RELEASE_BRANCH,
+    versionBranch = `changeset-release/${branch}`,
+  } = {}
+) => {
   const [owner] = repo.split('/');
   const pulls = JSON.parse(
     runner.out('gh', [
       'api',
-      `repos/${repo}/pulls?state=open&base=next&head=${encodeURIComponent(`${owner}:${VERSION_BRANCH}`)}`,
+      `repos/${repo}/pulls?state=open&base=${branch}&head=${encodeURIComponent(`${owner}:${versionBranch}`)}`,
     ])
   );
   const pr = Array.isArray(pulls) ? pulls[0] : null;
@@ -99,12 +108,14 @@ export const versionPr = (runner, repo = REPO) => {
   };
 };
 
-const findLatestBetaRelease = (releases) => {
-  const betas = (Array.isArray(releases) ? releases : [])
+const findLatestBetaRelease = (releases, channel = RELEASE_CHANNEL) => {
+  const isBeta = channel === 'beta';
+  const matched = (Array.isArray(releases) ? releases : [])
     .filter((release) => {
-      if (!release || release.draft || !release.prerelease) return false;
+      if (!release || release.draft) return false;
+      if (isBeta ? !release.prerelease : release.prerelease) return false;
       const version = String(release.tag_name ?? '').replace(/^v/u, '');
-      return BETA.test(version);
+      return isChannelVersion(version, channel);
     })
     .map((release) => {
       const body = release.body ?? '';
@@ -121,14 +132,14 @@ const findLatestBetaRelease = (releases) => {
     })
     .filter((release) => Number.isFinite(Date.parse(release.at ?? '')))
     .toSorted((a, b) => Date.parse(b.at) - Date.parse(a.at));
-  return betas[0] ?? null;
+  return matched[0] ?? null;
 };
 
-const latestBetaRelease = (runner, repo = REPO) => {
+const latestBetaRelease = (runner, repo = REPO, channel = RELEASE_CHANNEL) => {
   const releases = JSON.parse(
     runner.out('gh', ['api', `repos/${repo}/releases?per_page=100`])
   );
-  return findLatestBetaRelease(releases);
+  return findLatestBetaRelease(releases, channel);
 };
 
 const resolveLastRelease = (ghRelease, npmBeta) => {
@@ -148,7 +159,9 @@ const resolveLastRelease = (ghRelease, npmBeta) => {
 
 export function releaseDue({
   beta: preBeta = null,
+  branch = RELEASE_BRANCH,
   changesets: preChangesets = null,
+  channel = RELEASE_CHANNEL,
   nextVersion: preNextVersion = null,
   now = new Date(),
   pr: prePr = undefined,
@@ -157,17 +170,28 @@ export function releaseDue({
   runner = makeRunner(),
   synced: preSynced = null,
 } = {}) {
-  const beta = preBeta ?? published(runner);
-  const pr = prePr !== undefined ? prePr : versionPr(runner, repo);
+  const versionBranch = `changeset-release/${branch}`;
+  const label = channel === 'beta' ? 'beta' : 'stable release';
+  const beta = preBeta ?? published(runner, channel);
+  const pr =
+    prePr !== undefined
+      ? prePr
+      : versionPr(runner, repo, { branch, versionBranch });
   const synced =
     preSynced && preSynced.tagVersion === beta.version
       ? preSynced
       : syncOriginRefs(runner, {
+          branch,
+          channel,
           includeVersionBranch: Boolean(pr?.headRefOid),
           tagVersion: beta.version,
+          versionBranch,
         });
   const { green, hasTag, nextSha } = synced;
-  const lastRelease = resolveLastRelease(latestBetaRelease(runner, repo), beta);
+  const lastRelease = resolveLastRelease(
+    latestBetaRelease(runner, repo, channel),
+    beta
+  );
   const prSummary = pr
     ? { headRefOid: pr.headRefOid, number: pr.number, url: pr.url }
     : null;
@@ -175,6 +199,7 @@ export function releaseDue({
     changesets: [],
     green,
     lastRelease,
+    majorChangesets: [],
     pr: prSummary,
     prPinnedToGreen: false,
     published: beta,
@@ -201,7 +226,21 @@ export function releaseDue({
     return {
       ...facts,
       due: false,
-      why: `${tagOf(nextVersion)} is already on next and waiting for npm`,
+      why: `${tagOf(nextVersion)} is already on ${branch} and waiting for npm`,
+    };
+  }
+  if (synced.missingProGreen) {
+    return {
+      ...facts,
+      due: false,
+      why: 'Local CI has not recorded a green pro/template commit yet',
+    };
+  }
+  if (synced.proGreenDiverged) {
+    return {
+      ...facts,
+      due: false,
+      why: 'Local CI packages and pro green commits diverged; waiting for aligned green run',
     };
   }
   if (!green) {
@@ -215,7 +254,7 @@ export function releaseDue({
     return {
       ...facts,
       due: false,
-      why: `Local CI green commit ${green.slice(0, 10)} is not on next`,
+      why: `Local CI green commit ${green.slice(0, 10)} is not on ${branch}`,
     };
   }
   const greenVersion =
@@ -237,13 +276,23 @@ export function releaseDue({
       ? prePrPinnedToGreen
       : isPrPinnedToGreen(runner, pr, green, {
           hasVersionBranch: synced.hasVersionBranch,
+          versionBranch,
         });
-  const detailed = { ...facts, changesets, prPinnedToGreen };
+  const majorChangesets =
+    channel === 'latest' ? majorChangesetsAt(runner, green, changesets) : [];
+  const detailed = { ...facts, changesets, majorChangesets, prPinnedToGreen };
   if (changesets.length === 0) {
     return {
       ...detailed,
       due: false,
       why: `green tip ${green.slice(0, 10)} has no unreleased changesets ahead of ${tagOf(beta.version)}`,
+    };
+  }
+  if (majorChangesets.length > 0) {
+    return {
+      ...detailed,
+      due: false,
+      why: `green tip ${green.slice(0, 10)} contains major changeset(s) (${majorChangesets.join(', ')}); auto-release skips major bumps (release manually)`,
     };
   }
   const cooldownMinutes = Math.round(AUTO_RELEASE_COOLDOWN_MS / 60_000);
@@ -254,7 +303,7 @@ export function releaseDue({
     return {
       ...detailed,
       due: false,
-      why: `last beta ${tagOf(lastRelease.version)} (${lastRelease.mode}) went out at ${lastRelease.at}, within ${cooldownMinutes}m cooldown`,
+      why: `last ${label} ${tagOf(lastRelease.version)} (${lastRelease.mode}) went out at ${lastRelease.at}, within ${cooldownMinutes}m cooldown`,
     };
   }
   return {
@@ -262,7 +311,7 @@ export function releaseDue({
     due: true,
     reason: 'changesets',
     why: lastRelease
-      ? `last beta ${tagOf(lastRelease.version)} (${lastRelease.mode}) went out at ${lastRelease.at}, and green tip ${green.slice(0, 10)} has ${changesets.length} unreleased changeset(s)`
-      : `no prior beta recorded yet, and green tip ${green.slice(0, 10)} has ${changesets.length} unreleased changeset(s)`,
+      ? `last ${label} ${tagOf(lastRelease.version)} (${lastRelease.mode}) went out at ${lastRelease.at}, and green tip ${green.slice(0, 10)} has ${changesets.length} unreleased changeset(s)`
+      : `no prior ${label} recorded yet, and green tip ${green.slice(0, 10)} has ${changesets.length} unreleased changeset(s)`,
   };
 }

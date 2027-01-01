@@ -172,6 +172,55 @@ export const unreleasedChangesetsAt = (
     .toSorted();
 };
 
+const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u;
+const MAJOR_BUMP_LINE_RE =
+  /^\s*['"]?[^:'"\s][^:'"]*['"]?\s*:\s*major\s*(?:#.*)?$/imu;
+
+const hasMajorBumpFrontmatter = (text) => {
+  const match = FRONTMATTER_RE.exec(String(text ?? ''));
+  return Boolean(match && MAJOR_BUMP_LINE_RE.test(match[1]));
+};
+
+export const majorChangesetsAt = (runner, ref, changesets) => {
+  if (!ref || !Array.isArray(changesets) || changesets.length === 0) return [];
+  const majors = [];
+  if (runner.cwd && changesets.length > 1) {
+    const specs = changesets.map((name) => `${ref}:.changeset/${name}`);
+    const res = spawnSync('git', ['cat-file', '--batch'], {
+      cwd: runner.cwd,
+      encoding: null,
+      input: `${specs.join('\n')}\n`,
+      maxBuffer: 16 << 20,
+    });
+    if (res.status === 0 && Buffer.isBuffer(res.stdout)) {
+      const buf = res.stdout;
+      let offset = 0;
+      for (const name of changesets) {
+        const nl = buf.indexOf(0x0a, offset);
+        if (nl === -1) break;
+        const header = buf.subarray(offset, nl).toString('utf-8');
+        offset = nl + 1;
+        const match = BATCH_OBJECT_HEADER.exec(header);
+        if (!match) continue;
+        const size = Number(match[2]);
+        if (match[1] === 'blob') {
+          const text = buf.subarray(offset, offset + size).toString('utf-8');
+          if (hasMajorBumpFrontmatter(text)) majors.push(name);
+        }
+        offset += size + 1;
+      }
+      return majors.toSorted((a, b) => a.localeCompare(b));
+    }
+  }
+  for (const name of changesets) {
+    const show = runner.sh('git', ['show', `${ref}:.changeset/${name}`]);
+    if (show.status === 0 && hasMajorBumpFrontmatter(show.stdout)) {
+      majors.push(name);
+    }
+  }
+  return majors.toSorted((a, b) => a.localeCompare(b));
+};
+
 export const hasCommitsAhead = (runner, ref, publishedVersion) => {
   const result = runner.sh('git', [
     'rev-list',
@@ -201,14 +250,14 @@ export const isPrPinnedToGreen = (
   runner,
   pr,
   green,
-  { hasVersionBranch } = {}
+  { hasVersionBranch, versionBranch = VERSION_BRANCH } = {}
 ) => {
   if (!pr?.headRefOid || !green) return false;
   const marker = GREEN_TIP_MARKER_RE.exec(pr.body ?? '');
   if (marker && marker[1] !== green) return false;
   let info = singleParentOf(runner, pr.headRefOid);
   if (!info.found && hasVersionBranch !== false) {
-    runner.sh('git', ['fetch', '--quiet', 'origin', VERSION_BRANCH]);
+    runner.sh('git', ['fetch', '--quiet', 'origin', versionBranch]);
     info = singleParentOf(runner, pr.headRefOid);
   }
   return info.found && info.parent === green;

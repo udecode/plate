@@ -7,10 +7,17 @@ import { readRefFs, resolveGitCommonDirFs } from './private-files.mjs';
 
 export const REPO = 'udecode/plate';
 export const PACKAGE = 'platejs';
-export const VERSION_BRANCH = 'changeset-release/next';
+export const RELEASE_BRANCH = 'next';
+export const RELEASE_CHANNEL = 'beta';
+export const VERSION_BRANCH = `changeset-release/${RELEASE_BRANCH}`;
 export const GREEN_REF = GREEN_LANE_REFS.packages;
+export const PRO_GREEN_REF = GREEN_LANE_REFS.pro;
 export { LEGACY_GREEN_REF };
 export const BETA = /^\d+\.\d+\.\d+-beta\.\d+$/u;
+export const STABLE = /^\d+\.\d+\.\d+$/u;
+export const isChannelVersion = (version, channel = RELEASE_CHANNEL) =>
+  typeof version === 'string' &&
+  (channel === 'beta' ? BETA.test(version) : STABLE.test(version));
 export const VERSION_AT_SHA_RE = /^[0-9a-f]{40}$/u;
 
 const containsTrueCache = new Set();
@@ -101,9 +108,9 @@ export const fetchTag = (runner, version) =>
     `+${tagRef(version)}:${tagRef(version)}`,
   ]).status === 0;
 
-export const fetchNext = (runner) => {
-  runner.git('fetch', '--quiet', 'origin', 'next');
-  return runner.git('rev-parse', 'origin/next');
+export const fetchNext = (runner, branch = RELEASE_BRANCH) => {
+  runner.git('fetch', '--quiet', 'origin', branch);
+  return runner.git('rev-parse', `origin/${branch}`);
 };
 
 export const fetchGreenRef = (runner) => {
@@ -123,12 +130,26 @@ export const fetchGreenRef = (runner) => {
 
 export function syncOriginRefs(
   runner,
-  { includeVersionBranch = false, tagVersion = null } = {}
+  {
+    branch = RELEASE_BRANCH,
+    channel = RELEASE_CHANNEL,
+    includeVersionBranch = false,
+    tagVersion = null,
+    versionBranch = `changeset-release/${branch}`,
+  } = {}
 ) {
-  const remoteRefs = ['refs/heads/next', GREEN_REF, LEGACY_GREEN_REF];
+  const branchHeadRef = `refs/heads/${branch}`;
+  const branchRemoteRef = `refs/remotes/origin/${branch}`;
+  const requireProGreen = channel === 'latest';
+  const remoteRefs = [
+    branchHeadRef,
+    GREEN_REF,
+    LEGACY_GREEN_REF,
+    ...(requireProGreen ? [PRO_GREEN_REF] : []),
+  ];
   const expectedTagRef = tagVersion ? tagRef(tagVersion) : null;
   if (expectedTagRef) remoteRefs.push(expectedTagRef);
-  const versionBranchRef = `refs/heads/${VERSION_BRANCH}`;
+  const versionBranchRef = `refs/heads/${versionBranch}`;
   if (includeVersionBranch) remoteRefs.push(versionBranchRef);
 
   const lsRes = runner.sh('git', ['ls-remote', 'origin', ...remoteRefs]);
@@ -149,15 +170,17 @@ export function syncOriginRefs(
     : remote.has(LEGACY_GREEN_REF)
       ? LEGACY_GREEN_REF
       : null;
+  const hasProGreen = requireProGreen && remote.has(PRO_GREEN_REF);
 
   const desired = [
-    ['refs/heads/next', 'refs/remotes/origin/next'],
+    [branchHeadRef, branchRemoteRef],
     ...(chosenGreenRef ? [[chosenGreenRef, chosenGreenRef]] : []),
+    ...(hasProGreen ? [[PRO_GREEN_REF, PRO_GREEN_REF]] : []),
     ...(expectedTagRef && remote.has(expectedTagRef)
       ? [[expectedTagRef, expectedTagRef]]
       : []),
     ...(includeVersionBranch && remote.has(versionBranchRef)
-      ? [[versionBranchRef, `refs/remotes/origin/${VERSION_BRANCH}`]]
+      ? [[versionBranchRef, `refs/remotes/origin/${versionBranch}`]]
       : []),
   ];
 
@@ -211,11 +234,11 @@ export function syncOriginRefs(
     runner.git('fetch', '--quiet', 'origin', ...refspecs);
   }
 
-  const nextOid = remote.get('refs/heads/next') ?? null;
+  const nextOid = remote.get(branchHeadRef) ?? null;
   const nextSha =
     nextOid && VERSION_AT_SHA_RE.test(nextOid)
       ? nextOid
-      : runner.git('rev-parse', 'origin/next');
+      : runner.git('rev-parse', `origin/${branch}`);
 
   let green = null;
   if (chosenGreenRef) {
@@ -226,13 +249,40 @@ export function syncOriginRefs(
         : runner.revParseCommit(chosenGreenRef);
   }
 
+  let proGreen = null;
+  let missingProGreen = false;
+  let proGreenDiverged = false;
+  if (requireProGreen) {
+    if (hasProGreen) {
+      const proOid = remote.get(PRO_GREEN_REF);
+      proGreen =
+        proOid && VERSION_AT_SHA_RE.test(proOid)
+          ? proOid
+          : runner.revParseCommit(PRO_GREEN_REF);
+    }
+    if (!proGreen) {
+      missingProGreen = true;
+      green = null;
+    } else if (green && green !== proGreen) {
+      if (runner.contains(proGreen, green) === 0) {
+        green = proGreen;
+      } else if (runner.contains(green, proGreen) !== 0) {
+        proGreenDiverged = true;
+        green = null;
+      }
+    }
+  }
+
   return {
     green,
     hasTag: Boolean(expectedTagRef && remote.has(expectedTagRef)),
     hasVersionBranch: includeVersionBranch
       ? remote.has(versionBranchRef)
       : undefined,
+    missingProGreen,
     nextSha,
+    proGreen,
+    proGreenDiverged,
     tagSha: expectedTagRef ? (remote.get(expectedTagRef) ?? null) : null,
     tagVersion,
   };

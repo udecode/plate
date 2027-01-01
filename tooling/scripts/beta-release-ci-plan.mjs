@@ -14,6 +14,8 @@ import {
   PACKAGE,
   primeReleaseBlobs,
   publishedFacts,
+  RELEASE_BRANCH,
+  RELEASE_CHANNEL,
   releaseDue,
   REPO,
   syncOriginRefs,
@@ -24,7 +26,8 @@ import {
   versionPr,
 } from './beta-release.mjs';
 
-const BETA_RELEASE_TRAILER_RE = /^Beta-Release:\s*(auto|manual)\s*$/imu;
+const BETA_RELEASE_TRAILER_RE =
+  /^(?:Beta-Release|Release-Mode):\s*(auto|manual)\s*$/imu;
 const RELEASE_TYPE_HEADING_RE =
   /^###\s+(Major|Minor|Patch) Changes[^\S\r\n]*$/gm;
 const NEXT_VERSION_HEADING_RE = /^##\s+/m;
@@ -77,26 +80,41 @@ export function extractChangelogSection(changelog, version) {
     .join('\n\n');
 }
 
-export function buildVersionPrBody({ changedPackages, greenSha, version }) {
+export function buildVersionPrBody({
+  branch = RELEASE_BRANCH,
+  changedPackages,
+  channel = RELEASE_CHANNEL,
+  greenSha,
+  version,
+}) {
   const sections = changedPackages
     .map((pkg) => {
       const header = `## ${pkg.name}@${pkg.version}`;
       return pkg.content ? `${header}\n\n${pkg.content}` : header;
     })
     .join('\n\n');
-  const preamble = [
-    `This PR was opened by the beta release workflow pinned to Local CI green commit \`${greenSha}\`. Merging this PR publishes \`${tagOf(version)}\` from that green commit so newer commits on \`next\` never sneak in untested.`,
-    '',
-    '⚠️⚠️⚠️⚠️⚠️⚠️',
-    '',
-    '`next` is currently in **pre mode** so this branch has prereleases rather than normal releases. If you want to exit prereleases, run `changeset pre exit` on `next`.',
-    '',
-    '⚠️⚠️⚠️⚠️⚠️⚠️',
-    '',
-    greenTipMarker(greenSha),
-    '',
-    '# Releases',
-  ].join('\n');
+  const preamble =
+    channel === 'beta'
+      ? [
+          `This PR was opened by the beta release workflow pinned to Local CI green commit \`${greenSha}\`. Merging this PR publishes \`${tagOf(version)}\` from that green commit so newer commits on \`${branch}\` never sneak in untested.`,
+          '',
+          '⚠️⚠️⚠️⚠️⚠️⚠️',
+          '',
+          `\`${branch}\` is currently in **pre mode** so this branch has prereleases rather than normal releases. If you want to exit prereleases, run \`changeset pre exit\` on \`${branch}\`.`,
+          '',
+          '⚠️⚠️⚠️⚠️⚠️⚠️',
+          '',
+          greenTipMarker(greenSha),
+          '',
+          '# Releases',
+        ].join('\n')
+      : [
+          `This PR was opened by the release workflow pinned to Local CI green commit \`${greenSha}\`. Merging this PR publishes \`${tagOf(version)}\` from that green commit so newer commits on \`${branch}\` never sneak in untested.`,
+          '',
+          greenTipMarker(greenSha),
+          '',
+          '# Releases',
+        ].join('\n');
   const fullBody = `${preamble}\n${sections}\n`;
 
   if (fullBody.length <= MAX_PR_BODY_LENGTH) return fullBody;
@@ -152,7 +170,7 @@ const parseReleaseModeFromMessage = (message) => {
 
 export function resolvePublishTarget(
   runner,
-  { headSha, repo = REPO, version }
+  { headSha, repo = REPO, version, versionBranch = VERSION_BRANCH }
 ) {
   const secondParent = runner.revParseCommit(`${headSha}^2`);
   if (secondParent && versionAt(runner, secondParent) === version) {
@@ -166,7 +184,7 @@ export function resolvePublishTarget(
     try {
       const pulls = JSON.parse(pullsResult.stdout);
       const releasePr = (Array.isArray(pulls) ? pulls : []).find(
-        (pr) => pr?.head?.ref === VERSION_BRANCH && pr?.head?.sha
+        (pr) => pr?.head?.ref === versionBranch && pr?.head?.sha
       );
       if (releasePr) {
         const ref = `refs/remotes/origin/pr-${releasePr.number}`;
@@ -219,6 +237,11 @@ export function planBetaRelease({
   const eventName = env.GITHUB_EVENT_NAME || 'push';
   const inputMode = env.INPUT_MODE || '';
   const repo = env.GITHUB_REPOSITORY || REPO;
+  const branch = env.GITHUB_REF_NAME || RELEASE_BRANCH;
+  const channel =
+    env.PLATE_RELEASE_CHANNEL ||
+    (branch === 'main' ? 'latest' : RELEASE_CHANNEL);
+  const versionBranch = `changeset-release/${branch}`;
   const headSha = env.GITHUB_SHA || runner.git('rev-parse', 'HEAD');
   const nextVersion = versionAt(runner, headSha);
   const npmState = checkNpmPublished(runner, nextVersion);
@@ -229,7 +252,7 @@ export function planBetaRelease({
         action: 'noop',
         auto_merge: 'false',
         published_version: '',
-        reason: `${tagOf(nextVersion)} is already on next and waiting for npm`,
+        reason: `${tagOf(nextVersion)} is already on ${branch} and waiting for npm`,
         release_mode: 'manual',
         target_sha: '',
       };
@@ -238,6 +261,7 @@ export function planBetaRelease({
       headSha,
       repo,
       version: nextVersion,
+      versionBranch,
     });
     const releaseMode = resolveReleaseMode(runner, {
       headSha,
@@ -255,10 +279,13 @@ export function planBetaRelease({
   }
 
   const publishedVersion = nextVersion;
-  const pr = versionPr(runner, repo);
+  const pr = versionPr(runner, repo, { branch, versionBranch });
   const synced = syncOriginRefs(runner, {
+    branch,
+    channel,
     includeVersionBranch: Boolean(pr?.headRefOid),
     tagVersion: publishedVersion,
+    versionBranch,
   });
   if (!synced.hasTag) {
     let publishedAt = null;
@@ -287,6 +314,27 @@ export function planBetaRelease({
   }
 
   const { green, nextSha } = synced;
+  if (synced.missingProGreen) {
+    return {
+      action: 'noop',
+      auto_merge: 'false',
+      published_version: publishedVersion,
+      reason: 'Local CI has not recorded a green pro/template commit yet',
+      release_mode: 'manual',
+      target_sha: '',
+    };
+  }
+  if (synced.proGreenDiverged) {
+    return {
+      action: 'noop',
+      auto_merge: 'false',
+      published_version: publishedVersion,
+      reason:
+        'Local CI packages and pro green commits diverged; waiting for aligned green run',
+      release_mode: 'manual',
+      target_sha: '',
+    };
+  }
   if (!green) {
     return {
       action: 'noop',
@@ -302,7 +350,7 @@ export function planBetaRelease({
       action: 'noop',
       auto_merge: 'false',
       published_version: publishedVersion,
-      reason: `green commit ${green.slice(0, 10)} is not an ancestor of next`,
+      reason: `green commit ${green.slice(0, 10)} is not an ancestor of ${branch}`,
       release_mode: 'manual',
       target_sha: '',
     };
@@ -332,6 +380,7 @@ export function planBetaRelease({
         : 'sync';
   const prPinned = isPrPinnedToGreen(runner, pr, green, {
     hasVersionBranch: synced.hasVersionBranch,
+    versionBranch,
   });
   const changesets = unreleasedChangesetsAt(runner, green, publishedVersion, {
     tagSha: synced.tagSha,
@@ -344,7 +393,9 @@ export function planBetaRelease({
 
   if (requestedMode === 'auto') {
     const decision = releaseDue({
+      branch,
       changesets,
+      channel,
       nextVersion,
       now,
       pr,
@@ -401,7 +452,7 @@ export function planBetaRelease({
       allow_synthetic: 'true',
       auto_merge: 'true',
       published_version: publishedVersion,
-      reason: `manual beta release from green tip ${green.slice(0, 10)}`,
+      reason: `manual ${channel === 'beta' ? 'beta' : 'stable'} release from green tip ${green.slice(0, 10)}`,
       release_mode: 'manual',
       target_sha: green,
     };
