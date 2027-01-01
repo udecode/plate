@@ -1,6 +1,7 @@
 export {
   HOME_USERS,
   HOME_DOCS_TITLE,
+  HOME_DOCS_RETENTION_PROPOSAL,
   homeDocsValue,
   HOME_DOCS_THREAD,
   homeDocsComments,

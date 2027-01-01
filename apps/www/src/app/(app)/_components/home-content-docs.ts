@@ -30,14 +30,21 @@ export const HOME_USERS: Readonly<Record<string, UserProfile>> = {
   user: { id: 'user', name: 'You' },
 };
 
-const RETENTION_AT = 1_796_810_400_000;
-const RETENTION_CHANGE = '5d0c1f0e-7a52-4a0b-9d5e-3f1c8a2b6e10';
-const RETENTION_KEY = `["${RETENTION_CHANGE}",${RETENTION_AT}]`;
 const RETENTION_REASON = 'Matches Halcyon DPA §4.2: 30-day purge cap.';
+const RETENTION_LEAD =
+  'Customer contracts stay in-region and never train shared models. Prompt and completion logs are retained for ';
+const RETENTION_OLD = '90\u00A0days';
+const RETENTION_NEW = '30\u00A0days';
+const RETENTION_TAIL = ', then purged from primary and backup stores.';
 
-const aiEdit = (kind: 'delete' | 'insert') => [
-  { at: RETENTION_AT, author: 'ai', change: RETENTION_CHANGE, kind },
-];
+export const HOME_DOCS_RETENTION_PROPOSAL = {
+  authorId: 'ai',
+  blockIndex: 2,
+  newText: RETENTION_NEW,
+  offset: RETENTION_LEAD.length,
+  oldText: RETENTION_OLD,
+  reason: RETENTION_REASON,
+} as const;
 
 const REVIEW_LEAD = 'Every AI edit lands as a tracked suggestion. ';
 const REVIEW_QUOTE = 'A named reviewer';
@@ -82,11 +89,8 @@ export const homeDocsValue: DocumentJSON = {
     {
       children: [
         {
-          text: 'Customer contracts stay in-region and never train shared models. Prompt and completion logs are retained for ',
+          text: `${RETENTION_LEAD}${RETENTION_OLD}${RETENTION_TAIL}`,
         },
-        { authored: aiEdit('delete'), text: '90\u00A0days' },
-        { authored: aiEdit('insert'), text: '30\u00A0days' },
-        { text: ', then purged from primary and backup stores.' },
       ],
       id: 'lr.retention',
       type: 'paragraph',
@@ -165,27 +169,6 @@ export const homeDocsValue: DocumentJSON = {
     },
     { children: [{ text: '' }], id: 'lr.tail', type: 'paragraph' },
   ],
-  records: {
-    'authored-events': {
-      [RETENTION_KEY]: {
-        at: RETENTION_AT,
-        author: 'ai',
-        change: RETENTION_CHANGE,
-        clock: 1,
-        lamport: 1,
-        scope: '9324kfrlvspa',
-        vv: { '9324kfrlvspa': 1 },
-      },
-    },
-    'authored-meta': {
-      [RETENTION_KEY]: {
-        at: RETENTION_AT,
-        author: 'ai',
-        change: RETENTION_CHANGE,
-        data: { reason: RETENTION_REASON },
-      },
-    },
-  },
 };
 
 export const HOME_DOCS_THREAD = 'reviewer';

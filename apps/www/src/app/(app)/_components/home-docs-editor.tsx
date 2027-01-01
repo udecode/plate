@@ -1,21 +1,65 @@
 'use client';
 
-import { definePlugin, hasPlugin, lifecycleFacet, provide } from 'platejs';
+import {
+  definePlugin,
+  deleteRange,
+  type Editor,
+  hasPlugin,
+  insertText,
+  lifecycleFacet,
+  provide,
+  span,
+} from 'platejs';
+import {
+  authoredChanges,
+  AuthoredPlugin,
+  authoredPropose,
+} from 'platejs/authored';
 import { LintPlugin, lintRun } from 'platejs/labs/lint';
 
 import { cn } from '@/lib/utils';
 import { RichTextEditor } from '@/registry/blocks/editor-ai/components/editor/rich-text-editor';
 import { LintKit } from '@/registry/components/editor/lint';
 
-import { HOME_USERS, homeDocsComments, homeDocsValue } from './home-content';
+import {
+  HOME_DOCS_RETENTION_PROPOSAL,
+  HOME_USERS,
+  homeDocsComments,
+  homeDocsValue,
+} from './home-content';
 import { HOME_DOCS_LINT_RULES } from './home-docs-lint-rules';
 import { MayaPresence } from './home-docs-presence';
 
-const HomeDocsLintRunPlugin = definePlugin({
+export function seedHomeDocsSuggestion(editor: Editor) {
+  if (!hasPlugin(editor, 'authored')) return;
+  const { authorId, blockIndex, newText, offset, oldText, reason } =
+    HOME_DOCS_RETENTION_PROPOSAL;
+  const at = editor.doc.point([blockIndex, 0], 0);
+  if (
+    !at ||
+    authoredChanges(editor).some((change) => change.data?.reason === reason)
+  ) {
+    return;
+  }
+  const from = at.pos + offset;
+  authoredPropose(
+    editor,
+    (tx) => {
+      insertText(tx, newText, span(from + oldText.length));
+      deleteRange(tx, span(from, from + oldText.length));
+    },
+    {
+      data: { authorId, reason },
+    }
+  );
+}
+
+const HomeDocsInitPlugin = definePlugin({
   build: () => [
     provide(lifecycleFacet, {
-      key: 'home_docs_lint_run',
+      key: 'home_docs_init',
       mount: ({ editor }) => {
+        seedHomeDocsSuggestion(editor);
         if (hasPlugin(editor, LintPlugin)) {
           lintRun(editor, HOME_DOCS_LINT_RULES);
         }
@@ -23,10 +67,14 @@ const HomeDocsLintRunPlugin = definePlugin({
       },
     }),
   ],
-  key: 'home_docs_lint_run',
+  key: 'home_docs_init',
 });
 
-const HOME_DOCS_PLUGINS = [...LintKit, HomeDocsLintRunPlugin] as const;
+const HOME_DOCS_PLUGINS = [
+  AuthoredPlugin.configure({ insertAfterDelete: true }),
+  ...LintKit,
+  HomeDocsInitPlugin,
+] as const;
 
 /**
  * The one live editor on the home page. `compact` is the bento tile: no fixed
