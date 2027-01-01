@@ -301,9 +301,8 @@ export function isWritable(
 export function markdownOf(editor: Editor, nodes: Rows): string {
   const [port] = facet(editor, markdownReadFacet);
   if (!port) return stripHiddenFormat(nodes.map(flat).join('\n\n'));
-  // An empty paragraph is written as a space that takes no room.
+  // Keep &#x20; intact so CommonMark round-trips edge spaces and Copilot decodes them after trimEnd.
   return stripHiddenFormat(port.encode(editor, nodes))
-    .replaceAll('&#x20;', ' ')
     .replace(/^\u200B$/gm, '')
     .trimEnd();
 }
