@@ -780,6 +780,7 @@
     "slot-components-and-page-overlays",
     "sota-ai-zero-bridge-cutover",
     "sota-perf-w0-kernel-scaling",
+    "sota-perf-w2-streaming-html",
     "sota-real-pagination-r3-engine",
     "sota-wave0-decouple-core-hosts",
     "sota-wave1a-engine-selectors-commands",
