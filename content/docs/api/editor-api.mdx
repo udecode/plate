@@ -29,9 +29,10 @@ Pass `editor`, `editor.state`, or a transaction `tx` to pure read functions from
 ```typescript
 import {
   type Editor,
-  allBlocks,
   blockOf,
+  blocksIn,
   ends,
+  firstBlock,
   isCollapsed,
   marksAt,
   rangeOf,
@@ -44,10 +45,11 @@ export function inspectEditor(editor: Editor) {
   const selection = selectionOf(editor);
   const range = rangeOf(selection);
   const block = blockOf(editor);
+  const first = firstBlock(editor);
   const collapsed = range ? isCollapsed(range) : false;
   const marks = range ? marksAt(editor.state, range.focus) : {};
   const text = block ? textOf(editor, block.key) : "";
-  const blocks = allBlocks(editor);
+  const blocks = blocksIn(editor);
   const json = valueOf(editor);
 
   return {
@@ -55,6 +57,7 @@ export function inspectEditor(editor: Editor) {
     blocks,
     collapsed,
     edges: range ? ends(range) : null,
+    first,
     json,
     marks,
     selection,
@@ -71,8 +74,10 @@ export function inspectEditor(editor: Editor) {
 | `selectionOf(reader)` | Read the active `Selection \| null`. |
 | `rangeOf(selection)` | Extract the primary text `Span \| null`. |
 | `blockOf(reader, at?)` | Resolve the text block at the selection focus, a `Point`, or a `NodeKey`. |
-| `blocksIn(reader, range?)` | List text blocks covered by `range` or the current selection. |
-| `allBlocks(reader, root?)` | List all text blocks in the document or a named root. |
+| `firstBlock(reader, root?)` | Read the first text block in the document or a named root, stopping at the first match or returning `null`. |
+| `lastBlock(reader, root?)` | Read the last text block in the document or a named root, stopping at the last match or returning `null`. |
+| `blocksIn(reader, range?)` | List text blocks covered by `range` or the current selection. Pass `span(0, editor.doc.size(root), root)` for a full root. |
+| `visitBlocks(reader, range, fn)` | Visit text blocks in an explicit `Span` without allocating a list; return `false` to stop early. |
 | `elementOf(reader, key)` | Resolve a `Block` by `NodeKey`. |
 | `nodeOf(reader, key)` | Read the `NodeJSON` for a `NodeKey`, or `null`. |
 | `byId(reader, id, root?)` | Find the `NodeKey` of an element with matching `id`. |

@@ -1,0 +1,57 @@
+---
+title: 序列化
+description: 通过按页增量缓存将 Plate 文档序列化为 JSON 字符串。
+---
+
+保存或传输 JSON 文本时，请从 `platejs/serialize` 导入 `serializeJson`，不要反复调用 `JSON.stringify(valueOf(editor))`。
+
+```typescript
+import { type Editor, hasEdits } from "platejs";
+import { serializeJson } from "platejs/serialize";
+
+export function watchSerializedDraft(
+  editor: Editor,
+  onSave: (json: string) => void
+) {
+  return editor.subscribe((receipt) => {
+    if (!hasEdits(receipt)) return;
+    onSave(serializeJson(editor));
+  });
+}
+```
+
+## API
+
+#### `serializeJson(reader: Reader, part?: 'document' | 'children') => string`
+
+返回与 `valueOf(reader)` 对应的 JSON 字符串；当 `part` 为 `'children'` 时仅返回其 `children` 数组。
+
+| 参数 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `reader` | `Reader` | 必填 | `Editor`、`EditorState` 或 `Transaction`。 |
+| `part` | `'document' \| 'children'` | `'document'` | 传 `'document'` 输出完整 `DocumentJSON`，传 `'children'` 仅输出 `value.children`。 |
+
+```typescript
+import { createEditor, ParagraphPlugin } from "platejs";
+import { serializeJson } from "platejs/serialize";
+
+const editor = createEditor({
+  initialValue: [{ type: "paragraph", children: [{ text: "Draft" }] }],
+  plugins: [ParagraphPlugin],
+});
+
+const documentJson = serializeJson(editor);
+const childrenJson = serializeJson(editor, "children");
+```
+
+## 增量缓存
+
+`serializeJson` 的输出与 `JSON.stringify(valueOf(reader))`（或 `'children'` 下的 `JSON.stringify(valueOf(reader).children)`）完全一致，但避免在每次保存时重新序列化整篇文档：
+
+- **按页树缓存：** 主 `children` 树中未修改且符合条件的页面（单个叶子不超过 32,768 个 UTF-16 码元）在编辑间保留已序列化的 JSON 字符串；超过该上限的大叶子以及 `children` 之外的顶层字段（例如命名 `roots`、`meta`、`records`）会在新的文档快照上重新序列化，同时保证输出与 `JSON.stringify(valueOf(reader))` 完全一致。
+- **快照复用：** 编辑器宿主会为当前 `valueOf(reader)` 快照缓存最近一次的 `children` 与 `document` 字符串；在快照未变化时重复调用会直接返回缓存结果。
+- **插件导出贡献：** 当插件通过 `core.exportValue` 修改导出的 `DocumentJSON` 时，`serializeJson` 会回退到 `JSON.stringify`，确保自定义导出结果准确。
+
+## 导出
+
+<ApiReference entrypoint="platejs/serialize" symbols={['serializeJson']} />

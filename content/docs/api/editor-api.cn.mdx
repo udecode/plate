@@ -22,7 +22,7 @@ const isInline = editor.state.schema.isInline(element);
 
 | 辅助函数组 | 用途 |
 | --- | --- |
-| `elementOf`、`blockOf`、`blockOf`、`allBlocks`、`elementOf` | 遍历、定位和检查文档节点。 |
+| `elementOf`、`blockOf`、`firstBlock`、`lastBlock`、`blocksIn`、`visitBlocks` | 遍历、定位和检查文档节点。 |
 | `point`、`point`、`samePoint`、`point` | 解析和比较点。 |
 | `span` | 构造和投影范围。 |
 | `selectionOf`、`isCollapsed`、`isCollapsed` | 检查当前选区或指定目标。 |
@@ -93,35 +93,41 @@ indentIncrease(editor); // 缩进 footer 中选中的块
 
 ## 节点匹配
 
-节点查询使用 `type` 进行结构选择，并使用可选的 `match` 谓词添加条件。
+遍历任意容器或元素节点使用 `editor.doc.nodes(span)`，读取文本块使用 `blockOf`、`blocksIn` 与 `visitBlocks`。
 
 ```ts
-const callout = allBlocks(editor).find((b) => Boolean(b)) /*
-  type: "callout",
-});
+import { blockOf, blocksIn, isElementNode, span } from 'platejs';
 
-const structural = allBlocks(editor) /*
-  type: ["table", "table_cell"],
-});
+const fullSpan = span(0, editor.doc.size());
+const nodes = [...editor.doc.nodes(fullSpan)];
+
+const callout = nodes.find(
+  ([, , node]) => isElementNode(node) && node.type === 'callout'
+);
+
+const structural = nodes.filter(
+  ([, , node]) =>
+    isElementNode(node) &&
+    (node.type === 'table' || node.type === 'tableCell')
+);
 
 const currentBlock = blockOf(editor);
-const selectedBlocks = allBlocks(editor);
+const selectedBlocks = blocksIn(editor);
 ```
 
-数组选择任一列出的类型。计算策略和 TypeScript 类型缩窄使用谓词。
-`blockOf(editor, options?)` 读取最近的 schema 块。`allBlocks(editor, options?)` 读取
-所有相关 schema 块，并默认使用当前选区，包括精确节点选区。
+`blockOf(editor, at?)` 读取单个文本块，`firstBlock` / `lastBlock` 遇到文档或命名 root 中首个或最后一个文本块即停止，没有时返回 `null`。`blocksIn(editor, range?)` 读取选区或显式 `Span` 内的所有文本块，按需流式遍历则使用 `visitBlocks(editor, span(...), fn)`。
 
-某个能力把节点留在文档中却不算作内容时，例如待定建议删除的文本，
-`isElementNode(node)` 对它返回 `false`。没有这样的能力时，每个节点都是内容。
-根据元素子节点推导值的代码跳过这些节点，并仍然按每个子节点的真实路径写入：
+更新容器节点属性时，先通过 `tx.state.doc.nodes(...)` 定位目标元素节点，再按节点的 `NodeKey` 调用 `setProps`：
 
 ```ts
+import { isElementNode, setProps, span } from 'platejs';
+
 editor.update((tx) => {
-  allBlocks(tx).forEach((column, index) => {
-    if (!isElementNode(column.node)) return;
-    setProps(tx, { width: 1 }, { at: [...groupPath, index] });
-  });
+  for (const [key, , node] of tx.state.doc.nodes(span(0, tx.state.doc.size()))) {
+    if (isElementNode(node) && node.type === 'column') {
+      setProps(tx, key, { width: 1 });
+    }
+  }
 });
 ```
 

@@ -231,7 +231,14 @@ update, check the batch with `admit`, insert the drafts it returns, then name
 each file's draft with `fill`:
 
 ```ts
-import { allBlocks, insertBlocks, point, type Editor } from 'platejs';
+import {
+  insertBlocks,
+  isElementNode,
+  point,
+  span,
+  type Editor,
+  type NodeKey,
+} from 'platejs';
 import { uploadAdmit } from 'platejs/upload';
 
 export function insertImageCards(editor: Editor, files: FileList | File[]) {
@@ -240,15 +247,23 @@ export function insertImageCards(editor: Editor, files: FileList | File[]) {
 
     if (!batch || 'failure' in batch) return;
 
+    const draftType = batch.drafts[0]?.type;
+    if (!draftType) return;
+
+    const beforeSize = tx.state.doc.size();
     insertBlocks(
       tx,
       batch.drafts.map((draft) => ({ children: [draft], type: 'card' })),
       point(0)
     );
-    const blocks = allBlocks(tx);
-    batch.fill(
-      batch.drafts.flatMap((_draft, index) => blocks[index]?.key ?? [])
-    );
+    const insertedSpan = span(0, tx.state.doc.size() - beforeSize);
+    const keys: NodeKey[] = [];
+    for (const [key, , node] of tx.state.doc.nodes(insertedSpan)) {
+      if (isElementNode(node) && node.type === draftType) {
+        keys.push(key);
+      }
+    }
+    batch.fill(keys);
   });
 }
 ```

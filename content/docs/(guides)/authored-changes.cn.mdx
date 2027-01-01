@@ -261,7 +261,7 @@ for (const part of details?.parts ?? []) {
 审阅卡片把同一作者的相邻待处理 change 归为一组，例如一个删除和替换它的插入：
 
 ```tsx
-import { allBlocks } from "platejs";
+import { firstBlock } from "platejs";
 import {
   authoredAccept,
   authoredChange,
@@ -271,7 +271,7 @@ import {
 
 const allCards = authoredChanges(editor);
 const aliceCards = authoredChanges(editor, { author: "alice" });
-const firstKey = allBlocks(editor)[0]?.key;
+const firstKey = firstBlock(editor)?.key;
 const [card] = firstKey ? authoredReviewOf(editor, firstKey) : [];
 
 if (card) {

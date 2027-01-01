@@ -46,7 +46,7 @@ const editor = createEditor({
 获取元素的 `NodeKey`，然后传入本次操作的样式：
 
 ```tsx title="flash-first-block.tsx" showLineNumbers
-import { allBlocks, hasPlugin } from 'platejs';
+import { firstBlock, hasPlugin } from 'platejs';
 import {
   NavigationFeedbackPlugin,
   navigationFeedbackFlashTarget,
@@ -62,7 +62,7 @@ export function FlashFirstBlock() {
       onClick={() => {
         if (!hasPlugin(editor, NavigationFeedbackPlugin)) return;
 
-        const key = allBlocks(editor)[0]?.key;
+        const key = firstBlock(editor)?.key;
         if (!key) return;
 
         navigationFeedbackFlashTarget(editor, {

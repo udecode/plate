@@ -180,7 +180,14 @@ export function manageUploads(
 `submit` 把草稿作为块插入。如果容器要把每个草稿包在自己的元素中，例如图库卡片或白板的[图片图形](/cn/docs/board#图片文件)，就由容器自己插入草稿。在同一次更新中，先用 `admit` 检查批次，插入它返回的草稿，再用 `fill` 指明每个文件的草稿：
 
 ```ts
-import { allBlocks, insertBlocks, point, type Editor } from 'platejs';
+import {
+  insertBlocks,
+  isElementNode,
+  point,
+  span,
+  type Editor,
+  type NodeKey,
+} from 'platejs';
 import { uploadAdmit } from 'platejs/upload';
 
 export function insertImageCards(editor: Editor, files: FileList | File[]) {
@@ -189,15 +196,23 @@ export function insertImageCards(editor: Editor, files: FileList | File[]) {
 
     if (!batch || 'failure' in batch) return;
 
+    const draftType = batch.drafts[0]?.type;
+    if (!draftType) return;
+
+    const beforeSize = tx.state.doc.size();
     insertBlocks(
       tx,
       batch.drafts.map((draft) => ({ children: [draft], type: 'card' })),
       point(0)
     );
-    const blocks = allBlocks(tx);
-    batch.fill(
-      batch.drafts.flatMap((_draft, index) => blocks[index]?.key ?? [])
-    );
+    const insertedSpan = span(0, tx.state.doc.size() - beforeSize);
+    const keys: NodeKey[] = [];
+    for (const [key, , node] of tx.state.doc.nodes(insertedSpan)) {
+      if (isElementNode(node) && node.type === draftType) {
+        keys.push(key);
+      }
+    }
+    batch.fill(keys);
   });
 }
 ```

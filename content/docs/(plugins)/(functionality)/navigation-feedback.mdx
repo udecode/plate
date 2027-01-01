@@ -42,7 +42,7 @@ The default duration is `1600` milliseconds. Pass `NavigationFeedbackPlugin.conf
 Call `navigationFeedbackFlashTarget(editor, options)` from `platejs/react` on the mounted editor returned by `useEditor()`. Resolve an element's `NodeKey` in that view and pass the presentation for this action:
 
 ```tsx title="flash-first-block.tsx" showLineNumbers
-import { allBlocks, hasPlugin } from 'platejs';
+import { firstBlock, hasPlugin } from 'platejs';
 import {
   NavigationFeedbackPlugin,
   navigationFeedbackFlashTarget,
@@ -58,7 +58,7 @@ export function FlashFirstBlock() {
       onClick={() => {
         if (!hasPlugin(editor, NavigationFeedbackPlugin)) return;
 
-        const key = allBlocks(editor)[0]?.key;
+        const key = firstBlock(editor)?.key;
         if (!key) return;
 
         navigationFeedbackFlashTarget(editor, {

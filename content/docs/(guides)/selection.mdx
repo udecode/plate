@@ -72,9 +72,9 @@ without a node selection. An object selection holds exactly one selectable eleme
 whose schema marks it `object` or `atom`.
 
 ```tsx
-import { allBlocks, select, selectionOf } from 'platejs';
+import { firstBlock, select, selectionOf } from 'platejs';
 
-const firstKey = allBlocks(editor)[0]?.key;
+const firstKey = firstBlock(editor)?.key;
 
 if (firstKey) {
   editor.update((tx) => {

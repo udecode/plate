@@ -14,7 +14,7 @@ Docs: `dist/docs/plugin.md`, `plugin-methods.md`, `plugin-components.md`, `api/r
 
 - **Define:** `definePlugin({ key, options?, requires?, build })` returning `schemaContribution` / `nodeSchema` / `markSchema` / `propertySchema`, `override(Command, ({ tx, input, next }) => ...)` (e.g. `InsertBreak`, `InsertText`, `Delete`, `InsertSlice`, `defineCommand(name, (tx, input) => ...)`), `keymap(key, { action: { keys: 'mod+shift+k', handler: ({ editor }) => ... } })` (fail-closed; `readOnly: true` only on viewer-safe handlers), `htmlRule`/`markdownRule`/`docxRule`, `provide(pluginStoreFacet, ...)`.
 - **Configure:** single terminal `.configure({ ... })` (non-chainable; no `.extend()`). Register React views directly in `plugins` via `nodeView(...)`, `widgetView(...)`, and `slotView(...)` (`platejs/react`).
-- **Read & mutate:** `editor.update((tx) => ...)` with verbs/commands (`insertText`, `setBlock`, `setProps`, `toggleMark`, `tx.run(Cmd, input)`). Headless reads: `valueOf`, `allBlocks`, `blockOf`, `blocksIn`, `selectionOf`, `hasPlugin`, `pluginOptions`, `getPluginStore`.
+- **Read & mutate:** `editor.update((tx) => ...)` with verbs/commands (`insertText`, `setBlock`, `setProps`, `toggleMark`, `tx.run(Cmd, input)`). Headless reads: `valueOf`, `firstBlock`, `lastBlock`, `blockOf`, `blocksIn`, `visitBlocks`, `selectionOf`, `hasPlugin`, `pluginOptions`, `getPluginStore`.
 
 ## React subscription discipline (`platejs/react`)
 

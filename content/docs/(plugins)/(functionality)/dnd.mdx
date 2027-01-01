@@ -195,10 +195,10 @@ function moveBlockAfter(sourceKey: NodeKey, targetKey: NodeKey) {
 Use `dndStartDrag` and `dndDropBlock` from `platejs/dnd` to drive programmatic drag-and-drop moves:
 
 ```tsx
-import { allBlocks } from 'platejs';
+import { blocksIn, span } from 'platejs';
 import { dndDropBlock, dndStartDrag } from 'platejs/dnd';
 
-const [first, second] = allBlocks(editor);
+const [first, second] = blocksIn(editor, span(0, editor.doc.size()));
 if (first && second) {
   dndStartDrag(editor, first.key);
   dndDropBlock(editor, second.key);

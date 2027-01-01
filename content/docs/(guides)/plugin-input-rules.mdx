@@ -305,17 +305,10 @@ export const ImmediateCodeBlockPlugin = CodeBlockPlugin.configure({
 If you need to suppress code blocks inside a specific context, pass `enabled`:
 
 ```tsx
-import {
-  CodeBlockRules,
-  type Editor,
-  isElementNode,
-  allBlocks,
-} from 'platejs';
+import { CodeBlockRules, type Editor, findAbove } from 'platejs';
 
 const isInsideSomeCustomContainer = (editor: Editor) =>
-  allBlocks(editor).some(
-    (entry) => isElementNode(entry.node) && entry.node.type === 'customContainer'
-  );
+  findAbove(editor, 'customContainer') !== null;
 
 const codeBlockRule = CodeBlockRules.markdown({
   on: 'space',
@@ -528,17 +521,10 @@ instance.
 The same pattern works for `enabled`. If a family ships with a sensible default but you need stricter gating in one app, spread the rule and override:
 
 ```tsx
-import {
-  BlockquoteRules,
-  type Editor,
-  isElementNode,
-  allBlocks,
-} from 'platejs';
+import { BlockquoteRules, type Editor, findAbove } from 'platejs';
 
 const isInsideCallout = (editor: Editor) =>
-  allBlocks(editor).some(
-    (entry) => isElementNode(entry.node) && entry.node.type === 'callout'
-  );
+  findAbove(editor, 'callout') !== null;
 
 const gatedBlockquoteRule = {
   ...BlockquoteRules.markdown(),

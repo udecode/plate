@@ -198,10 +198,10 @@ function moveBlockAfter(sourceKey: NodeKey, targetKey: NodeKey) {
 `to` 也接受 `'next'` 和 `'previous'`，在父级内将区块越过最近的同级区块并保留选区；位于不同父级下的区块会以 `policy` 拒绝。不传 `nodes` 时，转移携带 `sliceOf(editor)` 返回的区块。传入 `announce` 可在移动完成时向屏幕阅读器播报：
 
 ```tsx
-import { allBlocks } from 'platejs';
+import { blocksIn, span } from 'platejs';
 import { dndDropBlock, dndStartDrag } from 'platejs/dnd';
 
-const [first, second] = allBlocks(editor);
+const [first, second] = blocksIn(editor, span(0, editor.doc.size()));
 if (first && second) {
   dndStartDrag(editor, first.key);
   dndDropBlock(editor, second.key);

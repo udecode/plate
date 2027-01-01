@@ -279,7 +279,7 @@ for (const part of details?.parts ?? []) {
 A review card groups one author's adjacent pending changes, such as a deletion and the insertion that replaces it:
 
 ```tsx
-import { allBlocks } from "platejs";
+import { firstBlock } from "platejs";
 import {
   authoredAccept,
   authoredChange,
@@ -289,7 +289,7 @@ import {
 
 const allCards = authoredChanges(editor);
 const aliceCards = authoredChanges(editor, { author: "alice" });
-const firstKey = allBlocks(editor)[0]?.key;
+const firstKey = firstBlock(editor)?.key;
 const [card] = firstKey ? authoredReviewOf(editor, firstKey) : [];
 
 if (card) {

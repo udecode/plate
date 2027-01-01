@@ -179,7 +179,8 @@
     "[Range](/docs/api/range)",
     "[Location Ref](/docs/api/anchor)",
     "[Selection](/docs/api/selection)",
-    "[Document Changes](/docs/api/document-change)"
+    "[Document Changes](/docs/api/document-change)",
+    "[Serialize](/docs/api/serialize)"
   ],
   "_plate": {
     "items": {
@@ -779,6 +780,17 @@
       "/docs/api/document-change": {
         "title": "Document Change",
         "titleCn": "文档变更"
+      },
+      "/docs/api/serialize": {
+        "title": "Serialize",
+        "titleCn": "序列化",
+        "keywords": [
+          "serialize",
+          "serializeJson",
+          "json",
+          "stringify",
+          "save"
+        ]
       },
       "/docs/api/core": {
         "title": "Plate Core",

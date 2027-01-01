@@ -1117,12 +1117,13 @@ export type MyEditor = typeof editor;
 Read a node by its plugin to get its exact type:
 
 ```ts
-import { allBlocks, pluginElementType } from 'platejs';
+import { isElementNode, pluginElementType, span } from 'platejs';
 import { TablePlugin } from 'platejs/table';
 
-const table = allBlocks(editor).find(
-  (block) => block.node.type === pluginElementType(editor, TablePlugin)
-)?.node;
+const tableType = pluginElementType(editor, TablePlugin);
+const table = [...editor.doc.nodes(span(0, editor.doc.size()))].find(
+  ([, , node]) => isElementNode(node) && node.type === tableType
+)?.[2];
 ```
 
 A helper that takes this editor uses `MyEditor`. A helper that needs only core

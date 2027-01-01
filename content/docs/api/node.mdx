@@ -52,13 +52,21 @@ Find the `NodeKey` of the element whose persisted `id` matches `id`.
 
 Return the text block at `Point`, the element block for `NodeKey`, or the block at the active selection.
 
+#### `firstBlock(reader, root?: string) => Block | null`
+
+Return the first text block in the primary document or named `root`, stopping at the first match or returning `null` when none exists.
+
+#### `lastBlock(reader, root?: string) => Block | null`
+
+Return the last text block in the primary document or named `root`, stopping at the last match or returning `null` when none exists.
+
 #### `blocksIn(reader, range?: Span) => readonly Block[]`
 
-Return all text blocks intersecting `range` (or the current selection) in document order.
+Return all text blocks intersecting `range` (or the current selection) in document order. Pass `span(0, editor.doc.size(root), root)` to list every block in a root.
 
-#### `allBlocks(reader, root?: string) => readonly Block[]`
+#### `visitBlocks(reader, range: Span, fn: (block: Block, index: number) => unknown) => void`
 
-Return all text blocks in the primary document or named `root`.
+Stream text blocks in `range` without building an array; return `false` from `fn` to stop early. Pass an explicit `Span`, such as `span(0, editor.doc.size(root), root)`, for a full-root walk.
 
 #### `chainAt(reader, at: Point) => readonly Block[]`
 
@@ -139,4 +147,4 @@ Return the position width of `node` in document coordinates.
 
 ## Exports
 
-<ApiReference entrypoint="platejs" symbols={['isElementNode', 'isTextNode', 'isInline', 'isTextblock', 'nodeOf', 'elementOf', 'byId', 'blockOf', 'blocksIn', 'allBlocks', 'chainAt', 'textOf', 'plainText', 'runsIn', 'widthOf', 'valueOf']} />
+<ApiReference entrypoint="platejs" symbols={['isElementNode', 'isTextNode', 'isInline', 'isTextblock', 'nodeOf', 'elementOf', 'byId', 'blockOf', 'firstBlock', 'lastBlock', 'blocksIn', 'visitBlocks', 'chainAt', 'textOf', 'plainText', 'runsIn', 'widthOf', 'valueOf']} />

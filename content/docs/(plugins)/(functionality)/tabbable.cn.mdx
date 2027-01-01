@@ -135,17 +135,45 @@ TabbablePlugin.configure({
 如果保留了 Indent 的快捷键，可以仅在选中特定类型节点（如 void 节点）时启用 Tabbable 插件：
 
 ```tsx
-import { isElementNode, allBlocks } from 'platejs';
+import {
+  blockOf,
+  isElementNode,
+  nodeOf,
+  rangeOf,
+  selectionOf,
+} from 'platejs';
 import type { TabbableEventContext } from 'platejs/react';
 
 TabbablePlugin.configure({
   initialState: {
-    query: ({ editor }: TabbableEventContext) =>
-      allBlocks(editor).some(
-        (entry) =>
-          isElementNode(entry.node) &&
-          editor.state.schema.nodes[entry.node.type]?.void === true
-      ),
+    query: ({ editor }: TabbableEventContext) => {
+      const selection = selectionOf(editor);
+      if (selection?.kind === 'node') {
+        return selection.keys.some((key) => {
+          const node = nodeOf(editor, key);
+          return (
+            !!node &&
+            isElementNode(node) &&
+            editor.state.schema.nodes[node.type]?.void === true
+          );
+        });
+      }
+      const range = rangeOf(selection);
+      if (range) {
+        for (const [, , node] of editor.doc.nodes(range)) {
+          if (
+            isElementNode(node) &&
+            editor.state.schema.nodes[node.type]?.void === true
+          ) {
+            return true;
+          }
+        }
+      }
+      const block = blockOf(editor);
+      return (
+        !!block && editor.state.schema.nodes[block.node.type]?.void === true
+      );
+    },
   },
 });
 ```

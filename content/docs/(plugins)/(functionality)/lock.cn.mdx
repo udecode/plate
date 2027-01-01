@@ -96,7 +96,7 @@ const editor = useCreateEditor({
 在 `editor.update` 中调用 `lock`、`unlock` 或 `toggle`。省略 `at` 时作用于当前选区，也可以传入位置或 `NodeKey`。
 
 ```tsx
-import { allBlocks } from 'platejs';
+import { firstBlock } from 'platejs';
 import {
   lockNodes,
   toggleLock,
@@ -105,10 +105,10 @@ import {
 
 editor.update((tx) => {
   lockNodes(tx);
-  const firstBlock = allBlocks(tx)[0];
-  if (firstBlock) {
-    unlockNodes(tx, { at: firstBlock.key });
-    toggleLock(tx, { at: firstBlock.key });
+  const first = firstBlock(tx);
+  if (first) {
+    unlockNodes(tx, { at: first.key });
+    toggleLock(tx, { at: first.key });
   }
 });
 ```
@@ -120,7 +120,7 @@ editor.update((tx) => {
 判断某个操作是否允许修改区块时使用 `isLocked`（包含祖先和父级内容根的锁定）。判断移除、移动或剪切容器或多区块选区是否会触及自身、祖先、后代或所属内容根中的任何锁定节点时使用 `containsLocked`。渲染切换按钮和自身锁定徽章时使用 `isOwnLocked`，以便锁定容器内的子区块显示**已被父级锁定**，而不是提供无效的解锁按钮。
 
 ```tsx
-import type { NodeKey } from 'platejs';
+import { firstBlock, type NodeKey } from 'platejs';
 import {
   LockPlugin,
   containsLocked,
@@ -131,7 +131,7 @@ import { useIsLocked, useIsOwnLocked } from 'platejs/lock/react';
 
 // Imperative reads
 const effective = isLocked(editor);
-const firstKey = allBlocks(editor)[0]?.key;
+const firstKey = firstBlock(editor)?.key;
 const subtreeLocked = firstKey ? containsLocked(editor, firstKey) : false;
 const own = firstKey ? isOwnLocked(editor, firstKey) : false;
 

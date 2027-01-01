@@ -70,9 +70,9 @@ editor.update((tx) => {
 返回 `null`。对象选择只包含一个可选中、非 void，且 schema 标为 `object` 或 `atom` 的元素。
 
 ```tsx
-import { allBlocks, select, selectionOf } from 'platejs';
+import { firstBlock, select, selectionOf } from 'platejs';
 
-const firstKey = allBlocks(editor)[0]?.key;
+const firstKey = firstBlock(editor)?.key;
 
 if (firstKey) {
   editor.update((tx) => {
