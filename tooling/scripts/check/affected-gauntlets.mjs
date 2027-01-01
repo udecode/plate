@@ -208,6 +208,7 @@ const computeGauntletClosure = ({
   dir,
   entries,
   faultFiles,
+  faultTargetsOnly,
   inlineScripts,
   productRoots,
   scanTsPathsInInline,
@@ -223,7 +224,8 @@ const computeGauntletClosure = ({
       const abs = join(real, entry);
       if (isRegularFile(abs)) seedAbs.add(abs);
     }
-  } else if (dir) {
+  }
+  if (dir) {
     for (const abs of listDirCodeFiles(join(real, dir))) {
       seedAbs.add(abs);
     }
@@ -275,23 +277,39 @@ const computeGauntletClosure = ({
       const hit = resolveKernelFaultPath(file, plateSrc);
       if (hit) seedAbs.add(hit);
     }
+    for (const [, relTs] of text.matchAll(
+      /['"]([a-z][a-z0-9/_-]*\.tsx?)['"]/gu
+    )) {
+      const hit = resolveFilePath(join(plateSrc, relTs));
+      if (hit) seedAbs.add(hit);
+    }
+    for (const [, file] of text.matchAll(
+      /\[\s*['"]([a-z]+\/[a-z0-9_.-]+)['"]\s*,/gu
+    )) {
+      const hit = resolveKernelFaultPath(file, plateSrc);
+      if (hit) seedAbs.add(hit);
+    }
   }
 
   const seen = new Set();
-  const pending = [...seedAbs];
-  while (pending.length > 0) {
-    const current = pending.pop();
-    if (seen.has(current)) continue;
-    seen.add(current);
-    for (const dep of edgesOf(current)) {
-      if (!seen.has(dep)) pending.push(dep);
-    }
-    for (const dep of extractExtraDeps(current, {
-      plateSrc,
-      wwwRadixOverride,
-      wwwSrc,
-    })) {
-      if (!seen.has(dep)) pending.push(dep);
+  if (faultTargetsOnly) {
+    for (const abs of seedAbs) seen.add(abs);
+  } else {
+    const pending = [...seedAbs];
+    while (pending.length > 0) {
+      const current = pending.pop();
+      if (seen.has(current)) continue;
+      seen.add(current);
+      for (const dep of edgesOf(current)) {
+        if (!seen.has(dep)) pending.push(dep);
+      }
+      for (const dep of extractExtraDeps(current, {
+        plateSrc,
+        wwwRadixOverride,
+        wwwSrc,
+      })) {
+        if (!seen.has(dep)) pending.push(dep);
+      }
     }
   }
 
@@ -326,6 +344,7 @@ export const gauntletReach = ({
   extraMatch,
   extraPaths = [],
   faultFiles = [],
+  faultTargetsOnly = false,
   inlineScripts = [],
   productRoots = ['packages/platejs/src/'],
   scanTsPathsInInline = false,
@@ -341,6 +360,10 @@ export const gauntletReach = ({
     'tooling/scripts/import-graph.mjs',
     'tooling/scripts/import-graph/'
   );
+  const isTrackedProduct = (file) =>
+    !PROSE.test(file) &&
+    !TEST.test(file) &&
+    productRoots.some((prefix) => file.startsWith(prefix));
 
   return (files, retargeted = [], versions = null) => {
     const effective = files.filter(
@@ -351,10 +374,23 @@ export const gauntletReach = ({
     if (resolverTouches(effective)) return true;
     if (extraMatch?.(effective, retargeted, versions)) return true;
 
+    // A deleted product file disappears from the post-change graph, so fail closed.
+    if (
+      effective.some(
+        (file) => isTrackedProduct(file) && !isRegularFile(join(root, file))
+      ) ||
+      retargeted.some(
+        (file) => isTrackedProduct(file) && !isRegularFile(join(root, file))
+      )
+    ) {
+      return true;
+    }
+
     closure ??= computeGauntletClosure({
       dir,
       entries,
       faultFiles,
+      faultTargetsOnly,
       inlineScripts,
       productRoots,
       scanTsPathsInInline,
@@ -362,19 +398,13 @@ export const gauntletReach = ({
     });
 
     if (closure.productCount === 0) {
-      return effective.some(
-        (file) =>
-          !TEST.test(file) &&
-          productRoots.some((prefix) => file.startsWith(prefix))
-      );
+      return effective.some(isTrackedProduct);
     }
 
     if (
       retargeted.some(
         (file) =>
-          !PROSE.test(file) &&
-          !TEST.test(file) &&
-          productRoots.some((prefix) => file.startsWith(prefix)) &&
+          isTrackedProduct(file) &&
           (closure.files.has(file) || closure.dirs.has(dirname(file)))
       )
     ) {

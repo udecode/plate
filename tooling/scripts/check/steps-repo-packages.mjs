@@ -9,6 +9,10 @@ import {
   TEST,
   touches,
 } from './affected.mjs';
+import { ENSURE_PLATEJS_DIST_INPUTS } from './targets.mjs';
+
+const AI_EXAMPLE_VALUE_RE =
+  /^apps\/www\/src\/registry\/examples\/values\/.*-value\.tsx?$/u;
 
 const codecsSourceAffected = gauntletReach({
   dir: 'tooling/gauntlet/codecs',
@@ -193,12 +197,48 @@ export const steps = [
       dir: 'tooling/gauntlet/kernel',
       extraPaths: [
         'packages/platejs/package.json',
+        'packages/platejs/src/kernel/',
         'tooling/gauntlet/kernel/',
         'tooling/scripts/vnext-esbuild.mjs',
         'tooling/scripts/vnext-esbuild/',
         'tooling/scripts/vnext-ratchet.json',
         'tooling/scripts/vnext-wavea-bundles.mjs',
       ],
+    }),
+    key: [],
+  },
+  {
+    name: 'gauntlet-fault-anchors',
+    land: true,
+    lane: 'packages',
+    preflight: true,
+    private: true,
+    quick: true,
+    run: 'node tooling/gauntlet/check-fault-anchors.mjs',
+    fix: 'Update the drifted planted fault `from` anchor in tooling/gauntlet/ and rerun node tooling/gauntlet/check-fault-anchors.mjs',
+    invariant:
+      'Every planted fault anchor across kernel-browser, kernel-mutants, decorations, and workspace-database matches its target product source exactly once.',
+    affected: gauntletReach({
+      extraPaths: [
+        'tooling/gauntlet/check-fault-anchors.mjs',
+        'tooling/gauntlet/decorations/faults.mjs',
+        'tooling/gauntlet/kernel/browser/',
+        'tooling/gauntlet/kernel/harness/bundle.mjs',
+        'tooling/gauntlet/kernel/mutants.mjs',
+        'tooling/gauntlet/workspace-database/mutants.mjs',
+        'tooling/scripts/local-ci-locks.mjs',
+        'tooling/scripts/shared-playwright-browser.mjs',
+        'tooling/scripts/shared-playwright-browser/',
+        'tooling/scripts/vnext-esbuild.mjs',
+        'tooling/scripts/vnext-esbuild/',
+      ],
+      faultFiles: [
+        'tooling/gauntlet/decorations/faults.mjs',
+        'tooling/gauntlet/kernel/browser/run.mjs',
+        'tooling/gauntlet/kernel/mutants.mjs',
+        'tooling/gauntlet/workspace-database/mutants.mjs',
+      ],
+      faultTargetsOnly: true,
     }),
     key: [],
   },
@@ -229,6 +269,7 @@ export const steps = [
     affected: (files, retargeted, versions) =>
       touches('content/docs/')(files) ||
       codecsSourceAffected(files, retargeted, versions),
+    ignoredReads: ['docs/plans/artifacts/codec-gauntlet/'],
     key: [],
   },
   {
@@ -266,7 +307,13 @@ export const steps = [
       'Plate editor AI, lens, authored review, and safety modules pass the full adversarial AI gauntlet.',
     affected: gauntletReach({
       dir: 'tooling/gauntlet/ai',
-      extraPaths: ['packages/platejs/package.json', 'tooling/gauntlet/ai/'],
+      extraMatch: (files) =>
+        files.some((file) => AI_EXAMPLE_VALUE_RE.test(file)),
+      extraPaths: [
+        'content/docs/',
+        'packages/platejs/package.json',
+        'tooling/gauntlet/ai/',
+      ],
     }),
     key: [],
   },
@@ -318,6 +365,7 @@ export const steps = [
         'tooling/scripts/vnext-esbuild.mjs',
         'tooling/scripts/vnext-esbuild/',
         'tooling/scripts/vnext-ratchet.json',
+        ...ENSURE_PLATEJS_DIST_INPUTS,
       ],
       faultFiles: ['tooling/gauntlet/decorations/faults.mjs'],
       inlineScripts: ['tooling/gauntlet/decorations/laws/bundles.mjs'],
@@ -379,15 +427,18 @@ export const steps = [
       'Built packages keep paged apps within bundle budget and non-paged apps free of pagination/ and page-chrome/. Page cuts, editing, selection, notes, tables, spreads, virtual rows, print and work counts hold in Chromium, WebKit and Firefox.',
     affected: gauntletReach({
       dir: 'tooling/gauntlet/pagination',
+      entries: ['packages/platejs/scripts/pagination-solver-invariants.ts'],
       extraPaths: [
+        'apps/www/public/books/pride-and-prejudice.json',
+        'apps/www/public/fonts/Inter-Bold.ttf',
         'packages/platejs/package.json',
         'packages/platejs/scripts/pagination-solver-invariants.ts',
         'tooling/gauntlet/pagination/',
-        'tooling/scripts/ensure-platejs-dist.mjs',
         'tooling/scripts/shared-playwright-browser.mjs',
         'tooling/scripts/shared-playwright-browser/',
         'tooling/scripts/vnext-esbuild.mjs',
         'tooling/scripts/vnext-esbuild/',
+        ...ENSURE_PLATEJS_DIST_INPUTS,
       ],
       inlineScripts: ['tooling/gauntlet/pagination/bundles.mjs'],
     }),
@@ -434,9 +485,9 @@ export const steps = [
       extraPaths: [
         'packages/platejs/package.json',
         'tooling/gauntlet/workspace-database/',
-        'tooling/scripts/consumer-bundle/freshness.mjs',
         'tooling/scripts/vnext-esbuild.mjs',
         'tooling/scripts/vnext-esbuild/',
+        ...ENSURE_PLATEJS_DIST_INPUTS,
       ],
       inlineScripts: ['tooling/gauntlet/workspace-database/bundles.mjs'],
     }),

@@ -199,10 +199,20 @@ const isVersionOnlyPackageJsonText = (before, after) => {
       ) {
         return false;
       }
+      const VERSION_SPEC_RE =
+        /^(?:workspace:(?:[*^~]|[\^~]?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)|[\^~]?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/u;
       for (const dep of aKeys) {
         if (a[dep] === b[dep]) continue;
-        // Only treat workspace internal version bumps (platejs / @platejs/*) as version-only.
-        if (!/^(?:platejs|@platejs\/)/u.test(dep)) return false;
+        // Only treat plain workspace/semver bumps on platejs / @platejs/* as version-only.
+        if (
+          !/^(?:platejs|@platejs\/)/u.test(dep) ||
+          typeof a[dep] !== 'string' ||
+          typeof b[dep] !== 'string' ||
+          !VERSION_SPEC_RE.test(a[dep]) ||
+          !VERSION_SPEC_RE.test(b[dep])
+        ) {
+          return false;
+        }
       }
       continue;
     }

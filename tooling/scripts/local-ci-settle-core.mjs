@@ -46,6 +46,7 @@ const STEP_AREAS = {
   'decorations-bundles': ['packages/platejs', 'tooling/gauntlet'],
   'decorations-faults': ['packages/platejs', 'tooling/gauntlet'],
   'decorations-gauntlet': ['packages/platejs', 'tooling/gauntlet'],
+  'gauntlet-fault-anchors': ['packages/platejs', 'tooling/gauntlet'],
   'kernel-browser-faults': ['packages/platejs', 'tooling/gauntlet'],
   'kernel-browser-gauntlet': ['packages/platejs', 'tooling/gauntlet'],
   'pagination-bundles': ['packages/platejs', 'tooling/gauntlet'],

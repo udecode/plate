@@ -137,13 +137,25 @@ const MARGIN_CARD_TRANSITION =
 const AI_SETTINGS_OPEN_EVENT = 'editor-ai-settings-open';
 type SettingsDialogProps = {
   defaultOpen?: boolean;
+  onLoadError?: () => void;
   trigger?: React.ReactElement | null;
 };
 
-const LazySettingsDialog = lazyComponent<SettingsDialogProps>(async () => {
-  const mod = await import('@/registry/components/editor/settings-dialog');
-  return { default: mod.SettingsDialog };
-});
+function ResetAiSettingsDialog({ onLoadError }: SettingsDialogProps) {
+  React.useEffect(() => {
+    onLoadError?.();
+  }, [onLoadError]);
+
+  return null;
+}
+
+const LazySettingsDialog = lazyComponent<SettingsDialogProps>(
+  async () => {
+    const mod = await import('@/registry/components/editor/settings-dialog');
+    return { default: mod.SettingsDialog };
+  },
+  { failed: ResetAiSettingsDialog }
+);
 
 function LazyAiSettingsDialog() {
   const [mounted, setMounted] = React.useState(false);
@@ -154,7 +166,13 @@ function LazyAiSettingsDialog() {
     return () => window.removeEventListener(AI_SETTINGS_OPEN_EVENT, onOpen);
   }, []);
 
-  return mounted ? <LazySettingsDialog defaultOpen trigger={null} /> : null;
+  return mounted ? (
+    <LazySettingsDialog
+      defaultOpen
+      trigger={null}
+      onLoadError={() => setMounted(false)}
+    />
+  ) : null;
 }
 
 function RichTextSettingsToolbar() {

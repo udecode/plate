@@ -659,6 +659,11 @@ const LazyCodeBlockLanguageCommand = lazyComponent(
       searchValue,
     }: CodeBlockLanguageCommandProps) {
       const listRef = React.useRef<HTMLDivElement>(null);
+      const inputRef = React.useRef<HTMLInputElement>(null);
+
+      React.useEffect(() => {
+        inputRef.current?.focus({ preventScroll: true });
+      }, []);
 
       React.useEffect(() => {
         if (!activeValue) return undefined;
@@ -679,6 +684,7 @@ const LazyCodeBlockLanguageCommand = lazyComponent(
           onQueryChange={onSearchChange}
         >
           <CommandInput
+            ref={inputRef}
             className="h-9"
             placeholder="Search language..."
             onKeyDown={(event) => {
@@ -832,7 +838,16 @@ function CodeBlockCombobox({
           <ChevronDownIcon className="size-3 shrink-0 opacity-60" />
         </Button>
       </FloatingPopoverTrigger>
-      <FloatingPopoverContent className="w-[200px] p-0" id={listId}>
+      <FloatingPopoverContent
+        className="w-[200px] p-0"
+        id={listId}
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape' || isComposingKeyEvent(event)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          closeAndRestore();
+        }}
+      >
         <LazyCodeBlockLanguageCommand
           activeValue={activeValue}
           editor={editor}
