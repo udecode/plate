@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "2027-01-01-lint-diagnostics",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2027-01-01-lint-diagnostics.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2027-01-01",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "wiring",
+  "summary": "Import guardrail and lint diagnostics from platejs/labs/lint",
+  "targets": [
+    {
+      "name": "guardrails",
+      "files": ["apps/www/src/registry/components/editor/guardrails.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "lint",
+      "files": ["apps/www/src/registry/components/editor/lint.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2027-01-01-guardrails-import-guardrail-lint-diagnostics-84018ee4",
+      "kind": "wiring",
+      "summary": "Import guardrail and lint diagnostics from platejs/labs/lint",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["guardrails", "lint"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2027-01-01",
+          "entry": "2027-01-01-lint-diagnostics",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
