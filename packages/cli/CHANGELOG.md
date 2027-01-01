@@ -1,5 +1,11 @@
 # @platejs/cli
 
+## 54.0.0-beta.209
+
+### Patch Changes
+
+- [`7ebb416`](https://github.com/udecode/plate/commit/7ebb416687543ec41a2468d930c65cfb401d735b) by [@zbeyens](https://github.com/zbeyens) – Add the optional `@platejs/cli/compiler` entrypoint to compile editor schemas and compare schema contracts.
+
 ## 54.0.0-beta.208
 
 ## 54.0.0-beta.207
