@@ -237,6 +237,7 @@
     "harden-workspace-migrator-and-prune-exports",
     "html-css-safety-and-static-hardening",
     "html-element-codec-property-collision",
+    "idle-view-layout-and-table-columns",
     "image-text-wrap-and-crop",
     "imports-audit-hardening",
     "imports-closing-audit-hardening",
