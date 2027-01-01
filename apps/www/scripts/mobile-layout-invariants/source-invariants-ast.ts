@@ -89,6 +89,10 @@ export type MobileSourceFacts = Readonly<{
   rowPeekBlursActiveEditable: boolean;
   rowPeekClearsSelection: boolean;
   sourceFile: ts.SourceFile;
+  switchButtons: ReadonlyArray<{
+    className: string;
+    node: ts.Node;
+  }>;
   textColorContentNode: ts.Node | null;
   textColorHasKeyboardSide: boolean;
   textColorHasMaxHeight: boolean;
@@ -141,6 +145,10 @@ export const scanMobileSourceFacts = (
   let rowPeekBlursActiveEditable = false;
   let rowPeekClearsSelection = false;
   let inRowPeekOpen = false;
+  const switchButtons: Array<{
+    className: string;
+    node: ts.Node;
+  }> = [];
 
   const visit = (node: ts.Node) => {
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
@@ -222,6 +230,13 @@ export const scanMobileSourceFacts = (
         if (className.includes('--keyboard-toolbar-menu-max-height')) {
           textColorHasMaxHeight = true;
         }
+      }
+
+      if (
+        tag === 'button' &&
+        getJsxAttrString(node.attributes, 'role') === 'switch'
+      ) {
+        switchButtons.push({ className, node });
       }
 
       if (
@@ -377,6 +392,7 @@ export const scanMobileSourceFacts = (
     rowPeekBlursActiveEditable,
     rowPeekClearsSelection,
     sourceFile,
+    switchButtons,
     textColorContentNode,
     textColorHasKeyboardSide,
     textColorHasMaxHeight,

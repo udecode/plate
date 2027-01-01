@@ -14,6 +14,23 @@ import {
   PURE_PAGINATION_WRAPPER_FILES,
 } from './types';
 
+const SWITCH_TOUCH_HEIGHT_RE =
+  /^(?:min-)?h-(?:10|11|12|\[(?:4[0-9]|[5-9][0-9])px\])$/u;
+const SWITCH_AFTER_Y_HALO_RE = /^after:-inset(?:-[y])?-(?:2(?:\.5)?|3|4|\[)/u;
+
+const hasSwitchTouchTarget = (className: string): boolean => {
+  const tokens = className.split(/\s+/u).filter(Boolean);
+  if (tokens.some((token) => SWITCH_TOUCH_HEIGHT_RE.test(token))) {
+    return true;
+  }
+  const hasRelative = tokens.includes('relative');
+  const hasAfterAbsolute = tokens.includes('after:absolute');
+  const hasAfterYHalo = tokens.some((token) =>
+    SWITCH_AFTER_Y_HALO_RE.test(token)
+  );
+  return hasRelative && hasAfterAbsolute && hasAfterYHalo;
+};
+
 export const checkMobileSourceInvariants = (
   filePath: string,
   sourceText: string
@@ -296,6 +313,20 @@ export const checkMobileSourceInvariants = (
     });
   }
 
+  for (const sw of facts.switchButtons) {
+    if (!hasSwitchTouchTarget(sw.className)) {
+      const line = lineOf(sourceFile, sw.node);
+      violations.push({
+        caseId: `switch-touch-target-halo:${normalized}:${line}`,
+        detail: `Hand-rolled <button role="switch"> lacks a touch-target hit halo (relative + after:absolute + after:-inset-y-2) or >=40px height floor.`,
+        file: normalized,
+        fix: 'Add `relative after:absolute after:-inset-x-3 after:-inset-y-2` (or `min-h-10` for full-row switches) so touch targets meet the >=24px/40px floor like ui/switch.tsx.',
+        law: 'SWITCH-TOUCH-TARGET-HALO',
+        line,
+      });
+    }
+  }
+
   return violations;
 };
 
@@ -308,7 +339,13 @@ const walkTsxFiles = (rootDir: string, relDir: string, out: string[]): void => {
     if (entry.isDirectory()) {
       if (entry.name === '__tests__' || entry.name === 'node_modules') continue;
       // Generated from the apps/www registry, which is scanned itself.
-      if (rel === 'private-apps/paper/src/registry') continue;
+      if (
+        rel === 'private-apps/paper/src/registry' ||
+        rel === 'private-apps/space/apps/web/src/registry' ||
+        rel === 'private-apps/agent/src/registry'
+      ) {
+        continue;
+      }
       walkTsxFiles(rootDir, rel, out);
     } else if (
       entry.isFile() &&
@@ -344,14 +381,21 @@ export const collectGuardedMobileFiles = (rootDir: string): string[] => {
 
   const scanned: string[] = [];
   walkTsxFiles(rootDir, 'apps/www/src/registry', scanned);
+  walkTsxFiles(rootDir, 'apps/www/src/components', scanned);
+  walkTsxFiles(rootDir, 'apps/www/src/previews', scanned);
+  walkTsxFiles(rootDir, 'api/pro/registry', scanned);
   walkTsxFiles(rootDir, 'private-apps/paper/src', scanned);
+  walkTsxFiles(rootDir, 'private-apps/space/apps/web/src', scanned);
+  walkTsxFiles(rootDir, 'private-apps/agent/src', scanned);
 
   for (const rel of scanned) {
     if (files.has(rel)) continue;
     const text = fs.readFileSync(path.join(rootDir, rel), 'utf-8');
     if (
       text.includes('PaginationContent') ||
-      text.includes('PaginationPlugin.configure')
+      text.includes('PaginationPlugin.configure') ||
+      text.includes('role="switch"') ||
+      text.includes("role='switch'")
     ) {
       files.add(rel);
     }

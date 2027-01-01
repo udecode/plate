@@ -152,6 +152,7 @@ export class Input {
     },
     compositionend(view, { data }) {
       const { input } = view;
+      input.drain();
       input.#finalText = data || input.#finalText;
       if (input.#relocated || (input.composing && view.isWhole)) {
         input.#type();
@@ -333,6 +334,14 @@ export class Input {
         continue;
       }
       renderer.changed(target);
+      const line = renderer.lineOf(target);
+      if (
+        this.composing &&
+        this.row &&
+        (!this.#view.has(this.row.host) || (line && line.row !== this.row))
+      ) {
+        this.#relocated = true;
+      }
       if (
         (target === host &&
           (this.#view.hooks.viewport || !removedNodes.length)) ||
@@ -340,7 +349,6 @@ export class Input {
       ) {
         continue;
       }
-      const line = renderer.lineOf(target);
       if (line) {
         if (!broken) this.#touched.add(line);
       } else if (renderer.up(target, renderer.portals)) continue;
@@ -507,7 +515,7 @@ export class Input {
     const type = e.inputType;
     this.#suppress = false;
     this.#asked = true;
-    if (type === 'insertFromComposition' && e.data) {
+    if (type.includes('Composition') && e.data) {
       this.#finalText = e.data;
     }
     if (this.composing && this.#over === undefined) {

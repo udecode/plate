@@ -297,7 +297,7 @@ function ToggleRow({
     <button
       aria-checked={checked}
       aria-label={label}
-      className="flex w-full items-center justify-between gap-3 rounded-md px-2 py-2 text-left transition-colors outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/50"
+      className="flex min-h-10 w-full items-center justify-between gap-3 rounded-md px-2 py-2 text-left transition-colors outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/50"
       role="switch"
       type="button"
       onClick={() => onCheckedChange(!checked)}

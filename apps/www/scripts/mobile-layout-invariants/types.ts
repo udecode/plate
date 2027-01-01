@@ -17,6 +17,7 @@ export type MobileLayoutLawId =
   | 'PAPER-STATUS-BAR-EFFECTIVE-ZOOM'
   | 'PRINT-UNSCALED'
   | 'ROW-PEEK-BLUR-ON-OPEN'
+  | 'SWITCH-TOUCH-TARGET-HALO'
   | 'UI-SDK-VISUAL-VIEWPORT-COORD-SPACE';
 
 export type MobileLayoutViolation = Readonly<{

@@ -13,7 +13,8 @@ import {
   provide,
   rangeOf,
 } from '../../../core';
-import { isEditorFocused } from '../../../dom';
+import { selectionRoot } from '../../../core/tree-selection';
+import { getEditableElement, isEditorFocused } from '../../../dom';
 
 /** Plugin state configuring CSS classes and dynamic text for empty block placeholders. */
 export interface BlockPlaceholderState {
@@ -50,6 +51,14 @@ export const BlockPlaceholderPlugin =
           const { key, node } = block;
           const [first, ...others] = node.children;
           if (others.length || (first && (!isTextNode(first) || first.text))) {
+            return;
+          }
+          if (
+            (node.type === 'paragraph' || node.type === 'p') &&
+            !node.listType &&
+            state.doc.size(selectionRoot(range)) === 2 &&
+            getEditableElement(editor)?.ariaPlaceholder
+          ) {
             return;
           }
           const { className, placeholder } = getPluginStore(

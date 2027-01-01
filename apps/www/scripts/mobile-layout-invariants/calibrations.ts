@@ -444,4 +444,54 @@ export const runCalibrations = () => {
       }
     }
   );
+
+  assertCalibration(
+    'hand-rolled-switch-missing-touch-halo',
+    'SWITCH-TOUCH-TARGET-HALO',
+    () => {
+      const violations = checkMobileSourceInvariants(
+        'apps/www/src/registry/components/editor/database-autofill.tsx',
+        `
+        export function AutoUpdateSwitch({ autoUpdate }: { autoUpdate: boolean }) {
+          return (
+            <button
+              aria-checked={autoUpdate}
+              className="relative inline-flex h-4.5 w-8 shrink-0 items-center rounded-full"
+              role="switch"
+              type="button"
+            />
+          );
+        }
+        `
+      );
+      if (violations.length > 0) {
+        throw new Error(violations.map((v) => v.law).join(','));
+      }
+    }
+  );
+
+  assertCalibration(
+    'hand-rolled-switch-missing-relative-anchor',
+    'SWITCH-TOUCH-TARGET-HALO',
+    () => {
+      const violations = checkMobileSourceInvariants(
+        'apps/www/src/registry/components/editor/export-toolbar-button.tsx',
+        `
+        export function ExportSwitch({ checked }: { checked: boolean }) {
+          return (
+            <button
+              aria-checked={checked}
+              className="peer inline-flex h-[18px] w-8 items-center rounded-full after:absolute after:-inset-x-3 after:-inset-y-2"
+              role="switch"
+              type="button"
+            />
+          );
+        }
+        `
+      );
+      if (violations.length > 0) {
+        throw new Error(violations.map((v) => v.law).join(','));
+      }
+    }
+  );
 };

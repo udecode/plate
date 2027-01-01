@@ -310,9 +310,11 @@ export class Renderer {
         // What stands behind the letters is no longer in its place after them.
         !leaf.pad &&
         leaves.length === now.length &&
+        this.host.contains(leaf.node) &&
         (!this.#broken.size || this.hurt === leaf.node) &&
         typeof text === 'string' &&
         /[^\n]$/.test(text) &&
+        this.textOf(leaf.node) === text &&
         isSame() &&
         leaf.spec === hooks.spec(next)
       ) {
@@ -604,26 +606,35 @@ export class Renderer {
     return text.replaceAll('\u00A0', ' ');
   }
   toDOM(at: Point): readonly [Node, number] | null {
+    const { host } = this;
     const { root, rows } = this.viewport;
     const { pos } = at;
     if (at.root !== root || !Number.isSafeInteger(pos)) return null;
     const line = this.lineAt(at);
     if (line) {
       const leaf = line.leafAt(at);
-      if (leaf) {
-        const offset = leaf.pad === HOME ? 1 : pos - leaf.start;
-        if (isMidSurrogatePair(leaf.node.data, offset)) return null;
-        return [leaf.node, offset];
+      if (leaf && host.contains(leaf.node)) {
+        const offset = Math.min(
+          leaf.pad === HOME ? 1 : pos - leaf.start,
+          leaf.node.data.length
+        );
+        return isMidSurrogatePair(leaf.node.data, offset)
+          ? null
+          : [leaf.node, offset];
       }
+      if (!host.contains(line.hole)) return null;
       if (!line.text.length) return [line.gap ?? line.hole, 0];
-      if (pos === line.start) return [line.hole, 0];
-      if (pos === line.end) return [line.hole, line.hole.childNodes.length];
+      if (pos <= line.start) return [line.hole, 0];
+      if (pos >= line.end || leaf) {
+        return [line.hole, line.hole.childNodes.length];
+      }
     }
     const next = firstNot(rows.length, (i) => required(rows[i]).start < pos);
     const isNext = rows[next]?.start === pos;
     const row = rows[isNext ? next : next - 1];
-    if (!row || (!isNext && row.end !== pos)) return null;
-    const { host } = this;
+    if (!row || row.host.parentNode !== host || (!isNext && row.end !== pos)) {
+      return null;
+    }
     return [host, [...host.childNodes].indexOf(row.host) + Number(!isNext)];
   }
   fromDOM(node: Node, offset: number, assoc: -1 | 1) {

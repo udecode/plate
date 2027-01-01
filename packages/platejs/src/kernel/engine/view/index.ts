@@ -485,6 +485,7 @@ export class View implements MountedView {
         }
         this.viewport.steady();
         this.#ime?.remove();
+        this.#ime = undefined;
         const { folds } = this.renderer;
         this.#fill(this.state, pins, keys);
         this.#repairPaint(folds);
@@ -500,6 +501,7 @@ export class View implements MountedView {
         if (
           active(this.host) &&
           this.isWhole &&
+          !this.#held &&
           !this.isSet &&
           !this.readOnly
         ) {
@@ -704,16 +706,18 @@ export class View implements MountedView {
     if (this.composing) return;
     this.input.drain();
     if (!targeted && !active(this.host)) return;
+    const native = ends(this.host);
+    if (!native) return;
     const { doc, selection: held } = this.state;
     if (
-      held?.kind === 'grid' ||
-      // A deleted block leaves nothing selected, so the next caret counts.
-      (held?.kind === 'node' && held.keys.some((key) => doc.node(key)))
+      (held?.kind === 'grid' ||
+        (held?.kind === 'node' && held.keys.some((key) => doc.node(key)))) &&
+      (this.#ime
+        ? this.#ime.contains(native[0][0])
+        : this.pressed === undefined)
     ) {
       return;
     }
-    const native = ends(this.host);
-    if (!native) return;
     const isCaret = isAt(...native);
     const aimed = this.hooks.aim?.()?.selection();
     let hidden: Point | null = null;

@@ -891,7 +891,7 @@ function AllCommentsDialog({
               aria-checked={reviewA11yMode}
               aria-labelledby={reviewA11yLabelId}
               className={cn(
-                'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-transparent transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+                'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-transparent transition-colors outline-none after:absolute after:-inset-x-3 after:-inset-y-2 focus-visible:ring-2 focus-visible:ring-ring',
                 reviewA11yMode ? 'bg-primary' : 'bg-input'
               )}
               data-review-accessibility-switch=""

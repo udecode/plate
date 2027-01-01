@@ -2905,7 +2905,7 @@ function VaultGroundingDrawer({
             )}
             <button
               aria-checked={rerank}
-              className="group/switch ms-auto inline-flex items-center gap-1.5 text-foreground"
+              className="group/switch relative ms-auto inline-flex items-center gap-1.5 text-foreground after:absolute after:-inset-x-2 after:-inset-y-2"
               data-slot="rerank-toggle"
               onClick={() => {
                 flipFrom.current = measureTops(resultsList.current);

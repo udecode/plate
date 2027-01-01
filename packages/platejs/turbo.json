@@ -4031,7 +4031,7 @@
     "test:partition:features-basic": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:root",
+        "source-hash:partition:react",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],

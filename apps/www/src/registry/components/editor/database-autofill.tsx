@@ -411,7 +411,7 @@ export function AutofillRuleEditor({
           aria-checked={autoUpdate}
           aria-labelledby={`${property.id}-auto-update`}
           className={cn(
-            'relative inline-flex h-4.5 w-8 shrink-0 items-center rounded-full transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background focus-visible:outline-none',
+            'relative inline-flex h-4.5 w-8 shrink-0 items-center rounded-full transition-colors outline-none after:absolute after:-inset-x-3 after:-inset-y-2 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background',
             autoUpdate ? 'bg-primary' : 'bg-input'
           )}
           data-autofill-auto-update={autoUpdate ? 'on' : 'off'}

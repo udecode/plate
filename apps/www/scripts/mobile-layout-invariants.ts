@@ -70,6 +70,7 @@ const runMobileLayoutInvariants = async ({
   let reachedKeyboardToolbarFiles = 0;
   let reachedTurnIntoFiles = 0;
   let reachedRowPeekFile = false;
+  let reachedSwitchFiles = 0;
   let reachedMobileTestContract = false;
 
   if (matchesCase('ui-sdk-visual-viewport')) {
@@ -116,6 +117,12 @@ const runMobileLayoutInvariants = async ({
     if (rel.endsWith('/row-peek.tsx')) {
       reachedRowPeekFile = true;
     }
+    if (
+      sourceText.includes('role="switch"') ||
+      sourceText.includes("role='switch'")
+    ) {
+      reachedSwitchFiles += 1;
+    }
     violations.push(...checkMobileSourceInvariants(rel, sourceText));
   }
 
@@ -150,6 +157,7 @@ const runMobileLayoutInvariants = async ({
       assertReached('mobile-test-contract-checked', reachedMobileTestContract);
     }
     assertReached('paged-surfaces-scanned', reachedPagedSurfaces >= 2);
+    assertReached('switch-touch-targets-checked', reachedSwitchFiles >= 5);
     assertReached(
       'docs-preview-height-checked',
       reachedPreviewHeightGuards >= 4
