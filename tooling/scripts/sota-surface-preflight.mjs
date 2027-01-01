@@ -335,7 +335,7 @@ const bundleResults = await Promise.all([
         pattern: /packages\/platejs\/src\/features\/comments\//,
       },
       {
-        label: 'platejs/labs/board',
+        label: 'platejs/board',
         pattern: /packages\/platejs\/src\/board\//,
       },
       {

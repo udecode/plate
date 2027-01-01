@@ -158,7 +158,7 @@ export function readElementClipRect(
   return clip;
 }
 
-export interface ContainerFrame {
+interface ContainerFrame {
   readonly paddingOriginLeft: number;
   readonly paddingOriginTop: number;
   readonly rect: ViewportRect;

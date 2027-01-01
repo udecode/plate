@@ -167,6 +167,21 @@
       "import": "./dist/authored/react/index.js",
       "default": "./dist/authored/react/index.js"
     },
+    "./board": {
+      "types": "./dist/board/index.d.ts",
+      "import": "./dist/board/index.js",
+      "default": "./dist/board/index.js"
+    },
+    "./board/export": {
+      "types": "./dist/board/export/index.d.ts",
+      "import": "./dist/board/export/index.js",
+      "default": "./dist/board/export/index.js"
+    },
+    "./board/react": {
+      "types": "./dist/board/react/index.d.ts",
+      "import": "./dist/board/react/index.js",
+      "default": "./dist/board/react/index.js"
+    },
     "./code-block/codemirror": {
       "types": "./dist/code-block/codemirror/index.d.ts",
       "import": "./dist/code-block/codemirror/index.js",
@@ -257,20 +272,30 @@
       "import": "./dist/html/index.js",
       "default": "./dist/html/index.js"
     },
+    "./ink": {
+      "types": "./dist/ink/index.d.ts",
+      "import": "./dist/ink/index.js",
+      "default": "./dist/ink/index.js"
+    },
+    "./ink/ai": {
+      "types": "./dist/ink/ai/index.d.ts",
+      "import": "./dist/ink/ai/index.js",
+      "default": "./dist/ink/ai/index.js"
+    },
+    "./ink/export": {
+      "types": "./dist/ink/export/index.d.ts",
+      "import": "./dist/ink/export/index.js",
+      "default": "./dist/ink/export/index.js"
+    },
+    "./ink/react": {
+      "types": "./dist/ink/react/index.d.ts",
+      "import": "./dist/ink/react/index.js",
+      "default": "./dist/ink/react/index.js"
+    },
     "./labs/approvals": {
       "types": "./dist/labs/approvals/index.d.ts",
       "import": "./dist/labs/approvals/index.js",
       "default": "./dist/labs/approvals/index.js"
-    },
-    "./labs/board": {
-      "types": "./dist/labs/board/index.d.ts",
-      "import": "./dist/labs/board/index.js",
-      "default": "./dist/labs/board/index.js"
-    },
-    "./labs/board/react": {
-      "types": "./dist/labs/board/react/index.d.ts",
-      "import": "./dist/labs/board/react/index.js",
-      "default": "./dist/labs/board/react/index.js"
     },
     "./labs/calc": {
       "types": "./dist/labs/calc/index.d.ts",
@@ -336,16 +361,6 @@
       "types": "./dist/labs/guardrails/index.d.ts",
       "import": "./dist/labs/guardrails/index.js",
       "default": "./dist/labs/guardrails/index.js"
-    },
-    "./labs/ink": {
-      "types": "./dist/labs/ink/index.d.ts",
-      "import": "./dist/labs/ink/index.js",
-      "default": "./dist/labs/ink/index.js"
-    },
-    "./labs/ink/react": {
-      "types": "./dist/labs/ink/react/index.d.ts",
-      "import": "./dist/labs/ink/react/index.js",
-      "default": "./dist/labs/ink/react/index.js"
     },
     "./labs/lens": {
       "types": "./dist/labs/lens/index.d.ts",
@@ -607,6 +622,8 @@
     "test:partition:ai-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-react",
     "test:partition:authored": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs authored",
     "test:partition:authored-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs authored-react",
+    "test:partition:board": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs board",
+    "test:partition:board-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs board-react",
     "test:partition:comments": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs comments",
     "test:partition:core": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs core",
     "test:partition:database": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs database",
@@ -627,9 +644,9 @@
     "test:partition:footnote": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs footnote",
     "test:partition:history": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs history",
     "test:partition:html": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs html",
+    "test:partition:ink": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ink",
+    "test:partition:ink-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ink-react",
     "test:partition:labs-approvals": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-approvals",
-    "test:partition:labs-board": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-board",
-    "test:partition:labs-board-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-board-react",
     "test:partition:labs-calc": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-calc",
     "test:partition:labs-database-automations": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-database-automations",
     "test:partition:labs-doc-audio": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-doc-audio",
@@ -637,8 +654,6 @@
     "test:partition:labs-e2ee-vault": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-e2ee-vault",
     "test:partition:labs-explainer": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-explainer",
     "test:partition:labs-format-blocks": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-format-blocks",
-    "test:partition:labs-ink": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-ink",
-    "test:partition:labs-ink-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-ink-react",
     "test:partition:labs-lens": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-lens",
     "test:partition:labs-mcp-apps": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-mcp-apps",
     "test:partition:labs-meeting-docs": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-meeting-docs",

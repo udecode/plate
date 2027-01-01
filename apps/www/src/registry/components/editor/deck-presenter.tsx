@@ -58,6 +58,7 @@ import {
   projectAuthoredDocument,
 } from 'platejs/authored';
 import { isComposingKeyEvent, resolveWindow } from 'platejs/dom';
+import { InkPlugin, inkSetHidden, inkSetTool } from 'platejs/ink/react';
 import {
   DECK_THEMES,
   type DeckJsonNode,
@@ -76,7 +77,6 @@ import {
   resolveDeckTheme,
   selectDeckSlideRootIndices,
 } from 'platejs/labs/deck';
-import { InkPlugin, inkSetHidden, inkSetTool } from 'platejs/labs/ink/react';
 import type { EditorLens } from 'platejs/labs/lens';
 import {
   PlateView,

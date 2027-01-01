@@ -6,16 +6,17 @@ import {
   domLeafSpecFacet,
   type DOMSpec,
   type Editor,
-  facet,
   injectFacet,
   isElementNode,
   isTextNode,
+  type Mapping,
   type NodeJSON,
   type NodeKey,
   type Plugin,
   renderStaticFacet,
   reviewFacet,
   type ReviewSource,
+  type Span,
   type TextNode,
 } from '../core';
 import { isObj, isString } from '../core/plugin-utils';
@@ -577,6 +578,33 @@ function findMissingPresentation(
     }));
 }
 
+type InkOverlay = (
+  editor: Editor,
+  html: string,
+  options: Readonly<{
+    projection?: Readonly<{
+      document: DocumentValue;
+      fromBase?: (target: Span) => Mapping;
+    }>;
+    root: string;
+    /** Every root with words in the HTML: `root`, and those that its blocks show inside of them. */
+    roots: ReadonlySet<string>;
+  }>
+) => string;
+
+/** What lays ink over the HTML. It throws where the ink would be left out and nobody would know. */
+function inkOverlayOf(kits: ReadonlyArray<StaticKit | undefined>): InkOverlay {
+  for (const kit of kits) {
+    const found = kit?.plugins
+      .getFacet(contributionFacet)
+      .find(({ id }) => id === 'ink.overlayStaticHtml')?.value;
+    if (typeof found === 'function') return found as InkOverlay;
+  }
+  throw new TypeError(
+    "renderStaticHtml needs InkExportPlugin from 'platejs/ink/export' among the plugins to include ink."
+  );
+}
+
 function renderStaticHtmlSync(
   source: Editor | DocumentValue | readonly Descendant[],
   options?: RenderStaticHtmlOptions | RenderStaticHtmlDocumentOptions
@@ -598,9 +626,22 @@ function renderStaticHtmlSync(
     : isLiveEditor(effectiveSource)
       ? readEditorDoc(effectiveSource)
       : (effectiveSource as DocumentValue);
+  const root =
+    options?.root ?? staticRootOf(live && !overrideDoc ? source : undefined);
 
   if (effectiveKit && !live) validateStaticDocument(effectiveKit, resolvedDoc);
   const sourceEditor = live ? source : undefined;
+  const inkKit = sourceEditor
+    ? staticKitFromEditor(sourceEditor)
+    : effectiveKit;
+  const overlayInk = options?.includeInk
+    ? inkOverlayOf([inkKit, effectiveKit])
+    : undefined;
+  if (overlayInk && Array.isArray(overrideDoc ?? source)) {
+    throw new TypeError(
+      'renderStaticHtml cannot include ink with a list of nodes, because ink is in the records of a document. Pass a DocumentJSON or a live editor.'
+    );
+  }
   const reviewSource = sourceEditor
     ? (sourceEditor.plugins.getFacet(reviewFacet) ??
       (sourceEditor.plugins
@@ -635,17 +676,52 @@ function renderStaticHtmlSync(
       'renderStaticHtml requires an explicit projection ("accepted" or "proposed") when the document has pending authored suggestions.'
     );
   }
+  /** Where the text of the editor is in the document that suggestions change. */
+  let suggested: Readonly<{ fromBase: (target: Span) => Mapping }> | undefined;
   if (proj) {
     if (typeof options?.projectDocument === 'function') {
       effectiveSource = options.projectDocument(resolvedDoc, proj);
-    } else if (liveLedger && hasLedgerPending) {
-      effectiveSource = liveLedger
-        .project({ kind: proj === 'proposed' ? 'proposed' : 'base' })
-        .doc.toJSON();
+    } else if (liveLedger && hasLedgerPending && !overrideDoc) {
+      const { doc, fromBase } = liveLedger.project({
+        kind: proj === 'proposed' ? 'proposed' : 'base',
+      });
+      effectiveSource = doc.toJSON();
+      suggested = { fromBase };
     } else {
       effectiveSource = projectStaticInlineAuthoredDoc(resolvedDoc, proj);
     }
   }
+
+  const withInk = (html: string): string => {
+    if (!overlayInk) return html;
+    const document = effectiveSource as DocumentValue;
+    const { records } = resolvedDoc;
+    // Ink belongs to the document, so a projection that only returns its text does not take it away.
+    const kept = { ...(records && { records }), ...document };
+    const projection = suggested
+      ? { document, ...suggested }
+      : proj && { document: kept };
+    const isOwn = sourceEditor && !overrideDoc;
+    const shown = isOwn
+      ? sourceEditor
+      : createStaticReadEditor(resolvedDoc, inkKit);
+    try {
+      const named = Object.keys(
+        (projection?.document ?? resolvedDoc).roots ?? {}
+      );
+      const roots = new Set([
+        root,
+        ...named.filter((name) =>
+          html.includes(
+            `<div data-editor-content-root="${escapeHtmlAttr(name)}">`
+          )
+        ),
+      ]);
+      return overlayInk(shown, html, { projection, root, roots });
+    } finally {
+      if (!isOwn) shown.destroy();
+    }
+  };
 
   const pendingMediaMap =
     proj === 'proposed'
@@ -743,7 +819,7 @@ function renderStaticHtmlSync(
         ? { presentation: options.presentation }
         : {}),
       ...(effectiveKit && !detached && !canReuse ? { kit: effectiveKit } : {}),
-      root: options?.root,
+      root,
     });
     try {
       const guard = overrideDoc ? sourceEditor : undefined;
@@ -757,7 +833,7 @@ function renderStaticHtmlSync(
               inertRemoteMedia: options?.inertRemoteMedia,
             })
           );
-      return { data, diagnostics };
+      return { data: withInk(data), diagnostics };
     } catch (error) {
       if (!isReactHookContextError(error)) throw error;
     } finally {
@@ -776,9 +852,12 @@ function renderStaticHtmlSync(
     resolveKey:
       (options?.resolveKey as SerializeStaticOptions['resolveKey']) ??
       createStaticNodeKeyResolver(),
+    root,
   });
   return {
-    data: `<div data-editor="true" data-editor-node="value">${serializedInner}</div>`,
+    data: withInk(
+      `<div data-editor="true" data-editor-node="value">${serializedInner}</div>`
+    ),
     diagnostics,
   };
 }
@@ -798,25 +877,7 @@ export function renderStaticHtml(
   options?: RenderStaticHtmlOptions | RenderStaticHtmlDocumentOptions
 ): Promise<StaticHtmlResult> {
   try {
-    const rendered = Promise.resolve(renderStaticHtmlSync(source, options));
-    if (
-      !options?.includeInk ||
-      !isLiveEditor(source) ||
-      options.document ||
-      options.projection ||
-      options.root
-    ) {
-      return rendered;
-    }
-    const overlayStaticHtml = facet(source, contributionFacet).find(
-      (c) => c.id === 'ink.overlayStaticHtml'
-    )?.value as ((ed: Editor, html: string) => string) | undefined;
-    return typeof overlayStaticHtml === 'function'
-      ? rendered.then((res) => ({
-          ...res,
-          data: overlayStaticHtml(source, res.data),
-        }))
-      : rendered;
+    return Promise.resolve(renderStaticHtmlSync(source, options));
   } catch (error) {
     return Promise.reject(
       error instanceof Error ? error : new Error(String(error))

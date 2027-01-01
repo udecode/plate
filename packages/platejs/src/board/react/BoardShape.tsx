@@ -10,8 +10,8 @@ import {
 } from '../../react';
 import type { BoardShapeGrow } from '../boardIndex.internal';
 import { shapeIdOf } from '../boardMember.internal';
+import { endTransform } from '../boardPicture.internal';
 import type { BoardCorner } from '../lib/boardBounds.internal';
-import { endTransform } from './boardPreview.internal';
 import { useBoardView } from './BoardSurface';
 import { BoardViewContext, useBoardViewContext } from './boardView.internal';
 import type { BoardArrowPath as ArrowPath } from './boardViewTypes.internal';

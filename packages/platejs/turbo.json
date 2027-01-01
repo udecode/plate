@@ -256,6 +256,55 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "source-hash:partition:board": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:core",
+        "source-hash:partition:spatial",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/board/**",
+        "!src/board/export/**",
+        "!src/board/react/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:board-export": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:board", "source-hash:tsconfig"],
+      "inputs": [
+        "src/board/export/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:board-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:board",
+        "source-hash:partition:react",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/board/react/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "source-hash:partition:callout": {
       "cache": true,
       "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
@@ -892,6 +941,69 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "source-hash:partition:ink": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "inputs": [
+        "src/ink/**",
+        "!src/ink/ai/**",
+        "!src/ink/export/**",
+        "!src/ink/react/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:ink-ai": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:authored",
+        "source-hash:partition:ink-export",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/ink/ai/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:ink-export": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:ink", "source-hash:tsconfig"],
+      "inputs": [
+        "src/ink/export/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:ink-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:ink",
+        "source-hash:partition:react",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/ink/react/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "source-hash:partition:interchange": {
       "cache": true,
       "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
@@ -1021,41 +1133,6 @@
       "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
       "inputs": [
         "src/approvals/**",
-        "!src/**/*.spec.*",
-        "!src/**/*.test.*",
-        "!src/**/*-contract.*",
-        "!src/**/__tests__/**"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "source-hash:partition:labs-board": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:core",
-        "source-hash:partition:spatial",
-        "source-hash:tsconfig"
-      ],
-      "inputs": [
-        "src/board/**",
-        "!src/board/react/**",
-        "!src/**/*.spec.*",
-        "!src/**/*.test.*",
-        "!src/**/*-contract.*",
-        "!src/**/__tests__/**"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "source-hash:partition:labs-board-react": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:labs-board",
-        "source-hash:partition:react",
-        "source-hash:tsconfig"
-      ],
-      "inputs": [
-        "src/board/react/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -1238,41 +1315,6 @@
       "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
       "inputs": [
         "src/guardrails/**",
-        "!src/**/*.spec.*",
-        "!src/**/*.test.*",
-        "!src/**/*-contract.*",
-        "!src/**/__tests__/**"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "source-hash:partition:labs-ink": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:authored",
-        "source-hash:partition:timeline",
-        "source-hash:tsconfig"
-      ],
-      "inputs": [
-        "src/ink/**",
-        "!src/ink/react/**",
-        "!src/**/*.spec.*",
-        "!src/**/*.test.*",
-        "!src/**/*-contract.*",
-        "!src/**/__tests__/**"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "source-hash:partition:labs-ink-react": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:labs-ink",
-        "source-hash:partition:react",
-        "source-hash:tsconfig"
-      ],
-      "inputs": [
-        "src/ink/react/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -1982,6 +2024,9 @@
         "!src/ai/react/**",
         "!src/authored/**",
         "!src/authored/react/**",
+        "!src/board/**",
+        "!src/board/export/**",
+        "!src/board/react/**",
         "!src/features/callout/**",
         "!src/features/code-block/react/codemirror/**",
         "!src/features/column/**",
@@ -2018,8 +2063,6 @@
         "!src/features/footnote/**",
         "!src/internal/frontmatter-cst.*",
         "!src/approvals/**",
-        "!src/board/**",
-        "!src/board/react/**",
         "!src/calc/**",
         "!src/citations/**",
         "!src/compiler/**",
@@ -2034,6 +2077,10 @@
         "!src/history/**",
         "!src/html/**",
         "!src/html/engine/**",
+        "!src/ink/**",
+        "!src/ink/ai/**",
+        "!src/ink/export/**",
+        "!src/ink/react/**",
         "!src/interchange/**",
         "!src/kernel/engine/model/**",
         "!src/kernel/engine/view/**",
@@ -2044,8 +2091,6 @@
         "!src/kernel/view/types.*",
         "!src/format-blocks/**",
         "!src/guardrails/**",
-        "!src/ink/**",
-        "!src/ink/react/**",
         "!src/lens/**",
         "!src/features/lint/**",
         "!src/mcp-apps/**",
@@ -2096,7 +2141,6 @@
         "!src/features/table/**",
         "!src/features/table/react/**",
         "!src/test/**",
-        "!src/timeline/**",
         "!src/features/toc/**",
         "!src/features/upload/**",
         "!src/workspace/blobs/**",
@@ -2317,20 +2361,6 @@
       ],
       "inputs": [
         "src/test/**",
-        "!src/**/*.spec.*",
-        "!src/**/*.test.*",
-        "!src/**/*-contract.*",
-        "!src/**/__tests__/**"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "source-hash:partition:timeline": {
-      "cache": true,
-      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
-      "inputs": [
-        "src/timeline/**",
-        "!src/timeline/react/hooks.*",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -2883,10 +2913,13 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
-    "source-hash:test-inputs:labs-ink": {
+    "source-hash:test-inputs:ink": {
       "cache": true,
       "dependsOn": [],
-      "inputs": ["src/ai/__tests__/fixtures.ts"],
+      "inputs": [
+        "src/ai/__tests__/fixtures.ts",
+        "src/docx/__tests__/test-kit.ts"
+      ],
       "outputLogs": "errors-only",
       "outputs": []
     },
@@ -2960,6 +2993,8 @@
         "test:partition:ai-react",
         "test:partition:authored",
         "test:partition:authored-react",
+        "test:partition:board",
+        "test:partition:board-react",
         "test:partition:comments",
         "test:partition:core",
         "test:partition:database",
@@ -2980,9 +3015,9 @@
         "test:partition:footnote",
         "test:partition:history",
         "test:partition:html",
+        "test:partition:ink",
+        "test:partition:ink-react",
         "test:partition:labs-approvals",
-        "test:partition:labs-board",
-        "test:partition:labs-board-react",
         "test:partition:labs-calc",
         "test:partition:labs-database-automations",
         "test:partition:labs-doc-audio",
@@ -2990,8 +3025,6 @@
         "test:partition:labs-e2ee-vault",
         "test:partition:labs-explainer",
         "test:partition:labs-format-blocks",
-        "test:partition:labs-ink",
-        "test:partition:labs-ink-react",
         "test:partition:labs-lens",
         "test:partition:labs-mcp-apps",
         "test:partition:labs-meeting-docs",
@@ -3384,9 +3417,9 @@
       "dependsOn": [
         "source-hash:partition:ai",
         "source-hash:partition:authored",
+        "source-hash:partition:board",
         "source-hash:partition:comments",
         "source-hash:partition:html",
-        "source-hash:partition:labs-board",
         "source-hash:partition:lock",
         "source-hash:partition:markdown",
         "source-hash:partition:media",
@@ -3507,6 +3540,71 @@
         "test/authored/react.*",
         "test/authored/react-*",
         "src/core/__tests__/kit.ts"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:board": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:board-export",
+        "source-hash:partition:board-react",
+        "source-hash:partition:media",
+        "source-hash:partition:sync-server",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/board/**",
+        "!src/board/export/**",
+        "!src/board/react/**",
+        "test/board/**",
+        "test/board.*",
+        "test/board-*",
+        "!test/board/export/**",
+        "!test/board/export.*",
+        "!test/board/export-*",
+        "!test/board/react/**",
+        "!test/board/react.*",
+        "!test/board/react-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:board-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:board-export",
+        "source-hash:partition:board-react",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/board/react/**",
+        "test/board/react/**",
+        "test/board/react.*",
+        "test/board/react-*",
+        "src/board/lib/__tests__/boardTestHelpers.ts"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -4149,6 +4247,81 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "test:partition:ink": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:ai",
+        "source-hash:partition:comments",
+        "source-hash:partition:docx-export",
+        "source-hash:partition:ink-ai",
+        "source-hash:partition:lock",
+        "source-hash:partition:markdown",
+        "source-hash:partition:media",
+        "source-hash:partition:root",
+        "source-hash:partition:static",
+        "source-hash:partition:sync-server-core",
+        "source-hash:partition:table",
+        "source-hash:partition:test",
+        "source-hash:test-harness",
+        "source-hash:test-inputs:ink"
+      ],
+      "inputs": [
+        "src/ink/**",
+        "!src/ink/ai/**",
+        "!src/ink/export/**",
+        "!src/ink/react/**",
+        "test/ink/**",
+        "test/ink.*",
+        "test/ink-*",
+        "!test/ink/ai/**",
+        "!test/ink/ai.*",
+        "!test/ink/ai-*",
+        "!test/ink/export/**",
+        "!test/ink/export.*",
+        "!test/ink/export-*",
+        "!test/ink/react/**",
+        "!test/ink/react.*",
+        "!test/ink/react-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:ink-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:ink-react",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/ink/react/**",
+        "test/ink/react/**",
+        "test/ink/react.*",
+        "test/ink/react-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "test:partition:labs-approvals": {
       "cache": true,
       "dependsOn": [
@@ -4162,65 +4335,6 @@
         "test/approvals/**",
         "test/approvals.*",
         "test/approvals-*"
-      ],
-      "env": [
-        "BENCH_MEASURE",
-        "CI",
-        "FAST_CHECK_SEED",
-        "FILL_LAW_*",
-        "NODE_ENV",
-        "PLATE_*",
-        "PLITE_*",
-        "TZ"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "test:partition:labs-board": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:labs-board-react",
-        "source-hash:partition:media",
-        "source-hash:partition:sync-server",
-        "source-hash:partition:test",
-        "source-hash:test-harness"
-      ],
-      "inputs": [
-        "src/board/**",
-        "!src/board/react/**",
-        "test/board/**",
-        "test/board.*",
-        "test/board-*",
-        "!test/board/react/**",
-        "!test/board/react.*",
-        "!test/board/react-*"
-      ],
-      "env": [
-        "BENCH_MEASURE",
-        "CI",
-        "FAST_CHECK_SEED",
-        "FILL_LAW_*",
-        "NODE_ENV",
-        "PLATE_*",
-        "PLITE_*",
-        "TZ"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "test:partition:labs-board-react": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:labs-board-react",
-        "source-hash:partition:test",
-        "source-hash:test-harness"
-      ],
-      "inputs": [
-        "src/board/react/**",
-        "test/board/react/**",
-        "test/board/react.*",
-        "test/board/react-*",
-        "src/board/lib/__tests__/boardTestHelpers.ts"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -4412,70 +4526,6 @@
         "test/format-blocks/**",
         "test/format-blocks.*",
         "test/format-blocks-*"
-      ],
-      "env": [
-        "BENCH_MEASURE",
-        "CI",
-        "FAST_CHECK_SEED",
-        "FILL_LAW_*",
-        "NODE_ENV",
-        "PLATE_*",
-        "PLITE_*",
-        "TZ"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "test:partition:labs-ink": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:ai",
-        "source-hash:partition:comments",
-        "source-hash:partition:labs-ink",
-        "source-hash:partition:lock",
-        "source-hash:partition:markdown",
-        "source-hash:partition:media",
-        "source-hash:partition:root",
-        "source-hash:partition:table",
-        "source-hash:partition:test",
-        "source-hash:test-harness",
-        "source-hash:test-inputs:labs-ink"
-      ],
-      "inputs": [
-        "src/ink/**",
-        "!src/ink/react/**",
-        "test/ink/**",
-        "test/ink.*",
-        "test/ink-*",
-        "!test/ink/react/**",
-        "!test/ink/react.*",
-        "!test/ink/react-*"
-      ],
-      "env": [
-        "BENCH_MEASURE",
-        "CI",
-        "FAST_CHECK_SEED",
-        "FILL_LAW_*",
-        "NODE_ENV",
-        "PLATE_*",
-        "PLITE_*",
-        "TZ"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "test:partition:labs-ink-react": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:labs-ink-react",
-        "source-hash:partition:test",
-        "source-hash:test-harness"
-      ],
-      "inputs": [
-        "src/ink/react/**",
-        "test/ink/react/**",
-        "test/ink/react.*",
-        "test/ink/react-*"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -5152,6 +5202,9 @@
         "!src/ai/react/**",
         "!src/authored/**",
         "!src/authored/react/**",
+        "!src/board/**",
+        "!src/board/export/**",
+        "!src/board/react/**",
         "!src/features/callout/**",
         "!src/features/code-block/react/codemirror/**",
         "!src/features/column/**",
@@ -5188,8 +5241,6 @@
         "!src/features/footnote/**",
         "!src/internal/frontmatter-cst.*",
         "!src/approvals/**",
-        "!src/board/**",
-        "!src/board/react/**",
         "!src/calc/**",
         "!src/citations/**",
         "!src/compiler/**",
@@ -5204,6 +5255,10 @@
         "!src/history/**",
         "!src/html/**",
         "!src/html/engine/**",
+        "!src/ink/**",
+        "!src/ink/ai/**",
+        "!src/ink/export/**",
+        "!src/ink/react/**",
         "!src/interchange/**",
         "!src/kernel/engine/model/**",
         "!src/kernel/engine/view/**",
@@ -5214,8 +5269,6 @@
         "!src/kernel/view/types.*",
         "!src/format-blocks/**",
         "!src/guardrails/**",
-        "!src/ink/**",
-        "!src/ink/react/**",
         "!src/lens/**",
         "!src/features/lint/**",
         "!src/mcp-apps/**",
@@ -5266,7 +5319,6 @@
         "!src/features/table/**",
         "!src/features/table/react/**",
         "!src/test/**",
-        "!src/timeline/**",
         "!src/features/toc/**",
         "!src/features/upload/**",
         "!src/workspace/blobs/**",
@@ -5315,6 +5367,15 @@
         "!test/authored/react/**",
         "!test/authored/react.*",
         "!test/authored/react-*",
+        "!test/board/**",
+        "!test/board.*",
+        "!test/board-*",
+        "!test/board/export/**",
+        "!test/board/export.*",
+        "!test/board/export-*",
+        "!test/board/react/**",
+        "!test/board/react.*",
+        "!test/board/react-*",
         "!test/features/callout/**",
         "!test/features/callout.*",
         "!test/features/callout-*",
@@ -5426,12 +5487,6 @@
         "!test/approvals/**",
         "!test/approvals.*",
         "!test/approvals-*",
-        "!test/board/**",
-        "!test/board.*",
-        "!test/board-*",
-        "!test/board/react/**",
-        "!test/board/react.*",
-        "!test/board/react-*",
         "!test/calc/**",
         "!test/calc.*",
         "!test/calc-*",
@@ -5474,6 +5529,18 @@
         "!test/html/engine/**",
         "!test/html/engine.*",
         "!test/html/engine-*",
+        "!test/ink/**",
+        "!test/ink.*",
+        "!test/ink-*",
+        "!test/ink/ai/**",
+        "!test/ink/ai.*",
+        "!test/ink/ai-*",
+        "!test/ink/export/**",
+        "!test/ink/export.*",
+        "!test/ink/export-*",
+        "!test/ink/react/**",
+        "!test/ink/react.*",
+        "!test/ink/react-*",
         "!test/interchange/**",
         "!test/interchange.*",
         "!test/interchange-*",
@@ -5504,12 +5571,6 @@
         "!test/guardrails/**",
         "!test/guardrails.*",
         "!test/guardrails-*",
-        "!test/ink/**",
-        "!test/ink.*",
-        "!test/ink-*",
-        "!test/ink/react/**",
-        "!test/ink/react.*",
-        "!test/ink/react-*",
         "!test/lens/**",
         "!test/lens.*",
         "!test/lens-*",
@@ -5666,9 +5727,6 @@
         "!test/test/**",
         "!test/test.*",
         "!test/test-*",
-        "!test/timeline/**",
-        "!test/timeline.*",
-        "!test/timeline-*",
         "!test/features/toc/**",
         "!test/features/toc.*",
         "!test/features/toc-*",

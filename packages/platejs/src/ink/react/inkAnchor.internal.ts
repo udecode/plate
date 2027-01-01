@@ -1,888 +1,467 @@
-import {
-  inkAdd,
-  inkStrokeText,
-  type InkBox,
-  type InkBrush,
-  type InkDirection,
-  type InkLine,
-  type InkMargin,
-  type InkRun,
-  type InkSample,
-} from '..';
-import {
-  chainAt,
-  type Doc,
-  type Editor,
-  ends,
-  historyOf,
-  isElementNode,
-  isTextNode,
-  type NodeJSON,
-  point,
-  type Span,
-  type TextQuoteAnchor,
-  type UpdateMeta,
-} from '../../core';
-import {
-  measureLineBoxAnchors,
-  measureRangeAnchors,
-} from '../../subpaths/anchors/react/geometry';
-import type {
-  AnchorGeometry,
-  LineBox,
-  LineBoxAnchors,
-  RangeAnchorGeometry,
-} from '../../subpaths/anchors/react/types';
-import {
-  captureTextQuoteAnchor,
-  isRelativeAnchorOffset,
-  type RelativeAnchorOffset,
-  relocateTextQuoteAnchor,
-  type TextQuoteSelector,
-} from '../lib/inkAnchor.internal';
+import { inkAdd, inkCanRemoveMark, inkReanchor, inkRemove } from '..';
 import { roundSample } from '../lib/inkCodec.internal';
-import { unionBoxes } from '../lib/inkGeometry.internal';
 import {
-  inkTouchedWords,
-  inkWords,
-  pointOffsetInBlock,
-} from '../lib/inkMatch.internal';
+  averageHeight,
+  boundsOf,
+  densify,
+  distance,
+  distanceToRect,
+  distanceToSegment,
+  type InkRect,
+  type InkXY,
+  isInside,
+  mapSamples,
+  pathLength,
+  rectOf,
+  segmentGap,
+  shifted,
+  strokeEnters,
+  unionOf,
+} from '../lib/inkGeometry.internal';
+import { inkWords, lineOf, lineStart } from '../lib/inkText.internal';
+import type {
+  InkBox,
+  InkMargin,
+  InkMarkInput,
+  InkRun,
+  InkSample,
+} from '../types';
 import {
-  findBlockById,
-  type InkPath,
-  readShownPreview,
-  schemaIsInline,
-  schemaIsVoid,
-} from '../lib/inkRecords.internal';
-import {
-  measureElementAnchorGeometry,
-  registerInkLayerHost,
-  resolveAnchorElement,
-  resolveInkHost,
-} from './inkLayerHost.internal';
-import {
-  directionOf,
-  type InkMeasuredBlock,
-  inkElementSpans,
-  inkLayerOriginOf,
-  inkTextBlockOf,
-  inkVoidBlockOf,
-  measureInkBlock,
-} from './inkMeasure.internal';
+  findPageBlock,
+  frameOf,
+  type InkHost,
+  type InkMeasured,
+  type InkPageBlock,
+  measureBlock,
+  pageBlocks,
+  placeBox,
+  readWords,
+  runBox,
+  runsOf,
+  shownBox,
+} from './inkPage.internal';
+import { type InkPlaced, isShown, strokesOf } from './inkPaint.internal';
 
-type EditorUpdatePolicy = Readonly<{
-  history?: 'isolate' | 'merge' | 'push' | 'skip';
+/** What a stroke is tied to. `flash` holds the boxes of what it marks, and `isLoop` says that it goes around them. */
+type InkAnchored = Readonly<{
+  flash: readonly InkBox[];
+  input: InkMarkInput;
+  isLoop: boolean;
 }>;
-
-/**
- * Target of a layout-relative ink anchor inside one leaf block:
- * - `'block'`: the whole text block or a void/object block's `[data-ink-box]`
- * - `'range'`: character offsets `[start, end)` inside a text block
- * - `'text'`: the `occurrence`-th match (0-based, default `0`) of `text` inside a text block (falls back to fuzzy `TextQuoteSelector` relocation when `occurrence` is omitted)
- * - `'quote'`: a resilient `#22` `TextQuoteAnchor` or `TextQuoteSelector` relocated across edits
- * - `'offset'`: a neutral `#22` `RelativeAnchorOffset` (`{ textAnchor, dx, dy }`) anchored to the first line rect of `textAnchor`
- */
-export type InkAnchorTarget =
-  | Readonly<{ blockId: string; kind: 'block' }>
-  | Readonly<{ blockId: string; end: number; kind: 'range'; start: number }>
-  | Readonly<{
-      blockId: string;
-      kind: 'text';
-      maxErrorRatio?: number;
-      occurrence?: number;
-      text: string;
-    }>
-  | Readonly<{
-      blockId?: string;
-      kind: 'quote';
-      maxErrorRatio?: number;
-      quote: TextQuoteAnchor | TextQuoteSelector;
-    }>
-  | Readonly<{
-      blockId?: string;
-      kind: 'offset';
-      maxErrorRatio?: number;
-      offset: RelativeAnchorOffset;
-    }>;
-
-/** Options for `InkPlugin`'s `api.measureAnchor(target, options)`. */
-export type InkAnchorMeasureOptions = Readonly<{
-  /** Container element for `geometry.relativeRect`; defaults to the mounted ink layer or editable. */
-  container?: HTMLElement | null;
-}>;
-
-/** Measured container-relative layout geometry for an anchored block or text span. */
-export type InkAnchorLayout = Readonly<{
-  blockBox: InkBox;
-  blockId: string;
-  box: InkBox;
-  geometry: AnchorGeometry;
-  isVoid: boolean;
-  lineBoxes?: readonly LineBox[];
-  rangeGeometry?: RangeAnchorGeometry | null;
-  segmentBoxes: readonly InkBox[];
-  textAnchor?: TextQuoteAnchor | null;
-}>;
-
-/**
- * One layout-relative stroke sample inside the measured target box:
- * `u` runs `0..1` across target width, `v` runs `0..1` across target height
- * (values outside `[0, 1]` are allowed for overshoot).
- */
-export type InkAnchoredSample =
-  | readonly [u: number, v: number]
-  | readonly [u: number, v: number, pressure: number]
-  | readonly [u: number, v: number, pressure: number, time: number];
-
-/** Input accepted by `InkPlugin`'s `api.addAnchoredMark(input)`. */
-export type InkAnchoredMarkInput =
-  | Readonly<{
-      at?: number;
-      brush: InkBrush;
-      direction?: InkDirection;
-      history?: EditorUpdatePolicy['history'];
-      margin?: InkMargin;
-      samples: readonly InkAnchoredSample[];
-      target: Readonly<{ blockId: string; kind: 'block' }>;
-    }>
-  | Readonly<{
-      at?: number;
-      brush: InkBrush;
-      direction?: InkDirection;
-      history?: EditorUpdatePolicy['history'];
-      margin?: never;
-      samples: readonly InkAnchoredSample[];
-      target: Exclude<
-        InkAnchorTarget,
-        Readonly<{ blockId: string; kind: 'block' }>
-      >;
-    }>;
-
-export { registerInkLayerHost };
-
-type MeasuredInkAnchorInternal = InkAnchorLayout &
-  Readonly<{
-    direction: InkDirection;
-    lines: readonly InkLine[];
-    measured: InkMeasuredBlock | undefined;
-    runs: readonly InkRun[];
-    text: string;
-    voids?: string;
-  }>;
-
-const blockOffsetsToRange = (
-  doc: Doc,
-  schema: Editor['state']['schema'],
-  block: NodeJSON,
-  blockPath: InkPath,
-  startOffset: number,
-  endOffset: number
-): Span | null => {
-  if (startOffset < 0 || endOffset <= startOffset) return null;
-
-  let offset = 0;
-  const found: {
-    anchor?: Readonly<{ offset: number; path: InkPath }>;
-    focus?: Readonly<{ offset: number; path: InkPath }>;
-  } = {};
-
-  const walk = (node: NodeJSON, path: InkPath) => {
-    if (found.anchor && found.focus) return;
-    if (isTextNode(node)) {
-      const next = offset + node.text.length;
-
-      if (
-        !found.anchor &&
-        startOffset >= offset &&
-        startOffset <= next &&
-        (startOffset < next || node.text.length === 0)
-      ) {
-        found.anchor = { offset: startOffset - offset, path };
-      }
-      if (!found.focus && endOffset >= offset && endOffset <= next) {
-        found.focus = { offset: endOffset - offset, path };
-      }
-      offset = next;
-
-      return;
-    }
-    if (!isElementNode(node)) return;
-    if (schemaIsInline(schema, node) && schemaIsVoid(schema, node)) {
-      offset += 1;
-
-      return;
-    }
-    for (let index = 0; index < node.children.length; index++) {
-      walk(node.children[index], [...path, index]);
-    }
+const UNDERLINE_REACH = 22;
+const MARGIN_REACH = 160;
+const MARGIN_SLACK = 24;
+const loopOf = (
+  points: readonly InkXY[],
+  lineHeight: number,
+  isClosed: boolean
+): readonly InkXY[] | null => {
+  const last = points.length - 1;
+  if (last < 3 || lineHeight <= 0) return null;
+  const count = Math.min(points.length, 48);
+  const thin = Array.from(
+    { length: count },
+    (_, index) => points[Math.round((index * last) / (count - 1))]
+  );
+  const areaOf = (
+    part: readonly InkXY[],
+    gap: number,
+    length: number,
+    isCrossed = false
+  ) => {
+    const { height, width } = boundsOf([part]);
+    const across = Math.hypot(width, height);
+    const twice = part.reduce((sum, [x, y], index) => {
+      const [nextX, nextY] = part[(index + 1) % part.length];
+      return sum + x * nextY - nextX * y;
+    }, 0);
+    const area = Math.abs(twice) / 2;
+    const comesBack =
+      isCrossed ||
+      (distance(part[0], part.at(-1) ?? part[0]) <= gap * across &&
+        pathLength(part) >= length * across);
+    return comesBack &&
+      height >= 0.45 * lineHeight &&
+      width >= 0.5 * lineHeight &&
+      area >= 0.2 * width * height
+      ? area
+      : 0;
   };
-
-  if (isElementNode(block)) {
-    for (let index = 0; index < block.children.length; index++) {
-      walk(block.children[index], [...blockPath, index]);
+  if (areaOf(thin, isClosed ? 0.45 : 0.55, isClosed ? 1.95 : 0) > 0) {
+    return thin;
+  }
+  let best: readonly InkXY[] | null = null;
+  let most = 0;
+  for (let from = 0; from <= count - 4; from += 1) {
+    for (let to = from + 3; to < count; to += 1) {
+      const part = thin.slice(from, to + 1);
+      const isCrossed =
+        segmentGap(thin[from], thin[from + 1], thin[to - 1], thin[to]) === 0;
+      const area = areaOf(part, 0.45, 2, isCrossed);
+      if (area > most) [best, most] = [part, area];
     }
   }
-
-  if (!found.anchor || !found.focus) return null;
-  const startPt = doc.point(found.anchor.path, found.anchor.offset);
-  const endPt = doc.point(found.focus.path, found.focus.offset, undefined, -1);
-
-  return startPt && endPt ? { anchor: startPt, focus: endPt } : null;
+  return best;
 };
-
-const linesFromLineBoxAnchors = (
-  anchors: LineBoxAnchors | null,
-  blockBox: InkBox,
-  textLength: number
-): readonly InkLine[] | null => {
-  if (!anchors || anchors.lines.length === 0) return null;
-
-  const lines: InkLine[] = [];
-  let hasPainted = false;
-
-  for (const line of anchors.lines) {
-    const rect = line.relativeRect;
-
-    if (!rect) return null;
-    if (rect.width > 0 || rect.height > 0) hasPainted = true;
-    lines.push({
-      end: Math.max(0, Math.min(textLength, line.endOffset)),
-      height: rect.height,
-      left: rect.left - blockBox.left,
-      top: rect.top - blockBox.top,
-      width: rect.width,
+const runsInLoop = (live: InkMeasured, loop: readonly InkXY[]) => {
+  const runs = inkWords(live.text)
+    .flatMap((word) => runsOf(live, word))
+    .filter((run) => {
+      const { height, left, top, width } = runBox(live, run);
+      return isInside(loop, [left + width / 2, top + height / 2]);
     });
-  }
-
-  if (textLength > 0 && !hasPainted) return null;
-
-  return lines;
-};
-
-const shiftBoxes = (
-  boxes: readonly InkBox[],
-  dx: number,
-  dy: number
-): InkBox[] =>
-  boxes.map((box) => ({
-    height: box.height,
-    left: box.left + dx,
-    top: box.top + dy,
-    width: box.width,
-  }));
-
-const resolveTargetRange = (
-  editor: Editor,
-  _blockId: string,
-  blockNode: NodeJSON,
-  blockPath: InkPath,
-  text: string,
-  target: Extract<InkAnchorTarget, { kind: 'range' | 'text' }>
-): readonly [start: number, end: number] | null => {
-  if (target.kind === 'range') {
-    const { end, start } = target;
-
-    if (
-      !Number.isInteger(start) ||
-      !Number.isInteger(end) ||
-      start < 0 ||
-      end <= start ||
-      end > text.length
-    ) {
-      return null;
-    }
-
-    return [start, end];
-  }
-
-  const needle = target.text;
-  const occurrence = target.occurrence ?? 0;
-
-  if (needle.length === 0 || !Number.isInteger(occurrence) || occurrence < 0) {
-    return null;
-  }
-
-  let from = 0;
-  let found = -1;
-
-  for (let count = 0; count <= occurrence; count += 1) {
-    found = text.indexOf(needle, from);
-    if (found === -1) break;
-    from = found + needle.length;
-  }
-
-  if (found !== -1) return [found, found + needle.length];
-
-  if (target.occurrence !== undefined) return null;
-
-  const relocated = relocateTextQuoteAnchor(
-    editor,
-    { exact: needle },
-    target.maxErrorRatio === undefined
-      ? undefined
-      : { maxErrorRatio: target.maxErrorRatio }
+  const isWord = ({ end, start }: InkRun) =>
+    !/^[\u2014\u2013/]$/u.test(live.text.slice(start, end));
+  // A loop that also goes around the dash beside its words does not mean the dash.
+  return runs.slice(
+    Math.max(0, runs.findIndex(isWord)),
+    runs.findLastIndex(isWord) + 1
   );
-
-  if (relocated.status === 'orphaned') return null;
-
-  const { from: rangeFrom, root, to: rangeTo } = ends(relocated.range);
-  const startOffset = pointOffsetInBlock(
-    editor.state.schema,
-    blockNode,
-    blockPath,
-    editor.doc.path(point(rangeFrom, root))
-  );
-  const endOffset = pointOffsetInBlock(
-    editor.state.schema,
-    blockNode,
-    blockPath,
-    editor.doc.path(point(rangeTo, root, rangeFrom === rangeTo ? 1 : -1))
-  );
-
-  if (startOffset === null || endOffset === null || endOffset <= startOffset) {
-    return null;
-  }
-
-  return [startOffset, endOffset];
 };
-
-const runsForSpans = (
-  live: InkMeasuredBlock,
-  spans: ReadonlyArray<readonly [start: number, end: number]>
-): InkRun[] => {
-  const runs: InkRun[] = [];
-
-  for (const [start, end] of spans) {
-    let cursor = start;
-
-    while (cursor < end) {
-      const line = live.line(cursor);
-
-      if (!line || line.end <= cursor) break;
-
-      const segmentEnd = Math.min(end, line.end);
-      const box = live.measure(cursor, segmentEnd);
-
-      if (box) {
-        runs.push({
-          end: segmentEnd,
-          left: box.left,
-          start: cursor,
-          width: box.width,
-        });
-      }
-      cursor = segmentEnd;
-    }
-  }
-
-  return runs;
-};
-
-const segmentBoxesForRange = (
-  live: InkMeasuredBlock,
-  start: number,
-  end: number
-): InkBox[] => {
-  const boxes: InkBox[] = [];
-  let cursor = start;
-
-  while (cursor < end) {
-    const line = live.line(cursor);
-
-    if (!line || line.end <= cursor) break;
-
-    const segmentEnd = Math.min(end, line.end);
-    const local = live.measure(cursor, segmentEnd);
-
-    if (local && (local.width > 0 || local.height > 0)) {
-      boxes.push({
-        height: local.height,
-        left: live.box.left + local.left,
-        top: live.box.top + local.top,
-        width: local.width,
-      });
-    }
-    cursor = segmentEnd;
-  }
-
-  return boxes;
-};
-
-const measureInkAnchorInternal = (
-  editor: Editor,
-  target: InkAnchorTarget,
-  options?: InkAnchorMeasureOptions
-): MeasuredInkAnchorInternal | null => {
-  const host = resolveInkHost(editor);
-  const view = host.view ?? editor;
-  const { schema } = view.state;
-
-  let blockId = target.blockId ?? '';
-  let relocatedDocRange: Span | null = null;
-  let offsetDelta: readonly [dx: number, dy: number] | null = null;
-
-  if (target.kind === 'quote' || target.kind === 'offset') {
-    let quoteInput: TextQuoteAnchor | TextQuoteSelector;
-
-    if (target.kind === 'offset') {
-      if (!isRelativeAnchorOffset(target.offset)) return null;
-      quoteInput = target.offset.textAnchor;
-      offsetDelta = [target.offset.dx, target.offset.dy];
-    } else {
-      quoteInput = target.quote;
-    }
-
-    const relocated = relocateTextQuoteAnchor(
-      view,
-      quoteInput,
-      target.maxErrorRatio === undefined
-        ? undefined
-        : { maxErrorRatio: target.maxErrorRatio }
+const touchedRuns = (
+  live: InkMeasured,
+  points: readonly InkXY[],
+  radius: number
+): InkRun[] =>
+  inkWords(live.text).flatMap((word) => {
+    const runs = runsOf(live, word);
+    return runs.some((run) => strokeEnters(points, radius, runBox(live, run)))
+      ? runs
+      : [];
+  });
+const runsUnder = (
+  live: InkMeasured,
+  points: readonly InkXY[],
+  radius: number
+): Readonly<{ isLoop: boolean; runs: readonly InkRun[] }> => {
+  const { box, direction, lines, text } = live;
+  const lineHeight = averageHeight(lines);
+  const loop = loopOf(points, lineHeight, false);
+  const inLoop = loop ? runsInLoop(live, loop) : [];
+  if (inLoop.length > 0) return { isLoop: true, runs: inLoop };
+  const marks = (runs: readonly InkRun[]) => ({ isLoop: false, runs });
+  const touched = touchedRuns(live, points, radius);
+  const { height, left, top, width } = boundsOf([points]);
+  const isFlat = height < Math.max(16, 0.75 * lineHeight) && width > 2 * height;
+  const spanned = (index: number) => {
+    const middle = box.top + lines[index].top + lines[index].height / 2;
+    const level = points.map(([x]): InkXY => [x, middle]);
+    return touchedRuns(live, level, radius).filter(
+      ({ start }) => lineOf(lines, start) === index
     );
-
-    if (relocated.status === 'orphaned') return null;
-
-    relocatedDocRange = relocated.range;
-    const { from: rangeFrom, root } = ends(relocatedDocRange);
-    const lowest = chainAt(view, point(rangeFrom, root)).findLast(
-      ({ node }) => isElementNode(node) && !schemaIsInline(schema, node)
-    );
-
-    if (!lowest) return null;
-
-    const lowestNode = lowest.node;
-    const foundId =
-      isElementNode(lowestNode) && typeof lowestNode.id === 'string'
-        ? lowestNode.id
-        : '';
-
-    if (!foundId) return null;
-    if (blockId && blockId !== foundId) return null;
-    blockId = foundId;
-  }
-
-  if (!blockId) return null;
-
-  const entry = findBlockById(view, blockId);
-
-  if (!entry) return null;
-
-  const textBlock = inkTextBlockOf(schema, entry.node);
-  const voidBlock = textBlock ? undefined : inkVoidBlockOf(schema, entry.node);
-
-  if (!textBlock && !voidBlock) return null;
-  if (voidBlock && target.kind !== 'block') return null;
-
-  const element =
-    resolveAnchorElement(
-      view,
-      { id: blockId, kind: 'node-id' },
-      host.editable
-    ) ??
-    resolveAnchorElement(
-      view,
-      { key: entry.key, kind: 'node-key' },
-      host.editable
-    );
-
-  if (!element?.isConnected) return null;
-
-  const container =
-    options?.container ?? host.layer ?? host.editable ?? element;
-
-  if (!container.isConnected) return null;
-
-  const origin = inkLayerOriginOf(container);
-
-  if (!origin) return null;
-
-  const direction = directionOf(element);
-
-  if (voidBlock) {
-    const visual =
-      element.querySelector<HTMLElement>('[data-ink-box]') ?? element;
-    const geometry = measureElementAnchorGeometry(visual, { container });
-    const rect = geometry.relativeRect;
-
-    if (!rect || rect.width <= 0 || rect.height <= 0) return null;
-
-    const blockBox: InkBox = {
-      height: rect.height,
-      left: rect.left,
-      top: rect.top,
-      width: rect.width,
-    };
-
-    return {
-      blockBox,
-      blockId,
-      box: blockBox,
-      direction,
-      geometry,
-      isVoid: true,
-      lines: [],
-      measured: undefined,
-      runs: [],
-      segmentBoxes: [blockBox],
-      text: '',
-    };
-  }
-
-  if (!textBlock) return null;
-
-  const lineBoxSnapshot =
-    measureLineBoxAnchors(
-      view,
-      { id: blockId, kind: 'node-id' },
-      { container, editable: host.editable }
-    ) ??
-    measureLineBoxAnchors(
-      view,
-      { key: entry.key, kind: 'node-key' },
-      { container, editable: host.editable }
-    );
-  const geometry =
-    !lineBoxSnapshot?.blockGeometry ||
-    (target.kind === 'block' &&
-      element.hasAttribute('data-editor-decorated-block'))
-      ? measureElementAnchorGeometry(element, { container })
-      : lineBoxSnapshot.blockGeometry;
-  const rect = geometry.relativeRect;
-
-  if (!rect || rect.width <= 0 || rect.height <= 0) return null;
-
-  const measured = measureInkBlock(element, textBlock.text, origin);
-  const blockBoxFromRect: InkBox = {
-    height: rect.height,
-    left: rect.left,
-    top: rect.top,
-    width: rect.width,
   };
-  const substrateLines = linesFromLineBoxAnchors(
-    lineBoxSnapshot,
-    measured?.box ?? blockBoxFromRect,
-    textBlock.text.length
-  );
-
-  if (target.kind === 'block') {
-    const blockBox = measured?.box ?? blockBoxFromRect;
-
-    if (blockBox.width <= 0 || blockBox.height <= 0) return null;
-
-    return {
-      blockBox,
-      blockId,
-      box: blockBox,
-      direction,
-      geometry,
-      isVoid: false,
-      lineBoxes: lineBoxSnapshot?.lines,
-      lines: substrateLines ??
-        measured?.lines ?? [
-          {
-            end: textBlock.text.length,
-            height: blockBox.height,
-            left: 0,
-            top: 0,
-            width: blockBox.width,
-          },
-        ],
-      measured,
-      runs: [],
-      segmentBoxes: [blockBox],
-      text: textBlock.text,
-      ...(textBlock.voids !== undefined ? { voids: textBlock.voids } : {}),
-    };
+  if (touched.length > 0) {
+    const [index, ...others] = new Set(
+      touched.map(({ start }) => lineOf(lines, start))
+    );
+    const isLow =
+      top + height / 2 >=
+      box.top + lines[index].top + 0.6 * lines[index].height;
+    const all = isFlat && isLow && others.length === 0 ? spanned(index) : [];
+    return marks(all.length > touched.length ? all : touched);
   }
-
-  const binding = inkStrokeText(view, blockId);
-  if (binding?.mode === 'stroke' && !binding.textModified) return null;
-  if (!measured || !inkElementSpans(element, textBlock.text)) return null;
-
-  const blockBox = measured.box;
-
-  if (blockBox.width <= 0 || blockBox.height <= 0) return null;
-
-  let start: number;
-  let end: number;
-
-  if (relocatedDocRange) {
-    const { from: rangeFrom, root, to: rangeTo } = ends(relocatedDocRange);
-    const s = pointOffsetInBlock(
-      schema,
-      entry.node,
-      entry.path,
-      view.doc.path(point(rangeFrom, root))
+  const above = lines.findLastIndex((line) => {
+    const under = top - box.top - line.top;
+    return (
+      under > 0 && under <= line.height + Math.min(UNDERLINE_REACH, line.height)
     );
-    const e = pointOffsetInBlock(
-      schema,
-      entry.node,
-      entry.path,
-      view.doc.path(point(rangeTo, root, rangeFrom === rangeTo ? 1 : -1))
-    );
-
-    if (s === null || e === null || e <= s) return null;
-    start = s;
-    end = e;
-  } else if (target.kind === 'range' || target.kind === 'text') {
-    const resolvedRange = resolveTargetRange(
-      view,
-      blockId,
-      entry.node,
-      entry.path,
-      textBlock.text,
-      target
-    );
-
-    if (!resolvedRange) return null;
-    [start, end] = resolvedRange;
-  } else {
-    return null;
+  });
+  const runs = isFlat && above !== -1 ? spanned(above) : [];
+  if (runs.length > 0) return marks(runs);
+  const index = lines.findIndex((line) =>
+    strokeEnters(points, radius, shifted(rectOf(line), box.left, box.top))
+  );
+  if (index === -1) return marks([]);
+  const start = lineStart(lines, index);
+  const middle = left + width / 2 - box.left;
+  let offset = start;
+  for (const [from, to] of inkWords(text)) {
+    if (from < start || from >= lines[index].end) continue;
+    const end = Math.min(to, lines[index].end);
+    const word = live.measure(from, end);
+    const center = word ? word.left + word.width / 2 : middle;
+    if (direction === 'rtl' ? center > middle : center < middle) offset = end;
   }
-
-  const docRange =
-    relocatedDocRange ??
-    blockOffsetsToRange(view.doc, schema, entry.node, entry.path, start, end);
-  const rangeGeometry = docRange
-    ? (measureRangeAnchors(view, [{ kind: 'range', range: docRange }], {
-        container,
-        editable: host.editable,
-      })[0] ?? null)
-    : null;
-  const substrateSegmentBoxes =
-    rangeGeometry?.relativeRects
-      ?.filter((box) => box.width > 0 || box.height > 0)
-      .map((box): InkBox => ({
-        height: box.height,
-        left: box.left,
-        top: box.top,
-        width: box.width,
-      })) ?? [];
-  const rawSegmentBoxes =
-    substrateSegmentBoxes.length > 0
-      ? substrateSegmentBoxes
-      : segmentBoxesForRange(measured, start, end);
-
-  if (rawSegmentBoxes.length === 0) return null;
-
-  const segmentBoxes = offsetDelta
-    ? shiftBoxes(rawSegmentBoxes, offsetDelta[0], offsetDelta[1])
-    : rawSegmentBoxes;
-  const box = unionBoxes(segmentBoxes);
-
-  if (!box || box.width <= 0 || box.height <= 0) return null;
-
-  const wordSpans = inkWords(textBlock.text).flatMap(
-    ([wordStart, wordEnd]): Array<readonly [number, number]> => {
-      const from = Math.max(start, wordStart);
-      const to = Math.min(end, wordEnd);
-
-      return to > from ? [[from, to]] : [];
-    }
+  const place = placeBox(live, offset);
+  return marks(
+    place
+      ? [{ end: offset, left: place.left, start: offset, width: place.width }]
+      : []
   );
-  const runs = runsForSpans(
-    measured,
-    wordSpans.length > 0 ? wordSpans : [[start, end]]
-  );
-  const textAnchor = docRange ? captureTextQuoteAnchor(view, docRange) : null;
-
-  return {
-    blockBox,
-    blockId,
-    box,
-    direction,
-    geometry,
-    isVoid: false,
-    lineBoxes: lineBoxSnapshot?.lines,
-    lines: substrateLines ?? measured.lines,
-    measured,
-    rangeGeometry,
-    runs,
-    segmentBoxes,
-    text: textBlock.text,
-    textAnchor,
-    ...(textBlock.voids !== undefined ? { voids: textBlock.voids } : {}),
-  };
 };
-
-/**
- * Measure container-relative layout geometry for a block, `[data-ink-box]`
- * void, text span, `TextQuoteSelector` / `TextQuoteAnchor`, or
- * `RelativeAnchorOffset` on top of `#22` `LineBoxAnchors` and
- * `RangeAnchorGeometry`. Returns `null` when the target is unmounted, has zero
- * size, sits inside a non-axis-aligned transform, or targets text currently
- * replaced by an `InkStrokeTextWidget`.
- */
-export const measureInkAnchor = (
-  editor: Editor,
-  target: InkAnchorTarget,
-  options?: InkAnchorMeasureOptions
-): InkAnchorLayout | null => {
-  const resolved = measureInkAnchorInternal(editor, target, options);
-
-  if (!resolved) return null;
-
-  return {
-    blockBox: resolved.blockBox,
-    blockId: resolved.blockId,
-    box: resolved.box,
-    geometry: resolved.geometry,
-    isVoid: resolved.isVoid,
-    ...(resolved.lineBoxes !== undefined
-      ? { lineBoxes: resolved.lineBoxes }
-      : {}),
-    ...(resolved.rangeGeometry !== undefined
-      ? { rangeGeometry: resolved.rangeGeometry }
-      : {}),
-    segmentBoxes: resolved.segmentBoxes,
-    ...(resolved.textAnchor !== undefined
-      ? { textAnchor: resolved.textAnchor }
-      : {}),
-  };
+const marginOf = (
+  { box }: InkMeasured,
+  stroke: InkRect
+): InkMargin | undefined =>
+  stroke.right <= box.left
+    ? { reach: box.left - stroke.left, side: 'left' }
+    : stroke.left >= box.left + box.width
+      ? { reach: stroke.right - box.left - box.width, side: 'right' }
+      : undefined;
+export type InkAnchorEntry = Readonly<{
+  block: InkPageBlock;
+  live: InkMeasured;
+}>;
+type Captured = InkAnchorEntry & Readonly<{ runs: readonly InkRun[] }>;
+const flashOf = ({ live, runs }: Captured): readonly InkBox[] => {
+  const words = runs.filter(({ end, start }) => end > start);
+  if (runs.length === 0) return [live.box];
+  return live.lines.flatMap((_, index) => {
+    const boxes = words
+      .filter(({ start }) => lineOf(live.lines, start) === index)
+      .map((run) => runBox(live, run));
+    return unionOf(boxes) ?? [];
+  });
 };
-
-const isValidBrush = (brush: InkBrush): boolean =>
-  typeof brush.color === 'string' &&
-  brush.color.length > 0 &&
-  Number.isFinite(brush.size) &&
-  brush.size > 0 &&
-  Number.isFinite(brush.opacity) &&
-  brush.opacity > 0 &&
-  brush.opacity <= 1;
-
-const isValidMargin = (margin: InkMargin): boolean =>
-  (margin.side === 'left' || margin.side === 'right') &&
-  Number.isFinite(margin.reach) &&
-  margin.reach >= 0;
-
-/**
- * Add an ink mark authored in layout-relative `(u, v)` coordinates against a
- * live block, `[data-ink-box]` void, or text target measured via `#12`
- * `AnchorGeometry`. Returns the new mark id, or `null` when refused.
- */
-export const addAnchoredInkMark = (
-  editor: Editor,
-  input: InkAnchoredMarkInput
-): string | null => {
-  const view = resolveInkHost(editor).view ?? editor;
-
-  if (
-    editor.readOnly ||
-    view.readOnly ||
-    readShownPreview(editor) !== undefined ||
-    readShownPreview(view) !== undefined ||
-    !Array.isArray(input.samples) ||
-    input.samples.length === 0 ||
-    !isValidBrush(input.brush)
-  ) {
-    return null;
-  }
-
-  if (
-    input.margin !== undefined &&
-    (input.target.kind !== 'block' || !isValidMargin(input.margin))
-  ) {
-    return null;
-  }
-
-  const at = input.at ?? Date.now();
-
-  if (!Number.isFinite(at)) return null;
-
-  const anchor = measureInkAnchorInternal(editor, input.target);
-
-  if (!anchor) return null;
-  if (input.margin !== undefined && anchor.isVoid) return null;
-
-  const samples: InkSample[] = [];
-  let prevTime = 0;
-
-  for (const [index, sample] of input.samples.entries()) {
-    const [u, v, rawPressure, rawTime] = sample;
-
-    if (!Number.isFinite(u) || !Number.isFinite(v)) return null;
-
-    const pressure = rawPressure ?? 0.5;
-
-    if (!Number.isFinite(pressure) || pressure < 0 || pressure > 1) return null;
-
-    let time: number;
-
-    if (rawTime === undefined) {
-      time = Math.max(prevTime, index * 16);
-    } else {
-      if (!Number.isFinite(rawTime) || rawTime < 0 || rawTime < prevTime) {
-        return null;
-      }
-      time = rawTime;
-    }
-    prevTime = time;
-
-    const x = input.margin
-      ? input.margin.side === 'right'
-        ? anchor.blockBox.left + anchor.blockBox.width + u * input.margin.reach
-        : anchor.blockBox.left - (1 - u) * input.margin.reach
-      : anchor.box.left + u * anchor.box.width;
-    const y = input.margin
-      ? anchor.blockBox.top + v * anchor.blockBox.height
-      : anchor.box.top + v * anchor.box.height;
-
-    samples.push(roundSample([x, y, pressure, time]));
-  }
-
-  let runs: readonly InkRun[];
-
-  if (input.margin !== undefined || anchor.isVoid) {
-    runs = [];
-  } else if (input.target.kind === 'block' && anchor.measured) {
-    const points = samples.map(([x, y]): readonly [number, number] => [x, y]);
-    const touched =
-      inkTouchedWords(anchor.measured, points, input.brush.size / 2) ?? [];
-    const fallbackWords = touched.length > 0 ? touched : inkWords(anchor.text);
-
-    runs = runsForSpans(anchor.measured, fallbackWords);
-  } else {
-    ({ runs } = anchor);
-  }
-
-  let markId: string | null = null;
-  const meta: UpdateMeta | undefined =
-    input.history === 'skip'
-      ? { save: false }
-      : input.history === 'merge'
-        ? { merge: true }
-        : undefined;
-
-  if (input.history === 'isolate') historyOf(editor)?.boundary();
-
-  const commit = editor.updateResult((tx) => {
-    if (!findBlockById(tx, anchor.blockId)) return;
-
-    markId = inkAdd(tx, {
+type Target = Readonly<{ block: InkPageBlock; shown: InkRect }>;
+export const createInkAnchorer = (host: InkHost) => {
+  const entries = new Map<string, InkAnchorEntry | null>();
+  let targets: readonly Target[] | undefined;
+  const readTargets = () => {
+    const frame = frameOf(host.layer);
+    return (targets ??= pageBlocks(host).flatMap((block) => {
+      const shown = shownBox(host, block, frame);
+      return shown ? [{ block, shown }] : [];
+    }));
+  };
+  /** Measures a block, once. What is read stays as it was when the page changes later. */
+  const enter = ({ id }: InkPageBlock): InkAnchorEntry | null => {
+    const known = entries.get(id);
+    if (known !== undefined) return known;
+    const block = findPageBlock(host, id);
+    const live = block && measureBlock(host, block, frameOf(host.layer));
+    if (live) readWords(live);
+    const entry = live && { block, live };
+    entries.set(id, entry);
+    return entry;
+  };
+  const enterAll = (found: ReadonlyArray<Pick<Target, 'block'>>) =>
+    found.flatMap(({ block }) => enter(block) ?? []);
+  const under = (points: readonly InkXY[], radius: number) =>
+    readTargets().filter(({ shown }) => strokeEnters(points, radius, shown));
+  const nearTo = (stroke: InkRect) =>
+    readTargets()
+      .filter(({ block }) => !block.isMedia)
+      .map(({ block, shown }) => ({
+        beside: Math.max(
+          shown.left - stroke.right,
+          stroke.left - shown.right,
+          0
+        ),
+        block,
+        center: Math.abs(shown.left + shown.right - stroke.left - stroke.right),
+        gap: Math.max(shown.top - stroke.bottom, stroke.top - shown.bottom, 0),
+        shown,
+      }))
+      .sort(
+        (a, b) => a.gap - b.gap || a.beside - b.beside || a.center - b.center
+      );
+  /**
+   * Ties a stroke to what it marks. Media that the pen went down on holds all
+   * of a drawn stroke, which else is on text, the nearest if it touches none.
+   * A moved stroke can also go to media, or find no place at all.
+   */
+  const anchor = (
+    {
       at,
-      blocks: [
-        {
-          block: anchor.blockId,
-          height: anchor.blockBox.height,
-          left: anchor.blockBox.left,
-          lines: anchor.lines,
-          runs,
-          text: anchor.text,
-          top: anchor.blockBox.top,
-          ...(anchor.voids !== undefined ? { voids: anchor.voids } : {}),
-          width: anchor.blockBox.width,
-        },
-      ],
-      brush: input.brush,
-      direction: input.direction ?? anchor.direction,
-      ...(input.margin ? { margin: input.margin } : {}),
-      samples,
+      brush,
+      samples: drawn,
+    }: Pick<InkMarkInput, 'at' | 'brush' | 'samples'>,
+    {
+      isDrawn = false,
+      media,
+    }: Readonly<{ isDrawn?: boolean; media?: InkPageBlock }> = {}
+  ): InkAnchored | null => {
+    // What is saved is rounded, and the words are read from what is saved.
+    const samples = drawn.map(roundSample);
+    const radius = brush.size / 2;
+    const stroke = boundsOf([samples], radius);
+    const tie = (
+      captured: readonly Captured[],
+      isLoop = false,
+      margin?: InkMargin
+    ): InkAnchored | null =>
+      captured.length === 0
+        ? null
+        : {
+            flash: captured.flatMap(flashOf),
+            input: {
+              at,
+              blocks: captured.map(({ block, live, runs }) => {
+                const { box, lines, text, voids } = live;
+                return { ...box, block: block.id, lines, runs, text, voids };
+              }),
+              brush,
+              direction: captured[0].live.direction,
+              ...(margin && { margin }),
+              samples,
+            },
+            isLoop,
+          };
+    const tieText = (texts: readonly InkAnchorEntry[]) => {
+      if (texts.length === 1) {
+        const { isLoop, runs } = runsUnder(texts[0].live, samples, radius);
+        return tie([{ ...texts[0], runs }], isLoop);
+      }
+      const inLoop = texts.flatMap((entry): Captured[] => {
+        const loop = loopOf(samples, averageHeight(entry.live.lines), true);
+        const runs = loop ? runsInLoop(entry.live, loop) : [];
+        return runs.length > 0 ? [{ ...entry, runs }] : [];
+      });
+      if (inLoop.length > 0) return tie(inLoop, true);
+      const all = texts.map((entry) => ({
+        ...entry,
+        runs: runsUnder(entry.live, samples, radius).runs,
+      }));
+      const withWords = all.filter(({ runs }) =>
+        runs.some(({ end, start }) => end > start)
+      );
+      return tie(withWords.length > 0 ? withWords : all);
+    };
+    const tieMargin = (first: InkAnchorEntry) => {
+      const margin = marginOf(first.live, stroke);
+      if (!margin) return null;
+      const { left, width } = first.live.box;
+      const beside = readTargets()
+        .filter(
+          ({ block, shown }) =>
+            !block.isMedia &&
+            shown.top <= stroke.bottom &&
+            shown.bottom >= stroke.top &&
+            shown.left < left + width &&
+            shown.right > left
+        )
+        .sort((a, b) => a.shown.top - b.shown.top);
+      const same = enterAll(beside).filter(
+        ({ live }) => marginOf(live, stroke)?.side === margin.side
+      );
+      const blocks = same.includes(first) ? same : [first];
+      return tie(
+        blocks.map((entry) => ({ ...entry, runs: [] })),
+        false,
+        marginOf(blocks[0].live, stroke)
+      );
+    };
+    const hits = media ? [] : under(samples, radius);
+    const countIn = ({ shown }: Target) =>
+      samples.filter((sample) => distanceToRect(sample, shown) === 0).length;
+    const [most] = isDrawn
+      ? []
+      : hits.toSorted((a, b) => countIn(b) - countIn(a));
+    const holder = media ?? (most?.block.isMedia ? most.block : null);
+    if (samples.length === 0) return null;
+    if (holder) {
+      const entry = enter(holder);
+      return entry && tie([{ ...entry, runs: [] }]);
+    }
+    const texts = enterAll(hits.filter(({ block }) => !block.isMedia));
+    if (texts.length > 0) return tieText(texts);
+    const near = nearTo(stroke);
+    for (const { beside, block, shown } of near) {
+      const below = stroke.top + radius - shown.bottom;
+      if (below < 0 || below > UNDERLINE_REACH || beside > 0) continue;
+      const tied = tieText(enterAll([{ block }]));
+      if (tied?.input.blocks.some(({ runs }) => runs.length > 0)) return tied;
+    }
+    for (const { beside, block, gap } of near) {
+      if (gap > MARGIN_SLACK || (!isDrawn && beside > MARGIN_REACH)) continue;
+      const entry = enter(block);
+      const tied = entry && tieMargin(entry);
+      if (tied) return tied;
+    }
+    const entry = isDrawn && near.length > 0 ? enter(near[0].block) : null;
+    return entry && (tieMargin(entry) ?? tieText([entry]));
+  };
+  return {
+    anchor,
+    enter,
+    forget: () => {
+      targets = undefined;
+    },
+    mediaAt: (at: InkXY): InkPageBlock | undefined =>
+      readTargets().find(
+        ({ block, shown }) => block.isMedia && distanceToRect(at, shown) === 0
+      )?.block,
+    nearTo,
+    under,
+  };
+};
+export type InkAnchorer = ReturnType<typeof createInkAnchorer>;
+
+/** Ties marks to what is under them after a move, and returns the IDs that changed. With `isAll` it moves all of them or none. */
+export const moveMarks = (
+  host: InkHost,
+  items: readonly InkPlaced[],
+  move: (at: InkXY) => InkXY,
+  onFlash: (boxes: readonly InkBox[]) => void,
+  isAll = false
+): readonly string[] => {
+  const { editor } = host;
+  const anchorer = createInkAnchorer(host);
+  const moved = items.flatMap((item) => {
+    const { digitized, dx, dy, mark } = item;
+    const strokes = strokesOf(item);
+    if (digitized || !inkCanRemoveMark(editor, mark.id)) return [];
+    if (isAll && strokes.length > 1) return [];
+    // A mark in several pieces moves as it was drawn.
+    const drawn = strokes.length === 1 ? strokes[0] : mark.samples;
+    const samples = mapSamples(drawn, ([x, y]) => move([x + dx, y + dy]));
+    const anchored = anchorer.anchor({ ...mark, samples });
+    return anchored ? [{ ...anchored, id: mark.id }] : [];
+  });
+  if (moved.length === 0 || (isAll && moved.length < items.length)) return [];
+  const ids = inkReanchor(editor, moved);
+  onFlash(
+    moved.filter(({ id }) => ids.includes(id)).flatMap(({ flash }) => flash)
+  );
+  return ids;
+};
+
+/** Cuts what an eraser went over out of marks. A mark with a piece that has no place stays whole. */
+export const eraseParts = (
+  host: InkHost,
+  items: readonly InkPlaced[],
+  path: readonly InkXY[],
+  reach: number
+) => {
+  const anchorer = createInkAnchorer(host);
+  const removed: string[] = [];
+  const changed: Array<Readonly<{ id: string; input: InkMarkInput }>> = [];
+  const added: InkMarkInput[] = [];
+  for (const item of items) {
+    const { dx, dy, mark } = item;
+    const radius = reach + mark.brush.size / 2;
+    const isErased = (sample: InkSample) =>
+      isShown(item, sample) &&
+      path.some(
+        (a, index) =>
+          distanceToSegment(sample, a, path[index + 1] ?? a) <= radius
+      );
+    let isCut = false;
+    const pieces = strokesOf(item).flatMap((stroke) => {
+      const placed = mapSamples(stroke, ([x, y]) => [x + dx, y + dy]);
+      const parts: InkSample[][] = [[]];
+      for (const sample of densify(placed, Math.max(4, radius / 2))) {
+        if (isErased(sample)) parts.push([]);
+        else parts.at(-1)?.push(sample);
+      }
+      if (parts.length === 1) return [placed];
+      isCut = true;
+      return parts.filter((part) => part.length > 1);
     });
-  }, meta);
-
-  if (commit.status !== 'committed') return null;
-
-  if (input.history === 'isolate') historyOf(editor)?.boundary();
-
-  return markId;
+    if (!isCut) continue;
+    const [first, ...others] = pieces.flatMap(
+      (samples) => anchorer.anchor({ ...mark, samples })?.input ?? []
+    );
+    if (pieces.length === 0) removed.push(mark.id);
+    if (!first || others.length < pieces.length - 1) continue;
+    changed.push({ id: mark.id, input: first });
+    added.push(...others);
+  }
+  if (removed.length === 0 && changed.length === 0) return;
+  host.editor.update((tx) => {
+    inkRemove(tx, removed);
+    inkReanchor(tx, changed);
+    for (const input of added) inkAdd(tx, input);
+  });
 };

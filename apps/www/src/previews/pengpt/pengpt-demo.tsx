@@ -13,17 +13,15 @@ import {
   type NodeJSON,
   schemaContribution,
 } from 'platejs';
-import { inkMarks, inkRemove, inkShownMarks } from 'platejs/labs/ink';
+import { inkMarks, inkRemove, inkShownMarks } from 'platejs/ink';
 import {
   InkPlugin,
   inkSetPicked,
   inkStopReplay,
-  inkAddAnchoredMark,
-  inkMeasureAnchor,
   inkReplayMarks,
   inkSetHidden,
   inkSetTool,
-} from 'platejs/labs/ink/react';
+} from 'platejs/ink/react';
 import {
   EditorElement,
   type EditorElementProps,
@@ -57,6 +55,10 @@ import {
   ToolbarButton,
   ToolbarGroup,
 } from '@/registry/components/editor/toolbar';
+import {
+  inkAddAnchoredMark,
+  inkMeasureAnchor,
+} from '@/registry/lib/ink-anchored-mark';
 
 import * as pen from './pengpt-model';
 

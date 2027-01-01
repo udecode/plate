@@ -26,14 +26,14 @@ import {
   authoredPropose,
   projectAuthoredDocument,
 } from 'platejs/authored';
-import { commentsCreateThread } from 'platejs/comments';
-import { CommentsPlugin } from 'platejs/comments/react';
 import {
   BoardPlugin,
   boardNoteInsert,
   boardShapes,
   boardShape,
-} from 'platejs/labs/board';
+} from 'platejs/board';
+import { commentsCreateThread } from 'platejs/comments';
+import { CommentsPlugin } from 'platejs/comments/react';
 import type { DocId } from 'platejs/labs/workspace';
 import type { Editor } from 'platejs/react';
 

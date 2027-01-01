@@ -1151,7 +1151,10 @@ export const compileDocxDocument = async (
         : undefined;
     if (!rootNodes) continue;
     renderedRoots.add(rootName);
-    storyBlocks.set(rootName, await compileBlocks(rootNodes, rootName, 0));
+    storyBlocks.set(
+      rootName,
+      await compileBlocks(rootNodes, rootName, 0, true)
+    );
   }
 
   const compiledComments = await compileDocxComments({

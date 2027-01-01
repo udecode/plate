@@ -1,327 +1,273 @@
 import {
   type Editor,
   editorOf,
-  type NodeJSON,
+  recordDelete,
+  recordGet,
+  recordPatch,
+  recordSet,
   type Transaction,
 } from '../core';
+import { nanoid } from '../core/nanoid';
+import { brushPatch, encodeSamples } from './lib/inkCodec.internal';
+import { mapSamples } from './lib/inkGeometry.internal';
 import {
-  createBaseInkRead,
-  createBaseInkUpdate,
-} from './lib/baseInkRuntime.internal';
-import {
-  buildInkClipboardPayloadFromBlocks,
-  collectLowestInkBlocks,
-  rebindInkClipboardMarks,
-} from './lib/inkClipboard.internal';
-import {
-  type renderInkDocumentPassagesFor,
-  renderInkPassageSvgFor,
-} from './lib/inkSvg.internal';
+  authorOf,
+  deleteMark,
+  DIGITIZED,
+  digitizedFields,
+  findBlock,
+  idsIn,
+  inkMark,
+  markRecord,
+  MARKS,
+  notePlaced,
+  readDigitized,
+  recordIds,
+  ROUNDS,
+  writeMark,
+} from './lib/inkStore.internal';
 import type {
   InkBrush,
-  InkCopy,
-  InkCopyPlace,
   InkDigitizedMeta,
-  InkDocumentSvgOptions,
-  InkMark,
   InkMarkInput,
-  InkPassage,
-  InkPassageSvg,
-  InkPassageSvgOptions,
   InkPoint,
   InkRoundRecord,
-  InkStrokeTextBinding,
-  InkStrokeTextBindingInput,
-  InkStrokeTextMode,
   InkSubmitRoundOptions,
 } from './types';
 
-const isInkEditor = (target: Editor | Transaction): target is Editor =>
-  'update' in target && typeof target.update === 'function';
+export {
+  foldInkPlaces,
+  inkCopy,
+  inkLiveMarks,
+  inkMark,
+  inkMarks,
+  inkShownMarks,
+} from './lib/inkStore.internal';
+type Target = Editor | Transaction;
+const isEditor = (target: Target): target is Editor => 'updateResult' in target;
 
-const resolveInkTarget = (
-  target: Editor | Transaction
-): { readonly editor: Editor; readonly tx?: Transaction } => {
-  if (isInkEditor(target)) {
-    return { editor: target };
-  }
-  const editor = editorOf(target);
-  if (!editor) {
-    throw new Error('Transaction is not bound to an editor.');
-  }
-  return { editor, tx: target };
+/**
+ * Runs a write in the caller's transaction, or in an update of its own. A
+ * refused update answers `refused`, because nothing that `run` returned is in
+ * the document then.
+ */
+const write = <T, R>(
+  target: Target,
+  refused: R,
+  run: (tx: Transaction, editor: Editor) => T
+): R | T => {
+  if (!isEditor(target)) return run(target, editorOf(target));
+  const result = target.updateResult((tx) => run(tx, target));
+  return result.status === 'refused' ? refused : result.value;
 };
+const once = (ids: Iterable<string>) => [...new Set(ids)];
 
-const runInkTx = <T>(
-  target: Editor | Transaction,
-  fn: (editor: Editor, tx: Transaction) => T,
-  fallback: T
-): T => {
-  const { editor, tx } = resolveInkTarget(target);
-  if (tx) return fn(editor, tx);
-  let out = fallback;
-  const commit = editor.updateResult((innerTx) => {
-    out = fn(editor, innerTx);
-  });
-  return commit.status === 'committed' ? out : fallback;
-};
+/** Whether a mark is there, nobody dealt with it, and this editor may change it. */
+const isOpen = (tx: Transaction, editor: Editor, id: string) =>
+  !editor.readOnly &&
+  recordGet(tx, MARKS, id) !== undefined &&
+  !readDigitized(editor, id, tx);
 
 /** Returns whether the current author can remove ink mark `id` on `editor`. */
 export const inkCanRemoveMark = (editor: Editor, id: string): boolean =>
-  createBaseInkRead(editor).canRemoveMark(id);
-
-/** Reads the saved anchor text copy `id` on `editor`, if present. */
-export const inkCopy = (editor: Editor, id: string): InkCopy | undefined =>
-  createBaseInkRead(editor).copy(id);
+  !editor.readOnly && recordGet(editor, MARKS, id) !== undefined;
 
 /** Returns digitization metadata for ink mark `id` on `editor`, if digitized. */
 export const inkDigitized = (
   editor: Editor,
   id: string
-): InkDigitizedMeta | undefined => createBaseInkRead(editor).digitized(id);
+): InkDigitizedMeta | undefined => readDigitized(editor, id);
 
-/** Exports all live ink passages in `editor` as SVG document passage bundles. */
-export const inkDocumentPassagesExport = (
-  editor: Editor,
-  options?: InkDocumentSvgOptions
-): ReturnType<typeof renderInkDocumentPassagesFor> =>
-  createBaseInkRead(editor).documentPassagesExport(options);
-
-/** Renders every live ink passage in `editor` into a standalone HTML/SVG document string. */
-export const inkDocumentSvg = (
-  editor: Editor,
-  options?: InkDocumentSvgOptions
-): string | null => createBaseInkRead(editor).documentSvg(options);
-
-/** Returns currently live (aligned and shown) ink marks on `editor`. */
-export const inkLiveMarks = (editor: Editor): readonly InkMark[] =>
-  createBaseInkRead(editor).liveMarks();
-
-/** Looks up a decoded ink mark by `id` on `editor`. */
-export const inkMark = (editor: Editor, id: string): InkMark | undefined =>
-  createBaseInkRead(editor).mark(id);
-
-/** Returns all stored ink marks on `editor`. */
-export const inkMarks = (editor: Editor): readonly InkMark[] =>
-  createBaseInkRead(editor).marks();
-
-/** Overlays live ink SVG annotations onto static HTML rendered from `editor`. */
-export const inkOverlayStaticHtml = (
-  editor: Editor,
-  html: string,
-  options?: InkDocumentSvgOptions
-): string => createBaseInkRead(editor).overlayStaticHtml(html, options);
-
-/** Groups ink marks `ids` into ordered anchored text passages on `editor`. */
-export const inkPassages = (
-  editor: Editor,
-  ids: readonly string[]
-): readonly InkPassage[] => createBaseInkRead(editor).passages(ids);
-
-/** Resolves the live document placement of saved ink copy `copyId` on `editor`. */
-export const inkPlace = (
-  editor: Editor,
-  copyId: string
-): InkCopyPlace | undefined => createBaseInkRead(editor).place(copyId);
-
-/** Renders a single `InkPassage` into a pure-JS zero-DOM SVG payload on `editor`. */
-export const inkRenderPassageSvg = (
-  editor: Editor,
-  passage: InkPassage,
-  options?: InkPassageSvgOptions
-): InkPassageSvg | null =>
-  renderInkPassageSvgFor(editor, createBaseInkRead(editor), passage, options);
-
-/** Looks up a submitted ink digitization round record by `id` on `editor`. */
+/** Looks up a submitted ink round by `id`. A pending round is `answered` when all its marks are gone or dealt with. */
 export const inkRound = (
   editor: Editor,
   id: string
-): InkRoundRecord | undefined => createBaseInkRead(editor).round(id);
+): InkRoundRecord | undefined => {
+  const record = recordGet(editor, ROUNDS, id);
+  const { author, status, submittedAt } = record ?? {};
+  if (
+    typeof author !== 'string' ||
+    (status !== 'approved' && status !== 'pending') ||
+    typeof submittedAt !== 'number' ||
+    !Number.isFinite(submittedAt)
+  ) {
+    return undefined;
+  }
+  const markIds = idsIn(record?.markIds);
+  const isAnswered =
+    status === 'pending' &&
+    markIds.length > 0 &&
+    markIds.every(
+      (mark) => !recordGet(editor, MARKS, mark) || readDigitized(editor, mark)
+    );
+  return {
+    author,
+    id,
+    markIds,
+    status: isAnswered ? 'answered' : status,
+    submittedAt,
+  };
+};
 
-/** Lists all ink digitization round records on `editor` in chronological order. */
+/** Lists all ink rounds on `editor` in the order they were submitted. */
 export const inkRounds = (editor: Editor): readonly InkRoundRecord[] =>
-  createBaseInkRead(editor).rounds();
+  recordIds(editor, ROUNDS)
+    .flatMap((id) => inkRound(editor, id) ?? [])
+    .sort((a, b) => a.submittedAt - b.submittedAt || (a.id < b.id ? -1 : 1));
 
-/** Returns ink marks currently visible (excluding hidden/digitized marks) on `editor`. */
-export const inkShownMarks = (editor: Editor): readonly InkMark[] =>
-  createBaseInkRead(editor).shownMarks();
-
-/** Reads the stroke-text playback binding for `blockId` on `editor`, or `null`. */
-export const inkStrokeText = (
-  editor: Editor,
-  blockId: string
-): InkStrokeTextBinding | null => createBaseInkRead(editor).strokeText(blockId);
-
-/** Lists all stroke-text playback bindings on `editor`. */
-export const inkStrokeTexts = (
-  editor: Editor
-): readonly InkStrokeTextBinding[] => createBaseInkRead(editor).strokeTexts();
-
-/**
- * Zero-DOM SVG path serializer for ink strokes.
- */
-export function strokeToSvgPath(points: readonly InkPoint[]): string {
+/** Serializes points as an SVG path of straight lines, without a DOM. */
+export const strokeToSvgPath = (points: readonly InkPoint[]): string => {
   let path = '';
-  for (const point of points) {
-    if (point && Number.isFinite(point.x) && Number.isFinite(point.y)) {
-      path += `${path ? ' L' : 'M'} ${point.x} ${point.y}`;
+  for (const { x, y } of points) {
+    if (Number.isFinite(x) && Number.isFinite(y)) {
+      path += `${path ? ' L' : 'M'} ${x} ${y}`;
     }
   }
   return path;
+};
+
+/** Adds an anchored ink mark and returns its ID, or `null` when the document refused it. */
+export function inkAdd(target: Transaction, input: InkMarkInput): string;
+export function inkAdd(target: Target, input: InkMarkInput): string | null;
+export function inkAdd(target: Target, input: InkMarkInput): string | null {
+  return write(target, null, (tx, editor) => {
+    const id = `m_${nanoid()}`;
+    writeMark(tx, id, input, authorOf(editor));
+    return id;
+  });
 }
 
-/** Adds an anchored ink mark to `target` (editor or active transaction) and returns its ID, or `''` if refused. */
-export const inkAdd = (
-  target: Editor | Transaction,
-  input: InkMarkInput
-): string =>
-  runInkTx(target, (ed, tx) => createBaseInkUpdate(ed, tx).add(input), '');
+/** Removes ink marks. Returns `false` when the document refused it, or the editor only reads. */
+export const inkRemove = (target: Target, ids: readonly string[]): boolean =>
+  write(target, false, (tx, editor) => {
+    if (editor.readOnly) return false;
+    for (const id of once(ids)) {
+      if (recordGet(tx, MARKS, id)) deleteMark(tx, id);
+    }
+    return true;
+  });
 
-/** Binds a stroke-text playback payload to a document block in `target` and returns its record ID, or `''` if refused. */
-export const inkBindStrokeText = (
-  target: Editor | Transaction,
-  input: InkStrokeTextBindingInput
-): string =>
-  runInkTx(
-    target,
-    (ed, tx) => createBaseInkUpdate(ed, tx).bindStrokeText(input),
-    ''
-  );
-
-/** Drops digitized ink marks (all or matching `ids`) and prunes unreferenced copies/rounds in `target`. */
-export const inkDropDigitized = (
-  target: Editor | Transaction,
-  ids?: readonly string[]
-): string[] =>
-  runInkTx(
-    target,
-    (ed, tx) => createBaseInkUpdate(ed, tx).dropDigitized(ids),
-    []
-  );
-
-/** Clones and rebinds shown ink marks from `source` blocks onto `destination` blocks in `target`. */
-export const inkDuplicateBlocks = (
-  target: Editor | Transaction,
-  source: readonly NodeJSON[],
-  destination: readonly NodeJSON[]
-): void => {
-  runInkTx(
-    target,
-    (ed, tx) => {
-      const read = createBaseInkRead(ed);
-      const payload = buildInkClipboardPayloadFromBlocks(
-        read.shownMarks(),
-        read.copy,
-        collectLowestInkBlocks(source, tx.state.schema)
-      );
-      if (!payload) return;
-      const targets = collectLowestInkBlocks(destination, tx.state.schema);
-      const update = createBaseInkUpdate(ed, tx);
-      rebindInkClipboardMarks(
-        payload,
-        targets.map((block) => block.id),
-        update.add
-      );
-    },
-    undefined
-  );
-};
-
-/** Duplicates live ink marks `ids` shifted by `offset` in `target` and returns the new mark IDs. */
-export const inkDuplicateMarks = (
-  target: Editor | Transaction,
-  ids: readonly string[],
-  offset?: Readonly<{ dx?: number; dy?: number }>
-): string[] =>
-  runInkTx(
-    target,
-    (ed, tx) => createBaseInkUpdate(ed, tx).duplicateMarks(ids, offset),
-    []
-  );
-
-/** Reanchors existing live ink marks to new block inputs in `target` and returns updated IDs. */
-export const inkReanchor = (
-  target: Editor | Transaction,
-  entries: ReadonlyArray<Readonly<{ id: string; input: InkMarkInput }>>
-): string[] =>
-  runInkTx(
-    target,
-    (ed, tx) => createBaseInkUpdate(ed, tx).reanchor(entries),
-    []
-  );
-
-/** Removes ink marks identified by `ids` (when removable by the current author) in `target`. */
-export const inkRemove = (
-  target: Editor | Transaction,
-  ids: readonly string[]
-): void => {
-  runInkTx(
-    target,
-    (ed, tx) => {
-      createBaseInkUpdate(ed, tx).remove(ids);
-    },
-    undefined
-  );
-};
-
-/** Marks or unmarks ink marks `ids` as digitized in `target`. */
-export const inkSetDigitized = (
-  target: Editor | Transaction,
-  ids: readonly string[],
-  value: boolean | InkDigitizedMeta
-): void => {
-  runInkTx(
-    target,
-    (ed, tx) => {
-      createBaseInkUpdate(ed, tx).setDigitized(ids, value);
-    },
-    undefined
-  );
-};
-
-/** Switches the display mode (`stroke` or `text`) of a bound stroke-text block in `target`. */
-export const inkSetStrokeTextMode = (
-  target: Editor | Transaction,
-  blockId: string,
-  mode: InkStrokeTextMode
-): boolean =>
-  runInkTx(
-    target,
-    (ed, tx) => createBaseInkUpdate(ed, tx).setStrokeTextMode(blockId, mode),
-    false
-  );
-
-/** Records a digitization submission round for `markIds` in `target`. */
-export const inkSubmitRound = (
-  target: Editor | Transaction,
-  markIds?: readonly string[],
-  options?: InkSubmitRoundOptions
-): InkRoundRecord | null =>
-  runInkTx(
-    target,
-    (ed, tx) => createBaseInkUpdate(ed, tx).submitRound(markIds, options),
-    null
-  );
-
-/** Removes all stroke-text playback bindings for `blockId` in `target`. */
-export const inkUnbindStrokeText = (
-  target: Editor | Transaction,
-  blockId: string
-): boolean =>
-  runInkTx(
-    target,
-    (ed, tx) => createBaseInkUpdate(ed, tx).unbindStrokeText(blockId),
-    false
-  );
-
-/** Updates brush properties on live ink marks `ids` in `target` and returns updated IDs. */
+/** Updates brush properties of ink marks that nobody dealt with, and returns the IDs it changed. */
 export const inkUpdateMarks = (
-  target: Editor | Transaction,
+  target: Target,
   ids: readonly string[],
   patch: Readonly<{ brush: Partial<InkBrush> }>
 ): string[] =>
-  runInkTx(
-    target,
-    (ed, tx) => createBaseInkUpdate(ed, tx).updateMarks(ids, patch),
-    []
+  write(target, [], (tx, editor) => {
+    const brush = brushPatch(patch.brush);
+    const updated = brush
+      ? once(ids).filter((id) => isOpen(tx, editor, id))
+      : [];
+    for (const id of updated) recordPatch(tx, MARKS, id, brush ?? {});
+    return updated;
+  });
+
+/** Duplicates ink marks, moved by `offset`, and returns the new IDs. */
+export const inkDuplicateMarks = (
+  target: Target,
+  ids: readonly string[],
+  { dx = 12, dy = 12 }: Readonly<{ dx?: number; dy?: number }> = {}
+): string[] =>
+  write(target, [], (tx, editor) =>
+    once(ids).flatMap((id) => {
+      const record = markRecord(tx, id);
+      const mark = isOpen(tx, editor, id) && inkMark(tx, id);
+      if (!record || !mark) return [];
+      const created = `m_${nanoid()}`;
+      recordSet(tx, MARKS, created, {
+        ...record,
+        at: Date.now(),
+        author: authorOf(editor),
+        points: encodeSamples(
+          mapSamples(mark.samples, ([x, y]) => [x + dx, y + dy])
+        ),
+      });
+      notePlaced(tx, created);
+      return [created];
+    })
   );
+
+/** Gives ink marks new blocks and samples, and returns the IDs it changed. */
+export const inkReanchor = (
+  target: Target,
+  entries: ReadonlyArray<Readonly<{ id: string; input: InkMarkInput }>>
+): string[] =>
+  write(target, [], (tx, editor) => {
+    const inputs = new Map(entries.map(({ id, input }) => [id, input]));
+    return [...inputs].flatMap(([id, input]) => {
+      if (
+        !isOpen(tx, editor, id) ||
+        !input.blocks.every(({ block }) => findBlock(tx, block))
+      ) {
+        return [];
+      }
+      writeMark(tx, id, input, authorOf(editor));
+      return [id];
+    });
+  });
+
+/** Marks ink as dealt with, or as open again. Returns `false` when the document refused it. */
+export const inkSetDigitized = (
+  target: Target,
+  ids: readonly string[],
+  value: InkDigitizedMeta | boolean
+): boolean =>
+  write(target, false, (tx, editor) => {
+    for (const id of once(ids)) {
+      if (!recordGet(tx, MARKS, id)) continue;
+      if (typeof value === 'object') {
+        recordSet(tx, DIGITIZED, id, digitizedFields(value));
+      } else if (value) {
+        if (!readDigitized(editor, id, tx)) recordSet(tx, DIGITIZED, id, {});
+      } else if (recordGet(tx, DIGITIZED, id)) {
+        recordDelete(tx, DIGITIZED, id);
+      }
+    }
+    return true;
+  });
+
+/** Deletes ink that was dealt with (all of it, or `ids`) with the rounds it answered, and returns the IDs. */
+export const inkDropDigitized = (
+  target: Target,
+  ids?: readonly string[]
+): string[] =>
+  write(target, [], (tx, editor) => {
+    const dropped = once(ids ?? recordIds(tx, DIGITIZED)).filter(
+      (id) =>
+        !editor.readOnly &&
+        recordGet(tx, MARKS, id) !== undefined &&
+        readDigitized(editor, id, tx) !== undefined
+    );
+    if (dropped.length === 0) return dropped;
+    for (const id of dropped) deleteMark(tx, id);
+    for (const id of recordIds(tx, ROUNDS)) {
+      const markIds = idsIn(recordGet(tx, ROUNDS, id)?.markIds);
+      if (
+        markIds.length > 0 &&
+        markIds.every((mark) => !recordGet(tx, MARKS, mark))
+      ) {
+        recordDelete(tx, ROUNDS, id);
+      }
+    }
+    return dropped;
+  });
+
+/** Submits marks as one round to answer, or approves. Returns `null` without a mark to answer. */
+export const inkSubmitRound = (
+  target: Target,
+  markIds: readonly string[] = [],
+  { status = 'pending' }: InkSubmitRoundOptions = {}
+): InkRoundRecord | null =>
+  write(target, null, (tx, editor) => {
+    const found = once(markIds).filter((id) => recordGet(tx, MARKS, id));
+    if (status === 'pending' && found.length === 0) return null;
+    const round = {
+      author: authorOf(editor),
+      markIds: found,
+      status,
+      submittedAt: Date.now(),
+    };
+    const id = `r_${nanoid()}`;
+    recordSet(tx, ROUNDS, id, round);
+    return { ...round, id };
+  });

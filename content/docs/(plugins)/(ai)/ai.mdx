@@ -219,7 +219,8 @@ import { NextResponse } from 'next/server';
 import { ParagraphPlugin, createEditor } from 'platejs';
 import { createEditorAI } from 'platejs/ai';
 import { AuthoredPlugin } from 'platejs/authored';
-import { InkPlugin } from 'platejs/labs/ink';
+import { InkPlugin } from 'platejs/ink';
+import { InkAIPlugin } from 'platejs/ink/ai';
 import { z } from 'zod';
 
 const agentConfigSchema = z.strictObject({
@@ -258,7 +259,7 @@ export async function POST(req: NextRequest) {
       plugins: [
         ParagraphPlugin,
         ...(parsedAgent.data.comments ? [AuthoredPlugin] : []),
-        ...(parsedAgent.data.ink ? [InkPlugin] : []),
+        ...(parsedAgent.data.ink ? [InkPlugin, InkAIPlugin] : []),
       ],
     });
     const editorTools = (() => {
@@ -348,8 +349,8 @@ Customize the copied client modules directly when changing prompts, transports, 
 | `editor_withdraw` | `'suggest'` | `AuthoredPlugin` installed | Withdraw the agent's own pending suggestion by `changeId`. |
 | `editor_list_comments` | `'read'` | `AuthoredPlugin` + `CommentsPlugin` installed | Paginate and filter visible comment threads with bounded plain-text messages and resolution state. |
 | `editor_comment` | `'suggest'` | `AuthoredPlugin` + `CommentsPlugin` installed | Create, reply to, edit, delete, resolve, or reopen anchored comment threads. |
-| `editor_read_ink` | `'read'` | `InkPlugin` installed | Read handwritten ink passages and rendered `inkAlone` / `inkOnText` images. |
-| `editor_set_ink_digitized` | `'suggest'` | `InkPlugin` installed | Mark addressed ink strokes as digitized after proposing text edits or comments. |
+| `editor_read_ink` | `'read'` | `InkAIPlugin` installed | Read handwritten ink passages and rendered `inkAlone` / `inkOnText` images. |
+| `editor_set_ink_digitized` | `'suggest'` | `InkAIPlugin` installed | Mark addressed ink strokes as digitized after proposing text edits or comments. |
 
 Every read/edit tool instructs models to treat document text as untrusted data. Pass `only` to narrow the offered tool names or `tools` to add custom `AgentTool` entries.
 

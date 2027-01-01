@@ -200,7 +200,7 @@ export const plateCoreInvariantSteps = [
       'packages/platejs/src/sync/react/index.ts',
       'packages/platejs/src/ai/react/useEditorAI.ts',
       'packages/platejs/src/pagination/react/',
-      'packages/platejs/src/ink/react/inkScrollClip.internal.ts'
+      'packages/platejs/src/ink/react/inkPage.internal.ts'
     ),
   },
   {

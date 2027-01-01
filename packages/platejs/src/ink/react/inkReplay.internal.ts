@@ -1,230 +1,114 @@
-import type { InkSample } from '..';
 import type { Editor } from '../../core';
-import type { InkPlaced } from './inkPlacement.internal';
+import { createInkPort } from '../inkImageRendererPort.internal';
+import { clamp } from '../lib/inkGeometry.internal';
+import {
+  type InkPainter,
+  type InkPlaced,
+  type InkPlacer,
+  strokesOf,
+} from './inkPaint.internal';
+import { inkStateOf } from './inkState.internal';
 
-/** Options for chronological animated playback of freehand ink marks. */
+/** Options for replaying ink in the order it was drawn. */
 export type InkReplayOptions = Readonly<{
-  /** Optional mark ids to replay; defaults to all currently placed marks. */
+  /** The marks to replay. All of them when omitted or empty. */
   ids?: readonly string[];
-  /** Playback speed multiplier (`> 0`). Defaults to `1`. */
+  /** How many times faster than drawn. Defaults to `1`. */
   speed?: number;
 }>;
-
-export type InkReplayController = Readonly<{
-  isReplaying: () => boolean;
-  start: (options?: InkReplayOptions) => boolean;
-  stop: () => void;
-}>;
-
-const REPLAY_CONTROLLERS = new WeakMap<object, InkReplayController>();
-
-export const registerInkReplayController = (
-  view: Editor,
-  controller: InkReplayController | null
-): (() => void) => {
-  if (controller) {
-    REPLAY_CONTROLLERS.set(view, controller);
-  } else {
-    REPLAY_CONTROLLERS.delete(view);
-  }
-
-  return () => {
-    if (REPLAY_CONTROLLERS.get(view) === controller) {
-      REPLAY_CONTROLLERS.delete(view);
-    }
-  };
+const replays =
+  /*#__PURE__*/
+  createInkPort<
+    Readonly<{
+      start: (options?: InkReplayOptions) => boolean;
+      stop: () => void;
+    }>
+  >();
+const beginning = (item: InkPlaced, count: number): InkPlaced => {
+  let left = count;
+  const strokes = strokesOf(item).map((samples) => {
+    const part = samples.slice(0, Math.max(0, left));
+    left -= samples.length;
+    return part;
+  });
+  return { ...item, strokes: strokes.filter(({ length }) => length > 0) };
 };
-
-export const startInkReplay = (
-  view: Editor,
-  options?: InkReplayOptions
-): boolean => REPLAY_CONTROLLERS.get(view)?.start(options) ?? false;
-
-export const stopInkReplay = (view: Editor): void => {
-  REPLAY_CONTROLLERS.get(view)?.stop();
-};
-
-const MAX_GAP_MS = 240;
-const MIN_MARK_DURATION_MS = 180;
-const DEFAULT_SAMPLE_STEP_MS = 16;
-
-type ScheduledItem = Readonly<{
-  durationMs: number;
-  endMs: number;
-  item: InkPlaced['ink'][number];
-  startMs: number;
-  totalSamples: number;
-}>;
-
-const countItemSamples = (item: InkPlaced['ink'][number]): number =>
-  (item.strokes ?? [item.mark.samples]).reduce(
-    (sum, polyline) => sum + polyline.length,
-    0
-  );
-
-const sliceItemSamples = (
-  item: InkPlaced['ink'][number],
-  takeCount: number
-): InkPlaced['ink'][number] => {
-  const source = item.strokes ?? [item.mark.samples];
-  const next: Array<readonly InkSample[]> = [];
-  let remaining = takeCount;
-
-  for (const polyline of source) {
-    if (remaining <= 0) break;
-    if (polyline.length <= remaining) {
-      next.push(polyline);
-      remaining -= polyline.length;
-    } else {
-      next.push(polyline.slice(0, Math.max(1, remaining)));
-      remaining = 0;
-    }
-  }
-
-  return { ...item, strokes: next };
-};
-
-/**
- * Create a 60fps chronological ink stroke playback controller for one mounted
- * `InkLayer`. Compresses long pauses between marks to `<= 240ms` so multi-minute
- * review sessions play back cleanly in seconds.
- */
-export const createInkReplayController = ({
-  getPainted,
-  onStateChange,
-  paint,
-  win,
-}: Readonly<{
-  getPainted: () => InkPlaced['ink'];
-  onStateChange: (replaying: boolean) => void;
-  paint: (items: InkPlaced['ink']) => void;
-  win: Window | null;
-}>): InkReplayController => {
-  let rafId: number | null = null;
-  let active = false;
-  let baseline: InkPlaced['ink'] | null = null;
-
+export const createInkReplay = (
+  editor: Editor,
+  painter: InkPainter,
+  placed: InkPlacer['placed']
+) => {
+  let frameId = 0;
+  let isOn = false;
   const stop = () => {
-    if (rafId !== null && win) {
-      win.cancelAnimationFrame(rafId);
-      rafId = null;
-    }
-    if (!active) return;
-    active = false;
-    const restore = baseline;
-
-    baseline = null;
-    onStateChange(false);
-    if (restore) paint(restore);
+    if (!isOn) return;
+    isOn = false;
+    cancelAnimationFrame(frameId);
+    inkStateOf(editor).set({ replaying: false });
+    painter.paint(placed());
   };
-
-  const start = (options?: InkReplayOptions): boolean => {
-    const speed =
-      typeof options?.speed === 'number' &&
-      Number.isFinite(options.speed) &&
-      options.speed > 0
-        ? options.speed
-        : 1;
-    const all = getPainted();
-    const idFilter =
-      options?.ids && options.ids.length > 0 ? new Set(options.ids) : null;
-    const targets = (
-      idFilter ? all.filter((entry) => idFilter.has(entry.mark.id)) : all
-    )
-      .slice()
+  const start = ({ ids = [], speed = 1 }: InkReplayOptions = {}) => {
+    const rate = speed > 0 && Number.isFinite(speed) ? speed : 1;
+    const isReplayed = ({ mark }: InkPlaced) =>
+      ids.length === 0 || ids.includes(mark.id);
+    const items = placed()
+      .filter(isReplayed)
       .sort((a, b) => a.mark.at - b.mark.at);
-
-    if (targets.length === 0) return false;
-
+    const others = placed().filter((item) => !isReplayed(item));
+    if (items.length === 0) return false;
     stop();
-
-    const schedule: ScheduledItem[] = [];
-    let cursorMs = 0;
-    let prevAt: number | null = null;
-
-    for (const item of targets) {
-      if (prevAt !== null) {
-        const rawGap = Math.max(0, item.mark.at - prevAt);
-
-        cursorMs += Math.min(MAX_GAP_MS, Math.max(60, rawGap)) / speed;
-      }
-      prevAt = item.mark.at;
-
-      const totalSamples = Math.max(1, countItemSamples(item));
-      const lastTime = item.mark.samples.at(-1)?.[3] ?? 0;
-      const rawDuration =
-        lastTime > 0
-          ? Math.min(2000, Math.max(MIN_MARK_DURATION_MS, lastTime))
-          : Math.max(
-              MIN_MARK_DURATION_MS,
-              totalSamples * DEFAULT_SAMPLE_STEP_MS
-            );
-      const durationMs = rawDuration / speed;
-
-      schedule.push({
-        durationMs,
-        endMs: cursorMs + durationMs,
-        item,
-        startMs: cursorMs,
-        totalSamples,
-      });
-      cursorMs += durationMs;
-    }
-
-    const totalMs = cursorMs;
-    const staticOthers = idFilter
-      ? all.filter((entry) => !idFilter.has(entry.mark.id))
-      : [];
-
-    baseline = all;
-    active = true;
-    onStateChange(true);
-
+    let end = 0;
+    const parts = items.map((item, index) => {
+      const { at, samples } = item.mark;
+      const pause =
+        index > 0 ? clamp(at - items[index - 1].mark.at, 60, 240) : 0;
+      const count = strokesOf(item).flat().length;
+      const from = end + pause;
+      const lasted = samples.at(-1)?.[3] || count * 16;
+      end = from + clamp(lasted, 180, 2000);
+      return { count, from, item, to: end };
+    });
     const startedAt = performance.now();
-
-    const tick = () => {
-      rafId = null;
-      if (!active) return;
-
-      const elapsed = performance.now() - startedAt;
-      const frame: Array<InkPlaced['ink'][number]> = [...staticOthers];
-
-      for (const entry of schedule) {
-        if (elapsed < entry.startMs) continue;
-        if (elapsed >= entry.endMs) {
-          frame.push(entry.item);
-        } else {
-          const t = Math.max(
-            0,
-            Math.min(1, (elapsed - entry.startMs) / entry.durationMs)
-          );
-          const count = Math.max(1, Math.ceil(entry.totalSamples * t));
-
-          frame.push(sliceItemSamples(entry.item, count));
-        }
-      }
-
-      paint(frame);
-
-      if (elapsed >= totalMs) {
+    const show = () => {
+      const now = (performance.now() - startedAt) * rate;
+      if (now >= end) {
         stop();
-
         return;
       }
-
-      if (win) {
-        rafId = win.requestAnimationFrame(tick);
-      }
+      const shown = parts
+        .filter(({ from }) => now >= from)
+        .map(({ count, from, item, to }) =>
+          now >= to
+            ? item
+            : beginning(
+                item,
+                Math.ceil((count * (now - from)) / (to - from)) || 1
+              )
+        );
+      painter.paint([...others, ...shown]);
+      frameId = requestAnimationFrame(show);
     };
-
-    tick();
-
+    isOn = true;
+    inkStateOf(editor).set({ replaying: true });
+    show();
     return true;
   };
-
+  const unregister = replays.register(editor, { start, stop });
   return {
-    isReplaying: () => active,
-    start,
+    destroy: () => {
+      stop();
+      unregister();
+    },
     stop,
   };
 };
+
+/** Draws marks again in the order they were drawn. Returns `false` when none is on the page. */
+export const inkReplayMarks = (
+  editor: Editor,
+  options?: InkReplayOptions
+): boolean => replays.get(editor)?.start(options) ?? false;
+
+/** Ends a replay and shows all ink. */
+export const inkStopReplay = (editor: Editor): void =>
+  replays.get(editor)?.stop();

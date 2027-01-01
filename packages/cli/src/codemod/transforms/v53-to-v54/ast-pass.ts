@@ -113,6 +113,65 @@ const isParentConfigureCall = (ancestors: readonly AstNode[]): boolean => {
     outer.callee === member
   );
 };
+
+const staticStringProp = (node: unknown): string | null => {
+  if (!isAstNode(node)) return null;
+  if (node.type === 'StringLiteral') return String(node.value);
+  if (
+    node.type === 'TemplateLiteral' &&
+    Array.isArray(node.expressions) &&
+    node.expressions.length === 0 &&
+    Array.isArray(node.quasis) &&
+    node.quasis.length === 1 &&
+    isAstNode(node.quasis[0]) &&
+    node.quasis[0].value &&
+    typeof node.quasis[0].value === 'object'
+  ) {
+    const val = node.quasis[0].value as { cooked?: unknown; raw?: unknown };
+    return typeof val.cooked === 'string'
+      ? val.cooked
+      : typeof val.raw === 'string'
+        ? val.raw
+        : '';
+  }
+  return null;
+};
+
+/** Reads `Ns.name` and `Ns['name']` in an expression, in a type (`Ns.Name`) and in JSX (`<Ns.Name>`). */
+const namespaceMember = (
+  node: AstNode
+): { name: string; namespace: string } | null => {
+  if (
+    (node.type === 'MemberExpression' ||
+      node.type === 'OptionalMemberExpression') &&
+    node.computed
+  ) {
+    const prop = staticStringProp(node.property);
+    return isAstNode(node.object) &&
+      node.object.type === 'Identifier' &&
+      typeof node.object.name === 'string' &&
+      prop !== null
+      ? { name: prop, namespace: node.object.name }
+      : null;
+  }
+  const [object, property] =
+    node.type === 'TSQualifiedName'
+      ? [node.left, node.right]
+      : node.type === 'JSXMemberExpression' ||
+          ((node.type === 'MemberExpression' ||
+            node.type === 'OptionalMemberExpression') &&
+            !node.computed)
+        ? [node.object, node.property]
+        : [];
+  return isAstNode(object) &&
+    (object.type === 'Identifier' || object.type === 'JSXIdentifier') &&
+    typeof object.name === 'string' &&
+    isAstNode(property) &&
+    typeof property.name === 'string'
+    ? { name: property.name, namespace: object.name }
+    : null;
+};
+
 const REMOVED_EDITOR_HISTORY_METHODS = new Set(['redo', 'undo']);
 const REMOVED_PLUGIN_HOOKS = new Set([
   'useEditorPlugin',
@@ -224,41 +283,31 @@ export const runPass2 = (
       return;
     }
 
-    if (
-      (node.type === 'MemberExpression' ||
-        node.type === 'OptionalMemberExpression') &&
-      !node.computed &&
-      isAstNode(node.object) &&
-      node.object.type === 'Identifier' &&
-      typeof node.object.name === 'string' &&
-      pass1.namespaceImports.has(node.object.name) &&
-      !walk.isShadowed(node.object.name) &&
-      isAstNode(node.property) &&
-      node.property.type === 'Identifier' &&
-      typeof node.property.name === 'string'
-    ) {
-      const nsMod = pass1.namespaceImports.get(node.object.name);
-      if (!nsMod) return;
-      const propName = node.property.name;
+    const diagnoseNamespaceMember = (
+      targetNode: AstNode,
+      namespace: string,
+      propName: string,
+      nsMod: string
+    ) => {
       const renamed = resolveSymbolRename(nsMod, propName);
       if (renamed) {
         scheduleTodo(
-          node,
+          targetNode,
           walk.ancestors,
           'manual',
           'v54-namespace-retired-member',
-          `Namespace access "${node.object.name}.${propName}" on "${nsMod}" targets a moved/renamed export; import "${renamed.targetName}" from "${renamed.targetModule}" instead.`
+          `Namespace access "${namespace}.${propName}" on "${nsMod}" targets a moved/renamed export; import "${renamed.targetName}" from "${renamed.targetModule}" instead.`
         );
       } else if (
         nsMod === '@platejs/playwright' &&
         !V54_PLAYWRIGHT_PUBLIC_EXPORTS.has(propName)
       ) {
         scheduleTodo(
-          node,
+          targetNode,
           walk.ancestors,
           'manual',
           'v54-removed-export',
-          `Namespace access "${node.object.name}.${propName}" references a removed v53 "@platejs/playwright" export.`,
+          `Namespace access "${namespace}.${propName}" references a removed v53 "@platejs/playwright" export.`,
           'v54 @platejs/playwright replaced v53 plugin helpers with createBrowserEditorHarness, test, and expect from "@platejs/playwright" plus browserHandle from "platejs/test".'
         );
       } else if (
@@ -266,11 +315,11 @@ export const runPass2 = (
         !V54_PLATEJS_TEST_EXPORTS.has(propName)
       ) {
         scheduleTodo(
-          node,
+          targetNode,
           walk.ancestors,
           'manual',
           'v54-removed-export',
-          `Namespace access "${node.object.name}.${propName}" references an export removed from "platejs/test".`,
+          `Namespace access "${namespace}.${propName}" references an export removed from "platejs/test".`,
           propName === 'createEditor'
             ? 'Use createEditorFromFixture from "platejs/test" or createEditor from "platejs".'
             : propName === 'getHtmlDocument'
@@ -281,15 +330,61 @@ export const runPass2 = (
         const removedReason = AX_W11_REMOVED_EXPORTS[`${nsMod}#${propName}`];
         if (removedReason) {
           scheduleTodo(
-            node,
+            targetNode,
             walk.ancestors,
             'manual',
             'v54-removed-export',
-            `Namespace access "${node.object.name}.${propName}" references a removed v54 export.`,
+            `Namespace access "${namespace}.${propName}" references a removed v54 export.`,
             removedReason
           );
         }
       }
+    };
+
+    if (
+      (node.type === 'VariableDeclarator' &&
+        isAstNode(node.id) &&
+        node.id.type === 'ObjectPattern' &&
+        isAstNode(node.init)) ||
+      (node.type === 'AssignmentExpression' &&
+        isAstNode(node.left) &&
+        node.left.type === 'ObjectPattern' &&
+        isAstNode(node.right))
+    ) {
+      const pattern = (
+        node.type === 'VariableDeclarator' ? node.id : node.left
+      ) as AstNode;
+      const rhs = unwrapTsExpr(
+        (node.type === 'VariableDeclarator' ? node.init : node.right) as AstNode
+      );
+      if (
+        rhs &&
+        rhs.type === 'Identifier' &&
+        typeof rhs.name === 'string' &&
+        !walk.isShadowed(rhs.name)
+      ) {
+        const nsMod = pass1.namespaceImports.get(rhs.name);
+        if (nsMod) {
+          for (const property of (pattern.properties as AstNode[]) ?? []) {
+            if (property.type !== 'ObjectProperty') continue;
+            const propName =
+              getPropertyName(property) ?? staticStringProp(property.key);
+            if (propName) {
+              diagnoseNamespaceMember(property, rhs.name, propName, nsMod);
+            }
+          }
+        }
+      }
+    }
+
+    const member =
+      walk.parent?.type === 'JSXClosingElement' ? null : namespaceMember(node);
+    const nsMod =
+      member && !walk.isShadowed(member.namespace)
+        ? pass1.namespaceImports.get(member.namespace)
+        : undefined;
+    if (member && nsMod) {
+      diagnoseNamespaceMember(node, member.namespace, member.name, nsMod);
     }
 
     if (

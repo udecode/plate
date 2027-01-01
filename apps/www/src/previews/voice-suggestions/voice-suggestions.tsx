@@ -16,8 +16,8 @@ import {
   AuthoredPlugin,
   authoredSetView,
 } from 'platejs/authored';
+import { BoardPlugin, useBoardActions } from 'platejs/board/react';
 import { scrollEditorIntoView } from 'platejs/dom';
-import { BoardPlugin, useBoardActions } from 'platejs/labs/board/react';
 import { type DocId, parseDocId } from 'platejs/labs/workspace';
 import {
   type Editor,

@@ -269,7 +269,7 @@ export function upsertOptionalTable(editor: Editor, tx: Transaction): boolean {
   return upsert ? upsert(editor, tx) !== false : false;
 }
 
-/** Inserts a board block through the installed `BoardKit` without importing `platejs/labs/board`. */
+/** Inserts a board block through the installed `BoardKit` without importing `platejs/board`. */
 export function insertOptionalBoard(editor: Editor, tx: Transaction): boolean {
   const insert = findContribution<(t: Transaction) => boolean>(
     editor,

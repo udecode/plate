@@ -1,19 +1,11 @@
-export type {
-  InkAnchoredMarkInput,
-  InkAnchoredSample,
-  InkAnchorLayout,
-  InkAnchorMeasureOptions,
-  InkAnchorTarget,
-} from './inkAnchor.internal';
+export { InkPlugin } from '..';
 export { InkContent, type InkContentProps } from './InkContent';
 export {
-  inkAddAnchoredMark,
-  inkImages,
-  inkMeasureAnchor,
-  InkPlugin,
-  inkRegisterStrokePayload,
   inkReplayMarks,
-  inkResolveStrokeTipAnchor,
+  type InkReplayOptions,
+  inkStopReplay,
+} from './inkReplay.internal';
+export {
   inkSetDigitizedMode,
   inkSetFingerDraws,
   inkSetHidden,
@@ -21,27 +13,7 @@ export {
   inkSetPicked,
   inkSetPrintInk,
   inkSetRuler,
-  inkSetStrokeBlobStore,
-  inkSetStrokePlaybackTime,
-  inkSetStrokePlaybackTimeline,
   inkSetTool,
-  inkStopReplay,
-  inkStoreStrokePayload,
   inkToggleAuthor,
   inkToggleLastTool,
-} from './inkPlugin.internal';
-export type { InkReplayOptions } from './inkReplay.internal';
-export type {
-  InkStrokeBlobStore,
-  InkStrokePlaybackOptions,
-  InkStrokeTextPaintContext,
-  InkStrokeTextPainter,
-  InkStrokeTimeline,
-  InkStrokeTimelineSnapshot,
-  InkStrokeTipAnchor,
-} from './inkStrokeText.internal';
-
-export type {
-  InkImagesOptions,
-  InkPassageImages,
-} from '../inkImageRendererPort.internal';
+} from './inkState.internal';

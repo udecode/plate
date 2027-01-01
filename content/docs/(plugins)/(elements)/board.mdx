@@ -75,8 +75,8 @@ The copied `board.tsx` renders the panel in the surface's `toolbar`, next to `Bo
 
 ```tsx
 import { cn } from 'cn';
-import { BoardPlugin } from 'platejs/labs/board';
-import { BoardSurface } from 'platejs/labs/board/react';
+import { BoardPlugin } from 'platejs/board';
+import { BoardSurface } from 'platejs/board/react';
 import type { EditorElementProps } from 'platejs/react';
 
 import {
@@ -127,7 +127,7 @@ The panel needs two of those classes. Without `@container` it stays folded behin
 To build your own row, render it inside `toolbar`, read its style from `styles` and write it with `setStyle`. A style that no target takes has no entry in `styles`, so the row hides. Prevent the default of a press on the row, so a shape being edited keeps its caret:
 
 ```tsx
-import { useBoardActions, useBoardView } from 'platejs/labs/board/react';
+import { useBoardActions, useBoardView } from 'platejs/board/react';
 
 const SIZES = ['s', 'm', 'l', 'xl'] as const;
 
@@ -198,7 +198,7 @@ To add a picture from code, pass the image element as the shape's one child. The
 
 ```ts
 import type { NodeKey } from 'platejs';
-import { boardImageInsert } from 'platejs/labs/board';
+import { boardImageInsert } from 'platejs/board';
 
 export function addBoardImage(board: NodeKey) {
   editor.update((tx) => {
@@ -278,6 +278,8 @@ The copied toolbar's Export menu saves the board as `board.png` or `board.svg`. 
 - On an empty board, the menu says there is nothing to export or copy.
 - When the browser refuses a copy, the menu says the board could not be copied. Export as PNG and Export as SVG still save it.
 
+The drawing code comes from `BoardExportPlugin` in `platejs/board/export`, apart from the board itself, so a page loads it only when somebody exports. The copied `BoardPictureKit` lists `BoardExportPlugin` first, then the shape and content plugins that the picture can draw.
+
 When you export, the menu loads `BoardPictureKit` from the copied `board-shell.tsx` and passes it to `exportPicture` from `useBoardActions`. A control of your own inside the surface's `toolbar` can do the same:
 
 ```tsx
@@ -291,7 +293,9 @@ const picture = await exportPicture({
 });
 ```
 
-`picture` is `null` when there is nothing to draw. Otherwise it holds the file's `blob`, its `width` and `height` in pixels, and its `warnings`.
+`picture` is `null` when there is nothing to draw. Otherwise it is a `BoardPicture` with the file's `blob`, its `width` and `height` in pixels, and its `warnings`.
+
+`exportPicture` takes `BoardExportPlugin` from the editor or from `kit`, and throws when neither has it. It also throws when the board is unmounted before the picture is done.
 
 To copy the picture, start the clipboard write before you await it. Safari and Firefox refuse a clipboard write that starts too long after the click, and drawing the picture can take longer:
 
@@ -337,7 +341,7 @@ import {
   BoardPlugin,
   BoardStrokePlugin,
   BoardTextPlugin,
-} from 'platejs/labs/board';
+} from 'platejs/board';
 import { createEditor } from 'platejs';
 import { nodeView } from 'platejs/react';
 
@@ -456,7 +460,7 @@ import type {
   BoardPickState,
   BoardShapeDescription,
   BoardTool,
-} from 'platejs/labs/board/react';
+} from 'platejs/board/react';
 
 const KINDS: Readonly<Record<BoardShapeDescription['kind'], string>> = {
   arrow: 'Arrow',
@@ -551,7 +555,7 @@ import {
   boardGeoInsert,
   boardInsert,
   boardNoteInsert,
-} from 'platejs/labs/board';
+} from 'platejs/board';
 
 editor.update((tx) => {
   const board = boardInsert(tx, { height: 480 }, { at: [1] });
@@ -579,7 +583,7 @@ import {
   boardRemove,
   boardResize,
   boardRestack,
-} from 'platejs/labs/board';
+} from 'platejs/board';
 
 export function arrangeShapes(noteId: string, rectId: string) {
   editor.update((tx) => {
@@ -595,7 +599,7 @@ A style change is a plain property write on the shape's key, with a style its sh
 
 ```ts
 import { setProps } from 'platejs';
-import { boardShape } from 'platejs/labs/board';
+import { boardShape } from 'platejs/board';
 
 export function styleShape(rectId: string) {
   editor.update((tx) => {
@@ -621,7 +625,7 @@ import {
   BoardNotePlugin,
   BoardPlugin,
   defineBoardShape,
-} from 'platejs/labs/board';
+} from 'platejs/board';
 
 const BaseCardPlugin = defineBoardShape('card', {
   properties: {
@@ -821,23 +825,35 @@ The board block, a void element that owns a content root of shapes. `targetPlugi
 
 The shape types: `boardNote`, `boardText`, `boardGeo`, `boardArrow`, `boardFrame` and `boardStroke`. Frames and pen lines are voids; notes, free text, geo shapes and arrows hold blocks.
 
+### `BoardExportPlugin`
+
+Draws the board as a PNG or an SVG (`platejs/board/export`), as [Export](#export) shows.
+
 ### `BoardImagePlugin`
 
 The image shape, `boardImage`: an object block that holds at most one `image` element or upload draft. Install `ImagePlugin` with it, and `UploadPlugin` too for [picture files](#picture-files). An editor that installs it with neither `ImagePlugin` nor `UploadPlugin` throws an error naming both.
 
 ## API Reference
 
-### Headless exports (`platejs/labs/board`)
+### Headless exports (`platejs/board`)
 
-<ApiReference entrypoint="platejs/labs/board" runtimeOnly />
+<ApiReference entrypoint="platejs/board" runtimeOnly />
 
-### React exports (`platejs/labs/board/react`)
+### React exports (`platejs/board/react`)
 
-<ApiReference entrypoint="platejs/labs/board/react" runtimeOnly />
+<ApiReference entrypoint="platejs/board/react" runtimeOnly />
+
+### Export (`platejs/board/export`)
+
+| API | Use |
+| --- | --- |
+| `BoardExportPlugin` | Gives `exportPicture` its drawing code. Put it in the kit you pass, or in the editor. |
+| `drawBoardPicture(source, { format, kit })` | Draws the shapes `source.ids` of the board root `source.root` from `source.editor`, with the theme of the mounted surface `source.host`. `kit` is a list of plugins here, not a promise. Returns a `BoardPicture`, or `null` when there is nothing to draw. |
+| `BoardPicture`, `BoardPictureOptions`, `BoardPictureSource`, `BoardPictureWarning`, `DrawBoardPicture` | Types of the picture, its options, its source, and its warnings. |
 
 ### Plugin methods and DOM attributes
 
-Call standalone mutators from `platejs/labs/board` inside `editor.update(...)` (or directly on `editor`), and readers (`boardShapes(editor, board)`, `boardShape(editor, id)`, `boardArrowEnds(editor, id)`, `boardStrokePath(editor, id)`, `boardSlice(editor, ids)`):
+Call standalone mutators from `platejs/board` inside `editor.update(...)` (or directly on `editor`), and readers (`boardShapes(editor, board)`, `boardShape(editor, id)`, `boardArrowEnds(editor, id)`, `boardStrokePath(editor, id)`, `boardSlice(editor, ids)`):
 
 | Surface | Use |
 | --- | --- |

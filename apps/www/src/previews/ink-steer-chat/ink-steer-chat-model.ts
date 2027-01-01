@@ -16,7 +16,7 @@ import {
   authoredReject,
   authoredReviewOf,
 } from 'platejs/authored';
-import { inkSetDigitized } from 'platejs/labs/ink';
+import { inkSetDigitized } from 'platejs/ink';
 import { z } from 'zod';
 
 import {

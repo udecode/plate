@@ -63,8 +63,8 @@ import {
   TocPlugin,
   type Transaction,
 } from 'platejs';
+import { BoardPlugin, boardInsert } from 'platejs/board';
 import { focusEditor as plateFocusEditor } from 'platejs/dom';
-import { BoardPlugin, boardInsert } from 'platejs/labs/board';
 import {
   ImagePlugin,
   MediaEmbedPlugin,

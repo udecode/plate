@@ -32,7 +32,7 @@ import {
   boardGeoInsert,
   boardRemove,
   boardShapes,
-} from 'platejs/labs/board';
+} from 'platejs/board';
 import {
   type ExplainerBoardShapeLike,
   type ExplainerStatusTone,

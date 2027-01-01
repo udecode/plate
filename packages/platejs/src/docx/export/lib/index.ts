@@ -3,3 +3,4 @@
  */
 
 export * from './exportDocx';
+export * from './projectDocument';

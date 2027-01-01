@@ -2,6 +2,7 @@ import {
   V53_TO_V54_SYMBOL_RENAMES,
   type V53SymbolRenameRule,
 } from './v53-to-v54-symbol-renames';
+import { V54_BETA_MODULE_MAP } from './v54-beta-moves';
 
 export {
   AX_W11_REMOVED_EXPORTS,
@@ -11,6 +12,7 @@ export {
   V54_PLATE_ONLY_PROPS,
   type V53SymbolRenameRule,
 } from './v53-to-v54-symbol-renames';
+export { V54_BETA_EXPORT_NOTES, V54_BETA_MODULE_MAP } from './v54-beta-moves';
 
 /**
  * Scoped `@platejs/*` packages that remain valid in v54 and are never
@@ -182,10 +184,11 @@ export const V54_PLAYWRIGHT_PUBLIC_EXPORTS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Direct module-specifier consolidation from v53 `@platejs/*` packages to
- * v54 `platejs` entrypoints.
+ * Direct module-specifier consolidation from v53 `@platejs/*` packages and
+ * moved v54 beta paths to v54 `platejs` entrypoints.
  */
 export const V53_TO_V54_MODULE_MAP: Readonly<Record<string, string>> = {
+  ...V54_BETA_MODULE_MAP,
   '@platejs/ai': 'platejs/ai',
   '@platejs/ai/react': 'platejs/ai/react',
   '@platejs/basic-nodes': 'platejs',
@@ -206,8 +209,8 @@ export const V53_TO_V54_MODULE_MAP: Readonly<Record<string, string>> = {
   '@platejs/date/react': 'platejs',
   '@platejs/diff': 'platejs/diff',
   '@platejs/docx': 'platejs/docx/paste',
-  '@platejs/excalidraw': 'platejs/labs/board',
-  '@platejs/excalidraw/react': 'platejs/labs/board/react',
+  '@platejs/excalidraw': 'platejs/board',
+  '@platejs/excalidraw/react': 'platejs/board/react',
   '@platejs/find-replace': 'platejs',
   '@platejs/footnote': 'platejs',
   '@platejs/footnote/react': 'platejs/react',

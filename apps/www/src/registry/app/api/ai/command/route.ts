@@ -19,7 +19,8 @@ import { NextResponse } from 'next/server';
 import { createEditor, ParagraphPlugin } from 'platejs';
 import { createEditorAI } from 'platejs/ai';
 import { AuthoredPlugin } from 'platejs/authored';
-import { InkPlugin } from 'platejs/labs/ink';
+import { InkPlugin } from 'platejs/ink';
+import { InkAIPlugin } from 'platejs/ink/ai';
 import { z } from 'zod';
 
 export type AIInlineIntent = 'ask' | 'comment' | 'edit' | 'generate' | 'table';
@@ -504,7 +505,7 @@ export async function POST(req: NextRequest) {
         plugins: [
           ParagraphPlugin,
           ...(agentConfig.comments ? [AuthoredPlugin] : []),
-          ...(agentConfig.ink ? [InkPlugin] : []),
+          ...(agentConfig.ink ? [InkPlugin, InkAIPlugin] : []),
         ],
       });
       const editorToolDefs = (() => {

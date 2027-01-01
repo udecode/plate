@@ -1,7 +1,6 @@
 import {
   type Editor,
   type ElementNode,
-  ends,
   hasPlugin,
   isElementNode,
   type Json,
@@ -19,7 +18,9 @@ import {
   definePlugin,
   type DocumentJSON,
   HeadingPlugin,
+  widthOf,
 } from 'platejs';
+import type { DocxComment, DocxReviewProposalRecord } from 'platejs/docx';
 import {
   canReparentTab,
   collectTabSubtreeIds,
@@ -854,81 +855,89 @@ export function assembleDocumentTabsForExport(
   });
 }
 
-const remapPointToMain = (pt: Point, offset: number): Point =>
-  point(pt.pos + offset, undefined, pt.assoc);
+const REVIEW_PROPOSALS = 'review-proposals';
+
+/** Leaves out what `move` gives no range for, with its replies. */
+const moveComments = (
+  comments: readonly DocxComment[],
+  move: (range: Span) => Span | null
+): readonly DocxComment[] => {
+  const left = new Set<string>();
+  const moved = comments.flatMap((comment): DocxComment[] => {
+    if (!comment.target) return [comment];
+    const range = move(comment.target.range);
+    if (range) return [{ ...comment, target: { ...comment.target, range } }];
+    left.add(comment.id);
+    return [];
+  });
+  for (let size = -1; size !== left.size;) {
+    ({ size } = left);
+    for (const { id, parentId } of moved) {
+      if (parentId && left.has(parentId)) left.add(id);
+    }
+  }
+  return moved.filter(({ id }) => !left.has(id));
+};
 
 /**
- * Remap comment or annotation target ranges from `'main'` and `'tab:*'` roots
- * into the single-root coordinates produced by `assembleDocumentTabsForExport`.
- * Keeps `header:*` and `footer:*` ranges intact and omits targets on tabs
- * excluded from the export.
+ * Moves comments, and the tracked changes that `projectDocxDocument` put in the
+ * records, to where `assembleDocumentTabsForExport` put their words. Leaves out
+ * those on tabs that are not in the export.
  */
-export function remapExportRangesForAssembledTabs<
-  T extends Readonly<{
-    id?: string;
-    parentId?: string | null;
-    target?: Readonly<{ range: Span }> | null;
-  }>,
->(
-  items: readonly T[],
-  offsetsByRoot: Readonly<Record<string, number>>
-): readonly T[] {
-  const excludedIds = new Set<string>();
-  const kept: T[] = [];
-
-  for (const item of items) {
-    if (!item.target) {
-      kept.push(item);
-      continue;
-    }
-
-    const { range } = item.target;
-    const rangeRoot = ends(range).root ?? 'main';
-
-    if (isStoryRootKey(rangeRoot)) {
-      kept.push(item);
-      continue;
-    }
-
-    const offset = offsetsByRoot[rangeRoot];
-    if (offset === undefined) {
-      if (item.id) excludedIds.add(item.id);
-      continue;
-    }
-
-    kept.push({
-      ...item,
-      target: {
-        ...item.target,
-        range: {
-          anchor: remapPointToMain(range.anchor, offset),
-          focus: remapPointToMain(range.focus, offset),
-        },
-      },
-    });
-  }
-
-  if (excludedIds.size === 0) return kept;
-
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const item of kept) {
-      if (
-        item.id &&
-        item.parentId &&
-        excludedIds.has(item.parentId) &&
-        !excludedIds.has(item.id)
-      ) {
-        excludedIds.add(item.id);
-        changed = true;
-      }
-    }
-  }
-
-  return kept.filter(
-    (item) =>
-      !(item.id && excludedIds.has(item.id)) &&
-      !(item.parentId && excludedIds.has(item.parentId))
+export function remapExportForAssembledTabs(
+  editor: Editor,
+  { document, offsetsByRoot }: AssembledDocumentTabsExport,
+  comments: readonly DocxComment[] = []
+): Readonly<{ comments: readonly DocxComment[]; document: DocumentJSON }> {
+  const starts = new Map(
+    Object.entries(offsetsByRoot).map(([root, index]) => [
+      root,
+      document.children
+        .slice(0, index)
+        .reduce((sum, node) => sum + widthOf(editor.state, node), 0),
+    ])
   );
+  const placeOf = (root = 'main') => {
+    const start = starts.get(root);
+    if (start !== undefined) return { by: start, root: undefined };
+    return document.roots?.[root] ? { by: 0, root } : null;
+  };
+  const moved = moveComments(comments, ({ anchor, focus }) => {
+    const place = placeOf(anchor.root);
+    if (!place) return null;
+    const move = ({ assoc, pos }: Point) =>
+      point(pos + place.by, place.root, assoc);
+    return { anchor: move(anchor), focus: move(focus) };
+  });
+
+  const proposals = document.records?.[REVIEW_PROPOSALS] as
+    | Readonly<Record<string, DocxReviewProposalRecord>>
+    | undefined;
+  if (!proposals) return { comments: moved, document };
+  const shown = Object.entries(proposals).flatMap(([id, proposal]) => {
+    const ops = proposal.ops.flatMap(({ root, ...op }) => {
+      const place = placeOf(root);
+      if (!place) return [];
+      return {
+        ...op,
+        ...('at' in op
+          ? { at: op.at + place.by }
+          : { from: op.from + place.by, to: op.to + place.by }),
+        ...(place.root && { root: place.root }),
+      };
+    });
+    return ops.length > 0 ? [[id, { ...proposal, ops }] as const] : [];
+  });
+  return {
+    comments: moved,
+    document: {
+      ...document,
+      records: {
+        ...document.records,
+        [REVIEW_PROPOSALS]: Object.fromEntries(shown) as unknown as Readonly<
+          Record<string, Readonly<Record<string, Json>>>
+        >,
+      },
+    },
+  };
 }

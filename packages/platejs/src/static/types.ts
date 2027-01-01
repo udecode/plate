@@ -150,6 +150,10 @@ interface BaseOpts {
   readonly editor?: Editor;
   readonly externalTextFallback?: (el: ElementNode) => string | undefined;
   readonly includeEditorAttrs?: boolean;
+  /**
+   * Lays the ink of the rendered document over its blocks. It needs
+   * `InkExportPlugin` from `platejs/ink/export`, and throws without it.
+   */
   readonly includeInk?: boolean;
   readonly inertRemoteMedia?: boolean;
   readonly kit?: unknown;

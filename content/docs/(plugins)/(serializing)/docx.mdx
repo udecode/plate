@@ -506,7 +506,7 @@ Only `importDocx` with literal `retainSource: true` returns a process-local `Doc
 
 `exportDocx(editorOrDocument, options)` requires `projection: 'accepted' | 'proposed' | 'review'` (plus `plugins` when passing a detached `DocumentJSON`). Key optional fields: `schema`, `comments`, `getAuthor`, `allowRemoteImages` (default `false`), `blobs` (`DocxBlobSource`), `fontFamily`, `lineNumbers`, `lossPolicy` (default `'reject'`), `margins`, `orientation`, `pageNumber`, `pageSize`, `signal`, `source`, `styles`, `title`, and `watermark`.
 
-A successful result (`ok: true`) returns `{ blob, diagnostics }` (warnings only); a failed result (`ok: false`) returns error-first `diagnostics` and no `blob`. See [Authored Changes](/docs/authored-changes) for accepted, proposed, and review projections.
+A successful result (`ok: true`) returns `{ blob, diagnostics }` (warnings only); a failed result (`ok: false`) returns error-first `diagnostics` and no `blob`. To put the blocks in another order before the export, such as all document tabs in one file, take the `document` and `comments` of `projectDocxDocument(editor, { comments, projection })`, move them, and pass them to `exportDocx`. See [Authored Changes](/docs/authored-changes) for accepted, proposed, and review projections.
 
 ## Pro and Business
 

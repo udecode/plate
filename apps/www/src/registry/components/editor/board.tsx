@@ -36,8 +36,8 @@ import {
   provide,
   type Transaction,
 } from 'platejs';
-import { getActiveElement } from 'platejs/dom';
-import { boardInsert, boardShapes } from 'platejs/labs/board';
+import { boardInsert, boardShapes } from 'platejs/board';
+import type { BoardPicture, BoardPictureWarning } from 'platejs/board/export';
 import {
   BoardArrowhead,
   BoardArrowLabel,
@@ -50,8 +50,6 @@ import {
   type BoardMessages,
   BoardNotePlugin,
   type BoardPickState,
-  type BoardPicture,
-  type BoardPictureWarning,
   BoardPlugin,
   BoardShape,
   type BoardShapeDescription,
@@ -65,7 +63,8 @@ import {
   useBoardActions,
   useBoardView,
   useStrokePath,
-} from 'platejs/labs/board/react';
+} from 'platejs/board/react';
+import { getActiveElement } from 'platejs/dom';
 import { LockPlugin, isLocked } from 'platejs/lock';
 import { type ImageElement, ImagePlugin } from 'platejs/media';
 import {

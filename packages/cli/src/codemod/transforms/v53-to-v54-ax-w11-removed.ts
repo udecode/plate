@@ -1,3 +1,5 @@
+import { V54_BETA_REMOVED_EXPORTS } from './v54-beta-moves';
+
 const AX_W11_REMOVED_CORE_HTML_SYMBOLS = [
   'CORE_INTERNAL_EDITOR_ATTRS',
   'CompileHtmlOptions',
@@ -405,6 +407,7 @@ const V53_REMOVED_EXPORTS: Readonly<Record<string, string>> = {
  */
 export const AX_W11_REMOVED_EXPORTS: Readonly<Record<string, string>> = {
   ...V53_REMOVED_EXPORTS,
+  ...V54_BETA_REMOVED_EXPORTS,
   'platejs/database#BaseDatabasePluginState':
     '"BaseDatabasePluginState" was removed in v54; pass a DatabaseHost and exportTable to DatabasePlugin.configure(...) instead of plugin state.',
   'platejs/database#DatabasePluginState':

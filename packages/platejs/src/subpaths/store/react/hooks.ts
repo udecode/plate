@@ -7,9 +7,6 @@ import {
   subscribeSpeculativeLanes,
 } from '../../../core';
 import { ScopeContext } from '../../../react/context';
-import { useViewStore } from '../../../react/selectors';
-
-export { useViewStore };
 
 /** Equality comparator option accepted by React plugin store subscription hooks. */
 export type StoreEqOption<T> =

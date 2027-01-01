@@ -160,7 +160,7 @@ export const CONCEPT_DEMOS: ReadonlyArray<
     category: 'demos',
     description:
       'Play or scrub a spotlight tour that stays locked to live text, a toolbar button, and a block while you type or scroll.',
-    docHref: '/docs/ink#timeline-and-anchor-geometry',
+    docHref: '/docs/ink#anchor-geometry',
     previewHeight: 'compact',
     slug: 'timeline-demo',
     tier: 'Demo',

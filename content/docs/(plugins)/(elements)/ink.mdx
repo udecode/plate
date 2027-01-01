@@ -18,12 +18,12 @@ Explore sibling Ink demos built on `InkPlugin`:
 ## Features
 
 - Floating bottom `InkDock` with Pen, Highlighter, Eraser, and Lasso tools, an Okabe-Ito colorblind-safe pen palette plus an adaptive `"Ink"` (`currentColor`) swatch, a custom color picker, a non-blocking width and **Finger draws** flyout, a 3-state **Dim** toggle (`hide`, `dim`, `show`) for addressed ink, a 1-tap author-scoped **Send** button with round tracking and `"Sent"` feedback, an optional host-registered **Approve** button (`registerInkApproveHandler`), and a collapse toggle. Brush colors and widths persist per editor across toggles while tool state stays per mounted view.
-- Crisp blended highlighters rendered in a dedicated highlight layer (`--ink-highlight-blend`: `multiply` in light mode, `screen` in dark mode) so text stays legible and highlights remain visible over callouts, code blocks, and images.
-- Touch-visible eraser ring (`[data-ink-eraser-ring]`) with dimmed mid-drag preview (`[data-ink-erasing="true"]`) that commits atomically on `pointerup` as one undo step and cancels cleanly on `pointercancel` or window blur. Native stylus eraser-end support (`button === 5` or `buttons & 32`) works over any active draw tool, Apple Pencil / stylus touch events reject accidental palm scrolls while a finger still scrolls unless **Finger draws** is enabled, strokes seal cleanly on `lostpointercapture` without flashing away, active Draw freezes DOM editability, native text selection, iOS callouts, block drag handles, and floating formatting toolbars without toggling logical `readOnly`, and `[data-ink-passthrough]` review controls stay clickable while Draw is active.
-- Document-backed ink storage (`ink-marks`, `ink-copies`, `ink-digitized`, and `ink-rounds` records) that survives reload and syncs across peers. Under `access: 'suggest'`, `ownerField: 'author'` keeps each peer scoped to its own marks and rounds while `read.canRemoveMark(id)` filters removal commands and UI.
-- Always-visible attachment and topological reflow while writing, wrapping, zooming, and marking media. Untouched marks track their words across edits elsewhere in the same paragraph via deterministic dual-alignment matching: 1D flow marks (underline, wavy underline, strike, highlighter) split cleanly across wrapped lines, vertical margin spans stretch with paragraph height, rigid margin notes track their line, intact 2D marks translate or scale proportionally with uniform font zoom, and media marks scale proportionally on `[data-ink-box]` (falling back to the outer block element). When a closed 2D circle or compound callout wraps across lines or splits around unselected words, Plate synthesizes obstacle-avoiding Bubble Sets contours linked by whitespace-routed tethers in the writer's own pen wobble and pressure, and fuses back to the exact original stroke when widened. Broken open 2D marks (such as arrows spanning separated words) pin rigidly to their first matched word at `0.35` opacity (`data-ink-drifted="true"`) until widened back, while AI capture renders unedited cross-width passages offscreen at draw width so narrow layouts preserve model accuracy. Axis-aligned CSS `transform: scale(...)` normalizes drawing, hit-testing, and placement coordinates, flat underlines drawn slightly below a line fall back to the single nearest line above, and deleting a marked block or emptying a marked paragraph removes its ink in the same undo step (`Cmd+Z` restores both together).
-- Programmatic layout-relative anchoring through `InkPlugin.api.measureAnchor` and `InkPlugin.api.addAnchoredMark`: measure container-relative `AnchorGeometry` for any block, `[data-ink-box]` void, character range, or substring match, and write normalized `(u, v)` strokes directly as standard `InkMark` records without hardcoded pixel constants.
-- Unified document-agent ink workflow through `platejs/ai` (`createEditorAI` / `useEditorAI` with `InkPlugin` mounted, contributing `editor_read_ink` and `editor_set_ink_digitized`), pure-JS zero-DOM `renderInkPassageSvg`, and `AgentChat`: 1-tap **Send** records a pending `ink-rounds` entry and dispatches visible text passages and Round 2 suggestion-aware Canvas 2D PNGs without locking the editor, proposals land as inline suggestions (`AuthoredPlugin`) or anchored comments (`CommentsPlugin` rendering handwritten `question` and `kind` badges), and addressed marks dim beside the replies.
+- Highlighters in a layer of their own below the pen (`--ink-highlight-blend`: `multiply` in light mode, `screen` in dark mode), so text stays legible and highlights stay visible over callouts, code blocks, and images.
+- An eraser ring (`[data-ink-eraser-ring]`) with a dimmed preview (`[data-ink-erasing="true"]`) that commits on `pointerup` as one undo step and cancels on `pointercancel`. The eraser end of a stylus (`button === 5` or `buttons & 32`) erases with any tool on. A finger scrolls unless **Finger draws** is on, and a pen that comes down ends a finger's stroke. While Draw is on, the text takes no typing, selection or drag, and `[data-ink-passthrough]` review controls stay clickable.
+- Ink in the document itself, in the `ink-marks`, `ink-copies`, `ink-places`, `ink-digitized`, and `ink-rounds` records, so it survives a reload and syncs between people.
+- Marks that stay with their words while you write, wrap, zoom, and resize media. [How marks follow text](#how-marks-follow-text) lists what each kind of mark does.
+- Static HTML and Word exports with `InkExportPlugin` from `platejs/ink/export`, without a DOM or a canvas.
+- Agent tools that read ink and mark it as dealt with, from `InkAIPlugin` in `platejs/ink/ai`. One click on **Send** records a round and sends the marked passages as pictures with their text. Proposals land as inline suggestions (`AuthoredPlugin`) or anchored comments (`CommentsPlugin`).
 
 </PackageInfo>
 
@@ -39,16 +39,17 @@ Explore sibling Ink demos built on `InkPlugin`:
 
 - `InkKit` (`ink.tsx`): wires `InkContent` with per-tool `--ink-cursor` SVG cursors and light/dark `--ink-highlight-blend` classes through `slotFacet`, and mounts `InkDock` with `slotView('afterEditable', InkDock)`.
 - `DrawToolbarButton` (`draw-toolbar-button.tsx`): one-click toolbar toggle that turns Draw on with the last tool and remembered brush preferences for that editor, disabled in read-only views and Authored Preview.
-- `InkSwitchToolbarButton` (`ink-switch-toolbar-button.tsx`): ink visibility menu with **Hide ink**, a 3-state **Addressed ink** selector (`Hide`, `Dim`, `Show`), and a confirmation-gated **Drop digitized ink** action filtered by `read.canRemoveMark`.
+- `InkSwitchToolbarButton` (`ink-switch-toolbar-button.tsx`): ink visibility menu with **Hide ink**, a 3-state **Addressed ink** selector (`Hide`, `Dim`, `Show`), and a confirmation-gated **Drop digitized ink** action.
 - `InkDock` (`ink-dock.tsx`): out-of-flow floating bottom dock with Pen, Highlighter, Eraser, and Lasso, Okabe-Ito + adaptive `"Ink"` swatches, a custom color picker, a non-blocking width and **Finger draws** flyout, a 3-state **Dim** toggle for addressed ink, a 1-tap author-scoped **Send** trigger (shown when a host registers `registerInkSendHandler`), an optional **Approve** trigger (shown when a host registers `registerInkApproveHandler`), a collapse toggle, a Done exit button, and contextual lasso actions (count, **Send**, **Delete**, **Bring back**, and clear selection).
 
 ### Add kit
 
-Mount `InkKit` alongside your editor plugins, wire `registerInkSendHandler` to `AgentChat` if you want 1-tap Send, and place the ink controls inside a toolbar under `EditorRoot`.
+Mount `InkKit` alongside your editor plugins. For **Send**, add `InkAIPlugin` and wire `registerInkSendHandler` to `AgentChat`, which reads ink through the plugin's tools. Then place the ink controls inside a toolbar under `EditorRoot`.
 
 ```tsx
 'use client';
 
+import { InkAIPlugin } from 'platejs/ink/ai';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -75,6 +76,7 @@ import { EditorKit } from '@/components/editor/plugins';
 const InkEditorKit = [
   ...EditorKit.filter((plugin) => plugin !== FixedToolbarPlugin),
   ...InkKit,
+  InkAIPlugin,
 ];
 
 export function InkEditor() {
@@ -147,39 +149,44 @@ export function InkEditor() {
 
 When you click **Send** on `InkDock` (or select marks with Lasso and click **Send**), `AgentChat` executes its own confined `<prefix>_read_ink` tool against the active editor, publishing presence metadata with `tool: 'read_ink'` so `AiCaret` and `RemoteCursorOverlay` show `Reviewing ink` while the round is read and answered.
 
-- **Policy confinement:** Every block a mark touches is checked against the agent's `filter` (including hidden descendants) and pinned root before any passage or PNG is captured. Live marks drawn on void image and video blocks are included alongside text passages so the agent receives both text and media annotations.
-- **Two PNG views plus structured context:** For each visible live passage (up to 6 passages per read, default `maxSide: 1600`), `InkPlugin.api.images` renders `inkOnText` (strokes over rendered text) and `inkAlone` (strokes only) in Canvas 2D alongside `blockId`, block `revision`, `text`, numbered `words`, `marks`, pixel `boxes`, and inline-void visible labels. When an unedited passage is sent at a different viewport width than the width it was drawn at, `api.images` clones the live block into a width-pinned offscreen DOM host at draw width so proportional fonts, tracking, inline `@mention` pills, and Round 2 suggestion delete/insert styles stay faithful without mutating the live editor. Deferring `setChatOpen(true)` until `onInkRequestHandled` keeps the Send click from shrinking the editor column before capture.
+- **Policy confinement:** An agent sees a mark only when its lens shows every block that the mark is on and the mark's own records. Ink on image and video blocks comes along with ink on text.
+- **Two PNG views plus structured context:** A read returns up to 6 passages. Each has `inkOnText` (strokes over the text) and `inkAlone` (strokes only), drawn on the lines that the page shows, with `blockId`, block `revision`, `text`, numbered `words`, `marks`, `clusters`, pixel `boxes`, and the labels of inline voids. `maxSide` defaults to 1600 pixels. Without a page, such as on a server, each passage has an SVG in place of the PNGs.
 - **Non-blocking replies:** The editor stays interactive while the agent responds. Text edits land as inline suggestions (`editor_edit`), handwritten notes and questions land as anchored comments (`editor_comment` with optional `question` metadata rendered above the first answer in `comment.tsx`), and `editor_set_ink_digitized` dims the addressed marks after checking `expectedRevisions` so intervening user edits are never overwritten silently.
 
 ### Dimmed ink, Bring back, and rejected suggestions
 
-- **Dimmed context:** Clicking **Send** switches digitized visibility to `'dim'` (`digitizedMode: 'dim'`) so addressed marks stay visible at 30% opacity beside inline suggestions and comments. Cycle **Dim** on `InkDock` (or pick `Hide`, `Dim`, or `Show` in `InkSwitchToolbarButton`) to hide, dim, or display addressed ink at full opacity at any time.
-- **Restoring marks:** Lassoing dimmed marks offers **Bring back** to mark them unaddressed again in one undo step. When every suggestion linked via `changeIds` (with no linked comment `threadIds`) is rejected, `InkPlugin` automatically restores the handwritten mark live, with single-step Undo/Redo parity across chat toggles, reloads, and remote sync agents.
+- **Dimmed context:** Clicking **Send** switches digitized visibility to `'dim'` so addressed marks stay visible at 30% opacity beside inline suggestions and comments. Cycle **Dim** on `InkDock` (or pick `Hide`, `Dim`, or `Show` in `InkSwitchToolbarButton`) to hide, dim, or display addressed ink at full opacity at any time.
+- **Restoring marks:** Lassoing dimmed marks offers **Bring back** to mark them unaddressed again in one undo step. When every suggestion linked via `changeIds` (with no linked comment `threadIds`) is rejected, the mark counts as open again and shows at full opacity.
 
 ## Persistence and compatibility
 
 ### Unified document and comment persistence
 
-Ink marks, saved copies, and digitized records live inside the Plate document value's record store. When your app supports handwritten comments or AI answers, persist the Plate document value and `CommentsPlugin` state (`{ document, comments: { anchors, threads } }`) atomically together so reloading never produces a comment without its digitized ink record or vice versa.
+Ink lives in the record store of the Plate document value. When your app supports handwritten comments or AI answers, persist the document value and the `CommentsPlugin` state (`{ document, comments: { anchors, threads } }`) together, so a reload never shows a comment without the ink it answers.
 
-### Peer compatibility
+### Records
 
-Addressed state lives in its own `ink-digitized` record set rather than mutating `ink-marks`. If a peer erases a digitized mark, newer editors drop its orphaned `ink-digitized` record on publish in a history-skipped update so undoing an earlier mark update never resurrects an erased stroke.
+| Record set | Holds |
+| --- | --- |
+| `ink-marks` | Each mark as its author drew it: pen, samples, author, and the words or media under it. |
+| `ink-copies` | The text and line boxes of a block as they were when somebody drew on it. Marks on the same text share one copy. |
+| `ink-places` | Where a mark is after an edit moved its words to another block. |
+| `ink-digitized` | Which marks somebody dealt with, and how. |
+| `ink-rounds` | Marks sent for an answer, or an approval. |
 
-### Dropping saved digitized ink
+Redact `ink-copies` wherever you redact the document, because it holds document text. Treat `ink-marks` and `ink-places` the same way: without the copies that they name, their marks cannot be drawn. A person who can only read needs no `ink-places`, which names every block that a mark was ever on. Send them `foldInkPlaces(records)`, where each mark is on its words as they are now.
 
-Addressed marks and their saved block copies remain stored in the document so **Dim** and **Bring back** work after reload. To permanently purge them, call `dropDigitized` inside `editor.update` (or choose **Drop digitized ink** from `InkSwitchToolbarButton`):
+### Dropping digitized ink
+
+Marks that somebody dealt with stay in the document, so **Dim** and **Bring back** work after a reload. To delete them, call `inkDropDigitized` (or choose **Drop digitized ink** from `InkSwitchToolbarButton`):
 
 ```ts
-import { InkPlugin, inkDropDigitized } from 'platejs/labs/ink';
+import { inkDropDigitized } from 'platejs/ink';
 
-editor.update((tx) => {
-  // Drop every digitized mark and every copy no remaining mark references.
-  inkDropDigitized(tx);
-});
+inkDropDigitized(editor);
 ```
 
-Pass an array of mark ids (`dropDigitized(['m_1'])`) to drop only specific digitized marks. Shown marks, missing ids, and copies still referenced by remaining shown marks are never touched. Because `ink-copies` uses `history: 'retain'`, `dropDigitized` calls `tx.history.skip()` so undo cannot restore a mark whose saved copy was permanently deleted.
+Pass mark ids as the second argument to drop only those. Open marks and unknown ids stay as they are, and a round goes when its last mark is gone. Undo brings the marks back. Saved copies that no mark uses are deleted the next time an editor that can write opens the document.
 
 ## Manual usage
 
@@ -199,8 +206,8 @@ Install `InkPlugin` and provide `InkContent` to `slotFacet`. Keep the Editable i
 'use client';
 
 import { provide, slotFacet } from 'platejs';
-import { InkContent } from 'platejs/labs/ink/react';
-import { InkPlugin } from 'platejs/labs/ink';
+import { InkContent } from 'platejs/ink/react';
+import { InkPlugin } from 'platejs/ink';
 import { EditorRoot, useCreateEditor, type SlotProps } from 'platejs/react';
 
 import { Editor, EditorContainer } from '@/components/editor/editor';
@@ -229,103 +236,181 @@ Mount `InkDock` with `slotView('afterEditable', InkDock)` if you want the floati
 
 </Steps>
 
-## Programmatic anchored marks
+## How marks follow text
 
-Use `InkPlugin.api.measureAnchor` and `InkPlugin.api.addAnchoredMark` to measure live block, `[data-ink-box]` void, or text geometry and write strokes in normalized `(u, v)` coordinates across the target box.
+Ink keeps your strokes as you drew them. Only lines that run along text bend with it.
+
+| Mark | What it does when the text moves or wraps |
+| --- | --- |
+| Underline, strike, or highlight | Follows its words and splits where they wrap. |
+| Line down the margin | Stretches with the lines beside it. |
+| Note in the margin | Moves with its nearest line and stays inside the ink layer. |
+| Circle, arrow, or note on text | Moves with its words and scales with their font. When the words wrap apart, it stays whole at its first word at `0.35` opacity (`data-ink-drifted="true"`), and returns to full opacity when they fit again. |
+| Ink on media | Scales with the image, video, or other void block. |
+
+An edit that moves marked words to another block moves their ink in the same undo step. Deleting the words deletes their ink, and undo brings both back. In Suggesting mode, ink moves when somebody accepts the suggestion that moves its words. A block needs an `id` to hold ink.
+
+## Add a mark from code
+
+`inkAdd` takes the strokes with the block under them as it is laid out: its text, its line boxes, and the words that the mark is on. Coordinates are in CSS pixels.
 
 ```ts
-import { InkPlugin } from 'platejs/labs/ink';
-import { inkAddAnchoredMark, inkMeasureAnchor } from 'platejs/labs/ink/react';
-const layout = inkMeasureAnchor(editor, {
-  blockId: 'p-1',
-  kind: 'text',
-  text: 'review',
+import { inkAdd } from 'platejs/ink';
+
+const id = inkAdd(editor, {
+  at: Date.now(),
+  blocks: [
+    {
+      block: 'p-1',
+      height: 24,
+      left: 0,
+      lines: [{ end: 12, height: 24, left: 0, top: 0, width: 96 }],
+      runs: [{ end: 6, left: 0, start: 0, width: 48 }],
+      text: 'Review this.',
+      top: 0,
+      width: 320,
+    },
+  ],
+  brush: { color: '#ef4444', opacity: 1, size: 3 },
+  direction: 'ltr',
+  samples: [
+    [0, 22, 0.5, 0],
+    [48, 22, 0.5, 120],
+  ],
 });
 
-if (layout) {
-  inkAddAnchoredMark(editor, {
-        brush: { color: '#ef4444', opacity: 1, size: 3 },
-        samples: [
-          [0, 1.05],
-          [0.5, 1.02],
-          [1, 1.05],
-        ],
-        target: { blockId: 'p-1', kind: 'text', text: 'review' },
-      });
+if (id === null) {
+  console.warn('The document refused the mark.');
 }
 ```
 
-- **Target kinds (`InkAnchorTarget`):** pass `{ blockId, kind: 'block' }` for a full text block or a void block's `[data-ink-box]`, `{ blockId, end, kind: 'range', start }` for character offsets `[start, end)`, or `{ blockId, kind: 'text', occurrence?, text }` for the 0-based `occurrence`-th substring match (default `0`).
-- **Normalized coordinates and margins:** each `InkAnchoredSample` is `[u, v]`, `[u, v, pressure]`, or `[u, v, pressure, time]`, where `u` and `v` span `0..1` across the measured target width and height (values outside `[0, 1]` are allowed for overshoot, `pressure` defaults to `0.5`, and `time` defaults to `index * 16` and must be non-decreasing). Pass `margin` (`{ reach, side: 'left' | 'right' }`) only on non-void `'block'` targets.
-- **Persistence and refusals:** `addAnchoredMark` stores a standard `InkMark` record (configurable via `history`) and returns its mark id. Both `measureAnchor` and `addAnchoredMark` return `null` when the target is unmounted, zero-sized, inside a non-axis-aligned CSS transform, or targeting `'text'` or `'range'` on a block in `'stroke'` replacement mode. `addAnchoredMark` also returns `null` in read-only views, in Authored Preview, or on invalid brush, sample, or margin values.
+`inkAdd` returns the new mark's id, or `null` when the editor refuses the change. A mark with invalid fields throws a `TypeError`. Inside `editor.update`, pass the transaction in place of the editor to add the mark to that change.
+
+## Export ink
+
+Static HTML and Word exports draw ink when `InkExportPlugin` is among the plugins of the exported editor.
+
+```tsx
+import { createEditor, ParagraphPlugin } from 'platejs';
+import { exportDocx } from 'platejs/docx';
+import { InkPlugin } from 'platejs/ink';
+import { InkExportPlugin } from 'platejs/ink/export';
+import { renderStaticHtml } from 'platejs/static';
+
+const editor = createEditor({
+  plugins: [ParagraphPlugin, InkPlugin, InkExportPlugin],
+});
+
+const { data } = await renderStaticHtml(editor, { includeInk: true });
+const word = await exportDocx(editor, { includeInk: true, projection: 'proposed', });
+```
+
+- `renderStaticHtml` leaves ink out unless `includeInk` is `true`. Ink lies over its block, and ink on blocks that the HTML does not have goes in a section at the end. It needs a document or an editor, because a plain list of nodes has no records.
+- `exportDocx` puts ink in as an image below its block. An editor with `InkExportPlugin` exports ink by default, and `includeInk: false` leaves it out. For a document value, pass `includeInk: true` and list the plugin in `plugins`.
+- With `includeInk: true` and no `InkExportPlugin`, both throw.
 
 ## Keyboard and pointer
 
 | Input | Result |
 | --- | --- |
-| Drag with Pen or Highlighter | Draws one stroke with a pen or primary mouse button and saves it on pointer up or `lostpointercapture` as one undo step, without focusing the editable, triggering Scribble, or moving the caret. |
-| Hold `Shift` while dragging, or pause at the end of a straight stroke | Snaps the live stroke into a straight line (locking to horizontal or vertical within 8°) for crisp underlines, strikethroughs, highlighters, and margin bars. |
+| Drag with Pen or Highlighter | Draws one stroke with a pen or the primary mouse button, and saves it on pointer up as one undo step without moving the caret. |
+| Hold `Shift` while dragging, or pause at the end of a straight stroke | Makes the stroke a straight line. |
+| Pause at the end of a closed or arrow-shaped stroke | Makes it a rectangle, an ellipse, or an arrow. |
 | Drag with stylus eraser end | Previews touched shown marks with an SVG eraser ring and removes them atomically on pointer up as one undo step, without switching the selected tool. |
-| Touch drag with a finger | Scrolls the page natively unless **Finger draws** (`setFingerDraws(true)`) is enabled; an Apple Pencil touch always draws and preempts an active touch contact. |
+| Touch drag with a finger | Scrolls the page natively unless **Finger draws** (`inkSetFingerDraws(editor, true)`) is enabled; an Apple Pencil touch always draws and preempts an active touch contact. |
 | Drag with Eraser | Shows the SVG eraser ring, fades touched removable shown marks while dragging, and removes them atomically on pointer up in one undo step. Cancels cleanly on `pointercancel` or window blur and skips digitized marks. |
-| Drag with Lasso | Draws a loop that picks marks with more than half their samples inside it and focuses the ink layer on mouse release (skipping focus on pen and touch to avoid mobile keyboards). While `digitizedMode` is `'dim'` or `'show'`, lassoing digitized marks offers **Bring back**. |
+| Drag with Lasso | Draws a loop that picks the marks inside it. While `digitizedMode` is `'dim'` or `'show'`, lassoing digitized marks offers **Bring back**. |
 | `Cmd/Ctrl+Z` or `Cmd/Ctrl+Shift+Z` while Draw is active | Undoes or redoes strokes directly from the ink layer without focusing the editable, while ignoring foreign text inputs and sibling editable views. |
-| `Backspace` or `Delete` with Lasso active | Removes picked shown marks that pass `read.canRemoveMark(id)`, in one undo step. |
+| `Backspace` or `Delete` with Lasso active | Removes the picked marks in one undo step. |
+| `Tab`, `Shift+Tab`, or an arrow key with Lasso active | Picks the next or the previous mark in reading order. Arrow keys move the picked marks by 4 pixels, or by 16 with `Shift`. |
+| Tap with two or three fingers while Draw is active | Undoes or redoes. |
 | Click `[data-ink-passthrough]` control while Draw is active | Clicks through to review triggers and buttons (such as discussion triggers and suggestion accept/reject buttons) without saving a dot. |
-| `Escape` | Closes an open brush flyout first, clears the current lasso pick next, and exits Draw (`setTool(null)`), restoring editable focus and typing on desktop. |
+| `Escape` | Closes an open brush flyout first, clears the current lasso pick next, and exits Draw (`inkSetTool(editor, null)`), restoring editable focus and typing on desktop. |
 | Switching to read-only or Authored Preview | Turns the active Draw tool off and blocks drawing, erasing, lasso deletion, and ink agent writes. |
 
 ## Plugins
 
 ### `InkPlugin`
 
-React plugin built on `InkPlugin` (`platejs/labs/ink/react`). Owns each mounted view's `tool`, `hidden`, `digitizedMode`, `fingerDraws`, and `picked` state, keyboard handling for lasso picks, scale-normalized highlight and stroke SVG layers, atomic eraser ring preview, `[data-ink-passthrough]` click-through, stylus palm rejection, layout-relative anchoring (`api.measureAnchor`, `api.addAnchoredMark`), stroke-backed text playback (`api.setStrokeBlobStore`, `api.storeStrokePayload`, `api.registerStrokePayload`, `api.setStrokePlaybackTimeline`, `api.setStrokePlaybackTime`, `api.resolveStrokeTipAnchor`), and Round 2 suggestion-aware Canvas 2D passage image rendering (`api.images`).
+Keeps ink in the document and moves it with its words. It works without React, and `platejs/ink/react` exports the same plugin. Each mounted view has its own `tool`, `hidden`, `digitizedMode`, `fingerDraws`, `picked`, `ruler`, and other view state, which the document never stores.
 
-### `InkPlugin`
+### `InkExportPlugin`
 
-Headless plugin (`platejs/labs/ink`) that uses core element IDs and owns the `ink-marks`, `ink-copies`, `ink-digitized`, `ink-rounds`, and `ink-stroke-text` record sets, mark placement, passage clusters, pure-JS SVG rendering (`renderInkPassageSvg`), stroke-text binding reads/updates, and update commands.
+Draws ink in static HTML and Word exports (`platejs/ink/export`), as [Export ink](#export-ink) shows. Install it where you export.
+
+### `InkAIPlugin`
+
+Gives agents the `editor_read_ink` and `editor_set_ink_digitized` tools (`platejs/ink/ai`). It requires `InkPlugin`. Install it in each editor that an agent works in, such as the editor behind `AgentChat` or a headless peer in a sync room.
 
 ## API Reference
 
-| API | Package | Use |
-| --- | --- | --- |
-| `InkPlugin` | `platejs/labs/ink` | Headless ink plugin owning ink records, rounds, reads, and update commands. |
-| `inkAdd(target, input)` | `platejs/labs/ink` | Saves one `InkMarkInput` and any new block copies as one undo step, returning the new mark id. |
-| `inkRemove(target, ids)` | `platejs/labs/ink` | Drops the named marks that pass `inkCanRemoveMark(editor, id)` and their `ink-digitized` records while leaving copies intact for undo. |
-| `inkSetDigitized(target, ids, value)` | `platejs/labs/ink` | Marks or unmarks existing marks in `ink-digitized` using `boolean` or `InkDigitizedMeta` (`{ at?, by?, changeIds?, roundId?, threadIds? }`). |
-| `inkDropDigitized(target, ids?)` | `platejs/labs/ink` | Permanently drops removable digitized marks, their digitized records, and every copy no remaining mark references, skipping undo history. Omit `ids` to drop all removable digitized marks. Returns the dropped mark ids. |
-| `inkSubmitRound(target, markIds, options?)` | `platejs/labs/ink` | Records an author-owned `InkRoundRecord` (`status: 'pending' \| 'approved'`) in `ink-rounds` (`history: 'retain'`, `ownerField: 'author'`). |
-| `inkBindStrokeText(target, input)`, `inkSetStrokeTextMode(target, blockId, mode)`, `inkUnbindStrokeText(target, blockId)` | `platejs/labs/ink` | Binds a text block to content-addressed stroke playback (`blob:<sha256>`), toggles `'stroke'`/`'text'` mode, or removes its binding in `ink-stroke-text`. |
-| `inkStrokeText(editor, blockId)`, `inkStrokeTexts(editor)` | `platejs/labs/ink` | Reads one or all active `InkStrokeTextBinding` entries (including live text-diff `textModified` state). |
-| `encodeInkStrokePayload(payload)` | `platejs/labs/ink` | Encodes an `InkStrokePlaybackPayload` into deterministic UTF-8 bytes for content-addressed `BlobStore` hashing. |
-| `inkMarks(editor)` | `platejs/labs/ink` | Returns every saved mark, oldest first, frozen. |
-| `inkShownMarks(editor)` | `platejs/labs/ink` | Returns every saved mark with no digitized record, oldest first, frozen. |
-| `inkLiveMarks(editor)` | `platejs/labs/ink` | Returns every shown mark currently attached to live document text or void media blocks, oldest first, frozen. |
-| `inkMark(editor, id)`, `inkCopy(editor, id)` | `platejs/labs/ink` | Reads one saved mark or saved block copy by id, or `undefined`. |
-| `inkDigitized(editor, id)` | `platejs/labs/ink` | Returns `InkDigitizedMeta` for a digitized mark, or `undefined` when not digitized. |
-| `inkCanRemoveMark(editor, id)` | `platejs/labs/ink` | Returns whether the active editor may remove `id` (enforcing `mark.author === editor.userId` under synced `access: 'suggest'`). |
-| `inkRound(editor, id)`, `inkRounds(editor)` | `platejs/labs/ink` | Reads saved review rounds from `ink-rounds`, deriving `status: 'answered'` once every mark in a pending round is digitized. |
-| `inkPlace(editor, copyId)` | `platejs/labs/ink` | Returns whether a copy's live block is `'live'` or `'changed'`, or `undefined` when the block is absent. |
-| `inkPassages(editor, ids)` | `platejs/labs/ink` | Returns one live `InkPassage` (with `block` id, enriched `marks`, and spatial `clusters`) per contiguous run of marked lines plus one context line on each side, in document order, omitting non-live blocks. |
-| `renderInkPassageSvg(editor, passage, options?)` | `platejs/labs/ink` | Pure-JS zero-DOM SVG renderer returning `{ boxes, inkAlone, inkOnText, voids }` with headless Round 2 reflow, color sanitization, and suggestion styling. |
-| `InkMark`, `InkMarkInput`, `InkBox`, `InkCopy`, `InkCopyPlace`, `InkDigitizedMode`, `InkDigitizedMeta`, `InkRoundRecord`, `InkRoundStatus`, `InkSubmitRoundOptions`, `InkPassage`, `InkPassageCluster`, `InkPassageMark`, `InkPassageWord`, `InkPassageSvg`, `InkPassageSvgOptions`, `InkPassageSvgSuggestion`, `InkPlaybackStroke`, `InkStrokePlaybackPayload`, `InkStrokeTextBinding`, `InkStrokeTextBindingInput`, `InkStrokeTextMode`, `InkTool`, `InkBrush`, `InkSample`, `InkLine`, `InkRun`, `InkMargin`, `InkDirection`, `InkViewState` | `platejs/labs/ink` | Core data, box, round, SVG, stroke-text, and view-state types exported from the headless entrypoint. |
-| `InkPlugin` | `platejs/labs/ink/react` | React ink plugin with view-local tool, visibility, touch, pick, layout-anchor, and passage-image APIs. |
-| `inkMeasureAnchor(editor, target, options?)` | `platejs/labs/ink/react` | Measures unscaled container-relative `InkAnchorLayout` (`blockBox`, `blockId`, `box`, `geometry`, `isVoid`, `segmentBoxes`) for a block, `[data-ink-box]` void, character range, or substring match, or `null` when unmounted, zero-sized, non-axis-aligned, or in `'stroke'` replacement mode for text targets. |
-| `inkAddAnchoredMark(editor, input)` | `platejs/labs/ink/react` | Persists a normalized `(u, v)` mark against a live `InkAnchorTarget` as a canonical `InkMark` record (honoring `history`, `direction`, and block-only `margin`), returning the new mark id or `null` when refused. |
-| `inkSetTool(editor, tool)` | `platejs/labs/ink/react` | Sets the view's active `InkTool` (`draw`, `erase`, `lasso`) or `null` to turn Draw off. Returns `false` in read-only views, in Authored Preview, or on invalid brush dimensions. |
-| `inkSetHidden(editor, hidden)` | `platejs/labs/ink/react` | Hides or shows ink for this view. Hiding clears the pick. |
-| `inkSetDigitizedMode(editor, mode)` | `platejs/labs/ink/react` | Sets digitized ink display to `'hide'`, `'dim'` (30% opacity), or `'show'` (full opacity). Both `'dim'` and `'show'` let the lasso pick digitized marks; `'hide'` drops digitized marks from the pick. |
-| `inkSetFingerDraws(editor, fingerDraws)` | `platejs/labs/ink/react` | Enables or disables drawing, erasing, and lassoing with finger touch instead of native page scroll. |
-| `inkSetPicked(editor, ids)` | `platejs/labs/ink/react` | Sets the view's picked mark ids, painted with a pick halo. |
-| `inkImages(editor, passages, { maxSide, priorMarkIds? })` | `platejs/labs/ink/react` | Renders `inkAlone` and `inkOnText` PNG data URLs (with width-pinned offscreen DOM capture for cross-width unedited passages, Round 2 authored delete/insert styling, paper-contrast pen mapping, and 40% prior-round ink), pixel mark boxes, and inline-void visible text for each live passage in Canvas 2D, or `null` if a passage is not live or exceeds `maxSide`. |
-| `inkSetStrokeBlobStore(editor, blobStore)`, `inkStoreStrokePayload(editor, blobStore, payload)`, `inkRegisterStrokePayload(editor, blobUri, payload)` | `platejs/labs/ink/react` | Connects a content-addressed `BlobStore`, stores and caches stroke playback payloads, or warms the synchronous playback cache before first paint. |
-| `inkSetStrokePlaybackTimeline(editor, timeline, options?)`, `inkSetStrokePlaybackTime(editor, timeMs)`, `inkResolveStrokeTipAnchor(editor, blockId, timeMs?, container?)` | `platejs/labs/ink/react` | Drives deterministic `platejs/labs/ink` or static-timestamp stroke playback and resolves the live nib-tip anchor geometry from the mounted block DOM. |
-| `InkContent` | `platejs/labs/ink/react` | `wrapContent` slot component that renders sibling highlight (`--ink-highlight-blend`) and stroke SVG overlays (`data-ink-tool`, `data-ink-eraser-ring`, `var(--ink-cursor, crosshair)`, optional `className` and `style`) directly after the Editable. |
-| `InkAnchorTarget`, `InkAnchorMeasureOptions`, `InkAnchorLayout`, `InkAnchoredSample`, `InkAnchoredMarkInput`, `InkImagesOptions`, `InkPassageImages`, `InkStrokeBlobStore`, `InkStrokePlaybackOptions`, `InkStrokeTextPaintContext`, `InkStrokeTextPainter`, `InkStrokeTimeline`, `InkStrokeTimelineSnapshot`, `InkStrokeTipAnchor` | `platejs/labs/ink/react` | Types for `api.measureAnchor`, `api.addAnchoredMark`, `api.images`, and stroke-backed editable text playback. |
-| `registerInkSendHandler(editor, handler)`, `registerInkApproveHandler(editor, handler)` | `ink-dock.tsx` | Reactive host hooks that enable the dock's **Send** and optional **Approve** actions without coupling `InkDock` to a specific chat or workflow component. |
-| `createEditorAI` / `useEditorAI` + `InkPlugin` | `platejs/ai`, `platejs/ai/react` | When `InkPlugin` is mounted, it automatically registers `editor_read_ink` (`author?`, `roundId?`, `includePrior?`, returning `clusters`, `suggestions`, and pure-JS `svg` when Canvas 2D PNGs are absent) and `editor_set_ink_digitized` (`roundId?`, `changeIds?`, `threadIds?`). Bridges mounted `InkPlugin` image capture in React and strips raw PNG data URLs from WebMCP tool outputs. |
-| Ephemeral `loopbackTransport` peer + `createEditorAI` | `platejs/sync`, `platejs/ai` | Connects a headless `createEditor` with `SyncPlugin`, `AuthoredPlugin`, and `InkPlugin` over `loopbackTransport(server, { grant })` to run `editor_read_ink` (pure-JS `svg`, `clusters`, `suggestions`, and `blockRevisions`) and `editor_set_ink_digitized` on an authoritative sync room under `access: 'suggest'` or `'edit'`. |
+### Document (`platejs/ink`)
 
+Each write takes an editor or a transaction. On an editor it is an update of its own, and its result says whether the document took the change.
+
+| API | Use |
+| --- | --- |
+| `inkAdd(target, input)` | Adds an `InkMarkInput` and returns the mark's id, or `null` when the change is refused. |
+| `inkRemove(target, ids)` | Removes marks. Returns `false` when the change is refused or the editor is read-only. |
+| `inkUpdateMarks(target, ids, { brush })` | Changes the pen of open marks and returns the ids it changed. |
+| `inkDuplicateMarks(target, ids, { dx?, dy? })` | Copies open marks, 12 pixels away by default, and returns the new ids. |
+| `inkReanchor(target, entries)` | Gives open marks new blocks and samples and returns the ids it changed. |
+| `inkSetDigitized(target, ids, value)` | Marks ink as dealt with, or as open again, with a `boolean` or `InkDigitizedMeta` (`{ at?, by?, changeIds?, roundId?, threadIds? }`). Returns `false` when the change is refused. |
+| `inkDropDigitized(target, ids?)` | Deletes ink that was dealt with and the rounds it answered, and returns the ids. |
+| `inkSubmitRound(target, markIds?, { status? })` | Saves marks as a round to answer (`'pending'`) or an approval (`'approved'`), and returns the `InkRoundRecord`. Returns `null` when no mark is left to answer or the change is refused. |
+| `foldInkPlaces(records)` | The records of a document for somebody who can only read it: each mark is where its words are now, and `ink-places` is left out. |
+| `inkMarks(editor)` | Every mark that can be read, oldest first. |
+| `inkShownMarks(editor)` | The marks that nobody dealt with yet. |
+| `inkLiveMarks(editor)` | The shown marks whose words or media are still in the document. |
+| `inkMark(editor, id)`, `inkCopy(editor, id)` | One mark, or the saved copy of a block, or `undefined`. |
+| `inkDigitized(editor, id)` | How a mark was dealt with, or `undefined`. |
+| `inkCanRemoveMark(editor, id)` | Whether the mark is there and the editor can write. |
+| `inkRound(editor, id)`, `inkRounds(editor)` | Saved rounds. A pending round reads as `'answered'` once each of its marks is gone or dealt with. |
+| `strokeToSvgPath(points)` | An SVG path of straight lines through some points. |
+
+### View (`platejs/ink/react`)
+
+| API | Use |
+| --- | --- |
+| `InkContent` | Draws the ink layer after the Editable. Takes `className` and `style`, and reads `--ink-cursor` and `--ink-highlight-blend`. |
+| `inkSetTool(editor, tool)` | Takes a `draw`, `erase`, `lasso`, or `laser` tool, or `null` to go back to the text. Returns `false` when the editor is read-only or the value is not a tool. |
+| `inkToggleLastTool(editor)` | Goes back to the tool before the current one. |
+| `inkSetHidden(editor, hidden)` | Hides or shows all ink in this view. |
+| `inkSetHiddenAuthors(editor, authors)`, `inkToggleAuthor(editor, author)` | Hides the marks of some authors. |
+| `inkSetDigitizedMode(editor, mode)` | Hides, dims (30% opacity), or shows the ink that was dealt with: `'hide'`, `'dim'`, or `'show'`. |
+| `inkSetFingerDraws(editor, fingerDraws)` | Lets a finger draw in place of scrolling. |
+| `inkSetPicked(editor, ids)` | Sets the marks that the lasso holds. |
+| `inkSetPrintInk(editor, printInk)` | Puts ink on the printed page, or leaves it off. |
+| `inkSetRuler(editor, patch)` | Moves, turns, shows, or hides the ruler. |
+| `inkReplayMarks(editor, { ids?, speed? })`, `inkStopReplay(editor)` | Draws marks again in the order they were drawn, and ends the replay. |
+
+### Export (`platejs/ink/export`)
+
+| API | Use |
+| --- | --- |
+| `InkExportPlugin` | Puts ink in `renderStaticHtml` and `exportDocx`. |
+| `renderInkDocumentSvg(editor, options?)` | All ink of the document as one HTML section of SVG figures, or `null` without ink. |
+| `renderInkDocumentPngs(editor, options?)` | Each block's ink as PNG bytes on white, without a DOM or a canvas. |
+| `renderInkPassageSvg(editor, passage, options?)` | One passage with its text as `{ boxes, inkAlone, inkOnText, voids }`, or `null` when its marks are gone. |
+| `overlayInkOnStaticHtml(editor, html, options?)` | Lays ink over static HTML that you rendered from the same document. |
+
+### Agents (`platejs/ink/ai`)
+
+| API | Use |
+| --- | --- |
+| `InkAIPlugin` | Adds `editor_read_ink` and `editor_set_ink_digitized` to `createEditorAI` and `useEditorAI`. |
+| `inkPassages(editor, ids)` | The text around some marks, with the words that each mark touches and the marks that belong together. |
+| `inkImages(editor, passages, options?)` | Passages as `inkAlone` and `inkOnText` PNG data URLs. Needs a browser. A passage whose marks cannot be placed gives `null`. |
+
+### Registry hooks (`ink-dock.tsx`)
+
+`registerInkSendHandler(editor, handler)` shows **Send** on the dock, and `registerInkApproveHandler(editor, handler)` shows **Approve**.
+
+### Ink in a sync room
+
+To let an agent review ink on a server, connect a headless editor with `SyncPlugin`, `AuthoredPlugin`, `InkPlugin`, and `InkAIPlugin` over `loopbackTransport(server, { grant })`, and pass it to `createEditorAI`. Its `editor_read_ink` returns SVG pictures.
+
+A grant with `access: 'suggest'` cannot write ink records, so `editor_set_ink_digitized` needs `digitize: true` in the grant too. That grant lets the connection say, in its own name, that it dealt with ink in the document. Give it only to an editor on your server, because the tool checks which ink the agent can see and the room does not.
 
 ## Components
 
@@ -341,9 +426,9 @@ npx shadcn@latest add @plate/ink
 
 <SpecList spec="ink" />
 
-## Timeline and anchor geometry
+## Anchor geometry
 
-Build animated editor overlays, guided tours, and node- or range-pinned chrome with Plate's live anchor geometry hooks from `platejs/react` and fuzzy text-quote relocation from `platejs`:
+Pin your own overlays, guided tours, and buttons to nodes or ranges with the anchor geometry hooks from `platejs/react`, and find quoted text again after edits with `platejs`:
 
 - Register toolbar or chrome targets with `useRegisterAnchor` and measure them with `useAnchorGeometry` / `useAnchorGeometryFrame` (`platejs/react`).
 - Measure text ranges and line boxes with `useRangeAnchorGeometry`, `useRangeAnchorGeometryFrame`, `useLineBoxAnchors`, `useLineBoxAnchorsFrame`, and `readContainerFrame` (`platejs/react`).
@@ -351,6 +436,6 @@ Build animated editor overlays, guided tours, and node- or range-pinned chrome w
 
 ## Pro and Business
 
-Plate Pro ships [`@plate-pro/collab-do`](/docs/pro/slices/collab-do) for an end-to-end handwriting annotation and server-side AI review room built on `InkPlugin`, ephemeral `loopbackTransport` peers with `createEditorAI`, [`@plate-pro/collab-do`](/docs/pro/slices/collab-do), and a 1-command Cloudflare Worker deploy skill, plus [`@plate-pro/playwright-suite`](/docs/pro/slices/playwright-suite) for automated Ink draw-and-send browser proofs.
+Plate Pro ships [`@plate-pro/collab-do`](/docs/pro/slices/collab-do) for an end-to-end handwriting annotation and server-side AI review room built on `InkPlugin`, `InkAIPlugin`, ephemeral `loopbackTransport` peers with `createEditorAI`, [`@plate-pro/collab-do`](/docs/pro/slices/collab-do), and a 1-command Cloudflare Worker deploy skill, plus [`@plate-pro/playwright-suite`](/docs/pro/slices/playwright-suite) for automated Ink draw-and-send browser proofs.
 
 Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) (`policy.inkLoop`) for revision-pinned ink review execution gates with domain-separated `pir1.` signed receipts, separation-of-duties approval checks, wire-level ink passage and round redaction isolation, and tamper-evident WORM audit chains, paired with [`plate verify`](/docs/business/verify) CI coverage (`ink-loop-review-gate`). See [Pricing](/pricing).

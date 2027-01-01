@@ -18,6 +18,8 @@ import {
   resolveSymbolRename,
   V53_TO_V54_MANUAL_MODULES,
   V53_TO_V54_MODULE_MAP,
+  V54_BETA_EXPORT_NOTES,
+  V54_BETA_MODULE_MAP,
   V54_KEPT_SCOPED_PACKAGES,
   V54_PLATEJS_TEST_EXPORTS,
   V54_PLAYWRIGHT_PUBLIC_EXPORTS,
@@ -73,10 +75,54 @@ export const recordLegacyUdecodeTodo = (
   if (todo) todoInsertions.push(todo);
 };
 
+/** Points `export * from` and `export * as x from` a moved beta path at its new path. */
+const rewriteBetaExportAll = (
+  source: string,
+  stmt: AstNode,
+  filePath: string,
+  edits: CodemodEdit[],
+  diagnostics: CodemodDiagnostic[],
+  todoInsertions: CodemodEdit[]
+) => {
+  const sourceNode = stmt.source as AstNode;
+  const mod = String(sourceNode.value);
+  if (!Object.hasOwn(V54_BETA_MODULE_MAP, mod)) return;
+  const moved = V54_BETA_MODULE_MAP[mod];
+  const quote = detectQuote(
+    source.slice(getNodeStart(sourceNode), getNodeEnd(sourceNode))
+  );
+  edits.push({
+    end: getNodeEnd(sourceNode),
+    replacement: `${quote}${moved}${quote}`,
+    start: getNodeStart(sourceNode),
+  });
+  const note = V54_BETA_EXPORT_NOTES[mod];
+  if (!note) return;
+  diagnostics.push(
+    makeDiagnostic(
+      filePath,
+      stmt,
+      'manual',
+      'v54-moved-exports',
+      `"${moved}" does not have every export that "${mod}" had.`,
+      note
+    )
+  );
+  const todo = buildTodoCommentEdit(
+    source,
+    getNodeStart(stmt),
+    false,
+    'v54-moved-exports',
+    note
+  );
+  if (todo) todoInsertions.push(todo);
+};
+
 export const rewriteExportAllDeclaration = (
   source: string,
   stmt: AstNode,
   filePath: string,
+  edits: CodemodEdit[],
   diagnostics: CodemodDiagnostic[],
   todoInsertions: CodemodEdit[]
 ) => {
@@ -119,6 +165,14 @@ export const rewriteExportAllDeclaration = (
     );
     if (todo) todoInsertions.push(todo);
   }
+  rewriteBetaExportAll(
+    source,
+    stmt,
+    filePath,
+    edits,
+    diagnostics,
+    todoInsertions
+  );
 };
 
 export const rewriteExportNamedDeclaration = (
@@ -208,6 +262,17 @@ export const rewriteExportNamedDeclaration = (
     source.slice(getNodeStart(sourceNode), getNodeEnd(sourceNode))
   );
   const specifiers = (stmt.specifiers as AstNode[]) ?? [];
+  if (!specifiers.some(({ type }) => type === 'ExportSpecifier')) {
+    rewriteBetaExportAll(
+      source,
+      stmt,
+      filePath,
+      edits,
+      diagnostics,
+      todoInsertions
+    );
+    return;
+  }
   const declKind = stmt.exportKind === 'type' ? 'type' : 'value';
   const grouped = new Map<string, SpecifierEntry[]>();
   const kept: SpecifierEntry[] = [];
@@ -377,6 +442,7 @@ export const rewriteExportDeclaration = (
       source,
       stmt,
       filePath,
+      edits,
       diagnostics,
       todoInsertions
     );

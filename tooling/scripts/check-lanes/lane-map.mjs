@@ -87,7 +87,6 @@ export const LANE_MAP = Object.freeze({
       'packages/platejs/src/history/**',
       'packages/platejs/src/lens/**',
       'packages/platejs/src/sync/**',
-      'packages/platejs/src/timeline/**',
       'packages/platejs/test/diff-*',
       'packages/platejs/test/lens-*',
       'packages/platejs/test/linear-history*',

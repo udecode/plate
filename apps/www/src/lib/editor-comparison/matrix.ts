@@ -221,8 +221,8 @@ export const EDITOR_COMPARISON_GROUPS: readonly EditorComparisonGroup[] = [
         { cn: '白板、演示与墨迹', en: 'Board, deck & ink' },
         [
           cell('yes', 'MIT', {
-            cn: '核心白板（platejs/labs/board）、演示投影（platejs/labs/deck）与墨迹（platejs/labs/ink）均为 MIT；Pro 另提供可选的空间 AI 工具、Durable Object 演示房间与 .pptx/PDF 服务端导出',
-            en: 'Core whiteboard (platejs/labs/board), slide projection (platejs/labs/deck), and ink (platejs/labs/ink) are MIT; Pro adds optional spatial AI tools, Durable Object presenter rooms, and .pptx/PDF server export',
+            cn: '核心白板（platejs/board）、演示投影（platejs/labs/deck）与墨迹（platejs/ink）均为 MIT；Pro 另提供可选的空间 AI 工具、Durable Object 演示房间与 .pptx/PDF 服务端导出',
+            en: 'Core whiteboard (platejs/board), slide projection (platejs/labs/deck), and ink (platejs/ink) are MIT; Pro adds optional spatial AI tools, Durable Object presenter rooms, and .pptx/PDF server export',
           }),
           cell('partial', 'Alpha board', {
             cn: '提供实验性 Alpha Whiteboard 扩展，无内置演示文稿或文档级墨迹层',

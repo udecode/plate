@@ -1,6 +1,7 @@
 import { SUGGESTED } from '../core/ai-ports';
 import type { Editor } from '../core/editor';
 import { facet } from '../core/facet';
+import { projectRecords } from '../core/projection';
 import { ends, span, valueOf } from '../core/read';
 import { schemaFacet } from '../core/schema';
 import {
@@ -469,8 +470,8 @@ export function authoredWithdraw(editor: Editor, id: string): Turn {
 }
 
 /**
- * The document as JSON with all suggestions accepted, with none, or with some of them. It builds the whole document, so
- * call it to export or to compare and not on each change.
+ * The document as JSON with all suggestions accepted, with none, or with some of them. Ink is on the same words as when
+ * they are accepted. It builds the whole document, so call it to export or to compare and not on each change.
  */
 export function projectAuthoredDocument(
   editor: Editor,
@@ -478,11 +479,12 @@ export function projectAuthoredDocument(
     | Extract<AuthoredViewMode, 'accepted' | 'original'>
     | Readonly<{ ids: readonly string[] }>
 ): DocumentJSON {
-  const { ledger, session } = deskOf(editor);
+  const { editor: original, ledger, session } = deskOf(editor);
   if (which === 'original') return valueOf(session);
   const lens: Lens =
     which === 'accepted'
       ? { kind: 'proposed' }
       : { kind: 'proposed', ids: which.ids };
-  return ledger.project(lens).doc.toJSON();
+  const { doc, fromBase } = ledger.project(lens);
+  return projectRecords(original, { document: doc.toJSON(), fromBase });
 }

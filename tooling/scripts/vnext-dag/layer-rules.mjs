@@ -59,6 +59,7 @@ export const AI_PORT_DOMAINS = new Set(['authored', 'explainer', 'ink']);
 // Browser clients still have to pass the React ban.
 export const BROWSER_CLIENT_DOMAINS = [
   'agent/runs',
+  'board/export',
   'doc-share',
   'docx/html',
   'docx/paste',

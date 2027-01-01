@@ -18,7 +18,7 @@ const factories = new Set(
   createBoardStrokeHtmlCodec createCommentPointerHandlers createContext
   createDetailsCapability createDiagnosticsPlugin createDomWalkerAdapter
   createElementWithDefaultText createFoldingRegionsInstance createHeadingFoldProvider
-  createHyperscript createInkStrokeTextDecoration createMediaPluginApi
+  createHyperscript createMediaPluginApi
   createMediaPluginUpdate createNativeAuthoredCapability createPlateDocProjection
   createPluginPoint createPortToken createRemoteCursorDecorate createSyncReactPlugin
   customAlphabet defineBoardShape defineBuiltinPlugin defineCommand defineContributionPoint defineFacet defineLens definePlugin definePluginPoint defineSchema defineStore defineTxExtension

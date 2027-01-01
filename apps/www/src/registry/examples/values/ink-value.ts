@@ -1,12 +1,9 @@
 import type { UIMessage } from 'ai';
 import {
-  byId,
   deleteRange,
   type DocumentJSON,
   type EditorOptions,
   insertText,
-  isElementNode,
-  isTextNode,
   type NodeJSON,
   span,
   valueOf,
@@ -19,23 +16,17 @@ import {
   commentsSubscribeAnchors,
   commentsSubscribeThreads,
 } from 'platejs/comments';
-import {
-  type InkBrush,
-  type InkRun,
-  type InkSample,
-  inkAdd,
-  inkMarks,
-} from 'platejs/labs/ink';
-import {
-  inkAddAnchoredMark,
-  type InkAnchoredSample,
-  inkMeasureAnchor,
-  inkSetTool,
-} from 'platejs/labs/ink/react';
+import { type InkBrush, inkMarks } from 'platejs/ink';
+import { inkSetTool } from 'platejs/ink/react';
 import type { Editor } from 'platejs/react';
 import * as React from 'react';
 
 import { aiUser } from '@/registry/components/editor/use-chat';
+import {
+  inkAddAnchoredMark,
+  type InkAnchoredSample,
+  inkMeasureAnchor,
+} from '@/registry/lib/ink-anchored-mark';
 
 export const VALUE_KEY = 'ink-demo-value';
 
@@ -418,40 +409,10 @@ const marginEditCueSamples = (
   ];
 };
 
-const INK_VOID = '\uFFFC';
-
-const roundCoord = (value: number) => Math.round(value * 100) / 100;
-
-const readBlockInkText = (editor: Editor, block: NodeJSON): string => {
-  const { schema } = editor.state;
-  let text = '';
-
-  const walk = (node: NodeJSON) => {
-    if (isTextNode(node)) {
-      text += node.text;
-
-      return;
-    }
-    if (!isElementNode(node)) return;
-    for (const child of node.children) {
-      const spec = isElementNode(child) ? schema.nodes[child.type] : null;
-      if (spec?.inline && spec.void) {
-        text += INK_VOID;
-      } else {
-        walk(child);
-      }
-    }
-  };
-
-  walk(block);
-
-  return text;
-};
-
+/** Marks a phrase with one stroke on each line that it takes. */
 const addSeededPhraseMark = ({
   at,
   blockId,
-  blockNode,
   brush,
   editor,
   samples,
@@ -459,7 +420,6 @@ const addSeededPhraseMark = ({
 }: {
   at: number;
   blockId: string;
-  blockNode: NodeJSON;
   brush: InkBrush;
   editor: Editor;
   samples: readonly InkAnchoredSample[];
@@ -467,99 +427,15 @@ const addSeededPhraseMark = ({
 }) => {
   const layout = inkMeasureAnchor(editor, { blockId, kind: 'text', text });
 
-  if (!layout || layout.segmentBoxes.length === 0) return null;
-
-  if (layout.segmentBoxes.length === 1) {
+  for (const range of layout?.lineRanges ?? []) {
     inkAddAnchoredMark(editor, {
       at,
       brush,
       history: 'skip',
       samples,
-      target: { blockId, kind: 'text', text },
-    });
-
-    return layout;
-  }
-
-  // On narrow viewports where the phrase already wraps, author the mark on an
-  // unwrapped single-line baseline so Plate's reflow engine renders the same
-  // multi-line split strokes and field contours as desktop column reflow.
-  const blockText = readBlockInkText(editor, blockNode);
-  const phraseStart = blockText.indexOf(text);
-
-  if (phraseStart === -1) return null;
-
-  const totalWidth = layout.segmentBoxes.reduce(
-    (sum, seg) => sum + seg.width,
-    0
-  );
-  const lineHeight = layout.segmentBoxes[0].height;
-
-  if (totalWidth <= 0 || lineHeight <= 0) return null;
-
-  const runs: InkRun[] = [];
-
-  for (const match of text.matchAll(/\S+/gu)) {
-    const localStart = match.index;
-    const localEnd = localStart + match[0].length;
-
-    runs.push({
-      end: phraseStart + localEnd,
-      left: roundCoord((localStart / text.length) * totalWidth),
-      start: phraseStart + localStart,
-      width: Math.max(
-        1,
-        roundCoord(((localEnd - localStart) / text.length) * totalWidth)
-      ),
+      target: { blockId, kind: 'range', ...range },
     });
   }
-
-  if (runs.length === 0) return null;
-
-  const { left: blockLeft, top: blockTop, width: liveWidth } = layout.blockBox;
-  const lineWidth = Math.max(totalWidth, liveWidth);
-  const rawSamples: InkSample[] = samples.map(
-    ([u, v, pressure = 0.5, time], index) => [
-      roundCoord(blockLeft + u * totalWidth),
-      roundCoord(blockTop + v * lineHeight),
-      pressure,
-      time ?? index * 16,
-    ]
-  );
-
-  editor.update(
-    (tx) => {
-      if (!byId(tx, blockId)) return;
-
-      inkAdd(tx, {
-        at,
-        blocks: [
-          {
-            block: blockId,
-            height: lineHeight,
-            left: blockLeft,
-            lines: [
-              {
-                end: blockText.length,
-                height: lineHeight,
-                left: 0,
-                top: 0,
-                width: lineWidth,
-              },
-            ],
-            runs,
-            text: blockText,
-            top: blockTop,
-            width: lineWidth,
-          },
-        ],
-        brush,
-        direction: 'ltr',
-        samples: rawSamples,
-      });
-    },
-    { save: false }
-  );
 
   return layout;
 };
@@ -575,7 +451,7 @@ export const seedInkDemoMarkup = (editor: Editor): boolean => {
   const openerId = typeof openerNode?.id === 'string' ? openerNode.id : null;
   const mentionId = typeof mentionNode?.id === 'string' ? mentionNode.id : null;
 
-  if (!openerId || !mentionId || !openerNode || !mentionNode) return false;
+  if (!openerId || !mentionId) return false;
 
   const openerBlock = inkMeasureAnchor(editor, {
     blockId: openerId,
@@ -597,7 +473,6 @@ export const seedInkDemoMarkup = (editor: Editor): boolean => {
   addSeededPhraseMark({
     at: now,
     blockId: openerId,
-    blockNode: openerNode,
     brush,
     editor,
     samples: underlineSamples(),
@@ -607,7 +482,6 @@ export const seedInkDemoMarkup = (editor: Editor): boolean => {
   addSeededPhraseMark({
     at: now + 5000,
     blockId: openerId,
-    blockNode: openerNode,
     brush,
     editor,
     samples: ovalSamples(0.009),
@@ -617,7 +491,6 @@ export const seedInkDemoMarkup = (editor: Editor): boolean => {
   addSeededPhraseMark({
     at: now + 10_000,
     blockId: mentionId,
-    blockNode: mentionNode,
     brush: EDITORIAL_HIGHLIGHTER,
     editor,
     samples: highlightSamples(),
@@ -630,7 +503,6 @@ export const seedInkDemoMarkup = (editor: Editor): boolean => {
   const mentionCircleLayout = addSeededPhraseMark({
     at: mentionCircleAt,
     blockId: mentionId,
-    blockNode: mentionNode,
     brush: EDITORIAL_CIRCLE_PEN,
     editor,
     samples: ovalSamples(0.015),

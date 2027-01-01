@@ -9,7 +9,7 @@ import {
   PlusIcon,
   XIcon,
 } from 'lucide-react';
-import { InkContent, InkPlugin } from 'platejs/labs/ink/react';
+import { InkContent, InkPlugin } from 'platejs/ink/react';
 import {
   EditorElement,
   nodeView,

@@ -5,8 +5,12 @@ import type {
   BoardPlace,
   BoardRestackDirection,
 } from '..';
-import type { Editor, NodeKey, Plugin, Slice, Transaction } from '../../core';
+import type { Editor, NodeKey, Slice, Transaction } from '../../core';
 import type { BoardIndex, BoardShapeLayout } from '../boardIndex.internal';
+import type {
+  BoardPicture,
+  BoardPictureOptions,
+} from '../boardPicture.internal';
 import type { BoardBox, BoardCorner } from '../lib/boardBounds.internal';
 import type { boardAccess } from './boardAccess.internal';
 import type { BoardCamera, createBoardCamera } from './boardCamera.internal';
@@ -102,39 +106,6 @@ export type BoardViewState = Readonly<{
   writable: boolean;
 }>;
 
-/** How `exportPicture` draws the board. */
-export type BoardPictureOptions = Readonly<{
-  /** `png` draws pixels, and `svg` keeps the shapes as markup. */
-  format: 'png' | 'svg';
-  /**
-   * Shape and content plugins supported in the picture. The SVG renderer
-   * uses their schemas and draws portable shapes and text. It reads the
-   * selection before waiting for a kit loaded by dynamic import.
-   */
-  kit: Promise<readonly Plugin[]> | readonly Plugin[];
-}>;
-
-/**
- * Something the picture shows differently from the board. `content-undrawn`
- * means some content fell back to plain text, `downscaled` that the
- * PNG is the SVG drawn at less than twice its size, and `font-missing` that a
- * font the text uses could not be read. `image-unreadable` means an image in
- * `shapeId` could not be read and draws as a gray box, or stays a web link in
- * an SVG, and `shape-undrawn` that the kit draws no shape for `shapeId`, so a
- * gray box stands in for it.
- */
-export type BoardPictureWarning =
-  | Readonly<{ code: 'content-undrawn' | 'downscaled' | 'font-missing' }>
-  | Readonly<{ code: 'image-unreadable' | 'shape-undrawn'; shapeId: string }>;
-
-/** A picture of the board, with its size in pixels and what it could not show. */
-export type BoardPicture = Readonly<{
-  blob: Blob;
-  height: number;
-  warnings: readonly BoardPictureWarning[];
-  width: number;
-}>;
-
 /** Imperative actions exposed on the active board view instance. */
 export type BoardViewActions = Readonly<{
   /**
@@ -143,8 +114,8 @@ export type BoardViewActions = Readonly<{
    * PNG is the SVG drawn at twice its size, or smaller when that passes 16,384
    * px a side or 16,777,216 px in all. It resolves null when there is nothing
    * to draw, such as on an empty board. It rejects when the board surface is
-   * not on the page, or leaves it before the picture is drawn. It loads its
-   * drawing code on the first call.
+   * not on the page, or leaves it before the picture is drawn, and when neither
+   * the editor nor the kit has `BoardExportPlugin`.
    */
   exportPicture: (options: BoardPictureOptions) => Promise<BoardPicture | null>;
   /** Move the camera so every shape is in view, at most at full size, and clear of the toolbar when the board has room. A focused board says the new zoom when it changes. */

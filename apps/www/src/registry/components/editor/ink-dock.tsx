@@ -40,7 +40,7 @@ import {
   inkSubmitRound,
   type InkTool,
   inkUpdateMarks,
-} from 'platejs/labs/ink';
+} from 'platejs/ink';
 import {
   InkPlugin,
   inkSetDigitizedMode,
@@ -48,7 +48,7 @@ import {
   inkSetPicked,
   inkSetRuler,
   inkSetTool,
-} from 'platejs/labs/ink/react';
+} from 'platejs/ink/react';
 import { useEditor, useEditorSelector, useViewStore } from 'platejs/react';
 import * as React from 'react';
 

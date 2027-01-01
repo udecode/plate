@@ -1,4 +1,4 @@
-import type { Change, Json } from '../core/types';
+import type { Change, Doc, Json, Step } from '../core/types';
 import { userOf } from './writer';
 
 /** `comment` can answer, `suggest` can also propose edits, and `edit` can write into the document. */
@@ -10,6 +10,11 @@ export interface SyncGrant {
   readonly access: SyncAccess;
   /** False takes away the right to accept and reject suggestions, and to take back the edits of others. */
   readonly decide?: boolean;
+  /**
+   * True also lets a connection that can suggest record which ink it dealt with, in its own name. Only for an editor on
+   * the server that checked the ink first, such as the one that runs an agent's tool.
+   */
+  readonly digitize?: boolean;
   /** Milliseconds since 1970. The connection ends then. */
   readonly expiresAt?: number;
 }
@@ -52,25 +57,46 @@ function isOwn(
   }
   return [before, after].every((record) => !record || record.by === actor);
 }
-/** Whether a change writes to threads only, and there only what this user may. */
-function isDiscussion({ steps, inverse }: Change, actor: string): boolean {
-  const [before, after] = [inverse, steps].map((list) => {
+/** Whether a change writes to one set of records only, and each of them as `check` lets it. */
+function writesOnly(
+  collection: string,
+  { steps, inverse }: Change,
+  check: (id: string, before: Props | null, after: Props | null) => boolean
+): boolean {
+  const [before, after] = [inverse, steps].map((list: readonly Step[]) => {
     const records = new Map<string, Props | null>();
     for (const step of list) {
-      if (step.kind !== 'record' || step.collection !== THREADS) return null;
+      if (step.kind !== 'record' || step.collection !== collection) return null;
       records.set(step.id, step.value);
     }
     return records;
   });
   if (!before || !after) return false;
-  return [...after].every(([name, value]) =>
-    isOwn(name, before.get(name) ?? null, value, actor)
+  return [...after].every(([id, value]) =>
+    check(id, before.get(id) ?? null, value)
   );
 }
-/** Whether a connection with this grant can make a change. */
+/** Whether a change writes to threads only, and there only what this user may. */
+const isDiscussion = (change: Change, actor: string): boolean =>
+  writesOnly(THREADS, change, (name, before, after) =>
+    isOwn(name, before, after, actor)
+  );
+/**
+ * Whether a change only records, in this user's name, which ink of the document was dealt with. Ink comes open again
+ * when its suggestions are rejected, so the next one to deal with it replaces the record of the last one.
+ */
+const isDigitizing = (change: Change, actor: string, doc: Doc): boolean =>
+  writesOnly(
+    'ink-digitized',
+    change,
+    (id, before, after) =>
+      (after ?? before)?.by === actor && Boolean(doc.record('ink-marks', id))
+  );
+/** Whether a connection with this grant can make a change to `doc`. */
 export function isAllowed(
-  { access, actor, decide = access === 'edit' }: SyncGrant,
-  change: Change
+  { access, actor, decide = access === 'edit', digitize }: SyncGrant,
+  change: Change,
+  doc: Doc
 ): boolean {
   if (access === 'read') return false;
   const mayDecide = decide && access === 'edit';
@@ -94,5 +120,10 @@ export function isAllowed(
   ) {
     return true;
   }
-  return isDiscussion(change, actor);
+  return (
+    isDiscussion(change, actor) ||
+    (access === 'suggest' &&
+      digitize === true &&
+      isDigitizing(change, actor, doc))
+  );
 }

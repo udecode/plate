@@ -92,7 +92,6 @@ export const platejsEntrypointsTZ = {
   test: headless(
     directory('test', ['core', 'dom', 'labs/compiler', 'root'], [])
   ),
-  timeline: headless(privateDirectory('timeline', ['core'], [])),
   toc: headless(privateDirectory('features/toc', ['core', 'outline'], [])),
   upload: headless(
     directory('features/upload', ['core', 'dom', 'interchange'], [], {

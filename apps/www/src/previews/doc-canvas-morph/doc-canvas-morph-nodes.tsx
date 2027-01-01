@@ -14,7 +14,7 @@ import {
   BoardSurface,
   useBoardActions,
   useBoardView,
-} from 'platejs/labs/board/react';
+} from 'platejs/board/react';
 import {
   EditorElement,
   type EditorElementProps,

@@ -16,10 +16,10 @@ import {
   underlineToggle,
 } from 'platejs';
 import { focusEditor } from 'platejs/dom';
-import { createTimeline, evaluateEasing } from 'platejs/labs/ink';
 import {
   type AnchorGeometry,
   EditorRoot,
+  type TimelineSnapshotLike,
   useAnchorGeometryFrame,
   useCreateEditor,
   useEditor,
@@ -39,11 +39,84 @@ import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 
 import { timelineValue } from './values/timeline-value';
 
+const FPS = 60;
+/** The longest step of one frame, so that a stalled tab does not skip a beat. */
+const MAX_STEP_MS = 100;
+
+const bezier = (a: number, b: number, t: number) =>
+  3 * (1 - t) ** 2 * t * a + 3 * (1 - t) * t ** 2 * b + t ** 3;
+
+/** `cubic-bezier(0.23, 1, 0.32, 1)` at a progress from 0 to 1. */
+const easeGlide = (progress: number) => {
+  if (progress <= 0) return 0;
+  if (progress >= 1) return 1;
+  let low = 0;
+  let high = 1;
+  for (let i = 0; i < 24; i += 1) {
+    const middle = (low + high) / 2;
+    if (bezier(0.23, 0.32, middle) < progress) low = middle;
+    else high = middle;
+  }
+  return bezier(1, 1, low);
+};
+
+/** A clock that plays once through labeled beats of the same length. */
+const createBeatClock = (labels: readonly string[], beatMs: number) => {
+  const durationMs = labels.length * beatMs;
+  const listeners = new Set<(snapshot: TimelineSnapshotLike) => void>();
+  let request = 0;
+  const snapshotAt = (timeMs: number, playing: boolean) => ({
+    durationMs,
+    frame: Math.floor((timeMs * FPS) / 1000),
+    loop: false,
+    playing,
+    progress: timeMs / durationMs,
+    timeMs,
+    totalFrames: Math.floor((durationMs * FPS) / 1000),
+  });
+  let snapshot = snapshotAt(0, false);
+  const show = (timeMs: number, playing = snapshot.playing) => {
+    const time = Math.min(Math.max(timeMs, 0), durationMs);
+    snapshot = snapshotAt(time, playing);
+    for (const listener of listeners) listener(snapshot);
+  };
+  const play = () => {
+    if (snapshot.playing) return;
+    let last = performance.now();
+    const tick = (now: number) => {
+      const step = Math.min(Math.max(now - last, 0), MAX_STEP_MS);
+      last = now;
+      const next = snapshot.timeMs + step;
+      const isPlaying = next < durationMs;
+      if (isPlaying) request = requestAnimationFrame(tick);
+      show(next, isPlaying);
+    };
+    request = requestAnimationFrame(tick);
+    show(snapshot.timeMs, true);
+  };
+  return {
+    evaluate: (_track: 'beat', timeMs = snapshot.timeMs) =>
+      labels[Math.min(labels.length - 1, Math.floor(timeMs / beatMs))],
+    getSnapshot: () => snapshot,
+    pause: () => {
+      cancelAnimationFrame(request);
+      if (snapshot.playing) show(snapshot.timeMs, false);
+    },
+    play,
+    seek: (timeMs: number) => show(timeMs),
+    subscribe: (listener: (snapshot: TimelineSnapshotLike) => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+};
+
 const BEAT_MS = 1500;
 const GLIDE_MS = 650;
 const RING_PAD = 6;
 const EDGE = 8;
-const GLIDE_EASING = [0.23, 1, 0.32, 1] as const;
 
 const BEATS = [
   {
@@ -108,7 +181,7 @@ function placeOverlay(
 
   const from = (index > 0 && visibleBox(geometries[index - 1])) || to;
   const rawProgress = (timeMs - index * BEAT_MS) / GLIDE_MS;
-  const t = isReducedMotion() ? 1 : evaluateEasing(GLIDE_EASING, rawProgress);
+  const t = isReducedMotion() ? 1 : easeGlide(rawProgress);
   const mix = (key: keyof Box) => from[key] + (to[key] - from[key]) * t;
 
   const pad = isNodeBeat ? RING_PAD : 3;
@@ -171,19 +244,10 @@ function TimelineStage() {
 
   const timeline = useTimeline(
     () =>
-      createTimeline<{ beat: string }>({
-        durationMs: DURATION_MS,
-        tracks: {
-          beat: {
-            defaultEasing: 'hold',
-            initialValue: BEATS[0].label,
-            keyframes: BEATS.map((beat, index) => ({
-              atMs: index * BEAT_MS,
-              value: beat.label,
-            })),
-          },
-        },
-      }),
+      createBeatClock(
+        BEATS.map(({ label }) => label),
+        BEAT_MS
+      ),
     []
   );
   const playing = useTimelineSelector(timeline, (s) => s.playing);

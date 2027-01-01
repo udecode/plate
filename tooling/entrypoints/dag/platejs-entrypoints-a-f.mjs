@@ -103,6 +103,30 @@ export const platejsEntrypointsAF = {
       }
     )
   ),
+  board: headless(
+    directory('board', ['core', 'spatial'], [], {
+      peerDependencies: ['perfect-freehand'],
+      runtimeProof: 'plate-plugin',
+      runtimeProofPeers: ['platejs/media'],
+    })
+  ),
+  'board/export': client(
+    directory('board/export', ['board', 'core'], [], {
+      runtimeProof: 'plate-plugin-client',
+    })
+  ),
+  'board/react': client(
+    directory(
+      'board/react',
+      ['board', 'core', 'dom', 'react', 'react-core', 'root', 'spatial'],
+      [],
+      {
+        peerDependencies: ['react', 'react-dom'],
+        runtimeProof: 'plate-plugin-client',
+        runtimeProofPeers: ['platejs/media'],
+      }
+    )
+  ),
   callout: headless(privateDirectory('features/callout', ['core'], [])),
   'code-block/codemirror': client(
     directory(
@@ -345,25 +369,6 @@ export const platejsEntrypointsAF = {
   ),
   'labs/approvals': headless(
     directory('approvals', ['engine-kit'], [], { edgeSafe: true })
-  ),
-  'labs/board': headless(
-    directory('board', ['core', 'spatial'], [], {
-      peerDependencies: ['perfect-freehand'],
-      runtimeProof: 'plate-plugin',
-      runtimeProofPeers: ['platejs/media'],
-    })
-  ),
-  'labs/board/react': client(
-    directory(
-      'board/react',
-      ['core', 'dom', 'labs/board', 'react', 'react-core', 'root', 'spatial'],
-      [],
-      {
-        peerDependencies: ['react', 'react-dom'],
-        runtimeProof: 'plate-plugin-client',
-        runtimeProofPeers: ['platejs/media'],
-      }
-    )
   ),
   'labs/calc': headless(directory('calc', ['core'], [], { edgeSafe: true })),
   'labs/citations': headless(

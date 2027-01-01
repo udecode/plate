@@ -24,12 +24,8 @@ import {
   strokeToSvgPath,
   inkCopy,
   inkMarks,
-} from 'platejs/labs/ink';
-import {
-  inkMeasureAnchor,
-  inkSetTool,
-  inkSetFingerDraws,
-} from 'platejs/labs/ink/react';
+} from 'platejs/ink';
+import { inkSetTool, inkSetFingerDraws } from 'platejs/ink/react';
 import {
   EditorRoot,
   measureRangeAnchors,
@@ -74,6 +70,7 @@ import {
   ToolbarGroup,
 } from '@/registry/components/editor/toolbar';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
+import { inkMeasureAnchor } from '@/registry/lib/ink-anchored-mark';
 
 import {
   applyCircleBold,

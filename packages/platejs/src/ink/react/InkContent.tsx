@@ -1,269 +1,448 @@
 import * as React from 'react';
 
-import { inkMark, type InkTool } from '..';
-import { hasEdits, select } from '../../core';
-import { blurEditor, focusEditor, getEditableElement } from '../../dom';
+import { inkMark } from '..';
+import { select } from '../../core';
+import { blurEditor, mountedOf } from '../../dom';
+import { type SlotProps, useEditor, useEditorReadOnly } from '../../react';
+import { registerInkLayout } from '../inkImageRendererPort.internal';
+import { clamp, type InkXY, unionOf } from '../lib/inkGeometry.internal';
+import { isInkHighlighter } from '../lib/inkPen.internal';
+import type { InkBox, InkTool, InkViewState } from '../types';
+import { moveMarks } from './inkAnchor.internal';
 import {
-  type SlotProps,
-  useEditor,
-  useEditorSelector,
-  useViewStore,
-} from '../../react';
-import { requestMeasure } from '../../subpaths/anchors/react/geometry';
-import { readShownPreview } from '../lib/inkRecords.internal';
-import { registerInkLayerHost } from './inkAnchor.internal';
-import { InkHoverCard } from './InkHoverCard.internal';
+  createInkLaser,
+  type InkStage,
+  RULER_HEIGHT,
+  RULER_WIDTH,
+} from './inkGestures.internal';
 import {
-  afterDelay,
-  clearActiveInkView,
-  consumeInkExitFocus,
-  focusInkView,
-  handleInkKeyDown,
-  INK_FINGER_TOUCH_ACTION,
-  INK_TOUCH_ACTION,
-  isForeignEditableTarget,
-  listen,
-  markActiveInkView,
-  retainSharedInkFreezeStyles,
+  createInkCursor,
+  createInkKeys,
+  createInkRouter,
+  takesKeys,
 } from './inkInput.internal';
 import {
-  applyInkFreezeToEditable,
-  subscribeInkViewState,
-} from './inkLayerHost.internal';
-import { createInkSurface } from './inkPaint.internal';
-import { attachInkRouter } from './inkPick.internal';
+  activeHosts,
+  addInkStyles,
+  freezeEditable,
+  type InkHost,
+  layoutOf,
+  listen,
+  startDrag,
+} from './inkPage.internal';
 import {
+  createInkPainter,
   createInkPlacer,
-  type InkAudit,
-  type InkPlaced,
-  NOTHING_PLACED,
-} from './inkPlacement.internal';
+  placedBounds,
+  svgElement,
+} from './inkPaint.internal';
+import { createInkPresence } from './inkPresence.internal';
+import { createInkReplay } from './inkReplay.internal';
 import {
-  getInkViewStore,
-  InkPlugin,
-  inkSetPicked,
+  inkSetRuler,
   inkSetTool,
-} from './inkPlugin.internal';
-import { attachInkPresence } from './inkPresence.internal';
-import {
-  createInkReplayController,
-  registerInkReplayController,
-} from './inkReplay.internal';
-import { InkRuler } from './InkRuler.internal';
-import { InkSelectionBox } from './InkSelectionBox.internal';
-import { observeInkLayout } from './inkWatch.internal';
+  inkStateOf,
+  toolOf,
+  useInkState,
+} from './inkState.internal';
 
-const ARRIVE_MS = 50;
-const SETTLE_MS = 250;
-const SLICE_MS = 3;
-
-const whenIdle = (run: () => void, timeoutMs?: number) => {
-  if (typeof requestIdleCallback === 'function') {
-    const id = requestIdleCallback(
-      run,
-      timeoutMs === undefined ? undefined : { timeout: Math.max(1, timeoutMs) }
-    );
-
-    return () => cancelIdleCallback(id);
-  }
-
-  return afterDelay(run, 0);
-};
-
-const firstElementAfter = (element: Element) => {
-  for (let at: Element | null = element; at; at = at.parentElement) {
-    let next = at.nextElementSibling;
-    while (next?.getAttribute('data-editor-overlay-host') === 'true') {
-      next = next.nextElementSibling;
-    }
-    if (next) return next;
-  }
-
-  return null;
-};
-
-const SVG_LAYER_STYLE: React.CSSProperties = {
-  height: '100%',
-  left: 0,
-  overflow: 'visible',
-  pointerEvents: 'none',
-  position: 'absolute',
-  top: 0,
-  width: '100%',
-};
-
-const HIGHLIGHTS_SVG_STYLE: React.CSSProperties = {
-  ...SVG_LAYER_STYLE,
-  mixBlendMode:
-    'var(--ink-highlight-blend, multiply)' as React.CSSProperties['mixBlendMode'],
-  zIndex: 49,
-};
-
-const STROKES_SVG_STYLE: React.CSSProperties = {
-  ...SVG_LAYER_STYLE,
-  zIndex: 50,
-};
-
-const SR_ONLY_STYLE: React.CSSProperties = {
-  border: 0,
-  clipPath: 'inset(50%)',
-  height: 1,
-  margin: -1,
-  overflow: 'hidden',
-  padding: 0,
-  position: 'absolute',
-  whiteSpace: 'nowrap',
-  width: 1,
-};
-
-const describeTool = (tool: InkTool | null): string => {
+const nameOf = (tool: InkTool | null) => {
   if (!tool) return '';
+  let name = tool.type === 'lasso' ? 'lasso' : 'laser pointer';
   if (tool.type === 'draw') {
-    return tool.brush.opacity < 1 ? 'Ink highlighter active' : 'Ink pen active';
+    name = isInkHighlighter(tool.brush) ? 'highlighter' : 'pen';
+  } else if (tool.type === 'erase') {
+    name = tool.only === 'highlighter' ? 'highlighter eraser' : 'eraser';
   }
-  if (tool.type === 'erase') {
-    return tool.only === 'highlighter'
-      ? 'Ink highlighter eraser active'
-      : 'Ink eraser active';
-  }
-
-  return tool.type === 'laser'
-    ? 'Ink laser pointer active'
-    : 'Ink lasso active';
+  return `Ink ${name} active`;
 };
-
-function InkBrushCursorSvg({
-  activeTool,
-  cursorRef,
-}: Readonly<{
-  activeTool: InkTool | null;
-  cursorRef: React.RefObject<SVGSVGElement | null>;
-}>) {
-  const kind = !activeTool
-    ? null
-    : activeTool.type === 'erase'
-      ? 'eraser'
-      : activeTool.type === 'laser'
-        ? 'pen'
-        : activeTool.type === 'draw'
-          ? activeTool.brush.opacity < 1
-            ? 'highlighter'
-            : 'pen'
-          : null;
-
-  if (!kind || !activeTool) return null;
-
-  const size =
-    activeTool.type === 'erase'
-      ? Math.max(activeTool.size, 12)
-      : activeTool.type === 'laser'
-        ? 10
-        : activeTool.type === 'draw'
-          ? Math.max(activeTool.brush.size, 7)
-          : 0;
-  const color =
-    activeTool.type === 'draw'
-      ? activeTool.brush.color
-      : activeTool.type === 'laser'
-        ? (activeTool.color ?? '#ef4444')
-        : undefined;
-  const r = size / 2;
-  const box = Math.ceil(r + 5) * 2;
-  const c = box / 2;
-  const chiselW = Math.max(6, Math.round(size * 0.45));
-  const cross = `M${c - 3} ${c}H${c + 3}M${c} ${c - 3}V${c + 3}`;
-  const hiRect = {
-    height: size,
-    rx: 2,
-    width: chiselW,
-    x: c - chiselW / 2,
-    y: c - r,
+const mountInk = (host: InkHost) => {
+  const { editor, layer, mounted } = host;
+  const { host: editable } = mounted;
+  const page = layer.ownerDocument;
+  const store = inkStateOf(editor);
+  const listeners = new Set<() => void>();
+  addInkStyles(layer);
+  const [highlights, strokes] = ['data-ink-highlights', 'data-ink-strokes'].map(
+    (name) => svgElement(layer, 'svg', { 'aria-hidden': true, [name]: '' })
+  );
+  const announcer = page.createElement('div');
+  announcer.setAttribute('data-ink-announcer', '');
+  announcer.setAttribute('role', 'status');
+  announcer.setAttribute('aria-live', 'polite');
+  announcer.setAttribute('aria-atomic', 'true');
+  layer.append(announcer);
+  const painter = createInkPainter(
+    svgElement(highlights, 'g'),
+    svgElement(strokes, 'g')
+  );
+  const presence = createInkPresence(
+    editor,
+    svgElement(strokes, 'g', { 'data-ink-remote-live': '' })
+  );
+  const placer = createInkPlacer(
+    host,
+    (items) => {
+      replay.stop();
+      painter.paint(items);
+      for (const tell of listeners) tell();
+    },
+    () => router.check()
+  );
+  const replay = createInkReplay(editor, painter, placer.placed);
+  const stage: InkStage = {
+    announce: (message) => {
+      announcer.textContent = message;
+    },
+    host,
+    painter,
+    placer,
+    presence,
+    previews: {
+      highlight: svgElement(highlights, 'path', {
+        'data-ink-highlight-stroke': '',
+      }),
+      stroke: svgElement(strokes, 'path', { 'data-ink-stroke': '' }),
+    },
   };
-
+  const laser = createInkLaser(
+    svgElement(strokes, 'g', { 'data-ink-laser-layer': '' }),
+    presence
+  );
+  const ring = svgElement(strokes, 'circle', {
+    'data-ink-eraser-ring': '',
+    display: 'none',
+    fill: 'rgba(255,255,255,.35)',
+    stroke: 'currentColor',
+    'stroke-dasharray': '3 2',
+    'stroke-width': 1.5,
+  });
+  const cursor = createInkCursor(layer);
+  const router = createInkRouter(stage, cursor, ring, laser);
+  let tool: InkTool | null = null;
+  const readTool = () => {
+    const last = tool;
+    tool = toolOf(editor);
+    if (tool === last) return;
+    freezeEditable(editable, tool !== null);
+    cursor.show(tool);
+    stage.announce(nameOf(tool));
+    if (tool && !last) {
+      activeHosts.set(page, host);
+      blurEditor(editor);
+      editor.update((tx) => select(tx, null), { save: false });
+    }
+    if (
+      tool?.type === 'lasso' &&
+      last?.type !== 'lasso' &&
+      !(page.activeElement && takesKeys(page.activeElement, editable))
+    ) {
+      layer.focus({ preventScroll: true });
+    }
+  };
+  const follow = (
+    state: Readonly<InkViewState>,
+    last?: Readonly<InkViewState>
+  ) => {
+    const { digitizedMode, picked } = state;
+    const isNew = (...keys: ReadonlyArray<keyof InkViewState>) =>
+      keys.some((key) => state[key] !== last?.[key]);
+    const isFiltered = isNew('hidden', 'digitizedMode', 'hiddenAuthors');
+    if (isFiltered || isNew('tool', 'fingerDraws')) {
+      router.cancel();
+      replay.stop();
+      readTool();
+    }
+    if (isFiltered) placer.schedule();
+    if (isNew('printInk')) {
+      for (const svg of [highlights, strokes]) {
+        if (state.printInk) svg.setAttribute('data-page-print', '');
+        else svg.removeAttribute('data-page-print');
+      }
+    }
+    if (isNew('picked', 'digitizedMode')) {
+      painter.setLook({ isDim: digitizedMode === 'dim', picked });
+    }
+    if (isNew('picked') && picked.length > 0) {
+      stage.announce(
+        picked.length === 1
+          ? `Selected 1 ink mark by ${inkMark(editor, picked[0])?.author}`
+          : `Selected ${picked.length} ink marks`
+      );
+    }
+  };
+  const stops = [
+    registerInkLayout(editor, (id) => layoutOf(host, id)),
+    store.subscribe(follow),
+    editor.onConfigure(() => {
+      if (editor.readOnly) inkSetTool(editor, null);
+      readTool();
+    }),
+    listen(
+      page,
+      { keydown: createInkKeys(stage, router.cancel) },
+      { capture: true }
+    ),
+  ];
+  follow(store.get());
+  return {
+    destroy: () => {
+      if (activeHosts.get(page) === host) activeHosts.delete(page);
+      for (const stop of stops) stop();
+      router.destroy();
+      replay.destroy();
+      placer.destroy();
+      presence.destroy();
+      cursor.show(null);
+      freezeEditable(editable, false);
+      for (const each of [highlights, strokes, announcer]) each.remove();
+    },
+    host,
+    painter,
+    placer,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+};
+type InkSurface = ReturnType<typeof mountInk>;
+const SNAPS = [0, 15, 30, 45, 90, 135, 180];
+const snapAngle = (angle: number, isStepped: boolean) => {
+  if (isStepped) return Math.round(angle / 15) * 15;
+  const snap = SNAPS.find((each) => Math.abs(Math.abs(angle) - each) <= 3.5);
+  return snap === undefined ? Math.round(angle) : Math.sign(angle) * snap;
+};
+const ticks = (step: number, length: number) =>
+  Array.from(
+    { length: RULER_WIDTH / step - 1 },
+    (_, index) =>
+      `M${(index + 1) * step} 0v${length}m0 ${RULER_HEIGHT - 2 * length}v${length}`
+  ).join('');
+function InkRuler({ editor, layer }: Pick<InkHost, 'editor' | 'layer'>) {
+  const { angle, x, y } = useInkState(editor).ruler;
+  const ref = React.useRef<HTMLDivElement>(null);
+  const degrees = Math.round(angle);
+  React.useEffect(
+    () =>
+      listen(
+        ref.current,
+        {
+          wheel: (event) => {
+            event.stopPropagation();
+            // native-override: the wheel turns the ruler and does not scroll the page
+            event.preventDefault();
+            inkSetRuler(editor, {
+              angle:
+                inkStateOf(editor).get('ruler').angle +
+                Math.sign(event.deltaY) * (event.shiftKey ? 15 : 5),
+            });
+          },
+        },
+        { passive: false }
+      ),
+    [editor]
+  );
   return (
-    <svg
-      aria-hidden
-      data-ink-brush-cursor={kind}
-      data-size={String(Math.round(size))}
-      height={box}
-      ref={cursorRef}
+    <div
+      aria-label={`Ink ruler at ${degrees} degrees`}
+      data-ink-ruler=""
+      onPointerDown={(event) =>
+        startDrag(event, layer, (at, _event, start) =>
+          inkSetRuler(editor, {
+            x: Math.round(x + at[0] - start[0]),
+            y: Math.round(y + at[1] - start[1]),
+          })
+        )
+      }
+      ref={ref}
       style={{
-        left: -c,
-        opacity: 0,
-        pointerEvents: 'none',
-        position: 'absolute',
-        top: -c,
-        zIndex: 60,
+        height: RULER_HEIGHT,
+        left: x - RULER_WIDTH / 2,
+        top: y - RULER_HEIGHT / 2,
+        transform: `rotate(${angle}deg)`,
+        width: RULER_WIDTH,
       }}
-      viewBox={`0 0 ${box} ${box}`}
-      width={box}
     >
-      {kind === 'highlighter' ? (
-        <>
-          <rect
-            {...hiRect}
-            fill={color ?? 'currentColor'}
-            fillOpacity={
-              activeTool.type === 'draw' ? activeTool.brush.opacity : 1
-            }
-            stroke="rgba(255,255,255,0.9)"
-            strokeWidth={2.2}
-          />
-          <rect
-            {...hiRect}
-            fill="none"
-            stroke="rgba(17,17,17,0.68)"
-            strokeWidth={1}
-          />
-        </>
-      ) : (
-        <>
-          <circle
-            cx={c}
-            cy={c}
-            fill={kind === 'eraser' ? 'rgba(128,128,128,0.08)' : 'none'}
-            r={r}
-            stroke="rgba(255,255,255,0.92)"
-            strokeWidth={2.5}
-          />
-          <circle
-            cx={c}
-            cy={c}
-            fill="none"
-            r={r}
-            stroke="rgba(17,17,17,0.7)"
-            strokeWidth={1}
-          />
-          {kind === 'pen' && color && color !== 'currentColor' && (
-            <circle
-              cx={c}
-              cy={c}
-              fill={color}
-              r={Math.min(2.2, Math.max(1.2, r * 0.45))}
-            />
-          )}
-          {kind === 'eraser' && (
-            <>
-              <path
-                d={cross}
-                stroke="rgba(255,255,255,0.92)"
-                strokeLinecap="round"
-                strokeWidth={2.2}
-              />
-              <path
-                d={cross}
-                stroke="rgba(17,17,17,0.7)"
-                strokeLinecap="round"
-                strokeWidth={1}
-              />
-            </>
-          )}
-        </>
-      )}
-    </svg>
+      <svg aria-hidden height={RULER_HEIGHT} width={RULER_WIDTH}>
+        <path d={ticks(10, 5) + ticks(50, 10)} stroke="rgba(15,23,42,.32)" />
+      </svg>
+      <button
+        aria-label="Hide ruler"
+        data-ink-ruler-close=""
+        onClick={() => inkSetRuler(editor, { visible: false })}
+        onPointerDown={(event) => event.stopPropagation()}
+        title="Hide ruler"
+        type="button"
+      >
+        ×
+      </button>
+      <span data-ink-ruler-angle="">{degrees}°</span>
+      <button
+        aria-label="Rotate ruler"
+        data-ink-ruler-rotate=""
+        onPointerDown={(event) =>
+          startDrag(event, layer, (at, { shiftKey }) =>
+            inkSetRuler(editor, {
+              angle: snapAngle(
+                (Math.atan2(at[1] - y, at[0] - x) * 180) / Math.PI,
+                shiftKey
+              ),
+            })
+          )
+        }
+        title="Drag to rotate ruler (Shift for 15° steps)"
+        type="button"
+      >
+        ↻
+      </button>
+    </div>
   );
 }
-
+const HANDLES = [
+  ['nw', -1, -1, 'nwse-resize'],
+  ['n', 0, -1, 'ns-resize'],
+  ['ne', 1, -1, 'nesw-resize'],
+  ['e', 1, 0, 'ew-resize'],
+  ['se', 1, 1, 'nwse-resize'],
+  ['s', 0, 1, 'ns-resize'],
+  ['sw', -1, 1, 'nesw-resize'],
+  ['w', -1, 0, 'ew-resize'],
+] as const;
+const MIN_SIZE = 12;
+const PADDING = 4;
+type Down = React.PointerEvent<HTMLElement>;
+type Step = Readonly<{
+  angle: number;
+  box: InkBox;
+  move: (at: InkXY) => InkXY;
+}>;
+function InkSelectionBox({ surface }: Readonly<{ surface: InkSurface }>) {
+  const { host, painter, placer, subscribe } = surface;
+  const { picked } = useInkState(host.editor);
+  const placed = React.useSyncExternalStore(subscribe, placer.placed);
+  const [preview, setPreview] = React.useState<
+    (Step & Readonly<{ picked: readonly string[] }>) | null
+  >(null);
+  const items = placed.filter(({ mark }) => picked.includes(mark.id));
+  const bounds = unionOf(items.map(placedBounds));
+  if (!bounds) return null;
+  const own: InkBox = {
+    height: Math.max(MIN_SIZE, bounds.height),
+    left: Math.min(bounds.left, bounds.left + (bounds.width - MIN_SIZE) / 2),
+    top: Math.min(bounds.top, bounds.top + (bounds.height - MIN_SIZE) / 2),
+    width: Math.max(MIN_SIZE, bounds.width),
+  };
+  const { angle, box } =
+    preview?.picked === picked ? preview : { angle: 0, box: own };
+  const drag = (
+    event: Down,
+    stepTo: (at: InkXY, isEven: boolean, start: InkXY) => Step
+  ) => {
+    let last: Step | null = null;
+    startDrag(
+      event,
+      host.layer,
+      (at, { shiftKey }, start) => {
+        last = stepTo(at, shiftKey, start);
+        setPreview({ ...last, picked });
+      },
+      (isCommit) => {
+        setPreview(null);
+        if (!isCommit || !last) return;
+        moveMarks(host, items, last.move, painter.flash);
+        placer.now();
+      }
+    );
+  };
+  const resize = (
+    event: Down,
+    [, towardsX, towardsY]: (typeof HANDLES)[number]
+  ) => {
+    // The side or the corner across from the handle stays where it is.
+    const fixedX = own.left + ((1 - towardsX) / 2) * own.width;
+    const fixedY = own.top + ((1 - towardsY) / 2) * own.height;
+    drag(event, ([x, y], isEven) => {
+      const wide = clamp(((x - fixedX) * towardsX) / own.width, 0.25, 4);
+      const high = clamp(((y - fixedY) * towardsY) / own.height, 0.25, 4);
+      const isBoth = isEven && towardsX !== 0 && towardsY !== 0;
+      const byX = isBoth ? (wide + high) / 2 : towardsX ? wide : 1;
+      const byY = isBoth ? byX : towardsY ? high : 1;
+      const move = ([fromX, fromY]: InkXY): InkXY => [
+        fixedX + (fromX - fixedX) * byX,
+        fixedY + (fromY - fixedY) * byY,
+      ];
+      const [left, top] = move([own.left, own.top]);
+      const [height, width] = [own.height * byY, own.width * byX];
+      return { angle: 0, box: { height, left, top, width }, move };
+    });
+  };
+  const rotate = (event: Down) => {
+    const [middleX, middleY] = [
+      own.left + own.width / 2,
+      own.top + own.height / 2,
+    ];
+    const angleOf = ([x, y]: InkXY) => Math.atan2(y - middleY, x - middleX);
+    drag(event, (at, isEven, start) => {
+      const raw = ((angleOf(at) - angleOf(start)) * 180) / Math.PI;
+      const degrees = isEven ? Math.round(raw / 15) * 15 : Math.round(raw);
+      const radians = (degrees * Math.PI) / 180;
+      const [cos, sin] = [Math.cos(radians), Math.sin(radians)];
+      const move = ([x, y]: InkXY): InkXY => [
+        middleX + (x - middleX) * cos - (y - middleY) * sin,
+        middleY + (x - middleX) * sin + (y - middleY) * cos,
+      ];
+      return { angle: degrees, box: own, move };
+    });
+  };
+  return (
+    <div
+      data-ink-selection-box=""
+      style={{
+        height: box.height + 2 * PADDING,
+        left: box.left - PADDING,
+        top: box.top - PADDING,
+        transform: angle ? `rotate(${angle}deg)` : undefined,
+        width: box.width + 2 * PADDING,
+      }}
+    >
+      <div
+        aria-label="Rotate selected ink"
+        aria-valuemax={180}
+        aria-valuemin={-180}
+        aria-valuenow={angle}
+        data-ink-rotate-handle=""
+        onPointerDown={rotate}
+        role="slider"
+        title="Rotate selected ink (Shift for 15° snap)"
+      />
+      {angle !== 0 && <div data-ink-angle-pill="">{angle}°</div>}
+      {HANDLES.map((handle) => {
+        const [id, x, y, cursor] = handle;
+        const size = x ? box.width / own.width : box.height / own.height;
+        return (
+          <div
+            aria-label={`Resize selected ink (${id})`}
+            aria-valuemax={400}
+            aria-valuemin={25}
+            aria-valuenow={Math.round(size * 100)}
+            data-ink-resize-handle={id}
+            key={id}
+            onPointerDown={(event) => resize(event, handle)}
+            role="slider"
+            style={{
+              cursor,
+              left: `${50 * (x + 1)}%`,
+              top: `${50 * (y + 1)}%`,
+            }}
+          />
+        );
+      })}
+    </div>
+  );
+}
 /** Props for the ink overlay wrapper component. */
 export type InkContentProps = Partial<SlotProps> & {
   readonly children?: React.ReactNode;
@@ -271,13 +450,10 @@ export type InkContentProps = Partial<SlotProps> & {
   readonly style?: React.CSSProperties;
 };
 
-const EMPTY_PICKED: readonly string[] = [];
-
 /**
- * The ink plugin's `wrapContent` slot: the slot's content, then a layer with
- * the ink of its Editable, drawn over it and its margins. Pass the slot's
- * props on, as in `wrapContent: (props) => <InkContent {...props} />`, so the
- * layer comes right after the Editable and before every `afterEditable` slot.
+ * The slot's content, then a layer with the ink of its Editable, drawn over it
+ * and its margins. Pass the slot's props on, as in
+ * `slotView('wrapRoot', (props) => <InkContent {...props} />)`.
  */
 export function InkContent({
   children,
@@ -285,645 +461,52 @@ export function InkContent({
   mounted,
   style,
 }: InkContentProps) {
-  const view = useEditor();
-  const tool = useViewStore(InkPlugin, (s) => s.tool);
-  const hidden = useViewStore(InkPlugin, (s) => s.hidden);
-  const readOnly = useEditorSelector(
-    (current) => current.readOnly || readShownPreview(current) !== undefined,
-    { dependsOn: 'configuration', editor: view }
+  const editor = useEditor();
+  const isReadOnly = useEditorReadOnly();
+  const { fingerDraws, hidden, printInk, ruler, tool } = useInkState(editor);
+  const [surface, setSurface] = React.useState<InkSurface | null>(null);
+  const activeTool = hidden || isReadOnly ? null : tool;
+  const mount = React.useCallback(
+    (layer: HTMLElement | null) => {
+      const view = mounted ?? mountedOf(editor);
+      if (!layer || !view) return undefined;
+      const next = mountInk({ editor, layer, mounted: view });
+      setSurface(next);
+      return () => {
+        next.destroy();
+        setSurface(null);
+      };
+    },
+    [editor, mounted]
   );
-  const activeTool = tool && !readOnly && !hidden ? tool : null;
-
   return (
     <>
       {children}
-      <InkLayer
-        activeTool={activeTool}
+      <div
         className={className}
-        hidden={hidden}
-        mounted={mounted}
-        readOnly={readOnly}
-        style={style}
-      />
-    </>
-  );
-}
-
-function InkLayer({
-  activeTool,
-  className,
-  hidden,
-  mounted,
-  readOnly,
-  style,
-}: {
-  activeTool: InkTool | null;
-  className?: string;
-  hidden: boolean;
-  mounted?: SlotProps['mounted'];
-  readOnly: boolean;
-  style?: React.CSSProperties;
-}) {
-  const view = useEditor();
-  const editor = view;
-  const digitizedMode = useViewStore(InkPlugin, (s) => s.digitizedMode);
-  const fingerDraws = useViewStore(InkPlugin, (s) => s.fingerDraws) ?? false;
-  const picked = useViewStore(InkPlugin, (s) => s.picked) ?? EMPTY_PICKED;
-  const printInk = useViewStore(InkPlugin, (s) => s.printInk) ?? true;
-  const editableRef = React.useMemo<React.RefObject<HTMLElement | null>>(
-    () => ({
-      get current() {
-        return mounted?.host ?? getEditableElement(view);
-      },
-    }),
-    [mounted, view]
-  );
-  const [layer, setLayerState] = React.useState<HTMLDivElement | null>(null);
-  const mountedLayerRef = React.useRef<HTMLDivElement | null>(null);
-  const setLayer = React.useCallback(
-    (node: HTMLDivElement | null) => {
-      const previous = mountedLayerRef.current;
-
-      mountedLayerRef.current = node;
-      if (node) {
-        registerInkLayerHost(view, editor, {
-          editable: editableRef.current,
-          layer: node,
-          view,
-        });
-      } else if (previous) {
-        registerInkLayerHost(view, editor, null, previous);
-      }
-      setLayerState(node);
-    },
-    [editableRef, editor, view]
-  );
-  const [highlightsGroup, setHighlightsGroup] =
-    React.useState<SVGGElement | null>(null);
-  const [strokesGroup, setStrokesGroup] = React.useState<SVGGElement | null>(
-    null
-  );
-  const [remoteGroup, setRemoteGroup] = React.useState<SVGGElement | null>(
-    null
-  );
-  const [laserGroup, setLaserGroup] = React.useState<SVGGElement | null>(null);
-  const paintedRef = React.useRef<InkPlaced>(NOTHING_PLACED);
-  const [selectionPainted, setSelectionPainted] = React.useState<
-    InkPlaced['ink']
-  >([]);
-  const [announcement, setAnnouncement] = React.useState('');
-  const surface = React.useMemo(
-    () =>
-      highlightsGroup && strokesGroup
-        ? createInkSurface(highlightsGroup, strokesGroup)
-        : null,
-    [highlightsGroup, strokesGroup]
-  );
-  const highlightPreview = React.useRef<SVGPathElement>(null);
-  const preview = React.useRef<SVGPathElement>(null);
-  const eraserRing = React.useRef<SVGCircleElement>(null);
-  const brushCursorRef = React.useRef<SVGSVGElement>(null);
-  const wasDrawingRef = React.useRef(false);
-  const wasLassoRef = React.useRef(false);
-  const routerCancelRef = React.useRef<(() => void) | null>(null);
-
-  React.useLayoutEffect(() => {
-    const { current } = mountedLayerRef;
-
-    if (!current) return undefined;
-    registerInkLayerHost(view, editor, {
-      editable: editableRef.current,
-      layer: current,
-      view,
-    });
-
-    return () => {
-      registerInkLayerHost(view, editor, null, current);
-    };
-  }, [editableRef, editor, layer, view]);
-
-  React.useLayoutEffect(() => {
-    const node = layer ?? editableRef.current;
-    const rawRoot = node?.getRootNode?.();
-    const root: Document | ShadowRoot | null =
-      rawRoot &&
-      (rawRoot.nodeType === 9 ||
-        (typeof ShadowRoot === 'function' && rawRoot instanceof ShadowRoot))
-        ? (rawRoot as Document | ShadowRoot)
-        : (node?.ownerDocument ??
-          (typeof document === 'undefined' ? null : document));
-
-    return root ? retainSharedInkFreezeStyles(root) : undefined;
-  }, [editableRef, layer]);
-
-  React.useLayoutEffect(() => {
-    const editable = editableRef.current;
-    const doc =
-      layer?.ownerDocument ??
-      editable?.ownerDocument ??
-      (typeof document === 'undefined' ? null : document);
-    const isDrawing = activeTool !== null;
-    const isLasso = activeTool?.type === 'lasso';
-    const wasDrawing = wasDrawingRef.current;
-    const wasLasso = wasLassoRef.current;
-
-    wasDrawingRef.current = isDrawing;
-    wasLassoRef.current = isLasso && layer !== null;
-    applyInkFreezeToEditable(editable, isDrawing, Boolean(view.readOnly));
-    if (!doc) return;
-    if (isDrawing) {
-      markActiveInkView(doc, view);
-      if (!wasDrawing && editable) {
-        if (
-          doc.activeElement instanceof HTMLElement &&
-          editable.contains(doc.activeElement)
-        ) {
-          blurEditor(view);
-        }
-        view.update((tx) => select(tx, null), { save: false });
-      }
-      if (
-        isLasso &&
-        !wasLasso &&
-        layer &&
-        editable &&
-        !isForeignEditableTarget(doc.activeElement, editable) &&
-        !(
-          doc.activeElement instanceof Element &&
-          doc.activeElement.closest('[role="dialog"], [role="alertdialog"]')
-        )
-      ) {
-        focusInkView(view, layer);
-      }
-
-      return;
-    }
-    if (wasDrawing) {
-      clearActiveInkView(doc, view);
-      if (
-        consumeInkExitFocus(view) &&
-        editable?.isConnected &&
-        !editable.contains(doc.activeElement)
-      ) {
-        focusEditor(view);
-      }
-    }
-  }, [activeTool, editableRef, layer, view]);
-
-  React.useEffect(
-    () => () => {
-      const editable = editableRef.current;
-
-      if (editable) {
-        applyInkFreezeToEditable(editable, false, Boolean(view.readOnly));
-      }
-      const doc =
-        mountedLayerRef.current?.ownerDocument ??
-        editable?.ownerDocument ??
-        (typeof document === 'undefined' ? null : document);
-
-      if (doc) clearActiveInkView(doc, view);
-      consumeInkExitFocus(view);
-    },
-    [editableRef, view]
-  );
-
-  React.useEffect(() => {
-    const editable = editableRef.current;
-
-    if (!activeTool || !layer || !editable) return undefined;
-    const inkViewStore = getInkViewStore(view);
-
-    return listen(layer.ownerDocument, [
-      [
-        'keydown',
-        (e) => {
-          handleInkKeyDown({
-            editable,
-            editor,
-            event: e as KeyboardEvent,
-            getPainted: () => paintedRef.current.ink,
-            getState: () => inkViewStore.get(),
-            layer,
-            onAnchorFlash: surface?.flashAnchors,
-            onAnnounce: setAnnouncement,
-            onCancelPicker: () => routerCancelRef.current?.(),
-            setPicked: (ids) => inkSetPicked(view, ids),
-            setTool: (tool) => inkSetTool(view, tool),
-            view,
-          });
-        },
-        { capture: true },
-      ],
-    ]);
-  }, [activeTool, editableRef, editor, layer, surface, view]);
-
-  React.useEffect(() => {
-    if (readOnly) inkSetTool(view, null);
-  }, [readOnly, view]);
-
-  React.useEffect(() => {
-    const editable = editableRef.current;
-    const path = preview.current;
-
-    if (!layer || !editable || !path || !surface) return undefined;
-    if (
-      typeof process !== 'undefined' &&
-      process.env?.NODE_ENV !== 'production' &&
-      firstElementAfter(editable) !== layer
-    ) {
-      throw new Error(
-        'InkContent must be the `wrapContent` slot of its plugin, so its ink layer is the first element after the Editable. Mounted elsewhere, the layer can cover what comes after the Editable, such as a toolbar.'
-      );
-    }
-
-    const tools = getInkViewStore(view);
-    const presence = attachInkPresence({ editor, remoteGroup });
-    const router = attachInkRouter({
-      brushCursor: () => brushCursorRef.current,
-      editor,
-      eraserRing: eraserRing.current ?? undefined,
-      highlightPreview: highlightPreview.current ?? undefined,
-      laserGroup,
-      layer,
-      onGesture: (kind) =>
-        setAnnouncement(
-          kind === 'undo'
-            ? 'Undid ink action'
-            : kind === 'redo'
-              ? 'Redid ink action'
-              : 'Switched ink tool'
-        ),
-      presence,
-      preview: path,
-      surface,
-      view,
-    });
-
-    routerCancelRef.current = router.cancel;
-    const placer = createInkPlacer({ editable, layer, view });
-    const page = layer.ownerDocument;
-    const win = page.defaultView;
-    let cancelPaint: (() => void) | undefined;
-    let cancelMove: (() => void) | undefined;
-    let stopSettle: (() => void) | undefined;
-    let stopSlice: (() => void) | undefined;
-    let stopArrival: (() => void) | undefined;
-    let audit: InkAudit | undefined;
-    let painted = NOTHING_PLACED;
-    let printing = false;
-    let scrollStartedAt: number | undefined;
-    const replay = createInkReplayController({
-      getPainted: () => painted.ink,
-      onStateChange: (replaying) => {
-        tools.set({ replaying });
-      },
-      paint: surface.paint,
-      win,
-    });
-    const unregisterReplay = registerInkReplayController(view, replay);
-    const placeNow = () =>
-      printing
-        ? tools.get('printInk')
-          ? placer.placeEvery()
-          : NOTHING_PLACED
-        : placer.place();
-    const samePlaced = (a: InkPlaced, b: InkPlaced) =>
-      a.bottom === b.bottom &&
-      a.ink.length === b.ink.length &&
-      a.ink.every((item, i) => {
-        const other = b.ink[i];
-
-        return (
-          item.mark === other.mark &&
-          item.dx === other.dx &&
-          item.dy === other.dy &&
-          item.digitized === other.digitized &&
-          item.drifted === other.drifted &&
-          item.wrapSplit === other.wrapSplit &&
-          (item.strokes?.length ?? 0) === (other.strokes?.length ?? 0)
-        );
-      });
-    const show = (next: InkPlaced) => {
-      if (replay.isReplaying()) {
-        if (samePlaced(painted, next)) return;
-        replay.stop();
-      }
-      painted = next;
-      paintedRef.current = next;
-      surface.paint(next.ink);
-      router.onPainted();
-      layer.style.setProperty('min-height', `${next.bottom}px`);
-      if (tools.get('picked').length > 0) setSelectionPainted(next.ink);
-    };
-    const stopAudit = () => {
-      stopSettle?.();
-      stopSlice?.();
-      stopSettle = undefined;
-      stopSlice = undefined;
-      audit = undefined;
-    };
-    const arrive = () => {
-      const start = performance.now();
-      const { placed: next, undecided } = placer.arrive(painted, (onScreen) => {
-        const now = performance.now();
-
-        return (
-          now - start >= SLICE_MS &&
-          !(
-            onScreen &&
-            scrollStartedAt !== undefined &&
-            now >= scrollStartedAt + ARRIVE_MS
-          )
-        );
-      });
-
-      show(next);
-      if (undecided !== 'screen') scrollStartedAt = undefined;
-      stopArrival = undecided
-        ? whenIdle(
-            arrive,
-            scrollStartedAt === undefined
-              ? undefined
-              : scrollStartedAt + ARRIVE_MS - performance.now()
-          )
-        : undefined;
-    };
-    const slice = () => {
-      const start = performance.now();
-
-      audit ??= placer.audit();
-      if (audit(() => performance.now() - start >= SLICE_MS)) {
-        stopSlice = whenIdle(slice);
-
-        return;
-      }
-      stopAudit();
-      show(placeNow());
-    };
-    const settleLater = () => {
-      stopAudit();
-      stopSettle = afterDelay(() => {
-        stopSlice = whenIdle(slice);
-      }, SETTLE_MS);
-    };
-    const schedule = () => {
-      cancelMove?.();
-      cancelMove = undefined;
-      cancelPaint ??= requestMeasure(placeNow, (next) => {
-        cancelPaint = undefined;
-        show(next);
-      });
-      if (placer.hasMarks() || painted.ink.length > 0) settleLater();
-    };
-    const unsubscribe = editor.subscribe((receipt) => {
-      if (hasEdits(receipt) && placer.commitAffectsInk(receipt)) {
-        schedule();
-      }
-    });
-    const stopLayout = observeInkLayout(
-      editable,
-      layer,
-      (change, within, touched) => {
-        const needsPlace = placer.layoutChanged(change, within, touched);
-
-        router.layoutChanged(change === 'scroll' && within ? 'words' : change);
-        if (needsPlace) schedule();
-      }
-    );
-    const stopPage = listen(page, [
-      [
-        'scroll',
-        ({ target }) => {
-          if (
-            target instanceof Element &&
-            target !== editable &&
-            !target.contains(editable)
-          ) {
-            return;
-          }
-          router.layoutChanged();
-          if (!placer.hasMarks() && painted.ink.length === 0) return;
-          if (scrollStartedAt === undefined) {
-            scrollStartedAt = performance.now();
-            stopArrival?.();
-            stopArrival = whenIdle(arrive, ARRIVE_MS);
-          }
-          if (!cancelPaint) {
-            cancelMove ??= requestMeasure(
-              () => placer.follow(painted),
-              (ink) => {
-                cancelMove = undefined;
-                if (ink !== surface.painted()) {
-                  surface.paint(ink);
-                  if (tools.get('picked').length > 0) setSelectionPainted(ink);
-                }
-              }
-            );
-          }
-          settleLater();
-        },
-        { capture: true, passive: true },
-      ],
-    ]);
-    const stopWin = listen(win, [
-      [
-        'resize',
-        () => {
-          router.layoutChanged();
-          schedule();
-        },
-      ],
-      [
-        'beforeprint',
-        () => {
-          printing = true;
-          cancelPaint?.();
-          cancelMove?.();
-          stopArrival?.();
-          cancelPaint = undefined;
-          cancelMove = undefined;
-          stopArrival = undefined;
-          scrollStartedAt = undefined;
-          stopAudit();
-          show(placeNow());
-        },
-      ],
-      [
-        'afterprint',
-        () => {
-          printing = false;
-          schedule();
-        },
-      ],
-    ]);
-    const end = () => {
-      router.cancel();
-      replay.stop();
-    };
-    const stopTool = tools.subscribe((state, previous) => {
-      if (
-        state.tool !== previous.tool ||
-        state.hidden !== previous.hidden ||
-        state.fingerDraws !== previous.fingerDraws
-      ) {
-        end();
-      }
-      if (
-        state.digitizedMode !== previous.digitizedMode ||
-        state.hiddenAuthors !== previous.hiddenAuthors
-      ) {
-        end();
-        schedule();
-      }
-      if (state.picked !== previous.picked) {
-        setSelectionPainted(state.picked.length > 0 ? painted.ink : []);
-      }
-    });
-    const stopViewState = subscribeInkViewState(view, (change) => {
-      if (
-        (change === 'readOnly' && view.readOnly) ||
-        (change === 'authored' && readShownPreview(view) !== undefined)
-      ) {
-        end();
-        inkSetTool(view, null);
-      }
-    });
-
-    schedule();
-
-    return () => {
-      routerCancelRef.current = null;
-      cancelPaint?.();
-      cancelMove?.();
-      stopArrival?.();
-      stopAudit();
-      unsubscribe();
-      stopTool();
-      stopViewState();
-      stopLayout();
-      stopPage();
-      stopWin();
-      router.detach();
-      replay.stop();
-      unregisterReplay();
-      presence.detach();
-      surface.destroy();
-    };
-  }, [editableRef, editor, laserGroup, layer, remoteGroup, surface, view]);
-
-  React.useLayoutEffect(() => {
-    surface?.setLook(hidden, picked, digitizedMode);
-  }, [digitizedMode, hidden, picked, surface]);
-
-  const singleMark = picked.length === 1 ? inkMark(view, picked[0]) : undefined;
-  const pickedStatus =
-    picked.length === 1
-      ? `Selected 1 ink mark${singleMark?.author ? ` by ${singleMark.author}` : ''}`
-      : picked.length > 1
-        ? `Selected ${picked.length} ink marks`
-        : '';
-  const touchAction = fingerDraws ? INK_FINGER_TOUCH_ACTION : INK_TOUCH_ACTION;
-  const layerCursor = activeTool ? 'var(--ink-cursor, crosshair)' : undefined;
-  const freezeSelectStyle: React.CSSProperties = activeTool
-    ? {
-        WebkitTouchCallout: 'none',
-        WebkitUserSelect: 'none',
-        userSelect: 'none',
-      }
-    : {};
-
-  return (
-    <div
-      className={className}
-      data-ink-layer=""
-      data-ink-print={printInk ? undefined : 'hide'}
-      data-ink-tool={activeTool?.type}
-      ref={setLayer}
-      style={{
-        ...style,
-        ...freezeSelectStyle,
-        cursor: layerCursor,
-        inset: 0,
-        outline: activeTool ? 'none' : undefined,
-        pointerEvents: activeTool ? 'auto' : 'none',
-        position: 'absolute',
-        touchAction,
-      }}
-      tabIndex={activeTool ? -1 : undefined}
-    >
-      <svg
-        aria-hidden
-        data-ink-highlights=""
-        data-page-print={printInk ? '' : undefined}
-        style={HIGHLIGHTS_SVG_STYLE}
-      >
-        <g ref={setHighlightsGroup} />
-        <path data-ink-highlight-stroke="" ref={highlightPreview} />
-      </svg>
-      <svg
-        aria-hidden
-        data-ink-strokes=""
-        data-page-print={printInk ? '' : undefined}
-        style={STROKES_SVG_STYLE}
-      >
-        <g ref={setStrokesGroup} />
-        <g data-ink-remote-live="" ref={setRemoteGroup} />
-        <g data-ink-laser-layer="" ref={setLaserGroup} />
-        <path data-ink-stroke="" ref={preview} />
-        <circle
-          data-ink-eraser-ring=""
-          display="none"
-          fill="rgba(255,255,255,0.35)"
-          ref={eraserRing}
-          stroke="currentColor"
-          strokeDasharray="3 2"
-          strokeWidth={1.5}
-        />
-      </svg>
-      <div
-        aria-atomic="true"
-        aria-live="polite"
-        data-ink-announcer=""
-        role="status"
-        style={SR_ONLY_STYLE}
-      >
-        {announcement || pickedStatus || describeTool(activeTool)}
-      </div>
-      <InkBrushCursorSvg activeTool={activeTool} cursorRef={brushCursorRef} />
-      <InkRuler activeTool={activeTool} layer={layer} view={view} />
-      <InkSelectionBox
-        activeTool={activeTool?.type === 'lasso'}
-        editor={editor}
-        layer={layer}
-        onAnchorFlash={surface?.flashAnchors}
-        painted={selectionPainted}
-        picked={picked}
-        readOnly={readOnly}
-        view={view}
-      />
-      <InkHoverCard
-        activeTool={activeTool !== null}
-        editableRef={editableRef}
-        editor={editor}
-        hidden={hidden}
-        layer={layer}
-        paintedRef={paintedRef}
-        readOnly={readOnly}
-        view={view}
-      />
-      <div
-        data-ink-capture=""
+        data-ink-layer=""
+        data-ink-print={printInk ? undefined : 'hide'}
+        data-ink-tool={activeTool?.type}
+        ref={mount}
         style={{
-          ...freezeSelectStyle,
-          cursor: layerCursor,
+          ...style,
+          cursor: activeTool ? 'var(--ink-cursor, crosshair)' : undefined,
           inset: 0,
-          pointerEvents: 'inherit',
+          outline: 'none',
+          pointerEvents: activeTool ? 'auto' : 'none',
           position: 'absolute',
-          touchAction,
-          zIndex: 50,
+          touchAction: fingerDraws ? 'none' : 'pan-x pan-y',
         }}
-      />
-    </div>
+        tabIndex={-1}
+      >
+        <div data-ink-capture="" />
+        {surface && activeTool && ruler.visible && (
+          <InkRuler {...surface.host} />
+        )}
+        {surface && activeTool?.type === 'lasso' && (
+          <InkSelectionBox surface={surface} />
+        )}
+      </div>
+    </>
   );
 }

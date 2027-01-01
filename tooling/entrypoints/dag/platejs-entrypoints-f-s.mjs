@@ -19,6 +19,25 @@ export const platejsEntrypointsFS = {
     )
   ),
   'html/engine': headless(privateDirectory('html/engine', ['core'], [])),
+  ink: headless(
+    directory('ink', ['core'], [], { runtimeProof: 'plate-plugin' })
+  ),
+  'ink/ai': headless(
+    directory('ink/ai', ['authored', 'core', 'ink', 'ink/export'], [], {
+      runtimeProof: 'plate-plugin',
+    })
+  ),
+  'ink/export': headless(
+    directory('ink/export', ['core', 'ink'], [], {
+      runtimeProof: 'plate-plugin',
+    })
+  ),
+  'ink/react': client(
+    directory('ink/react', ['core', 'dom', 'ink', 'react', 'react-core'], [], {
+      peerDependencies: ['react'],
+      runtimeProof: 'plate-plugin-client',
+    })
+  ),
   interchange: headless(
     privateDirectory('interchange', ['core', 'labs/lens', 'safety'], [], {
       edgeSafe: true,
@@ -72,23 +91,6 @@ export const platejsEntrypointsFS = {
   ),
   'labs/guardrails': headless(
     directory('guardrails', ['engine-kit'], [], { edgeSafe: true })
-  ),
-  'labs/ink': headless(
-    directory('ink', ['authored', 'core', 'timeline'], [], {
-      peerDependencies: ['perfect-freehand'],
-      runtimeProof: 'plate-plugin',
-    })
-  ),
-  'labs/ink/react': client(
-    directory(
-      'ink/react',
-      ['core', 'dom', 'history', 'labs/ink', 'react', 'react-core'],
-      [],
-      {
-        peerDependencies: ['react'],
-        runtimeProof: 'plate-plugin-client',
-      }
-    )
   ),
   'labs/lens': headless(directory('lens', ['core'], [], { edgeSafe: true })),
   'labs/lint': headless(

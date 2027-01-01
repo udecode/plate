@@ -11,7 +11,7 @@ import {
 import { useTheme } from 'next-themes';
 import type { Editor } from 'platejs';
 import { byId, hasPlugin } from 'platejs';
-import { BoardPlugin } from 'platejs/labs/board';
+import { BoardPlugin } from 'platejs/board';
 import {
   explainerChartPointsToProjection,
   formatStepValue,

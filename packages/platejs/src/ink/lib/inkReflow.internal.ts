@@ -1,756 +1,764 @@
 import type {
+  InkBox,
   InkCopy,
   InkLine,
   InkMark,
   InkMarkBlock,
+  InkPassageMark,
+  InkRun,
   InkSample,
 } from '../types';
 import {
-  INK_VOID,
-  type InkMarginAnchor,
-  type InkMatchedRun,
-  lineOf,
-} from './inkAnchor.internal';
-import {
-  type InkBox,
-  type InkLiveBlock,
-  type InkLiveSegment,
-  type InkReflowResult,
-  avgLineHeightOf,
-  boundsOfSamples,
+  averageHeight,
+  boundsOf,
   clamp,
-  densifySamples,
-  isBoxShapedStroke,
-  isMonotoneAxis,
-  isVerticalSpanStroke,
-  lerpSample,
-  measureLiveRunSegments,
-  pathLengthOf,
-  primaryRunAnchorDelta,
-  savedRunsBoxOf,
-  sqDistToBox,
-  stretchVerticalSpan,
-  unionBoxes,
+  densify,
+  distance,
+  FAR,
+  type InkRect,
+  isEmpty,
+  isOneWay,
+  mapSamples,
+  shifted,
+  unionOf,
 } from './inkGeometry.internal';
+import {
+  gapAround,
+  holdsText,
+  INK_VOID,
+  type InkText,
+  isTypoEdit,
+  lineOf,
+  lineStart,
+  mapCopyText,
+  mapSpan,
+  SEGMENTED_SCRIPT,
+} from './inkText.internal';
 
-export type { InkReflowResult };
-
-const RTL_CHAR = /[\u0591-\u07FF\uFB1D-\uFDFD\uFE70-\uFEFC]/;
-const LTR_CHAR =
-  /[\p{Nd}A-Za-z\u00C0-\u02B8\u0370-\u058F\u0900-\u1FFF\u2C00-\uD7FF\uF900-\uFAFF]/u;
-
-const isRtlText = (text: string, fallbackRtl: boolean) => {
-  const hasRtl = RTL_CHAR.test(text);
-  const hasLtr = LTR_CHAR.test(text);
-
-  if (hasRtl && !hasLtr) return true;
-  if (hasLtr && !hasRtl) return false;
-
-  return fallbackRtl;
+type InkMatchedRun = InkRun & Readonly<{ copyEnd: number; copyStart: number }>;
+type Offsets = readonly [start: number, end: number];
+const isWord = (char = '') => /[\p{L}\p{N}_]/u.test(char);
+const isSegmented = (char = '') => SEGMENTED_SCRIPT.test(char);
+const voidsIn = (text: string, from: number, to?: number) =>
+  text.slice(from, to).split(INK_VOID).length - 1;
+const splitsCharacter = (text: string, at: number) =>
+  at > 0 && /^[\p{M}\uDC00-\uDFFF]/u.test(text.slice(at, at + 1));
+const touchesVoid = (text: string, [start, end]: Offsets) =>
+  text.slice(Math.max(0, start - 1), end + 1).includes(INK_VOID);
+const longestOf = (length: number) => Math.max(length * 2.5, length + 40);
+const finderOf = (copy: InkCopy, now: InkText) => {
+  const saved = copy.text;
+  const live = now.text;
+  const map = mapCopyText(copy, now);
+  const edgeHolds = (at: number, liveAt: number, side: -1 | 0) =>
+    !splitsCharacter(live, liveAt) &&
+    (isWord(saved[at + side]) || !isWord(live[liveAt + side])) &&
+    (!isSegmented(saved[at - 1]) ||
+      !isSegmented(saved[at]) ||
+      (map[at - 1] >= 0 && map[at] === map[at - 1] + 1));
+  const holds = (from: Offsets, to: Offsets) => {
+    const count = voidsIn(saved, ...from);
+    const isPlain =
+      count === 0 && !touchesVoid(saved, from) && !touchesVoid(live, to);
+    return (
+      edgeHolds(from[0], to[0], -1) &&
+      edgeHolds(from[1], to[1], 0) &&
+      count === voidsIn(live, ...to) &&
+      (isPlain || voidsIn(saved, 0, from[0]) === voidsIn(live, 0, to[0]))
+    );
+  };
+  const after = (at: number) => (at === 0 ? 0 : map[at - 1] + 1 || -1);
+  const until = (at: number) => (at === saved.length ? live.length : map[at]);
+  const caret = (offset: number): Offsets | null => {
+    const gap = gapAround(saved, offset);
+    const [from, to] = [after(gap[0]), until(gap[1])];
+    const at = Math.min(to, from + offset - gap[0]);
+    return from >= 0 &&
+      to >= from &&
+      !live.slice(from, to).trim() &&
+      !splitsCharacter(live, at) &&
+      (!touchesVoid(saved, gap) ||
+        voidsIn(saved, 0, offset) === voidsIn(live, 0, at))
+      ? [at, at]
+      : null;
+  };
+  return (start: number, end: number): Offsets | null => {
+    if (start === end) return caret(start);
+    const words = saved.slice(start, end);
+    const isOnce = (text: string) =>
+      text.includes(words) && !text.includes(words, text.indexOf(words) + 1);
+    // A phrase that both texts have once is found even where the map is not sure.
+    const at =
+      mapSpan(map, start, end) ??
+      (words.trim().length > 1 && isOnce(saved) && isOnce(live)
+        ? live.indexOf(words)
+        : -1);
+    const same: Offsets = [at, at + words.length];
+    if (at >= 0 && holds([start, end], same)) return same;
+    let kept = start;
+    while (kept > 0 && map[kept - 1] < 0) kept -= 1;
+    const low = after(kept);
+    const high = until(end);
+    const pushed: Offsets = [high - words.length, high];
+    // Text typed against the first word is not a part of it yet: "sketch" in "resketch".
+    if (
+      pushed[0] > low &&
+      !(map[start] >= 0) &&
+      isWord(words[0]) &&
+      !isWord(saved[start - 1]) &&
+      isWord(live[pushed[0] - 1]) &&
+      !isSegmented(words[0]) &&
+      live.slice(...pushed) === words &&
+      holds([start + 1, end], [pushed[0] + 1, high]) &&
+      !live.slice(low, pushed[0]).includes(INK_VOID)
+    ) {
+      return pushed;
+    }
+    // Words typed into the phrase or respelled, but none taken out.
+    const from = map[start] >= 0 ? map[start] : after(start);
+    const to = map[end - 1] >= 0 ? map[end - 1] + 1 : high;
+    const found = live.slice(Math.max(0, from), Math.max(0, to)).trim();
+    const seen = found.split(/\s+/u);
+    const wanted = words.trim().split(/\s+/u);
+    const isSame = (word = '', other = '') =>
+      word === other || isTypoEdit(word, other);
+    let next = 0;
+    return from >= 0 &&
+      found &&
+      to - from <= longestOf(words.length) &&
+      holds([start, end], [from, to]) &&
+      isSame(wanted[0], seen[0]) &&
+      isSame(wanted.at(-1), seen.at(-1)) &&
+      wanted.every((word) => {
+        while (next < seen.length && !isSame(word, seen[next])) next += 1;
+        next += 1;
+        return next <= seen.length;
+      })
+      ? [from, to]
+      : null;
+  };
 };
-
-const isSavedRunsRtl = (
+const spanned = (first: InkMatchedRun, last: InkMatchedRun): InkMatchedRun => {
+  const left = Math.min(first.left, last.left);
+  return {
+    copyEnd: last.copyEnd,
+    copyStart: first.copyStart,
+    end: last.end,
+    left,
+    start: first.start,
+    width: Math.max(first.left + first.width, last.left + last.width) - left,
+  };
+};
+export const matchRuns = (
   copy: InkCopy,
-  block: InkMarkBlock,
-  blockIsRtl: boolean
-): boolean => {
-  const ordered = block.runs
-    .filter((r) => r.end > r.start)
-    .sort((a, b) => a.start - b.start);
-
-  if (ordered.length >= 2) {
-    const first = ordered[0];
-    const last = ordered.at(-1);
-
-    if (last) {
-      const firstMid = first.left + first.width / 2;
-      const lastMid = last.left + last.width / 2;
-
-      if (Math.abs(lastMid - firstMid) > 1) {
-        return lastMid < firstMid;
+  { runs }: InkMarkBlock,
+  now: InkText
+): readonly InkMatchedRun[] | null => {
+  const saved = runs.map((run) => ({
+    ...run,
+    copyEnd: run.end,
+    copyStart: run.start,
+  }));
+  if (holdsText(copy, now)) return saved;
+  if (saved.length === 0) return null;
+  const { lines, text } = copy;
+  const find = finderOf(copy, now);
+  const matched: InkMatchedRun[] = [];
+  for (let from = 0; from < saved.length;) {
+    // Runs that one line break of the copy cut are one phrase again.
+    let to = from + 1;
+    while (
+      saved[to - 1].end > saved[to - 1].start &&
+      saved[to]?.start === saved[to - 1].end &&
+      saved[to].end > saved[to].start
+    ) {
+      to += 1;
+    }
+    const phrase = saved.slice(from, to);
+    const first = saved[from];
+    const last = saved[to - 1];
+    const [start, end] = [first.start, last.end];
+    const around: Offsets =
+      start === end ? gapAround(text, start) : [start, end];
+    const at =
+      now.voids !== copy.voids && touchesVoid(text, around)
+        ? null
+        : find(start, end);
+    if (!at) return null;
+    from = to;
+    if (at[1] - at[0] === end - start) {
+      const shift = at[0] - start;
+      for (const run of phrase) {
+        matched.push({
+          ...run,
+          end: run.end + shift,
+          start: run.start + shift,
+        });
       }
+    } else {
+      matched.push({ ...spanned(first, last), end: at[1], start: at[0] });
     }
   }
+  // "quick fox" marked as two words takes in "brown" when it is typed between them.
+  const joined: InkMatchedRun[] = [];
+  for (const run of matched) {
+    const last = joined.at(-1);
+    const between = last ? now.text.slice(last.end, run.start) : '';
+    if (
+      last &&
+      between.trim() &&
+      last.end > last.start &&
+      run.end > run.start &&
+      run.copyStart > last.copyEnd &&
+      !text.slice(last.copyEnd, run.copyStart).trim() &&
+      !between.includes(INK_VOID) &&
+      lineOf(lines, last.copyStart) === lineOf(lines, run.copyEnd - 1) &&
+      run.end - last.start <= longestOf(run.copyEnd - last.copyStart)
+    ) {
+      joined[joined.length - 1] = spanned(last, run);
+    } else {
+      joined.push(run);
+    }
+  }
+  return joined;
+};
+export const marginLinesOf = (
+  lines: readonly InkLine[],
+  { samples }: InkMark,
+  blockTop: number
+): Readonly<{ anchor: number; from: number; to: number }> => {
+  const { bottom, top } = shifted(boundsOf([samples]), 0, -blockTop);
+  const beside: number[] = [];
+  let anchor = 0;
+  let [most, nearest] = [-FAR, 0];
+  for (const [index, line] of lines.entries()) {
+    // A negative overlap is the gap to a line the note does not reach.
+    const overlap =
+      Math.min(bottom, line.top + line.height) - Math.max(top, line.top);
+    const away = Math.abs(line.top + line.height / 2 - (top + bottom) / 2);
+    if (
+      overlap > most + 0.5 ||
+      (Math.abs(overlap - most) <= 0.5 && away < nearest)
+    ) {
+      [anchor, most, nearest] = [index, overlap, away];
+    }
+    if (overlap > 0 && overlap >= Math.min(bottom - top, line.height) * 0.25) {
+      beside.push(index);
+    }
+  }
+  return { anchor, from: beside[0] ?? anchor, to: beside.at(-1) ?? anchor };
+};
+export const matchMargin = (
+  copy: InkCopy,
+  { top }: InkMarkBlock,
+  mark: InkMark,
+  now: InkText
+): ReturnType<typeof marginLinesOf> &
+  Readonly<{ line?: Offsets; span?: Offsets }> => {
+  const lines = marginLinesOf(copy.lines, mark, top);
+  if (copy.lines.length === 0) return lines;
+  const place = (index: number): Offsets | undefined => {
+    const from = lineStart(copy.lines, index);
+    const raw = copy.text.slice(from, copy.lines[index].end);
+    const start = from + raw.length - raw.trimStart().length;
+    const end = start + raw.trim().length;
+    if (start === end) {
+      return copy.text === now.text ? [from, from + raw.length] : undefined;
+    }
+    const at = mapSpan(mapCopyText(copy, now), start, end);
+    return at === undefined ? undefined : [at, at + end - start];
+  };
+  const [first, last] = [place(lines.from), place(lines.to)];
+  return {
+    ...lines,
+    line: place(lines.anchor),
+    ...(first && last && last[1] >= first[0] && { span: [first[0], last[1]] }),
+  };
+};
+/** A block as it is laid out now. Lines and measures are inside its box, the box is in the ink layer. */
+export type InkLiveBlock = InkText &
+  Readonly<{
+    box: InkBox;
+    line: (offset: number) => InkLine | undefined;
+    measure: (start: number, end: number) => InkBox | undefined;
+  }>;
+type Shift = Readonly<{ dx: number; dy: number }>;
 
-  return isRtlText(
-    ordered.map((r) => copy.text.slice(r.start, r.end)).join(''),
-    blockIsRtl
+/**
+ * Where a mark is painted: its samples, or `strokes` when they were laid out
+ * again, moved by `dx` and `dy`. A mark is `drifted` when its words changed
+ * too much to say where it belongs; it then stays whole and is dimmed.
+ */
+export type InkPlacement = Shift &
+  Readonly<{
+    drifted?: true;
+    strokes?: ReadonlyArray<readonly InkSample[]>;
+  }>;
+
+/** A block of a mark: how it was, and how it is now. */
+type Held = Readonly<{ block: InkMarkBlock; copy: InkCopy; now: InkLiveBlock }>;
+const hasWords = ({ end, start }: Readonly<{ end: number; start: number }>) =>
+  end > start;
+const isMedia = ({ lines }: InkCopy) => lines.length === 0;
+const savedLine = ({ lines }: InkCopy, offset: number) =>
+  lines[lineOf(lines, offset)];
+const savedBox = (copy: InkCopy, runs: InkMarkBlock['runs']) =>
+  unionOf(
+    runs.map(({ left, start, width }) => ({
+      ...savedLine(copy, start),
+      left,
+      width,
+    }))
+  );
+
+/** A line drawn down a margin, over more than one line of text. */
+const isSpan = ({ samples }: InkMark, lineHeight: number) => {
+  const { height, width } = boundsOf([samples]);
+  return (
+    lineHeight > 0 &&
+    height >= 1.6 * lineHeight &&
+    width <= 0.5 * height &&
+    isOneWay(samples, 1, 0.7, lineHeight)
   );
 };
 
-const buildSegmentLayout = (segs: readonly InkLiveSegment[]) => {
-  const cumStarts: number[] = [];
-  let totalLiveWidth = 0;
-
-  for (const seg of segs) {
-    cumStarts.push(totalLiveWidth);
-    totalLiveWidth += seg.box.width;
-  }
-
-  const segmentOf = (dist: number) => {
-    if (dist <= 0) return 0;
-    for (let i = 0; i < segs.length; i += 1) {
-      if (dist <= cumStarts[i] + segs[i].box.width) return i;
-    }
-
-    return segs.length - 1;
-  };
-
-  return { cumStarts, segmentOf, totalLiveWidth };
+/** A line that closes around some words. An inline void may stick out of it. */
+const isLoopAround = (
+  samples: InkMark['samples'],
+  words: InkRect,
+  hasVoid: boolean
+) => {
+  const loop = boundsOf([samples]);
+  const middleX = (words.left + words.right) / 2;
+  const middleY = (words.top + words.bottom) / 2;
+  const shared =
+    Math.min(loop.right, words.right) - Math.max(loop.left, words.left);
+  return (
+    distance(samples[0], samples.at(-1) ?? samples[0]) <=
+      0.55 * Math.hypot(loop.width, loop.height) &&
+    loop.top < middleY &&
+    loop.bottom > middleY &&
+    loop.height >= (hasVoid ? 0.65 : 0.7) * words.height &&
+    loop.width >= (hasVoid ? 0.45 : 0.8) * words.width &&
+    (hasVoid
+      ? shared >= 0.45 * Math.min(loop.width, words.width)
+      : loop.left < middleX && loop.right > middleX)
+  );
 };
 
-export type InkShapeFamily = 'box' | 'flow' | 'rigid' | 'span';
-
-const savedRunLineSet = (copy: InkCopy, block: InkMarkBlock) => {
-  const lines = new Set<number>();
-
-  for (const run of block.runs) {
-    lines.add(lineOf(copy.lines, run.start));
-    if (run.end > run.start) lines.add(lineOf(copy.lines, run.end - 1));
-  }
-
-  return lines;
-};
-
+/** How a drawn line follows its words. Only `flow` and `span` ever bend. */
 export const classifyInkMark = (
   mark: InkMark,
   copy: InkCopy,
-  block: InkMarkBlock
-): InkShapeFamily => {
-  const { samples } = mark;
-
-  if (samples.length < 2 || copy.lines.length === 0) return 'rigid';
-
-  const firstSample = samples[0];
-  const lastSample = samples.at(-1);
-
-  if (!lastSample) return 'rigid';
-  if (mark.margin) {
-    return isVerticalSpanStroke(samples, avgLineHeightOf(copy.lines))
-      ? 'span'
-      : 'rigid';
-  }
-
-  const bounds = boundsOfSamples(samples);
-  const pathLen = pathLengthOf(samples);
-
-  if (
-    mark.blocks.length !== 1 ||
-    block.runs.length === 0 ||
-    block.runs.every((run) => run.start === run.end)
-  ) {
-    return 'rigid';
-  }
-
-  const runLines = savedRunLineSet(copy, block);
-  const runsBox = savedRunsBoxOf(copy, block);
-
-  if (!runsBox) return 'rigid';
-
-  if (runLines.size === 1) {
-    const [lineIndex] = runLines;
-    const lh = copy.lines[lineIndex].height;
-    const maxFlowHeight = mark.brush.opacity < 1 ? 1.25 * lh : 0.95 * lh;
-    const isFlatSingleWordUnderline =
-      block.runs.length === 1 &&
-      bounds.height <= 0.45 * lh &&
-      bounds.width >= Math.max(8, 0.5 * lh);
-    const minFlowWidth = isFlatSingleWordUnderline
-      ? Math.max(8, 0.5 * lh)
-      : block.runs.length >= 2
-        ? 0.8 * lh
-        : 1.2 * lh;
-
-    const spanX = Math.abs(lastSample[0] - firstSample[0]);
-    const spanY = Math.abs(lastSample[1] - firstSample[1]);
-
-    if (
-      lh > 0 &&
-      bounds.height <= maxFlowHeight &&
-      bounds.width >= minFlowWidth &&
-      pathLen > 0 &&
-      spanX >= 0.75 * pathLen &&
-      spanY <= 0.25 * spanX &&
-      isMonotoneAxis(samples, 0, 0.35 * lh)
-    ) {
-      return 'flow';
-    }
-  }
-
-  const hasInlineVoid = block.runs.some(
-    (run) =>
-      run.end > run.start &&
-      copy.text.slice(run.start, run.end).includes(INK_VOID)
+  { left, runs, top }: InkMarkBlock
+): InkPassageMark['shape'] => {
+  const { blocks, brush, margin, samples } = mark;
+  if (samples.length < 2 || isMedia(copy)) return 'rigid';
+  if (margin) return isSpan(mark, averageHeight(copy.lines)) ? 'span' : 'rigid';
+  const words = savedBox(copy, runs);
+  if (blocks.length !== 1 || !runs.some(hasWords) || !words) return 'rigid';
+  const { end: lineEnd, height: lineHeight } = savedLine(copy, runs[0].start);
+  const last = samples.at(-1) ?? samples[0];
+  const { height, width } = boundsOf([samples]);
+  const isUnderline = runs.length === 1 && height <= 0.45 * lineHeight;
+  const shortest = isUnderline
+    ? Math.max(8, 0.5 * lineHeight)
+    : (runs.length > 1 ? 0.8 : 1.2) * lineHeight;
+  const isFlow =
+    runs.every(({ end }) => end <= lineEnd) &&
+    height <= (brush.opacity < 1 ? 1.25 : 0.95) * lineHeight &&
+    width >= shortest &&
+    Math.abs(last[1] - samples[0][1]) <=
+      0.25 * Math.abs(last[0] - samples[0][0]) &&
+    isOneWay(samples, 0, 0.75, lineHeight);
+  if (isFlow) return 'flow';
+  const hasVoid = runs.some(({ end, start }) =>
+    copy.text.slice(start, end).includes(INK_VOID)
   );
-
-  if (
-    isBoxShapedStroke(
-      samples,
-      {
-        height: runsBox.height,
-        left: block.left + runsBox.left,
-        top: block.top + runsBox.top,
-        width: runsBox.width,
-      },
-      { partialInlineVoid: hasInlineVoid }
-    )
-  ) {
-    return 'box';
-  }
-
-  return 'rigid';
+  return isLoopAround(samples, shifted(words, left, top), hasVoid)
+    ? 'box'
+    : 'rigid';
 };
+const blockShift = ({ block, now }: Held): Shift => ({
+  dx: now.box.left - block.left,
+  dy: now.box.top - block.top,
+});
 
-const isBelowBaseline = (
-  samples: readonly InkSample[],
-  blockTop: number,
-  savedLine: InkLine
-) => {
-  const meanRelY =
-    samples.reduce((sum, [, y]) => sum + (y - blockTop), 0) / samples.length;
-
-  return meanRelY >= savedLine.top + 0.65 * savedLine.height;
+/** The shift of a block with its words. What is less than an eighth of a line is not a move. */
+const wordShift = (
+  held: Held,
+  dx: number,
+  dy: number,
+  lineHeight: number,
+  slack = lineHeight / 8
+): Shift => {
+  const shift = blockShift(held);
+  return {
+    dx: shift.dx + (Math.abs(dx) <= slack ? 0 : dx),
+    dy: shift.dy + (Math.abs(dy) <= lineHeight / 8 ? 0 : dy),
+  };
 };
+type Segment = Readonly<{ box: InkBox; end: number; line: InkLine }>;
 
-const projectFlow = (
-  mark: InkMark,
-  copy: InkCopy,
-  block: InkMarkBlock,
+/** The live words of a mark, one box for each line they stand on. */
+const segmentsOf = (
   now: InkLiveBlock,
   runs: readonly InkMatchedRun[]
-): InkReflowResult | undefined => {
-  const segs = measureLiveRunSegments(now, runs);
-  const runsBox = savedRunsBoxOf(copy, block);
-
-  if (!segs || !runsBox) return undefined;
-
-  const savedLine = copy.lines[lineOf(copy.lines, block.runs[0].start)];
-  const lh = savedLine.height;
-  const blockDx = now.box.left - block.left;
-  const blockDy = now.box.top - block.top;
-
-  if (
-    segs.length === 1 &&
-    Math.abs(segs[0].box.width - runsBox.width) <= lh / 8 &&
-    Math.abs(segs[0].line.height - lh) <= lh / 8
-  ) {
-    return {
-      dx: blockDx + (segs[0].box.left - runsBox.left),
-      dy: blockDy + (segs[0].line.top - savedLine.top),
-    };
-  }
-
-  const { cumStarts, segmentOf, totalLiveWidth } = buildSegmentLayout(segs);
-
-  if (totalLiveWidth <= 0 || runsBox.width <= 0) return undefined;
-
-  const dense = densifySamples(mark.samples, Math.max(2, lh / 2));
-  const blockIsRtl = mark.direction === 'rtl';
-  const savedIsRtl = isSavedRunsRtl(copy, block, blockIsRtl);
-  const anchorToBottom = isBelowBaseline(dense, block.top, savedLine);
-  const savedBottom = savedLine.top + lh;
-  const maxOverhang = 0.5 * lh;
-
-  const mapY = (sampleY: number, seg: InkLiveSegment) => {
-    const relY = sampleY - block.top;
-    const liveY = anchorToBottom
-      ? seg.line.top + seg.line.height + (relY - savedBottom)
-      : seg.line.top + ((relY - savedLine.top) / lh) * seg.line.height;
-
-    return liveY + block.top;
-  };
-
-  const mapPoint = (
-    sample: InkSample,
-    segIndex: number,
-    dist: number
-  ): InkSample => {
-    const seg = segs[segIndex];
-    const local = clamp(
-      dist - cumStarts[segIndex],
-      -maxOverhang,
-      seg.box.width + maxOverhang
-    );
-    const x = savedIsRtl
-      ? seg.box.left + seg.box.width - local + block.left
-      : seg.box.left + local + block.left;
-
-    return [x, mapY(sample[1], seg), sample[2], sample[3]];
-  };
-
-  const strokes: InkSample[][] = [];
-  let currentStroke: InkSample[] = [];
-  let prevSeg = -1;
-  let prevDist = 0;
-  let prevSample: InkSample | undefined;
-
-  for (const sample of dense) {
-    const u = savedIsRtl
-      ? (runsBox.left + runsBox.width - (sample[0] - block.left)) /
-        runsBox.width
-      : (sample[0] - block.left - runsBox.left) / runsBox.width;
-    const dist = u * totalLiveWidth;
-    const segIndex = segmentOf(dist);
-
-    if (prevSeg !== -1 && segIndex !== prevSeg && prevSample) {
-      const forward = segIndex > prevSeg;
-      const boundary = forward
-        ? cumStarts[prevSeg] + segs[prevSeg].box.width
-        : cumStarts[prevSeg];
-      const span = dist - prevDist;
-      const ratio =
-        span === 0 ? 0.5 : clamp((boundary - prevDist) / span, 0, 1);
-      const lerped = lerpSample(prevSample, sample, ratio);
-      const edgeSample: InkSample = [
-        sample[0],
-        lerped[1],
-        lerped[2],
-        lerped[3],
-      ];
-
-      currentStroke.push(mapPoint(edgeSample, prevSeg, boundary));
-      if (currentStroke.length >= 2) strokes.push(currentStroke);
-
-      const stepDir = forward ? 1 : -1;
-
-      for (let mid = prevSeg + stepDir; mid !== segIndex; mid += stepDir) {
-        const startEdge = forward
-          ? cumStarts[mid]
-          : cumStarts[mid] + segs[mid].box.width;
-        const endEdge = forward
-          ? cumStarts[mid] + segs[mid].box.width
-          : cumStarts[mid];
-
-        strokes.push([
-          mapPoint(edgeSample, mid, startEdge),
-          mapPoint(edgeSample, mid, endEdge),
-        ]);
-      }
-
-      const enterBoundary = forward
-        ? cumStarts[segIndex]
-        : cumStarts[segIndex] + segs[segIndex].box.width;
-
-      currentStroke = [mapPoint(edgeSample, segIndex, enterBoundary)];
+): readonly Segment[] => {
+  const segments: Segment[] = [];
+  for (const run of runs.filter(hasWords).sort((a, b) => a.start - b.start)) {
+    for (let at = run.start; at < run.end;) {
+      const line = now.line(at);
+      const end = Math.min(run.end, line?.end ?? 0);
+      const box = end > at ? now.measure(at, end) : undefined;
+      if (!line || !box) return [];
+      const last = segments.at(-1);
+      const isJoined =
+        last?.line.end === line.end && !now.text.slice(last.end, at).trim();
+      if (isJoined) segments.pop();
+      const whole = (isJoined && unionOf([last.box, box])) || box;
+      segments.push({ box: whole, end, line });
+      at = end;
     }
-
-    currentStroke.push(mapPoint(sample, segIndex, dist));
-    prevSeg = segIndex;
-    prevDist = dist;
-    prevSample = sample;
   }
+  return segments;
+};
+const RTL_LETTER = /[\u0591-\u07FF\uFB1D-\uFDFD\uFE70-\uFEFC]/;
+const LTR_LETTER =
+  /[\p{Nd}A-Za-z\u00C0-\u02B8\u0370-\u058F\u0900-\u1FFF\u2C00-\uD7FF\uF900-\uFAFF]/u;
 
-  if (currentStroke.length >= 2) strokes.push(currentStroke);
-  if (strokes.length === 0) return undefined;
-
-  return { dx: blockDx, dy: blockDy, strokes };
+/** Whether the marked words ran right to left when they were drawn on. */
+const runsRightToLeft = (
+  { direction }: InkMark,
+  { block: { runs }, copy: { text } }: Held
+) => {
+  const words = runs.filter(hasWords).sort((a, b) => a.start - b.start);
+  const [first] = words;
+  const last = words.at(-1) ?? first;
+  const turn = last.left + last.width / 2 - first.left - first.width / 2;
+  if (Math.abs(turn) > 1) return turn < 0;
+  const marked = words.map(({ end, start }) => text.slice(start, end)).join('');
+  const hasRtl = RTL_LETTER.test(marked);
+  return hasRtl === LTR_LETTER.test(marked) ? direction === 'rtl' : hasRtl;
 };
 
-const projectRigidInline = (
+/** Lays an underline, strike or highlight along its words again, cut where they wrap. */
+const reflowFlow = (
   mark: InkMark,
-  copy: InkCopy,
-  block: InkMarkBlock,
-  now: InkLiveBlock,
-  runs: readonly InkMatchedRun[],
-  family: InkShapeFamily
-): InkReflowResult | undefined => {
-  const nonEmptyRuns = runs.filter((run) => run.end > run.start);
-
-  if (nonEmptyRuns.length === 0) return undefined;
-
-  const pairs: Array<
-    Readonly<{
-      liveBox: InkBox;
-      liveLine: InkLine;
-      savedBox: InkBox;
-      savedLine: InkLine;
-    }>
-  > = [];
-  const liveLineTops = new Set<number>();
-
-  for (const run of nonEmptyRuns) {
-    const savedLine = copy.lines[lineOf(copy.lines, run.copyStart)];
-
-    if (!savedLine) return undefined;
-
-    const liveStartLine = now.line(run.start);
-    const liveEndLine = now.line(run.end - 1);
-
-    if (
-      !liveStartLine ||
-      !liveEndLine ||
-      liveStartLine.end !== liveEndLine.end ||
-      Math.abs(liveStartLine.top - liveEndLine.top) > 0.5
-    ) {
-      return undefined;
-    }
-
-    const liveRunBox = now.measure(run.start, run.end);
-
-    if (!liveRunBox) return undefined;
-
-    liveLineTops.add(Math.round(liveStartLine.top));
-    pairs.push({
-      liveBox: liveRunBox,
-      liveLine: liveStartLine,
-      savedBox: {
-        height: savedLine.height,
-        left: run.left,
-        top: savedLine.top,
-        width: run.width,
-      },
-      savedLine,
-    });
-  }
-
-  const savedLineCount = savedRunLineSet(copy, block).size;
-
-  if (liveLineTops.size !== savedLineCount) return undefined;
-
-  const savedBox = unionBoxes(pairs.map((pair) => pair.savedBox));
-  const liveBox = unionBoxes(pairs.map((pair) => pair.liveBox));
-
-  if (!savedBox || !liveBox) return undefined;
-  const savedLh =
-    pairs.reduce((sum, pair) => sum + pair.savedLine.height, 0) / pairs.length;
-  const liveLh =
-    pairs.reduce((sum, pair) => sum + pair.liveLine.height, 0) / pairs.length;
-
-  if (savedLh <= 0 || liveLh <= 0) return undefined;
-
-  const blockDx = now.box.left - block.left;
-  const blockDy = now.box.top - block.top;
-  const translateTol = savedLh / 4;
-
-  const fitsPureTranslate =
-    Math.abs(liveBox.width - savedBox.width) <= translateTol &&
-    Math.abs(liveBox.height - savedBox.height) <= translateTol &&
-    pairs.every(({ liveBox: liveRun, savedBox: savedRun }) => {
-      const savedRelLeft = savedRun.left - savedBox.left;
-      const savedRelTop = savedRun.top - savedBox.top;
-      const liveRelLeft = liveRun.left - liveBox.left;
-      const liveRelTop = liveRun.top - liveBox.top;
-
-      return (
-        Math.abs(liveRelLeft - savedRelLeft) <= translateTol &&
-        Math.abs(liveRelTop - savedRelTop) <= translateTol &&
-        Math.abs(liveRun.width - savedRun.width) <= translateTol &&
-        Math.abs(liveRun.height - savedRun.height) <= translateTol
-      );
-    });
-
-  if (fitsPureTranslate) {
-    return {
-      dx: blockDx + (liveBox.left - savedBox.left),
-      dy: blockDy + (liveBox.top - savedBox.top),
-    };
-  }
-
+  held: Held,
+  runs: readonly InkMatchedRun[]
+): InkPlacement | undefined => {
+  const { block, copy, now } = held;
+  const segments = segmentsOf(now, runs);
+  const saved = savedBox(copy, block.runs);
+  if (segments.length === 0 || !saved || isEmpty(saved)) return undefined;
+  const line = savedLine(copy, block.runs[0].start);
+  const [first] = segments;
+  const slack = line.height / 8;
   if (
-    family === 'rigid' &&
-    savedLineCount === 1 &&
-    pairs.length === 1 &&
-    savedBox.width > 0 &&
-    Math.abs(liveLh - savedLh) <= savedLh / 8
+    segments.length === 1 &&
+    Math.abs(first.box.width - saved.width) <= slack &&
+    Math.abs(first.line.height - line.height) <= slack
   ) {
-    const widthRatio = liveBox.width / savedBox.width;
-
-    if (widthRatio >= 0.5 && widthRatio <= 1.8) {
-      return {
-        dx:
-          blockDx +
-          (liveBox.left +
-            liveBox.width / 2 -
-            (savedBox.left + savedBox.width / 2)),
-        dy: blockDy + (liveBox.top - savedBox.top),
-      };
+    const [dx, dy] = [
+      first.box.left - saved.left,
+      first.line.top - line.top,
+    ] as const;
+    return wordShift(held, dx, dy, line.height);
+  }
+  const total = segments.reduce((sum, { box }) => sum + box.width, 0);
+  const isRtl = runsRightToLeft(mark, held);
+  const { bottom, top } = boundsOf([mark.samples]);
+  const isUnder =
+    (top + bottom) / 2 - block.top >= line.top + 0.65 * line.height;
+  /** How far along the words a sample is, in live pixels. */
+  const alongOf = ([x]: InkSample) => {
+    const inset = x - block.left - saved.left;
+    return ((isRtl ? saved.width - inset : inset) / saved.width) * total;
+  };
+  const samples = densify(mark.samples, 1);
+  const strokes: InkSample[][] = [];
+  let from = 0;
+  for (const [index, { box, line: live }] of segments.entries()) {
+    const start = from;
+    from += box.width;
+    const low = index === 0 ? -FAR : start;
+    const high = index === segments.length - 1 ? FAR : from;
+    let isOpen = false;
+    for (const sample of samples) {
+      const along = alongOf(sample);
+      const isHere = along >= low && along <= high;
+      if (isHere && !isOpen) strokes.push([]);
+      isOpen = isHere;
+      if (!isHere) continue;
+      const [, y, pressure, time] = sample;
+      const over = line.height / 2;
+      const across = clamp(along - start, -over, box.width + over);
+      const below = y - block.top - line.top;
+      const liveBelow = isUnder
+        ? live.height + below - line.height
+        : (below / line.height) * live.height;
+      strokes
+        .at(-1)
+        ?.push([
+          block.left + box.left + (isRtl ? box.width - across : across),
+          block.top + live.top + liveBelow,
+          pressure,
+          time,
+        ]);
     }
   }
+  const drawn = strokes.filter((stroke) => stroke.length > 1);
+  return drawn.length > 0 ? { ...blockShift(held), strokes: drawn } : undefined;
+};
+const countLines = (lines: ReadonlyArray<Pick<InkBox, 'top'>>) =>
+  new Set(lines.map(({ top }) => Math.round(top))).size;
 
+/** Moves a circle, arrow or note with its words when they still stand as they did, or grew with their font. */
+const reflowRigid = (
+  mark: InkMark,
+  held: Held,
+  runs: readonly InkMatchedRun[]
+): InkPlacement | undefined => {
+  const { block, copy, now } = held;
+  const words = runs.filter(hasWords);
+  const pairs = words.flatMap(({ copyStart, end, left, start, width }) => {
+    const was: InkBox = { ...savedLine(copy, copyStart), left, width };
+    const line = now.line(start);
+    const is = now.measure(start, end);
+    return line && is && line.end >= end ? [{ is, line, was }] : [];
+  });
+  const lines = pairs.map(({ line }) => line);
+  const saved = unionOf(pairs.map(({ was }) => was));
+  const live = unionOf(pairs.map(({ is }) => is));
+  if (
+    !saved ||
+    !live ||
+    pairs.length < words.length ||
+    countLines(lines) !== countLines(pairs.map(({ was }) => was))
+  ) {
+    return undefined;
+  }
+  const lineHeight = averageHeight(pairs.map(({ was }) => was));
+  const scale = averageHeight(lines) / lineHeight;
+  /** Whether each word sits inside the group as it did, after the group was scaled. */
+  const isSame = (sx: number, sy: number, slack: number) =>
+    pairs.every(({ is, was }) =>
+      [
+        is.left - live.left - (was.left - saved.left) * sx,
+        is.top - live.top - (was.top - saved.top) * sy,
+        is.width - was.width * sx,
+        is.height - was.height * sy,
+      ].every((off) => Math.abs(off) <= slack)
+    );
+  const [dx, dy] = [live.left - saved.left, live.top - saved.top];
+  const [sx, sy] = [live.width / saved.width, live.height / saved.height];
+  if (isSame(1, 1, lineHeight / 4)) return wordShift(held, dx, dy, lineHeight);
+  if (Math.abs(scale - 1) <= 1 / 8) {
+    // An arrow or a note on one phrase stays over its middle when a word in it is respelled.
+    const isRespelled =
+      classifyInkMark(mark, copy, block) === 'rigid' &&
+      pairs.length === 1 &&
+      sx >= 0.5 &&
+      sx <= 1.8;
+    const grown = (live.width - saved.width) / 2;
+    return isRespelled
+      ? wordShift(held, dx + grown, dy, lineHeight)
+      : undefined;
+  }
   if (
     mark.blocks.length !== 1 ||
-    savedBox.width <= 0 ||
-    savedBox.height <= 0 ||
-    liveBox.width <= 0 ||
-    liveBox.height <= 0
+    !(scale >= 0.25 && scale <= 4) ||
+    !(Math.max(sx / sy, sy / sx) <= 1.8) ||
+    Math.abs(sx - scale) > 0.6 * scale ||
+    Math.abs(sy - scale) > 0.45 * scale ||
+    !isSame(sx, sy, (Math.max(scale, 1) * lineHeight) / 3)
   ) {
     return undefined;
   }
+  const strokes = [
+    mapSamples(mark.samples, ([x, y]) => [
+      block.left + live.left + (x - block.left - saved.left) * sx,
+      block.top + live.top + (y - block.top - saved.top) * sy,
+    ]),
+  ];
+  return { ...blockShift(held), strokes };
+};
 
-  if (Math.abs(liveLh - savedLh) <= savedLh / 8) return undefined;
+/** Media that changed its size takes the ink on it along. */
+const reflowMedia = (mark: InkMark, held: Held): InkPlacement | undefined => {
+  const { block, copy, now } = held;
+  const { box, voids } = now;
+  if (copy.voids && voids && copy.voids !== voids) return undefined;
+  const isSame =
+    Math.abs(box.width - copy.width) <= 0.5 &&
+    Math.abs(box.height - copy.height) <= 0.5;
+  if (isSame) return blockShift(held);
+  const strokes = [
+    mapSamples(mark.samples, ([x, y]) => [
+      box.left + ((x - block.left) * box.width) / copy.width,
+      box.top + ((y - block.top) * box.height) / copy.height,
+    ]),
+  ];
+  return { dx: 0, dy: 0, strokes };
+};
 
-  const lineScale = liveLh / savedLh;
-
-  if (lineScale < 0.25 || lineScale > 4) return undefined;
-
-  const sx = liveBox.width / savedBox.width;
-  const sy = liveBox.height / savedBox.height;
-
-  if (
-    sx < 0.25 ||
-    sx > 4 ||
-    sy < 0.25 ||
-    sy > 4 ||
-    Math.max(sx / sy, sy / sx) > 1.8 ||
-    Math.abs(sx - lineScale) / lineScale > 0.6 ||
-    Math.abs(sy - lineScale) / lineScale > 0.45
-  ) {
-    return undefined;
+/**
+ * Where a mark goes on one block, or nothing when its words no longer hold it:
+ * a circle whose words wrapped apart is never bent or cut to fit them.
+ */
+const placeOnBlock = (mark: InkMark, held: Held): InkPlacement | undefined => {
+  const { block, copy, now } = held;
+  if (isMedia(copy)) return reflowMedia(mark, held);
+  const runs = matchRuns(copy, block, now);
+  if (!runs) return undefined;
+  if (runs.some(hasWords)) {
+    const isFlow = classifyInkMark(mark, copy, block) === 'flow';
+    return (isFlow ? reflowFlow : reflowRigid)(mark, held, runs);
   }
-
-  const zoomTol = Math.max(savedLh, liveLh) / 3;
-  const fitsFontZoom = pairs.every(
-    ({ liveBox: liveRun, savedBox: savedRun }) => {
-      if (savedRun.width <= 0 || liveRun.width <= 0) return false;
-
-      const runScaleX = liveRun.width / savedRun.width;
-
-      if (
-        Math.abs(runScaleX - sx) / sx > 0.25 ||
-        Math.abs(runScaleX - lineScale) / lineScale > 0.6
-      ) {
-        return false;
-      }
-
-      const expectedRelLeft = (savedRun.left - savedBox.left) * sx;
-      const expectedRelTop = (savedRun.top - savedBox.top) * sy;
-      const expectedWidth = savedRun.width * sx;
-      const expectedHeight = savedRun.height * sy;
-      const liveRelLeft = liveRun.left - liveBox.left;
-      const liveRelTop = liveRun.top - liveBox.top;
-
-      return (
-        Math.abs(liveRelLeft - expectedRelLeft) <= zoomTol &&
-        Math.abs(liveRelTop - expectedRelTop) <= zoomTol &&
-        Math.abs(liveRun.width - expectedWidth) <= zoomTol &&
-        Math.abs(liveRun.height - expectedHeight) <= zoomTol
-      );
-    }
-  );
-
-  if (!fitsFontZoom) return undefined;
-
-  const scaled: InkSample[] = mark.samples.map(([x, y, p, t]) => [
-    liveBox.left + (x - block.left - savedBox.left) * sx + block.left,
-    liveBox.top + (y - block.top - savedBox.top) * sy + block.top,
-    p,
-    t,
-  ]);
-
-  return { dx: blockDx, dy: blockDy, strokes: [scaled] };
+  const [caret] = runs;
+  if (!caret) return blockShift(held);
+  const gap = now.measure(...gapAround(now.text, caret.start));
+  const { height, top } = savedLine(copy, caret.copyStart);
+  if (!gap) return undefined;
+  const dx = gap.left + gap.width / 2 - caret.left - caret.width / 2;
+  const dy = gap.top + gap.height / 2 - top - height / 2;
+  const slack = Math.max(gap.width / 2, height / 8);
+  return wordShift(held, dx, dy, height, slack);
 };
 
-export const reflowInlineMark = ({
-  block,
-  copy,
-  mark,
-  now,
-  runs,
-}: Readonly<{
-  block: InkMarkBlock;
-  copy: InkCopy;
-  mark: InkMark;
-  now: InkLiveBlock;
-  runs: readonly InkMatchedRun[];
-}>): InkReflowResult | undefined => {
-  const family = classifyInkMark(mark, copy, block);
-
-  if (family === 'flow') return projectFlow(mark, copy, block, now, runs);
-
-  return projectRigidInline(mark, copy, block, now, runs, family);
-};
-
-export const reflowMarginMark = ({
-  anchors,
-  blocks,
-  marginDx,
-  mark,
-}: Readonly<{
-  anchors: readonly InkMarginAnchor[];
-  blocks: ReadonlyArray<
-    Readonly<{ block: InkMarkBlock; copy: InkCopy; now: InkLiveBlock }>
-  >;
-  marginDx: number;
-  mark: InkMark;
-}>): InkReflowResult => {
-  const [{ block, copy, now }] = blocks;
-  const [anchor] = anchors;
-  const { samples } = mark;
-  const tryVerticalSpan = (
-    subset: ReadonlyArray<(typeof blocks)[number]>,
-    subsetAnchors: readonly InkMarginAnchor[],
-    singleBlock: boolean
-  ): InkReflowResult | undefined => {
-    const avgLh = avgLineHeightOf(subset.flatMap((b) => b.copy.lines));
-
-    if (!isVerticalSpanStroke(samples, avgLh)) return undefined;
-
-    const [{ block: firstBlock, now: firstNow }] = subset;
-    const blockTop = singleBlock ? firstBlock.top : 0;
-    const blockDy = singleBlock ? firstNow.box.top - firstBlock.top : 0;
-    let savedTop = Number.POSITIVE_INFINITY;
-    let savedBottom = Number.NEGATIVE_INFINITY;
-    let liveTop = Number.POSITIVE_INFINITY;
-    let liveBottom = Number.NEGATIVE_INFINITY;
-
-    for (let i = 0; i < subset.length; i += 1) {
-      const b = subset[i];
-      const a = subsetAnchors[i];
-
-      if (
-        !a ||
-        b.copy.lines.length === 0 ||
-        a.liveStart === undefined ||
-        a.liveEnd === undefined
-      ) {
-        continue;
-      }
-      const fromSaved = b.copy.lines[a.fromLine];
-      const toSaved = b.copy.lines[a.toLine];
-      const firstLive = b.now.line(a.liveStart);
-      const lastLive = b.now.line(Math.max(a.liveStart, a.liveEnd - 1));
-
-      if (!fromSaved || !toSaved || !firstLive || !lastLive) continue;
-      const savedBase = singleBlock ? 0 : b.block.top;
-      const liveBase = singleBlock ? 0 : b.now.box.top;
-
-      savedTop = Math.min(savedTop, savedBase + fromSaved.top);
-      savedBottom = Math.max(
-        savedBottom,
-        savedBase + toSaved.top + toSaved.height
-      );
-      liveTop = Math.min(liveTop, liveBase + firstLive.top);
-      liveBottom = Math.max(
-        liveBottom,
-        liveBase + lastLive.top + lastLive.height
-      );
-    }
-
-    if (Number.isFinite(savedTop) && Number.isFinite(liveTop)) {
-      return stretchVerticalSpan(
-        samples,
-        savedTop,
-        savedBottom,
-        liveTop,
-        liveBottom,
-        avgLh || 1,
-        marginDx,
-        blockTop,
-        blockDy
-      );
-    }
-
-    return singleBlock ? { dx: marginDx, dy: blockDy } : undefined;
+/** The shift that keeps a mark over the first line of its first words. */
+const pinToWords = ({ direction }: InkMark, held: Held): Shift => {
+  const { block, copy, now } = held;
+  const run = matchRuns(copy, block, now)?.find(hasWords);
+  const line = run && now.line(run.start);
+  const live = line && now.measure(run.start, Math.min(run.end, line.end));
+  const { dx, dy } = blockShift(held);
+  if (!live) return { dx, dy };
+  const grown = direction === 'rtl' ? live.width - run.width : 0;
+  return {
+    dx: dx + live.left + grown - run.left,
+    dy: dy + live.top - savedLine(copy, run.copyStart).top,
   };
-
-  if (blocks.length > 1) {
-    const multi = tryVerticalSpan(blocks, anchors, false);
-
-    if (multi) return multi;
-  }
-
-  const single = tryVerticalSpan([blocks[0]], [anchor], true);
-
-  if (single) return single;
-
-  const blockDy = now.box.top - block.top;
-  const anchorStart = anchor.liveAnchorStart ?? anchor.liveStart;
-  const anchorEnd = anchor.liveAnchorEnd ?? anchor.liveEnd;
-
-  if (anchorStart !== undefined && copy.lines.length > 0) {
-    const useLineEnd =
-      (mark.margin?.side === 'right') !== (mark.direction === 'rtl');
-    const offset =
-      useLineEnd && anchorEnd !== undefined && anchorEnd > anchorStart
-        ? anchorEnd - 1
-        : anchorStart;
-    const liveLine = now.line(offset);
-    const savedLine =
-      copy.lines[anchor.anchorLine] ?? copy.lines[anchor.fromLine];
-
-    if (liveLine && savedLine) {
-      return {
-        dx: marginDx,
-        dy: blockDy + (liveLine.top - savedLine.top),
-      };
-    }
-  }
-
-  return { dx: marginDx, dy: blockDy };
 };
 
-export const reflowMixedTextVoidMark = ({
-  blocks,
+/** Moves a margin note with its nearest line, and stretches a line drawn down the margin. */
+const reflowMargin = (
+  mark: InkMark,
+  blocks: readonly Held[],
+  lineHeight: number
+): InkPlacement => {
+  const isRight = mark.margin?.side === 'right';
+  const edgeOf = (boxes: readonly InkBox[]) =>
+    unionOf(boxes)?.[isRight ? 'right' : 'left'] ?? 0;
+  const dx =
+    edgeOf(blocks.map(({ now }) => now.box)) -
+    edgeOf(blocks.map(({ block, copy }) => ({ ...copy, ...block })));
+  const matches = blocks.map((each) => ({
+    ...each,
+    match: matchMargin(each.copy, each.block, mark, each.now),
+  }));
+  const spans = matches.flatMap(({ block, copy, match, now }) => {
+    const { from, span, to } = match;
+    const first = span && now.line(span[0]);
+    const last = span && now.line(Math.max(span[0], span[1] - 1));
+    if (!first || !last) return [];
+    const box = unionOf([first, last]) ?? first;
+    const was = unionOf([copy.lines[from], copy.lines[to]]) ?? copy.lines[from];
+    return [
+      {
+        is: { ...box, top: now.box.top + box.top },
+        was: { ...was, top: block.top + was.top },
+      },
+    ];
+  });
+  const live = unionOf(spans.map(({ is }) => is));
+  const saved = unionOf(spans.map(({ was }) => was));
+  if (live && saved && isSpan(mark, lineHeight)) {
+    const scale = live.height / saved.height;
+    const isStretched =
+      Math.abs(live.height - saved.height) > lineHeight / 8 &&
+      scale >= 0.35 &&
+      scale <= 4;
+    const strokes = [
+      mapSamples(mark.samples, ([x, y]) => [
+        x,
+        y + (scale - 1) * clamp(y - saved.top, 0, saved.height),
+      ]),
+    ];
+    return { dx, dy: live.top - saved.top, ...(isStretched && { strokes }) };
+  }
+  const [{ copy, match, now }] = matches;
+  const words = match.line ?? match.span;
+  const isAtEnd = isRight !== (mark.direction === 'rtl');
+  const line =
+    words && now.line(isAtEnd ? Math.max(words[0], words[1] - 1) : words[0]);
+  const { dy } = blockShift(matches[0]);
+  const wasTop = copy.lines[match.anchor]?.top ?? 0;
+  return { dx, dy: dy + (line ? line.top - wasTop : 0) };
+};
+
+/** Paint starts this far inside the ink layer. */
+const LAYER_INSET = 4;
+
+/** Moves a mark sideways until it is inside some bounds. A wider one starts at their left edge. */
+const keepInside = (
+  { brush, samples }: InkMark,
+  placement: InkPlacement,
+  min: number,
+  max: number
+): InkPlacement => {
+  const strokes = placement.strokes ?? [samples];
+  const { left, right } = boundsOf(strokes, brush.size / 2);
+  const over = Math.max(0, right + placement.dx - max);
+  const under = Math.max(0, min - left - placement.dx + over);
+  return { ...placement, dx: placement.dx - over + under };
+};
+
+/**
+ * Where a mark is painted now, or null when one of its blocks has no box.
+ * `layer` holds the left and right edge of what margin notes must stay inside.
+ */
+export const placeMark = ({
+  copies,
+  layer = { left: -FAR, right: FAR },
+  live,
   mark,
 }: Readonly<{
-  blocks: ReadonlyArray<
-    Readonly<{
-      block: InkMarkBlock;
-      copy: InkCopy;
-      now: InkLiveBlock;
-      runs: readonly InkMatchedRun[];
-    }>
-  >;
+  copies: readonly InkCopy[];
+  layer?: Readonly<{ left: number; right: number }>;
+  live: ReadonlyArray<InkLiveBlock | null>;
   mark: InkMark;
-}>): InkReflowResult => {
-  const mappers = blocks.map(({ block, copy, now, runs }) => {
-    const savedBox = {
-      height: Math.max(1, copy.height),
-      left: block.left,
-      top: block.top,
-      width: Math.max(1, copy.width),
-    };
-
-    if (copy.lines.length === 0) {
-      const sx = now.box.width / savedBox.width;
-      const sy = now.box.height / savedBox.height;
-
-      return {
-        map: (x: number, y: number): readonly [number, number] => [
-          now.box.left + (x - block.left) * sx,
-          now.box.top + (y - block.top) * sy,
-        ],
-        savedBox,
-      };
-    }
-
-    const { dx, dy } = primaryRunAnchorDelta(
-      runs,
-      copy,
-      block,
-      now,
-      mark.direction,
-      false
-    ) ?? {
-      dx: now.box.left - block.left,
-      dy: now.box.top - block.top,
-    };
-
-    return {
-      map: (x: number, y: number): readonly [number, number] => [
-        x + dx,
-        y + dy,
-      ],
-      savedBox,
-    };
+}>): InkPlacement | null => {
+  const blocks = mark.blocks.flatMap((block, index): Held[] => {
+    const now = live[index];
+    const copy = copies[index];
+    // Ink on media keeps its place by the size of both boxes.
+    const hasSize = isMedia(copy) && !mark.margin;
+    return !now || (hasSize && (isEmpty(now.box) || isEmpty(copy)))
+      ? []
+      : [{ block, copy, now }];
   });
-
-  const mapped: InkSample[] = mark.samples.map(([x, y, p, t]) => {
-    let sumX = 0;
-    let sumY = 0;
-    let sumW = 0;
-
-    for (const { map, savedBox } of mappers) {
-      const w = 1 / (sqDistToBox(x, y, savedBox) + 1);
-      const [nx, ny] = map(x, y);
-
-      sumX += w * nx;
-      sumY += w * ny;
-      sumW += w;
-    }
-
-    return [sumW > 0 ? sumX / sumW : x, sumW > 0 ? sumY / sumW : y, p, t];
-  });
-
-  return { dx: 0, dy: 0, strokes: [mapped] };
+  if (blocks.length < mark.blocks.length) return null;
+  const [min, max] = [layer.left + LAYER_INSET, layer.right - LAYER_INSET];
+  const lineHeight = averageHeight(blocks.flatMap(({ copy }) => copy.lines));
+  if (mark.margin) {
+    const placement = reflowMargin(mark, blocks, lineHeight);
+    return max > min ? keepInside(mark, placement, min, max) : placement;
+  }
+  const slack = Math.max(1, lineHeight / 8);
+  const [first, ...others] = blocks.map((each) => placeOnBlock(mark, each));
+  const isTogether = others.every(
+    (each) =>
+      first &&
+      each &&
+      !(each.strokes ?? first.strokes) &&
+      Math.abs(each.dx - first.dx) <= slack &&
+      Math.abs(each.dy - first.dy) <= slack
+  );
+  if (first && isTogether) return first;
+  // Out of place, it stays whole where its first words are.
+  const { box } = blocks[0].now;
+  const pinned = { ...pinToWords(mark, blocks[0]), drifted: true as const };
+  return keepInside(mark, pinned, min, Math.min(max, box.left + box.width));
 };

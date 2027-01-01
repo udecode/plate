@@ -41,6 +41,7 @@ import {
   widthOf,
 } from 'platejs';
 import { AuthoredPlugin, authoredChanges } from 'platejs/authored';
+import { InkPlugin, inkSetHidden, inkSetTool } from 'platejs/ink/react';
 import {
   type DeckJsonNode,
   type DeckSlide,
@@ -51,7 +52,6 @@ import {
   projectDeck,
   selectDeckSlideRootIndices,
 } from 'platejs/labs/deck';
-import { InkPlugin, inkSetHidden, inkSetTool } from 'platejs/labs/ink/react';
 import { useEditorSelector, useOptionalEditor } from 'platejs/react';
 import * as React from 'react';
 

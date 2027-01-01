@@ -3,7 +3,7 @@
 import type { FileUIPart, UIMessage } from 'ai';
 import { type Editor, hasPlugin } from 'platejs';
 import type { AIActivity, EditorAI } from 'platejs/ai';
-import { InkPlugin, inkMark } from 'platejs/labs/ink';
+import { InkPlugin, inkMark } from 'platejs/ink';
 import * as React from 'react';
 
 /** One ink review request delivered from `InkDock` into `AgentChat`. */

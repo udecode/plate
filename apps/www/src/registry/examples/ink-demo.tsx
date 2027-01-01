@@ -8,7 +8,8 @@ import {
   SettingsIcon,
 } from 'lucide-react';
 import { CommentsPlugin } from 'platejs/comments/react';
-import { InkPlugin } from 'platejs/labs/ink/react';
+import { InkAIPlugin } from 'platejs/ink/ai';
+import { InkPlugin } from 'platejs/ink/react';
 import {
   createEditor,
   EditorRoot,
@@ -74,6 +75,7 @@ const createInkDemoPlugins = (comments: SavedInkDemoState['comments']) => [
   ...DiscussionKit,
   CommentsPlugin.configure({ initialState: { initialComments: comments } }),
   ...InkKit,
+  InkAIPlugin,
 ];
 
 const buildInkDemoEditor = (state: SavedInkDemoState, userId: string) =>

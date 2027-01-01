@@ -20,7 +20,7 @@ import {
   authoredReviewOf,
   projectAuthoredDocument,
 } from 'platejs/authored';
-import { boardShapes } from 'platejs/labs/board';
+import { boardShapes } from 'platejs/board';
 import {
   LIVE_BLOCK_COMPUTED_FUNCTIONS,
   mergeLiveBlockState,

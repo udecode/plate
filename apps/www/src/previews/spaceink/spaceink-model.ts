@@ -23,8 +23,12 @@ import {
   type InkStroke,
   inkMarks,
   inkRemove,
-} from 'platejs/labs/ink';
-import { inkAddAnchoredMark, inkMeasureAnchor } from 'platejs/labs/ink/react';
+} from 'platejs/ink';
+
+import {
+  inkAddAnchoredMark,
+  inkMeasureAnchor,
+} from '@/registry/lib/ink-anchored-mark';
 
 import * as D from './spaceink-data';
 

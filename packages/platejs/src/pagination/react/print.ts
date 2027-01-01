@@ -5,6 +5,7 @@ import { flushSync } from 'react-dom';
 import { provide } from '../../core';
 import { type MountedHost, viewFacet } from '../../core/mounted';
 import { onPaper, required } from '../../dom/layout';
+import { announcePaperCopy } from '../../dom/paper-copy';
 import { DESK, deskOf, FURNITURE, printers } from './desk';
 import { rowsOf, shellOf } from './measure';
 import type { Paged } from './paged';
@@ -200,6 +201,7 @@ export const pagedPrint = () =>
     const mounted = view as MountedHost<HTMLElement>;
     const { host } = mounted;
     if (printers.has(host)) return undefined;
+    const page = required(host.ownerDocument.defaultView);
     let remove: (() => void) | null = null;
     const life = new AbortController();
     const end = () => {
@@ -207,7 +209,7 @@ export const pagedPrint = () =>
       remove = null;
     };
     printers.add(host);
-    onPaper(required(host.ownerDocument.defaultView), life.signal, (isOn) => {
+    onPaper(page, life.signal, (isOn) => {
       end();
       const desk = deskOf(host);
       if (!isOn || !desk?.paged) return;
@@ -216,11 +218,13 @@ export const pagedPrint = () =>
       desk.paged.reread();
       desk.isPrinted = true;
       flushSync(() => desk.look());
+      announcePaperCopy(page, true);
       const free = paper(mounted, desk.paged);
       remove = () => {
         free();
         desk.isPrinted = false;
         flushSync(() => desk.look());
+        announcePaperCopy(page, false);
         // The text is not drawn while the page has the styles of paper, and what is not drawn loses the focus.
         if (
           isFocused &&

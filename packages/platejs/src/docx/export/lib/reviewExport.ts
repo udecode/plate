@@ -6,6 +6,7 @@ import {
   isElementNode,
   isTextNode,
   type Json,
+  type Mapping,
   type NodeJSON,
   type Slice,
   type Span,
@@ -651,6 +652,8 @@ export const projectExportDocument = (
   comments: readonly DocxComment[];
   diagnostics: readonly DocxDiagnostic[];
   document: DocumentJSON;
+  /** Where the text of the editor is in the document that its suggestions change. */
+  fromBase?: (target: Span) => Mapping;
   hasLiveProposals: boolean;
   proposals: readonly DocxReviewProposalRecord[];
   stored: DocumentJSON;
@@ -693,6 +696,7 @@ export const projectExportDocument = (
         comments: projectedComments,
         diagnostics: [],
         document,
+        ...(proposedProj && { fromBase: proposedProj.fromBase }),
         hasLiveProposals,
         proposals,
         stored,
@@ -813,6 +817,9 @@ export const projectExportDocument = (
     diagnostics:
       pendingLedger || storedProps.length > 0 ? LOSSY_PROJECTION_DIAGS : [],
     document,
+    ...(projection === 'proposed' &&
+      proposedProj &&
+      storedProps.length === 0 && { fromBase: proposedProj.fromBase }),
     hasLiveProposals: pendingLedger,
     proposals: [],
     stored,

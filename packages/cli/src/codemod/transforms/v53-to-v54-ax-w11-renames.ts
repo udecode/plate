@@ -124,15 +124,12 @@ const AX_W11_BASE_PLUGIN_TARGETS: Readonly<Record<string, readonly string[]>> =
   };
 
 const AX_W11_BASE_PLUGIN_TARGET_MODULES: Readonly<Record<string, string>> = {
-  'platejs/board': 'platejs/labs/board',
-  'platejs/board/react': 'platejs/labs/board/react',
   'platejs/callout': 'platejs',
   'platejs/column': 'platejs',
   'platejs/date': 'platejs',
   'platejs/details': 'platejs',
   'platejs/find': 'platejs',
   'platejs/footnote': 'platejs',
-  'platejs/ink': 'platejs/labs/ink',
   'platejs/lint': 'platejs/labs/lint',
   'platejs/markdown/live': 'platejs/markdown',
   'platejs/math': 'platejs',

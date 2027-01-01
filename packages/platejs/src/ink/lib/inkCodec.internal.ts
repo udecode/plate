@@ -1,780 +1,368 @@
-import {
-  type Json,
-  type Props,
-  recordPatch,
-  recordSet,
-  type Transaction,
-} from '../../core';
-import { nanoid } from '../../core/nanoid';
+import type { Props } from '../../core';
 import type {
   InkBrush,
+  InkBrushStyle,
   InkCopy,
-  InkDirection,
-  InkLine,
   InkMargin,
   InkMark,
   InkMarkInput,
   InkRun,
   InkSample,
 } from '../types';
-import { isInkBrushStyle } from './inkBrushStyle.internal';
-import { INK_VOID } from './inkDiff.internal';
-import {
-  COPIES,
-  MARKS,
-  copiesOf,
-  docValueOf,
-  getValueRecords,
-  readRecord,
-  type RecordSetVersion,
-  type SavedRecord,
-} from './inkRecords.internal';
-import { inkDecodeWork } from './inkWork.internal';
-
-export type InkEncodedMark = Readonly<{
-  copies: ReadonlyArray<Readonly<{ id: string; record: SavedRecord }>>;
-  mark: SavedRecord;
-}>;
-
-type InkBlockInput = InkMarkInput['blocks'][number];
+import { FAR } from './inkGeometry.internal';
+import { digest, INK_VOID } from './inkText.internal';
 
 class InkRefusalError extends TypeError {
   override name = 'InkRefusalError';
 }
-
-export const isInkRefusal = (error: unknown) =>
-  error instanceof InkRefusalError;
-
 const refuse = (message: string): never => {
   throw new InkRefusalError(`Ink mark refused: ${message}.`);
 };
-
-export const readSaved = <T>(read: () => T): T | undefined => {
+/** Reading a record that `add` did not write gives nothing, so nobody sees why. */
+const unreadable = () => refuse('a record must be what add writes');
+export const orUndefined = <T>(read: () => T): T | undefined => {
   try {
     return read();
   } catch (error) {
-    if (isInkRefusal(error)) return undefined;
+    if (error instanceof InkRefusalError) return undefined;
     throw error;
   }
 };
-
-const frozen = <T extends object>(value: T): T => {
-  for (const field of Object.values(value)) {
-    if (typeof field === 'object' && field !== null) frozen(field);
-  }
-
-  return Object.freeze(value);
-};
-
-const sameFields = (encoded: SavedRecord, saved: SavedRecord) =>
-  Object.entries(encoded).every(([key, value]) => value === saved[key]);
-
-// cyrb53's mixing (public domain, bryc).
-export const digest = (text: string) => {
-  let h1 = 0xde_ad_be_ef;
-  let h2 = 0x41_c6_ce_57;
-
-  for (let at = 0; at < text.length; at++) {
-    const code = text.charCodeAt(at);
-
-    h1 = Math.imul(h1 ^ code, 2_654_435_761);
-    h2 = Math.imul(h2 ^ code, 1_597_334_677);
-  }
-  h1 = Math.imul(h1 ^ (h1 >>> 16), 2_246_822_507);
-  h1 ^= Math.imul(h2 ^ (h2 >>> 13), 3_266_489_909);
-  h2 = Math.imul(h2 ^ (h2 >>> 16), 2_246_822_507);
-  h2 ^= Math.imul(h1 ^ (h1 >>> 13), 3_266_489_909);
-
-  return (
-    (h2 >>> 0).toString(16).padStart(8, '0') +
-    (h1 >>> 0).toString(16).padStart(8, '0')
-  );
-};
-
-const SAFE_ZIGZAG_REACH = Number.MAX_SAFE_INTEGER / 4;
-
-const gridValue = (value: number, steps: number) => {
-  const grid = Math.round(value * steps);
-
-  if (Math.abs(grid) > SAFE_ZIGZAG_REACH) refuse('a sample lies too far out');
-
-  return grid === 0 ? 0 : grid;
-};
-
-const onGrid = (value: number, steps: number) =>
-  gridValue(value, steps) / steps;
-
-export const roundPixel = (value: number) => onGrid(value, 100);
-
-export const roundSample = ([x, y, pressure, time]: InkSample): InkSample => [
-  roundPixel(x),
-  roundPixel(y),
-  onGrid(pressure, 1000),
-  onGrid(time, 1),
-];
-
-const GRID_STEPS = [100, 100, 1000, 1];
-const ALPHABET =
-  'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-const VALUES = new Map(ALPHABET.split('').map((char, value) => [char, value]));
-
-const toUnpaddedBase64 = (bytes: readonly number[]) => {
-  let text = '';
-
-  for (let at = 0; at < bytes.length; at += 3) {
-    const chunk =
-      (bytes[at] << 16) | ((bytes[at + 1] ?? 0) << 8) | (bytes[at + 2] ?? 0);
-    const chars = Math.min(4, Math.ceil(((bytes.length - at) * 4) / 3));
-
-    for (let char = 0; char < chars; char++) {
-      text += ALPHABET[(chunk >> (18 - 6 * char)) & 63];
-    }
-  }
-
-  return text;
-};
-
-const fromUnpaddedBase64 = (text: string) => {
-  const bytes: number[] = [];
-  let held = 0;
-  let bits = 0;
-
-  for (const char of text) {
-    const value =
-      VALUES.get(char) ?? refuse('points must be base64 without = padding');
-
-    held = (held << 6) | value;
-    bits += 6;
-    if (bits >= 8) {
-      bits -= 8;
-      bytes.push(held >> bits);
-      held &= (1 << bits) - 1;
-    }
-  }
-
-  // An unpadded base64 tail has zero, two or four unused zero bits.
-  if (bits === 6 || held !== 0) refuse('points must be what add writes');
-  return bytes;
-};
-
-const writeVarint = (bytes: number[], value: number) => {
-  let rest = value;
-
-  while (rest >= 0x80) {
-    bytes.push((rest % 0x80) | 0x80);
-    rest = Math.floor(rest / 0x80);
-  }
-  bytes.push(rest);
-};
-
-const decodePoints = (text: string): InkSample[] => {
-  const bytes = fromUnpaddedBase64(text);
-  let at = 0;
-  const readVarint = () => {
-    let value = 0;
-    let scale = 1;
-
-    for (;;) {
-      const byte = bytes[at] ?? refuse('points end inside a sample');
-
-      at += 1;
-      value += (byte & 0x7f) * scale;
-      if (byte < 0x80) {
-        if (byte === 0 && scale !== 1) refuse('points must be what add writes');
-        break;
-      }
-      scale *= 0x80;
-    }
-
-    return Number.isSafeInteger(value)
-      ? value
-      : refuse('a points number is too large');
-  };
-  const count = readVarint();
-
-  if (count > bytes.length / 4) {
-    refuse('points name more samples than their bytes hold');
-  }
-
-  const samples = new Array<InkSample>(count);
-  const grid = [0, 0, 0, 0];
-
-  for (let i = 0; i < count; i++) {
-    const time = grid[3];
-    for (let k = 0; k < 4; k++) {
-      const n = readVarint();
-      grid[k] += n % 2 === 0 ? n / 2 : -(n + 1) / 2;
-      if (Math.abs(grid[k]) > SAFE_ZIGZAG_REACH) {
-        refuse('a sample lies too far out');
-      }
-    }
-    if (grid[2] < 0 || grid[2] > 1000) refuse('a pressure runs from 0 to 1');
-    if (grid[3] < time) refuse("a sample's time never goes back");
-    samples[i] = [grid[0] / 100, grid[1] / 100, grid[2] / 1000, grid[3]];
-  }
-  if (at < bytes.length) refuse('points hold bytes after their last sample');
-  return samples;
-};
-
-const isNumber = (value: unknown): value is number => Number.isFinite(value);
-
 const numberIn = (
   value: unknown,
   name: string,
-  min = -Infinity,
-  max = Infinity
-) =>
-  isNumber(value) && value >= min && value <= max
-    ? value === 0
-      ? 0
-      : value
+  min = -FAR,
+  max = FAR
+): number =>
+  typeof value === 'number' &&
+  Number.isFinite(value) &&
+  value >= min &&
+  value <= max
+    ? value || 0
     : refuse(`${name} must be a finite number from ${min} to ${max}`);
-
-const positiveIn = (value: unknown, name: string, max?: number) => {
-  const n = numberIn(value, name, 0, max);
-
-  return n > 0 ? n : refuse(`${name} must be greater than 0`);
-};
-
-const offsetIn = (value: unknown, name: string, min: number, max?: number) => {
-  const offset = numberIn(value, name, min, max);
-
-  return Number.isInteger(offset)
-    ? offset
+const offsetIn = (value: unknown, name: string, min: number, max?: number) =>
+  Number.isInteger(value)
+    ? numberIn(value, name, min, max)
     : refuse(`${name} must be a whole number`);
-};
-
 const textIn = (value: unknown, name: string) =>
-  typeof value === 'string' && value.length > 0
+  typeof value === 'string' && value
     ? value
     : refuse(`${name} must be a non-empty string`);
-
-const listIn = <T>(value: unknown, name: string) =>
-  Array.isArray(value)
-    ? (value as readonly T[])
-    : refuse(`${name} must be an array`);
-
-const directionIn = (value: unknown): InkDirection =>
-  value === 'ltr' || value === 'rtl'
-    ? value
-    : refuse("direction must be 'ltr' or 'rtl'");
-
-const sideIn = (value: unknown): InkMargin['side'] =>
-  value === 'left' || value === 'right'
-    ? value
-    : refuse("margin.side must be 'left' or 'right'");
-
-const brushStyleIn = (value: unknown): InkBrush['style'] =>
-  value === undefined || value === 'solid'
-    ? undefined
-    : isInkBrushStyle(value)
-      ? value
-      : refuse('brush.style must be a valid ink brush style');
-
-const validateInkBrush = (value: unknown, strictPositive = false): InkBrush => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    refuse('brush must be an object');
-  }
-
-  const brush = value as Readonly<Partial<Record<keyof InkBrush, unknown>>>;
-  const color = textIn(brush.color, 'brush.color');
-  const opacity = strictPositive
-    ? positiveIn(brush.opacity, 'brush.opacity', 1)
-    : numberIn(brush.opacity, 'brush.opacity', 0, 1);
-  const size = strictPositive
-    ? positiveIn(brush.size, 'brush.size')
-    : numberIn(brush.size, 'brush.size', 0);
-  const style = brushStyleIn(brush.style);
-
-  return { color, opacity, size, ...(style ? { style } : {}) };
-};
-
-export const isValidInkBrush = (
+const listIn = (value: unknown, name: string): readonly unknown[] =>
+  Array.isArray(value) ? value : refuse(`${name} must be an array`);
+const objectIn = (value: unknown, name: string) =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Readonly<Record<string, unknown>>)
+    : refuse(`${name} must be an object`);
+/** Reads some numbers of an object. */
+const numbersIn = <K extends string>(
   value: unknown,
-  strictPositive = false
-): value is InkBrush =>
-  readSaved(() => validateInkBrush(value, strictPositive)) !== undefined;
-
-export const parseInkBrushPatch = (
-  brush: Partial<InkBrush>
-): Readonly<{ set: Record<string, unknown>; unset: string[] }> | null =>
-  readSaved(() => {
-    const set: Record<string, unknown> = {};
-    const unset: string[] = [];
-
-    if (brush.color !== undefined) {
-      set.color = textIn(brush.color, 'brush.color');
-    }
-    if (brush.opacity !== undefined) {
-      set.opacity = positiveIn(brush.opacity, 'brush.opacity', 1);
-    }
-    if (brush.size !== undefined) {
-      set.size = positiveIn(brush.size, 'brush.size');
-    }
-    if (brush.style !== undefined) {
-      const style = brushStyleIn(brush.style);
-
-      if (style) set.style = style;
-      else unset.push('style');
-    }
-
-    return Object.keys(set).length > 0 || unset.length > 0
-      ? { set, unset }
-      : null;
-  }) ?? null;
-
-export const encodeSamples = (input: unknown) => {
-  const samples = listIn<InkSample>(input, 'samples');
-  let time = 0;
-
-  if (samples.length === 0) refuse('a mark needs at least one sample');
-
-  const bytes: number[] = [];
-  const last = [0, 0, 0, 0];
-  writeVarint(bytes, samples.length);
-  for (let at = 0; at < samples.length; at++) {
-    const sample = samples[at];
-    const name = `samples[${at}]`;
-    if (!Array.isArray(sample) || sample.length !== 4) {
-      refuse(`${name} must be [x, y, pressure, time]`);
-    }
-    time = numberIn(sample[3], `${name} time`, time);
-    numberIn(sample[0], `${name} x`);
-    numberIn(sample[1], `${name} y`);
-    numberIn(sample[2], `${name} pressure`, 0, 1);
-    for (let k = 0; k < 4; k++) {
-      const n = gridValue(sample[k], GRID_STEPS[k]);
-      const delta = n - last[k];
-      writeVarint(bytes, delta < 0 ? -delta * 2 - 1 : delta * 2);
-      last[k] = n;
-    }
-  }
-  return toUnpaddedBase64(bytes);
-};
-
-const validateCopy = (
-  copy: Readonly<Partial<Record<keyof Omit<InkCopy, 'id'>, unknown>>>,
-  name: string
+  keys: readonly K[],
+  min?: number
 ) => {
-  const text =
-    typeof copy.text === 'string'
-      ? copy.text
-      : refuse(`${name}.text must be a string`);
-  const rawLines = listIn<InkLine>(copy.lines, `${name}.lines`);
-  const lines: InkLine[] = [];
-  let end = 0;
-
-  for (const [at, line] of rawLines.entries()) {
-    const lineName = `${name}.lines[${at}]`;
-
-    end = offsetIn(line?.end, `${lineName}.end`, end, text.length);
-    const clean: InkLine = {
-      end,
-      height: numberIn(line.height, `${lineName}.height`, 0),
-      left: numberIn(line.left, `${lineName}.left`),
-      top: numberIn(line.top, `${lineName}.top`),
-      width: numberIn(line.width, `${lineName}.width`, 0),
-    };
-
-    lines.push(clean);
-  }
-  if (end !== text.length) refuse(`${name}.lines must end where its text ends`);
-
-  return {
-    block: textIn(copy.block, `${name}.block`),
-
-    height: numberIn(copy.height, `${name}.height`, 0),
-    lines,
-    text,
-    voids:
-      copy.voids === undefined
-        ? undefined
-        : text.includes(INK_VOID) || text.length === 0
-          ? textIn(copy.voids, `${name}.voids`)
-          : refuse(`${name}.voids needs an inline void in its text`),
-    width: numberIn(copy.width, `${name}.width`, 0),
-  };
+  const from = objectIn(value, 'what has numbers');
+  const read = {} as Record<K, number>;
+  for (const key of keys) read[key] = numberIn(from[key], key, min);
+  return read;
 };
-
-const validateMargin = (margin: unknown): InkMargin | undefined =>
-  margin === undefined
-    ? undefined
-    : typeof margin === 'object' && margin !== null && !Array.isArray(margin)
-      ? {
-          reach: numberIn(
-            (margin as Record<string, unknown>).reach,
-            'margin.reach',
-            0
-          ),
-          side: sideIn((margin as Record<string, unknown>).side),
-        }
-      : refuse('margin must be an object');
-
-const validateRun = (
-  run: Partial<InkRun> | undefined,
+const PLACE = ['left', 'top'] as const;
+const SIZE = ['height', 'width'] as const;
+const oneOf = <T extends string>(
+  value: unknown,
   name: string,
-  textLength: number
-): InkRun => {
-  const start = offsetIn(run?.start, `${name}.start`, 0, textLength);
+  options: readonly T[]
+): T =>
+  options.find((option) => option === value) ??
+  refuse(`${name} must be one of ${options.join(', ')}`);
+const STEPS = [100, 100, 1000, 1] as const;
+const MAX_GRID = Number.MAX_SAFE_INTEGER / 4;
+const toGrid = (value: number, steps: number) => {
+  const grid = Math.round(value * steps) || 0;
+  return Math.abs(grid) > MAX_GRID ? refuse('a sample lies too far out') : grid;
+};
+export const roundPixel = (value: number) => toGrid(value, 100) / 100;
+export const roundSample = ([x, y, pressure, time]: InkSample): InkSample => [
+  roundPixel(x),
+  roundPixel(y),
+  toGrid(pressure, 1000) / 1000,
+  toGrid(time, 1),
+];
 
+/**
+ * Packs samples as unpadded base64. Its bytes are varints: the count, then for
+ * each sample the zigzag difference from the one before of x and y in
+ * hundredths, pressure in thousandths and time in milliseconds.
+ */
+export const encodeSamples = (input: unknown): string => {
+  const samples = listIn(input, 'samples');
+  let bytes = '';
+  const write = (value: number) => {
+    let rest = value;
+    for (; rest >= 0x80; rest = Math.floor(rest / 0x80)) {
+      bytes += String.fromCharCode((rest % 0x80) | 0x80);
+    }
+    bytes += String.fromCharCode(rest);
+  };
+  const last = [0, 0, 0, 0];
+  let time = 0;
+  if (samples.length === 0) refuse('a mark needs at least one sample');
+  write(samples.length);
+  for (const value of samples) {
+    const sample = listIn(value, 'a sample');
+    if (sample.length !== 4) refuse('a sample is [x, y, pressure, time]');
+    time = numberIn(sample[3], "a sample's time", time);
+    numberIn(sample[2], "a sample's pressure", 0, 1);
+    for (const [k, steps] of STEPS.entries()) {
+      const grid = toGrid(numberIn(sample[k], 'a sample'), steps);
+      const delta = grid - last[k];
+      write(delta < 0 ? -delta * 2 - 1 : delta * 2);
+      last[k] = grid;
+    }
+  }
+  return btoa(bytes).replace(/=+$/, '');
+};
+const decodeSamples = (text: string): InkSample[] => {
+  let bytes = '';
+  let at = 0;
+  const read = () => {
+    let value = 0;
+    for (let scale = 1; ; scale *= 0x80) {
+      const byte = bytes.charCodeAt(at);
+      at += 1;
+      value += (byte & 0x7f) * scale;
+      if (!(byte >= 0x80)) return value;
+    }
+  };
+  try {
+    bytes = atob(text);
+  } catch {
+    unreadable();
+  }
+  const count = read();
+  const grid = [0, 0, 0, 0];
+  if (count > bytes.length / 4) unreadable();
+  const samples = Array.from({ length: count }, (): InkSample => {
+    for (const k of STEPS.keys()) {
+      const packed = read();
+      grid[k] += packed % 2 === 0 ? packed / 2 : -(packed + 1) / 2;
+    }
+    return [grid[0] / 100, grid[1] / 100, grid[2] / 1000, grid[3]];
+  });
+  return encodeSamples(samples) === text ? samples : unreadable();
+};
+const BRUSH_STYLES: readonly InkBrushStyle[] = [
+  'calligraphy',
+  'dashed',
+  'dotted',
+  'fountain',
+  'pencil',
+  'solid',
+];
+const brushFields = (value: unknown): Partial<InkBrush> => {
+  const { color, opacity, size, style } = objectIn(value, 'brush');
   return {
-    end: offsetIn(run?.end, `${name}.end`, start, textLength),
-    left: numberIn(run?.left, `${name}.left`),
-    start,
-    width: numberIn(run?.width, `${name}.width`, 0),
+    ...(color !== undefined && { color: textIn(color, 'color') }),
+    ...(opacity !== undefined && {
+      opacity: numberIn(opacity, 'opacity', 0, 1),
+    }),
+    ...(size !== undefined && { size: numberIn(size, 'size', 0) }),
+    ...(style !== undefined && { style: oneOf(style, 'style', BRUSH_STYLES) }),
   };
 };
-
-const validateInkMarkInput = (
-  input: unknown,
-  voidsOf: (block: string, text: string) => string | undefined
-) => {
-  if (typeof input !== 'object' || input === null) {
-    refuse('input must be an object');
+const brushIn = (value: unknown): InkBrush => {
+  const { color, opacity, size, style } = brushFields(value);
+  return color === undefined || opacity === undefined || size === undefined
+    ? refuse('a brush needs a color, an opacity and a size')
+    : { color, opacity, size, ...(style && style !== 'solid' && { style }) };
+};
+const isVisible = ({ opacity, size }: Partial<InkBrush>) =>
+  opacity !== 0 && size !== 0;
+export const isInkBrush = (value: unknown): value is InkBrush => {
+  const brush = orUndefined(() => brushIn(value));
+  return brush !== undefined && isVisible(brush);
+};
+export const brushPatch = (brush: Partial<InkBrush>): Props | null => {
+  const fields = orUndefined(() => brushFields(brush));
+  return fields && Object.keys(fields).length > 0 && isVisible(fields)
+    ? { ...fields, ...(fields.style === 'solid' && { style: null }) }
+    : null;
+};
+const LINE = ['end', 'left', 'top', 'width', 'height'] as const;
+const RUN = ['at', 'start', 'end', 'left', 'width'] as const;
+const pack = <K extends string>(
+  items: ReadonlyArray<Readonly<Record<K, number>>>,
+  keys: readonly K[]
+) => items.flatMap((item) => keys.map((key) => item[key])).join(' ');
+const unpack = <K extends string>(
+  value: unknown,
+  keys: readonly K[]
+): ReadonlyArray<Readonly<Record<K, number>>> => {
+  if (value === '') return [];
+  const numbers = typeof value === 'string' ? value.split(' ').map(Number) : [];
+  const isWhole = numbers.length % keys.length === 0;
+  if (!isWhole || numbers.join(' ') !== value) unreadable();
+  return Array.from({ length: numbers.length / keys.length }, (_, at) => {
+    const item = {} as Record<K, number>;
+    for (const [k, key] of keys.entries()) {
+      item[key] = numbers[at * keys.length + k];
+    }
+    return item;
+  });
+};
+type Copied = Omit<InkCopy, 'id'>;
+const copyIn = (value: unknown): Copied => {
+  const { block, lines, text, voids } = objectIn(value, 'a block');
+  if (typeof text !== 'string') return refuse('text must be a string');
+  let last = 0;
+  const checked = listIn(lines, 'lines').map((raw) => {
+    const { end } = objectIn(raw, 'a line');
+    last = offsetIn(end, "a line's end", last, text.length);
+    return { ...numbersIn(raw, PLACE), ...numbersIn(raw, SIZE, 0), end: last };
+  });
+  if (last !== text.length) refuse('lines must end where the text ends');
+  if (voids !== undefined && text && !text.includes(INK_VOID)) {
+    refuse('voids need an inline void in the text');
   }
-
-  const raw = input as Partial<InkMarkInput>;
-  const rawBlocks = listIn<InkBlockInput>(raw.blocks, 'blocks');
-  const margin = validateMargin(raw.margin);
-
-  if (rawBlocks.length === 0) refuse('a mark needs at least one block');
-
-  const seenBlocks = new Set<string>();
-  const blocks = rawBlocks.map((block, at) => {
-    const name = `blocks[${at}]`;
-
-    if (typeof block !== 'object' || block === null) {
-      refuse(`${name} must be an object`);
-    }
-    const copy = validateCopy(block, name);
-
-    if (seenBlocks.has(copy.block)) refuse('a mark names each block once');
-    seenBlocks.add(copy.block);
-
-    const rawRuns = listIn<InkRun>(block.runs, `${name}.runs`);
-
-    if (margin !== undefined && rawRuns.length > 0) {
-      refuse('a margin note marks no words');
-    }
-    if (copy.lines.length === 0 && rawRuns.length > 0) {
-      refuse('a zero-line block marks no words');
-    }
-
-    const runs = rawRuns.map((run, index) =>
-      validateRun(run, `${name}.runs[${index}]`, copy.text.length)
-    );
-    const voids = Object.hasOwn(block, 'voids')
-      ? copy.voids
-      : voidsOf(copy.block, copy.text);
-
+  return {
+    ...numbersIn(value, SIZE, 0),
+    block: textIn(block, 'block'),
+    lines: checked,
+    text,
+    ...(voids !== undefined && { voids: textIn(voids, 'voids') }),
+  };
+};
+const runIn = (value: unknown, { lines, text }: Copied): InkRun => {
+  const { end, start } = objectIn(value, 'a run');
+  const from = offsetIn(start, "a run's start", 0, text.length);
+  if (lines.length === 0) refuse('a block without lines has no words to mark');
+  return {
+    ...numbersIn(value, ['left']),
+    ...numbersIn(value, ['width'], 0),
+    end: offsetIn(end, "a run's end", from, text.length),
+    start: from,
+  };
+};
+const marginIn = (value: unknown): InkMargin => ({
+  ...numbersIn(value, ['reach'], 0),
+  side: oneOf(objectIn(value, 'margin').side, 'side', ['left', 'right']),
+});
+const markIn = (
+  input: unknown,
+  copyOf: (block: unknown, index: number) => Copied
+) => {
+  const { at, blocks, brush, direction, margin } = objectIn(input, 'a mark');
+  const checked = listIn(blocks, 'blocks').map((value, index) => {
+    const copy = copyOf(value, index);
+    const runs = listIn(objectIn(value, 'a block').runs, 'runs');
     return {
-      block: copy.block,
-      flatLines: copy.lines.flatMap(({ end, left, top, width, height }) => [
-        end,
-        left,
-        top,
-        width,
-        height,
-      ]),
-      height: copy.height,
-      left: numberIn(block.left, `${name}.left`),
-      lines: copy.lines,
-      runs,
-      text: copy.text,
-      top: numberIn(block.top, `${name}.top`),
-      ...(voids === undefined ? {} : { voids }),
-      width: copy.width,
+      ...numbersIn(value, PLACE),
+      copy,
+      runs: runs.map((run) => runIn(run, copy)),
     };
   });
-
+  const names = new Set(checked.map(({ copy }) => copy.block));
+  if (names.size === 0 || names.size < checked.length) {
+    refuse('a mark names one block or more, each once');
+  }
+  if (margin && checked.some(({ runs }) => runs.length > 0)) {
+    refuse('a margin note marks no words');
+  }
   return {
-    at: numberIn(raw.at, 'at', 0),
-    blocks,
-    brush: validateInkBrush(raw.brush),
-    direction: directionIn(raw.direction),
-    ...(margin ? { margin } : {}),
+    blocks: checked,
+    fields: {
+      at: numberIn(at, 'at', 0),
+      brush: brushIn(brush),
+      direction: oneOf(direction, 'direction', ['ltr', 'rtl']),
+      ...(margin !== undefined && { margin: marginIn(margin) }),
+    },
   };
 };
-
 export const encodeMark = (
   input: InkMarkInput,
   author: string,
   voidsOf: (block: string, text: string) => string | undefined
-): InkEncodedMark => {
-  const clean = validateInkMarkInput(input, voidsOf);
-  const copies = clean.blocks.map((block) => {
-    // Exact key order is hashed for `p_<cyrb53>` copy deduplication IDs.
-    const record = {
-      block: block.block,
-      height: block.height,
-      lines: block.flatLines.join(' '),
-      text: block.text,
-      width: block.width,
-      ...(block.voids === undefined ? {} : { voids: block.voids }),
-    };
-
-    return { id: `p_${digest(JSON.stringify(record))}`, record };
+): Readonly<{
+  copies: ReadonlyArray<Readonly<{ id: string; record: Props }>>;
+  record: Props;
+}> => {
+  const { blocks, fields } = markIn(input, (block) => {
+    const copy = copyIn(block);
+    return Object.hasOwn(objectIn(block, 'a block'), 'voids')
+      ? copy
+      : { ...copy, voids: voidsOf(copy.block, copy.text) };
   });
-  const origins: number[] = [];
-  const runs: number[] = [];
-
-  for (const [at, block] of clean.blocks.entries()) {
-    origins.push(block.left, block.top);
-    for (const run of block.runs) {
-      runs.push(at, run.start, run.end, run.left, run.width);
-    }
-  }
-
+  const { at, brush, direction, margin } = fields;
   return {
-    copies,
-    mark: {
-      at: clean.at,
+    copies: blocks.map(({ copy }) => {
+      const { block, height, lines, text, voids, width } = copy;
+      // The id hashes this record, so its key order is part of the format.
+      const record = {
+        block,
+        height,
+        lines: pack(lines, LINE),
+        text,
+        width,
+        ...(voids !== undefined && { voids }),
+      };
+      return { id: `p_${digest(JSON.stringify(record))}`, record };
+    }),
+    record: {
+      ...brush,
+      at,
       author,
-      color: clean.brush.color,
-      copies: copies.map((c) => c.id).join(' '),
-      direction: clean.direction,
-      opacity: clean.brush.opacity,
-      origins: origins.join(' '),
-      size: clean.brush.size,
-      ...(clean.brush.style ? { style: clean.brush.style } : {}),
-      ...(clean.margin
-        ? { reach: clean.margin.reach, side: clean.margin.side }
-        : { runs: runs.join(' ') }),
+      direction,
+      origins: pack(blocks, PLACE),
+      points: encodeSamples(input.samples),
+      ...(margin ?? {
+        runs: pack(
+          blocks.flatMap(({ runs }, index) =>
+            runs.map((run) => ({ ...run, at: index }))
+          ),
+          RUN
+        ),
+      }),
     },
   };
 };
-
-const savedList = (value: unknown, name: string) =>
-  typeof value === 'string'
-    ? value === ''
-      ? []
-      : value.split(' ')
-    : refuse(`${name} must be a string`);
-
-const savedNumbers = (value: unknown, name: string, stride: number) => {
-  const numbers = savedList(value, name);
-
-  if (numbers.length % stride !== 0) {
-    refuse(`${name} must hold ${stride} numbers per entry`);
-  }
-
-  const parsed = numbers.map((n, at) => numberIn(Number(n), `${name}[${at}]`));
-  if (parsed.join(' ') !== value) {
-    refuse('a saved mark must be what add writes');
-  }
-  return parsed;
-};
-
-// The store keeps an unchanged record as the same object, so each decode is
-// cached on its record.
-const decodedCopies = new WeakMap<SavedRecord, InkCopy | undefined>();
-const decodedMarks = new WeakMap<
-  SavedRecord,
-  Readonly<{ mark?: InkMark; named: ReadonlyArray<SavedRecord | undefined> }>
->();
-
-const decodeCopy = (id: string, record: SavedRecord): InkCopy | undefined =>
-  readSaved(() => {
-    inkDecodeWork.copies += 1;
-
-    const nums = savedNumbers(record.lines, 'lines', 5);
-    const parsedLines: InkLine[] = [];
-
-    for (let at = 0; at < nums.length; at += 5) {
-      parsedLines.push({
-        end: nums[at],
-        height: nums[at + 4],
-        left: nums[at + 1],
-        top: nums[at + 2],
-        width: nums[at + 3],
-      });
-    }
-
-    const { block, height, lines, text, voids, width } = validateCopy(
-      { ...record, lines: parsedLines },
-      'copy'
-    );
-
-    return frozen({
-      block,
-      height,
-      id,
-      lines,
-      text,
-      width,
-      ...(voids === undefined ? {} : { voids }),
-    });
+export const decodeCopy = (id: string, record: Props): InkCopy | undefined =>
+  orUndefined(() => {
+    const lines = unpack(record.lines, LINE);
+    return { id, ...copyIn({ ...record, lines }) };
   });
-
-const decodeMark = (
+export const decodeMark = (
   id: string,
-  record: SavedRecord,
-  copyOf: (id: string) => InkCopy | undefined
+  { author, points, reach, runs, side, ...record }: Props,
+  copies: ReadonlyArray<InkCopy | undefined>
 ): InkMark | undefined =>
-  readSaved(() => {
-    inkDecodeWork.marks += 1;
-
-    const copyIds = savedList(record.copies, 'copies');
-
-    if (copyIds.length === 0) refuse('a mark needs at least one block');
-    const copies = copyIds.map(
-      (cid, at) => copyOf(cid) || refuse(`copies[${at}] must name a saved copy`)
-    );
-
-    if (new Set(copies.map((c) => c.block)).size !== copies.length) {
-      refuse('a mark names each block once');
-    }
-
-    const origins = savedNumbers(record.origins, 'origins', 2);
-
-    if (origins.length !== copies.length * 2) {
-      refuse('a saved mark must be what add writes');
-    }
-
-    const blockRuns: InkRun[][] = copies.map(() => []);
-    let margin: InkMargin | undefined;
-
-    if (record.runs === undefined) {
-      margin = validateMargin({ reach: record.reach, side: record.side });
-    } else {
-      const rawRuns = savedNumbers(record.runs, 'runs', 5);
-
-      let prevIdx = 0;
-
-      for (let at = 0; at < rawRuns.length; at += 5) {
-        const idx = offsetIn(
-          rawRuns[at],
-          `runs[${at}]`,
-          prevIdx,
-          copies.length - 1
-        );
-        const copy = copies[idx];
-
-        if (copy.lines.length === 0) refuse('a zero-line block marks no words');
-        prevIdx = idx;
-
-        const run = validateRun(
-          {
-            end: rawRuns[at + 2],
-            left: rawRuns[at + 3],
-            start: rawRuns[at + 1],
-            width: rawRuns[at + 4],
-          },
-          `runs[${at}]`,
-          copy.text.length
-        );
-
-        blockRuns[idx].push(run);
-      }
-    }
-
-    const author =
-      typeof record.author === 'string'
-        ? record.author
-        : refuse('author must be a string');
-
-    if (record.style === 'solid') {
-      refuse('style must be a valid non-default ink brush style');
-    }
-
-    return frozen({
-      at: numberIn(record.at, 'at', 0),
-      author,
-      blocks: copies.map((copy, i) => ({
-        copy: copy.id,
-        left: origins[i * 2],
-        runs: blockRuns[i],
-        top: origins[i * 2 + 1],
-      })),
-      brush: validateInkBrush(record),
-      direction: directionIn(record.direction),
-      id,
-      ...(margin ? { margin } : {}),
-      samples: decodePoints(textIn(record.points, 'points')),
-    });
-  });
-
-export const copyIn = (copies: RecordSetVersion, id: string) => {
-  const record = readRecord(copies, id);
-
-  if (record && !decodedCopies.has(record)) {
-    decodedCopies.set(record, decodeCopy(id, record));
-  }
-
-  return record && decodedCopies.get(record);
-};
-
-export const markIn = (
-  id: string,
-  record: SavedRecord,
-  copies: RecordSetVersion
-) => {
-  const named = (copiesOf(record) ?? []).map((cid) => readRecord(copies, cid));
-  const decoded = decodedMarks.get(record);
-
-  if (decoded?.named.every((copy, at) => copy === named[at])) {
-    return decoded.mark;
-  }
-
-  const mark = decodeMark(id, record, (cid) => copyIn(copies, cid));
-
-  decodedMarks.set(record, { mark, named });
-
-  return mark;
-};
-
-export const writeEncodedMark = (
-  tx: Transaction,
-  id: string,
-  encoded: InkEncodedMark,
-  points: string,
-  replaceExisting: boolean
-) => {
-  const existingCopies = readRecord(getValueRecords(docValueOf(tx)), COPIES);
-  const copyIds: string[] = [];
-
-  for (const copy of encoded.copies) {
-    let copyId = copy.id;
-    let existing = readRecord(existingCopies, copyId);
-
-    while (
-      existing !== undefined &&
-      (Object.keys(existing).length !== Object.keys(copy.record).length ||
-        !sameFields(copy.record, existing))
+  orUndefined(() => {
+    const origins = unpack(record.origins, PLACE);
+    const marked = runs === undefined ? [] : unpack(runs, RUN);
+    if (
+      origins.length !== copies.length ||
+      marked.some(({ at }, index) => !copies[at] || at < marked[index - 1]?.at)
     ) {
-      copyId = `${copy.id}_${nanoid(6)}`;
-      existing = readRecord(existingCopies, copyId);
+      unreadable();
     }
-    copyIds.push(copyId);
-    if (existing === undefined) {
-      recordSet(tx, COPIES, copyId, copy.record as Props);
-    }
-  }
-  if (!replaceExisting) {
-    recordSet(tx, MARKS, id, {
-      ...(encoded.mark as Props),
-      copies: copyIds.join(' '),
-      points,
-    });
-
-    return;
-  }
-
-  const patch: Record<string, Json> = {
-    copies: copyIds.join(' '),
-    direction: encoded.mark.direction as Json,
-    origins: encoded.mark.origins as Json,
-    points,
-  };
-
-  if (typeof encoded.mark.runs === 'string') {
-    patch.runs = encoded.mark.runs;
-    patch.reach = null;
-    patch.side = null;
-  } else if (typeof encoded.mark.side === 'string') {
-    patch.side = encoded.mark.side;
-    patch.reach = encoded.mark.reach as Json;
-    patch.runs = null;
-  }
-  recordPatch(tx, MARKS, id, patch);
-};
+    const { blocks, fields } = markIn(
+      {
+        ...record,
+        blocks: origins.map((origin, index) => ({
+          ...origin,
+          runs: marked.filter(({ at }) => at === index),
+        })),
+        brush: record,
+        margin: runs === undefined ? { reach, side } : undefined,
+      },
+      (_, index) => copies[index] ?? unreadable()
+    );
+    return {
+      ...fields,
+      author: typeof author === 'string' ? author : unreadable(),
+      blocks: blocks.map(({ copy: _, ...block }, index) => ({
+        ...block,
+        copy: copies[index]?.id ?? '',
+      })),
+      id,
+      samples: decodeSamples(textIn(points, 'points')),
+    };
+  });

@@ -19,7 +19,7 @@ import {
   inkSetDigitized,
   inkShownMarks,
   inkSubmitRound,
-} from 'platejs/labs/ink';
+} from 'platejs/ink';
 
 import {
   findWholeWordSpans,

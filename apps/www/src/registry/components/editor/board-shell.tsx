@@ -21,7 +21,8 @@ import {
   boardArrowEnds,
   boardShape,
   boardStrokePath,
-} from 'platejs/labs/board';
+} from 'platejs/board';
+import { BoardExportPlugin } from 'platejs/board/export';
 import { ImagePlugin, type ImageElement } from 'platejs/media';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 
@@ -522,6 +523,7 @@ const BOARD_TASK_CHECKMARK = (
 
 /** The presentation that draws a board as a picture, with what its notes hold. */
 export const BoardPictureKit = [
+  BoardExportPlugin,
   ...BoardStaticKit,
   ...BoardImageStaticKit,
   ImagePlugin.configure({ component: ImageElementStatic }),

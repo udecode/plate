@@ -28,6 +28,7 @@ import {
   V54_PLAYWRIGHT_PUBLIC_EXPORTS,
   type V53SymbolRenameRule,
 } from '../v53-to-v54-classification';
+import { rewriteBetaPaths } from './beta-paths';
 import {
   collectExistingTargetImports,
   flushTargetImports,
@@ -300,17 +301,22 @@ export const runPass1 = (
             trackPlateBindings(mod, importedName, localName);
           }
         }
-        if (!hasActionableSpecifier) continue;
+        if (!hasActionableSpecifier && !V53_TO_V54_MODULE_MAP[mod]) continue;
       }
 
-      if (isLegacy && !firstLegacyImportNode) {
+      if ((isLegacy || V53_TO_V54_MODULE_MAP[mod]) && !firstLegacyImportNode) {
         firstLegacyImportNode = stmt;
       }
 
       const hasNamespace = specifiers.some(
         (s) => s.type === 'ImportNamespaceSpecifier'
       );
-      if (hasNamespace || specifiers.length === 0) {
+      const hasNamed = specifiers.some((s) => s.type === 'ImportSpecifier');
+      if (
+        hasNamespace ||
+        specifiers.length === 0 ||
+        (isPlateDirect && !hasNamed)
+      ) {
         const mappedModule = V53_TO_V54_MODULE_MAP[mod];
         if (mappedModule) {
           for (const spec of specifiers) {
@@ -569,6 +575,16 @@ export const runPass1 = (
       hasPlateImport = true;
     }
   }
+
+  rewriteBetaPaths(
+    source,
+    program,
+    filePath,
+    namespaceImports,
+    edits,
+    diagnostics,
+    todoInsertions
+  );
 
   flushTargetImports(
     source,

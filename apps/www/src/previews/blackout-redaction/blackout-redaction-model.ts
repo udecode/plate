@@ -18,12 +18,7 @@ import {
   span as makeSpan,
   type TextNode,
 } from 'platejs';
-import {
-  type InkCopy,
-  type InkMark,
-  inkMark,
-  inkRemove,
-} from 'platejs/labs/ink';
+import { type InkCopy, type InkMark, inkMark, inkRemove } from 'platejs/ink';
 import { defineLens } from 'platejs/labs/lens';
 
 const nodeText = (node: NodeJSON): string =>

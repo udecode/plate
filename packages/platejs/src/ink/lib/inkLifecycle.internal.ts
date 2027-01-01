@@ -1,1000 +1,612 @@
 import {
+  blockOf,
   type Doc,
   type Editor,
+  editorOf,
   type EditorState,
-  historyOf,
-  isElementNode,
-  type NodeJSON,
+  facet,
+  type Mapping,
+  point,
+  proposalScopeFacet,
   type Receipt,
-  recordDelete,
+  recordGet,
+  recordSet,
+  type Span,
   span,
-  type Step,
   type Transaction,
 } from '../../core';
-import type { InkMark, InkMarkInput } from '../types';
-import { matchMarkBlock } from './inkAnchor.internal';
+import type {
+  InkCopy,
+  InkLine,
+  InkMark,
+  InkMarkBlock,
+  InkMarkInput,
+  InkRun,
+} from '../types';
+import { orUndefined } from './inkCodec.internal';
+import { marginLinesOf, matchRuns } from './inkReflow.internal';
 import {
-  copyIn,
-  encodeMark,
-  isInkRefusal,
-  markIn,
-  writeEncodedMark,
-} from './inkCodec.internal';
-import { INK_VOID, type InkText } from './inkDiff.internal';
-import {
-  applyMergeToWorkingMark,
-  applySplitToWorkingMark,
-  asCopy,
-  asMarkBlock,
-  type WorkingBlock,
-  workingBlock,
-  type WorkingMark,
-} from './inkLifecycleGeometry.internal';
-import { inkText } from './inkMatch.internal';
-import { idOf } from './inkPlaces.internal';
-import {
-  canRemoveMarkAuthor,
+  changedBlocks,
   COPIES,
   copiesOf,
+  deleteMark,
   DIGITIZED,
-  docValueOf,
-  findBlockById,
-  getValueRecords,
-  type InkPath,
-  type InkSchemaLike,
-  isTextBlock,
+  findBlock,
+  type InkBlock,
+  inkMark,
+  inkPlacedIn,
+  isLive,
+  isPlacedAs,
+  keepLive,
+  lostCopies,
   MARKS,
-  pathNext,
-  readEditorSyncAccess,
-  readEffectiveDigitized,
-  readRecord,
-  type RecordSetVersion,
-  type SavedRecord,
-  schemaIsInline,
-  schemaIsObject,
-  schemaIsVoid,
-} from './inkRecords.internal';
+  marksByBlock,
+  placeMark,
+} from './inkStore.internal';
+import {
+  holdsText,
+  type InkStretch,
+  inkText,
+  type InkText,
+  isTextBlock,
+  lineStart,
+  mapCopyText,
+  mapSpan,
+  readStretches,
+} from './inkText.internal';
 
-type BlockSnapshot = Readonly<{
-  id: string;
-  isText: boolean;
-  node: NodeJSON;
-  path: InkPath;
-  root?: string;
-  text: InkText;
+type Range = Pick<InkRun, 'end' | 'start'>;
+type Piece = InkMarkInput['blocks'][number];
+type TextBlock = InkBlock &
+  InkText &
+  Readonly<{ id: string; stretches: readonly InkStretch[] }>;
+/** The blocks that have characters of an old block now, with the place of each character in their text, or -1. */
+type Homes = ReadonlyMap<TextBlock, Int32Array>;
+type OldBlock = TextBlock & Readonly<{ homes: Homes }>;
+/** Two documents, and where the text of the first one is in the second. */
+type Edit = Readonly<{
+  after: EditorState;
+  before: EditorState;
+  map: (target: Span) => Mapping;
 }>;
 
-interface InkMarkTracker {
-  doc: Doc | null;
-  initialized: boolean;
-  markIds: Set<string>;
-  referencedBlocks: Set<string> | null;
-}
-
-const editorMarkTrackers = new WeakMap<Editor, InkMarkTracker>();
-
-const isSavedRecord = (value: unknown): value is SavedRecord =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const pathPrev = (path: InkPath): InkPath | null => {
-  if (path.length === 0) return null;
-  const last = path.at(-1);
-  if (last === undefined || last <= 0) return null;
-  return [...path.slice(0, -1), last - 1];
-};
-
-const getNodeAtPathNative = (
+const textOf = (
   state: EditorState,
-  path: InkPath,
-  root?: string
-): NodeJSON | undefined => {
-  if (path.length === 0) return undefined;
-  const pt = state.doc.point(path, 0, root);
-  if (!pt) return undefined;
-  const limit = state.doc.size(root);
-  if (pt.pos >= limit) return undefined;
-  for (const [, at, node] of state.doc.nodes(
-    span(pt.pos, Math.min(pt.pos + 1, limit), root)
-  )) {
-    if (at.pos === pt.pos) return node;
-  }
-  return undefined;
+  block: InkBlock | null
+): TextBlock | null =>
+  block && isTextBlock(state.schema, block.node)
+    ? {
+        ...block,
+        ...inkText(state.schema, block.node),
+        id: typeof block.node.id === 'string' ? block.node.id : '',
+        stretches: readStretches(state, block.start, block.end, block.root),
+      }
+    : null;
+const isKept = (at: number) => at >= 0;
+/** The place of a character in the document. */
+const posOf = (stretches: readonly InkStretch[], offset: number) => {
+  const found = stretches.findLast(({ start }) => start <= offset);
+  const { pos, start } = found ?? stretches[0];
+  return pos + offset - start;
+};
+/** The characters that a run stands on. A caret goes with the one before it. */
+const charsOf = ({ end, start }: Range): Range => {
+  const first = start === end ? Math.max(0, start - 1) : start;
+  return { end: Math.max(end, first + 1), start: first };
 };
 
-const toBlockSnapshot = (
-  schema: InkSchemaLike,
-  node: NodeJSON,
-  path: InkPath,
-  root?: string
-): BlockSnapshot | undefined => {
-  if (!isElementNode(node) || schemaIsInline(schema, node)) return undefined;
-  const id = idOf(node);
-  if (!id) return undefined;
-  const voidOrObj = schemaIsVoid(schema, node) || schemaIsObject(schema, node);
-  const textBlock = isTextBlock(schema, node);
-  if (!voidOrObj && !textBlock) return undefined;
-  return {
-    id,
-    isText: textBlock,
-    node,
-    path,
-    ...(root !== undefined ? { root } : {}),
-    text: inkText(schema, node),
+/** Reads the old blocks of an edit, and follows their characters into the new document. */
+const followText = ({ after, before, map }: Edit) => {
+  const olds = new Map<string, OldBlock | null>();
+  const news = new Map<string, TextBlock | null>();
+  const blockAt = (pos: number, root?: string): TextBlock | null => {
+    const found = blockOf(after, point(pos, root));
+    if (!found) return null;
+    const known = news.get(found.key);
+    const block = known === undefined ? textOf(after, found) : known;
+    news.set(found.key, block);
+    return block;
   };
-};
-
-const readBlockSnapshotById = (
-  state: EditorState,
-  id: string,
-  cache: Map<string, BlockSnapshot | null>
-): BlockSnapshot | undefined => {
-  if (cache.has(id)) return cache.get(id) ?? undefined;
-  const hit = findBlockById(state, id);
-  const snap = hit
-    ? toBlockSnapshot(state.schema, hit.node, hit.path, hit.root)
-    : undefined;
-  cache.set(id, snap ?? null);
-  return snap;
-};
-
-const collectBlocksById = (
-  nodes: readonly NodeJSON[],
-  schema: InkSchemaLike,
-  out = new Map<string, BlockSnapshot>(),
-  prefix: InkPath = []
-): Map<string, BlockSnapshot> => {
-  for (let i = 0; i < nodes.length; i += 1) {
-    const node = nodes[i];
-    const path = [...prefix, i];
-
-    if (!isElementNode(node)) continue;
-    if (schemaIsInline(schema, node)) continue;
-
-    const snap = toBlockSnapshot(schema, node, path);
-    const voidOrObj =
-      schemaIsVoid(schema, node) || schemaIsObject(schema, node);
-
-    if (snap) {
-      out.set(snap.id, snap);
-    }
-    if (!voidOrObj) {
-      collectBlocksById(node.children, schema, out, path);
-    }
-  }
-
-  return out;
-};
-
-const getNodeAtPath = (
-  nodes: readonly NodeJSON[],
-  path: InkPath
-): NodeJSON | undefined => {
-  let cur: NodeJSON | undefined;
-  let children: readonly NodeJSON[] = nodes;
-
-  for (let i = 0; i < path.length; i += 1) {
-    const idx = path[i];
-
-    cur = children[idx];
-    if (!cur) return undefined;
-    if (i < path.length - 1) {
-      if (!isElementNode(cur)) return undefined;
-      ({ children } = cur);
-    }
-  }
-
-  return cur;
-};
-
-const getCommitSteps = (receipt: Receipt): readonly Step[] =>
-  receipt.changes.length > 0
-    ? receipt.changes.flatMap((c) => c.steps)
-    : receipt.change.steps;
-
-/**
- * Tracks active `ink-marks` IDs per editor incrementally from commit steps so
- * text keystrokes never invoke `doc.toJSON()`.
- */
-const syncTrackedMarks = (editor: Editor, receipt: Receipt): InkMarkTracker => {
-  let tracker = editorMarkTrackers.get(editor);
-  if (!tracker) {
-    tracker = {
-      doc: null,
-      initialized: false,
-      markIds: new Set(),
-      referencedBlocks: null,
+  const startHomes = ({ root, text }: TextBlock) => {
+    const homes = new Map<TextBlock, Int32Array>();
+    /** Notes that some characters stand side by side from a place on. */
+    const keep = (start: number, end: number, pos: number) => {
+      const block = blockAt(pos, root);
+      const stretch = block?.stretches.findLast((each) => each.pos <= pos);
+      if (!block || !stretch) return;
+      const places = homes.get(block) ?? new Int32Array(text.length).fill(-1);
+      const first = stretch.start + pos - stretch.pos;
+      for (let at = start; at < end; at += 1) places[at] = first + at - start;
+      homes.set(block, places);
     };
-    editorMarkTrackers.set(editor, tracker);
-  }
-
-  if (tracker.initialized && tracker.doc === receipt.after.doc) {
-    return tracker;
-  }
-
-  const steps = getCommitSteps(receipt);
-  const isCheckpointReplacement =
-    receipt.changes.length === 0 &&
-    receipt.change.steps.length === 0 &&
-    receipt.before.doc !== receipt.after.doc;
-
-  if (isCheckpointReplacement) {
-    const afterMarks = readRecord(
-      getValueRecords(docValueOf(receipt.after)),
-      MARKS
-    );
-    tracker.markIds = new Set(afterMarks ? Object.keys(afterMarks) : []);
-    tracker.referencedBlocks = null;
-    tracker.doc = receipt.after.doc;
-    tracker.initialized = true;
-    return tracker;
-  }
-
-  if (!tracker.initialized) {
-    const beforeMarks = readRecord(
-      getValueRecords(docValueOf(receipt.before)),
-      MARKS
-    );
-    tracker.markIds = new Set(beforeMarks ? Object.keys(beforeMarks) : []);
-    tracker.referencedBlocks = null;
-    tracker.doc = receipt.before.doc;
-    tracker.initialized = true;
-  } else if (tracker.doc !== receipt.before.doc) {
-    const afterMarks = readRecord(
-      getValueRecords(docValueOf(receipt.after)),
-      MARKS
-    );
-    tracker.markIds = new Set(afterMarks ? Object.keys(afterMarks) : []);
-    tracker.referencedBlocks = null;
-    tracker.doc = receipt.after.doc;
-    return tracker;
-  }
-
-  for (const step of steps) {
-    if (step.kind !== 'record') continue;
-    if (step.collection === MARKS) {
-      tracker.referencedBlocks = null;
-      if (receipt.after.doc.record(MARKS, step.id) !== undefined) {
-        tracker.markIds.add(step.id);
-      } else {
-        tracker.markIds.delete(step.id);
-      }
-    } else if (step.collection === COPIES) {
-      tracker.referencedBlocks = null;
-    }
-  }
-  tracker.doc = receipt.after.doc;
-  return tracker;
-};
-
-const readTrackedBlocks = (
-  tracker: InkMarkTracker,
-  doc: Doc
-): ReadonlySet<string> => {
-  if (tracker.referencedBlocks) return tracker.referencedBlocks;
-  const blocks = new Set<string>();
-  for (const id of tracker.markIds) {
-    const rawMark = doc.record(MARKS, id);
-    if (!isSavedRecord(rawMark)) continue;
-    for (const cid of copiesOf(rawMark) ?? []) {
-      const rawCopy = doc.record(COPIES, cid);
-      if (isSavedRecord(rawCopy) && typeof rawCopy.block === 'string') {
-        blocks.add(rawCopy.block);
-      }
-    }
-  }
-  tracker.referencedBlocks = blocks;
-  return blocks;
-};
-
-const blockIdentity = (
-  doc: Doc,
-  blockId: string
-): readonly [string | null, NodeJSON | undefined] => {
-  const mainKey = doc.byId(blockId);
-  if (mainKey !== null) {
-    return [mainKey, doc.node(mainKey)?.value];
-  }
-  for (const root of doc.roots()) {
-    const key = doc.byId(blockId, root);
-    if (key !== null) return [key, doc.node(key)?.value];
-  }
-  return [null, undefined];
-};
-
-const anyTrackedBlockChanged = (
-  beforeDoc: Doc,
-  afterDoc: Doc,
-  blockIds: ReadonlySet<string>
-): boolean => {
-  for (const blockId of blockIds) {
-    const [beforeKey, beforeNode] = blockIdentity(beforeDoc, blockId);
-    const [afterKey, afterNode] = blockIdentity(afterDoc, blockId);
-    if (beforeKey !== afterKey || beforeNode !== afterNode) return true;
-  }
-  return false;
-};
-
-const readCopiesForMark = (
-  doc: Doc,
-  record: SavedRecord
-): Record<string, unknown> => {
-  const out: Record<string, unknown> = {};
-  for (const cid of copiesOf(record) ?? []) {
-    const raw = doc.record(COPIES, cid);
-    if (raw !== undefined) out[cid] = raw;
-  }
-  return out;
-};
-
-const toWorkingMark = (
-  mark: InkMark,
-  copies: RecordSetVersion,
-  points: string,
-  isDigitized: boolean
-): WorkingMark | null => {
-  const blocks: WorkingBlock[] = [];
-
-  for (const block of mark.blocks) {
-    const saved = copyIn(copies, block.copy);
-
-    if (!saved) return null;
-    blocks.push(workingBlock(saved, block));
-  }
-
-  return {
-    blocks,
-    changed: false,
-    dropped: false,
-    isDigitized,
-    mark,
-    points,
+    return { homes, keep };
   };
-};
-
-const commitWorkingMark = (tx: Transaction, working: WorkingMark): void => {
-  const { id } = working.mark;
-  const { doc } = tx.state;
-
-  if (working.dropped || working.blocks.length === 0) {
-    if (doc.record(MARKS, id) !== undefined) recordDelete(tx, MARKS, id);
-    if (doc.record(DIGITIZED, id) !== undefined) {
-      recordDelete(tx, DIGITIZED, id);
-    }
-
-    return;
-  }
-
-  if (!working.changed) return;
-
-  const input: InkMarkInput = {
-    at: working.mark.at,
-    blocks: working.blocks.map((b) => ({
-      block: b.block,
-      height: b.height,
-      left: b.left,
-      lines: b.lines,
-      runs: b.runs,
-      text: b.text,
-      top: b.top,
-      ...(b.voids === undefined ? {} : { voids: b.voids }),
-      width: b.width,
-    })),
-    brush: working.mark.brush,
-    direction: working.mark.direction,
-    ...(working.mark.margin ? { margin: working.mark.margin } : {}),
-    samples: working.mark.samples,
-  };
-
-  try {
-    const encoded = encodeMark(input, working.mark.author, (blockId, text) => {
-      if (text.length > 0 && !text.includes(INK_VOID)) return undefined;
-      const holder = findBlockById(tx, blockId);
-      const now = holder ? inkText(tx.state.schema, holder.node) : undefined;
-
-      return now?.text === text ? now.voids : undefined;
-    });
-
-    writeEncodedMark(tx, id, encoded, working.points, true);
-  } catch (error) {
-    if (!isInkRefusal(error)) throw error;
-    if (doc.record(MARKS, id) !== undefined) recordDelete(tx, MARKS, id);
-    if (doc.record(DIGITIZED, id) !== undefined) {
-      recordDelete(tx, DIGITIZED, id);
-    }
-  }
-};
-
-const pruneSupersededCopies = (
-  tx: Transaction,
-  markIds: ReadonlySet<string>,
-  candidates: ReadonlySet<string>
-): void => {
-  const { doc } = tx.state;
-  const referenced = new Set<string>();
-  for (const markId of markIds) {
-    const rec = doc.record(MARKS, markId);
-    if (!isSavedRecord(rec)) continue;
-    for (const copyId of copiesOf(rec) ?? []) referenced.add(copyId);
-  }
-  for (const copyId of candidates) {
-    if (!referenced.has(copyId) && doc.record(COPIES, copyId) !== undefined) {
-      recordDelete(tx, COPIES, copyId);
-    }
-  }
-};
-
-const pendingSplits = new WeakSet<Editor>();
-
-export const reconcileRemoteInk = (editor: Editor, receipt: Receipt) => {
-  if (receipt.change.origin === 'remote') {
-    const { markIds } = syncTrackedMarks(editor, receipt);
-    if (markIds.size > 0) {
-      pendingSplits.add(editor);
-    }
-  }
-  if (!pendingSplits.has(editor)) return;
-  queueMicrotask(() => {
-    if (
-      !pendingSplits.has(editor) ||
-      editor.readOnly ||
-      readEditorSyncAccess(editor) === 'read'
-    ) {
-      return;
-    }
-    pendingSplits.delete(editor);
-    const doc = docValueOf(editor);
-    const marks = doc.records?.[MARKS];
-    const copies = doc.records?.[COPIES];
-    if (!marks || !copies) return;
-    const blocks = collectBlocksById(doc.children, editor.state.schema);
-    const updates: WorkingMark[] = [];
-    for (const [id, record] of Object.entries(marks)) {
-      if (
-        !canRemoveMarkAuthor(editor, record.author) ||
-        typeof record.points !== 'string'
-      ) {
-        continue;
+  const trace = (block: TextBlock): Homes => {
+    const { root, stretches, text } = block;
+    const { homes, keep } = startHomes(block);
+    const visit = (start: number, end: number, pos: number) => {
+      const { pieces } = map(span(pos, pos + end - start, root));
+      if (pieces.length === 0) return;
+      const [{ anchor, focus }] = pieces;
+      if (pieces.length === 1 && focus.pos - anchor.pos === end - start) {
+        keep(start, end, anchor.pos);
+        return;
       }
-      const decoded = markIn(id, record, copies);
-      if (!decoded || decoded.margin) continue;
-      const working = toWorkingMark(
-        decoded,
-        copies,
-        record.points,
-        readEffectiveDigitized(editor, doc.records?.[DIGITIZED], id) !==
-          undefined
+      let half = Math.floor((start + end) / 2);
+      // The document has no place inside a surrogate pair.
+      if (/[\uDC00-\uDFFF]/.test(text.charAt(half))) half += 1;
+      if (half === start || half === end) return;
+      visit(start, half, pos);
+      visit(half, end, pos + half - start);
+    };
+    for (const { pos, start, text: own } of stretches) {
+      visit(start, start + own.length, pos);
+    }
+    return homes;
+  };
+  const oldBlock = (id: string) => {
+    const known = olds.get(id);
+    if (known !== undefined) return known;
+    const block = textOf(before, findBlock(before, id));
+    const old = block && { ...block, homes: trace(block) };
+    olds.set(id, old);
+    return old;
+  };
+  /**
+   * Finds deleted characters in what was written in their place, as when a
+   * block comes back with another ID: all that was deleted there and all that
+   * is new read the same from one end to the characters, or the whole block is
+   * there in another place. `null` when nothing was written there.
+   */
+  const rewritten = (
+    old: TextBlock,
+    ranges: readonly Range[]
+  ): Homes | null => {
+    const { root, stretches, text: oldText } = old;
+    const { homes, keep } = startHomes(old);
+    let isWritten = false;
+    for (const range of ranges) {
+      const [head, tail] = [
+        span(0, posOf(stretches, range.start), root),
+        span(posOf(stretches, range.end - 1) + 1, before.doc.size(root), root),
+      ].map(map);
+      const from = head.pieces.at(-1)?.focus.pos ?? 0;
+      const to = tail.pieces[0]?.anchor.pos ?? after.doc.size(root);
+      const written = readStretches(after, from, to, root);
+      isWritten ||= written.length > 0;
+      const [first, last] = [head, tail].map(({ deleted }) =>
+        deleted
+          .filter(({ at }) => at && at.pos >= from && at.pos <= to)
+          .map(
+            ({ slice }) =>
+              inkText(before.schema, { ...slice.value, type: '' }).text
+          )
+          .join('')
       );
-      if (!working) continue;
-      for (const block of [...working.blocks]) {
-        const first = blocks.get(block.block);
-        if (
-          !first?.isText ||
-          !first.text.text ||
-          first.text.text.length >= block.text.length
-        ) {
-          continue;
-        }
-        const secondId = idOf(
-          getNodeAtPath(doc.children, pathNext(first.path))
-        );
-        const second = secondId && blocks.get(secondId);
-        if (
-          !second ||
-          !second.isText ||
-          first.text.text + second.text.text !== block.text
-        ) {
-          continue;
-        }
-        applySplitToWorkingMark(working, {
-          kind: 'split',
-          beforeFirstText: block,
-          firstId: block.block,
-          secondId: second.id,
-          splitStart: first.text.text.length,
-          splitEnd: first.text.text.length,
+      const text = written.map((each) => each.text).join('');
+      const words = oldText.slice(range.start, range.end);
+      const block = written.find((each) => each.text === oldText);
+      const start = text.startsWith(first + words)
+        ? first.length
+        : text.endsWith(words + last)
+          ? text.length - last.length - words.length
+          : block && block.start + range.start;
+      if (start === undefined) continue;
+      const end = start + words.length;
+      const back = range.start - start;
+      for (const each of written) {
+        const low = Math.max(each.start, start);
+        const high = Math.min(each.start + each.text.length, end);
+        if (low < high) keep(low + back, high + back, posOf([each], low));
+      }
+    }
+    return isWritten ? homes : null;
+  };
+  /** The block that an empty one went into: the one before it, if there is one. */
+  const blockBefore = ({ at, root }: TextBlock) => {
+    const pos = map(span(0, at, root)).pieces.at(-1)?.focus.pos ?? 0;
+    return pos > 0 ? blockAt(pos - 1, root) : null;
+  };
+  return { blockBefore, oldBlock, rewritten };
+};
+
+/** The place of marked words in a text that does not have them: beside the nearest text that is still there. */
+const placeOf = (copy: InkCopy, { end, start }: Range, now: InkText) => {
+  const map = mapCopyText(copy, now);
+  const before = map.subarray(0, start).findLastIndex(isKept);
+  const after = map.subarray(end).findIndex(isKept);
+  return after !== -1 && (before === -1 || after < start - 1 - before)
+    ? map[end + after] - 1
+    : (map[before] ?? now.text.length) + 1;
+};
+/** A saved block with its lines and runs on the text that it has in a document, or null when its words are not there. */
+const rebase = (
+  copy: InkCopy,
+  block: InkMarkBlock,
+  before: InkText
+): Piece | null => {
+  if (holdsText(copy, before)) return { ...copy, ...block };
+  const runs = matchRuns(copy, block, before) ?? [];
+  if (runs.length === 0 && block.runs.length > 0) return null;
+  const map = mapCopyText(copy, before);
+  let end = 0;
+  const lines = copy.lines.map((line, index): InkLine => {
+    const last = map.subarray(0, line.end).findLast(isKept) ?? -1;
+    const ends = runs.filter(({ copyEnd }) => copyEnd <= line.end);
+    end = Math.max(end, last + 1, ...ends.map((run) => run.end));
+    const isLast = index === copy.lines.length - 1;
+    return { ...line, end: isLast ? before.text.length : end };
+  });
+  return { ...copy, ...block, text: before.text, lines, runs };
+};
+
+/** A block of a mark in the block where it is now. */
+type Landing = Readonly<{
+  home?: TextBlock;
+  id: string;
+  /** Nothing about it changed, or it is ink that waits for its words and keeps its copy of them. */
+  isAsSaved: boolean;
+  piece: Piece;
+  /** Where its characters are at home. An empty block has none, and only takes its lines along. */
+  places?: Int32Array;
+}>;
+/** Copies a block as it is now, with the lines and runs that its characters had where the mark was drawn. */
+const compose = (
+  home: TextBlock,
+  parts: readonly Landing[],
+  { direction }: InkMark
+): Piece => {
+  const lines: InkLine[] = [];
+  const runs: InkRun[] = [];
+  let [height, width] = [0, 0];
+  let origin: Readonly<{ left: number; top: number }> | undefined;
+  const startOf = ({ places }: Landing) => places?.find(isKept) ?? 0;
+  for (const { piece, places } of parts.toSorted(
+    (a, b) => startOf(a) - startOf(b)
+  )) {
+    const shown = piece.lines.flatMap((line, index) => {
+      const start = lineStart(piece.lines, index);
+      const own = places?.subarray(start, line.end) ?? [];
+      const end = Math.max(-1, ...own) + 1;
+      return end > 0 || !places ? [{ ...line, end }] : [];
+    });
+    const top = shown[0]?.top ?? 0;
+    origin ??= { left: piece.left, top: piece.top + top };
+    const dx = piece.left - origin.left;
+    const dy = Math.max(height, piece.top + top - origin.top) - top;
+    for (const line of shown) {
+      const end = Math.max(lines.at(-1)?.end ?? 0, line.end);
+      lines.push({ ...line, end, left: line.left + dx, top: line.top + dy });
+    }
+    for (const run of places ? piece.runs : []) {
+      const isCaret = run.start === run.end;
+      const share = run.width / Math.max(1, run.end - run.start);
+      const { end: stop, start: first } = charsOf(run);
+      for (let from = first, next = first; from < stop; from = next) {
+        next += 1;
+        const at = places?.[from] ?? -1;
+        if (!isKept(at)) continue;
+        while (next < stop && places?.[next] === at + next - from) next += 1;
+        const [start, end] = isCaret ? [run.start, run.end] : [from, next];
+        const before = direction === 'rtl' ? run.end - end : start - run.start;
+        runs.push({
+          end: at + end - from,
+          left: run.left + dx + before * share,
+          start: at + start - from,
+          width: isCaret ? run.width : (end - start) * share,
         });
       }
-      if (working.changed) updates.push(working);
     }
-    if (updates.length) {
-      editor.update(
-        (tx) => {
-          for (const working of updates) commitWorkingMark(tx, working);
-        },
-        { save: false, tags: ['ink:split'] }
-      );
+    const last = shown.at(-1);
+    const bottom = last ? last.top + last.height : top;
+    const isWhole = isKept(places?.at(-1) ?? 0);
+    height = dy + (isWhole ? Math.max(bottom, piece.height) : bottom);
+    width = Math.max(width, piece.width + dx);
+  }
+  const last = lines.pop();
+  if (last) lines.push({ ...last, end: home.text.length });
+  return {
+    block: home.id,
+    height,
+    lines,
+    runs: runs.sort((a, b) => a.start - b.start),
+    text: home.text,
+    width,
+    ...(origin ?? { left: 0, top: 0 }),
+  };
+};
+
+/** Who moved the words: the edit that runs, an undo or a redo, or an edit that is over. */
+type Mover = 'edit' | 'over' | 'undo';
+type Follow = Edit &
+  Readonly<{
+    /** Whether ink leaves with deleted words. The ink of others does not, because an undo brings back words alone. */
+    canLose: boolean;
+    mover: Mover;
+    text: ReturnType<typeof followText>;
+  }>;
+
+/** Finds where one block of a mark is after an edit. Nowhere when its words were deleted. */
+const landingsOf = (
+  { after, before, canLose, mover, text }: Follow,
+  mark: InkMark,
+  index: number
+): readonly Landing[] => {
+  const copy = copiesOf(mark)[index];
+  const id = copy.block;
+  const own = { ...copy, ...mark.blocks[index] };
+  const stay = { id, isAsSaved: true, piece: own };
+  if (!findBlock(before, id)) return [stay];
+  const holder = findBlock(after, id);
+  const isThere = holder !== null;
+  const leave = canLose ? [] : [stay];
+  const old = text.oldBlock(id);
+  if (!old) return isThere ? [stay] : leave;
+  const piece = rebase(copy, mark.blocks[index], old);
+  // Ink on no words goes with the text of its block, and ink on words that are not there now with what is left of them.
+  const isBeside = !piece || (!mark.margin && piece.runs.length === 0);
+  const whole = [{ end: old.text.length, start: 0 }];
+  let ranges = isBeside ? whole : piece.runs.map(charsOf);
+  if (piece && mark.margin) {
+    const { from, to } = marginLinesOf(piece.lines, mark, piece.top);
+    const end = piece.lines[to]?.end ?? old.text.length;
+    ranges = [charsOf({ end, start: lineStart(piece.lines, from) })];
+  }
+  let kept = old.homes;
+  const homesOf = () =>
+    [...kept]
+      .filter(([, places]) =>
+        ranges.some(({ end, start }) =>
+          places.subarray(start, end).some(isKept)
+        )
+      )
+      .map(([home]) => home)
+      .sort((a, b) => a.at - b.at);
+  let homes = homesOf();
+  if (homes.length === 0 && mark.margin && !isThere) {
+    ranges = whole;
+    homes = homesOf().slice(0, 1);
+  }
+  if (homes.length === 0 && old.text) {
+    const found = text.rewritten(old, ranges);
+    kept = found ?? kept;
+    homes = homesOf();
+    if (homes.length === 0 && holder) {
+      const isEmptied =
+        old.text.trim() && !inkText(after.schema, holder.node).text.trim();
+      const isCut = isBeside ? isEmptied : !found && !mark.margin;
+      return isCut && !recordGet(after, DIGITIZED, mark.id) ? leave : [stay];
     }
+  } else if (!old.text && !isThere) {
+    homes = [text.blockBefore(old)].flatMap((home) => home ?? []);
+  }
+  if (!piece) {
+    const at = placeOf(copy, own.runs[0], old);
+    const home =
+      homes.find((each) => matchRuns(copy, mark.blocks[index], each)) ??
+      homes.find((each) => isKept(kept.get(each)?.[at] ?? -1));
+    // An undo can bring the words back to where they were.
+    if (!home && isThere) return [stay];
+    homes = home ? [home] : homes.slice(0, 1);
+  } else if (isBeside && homes.length > 0) {
+    homes = [homes.find((home) => home.id === id) ?? homes[0]];
+  }
+  // Without an id, ink cannot name the block that its words are in.
+  homes = homes.filter((home) => home.id);
+  if (homes.length === 0) return isThere ? [stay] : leave;
+  const isSame = homes.length === 1 && homes[0].id === id;
+  // The same word twice can hide which one is marked, but its characters know.
+  const isHidden = () => {
+    const places = kept.get(homes[0]);
+    return (
+      mover !== 'undo' &&
+      places &&
+      piece?.runs.length &&
+      !matchRuns(copy, mark.blocks[index], homes[0]) &&
+      ranges.every(
+        ({ end, start }) => mapSpan(places, start, end) !== undefined
+      )
+    );
+  };
+  // The saved text of words that are not there now has other offsets than the text of the block.
+  const saved = piece ? null : mapCopyText(copy, old);
+  return homes.map((home) => {
+    const places = kept.get(home);
+    return {
+      home,
+      id: home.id,
+      isAsSaved: !piece || (isSame && !isHidden()),
+      piece: piece ?? { ...own, block: home.id },
+      places:
+        saved && places ? saved.map((each) => places[each] ?? -1) : places,
+    };
   });
 };
 
-type BlockStepEdit = Readonly<{
-  delEnd: number;
-  delStart: number;
-  insLen: number;
-}>;
-
-const isSpanPurelyDeleted = (
-  start: number,
-  end: number,
-  edits: readonly BlockStepEdit[]
-): boolean => {
-  const isPoint = start === end;
-  let s = start;
-  let e = end;
-  let collapsed = false;
-
-  for (const { delEnd, delStart, insLen } of edits) {
-    const hit =
-      collapsed || isPoint
-        ? delStart <= s && delEnd >= s
-        : delStart <= e && delEnd >= s;
-
-    if (insLen > 0 && hit) return false;
-
-    const delta = insLen - (delEnd - delStart);
-
-    if (
-      (isPoint && delStart < s && s < delEnd) ||
-      (!isPoint && delStart <= s && e <= delEnd && delEnd > delStart)
-    ) {
-      s = delStart;
-      e = delStart;
-      collapsed = true;
-    } else if (delEnd <= s) {
-      s += delta;
-      e += delta;
-    } else if (!isPoint && delStart < e) {
-      s = delStart <= s ? delStart + insLen : s;
-      e = delEnd >= e && delStart > s ? delStart : e + delta;
-      if (e <= s) {
-        e = s;
-        collapsed = true;
-      }
+/**
+ * Where a mark is after an edit, or null when it stays as it is. New blocks
+ * take the place of the one that they come from. An empty list says that the
+ * words of the mark are deleted.
+ */
+const followMark = (follow: Follow, mark: InkMark): readonly Piece[] | null => {
+  const copies = copiesOf(mark);
+  const byBlock = new Map<string, Landing[]>();
+  for (const index of copies.keys()) {
+    for (const landing of landingsOf(follow, mark, index)) {
+      const all = byBlock.get(landing.id) ?? [];
+      byBlock.set(landing.id, [...all, landing]);
     }
   }
-
-  return collapsed;
+  const landings = [...byBlock.values()].map((all) => {
+    const [first] = all;
+    const moved = all.filter(({ home }) => home);
+    const home = moved[0]?.home;
+    if (!home || (all.length === 1 && first.isAsSaved)) return first;
+    const piece = compose(home, moved, mark);
+    const hadWords = moved.some((each) => each.places && each.piece.runs[0]);
+    // Ink waits while none of its words are there.
+    return hadWords && piece.runs.length === 0
+      ? first
+      : { ...first, isAsSaved: false, piece };
+  });
+  const isSame =
+    landings.length === copies.length &&
+    landings.every(
+      ({ id, isAsSaved }, at) => isAsSaved && id === copies[at].block
+    );
+  return isSame
+    ? null
+    : landings.map(({ id, piece }) => ({ ...piece, block: id }));
 };
 
-const pureDeletedRange = (
-  before: string,
-  after: string
-): readonly [number, number] | null => {
-  if (after.length >= before.length) return null;
-  let prefix = 0;
-  const maxPrefix = after.length;
-
-  while (
-    prefix < maxPrefix &&
-    before.charCodeAt(prefix) === after.charCodeAt(prefix)
-  ) {
-    prefix += 1;
+/** Whether all characters of a block are still in it. */
+const isSettled = ({ homes, id }: OldBlock) =>
+  [...homes].some(([home, places]) => home.id === id && places.every(isKept));
+/** Moves ink with its words, unless whoever moved the words did so. */
+const moveInk = (
+  tx: Transaction,
+  edit: Edit,
+  blocks: ReadonlySet<string>,
+  mover: Mover,
+  canLose: boolean,
+  isAsked: (id: string) => boolean = () => true
+): void => {
+  const { before } = edit;
+  const text = followText(edit);
+  const follow = { ...edit, canLose, mover, text };
+  const onBlocks = marksByBlock(before);
+  const ids = [...blocks].flatMap((id) => {
+    const old = text.oldBlock(id);
+    return old && isSettled(old) ? [] : [...(onBlocks.get(id) ?? [])];
+  });
+  for (const id of new Set(ids)) {
+    const mark = inkMark(before, id);
+    const now = inkMark(tx, id);
+    if (!mark || !now || !isAsked(id)) continue;
+    const isMoved = !isPlacedAs(before, tx, id);
+    // Two people can move the same words at once, and only the last record counts.
+    const isLeft = () => isLive(tx, now) || !isLive(before, mark);
+    const isDone = {
+      edit: () => isMoved,
+      over: () => isMoved && isLeft(),
+      // An edit that wrote nothing about a mark did not move it, unless the mark came later.
+      undo: () =>
+        isMoved ||
+        (isLeft() && copiesOf(mark).every(({ block }) => findBlock(tx, block))),
+    }[mover]();
+    const pieces = isDone ? null : followMark(follow, mark);
+    if (pieces?.length === 0) deleteMark(tx, id);
+    // A copy that the codec refuses leaves the mark where it was.
+    else if (pieces) orUndefined(() => placeMark(tx, now, pieces));
   }
-
-  let suffix = 0;
-  const maxSuffix = after.length - prefix;
-
-  while (
-    suffix < maxSuffix &&
-    before.charCodeAt(before.length - 1 - suffix) ===
-      after.charCodeAt(after.length - 1 - suffix)
-  ) {
-    suffix += 1;
-  }
-
-  if (prefix + suffix !== after.length) return null;
-
-  return [prefix, before.length - suffix] as const;
 };
 
-const isMeaningfulDocStep = (step: Step): boolean =>
-  step.kind === 'replace' ||
-  step.kind === 'split' ||
-  step.kind === 'join' ||
-  step.kind === 'move' ||
-  step.kind === 'wrap' ||
-  step.kind === 'unwrap';
+const started = new WeakMap<Doc, Transaction>();
+/** The editors that got edits from a room. The undo steps of the others have all that they moved. */
+const shared = new WeakSet<Editor>();
+/** Remembers the transaction of an edit, for the rule that corrects it. */
+export const startInkEdit = (tx: Transaction): void => {
+  started.set(tx.start.doc, tx);
+};
+/**
+ * Moves ink inside of the edit that moves its words, so both are one change
+ * and one undo step. Ink that the edit itself put somewhere goes with the words
+ * from there on. A suggestion moves no ink until it is accepted.
+ */
+export const followInkEdit = (old: Doc, next: Doc): readonly [] => {
+  const tx = started.get(old);
+  if (!tx || tx.state.doc !== next) return [];
+  const placed = inkPlacedIn(tx).map(({ ids, state }) => ({
+    ids: new Set(ids),
+    state,
+  }));
+  if (placed.length === 0 && marksByBlock(tx.start).size === 0) return [];
+  const [scope] = facet(tx, proposalScopeFacet);
+  if (scope?.proposal(editorOf(tx).state)) return [];
+  const { state: after } = tx;
+  const follow = (before: EditorState, isAsked: (id: string) => boolean) => {
+    const blocks = changedBlocks(before, after);
+    if (blocks.size === 0) return;
+    const map = (target: Span) => next.locate(before.doc.anchor(target));
+    moveInk(tx, { after, before, map }, blocks, 'edit', true, isAsked);
+  };
+  follow(tx.start, (id) => !placed.some(({ ids }) => ids.has(id)));
+  for (const { ids, state } of placed) follow(state, (id) => ids.has(id));
+  return [];
+};
 
-const breakNextHistoryMerge = new WeakSet<Editor>();
+/** Moves ink in a copy of a document that suggestions changed, as it moves when they are accepted. */
+export const followInkInto = (
+  copy: Editor,
+  before: EditorState,
+  map: Edit['map']
+): void => {
+  const edit = { after: copy.state, before, map };
+  const blocks = new Set(marksByBlock(before).keys());
+  copy.update((tx) => moveInk(tx, edit, blocks, 'edit', true));
+};
+
+/** The marks that an undo or a redo took away, each with the last document that had it. */
+const undone = new WeakMap<Editor, Map<string, EditorState>>();
+/**
+ * The marks that an undo or a redo brought back, each with the document that it
+ * was on. Others can have moved its words while it was gone.
+ */
+const returnedBy = (
+  editor: Editor,
+  { after, before }: Receipt
+): ReadonlyArray<readonly [id: string, state: EditorState]> => {
+  const gone = undone.get(editor) ?? new Map<string, EditorState>();
+  undone.set(editor, gone);
+  const [was, now] = [before, after].map(({ doc }) => doc.records(MARKS));
+  for (const id of Object.keys(was)) if (!now[id]) gone.set(id, before);
+  return [...gone].filter(([id]) => now[id] && gone.delete(id));
+};
 
 /**
- * Reconcile ink marks after a commit when blocks are deleted, emptied,
- * split (Enter), merged (Backspace), or have their anchored words purely deleted.
+ * Repairs what nobody could write in the edit itself: ink that somebody drew
+ * while another person moved its words, and ink on words that an undo, an
+ * accepted suggestion or the kernel moves after the rules ran. Everyone who had
+ * the ink on its words writes the same records.
  */
-export const reconcileVnextInkLifecycle = (
-  editor: Editor,
-  receipt: Receipt
-): void => {
-  const tracker = syncTrackedMarks(editor, receipt);
-  const trackedMarkIds = tracker.markIds;
-  const { origin, tags } = receipt.change;
-
-  if (origin === 'undo' || origin === 'redo') {
-    breakNextHistoryMerge.delete(editor);
-    return;
+export const followInkCommit = (editor: Editor, receipt: Receipt): void => {
+  const { after, before, change } = receipt;
+  const { origin } = change;
+  const lost = lostCopies(receipt);
+  let blocks = changedBlocks(before, after);
+  if (blocks.size === 0) keepLive(receipt);
+  let edit: Edit = receipt;
+  if (origin === 'user') {
+    const ruled = started.get(before.doc)?.state ?? after;
+    const map = (target: Span) => after.doc.locate(ruled.doc.anchor(target));
+    edit = { after, before: ruled, map };
+    blocks = changedBlocks(ruled, after);
+    undone.delete(editor);
   }
+  const isUndo = origin === 'undo' || origin === 'redo';
+  if (origin === 'remote') shared.add(editor);
+  if (isUndo && !shared.has(editor)) return;
+  const returned = isUndo ? returnedBy(editor, receipt) : [];
   if (
-    tags.includes('ink:reconciled') ||
-    tags.includes('ink:init') ||
-    tags.includes('ink:split')
+    editor.readOnly ||
+    (blocks.size === 0 && lost.length === 0 && returned.length === 0)
   ) {
     return;
   }
-
-  const allSteps = getCommitSteps(receipt);
-
-  if (allSteps.length === 0 || !allSteps.some(isMeaningfulDocStep)) return;
-
-  const remote = origin === 'remote';
-
-  if (breakNextHistoryMerge.has(editor)) {
-    breakNextHistoryMerge.delete(editor);
-    historyOf(editor)?.boundary();
-  }
-
-  if (trackedMarkIds.size === 0) return;
-
-  const afterDoc = receipt.after.doc;
-  const trackedBlocks = readTrackedBlocks(tracker, afterDoc);
-
-  if (
-    trackedBlocks.size === 0 ||
-    !anyTrackedBlockChanged(receipt.before.doc, afterDoc, trackedBlocks)
-  ) {
-    return;
-  }
-
-  const { schema } = receipt.after;
-
-  const decodedMarks: Array<{
-    readonly record: SavedRecord;
-    readonly working: WorkingMark;
-  }> = [];
-  const referencedBlockIds = new Set<string>();
-
-  for (const id of trackedMarkIds) {
-    const rawRecord = afterDoc.record(MARKS, id);
-    if (
-      !isSavedRecord(rawRecord) ||
-      !canRemoveMarkAuthor(editor, rawRecord.author)
-    ) {
-      continue;
-    }
-    const localCopies = readCopiesForMark(afterDoc, rawRecord);
-    const decoded = markIn(id, rawRecord, localCopies);
-    if (!decoded) continue;
-
-    const points = typeof rawRecord.points === 'string' ? rawRecord.points : '';
-    const rawDigitized = afterDoc.record(DIGITIZED, id);
-    const isDigitized =
-      rawDigitized !== undefined &&
-      readEffectiveDigitized(editor, { [id]: rawDigitized }, id) !== undefined;
-    const working = toWorkingMark(decoded, localCopies, points, isDigitized);
-    if (!working) continue;
-
-    decodedMarks.push({ record: rawRecord, working });
-    for (const blk of working.blocks) {
-      referencedBlockIds.add(blk.block);
-    }
-  }
-
-  if (decodedMarks.length === 0) return;
-
-  const beforeCache = new Map<string, BlockSnapshot | null>();
-  const afterCache = new Map<string, BlockSnapshot | null>();
-  const candidateFirstIds = new Set<string>(referencedBlockIds);
-
-  for (const blockId of referencedBlockIds) {
-    const beforeSnap = readBlockSnapshotById(
-      receipt.before,
-      blockId,
-      beforeCache
-    );
-    const afterSnap = readBlockSnapshotById(receipt.after, blockId, afterCache);
-    if (beforeSnap && !afterSnap) {
-      // Include previous sibling so merges of an unmarked block with a marked block are detected.
-      const prevPath = pathPrev(beforeSnap.path);
-      if (prevPath) {
-        const prevNode = getNodeAtPathNative(
-          receipt.before,
-          prevPath,
-          beforeSnap.root
-        );
-        const prevId = idOf(prevNode);
-        if (prevId) candidateFirstIds.add(prevId);
+  // The person who edits also writes their own ink, and one undo takes both back.
+  const canLose = origin === 'user' || origin === 'review';
+  editor.update(
+    (tx) => {
+      for (const { id, record } of lost) recordSet(tx, COPIES, id, record);
+      moveInk(tx, edit, blocks, isUndo ? 'undo' : 'over', canLose);
+      for (const [id, state] of returned) {
+        const map = (target: Span) =>
+          after.doc.locate(state.doc.anchor(target));
+        const was = { after, before: state, map };
+        const on = changedBlocks(state, after);
+        moveInk(tx, was, on, 'over', false, (each) => each === id);
       }
-    }
-  }
-
-  if (
-    remote &&
-    ![...referencedBlockIds].some((id) => {
-      const before = readBlockSnapshotById(receipt.before, id, beforeCache);
-      const after = readBlockSnapshotById(receipt.after, id, afterCache);
-      return (
-        before?.isText &&
-        before.text.text.trim() &&
-        after?.isText &&
-        !after.text.text.trim()
-      );
-    })
-  ) {
-    return;
-  }
-
-  // Detect splits and merges from before/after block structure via native Doc queries
-  const splits: Array<{
-    beforeFirstText: InkText;
-    firstId: string;
-    secondId: string;
-    splitEnd: number;
-    splitStart: number;
-  }> = [];
-  const merges: Array<{
-    beforeFirstText: InkText;
-    beforeSecondText: InkText;
-    firstId: string;
-    mergeLeftOffset: number;
-    mergeRightTrim: number;
-    secondId: string;
-  }> = [];
-
-  for (const firstId of candidateFirstIds) {
-    const beforeSnap = readBlockSnapshotById(
-      receipt.before,
-      firstId,
-      beforeCache
-    );
-    const afterFirst = readBlockSnapshotById(
-      receipt.after,
-      firstId,
-      afterCache
-    );
-    if (!beforeSnap?.isText || !afterFirst?.isText) continue;
-
-    // Split detection: first block shortened and next sibling is a new text block whose text was the suffix
-    if (afterFirst.text.text.length < beforeSnap.text.text.length) {
-      const nextSibling = getNodeAtPathNative(
-        receipt.after,
-        pathNext(afterFirst.path),
-        afterFirst.root
-      );
-      const secondId = idOf(nextSibling);
-      const afterSecond =
-        secondId && nextSibling
-          ? toBlockSnapshot(
-              schema,
-              nextSibling,
-              pathNext(afterFirst.path),
-              afterFirst.root
-            )
-          : undefined;
-      if (
-        secondId &&
-        secondId !== firstId &&
-        !readBlockSnapshotById(receipt.before, secondId, beforeCache) &&
-        afterSecond?.isText
-      ) {
-        const prefix = afterFirst.text.text;
-        const suffix = afterSecond.text.text;
-        if (
-          beforeSnap.text.text.startsWith(prefix) &&
-          beforeSnap.text.text.endsWith(suffix) &&
-          prefix.length + suffix.length <= beforeSnap.text.text.length
-        ) {
-          splits.push({
-            beforeFirstText: beforeSnap.text,
-            firstId,
-            secondId,
-            splitEnd: beforeSnap.text.text.length - suffix.length,
-            splitStart: prefix.length,
-          });
-        }
-      }
-    }
-
-    // Merge detection: next sibling in before is gone in after and its text joined onto firstId
-    const beforeNextNode = getNodeAtPathNative(
-      receipt.before,
-      pathNext(beforeSnap.path),
-      beforeSnap.root
-    );
-    const secondId = idOf(beforeNextNode);
-    const snapSecond =
-      secondId && beforeNextNode
-        ? toBlockSnapshot(
-            schema,
-            beforeNextNode,
-            pathNext(beforeSnap.path),
-            beforeSnap.root
-          )
-        : undefined;
-    if (
-      secondId &&
-      secondId !== firstId &&
-      snapSecond?.isText &&
-      !readBlockSnapshotById(receipt.after, secondId, afterCache)
-    ) {
-      const leftText = beforeSnap.text.text;
-      const rightText = snapSecond.text.text;
-      const mergedText = afterFirst.text.text;
-      if (mergedText === leftText + rightText) {
-        merges.push({
-          beforeFirstText: beforeSnap.text,
-          beforeSecondText: snapSecond.text,
-          firstId,
-          mergeLeftOffset: leftText.length,
-          mergeRightTrim: 0,
-          secondId,
-        });
-      } else {
-        let mergeLeftOffset = 0;
-        while (
-          mergeLeftOffset < leftText.length &&
-          mergeLeftOffset < mergedText.length &&
-          leftText[mergeLeftOffset] === mergedText[mergeLeftOffset]
-        ) {
-          mergeLeftOffset += 1;
-        }
-        const trailing = mergedText.slice(mergeLeftOffset);
-        if (trailing && rightText.endsWith(trailing)) {
-          merges.push({
-            beforeFirstText: beforeSnap.text,
-            beforeSecondText: snapSecond.text,
-            firstId,
-            mergeLeftOffset,
-            mergeRightTrim: rightText.length - trailing.length,
-            secondId,
-          });
-        }
-      }
-    }
-  }
-
-  const updates: WorkingMark[] = [];
-  const supersededCopies = new Set<string>();
-
-  for (const { record, working } of decodedMarks) {
-    if (remote) {
-      if (working.mark.margin || working.isDigitized) continue;
-      const kept = working.blocks.filter((block) => {
-        const before = readBlockSnapshotById(
-          receipt.before,
-          block.block,
-          beforeCache
-        );
-        const after = readBlockSnapshotById(
-          receipt.after,
-          block.block,
-          afterCache
-        );
-        return (
-          !before?.isText ||
-          !after?.isText ||
-          block.text !== before.text.text ||
-          !before.text.text.trim() ||
-          Boolean(after.text.text.trim())
-        );
-      });
-      if (kept.length !== working.blocks.length) {
-        working.blocks = kept;
-        working.changed = true;
-        updates.push(working);
-      }
-      continue;
-    }
-
-    // 1. Apply splits
-    for (const split of splits) {
-      if (working.dropped) break;
-      applySplitToWorkingMark(working, { kind: 'split', ...split });
-    }
-
-    // 2. Apply merges
-    for (const merge of merges) {
-      if (working.dropped) break;
-      applyMergeToWorkingMark(working, { kind: 'merge', ...merge });
-    }
-
-    // 3. Handle block deletions, emptied text blocks, and pure-deletion word drops
-    if (!working.dropped) {
-      const keptBlocks: WorkingBlock[] = [];
-
-      for (const blk of working.blocks) {
-        const afterSnap = readBlockSnapshotById(
-          receipt.after,
-          blk.block,
-          afterCache
-        );
-        const beforeSnap = readBlockSnapshotById(
-          receipt.before,
-          blk.block,
-          beforeCache
-        );
-
-        if (!afterSnap && beforeSnap) {
-          working.changed = true;
-          continue;
-        }
-        if (!afterSnap) {
-          keptBlocks.push(blk);
-          continue;
-        }
-        if (
-          !working.mark.margin &&
-          afterSnap.isText &&
-          afterSnap.text.text.trim().length === 0 &&
-          (!beforeSnap || beforeSnap.text.text.trim().length > 0)
-        ) {
-          working.changed = true;
-          continue;
-        }
-        if (
-          afterSnap.isText &&
-          !working.mark.margin &&
-          !working.isDigitized &&
-          blk.runs.length > 0
-        ) {
-          const diffDel =
-            beforeSnap && beforeSnap.isText
-              ? pureDeletedRange(beforeSnap.text.text, afterSnap.text.text)
-              : null;
-
-          if (beforeSnap && diffDel !== null) {
-            const beforeMatched = matchMarkBlock(
-              asCopy(blk),
-              asMarkBlock(blk),
-              beforeSnap.text
-            );
-            const afterMatched = matchMarkBlock(
-              asCopy(blk),
-              asMarkBlock(blk),
-              afterSnap.text
-            );
-
-            if (
-              beforeMatched.kind !== 'changed' &&
-              beforeMatched.runs.length > 0 &&
-              afterMatched.kind === 'changed' &&
-              beforeMatched.runs.every((run) =>
-                isSpanPurelyDeleted(run.start, run.end, [
-                  { delEnd: diffDel[1], delStart: diffDel[0], insLen: 0 },
-                ])
-              )
-            ) {
-              working.changed = true;
-              continue;
-            }
-          }
-        }
-        keptBlocks.push(blk);
-      }
-
-      if (keptBlocks.length !== working.blocks.length) {
-        working.blocks = keptBlocks;
-        if (keptBlocks.length === 0) working.dropped = true;
-      }
-    }
-
-    if (working.dropped || working.changed) {
-      if (!working.dropped) {
-        for (const cid of copiesOf(record) ?? []) supersededCopies.add(cid);
-      }
-      updates.push(working);
-    }
-  }
-
-  if (updates.length > 0) {
-    editor.update(
-      (tx) => {
-        for (const working of updates) commitWorkingMark(tx, working);
-        if (supersededCopies.size > 0) {
-          pruneSupersededCopies(tx, trackedMarkIds, supersededCopies);
-        }
-      },
-      { merge: true, tags: ['ink:reconciled'] }
-    );
-    historyOf(editor)?.boundary();
-    breakNextHistoryMerge.add(editor);
-  }
+    },
+    { ...(canLose ? { merge: true } : { save: false }), tags: ['ink:follow'] }
+  );
 };

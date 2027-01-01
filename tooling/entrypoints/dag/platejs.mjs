@@ -25,12 +25,12 @@ export const rootFeatureDependencies = Object.freeze({
   toc: [],
 });
 export const publicFeatureDependencies = Object.freeze({
+  board: [],
   comments: [],
   database: [],
   dnd: [],
   field: [],
-  'labs/board': [],
-  'labs/ink': [],
+  ink: [],
   'labs/lint': [],
   'labs/prompt-editor': [],
   'labs/reference': [],
@@ -40,12 +40,12 @@ export const publicFeatureDependencies = Object.freeze({
   upload: [],
 });
 export const publicFeatureReactEntrypoints = Object.freeze([
+  'board',
   'comments',
   'database',
   'dnd',
   'field',
-  'labs/board',
-  'labs/ink',
+  'ink',
   'lock',
   'table',
 ]);

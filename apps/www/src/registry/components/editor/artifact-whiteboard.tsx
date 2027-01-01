@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import type { DocumentJSON, Plugin } from 'platejs';
 import { span, valueOf } from 'platejs';
-import { boardNoteInsert, boardShapes } from 'platejs/labs/board';
+import { boardNoteInsert, boardShapes } from 'platejs/board';
 import {
   BoardArrowhead,
   BoardArrowLabel,
@@ -23,8 +23,9 @@ import {
   BoardStrokePlugin,
   BoardSurface,
   BoardTextPlugin,
-} from 'platejs/labs/board/react';
-import { inkSetHidden, inkSetTool } from 'platejs/labs/ink/react';
+} from 'platejs/board/react';
+import { InkAIPlugin } from 'platejs/ink/ai';
+import { inkSetHidden, inkSetTool } from 'platejs/ink/react';
 import {
   type EditorElementProps,
   EditorRoot,
@@ -271,6 +272,7 @@ export const ArtifactWhiteboardKit = [
   BoardStrokePlugin,
   BoardTextPlugin,
   ...InkKit,
+  InkAIPlugin,
 ];
 
 const WHITEBOARD_STOP_MESSAGES: Readonly<Record<string, string>> = {

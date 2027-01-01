@@ -1,11 +1,7 @@
 'use client';
 
 import { EraserIcon, Trash2Icon } from 'lucide-react';
-import {
-  type InkPoint,
-  type InkStroke,
-  strokeToSvgPath,
-} from 'platejs/labs/ink';
+import { type InkPoint, type InkStroke, strokeToSvgPath } from 'platejs/ink';
 import {
   EditorElement,
   type EditorElementProps,

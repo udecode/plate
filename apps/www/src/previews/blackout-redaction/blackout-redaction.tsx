@@ -15,12 +15,8 @@ import {
   selectionOf,
   valueOf,
 } from 'platejs';
-import { inkCopy, inkMarks } from 'platejs/labs/ink';
-import {
-  InkPlugin,
-  inkSetFingerDraws,
-  inkSetTool,
-} from 'platejs/labs/ink/react';
+import { inkCopy, inkMarks } from 'platejs/ink';
+import { InkPlugin, inkSetFingerDraws, inkSetTool } from 'platejs/ink/react';
 import {
   EditorRoot,
   useCreateEditor,

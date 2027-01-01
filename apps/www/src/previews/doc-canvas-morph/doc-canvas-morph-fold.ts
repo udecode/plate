@@ -20,7 +20,7 @@ import {
   authoredReviewOf,
   projectAuthoredDocument,
 } from 'platejs/authored';
-import { boardMove, boardResize } from 'platejs/labs/board';
+import { boardMove, boardResize } from 'platejs/board';
 
 import {
   LIVE_BLOCK_TYPE,

@@ -2,7 +2,7 @@
 
 import { BookOpenIcon, ShieldCheckIcon, XIcon } from 'lucide-react';
 import type { ElementNode } from 'platejs';
-import { type InkBox, inkRemove } from 'platejs/labs/ink';
+import { type InkBox, inkRemove } from 'platejs/ink';
 import { useEditor } from 'platejs/react';
 import * as React from 'react';
 

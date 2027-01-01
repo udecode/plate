@@ -360,7 +360,7 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
         const made = makeTrackedEdit(seat, change, doc, proposed);
         tracked = made;
         const allowed =
-          (!seat.grant || isAllowed(seat.grant, change)) &&
+          (!seat.grant || isAllowed(seat.grant, change, made.edit.before)) &&
           allow?.(made.edit) !== false;
         if (!allowed) return false;
         if (hides(seat, () => textsOf(made.edit))) {

@@ -25,7 +25,7 @@ Docs: `dist/docs/plugin.md`, `plugin-methods.md`, `plugin-components.md`, `api/r
 ## Subpaths (full list in `package.json` `exports`)
 
 - **React-free (Node/Edge):** `platejs`, `platejs/dom`, `platejs/static`, `platejs/markdown`, `platejs/html`, `platejs/docx`, `platejs/migrations`, `platejs/authored`, `platejs/comments`, `platejs/history`, `platejs/diff`, `platejs/lock`.
-- **UI/features:** `platejs/react`, `platejs/html`, `platejs/table`, `platejs/media`, `platejs/dnd`, `platejs`, `platejs/code-block/codemirror`, `platejs/database/*`, `platejs/labs/board`, `platejs/labs/deck`, `platejs/pagination/react`, `platejs/page-chrome`, `platejs/labs/ink`.
+- **UI/features:** `platejs/react`, `platejs/html`, `platejs/table`, `platejs/media`, `platejs/dnd`, `platejs`, `platejs/code-block/codemirror`, `platejs/database/*`, `platejs/board` (`/react`, `/export`), `platejs/labs/deck`, `platejs/pagination/react`, `platejs/page-chrome`, `platejs/ink` (`/react`, `/export`, `/ai`).
 
 ## Anti-traps
 

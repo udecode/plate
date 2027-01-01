@@ -1,25 +1,10 @@
-import type { BoardArrowEnds, BoardGeo, BoardPlace, BoardSize } from '..';
+import type { BoardGeo, BoardPlace, BoardSize } from '..';
 import type { SnapGuide } from '../../spatial';
 import { BOARD_GEO_DEFAULT } from '../boardGeometry.internal';
 import type { BoardIndex } from '../boardIndex.internal';
+import { svgNode } from '../boardPicture.internal';
 import type { BoardBox, BoardCorner } from '../lib/boardBounds.internal';
 import type { BoardPlaceTool } from './boardViewTypes.internal';
-
-export const endTransform = ({ end, start }: BoardArrowEnds) =>
-  `translate(${end.x} ${end.y}) rotate(${(Math.atan2(end.y - start.y, end.x - start.x) * 180) / Math.PI})`;
-
-export const svgNode =
-  (doc: Document) =>
-  <K extends keyof SVGElementTagNameMap>(
-    tag: K,
-    attrs: Record<string, string | number | undefined>
-  ) => {
-    const element = doc.createElementNS('http://www.w3.org/2000/svg', tag);
-    for (const [name, value] of Object.entries(attrs)) {
-      if (value !== undefined) element.setAttribute(name, String(value));
-    }
-    return element;
-  };
 
 export const elementOf = (host: HTMLElement, id: string) =>
   host.querySelector<HTMLElement>(`[data-board-shape="${CSS.escape(id)}"]`);

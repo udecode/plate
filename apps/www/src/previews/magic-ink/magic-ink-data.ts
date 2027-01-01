@@ -10,7 +10,7 @@ import {
   provide,
   span,
 } from 'platejs';
-import type { InkBrush } from 'platejs/labs/ink';
+import type { InkBrush } from 'platejs/ink';
 
 type Decoration =
   ReturnType<DecorationEntry['decorate']> extends Iterable<infer D> ? D : never;

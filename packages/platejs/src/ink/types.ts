@@ -1,5 +1,3 @@
-import type { ElementNode, NodeKey } from '../core';
-
 /** Single 2D ink coordinate sample with optional pressure value. */
 export interface InkPoint {
   readonly pressure?: number;
@@ -27,10 +25,7 @@ export type InkBrushStyle =
   | 'pencil'
   | 'solid';
 
-/**
- * The pen a mark was drawn with. `opacity` runs from 0 to 1. `size` is the
- * line's width at full pressure, and a lighter press paints thinner.
- */
+/** The pen of a mark. `opacity` runs from 0 to 1, and `size` is the width of its line at full pressure. */
 export type InkBrush = Readonly<{
   color: string;
   opacity: number;
@@ -38,10 +33,7 @@ export type InkBrush = Readonly<{
   style?: InkBrushStyle;
 }>;
 
-/**
- * One pen sample: where it was in the mark's space, its pressure from 0 to 1,
- * and its time in milliseconds after the mark's `at`.
- */
+/** One pen sample: a place in the mark's space, a pressure from 0 to 1, and the milliseconds since the mark's `at`. */
 export type InkSample = readonly [
   x: number,
   y: number,
@@ -50,49 +42,22 @@ export type InkSample = readonly [
 ];
 
 /** A rectangle in ink-layer or block-local CSS pixels. */
-export type InkBox = Readonly<{
-  height: number;
-  left: number;
-  top: number;
-  width: number;
-}>;
+export type InkBox = Readonly<
+  Record<'height' | 'left' | 'top' | 'width', number>
+>;
 
-/**
- * One visual line of a copied block: the text offset its line ends at, and its
- * box inside the block's box.
- */
-export type InkLine = Readonly<{
-  end: number;
-  height: number;
-  left: number;
-  top: number;
-  width: number;
-}>;
+/** One visual line of a copied block: the text offset it ends at, and its box inside the block's box. */
+export type InkLine = InkBox & Readonly<{ end: number }>;
 
-/**
- * Words a mark marks in one block: the text offsets of the run, and where the
- * run sat on its line, inside the block's box.
- */
-export type InkRun = Readonly<{
-  end: number;
-  left: number;
-  start: number;
-  width: number;
-}>;
+/** Words that a mark marks in one block, and where they sat on their line, inside the block's box. */
+export type InkRun = Readonly<
+  Record<'end' | 'left' | 'start' | 'width', number>
+>;
 
-/**
- * A note drawn in the margin beside its block: the side it sits on, and how
- * far past the block's edge it reaches.
- */
-export type InkMargin = Readonly<{
-  reach: number;
-  side: 'left' | 'right';
-}>;
+/** A note in the margin beside its block: its side, and how far past the block's edge it reaches. */
+export type InkMargin = Readonly<{ reach: number; side: 'left' | 'right' }>;
 
-/**
- * A block as it was when a mark was drawn on it: its element id, its text,
- * each visual line and its box's size.
- */
+/** A block as it was when a mark was drawn on it. */
 export type InkCopy = Readonly<{
   block: string;
   height: number;
@@ -124,14 +89,10 @@ export type InkMark = Readonly<{
 }>;
 
 /** Input accepted when adding a new ink mark. */
-export type InkMarkInput = Readonly<{
-  at: number;
-  blocks: ReadonlyArray<Omit<InkCopy, 'id'> & Omit<InkMarkBlock, 'copy'>>;
-  brush: InkBrush;
-  direction: InkDirection;
-  margin?: InkMargin;
-  samples: readonly InkSample[];
-}>;
+export type InkMarkInput = Omit<InkMark, 'author' | 'blocks' | 'id'> &
+  Readonly<{
+    blocks: ReadonlyArray<Omit<InkCopy, 'id'> & Omit<InkMarkBlock, 'copy'>>;
+  }>;
 
 /** Discriminated union of active ink tools. */
 export type InkTool =
@@ -169,17 +130,8 @@ export type InkViewState = {
   tool: InkTool | null;
 };
 
-/** Where a copy's block stands now. */
-export type InkCopyPlace = Readonly<{
-  key: NodeKey;
-  kind: 'changed' | 'live';
-}>;
-
 /** A word's character offsets in its saved copy's text. */
-export type InkPassageWord = Readonly<{
-  end: number;
-  start: number;
-}>;
+export type InkPassageWord = Readonly<{ end: number; start: number }>;
 
 /** Provenance metadata recorded when an ink mark is digitized/addressed. */
 export type InkDigitizedMeta = Readonly<{
@@ -238,74 +190,22 @@ export type InkPassage = Readonly<{
   words: readonly InkPassageWord[];
 }>;
 
-/** Presentation mode of a stroke-backed text block. */
-export type InkStrokeTextMode = 'stroke' | 'text';
-
-/** One timed polyline stroke inside a stroke-backed text playback payload. */
-export type InkPlaybackStroke = Readonly<{
-  brush: InkBrush;
-  endMs: number;
-  halfWidths?: readonly number[];
-  points: ReadonlyArray<readonly [x: number, y: number]>;
-  role?: 'strike' | 'write';
-  startMs: number;
-}>;
-
-/** Content-addressed stroke-playback geometry bound to one editable text block. */
-export type InkStrokePlaybackPayload = Readonly<{
-  baselineY?: number;
-  bleedY?: number;
-  height: number;
-  strokes: readonly InkPlaybackStroke[];
-  width: number;
-}>;
-
-/** Resolved binding for one editable text block. */
-export type InkStrokeTextBinding = Readonly<{
-  blockId: string;
-  blobUri: string;
-  endMs: number;
-  id: string;
-  key: NodeKey;
-  liveText: string;
-  mode: InkStrokeTextMode;
-  startMs: number;
-  textModified: boolean;
-  textSnapshot: string;
-}>;
-
-/** Input accepted by `bindStrokeText`. */
-export type InkStrokeTextBindingInput = Readonly<{
-  blockId: string;
-  blobUri: string;
-  endMs: number;
-  id?: string;
-  mode?: InkStrokeTextMode;
-  startMs: number;
-  textSnapshot?: string;
-}>;
-
 /** One authored suggestion highlight span inside a passage's live text. */
-export type InkPassageSvgSuggestion = Readonly<{
-  end: number;
-  kind: 'delete' | 'insert';
-  start: number;
-}>;
+export type InkPassageSvgSuggestion = InkPassageWord &
+  Readonly<{ kind: 'delete' | 'insert' }>;
+
+/** Where a block or a line was measured: inside its container, or in the window. */
+type InkMeasuredRect =
+  | Readonly<{ relativeRect: InkBox; viewportRect?: InkBox }>
+  | Readonly<{ relativeRect: null; viewportRect: InkBox }>;
 
 /** Measured line-box geometry for one visual line. */
-export type InkPassageSvgLineBox = Readonly<{
-  endOffset: number;
-  relativeRect: InkBox | null;
-  startOffset: number;
-  viewportRect: InkBox;
-}>;
+export type InkPassageSvgLineBox = InkMeasuredRect &
+  Readonly<{ endOffset: number; startOffset: number }>;
 
 /** Measured block layout. */
 export type InkPassageSvgBlockLayout = Readonly<{
-  blockGeometry?: Readonly<{
-    relativeRect: InkBox | null;
-    viewportRect: InkBox;
-  }>;
+  blockGeometry?: InkMeasuredRect;
   lines: readonly InkPassageSvgLineBox[];
   text?: string;
 }>;
@@ -318,19 +218,28 @@ export type InkPassageSvgOptions = Readonly<{
   suggestions?: readonly InkPassageSvgSuggestion[];
 }>;
 
-/** Options for pure-JS static HTML ink export via `renderInkDocumentSvg`. */
+/** Options for drawing the ink of a whole document, as `renderInkDocumentSvg` and `renderInkDocumentPngs` do. */
 export type InkDocumentSvgOptions = Readonly<{
   includeDigitized?: boolean;
   maxSide?: number;
 }>;
 
-/** Pure-JS zero-DOM SVG renders and metadata for one `InkPassage`. */
+/** Options for `overlayInkOnStaticHtml`. With a `root`, only the ink in that root of the document is drawn. */
+export type InkStaticHtmlOptions = InkDocumentSvgOptions &
+  Readonly<{ root?: string }>;
+
+/**
+ * Two pictures of one passage, each mark's box in them in pixels, and the
+ * label of each inline void by its character offset in the passage's block.
+ */
 export type InkPassageSvg = Readonly<{
-  boxes: Readonly<Record<string, readonly [number, number, number, number]>>;
+  boxes: Readonly<
+    Record<
+      string,
+      readonly [left: number, top: number, right: number, bottom: number]
+    >
+  >;
   inkAlone: string;
   inkOnText: string;
   voids: Readonly<Record<number, string>>;
 }>;
-
-/** Element node representing an embedded ink canvas block. */
-export type InkElement = ElementNode & { readonly type: 'ink' };

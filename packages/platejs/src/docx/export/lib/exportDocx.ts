@@ -24,6 +24,7 @@ import {
   type ToDocxCommentsOptions,
 } from '../../internal/docxComments';
 import {
+  collectPageLayoutStoryRoots,
   hasTopLevelSectionBreakNodes,
   normalizeWatermarkConfig,
   type Margins,
@@ -51,8 +52,8 @@ import type {
 } from '../../internal/wordStyles';
 import { compileDocxDocument } from './compileDocx';
 import {
+  applyDocxInkPassages,
   collectDocxInkPassages,
-  insertDocxInkBlocks,
 } from './docxInk.internal';
 import { buildOoxmlDocx } from './ooxmlBuilder';
 import { checkDocxOutput } from './outputSafety';
@@ -99,6 +100,12 @@ export type DocxExportOptions = Readonly<{
   getAuthor?: (
     userId: string
   ) => Readonly<{ initials?: string; name: string }> | null | undefined;
+  /**
+   * `true` puts ink in the file and throws without `InkExportPlugin` from
+   * `platejs/ink/export`. `false` leaves it out. By default, a live editor with
+   * that plugin exports its ink.
+   */
+  includeInk?: boolean;
   lineNumbers?: PageLineNumbersConfig;
   lossPolicy?: 'allow' | 'reject';
   margins?: Margins;
@@ -346,7 +353,20 @@ export async function exportDocx(
     watermark: normalizeWatermarkConfig(options.watermark),
   };
 
-  const inkPassages = isEditor ? collectDocxInkPassages(source) : [];
+  const basePageSettings =
+    readDocumentPageSettings(storedDocument) ?? options.fallbackPage ?? null;
+  const pageSettings = resolveDocxPageSettingsForNodes(
+    fittedDocument.children,
+    basePageSettings,
+    { storedHasBreaks: hasTopLevelSectionBreakNodes(storedDocument.children) }
+  );
+
+  const inkPassages = collectDocxInkPassages(
+    source,
+    options,
+    projected,
+    new Set(['main', ...collectPageLayoutStoryRoots(pageSettings)])
+  );
   const authorResolver = options.getAuthor
     ? createAuthorResolver(options.getAuthor)
     : null;
@@ -388,14 +408,6 @@ export async function exportDocx(
     ...sourceRes.diagnostics,
   ];
 
-  const basePageSettings =
-    readDocumentPageSettings(storedDocument) ?? options.fallbackPage ?? null;
-  const pageSettings = resolveDocxPageSettingsForNodes(
-    fittedDocument.children,
-    basePageSettings,
-    { storedHasBreaks: hasTopLevelSectionBreakNodes(storedDocument.children) }
-  );
-
   const reviewPlan = buildExportReviewPlan(
     fittedDocument,
     projected.proposals,
@@ -421,14 +433,7 @@ export async function exportDocx(
     });
     const compiled =
       inkPassages.length > 0
-        ? {
-            ...compiledRaw,
-            blocks: insertDocxInkBlocks(
-              compiledRaw.blocks,
-              fittedDocument,
-              inkPassages
-            ),
-          }
+        ? applyDocxInkPassages(compiledRaw, fittedDocument, inkPassages)
         : compiledRaw;
 
     throwIfDocxAborted(options.signal);

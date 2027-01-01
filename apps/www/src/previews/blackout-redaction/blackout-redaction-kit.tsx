@@ -13,7 +13,7 @@ import {
   point,
   provide,
 } from 'platejs';
-import { InkContent, InkPlugin } from 'platejs/labs/ink/react';
+import { InkContent, InkPlugin } from 'platejs/ink/react';
 import { type SlotProps, slotView, useViewStore } from 'platejs/react';
 import {
   EditorLeaf as EditorStaticLeaf,

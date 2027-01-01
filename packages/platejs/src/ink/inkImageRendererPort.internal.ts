@@ -1,5 +1,9 @@
 import type { Editor } from '../core';
-import type { InkPassage } from './types';
+import type {
+  InkPassage,
+  InkPassageSvg,
+  InkPassageSvgBlockLayout,
+} from './types';
 
 /** Options for rendering ink passage images. */
 export type InkImagesOptions = Readonly<{
@@ -7,42 +11,27 @@ export type InkImagesOptions = Readonly<{
   priorMarkIds?: readonly string[];
 }>;
 
-/**
- * Two PNG data URLs for one passage (`inkAlone` and `inkOnText`), each mark's
- * bounding box in picture pixels (`[left, top, right, bottom]`), and each
- * inline void's visible text keyed by its character offset in the saved copy.
- */
-export type InkPassageImages = Readonly<{
-  boxes: Readonly<
-    Record<
-      string,
-      readonly [left: number, top: number, right: number, bottom: number]
-    >
-  >;
-  inkAlone: string;
-  inkOnText: string;
-  voids: Readonly<Record<number, string>>;
-}>;
-
-export type InkImageRenderer = (
+type InkImageRenderer = (
   passages: readonly InkPassage[],
   options: InkImagesOptions
-) => Promise<ReadonlyArray<InkPassageImages | null>>;
+) => Promise<ReadonlyArray<InkPassageSvg | null>>;
 
-const inkImageRenderers = new WeakMap<Editor, InkImageRenderer>();
-
-export const registerInkImageRenderer = (
-  editor: Editor,
-  renderer: InkImageRenderer
-): (() => void) => {
-  inkImageRenderers.set(editor, renderer);
-  return () => {
-    if (inkImageRenderers.get(editor) === renderer) {
-      inkImageRenderers.delete(editor);
-    }
+/** Lets one module give an editor what another one uses, when it is there. */
+export const createInkPort = <T>() => {
+  const known = new WeakMap<Editor, T>();
+  return {
+    get: (editor: Editor) => known.get(editor),
+    register: (editor: Editor, value: T) => {
+      known.set(editor, value);
+      return () => {
+        if (known.get(editor) === value) known.delete(editor);
+      };
+    },
   };
 };
-
-export const getInkImageRenderer = (
-  editor: Editor
-): InkImageRenderer | undefined => inkImageRenderers.get(editor);
+export const { get: getInkImageRenderer, register: registerInkImageRenderer } =
+  /*#__PURE__*/
+  createInkPort<InkImageRenderer>();
+export const { get: getInkLayout, register: registerInkLayout } =
+  /*#__PURE__*/
+  createInkPort<(blockId: string) => InkPassageSvgBlockLayout | undefined>();

@@ -18,6 +18,9 @@ import {
 } from '..';
 import {
   chainAt,
+  compilePlugins,
+  type CompiledPlugins,
+  contributionFacet,
   type Editor,
   type ElementNode,
   hasEdits,
@@ -34,6 +37,11 @@ import { resolveBoardElementRoot } from '../boardGeometry.internal';
 import { lendBoardHeights } from '../boardHeights.internal';
 import { createBoardIndex } from '../boardIndex.internal';
 import { findUniqueShapeHolder } from '../boardMember.internal';
+import {
+  BOARD_OFF_PAGE,
+  type BoardPictureSource,
+  type DrawBoardPicture,
+} from '../boardPicture.internal';
 import { boardTypesOf } from '../boardTypes.internal';
 import { createBoardListeners } from '../lib/boardListeners.internal';
 import {
@@ -71,6 +79,13 @@ const receiptHasTextInRoot = (receipt: Receipt, root: string): boolean =>
   receipt.change.steps.some(
     (step) => step.kind === 'replace' && step.range.focus.root === root
   );
+
+const pictureDrawerOf = (plugins: CompiledPlugins) =>
+  plugins
+    .getFacet(contributionFacet)
+    .find(({ id }) => id === 'board.exportPicture')?.value as
+    | DrawBoardPicture
+    | undefined;
 
 const sameKeys = (a: ReadonlySet<NodeKey>, b: ReadonlySet<NodeKey>) =>
   a.size === b.size && [...a].every((key) => b.has(key));
@@ -599,12 +614,20 @@ export const createBoardView = (
   const actions: BoardViewActions = {
     exportPicture: async ({ format, kit }) => {
       const selected = selectedShapes().map(({ id }) => id);
-      const [{ drawBoardPicture }, plugins] = await Promise.all([
-        import('./boardExport.internal'),
-        kit,
-      ]);
+      const plugins = await kit;
+      const draw =
+        pictureDrawerOf(editor.plugins) ??
+        pictureDrawerOf(compilePlugins(plugins));
 
-      return drawBoardPicture(view, selected, format, plugins);
+      if (!draw) {
+        throw new Error(
+          "exportPicture needs BoardExportPlugin from 'platejs/board/export' in the kit or the editor."
+        );
+      }
+      const source = view.pictureSource(selected);
+
+      if (!source) throw new Error(BOARD_OFF_PAGE);
+      return draw(source, { format, kit: plugins });
     },
     fit: camera.fit,
     focus: core.focusBoard,
@@ -772,7 +795,7 @@ export const createBoardView = (
         camera.reveal,
         textFit.scheduleCaretPan
       ),
-    pictureSource: (selected: readonly string[]) => {
+    pictureSource: (selected: readonly string[]): BoardPictureSource | null => {
       const host = focusTarget.current;
 
       if (!host?.isConnected) return null;

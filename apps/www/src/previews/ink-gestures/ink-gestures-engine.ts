@@ -24,7 +24,7 @@ import {
   type InkSample,
   inkMark,
   inkRemove,
-} from 'platejs/labs/ink';
+} from 'platejs/ink';
 
 export type InkGestureKind = 'circle' | 'scratch-out' | 'split';
 export type InkGestureBox = InkBox;

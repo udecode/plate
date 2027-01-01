@@ -3,16 +3,14 @@
 import { cn } from 'cn';
 import { RotateCcwIcon } from 'lucide-react';
 import { getPluginStore } from 'platejs';
-import { inkMarks, inkRemove, type InkTool } from 'platejs/labs/ink';
+import { inkMarks, inkRemove, type InkTool } from 'platejs/ink';
 import {
-  inkAddAnchoredMark,
   InkContent,
-  inkMeasureAnchor,
   InkPlugin,
   inkSetDigitizedMode,
   inkSetFingerDraws,
   inkSetTool,
-} from 'platejs/labs/ink/react';
+} from 'platejs/ink/react';
 import {
   EditorRoot,
   slotView,
@@ -36,6 +34,10 @@ import { ListKit } from '@/registry/components/editor/list';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { TableKit } from '@/registry/components/editor/table';
 import { Toolbar, ToolbarButton } from '@/registry/components/editor/toolbar';
+import {
+  inkAddAnchoredMark,
+  inkMeasureAnchor,
+} from '@/registry/lib/ink-anchored-mark';
 
 import {
   BaseMagicHighlightPlugin,

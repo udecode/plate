@@ -5,6 +5,7 @@ import {
   buildAxW11BasePluginRenames,
   type V53SymbolRenameRule,
 } from './v53-to-v54-ax-w11-renames';
+import { V54_BETA_SYMBOL_RENAMES } from './v54-beta-moves';
 
 export { AX_W11_REMOVED_EXPORTS } from './v53-to-v54-ax-w11-removed';
 export type { V53SymbolRenameRule } from './v53-to-v54-ax-w11-renames';
@@ -243,6 +244,7 @@ export const V54_PLATE_ONLY_PROPS: ReadonlySet<string> = new Set([
 export const V53_TO_V54_SYMBOL_RENAMES: Readonly<
   Record<string, V53SymbolRenameRule>
 > = {
+  ...V54_BETA_SYMBOL_RENAMES,
   ...buildAxW11BasePluginRenames(),
   ...buildModuleKeyedRenames(
     ['@platejs/core', '@platejs/slate', '@platejs/utils', 'platejs'],
@@ -344,11 +346,11 @@ export const V53_TO_V54_SYMBOL_RENAMES: Readonly<
     targetName: 'serializeMarkdown',
   },
   '@platejs/excalidraw#BaseExcalidrawPlugin': {
-    targetModule: 'platejs/labs/board',
+    targetModule: 'platejs/board',
     targetName: 'BoardPlugin',
   },
   '@platejs/excalidraw/react#ExcalidrawPlugin': {
-    targetModule: 'platejs/labs/board/react',
+    targetModule: 'platejs/board/react',
     targetName: 'BoardPlugin',
   },
   '@platejs/find-replace#FindReplacePlugin': {

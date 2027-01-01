@@ -32,9 +32,6 @@ import type { BoardMessages } from './boardVoice.internal';
 export type { BoardCorner } from '../lib/boardBounds.internal';
 export type {
   BoardCamera,
-  BoardPicture,
-  BoardPictureOptions,
-  BoardPictureWarning,
   BoardShownStyle,
   BoardShownStyles,
   BoardStyle,

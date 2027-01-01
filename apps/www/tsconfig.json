@@ -73,6 +73,13 @@
       "platejs/authored/react": [
         "../../packages/platejs/src/authored/react/index.ts"
       ],
+      "platejs/board": ["../../packages/platejs/src/board/index.ts"],
+      "platejs/board/export": [
+        "../../packages/platejs/src/board/export/index.ts"
+      ],
+      "platejs/board/react": [
+        "../../packages/platejs/src/board/react/index.ts"
+      ],
       "platejs/code-block/codemirror": [
         "../../packages/platejs/src/features/code-block/react/codemirror/index.ts"
       ],
@@ -104,12 +111,12 @@
       ],
       "platejs/history": ["../../packages/platejs/src/history/index.ts"],
       "platejs/html": ["../../packages/platejs/src/html/index.ts"],
+      "platejs/ink": ["../../packages/platejs/src/ink/index.ts"],
+      "platejs/ink/ai": ["../../packages/platejs/src/ink/ai/index.ts"],
+      "platejs/ink/export": ["../../packages/platejs/src/ink/export/index.ts"],
+      "platejs/ink/react": ["../../packages/platejs/src/ink/react/index.ts"],
       "platejs/labs/approvals": [
         "../../packages/platejs/src/approvals/index.ts"
-      ],
-      "platejs/labs/board": ["../../packages/platejs/src/board/index.ts"],
-      "platejs/labs/board/react": [
-        "../../packages/platejs/src/board/react/index.ts"
       ],
       "platejs/labs/calc": ["../../packages/platejs/src/calc/index.ts"],
       "platejs/labs/citations": [
@@ -143,10 +150,6 @@
       ],
       "platejs/labs/guardrails": [
         "../../packages/platejs/src/guardrails/index.ts"
-      ],
-      "platejs/labs/ink": ["../../packages/platejs/src/ink/index.ts"],
-      "platejs/labs/ink/react": [
-        "../../packages/platejs/src/ink/react/index.ts"
       ],
       "platejs/labs/lens": ["../../packages/platejs/src/lens/index.ts"],
       "platejs/labs/lint": [

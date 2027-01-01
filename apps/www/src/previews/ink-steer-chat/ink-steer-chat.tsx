@@ -12,13 +12,13 @@ import {
   Undo2Icon,
 } from 'lucide-react';
 import { type Editor, historyOf } from 'platejs';
-import { inkRemove } from 'platejs/labs/ink';
+import { inkRemove } from 'platejs/ink';
 import {
   InkPlugin,
   inkSetDigitizedMode,
   inkSetFingerDraws,
   inkSetTool,
-} from 'platejs/labs/ink/react';
+} from 'platejs/ink/react';
 import {
   EditorRoot,
   useCreateEditor,

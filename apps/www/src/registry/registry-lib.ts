@@ -94,6 +94,13 @@ export const registryLib: Registry['items'] = [
     type: 'registry:lib',
   },
   {
+    description:
+      'Places ink on words and blocks of a mounted editor from code.',
+    files: [{ path: 'lib/ink-anchored-mark.ts', type: 'registry:lib' }],
+    name: 'ink-anchored-mark',
+    type: 'registry:lib',
+  },
+  {
     dependencies: [],
     description:
       'Persisted internal document anchor discovery, unique bookmark slug derivation, label resolution, and in-editor anchor jump helpers.',

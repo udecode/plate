@@ -113,7 +113,9 @@ editor.update((tx) => toggleMark(tx, 'bold'));
 | `platejs/authored` | Tracked changes and suggestions (`AuthoredPlugin`), with React hooks in `platejs/authored/react` |
 | `platejs/sync` | Real-time multiplayer (`SyncPlugin`), with React bindings in `platejs/sync/react` and server rooms in `platejs/sync/server` |
 | `platejs/ai` | AI agent tools, selection context, draft proposals, and streaming edits, with React bindings in `platejs/ai/react` |
-| `platejs/labs/*` | Experimental and specialized subpaths (such as `platejs/labs/board`, `platejs/labs/ink`, and `platejs/labs/workspace`) outside the core semver surface |
+| `platejs/board` | Boards (`BoardPlugin`) with shapes, frames and arrows, with the mounted view in `platejs/board/react` and pictures in `platejs/board/export` |
+| `platejs/ink` | Handwriting on documents (`InkPlugin`), with the canvas in `platejs/ink/react`, SVG, PNG, static HTML and DOCX output in `platejs/ink/export`, and agent tools in `platejs/ink/ai` |
+| `platejs/labs/*` | Experimental and specialized subpaths (such as `platejs/labs/calc` and `platejs/labs/workspace`) outside the core semver surface |
 
 Server, Worker, and Node.js code must import headless entrypoints and never import `/react` subpaths.
 
