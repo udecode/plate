@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.204
+
+### Patch Changes
+
+- [`d18e720`](https://github.com/udecode/plate/commit/d18e720a1dfe10733408cafb368e89f04433e320) by [@zbeyens](https://github.com/zbeyens) – Reduce the size of `HtmlPlugin`. Preserve formatting and word spacing when pasting HTML, and use `WordPastePlugin` for Word, Excel, Google Docs, Sheets and Notion clipboard data.
+
 ## 54.0.0-beta.203
 
 ### Patch Changes
