@@ -18,8 +18,8 @@ Pick the narrowest layer (`dist/docs/`).
 
 ## Anti-traps
 
-- Pass `authoredEditor(editor)` to `<Plate>` / toolbars when showing suggestions, and pass raw `editor` to saving, sync, and exports.
+- Pass `authoredEditor(editor)` to `<Plate>` / toolbars for suggestions, and raw `editor` to saving, sync, and exports.
 - Wait for room hydration with `syncWhenSynced(editor)` (`platejs/sync`); check `syncStatus(editor).kept` or `useSyncKept` for refused edits.
 - Clean up: `branch.destroy()` in `finally`, `detach()` + `store.close()`, `> 64 KB` binaries in `createBlobStore` (`blob:<sha256>`).
-- Provide open editors via `<WorkspaceProvider source={source}>` and read them with `useDocSource()`.
+- Provide open editors via `<WorkspaceProvider source={source}>` and read via `useDocSource()`.
 - Use `syncSetPresence` / `useSyncPeers` for presence; `blockPrivateOnTransport: true`, uncloned receipts to `assertCloudSafeReceipt`.
