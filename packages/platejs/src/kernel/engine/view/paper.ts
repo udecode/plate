@@ -8,7 +8,7 @@ const WAIT = 500;
  * while.
  */
 export function onPaper(
-  win: Window,
+  win: Pick<Window, 'addEventListener' | 'matchMedia'>,
   signal: AbortSignal,
   set: (isOn: boolean) => void
 ) {

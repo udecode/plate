@@ -32,7 +32,7 @@ import { Input } from './input';
 import { Renderer } from './render';
 import { type Row, blockAt } from './rows';
 import { Transfers } from './transfer';
-import { trail, Viewport } from './viewport';
+import { trail, type ViewWindow, Viewport } from './viewport';
 
 const mounted = new WeakMap<EventTarget, View>();
 const claimed = new WeakMap<Event, HTMLElement>();
@@ -42,7 +42,7 @@ const pages = new WeakMap<Document, Set<View>>();
 const ROUNDS = 12;
 export class View implements MountedView {
   readonly doc: Document;
-  readonly win: Window & typeof globalThis;
+  readonly win: ViewWindow;
   readonly viewport: Viewport;
   readonly renderer: Renderer;
   readonly paint: Paint;
@@ -145,10 +145,11 @@ export class View implements MountedView {
     };
     let frame = 0;
     const schedule = () => {
-      frame ||= this.win.requestAnimationFrame(() => {
-        frame = 0;
-        if (!this.signal.aborted) now();
-      });
+      frame ||=
+        this.win.requestAnimationFrame?.(() => {
+          frame = 0;
+          if (!this.signal.aborted) now();
+        }) ?? 0;
     };
     // The browser sends one scroll event a frame, before it paints. Rows drawn now are in that paint.
     for (const target of [...trail(host), this.win]) {

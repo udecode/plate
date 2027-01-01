@@ -25,6 +25,15 @@ export function ancestors(host: HTMLElement, scroll?: boolean) {
   );
 }
 
+/** Minimal DOM window surface: animation-frame hooks may be absent in linkedom/jsdom hosts. */
+export type ViewWindow = Omit<
+  Window & typeof globalThis,
+  'cancelAnimationFrame' | 'requestAnimationFrame'
+> & {
+  readonly cancelAnimationFrame?: Window['cancelAnimationFrame'];
+  readonly requestAnimationFrame?: Window['requestAnimationFrame'];
+};
+
 export class Viewport {
   found: Element | undefined;
   rows: Row[] = [];
@@ -36,7 +45,7 @@ export class Viewport {
   collapsed: readonly Coverage[] = [];
   readonly host: HTMLElement;
   readonly root: string | undefined;
-  readonly win: Window & typeof globalThis;
+  readonly win: ViewWindow;
   constructor(host: HTMLElement, root: string | undefined) {
     this.host = host;
     this.win = required(host.ownerDocument.defaultView);

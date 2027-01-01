@@ -4,7 +4,7 @@ import { join, relative, resolve } from 'node:path';
 import { entrypointDags } from '../../entrypoints/entrypoint-dag.mjs';
 import { classifyPackageFile } from '../../entrypoints/entrypoint-turbo.mjs';
 import { MATERIALIZED_PRIVATE_APP_RE } from '../private-files.mjs';
-import { PROSE, root, TEST } from './affected.mjs';
+import { PRIVATE_FILES_INPUTS, PROSE, root, TEST } from './affected.mjs';
 
 const PRIVATE_TEMPLATE_NAMES = ['space', 'paper', 'agent'];
 const ENSURE_DIST_SCRIPT_FILES = new Set([
@@ -287,6 +287,24 @@ export const templateOwnedAffected = (name) => (files) => {
       prefixes.some((prefix) => file.startsWith(prefix))
   );
 };
+
+const PRIVATE_FILES_SET = new Set(PRIVATE_FILES_INPUTS);
+
+export const privateTemplatePlatejsImportsAffected = (files) =>
+  files.some(
+    (file) =>
+      file === 'packages/platejs/package.json' ||
+      file === 'packages/platejs/scripts/subpath-source-map.json' ||
+      file === 'private-apps/shared/template-sync/check-platejs-imports.mjs' ||
+      file === 'private-apps/shared/template-sync/manifests.mjs' ||
+      PRIVATE_FILES_SET.has(file) ||
+      (file.startsWith('packages/platejs/src/') &&
+        !TEST.test(file) &&
+        !file.includes('/__tests__/')) ||
+      PRIVATE_TEMPLATE_NAMES.some((name) =>
+        file.startsWith(`private-apps/${name}/`)
+      )
+  );
 
 export const privateTemplateConsumersAffected = (files) => {
   const index = getTemplateConsumerIndex();

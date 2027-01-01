@@ -25,6 +25,7 @@ import {
 
 export {
   privateTemplateConsumersAffected,
+  privateTemplatePlatejsImportsAffected,
   templateOwnedAffected,
   templateSchemaCompatAffected,
   templateSharedPathsFor,

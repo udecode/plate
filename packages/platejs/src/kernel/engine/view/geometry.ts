@@ -3,7 +3,7 @@ import type { Decoration } from '../../view/types';
 import { isSame, ordered, point, required } from './edit';
 import type { Renderer } from './render';
 import { firstNot } from './rows';
-import { ancestors } from './viewport';
+import { ancestors, type ViewWindow } from './viewport';
 
 export function selection(host: HTMLElement) {
   const tree = host.getRootNode() as ShadowRoot & {
@@ -93,7 +93,7 @@ export class Paint {
   #layers: HTMLElement[] = [];
   /** The ranges it has in the highlights of the page. Other views can have some of the same name. */
   #ranges: Array<readonly [name: string, range: StaticRange]> = [];
-  readonly #win: Window & typeof globalThis;
+  readonly #win: ViewWindow;
   readonly #draw: Renderer;
   constructor(draw: Renderer) {
     this.#draw = draw;

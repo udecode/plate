@@ -13,6 +13,7 @@ import { steps as packageSteps } from './steps-repo-packages.mjs';
 import {
   ENSURE_PLATEJS_DIST_INPUTS,
   privateTemplateConsumersAffected,
+  privateTemplatePlatejsImportsAffected,
   templateOwnedAffected,
   templateSchemaCompatAffected,
   templateSharedPathsFor,
@@ -263,6 +264,19 @@ export const steps = [
       'tooling/scripts/template-deploy.do-lexer.mjs',
       'tooling/scripts/template-deploy.guards.mjs'
     ),
+    key: [],
+  },
+  {
+    name: 'private-template-platejs-imports',
+    land: true,
+    lane: 'pro',
+    quick: true,
+    private: true,
+    run: 'node private-apps/shared/template-sync/check-platejs-imports.mjs',
+    fix: 'Update the broken platejs import in private-apps/{space,paper,agent} or restore the removed export in packages/platejs/src, then rerun pnpm check private-template-platejs-imports',
+    invariant:
+      'Every static platejs and platejs/* import across private-apps/{space,paper,agent} (source, tests, and tooling) resolves to a real subpath and exported symbol in packages/platejs.',
+    affected: privateTemplatePlatejsImportsAffected,
     key: [],
   },
   {
