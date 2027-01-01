@@ -60,7 +60,7 @@ export const hasAsciiControl = (raw: string): boolean => hasControl(raw);
  * (`avif`, `bmp`, `gif`, `ico`, `jpeg`, `jpg`, `png`, `webp`, `x-icon`).
  * Never allows `image/svg+xml`.
  */
-export const isSafeRasterDataImageUrl = (value: unknown): boolean =>
+const isSafeRasterDataImageUrl = (value: unknown): boolean =>
   typeof value === 'string' &&
   !hasAsciiControl(value) &&
   RASTER_DATA_URL.test(value);

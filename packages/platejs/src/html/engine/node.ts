@@ -1,6 +1,5 @@
 import { decodeHtmlEntities, words } from '../../core/render-values';
 import { createMatcher, parseSelector } from './selector';
-import { parseStyleDeclarations } from './spec';
 import { parseHtmlAttrs, RAW_SKIP_HTML_TAGS, scanHtmlTokens } from './write';
 
 const HTML_NS = 'http://www.w3.org/1999/xhtml';
@@ -72,17 +71,6 @@ export class LightNode {
     this.ownerDocument = document ?? null;
   }
 
-  get style() {
-    const css = parseStyleDeclarations(this.getAttribute('style') ?? undefined);
-    const style: Record<string, unknown> = {
-      getPropertyValue: (k: string) => css[k.toLowerCase()] ?? '',
-    };
-    for (const [k, v] of Object.entries(css)) {
-      style[k] = v;
-      style[k.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase())] = v;
-    }
-    return style;
-  }
   get attributes() {
     return Array.from(this.attrs ?? [], ([name, value]) => ({ name, value }));
   }

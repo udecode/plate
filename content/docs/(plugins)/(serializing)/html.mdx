@@ -244,11 +244,6 @@ every policy.
 
 Register HTML codec rules inside `definePlugin({ build })` with `htmlRule(key, codec, isMark?)` from `platejs`. MIME negotiation does not belong in `htmlRule`.
 
-For pastes from Word, Excel, Google Docs, Sheets, or Notion, add
-`WordPastePlugin` from `platejs/docx/paste` to the editor. It requires
-`HtmlPlugin`. The optional third argument to `DataTransferFormat.decode`
-contains all clipboard formats, so an HTML decoder can also read `text/rtf`.
-
 If a browser transfer format owns a complete `text/html` payload, register a
 `DataTransferFormat` through `dataTransferFormats`. That owner can inspect the
 whole payload, prepare it, and read it with

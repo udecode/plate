@@ -10,7 +10,6 @@ import {
   elementOf,
   type ElementNode,
   findAbove,
-  htmlRule,
   insertBlocks,
   InsertSlice,
   isCollapsed,
@@ -559,39 +558,6 @@ export const ColumnItemPlugin =
         },
         'column'
       ),
-      htmlRule('column', {
-        match: { tag: 'div', attributes: { 'data-editor-html-column': true } },
-        decode: ({
-          element,
-          preserve,
-        }: {
-          element: Element;
-          preserve: (...keys: string[]) => void;
-        }) => {
-          preserve('data-editor-html-column', 'data-editor-html-column-width');
-          const width = element.getAttribute('data-editor-html-column-width');
-          return width === null ? {} : { width: Number(width) || width };
-        },
-        encode: ({
-          node,
-          content,
-          preserve,
-        }: {
-          node: ColumnItemElement;
-          content: unknown;
-          preserve: (key: string) => void;
-        }) => {
-          preserve('width');
-          return {
-            tag: 'div',
-            attributes: {
-              'data-editor-html-column': '',
-              'data-editor-html-column-width': node.width,
-            },
-            children: content,
-          };
-        },
-      }),
       provide(domElementSpecFacet, {
         renderer: (el) =>
           draw({
@@ -623,21 +589,6 @@ export const ColumnGroupPlugin =
   definePlugin<ColumnPluginOptions>({
     build: ({ options }) => [
       nodeSchema({ content: 'column+', type: 'columnGroup' }, 'columnGroup'),
-      htmlRule('columnGroup', {
-        match: {
-          tag: 'div',
-          attributes: { 'data-editor-html-column-group': true },
-        },
-        decode: ({ preserve }: { preserve: (key: string) => void }) => {
-          preserve('data-editor-html-column-group');
-          return {};
-        },
-        encode: ({ content }: { content: unknown }) => ({
-          tag: 'div',
-          attributes: { 'data-editor-html-column-group': '' },
-          children: content,
-        }),
-      }),
       provide(domElementSpecFacet, {
         renderer: () =>
           draw({ attrs: { 'data-column-group': 'true' }, tag: 'div' }),

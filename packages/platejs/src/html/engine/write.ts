@@ -6,7 +6,20 @@ import {
 } from '../../core/render-values';
 import { resolveSanitizedAttrs, SAFE_HTML_TAGS, VOID_TAGS } from './spec';
 
+type HtmlAttributes = Readonly<Record<string, string | true | undefined>>;
 export type HtmlCss = Readonly<Record<string, string>>;
+export interface HtmlLook {
+  readonly attributes: HtmlAttributes;
+  readonly css: HtmlCss;
+}
+export interface HtmlShape {
+  readonly attributes?: HtmlAttributes;
+  readonly css?: HtmlCss;
+  readonly inner?: (content: string) => string;
+  readonly says?: readonly string[];
+  readonly tag: string;
+}
+
 /*#__PURE__*/
 export const RAW_SKIP_HTML_TAGS: ReadonlySet<string> = words(
   'iframe math noembed noframes noscript object plaintext script style svg template textarea title xmp'
@@ -18,13 +31,71 @@ export const VOID_HTML_TAGS: ReadonlySet<string> = words(
 
 /*#__PURE__*/
 const NESTABLE_SKIP = words('math object svg template');
+const FRAGILE = /^[ \t]|[ \t](?:[ \t\r\n]|$)|[\r\n][ \t]|[\t\f]/;
+const ATTRIBUTE = /\s*([^\s"'/<=>]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+))?/g;
+const TAG = /<[a-z][^\s/<>]*(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi;
+const FIRST_TAG = /^\s*<[a-z][\w-]*/i;
+const TAG_REST = /(?:[^>"']|"[^"]*"|'[^']*')*?(?=\/?>)/y;
 const ATTR_SCAN =
   /[ \t\n\f\r/]*([^ \t\n\f\r/>][^ \t\n\f\r/=>]*)[ \t\n\f\r]*(?:=[ \t\n\f\r]*(?:"([^"]*)"?|'([^']*)'?|([^ \t\n\f\r>]*)))?/y;
 
+export const isFragile = (line: string) => FRAGILE.test(line);
+export const writeText = (text: string, isRaw = false) => {
+  const html = escapeHtmlText(text);
+  return isRaw ? html : html.replace(/\r\n?|\n/g, '<br>');
+};
 export const writeCss = (css: HtmlCss) =>
   Object.entries(css)
     .map(([k, v]) => `${k}: ${v}`)
     .join('; ');
+
+const writeAttributes = (attributes: HtmlAttributes, css: HtmlCss): string => {
+  const style = writeCss(css);
+  let html = '';
+  for (const [k, v] of Object.entries(attributes)) {
+    if (v !== undefined) {
+      html += v === true ? ` ${k}` : ` ${k}="${escapeHtmlAttr(v)}"`;
+    }
+  }
+  return style ? `${html} style="${escapeHtmlAttr(style)}"` : html;
+};
+
+export const writeElement = (
+  tag: string,
+  attributes: HtmlAttributes,
+  css: HtmlCss,
+  content: string
+) => {
+  const open = `<${tag}${writeAttributes(attributes, css)}>`;
+  return VOID_TAGS.has(tag) ? open : `${open}${content}</${tag}>`;
+};
+
+export const addToFirstTag = (
+  html: string,
+  { attributes, css }: HtmlLook
+): string => {
+  const name = FIRST_TAG.exec(html)?.[0];
+  if (!name) return html;
+  TAG_REST.lastIndex = name.length;
+  const own = TAG_REST.exec(html)?.[0] ?? '';
+  const style = writeCss(css);
+  const names = new Set<string>();
+  const merged = own.replace(ATTRIBUTE, (all, key: string, value = '') => {
+    names.add(key.toLowerCase());
+    if (!style || key.toLowerCase() !== 'style') return all;
+    return ` style="${escapeHtmlAttr(style)}; ${value.replace(/^["']|["']$/g, '').replaceAll('"', '&quot;')}"`;
+  });
+  const added = Object.entries(attributes).filter(([k]) => !names.has(k));
+  return `${name}${merged.trimEnd()}${writeAttributes(Object.fromEntries(added), names.has('style') ? {} : css)}${html.slice(name.length + own.length)}`;
+};
+
+export const dropAttributes = (
+  html: string,
+  isDropped: (name: string) => boolean
+) =>
+  html.replace(TAG, (tag) =>
+    tag.replace(ATTRIBUTE, (all, name: string) => (isDropped(name) ? '' : all))
+  );
 
 const isWs = (c: number) =>
   c === 32 || c === 9 || c === 10 || c === 12 || c === 13;

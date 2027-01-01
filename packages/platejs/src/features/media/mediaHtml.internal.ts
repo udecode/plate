@@ -163,6 +163,11 @@ function decodeImage(image: HtmlElement, figure: HtmlElement | undefined) {
   };
 }
 
+const attribute = (name: string, value: unknown) =>
+  typeof value === 'string' || typeof value === 'number'
+    ? ` ${name}="${escapeHtmlAttr(String(value))}"`
+    : '';
+
 const findChild = (el: HtmlElement | undefined, name: string) =>
   el?.children?.find((child) => child.tagName.toLowerCase() === name);
 
@@ -202,7 +207,7 @@ export function mediaFormats(type: MediaKind) {
           media.attributes[type === 'file' ? 'href' : 'src'] ??
           source?.attributes.src
         )?.trim();
-        if (!raw) return undefined;
+        if (!raw) return null;
         const localImage =
           type === 'image' &&
           (/^blob:(?:null\/|[a-z][\d+.a-z-]*:)/i.test(raw) ||
@@ -260,91 +265,76 @@ export function mediaFormats(type: MediaKind) {
         { attributes: { class: className }, tag: 'figure' },
         ...(type === 'file' ? [] : [{ tag }]),
       ],
-      encode: ({
-        node,
-        content,
-        preserve,
-      }: {
-        node: ElementNode;
-        content: unknown;
-        preserve?: (...keys: string[]) => void;
-      }) => {
+      serialize: (
+        node: ElementNode,
+        { childrenHtml = '' }: { childrenHtml?: string } = {}
+      ) => {
         const url = mediaUrl(type, node.url);
-        if (!url) return content;
+        if (!url) return childrenHtml;
         const width =
           typeof node.width === 'number'
             ? `${String(node.width)}px`
             : typeof node.width === 'string' && dimensions.test(node.width)
               ? node.width
               : undefined;
-        preserve?.('url', 'provider', 'sourceUrl');
-        if (width) preserve?.('width');
         const styles = width ? [`width:${width}`] : [];
-        const figure: Record<string, unknown> = {
-          class: className,
-          'data-editor-html-media-url': type === 'image' ? undefined : url,
-          'data-editor-html-media-width': width,
-          'data-editor-html-media-provider': node.provider,
-          'data-editor-html-media-source-url': node.sourceUrl,
-        };
-        const attrs: Record<string, unknown> = {
-          [type === 'file' ? 'href' : 'src']: url,
-        };
+        let figure =
+          attribute('class', className) +
+          (type === 'image'
+            ? ''
+            : attribute('data-editor-html-media-url', url)) +
+          attribute('data-editor-html-media-width', width) +
+          attribute('data-editor-html-media-provider', node.provider) +
+          attribute('data-editor-html-media-source-url', node.sourceUrl);
+        let attrs = attribute(type === 'file' ? 'href' : 'src', url);
         if (type === 'image') {
-          preserve?.('alt', 'title', 'naturalWidth', 'naturalHeight');
-          Object.assign(attrs, {
-            alt: node.alt,
-            title: node.title || undefined,
-            width: node.naturalWidth,
-            height: node.naturalHeight,
-            'data-editor-html-natural-width': node.naturalWidth,
-            'data-editor-html-natural-height': node.naturalHeight,
-          });
+          attrs +=
+            attribute('alt', node.alt) +
+            attribute('title', node.title || undefined) +
+            attribute('width', node.naturalWidth) +
+            attribute('height', node.naturalHeight) +
+            attribute('data-editor-html-natural-width', node.naturalWidth) +
+            attribute('data-editor-html-natural-height', node.naturalHeight);
           if (isImageWrap(node.wrap)) {
-            preserve?.('wrap', 'wrapMargin');
             const margin = isNonNegativeFiniteNumber(node.wrapMargin)
               ? node.wrapMargin
               : 12;
-            figure['data-editor-html-wrap'] = node.wrap;
-            figure['data-editor-html-wrap-margin'] = node.wrapMargin;
-            figure.style = `float:${node.wrap};margin-${node.wrap === 'left' ? 'right' : 'left'}:${margin}px`;
+            figure +=
+              attribute('data-editor-html-wrap', node.wrap) +
+              attribute('data-editor-html-wrap-margin', node.wrapMargin) +
+              attribute(
+                'style',
+                `float:${node.wrap};margin-${node.wrap === 'left' ? 'right' : 'left'}:${String(margin)}px`
+              );
           }
           if (isImageCrop(node.crop)) {
-            preserve?.('crop');
             const { bottom, left, right, top } = node.crop;
             const values = [top, right, bottom, left];
-            attrs['data-editor-html-crop'] = values.join(',');
+            attrs += attribute('data-editor-html-crop', values.join(','));
             styles.push(`clip-path:inset(${values.join('% ')}%)`);
           }
           if (isImageFocus(node.focus)) {
-            preserve?.('focus');
             const { x, y } = node.focus;
-            attrs['data-editor-html-focus'] = [x, y].join(',');
-            styles.push(`object-position:${x}% ${y}%`);
+            attrs += attribute('data-editor-html-focus', [x, y].join(','));
+            styles.push(`object-position:${String(x)}% ${String(y)}%`);
           }
-        } else if (type === 'file') {
-          preserve?.('name');
-          figure['data-editor-html-file-name'] = node.name;
         } else if (type === 'mediaEmbed') {
-          Object.assign(attrs, {
-            allowfullscreen: true,
-            sandbox: 'allow-scripts allow-same-origin allow-presentation',
-            referrerpolicy: 'strict-origin-when-cross-origin',
-          });
-        } else attrs.controls = true;
-        if (styles.length) attrs.style = styles.join(';');
-        return {
-          tag: 'figure',
-          attributes: figure,
-          children: [
-            {
-              tag,
-              attributes: attrs,
-              children: type === 'file' ? [{ text: node.name ?? url }] : [],
-            },
-            { tag: 'figcaption', children: content },
-          ],
-        };
+          attrs +=
+            ' allowfullscreen sandbox="allow-scripts allow-same-origin allow-presentation" referrerpolicy="strict-origin-when-cross-origin"';
+        } else if (type === 'file') {
+          figure += attribute('data-editor-html-file-name', node.name);
+        } else {
+          attrs += ' controls';
+        }
+        if (styles.length) attrs += attribute('style', styles.join(';'));
+        const body =
+          type === 'file'
+            ? escapeHtmlAttr(typeof node.name === 'string' ? node.name : url)
+            : '';
+        const media = `<${tag}${attrs}>${
+          type === 'image' ? '' : `${body}</${tag}>`
+        }`;
+        return `<figure${figure}>${media}<figcaption>${childrenHtml}</figcaption></figure>`;
       },
     },
   });

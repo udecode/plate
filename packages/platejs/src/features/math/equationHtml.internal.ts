@@ -6,6 +6,7 @@ import {
   type NodeJSON,
   sliceOf,
 } from '../../core';
+import { escapeHtmlAttr, escapeHtmlText } from '../../core/render-values';
 import {
   type HtmlCodecLoss,
   type HtmlDocumentContext,
@@ -413,11 +414,14 @@ export const equationTransferFormat: DataTransferFormat = {
 };
 
 /** Writes an equation as an element that holds its TeX, and shows it between dollar signs. */
-export const encodeEquationHtml = (latex: string, inline: boolean) => {
-  const sign = inline ? '$' : '$$';
-  return {
-    tag: inline ? 'span' : 'div',
-    attributes: { [CARRIER]: inline ? true : 'block', [LATEX]: latex },
-    children: [{ text: sign + latex + sign }],
-  };
+export const serializeEquationHtml = (
+  latex: string,
+  isInline: boolean
+): string => {
+  const [kind, sign, tag] = isInline
+    ? ['', '$', 'span']
+    : ['="block"', '$$', 'div'];
+  const attribute = escapeHtmlAttr(latex).replaceAll('\r', '&#13;');
+  const text = escapeHtmlText(latex);
+  return `<${tag} ${CARRIER}${kind} ${LATEX}="${attribute}">${sign}${text}${sign}</${tag}>`;
 };

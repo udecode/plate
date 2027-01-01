@@ -222,11 +222,7 @@ export const transferFacet =
 export interface DataTransferFormat {
   readonly type: string;
   readonly encode?: (slice: Slice, state: EditorState) => string | null;
-  readonly decode?: (
-    data: string,
-    state: EditorState,
-    formats?: ReadonlyMap<string, string>
-  ) => Slice | null;
+  readonly decode?: (data: string, state: EditorState) => Slice | null;
 }
 /** The first format that can decode wins. */
 export const dataTransferFormatFacet =
