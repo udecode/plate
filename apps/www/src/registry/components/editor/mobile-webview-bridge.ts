@@ -6,6 +6,8 @@ import {
   chainAt,
   CodePlugin,
   type Editor,
+  type EditorState,
+  hasEdits,
   hasPlugin,
   headingLevel,
   HeadingPlugin,
@@ -26,14 +28,14 @@ import {
   rootsReplace,
   selectionOf,
   setProps,
+  span,
   type Span,
   StrikethroughPlugin,
   toggleBasicMark,
   UnderlinePlugin,
+  valueOf,
 } from 'platejs';
 import { blurEditor, focusEditor } from 'platejs/dom';
-
-import { onDocumentChange } from '@/registry/lib/editor-document';
 
 export type MobileHostToEditorMessage =
   | {
@@ -135,6 +137,29 @@ const HEADING_COMMAND_RE = /^h([1-6])$/;
 const HEADING_LEVELS = [1, 2, 3, 4, 5, 6] as const;
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
+
+const syncRootChildren = (
+  list: readonly NodeJSON[],
+  before: EditorState,
+  after: EditorState
+): readonly NodeJSON[] => {
+  const ranges = after.doc.splices(before.doc);
+  if (ranges.length === 0) return list;
+  const next = [...list];
+  for (let s = ranges.length - 1; s >= 0; s -= 1) {
+    const [from, to, start, end] = ranges[s];
+    const added: NodeJSON[] = [];
+    for (let i = start; i < end; i += 1) {
+      const at = after.doc.point([i], 0);
+      const blk = at
+        ? after.doc.blocks(span(at.pos, at.pos + 1))[0]
+        : undefined;
+      if (blk) added.push(blk.node);
+    }
+    next.splice(from, to - from, ...added);
+  }
+  return next;
+};
 
 const decodeEnvelope = (raw: unknown): Record<string, unknown> | null => {
   if (typeof raw !== 'string') return isRecord(raw) ? raw : null;
@@ -415,6 +440,8 @@ export function attachEditorMobileBridge(
   let disposed = false;
   let suppressChange = false;
   let stateTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastState = editor.state;
+  let lastChildren = valueOf(editor).children;
   let lastStateJson = '';
   let insetTargetApplied: HTMLElement | null = null;
 
@@ -512,25 +539,30 @@ export function attachEditorMobileBridge(
     void handleCommand(message.id, message.name, message.args);
   };
 
-  const unsubscribeCommit = onDocumentChange(editor, (value, commit) => {
-    if (!suppressChange) {
-      const remote = commit.change.tags.includes('sync:remote');
-      post({
-        ...(!remote
-          ? {
-              change: {
-                steps: commit.change.steps,
-                version: 4,
-              },
-            }
-          : {}),
-        ...(remote ? { remote: true } : {}),
-        type: 'change',
-        value: value.children,
-      });
+  const unsubscribeCommit = editor.subscribe((commit) => {
+    const next = editor.state;
+    if (lastState !== next && hasEdits(commit)) {
+      lastChildren = syncRootChildren(lastChildren, lastState, next);
+      lastState = next;
+      if (!suppressChange) {
+        const remote = commit.change.tags.includes('sync:remote');
+        post({
+          ...(!remote
+            ? {
+                change: {
+                  steps: commit.change.steps,
+                  version: 4,
+                },
+              }
+            : {}),
+          ...(remote ? { remote: true } : {}),
+          type: 'change',
+          value: lastChildren,
+        });
+      }
     }
+    scheduleState();
   });
-  const unsubscribeState = editor.subscribe(scheduleState);
 
   const bridgeRef = { receive };
   if (typeof window !== 'undefined') {
@@ -546,7 +578,6 @@ export function attachEditorMobileBridge(
       disposed = true;
       if (stateTimer !== null) clearTimeout(stateTimer);
       unsubscribeCommit();
-      unsubscribeState();
       if (typeof window !== 'undefined') {
         const hostWindow = window as WebViewBridgeWindow;
         if (hostWindow.__editorMobileBridge === bridgeRef) {
