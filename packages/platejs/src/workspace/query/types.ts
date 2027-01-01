@@ -1,9 +1,9 @@
-import type { DocumentJSON, Editor } from '../../core';
+import type { DocumentJSON } from '../../core';
+import type { DocSource } from '../../internal/doc-source';
 import type {
   SensitivityLabel,
   SensitivityLattice,
 } from '../../lens/sensitivity';
-import type { Workspace } from '../client';
 import type { DocId, DocSummary, ShapeFilter } from '../types';
 
 /** Scalar value bound into or returned from `SqliteQueryDriver`. */
@@ -296,10 +296,10 @@ export interface WorkspaceQueryChangeEvent {
   readonly rebuilt: boolean;
 }
 
-/** Options controlling initial reconciliation and error handling when attaching query stores. */
-export interface WorkspaceQueryAttachOptions {
-  readonly onError?: (error: unknown) => void;
-  readonly reconcile?: boolean;
+/** Documents that `WorkspaceQueryStore.rebuild` reads one by one. */
+export interface WorkspaceQuerySource {
+  readonly list: () => readonly DocSummary[];
+  readonly readDocument: (id: DocId) => Promise<DocumentJSON | null>;
 }
 
 /** Current index readiness snapshot returned by `WorkspaceQueryStore.status`. */
@@ -325,17 +325,15 @@ export interface WorkspaceQueryStore {
   readonly aggregateRecords: (
     spec: RecordAggregateSpec
   ) => Promise<RecordAggregateResult>;
-  readonly attach: <TEditor = Editor>(
-    workspace: Workspace<TEditor>,
-    options?: WorkspaceQueryAttachOptions
-  ) => () => void;
+  /** Reports a change of the store whenever a document changes. It does not ingest the document. */
+  readonly attach: (source: Pick<DocSource, 'subscribe'>) => () => void;
   readonly close: () => Promise<void>;
   readonly flush: () => Promise<void>;
   readonly ingest: (batch: WorkspaceQueryIngestBatch) => Promise<void>;
   readonly queryDocs: (spec?: DocQuerySpec) => Promise<DocQueryPage>;
   readonly queryRecords: (spec?: RecordQuerySpec) => Promise<RecordQueryPage>;
-  readonly rebuild: <TEditor = Editor>(
-    source: Workspace<TEditor> | readonly WorkspaceQueryIngestDoc[]
+  readonly rebuild: (
+    source: WorkspaceQuerySource | readonly WorkspaceQueryIngestDoc[]
   ) => Promise<void>;
   readonly searchDocs: (spec: DocSearchSpec) => Promise<DocSearchPage>;
   readonly status: () => Promise<WorkspaceQueryStoreStatus>;

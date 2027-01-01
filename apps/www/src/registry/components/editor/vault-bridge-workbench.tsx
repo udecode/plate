@@ -53,11 +53,8 @@ import {
   authoredReject,
 } from 'platejs/authored';
 import {
-  createPlateDocProjection,
-  createWorkspace,
   type DocId,
   parseDocId,
-  type WorkspaceTransport,
   type CloudSafeResult,
   directoryHandleFileSystemAdapter,
   type FileReconcileResult,
@@ -66,13 +63,10 @@ import {
   isCloudSafeReceipt,
   memoryFileSystemAdapter,
   openWorkspaceFilesystemBridge,
+  readDocGraph,
   type VaultPath,
   verifyCloudSafeFile,
 } from 'platejs/labs/workspace';
-import {
-  createWorkspaceSyncServer,
-  loopbackWorkspaceTransport,
-} from 'platejs/labs/workspace/server';
 import {
   parseMarkdown,
   parseMarkdownWithSpans,
@@ -105,6 +99,7 @@ import {
 } from '@/registry/components/editor/popover';
 import { ReferenceKit } from '@/registry/components/editor/reference';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
+import { createOpenDocuments } from '@/registry/lib/open-documents';
 
 const nodeText = (node: NodeJSON): string =>
   isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
@@ -589,45 +584,10 @@ const mergeSidecar = (noteText: string, sidecarText: string) => {
 };
 
 const boot = async (fs: FileSystemAdapter) => {
-  const server = createWorkspaceSyncServer({
-    authorize: (request) => ({
-      access: () => 'edit',
-      actor: request.actor,
-      projectionKey: 'vault',
-    }),
-    createEditor: ({ docId, initialValue }) =>
-      createNoteEditor(docId, initialValue),
+  const documents = createOpenDocuments({
+    createEditor: ({ id, value }) => createNoteEditor(id, value),
   });
-  const sends = new Map<DocId, number>();
-  const loopback = loopbackWorkspaceTransport(server, { actor: 'maya' });
-  // Counts every frame that leaves for the cloud, per document.
-  const transport: WorkspaceTransport = {
-    connect: (handlers) => {
-      const connection = loopback.connect(handlers);
-
-      return {
-        close: connection.close,
-        send: (message) => {
-          if (message.type === 'workspace-submit') {
-            const ids = [
-              ...message.docs.map((doc) => doc.docId),
-              ...(message.creates ?? []).flatMap((c) => c.docId ?? []),
-            ];
-
-            for (const id of ids) sends.set(id, (sends.get(id) ?? 0) + 1);
-          }
-          connection.send(message);
-        },
-      };
-    },
-  };
-  const workspace = createWorkspace({
-    createEditor: ({ docId, initialValue }) =>
-      createNoteEditor(docId, initialValue),
-    projection: createPlateDocProjection(),
-    transport,
-  });
-  const opened = await openWorkspaceFilesystemBridge(workspace, {
+  const opened = await openWorkspaceFilesystemBridge(documents, {
     authority: { holderLabel: 'This tab' },
     codec,
     conflictPolicy: 'conflict-file',
@@ -638,16 +598,14 @@ const boot = async (fs: FileSystemAdapter) => {
   });
 
   if (!opened.ok) {
-    workspace.destroy();
-    server.destroy();
+    documents.destroy();
 
     return { conflict: opened.conflict, ok: false as const };
   }
 
   const destroy = async () => {
     await opened.bridge.destroy();
-    workspace.destroy();
-    server.destroy();
+    documents.destroy();
   };
 
   let report;
@@ -669,10 +627,9 @@ const boot = async (fs: FileSystemAdapter) => {
     blocked,
     bridge: opened.bridge,
     destroy,
+    documents,
     fs,
     ok: true as const,
-    sends,
-    workspace,
   };
 };
 
@@ -764,6 +721,8 @@ const scanVault = async (rt: Runtime): Promise<Note[]> => {
       !path.split('/').some((segment) => segment.startsWith('.'))
   );
 
+  const graph = readDocGraph(rt.documents);
+
   return Promise.all(
     notes.sort().map(async (relPath) => {
       const docId = pathToDocId(relPath);
@@ -771,7 +730,7 @@ const scanVault = async (rt: Runtime): Promise<Note[]> => {
       const safe = await verifyCloudSafeFile(rt.fs, relPath);
 
       return {
-        backlinks: rt.workspace.graph.backlinks(docId).length,
+        backlinks: graph.backlinks(docId).length,
         conflicts: files.filter(
           (path) =>
             path.startsWith(`${stem}.conflict-`) && CONFLICT_SIBLING.test(path)
@@ -1489,9 +1448,8 @@ export function VaultBridgeWorkbench({
       ),
     ]);
     const parsed = codec.parseWithSpans(disk);
-    const handle = note.local ? null : await runtime.workspace.open(note.docId);
     const editor =
-      handle?.editor() ??
+      (note.local ? null : runtime.documents.open(note.docId)) ??
       createNoteEditor(
         note.docId,
         parsed.ok ? (parsed.document as unknown as DocumentJSON) : undefined
@@ -1685,7 +1643,6 @@ export function VaultBridgeWorkbench({
   const { note } = view;
   const rawDirty = draft !== view.disk;
   const pending = proposal?.relPath === note.relPath;
-  const sends = rt.sends.get(note.docId) ?? 0;
   const blockIds = view.disk.match(BLOCK_ID_TAG)?.length ?? 0;
   const untouched =
     result?.relPath === note.relPath &&
@@ -1771,11 +1728,8 @@ export function VaultBridgeWorkbench({
       const synced = await syncNote();
 
       if (synced.status === 'conflict') return settle(synced);
-      const [disk, handle] = await Promise.all([
-        readText(rt.fs, note.relPath),
-        rt.workspace.open(note.docId),
-      ]);
-      const editor = handle.editor() ?? view.editor;
+      const disk = await readText(rt.fs, note.relPath);
+      const editor = rt.documents.open(note.docId) ?? view.editor;
       const target = findClashTarget(editor, disk);
 
       if (!target) return 'Add a plain paragraph first, then simulate again';
@@ -2137,10 +2091,6 @@ export function VaultBridgeWorkbench({
                   <dd>{view.cloudSafe.detail}</dd>
                 </>
               )}
-              <dt className="text-muted-foreground">Cloud sends</dt>
-              <dd className="tabular-nums" data-cloud-sends={sends}>
-                {sends}
-              </dd>
               <dt className="text-muted-foreground">Folder lock</dt>
               <dd
                 className="flex items-center gap-1.5"

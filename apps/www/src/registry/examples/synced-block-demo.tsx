@@ -7,8 +7,6 @@ import {
   type NodeJSON,
 } from 'platejs';
 import {
-  createPlateDocProjection,
-  createWorkspace,
   type DocId,
   formatDocUrl,
   parseDocId,
@@ -37,6 +35,7 @@ import {
   WorkspaceDocLinkElement,
 } from '@/registry/components/editor/synced-block';
 import { Toolbar } from '@/registry/components/editor/toolbar';
+import { createOpenDocuments } from '@/registry/lib/open-documents';
 
 const requireDocId = (raw: string): DocId => {
   const id = parseDocId(raw);
@@ -150,11 +149,10 @@ const buildDocValue = (
   roots: buildSharedRoots(),
 });
 
-const createDemoWorkspace = () => {
-  const workspace = createWorkspace({
-    createEditor: ({ initialValue }) =>
-      createEditor({ initialValue, plugins: DEMO_PLUGINS }),
-    projection: createPlateDocProjection(),
+const createDemoDocuments = () => {
+  const documents = createOpenDocuments({
+    createEditor: ({ value }) =>
+      createEditor({ initialValue: value, plugins: DEMO_PLUGINS }),
   });
   const seedDocs = [
     {
@@ -183,17 +181,17 @@ const createDemoWorkspace = () => {
     },
   ];
   for (const doc of seedDocs) {
-    workspace.create({
+    documents.create({
       id: doc.id,
-      initialValue: doc.initialValue,
       summary: {
         aliases: doc.aliases,
         properties: { keywords: doc.keywords, summary: doc.summary },
         title: doc.title,
       },
+      value: doc.initialValue,
     });
   }
-  return workspace;
+  return documents;
 };
 
 const VISIBLE_DOCS = [
@@ -202,28 +200,27 @@ const VISIBLE_DOCS = [
 ] as const;
 
 export default function SyncedBlockDemo() {
-  const [workspace] = React.useState(createDemoWorkspace);
+  const [documents] = React.useState(createDemoDocuments);
   const [focusedDoc, setFocusedDoc] = React.useState<string>(DOC_LAUNCH);
-  const state = useWorkspaceSyncedTransclusion(workspace, {
-    destroyOnUnmount: true,
-  });
+  const state = useWorkspaceSyncedTransclusion(documents);
 
   return (
-    <WorkspaceProvider workspace={workspace}>
+    <WorkspaceProvider source={documents}>
       <SyncedBlockWorkspaceProvider
         activeActor="carol"
         activeDocumentId={focusedDoc}
         canManageQuorum={false}
+        cyclicDocumentIds={state.cyclicDocumentIds}
         entries={state.entries}
         onNavigateHost={setFocusedDoc}
         onPublishRoot={state.publishRoot}
         onUnsyncAll={state.unsyncAll}
-        workspace={workspace}
+        titleOf={state.titleOf}
       >
         <div className="flex h-full min-h-0 w-full flex-col p-2.5 md:p-4">
           <div className="grid min-h-0 w-full flex-1 grid-cols-1 gap-2.5 md:grid-cols-2 md:gap-3">
             {VISIBLE_DOCS.map(({ id, title }) => {
-              const editor = workspace.doc(id).editor();
+              const editor = documents.editor(id);
               if (!editor) return null;
               return (
                 <section

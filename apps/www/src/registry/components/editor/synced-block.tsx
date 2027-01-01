@@ -29,9 +29,9 @@ import {
 } from 'platejs';
 import { isComposingKeyEvent } from 'platejs/dom';
 import {
+  type DocCatalog,
   type DocId,
   parseDocUrl,
-  type Workspace,
   applyStatusTrackerMutation,
   applyVoteMutation,
   buildComponentStateRoot,
@@ -50,9 +50,9 @@ import {
   type UnlinkedMentionCandidate,
   type VoteMutation,
   type VotingTableData,
-  createWorkspaceTransclusion,
   mergeTransclusionHosts,
   parseTransclusionRootKey,
+  readDocGraph,
   readTransclusionPortal,
   toTransclusionRootKey,
 } from 'platejs/labs/workspace';
@@ -90,6 +90,7 @@ import {
   BaseSyncedBlockPlugin,
   BaseSyncedComponentStatePlugin,
   convertUnlinkedMentionToLink,
+  createSyncedBlockTransclusion,
   isEditorProposing,
   scanWorkspaceUnlinkedMentions,
   type SyncedBlockStatus,
@@ -117,6 +118,8 @@ export type SyncedBlockWorkspaceContextValue = Readonly<{
   activeDocumentId?: string;
   activeSyncedId?: string | null;
   canManageQuorum?: boolean;
+  /** Documents that embed themselves through other documents. */
+  cyclicDocumentIds?: ReadonlySet<string>;
   entries: ReadonlyMap<string, SyncedBlockWorkspaceEntry>;
   flashingSyncedIds?: ReadonlySet<string>;
   onActiveSyncedIdChange?: (syncedId: string | null) => void;
@@ -132,7 +135,8 @@ export type SyncedBlockWorkspaceContextValue = Readonly<{
   ) => void;
   onUnsyncAll: (syncedId: string) => void;
   onVoteMutate?: (syncedId: string, mutation: VoteMutation) => void;
-  workspace?: Workspace;
+  /** Current title of a document, which can be newer than the one a portal stores. */
+  titleOf?: (documentId: string) => string | undefined;
 }>;
 
 const SyncedBlockWorkspaceContext =
@@ -149,6 +153,8 @@ export type SyncedBlockWorkspaceProviderProps = Readonly<{
   activeDocumentId?: string;
   canManageQuorum?: boolean;
   children: React.ReactNode;
+  /** Documents that embed themselves through other documents. */
+  cyclicDocumentIds?: ReadonlySet<string>;
   entries: ReadonlyMap<string, SyncedBlockWorkspaceEntry>;
   onNavigateHost?: (documentId: string) => void;
   onPublishRoot: (
@@ -162,7 +168,8 @@ export type SyncedBlockWorkspaceProviderProps = Readonly<{
   ) => void;
   onUnsyncAll: (syncedId: string) => void;
   onVoteMutate?: (syncedId: string, mutation: VoteMutation) => void;
-  workspace?: Workspace;
+  /** Current title of a document, which can be newer than the one a portal stores. */
+  titleOf?: (documentId: string) => string | undefined;
 }>;
 
 export function SyncedBlockWorkspaceProvider({
@@ -170,13 +177,14 @@ export function SyncedBlockWorkspaceProvider({
   activeDocumentId,
   canManageQuorum = true,
   children,
+  cyclicDocumentIds,
   entries,
   onNavigateHost,
   onPublishRoot,
   onStatusTrackerMutate,
   onUnsyncAll,
   onVoteMutate,
-  workspace,
+  titleOf,
 }: SyncedBlockWorkspaceProviderProps) {
   const [activeSyncedId, setActiveSyncedId] = React.useState<string | null>(
     null
@@ -226,6 +234,7 @@ export function SyncedBlockWorkspaceProvider({
       activeDocumentId,
       activeSyncedId,
       canManageQuorum,
+      cyclicDocumentIds,
       entries,
       flashingSyncedIds,
       onActiveSyncedIdChange: setActiveSyncedId,
@@ -247,13 +256,14 @@ export function SyncedBlockWorkspaceProvider({
             onVoteMutate(syncedId, mutation);
           }
         : undefined,
-      workspace,
+      titleOf,
     }),
     [
       activeActor,
       activeDocumentId,
       activeSyncedId,
       canManageQuorum,
+      cyclicDocumentIds,
       entries,
       flashingSyncedIds,
       onNavigateHost,
@@ -261,8 +271,8 @@ export function SyncedBlockWorkspaceProvider({
       onStatusTrackerMutate,
       onUnsyncAll,
       onVoteMutate,
+      titleOf,
       triggerFlash,
-      workspace,
     ]
   );
 
@@ -909,19 +919,14 @@ export function SyncedBlockElement(props: EditorElementProps) {
     originDocId && originDocId !== activeDocumentId
   );
   const sourceDocTitle =
-    (originDocId && workspace?.workspace
-      ? workspace.workspace.doc(originDocId).summary()?.title
-      : undefined) ??
+    (originDocId ? workspace?.titleOf?.(originDocId) : undefined) ??
     portal?.sourceTitle ??
     originDocId;
 
   const isGraphCycle = Boolean(
-    workspace?.workspace &&
-    workspace.activeDocumentId &&
+    activeDocumentId &&
     isExternalOrigin &&
-    workspace.workspace.graph.hasCycle(workspace.activeDocumentId as DocId, {
-      kind: 'embed',
-    })
+    workspace?.cyclicDocumentIds?.has(activeDocumentId)
   );
   const isCycle =
     isGraphCycle ||
@@ -960,9 +965,7 @@ export function SyncedBlockElement(props: EditorElementProps) {
             ? {
                 active: {
                   documentId: activeDocumentId,
-                  title: workspace?.workspace
-                    ?.doc(activeDocumentId as DocId)
-                    .summary()?.title,
+                  title: workspace?.titleOf?.(activeDocumentId),
                 },
               }
             : {}),
@@ -1503,6 +1506,7 @@ export const SyncedBlockKit = [
 export type WorkspaceSyncedTransclusionState = Readonly<{
   backlinkCount: number;
   convertMention: (candidate: UnlinkedMentionCandidate) => boolean;
+  cyclicDocumentIds: ReadonlySet<string>;
   dismissMention: (candidateId: string) => void;
   entries: ReadonlyMap<string, SyncedBlockWorkspaceEntry>;
   mentions: readonly UnlinkedMentionCandidate[];
@@ -1512,63 +1516,37 @@ export type WorkspaceSyncedTransclusionState = Readonly<{
     sourceDocId?: string
   ) => void;
   refresh: () => void;
+  titleOf: (documentId: string) => string | undefined;
   unsyncAll: (syncedId: string) => void;
 }>;
 
 /**
- * React controller binding a `platejs/workspace` instance to live two-way
- * synced transclusion (backed by `createWorkspaceTransclusion` +
- * `useWorkspaceTransclusion`) and reactive unlinked-mention discovery.
+ * Keep the synced blocks of a document catalog the same while this is mounted,
+ * and find its unlinked mentions, backlinks and embed cycles.
  */
 export function useWorkspaceSyncedTransclusion(
-  workspace: Workspace,
-  options?: Readonly<{ destroyOnUnmount?: boolean }>
+  source: DocCatalog
 ): WorkspaceSyncedTransclusionState {
-  const [controller] = React.useState(() =>
-    createWorkspaceTransclusion(workspace)
+  const controller = React.useMemo(
+    () => createSyncedBlockTransclusion(source),
+    [source]
   );
   const transclusionSnapshot = useWorkspaceTransclusion(controller);
   const [dismissedIds, setDismissedIds] = React.useState<ReadonlySet<string>>(
     () => new Set()
   );
   const [scanVersion, setScanVersion] = React.useState(0);
-  const destroyTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(
-    null
-  );
-  const destroyOnUnmount = options?.destroyOnUnmount ?? false;
 
-  React.useEffect(() => {
-    if (destroyTimerRef.current !== null) {
-      clearTimeout(destroyTimerRef.current);
-      destroyTimerRef.current = null;
-    }
-    const unsubCommit = workspace.subscribe(() => {
-      setScanVersion((v) => v + 1);
-    });
-    const unsubDelta = workspace.subscribeDeltas(() => {
-      setScanVersion((v) => v + 1);
-    });
-    for (const summary of workspace.list()) {
-      controller.syncDoc(summary.id);
-    }
-    return () => {
-      unsubCommit();
-      unsubDelta();
-      if (destroyOnUnmount) {
-        destroyTimerRef.current = setTimeout(() => {
-          controller.destroy();
-          workspace.destroy();
-        }, 0);
-      }
-    };
-  }, [controller, destroyOnUnmount, workspace]);
+  React.useEffect(
+    () => source.subscribe(() => setScanVersion((v) => v + 1)),
+    [source]
+  );
 
   const entries = React.useMemo(() => {
     const out = new Map<string, SyncedBlockWorkspaceEntry>();
     for (const [id, entry] of transclusionSnapshot.entries) {
       out.set(id, {
         content: entry.content,
-        detached: entry.status === 'unavailable',
         hosts: entry.hosts,
         revision: entry.revision,
         syncedId: id,
@@ -1577,37 +1555,42 @@ export function useWorkspaceSyncedTransclusion(
     return out;
   }, [transclusionSnapshot]);
 
-  const { backlinkCount, mentions } = React.useMemo(() => {
+  const { backlinkCount, cyclicDocumentIds, mentions } = React.useMemo(() => {
     void scanVersion;
     void transclusionSnapshot.revision;
-    const allMentions = scanWorkspaceUnlinkedMentions(workspace);
-    const filtered = allMentions.filter((m) => !dismissedIds.has(m.id));
-    let count = 0;
-    for (const summary of workspace.list()) {
-      count += workspace.graph.backlinks(summary.id, { kind: 'link' }).length;
-    }
-    return { backlinkCount: count, mentions: filtered };
-  }, [dismissedIds, scanVersion, transclusionSnapshot.revision, workspace]);
+    const graph = readDocGraph(source);
+    return {
+      backlinkCount: source
+        .list()
+        .reduce((sum, { id }) => sum + graph.backlinks(id, 'link').length, 0),
+      cyclicDocumentIds: graph.cyclic('embed'),
+      mentions: scanWorkspaceUnlinkedMentions(source).filter(
+        ({ id }) => !dismissedIds.has(id)
+      ),
+    };
+  }, [dismissedIds, scanVersion, source, transclusionSnapshot.revision]);
 
   const refresh = React.useCallback(() => {
-    for (const summary of workspace.list()) {
-      controller.syncDoc(summary.id);
-    }
+    for (const { id } of source.list()) controller.syncDoc(id);
     setScanVersion((v) => v + 1);
-  }, [controller, workspace]);
+  }, [controller, source]);
 
   const publishRoot = React.useCallback(
     (syncedId: string, content: readonly NodeJSON[], sourceDocId?: string) => {
-      if (sourceDocId) {
-        controller.syncRoot(sourceDocId as DocId, syncedId, content);
-      } else {
-        for (const summary of workspace.list()) {
-          controller.syncDoc(summary.id);
-        }
+      if (!sourceDocId) {
+        refresh();
+        return;
       }
+      controller.syncRoot(sourceDocId as DocId, syncedId, content);
       setScanVersion((v) => v + 1);
     },
-    [controller, workspace]
+    [controller, refresh]
+  );
+
+  const titleOf = React.useCallback(
+    (documentId: string) =>
+      source.list().find(({ id }) => id === documentId)?.title,
+    [source]
   );
 
   const unsyncAll = React.useCallback(
@@ -1620,7 +1603,7 @@ export function useWorkspaceSyncedTransclusion(
 
   const convertMention = React.useCallback(
     (candidate: UnlinkedMentionCandidate): boolean => {
-      const editor = workspace.doc(candidate.sourceDocId as DocId).editor();
+      const editor = source.editor(candidate.sourceDocId);
       if (!editor) return false;
       const ok = convertUnlinkedMentionToLink(editor, candidate);
       if (ok) {
@@ -1629,7 +1612,7 @@ export function useWorkspaceSyncedTransclusion(
       }
       return ok;
     },
-    [controller, workspace]
+    [controller, source]
   );
 
   const dismissMention = React.useCallback((candidateId: string) => {
@@ -1639,11 +1622,13 @@ export function useWorkspaceSyncedTransclusion(
   return {
     backlinkCount,
     convertMention,
+    cyclicDocumentIds,
     dismissMention,
     entries,
     mentions,
     publishRoot,
     refresh,
+    titleOf,
     unsyncAll,
   };
 }

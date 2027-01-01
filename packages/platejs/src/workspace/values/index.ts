@@ -15,10 +15,6 @@ export {
   isTruthyPolicyValue,
 } from './guards';
 
-export function cloneStoredJson<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value)) as T;
-}
-
 export function readBlockPlainText(
   node: unknown,
   skip?: (node: Record<string, unknown>, nested: boolean) => boolean,

@@ -6,11 +6,7 @@ import {
   FileTextIcon,
   PlusIcon,
 } from 'lucide-react';
-import {
-  type DocId,
-  createWorkspace,
-  parseDocId,
-} from 'platejs/labs/workspace';
+import { type DocId, parseDocId } from 'platejs/labs/workspace';
 import { createWorkspaceQueryStore } from 'platejs/labs/workspace/query';
 import {
   type SupertagDocumentRecord,
@@ -44,6 +40,7 @@ import {
   patchDocSupertagProperty,
   toggleDocSupertag,
 } from '@/registry/components/editor/supertags-plugin';
+import { createOpenDocuments } from '@/registry/lib/open-documents';
 
 import {
   createSqliteWasmDriver,
@@ -70,30 +67,25 @@ const boot = async () => {
     generatedColumns: SUPERTAGS_DEMO_GENERATED_COLUMNS,
     tokenizer: 'porter',
   });
-  const workspace = createWorkspace({
-    createEditor: ({ initialValue }) =>
-      createEditor({ initialValue, plugins: PLUGINS }),
+  const documents = createOpenDocuments({
+    createEditor: ({ value }) =>
+      createEditor({ initialValue: value, plugins: PLUGINS }),
     projection: createSupertagWorkspaceProjection(REGISTRY),
   });
-  for (const doc of SUPERTAGS_DEMO_DOCS) {
-    workspace.create({
-      id: doc.id,
-      initialValue: doc.value,
-      summary: doc.summary,
-    });
+  for (const { id, summary, value } of SUPERTAGS_DEMO_DOCS) {
+    documents.create({ id, summary, value });
   }
-  await store.rebuild(workspace);
-  const detach = store.attach(workspace, { reconcile: false });
-  return { detach, store, workspace };
+  await store.rebuild(documents);
+  return { detach: store.attach(documents), documents, store };
 };
 
 type Runtime = Awaited<ReturnType<typeof boot>>;
 
-const readDocs = ({ workspace }: Runtime) =>
-  workspace
+const readDocs = ({ documents }: Runtime) =>
+  documents
     .list()
     .map((summary) =>
-      readSupertagRecord(workspace.doc(summary.id).editor(), summary)
+      readSupertagRecord(documents.editor(summary.id), summary)
     );
 
 export default function SupertagsDemo() {
@@ -115,24 +107,21 @@ export default function SupertagsDemo() {
     });
     return () => {
       active = false;
-      void ready.then(async ({ detach, store, workspace }) => {
+      void ready.then(async ({ detach, documents, store }) => {
         detach();
         await store.close();
-        workspace.destroy();
+        documents.destroy();
       });
     };
   }, []);
 
   React.useEffect(() => {
     if (!runtime) return undefined;
-    return runtime.workspace.subscribeDeltas(() => setDocs(readDocs(runtime)));
+    return runtime.documents.subscribe(() => setDocs(readDocs(runtime)));
   }, [runtime]);
 
-  const editorOf = (docId: string) => {
-    const id = parseDocId(docId);
-    return id ? runtime?.workspace.doc(id).editor() : null;
-  };
-  const editor = runtime?.workspace.doc(activeId).editor();
+  const editorOf = (docId: string) => runtime?.documents.editor(docId);
+  const editor = editorOf(activeId);
   const activeDoc = docs.find((doc) => doc.docId === activeId);
 
   const openDoc = (docId: string) => {
@@ -170,9 +159,10 @@ export default function SupertagsDemo() {
     if (plan.createdDoc) {
       const id = parseDocId(plan.createdDoc.docId);
       if (!id) return;
-      runtime.workspace.create({
+      runtime.documents.create({
         id,
-        initialValue: createSupertagDocValue(
+        summary: { title: plan.createdDoc.title },
+        value: createSupertagDocValue(
           plan.createdDoc,
           'Roll out workspace-wide instant search across customer accounts with sub-50ms query indexing and saved filter presets.',
           [
@@ -190,7 +180,6 @@ export default function SupertagsDemo() {
             },
           ]
         ),
-        summary: { title: plan.createdDoc.title },
       });
       setDocs(readDocs(runtime));
       setActiveId(id);

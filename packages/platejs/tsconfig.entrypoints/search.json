@@ -19,9 +19,5 @@
   ],
   "extends": "../tsconfig.json",
   "include": ["../src/search/**/*"],
-  "references": [
-    {
-      "path": "./core.json"
-    }
-  ]
+  "references": []
 }

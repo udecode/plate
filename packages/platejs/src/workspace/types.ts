@@ -1,3 +1,4 @@
+import type { DocumentJSON } from '../core';
 import type { SensitivityLabel } from '../lens/sensitivity';
 import { isSafeObjectKey } from './value-utils.internal';
 
@@ -18,6 +19,79 @@ export function isValidDocId(value: unknown): value is DocId {
 /** Validates and returns a branded `DocId`, or `null` when invalid. */
 export function parseDocId(value: unknown): DocId | null {
   return isValidDocId(value) ? value : null;
+}
+
+/** Canonical `doc://` URL string identifying a workspace document or block. */
+export type DocUrl = `doc://${string}`;
+
+/** Parsed components of a `doc://` URL including document ID, root, and block ID. */
+export interface ParsedDocUrl {
+  readonly blockId?: string;
+  readonly id: DocId;
+  readonly root?: string;
+}
+
+/** Formats a document ID or parsed target into a canonical `doc://` URL. */
+export function formatDocUrl(target: DocId | ParsedDocUrl | string): DocUrl {
+  if (typeof target === 'string') {
+    if (target.startsWith('doc://')) {
+      return target as DocUrl;
+    }
+    return `doc://${encodeURIComponent(target)}`;
+  }
+  let url = `doc://${target.id}`;
+  if (target.root !== undefined) {
+    url += `?root=${encodeURIComponent(target.root)}`;
+  }
+  if (target.blockId !== undefined) {
+    url += `#${encodeURIComponent(target.blockId)}`;
+  }
+  return url as DocUrl;
+}
+
+/** Parses a `doc://` URL into its validated document ID, root, and block ID. */
+export function parseDocUrl(url: string): ParsedDocUrl | null {
+  if (typeof url !== 'string' || !url.startsWith('doc://')) return null;
+  const rest = url.slice('doc://'.length);
+  if (rest.length === 0) return null;
+  let beforeHash = rest;
+  let blockId: string | undefined;
+  const hashIdx = rest.indexOf('#');
+  if (hashIdx !== -1) {
+    beforeHash = rest.slice(0, hashIdx);
+    const rawBlock = rest.slice(hashIdx + 1);
+    if (!rawBlock) return null;
+    try {
+      blockId = decodeURIComponent(rawBlock);
+    } catch {
+      return null;
+    }
+  }
+  let rawId = beforeHash;
+  let root: string | undefined;
+  const qIdx = beforeHash.indexOf('?');
+  if (qIdx !== -1) {
+    rawId = beforeHash.slice(0, qIdx);
+    const rawQuery = beforeHash.slice(qIdx + 1);
+    if (!rawQuery.startsWith('root=')) return null;
+    try {
+      root = decodeURIComponent(rawQuery.slice('root='.length));
+    } catch {
+      return null;
+    }
+  }
+  let decodedId = rawId;
+  try {
+    decodedId = decodeURIComponent(rawId);
+  } catch {
+    return null;
+  }
+  if (!isValidDocId(decodedId)) return null;
+  return Object.freeze({
+    id: decodedId,
+    ...(root !== undefined ? { root } : {}),
+    ...(blockId !== undefined ? { blockId } : {}),
+  });
 }
 
 /** Edge classification in a workspace document graph. */
@@ -59,6 +133,19 @@ export interface DocSummary {
   readonly title: string;
   readonly updatedAt?: number;
   readonly version?: number;
+}
+
+/** Partial summary overrides supplied when creating or importing a workspace document. */
+export interface DocSummaryInput {
+  readonly aliases?: readonly string[];
+  readonly bodyText?: string;
+  readonly collection?: string;
+  readonly docId?: DocId;
+  readonly id?: DocId;
+  readonly links?: readonly WorkspaceLinkRef[];
+  readonly properties?: Readonly<Record<string, unknown>>;
+  readonly tags?: readonly string[];
+  readonly title?: string;
 }
 
 /** Declarative filter AST shared across Shape streams and SQLite query stores. */
@@ -278,6 +365,65 @@ export type WorkspaceWireServerMessage =
       ts?: number;
       type: 'pong';
     }>;
+
+/** Per-document change entry inside an atomic `workspace-submit` wire frame. */
+export type WorkspaceSubmitDocEntry = Readonly<{
+  baseVersion: number;
+  change: Readonly<Record<string, unknown>>;
+  docId: DocId;
+}>;
+
+/** Document creation entry inside an atomic `workspace-submit` wire frame. */
+export type WorkspaceSubmitCreateEntry = Readonly<{
+  docId?: DocId;
+  initialValue?: DocumentJSON;
+  summary?: DocSummaryInput;
+}>;
+
+/** Independent server settlement receipt for a `workspace-submit` frame. */
+export type WorkspaceSubmitReceipt =
+  | Readonly<{
+      created: Readonly<Record<string, DocId>>;
+      docVersions: Readonly<Record<string, number>>;
+      grantGeneration: number;
+      status: 'accepted' | 'duplicate' | 'satisfied';
+      txid: string;
+    }>
+  | Readonly<{
+      docId?: DocId;
+      grantGeneration: number;
+      message: string;
+      reason:
+        | 'conflict'
+        | 'doc-exists'
+        | 'stale-base'
+        | 'unauthorized'
+        | 'validation-failed'
+        | 'write-denied';
+      status: 'refused';
+      txid: string;
+    }>;
+
+/** Active client connection handle sending workspace wire messages until closed. */
+export interface WorkspaceTransportConnection {
+  readonly close: () => void;
+  readonly send: (message: WorkspaceWireClientMessage) => void;
+}
+
+/** Inbound message and close callbacks supplied when connecting a `WorkspaceTransport`. */
+export interface WorkspaceTransportHandlers {
+  readonly onClose: (reason?: string) => void;
+  readonly onMessage: (message: WorkspaceWireServerMessage) => void;
+}
+
+/** Transport interface connecting a workspace client to a remote or local server. */
+export interface WorkspaceTransport {
+  readonly close?: () => void;
+  readonly connect: (
+    handlers: WorkspaceTransportHandlers
+  ) => WorkspaceTransportConnection;
+  readonly fetchDoc?: (docId: DocId) => Promise<DocumentJSON | null>;
+}
 
 /** Reads a dot-separated field path from a DocSummary (`id`, `title`, `properties.*`, etc.). */
 export function readSummaryField(summary: DocSummary, field: string): unknown {

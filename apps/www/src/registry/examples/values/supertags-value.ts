@@ -236,7 +236,14 @@ const buildDocValue = (params: {
         ]
       : []),
     ...(params.note
-      ? [{ children: [{ text: params.note }], type: 'blockquote' }]
+      ? [
+          {
+            children: [
+              { children: [{ text: params.note }], type: 'paragraph' },
+            ],
+            type: 'blockquote',
+          },
+        ]
       : []),
   ],
   records: {

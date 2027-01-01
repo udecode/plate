@@ -183,4 +183,30 @@ export const registryLib: Registry['items'] = [
     name: 'render-element',
     type: 'registry:lib',
   },
+  {
+    dependencies: [],
+    description:
+      'Keeps the documents of one page in memory, with one editor each, as a workspace document source.',
+    files: [
+      {
+        path: 'lib/open-documents.ts',
+        type: 'registry:lib',
+      },
+    ],
+    name: 'open-documents',
+    type: 'registry:lib',
+  },
+  {
+    dependencies: [],
+    description:
+      'Stages edits, new documents and removals across several open documents until they are merged or rebased.',
+    files: [
+      {
+        path: 'lib/document-branch.ts',
+        type: 'registry:lib',
+      },
+    ],
+    name: 'document-branch',
+    type: 'registry:lib',
+  },
 ];

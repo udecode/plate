@@ -24,13 +24,13 @@
       "path": "./core.json"
     },
     {
+      "path": "./doc-source.json"
+    },
+    {
       "path": "./labs-lens.json"
     },
     {
-      "path": "./workspace-core.json"
-    },
-    {
-      "path": "./workspace-search.json"
+      "path": "./labs-workspace.json"
     }
   ]
 }

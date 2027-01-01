@@ -1,10 +1,10 @@
 import { sha256Hex } from '../blobs';
+import type { FileSystemAdapter } from './adapters';
 import {
   inspectDocumentMetaCloudSafe,
   inspectFrontmatterCloudSafe,
   resolveCloudSafePolicyFingerprint,
-} from '../frontmatter-cloud-safe';
-import type { FileSystemAdapter } from './adapters';
+} from './cloud-safe-policy';
 import { type VaultPath, normalizeVaultPath } from './path';
 import type {
   CloudSafeReceipt,

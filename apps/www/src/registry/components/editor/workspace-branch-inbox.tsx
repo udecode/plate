@@ -21,46 +21,13 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
+import { type DocumentJSON, type Plugin, valueOf } from 'platejs';
+import type { HistoryCoordinator } from 'platejs/history';
 import {
-  type Block,
-  createEditor as createCoreEditor,
-  decorationFacet,
-  definePlugin,
-  type DocumentJSON,
-  type Editor as CoreEditor,
-  type ElementNode,
-  elementOf,
-  HistoryPlugin,
-  type NodeKey,
-  type Plugin,
-  point,
-  provide,
-  rangeOf,
-  rootsReplace,
-  selectionOf,
-  span,
-  type Transaction,
-  valueOf,
-} from 'platejs';
-import { defineLens } from 'platejs/labs/lens';
-import {
-  createWorkspace,
   type DocId,
+  type DocSummary,
   type DocSummaryInput,
   extractPlateDocProjection,
-  parseDocId,
-  type Workspace,
-  createWorkspaceBranch,
-  createWorkspaceUndoManager,
-  type WorkspaceBranch,
-  type WorkspaceUndoManager,
-  createMultiBuffer,
-  type ExcerptInput,
-  type ExcerptRange,
-  type MultiBuffer,
-  type MultiBufferEditRefusal,
-  type MultiBufferExcerpt,
-  WORKSPACE_MULTIBUFFER_ORIGIN,
 } from 'platejs/labs/workspace';
 import {
   applyFileDisposition,
@@ -84,17 +51,9 @@ import {
   type WorkspaceRefactorSkipReason,
 } from 'platejs/labs/workspace/branch-inbox';
 import {
-  createMultiBufferDecorationSource,
-  resolveMultiBufferAnchorTarget,
-  useMultiBuffer,
-} from 'platejs/labs/workspace/react';
-import {
-  createEditor as createReactEditor,
-  type Editor as ReactEditor,
   EditorRoot,
   PlateView,
   useGlobalHistoryShortcuts,
-  widgetView,
 } from 'platejs/react';
 import * as React from 'react';
 import { flushSync } from 'react-dom';
@@ -102,28 +61,23 @@ import { flushSync } from 'react-dom';
 import { Button } from '@/components/ui/button';
 import { DocumentDiff } from '@/registry/components/editor/diff';
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
-
-/** One changed document in a workspace branch, as the inbox reviews it. */
-export interface BranchInboxDocSnapshot {
-  /** Branch head. `null` when the branch deletes the document. */
-  readonly after: DocumentJSON | null;
-  readonly baseRevision?: string;
-  /** Live base. `null` when the branch creates the document. */
-  readonly before: DocumentJSON | null;
-  readonly changeKind: BranchDocChangeKind;
-  readonly cloudSafePrivate?: boolean;
-  readonly docId: string;
-  readonly headDigest?: string;
-  readonly liveRevision?: string;
-  readonly locked?: boolean;
-  readonly lockedBlockIds?: readonly string[];
-  readonly parentChanged?: boolean;
-  readonly path: string;
-  readonly readOnly?: boolean;
-  /** Summary a created document lands with. */
-  readonly summary?: DocSummaryInput;
-  readonly title: string;
-}
+import {
+  type BranchExcerpt,
+  type BranchExcerptEditRefusal,
+  type BranchInboxDocSnapshot,
+  type BranchInboxMultiBuffer,
+  createBranchInboxMultiBuffer,
+  diffBranchBlocks,
+  digestBranchDocument,
+  isPrivateDoc,
+} from '@/registry/components/editor/workspace-branch-excerpts';
+import {
+  type DocumentBranch,
+  type DocumentBranchChange,
+  type DocumentBranchRebaseChoice,
+  replaceDocument,
+} from '@/registry/lib/document-branch';
+import type { OpenDocuments } from '@/registry/lib/open-documents';
 
 export type SelectiveBranchMergeResult =
   | Readonly<{ mergedDocIds: readonly string[]; status: 'merged' }>
@@ -224,81 +178,17 @@ export interface WorkspaceBranchInboxProps {
     files: readonly BranchInboxFileEntry[]
   ) => Promise<RebaseApprovedResult> | RebaseApprovedResult;
   /** Called when a decision with live-base drift clicks Refresh diff to rebase onto live. */
-  onRefreshDecision?: (decision: BranchInboxDecision) => void;
+  onRefreshDecision?: (
+    decision: BranchInboxDecision
+  ) => Promise<RebaseApprovedResult> | RebaseApprovedResult | void;
   onStageRefactor?: (plan: WorkspaceRefactorPlan) => void;
   /** Optional host action beside the decision revision badge (e.g. simulating a live edit). */
   onTriggerDecisionDrift?: (decisionId: string) => void;
 }
 
-export interface CreateBranchInboxMultiBufferOptions {
-  readonly author?: string;
-  readonly onActiveDocChange?: (docId: string) => void;
-  readonly onEditDocs?: (
-    updates: Readonly<Record<string, DocumentJSON>>
-  ) => void;
-  readonly onEditRefused?: (refusal: MultiBufferEditRefusal) => void;
-  readonly plugins?: readonly Plugin[];
-  readonly readOnly?: boolean;
-  readonly renderExcerptHeader?: (
-    excerpt: MultiBufferExcerpt
-  ) => React.ReactNode;
-}
-
-export interface BranchInboxMultiBufferSyncInput {
-  readonly files: readonly BranchInboxFileEntry[];
-  readonly onActiveDocChange?: (docId: string) => void;
-  readonly onEditDocs?: (
-    updates: Readonly<Record<string, DocumentJSON>>
-  ) => void;
-  readonly onEditRefused?: (refusal: MultiBufferEditRefusal) => void;
-  readonly readOnly?: boolean;
-  readonly snapshots: readonly BranchInboxDocSnapshot[];
-}
-
-export type BranchInboxDecorationSource = Readonly<{
-  id: string;
-  observe: (ctx: {
-    readonly editor?: ReactEditor;
-    readonly refresh: (arg?: unknown) => void;
-  }) => () => void;
-  read: (ctx?: {
-    readonly editor?: ReactEditor;
-    readonly entry?: readonly [unknown, readonly number[]];
-  }) => readonly unknown[];
-}>;
-
-export interface BranchInboxMultiBuffer {
-  readonly decorations: readonly BranchInboxDecorationSource[];
-  readonly diffDecorations: BranchInboxDecorationSource;
-  readonly dispose: () => void;
-  readonly excerptDecorations: BranchInboxDecorationSource;
-  readonly focusDoc: (docId: string, container?: HTMLElement | null) => boolean;
-  readonly getRawDocId: (workspaceDocId: DocId) => string;
-  readonly multiBuffer: MultiBuffer;
-  readonly stageRefactor: (plan: WorkspaceRefactorPlan) => readonly string[];
-  readonly sync: (input: BranchInboxMultiBufferSyncInput) => void;
-  readonly undoManager: WorkspaceUndoManager;
-  readonly workspace: Workspace;
-}
-
-const blocksOf = (reader: CoreEditor | Transaction, root?: string): Block[] => {
-  const { doc } = reader.state;
-  const size = doc.size(root);
-  if (size <= 0) return [];
-  const out: Block[] = [];
-  for (const [key, at] of doc.nodes(span(0, size, root))) {
-    if (doc.resolve(at).length === 0) {
-      const blk = elementOf(reader, key);
-      if (blk) out.push(blk);
-    }
-  }
-  return out;
-};
-
 type InboxMode = 'decisions' | 'files';
 type InboxPanel = 'comments' | 'refactor';
 type InboxFilter = 'all' | 'blocked' | 'comments' | 'pending';
-type BlockDiffStatus = 'added' | 'locked' | 'modified';
 type InboxNotice = Readonly<{
   message: string;
   rebase?: boolean;
@@ -314,7 +204,6 @@ interface ExcerptHeaderSnapshot {
   readonly waitingOnLabel: string | null;
 }
 
-const BRANCH_INBOX_SYNC_ORIGIN = 'branch-inbox-sync';
 const DEFERRED_DISPOSAL_TIMERS = new WeakMap<
   object,
   ReturnType<typeof setTimeout>
@@ -370,482 +259,293 @@ const SKIP_LABEL: Record<WorkspaceRefactorSkipReason, string> = {
   'read-only': 'Read-only',
 };
 
-const isPrivateDoc = (
-  snap: BranchInboxDocSnapshot,
-  file?: BranchInboxFileEntry
-) =>
-  snap.cloudSafePrivate === true ||
-  file?.cloudSafePrivate === true ||
-  file?.violationCode === 'cloud-safe-private';
-
-const canonicalizeValue = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(canonicalizeValue);
-  if (value !== null && typeof value === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const key of Object.keys(value).sort()) {
-      const prop = (value as Record<string, unknown>)[key];
-      if (prop !== undefined) out[key] = canonicalizeValue(prop);
-    }
-    return out;
-  }
-  return value;
-};
-
-const hashCanonicalJson = (input: string): string => {
-  let h1 = 0xde_ad_be_ef;
-  let h2 = 0x41_c6_ce_57;
-  for (let i = 0; i < input.length; i += 1) {
-    const ch = input.charCodeAt(i);
-    h1 = Math.imul(h1 ^ ch, 2_654_435_761);
-    h2 = Math.imul(h2 ^ ch, 1_597_334_677);
-  }
-  h1 =
-    Math.imul(h1 ^ (h1 >>> 16), 2_246_822_507) ^
-    Math.imul(h2 ^ (h2 >>> 13), 3_266_489_909);
-  h2 =
-    Math.imul(h2 ^ (h2 >>> 16), 2_246_822_507) ^
-    Math.imul(h1 ^ (h1 >>> 13), 3_266_489_909);
-  return `${(h2 >>> 0).toString(16).padStart(8, '0')}${(h1 >>> 0).toString(16).padStart(8, '0')}`;
-};
-
-/** Stable canonical digest of a document's content, used to pin reviews. */
-export function digestBranchDocument(doc: DocumentJSON | null): string {
-  return doc
-    ? hashCanonicalJson(JSON.stringify(canonicalizeValue(doc)))
-    : 'none';
-}
-
-const readProperty = (
-  summary: DocSummaryInput | null | undefined,
-  key: string
-) => summary?.properties?.[key];
-
 /**
  * Reads every staged create, delete and modification of `branch` into inbox
- * snapshots. Documents whose branch head already landed in the live workspace
+ * snapshots. Documents whose branch head already landed in the live documents
  * drop out, so the inbox only lists work that still needs a decision.
  */
 export function readBranchInboxSnapshots({
   branch,
   createdSummaries = {},
-  workspace,
+  documents,
 }: Readonly<{
-  branch: WorkspaceBranch;
+  branch: DocumentBranch;
+  /** Path and title to show for created documents. It cannot lift a restriction. */
   createdSummaries?: Readonly<Record<string, DocSummaryInput>>;
-  workspace: Workspace;
+  documents: OpenDocuments;
 }>): readonly BranchInboxDocSnapshot[] {
   const diff = branch.diff();
   const snapshots: BranchInboxDocSnapshot[] = [];
-  const describe = (docId: DocId, summary: DocSummaryInput | null) => {
-    const path = readProperty(summary, 'path');
+  const liveSummaries = new Map<string, DocSummary>(
+    documents.list().map((entry) => [entry.id, entry])
+  );
+  /** The first summary that has a path or title wins. A document is private or locked when any of them says so. */
+  const describe = (
+    docId: DocId,
+    after: DocumentJSON | null,
+    ...summaries: ReadonlyArray<DocSummaryInput | undefined>
+  ) => {
+    const all = after
+      ? [...summaries, extractPlateDocProjection(after)]
+      : summaries;
+    const valuesOf = (key: string) =>
+      all.map((summary) => summary?.properties?.[key]);
     return {
-      cloudSafePrivate: readProperty(summary, 'cloudSafePrivate') === true,
+      cloudSafePrivate: valuesOf('cloudSafePrivate').includes(true),
       docId,
-      locked: readProperty(summary, 'locked') === true,
-      path: typeof path === 'string' ? path : `${docId}.md`,
-      title: summary?.title ?? docId,
+      locked: valuesOf('locked').includes(true),
+      path:
+        valuesOf('path').find((path) => typeof path === 'string') ??
+        `${docId}.md`,
+      title: all.find((summary) => summary?.title)?.title ?? docId,
     };
   };
-  const liveValue = (docId: DocId) => {
-    const docEditor = workspace.doc(docId).editor();
-    return docEditor ? valueOf(docEditor) : null;
-  };
 
-  for (const docId of diff.created) {
-    const live = workspace.doc(docId).snapshot();
-    if (live.status === 'ready') continue;
-    const after = valueOf(branch.doc(docId));
-    const summary = createdSummaries[docId] ?? null;
+  for (const [docId, { head, summary }] of diff.created) {
     snapshots.push({
-      ...describe(docId, summary),
-      after,
+      ...describe(docId, head, createdSummaries[docId], summary),
+      after: head,
       baseRevision: 'new',
       before: null,
       changeKind: 'created',
-      headDigest: digestBranchDocument(after),
+      headDigest: digestBranchDocument(head),
       liveRevision: 'none',
       parentChanged: false,
-      summary: summary ?? undefined,
     });
   }
-  for (const docId of diff.deleted) {
-    const before = liveValue(docId);
-    if (!before) continue;
-    const baseRevision = digestBranchDocument(before);
-    snapshots.push({
-      ...describe(docId, workspace.doc(docId).summary()),
-      after: null,
-      baseRevision,
-      before,
-      changeKind: 'deleted',
-      headDigest: 'deleted',
-      liveRevision: baseRevision,
-      parentChanged: false,
-    });
-  }
-  for (const [docId, docDiff] of diff.modified) {
-    if (docDiff.empty) continue;
-    const liveRevision = digestBranchDocument(liveValue(docId));
-    const headDigest = digestBranchDocument(docDiff.head);
-    if (liveRevision === headDigest) continue;
-    const baseDigest = digestBranchDocument(docDiff.base);
-    snapshots.push({
-      ...describe(docId, workspace.doc(docId).summary()),
-      after: docDiff.head,
-      baseRevision: docDiff.parentChanged
+  const pinOf = ({
+    base,
+    live,
+    parentChanged,
+  }: Omit<DocumentBranchChange, 'head'>) => {
+    const baseDigest = digestBranchDocument(base);
+    const liveRevision = digestBranchDocument(live);
+    return {
+      baseRevision: parentChanged
         ? `${baseDigest}:${liveRevision}`
         : baseDigest,
-      before: docDiff.base,
-      changeKind: 'modified',
-      headDigest,
+      before: base,
       liveRevision,
-      parentChanged: docDiff.parentChanged,
+      parentChanged,
+    };
+  };
+  for (const [docId, change] of diff.deleted) {
+    snapshots.push({
+      ...describe(docId, null, liveSummaries.get(docId)),
+      ...pinOf(change),
+      after: null,
+      changeKind: 'deleted',
+      headDigest: 'deleted',
+    });
+  }
+  for (const [docId, change] of diff.modified) {
+    snapshots.push({
+      ...describe(docId, change.head, liveSummaries.get(docId)),
+      ...pinOf(change),
+      after: change.head,
+      changeKind: 'modified',
+      headDigest: digestBranchDocument(change.head),
     });
   }
   return snapshots.sort((a, b) => a.path.localeCompare(b.path));
 }
 
-const conflictDocIdsFor = (
-  approvedIds: ReadonlySet<string>,
-  conflicts: ReadonlyArray<Readonly<{ docId: DocId }>>
-) =>
-  [...new Set(conflicts.map((c) => c.docId))].filter((id) =>
-    approvedIds.has(id)
+const approvedDocIds = (files: readonly BranchInboxFileEntry[]) =>
+  new Set(
+    files
+      .filter((file) => file.disposition === 'approved')
+      .map((file) => file.docId)
   );
 
 /**
- * Lands only the approved, non-blocked files of `sourceBranch` as one atomic
- * workspace commit. It dry-runs the source branch first and refuses to
- * overwrite documents that changed live since the branch forked. The approved
- * heads replay into a fresh cohort branch, whose merge re-checks membership,
- * locked blocks and links into documents that will not exist after the merge.
+ * Lands only the approved, non-blocked files of `sourceBranch`. It refuses to
+ * overwrite documents that changed live since the branch forked, heads that
+ * changed after their approval, edits to locked blocks, and links into
+ * documents that will not exist after the merge.
  */
-export async function executeSelectiveBranchMerge({
+export function executeSelectiveBranchMerge({
   files,
   snapshots,
   sourceBranch,
-  workspace,
 }: Readonly<{
   files: readonly BranchInboxFileEntry[];
   snapshots: readonly BranchInboxDocSnapshot[];
-  sourceBranch: WorkspaceBranch;
-  workspace: Workspace;
-}>): Promise<SelectiveBranchMergeResult> {
-  const approved = files.filter((file) => file.disposition === 'approved');
-  if (approved.length === 0) return { status: 'empty' };
-  const approvedIds = new Set(approved.map((file) => file.docId));
+  sourceBranch: DocumentBranch;
+}>): SelectiveBranchMergeResult {
+  const approvedIds = approvedDocIds(files);
+  if (approvedIds.size === 0) return { status: 'empty' };
   const snapshotById = new Map(snapshots.map((snap) => [snap.docId, snap]));
-  const diff = sourceBranch.diff();
-
-  const conflictIds = new Set<string>();
-  for (const [docId, docDiff] of diff.modified) {
-    if (approvedIds.has(docId) && docDiff.parentChanged) conflictIds.add(docId);
-  }
-  const dryRun = sourceBranch.merge({ dryRun: true });
-  if (dryRun.status === 'conflict') {
-    for (const id of conflictDocIdsFor(approvedIds, dryRun.conflicts)) {
-      conflictIds.add(id);
-    }
-  }
-  if (conflictIds.size > 0) {
-    return {
-      conflictDocIds: [...conflictIds].sort(),
-      message: `${conflictIds.size} approved ${conflictIds.size === 1 ? 'doc changed' : 'docs changed'} live since the branch forked. Rebase before merging.`,
-      status: 'rebase-required',
-    };
-  }
-  if (
-    dryRun.status === 'blocked' &&
-    (!dryRun.docId || approvedIds.has(dryRun.docId))
-  ) {
-    return { message: dryRun.message, status: 'blocked' };
-  }
+  const pathOf = (docId: string) => snapshotById.get(docId)?.path ?? docId;
+  const { created, deleted, modified } = sourceBranch.diff();
 
   const heads = new Map<string, DocumentJSON>();
-  for (const file of approved) {
-    if (file.changeKind === 'deleted') continue;
-    const head =
-      file.changeKind === 'created'
-        ? valueOf(sourceBranch.doc(file.docId as DocId))
-        : diff.modified.get(file.docId as DocId)?.head;
-    if (!head || digestBranchDocument(head) !== file.headDigest) {
+  for (const file of files) {
+    const docId = file.docId as DocId;
+    if (!approvedIds.has(docId)) continue;
+    const isDelete = file.changeKind === 'deleted';
+    const change = isDelete ? deleted.get(docId) : modified.get(docId);
+    // The merge itself refuses a document that changed live.
+    if (change?.parentChanged) continue;
+    const head = (created.get(docId) ?? modified.get(docId))?.head;
+    // A delete has no head, so its approval is for the content that it removes.
+    const reviewed = isDelete ? change?.base : head;
+    const pin = isDelete ? file.baseRevision : file.headDigest;
+    if (!reviewed || digestBranchDocument(reviewed) !== pin) {
       return {
         message: `${file.path} changed after it was approved. Review it again.`,
         status: 'blocked',
       };
     }
-    heads.set(file.docId, head);
+    if (head) heads.set(docId, head);
   }
-
-  const unlandedIds = new Set<string>();
-  for (const file of files) {
-    if (file.changeKind === 'created' && !approvedIds.has(file.docId)) {
-      unlandedIds.add(file.docId);
-    }
-    if (file.changeKind === 'deleted' && approvedIds.has(file.docId)) {
-      unlandedIds.add(file.docId);
-    }
-  }
-
-  const cohort = createWorkspaceBranch(workspace);
-  try {
-    for (const file of approved) {
-      const docId = file.docId as DocId;
-      const head = heads.get(file.docId);
-      if (file.changeKind === 'deleted') {
-        cohort.delete(docId);
-      } else if (file.changeKind === 'created' && head) {
-        cohort.create({
-          id: docId,
-          initialValue: head,
-          summary: snapshotById.get(file.docId)?.summary,
-        });
-      } else if (head) {
-        const staged = await cohort.open(docId);
-        staged.update((tx) => {
-          rootsReplace(tx, 'main', head.children);
-        });
-      }
-    }
-
-    const txid = `branch-inbox-merge-${crypto.randomUUID()}`;
-    const result = cohort.merge({
-      txid,
-      validate: (staged) => {
-        const stagedDiff = staged.diff();
-        const touched = [
-          ...stagedDiff.created,
-          ...stagedDiff.deleted,
-          ...stagedDiff.modified.keys(),
-        ];
-        const stray = touched.filter((id) => !approvedIds.has(id));
-        if (stray.length > 0) {
-          return {
-            message: `Unapproved docs in cohort: ${stray.join(', ')}`,
-            ok: false,
-          };
-        }
-        for (const [docId, docDiff] of stagedDiff.modified) {
-          const integrity = inspectLockedBlockIntegrity(
-            docDiff.base,
-            docDiff.head,
-            snapshotById.get(docId)?.lockedBlockIds
-          );
-          const violation = integrity.violations[0];
-          if (violation) {
-            return {
-              message: `Locked block "${violation.blockId}" in ${snapshotById.get(docId)?.path ?? docId} was ${violation.kind}.`,
-              ok: false,
-            };
-          }
-        }
-        for (const [docId, head] of heads) {
-          const projection = extractPlateDocProjection(head);
-          const dangling = projection.links?.find(
-            (link) => link.resolved && unlandedIds.has(link.targetId)
-          );
-          if (dangling && dangling.resolved) {
-            return {
-              message: `${snapshotById.get(docId)?.path ?? docId} links to ${snapshotById.get(dangling.targetId)?.path ?? dangling.targetId}, which will not exist after this merge.`,
-              ok: false,
-            };
-          }
-        }
-        return { ok: true };
-      },
-    });
-
-    if (result.status === 'merged') {
-      // The merge rewrites a doc by removing every block, which LockPlugin
-      // vetoes without failing the merge. `validate` proved the locked blocks
-      // are unchanged, so replace those docs in place, in the same transaction.
-      const landed = result.modified.filter((docId) => {
-        const head = heads.get(docId);
-        const live = workspace.doc(docId).editor();
-        if (!head || !live) return false;
-        const isLive = () =>
-          digestBranchDocument(valueOf(live)) === digestBranchDocument(head);
-        if (!isLive()) {
-          live.update(
-            (tx) => {
-              rootsReplace(tx, 'main', head.children);
-            },
-            {
-              merge: false,
-              tags: ['workspace:branch-merge', txid],
-            }
-          );
-        }
-        return isLive();
-      });
+  for (const [docId, { base, head }] of modified) {
+    if (!approvedIds.has(docId)) continue;
+    const [violation] = inspectLockedBlockIntegrity(
+      base,
+      head,
+      snapshotById.get(docId)?.lockedBlockIds
+    ).violations;
+    if (violation) {
       return {
-        mergedDocIds: [...result.created, ...result.deleted, ...landed],
-        status: 'merged',
+        message: `Locked block "${violation.blockId}" in ${pathOf(docId)} was ${violation.kind}.`,
+        status: 'blocked',
       };
     }
-    if (result.status === 'unchanged') {
-      return { mergedDocIds: [], status: 'merged' };
-    }
-    if (result.status === 'conflict') {
-      const ids = conflictDocIdsFor(approvedIds, result.conflicts);
+  }
+
+  const unlandedIds = new Set(
+    files
+      .filter(
+        ({ changeKind, docId }) =>
+          changeKind === (approvedIds.has(docId) ? 'deleted' : 'created')
+      )
+      .map(({ docId }) => docId)
+  );
+  for (const [docId, head] of heads) {
+    const dangling = extractPlateDocProjection(head).links?.find(
+      (link) => link.resolved && unlandedIds.has(link.targetId)
+    );
+    if (dangling?.resolved) {
       return {
-        conflictDocIds: ids,
-        message:
-          'The live workspace moved during the merge. Rebase and try again.',
-        status: 'rebase-required',
+        message: `${pathOf(docId)} links to ${pathOf(dangling.targetId)}, which will not exist after this merge.`,
+        status: 'blocked',
       };
     }
-    return { message: result.message, status: 'blocked' };
-  } finally {
-    cohort.destroy();
   }
+
+  const result = sourceBranch.merge(approvedIds);
+  if (result.status !== 'conflict') {
+    return {
+      mergedDocIds:
+        result.status === 'merged'
+          ? [...result.created, ...result.deleted, ...result.modified]
+          : [],
+      status: 'merged',
+    };
+  }
+  const blocked = result.conflicts.find(
+    ({ reason }) => reason !== 'live-changed'
+  );
+  if (blocked) {
+    return {
+      message:
+        blocked.reason === 'id-taken'
+          ? `${pathOf(blocked.id)} uses the ID of a document that already exists. Create it again with another ID.`
+          : `${pathOf(blocked.id)} does not accept this change, as when it goes over a locked block.`,
+      status: 'blocked',
+    };
+  }
+  const conflictDocIds = result.conflicts.map(({ id }) => id).sort();
+  return {
+    conflictDocIds,
+    message: `${conflictDocIds.length} approved ${conflictDocIds.length === 1 ? 'doc changed' : 'docs changed'} live since the branch forked. Rebase before merging.`,
+    status: 'rebase-required',
+  };
 }
 
-/**
- * Rebases `branch` onto the current live `workspace` while preserving modified
- * heads, created docs, and deleted docs. Destroys the replaced branch.
- */
-export function rebaseBranchOntoLive<TEditor extends CoreEditor = CoreEditor>({
-  branch,
-  createdSummaries = {},
-  workspace,
-}: Readonly<{
-  branch: WorkspaceBranch<TEditor>;
-  createdSummaries?: Readonly<Record<string, DocSummaryInput>>;
-  workspace: Workspace<TEditor>;
-}>): WorkspaceBranch<TEditor> {
-  const prevDiff = branch.diff();
-  const modifiedHeads = new Map<DocId, DocumentJSON>();
-  for (const [docId, docDiff] of prevDiff.modified) {
-    modifiedHeads.set(docId, docDiff.head);
+const rebaseBranch = async (
+  branch: DocumentBranch,
+  docs: ReadonlyMap<DocId, DocumentBranchRebaseChoice>
+): Promise<RebaseApprovedResult> => {
+  const result = await branch.rebase(docs);
+  if (result.status === 'rebased') {
+    return { rebasedDocIds: result.rebased, status: 'rebased' };
   }
-  const createdDocs = prevDiff.created.map((docId) => ({
-    doc: valueOf(branch.doc(docId)),
-    docId,
-  }));
-  const deletedDocIds = [...prevDiff.deleted];
-  branch.destroy();
-
-  const nextBranch = createWorkspaceBranch(workspace);
-  for (const [docId, head] of modifiedHeads) {
-    nextBranch.doc(docId).update((tx) => {
-      rootsReplace(tx, 'main', head.children);
-    });
-  }
-  for (const { doc, docId } of createdDocs) {
-    nextBranch.create({
-      id: docId,
-      initialValue: doc,
-      summary: createdSummaries[docId],
-    });
-  }
-  for (const docId of deletedDocIds) {
-    nextBranch.delete(docId);
-  }
-  return nextBranch;
-}
+  const conflictDocIds = result.conflicts.map(({ id }) => id);
+  return {
+    conflictDocIds,
+    message: `${conflictDocIds.length === 1 ? 'A doc conflicts' : `${conflictDocIds.length} docs conflict`} with live edits. Resolve by hand.`,
+    status: 'rebase-required',
+  };
+};
 
 /**
- * Rebases `sourceBranch` onto the live workspace. Conflicts on rejected,
- * pending or blocked docs resolve to the live version; a conflict on an
- * approved doc stops the rebase so a person decides it.
+ * Merges the live edits into the documents of `sourceBranch` that they reached.
+ * Conflicts on rejected, pending or blocked docs resolve to the live version; a
+ * conflict on an approved doc stops the rebase so a person decides it.
  */
 export function rebaseApprovedBranchFiles({
   files,
   sourceBranch,
 }: Readonly<{
   files: readonly BranchInboxFileEntry[];
-  sourceBranch: WorkspaceBranch;
-}>): RebaseApprovedResult {
-  const approvedIds = new Set(
-    files
-      .filter((file) => file.disposition === 'approved')
-      .map((file) => file.docId)
+  sourceBranch: DocumentBranch;
+}>): Promise<RebaseApprovedResult> {
+  const approvedIds = approvedDocIds(files);
+  const { deleted, modified } = sourceBranch.diff();
+  return rebaseBranch(
+    sourceBranch,
+    new Map(
+      [...deleted.keys(), ...modified.keys()].map((docId) => [
+        docId,
+        approvedIds.has(docId) ? 'stop' : 'live',
+      ])
+    )
   );
-  const preview = sourceBranch.rebase({ dryRun: true });
-  if (preview.status === 'blocked') {
-    return { message: preview.message, status: 'blocked' };
-  }
-  if (preview.status === 'conflict') {
-    const ids = conflictDocIdsFor(approvedIds, preview.conflicts);
-    if (ids.length > 0) {
-      return {
-        conflictDocIds: ids,
-        message: `Approved ${ids.length === 1 ? 'doc conflicts' : 'docs conflict'} with live edits. Resolve by hand.`,
-        status: 'rebase-required',
-      };
-    }
-  }
-  const result = sourceBranch.rebase({ strategy: 'parent' });
-  if (result.status === 'conflict') {
-    return {
-      conflictDocIds: conflictDocIdsFor(approvedIds, result.conflicts),
-      message: 'Rebase hit new conflicts. Try again.',
-      status: 'rebase-required',
-    };
-  }
-  if (result.status === 'blocked') {
-    return { message: result.message, status: 'blocked' };
-  }
-  return { rebasedDocIds: result.rebased, status: 'rebased' };
 }
 
-export interface WorkspaceBranchReviewState<
-  TEditor extends CoreEditor = CoreEditor,
-> {
-  readonly branch: WorkspaceBranch<TEditor>;
-  readonly workspace: Workspace<TEditor>;
+export interface WorkspaceBranchReviewState {
+  readonly branch: DocumentBranch;
+  readonly documents: OpenDocuments;
 }
 
 /**
- * Manages live `Workspace` + `WorkspaceBranch` state, StrictMode-safe disposal,
+ * Manages the live documents and their branch, StrictMode-safe disposal,
  * snapshots, edits, selective merges, and rebases for `<WorkspaceBranchInbox>`.
  */
-export function useWorkspaceBranchInbox<
-  TEditor extends CoreEditor = CoreEditor,
->({
+export function useWorkspaceBranchInbox({
   create,
   createdSummaries,
 }: Readonly<{
-  create: () => WorkspaceBranchReviewState<TEditor>;
+  create: () => WorkspaceBranchReviewState;
   createdSummaries?: Readonly<Record<string, DocSummaryInput>>;
 }>) {
   const [review, setReview] = React.useState(create);
   const [snapshots, setSnapshots] = React.useState(() =>
-    readBranchInboxSnapshots({
-      branch: review.branch,
-      createdSummaries,
-      workspace: review.workspace,
-    })
+    readBranchInboxSnapshots({ ...review, createdSummaries })
   );
   const [round, setRound] = React.useState(0);
 
-  useDeferredDispose(review.workspace, destroyDisposable);
+  useDeferredDispose(review.documents, destroyDisposable);
   useDeferredDispose(review.branch, destroyDisposable);
 
   const refresh = React.useCallback(
-    (current: WorkspaceBranchReviewState<TEditor> = review) =>
-      setSnapshots(
-        readBranchInboxSnapshots({
-          branch: current.branch,
-          createdSummaries,
-          workspace: current.workspace,
-        })
-      ),
+    (current: WorkspaceBranchReviewState = review) =>
+      setSnapshots(readBranchInboxSnapshots({ ...current, createdSummaries })),
     [createdSummaries, review]
   );
 
   const onEditDocs = React.useCallback(
     (updates: Readonly<Record<string, DocumentJSON>>) => {
       let changed = false;
-      for (const [docId, next] of Object.entries(updates)) {
-        const current = valueOf(review.branch.doc(docId as DocId));
+      for (const [docId, update] of Object.entries(updates)) {
+        const staged = review.branch.doc(docId as DocId);
+        const current = valueOf(staged);
+        const next = { ...current, ...update };
         if (digestBranchDocument(current) === digestBranchDocument(next)) {
           continue;
         }
-        review.branch.doc(docId as DocId).update((tx) => {
-          rootsReplace(tx, 'main', next.children);
-        });
+        replaceDocument(staged, next);
         changed = true;
       }
       if (changed) refresh();
@@ -854,22 +554,21 @@ export function useWorkspaceBranchInbox<
   );
 
   const onMerge = React.useCallback(
-    async (files: readonly BranchInboxFileEntry[]) => {
-      const result = await executeSelectiveBranchMerge({
+    (files: readonly BranchInboxFileEntry[]) => {
+      const result = executeSelectiveBranchMerge({
         files,
         snapshots,
         sourceBranch: review.branch,
-        workspace: review.workspace,
       });
       refresh();
       return result;
     },
-    [refresh, review.branch, review.workspace, snapshots]
+    [refresh, review.branch, snapshots]
   );
 
   const onRebase = React.useCallback(
-    (files: readonly BranchInboxFileEntry[]) => {
-      const result = rebaseApprovedBranchFiles({
+    async (files: readonly BranchInboxFileEntry[]) => {
+      const result = await rebaseApprovedBranchFiles({
         files,
         sourceBranch: review.branch,
       });
@@ -879,16 +578,18 @@ export function useWorkspaceBranchInbox<
     [refresh, review.branch]
   );
 
-  const onRefreshDecision = React.useCallback(() => {
-    const nextBranch = rebaseBranchOntoLive({
-      branch: review.branch,
-      createdSummaries,
-      workspace: review.workspace,
-    });
-    const nextReview = { branch: nextBranch, workspace: review.workspace };
-    setReview(nextReview);
-    refresh(nextReview);
-  }, [createdSummaries, refresh, review.branch, review.workspace]);
+  // The proposal stays where both sides changed a block, because the person who refreshed reviews it again.
+  const onRefreshDecision = React.useCallback(
+    async ({ docIds }: BranchInboxDecision) => {
+      const result = await rebaseBranch(
+        review.branch,
+        new Map(docIds.map((docId) => [docId as DocId, 'branch']))
+      );
+      refresh();
+      return result;
+    },
+    [refresh, review.branch]
+  );
 
   const reset = React.useCallback(() => {
     const next = create();
@@ -898,7 +599,7 @@ export function useWorkspaceBranchInbox<
   }, [create, refresh]);
 
   return {
-    branch: review.branch,
+    ...review,
     inboxProps: {
       onEditDocs,
       onMerge,
@@ -909,652 +610,22 @@ export function useWorkspaceBranchInbox<
     refresh,
     reset,
     round,
-    workspace: review.workspace,
   };
 }
 
-const blockIdOf = (block: unknown): string | null =>
-  typeof block === 'object' &&
-  block !== null &&
-  'id' in block &&
-  typeof (block as { id?: unknown }).id === 'string' &&
-  (block as { id: string }).id.length > 0
-    ? (block as { id: string }).id
-    : null;
-
-const isLockedElement = (
-  block: unknown,
-  extraLockedIds?: ReadonlySet<string>
-): boolean => {
-  if (typeof block !== 'object' || block === null) return false;
-  if ('locked' in block && (block as { locked?: unknown }).locked === true) {
-    return true;
-  }
-  const id = blockIdOf(block);
-  return id !== null && extraLockedIds?.has(id) === true;
+const REFUSAL_MESSAGE: Readonly<
+  Record<BranchExcerptEditRefusal['reason'], string>
+> = {
+  'cross-excerpt-boundary':
+    'Edits cannot merge across separate documents in the branch.',
+  'lens-denied': 'Locked clause cannot be edited in branch review.',
+  'read-only': 'Blocked or read-only document cannot be edited.',
 };
-
-const diffBranchBlocks = (
-  before: DocumentJSON | null,
-  after: DocumentJSON | null,
-  lockedBlockIds?: readonly string[]
-) => {
-  const beforeChildren = before?.children ?? [];
-  const afterChildren = after?.children ?? [];
-  const remaining = new Map<string, number>();
-  const beforeById = new Map<string, string>();
-  const extraLocked = lockedBlockIds ? new Set(lockedBlockIds) : undefined;
-
-  for (const block of beforeChildren) {
-    const serialized = JSON.stringify(canonicalizeValue(block));
-    remaining.set(serialized, (remaining.get(serialized) ?? 0) + 1);
-    const id = blockIdOf(block);
-    if (id) beforeById.set(id, serialized);
-  }
-
-  let addedCount = 0;
-  const changedIndices: number[] = [];
-  const statusByIndex = new Map<number, BlockDiffStatus>();
-  const statusById = new Map<string, BlockDiffStatus>();
-
-  for (let index = 0; index < afterChildren.length; index += 1) {
-    const block = afterChildren[index];
-    const serialized = JSON.stringify(canonicalizeValue(block));
-    const id = blockIdOf(block);
-    const count = remaining.get(serialized) ?? 0;
-
-    if (count > 0) {
-      remaining.set(serialized, count - 1);
-      if (isLockedElement(block, extraLocked)) {
-        statusByIndex.set(index, 'locked');
-        if (id) statusById.set(id, 'locked');
-      }
-      continue;
-    }
-
-    addedCount += 1;
-    changedIndices.push(index);
-    const status: BlockDiffStatus =
-      before === null || (id !== null && !beforeById.has(id))
-        ? 'added'
-        : 'modified';
-    statusByIndex.set(index, status);
-    if (id) statusById.set(id, status);
-  }
-
-  let removedCount = 0;
-  for (const count of remaining.values()) removedCount += count;
-
-  let excerptRange: ExcerptRange = { kind: 'full' };
-  if (
-    before !== null &&
-    afterChildren.length > 0 &&
-    changedIndices.length > 0
-  ) {
-    const firstIdx = changedIndices[0];
-    const lastIdx = changedIndices.at(-1);
-    if (firstIdx !== undefined && lastIdx !== undefined) {
-      const coversAll = firstIdx <= 1 && lastIdx >= afterChildren.length - 2;
-      const startBlockId = blockIdOf(afterChildren[firstIdx]);
-      const endBlockId = blockIdOf(afterChildren[lastIdx]);
-      if (!coversAll && startBlockId && endBlockId) {
-        excerptRange = {
-          contextAfter: 1,
-          contextBefore: 1,
-          endBlockId,
-          kind: 'blocks',
-          startBlockId,
-        };
-      }
-    }
-  }
-
-  return {
-    addedCount,
-    excerptRange,
-    hunkCount: Math.max(addedCount, removedCount),
-    removedCount,
-    statusById,
-    statusByIndex,
-  };
-};
-
-const createLockedBlockLens = (lockedBlockIds?: readonly string[]) => {
-  const extraLocked = new Set(lockedBlockIds);
-  const locked = (block: ElementNode) => isLockedElement(block, extraLocked);
-
-  return defineLens({
-    blocks: {
-      canRemove: (block) => !locked(block),
-      writable: (block) => !locked(block),
-    },
-    name: 'branch-inbox-locked-blocks',
-  });
-};
-
-const describeMultiBufferRefusal = (refusal: MultiBufferEditRefusal) => {
-  switch (refusal.reason) {
-    case 'cross-excerpt-boundary': {
-      return 'Edits cannot merge across separate documents in the branch.';
-    }
-    case 'lens-denied': {
-      return 'Locked clause cannot be edited in branch review.';
-    }
-    case 'read-only': {
-      return 'Blocked or read-only document cannot be edited.';
-    }
-    default: {
-      return refusal.message;
-    }
-  }
-};
-
-/**
- * Creates a live `#16` `MultiBuffer` review session backed by an isolated
- * staging `#6` `Workspace`, `#14` `WorkspaceUndoManager`, `#4` locked-block
- * lenses, and `#5`/`#23` decorations. Private `cloudSafePrivate` docs never
- * enter the staging workspace or composite editor.
- */
-export function createBranchInboxMultiBuffer(
-  options: CreateBranchInboxMultiBufferOptions = {}
-): BranchInboxMultiBuffer {
-  const rawToWsId = new Map<string, DocId>();
-  const wsToRawId = new Map<DocId, string>();
-  const syncedDigests = new Map<DocId, string>();
-  const snapshotByWsId = new Map<DocId, BranchInboxDocSnapshot>();
-  const blockDiffByWsId = new Map<DocId, ReturnType<typeof diffBranchBlocks>>();
-  const diffListeners = new Set<() => void>();
-
-  let nextSyntheticId = 0;
-  let lastExcerptKey = '';
-  let lastActiveDocId: string | null = null;
-  let disposed = false;
-  let currentReadOnly = options.readOnly === true;
-  let { onEditDocs } = options;
-  let { onEditRefused } = options;
-  let { onActiveDocChange } = options;
-
-  const toWsDocId = (rawId: string): DocId => {
-    const existing = rawToWsId.get(rawId);
-    if (existing) return existing;
-    const direct = parseDocId(rawId);
-    const assigned =
-      direct && !wsToRawId.has(direct)
-        ? direct
-        : (parseDocId(`branch-doc-${(nextSyntheticId += 1)}`) as DocId);
-    rawToWsId.set(rawId, assigned);
-    wsToRawId.set(assigned, rawId);
-    return assigned;
-  };
-
-  const plugins = options.plugins ?? [];
-  const workspace = createWorkspace({
-    createEditor: ({ initialValue }) =>
-      createCoreEditor({
-        initialValue,
-        plugins: [...plugins],
-      }),
-  });
-
-  const undoManager = createWorkspaceUndoManager(workspace, {
-    ignoredOrigins: [BRANCH_INBOX_SYNC_ORIGIN],
-    mergeWindowMs: 400,
-  });
-
-  let excerptDecorationsRef: ReturnType<
-    typeof createMultiBufferDecorationSource<ReactEditor>
-  > | null = null;
-  const BranchInboxExcerptWidgetView = ({ widget }: { widget: string }) => {
-    const src = excerptDecorationsRef;
-    const itemKey = widget.startsWith('branch-inbox-excerpt:')
-      ? widget.slice('branch-inbox-excerpt:'.length)
-      : widget;
-    const item = src?.getDecorations().find((entry) => entry.key === itemKey);
-    return item?.render?.() ?? null;
-  };
-  const BranchInboxExcerptsPlugin = definePlugin({
-    key: 'branchInboxExcerpts',
-    build() {
-      return [
-        widgetView({
-          component: BranchInboxExcerptWidgetView,
-          name: 'branch-inbox-excerpt',
-        }),
-        provide(decorationFacet, {
-          decorate: ({ editor }) => {
-            const src = excerptDecorationsRef;
-            if (!src) return [];
-            const topBlocks = blocksOf(editor);
-            return src.getDecorations().flatMap((item) => {
-              const blk = topBlocks[item.blockIndex];
-              if (!blk) return [];
-              return [
-                {
-                  at: point(item.side < 0 ? blk.at : blk.end + 1, blk.root),
-                  block: true,
-                  key: `branch-inbox-excerpt:${item.key}`,
-                  kind: 'widget' as const,
-                },
-              ];
-            });
-          },
-          observe: ({ refresh }) => {
-            let active = true;
-            const stop =
-              excerptDecorationsRef?.observe({ refresh }) ?? (() => {});
-            if (multiBuffer.excerpts().length > 0) {
-              queueMicrotask(() => {
-                if (active && !disposed) refresh();
-              });
-            }
-            return () => {
-              active = false;
-              stop();
-            };
-          },
-          pluginKey: 'branchInboxExcerpts',
-        }),
-      ];
-    },
-  });
-
-  const BranchInboxDiffPlugin = definePlugin({
-    key: 'branchInboxBlockDiff',
-    build() {
-      return [
-        provide(decorationFacet, {
-          decorate: ({ editor }) => {
-            const topBlocks = blocksOf(editor);
-            const out: Array<{
-              readonly attrs: Readonly<Record<string, string>>;
-              readonly kind: 'node';
-              readonly node: NodeKey;
-            }> = [];
-            for (
-              let blockIndex = 0;
-              blockIndex < topBlocks.length;
-              blockIndex += 1
-            ) {
-              const blk = topBlocks[blockIndex];
-              const loc = multiBuffer.locateBlock(blockIndex);
-              if (!loc) continue;
-              const blockDiff = blockDiffByWsId.get(loc.docId);
-              if (!blockDiff) continue;
-              const status =
-                (loc.sourceBlockId
-                  ? blockDiff.statusById.get(loc.sourceBlockId)
-                  : undefined) ??
-                blockDiff.statusByIndex.get(loc.sourcePath[0] ?? -1);
-              if (!status) continue;
-              out.push({
-                attrs: { 'data-branch-diff': status },
-                kind: 'node',
-                node: blk.key,
-              });
-            }
-            return out;
-          },
-          observe: ({ refresh }) => {
-            let active = true;
-            const trigger = () => refresh();
-            diffListeners.add(trigger);
-            const stopMb = multiBuffer.subscribe(trigger);
-            if (multiBuffer.excerpts().length > 0) {
-              queueMicrotask(() => {
-                if (active && !disposed) refresh();
-              });
-            }
-            return () => {
-              active = false;
-              diffListeners.delete(trigger);
-              stopMb();
-            };
-          },
-          pluginKey: 'branchInboxBlockDiff',
-        }),
-      ];
-    },
-  });
-
-  const multiBuffer = createMultiBuffer(workspace, {
-    author: options.author,
-    autoOpen: false,
-    createEditor: ({ plugins: bridgePlugins }): ReactEditor => {
-      const flatBridgePlugins: Plugin[] = [];
-      const pushPlugin = (entry: unknown) => {
-        if (Array.isArray(entry)) {
-          for (const nested of entry) pushPlugin(nested);
-        } else if (entry && typeof entry === 'object') {
-          flatBridgePlugins.push(entry as Plugin);
-        }
-      };
-      for (const entry of bridgePlugins) pushPlugin(entry);
-
-      const compositePlugins = plugins.filter(
-        (plugin) => (plugin as { key?: string })?.key !== 'lock'
-      );
-      return createReactEditor({
-        plugins: [
-          ...compositePlugins,
-          HistoryPlugin.configure({ enabled: false }),
-          ...flatBridgePlugins,
-          BranchInboxExcerptsPlugin,
-          BranchInboxDiffPlugin,
-        ] as readonly Plugin[],
-      });
-    },
-    onEditRefused: (refusal) => onEditRefused?.(refusal),
-    origin: WORKSPACE_MULTIBUFFER_ORIGIN,
-    readOnly: currentReadOnly,
-    undoManager,
-  });
-
-  const notifyDiffListeners = () => {
-    for (const listener of [...diffListeners]) listener();
-  };
-
-  const stopDeltaSub = workspace.subscribeDeltas((delta) => {
-    if (disposed || delta.origin === BRANCH_INBOX_SYNC_ORIGIN) return;
-    const updates: Record<string, DocumentJSON> = {};
-    let changed = false;
-
-    for (const entry of delta.entries) {
-      if (entry.kind !== 'upsert' || !entry.bodyChanged) continue;
-      const liveEditor = workspace.doc(entry.docId).editor();
-      const liveDoc = liveEditor ? valueOf(liveEditor) : undefined;
-      if (!liveDoc) continue;
-      const digest = digestBranchDocument(liveDoc);
-      syncedDigests.set(entry.docId, digest);
-      const rawId = wsToRawId.get(entry.docId) ?? entry.docId;
-      const prevSnap = snapshotByWsId.get(entry.docId);
-      if (prevSnap) {
-        snapshotByWsId.set(entry.docId, {
-          ...prevSnap,
-          after: liveDoc,
-          headDigest: digest,
-        });
-        blockDiffByWsId.set(
-          entry.docId,
-          diffBranchBlocks(prevSnap.before, liveDoc, prevSnap.lockedBlockIds)
-        );
-      }
-      updates[rawId] = liveDoc;
-      changed = true;
-    }
-
-    if (changed) {
-      notifyDiffListeners();
-      onEditDocs?.(updates);
-    }
-  });
-
-  const stopEditorSub = multiBuffer.editor.subscribe(() => {
-    if (disposed) return;
-    const selRange = rangeOf(selectionOf(multiBuffer.editor));
-    if (!selRange) return;
-    const blockIndex = blocksOf(multiBuffer.editor).findIndex(
-      (blk) => selRange.focus.pos >= blk.at && selRange.focus.pos <= blk.end + 1
-    );
-    if (blockIndex === -1) return;
-    const loc = multiBuffer.locateBlock(blockIndex);
-    if (!loc) return;
-    const rawId = wsToRawId.get(loc.docId) ?? loc.docId;
-    if (rawId !== lastActiveDocId) {
-      lastActiveDocId = rawId;
-      onActiveDocChange?.(rawId);
-    }
-  });
-
-  const excerptDecorations = createMultiBufferDecorationSource(multiBuffer, {
-    id: 'branch-inbox-excerpts',
-    renderExcerptHeader: options.renderExcerptHeader,
-  });
-  excerptDecorationsRef = excerptDecorations;
-
-  const diffDecorations: BranchInboxDecorationSource = Object.freeze({
-    id: 'branch-inbox-block-diff',
-    observe: ({ refresh }) => {
-      const trigger = () => refresh({ nodeKeys: 'all' });
-      diffListeners.add(trigger);
-      const stopMb = multiBuffer.subscribe(trigger);
-      return () => {
-        diffListeners.delete(trigger);
-        stopMb();
-      };
-    },
-    read: (ctx) => {
-      const entry = ctx?.entry;
-      if (!entry || entry[1].length !== 1) return [];
-      const [blockIndex] = entry[1];
-      if (blockIndex === undefined) return [];
-      const loc = multiBuffer.locateBlock(blockIndex);
-      if (!loc) return [];
-      const blockDiff = blockDiffByWsId.get(loc.docId);
-      if (!blockDiff) return [];
-      const status =
-        (loc.sourceBlockId
-          ? blockDiff.statusById.get(loc.sourceBlockId)
-          : undefined) ?? blockDiff.statusByIndex.get(loc.sourcePath[0] ?? -1);
-      if (!status) return [];
-
-      return [
-        {
-          at: [blockIndex],
-          attributes: { 'data-branch-diff': status },
-          key: `branch-diff:${loc.compositeBlockId || String(blockIndex)}`,
-          kind: 'node',
-        },
-      ];
-    },
-  });
-
-  const decorations = Object.freeze([excerptDecorations, diffDecorations]);
-
-  const sync = (input: BranchInboxMultiBufferSyncInput) => {
-    if (disposed) return;
-    ({ onActiveDocChange, onEditDocs, onEditRefused } = input);
-    currentReadOnly = input.readOnly === true;
-
-    const fileById = new Map(input.files.map((file) => [file.docId, file]));
-    const activeWsIds = new Set<DocId>();
-    const nextExcerpts: ExcerptInput[] = [];
-    const excerptSigParts: string[] = [];
-
-    for (const snap of input.snapshots) {
-      const file = fileById.get(snap.docId);
-      if (!snap.after || isPrivateDoc(snap, file)) continue;
-
-      const wsId = toWsDocId(snap.docId);
-      activeWsIds.add(wsId);
-      snapshotByWsId.set(wsId, snap);
-
-      const incomingDigest =
-        snap.headDigest ?? digestBranchDocument(snap.after);
-      const handle = workspace.doc(wsId);
-      const existingEditor = handle.editor();
-
-      if (!existingEditor) {
-        workspace.create({
-          id: wsId,
-          initialValue: snap.after,
-          summary: {
-            properties: { path: snap.path },
-            title: snap.title,
-          },
-        });
-        syncedDigests.set(wsId, incomingDigest);
-      } else if (syncedDigests.get(wsId) !== incomingDigest) {
-        const nextDoc = snap.after;
-        const branch = createWorkspaceBranch(workspace);
-        try {
-          branch.doc(wsId).update((tx) => {
-            rootsReplace(tx, 'main', nextDoc.children);
-          });
-          const merged = branch.merge({ origin: BRANCH_INBOX_SYNC_ORIGIN });
-          if (merged.status === 'conflict' || merged.status === 'blocked') {
-            throw new Error(
-              `Branch inbox sync merge failed with status "${merged.status}".`
-            );
-          }
-        } finally {
-          branch.destroy();
-        }
-        syncedDigests.set(wsId, incomingDigest);
-      }
-
-      const excerptReadOnly =
-        currentReadOnly ||
-        snap.readOnly === true ||
-        snap.locked === true ||
-        file?.disposition === 'blocked';
-      const lockedSig = (snap.lockedBlockIds ?? []).join(',');
-      const blockDiff = diffBranchBlocks(
-        snap.before,
-        snap.after,
-        snap.lockedBlockIds
-      );
-      blockDiffByWsId.set(wsId, blockDiff);
-
-      nextExcerpts.push({
-        doc: wsId,
-        id: `excerpt:${snap.docId}`,
-        lens: createLockedBlockLens(snap.lockedBlockIds),
-        meta: {
-          docId: snap.docId,
-          path: snap.path,
-          title: snap.title,
-        },
-        range: blockDiff.excerptRange,
-        readOnly: excerptReadOnly,
-      });
-      excerptSigParts.push(
-        `${snap.docId}:${excerptReadOnly ? 'ro' : 'rw'}:${lockedSig}`
-      );
-    }
-
-    for (const wsId of [...syncedDigests.keys()]) {
-      if (activeWsIds.has(wsId)) continue;
-      workspace.delete(wsId);
-      syncedDigests.delete(wsId);
-      snapshotByWsId.delete(wsId);
-      blockDiffByWsId.delete(wsId);
-    }
-
-    const nextKey = excerptSigParts.join('|');
-    if (
-      nextKey !== lastExcerptKey ||
-      multiBuffer.excerpts().length !== nextExcerpts.length
-    ) {
-      lastExcerptKey = nextKey;
-      multiBuffer.setExcerpts(nextExcerpts);
-    }
-    notifyDiffListeners();
-  };
-
-  const stageRefactor = (plan: WorkspaceRefactorPlan): readonly string[] => {
-    if (disposed || !plan.ok) return [];
-    const appliedDocIds: string[] = [];
-    const stagedTargets: Array<
-      Readonly<{ next: DocumentJSON; rawId: string; wsId: DocId }>
-    > = [];
-    const extraUpdates: Record<string, DocumentJSON> = {};
-
-    for (const planned of plan.docs) {
-      if (planned.matchCount === 0) continue;
-      const next = planned.nextDocument as DocumentJSON;
-      const wsId = rawToWsId.get(planned.docId);
-      if (wsId && workspace.doc(wsId).editor()) {
-        stagedTargets.push({ next, rawId: planned.docId, wsId });
-      } else {
-        extraUpdates[planned.docId] = next;
-      }
-      appliedDocIds.push(planned.docId);
-    }
-
-    if (stagedTargets.length > 0) {
-      const branch = createWorkspaceBranch(workspace);
-      try {
-        for (const target of stagedTargets) {
-          branch.doc(target.wsId).update((tx) => {
-            rootsReplace(tx, 'main', target.next.children);
-          });
-        }
-        const merged = branch.merge({
-          author: options.author,
-          origin: WORKSPACE_MULTIBUFFER_ORIGIN,
-        });
-        if (merged.status === 'conflict' || merged.status === 'blocked') {
-          throw new Error(
-            `Branch inbox refactor merge failed with status "${merged.status}".`
-          );
-        }
-      } finally {
-        branch.destroy();
-      }
-    }
-
-    if (Object.keys(extraUpdates).length > 0) {
-      onEditDocs?.(extraUpdates);
-    }
-
-    return appliedDocIds;
-  };
-
-  const focusDoc = (docId: string, container?: HTMLElement | null): boolean => {
-    if (disposed) return false;
-    const excerptId = `excerpt:${docId}`;
-    const target = resolveMultiBufferAnchorTarget(multiBuffer, excerptId);
-    const blockIndex = multiBuffer.toCompositeBlockIndex(excerptId, 0);
-    if (!target || blockIndex === null) return false;
-
-    lastActiveDocId = docId;
-    if (container) {
-      const headerEl = container.querySelector<HTMLElement>(
-        `[data-slot="branch-inbox-excerpt-header"][data-doc-id="${CSS.escape(docId)}"]`
-      );
-      headerEl?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-    const blk = blocksOf(multiBuffer.editor)[blockIndex];
-    if (blk) {
-      multiBuffer.setSelection({
-        kind: 'text',
-        range: span(blk.start, blk.start, blk.root),
-      });
-    }
-    return true;
-  };
-
-  const dispose = () => {
-    if (disposed) return;
-    disposed = true;
-    stopDeltaSub();
-    stopEditorSub();
-    diffListeners.clear();
-    multiBuffer.destroy();
-    undoManager.destroy();
-    workspace.destroy();
-  };
-
-  return {
-    decorations,
-    diffDecorations,
-    dispose,
-    excerptDecorations,
-    focusDoc,
-    getRawDocId: (wsId) => wsToRawId.get(wsId) ?? wsId,
-    multiBuffer,
-    stageRefactor,
-    sync,
-    undoManager,
-    workspace,
-  };
-}
 
 const toInboxEntry = (snap: BranchInboxDocSnapshot): BranchInboxFileEntry => {
   const { addedCount, hunkCount, removedCount } = diffBranchBlocks(
     snap.before,
-    snap.after,
-    snap.lockedBlockIds
+    snap.after
   );
   return {
     addedCount,
@@ -1629,7 +700,7 @@ interface ExcerptHeaderStore {
     docId: string,
     disposition: Exclude<BranchFileDisposition, 'blocked'>
   ) => void;
-  readonly onExpand: (excerptId: string) => void;
+  readonly onExpand: (docId: string) => void;
   readonly onInspectDiff: (docId: string) => void;
   readonly onMount: (docId: string) => void;
   readonly publish: (
@@ -1639,7 +710,7 @@ interface ExcerptHeaderStore {
         docId: string,
         disposition: Exclude<BranchFileDisposition, 'blocked'>
       ) => void;
-      onExpand: (excerptId: string) => void;
+      onExpand: (docId: string) => void;
       onInspectDiff: (docId: string) => void;
       onMount: (docId: string) => void;
     }>
@@ -1654,7 +725,7 @@ const createExcerptHeaderStore = (): ExcerptHeaderStore => {
       _docId: string,
       _disposition: Exclude<BranchFileDisposition, 'blocked'>
     ) => {},
-    onExpand: (_excerptId: string) => {},
+    onExpand: (_docId: string) => {},
     onInspectDiff: (_docId: string) => {},
     onMount: (_docId: string) => {},
   };
@@ -1663,7 +734,7 @@ const createExcerptHeaderStore = (): ExcerptHeaderStore => {
   return {
     get: (docId) => entries.get(docId),
     onDecide: (docId, disposition) => handlers.onDecide(docId, disposition),
-    onExpand: (excerptId) => handlers.onExpand(excerptId),
+    onExpand: (docId) => handlers.onExpand(docId),
     onInspectDiff: (docId) => handlers.onInspectDiff(docId),
     onMount: (docId) => handlers.onMount(docId),
     publish: (nextEntries, nextHandlers) => {
@@ -1703,11 +774,10 @@ function ExcerptHeaderWidget({
   excerpt,
   store,
 }: {
-  excerpt: MultiBufferExcerpt;
+  excerpt: BranchExcerpt;
   store: ExcerptHeaderStore;
 }) {
-  const docId =
-    typeof excerpt.meta.docId === 'string' ? excerpt.meta.docId : excerpt.docId;
+  const { docId } = excerpt;
   const header = React.useSyncExternalStore(
     store.subscribe,
     () => store.get(docId),
@@ -1722,8 +792,7 @@ function ExcerptHeaderWidget({
   const { file, hasRequestChange, isSelected, totalBlocks, waitingOnLabel } =
     header;
   const badge = dispositionBadge(file, hasRequestChange);
-  const canExpand =
-    excerpt.range.kind === 'blocks' && excerpt.blockCount < totalBlocks;
+  const canExpand = !excerpt.isFull && excerpt.blockCount < totalBlocks;
 
   return (
     <div
@@ -1773,7 +842,7 @@ function ExcerptHeaderWidget({
         {canExpand && (
           <Button
             aria-label={`Show full ${file.path}`}
-            onClick={() => store.onExpand(excerpt.id)}
+            onClick={() => store.onExpand(docId)}
             size="xs"
             variant="ghost"
           >
@@ -2269,37 +1338,34 @@ function CommentsPanel({
 }
 
 function MultiBufferUndoControls({
+  history,
   onNotice,
-  undoManager,
 }: {
+  history: HistoryCoordinator;
   onNotice: (notice: InboxNotice) => void;
-  undoManager: WorkspaceUndoManager;
 }) {
+  const subscribe = React.useCallback(
+    (listener: () => void) => history.subscribe(listener),
+    [history]
+  );
   const canUndo = React.useSyncExternalStore(
-    undoManager.subscribe,
-    () => undoManager.canUndo(),
+    subscribe,
+    history.canUndo,
     () => false
   );
   const canRedo = React.useSyncExternalStore(
-    undoManager.subscribe,
-    () => undoManager.canRedo(),
+    subscribe,
+    history.canRedo,
     () => false
   );
 
   const run = async (action: 'redo' | 'undo') => {
-    const result =
-      action === 'undo' ? await undoManager.undo() : await undoManager.redo();
-    if (result.status === 'applied') {
-      onNotice({
-        message: `${action === 'undo' ? 'Undid' : 'Redid'} changes across ${result.docIds.length} ${result.docIds.length === 1 ? 'doc' : 'docs'}.`,
-        tone: 'success',
-      });
-    } else if (result.status === 'blocked') {
-      onNotice({
-        message: `Workspace ${action} was blocked by a concurrent change.`,
-        tone: 'error',
-      });
-    }
+    const { entry, status } = await history[action]();
+    if (status !== 'applied') return;
+    onNotice({
+      message: `${action === 'undo' ? 'Undid' : 'Redid'} changes across ${entry?.label}.`,
+      tone: 'success',
+    });
   };
 
   return (
@@ -2337,34 +1403,39 @@ function BranchMultiBufferSurface({
   readOnly: boolean;
   session: BranchInboxMultiBuffer;
 }) {
-  const snapshot = useMultiBuffer(session.multiBuffer);
+  const excerpts = React.useSyncExternalStore(
+    session.subscribe,
+    session.excerpts,
+    session.excerpts
+  );
+  const blockCount = excerpts.reduce(
+    (count, excerpt) => count + excerpt.blockCount,
+    0
+  );
 
   return (
     <div
       className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-3"
-      data-block-count={snapshot.blockCount}
-      data-excerpt-count={snapshot.excerptCount}
+      data-block-count={blockCount}
+      data-excerpt-count={excerpts.length}
       data-slot="branch-inbox-multibuffer"
       ref={containerRef}
     >
-      {snapshot.blockCount === 0 ? (
+      {blockCount === 0 ? (
         <div className="flex flex-1 items-center justify-center p-8 text-sm text-muted-foreground">
           No editable excerpts in this filter.
         </div>
       ) : (
-        <EditorRoot editor={session.multiBuffer.editor} readOnly={readOnly}>
+        <EditorRoot editor={session.editor} readOnly={readOnly}>
           <PlateView
             aria-label="Branch live excerpts"
             className={cn(
               'min-h-full w-full space-y-1.5 text-sm leading-relaxed outline-none',
               '[&_[data-editor-node=element]:not([data-editor-inline]):not(a)]:rounded-r-xs! [&_[data-editor-node=element]:not([data-editor-inline]):not(a)]:border-l-2! [&_[data-editor-node=element]:not([data-editor-inline]):not(a)]:border-l-transparent [&_[data-editor-node=element]:not([data-editor-inline]):not(a)]:pl-2.5! [&_[data-editor-node=element]:not([data-editor-inline]):not(a)]:pr-2!',
               '[&_[data-locked=true]]:mx-0! [&_[data-locked=true]]:bg-muted/50! [&_[data-locked=true]]:text-muted-foreground',
-              '[&_[data-branch-diff=added]:not(:has([data-multibuffer-slot=header]))]:rounded-r-xs! [&_[data-branch-diff=added]:not(:has([data-multibuffer-slot=header]))]:border-l-emerald-500/70! [&_[data-branch-diff=added]:not(:has([data-multibuffer-slot=header]))]:bg-emerald-500/6',
-              '[&_[data-branch-diff=added]:has([data-multibuffer-slot=header])_[data-editor-node=element]]:border-l-emerald-500/70! [&_[data-branch-diff=added]:has([data-multibuffer-slot=header])_[data-editor-node=element]]:bg-emerald-500/6',
-              '[&_[data-branch-diff=modified]:not(:has([data-multibuffer-slot=header]))]:rounded-r-xs! [&_[data-branch-diff=modified]:not(:has([data-multibuffer-slot=header]))]:border-l-foreground/60! [&_[data-branch-diff=modified]:not(:has([data-multibuffer-slot=header]))]:bg-foreground/[0.03]',
-              '[&_[data-branch-diff=modified]:has([data-multibuffer-slot=header])_[data-editor-node=element]]:border-l-foreground/60! [&_[data-branch-diff=modified]:has([data-multibuffer-slot=header])_[data-editor-node=element]]:bg-foreground/[0.03]',
-              '[&_[data-branch-diff=locked]:not(:has([data-multibuffer-slot=header]))]:rounded-r-xs! [&_[data-branch-diff=locked]:not(:has([data-multibuffer-slot=header]))]:border-l-muted-foreground/45! [&_[data-branch-diff=locked]:not(:has([data-multibuffer-slot=header]))]:bg-muted/50! [&_[data-branch-diff=locked]:not(:has([data-multibuffer-slot=header]))]:text-muted-foreground',
-              '[&_[data-branch-diff=locked]:has([data-multibuffer-slot=header])_[data-editor-node=element]]:border-l-muted-foreground/45! [&_[data-branch-diff=locked]:has([data-multibuffer-slot=header])_[data-editor-node=element]]:bg-muted/50! [&_[data-branch-diff=locked]:has([data-multibuffer-slot=header])_[data-editor-node=element]]:text-muted-foreground'
+              '[&_[data-branch-diff=added]]:rounded-r-xs! [&_[data-branch-diff=added]]:border-l-emerald-500/70! [&_[data-branch-diff=added]]:bg-emerald-500/6',
+              '[&_[data-branch-diff=modified]]:rounded-r-xs! [&_[data-branch-diff=modified]]:border-l-foreground/60! [&_[data-branch-diff=modified]]:bg-foreground/[0.03]',
+              '[&_[data-branch-diff=locked]]:rounded-r-xs! [&_[data-branch-diff=locked]]:border-l-muted-foreground/45! [&_[data-branch-diff=locked]]:bg-muted/50! [&_[data-branch-diff=locked]]:text-muted-foreground'
             )}
           />
         </EditorRoot>
@@ -3372,10 +2443,13 @@ export function WorkspaceBranchInbox({
       }),
     [commentDocIds, files, filter]
   );
-  const visibleSnapshots = React.useMemo(() => {
-    const visibleIds = new Set(visibleFiles.map((file) => file.docId));
-    return snapshots.filter((snap) => visibleIds.has(snap.docId));
-  }, [snapshots, visibleFiles]);
+  const visibleDocIds = React.useMemo(
+    () => new Set(visibleFiles.map((file) => file.docId)),
+    [visibleFiles]
+  );
+  const visibleSnapshots = snapshots.filter((snap) =>
+    visibleDocIds.has(snap.docId)
+  );
 
   const tree = buildBranchFolderTree(visibleFiles);
   const order = flattenTree(tree, collapsed);
@@ -3416,14 +2490,12 @@ export function WorkspaceBranchInbox({
   const session = React.useMemo(
     () =>
       createBranchInboxMultiBuffer({
-        author: currentUserId,
         plugins,
-        readOnly: !canEditMultiBuffer,
         renderExcerptHeader: (excerpt) => (
           <ExcerptHeaderWidget excerpt={excerpt} store={headerStore} />
         ),
       }),
-    [canEditMultiBuffer, currentUserId, headerStore, plugins]
+    [headerStore, plugins]
   );
 
   useDeferredDispose(session, disposeMultiBufferSession);
@@ -3561,13 +2633,21 @@ export function WorkspaceBranchInbox({
       onEditDocs,
       onEditRefused: (refusal) =>
         setNotice({
-          message: describeMultiBufferRefusal(refusal),
+          message: REFUSAL_MESSAGE[refusal.reason],
           tone: 'error',
         }),
       readOnly: !canEditMultiBuffer,
-      snapshots: visibleSnapshots,
+      snapshots,
+      visibleDocIds,
     });
-  }, [canEditMultiBuffer, files, onEditDocs, session, visibleSnapshots]);
+  }, [
+    canEditMultiBuffer,
+    files,
+    onEditDocs,
+    session,
+    snapshots,
+    visibleDocIds,
+  ]);
 
   React.useEffect(() => {
     const snapById = new Map(snapshots.map((snap) => [snap.docId, snap]));
@@ -3586,11 +2666,7 @@ export function WorkspaceBranchInbox({
     }
     headerStore.publish(nextEntries, {
       onDecide: decideDoc,
-      onExpand: (excerptId) => {
-        session.multiBuffer.updateExcerpt(excerptId, {
-          range: { kind: 'full' },
-        });
-      },
+      onExpand: session.expand,
       onInspectDiff: (docId) => {
         setSelectedId(docId);
         setViewMode('diff');
@@ -3692,7 +2768,7 @@ export function WorkspaceBranchInbox({
     if (!onRebase) return;
     const result = await onRebase(files);
     if (result.status === 'rebased') {
-      session.undoManager.clear();
+      session.history.clear();
     }
     setNotice(
       result.status === 'rebased'
@@ -3833,7 +2909,7 @@ export function WorkspaceBranchInbox({
     setDecisionHistory((prev) => prev.slice(0, -1));
   };
 
-  const refreshDecision = (decisionId: string) => {
+  const refreshDecision = async (decisionId: string) => {
     const item = decisionItemById.get(decisionId);
     if (!item || item.disposition === 'merged') return;
 
@@ -3848,9 +2924,13 @@ export function WorkspaceBranchInbox({
     );
 
     if (item.revision.parentChanged && onRefreshDecision) {
-      session.undoManager.clear();
+      session.history.clear();
       setPendingRepinIds((prev) => new Set(prev).add(decisionId));
-      onRefreshDecision(item.decision);
+      const result = await onRefreshDecision(item.decision);
+      if (result && result.status !== 'rebased') {
+        setNotice({ message: result.message, tone: 'error' });
+        return;
+      }
     } else {
       setDecisionPins((prev) => ({
         ...prev,
@@ -3914,7 +2994,7 @@ export function WorkspaceBranchInbox({
     enabled: !busy && (canEditMultiBuffer || !showFiles),
     scope: inboxRef,
     target: showFiles
-      ? session.undoManager
+      ? session.history
       : {
           canRedo: () => false,
           canUndo: () => decisionHistory.length > 0,
@@ -4155,7 +3235,7 @@ export function WorkspaceBranchInbox({
           {showFiles && canEditMultiBuffer && (
             <MultiBufferUndoControls
               onNotice={setNotice}
-              undoManager={session.undoManager}
+              history={session.history}
             />
           )}
           {showFiles && (

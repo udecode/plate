@@ -11,16 +11,14 @@ import {
 } from 'lucide-react';
 import type { DocumentJSON } from 'platejs';
 import { valueOf } from 'platejs';
-import { AuthoredPlugin, authoredSetView } from 'platejs/authored';
+import {
+  authoredEditor,
+  AuthoredPlugin,
+  authoredSetView,
+} from 'platejs/authored';
 import { scrollEditorIntoView } from 'platejs/dom';
 import { BoardPlugin, useBoardActions } from 'platejs/labs/board/react';
-import {
-  type DocId,
-  type WorkspaceBranch,
-  createWorkspace,
-  createWorkspaceBranch,
-  parseDocId,
-} from 'platejs/labs/workspace';
+import { type DocId, parseDocId } from 'platejs/labs/workspace';
 import {
   type Editor,
   type EditorElementProps,
@@ -52,6 +50,11 @@ import { createSuggestionKit } from '@/registry/components/editor/suggestion';
 import { SuggestionReviewBar } from '@/registry/components/editor/suggestion-review-bar';
 import { ToolbarGroup } from '@/registry/components/editor/toolbar';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
+import {
+  createDocumentBranch,
+  type DocumentBranch,
+} from '@/registry/lib/document-branch';
+import { createOpenDocuments } from '@/registry/lib/open-documents';
 import { firstSuggestionGroupRange } from '@/registry/lib/suggestion-review';
 
 import {
@@ -127,12 +130,12 @@ const createVaultEditor = (initialValue?: DocumentJSON) => {
     plugins: [
       ...BasicBlocksKit,
       ...BasicMarksKit,
-      ...BoardKit,
-      BoardPlugin,
+      // The first view of a type wins, so this one goes before the kit's.
       nodeView({
         component: VaultBoardElement,
         type: BoardPlugin.key,
       }),
+      ...BoardKit,
       AuthoredPlugin,
       // `SuggestionReviewBar` owns every decision: hovering a change offers
       // none, and comments skip the discussion popover that repeats them.
@@ -278,12 +281,11 @@ const SAMPLE_TAKES = [CROSS_DOC_TAKE, BOARD_TAKE];
 const fileName = (docId: DocId) =>
   VAULT_FILES.find((file) => file.id === docId)?.name ?? docId;
 
-/** The launch brief with a finished take, so review can start on load. */
-const createPreloadedBrief = () => {
+/** Proposes a finished take in the launch brief, so review can start on load. */
+const preloadTake = (editor: Editor) => {
   const { durationMs, targetKey, transcript } = PRELOADED_TAKE;
-  const editor = createVaultEditor(DOCS[LAUNCH_SPEC]);
   const words = buildWordTimings(transcript, durationMs);
-  const notes = readVoiceTargets(editor)
+  return readVoiceTargets(editor)
     .filter((target) => targetKeyOf(target) === targetKey)
     .map((target): VoiceNoteRecord => ({
       badge: 'Sample',
@@ -301,22 +303,23 @@ const createPreloadedBrief = () => {
       waveform: generateSpeechWaveform(transcript),
       words,
     }));
-  return { notes, value: valueOf(editor) };
 };
 
 const createVault = () => {
-  const { notes, value } = createPreloadedBrief();
-  const workspace = createWorkspace({
-    createEditor: ({ initialValue }) => createVaultEditor(initialValue),
+  const documents = createOpenDocuments({
+    createEditor: (document) => createVaultEditor(document.value),
   });
-  workspace.create({ id: LAUNCH_SPEC, initialValue: value });
-  workspace.create({ id: Q4_PRICING, initialValue: DOCS[Q4_PRICING] });
-  return { notes, workspace };
+  const brief = documents.create({
+    id: LAUNCH_SPEC,
+    value: DOCS[LAUNCH_SPEC],
+  });
+  documents.create({ id: Q4_PRICING, value: DOCS[Q4_PRICING] });
+  return { documents, notes: preloadTake(brief) };
 };
 
 type BranchSession = Readonly<{
   badge: string | null;
-  branch: WorkspaceBranch;
+  branch: DocumentBranch;
   docs: ReadonlyArray<
     ReturnType<typeof stageVoiceBranch>[number] & Readonly<{ review: Editor }>
   >;
@@ -347,7 +350,7 @@ const stagedReveal = (
 };
 
 const useVault = () => {
-  const [{ notes: initialNotes, workspace }] = React.useState(createVault);
+  const [{ documents, notes: initialNotes }] = React.useState(createVault);
   const [activeId, setActiveId] = React.useState<DocId>(LAUNCH_SPEC);
   const [notes, setNotes] = React.useState(initialNotes);
   const [mergedBranches, setMergedBranches] = React.useState<
@@ -373,7 +376,7 @@ const useVault = () => {
     /** Whether a sample still has something to change. */
     canPlay: ({ target, transcript }: VoiceSampleTake) => {
       if (target) {
-        const editor = workspace.doc(target.docId).editor();
+        const editor = documents.editor(target.docId);
         return (
           editor !== null &&
           readVoiceTargets(editor).some((t) => targetKeyOf(t) === target.key)
@@ -382,26 +385,26 @@ const useVault = () => {
       const plans = planCrossDocVoiceEdits(transcript, VAULT_FILES);
       return (
         plans.filter((plan) => {
-          const editor = workspace.doc(plan.docId).editor();
+          const editor = documents.editor(plan.docId);
           return editor !== null && canApplyVoicePlan(editor, plan);
         }).length > 1
       );
     },
     destroy: () => {
       session?.branch.destroy();
-      workspace.destroy();
+      documents.destroy();
     },
     discard: closeBranch,
-    editorOf: (docId: DocId) => workspace.doc(docId).editor(),
-    live: workspace.doc(activeId).editor(),
+    editorOf: (docId: DocId) => documents.editor(docId),
+    live: documents.editor(activeId),
     merge: () => {
       if (!session) return;
       const result = mergeVoiceBranch(session.branch, session.docs);
       if (result.status !== 'merged') {
         setReceipt({
           detail:
-            result.status === 'blocked'
-              ? result.message
+            result.status === 'conflict'
+              ? `${result.conflicts.map(({ id }) => fileName(id)).join(' and ')} changed after this take. Discard it and play the take again.`
               : 'The branch has no changes.',
           ok: false,
           title: 'Not merged',
@@ -456,7 +459,7 @@ const useVault = () => {
     stage: (transcript: string, badge: string | null) => {
       const plans = planCrossDocVoiceEdits(transcript, VAULT_FILES);
       if (session || plans.length < 2) return false;
-      const branch = createWorkspaceBranch(workspace);
+      const branch = createDocumentBranch(documents);
       const staged = stageVoiceBranch(branch, plans);
       if (staged.length < 2) {
         branch.destroy();
@@ -640,7 +643,7 @@ function VoiceVaultBody({
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           {review && session ? (
             <EditorRoot
-              editor={review}
+              editor={authoredEditor(review)}
               key={`${session.id}:${activeId}`}
               readOnly
             >
@@ -814,7 +817,7 @@ function VoiceVault({ onReset }: Readonly<{ onReset: () => void }>) {
   if (!vault.live) return null;
 
   return (
-    <EditorRoot editor={vault.live}>
+    <EditorRoot editor={authoredEditor(vault.live)}>
       <VoiceVaultBody
         onRailOpenChange={setRailOpen}
         onReset={() => {

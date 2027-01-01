@@ -241,4 +241,17 @@ export const registryStaticFeatures: Registry['items'] = [
     registryDependencies: ['@plate/editor-static'],
     type: 'registry:component',
   },
+  {
+    description:
+      'Zero-JS server renderer for branch review inbox folder trees, write-set policy badges, and open cross-doc review comments.',
+    files: [],
+    meta: {
+      docs: [{ route: '/docs/diff', title: 'Diff' }],
+      examples: ['branch-review-inbox-demo'],
+    },
+    name: 'workspace-branch-inbox-static',
+    registryDependencies: ['@plate/workspace-branch-inbox'],
+    title: 'Workspace Branch Inbox Static',
+    type: 'registry:component',
+  },
 ];

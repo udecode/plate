@@ -60,11 +60,7 @@ const SYNCED_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 /** Evaluates is valid synced id in the workspace synced block graph, projection, and voting engine. */
 export function isValidSyncedId(id: string): boolean {
-  if (typeof id !== 'string') return false;
-  if (!SYNCED_ID_RE.test(id)) return false;
-  if (isPrototypeKey(id)) return false;
-  if (id.includes(':')) return false;
-  return true;
+  return typeof id === 'string' && SYNCED_ID_RE.test(id) && !isPrototypeKey(id);
 }
 
 /** Evaluates to synced root key in the workspace synced block graph, projection, and voting engine. */
@@ -131,22 +127,11 @@ export const unwrapDocumentTarget = (
     return { children: stored };
   }
   if (!isRecord(stored)) return null;
-  if (isRecord(stored.document)) {
-    return {
-      children: Array.isArray(stored.document.children)
-        ? stored.document.children
-        : undefined,
-      roots: isRecord(stored.document.roots)
-        ? (stored.document.roots as Readonly<
-            Record<string, readonly unknown[]>
-          >)
-        : undefined,
-    };
-  }
+  const doc = isRecord(stored.document) ? stored.document : stored;
   return {
-    children: Array.isArray(stored.children) ? stored.children : undefined,
-    roots: isRecord(stored.roots)
-      ? (stored.roots as Readonly<Record<string, readonly unknown[]>>)
+    children: Array.isArray(doc.children) ? doc.children : undefined,
+    roots: isRecord(doc.roots)
+      ? (doc.roots as Readonly<Record<string, readonly unknown[]>>)
       : undefined,
   };
 };
@@ -154,18 +139,9 @@ export const unwrapDocumentTarget = (
 /** Evaluates extract synced block ids in the workspace synced block graph, projection, and voting engine. */
 export function extractSyncedBlockIds(stored: unknown): string[] {
   const doc = unwrapDocumentTarget(stored);
-  if (!doc) return [];
-
   const ids = new Set<string>();
-  if (doc.children) {
-    collectIdsFromNodes(doc.children, ids);
-  }
-  if (doc.roots) {
-    for (const rootNodes of Object.values(doc.roots)) {
-      if (Array.isArray(rootNodes)) {
-        collectIdsFromNodes(rootNodes, ids);
-      }
-    }
+  for (const nodes of [doc?.children, ...Object.values(doc?.roots ?? {})]) {
+    if (Array.isArray(nodes)) collectIdsFromNodes(nodes, ids);
   }
   return [...ids];
 }
@@ -205,33 +181,20 @@ export function extractSyncedSubgraph(
     }
   }
 
+  const subgraph = createNullRecord<readonly string[]>();
   const visited = new Set<string>();
   const queue: string[] = [rootComponentId];
-  while (queue.length > 0) {
-    const id = queue.shift();
+  for (const id of queue) {
     if (!id || visited.has(id)) continue;
     visited.add(id);
     const outgoing = Object.hasOwn(edges, id) ? edges[id] : undefined;
+    if (outgoing !== undefined) subgraph[id] = outgoing;
     if (Array.isArray(outgoing)) {
       for (const next of outgoing) {
-        if (typeof next === 'string' && !visited.has(next)) {
-          queue.push(next);
-        }
+        if (typeof next === 'string') queue.push(next);
       }
     }
-    const incoming = reverse.get(id);
-    if (incoming) {
-      for (const prev of incoming) {
-        if (!visited.has(prev)) queue.push(prev);
-      }
-    }
-  }
-
-  const subgraph = createNullRecord<readonly string[]>();
-  for (const id of visited) {
-    if (Object.hasOwn(edges, id) && edges[id] !== undefined) {
-      subgraph[id] = edges[id];
-    }
+    for (const prev of reverse.get(id) ?? []) queue.push(prev);
   }
   return subgraph;
 }
@@ -263,23 +226,13 @@ export function validateSyncedGraph(
     if (!Array.isArray(rawTargets)) {
       return { invalidId: rawFrom, ok: false, reason: 'invalid-id' };
     }
-    const deduped: string[] = [];
-    const seenTargets = new Set<string>();
     for (const rawTo of rawTargets) {
-      if (typeof rawTo !== 'string' || !isValidSyncedId(rawTo)) {
-        return {
-          invalidId: String(rawTo),
-          ok: false,
-          reason: 'invalid-id',
-        };
+      if (!isValidSyncedId(rawTo)) {
+        return { invalidId: String(rawTo), ok: false, reason: 'invalid-id' };
       }
       allNodes.add(rawTo);
-      if (!seenTargets.has(rawTo)) {
-        seenTargets.add(rawTo);
-        deduped.push(rawTo);
-      }
     }
-    normalized[rawFrom] = deduped;
+    normalized[rawFrom] = [...new Set(rawTargets)];
   }
 
   if (allNodes.size > maxComponents) {
@@ -300,13 +253,7 @@ export function validateSyncedGraph(
     node: string
   ):
     | { depth: number; ok: true; path: readonly string[] }
-    | {
-        cyclePath?: readonly string[];
-        depth?: number;
-        ok: false;
-        path?: readonly string[];
-        reason: 'cycle' | 'max-depth-exceeded';
-      } => {
+    | Extract<SyncedGraphValidationResult, { ok: false }> => {
     const current = state[node];
     if (current === 'visiting') {
       const cycleStart = activeStack.indexOf(node);
@@ -339,6 +286,7 @@ export function validateSyncedGraph(
       if (candidateDepth > maxDepth) {
         return {
           depth: candidateDepth,
+          maxDepth,
           ok: false,
           path: [node, ...res.path],
           reason: 'max-depth-exceeded',
@@ -358,17 +306,7 @@ export function validateSyncedGraph(
 
   for (const node of allNodes) {
     const res = dfs(node);
-    if (!res.ok) {
-      return res.reason === 'cycle'
-        ? { cyclePath: res.cyclePath, ok: false, reason: 'cycle' }
-        : {
-            depth: res.depth,
-            maxDepth,
-            ok: false,
-            path: res.path,
-            reason: 'max-depth-exceeded',
-          };
-    }
+    if (!res.ok) return res;
   }
 
   return {

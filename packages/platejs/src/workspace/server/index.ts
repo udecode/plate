@@ -1,5 +1,3 @@
-import type { DocumentJSON } from '../../core';
-import { WorkspaceStore } from '../store';
 import type { WorkspaceAccessLevel, WorkspaceGrant } from './acl';
 import {
   type WorkspaceChunkBudget,
@@ -171,23 +169,4 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
       );
     },
   };
-}
-
-/**
- * DOM-free & React-free server workspace facade.
- */
-export function createServerWorkspace(
-  seedDocs?: ReadonlyArray<{
-    readonly id: string;
-    readonly title?: string;
-    readonly value: DocumentJSON;
-  }>
-): WorkspaceStore {
-  const store = new WorkspaceStore();
-  if (seedDocs) {
-    for (const d of seedDocs) {
-      store.openDocument(d.id, d.value, d.title ?? d.id);
-    }
-  }
-  return store;
 }

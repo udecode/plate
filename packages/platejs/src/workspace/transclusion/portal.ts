@@ -1,379 +1,286 @@
 import {
   type Block,
-  type DocumentJSON,
   type Editor,
   type ElementNode,
   elementOf,
-  isElementNode,
+  hasRoot,
   type NodeJSON,
+  type Reader,
   replace,
   rootsCreate,
   rootsDelete,
-  rootsReplace,
   span,
-  type Transaction,
-  valueOf,
 } from '../../core';
-import { formatDocUrl, parseDocUrl } from '../documents';
-import type { DocId } from '../types';
-import { cloneValue } from '../value-utils.internal';
+import { type DocId, type DocUrl, formatDocUrl, parseDocUrl } from '../types';
+import { blocksIn, copyBlocks, endOf, isRootOf, readRoot } from './body';
 import {
   isValidTransclusionRole,
   isValidTransclusionScope,
   readTransclusionId,
   resolveNodeConfig,
   toTransclusionRootKey,
-} from './roots';
-import type {
-  AttachTransclusionPortalInput,
-  DetachTransclusionPortalOptions,
-  MergeTransclusionHostsOptions,
-  TransclusionLocation,
-  TransclusionNodeConfig,
-  TransclusionPortalInfo,
-  TransclusionRole,
-  WorkspaceTransclusionHost,
-} from './types';
+  type TransclusionNodeConfig,
+  type TransclusionRole,
+  type TransclusionScope,
+} from './keys';
 
-function spliceAtPath(
-  nodes: readonly NodeJSON[],
-  path: readonly number[],
-  deleteCount: number,
-  insertNodes: readonly NodeJSON[]
-): NodeJSON[] {
-  if (path.length === 0) return [...nodes, ...insertNodes];
-  const [head, ...rest] = path;
-  const idx = Math.max(0, Math.min(head, nodes.length));
-  if (rest.length === 0) {
-    return [
-      ...nodes.slice(0, idx),
-      ...insertNodes,
-      ...nodes.slice(idx + deleteCount),
-    ];
-  }
-  const target = nodes[idx];
-  if (!target || !isElementNode(target)) return [...nodes];
-  return [
-    ...nodes.slice(0, idx),
-    {
-      ...target,
-      children: spliceAtPath(target.children, rest, deleteCount, insertNodes),
-    },
-    ...nodes.slice(idx + 1),
-  ];
+/** Path to a portal in the document, or in one of its roots. */
+export type TransclusionLocation =
+  | readonly number[]
+  | Readonly<{ path: readonly number[]; root?: string }>;
+
+/** What a new portal shows and where it goes. */
+export interface AttachTransclusionPortalInput {
+  /** Path of the block that the portal goes before. The default is the end of the document. */
+  readonly at?: readonly number[];
+  readonly config?: TransclusionNodeConfig;
+  /** Body to start with, when the document does not have this transclusion yet. */
+  readonly content?: readonly NodeJSON[];
+  readonly docUrl?: string;
+  readonly id: string;
+  /** Roots that the body uses. One that the document has already stays as it is. */
+  readonly roots?: Readonly<Record<string, readonly NodeJSON[]>>;
+  readonly sourceTitle?: string;
+  readonly transclusionRole?: TransclusionRole;
+  readonly transclusionScope?: TransclusionScope;
 }
 
-/** Checks whether a transclusion mutation is permitted on an editor instance. */
-export function isTransclusionEditorMutable(
-  editor: Editor,
-  canMutate?: (editor: Editor) => boolean
-): boolean {
-  if (canMutate && !canMutate(editor)) return false;
-  return true;
+/** How a portal turns into plain blocks. */
+export interface DetachTransclusionPortalOptions {
+  readonly config?: TransclusionNodeConfig;
+  readonly paragraphType?: string;
+  /** Keeps the change out of the undo history, for a detach that another tab or person made. */
+  readonly skipHistory?: boolean;
+  readonly transformBody?: (nodes: readonly NodeJSON[]) => readonly NodeJSON[];
 }
 
-/** Parses transclusion portal metadata, role, and origin info from a node. */
+/** A document that shows a transclusion. */
+export interface WorkspaceTransclusionHost<TDocId extends string = DocId> {
+  readonly documentId: TDocId;
+  readonly isOriginal?: boolean;
+  readonly title: string;
+}
+
+/** What a portal node says about its transclusion. */
+export interface TransclusionPortalInfo {
+  readonly docUrl?: DocUrl;
+  readonly id: string;
+  readonly originDocId?: DocId;
+  readonly role?: TransclusionRole;
+  readonly scope?: TransclusionScope;
+  readonly sourceTitle?: string;
+}
+
+/** The open document and the source document, which a list of hosts may lack. */
+export interface MergeTransclusionHostsOptions<TDocId extends string = DocId> {
+  readonly active?: Readonly<{
+    documentId: TDocId;
+    isOriginal?: boolean;
+    title?: string;
+  }>;
+  readonly origin?: Readonly<{ documentId: TDocId; title?: string }>;
+}
+
+/** Reads a portal node, or returns null for any other node. */
 export function readTransclusionPortal(
   node: unknown,
   activeDocId?: string,
   config?: TransclusionNodeConfig
 ): TransclusionPortalInfo | null {
-  if (!node || typeof node !== 'object' || Array.isArray(node)) return null;
-  const rec = node as Record<string, unknown>;
-  const cfg = resolveNodeConfig(config);
-  const id = readTransclusionId(rec, cfg);
+  const id = readTransclusionId(node, config);
   if (!id) return null;
-  const parsed =
-    typeof rec.docUrl === 'string' ? parseDocUrl(rec.docUrl) : null;
-  const originDocId = parsed?.id;
-  const docUrl = parsed ? formatDocUrl(parsed) : undefined;
-  const explicitRole = isValidTransclusionRole(rec.transclusionRole)
-    ? rec.transclusionRole
-    : undefined;
-  const isExternalOrigin = Boolean(originDocId && originDocId !== activeDocId);
-  const role: TransclusionRole | undefined = isExternalOrigin
-    ? 'embed'
-    : (explicitRole ?? (originDocId && activeDocId ? 'source' : undefined));
-  const scope = isValidTransclusionScope(rec.transclusionScope)
-    ? rec.transclusionScope
-    : undefined;
-  const sourceTitle =
-    typeof rec.sourceTitle === 'string' && rec.sourceTitle.length > 0
-      ? rec.sourceTitle
-      : undefined;
+  const { docUrl, sourceTitle, transclusionRole, transclusionScope } =
+    node as ElementNode;
+  const origin = typeof docUrl === 'string' ? parseDocUrl(docUrl) : null;
+  const role =
+    origin && origin.id !== activeDocId
+      ? 'embed'
+      : isValidTransclusionRole(transclusionRole)
+        ? transclusionRole
+        : origin
+          ? 'source'
+          : null;
   return Object.freeze({
-    ...(docUrl !== undefined ? { docUrl } : {}),
     id,
-    ...(originDocId !== undefined ? { originDocId } : {}),
-    ...(role !== undefined ? { role } : {}),
-    ...(scope !== undefined ? { scope } : {}),
-    ...(sourceTitle !== undefined ? { sourceTitle } : {}),
+    ...(origin ? { docUrl: formatDocUrl(origin), originDocId: origin.id } : {}),
+    ...(role ? { role } : {}),
+    ...(isValidTransclusionScope(transclusionScope)
+      ? { scope: transclusionScope }
+      : {}),
+    ...(typeof sourceTitle === 'string' && sourceTitle ? { sourceTitle } : {}),
   });
 }
 
-function getNodeAtLocation(
-  doc: DocumentJSON,
-  location: TransclusionLocation
-): NodeJSON | null {
-  const path = Array.isArray(location)
-    ? location
-    : (location as Readonly<{ path: readonly number[]; root?: string }>).path;
-  const rootName = Array.isArray(location)
-    ? undefined
-    : (location as Readonly<{ path: readonly number[]; root?: string }>).root;
-  const rootList =
-    rootName !== undefined
-      ? doc.roots && Object.hasOwn(doc.roots, rootName)
-        ? doc.roots[rootName]
-        : undefined
-      : doc.children;
-  if (!rootList || path.length === 0) return null;
-  let cur: NodeJSON | undefined = rootList[path[0]];
-  for (let i = 1; i < path.length; i += 1) {
-    if (!cur || !isElementNode(cur)) return null;
-    cur = cur.children[path[i]];
+/** The nodes next to each other at the end of a path, or null when nothing is there. */
+function siblingsAt(reader: Reader, path: readonly number[], root?: string) {
+  let nodes = blocksIn(reader, root);
+  for (const index of path.slice(0, -1)) {
+    const node = nodes[index];
+    if (!node) return null;
+    nodes = node.inside();
   }
-  return cur ?? null;
+  return nodes;
 }
 
-function countPortalsForRootKey(
-  doc: DocumentJSON,
-  rootKey: string,
-  cfg: ReturnType<typeof resolveNodeConfig>
-): number {
-  let count = 0;
-  const walk = (nodes: readonly unknown[]) => {
-    for (const n of nodes) {
-      if (!n || typeof n !== 'object') continue;
-      const rec = n as Record<string, unknown>;
-      const id = readTransclusionId(rec, cfg);
-      if (id && toTransclusionRootKey(id, cfg) === rootKey) count += 1;
-      if (Array.isArray(rec.children)) walk(rec.children);
-    }
-  };
-  walk(doc.children);
-  if (doc.roots) {
-    for (const [k, nodes] of Object.entries(doc.roots)) {
-      if (k !== rootKey) walk(nodes);
+/** The portals of a document, in document order. */
+export function findPortals(
+  editor: Editor,
+  config?: TransclusionNodeConfig
+): ReadonlyArray<Block & { readonly id: string }> {
+  const { doc } = editor.state;
+  const portals: Array<Block & { readonly id: string }> = [];
+  for (const root of [undefined, ...doc.roots()]) {
+    for (const [key, , node] of doc.nodes(span(0, doc.size(root), root))) {
+      const id = readTransclusionId(node, config);
+      const block = id && elementOf(editor, key);
+      if (id && block) portals.push({ ...block, id });
     }
   }
-  return count;
+  return portals;
 }
 
-function directChildBlocks(
-  tx: Transaction,
-  parent: Block | null,
-  root?: string
-): Block[] {
-  const { doc } = tx.state;
-  const blocks: Block[] = [];
-  let pos = parent ? parent.start : 0;
-  const limit = parent ? parent.end : doc.size(root);
-  while (pos < limit) {
-    const [entry] = doc.nodes(span(pos, pos + 1, root));
-    if (!entry) break;
-    const block = elementOf(tx.state, entry[0]);
-    if (!block) break;
-    blocks.push(block);
-    pos = block.end + 1;
-  }
-  return blocks;
-}
-
-function resolveBlockAtPath(
-  tx: Transaction,
-  path: readonly number[],
-  root?: string
-): Block | null {
-  if (path.length === 0) return null;
-  let parent: Block | null = null;
-  let current: Block | null = null;
-  for (const idx of path) {
-    const siblings = directChildBlocks(tx, parent, root);
-    current = siblings[idx] ?? null;
-    if (!current) return null;
-    parent = current;
-  }
-  return current;
-}
-
-function resolveInsertPosAtPath(
-  tx: Transaction,
-  path: readonly number[] | undefined,
-  root?: string
-): number | null {
-  if (!path || path.length === 0) return tx.state.doc.size(root);
-  const parentPath = path.slice(0, -1);
-  const parent =
-    parentPath.length > 0 ? resolveBlockAtPath(tx, parentPath, root) : null;
-  if (parentPath.length > 0 && !parent) return null;
-  const siblings = directChildBlocks(tx, parent, root);
-  const idx = Math.max(
-    0,
-    Math.min(path.at(-1) ?? siblings.length, siblings.length)
-  );
-  if (idx < siblings.length) return siblings[idx].at;
-  return parent ? parent.end : tx.state.doc.size(root);
-}
-
-/** Creates any missing transclusion root and inserts a portal node into an editor. */
+/** Inserts a portal, and its body when the document does not have it yet. */
 export function attachTransclusionPortal(
   editor: Editor,
   input: AttachTransclusionPortalInput
 ): boolean {
-  if (!input.id || !isTransclusionEditorMutable(editor, input.canMutate)) {
-    return false;
-  }
-  const cfg = resolveNodeConfig(input.config);
-  const rootKey = toTransclusionRootKey(input.id, cfg);
-  const defaultBody: NodeJSON[] = [
-    { children: [{ text: '' }], type: cfg.paragraphType },
-  ];
-  const bodyNodes =
-    input.content && input.content.length > 0
-      ? cloneValue([...input.content])
-      : defaultBody;
-  const portalNode: ElementNode = {
-    childRoots: { [cfg.rootSlot]: rootKey },
+  const { at, content, docUrl, id, sourceTitle } = input;
+  if (!id) return false;
+  const { elementType, paragraphType, rootSlot } = resolveNodeConfig(
+    input.config
+  );
+  const rootKey = toTransclusionRootKey(id, input.config);
+  const portal: ElementNode = {
+    childRoots: { [rootSlot]: rootKey },
     children: [{ text: '' }],
-    ...(input.docUrl ? { docUrl: input.docUrl } : {}),
-    ...(input.sourceTitle ? { sourceTitle: input.sourceTitle } : {}),
+    ...(docUrl ? { docUrl } : {}),
+    ...(sourceTitle ? { sourceTitle } : {}),
     ...(input.transclusionRole
       ? { transclusionRole: input.transclusionRole }
       : {}),
     ...(input.transclusionScope
       ? { transclusionScope: input.transclusionScope }
       : {}),
-    type: cfg.elementType,
+    type: elementType,
   };
-  const currentDoc = valueOf(editor);
-  const existingRoots = currentDoc.roots;
   const commit = editor.update((tx) => {
-    if (!existingRoots || !Object.hasOwn(existingRoots, rootKey)) {
-      rootsCreate(tx, rootKey, bodyNodes);
-    }
-    const insertPos = resolveInsertPosAtPath(tx, input.at, undefined);
-    if (insertPos !== null) {
-      replace(tx, insertPos, insertPos, undefined, [portalNode]);
-    } else {
-      const nextChildren = input.at
-        ? spliceAtPath(currentDoc.children, input.at, 0, [portalNode])
-        : [...currentDoc.children, portalNode];
-      rootsReplace(tx, undefined, nextChildren);
+    const siblings = siblingsAt(tx, at ?? []);
+    const index = Math.max(0, at?.at(-1) ?? Number.POSITIVE_INFINITY);
+    if (!siblings?.length) tx.refuse('transclusion-path-not-found');
+    else {
+      if (!hasRoot(tx, rootKey)) {
+        rootsCreate(
+          tx,
+          rootKey,
+          content?.length
+            ? content
+            : [{ children: [{ text: '' }], type: paragraphType }]
+        );
+      }
+      for (const [name, nodes] of Object.entries(input.roots ?? {})) {
+        if (!hasRoot(tx, name)) rootsCreate(tx, name, nodes);
+      }
+      const pos = siblings[index]?.pos ?? endOf(siblings);
+      replace(tx, pos, pos, undefined, [portal]);
     }
   });
   return commit !== null;
 }
 
-/** Replaces a transclusion portal node with its inlined body and prunes unused roots. */
+/**
+ * Puts the body of a transclusion in place of some of its portals, and deletes the root with the last one. Each portal
+ * gets a copy with ids and roots of its own.
+ */
+export function inlinePortals(
+  editor: Editor,
+  id: string,
+  portals: readonly Block[],
+  options?: DetachTransclusionPortalOptions
+): boolean {
+  const { config, transformBody } = options ?? {};
+  const rootKey = toTransclusionRootKey(id, config);
+  const read = (name: string) => readRoot(editor, name);
+  const blocks = read(rootKey);
+  const body: readonly NodeJSON[] =
+    blocks.length > 0
+      ? blocks
+      : [
+          {
+            children: [{ text: '' }],
+            type:
+              options?.paragraphType ?? resolveNodeConfig(config).paragraphType,
+          },
+        ];
+  const inlined = transformBody ? transformBody(body) : body;
+  // A portal in the body itself goes away with the body.
+  const placed = portals.filter(({ root }) => root !== rootKey);
+  const isLast =
+    placed.length >=
+    findPortals(editor, config).filter(
+      (portal) => portal.id === id && portal.root !== rootKey
+    ).length;
+  const copies = placed.map(({ at, end, root }, index) => ({
+    ...copyBlocks(inlined, read, isLast && index === 0, config),
+    at,
+    end,
+    root,
+  }));
+  const commit = editor.update(
+    (tx) => {
+      for (const { at, content, end, root } of copies.toReversed()) {
+        replace(tx, at, end + 1, root, content);
+      }
+      for (const { roots } of copies) {
+        for (const [name, nodes] of Object.entries(roots)) {
+          rootsCreate(tx, name, nodes);
+        }
+      }
+      if (!isLast) return;
+      for (const name of tx.state.doc.roots()) {
+        if (isRootOf(name, id, config)) rootsDelete(tx, name);
+      }
+    },
+    options?.skipHistory ? { save: false } : undefined
+  );
+  return commit !== null;
+}
+
+/** Puts the body of a transclusion in place of a portal, and deletes the body's root with the last portal to it. */
 export function detachTransclusionPortal(
   editor: Editor,
   location: TransclusionLocation,
   options?: DetachTransclusionPortalOptions
 ): boolean {
-  if (!isTransclusionEditorMutable(editor, options?.canMutate)) {
-    return false;
-  }
-  const cfg = resolveNodeConfig({
-    ...options?.config,
-    ...(options?.paragraphType ? { paragraphType: options.paragraphType } : {}),
-  });
-  const doc = valueOf(editor);
-  const targetNode = getNodeAtLocation(doc, location);
-  if (!targetNode || !isElementNode(targetNode)) return false;
-  const id = readTransclusionId(targetNode, cfg);
-  if (!id) return false;
-  const rootKey = toTransclusionRootKey(id, cfg);
-  const rawBody =
-    doc.roots && Object.hasOwn(doc.roots, rootKey)
-      ? doc.roots[rootKey]
-      : undefined;
-  const baseBody: NodeJSON[] =
-    rawBody && rawBody.length > 0
-      ? cloneValue([...rawBody])
-      : [{ children: [{ text: '' }], type: cfg.paragraphType }];
-  const finalBody = options?.transformBody
-    ? [...options.transformBody(baseBody)]
-    : baseBody;
-  const remainingPortals = countPortalsForRootKey(doc, rootKey, cfg) - 1;
-  const targetPath = Array.isArray(location)
-    ? location
-    : (location as Readonly<{ path: readonly number[]; root?: string }>).path;
-  const targetRoot = Array.isArray(location)
-    ? undefined
-    : (location as Readonly<{ path: readonly number[]; root?: string }>).root;
-  const targetList =
-    targetRoot !== undefined
-      ? doc.roots && Object.hasOwn(doc.roots, targetRoot)
-        ? (doc.roots[targetRoot] ?? [])
-        : []
-      : doc.children;
-  const nextList = spliceAtPath(targetList, targetPath, 1, finalBody);
-  const runDetach = (tx: Transaction) => {
-    const portalBlock = resolveBlockAtPath(tx, targetPath, targetRoot);
-    if (portalBlock) {
-      replace(tx, portalBlock.at, portalBlock.end + 1, targetRoot, finalBody);
-    } else {
-      rootsReplace(tx, targetRoot, nextList);
-    }
-    if (
-      remainingPortals <= 0 &&
-      doc.roots &&
-      Object.hasOwn(doc.roots, rootKey)
-    ) {
-      rootsDelete(tx, rootKey);
-    }
-  };
-  const commit = options?.skipHistory
-    ? editor.update(runDetach, { save: false })
-    : editor.update(runDetach);
-  return commit !== null;
+  const { path, root } =
+    'path' in location ? location : { path: location, root: undefined };
+  const placed = siblingsAt(editor, path, root)?.[path.at(-1) ?? -1];
+  const id = readTransclusionId(placed?.node, options?.config);
+  const portal = placed && id ? elementOf(editor, placed.key) : null;
+  return !!portal && !!id && inlinePortals(editor, id, [portal], options);
 }
 
-/** Deduplicates and merges transclusion host descriptors with optional origin and active metadata. */
+/** Lists each host once, with the open document and the source document among them. */
 export function mergeTransclusionHosts<TDocId extends string = DocId>(
   hosts: ReadonlyArray<WorkspaceTransclusionHost<TDocId>>,
   options?: MergeTransclusionHostsOptions<TDocId>
 ): ReadonlyArray<WorkspaceTransclusionHost<TDocId>> {
-  const byId = new Map<
-    TDocId,
-    { documentId: TDocId; isOriginal: boolean; title: string }
-  >();
+  const { active, origin } = options ?? {};
+  const merged = new Map<TDocId, Required<WorkspaceTransclusionHost<TDocId>>>();
+  const add = (
+    { documentId, title }: Readonly<{ documentId: TDocId; title?: string }>,
+    isOriginal: boolean | undefined
+  ) => {
+    const known = merged.get(documentId);
+    merged.set(documentId, {
+      documentId,
+      isOriginal: isOriginal ?? known?.isOriginal ?? false,
+      title: title || (known?.title ?? documentId),
+    });
+  };
   for (const host of hosts) {
-    const existing = byId.get(host.documentId);
-    if (existing) {
-      if (host.isOriginal) existing.isOriginal = true;
-      if (host.title) existing.title = host.title;
-    } else {
-      byId.set(host.documentId, {
-        documentId: host.documentId,
-        isOriginal: host.isOriginal === true,
-        title: host.title,
-      });
-    }
+    add(host, origin ? false : host.isOriginal || undefined);
   }
-  if (options?.origin) {
-    for (const entry of byId.values()) {
-      if (entry.documentId !== options.origin.documentId) {
-        entry.isOriginal = false;
-      }
-    }
-    const cur = byId.get(options.origin.documentId);
-    byId.set(options.origin.documentId, {
-      documentId: options.origin.documentId,
-      isOriginal: true,
-      title:
-        options.origin.title ?? cur?.title ?? String(options.origin.documentId),
-    });
-  }
-  if (options?.active) {
-    const cur = byId.get(options.active.documentId);
-    byId.set(options.active.documentId, {
-      documentId: options.active.documentId,
-      isOriginal: options.active.isOriginal ?? cur?.isOriginal ?? false,
-      title:
-        options.active.title ?? cur?.title ?? String(options.active.documentId),
-    });
-  }
-  return [...byId.values()].map((h) => Object.freeze(h));
+  if (origin) add(origin, true);
+  if (active) add(active, active.isOriginal);
+  return [...merged.values()];
 }

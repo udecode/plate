@@ -1,34 +1,9 @@
 import {
   type DocumentJSON,
-  type Editor,
   isElementNode,
   isTextNode,
   type NodeJSON,
-  type Reader,
-  recordDelete,
-  recordSet,
-  rootsCreate,
-  rootsDelete,
-  rootsReplace,
-  type Transaction,
-  valueOf,
 } from '../core';
-
-export type WorkspaceValue = readonly NodeJSON[];
-
-export type WorkspaceDocumentRecords = NonNullable<DocumentJSON['records']>;
-
-interface WorkspaceSchemaIdentity {
-  readonly fingerprint?: string;
-  readonly id?: string;
-  readonly kind?: 'derived' | 'named';
-  readonly version?: number;
-}
-
-export interface WorkspacePersistedDocument {
-  readonly document: DocumentJSON;
-  readonly schema?: WorkspaceSchemaIdentity;
-}
 
 export interface WorkspaceLensLike {
   readonly definition?: object;
@@ -179,119 +154,11 @@ export function assertSafeValueGraph(
   walk(value, 0);
 }
 
-export function validateSharedStateRecords(records: unknown): void {
-  if (records === undefined) return;
-  if (!isPlainRecord(records)) {
-    throw new TypeError('Document records must be a plain object.');
-  }
-  for (const [collection, bucket] of Object.entries(records)) {
-    if (!isSafeObjectKey(collection)) {
-      throw new TypeError(`Unsafe record collection key "${collection}".`);
-    }
-    if (!isPlainRecord(bucket)) {
-      throw new TypeError(
-        `Record collection "${collection}" must be an object.`
-      );
-    }
-    for (const [id, entry] of Object.entries(bucket)) {
-      if (!isSafeObjectKey(id)) {
-        throw new TypeError(`Unsafe record id "${id}" in "${collection}".`);
-      }
-      if (!isPlainRecord(entry)) {
-        throw new TypeError(
-          `Record "${collection}/${id}" must be a plain object.`
-        );
-      }
-      assertSafeValueGraph(entry, 32, `record ${collection}/${id}`);
-    }
-  }
-}
-
-export function nodeText(node: NodeJSON): string {
+function nodeText(node: NodeJSON): string {
   if (isTextNode(node)) return node.text;
   return isElementNode(node) ? node.children.map(nodeText).join('') : '';
 }
 
 export function getPlainText(nodes: readonly NodeJSON[]): string {
   return nodes.map(nodeText).join('\n');
-}
-
-export function readRootChildren(
-  reader: Reader,
-  rootName: string
-): readonly NodeJSON[] | undefined {
-  const { roots } = valueOf(reader);
-  return roots && Object.hasOwn(roots, rootName) ? roots[rootName] : undefined;
-}
-
-export function replaceEditorDocument(
-  tx: Transaction,
-  next: DocumentJSON | readonly NodeJSON[]
-): void {
-  if (Array.isArray(next)) {
-    rootsReplace(tx, undefined, next);
-    return;
-  }
-  const doc = next as DocumentJSON;
-  const current = valueOf(tx);
-  rootsReplace(tx, undefined, doc.children);
-
-  const curRoots = current.roots ?? {};
-  const nextRoots = doc.roots ?? {};
-  for (const name of Object.keys(curRoots)) {
-    if (!Object.hasOwn(nextRoots, name)) rootsDelete(tx, name);
-  }
-  for (const [name, children] of Object.entries(nextRoots)) {
-    if (Object.hasOwn(curRoots, name)) rootsReplace(tx, name, children);
-    else rootsCreate(tx, name, children);
-  }
-
-  const curRecords = current.records ?? {};
-  const nextRecords = doc.records ?? {};
-  for (const [collection, curBucket] of Object.entries(curRecords)) {
-    const nextBucket = Object.hasOwn(nextRecords, collection)
-      ? nextRecords[collection]
-      : undefined;
-    for (const id of Object.keys(curBucket)) {
-      if (!nextBucket || !Object.hasOwn(nextBucket, id)) {
-        recordDelete(tx, collection, id);
-      }
-    }
-  }
-  for (const [collection, nextBucket] of Object.entries(nextRecords)) {
-    for (const [id, entry] of Object.entries(nextBucket)) {
-      recordSet(tx, collection, id, entry);
-    }
-  }
-}
-
-export function hasDocumentEnvelope(
-  raw: unknown
-): raw is WorkspacePersistedDocument {
-  return (
-    isPlainRecord(raw) &&
-    isPlainRecord(raw.document) &&
-    Array.isArray(raw.document.children)
-  );
-}
-
-export function isPersistedDocument(
-  raw: unknown
-): raw is WorkspacePersistedDocument {
-  if (!hasDocumentEnvelope(raw)) return false;
-  try {
-    validateSharedStateRecords(raw.document.records);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export function readPersistedEnvelope(
-  editor: Editor
-): WorkspacePersistedDocument {
-  return {
-    document: valueOf(editor),
-    schema: { id: editor.state.schema.id },
-  };
 }

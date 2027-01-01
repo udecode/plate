@@ -5,11 +5,11 @@ import {
   type Json,
   type NodeJSON,
 } from '../core';
-import { parseStrictFrontmatter } from './frontmatter-cloud-safe';
 import {
   type DocId,
   type DocSummary,
   parseDocId,
+  parseDocUrl,
   type WorkspaceLinkKind,
   type WorkspaceLinkRef,
 } from './types';
@@ -18,31 +18,10 @@ import {
   getPlainText,
   isSafeObjectKey,
 } from './value-utils.internal';
+import { parseFrontmatter } from './values/frontmatter';
 
 const REF_QUERY_OR_HASH = /[?#]/;
 const MARKDOWN_FRONTMATTER_KEY = 'markdown.frontmatter';
-
-function parseDocUrlLite(url: string): {
-  readonly blockId?: string;
-  readonly id: DocId;
-  readonly root?: string;
-} | null {
-  if (!url.startsWith('doc://')) return null;
-  const rest = url.slice('doc://'.length);
-  const hashIdx = rest.indexOf('#');
-  const mainPart = hashIdx === -1 ? rest : rest.slice(0, hashIdx);
-  const fragment = hashIdx === -1 ? '' : rest.slice(hashIdx + 1);
-  const slashIdx = mainPart.indexOf('/');
-  const rawId = slashIdx === -1 ? mainPart : mainPart.slice(0, slashIdx);
-  const rawRoot = slashIdx === -1 ? '' : mainPart.slice(slashIdx + 1);
-  const id = parseDocId(rawId);
-  if (!id) return null;
-  return {
-    ...(fragment ? { blockId: fragment } : {}),
-    id,
-    ...(rawRoot ? { root: rawRoot } : {}),
-  };
-}
 
 function parseSlashDocId(ref: string): DocId | null {
   if (!ref.startsWith('/')) return null;
@@ -85,7 +64,7 @@ function walkPlateDescendants(
     if (isTextNode(node)) {
       const record = node as Readonly<Record<string, unknown>>;
       const parsed =
-        typeof record.url === 'string' ? parseDocUrlLite(record.url) : null;
+        typeof record.url === 'string' ? parseDocUrl(record.url) : null;
       if (parsed) {
         links.push({
           kind: 'link',
@@ -123,7 +102,7 @@ function walkPlateDescendants(
 
     if (record.type === 'mention' && typeof record.ref === 'string') {
       const label = trimmedStr(record.value);
-      const parsedUrl = parseDocUrlLite(record.ref);
+      const parsedUrl = parseDocUrl(record.ref);
       const targetId = parsedUrl?.id ?? parseSlashDocId(record.ref);
       if (targetId) {
         links.push({
@@ -142,7 +121,7 @@ function walkPlateDescendants(
 
     if (record.type === 'reference' && typeof record.ref === 'string') {
       const kind: WorkspaceLinkKind = record.embed ? 'embed' : 'link';
-      const parsedUrl = parseDocUrlLite(record.ref);
+      const parsedUrl = parseDocUrl(record.ref);
       const refBlockId = nonEmptyStr(record.blockId);
       const refRoot = nonEmptyStr(record.root);
       const refAlias = nonEmptyStr(record.alias);
@@ -182,7 +161,7 @@ function walkPlateDescendants(
         : typeof record.url === 'string'
           ? record.url
           : undefined;
-    const parsedUrl = urlField !== undefined ? parseDocUrlLite(urlField) : null;
+    const parsedUrl = urlField !== undefined ? parseDocUrl(urlField) : null;
     if (parsedUrl) {
       const hasChildRoots =
         typeof record.childRoots === 'object' &&
@@ -245,9 +224,7 @@ function extractFrontmatterMeta(document: DocumentJSON): Readonly<{
   }
 
   const fence = stored.format === 'toml' ? '+++' : '---';
-  const parsed = parseStrictFrontmatter(
-    `${fence}\n${stored.value}\n${fence}\n`
-  );
+  const parsed = parseFrontmatter(`${fence}\n${stored.value}\n${fence}\n`);
   if (parsed.status !== 'valid') return { aliases: [], tags: [] };
 
   const { fields } = parsed;
@@ -398,8 +375,3 @@ export function createPlateDocProjection(): DocProjectionSpec {
     project,
   });
 }
-
-/** Default Plate document projection spec extracting titles, links, and tags. */
-export const defaultDocProjection =
-  /*#__PURE__*/
-  createPlateDocProjection();

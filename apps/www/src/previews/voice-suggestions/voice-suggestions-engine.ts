@@ -34,13 +34,13 @@ import {
   boardShapes,
   boardShape,
 } from 'platejs/labs/board';
-import type {
-  DocId,
-  WorkspaceBranch,
-  WorkspaceBranchMergeResult,
-} from 'platejs/labs/workspace';
+import type { DocId } from 'platejs/labs/workspace';
 import type { Editor } from 'platejs/react';
 
+import type {
+  DocumentBranch,
+  DocumentBranchMergeResult,
+} from '@/registry/lib/document-branch';
 import {
   type SpanMatch,
   type VoiceClauseAction,
@@ -606,7 +606,7 @@ export const canApplyVoicePlan = (doc: DocEditor, { actions }: VoiceDocPlan) =>
   actions.some((action) => findActionBlockId(doc, action) !== null);
 
 export const stageVoiceBranch = (
-  branch: WorkspaceBranch,
+  branch: DocumentBranch,
   plans: readonly VoiceDocPlan[]
 ) => {
   const staged = plans.map(({ actions, docId }) => {
@@ -631,9 +631,9 @@ export const stageVoiceBranch = (
 };
 
 export const mergeVoiceBranch = (
-  branch: WorkspaceBranch,
+  branch: DocumentBranch,
   docs: ReadonlyArray<Readonly<{ changeIds: readonly string[]; docId: DocId }>>
-): WorkspaceBranchMergeResult => {
+): DocumentBranchMergeResult => {
   for (const { changeIds, docId } of docs) {
     const doc = branch.doc(docId);
     const changes = readAuthoredChanges(doc, changeIds);

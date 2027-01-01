@@ -1,4 +1,5 @@
 import type { DocumentJSON } from '../../core';
+import type { WorkspaceTransport } from '../types';
 import type { WorkspaceGrant } from './acl';
 import type { WorkspaceAuthRequest, WorkspaceSyncServer } from './types';
 
@@ -8,7 +9,7 @@ export function loopbackWorkspaceTransport<TEditor = unknown>(
   request: WorkspaceAuthRequest & { readonly grant?: WorkspaceGrant } = {
     actor: 'local',
   }
-): import('../client').WorkspaceTransport {
+): WorkspaceTransport {
   return {
     close: () => {},
     connect: (handlers) => {

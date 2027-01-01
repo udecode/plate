@@ -1166,7 +1166,7 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
-      'Split Plate and raw Markdown workbench over a local vault: wikilinks and embeds with backlinks, a CloudSafe badge that blocks private notes at the sync transport, a folder authority lock, coding-agent proposals staged as tracked suggestions, and Keep Plate, Keep Disk or Keep Both resolution for .conflict files.',
+      'Split Plate and raw Markdown workbench over a local vault: wikilinks and embeds with backlinks, a CloudSafe badge that tells private notes from the ones allowed to leave the device, a folder authority lock, coding-agent proposals staged as tracked suggestions, and Keep Plate, Keep Disk or Keep Both resolution for .conflict files.',
     files: [
       {
         path: 'components/editor/vault-bridge-workbench.tsx',

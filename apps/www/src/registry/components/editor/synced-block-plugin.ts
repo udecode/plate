@@ -49,7 +49,6 @@ import {
   formatDocUrl,
   parseDocId,
   parseDocUrl,
-  type Workspace,
   extractComponentStateFromRoot,
   type FindUnlinkedMentionsOptions,
   findWorkspaceUnlinkedMentions,
@@ -68,6 +67,7 @@ import {
   type VotingTableData,
   attachTransclusionPortal,
   createWorkspaceTransclusion,
+  type DocCatalog,
   detachTransclusionPortal,
   extractTransclusionIdsFromSlice,
   isValidTransclusionRole,
@@ -93,10 +93,6 @@ export {
   extractTransclusionIdsFromSlice as extractSyncedBlockIdsFromSlice,
   replaceTransclusionSliceRoots as replaceSyncedSliceRoots,
 };
-
-export type SyncedBlockEditor = NonNullable<
-  ReturnType<ReturnType<Workspace['doc']>['editor']>
->;
 
 export type SyncedBlockStatus = 'cycle' | 'loading' | 'ready' | 'unavailable';
 
@@ -282,7 +278,7 @@ const isTableNode = (node: ElementNode): boolean =>
     node.type === PLUGINS.tableCell ||
     node.type === PLUGINS.tableRow);
 
-export function isEditorProposing(editor: SyncedBlockEditor): boolean {
+export function isEditorProposing(editor: Editor): boolean {
   if (!hasPlugin(editor, AuthoredPlugin)) return false;
   const view = authoredView(editor);
   return 'intent' in view && view.intent === 'propose';
@@ -376,7 +372,7 @@ const transformDetachedSyncedBody = (
  * neutral `attachTransclusionPortal`.
  */
 export function attachSyncedBlockPortal(
-  editor: SyncedBlockEditor,
+  editor: Editor,
   input: AttachSyncedBlockPortalInput
 ): boolean {
   return attachTransclusionPortal(editor, {
@@ -400,7 +396,7 @@ export function attachSyncedBlockPortal(
  * independent local copies of its body blocks via Plate's `detachTransclusionPortal`.
  */
 export function unsyncSyncedBlockPortal(
-  editor: SyncedBlockEditor,
+  editor: Editor,
   path: readonly number[]
 ): boolean {
   return detachTransclusionPortal(editor, path, {
@@ -1211,7 +1207,6 @@ export type AttachWorkspaceTransclusionResult =
       reason:
         | 'cycle'
         | 'invalid-synced-id'
-        | 'max-depth-exceeded'
         | 'source-block-not-found'
         | 'source-conflict'
         | 'source-unavailable'
@@ -1234,18 +1229,24 @@ const findTopLevelBlockById = (
   return null;
 };
 
+/** Create a transclusion controller that detaches synced components as plain blocks. */
+export const createSyncedBlockTransclusion = (
+  source: DocCatalog
+): WorkspaceTransclusionController =>
+  createWorkspaceTransclusion(source, {
+    config: { paragraphType: PLUGINS.paragraph },
+    transformDetachedBody: transformDetachedSyncedBody,
+  });
+
 /**
  * Insert a live editable two-way synced transclusion in `targetDocId` pointing
  * at `sourceDocId` via Plate's neutral `createWorkspaceTransclusion`.
  */
 export function attachWorkspaceTransclusion(
-  workspace: Workspace,
+  source: DocCatalog,
   input: AttachWorkspaceTransclusionInput
 ): AttachWorkspaceTransclusionResult {
-  const controller = createWorkspaceTransclusion(workspace, {
-    config: { paragraphType: PLUGINS.paragraph },
-    transformDetachedBody: transformDetachedSyncedBody,
-  });
+  const controller = createSyncedBlockTransclusion(source);
   try {
     const res = controller.attach({
       ...(input.at ? { at: input.at } : {}),
@@ -1277,38 +1278,13 @@ export type WorkspaceSyncedTransclusionController = Readonly<{
 }>;
 
 /**
- * Propagate one updated `synced:<id>` root from `sourceDocId` across every
- * other hydrated document in `workspace`.
- */
-export function syncWorkspaceSyncedRoot(
-  workspace: Workspace,
-  sourceDocId: DocId,
-  syncedId: string,
-  content: readonly NodeJSON[]
-): readonly DocId[] {
-  const controller = createWorkspaceTransclusion(workspace, {
-    config: { paragraphType: PLUGINS.paragraph },
-    transformDetachedBody: transformDetachedSyncedBody,
-  });
-  try {
-    return controller.syncRoot(sourceDocId, syncedId, content);
-  } finally {
-    controller.destroy();
-  }
-}
-
-/**
- * Bind two-way live synced transclusion across all hydrated documents in a
- * `platejs/labs/workspace` instance via Plate's `createWorkspaceTransclusion`.
+ * Bind two-way live synced transclusion across all open documents of a catalog
+ * via Plate's `createWorkspaceTransclusion`.
  */
 export function bindWorkspaceSyncedTransclusion(
-  workspace: Workspace
+  source: DocCatalog
 ): WorkspaceSyncedTransclusionController {
-  const controller: WorkspaceTransclusionController =
-    createWorkspaceTransclusion(workspace, {
-      config: { paragraphType: PLUGINS.paragraph },
-      transformDetachedBody: transformDetachedSyncedBody,
-    });
+  const controller = createSyncedBlockTransclusion(source);
 
   return {
     dispose: controller.destroy,
@@ -1325,18 +1301,17 @@ export type ScanWorkspaceUnlinkedMentionsOptions = FindUnlinkedMentionsOptions &
   }>;
 
 /**
- * Scan hydrated documents in a `platejs/labs/workspace` for plain-text, alias, and
- * deterministic semantic unlinked mentions pointing at workspace documents.
+ * Scan the open documents of a catalog for plain-text, alias, and deterministic
+ * semantic unlinked mentions pointing at its documents.
  */
 export function scanWorkspaceUnlinkedMentions(
-  workspace: Workspace,
+  source: DocCatalog,
   options?: ScanWorkspaceUnlinkedMentionsOptions
 ): readonly UnlinkedMentionCandidate[] {
-  const summaries = workspace.list();
   const documents: UnlinkedMentionDocument[] = [];
   const targets: UnlinkedMentionTarget[] = [];
 
-  for (const summary of summaries) {
+  for (const summary of source.list()) {
     const keywordsProp = summary.properties.keywords;
     const keywords = Array.isArray(keywordsProp)
       ? keywordsProp.filter((k): k is string => typeof k === 'string')
@@ -1355,7 +1330,7 @@ export function scanWorkspaceUnlinkedMentions(
     });
 
     if (options?.sourceDocId && summary.id !== options.sourceDocId) continue;
-    const editor = workspace.doc(summary.id).editor();
+    const editor = source.editor(summary.id);
     if (!editor) continue;
     documents.push({
       document: valueOf(editor),
@@ -1493,7 +1468,7 @@ const replacePlainTextSpanInChildren = (
  * transaction.
  */
 export function convertUnlinkedMentionToLink(
-  editor: SyncedBlockEditor,
+  editor: Editor,
   candidate: UnlinkedMentionCandidate,
   options?: ConvertUnlinkedMentionOptions
 ): boolean {

@@ -1,24 +1,30 @@
 import {
   createEditor,
   type DocumentJSON,
+  type Editor,
   type NodeJSON,
   type Plugin,
-  rootsReplace,
   valueOf,
 } from 'platejs';
 import {
-  createWorkspace,
-  createWorkspaceBranch,
   type DocId,
   type DocSummaryInput,
   parseDocId,
-  type Workspace,
-  type WorkspaceBranch,
 } from 'platejs/labs/workspace';
 import type {
   BranchReviewComment,
   BranchWriteSetPolicy,
 } from 'platejs/labs/workspace/branch-inbox';
+
+import {
+  createDocumentBranch,
+  type DocumentBranch,
+  rewriteDocument,
+} from '@/registry/lib/document-branch';
+import {
+  createOpenDocuments,
+  type OpenDocuments,
+} from '@/registry/lib/open-documents';
 
 type BlockLines = ReadonlyArray<readonly [string, string]>;
 
@@ -70,6 +76,14 @@ const mergeLines = (base: BlockLines, overrides: BlockLines): BlockLines => {
   for (const [id, text] of overrides) merged.set(id, text);
   return [...merged.entries()];
 };
+
+const rewriteLines = (
+  editor: Editor | null,
+  base: BlockLines,
+  overrides: BlockLines
+) =>
+  editor &&
+  rewriteDocument(editor, toBranchDoc(mergeLines(base, overrides)).children);
 
 export const normalizeBranchDoc = (
   doc: DocumentJSON,
@@ -213,79 +227,50 @@ export const BRANCH_REVIEW_COMMENTS: readonly BranchReviewComment[] = [
 ];
 
 export function createBranchReviewWorkspace(plugins: readonly Plugin[]) {
-  const workspace = createWorkspace({
-    createEditor: ({ initialValue }) => createEditor({ initialValue, plugins }),
+  const documents = createOpenDocuments({
+    createEditor: ({ value }) => createEditor({ initialValue: value, plugins }),
   });
   for (const { id, live, summary } of SEEDS) {
-    workspace.create({ id, initialValue: toBranchDoc(live), summary });
+    documents.create({ id, summary, value: toBranchDoc(live) });
   }
-  const branch = createWorkspaceBranch(workspace);
+  const branch = createDocumentBranch(documents);
   for (const { edits, id, live } of SEEDS) {
-    branch.doc(id).update((tx) => {
-      rootsReplace(
-        tx,
-        undefined,
-        toBranchDoc(mergeLines(live, edits)).children
-      );
-    });
+    rewriteLines(branch.doc(id), live, edits);
   }
   branch.create({
     id: NOTES_DOC_ID,
-    initialValue: normalizeBranchDoc(toBranchDoc(NOTES_LINES), plugins),
     summary: BRANCH_REVIEW_CREATED_SUMMARIES[NOTES_DOC_ID],
+    value: normalizeBranchDoc(toBranchDoc(NOTES_LINES), plugins),
   });
-  return { branch, workspace };
+  return { branch, documents };
 }
 
 export function triggerBranchReviewDrift(
   decisionId: string,
-  { branch, workspace }: { branch: WorkspaceBranch; workspace: Workspace },
+  { branch, documents }: { branch: DocumentBranch; documents: OpenDocuments },
   plugins: readonly Plugin[]
 ) {
   if (decisionId === 'pricing-limits') {
-    const pricingEditor = workspace.doc(PRICING_DOC_ID).editor();
-    pricingEditor?.update((tx) => {
-      rootsReplace(
-        tx,
-        undefined,
-        toBranchDoc(
-          mergeLines(SEEDS[0].live, [
-            [
-              'pr-team',
-              'Acme Corp Team plan: $54 per seat per month, billed annually (finance draft).',
-            ],
-          ])
-        ).children
-      );
-    });
+    rewriteLines(documents.editor(PRICING_DOC_ID), SEEDS[0].live, [
+      [
+        'pr-team',
+        'Acme Corp Team plan: $54 per seat per month, billed annually (finance draft).',
+      ],
+    ]);
   } else if (decisionId === 'sla-uptime') {
-    const slaEditor = workspace.doc(SLA_DOC_ID).editor();
-    slaEditor?.update((tx) => {
-      rootsReplace(
-        tx,
-        undefined,
-        toBranchDoc(
-          mergeLines(SEEDS[2].live, [
-            [
-              'sla-uptime',
-              'Acme Corp targets 99.92% monthly uptime for paid plans (ops baseline).',
-            ],
-          ])
-        ).children
-      );
-    });
+    rewriteLines(documents.editor(SLA_DOC_ID), SEEDS[2].live, [
+      [
+        'sla-uptime',
+        'Acme Corp targets 99.92% monthly uptime for paid plans (ops baseline).',
+      ],
+    ]);
   } else {
-    branch.doc(NOTES_DOC_ID).update((tx) => {
-      rootsReplace(
-        tx,
-        undefined,
-        normalizeBranchDoc(
-          toBranchDoc(
-            mergeLines(NOTES_LINES, [['rn-price', announce('January 15')]])
-          ),
-          plugins
-        ).children
-      );
-    });
+    const notes = toBranchDoc(
+      mergeLines(NOTES_LINES, [['rn-price', announce('January 15')]])
+    );
+    rewriteDocument(
+      branch.doc(NOTES_DOC_ID),
+      normalizeBranchDoc(notes, plugins).children
+    );
   }
 }

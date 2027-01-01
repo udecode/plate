@@ -2,7 +2,7 @@ import {
   DEFAULT_SENSITIVITY_LATTICE,
   DEFAULT_SENSITIVITY_PROPERTY,
 } from '../../lens/sensitivity';
-import type { DocId } from '../types';
+import { type DocId, parseDocId } from '../types';
 import { isSafeObjectKey } from '../value-utils.internal';
 import {
   type QueryStoreReadContext,
@@ -142,9 +142,10 @@ export async function createWorkspaceQueryStore(
       assertOpen();
       return aggregateRecordsImpl(readCtx, spec);
     },
-    attach: (workspace) =>
-      workspace.subscribeDeltas(() => {
-        emitChange([], false);
+    attach: (source) =>
+      source.subscribe((id) => {
+        const docId = parseDocId(id);
+        emitChange(docId ? [docId] : [], false);
       }),
     close: async () => {
       if (closed) return;
@@ -237,5 +238,3 @@ export async function createWorkspaceQueryStore(
     verifyIntegrity: () => Promise.resolve({ ok: !closed }),
   };
 }
-
-export * from '../search';

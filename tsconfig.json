@@ -95,9 +95,7 @@
       ],
       "platejs/labs/smart-chip": ["./packages/platejs/src/smart-chip/index.ts"],
       "platejs/labs/template": ["./packages/platejs/src/template/index.ts"],
-      "platejs/labs/workspace": [
-        "./packages/platejs/src/workspace/app/index.ts"
-      ],
+      "platejs/labs/workspace": ["./packages/platejs/src/workspace/index.ts"],
       "platejs/labs/workspace/branch-inbox": [
         "./packages/platejs/src/workspace/branch-inbox/index.ts"
       ],

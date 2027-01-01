@@ -1,7 +1,7 @@
 import type { DocumentJSON, NodeJSON } from '../../core';
-import type { CloudSafePolicy } from '../frontmatter-cloud-safe';
 import type { DocId, DocSummary } from '../types';
 import type { FileSystemAdapter } from './adapters';
+import type { CloudSafePolicy } from './cloud-safe-policy';
 import type { VaultPath } from './path';
 
 type FsFrontiers = ReadonlyArray<
@@ -291,6 +291,16 @@ export type WorkspaceBridgeTarget =
 export interface WorkspaceBridgeConflictResolution {
   readonly frontmatter?: 'crdt' | 'disk';
   readonly resolutions: Readonly<Record<string, string>>;
+}
+
+/** The documents that a bridge keeps the same as files. */
+export interface WorkspaceBridgeDocuments {
+  /** Puts what a file holds in place of a document, and creates the document when there is none. */
+  readonly importCold: (
+    docId: DocId,
+    document: DocumentJSON
+  ) => Promise<unknown>;
+  readonly readDocument: (docId: DocId) => Promise<DocumentJSON | null>;
 }
 
 /** Configuration options for opening a workspace filesystem bridge. */

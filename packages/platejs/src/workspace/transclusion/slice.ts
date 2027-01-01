@@ -4,243 +4,177 @@ import {
   type NodeJSON,
   type Slice,
 } from '../../core';
-import { formatDocUrl, parseDocUrl } from '../documents';
-import { parseDocId } from '../types';
+import { formatDocUrl, parseDocId, parseDocUrl } from '../types';
 import { cloneValue } from '../value-utils.internal';
+import { copyBlocks, isRootOf } from './body';
 import {
   extractTransclusionIdsFromSlice,
   isValidTransclusionRole,
-  parseTransclusionRootKey,
   readTransclusionId,
   resolveNodeConfig,
   toTransclusionRootKey,
-  unwrapTransclusionDocument,
-} from './roots';
-import type {
-  FlattenTransclusionsOptions,
-  FlattenTransclusionsResult,
-  NormalizeTransclusionPasteSliceOptions,
-  TransclusionDocumentInput,
-  TransclusionDocumentLike,
-  TransclusionGraphValidationOptions,
-  TransclusionGraphValidationResult,
-  TransclusionNodeConfig,
-  TransclusionSliceOrigin,
-  UnwrapTransclusionsSliceOptions,
-} from './types';
+  type TransclusionNodeConfig,
+} from './keys';
 
-function rewriteSlicePortals(
-  slice: Slice,
-  config: TransclusionNodeConfig | undefined,
-  onPortal: (node: ElementNode, id: string) => ElementNode
-): Slice {
-  const cfg = resolveNodeConfig(config);
-  let changed = false;
-  const rewrite = (nodes: readonly NodeJSON[]): NodeJSON[] =>
-    nodes.map((n) => {
-      if (!isElementNode(n)) return n;
-      const id = readTransclusionId(n, cfg);
-      if (id) {
-        const next = onPortal(n, id);
-        if (next !== n) changed = true;
-        return next;
-      }
-      const nextChildren = rewrite(n.children);
-      return nextChildren !== n.children ? { ...n, children: nextChildren } : n;
-    });
-  const nextChildren = rewrite(slice.value.children);
-  return changed
-    ? { ...slice, value: { ...slice.value, children: nextChildren } }
-    : slice;
+/** Which portals in a pasted slice come from another document. */
+export interface NormalizeTransclusionPasteSliceOptions {
+  readonly activeDocId?: string;
+  readonly config?: TransclusionNodeConfig;
+  /** Transclusions that the document does not have yet. */
+  readonly missingIds?: ReadonlySet<string>;
 }
 
-/** Downgrades cross-document transclusion portals in a pasted slice to `'embed'` role. */
+/** The document that a slice was copied from. */
+export interface TransclusionSliceOrigin {
+  readonly documentId?: string;
+  readonly title?: string;
+}
+
+/** Where to find a body that the slice does not carry, and what to put for an empty one. */
+export interface UnwrapTransclusionsSliceOptions {
+  readonly config?: TransclusionNodeConfig;
+  readonly fallbackRoot?: (rootKey: string) => readonly NodeJSON[] | undefined;
+  readonly paragraphType?: string;
+}
+
+function mapPortals(
+  slice: Slice,
+  config: TransclusionNodeConfig | undefined,
+  change: (portal: ElementNode, id: string) => ElementNode
+): Slice {
+  let changed = false;
+  const mapNodes = (nodes: readonly NodeJSON[]): NodeJSON[] =>
+    nodes.map((node) => {
+      if (!isElementNode(node)) return node;
+      const id = readTransclusionId(node, config);
+      if (!id) return { ...node, children: mapNodes(node.children) };
+      const next = change(node, id);
+      if (next !== node) changed = true;
+      return next;
+    });
+  const children = mapNodes(slice.value.children);
+  return changed ? { ...slice, value: { ...slice.value, children } } : slice;
+}
+
+/** Marks pasted portals as embeds, and as the source again when they come back to their own document. */
 export function normalizeTransclusionPasteSlice(
   slice: Slice,
   options?: NormalizeTransclusionPasteSliceOptions
 ): Slice {
-  return rewriteSlicePortals(slice, options?.config, (n, id) => {
-    const parsedUrl =
-      typeof n.docUrl === 'string' ? parseDocUrl(n.docUrl) : null;
-    if (options?.activeDocId && parsedUrl?.id === options.activeDocId) {
-      if (
-        'docUrl' in n ||
-        'sourceTitle' in n ||
-        n.transclusionRole !== 'source'
-      ) {
-        const { docUrl: _dropUrl, sourceTitle: _dropTitle, ...rest } = n;
-        return { ...rest, transclusionRole: 'source' };
-      }
-      return n;
+  return mapPortals(slice, options?.config, (portal, id) => {
+    const origin =
+      typeof portal.docUrl === 'string' ? parseDocUrl(portal.docUrl)?.id : null;
+    if (origin && origin === options?.activeDocId) {
+      const { docUrl: _url, sourceTitle: _title, ...rest } = portal;
+      return { ...rest, transclusionRole: 'source' };
     }
-    const isCrossDoc =
-      Boolean(options?.missingIds?.has(id)) ||
-      Boolean(
-        parsedUrl &&
-        (!options?.activeDocId || parsedUrl.id !== options.activeDocId)
-      );
-    return isCrossDoc && n.transclusionRole !== 'embed'
-      ? { ...n, transclusionRole: 'embed' }
-      : n;
+    return (origin || options?.missingIds?.has(id)) &&
+      portal.transclusionRole !== 'embed'
+      ? { ...portal, transclusionRole: 'embed' }
+      : portal;
   });
 }
 
-/** Replaces referenced transclusion root entries inside a `Slice` from a map. */
+/** Puts newer bodies in a slice, for the portals it has. */
 export function replaceTransclusionSliceRoots(
   slice: Slice,
-  rows: ReadonlyMap<string, readonly NodeJSON[]>,
+  bodies: ReadonlyMap<string, readonly NodeJSON[]>,
   config?: TransclusionNodeConfig
 ): Slice {
-  if (rows.size === 0) return slice;
-  const referenced = new Set(extractTransclusionIdsFromSlice(slice, config));
-  if (referenced.size === 0) return slice;
-  const nextRoots: Record<string, readonly NodeJSON[]> = {
-    ...slice.value.roots,
-  };
-  let changed = false;
-  for (const [id, content] of rows.entries()) {
-    if (!referenced.has(id)) continue;
-    nextRoots[toTransclusionRootKey(id, config)] = cloneValue(content);
-    changed = true;
+  const roots: Record<string, readonly NodeJSON[]> = {};
+  for (const id of extractTransclusionIdsFromSlice(slice, config)) {
+    const body = bodies.get(id);
+    if (body) roots[toTransclusionRootKey(id, config)] = cloneValue(body);
   }
-  return changed
-    ? { ...slice, value: { ...slice.value, roots: nextRoots } }
+  return Object.keys(roots).length > 0
+    ? {
+        ...slice,
+        value: { ...slice.value, roots: { ...slice.value.roots, ...roots } },
+      }
     : slice;
 }
 
-/** Stamps missing origin URL, title, and source role onto transclusion portals in a slice. */
+/** Records on each copied portal which document it came from, unless it already says. */
 export function stampTransclusionSliceOrigin(
   slice: Slice,
   origin: TransclusionSliceOrigin,
   config?: TransclusionNodeConfig
 ): Slice {
-  const docId = origin.documentId ? parseDocId(origin.documentId) : null;
+  const docId = parseDocId(origin.documentId);
   if (!docId) return slice;
-  const trimmedTitle = origin.title?.trim();
-  return rewriteSlicePortals(slice, config, (n, id) => {
-    const next: Record<string, unknown> = { ...n };
-    let nodeChanged = false;
-    if (typeof next.docUrl !== 'string' || !next.docUrl) {
-      next.docUrl = formatDocUrl({ blockId: id, id: docId });
-      nodeChanged = true;
-    }
-    if (
-      trimmedTitle &&
-      (typeof next.sourceTitle !== 'string' || !next.sourceTitle)
-    ) {
-      next.sourceTitle = trimmedTitle;
-      nodeChanged = true;
-    }
-    if (!isValidTransclusionRole(next.transclusionRole)) {
-      next.transclusionRole = 'source';
-      nodeChanged = true;
-    }
-    return nodeChanged ? (next as ElementNode) : n;
+  const title = origin.title?.trim();
+  return mapPortals(slice, config, (portal, id) => {
+    const missing = {
+      ...(portal.docUrl
+        ? {}
+        : { docUrl: formatDocUrl({ blockId: id, id: docId }) }),
+      ...(portal.sourceTitle || !title ? {} : { sourceTitle: title }),
+      ...(isValidTransclusionRole(portal.transclusionRole)
+        ? {}
+        : { transclusionRole: 'source' }),
+    };
+    return Object.keys(missing).length > 0 ? { ...portal, ...missing } : portal;
   });
 }
 
-/** Inlines selected transclusion portals inside a `Slice` and strips their roots. */
+/** Puts the bodies of some portals in place of them, in every root, and takes their own roots out of the slice. */
 export function unwrapTransclusionsInSlice(
   slice: Slice,
-  idsToUnwrap: ReadonlySet<string>,
+  ids: ReadonlySet<string>,
   options?: UnwrapTransclusionsSliceOptions
 ): Slice {
-  if (idsToUnwrap.size === 0) return slice;
-  const cfg = resolveNodeConfig({
-    ...options?.config,
-    ...(options?.paragraphType ? { paragraphType: options.paragraphType } : {}),
-  });
-  let unwrappedFirst = false;
-  let unwrappedLast = false;
-  const unwrappedIds = new Set<string>();
+  const { config, fallbackRoot } = options ?? {};
+  const type =
+    options?.paragraphType ?? resolveNodeConfig(config).paragraphType;
+  const { roots = {}, ...rest } = slice.value;
+  const unwrapped = new Set<string>();
+  const kept: Record<string, readonly NodeJSON[]> = {};
+  const unwrappedId = (node: NodeJSON | undefined) => {
+    const id = readTransclusionId(node, config);
+    return id && ids.has(id) ? id : null;
+  };
+  const read = (name: string) =>
+    Object.hasOwn(roots, name) ? roots[name] : undefined;
+  /** `inside` names the bodies around the nodes. One that shows itself has no end, so it stops there. */
   const unwrap = (
     nodes: readonly NodeJSON[],
-    topLevel: boolean
-  ): NodeJSON[] => {
-    const out: NodeJSON[] = [];
-    for (let i = 0; i < nodes.length; i += 1) {
-      const n = nodes[i];
-      if (!isElementNode(n)) {
-        out.push(n);
-        continue;
-      }
-      const id = readTransclusionId(n, cfg);
-      if (id && idsToUnwrap.has(id)) {
-        unwrappedIds.add(id);
-        if (topLevel && i === 0) unwrappedFirst = true;
-        if (topLevel && i === nodes.length - 1) unwrappedLast = true;
-        const key = toTransclusionRootKey(id, cfg);
-        const rootNodes =
-          (slice.value.roots && Object.hasOwn(slice.value.roots, key)
-            ? slice.value.roots[key]
-            : undefined) ?? options?.fallbackRoot?.(key);
-        out.push(
-          ...(rootNodes && rootNodes.length > 0
-            ? cloneValue([...rootNodes])
-            : [{ children: [{ text: '' }], type: cfg.paragraphType }])
-        );
-        continue;
-      }
-      out.push({ ...n, children: unwrap(n.children, false) });
+    inside: readonly string[] = []
+  ): NodeJSON[] =>
+    nodes.flatMap((node): readonly NodeJSON[] => {
+      if (!isElementNode(node)) return [node];
+      const id = unwrappedId(node);
+      if (!id) return [{ ...node, children: unwrap(node.children, inside) }];
+      const isOriginal = !unwrapped.has(id);
+      unwrapped.add(id);
+      const key = toTransclusionRootKey(id, config);
+      const body = inside.includes(id)
+        ? undefined
+        : (read(key) ?? fallbackRoot?.(key));
+      if (!body?.length) return [{ children: [{ text: '' }], type }];
+      const copy = copyBlocks(
+        unwrap(cloneValue(body), [...inside, id]),
+        read,
+        isOriginal,
+        config
+      );
+      Object.assign(kept, copy.roots);
+      return copy.content;
+    });
+  const children = unwrap(rest.children);
+  for (const [name, nodes] of Object.entries(roots)) {
+    if (![...ids].some((id) => isRootOf(name, id, config))) {
+      kept[name] = unwrap(nodes);
     }
-    return out;
-  };
-  const nextChildren = unwrap(slice.value.children, true);
-  const openStart = unwrappedFirst ? 0 : slice.openStart;
-  const openEnd = unwrappedLast ? 0 : slice.openEnd;
-  if (!slice.value.roots) {
-    return {
-      openEnd,
-      openStart,
-      value: { ...slice.value, children: nextChildren },
-    };
   }
-  const nextRoots: Record<string, readonly NodeJSON[]> = {};
-  for (const [k, v] of Object.entries(slice.value.roots)) {
-    const parsedId = parseTransclusionRootKey(k, cfg);
-    if (!parsedId || !unwrappedIds.has(parsedId)) nextRoots[k] = v;
-  }
-  const { roots: _dropRoots, ...restValue } = slice.value;
+  if (unwrapped.size === 0) return slice;
   return {
-    openEnd,
-    openStart,
+    // A body is made of whole blocks, so a side that was a portal is closed now.
+    openEnd: unwrappedId(rest.children.at(-1)) ? 0 : slice.openEnd,
+    openStart: unwrappedId(rest.children[0]) ? 0 : slice.openStart,
     value: {
-      ...restValue,
-      children: nextChildren,
-      ...(Object.keys(nextRoots).length > 0 ? { roots: nextRoots } : {}),
+      ...rest,
+      children,
+      ...(Object.keys(kept).length > 0 ? { roots: kept } : {}),
     },
   };
-}
-
-/** Returns flattened top-level children and diagnostic metadata for a transclusion document input. */
-export function flattenTransclusions(
-  rawStored: TransclusionDocumentInput,
-  _options?: FlattenTransclusionsOptions
-): FlattenTransclusionsResult {
-  const stored = unwrapTransclusionDocument(rawStored);
-  const children = Array.isArray(stored)
-    ? (stored as ReadonlyArray<Record<string, unknown>>)
-    : stored &&
-        typeof stored === 'object' &&
-        Array.isArray((stored as TransclusionDocumentLike).children)
-      ? ((stored as TransclusionDocumentLike).children as ReadonlyArray<
-          Record<string, unknown>
-        >)
-      : [];
-  return {
-    children,
-    cyclesDetected: [],
-    depthExceeded: [],
-    expandedCount: 0,
-    nodeLimitReached: false,
-    unavailableIds: [],
-  };
-}
-
-/** Validates a transclusion edge graph against cycle, depth, and component constraints. */
-export function validateTransclusionGraph(
-  _edges: ReadonlyMap<string, readonly string[]>,
-  _options?: TransclusionGraphValidationOptions
-): TransclusionGraphValidationResult {
-  return { componentCount: 0, maxObservedDepth: 0, ok: true };
 }

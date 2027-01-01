@@ -180,7 +180,7 @@ export const examples: Registry['items'] = [
   },
   {
     description:
-      'Visual Agent Decision Inbox over multi-doc WorkspaceBranch changes: 3 ranked pending decisions with explicit ranking reasons, <agent> via <human> badges, typed visual evidence (table cell delta, formatted doc redline, and 3-step rollout plan with Edit/Approve footer), selective approve/reject/undo, stale-revision drift guard, and live MultiBuffer branch review.',
+      'Visual Agent Decision Inbox over multi-doc branch changes: 3 ranked pending decisions with explicit ranking reasons, <agent> via <human> badges, typed visual evidence (table cell delta, formatted doc redline, and 3-step rollout plan with Edit/Approve footer), selective approve/reject/undo, stale-revision drift guard, and live branch excerpts.',
     files: [
       {
         path: 'examples/branch-review-inbox-demo.tsx',
@@ -547,7 +547,7 @@ export const examples: Registry['items'] = [
   },
   {
     description:
-      'Edit a product vault in Plate beside its raw .md files: wikilinks stay plain, private notes never reach the sync transport, a coding agent proposes tracked edits, and conflicting disk edits land in a .conflict file you settle in one click.',
+      'Edit a product vault in Plate beside its raw .md files: wikilinks stay plain, private notes stay on the device, a coding agent proposes tracked edits, and conflicting disk edits land in a .conflict file you settle in one click.',
     files: [
       {
         path: 'examples/vault-bridge-workbench-demo.tsx',

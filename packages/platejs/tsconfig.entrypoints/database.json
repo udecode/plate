@@ -27,6 +27,9 @@
       "path": "./core.json"
     },
     {
+      "path": "./doc-source.json"
+    },
+    {
       "path": "./engine-kit.json"
     },
     {

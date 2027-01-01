@@ -1,86 +1,26 @@
-import { definePlugin } from '../core';
-import type { WorkspaceStore } from './store';
-
-export * from './client';
-export {
-  type CloudSafeDenialReason,
-  type CloudSafeEvaluation,
-  type CloudSafePolicy,
-  DEFAULT_CLOUD_SAFE_POLICY,
-  inspectDocumentMetaCloudSafe,
-  inspectFrontmatterCloudSafe,
-  parseStrictFrontmatter,
-  type StrictFrontmatterResult,
-} from './frontmatter-cloud-safe';
+export type { DocSource } from '../internal/doc-source';
+export * from './blobs';
+export * from './fs';
 export {
   createPlateDocProjection,
-  defaultDocProjection,
   type DocProjectionReadContext,
   type DocProjectionSpec,
   extractPlateDocProjection,
   runDocProjection,
 } from './projection';
-
-/** Structured error code reported by `WorkspaceError` failures. */
-export type WorkspaceErrorCode =
-  | 'corrupt-storage'
-  | 'index-cycle'
-  | 'invalid-doc-id'
-  | 'not-found'
-  | 'permission-denied'
-  | 'schema-mismatch'
-  | 'transaction-conflict'
-  | (string & {});
-
-/** Typed error thrown by workspace storage, indexing, and document operations. */
-export class WorkspaceError extends Error {
-  override readonly name = 'WorkspaceError';
-  readonly code: WorkspaceErrorCode;
-  readonly cycle?: readonly string[];
-  readonly docId?: string;
-
-  constructor(
-    code: WorkspaceErrorCode,
-    message: string,
-    options?: Readonly<{
-      readonly cycle?: readonly string[];
-      readonly docId?: string;
-    }>
-  ) {
-    super(message);
-    this.code = code;
-    if (options?.docId !== undefined) this.docId = options.docId;
-    if (options?.cycle !== undefined) {
-      this.cycle = Object.freeze([...options.cycle]);
-    }
-  }
-}
-
-/** Context object passed to workspace index extractors for a document. */
-export type WorkspaceIndexContext = Readonly<{
-  readonly docId: string;
-  readonly [key: string]: unknown;
-}>;
-
-/** Document cohort operation descriptor applied across a workspace batch. */
-export type WorkspaceDocCohortOp = Readonly<{
-  readonly docId: string;
-  readonly kind: string;
-  readonly [key: string]: unknown;
-}>;
-export {
-  type WorkspaceBlobRecord,
-  type WorkspaceDocumentEntry,
-  type WorkspaceDocumentMeta,
-  type WorkspaceQueryHit,
-  WorkspaceStore,
-} from './store';
+export * from './synced-block';
+export * from './transclusion';
 export {
   type DocId,
   type DocSummary,
+  type DocSummaryInput,
+  type DocUrl,
   evaluateShapeFilter,
+  formatDocUrl,
   isValidDocId,
   parseDocId,
+  parseDocUrl,
+  type ParsedDocUrl,
   readSummaryField,
   type ShapeCursor,
   type ShapeFilter,
@@ -89,22 +29,12 @@ export {
   type WorkspaceLinkKind,
   type WorkspaceLinkRef,
   type WorkspaceShapeOp,
+  type WorkspaceSubmitCreateEntry,
+  type WorkspaceSubmitDocEntry,
+  type WorkspaceSubmitReceipt,
+  type WorkspaceTransport,
+  type WorkspaceTransportConnection,
+  type WorkspaceTransportHandlers,
   type WorkspaceWireClientMessage,
   type WorkspaceWireServerMessage,
 } from './types';
-
-/** Configuration options for `WorkspacePlugin`. */
-export interface WorkspacePluginOptions {
-  readonly store?: WorkspaceStore;
-}
-
-const DEFAULT_WORKSPACE_OPTIONS: WorkspacePluginOptions = {
-  store: undefined,
-};
-
-/** Plate plugin exposing document management and search over a `WorkspaceStore`. */
-export const WorkspacePlugin = definePlugin<WorkspacePluginOptions>({
-  build: () => [],
-  key: 'workspace',
-  options: DEFAULT_WORKSPACE_OPTIONS,
-});

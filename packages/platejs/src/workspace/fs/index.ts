@@ -14,6 +14,16 @@ export {
   isCloudSafeReceipt,
   verifyCloudSafeFile,
 } from './cloud-safe';
+export {
+  type CloudSafeDenialReason,
+  type CloudSafeEvaluation,
+  type CloudSafePolicy,
+  DEFAULT_CLOUD_SAFE_POLICY,
+  inspectDocumentMetaCloudSafe,
+  inspectFrontmatterCloudSafe,
+  parseStrictFrontmatter,
+  type StrictFrontmatterResult,
+} from './cloud-safe-policy';
 export { type VaultPath, isValidVaultPath, normalizeVaultPath } from './path';
 export { rebindDocumentIds } from './rebind';
 export type {
@@ -42,6 +52,7 @@ export type {
   WorkspaceBridgeConflictPolicy,
   WorkspaceBridgeConflictResolution,
   WorkspaceBridgeDeletePolicy,
+  WorkspaceBridgeDocuments,
   WorkspaceBridgeTarget,
   WorkspaceFilesystemBridge,
   WorkspaceFilesystemBridgeOptions,

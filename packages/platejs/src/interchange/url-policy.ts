@@ -60,7 +60,7 @@ export const hasAsciiControl = (raw: string): boolean => hasControl(raw);
  * (`avif`, `bmp`, `gif`, `ico`, `jpeg`, `jpg`, `png`, `webp`, `x-icon`).
  * Never allows `image/svg+xml`.
  */
-export const isSafeRasterDataImageUrl = (value: unknown): boolean =>
+const isSafeRasterDataImageUrl = (value: unknown): boolean =>
   typeof value === 'string' &&
   !hasAsciiControl(value) &&
   RASTER_DATA_URL.test(value);
@@ -407,26 +407,6 @@ export const parseInterchangeSrcset = (
     }
   }
   return candidates.length > 0 ? { candidates, ok: true } : { ok: false };
-};
-
-/** Validates and normalizes an HTML `srcset` attribute through `decideInterchangeUrl`. */
-export const sanitizeInterchangeSrcset = (
-  raw: string,
-  role: InterchangeUrlRole = 'image'
-): string | null => {
-  const parsed = parseInterchangeSrcset(raw);
-  if (!parsed.ok) return null;
-  const out: string[] = [];
-  for (const candidate of parsed.candidates) {
-    const decision = decideInterchangeUrl(role, candidate.url);
-    if (!decision.ok) return null;
-    out.push(
-      candidate.descriptor
-        ? `${decision.url} ${candidate.descriptor}`
-        : decision.url
-    );
-  }
-  return out.join(', ');
 };
 
 /**

@@ -71,7 +71,6 @@ export const BROWSER_CLIENT_DOMAINS = [
   'sync/client.ts',
   'sync/index.ts',
   'sync/link.ts',
-  'workspace/app',
   'test/browser-handle',
   'test/browser-handle.ts',
   'test/index.ts',
@@ -142,7 +141,7 @@ export const getDomain = (vnextRoot, absFile) => {
   if (CORE_LEAVES.has(rel.replace(/\.[jt]s$/, ''))) return 'core';
   // Model client adapters separately from the headless engines they compose.
   const adapter =
-    /^(?:workspace\/app|(?:workspace|authored|history|timeline|sync|database|pagination)\/react)(?=\/|$)/.exec(
+    /^(?:workspace|authored|history|timeline|sync|database|pagination)\/react(?=\/|$)/.exec(
       rel
     );
   return adapter?.[0] ?? rel.split('/')[0];

@@ -312,7 +312,7 @@ const DECISIONS: readonly BranchInboxDecision[] = [
 const createReview = () => createBranchReviewWorkspace(PLUGINS);
 
 export default function BranchReviewInboxDemo() {
-  const { branch, inboxProps, refresh, reset, round, workspace } =
+  const { branch, documents, inboxProps, refresh, reset, round } =
     useWorkspaceBranchInbox({
       create: createReview,
       createdSummaries: BRANCH_REVIEW_CREATED_SUMMARIES,
@@ -358,7 +358,7 @@ export default function BranchReviewInboxDemo() {
           onClick={() => {
             triggerBranchReviewDrift(
               activeDecisionId,
-              { branch, workspace },
+              { branch, documents },
               PLUGINS
             );
             refresh();

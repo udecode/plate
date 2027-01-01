@@ -12,6 +12,8 @@ export type { StrictFrontmatterScalar } from './frontmatter-scalar';
 
 const UTF8_DECODER_FATAL = new TextDecoder('utf-8', { fatal: true });
 const BOM = '\uFEFF';
+const NO_FIELDS: Readonly<Record<string, StrictFrontmatterScalar>> =
+  Object.freeze({});
 
 const malformed = (code: string, detail: string) => ({
   code,
@@ -315,7 +317,7 @@ export function parseFrontmatter(source: string | Uint8Array) {
   const rawBody = lines.slice(1, closeLineIndex).join('\n');
   if (rawBody.trim().length === 0) {
     return Object.freeze({
-      fields: Object.freeze({}),
+      fields: NO_FIELDS,
       format,
       raw: rawBody,
       status: 'valid',

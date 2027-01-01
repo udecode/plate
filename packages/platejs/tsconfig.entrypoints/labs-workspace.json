@@ -12,43 +12,42 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/labs-workspace.tsbuildinfo"
   },
   "exclude": [
+    "../src/workspace/branch-inbox/**/*",
+    "../src/workspace/document-tabs/**/*",
+    "../src/workspace/gitsync/**/*",
+    "../src/workspace/migrator/**/*",
+    "../src/workspace/query/**/*",
+    "../src/workspace/react/**/*",
+    "../src/workspace/server/**/*",
+    "../src/workspace/supertags/**/*",
+    "../src/workspace/blobs/**/*",
+    "../src/workspace/synced-block/**/*",
+    "../src/workspace/values/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/workspace/app/**/*"],
+  "include": ["../src/workspace/**/*"],
   "references": [
     {
       "path": "./core.json"
     },
     {
-      "path": "./edge-csv.json"
+      "path": "./doc-source.json"
+    },
+    {
+      "path": "./edge-crypto.json"
+    },
+    {
+      "path": "./labs-lens.json"
     },
     {
       "path": "./workspace-blobs.json"
     },
     {
-      "path": "./workspace-core.json"
-    },
-    {
-      "path": "./workspace-fs.json"
-    },
-    {
-      "path": "./workspace-history.json"
-    },
-    {
-      "path": "./workspace-local.json"
-    },
-    {
-      "path": "./workspace-multibuffer.json"
-    },
-    {
       "path": "./workspace-synced-block.json"
-    },
-    {
-      "path": "./workspace-transclusion.json"
     },
     {
       "path": "./workspace-values.json"

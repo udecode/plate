@@ -24,19 +24,10 @@
       "path": "./core.json"
     },
     {
+      "path": "./doc-source.json"
+    },
+    {
       "path": "./labs-workspace.json"
-    },
-    {
-      "path": "./react.json"
-    },
-    {
-      "path": "./workspace-core.json"
-    },
-    {
-      "path": "./workspace-multibuffer.json"
-    },
-    {
-      "path": "./workspace-transclusion.json"
     }
   ]
 }

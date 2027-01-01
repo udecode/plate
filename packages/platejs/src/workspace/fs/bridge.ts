@@ -1,6 +1,5 @@
-import type { DocumentJSON, Editor } from '../../core';
+import type { DocumentJSON } from '../../core';
 import { sha256Hex } from '../blobs';
-import type { Workspace } from '../client-types';
 import type { DocId } from '../types';
 import { cloneValue } from '../value-utils.internal';
 import { acquireFolderAuthorityLock, verifyCloudSafeFile } from './cloud-safe';
@@ -12,6 +11,7 @@ import type {
   FileReconcileResult,
   OpenWorkspaceFilesystemBridgeResult,
   TextSourceSpan,
+  WorkspaceBridgeDocuments,
   WorkspaceFilesystemBridge,
   WorkspaceFilesystemBridgeOptions,
 } from './types';
@@ -71,8 +71,8 @@ const conflictSiblingPath = (relPath: VaultPath, sha: string): VaultPath => {
 };
 
 /** Acquires folder authority and opens a bidirectional workspace filesystem bridge. */
-export async function openWorkspaceFilesystemBridge<TEditor = Editor>(
-  workspace: Workspace<TEditor>,
+export async function openWorkspaceFilesystemBridge(
+  documents: WorkspaceBridgeDocuments,
   options: WorkspaceFilesystemBridgeOptions
 ): Promise<OpenWorkspaceFilesystemBridgeResult> {
   const acquired = options.lock
@@ -203,7 +203,7 @@ export async function openWorkspaceFilesystemBridge<TEditor = Editor>(
     const { diskSha256 } = checked.receipt;
     const { text } = checked.receipt.value;
     const bytesRead = UTF8_ENCODER.encode(text).byteLength;
-    const liveDoc = existing ? await workspace.readDocument(docId) : null;
+    const liveDoc = existing ? await documents.readDocument(docId) : null;
     const liveDocHash = liveDoc ? hashDoc(liveDoc) : existing?.lastDocHash;
     const diskChanged = !existing || existing.lastDiskSha256 !== diskSha256;
     const crdtChanged = Boolean(
@@ -289,7 +289,7 @@ export async function openWorkspaceFilesystemBridge<TEditor = Editor>(
       const conflictPolicy = options.conflictPolicy ?? 'conflict-file';
       const conflictWinner = options.conflictWinner ?? 'crdt';
       if (conflictPolicy === 'disk-wins') {
-        await workspace.importCold(docId, finalDoc);
+        await documents.importCold(docId, finalDoc);
         saveDiskRecord();
         return {
           docId,
@@ -324,7 +324,7 @@ export async function openWorkspaceFilesystemBridge<TEditor = Editor>(
         const crdtBytes = UTF8_ENCODER.encode(serializedCrdt?.text ?? '');
         const conflictPath = conflictSiblingPath(relPath, sha256Hex(crdtBytes));
         await options.fs.writeFile(conflictPath, crdtBytes);
-        await workspace.importCold(docId, finalDoc);
+        await documents.importCold(docId, finalDoc);
         saveDiskRecord();
         return {
           conflictPath,
@@ -352,7 +352,7 @@ export async function openWorkspaceFilesystemBridge<TEditor = Editor>(
       };
     }
 
-    await workspace.importCold(docId, finalDoc);
+    await documents.importCold(docId, finalDoc);
     saveDiskRecord();
 
     return {
@@ -387,7 +387,7 @@ export async function openWorkspaceFilesystemBridge<TEditor = Editor>(
     flushDoc: async (docId) => {
       const rec = recordsByDocId.get(docId);
       const relPath = rec?.relPath ?? `${docId}.md`;
-      const currentDoc = await workspace.readDocument(docId);
+      const currentDoc = await documents.readDocument(docId);
       if (!currentDoc) {
         return {
           docId,

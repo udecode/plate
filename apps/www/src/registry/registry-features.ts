@@ -2072,10 +2072,14 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     description:
-      'Multi-doc agent WorkspaceBranch review inbox with live MultiBuffer excerpts, cross-doc workspace undo/redo, collapsible folder tree, write-set fences, DocumentDiff viewer, revision-pinned selective cohort merge, locked-clause-safe atomic workspace find/replace, and cross-doc comment triage.',
+      'Review inbox for an agent branch of several documents, with live editable excerpts, cross-document undo/redo, a collapsible folder tree, write-set fences, a DocumentDiff viewer, revision-pinned selective merge and rebase, find/replace that skips locked clauses, and cross-document comment triage.',
     files: [
       {
         path: 'components/editor/workspace-branch-inbox.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/workspace-branch-excerpts.ts',
         type: 'registry:component',
       },
     ],
@@ -2085,19 +2089,6 @@ export const registryFeatures: Registry['items'] = [
     },
     name: 'workspace-branch-inbox',
     title: 'Workspace Branch Inbox',
-    type: 'registry:component',
-  },
-  {
-    description:
-      'Zero-JS server renderer for WorkspaceBranch review inbox folder trees, write-set policy badges, and open cross-doc review comments.',
-    files: [],
-    meta: {
-      docs: [{ route: '/docs/diff', title: 'Diff' }],
-      examples: ['branch-review-inbox-demo'],
-    },
-    name: 'workspace-branch-inbox-static',
-    registryDependencies: ['@plate/workspace-branch-inbox'],
-    title: 'Workspace Branch Inbox Static',
     type: 'registry:component',
   },
   {

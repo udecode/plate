@@ -153,6 +153,7 @@ export const platejsEntrypointsAF = {
       [
         'core',
         'database/records',
+        'doc-source',
         'engine-kit',
         'exact-number',
         'history',
@@ -257,6 +258,9 @@ export const platejsEntrypointsAF = {
     )
   ),
   dom: client(directory('dom', ['core', 'kernel-view'], [])),
+  'doc-source': headless(
+    file('internal/doc-source', [], [], { edgeSafe: true, public: false })
+  ),
   'edge-cron': headless(
     privateDirectory('internal/edge-cron', [], [], { edgeSafe: true })
   ),

@@ -57,7 +57,7 @@
   "./labs/reference": "features/reference/index.ts",
   "./labs/smart-chip": "smart-chip/index.ts",
   "./labs/template": "template/index.ts",
-  "./labs/workspace": "workspace/app/index.ts",
+  "./labs/workspace": "workspace/index.ts",
   "./labs/workspace/branch-inbox": "workspace/branch-inbox/index.ts",
   "./labs/workspace/document-tabs": "workspace/document-tabs/index.ts",
   "./labs/workspace/gitsync": "workspace/gitsync/index.ts",

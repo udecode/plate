@@ -7,13 +7,8 @@ import {
   PlusIcon,
   SearchIcon,
 } from 'lucide-react';
-import { recordGet, recordPatch } from 'platejs';
-import {
-  createPlateDocProjection,
-  createWorkspace,
-  type DocId,
-  type WorkspaceDelta,
-} from 'platejs/labs/workspace';
+import { recordGet, recordPatch, valueOf } from 'platejs';
+import type { DocId } from 'platejs/labs/workspace';
 import { createWorkspaceQueryStore } from 'platejs/labs/workspace/query';
 import { createEditor, EditorRoot } from 'platejs/react';
 import * as React from 'react';
@@ -36,6 +31,7 @@ import {
   WORKSPACE_QUERY_GENERATED_COLUMNS,
 } from '@/registry/examples/values/workspace-query-value';
 import { VaultBridgeWorkbenchDemo } from '@/registry/examples/vault-bridge-workbench-demo';
+import { createOpenDocuments } from '@/registry/lib/open-documents';
 
 export type VaultBridgeTab = 'search' | 'vault';
 
@@ -75,21 +71,23 @@ const boot = async () => {
     generatedColumns: WORKSPACE_QUERY_GENERATED_COLUMNS,
     tokenizer: 'porter',
   });
-  const workspace = createWorkspace({
-    createEditor: ({ initialValue }) =>
-      createEditor({ initialValue, plugins: PLUGINS }),
-    projection: createPlateDocProjection(),
+  const documents = createOpenDocuments({
+    createEditor: ({ value }) =>
+      createEditor({ initialValue: value, plugins: PLUGINS }),
   });
-  for (const doc of WORKSPACE_QUERY_DOCS) {
-    workspace.create({
-      id: doc.id,
-      initialValue: doc.value,
-      summary: doc.summary,
-    });
+  for (const { id, summary, value } of WORKSPACE_QUERY_DOCS) {
+    documents.create({ id, summary, value });
   }
-  await store.rebuild(workspace);
-  const detach = store.attach(workspace, { reconcile: false });
-  return { detach, store, workspace };
+  await store.rebuild(documents);
+  const detach = documents.subscribe((id) => {
+    const summary = documents.list().find((doc) => doc.id === id);
+    const editor = documents.editor(id);
+    if (!summary || !editor) return;
+    void store.ingest({
+      docs: [{ document: valueOf(editor), recordSync: true, summary }],
+    });
+  });
+  return { detach, documents, store };
 };
 
 type Runtime = Awaited<ReturnType<typeof boot>>;
@@ -104,7 +102,7 @@ type DeliverableRow = Readonly<{
 }>;
 
 const readDeliverables = (runtime: Runtime, docId: DocId): DeliverableRow[] => {
-  const editor = runtime.workspace.doc(docId).editor();
+  const editor = runtime.documents.editor(docId);
   const seed = WORKSPACE_QUERY_DOCS.find((doc) => doc.id === docId);
   return (seed?.deliverableIds ?? []).flatMap((id) => {
     const data = editor
@@ -124,23 +122,6 @@ const readDeliverables = (runtime: Runtime, docId: DocId): DeliverableRow[] => {
   });
 };
 
-const describeDelta = (delta: WorkspaceDelta) => {
-  let ops = 0;
-  let body = false;
-  for (const entry of delta.entries) {
-    if (entry.kind !== 'upsert') continue;
-    body ||= entry.bodyChanged;
-    if (entry.recordDelta.kind !== 'ops') continue;
-    for (const set of Object.values(entry.recordDelta.ops)) {
-      ops += Object.keys(set).length;
-    }
-  }
-  const parts = [`${delta.entries.length} doc`];
-  if (body) parts.push('FTS5 text');
-  if (ops) parts.push(`${ops} record op`);
-  return { label: parts.join(' · '), seq: delta.deltaSeq };
-};
-
 const nextStatus = (status: string) =>
   DELIVERABLE_STATUSES[
     (DELIVERABLE_STATUSES.indexOf(status) + 1) % DELIVERABLE_STATUSES.length
@@ -150,7 +131,7 @@ function WorkspaceQueryPanel() {
   const [runtime, setRuntime] = React.useState<Runtime>();
   const [activeId, setActiveId] = React.useState(WORKSPACE_QUERY_DOCS[0].id);
   const [deliverables, setDeliverables] = React.useState<DeliverableRow[]>([]);
-  const [delta, setDelta] = React.useState<ReturnType<typeof describeDelta>>();
+  const [deltaCount, setDeltaCount] = React.useState(0);
 
   React.useEffect(() => {
     let active = true;
@@ -162,23 +143,23 @@ function WorkspaceQueryPanel() {
     });
     return () => {
       active = false;
-      void ready.then(async ({ detach, store, workspace }) => {
+      void ready.then(async ({ detach, documents, store }) => {
         detach();
         await store.close();
-        workspace.destroy();
+        documents.destroy();
       });
     };
   }, []);
 
   React.useEffect(() => {
     if (!runtime) return undefined;
-    return runtime.workspace.subscribeDeltas((next) => {
-      setDelta(describeDelta(next));
+    return runtime.documents.subscribe(() => {
+      setDeltaCount((count) => count + 1);
       setDeliverables(readDeliverables(runtime, activeId));
     });
   }, [runtime, activeId]);
 
-  const editor = runtime?.workspace.doc(activeId).editor();
+  const editor = runtime?.documents.editor(activeId);
   const activeDoc = WORKSPACE_QUERY_DOCS.find((doc) => doc.id === activeId);
 
   const selectDoc = (docId: DocId) => {
@@ -204,18 +185,18 @@ function WorkspaceQueryPanel() {
         <span
           className={cn(
             'ms-auto inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 font-mono text-[11px] tabular-nums',
-            delta
+            deltaCount
               ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
               : 'bg-muted text-muted-foreground'
           )}
           data-slot="workspace-delta"
-          data-state={delta ? 'live' : 'idle'}
-          key={delta?.seq}
+          data-state={deltaCount ? 'live' : 'idle'}
+          key={deltaCount}
           title="Last workspace delta streamed into SQLite"
         >
           <DiffIcon className="size-3.5" />
-          {delta
-            ? `O(Δ) #${delta.seq} · ${delta.label}`
+          {deltaCount
+            ? `O(Δ) #${deltaCount} · 1 doc · FTS5 text`
             : 'O(Δ) · type to stream'}
         </span>
       </header>
@@ -229,7 +210,7 @@ function WorkspaceQueryPanel() {
             formatMetric={(_metric, value) =>
               typeof value === 'number' ? formatBudget(value) : '–'
             }
-            onRebuild={() => runtime.store.rebuild(runtime.workspace)}
+            onRebuild={() => runtime.store.rebuild(runtime.documents)}
             onSelectDoc={selectDoc}
             pageSize={4}
             recordAggregate={WORKSPACE_QUERY_AGGREGATE}

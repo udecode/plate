@@ -2,7 +2,6 @@ import type {
   SensitivityLabel,
   SensitivityLattice,
 } from '../../lens/sensitivity';
-import type { Workspace } from '../client';
 import { type DocId, parseDocId } from '../types';
 import { segmentCjkForFts, stripSnippetSentinels } from './full-text';
 import {
@@ -18,6 +17,7 @@ import type {
   SqliteValue,
   WorkspaceQueryIngestBatch,
   WorkspaceQueryIngestDoc,
+  WorkspaceQuerySource,
 } from './types';
 
 export interface QueryStoreIngestContext {
@@ -305,19 +305,18 @@ export async function ingestBatch(
   return { changedDocIds: touched, ran: true };
 }
 
-export async function rebuildStore<TEditor>(
+export async function rebuildStore(
   ctx: QueryStoreIngestContext,
   initialize: () => Promise<unknown>,
-  source: Workspace<TEditor> | readonly WorkspaceQueryIngestDoc[]
+  source: WorkspaceQuerySource | readonly WorkspaceQueryIngestDoc[]
 ): Promise<void> {
   await initialize();
   const docs: WorkspaceQueryIngestDoc[] = [];
-  if (Array.isArray(source)) {
+  if (!('list' in source)) {
     docs.push(...source);
   } else {
-    const workspace = source as Workspace<TEditor>;
-    for (const summary of workspace.list()) {
-      const document = await workspace.readDocument(summary.id);
+    for (const summary of source.list()) {
+      const document = await source.readDocument(summary.id);
       docs.push({
         summary,
         ...(document ? { document, recordSync: true } : {}),
