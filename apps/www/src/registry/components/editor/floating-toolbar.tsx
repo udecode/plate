@@ -23,6 +23,7 @@ import { Toolbar } from '@/registry/components/editor/toolbar';
 import {
   KeyboardToolbarContext,
   KeyboardToolbarMenuSideContext,
+  readSelectionEndRect,
   resolveOverlayPortalContainer,
   softKeyboardUp,
   useCoarsePointer,
@@ -175,7 +176,8 @@ function findVerticalScrollContainer(
 
 const KEYBOARD_TOOLBAR_INSET_X = 8;
 const KEYBOARD_TOOLBAR_FLOAT_GAP = 8;
-const KEYBOARD_TOOLBAR_CARET_REVEAL_GAP = 10;
+const KEYBOARD_TOOLBAR_NODE_FLOAT_GAP = 56;
+const KEYBOARD_TOOLBAR_CARET_REVEAL_GAP = 24;
 const KEYBOARD_TOOLBAR_MIN_BOUND_WIDTH = 200;
 const KEYBOARD_TOOLBAR_SHORT_VIEWPORT_HEIGHT = 320;
 const KEYBOARD_TOOLBAR_MIN_UPWARD_MENU_SPACE = 120;
@@ -197,13 +199,6 @@ function findKeyboardToolbarCanvas(el: HTMLElement | null): HTMLElement | null {
   return el.closest<HTMLElement>('[data-slot="editor-container"]') ?? el;
 }
 
-function isNonZeroRect(rect: DOMRect | undefined | null): rect is DOMRect {
-  return Boolean(
-    rect &&
-    (rect.height > 0 || rect.width > 0 || rect.top !== 0 || rect.bottom !== 0)
-  );
-}
-
 function readViewportBottom(view: Window | null) {
   if (!view) return 0;
 
@@ -217,7 +212,8 @@ function readViewportBottom(view: Window | null) {
 function readKeyboardToolbarBounds(
   view: Window | null,
   canvas: HTMLElement | null,
-  bar: HTMLElement | null
+  bar: HTMLElement | null,
+  hasNodeSelection = false
 ): KeyboardToolbarBounds {
   if (!view) {
     return {
@@ -272,10 +268,12 @@ function readKeyboardToolbarBounds(
   const measuredBarHeight = bar?.getBoundingClientRect().height ?? 0;
   const barHeight =
     measuredBarHeight > 0 ? measuredBarHeight : shortViewport ? 42 : 46;
-  const top = Math.max(
-    0,
-    Math.round(viewportBottom - KEYBOARD_TOOLBAR_FLOAT_GAP)
-  );
+  const keyboardOpen = softKeyboardUp(view.document);
+  const bottomGap =
+    !keyboardOpen && hasNodeSelection
+      ? KEYBOARD_TOOLBAR_NODE_FLOAT_GAP
+      : KEYBOARD_TOOLBAR_FLOAT_GAP;
+  const top = Math.max(0, Math.round(viewportBottom - bottomGap));
   const spaceAbove = Math.max(0, top - barHeight - viewportTop);
   const spaceBelow = Math.max(0, viewportBottom - top);
   const menuSide: 'bottom' | 'top' =
@@ -289,7 +287,7 @@ function readKeyboardToolbarBounds(
   return {
     insetLeft,
     insetRight,
-    keyboardOpen: softKeyboardUp(view.document),
+    keyboardOpen,
     maxWidth: Math.max(
       0,
       Math.round(boundRight - boundLeft - KEYBOARD_TOOLBAR_INSET_X * 2)
@@ -385,7 +383,7 @@ function KeyboardToolbar({
       hasDomSelection);
   const canvas = findKeyboardToolbarCanvas(editableElement);
   const [bounds, setBounds] = React.useState<KeyboardToolbarBounds>(() =>
-    readKeyboardToolbarBounds(ownerView, canvas, null)
+    readKeyboardToolbarBounds(ownerView, canvas, null, hasNodeSelection)
   );
 
   useIsomorphicLayoutEffect(() => {
@@ -405,7 +403,12 @@ function KeyboardToolbar({
     };
 
     const syncBounds = () => {
-      const next = readKeyboardToolbarBounds(ownerView, canvas, barRef.current);
+      const next = readKeyboardToolbarBounds(
+        ownerView,
+        canvas,
+        barRef.current,
+        hasNodeSelection
+      );
 
       setBounds((prev) =>
         sameKeyboardToolbarBounds(prev, next) ? prev : next
@@ -456,7 +459,7 @@ function KeyboardToolbar({
       observer?.disconnect();
       unwatchViewport?.();
     };
-  }, [canvas, open, ownerDoc, ownerView]);
+  }, [canvas, hasNodeSelection, open, ownerDoc, ownerView]);
 
   React.useEffect(() => {
     const bar = barRef.current;
@@ -554,20 +557,7 @@ function KeyboardToolbar({
         void scrollEditorIntoView(editor, focus);
       }
 
-      const readSelectionEndRect = () => {
-        if (!domRange || !targetEditable?.contains(domRange.endContainer)) {
-          return null;
-        }
-
-        const rects = [...domRange.getClientRects()].filter(isNonZeroRect);
-
-        if (rects.length > 0) {
-          return domRange.collapsed ? rects[0] : (rects.at(-1) ?? rects[0]);
-        }
-
-        return domRange.getBoundingClientRect();
-      };
-      const caretRect = readSelectionEndRect();
+      const caretRect = readSelectionEndRect(domRange, targetEditable);
       const clientToFixedOffset = Math.max(
         0,
         viewport.offsetTop - Math.max(0, viewport.pageTop - view.scrollY)
@@ -591,7 +581,7 @@ function KeyboardToolbar({
 
         if (scrollContainer) {
           scrollContainer.scrollBy(0, delta);
-          const nextCaretRect = readSelectionEndRect();
+          const nextCaretRect = readSelectionEndRect(domRange, targetEditable);
 
           if (
             nextCaretRect &&

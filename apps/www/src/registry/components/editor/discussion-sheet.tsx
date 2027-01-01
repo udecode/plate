@@ -176,14 +176,21 @@ export function DiscussionSheet({
 }
 
 export function useNarrowScreen(host: HTMLElement) {
-  const media =
-    host.ownerDocument.defaultView?.matchMedia('(max-width: 639px)');
+  const view = host.ownerDocument.defaultView;
+  const phone = view?.matchMedia('(max-width: 639px)');
+  const coarseTablet = view?.matchMedia(
+    '(pointer: coarse) and (max-width: 1024px)'
+  );
   return React.useSyncExternalStore(
     (cb) => {
-      media?.addEventListener('change', cb);
-      return () => media?.removeEventListener('change', cb);
+      phone?.addEventListener('change', cb);
+      coarseTablet?.addEventListener('change', cb);
+      return () => {
+        phone?.removeEventListener('change', cb);
+        coarseTablet?.removeEventListener('change', cb);
+      };
     },
-    () => media?.matches ?? false,
+    () => Boolean(phone?.matches || coarseTablet?.matches),
     () => false
   );
 }

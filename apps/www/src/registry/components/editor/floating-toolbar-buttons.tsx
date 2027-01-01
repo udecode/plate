@@ -80,7 +80,9 @@ import {
 } from '@/registry/components/editor/toolbar';
 import {
   useCoarsePointer,
+  useHorizontalTouchSwipeScroll,
   useKeyboardToolbarMenuSide,
+  useYieldFloatingToolbar,
 } from '@/registry/components/editor/toolbar-overlay';
 import { useHorizontalScrollFades } from '@/registry/hooks/use-horizontal-scroll-fades';
 import { useIsEditorPreviewMode } from '@/registry/lib/editor-facets';
@@ -184,6 +186,8 @@ function MenuButton({
   children,
   label,
   menu,
+  restoreFocus = true,
+  yieldDesktop = false,
 }: {
   button: Partial<React.ComponentProps<typeof ToolbarButton>>;
   children: React.ReactNode;
@@ -191,9 +195,13 @@ function MenuButton({
   menu: Partial<React.ComponentProps<typeof DropdownMenuContent>> & {
     'data-slot'?: string;
   };
+  restoreFocus?: boolean;
+  yieldDesktop?: boolean;
 }) {
   const editor = useEditor();
   const [open, setOpen] = React.useState(false);
+
+  useYieldFloatingToolbar(yieldDesktop && open, { mode: 'desktop' });
 
   return (
     <DropdownMenu modal={false} open={open} onOpenChange={setOpen}>
@@ -210,7 +218,7 @@ function MenuButton({
         sideOffset={6}
         onFinalFocus={(event) => {
           event.preventDefault();
-          focusEditor(editor);
+          if (restoreFocus) focusEditor(editor);
         }}
         {...menu}
         className={cn(
@@ -488,6 +496,7 @@ function MobileKeyboardToolbarButtons() {
   const [scrollElement, setScrollElement] =
     React.useState<HTMLDivElement | null>(null);
   const scrollFades = useHorizontalScrollFades(scrollElement);
+  useHorizontalTouchSwipeScroll(scrollElement);
   const mode = useEditorSelector(readMobileMode, { dependsOn: 'selection' });
   const enabled = useEditorSelector(readBarCommands, {
     dependsOn: ['document', 'selection'],
@@ -546,6 +555,8 @@ function MobileKeyboardToolbarButtons() {
         isDropdown: true,
       }}
       label="More"
+      restoreFocus={!isNode}
+      yieldDesktop
       menu={{
         className:
           'max-h-[min(var(--available-height,320px),var(--keyboard-toolbar-menu-max-height,50dvh))] min-w-[210px] flex-col overflow-y-auto',

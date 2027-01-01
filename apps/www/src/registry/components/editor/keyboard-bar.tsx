@@ -348,3 +348,131 @@ export function useToolbarTouchDismiss(
     [hostRef, open, toolbar]
   );
 }
+
+const isNonZeroRect = (rect: DOMRect | undefined | null): rect is DOMRect =>
+  Boolean(
+    rect &&
+    (rect.height > 0 || rect.width > 0 || rect.top !== 0 || rect.bottom !== 0)
+  );
+
+/** Resolves the active caret/selection end rect, falling back to the containing block on empty lines. */
+export function readSelectionEndRect(
+  domRange: Range | null,
+  targetEditable: HTMLElement | null
+): DOMRect | null {
+  if (!domRange || !targetEditable?.contains(domRange.endContainer)) {
+    return null;
+  }
+
+  const rects = [...domRange.getClientRects()].filter(isNonZeroRect);
+  if (rects.length > 0) {
+    return domRange.collapsed ? rects[0] : (rects.at(-1) ?? rects[0]);
+  }
+
+  const rangeRect = domRange.getBoundingClientRect();
+  if (isNonZeroRect(rangeRect)) return rangeRect;
+
+  const container =
+    domRange.endContainer.nodeType === 1
+      ? (domRange.endContainer as Element)
+      : domRange.endContainer.parentElement;
+  const block =
+    container?.closest?.('[data-editor-node="element"]') ?? container;
+  if (!block || !targetEditable.contains(block)) return null;
+
+  const blockRect = block.getBoundingClientRect();
+  return isNonZeroRect(blockRect) ? blockRect : null;
+}
+
+const TOUCH_PAN_LOCK_PX = 4;
+
+/** Drives horizontal touch scrolling inside mobile toolbars so the first swipe never chains into page scroll. */
+export function useHorizontalTouchSwipeScroll(
+  scrollElement: HTMLElement | null
+) {
+  React.useEffect(() => {
+    if (!scrollElement) return undefined;
+
+    let touchId: number | null = null;
+    let startX = 0;
+    let startY = 0;
+    let startScrollLeft = 0;
+    let swiped = false;
+    let suppressClickUntil = 0;
+
+    const findTouch = (list: TouchList): Touch | null => {
+      if (touchId === null) return null;
+      for (const touch of Array.from(list)) {
+        if (touch.identifier === touchId) return touch;
+      }
+      return null;
+    };
+
+    const onTouchStart = (event: TouchEvent) => {
+      if (event.touches.length !== 1) {
+        touchId = null;
+        return;
+      }
+      const touch = event.touches[0];
+      touchId = touch.identifier;
+      startX = touch.clientX;
+      startY = touch.clientY;
+      startScrollLeft = scrollElement.scrollLeft;
+      swiped = false;
+    };
+
+    const onTouchMove = (event: TouchEvent) => {
+      const touch = findTouch(event.touches);
+      if (!touch) return;
+      const dx = touch.clientX - startX;
+      const dy = touch.clientY - startY;
+      if (!swiped && Math.hypot(dx, dy) <= TOUCH_PAN_LOCK_PX) return;
+      swiped = true;
+      if (event.cancelable) event.preventDefault();
+      if (scrollElement.scrollWidth > scrollElement.clientWidth + 1) {
+        const maxLeft = scrollElement.scrollWidth - scrollElement.clientWidth;
+        scrollElement.scrollLeft = Math.max(
+          0,
+          Math.min(maxLeft, startScrollLeft - dx)
+        );
+      }
+    };
+
+    const onTouchEnd = (event: TouchEvent) => {
+      if (!findTouch(event.changedTouches)) return;
+      if (swiped) suppressClickUntil = Date.now() + 250;
+      touchId = null;
+      swiped = false;
+    };
+
+    const onClickCapture = (event: MouseEvent) => {
+      if (Date.now() < suppressClickUntil) {
+        event.preventDefault();
+        event.stopPropagation();
+        suppressClickUntil = 0;
+      }
+    };
+
+    scrollElement.addEventListener('touchstart', onTouchStart, {
+      passive: true,
+    });
+    scrollElement.addEventListener('touchmove', onTouchMove, {
+      passive: false,
+    });
+    scrollElement.addEventListener('touchend', onTouchEnd, { passive: true });
+    scrollElement.addEventListener('touchcancel', onTouchEnd, {
+      passive: true,
+    });
+    scrollElement.addEventListener('click', onClickCapture, { capture: true });
+
+    return () => {
+      scrollElement.removeEventListener('touchstart', onTouchStart);
+      scrollElement.removeEventListener('touchmove', onTouchMove);
+      scrollElement.removeEventListener('touchend', onTouchEnd);
+      scrollElement.removeEventListener('touchcancel', onTouchEnd);
+      scrollElement.removeEventListener('click', onClickCapture, {
+        capture: true,
+      });
+    };
+  }, [scrollElement]);
+}

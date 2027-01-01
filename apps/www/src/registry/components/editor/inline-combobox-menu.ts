@@ -211,10 +211,27 @@ function createTriggerAnchor(
     getBoundingClientRect: () => {
       if (!live.match) return null;
       const { from, root, to } = ends(live.match.range);
-      const now =
-        // A caret still has a box where its block has none, so the character goes first.
+      // A caret still has a box where its block has none, so the character goes first.
+      const triggerRect =
         resolveRangeRect(editor, span(from, Math.min(from + 1, to), root)) ??
         resolveRangeRect(editor, span(from, from, root));
+      const endRect =
+        to > from
+          ? (resolveRangeRect(editor, span(Math.max(from, to - 1), to, root)) ??
+            resolveRangeRect(editor, span(to, to, root)))
+          : null;
+      const now =
+        triggerRect && endRect && endRect.bottom > triggerRect.bottom + 2
+          ? DOMRectReadOnly.fromRect({
+              height: endRect.bottom - triggerRect.top,
+              width: Math.max(
+                triggerRect.width,
+                endRect.right - triggerRect.left
+              ),
+              x: triggerRect.left,
+              y: triggerRect.top,
+            })
+          : (triggerRect ?? endRect);
       if (now && (now.height || now.width || now.top || now.left)) last = now;
 
       return last;
