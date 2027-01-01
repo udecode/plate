@@ -19,9 +19,6 @@
     ],
     "apps/www/src/registry/components/editor/deck-presenter.tsx": [
       "stageContainerRef.current?.getBoundingClientRect();"
-    ],
-    "packages/platejs/src/features/table/react/surface/pointer.ts": [
-      "const rect = candidate.getBoundingClientRect();"
     ]
   },
   "plate/no-hookless-use-function": {},

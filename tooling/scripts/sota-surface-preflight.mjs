@@ -6,7 +6,7 @@
  *   2. Zero stray `radix-ui` / `@radix-ui/*` imports inside template `ui-sdk` registries.
  *   3. Editor registry source composes with `render` (no `asChild`) and reaches UI vendors
  *      (`@ui-sdk/*`, `@base-ui/*`, `radix-ui`) only through `registry/bases/*`.
- *   4. Zero `MutationObserver` in the overlay, combobox and find modules, and zero
+ *   4. Zero `MutationObserver` in the overlay, combobox, find and table modules, and zero
  *      `platejs/authored` in them and the command surfaces.
  *   5. Real esbuild (`splitting: false`, browser ESM, min+gzip, external React) caps and
  *      forbidden-module closures for `editor-basic` and `editor-markdown`.
@@ -59,6 +59,8 @@ const OVERLAY_MODULES = [
   'inline-combobox.tsx',
   'keyboard-bar.tsx',
   'overlay-host.tsx',
+  'table-menus.tsx',
+  'table.tsx',
   'toolbar-group.tsx',
   'toolbar-overlay.tsx',
 ];

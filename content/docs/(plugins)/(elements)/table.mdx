@@ -387,25 +387,69 @@ Sizing updates accept `at?: TableNodeTarget`. Inside an `editor.update` callback
 
 ## Hooks
 
-### `useTableControls`
+### `useTableSurface`
 
-Import `useTableControls` from `platejs/table/react` to drive custom table chrome without copying geometry or pointer logic. Pass `{ element, tableRef, wrapperRef, onResize, onResizeEnd, onResizeStart?, controlColumnWidth?, deferColumnResize?, isAxisLocked?, onColumnHandleClick? }`.
+Draw your own row and column controls with `useTableSurface`. Call it without arguments in a component of the `afterEditable` slot. It gives the controls of one table at a time: the table under the pointer, or else the one with the selection.
 
-The hook returns ref-carrying prop getters (`wrapperProps`, `overlayProps`, `columnResizeProps`, `rowResizeProps`, `columnHandleContainerProps`, `columnHandleProps`, `dragIndicatorProps`, `hoverIndicatorProps`, `getExtendBarProps`, `getInsertButtonProps`), `extendAxis`, live `extendPreview`, `resolveAxisIndex`, and column target helpers. It measures rendered DOM column widths on fluid tables before the first resize drag, auto-fits a column on `columnResizeProps` double-click using offscreen unwrapped width measurement, positions hover `+` insert buttons between rows and columns, supports 6 px touch edge hit-testing, anchors column drags by `NodeKey`, and defaults `isAxisLocked` to `LockPlugin` when installed while allowing a custom override.
+```tsx
+import { useTableSurface } from 'platejs/table/react';
 
-### `useTableActiveOverlay` and `useTableSurface`
+function ColumnResizer() {
+  const { active, controls, resize } = useTableSurface();
 
-Import `useHasTables`, `useTableActiveOverlay`, `bindPassiveTableElement`, `schedulePassiveTableSync`, and `useTableSurface` from `platejs/table/react` to drive zero-hook passive `TableElement` renderers with one editor-level overlay. Call `bindPassiveTableElement(editor, element, tableEl)` from the `<table>` ref and `schedulePassiveTableSync(editor)` from `TableElement.domSpec`. Gate mounting on `useHasTables()`, read the active/hovered target and `<colgroup>` synchronization from `useTableActiveOverlay()`, and wire resize previews, pagination slices, row-handle hover positioning, and lock-aware row/column menu state and actions with `useTableSurface`.
+  if (!active || !resize.column) return null;
 
-### `useTableToolbarState`, `useTableFloatingToolbar`, and `useTableSplitCell`
+  return <div {...controls.column.resize} style={resize.column} />;
+}
+```
 
-Import `useTableToolbarDismissal`, `useTableFloatingToolbar`, `useTableToolbarState`, and `useTableSplitCell` from `platejs/table/react` to drive floating and fixed table toolbars without duplicating selection, lock, or stepper logic. `useTableToolbarDismissal` and `useTableFloatingToolbar` manage outside-click dismissal, keyboard re-entry, immediate single-cell teardown on multi-cell expansion, and the expanded-selection delay. `useTableToolbarState` derives lock-aware merge, unmerge, split, sort, border, row/column, RTL, and clipboard copy helpers in one selector. `useTableSplitCell` manages preset and bounded custom row/column split steppers.
+Render the controls inside `active.wrapperEl`, because their styles are relative to it. The copied `TableActiveOverlay` does this with a portal.
 
-### `useTableResize`
+| Value | Purpose |
+| --- | --- |
+| `active`, `selected` | The table that shows its controls and the one that shows its toolbar, each `{ key, tableEl, wrapperEl }` or `null`. |
+| `controls` | Props to spread: `overlay` for the element around the controls, and `extend`, `handle`, `insert`, and `resize` for each of `row` and `column`. |
+| `resize`, `insert`, `handle` | Where each control is, by axis. `null` means that the control is hidden. `handle` holds `isSelected`, `key`, and `style`. |
+| `line`, `extend`, `cursor`, `setGuide` | Feedback for a drag: where the rows or columns land, how many are added, the cursor, and the ref of the line that follows a column resize. |
+| `menu`, `closeMenu`, `moveBand`, `sort` | The open row or column menu and its actions. |
+| `isLocked`, `locks` | What `LockPlugin` keeps from edits in the active table. |
+| `cellCount` | The number of selected cells. |
+| `mounted` | The view that the controls belong to. |
 
-Import from `platejs/table/react` and call `useTableResize({ element, tableRef, containerRef?, onResize, onResizeEnd })`. The returned function accepts a pointer event and `TableResizeHandle` (`{ colIndex }` or `{ rowIndex }`). Row handles measure the starting height from the table DOM; unresized fluid tables measure column widths from the table DOM on drag start; horizontal drags negate delta automatically in RTL tables.
+Each `PlateView` controls only the tables that it draws. Read-only views and previews of suggested changes have no `active` table.
 
-Render `onResize` previews locally and clear overrides in `onResizeEnd`. Primary pointer release commits once. Cancellation, window blur, read-only changes, table replacement, and unmount discard the gesture.
+A drag edits the document once, when the pointer lets go. Escape, a lost window focus, or an edit that changes the rows or columns cancels it.
+
+Call `bindPassiveTableElement(editor, element, tableEl)` in the `ref` of the `<table>` of your own table component. It applies the column widths and lets `useTableSurface` find the table.
+
+### `useTableToolbarState` and `useTableFloatingToolbar`
+
+`useTableToolbarState` tells a toolbar what it can do with the table around the selection. Its `can*` values cover the selection, the locks, and read-only views.
+
+```tsx
+import { useEditor } from 'platejs/react';
+import { tableMerge } from 'platejs/table';
+import { useTableToolbarState } from 'platejs/table/react';
+
+function MergeCellsButton() {
+  const editor = useEditor();
+  const { canMerge } = useTableToolbarState();
+
+  return (
+    <button
+      disabled={!canMerge}
+      onClick={() => tableMerge(editor)}
+      type="button"
+    >
+      Merge cells
+    </button>
+  );
+}
+```
+
+Pass `{ tableNodeKey, singleCell }` to name a table and to choose the buttons of one cell or of several. The hook also returns `copy('csv' | 'markdown')`, which writes the table to the clipboard.
+
+`useTableFloatingToolbar(table, cellCount)` takes `selected` and `cellCount` from `useTableSurface`. It returns `isOpen`, `showContent`, `singleCell`, and `dismiss`. A toolbar for several cells opens after 150 ms, and a dismissed toolbar opens again with the next press in the table.
 
 ## Exports
 

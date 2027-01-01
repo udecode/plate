@@ -1,6 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
+import { Portal } from 'radix-ui';
 import * as React from 'react';
 
 import {
@@ -25,6 +26,7 @@ import {
   MenuRootContext,
   outsideFinalFocus,
   type PopupContainer,
+  useMenuPortalContainer,
   useMenuRoot,
   useMenuTriggerDisabled,
 } from '@/registry/components/editor/menu-close-focus';
@@ -183,7 +185,7 @@ export function DropdownMenuContent({
   children,
   className,
   collisionPadding = 8,
-  container: _container,
+  container,
   onFinalFocus,
   onFocusCapture,
   onMouseDown,
@@ -205,6 +207,10 @@ export function DropdownMenuContent({
   sideOffset?: number;
 }) {
   const root = React.useContext(MenuRootContext);
+  const resolvedContainer = useMenuPortalContainer(
+    container,
+    root?.focusTriggerRef.current ?? root?.toolbar
+  );
   const setOpen = React.useContext(SetOpenContext);
   const isKeyboardToolbar = useIsKeyboardToolbar();
   const keyboardMenuSide = useKeyboardToolbarMenuSide();
@@ -243,87 +249,89 @@ export function DropdownMenuContent({
 
   return (
     <FinalFocusContext.Provider value={finalFocusRef}>
-      <RadixDropdownMenuContent
-        data-editor-keep-selection-visible={root?.toolbar ? '' : undefined}
-        {...props}
-        ref={composedRef}
-        avoidCollisions={avoidCollisions}
-        // shadcn styles size the menu to its trigger and clip the rest; editor menus size to their items.
-        className={cn(
-          'w-auto data-[state=closed]:animate-none!',
-          isKeyboardToolbar &&
-            'max-h-[min(var(--radix-dropdown-menu-content-available-height,320px),var(--keyboard-toolbar-menu-max-height,50dvh))]',
-          className
-        )}
-        collisionPadding={resolvedCollisionPadding}
-        data-no-flip={lockSide ? '' : undefined}
-        side={resolvedSide}
-        onEscapeKeyDown={() => {
-          finalFocusRef.current = undefined;
-        }}
-        onFocusCapture={(event) => {
-          // Radix focuses a submenu trigger on its click.
-          handleMenuKeepEditorFocusCapture(root, event, onFocusCapture);
-        }}
-        onMouseDown={(event) => {
-          handleMenuKeepEditorFocusMouseDown(root, event, onMouseDown);
-        }}
-        onOpenAutoFocus={(event) => {
-          if (root?.keepEditorFocus) {
+      <Portal.Provider container={resolvedContainer}>
+        <RadixDropdownMenuContent
+          data-editor-keep-selection-visible={root?.toolbar ? '' : undefined}
+          {...props}
+          ref={composedRef}
+          avoidCollisions={avoidCollisions}
+          // shadcn styles size the menu to its trigger and clip the rest; editor menus size to their items.
+          className={cn(
+            'w-auto data-[state=closed]:animate-none!',
+            isKeyboardToolbar &&
+              'max-h-[min(var(--radix-dropdown-menu-content-available-height,320px),var(--keyboard-toolbar-menu-max-height,50dvh))]',
+            className
+          )}
+          collisionPadding={resolvedCollisionPadding}
+          data-no-flip={lockSide ? '' : undefined}
+          side={resolvedSide}
+          onEscapeKeyDown={() => {
+            finalFocusRef.current = undefined;
+          }}
+          onFocusCapture={(event) => {
+            // Radix focuses a submenu trigger on its click.
+            handleMenuKeepEditorFocusCapture(root, event, onFocusCapture);
+          }}
+          onMouseDown={(event) => {
+            handleMenuKeepEditorFocusMouseDown(root, event, onMouseDown);
+          }}
+          onOpenAutoFocus={(event) => {
+            if (root?.keepEditorFocus) {
+              event.preventDefault();
+
+              return;
+            }
+            onOpenAutoFocus?.(event);
+            if (event.defaultPrevented) return;
+
+            // Keep scrolled editor containers from jumping to top on open auto-focus.
             event.preventDefault();
+            const content = contentRef.current;
+            const autoFocusTarget =
+              content?.querySelector<HTMLElement>(
+                '[data-slot="block-menu-search"] input'
+              ) ?? content;
+            autoFocusTarget?.focus({ preventScroll: true });
+          }}
+          onInteractOutside={(event) => {
+            // Radix closes on any focus outside the menu.
+            if (
+              root?.keepEditorFocus &&
+              isFocusEvent(event.detail.originalEvent)
+            ) {
+              event.preventDefault();
 
-            return;
-          }
-          onOpenAutoFocus?.(event);
-          if (event.defaultPrevented) return;
+              return;
+            }
+            // @radix-ui/react-dismissable-layer@1.1.13 fires onInteractOutside
+            // synchronously on touch pointerdown, so defer toolbar touch presses
+            // until the gesture resolves as a tap or a horizontal swipe.
+            if (deferToolbarTouch(event.detail.originalEvent)) {
+              event.preventDefault();
 
-          // Keep scrolled editor containers from jumping to top on open auto-focus.
-          event.preventDefault();
-          const content = contentRef.current;
-          const autoFocusTarget =
-            content?.querySelector<HTMLElement>(
-              '[data-slot="block-menu-search"] input'
-            ) ?? content;
-          autoFocusTarget?.focus({ preventScroll: true });
-        }}
-        onInteractOutside={(event) => {
-          // Radix closes on any focus outside the menu.
-          if (
-            root?.keepEditorFocus &&
-            isFocusEvent(event.detail.originalEvent)
-          ) {
-            event.preventDefault();
-
-            return;
-          }
-          // @radix-ui/react-dismissable-layer@1.1.13 fires onInteractOutside
-          // synchronously on touch pointerdown, so defer toolbar touch presses
-          // until the gesture resolves as a tap or a horizontal swipe.
-          if (deferToolbarTouch(event.detail.originalEvent)) {
-            event.preventDefault();
-
-            return;
-          }
-          if (root && !event.defaultPrevented) {
-            finalFocusRef.current = outsideFinalFocus(
-              event.detail.originalEvent,
-              root
-            );
-          }
-        }}
-        onCloseAutoFocus={(event) => {
-          handleRadixMenuCloseAutoFocus({
-            event,
-            finalFocusRef,
-            onFinalFocus,
-            shouldCheckClaimed: !!root,
-            trigger: root?.focusTriggerRef.current ?? null,
-          });
-        }}
-      >
-        {root && <MenuPopupHold root={root} />}
-        {children}
-      </RadixDropdownMenuContent>
+              return;
+            }
+            if (root && !event.defaultPrevented) {
+              finalFocusRef.current = outsideFinalFocus(
+                event.detail.originalEvent,
+                root
+              );
+            }
+          }}
+          onCloseAutoFocus={(event) => {
+            handleRadixMenuCloseAutoFocus({
+              event,
+              finalFocusRef,
+              onFinalFocus,
+              shouldCheckClaimed: !!root,
+              trigger: root?.focusTriggerRef.current ?? null,
+            });
+          }}
+        >
+          {root && <MenuPopupHold root={root} />}
+          {children}
+        </RadixDropdownMenuContent>
+      </Portal.Provider>
     </FinalFocusContext.Provider>
   );
 }

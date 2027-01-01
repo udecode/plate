@@ -398,17 +398,69 @@ if (selected) {
 
 ## Hooks
 
-### `useTableControls`
+### `useTableSurface`
 
-从 `platejs/table/react` 导入 `useTableControls` 即可驱动自定义表格交互控件，无需复制几何计算与指针逻辑。传入 `{ element, tableRef, wrapperRef, onResize, onResizeEnd, onResizeStart?, controlColumnWidth?, deferColumnResize?, isAxisLocked?, onColumnHandleClick? }`。
+使用 `useTableSurface` 绘制自定义的行列控件。在 `afterEditable` 插槽的组件中调用，无需传参。它每次只提供一个表格的控件：指针下方的表格，否则为选区所在的表格。
 
-该 Hook 返回自带 ref 的元素属性对象（`wrapperProps`、`overlayProps`、`columnResizeProps`、`rowResizeProps`、`columnHandleContainerProps`、`columnHandleProps`、`dragIndicatorProps`、`hoverIndicatorProps`、`getExtendBarProps`、`getInsertButtonProps`）以及 `extendAxis`、实时 `extendPreview`、`resolveAxisIndex` 与列操作目标辅助方法。它在流式表格首次拖拽前自动测量 DOM 列宽，在双击 `columnResizeProps` 时通过离屏未折行宽度测量自动适应列宽，在行列之间定位悬停 `+` 插入按钮，支持 6 px 触摸边缘命中，通过 `NodeKey` 锚定列拖拽，并通过可选的 `isAxisLocked` 回调将锁定判断保留在应用层。
+```tsx
+import { useTableSurface } from 'platejs/table/react';
 
-### `useTableResize`
+function ColumnResizer() {
+  const { active, controls, resize } = useTableSurface();
 
-从 `platejs/table/react` 导入并调用 `useTableResize({ element, tableRef, containerRef?, onResize, onResizeEnd })`。返回的函数接受指针事件和 `TableResizeHandle`（`{ colIndex }` 或 `{ rowIndex }`）。行手柄会从表格 DOM 测量起始高度；未显式设置列宽的流式表格在首次拖拽时也会从 DOM 测量起始列宽；在 RTL 表格中横向拖动会自动取反增量。
+  if (!active || !resize.column) return null;
 
-在本地渲染 `onResize` 的预览，并在 `onResizeEnd` 清除覆盖值。主指针释放时提交一次；取消操作、窗口失焦、只读状态变化、表格替换或组件卸载都会丢弃当前手势。
+  return <div {...controls.column.resize} style={resize.column} />;
+}
+```
+
+控件的样式相对于 `active.wrapperEl` 定位，因此请将控件渲染在其中。复制到项目中的 `TableActiveOverlay` 通过 portal 实现这一点。
+
+| 值 | 用途 |
+| --- | --- |
+| `active`、`selected` | 显示控件的表格与显示工具栏的表格，值为 `{ key, tableEl, wrapperEl }` 或 `null`。 |
+| `controls` | 用于展开的属性：`overlay` 用于包裹控件的元素，`row` 与 `column` 各自提供 `extend`、`handle`、`insert` 和 `resize`。 |
+| `resize`、`insert`、`handle` | 各轴控件的位置，`null` 表示隐藏。`handle` 包含 `isSelected`、`key` 和 `style`。 |
+| `line`、`extend`、`cursor`、`setGuide` | 拖拽反馈：行列的落点、新增数量、光标，以及跟随列宽调整的参考线的 ref。 |
+| `menu`、`closeMenu`、`moveBand`、`sort` | 当前打开的行或列菜单及其操作。 |
+| `isLocked`、`locks` | `LockPlugin` 在当前表格中禁止的编辑。 |
+| `cellCount` | 选中的单元格数量。 |
+| `mounted` | 控件所属的视图。 |
+
+每个 `PlateView` 只控制自己绘制的表格。只读视图与建议更改的预览没有 `active` 表格。
+
+拖拽只在松开指针时编辑一次文档。按下 Escape、窗口失焦，或其他编辑改变了行列，都会取消拖拽。
+
+在自定义表格组件的 `<table>` 的 `ref` 中调用 `bindPassiveTableElement(editor, element, tableEl)`。它会应用列宽，并让 `useTableSurface` 找到该表格。
+
+### `useTableToolbarState` 与 `useTableFloatingToolbar`
+
+`useTableToolbarState` 返回工具栏可对选区所在表格执行的操作。其 `can*` 值已考虑选区、锁定与只读视图。
+
+```tsx
+import { useEditor } from 'platejs/react';
+import { tableMerge } from 'platejs/table';
+import { useTableToolbarState } from 'platejs/table/react';
+
+function MergeCellsButton() {
+  const editor = useEditor();
+  const { canMerge } = useTableToolbarState();
+
+  return (
+    <button
+      disabled={!canMerge}
+      onClick={() => tableMerge(editor)}
+      type="button"
+    >
+      合并单元格
+    </button>
+  );
+}
+```
+
+传入 `{ tableNodeKey, singleCell }` 可指定表格，并选择单个或多个单元格的按钮。该 Hook 还返回 `copy('csv' | 'markdown')`，用于将表格写入剪贴板。
+
+`useTableFloatingToolbar(table, cellCount)` 接收 `useTableSurface` 返回的 `selected` 与 `cellCount`，并返回 `isOpen`、`showContent`、`singleCell` 和 `dismiss`。多单元格工具栏在 150 ms 后打开；关闭后，再次按下表格即可重新打开。
 
 ## 导出
 

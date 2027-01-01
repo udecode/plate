@@ -988,3 +988,38 @@ export function tableAndCellAtPoint(
     table: table as Block & Readonly<{ node: TableElement }>,
   };
 }
+
+/** The direction that a handle, a menu or a drag of a table works in. */
+export type TableAxis = 'column' | 'row';
+
+/** Rows or columns that merged cells hold together, from `start` up to `end`. */
+export type TableBand = Readonly<{
+  axis: TableAxis;
+  end: number;
+  start: number;
+}>;
+
+/** The smallest band around an index that no merged cell sticks out of. */
+export function bandAt(
+  map: TableMap,
+  axis: TableAxis,
+  index: number
+): TableBand {
+  if (axis === 'row') {
+    const rect = map.expandRect(index, 0, index + 1, map.width);
+    return { axis, end: rect.endRow, start: rect.startRow };
+  }
+  const rect = map.expandRect(0, index, map.height, index + 1);
+  return { axis, end: rect.endCol, start: rect.startCol };
+}
+
+/** The line where a band lands for an index under the pointer, past merged cells. Null over the band itself. */
+export function cutFor(
+  map: TableMap,
+  { axis, end, start }: TableBand,
+  over: number
+): number | null {
+  if (over >= start && over < end) return null;
+  const target = bandAt(map, axis, over);
+  return over < start ? target.start : target.end;
+}

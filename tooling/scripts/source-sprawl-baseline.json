@@ -1,15 +1,15 @@
 {
   "maxLoc": {
     "ai-agent": 42777,
-    "codecs": 59984,
+    "codecs": 57696,
     "core": 34551,
     "dom-react": 13211,
-    "features": 100997,
+    "features": 91129,
     "kernel": 28165,
-    "subpaths": 26004,
+    "subpaths": 20301,
     "surfaces": 59634,
     "sync-collab": 18747,
-    "workspace": 55261
+    "workspace": 32023
   },
   "numberedShardFiles": [],
   "oversizedFiles": [],
@@ -65,17 +65,16 @@
     "components/editor/suggestion-review-bar.tsx": 1806,
     "components/editor/suggestion.tsx": 1470,
     "components/editor/supertags.tsx": 1283,
-    "components/editor/synced-block-plugin.ts": 1603,
-    "components/editor/synced-block.tsx": 1885,
-    "components/editor/table.tsx": 2997,
+    "components/editor/synced-block-plugin.ts": 1578,
+    "components/editor/synced-block.tsx": 1870,
     "components/editor/template.tsx": 3390,
-    "components/editor/vault-bridge-workbench.tsx": 3224,
-    "components/editor/workspace-branch-inbox.tsx": 4598,
+    "components/editor/vault-bridge-workbench.tsx": 3174,
+    "components/editor/workspace-branch-inbox.tsx": 3678,
     "registry-editor.ts": 1646,
     "registry-examples.ts": 1829,
-    "registry-features.ts": 2848
+    "registry-features.ts": 2843
   },
   "schemaVersion": 2,
   "splitDomains": {},
-  "totalSrcLoc": 420115
+  "totalSrcLoc": 381755
 }

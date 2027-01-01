@@ -173,6 +173,7 @@ const SUITE_EXTRA_TRIGGERS = {
   ],
   'l2-table.spec.ts': [
     'apps/www/src/registry/components/editor/table.tsx',
+    'apps/www/src/registry/components/editor/table-menus.tsx',
     'apps/www/src/registry/components/editor/table-toolbar-button.tsx',
     'packages/platejs/src/features/table/',
   ],

@@ -103,7 +103,6 @@ export const tableDomSpec = (element: ElementNode) => {
   const tableEl = element as TableElementNode;
   const {
     borderStyle,
-    children: tableRows,
     density,
     layout,
     marginLeft,
@@ -111,12 +110,10 @@ export const tableDomSpec = (element: ElementNode) => {
     stickyHeader,
     striped,
   } = tableEl;
-  const repeatHeaderRows =
+  const headerRows =
     stickyHeader === true ? countTableLeadingHeaderRows(tableEl) : 0;
   const pinnedHeaderCount =
-    repeatHeaderRows > 0 && repeatHeaderRows < tableRows.length
-      ? repeatHeaderRows
-      : 0;
+    headerRows < tableEl.children.length ? headerRows : 0;
   const layoutClass =
     layout === 'wide'
       ? TABLE_LAYOUT_WIDE_CLASS
@@ -156,6 +153,16 @@ export const tableDomSpec = (element: ElementNode) => {
                         : {}),
                     },
                     children: [
+                      // The view draws the pinned rows in here.
+                      ...(pinnedHeaderCount > 0
+                        ? [
+                            draw({
+                              children: [],
+                              className: 'min-w-full print:table-header-group',
+                              tag: 'thead',
+                            }),
+                          ]
+                        : []),
                       draw({
                         children: [0],
                         className: 'min-w-full',

@@ -142,7 +142,7 @@ export const plateUiInvariantSteps = [
       'apps/www/src/registry/components/editor/overlay-host.tsx',
       'apps/www/src/registry/components/editor/suggestion.tsx',
       'apps/www/src/registry/components/editor/suggestion-review-bar.tsx',
-      'apps/www/src/registry/components/editor/table.tsx',
+      'apps/www/src/registry/components/editor/table-menus.tsx',
       'apps/www/src/registry/components/editor/toolbar-overlay.tsx',
       'apps/www/src/registry/components/editor/menu-close-focus.tsx',
       'apps/www/src/registry/components/editor/discussion.tsx',

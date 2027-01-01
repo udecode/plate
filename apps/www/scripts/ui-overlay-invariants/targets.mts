@@ -2,16 +2,16 @@ export const FLOATING_TOOLBAR_YIELD_FILES = new Set([
   'apps/www/src/registry/components/editor/column.tsx',
   'apps/www/src/registry/components/editor/floating-toolbar.tsx',
   'apps/www/src/registry/components/editor/media-toolbar.tsx',
-  'apps/www/src/registry/components/editor/table.tsx',
-  'private-apps/agent/src/registry/components/editor/table.tsx',
+  'apps/www/src/registry/components/editor/table-menus.tsx',
+  'private-apps/agent/src/registry/components/editor/table-menus.tsx',
   'private-apps/paper/src/registry/components/editor/column.tsx',
   'private-apps/paper/src/registry/components/editor/floating-toolbar.tsx',
   'private-apps/paper/src/registry/components/editor/media-toolbar.tsx',
-  'private-apps/paper/src/registry/components/editor/table.tsx',
+  'private-apps/paper/src/registry/components/editor/table-menus.tsx',
   'private-apps/space/src/registry/components/editor/column.tsx',
   'private-apps/space/src/registry/components/editor/floating-toolbar.tsx',
   'private-apps/space/src/registry/components/editor/media-toolbar.tsx',
-  'private-apps/space/src/registry/components/editor/table.tsx',
+  'private-apps/space/src/registry/components/editor/table-menus.tsx',
 ]);
 
 export const UI_SDK_MENU_PORTAL_FILES = new Set([

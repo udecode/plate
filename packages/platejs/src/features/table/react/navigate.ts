@@ -3,6 +3,7 @@ import {
   tableCell,
   tableClearCells,
   tableInsertRow,
+  type TableSelection,
   tableSerialize,
 } from '..';
 import {
@@ -12,15 +13,22 @@ import {
   copySlice,
   type Editor,
   elementOf,
+  ends,
+  firstBlock,
   isCollapsed,
+  lastBlock,
   type NodeKey,
   point,
+  type Point,
   rangeOf,
   select,
+  type Selection,
   selectionOf,
   span,
 } from '../../../core';
 import {
+  isComposingKeyEvent,
+  type Mounted,
   mountedOf,
   resolveDOMNode,
   writeDataTransferFragment,
@@ -32,291 +40,264 @@ import {
 } from '../table-map';
 import {
   caretPointForKey,
-  caretPointForRoot,
-  pointEquals,
+  isPaneFixed,
   preserveTableEditorFocus,
   readActiveTableSelection,
-  readAuthoredViewState,
 } from './dom-utils';
 
-function selectTableCells(
+export const ARROWS = {
+  ArrowDown: [1, 0],
+  ArrowLeft: [0, -1],
+  ArrowRight: [0, 1],
+  ArrowUp: [-1, 0],
+} as const;
+
+/** The cells of a table in reading order. */
+export const cellsOf = (editor: Editor, tableKey: NodeKey) => {
+  const grid = openTableGrid(editor, tableKey);
+  return grid
+    ? collectGridCellsInRect(grid, 0, grid.rows - 1, 0, grid.columns - 1)
+    : [];
+};
+
+/** Selects the cells between two others, outside of history. */
+export function selectCells(
   editor: Editor,
-  tableKey: NodeKey,
+  table: NodeKey,
+  anchor: NodeKey | undefined,
+  focus: NodeKey | undefined,
   root?: string
 ): boolean {
-  const grid = openTableGrid(editor, tableKey);
-  if (!grid || grid.rows === 0 || grid.columns === 0) return false;
-  const slots = collectGridCellsInRect(
-    grid,
-    0,
-    grid.rows - 1,
-    0,
-    grid.columns - 1
-  );
-  const first = slots[0];
-  const last = slots.at(-1);
-  if (!first || !last) return false;
-  editor.update(
-    (tx) =>
-      select(tx, {
-        anchor: first.key,
-        focus: last.key,
-        kind: 'grid',
-        table: tableKey,
-      }),
-    { save: false }
-  );
-  preserveTableEditorFocus(editor, root);
-  return true;
-}
-
-export function selectAllInTable(editor: Editor): boolean {
-  const sel = selectionOf(editor);
-  if (!sel) return false;
-  const range = rangeOf(sel);
-
-  if (sel.kind === 'text' && range) {
-    const startHit = tableAndCellAtPoint(editor, range.anchor);
-    if (!startHit) return false;
-    const endHit = tableAndCellAtPoint(editor, range.focus);
-    if (endHit && startHit.cell.key === endHit.cell.key) {
-      const start = caretPointForKey(editor, startHit.cell.key, false);
-      const end = caretPointForKey(editor, startHit.cell.key, true);
-      if (
-        start &&
-        end &&
-        !(
-          (pointEquals(range.anchor, start) && pointEquals(range.focus, end)) ||
-          (pointEquals(range.anchor, end) && pointEquals(range.focus, start))
-        )
-      ) {
-        editor.update((tx) => select(tx, { anchor: start, focus: end }));
-        return true;
-      }
-    }
-    return selectTableCells(editor, startHit.table.key, startHit.table.root);
-  }
-
-  const tableSel = readActiveTableSelection(editor);
-  if (!tableSel) return false;
-  const grid = openTableGrid(editor, tableSel.tableKey);
-  if (!grid) return false;
-  const allSlots = collectGridCellsInRect(
-    grid,
-    0,
-    grid.rows - 1,
-    0,
-    grid.columns - 1
-  );
-  if (tableSel.cells.length < allSlots.length) {
-    return selectTableCells(editor, tableSel.tableKey, tableSel.root);
-  }
-  const tableBlock = elementOf(editor, tableSel.tableKey);
-  if (tableBlock) {
-    const chain = chainAt(editor, point(tableBlock.at, tableBlock.root));
-    let enclosing: (typeof chain)[number] | undefined;
-    for (let i = chain.length - 1; i >= 0; i -= 1) {
-      const candidate = chain[i];
-      if (
-        candidate.node.type === 'table' &&
-        candidate.key !== tableSel.tableKey
-      ) {
-        enclosing = candidate;
-        break;
-      }
-    }
-    if (enclosing) {
-      return selectTableCells(editor, enclosing.key, enclosing.root);
-    }
-  }
-  const anchor = caretPointForRoot(editor, false, tableSel.root);
-  const focus = caretPointForRoot(editor, true, tableSel.root);
   if (!anchor || !focus) return false;
-  if (!editor.readOnly) {
-    editor.update((tx) => select(tx, { anchor, focus }));
-  }
+  editor.update((tx) => select(tx, { anchor, focus, kind: 'grid', table }), {
+    save: false,
+    tags: ['table:selection'],
+  });
+  preserveTableEditorFocus(mountedOf(editor, { root }));
   return true;
 }
 
-export const isImeProcessKey = (event: object) =>
-  Reflect.get(event, 'keyCode') === 229 || Reflect.get(event, 'which') === 229;
+const selectTable = (editor: Editor, key: NodeKey, root?: string) => {
+  const cells = cellsOf(editor, key);
+  return selectCells(editor, key, cells[0]?.key, cells.at(-1)?.key, root);
+};
 
-export function navigateTable(
+/** Whether a selection names the table as one block, which the editor handles like any other. */
+const isWholeTable = (
+  selection: Selection,
+  { tableKey }: TableSelection
+): boolean => selection.kind === 'node' && selection.keys.includes(tableKey);
+
+/** Grows from the text of a cell to the cell, the table, the table around that, and the document. */
+export function selectAllInTable(editor: Editor): boolean {
+  const selection = selectionOf(editor);
+  const range = selection?.kind === 'text' && rangeOf(selection);
+  if (range) {
+    const from = tableAndCellAtPoint(editor, range.anchor);
+    const to = tableAndCellAtPoint(editor, range.focus);
+    if (!from) return false;
+    const start = caretPointForKey(editor, from.cell.key);
+    const end = caretPointForKey(editor, from.cell.key, true);
+    const own = ends(range);
+    if (
+      !start ||
+      !end ||
+      from.cell.key !== to?.cell.key ||
+      (own.from <= start.pos && own.to >= end.pos)
+    ) {
+      return selectTable(editor, from.table.key, from.table.root);
+    }
+    editor.update((tx) => select(tx, { anchor: start, focus: end }));
+    return true;
+  }
+  const view = readActiveTableSelection(editor);
+  const table = view && elementOf(editor, view.tableKey);
+  if (!table) return false;
+  if (view.cells.length < cellsOf(editor, table.key).length) {
+    return selectTable(editor, table.key, table.root);
+  }
+  const outer = chainAt(editor, point(table.at, table.root)).findLast(
+    ({ node }) => node.type === 'table'
+  );
+  if (outer) return selectTable(editor, outer.key, outer.root);
+  const first = firstBlock(editor, table.root);
+  const last = lastBlock(editor, table.root);
+  if (!first || !last) return false;
+  const anchor = point(first.start, first.root);
+  const focus = point(last.end, last.root);
+  editor.update((tx) => select(tx, { anchor, focus }));
+  return true;
+}
+
+/** Moves the far corner of the selected cells. One cell becomes a selection when the caret is at its edge. */
+export function extendCellSelection(
   editor: Editor,
-  event: Pick<KeyboardEvent, 'shiftKey'>,
-  key: string
-) {
+  arrow: keyof typeof ARROWS
+): boolean {
   const selection = selectionOf(editor);
   const view = readActiveTableSelection(editor);
-  if (!selection || !view?.cells.length) return undefined;
-  const { anchor: anchorKey, cells, focus: focusKey, root, tableKey } = view;
-  if (selection.kind === 'node' && selection.keys.includes(tableKey)) {
+  if (!selection || !view || isWholeTable(selection, view)) return false;
+  const grid = openTableGrid(editor, view.tableKey);
+  const focus = grid && findCellSlotInGrid(grid, view.focus);
+  if (!focus) return false;
+  const [down, across] = ARROWS[arrow];
+  const next = grid.cell(
+    down > 0 ? focus.row + focus.rowSpan : focus.row + down,
+    across > 0 ? focus.col + focus.colSpan : focus.col + across
+  );
+  if (selection.kind === 'text' && view.cells.length === 1) {
+    const edge = caretPointForKey(editor, focus.key, down + across > 0);
+    if (!next || edge?.pos !== selection.range.focus.pos) return false;
+  }
+  if (next) {
+    selectCells(editor, view.tableKey, view.anchor, next.key, view.root);
+  }
+  return true;
+}
+
+/**
+ * Where the caret is from the left, when it is on the first or last line of its cell. Null on another line, where the
+ * browser moves it.
+ */
+function leavingX(
+  editor: Editor,
+  cellKey: NodeKey,
+  isUp: boolean,
+  focus: Point
+): number | null | undefined {
+  const edge = caretPointForKey(editor, cellKey, !isUp);
+  const block = blockOf(editor, focus);
+  if (!edge || !block || blockOf(editor, edge)?.key !== block.key) return null;
+  const view = mountedOf(editor, { root: focus.root })?.view;
+  const rectsOf = (from: number, to: number) =>
+    [...(view?.rects(span(from, to, focus.root)) ?? [])].filter(
+      ({ height }) => height > 0
+    );
+  const caret = rectsOf(focus.pos, focus.pos).at(-1);
+  const lines = rectsOf(block.start, block.end);
+  if (!caret || !lines.length) return focus.pos === edge.pos ? undefined : null;
+  const isOnEdge = isUp
+    ? caret.top <= Math.min(...lines.map(({ top }) => top)) + 1
+    : caret.bottom >= Math.max(...lines.map(({ bottom }) => bottom)) - 1;
+  return isOnEdge ? caret.left : null;
+}
+
+/** Runs a key that means something in a table. Undefined leaves it to the editor. */
+export function navigateTable(
+  editor: Editor,
+  event: Partial<KeyboardEvent>,
+  key: string
+): boolean | undefined {
+  const selection = selectionOf(editor);
+  const view = readActiveTableSelection(editor);
+  if (!selection || !view?.cells.length || isWholeTable(selection, view)) {
     return undefined;
   }
-  const pick = selection.kind === 'grid' || selection.kind === 'node';
-
-  const move = (targetKey: NodeKey, end = false) => {
-    const pt = caretPointForKey(editor, targetKey, end);
-    if (!pt) return false;
-    editor.update((tx) => select(tx, pt), { save: false });
-    mountedOf(editor, root ? { root } : undefined)?.view.flush();
+  const { anchor, cells, focus, root, tableKey } = view;
+  const isPick = selection.kind === 'grid' || selection.kind === 'node';
+  const moveTo = (at: Point | null) => {
+    if (!at) return false;
+    editor.update((tx) => select(tx, at), { save: false });
+    mountedOf(editor, { root })?.view.flush();
     return true;
   };
+  const move = (target: NodeKey, end = false) =>
+    moveTo(caretPointForKey(editor, target, end));
 
-  if (isImeProcessKey(event)) {
-    if (pick || cells.length > 1) move(focusKey, true);
+  if (isComposingKeyEvent(event)) {
+    if (isPick || cells.length > 1) move(focus, true);
     return false;
   }
   if (key === 'Tab') {
-    const grid = openTableGrid(editor, tableKey);
-    if (!grid) return undefined;
-    const slots = collectGridCellsInRect(
-      grid,
-      0,
-      grid.rows - 1,
-      0,
-      grid.columns - 1
-    );
-    const idx = slots.findIndex((s) => s.key === anchorKey);
-    if (idx === -1) return undefined;
-    const step = event.shiftKey ? -1 : 1;
-    const nextSlot = slots[idx + step];
-    if (nextSlot) return move(nextSlot.key, event.shiftKey);
-    if (event.shiftKey) return move(anchorKey);
-    tableInsertRow(editor, { at: anchorKey, select: true });
-    return true;
+    const slots = cellsOf(editor, tableKey);
+    const index = slots.findIndex((slot) => slot.key === anchor);
+    if (index === -1) return undefined;
+    const next = slots[index + (event.shiftKey ? -1 : 1)];
+    if (next) return move(next.key, event.shiftKey);
+    if (event.shiftKey) return move(anchor);
+    return tableInsertRow(editor, { at: anchor, select: true }) || true;
   }
-  if (key === 'Enter' && pick) return move(anchorKey, true);
-  if (key === 'Escape' && pick) return move(focusKey, true);
-  if (key === 'ArrowLeft' && pick) return move(cells[0][1]);
-  if (key === 'ArrowRight' && pick) {
-    return move(cells.at(-1)?.[1] ?? focusKey, true);
+  if (isPick) {
+    if (key === 'Enter') return move(anchor, true);
+    if (key === 'Escape') return move(focus, true);
+    if (key === 'ArrowLeft') return move(cells[0][1]);
+    if (key === 'ArrowRight') return move(cells.at(-1)?.[1] ?? focus, true);
   }
   if (key !== 'ArrowUp' && key !== 'ArrowDown') return undefined;
 
-  const up = key === 'ArrowUp';
-  let x: number | undefined;
-  if (!pick) {
+  const isUp = key === 'ArrowUp';
+  let x: number | null | undefined;
+  if (!isPick) {
     if (selection.kind !== 'text' || !isCollapsed(selection.range)) {
       return undefined;
     }
-    const focusPt = selection.range.focus;
-    const edge = caretPointForKey(editor, anchorKey, !up);
-    const focusBlock = blockOf(editor, focusPt);
-    const edgeBlock = edge ? blockOf(editor, edge) : null;
-    if (
-      !edge ||
-      !focusBlock ||
-      !edgeBlock ||
-      focusBlock.key !== edgeBlock.key
-    ) {
-      return undefined;
-    }
-    const mounted = mountedOf(editor, root ? { root } : undefined);
-    const caretRects = mounted
-      ? mounted.view.rects(selection.range).filter((r) => r.height > 0)
-      : [];
-    const caret = caretRects.at(-1);
-    const blockSpan = span(focusBlock.start, focusBlock.end, focusBlock.root);
-    const rects = mounted
-      ? mounted.view.rects(blockSpan).filter((r) => r.height > 0)
-      : [];
-    if (caret && rects.length) {
-      if (
-        up
-          ? caret.top > Math.min(...rects.map((r) => r.top)) + 1
-          : caret.bottom < Math.max(...rects.map((r) => r.bottom)) - 1
-      ) {
-        return undefined;
-      }
-    } else if (!pointEquals(focusPt, edge)) {
-      return undefined;
-    }
-    x = caret?.left;
+    x = leavingX(editor, anchor, isUp, selection.range.focus);
+    if (x === null) return undefined;
   }
-
-  const cell = tableCell(editor, anchorKey);
+  const cell = tableCell(editor, anchor);
   const grid = openTableGrid(editor, tableKey);
   if (!cell || !grid) return undefined;
-  const targetRow = cell.row + (up ? -1 : cell.rowSpan);
-  if (targetRow < 0 || targetRow >= grid.rows) {
-    const tableBlock = elementOf(editor, tableKey);
-    if (tableBlock) {
-      const docSize = editor.state.doc.size(tableBlock.root);
-      const outside = up
-        ? blocksIn(editor, span(0, tableBlock.at, tableBlock.root)).at(-1)
-        : blocksIn(
-            editor,
-            span(tableBlock.end + 1, docSize, tableBlock.root)
-          )[0];
-      if (outside) {
-        const pt = point(up ? outside.end : outside.start, outside.root);
-        editor.update((tx) => select(tx, pt), { save: false });
-        mountedOf(editor, root ? { root } : undefined)?.view.flush();
-        return true;
-      }
-    }
-    return pick && move(anchorKey, !up);
+  const row = isUp ? cell.row - 1 : cell.row + cell.rowSpan;
+  const table = elementOf(editor, tableKey);
+  if (table && (row < 0 || row >= grid.rows)) {
+    const size = editor.state.doc.size(root);
+    const outside = isUp
+      ? blocksIn(editor, span(0, table.at, root)).at(-1)
+      : blocksIn(editor, span(table.end + 1, size, root))[0];
+    return outside
+      ? moveTo(point(isUp ? outside.end : outside.start, root))
+      : isPick && move(anchor, !isUp);
   }
-  const entries = collectGridCellsInRect(
-    grid,
-    targetRow,
-    targetRow,
-    0,
-    grid.columns - 1
-  );
-  const hit =
-    cell.colSpan > 1 && x !== undefined
-      ? entries.find((e) => {
-          const rect = resolveDOMNode(editor, e.key)?.getBoundingClientRect();
-          return rect && rect.left <= x && rect.right >= x;
-        })
-      : null;
-  const target =
-    hit ??
-    entries.find((e) => e.col <= cell.col && cell.col < e.col + e.colSpan);
-  return target && move(target.key, up && pick);
+  // From a merged cell, the caret goes to the cell under it and not to the first one.
+  const under =
+    cell.colSpan > 1 &&
+    typeof x === 'number' &&
+    collectGridCellsInRect(grid, row, row, 0, grid.columns - 1).find((slot) => {
+      const box = resolveDOMNode(editor, slot.key)?.getBoundingClientRect();
+      return box && box.left <= x && box.right >= x;
+    });
+  const target = under || grid.cell(row, cell.col);
+  return target ? move(target.key, isUp && isPick) : undefined;
 }
 
+/** Puts the selected cells on the clipboard, as content of the editor and as tab-separated text. */
 export function writeSelectedCells({
   editor,
   event,
+  mounted,
 }: Readonly<{
   editor: Editor;
   event: ClipboardEvent;
+  mounted: Mounted;
 }>): boolean | undefined {
-  if (event.defaultPrevented || !event.clipboardData) return undefined;
-  const sel = selectionOf(editor);
-  if (sel?.kind !== 'grid' && sel?.kind !== 'node') return undefined;
+  const { clipboardData, defaultPrevented, type } = event;
+  const selection = selectionOf(editor);
   const view = readActiveTableSelection(editor);
-  if (!view?.cells.length) return undefined;
-  if (sel.kind === 'node') {
-    const grid = openTableGrid(editor, view.tableKey);
-    if (!grid || sel.keys.some((k) => !findCellSlotInGrid(grid, k))) {
-      return undefined;
-    }
-  }
-  const cut = event.type === 'cut';
+  const cells = new Set(view?.cells.map(([, key]) => key));
   if (
-    !view.rectangular ||
-    (cut && (editor.readOnly || readAuthoredViewState(editor).authoredPreview))
+    defaultPrevented ||
+    !clipboardData ||
+    !view ||
+    selection?.kind === 'text' ||
+    (selection?.kind === 'node' &&
+      !selection.keys.every((key) => cells.has(key)))
   ) {
-    return true;
+    return undefined;
   }
-  const tsv =
-    tableSerialize(editor, {
-      ...(view.cells.length === 1 ? { at: view.anchor } : {}),
-      format: 'tsv',
-    }) ?? '';
-  const tableBlock = elementOf(editor, view.tableKey);
-  if (tableBlock) {
-    const slice = copySlice(
-      editor,
-      span(tableBlock.at, tableBlock.end + 1, tableBlock.root)
-    );
-    writeDataTransferFragment(editor, event.clipboardData, slice);
-  }
-  event.clipboardData.setData('text/plain', tsv);
-  if (cut) tableClearCells(editor);
+  const isCut = type === 'cut';
+  if (!view.rectangular || (isCut && isPaneFixed(mounted))) return true;
+  // All cells together take the table with its widths and style, and one cell gives its content.
+  const isAll = cells.size === cellsOf(editor, view.tableKey).length;
+  const at = cells.size === 1 ? { at: view.anchor } : {};
+  const block = elementOf(editor, isAll ? view.tableKey : view.anchor);
+  const edge = Number(isAll);
+  const range =
+    block && (isAll || at.at)
+      ? span(block.start - edge, block.end + edge, block.root)
+      : undefined;
+  writeDataTransferFragment(editor, clipboardData, copySlice(editor, range));
+  const text = tableSerialize(editor, { ...at, format: 'tsv' });
+  clipboardData.setData('text/plain', text ?? '');
+  if (isCut) tableClearCells(editor);
   return true;
 }

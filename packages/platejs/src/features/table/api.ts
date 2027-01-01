@@ -240,6 +240,7 @@ export const tableCreateResize = (
     }
     for (const w of widths) checkSize('column width', w);
   }
+  const stored = readStoredTableWidths(table);
   checkIndex('column', colIndex, widths.length);
   const left = widths[colIndex];
   const right = widths[colIndex + 1];
@@ -259,9 +260,10 @@ export const tableCreateResize = (
     if (right !== undefined) {
       columns.push({ colIndex: colIndex + 1, width: right - movement });
     }
-    if (target.widths && !readStoredTableWidths(table)) {
+    if (target.widths) {
+      // The page can show other widths than the stored ones, and keeps them.
       for (const [i, w] of widths.entries()) {
-        if (i !== colIndex && i !== colIndex + 1) {
+        if (i !== colIndex && i !== colIndex + 1 && stored?.[i] !== w) {
           columns.push({ colIndex: i, width: w });
         }
       }

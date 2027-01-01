@@ -9,6 +9,7 @@ import {
   DropdownMenuCheckboxItem as ShadcnDropdownMenuCheckboxItem,
   DropdownMenuContent as ShadcnDropdownMenuContent,
   DropdownMenuItem as ShadcnDropdownMenuItem,
+  DropdownMenuPortal as ShadcnDropdownMenuPortal,
   DropdownMenuRadioItem as ShadcnDropdownMenuRadioItem,
   DropdownMenuSubContent as ShadcnDropdownMenuSubContent,
   DropdownMenuTrigger as ShadcnDropdownMenuTrigger,
@@ -24,8 +25,10 @@ import {
   MenuRootContext,
   type MenuSelectEventHandler,
   outsideFinalFocus,
+  type PopupContainer,
   resolveBaseMenuFinalFocus,
   secondaryPress,
+  useMenuPortalContainer,
   useMenuRoot,
   useMenuTriggerDisabled,
 } from '@/registry/components/editor/menu-close-focus';
@@ -251,6 +254,7 @@ export function DropdownMenuContent({
   avoidCollisions,
   children,
   className,
+  container,
   onBlurCapture,
   onFinalFocus,
   onFocusCapture,
@@ -262,11 +266,16 @@ export function DropdownMenuContent({
   align?: 'center' | 'end' | 'start';
   alignOffset?: number;
   avoidCollisions?: boolean;
+  container?: PopupContainer;
   onFinalFocus?: (event: Event) => void;
   side?: 'bottom' | 'left' | 'right' | 'top';
   sideOffset?: number;
 }) {
   const root = React.useContext(MenuRootContext);
+  const resolvedContainer = useMenuPortalContainer(
+    container,
+    root?.focusTriggerRef.current ?? root?.toolbar
+  );
   const isKeyboardToolbar = useIsKeyboardToolbar();
   const keyboardMenuSide = useKeyboardToolbarMenuSide();
   const resolvedSide =
@@ -282,46 +291,53 @@ export function DropdownMenuContent({
 
   return (
     <FinalFocusContext.Provider value={finalFocusRef}>
-      <BaseDropdownMenuContent
-        data-editor-keep-selection-visible={root?.toolbar ? '' : undefined}
-        {...props}
-        ref={composedRef}
-        data-no-flip={lockSide ? '' : undefined}
-        side={resolvedSide}
-        // shadcn styles size the menu to its trigger and clip the rest; editor menus size to their items.
-        className={cn(
-          'w-auto data-closed:animate-none!',
-          isKeyboardToolbar &&
-            'max-h-[min(var(--available-height,320px),var(--keyboard-toolbar-menu-max-height,50dvh))]',
-          className
-        )}
-        onBlurCapture={(event) => {
-          focusInside.current = false;
-          onBlurCapture?.(event);
-        }}
-        onFocusCapture={(event) => {
-          // Base UI always focuses its popup as it opens.
-          handleMenuKeepEditorFocusCapture(root, event, onFocusCapture, () => {
-            focusInside.current = true;
-          });
-        }}
-        onMouseDown={(event) => {
-          handleMenuKeepEditorFocusMouseDown(root, event, onMouseDown);
-        }}
-        finalFocus={() =>
-          resolveBaseMenuFinalFocus({
-            doc: contentRef.current?.ownerDocument,
-            finalFocusRef,
-            focusInsideRef: focusInside,
-            onFinalFocus,
-            shouldCheckClaimed: !!root,
-            trigger: root?.focusTriggerRef.current ?? null,
-          })
-        }
-      >
-        {root && <MenuPopupHold root={root} />}
-        {children}
-      </BaseDropdownMenuContent>
+      <ShadcnDropdownMenuPortal container={resolvedContainer}>
+        <BaseDropdownMenuContent
+          data-editor-keep-selection-visible={root?.toolbar ? '' : undefined}
+          {...props}
+          ref={composedRef}
+          data-no-flip={lockSide ? '' : undefined}
+          side={resolvedSide}
+          // shadcn styles size the menu to its trigger and clip the rest; editor menus size to their items.
+          className={cn(
+            'w-auto data-closed:animate-none!',
+            isKeyboardToolbar &&
+              'max-h-[min(var(--available-height,320px),var(--keyboard-toolbar-menu-max-height,50dvh))]',
+            className
+          )}
+          onBlurCapture={(event) => {
+            focusInside.current = false;
+            onBlurCapture?.(event);
+          }}
+          onFocusCapture={(event) => {
+            // Base UI always focuses its popup as it opens.
+            handleMenuKeepEditorFocusCapture(
+              root,
+              event,
+              onFocusCapture,
+              () => {
+                focusInside.current = true;
+              }
+            );
+          }}
+          onMouseDown={(event) => {
+            handleMenuKeepEditorFocusMouseDown(root, event, onMouseDown);
+          }}
+          finalFocus={() =>
+            resolveBaseMenuFinalFocus({
+              doc: contentRef.current?.ownerDocument,
+              finalFocusRef,
+              focusInsideRef: focusInside,
+              onFinalFocus,
+              shouldCheckClaimed: !!root,
+              trigger: root?.focusTriggerRef.current ?? null,
+            })
+          }
+        >
+          {root && <MenuPopupHold root={root} />}
+          {children}
+        </BaseDropdownMenuContent>
+      </ShadcnDropdownMenuPortal>
     </FinalFocusContext.Provider>
   );
 }

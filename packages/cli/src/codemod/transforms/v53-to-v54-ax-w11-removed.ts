@@ -393,10 +393,10 @@ const V53_REMOVED_EXPORTS: Readonly<Record<string, string>> = {
   'platejs/sync/react#YjsConfig': V53_YJS_CONFIG_MESSAGE,
   'platejs/table#BaseTableCellHeaderPlugin': V53_TABLE_HEADER_PLUGIN_MESSAGE,
   'platejs/table#getTableGridAbove':
-    '"getTableGridAbove" was removed in v54; use tableCellEntries / useTableControls from platejs/table(/react).',
+    '"getTableGridAbove" was removed in v54; use tableSelection(editor)?.cells from platejs/table.',
   'platejs/table/react#TableCellHeaderPlugin': V53_TABLE_HEADER_PLUGIN_MESSAGE,
   'platejs/table/react#TableProvider':
-    '"TableProvider" was removed in v54; TablePlugin owns table state via useTableSurface / useTableControls from platejs/table/react.',
+    '"TableProvider" was removed in v54; TablePlugin owns table state via useTableSurface / useTableToolbarState from platejs/table/react.',
 };
 
 /**

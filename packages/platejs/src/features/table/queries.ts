@@ -26,7 +26,7 @@ import {
   getTableRows,
   isCellElement,
   isTableRowNode,
-  readPositiveTableWidths,
+  readStoredTableWidths,
   TableMap,
 } from './table-map';
 import {
@@ -61,14 +61,12 @@ export function tableWidths(
   const map = TableMap.get(table);
   const cols = map.width;
   if (cols <= 0) return [];
-  const stored = readPositiveTableWidths(table, cols);
-  if (stored) {
-    return stored.map((w) => Math.max(minColumnWidth, w));
-  }
-  const each = defaultTableWidth
-    ? Math.max(minColumnWidth, Math.floor(defaultTableWidth / cols))
-    : Math.max(minColumnWidth, 120);
-  return Array.from({ length: cols }, () => each);
+  const stored = readStoredTableWidths(table);
+  const own = stored?.length === cols ? stored : [];
+  const each = defaultTableWidth ? Math.floor(defaultTableWidth / cols) : 120;
+  return Array.from({ length: cols }, (_, i) =>
+    Math.max(minColumnWidth, Number(own[i]) > 0 ? Number(own[i]) : each)
+  );
 }
 
 /** Resolves the active multi-cell or single-cell table selection from `reader`. */

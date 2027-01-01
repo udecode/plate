@@ -1392,6 +1392,10 @@ export const registryFeatures: Registry['items'] = [
         type: 'registry:component',
       },
       {
+        path: 'components/editor/table-menus.tsx',
+        type: 'registry:component',
+      },
+      {
         path: 'components/editor/table-spec.ts',
         type: 'registry:lib',
       },

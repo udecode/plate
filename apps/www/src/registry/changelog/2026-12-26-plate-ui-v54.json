@@ -121,6 +121,7 @@
     {
       "name": "table",
       "files": [
+        "apps/www/src/registry/components/editor/table-menus.tsx",
         "apps/www/src/registry/components/editor/table-spec.ts",
         "apps/www/src/registry/components/editor/table.tsx"
       ],
