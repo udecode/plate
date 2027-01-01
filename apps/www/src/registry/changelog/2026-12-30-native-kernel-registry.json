@@ -55,7 +55,7 @@
         "apps/www/src/registry/components/editor/agent-starter-questionnaire.tsx",
         "apps/www/src/registry/components/editor/agent-starter.tsx"
       ],
-      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals-agent.ts"],
       "diagnostics": []
     },
     {
@@ -70,7 +70,7 @@
         "apps/www/src/registry/components/editor/live-block.tsx",
         "apps/www/src/registry/components/editor/records-workbook.ts"
       ],
-      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
       "diagnostics": []
     }
   ],

@@ -22,7 +22,7 @@
       "files": [
         "apps/www/src/registry/components/editor/e2ee-room-console.tsx"
       ],
-      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
       "diagnostics": []
     },
     {

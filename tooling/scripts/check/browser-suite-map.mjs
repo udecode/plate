@@ -46,6 +46,7 @@ const SUITE_EXTRA_TRIGGERS = {
   'l2-clipboard-paste.spec.ts': [
     'apps/www/src/app/dev/clipboard-upload-proof/',
     'apps/www/src/registry/components/editor/link.tsx',
+    'apps/www/src/registry/components/editor/link-commands.ts',
     'apps/www/src/registry/components/editor/link-toolbar-button.tsx',
     'apps/www/src/registry/components/editor/non-printing.tsx',
     'apps/www/src/registry/components/editor/upload.tsx',
@@ -76,6 +77,7 @@ const SUITE_EXTRA_TRIGGERS = {
     'apps/www/src/registry/components/editor/math-shell.tsx',
     'apps/www/src/registry/components/editor/math.tsx',
     'apps/www/src/registry/components/editor/mention.tsx',
+    'apps/www/src/registry/components/editor/mention-sources.tsx',
     'packages/platejs/src/features/dnd/',
     'packages/platejs/src/features/footnote/',
     'packages/platejs/src/features/footnote/react/',
@@ -138,6 +140,7 @@ const SUITE_EXTRA_TRIGGERS = {
     'apps/www/src/registry/components/editor/line-height.tsx',
     'apps/www/src/registry/components/editor/line-height-toolbar-button.tsx',
     'apps/www/src/registry/components/editor/link.tsx',
+    'apps/www/src/registry/components/editor/link-commands.ts',
     'apps/www/src/registry/components/editor/link-toolbar-button.tsx',
     'apps/www/src/registry/components/editor/list.tsx',
     'apps/www/src/registry/components/editor/list-shell.tsx',

@@ -39,7 +39,7 @@
         "apps/www/src/registry/components/editor/database-views.tsx",
         "apps/www/src/registry/components/editor/database.tsx"
       ],
-      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
       "diagnostics": []
     },
     {
@@ -48,7 +48,7 @@
         "apps/www/src/registry/components/editor/artifact-sheets-plugin.ts",
         "apps/www/src/registry/components/editor/artifact-sheets.tsx"
       ],
-      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals-agent.ts"],
       "diagnostics": []
     }
   ],

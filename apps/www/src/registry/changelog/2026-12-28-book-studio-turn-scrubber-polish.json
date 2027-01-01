@@ -24,7 +24,7 @@
         "apps/www/src/registry/components/editor/book-studio-model.ts",
         "apps/www/src/registry/components/editor/book-studio.tsx"
       ],
-      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
       "diagnostics": []
     }
   ],

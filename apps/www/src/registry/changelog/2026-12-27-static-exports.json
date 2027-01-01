@@ -24,7 +24,7 @@
         "apps/www/src/registry/components/editor/board-styles.tsx",
         "apps/www/src/registry/components/editor/board.tsx"
       ],
-      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
       "diagnostics": []
     },
     {

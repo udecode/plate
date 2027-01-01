@@ -47,7 +47,6 @@ import {
   toInlineCitations,
 } from '@/registry/components/editor/workspace-ai-formatting';
 import {
-  DeckPresenter,
   DeckPreviewCard,
   REPLY_LINK_SCHEMES,
   REPLY_MARKDOWN_PLUGINS,
@@ -56,9 +55,9 @@ import {
   ReplyLinkStatic,
   WorkspaceAiMarkdown,
 } from '@/registry/components/editor/workspace-ai-reply-markdown';
+import type { WorkspaceAiDrawerSlots } from '@/registry/components/editor/workspace-ai-session';
 
 export {
-  DeckPresenter,
   DeckPreviewCard,
   REPLY_LINK_SCHEMES,
   REPLY_MARKDOWN_PLUGINS,
@@ -345,6 +344,7 @@ export function AssistantMessage({
   onResolve,
   onResolveTool,
   onRetry,
+  renderDeckPresenter,
   toolDenied,
 }: {
   activePageId: string;
@@ -377,6 +377,7 @@ export function AssistantMessage({
     decision: 'approve' | 'skip'
   ) => void;
   onRetry?: () => void;
+  renderDeckPresenter?: WorkspaceAiDrawerSlots['renderDeckPresenter'];
   toolDenied: (toolName: string) => boolean;
 }) {
   const { outcome } = message;
@@ -485,6 +486,7 @@ export function AssistantMessage({
           }
           onInsert={onInsertBlocks}
           plan={deckPlan}
+          renderPresenter={renderDeckPresenter}
         />
       )}
       {mermaidFence && onInsertBlocks && (

@@ -221,12 +221,12 @@ export const runStaticChecks = (check: CheckFn) => {
     'Keep sample voice control inside demo hosts only'
   );
 
-  const registryEditorSrc = readFileSync(
-    resolve(REPO_ROOT, 'apps/www/src/registry/registry-editor.ts'),
+  const registryAgentSrc = readFileSync(
+    resolve(REPO_ROOT, 'apps/www/src/registry/registry-verticals-agent.ts'),
     'utf-8'
   );
   const beforePromptEditor =
-    registryEditorSrc.split("name: 'prompt-editor'")[0] ?? '';
+    registryAgentSrc.split("name: 'prompt-editor'")[0] ?? '';
   const filesIdx = beforePromptEditor.lastIndexOf('files:');
   const promptEditorBlock =
     filesIdx !== -1 ? beforePromptEditor.slice(filesIdx) : '';
@@ -236,7 +236,7 @@ export const runStaticChecks = (check: CheckFn) => {
     promptEditorBlock.includes('components/editor/prompt-editor.tsx') &&
       promptEditorBlock.includes('components/editor/use-prompt-composer.ts'),
     'prompt-editor manifest missing prompt-editor.tsx or use-prompt-composer.ts',
-    'Keep prompt-editor manifest entries aligned in registry-editor.ts'
+    'Keep prompt-editor manifest entries aligned in registry-verticals-agent.ts'
   );
   for (const banned of [
     'chat-turn-metadata.ts',
@@ -250,7 +250,7 @@ export const runStaticChecks = (check: CheckFn) => {
       `prompt-editor-manifest-excludes:${banned}`,
       !promptEditorBlock.includes(banned),
       `prompt-editor manifest must not include ${banned}`,
-      `Remove ${banned} from prompt-editor in registry-editor.ts`
+      `Remove ${banned} from prompt-editor in registry-verticals-agent.ts`
     );
   }
 

@@ -19,7 +19,10 @@
   "targets": [
     {
       "name": "live-markdown",
-      "files": ["apps/www/src/registry/components/editor/live-markdown.tsx"],
+      "files": [
+        "apps/www/src/registry/components/editor/live-markdown-delimiters.ts",
+        "apps/www/src/registry/components/editor/live-markdown.tsx"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []
     }

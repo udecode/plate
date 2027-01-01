@@ -90,13 +90,14 @@ export const SUGGESTION_HOVER_PILL_FILES = new Set([
 ]);
 
 export const LINK_INVARIANT_FILES = new Set([
+  'apps/www/src/registry/components/editor/link-commands.ts',
   'apps/www/src/registry/components/editor/link.tsx',
   'apps/www/src/registry/lib/link-anchors.ts',
 ]);
 
 export const HTML_EXPORT_CALLER_FILES = new Set([
   'apps/www/src/registry/blocks/html-export/page.tsx',
-  'apps/www/src/registry/components/editor/export-toolbar-button.tsx',
+  'apps/www/src/registry/components/editor/document-export.ts',
   'private-apps/paper/src/components/navbar/export-dialog.tsx',
   'private-apps/space/src/components/navbar/export-dialog.tsx',
 ]);
@@ -214,8 +215,13 @@ export const SUGGESTION_REVIEW_BAR_FILES = new Set([
   'apps/www/src/registry/components/editor/suggestion-review-bar.tsx',
 ]);
 
+export const SUGGESTION_REVIEW_QUEUE_FILES = new Set([
+  'apps/www/src/registry/components/editor/suggestion-review-queue.ts',
+]);
+
 export const SUGGESTION_DECISION_CALLER_FILES = new Set([
   ...SUGGESTION_REVIEW_BAR_FILES,
+  ...SUGGESTION_REVIEW_QUEUE_FILES,
   'apps/www/src/registry/components/editor/discussion-suggestion-card.tsx',
   'apps/www/src/registry/components/editor/mode-toolbar-button.tsx',
   'apps/www/src/registry/components/editor/suggestion.tsx',

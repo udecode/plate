@@ -17,6 +17,7 @@ import {
   EDITOR_REGISTRY_VARIANTS,
   getEditorRegistryVariantSourcePath,
 } from './registry-variants';
+import { registryVerticals } from './registry-verticals';
 
 const REGISTRY_HOMEPAGE = 'https://platejs.org';
 const EDITOR_COMPONENT_PATH_SEGMENT = 'components/editor/';
@@ -125,6 +126,7 @@ export function createPlateRegistryItems({
       ...registryInit,
       ...registryEditor,
       ...registryComponents,
+      ...registryVerticals,
       ...registryBlocks,
       ...registryLib,
       ...registryStyles,

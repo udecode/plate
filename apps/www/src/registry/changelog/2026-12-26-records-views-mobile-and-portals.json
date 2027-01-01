@@ -27,7 +27,7 @@
         "apps/www/src/registry/components/editor/records-workbook.ts",
         "apps/www/src/registry/components/editor/records.tsx"
       ],
-      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
       "diagnostics": []
     },
     {
@@ -36,13 +36,13 @@
         "apps/www/src/registry/components/editor/records-plugin.ts",
         "apps/www/src/registry/components/editor/records-shell.tsx"
       ],
-      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
       "diagnostics": []
     },
     {
       "name": "records-portal",
       "files": ["apps/www/src/registry/components/editor/records-portal.tsx"],
-      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
       "diagnostics": []
     },
     {
@@ -52,7 +52,7 @@
         "apps/www/src/registry/components/editor/records-autofill-views-shell.tsx",
         "apps/www/src/registry/components/editor/records-autofill-views.tsx"
       ],
-      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
       "diagnostics": []
     }
   ],

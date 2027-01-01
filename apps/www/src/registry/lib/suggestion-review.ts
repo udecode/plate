@@ -29,6 +29,7 @@ import {
 import { CommentsPlugin } from 'platejs/comments/react';
 import { isLocked, isLockRefusal, LockPlugin } from 'platejs/lock';
 import type { Editor } from 'platejs/react';
+import { toast } from 'sonner';
 
 import { isSyncRefusal } from '@/registry/lib/sync-status';
 
@@ -727,6 +728,34 @@ export const formatSuggestionAppliedMessage = ({
   return dropped.length === 1
     ? `${base} (replaced 1 competing edit)`
     : `${base} (replaced ${dropped.length} competing edits)`;
+};
+
+/** Confirm an applied decision in a toast that offers Undo while it can be undone. */
+export const toastSuggestionDecision = ({
+  changeId,
+  editor,
+  ...message
+}: Parameters<typeof formatSuggestionAppliedMessage>[0] &
+  Readonly<{ changeId: string | undefined; editor: Editor }>): void => {
+  const id = 'suggestion-decision';
+
+  toast(formatSuggestionAppliedMessage(message), {
+    action:
+      changeId && canRewindSuggestionDecision(editor, changeId)
+        ? {
+            label: 'Undo',
+            onClick: () => {
+              if (!rewindSuggestionDecision(editor, changeId)) {
+                toast.info('That decision can no longer be undone.', {
+                  action: undefined,
+                  id,
+                });
+              }
+            },
+          }
+        : undefined,
+    id,
+  });
 };
 
 /** Format a user-facing status message for a non-applied suggestion outcome. */

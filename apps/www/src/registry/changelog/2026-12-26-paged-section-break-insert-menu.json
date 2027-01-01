@@ -32,7 +32,7 @@
       "files": [
         "apps/www/src/registry/components/editor/page-setup-dialog.tsx"
       ],
-      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
       "diagnostics": []
     }
   ],

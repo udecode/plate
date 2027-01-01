@@ -47,7 +47,10 @@
     },
     {
       "name": "link",
-      "files": ["apps/www/src/registry/components/editor/link.tsx"],
+      "files": [
+        "apps/www/src/registry/components/editor/link-commands.ts",
+        "apps/www/src/registry/components/editor/link.tsx"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []
     },
@@ -74,7 +77,7 @@
         "apps/www/src/registry/components/editor/board-styles.tsx",
         "apps/www/src/registry/components/editor/board.tsx"
       ],
-      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
       "diagnostics": []
     },
     {

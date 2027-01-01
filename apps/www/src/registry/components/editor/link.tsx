@@ -17,47 +17,20 @@ import {
   Unlink,
 } from 'lucide-react';
 import {
-  blockOf,
-  bookmarkList,
-  BookmarkPlugin,
-  bookmarkSet,
-  definePlugin,
-  type Editor,
-  elementOf,
-  ends,
-  findAbove,
   getLinkHref,
   getPluginStore,
-  hasPlugin,
   isCollapsed,
-  isElementNode,
-  isValidBookmarkSlug,
-  keymap,
-  type LinkElement as LinkElementNode,
   linkGetAttributes,
-  linkParseDraft,
   LinkPlugin,
   LinkRules,
-  linkUnwrap,
-  linkUpsert,
-  type NodeJSON,
-  type NodeKey,
-  pluginElementType,
-  pluginStoreFacet,
-  provide,
   rangeOf,
   selectionOf,
-  textOf,
-  type Transaction,
 } from 'platejs';
 import {
-  domEvents,
   focusEditor,
   isComposingKeyEvent,
-  isEditorFocused,
   resolveDOMNode,
   resolveWindow,
-  scrollEditorIntoView,
 } from 'platejs/dom';
 import {
   EditorElement,
@@ -78,12 +51,24 @@ import { createPortal } from 'react-dom';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Separator } from '@/components/ui/separator';
+import {
+  canEditLink,
+  closeLinkForm,
+  findLinkAbove,
+  hasLinkForm,
+  hideLinkToolbar,
+  linkUiPlugin,
+  submitLinkForm,
+  triggerLink,
+  triggerLinkEdit,
+  triggerLinkInsert,
+  unlinkLink,
+} from '@/registry/components/editor/link-commands';
 import { useYieldFloatingToolbar } from '@/registry/components/editor/toolbar-overlay';
 import {
   type UseFloatingRectOptions,
   useFloatingRect,
 } from '@/registry/hooks/use-floating-rect';
-import { canEditNodeAt, isEditLocked } from '@/registry/lib/edit-guard';
 import { useHasActiveDiscussionOverlay } from '@/registry/lib/editor-facets';
 import { inlineSuggestionVariants } from '@/registry/lib/inline-suggestion';
 import {
@@ -91,38 +76,13 @@ import {
   areDocumentAnchorsEqual,
   collectDocumentAnchors,
   decodeLinkUrl,
-  deriveUniqueBookmarkSlug,
-  encodeHeadingAnchorHref,
-  isDurableAnchorId,
   isInternalAnchorHref,
   jumpToInternalAnchor,
-  type PendingBookmarkAnchor,
   resolveAnchorInfo,
 } from '@/registry/lib/link-anchors';
 
-const nodeText = (node: NodeJSON): string =>
-  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
-
 const useIsomorphicLayoutEffect =
   typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
-
-function useComposedRef<T>(
-  refA?: React.Ref<T>,
-  refB?: React.Ref<T>,
-  refC?: React.Ref<T>
-): React.RefCallback<T> {
-  return React.useCallback(
-    (node: T | null) => {
-      for (const ref of [refA, refB, refC]) {
-        if (!ref) continue;
-        if (typeof ref === 'function') ref(node);
-        else ref.current = node;
-      }
-    },
-    [refA, refB, refC]
-  );
-}
-
 export function LinkElement(props: EditorElementProps) {
   const readOnly = useEditorReadOnly();
   const onNavigate = useLinkNavigation();
@@ -266,50 +226,6 @@ export function useLinkNavigation() {
   return React.useContext(LinkNavigationContext);
 }
 
-type FloatingLinkState =
-  | { kind: 'closed' }
-  | { editorId: string; kind: 'view' }
-  | {
-      editorId: string;
-      error: string | null;
-      initialTarget: string | undefined;
-      initialText: string;
-      initialUrl: string;
-      kind: 'form';
-      linkKey: NodeKey | null;
-      linkRoot: string | undefined;
-      mode: 'edit' | 'insert';
-      newTab: boolean;
-      newTabDirty: boolean;
-      openId: number;
-      text: string;
-      url: string;
-      urlDirty: boolean;
-    };
-
-let nextFormOpenId = 0;
-
-const initialLinkState: { ui: FloatingLinkState } = { ui: { kind: 'closed' } };
-
-const EMPTY_LINK = 'Enter a link.';
-const INVALID_LINK = 'Enter a valid link, such as example.com.';
-const REFUSED_LINK = 'This link type is not allowed.';
-const LOCKED_LINK = 'This link can no longer be edited.';
-
-class PendingBookmarkRollbackError extends Error {
-  constructor() {
-    super('pending-bookmark-rollback');
-    this.name = 'PendingBookmarkRollbackError';
-  }
-}
-
-const draftErrorMessage = (reason: 'disallowed' | 'empty' | 'invalid') => {
-  if (reason === 'empty') return EMPTY_LINK;
-  if (reason === 'disallowed') return REFUSED_LINK;
-
-  return INVALID_LINK;
-};
-
 const linkFloatingOptions = {
   avoidKeyboard: true,
   boundary: 'canvas',
@@ -324,465 +240,21 @@ const linkFloatingOptions = {
   strategy: 'fixed',
 } satisfies UseFloatingRectOptions;
 
-export { decodeLinkUrl };
+export {
+  canEditLink,
+  closeLinkForm,
+  decodeLinkUrl,
+  hasLinkForm,
+  hideLinkToolbar,
+  linkUiPlugin,
+  submitLinkForm,
+  triggerLink,
+  triggerLinkEdit,
+  triggerLinkInsert,
+  unlinkLink,
+};
 
 export const linkPlugin = LinkPlugin;
-
-const linkUiPluginBase = definePlugin({
-  key: 'link-ui',
-  build: () => [
-    provide(pluginStoreFacet, {
-      initialState: initialLinkState,
-      key: 'link-ui',
-    }),
-    domEvents({
-      focus: ({ editor }) => {
-        closeLinkForm(editor);
-      },
-    }),
-    keymap(LinkPlugin.key, {
-      dismiss: {
-        keys: 'escape',
-        handler: ({ editor }) => {
-          if (
-            !hasLinkForm(editor) ||
-            getPluginStore(editor, linkUiPlugin).get('ui').kind === 'closed'
-          ) {
-            return false;
-          }
-          hideLinkToolbar(editor);
-          return true;
-        },
-      },
-      trigger: {
-        keys: 'mod+k',
-        handler: ({ editor: current }) => triggerLink(current),
-      },
-    }),
-  ],
-});
-
-export const linkUiPlugin = linkUiPluginBase as typeof linkUiPluginBase & {
-  readonly __store?: { ui: FloatingLinkState };
-};
-
-/** Whether the editor has the full floating link form installed (not bare `LinkPlugin`). */
-export function hasLinkForm(editor: Editor): boolean {
-  return (
-    hasPlugin(editor, linkUiPlugin) &&
-    getPluginStore(editor, linkUiPlugin).get('ui') !== undefined
-  );
-}
-
-/**
- * Whether the link at `at` takes edits: its block is not locked and, in
- * a reviewed document, the link outlives its pending changes.
- */
-export function canEditLink(
-  editor: Editor,
-  at: NodeKey,
-  root?: string
-): boolean {
-  return canEditNodeAt(editor, at, {
-    root,
-    type: pluginElementType(editor, LinkPlugin),
-  });
-}
-
-const findLinkAbove = (
-  editor: Editor,
-  at: NonNullable<ReturnType<typeof rangeOf>>
-) => {
-  const linkType = pluginElementType(editor, LinkPlugin);
-  const anchorLink = findAbove(
-    editor,
-    (node) => node.type === linkType,
-    at.anchor
-  );
-  if (!anchorLink) return null;
-  if (isCollapsed(at)) return anchorLink;
-  const focusLink = findAbove(
-    editor,
-    (node) => node.type === linkType,
-    at.focus
-  );
-  return focusLink?.key === anchorLink.key ? anchorLink : null;
-};
-
-/** Closes the form, back to the link actions when the caret is in a link. */
-export function closeLinkForm(editor: Editor): boolean {
-  if (!hasLinkForm(editor)) return false;
-
-  const store = getPluginStore(editor, linkUiPlugin);
-  const ui = store.get('ui');
-
-  if (ui.kind !== 'form') return false;
-
-  const range = rangeOf(selectionOf(editor));
-  const inLink =
-    !!range && isCollapsed(range) && !!findLinkAbove(editor, range);
-
-  store.set({
-    ui: inLink ? { editorId: ui.editorId, kind: 'view' } : { kind: 'closed' },
-  });
-
-  return true;
-}
-
-export function hideLinkToolbar(editor: Editor): void {
-  if (!hasLinkForm(editor)) return;
-
-  getPluginStore(editor, linkUiPlugin).set({ ui: { kind: 'closed' } });
-}
-
-export function submitLinkForm(
-  editor: Editor,
-  { pendingBookmark }: { pendingBookmark?: PendingBookmarkAnchor } = {}
-): boolean | undefined {
-  if (!hasLinkForm(editor)) return undefined;
-
-  const store = getPluginStore(editor, linkUiPlugin);
-  const ui = store.get('ui');
-
-  if (ui.kind !== 'form' || editor.readOnly) {
-    return undefined;
-  }
-
-  // Saves the draft and returns why it could not, or null once saved.
-  const save = (): string | null => {
-    const linkType = pluginElementType(editor, LinkPlugin);
-
-    if (pendingBookmark) {
-      const isInsert = ui.mode === 'insert';
-
-      if (isInsert) {
-        const range = rangeOf(selectionOf(editor));
-        if (!range || isEditLocked(editor, range)) {
-          return LOCKED_LINK;
-        }
-      } else {
-        const editBlock =
-          ui.linkKey === null ? null : elementOf(editor, ui.linkKey);
-
-        if (
-          !editBlock ||
-          editBlock.node.type !== linkType ||
-          !canEditLink(editor, editBlock.key, ui.linkRoot)
-        ) {
-          return LOCKED_LINK;
-        }
-      }
-
-      try {
-        const outcome = editor.updateResult(
-          (tx: Transaction): string | null => {
-            const headingBlock = elementOf(tx, pendingBookmark.key);
-
-            if (!headingBlock) {
-              return LOCKED_LINK;
-            }
-
-            const headingNode = headingBlock.node;
-            let resolvedUrl: string;
-            let slugToMint: string | undefined;
-
-            if (isValidBookmarkSlug(headingNode.bookmark)) {
-              resolvedUrl = `#${headingNode.bookmark}`;
-            } else if (isDurableAnchorId(headingNode.id)) {
-              resolvedUrl = encodeHeadingAnchorHref(headingNode.id);
-            } else {
-              if (!hasPlugin(editor, BookmarkPlugin)) return LOCKED_LINK;
-
-              const existing = bookmarkList(
-                editor,
-                pendingBookmark.root
-                  ? { root: pendingBookmark.root }
-                  : undefined
-              ).map((item) => item.slug);
-
-              slugToMint = deriveUniqueBookmarkSlug(
-                pendingBookmark.title,
-                existing
-              );
-              resolvedUrl = `#${slugToMint}`;
-            }
-
-            if (isInsert) {
-              const inserted = linkUpsert(tx, {
-                text: ui.text,
-                url: resolvedUrl,
-                ...(ui.newTab ? { target: '_blank' } : {}),
-              });
-
-              if (!inserted) return REFUSED_LINK;
-            } else {
-              const editBlock =
-                ui.linkKey === null ? null : elementOf(tx, ui.linkKey);
-
-              if (!editBlock || editBlock.node.type !== linkType) {
-                return LOCKED_LINK;
-              }
-
-              const liveLink = editBlock.node as LinkElementNode;
-              const updated = linkUpsert(tx, {
-                at: editBlock.key,
-                text: ui.text,
-                url: resolvedUrl,
-                ...(ui.newTabDirty
-                  ? { target: ui.newTab ? '_blank' : null }
-                  : {}),
-              });
-
-              if (!updated && resolvedUrl !== liveLink.url) {
-                return REFUSED_LINK;
-              }
-            }
-
-            if (slugToMint !== undefined) {
-              const minted = bookmarkSet(tx, slugToMint, {
-                at: pendingBookmark.key,
-              });
-
-              if (!minted) {
-                throw new PendingBookmarkRollbackError();
-              }
-            }
-
-            return null;
-          }
-        );
-
-        if (outcome.status === 'refused') return REFUSED_LINK;
-
-        return outcome.value;
-      } catch (error) {
-        if (error instanceof PendingBookmarkRollbackError) {
-          return LOCKED_LINK;
-        }
-        throw error;
-      }
-    }
-
-    if (ui.mode === 'insert') {
-      const parsed = linkParseDraft(editor, ui.url);
-
-      if (!parsed.ok) return draftErrorMessage(parsed.reason);
-
-      const range = rangeOf(selectionOf(editor));
-      if (!range || isEditLocked(editor, range)) {
-        return LOCKED_LINK;
-      }
-
-      return linkUpsert(editor, {
-        text: ui.text,
-        url: parsed.url,
-        ...(ui.newTab ? { target: '_blank' } : {}),
-      })
-        ? null
-        : REFUSED_LINK;
-    }
-
-    // The link the form opened on, wherever the selection went since.
-    const editBlock =
-      ui.linkKey === null ? null : elementOf(editor, ui.linkKey);
-
-    if (
-      !editBlock ||
-      editBlock.node.type !== linkType ||
-      !canEditLink(editor, editBlock.key, ui.linkRoot)
-    ) {
-      return LOCKED_LINK;
-    }
-
-    const liveLink = editBlock.node as LinkElementNode;
-
-    // A stored link the policy would refuse today still takes a new
-    // label or target, as long as its address is left alone.
-    const isUneditedUrl =
-      !ui.urlDirty ||
-      ui.url === liveLink.url ||
-      ui.url === decodeLinkUrl(liveLink.url);
-    const parsed = isUneditedUrl
-      ? ({ ok: true, url: liveLink.url } as const)
-      : linkParseDraft(editor, ui.url);
-
-    if (!parsed.ok) return draftErrorMessage(parsed.reason);
-
-    // An unchanged link saves nothing, which is not a refusal.
-    const urlMatchesLive = parsed.url === liveLink.url;
-    const outcome = editor.updateResult((tx: Transaction) =>
-      linkUpsert(tx, {
-        at: editBlock.key,
-        text: ui.text,
-        url: parsed.url,
-        ...(ui.newTabDirty ? { target: ui.newTab ? '_blank' : null } : {}),
-      })
-    );
-
-    if (outcome.status === 'refused') return REFUSED_LINK;
-
-    return outcome.value || urlMatchesLive ? null : REFUSED_LINK;
-  };
-  const error = save();
-
-  if (error !== null) {
-    store.set({ ui: { ...ui, error } });
-
-    return undefined;
-  }
-
-  closeLinkForm(editor);
-  // Focus in the same task as the tap so a phone keeps its keyboard up.
-  focusEditor(editor);
-
-  return true;
-}
-
-export function triggerLinkEdit(editor: Editor): boolean | undefined {
-  if (!hasLinkForm(editor)) return undefined;
-
-  const store = getPluginStore(editor, linkUiPlugin);
-  const range = rangeOf(selectionOf(editor));
-
-  if (!range) return undefined;
-
-  const block = findLinkAbove(editor, range);
-
-  if (!block) return undefined;
-
-  const link = block.node as LinkElementNode;
-  const linkRoot = block.root;
-
-  if (!canEditLink(editor, block.key, linkRoot)) return false;
-
-  const linkText = nodeText(link);
-  const initialText = linkText === link.url ? '' : linkText;
-
-  nextFormOpenId += 1;
-  store.set({
-    ui: {
-      editorId: editor.id,
-      error: null,
-      initialTarget: typeof link.target === 'string' ? link.target : undefined,
-      initialText,
-      initialUrl: link.url,
-      kind: 'form',
-      linkKey: block.key,
-      linkRoot,
-      mode: 'edit',
-      newTab: link.target === '_blank',
-      newTabDirty: false,
-      openId: nextFormOpenId,
-      text: initialText,
-      url: link.url,
-      urlDirty: false,
-    },
-  });
-
-  return true;
-}
-
-export function triggerLinkInsert(
-  editor: Editor,
-  { focused }: { focused?: boolean } = {}
-): boolean | undefined {
-  if (!hasLinkForm(editor)) return undefined;
-
-  const store = getPluginStore(editor, linkUiPlugin);
-
-  if (!focused || store.get('ui').kind === 'form') return undefined;
-
-  const range = rangeOf(selectionOf(editor));
-
-  if (!range) return undefined;
-  const { from, to, root } = ends(range);
-  const startBlock = blockOf(editor, { assoc: 1, pos: from, root });
-  const endBlock = blockOf(editor, { assoc: -1, pos: to, root });
-  if (startBlock && endBlock && startBlock.key !== endBlock.key) {
-    return undefined;
-  }
-  if (isEditLocked(editor, range)) return undefined;
-  if (findAbove(editor, 'codeBlock', range.anchor)) return undefined;
-  // A selection that already holds links still opens Insert link: the
-  // saved link replaces them in one step.
-  if (
-    !editor.can((tx) => {
-      if (!linkUpsert(tx, { url: 'https://example.com' })) {
-        tx.refuse('cannot-link');
-      }
-    })
-  ) {
-    return undefined;
-  }
-
-  const initialText = textOf(editor, range);
-  const linkRoot = ends(range).root;
-
-  nextFormOpenId += 1;
-  store.set({
-    ui: {
-      editorId: editor.id,
-      error: null,
-      initialTarget: undefined,
-      initialText,
-      initialUrl: '',
-      kind: 'form',
-      linkKey: null,
-      linkRoot,
-      mode: 'insert',
-      newTab: false,
-      newTabDirty: false,
-      openId: nextFormOpenId,
-      text: initialText,
-      url: '',
-      urlDirty: false,
-    },
-  });
-
-  return true;
-}
-
-export function unlinkLink(editor: Editor): boolean | undefined {
-  if (!hasLinkForm(editor)) return undefined;
-
-  const range = rangeOf(selectionOf(editor));
-  const block = range ? findLinkAbove(editor, range) : null;
-
-  if (!block || editor.readOnly) {
-    return undefined;
-  }
-
-  if (!canEditLink(editor, block.key, block.root)) {
-    return undefined;
-  }
-
-  linkUnwrap(editor, { at: block.key });
-  hideLinkToolbar(editor);
-  focusEditor(editor);
-
-  return true;
-}
-
-export function triggerLink(
-  editor: Editor,
-  { focused = isEditorFocused(editor) }: { focused?: boolean } = {}
-): boolean {
-  if (!hasLinkForm(editor) || editor.readOnly || !focused) return false;
-
-  const opened =
-    (triggerLinkEdit(editor) ?? triggerLinkInsert(editor, { focused })) ===
-    true;
-
-  if (opened) {
-    const focus = rangeOf(selectionOf(editor))?.focus;
-
-    if (focus) {
-      void scrollEditorIntoView(editor, focus);
-    }
-  }
-
-  return opened;
-}
 
 const preventFocusLoss = (event: React.MouseEvent) => {
   event.preventDefault();
@@ -939,7 +411,11 @@ export function LinkFloatingToolbar({ mounted }: SlotProps) {
   });
   const dismiss = useDismiss(floating.context, { escapeKey: false });
   const { getFloatingProps } = useInteractions([dismiss]);
-  const floatingRef = useComposedRef(floating.refs.setFloating);
+  const { refs } = floating;
+  const setFloating = React.useCallback(
+    (element: HTMLDivElement | null) => refs.setFloating(element),
+    [refs]
+  );
   const floatingElement = floating.elements.floating;
 
   React.useEffect(() => {
@@ -993,7 +469,7 @@ export function LinkFloatingToolbar({ mounted }: SlotProps) {
 
   return createPortal(
     <div
-      ref={floatingRef}
+      ref={setFloating}
       className={cn(
         popoverVariants(),
         formOpen && 'w-[min(360px,calc(100vw-1rem))] p-0'
@@ -1262,6 +738,33 @@ function LinkActions({ editable, url }: { editable: boolean; url: string }) {
   );
 }
 
+function LinkTargetOption({
+  'aria-selected': selected,
+  children,
+  icon,
+  ...props
+}: React.ComponentProps<'div'> & { icon: React.ReactNode }) {
+  return (
+    <div
+      aria-selected={selected}
+      className="flex h-[30px] shrink-0 cursor-pointer items-center gap-2.5 rounded-md px-1 text-sm hover:bg-accent aria-selected:bg-accent"
+      data-editor-keep-selection-visible=""
+      role="option"
+      tabIndex={-1}
+      onMouseDown={preventFocusLoss}
+      {...props}
+    >
+      <span
+        aria-hidden="true"
+        className="flex size-4 shrink-0 items-center justify-center text-muted-foreground"
+      >
+        {icon}
+      </span>
+      {children}
+    </div>
+  );
+}
+
 function LinkForm({ shown }: { shown: boolean }) {
   const editor = useEditor();
   const store = getPluginStore(editor, linkUiPlugin);
@@ -1299,22 +802,8 @@ function LinkForm({ shown }: { shown: boolean }) {
       )
       .slice(0, 8);
   }, [allAnchors, query]);
-  const combinedSuggestions = React.useMemo(
-    () => [
-      ...pageSuggestions.map((item) => ({
-        group: 'page' as const,
-        id: item.id,
-        item,
-      })),
-      ...anchorSuggestions.map((item) => ({
-        group: 'anchor' as const,
-        id: item.id,
-        item,
-      })),
-    ],
-    [anchorSuggestions, pageSuggestions]
-  );
-  const hasAnySuggestions = combinedSuggestions.length > 0;
+  const suggestionCount = pageSuggestions.length + anchorSuggestions.length;
+  const hasAnySuggestions = suggestionCount > 0;
   const hasPicker = Boolean(search) || allAnchors.length > 0;
   const [activeOption, setActiveOption] = React.useState({
     index: -1,
@@ -1322,7 +811,8 @@ function LinkForm({ shown }: { shown: boolean }) {
   });
   const activeIndex = activeOption.query === query ? activeOption.index : -1;
   const active =
-    activeIndex >= 0 ? combinedSuggestions[activeIndex] : undefined;
+    pageSuggestions[activeIndex] ??
+    anchorSuggestions[activeIndex - pageSuggestions.length];
 
   React.useEffect(() => {
     if (shown) urlInputRef.current?.focus({ preventScroll: true });
@@ -1330,32 +820,26 @@ function LinkForm({ shown }: { shown: boolean }) {
 
   if (ui.kind !== 'form') return null;
 
-  const selectSuggestion = (suggestion: {
-    isAnchor?: boolean;
-    pendingBookmark?: PendingBookmarkAnchor;
-    title: string;
-    url?: string;
-  }) => {
+  const selectSuggestion = (index: number) => {
     const current = store.get('ui');
+    const anchor = anchorSuggestions[index - pageSuggestions.length];
+    const suggestion = anchor ?? pageSuggestions[index];
 
-    if (current.kind !== 'form') return;
+    if (current.kind !== 'form' || !suggestion) return;
 
     store.set({
       ui: {
         ...current,
         error: null,
-        ...(suggestion.isAnchor ? { newTab: false, newTabDirty: true } : {}),
+        ...(anchor ? { newTab: false, newTabDirty: true } : {}),
         text: current.text || suggestion.title,
         ...(suggestion.url !== undefined ? { url: suggestion.url } : {}),
         urlDirty: true,
       },
     });
-    const ok = submitLinkForm(
-      editor,
-      suggestion.pendingBookmark
-        ? { pendingBookmark: suggestion.pendingBookmark }
-        : undefined
-    );
+    const ok = submitLinkForm(editor, {
+      pendingBookmark: anchor?.pendingBookmark,
+    });
 
     if (ok !== true) {
       const after = store.get('ui');
@@ -1380,14 +864,14 @@ function LinkForm({ shown }: { shown: boolean }) {
     if (hasAnySuggestions && !isComposingKeyEvent(event)) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();
-        const count = combinedSuggestions.length;
         const down = event.key === 'ArrowDown';
         const index =
           activeIndex === -1
             ? down
               ? 0
-              : count - 1
-            : (activeIndex + (down ? 1 : -1) + count) % count;
+              : suggestionCount - 1
+            : (activeIndex + (down ? 1 : -1) + suggestionCount) %
+              suggestionCount;
 
         setActiveOption({ index, query });
 
@@ -1396,14 +880,7 @@ function LinkForm({ shown }: { shown: boolean }) {
       if (event.key === 'Enter' && active) {
         event.preventDefault();
         event.stopPropagation();
-        selectSuggestion({
-          isAnchor: active.group === 'anchor',
-          ...(active.group === 'anchor' && active.item.pendingBookmark
-            ? { pendingBookmark: active.item.pendingBookmark }
-            : {}),
-          title: active.item.title,
-          url: active.item.url,
-        });
+        selectSuggestion(activeIndex);
 
         return;
       }
@@ -1411,6 +888,13 @@ function LinkForm({ shown }: { shown: boolean }) {
 
     onInputKeyDown(event);
   };
+
+  const optionProps = (id: string, index: number) => ({
+    'aria-selected': index === activeIndex,
+    id: `${listId}-${id}`,
+    onClick: () => selectSuggestion(index),
+    onMouseMove: () => setActiveOption({ index, query }),
+  });
 
   const placeholder = search
     ? 'Paste link or search pages'
@@ -1486,34 +970,19 @@ function LinkForm({ shown }: { shown: boolean }) {
                 {query ? 'Pages' : 'Recents'}
               </div>
               {pageSuggestions.map((suggestion, index) => (
-                // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- Keyboard selection stays on the link input via aria-activedescendant.
-                <div
+                <LinkTargetOption
                   key={suggestion.id}
-                  aria-selected={index === activeIndex}
-                  className="flex h-[30px] shrink-0 cursor-pointer items-center gap-2.5 rounded-md px-1 text-sm hover:bg-accent aria-selected:bg-accent"
-                  data-editor-keep-selection-visible=""
-                  id={`${listId}-${suggestion.id}`}
-                  role="option"
-                  tabIndex={-1}
-                  onClick={() => selectSuggestion(suggestion)}
-                  onMouseDown={preventFocusLoss}
-                  onMouseMove={() => setActiveOption({ index, query })}
+                  {...optionProps(suggestion.id, index)}
+                  icon={suggestion.icon ?? <FileText className="size-4" />}
                 >
-                  <span
-                    aria-hidden="true"
-                    className="flex size-4 shrink-0 items-center justify-center text-muted-foreground"
-                  >
-                    {suggestion.icon ?? <FileText className="size-4" />}
-                  </span>
                   <span className="truncate">{suggestion.title}</span>
-                </div>
+                </LinkTargetOption>
               ))}
             </div>
           )}
           {anchorSuggestions.length > 0 && (
             <div data-slot="link-anchor-suggestions">
               {anchorSuggestions.map((suggestion, offsetIndex) => {
-                const index = pageSuggestions.length + offsetIndex;
                 const prevKind = anchorSuggestions[offsetIndex - 1]?.kind;
                 const showGroupHeader = suggestion.kind !== prevKind;
 
@@ -1531,38 +1000,22 @@ function LinkForm({ shown }: { shown: boolean }) {
                           : 'Headings'}
                       </div>
                     )}
-                    {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- Keyboard selection stays on the link input via aria-activedescendant. */}
-                    <div
-                      aria-selected={index === activeIndex}
-                      className="flex h-[30px] shrink-0 cursor-pointer items-center gap-2.5 rounded-md px-1 text-sm hover:bg-accent aria-selected:bg-accent"
+                    <LinkTargetOption
+                      {...optionProps(
+                        suggestion.id,
+                        pageSuggestions.length + offsetIndex
+                      )}
                       data-anchor-kind={suggestion.kind}
-                      data-editor-keep-selection-visible=""
-                      id={`${listId}-${suggestion.id}`}
-                      role="option"
-                      tabIndex={-1}
-                      onClick={() =>
-                        selectSuggestion({
-                          isAnchor: true,
-                          pendingBookmark: suggestion.pendingBookmark,
-                          title: suggestion.title,
-                          url: suggestion.url,
-                        })
-                      }
-                      onMouseDown={preventFocusLoss}
-                      onMouseMove={() => setActiveOption({ index, query })}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="flex size-4 shrink-0 items-center justify-center text-muted-foreground"
-                      >
-                        {suggestion.kind === 'bookmark' ? (
+                      icon={
+                        suggestion.kind === 'bookmark' ? (
                           <BookmarkIcon className="size-3.5 fill-current text-blue-600 dark:text-blue-400" />
                         ) : (
                           <span className="font-mono text-[10px] font-semibold">
                             {suggestion.badge}
                           </span>
-                        )}
-                      </span>
+                        )
+                      }
+                    >
                       <span className="min-w-0 flex-1 truncate">
                         {suggestion.title}
                       </span>
@@ -1572,7 +1025,7 @@ function LinkForm({ shown }: { shown: boolean }) {
                             {suggestion.subtitle}
                           </span>
                         )}
-                    </div>
+                    </LinkTargetOption>
                   </React.Fragment>
                 );
               })}

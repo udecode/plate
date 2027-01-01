@@ -24,7 +24,7 @@
         "apps/www/src/registry/components/editor/synced-block-shell.tsx",
         "apps/www/src/registry/components/editor/synced-block.tsx"
       ],
-      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
       "diagnostics": []
     },
     {
@@ -45,7 +45,7 @@
         "apps/www/src/registry/components/editor/workspace-branch-excerpts.ts",
         "apps/www/src/registry/components/editor/workspace-branch-inbox.tsx"
       ],
-      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals-agent.ts"],
       "diagnostics": []
     },
     {
@@ -63,13 +63,12 @@
       "files": [
         "apps/www/src/registry/components/editor/vault-bridge-workbench.tsx"
       ],
-      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
       "diagnostics": []
     },
     {
       "name": "deck",
       "files": [
-        "apps/www/src/registry/components/editor/deck-design.ts",
         "apps/www/src/registry/components/editor/deck-lenses.ts",
         "apps/www/src/registry/components/editor/deck-presenter.tsx",
         "apps/www/src/registry/components/editor/deck-toolbar-button.tsx",
@@ -77,7 +76,7 @@
         "apps/www/src/registry/components/editor/deck.tsx",
         "apps/www/src/registry/components/editor/export-document-shell.ts"
       ],
-      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
       "diagnostics": []
     }
   ],

@@ -33,7 +33,7 @@
         "apps/www/src/registry/components/editor/book-studio-model.ts",
         "apps/www/src/registry/components/editor/book-studio.tsx"
       ],
-      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
       "diagnostics": []
     },
     {
@@ -53,7 +53,7 @@
         "apps/www/src/registry/components/editor/artifact-workspace-store.ts",
         "apps/www/src/registry/components/editor/export-document-shell.ts"
       ],
-      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals-agent.ts"],
       "diagnostics": []
     }
   ],

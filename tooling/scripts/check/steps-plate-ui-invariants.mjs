@@ -97,7 +97,7 @@ export const plateUiInvariantSteps = [
           file.startsWith('apps/www/scripts/check-database-ui-invariants/') ||
           file === 'apps/www/scripts/check-database-ui-invariants.test.mts' ||
           file === 'apps/www/src/registry/bases/base/ui/checkbox.tsx' ||
-          file === 'apps/www/src/registry/registry-features.ts' ||
+          file === 'apps/www/src/registry/registry-verticals.ts' ||
           file.startsWith('packages/platejs/src/database/') ||
           /^apps\/www\/src\/registry\/components\/editor\/database(?:-[^/]+)?\.tsx?$/.test(
             file
@@ -126,17 +126,19 @@ export const plateUiInvariantSteps = [
       'apps/www/src/registry/components/editor/floating-toolbar.tsx',
       'apps/www/src/registry/components/editor/floating-popover.tsx',
       'apps/www/src/registry/components/editor/link.tsx',
+      'apps/www/src/registry/components/editor/link-commands.ts',
       'apps/www/src/registry/components/editor/media-toolbar.tsx',
       'apps/www/src/registry/components/editor/mode-toolbar-button.tsx',
       'apps/www/src/registry/components/editor/overlay-host.tsx',
       'apps/www/src/registry/components/editor/suggestion.tsx',
       'apps/www/src/registry/components/editor/suggestion-review-bar.tsx',
+      'apps/www/src/registry/components/editor/suggestion-review-queue.ts',
       'apps/www/src/registry/components/editor/table-menus.tsx',
       'apps/www/src/registry/components/editor/toolbar-overlay.tsx',
       'apps/www/src/registry/components/editor/menu-close-focus.tsx',
       'apps/www/src/registry/components/editor/discussion.tsx',
       'apps/www/src/registry/components/editor/editor-static.tsx',
-      'apps/www/src/registry/components/editor/export-toolbar-button.tsx',
+      'apps/www/src/registry/components/editor/document-export.ts',
       'apps/www/src/registry/blocks/html-export/page.tsx',
       'apps/www/src/registry/bases/base/tooltip.tsx',
       'apps/www/src/registry/bases/radix/tooltip.tsx',
@@ -358,7 +360,7 @@ export const plateUiInvariantSteps = [
       'apps/www/src/registry/components/editor/chat-scroll-pin.ts',
       'apps/www/src/registry/components/editor/agent-starter.tsx',
       'apps/www/src/registry/blocks/editor-prompt/',
-      'apps/www/src/registry/registry-editor.ts'
+      'apps/www/src/registry/registry-verticals-agent.ts'
     ),
   },
   {

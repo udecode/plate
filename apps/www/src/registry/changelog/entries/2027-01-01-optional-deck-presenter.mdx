@@ -1,0 +1,18 @@
+---
+id: 2027-01-01-optional-deck-presenter
+date: 2027-01-01
+status: draft
+kind: behavior
+summary: 'Install the Plate AI drawer without the deck presenter, and large editor files in smaller parts'
+change: { 'type': 'source', 'date': '2027-01-01', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2027-01-01-optional-deck-presenter-drawer","kind":"behavior","migrationNotes":["To keep **Present** on slide replies, install `@plate/workspace-ai-extensions` and pass `slots={workspaceAiExtensionSlots}` to `WorkspaceAiDrawer`, or return your own presenter from `slots.renderDeckPresenter`."]} -->
+
+- **`workspace-ai-drawer`**, **`workspace-ai-extensions`**: Show **Present** on slide replies only when the drawer gets a `renderDeckPresenter` slot. Without one, the reply keeps its slide preview and the install leaves out the deck presenter.
+<!-- entry: {"id":"2027-01-01-optional-deck-presenter-outline","kind":"new","migrationNotes":[]} -->
+- **`deck-outline`**: Add the slide layouts and previews as an item you can install without the presenter. `deck` installs it.
+<!-- entry: {"id":"2027-01-01-optional-deck-presenter-files","kind":"wiring","migrationNotes":["If you edited one of these files, look for your change in the new file beside it before you overwrite. For example, the link commands moved from `link.tsx` to `link-commands.ts`."]} -->
+- **`link`**, **`mention`**, **`suggestion`**, **`suggestion-review-bar`**, **`media-image`**, **`select-editor`**, **`live-markdown`**, **`bookmark-toolbar-button`**, **`export-toolbar-button`**, **`import-toolbar-button`**: Split each large file into the component and one file for its logic. Component exports keep their names and paths.

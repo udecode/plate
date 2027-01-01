@@ -23,7 +23,7 @@
         "apps/www/src/registry/components/editor/page-chrome-plugin.ts",
         "apps/www/src/registry/components/editor/page-chrome-shell.tsx"
       ],
-      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
       "diagnostics": []
     }
   ],

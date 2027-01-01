@@ -1,4 +1,5 @@
 import { registryFeatures } from '../../src/registry/registry-features';
+import { registryVerticals } from '../../src/registry/registry-verticals';
 import { createRegistryInstalledTargetResolver } from '../registry-installed-targets.mts';
 import { getShadcnRegistryName } from '../vendored-shadcn.mts';
 import {
@@ -73,7 +74,7 @@ export function checkRegistryStructureAndTargets(ctx: RegistrySourceContext) {
     }
   }
 
-  for (const item of registryFeatures) {
+  for (const item of [...registryFeatures, ...registryVerticals]) {
     if (item.name.includes('-classic')) continue;
 
     const featureName = item.name.replace(/-static$/, '');

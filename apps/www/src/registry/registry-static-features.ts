@@ -71,38 +71,11 @@ export const registryStaticFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/database-shell.tsx',
-        type: 'registry:component',
-      },
-    ],
-    name: 'database-static',
-    type: 'registry:component',
-  },
-  {
-    files: [
-      {
         path: 'components/editor/date-shell.tsx',
         type: 'registry:component',
       },
     ],
     name: 'date-static',
-    type: 'registry:component',
-  },
-  {
-    files: [
-      {
-        path: 'components/editor/field-shell.tsx',
-        type: 'registry:component',
-      },
-      {
-        path: 'components/editor/word-field-format.ts',
-        type: 'registry:lib',
-      },
-    ],
-    meta: {
-      docs: [{ route: '/docs/field', title: 'Field' }],
-    },
-    name: 'field-static',
     type: 'registry:component',
   },
   {
@@ -193,16 +166,6 @@ export const registryStaticFeatures: Registry['items'] = [
   {
     files: [
       {
-        path: 'components/editor/reference-shell.tsx',
-        type: 'registry:component',
-      },
-    ],
-    name: 'reference-static',
-    type: 'registry:component',
-  },
-  {
-    files: [
-      {
         path: 'components/editor/table-shell.tsx',
         type: 'registry:component',
       },
@@ -239,19 +202,6 @@ export const registryStaticFeatures: Registry['items'] = [
     ],
     name: 'editor-plugins-static',
     registryDependencies: ['@plate/editor-static'],
-    type: 'registry:component',
-  },
-  {
-    description:
-      'Zero-JS server renderer for branch review inbox folder trees, write-set policy badges, and open cross-doc review comments.',
-    files: [],
-    meta: {
-      docs: [{ route: '/docs/diff', title: 'Diff' }],
-      examples: ['branch-review-inbox-demo'],
-    },
-    name: 'workspace-branch-inbox-static',
-    registryDependencies: ['@plate/workspace-branch-inbox'],
-    title: 'Workspace Branch Inbox Static',
     type: 'registry:component',
   },
 ];

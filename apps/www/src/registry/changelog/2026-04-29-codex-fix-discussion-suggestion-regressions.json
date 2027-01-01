@@ -81,7 +81,10 @@
     },
     {
       "name": "suggestion",
-      "files": ["apps/www/src/registry/components/editor/suggestion.tsx"],
+      "files": [
+        "apps/www/src/registry/components/editor/suggestion-pill-placement.ts",
+        "apps/www/src/registry/components/editor/suggestion.tsx"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []
     },

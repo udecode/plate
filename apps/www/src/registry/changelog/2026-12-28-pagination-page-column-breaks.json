@@ -20,7 +20,7 @@
     {
       "name": "page-chrome",
       "files": ["apps/www/src/registry/components/editor/page-chrome.tsx"],
-      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
       "diagnostics": []
     },
     {
@@ -29,12 +29,13 @@
         "apps/www/src/registry/components/editor/page-chrome-plugin.ts",
         "apps/www/src/registry/components/editor/page-chrome-shell.tsx"
       ],
-      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
       "diagnostics": []
     },
     {
       "name": "export-toolbar-button",
       "files": [
+        "apps/www/src/registry/components/editor/document-export.ts",
         "apps/www/src/registry/components/editor/export-document-shell.ts",
         "apps/www/src/registry/components/editor/export-toolbar-button.tsx"
       ],

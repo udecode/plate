@@ -1,5 +1,6 @@
 'use client';
 
+import type { Plugin } from 'platejs';
 import type { AgentMemoryEntry, ThreadBranchNode } from 'platejs/agent/memory';
 import type { WorkspaceAiApprovalMode } from 'platejs/agent/policy';
 import {
@@ -145,6 +146,14 @@ export type WorkspaceAiSkillStudioSlotProps = Readonly<{
   toolOverrides: Readonly<Record<string, ToolGovernanceDecision>>;
 }>;
 
+export type WorkspaceAiDeckPresenterSlotProps = Readonly<{
+  /** A throwaway editor that holds the reply's slides. */
+  editor: Editor;
+  onClose: () => void;
+  /** Static plugins that render the slides the way the chat renders replies. */
+  presentation: readonly Plugin[];
+}>;
+
 export type WorkspaceAiScheduledTasksSlotProps = Readonly<{
   connectors: readonly AgentConnectorManifest[];
   editor: Editor;
@@ -161,11 +170,16 @@ export type WorkspaceAiScheduledTasksSlotProps = Readonly<{
 }>;
 
 /**
- * Optional extension slots that decouple `WorkspaceAiDrawer` from `agent-memory.tsx`
- * and `agent-automations.tsx`. Wire `workspaceAiExtensionSlots` for the full demo UI.
+ * Optional extension slots that decouple `WorkspaceAiDrawer` from `agent-memory.tsx`,
+ * `agent-automations.tsx` and `deck-presenter.tsx`. Wire `workspaceAiExtensionSlots`
+ * for the full demo UI.
  */
 export type WorkspaceAiDrawerSlots = Readonly<{
   renderBranchTree?: (props: WorkspaceAiBranchTreeSlotProps) => React.ReactNode;
+  /** Shows "Present" on slide replies and renders them full screen. */
+  renderDeckPresenter?: (
+    props: WorkspaceAiDeckPresenterSlotProps
+  ) => React.ReactNode;
   renderMemoryPanel?: (
     props: WorkspaceAiMemoryPanelSlotProps
   ) => React.ReactNode;

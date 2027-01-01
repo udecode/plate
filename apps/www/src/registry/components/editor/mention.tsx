@@ -73,40 +73,25 @@ import {
   useInlineComboboxMatch,
   useInlineComboboxQuery,
 } from './inline-combobox';
+import {
+  type MentionContextSource,
+  type MentionSourceItem,
+  toMentionOptions,
+  useMentionSources,
+  useMentionSourceSearch,
+} from './mention-sources';
+
+export { MentionSourcesProvider } from './mention-sources';
+export type { MentionContextSource, MentionSourceItem };
 
 export type MentionPreviewElement = {
   label?: string;
   ref: string;
 };
 
-export type MentionSourceItem = {
-  description?: string;
-  group?: string;
-  icon?: React.ReactNode;
-  keywords?: readonly string[];
-  label: string;
-  /** Replaces the default mention insert, e.g. to insert a chip or block. */
-  onSelect?: (tx: Transaction) => void;
-  preview?: string;
-  ref: string;
-};
-
-export type MentionContextSource = {
-  icon?: React.ReactNode;
-  id: string;
-  items: readonly MentionSourceItem[];
-  label: string;
-  /** Optional async source search with abort and stale-result protection. */
-  search?: (
-    query: string,
-    signal: AbortSignal
-  ) => Promise<readonly MentionSourceItem[]>;
-};
-
 const HOVER_OPEN_DELAY = 150;
 const HOVER_CLOSE_DELAY = 150;
 const DEFAULT_SEARCH_TIMEOUT_MS = 5000;
-const EMPTY_MENTION_ITEMS: readonly MentionSourceItem[] = [];
 
 const MENTION_SOURCE_VALUE_PREFIX = 'source:';
 
@@ -166,33 +151,15 @@ export function handleMentionSubmenuKeyDown({
   return false;
 }
 
-const sourceSearchIds = new WeakMap<(...args: never[]) => unknown, number>();
-let nextSourceSearchId = 1;
-
-const getSourceSearchId = (fn: (...args: never[]) => unknown): number => {
-  const existing = sourceSearchIds.get(fn);
-
-  if (existing !== undefined) return existing;
-
-  const id = nextSourceSearchId;
-
-  nextSourceSearchId += 1;
-  sourceSearchIds.set(fn, id);
-
-  return id;
-};
-
 type AsyncPreviewState =
   | { status: 'empty' }
   | { error: string; status: 'error' }
-  | { status: 'idle' }
   | { status: 'loading' }
   | { content: React.ReactNode; status: 'ready' };
 
 type MentionPreviewEntry = {
   close: () => void;
   isOpen: () => boolean;
-  key: NodeKey;
   toggle: () => void;
 };
 
@@ -247,8 +214,8 @@ function registerMentionPreview(
 
         const sel = ends(range);
 
-        for (const candidate of currentRegistry.entries.values()) {
-          const block = elementOf(editor, candidate.key);
+        for (const [entryKey, candidate] of currentRegistry.entries) {
+          const block = elementOf(editor, entryKey);
 
           if (
             block &&
@@ -327,7 +294,6 @@ export function MentionElement(
     key: string;
     state: AsyncPreviewState;
   } | null>(null);
-  const requestIdRef = React.useRef(0);
   const loadPreviewRef = React.useRef(loadPreview);
   const previewOpenRef = React.useRef(previewOpen);
   const hoverTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(
@@ -335,11 +301,7 @@ export function MentionElement(
   );
   const asyncKey = `${element.label ?? ''}\0${element.ref}`;
   const asyncState: AsyncPreviewState =
-    !previewOpen || !loadPreview
-      ? { status: 'idle' }
-      : asyncResult?.key === asyncKey
-        ? asyncResult.state
-        : { status: 'loading' };
+    asyncResult?.key === asyncKey ? asyncResult.state : { status: 'loading' };
 
   React.useLayoutEffect(() => {
     loadPreviewRef.current = loadPreview;
@@ -407,22 +369,14 @@ export function MentionElement(
     return registerMentionPreview(editor, props.nodeKey, {
       close: () => onClosePreview(),
       isOpen: () => previewOpenRef.current,
-      key: props.nodeKey,
       toggle: () => onTogglePreview(),
     });
   }, [editor, hasPreview, props.nodeKey]);
 
-  // Abort in-flight async preview requests on close, unmount, or ref change
-  // and guard against A -> B -> A stale responses via monotonic request id.
+  // Aborts the preview request on close, unmount, or ref change.
   React.useEffect(() => {
-    if (!previewOpen || !loadPreviewRef.current) {
-      requestIdRef.current += 1;
+    if (!previewOpen || !loadPreviewRef.current) return undefined;
 
-      return undefined;
-    }
-
-    requestIdRef.current += 1;
-    const requestId = requestIdRef.current;
     const controller = new AbortController();
 
     Promise.resolve()
@@ -433,9 +387,7 @@ export function MentionElement(
         )
       )
       .then((content) => {
-        if (controller.signal.aborted || requestIdRef.current !== requestId) {
-          return;
-        }
+        if (controller.signal.aborted) return;
         setAsyncResult({
           key: asyncKey,
           state:
@@ -445,9 +397,7 @@ export function MentionElement(
         });
       })
       .catch((error: unknown) => {
-        if (controller.signal.aborted || requestIdRef.current !== requestId) {
-          return;
-        }
+        if (controller.signal.aborted) return;
         setAsyncResult({
           key: asyncKey,
           state: {
@@ -460,10 +410,7 @@ export function MentionElement(
         });
       });
 
-    return () => {
-      controller.abort();
-      requestIdRef.current += 1;
-    };
+    return () => controller.abort();
   }, [asyncKey, element.label, element.ref, previewOpen]);
 
   const iconNode = icon ? (
@@ -518,20 +465,8 @@ export function MentionElement(
             }
           : undefined
       }
-      onPointerCancel={
-        hoverPreview
-          ? () => {
-              clearHoverTimer();
-            }
-          : undefined
-      }
-      onPointerDown={
-        hoverPreview
-          ? () => {
-              clearHoverTimer();
-            }
-          : undefined
-      }
+      onPointerCancel={hoverPreview ? clearHoverTimer : undefined}
+      onPointerDown={hoverPreview ? clearHoverTimer : undefined}
       onPointerEnter={
         hoverPreview
           ? (event: React.PointerEvent<HTMLSpanElement>) => {
@@ -600,7 +535,7 @@ export function MentionElement(
                 closePreview();
               }
             }}
-            onPointerEnter={hoverPreview ? () => clearHoverTimer() : undefined}
+            onPointerEnter={hoverPreview ? clearHoverTimer : undefined}
             onPointerLeave={
               hoverPreview
                 ? (event) => {
@@ -628,15 +563,45 @@ export function MentionElement(
                   <p className="text-xs text-muted-foreground">
                     No preview available.
                   </p>
-                ) : asyncState.status === 'ready' ? (
+                ) : (
                   <div>{asyncState.content}</div>
-                ) : null}
+                )}
               </div>
             ) : null}
           </FloatingPopoverContent>
         </FloatingPopover>
       ) : null}
     </>
+  );
+}
+
+function MentionOption({
+  detail,
+  icon,
+  label,
+  trailing,
+  ...props
+}: Omit<React.ComponentProps<typeof InlineComboboxItem>, 'children'> & {
+  detail?: string;
+  icon?: React.ReactNode;
+  label: string;
+  trailing?: React.ReactNode;
+}) {
+  return (
+    <InlineComboboxItem {...props}>
+      {icon ? (
+        <span className="me-2 flex size-4 shrink-0 items-center justify-center text-muted-foreground [&_svg]:size-4">
+          {icon}
+        </span>
+      ) : null}
+      <span className="truncate">{label}</span>
+      {detail ? (
+        <span className="ms-auto ps-3 text-xs whitespace-nowrap text-muted-foreground">
+          {detail}
+        </span>
+      ) : null}
+      {trailing}
+    </InlineComboboxItem>
   );
 }
 
@@ -695,22 +660,17 @@ export function MentionDateGroup() {
     <InlineComboboxGroup>
       <InlineComboboxGroupLabel>Date</InlineComboboxGroupLabel>
       {ranked.map((option) => (
-        <InlineComboboxItem
+        <MentionOption
           key={option.label}
+          detail={formatDateChipLabel(option.value, {
+            relative: option.label === 'Remind me',
+          })}
+          icon={option.icon}
+          label={option.label}
           onSelect={(tx) => {
             dateInsert(tx, { value: option.value });
           }}
-        >
-          <span className="me-2 flex size-4 shrink-0 items-center justify-center text-muted-foreground [&_svg]:size-4">
-            {option.icon}
-          </span>
-          <span className="truncate">{option.label}</span>
-          <span className="ms-auto ps-3 text-xs whitespace-nowrap text-muted-foreground">
-            {formatDateChipLabel(option.value, {
-              relative: option.label === 'Remind me',
-            })}
-          </span>
-        </InlineComboboxItem>
+        />
       ))}
     </InlineComboboxGroup>
   );
@@ -816,25 +776,6 @@ export function MentionSubPageGroup({
   );
 }
 
-const MentionSourcesContext = React.createContext<
-  readonly MentionContextSource[] | undefined
->(undefined);
-
-/** Supplies live `@` context groups (`Docs`, `People`) to every mention menu below. */
-export function MentionSourcesProvider({
-  children,
-  sources,
-}: {
-  children: React.ReactNode;
-  sources?: readonly MentionContextSource[];
-}) {
-  return (
-    <MentionSourcesContext.Provider value={sources}>
-      {children}
-    </MentionSourcesContext.Provider>
-  );
-}
-
 const selectSourceItem = (tx: Transaction, item: MentionSourceItem) => {
   if (item.onSelect) {
     item.onSelect(tx);
@@ -883,7 +824,7 @@ export function MentionCombobox({
     null
   );
   const queryRef = React.useRef('');
-  const contextSources = React.useContext(MentionSourcesContext);
+  const contextSources = useMentionSources();
   const resolvedSources = sources ?? contextSources;
 
   return (
@@ -965,131 +906,13 @@ function MentionComboboxContent({
     }
   }, [hasMatch, setDrillState]);
 
-  const [asyncState, setAsyncState] = React.useState<{
-    items: readonly MentionSourceItem[];
-    scope: string;
-  }>({ items: EMPTY_MENTION_ITEMS, scope: '' });
-  const searchSeqRef = React.useRef(0);
-
-  const activeSources = React.useMemo(() => {
-    if (!sources || sources.length === 0) return [];
-
-    return activeSourceId
-      ? sources.filter((source) => source.id === activeSourceId)
-      : sources;
-  }, [activeSourceId, sources]);
-
-  const searchableSources = React.useMemo(
-    () =>
-      activeSources.filter(
-        (
-          source
-        ): source is MentionContextSource & {
-          search: NonNullable<MentionContextSource['search']>;
-        } => typeof source.search === 'function'
-      ),
-    [activeSources]
-  );
-  const searchableSourcesRef = React.useRef(searchableSources);
-
-  React.useLayoutEffect(() => {
-    searchableSourcesRef.current = searchableSources;
-  });
-
-  const searchableSignature = searchableSources
-    .map((source) => `${source.id}:${getSourceSearchId(source.search)}`)
-    .join('\0');
-  const searchScope = `${activeSourceId ?? ''}\0${query}\0${searchableSignature}`;
-  const isSearching =
-    hasMatch &&
-    searchableSources.length > 0 &&
-    asyncState.scope !== searchScope;
-  const asyncItems =
-    asyncState.scope === searchScope ? asyncState.items : EMPTY_MENTION_ITEMS;
-
-  React.useEffect(() => {
-    if (!hasMatch) return undefined;
-
-    const currentSources = searchableSourcesRef.current;
-
-    if (currentSources.length === 0) {
-      return undefined;
-    }
-
-    searchSeqRef.current += 1;
-    const seq = searchSeqRef.current;
-    let disposed = false;
-    const controllers: AbortController[] = [];
-    const timers: Array<ReturnType<typeof setTimeout>> = [];
-
-    const runSource = (
-      source: MentionContextSource & {
-        search: NonNullable<MentionContextSource['search']>;
-      }
-    ): Promise<readonly MentionSourceItem[]> => {
-      const controller = new AbortController();
-
-      controllers.push(controller);
-
-      return new Promise((resolve) => {
-        let settled = false;
-        const finish = (found: readonly MentionSourceItem[]) => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timer);
-          resolve(found);
-        };
-        const timer = setTimeout(() => {
-          controller.abort();
-          finish(EMPTY_MENTION_ITEMS);
-        }, searchTimeoutMs);
-
-        timers.push(timer);
-
-        Promise.resolve()
-          .then(() => source.search(query, controller.signal))
-          .then(
-            (found) => {
-              if (controller.signal.aborted || !Array.isArray(found)) {
-                finish(EMPTY_MENTION_ITEMS);
-
-                return;
-              }
-              finish(
-                found.map((item) => ({
-                  ...item,
-                  group: item.group ?? source.label,
-                  icon: item.icon ?? source.icon,
-                }))
-              );
-            },
-            () => {
-              finish(EMPTY_MENTION_ITEMS);
-            }
-          );
-      });
-    };
-
-    void Promise.all(currentSources.map(runSource)).then((batches) => {
-      if (disposed || searchSeqRef.current !== seq) return;
-
-      setAsyncState({ items: batches.flat(), scope: searchScope });
-    });
-
-    return () => {
-      disposed = true;
-      for (const timer of timers) clearTimeout(timer);
-      for (const controller of controllers) controller.abort();
-      searchSeqRef.current += 1;
-    };
-  }, [
+  const { isSearching, items: asyncItems } = useMentionSourceSearch({
     activeSourceId,
-    hasMatch,
+    enabled: hasMatch,
     query,
-    searchScope,
-    searchTimeoutMs,
-    searchableSignature,
-  ]);
+    sources,
+    timeoutMs: searchTimeoutMs,
+  });
 
   const clearPostTriggerQuery = React.useCallback(() => {
     if (!match || !match.query) return;
@@ -1123,25 +946,10 @@ function MentionComboboxContent({
       : undefined;
 
     if (activeSource) {
-      const seenActiveRefs = new Set<string>();
-      const combinedActiveItems: Array<
-        MentionSourceItem & { keywords: string[] }
-      > = [];
-
-      for (const item of [...activeSource.items, ...asyncItems]) {
-        if (seenActiveRefs.has(item.ref)) continue;
-        seenActiveRefs.add(item.ref);
-        combinedActiveItems.push({
-          ...item,
-          keywords: [
-            item.ref,
-            ...(item.description ? [item.description] : []),
-            ...(item.keywords ?? []),
-          ],
-        });
-      }
-
-      const items = rankOptions(combinedActiveItems, query);
+      const items = rankOptions(
+        toMentionOptions([...activeSource.items, ...asyncItems]),
+        query
+      );
 
       return (
         <InlineComboboxContent
@@ -1167,28 +975,15 @@ function MentionComboboxContent({
             {isSearching ? 'Searching…' : 'No results'}
           </InlineComboboxEmpty>
           <InlineComboboxGroup>
-            {items.map((item) => {
-              const icon = item.icon ?? activeSource.icon;
-
-              return (
-                <InlineComboboxItem
-                  key={item.ref}
-                  onSelect={(tx) => selectSourceItem(tx, item)}
-                >
-                  {icon ? (
-                    <span className="me-2 flex size-4 shrink-0 items-center justify-center text-muted-foreground [&_svg]:size-4">
-                      {icon}
-                    </span>
-                  ) : null}
-                  <span className="truncate">{item.label}</span>
-                  {item.description ? (
-                    <span className="ms-auto ps-3 text-xs whitespace-nowrap text-muted-foreground">
-                      {item.description}
-                    </span>
-                  ) : null}
-                </InlineComboboxItem>
-              );
-            })}
+            {items.map((item) => (
+              <MentionOption
+                key={item.ref}
+                detail={item.description}
+                icon={item.icon ?? activeSource.icon}
+                label={item.label}
+                onSelect={(tx) => selectSourceItem(tx, item)}
+              />
+            ))}
           </InlineComboboxGroup>
           <MentionScrollFade />
         </InlineComboboxContent>
@@ -1196,39 +991,23 @@ function MentionComboboxContent({
     }
 
     const showCategories = sources.length > 1 && query.trim().length === 0;
-    const seenRefs = new Set<string>();
-    const allItems: Array<MentionSourceItem & { keywords: string[] }> = [];
-
-    for (const source of sources) {
-      for (const item of source.items) {
-        if (seenRefs.has(item.ref)) continue;
-        seenRefs.add(item.ref);
-        allItems.push({
+    const allItems = toMentionOptions([
+      ...sources.flatMap((source) =>
+        source.items.map((item) => ({
           ...item,
           group: item.group ?? source.label,
           icon: item.icon ?? source.icon,
-          keywords: [
-            source.label,
-            item.ref,
-            ...(item.description ? [item.description] : []),
-            ...(item.keywords ?? []),
-          ],
-        });
-      }
-    }
-    for (const item of asyncItems) {
-      if (seenRefs.has(item.ref)) continue;
-      seenRefs.add(item.ref);
-      allItems.push({
+          keywords: [source.label, ...(item.keywords ?? [])],
+        }))
+      ),
+      ...asyncItems.map((item) => ({
         ...item,
         keywords: [
           ...(item.group ? [item.group] : []),
-          item.ref,
-          ...(item.description ? [item.description] : []),
           ...(item.keywords ?? []),
         ],
-      });
-    }
+      })),
+    ]);
     const ranked = rankOptions(allItems, query).slice(0, 50);
 
     return (
@@ -1245,24 +1024,21 @@ function MentionComboboxContent({
           <InlineComboboxGroup>
             <InlineComboboxGroupLabel>Sources</InlineComboboxGroupLabel>
             {sources.map((source) => (
-              <InlineComboboxItem
-                key={`source:${source.id}`}
+              <MentionOption
+                key={`${MENTION_SOURCE_VALUE_PREFIX}${source.id}`}
                 complete={false}
                 data-source-id={source.id}
-                value={`source:${source.id}`}
+                icon={source.icon}
+                label={source.label}
+                trailing={
+                  <ChevronRightIcon className="ms-auto size-3.5 text-muted-foreground rtl:rotate-180" />
+                }
+                value={`${MENTION_SOURCE_VALUE_PREFIX}${source.id}`}
                 onClick={() => {
                   clearPostTriggerQuery();
                   setDrillState({ anchorKey, sourceId: source.id });
                 }}
-              >
-                {source.icon ? (
-                  <span className="me-2 flex size-4 shrink-0 items-center justify-center text-muted-foreground [&_svg]:size-4">
-                    {source.icon}
-                  </span>
-                ) : null}
-                <span className="truncate">{source.label}</span>
-                <ChevronRightIcon className="ms-auto size-3.5 text-muted-foreground rtl:rotate-180" />
-              </InlineComboboxItem>
+              />
             ))}
           </InlineComboboxGroup>
         ) : null}
@@ -1271,22 +1047,13 @@ function MentionComboboxContent({
             <InlineComboboxGroupLabel>Suggested</InlineComboboxGroupLabel>
           ) : null}
           {ranked.map((item) => (
-            <InlineComboboxItem
+            <MentionOption
               key={item.ref}
+              detail={item.description}
+              icon={item.icon}
+              label={item.label}
               onSelect={(tx) => selectSourceItem(tx, item)}
-            >
-              {item.icon ? (
-                <span className="me-2 flex size-4 shrink-0 items-center justify-center text-muted-foreground [&_svg]:size-4">
-                  {item.icon}
-                </span>
-              ) : null}
-              <span className="truncate">{item.label}</span>
-              {item.description ? (
-                <span className="ms-auto ps-3 text-xs whitespace-nowrap text-muted-foreground">
-                  {item.description}
-                </span>
-              ) : null}
-            </InlineComboboxItem>
+            />
           ))}
         </InlineComboboxGroup>
         <MentionSubPageGroup onCreateSubPage={onCreateSubPage} />
@@ -1306,16 +1073,7 @@ function MentionComboboxContent({
         {rankOptions(MENTIONABLES, query).map((item) => (
           <InlineComboboxItem
             key={item.ref}
-            onSelect={(tx) => {
-              mentionInsert(
-                tx,
-                {
-                  label: item.label,
-                  ref: item.ref,
-                },
-                { trailingSpace: true }
-              );
-            }}
+            onSelect={(tx) => selectSourceItem(tx, item)}
           >
             {item.label}
           </InlineComboboxItem>
@@ -1331,35 +1089,17 @@ function MentionComboboxContent({
 const MENTIONABLES = [
   { ref: '0', label: 'Aayla Secura' },
   { ref: '1', label: 'Adi Gallia' },
-  {
-    ref: '2',
-    label: 'Admiral Dodd Rancit',
-  },
-  {
-    ref: '3',
-    label: 'Admiral Firmus Piett',
-  },
-  {
-    ref: '4',
-    label: 'Admiral Gial Ackbar',
-  },
+  { ref: '2', label: 'Admiral Dodd Rancit' },
+  { ref: '3', label: 'Admiral Firmus Piett' },
+  { ref: '4', label: 'Admiral Gial Ackbar' },
   { ref: '5', label: 'Admiral Ozzel' },
   { ref: '6', label: 'Admiral Raddus' },
-  {
-    ref: '7',
-    label: 'Admiral Terrinald Screed',
-  },
+  { ref: '7', label: 'Admiral Terrinald Screed' },
   { ref: '8', label: 'Admiral Trench' },
-  {
-    ref: '9',
-    label: 'Admiral U.O. Statura',
-  },
+  { ref: '9', label: 'Admiral U.O. Statura' },
   { ref: '10', label: 'Agen Kolar' },
   { ref: '11', label: 'Agent Kallus' },
-  {
-    ref: '12',
-    label: 'Aiolin and Morit Astarte',
-  },
+  { ref: '12', label: 'Aiolin and Morit Astarte' },
   { ref: '13', label: 'Aks Moe' },
   { ref: '14', label: 'Almec' },
   { ref: '15', label: 'Alton Kastle' },
@@ -1384,10 +1124,7 @@ const MENTIONABLES = [
   { ref: '34', label: 'Berch Teller' },
   { ref: '35', label: 'Beru Lars' },
   { ref: '36', label: 'Bib Fortuna' },
-  {
-    ref: '37',
-    label: 'Biggs Darklighter',
-  },
+  { ref: '37', label: 'Biggs Darklighter' },
   { ref: '38', label: 'Black Krrsantan' },
   { ref: '39', label: 'Bo-Katan Kryze' },
   { ref: '40', label: 'Boba Fett' },
@@ -1396,10 +1133,7 @@ const MENTIONABLES = [
   { ref: '43', label: 'Borvo the Hutt' },
   { ref: '44', label: 'Boss Nass' },
   { ref: '45', label: 'Bossk' },
-  {
-    ref: '46',
-    label: 'Breha Antilles-Organa',
-  },
+  { ref: '46', label: 'Breha Antilles-Organa' },
   { ref: '47', label: 'Bren Derlin' },
   { ref: '48', label: 'Brendol Hux' },
   { ref: '49', label: 'BT-1' },

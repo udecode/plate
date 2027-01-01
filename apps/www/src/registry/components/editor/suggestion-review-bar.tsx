@@ -9,36 +9,13 @@ import {
   Undo2Icon,
   XIcon,
 } from 'lucide-react';
-import { ends, hasPlugin, rangeOf, selectionOf, type Span } from 'platejs';
-import {
-  type AuthoredChange,
-  type AuthoredQuery,
-  AuthoredPlugin,
-  authoredChange,
-  authoredChanges,
-  authoredRanges,
-  authoredSetView,
-  authoredView,
-} from 'platejs/authored';
-import {
-  AuthoredReactPlugin,
-  useActiveAuthored,
-  useAuthoredChanges,
-} from 'platejs/authored/react';
-import {
-  getEditableElement,
-  isHotkey,
-  scrollEditorIntoView,
-} from 'platejs/dom';
-import {
-  type Editor,
-  useEditor,
-  useEditorHistory,
-  useEditorSelector,
-} from 'platejs/react';
+import { hasPlugin } from 'platejs';
+import { type AuthoredChange, AuthoredPlugin } from 'platejs/authored';
+import { AuthoredReactPlugin } from 'platejs/authored/react';
+import { getEditableElement } from 'platejs/dom';
+import { type Editor, useEditor, useEditorHistory } from 'platejs/react';
 import { userColorOf } from 'platejs/sync';
 import * as React from 'react';
-import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -55,51 +32,18 @@ import {
   PopoverTrigger,
 } from '@/registry/components/editor/popover';
 import {
+  type SuggestionReviewSummary,
+  type SuggestionReviewView,
+  useSuggestionReviewQueue,
+} from '@/registry/components/editor/suggestion-review-queue';
+import {
   isAIAuthorId,
   useUser,
-  useUserDirectory,
 } from '@/registry/components/editor/user-directory';
 import {
-  areRelatedSuggestionsOwnedByEditor,
   buildActiveSuggestionCss,
-  canRewindSuggestionDecision,
-  collectDroppedSuggestions,
-  decideSuggestionBatch,
-  decideSuggestionGroup,
-  EMPTY_CONFLICT_AUTHORS,
-  escapeSuggestionCssString,
-  firstSuggestionGroupRange,
-  formatConflictAuthorsLabel,
-  formatSuggestionAppliedMessage,
-  formatSuggestionOutcomeMessage,
-  readGroupConflictAuthors,
-  rewindSuggestionDecision,
-  sameStringArray,
-  snapshotConflictAuthorById,
-  subscribeSuggestionGroupFocus,
   type SuggestionDecisionAction,
-  type SuggestionDecisionOutcome,
 } from '@/registry/lib/suggestion-review';
-import {
-  getOptionalSyncApi,
-  useOptionalSyncStatus,
-} from '@/registry/lib/sync-status';
-
-const PREV_HUNK_KEYS = [
-  'shift+f7',
-  'mod+alt+bracketleft',
-  'mod+alt+[',
-] as const;
-const NEXT_HUNK_KEYS = ['f7', 'mod+alt+bracketright', 'mod+alt+]'] as const;
-const ACCEPT_HUNK_KEYS = ['mod+shift+y', 'mod+alt+y'] as const;
-const REJECT_HUNK_KEYS = ['mod+shift+u', 'mod+alt+n'] as const;
-
-const FORM_CONTROL_TAGS = new Set(['INPUT', 'OPTION', 'SELECT', 'TEXTAREA']);
-
-type ReviewSummary = Readonly<{
-  label: string;
-  reason: string | null;
-}>;
 
 function ReviewTargetStyles({
   editor,
@@ -139,176 +83,6 @@ function ReviewTargetStyles({
   );
 }
 
-const sameSummary = (left: ReviewSummary, right: ReviewSummary) =>
-  left.label === right.label && left.reason === right.reason;
-
-const getParentShadowAware = (node: Node): Node | null =>
-  node.parentNode ?? (node instanceof ShadowRoot ? node.host : null);
-
-const containsShadowAware = (container: Node, target: Node): boolean => {
-  let current: Node | null = target;
-
-  while (current) {
-    if (current === container) return true;
-    current = getParentShadowAware(current);
-  }
-
-  return false;
-};
-
-const isIgnoredKeyTarget = (target: Node, boundary: Element): boolean => {
-  let current: Node | null = target;
-
-  while (current && current !== boundary) {
-    if (current instanceof Element) {
-      if (FORM_CONTROL_TAGS.has(current.tagName)) return true;
-      if (current.hasAttribute('data-editor-root')) return false;
-      const contentEditable = current
-        .getAttribute('contenteditable')
-        ?.toLowerCase();
-
-      if (
-        contentEditable === '' ||
-        contentEditable === 'true' ||
-        contentEditable === 'plaintext-only'
-      ) {
-        return true;
-      }
-    }
-    current = getParentShadowAware(current);
-  }
-
-  return false;
-};
-
-const isInsideDocumentDiff = (target: Node): boolean => {
-  let current: Node | null = target;
-
-  while (current) {
-    if (
-      current instanceof Element &&
-      current.getAttribute('data-slot') === 'document-diff'
-    ) {
-      return true;
-    }
-    current = getParentShadowAware(current);
-  }
-
-  return false;
-};
-
-const isComposingKey = (event: KeyboardEvent) =>
-  event.isComposing ||
-  // oxlint-disable-next-line typescript/no-deprecated -- Safari can clear isComposing before the final IME key event.
-  event.keyCode === 229;
-
-const matchingEditorHost = (
-  editor: Editor,
-  target: Node
-): HTMLElement | null => {
-  const mainHost = getEditableElement(editor);
-
-  if (mainHost && containsShadowAware(mainHost, target)) return mainHost;
-
-  return null;
-};
-
-const summarizeGroup = (editor: Editor, groupId: string): ReviewSummary => {
-  const change = authoredChange(editor, groupId);
-  const rawReason = change?.data?.reason;
-  const reason =
-    typeof rawReason === 'string' && rawReason.trim() ? rawReason.trim() : null;
-  const parts = change?.parts ?? [];
-  let hasInsert = false;
-  let hasDelete = false;
-  let hasFormat = false;
-  let hasMove = false;
-  for (const part of parts) {
-    if (part.kind === 'insert') hasInsert = true;
-    else if (part.kind === 'delete') hasDelete = true;
-    else if (part.kind === 'format') hasFormat = true;
-    else if (part.kind === 'move') hasMove = true;
-  }
-
-  const label =
-    hasInsert && hasDelete
-      ? 'Replacement'
-      : hasInsert && !hasFormat && !hasMove
-        ? 'Insertion'
-        : hasDelete && !hasFormat && !hasMove
-          ? 'Deletion'
-          : hasFormat && !hasInsert && !hasDelete && !hasMove
-            ? 'Formatting'
-            : hasMove && !hasInsert && !hasDelete && !hasFormat
-              ? 'Move'
-              : 'Edit';
-
-  return { label, reason };
-};
-
-const isSuggestionGroupVisibleInViewport = ({
-  barEl,
-  editor,
-  groupId,
-  range,
-}: {
-  barEl: HTMLDivElement | null;
-  editor: Editor;
-  groupId: string;
-  range: Span | null;
-}): boolean => {
-  if (typeof window === 'undefined') return true;
-  const matchRoot = range ? ends(range).root : undefined;
-  const editable = getEditableElement(
-    editor,
-    matchRoot ? { root: matchRoot } : undefined
-  );
-  if (!editable) return true;
-  const escaped = escapeSuggestionCssString(groupId);
-  const nodes = editable.querySelectorAll(`[data-suggestion~="${escaped}"]`);
-  if (nodes.length === 0) return true;
-  const rects = [...nodes]
-    .map((node) => node.getBoundingClientRect())
-    .filter((rect) => rect.width > 0 || rect.height > 0);
-  if (rects.length === 0) return true;
-  const win = editable.ownerDocument.defaultView ?? window;
-  let visTop = barEl ? Math.max(0, barEl.getBoundingClientRect().bottom) : 0;
-  let visBottom = win.innerHeight;
-  let parent = editable.parentElement;
-  while (parent) {
-    const style = win.getComputedStyle(parent);
-    if (
-      style.overflowY === 'auto' ||
-      style.overflowY === 'scroll' ||
-      style.overflowY === 'hidden' ||
-      style.overflowY === 'clip'
-    ) {
-      const parentRect = parent.getBoundingClientRect();
-      if (parentRect.height > 0) {
-        visTop = Math.max(visTop, parentRect.top);
-        visBottom = Math.min(visBottom, parentRect.bottom);
-      }
-    }
-    parent = parent.parentElement;
-  }
-  if (visBottom <= visTop) return true;
-  return rects.some(
-    (rect) => rect.bottom > visTop + 4 && rect.top < visBottom - 4
-  );
-};
-
-const scrollGroupRangeIntoView = ({
-  editor,
-  range,
-}: {
-  editor: Editor;
-  range: Span;
-  scrollMargin: number;
-}): (() => void) | null => {
-  void scrollEditorIntoView(editor, range.anchor);
-  return null;
-};
-
 const REVIEW_VIEWS = [
   {
     label: 'Show changes',
@@ -325,9 +99,11 @@ const REVIEW_VIEWS = [
     title: 'Preview original without changes',
     value: 'original',
   },
-] as const;
-
-type ReviewView = (typeof REVIEW_VIEWS)[number]['value'];
+] as const satisfies ReadonlyArray<{
+  label: string;
+  title: string;
+  value: SuggestionReviewView;
+}>;
 
 const REVIEW_BAR_ICON_BUTTON =
   'extend-touch-target h-10 min-h-10 min-w-8 px-1 md:h-6 md:min-h-0 md:min-w-0 md:px-1 md:@[34rem]/bar:px-1.5 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:min-w-8 pointer-coarse:px-1 pointer-coarse:after:-inset-1';
@@ -344,8 +120,8 @@ function ReviewViewToggle({
 }: {
   className?: string;
   fullWidth?: boolean;
-  onChange: (value: ReviewView) => void;
-  value: ReviewView;
+  onChange: (value: SuggestionReviewView) => void;
+  value: SuggestionReviewView;
 }) {
   return (
     <div
@@ -489,7 +265,7 @@ function ActiveSuggestionMeta({
   hideOnNarrowBar?: boolean;
   isPreview: boolean;
   previewEditBlocked: boolean;
-  summary: ReviewSummary;
+  summary: SuggestionReviewSummary;
   variant: 'inline' | 'popover';
 }) {
   if (variant === 'popover') {
@@ -645,7 +421,6 @@ function AuthorUndoButton({
   className,
   disabled,
 }: {
-  authorId: string;
   authorName: string;
   className?: string;
   disabled: boolean;
@@ -684,7 +459,6 @@ export function SuggestionReviewBar({
   className,
   compact = false,
   focusGroupId = null,
-  scrollMargin = 72,
   showDecisionButtons = true,
   showViewToggle = true,
   showWhenProposing = false,
@@ -723,7 +497,6 @@ export function SuggestionReviewBar({
       compact={compact}
       editor={editor}
       focusGroupId={focusGroupId}
-      scrollMargin={scrollMargin}
       showDecisionButtons={showDecisionButtons}
       showViewToggle={showViewToggle}
       showWhenProposing={showWhenProposing}
@@ -738,7 +511,6 @@ function SuggestionReviewBarContent({
   compact,
   editor,
   focusGroupId,
-  scrollMargin,
   showDecisionButtons,
   showViewToggle,
   showWhenProposing,
@@ -749,622 +521,45 @@ function SuggestionReviewBarContent({
   compact: boolean;
   editor: Editor;
   focusGroupId: string | null;
-  scrollMargin: number;
   showDecisionButtons: boolean;
   showViewToggle: boolean;
   showWhenProposing: boolean;
   suppressDecisionToast: boolean;
 }) {
-  const barRef = React.useRef<HTMLDivElement | null>(null);
-  const cancelScrollRef = React.useRef<(() => void) | null>(null);
-  const lastIntentRef = React.useRef<'edit' | 'propose'>('propose');
-
-  const readOnly = useEditorSelector((current) => current.readOnly, {
-    dependsOn: 'configuration',
-  });
-  const view = useEditorSelector((current) => authoredView(current));
-  const isPreview = view.mode === 'accepted' || view.mode === 'original';
-  const intent = isPreview ? null : view.intent;
-  const reviewView: ReviewView = !isPreview
-    ? 'markup'
-    : view.mode === 'accepted'
-      ? 'final'
-      : 'original';
-
-  React.useEffect(() => {
-    if (intent) lastIntentRef.current = intent;
-  }, [intent]);
-
-  const allGroups = useAuthoredChanges();
-  const authorCounts = new Map<string, number>();
-
-  for (const group of allGroups) {
-    authorCounts.set(group.author, (authorCounts.get(group.author) ?? 0) + 1);
-  }
-
-  const authors = [...authorCounts.keys()];
-  const [selectedAuthor, setSelectedAuthor] = React.useState<string | null>(
-    null
-  );
-  const [blockedInView, setBlockedInView] = React.useState<
-    'final' | 'original' | null
-  >(null);
-
-  const previewEditBlocked = isPreview && blockedInView === reviewView;
-  const authorFilter =
-    selectedAuthor && authors.length > 1 && authors.includes(selectedAuthor)
-      ? selectedAuthor
-      : null;
-
-  if (selectedAuthor !== null && authorFilter === null) {
-    setSelectedAuthor(null);
-  }
-  if (blockedInView !== null && (!isPreview || reviewView !== blockedInView)) {
-    setBlockedInView(null);
-  }
-  const filterUser = useUser(authorFilter);
-  const filterName = authorFilter ? (filterUser?.name ?? authorFilter) : null;
-
-  const groups = authorFilter
-    ? allGroups.filter((group) => group.author === authorFilter)
-    : allGroups;
-
-  const activeChange = useActiveAuthored();
-  const activeId = activeChange?.id ?? null;
-  const setActiveId = React.useCallback(
-    (nextId: string | null) => {
-      authoredSetView(editor, { activeId: nextId });
-    },
-    [editor]
-  );
-  const caretGroupKey = useEditorSelector(
-    (current) => {
-      if (isPreview) return null;
-      const range = rangeOf(selectionOf(current));
-      if (!range) return null;
-      const target = ends(range);
-      const hit = authoredChanges(current).find((change) => {
-        const spans = authoredRanges(current, change.id);
-        const list = spans.length > 0 ? spans : change.parts.map((p) => p.base);
-        return list.some((s) => {
-          const e = ends(s);
-          return (
-            e.root === target.root &&
-            e.from <= target.to &&
-            e.to >= Math.max(0, target.from - 1)
-          );
-        });
-      });
-      return hit ? `${hit.id}:${hit.edits.length}` : null;
-    },
-    { dependsOn: ['document', 'selection', 'configuration'] }
-  );
-  const caretGroupId = caretGroupKey
-    ? caretGroupKey.slice(0, caretGroupKey.lastIndexOf(':'))
-    : null;
-  const activeIndex = activeId
-    ? groups.findIndex((group) => group.id === activeId)
-    : -1;
-  const [lastIndex, setLastIndex] = React.useState(0);
-  const [handledCaretGroupKey, setHandledCaretGroupKey] = React.useState<
-    string | null
-  >(caretGroupKey);
-
-  if (caretGroupKey !== handledCaretGroupKey) {
-    setHandledCaretGroupKey(caretGroupKey);
-    if (caretGroupId && !isPreview) {
-      const liveIndex = allGroups.findIndex(
-        (group) => group.id === caretGroupId
-      );
-      if (liveIndex !== -1) {
-        if (authorFilter && allGroups[liveIndex]?.author !== authorFilter) {
-          setSelectedAuthor(null);
-        }
-        if (lastIndex !== liveIndex) {
-          setLastIndex(liveIndex);
-        }
-      }
-    }
-  }
-
-  const lastCaretGroupKeyRef = React.useRef<string | null>(caretGroupKey);
-
-  React.useEffect(() => {
-    if (caretGroupKey === lastCaretGroupKeyRef.current) return;
-    lastCaretGroupKeyRef.current = caretGroupKey;
-    if (!caretGroupId || isPreview) return;
-    if (
-      activeId &&
-      activeId !== caretGroupId &&
-      allGroups.some((group) => group.id === caretGroupId)
-    ) {
-      setActiveId(null);
-    }
-  }, [
-    activeId,
+  const {
+    activeGroup,
     allGroups,
-    caretGroupId,
-    caretGroupKey,
+    authorCounts,
+    authorFilter,
+    authors,
+    barRef,
+    canAccept,
+    canDecideAll,
+    canReject,
+    canRejectRelated,
+    conflictLabel,
+    decideAll,
+    decideGroup,
+    effectiveIndex,
+    filterByAuthor,
+    filterName,
+    groups,
+    intent,
     isPreview,
-    setActiveId,
-  ]);
-  const [handledFocusGroupId, setHandledFocusGroupId] = React.useState<
-    string | null
-  >(null);
-
-  if (focusGroupId !== handledFocusGroupId) {
-    if (!focusGroupId) {
-      setHandledFocusGroupId(null);
-    } else {
-      const focusIdx = groups.findIndex((group) => group.id === focusGroupId);
-      if (focusIdx !== -1) {
-        setHandledFocusGroupId(focusGroupId);
-        if (lastIndex !== focusIdx) {
-          setLastIndex(focusIdx);
-        }
-      }
-    }
-  }
-
-  React.useEffect(() => {
-    if (!focusGroupId || !activeId || activeId === focusGroupId) return;
-    if (groups.some((group) => group.id === focusGroupId)) {
-      setActiveId(focusGroupId);
-    }
-  }, [activeId, focusGroupId, groups, setActiveId]);
-
-  if (activeIndex >= 0 && lastIndex !== activeIndex) {
-    setLastIndex(activeIndex);
-  }
-
-  const effectiveIndex =
-    activeIndex >= 0
-      ? activeIndex
-      : groups.length > 0
-        ? Math.min(lastIndex, groups.length - 1)
-        : -1;
-  const activeGroup: AuthoredChange | null =
-    effectiveIndex >= 0 ? (groups[effectiveIndex] ?? null) : null;
-  const activeGroupKey = activeGroup
-    ? `${activeGroup.id}:${activeGroup.edits.length}`
-    : null;
-
-  const [outcomeState, setOutcomeState] = React.useState<{
-    action: SuggestionDecisionAction;
-    authorFilter: string | null;
-    groupKey: string | null;
-    result: SuggestionDecisionOutcome;
-    scope: 'all' | 'group';
-  } | null>(null);
-  const outcome =
-    outcomeState &&
-    outcomeState.authorFilter === authorFilter &&
-    (outcomeState.groupKey === null || outcomeState.groupKey === activeGroupKey)
-      ? outcomeState
-      : null;
-
-  const syncApi = getOptionalSyncApi(editor);
-  const syncStatus = useOptionalSyncStatus(syncApi ? editor : null);
-  const syncOpening =
-    syncApi !== null &&
-    (syncStatus.connection === 'opening' ||
-      syncStatus.connection === 'loading' ||
-      syncStatus.connection === 'joining' ||
-      syncStatus.connection === 'offline');
-  const syncDecideDenied = syncApi !== null && syncStatus.decide === false;
-  const isOwnActive =
-    activeGroup !== null &&
-    editor.userId !== undefined &&
-    activeGroup.author === editor.userId;
-  const canAccept =
-    !readOnly &&
-    !isPreview &&
-    !syncOpening &&
-    !syncDecideDenied &&
-    activeGroup !== null;
-  const canReject =
-    !readOnly &&
-    !isPreview &&
-    !syncOpening &&
-    (!syncDecideDenied || isOwnActive) &&
-    activeGroup !== null;
-  const canDecideAll =
-    !readOnly && !isPreview && !syncOpening && !syncDecideDenied;
-
-  const relatedIds =
-    outcome?.result.status === 'blocked' ? outcome.result.with : [];
-  const allRelatedOwned = useEditorSelector(
-    (current) =>
-      !syncDecideDenied ||
-      areRelatedSuggestionsOwnedByEditor(current, relatedIds),
-    {}
-  );
-  const canRejectRelated = canReject && (!syncDecideDenied || allRelatedOwned);
-
-  const activeGroupId = activeGroup?.id ?? null;
-  const userDirectory = useUserDirectory();
-  const resolveAuthorName = (id: string) => userDirectory.getUser(id)?.name;
-  const conflictAuthors = useEditorSelector(
-    (current) =>
-      activeGroupId
-        ? readGroupConflictAuthors(current, activeGroupId)
-        : EMPTY_CONFLICT_AUTHORS,
-    {
-      equalityFn: sameStringArray,
-    }
-  );
-  const conflictLabel = formatConflictAuthorsLabel(
-    conflictAuthors,
-    resolveAuthorName
-  );
-  const summary = useEditorSelector(
-    (current) =>
-      activeGroupId
-        ? summarizeGroup(current, activeGroupId)
-        : { label: 'Edit', reason: null },
-    {
-      dependsOn: 'document',
-      equalityFn: sameSummary,
-    }
-  );
-
-  React.useEffect(
-    () => () => {
-      cancelScrollRef.current?.();
-      cancelScrollRef.current = null;
-    },
-    []
-  );
-
-  const setReviewView = (next: ReviewView) => {
-    setOutcomeState(null);
-    setBlockedInView(null);
-    authoredSetView(
-      editor,
-      next === 'markup'
-        ? { intent: lastIntentRef.current, mode: 'all' }
-        : { mode: next === 'final' ? 'accepted' : 'original' }
-    );
-  };
-
-  const scrollToGroup = (groupId: string) => {
-    if (isPreview) return;
-    const range = firstSuggestionGroupRange(editor, groupId);
-
-    if (!range) return;
-    cancelScrollRef.current?.();
-    cancelScrollRef.current = scrollGroupRangeIntoView({
-      editor,
-      range,
-      scrollMargin,
-    });
-  };
-
-  const handleRequestedGroupFocus = React.useEffectEvent((groupId: string) => {
-    const liveGroups = authoredChanges(editor);
-    const liveIndex = liveGroups.findIndex((group) => group.id === groupId);
-
-    if (liveIndex === -1) return;
-    if (authorFilter && liveGroups[liveIndex]?.author !== authorFilter) {
-      setSelectedAuthor(null);
-    }
-    setOutcomeState(null);
-    setLastIndex(liveIndex);
-    setActiveId(groupId);
-    if (typeof window !== 'undefined') {
-      window.requestAnimationFrame(() => scrollToGroup(groupId));
-    } else {
-      scrollToGroup(groupId);
-    }
+    outcome,
+    outcomeMessage,
+    previewEditBlocked,
+    readOnly,
+    relatedIds,
+    reviewView,
+    setReviewView,
+    step,
+    summary,
+  } = useSuggestionReviewQueue({
+    editor,
+    focusGroupId,
+    suppressDecisionToast,
   });
-
-  React.useEffect(
-    () =>
-      subscribeSuggestionGroupFocus(editor, (groupId) =>
-        handleRequestedGroupFocus(groupId)
-      ),
-    [editor]
-  );
-
-  const step = (direction: -1 | 1) => {
-    // Preview hides review marks, so there is nothing on screen to step to.
-    if (groups.length === 0 || isPreview) return;
-    const nextIndex =
-      activeIndex < 0
-        ? direction > 0
-          ? Math.max(0, effectiveIndex)
-          : effectiveIndex > 0
-            ? effectiveIndex - 1
-            : groups.length - 1
-        : (activeIndex + direction + groups.length) % groups.length;
-    const next = groups[nextIndex];
-
-    if (!next) return;
-    setOutcomeState(null);
-    setLastIndex(nextIndex);
-    setActiveId(next.id);
-    scrollToGroup(next.id);
-  };
-
-  const decideGroup = (
-    action: SuggestionDecisionAction,
-    related: readonly string[] = []
-  ) => {
-    if (!activeGroup || readOnly || isPreview) return;
-    if (action === 'accept' && !canAccept) return;
-    if (action === 'reject' && !canReject) return;
-    if (related.length === 0) {
-      const targetRange = firstSuggestionGroupRange(editor, activeGroup.id);
-      if (
-        !isSuggestionGroupVisibleInViewport({
-          barEl: barRef.current,
-          editor,
-          groupId: activeGroup.id,
-          range: targetRange,
-        })
-      ) {
-        setOutcomeState(null);
-        setActiveId(activeGroup.id);
-        scrollToGroup(activeGroup.id);
-        return;
-      }
-    }
-    const previousIndex = Math.max(0, effectiveIndex);
-    const conflictAuthorById =
-      action === 'accept' ? snapshotConflictAuthorById(editor) : undefined;
-    const result = decideSuggestionGroup({
-      action,
-      editor,
-      group: activeGroup,
-      related,
-      syncDecideDenied,
-    });
-
-    if (result.status === 'applied' || result.status === 'unchanged') {
-      setOutcomeState(null);
-      const query: AuthoredQuery | undefined = authorFilter
-        ? { author: authorFilter }
-        : undefined;
-      const remaining = authoredChanges(editor, query);
-      const nextIndex =
-        remaining.length === 0
-          ? -1
-          : previousIndex < remaining.length
-            ? previousIndex
-            : 0;
-      const next = nextIndex >= 0 ? (remaining[nextIndex] ?? null) : null;
-
-      setLastIndex(Math.max(0, nextIndex));
-      setActiveId(activeId && next ? next.id : null);
-      if (next) {
-        scrollToGroup(next.id);
-      }
-      if (result.status === 'applied' && !suppressDecisionToast) {
-        const rewindChangeId = activeGroup.id;
-        const canUndoDecision = canRewindSuggestionDecision(
-          editor,
-          rewindChangeId
-        );
-
-        const dropped =
-          action === 'accept'
-            ? collectDroppedSuggestions(editor, conflictAuthorById, [
-                activeGroup.id,
-                ...related,
-              ])
-            : [];
-
-        toast(
-          formatSuggestionAppliedMessage({
-            action,
-            conflictAuthorById,
-            dropped,
-            resolveAuthorName,
-          }),
-          {
-            action:
-              canUndoDecision && rewindChangeId
-                ? {
-                    label: 'Undo',
-                    onClick: () => {
-                      if (!rewindSuggestionDecision(editor, rewindChangeId)) {
-                        toast.info('That decision can no longer be undone.', {
-                          action: undefined,
-                          id: 'suggestion-decision',
-                        });
-                      }
-                    },
-                  }
-                : undefined,
-            id: 'suggestion-decision',
-          }
-        );
-      }
-      return;
-    }
-
-    setOutcomeState({
-      action,
-      authorFilter,
-      groupKey: activeGroupKey,
-      result,
-      scope: 'group',
-    });
-  };
-
-  const decideAll = (
-    action: SuggestionDecisionAction,
-    related: readonly string[] = []
-  ) => {
-    if (!canDecideAll || groups.length === 0) return;
-    const conflictAuthorById =
-      action === 'accept' ? snapshotConflictAuthorById(editor) : undefined;
-    const { outcome: result } = decideSuggestionBatch({
-      action,
-      editor,
-      related,
-      scope: authorFilter
-        ? { authorId: authorFilter, kind: 'author' }
-        : { kind: 'all' },
-      skipLocked: false,
-    });
-
-    if (result.status === 'applied' || result.status === 'unchanged') {
-      setOutcomeState(null);
-      setLastIndex(0);
-      setActiveId(null);
-      if (authorFilter) {
-        setSelectedAuthor(null);
-      }
-      if (result.status === 'applied' && !suppressDecisionToast) {
-        const remainingInScope = authoredChanges(
-          editor,
-          authorFilter ? { author: authorFilter } : undefined
-        );
-        const decidedCount =
-          related.length === 0
-            ? Math.max(1, groups.length - remainingInScope.length)
-            : Math.max(
-                groups.length,
-                allGroups.length - authoredChanges(editor).length
-              );
-        const rewindChangeId = groups[0]?.id;
-        const canUndoDecision = canRewindSuggestionDecision(
-          editor,
-          rewindChangeId
-        );
-
-        toast(
-          formatSuggestionAppliedMessage({
-            action,
-            conflictAuthorById,
-            count: decidedCount,
-            filterName: related.length === 0 ? filterName : null,
-            resolveAuthorName,
-          }),
-          {
-            action:
-              canUndoDecision && rewindChangeId
-                ? {
-                    label: 'Undo',
-                    onClick: () => {
-                      if (!rewindSuggestionDecision(editor, rewindChangeId)) {
-                        toast.info('That decision can no longer be undone.', {
-                          action: undefined,
-                          id: 'suggestion-decision',
-                        });
-                      }
-                    },
-                  }
-                : undefined,
-            id: 'suggestion-decision',
-          }
-        );
-      }
-      return;
-    }
-
-    setOutcomeState({
-      action,
-      authorFilter,
-      groupKey: null,
-      result,
-      scope: 'all',
-    });
-  };
-
-  const onKeyDownEvent = React.useEffectEvent((event: KeyboardEvent) => {
-    if (event.defaultPrevented || isComposingKey(event)) return;
-
-    const isPrev = isHotkey(PREV_HUNK_KEYS, event);
-    const isNext = isHotkey(NEXT_HUNK_KEYS, event);
-    const isAccept = isHotkey(ACCEPT_HUNK_KEYS, event);
-    const isReject = isHotkey(REJECT_HUNK_KEYS, event);
-
-    if (!isPrev && !isNext && !isAccept && !isReject) return;
-
-    const rawTarget = event.composedPath?.()[0] ?? event.target;
-    const target = rawTarget instanceof Node ? rawTarget : null;
-
-    if (!target || isInsideDocumentDiff(target)) return;
-
-    const bar = barRef.current;
-    const inBar = bar ? containsShadowAware(bar, target) : false;
-
-    if (!inBar) {
-      const editorHost = matchingEditorHost(editor, target);
-
-      if (!editorHost) return;
-      if (isIgnoredKeyTarget(target, editorHost)) return;
-    }
-
-    if (isPrev || isNext) {
-      if (isPreview) return;
-      event.preventDefault();
-      step(isPrev ? -1 : 1);
-    } else if (isAccept && canAccept && (inBar || activeIndex >= 0)) {
-      event.preventDefault();
-      decideGroup('accept');
-    } else if (isReject && canReject && (inBar || activeIndex >= 0)) {
-      event.preventDefault();
-      decideGroup('reject');
-    }
-  });
-
-  React.useEffect(() => {
-    if (groups.length === 0) return undefined;
-
-    const ownerDoc = barRef.current?.ownerDocument ?? document;
-
-    ownerDoc.addEventListener('keydown', onKeyDownEvent);
-
-    return () => ownerDoc.removeEventListener('keydown', onKeyDownEvent);
-  }, [groups.length]);
-
-  const onPreviewKeyDownEvent = React.useEffectEvent((event: KeyboardEvent) => {
-    if (
-      isComposingKey(event) ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.altKey ||
-      typeof event.key !== 'string'
-    ) {
-      return;
-    }
-
-    const isEditKey =
-      event.key.length === 1 ||
-      event.key === 'Backspace' ||
-      event.key === 'Delete' ||
-      event.key === 'Enter';
-
-    if (!isEditKey) return;
-
-    const rawTarget = event.composedPath?.()[0] ?? event.target;
-    const target = rawTarget instanceof Node ? rawTarget : null;
-
-    if (!target || isInsideDocumentDiff(target)) return;
-
-    const editorHost = matchingEditorHost(editor, target);
-
-    if (!editorHost || isIgnoredKeyTarget(target, editorHost)) return;
-
-    if (reviewView === 'final' || reviewView === 'original') {
-      setBlockedInView(reviewView);
-    }
-  });
-
-  React.useEffect(() => {
-    if (!isPreview) return undefined;
-
-    const ownerDoc = barRef.current?.ownerDocument ?? document;
-
-    ownerDoc.addEventListener('keydown', onPreviewKeyDownEvent, true);
-
-    return () => {
-      ownerDoc.removeEventListener('keydown', onPreviewKeyDownEvent, true);
-    };
-  }, [isPreview]);
 
   const barClassName = cn(
     '@container/bar flex min-h-10 min-w-0 items-center gap-x-1 gap-y-1.5 border-b border-border bg-background text-xs md:gap-x-1.5 @[34rem]/bar:gap-x-2 print:hidden',
@@ -1423,26 +618,12 @@ function SuggestionReviewBarContent({
     );
   }
 
-  const outcomeMessage = formatSuggestionOutcomeMessage(
-    outcome?.result ?? null,
-    {
-      compact: true,
-      relatedDenied:
-        syncDecideDenied &&
-        outcome?.action === 'reject' &&
-        (outcome.scope === 'all' ? !canDecideAll : !canRejectRelated),
-    }
-  );
-
   const handleAuthorFilterChange = (value: string | null) => {
-    setSelectedAuthor(
-      typeof value === 'string' && value.startsWith(AUTHOR_VALUE_PREFIX)
+    filterByAuthor(
+      value?.startsWith(AUTHOR_VALUE_PREFIX)
         ? value.slice(AUTHOR_VALUE_PREFIX.length)
         : null
     );
-    setLastIndex(0);
-    setOutcomeState(null);
-    setActiveId(null);
   };
 
   const authorFilterValue = authorFilter
@@ -1596,7 +777,6 @@ function SuggestionReviewBarContent({
 
         {authorFilter && filterName && (
           <AuthorUndoButton
-            authorId={authorFilter}
             authorName={filterName}
             className="hidden @[52rem]/bar:inline-flex"
             disabled={readOnly || isPreview}
@@ -1678,7 +858,6 @@ function SuggestionReviewBarContent({
 
               {authorFilter && filterName && (
                 <AuthorUndoButton
-                  authorId={authorFilter}
                   authorName={filterName}
                   className="justify-start"
                   disabled={readOnly || isPreview}
@@ -1754,10 +933,7 @@ function SuggestionReviewBarContent({
           {showViewToggle && (
             <Button
               className={REVIEW_BAR_SECONDARY_BUTTON}
-              onClick={() => {
-                setBlockedInView(null);
-                setReviewView('markup');
-              }}
+              onClick={() => setReviewView('markup')}
               size="xs"
               type="button"
               variant="outline"

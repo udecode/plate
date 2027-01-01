@@ -51,16 +51,9 @@
     "apps/www/src/registry/components/editor/emailpress.tsx": [
       "mode === 'web' ? compiled.web.html : compiled.email.html"
     ],
-    "apps/www/src/registry/components/editor/export-toolbar-button.tsx": [
-      "try {"
-    ],
     "apps/www/src/registry/components/editor/floating-popover.tsx": ["try {"],
     "apps/www/src/registry/components/editor/format-blocks.tsx": ["count > 0"],
     "apps/www/src/registry/components/editor/gitsync.tsx": ["try {"],
-    "apps/www/src/registry/components/editor/import-toolbar-button.tsx": [
-      "try {",
-      "try {"
-    ],
     "apps/www/src/registry/components/editor/ink-dock.tsx": ["try {"],
     "apps/www/src/registry/components/editor/page-ruler.tsx": [
       "event.currentTarget.setPointerCapture?.(event.pointerId);",

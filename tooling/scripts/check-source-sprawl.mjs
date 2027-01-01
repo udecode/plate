@@ -103,7 +103,7 @@ const isProductionSourcePath = (relPath) =>
   !/(?:^|\/)(?:__tests__|__fixtures__|__snapshots__|test)\//u.test(relPath) &&
   !/\.(?:test|spec)\./u.test(relPath);
 
-const countLines = (text) =>
+export const countLines = (text) =>
   text.split('\n').length - Number(text.endsWith('\n') || text === '');
 
 export function scanSourceSprawl(root) {

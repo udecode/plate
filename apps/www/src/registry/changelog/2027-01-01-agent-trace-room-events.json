@@ -22,7 +22,7 @@
       "files": [
         "apps/www/src/registry/components/editor/agent-trace-drawer.tsx"
       ],
-      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals-agent.ts"],
       "diagnostics": []
     }
   ],

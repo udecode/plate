@@ -20,13 +20,13 @@
     {
       "name": "guardrails",
       "files": ["apps/www/src/registry/components/editor/guardrails.tsx"],
-      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
       "diagnostics": []
     },
     {
       "name": "lint",
       "files": ["apps/www/src/registry/components/editor/lint.tsx"],
-      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
       "diagnostics": []
     }
   ],

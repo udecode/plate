@@ -58,6 +58,7 @@
     {
       "name": "import-toolbar-button",
       "files": [
+        "apps/www/src/registry/components/editor/document-import.ts",
         "apps/www/src/registry/components/editor/import-toolbar-button.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
@@ -66,6 +67,7 @@
     {
       "name": "export-toolbar-button",
       "files": [
+        "apps/www/src/registry/components/editor/document-export.ts",
         "apps/www/src/registry/components/editor/export-document-shell.ts",
         "apps/www/src/registry/components/editor/export-toolbar-button.tsx"
       ],

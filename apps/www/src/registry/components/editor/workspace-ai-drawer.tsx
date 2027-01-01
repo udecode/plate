@@ -198,6 +198,7 @@ export function WorkspaceAiDrawer(props: WorkspaceAiDrawerProps) {
     setEditingMessageId,
     setIncognito,
     setOpen,
+    slots,
     starterPrompts: customStarterPrompts,
     threadRef,
     toolDecision,
@@ -673,6 +674,7 @@ export function WorkspaceAiDrawer(props: WorkspaceAiDrawerProps) {
                           ? () => retry(index)
                           : undefined
                       }
+                      renderDeckPresenter={slots?.renderDeckPresenter}
                       toolDenied={(toolName) =>
                         toolDecision(toolName) === 'deny'
                       }

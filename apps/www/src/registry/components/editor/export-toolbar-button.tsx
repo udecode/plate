@@ -2,37 +2,22 @@
 
 import { cn } from 'cn';
 import { ArrowDownToLineIcon, CopyIcon, Loader2Icon } from 'lucide-react';
-import {
-  type Editor,
-  hasPlugin,
-  isElementNode,
-  type NodeJSON,
-  valueOf,
-} from 'platejs';
+import { hasPlugin } from 'platejs';
 import {
   AuthoredPlugin,
   type AuthoredView,
-  projectAuthoredDocument,
   authoredChanges,
   authoredSetView,
   authoredView,
 } from 'platejs/authored';
 import { commentsAttachment, commentsGetThreads } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
-import { focusEditor, getEditableElement, resolveWindow } from 'platejs/dom';
-import { HtmlPlugin, serializeHtml } from 'platejs/html';
-import { MarkdownPlugin, serializeMarkdown } from 'platejs/markdown';
-import {
-  formatCssPageSize,
-  type PageSettings,
-  pageSettingsCodec,
-} from 'platejs/pagination';
-import { paginationGetPage } from 'platejs/pagination/react';
+import { focusEditor, getEditableElement } from 'platejs/dom';
+import { HtmlPlugin } from 'platejs/html';
+import { MarkdownPlugin } from 'platejs/markdown';
 import { useEditor, useEditorSelector } from 'platejs/react';
-import { renderStaticHtml } from 'platejs/static';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
-import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -43,273 +28,33 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { DOCX_EXPORT_STYLES } from '@/registry/components/editor/docx-export';
-import { useDocxSource } from '@/registry/components/editor/docx-source';
 import {
-  escapeHtml,
-  printHtmlDocument,
-  readAppStyles,
-  stripDarkClass,
-} from '@/registry/components/editor/export-document-shell';
+  buildPreflightSummary,
+  type CleanProjection,
+  copyHtml,
+  copyMarkdown,
+  type DocumentExport,
+  downloadHtml,
+  downloadMarkdown,
+  downloadWord,
+  type ExportFormat,
+  getOwnerDocument,
+  type HtmlOutputMode,
+  type HtmlTheme,
+  nameExport,
+  type PageSizePreset,
+  printDocument,
+  readEditorPageSettings,
+  type WordProjection,
+} from '@/registry/components/editor/document-export';
+import { useDocxSource } from '@/registry/components/editor/docx-source';
 import {
   FloatingPopover,
   FloatingPopoverContent,
   FloatingPopoverTrigger,
 } from '@/registry/components/editor/floating-popover';
-import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import { useUserDirectory } from '@/registry/components/editor/user-directory';
-
-import { EditorStatic } from './editor-shell';
-
-const nodeText = (node: NodeJSON): string =>
-  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
-
-type CleanProjection = 'accepted' | 'proposed';
-type ExportFormat = 'docx' | 'html' | 'markdown' | 'pdf';
-type HtmlOutputMode = 'semantic' | 'styled';
-type HtmlTheme = 'auto' | 'dark' | 'light';
-type PageSizePreset = 'a4' | 'default' | 'letter';
-type WordProjection = CleanProjection | 'review';
-
-const loadDocx = () => import('platejs/docx');
-const loadKatex = () => import('katex');
-
-const A4_PAGE_SIZE = { height: '297mm', width: '210mm' } as const;
-const LETTER_PAGE_SIZE = { height: '11in', width: '8.5in' } as const;
-const MAX_DETAIL_WARNINGS = 2;
-
-const downloadBlob = (
-  blob: Blob,
-  filename: string,
-  ownerDocument: Document = document
-) => {
-  const url = URL.createObjectURL(blob);
-  const link = ownerDocument.createElement('a');
-
-  link.href = url;
-  link.download = filename;
-  ownerDocument.body.append(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
-};
-
-const plural = (count: number, noun: string) =>
-  `${count} ${noun}${count === 1 ? '' : 's'}`;
-
-const decodeStoredPageSettings = (value: unknown): PageSettings | null => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return null;
-  }
-
-  const doc = value as {
-    meta?: Record<string, unknown>;
-    records?: Record<string, Record<string, unknown>>;
-  };
-  const sharedEntry = doc.records?.['shared-state']?.['layout.page'];
-
-  if (
-    typeof sharedEntry === 'object' &&
-    sharedEntry !== null &&
-    'value' in sharedEntry
-  ) {
-    try {
-      const persisted = sharedEntry.value;
-      const raw =
-        typeof persisted === 'object' &&
-        persisted !== null &&
-        'value' in persisted
-          ? persisted.value
-          : persisted;
-
-      if (raw != null) return pageSettingsCodec.decode(raw);
-    } catch {
-      // Ignore invalid persisted register entries and fall back to default print margins.
-    }
-  }
-
-  const metaEntry = doc.meta?.['layout.page'];
-
-  if (metaEntry != null) {
-    try {
-      return pageSettingsCodec.decode(metaEntry);
-    } catch {
-      return null;
-    }
-  }
-
-  return null;
-};
-
-const readEditorPageSettings = (editor: Editor): PageSettings | null => {
-  const stored = decodeStoredPageSettings(valueOf(editor));
-
-  if (stored !== null) return stored;
-
-  if (!hasPlugin(editor, 'pagination')) return null;
-
-  try {
-    return pageSettingsCodec.decode(paginationGetPage(editor));
-  } catch {
-    // Ignore invalid plugin page state and fall back to defaults.
-  }
-
-  return null;
-};
-
-const formatPrintPageRule = (
-  settings: PageSettings | null,
-  options: Readonly<{ pageNumber?: boolean; pageSize?: PageSizePreset }> = {}
-): string => {
-  const explicitPreset =
-    options.pageSize && options.pageSize !== 'default'
-      ? options.pageSize
-      : undefined;
-  const size = explicitPreset
-    ? settings?.orientation
-      ? formatCssPageSize({
-          orientation: settings.orientation,
-          preset: explicitPreset,
-        })
-      : explicitPreset === 'a4'
-        ? 'A4'
-        : explicitPreset
-    : settings
-      ? settings.orientation ||
-        settings.size ||
-        (settings.preset !== 'a4' && settings.preset !== 'letter')
-        ? formatCssPageSize(settings)
-        : settings.preset === 'a4'
-          ? 'A4'
-          : 'letter'
-      : 'letter';
-  const margins = settings
-    ? typeof settings.margins === 'number'
-      ? `${settings.margins}px`
-      : `${settings.margins.top}px ${settings.margins.right}px ${settings.margins.bottom}px ${settings.margins.left}px`
-    : '16mm';
-  const declarations = [
-    `size: ${size};`,
-    `margin: ${margins};`,
-    ...(options.pageNumber
-      ? [
-          '@bottom-center { content: counter(page) " / " counter(pages); font-family: system-ui, -apple-system, sans-serif; font-size: 9pt; color: #6b7280; }',
-        ]
-      : []),
-  ];
-
-  return `@page { ${declarations.join(' ')} }`;
-};
-
-// Name the file after the heading of the document being exported, so a
-// pending suggested heading never names a file that excludes it and a review
-// export never mixes inserted and deleted heading text.
-const exportedHeading = (model: Editor, projection: WordProjection) => {
-  const value = valueOf(model);
-  const projected = hasPlugin(model, AuthoredPlugin)
-    ? projectAuthoredDocument(
-        model,
-        projection === 'accepted' ? 'original' : 'accepted'
-      )
-    : value;
-
-  const heading = projected.children.find((node) => node.type === 'heading');
-
-  return heading ? nodeText(heading).trim() : '';
-};
-
-const fileStem = (name: string) =>
-  Array.from(
-    name
-      .trim()
-      .normalize('NFC')
-      .replace(/\.(?:docx|html|md)$/i, '')
-      .replaceAll(/[^\p{L}\p{M}\p{N}]+/gu, '-')
-      .replaceAll(/^[-.]+|[-.]+$/g, '')
-  )
-    .slice(0, 80)
-    .join('')
-    .replace(/[-.]+$/, '') || 'document';
-
-const formatExportWarnings = (
-  diagnostics: ReadonlyArray<
-    Readonly<{
-      code?: string;
-      feature?: string;
-      impact?: string;
-      message?: string;
-      plugin?: string;
-      severity: 'error' | 'warning';
-    }>
-  >
-): string | null => {
-  const lost = new Set<string>();
-  const contentDetails = new Set<string>();
-  const sourceDetails = new Set<string>();
-  let other = 0;
-
-  for (const {
-    code,
-    feature,
-    impact,
-    message,
-    plugin,
-    severity,
-  } of diagnostics) {
-    if (severity !== 'warning' || impact === 'lossless') continue;
-    const label = feature ?? plugin;
-
-    if (label) {
-      lost.add(label.replaceAll('-', ' '));
-    } else if (code === 'authored-lossy-projection') {
-      contentDetails.add(
-        message?.includes('"accepted"')
-          ? 'Pending suggestions were omitted.'
-          : 'Pending suggestions were applied without tracking history.'
-      );
-    } else if (message?.trim()) {
-      if (code?.startsWith('source-')) {
-        sourceDetails.add(message.trim());
-      } else {
-        contentDetails.add(message.trim());
-      }
-    } else {
-      other += 1;
-    }
-  }
-
-  const messages: string[] = [];
-
-  if (lost.size > 0) {
-    messages.push(`Lost on export: ${[...lost].join(', ')}.`);
-  }
-  const detailList = [...contentDetails, ...sourceDetails];
-
-  for (const detail of detailList.slice(0, MAX_DETAIL_WARNINGS)) {
-    messages.push(detail);
-  }
-  if (detailList.length > MAX_DETAIL_WARNINGS) {
-    other += detailList.length - MAX_DETAIL_WARNINGS;
-  }
-  if (other > 0) {
-    messages.push(
-      messages.length > 0
-        ? `${plural(other, 'other warning')}.`
-        : `Exported with ${plural(other, 'warning')}.`
-    );
-  }
-
-  return messages.length > 0 ? messages.join(' ') : null;
-};
-
-const toastWarnings = (
-  diagnostics: Parameters<typeof formatExportWarnings>[0]
-) => {
-  const message = formatExportWarnings(diagnostics);
-
-  if (message) toast.warning(message);
-};
 
 type ExportSelectOption<T extends string> = { label: string; value: T };
 
@@ -409,104 +154,6 @@ const SUBMIT_LABELS: Readonly<Record<ExportFormat, string>> = {
   pdf: 'Print / Save as PDF',
 };
 
-const decidedChanges = (count: number, projection: CleanProjection) =>
-  `${plural(count, 'change')} ${projection === 'accepted' ? 'rejected' : 'accepted'}`;
-
-const buildPreflightSummary = ({
-  changeCount,
-  cleanCopy,
-  commentCount,
-  format,
-  hasRetainedSource,
-  htmlOutput,
-  htmlTheme,
-  pageNumber,
-  pageSize,
-  projection,
-  stem,
-  wordProjection,
-}: Readonly<{
-  changeCount: number;
-  cleanCopy: boolean;
-  commentCount: number;
-  format: ExportFormat;
-  hasRetainedSource: boolean;
-  htmlOutput: HtmlOutputMode;
-  htmlTheme: HtmlTheme;
-  pageNumber: boolean;
-  pageSize: PageSizePreset;
-  projection: CleanProjection;
-  stem: string;
-  wordProjection: WordProjection;
-}>) => {
-  const unresolved = changeCount > 0;
-  const comments = commentCount > 0 ? [plural(commentCount, 'comment')] : [];
-
-  if (format === 'docx') {
-    const file = `${stem}.docx`;
-
-    if (cleanCopy) {
-      const omitted = [
-        ...(unresolved ? [plural(changeCount, 'pending change')] : []),
-        ...comments,
-      ];
-
-      return omitted.length > 0
-        ? `${file} · ${unresolved ? 'Original text' : 'Clean copy'} · ${omitted.join(' & ')} omitted`
-        : `${file} · Clean copy · drops source metadata`;
-    }
-
-    const kept = [
-      ...(unresolved
-        ? [
-            wordProjection === 'review'
-              ? plural(changeCount, 'tracked change')
-              : decidedChanges(changeCount, wordProjection),
-          ]
-        : []),
-      ...comments,
-    ];
-
-    if (kept.length > 0) return `${file} · ${kept.join(', ')}`;
-
-    return hasRetainedSource && !pageNumber && pageSize === 'default'
-      ? `${file} · Keeps original Word layout`
-      : file;
-  }
-
-  const parts: string[] = [];
-
-  if (format === 'pdf') {
-    parts.push('Prints on white background');
-    if (pageSize === 'a4') parts.push('A4');
-    else if (pageSize === 'letter') parts.push('Letter');
-    if (pageNumber) parts.push('Page numbers');
-  } else if (format === 'html') {
-    parts.push(
-      `${stem}.html`,
-      htmlOutput === 'semantic'
-        ? 'Clean HTML'
-        : htmlTheme === 'light'
-          ? 'Light theme'
-          : htmlTheme === 'dark'
-            ? 'Dark theme'
-            : 'Styled'
-    );
-  } else {
-    parts.push(`${stem}.md`);
-  }
-  const notes = [
-    ...(unresolved ? [decidedChanges(changeCount, projection)] : []),
-    ...(commentCount > 0 ? ['no comments'] : []),
-  ];
-
-  if (notes.length > 0) parts.push(notes.join(', '));
-
-  return parts.join(' · ');
-};
-
-const loadReactServer = () => import('react-dom/server');
-
 const NARROW_VIEWPORT_QUERY = '(max-width: 639px)';
 const SELECT_LAYER_SELECTOR = '[role="listbox"], [data-slot="select-content"]';
 
@@ -596,8 +243,6 @@ export function ExportToolbarButton({
 } = {}) {
   const fieldId = React.useId();
   const editor = useEditor();
-  const model = useEditor();
-  const commentsInstalled = hasPlugin(editor, CommentsPlugin);
   const htmlInstalled = hasPlugin(editor, HtmlPlugin);
   const markdownInstalled = hasPlugin(editor, MarkdownPlugin);
   const docxSource = useDocxSource();
@@ -640,6 +285,7 @@ export function ExportToolbarButton({
     return () => {
       mountedRef.current = false;
       removePrintFrameRef.current?.();
+      removePrintFrameRef.current = null;
     };
   }, []);
 
@@ -661,21 +307,21 @@ export function ExportToolbarButton({
   const exportMeta = useEditorSelector(
     () => {
       if (!open) return '0:0:0:0';
-      const changes = hasPlugin(model, AuthoredPlugin)
-        ? authoredChanges(model).length
+      const changes = hasPlugin(editor, AuthoredPlugin)
+        ? authoredChanges(editor).length
         : 0;
       let rangeThreads = 0;
       let changeThreads = 0;
 
-      if (hasPlugin(model, CommentsPlugin)) {
-        for (const { id } of commentsGetThreads(model)) {
-          const status = commentsAttachment(model, id)?.status;
+      if (hasPlugin(editor, CommentsPlugin)) {
+        for (const { id } of commentsGetThreads(editor)) {
+          const status = commentsAttachment(editor, id)?.status;
 
           if (status === 'attached') rangeThreads += 1;
           else if (status === 'pending') changeThreads += 1;
         }
       }
-      const hasPageSettings = readEditorPageSettings(model) !== null;
+      const hasPageSettings = readEditorPageSettings(editor) !== null;
 
       return `${changes}:${rangeThreads}:${changeThreads}:${hasPageSettings ? '1' : '0'}`;
     },
@@ -767,466 +413,54 @@ export function ExportToolbarButton({
     { label: 'A4', value: 'a4' },
   ];
 
-  const naming = (nameProjection: WordProjection) => {
-    const name = filename?.trim() || exportedHeading(model, nameProjection);
-
-    return {
-      stem: fileStem(name),
-      title: name.replace(/\.(?:docx|html|md)$/i, '') || 'Document',
-    };
-  };
-
   // One export at a time: a second click while Word, HTML, or Print is still
   // working would otherwise race the first for the same document.
-  const runExclusive = async (task: () => Promise<void>) => {
+  const startExport = (
+    task: (job: DocumentExport) => Promise<void> | void,
+    { returnsFocus = true }: Readonly<{ returnsFocus?: boolean }> = {}
+  ) => {
     if (exportingRef.current) return;
+    suppressFinalFocusRef.current = !returnsFocus;
+    setOpen(false);
+    const pending = task({
+      changeCount,
+      cleanCopy,
+      commentCount,
+      editor,
+      filename,
+      getDocxSource: () => docxSourceRef.current,
+      htmlOutput: effectiveHtmlOutput,
+      htmlTheme,
+      isMounted: () => mountedRef.current,
+      pageNumber,
+      pageSize,
+      projection,
+      userDirectory,
+      wordProjectionChoice,
+    });
+
+    if (!pending) return;
     exportingRef.current = true;
     setIsExporting(true);
-    try {
-      await task();
-    } finally {
+    void pending.finally(() => {
       exportingRef.current = false;
       if (mountedRef.current) setIsExporting(false);
-    }
-  };
-
-  const renderHtml = async (
-    props: Pick<React.ComponentProps<typeof EditorStatic>, 'style' | 'variant'>
-  ) => {
-    const { renderToStaticMarkup } = await loadReactServer();
-    return renderStaticHtml(model, {
-      component: EditorStatic,
-      presentation: BaseEditorKit,
-      projection,
-      props,
-      renderToStaticMarkup,
     });
   };
 
-  const getOwnerDocument = () => resolveWindow(editor)?.document ?? document;
-
-  const serializeSemanticHtml = () => {
-    if (!hasPlugin(model, HtmlPlugin)) {
-      toast.error('Clean HTML export is not available in this editor.');
-
-      return null;
-    }
-
-    const result = serializeHtml(model, {
-      lossPolicy: 'allow',
-      projection,
-    });
-
-    if (!result.ok) {
-      toast.error(
-        result.diagnostics.find(({ severity }) => severity === 'error')
-          ?.message ?? 'The HTML document could not be exported.'
-      );
-
-      return null;
-    }
-
-    return result;
-  };
-
-  const buildStyledHtmlDocument = async () => {
-    const ownerDoc = getOwnerDocument();
-    const { stem, title } = naming(projection);
-    const result = await renderHtml({ variant: 'export' });
-    if (!mountedRef.current) return null;
-
-    const isDark =
-      htmlTheme === 'dark'
-        ? true
-        : htmlTheme === 'light'
-          ? false
-          : ownerDoc.documentElement.classList.contains('dark');
-    const rawBodyClass = isDark
-      ? ownerDoc.body.className
-      : stripDarkClass(ownerDoc.body.className);
-    const bodyClass = escapeHtml(rawBodyClass);
-    const styles = readAppStyles(ownerDoc, {
-      bodyClass: rawBodyClass,
-      html: result.data,
-      isDark,
-    });
-    const html = `<!DOCTYPE html>
-<html lang="en"${isDark ? ' class="dark"' : ''}>
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="${isDark ? 'dark' : 'light'}" />
-    <title>${escapeHtml(title)}</title>
-    ${styles}
-  </head>
-  <body class="${bodyClass}">
-    ${result.data}
-  </body>
-</html>`;
-
-    return {
-      diagnostics: result.diagnostics,
-      html,
-      ownerDoc,
-      stem,
-    };
-  };
-
-  const exportToHtml = () =>
-    runExclusive(async () => {
-      try {
-        if (effectiveHtmlOutput === 'semantic') {
-          const result = serializeSemanticHtml();
-
-          if (!result) return;
-          const { stem } = naming(projection);
-
-          downloadBlob(
-            new Blob([result.data], { type: 'text/html' }),
-            `${stem}.html`,
-            getOwnerDocument()
-          );
-          toast.success(`Exported ${stem}.html`);
-          toastWarnings(result.diagnostics);
-
-          return;
-        }
-
-        const built = await buildStyledHtmlDocument();
-
-        if (!built) return;
-        downloadBlob(
-          new Blob([built.html], { type: 'text/html' }),
-          `${built.stem}.html`,
-          built.ownerDoc
-        );
-        toast.success(`Exported ${built.stem}.html`);
-        toastWarnings(built.diagnostics);
-      } catch (error) {
-        console.error('Could not export HTML.', error);
-        toast.error('The HTML file could not be exported.');
-      }
-    });
-
-  const copyToast = (
-    formatLabel: 'HTML' | 'Markdown',
-    copiedProjection: CleanProjection,
-    diagnostics: Parameters<typeof formatExportWarnings>[0]
-  ) => {
-    const notes: string[] = [];
-
-    if (changeCount > 0) {
-      notes.push(
-        copiedProjection === 'accepted'
-          ? `${plural(changeCount, 'change')} rejected`
-          : `${plural(changeCount, 'change')} accepted`
-      );
-    }
-    if (commentCount > 0) {
-      notes.push('no comments');
-    }
-
-    const title =
-      notes.length > 0
-        ? `Copied ${formatLabel} with ${notes.join(', ')}`
-        : `Copied ${formatLabel} to clipboard.`;
-    const otherWarnings = formatExportWarnings(
-      diagnostics.filter(({ code }) => code !== 'authored-lossy-projection')
-    );
-
-    if (otherWarnings) {
-      toast.success(title, { description: otherWarnings });
+  const handleExport = () => {
+    if (activeFormat === 'pdf') {
+      startExport((job) => printDocument(job, removePrintFrameRef), {
+        returnsFocus: false,
+      });
+    } else if (activeFormat === 'html') {
+      startExport(downloadHtml);
+    } else if (activeFormat === 'markdown') {
+      startExport(downloadMarkdown);
     } else {
-      toast.success(title);
+      startExport(downloadWord);
     }
   };
-
-  const copyAsHtml = () =>
-    runExclusive(async () => {
-      try {
-        if (effectiveHtmlOutput === 'semantic') {
-          const result = serializeSemanticHtml();
-
-          if (!result) return;
-          await navigator.clipboard.writeText(result.data);
-          copyToast('HTML', projection, result.diagnostics);
-
-          return;
-        }
-
-        const built = await buildStyledHtmlDocument();
-
-        if (!built) return;
-        await navigator.clipboard.writeText(built.html);
-        copyToast('HTML', projection, built.diagnostics);
-      } catch (error) {
-        console.error('Could not copy HTML.', error);
-        toast.error('HTML could not be copied to the clipboard.');
-      }
-    });
-
-  const buildMarkdown = () => {
-    if (!hasPlugin(model, MarkdownPlugin)) {
-      toast.error('Markdown export is not available in this editor.');
-
-      return null;
-    }
-
-    const result = serializeMarkdown(model, {
-      lossPolicy: 'allow',
-      projection,
-    });
-
-    if (!result.ok) {
-      toast.error(
-        result.diagnostics.find(({ severity }) => severity === 'error')
-          ?.message ?? 'Markdown export failed.'
-      );
-
-      return null;
-    }
-
-    return result;
-  };
-
-  const exportToMarkdown = () => {
-    if (exportingRef.current) return;
-
-    try {
-      const result = buildMarkdown();
-
-      if (!result) return;
-      const { stem } = naming(projection);
-
-      downloadBlob(
-        new Blob([result.data], { type: 'text/markdown' }),
-        `${stem}.md`,
-        getOwnerDocument()
-      );
-      toast.success(`Exported ${stem}.md`);
-      toastWarnings(result.diagnostics);
-    } catch (error) {
-      console.error('Could not export Markdown.', error);
-      toast.error('The Markdown file could not be exported.');
-    }
-  };
-
-  const copyAsMarkdown = () =>
-    runExclusive(async () => {
-      try {
-        const result = buildMarkdown();
-
-        if (!result) return;
-        await navigator.clipboard.writeText(result.data);
-        copyToast('Markdown', projection, result.diagnostics);
-      } catch (error) {
-        console.error('Could not copy Markdown.', error);
-        toast.error('Markdown could not be copied to the clipboard.');
-      }
-    });
-
-  const exportToWord = () =>
-    runExclusive(async () => {
-      try {
-        // Load the exporter before reading comments or pending state, so edits
-        // made while it loads cannot shift ranges or leak new suggestions.
-        const { exportDocx, toDocxComments } = await loadDocx();
-        if (!mountedRef.current) return;
-        const pendingChanges = hasPlugin(model, AuthoredPlugin)
-          ? authoredChanges(model).length
-          : 0;
-        const resolvedWordProjection: WordProjection = cleanCopy
-          ? 'accepted'
-          : pendingChanges > 0
-            ? (wordProjectionChoice ?? 'review')
-            : 'review';
-        const hasComments =
-          !cleanCopy && commentsInstalled && hasPlugin(model, CommentsPlugin);
-        const users =
-          hasComments || resolvedWordProjection === 'review'
-            ? userDirectory.getUsers()
-            : undefined;
-        const getAuthor = users ? (userId: string) => users[userId] : undefined;
-        let unavailableCommentCount = 0;
-        const docxThreads = hasComments
-          ? commentsGetThreads(model).flatMap((thread) => {
-              const attachment = commentsAttachment(model, thread.id);
-              if (
-                attachment?.type === 'range' &&
-                attachment.status === 'attached'
-              ) {
-                return [
-                  {
-                    createdAt: thread.createdAt,
-                    excerpt: thread.excerpt,
-                    id: thread.id,
-                    messages: thread.messages,
-                    range: attachment.range,
-                    resolution: thread.resolution,
-                    userId: thread.userId,
-                  },
-                ];
-              }
-              if (attachment?.type === 'change') {
-                if (resolvedWordProjection !== 'review') return [];
-                const firstRange =
-                  attachment.status === 'pending'
-                    ? attachment.ranges[0]
-                    : undefined;
-                if (firstRange) {
-                  return [
-                    {
-                      createdAt: thread.createdAt,
-                      excerpt: thread.excerpt,
-                      id: thread.id,
-                      messages: thread.messages,
-                      range: firstRange,
-                      resolution: thread.resolution,
-                      userId: thread.userId,
-                    },
-                  ];
-                }
-              }
-              unavailableCommentCount += 1;
-              return [];
-            })
-          : undefined;
-        const exportedComments = hasComments
-          ? toDocxComments(model, {
-              getAuthor,
-              originals: docxSourceRef.current?.importedComments,
-              projection: resolvedWordProjection,
-              threads: docxThreads,
-            })
-          : null;
-        const omittedCommentCount =
-          (exportedComments?.omittedCount ?? 0) + unavailableCommentCount;
-        const { stem } = naming(resolvedWordProjection);
-        const source = cleanCopy ? undefined : docxSourceRef.current?.source;
-        const resolvedPageSize =
-          pageSize === 'a4'
-            ? A4_PAGE_SIZE
-            : pageSize === 'letter' && Boolean(source)
-              ? LETTER_PAGE_SIZE
-              : undefined;
-        const result = await exportDocx(model, {
-          ...(exportedComments ? { comments: exportedComments.comments } : {}),
-          ...(getAuthor ? { getAuthor } : {}),
-          lossPolicy: 'allow',
-          ...(pageNumber ? { pageNumber: true } : {}),
-          ...(resolvedPageSize ? { pageSize: resolvedPageSize } : {}),
-          projection: resolvedWordProjection,
-          renderMathML: (tex, options) =>
-            loadKatex().then(({ default: katex }) =>
-              katex.renderToString(tex, options)
-            ),
-          ...(source ? { source } : {}),
-          ...(source && resolvedWordProjection === 'review'
-            ? {}
-            : { styles: DOCX_EXPORT_STYLES }),
-        });
-
-        if (!result.ok) {
-          toast.error(
-            result.diagnostics.find(({ severity }) => severity === 'error')
-              ?.message ?? 'The Word document could not be exported.'
-          );
-
-          return;
-        }
-
-        downloadBlob(result.blob, `${stem}.docx`, getOwnerDocument());
-        const trackedChanges =
-          resolvedWordProjection === 'review' ? pendingChanges : 0;
-        const attachedThreads =
-          exportedComments?.comments.filter(({ parentId }) => parentId === null)
-            .length ?? 0;
-        const kept = [
-          ...(trackedChanges > 0 ? [plural(trackedChanges, 'change')] : []),
-          ...(attachedThreads > 0 ? [plural(attachedThreads, 'comment')] : []),
-        ].join(' and ');
-
-        toast.success(
-          cleanCopy
-            ? `Exported ${stem}.docx (${pendingChanges > 0 ? 'original text' : 'clean copy'})`
-            : `Exported ${stem}.docx${kept ? ` with ${kept}` : ''}`
-        );
-        toastWarnings(result.diagnostics);
-        if (omittedCommentCount > 0) {
-          toast.warning(
-            `${plural(omittedCommentCount, 'comment thread')} could not be attached to the Word document.`
-          );
-        }
-      } catch (error) {
-        console.error('Could not export Word.', error);
-        toast.error('The Word document could not be exported.');
-      }
-    });
-
-  const printDocument = () =>
-    runExclusive(async () => {
-      try {
-        const { title } = naming(projection);
-        const storedSettings = readEditorPageSettings(model);
-        const pageRule = formatPrintPageRule(storedSettings, {
-          pageNumber,
-          pageSize:
-            pageSize === 'letter' && storedSettings === null
-              ? 'default'
-              : pageSize,
-        });
-        const result = await renderHtml({ style: { padding: '0' } });
-        if (!mountedRef.current) return;
-
-        const ownerDoc = getOwnerDocument();
-        const rawPrintBodyClass = stripDarkClass(ownerDoc.body.className);
-        const printBodyClass = escapeHtml(rawPrintBodyClass);
-        const printStyles = readAppStyles(ownerDoc, {
-          bodyClass: rawPrintBodyClass,
-          html: result.data,
-          isDark: false,
-        });
-        // Print on white paper whatever theme the app shows.
-        const html = `<!DOCTYPE html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <title>${escapeHtml(title)}</title>
-    ${printStyles}
-    <style>
-      ${pageRule}
-      html, body { background: #fff; color: #000; color-scheme: light; margin: 0; }
-    </style>
-  </head>
-  <body${printBodyClass ? ` class="${printBodyClass}"` : ''}>
-    ${result.data}
-  </body>
-</html>`;
-        removePrintFrameRef.current?.();
-        let activeRemove: (() => void) | null = null;
-        const printed = await printHtmlDocument(html, {
-          isCancelled: () => !mountedRef.current,
-          onCleanup: () => {
-            if (activeRemove && removePrintFrameRef.current === activeRemove) {
-              removePrintFrameRef.current = null;
-            }
-          },
-          onFrameReady: (remove) => {
-            activeRemove = remove;
-            removePrintFrameRef.current = remove;
-          },
-          ownerDocument: ownerDoc,
-          strictLoad: true,
-        });
-
-        if (printed) {
-          toastWarnings(result.diagnostics);
-        }
-      } catch (error) {
-        console.error('Could not print.', error);
-        toast.error('The document could not be printed.');
-      }
-    });
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (nextOpen && exportingRef.current) return;
@@ -1239,42 +473,6 @@ export function ExportToolbarButton({
       );
     }
     setOpen(nextOpen);
-  };
-
-  const handleExport = () => {
-    if (exportingRef.current) return;
-    if (activeFormat === 'pdf') {
-      suppressFinalFocusRef.current = true;
-      setOpen(false);
-      void printDocument();
-
-      return;
-    }
-
-    suppressFinalFocusRef.current = false;
-    setOpen(false);
-
-    if (activeFormat === 'html') {
-      void exportToHtml();
-    } else if (activeFormat === 'markdown') {
-      exportToMarkdown();
-    } else {
-      void exportToWord();
-    }
-  };
-
-  const handleCopyMarkdown = () => {
-    if (exportingRef.current) return;
-    suppressFinalFocusRef.current = false;
-    setOpen(false);
-    void copyAsMarkdown();
-  };
-
-  const handleCopyHtml = () => {
-    if (exportingRef.current) return;
-    suppressFinalFocusRef.current = false;
-    setOpen(false);
-    void copyAsHtml();
   };
 
   const showSuggestions = unresolved && !(activeFormat === 'docx' && cleanCopy);
@@ -1290,7 +488,7 @@ export function ExportToolbarButton({
         pageNumber,
         pageSize: effectivePageSizeChoice,
         projection,
-        stem: naming(exportedProjection).stem,
+        stem: nameExport({ editor, filename }, exportedProjection).stem,
         wordProjection,
       })
     : '';
@@ -1490,8 +688,8 @@ export function ExportToolbarButton({
             size="sm"
             type="button"
             variant="outline"
-            onClick={
-              activeFormat === 'html' ? handleCopyHtml : handleCopyMarkdown
+            onClick={() =>
+              startExport(activeFormat === 'html' ? copyHtml : copyMarkdown)
             }
           >
             <CopyIcon className="size-3.5" />
@@ -1547,7 +745,7 @@ export function ExportToolbarButton({
       {isMobile ? (
         open && (
           <ExportSheet
-            container={getOwnerDocument().body}
+            container={getOwnerDocument(editor).body}
             onInitialFocus={(sheet) => {
               const target = pointerOpenedRef.current
                 ? sheet

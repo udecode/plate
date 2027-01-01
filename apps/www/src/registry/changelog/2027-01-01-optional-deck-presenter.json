@@ -1,0 +1,224 @@
+{
+  "schemaVersion": 1,
+  "id": "2027-01-01-optional-deck-presenter",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2027-01-01-optional-deck-presenter.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2027-01-01",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Install the Plate AI drawer without the deck presenter, and large editor files in smaller parts",
+  "targets": [
+    {
+      "name": "workspace-ai-drawer",
+      "files": [
+        "apps/www/src/registry/components/editor/workspace-ai-composer-tools.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-composer.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-connections-panel.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-controls.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-drawer-controller.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-drawer-model.ts",
+        "apps/www/src/registry/components/editor/workspace-ai-drawer.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-edit-cards.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-editor-actions.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-edits.ts",
+        "apps/www/src/registry/components/editor/workspace-ai-formatting.ts",
+        "apps/www/src/registry/components/editor/workspace-ai-header.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-panels.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-reply-markdown.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-reply.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-session.ts",
+        "apps/www/src/registry/components/editor/workspace-ai-threads.ts",
+        "apps/www/src/registry/components/editor/workspace-ai-tools-views.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-turn-runner.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals-agent.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "workspace-ai-extensions",
+      "files": [
+        "apps/www/src/registry/components/editor/workspace-ai-extensions.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals-agent.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "deck-outline",
+      "files": [
+        "apps/www/src/registry/components/editor/deck-design.ts",
+        "apps/www/src/registry/components/editor/deck.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "link",
+      "files": [
+        "apps/www/src/registry/components/editor/link-commands.ts",
+        "apps/www/src/registry/components/editor/link.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "mention",
+      "files": [
+        "apps/www/src/registry/components/editor/mention-sources.tsx",
+        "apps/www/src/registry/components/editor/mention.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "suggestion",
+      "files": [
+        "apps/www/src/registry/components/editor/suggestion-pill-placement.ts",
+        "apps/www/src/registry/components/editor/suggestion.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "suggestion-review-bar",
+      "files": [
+        "apps/www/src/registry/components/editor/suggestion-review-bar.tsx",
+        "apps/www/src/registry/components/editor/suggestion-review-queue.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "media-image",
+      "files": [
+        "apps/www/src/registry/components/editor/media-image-crop.tsx",
+        "apps/www/src/registry/components/editor/media-image.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "select-editor",
+      "files": [
+        "apps/www/src/registry/components/editor/select-editor.tsx",
+        "apps/www/src/registry/components/editor/select-tags.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "live-markdown",
+      "files": [
+        "apps/www/src/registry/components/editor/live-markdown-delimiters.ts",
+        "apps/www/src/registry/components/editor/live-markdown.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "bookmark-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/bookmark-geometry.ts",
+        "apps/www/src/registry/components/editor/bookmark-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "export-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/document-export.ts",
+        "apps/www/src/registry/components/editor/export-document-shell.ts",
+        "apps/www/src/registry/components/editor/export-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "import-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/document-import.ts",
+        "apps/www/src/registry/components/editor/import-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2027-01-01-optional-deck-presenter-drawer",
+      "kind": "behavior",
+      "summary": "Show Present on slide replies only when the drawer gets a `renderDeckPresenter` slot. Without one, the reply keeps its slide preview and the install leaves out the deck presenter.",
+      "details": [],
+      "migrationNotes": [
+        "To keep **Present** on slide replies, install `@plate/workspace-ai-extensions` and pass `slots={workspaceAiExtensionSlots}` to `WorkspaceAiDrawer`, or return your own presenter from `slots.renderDeckPresenter`."
+      ],
+      "targets": ["workspace-ai-drawer", "workspace-ai-extensions"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2027-01-01",
+          "entry": "2027-01-01-optional-deck-presenter",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2027-01-01-optional-deck-presenter-outline",
+      "kind": "new",
+      "summary": "Add the slide layouts and previews as an item you can install without the presenter. `deck` installs it.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["deck-outline"],
+      "source": {
+        "line": 16,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2027-01-01",
+          "entry": "2027-01-01-optional-deck-presenter",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2027-01-01-optional-deck-presenter-files",
+      "kind": "wiring",
+      "summary": "Split each large file into the component and one file for its logic. Component exports keep their names and paths.",
+      "details": [],
+      "migrationNotes": [
+        "If you edited one of these files, look for your change in the new file beside it before you overwrite. For example, the link commands moved from `link.tsx` to `link-commands.ts`."
+      ],
+      "targets": [
+        "link",
+        "mention",
+        "suggestion",
+        "suggestion-review-bar",
+        "media-image",
+        "select-editor",
+        "live-markdown",
+        "bookmark-toolbar-button",
+        "export-toolbar-button",
+        "import-toolbar-button"
+      ],
+      "source": {
+        "line": 18,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2027-01-01",
+          "entry": "2027-01-01-optional-deck-presenter",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

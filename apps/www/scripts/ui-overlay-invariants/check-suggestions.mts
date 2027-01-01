@@ -14,8 +14,8 @@ export function createSuggestionChecks(
   sourceText: string,
   violations: UiOverlayViolation[]
 ) {
-  let reviewBarHasSyncOpening = false;
-  let reviewBarChecksRelatedOwnership = false;
+  let reviewQueueHasSyncOpening = false;
+  let reviewQueueChecksRelatedOwnership = false;
   let reviewBarSelectContentCount = 0;
   let reviewBarAcceptAllTextCount = 0;
 
@@ -25,7 +25,8 @@ export function createSuggestionChecks(
   const active =
     hasSuggestionSharedName ||
     flags.suggestionDecisionCaller ||
-    flags.suggestionReviewBar;
+    flags.suggestionReviewBar ||
+    flags.suggestionReviewQueue;
 
   const visitNode = (node: ts.Node) => {
     if (!active) return;
@@ -108,13 +109,14 @@ export function createSuggestionChecks(
       }
     }
 
-    if (flags.suggestionReviewBar) {
-      if (ts.isIdentifier(node)) {
-        if (node.text === 'syncOpening') reviewBarHasSyncOpening = true;
-        if (node.text === 'areRelatedSuggestionsOwnedByEditor') {
-          reviewBarChecksRelatedOwnership = true;
-        }
+    if (flags.suggestionReviewQueue && ts.isIdentifier(node)) {
+      if (node.text === 'syncOpening') reviewQueueHasSyncOpening = true;
+      if (node.text === 'areRelatedSuggestionsOwnedByEditor') {
+        reviewQueueChecksRelatedOwnership = true;
       }
+    }
+
+    if (flags.suggestionReviewBar) {
       if (
         (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
         ts.isIdentifier(node.tagName) &&
@@ -130,8 +132,8 @@ export function createSuggestionChecks(
 
   const finalize = () => {
     if (
-      flags.suggestionReviewBar &&
-      (!reviewBarHasSyncOpening || !reviewBarChecksRelatedOwnership)
+      flags.suggestionReviewQueue &&
+      (!reviewQueueHasSyncOpening || !reviewQueueChecksRelatedOwnership)
     ) {
       violations.push({
         file: normalized,

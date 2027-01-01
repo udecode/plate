@@ -13,7 +13,7 @@ docs:
 
 <ComponentInstallation name="select-editor" inline />
 
-Installing the item adds `select-editor.tsx`, which exports `SelectEditor`, `SelectTagPlugin`, `TagPlugin`, `TagElement`, and `SelectItem`.
+Installing the item adds `select-editor.tsx`, which exports `SelectEditor`, `SelectTagPlugin`, `TagPlugin`, `TagElement`, and `SelectItem`, and `select-tags.ts`, which holds the chip plugins and commands.
 
 ## Usage
 
@@ -65,7 +65,7 @@ The field forwards a form library's `ref`, `onBlur`, and ARIA props to the edita
 - Copying chips as plain text joins adjacent labels with `, `. Dragging a chip before or after another chip moves it there.
 - `TagPlugin` validates stored `url` values with [`linkUrlValidation`](/docs/link#linkurlvalidation), and `SelectEditor` strips refused URLs before inserting chips. A read-only field renders a chip as a link when [`getLinkHref`](/docs/link#getlinkhref) accepts its `url` (passing `LinkPlugin`'s `allowedSchemes` when installed, or default schemes otherwise).
 
-Edit `SelectTagPlugin` in the copied `select-editor.tsx` (which also exposes `read.items()` and `update.{clearSearch, move, pick, remove, replaceItems}`) to customize these rules, and edit the field's key handler to change keys.
+To customize these rules, edit `SelectTagPlugin` in the copied `select-tags.ts`, which also exports the chip commands `getSelectTagItems`, `clearSelectTagSearch`, `moveSelectTag`, `pickSelectTag`, `removeSelectTag`, and `replaceSelectTagItems`. To change keys, edit the field's key handler in `select-editor.tsx`.
 
 ## API Reference
 

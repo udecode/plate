@@ -32,6 +32,7 @@ import {
   SUGGESTION_HOVER_PILL_FILES,
   SUGGESTION_REVIEW_BAR_FILES,
   SUGGESTION_REVIEW_OWNER_SUFFIX,
+  SUGGESTION_REVIEW_QUEUE_FILES,
   TOOLBAR_ADAPTER_FILES,
   TOOLBAR_OVERLAY_FILES,
   TOOLTIP_NO_EXIT_FADE_FILES,
@@ -117,6 +118,7 @@ export type FileRuleFlags = Readonly<{
   suggestionHoverPill: boolean;
   suggestionReviewBar: boolean;
   suggestionReviewOwner: boolean;
+  suggestionReviewQueue: boolean;
   toolbarAdapter: boolean;
   toolbarOverlay: boolean;
   tooltipNoExitFade: boolean;
@@ -169,6 +171,7 @@ export function getFileRuleFlags(normalized: string): FileRuleFlags {
   const dnd = DND_FILES.has(normalized);
   const headingMenu = HEADING_MENU_FILES.has(normalized);
   const suggestionReviewBar = SUGGESTION_REVIEW_BAR_FILES.has(normalized);
+  const suggestionReviewQueue = SUGGESTION_REVIEW_QUEUE_FILES.has(normalized);
   const suggestionDecisionCaller =
     SUGGESTION_DECISION_CALLER_FILES.has(normalized);
   const fixedToolbarBlock = FIXED_TOOLBAR_BLOCK_FILES.has(normalized);
@@ -210,6 +213,7 @@ export function getFileRuleFlags(normalized: string): FileRuleFlags {
     dnd ||
     headingMenu ||
     suggestionReviewBar ||
+    suggestionReviewQueue ||
     suggestionDecisionCaller ||
     fixedToolbarBlock;
 
@@ -247,6 +251,7 @@ export function getFileRuleFlags(normalized: string): FileRuleFlags {
     suggestionHoverPill,
     suggestionReviewBar,
     suggestionReviewOwner,
+    suggestionReviewQueue,
     toolbarAdapter,
     toolbarOverlay,
     tooltipNoExitFade,
@@ -368,6 +373,7 @@ export function collectGuardedUiOverlayFiles(rootDir: string): string[] {
   pushIfExists(EXTRA_SUGGESTION_THREAD_CALLER_FILES);
   pushIfExists(FIXED_TOOLBAR_BLOCK_FILES);
   pushIfExists(LINK_INVARIANT_FILES);
+  pushIfExists(SUGGESTION_REVIEW_QUEUE_FILES);
   pushIfExists(UI_SDK_FLOATING_POPUP_FILES);
 
   return [...new Set(files)].toSorted((a, b) => a.localeCompare(b));

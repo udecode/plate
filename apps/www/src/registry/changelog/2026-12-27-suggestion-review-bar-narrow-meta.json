@@ -20,7 +20,8 @@
     {
       "name": "suggestion-review-bar",
       "files": [
-        "apps/www/src/registry/components/editor/suggestion-review-bar.tsx"
+        "apps/www/src/registry/components/editor/suggestion-review-bar.tsx",
+        "apps/www/src/registry/components/editor/suggestion-review-queue.ts"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []

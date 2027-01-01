@@ -14,10 +14,16 @@ import {
   ThreadBranchTree,
   applyMemoryAction,
 } from '@/registry/components/editor/agent-memory';
+import { lazyComponent } from '@/registry/components/editor/lazy-component';
 import type {
   WorkspaceAiDrawerSlots,
   WorkspaceAiScheduledTasksSlotProps,
 } from '@/registry/components/editor/workspace-ai-session';
+
+const DeckPresenter = lazyComponent(async () => {
+  const mod = await import('@/registry/components/editor/deck-presenter');
+  return { default: mod.DeckPresenter };
+});
 
 function WorkspaceAiScheduledTasksSlot({
   connectors,
@@ -71,9 +77,10 @@ function WorkspaceAiScheduledTasksSlot({
 }
 
 /**
- * Full extension slots wiring `agent-memory.tsx` and `agent-automations.tsx`
- * into `<WorkspaceAiDrawer slots={workspaceAiExtensionSlots} />` without
- * coupling the core drawer to either module.
+ * Full extension slots wiring `agent-memory.tsx`, `agent-automations.tsx` and
+ * `deck-presenter.tsx` into
+ * `<WorkspaceAiDrawer slots={workspaceAiExtensionSlots} />` without coupling
+ * the core drawer to any of them.
  */
 export const workspaceAiExtensionSlots: WorkspaceAiDrawerSlots = {
   renderBranchTree: ({
@@ -89,6 +96,18 @@ export const workspaceAiExtensionSlots: WorkspaceAiDrawerSlots = {
       className={className}
       incognito={incognito}
       onSelectBranch={onSelectBranch}
+    />
+  ),
+  renderDeckPresenter: ({ editor, onClose, presentation }) => (
+    <DeckPresenter
+      editable={false}
+      editor={editor}
+      mode="static"
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      open
+      presentation={presentation}
     />
   ),
   renderMemoryPanel: ({

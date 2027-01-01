@@ -24,7 +24,7 @@
         "apps/www/src/registry/components/editor/records-autofill-views-shell.tsx",
         "apps/www/src/registry/components/editor/records-autofill-views.tsx"
       ],
-      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
       "diagnostics": []
     },
     {

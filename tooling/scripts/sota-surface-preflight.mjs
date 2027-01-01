@@ -2,7 +2,9 @@
 /**
  * Fast (<3s) SOTA Surface & Core UI Preflight Gate.
  * Checks:
- *   1. Zero cross-domain imports in Core MIT registry host files.
+ *   1. Zero cross-domain imports in Core MIT registry host files. Core editor files never
+ *      import a Vertical file and stay within 1,200 lines, and the Plate AI drawer never
+ *      reaches the deck presenter.
  *   2. Zero stray `radix-ui` / `@radix-ui/*` imports in the `ui-sdk` base, the template
  *      primitives and the template overrides.
  *   3. Editor registry source composes with `render` (no `asChild`) and reaches UI vendors
@@ -15,11 +17,14 @@
  *      line cap. A public clone has no templates and skips this.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { dirname, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
 
+import { parseModuleImports } from '../../apps/www/scripts/registry-imports.mts';
+import { countLines, MAX_FILE_LOC } from './check-source-sprawl.mjs';
+import { extractRegistryItemFiles } from './ui-changelog/registry-item-files.mjs';
 import { resolveEsbuildStrict } from './vnext-esbuild.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -114,12 +119,11 @@ const SOURCE_BANS = [
     file: 'apps/www/src/registry/components/editor/code-block-container.tsx',
     label: 'code-block-container.tsx must not import platejs/authored',
   },
-  {
+  ...['link-commands.ts', 'link.tsx'].map((name) => ({
     banned: /from\s+['"]platejs\/(?:authored|comments)\/react['"]/,
-    file: 'apps/www/src/registry/components/editor/link.tsx',
-    label:
-      'link.tsx must not import platejs/authored/react or platejs/comments/react',
-  },
+    file: `${EDITOR_DIR}/${name}`,
+    label: `${name} must not import platejs/authored/react or platejs/comments/react`,
+  })),
   {
     banned: /from\s+['"]platejs\/(?:table|dnd)['"]/,
     file: 'apps/www/src/registry/components/editor/floating-toolbar.tsx',
@@ -143,6 +147,34 @@ const UI_VENDOR_IMPORT =
 const UI_VENDOR_IMPORT_EXCEPTIONS = new Set([
   'components/editor/chrome-webmcp.ts',
 ]);
+
+// An editor file is Vertical when only items in these files install it. The rest is Core MIT.
+const VERTICAL_REGISTRY_FILES = new Set([
+  'registry-verticals-agent.ts',
+  'registry-verticals.ts',
+]);
+// The split when it was made. The report shows how far each side has moved since.
+const RECORDED_SPLIT = {
+  core: { files: 229, lines: 84_892 },
+  vertical: { files: 204, lines: 180_024 },
+};
+// A host opts in to the presenter through `slots.renderDeckPresenter`.
+const DRAWER_FORBIDDEN_TARGETS = [
+  'components/editor/deck-presenter.tsx',
+  'components/editor/deck-workbench.tsx',
+  'components/editor/board.tsx',
+];
+const PRESENTER_FREE_ENTRIES = [
+  'components/editor/workspace-ai-drawer.tsx',
+  'components/editor/workspace-ai-reply-markdown.tsx',
+];
+const REGISTRY_BASES = ['radix', 'base', 'ui-sdk'];
+const IMPORT_SCAN_DIRS = [...SHARED_REGISTRY_DIRS, 'bases'];
+const isRegistrySourceFile = (relPath) =>
+  /\.[mc]?tsx?$/u.test(relPath) &&
+  !/(?:^|\/)(?:__tests__|__fixtures__|__snapshots__|test)\//u.test(relPath) &&
+  !/\.(?:test|spec)\.[mc]?tsx?$/u.test(relPath) &&
+  !/-test-support\.[mc]?tsx?$/u.test(relPath);
 
 const UI_SDK_DIRS = [
   'apps/www/src/registry/bases/ui-sdk',
@@ -320,6 +352,157 @@ async function measureBundle({
   return { gzipKiB, name, targetGzipKiB, violations };
 }
 
+function resolveRegistryTarget(contents, fromFile, specifier, base) {
+  let basePath = null;
+  if (specifier.startsWith('@/registry/')) {
+    basePath = specifier.slice('@/registry/'.length);
+  } else if (specifier.startsWith('.')) {
+    basePath = join(dirname(fromFile), specifier).replaceAll('\\', '/');
+  } else {
+    return null;
+  }
+
+  const candidates = ['', '.ts', '.tsx', '/index.ts', '/index.tsx'].map(
+    (ext) => basePath + ext
+  );
+  if (base && basePath.startsWith('components/editor/')) {
+    const leaf = basePath.slice('components/editor/'.length);
+    for (const ext of ['', '.ts', '.tsx', '/index.ts', '/index.tsx']) {
+      const variant = `bases/${base}/${leaf}${ext}`;
+      if (contents.has(variant)) return variant;
+    }
+  }
+  return candidates.find((candidate) => contents.has(candidate)) ?? null;
+}
+
+function readRegistryImports() {
+  const root = resolve(REPO_ROOT, REGISTRY_DIR);
+  const contents = new Map(
+    IMPORT_SCAN_DIRS.flatMap((dir) => walkFiles(resolve(root, dir)))
+      .map((file) => [
+        relative(root, file).replaceAll('\\', '/'),
+        readFileSync(file, 'utf-8'),
+      ])
+      .filter(([rel]) => isRegistrySourceFile(rel))
+  );
+  const parsedSpecifiers = new Map();
+  for (const [file, content] of contents) {
+    const specs = [];
+    for (const entry of parseModuleImports(content, {
+      filePath: resolve(root, file),
+    })) {
+      if (
+        entry.specifier.startsWith('@/registry/') ||
+        entry.specifier.startsWith('.')
+      ) {
+        specs.push(entry.specifier);
+      }
+    }
+    parsedSpecifiers.set(file, specs);
+  }
+
+  const importsByBase = new Map();
+  for (const base of REGISTRY_BASES) {
+    const imports = new Map();
+    for (const [file, specs] of parsedSpecifiers) {
+      const targets = [];
+      for (const specifier of specs) {
+        const target = resolveRegistryTarget(contents, file, specifier, base);
+        if (target) targets.push(target);
+      }
+      imports.set(file, targets);
+    }
+    importsByBase.set(base, imports);
+  }
+  return { contents, importsByBase };
+}
+
+/** Returns the shortest path from `entry` to any file in `targets`, or null. */
+function findImportPath(imports, entry, targets) {
+  const targetSet = targets instanceof Set ? targets : new Set([targets]);
+  const paths = new Map([[entry, [entry]]]);
+  for (const [file, path] of paths) {
+    if (file !== entry && targetSet.has(file)) return path;
+    for (const next of imports.get(file) ?? []) {
+      if (!paths.has(next)) paths.set(next, [...path, next]);
+    }
+  }
+  return null;
+}
+
+function checkRegistrySplit() {
+  const errors = [];
+  const { contents, importsByBase } = readRegistryImports();
+  const installed = { core: new Set(), vertical: new Set() };
+  for (const name of readdirSync(resolve(REPO_ROOT, REGISTRY_DIR))) {
+    if (!/^registry-[^.]+\.ts$/.test(name)) continue;
+
+    const side = VERTICAL_REGISTRY_FILES.has(name) ? 'vertical' : 'core';
+    const items = extractRegistryItemFiles(
+      readFileSync(resolve(REPO_ROOT, REGISTRY_DIR, name), 'utf-8')
+    );
+    for (const { path } of [...items.values()].flat()) {
+      installed[side].add(path);
+    }
+  }
+  const verticalFiles = installed.vertical.difference(installed.core);
+  const split = {
+    core: { files: 0, lines: 0 },
+    vertical: { files: 0, lines: 0 },
+  };
+
+  for (const [file, content] of contents) {
+    if (!file.startsWith('components/editor/')) continue;
+
+    const lines = countLines(content);
+    const side = verticalFiles.has(file) ? split.vertical : split.core;
+    side.files += 1;
+    side.lines += lines;
+    if (side === split.vertical) continue;
+
+    if (lines > MAX_FILE_LOC) {
+      errors.push(
+        `Core file ${REGISTRY_DIR}/${file} has ${lines} lines, over the ${MAX_FILE_LOC} cap`
+      );
+    }
+    for (const [base, imports] of importsByBase) {
+      const path = findImportPath(imports, file, verticalFiles);
+      if (path) {
+        errors.push(
+          `Core file ${REGISTRY_DIR}/${file} reaches Vertical file ${path.at(-1)} on ${base} (${path.join(' > ')})`
+        );
+        break;
+      }
+    }
+  }
+
+  for (const target of DRAWER_FORBIDDEN_TARGETS) {
+    if (!contents.has(target)) {
+      errors.push(`Update DRAWER_FORBIDDEN_TARGETS: ${target} moved`);
+    }
+  }
+  for (const entry of PRESENTER_FREE_ENTRIES) {
+    if (!contents.has(entry)) {
+      errors.push(`Update PRESENTER_FREE_ENTRIES: ${entry} moved`);
+      continue;
+    }
+    for (const target of DRAWER_FORBIDDEN_TARGETS) {
+      if (!contents.has(target)) continue;
+      for (const [base, imports] of importsByBase) {
+        const path = findImportPath(imports, entry, target);
+        if (path) {
+          errors.push(
+            `${entry} must not reach ${target} on ${base} (${path.join(' > ')})`
+          );
+          break;
+        }
+      }
+    }
+  }
+
+  return { errors, split };
+}
+
 const startedAt = performance.now();
 const failures = [];
 
@@ -340,6 +523,21 @@ for (const relDir of UI_SDK_DIRS) {
     }
   }
 }
+
+const registrySplit = checkRegistrySplit();
+failures.push(...registrySplit.errors);
+console.log(
+  `${registrySplit.errors.length === 0 ? 'PASS' : 'FAIL'}  registry split: ${[
+    ['Core MIT', 'core'],
+    ['Vertical', 'vertical'],
+  ]
+    .map(([label, side]) => {
+      const { files, lines } = registrySplit.split[side];
+      const recorded = RECORDED_SPLIT[side];
+      return `${label} ${files} files, ${lines} LOC (recorded ${recorded.files}, ${recorded.lines})`;
+    })
+    .join('; ')}`
+);
 
 if (existsSync(resolve(REPO_ROOT, TEMPLATE_GATE))) {
   const { checkOverrides, listTrackedGeneratedFiles, MAX_OVERRIDE_LINES } =
@@ -424,13 +622,13 @@ const bundleResults = await Promise.all([
         pattern: /node_modules\/(?:@ui-sdk|@base-ui)\//,
       },
     ],
-    maxGzipKiB: 216,
+    maxGzipKiB: 214,
     targetGzipKiB: 195,
     name: 'editor-basic full',
   }),
   measureBundle({
     entry: basicEntry,
-    maxGzipKiB: 216,
+    maxGzipKiB: 214,
     targetGzipKiB: 195,
     name: 'editor-basic initial',
   }),
@@ -460,18 +658,18 @@ const bundleResults = await Promise.all([
         pattern: /node_modules\/(?:@ui-sdk|@base-ui)\//,
       },
     ],
-    maxGzipKiB: 556,
+    maxGzipKiB: 538,
     name: 'editor-markdown full',
   }),
   measureBundle({
     entry: markdownEntry,
-    maxGzipKiB: 392,
+    maxGzipKiB: 388,
     targetGzipKiB: 240,
     name: 'editor-markdown initial',
   }),
   measureBundle({
     entry: aiEntry,
-    maxGzipKiB: 859,
+    maxGzipKiB: 848,
     targetGzipKiB: 340,
     name: 'editor-ai initial',
   }),

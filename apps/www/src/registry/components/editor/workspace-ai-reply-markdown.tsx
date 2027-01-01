@@ -37,7 +37,6 @@ import {
   compileSlidePlanToPlateBlocks,
 } from '@/registry/components/editor/deck';
 import { EditorStatic } from '@/registry/components/editor/editor-shell';
-import { lazyComponent } from '@/registry/components/editor/lazy-component';
 import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
 import {
   createStreamingMarkdownPlugins,
@@ -45,6 +44,7 @@ import {
 } from '@/registry/components/editor/streaming-markdown';
 import type { WorkspaceEntityLabel } from '@/registry/components/editor/workspace-ai-drawer-model';
 import type { ReplyCitations } from '@/registry/components/editor/workspace-ai-formatting';
+import type { WorkspaceAiDrawerSlots } from '@/registry/components/editor/workspace-ai-session';
 
 const nodeText = (node: NodeJSON): string =>
   isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
@@ -301,11 +301,6 @@ export function WorkspaceAiMarkdown({
   );
 }
 
-export const DeckPresenter = lazyComponent(async () => {
-  const mod = await import('@/registry/components/editor/deck-presenter');
-  return { default: mod.DeckPresenter };
-});
-
 export function DeckPreviewCard({
   citations,
   creatingPage,
@@ -315,6 +310,7 @@ export function DeckPreviewCard({
   onCreatePage,
   onInsert,
   plan,
+  renderPresenter,
 }: {
   citations?: readonly PromptInlineCitation[];
   creatingPage: boolean;
@@ -324,6 +320,8 @@ export function DeckPreviewCard({
   onCreatePage?: () => void;
   onInsert?: (blocks: readonly NodeJSON[]) => boolean;
   plan: DeckLayoutPlan;
+  /** Shows the Present button; the card stays an inline preview without it. */
+  renderPresenter?: WorkspaceAiDrawerSlots['renderDeckPresenter'];
 }) {
   const [slideIndex, setSlideIndex] = React.useState(0);
   const [insertFailed, setInsertFailed] = React.useState(false);
@@ -419,22 +417,24 @@ export function DeckPreviewCard({
           <ChevronRightIcon />
         </Button>
         <div className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
-          <Button
-            data-workspace-ai-deck-present=""
-            onClick={() =>
-              setPresenting(
-                createEditor({
-                  initialValue: { children: previewBlocks },
-                  plugins: REPLY_MARKDOWN_PLUGINS,
-                })
-              )
-            }
-            size="xs"
-            variant="secondary"
-          >
-            <LayersIcon />
-            Present
-          </Button>
+          {renderPresenter && (
+            <Button
+              data-workspace-ai-deck-present=""
+              onClick={() =>
+                setPresenting(
+                  createEditor({
+                    initialValue: { children: previewBlocks },
+                    plugins: REPLY_MARKDOWN_PLUGINS,
+                  })
+                )
+              }
+              size="xs"
+              variant="secondary"
+            >
+              <LayersIcon />
+              Present
+            </Button>
+          )}
           {onInsert && (
             <Button
               className="text-muted-foreground"
@@ -468,18 +468,13 @@ export function DeckPreviewCard({
           {entityLabel} instead.
         </p>
       )}
-      {presenting && (
+      {presenting && renderPresenter && (
         <ReplyCitationsContext value={replyCitations}>
-          <DeckPresenter
-            editable={false}
-            editor={presenting}
-            mode="static"
-            onOpenChange={(next) => {
-              if (!next) setPresenting(null);
-            }}
-            open
-            presentation={REPLY_MARKDOWN_PLUGINS}
-          />
+          {renderPresenter({
+            editor: presenting,
+            onClose: () => setPresenting(null),
+            presentation: REPLY_MARKDOWN_PLUGINS,
+          })}
         </ReplyCitationsContext>
       )}
     </section>

@@ -24,7 +24,7 @@
         "apps/www/src/registry/components/editor/document-tabs-shell.tsx",
         "apps/www/src/registry/components/editor/document-tabs.tsx"
       ],
-      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
       "diagnostics": []
     }
   ],

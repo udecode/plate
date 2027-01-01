@@ -460,7 +460,10 @@
     },
     {
       "name": "select-editor",
-      "files": ["apps/www/src/registry/components/editor/select-editor.tsx"],
+      "files": [
+        "apps/www/src/registry/components/editor/select-editor.tsx",
+        "apps/www/src/registry/components/editor/select-tags.ts"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
       "diagnostics": []
     },
