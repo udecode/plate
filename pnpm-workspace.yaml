@@ -20,6 +20,8 @@ packages:
 patchedDependencies:
   '@ui-sdk/core@0.1.0-beta.24': patches/@ui-sdk__core@0.1.0-beta.24.patch
   mdast-util-find-and-replace@3.0.2: patches/mdast-util-find-and-replace@3.0.2.patch
+  micromark-extension-gfm-autolink-literal@2.1.0: patches/micromark-extension-gfm-autolink-literal@2.1.0.patch
+  micromark@4.0.3: patches/micromark@4.0.3.patch
 
 resolvePeersFromWorkspaceRoot: true
 
