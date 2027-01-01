@@ -1,16 +1,16 @@
 import {
   canMark,
   covered,
-  ends,
+  inkIn,
   isCollapsed,
+  isInked,
   marksAt,
   point,
-  runsIn,
   textblocksIn,
 } from './read';
 import { type Reader, stateOf } from './reader';
 import type { Block, Json, NodeKey, Props, Span, Transaction } from './types';
-import { fitContent, markRange, onEach, rangeIn, writeProps } from './verbs';
+import { fitContent, markRanges, onEach, rangeIn, writeProps } from './verbs';
 
 /** Sets a mark on the selection or a range, and null removes it. At a caret it goes to the text typed next. */
 export function setMark(
@@ -23,28 +23,28 @@ export function setMark(
   if (isCollapsed(range)) {
     if (!canMark(tx.state, name, range.anchor)) return;
     tx.marks({ ...tx.state.storedMarks, [name]: value });
-  } else onEach(tx, target, (each) => markRange(tx, name, value, each));
+  } else markRanges(tx, name, value, target ? [range] : covered(tx.state));
 }
 /** Whether all selected text that can have a mark has it, or the text typed next would get it. */
 export function hasMark(reader: Reader, name: string): boolean {
   const state = stateOf(reader);
-  let isAny = false;
-  for (const range of covered(state)) {
-    const { from, to, root } = ends(range);
-    if (from === to) return marksAt(state, range.anchor)[name] !== undefined;
-    for (const { from: at, marks } of runsIn(state.doc, range)) {
-      if (marks[name] !== undefined) isAny = true;
-      else if (canMark(state, name, point(at, root))) return false;
-    }
+  const ranges = covered(state);
+  const [first] = ranges;
+  if (first && isCollapsed(first)) {
+    return marksAt(state, first.anchor)[name] !== undefined;
   }
-  return isAny;
+  return isInked(inkIn(state, name, ranges));
 }
 /** Toggles a text mark on the current selection or stored marks. */
-export const toggleMark = (
+export function toggleMark(
   tx: Transaction,
   name: string,
   value: Json = true
-): void => setMark(tx, name, hasMark(tx, name) ? null : value);
+): void {
+  if (isCollapsed(rangeIn(tx))) {
+    setMark(tx, name, hasMark(tx, name) ? null : value);
+  } else markRanges(tx, name, value, covered(tx.state), true);
+}
 
 /** Sets properties of an element. Null removes one. */
 export function setProps(tx: Transaction, key: NodeKey, props: Props): void {

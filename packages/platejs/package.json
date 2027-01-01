@@ -247,6 +247,11 @@
       "import": "./dist/history/index.js",
       "default": "./dist/history/index.js"
     },
+    "./serialize": {
+      "types": "./dist/serialize/index.d.ts",
+      "import": "./dist/serialize/index.js",
+      "default": "./dist/serialize/index.js"
+    },
     "./html": {
       "types": "./dist/html/index.d.ts",
       "import": "./dist/html/index.js",

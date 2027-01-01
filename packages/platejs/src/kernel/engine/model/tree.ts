@@ -34,6 +34,16 @@ interface Notes extends Placed {
   sum: Run | null;
   /** The last path that was looked up from here. */
   path: Frame[] | null;
+  /** What a table has in these rows or cells. */
+  shape: Shape | null;
+  /** What it is in an export, once one was made. */
+  json?: string;
+}
+export interface Shape {
+  /** How many cells each row has, or -1 when rows differ or a cell spans more than one place. */
+  readonly width: number;
+  /** Bits of the types of the cells. */
+  readonly types: bigint;
 }
 export interface Placed {
   /** Its number in a store. */
@@ -144,10 +154,12 @@ const deepTypes = (node: NodeJSON): bigint =>
       (keptContent(node)?.deep ??
         node.children?.reduce((b, c) => b | deepTypes(c), 0n) ??
         0n);
+/** With `most`, the types that are in it at most, it stops reading types once it has found them all. */
 export function leaf(
   items: readonly NodeJSON[],
   sizes?: readonly number[],
-  sums: number[] | null = null
+  sums: number[] | null = null,
+  most?: readonly [types: bigint, deep: bigint]
 ): Leaf {
   const ends: number[] = new Array(items.length);
   let size = 0;
@@ -157,8 +169,10 @@ export function leaf(
     const item = must(items[i]);
     size += sizes ? must(sizes[i]) : sizeOf(item);
     ends[i] = size;
-    types |= typeBit(typeOf(item));
-    deep |= deepTypes(item);
+    if (types !== most?.[0] || deep !== most[1]) {
+      types |= typeBit(typeOf(item));
+      deep |= deepTypes(item);
+    }
   }
   return {
     height: 0,
@@ -170,6 +184,7 @@ export function leaf(
     deep,
     sums,
     sum: null,
+    shape: null,
     path: null,
     place: null,
   };
@@ -197,6 +212,7 @@ export function branch(items: readonly Tree[]): Branch {
     types,
     deep,
     sum: null,
+    shape: null,
     path: null,
     place: null,
   };
@@ -230,6 +246,7 @@ function spliceLevel(node: Tree, changes: readonly Change[]): Tree[] {
   work.pages += 1;
   if (node.height === 0) {
     const { items, ends, sums } = node as Leaf;
+    let { types, deep } = node;
     const next: NodeJSON[] = [];
     const sizes: number[] = [];
     const known: number[] = [];
@@ -245,6 +262,8 @@ function spliceLevel(node: Tree, changes: readonly Change[]): Tree[] {
       keep(from);
       for (const child of run) {
         next.push(child);
+        types |= typeBit(typeOf(child));
+        deep |= deepTypes(child);
         sizes.push(sizeOf(child));
         known.push(Number.NaN, Number.NaN);
       }
@@ -257,7 +276,10 @@ function spliceLevel(node: Tree, changes: readonly Change[]): Tree[] {
     return pages(next).map((page, i) => {
       const start = from;
       from += page.length * 2;
-      return leaf(page, parts[i], sums && known.slice(start, from));
+      return leaf(page, parts[i], sums && known.slice(start, from), [
+        types,
+        deep,
+      ]);
     });
   }
   const next: Tree[] = [];
@@ -367,32 +389,28 @@ export function eachChild(
   start = 0,
   index = 0
 ): void {
-  let at = start;
+  const { ends, height } = tree;
+  const items = tree.items as ReadonlyArray<NodeJSON & Tree>;
+  const first = firstAbove(ends, from - start - 1);
+  let at = first ? start + must(ends[first - 1]) : start;
   let count = index;
-  for (let i = 0; i < tree.items.length; i += 1) {
-    const end = start + must(tree.ends[i]);
-    if (at > to) return;
-    if (end >= from) {
-      if (tree.height === 0) {
-        visit(must((tree as Leaf).items[i]), at, count, end);
-      } else {
-        eachChild(must((tree as Branch).items[i]), from, to, visit, at, count);
-      }
+  for (let i = height ? 0 : first; i < items.length && at <= to; i += 1) {
+    const item = must(items[i]);
+    if (i >= first) {
+      const end = start + must(ends[i]);
+      if (height) eachChild(item, from, to, visit, at, count);
+      else if (end >= from) visit(item, at, count + i, end);
+      at = end;
     }
-    at = end;
-    count += tree.height === 0 ? 1 : must((tree as Branch).items[i]).count;
+    if (height) count += item.count;
   }
 }
-export function toArray(tree: Tree): readonly NodeJSON[] {
-  if (tree.height === 0) return Object.freeze((tree as Leaf).items);
-  const out: NodeJSON[] = [];
-  const walk = (node: Tree): void => {
-    if (node.height === 0) out.push(...(node as Leaf).items);
-    else for (const item of (node as Branch).items) walk(item);
-  };
-  walk(tree);
-  return Object.freeze(out);
-}
+export const toArray = (tree: Tree): readonly NodeJSON[] =>
+  Object.freeze(
+    tree.height
+      ? ([] as NodeJSON[]).concat(...(tree as Branch).items.map(toArray))
+      : (tree as Leaf).items
+  );
 export const contentOf = (node: ElementJSON): Tree =>
   keptContent(node) ?? leaf(must(node.children));
 export const emptyContainers = new WeakSet<object>();

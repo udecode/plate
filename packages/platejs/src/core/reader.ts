@@ -14,6 +14,8 @@ export type Reader = EditorState | Readonly<{ state: EditorState }>;
 /** What the plugins of one editor share. It stays the same object when the plugins change. */
 export interface PluginHost {
   compiled: CompiledPlugins;
+  /** The last export as JSON. There is one, since each holds the text of the whole document. */
+  serialized?: { value: object; children: string; document?: string };
   readonly stores: Map<string, StateStore<object>>;
   /** Null in a program that runs without an editor, as in a room on a server. */
   editor: Editor | null;

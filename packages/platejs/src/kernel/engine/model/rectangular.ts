@@ -2,14 +2,13 @@ import type { Pos } from './doc';
 import type { Edit } from './edit';
 import { must } from './loom-helpers';
 import { type Correction, type RuleContext, UNNAMED, isHollow } from './schema';
-import { type SpanName, spanOf } from './shape';
+import { CAMEL, type SpanName, spanOf } from './shape';
 import {
   type ElementJSON,
+  type Shape,
   type Tree,
   contentOf,
   eachChild,
-  keptContent,
-  leaf,
   sizeOf,
 } from './tree';
 
@@ -30,26 +29,16 @@ export interface Grid {
   readonly rows: readonly Row[];
   readonly width: number;
   readonly slots: ReadonlyArray<ReadonlyArray<Cell | undefined>>;
-  readonly overlaps: readonly Cell[];
-  readonly overflows: readonly Cell[];
 }
-export function gridOf(
-  content: Tree,
-  start: Pos,
-  bound?: (
-    slot: ReadonlyArray<Cell | undefined>,
-    column: number,
-    width: number
-  ) => number
-): Grid {
+/** No cell goes past the limit, past the last row or over another. */
+export function gridOf(content: Tree, start: Pos, limit = Infinity): Grid {
   const rows: Row[] = [];
-  const slots: Array<Array<Cell | undefined>> = [];
-  const overlaps: Cell[] = [];
-  const overflows: Cell[] = [];
-  const slot = (row: number) => (slots[row] ??= []);
-  eachChild(content, 0, content.size, (node, at) => {
-    const row = rows.length;
-    const own = slot(row);
+  const slots = Array.from(
+    { length: content.count },
+    (): Array<Cell | undefined> => []
+  );
+  eachChild(content, 0, content.size, (node, at, row) => {
+    const own = must(slots[row]);
     const cells: Cell[] = [];
     const open = start + at;
     const inside = contentOf(node as ElementJSON);
@@ -57,11 +46,11 @@ export function gridOf(
     eachChild(inside, 0, inside.size, (child, offset) => {
       const cell = child as ElementJSON;
       while (own[column]) column += 1;
-      const across = spanOf(cell, 'colspan');
-      const width = bound ? bound(own, column, across) : across;
-      if (!width) return;
-      const down = spanOf(cell, 'rowspan');
-      const height = bound ? Math.min(down, content.count - row) : down;
+      const most = Math.min(spanOf(cell, 'colspan'), limit - column);
+      if (most < 1) return;
+      let width = 1;
+      while (width < most && !own[column + width]) width += 1;
+      const height = Math.min(spanOf(cell, 'rowspan'), content.count - row);
       const placed: Cell = {
         node: cell,
         start: open + 1 + offset,
@@ -71,52 +60,39 @@ export function gridOf(
         height,
       };
       cells.push(placed);
-      let clash = false;
-      for (let r = row; r < Math.min(row + height, content.count); r += 1) {
-        for (let c = column; c < column + width; c += 1) {
-          if (slot(r)[c]) clash = true;
-          else slot(r)[c] = placed;
-        }
+      for (const line of slots.slice(row, row + height)) {
+        for (let c = column; c < column + width; c += 1) line[c] = placed;
       }
-      if (clash) overlaps.push(placed);
-      if (row + height > content.count) overflows.push(placed);
       column += width;
     });
     rows.push({ node: node as ElementJSON, start: open, cells });
   });
   const width = slots.reduce((n, row) => Math.max(n, row.length), 0);
-  return { rows, width, slots, overlaps, overflows };
+  return { rows, width, slots };
 }
-const SPANS = ['colspan', 'rowspan', 'colSpan', 'rowSpan'];
-const kinds = new WeakMap<object, readonly string[]>();
-/**
- * The types of the cells of a row, with '' for a cell that spans more than one place. Each page of a row is read once,
- * so a change of a column reads the page of each row that it changed.
- */
-export function cellKinds(
-  row: ElementJSON,
-  page = keptContent(row)
-): readonly string[] {
-  let own = kinds.get(page ?? row);
-  if (!own) {
-    const { height, items } = page ?? leaf(row.children ?? []);
-    const found = (items as ReadonlyArray<ElementJSON & Tree>).flatMap(
-      (item) =>
-        height
-          ? cellKinds(row, item)
-          : SPANS.some((name) => (item[name] ?? 1) !== 1)
-            ? ''
-            : item.type
-    );
-    kinds.set(page ?? row, (own = [...new Set(found)]));
+/** Reads each page once, so a change of a row reads that row and the page that it is in. */
+export function shapeOf(page: Tree, isRow = false): Shape {
+  if (page.shape) return page.shape;
+  let width = isRow ? page.count : undefined;
+  let types = isRow ? page.types : 0n;
+  for (const item of page.items as ReadonlyArray<ElementJSON & Tree>) {
+    if (isRow && !page.height) {
+      const { colspan = 1, colSpan = 1, rowspan = 1, rowSpan = 1 } = item;
+      if (colspan !== 1 || colSpan !== 1 || rowspan !== 1 || rowSpan !== 1) {
+        width = -1;
+      }
+      continue;
+    }
+    const part = page.height
+      ? shapeOf(item, isRow)
+      : shapeOf(contentOf(item), true);
+    types |= part.types;
+    if (isRow ? part.width < 0 : (width ??= part.width) !== part.width) {
+      width = -1;
+    }
   }
-  return own;
+  return (page.shape = { width: width ?? 0, types });
 }
-/** How many cells a row has, or -1 when one of them spans more than one place. */
-export const plainWidth = (row: ElementJSON): number =>
-  cellKinds(row).includes('')
-    ? -1
-    : (keptContent(row)?.count ?? row.children?.length ?? 0);
 function commonWidth(widths: readonly number[]): number {
   const votes = new Map<number, number>();
   for (const width of widths) votes.set(width, (votes.get(width) ?? 0) + 1);
@@ -139,61 +115,21 @@ function repairGrid(
   cellType: string
 ): readonly Edit[] {
   const content = contentOf(node);
-  let plain = -2;
-  let same = true;
-  eachChild(content, 0, content.size, (row) => {
-    const width = plainWidth(row as ElementJSON);
-    if (plain === -2) plain = width;
-    same &&= width >= 0 && width === plain;
-  });
-  if (same) return [];
-  const { rows, slots, width, overlaps, overflows } = gridOf(
-    content,
-    start + 1
-  );
+  if (shapeOf(content).width >= 0) return [];
+  const { rows, slots, width } = gridOf(content, start + 1);
   const edits: Edit[] = [];
   const setSpan = (cell: Cell, name: SpanName, span: number): void => {
     const { start: from, node: own } = cell;
     // A document writes `colSpan` or `colspan`. A write to the name it does not use would change nothing.
-    const camel = name === 'colspan' ? 'colSpan' : 'rowSpan';
-    const attrs = {
-      [own[name] === undefined ? camel : name]: span > 1 ? span : null,
-    };
+    const key = own[name] === undefined ? CAMEL[name] : name;
+    if (own[key] === undefined || own[key] === span) return;
+    const attrs = { [key]: span > 1 ? span : null };
     edits.push({ from, to: from + 1, attrs, node: true });
   };
   for (const { cells } of rows) {
     for (const cell of cells) {
-      for (const [name, span] of [
-        ['colspan', cell.width],
-        ['rowspan', cell.height],
-      ] as const) {
-        const value = cell.node[name];
-        if (value !== undefined && value !== span) setSpan(cell, name, span);
-      }
-    }
-  }
-  if (edits.length) return edits;
-  for (const cell of overflows) {
-    setSpan(cell, 'rowspan', rows.length - cell.row);
-  }
-  if (edits.length) return edits;
-  for (const cell of overlaps) {
-    let free = 1;
-    while (
-      free < cell.width &&
-      must(slots[cell.row])[cell.column + free] === cell
-    ) {
-      free += 1;
-    }
-    if (free < cell.width) setSpan(cell, 'colspan', free);
-    else {
-      let deep = 1;
-      const own = (r: number) =>
-        must(slots[r])
-          .slice(cell.column, cell.column + free)
-          .every((c) => c === cell);
-      while (deep < cell.height && own(cell.row + deep)) deep += 1;
-      setSpan(cell, 'rowspan', deep);
+      setSpan(cell, 'colspan', cell.width);
+      setSpan(cell, 'rowspan', cell.height);
     }
   }
   if (edits.length) return edits;

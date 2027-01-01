@@ -34,10 +34,11 @@ import {
   writeDataTransferFragment,
 } from '../../../dom';
 import {
-  collectGridCellsInRect,
-  findCellSlotInGrid,
-  tableAndCellAtPoint,
-} from '../table-map';
+  findSlot,
+  resolveCellBlock,
+  resolveTableBlock,
+  slotsIn,
+} from '../queries';
 import {
   caretPointForKey,
   isPaneFixed,
@@ -55,9 +56,7 @@ export const ARROWS = {
 /** The cells of a table in reading order. */
 export const cellsOf = (editor: Editor, tableKey: NodeKey) => {
   const grid = openTableGrid(editor, tableKey);
-  return grid
-    ? collectGridCellsInRect(grid, 0, grid.rows - 1, 0, grid.columns - 1)
-    : [];
+  return grid ? slotsIn(grid) : [];
 };
 
 /** Selects the cells between two others, outside of history. */
@@ -93,19 +92,26 @@ export function selectAllInTable(editor: Editor): boolean {
   const selection = selectionOf(editor);
   const range = selection?.kind === 'text' && rangeOf(selection);
   if (range) {
-    const from = tableAndCellAtPoint(editor, range.anchor);
-    const to = tableAndCellAtPoint(editor, range.focus);
-    if (!from) return false;
-    const start = caretPointForKey(editor, from.cell.key);
-    const end = caretPointForKey(editor, from.cell.key, true);
+    const fromCell = resolveCellBlock(editor, {
+      anchor: range.anchor,
+      focus: range.anchor,
+    });
+    const fromTable = fromCell && resolveTableBlock(editor, fromCell.key);
+    const toCell = resolveCellBlock(editor, {
+      anchor: range.focus,
+      focus: range.focus,
+    });
+    if (!fromCell || !fromTable) return false;
+    const start = caretPointForKey(editor, fromCell.key);
+    const end = caretPointForKey(editor, fromCell.key, true);
     const own = ends(range);
     if (
       !start ||
       !end ||
-      from.cell.key !== to?.cell.key ||
+      fromCell.key !== toCell?.key ||
       (own.from <= start.pos && own.to >= end.pos)
     ) {
-      return selectTable(editor, from.table.key, from.table.root);
+      return selectTable(editor, fromTable.key, fromTable.root);
     }
     editor.update((tx) => select(tx, { anchor: start, focus: end }));
     return true;
@@ -138,7 +144,7 @@ export function extendCellSelection(
   const view = readActiveTableSelection(editor);
   if (!selection || !view || isWholeTable(selection, view)) return false;
   const grid = openTableGrid(editor, view.tableKey);
-  const focus = grid && findCellSlotInGrid(grid, view.focus);
+  const focus = grid && findSlot(grid, view.focus);
   if (!focus) return false;
   const [down, across] = ARROWS[arrow];
   const next = grid.cell(
@@ -252,7 +258,7 @@ export function navigateTable(
   const under =
     cell.colSpan > 1 &&
     typeof x === 'number' &&
-    collectGridCellsInRect(grid, row, row, 0, grid.columns - 1).find((slot) => {
+    slotsIn(grid, { maxRow: row, minRow: row }).find((slot) => {
       const box = resolveDOMNode(editor, slot.key)?.getBoundingClientRect();
       return box && box.left <= x && box.right >= x;
     });

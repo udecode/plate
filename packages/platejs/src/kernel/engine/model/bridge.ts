@@ -68,6 +68,7 @@ import type { Step as G3Step } from './state';
 import {
   EMPTY,
   type NodeJSON as G3NodeJSON,
+  type Leaf,
   type Tree,
   childAt,
   headOf,
@@ -84,7 +85,6 @@ import {
   ownProps,
   putChildren,
   sizeOf,
-  toArray,
   deepFreeze,
   emptyContainers,
 } from './tree';
@@ -327,8 +327,19 @@ function sequence(nodes: readonly G3NodeJSON[], key: object = nodes) {
   }
   return result;
 }
-export const projectRoot = (tree: Tree) =>
-  sequences.get(tree) ?? sequence(toArray(tree), tree);
+/** The blocks of a tree. Each page keeps its own, so after an edit only the pages around that edit are read again. */
+export function projectRoot(tree: Tree): readonly NodeJSON[] {
+  let result = sequences.get(tree);
+  if (!result) {
+    result = tree.height
+      ? ([] as NodeJSON[]).concat(
+          ...(tree.items as readonly Tree[]).map(projectRoot)
+        )
+      : sequence((tree as Leaf).items, tree);
+    sequences.set(tree, Object.freeze(result));
+  }
+  return result;
+}
 /** Nodes that a snapshot or a rebase built again without a change stay the objects that views already hold. */
 export function keepBlocks(held: G3Doc, next: G3Doc) {
   for (const [root, tree] of Object.entries(next.roots)) {
@@ -469,13 +480,22 @@ export function mappedToMapping(
 }
 
 const splitKey = (key: NodeKey) => {
-  const [prefix, root, ...ids] = typeof key === 'string' ? key.split('\0') : [];
-  return root && ids.length ? ([prefix, root, ids.join('\0')] as const) : null;
+  if (typeof key !== 'string') return null;
+  const a = key.indexOf('\0');
+  const b = key.indexOf('\0', a + 1);
+  return b > a + 1
+    ? ([key.slice(0, a), key.slice(a + 1, b), key.slice(b + 1)] as const)
+    : null;
 };
 const documents = new WeakMap<
   Pick<Doc, 'node'>,
   { core: Core; prefix: string }
 >();
+/** The pages of the main content. */
+export function pagesOf(doc: Doc): Tree | undefined {
+  const { core } = documents.get(doc) ?? {};
+  return core && treeIn(core.doc);
+}
 export function hasAnyType(
   doc: Doc,
   _schema: Schema,
@@ -809,6 +829,30 @@ export function writeOn<F extends Pick<Core, 'doc' | 'schema'>, R>(
 export type Writer = Pick<ReturnType<typeof writeOn>, 'lower' | 'apply'>;
 export type Lowered = ReturnType<typeof lowerStep>;
 
+export function writesOf(
+  { add, rem }: Pick<Extract<Step, { kind: 'mark' }>, 'add' | 'rem'>,
+  { marks }: G3Schema
+): Writes {
+  const writes: Record<string, Writes[string]> = {};
+  for (const isAdded of [false, true]) {
+    for (const [key, value] of Object.entries(isAdded ? add : rem)) {
+      if (marks[key] === 'set' && Array.isArray(value)) {
+        const previous = writes[key];
+        const members: Record<string, boolean> =
+          previous && 'members' in previous ? { ...previous.members } : {};
+        for (const member of value) {
+          if (typeof member === 'string') members[member] = isAdded;
+        }
+        writes[key] = { members };
+      } else {
+        writes[key] = isAdded
+          ? { ...writes[key], to: value }
+          : { to: null, was: value };
+      }
+    }
+  }
+  return writes;
+}
 function lowered(root: RootId, edit: G3Step, repair = false) {
   return { root, g3Steps: [edit], repair };
 }
@@ -885,25 +929,7 @@ function lowerStep(
   }
   if (step.kind === 'mark') {
     const { from, root, to } = assertValidSpan(doc, step.range);
-    const writes: Record<string, Writes[string]> = {};
-    for (const add of [false, true]) {
-      for (const [key, value] of Object.entries(add ? step.add : step.rem)) {
-        if (g3Schema.marks[key] === 'set' && Array.isArray(value)) {
-          const previous = writes[key];
-          const members: Record<string, boolean> =
-            previous && 'members' in previous ? { ...previous.members } : {};
-          for (const member of value) {
-            if (typeof member === 'string') members[member] = add;
-          }
-          writes[key] = { members };
-        } else {
-          writes[key] = add
-            ? { ...writes[key], to: value }
-            : { to: null, was: value };
-        }
-      }
-    }
-    return lowered(root, [{ from, to, writes }]);
+    return lowered(root, [{ from, to, writes: writesOf(step, g3Schema) }]);
   }
   if (step.kind === 'props') {
     const { pos, root, tree } = assertValidPoint(doc, step.at);

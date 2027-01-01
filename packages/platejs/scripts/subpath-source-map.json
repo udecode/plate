@@ -29,6 +29,7 @@
   "./field": "features/field/index.ts",
   "./field/react": "features/field/react/index.ts",
   "./history": "history/index.ts",
+  "./serialize": "serialize/index.ts",
   "./html": "html/index.ts",
   "./labs/approvals": "approvals/index.ts",
   "./labs/board": "board/index.ts",

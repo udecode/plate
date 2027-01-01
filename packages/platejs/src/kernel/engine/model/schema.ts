@@ -48,7 +48,9 @@ export interface NodeType {
 }
 export const RESERVED = '~';
 export const isGenerated = (id: string): boolean =>
-  id.startsWith(RESERVED) || id.includes(`.${RESERVED}`);
+  // Few ids have the letter, and to look for one letter is fast.
+  id.includes(RESERVED) &&
+  (id.startsWith(RESERVED) || id.includes(`.${RESERVED}`));
 export class Schema {
   readonly types = new Map<string, NodeType>();
   /** Smallest generated content per type. Missing when a repair cannot build that type. */

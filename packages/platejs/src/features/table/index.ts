@@ -1,68 +1,31 @@
+export { tablePasteCells, tableSerialize } from './clipboard';
+export * from './contracts';
+export { measureDomColumnWidths } from './measure';
+export * from './ops';
+export { TableCellPlugin, TablePlugin, TableRowPlugin } from './plugin';
+export type {
+  TableCellSlot,
+  TableRect,
+  TableSelectionBounds,
+} from '../../kernel/model/table';
 export {
+  openTableGrid,
   resolveTableConfig,
   tableBorders,
   tableCanMerge,
-  tableCanMoveColumn,
-  tableCanMoveRow,
   tableCanSortColumn,
   tableCanSplit,
   tableCell,
-  tableClearCells,
   tableColumnWidths,
   tableCreateResize,
-  tableDistributeColumns,
-  tableDuplicateColumn,
-  tableDuplicateRow,
   tableGetMap,
   tableHeader,
-  tableInsert,
-  tableInsertColumn,
-  tableInsertRow,
-  tableInsertTable,
   tableLockState,
-  tableMerge,
-  tableMoveColumn,
-  tableMoveRow,
-  tablePasteCells,
-  tableRemove,
-  tableRemoveColumn,
-  tableRemoveRow,
-  tableResize,
-  tableSelect,
+  type TableLockState,
   tableSelection,
-  tableSerialize,
-  tableSetBorders,
-  tableSetCellBackground,
-  tableSetCellVerticalAlign,
-  tableSetStyle,
-  tableSortColumn,
-  tableSplit,
-  tableToggleBorders,
-  tableToggleHeader,
-  tableUpsert,
-} from './api';
+  UNLOCKED_TABLE_LOCK_STATE,
+} from './queries';
 export {
-  tableAuthoredSlot,
-  tableDndSlot,
-  tableLockSlot,
-  tableToolbarSlot,
-  type TableCellSpanRect,
-  type TableMapContract,
-  type TableSlotExtension,
-  type TableSlotExtensionKind,
-  type TableSlotToken,
-} from './contracts';
-export { measureDomColumnWidths } from './measure';
-export type {
-  InsertTableInput,
-  InsertTableOptions,
-  TableSelectOptions,
-  TableSetStyleOptions,
-} from './ops';
-export { TableCellPlugin, TablePlugin, TableRowPlugin } from './plugin';
-export {
-  openTableGrid,
-  type TableCellSlot,
   countTableLeadingHeaderRows,
   createEmptyCell,
   createEmptyRow,
@@ -72,38 +35,4 @@ export {
   readStoredTableWidths,
   TableMap,
 } from './table-map';
-export { TableTx, tableCommands } from './tx';
-export {
-  type BorderDirection,
-  type BorderOptions,
-  type HeaderOptions,
-  type TableAxisCommandOptions,
-  type TableBorderState,
-  type TableBorderStates,
-  type TableBorderStyle,
-  type TableBorderTarget,
-  type TableCellBorder,
-  type TableCellBorders,
-  type TableCellElement,
-  type TableCellInfo,
-  type TableCellVerticalAlign,
-  type TableColumnResize,
-  type TableDensity,
-  type TableElement,
-  type TableLayout,
-  type TableLockState,
-  type TableMoveOptions,
-  type TablePluginOptions,
-  type TableRect,
-  type TableResize,
-  type TableResizeTarget,
-  type TableResolvedCellBorder,
-  type TableResolvedCellBorders,
-  type TableRowElement,
-  type TableSelection,
-  type TableSelectionBounds,
-  type TableSerializeFormat,
-  type TableSortDirection,
-  type TableSortOptions,
-  UNLOCKED_TABLE_LOCK_STATE,
-} from './types';
+export * from './types';

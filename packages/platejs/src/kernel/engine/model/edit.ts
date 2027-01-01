@@ -1,26 +1,24 @@
 import { unbalanced } from './canonical';
 import {
-  type Frame,
   type Piece,
   type Pos,
-  Builder,
-  innermost,
+  addPieces,
   isClose,
   isOpen,
   isTextPiece,
   piecesSize,
   rangeError,
-  resolve,
-  shared,
   sameMarks,
   sliceTree,
 } from './doc';
 import { must } from './loom-helpers';
 import {
   type Change,
+  type ElementJSON,
   type NodeJSON,
   type Props,
   type Tree,
+  childAt,
   childBy,
   contentOf,
   element,
@@ -28,6 +26,7 @@ import {
   isText,
   sizeOf,
   splice,
+  treeOf,
 } from './tree';
 
 export type Attrs = Readonly<Record<string, unknown>>;
@@ -42,6 +41,8 @@ export interface Edit {
   readonly insert?: readonly Piece[];
   readonly attrs?: Attrs;
   readonly node?: true;
+  /** Writes each piece in the range, for what depends on what is there. */
+  readonly ink?: (piece: Piece) => Piece;
   readonly taken?: readonly Taken[];
 }
 export function withAttrs<T extends Props>(props: T, attrs: Attrs): T {
@@ -78,112 +79,9 @@ export const dip = (pieces: readonly Piece[]): [net: number, low: number] => {
   }
   return [net, low];
 };
-interface Cluster {
-  readonly from: Pos;
-  to: Pos;
-  readonly edits: Edit[];
-  level: number;
-}
-function clustersOf(tree: Tree, edits: readonly Edit[]): Cluster[] {
-  const clusters: Cluster[] = [];
-  let current: Cluster | null = null;
-  let depth = 0;
-  for (const edit of edits) {
-    const { from, to, insert, attrs } = edit;
-    const start = resolve(tree, from);
-    if (current) {
-      const last = resolve(tree, current.to);
-      if (depth === last.length && from > current.to) current = null;
-      else {
-        const low = depth - last.length + shared(last, start);
-        current.level = Math.min(current.level, low);
-        depth += start.length - last.length;
-      }
-    }
-    if (!current) {
-      current = { from, to, edits: [], level: start.length };
-      clusters.push(current);
-      depth = start.length;
-    }
-    if (insert) {
-      const [net, low] = dip(insert);
-      current.level = Math.min(current.level, depth + low);
-      depth += net;
-    }
-    if (attrs) depth += resolve(tree, to).length - start.length;
-    current.edits.push(edit);
-    current.to = Math.max(current.to, to);
-  }
-  return clusters;
-}
-interface Part {
-  readonly cluster: Cluster;
-  readonly path: readonly Frame[];
-  readonly from: number;
-  readonly to: number;
-  readonly low: Pos;
-  readonly high: Pos;
-}
-function partOf(tree: Tree, cluster: Cluster): Part {
-  const [first, last] = [cluster.from, cluster.to].map((pos) =>
-    resolve(tree, pos)
-  );
-  const depth = Math.min(cluster.level, shared(must(first), must(last))) - 1;
-  if (depth < 0) unbalanced();
-  const outer = must(must(first)[depth]);
-  const { content, start } = outer;
-  let { index: from, childStart: low } = outer;
-  let { index: to, childStart: high } = must(must(last)[depth]);
-  if (from > 0 && content.types & 1n && low === cluster.from) {
-    const { node, start: at } = childBy(content, from - 1);
-    const next = from < content.count && childBy(content, from).node;
-    if (
-      isText(node) &&
-      node.text &&
-      !(next && isText(next) && sameMarks(node, next))
-    ) {
-      [from, low] = [from - 1, start + at];
-    }
-  }
-  if (to < content.count) {
-    const { node, start: at } = childBy(content, to);
-    if (high < cluster.to || isText(node)) {
-      [to, high] = [to + 1, start + at + sizeOf(node)];
-    }
-  }
-  return {
-    cluster,
-    path: must(first).slice(0, depth + 1),
-    from,
-    to,
-    low,
-    high,
-  };
-}
-function partsOf(tree: Tree, edits: readonly Edit[]): readonly Part[] {
-  const parts: Part[] = [];
-  for (const cluster of clustersOf(tree, edits)) {
-    let part = partOf(tree, cluster);
-    for (let last = parts.at(-1); last; last = parts.at(-1)) {
-      const isNext =
-        last.path.length === part.path.length && last.high === part.low;
-      if (last.high <= part.low && !isNext) break;
-      parts.pop();
-      const { from, edits: own, level } = last.cluster;
-      const { to, edits: others, level: other } = part.cluster;
-      for (const edit of others) own.push(edit);
-      part = partOf(tree, {
-        from,
-        to: Math.max(last.cluster.to, to),
-        edits: own,
-        level: Math.min(level, other),
-      });
-    }
-    parts.push(part);
-  }
-  return parts;
-}
-export const inOrder = (edits: readonly Edit[]): readonly Edit[] =>
+export const inOrder = <T extends Pick<Edit, 'from' | 'to'>>(
+  edits: readonly T[]
+): readonly T[] =>
   edits.length < 2
     ? edits
     : [...edits].sort(
@@ -195,77 +93,131 @@ export interface Settle {
   content(this: void, items: readonly NodeJSON[]): readonly NodeJSON[];
   change(this: void, content: Tree, change: Change): Change;
 }
-function rebuilt(
-  { cluster, path, low, high }: Part,
-  settle?: Settle
-): readonly NodeJSON[] {
-  const { content, start } = innermost(path);
-  const builder = new Builder();
-  builder.settle = settle?.content;
-  const cut = (from: Pos, to: Pos) =>
-    sliceTree(content, from - start, to - start);
-  const add = (pieces: readonly Piece[]) => {
-    for (const piece of pieces) builder.piece(piece);
-  };
-  let pos = low;
-  for (const { from, to, insert, attrs, node } of cluster.edits) {
-    if (from < pos) rangeError('Overlapping edits');
-    add(cut(pos, from));
-    pos = to;
-    insert?.forEach((piece, i) => builder.piece(piece, i > 0));
-    if (attrs) add(patch(cut(from, to), attrs, node));
-  }
-  add(cut(pos, high));
-  return builder.done();
-}
+/**
+ * Writes edits, which are in order, in one walk down the tree. Each edit goes in the innermost element that it leaves
+ * whole. The children that it touches there are built again from their tokens, and text with equal marks joins.
+ */
 export function applyEdits(
   root: Tree,
   edits: readonly Edit[],
   settle?: Settle
 ): Tree {
-  const open: Array<{ frame: Frame; index: number; changes: Change[] }> = [];
-  const close = (): Tree => {
-    const { frame, index, changes } = must(open.pop());
-    const content = splice(frame.content, changes);
-    if (frame.node) {
-      const run = [element(frame.node, content)];
-      must(open.at(-1)).changes.push({ from: index, to: index + 1, run });
-    }
-    return content;
-  };
-  for (const part of partsOf(root, edits)) {
-    const { path, from, to } = part;
-    while (
-      open.length &&
-      must(open.at(-1)).frame.start !== path[open.length - 1]?.start
+  let next = 0;
+  /** Null when an edit takes or adds an end of the element around this content. */
+  const walk = (content: Tree, start: Pos): Tree | null => {
+    const { count, size } = content;
+    const at = (pos: Pos) =>
+      pos < size
+        ? childAt(content, pos)
+        : { node: undefined, index: count, start: size };
+    const changes: Change[] = [];
+    for (
+      let edit = edits[next];
+      edit && edit.from - start <= size;
+      edit = edits[next]
     ) {
-      close();
-    }
-    for (let i = open.length; i < path.length; i += 1) {
-      open.push({
-        frame: must(path[i]),
-        index: path[i - 1]?.index ?? 0,
-        changes: [],
-      });
-    }
-    const edit = part.cluster.edits.length === 1 && part.cluster.edits[0];
-    if (edit && edit.node && edit.attrs) {
-      const i = innermost(path).index;
-      const prev = childBy(innermost(path).content, i).node;
-      if (!isText(prev) && prev.children) {
-        const node = element(withAttrs(prev, edit.attrs), contentOf(prev));
-        must(open.at(-1)).changes.push({ from: i, to: i + 1, run: [node] });
+      const from = edit.from - start;
+      let { node, index, start: pos } = at(from);
+      let run: NodeJSON[] = [];
+      let to = index + 1;
+      const first = next;
+      const inside =
+        node && !isText(node) && from > pos
+          ? walk(contentOf(node), start + pos + 1)
+          : null;
+      if (node && inside) run = [element(node, inside)];
+      else if (
+        node?.children &&
+        edit.node &&
+        edit.attrs &&
+        from === pos &&
+        (edits[next + 1]?.from ?? Infinity) >= edit.from + sizeOf(node)
+      ) {
+        next += 1;
+        run = [
+          element(withAttrs(node, edit.attrs), contentOf(node as ElementJSON)),
+        ];
+      } else {
+        next = first;
+        if (index && from === pos) {
+          const prior = childBy(content, index - 1);
+          const { text } = prior.node;
+          if (text && !(node && isText(node) && sameMarks(prior.node, node))) {
+            ({ node, index, start: pos } = prior);
+          }
+        }
+        /** The elements that are open, each with the children it follows. */
+        const open: Array<{ head: Props; before: NodeJSON[] }> = [];
+        let isOut = false;
+        const add = (pieces: readonly Piece[], isNew = false) => {
+          for (const [i, piece] of pieces.entries()) {
+            if (isOpen(piece)) {
+              open.push({ head: piece.open, before: run });
+              run = [];
+            } else if (isClose(piece)) {
+              const outer = open.pop();
+              if (!outer) isOut = true;
+              else {
+                const own = treeOf(settle?.content(run) ?? run);
+                run = outer.before;
+                run.push(element(outer.head, own));
+              }
+            } else if (!isText(piece) || (isNew && i)) run.push(piece);
+            else if (piece.text) addPieces(run, [piece]);
+          }
+        };
+        let high = from;
+        for (; ; next += 1) {
+          const later = edits[next];
+          const a = later ? later.from - start : Infinity;
+          // An edit in the next child, or right after an adjacent text leaf, goes along so equal text coalesces.
+          const beside = a > high && at(high).node;
+          if (
+            a > high &&
+            !(
+              beside &&
+              (isText(beside)
+                ? a <= high + sizeOf(beside)
+                : a < high + sizeOf(beside))
+            )
+          ) {
+            add(sliceTree(content, pos, high));
+            pos = high;
+            if (!open.length || !later) break;
+          }
+          const {
+            attrs,
+            ink,
+            insert = [],
+            node: isNode,
+            to: end,
+          } = must(later);
+          const b = end - start;
+          if (a < pos) rangeError('Overlapping edits');
+          if (b > size) return null;
+          add(sliceTree(content, pos, a));
+          add(insert, true);
+          const own = sliceTree(content, a, b);
+          if (ink) add(own.map(ink));
+          if (attrs) add(patch(own, attrs, isNode));
+          if (isOut) return null;
+          pos = b;
+          ({ node, index: to, start: high } = at(b));
+          if (node && (high < b || isText(node))) {
+            to += 1;
+            high += sizeOf(node);
+          }
+        }
+        if (isOut || open.length) return null;
+        const change = { from: index, to, run };
+        changes.push(settle?.change(content, change) ?? change);
         continue;
       }
+      changes.push({ from: index, to, run });
     }
-    const change = { from, to, run: rebuilt(part, settle) };
-    must(open.at(-1)).changes.push(
-      settle?.change(innermost(path).content, change) ?? change
-    );
-  }
-  let tree = root;
-  while (open.length) tree = close();
-  return tree;
+    return changes.length ? splice(content, changes) : content;
+  };
+  return walk(root, 0) ?? unbalanced();
 }
 export function mapEdits(edits: readonly Edit[], pos: Pos, assoc: -1 | 1): Pos {
   if (pos === 0 && assoc < 0) return 0;

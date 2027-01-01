@@ -1,23 +1,25 @@
-import type {
-  Anchor,
-  CapabilitySlot,
-  Change,
-  Doc,
-  DocumentJSON,
-  DocumentSession,
-  EditorState,
-  Json,
-  Mapping,
-  NodeKey,
-  Point,
-  Program,
-  Receipt,
-  Result,
-  Rule,
-  Selection,
-  Span,
-  Step,
-  Transaction,
+import {
+  type Anchor,
+  type Batch,
+  batches,
+  type CapabilitySlot,
+  type Change,
+  type Doc,
+  type DocumentJSON,
+  type DocumentSession,
+  type EditorState,
+  type Json,
+  type Mapping,
+  type NodeKey,
+  type Point,
+  type Program,
+  type Receipt,
+  type Result,
+  type Rule,
+  type Selection,
+  type Span,
+  type Step,
+  type Transaction,
 } from '../../model/types';
 import { anchorAt, locate, mapCapture } from './anchor';
 import type { Indexed } from './anchor';
@@ -33,6 +35,7 @@ import {
   type Lowered,
   type Writer,
   wrapDoc,
+  writesOf,
 } from './bridge';
 import { KernelRefusalError, copyJson, refuse } from './canonical';
 import { type Arrival, propsOf } from './change';
@@ -54,7 +57,7 @@ import {
 } from './doc';
 import { type Local, type Repaired, local } from './local';
 import { must } from './loom-helpers';
-import { type Op, idOf, isWriter, partsOf } from './op';
+import { type Op, type Writes, idOf, isWriter, partsOf } from './op';
 import type { Shared, Suggestion } from './shared';
 import { type Tree, deepFreeze } from './tree';
 
@@ -101,32 +104,28 @@ export type LocalChange = Change & {
 };
 /** What a replay needs of a change. */
 export type Replay = Pick<LocalChange, 'steps' | 'plans' | 'repairs'>;
-interface Batch {
-  steps: Step[];
-  plans?: Plans;
-  lower: (step: Step) => Lowered;
-  collect: (edit: Step, delta: number) => void;
-  apply: (tr: Lowered) => void;
+interface Builder extends Batch {
+  readonly lower: (step: Step) => Lowered;
+  readonly collect: (edit: Step, delta: number) => void;
+  readonly apply: (tr: Lowered) => void;
+  readonly plan: (count: number, guard?: Guard) => void;
 }
-const batches = new WeakMap<Transaction, Batch>();
+/** Takes steps that hold nothing from outside but snapshots. */
 export function batch(tx: Transaction, edits: readonly Step[], guard?: Guard) {
-  const builder = batches.get(tx);
-  if (!builder) tx.refuse('session-closed');
+  const open = batches.get(tx) as Builder | undefined;
+  if (!open) tx.refuse('session-closed');
   if (!edits.length) return;
-  (builder.plans ??= {})[builder.steps.length] = {
-    count: edits.length,
-    ...(guard && { guard }),
-  };
-  builder.apply(
-    lowerBatch(edits.map(snapshot), builder.lower, guard, builder.collect)
+  open.plan(edits.length, guard);
+  open.apply(
+    lowerBatch(edits.map(deepFreeze), open.lower, guard, open.collect)
   );
 }
 
 function lowerBatch(
   edits: readonly Step[],
-  lower: Batch['lower'],
+  lower: Writer['lower'],
   guard?: Guard,
-  collect?: Batch['collect']
+  collect?: (edit: Step, delta: number) => void
 ): Lowered {
   const drafts: Draft[] = [];
   let root: RootId | undefined;
@@ -380,7 +379,7 @@ function mapSelection(
   return snapshot(next);
 }
 
-function snapshot<T>(value: T): T {
+export function snapshot<T>(value: T): T {
   return deepFreeze(copyJson(value));
 }
 
@@ -856,7 +855,34 @@ export class Session implements DocumentSession {
           collect(edit, state.doc.size(root) - old.doc.size(root), old, oldDoc);
         },
       };
-      const builder: Batch = { lower, apply, collect, steps };
+      let plans: Plans | undefined;
+      const plan = (count: number, guard?: Guard) => {
+        (plans ??= {})[steps.length] = { count, ...(guard && { guard }) };
+      };
+      const builder: Builder = {
+        lower,
+        collect,
+        apply,
+        plan,
+        own: snapshot,
+        mark(edits) {
+          plan(edits.length);
+          let root: string | undefined;
+          let last: unknown;
+          let writes: Writes = {};
+          const drafts = edits.map(([edit, back]): Draft => {
+            const { anchor, focus } = edit.range;
+            ({ root } = anchor);
+            // Runs with one value before and after share what is written.
+            if (edit.rem !== last) writes = writesOf(edit, view.schema);
+            last = edit.rem;
+            steps.push(edit);
+            inverse.push(back);
+            return { from: anchor.pos, to: focus.pos, writes };
+          });
+          apply({ root: root ?? MAIN, repair: false, g3Steps: [drafts] });
+        },
+      };
       batches.set(tx, builder);
       this.#active = tx;
       this.program.before(tx);
@@ -901,7 +927,7 @@ export class Session implements DocumentSession {
           ...(view === base && read === made.frame.doc && { dirty }),
           origin: suggest ? 'review' : 'user',
           steps,
-          plans: builder.plans,
+          plans,
           inverse: inverse.reverse(),
           repairs: steps.length - count,
           effects,

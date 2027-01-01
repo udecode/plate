@@ -1,1191 +1,618 @@
 import {
+  type Block,
   blockOf,
-  blocksIn,
   caretInto,
+  definePlugin,
   type Editor,
-  elementOf,
+  editorOf,
   type ElementNode,
-  findAbove,
+  elementOf,
   insertBlocks,
-  isElementNode,
-  type Json,
   type NodeJSON,
   type NodeKey,
+  type Point,
   point,
   type Props,
-  rangeOf,
   removeNode,
   replace,
   select,
+  setEach,
   setProps,
-  type Slice,
   type Span,
-  span,
   type Transaction,
 } from '../../core';
+import { withoutIds } from '../../kernel/model/slice';
 import {
-  computeEqualTableColumnWidths,
-  measureDomTableWidthsFromEditor,
-} from './measure';
+  findSlot,
+  growBounds,
+  isMerged,
+  range,
+  slotOf,
+  slotsAcross,
+  slotsIn,
+  slotsOfRow,
+} from '../../kernel/model/table';
+import { measureTableWidths } from './measure';
 import {
-  headerTarget,
-  readTableSelectionInfo,
+  blocksOf,
+  edit,
+  editArea,
+  editTable,
+  headerCells,
+  openTableGrid,
+  resolveTableConfig,
+  rowAt,
   sortableRows,
-  tableSelectionAt,
+  sum,
+  type TableArea,
+  tableBorders,
+  tableLockState,
   tableWidths,
 } from './queries';
 import {
-  findCellSlotInGrid,
-  openTableGrid,
-  replaceRows,
-  resolveTableBlock,
-  tableTypesAt,
-  uncrossedGridRect,
-  buildTableWidthPatch,
   createEmptyCell,
   createTableNode,
-  getColSpan,
-  getRowSpan,
-  getTableRows,
-  inferTableRowAndCellTypes,
-  isCellElement,
   readStoredTableWidths,
-  resolveSchemaTableTypes,
 } from './table-map';
 import type {
   HeaderOptions,
-  TableAxisCommandOptions,
-  TableBorderStyle,
+  TableBorderStates,
+  TableBorderTarget,
+  TableCellBorder,
   TableCellVerticalAlign,
-  TableDensity,
   TableElement,
-  TableLayout,
-  TableMoveOptions,
-  TablePluginOptions,
   TableResize,
   TableSortOptions,
+  TableTargetOptions,
 } from './types';
 
+/** An edit that runs in a transaction, or as an update of its own in an editor. It returns whether it did something. */
+export type TableEdit<Own = object> = (
+  target: Editor | Transaction,
+  ...options: Partial<Own> extends Own
+    ? [options?: TableTargetOptions & Readonly<Own>]
+    : [options: TableTargetOptions & Readonly<Own>]
+) => boolean;
+/** Target options for inserting, deleting, or selecting a table row or column. */
+export type TableAxisCommandOptions = TableTargetOptions &
+  Readonly<{ before?: boolean; index?: number; [key: string]: unknown }>;
+/** Options for moving a table row or column to an adjacent or explicit index. */
+export type TableMoveOptions = TableTargetOptions &
+  Readonly<{ from?: number; to: number | 'next' | 'previous' }>;
+/** Options for writing border styling onto targeted table cells. */
+export type BorderOptions = TableTargetOptions &
+  Readonly<{ border: TableBorderTarget; value: TableCellBorder }>;
 /** Grid dimensions and header option for `tableInsert`. */
-export interface InsertTableInput {
-  readonly colCount?: number;
-  readonly cols?: number;
-  readonly header?: boolean;
-  readonly rowCount?: number;
-  readonly rows?: number;
-}
-
+export type InsertTableInput = Readonly<{ header?: boolean }> &
+  Partial<Record<'colCount' | 'cols' | 'rowCount' | 'rows', number>>;
 /** Placement and selection options for `tableInsert`. */
-export interface InsertTableOptions {
-  readonly at?: NodeKey | Span;
-  readonly nextBlock?: boolean;
-  readonly select?: boolean;
-}
-
+export type InsertTableOptions = TableTargetOptions &
+  Readonly<{ nextBlock?: boolean; select?: boolean }>;
 /** Target coordinates and scope for `tableSelect`. */
-export type TableSelectOptions = Readonly<{
-  at?: NodeKey | Span;
-  colIndex?: number;
-  endCol?: number;
-  endRow?: number;
-  rowIndex?: number;
-  scope?: 'cell' | 'column' | 'range' | 'row' | 'table';
-  startCol?: number;
-  startRow?: number;
-}>;
-
-/** Visual style properties updated by `tableSetStyle`. */
-export type TableSetStyleOptions = Readonly<{
-  at?: NodeKey | Span;
-  borderStyle?: TableBorderStyle | null;
-  density?: TableDensity | null;
-  layout?: TableLayout | null;
-  stickyColumn?: boolean | null;
-  stickyHeader?: boolean | null;
-  striped?: boolean | null;
-}>;
-
-export interface TableUpdateCtx {
-  readonly config: TablePluginOptions;
-  readonly ed: Editor;
-  readonly tx: Transaction;
-}
-
-function resolveAxisIndex(
-  axis: 'column' | 'row',
-  opts: TableAxisCommandOptions | undefined,
-  explicitIndex: number | undefined,
-  bounds: {
-    readonly maxCol: number;
-    readonly maxRow: number;
-    readonly minCol: number;
-    readonly minRow: number;
-  },
-  limit: number,
-  forInsert: boolean
-): number {
-  if (
-    typeof explicitIndex === 'number' &&
-    Number.isSafeInteger(explicitIndex)
-  ) {
-    return Math.max(0, Math.min(forInsert ? limit : limit - 1, explicitIndex));
-  }
-  if (typeof opts?.index === 'number' && Number.isSafeInteger(opts.index)) {
-    return Math.max(0, Math.min(forInsert ? limit : limit - 1, opts.index));
-  }
-  const base =
-    axis === 'row'
-      ? opts?.before
-        ? bounds.minRow
-        : bounds.maxRow
-      : opts?.before
-        ? bounds.minCol
-        : bounds.maxCol;
-  return forInsert ? (opts?.before ? base : base + 1) : base;
-}
-
-/** Inserts a row using Wave 1's live `readGrid` / `GridPlan`. */
-export function insertRowTx(
-  { tx }: TableUpdateCtx,
-  opts?: TableAxisCommandOptions,
-  explicitIndex?: number
-): boolean {
-  const sel = tableSelectionAt(tx, opts?.at);
-  if (!sel) return false;
-  const grid = openTableGrid(tx, sel.tableKey);
-  if (!grid) return false;
-  const at = resolveAxisIndex(
-    'row',
-    opts,
-    explicitIndex,
-    sel.bounds,
-    grid.rows,
-    true
-  );
-  if (!grid.isPlain && at > 0 && at < grid.rows) {
-    for (let c = 0; c < grid.columns; c += 1) {
-      const slot = grid.cell(at, c);
-      if (slot && slot.row < at && elementOf(tx, slot.key)?.node.locked) {
-        tx.refuse('locked');
-      }
-    }
-  }
-  const table = grid.isPlain && tx.state.doc.node(sel.tableKey);
-  if (table) {
-    const { cellType, rowType } = tableTypesAt(tx.state.doc, table.at);
-    const children = Array.from({ length: grid.columns }, () =>
-      createEmptyCell('', cellType)
-    );
-    replaceRows(tx, grid, sel.tableKey, at, at, [{ type: rowType, children }]);
-  } else grid.plan('row', 'insert', at, 1).apply(tx);
-  if (opts?.select === true) {
-    const firstCell = openTableGrid(tx, sel.tableKey)?.cell(at, 0);
-    const cellBlock = firstCell ? elementOf(tx, firstCell.key) : null;
-    if (cellBlock) {
-      const inner = blocksIn(
-        tx,
-        span(cellBlock.start, cellBlock.end, cellBlock.root)
-      )[0];
-      if (inner) select(tx, point(inner.start, inner.root));
-    }
-  }
-  return true;
-}
-
-/** Removes row(s) using Wave 1's live `readGrid` / `GridPlan`. */
-export function deleteRowTx(
-  { tx }: TableUpdateCtx,
-  opts?: TableAxisCommandOptions,
-  explicitIndex?: number
-): boolean {
-  const sel = tableSelectionAt(tx, opts?.at);
-  if (!sel) return false;
-  const grid = openTableGrid(tx, sel.tableKey);
-  if (!grid) return false;
-  const hasExplicit =
-    typeof explicitIndex === 'number' || typeof opts?.index === 'number';
-  if (
-    !hasExplicit &&
-    sel.anchor !== sel.focus &&
-    (sel.bounds.minCol !== 0 || sel.bounds.maxCol !== grid.columns - 1)
-  ) {
-    return false;
-  }
-  if (grid.rows <= 1) {
-    removeNode(tx, sel.tableKey);
-    return true;
-  }
-  const at = hasExplicit
-    ? resolveAxisIndex('row', opts, explicitIndex, sel.bounds, grid.rows, false)
-    : sel.bounds.minRow;
-  const count = hasExplicit ? 1 : sel.bounds.maxRow - sel.bounds.minRow + 1;
-  if (count >= grid.rows) {
-    removeNode(tx, sel.tableKey);
-    return true;
-  }
-  const stop = at + count;
-  if (grid.isPlain) {
-    replaceRows(tx, grid, sel.tableKey, at, stop, []);
-    return true;
-  }
-  const seen = new Set<NodeKey>();
-  const shiftedToStop: Array<{
-    readonly col: number;
-    readonly key: NodeKey;
-    readonly newRowSpan: number;
-  }> = [];
-  const shrunkAbove: Array<{
-    readonly key: NodeKey;
-    readonly newRowSpan: number;
-  }> = [];
-  for (let r = 0; r < grid.rows; r += 1) {
-    for (let c = 0; c < grid.columns; c += 1) {
-      const slot = grid.cell(r, c);
-      if (!slot || seen.has(slot.key)) continue;
-      seen.add(slot.key);
-      const cellEnd = slot.row + slot.rowSpan;
-      const overlap = Math.min(stop, cellEnd) - Math.max(at, slot.row);
-      if (overlap <= 0 || overlap === slot.rowSpan) continue;
-      if (slot.row >= at) {
-        shiftedToStop.push({
-          col: slot.column,
-          key: slot.key,
-          newRowSpan: slot.rowSpan - overlap,
-        });
-      } else {
-        shrunkAbove.push({
-          key: slot.key,
-          newRowSpan: slot.rowSpan - overlap,
-        });
-      }
-    }
-  }
-  if (shiftedToStop.length === 0) {
-    grid.plan('row', 'delete', at, count).apply(tx);
-    return true;
-  }
-  const tableBlock = elementOf(tx, sel.tableKey);
-  if (!tableBlock) return false;
-  const rowKeys: NodeKey[] = [];
-  for (const [k, , n] of tx.state.doc.nodes(
-    span(tableBlock.start, tableBlock.end, tableBlock.root)
-  )) {
-    if (isElementNode(n) && (n.type === 'tableRow' || n.type === 'tr')) {
-      rowKeys.push(k);
-    }
-  }
-  const destRowKey = rowKeys[stop];
-  if (!destRowKey) return false;
-  for (const item of shrunkAbove) {
-    setProps(tx, item.key, {
-      rowSpan: item.newRowSpan > 1 ? item.newRowSpan : null,
-    });
-  }
-  const clonedEntries: Array<{
-    readonly col: number;
-    readonly node: ElementNode;
-  }> = [];
-  for (const item of shiftedToStop) {
-    const cb = elementOf(tx, item.key);
-    if (!cb) continue;
-    const stripped = stripIds([cb.node])[0] as ElementNode;
-    const { rowSpan: _oldRs, ...rest } = stripped;
-    clonedEntries.push({
-      col: item.col,
-      node: item.newRowSpan > 1 ? { ...rest, rowSpan: item.newRowSpan } : rest,
-    });
-  }
-  clonedEntries.sort((a, b) => a.col - b.col);
-  for (const entry of clonedEntries) {
-    const destRow = elementOf(tx, destRowKey);
-    if (!destRow) break;
-    let insertPos = destRow.end;
-    for (let c = entry.col + 1; c < grid.columns; c += 1) {
-      const existing = grid.cell(stop, c);
-      if (existing && existing.row === stop) {
-        const eb = elementOf(tx, existing.key);
-        if (eb) {
-          insertPos = eb.at;
-          break;
-        }
-      }
-    }
-    replace(tx, insertPos, insertPos, destRow.root, [entry.node]);
-  }
-  for (let r = stop - 1; r >= at; r -= 1) {
-    const rk = rowKeys[r];
-    if (rk) removeNode(tx, rk);
-  }
-  return true;
-}
-
-/** Inserts a column using Wave 1's live `readGrid` / `GridPlan`. */
-export function insertColumnTx(
-  { tx }: TableUpdateCtx,
-  opts?: TableAxisCommandOptions,
-  explicitIndex?: number
-): boolean {
-  const sel = tableSelectionAt(tx, opts?.at);
-  if (!sel) return false;
-  const grid = openTableGrid(tx, sel.tableKey);
-  if (!grid) return false;
-  const at = resolveAxisIndex(
-    'column',
-    opts,
-    explicitIndex,
-    sel.bounds,
-    grid.columns,
-    true
-  );
-  grid.plan('column', 'insert', at, 1).apply(tx);
-  const stored = readStoredTableWidths(sel.table[0]);
-  if (stored) {
-    const next = [...stored];
-    const copied =
-      stored[Math.max(0, Math.min(stored.length - 1, at - 1))] ?? null;
-    next.splice(at, 0, copied);
-    setProps(
-      tx,
-      sel.tableKey,
-      buildTableWidthPatch(sel.table[0], next) as Props
-    );
-  }
-  return true;
-}
-
-/** Removes column(s) using Wave 1's live `readGrid` / `GridPlan`. */
-export function deleteColumnTx(
-  { tx }: TableUpdateCtx,
-  opts?: TableAxisCommandOptions,
-  explicitIndex?: number
-): boolean {
-  const sel = tableSelectionAt(tx, opts?.at);
-  if (!sel) return false;
-  const grid = openTableGrid(tx, sel.tableKey);
-  if (!grid) return false;
-  const hasExplicit =
-    typeof explicitIndex === 'number' || typeof opts?.index === 'number';
-  if (
-    !hasExplicit &&
-    sel.anchor !== sel.focus &&
-    (sel.bounds.minRow !== 0 || sel.bounds.maxRow !== grid.rows - 1)
-  ) {
-    return false;
-  }
-  if (grid.columns <= 1) {
-    removeNode(tx, sel.tableKey);
-    return true;
-  }
-  const at = hasExplicit
-    ? resolveAxisIndex(
-        'column',
-        opts,
-        explicitIndex,
-        sel.bounds,
-        grid.columns,
-        false
-      )
-    : sel.bounds.minCol;
-  const count = hasExplicit ? 1 : sel.bounds.maxCol - sel.bounds.minCol + 1;
-  if (count >= grid.columns) {
-    removeNode(tx, sel.tableKey);
-    return true;
-  }
-  grid.plan('column', 'delete', at, count).apply(tx);
-  const stored = readStoredTableWidths(sel.table[0]);
-  if (stored) {
-    const next = [...stored];
-    next.splice(at, count);
-    setProps(
-      tx,
-      sel.tableKey,
-      buildTableWidthPatch(sel.table[0], next) as Props
-    );
-  }
-  return true;
-}
-
-/** Merges cells directly through Wave 1's `grid.merge(first, last).apply(tx)`. */
-export function mergeTx(
-  { tx }: TableUpdateCtx,
-  opts?: Readonly<{
-    at?: NodeKey | Span;
+export type TableSelectOptions = TableTargetOptions &
+  Readonly<{
+    colIndex?: number;
     endCol?: number;
     endRow?: number;
+    rowIndex?: number;
+    scope?: 'cell' | 'column' | 'range' | 'row' | 'table';
     startCol?: number;
     startRow?: number;
-  }>
-): boolean {
-  const sel = tableSelectionAt(tx, opts?.at);
-  if (!sel) return false;
-  const grid = openTableGrid(tx, sel.tableKey);
-  if (!grid) return false;
-  const rect = uncrossedGridRect(
-    grid,
-    opts?.startRow ?? sel.bounds.minRow,
-    opts?.endRow ?? sel.bounds.maxRow,
-    opts?.startCol ?? sel.bounds.minCol,
-    opts?.endCol ?? sel.bounds.maxCol
-  );
-  const first = grid.cell(rect.minRow, rect.minCol);
-  const last = grid.cell(rect.maxRow, rect.maxCol);
-  if (!first || !last || first.key === last.key) return false;
-  grid.merge(first.key, last.key).apply(tx);
-  select(tx, {
-    anchor: first.key,
-    focus: first.key,
-    kind: 'grid',
-    table: sel.tableKey,
+  }>;
+type Style =
+  | 'borderStyle'
+  | 'density'
+  | 'layout'
+  | 'stickyColumn'
+  | 'stickyHeader'
+  | 'striped';
+/** Visual style properties updated by `tableSetStyle`. */
+export type TableSetStyleOptions = TableTargetOptions &
+  Readonly<{ [Name in Style]?: TableElement[Name] | null }>;
+type Target = Editor | Transaction;
+type Place = NodeKey | Span;
+/** Sets properties of the targeted cells. */
+const editCells = (target: Target, at: Place | undefined, props: Props) =>
+  editArea(target, at, (tx, { slots }) => {
+    setEach(tx, blocksOf(tx, slots), props);
+    return true;
   });
-  return true;
+const insertAfter = (
+  tx: Transaction,
+  { end, root }: Block,
+  nodes: NodeJSON[]
+) => replace(tx, end + 1, end + 1, root, nodes);
+type Widths = Array<number | null>;
+const widthProps = (table: ElementNode, widths: Widths): Props => ({
+  ...(Array.isArray(table.colSizes) && { colSizes: widths }),
+  columnWidths: widths,
+});
+/** Keeps the stored widths of a table in step with its columns. An edit of its rows has nothing to change. */
+function editWidths(
+  tx: Transaction,
+  { key, node }: Block,
+  axis: Axis,
+  change: (widths: Widths) => void
+): void {
+  const stored = axis === 'column' && readStoredTableWidths(node);
+  if (!stored) return;
+  const widths = [...stored];
+  change(widths);
+  setProps(tx, key, widthProps(node, widths));
 }
-
-/** Splits a spanned cell or subdivides a cell into `rows x columns` over `openTableGrid`. */
-export function splitTx(
-  { tx }: TableUpdateCtx,
-  opts?: Readonly<{
-    at?: NodeKey | Span;
-    colIndex?: number;
-    columns?: number;
-    rowIndex?: number;
-    rows?: number;
-  }>
-): boolean {
-  const sel = tableSelectionAt(tx, opts?.at);
-  if (!sel) return false;
-  const grid = openTableGrid(tx, sel.tableKey);
-  if (!grid) return false;
-  const slot =
-    opts?.rowIndex !== undefined && opts?.colIndex !== undefined
-      ? grid.cell(opts.rowIndex, opts.colIndex)
-      : findCellSlotInGrid(grid, sel.anchor);
-  if (!slot) return false;
-  const targetCols = Math.max(1, Math.trunc(opts?.columns ?? 1));
-  const targetRows = Math.max(1, Math.trunc(opts?.rows ?? 1));
-  if (targetCols <= 1 && targetRows <= 1) {
-    const mergedKeys =
-      opts?.rowIndex !== undefined && opts?.colIndex !== undefined
-        ? slot.colSpan > 1 || slot.rowSpan > 1
-          ? [slot.key]
-          : []
-        : sel.cells
-            .filter(([cell]) => getColSpan(cell) > 1 || getRowSpan(cell) > 1)
-            .map(([, key]) => key);
-    if (mergedKeys.length === 0) return false;
-    const rows = getTableRows(sel.table[0]);
-    for (const key of mergedKeys) {
-      const liveGrid = openTableGrid(tx, sel.tableKey);
-      const liveSlot = liveGrid && findCellSlotInGrid(liveGrid, key);
-      if (
-        !liveGrid ||
-        !liveSlot ||
-        (liveSlot.colSpan <= 1 && liveSlot.rowSpan <= 1)
-      ) {
-        continue;
-      }
-      for (let r = liveSlot.row; r < liveSlot.row + liveSlot.rowSpan; r += 1) {
-        if (rows[r]?.locked) tx.refuse('locked');
-      }
-      liveGrid.split(key).apply(tx);
-    }
-    return true;
-  }
-  const extraCols = Math.max(0, targetCols - slot.colSpan);
-  const extraRows = Math.max(0, targetRows - slot.rowSpan);
-  if (extraCols === 0 && extraRows === 0) {
-    if (slot.colSpan <= 1 && slot.rowSpan <= 1) return false;
-    grid.split(slot.key).apply(tx);
-    return true;
-  }
-  const slotCol = 'column' in slot ? slot.column : slot.col;
-  const tableBlock = elementOf(tx, sel.tableKey);
-  if (!tableBlock || tableBlock.node.type !== 'table') return false;
-  const { cellType, rowType } = inferTableRowAndCellTypes(tableBlock.node);
-  if (extraCols > 0) {
-    const bumped = new Set<NodeKey>();
-    for (let r = 0; r < grid.rows; r += 1) {
-      if (r >= slot.row && r < slot.row + slot.rowSpan) continue;
-      const other = grid.cell(r, slotCol);
-      if (!other || bumped.has(other.key)) continue;
-      bumped.add(other.key);
-      setProps(tx, other.key, { colSpan: other.colSpan + extraCols });
-    }
-    const sb = elementOf(tx, slot.key);
-    if (!sb) return false;
-    replace(
-      tx,
-      sb.end + 1,
-      sb.end + 1,
-      sb.root,
-      Array.from({ length: extraCols }, () => createEmptyCell('', cellType))
+const AXES = {
+  column: { max: 'maxCol', min: 'minCol', size: 'columns', span: 'colSpan' },
+  row: { max: 'maxRow', min: 'minRow', size: 'rows', span: 'rowSpan' },
+} as const;
+type Axis = keyof typeof AXES;
+type AxisEdit = (
+  target: Target,
+  options?: TableAxisCommandOptions,
+  index?: number
+) => boolean;
+type AxisCopy = (target: Target, options?: TableAxisCommandOptions) => boolean;
+type AxisMove = (target: Target, options: TableMoveOptions) => boolean;
+type CanMove = (editor: Editor, options: TableMoveOptions) => boolean;
+const repeat = <T>(count: number, value: T) => new Array<T>(count).fill(value);
+const clamp = (value: number, max: number) => Math.max(0, Math.min(max, value));
+/** Whether a cell reaches over one of some lines, so that what is between them cannot leave its place. */
+const isHeld = (grid: TableArea['grid'], axis: Axis, lines: number[]) =>
+  lines.some((line) => slotsAcross(grid, axis, line).length > 0);
+const insertAxis = (
+  axis: Axis,
+  ...[target, options = {}, index = options.index]: Parameters<AxisEdit>
+) =>
+  editArea(target, options.at, (tx, { bounds, grid, table }) => {
+    const { max, min, size } = AXES[axis];
+    const beside = options.before ? bounds[min] : bounds[max] + 1;
+    const at = index === undefined ? beside : clamp(index, grid[size]);
+    const grown = axis === 'row' ? slotsAcross(grid, axis, at) : [];
+    const isLocked = blocksOf(tx, grown).some(({ node }) => node.locked);
+    if (isLocked) tx.refuse('locked');
+    grid.plan(axis, 'insert', at, 1).apply(tx);
+    editWidths(tx, table, axis, (widths) =>
+      widths.splice(at, 0, widths[clamp(at - 1, widths.length - 1)] ?? null)
     );
-    const stored = readStoredTableWidths(tableBlock.node);
-    if (stored && slotCol < stored.length) {
-      const next = [...stored];
-      const orig = next[slotCol];
-      const splitWidth =
-        typeof orig === 'number' && Number.isFinite(orig) && orig > 0
-          ? Math.max(1, Math.round(orig / targetCols))
-          : null;
-      next.splice(
-        slotCol,
-        1,
-        ...Array.from({ length: targetCols }, () => splitWidth)
-      );
-      setProps(
-        tx,
-        sel.tableKey,
-        buildTableWidthPatch(tableBlock.node, next) as Props
-      );
-    }
-  }
-  if (extraRows > 0) {
-    const grid2 = openTableGrid(tx, sel.tableKey);
-    if (!grid2) return true;
-    const bumped = new Set<NodeKey>();
-    for (let c = 0; c < grid2.columns; c += 1) {
-      if (c >= slotCol && c < slotCol + targetCols) continue;
-      const other = grid2.cell(slot.row, c);
-      if (!other || bumped.has(other.key)) continue;
-      bumped.add(other.key);
-      setProps(tx, other.key, { rowSpan: other.rowSpan + extraRows });
-    }
-    const sb2 = elementOf(tx, slot.key);
-    const rowBlock = sb2
-      ? findAbove(
-          tx,
-          (n) => n.type === rowType || n.type === 'tableRow' || n.type === 'tr',
-          point(sb2.at, sb2.root)
-        )
-      : null;
-    if (rowBlock) {
-      replace(
-        tx,
-        rowBlock.end + 1,
-        rowBlock.end + 1,
-        rowBlock.root,
-        Array.from({ length: extraRows }, () => ({
-          children: Array.from({ length: targetCols }, () =>
-            createEmptyCell('', cellType)
-          ),
-          type: rowType,
-        }))
-      );
-    }
-  }
-  return true;
-}
-
-/** Moves a row or column using Wave 1's `grid.plan(axis, 'move', from, 1, to).apply(tx)`. */
-export function moveAxisTx(
-  { tx }: TableUpdateCtx,
-  axis: 'column' | 'row',
-  options: TableMoveOptions
-): boolean {
-  const sel = tableSelectionAt(tx, options.at);
-  if (!sel) return false;
-  const grid = openTableGrid(tx, sel.tableKey);
-  if (!grid) return false;
-  const length = axis === 'row' ? grid.rows : grid.columns;
-  const from =
-    options.from ?? (axis === 'row' ? sel.bounds.minRow : sel.bounds.minCol);
-  if (from < 0 || from >= length) return false;
-  const to =
-    options.to === 'previous'
-      ? from - 1
-      : options.to === 'next'
-        ? from + 2
-        : options.to > from
-          ? options.to + 1
-          : options.to;
-  if (to < 0 || to > length || to === from || to === from + 1) return false;
-  if (axis === 'column') {
-    for (let r = 0; r < grid.rows; r += 1) {
-      const slot = grid.cell(r, from);
-      if (slot && slot.colSpan > 1) return false;
-    }
-    for (let r = 0; r < grid.rows; r += 1) {
-      for (let c = 0; c < grid.columns; c += 1) {
-        const slot = grid.cell(r, c);
-        if (slot && slot.column < to && slot.column + slot.colSpan > to) {
-          return false;
-        }
-      }
-    }
-    const tableBlock = elementOf(tx, sel.tableKey);
-    if (!tableBlock) return false;
-    const rowKeys: NodeKey[] = [];
-    for (const [k, , n] of tx.state.doc.nodes(
-      span(tableBlock.start, tableBlock.end, tableBlock.root)
-    )) {
-      if (isElementNode(n) && (n.type === 'tableRow' || n.type === 'tr')) {
-        rowKeys.push(k);
-      }
-    }
-    for (let r = grid.rows - 1; r >= 0; r -= 1) {
-      const liveGrid = openTableGrid(tx, sel.tableKey);
-      const rk = rowKeys[r];
-      const rowBlk = rk ? elementOf(tx, rk) : null;
-      if (!liveGrid || !rowBlk) continue;
-      const src = liveGrid.cell(r, from);
-      if (!src || src.row !== r || src.column !== from) continue;
-      const srcBlk = elementOf(tx, src.key);
-      if (!srcBlk) continue;
-      let destPos = rowBlk.end;
-      for (let c = to; c < liveGrid.columns; c += 1) {
-        const cand = liveGrid.cell(r, c);
-        if (cand && cand.row === r && cand.column >= to) {
-          const cb = elementOf(tx, cand.key);
-          if (cb) {
-            destPos = cb.at;
-            break;
-          }
-        }
-      }
-      if (destPos === srcBlk.at || destPos === srcBlk.end + 1) continue;
-      tx.step({
-        kind: 'move',
-        range: span(srcBlk.at, srcBlk.end + 1, srcBlk.root),
-        to: point(destPos, srcBlk.root),
-      });
-    }
-  } else {
-    grid.plan(axis, 'move', from, 1, to).apply(tx);
-  }
-  if (axis === 'column') {
-    const stored = readStoredTableWidths(sel.table[0]);
-    if (stored && from < stored.length) {
-      const next = [...stored];
-      const [moved] = next.splice(from, 1);
-      const dest = to > from ? to - 1 : to;
-      next.splice(dest, 0, moved ?? null);
-      setProps(
-        tx,
-        sel.tableKey,
-        buildTableWidthPatch(sel.table[0], next) as Props
-      );
-    }
-  }
-  return true;
-}
-
-export function duplicateRowTx(
-  ctx: TableUpdateCtx,
-  opts?: TableAxisCommandOptions
-): boolean {
-  const { tx } = ctx;
-  const sel = tableSelectionAt(tx, opts?.at);
-  if (!sel) return false;
-  const grid = openTableGrid(tx, sel.tableKey);
-  if (!grid) return false;
-  const hasExplicit = typeof opts?.index === 'number';
-  const r0 = hasExplicit ? opts.index : sel.bounds.minRow;
-  const r1 = hasExplicit ? opts.index : sel.bounds.maxRow;
-  if (r0 < 0 || r1 >= grid.rows) return false;
-  for (let r = 0; r < grid.rows; r += 1) {
-    for (let c = 0; c < grid.columns; c += 1) {
-      const slot = grid.cell(r, c);
-      if (!slot) continue;
-      const cellEnd = slot.row + slot.rowSpan - 1;
-      if (
-        (slot.row < r0 && cellEnd >= r0) ||
-        (slot.row <= r1 && cellEnd > r1)
-      ) {
-        return false;
-      }
-    }
-  }
-  const tableBlock = elementOf(tx, sel.tableKey);
-  if (!tableBlock) return false;
-  const rowKeys: NodeKey[] = [];
-  for (const [k, , n] of tx.state.doc.nodes(
-    span(tableBlock.start, tableBlock.end, tableBlock.root)
-  )) {
-    if (isElementNode(n) && (n.type === 'tableRow' || n.type === 'tr')) {
-      rowKeys.push(k);
-    }
-  }
-  const lastRowBlock = rowKeys[r1] ? elementOf(tx, rowKeys[r1]) : null;
-  if (!lastRowBlock) return false;
-  const rows = getTableRows(tableBlock.node);
-  const cloned = stripIds(rows.slice(r0, r1 + 1));
-  replace(
-    tx,
-    lastRowBlock.end + 1,
-    lastRowBlock.end + 1,
-    lastRowBlock.root,
-    cloned
-  );
-  return true;
-}
-
-export function duplicateColumnTx(
-  ctx: TableUpdateCtx,
-  opts?: TableAxisCommandOptions
-): boolean {
-  const { tx } = ctx;
-  const sel = tableSelectionAt(tx, opts?.at);
-  if (!sel) return false;
-  const grid = openTableGrid(tx, sel.tableKey);
-  if (!grid) return false;
-  const hasExplicit = typeof opts?.index === 'number';
-  const c0 = hasExplicit ? opts.index : sel.bounds.minCol;
-  const c1 = hasExplicit ? opts.index : sel.bounds.maxCol;
-  if (c0 < 0 || c1 >= grid.columns) return false;
-  for (let r = 0; r < grid.rows; r += 1) {
-    for (let c = 0; c < grid.columns; c += 1) {
-      const slot = grid.cell(r, c);
-      if (!slot) continue;
-      const cellEnd = slot.column + slot.colSpan - 1;
-      if (
-        (slot.column < c0 && cellEnd >= c0) ||
-        (slot.column <= c1 && cellEnd > c1)
-      ) {
-        return false;
-      }
-    }
-  }
-  const tableBlock = elementOf(tx, sel.tableKey);
-  if (!tableBlock) return false;
-  const rowKeys: NodeKey[] = [];
-  for (const [k, , n] of tx.state.doc.nodes(
-    span(tableBlock.start, tableBlock.end, tableBlock.root)
-  )) {
-    if (isElementNode(n) && (n.type === 'tableRow' || n.type === 'tr')) {
-      rowKeys.push(k);
-    }
-  }
-  for (let r = grid.rows - 1; r >= 0; r -= 1) {
-    const rk = rowKeys[r];
-    const rowBlock = rk ? elementOf(tx, rk) : null;
-    if (!rowBlock) continue;
-    const seen = new Set<NodeKey>();
-    const clonedCells: NodeJSON[] = [];
-    let insertPos = rowBlock.start;
-    for (let c = 0; c <= c1; c += 1) {
-      const slot = grid.cell(r, c);
-      if (!slot || slot.row !== r || seen.has(slot.key)) continue;
-      seen.add(slot.key);
-      const cb = elementOf(tx, slot.key);
-      if (!cb) continue;
-      insertPos = cb.end + 1;
-      if (slot.column >= c0) {
-        clonedCells.push(stripIds([cb.node])[0]);
-      }
-    }
-    if (clonedCells.length > 0) {
-      replace(tx, insertPos, insertPos, rowBlock.root, clonedCells);
-    }
-  }
-  const stored = readStoredTableWidths(sel.table[0]);
-  if (stored) {
-    const next = [...stored];
-    const duplicated = stored.slice(c0, c1 + 1);
-    next.splice(c1 + 1, 0, ...duplicated);
-    setProps(
-      tx,
-      sel.tableKey,
-      buildTableWidthPatch(sel.table[0], next) as Props
-    );
-  }
-  return true;
-}
-
-function stripIds(nodes: readonly NodeJSON[]): readonly NodeJSON[] {
-  return nodes.map((node) => {
-    if (!isElementNode(node)) return node;
-    const { id: _id, children, ...rest } = node;
-    return { ...rest, children: stripIds(children) };
-  });
-}
-
-export function clearCellsTx(
-  { tx }: TableUpdateCtx,
-  options?: Readonly<{ at?: NodeKey | Span }>
-): boolean {
-  const sel = tableSelectionAt(tx, options?.at);
-  if (!sel || sel.cells.length === 0) return false;
-  const sorted = [...sel.cells]
-    .map(([, key]) => elementOf(tx, key))
-    .filter((b): b is NonNullable<typeof b> => b !== null)
-    .sort((a, b) => b.start - a.start);
-  for (const cell of sorted) {
-    replace(tx, cell.start, cell.end, cell.root, [
-      { children: [{ text: '' }], type: 'paragraph' },
-    ]);
-  }
-  return sorted.length > 0;
-}
-
-export function removeTx(
-  { tx }: TableUpdateCtx,
-  options?: Readonly<{ at?: NodeKey | Span }>
-): boolean {
-  const tableBlock = resolveTableBlock(tx, options?.at);
-  if (!tableBlock) return false;
-  removeNode(tx, tableBlock.key);
-  return true;
-}
-
-export function insertTableTx(
-  { tx }: TableUpdateCtx,
-  input?: InsertTableInput,
-  opts?: InsertTableOptions
-): boolean {
-  const rows = input?.rows ?? input?.rowCount ?? 2;
-  const cols = input?.cols ?? input?.colCount ?? 2;
-  const types = resolveSchemaTableTypes({
-    nodes: new Set(Object.keys(tx.state.schema.nodes)),
-  });
-  const node = createTableNode(rows, cols, {
-    ...types,
-    header: input?.header,
-  });
-  const targetBlock =
-    typeof opts?.at === 'string'
-      ? elementOf(tx, opts.at)
-      : blockOf(
-          tx,
-          opts?.at ? opts.at.focus : rangeOf(tx.state.selection)?.focus
-        );
-  const insertAt = targetBlock
-    ? point(
-        opts?.nextBlock === false ? targetBlock.at : targetBlock.end + 1,
-        targetBlock.root
-      )
-    : point(tx.state.doc.size());
-  insertBlocks(tx, [node], insertAt);
-  if (opts?.select) caretInto(tx, insertAt.pos + 1, insertAt.root, 1);
-  return true;
-}
-
-export function distributeColumnsTx(
-  { config, ed, tx }: TableUpdateCtx,
-  options?: Readonly<{ at?: NodeKey | Span; width?: number | null }>
-): boolean {
-  const tableBlock = resolveTableBlock(tx, options?.at);
-  if (!tableBlock) return false;
-  const grid = openTableGrid(tx, tableBlock.key);
-  if (!grid || grid.columns <= 0) return false;
-  if (options?.width === null) {
-    setProps(tx, tableBlock.key, { colSizes: null, columnWidths: null });
+    const isAsked = axis === 'row' && !!options.select;
+    const first = isAsked && openTableGrid(tx, table.key)?.cell(at, 0);
+    const cell = first && elementOf(tx, first.key);
+    if (cell) caretInto(tx, cell.start, cell.root, 1);
     return true;
-  }
-  const minW = config.minColumnWidth ?? 48;
-  const measured = measureDomTableWidthsFromEditor(
-    ed,
-    tableBlock.key,
-    grid.columns
-  );
-  const totalWidth =
-    options?.width ??
-    (measured
-      ? measured.reduce((a, b) => a + b, 0)
-      : tableWidths(tableBlock.node, minW, config.defaultTableWidth).reduce(
-          (a, b) => a + b,
-          0
-        ));
-  const equal = computeEqualTableColumnWidths(grid.columns, totalWidth, minW);
-  setProps(
-    tx,
-    tableBlock.key,
-    buildTableWidthPatch(tableBlock.node, equal) as Props
-  );
-  return true;
-}
-
-export function resizeTableTx(
-  { config, tx }: TableUpdateCtx,
-  input: TableResize & { readonly at?: NodeKey | Span }
-): boolean {
-  const tableBlock = resolveTableBlock(tx, input.at);
-  if (!tableBlock) return false;
-  const grid = openTableGrid(tx, tableBlock.key);
-  if (!grid) return false;
-  if (input.rowIndex !== undefined) {
-    const rows = getTableRows(tableBlock.node);
-    const rowNode = rows[input.rowIndex];
-    if (!rowNode) return false;
-    const rowKey =
-      typeof rowNode.id === 'string'
-        ? tx.state.doc.byId(rowNode.id, tableBlock.root)
-        : null;
-    if (!rowKey) return false;
-    setProps(tx, rowKey, { height: Math.max(1, Math.round(input.height)) });
-    return true;
-  }
-  const minW = config.minColumnWidth ?? 48;
-  const widths = [
-    ...tableWidths(tableBlock.node, minW, config.defaultTableWidth),
-  ];
-  for (const col of input.columns) {
-    if (col.colIndex >= 0 && col.colIndex < widths.length) {
-      widths[col.colIndex] = Math.max(minW, Math.round(col.width));
-    }
-  }
-  setProps(
-    tx,
-    tableBlock.key,
-    buildTableWidthPatch(tableBlock.node, widths) as Props
-  );
-  return true;
-}
-
-export function selectTx(
-  { tx }: TableUpdateCtx,
-  options: TableSelectOptions
-): boolean {
-  const tableBlock = resolveTableBlock(tx, options.at);
-  if (!tableBlock) return false;
-  const grid = openTableGrid(tx, tableBlock.key);
-  if (!grid || grid.rows === 0 || grid.columns === 0) return false;
-  const scope = options.scope ?? 'range';
-  let r1 = options.startRow ?? options.rowIndex ?? 0;
-  let r2 = options.endRow ?? options.rowIndex ?? grid.rows - 1;
-  let c1 = options.startCol ?? options.colIndex ?? 0;
-  let c2 = options.endCol ?? options.colIndex ?? grid.columns - 1;
-  if (scope === 'table') {
-    r1 = 0;
-    c1 = 0;
-    r2 = grid.rows - 1;
-    c2 = grid.columns - 1;
-  } else if (scope === 'row') {
-    c1 = 0;
-    c2 = grid.columns - 1;
-  } else if (scope === 'column') {
-    r1 = 0;
-    r2 = grid.rows - 1;
-  }
-  const anchor = grid.cell(
-    Math.max(0, Math.min(grid.rows - 1, r1)),
-    Math.max(0, Math.min(grid.columns - 1, c1))
-  );
-  const focus = grid.cell(
-    Math.max(0, Math.min(grid.rows - 1, r2)),
-    Math.max(0, Math.min(grid.columns - 1, c2))
-  );
-  if (!anchor || !focus) return false;
-  select(tx, {
-    anchor: anchor.key,
-    focus: focus.key,
-    kind: 'grid',
-    table: tableBlock.key,
   });
-  return true;
-}
-
-export function setCellBackgroundTx(
-  { tx }: TableUpdateCtx,
-  options: Readonly<{ at?: NodeKey | Span; color: string | null }>
-): boolean {
-  const sel = tableSelectionAt(tx, options.at);
-  if (!sel || sel.cells.length === 0) return false;
-  for (const [, key] of sel.cells) {
+/** Inserts a column into the targeted table in `target`. */
+export const tableInsertColumn: AxisEdit = (...options) =>
+  insertAxis('column', ...options);
+/** Inserts a row into the targeted table in `target`. */
+export const tableInsertRow: AxisEdit = (...options) =>
+  insertAxis('row', ...options);
+/** Gives the part of each cell that reaches below some rows to the row after them. */
+function keepBelow(
+  tx: Transaction,
+  { grid, table }: TableArea,
+  from: number,
+  to: number
+): void {
+  const across = slotsAcross(grid, 'row', to)
+    .filter(({ row }) => row >= from)
+    .sort((a, b) => a.col - b.col);
+  for (const { col, key, row, rowSpan } of across) {
+    const cell = elementOf(tx, key);
+    const live = elementOf(tx, table.key);
+    const below = live && rowAt(tx, live, to);
+    if (!cell || !below) continue;
+    const [next] = slotsOfRow(grid, to, { minCol: col + 1 });
+    const at = (next && elementOf(tx, next.key)?.at) ?? below.end;
+    const { rowSpan: _, rowspan: _r, ...rest } = cell.node;
+    const left = row + rowSpan - to;
+    const lower = left > 1 ? { ...rest, rowSpan: left } : rest;
+    replace(tx, at, at, below.root, withoutIds([lower]));
     setProps(tx, key, {
-      background: options.color,
-      backgroundColor: options.color,
+      rowSpan: to - row > 1 ? to - row : null,
+      rowspan: null,
     });
   }
-  return true;
 }
-
-export function setCellVerticalAlignTx(
-  { tx }: TableUpdateCtx,
-  options: Readonly<{
-    at?: NodeKey | Span;
-    verticalAlign: TableCellVerticalAlign | null;
-  }>
-): boolean {
-  const sel = tableSelectionAt(tx, options.at);
-  if (!sel || sel.cells.length === 0) return false;
-  for (const [, key] of sel.cells) {
-    setProps(tx, key, { verticalAlign: options.verticalAlign });
-  }
-  return true;
-}
-
-export function setStyleTx(
-  { tx }: TableUpdateCtx,
-  options: TableSetStyleOptions
-): boolean {
-  const tableBlock = resolveTableBlock(tx, options.at);
-  if (!tableBlock) return false;
-  const patch: Record<string, Json> = {};
-  if (options.borderStyle !== undefined) {
-    patch.borderStyle = options.borderStyle;
-  }
-  if (options.density !== undefined) patch.density = options.density;
-  if (options.layout !== undefined) patch.layout = options.layout;
-  if (options.stickyColumn !== undefined) {
-    patch.stickyColumn = options.stickyColumn;
-  }
-  if (options.stickyHeader !== undefined) {
-    patch.stickyHeader = options.stickyHeader;
-  }
-  if (options.striped !== undefined) patch.striped = options.striped;
-  if (Object.keys(patch).length === 0) return false;
-  setProps(tx, tableBlock.key, patch);
-  return true;
-}
-
-export function toggleHeaderTx(
-  { tx }: TableUpdateCtx,
-  options?: HeaderOptions & { readonly header?: boolean }
-): boolean {
-  const target = headerTarget(tx, options);
-  if (!target || target.cells.length === 0) return false;
-  const nextHeader =
-    options?.header ?? !target.cells.every(([cell]) => cell.header === true);
-  for (const [, key] of target.cells) {
-    setProps(tx, key, { header: nextHeader ? true : null });
-  }
-  return true;
-}
-
-export function sortColumnTx(
-  { tx }: TableUpdateCtx,
-  options: TableSortOptions
-): boolean {
-  const tableBlock = resolveTableBlock(tx, options.at);
-  if (!tableBlock) return false;
-  const info = sortableRows(tx, tableBlock.key, options.colIndex);
-  if (!info) return false;
-  const dir = options.direction === 'desc' ? -1 : 1;
-  const sorted = [...info.rowValues].sort(
-    (a, b) => a[1].localeCompare(b[1], undefined, { numeric: true }) * dir
-  );
-  const rows = getTableRows(tableBlock.node);
-  const nextRows: ElementNode[] = [
-    ...rows.slice(0, info.headerCount),
-    ...sorted.map(([r]) => rows[r]),
-  ];
-  replace(
-    tx,
-    tableBlock.start,
-    tableBlock.end,
-    tableBlock.root,
-    stripIds(nextRows)
-  );
-  return true;
-}
-
-/** Pastes a table `Slice` or TSV text into a table grid starting at the active cell. */
-export function pasteSliceIntoGrid(tx: Transaction, content: Slice): boolean {
-  const sel = readTableSelectionInfo(tx);
-  if (!sel) return false;
-  const firstNode = content.value.children[0];
-  if (!firstNode || !isElementNode(firstNode) || firstNode.type !== 'table') {
-    return false;
-  }
-  const srcRows = getTableRows(firstNode);
-  if (!srcRows.length) return false;
-  const srcCols = Math.max(
-    1,
-    ...srcRows.map((r) => r.children.filter(isCellElement).length)
-  );
-  let grid = openTableGrid(tx, sel.tableKey);
-  if (!grid) return false;
-
-  const needRows = sel.bounds.minRow + srcRows.length - grid.rows;
-  if (needRows > 0) {
-    grid.plan('row', 'insert', grid.rows, needRows).apply(tx);
-    grid = openTableGrid(tx, sel.tableKey);
-    if (!grid) return false;
-  }
-  const needCols = sel.bounds.minCol + srcCols - grid.columns;
-  if (needCols > 0) {
-    grid.plan('column', 'insert', grid.columns, needCols).apply(tx);
-    grid = openTableGrid(tx, sel.tableKey);
-    if (!grid) return false;
-  }
-
-  for (let r = srcRows.length - 1; r >= 0; r -= 1) {
-    const srcCells = srcRows[r].children.filter(isCellElement);
-    for (let c = srcCells.length - 1; c >= 0; c -= 1) {
-      let dstSlot = grid.cell(sel.bounds.minRow + r, sel.bounds.minCol + c);
-      if (dstSlot && (dstSlot.colSpan > 1 || dstSlot.rowSpan > 1)) {
-        grid.split(dstSlot.key).apply(tx);
-        const reopened = openTableGrid(tx, sel.tableKey);
-        if (!reopened) return false;
-        grid = reopened;
-        dstSlot = grid.cell(sel.bounds.minRow + r, sel.bounds.minCol + c);
-      }
-      const dstBlock = dstSlot ? elementOf(tx, dstSlot.key) : null;
-      const srcCell = srcCells[c];
-      if (dstBlock && srcCell) {
-        replace(
-          tx,
-          dstBlock.start,
-          dstBlock.end,
-          dstBlock.root,
-          stripIds(srcCell.children)
-        );
-      }
+const removeAxis = (
+  axis: Axis,
+  ...[target, options = {}, index = options.index]: Parameters<AxisEdit>
+) =>
+  editArea(target, options.at, (tx, area) => {
+    const { bounds, grid, table } = area;
+    const { max, min, size } = AXES[axis];
+    const isNamed = index !== undefined;
+    const { selection } = tx.state;
+    const isPicked = !options.at && selection?.kind === 'node';
+    const isMany = () =>
+      area.slots.length > 1 || (isPicked && selection.keys.length > 1);
+    const isWhole =
+      axis === 'row'
+        ? !bounds.minCol && bounds.maxCol === grid.columns - 1
+        : !bounds.minRow && bounds.maxRow === grid.rows - 1;
+    // Cells that fill no row or column say nothing about which one should go.
+    if (!isNamed && !isWhole && isMany()) return false;
+    const at = isNamed ? clamp(index, grid[size] - 1) : bounds[min];
+    const count = isNamed ? 1 : bounds[max] - at + 1;
+    if (count >= grid[size]) return tableRemove(tx, { at: table.key });
+    if (axis === 'row') keepBelow(tx, area, at, at + count);
+    openTableGrid(tx, table.key)?.plan(axis, 'delete', at, count).apply(tx);
+    editWidths(tx, table, axis, (widths) => widths.splice(at, count));
+    return true;
+  });
+/** Removes a column from the targeted table in `target`. */
+export const tableRemoveColumn: AxisEdit = (...options) =>
+  removeAxis('column', ...options);
+/** Removes a row from the targeted table in `target`. */
+export const tableRemoveRow: AxisEdit = (...options) =>
+  removeAxis('row', ...options);
+const moveAxis = (axis: Axis, ...[target, options]: Parameters<AxisMove>) =>
+  editArea(target, options.at, (tx, { bounds, grid, table }) => {
+    const { min, size } = AXES[axis];
+    const { from = bounds[min], to: asked } = options;
+    const steps = { next: from + 1, previous: from - 1 };
+    const index = typeof asked === 'number' ? asked : steps[asked];
+    const to = index > from ? index + 1 : index;
+    const isInside = [from, index].every((at) => at >= 0 && at < grid[size]);
+    if (!isInside || index === from) return false;
+    if (isHeld(grid, axis, [from, from + 1, to])) return false;
+    grid.plan(axis, 'move', from, 1, to).apply(tx);
+    editWidths(tx, table, axis, (widths) =>
+      widths.splice(index, 0, ...widths.splice(from, 1))
+    );
+    return true;
+  });
+/** Moves a table column to an adjacent or explicit destination index in `target`. */
+export const tableMoveColumn: AxisMove = (...options) =>
+  moveAxis('column', ...options);
+/** Moves a table row to an adjacent or explicit destination index in `target`. */
+export const tableMoveRow: AxisMove = (...options) =>
+  moveAxis('row', ...options);
+const canMove = (move: AxisMove, ...[editor, options]: Parameters<CanMove>) =>
+  !editor.readOnly &&
+  editor.can((tx) => {
+    if (!move(tx, options)) tx.refuse('table-cannot-move');
+  });
+/** Returns whether the targeted table column can be moved in `editor`. */
+export const tableCanMoveColumn: CanMove = (...options) =>
+  canMove(tableMoveColumn, ...options);
+/** Returns whether the targeted table row can be moved in `editor`. */
+export const tableCanMoveRow: CanMove = (...options) =>
+  canMove(tableMoveRow, ...options);
+const duplicateAxis = (
+  axis: Axis,
+  ...[target, options = {}]: Parameters<AxisCopy>
+) =>
+  editArea(target, options.at, (tx, { bounds, grid, table }) => {
+    const { max, min, size } = AXES[axis];
+    const { index: first = bounds[min] } = options;
+    const last = options.index ?? bounds[max];
+    if (first < 0 || last >= grid[size]) return false;
+    if (isHeld(grid, axis, [first, last + 1])) return false;
+    if (axis === 'row') {
+      const row = rowAt(tx, table, last);
+      const copied = table.node.children.slice(first, last + 1);
+      if (row) insertAfter(tx, row, withoutIds(copied));
+      return !!row;
     }
-  }
-  return true;
-}
-
-export function pasteCells(
-  editor: Editor,
-  input: Readonly<{ getData: (format: string) => string }>
-): boolean {
-  const tsv = input.getData('text/plain');
-  if (!tsv || (!tsv.includes('\t') && !tsv.includes('\n'))) return false;
-  const sel = readTableSelectionInfo(editor);
-  if (!sel) return false;
-  const rows = tsv
-    .replace(/\r\n?/g, '\n')
-    .replace(/\n$/, '')
-    .split('\n')
-    .map((line) => line.split('\t'));
-  const { cellType, rowType } = inferTableRowAndCellTypes(sel.table[0]);
-  const tableNode: TableElement = {
-    children: rows.map((cells) => ({
-      children: cells.map((text) => createEmptyCell(text, cellType)),
-      type: rowType,
-    })),
-    type: 'table',
-  };
-  let ok = false;
-  return (
-    editor.update((tx) => {
-      ok = pasteSliceIntoGrid(tx, {
-        openEnd: 0,
-        openStart: 0,
-        value: { children: [tableNode] },
+    for (const row of range(0, grid.rows - 1).reverse()) {
+      const slots = slotsOfRow(grid, row, { maxCol: last, minCol: first });
+      const own = blocksOf(tx, slots);
+      const end = own.at(-1);
+      if (end) insertAfter(tx, end, withoutIds(own.map(({ node }) => node)));
+    }
+    editWidths(tx, table, axis, (widths) =>
+      widths.splice(last + 1, 0, ...widths.slice(first, last + 1))
+    );
+    return true;
+  });
+/** Duplicates the targeted table column in `target`. */
+export const tableDuplicateColumn: AxisCopy = (...options) =>
+  duplicateAxis('column', ...options);
+/** Duplicates the targeted table row in `target`. */
+export const tableDuplicateRow: AxisCopy = (...options) =>
+  duplicateAxis('row', ...options);
+/** Sorts sortable table rows by column index and direction in `target`. */
+export const tableSortColumn: TableEdit<TableSortOptions> = (
+  target,
+  options = {}
+) =>
+  edit(target, (tx) => {
+    const sortable = sortableRows(tx, options);
+    if (!sortable) return false;
+    const { body, header, table } = sortable;
+    const order = options.direction === 'desc' ? -1 : 1;
+    const opts = { numeric: true };
+    body.sort((a, b) => a.text.localeCompare(b.text, undefined, opts) * order);
+    const rows = [...header, ...body.map(({ row }) => row)];
+    replace(tx, table.start, table.end, table.root, withoutIds(rows));
+    return true;
+  });
+/** Merges the selected or targeted rectangular range of table cells in `target`. */
+export const tableMerge: TableEdit<
+  Omit<TableSelectOptions, 'colIndex' | 'rowIndex' | 'scope'>
+> = (target, options = {}) =>
+  editArea(target, options.at, (tx, { bounds, grid, table }) => {
+    const { maxCol, maxRow, minCol, minRow } = growBounds(grid, {
+      maxCol: clamp(options.endCol ?? bounds.maxCol, grid.columns - 1),
+      maxRow: clamp(options.endRow ?? bounds.maxRow, grid.rows - 1),
+      minCol: Math.max(0, options.startCol ?? bounds.minCol),
+      minRow: Math.max(0, options.startRow ?? bounds.minRow),
+    });
+    const first = grid.cell(minRow, minCol)?.key;
+    const last = grid.cell(maxRow, maxCol)?.key;
+    if (!first || !last || first === last) return false;
+    grid.merge(first, last).apply(tx);
+    select(tx, { anchor: first, focus: first, kind: 'grid', table: table.key });
+    return true;
+  });
+/** Splits a spanned table cell or subdivides a cell into `rows x columns` in `target`. */
+export const tableSplit: TableEdit<
+  Partial<Record<'colIndex' | 'columns' | 'rowIndex' | 'rows', number>>
+> = (target, options = {}) =>
+  editArea(target, options.at, (tx, area) => {
+    const { grid, rowType, table } = area;
+    const { colIndex, columns = 1, rowIndex, rows = 1 } = options;
+    const isNamed = rowIndex !== undefined && colIndex !== undefined;
+    const slot = isNamed
+      ? slotOf(grid.cell(rowIndex, colIndex))
+      : findSlot(grid, area.anchor);
+    if (!slot) return false;
+    const moreCols = Math.max(0, Math.trunc(columns) - slot.colSpan);
+    const moreRows = Math.max(0, Math.trunc(rows) - slot.rowSpan);
+    const isOne = isNamed || columns >= 2 || rows >= 2;
+    const parts = (isOne ? [slot] : area.slots).filter(
+      (each) => moreCols || moreRows || isMerged(each)
+    );
+    for (const { row, rowSpan } of parts) {
+      const held = table.node.children.slice(row, row + rowSpan);
+      if (held.some(({ locked }) => locked)) tx.refuse('locked');
+    }
+    // The cell takes the places of its parts first, and its neighbours make room. Then it splits as a merged one.
+    const bottom = slot.row + slot.rowSpan - 1;
+    const right = slot.col + slot.colSpan - 1;
+    const grow = (axis: Axis, line: number, more: number) => {
+      const { max, min, span } = AXES[axis];
+      const lower = span.toLowerCase();
+      for (const each of slotsIn(grid, { [max]: line, [min]: line })) {
+        setProps(tx, each.key, { [lower]: null, [span]: each[span] + more });
+      }
+    };
+    if (moreCols) {
+      grow('column', right, moreCols);
+      editWidths(tx, table, 'column', (widths) => {
+        const own = widths.slice(slot.col, right + 1);
+        const count = own.length && own.length + moreCols;
+        const each = Math.max(1, Math.round(sum(own) / count));
+        const width = own.every(Boolean) ? each : null;
+        widths.splice(slot.col, own.length, ...repeat(count, width));
       });
-    }) !== null && ok
-  );
+    }
+    if (moreRows) {
+      grow('row', bottom, moreRows);
+      const live = elementOf(tx, table.key);
+      const last = live && rowAt(tx, live, bottom);
+      const row = { children: [], type: rowType };
+      if (last) insertAfter(tx, last, repeat(moreRows, row));
+    }
+    for (const { key } of parts) {
+      openTableGrid(tx, table.key)?.split(key).apply(tx);
+    }
+    return parts.length > 0;
+  });
+function insertTable(tx: Transaction, place: Point, input: InsertTableInput) {
+  const { colCount, header, rowCount } = input;
+  const { cols = colCount, rows = rowCount } = input;
+  const { nodes } = tx.state.schema;
+  const rowType = 'tableRow' in nodes || !('tr' in nodes) ? 'tableRow' : 'tr';
+  insertBlocks(tx, [createTableNode(rows, cols, { header, rowType })], place);
 }
-
-/** Builds a copy `Slice` for a multi-cell grid selection. */
-export function copyGridSelection(state: Editor['state']): Slice | null {
-  const sel = readTableSelectionInfo(state);
-  if (!sel || sel.cells.length <= 1) return null;
-  const grid = openTableGrid(state, sel.tableKey);
-  if (!grid) return null;
-  const { rowType } = inferTableRowAndCellTypes(sel.table[0]);
-  const { minRow, maxRow, minCol, maxCol } = sel.bounds;
-  const outRows: ElementNode[] = [];
-  for (let r = minRow; r <= maxRow; r += 1) {
-    const rowCells: NodeJSON[] = [];
-    const seen = new Set<NodeKey>();
-    for (let c = minCol; c <= maxCol; c += 1) {
-      const slot = grid.cell(r, c);
-      if (!slot || seen.has(slot.key) || slot.row !== r) continue;
-      seen.add(slot.key);
-      const cb = elementOf(state, slot.key);
-      if (cb) rowCells.push(stripIds([cb.node])[0]);
+/** Inserts a new table block at the selection or placement options in `target`. */
+export const tableInsert = (
+  target: Target,
+  input: InsertTableInput = {},
+  { at, nextBlock, select: isSelected }: InsertTableOptions = {}
+): boolean =>
+  edit(target, (tx) => {
+    const block = blockOf(tx, typeof at === 'string' ? at : at?.focus);
+    const beside = nextBlock === false ? block?.at : block && block.end + 1;
+    const place = point(beside ?? tx.state.doc.size(), block?.root);
+    insertTable(tx, place, input);
+    if (isSelected) caretInto(tx, place.pos + 1, place.root, 1);
+    return true;
+  });
+/** Inserts or upserts a table block at the selection or placement options in `target`. */
+export const tableUpsert: typeof tableInsert = (...input) =>
+  tableInsert(...input);
+/** Inserts a new table block at a point or end of document with `rows` by `cols` dimensions. */
+export const tableInsertTable = (
+  target: Target,
+  atPos: number,
+  rows?: number,
+  cols?: number
+): boolean =>
+  Number.isSafeInteger(atPos) &&
+  atPos >= 0 &&
+  edit(target, (tx) => {
+    const place = point(Math.min(atPos, tx.state.doc.size()));
+    insertTable(tx, place, { cols, rows });
+    return true;
+  });
+/** Removes the targeted or active table block in `target`. */
+export const tableRemove: TableEdit = (target, options) =>
+  editTable(target, options?.at, (tx, { key }) => {
+    removeNode(tx, key);
+    return true;
+  });
+/** Sets a rectangular cell, row, column, or whole-table selection in `target`. */
+export const tableSelect: TableEdit<TableSelectOptions> = (
+  target,
+  options = {}
+) =>
+  editTable(target, options.at, (tx, { key }) => {
+    const grid = openTableGrid(tx, key);
+    if (!grid) return false;
+    const { colIndex, rowIndex, scope } = options;
+    const { startCol = colIndex, startRow = rowIndex } = options;
+    const { endCol = colIndex, endRow = rowIndex } = options;
+    const isWide = scope === 'table' || scope === 'row';
+    const isTall = scope === 'table' || scope === 'column';
+    const [lastRow, lastCol] = [grid.rows - 1, grid.columns - 1];
+    const first = grid.cell(
+      isTall ? 0 : clamp(startRow ?? 0, lastRow),
+      isWide ? 0 : clamp(startCol ?? 0, lastCol)
+    );
+    const last = grid.cell(
+      isTall ? lastRow : clamp(endRow ?? lastRow, lastRow),
+      isWide ? lastCol : clamp(endCol ?? lastCol, lastCol)
+    );
+    if (!first || !last) return false;
+    const [anchor, focus] = [first.key, last.key];
+    select(tx, { anchor, focus, kind: 'grid', table: key });
+    return true;
+  });
+/** Distributes table columns to equal widths across `width` or clears explicit widths in `target`. */
+export const tableDistributeColumns: TableEdit<{ width?: number | null }> = (
+  target,
+  { at, width } = {}
+) =>
+  editTable(target, at, (tx, { key, node }) => {
+    if (width === null) {
+      setProps(tx, key, { colSizes: null, columnWidths: null });
+      return true;
     }
-    if (rowCells.length > 0) {
-      outRows.push({ children: rowCells, type: rowType });
+    const editor = editorOf(tx);
+    const config = resolveTableConfig(editor);
+    const widths = tableWidths(node, config);
+    const { length } = widths;
+    if (!length) return false;
+    const least = Math.ceil(config.minColumnWidth ?? 48) * length;
+    const now = measureTableWidths(editor, key, length) ?? widths;
+    const total = Math.max(Math.round(width ?? sum(now)), least);
+    const each = Math.floor(total / length);
+    const equal = widths.map((_, i) => (i < total % length ? each + 1 : each));
+    setProps(tx, key, widthProps(node, equal));
+    return true;
+  });
+/** Applies a column width or row height resize update to a table in `target`. */
+export const tableResize: TableEdit<TableResize> = (target, input) =>
+  editTable(target, input.at, (tx, table) => {
+    if (input.rowIndex !== undefined) {
+      const row = rowAt(tx, table, input.rowIndex);
+      const height = Math.max(1, Math.round(input.height));
+      if (row) setProps(tx, row.key, { height });
+      return !!row;
     }
-  }
-  if (!outRows.length) return null;
+    const config = resolveTableConfig(editorOf(tx));
+    const { minColumnWidth = 48 } = config;
+    const widths = tableWidths(table.node, config);
+    for (const { colIndex, width } of input.columns) {
+      if (!(colIndex in widths)) continue;
+      widths[colIndex] = Math.max(minColumnWidth, Math.round(width));
+    }
+    setProps(tx, table.key, widthProps(table.node, widths));
+    return true;
+  });
+/** Updates table presentation properties (borderStyle, density, layout, striped, sticky) in `target`. */
+export const tableSetStyle: TableEdit<TableSetStyleOptions> = (
+  target,
+  { at, ...style } = {}
+) =>
+  editTable(target, at, (tx, { key }) => {
+    const given = Object.entries(style).filter(([, v]) => v !== undefined);
+    if (given.length) setProps(tx, key, Object.fromEntries(given));
+    return given.length > 0;
+  });
+/** Clears the content of selected or targeted table cells in `target`. */
+export const tableClearCells: TableEdit = (target, options) =>
+  editArea(target, options?.at, (tx, { slots }) => {
+    const empty = createEmptyCell().children;
+    const cells = blocksOf(tx, slots).sort((a, b) => b.at - a.at);
+    for (const c of cells) replace(tx, c.start, c.end, c.root, empty);
+    return true;
+  });
+/** Sets or clears background color on targeted table cells in `target`. */
+export const tableSetCellBackground: TableEdit<{ color: string | null }> = (
+  target,
+  { at, color }
+) => editCells(target, at, { background: color, backgroundColor: color });
+/** Sets or clears vertical alignment on targeted table cells in `target`. */
+export const tableSetCellVerticalAlign: TableEdit<{
+  verticalAlign: TableCellVerticalAlign | null;
+}> = (target, { at, verticalAlign }) =>
+  editCells(target, at, { verticalAlign });
+/** Toggles header flag on targeted table row, column, or cell scope in `target`. */
+export const tableToggleHeader: TableEdit<
+  HeaderOptions & { header?: boolean }
+> = (target, options) =>
+  edit(target, (tx) => {
+    const cells = headerCells(tx, options);
+    const isOn = cells.every(({ node }) => node.header === true);
+    setEach(tx, cells, { header: (options?.header ?? !isOn) || null });
+    return cells.length > 0;
+  });
+const LOCKS = {
+  all: 'borderNoneLocked',
+  bottom: 'borderBottomLocked',
+  left: 'borderLeftLocked',
+  outer: 'borderOuterLocked',
+  right: 'borderRightLocked',
+  top: 'borderTopLocked',
+} as const;
+/** Writes border styling onto targeted table cells in `target`. */
+export const tableSetBorders: TableEdit<BorderOptions> = (
+  target,
+  { at, border, value }
+) =>
+  editArea(target, at, (tx, { bounds, slots }) => {
+    if (tableLockState(tx, { at })[LOCKS[border]]) tx.refuse('locked');
+    for (const { col, colSpan, key, row, rowSpan } of slots) {
+      const isOuter = {
+        bottom: row + rowSpan - 1 === bounds.maxRow,
+        left: col === bounds.minCol,
+        right: col + colSpan - 1 === bounds.maxCol,
+        top: row === bounds.minRow,
+      };
+      const sides = Object.entries(isOuter).flatMap(([side, is]) =>
+        side === border || border === 'all' || (border === 'outer' && is)
+          ? [[side, value]]
+          : []
+      );
+      const own = elementOf(tx, key)?.node.borders as object | undefined;
+      setProps(tx, key, { borders: { ...own, ...Object.fromEntries(sides) } });
+    }
+    return true;
+  });
+/** Toggles visibility of a border edge or group on targeted table cells in `target`. */
+export const tableToggleBorders: TableEdit<{
+  border: keyof TableBorderStates;
+}> = (target, { at, border }) =>
+  edit(target, (tx) => {
+    const states = tableBorders(tx, { at });
+    if (!states) return false;
+    const isNone = border === 'none';
+    const isShown = (states[border] === true) === isNone;
+    const value = { style: isShown ? 'solid' : 'none', width: isShown ? 1 : 0 };
+    return tableSetBorders(tx, { at, border: isNone ? 'all' : border, value });
+  });
+/** Binds row, column, and cell commands to the current transaction. */
+export function tableCommands(tx: Transaction) {
+  const bind =
+    <Options extends unknown[]>(
+      run: (target: Transaction, ...options: Options) => boolean
+    ) =>
+    (...options: Options) =>
+      run(tx, ...options);
   return {
-    openEnd: 0,
-    openStart: 0,
-    value: { children: [{ children: outRows, type: 'table' }] },
+    deleteColumn: bind(tableRemoveColumn),
+    deleteRow: bind(tableRemoveRow),
+    insertColumn: bind(tableInsertColumn),
+    insertRow: bind(tableInsertRow),
+    removeColumn: bind(tableRemoveColumn),
+    removeRow: bind(tableRemoveRow),
+    resize: bind(tableResize),
+    setCellBackground: bind(tableSetCellBackground),
   };
 }
+/** Adds the table command domain marker plugin. */
+export const TableTx =
+  /*#__PURE__*/
+  definePlugin({ build: () => [], key: '__tableTx' });

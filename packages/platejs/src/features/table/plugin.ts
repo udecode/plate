@@ -6,18 +6,18 @@ import {
   type DocumentJSON,
   domElementSpecFacet,
   draw,
+  type Drawn,
   type Editor,
   type EditorState,
-  editorOf,
+  type ElementNode,
   elementOf,
   ends,
-  getPluginStore,
   gridFacet,
   InsertSlice,
   InsertText,
+  isCollapsed,
   isElementNode,
   keymap,
-  lifecycleFacet,
   marksAt,
   type NodeJSON,
   nodeSchema,
@@ -25,122 +25,117 @@ import {
   pluginStoreFacet,
   point,
   provide,
+  rangeOf,
   renderStaticFacet,
   replace,
   runsIn,
   select,
   selectionOf,
+  span,
   type Span,
   type Transaction,
 } from '../../core';
 import { viewFacet } from '../../core/mounted';
 import { hasAnyType } from '../../kernel/model/query';
-import { registerTableConfigGetter, resolveTableConfig } from './api';
+import { range } from '../../kernel/model/table';
+import { copyCells, pasteSlice } from './clipboard';
 import { highlightTableSelection } from './highlight';
+import { tableClearCells, tableInsert } from './ops';
 import {
-  clearCellsTx,
-  copyGridSelection,
-  insertTableTx,
-  pasteSliceIntoGrid,
-} from './ops';
-import { gridSelectionCellSpans, tableSelectionAt } from './queries';
-import { tableAndCellAtPoint } from './table-map';
+  areaAt,
+  blocksOf,
+  edit,
+  isWidth,
+  sum,
+  type TableArea,
+} from './queries';
 import {
-  defaultTableOptions,
-  type TablePluginOptions,
-  type TableSelection,
-} from './types';
+  getColSpan,
+  getRowSpan,
+  readStoredTableWidths,
+  TableMap,
+} from './table-map';
+import type { TablePluginOptions } from './types';
 
 const stripped = new WeakMap<readonly NodeJSON[], readonly NodeJSON[]>();
 /** The same nodes, with rows that hold only empty text left without children. Copies only what has such a row in it. */
-function stripEmptyRowTextNodes(
-  nodes: readonly NodeJSON[]
-): readonly NodeJSON[] {
+function stripRows(nodes: readonly NodeJSON[]): readonly NodeJSON[] {
   const known = stripped.get(nodes);
   if (known) return known;
   let out: NodeJSON[] | undefined;
   for (const [i, node] of nodes.entries()) {
     if (!isElementNode(node) || !node.children.length) continue;
-    let { children } = node;
-    if (children.some(isElementNode)) {
-      children = stripEmptyRowTextNodes(children);
-    } else if (
-      (node.type === 'tableRow' || node.type === 'tr') &&
-      children.every((child) => !isElementNode(child) && child.text === '')
-    ) {
-      children = [];
+    const isRow = node.type === 'tableRow' || node.type === 'tr';
+    const isBlank = isRow && node.children.every((child) => child.text === '');
+    const hasElements = node.children.some(isElementNode);
+    const kept = hasElements ? stripRows(node.children) : node.children;
+    if (isBlank || kept !== node.children) {
+      out ??= [...nodes];
+      out[i] = { ...node, children: isBlank ? [] : kept };
     }
-    if (children === node.children) continue;
-    out ??= [...nodes];
-    out[i] = { ...node, children };
   }
   if (Object.isFrozen(nodes)) stripped.set(nodes, out ?? nodes);
   return out ?? nodes;
 }
-
-function stripEmptyTableRowsExport(
-  state: EditorState,
-  value: DocumentJSON
-): DocumentJSON {
+function exportRows(state: EditorState, value: DocumentJSON): DocumentJSON {
   if (state?.doc && !hasAnyType(state.doc, state.schema, ['tableRow', 'tr'])) {
     return value;
   }
   let out = value;
-  const children = stripEmptyRowTextNodes(value.children);
+  const children = stripRows(value.children);
   if (children !== value.children) out = { ...out, children };
   for (const [name, nodes] of Object.entries(value.roots ?? {})) {
-    const cleaned = stripEmptyRowTextNodes(nodes);
-    if (cleaned === nodes) continue;
-    out = { ...out, roots: { ...out.roots, [name]: cleaned } };
+    const kept = stripRows(nodes);
+    if (kept !== nodes) out = { ...out, roots: { ...out.roots, [name]: kept } };
   }
   return out;
 }
-
-/** The selected cells, when there is more than one. A caret, or a range inside one cell, needs no look at the grid. */
+/** The selected cells, when there is more than one. */
 function cellsAcross(
   { state }: Transaction,
   selection = state.selection
-): TableSelection | null {
-  if (selection?.kind === 'text') {
-    const { anchor, focus } = selection.range;
-    if (anchor.pos === focus.pos) return null;
-    const first = tableAndCellAtPoint(state, anchor)?.cell.key;
-    if (!first || first === tableAndCellAtPoint(state, focus)?.cell.key) {
-      return null;
-    }
-  }
-  const cells = tableSelectionAt(state, selection);
-  return cells && (selection?.kind === 'grid' || cells.anchor !== cells.focus)
-    ? cells
-    : null;
+): TableArea | null {
+  const isCaret = selection?.kind === 'text' && isCollapsed(selection.range);
+  const area = selection && !isCaret ? areaAt(state, selection) : null;
+  const isMany = selection?.kind === 'grid' || area?.anchor !== area?.focus;
+  return isMany ? area : null;
 }
 /** Clears the cells of a selection or a range over more than one, and puts text in the one that it ends in. */
 function typeOverCells(tx: Transaction, text: string, target?: Span): boolean {
-  const cells = cellsAcross(tx, target && { kind: 'text', range: target });
-  if (!cells) return false;
-  const range =
-    target ??
-    (tx.state.selection?.kind === 'text'
-      ? tx.state.selection.range
-      : undefined);
-  let marks: Record<string, unknown> = {};
-  if (range) {
-    const { from, root } = ends(range);
-    const [first] = runsIn(tx.state.doc, range);
-    marks = first?.marks ?? marksAt(tx.state, point(from, root));
-  }
+  const area = cellsAcross(tx, target && { kind: 'text', range: target });
+  if (!area) return false;
+  const over = target ?? rangeOf(tx.state.selection);
+  const [first] = over ? runsIn(tx.state.doc, over) : [];
+  const from = over && point(ends(over).from, ends(over).root);
+  const marks = first?.marks ?? (from ? marksAt(tx.state, from) : {});
   if (target) select(tx, target);
-  const ed = editorOf(tx);
-  clearCellsTx({ config: resolveTableConfig(ed), ed, tx });
-  const last = elementOf(tx, cells.focus);
-  if (!last) return true;
-  replace(tx, last.start, last.end, last.root, [
-    { children: [{ ...marks, text }], type: 'paragraph' },
-  ]);
-  select(tx, point(last.start + 1 + text.length, last.root));
+  tableClearCells(tx);
+  const last = elementOf(tx, area.focus);
+  if (last) {
+    const typed = { children: [{ ...marks, text }], type: 'paragraph' };
+    replace(tx, last.start, last.end, last.root, [typed]);
+    select(tx, point(last.start + 1 + text.length, last.root));
+  }
   return true;
 }
-
+/** The widths that a table draws its columns with once it has stored any, so that none of them disappears. */
+function drawnWidths(table: ElementNode, least = 0): number[] | null {
+  const stored = readStoredTableWidths(table);
+  if (!stored?.length) return null;
+  const length = Math.max(TableMap.get(table).width, stored.length);
+  return range(0, length - 1).map((i) =>
+    isWidth(stored[i]) ? stored[i] : Math.max(100, least)
+  );
+}
+const px = (size: unknown) =>
+  typeof size === 'number' ? `${size}px` : undefined;
+const textOr = (v: unknown) => (typeof v === 'string' ? v : undefined);
+/** How an element looks where no component draws it. */
+const drawAs = (type: string, renderer: (node: ElementNode) => Drawn) =>
+  provide(domElementSpecFacet, { renderer, type }, { precedence: 'low' });
+const BOOLEAN = { kind: 'boolean' } as const;
+const NUMBER = { kind: 'number' } as const;
+const STRING = { kind: 'string' } as const;
 /** Table cell plugin registering isolating cell elements (`tableCell`). */
 export const TableCellPlugin =
   /*#__PURE__*/
@@ -152,12 +147,12 @@ export const TableCellPlugin =
           group: '',
           isolating: true,
           properties: {
-            background: { kind: 'string' },
-            backgroundColor: { kind: 'string' },
+            background: STRING,
+            backgroundColor: STRING,
             borders: { kind: 'object' },
-            colSpan: { kind: 'number' },
-            header: { kind: 'boolean' },
-            rowSpan: { kind: 'number' },
+            colSpan: NUMBER,
+            header: BOOLEAN,
+            rowSpan: NUMBER,
             verticalAlign: {
               kind: 'enum',
               values: ['top', 'middle', 'bottom'],
@@ -167,37 +162,23 @@ export const TableCellPlugin =
         },
         'tableCell'
       ),
-      provide(
-        domElementSpecFacet,
-        {
-          renderer: (el) => {
-            const attrs: Record<string, string> = {};
-            if (typeof el.colSpan === 'number' && el.colSpan > 1) {
-              attrs.colspan = String(el.colSpan);
-            }
-            if (typeof el.rowSpan === 'number' && el.rowSpan > 1) {
-              attrs.rowspan = String(el.rowSpan);
-            }
-            const style: Record<string, string> = {};
-            const bg = el.background ?? el.backgroundColor;
-            if (typeof bg === 'string' && bg) style.backgroundColor = bg;
-            if (typeof el.verticalAlign === 'string' && el.verticalAlign) {
-              style.verticalAlign = el.verticalAlign;
-            }
-            return draw({
-              ...(Object.keys(attrs).length > 0 ? { attrs } : {}),
-              ...(Object.keys(style).length > 0 ? { style } : {}),
-              tag: el.header === true ? 'th' : 'td',
-            });
+      drawAs('tableCell', (cell) => {
+        const [colSpan, rowSpan] = [getColSpan(cell), getRowSpan(cell)];
+        return draw({
+          attrs: {
+            colspan: colSpan > 1 ? String(colSpan) : undefined,
+            rowspan: rowSpan > 1 ? String(rowSpan) : undefined,
           },
-          type: 'tableCell',
-        },
-        { precedence: 'low' }
-      ),
+          style: {
+            backgroundColor: textOr(cell.background ?? cell.backgroundColor),
+            verticalAlign: textOr(cell.verticalAlign),
+          },
+          tag: cell.header === true ? 'th' : 'td',
+        });
+      }),
     ],
     key: 'tableCell',
   });
-
 /** Table row plugin registering row container elements (`tableRow`). */
 export const TableRowPlugin =
   /*#__PURE__*/
@@ -207,10 +188,7 @@ export const TableRowPlugin =
         {
           content: '(tableCell|td|th)*',
           group: '',
-          properties: {
-            height: { kind: 'number' },
-            size: { kind: 'number' },
-          },
+          properties: { height: NUMBER, size: NUMBER },
           type: 'tableRow',
         },
         'tableRow'
@@ -218,35 +196,16 @@ export const TableRowPlugin =
       provide(contributionFacet, {
         id: 'core.exportValue',
         pluginKey: 'tableRow',
-        value: stripEmptyTableRowsExport,
+        value: exportRows,
       }),
-      provide(
-        domElementSpecFacet,
-        {
-          renderer: (el) => {
-            const height =
-              typeof el.height === 'number'
-                ? el.height
-                : typeof el.size === 'number'
-                  ? el.size
-                  : undefined;
-            return draw({
-              ...(height !== undefined
-                ? { style: { height: `${height}px` } }
-                : {}),
-              tag: 'tr',
-            });
-          },
-          type: 'tableRow',
-        },
-        { precedence: 'low' }
+      drawAs('tableRow', ({ height, size }) =>
+        draw({ style: { height: px(height) ?? px(size) }, tag: 'tr' })
       ),
     ],
     key: 'tableRow',
     requires: [TableCellPlugin],
   });
-
-/** Edit tables directly over Wave 1's live kernel `readGrid` / `GridPlan` and `gridFacet`. */
+/** Table plugin registering tables, their commands and the selection of their cells. */
 export const TablePlugin =
   /*#__PURE__*/
   definePlugin<TablePluginOptions>({
@@ -264,36 +223,43 @@ export const TablePlugin =
               kind: 'array',
               validate: (value) =>
                 Array.isArray(value) &&
-                value.every(
-                  (w) =>
-                    w === null ||
-                    (typeof w === 'number' && Number.isFinite(w) && w > 0)
-                ),
+                value.every((width) => width === null || isWidth(width)),
             },
             density: { kind: 'enum', values: ['comfortable', 'compact'] },
             layout: { kind: 'enum', values: ['default', 'full', 'wide'] },
             marginLeft: {
               kind: 'number',
-              validate: (v) =>
-                typeof v === 'number' && Number.isFinite(v) && v >= 0,
+              validate: (margin) => margin === 0 || isWidth(margin),
             },
-            stickyColumn: { kind: 'boolean' },
-            stickyHeader: { kind: 'boolean' },
-            striped: { kind: 'boolean' },
+            stickyColumn: BOOLEAN,
+            stickyHeader: BOOLEAN,
+            striped: BOOLEAN,
           },
           type: 'table',
         },
         'table'
       ),
-      provide(
-        domElementSpecFacet,
-        {
-          renderer: () =>
-            draw({ children: [{ children: [0], tag: 'tbody' }], tag: 'table' }),
-          type: 'table',
-        },
-        { precedence: 'low' }
-      ),
+      drawAs('table', (table) => {
+        const body = { children: [0] as const, tag: 'tbody' };
+        const widths = drawnWidths(table, options.minColumnWidth);
+        if (!widths) return draw({ children: [body], tag: 'table' });
+        const cols = widths.map((width) => ({
+          children: [],
+          style: { width: px(width) },
+          tag: 'col',
+        }));
+        const drawn = {
+          children: [{ children: cols, tag: 'colgroup' }, body],
+          style: { tableLayout: 'fixed', width: px(sum(widths)) },
+          tag: 'table',
+        };
+        return draw({
+          attrs: { 'data-table-scroll': 'true' },
+          children: [drawn],
+          style: { overflowX: 'auto' },
+          tag: 'div',
+        });
+      }),
       provide(pluginStoreFacet, {
         initialState: () => ({ ...options }),
         key: 'table',
@@ -302,39 +268,28 @@ export const TablePlugin =
         id: 'table.hasCellSelection',
         pluginKey: 'table',
         value: (editor: Editor): boolean => {
-          const sel = selectionOf(editor);
-          const cells =
-            sel?.kind === 'node' ? (tableSelectionAt(editor)?.cells ?? []) : [];
-          if (cells.length < 2 || sel?.kind !== 'node') return false;
-          const cellKeys = new Set(cells.map(([, key]) => key));
-          return sel.keys.every((key) => cellKeys.has(key));
+          const selection = selectionOf(editor);
+          const count = selection?.kind === 'node' ? selection.keys.length : 0;
+          return count > 1 && areaAt(editor)?.slots.length === count;
         },
       }),
       provide(contributionFacet, {
         id: 'table.upsert',
         pluginKey: 'table',
-        value: (editor: Editor, tx: Transaction) =>
-          insertTableTx(
-            { config: resolveTableConfig(editor), ed: editor, tx },
-            { header: true },
-            { select: true }
-          ),
-      }),
-      provide(lifecycleFacet, {
-        key: 'table',
-        mount: ({ editor }) => {
-          const st = getPluginStore(editor, 'table');
-          return registerTableConfigGetter(editor, () => ({
-            ...options,
-            ...(st.get() as TablePluginOptions),
-          }));
-        },
+        value: (_editor: Editor, tx: Transaction) =>
+          tableInsert(tx, { header: true }, { select: true }),
       }),
       provide(viewFacet, highlightTableSelection),
       provide(gridFacet, {
-        cells: gridSelectionCellSpans,
-        copy: copyGridSelection,
-        paste: pasteSliceIntoGrid,
+        cells: (state) => {
+          const area = state.selection?.kind === 'grid' && areaAt(state);
+          if (!area) return null;
+          return blocksOf(state, area.slots).map(({ end, root, start }) =>
+            span(start, end, root)
+          );
+        },
+        copy: copyCells,
+        paste: pasteSlice,
         type: typeOverCells,
       }),
       provide(correctionFacet, {
@@ -351,46 +306,28 @@ export const TablePlugin =
       }),
       keymap('table', {
         clearCells: {
-          handler: ({ editor }: { readonly editor: Editor }): boolean => {
-            if (selectionOf(editor)?.kind !== 'grid') return false;
-            let cleared = false;
-            return (
-              editor.update(
-                (tx) => {
-                  cleared = clearCellsTx({
-                    config: resolveTableConfig(editor),
-                    ed: editor,
-                    tx,
-                  });
-                },
-                { merge: false, tags: ['table:clearCells'] }
-              ) !== null && cleared
-            );
-          },
+          handler: ({ editor }) =>
+            selectionOf(editor)?.kind === 'grid' &&
+            edit(editor, tableClearCells, {
+              merge: false,
+              tags: ['table:clearCells'],
+            }),
           keys: ['backspace', 'delete'],
         },
       }),
-      override(Delete, ({ next, tx }) => {
-        if (cellsAcross(tx)) {
-          const ed = editorOf(tx);
-          return clearCellsTx({
-            config: resolveTableConfig(ed),
-            ed,
-            tx,
-          });
-        }
-        return next();
-      }),
+      override(Delete, ({ next, tx }) =>
+        cellsAcross(tx) ? tableClearCells(tx) : next()
+      ),
       override(
         InsertText,
         ({ input, next, tx }) => typeOverCells(tx, input) || next()
       ),
-      override(InsertSlice, ({ input, next, tx }) => {
-        if (pasteSliceIntoGrid(tx, input)) return true;
-        return next();
-      }),
+      override(
+        InsertSlice,
+        ({ input, next, tx }) => pasteSlice(tx, input) || next()
+      ),
     ],
     key: 'table',
-    options: defaultTableOptions,
+    options: {},
     requires: [TableRowPlugin],
   });

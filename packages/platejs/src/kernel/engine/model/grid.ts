@@ -2,71 +2,67 @@ import type { Doc, NodeKey } from '../../model/types';
 import { tableNode } from './bridge';
 import { canonicalStringify } from './canonical';
 import type { Roles } from './grid-plan';
-import {
-  cellKinds,
-  gridOf,
-  plainWidth,
-  type Cell,
-  type Grid,
-} from './rectangular';
+import { type Cell, type Grid, gridOf, shapeOf } from './rectangular';
 import {
   type ElementJSON,
   type Tree,
+  childAt,
   childBy,
   contentOf,
   eachChild,
   elementId,
+  typeBit,
 } from './tree';
 
 type TableReader = Pick<Doc, 'node' | 'byId'>;
 
-function tableView(doc: TableReader, key: NodeKey) {
-  const entry = doc.node(key);
-  if (!entry?.value.children || !entry.value.id) return null;
-  const { root, pos: at } = entry.at;
-  return {
-    at,
-    root,
-    node: entry.value as ElementJSON,
-    keyOf(id: string) {
-      const cell = doc.byId(id, root);
-      if (!cell) throw new RangeError('Unknown cell');
-      return cell;
-    },
-  };
-}
-
+const maskOf = (types: readonly string[]) =>
+  types.reduce((mask, type) => mask | typeBit(type), 0n);
+const fits = (content: Tree, roles: Roles) =>
+  !(content.types & ~typeBit(roles.row)) &&
+  !(shapeOf(content).types & ~maskOf(roles.cells));
+/** Where an element is, when it is in the same root as a table. */
+const placeOf = (
+  doc: TableReader,
+  key: NodeKey,
+  { root }: NonNullable<ReturnType<typeof tableNode>>
+) => {
+  const found = tableNode(doc, key);
+  return found && found.root === root ? found.at : 0;
+};
 /** Where the cells of a table without spans are. It needs no layout, so it reads a changed row and nothing else. */
 export function plainGrid(doc: TableReader, table: NodeKey, roles: Roles) {
   const found = tableNode(doc, table);
-  const rows = (found?.node.children ?? []) as readonly ElementJSON[];
-  const columns = rows[0] ? plainWidth(rows[0]) : 0;
-  if (
-    !found ||
-    columns < 1 ||
-    !rows.every(
-      (row) =>
-        row.type === roles.row &&
-        plainWidth(row) === columns &&
-        cellKinds(row).every((kind) => roles.cells.includes(kind))
-    )
-  ) {
-    return null;
+  if (!found) return null;
+  const { keyOf } = found;
+  const content = contentOf(found.node);
+  const columns = fits(content, roles) ? shapeOf(content).width : 0;
+  if (columns < 1) return null;
+  const rows = found.node.children as readonly ElementJSON[];
+  function cell(row: number, column: number) {
+    const own = rows[row]?.children?.[column];
+    return own
+      ? {
+          key: keyOf(elementId(own)),
+          column,
+          row,
+          colSpan: 1,
+          rowSpan: 1,
+        }
+      : null;
   }
   return {
     rows: rows.length,
     columns,
-    cell(row: number, column: number) {
-      const cell = rows[row]?.children?.[column] as ElementJSON | undefined;
-      return cell
-        ? {
-            key: found.keyOf(elementId(cell)),
-            column,
-            row,
-            colSpan: 1,
-            rowSpan: 1,
-          }
-        : null;
+    cell,
+    find(key: NodeKey) {
+      const pos = placeOf(doc, key, found) - found.at - 1;
+      if (pos < 0 || pos >= content.size) return null;
+      const row = childAt(content, pos);
+      const inside = contentOf(row.node as ElementJSON);
+      const { index } = childAt(inside, pos - row.start - 1);
+      const own = cell(row.index, index);
+      return own?.key === key ? own : null;
     },
   };
 }
@@ -102,7 +98,7 @@ function columnsOf(
     slots.push(own);
     rows.push({ node, start: start + at, cells });
   });
-  return { rows, slots, width, overlaps: [], overflows: [] };
+  return { rows, slots, width };
 }
 export function locate(
   doc: TableReader,
@@ -110,42 +106,22 @@ export function locate(
   roles: Roles,
   only?: Columns
 ) {
-  const native = tableNode(doc, table);
-  const found = native ?? tableView(doc, table);
-  if (!found) return null;
-  const content = contentOf(found.node);
-  const limit = Math.max(
-    1,
-    Math.min(1000, Math.floor(250_000 / content.count))
-  );
+  const found = tableNode(doc, table);
+  const content = found && contentOf(found.node);
+  if (!content || !fits(content, roles)) return null;
   const grid = only
     ? columnsOf(content, found.at + 1, only)
-    : gridOf(
-        content,
-        found.at + 1,
-        native
-          ? undefined
-          : (slots, start, width) => {
-              let n = 0;
-              while (n < width && start + n < limit && !slots[start + n]) {
-                n += 1;
-              }
-              return n;
-            }
-      );
-  const keys = new Map<NodeKey, Cell>();
-  for (const row of grid.rows) {
-    if (row.node.type !== roles.row) return null;
-    for (const cell of row.cells) {
-      if (!roles.cells.includes(cell.node.type)) return null;
-      keys.set(found.keyOf(elementId(cell.node)), cell);
-    }
-  }
+    : gridOf(content, found.at + 1);
   let fingerprint: string | undefined;
   return {
     ...found,
     grid,
-    keys,
+    find(key: NodeKey) {
+      const pos = placeOf(doc, key, found);
+      return grid.rows
+        .findLast(({ start }) => start < pos)
+        ?.cells.find(({ start }) => start === pos);
+    },
     get topology() {
       fingerprint ??= canonicalStringify(
         grid.rows.map(({ node, cells }) => [

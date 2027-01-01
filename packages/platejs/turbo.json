@@ -2073,6 +2073,7 @@
         "!src/react/**",
         "!src/safety/**",
         "!src/search/**",
+        "!src/serialize/**",
         "!src/spatial/**",
         "!src/static/**",
         "!src/sync/**",
@@ -2127,6 +2128,19 @@
       "dependsOn": ["source-hash:tsconfig"],
       "inputs": [
         "src/search/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:serialize": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "inputs": [
+        "src/serialize/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -3545,6 +3559,7 @@
       "dependsOn": [
         "source-hash:partition:html",
         "source-hash:partition:root",
+        "source-hash:partition:serialize",
         "source-hash:partition:table",
         "source-hash:partition:test",
         "source-hash:test-harness"
@@ -5228,6 +5243,7 @@
         "!src/react/**",
         "!src/safety/**",
         "!src/search/**",
+        "!src/serialize/**",
         "!src/spatial/**",
         "!src/static/**",
         "!src/sync/**",
@@ -5581,6 +5597,9 @@
         "!test/search/**",
         "!test/search.*",
         "!test/search-*",
+        "!test/serialize/**",
+        "!test/serialize.*",
+        "!test/serialize-*",
         "!test/spatial/**",
         "!test/spatial.*",
         "!test/spatial-*",

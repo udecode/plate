@@ -225,7 +225,7 @@ export class Author {
       });
       return { ...draft, insert };
     });
-    const edits = inOrder(canonical) as readonly Draft[];
+    const edits = inOrder(canonical);
     for (const edit of edits) this.#admit(this.tree(root), edit);
     this.#claimRepairs(root, edits);
     this.#yieldIds();

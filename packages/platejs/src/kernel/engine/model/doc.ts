@@ -1,4 +1,3 @@
-import { unbalanced } from './canonical';
 import { cutText, joinText } from './chunks';
 import { must } from './loom-helpers';
 import {
@@ -13,7 +12,6 @@ import {
   contentOf,
   deepFreeze,
   eachChild,
-  element,
   headOf,
   elementId,
   isText,
@@ -309,33 +307,6 @@ export function addPieces(out: Piece[], pieces: readonly Piece[]): void {
       sameMarks(piece as Props, last);
     if (!joins) out.push(piece);
     else out[out.length - 1] = joinText(last as TextJSON, piece as TextJSON);
-  }
-}
-/** Rebuilds a run of siblings from a token stream. Text with equal marks joins. */
-export class Builder {
-  /** Completes the children of an element that closes. */
-  settle?: ((items: readonly NodeJSON[]) => readonly NodeJSON[]) | undefined;
-  readonly #stack: Array<{ head: Props; items: NodeJSON[] }> = [];
-  #items: NodeJSON[] = [];
-  /** With `separate`, a text does not join the one before it. */
-  piece(piece: Piece, separate = false): void {
-    if (isOpen(piece)) {
-      this.#stack.push({ head: piece.open, items: this.#items });
-      this.#items = [];
-    } else if (isClose(piece)) {
-      const outer = this.#stack.pop();
-      if (!outer) unbalanced();
-      const content = treeOf(this.settle?.(this.#items) ?? this.#items);
-      this.#items = outer.items;
-      this.#items.push(element(outer.head, content));
-    } else if (separate || !isText(piece)) this.#items.push(piece);
-    else if (piece.text) addPieces(this.#items, [piece]);
-  }
-  done(): readonly NodeJSON[] {
-    if (this.#stack.length) {
-      unbalanced();
-    }
-    return this.#items;
   }
 }
 /**

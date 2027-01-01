@@ -395,6 +395,8 @@ export interface Grid {
     rowSpan: number;
     colSpan: number;
   }> | null;
+  /** Where a cell is. */
+  find(cell: NodeKey): ReturnType<Grid['cell']>;
   merge(first: NodeKey, last: NodeKey): GridPlan;
   split(cell: NodeKey): GridPlan;
   plan(
@@ -491,6 +493,15 @@ export type DOMSpec = Readonly<{
 }>;
 /** The widths of containers that came from a document, keyed by schema. */
 export const widths = new WeakMap<object, WeakMap<object, number>>();
+type Mark = Extract<Step, { kind: 'mark' }>;
+/** What an open update can do in one pass over the document. */
+export interface Batch {
+  /** Copies and freezes a value for a step. */
+  own(value: Json): Json;
+  /** Puts in marks on runs of one root that do not overlap, each frozen and with the step that undoes it. */
+  mark(edits: ReadonlyArray<readonly [edit: Mark, inverse: Mark]>): void;
+}
+export const batches = new WeakMap<Transaction, Batch>();
 const LAZY = Symbol('c');
 export const markLazyChildren = (
   fn: () => readonly unknown[]

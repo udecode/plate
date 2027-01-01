@@ -1,6 +1,6 @@
 import { openTableGrid } from '..';
 import { type Editor, select, selectionOf } from '../../../core';
-import { findCellSlotInGrid, resolveTableBlock } from '../table-map';
+import { findSlot, resolveTableBlock } from '../queries';
 import {
   caretPointForKey,
   cellKeyOf,
@@ -50,8 +50,8 @@ export function startCellDrag({
       cellKeyOf(move.target) ??
       cellKeyOf(doc.elementFromPoint(move.clientX, move.clientY));
     const grid = openTableGrid(editor, table.key);
-    const from = grid && findCellSlotInGrid(grid, anchor);
-    const to = grid && over && findCellSlotInGrid(grid, over);
+    const from = grid && findSlot(grid, anchor);
+    const to = grid && over && findSlot(grid, over);
     if (!from || !to || to.key === focus) return;
     focus = to.key;
     if (focus === anchor) {

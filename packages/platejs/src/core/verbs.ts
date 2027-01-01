@@ -1,3 +1,4 @@
+import { batchOf } from '../kernel/model/bulk';
 import { facet } from './facet';
 import { gridFacet } from './facets';
 import {
@@ -10,6 +11,8 @@ import {
   elementOf,
   ends,
   hasAny,
+  inkIn,
+  isInked,
   innerText,
   isCollapsed,
   isInline,
@@ -26,7 +29,6 @@ import {
   widthOfAll,
 } from './read';
 import { PARAGRAPH, schemaFacet } from './schema';
-import { selectionRoot } from './tree-selection';
 import {
   type Block,
   type EditorState,
@@ -222,24 +224,59 @@ const fitTo = (
   pos: number,
   root: string | undefined
 ) => fitMarks(state, nodes, (name) => canMark(state, name, point(pos, root)));
-/** A step marks the text of one parent, so each run gets its own. */
-export function markRange(
+/**
+ * Sets a mark on the text in some ranges, and null removes it. A toggle removes it when all of the text has it. A step
+ * marks the text of one parent, so each run gets its own. An update of the editor puts them in together.
+ */
+export function markRanges(
   tx: Transaction,
   name: string,
-  value: Json,
-  range: Span
+  given: Json,
+  ranges: readonly Span[],
+  isToggle = false
 ): void {
-  const root = selectionRoot(range);
-  for (const { from, to, marks } of [...runsIn(tx.state.doc, range)]) {
-    const old = marks[name];
-    if ((old ?? null) === value) continue;
-    if (value !== null && !canMark(tx.state, name, point(from, root))) continue;
-    tx.step({
-      kind: 'mark',
-      range: span(from, to, root),
-      rem: value === null && old !== undefined ? { [name]: old } : {},
-      add: value === null ? {} : { [name]: value },
-    });
+  const all = inkIn(tx.state, name, ranges);
+  const value = isToggle && isInked(all) ? null : given;
+  const runs = all.filter(
+    ({ old = null, isAllowed }) =>
+      old !== value && (value === null || isAllowed)
+  );
+  if (!runs.length) return;
+  const open = batchOf(tx);
+  const { freeze } = Object;
+  const props = (is: Json) => freeze(is === null ? {} : { [name]: is });
+  const none = props(null);
+  const add = props(open ? open.own(value) : value);
+  let [was, last]: [typeof none, Json] = [none, null];
+  // What goes into a set leaves the others in it, so an undo takes out only that.
+  const isUnion = value !== null && tx.state.schema.marks[name] === 'set';
+  for (const root of new Set(runs.map((run) => run.root))) {
+    const edits = runs
+      .filter((run) => run.root === root)
+      .map(({ from, to, old = null }) => {
+        if (old !== last) was = props((last = old));
+        const range = freeze({
+          anchor: freeze(point(from, root)),
+          focus: freeze(point(to, root, -1)),
+        });
+        const rem = value === null ? was : none;
+        const back = isUnion ? none : was;
+        return [
+          freeze({ kind: 'mark', range, add, rem }),
+          freeze({ kind: 'mark', range, add: back, rem: add }),
+        ] as const;
+      });
+    if (open) open.mark(edits);
+    else {
+      for (const [{ range, add: set, rem }] of edits) {
+        tx.step({
+          kind: 'mark',
+          range,
+          add: set,
+          rem,
+        });
+      }
+    }
   }
 }
 /** Takes the marks out of a range that a type does not allow. */
@@ -247,7 +284,7 @@ function unmark(tx: Transaction, range: Span, type: string): void {
   if (!tx.state.schema.nodes[type]?.allowMarks) return;
   const runs = [...runsIn(tx.state.doc, range)];
   for (const name of new Set(runs.flatMap(({ marks }) => Object.keys(marks)))) {
-    if (!allowsMark(tx.state, type, name)) markRange(tx, name, null, range);
+    if (!allowsMark(tx.state, type, name)) markRanges(tx, name, null, [range]);
   }
 }
 /** Takes the marks out of a block that a type does not allow, and turns inline elements into text where it holds only that. */

@@ -207,6 +207,7 @@ export function openEditor(options: EditorOptions = {}): Editor {
     },
     destroy() {
       host.start = null;
+      delete host.serialized;
       stop();
       clear();
       host.history?.detach();

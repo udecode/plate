@@ -16,17 +16,15 @@ import {
   move,
   type NodeKey,
   point,
+  replace,
   setProps,
   textOf,
   type Transaction,
 } from '../../../core';
+import { findSlot, slotsOfRow } from '../queries';
 import {
-  buildTableWidthPatch,
-  collectGridCellsInRect,
   cutFor,
-  findCellSlotInGrid,
   readStoredTableWidths,
-  replaceRows,
   type TableAxis,
   type TableBand,
 } from '../table-map';
@@ -50,9 +48,7 @@ export function moveTableBand(
   }
   // The plan refuses columns that pass only cells merged from above in some row, so each row moves its own cells.
   const ownCells = (row: number, from: number, to: number) =>
-    collectGridCellsInRect(grid, row, row, from, to - 1).filter(
-      (slot) => slot.row === row
-    );
+    slotsOfRow(grid, row, { maxCol: to - 1, minCol: from });
   const moves = table.node.children.flatMap((_, row) => {
     const cells = ownCells(row, start, end);
     const passed = isForward
@@ -71,7 +67,9 @@ export function moveTableBand(
   const next = [...widths];
   const moved = next.splice(start, count);
   next.splice(isForward ? cut - count : cut, 0, ...moved);
-  const patch = buildTableWidthPatch(table.node, next);
+  const patch = Array.isArray(table.node.colSizes)
+    ? { colSizes: next, columnWidths: next }
+    : { columnWidths: next };
   setProps(tx, tableKey, patch as Readonly<Record<string, Json>>);
 }
 
@@ -133,9 +131,16 @@ export function sortTableRows(
   sorted.push(...rows.filter(({ text }) => !text));
   if (sorted.every((entry, i) => entry === rows[i])) return;
   const nodes = sorted.map(({ row }) => row);
-  editor.update((tx) =>
-    replaceRows(tx, grid, tableKey, first, grid.rows, nodes)
-  );
+  editor.update((tx) => {
+    const live = elementOf(tx, tableKey);
+    if (!live) return;
+    const startOf = (row: number) => {
+      const slot = grid.cell(row, 0);
+      const cell = slot && elementOf(tx, slot.key);
+      return cell ? cell.at - 1 : live.end;
+    };
+    replace(tx, startOf(first), startOf(grid.rows), live.root, nodes);
+  });
 }
 
 /** What the menu of a band shows, and the lines that the band can move to. */
@@ -149,7 +154,7 @@ export function readBandMenu(
 ) {
   const table = tableBlockOf(editor, tableKey)?.node;
   const grid = openTableGrid(editor, tableKey);
-  const slot = cell && grid && findCellSlotInGrid(grid, cell);
+  const slot = cell && grid && findSlot(grid, cell);
   if (!table || !grid || (cell && !slot)) return null;
   const isRow = axis === 'row';
   const map = TableMap.get(table);

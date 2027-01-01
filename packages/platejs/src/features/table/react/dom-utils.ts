@@ -24,7 +24,8 @@ import {
 } from '../../../core';
 import { sameJson } from '../../../core/json';
 import { type Mounted, mountsOf } from '../../../dom';
-import { readStoredTableWidths, resolveTableBlock } from '../table-map';
+import { resolveTableBlock } from '../queries';
+import { readStoredTableWidths } from '../table-map';
 
 type TableBlock = NonNullable<ReturnType<typeof resolveTableBlock>>;
 

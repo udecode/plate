@@ -13,7 +13,7 @@ import { columnCells, columnPlan } from './column-plan';
 import { isInt } from './doc';
 import { type Columns, locate, plainGrid } from './grid';
 import type { Cell, Row } from './rectangular';
-import { batch } from './session';
+import { batch, snapshot } from './session';
 import { elementId, sizeOf } from './tree';
 
 export type Roles = Readonly<{
@@ -27,6 +27,7 @@ function boundary(row: Row, column: number) {
   return row.cells.find((cell) => cell.column >= column)?.start ?? end(row) - 1;
 }
 type Location = NonNullable<ReturnType<typeof locate>>;
+const cellsOf = ({ grid }: Location) => grid.rows.flatMap((row) => row.cells);
 function change(tx: Transaction, here: Location) {
   const { root } = here;
   const point = (pos: number): Point => ({
@@ -102,22 +103,23 @@ export function readGrid(
     return found;
   };
   const laidOut = () => {
-    const { keyOf, grid } = initial();
+    const here = initial();
+    const { grid } = here;
+    const slot = (c?: Cell) =>
+      c
+        ? {
+            key: here.keyOf(elementId(c.node)),
+            column: c.column,
+            row: c.row,
+            colSpan: c.width,
+            rowSpan: c.height,
+          }
+        : null;
     return {
       rows: grid.rows.length,
       columns: grid.width,
-      cell(row: number, column: number) {
-        const c = grid.slots[row]?.[column];
-        return c
-          ? {
-              key: keyOf(elementId(c.node)),
-              column: c.column,
-              row: c.row,
-              colSpan: c.width,
-              rowSpan: c.height,
-            }
-          : null;
-      },
+      cell: (row: number, column: number) => slot(grid.slots[row]?.[column]),
+      find: (key: NodeKey) => slot(here.find(key)),
     };
   };
   const plain = plainGrid(doc, table, roles);
@@ -146,14 +148,21 @@ export function readGrid(
       run(tx, live, change(tx, live));
     },
   });
-  const repeat = (n: number) => Array.from({ length: n }, () => roles.empty());
+  /** The cell that was asked for last, as it came and as its copy. */
+  let blank: readonly [cell: NodeJSON, copy: NodeJSON] | undefined;
+  const repeat = (n: number) =>
+    Array.from({ length: n }, () => {
+      const cell = roles.empty();
+      if (blank?.[0] !== cell) blank = [cell, snapshot(cell)];
+      return blank[1];
+    });
   return {
     isPlain: !!plain,
     ...(plain ?? laidOut()),
     merge(first, last) {
       return plan((tx: Transaction, here, edits) => {
-        const a = here.keys.get(first);
-        const b = here.keys.get(last);
+        const a = here.find(first);
+        const b = here.find(last);
         if (!a || !b) tx.refuse('invalid-point');
         const left = Math.min(a.column, b.column);
         const right = Math.max(a.column + a.width, b.column + b.width);
@@ -190,10 +199,9 @@ export function readGrid(
         const now = locate(tx.state.doc, table, roles);
         if (!now) tx.refuse('stale-plan');
         const current = change(tx, now);
-        for (const cell of selected) {
-          const actual = now.keys.get(now.keyOf(elementId(cell.node)));
-          if (!actual) tx.refuse('stale-plan');
-          current.remove(actual);
+        const gone = new Set([...selected].map(({ node }) => elementId(node)));
+        for (const cell of cellsOf(now)) {
+          if (gone.has(elementId(cell.node))) current.remove(cell);
         }
         current.resize(lead, right - left, bottom - top);
         current.finish();
@@ -201,7 +209,7 @@ export function readGrid(
     },
     split(key) {
       return plan((tx: Transaction, here, edits) => {
-        const c = here.keys.get(key);
+        const c = here.find(key);
         if (!c) tx.refuse('invalid-point');
         edits.resize(c, 1, 1);
         for (let { row } = c; row < c.row + c.height; row++) {
@@ -242,7 +250,7 @@ export function readGrid(
             tx.refuse('invalid-point');
           }
           if (to === at || to === stop) return;
-          for (const cell of here.keys.values()) {
+          for (const cell of cellsOf(here)) {
             const from = vertical ? cell.row : cell.column;
             const until = from + (vertical ? cell.height : cell.width);
             if ([at, stop, to].some((i) => i > from && i < until)) {
@@ -254,7 +262,11 @@ export function readGrid(
             for (const row of rows) {
               const start = boundary(row, at);
               const finish = boundary(row, stop);
-              if (start < finish) edits.move(start, finish, boundary(row, to));
+              const dest = boundary(row, to);
+              // Spans from above can take all the places between the two, and then the cells are already there.
+              if (start < finish && dest !== start && dest !== finish) {
+                edits.move(start, finish, dest);
+              }
             }
           }
           return;
@@ -293,7 +305,7 @@ export function readGrid(
           return;
         }
         if (count === length) tx.refuse('empty-grid');
-        for (const cell of here.keys.values()) {
+        for (const cell of cellsOf(here)) {
           const from = vertical ? cell.row : cell.column;
           const span = vertical ? cell.height : cell.width;
           const overlap = Math.min(stop, from + span) - Math.max(at, from);

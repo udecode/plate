@@ -240,7 +240,7 @@ export function joinsOf(op: Op, on: boolean): Joins {
 /** Folds writes into the first value of one attribute, in the order in which they were made. */
 export function foldWrites(first: unknown, writes: readonly Write[]): unknown {
   let value = first ?? null;
-  const columns = new Set<string>();
+  let columns: Set<string> | undefined;
   for (const write of writes) {
     if ('to' in write) value = write.to ?? null;
     else if ('members' in write) {
@@ -254,6 +254,7 @@ export function foldWrites(first: unknown, writes: readonly Write[]): unknown {
       const [names, step] =
         'less' in write ? [write.less, -1] : [write.more, 1];
       for (const name of names) {
+        columns ??= new Set();
         if (columns.has(name)) continue;
         columns.add(name);
         const next = (Number(value) || 1) + step;

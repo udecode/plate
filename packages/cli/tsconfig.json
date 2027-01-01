@@ -108,6 +108,7 @@
       "platejs/react/external-text": [
         "../platejs/src/features/code-block/react/codemirror/external-text-stage.ts"
       ],
+      "platejs/serialize": ["../platejs/src/serialize/index.ts"],
       "platejs/static": ["../platejs/src/static/index.ts"],
       "platejs/sync": ["../platejs/src/sync/index.ts"],
       "platejs/sync/e2ee": ["../platejs/src/sync/e2ee/index.ts"],

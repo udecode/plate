@@ -1,654 +1,535 @@
 import {
+  type Block,
+  chainAt,
+  type Doc,
   type Editor,
+  type ElementNode,
   elementOf,
+  findAbove,
+  getPluginStore,
   isElementNode,
+  type NodeJSON,
   type NodeKey,
+  point,
   rangeOf,
   type Reader,
   type Selection,
-  span,
   type Span,
   stateOf,
   textOf,
+  type Transaction,
+  type UpdateMeta,
+  widthOf,
 } from '../../core';
-import { resolveCellBorders } from './borders';
+import { type Grid, readGrid } from '../../kernel/model';
 import {
-  collectGridCellsInRect,
-  findCellSlotInGrid,
-  openTableGrid,
-  resolveCellBlock,
-  resolveTableBlock,
-  tableAndCellAtPoint,
-  uncrossedGridRect,
+  boundsOf,
+  findSlot,
+  growBounds,
+  isMerged,
+  outline,
+  slotsAcross,
+  slotsIn,
+  slotsOfRow,
+  type TableCellSlot,
+  type TableSelectionBounds,
+} from '../../kernel/model/table';
+import {
+  CELL_TYPES,
   countTableLeadingHeaderRows,
-  getColSpan,
-  getRowSpan,
-  getTableRows,
+  createEmptyCell,
   isCellElement,
-  isTableRowNode,
   readStoredTableWidths,
   TableMap,
 } from './table-map';
-import {
-  type HeaderOptions,
-  type TableCellElement,
-  type TableCellInfo,
-  type TableElement,
-  type TableLockState,
-  type TableSelection,
-  UNLOCKED_TABLE_LOCK_STATE,
+import type {
+  BorderDirection,
+  HeaderOptions,
+  TableBorderState,
+  TableBorderStates,
+  TableCellBorder,
+  TableCellElement,
+  TableCellInfo,
+  TableElement,
+  TablePluginOptions,
+  TableResize,
+  TableResizeTarget,
+  TableSelection,
+  TableSortOptions,
+  TableTargetOptions,
 } from './types';
 
-export function checkIndex(label: string, index: number, length: number): void {
-  if (!Number.isSafeInteger(index) || index < 0 || index >= length) {
-    throw new RangeError(
-      `Table ${label} index ${index} out of bounds (0..${length - 1})`
-    );
+export { findSlot, slotsIn, slotsOfRow };
+type BlockOf<T extends ElementNode> = Block & Readonly<{ node: T }>;
+type Place = NodeKey | Span;
+
+interface OpenTable {
+  readonly cellType: 'tableCell' | 'td';
+  readonly grid: Grid;
+  readonly rowType: 'tableRow' | 'tr';
+}
+function readTable(reader: Reader, key: NodeKey): OpenTable | null {
+  const at = elementOf(reader, key);
+  const row = at && chainAt(reader, point(at.start + 1, at.root)).at(-1)?.node;
+  const isOld = row?.type === 'tr';
+  const isTd = isOld && !row.children.some((c) => c.type === 'tableCell');
+  const cellType = isTd ? 'td' : 'tableCell';
+  const rowType = isOld ? 'tr' : 'tableRow';
+  const empty = createEmptyCell('', cellType);
+  const roles = { cells: CELL_TYPES, empty: () => empty, row: rowType };
+  try {
+    const grid = readGrid(stateOf(reader).doc, key, roles);
+    return { cellType, grid, rowType };
+  } catch {
+    // It has something else than rows of cells in it.
+    return null;
   }
 }
-
-export function checkSize(label: string, size: number): void {
-  if (typeof size !== 'number' || !Number.isFinite(size) || size <= 0) {
-    throw new RangeError(`Invalid table ${label}: ${String(size)}`);
+const tables = new WeakMap<Doc, Map<NodeKey, OpenTable | null>>();
+/** The grid of a table and what it is made of. Each state of the document reads it once. */
+function openTable(reader: Reader, key: NodeKey): OpenTable | null {
+  const { doc } = stateOf(reader);
+  let known = tables.get(doc);
+  if (!known) tables.set(doc, (known = new Map()));
+  let table = known.get(key);
+  if (table === undefined) known.set(key, (table = readTable(reader, key)));
+  return table;
+}
+/** Opens the live kernel `Grid` of a table in the current state. */
+export const openTableGrid = (reader: Reader, tableKey: NodeKey): Grid | null =>
+  openTable(reader, tableKey)?.grid ?? null;
+/** The elements of cells with their places in the document. */
+export const blocksOf = (reader: Reader, slots: readonly TableCellSlot[]) =>
+  slots.flatMap(
+    ({ key }) =>
+      (elementOf(reader, key) as BlockOf<TableCellElement> | null) ?? []
+  );
+const isSelection = (at: unknown): at is Selection =>
+  typeof at === 'object' && !!at && 'kind' in at;
+type At = Selection | Place | null;
+/** The nearest element of a kind around a place, or around what is selected. */
+function above<T extends ElementNode>(
+  reader: Reader,
+  at: At | undefined,
+  match: string | ((node: ElementNode) => boolean)
+): BlockOf<T> | null {
+  let place = at ?? stateOf(reader).selection;
+  if (isSelection(place)) {
+    if (place.kind === 'grid') place = place.anchor;
+    else place = place.kind === 'node' ? place.keys[0] : rangeOf(place);
   }
+  const block = typeof place === 'string' ? elementOf(reader, place) : null;
+  const text = typeof place === 'string' ? null : place;
+  const from = block ? point(block.start, block.root) : text?.anchor;
+  return from ? (findAbove(reader, match, from) as BlockOf<T> | null) : null;
+}
+/** The nearest table around a place, or around the selection. */
+export const resolveTableBlock = (reader: Reader, at?: At) =>
+  above<TableElement>(reader, at, 'table');
+/** The nearest cell around a place, or around the selection. */
+export const resolveCellBlock = (reader: Reader, at?: At) =>
+  above<TableCellElement>(reader, at, isCellElement);
+/** A row of a table with its place. */
+export function rowAt(
+  reader: Reader,
+  { node, root, start }: Block,
+  index: number
+): Block | null {
+  if (!node.children[index]) return null;
+  const at = node.children
+    .slice(0, index)
+    .reduce((pos, row) => pos + widthOf(stateOf(reader), row), start);
+  return chainAt(reader, point(at + 1, root)).at(-1) ?? null;
+}
+/** What a selection or a place covers in a table. */
+export interface TableArea extends OpenTable {
+  readonly anchor: NodeKey;
+  readonly bounds: TableSelectionBounds;
+  readonly focus: NodeKey;
+  readonly rectangular: boolean;
+  /** Its cells. An edit of a row or a column has no need of them. */
+  readonly slots: readonly TableCellSlot[];
+  readonly table: BlockOf<TableElement>;
+}
+/** Reads what a selection, an element or a range covers in a table. Without any it is the selection of the document. */
+export function areaAt(reader: Reader, at?: At): TableArea | null {
+  const target = at ?? stateOf(reader).selection;
+  const selection = isSelection(target) ? target : null;
+  const table = resolveTableBlock(reader, target);
+  const open = table && openTable(reader, table.key);
+  if (!open) return null;
+  const { grid } = open;
+  const picked = selection?.kind === 'node' ? selection.keys : null;
+  const range = rangeOf(selection);
+  const keys = range
+    ? [range.anchor, range.focus].map(
+        (end) => resolveCellBlock(reader, { anchor: end, focus: end })?.key
+      )
+    : selection?.kind === 'grid'
+      ? [selection.anchor, selection.focus]
+      : (picked ?? [resolveCellBlock(reader, target)?.key]);
+  const named = keys.flatMap((key) => (key && findSlot(grid, key)) || []);
+  // A node that is no cell of the table is a place.
+  if (picked && !named.length) return areaAt(reader, picked[0]);
+  if (selection && !picked && named.length < 2) return null;
+  // A place outside its cells stands for the whole table.
+  const corners = named.length ? named : outline(grid);
+  const [first, last] = [corners[0], corners.at(-1)];
+  if (!first || !last) return null;
+  const covered = boundsOf(corners);
+  const bounds = picked ? covered : growBounds(grid, covered);
+  const rectangular =
+    !picked || slotsIn(grid, bounds).every(({ key }) => picked.includes(key));
+  let slots: readonly TableCellSlot[] | undefined;
+  return {
+    ...open,
+    anchor: first.key,
+    bounds,
+    focus: last.key,
+    rectangular,
+    get slots() {
+      return (slots ??= rectangular ? slotsIn(grid, bounds) : named);
+    },
+    table,
+  };
 }
 
+/** Runs an edit in the transaction that it gets, or in one of its own. */
+export function edit(
+  target: Editor | Transaction,
+  run: (tx: Transaction) => boolean,
+  meta?: UpdateMeta
+): boolean {
+  if ('step' in target) return run(target);
+  let isDone = false;
+  const receipt = target.update((tx) => {
+    isDone = run(tx);
+  }, meta);
+  return receipt !== null && isDone;
+}
+type Target = Editor | Transaction;
+/** Runs an edit of what a place or the selection covers in a table. It did nothing when it returns false. */
+export const editArea = (
+  target: Target,
+  at: Place | undefined,
+  run: (tx: Transaction, area: TableArea) => boolean
+): boolean =>
+  edit(target, (tx) => {
+    const area = areaAt(tx, at);
+    return !!area && run(tx, area);
+  });
+/** Runs an edit of the table around a place or the selection. It did nothing when it returns false. */
+export const editTable = (
+  target: Target,
+  at: Place | undefined,
+  run: (tx: Transaction, table: TableArea['table']) => boolean
+): boolean =>
+  edit(target, (tx) => {
+    const table = resolveTableBlock(tx, at);
+    return !!table && run(tx, table);
+  });
+/** The rows after the header with the text to sort them by, or null when a span or too few rows are in the way. */
+export function sortableRows(
+  reader: Reader,
+  { at, colIndex = 0 }: TableSortOptions
+) {
+  const table = resolveTableBlock(reader, at);
+  const grid = table && openTableGrid(reader, table.key);
+  if (!grid || colIndex < 0 || colIndex >= grid.columns) return null;
+  const first = countTableLeadingHeaderRows(table.node);
+  const isHeld = slotsIn(grid, { minRow: first }).some((s) => s.rowSpan > 1);
+  if (grid.rows - first <= 1 || isHeld) return null;
+  const body = table.node.children.slice(first).map((row, i) => {
+    const cell = grid.cell(first + i, colIndex);
+    return { row, text: cell ? textOf(reader, cell.key).trim() : '' };
+  });
+  return { body, header: table.node.children.slice(0, first), table };
+}
+/** The cells that an option for headers names: the targeted ones, or all in their rows or columns. */
+export function headerCells(reader: Reader, options: HeaderOptions = {}) {
+  const { at, colIndex, rowIndex, scope = 'row' } = options;
+  const area = areaAt(reader, at);
+  if (!area) return [];
+  if (scope === 'cell') return blocksOf(reader, area.slots);
+  const { maxCol, maxRow, minCol, minRow } = area.bounds;
+  const bounds =
+    scope === 'column'
+      ? { maxCol: colIndex ?? maxCol, minCol: colIndex ?? minCol }
+      : { maxRow: rowIndex ?? maxRow, minRow: rowIndex ?? minRow };
+  return blocksOf(reader, slotsIn(area.grid, bounds));
+}
+export const isWidth = (value: unknown): value is number =>
+  Number.isFinite(value) && Number(value) > 0;
+export const sum = (values: ReadonlyArray<number | null>): number =>
+  values.reduce<number>((total, value) => total + Number(value), 0);
+/** The width of each column. The stored ones count when every column has one. */
 export function tableWidths(
-  table: TableElement,
-  minColumnWidth = 48,
-  defaultTableWidth?: number
+  table: ElementNode,
+  { defaultTableWidth, minColumnWidth = 48 }: TablePluginOptions = {}
 ): number[] {
-  const map = TableMap.get(table);
-  const cols = map.width;
-  if (cols <= 0) return [];
+  const { width: length } = TableMap.get(table);
+  if (length <= 0) return [];
   const stored = readStoredTableWidths(table);
-  const own = stored?.length === cols ? stored : [];
-  const each = defaultTableWidth ? Math.floor(defaultTableWidth / cols) : 120;
-  return Array.from({ length: cols }, (_, i) =>
+  const own = stored?.length === length ? stored : [];
+  const each = defaultTableWidth ? Math.floor(defaultTableWidth / length) : 120;
+  return Array.from({ length }, (_, i) =>
     Math.max(minColumnWidth, Number(own[i]) > 0 ? Number(own[i]) : each)
   );
 }
 
-/** Resolves the active multi-cell or single-cell table selection from `reader`. */
-export function readTableSelectionInfo(reader: Reader): TableSelection | null {
-  const state = stateOf(reader);
-  const sel = state.selection;
-  if (!sel) return null;
+/** Resolves effective table plugin options for `editor`. */
+export const resolveTableConfig = (
+  editor: Editor,
+  override?: TablePluginOptions
+): TablePluginOptions => override ?? getPluginStore(editor, 'table').get();
 
-  if (sel.kind === 'grid') {
-    const tableBlock = elementOf(state, sel.table);
-    if (!tableBlock || tableBlock.node.type !== 'table') return null;
-    const grid = openTableGrid(state, sel.table);
-    if (!grid) return null;
-    const a = findCellSlotInGrid(grid, sel.anchor);
-    const b = findCellSlotInGrid(grid, sel.focus);
-    if (!a || !b) return null;
-    const { maxCol, maxRow, minCol, minRow } = uncrossedGridRect(
-      grid,
-      Math.min(a.row, b.row),
-      Math.max(a.row + a.rowSpan - 1, b.row + b.rowSpan - 1),
-      Math.min(a.col, b.col),
-      Math.max(a.col + a.colSpan - 1, b.col + b.colSpan - 1)
-    );
-    const slots = collectGridCellsInRect(grid, minRow, maxRow, minCol, maxCol);
-    const cells: Array<readonly [TableCellElement, NodeKey]> = [];
-    let rectangular = true;
-    for (const slot of slots) {
-      if (
-        slot.row < minRow ||
-        slot.row + slot.rowSpan - 1 > maxRow ||
-        slot.col < minCol ||
-        slot.col + slot.colSpan - 1 > maxCol
-      ) {
-        rectangular = false;
-      }
-      const cellBlock = elementOf(state, slot.key);
-      if (cellBlock && isCellElement(cellBlock.node)) {
-        cells.push([cellBlock.node, cellBlock.key]);
-      }
-    }
-    return {
-      anchor: sel.anchor,
-      bounds: { maxCol, maxRow, minCol, minRow },
-      cells,
-      focus: sel.focus,
-      rectangular,
-      ...(tableBlock.root ? { root: tableBlock.root } : {}),
-      table: [tableBlock.node as TableElement, tableBlock.key],
-      tableKey: tableBlock.key,
-    };
-  }
-
-  const range = rangeOf(sel);
-  if (range) {
-    const startHit = tableAndCellAtPoint(state, range.anchor);
-    const endHit = tableAndCellAtPoint(state, range.focus);
-    if (!startHit || !endHit || startHit.table.key !== endHit.table.key) {
-      return null;
-    }
-    const grid = openTableGrid(state, startHit.table.key);
-    if (!grid) return null;
-    const a = findCellSlotInGrid(grid, startHit.cell.key);
-    const b = findCellSlotInGrid(grid, endHit.cell.key);
-    if (!a || !b) return null;
-    const { maxCol, maxRow, minCol, minRow } = uncrossedGridRect(
-      grid,
-      Math.min(a.row, b.row),
-      Math.max(a.row + a.rowSpan - 1, b.row + b.rowSpan - 1),
-      Math.min(a.col, b.col),
-      Math.max(a.col + a.colSpan - 1, b.col + b.colSpan - 1)
-    );
-    const slots = collectGridCellsInRect(grid, minRow, maxRow, minCol, maxCol);
-    const cells: Array<readonly [TableCellElement, NodeKey]> = [];
-    for (const slot of slots) {
-      const cb = elementOf(state, slot.key);
-      if (cb && isCellElement(cb.node)) cells.push([cb.node, cb.key]);
-    }
-    return {
-      anchor: startHit.cell.key,
-      bounds: { maxCol, maxRow, minCol, minRow },
-      cells,
-      focus: endHit.cell.key,
-      rectangular: true,
-      ...(startHit.table.root ? { root: startHit.table.root } : {}),
-      table: [startHit.table.node, startHit.table.key],
-      tableKey: startHit.table.key,
-    };
-  }
-
-  if (sel.kind === 'node' && sel.keys.length > 0) {
-    const first = sel.keys[0];
-    if (!first) return null;
-    if (
-      sel.keys.length === 1 &&
-      elementOf(state, first)?.node.type === 'table'
-    ) {
-      return tableSelectionAt(state, first);
-    }
-    const tableBlock = resolveTableBlock(state, first);
-    if (!tableBlock) return null;
-    const grid = openTableGrid(state, tableBlock.key);
-    if (!grid) return null;
-    const pickedSlots = sel.keys
-      .map((key) => findCellSlotInGrid(grid, key))
-      .filter((slot): slot is NonNullable<typeof slot> => slot !== null);
-    if (pickedSlots.length === 0) return tableSelectionAt(state, first);
-    let minRow = Infinity;
-    let maxRow = -1;
-    let minCol = Infinity;
-    let maxCol = -1;
-    const pickedSet = new Set<NodeKey>();
-    for (const slot of pickedSlots) {
-      minRow = Math.min(minRow, slot.row);
-      maxRow = Math.max(maxRow, slot.row + slot.rowSpan - 1);
-      minCol = Math.min(minCol, slot.col);
-      maxCol = Math.max(maxCol, slot.col + slot.colSpan - 1);
-      pickedSet.add(slot.key);
-    }
-    const rectSlots = collectGridCellsInRect(
-      grid,
-      minRow,
-      maxRow,
-      minCol,
-      maxCol
-    );
-    const rectangular =
-      rectSlots.length === pickedSet.size &&
-      rectSlots.every(
-        (slot) =>
-          pickedSet.has(slot.key) &&
-          slot.row >= minRow &&
-          slot.row + slot.rowSpan - 1 <= maxRow &&
-          slot.col >= minCol &&
-          slot.col + slot.colSpan - 1 <= maxCol
-      );
-    const orderedSlots = rectangular ? rectSlots : pickedSlots;
-    const cells: Array<readonly [TableCellElement, NodeKey]> = [];
-    for (const slot of orderedSlots) {
-      const cb = elementOf(state, slot.key);
-      if (cb && isCellElement(cb.node)) cells.push([cb.node, cb.key]);
-    }
-    return {
-      anchor: sel.keys[0],
-      bounds: { maxCol, maxRow, minCol, minRow },
-      cells,
-      focus: sel.keys.at(-1) ?? sel.keys[0],
-      rectangular,
-      ...(tableBlock.root ? { root: tableBlock.root } : {}),
-      table: [tableBlock.node, tableBlock.key],
-      tableKey: tableBlock.key,
-    };
-  }
-  return null;
-}
-
-/** Resolves a `TableSelection` at an explicit `NodeKey`, `Span`, `Selection`, or active selection. */
-export function tableSelectionAt(
-  reader: Reader,
-  at?: Selection | NodeKey | Span | null
+/** Resolves the active or targeted multi-cell table selection in `editor`. */
+export function tableSelection(
+  editor: Editor,
+  options?: Readonly<{ at?: Selection | NodeKey | Span }>
 ): TableSelection | null {
-  if (at === undefined || at === null) return readTableSelectionInfo(reader);
-  const state = stateOf(reader);
-  if (typeof at === 'object' && 'kind' in at) {
-    return readTableSelectionInfo({ ...state, selection: at });
-  }
-  const tableBlock = resolveTableBlock(state, at);
-  if (!tableBlock) return null;
-  const grid = openTableGrid(state, tableBlock.key);
-  if (!grid || grid.rows === 0 || grid.columns === 0) return null;
-
-  const cellBlock = resolveCellBlock(state, at);
-  if (cellBlock) {
-    const slot = findCellSlotInGrid(grid, cellBlock.key);
-    if (!slot) return null;
-    return {
-      anchor: cellBlock.key,
-      bounds: {
-        maxCol: slot.col + slot.colSpan - 1,
-        maxRow: slot.row + slot.rowSpan - 1,
-        minCol: slot.col,
-        minRow: slot.row,
-      },
-      cells: [[cellBlock.node, cellBlock.key]],
-      focus: cellBlock.key,
-      rectangular: true,
-      ...(tableBlock.root ? { root: tableBlock.root } : {}),
-      table: [tableBlock.node, tableBlock.key],
-      tableKey: tableBlock.key,
-    };
-  }
-
-  const slots = collectGridCellsInRect(
-    grid,
-    0,
-    grid.rows - 1,
-    0,
-    grid.columns - 1
-  );
-  const cells: Array<readonly [TableCellElement, NodeKey]> = [];
-  for (const slot of slots) {
-    const cb = elementOf(state, slot.key);
-    if (cb && isCellElement(cb.node)) cells.push([cb.node, cb.key]);
-  }
-  const first = slots[0];
-  const last = slots.at(-1);
-  if (!first || !last) return null;
+  const area = areaAt(editor, options?.at);
+  if (!area) return null;
+  const { anchor, bounds, focus, rectangular, slots } = area;
+  const { key, node, root } = area.table;
   return {
-    anchor: first.key,
-    bounds: {
-      maxCol: grid.columns - 1,
-      maxRow: grid.rows - 1,
-      minCol: 0,
-      minRow: 0,
-    },
-    cells,
-    focus: last.key,
-    rectangular: true,
-    ...(tableBlock.root ? { root: tableBlock.root } : {}),
-    table: [tableBlock.node, tableBlock.key],
-    tableKey: tableBlock.key,
+    anchor,
+    bounds,
+    cells: blocksOf(editor, slots).map((cell) => [cell.node, cell.key]),
+    focus,
+    rectangular,
+    ...(root && { root }),
+    table: [node, key],
+    tableKey: key,
   };
 }
+/** Returns whether the current multi-cell selection in `editor` can be merged. */
+export function tableCanMerge(editor: Editor): boolean {
+  const area = editor.readOnly ? null : areaAt(editor);
+  return !!area?.rectangular && area.slots.length > 1;
+}
+/** Returns whether the targeted table cell or selection in `editor` can be split. */
+export function tableCanSplit(
+  editor: Editor,
+  options: TableTargetOptions &
+    Readonly<{ columns?: number; rows?: number }> = {}
+): boolean {
+  const { at, columns, rows } = options;
+  const isLocked =
+    editor.readOnly ||
+    resolveTableConfig(editor).allowCellSpanEditing === false;
+  const { slots = [] } = (!isLocked && areaAt(editor, at)) || {};
+  return columns === undefined && rows === undefined
+    ? slots.some(isMerged)
+    : slots.length === 1 && Math.max(columns ?? 1, rows ?? 1) > 1;
+}
+/** Returns whether the targeted column in `editor` can be sorted. */
+export const tableCanSortColumn = (
+  editor: Editor,
+  options: TableSortOptions
+): boolean => !!sortableRows(editor, options);
 
-/** Reads grid coordinates, spans, borders, and size info for a table cell. */
-export function readTableCellInfo(
+/** Reads header status (`true`, `false`, `'mixed'`, or `null`) for the targeted table scope in `editor`. */
+export function tableHeader(
+  editor: Editor,
+  options?: HeaderOptions
+): boolean | 'mixed' | null {
+  const cells = headerCells(editor, options);
+  const states = new Set(cells.map(({ node }) => node.header === true));
+  return states.size > 1 ? 'mixed' : ([...states][0] ?? null);
+}
+const BORDER = { color: 'currentColor', style: 'solid', width: 1 };
+const resolveBorder = (own?: TableCellBorder) => ({ ...BORDER, ...own });
+/** Reads grid coordinates, spans, borders, and size info for a table cell in `editor`. */
+export function tableCell(
   editor: Editor,
   target?: NodeKey | Span
 ): TableCellInfo | null {
-  const cellBlock = resolveCellBlock(editor, target);
-  if (!cellBlock) return null;
-  const tableBlock = resolveTableBlock(editor, cellBlock.key);
-  if (!tableBlock) return null;
-  const grid = openTableGrid(editor, tableBlock.key);
-  if (!grid) return null;
-  const slot = findCellSlotInGrid(grid, cellBlock.key);
-  if (!slot) return null;
-  const widths = tableWidths(tableBlock.node);
-  let width = 0;
-  for (let c = slot.col; c < slot.col + slot.colSpan; c += 1) {
-    width += widths[c] ?? 120;
-  }
-  const candidateRow = tableBlock.node.children[slot.row];
-  const rowNode = isTableRowNode(candidateRow)
-    ? candidateRow
-    : getTableRows(tableBlock.node)[slot.row];
-  const minHeight =
-    typeof rowNode?.height === 'number'
-      ? rowNode.height
-      : typeof rowNode?.size === 'number'
-        ? rowNode.size
-        : undefined;
+  const cell = resolveCellBlock(editor, target);
+  const area = cell && areaAt(editor, cell.key);
+  const slot = area?.slots[0];
+  if (!cell || !slot) return null;
+  const { key: _, ...place } = slot;
+  const { col, colSpan, row } = place;
+  const { bottom, left, right, top } = cell.node.borders ?? {};
+  const { height, size } = area.table.node.children[row] as ElementNode;
+  const minHeight = typeof height === 'number' ? height : size;
+  const widths = tableWidths(area.table.node).slice(col, col + colSpan);
   return {
-    borders: resolveCellBorders(cellBlock.node, slot.row, slot.col),
-    col: slot.col,
-    colSpan: slot.colSpan,
-    entry: [cellBlock.node, cellBlock.key],
-    ...(cellBlock.root ? { root: cellBlock.root } : {}),
-    row: slot.row,
-    rowSpan: slot.rowSpan,
+    ...place,
+    borders: {
+      bottom: resolveBorder(bottom),
+      ...((!col || left) && { left: resolveBorder(left) }),
+      right: resolveBorder(right),
+      ...((!row || top) && { top: resolveBorder(top) }),
+    },
+    entry: [cell.node, cell.key],
+    ...(cell.root && { root: cell.root }),
     size: {
-      ...(minHeight !== undefined ? { minHeight } : {}),
-      width,
+      ...(typeof minHeight === 'number' && { minHeight }),
+      width: sum(widths),
     },
   };
 }
-
-export function headerTarget(
-  reader: Reader,
-  options: HeaderOptions = {}
-): {
-  readonly cells: ReadonlyArray<readonly [TableCellElement, NodeKey]>;
-  readonly tableKey: NodeKey;
-} | null {
-  const sel = tableSelectionAt(reader, options.at);
-  if (!sel) return null;
-  const state = stateOf(reader);
-  const grid = openTableGrid(state, sel.tableKey);
-  if (!grid) return null;
-  const scope = options.scope ?? 'row';
-  if (scope === 'cell') {
-    return { cells: sel.cells, tableKey: sel.tableKey };
-  }
-  const slots =
-    scope === 'column'
-      ? collectGridCellsInRect(
-          grid,
-          0,
-          grid.rows - 1,
-          options.colIndex ?? sel.bounds.minCol,
-          options.colIndex ?? sel.bounds.maxCol
-        )
-      : collectGridCellsInRect(
-          grid,
-          options.rowIndex ?? sel.bounds.minRow,
-          options.rowIndex ?? sel.bounds.maxRow,
-          0,
-          grid.columns - 1
-        );
-  const cells: Array<readonly [TableCellElement, NodeKey]> = [];
-  for (const slot of slots) {
-    const cb = elementOf(state, slot.key);
-    if (cb && isCellElement(cb.node)) cells.push([cb.node, cb.key]);
-  }
-  return cells.length > 0 ? { cells, tableKey: sel.tableKey } : null;
+/** Reads resolved border visibility states across the targeted table selection in `editor`. */
+export function tableBorders(
+  editor: Reader,
+  options?: TableTargetOptions
+): TableBorderStates | null {
+  const area = areaAt(editor, options?.at);
+  if (!area) return null;
+  const cells = blocksOf(editor, area.slots);
+  const merge = (states: readonly TableBorderState[]): TableBorderState =>
+    states.every((state) => state === states[0]) ? states[0] : 'mixed';
+  const shown = (side: BorderDirection) =>
+    merge(
+      cells.map(({ node }) => {
+        const { style, width = 1 } = node.borders?.[side] ?? {};
+        return width > 0 && style !== 'none';
+      })
+    );
+  const sides = {
+    bottom: shown('bottom'),
+    left: shown('left'),
+    right: shown('right'),
+    top: shown('top'),
+  };
+  const outer = merge(Object.values(sides));
+  return { ...sides, none: outer === 'mixed' ? outer : !outer, outer };
 }
-
-export function sortableRows(
-  reader: Reader,
-  tableKey: NodeKey,
-  colIndex?: number
-): {
-  readonly col: number;
-  readonly headerCount: number;
-  readonly rowValues: ReadonlyArray<readonly [number, string]>;
-} | null {
-  const state = stateOf(reader);
-  const tableBlock = elementOf(state, tableKey);
-  if (!tableBlock || tableBlock.node.type !== 'table') return null;
-  const grid = openTableGrid(state, tableKey);
-  if (!grid || grid.rows <= 1) return null;
-  const col = colIndex ?? 0;
-  if (col < 0 || col >= grid.columns) return null;
-  const headerCount = countTableLeadingHeaderRows(tableBlock.node);
-  if (grid.rows - headerCount <= 1) return null;
-  const rowValues: Array<readonly [number, string]> = [];
-  for (let r = headerCount; r < grid.rows; r += 1) {
-    for (let c = 0; c < grid.columns; c += 1) {
-      const slot = grid.cell(r, c);
-      if (slot && slot.rowSpan > 1) return null;
-    }
-    const cell = grid.cell(r, col);
-    rowValues.push([r, cell ? textOf(state, cell.key).trim() : '']);
-  }
-  return { col, headerCount, rowValues };
-}
-
-export function canSplitTableCells(
-  editor: Editor,
-  options?: Readonly<{ at?: NodeKey | Span; columns?: number; rows?: number }>
-): boolean {
-  const sel = tableSelectionAt(editor, options?.at);
-  if (!sel || sel.cells.length === 0) return false;
-  if (options?.columns !== undefined || options?.rows !== undefined) {
-    if (sel.cells.length !== 1) return false;
-    const cols = options?.columns ?? 1;
-    const rows = options?.rows ?? 1;
-    return cols > 1 || rows > 1;
-  }
-  return sel.cells.some(
-    ([cell]) => getColSpan(cell) > 1 || getRowSpan(cell) > 1
+const holdsLock = (node?: NodeJSON): boolean =>
+  isElementNode(node) && (!!node.locked || node.children.some(holdsLock));
+/** What the locks in a table keep an edit of an area from. Without an area nothing is locked. */
+function readLocks(reader?: Reader, area?: TableArea) {
+  const { maxCol = 0, maxRow = 0, minCol = 0, minRow = 0 } = area?.bounds ?? {};
+  const { slots = [], table } = area ?? {};
+  const tableLocked = !!table?.node.locked;
+  const rows = (table?.node.children ?? []).map(
+    (row) => tableLocked || (isElementNode(row) && !!row.locked)
   );
-}
+  const cellOf = ({ key }: TableCellSlot) =>
+    reader && elementOf(reader, key)?.node;
+  const isLocked = (slot: TableCellSlot): boolean =>
+    !!cellOf(slot)?.locked ||
+    rows.slice(slot.row, slot.row + slot.rowSpan).includes(true);
+  const isHeld = (slot: TableCellSlot) =>
+    isLocked(slot) || holdsLock(cellOf(slot));
+  const has = (part: Partial<TableSelectionBounds>, test = isLocked) =>
+    !!area && slotsIn(area.grid, part).some(test);
+  const crosses = (axis: 'column' | 'row', line: number) =>
+    !!area && slotsAcross(area.grid, axis, line).some(isLocked);
 
-const hasLockedDescendant = (node: unknown): boolean =>
-  isElementNode(node) &&
-  (Boolean(node.locked) || node.children.some(hasLockedDescendant));
-
-export function computeTableLockState(
-  editor: Editor,
-  options?: Readonly<{ at?: NodeKey | Span }>
-): TableLockState {
-  const sel = tableSelectionAt(editor, options?.at);
-  if (!sel) return UNLOCKED_TABLE_LOCK_STATE;
-  const tableEl = sel.table[0];
-  const rows = getTableRows(tableEl);
-  const tableLocked = Boolean(tableEl.locked);
-  const tableContainsLocked = hasLockedDescendant(tableEl);
-  if (!tableLocked && !tableContainsLocked) {
-    return UNLOCKED_TABLE_LOCK_STATE;
-  }
-
-  const rowIsLocked = (r: number): boolean => Boolean(rows[r]?.locked);
-  const anyRowLocked = rows.some((r) => Boolean(r.locked));
-  const grid = openTableGrid(editor, sel.tableKey);
-
-  const cellRowOf = (cellKey: NodeKey): number | null => {
-    if (!grid) return null;
-    for (let r = 0; r < grid.rows; r += 1) {
-      for (let c = 0; c < grid.columns; c += 1) {
-        const slot = grid.cell(r, c);
-        if (slot?.key === cellKey) return slot.row;
-      }
-    }
-    return null;
+  const ownColumns = { maxCol, minCol };
+  const ownRows = { maxRow, minRow };
+  const isAnyRow = rows.includes(true);
+  const isOwnRow = rows.slice(minRow, maxRow + 1).includes(true);
+  const cellFormatLocked = slots.some(
+    (slot) => rows[slot.row] || cellOf(slot)?.locked
+  );
+  // A border belongs to the cells on both sides of it.
+  const inRow = (row: number) => ({ ...ownColumns, maxRow: row, minRow: row });
+  const inColumn = (col: number) => ({ ...ownRows, maxCol: col, minCol: col });
+  const sides = {
+    borderBottomLocked: cellFormatLocked || has(inRow(maxRow + 1)),
+    borderLeftLocked: cellFormatLocked || has(inColumn(minCol - 1)),
+    borderRightLocked: cellFormatLocked || has(inColumn(maxCol + 1)),
+    borderTopLocked: cellFormatLocked || has(inRow(minRow - 1)),
   };
-
-  const slotSelfLocked = (slot: {
-    readonly key: NodeKey;
-    readonly row: number;
-    readonly rowSpan: number;
-  }): boolean => {
-    if (tableLocked) return true;
-    const node = elementOf(editor, slot.key)?.node;
-    if (node?.locked) return true;
-    for (let r = slot.row; r < slot.row + slot.rowSpan; r += 1) {
-      if (rowIsLocked(r)) return true;
-    }
-    return false;
+  const columns = {
+    columnInsertAfterLocked: isAnyRow || crosses('column', maxCol + 1),
+    columnInsertBeforeLocked: isAnyRow || crosses('column', minCol),
   };
-
-  const slotContainsLocked = (slot: {
-    readonly key: NodeKey;
-    readonly row: number;
-    readonly rowSpan: number;
-  }): boolean => {
-    if (slotSelfLocked(slot)) return true;
-    const node = elementOf(editor, slot.key)?.node;
-    return node ? hasLockedDescendant(node) : false;
-  };
-
-  const cellFormatLocked =
-    tableLocked ||
-    sel.cells.some(([c, key]) => {
-      if (c.locked) return true;
-      const r = cellRowOf(key);
-      return r !== null && rowIsLocked(r);
-    });
-  const selectionContentLocked =
-    cellFormatLocked || sel.cells.some(([c]) => hasLockedDescendant(c));
-
-  const { minRow, maxRow, minCol, maxCol } = sel.bounds;
-
-  const selectedRowsLocked = (() => {
-    for (let r = minRow; r <= maxRow; r += 1) {
-      if (rowIsLocked(r)) return true;
-    }
-    return false;
-  })();
-
-  const rowHasLockedCell = grid
-    ? collectGridCellsInRect(grid, minRow, maxRow, 0, grid.columns - 1).some(
-        slotSelfLocked
-      )
-    : false;
-  const rowHasLockedDescendant = grid
-    ? collectGridCellsInRect(grid, minRow, maxRow, 0, grid.columns - 1).some(
-        slotContainsLocked
-      )
-    : false;
-
-  const colHasLockedCell = grid
-    ? collectGridCellsInRect(grid, 0, grid.rows - 1, minCol, maxCol).some(
-        slotSelfLocked
-      )
-    : false;
-  const colHasLockedDescendant = grid
-    ? collectGridCellsInRect(grid, 0, grid.rows - 1, minCol, maxCol).some(
-        slotContainsLocked
-      )
-    : false;
-
-  const crossesLockedRowBoundary = (boundaryRow: number): boolean => {
-    if (!grid || boundaryRow <= 0 || boundaryRow >= grid.rows) return false;
-    for (let c = 0; c < grid.columns; c += 1) {
-      const slot = grid.cell(boundaryRow, c);
-      if (slot && slot.row < boundaryRow && slotSelfLocked(slot)) return true;
-    }
-    return false;
-  };
-
-  const crossesLockedColBoundary = (boundaryCol: number): boolean => {
-    if (!grid || boundaryCol <= 0 || boundaryCol >= grid.columns) return false;
-    for (let r = 0; r < grid.rows; r += 1) {
-      const slot = grid.cell(r, boundaryCol);
-      if (slot && slot.column < boundaryCol && slotSelfLocked(slot)) {
-        return true;
-      }
-    }
-    return false;
-  };
-
-  const adjacentRowLocked = (adjRow: number): boolean => {
-    if (!grid || adjRow < 0 || adjRow >= grid.rows) return false;
-    for (let c = minCol; c <= maxCol; c += 1) {
-      const slot = grid.cell(adjRow, c);
-      if (slot && slotSelfLocked(slot)) return true;
-    }
-    return false;
-  };
-
-  const adjacentColLocked = (adjCol: number): boolean => {
-    if (!grid || adjCol < 0 || adjCol >= grid.columns) return false;
-    for (let r = minRow; r <= maxRow; r += 1) {
-      const slot = grid.cell(r, adjCol);
-      if (slot && slotSelfLocked(slot)) return true;
-    }
-    return false;
-  };
-
-  const columnInsertBeforeLocked =
-    tableLocked || anyRowLocked || crossesLockedColBoundary(minCol);
-  const columnInsertAfterLocked =
-    tableLocked || anyRowLocked || crossesLockedColBoundary(maxCol + 1);
-  const columnInsertLocked =
-    columnInsertBeforeLocked || columnInsertAfterLocked;
-  const columnDeleteLocked =
-    tableLocked || anyRowLocked || colHasLockedDescendant;
-
-  const rowInsertBeforeLocked = tableLocked || crossesLockedRowBoundary(minRow);
-  const rowInsertAfterLocked =
-    tableLocked || crossesLockedRowBoundary(maxRow + 1);
-  const rowDeleteLocked =
-    tableLocked || selectedRowsLocked || rowHasLockedDescendant;
-
-  const borderTopLocked = cellFormatLocked || adjacentRowLocked(minRow - 1);
-  const borderBottomLocked = cellFormatLocked || adjacentRowLocked(maxRow + 1);
-  const borderLeftLocked = cellFormatLocked || adjacentColLocked(minCol - 1);
-  const borderRightLocked = cellFormatLocked || adjacentColLocked(maxCol + 1);
-  const borderOuterLocked =
-    borderTopLocked ||
-    borderBottomLocked ||
-    borderLeftLocked ||
-    borderRightLocked;
-  const borderNoneLocked = borderOuterLocked;
-
-  const unmergeLocked =
-    cellFormatLocked ||
-    (grid
-      ? sel.cells.some(([, key]) => {
-          for (let r = 0; r < grid.rows; r += 1) {
-            for (let c = 0; c < grid.columns; c += 1) {
-              const slot = grid.cell(r, c);
-              if (slot?.key !== key) continue;
-              if (slot.rowSpan > 1 || slot.colSpan > 1) {
-                for (let rr = slot.row; rr < slot.row + slot.rowSpan; rr += 1) {
-                  if (rowIsLocked(rr)) return true;
-                }
-              }
-              return false;
-            }
-          }
-          return false;
-        })
-      : false);
-
+  const borderOuterLocked = Object.values(sides).includes(true);
   return Object.freeze({
-    borderBottomLocked,
-    borderLeftLocked,
-    borderNoneLocked,
+    ...sides,
+    ...columns,
+    borderNoneLocked: borderOuterLocked,
     borderOuterLocked,
-    borderRightLocked,
-    borderTopLocked,
     cellFormatLocked,
-    columnDeleteLocked,
-    columnInsertAfterLocked,
-    columnInsertBeforeLocked,
-    columnInsertLocked,
-    rowDeleteLocked,
-    rowInsertAfterLocked,
-    rowInsertBeforeLocked,
-    selectionContentLocked,
-    sortLocked: tableLocked || tableContainsLocked,
-    splitCellColumnsLocked:
-      cellFormatLocked || anyRowLocked || colHasLockedCell,
-    splitCellRowsLocked:
-      cellFormatLocked || selectedRowsLocked || rowHasLockedCell,
-    tableContainsLocked,
+    columnDeleteLocked: isAnyRow || has(ownColumns, isHeld),
+    columnInsertLocked: Object.values(columns).includes(true),
+    rowDeleteLocked: isOwnRow || has(ownRows, isHeld),
+    rowInsertAfterLocked: tableLocked || crosses('row', maxRow + 1),
+    rowInsertBeforeLocked: tableLocked || crosses('row', minRow),
+    selectionContentLocked:
+      cellFormatLocked || slots.some((slot) => holdsLock(cellOf(slot))),
+    sortLocked: !!area,
+    splitCellColumnsLocked: cellFormatLocked || isAnyRow || has(ownColumns),
+    splitCellRowsLocked: cellFormatLocked || isOwnRow || has(ownRows),
+    tableContainsLocked: !!area,
     tableLocked,
-    unmergeLocked,
+    unmergeLocked: cellFormatLocked || slots.some(isLocked),
   });
 }
+/** Granular lock flags governing which table mutations are blocked. */
+export type TableLockState = ReturnType<typeof readLocks>;
+/** Frozen TableLockState instance with all lock flags set to false. */
+export const UNLOCKED_TABLE_LOCK_STATE: TableLockState =
+  /*#__PURE__*/
+  readLocks();
+/** Computes granular lock flags governing allowed table edits in `editor`. */
+export function tableLockState(
+  editor: Reader,
+  options?: TableTargetOptions
+): TableLockState {
+  const area = areaAt(editor, options?.at);
+  return area && holdsLock(area.table.node)
+    ? readLocks(editor, area)
+    : UNLOCKED_TABLE_LOCK_STATE;
+}
 
-/** Returns content `Span`s of every selected cell in document order for `gridFacet.cells`. */
-export function gridSelectionCellSpans(
-  state: Editor['state']
-): readonly Span[] | null {
-  if (state.selection?.kind !== 'grid') return null;
-  const sel = readTableSelectionInfo(state);
-  if (!sel) return null;
-  const grid = openTableGrid(state, sel.tableKey);
-  if (!grid) return null;
-  const slots = collectGridCellsInRect(
-    grid,
-    sel.bounds.minRow,
-    sel.bounds.maxRow,
-    sel.bounds.minCol,
-    sel.bounds.maxCol
-  );
-  const spans: Span[] = [];
-  for (const slot of slots) {
-    const cb = elementOf(state, slot.key);
-    if (cb) spans.push(span(cb.start, cb.end, cb.root));
+/** Resolves effective pixel column widths for `table` using `editor`'s table configuration. */
+export const tableColumnWidths = (
+  editor: Editor,
+  table: TableElement
+): number[] => tableWidths(table, resolveTableConfig(editor));
+/** Returns the cached `TableMap` grid index for `table`. */
+export const tableGetMap = (_editor: Editor, table: ElementNode): TableMap =>
+  TableMap.get(table);
+function check(isValid: boolean, message: string): void {
+  if (!isValid) throw new RangeError(message);
+}
+const checkDelta = (delta: number) =>
+  check(Number.isFinite(delta), 'The change of a size must be finite.');
+/** Creates a pure delta-to-resize calculator for dragging a table column or row handle in `editor`. */
+export function tableCreateResize(
+  editor: Editor,
+  table: TableElement,
+  target: TableResizeTarget
+): (delta: number) => TableResize {
+  if (target.rowIndex !== undefined) {
+    const { height, rowIndex } = target;
+    const isRow = rowIndex in table.children && isWidth(height);
+    check(isRow, 'Expected a row of the table and its height.');
+    return (delta) => {
+      checkDelta(delta);
+      return { height: Math.max(1, height + delta), rowIndex };
+    };
   }
-  return spans.length > 0 ? spans : null;
+  const config = resolveTableConfig(editor);
+  const { minColumnWidth: min = 48 } = config;
+  const { colIndex, widths = tableWidths(table, config) } = target;
+  const isFull = widths.length === TableMap.get(table).width;
+  check(
+    isFull && colIndex in widths && widths.every(isWidth),
+    'Expected a column of the table and a width for each of them.'
+  );
+  const stored = readStoredTableWidths(table);
+  const sized = widths.map((width, i) => ({ colIndex: i, width }));
+  const [own, next, ...after] = sized.slice(colIndex);
+  // The page can show other widths than the stored ones, and keeps them.
+  const others = target.widths
+    ? [...sized.slice(0, colIndex), ...after].filter(
+        ({ colIndex: i, width }) => stored?.[i] !== width
+      )
+    : [];
+  const least = Math.min(min - own.width, 0);
+  const most = next ? Math.max(0, next.width - min) : Infinity;
+  return (delta) => {
+    checkDelta(delta);
+    const move = Math.max(least, Math.min(delta, most));
+    const sizedOwn = { colIndex, width: own.width + move };
+    const beside = next ? [{ ...next, width: next.width - move }] : [];
+    return { columns: [sizedOwn, ...beside, ...others] };
+  };
 }

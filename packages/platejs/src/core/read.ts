@@ -15,6 +15,7 @@ import {
   type EditorState,
   type ElementNode,
   isElementNode,
+  type Json,
   type NodeJSON,
   type NodeKey,
   type Point,
@@ -394,6 +395,49 @@ export function* runsIn(
     }
   }
 }
+/**
+ * The runs of text in some ranges, with the value of one mark and whether each can have it. The inline elements around
+ * a text have a say, and so has its block.
+ */
+export function inkIn(
+  state: EditorState,
+  name: string,
+  ranges: readonly Span[]
+): Array<{
+  from: number;
+  to: number;
+  root: string | undefined;
+  old: Json | undefined;
+  isAllowed: boolean;
+}> {
+  const runs: ReturnType<typeof inkIn> = [];
+  for (const range of ranges) {
+    const { from, to, root } = ends(range);
+    const visit = (node: NodeJSON, at: number, isAllowed: boolean): number => {
+      const end = at + widthOf(state, node);
+      const low = Math.max(from, at);
+      const high = Math.min(to, end);
+      if (low >= high) return end;
+      if (!isElementNode(node)) {
+        const old = marksOf(node)[name];
+        runs.push({ from: low, to: high, root, old, isAllowed });
+      } else if (!state.schema.nodes[node.type]?.void) {
+        const isOwn =
+          (isAllowed || !isInline(state, node)) &&
+          allowsMark(state, node.type, name);
+        let next = at + 1;
+        for (const child of node.children) next = visit(child, next, isOwn);
+      }
+      return end;
+    };
+    for (const { node, pos } of state.doc.blocks(range)) visit(node, pos, true);
+  }
+  return runs;
+}
+/** Whether all of these runs that can have the mark have it, and at least one does. */
+export const isInked = (runs: ReturnType<typeof inkIn>): boolean =>
+  runs.some(({ old }) => old !== undefined) &&
+  runs.every(({ old, isAllowed }) => old !== undefined || !isAllowed);
 export const hasAny = (props: Props): boolean => Object.keys(props).length > 0;
 /** The marks that text typed at a point gets: those on its left, or on its right at the start of a block. */
 export function marksAt(state: EditorState, at: Point): Props {

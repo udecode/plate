@@ -9,7 +9,7 @@ import type {
   Span,
   Transaction,
 } from '../../model';
-import { elementAt, isTextblock, widthOf } from '../../model/slice';
+import { elementAt, isTextblock, widthOf, withoutIds } from '../../model/slice';
 import type { InputIntent } from '../../view/types';
 
 export const DEL = {
@@ -79,18 +79,11 @@ export function sameBlock(doc: Doc, range: Span) {
 function replace(tx: Transaction, range: Span, insert: Slice) {
   tx.step({ kind: 'replace', range, insert, fit: 'fit' });
 }
-function withoutIds(n: NodeJSON): NodeJSON {
-  if (!n.children) return n;
-  const { id: _id, children, ...rest } = n;
-  return { ...rest, children: children.map(withoutIds) };
-}
 /** Content to put in again. The blocks it was copied from can still be there, so it gets ids of its own. */
-export function fresh({ value, ...rest }: Slice): Slice {
-  return {
-    ...rest,
-    value: { ...value, children: value.children.map(withoutIds) },
-  };
-}
+export const fresh = (insert: Slice): Slice => ({
+  ...insert,
+  value: { ...insert.value, children: withoutIds(insert.value.children) },
+});
 
 function insertAt(tx: Transaction, range: Span, insert: Slice, enter = false) {
   const { anchor: a, focus: b } = ordered(range);

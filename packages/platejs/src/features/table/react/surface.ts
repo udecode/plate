@@ -18,10 +18,10 @@ import {
 import { type Editor, type NodeKey, setProps } from '../../../core';
 import { sameJson } from '../../../core/json';
 import type { Mounted } from '../../../dom';
+import { findSlot } from '../queries';
 import {
   bandAt,
   cutFor,
-  findCellSlotInGrid,
   readPositiveTableWidths,
   readStoredTableWidths,
   type TableAxis,
@@ -294,7 +294,7 @@ export function createTableSurface(editor: Editor, mounted: Mounted | null) {
     if (!target.closest(CHROME)) {
       const grid = openTableGrid(editor, table.key);
       const key = cellKeyOf(target);
-      const slot = grid && key && findCellSlotInGrid(grid, key);
+      const slot = grid && key && findSlot(grid, key);
       const laneOf = (
         axis: TableAxis,
         at: number,

@@ -171,6 +171,7 @@ export const platejsTaskPartitions = singletonPartitions([
   'root',
   'safety',
   'search',
+  'serialize',
   'spatial',
   'static',
   'sync',

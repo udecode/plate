@@ -160,6 +160,7 @@
     "../src/react/**/*",
     "../src/safety/**/*",
     "../src/search/**/*",
+    "../src/serialize/**/*",
     "../src/spatial/**/*",
     "../src/static/**/*",
     "../src/sync/**/*",

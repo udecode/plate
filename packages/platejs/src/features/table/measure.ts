@@ -1,113 +1,54 @@
 import type { Editor, NodeKey } from '../../core';
-import { resolveMountedDOMNode as resolveDOMNode } from '../../core/mounted';
-
-export function computeEqualTableColumnWidths(
-  columnCount: number,
-  targetWidth: number,
-  minColumnWidth = 1
-): number[] {
-  const minimum =
-    typeof minColumnWidth === 'number' &&
-    Number.isFinite(minColumnWidth) &&
-    minColumnWidth > 0
-      ? minColumnWidth
-      : 1;
-  const total = Math.max(
-    Math.round(targetWidth),
-    Math.ceil(minimum) * columnCount
-  );
-  const base = Math.floor(total / columnCount);
-  const remainder = total - base * columnCount;
-  return Array.from(
-    { length: columnCount },
-    (_, index) => base + (index < remainder ? 1 : 0)
-  );
-}
+import { resolveMountedDOMNode } from '../../core/mounted';
 
 /** Measures rendered column widths from a DOM table element (`colgroup` or content rows). */
 export function measureDomColumnWidths(
   tableEl: {
-    readonly getBoundingClientRect?: () => { readonly width: number };
-    readonly offsetWidth?: number;
-    readonly querySelectorAll?: (sel: string) => Iterable<unknown>;
+    readonly offsetWidth: number;
+    getBoundingClientRect(): { readonly width: number };
+    querySelectorAll(selector: string): Iterable<unknown>;
   },
   columnCount: number
 ): number[] | null {
-  if (columnCount <= 0 || !tableEl?.querySelectorAll) return null;
-  const tableRectW = tableEl.getBoundingClientRect?.().width ?? 0;
-  const tableOffsetW = tableEl.offsetWidth ?? 0;
-  const rawScaleX =
-    tableOffsetW > 0 && Math.abs(tableRectW - tableOffsetW) > 0.5
-      ? tableRectW / tableOffsetW
-      : 1;
-  const scaleX = Number.isFinite(rawScaleX) && rawScaleX > 0.05 ? rawScaleX : 1;
+  if (columnCount <= 0 || !tableEl) return null;
+  const { offsetWidth } = tableEl;
+  const drawn = tableEl.getBoundingClientRect().width;
+  const ratio = offsetWidth > 0 ? drawn / offsetWidth : 1;
+  const isScaled = Math.abs(drawn - offsetWidth) > 0.5 && ratio > 0.05;
+  const widthOf = (el: Element) =>
+    el.getBoundingClientRect().width / (isScaled ? ratio : 1);
 
-  const cols = Array.from(
-    tableEl.querySelectorAll(':scope > colgroup > col')
-  ) as Array<{
-    readonly getBoundingClientRect?: () => { readonly width: number };
-    readonly style?: { readonly width?: string };
-  }>;
-  if (cols.length >= columnCount) {
-    const widths: number[] = [];
-    let valid = true;
-    for (let i = 0; i < columnCount; i += 1) {
-      const rectW = (cols[i]?.getBoundingClientRect?.().width ?? 0) / scaleX;
-      const styleW = Number.parseFloat(cols[i]?.style?.width ?? '');
-      const w =
-        rectW > 0 ? rectW : Number.isFinite(styleW) && styleW > 0 ? styleW : 0;
-      if (w <= 0) {
-        valid = false;
-        break;
-      }
-      widths.push(w);
-    }
-    if (valid) return widths;
-  }
-
-  const rows = Array.from(tableEl.querySelectorAll('tr')) as Array<{
-    readonly cells?: Iterable<{
-      readonly colSpan?: number;
-      readonly getBoundingClientRect?: () => { readonly width: number };
-    }>;
-  }>;
-  for (const row of rows) {
-    const cells = row.cells ? Array.from(row.cells) : [];
-    if (
-      cells.length === columnCount &&
-      cells.every((c) => (c.colSpan || 1) === 1)
-    ) {
-      const widths = cells.map(
-        (c) => (c.getBoundingClientRect?.().width ?? 0) / scaleX
-      );
-      if (widths.every((w) => w > 0)) return widths;
+  const find = <T>(selector: string) =>
+    [...tableEl.querySelectorAll(selector)] as T[];
+  const columns = find<HTMLTableColElement>(':scope > colgroup > col');
+  const rows = find<HTMLTableRowElement>('tr');
+  const isPlain = (row: HTMLTableRowElement) =>
+    [...row.cells].every(({ colSpan }) => !(colSpan > 1));
+  /** The widths that each source gives, the best one first. */
+  function* sources(): Generator<number[]> {
+    yield columns
+      .slice(0, columnCount)
+      .map((col) => widthOf(col) || Number.parseFloat(col.style.width));
+    for (const row of [...rows.filter(isPlain), ...rows]) {
+      yield [...row.cells].flatMap((cell) => {
+        const length = Math.max(1, cell.colSpan || 1);
+        return Array.from({ length }, () => widthOf(cell) / length);
+      });
     }
   }
-  for (const row of rows) {
-    const cells = row.cells ? Array.from(row.cells) : [];
-    const widths: number[] = [];
-    for (const cell of cells) {
-      const span = Math.max(1, cell.colSpan || 1);
-      const w = (cell.getBoundingClientRect?.().width ?? 0) / scaleX / span;
-      for (let s = 0; s < span; s += 1) widths.push(w);
-    }
-    if (widths.length === columnCount && widths.every((w) => w > 0)) {
-      return widths;
-    }
+  for (const widths of sources()) {
+    const isFull = widths.length === columnCount;
+    if (isFull && widths.every((width) => width > 0)) return widths;
   }
   return null;
 }
-
-export function measureDomTableWidthsFromEditor(
+/** The widths that the columns of a table have on the page, or null when it is not there. */
+export function measureTableWidths(
   editor: Editor,
-  tableKey: NodeKey,
+  key: NodeKey,
   columnCount: number
 ): number[] | null {
-  if (columnCount <= 0) return null;
-  const raw = resolveDOMNode(editor, tableKey);
-  if (!raw || typeof raw !== 'object') return null;
-  const tableEl =
-    raw.tagName.toUpperCase() === 'TABLE' ? raw : raw.querySelector('table');
-  if (!tableEl) return null;
-  return measureDomColumnWidths(tableEl, columnCount);
+  const el = resolveMountedDOMNode(editor, key) as HTMLTableElement | null;
+  const table = el?.localName === 'table' ? el : el?.querySelector('table');
+  return table ? measureDomColumnWidths(table, columnCount) : null;
 }

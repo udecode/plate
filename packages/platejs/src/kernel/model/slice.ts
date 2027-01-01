@@ -10,6 +10,13 @@ import {
 
 export { isLazyChildrenGetter } from './types';
 
+/** Copies nodes without their ids, so that they get some of their own. */
+export const withoutIds = (nodes: readonly NodeJSON[]): NodeJSON[] =>
+  nodes.map((node) => {
+    if (!node.children) return node;
+    const { children, id: _, ...rest } = node;
+    return { ...rest, children: withoutIds(children) };
+  });
 /** An element and where it is now. */
 export interface Block {
   readonly key: NodeKey;

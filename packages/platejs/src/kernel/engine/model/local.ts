@@ -10,8 +10,7 @@ import {
   elementsIn,
   frameAt,
   isName,
-  isOpen,
-  isClose,
+  isShell,
   isTextPiece,
   piecesSize,
   rootOf,
@@ -25,6 +24,7 @@ import {
   changedRanges,
   inOrder,
   mapEdits,
+  withAttrs,
 } from './edit';
 import { neededEdits } from './fit';
 import { must } from './loom-helpers';
@@ -41,11 +41,11 @@ import type { LocalChange } from './session';
 import type { Step } from './state';
 import {
   type ElementJSON,
+  type TextJSON,
   type Tree,
   adopt,
   childBy,
   isText,
-  sizeOf,
   toArray,
   treeOf,
 } from './tree';
@@ -74,7 +74,7 @@ export class ByWriter {
     }
   }
   /** Those that have something of a run. */
-  *in({ writer, at, size }: Pick<Segment, 'writer' | 'at' | 'size'>) {
+  in({ writer, at, size }: Pick<Segment, 'writer' | 'at' | 'size'>) {
     const list = this.#lists.get(writer) ?? [];
     let [low, high] = [0, list.length];
     while (low < high) {
@@ -83,11 +83,8 @@ export class ByWriter {
       if (part.at + part.size > at) high = middle;
       else low = middle + 1;
     }
-    for (; low < list.length; low += 1) {
-      const entry = must(list[low]);
-      if (entry[1].at >= at + size) return;
-      yield entry;
-    }
+    while (high < list.length && must(list[high])[1].at < at + size) high += 1;
+    return list.slice(low, high);
   }
 }
 
@@ -151,14 +148,14 @@ class Runs implements LocalRuns {
     }
     return out;
   }
-  *within([writer, at, size]: TokenRun): Generator<Place> {
+  within([writer, at, size]: TokenRun): Place[] {
     const { parts } = this;
     if (searched?.parts !== parts) {
       searched = { parts, index: new ByWriter(parts) };
     }
-    for (const [i, value] of searched.index.in({ writer, at, size })) {
-      yield { start: must(this.#starts[i]), value };
-    }
+    return searched.index
+      .in({ writer, at, size })
+      .map(([i, value]) => ({ start: must(this.#starts[i]), value }));
   }
   /** Takes deletions under one name as part of those under another. */
   renamed(from: string, to: string) {
@@ -415,32 +412,6 @@ export function local(schema: Schema, doc: Doc): Local {
 const holdsText = (schema: Schema, node: ElementJSON | null): boolean =>
   node ? schema.isTextblock(node) : schema.types.has('*');
 
-function marks(tree: Tree, draft: Draft, schema: Schema): Edit[] {
-  const { from, to, writes } = draft;
-  const left = frameAt(tree, from);
-  if (!holdsText(schema, left.node) || left.start !== frameAt(tree, to).start) {
-    refuse('invalid-point');
-  }
-  const edits: Edit[] = [];
-  let at = from;
-  for (const piece of sliceTree(tree, from, to)) {
-    if (isOpen(piece) || isClose(piece)) refuse('invalid-point');
-    const end = at + sizeOf(piece);
-    if (isText(piece)) {
-      const attrs: Record<string, unknown> = {};
-      for (const [key, write] of Object.entries(must(writes))) {
-        if (!schema.marks['*'] && !Object.hasOwn(schema.marks, key)) {
-          refuse('unknown-mark');
-        }
-        attrs[key] = foldWrites(piece[key], [write]);
-      }
-      edits.push({ from: at, to: end, attrs });
-    }
-    at = end;
-  }
-  return edits;
-}
-
 function draftOn(base: Local, id: string) {
   const [writer, clock] = partsOf(id);
   const { schema } = base;
@@ -475,6 +446,13 @@ function draftOn(base: Local, id: string) {
     }
     return run(writer, start, size);
   }
+  function put(root: string, tree: Tree, weave: LocalRuns) {
+    frame = {
+      ...frame,
+      lines: { ...frame.lines, [root]: { tree, weave } },
+      doc: { ...frame.doc, roots: withKey(frame.doc.roots, root, tree) },
+    };
+  }
   function apply(root: string, all: readonly Edit[]) {
     const edits = all.filter((e) => e.from < e.to || e.insert?.length);
     if (!edits.length) return;
@@ -492,11 +470,7 @@ function draftOn(base: Local, id: string) {
     }
     ranges.push(...changedRanges(edits));
     dirty.set(root, ranges);
-    frame = {
-      ...frame,
-      lines: { ...frame.lines, [root]: { tree: next, weave } },
-      doc: { ...frame.doc, roots: withKey(frame.doc.roots, root, next) },
-    };
+    put(root, next, weave);
   }
   function step(input: Step, root: string, fit: boolean) {
     repair ||= fit;
@@ -554,12 +528,41 @@ function draftOn(base: Local, id: string) {
       );
     } else if (Array.isArray(input)) {
       const tree = rootOf(doc, root);
+      const inked: Edit[] = [];
+      const checked: Array<readonly [from: number, to: number]> = [];
+      let isInked = false;
       const edits = (input as readonly Draft[]).flatMap((draft) => {
         const { from, to, attrs, insert, writes } = draft;
         if (to > tree.size || from > to) refuse('invalid-point');
         if (!isShallow([attrs, insert, writes])) refuse('bad-node');
-        if (writes) return marks(tree, draft, schema);
         const here = frameAt(tree, from);
+        if (writes) {
+          if (!holdsText(schema, here.node)) refuse('invalid-point');
+          const ink = (piece: Piece) => {
+            if (isShell(piece)) refuse('invalid-point');
+            if (!isTextPiece(piece)) return piece;
+            const text = piece as TextJSON;
+            const marks: Record<string, unknown> = {};
+            for (const [key, write] of Object.entries(writes)) {
+              if (!schema.marks['*'] && !Object.hasOwn(schema.marks, key)) {
+                refuse('unknown-mark');
+              }
+              marks[key] = foldWrites(text[key], [write]);
+            }
+            isInked = true;
+            return withAttrs(text, marks);
+          };
+          if (from < to) {
+            inked.push({ from, to, ink });
+            if (
+              !(schema.matchOf(here.node).loop & 1n) ||
+              (here.node !== null && schema.isGoverned(here.node.type))
+            ) {
+              checked.push([from, to]);
+            }
+          }
+          return [];
+        }
         if (attrs) {
           if (
             !Object.keys(attrs).every(isName) ||
@@ -592,6 +595,16 @@ function draftOn(base: Local, id: string) {
         }
         return [draft];
       });
+      const next = applyEdits(tree, inOrder(inked));
+      // Looping text grammars stay valid when marks split or join leaves; stricter ones still validate.
+      if (isInked) {
+        if (checked.length) {
+          const ranges = dirty.get(root) ?? [];
+          ranges.push(...checked);
+          dirty.set(root, ranges);
+        }
+        put(root, next, must(lines[root]).weave);
+      }
       apply(root, inOrder(edits));
     }
     return frame;
