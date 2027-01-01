@@ -34,17 +34,12 @@ export const testModuleEffects = {
   },
   'packages/platejs/src/docx/import/lib/numbering/importDocxNumbering.spec.ts':
     { reads: ['apps/www/src/__tests__/package-integration/docx/*.docx'] },
-  ...Object.fromEntries(
-    ['browser-parser', 'plugin'].map((module) => [
-      `packages/platejs/src/html/${module}.ts`,
-      {
-        runs: [
-          'packages/platejs/src/html/browser-platform.ts',
-          'packages/platejs/src/html/platform.ts',
-        ],
-      },
-    ])
-  ),
+  'packages/platejs/src/html/browser-parser.ts': {
+    runs: [
+      'packages/platejs/src/html/browser-platform.ts',
+      'packages/platejs/src/html/platform.ts',
+    ],
+  },
   'packages/platejs/src/html/index.ts': {
     runs: [
       'packages/platejs/src/html/browser-parser.ts',
@@ -53,6 +48,15 @@ export const testModuleEffects = {
   },
   'packages/platejs/src/html/__tests__/htmlBrowserBackend.spec.ts': {
     runs: ['packages/platejs/src/html/index.ts'],
+  },
+  'packages/platejs/src/html/__tests__/htmlWork.ts': {
+    runs: ['packages/platejs/src/html/__tests__/workProbe.ts'],
+  },
+  'packages/platejs/src/html/__tests__/officePaste.ts': {
+    reads: [
+      'packages/platejs/src/docx/html/docx-cleaner/__tests__/input/*.html',
+      'packages/platejs/src/html/__tests__/office-control.json',
+    ],
   },
   'packages/platejs/src/features/math/BaseEquationPlugin.spec.tsx': {
     reads: [

@@ -2768,7 +2768,12 @@
     "source-hash:test-inputs:html": {
       "cache": true,
       "dependsOn": [],
-      "inputs": ["$TURBO_ROOT$/packages/platejs/src/html/index.ts"],
+      "inputs": [
+        "$TURBO_ROOT$/packages/platejs/src/docx/html/docx-cleaner/__tests__/input/*.html",
+        "$TURBO_ROOT$/packages/platejs/src/html/__tests__/office-control.json",
+        "$TURBO_ROOT$/packages/platejs/src/html/__tests__/workProbe.ts",
+        "$TURBO_ROOT$/packages/platejs/src/html/index.ts"
+      ],
       "outputLogs": "errors-only",
       "outputs": []
     },
@@ -3989,7 +3994,8 @@
     "test:partition:html": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:html",
+        "source-hash:partition:comments",
+        "source-hash:partition:docx-paste",
         "source-hash:partition:labs-reference",
         "source-hash:partition:media",
         "source-hash:partition:root",

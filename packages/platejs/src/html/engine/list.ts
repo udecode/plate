@@ -1,4 +1,3 @@
-import type { ElementNode, NodeJSON as Descendant } from '../../core';
 import { words } from '../../core/render-values';
 
 export type ResolvedListLevel = Readonly<{
@@ -8,16 +7,6 @@ export type ResolvedListLevel = Readonly<{
   style?: string;
 }>;
 export type ResolvedListLevels = Readonly<Record<string, ResolvedListLevel>>;
-export type ListMarker = Readonly<{
-  cssStyle: string;
-  ordinal: number | undefined;
-  type: 'bulleted' | 'numbered' | 'task';
-}>;
-export type ListMarkerReader = (
-  nodes: readonly Descendant[],
-  node: ElementNode
-) => ListMarker | undefined;
-
 export const LIST_MARKER = 'html.list-marker';
 
 /*#__PURE__*/
@@ -28,27 +17,6 @@ export const NUMBERED_ONLY_LIST_STYLES = words(
 export const num = (v: unknown, fb = 0) => (typeof v === 'number' ? v : fb);
 export const isSafeListOrdinal = (v: unknown): v is number =>
   typeof v === 'number' && Number.isSafeInteger(v);
-
-export const listKind = (
-  el: ElementNode
-): 'bulleted' | 'numbered' | 'task' | null => {
-  if (
-    el.listType === 'bulleted' ||
-    el.listType === 'numbered' ||
-    el.listType === 'task'
-  ) {
-    return el.listType;
-  }
-  if (typeof el.listStyleType === 'string' && el.listStyleType) {
-    const t = el.listStyleType.toLowerCase();
-    return t === 'todo' || t === 'task'
-      ? 'task'
-      : /^(?:disc|circle|square|bulleted)$/.test(t)
-        ? 'bulleted'
-        : 'numbered';
-  }
-  return null;
-};
 
 export const resolveIndentOptions = (options: unknown) => {
   const rec =

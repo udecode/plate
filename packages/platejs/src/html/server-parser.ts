@@ -1,11 +1,12 @@
 import { decodeHtmlEntities, words } from '../core/render-values';
+import { DEFAULT_TEXT_PARSE_LIMITS } from '../interchange/conversion-laws';
 import { LightDocument, LightNode } from './engine/node';
 import {
   parseHtmlAttrs,
   RAW_SKIP_HTML_TAGS,
   scanHtmlTokens,
 } from './engine/write';
-import { createHtmlPlugin } from './plugin';
+import { clipboardPlugin } from './stream';
 import { HtmlLimitError, type HtmlTreeReader, sourceLocation } from './tree';
 import type { HtmlWarningDiagnostic } from './types';
 
@@ -323,8 +324,13 @@ function readFallbackTree(
     onText: (text) => {
       check();
       const target = inHead && open.length === 1 ? head : open.at(-1);
-      const isStyle = target?.localName === 'style';
-      target?.append(page.createTextNode(isStyle ? text : decodeText(text)));
+      const value = target?.localName === 'style' ? text : decodeText(text);
+      // HTML consumes the first line feed immediately after a pre start tag.
+      const data =
+        target?.localName === 'pre' && !target.firstChild
+          ? value.replace(/^\r?\n/, '')
+          : value;
+      if (data) target?.append(page.createTextNode(data));
     },
     skipRawTags,
   });
@@ -403,4 +409,11 @@ export const readTree: HtmlTreeReader = (
   };
 };
 
-export const createDefaultHtmlPlugin = () => createHtmlPlugin(readTree, true);
+export const createDefaultHtmlPlugin = () =>
+  clipboardPlugin(
+    (source) =>
+      readTree(source, 'slice', {
+        limits: DEFAULT_TEXT_PARSE_LIMITS,
+        recovery: false,
+      }).document.body
+  );

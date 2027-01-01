@@ -10,7 +10,6 @@ import {
   MATHML_ELEMENTS,
   MATHML_FIRST_CHILD_DRAWN,
   real,
-  realParsed,
   templateContent,
 } from './engine/dom';
 import type {
@@ -20,7 +19,6 @@ import type {
 } from './types';
 
 export type { HtmlUnsafeRemoval };
-export { decideHtmlUrl as decideSafeUrl } from '../interchange/url-policy';
 
 const paddingOf = (comment: Node): ChildNode | null => {
   const beside =
@@ -52,13 +50,7 @@ export const sanitizeHtmlDom = (
     trustedDom?: boolean | 'no-form';
   }> = {}
 ): void => {
-  const safe =
-    trustedDom === 'no-form'
-      ? <T extends Node>(n: T) => n
-      : trustedDom
-        ? realParsed
-        : real;
-  const safeStyles = new Set<string>();
+  const safe = trustedDom === 'no-form' ? <T extends Node>(n: T) => n : real;
   let path: number[] | null = null;
   const cleanChildren = (
     parent: Node,
@@ -113,16 +105,12 @@ export const sanitizeHtmlDom = (
   ): boolean => {
     const [isRoot, outer] = [raw === root, path];
     const space = el.namespaceURI;
-    const tag = space === HTML_NS ? el.localName : el.localName.toLowerCase();
-    const isMathTag =
-      place !== undefined || space === MATHML_NS
-        ? MATHML_ELEMENTS.has(tag)
-        : false;
-    const hasAttrs = el.hasAttributes();
+    const tag = el.localName.toLowerCase();
+    const isMathTag = MATHML_ELEMENTS.has(tag);
+    const names = el.getAttributeNames();
     const isHidden =
       isInHidden ||
-      (hasAttrs &&
-        el.getAttribute('aria-hidden')?.trim().toLowerCase() === 'true');
+      el.getAttribute('aria-hidden')?.trim().toLowerCase() === 'true';
     if (raw === base) {
       path = [];
     }
@@ -141,56 +129,44 @@ export const sanitizeHtmlDom = (
         return false;
       }
       el.replaceChildren();
-      if (hasAttrs) {
-        for (const n of el.getAttributeNames()) {
-          el.removeAttribute(n);
-        }
-      }
+      for (const name of names) el.removeAttribute(name);
       return true;
     }
     const enters =
       place === 'outside' && (space === MATHML_NS || tag === 'math');
     const isInMath = enters || place === 'inside' || place === 'hidden';
     let lostSrc = false;
-    if (hasAttrs) {
-      for (const name of el.getAttributeNames()) {
-        const val = el.getAttribute(name) ?? '';
-        if (name === 'style' && safeStyles.has(val)) {
-          continue;
-        }
-        const d = decideHtmlAttribute(
-          tag,
-          name,
-          val,
-          isInMath,
-          isMathTag,
-          allowUploadBlobs
-        );
-        if (!d) {
-          if (name === 'style') safeStyles.add(val);
-          continue;
-        }
-        if ('value' in d) {
-          el.setAttribute(name, d.value);
-          continue;
-        }
-        report(raw, d.removal, [...(path ?? [])]);
-        if (d.safeStyle) {
-          el.setAttribute(name, d.safeStyle);
-        } else {
-          el.removeAttribute(name);
-        }
-        lostSrc ||= name.toLowerCase() === 'src';
+    for (const name of names) {
+      const val = el.getAttribute(name) ?? '';
+      const d = decideHtmlAttribute(
+        tag,
+        name,
+        val,
+        isInMath,
+        isMathTag,
+        allowUploadBlobs
+      );
+      if (!d) continue;
+      if ('value' in d) {
+        el.setAttribute(name, d.value);
+        continue;
       }
-      if (lostSrc && !isRoot && (tag === 'img' || tag === 'iframe')) {
-        const alt = tag === 'img' ? el.getAttribute('alt') : null;
-        if (alt) {
-          el.replaceWith(real(el.ownerDocument).createTextNode(alt));
-        } else {
-          el.remove();
-        }
-        return Boolean(alt);
+      report(raw, d.removal, [...(path ?? [])]);
+      if (d.safeStyle) {
+        el.setAttribute(name, d.safeStyle);
+      } else {
+        el.removeAttribute(name);
       }
+      lostSrc ||= name.toLowerCase() === 'src';
+    }
+    if (lostSrc && !isRoot && (tag === 'img' || tag === 'iframe')) {
+      const alt = tag === 'img' ? el.getAttribute('alt') : null;
+      if (alt) {
+        el.replaceWith(real(el.ownerDocument).createTextNode(alt));
+      } else {
+        el.remove();
+      }
+      return Boolean(alt);
     }
     if (el.firstChild) {
       cleanChildren(
@@ -204,17 +180,13 @@ export const sanitizeHtmlDom = (
     if (content) {
       cleanChildren(safe(content), undefined, isHidden);
     }
-    if (hasAttrs && (tag === 'img' || tag === 'iframe')) {
+    if (tag === 'img' || tag === 'iframe') {
       el.removeAttribute('name');
     }
     if (tag === 'form' && space === HTML_NS && !isRoot) {
       const box = real(el.ownerDocument).createElement('div');
-      for (const name of el.getAttributeNames()) {
-        const v = el.getAttribute(name);
-        if (v !== null && /^[\w:.-]+$/.test(name)) {
-          box.setAttribute(name, v);
-        }
-      }
+      const style = el.getAttribute('style');
+      if (style) box.setAttribute('style', style);
       while (el.firstChild) {
         box.append(el.firstChild);
       }

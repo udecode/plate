@@ -4,33 +4,34 @@ import {
   safeUrl,
   type TextNode,
 } from '../../core';
-import { words } from '../../core/render-values';
+import { hasAsciiControl, words } from '../../core/render-values';
 
 export function isSafeObjectKey(key: string): boolean {
   return key !== '__proto__' && key !== 'constructor' && key !== 'prototype';
 }
 
-/*#__PURE__*/
-export const VOID_TAGS: ReadonlySet<string> = words(
-  'area base br col embed hr img input link meta param source track wbr'
-);
+export const VOID_TAGS: ReadonlySet<string> =
+  /*#__PURE__*/
+  words('area base br col embed hr img input link meta param source track wbr');
 
-/*#__PURE__*/
-export const SAFE_HTML_TAGS: ReadonlySet<string> = words(
-  'a abbr address article aside audio b bdi bdo blockquote br caption cite code col colgroup data dd del details dfn div dl dt em figcaption figure footer h1 h2 h3 h4 h5 h6 header hgroup hr i img input ins kbd label li main mark meter nav ol optgroup option output p picture pre progress q rp rt ruby s samp section small source span strong sub summary sup table tbody td tfoot th thead time tr track u ul var video wbr'
-);
+export const SAFE_HTML_TAGS: ReadonlySet<string> =
+  /*#__PURE__*/
+  words(
+    'a abbr address article aside audio b bdi bdo blockquote br caption cite code col colgroup data dd del details dfn div dl dt em figcaption figure footer h1 h2 h3 h4 h5 h6 header hgroup hr i img input ins kbd label li main mark meter nav ol optgroup option output p picture pre progress q rp rt ruby s samp section small source span strong sub summary sup table tbody td tfoot th thead time tr track u ul var video wbr'
+  );
 
-/*#__PURE__*/
-export const INLINE_CONTENT_TAGS: ReadonlySet<string> = words(
-  'a abbr b bdi bdo br cite code data del dfn em i img ins kbd label mark q rp rt ruby s samp small span strong sub sup time u var wbr'
-);
+export const INLINE_CONTENT_TAGS: ReadonlySet<string> =
+  /*#__PURE__*/
+  words(
+    'a abbr b bdi bdo br cite code data del dfn em i img ins kbd label mark q rp rt ruby s samp small span strong sub sup time u var wbr'
+  );
 
-/*#__PURE__*/
-export const BLOCK_PHRASING_TAGS: ReadonlySet<string> = words(
-  'h1 h2 h3 h4 h5 h6 p pre summary'
-);
+export const BLOCK_PHRASING_TAGS: ReadonlySet<string> =
+  /*#__PURE__*/
+  words('h1 h2 h3 h4 h5 h6 p pre summary');
 
 export const LEAF_MARK_TAGS: ReadonlyArray<readonly [string, string]> = [
+  ['kbd', 'kbd'],
   ['bold', 'strong'],
   ['italic', 'em'],
   ['underline', 'u'],
@@ -49,28 +50,13 @@ const DATA_IMAGE_RE =
 const UNSAFE_CSS_RE =
   /(?:url\s*\(|image-set\s*\(|expression\s*\(|@import\b|javascript:|vbscript:|behavior\s*:|-moz-binding\s*:|<!--|-->|<\s*\/?\s*style\b)/i;
 
-const hasUnsafeCssControl = (value: string): boolean => {
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i);
-    if (
-      (code >= 0x00 && code <= 0x08) ||
-      code === 0x0b ||
-      code === 0x0c ||
-      (code >= 0x0e && code <= 0x1f) ||
-      code === 0x7f
-    ) {
-      return true;
-    }
-  }
-  return false;
-};
-
 export const SAFE_ATTR_NAME_RE = /^[a-z_][\w:.-]*$/i;
 
-/*#__PURE__*/
-export const URL_ATTRS: ReadonlySet<string> = words(
-  'action background cite data formaction href poster src srcset xlink:href'
-);
+export const URL_ATTRS: ReadonlySet<string> =
+  /*#__PURE__*/
+  words(
+    'action background cite data formaction href poster src srcset xlink:href'
+  );
 
 export function sanitizeSrcset(value: string): string | null {
   return sanitizeUrlAttrValue('srcset', value);
@@ -184,11 +170,13 @@ export function sanitizeUrlAttrValue(
 
 export function isUnsafeCssValue(value: unknown): boolean {
   if (typeof value !== 'string') return true;
-  return hasUnsafeCssControl(value) || UNSAFE_CSS_RE.test(value);
+  return isUnsafeStyleAttr(value);
 }
 
 export function isUnsafeStyleAttr(style: string): boolean {
-  return hasUnsafeCssControl(style) || UNSAFE_CSS_RE.test(style);
+  return (
+    hasAsciiControl(style.replace(/[\t\n\r]/g, '')) || UNSAFE_CSS_RE.test(style)
+  );
 }
 
 export type SanitizedAttrTransform = (
@@ -278,4 +266,22 @@ export function resolveSanitizedAttrs(
     className: classes.join(' '),
     style: styles.length > 0 ? `${styles.join('; ')};` : '',
   };
+}
+
+export function parseStyleDeclarations(
+  style: string | undefined
+): Record<string, string> {
+  const map: Record<string, string> = Object.create(null);
+  for (const decl of style ? style.split(';') : []) {
+    const c = decl.indexOf(':');
+    if (c <= 0) continue;
+    const [k, v] = [
+      decl.slice(0, c).trim().toLowerCase(),
+      decl.slice(c + 1).trim(),
+    ];
+    if (k && v && !isUnsafeStyleAttr(`${k}: ${v}`)) {
+      map[k] = v.replace(/!important$/i, '').trimEnd();
+    }
+  }
+  return map;
 }

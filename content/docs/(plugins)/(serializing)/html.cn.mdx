@@ -161,10 +161,9 @@ revision 时使用 DOCX review export。参阅
 
 ## 定义 HTML mapping
 
-Feature mapping 声明在拥有 node 或 mark 的 plugin 上。constructor 的 `formats`
-callback 只接收 `defineFormats` 与静态 schema binding。运行时 mapping callback
-接收冻结的 operation state、registry/schema view 与 HTML 专用 `report`，不会接收
-live editor 或 store。
+在拥有 node 或 mark 的 plugin 的 `build()` 中使用 `htmlRule`（`formatFacet`）
+声明 feature mapping。运行时 mapping callback 接收冻结的 operation state、
+registry/schema view 与 HTML 专用 `report`，不会接收 live editor 或 store。
 
 ```ts
 import { definePlugin, schemaContribution } from 'platejs';
@@ -187,57 +186,39 @@ const NotePlugin = definePlugin({
 
 - `match` 选择 source 元素，`priority` 决定重叠规则的顺序（数值越高越先运行）。
   `decode` 返回该元素的 property，也可以返回 `children`；返回 `undefined` 表示
-  放弃该元素，由下一个 mapping 处理。
+  放弃该元素，由下一个 mapping 处理；返回 `null` 会省略该元素。
 - `encode` 返回 node spec：`tag`、`attributes`、`style` 与 `children`，其中
   `content` 表示 node 的 children 所在位置。返回 `null` 会省略该元素。仅用于解析
   的规则可设置 `decodeOnly: true` 并省略 `encode`。
 - `preserve(...keys)` 声明返回的输出承载了 mapping target 的这些 property。只有
   `encode` 返回输出时声明才生效。读取 property 不算声明。
-- `decode` 接收 `preserve(...names)` 与 `preserve(targetElement, ...names)`，
-  声明解码结果承载了 `element` 或指定后代元素上的这些 attribute，例如
-  `preserve('data-editor-html-indent')` 或 `preserve(img, 'width', 'height')`。
-  声明只作用于对应元素，且只有在 `decode` 返回被采纳的结果时才生效。
-- 只负责一个 mark 或 element property 的 mapping 接收 `value`，返回 wrapper（例如
-  `{ tag: 'strong' }`）或 patch（例如 `{ style: { textAlign: value } }`）。写出该值
-  的输出即表示了它；返回 `null` 表示不表示该值。负责多个 property 的 mapping 接收
-  `values`，并通过 `preserve` 声明。
-- 同时代表一个 block 的 element property mapping 设置 `createsElement: true`，list
-  即是如此。匹配元素的子节点在空白折叠与 mark 继承之后按 block 容器上下文解码。
-  裸前置行内内容会成为该 plugin 的主 target（若主 target 缺少必填属性则回退为
-  schema 默认 block），后续行内片段则成为 schema 默认 block；当首个 block 允许
-  这些解码出的 property 时，它们直接附加到该 block 上。可选的
-  `continuation({ ...context, block, properties })` 回调返回要合并到每个非嵌套
-  后续 block 上的 property（仅在 schema 允许该 property 时生效，返回时会覆盖该
-  block 原有值）；匹配元素上解码出的非自有 property 会继承到允许它们且尚未自行
-  设置的后续 block 上。可选的 `unwrap({ ...context, block, properties })` 回调
-  返回当外层容器无法包裹非文本 block 时要在该 block 上保留的已解码 `properties`
-  子集（省略 `unwrap` 时全部保留，返回 `undefined` 时全部丢弃）。若首个 block 无法携带解码出的 property，
-  文本 block 会替换为携带其子节点的主 target 并报告 `html-unsupported-content`
-  （`kind: 'element'`、`action: 'replaced'`、`impact: 'lossy'`，`source.tag`
-  指向被替换的子元素）；非文本 block 则保持展开并在匹配元素上报告
-  `html-unsupported-content`（`kind: 'element'`、`action: 'unwrapped'`、
-  `impact: 'lossy'`）。两种损失都遵循 `lossPolicy`。编码时，输出会替代主 target
-  的元素，并包裹 plugin 其他 target 的 HTML，因此 list 中的图片、标题或代码块会
-  序列化在其 `<li>` 内，解析后仍保留 list property。
+- `decode` 接收 `preserve(...names)` 声明从 `element` 读取的 attribute，例如
+  `preserve('data-editor-html-indent')`。声明只有在 `decode` 返回结果时才生效。
+- 只负责一个 mark 的 mapping 接收 `value`，返回 wrapper（例如 `{ tag: 'strong' }`）
+  或 patch（例如 `{ style: { color: value } }`），Plate 会将其写在 `<span>` 上。
+- 只负责一个 element property 的 mapping 接收 `value`，返回该元素自身 tag 的 patch
+  （例如 `{ style: { textAlign: value } }`）。若 plugin 声明了多个 property，patch
+  也可携带其他 property，并用 `preserve` 声明。
+- 写出该值的输出即表示了它；返回 `null` 表示不表示该值。
 
 序列化会把没有任何 mapping 表示的 content property 报告为
 `html-unsupported-content`，带 `kind: 'attribute'` 与 `model.property`。该损失在
 任何策略下都是 warning。只有在没有损失时，复制才会写入 `text/html`；因此漏掉声明的
 mapping 会让复制内容只保留纯文本。
 
-当前 plugin 自己的 mapping 使用 `defineFormats(map)`；foreign target 使用
-`defineFormats(TargetPlugin, map)`。Target plugin 缺失或被禁用的 foreign
-mapping 没有可映射的内容，会被跳过。语义 key 是 `html`，MIME negotiation 不属于
-这张 map。
+在 `definePlugin({ build })` 中使用 `platejs` 的 `htmlRule(key, codec, isMark?)`
+注册 HTML 编解码规则。MIME 类型协商由剪贴板格式处理。
 
-需要拥有完整 `text/html` browser payload 时，通过 `dataTransferFormats` 注册
-`DataTransferFormat`。该 owner 可以检查并准备完整 payload，然后返回
-`decodeHtmlDataTransfer({ ...context, data: prepared })`（按内置 HTML format 的
-方式解码并报告）。当 `context.mimeType` 为 `'text/html'` 且 `prepared` 超过
-5 MiB 并与非空 snapshot `'text/html'` 不同时，5 MiB 字节上限作用于原始 transfer
-HTML，node 与 depth 上限仍作用于 `prepared`。准备后的 payload 中没有可插入内容
-时，它返回空 slice。返回该 slice 即认领 paste，返回 `null` 则让下一个 format 尝
-试。参阅 [Clipboard](/cn/docs/clipboard#自定义-datatransfer-format)。
+从 Word、Excel、Google 文档、Google 表格或 Notion 粘贴时，请在编辑器中添加
+`platejs/docx/paste` 的 `WordPastePlugin`。它依赖 `HtmlPlugin`。
+`DataTransferFormat.decode` 的可选第三个参数包含剪贴板上的所有格式，因此 HTML
+解码器也能读取 `text/rtf`。
+
+若要处理完整的 `text/html` 内容，请通过 `dataTransferFormats` 注册
+`DataTransferFormat`。检查并预处理内容后，调用
+`parseHtml(prepared, editor, { lossPolicy: 'allow', slice: true })`。
+返回结果中的 `slice` 即可接管粘贴，返回 `null` 则让下一个格式尝试。
+参阅 [Clipboard](/cn/docs/clipboard#自定义-datatransfer-format)。
 
 ### Content root
 
@@ -334,7 +315,7 @@ attribute 的自定义 decoder 用 `preserve` 声明它。
 | --- | --- | --- |
 | `parseHtml(source, editorOrOptions, options?)` | `platejs/html` | 解析完整 document，或传入 `{ slice: true }` 解析 slice（浏览器与 Node.js 通用）。 |
 | `serializeHtml(source, options?)` | `platejs/html` | 序列化 editor、document 或 node list（浏览器与 Node.js 通用）。 |
-| `decodeHtmlDataTransfer(context)` | `platejs/html` | 在 `DataTransferFormat` 中按已安装 HTML format 的方式解码 transfer payload。当 `context.mimeType` 为 `'text/html'` 且 `context.data` 大于 5 MiB 并与非空 snapshot `'text/html'` 不同时，5 MiB 字节上限作用于原始 transfer HTML，node 与 depth 上限仍作用于 `context.data`。HTML 解析失败，或它就是 transfer 自身的 `text/html` 且只重复 `text/plain` 时，返回 `null`。没有可插入内容时返回空 slice。 |
+| `HtmlPlugin` | `platejs/html` | 注册 HTML 剪贴板格式和编辑器转换接口。 |
 
 直接 parse 的 options 必须包含 `plugins`，并可包含 `schema`、`limits`、
 `lossPolicy` 与 `collapseWhitespace`。直接 serialize 的 options 必须包含

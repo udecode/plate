@@ -1,42 +1,54 @@
 import {
   blockOf,
   type EditorState,
-  isElementNode,
   isTextblock,
-  isTextNode,
+  type EditorSchema,
   type NodeJSON,
   type Slice,
 } from '../core';
 
-export const hasHtmlContent = (nodes: readonly NodeJSON[]): boolean =>
-  nodes.some((n) =>
-    isTextNode(n)
-      ? n.text.length > 0
-      : n.type !== 'paragraph' || hasHtmlContent(n.children)
-  );
-
-export const adjustHtmlSlice = (
-  slice: Slice,
+export function htmlSlice(
   nodes: readonly NodeJSON[],
-  inlineOnly: boolean,
-  state: EditorState
-): Slice => {
-  const first = !inlineOnly && nodes.length === 1 ? nodes[0] : undefined;
-  const nodeSpec =
-    first && isElementNode(first) ? state.schema.nodes[first.type] : undefined;
-  const target = blockOf(state);
-  if (
-    first &&
-    isElementNode(first) &&
-    isTextblock(state, first.type) &&
-    !nodeSpec?.isolating &&
-    !nodeSpec?.void &&
-    nodeSpec?.allowMarks?.length !== 0 &&
-    !('listType' in first) &&
-    target &&
-    target.start < target.end
-  ) {
-    return { ...slice, openEnd: 1, openStart: 1 };
+  state: EditorState,
+  roots: Record<string, NodeJSON[]>,
+  schema: EditorSchema,
+  source: string
+): Slice | null {
+  let content = false;
+  function fit(items: readonly NodeJSON[]): NodeJSON[] {
+    return items.map((n) => {
+      content ||= n.type ? n.type !== 'paragraph' : !!n.text;
+      const bad = schema.invalid(schema, n);
+      if (!n.type && !bad.length) return n;
+      const next = n.type ? { ...n, children: fit(n.children) } : { ...n };
+      for (const k of bad) delete next[k];
+      return next;
+    });
   }
-  return slice;
-};
+  const children = fit(nodes);
+  if (!content && !/<br\b/i.test(source)) return null;
+  for (const [key, items] of Object.entries(roots)) roots[key] = fit(items);
+  const first = children.length === 1 ? children[0] : undefined;
+  const type = first?.type;
+  const spec = type && state.schema.nodes[type];
+  let open = 0;
+  if (
+    type &&
+    spec &&
+    !spec.isolating &&
+    spec.allowMarks?.length !== 0 &&
+    !first.listType &&
+    isTextblock(state, type)
+  ) {
+    const target = blockOf(state);
+    if (target && target.start < target.end) open = 1;
+  }
+  return {
+    value: {
+      children: Object.freeze(children),
+      ...(Object.keys(roots).length && { roots }),
+    },
+    openStart: open,
+    openEnd: open,
+  };
+}
