@@ -1,5 +1,11 @@
 # @platejs/cli
 
+## 54.0.0-beta.205
+
+### Patch Changes
+
+- [`baeea7c`](https://github.com/udecode/plate/commit/baeea7c5c567e238cc3a046fc4d32a062db3acd6) by [@zbeyens](https://github.com/zbeyens) – Fix the `v53-to-v54` codemod messages for `getTableGridAbove` and `TableProvider`, which named functions that `platejs` does not export
+
 ## 54.0.0-beta.204
 
 ## 54.0.0-beta.203
