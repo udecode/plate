@@ -1,5 +1,93 @@
 # platejs
 
+## 54.0.0-beta.205
+
+### Patch Changes
+
+- [`74f36c1`](https://github.com/udecode/plate/commit/74f36c106a25cf02da959e609e790326eb041670) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Compute the formulas of `platejs/labs/workspace/supertags` in exact decimals: `0.1 + 0.2` is `0.3`, `round(1.005, 2)` is `1.01`, and `round(-2.5, 0)` is `-3`, because ties round away from zero. `formatted` keeps every digit. `value` and the numbers of supertag front matter stay JavaScript numbers, which round whole numbers above 2^53
+  - Allow deeper parentheses and function calls in supertag formulas, join text with `+`, and count numeric text and `true` as numbers in function arguments, so `sum(4, "2", true)` is `7`. An aggregate over a supertag, such as `sum(#deal.amount)`, still adds only the values that are numbers
+  - Return `#BUDGET!` from record formulas, and `limit-exceeded` from supertag formulas, when a result reaches 10^26
+  - Refuse XLSX export with `tableio-budget-exceeded` when a relational workspace is over budget or any evaluated cell holds `#BUDGET!`, while keeping single-cell decimal overflows local so other portal rows stay visible
+  - Read folded `>` text, lists over several lines and nested lists in the front matter of `platejs/database/records`, and keep an indented `---` or `...` as a part of its text
+  - Keep `#deal` as text in the front matter of `platejs/database/records` wherever a value or a list item starts with it
+  - Stop counting a front matter map such as `{kind: decimal, value: "12"}` as a number in `platejs/database/records`
+  - Read supertag front matter and `.base` views as YAML 1.2, with trailing comments and with `|` and `>` text
+
+    **Migration:** Put a space after each colon, and put quotes around digits that are text:
+
+    ```yaml
+    tags: [#deal]
+    amount: 12 # net
+    code: "007"
+    ```
+
+  - Refuse supertag front matter that puts several tags in one text, such as `tags: task, #deal` or `tags: task, deal`, so that the restricted fields of a tag cannot show. `platejs/database/records` still reads such a text as a plain property, without any tag
+
+    **Migration:** Write the tags as a list:
+
+    ```yaml
+    tags: [task, deal]
+    ```
+
+  - Keep every column of a CSV or XLSX file when a repeated header gets the name of another one: `Price,Price,Price (2)` is read as `Price`, `Price (3)` and `Price (2)`
+  - Keep the non-public fields of an invalid supertag schema out of search text
+  - Stop a chain of row automations with `rule-cycle-detected` as soon as a rule comes back, also through another row
+  - Keep `lastEditedBy` when a system actor answers an update request
+
+- [`294718f`](https://github.com/udecode/plate/commit/294718f2e442cf89a9137ab81e293e69ea896ed4) by [@zbeyens](https://github.com/zbeyens) – Fix HTML element decoding when another plugin declares an element property with the same name as a node type
+
+- [`2d3b990`](https://github.com/udecode/plate/commit/2d3b990d44062044fef290173326e24fad7e2bc2) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `serializeJson` to `platejs/serialize`. It returns the same text as `JSON.stringify(valueOf(editor))` and keeps the text of unchanged parts of the document, so an autosave after a small edit costs less. Pass `'children'` for the children only:
+
+    ```ts
+    import { serializeJson } from 'platejs/serialize';
+
+    const body = serializeJson(editor);
+    ```
+
+  - Speed up marks over many blocks, undo and redo of them, edits of columns in large, merged and uneven tables, and `valueOf` after an edit in a long document.
+  - Draw every column of a table with stored widths in the default renderer, also when the first row is short, a cell has a lowercase `colspan`, or `columnWidths` has missing or invalid entries. Such a table now scrolls sideways when it is wider than its container.
+  - Give each table row a stacking context, so a large table takes less time to paint. A row that you make sticky yourself needs a `z-index`, and a popup inside a cell shows over the rows below it while its row has the pointer or the focus. Put other popups in a portal.
+  - Fix the sticky header of registry tables, which scrolled away with the rows.
+  - Fix `tableDuplicateRow`, `tableMoveColumn` and `tableRemoveRow` in a table that has another table in its last cell.
+  - Fix `tableRemoveRow` losing a merged cell that reaches below the removed row.
+  - Fix pasting cells into a table with a span that reaches past its edge.
+  - Fix `tableResize` with `rowIndex`, which did nothing.
+  - Fix `tableSplit` leaving holes when it divides a merged cell, and refuse it with `'locked'` in a locked row.
+  - Return `false` from `tableMoveRow` and `tableMoveColumn` when a merged cell holds the row or column in place, and from `tableCanSortColumn` for a column that does not exist.
+  - Remove `cellNode`, `cellPhysCols`, `cellRectOf`, `expandCellPair`, `forEachCellInRect`, `ordinalAtPhysical`, `rowStartOrds` and the static `compute` from `TableMap`. **Migration:** Use `TableMap.get` in place of `TableMap.compute`, and read cells from the grid:
+    ```ts
+    const grid = openTableGrid(editor, tableKey);
+    const cell = grid?.cell(row, column);
+    ```
+
+- [`baeea7c`](https://github.com/udecode/plate/commit/baeea7c5c567e238cc3a046fc4d32a062db3acd6) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Replace the table hooks of `platejs/table/react` with `useTableSurface()`, which takes no arguments and gives the handles, insert buttons, resizing and menus of one table at a time. Remove `useTableControls`, `useTableResize`, `useTableActiveOverlay`, `useTableSplitCell`, `useTableToolbarDismissal`, `useHasTables`, `schedulePassiveTableSync`, the `useSurface*` hooks and their types **Migration:** Reinstall `@plate/table` and `@plate/table-toolbar-button`. In controls of your own, spread the props for each axis and place them with the styles:
+
+    ```tsx
+    const { controls, resize } = useTableSurface();
+
+    return (
+      <div {...controls.column.resize} style={resize.column ?? undefined} />
+    );
+    ```
+
+  - Pass the table and the number of selected cells to `useTableFloatingToolbar(table, cellCount)`, which also dismisses the toolbar
+  - Resize columns without a render or an edit until the pointer lets go, as one undo step
+  - Fix the drag of rows and columns in a table with merged cells, which did nothing or moved another column. Rows and columns that a merged cell holds together now move as one
+  - Fix the copy of some cells of a table, which put the whole table on the clipboard
+  - Move the header rows into the `<thead>` when you turn on "Repeat header on pages" in an open document
+  - Fix cut and paste in a read-only `PlateView`, which changed the selected cells of an editable view of the same document
+  - Fix the first resize of a table with only some column widths, which replaced the widths it had
+  - Fix the line of a column resize in a table with `layout: 'wide'`, which was away from the pointer
+  - Hide the handles and insert buttons of rows and columns that `LockPlugin` keeps from that edit, and all controls in a preview of suggested changes
+
+- [`2947859`](https://github.com/udecode/plate/commit/2947859c3f077975b218a280b99aa7404a456e74) by [@zbeyens](https://github.com/zbeyens) – Fix typing in a paragraph with no-break spaces, which replaced the text up to the next one and moved the caret there
+
 ## 54.0.0-beta.204
 
 ### Patch Changes
