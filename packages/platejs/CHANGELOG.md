@@ -1,5 +1,51 @@
 # platejs
 
+## 54.0.0-beta.211
+
+### Patch Changes
+
+- [`09cfd32`](https://github.com/udecode/plate/commit/09cfd32585e60b5c1f99f40b867483cdee702b1b) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Check only the changed elements in `MediaGuardPlugin`, so a document that came with a refused URL can be edited
+  - Write Markdown once for all the edits before the next queued microtask in an uncontrolled `useMarkdownSpanSession`. Its `onChange` runs in that microtask, or sooner when the hook renders, unmounts or gets `setMarkdown`. With `value`, `onChange` still runs inside each edit
+
+- [`e89601a`](https://github.com/udecode/plate/commit/e89601ae21c471263244198988c97f10e014a53d) by [@zbeyens](https://github.com/zbeyens) – Open and draw documents faster, and share page listeners between editors
+
+  - Draw top-level blocks as direct children of the editable element, and remove the `data-editor-chunk` wrappers around them. Nested blocks stay inside their parents.
+  - Remove `data-editor-node-key` from the elements that a view draws. Elements of React components keep it, and static HTML keeps it when editor attributes are enabled and a key resolves.
+  - In an editor with schema plugins, refuse a document whose element has a string or a number as its `children` with a clear error instead of a `TypeError`.
+  - Fix undo after blocks are replaced by blocks with the same ids. `doc.byId` finds each restored block again, and finds nothing once no block has the id.
+  - Keep pasted text that is part of a line inside its line in an editor that has only paragraphs and marks, where it became a paragraph of its own.
+  - Fix a virtual editor that leaves its spacers on the page after it unmounts.
+  - Fix line breaks that disappear when a second editor mounts in the same element.
+
+  **Migration:** Ask the view that shows an element instead of reading the attribute. An editor can have nested views, so match the nearest editor host:
+
+  ```ts
+  import { mountsOf } from 'platejs/dom';
+
+  const host = element.closest('[data-editor]');
+  const mounted = [...mountsOf(editor)].find((view) => view.host === host);
+  // The innermost node around the element, with the element that shows it.
+  const [key, block] = mounted?.closest(element) ?? [];
+  // The element that shows a node in this view.
+  const shown = key && mounted?.view.elementOf(key);
+  ```
+
+- [`2678cdb`](https://github.com/udecode/plate/commit/2678cdbe6ad375d21490dc479709aa7f90eb6996) by [@zbeyens](https://github.com/zbeyens) – Fix `useEditorSelector` snapshot caching when a selector lazily initializes `editor.state` during its first read
+
+- [`82df938`](https://github.com/udecode/plate/commit/82df938c02e89efcd6f16c71d1053ab15762674e) by [@zbeyens](https://github.com/zbeyens) – Remove `allBlocks` from `platejs` and `platejs/core`
+
+  **Migration:** Read only the range you need with `firstBlock`, `lastBlock`, `blocksIn(editor, range)`, or `visitBlocks(editor, range, fn)`. For an explicit whole-root read, pass `span(0, editor.doc.size(root), root)`.
+
+- [`09cfd32`](https://github.com/udecode/plate/commit/09cfd32585e60b5c1f99f40b867483cdee702b1b) by [@zbeyens](https://github.com/zbeyens) – Require a `Span` in `visitBlocks`, instead of a root name or `undefined`
+
+  **Migration:** Pass the range that changed. To visit a whole root, say so:
+
+  ```ts
+  visitBlocks(editor, span(0, editor.doc.size(root), root), fn);
+  ```
+
 ## 54.0.0-beta.210
 
 ### Patch Changes
