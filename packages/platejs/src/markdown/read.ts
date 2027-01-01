@@ -798,7 +798,7 @@ const rereadIndented = (
     end: Required<IrPoint>;
     start: Required<IrPoint>;
   }): IrNode[] => {
-    const isLast = isUnfinished && !source.slice(pos.end.offset).trim();
+    const isLast = isUnfinished && !T.trim(source.slice(pos.end.offset));
     const stop = isLast ? source.length : pos.end.offset;
     const prefix = pos.start.column - 1;
     const starts: number[] = [];
@@ -1033,7 +1033,7 @@ export const readTaggedMarkdown = (
   };
   const read = readPart(source, options);
   if (read.hasTags) {
-    const end = source.trimEnd().length;
+    const end = T.trimEnd(source).length;
     const markAtEnd = ({ children, data, position }: IrNode) => {
       const tag = (data as TagData | undefined)?.markdownTag;
       if (tag?.repair && (position?.end.offset ?? 0) >= end) tag.atEnd = true;

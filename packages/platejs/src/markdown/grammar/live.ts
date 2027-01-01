@@ -143,7 +143,7 @@ class LiveText implements I.InlineSink {
     let low = Math.max(this.head, old.lastIndexOf(' ', from - 1) + 1);
     let high = old.length;
 
-    if (this.isFragile) return false;
+    if (this.isFragile || this.labels.size) return false;
     for (const { close, from: start, kind, open, to: end } of spans) {
       const isAtom = !SPANS.has(kind);
 
