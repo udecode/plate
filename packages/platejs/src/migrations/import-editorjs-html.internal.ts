@@ -219,7 +219,7 @@ export const parseInlineHtml = (
           C.warnUnsafeRel(s, attrs.rel, `${path}.a.rel`, 'a');
           continue;
         }
-        C.diagnose(s, 'dropped-property', `${path}.a.${k}`, 'a');
+        C.dropProp(s, `${path}.a.${k}`, 'a');
       }
       if (!isVoid) {
         const ownHref = attrs.href ?? '';
@@ -244,14 +244,14 @@ export const parseInlineHtml = (
     const added: Fields = custom ? { ...custom } : {};
     if (!custom) {
       if (!applyStandardMark(added, tag)) {
-        C.diagnose(s, 'dropped-mark', path, tag);
+        C.dropMark(s, path, tag);
       } else {
         if (
           added.script &&
           prev?.marks.script &&
           prev.marks.script !== added.script
         ) {
-          C.diagnose(s, 'dropped-mark', path, tag);
+          C.dropMark(s, path, tag);
         }
         for (const k in attrs) {
           if (
@@ -261,7 +261,8 @@ export const parseInlineHtml = (
           ) {
             continue;
           }
-          C.diagnose(s, 'dropped-property', `${path}.${tag}.${k}`, tag);
+
+          C.dropProp(s, `${path}.${tag}.${k}`, tag);
         }
       }
     }

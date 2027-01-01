@@ -36,7 +36,7 @@ const fallbackSummaryType = (
   p: string,
   t: string
 ): 'heading' | 'paragraph' => {
-  C.diagnose(s, 'fallback-block', p, t);
+  C.fallback(s, p, t);
   const n = C.positive(lvl, true);
   return n !== undefined && n <= 6 ? 'heading' : 'paragraph';
 };
@@ -53,12 +53,14 @@ const finalizeChildren = (
   if ((schema && isSchemaVoid(schema, type)) || N.VOID_ELEMENT_RE.test(type)) {
     return [{ text: '' }];
   }
+
   if (type === 'codeBlock') return [{ text: C.plainText(children, s) }];
   if (BLOCK_CONTAINER_RE.test(type)) {
     return hasBlock
       ? N.splitBlockAndInlineRuns(s, children)
       : [N.paragraphNode(s, N.normalizeInlineChildren(s, children))];
   }
+
   if (type === 'details') {
     const lead = C.isElementNode(children[0]) && children[0].type === 'summary';
     const out: Descendant[] = [
@@ -87,6 +89,7 @@ const finalizeChildren = (
   if (type === 'tableRow') {
     return hasChildType(children, 'tableCell') ? [...children] : [];
   }
+
   if (type === 'table') {
     return hasChildType(children, 'tableRow')
       ? [...children]
@@ -98,6 +101,7 @@ const finalizeChildren = (
           },
         ];
   }
+
   return hasBlock ? [...children] : N.normalizeInlineChildren(s, children);
 };
 
@@ -185,9 +189,9 @@ const finalizeNodes = (
     if (type === 'mention' && C.nonEmpty(props.ref) === undefined) {
       const label = C.nonEmpty(props.label);
       if (label) {
-        C.diagnose(s, 'fallback-block', p, t);
+        C.fallback(s, p, t);
         out.push({ text: label });
-      } else C.diagnose(s, 'unsupported-node', p, t);
+      } else C.unsupported(s, p, t);
       continue;
     }
     if (urlRole && !validUrl) {
@@ -225,8 +229,8 @@ const finalizeNodes = (
     if (type === 'link' && hasBlock) {
       out.push(
         ...C.groupInlineRuns(
+          s,
           children,
-          (c) => !C.isBlockElement(c, s),
           (run) => {
             const norm = N.normalizeInlineChildren(s, run);
             return !C.plainText(norm, s) && !norm.some(C.isElementNode)
@@ -334,8 +338,7 @@ const readInput = (
         segs.pop();
       }
     } else {
-      for (const k in v as R) {
-        if (!Object.hasOwn(v, k)) continue;
+      for (const k of Object.keys(v)) {
         checkStr(k);
         segs.push(k);
         if (isSafeObjectKey(k)) scan((v as R)[k], d + 1);
@@ -354,7 +357,7 @@ const sanitizeLimit = (raw: unknown, fb: number) =>
     ? Math.floor(raw)
     : fb;
 
-type Walk = (
+export type Walk = (
   nodes: unknown,
   path: string,
   indent?: number,
@@ -393,7 +396,7 @@ type Source = {
 };
 export type Dialect = Source & {
   childKey: 'children' | 'content';
-  convert: (frame: Frame) => Descendant[] | undefined;
+  convert: (frame: Frame) => Descendant | Descendant[] | undefined;
   custom?: (
     s: ImportState,
     nodes: readonly unknown[],
@@ -459,18 +462,18 @@ function readTree(s: ImportState, dialect: Dialect, root: Root) {
           kids,
           kind: typeMap && Object.hasOwn(typeMap, t) ? typeMap[t] : t,
           p,
-          r: C.propsOf(s, raw, p, t),
+          r: new C.Props(s, raw, p, t),
           raw,
           s,
           t,
           visit,
           walk,
         });
-        if (out) return out;
+        if (out) return Array.isArray(out) ? out : [out];
         if (kids.length) {
           const inner = children(0, inline);
           if (!inline) return C.fallbackBlocks(s, t, p, inner);
-          C.diagnose(s, 'fallback-block', p, t);
+          C.fallback(s, p, t);
           return inner;
         }
         if (
@@ -480,7 +483,8 @@ function readTree(s: ImportState, dialect: Dialect, root: Root) {
         ) {
           return C.fallbackBlocks(s, t, p, [{ text: raw.text }]);
         }
-        C.diagnose(s, 'unsupported-node', p, t);
+
+        C.unsupported(s, p, t);
         return [];
       },
       {
@@ -497,6 +501,53 @@ function readTree(s: ImportState, dialect: Dialect, root: Root) {
     !out[0].text
     ? []
     : out;
+}
+
+export function codeText(
+  { s, kids, cp, childKey }: Frame,
+  fallback: string,
+  decode: (part: C.Props) => string | undefined
+) {
+  return kids
+    .map((node, i) => {
+      const at = `${cp}[${i}]`;
+      if (!C.isRecord(node)) {
+        C.unsupported(s, at, 'unknown');
+        return '';
+      }
+      const type = typeof node.type === 'string' ? node.type : fallback;
+      C.countNode(s, at, type);
+      const text = decode(new C.Props(s, node, at, type));
+      if (text !== undefined) return text;
+      C.fallback(s, at, type);
+      return C.sourceText(node, childKey);
+    })
+    .join('');
+}
+
+export function listItems(
+  list: C.Props,
+  items: readonly unknown[],
+  key: 'content' | 'children',
+  convert: (nodes: readonly unknown[], path: string) => Descendant[],
+  item: (reader: C.Props, childPath: string) => Descendant[],
+  defaultType?: string
+) {
+  const { st: s, p } = list;
+  return items.flatMap((raw, i) => {
+    const at = `${p}.${key}[${i}]`;
+    const path = `${at}.${key}`;
+    return dispatchNode(
+      s,
+      raw,
+      at,
+      (nodes, _raw, t) => C.withDepth(s, at, t, () => convert(nodes, path)),
+      (node, t) => item(new C.Props(s, node, at, t), path),
+      defaultType
+        ? { defaultType, requireChildrenArray: true, unknownType: defaultType }
+        : undefined
+    );
+  });
 }
 
 type TablePart = (
@@ -565,6 +616,7 @@ export function importTable(
               ),
             ];
           }
+
           const cells =
             preserveId && nested.every((c) => C.isTextNode(c) && !c.text.trim())
               ? []
@@ -603,72 +655,74 @@ export function importTable(
   });
 }
 
-export function importDialect(
-  format: ExternalDocumentFormat,
-  input: unknown,
-  options: ImportExternalDocumentOptions | undefined,
-  dialect: Dialect | Stream
-): ImportExternalDocumentResult {
-  let root = dialect.root(input);
-  if (!root) {
-    return {
-      diagnostics: [
-        C.createDiagnostic(
-          'unsupported-node',
-          '$',
-          format,
-          'lossy',
-          `Invalid ${format}`
-        ),
-      ],
-      ok: false,
+export const importer =
+  (format: ExternalDocumentFormat, dialect: Dialect | Stream) =>
+  (
+    input: unknown,
+    options?: ImportExternalDocumentOptions
+  ): ImportExternalDocumentResult => {
+    let root = dialect.root(input);
+    if (!root) {
+      return {
+        diagnostics: [
+          C.createDiagnostic(
+            'unsupported-node',
+            '$',
+            format,
+            'lossy',
+            `Invalid ${format}`
+          ),
+        ],
+        ok: false,
+      };
+    }
+
+    const s: ImportState = {
+      depth: 0,
+      diagnostics: [],
+      hasLossy: false,
+      idCounters: new Map(),
+      inlineNodes: new WeakSet(),
+      markMap: dialect.markMap,
+      maxDepth: Math.min(sanitizeLimit(options?.maxDepth, 64), 512),
+      maxNodes: sanitizeLimit(options?.maxNodes, 50_000),
+      nextId: 1,
+      nodeCount: 0,
+      options,
+      urlCache: new Map(),
+      usedIds: new Set(),
     };
-  }
-  const s: ImportState = {
-    depth: 0,
-    diagnostics: [],
-    hasLossy: false,
-    idCounters: new Map(),
-    inlineNodes: new WeakSet(),
-    markMap: dialect.markMap,
-    maxDepth: Math.min(sanitizeLimit(options?.maxDepth, 64), 512),
-    maxNodes: sanitizeLimit(options?.maxNodes, 50_000),
-    nextId: 1,
-    nodeCount: 0,
-    options,
-    urlCache: new Map(),
-    usedIds: new Set(),
+    try {
+      root = dialect.root(readInput(s, format, input)) ?? root;
+      const schema = options?.schema;
+      root.check?.(s, format);
+      const nodes =
+        'stream' in dialect
+          ? dialect.stream(s, root.nodes, root.path)
+          : readTree(s, dialect, root);
+      const blocks = N.splitBlockAndInlineRuns(
+        s,
+        finalizeNodes(s, schema, N.wrapBareRootInlineRuns(s, nodes), 'root', 0)
+      );
+      const doc: DocumentValue = {
+        children: blocks.length ? blocks : [N.paragraphNode(s)],
+      };
+      const schemaError = schema && schemaValidateNodes(schema, doc.children);
+      if (schemaError) {
+        C.diagnose(s, 'schema-repair', '$', format, 'lossy', schemaError);
+        return { diagnostics: s.diagnostics, ok: false };
+      }
+      return options?.lossPolicy === 'reject' && s.hasLossy
+        ? { diagnostics: s.diagnostics, ok: false }
+        : { diagnostics: s.diagnostics, document: doc, ok: true };
+    } catch (error) {
+      if (error === C.LIMIT_ERROR) {
+        return { diagnostics: s.diagnostics, ok: false };
+      }
+
+      throw error;
+    }
   };
-  try {
-    root = dialect.root(readInput(s, format, input)) ?? root;
-    const schema = options?.schema;
-    root.check?.(s, format);
-    const nodes =
-      'stream' in dialect
-        ? dialect.stream(s, root.nodes, root.path)
-        : readTree(s, dialect, root);
-    const blocks = N.splitBlockAndInlineRuns(
-      s,
-      finalizeNodes(s, schema, N.wrapBareRootInlineRuns(s, nodes), 'root', 0)
-    );
-    const doc: DocumentValue = {
-      children: blocks.length ? blocks : [N.paragraphNode(s)],
-    };
-    const schemaError = schema && schemaValidateNodes(schema, doc.children);
-    if (schemaError) {
-      C.diagnose(s, 'schema-repair', '$', format, 'lossy', schemaError);
-      return { diagnostics: s.diagnostics, ok: false };
-    }
-    return options?.lossPolicy === 'reject' && s.hasLossy
-      ? { diagnostics: s.diagnostics, ok: false }
-      : { diagnostics: s.diagnostics, document: doc, ok: true };
-  } catch (error) {
-    if (error === C.LIMIT_ERROR) {
-      return { diagnostics: s.diagnostics, ok: false };
-    }
-    throw error;
-  }
-}
 
 export function collapsible(
   { childKey, cp, emit, kids, p, s, t, visit, walk }: Frame,
@@ -679,14 +733,14 @@ export function collapsible(
     openPath: string;
     summaryType: string;
   }
-): Descendant[] {
+): Descendant {
   const summary: Descendant[] = [];
   const body: Descendant[] = [];
   C.withDepth(s, p, t, () => {
     kids.forEach((child, i) => {
       const path = `${cp}[${i}]`;
       if (!C.isRecord(child)) {
-        C.diagnose(s, 'unsupported-node', path, 'unknown');
+        C.unsupported(s, path, 'unknown');
         return;
       }
       const { type } = child;
@@ -701,10 +755,8 @@ export function collapsible(
       else body.push(...walk(nodes, at));
     });
   });
-  return [
-    emit('details', { open: C.readBool(s, spec.open, spec.openPath, t) }, [
-      C.element('summary', p, spec.summaryType, undefined, summary),
-      ...body,
-    ]),
-  ];
+  return emit('details', { open: C.readBool(s, spec.open, spec.openPath, t) }, [
+    C.element('summary', p, spec.summaryType, undefined, summary),
+    ...body,
+  ]);
 }

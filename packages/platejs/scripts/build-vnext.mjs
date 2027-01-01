@@ -151,7 +151,6 @@ function buildLiveVnext() {
       './labs/lens',
       './sync',
       './sync/e2ee',
-      './labs/diagnostics',
       './upload',
     ].map(subpathEntryName);
 

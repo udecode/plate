@@ -222,7 +222,12 @@ export const spawnVerifyChild = (
 ): number => {
   const result = spawnSync(command, [...args], {
     cwd: options.cwd,
-    env: withCliEsbuildNodePath(options.env, options.platform),
+    env: {
+      ...withCliEsbuildNodePath(options.env, options.platform),
+      PLATE_VERIFY_CLI_DIR: dirname(
+        createRequire(import.meta.url).resolve('@platejs/cli/package.json')
+      ),
+    },
     ...(options.shell ? { shell: true } : {}),
     stdio: 'inherit',
   });

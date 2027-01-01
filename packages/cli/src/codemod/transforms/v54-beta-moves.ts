@@ -4,6 +4,7 @@ import type { V53SymbolRenameRule } from './v53-to-v54-ax-w11-renames';
 export const V54_BETA_MODULE_MAP: Readonly<Record<string, string>> = {
   'platejs/labs/board': 'platejs/board',
   'platejs/labs/board/react': 'platejs/board/react',
+  'platejs/labs/compiler': '@platejs/cli/compiler',
   'platejs/labs/ink': 'platejs/ink',
   'platejs/labs/ink/react': 'platejs/ink/react',
 };

@@ -36,7 +36,6 @@ export {
   type MigrationSchemaConfig,
   parseLegacyDateValue,
   type PropertyRule,
-  validateProperty,
 } from './schema-builtins.internal';
 
 type Dict = Record<string, unknown>;
@@ -290,6 +289,7 @@ const register = (
           `Plugin "${owner}" cannot declare reserved key "id" as an element property.`
         );
       }
+
       ids.push(
         addProp(owner, 'element', propKey, propSchemaToValue(propSpec), {
           kind: 'type',
@@ -320,6 +320,7 @@ const register = (
         'Application schema cannot declare reserved key "id" as an element property.'
       );
     }
+
     for (const spec of specs) {
       addProp(
         'schema',
@@ -356,6 +357,7 @@ const register = (
           'Application schema cannot declare reserved key "id" as an element property.'
         );
       }
+
       const val = asRec(raw.value) ?? raw;
       const validate = asFn(val.validate) as
         | ((v: unknown) => boolean)
@@ -432,17 +434,8 @@ export const schemaFingerprint = (opts: {
         ]
       : [t];
   });
-  const payload = JSON.stringify({
-    ...(schemaConfig?.id !== undefined ? { id: schemaConfig.id } : {}),
-    ...(schemaConfig?.root !== undefined ? { root: schemaConfig.root } : {}),
-    specs,
-    ...(schemaConfig?.unknown !== undefined
-      ? { unknown: schemaConfig.unknown }
-      : {}),
-    ...(schemaConfig?.version !== undefined
-      ? { version: schemaConfig.version }
-      : {}),
-  });
+  const { id, root, unknown, version } = schemaConfig ?? {};
+  const payload = JSON.stringify({ id, root, specs, unknown, version });
   return `fnv1a64:${fnv1a64Hex(payload)}`;
 };
 
@@ -474,21 +467,12 @@ export const compileMigrationSchema = (
     if (tk && t) overrides.set(tk, t);
   }
   const reg = register(compiledPlugins, editorSchema, overrides, cfg);
-  const { id, root, unknown, version } = cfg ?? {};
   const fp =
     cfg?.fingerprint ??
     schemaFingerprint({
       compiledPlugins,
       elementTypes: [...reg.elements.keys()],
-      plugins,
-      schemaConfig: cfg
-        ? {
-            ...(id !== undefined ? { id } : {}),
-            ...(root !== undefined ? { root } : {}),
-            ...(unknown !== undefined ? { unknown } : {}),
-            ...(version !== undefined ? { version } : {}),
-          }
-        : undefined,
+      schemaConfig: cfg,
     });
   const schemaIdentity: SchemaIdentity =
     cfg?.id && typeof cfg.version === 'number'

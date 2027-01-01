@@ -1,14 +1,15 @@
 import { execFileSync } from 'node:child_process';
-import { createRequire } from 'node:module';
 import { dirname, join, relative, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
-
-import type { EditorSchemaContractDiff } from 'platejs/labs/compiler';
 
 import { replaceArtifacts } from './artifacts/journal';
 import { getNodeEnd, getNodeStart, parseSource, walkAst } from './codemod/ast';
 import { applyCodemodEdits } from './codemod/splice';
 import type { CodemodEdit } from './codemod/types';
+import type { EditorSchemaContractDiff } from './compiler';
+import {
+  diffEditorSchemaContracts,
+  parseJsonSchemaContract,
+} from './compiler/diff';
 import { compilePreparedEditors, prepareEditors } from './generate';
 import {
   SCHEMA_TYPES_END_MARKER,
@@ -16,33 +17,6 @@ import {
 } from './render-types';
 import { JSON_VALUE_REF_PATTERN } from './shared/type-format';
 import type { NativeTypeScriptSession } from './typescript';
-
-type PlateCompilerModule = Pick<
-  typeof import('platejs/labs/compiler'),
-  'diffEditorSchemaContracts' | 'readEditorSchemaContract'
->;
-
-const PLATE_COMPILER_SPECIFIER = 'platejs/labs/compiler';
-
-const loadPlateCompiler = async (
-  entryPath: string
-): Promise<PlateCompilerModule> => {
-  for (const base of [entryPath, import.meta.url]) {
-    try {
-      const resolved = createRequire(base).resolve(PLATE_COMPILER_SPECIFIER);
-
-      return (await import(
-        pathToFileURL(resolved).href
-      )) as PlateCompilerModule;
-    } catch {
-      // Try next resolution base.
-    }
-  }
-
-  throw new Error(
-    'Plate migrations require `platejs` installed in the target project.'
-  );
-};
 
 const MIGRATION_NAME_PATTERN = /^[a-z][a-z0-9-]*$/;
 
@@ -174,9 +148,7 @@ export const createEditorMigration = async (
       `Committed Plate schema artifact is not valid JSON: ${prepared.schemaPath}`
     );
   }
-  const { diffEditorSchemaContracts, readEditorSchemaContract } =
-    await loadPlateCompiler(prepared.entryPath);
-  const previous = readEditorSchemaContract(previousInput);
+  const previous = parseJsonSchemaContract(previousInput);
 
   if (!previous) {
     throw new Error(

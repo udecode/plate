@@ -79,7 +79,7 @@ export const emptyStylesPlugin = (): Plugin => ({
  * rebundling the framework on every invocation. Source `.ts`/`.tsx` mappings
  * (unbuilt workspace fallback) still bundle normally.
  */
-export const externalizeBuiltPlatePackages = (): Plugin => ({
+export const externalizeBuiltPlatePackages = (entryPath?: string): Plugin => ({
   name: 'plate-external-built-packages',
   setup(context) {
     const resolveExternal = async (args: OnResolveArgs) => {
@@ -90,8 +90,13 @@ export const externalizeBuiltPlatePackages = (): Plugin => ({
       ) {
         return null;
       }
+      // The compiler and editor must use the same nominal facet tokens.
+      const anchor =
+        entryPath && PLATE_PACKAGE_SPECIFIER_PATTERN.test(args.path)
+          ? entryPath
+          : undefined;
       const resolved = await context.resolve(args.path, {
-        importer: args.importer,
+        importer: anchor ?? args.importer,
         kind: args.kind,
         pluginData: {
           ...(typeof args.pluginData === 'object' && args.pluginData !== null
@@ -99,7 +104,7 @@ export const externalizeBuiltPlatePackages = (): Plugin => ({
             : {}),
           skipPlateExternal: true,
         },
-        resolveDir: args.resolveDir,
+        resolveDir: anchor ? dirname(anchor) : args.resolveDir,
       });
 
       if (
@@ -107,7 +112,7 @@ export const externalizeBuiltPlatePackages = (): Plugin => ({
         !resolved.path ||
         !isBuiltEsmFile(resolved.path)
       ) {
-        return null;
+        return anchor ? resolved : null;
       }
 
       return {

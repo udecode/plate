@@ -374,7 +374,6 @@ export const platejsEntrypointsAF = {
   'labs/citations': headless(
     directory('citations', ['engine-kit'], [], { edgeSafe: true })
   ),
-  'labs/compiler': headless(directory('compiler', ['core'], [])),
   'labs/database/automations': headless(
     directory(
       'database/automations',
@@ -386,7 +385,6 @@ export const platejsEntrypointsAF = {
   'labs/deck': headless(
     directory('deck', ['engine-kit'], [], { edgeSafe: true })
   ),
-  'labs/diagnostics': headless(directory('diagnostics', ['core'], [])),
   'labs/doc-audio': headless(
     directory('doc-audio', ['engine-kit'], [], { edgeSafe: true })
   ),

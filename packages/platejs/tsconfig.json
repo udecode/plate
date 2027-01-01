@@ -4,6 +4,7 @@
     "ignoreDeprecations": "6.0",
     "jsx": "react-jsx",
     "paths": {
+      "@platejs/cli/compiler": ["../cli/src/compiler/index.ts"],
       "#html-parser": ["./src/html/server-parser.ts"],
       "#platejs-test-internal": ["./test/testing/index.ts"],
       "platejs": ["./src/subpaths/root/index.ts"],
@@ -49,12 +50,10 @@
       "platejs/labs/approvals": ["./src/approvals/index.ts"],
       "platejs/labs/calc": ["./src/calc/index.ts"],
       "platejs/labs/citations": ["./src/citations/index.ts"],
-      "platejs/labs/compiler": ["./src/compiler/index.ts"],
       "platejs/labs/database/automations": [
         "./src/database/automations/index.ts"
       ],
       "platejs/labs/deck": ["./src/deck/index.ts"],
-      "platejs/labs/diagnostics": ["./src/diagnostics/index.ts"],
       "platejs/labs/doc-audio": ["./src/doc-audio/index.ts"],
       "platejs/labs/doc-share": ["./src/doc-share/index.ts"],
       "platejs/labs/e2ee-vault": ["./src/e2ee-vault/index.ts"],

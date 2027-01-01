@@ -1,20 +1,17 @@
 import type { Descendant } from './detached.internal';
 import * as C from './import-core.internal';
-import { customMarkFor, dispatchNode } from './import-custom-mappers.internal';
+import { customMarkFor } from './import-custom-mappers.internal';
 import { applyStandardMark } from './import-marks.internal';
 import {
   type Dialect,
   type Frame,
   collapsible,
-  importDialect,
+  codeText,
+  listItems,
+  importer,
   importTable,
 } from './import-pipeline.internal';
-import type {
-  Fields,
-  ImportExternalDocumentOptions,
-  ImportExternalDocumentResult,
-  ImportState,
-} from './import-types.internal';
+import type { Fields, ImportState } from './import-types.internal';
 
 const PM_ALIASES: Readonly<Record<string, string>> = {
   bullet_list: 'bulletList',
@@ -42,7 +39,7 @@ const attrsOf = (
   if (node.attrs != null && !C.isRecord(node.attrs)) {
     C.dropProp(s, `${p}.attrs`, t);
   }
-  const ap = C.propsOf(s, rec, `${p}.attrs`, t);
+  const ap = new C.Props(s, rec, `${p}.attrs`, t);
   if (keys !== undefined && C.isRecord(node.attrs)) ap.k(keys);
   return ap;
 };
@@ -50,9 +47,8 @@ const attrsOf = (
 const dropMarks = (s: ImportState, node: Fields, p: string, t: string) => {
   if (!Array.isArray(node.marks) || !node.marks.length) return;
   node.marks.forEach((m, i) =>
-    C.diagnose(
+    C.dropMark(
       s,
-      'dropped-mark',
       `${p}.marks[${i}]`,
       C.isRecord(m) && typeof m.type === 'string' ? m.type : t
     )
@@ -68,12 +64,12 @@ const readMarks = (s: ImportState, rawMarks: unknown, p: string) => {
   const marks: Fields = { [C.IMPORT_META]: [p, 'text'] };
   let link: { href: unknown; path: string; target?: string } | undefined;
   if (rawMarks != null && !Array.isArray(rawMarks)) {
-    C.diagnose(s, 'dropped-mark', `${p}.marks`, 'text');
+    C.dropMark(s, `${p}.marks`, 'text');
   } else if (Array.isArray(rawMarks)) {
     rawMarks.forEach((m, i) => {
       const mp = `${p}.marks[${i}]`;
       if (!C.isRecord(m) || typeof m.type !== 'string') {
-        C.diagnose(s, 'dropped-mark', mp, 'mark');
+        C.dropMark(s, mp, 'mark');
         return;
       }
       const mt = m.type;
@@ -107,51 +103,41 @@ const readMarks = (s: ImportState, rawMarks: unknown, p: string) => {
         }
       } else if (applyStandardMark(marks, mt, s, mp)) {
         attrsOf(s, m, mp, mt, '');
-      } else C.diagnose(s, 'dropped-mark', mp, mt);
+      } else C.dropMark(s, mp, mt);
     });
   }
   return { link, marks };
 };
 
-const pmCode = ({ emit, kids, p, raw, s, t }: Frame): Descendant[] => {
+const pmCode = (frame: Frame) => {
+  const { s, raw, p, t, emit } = frame;
   const a = attrsOf(s, raw, p, t, 'language params');
-  const text = kids
-    .map((c, i) => {
-      const cp = `${p}.content[${i}]`;
-      if (!C.isRecord(c)) {
-        C.diagnose(s, 'unsupported-node', cp, 'unknown');
-        return '';
-      }
-      const src = typeof c.type === 'string' ? c.type : 'unknown';
-      C.countNode(s, cp, src);
-      if (Array.isArray(c.marks) && c.marks.length) {
-        C.diagnose(s, 'dropped-mark', `${cp}.marks`, t);
-      }
-      const ct = Object.hasOwn(PM_ALIASES, src) ? PM_ALIASES[src] : src;
-      if (ct === 'hardBreak') {
-        C.checkKeys(s, c, cp, src, 'attrs marks type');
-        return '\n';
-      }
-      if (ct === 'text') {
-        C.checkKeys(s, c, cp, src, 'attrs marks text type');
-        attrsOf(s, c, cp, src, '');
-        return C.readString(s, c.text, `${cp}.text`, src);
-      }
-      C.diagnose(s, 'fallback-block', cp, src);
-      return C.sourceText(c, 'content');
-    })
-    .join('');
-  return [
-    emit(
-      'codeBlock',
-      { language: a.o(C.pickKey(a.rec, 'language', 'params')) },
-      [{ text }]
-    ),
-  ];
+  const text = codeText(frame, 'unknown', (r) => {
+    const { rec, p: at, t: source } = r;
+    if (Array.isArray(rec.marks) && rec.marks.length) {
+      C.dropMark(s, `${at}.marks`, t);
+    }
+    const type = Object.hasOwn(PM_ALIASES, source)
+      ? PM_ALIASES[source]
+      : source;
+    if (type === 'hardBreak') {
+      r.k('attrs marks type');
+      return '\n';
+    }
+    if (type !== 'text') return undefined;
+    r.k('attrs marks text type');
+    attrsOf(s, rec, at, source, '');
+    return r.s('text');
+  });
+  return emit(
+    'codeBlock',
+    { language: a.o(C.pickKey(a.rec, 'language', 'params')) },
+    [{ text }]
+  );
 };
 
 const pmList = (
-  { cp, indent, kids, p, raw, s, t, walk }: Frame,
+  { indent, kids, p, r, raw, s, t, walk }: Frame,
   type: string
 ) => {
   const numbered = type === 'orderedList';
@@ -162,38 +148,34 @@ const pmList = (
     : undefined;
   const depth = indent + 1;
   return C.withDepth(s, p, t, () =>
-    C.mapNodes(kids, cp, (node, ip) => {
-      const path = `${ip}.content`;
-      return dispatchNode(
-        s,
-        node,
-        ip,
-        (nodes, _item, it) =>
-          C.withDepth(s, ip, it, () => walk(nodes, path, depth)),
-        (item, it) => {
-          if (!PM_LIST_ITEM_RE.test(it)) {
-            C.diagnose(s, 'fallback-block', ip, it);
-          }
-          checkPart(s, item, ip, it);
-          const task = type === 'taskList' || it === 'taskItem';
-          const ia = attrsOf(s, item, ip, it, task ? 'checked' : '');
-          const res = C.listBlocks(
-            s,
-            walk(C.readArray(s, item.content, path, it), path, depth),
-            {
-              checked: task ? (ia.b('checked') ?? false) : undefined,
-              indent: depth,
-              listStart,
-              listType: task ? 'task' : numbered ? 'numbered' : 'bulleted',
-            },
-            ip,
-            it
-          );
-          if (res.consumedStart) listStart = undefined;
-          return res.blocks;
+    listItems(
+      r,
+      kids,
+      'content',
+      (nodes, path) => walk(nodes, path, depth),
+      ({ rec: item, p: ip, t: it }, path) => {
+        if (!PM_LIST_ITEM_RE.test(it)) {
+          C.fallback(s, ip, it);
         }
-      );
-    })
+        checkPart(s, item, ip, it);
+        const task = type === 'taskList' || it === 'taskItem';
+        const ia = attrsOf(s, item, ip, it, task ? 'checked' : '');
+        const res = C.listBlocks(
+          s,
+          walk(C.readArray(s, item.content, path, it), path, depth),
+          {
+            checked: task ? (ia.b('checked') ?? false) : undefined,
+            indent: depth,
+            listStart,
+            listType: task ? 'task' : numbered ? 'numbered' : 'bulleted',
+          },
+          ip,
+          it
+        );
+        if (res.consumedStart) listStart = undefined;
+        return res.blocks;
+      }
+    )
   );
 };
 
@@ -202,7 +184,7 @@ const pmTable = (frame: Frame) => {
   attrsOf(s, raw, p, t, '');
   return importTable(frame, {
     cell(node, path, type, _kids, widths) {
-      if (!PM_CELL_RE.test(type)) C.diagnose(s, 'fallback-block', path, type);
+      if (!PM_CELL_RE.test(type)) C.fallback(s, path, type);
       checkPart(s, node, path, type);
       C.readArray(s, node.content, `${path}.content`, type);
       const a = attrsOf(
@@ -243,7 +225,7 @@ const pmTable = (frame: Frame) => {
   });
 };
 
-type PmHandler = (f: Frame, a: C.Props) => Descendant[];
+type PmHandler = (f: Frame, a: C.Props) => Descendant | Descendant[];
 const PM_KEYS: Readonly<Record<string, string>> = {
   blockquote: '',
   heading: 'level textAlign',
@@ -261,8 +243,8 @@ const TIPTAP_KEYS: Readonly<Record<string, string>> = {
   youtube: 'src start width',
 };
 const TIPTAP_HANDLERS: Readonly<Record<string, PmHandler>> = {
-  blockMath: ({ emit }, a) => [emit('equation', { latex: a.s('latex') })],
-  callout: ({ children, emit }, a) => [
+  blockMath: ({ emit }, a) => emit('equation', { latex: a.s('latex') }),
+  callout: ({ children, emit }, a) =>
     emit(
       'callout',
       {
@@ -273,7 +255,6 @@ const TIPTAP_HANDLERS: Readonly<Record<string, PmHandler>> = {
       children(),
       { backgroundColor: 'attrs.backgroundColor' }
     ),
-  ],
   details: (f, a) =>
     collapsible(f, {
       checkPart(node, np, nt) {
@@ -285,12 +266,8 @@ const TIPTAP_HANDLERS: Readonly<Record<string, PmHandler>> = {
       openPath: `${a.p}.open`,
       summaryType: 'detailsSummary',
     }),
-  inlineMath: ({ emit }, a) => [
-    emit('inlineEquation', { latex: a.s('latex') }),
-  ],
-  mathematics: ({ emit }, a) => [
-    emit('inlineEquation', { latex: a.s('latex') }),
-  ],
+  inlineMath: ({ emit }, a) => emit('inlineEquation', { latex: a.s('latex') }),
+  mathematics: ({ emit }, a) => emit('inlineEquation', { latex: a.s('latex') }),
   mention({ p, s, t }, a) {
     const ch = a.rec.mentionSuggestionChar;
     if (ch != null && ch !== '@') a.d('mentionSuggestionChar');
@@ -299,14 +276,12 @@ const TIPTAP_HANDLERS: Readonly<Record<string, PmHandler>> = {
   },
   youtube({ emit }, a) {
     if (a.rec.start != null && a.rec.start !== 0) a.d('start');
-    return [
-      emit(
-        'mediaEmbed',
-        { provider: 'youtube', url: a.rec.src, width: a.w('width') },
-        undefined,
-        { url: 'attrs.src' }
-      ),
-    ];
+    return emit(
+      'mediaEmbed',
+      { provider: 'youtube', url: a.rec.src, width: a.w('width') },
+      undefined,
+      { url: 'attrs.src' }
+    );
   },
 };
 
@@ -314,7 +289,7 @@ function convertPm(
   frame: Frame,
   extKeys?: Readonly<Record<string, string>>,
   extHandlers?: Readonly<Record<string, PmHandler>>
-): Descendant[] | undefined {
+): Descendant | Descendant[] | undefined {
   const {
     children,
     cp,
@@ -352,7 +327,7 @@ function convertPm(
   }
   r.k('attrs content marks text type');
   if (raw.marks != null && !Array.isArray(raw.marks)) {
-    C.diagnose(s, 'dropped-mark', `${p}.marks`, t);
+    C.dropMark(s, `${p}.marks`, t);
   } else dropMarks(s, raw, p, t);
   if (raw.content != null && !Array.isArray(raw.content)) r.d('content');
 
@@ -367,32 +342,29 @@ function convertPm(
   const a = attrsOf(s, raw, p, t, PM_KEYS[type] ?? extKeys?.[type]);
   if (type === 'heading' || type === 'paragraph') {
     const h = type === 'heading';
-    return [
-      emit(
-        type,
-        {
-          level: h ? (a.rec.level ?? 1) : undefined,
-          textAlign: a.rec.textAlign,
-        },
-        walk(kids, cp, indent, true),
-        h
-          ? { level: 'attrs.level', textAlign: 'attrs.textAlign' }
-          : { textAlign: 'attrs.textAlign' }
-      ),
-    ];
+    return emit(
+      type,
+      {
+        level: h ? (a.rec.level ?? 1) : undefined,
+        textAlign: a.rec.textAlign,
+      },
+      walk(kids, cp, indent, true),
+      h
+        ? { level: 'attrs.level', textAlign: 'attrs.textAlign' }
+        : { textAlign: 'attrs.textAlign' }
+    );
   }
-  if (type === 'blockquote') return [emit(type, undefined, children())];
-  if (type === 'horizontalRule') return [emit(type)];
+  if (type === 'blockquote') return emit(type, undefined, children());
+  if (type === 'horizontalRule') return emit(type);
   if (type === 'image') {
-    return [
-      emit(
-        type,
-        { alt: a.o('alt'), url: a.rec.src, width: a.w('width', true) },
-        [{ text: a.s('title') }],
-        { url: 'attrs.src' }
-      ),
-    ];
+    return emit(
+      type,
+      { alt: a.o('alt'), url: a.rec.src, width: a.w('width', true) },
+      [{ text: a.s('title') }],
+      { url: 'attrs.src' }
+    );
   }
+
   return extHandlers?.[type]?.(frame, a);
 }
 
@@ -422,16 +394,10 @@ const tiptap: Dialect = {
 };
 
 /** Import a ProseMirror JSON document (`{ type: 'doc', content }`) into canonical Plate v54 format. */
-export function importProseMirror(
-  input: unknown,
-  options?: ImportExternalDocumentOptions
-): ImportExternalDocumentResult {
-  return importDialect('prosemirror', input, options, pm);
-}
+export const importProseMirror =
+  /*#__PURE__*/
+  importer('prosemirror', pm);
 /** Import a Tiptap JSON document (`{ type: 'doc', content }`) into canonical Plate v54 format. */
-export function importTiptap(
-  input: unknown,
-  options?: ImportExternalDocumentOptions
-): ImportExternalDocumentResult {
-  return importDialect('tiptap', input, options, tiptap);
-}
+export const importTiptap =
+  /*#__PURE__*/
+  importer('tiptap', tiptap);

@@ -1,8 +1,6 @@
 import { existsSync, statSync } from 'node:fs';
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 
-import type { EditorSchemaContract } from 'platejs/labs/compiler';
-
 import {
   acquireArtifactRecoveryGates,
   isCurrent,
@@ -10,6 +8,7 @@ import {
   replaceArtifactsWithResult,
 } from './artifacts/journal';
 import { releaseArtifactPublicationGates } from './artifacts/lock';
+import type { EditorSchemaContract } from './compiler';
 import { readEditor } from './generate-bundle';
 import { materializePropertyGroups } from './generate-materialize';
 import { createBindings, renderGeneratedTypes } from './render-types';

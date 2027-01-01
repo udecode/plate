@@ -30,8 +30,6 @@ export const PLATEJS_TEST_SHARDS = Object.freeze([
       'kernel-view',
       'kernel-view-types',
       'labs-calc',
-      'labs-compiler',
-      'labs-diagnostics',
       'labs-lens',
       'outline',
       'react',

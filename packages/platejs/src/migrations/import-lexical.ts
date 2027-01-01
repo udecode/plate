@@ -1,19 +1,16 @@
 import type { ElementNode } from '../core/types';
 import type { Descendant } from './detached.internal';
 import * as C from './import-core.internal';
-import { customMarkFor, dispatchNode } from './import-custom-mappers.internal';
+import { customMarkFor } from './import-custom-mappers.internal';
 import {
   type Dialect,
   collapsible,
-  importDialect,
+  codeText,
+  listItems,
+  importer,
   importTable,
 } from './import-pipeline.internal';
-import type {
-  Fields,
-  ImportExternalDocumentOptions,
-  ImportExternalDocumentResult,
-  ImportState,
-} from './import-types.internal';
+import type { Fields, ImportState } from './import-types.internal';
 
 type S = ImportState;
 type R = Fields;
@@ -106,7 +103,7 @@ const extractCaption = (s: S, source: unknown, path: string) => {
 
 const readMarks = (s: S, node: R, p: string): R => {
   const marks: R = { [C.IMPORT_META]: [p, 'text'] };
-  const dropFmt = () => C.diagnose(s, 'dropped-mark', `${p}.format`, 'text');
+  const dropFmt = () => C.dropMark(s, `${p}.format`, 'text');
   const dropStyle = () => C.dropProp(s, `${p}.style`, 'text');
   const mask = C.positive(node.format, true);
   if (mask) {
@@ -161,7 +158,7 @@ const lexicalList = (
   depth: number,
   convertInline: ConvertInline
 ): Descendant[] => {
-  const lr = C.propsOf(s, rawList, p, 'list');
+  const lr = new C.Props(s, rawList, p, 'list');
   checkLex(lr, `${BASE} listType start tag`);
   const rt = rawList.listType;
   if (rt != null && rt !== 'bullet' && rt !== 'number' && rt !== 'check') {
@@ -174,83 +171,75 @@ const lexicalList = (
   }
   let listStart = listType === 'numbered' ? lr.n('start') : undefined;
 
-  return lr.a('children').flatMap((rawItemInput, i) => {
-    const ip = `${p}.children[${i}]`;
-    return dispatchNode(
-      s,
-      rawItemInput,
-      ip,
-      (nodes, _rec, it) =>
-        C.withDepth(s, ip, it, () => convertInline(nodes, `${ip}.children`)),
-      (rawItem, it) => {
-        if (it === 'list') {
-          return C.withDepth(s, ip, 'list', () =>
-            lexicalList(s, rawItem, ip, depth + 1, convertInline)
-          );
-        }
-        if (it !== 'listitem') C.diagnose(s, 'fallback-block', ip, it);
-        const ir = C.propsOf(s, rawItem, ip, it);
-        checkLex(
-          ir,
-          `${BASE} value${listType === 'task' ? ' checked' : ''}`,
-          false
+  return listItems(
+    lr,
+    lr.a('children'),
+    'children',
+    convertInline,
+    (ir, path) => {
+      const { rec: rawItem, p: ip, t: it } = ir;
+      if (it === 'list') {
+        return C.withDepth(s, ip, 'list', () =>
+          lexicalList(s, rawItem, ip, depth + 1, convertInline)
         );
-        const inline: unknown[] = [];
-        const nested: Array<[R, string]> = [];
-        ir.a('children').forEach((c, j) => {
-          if (C.isRecord(c) && c.type === 'list') {
-            nested.push([c, `${ip}.children[${j}]`]);
-          } else inline.push(c);
-        });
-        const indent = Math.max(
-          depth,
-          (C.readIndent(s, rawItem.indent, `${ip}.indent`, it) ?? 0) + 1
-        );
-        const checked =
-          listType === 'task' ? (ir.b('checked') ?? false) : undefined;
-        const out: Descendant[] = [];
-        if (inline.length || !nested.length) {
-          const kids = convertInline(inline, `${ip}.children`);
-          const para = (c: readonly Descendant[]) =>
-            C.element(
-              'paragraph',
-              ip,
-              it,
-              { textAlign: alignOf(rawItem.format) },
-              c,
-              { textAlign: 'format' }
-            ) as ElementNode;
-          const blocks = kids.some((c) => C.isBlockElement(c, s))
-            ? (C.groupInlineRuns(
-                kids,
-                (c) => !C.isBlockElement(c, s),
-                para
-              ) as ElementNode[])
-            : [para(kids)];
-          blocks.forEach((b, idx) => {
-            out.push(
-              C.applyList(
-                s,
-                b,
-                idx ? { indent } : { checked, indent, listStart, listType },
-                ip,
-                it
-              )
-            );
-          });
-          listStart = undefined;
-        }
-        for (const [sub, sp] of nested) {
+      }
+
+      if (it !== 'listitem') C.fallback(s, ip, it);
+      checkLex(
+        ir,
+        `${BASE} value${listType === 'task' ? ' checked' : ''}`,
+        false
+      );
+      const inline: unknown[] = [];
+      const nested: Array<[R, string]> = [];
+      ir.a('children').forEach((c, j) => {
+        if (C.isRecord(c) && c.type === 'list') {
+          nested.push([c, `${ip}.children[${j}]`]);
+        } else inline.push(c);
+      });
+      const indent = Math.max(
+        depth,
+        (C.readIndent(s, rawItem.indent, `${ip}.indent`, it) ?? 0) + 1
+      );
+      const checked =
+        listType === 'task' ? (ir.b('checked') ?? false) : undefined;
+      const out: Descendant[] = [];
+      if (inline.length || !nested.length) {
+        const kids = convertInline(inline, path);
+        const para = (c: readonly Descendant[]) =>
+          C.element(
+            'paragraph',
+            ip,
+            it,
+            { textAlign: alignOf(rawItem.format) },
+            c,
+            { textAlign: 'format' }
+          ) as ElementNode;
+        const blocks = C.groupInlineRuns(s, kids, para) as ElementNode[];
+        if (!blocks.length) blocks.push(para([]));
+        blocks.forEach((b, idx) => {
           out.push(
-            ...C.withDepth(s, sp, 'list', () =>
-              lexicalList(s, sub, sp, depth + 1, convertInline)
+            C.applyList(
+              s,
+              b,
+              idx ? { indent } : { checked, indent, listStart, listType },
+              ip,
+              it
             )
           );
-        }
-        return out;
+        });
+        listStart = undefined;
       }
-    );
-  });
+      for (const [sub, sp] of nested) {
+        out.push(
+          ...C.withDepth(s, sp, 'list', () =>
+            lexicalList(s, sub, sp, depth + 1, convertInline)
+          )
+        );
+      }
+      return out;
+    }
+  );
 };
 
 const lexical: Dialect = {
@@ -267,26 +256,24 @@ const lexical: Dialect = {
       if (raw.mode != null && raw.mode !== 'normal' && raw.mode !== 0) {
         r.d('mode');
       }
-      return [{ ...readMarks(s, raw, p), text: r.s('text') }];
+      return { ...readMarks(s, raw, p), text: r.s('text') };
     }
     const br = readBreak(s, raw, p, t);
     if (br) {
       if (t === 'tab') {
         C.checkDefaults(s, raw, p, t, ['format', 'style'], false);
       }
-      return [{ text: br }];
+      return { text: br };
     }
     if (isLink(t)) {
       checkLex(r, `${BASE} isUnlinked rel target url`);
       C.warnUnsafeRel(s, raw.rel, `${p}.rel`, t);
       if (raw.isUnlinked != null && raw.isUnlinked !== false) r.d('isUnlinked');
-      return [
-        emit(
-          'link',
-          { target: r.o('target'), url: raw.url },
-          children(0, true)
-        ),
-      ];
+      return emit(
+        'link',
+        { target: r.o('target'), url: raw.url },
+        children(0, true)
+      );
     }
     if (t === 'mention') {
       r.k(`${TEXT_KEYS} mentionName ref`);
@@ -303,9 +290,9 @@ const lexical: Dialect = {
     if (t === 'equation') {
       r.k('equation inline latex type version');
       const k = C.pickKey(raw, 'equation', 'latex');
-      return [
-        emit(r.b('inline') === true ? 'inlineEquation' : t, { latex: r.s(k) }),
-      ];
+      return emit(r.b('inline') === true ? 'inlineEquation' : t, {
+        latex: r.s(k),
+      });
     }
     if (t === 'image') {
       r.k('alt altText caption showCaption src type url version width');
@@ -328,20 +315,18 @@ const lexical: Dialect = {
           `${p}.caption.editorState.root.children`
         );
         captionText = ex.text;
-        if (ex.hadFmt) C.diagnose(s, 'dropped-mark', `${p}.caption`, t);
+        if (ex.hadFmt) C.dropMark(s, `${p}.caption`, t);
       } else if (cap != null) r.d('caption');
-      return [
-        emit(
-          t,
-          {
-            alt: r.o(C.pickKey(raw, 'altText', 'alt')),
-            url: raw.src ?? raw.url,
-            width: r.w('width'),
-          },
-          [{ text: captionText }],
-          { url: C.pickKey(raw, 'src', 'url') }
-        ),
-      ];
+      return emit(
+        t,
+        {
+          alt: r.o(C.pickKey(raw, 'altText', 'alt')),
+          url: raw.src ?? raw.url,
+          width: r.w('width'),
+        },
+        [{ text: captionText }],
+        { url: C.pickKey(raw, 'src', 'url') }
+      );
     }
     if (t === 'paragraph' || t === 'heading') {
       const isH = t === 'heading';
@@ -349,86 +334,72 @@ const lexical: Dialect = {
       if (isH) C.checkDefaults(s, raw, p, t, ['indent'], false);
       else {
         const hasText = hasDescText(kids);
-        if (
-          raw.textFormat != null &&
-          raw.textFormat !== 0 &&
-          (typeof raw.textFormat !== 'number' || !hasText)
-        ) {
-          r.d('textFormat');
-        }
-        if (
-          raw.textStyle != null &&
-          raw.textStyle !== '' &&
-          (typeof raw.textStyle !== 'string' || !hasText)
-        ) {
-          r.d('textStyle');
-        }
+        const checkText = (key: string, empty: string | number) => {
+          const value = raw[key];
+          if (
+            value != null &&
+            value !== empty &&
+            (typeof value !== typeof empty || !hasText)
+          ) {
+            r.d(key);
+          }
+        };
+        checkText('textFormat', 0);
+        checkText('textStyle', '');
       }
       const level = isH
         ? typeof raw.tag === 'string'
           ? raw.tag.trim().replace(/^h/iu, '')
           : (raw.tag ?? 1)
         : undefined;
-      return [
-        emit(
-          t,
-          {
-            indent: isH
-              ? undefined
-              : C.readIndent(s, raw.indent, `${p}.indent`, t),
-            level,
-            textAlign: alignOf(raw.format),
-          },
-          convertInline(kids, cp),
-          isH ? { level: 'tag', textAlign: 'format' } : { textAlign: 'format' }
-        ),
-      ];
+      return emit(
+        t,
+        {
+          indent: isH
+            ? undefined
+            : C.readIndent(s, raw.indent, `${p}.indent`, t),
+          level,
+          textAlign: alignOf(raw.format),
+        },
+        convertInline(kids, cp),
+        isH ? { level: 'tag', textAlign: 'format' } : { textAlign: 'format' }
+      );
     }
     if (t === 'quote') {
       checkLex(r, BASE);
-      return [emit('blockquote', undefined, convertInline(kids, cp))];
+      return emit('blockquote', undefined, convertInline(kids, cp));
     }
     if (t === 'code') {
       checkLex(r, `${BASE} language`);
-      const text = kids
-        .map((c, i) => {
-          const cPath = `${p}.children[${i}]`;
-          if (!C.isRecord(c)) {
-            C.diagnose(s, 'unsupported-node', cPath, 'unknown');
-            return '';
-          }
-          const ct = typeof c.type === 'string' ? c.type : 'text';
-          C.countNode(s, cPath, ct);
-          const cbr = readBreak(s, c, cPath, ct);
-          if (cbr) return cbr;
-          if (typeof c.format === 'number' && c.format > 0) {
-            C.diagnose(s, 'dropped-mark', `${cPath}.format`, t);
-          }
-          if (ct === 'text' || ct === 'code-highlight') {
-            C.checkKeys(s, c, cPath, ct, `${TEXT_KEYS} highlightType`);
-            return C.readString(s, c.text, `${cPath}.text`, ct);
-          }
-          C.diagnose(s, 'fallback-block', cPath, ct);
-          return C.sourceText(c, 'children');
-        })
-        .join('');
-      return [emit('codeBlock', { language: r.o('language') }, [{ text }])];
+      const text = codeText(frame, 'text', (reader) => {
+        const { rec: c, p: at, t: ct } = reader;
+        const lineBreak = readBreak(s, c, at, ct);
+        if (lineBreak) return lineBreak;
+        if (typeof c.format === 'number' && c.format > 0) {
+          C.dropMark(s, `${at}.format`, t);
+        }
+        if (ct !== 'text' && ct !== 'code-highlight') return undefined;
+        reader.k(`${TEXT_KEYS} highlightType`);
+        return reader.s('text');
+      });
+      return emit('codeBlock', { language: r.o('language') }, [{ text }]);
     }
     if (t === 'horizontalrule') {
       r.k('type version');
-      return [emit('horizontalRule')];
+      return emit('horizontalRule');
     }
     if (t === 'list') {
       return C.withDepth(s, p, t, () =>
         lexicalList(s, raw, p, 1, convertInline)
       );
     }
+
     if (t === 'table') {
       checkLex(r, `${BASE} colWidths`);
       return importTable(frame, {
         cell(node, path, type) {
-          if (type !== 'tablecell') C.diagnose(s, 'fallback-block', path, type);
-          const cr = C.propsOf(s, node, path, type);
+          if (type !== 'tablecell') C.fallback(s, path, type);
+          const cr = new C.Props(s, node, path, type);
           checkLex(cr, `${BASE} backgroundColor colSpan headerState rowSpan`);
           cr.a('children');
           const hs = node.headerState;
@@ -441,8 +412,8 @@ const lexical: Dialect = {
           };
         },
         row(node, path, type) {
-          if (type !== 'tablerow') C.diagnose(s, 'fallback-block', path, type);
-          const rr = C.propsOf(s, node, path, type);
+          if (type !== 'tablerow') C.fallback(s, path, type);
+          const rr = new C.Props(s, node, path, type);
           checkLex(rr, `${BASE} height`);
           rr.a('children');
           return { height: rr.w('height') };
@@ -453,25 +424,23 @@ const lexical: Dialect = {
     if (t === 'youtube' || t === 'embed') {
       checkLex(r, 'direction format indent type url version videoID');
       const vid = r.o('videoID');
-      return [
-        emit(
-          'mediaEmbed',
-          {
-            provider: t === 'youtube' ? 'youtube' : undefined,
-            url:
-              raw.url ??
-              (vid ? `https://www.youtube.com/watch?v=${vid}` : undefined),
-          },
-          undefined,
-          { url: C.pickKey(raw, 'url', 'videoID') }
-        ),
-      ];
+      return emit(
+        'mediaEmbed',
+        {
+          provider: t === 'youtube' ? 'youtube' : undefined,
+          url:
+            raw.url ??
+            (vid ? `https://www.youtube.com/watch?v=${vid}` : undefined),
+        },
+        undefined,
+        { url: C.pickKey(raw, 'url', 'videoID') }
+      );
     }
     if (t === 'collapsible-container') {
       checkLex(r, `${BASE} open`);
       return collapsible(frame, {
         checkPart: (c, cPath, pt) =>
-          checkLex(C.propsOf(s, c, cPath, pt), BASE, false),
+          checkLex(new C.Props(s, c, cPath, pt), BASE, false),
         contentType: 'collapsible-content',
         open: raw.open,
         openPath: `${p}.open`,
@@ -487,7 +456,7 @@ const lexical: Dialect = {
     return {
       check(s) {
         C.checkKeys(s, input, '$', 'lexical', 'root');
-        checkLex(C.propsOf(s, root, '$.root', 'root'), BASE);
+        checkLex(new C.Props(s, root, '$.root', 'root'), BASE);
       },
       nodes: root.children,
       path: '$.root.children',
@@ -496,9 +465,6 @@ const lexical: Dialect = {
 };
 
 /** Import a Lexical JSON editor state (`{ root: SerializedRootNode }`) into canonical Plate v54 format. */
-export function importLexical(
-  input: unknown,
-  options?: ImportExternalDocumentOptions
-): ImportExternalDocumentResult {
-  return importDialect('lexical', input, options, lexical);
-}
+export const importLexical =
+  /*#__PURE__*/
+  importer('lexical', lexical);

@@ -28,7 +28,10 @@ export const toCodemodJsonOutput = (
   ...(summary.packageJson.packageJsonPath
     ? {
         packageJson: {
-          added: summary.packageJson.addedPlatejs ? ['platejs'] : [],
+          added: [
+            ...(summary.packageJson.addedPlatejs ? ['platejs'] : []),
+            ...(summary.packageJson.addedCli ? ['@platejs/cli'] : []),
+          ],
           changed: summary.packageJson.updated,
           kept: summary.packageJson.keptPackages ?? [],
           removed: summary.packageJson.removedPackages ?? [],
@@ -60,6 +63,7 @@ const formatSummary = (
     if (summary.packageJson.updated) {
       const actions: string[] = [];
       if (summary.packageJson.addedPlatejs) actions.push('added platejs');
+      if (summary.packageJson.addedCli) actions.push('added @platejs/cli');
       if (summary.packageJson.bumpedPackages?.length) {
         actions.push(
           `updated ${summary.packageJson.bumpedPackages.join(', ')}`

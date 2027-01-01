@@ -34,7 +34,7 @@ export const steps = [
     name: 'template-schema-compat',
     lane: 'non-gating',
     cores: 2,
-    reads: ['packages/platejs/dist'],
+    reads: ['packages/platejs/dist', 'packages/cli/dist'],
     holds: ['private-apps/space', 'private-apps/paper'],
     private: true,
     run: 'node private-apps/shared/template-sync/check-schema-compat.mjs',
@@ -44,7 +44,11 @@ export const steps = [
     affected: templateSchemaCompatAffected,
     // sync-plate.mjs materializes Pro/Business/edge-guard sources covered by private-{space,paper}.
     readsCoveredBy: ['private-space', 'private-paper'],
-    ignoredReads: ['packages/platejs/dist/', MATERIALIZED_PRIVATE_APP_RE],
+    ignoredReads: [
+      'packages/platejs/dist/',
+      'packages/cli/dist/',
+      MATERIALIZED_PRIVATE_APP_RE,
+    ],
     key: [],
     filesOnly: true,
   },
@@ -52,7 +56,7 @@ export const steps = [
     name: 'private-space',
     lane: 'pro',
     cores: 6,
-    reads: ['packages/platejs/dist'],
+    reads: ['packages/platejs/dist', 'packages/cli/dist'],
     holds: ['private-apps/space'],
     private: true,
     run: 'node private-apps/shared/template-sync/check-template.mjs space',
@@ -64,6 +68,7 @@ export const steps = [
     // sync-plate.mjs overlays built packages/platejs/dist and materialized copies; desktop tests build preload.cjs.
     ignoredReads: [
       'packages/platejs/dist/',
+      'packages/cli/dist/',
       'private-apps/space/apps/desktop/dist/',
       MATERIALIZED_PRIVATE_APP_RE,
     ],
@@ -186,7 +191,7 @@ export const steps = [
     name: 'private-paper',
     lane: 'pro',
     cores: 4,
-    reads: ['packages/platejs/dist'],
+    reads: ['packages/platejs/dist', 'packages/cli/dist'],
     holds: ['private-apps/paper'],
     private: true,
     run: 'node private-apps/shared/template-sync/check-template.mjs paper',
@@ -196,7 +201,11 @@ export const steps = [
     affected: templateOwnedAffected('paper'),
     readsCoveredBy: ['private-template-consumers'],
     // sync-plate.mjs overlays built packages/platejs/dist and materialized copies from tracked sources.
-    ignoredReads: ['packages/platejs/dist/', MATERIALIZED_PRIVATE_APP_RE],
+    ignoredReads: [
+      'packages/platejs/dist/',
+      'packages/cli/dist/',
+      MATERIALIZED_PRIVATE_APP_RE,
+    ],
     key: [],
     filesOnly: true,
   },
@@ -290,7 +299,7 @@ export const steps = [
     name: 'private-template-consumers',
     lane: 'pro',
     cores: 2,
-    reads: ['packages/platejs/dist'],
+    reads: ['packages/platejs/dist', 'packages/cli/dist'],
     holds: ['private-apps/space', 'private-apps/paper', 'private-apps/agent'],
     private: true,
     run: 'node private-apps/shared/template-sync/check-consumers.mjs space paper agent',
@@ -306,7 +315,11 @@ export const steps = [
     readsCoveredBy: ['private-space', 'private-paper', 'private-agent'],
     // sync-plate.mjs builds packages/platejs/dist and materializes
     // gitignored private-apps/* copies from canonical tracked sources before typecheck.
-    ignoredReads: ['packages/platejs/dist/', MATERIALIZED_PRIVATE_APP_RE],
+    ignoredReads: [
+      'packages/platejs/dist/',
+      'packages/cli/dist/',
+      MATERIALIZED_PRIVATE_APP_RE,
+    ],
     key: [],
     filesOnly: true,
   },

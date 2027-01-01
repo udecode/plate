@@ -1167,19 +1167,6 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
-    "source-hash:partition:labs-compiler": {
-      "cache": true,
-      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
-      "inputs": [
-        "src/compiler/**",
-        "!src/**/*.spec.*",
-        "!src/**/*.test.*",
-        "!src/**/*-contract.*",
-        "!src/**/__tests__/**"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
     "source-hash:partition:labs-database-automations": {
       "cache": true,
       "dependsOn": [
@@ -1203,19 +1190,6 @@
       "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
       "inputs": [
         "src/deck/**",
-        "!src/**/*.spec.*",
-        "!src/**/*.test.*",
-        "!src/**/*-contract.*",
-        "!src/**/__tests__/**"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "source-hash:partition:labs-diagnostics": {
-      "cache": true,
-      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
-      "inputs": [
-        "src/diagnostics/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -2060,10 +2034,8 @@
         "!src/approvals/**",
         "!src/calc/**",
         "!src/citations/**",
-        "!src/compiler/**",
         "!src/database/automations/**",
         "!src/deck/**",
-        "!src/diagnostics/**",
         "!src/doc-audio/**",
         "!src/doc-share/**",
         "!src/e2ee-vault/**",
@@ -2349,11 +2321,7 @@
     },
     "source-hash:partition:test": {
       "cache": true,
-      "dependsOn": [
-        "source-hash:partition:dom",
-        "source-hash:partition:labs-compiler",
-        "source-hash:tsconfig"
-      ],
+      "dependsOn": ["source-hash:partition:dom", "source-hash:tsconfig"],
       "inputs": [
         "src/test/**",
         "!src/**/*.spec.*",
@@ -2925,6 +2893,16 @@
       "cache": true,
       "dependsOn": [],
       "inputs": [
+        "$TURBO_ROOT$/packages/cli/src/compiler/compile-schema.ts",
+        "$TURBO_ROOT$/packages/cli/src/compiler/content.ts",
+        "$TURBO_ROOT$/packages/cli/src/compiler/diff.ts",
+        "$TURBO_ROOT$/packages/cli/src/compiler/index.ts",
+        "$TURBO_ROOT$/packages/cli/src/compiler/ir.ts",
+        "$TURBO_ROOT$/packages/cli/src/compiler/properties.ts",
+        "$TURBO_ROOT$/packages/cli/src/compiler/property-types.ts",
+        "$TURBO_ROOT$/packages/cli/src/compiler/schema-targets.ts",
+        "$TURBO_ROOT$/packages/cli/src/compiler/types.ts",
+        "$TURBO_ROOT$/packages/cli/tsconfig.json",
         "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
         "$TURBO_ROOT$/tooling/config/tsconfig.test.json"
       ],
@@ -5290,10 +5268,8 @@
         "!src/approvals/**",
         "!src/calc/**",
         "!src/citations/**",
-        "!src/compiler/**",
         "!src/database/automations/**",
         "!src/deck/**",
-        "!src/diagnostics/**",
         "!src/doc-audio/**",
         "!src/doc-share/**",
         "!src/e2ee-vault/**",
@@ -5540,18 +5516,12 @@
         "!test/citations/**",
         "!test/citations.*",
         "!test/citations-*",
-        "!test/compiler/**",
-        "!test/compiler.*",
-        "!test/compiler-*",
         "!test/database/automations/**",
         "!test/database/automations.*",
         "!test/database/automations-*",
         "!test/deck/**",
         "!test/deck.*",
         "!test/deck-*",
-        "!test/diagnostics/**",
-        "!test/diagnostics.*",
-        "!test/diagnostics-*",
         "!test/doc-audio/**",
         "!test/doc-audio.*",
         "!test/doc-audio-*",
@@ -6095,7 +6065,22 @@
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
-      "inputs": ["src/test/**", "test/test/**", "test/test.*", "test/test-*"],
+      "inputs": [
+        "src/test/**",
+        "test/test/**",
+        "test/test.*",
+        "test/test-*",
+        "$TURBO_ROOT$/packages/cli/src/compiler/compile-schema.ts",
+        "$TURBO_ROOT$/packages/cli/src/compiler/content.ts",
+        "$TURBO_ROOT$/packages/cli/src/compiler/diff.ts",
+        "$TURBO_ROOT$/packages/cli/src/compiler/index.ts",
+        "$TURBO_ROOT$/packages/cli/src/compiler/ir.ts",
+        "$TURBO_ROOT$/packages/cli/src/compiler/properties.ts",
+        "$TURBO_ROOT$/packages/cli/src/compiler/property-types.ts",
+        "$TURBO_ROOT$/packages/cli/src/compiler/schema-targets.ts",
+        "$TURBO_ROOT$/packages/cli/src/compiler/types.ts",
+        "$TURBO_ROOT$/packages/cli/tsconfig.json"
+      ],
       "env": [
         "BENCH_MEASURE",
         "CI",

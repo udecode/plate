@@ -23,9 +23,7 @@ export const LAYER_BUCKETS = Object.freeze({
   ],
   codecs: ['docx', 'html', 'interchange', 'markdown'],
   core: [
-    'compiler',
     'core',
-    'diagnostics',
     'history',
     'internal',
     'lib',

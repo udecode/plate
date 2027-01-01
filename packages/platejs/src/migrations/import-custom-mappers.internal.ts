@@ -17,6 +17,7 @@ const isEmptyField = (v: unknown, isKids: boolean): boolean => {
   if (Array.isArray(v)) {
     return !v.length || (isKids && !C.hasRawNonEmptyChildren(v));
   }
+
   if (!C.isRecord(v)) return false;
   return Object.keys(v).every(
     (k) => !isSafeObjectKey(k) || isEmptyField(v[k], false)
@@ -49,7 +50,7 @@ const runCustomMapper = (
       'lossy',
       msg
     );
-  const readKeys = new WeakMap<object, Set<PropertyKey>>();
+  const readKeys = new WeakMap<object, Set<string>>();
   const proxyToRaw = new WeakMap<object, object>();
   const rawToProxy = new WeakMap<object, object>();
   const consumed = new WeakSet<object>();
@@ -67,7 +68,7 @@ const runCustomMapper = (
           keys.add(prop);
         }
         const v: unknown = Reflect.get(obj, prop, receiver);
-        return Array.isArray(v) || C.isRecord(v) ? track(v) : v;
+        return v && typeof v === 'object' ? track(v) : v;
       },
     });
     rawToProxy.set(target, view);
@@ -229,6 +230,7 @@ const runCustomMapper = (
       if (!obj || typeof obj !== 'object' || d > 32 || consumed.has(obj)) {
         return;
       }
+
       const acc = readKeys.get(obj);
       if (Array.isArray(obj)) {
         if (!obj.length) return;
@@ -312,9 +314,8 @@ export const dispatchNode = (
       ? !Array.isArray(raw.children)
       : opts?.defaultType === undefined && typeof raw.type !== 'string')
   ) {
-    C.diagnose(
+    C.unsupported(
       s,
-      'unsupported-node',
       p,
       opts?.unknownType ??
         (C.isRecord(raw) && typeof raw.type === 'string' ? raw.type : 'unknown')

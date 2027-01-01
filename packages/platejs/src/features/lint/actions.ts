@@ -17,7 +17,7 @@ import {
   textOf,
   type Transaction,
   visitBlocks,
-} from '../core';
+} from '../../core';
 import type {
   ApplyDiagnosticActionOptions,
   Diagnostic,
@@ -59,62 +59,62 @@ export function orderRangePoints(range: Span): readonly [Point, Point] {
     : [range.focus, range.anchor];
 }
 
-function resolveBlockOffsetToPoint(
-  editor: Editor,
-  blockStart: number,
-  blockEnd: number,
-  targetOffset: number,
-  edge: 'end' | 'start',
-  root?: string
-): Point | null {
-  let acc = 0;
-  let lastTo = blockStart;
-  let foundAny = false;
-  for (const run of runsIn(editor.doc, span(blockStart, blockEnd, root))) {
-    foundAny = true;
-    const len = run.text.length;
-    const nextAcc = acc + len;
-    const match =
-      edge === 'start' ? targetOffset < nextAcc : targetOffset <= nextAcc;
-    if (match) {
-      const clamped = Math.max(0, Math.min(len, targetOffset - acc));
-      return point(run.from + clamped, root, edge === 'start' ? 1 : -1);
-    }
-    acc = nextAcc;
-    lastTo = run.to;
+type TextBlock = Pick<CollectedDiagnosticBlock, 'start' | 'end' | 'root'>;
+
+export function projectBlock<B extends TextBlock>(editor: Editor, block: B) {
+  const segments: Array<{
+    from: number;
+    to: number;
+    start: number;
+    end: number;
+  }> = [];
+  let text = '';
+  for (const { from, to, text: run } of runsIn(
+    editor.doc,
+    span(block.start, block.end, block.root)
+  )) {
+    const start = text.length;
+    text += run;
+    segments.push({ from, to, start, end: text.length });
   }
-  if (!foundAny) return null;
-  return point(lastTo, root, edge === 'start' ? 1 : -1);
+
+  // At a mark boundary, start on the right run and end on the left.
+  function range(start: number, end: number, clamp = false): Span | null {
+    if (!clamp && (start < 0 || end > text.length)) return null;
+    const first = segments.find((seg) => start < seg.end);
+    const last = segments.find((seg) => end <= seg.end);
+    const from = first ? first.from + (start - first.start) : undefined;
+    const to = last
+      ? last.from + (end - last.start)
+      : clamp
+        ? segments.at(-1)?.to
+        : undefined;
+    return from !== undefined && to !== undefined && from < to
+      ? span(from, to, block.root)
+      : null;
+  }
+
+  return { block, range, text };
 }
 
-function resolveBlockSpanRange(
+function resolveText(
   editor: Editor,
-  blockStart: number,
-  blockEnd: number,
-  startOffset: number,
-  endOffset: number,
-  root?: string
-): Span | null {
-  const anchor = resolveBlockOffsetToPoint(
-    editor,
-    blockStart,
-    blockEnd,
-    startOffset,
-    'start',
-    root
-  );
-  const focus = resolveBlockOffsetToPoint(
-    editor,
-    blockStart,
-    blockEnd,
-    endOffset,
-    'end',
-    root
-  );
-  if (anchor && focus && comparePoints(anchor, focus) < 0) {
-    return Object.freeze({ anchor, focus });
-  }
-  return null;
+  block: TextBlock,
+  blockKey: NodeKey,
+  start: number,
+  end: number,
+  status: 'exact' | 'fuzzy'
+): ResolvedDiagnosticTarget | null {
+  const range = projectBlock(editor, block).range(start, end, true);
+  if (!range) return null;
+  return {
+    blockKey,
+    kind: 'range',
+    range: Object.freeze(range),
+    ...(block.root !== undefined ? { root: block.root } : {}),
+    status,
+    verifiedLive: true,
+  };
 }
 
 export function collectDiagnosticBlocks(
@@ -197,24 +197,8 @@ export function resolveDiagnosticTarget(
           status = 'fuzzy';
         }
       }
-      const range = resolveBlockSpanRange(
-        editor,
-        blk.start,
-        blk.end,
-        startOff,
-        endOff,
-        blk.root
-      );
-      if (range) {
-        return {
-          blockKey: blk.key,
-          kind: 'range',
-          range,
-          ...(blk.root !== undefined ? { root: blk.root } : {}),
-          status,
-          verifiedLive: true,
-        };
-      }
+      const hit = resolveText(editor, blk, blk.key, startOff, endOff, status);
+      if (hit) return hit;
     }
     return { kind: 'orphaned', status: 'orphaned', verifiedLive: false };
   }
@@ -223,24 +207,15 @@ export function resolveDiagnosticTarget(
     for (const blk of blocks) {
       const idx = blk.text.indexOf(target.anchor.exact);
       if (idx === -1) continue;
-      const range = resolveBlockSpanRange(
+      const hit = resolveText(
         editor,
-        blk.start,
-        blk.end,
+        blk,
+        blk.blockKey,
         idx,
         idx + target.anchor.exact.length,
-        blk.root
+        'fuzzy'
       );
-      if (range) {
-        return {
-          blockKey: blk.blockKey,
-          kind: 'range',
-          range,
-          ...(blk.root !== undefined ? { root: blk.root } : {}),
-          status: 'fuzzy',
-          verifiedLive: true,
-        };
-      }
+      if (hit) return hit;
     }
     return { kind: 'orphaned', status: 'orphaned', verifiedLive: false };
   }

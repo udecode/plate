@@ -10,7 +10,7 @@ import {
   provide,
   span,
   type Span,
-} from '../core';
+} from '../../core';
 import {
   comparePoints,
   DIAGNOSTICS_CONTROLLERS,

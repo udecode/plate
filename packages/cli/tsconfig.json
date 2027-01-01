@@ -49,12 +49,10 @@
       "platejs/labs/approvals": ["../platejs/src/approvals/index.ts"],
       "platejs/labs/calc": ["../platejs/src/calc/index.ts"],
       "platejs/labs/citations": ["../platejs/src/citations/index.ts"],
-      "platejs/labs/compiler": ["../platejs/src/compiler/index.ts"],
       "platejs/labs/database/automations": [
         "../platejs/src/database/automations/index.ts"
       ],
       "platejs/labs/deck": ["../platejs/src/deck/index.ts"],
-      "platejs/labs/diagnostics": ["../platejs/src/diagnostics/index.ts"],
       "platejs/labs/doc-audio": ["../platejs/src/doc-audio/index.ts"],
       "platejs/labs/doc-share": ["../platejs/src/doc-share/index.ts"],
       "platejs/labs/e2ee-vault": ["../platejs/src/e2ee-vault/index.ts"],

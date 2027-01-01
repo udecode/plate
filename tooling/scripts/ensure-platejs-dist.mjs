@@ -222,6 +222,8 @@ export function needsCliDistBuild(
   if (
     isSimplePackageDistStale(root, 'packages/cli', [
       'bin.js',
+      'compiler/index.js',
+      'compiler/index.d.ts',
       'evaluation-worker.js',
     ])
   ) {

@@ -1,8 +1,7 @@
 import type { ElementNode } from '../core';
 import type { AuthoredMark } from './authored.internal';
 import {
-  type Descendant,
-  isElementNode,
+  visitElements,
   MAIN_ROOT_KEY,
   type Path,
   type Point,
@@ -17,11 +16,11 @@ import {
 } from './schema-plugins.internal';
 import {
   builtinsFor,
-  forEachDocumentRoot,
   hasText,
   isRecord,
   mapElements,
-  mapStage,
+  receipt,
+  ancestorAt,
   pathKey,
   v54Fail,
   withoutKeys,
@@ -144,6 +143,7 @@ const readPts = (el: Rec): Array<readonly [number, number]> => {
     if (!Array.isArray(pt) || pt.length < 2 || !isFin(pt[0]) || !isFin(pt[1])) {
       return [];
     }
+
     out.push([x + pt[0], y + pt[1]]);
   }
   return out;
@@ -162,6 +162,7 @@ const labelBlockFor = (
   ) {
     return para;
   }
+
   return typeof c.default === 'object' && c.default !== null
     ? c.default.type
     : (c.allowedElementTypes[0] ?? null);
@@ -204,6 +205,7 @@ const convertScene = (
   if (!isRecord(data) || !Array.isArray(data.elements)) {
     return { height: 480, shapes: [] };
   }
+
   const files = isRecord(data.files) ? data.files : {};
   const rawEls = data.elements.filter(
     (e): e is Rec => isRecord(e) && e.isDeleted !== true
@@ -469,6 +471,7 @@ const convertScene = (
           src,
         };
       }
+
       if (it.kind === 'arrow' && aT && aLbl) {
         const sPt = it.pts[0];
         const ePt = it.pts.at(-1);
@@ -516,23 +519,17 @@ export const migrateExcalidraw = ({
   const ensureCollected = () => {
     if (collected) return;
     collected = true;
-    const visit = (nodes: readonly Descendant[]) => {
-      for (const n of nodes) {
-        if (!isElementNode(n)) continue;
-        const sid = Reflect.get(n, 'shapeId');
-        if (typeof sid === 'string' && sid.length) usedIds.add(sid);
-        const cr = Reflect.get(n, 'childRoots');
-        if (isRecord(cr)) {
-          for (const rk of Object.values(cr)) {
-            if (typeof rk === 'string' && rk.length) usedRoots.add(rk);
-          }
+    for (const name of Object.keys(document.roots ?? {})) {
+      if (name !== MAIN_ROOT_KEY) usedRoots.add(name);
+    }
+    visitElements(document, (n) => {
+      const { shapeId, childRoots } = n;
+      if (typeof shapeId === 'string' && shapeId) usedIds.add(shapeId);
+      if (isRecord(childRoots)) {
+        for (const key of Object.values(childRoots)) {
+          if (typeof key === 'string' && key) usedRoots.add(key);
         }
-        visit(n.children);
       }
-    };
-    forEachDocumentRoot(document, (kids, root) => {
-      if (root !== MAIN_ROOT_KEY) usedRoots.add(root);
-      visit(kids);
     });
   };
   const addedRoots: Record<string, Value> = {};
@@ -545,9 +542,7 @@ export const migrateExcalidraw = ({
         `encountered a legacy "excalidraw" element at ${loc}, which requires BaseBoardPlugin (and board shape plugins) to convert it to a board, or a custom "excalidraw" element plugin.`
       );
     }
-    const authored = Reflect.get(input, 'authored') as
-      | readonly AuthoredMark[]
-      | undefined;
+    const authored = input.authored as readonly AuthoredMark[] | undefined;
     if (
       authored?.some(
         (m) => m.kind === 'format' && (m.key === 'data' || m.key === 'width')
@@ -568,7 +563,7 @@ export const migrateExcalidraw = ({
     const { height, shapes } = convertScene(
       allowed,
       builtIns.board,
-      Reflect.get(input, 'data'),
+      input.data,
       imgType,
       paraType,
       target,
@@ -585,18 +580,13 @@ export const migrateExcalidraw = ({
     };
   });
   if (!Object.keys(addedRoots).length) return { document };
-  const boardPath = (root: string, path: Path) => {
-    for (let d = path.length - 1; d > 0; d -= 1) {
-      const b = converted.get(pathKey(root, path.slice(0, d)));
-      if (b) return b;
-    }
-    return undefined;
-  };
+  const boardPath = (root: string, path: Path) =>
+    ancestorAt(converted, root, path);
   return {
     document: deriveDocumentValue(migrated, {
       roots: { ...migrated.roots, ...addedRoots },
     }),
-    ...mapStage(
+    receipt: receipt(
       (pt: Point) => {
         const b = boardPath(pt.root ?? MAIN_ROOT_KEY, pt.path);
         return b

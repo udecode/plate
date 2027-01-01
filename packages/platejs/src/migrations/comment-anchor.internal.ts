@@ -1,54 +1,20 @@
+import type { ElementNode } from '../core';
 import {
-  type ElementNode,
+  type Descendant,
+  type Path,
+  type Point,
+  type Range,
   isElementNode,
+  findEdgeText,
   isTextNode,
-  type NodeJSON,
-  type Span,
-} from '../core';
-import { selectionRoot as coreSelectionRoot } from '../core/tree-selection';
-import { isPlainRecord } from '../interchange/json-helpers';
-
-type Descendant = NodeJSON;
-type NamedRootKey = string;
-type Path = readonly number[];
-type Point = Readonly<{
-  offset: number;
-  path: Path;
-  root?: NamedRootKey;
-}>;
-type Range = Readonly<{
-  anchor: Point;
-  focus: Point;
-  root?: NamedRootKey;
-}>;
-
-const pathCompare = (a: Path, b: Path): number => {
-  const minLen = Math.min(a.length, b.length);
-  for (let i = 0; i < minLen; i += 1) {
-    if (a[i] !== b[i]) return a[i] - b[i];
-  }
-  return a.length - b.length;
-};
-
-const pathEquals = (a: Path, b: Path): boolean =>
-  a.length === b.length && a.every((v, i) => v === b[i]);
-
-const pathIsAncestor = (ancestor: Path, descendant: Path): boolean =>
-  ancestor.length < descendant.length &&
-  ancestor.every((v, i) => v === descendant[i]);
-
-const pointCompare = (a: Point, b: Point): number => {
-  const pCmp = pathCompare(a.path, b.path);
-  return pCmp !== 0 ? pCmp : a.offset - b.offset;
-};
-
-const rangeEdges = (range: Range): readonly [Point, Point] =>
-  pointCompare(range.anchor, range.focus) <= 0
-    ? [range.anchor, range.focus]
-    : [range.focus, range.anchor];
-
-const selectionRoot = (range: Range): NamedRootKey | undefined =>
-  range.root ?? coreSelectionRoot(range as unknown as Span);
+  isPlainRecord,
+  pathCompare,
+  pathEquals,
+  pathIsCommon,
+  pointCompare,
+  rangeEdges,
+  selectionRoot,
+} from './detached.internal';
 
 /** Sentinel character representing an inline or block void element in comment quote streams. */
 const COMMENT_VOID_SENTINEL = '\uFFFC';
@@ -78,7 +44,7 @@ export type CommentAnchor = Readonly<{
   end: CommentAnchorEndpoint;
   quote: CommentAnchorQuote;
   revision?: string;
-  root?: NamedRootKey;
+  root?: string;
   start: CommentAnchorEndpoint;
 }>;
 
@@ -122,15 +88,23 @@ export type ResolvedCommentAnchor = Readonly<{
   tier: 1 | 2 | 3 | 4;
 }>;
 
-const readOwnValue = (value: Record<string, unknown>, key: string) => {
-  const descriptor = Object.getOwnPropertyDescriptor(value, key);
+function fields(input: unknown, keys: string[], label = '') {
+  if (
+    !isPlainRecord(input) ||
+    Reflect.ownKeys(input).some(
+      (k) => typeof k !== 'string' || !keys.includes(k)
+    )
+  ) {
+    throw new Error(`Invalid comment anchor${label}`);
+  }
 
-  return descriptor &&
-    Object.hasOwn(descriptor, 'value') &&
-    descriptor.enumerable
-    ? descriptor.value
-    : undefined;
-};
+  return (key: string) => {
+    const field = Object.getOwnPropertyDescriptor(input, key);
+    return field?.enumerable && Object.hasOwn(field, 'value')
+      ? (field.value as unknown)
+      : undefined;
+  };
+}
 
 const isNonEmptyString = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0;
@@ -146,16 +120,9 @@ const isNonWhitespaceChar = (code: number) =>
 const isFillElementId = (id: string): boolean => FILL_ID_PATTERN.test(id);
 
 const validateEndpoint = (input: unknown): CommentAnchorEndpoint => {
-  if (!isPlainRecord(input)) {
-    throw new Error('Invalid comment anchor endpoint');
-  }
-  const keys = Reflect.ownKeys(input);
-
-  if (keys.length !== 2) {
-    throw new Error('Invalid comment anchor endpoint');
-  }
-  const elementId = readOwnValue(input, 'elementId');
-  const offset = readOwnValue(input, 'offset');
+  const get = fields(input, ['elementId', 'offset'], ' endpoint');
+  const elementId = get('elementId');
+  const offset = get('offset');
 
   if (
     !isNonEmptyString(elementId) ||
@@ -170,24 +137,10 @@ const validateEndpoint = (input: unknown): CommentAnchorEndpoint => {
 };
 
 const validateQuote = (input: unknown): CommentAnchorQuote => {
-  if (!isPlainRecord(input)) {
-    throw new Error('Invalid comment anchor quote');
-  }
-  const keys = Reflect.ownKeys(input);
-
-  for (const key of keys) {
-    if (key !== 'exact' && key !== 'prefix' && key !== 'suffix') {
-      throw new Error('Invalid comment anchor quote');
-    }
-  }
-  const exact = readOwnValue(input, 'exact');
-  const prefix = Object.hasOwn(input, 'prefix')
-    ? readOwnValue(input, 'prefix')
-    : undefined;
-  const suffix = Object.hasOwn(input, 'suffix')
-    ? readOwnValue(input, 'suffix')
-    : undefined;
-
+  const get = fields(input, ['exact', 'prefix', 'suffix'], ' quote');
+  const exact = get('exact');
+  const prefix = get('prefix');
+  const suffix = get('suffix');
   if (
     !isNonEmptyString(exact) ||
     (prefix !== undefined && typeof prefix !== 'string') ||
@@ -205,32 +158,12 @@ const validateQuote = (input: unknown): CommentAnchorQuote => {
 
 /** Validate and return an immutable `CommentAnchor`, throwing on invalid structure. */
 export const prepareCommentAnchor = (input: unknown): CommentAnchor => {
-  if (!isPlainRecord(input)) {
-    throw new Error('Invalid comment anchor');
-  }
-  const keys = Reflect.ownKeys(input);
-
-  for (const key of keys) {
-    if (
-      key !== 'end' &&
-      key !== 'quote' &&
-      key !== 'revision' &&
-      key !== 'root' &&
-      key !== 'start'
-    ) {
-      throw new Error('Invalid comment anchor');
-    }
-  }
-  const start = validateEndpoint(readOwnValue(input, 'start'));
-  const end = validateEndpoint(readOwnValue(input, 'end'));
-  const quote = validateQuote(readOwnValue(input, 'quote'));
-  const root = Object.hasOwn(input, 'root')
-    ? readOwnValue(input, 'root')
-    : undefined;
-  const revision = Object.hasOwn(input, 'revision')
-    ? readOwnValue(input, 'revision')
-    : undefined;
-
+  const get = fields(input, ['start', 'end', 'root', 'revision', 'quote']);
+  const start = validateEndpoint(get('start'));
+  const end = validateEndpoint(get('end'));
+  const quote = validateQuote(get('quote'));
+  const root = get('root');
+  const revision = get('revision');
   if (
     (root !== undefined && (!isNonEmptyString(root) || root === 'main')) ||
     (revision !== undefined && !isNonEmptyString(revision))
@@ -245,22 +178,6 @@ export const prepareCommentAnchor = (input: unknown): CommentAnchor => {
     ...(root !== undefined ? { root } : {}),
     start,
   });
-};
-
-const firstTextPathIn = (node: ElementNode, path: Path): Path | undefined => {
-  for (let index = 0; index < node.children.length; index++) {
-    const child = node.children[index];
-    const childPath = [...path, index];
-
-    if (isTextNode(child)) return childPath;
-    if (isElementNode(child)) {
-      const nested = firstTextPathIn(child, childPath);
-
-      if (nested) return nested;
-    }
-  }
-
-  return undefined;
 };
 
 const isLeafTextBearingBlock = (
@@ -290,205 +207,77 @@ const isLeafTextBearingBlock = (
   return true;
 };
 
-const readElementId = (element: ElementNode): string | null => {
-  const { id } = element as { id?: unknown };
-
-  return typeof id === 'string' && id.length > 0 ? id : null;
-};
-
-const collectInlineSegments = (
-  children: readonly Descendant[],
-  parentPath: Path,
-  schema: CommentAnchorSchema,
-  blockStreamStart: number,
-  segments: BlockSegment[],
-  chunks: string[],
-  offsetState: { local: number }
-) => {
-  for (let index = 0; index < children.length; index++) {
-    const child = children[index];
-    const childPath = [...parentPath, index];
-
-    if (isTextNode(child)) {
-      const localStart = offsetState.local;
-      const localEnd = localStart + child.text.length;
-
-      chunks.push(child.text);
-      segments.push(
-        Object.freeze({
-          kind: 'text',
-          localEnd,
-          localStart,
-          path: childPath,
-          streamEnd: blockStreamStart + localEnd,
-          streamStart: blockStreamStart + localStart,
-        })
-      );
-      offsetState.local = localEnd;
-    } else if (isElementNode(child)) {
-      if (schema.isVoid(child) || schema.isOpaqueUnknown?.(child)) {
-        const localStart = offsetState.local;
-        const localEnd = localStart + 1;
-
-        chunks.push(COMMENT_VOID_SENTINEL);
-        segments.push(
-          Object.freeze({
-            kind: 'void',
-            localEnd,
-            localStart,
-            path: childPath,
-            streamEnd: blockStreamStart + localEnd,
-            streamStart: blockStreamStart + localStart,
-          })
-        );
-        offsetState.local = localEnd;
-      } else {
-        collectInlineSegments(
-          child.children,
-          childPath,
-          schema,
-          blockStreamStart,
-          segments,
-          chunks,
-          offsetState
-        );
-      }
-    }
-  }
-};
-
-const appendSubtreeBlocks = (
-  nodes: readonly Descendant[],
-  basePath: Path,
-  schema: CommentAnchorSchema,
-  blocks: CommentRootStreamBlock[],
-  blocksById: Map<string, CommentRootStreamBlock[]>,
-  streamChunks: string[],
-  cursor: { offset: number },
-  startIndex = 0
-) => {
-  for (let index = 0; index < nodes.length; index++) {
-    const node = nodes[index];
-
-    if (!isElementNode(node)) continue;
-
-    const path = [...basePath, startIndex + index];
-
-    if (schema.isVoid(node) || schema.isOpaqueUnknown?.(node)) {
-      if (blocks.length > 0) {
-        streamChunks.push('\n');
-        cursor.offset += 1;
-      }
-      const streamStart = cursor.offset;
-      const streamEnd = streamStart + 1;
-      const elementId = readElementId(node);
-      const entry: CommentRootStreamBlock = Object.freeze({
-        elementId,
-        kind: 'void',
-        path,
-        segments: Object.freeze([
-          Object.freeze({
-            kind: 'void' as const,
-            localEnd: 1,
-            localStart: 0,
-            path,
-            streamEnd,
-            streamStart,
-          }),
-        ]),
-        streamEnd,
-        streamStart,
-        text: COMMENT_VOID_SENTINEL,
-        voidTextPath: firstTextPathIn(node, path),
-      });
-
-      streamChunks.push(COMMENT_VOID_SENTINEL);
-      cursor.offset = streamEnd;
-      blocks.push(entry);
-      if (elementId) {
-        const list = blocksById.get(elementId);
-
-        if (list) list.push(entry);
-        else blocksById.set(elementId, [entry]);
-      }
-    } else if (isLeafTextBearingBlock(node, schema)) {
-      if (blocks.length > 0) {
-        streamChunks.push('\n');
-        cursor.offset += 1;
-      }
-      const streamStart = cursor.offset;
-      const segments: BlockSegment[] = [];
-      const chunks: string[] = [];
-      const offsetState = { local: 0 };
-
-      collectInlineSegments(
-        node.children,
-        path,
-        schema,
-        streamStart,
-        segments,
-        chunks,
-        offsetState
-      );
-
-      const text = chunks.join('');
-      const streamEnd = streamStart + text.length;
-      const elementId = readElementId(node);
-      const entry: CommentRootStreamBlock = Object.freeze({
-        elementId,
-        kind: 'block',
-        path,
-        segments: Object.freeze(segments),
-        streamEnd,
-        streamStart,
-        text,
-      });
-
-      streamChunks.push(text);
-      cursor.offset = streamEnd;
-      blocks.push(entry);
-      if (elementId) {
-        const list = blocksById.get(elementId);
-
-        if (list) list.push(entry);
-        else blocksById.set(elementId, [entry]);
-      }
-    } else {
-      appendSubtreeBlocks(
-        node.children,
-        path,
-        schema,
-        blocks,
-        blocksById,
-        streamChunks,
-        cursor
-      );
-    }
-  }
-};
-
-/**
- * Partition a root's children into non-overlapping leaf text-bearing blocks and
- * block voids joined by `'\n'`.
- */
-export const buildCommentRootStream = (
+/** Join leaf blocks with newlines, counting each opaque node as one character. */
+export function buildCommentRootStream(
   children: readonly Descendant[],
   schema: CommentAnchorSchema
-): CommentRootStream => {
+): CommentRootStream {
   const blocks: CommentRootStreamBlock[] = [];
   const blocksById = new Map<string, CommentRootStreamBlock[]>();
-  const streamChunks: string[] = [];
+  const opaque = (node: ElementNode) =>
+    schema.isVoid(node) || schema.isOpaqueUnknown?.(node);
 
-  appendSubtreeBlocks(children, [], schema, blocks, blocksById, streamChunks, {
-    offset: 0,
-  });
-
+  function visit(node: Descendant, path: Path) {
+    if (!isElementNode(node)) return;
+    const isVoid = opaque(node);
+    if (!isVoid && !isLeafTextBearingBlock(node, schema)) {
+      node.children.forEach((child, i) => visit(child, [...path, i]));
+      return;
+    }
+    const streamStart = (blocks.at(-1)?.streamEnd ?? -1) + 1;
+    const segments: BlockSegment[] = [];
+    let text = '';
+    function append(child: Descendant, at: Path) {
+      const leaf = isTextNode(child);
+      if (!leaf) {
+        if (!isElementNode(child)) return;
+        if (!opaque(child)) {
+          child.children.forEach((c, i) => append(c, [...at, i]));
+          return;
+        }
+      }
+      const localStart = text.length;
+      text += leaf ? child.text : COMMENT_VOID_SENTINEL;
+      segments.push(
+        Object.freeze({
+          kind: leaf ? 'text' : 'void',
+          localStart,
+          localEnd: text.length,
+          path: at,
+          streamStart: streamStart + localStart,
+          streamEnd: streamStart + text.length,
+        })
+      );
+    }
+    if (isVoid) append(node, path);
+    else node.children.forEach((c, i) => append(c, [...path, i]));
+    const elementId = isNonEmptyString(node.id) ? node.id : null;
+    const block: CommentRootStreamBlock = Object.freeze({
+      elementId,
+      kind: isVoid ? 'void' : 'block',
+      path,
+      segments: Object.freeze(segments),
+      streamStart,
+      streamEnd: streamStart + text.length,
+      text,
+      ...(isVoid
+        ? { voidTextPath: findEdgeText(node.children, path)?.path }
+        : {}),
+    });
+    blocks.push(block);
+    if (elementId) {
+      const list = blocksById.get(elementId);
+      if (list) list.push(block);
+      else blocksById.set(elementId, [block]);
+    }
+  }
+  children.forEach((child, i) => visit(child, [i]));
   return Object.freeze({
     blocks: Object.freeze(blocks),
     blocksById,
-    text: streamChunks.join(''),
+    text: blocks.map((b) => b.text).join('\n'),
   });
-};
+}
 
 const findBlockForPoint = (
   blocks: readonly CommentRootStreamBlock[],
@@ -501,12 +290,7 @@ const findBlockForPoint = (
     const mid = (low + high) >> 1;
     const block = blocks[mid];
 
-    if (
-      pathEquals(block.path, point.path) ||
-      pathIsAncestor(block.path, point.path)
-    ) {
-      return block;
-    }
+    if (pathIsCommon(block.path, point.path)) return block;
     if (pathCompare(block.path, point.path) < 0) {
       low = mid + 1;
     } else {
@@ -522,42 +306,22 @@ const pointToBlockPosition = (
   point: Point,
   side: 'end' | 'start'
 ): Readonly<{ localOffset: number; streamOffset: number }> | null => {
-  if (block.kind === 'void') {
-    const localOffset = side === 'start' ? 0 : 1;
-
-    return {
-      localOffset,
-      streamOffset: block.streamStart + localOffset,
-    };
-  }
-
-  for (const segment of block.segments) {
-    if (segment.kind === 'text' && pathEquals(segment.path, point.path)) {
-      const clamped = Math.max(
-        0,
-        Math.min(point.offset, segment.localEnd - segment.localStart)
+  const position = (localOffset: number) => ({
+    localOffset,
+    streamOffset: block.streamStart + localOffset,
+  });
+  if (block.kind === 'void') return position(side === 'start' ? 0 : 1);
+  for (const { kind, path, localStart, localEnd } of block.segments) {
+    if (kind === 'text' && pathEquals(path, point.path)) {
+      return position(
+        localStart + Math.max(0, Math.min(point.offset, localEnd - localStart))
       );
-
-      return {
-        localOffset: segment.localStart + clamped,
-        streamOffset: segment.streamStart + clamped,
-      };
     }
-    if (
-      segment.kind === 'void' &&
-      (pathEquals(segment.path, point.path) ||
-        pathIsAncestor(segment.path, point.path))
-    ) {
-      const localOffset =
-        side === 'start' ? segment.localStart : segment.localEnd;
 
-      return {
-        localOffset,
-        streamOffset: block.streamStart + localOffset,
-      };
+    if (kind === 'void' && pathIsCommon(path, point.path)) {
+      return position(side === 'start' ? localStart : localEnd);
     }
   }
-
   return null;
 };
 
@@ -565,7 +329,7 @@ const blockLocalToPoint = (
   block: CommentRootStreamBlock,
   localOffset: number,
   side: 'end' | 'start',
-  root: NamedRootKey | undefined
+  root: string | undefined
 ): Point | null => {
   const withRoot = (path: Path, offset: number): Point =>
     root === undefined ? { offset, path } : { offset, path, root };
@@ -578,97 +342,39 @@ const blockLocalToPoint = (
     return withRoot(block.voidTextPath, 0);
   }
 
-  const textSegments = block.segments.filter((seg) => seg.kind === 'text');
-
-  if (textSegments.length === 0) return null;
-
-  if (side === 'start') {
-    for (let index = 0; index < block.segments.length; index++) {
-      const segment = block.segments[index];
-
-      if (
-        segment.kind === 'text' &&
-        localOffset >= segment.localStart &&
-        localOffset < segment.localEnd
-      ) {
-        return withRoot(segment.path, localOffset - segment.localStart);
+  const start = side === 'start';
+  const { segments } = block;
+  const edge = (s?: BlockSegment) =>
+    s ? withRoot(s.path, start ? s.localEnd - s.localStart : 0) : null;
+  let previous: BlockSegment | undefined;
+  let fallback: BlockSegment | undefined;
+  for (const [i, s] of segments.entries()) {
+    if (s.kind === 'void') {
+      if (localOffset === (start ? s.localStart : s.localEnd)) {
+        return edge(
+          start
+            ? previous
+            : segments.slice(i + 1).find((n) => n.kind === 'text')
+        );
       }
-      if (segment.kind === 'void' && localOffset === segment.localStart) {
-        for (let prev = index - 1; prev >= 0; prev--) {
-          const candidate = block.segments[prev];
 
-          if (candidate.kind === 'text') {
-            return withRoot(
-              candidate.path,
-              candidate.localEnd - candidate.localStart
-            );
-          }
-        }
-
-        return null;
-      }
+      continue;
+    }
+    previous = s;
+    if (localOffset < s.localStart || localOffset > s.localEnd) continue;
+    if (start ? localOffset < s.localEnd : localOffset > s.localStart) {
+      return withRoot(s.path, localOffset - s.localStart);
     }
 
-    if (localOffset === block.text.length) {
-      const last = textSegments.at(-1);
-
-      if (last) {
-        return withRoot(last.path, last.localEnd - last.localStart);
-      }
-    }
-
-    for (const segment of textSegments) {
-      if (
-        localOffset >= segment.localStart &&
-        localOffset <= segment.localEnd
-      ) {
-        return withRoot(segment.path, localOffset - segment.localStart);
-      }
-    }
-
-    return null;
+    if (!fallback || !start) fallback = s;
   }
-
-  for (let index = 0; index < block.segments.length; index++) {
-    const segment = block.segments[index];
-
-    if (
-      segment.kind === 'text' &&
-      localOffset > segment.localStart &&
-      localOffset <= segment.localEnd
-    ) {
-      return withRoot(segment.path, localOffset - segment.localStart);
-    }
-    if (segment.kind === 'void' && localOffset === segment.localEnd) {
-      for (let next = index + 1; next < block.segments.length; next++) {
-        const candidate = block.segments[next];
-
-        if (candidate.kind === 'text') {
-          return withRoot(candidate.path, 0);
-        }
-      }
-
-      return null;
-    }
+  if (start && localOffset === block.text.length) return edge(previous);
+  if (!start && localOffset === 0) {
+    return edge(segments.find((s) => s.kind === 'text'));
   }
-
-  if (localOffset === 0) {
-    const first = textSegments[0];
-
-    if (first) {
-      return withRoot(first.path, 0);
-    }
-  }
-
-  for (let index = textSegments.length - 1; index >= 0; index--) {
-    const segment = textSegments[index];
-
-    if (localOffset >= segment.localStart && localOffset <= segment.localEnd) {
-      return withRoot(segment.path, localOffset - segment.localStart);
-    }
-  }
-
-  return null;
+  return fallback
+    ? withRoot(fallback.path, localOffset - fallback.localStart)
+    : null;
 };
 
 const streamSpanCoversContent = (
@@ -712,7 +418,7 @@ const streamSpanCoversContent = (
 export const encodeCommentAnchorFromStream = (
   stream: CommentRootStream,
   range: Range,
-  options: Readonly<{ revision?: string; root?: NamedRootKey }> = {}
+  options: Readonly<{ revision?: string; root?: string }> = {}
 ): CommentAnchor | null => {
   const [start, end] = rangeEdges(range);
 
@@ -780,56 +486,30 @@ const scoreQuoteContext = (
   matchEnd: number,
   quote: CommentAnchorQuote
 ) => {
-  const hasPrefix = Boolean(quote.prefix && quote.prefix.length > 0);
-  const hasSuffix = Boolean(quote.suffix && quote.suffix.length > 0);
-
-  if (!hasPrefix && !hasSuffix) {
-    return {
-      hasContext: false,
-      hasMeaningfulContext: false,
-      meaningfulScore: 0,
-      score: 0,
-    };
-  }
-
-  const hasMeaningfulContext = Boolean(
-    (quote.prefix && /\S/.test(quote.prefix)) ||
-    (quote.suffix && /\S/.test(quote.suffix))
-  );
+  const { prefix = '', suffix = '' } = quote;
   let score = 0;
   let meaningfulScore = 0;
-
-  if (quote.prefix) {
-    const maxLen = Math.min(quote.prefix.length, matchStart);
-
-    for (let offset = 1; offset <= maxLen; offset++) {
-      const code = streamText.charCodeAt(matchStart - offset);
-
-      if (code === quote.prefix.charCodeAt(quote.prefix.length - offset)) {
-        score += 1;
-        if (isNonWhitespaceChar(code)) meaningfulScore += 1;
-      } else {
+  function compare(context: string, at: number, direction: -1 | 1) {
+    for (let i = 0; i < context.length; i++) {
+      const code = streamText.charCodeAt(at + i * direction);
+      if (
+        code !==
+        context.charCodeAt(direction === 1 ? i : context.length - i - 1)
+      ) {
         break;
       }
+      score += 1;
+      if (isNonWhitespaceChar(code)) meaningfulScore += 1;
     }
   }
-
-  if (quote.suffix) {
-    const maxLen = Math.min(quote.suffix.length, streamText.length - matchEnd);
-
-    for (let offset = 0; offset < maxLen; offset++) {
-      const code = streamText.charCodeAt(matchEnd + offset);
-
-      if (code === quote.suffix.charCodeAt(offset)) {
-        score += 1;
-        if (isNonWhitespaceChar(code)) meaningfulScore += 1;
-      } else {
-        break;
-      }
-    }
-  }
-
-  return { hasContext: true, hasMeaningfulContext, meaningfulScore, score };
+  compare(prefix, matchStart - 1, -1);
+  compare(suffix, matchEnd, 1);
+  return {
+    hasContext: Boolean(prefix || suffix),
+    hasMeaningfulContext: /\S/.test(prefix) || /\S/.test(suffix),
+    meaningfulScore,
+    score,
+  };
 };
 
 const findBlockAtStreamOffset = (
@@ -859,7 +539,7 @@ const decodeStreamSpan = (
   stream: CommentRootStream,
   streamStart: number,
   streamEnd: number,
-  root: NamedRootKey | undefined
+  root: string | undefined
 ): Range | null => {
   if (!streamSpanCoversContent(stream.blocks, streamStart, streamEnd)) {
     return null;
@@ -960,125 +640,59 @@ export const resolveCommentAnchor = (
   options: Readonly<{
     allowTier3?: boolean;
     currentRevision?: string;
-    root?: NamedRootKey;
+    root?: string;
   }> = {}
 ): ResolvedCommentAnchor | null => {
   const { allowTier3 = true, currentRevision, root } = options;
-  const startIsFill = isFillElementId(anchor.start.elementId);
-  const endIsFill = isFillElementId(anchor.end.elementId);
-  const exactRevisionMatch =
-    anchor.revision !== undefined &&
-    currentRevision !== undefined &&
-    anchor.revision === currentRevision;
-
-  if ((!startIsFill && !endIsFill) || exactRevisionMatch) {
-    const startBlocks = stream.blocksById.get(anchor.start.elementId);
-    const endBlocks = stream.blocksById.get(anchor.end.elementId);
-
-    if (startBlocks?.length === 1 && endBlocks?.length === 1) {
-      const [startBlock] = startBlocks;
-      const [endBlock] = endBlocks;
-
-      if (
-        anchor.start.offset <= startBlock.text.length &&
-        anchor.end.offset <= endBlock.text.length
-      ) {
-        const streamStart = startBlock.streamStart + anchor.start.offset;
-        const streamEnd = endBlock.streamStart + anchor.end.offset;
-
-        if (
-          streamStart < streamEnd &&
-          stream.text.slice(streamStart, streamEnd) === anchor.quote.exact
-        ) {
-          const contextOk =
-            exactRevisionMatch ||
-            (() => {
-              const { hasContext, score } = scoreQuoteContext(
-                stream.text,
-                streamStart,
-                streamEnd,
-                anchor.quote
-              );
-
-              return !hasContext || score > 0;
-            })();
-
-          if (contextOk) {
-            const startPoint = blockLocalToPoint(
-              startBlock,
-              anchor.start.offset,
-              'start',
-              root
-            );
-            const endPoint = blockLocalToPoint(
-              endBlock,
-              anchor.end.offset,
-              'end',
-              root
-            );
-
-            if (
-              startPoint &&
-              endPoint &&
-              pointCompare(startPoint, endPoint) < 0 &&
-              streamSpanCoversContent(stream.blocks, streamStart, streamEnd)
-            ) {
-              return {
-                range: { anchor: startPoint, focus: endPoint },
-                tier: 1,
-              };
-            }
-          }
-        }
-      }
-    }
-  }
-
-  if (anchor.start.elementId === anchor.end.elementId && !startIsFill) {
-    const blocks = stream.blocksById.get(anchor.start.elementId);
-
-    if (blocks?.length === 1) {
-      const [block] = blocks;
-      const match = pickUniqueQuoteMatch(
-        block.text,
-        block.streamStart,
+  const { start, end, quote, revision } = anchor;
+  const unique = (id: string) => {
+    const candidates = stream.blocksById.get(id);
+    return candidates?.length === 1 ? candidates[0] : undefined;
+  };
+  const first = unique(start.elementId);
+  const last = unique(end.elementId);
+  const exact = revision !== undefined && currentRevision === revision;
+  const fill = isFillElementId(start.elementId);
+  if (
+    first &&
+    last &&
+    (exact || (!fill && !isFillElementId(end.elementId))) &&
+    start.offset <= first.text.length &&
+    end.offset <= last.text.length
+  ) {
+    const from = first.streamStart + start.offset;
+    const to = last.streamStart + end.offset;
+    if (from < to && stream.text.slice(from, to) === quote.exact) {
+      const { hasContext, score } = scoreQuoteContext(
         stream.text,
-        anchor.quote
+        from,
+        to,
+        quote
       );
-
-      if (match) {
-        const range = decodeStreamSpan(
-          stream,
-          match.streamStart,
-          match.streamEnd,
-          root
-        );
-
-        if (range) return { range, tier: 2 };
+      if (exact || !hasContext || score > 0) {
+        const range = decodeStreamSpan(stream, from, to, root);
+        if (range) return { range, tier: 1 };
       }
     }
   }
-
-  if (allowTier3 && meaningfulTier3CharCount(anchor.quote.exact) >= 2) {
+  function search(text: string, offset: number, tier: 2 | 3) {
     const match = pickUniqueQuoteMatch(
+      text,
+      offset,
       stream.text,
-      0,
-      stream.text,
-      anchor.quote,
-      true
+      quote,
+      tier === 3
     );
-
-    if (match) {
-      const range = decodeStreamSpan(
-        stream,
-        match.streamStart,
-        match.streamEnd,
-        root
-      );
-
-      if (range) return { range, tier: 3 };
-    }
+    const range =
+      match &&
+      decodeStreamSpan(stream, match.streamStart, match.streamEnd, root);
+    return range ? { range, tier } : null;
   }
-
-  return null;
+  if (!fill && first && start.elementId === end.elementId) {
+    const local = search(first.text, first.streamStart, 2);
+    if (local) return local;
+  }
+  return allowTier3 && meaningfulTier3CharCount(quote.exact) >= 2
+    ? search(stream.text, 0, 3)
+    : null;
 };

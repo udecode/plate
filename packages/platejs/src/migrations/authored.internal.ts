@@ -7,7 +7,7 @@ import {
   isElementNode,
   isSafeObjectKey,
   isTextNode,
-  sameValue,
+  coalesceText,
 } from './detached.internal';
 import {
   fnv1a64,
@@ -99,38 +99,10 @@ const stripAuthored = (
     ) {
       continue;
     }
+
     out[k] = cloneValue(node[k]);
   }
   return out;
-};
-
-const sameMarks = (a: TextNode, b: TextNode) => {
-  const ak = Object.keys(a).filter(
-    (k) => k !== 'text' && a[k] !== undefined && a[k] !== false
-  );
-  const bk = Object.keys(b).filter(
-    (k) => k !== 'text' && b[k] !== undefined && b[k] !== false
-  );
-  return (
-    ak.length === bk.length &&
-    ak.every((k) => Object.hasOwn(b, k) && sameValue(a[k], b[k]))
-  );
-};
-
-const coalesceText = (nodes: Descendant[]): Descendant[] => {
-  if (nodes.length <= 1) return nodes;
-  let merged: Descendant[] | null = null;
-  for (let i = 0; i < nodes.length; i++) {
-    const n = nodes[i];
-    const prev = merged ? merged.at(-1) : i > 0 ? nodes[i - 1] : undefined;
-    if (prev && isTextNode(prev) && isTextNode(n) && sameMarks(prev, n)) {
-      merged ??= nodes.slice(0, i);
-      merged[merged.length - 1] = { ...prev, text: prev.text + n.text };
-      continue;
-    }
-    if (merged) merged.push(n);
-  }
-  return merged ?? nodes;
 };
 
 const collectAcceptedInfo = (
@@ -279,6 +251,7 @@ const projectAccepted = (doc: DocumentValue): AuthoredDocumentProjection => {
       ) {
         continue;
       }
+
       next[col] = cloneRecordSet(doc.records[col]);
       count += 1;
     }
@@ -328,7 +301,7 @@ const repairAuthored = (
   options?: Readonly<{ elementIds?: 'fill' | 'mint' }>
 ): DocumentValue => {
   const isDeleted = (n: Descendant) => {
-    const marks = isElementNode(n) ? Reflect.get(n, 'authored') : undefined;
+    const marks = isElementNode(n) ? n.authored : undefined;
     return (
       Array.isArray(marks) &&
       marks.some((m) => isPlainRecord(m) && m.kind === 'delete')
@@ -387,5 +360,6 @@ export const requireAuthored = (target: object): DocumentMigrationAuthored => {
       'Persisted authored metadata requires the authored plugin in the migration target.'
     );
   }
+
   return cap;
 };

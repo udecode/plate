@@ -47,6 +47,19 @@ import {
   scrollEditorIntoView,
 } from 'platejs/dom';
 import {
+  type CompiledGuardrailRule,
+  type CompiledGuardrailRulepack,
+  compileGuardrailRulepack,
+  evaluateGuardrailDocument,
+  evaluateGuardrailNodes,
+  evaluateGuardrailText,
+  type GuardrailDlpDetector,
+  type GuardrailDocumentReport,
+  type GuardrailDocumentViolation,
+  type GuardrailFix,
+  type GuardrailRulepack,
+} from 'platejs/labs/guardrails';
+import {
   type ApplyDiagnosticActionOptions,
   applyDiagnosticAction,
   applyDiagnosticActions,
@@ -62,20 +75,7 @@ import {
   type DiagnosticAnalyzer,
   type DiagnosticBatchActionOutcome,
   type DiagnosticStore,
-} from 'platejs/labs/diagnostics';
-import {
-  type CompiledGuardrailRule,
-  type CompiledGuardrailRulepack,
-  compileGuardrailRulepack,
-  evaluateGuardrailDocument,
-  evaluateGuardrailNodes,
-  evaluateGuardrailText,
-  type GuardrailDlpDetector,
-  type GuardrailDocumentReport,
-  type GuardrailDocumentViolation,
-  type GuardrailFix,
-  type GuardrailRulepack,
-} from 'platejs/labs/guardrails';
+} from 'platejs/labs/lint';
 import { LockPlugin, isLocked } from 'platejs/lock';
 import {
   type SlotProps,
@@ -599,7 +599,7 @@ const CODE_BLOCK_TYPES = new Set([
 ]);
 
 /**
- * Adapt any `GuardrailRulepack` into a `platejs/diagnostics` block analyzer
+ * Adapt any `GuardrailRulepack` into a `platejs/labs/lint` block analyzer
  * with eager text-replacement quick-fixes and lazy disclosure-insertion actions.
  */
 export function createGuardrailAnalyzers(
@@ -2310,7 +2310,7 @@ export async function applyPrimaryGuardrailFix(
 }
 
 /**
- * React plugin wiring `platejs/diagnostics` (`DiagnosticStore`, dirty-block
+ * React plugin wiring `platejs/labs/lint` (`DiagnosticStore`, dirty-block
  * incremental analysis, `#22` resilient quote anchors, lazy quick-fixes, and
  * `#5` decoration bridging) with `GuardrailsPopover`, `Alt+Enter`, and F8
  * navigation.

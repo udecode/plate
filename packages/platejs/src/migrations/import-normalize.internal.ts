@@ -138,9 +138,9 @@ const sanitizeNested = (
       sanitizeNested(s, item, `${p}[${i}]`, t, d + 1, elType)
     );
   }
+
   const clean: Fields = {};
-  for (const k in v as Fields) {
-    if (!Object.hasOwn(v, k)) continue;
+  for (const k of Object.keys(v)) {
     const child = (v as Fields)[k];
     if (!isSafeObjectKey(k)) C.warnUnsafeKey(s, `${p}.${k}`, t, k);
     else if (child === undefined) continue;
@@ -178,8 +178,7 @@ export const sanitizeNodeProps = (
     : undefined;
   if (validUrl) props.url = validUrl;
 
-  for (const k in raw) {
-    if (!Object.hasOwn(raw, k)) continue;
+  for (const k of Object.keys(raw)) {
     const v = raw[k];
     if (
       v === undefined ||
@@ -192,6 +191,7 @@ export const sanitizeNodeProps = (
     ) {
       continue;
     }
+
     const pp = propPath(p, k, km);
     if (!isSafeObjectKey(k)) C.warnUnsafeKey(s, pp, t, k);
     else if (
@@ -315,16 +315,12 @@ export const splitBlockAndInlineRuns = (
   props?: Fields,
   preferredId?: unknown
 ): ElementNode[] =>
-  C.groupInlineRuns(
-    items,
-    (item) => !C.isBlockElement(item, s),
-    (run, count) => ({
-      ...props,
-      children: normalizeInlineChildren(s, run),
-      id: mintNodeId(s, count ? undefined : preferredId),
-      type: blockType,
-    })
-  ) as ElementNode[];
+  C.groupInlineRuns(s, items, (run, count) => ({
+    ...props,
+    children: normalizeInlineChildren(s, run),
+    id: mintNodeId(s, count ? undefined : preferredId),
+    type: blockType,
+  })) as ElementNode[];
 
 export const paragraphNode = (
   s: ImportState,
@@ -347,9 +343,9 @@ export const wrapBareRootInlineRuns = (
   nodes: readonly Descendant[]
 ): Descendant[] =>
   C.groupInlineRuns(
+    s,
     nodes,
-    (n) =>
-      C.isRecord(n) &&
-      (C.isTextNode(n) || (C.isElementNode(n) && C.isInlineElement(n, s))),
-    (run) => C.element('paragraph', '$', 'paragraph', undefined, run)
+    (run) => C.element('paragraph', '$', 'paragraph', undefined, run),
+    undefined,
+    (n) => C.isTextNode(n) || (C.isElementNode(n) && C.isInlineElement(n, s))
   );

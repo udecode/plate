@@ -4,11 +4,8 @@ import {
   isElementNode,
   isTextNode,
   MAIN_ROOT_KEY,
-  type NodeEntry,
+  mapStable,
   type Path,
-  pathHasPrevious,
-  pathPrevious,
-  type Point,
 } from './detached.internal';
 import type { Value } from './envelope.internal';
 import {
@@ -18,14 +15,13 @@ import {
   edgeTextPoint,
   isRecord,
   mapDocumentRoots,
-  mapStage,
+  positiveSpan,
+  stagePositions,
   pathKey,
   propertyOwnership,
   unchanged,
   withoutKeys,
   type NodeContext,
-  type PointEdge,
-  type ReplacementPoint,
   type StageInput,
   type StageResult,
 } from './v54-context.internal';
@@ -59,20 +55,24 @@ const readListNum = (
   if (typeof v !== 'number' || !Number.isFinite(v)) {
     throw new Error(`${label} at ${loc} must be a finite number.`);
   }
+
   return v;
 };
 
 const migrateList = (
   el: ElementNode,
   loc: string,
-  locs: Map<string, number | undefined>
+  previous: ElementNode | undefined,
+  heading: string | undefined,
+  inCaption: boolean
 ): ElementNode => {
-  const legacy = Reflect.get(el, 'listStyleType');
+  const legacy = el.listStyleType;
   if (typeof legacy !== 'string') {
     throw new Error(
       `Legacy list style at ${loc}.listStyleType must be a string.`
     );
   }
+
   const listType =
     legacy === 'todo'
       ? 'task'
@@ -90,6 +90,7 @@ const migrateList = (
       `Plate v53 migration collision at ${loc}: listStyleType "${legacy}" conflicts with listType "${describeValue(el.listType)}".`
     );
   }
+
   if (
     Object.hasOwn(el, 'listStyle') &&
     el.listStyle !== undefined &&
@@ -99,6 +100,7 @@ const migrateList = (
       `Plate v53 migration collision at ${loc}: listStyleType "${legacy}" conflicts with listStyle "${describeValue(el.listStyle)}".`
     );
   }
+
   const restart = readListNum(el, 'listRestart', 'Legacy list restart', loc);
   const polite = readListNum(
     el,
@@ -106,7 +108,20 @@ const migrateList = (
     'Legacy polite list restart',
     loc
   );
-  locs.set(loc, readListNum(el, 'listStart', 'Legacy list start', loc));
+  const start = readListNum(el, 'listStart', 'Legacy list start', loc);
+  const continues =
+    previous?.listType === listType &&
+    normalizeListStyle(previous.listType, previous.listStyle) === listStyle &&
+    (previous.type === heading) === (el.type === heading);
+  const initial =
+    !inCaption &&
+    listType === 'numbered' &&
+    !continues &&
+    start !== 1 &&
+    !restart
+      ? start
+      : undefined;
+  const listStart = polite || initial;
   const {
     listRestart: _r,
     listRestartPolite: _p,
@@ -120,81 +135,9 @@ const migrateList = (
     listType,
     ...(listStyle !== undefined ? { listStyle } : {}),
     ...(restart !== undefined && restart !== 0 ? { listRestart: restart } : {}),
-    ...(polite !== undefined && polite !== 0 ? { listStart: polite } : {}),
+    ...(listStart !== undefined ? { listStart } : {}),
   };
 };
-
-const normalizeLists = (
-  inputChildren: Value,
-  location: string,
-  headingType: string | undefined,
-  locs: ReadonlyMap<string, number | undefined>
-): Value => {
-  const elAt = (path: Path): NodeEntry<ElementNode> | undefined => {
-    let kids: readonly Descendant[] = inputChildren;
-    let node: Descendant | undefined;
-    for (const idx of path) {
-      node = kids[idx];
-      if (!node) return undefined;
-      kids = isElementNode(node) ? node.children : [];
-    }
-    return node && isElementNode(node) ? [node, path] : undefined;
-  };
-  const isH = (el: ElementNode) =>
-    headingType !== undefined && el.type === headingType;
-  const prevList = ([el, path]: NodeEntry<ElementNode>):
-    | NodeEntry<ElementNode>
-    | undefined => {
-    const indent = normalizeListIndent(el.indent);
-    let prev = pathHasPrevious(path) ? elAt(pathPrevious(path)) : undefined;
-    while (prev) {
-      const [pe, pp] = prev;
-      const pi = normalizeListIndent(pe.indent);
-      if (pi < indent) return undefined;
-      if (pi === indent) {
-        return pe.listType === el.listType &&
-          normalizeListStyle(pe.listType, pe.listStyle) ===
-            normalizeListStyle(el.listType, el.listStyle) &&
-          isH(pe) === isH(el)
-          ? prev
-          : undefined;
-      }
-      prev = pathHasPrevious(pp) ? elAt(pathPrevious(pp)) : undefined;
-    }
-    return undefined;
-  };
-  let changed = false;
-  const norm = (node: Descendant, path: Path, loc: string): Descendant => {
-    if (!isElementNode(node)) return node;
-    const kids = node.children.map((c, i) =>
-      norm(c, [...path, i], `${loc}.children.${i}`)
-    );
-    let el = kids.some((c, i) => c !== node.children[i])
-      ? ({ ...node, children: kids } as ElementNode)
-      : node;
-    const ds = locs.get(loc);
-    if (
-      locs.has(loc) &&
-      el.listType === 'numbered' &&
-      ds !== undefined &&
-      ds !== 1 &&
-      !Object.hasOwn(el, 'listRestart') &&
-      !Object.hasOwn(el, 'listStart') &&
-      !prevList([node, path])
-    ) {
-      el = { ...el, listStart: ds };
-    }
-    if (el !== node) changed = true;
-    return el;
-  };
-  const out = inputChildren.map((c, i) =>
-    norm(c, [i], `${location}.${i}`)
-  ) as Value;
-  return changed ? out : inputChildren;
-};
-
-const posInt = (v: unknown) =>
-  typeof v === 'number' && Number.isSafeInteger(v) && v > 0 ? v : 1;
 
 const deriveColWidths = (
   input: ElementNode,
@@ -212,7 +155,7 @@ const deriveColWidths = (
     let col = 0;
     for (const cell of row.children) {
       if (!isElementNode(cell)) continue;
-      const cs = posInt(cell.colSpan);
+      const cs = positiveSpan(cell.colSpan);
       while (
         Array.from({ length: cs }, (_, o) => occupied[col + o] ?? 0).some(
           (r) => r > 0
@@ -220,7 +163,7 @@ const deriveColWidths = (
       ) {
         col += 1;
       }
-      const rs = posInt(cell.rowSpan);
+      const rs = positiveSpan(cell.rowSpan);
       const raw = cellSizes.get(cell);
       const size =
         typeof raw === 'number' && Number.isFinite(raw) ? raw : undefined;
@@ -255,10 +198,7 @@ export const migrateProfile = ({
   document,
   target,
 }: StageInput): StageResult => {
-  const capRepl = new Map<
-    string,
-    Readonly<{ first: ReplacementPoint; last: ReplacementPoint }>
-  >();
+  const positions = stagePositions();
   const { declares, ownsProperty, ownsTextProperty, renameElementProperty } =
     propertyOwnership(target);
   const { board, declared, elementType, mediaTypes, scriptKey } =
@@ -270,7 +210,6 @@ export const migrateProfile = ({
   const tableRowType = elementType('tableRow');
   const tableType = elementType('table');
   const videoType = elementType('video');
-  const listLocs = new Map<string, number | undefined>();
   const typeMap = new Map<string, string>();
   const cellSizes = new WeakMap<Descendant, unknown>();
   const firstParty = new Set<string>();
@@ -316,17 +255,20 @@ export const migrateProfile = ({
     ) {
       return text;
     }
+
     const pCtx = { ancestors: rest, root: ctx.root };
     const remove: string[] = [];
     const read = (k: string) => {
       if (!Object.hasOwn(text, k) || ownsTextProperty(parentType, k, pCtx)) {
         return undefined;
       }
+
       remove.push(k);
       const v = text[k];
       if (v !== undefined && typeof v !== 'boolean') {
         throw new Error(`Legacy script mark at ${loc}.${k} must be a boolean.`);
       }
+
       return v;
     };
     const sub = read('subscript');
@@ -337,6 +279,7 @@ export const migrateProfile = ({
         `Legacy script mark at ${loc} cannot be both subscript and superscript.`
       );
     }
+
     const migrated = sub === true ? 'sub' : sup === true ? 'sup' : undefined;
     const cur = Reflect.get(text, scriptKey);
     if (migrated !== undefined && cur !== undefined && cur !== migrated) {
@@ -344,16 +287,53 @@ export const migrateProfile = ({
         `Legacy script mark at ${loc} conflicts with ${scriptKey} "${describeValue(cur)}".`
       );
     }
+
     const next = withoutKeys(text, remove);
     return migrated === undefined ? next : { ...next, [scriptKey]: migrated };
   };
 
-  const visit = (
+  function visitChildren(
+    nodes: Value,
+    location: string,
+    parent: Path,
+    ctx: NodeContext,
+    inCaption = false
+  ) {
+    // Deeper siblings belong to a nested list. A shallower sibling ends it.
+    const stack: ElementNode[] = [];
+    return mapStable(nodes, (node, i) => {
+      const loc = `${location}.${i}`;
+      const path = [...parent, i];
+      if (!isElementNode(node)) {
+        stack.length = 0;
+        return visit(node, loc, path, ctx, undefined, inCaption);
+      }
+      const depth = normalizeListIndent(node.indent);
+      while (
+        stack.length &&
+        normalizeListIndent(stack.at(-1)?.indent) > depth
+      ) {
+        stack.pop();
+      }
+      const prev = stack.at(-1);
+      const prior =
+        prev && normalizeListIndent(prev.indent) === depth
+          ? stack.pop()
+          : undefined;
+      const next = visit(node, loc, path, ctx, prior, inCaption);
+      if (isElementNode(next) && !Number.isNaN(depth)) stack.push(next);
+      return next;
+    });
+  }
+
+  function visit(
     input: unknown,
     loc: string,
     path: Path,
-    ctx: NodeContext
-  ): Descendant => {
+    ctx: NodeContext,
+    previous: ElementNode | undefined,
+    inCaption: boolean
+  ): Descendant {
     if (isTextNode(input)) return migrateText(input, loc, ctx);
     if (!isElementNode(input)) {
       throw new Error(`Invalid Plate document node at ${loc}.`);
@@ -371,6 +351,7 @@ export const migrateProfile = ({
           `Legacy table header at ${loc} conflicts with header "${describeValue(input.header)}".`
         );
       }
+
       type = tableCellType;
       changed = true;
     } else {
@@ -382,12 +363,17 @@ export const migrateProfile = ({
     }
 
     const childCtx = { ancestors: [type, ...ctx.ancestors], root: ctx.root };
-    const children = input.children.map((c, i) => {
-      const m = visit(c, `${loc}.children.${i}`, [...path, i], childCtx);
-      if (m !== c) changed = true;
-      return m;
-    });
-    let el: ElementNode = changed ? { ...input, children, type } : input;
+    const children = visitChildren(
+      input.children,
+      `${loc}.children`,
+      path,
+      childCtx,
+      inCaption
+    );
+    let el: ElementNode =
+      changed || children !== input.children
+        ? { ...input, children, type }
+        : input;
     if (isTh && el.header !== true) el = { ...el, header: true };
     if (firstParty.has(el.type)) {
       el = renameElementProperty(el, 'align', 'textAlign', loc, ctx);
@@ -406,6 +392,7 @@ export const migrateProfile = ({
           `Plate v53 migration collision at ${loc}: heading "${input.type}" conflicts with level "${describeValue(el.level)}".`
         );
       }
+
       if (el.level !== level) el = { ...el, level };
     }
     if (
@@ -418,12 +405,13 @@ export const migrateProfile = ({
     }
     if (tableCellType && el.type === tableCellType) {
       if (Object.hasOwn(el, 'borders')) {
-        const borders = Reflect.get(el, 'borders');
+        const { borders } = el;
         if (!isRecord(borders)) {
           throw new Error(
             `Legacy table borders at ${loc}.borders must be an object.`
           );
         }
+
         let bc = false;
         const nb = Object.fromEntries(
           Object.entries(borders).map(([dir, b]) => {
@@ -433,6 +421,7 @@ export const migrateProfile = ({
                 `Plate v53 migration collision at ${loc}.borders.${dir}: properties "size" and "width" are both present.`
               );
             }
+
             const { size, ...rest } = b;
             bc = true;
             return [dir, { ...rest, width: size }];
@@ -451,7 +440,7 @@ export const migrateProfile = ({
       Object.hasOwn(el, 'listStyleType') &&
       !ownsProperty(el.type, 'listStyleType', ctx)
     ) {
-      el = migrateList(el, loc, listLocs);
+      el = migrateList(el, loc, previous, headingType, inCaption);
     }
     if (!mediaTypes.has(el.type)) return el;
 
@@ -459,10 +448,11 @@ export const migrateProfile = ({
       Object.hasOwn(el, 'isUpload') &&
       !ownsProperty(el.type, 'isUpload', ctx)
     ) {
-      const up = Reflect.get(el, 'isUpload');
+      const up = el.isUpload;
       if (typeof up !== 'boolean') {
         throw new Error(`Legacy media isUpload at ${loc} must be a boolean.`);
       }
+
       if (
         up &&
         videoType &&
@@ -474,21 +464,17 @@ export const migrateProfile = ({
           `Plate v53 migration collision at ${loc}: isUpload conflicts with provider "${describeValue(el.provider)}".`
         );
       }
+
       const stripped = withoutKeys(el, ['isUpload']);
       el =
         up && videoType && el.type === videoType
           ? { ...stripped, provider: 'file' }
           : stripped;
     }
-    const dropPh =
-      Object.hasOwn(el, 'placeholderId') &&
-      !ownsProperty(el.type, 'placeholderId', ctx);
-    if (!Object.hasOwn(el, 'url') || dropPh) {
-      el = {
-        ...(dropPh ? withoutKeys(el, ['placeholderId']) : el),
-        ...(Object.hasOwn(el, 'url') ? {} : { url: '' }),
-      };
+    if (!ownsProperty(el.type, 'placeholderId', ctx)) {
+      el = withoutKeys(el, ['placeholderId']);
     }
+    if (!Object.hasOwn(el, 'url')) el = { ...el, url: '' };
     if (
       !Object.hasOwn(el, 'caption') ||
       ownsProperty(el.type, 'caption', ctx)
@@ -496,14 +482,15 @@ export const migrateProfile = ({
       return el;
     }
 
-    const rawCap = Reflect.get(el, 'caption');
+    const rawCap = el.caption;
     if (!Array.isArray(rawCap)) {
       throw new Error(`Legacy media caption at ${loc} must be an array.`);
     }
+
     const isInlineChild = (c: Descendant) =>
       isTextNode(c) || (isElementNode(c) && target.schema.isInline(c));
     const migCap = rawCap.map((c, i) =>
-      visit(c, `${loc}.caption.${i}`, [...path, i], childCtx)
+      visit(c, `${loc}.caption.${i}`, [...path, i], childCtx, undefined, true)
     );
     const legacyCap = migCap.every(isInlineChild)
       ? migCap
@@ -517,12 +504,14 @@ export const migrateProfile = ({
         `Legacy media caption at ${loc} must contain inline content or one block wrapper.`
       );
     }
+
     const direct = el.children;
     if (!direct.every(isInlineChild)) {
       throw new Error(
         `Media caption at ${loc}.children must contain inline content.`
       );
     }
+
     const sources = [direct, legacyCap].filter((s) => !isAbsentCaption(s));
     if (sources.length > 1) {
       throw new Error(
@@ -535,7 +524,7 @@ export const migrateProfile = ({
     if (sources[0] === direct) nextKids = direct;
     else if (sources[0] === legacyCap) {
       nextKids = legacyCap;
-      capRepl.set(pathKey(rk, path), {
+      positions.replacements.set(pathKey(rk, path), {
         first: edgeTextPoint(legacyCap, path, 'first'),
         last: edgeTextPoint(legacyCap, path, 'last'),
       });
@@ -548,36 +537,18 @@ export const migrateProfile = ({
     } else {
       nextKids = [{ text: '' }];
       const start = { offset: 0, path: [...path, 0] };
-      capRepl.set(pathKey(rk, path), { first: start, last: start });
+      positions.replacements.set(pathKey(rk, path), {
+        first: start,
+        last: start,
+      });
     }
     return { ...withoutKeys(el, ['caption']), children: nextKids };
-  };
+  }
 
   const migratedDoc = mapDocumentRoots(document, (rootKids, root) => {
     const loc = root === MAIN_ROOT_KEY ? 'main' : `roots.${root}`;
     const nodeRoot = root === MAIN_ROOT_KEY ? null : root;
-    let changed = false;
-    const next = rootKids.map((c, i) => {
-      const m = visit(c, `${loc}.${i}`, [i], { ancestors: [], root: nodeRoot });
-      if (m !== c) changed = true;
-      return m;
-    }) as Value;
-    const norm = normalizeLists(next, loc, headingType, listLocs);
-    return changed || norm !== next ? norm : rootKids;
+    return visitChildren(rootKids, loc, [], { ancestors: [], root: nodeRoot });
   });
-  if (!capRepl.size) return { document: migratedDoc };
-  return {
-    document: migratedDoc,
-    ...mapStage((pt: Point, edge: PointEdge): Point => {
-      const r = pt.root ?? MAIN_ROOT_KEY;
-      for (let d = 1; d < pt.path.length; d++) {
-        const rep = capRepl.get(pathKey(r, pt.path.slice(0, d)));
-        if (rep) {
-          const l = edge === 'start' ? rep.last : rep.first;
-          return { ...pt, offset: l.offset, path: [...l.path] };
-        }
-      }
-      return pt;
-    }),
-  };
+  return positions.finish(migratedDoc);
 };

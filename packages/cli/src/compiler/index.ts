@@ -5,7 +5,8 @@ import {
   type Editor,
   type NodeJSON,
   type Plugin,
-} from '../core';
+} from 'platejs/core';
+
 import {
   buildContractFromPlugins,
   type SchemaConfigInput,

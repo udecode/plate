@@ -37,8 +37,6 @@ export const LAYER_3_ORDERED = [
 ];
 export const LAYER_3_SIBLINGS = new Set([
   'calc',
-  'compiler',
-  'diagnostics',
   'diff',
   'interchange',
   'lens',

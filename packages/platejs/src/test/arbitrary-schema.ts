@@ -1,12 +1,64 @@
-import type {
-  EditorSchemaContract,
-  EditorSchemaContractElement,
-} from '../compiler';
 import type { Json } from '../core';
 
-export type ContractProperty =
-  EditorSchemaContract['properties']['byId'][number];
-type ContractDescriptor = ContractProperty['descriptor'];
+type ContractDescriptor = Readonly<{
+  default?: Json;
+  generated?: boolean;
+  item?: ContractDescriptor;
+  kind: string;
+  omitDefault?: boolean;
+  required?: boolean;
+  validationVersion?: number;
+  values?: readonly Json[];
+}>;
+
+export type ContractProperty = Readonly<{
+  descriptor: ContractDescriptor;
+  exclusiveGroupIds: readonly string[];
+  id: string;
+  key: string | Readonly<{ prefix: string }>;
+  lifecycle: Readonly<{ unique?: boolean }>;
+  role?: string;
+}>;
+
+export type EditorSchemaContractContentProgram = Readonly<{
+  allowedElementTypes: readonly string[];
+  allowsText: boolean;
+  defaultPlan:
+    | Readonly<{
+        kind: 'element';
+        properties?: Readonly<Record<string, Json>>;
+        type: string;
+      }>
+    | Readonly<{ kind: 'text' }>
+    | null;
+  max: number | null;
+  min: number;
+  prefix?: ReadonlyArray<
+    Readonly<{ properties: Readonly<Record<string, Json>>; type: string }>
+  >;
+  remainder?: EditorSchemaContractContentProgram;
+}>;
+
+export type EditorSchemaContractElement = Readonly<{
+  behavior: Readonly<{ contentMarks?: false; inline: boolean; void: boolean }>;
+  construction: Readonly<{ materializedPropertyIds: readonly string[] }>;
+  content: EditorSchemaContractContentProgram | null;
+  propertyIds: readonly string[];
+  structure?: Readonly<Record<string, unknown>>;
+  type: string;
+}>;
+
+/** Schema fields used to generate valid nodes and property values. */
+export type EditorSchemaContract = Readonly<{
+  elements: Readonly<{ byType: readonly EditorSchemaContractElement[] }>;
+  primaryRoot: Readonly<{ content: EditorSchemaContractContentProgram }>;
+  properties: Readonly<{
+    byId: readonly ContractProperty[];
+    textAllowedByParentType: ReadonlyArray<
+      readonly [string, readonly string[]]
+    >;
+  }>;
+}>;
 
 /** Context passed to a custom property value generator in `createEditorArbitrary`. */
 export type EditorArbitraryPropertyContext = Readonly<{

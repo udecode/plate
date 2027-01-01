@@ -3,6 +3,7 @@ import {
   type Descendant,
   type DocumentValue,
   isElementNode,
+  visitDocument,
   isRange,
   MAIN_ROOT_KEY,
   type Path,
@@ -10,7 +11,6 @@ import {
   type Range,
   rangeEquals,
   type Selection,
-  selectionRoot,
 } from './detached.internal';
 import type {
   DocumentMigration,
@@ -39,9 +39,9 @@ import {
   migrateUrls,
 } from './v54-content.internal';
 import {
-  getMigrationSchema,
+  requireSchema,
   registerMigrationBindings,
-  type StageResult,
+  type Receipt,
 } from './v54-context.internal';
 import { migrateProfile } from './v54-profile.internal';
 import {
@@ -101,15 +101,11 @@ const createStageMapper = (
     if (kept) return kept;
     const texts = new Map<Descendant, Readonly<{ path: Path; root: string }>>();
     const repeated = new Set<Descendant>();
-    const visit = (nodes: readonly Descendant[], root: string, parent: Path) =>
-      nodes.forEach((n, i) => {
-        const p = [...parent, i];
-        if (isElementNode(n)) visit(n.children, root, p);
-        else if (texts.has(n)) repeated.add(n);
-        else texts.set(n, { path: p, root });
-      });
-    visit(after.children, MAIN_ROOT_KEY, []);
-    for (const [r, c] of Object.entries(after.roots ?? {})) visit(c, r, []);
+    visitDocument(after, (n, root, path) => {
+      if (isElementNode(n)) return;
+      if (texts.has(n)) repeated.add(n);
+      else texts.set(n, { path, root });
+    });
     repeated.forEach((n) => texts.delete(n));
     return (kept = texts);
   };
@@ -130,6 +126,7 @@ const createStageMapper = (
     if (anchor && focus && isRange(selection)) {
       return { ...selection, anchor, focus };
     }
+
     if (!change) {
       freezeDeep(before);
       freezeDeep(after);
@@ -141,8 +138,7 @@ const createStageMapper = (
       change,
       before,
       after,
-      selectionRoot(selection) ?? 'main',
-      { association, preferPositionMapping: true }
+      association
     );
     return (!anchor && !focus) || !mapped || !isRange(mapped)
       ? mapped
@@ -163,19 +159,19 @@ const PASSES = [
   migrateCodeBlocks,
 ] as const;
 
-const shapeDocument = (
-  ctx: Pick<DocumentMigrationContext, 'document' | 'target'>,
-  initial: DocumentValue
-) => {
+function shapeDocument(
+  target: DocumentMigrationTarget,
+  initial: DocumentValue,
+  receipts?: Receipt[]
+) {
   let document = initial;
-  const stages: StageResult[] = [];
   for (const pass of PASSES) {
-    const stage = pass({ ...ctx, document });
-    stages.push(stage);
+    const stage = pass({ document, target });
+    if (stage.receipt) receipts?.push(stage.receipt);
     ({ document } = stage);
   }
-  return { document, stages };
-};
+  return document;
+}
 
 /**
  * Upgrade the frozen first-party Plate v53 document profile to v54. Links and
@@ -189,6 +185,7 @@ export const migrateV54: DocumentMigration &
   if (!input || typeof input !== 'object' || !input.document) {
     throw new Error('migrateV54 requires an input object with a document');
   }
+
   const raw = input as Record<string, unknown>;
   if (raw.pendingChanges !== undefined || raw.pendingSteps !== undefined) {
     throw new TypeError(
@@ -200,13 +197,7 @@ export const migrateV54: DocumentMigration &
   let schema: MigrationSchema;
   if (input.target !== undefined) {
     ({ target } = input);
-    const reg = getMigrationSchema(target);
-    if (!reg) {
-      throw new Error(
-        'A document migration requires the migration target from defineDocumentMigrations.'
-      );
-    }
-    schema = reg;
+    schema = requireSchema(target);
   } else {
     const { plugins } = input as MigrateV54Input;
     ({ schema, target } = plugins?.length
@@ -217,8 +208,8 @@ export const migrateV54: DocumentMigration &
   const ctx = { document: input.document, target };
   const source = migrateRetiredMarks(ctx);
   const legacy = migrateSuggestions(source);
-  const shaped = shapeDocument(ctx, source);
-  const { stages } = shaped;
+  const receipts: Receipt[] = [];
+  const shaped = shapeDocument(target, source, receipts);
 
   const finish = (
     document: DocumentValue,
@@ -229,9 +220,9 @@ export const migrateV54: DocumentMigration &
       mapRanges: ({ ranges }) =>
         ranges.map((range) => {
           let cur: Range | null = range;
-          for (const st of stages) {
+          for (const st of receipts) {
             if (!cur) return null;
-            cur = st.mapRange ? st.mapRange(cur) : cur;
+            cur = st.mapRange(cur);
           }
           if (!cur) return null;
           const sel = { ...cur, kind: 'text' as const };
@@ -243,9 +234,9 @@ export const migrateV54: DocumentMigration &
       mapSelection: ({ selection: original }) => {
         const sel = historicalSelectionGeometry(original);
         let cur: Selection | null = sel;
-        for (const st of stages) {
+        for (const st of receipts) {
           if (!cur) break;
-          cur = st.mapSelection ? st.mapSelection(cur) : cur;
+          cur = st.mapSelection(cur);
         }
         const mapped = cur && toDoc ? toDoc(cur, 'backward') : cur;
         const marks = retainedSelectionMarks(target, original);
@@ -257,16 +248,17 @@ export const migrateV54: DocumentMigration &
             ? { ...original, marks }
             : original;
         }
+
         return landSelectionMarks(schema, mapped, marks, document);
       },
     });
 
-  if (!legacy) return finish(assignListIdentity(target, shaped.document));
+  if (!legacy) return finish(assignListIdentity(target, shaped));
 
   const authored = requireAuthored(target);
   const document = authored.repair(
     schema.fitDocument(
-      assignListIdentity(target, shapeDocument(ctx, legacy.review).document),
+      assignListIdentity(target, shapeDocument(target, legacy.review)),
       { elementIds: 'mint' }
     )
   );
@@ -275,6 +267,7 @@ export const migrateV54: DocumentMigration &
       'Plate v54 migration cannot convert legacy suggestions whose nodes the target schema reshapes.'
     );
   }
+
   try {
     const rejected = authored.projectDecided(document, 'accepted');
     if (!rejected.ok) throw new Error(rejected.diagnostics[0].message);
@@ -288,8 +281,5 @@ export const migrateV54: DocumentMigration &
     );
   }
   const materialized = materializeWave2ReviewProposals(document, schema);
-  return finish(
-    materialized,
-    createStageMapper(schema, shaped.document, materialized)
-  );
+  return finish(materialized, createStageMapper(schema, shaped, materialized));
 };

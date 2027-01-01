@@ -3,7 +3,7 @@ import {
   isElementNode,
   isTextNode,
   type NodeJSON,
-} from '../core';
+} from 'platejs/core';
 
 /** Compact intermediate representation summarizing a compiled document's structure. */
 export interface CompiledDocumentIR {

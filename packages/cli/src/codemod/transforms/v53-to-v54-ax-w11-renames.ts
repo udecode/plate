@@ -320,7 +320,7 @@ export const AX_W11_ROOT_RENAMES: Readonly<
   ...AX_W11_NON_PRINTING_RENAMES,
   ...mapSubpathRenames('platejs/history', ['HistoryPlugin']),
   ...mapSubpathRenames(
-    'platejs/labs/compiler',
+    '@platejs/cli/compiler',
     [],
     ['SchemaPropertyKey', 'SchemaTarget']
   ),

@@ -4,7 +4,8 @@ import {
   type NodeSchema,
   type Plugin,
   schemaFacet,
-} from '../core';
+} from 'platejs/core';
+
 import {
   type ContentCompileEnv,
   compileContentProgram,

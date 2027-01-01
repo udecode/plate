@@ -3,8 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, extname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import type { EditorSchemaContract } from 'platejs/labs/compiler';
-
+import type { EditorSchemaContract } from './compiler';
 import {
   build,
   emptyStylesPlugin,
@@ -94,7 +93,7 @@ const bundleEditor = (entryPath: string, configPath?: string | null) => {
           }));
         },
       },
-      externalizeBuiltPlatePackages(),
+      externalizeBuiltPlatePackages(entryPath),
       emptyStylesPlugin(),
     ],
     sourcemap: false,
@@ -104,7 +103,7 @@ import {
   compileEditor,
   computeSchemaPropertyId,
   isNominalPluginDescriptor,
-} from 'platejs/labs/compiler';
+} from ${JSON.stringify(compilerPath)};
 
 const entryLabel = ${JSON.stringify(`Plate editor entry "${entryPath}"`)};
 const exports = Object.entries(editorModule);
@@ -216,6 +215,15 @@ export default {
     write: false,
   });
 };
+
+const compilerPath = fileURLToPath(
+  new URL(
+    import.meta.url.endsWith('.ts')
+      ? './compiler/index.ts'
+      : './compiler/index.js',
+    import.meta.url
+  )
+);
 
 const evaluationWorkerPath = fileURLToPath(
   new URL(
@@ -348,11 +356,18 @@ const readEditorDirectWithBun = async (
 
   try {
     const entryDir = dirname(entryPath);
-    const compilerResolved = Bun.resolveSync('platejs/labs/compiler', entryDir);
+    // Direct imports cannot rebind the compiler's peer. Use the app-anchored
+    // bundle when the CLI is outside the project or has a different peer.
+    if (
+      Bun.resolveSync('platejs/core', entryDir) !==
+      Bun.resolveSync('platejs/core', dirname(compilerPath))
+    ) {
+      return null;
+    }
     const plateResolved = Bun.resolveSync('platejs', entryDir);
     [editorModule, compilerModule, plateModule] = await Promise.all([
       import(pathToFileURL(entryPath).href) as Promise<Record<string, unknown>>,
-      import(pathToFileURL(compilerResolved).href) as Promise<
+      import(pathToFileURL(compilerPath).href) as Promise<
         typeof compilerModule
       >,
       import(pathToFileURL(plateResolved).href) as Promise<typeof plateModule>,

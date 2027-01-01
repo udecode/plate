@@ -3,12 +3,13 @@ title: "编译器"
 description: "编译插件 Schema、读取并比对序列化 Schema 契约，以及生成文档结构摘要。"
 ---
 
-`platejs/compiler` 提供不依赖 React 的 Schema 编译、序列化 `EditorSchemaContract` 读取与差异比对，以及精简文档中间表示摘要，适用于构建工具、CI 校验与存储迁移。
+`@platejs/cli/compiler` 提供不依赖 React 的 Schema 编译、序列化 `EditorSchemaContract` 读取与差异比对，以及精简文档中间表示摘要，适用于构建工具、CI 校验与存储迁移。
 
 ## 安装
 
 ```bash
 npm install platejs
+npm install -D @platejs/cli
 ```
 
 ## 编译编辑器 Schema
@@ -17,7 +18,7 @@ npm install platejs
 
 ```ts
 import { ParagraphPlugin } from "platejs";
-import { compileEditor } from "platejs/labs/compiler";
+import { compileEditor } from "@platejs/cli/compiler";
 
 const compiled = compileEditor({
   plugins: [ParagraphPlugin],
@@ -43,7 +44,7 @@ const editor = compiled.create([
 使用 `readEditorSchemaContract` 从插件数组提取契约，或读取序列化后的 `EditorSchemaContract` JSON 负载。
 
 ```ts
-import { readEditorSchemaContract } from "platejs/labs/compiler";
+import { readEditorSchemaContract } from "@platejs/cli/compiler";
 
 const contract = readEditorSchemaContract(storedPayload);
 
@@ -59,7 +60,7 @@ if (!contract) {
 使用 `diffEditorSchemaContracts` 对比旧版与新版 `EditorSchemaContract`，识别需要执行文档迁移的破坏性变更。
 
 ```ts
-import { diffEditorSchemaContracts } from "platejs/labs/compiler";
+import { diffEditorSchemaContracts } from "@platejs/cli/compiler";
 
 const diff = diffEditorSchemaContracts(previousContract, nextContract);
 
@@ -75,7 +76,7 @@ if (diff.requiresMigration) {
 使用 `compileDocumentIR` 在不创建编辑器实例的情况下统计文档的块数量、排序后的元素类型列表以及文本总长度。
 
 ```ts
-import { compileDocumentIR } from "platejs/labs/compiler";
+import { compileDocumentIR } from "@platejs/cli/compiler";
 
 const ir = compileDocumentIR([
   { type: "paragraph", children: [{ text: "Hello from Plate." }] },

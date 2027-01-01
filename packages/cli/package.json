@@ -29,6 +29,11 @@
   "type": "module",
   "sideEffects": false,
   "exports": {
+    "./compiler": {
+      "types": "./dist/compiler/index.d.ts",
+      "import": "./dist/compiler/index.js",
+      "default": "./dist/compiler/index.js"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {

@@ -7,7 +7,7 @@ import type {
   Receipt,
   Span,
   Transaction,
-} from '../core';
+} from '../../core';
 
 /** Tree index path used by stateless node diagnostics. */
 export type DiagnosticPath = readonly number[];
@@ -17,7 +17,7 @@ export interface DocumentDiagnostic {
   readonly code: string;
   readonly message: string;
   readonly path: DiagnosticPath;
-  readonly severity: 'error' | 'info' | 'warning';
+  readonly severity: Exclude<DiagnosticSeverity, 'hint'>;
 }
 
 /** Stateless rule inspecting a single node and path to emit diagnostics. */
@@ -521,3 +521,77 @@ export const SEVERITY_RANK: Readonly<Record<DiagnosticSeverity, number>> =
     info: 2,
     warning: 3,
   });
+
+/** A replacement option on a finding, with an optional UI button label. */
+export type LintFix = Readonly<{
+  label?: string;
+  text: string;
+}>;
+
+/** A live diagnostic produced for one text block, with no stored offsets. */
+export type LintFinding = Readonly<{
+  fixes: readonly LintFix[];
+  id: string;
+  message: string;
+  ruleId: string;
+  severity: DocumentDiagnostic['severity'];
+  text: string;
+}>;
+
+/** A rule's match: UTF-16 offsets into the checked text, a message and fixes. */
+export type LintMatch = Readonly<{
+  end: number;
+  fixes?: ReadonlyArray<LintFix | string>;
+  message: string;
+  start: number;
+}>;
+
+/** A sync or async content check that runs on one text block at a time. */
+export type LintRule = Readonly<{
+  check: (
+    text: string,
+    context: Readonly<{
+      block: ElementNode;
+      editor: Editor;
+      signal: AbortSignal;
+    }>
+  ) => Iterable<LintMatch> | PromiseLike<Iterable<LintMatch>>;
+  id: string;
+  severity: LintFinding['severity'];
+}>;
+
+/** Public reactive state for `LintPlugin`. */
+export type LintPluginState = Readonly<{
+  active: boolean;
+  error: Error | null;
+  rules: readonly LintRule[];
+  version: number;
+}>;
+
+/** Configuration options for the document lint plugin. */
+export interface LintOptions {
+  readonly component?: unknown;
+  readonly decorate?: Readonly<{
+    readonly attributes?: Readonly<Record<string, string>>;
+  }>;
+  readonly initialState?: Partial<LintPluginState>;
+  readonly rules?: readonly LintRule[];
+  readonly [key: string]: unknown;
+}
+
+/** Read API exposed by the lint plugin for querying and running rules. */
+export type LintApi = Readonly<{
+  at: () => readonly LintFinding[];
+  clear: () => void;
+  dismiss: (id: string) => boolean;
+  findings: () => readonly LintFinding[];
+  range: (id: string) => Span | null;
+  run: (rules?: readonly LintRule[]) => readonly LintFinding[];
+}>;
+
+/** Commands exposed by the lint plugin to fix or navigate findings. */
+export type LintCommands = Readonly<{
+  fix: (id: string, index?: number, tx?: Transaction) => boolean;
+  move: (delta: -1 | 1, tx?: Transaction) => boolean;
+  select: (id: string, tx?: Transaction) => boolean;
+}>;

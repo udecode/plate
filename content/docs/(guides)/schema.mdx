@@ -165,7 +165,7 @@ Change the schema version when stored data needs different semantics. Save `{ do
 
 For runtime-selected plugin configuration, candidate schema validation and any accompanying document migration finish before publication. A failed candidate publishes neither the configuration nor the document. Creation-time configuration preserves static inference; dynamic installation does not rewrite the editor's TypeScript type.
 
-Use `diffEditorSchemaContracts` from [`platejs/labs/compiler`](/docs/api/compiler) to compute structured differences between two compiled schema contracts. Use exact identities and migration inputs; matching names alone do not prove that two schemas accept the same document.
+Use `diffEditorSchemaContracts` from [`@platejs/cli/compiler`](/docs/api/compiler) to compute structured differences between two compiled schema contracts. Use exact identities and migration inputs; matching names alone do not prove that two schemas accept the same document.
 
 ## Pro and Business
 

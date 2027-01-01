@@ -3,29 +3,26 @@ import {
   type Descendant,
   isElementNode,
   isTextNode,
+  visitElements,
   MAIN_ROOT_KEY,
   type Path,
   pathEquals,
-  type Point,
 } from './detached.internal';
 import type { Value } from './envelope.internal';
 import { parseLegacyDateValue } from './schema-plugins.internal';
 import {
   builtinsFor,
-  forEachDocumentRoot,
   hasText,
   isRecord,
   mapDocumentRoots,
-  mapStage,
-  mappedPath,
+  stagePositions,
   pathKey,
+  positiveSpan,
   propertyOwnership,
   v54Fail,
   withoutKeys,
   type NodeContext,
-  type PointEdge,
   type PropertyOwnership,
-  type ReplacementPoint,
   type StageInput,
   type StageResult,
 } from './v54-context.internal';
@@ -66,7 +63,7 @@ const normColGroup = (
   loc: string
 ): ElementNode => {
   let next = el;
-  const layout = Reflect.get(next, 'layout');
+  const { layout } = next;
   if (colType) {
     const isCol = (c: Descendant): c is ElementNode =>
       isElementNode(c) && c.type === colType;
@@ -116,7 +113,7 @@ const normColGroup = (
 
 const normBorders = (el: ElementNode): ElementNode => {
   if (!Object.hasOwn(el, 'borders')) return el;
-  const borders = Reflect.get(el, 'borders');
+  const { borders } = el;
   if (!isRecord(borders)) return withoutKeys(el, ['borders']);
   let changed = false;
   const out = Object.fromEntries(
@@ -161,11 +158,13 @@ const clampNum = (
       ? el
       : withoutKeys(el, [key]);
   }
+
   if (mode === 'pos-safe') {
     return typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0
       ? el
       : withoutKeys(el, [key]);
   }
+
   const v =
     typeof raw === 'number' &&
     Number.isFinite(raw) &&
@@ -179,87 +178,50 @@ const clampNum = (
       : { ...el, [key]: v };
 };
 
-const readPositiveInt = (v: unknown) =>
-  typeof v === 'number' && Number.isSafeInteger(v) && v > 0 ? v : 1;
-
 const normalizeTableRows = (
   rows: readonly Descendant[],
   rowType: string,
   cellType: string,
   paragraphType: string | undefined
 ): readonly Descendant[] => {
-  const isCell = (c: Descendant): c is ElementNode =>
-    isElementNode(c) && c.type === cellType;
-  const isCovered = (rowIndex: number) =>
-    rows
-      .slice(0, rowIndex)
-      .some(
-        (prev, prevIndex) =>
-          isElementNode(prev) &&
-          prev.type === rowType &&
-          prev.children.some(
-            (cell) =>
-              isCell(cell) &&
-              prevIndex + readPositiveInt(cell.rowSpan) > rowIndex
-          )
-      );
-
+  const isCell = (node: Descendant): node is ElementNode =>
+    isElementNode(node) && node.type === cellType;
+  const cell = (children: readonly Descendant[]): ElementNode => ({
+    children:
+      paragraphType && children.every(isTextNode)
+        ? [{ children, type: paragraphType }]
+        : children,
+    type: cellType,
+  });
+  const blank = (child: Descendant) => isTextNode(child) && !child.text.trim();
+  let coveredUntil = 0;
   let changed = false;
   const next: Descendant[] = [];
-  for (let i = 0; i < rows.length; i += 1) {
-    const row = rows[i];
-    if (
-      !isElementNode(row) ||
-      row.type !== rowType ||
-      row.children.every(isCell)
-    ) {
+  rows.forEach((row, i) => {
+    if (!isElementNode(row) || row.type !== rowType) {
       next.push(row);
-      continue;
+      return;
     }
-    if (row.children.some(isCell)) {
-      changed = true;
-      const repairedCells: Descendant[] = [];
-      for (const child of row.children) {
-        if (isCell(child)) {
-          repairedCells.push(child);
-        } else if (isTextNode(child)) {
-          if (child.text.trim()) {
-            const inner = paragraphType
-              ? [{ children: [child], type: paragraphType }]
-              : [child];
-            repairedCells.push({ children: inner, type: cellType });
-          }
-        } else {
-          repairedCells.push({ children: [child], type: cellType });
-        }
-      }
-      next.push({ ...row, children: repairedCells });
-      continue;
+    const cells = row.children.filter(isCell);
+    for (const { rowSpan } of cells) {
+      coveredUntil = Math.max(coveredUntil, i + positiveSpan(rowSpan));
     }
-    const isBlankTextOnly =
-      row.children.length > 0 &&
-      row.children.every((c) => isTextNode(c) && !c.text.trim());
-    if (isBlankTextOnly) {
-      changed = true;
-      if (isCovered(i)) next.push({ ...row, children: [] });
-      continue;
+    if (cells.length === row.children.length) {
+      next.push(row);
+      return;
     }
-    if (row.children.length > 0) {
-      changed = true;
-      const cellChildren =
-        row.children.every(isTextNode) && paragraphType
-          ? [{ children: row.children, type: paragraphType }]
-          : row.children;
-      next.push({
-        ...row,
-        children: [{ children: cellChildren, type: cellType }],
-      });
-      continue;
-    }
-    next.push(row);
-  }
+    changed = true;
+    if (cells.length) {
+      const children = row.children
+        .filter((c) => !blank(c))
+        .map((c) => (isCell(c) ? c : cell([c])));
+      next.push({ ...row, children });
+    } else if (!row.children.every(blank)) {
+      next.push({ ...row, children: [cell(row.children)] });
+    } else if (i < coveredUntil) next.push({ ...row, children: [] });
+  });
   if (!changed) return rows;
-  return next.length > 0 ? next : [{ children: [], type: rowType }];
+  return next.length ? next : [{ children: [], type: rowType }];
 };
 
 const createNormalizer = (
@@ -309,12 +271,8 @@ const createNormalizer = (
     };
 
     if (dateType && el.type === dateType) {
-      const rawDate = hasText(Reflect.get(el, 'rawDate'))
-        ? (Reflect.get(el, 'rawDate') as string)
-        : undefined;
-      const date = hasText(Reflect.get(el, 'date'))
-        ? (Reflect.get(el, 'date') as string)
-        : undefined;
+      const rawDate = hasText(el.rawDate) ? el.rawDate : undefined;
+      const date = hasText(el.date) ? el.date : undefined;
       if (rawDate !== undefined && date !== undefined && rawDate !== date) {
         v54Fail(
           `collision at ${loc}: properties "rawDate" and "date" conflict.`
@@ -323,7 +281,7 @@ const createNormalizer = (
       const leg =
         rawDate ??
         (date === undefined ? undefined : (parseLegacyDateValue(date) ?? date));
-      const ex = Reflect.get(el, 'value');
+      const ex = el.value;
       if (!(leg ?? (hasText(ex) ? ex : undefined))) return { text: '' };
       if (Object.hasOwn(el, 'value') && (!hasText(ex) || ex === date)) {
         drop('value');
@@ -333,21 +291,15 @@ const createNormalizer = (
     }
 
     if (mentionType && el.type === mentionType) {
-      const rk = Reflect.get(el, 'key');
+      const rk = el.key;
       const lk = hasText(rk)
         ? rk
         : typeof rk === 'number' && Number.isFinite(rk)
           ? String(rk)
           : undefined;
-      const lv = hasText(Reflect.get(el, 'value'))
-        ? (Reflect.get(el, 'value') as string)
-        : undefined;
-      const exL = hasText(Reflect.get(el, 'label'))
-        ? (Reflect.get(el, 'label') as string)
-        : undefined;
-      const exR = hasText(Reflect.get(el, 'ref'))
-        ? (Reflect.get(el, 'ref') as string)
-        : undefined;
+      const lv = hasText(el.value) ? el.value : undefined;
+      const exL = hasText(el.label) ? el.label : undefined;
+      const exR = hasText(el.ref) ? el.ref : undefined;
       const legRef =
         exR !== undefined && lk === undefined ? undefined : (lk ?? lv);
       if (
@@ -356,6 +308,7 @@ const createNormalizer = (
       ) {
         return { text: `@${exL ?? lv ?? ''}` };
       }
+
       if (Object.hasOwn(el, 'ref') && exR === undefined) drop('ref');
       if (legRef !== undefined) setProp('ref', legRef, '`key` / `value`');
       const legLbl =
@@ -373,12 +326,8 @@ const createNormalizer = (
       (fnDefType && el.type === fnDefType) ||
       (fnRefType && el.type === fnRefType)
     ) {
-      const leg = hasText(Reflect.get(el, 'identifier'))
-        ? (Reflect.get(el, 'identifier') as string)
-        : undefined;
-      const ex = hasText(Reflect.get(el, 'ref'))
-        ? (Reflect.get(el, 'ref') as string)
-        : undefined;
+      const leg = hasText(el.identifier) ? el.identifier : undefined;
+      const ex = hasText(el.ref) ? el.ref : undefined;
       if (Object.hasOwn(el, 'ref') && ex === undefined) drop('ref');
       if (leg !== undefined) setProp('ref', leg, '`identifier`');
       else if (ex === undefined) {
@@ -396,7 +345,7 @@ const createNormalizer = (
       !(colGroupType && ctx.ancestors[0] === colGroupType) &&
       Object.hasOwn(el, 'width')
     ) {
-      const rw = Reflect.get(el, 'width');
+      const rw = el.width;
       const p = parseColWidth(rw);
       el =
         p === undefined || Math.abs(p - 1) < 1e-9
@@ -414,10 +363,8 @@ const createNormalizer = (
       drop('name');
     }
     if (equationTypes.has(el.type)) {
-      const leg = hasText(Reflect.get(el, 'texExpression'))
-        ? (Reflect.get(el, 'texExpression') as string)
-        : undefined;
-      const rl = Reflect.get(el, 'latex');
+      const leg = hasText(el.texExpression) ? el.texExpression : undefined;
+      const rl = el.latex;
       const ok = typeof rl === 'string' && (leg === undefined || hasText(rl));
       if (!ok && Object.hasOwn(el, 'latex')) drop('latex');
       if (leg !== undefined) setProp('latex', leg, '`texExpression`');
@@ -443,7 +390,7 @@ const createNormalizer = (
       declares(declared.textAlign, el.type, 'textAlign', ctx) &&
       Object.hasOwn(el, 'textAlign')
     ) {
-      const align = Reflect.get(el, 'textAlign');
+      const align = el.textAlign;
       if (typeof align !== 'string' || !TEXT_ALIGNS.has(align)) {
         drop('textAlign');
       }
@@ -452,7 +399,7 @@ const createNormalizer = (
       declares(declared.lineHeight, el.type, 'lineHeight', ctx) &&
       Object.hasOwn(el, 'lineHeight')
     ) {
-      const raw = Reflect.get(el, 'lineHeight');
+      const raw = el.lineHeight;
       const lh = migrateLineHeight(raw);
       el =
         lh === undefined
@@ -466,7 +413,7 @@ const createNormalizer = (
     }
     if (cellType && el.type === cellType) el = normBorders(el);
     if (tableType && el.type === tableType) {
-      const cw = Reflect.get(el, 'columnWidths');
+      const cw = el.columnWidths;
       if (Array.isArray(cw)) {
         let ch = false;
         const next = cw.map((w) => {
@@ -533,6 +480,7 @@ const splitToggleProps = (
     if (k === 'children' || k === 'type' || (k === 'indent' && v === 0)) {
       continue;
     }
+
     if (k === 'id') detailsProps.id = v;
     else if (DETAILS_STYLE_PROPS.has(k)) {
       if (!owns(detailsType, k, ctx)) {
@@ -553,16 +501,9 @@ const splitToggleProps = (
 };
 
 type AstItem = Readonly<{ from: Path; location: string; node: Descendant }>;
-type AstRepl = Readonly<{
-  caret: ReplacementPoint;
-  endEdge: ReplacementPoint;
-  startEdge: ReplacementPoint;
-}>;
-
 export const migrateAst = ({ document, target }: StageInput): StageResult => {
-  const leafTargets = new Map<string, Path>();
-  const elTargets = new Map<string, Path | null>();
-  const replacements = new Map<string, AstRepl>();
+  const positions = stagePositions();
+  const { leafTargets, elTargets, replacements } = positions;
   const builtIns = builtinsFor(target);
   const ownership = propertyOwnership(target);
   const { detailsSummaryType, detailsType, elementType } = builtIns;
@@ -571,15 +512,12 @@ export const migrateAst = ({ document, target }: StageInput): StageResult => {
   const fnDefType = elementType('footnoteDefinition');
   const fnRefType = elementType('footnote');
   const usedFnRefs = new Set<string>();
-  const collectFn = (n: Descendant) => {
-    if (isTextNode(n)) return;
+  visitElements(document, (n) => {
     if (n.type === fnDefType || n.type === fnRefType) {
       if (hasText(n.identifier)) usedFnRefs.add(n.identifier);
       if (hasText(n.ref)) usedFnRefs.add(n.ref);
     }
-    n.children.forEach(collectFn);
-  };
-  forEachDocumentRoot(document, (kids) => kids.forEach(collectFn));
+  });
   const allocFn = (loc: string) => {
     let cand = `unresolved:${loc}`;
     let s = 1;
@@ -800,8 +738,8 @@ export const migrateAst = ({ document, target }: StageInput): StageResult => {
       const end = { offset: norm.text.length, path: toPath };
       replacements.set(pathKey(rk, fromPath), {
         caret: end,
-        endEdge: { offset: 0, path: toPath },
-        startEdge: end,
+        first: { offset: 0, path: toPath },
+        last: end,
       });
       elTargets.set(pathKey(rk, fromPath), null);
       return norm;
@@ -822,30 +760,5 @@ export const migrateAst = ({ document, target }: StageInput): StageResult => {
       { ancestors: [], root: r === MAIN_ROOT_KEY ? null : r }
     );
   });
-  if (!leafTargets.size && !elTargets.size && !replacements.size) {
-    return { document: migratedDoc };
-  }
-  return {
-    document: migratedDoc,
-    ...mapStage(
-      (pt: Point, edge: PointEdge): Point => {
-        const r = pt.root ?? MAIN_ROOT_KEY;
-        for (let d = 1; d <= pt.path.length; d++) {
-          const rep = replacements.get(pathKey(r, pt.path.slice(0, d)));
-          if (rep) {
-            const l =
-              edge === 'caret'
-                ? rep.caret
-                : edge === 'start'
-                  ? rep.startEdge
-                  : rep.endEdge;
-            return { ...pt, offset: l.offset, path: [...l.path] };
-          }
-        }
-        const lt = leafTargets.get(pathKey(r, pt.path));
-        return lt ? { ...pt, path: [...lt] } : pt;
-      },
-      (r, src) => mappedPath(elTargets, r, src)
-    ),
-  };
+  return positions.finish(migratedDoc, true);
 };

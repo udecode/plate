@@ -343,7 +343,7 @@ export const privateTemplateConsumersAffected = (files) => {
 const TEMPLATE_SCHEMA_COMPAT_CORE_RE =
   /^packages\/platejs\/src\/core\/(?:schema|plugins|editor-plugins|step-validate|steps)/u;
 const TEMPLATE_SCHEMA_COMPAT_PLATE_PREFIXES = [
-  'packages/platejs/src/compiler/',
+  'packages/cli/src/compiler/',
   'packages/platejs/src/migrations/',
   'packages/platejs/src/pagination/',
 ];

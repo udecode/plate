@@ -2,14 +2,14 @@
   "maxLoc": {
     "ai-agent": 42777,
     "codecs": 57696,
-    "core": 34551,
+    "core": 29119,
     "dom-react": 13211,
     "features": 88358,
     "kernel": 28165,
     "subpaths": 20301,
     "surfaces": 39812,
     "sync-collab": 18747,
-    "workspace": 23719
+    "workspace": 23718
   },
   "numberedShardFiles": [],
   "oversizedFiles": [],
@@ -45,7 +45,7 @@
     "components/editor/import-toolbar-button.tsx": 1444,
     "components/editor/ink-dock.tsx": 2391,
     "components/editor/link.tsx": 1639,
-    "components/editor/lint.tsx": 3466,
+    "components/editor/lint.tsx": 3464,
     "components/editor/live-markdown.tsx": 1309,
     "components/editor/media-image.tsx": 1334,
     "components/editor/mention.tsx": 1415,
@@ -76,5 +76,5 @@
   },
   "schemaVersion": 2,
   "splitDomains": {},
-  "totalSrcLoc": 351838
+  "totalSrcLoc": 348560
 }

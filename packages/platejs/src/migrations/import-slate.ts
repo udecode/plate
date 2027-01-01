@@ -1,36 +1,19 @@
 import type { ElementNode } from '../core/types';
 import type { Descendant } from './detached.internal';
 import * as C from './import-core.internal';
-import { dispatchNode } from './import-custom-mappers.internal';
 import { readTextMarks } from './import-marks.internal';
 import {
   type Dialect,
+  type Walk,
+  listItems,
   type Frame,
-  importDialect,
+  importer,
   importTable,
 } from './import-pipeline.internal';
-import type {
-  Fields,
-  ImportExternalDocumentOptions,
-  ImportExternalDocumentResult,
-  ImportState,
-} from './import-types.internal';
+import type { Fields, ImportState } from './import-types.internal';
 
 type S = ImportState;
 type R = Fields;
-type ConvertNode = (
-  raw: unknown,
-  path: string,
-  indent: number,
-  inline?: boolean
-) => Descendant[];
-type ConvertNodes = (
-  nodes: readonly unknown[],
-  path: string,
-  indent: number,
-  inline?: boolean
-) => Descendant[];
-
 const SLATE_ALIASES: Readonly<Record<string, string>> = {
   a: 'link',
   'block-quote': 'blockquote',
@@ -106,7 +89,7 @@ const extractCodeText = (
   raw.forEach((child, i) => {
     const cp = `${p}[${i}]`;
     if (!C.isRecord(child)) {
-      C.diagnose(s, 'unsupported-node', cp, 'unknown');
+      C.unsupported(s, cp, 'unknown');
       return;
     }
     if (typeof child.text === 'string' && !Array.isArray(child.children)) {
@@ -115,7 +98,7 @@ const extractCodeText = (
           (k) => k !== 'text' && child[k] !== undefined && child[k] !== false
         )
       ) {
-        C.diagnose(s, 'dropped-mark', cp, t);
+        C.dropMark(s, cp, t);
       }
       cur += child.text;
     } else if (Array.isArray(child.children)) {
@@ -131,7 +114,7 @@ const extractCodeText = (
         cur = '';
       }
       lines.push(extractCodeText(s, child.children, `${cp}.children`, t));
-    } else C.diagnose(s, 'unsupported-node', cp, t);
+    } else C.unsupported(s, cp, t);
   });
   if (cur) lines.push(cur);
   return lines.join('\n');
@@ -143,11 +126,11 @@ const slateList = (
   p: string,
   listType: 'bulleted' | 'numbered' | 'task',
   indent: number,
-  convertNode: ConvertNode,
-  convertNodes: ConvertNodes
+  convertNode: Walk,
+  convertNodes: Walk
 ): Descendant[] => {
   const lt = typeof rawList.type === 'string' ? rawList.type : 'list';
-  const lr = C.propsOf(s, rawList, p, lt);
+  const lr = new C.Props(s, rawList, p, lt);
   warnKeys(lr, 'listStart start');
   if (C.nonEmpty(rawList.id) !== undefined) lr.d('id');
   const sk = C.pickKey(rawList, 'start', 'listStart');
@@ -156,147 +139,130 @@ const slateList = (
     lr.d(sk);
   }
 
-  return (Array.isArray(rawList.children) ? rawList.children : []).flatMap(
-    (rawItemInput, i) => {
-      const ip = `${p}.children[${i}]`;
-      return dispatchNode(
-        s,
-        rawItemInput,
-        ip,
-        (nodes, _rec, it) =>
-          C.withDepth(s, ip, it, () =>
-            convertNodes(nodes, `${ip}.children`, indent)
-          ),
-        (rawItem, it) => {
-          const ir = C.propsOf(s, rawItem, ip, it);
-          warnKeys(ir, 'checked');
-          const checkedProp = ir.b('checked');
-          const isTask =
-            listType === 'task' ||
-            (Object.hasOwn(SLATE_ALIASES, it) ? SLATE_ALIASES[it] : it) ===
-              'check-list-item' ||
-            checkedProp !== undefined;
-          const blocks: ElementNode[] = [];
-          let run: Descendant[] = [];
-          let usedId = false;
-          const hasId = C.nonEmpty(rawItem.id) !== undefined;
-          const takeId = () => {
-            if (!usedId && hasId) {
-              usedId = true;
-              return rawItem.id;
-            }
-            return undefined;
-          };
-          const flush = () => {
-            if (!run.length) return;
-            blocks.push(
-              C.element(
-                'paragraph',
-                ip,
-                it,
-                blocks.length ? undefined : { id: takeId() },
-                run
-              ) as ElementNode
-            );
-            run = [];
-          };
-          (rawItem.children as unknown[]).forEach((child, ci) => {
-            const cp = `${ip}.children[${ci}]`;
-            const subKind =
-              C.isRecord(child) &&
-              typeof child.type === 'string' &&
-              Object.hasOwn(LIST_KINDS, child.type)
-                ? LIST_KINDS[child.type]
-                : undefined;
-            if (subKind) {
-              flush();
-              const sub = C.withDepth(s, cp, (child as R).type as string, () =>
-                slateList(
-                  s,
-                  child as R,
-                  cp,
-                  subKind,
-                  indent + 1,
-                  convertNode,
-                  convertNodes
-                )
-              );
-              for (const b of sub) if (C.isBlockElement(b, s)) blocks.push(b);
-            } else if (
-              C.isRecord(child) &&
-              Array.isArray(child.children) &&
-              typeof child.type === 'string' &&
-              LIC_RE.test(child.type)
-            ) {
-              flush();
-              C.checkKeys(
-                s,
-                child,
-                cp,
-                child.type,
-                'children id type align textAlign'
-              );
-              const id =
-                C.nonEmpty(child.id) !== undefined
-                  ? child.id
-                  : blocks.length
-                    ? undefined
-                    : takeId();
-              blocks.push(
-                C.element(
-                  'paragraph',
-                  cp,
-                  child.type,
-                  { id, textAlign: child.textAlign ?? child.align },
-                  convertNodes(child.children, `${cp}.children`, indent, true),
-                  { textAlign: C.pickKey(child, 'textAlign', 'align') }
-                ) as ElementNode
-              );
-            } else {
-              for (const out of convertNode(child, cp, indent)) {
-                if (C.isBlockElement(out, s)) {
-                  flush();
-                  if (
-                    !blocks.length &&
-                    out.id === undefined &&
-                    hasId &&
-                    !usedId
-                  ) {
-                    usedId = true;
-                    blocks.push({ ...out, id: rawItem.id } as ElementNode);
-                  } else blocks.push(out);
-                } else run.push(out);
-              }
-            }
-          });
-          flush();
-          const res = C.listBlocks(
-            s,
-            blocks,
-            {
-              checked: isTask ? (checkedProp ?? false) : undefined,
-              indent,
-              listStart,
-              listType: isTask ? 'task' : listType,
-            },
+  return listItems(
+    lr,
+    Array.isArray(rawList.children) ? rawList.children : [],
+    'children',
+    (nodes, path) => convertNodes(nodes, path, indent),
+    (ir, path) => {
+      const { rec: rawItem, p: ip, t: it } = ir;
+      warnKeys(ir, 'checked');
+      const checkedProp = ir.b('checked');
+      const isTask =
+        listType === 'task' ||
+        (Object.hasOwn(SLATE_ALIASES, it) ? SLATE_ALIASES[it] : it) ===
+          'check-list-item' ||
+        checkedProp !== undefined;
+      const blocks: ElementNode[] = [];
+      let run: Descendant[] = [];
+      let usedId = false;
+      const hasId = C.nonEmpty(rawItem.id) !== undefined;
+      const takeId = () => {
+        if (!usedId && hasId) {
+          usedId = true;
+          return rawItem.id;
+        }
+        return undefined;
+      };
+      const flush = () => {
+        if (!run.length) return;
+        blocks.push(
+          C.element(
+            'paragraph',
             ip,
             it,
-            {
-              emptyBlock: () =>
-                C.element('paragraph', ip, it, { id: takeId() }) as ElementNode,
-            }
+            blocks.length ? undefined : { id: takeId() },
+            run
+          ) as ElementNode
+        );
+        run = [];
+      };
+      (rawItem.children as unknown[]).forEach((child, ci) => {
+        const cp = `${path}[${ci}]`;
+        const subKind =
+          C.isRecord(child) &&
+          typeof child.type === 'string' &&
+          Object.hasOwn(LIST_KINDS, child.type)
+            ? LIST_KINDS[child.type]
+            : undefined;
+        if (subKind) {
+          flush();
+          const sub = C.withDepth(s, cp, (child as R).type as string, () =>
+            slateList(
+              s,
+              child as R,
+              cp,
+              subKind,
+              indent + 1,
+              convertNode,
+              convertNodes
+            )
           );
-          if (hasId && !usedId) ir.d('id');
-          if (res.consumedStart) listStart = undefined;
-          return res.blocks;
-        },
+          for (const b of sub) if (C.isBlockElement(b, s)) blocks.push(b);
+        } else if (
+          C.isRecord(child) &&
+          Array.isArray(child.children) &&
+          typeof child.type === 'string' &&
+          LIC_RE.test(child.type)
+        ) {
+          flush();
+          C.checkKeys(
+            s,
+            child,
+            cp,
+            child.type,
+            'children id type align textAlign'
+          );
+          const id =
+            C.nonEmpty(child.id) !== undefined
+              ? child.id
+              : blocks.length
+                ? undefined
+                : takeId();
+          blocks.push(
+            C.element(
+              'paragraph',
+              cp,
+              child.type,
+              { id, textAlign: child.textAlign ?? child.align },
+              convertNodes(child.children, `${cp}.children`, indent, true),
+              { textAlign: C.pickKey(child, 'textAlign', 'align') }
+            ) as ElementNode
+          );
+        } else {
+          for (const out of convertNode(child, cp, indent)) {
+            if (C.isBlockElement(out, s)) {
+              flush();
+              if (!blocks.length && out.id === undefined && hasId && !usedId) {
+                usedId = true;
+                blocks.push({ ...out, id: rawItem.id } as ElementNode);
+              } else blocks.push(out);
+            } else run.push(out);
+          }
+        }
+      });
+      flush();
+      const res = C.listBlocks(
+        s,
+        blocks,
         {
-          defaultType: 'list-item',
-          requireChildrenArray: true,
-          unknownType: 'list-item',
+          checked: isTask ? (checkedProp ?? false) : undefined,
+          indent,
+          listStart,
+          listType: isTask ? 'task' : listType,
+        },
+        ip,
+        it,
+        {
+          emptyBlock: () =>
+            C.element('paragraph', ip, it, { id: takeId() }) as ElementNode,
         }
       );
-    }
+      if (hasId && !usedId) ir.d('id');
+      if (res.consumedStart) listStart = undefined;
+      return res.blocks;
+    },
+    'list-item'
   );
 };
 
@@ -316,7 +282,7 @@ const SLATE_KEYS: Readonly<Record<string, string>> = {
   summary: 'level',
 };
 
-function slateNode(frame: Frame): Descendant[] {
+function slateNode(frame: Frame): Descendant | Descendant[] {
   const {
     children,
     cp,
@@ -341,6 +307,7 @@ function slateNode(frame: Frame): Descendant[] {
       slateList(s, raw, p, LIST_KINDS[t], indent + 1, visit, walk)
     );
   }
+
   if (MEDIA_RE.test(type)) {
     warnKeys(r, 'alt caption name provider src url width');
     const cap = raw.caption;
@@ -349,7 +316,7 @@ function slateNode(frame: Frame): Descendant[] {
     }
     const readCap = (nodes: readonly unknown[], capPath: string) => {
       const capNodes = walk(nodes, capPath, 0, true);
-      if (hasMarksOrLinks(capNodes)) C.diagnose(s, 'dropped-mark', capPath, t);
+      if (hasMarksOrLinks(capNodes)) C.dropMark(s, capPath, t);
       return C.plainText(capNodes, s);
     };
     let captionText = '';
@@ -359,27 +326,25 @@ function slateNode(frame: Frame): Descendant[] {
     else if (type === 'image') {
       captionText = C.withDepth(s, p, t, () => readCap(kids, cp));
     }
-    return [
-      emit(
-        type,
-        {
-          alt: r.o('alt'),
-          id,
-          name: r.o('name'),
-          provider: r.o('provider'),
-          url: raw.url ?? raw.src,
-          width: r.w('width', true),
-        },
-        [{ text: captionText }],
-        { url: C.pickKey(raw, 'url', 'src') }
-      ),
-    ];
+    return emit(
+      type,
+      {
+        alt: r.o('alt'),
+        id,
+        name: r.o('name'),
+        provider: r.o('provider'),
+        url: raw.url ?? raw.src,
+        width: r.w('width', true),
+      },
+      [{ text: captionText }],
+      { url: C.pickKey(raw, 'url', 'src') }
+    );
   }
   if (type === 'table') {
     warnKeys(r, 'colSizes columnWidths');
     return importTable(frame, {
       cell(node, path, ct) {
-        const cr = C.propsOf(s, node, path, ct);
+        const cr = new C.Props(s, node, path, ct);
         warnKeys(
           cr,
           'background backgroundColor colSpan colspan header rowSpan rowspan'
@@ -402,7 +367,7 @@ function slateNode(frame: Frame): Descendant[] {
       inline: hasInlineSibling,
       preserveId: true,
       row(node, path, rt) {
-        const rr = C.propsOf(s, node, path, rt);
+        const rr = new C.Props(s, node, path, rt);
         warnKeys(rr, 'height size');
         return {
           height: rr.w(C.pickKey(node, 'height', 'size')),
@@ -424,69 +389,65 @@ function slateNode(frame: Frame): Descendant[] {
   if (!Object.hasOwn(SLATE_KEYS, type)) {
     return C.fallbackBlocks(s, t, p, children(indent, inline), id);
   }
+
   warnKeys(r, SLATE_KEYS[type]);
 
   if (type === 'heading' || type === 'paragraph') {
     const textAlign = raw.textAlign ?? raw.align;
     const km = { textAlign: C.pickKey(raw, 'textAlign', 'align') };
     if (type === 'heading') {
-      return [
-        emit(
-          type,
-          { id, level: level ?? raw.level ?? 1, textAlign },
-          children(indent, true),
-          km
-        ),
-      ];
+      return emit(
+        type,
+        { id, level: level ?? raw.level ?? 1, textAlign },
+        children(indent, true),
+        km
+      );
     }
+
     const kind = raw.listType;
     const listType =
       kind === 'bulleted' || kind === 'numbered' || kind === 'task'
         ? kind
         : undefined;
     if (kind != null && !listType) r.d('listType');
-    return [
-      emit(
-        type,
-        {
-          checked: r.b('checked'),
-          id,
-          indent: C.readIndent(s, raw.indent, `${p}.indent`, t),
-          listStart: r.n('listStart'),
-          listType,
-          textAlign,
-        },
-        children(indent, true),
-        km
-      ),
-    ];
+    return emit(
+      type,
+      {
+        checked: r.b('checked'),
+        id,
+        indent: C.readIndent(s, raw.indent, `${p}.indent`, t),
+        listStart: r.n('listStart'),
+        listType,
+        textAlign,
+      },
+      children(indent, true),
+      km
+    );
   }
   if (type === 'check-list-item') {
-    return [
-      emit(
-        'paragraph',
-        {
-          checked: r.b('checked') ?? false,
-          id,
-          indent: C.readIndent(s, raw.indent, `${p}.indent`, t) ?? indent + 1,
-          listType: 'task',
-        },
-        children(indent, true)
-      ),
-    ];
+    return emit(
+      'paragraph',
+      {
+        checked: r.b('checked') ?? false,
+        id,
+        indent: C.readIndent(s, raw.indent, `${p}.indent`, t) ?? indent + 1,
+        listType: 'task',
+      },
+      children(indent, true)
+    );
   }
+
   if (type === 'link') {
-    return [
-      emit(
-        type,
-        { id, target: r.o('target'), url: raw.url ?? raw.href },
-        children(indent, true),
-        {
-          url: C.pickKey(raw, 'url', 'href'),
-        }
-      ),
-    ];
+    return emit(
+      type,
+      { id, target: r.o('target'), url: raw.url ?? raw.href },
+      children(indent, true),
+      {
+        url: C.pickKey(raw, 'url', 'href'),
+      }
+    );
   }
+
   if (type === 'blockquote' || type === 'callout') {
     const props =
       type === 'callout'
@@ -497,27 +458,31 @@ function slateNode(frame: Frame): Descendant[] {
             variant: r.o('variant'),
           }
         : { id };
-    return [emit(type, props, children(0, hasInlineSibling(kids)))];
+    return emit(type, props, children(0, hasInlineSibling(kids)));
   }
   if (type === 'details') {
-    return [emit(type, { id, open: r.b('open') }, children())];
+    return emit(type, { id, open: r.b('open') }, children());
   }
+
   if (type === 'summary') {
     const n = C.positive(raw.level, true);
     if (raw.level != null && (!n || n > 6)) r.d('level');
-    return [
-      emit(type, { id, level: n && n <= 6 ? n : undefined }, children(0, true)),
-    ];
+    return emit(
+      type,
+      { id, level: n && n <= 6 ? n : undefined },
+      children(0, true)
+    );
   }
   if (type === 'codeBlock') {
-    return [
-      emit(type, { id, language: r.o(C.pickKey(raw, 'language', 'lang')) }, [
-        { text: extractCodeText(s, kids, cp, t) },
-      ]),
-    ];
+    return emit(
+      type,
+      { id, language: r.o(C.pickKey(raw, 'language', 'lang')) },
+      [{ text: extractCodeText(s, kids, cp, t) }]
+    );
   }
+
   C.checkEmpty(s, kids, cp, t, true);
-  if (type === 'horizontalRule') return [emit(type, { id })];
+  if (type === 'horizontalRule') return emit(type, { id });
   if (type === 'mention') {
     const label = C.firstString(s, raw, p, t, 'label', 'character');
     return C.mention(
@@ -530,12 +495,10 @@ function slateNode(frame: Frame): Descendant[] {
       id
     );
   }
-  return [
-    emit(type, {
-      id,
-      latex: r.s(C.pickKey(raw, 'latex', 'texExpression', 'tex')),
-    }),
-  ];
+  return emit(type, {
+    id,
+    latex: r.s(C.pickKey(raw, 'latex', 'texExpression', 'tex')),
+  });
 }
 
 const slate: Dialect = {
@@ -563,9 +526,6 @@ const slate: Dialect = {
 };
 
 /** Import a Slate JSON document (`Descendant[]` or `{ children }`) into canonical Plate v54 format. */
-export function importSlate(
-  input: unknown,
-  options?: ImportExternalDocumentOptions
-): ImportExternalDocumentResult {
-  return importDialect('slate', input, options, slate);
-}
+export const importSlate =
+  /*#__PURE__*/
+  importer('slate', slate);

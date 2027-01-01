@@ -8,7 +8,7 @@ import {
   select,
   selectionOf,
   span,
-} from '../core';
+} from '../../core';
 import {
   type CollectedDiagnosticBlock,
   collectDiagnosticBlocks,
@@ -78,7 +78,7 @@ function matchesQuery(d: Diagnostic, query?: DiagnosticQuery): boolean {
   return true;
 }
 
-function isPromiseLike<T>(v: unknown): v is PromiseLike<T> {
+export function isPromiseLike<T>(v: unknown): v is PromiseLike<T> {
   return Boolean(
     v &&
     (typeof v === 'object' || typeof v === 'function') &&

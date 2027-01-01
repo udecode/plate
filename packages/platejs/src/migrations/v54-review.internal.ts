@@ -8,6 +8,9 @@ import {
   isTextNode,
   MAIN_ROOT_KEY,
   sameValue,
+  coalesceText,
+  visitElements,
+  mapStable,
   type Selection,
 } from './detached.internal';
 import type { DocumentMigrationTarget } from './document-migrations';
@@ -163,7 +166,7 @@ const parseSugData = (
 const sugKeys = (n: Descendant) =>
   Object.keys(n).filter((k) => k.startsWith(SUG_PREFIX));
 const reviewMarks = (n: Descendant) =>
-  (Reflect.get(n, 'authored') as readonly MigAuthoredMark[] | undefined) ?? [];
+  (n.authored as readonly MigAuthoredMark[] | undefined) ?? [];
 const covers = (m: MigAuthoredMark) =>
   m.kind === 'insert' || m.kind === 'delete';
 const markedText = (
@@ -247,17 +250,14 @@ export const migrateSuggestions = (
 
   const inspectNode = (node: Descendant, loc: string): Set<string> => {
     const keys = sugKeys(node);
-    const marker = Reflect.get(node, 'suggestion');
+    const marker = node.suggestion;
     const localLegacy =
       Object.hasOwn(node, 'suggestion') ||
       Object.hasOwn(node, 'suggestionData') ||
       Object.hasOwn(node, 'suggestionTransient') ||
       keys.length > 0;
     if (localLegacy) foundLegacy = true;
-    if (
-      Object.hasOwn(node, 'authored') &&
-      Reflect.get(node, 'authored') !== undefined
-    ) {
+    if (Object.hasOwn(node, 'authored') && node.authored !== undefined) {
       foundNative = true;
     }
 
@@ -465,13 +465,6 @@ export const migrateRetiredMarks = ({
           (c) => isRecord(c) && Object.hasOwn(c, key)
         )
     );
-  const migList = <T extends readonly unknown[]>(
-    list: T,
-    ctx: NodeContext
-  ): T => {
-    const next = list.map((n) => migNode(n, ctx));
-    return next.every((n, i) => n === list[i]) ? list : (next as unknown as T);
-  };
   const migNode = (node: unknown, ctx: NodeContext): unknown => {
     if (isTextNode(node)) {
       return withoutKeys(
@@ -479,6 +472,7 @@ export const migrateRetiredMarks = ({
         retired.filter((k) => !changedByUpdate(node, k))
       );
     }
+
     if (typeof node !== 'object' || node === null) return node;
     const rec = node as Readonly<Record<string, unknown>>;
     const type = String(rec.type);
@@ -492,14 +486,16 @@ export const migrateRetiredMarks = ({
       ) {
         continue;
       }
-      const m = migList(list, cCtx);
+
+      const m = mapStable(list, (child) => migNode(child, cCtx));
       if (m !== list) ch.push([key, m]);
     }
     return ch.length ? { ...rec, ...Object.fromEntries(ch) } : rec;
   };
-  return mapDocumentRoots(document, (rc, r) =>
-    migList(rc, { ancestors: [], root: r === MAIN_ROOT_KEY ? null : r })
-  );
+  return mapDocumentRoots(document, (rc, r) => {
+    const ctx = { ancestors: [], root: r === MAIN_ROOT_KEY ? null : r };
+    return mapStable(rc, (n) => migNode(n, ctx) as Descendant);
+  });
 };
 
 export const retainedSelectionMarks = (
@@ -512,38 +508,19 @@ export const retainedSelectionMarks = (
 
 const LIST_TYPES = new Set<unknown>(['bulleted', 'numbered', 'task']);
 const LIST_FMT_KEYS = new Set(['indent', 'listStyle', 'listType']);
-type FormatMark = Readonly<{
-  at?: number;
-  author: string;
-  before?: unknown;
-  change?: string;
-  id?: string;
+type FormatMark = AuthoredMark & {
   key: string;
   kind: 'format';
-  write?: unknown;
-}>;
-type ListView = Readonly<{
-  indent: number;
-  isList: boolean;
-  listStyle: unknown;
-  listType: unknown;
-  node: ElementNode;
-}>;
-
-const marksOf = (el: ElementNode): readonly AuthoredMark[] =>
+  before?: unknown;
+};
+const isFormat = (m: AuthoredMark): m is FormatMark =>
+  m.kind === 'format' && typeof m.key === 'string';
+const marksOf = (el: Descendant): readonly AuthoredMark[] =>
   Array.isArray(el.authored) ? (el.authored as readonly AuthoredMark[]) : [];
 const listIdOf = (el: ElementNode) =>
   typeof el.listId === 'string' ? el.listId : undefined;
-const fmtMark = (
-  el: ElementNode,
-  pred: (m: FormatMark & AuthoredMark) => boolean
-) =>
-  marksOf(el).find(
-    (m): m is FormatMark & AuthoredMark =>
-      m.kind === 'format' &&
-      typeof m.key === 'string' &&
-      pred(m as FormatMark & AuthoredMark)
-  );
+const fmtMark = (node: ElementNode, matches: (m: FormatMark) => boolean) =>
+  marksOf(node).find((m): m is FormatMark => isFormat(m) && matches(m));
 const baseProp = (el: ElementNode, k: string) => {
   const m = fmtMark(el, (x) => x.key === k);
   return !m
@@ -562,15 +539,10 @@ export const assignListIdentity = (
   const { declares } = propertyOwnership(target);
   const headingType = elementType('heading');
   const used = new Set<string>();
-  const collect = (nodes: readonly Descendant[]) => {
-    for (const n of nodes) {
-      if (!isElementNode(n)) continue;
-      const id = listIdOf(n);
-      if (id) used.add(id);
-      collect(n.children);
-    }
-  };
-  forEachDocumentRoot(document, collect);
+  visitElements(document, (node) => {
+    const id = listIdOf(node);
+    if (id) used.add(id);
+  });
 
   let nextId = 0;
   let nextFmt = 0;
@@ -581,87 +553,76 @@ export const assignListIdentity = (
     used.add(id);
     return id;
   };
-  const sameRun = (a: ListView, b: ListView) =>
-    a.listType === b.listType &&
-    normalizeListStyle(a.listType, a.listStyle) ===
-      normalizeListStyle(b.listType, b.listStyle) &&
-    (a.node.type === headingType) === (b.node.type === headingType);
-  const collectRuns = (items: readonly ListView[]): ElementNode[][] => {
-    const runs: ListView[][] = [];
-    const byIndent = new Map<number, ListView[]>();
-    for (const item of items) {
-      for (const ri of byIndent.keys()) {
-        if (ri > item.indent) byIndent.delete(ri);
-      }
-      if (!item.isList) {
-        byIndent.delete(item.indent);
-        continue;
-      }
-      let run = byIndent.get(item.indent);
-      const prev = run?.at(-1);
-      if (!run || !prev || !sameRun(prev, item)) {
-        run = [];
-        runs.push(run);
-        byIndent.set(item.indent, run);
-      }
-      run.push(item);
-    }
-    return runs.map((r) => r.map((x) => x.node));
-  };
-
   const visit = (
     children: readonly Descendant[],
     ctx: NodeContext
   ): readonly Descendant[] => {
     const els = children.filter(isElementNode);
-    const baseViews: ListView[] = [];
-    const propViews: ListView[] = [];
-    for (const node of els) {
-      const owns = declares(declared.list, node.type, 'listId', ctx);
-      if (!marksOf(node).some((m) => m.kind === 'insert')) {
-        const lt = baseProp(node, 'listType');
-        baseViews.push({
-          indent: normalizeListIndent(baseProp(node, 'indent')),
-          isList: owns && LIST_TYPES.has(lt),
-          listStyle: baseProp(node, 'listStyle'),
-          listType: lt,
-          node,
-        });
-      }
-      if (!marksOf(node).some((m) => m.kind === 'delete')) {
-        propViews.push({
-          indent: normalizeListIndent(node.indent),
-          isList: owns && LIST_TYPES.has(node.listType),
-          listStyle: node.listStyle,
-          listType: node.listType,
-          node,
-        });
-      }
-    }
-    const baseIds = new Map<ElementNode, string>();
-    for (const run of collectRuns(baseViews)) {
-      let id = run.map(listIdOf).find(Boolean) ?? allocId();
-      for (const item of run) baseIds.set(item, (id = listIdOf(item) || id));
-    }
-    const propIds = new Map<ElementNode, string>();
-    const claimed = new Set<string>();
-    for (const run of collectRuns(propViews)) {
-      let id =
-        run.map(listIdOf).find(Boolean) ??
-        run
-          .map((x) => baseIds.get(x))
-          .find((x): x is string => x !== undefined && !claimed.has(x)) ??
-        allocId();
-      claimed.add(id);
-      for (const item of run) {
-        const held = listIdOf(item);
-        if (held) {
-          id = held;
-          claimed.add(held);
+    function ids(base?: Map<ElementNode, string>) {
+      const byIndent = new Map<
+        number,
+        {
+          items: ElementNode[];
+          type: unknown;
+          style: unknown;
+          heading: boolean;
         }
-        propIds.set(item, id);
+      >();
+      const runs: ElementNode[][] = [];
+      for (const node of els) {
+        if (
+          marksOf(node).some((m) => m.kind === (base ? 'delete' : 'insert'))
+        ) {
+          continue;
+        }
+        const read = (key: string) => (base ? node[key] : baseProp(node, key));
+        const indent = normalizeListIndent(read('indent'));
+        for (const depth of byIndent.keys()) {
+          if (depth > indent) byIndent.delete(depth);
+        }
+        const type = read('listType');
+        if (
+          !LIST_TYPES.has(type) ||
+          !declares(declared.list, node.type, 'listId', ctx)
+        ) {
+          byIndent.delete(indent);
+          continue;
+        }
+        const style = normalizeListStyle(type, read('listStyle'));
+        const heading = node.type === headingType;
+        let run = byIndent.get(indent);
+        if (
+          !run ||
+          run.type !== type ||
+          run.style !== style ||
+          run.heading !== heading
+        ) {
+          run = { items: [], type, style, heading };
+          runs.push(run.items);
+          byIndent.set(indent, run);
+        }
+        run.items.push(node);
       }
+      const result = new Map<ElementNode, string>();
+      const claimed = new Set<string>();
+      for (const run of runs) {
+        let id =
+          run.map(listIdOf).find(Boolean) ??
+          (base &&
+            run
+              .map((n) => base.get(n))
+              .find((x) => x !== undefined && !claimed.has(x))) ??
+          allocId();
+        for (const node of run) {
+          id = listIdOf(node) || id;
+          claimed.add(id);
+          result.set(node, id);
+        }
+      }
+      return result;
     }
+    const baseIds = ids();
+    const propIds = ids(baseIds);
     const relMark = (el: ElementNode) =>
       fmtMark(el, (m) => LIST_FMT_KEYS.has(m.key)) ??
       marksOf(el).find((m) => m.kind === 'insert' || m.kind === 'delete');
@@ -679,8 +640,7 @@ export const assignListIdentity = (
       return undefined;
     };
     const idxByNode = new Map(els.map((n, i) => [n, i] as const));
-    let changed = false;
-    const next = children.map((node) => {
+    return mapStable(children, (node) => {
       if (!isElementNode(node)) return node;
       const nested = visit(node.children, {
         ancestors: [node.type, ...ctx.ancestors],
@@ -721,7 +681,7 @@ export const assignListIdentity = (
       if (nextListId === held && !listIdMark && nested === node.children) {
         return node;
       }
-      changed = true;
+
       const { listId: _l, ...rest } = node;
       return {
         ...rest,
@@ -730,7 +690,6 @@ export const assignListIdentity = (
         children: nested,
       } as ElementNode;
     });
-    return changed ? next : children;
   };
   return mapDocumentRoots(document, (rc, r) =>
     visit(rc, { ancestors: [], root: r === MAIN_ROOT_KEY ? null : r })
@@ -761,47 +720,14 @@ interface MaterializedProposal {
   readonly order: number;
 }
 
-const stripAuthoredProps = (node: Descendant): Record<string, unknown> => {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(node)) {
-    if (k !== 'authored') out[k] = v;
-  }
-  return out;
-};
-
 const stripAuthoredTree = (node: Descendant): Descendant => {
-  const clean = stripAuthoredProps(node);
-  if (isElementNode(node)) {
-    clean.children = node.children.map(stripAuthoredTree);
-  }
-  return clean as unknown as Descendant;
-};
-
-const sameTextLeafMarks = (a: TextNode, b: TextNode): boolean => {
-  const aKeys = Object.keys(a).filter((k) => k !== 'text');
-  const bKeys = Object.keys(b).filter((k) => k !== 'text');
-  return (
-    aKeys.length === bKeys.length &&
-    aKeys.every((k) => Object.hasOwn(b, k) && sameValue(a[k], b[k]))
-  );
-};
-
-const coalesceProposedChildren = (nodes: Descendant[]): Descendant[] => {
-  const out: Descendant[] = [];
-  for (const node of nodes) {
-    const prev = out.at(-1);
-    if (
-      prev &&
-      isTextNode(prev) &&
-      isTextNode(node) &&
-      sameTextLeafMarks(prev, node)
-    ) {
-      out[out.length - 1] = { ...prev, text: prev.text + node.text };
-    } else {
-      out.push(node);
-    }
-  }
-  return out;
+  const { authored: _, ...rest } = node;
+  return isElementNode(node)
+    ? ({
+        ...rest,
+        children: node.children.map(stripAuthoredTree),
+      } as ElementNode)
+    : rest;
 };
 
 /**
@@ -846,10 +772,7 @@ export const materializeWave2ReviewProposals = (
       let prevElementStart: number | null = null;
 
       for (const node of nodes) {
-        const rawMarks = (node as { authored?: unknown }).authored;
-        const marks = Array.isArray(rawMarks)
-          ? (rawMarks as readonly AuthoredMark[])
-          : [];
+        const marks = marksOf(node);
         const delMark = marks.find((m) => m.kind === 'delete');
         if (delMark) {
           const prop = ensureProposal(delMark);
@@ -879,121 +802,65 @@ export const materializeWave2ReviewProposals = (
 
         const insMark = marks.find((m) => m.kind === 'insert');
         const insId = insMark?.change ?? insMark?.id;
-        const formatMarks = marks.filter(
-          (m): m is FormatMark & AuthoredMark =>
-            m.kind === 'format' && typeof (m as FormatMark).key === 'string'
-        );
-
-        if (isTextNode(node)) {
-          const startPos = cursor;
-          const clean = stripAuthoredProps(node) as unknown as TextNode;
-          const len = clean.text.length;
-          cursor += len;
+        const from = cursor;
+        const { authored: _, ...clean } = node;
+        const text = isTextNode(node);
+        if (text) {
+          cursor += node.text.length;
           kept.push(clean);
-          if (insMark && insId !== coveredInsertId && len > 0) {
-            const prop = ensureProposal(insMark);
-            if (prop) {
-              prop.ops.push({
-                from: startPos,
-                kind: 'insert',
-                to: cursor,
-                ...rootProp,
-              });
-            }
-          } else if (formatMarks.length > 0 && len > 0) {
-            const byChange = new Map<
-              string,
-              Array<FormatMark & AuthoredMark>
-            >();
-            for (const fm of formatMarks) {
-              const cid = fm.change ?? fm.id;
-              if (!cid) continue;
-              const list = byChange.get(cid) ?? [];
-              list.push(fm);
-              byChange.set(cid, list);
-            }
-            for (const list of byChange.values()) {
-              const prop = ensureProposal(list[0]);
-              if (!prop) continue;
-              const prev: Record<string, unknown> = {};
-              for (const [k, v] of Object.entries(clean)) {
-                if (k !== 'text') prev[k] = v;
-              }
-              for (const fm of list) {
-                if (Object.hasOwn(fm, 'before') && fm.before !== undefined) {
-                  prev[fm.key] = fm.before;
-                } else {
-                  delete prev[fm.key];
-                }
-              }
-              prop.ops.push({
-                from: startPos,
-                kind: 'format',
-                previous: prev,
-                to: cursor,
-                ...rootProp,
-              });
-            }
-          }
-          continue;
-        }
-
-        if (isElementNode(node)) {
-          const startPos = cursor;
-          prevElementStart = startPos;
-          const clean = stripAuthoredProps(node);
-          const isVoid = schema.element(node.type)?.behavior.void === true;
-          if (isVoid) {
-            clean.children = [{ text: '' }];
-          } else {
+          if (cursor === from) continue;
+        } else if (isElementNode(node)) {
+          prevElementStart = from;
+          let children: Descendant[] = [];
+          if (!schema.element(node.type)?.behavior.void) {
             cursor += 1;
-            const nextChildren = coalesceProposedChildren(
-              walk(node.children, insId ?? coveredInsertId)
+            children = coalesceText(
+              walk(node.children, insId ?? coveredInsertId),
+              'review'
             );
-            clean.children =
-              nextChildren.length > 0 ? nextChildren : [{ text: '' }];
           }
           cursor += 1;
-          kept.push(clean as unknown as ElementNode);
-          if (insMark && insId !== coveredInsertId) {
-            const prop = ensureProposal(insMark);
-            if (prop) {
-              prop.ops.push({
-                from: startPos,
-                kind: 'insert',
-                to: cursor,
-                ...rootProp,
-              });
-            }
-          } else if (formatMarks.length > 0) {
-            const byChange = new Map<
-              string,
-              Array<FormatMark & AuthoredMark>
-            >();
-            for (const fm of formatMarks) {
-              const cid = fm.change ?? fm.id;
-              if (!cid) continue;
-              const list = byChange.get(cid) ?? [];
-              list.push(fm);
-              byChange.set(cid, list);
-            }
-            for (const list of byChange.values()) {
-              const prop = ensureProposal(list[0]);
-              if (!prop) continue;
-              const prev: Record<string, unknown> = {};
-              for (const fm of list) {
-                prev[fm.key] = Object.hasOwn(fm, 'before')
-                  ? (fm.before ?? null)
-                  : null;
-              }
-              prop.ops.push({
-                at: startPos,
-                kind: 'blockProps',
-                previous: prev,
-                ...rootProp,
-              });
-            }
+          kept.push({
+            ...clean,
+            children: children.length ? children : [{ text: '' }],
+          } as ElementNode);
+        } else continue;
+
+        if (insMark && insId !== coveredInsertId) {
+          ensureProposal(insMark)?.ops.push({
+            from,
+            kind: 'insert',
+            to: cursor,
+            ...rootProp,
+          });
+          continue;
+        }
+        const byChange = new Map<string, FormatMark[]>();
+        for (const mark of marks) {
+          if (!isFormat(mark)) continue;
+          const id = mark.change ?? mark.id;
+          if (!id) continue;
+          const group = byChange.get(id);
+          if (group) group.push(mark);
+          else byChange.set(id, [mark]);
+        }
+        for (const group of byChange.values()) {
+          const proposal = ensureProposal(group[0]);
+          if (!proposal) continue;
+          const previous: Record<string, unknown> = text ? { ...clean } : {};
+          delete previous.text;
+          for (const mark of group) {
+            const before = Object.hasOwn(mark, 'before')
+              ? mark.before
+              : undefined;
+            if (text && before === undefined) delete previous[mark.key];
+            else previous[mark.key] = before ?? null;
           }
+          proposal.ops.push(
+            text
+              ? { from, kind: 'format', previous, to: cursor, ...rootProp }
+              : { at: from, kind: 'blockProps', previous, ...rootProp }
+          );
         }
       }
 
@@ -1009,32 +876,14 @@ export const materializeWave2ReviewProposals = (
   const cleanDoc = mapDocumentRoots(document, materializeRoot);
   if (proposals.size === 0) return cleanDoc;
 
-  const reviewRecords: Record<string, Readonly<Record<string, unknown>>> = {};
-  for (const [id, prop] of proposals) {
-    if (prop.ops.length === 0) continue;
-    reviewRecords[id] = {
-      author: prop.author,
-      createdAt: prop.createdAt,
-      id: prop.id,
-      ops: prop.ops,
-      order: prop.order,
-    };
-  }
-  const existingRecords = cleanDoc.records ?? {};
-  const nextRecords: Record<
-    string,
-    Readonly<Record<string, Readonly<Record<string, unknown>>>>
-  > = {};
-  for (const [col, entries] of Object.entries(existingRecords)) {
-    if (col !== 'authored-reserves') nextRecords[col] = entries;
-  }
-  if (Object.keys(reviewRecords).length > 0) {
-    nextRecords['review-proposals'] = reviewRecords;
-  }
-  return {
-    ...cleanDoc,
-    ...(Object.keys(nextRecords).length > 0
-      ? { records: nextRecords as DocumentValue['records'] }
-      : {}),
-  };
+  const reviewRecords = Object.fromEntries(
+    [...proposals].filter(([, p]) => p.ops.length)
+  );
+  const { 'authored-reserves': _reserves, ...others } = cleanDoc.records ?? {};
+  const records = Object.keys(reviewRecords).length
+    ? { ...others, 'review-proposals': reviewRecords }
+    : others;
+  return Object.keys(records).length
+    ? { ...cleanDoc, records: records as DocumentValue['records'] }
+    : cleanDoc;
 };

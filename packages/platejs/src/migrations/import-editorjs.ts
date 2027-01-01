@@ -1,17 +1,8 @@
 import type { Descendant } from './detached.internal';
 import * as C from './import-core.internal';
 import { parseInlineHtml } from './import-editorjs-html.internal';
-import {
-  type Dialect,
-  type Frame,
-  importDialect,
-} from './import-pipeline.internal';
-import type {
-  Fields,
-  ImportExternalDocumentOptions,
-  ImportExternalDocumentResult,
-  ImportState,
-} from './import-types.internal';
+import { type Dialect, type Frame, importer } from './import-pipeline.internal';
+import type { Fields, ImportState } from './import-types.internal';
 
 const DATA_KEYS: Readonly<Record<string, string>> = {
   attaches: 'caption file title url',
@@ -82,7 +73,7 @@ const convertList = (
       text = item;
       if (task) props.checked = false;
     } else if (C.isRecord(item)) {
-      const ir = C.propsOf(s, item, p, 'list');
+      const ir = new C.Props(s, item, p, 'list');
       ir.k('checked content items meta text');
       const k = C.pickKey(item, 'content', 'text');
       field = `${p}.${k}`;
@@ -101,7 +92,7 @@ const convertList = (
           false;
       }
     } else {
-      C.diagnose(s, 'unsupported-node', p, 'list');
+      C.unsupported(s, p, 'list');
       return;
     }
     out.push(
@@ -138,7 +129,7 @@ const convertTable = (
   rows.flatMap((row, i) => {
     const rp = `${path}[${i}]`;
     if (!Array.isArray(row)) {
-      C.diagnose(s, 'unsupported-node', rp, 'table');
+      C.unsupported(s, rp, 'table');
       return [];
     }
     C.countNode(s, rp, 'tableRow');
@@ -152,7 +143,7 @@ const convertTable = (
           const cp = `${rp}[${j}]`;
           C.countNode(s, cp, 'tableCell');
           if (typeof cell !== 'string') {
-            C.diagnose(s, 'unsupported-node', cp, 'table');
+            C.unsupported(s, cp, 'table');
           }
           return C.element(
             'tableCell',
@@ -179,7 +170,7 @@ const editorjs: Dialect = {
     const { id } = raw;
     const keys = Object.hasOwn(DATA_KEYS, t) ? DATA_KEYS[t] : undefined;
     const data = rec(s, raw.data, `${p}.data`, t, keys) ?? {};
-    const d = C.propsOf(s, data, `${p}.data`, t);
+    const d = new C.Props(s, data, `${p}.data`, t);
     const tune = keys === undefined ? undefined : readAlignTune(frame);
     const textAlign =
       data.alignment === undefined ? tune?.value : data.alignment;
@@ -193,25 +184,22 @@ const editorjs: Dialect = {
 
     if (t === 'paragraph' || t === 'header') {
       const h = t === 'header';
-      return [
-        emit(
-          h ? 'heading' : t,
-          { id, level: h ? (data.level ?? 2) : undefined, textAlign },
-          html('text'),
-          h
-            ? { level: 'data.level', textAlign: alignKey }
-            : { textAlign: alignKey }
-        ),
-      ];
+      return emit(
+        h ? 'heading' : t,
+        { id, level: h ? (data.level ?? 2) : undefined, textAlign },
+        html('text'),
+        h
+          ? { level: 'data.level', textAlign: alignKey }
+          : { textAlign: alignKey }
+      );
     }
     if (t === 'code') {
-      return [
-        emit('codeBlock', { id, language: d.o('language') }, [
-          { text: d.s('code') },
-        ]),
-      ];
+      return emit('codeBlock', { id, language: d.o('language') }, [
+        { text: d.s('code') },
+      ]);
     }
-    if (t === 'delimiter') return [emit('horizontalRule', { id })];
+
+    if (t === 'delimiter') return emit('horizontalRule', { id });
     if (t === 'quote' || t === 'warning') {
       const q = t === 'quote';
       const kids: Descendant[] = [];
@@ -236,13 +224,11 @@ const editorjs: Dialect = {
     }
     if (t === 'table') {
       flag('stretched');
-      return [
-        emit(
-          'table',
-          { id },
-          convertTable(s, d.a('content'), `${d.p}.content`, d.b('withHeadings'))
-        ),
-      ];
+      return emit(
+        'table',
+        { id },
+        convertTable(s, d.a('content'), `${d.p}.content`, d.b('withHeadings'))
+      );
     }
     if (t === 'list' || t === 'checklist') {
       const { style } = data;
@@ -270,7 +256,7 @@ const editorjs: Dialect = {
       );
       let start: number | undefined;
       if (ordered && meta) {
-        const mr = C.propsOf(s, meta, `${d.p}.meta`, t);
+        const mr = new C.Props(s, meta, `${d.p}.meta`, t);
         if (meta.counterType != null && meta.counterType !== 'numeric') {
           mr.d('counterType');
         }
@@ -308,35 +294,30 @@ const editorjs: Dialect = {
         name = title ?? stored;
       }
       const caption = d.s('caption');
-      return [
-        emit(
-          embed ? 'mediaEmbed' : attach ? 'file' : 'image',
-          {
-            id,
-            name,
-            provider: embed ? d.o('service') : undefined,
-            url: embed
-              ? (data.embed ?? data.source)
-              : file
-                ? file.url
-                : data.url,
-            width: embed ? d.w('width') : undefined,
-          },
-          caption ? html('caption', caption) : undefined,
-          {
-            url: embed
-              ? `data.${C.pickKey(data, 'embed', 'source')}`
-              : file
-                ? 'data.file.url'
-                : 'data.url',
-          }
-        ),
-      ];
+      return emit(
+        embed ? 'mediaEmbed' : attach ? 'file' : 'image',
+        {
+          id,
+          name,
+          provider: embed ? d.o('service') : undefined,
+          url: embed ? (data.embed ?? data.source) : file ? file.url : data.url,
+          width: embed ? d.w('width') : undefined,
+        },
+        caption ? html('caption', caption) : undefined,
+        {
+          url: embed
+            ? `data.${C.pickKey(data, 'embed', 'source')}`
+            : file
+              ? 'data.file.url'
+              : 'data.url',
+        }
+      );
     }
     if (typeof data.text === 'string' && data.text.trim()) {
       return C.fallbackBlocks(s, t, p, html('text', data.text), id);
     }
-    C.diagnose(s, 'unsupported-node', p, t);
+
+    C.unsupported(s, p, t);
     return [];
   },
   custom: (s, nodes, _raw, p, t, walk) =>
@@ -355,9 +336,6 @@ const editorjs: Dialect = {
 };
 
 /** Import an Editor.js JSON output document (`{ blocks }`) into canonical Plate v54 format. */
-export function importEditorJs(
-  input: unknown,
-  options?: ImportExternalDocumentOptions
-): ImportExternalDocumentResult {
-  return importDialect('editorjs', input, options, editorjs);
-}
+export const importEditorJs =
+  /*#__PURE__*/
+  importer('editorjs', editorjs);

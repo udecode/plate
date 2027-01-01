@@ -259,7 +259,6 @@ export const platejsEntrypointsFS = {
         'html',
         'html/engine',
         'interchange',
-        'labs/compiler',
         'labs/lens',
         'math',
         'mention',

@@ -1,8 +1,4 @@
-import type {
-  EditorSchemaContract,
-  SchemaPropertyKey,
-} from 'platejs/labs/compiler';
-
+import type { EditorSchemaContract, SchemaPropertyKey } from '../compiler';
 import { propertyName } from '../shared/type-format';
 import {
   type ContractProperty,

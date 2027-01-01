@@ -43,8 +43,6 @@ import {
   type Diagnostic,
   type DiagnosticAction,
   type DiagnosticStore,
-} from 'platejs/labs/diagnostics';
-import {
   LintPlugin,
   type LintFinding,
   type LintRule,
@@ -1953,7 +1951,7 @@ export function sentenceLensStepRole(
 /**
  * View-local dual-mode sentence highlight lens (`Off | Sentence length | Sentence roles`).
  * Paints transient decorations with `static: false` (zero canonical document mutation)
- * and keeps its own per-block cache independent of `platejs/diagnostics` action bridges.
+ * and keeps its own per-block cache independent of `platejs/labs/lint` action bridges.
  */
 interface SentenceLensInstance {
   readonly decorate: (view: Editor) => readonly Decoration[];

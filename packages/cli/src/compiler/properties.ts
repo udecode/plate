@@ -1,4 +1,5 @@
-import type { Json } from '../core';
+import type { Json } from 'platejs/core';
+
 import {
   computeSchemaPropertyId,
   type SchemaPropertyKey,

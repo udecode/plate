@@ -25,7 +25,6 @@ export const BOARD_STROKE_REACH = 6;
 type KeySpec = string | Readonly<{ kind: 'prefix'; prefix: string }>;
 type TargetSpec = readonly string[] | 'all-blocks' | 'all-elements' | 'self';
 type FitOpts = Readonly<{ elementIds?: 'fill' | 'mint' }>;
-type Repair = { code: string; impact: string };
 
 export type PropertyQuery = Readonly<{
   ancestors?: readonly string[];
@@ -119,22 +118,14 @@ export interface MigrationSchema {
     opts: FitOpts &
       Readonly<{
         ranges?: readonly Range[];
-        report?: boolean;
-        selection?: Readonly<{
-          root: string;
-          selection: NonNullable<Selection>;
-        }>;
+        selection?: Selection;
       }>
   ) => Readonly<{
     document: DocumentValue;
     ranges: ReadonlyArray<Range | null>;
-    repairs?: readonly Repair[];
+    lossy: boolean;
     selection?: NonNullable<Selection>;
   }>;
-  readonly fitDocumentWithReport: (
-    doc: DocumentValue,
-    opts?: FitOpts
-  ) => Readonly<{ document: DocumentValue; repairs: readonly Repair[] }>;
   readonly hasAuthored: boolean;
   readonly identity: () => SchemaIdentity;
   readonly isInline: (v: ElementNode | string) => boolean;
@@ -149,18 +140,12 @@ export interface MigrationSchema {
     (q: PropertyQuery): PropertyRule | null;
     (name: string): boolean;
   };
-  readonly unknownPolicy: 'preserve' | 'reject';
-  readonly verifyCompatiblePersistedLoad: <T>(
-    src: SchemaIdentity,
-    run: () => Readonly<{
-      completed: DocumentValue;
-      fitted: DocumentValue;
-      inputRecords?: DocumentValue['records'];
-      repaired: DocumentValue;
-      repairs?: readonly Repair[];
-      result: T;
-    }>
-  ) => T;
+  readonly assertTextProperties: (
+    marks: Readonly<Record<string, unknown>>,
+    ancestors: readonly string[],
+    root: string | null,
+    leaf?: boolean
+  ) => void;
 }
 
 export type BIProp = Readonly<{
@@ -214,6 +199,7 @@ export const parseLegacyDateValue = (text: string): string | undefined => {
   ) {
     return undefined;
   }
+
   return `${yt}-${String(mo + 1).padStart(2, '0')}-${dt}`;
 };
 
@@ -230,6 +216,7 @@ const validateUrl = (v: unknown, role: InterchangeUrlRole): boolean => {
   ) {
     return true;
   }
+
   return sanitizeInterchangeUrl(v, role) !== null;
 };
 
@@ -265,6 +252,7 @@ const isSafeFont = (value: string): boolean => {
     ) {
       return !p.slice(1, -1).includes(p[0]);
     }
+
     return isSafeInterchangeCssValue(p, 'fontFamily');
   });
 };
@@ -589,15 +577,18 @@ export const matchesTarget = (
       type !== undefined && Array.isArray(r.types) && r.types.includes(type)
     );
   }
+
   if (kind === 'group') {
     return typeof r.group === 'string' && groups.has(r.group);
   }
+
   if (kind === 'root') {
     return (
       (root ?? MAIN_ROOT_KEY) ===
       (typeof r.root === 'string' ? r.root : MAIN_ROOT_KEY)
     );
   }
+
   if (kind === 'parent') {
     const p = anc[0];
     return (
@@ -641,6 +632,7 @@ export const validateProperty = (
   if (KIND_OK[k] && !KIND_OK[k](v, values)) {
     throw new Error(`Editor ${kind} property "${key}" must be ${k}.`);
   }
+
   if (validate && !validate(v)) {
     throw new Error(
       `Editor ${kind} property "${key}" fails custom property validation.`

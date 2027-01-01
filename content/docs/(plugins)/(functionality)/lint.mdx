@@ -466,7 +466,7 @@ Replace a finding's text with one of its fixes, as its own undo step.
 
 ## Compliance guardrails
 
-Install the copied `guardrails` item to enforce terminology, banned claims (with optional cross-block disclosures), and checksummed DLP detectors (Luhn credit cards, SSN, IBAN, AWS keys, private keys, and API tokens) over `platejs/labs/diagnostics` (`DiagnosticStore`):
+Install the copied `guardrails` item to enforce terminology, banned claims (with optional cross-block disclosures), and checksummed DLP detectors (Luhn credit cards, SSN, IBAN, AWS keys, private keys, and API tokens) over `platejs/labs/lint` (`DiagnosticStore`):
 
 ```bash
 npx shadcn@latest add @plate/guardrails
@@ -477,7 +477,7 @@ npx shadcn@latest add @plate/guardrails
   caption="Switch guardrail presets, add a custom blocked phrase, or insert the sample AI draft to inspect inline findings and fix them one by one or in one undoable batch."
 />
 
-`platejs/labs/guardrails` normalizes default-ignorable characters, combining marks, `NFKC` compatibility forms, Cyrillic and Greek lookalikes, and bidi override spans back to exact UTF-16 offsets while suppressing fixes that would split multi-character ligatures. In collaborative apps enforcing server-side `onAdmit` policy rules, live `platejs/labs/diagnostics` squiggles flag edits as the user types while refused sync batches surface through the sync client's `keptItems()` review queue.
+`platejs/labs/guardrails` normalizes default-ignorable characters, combining marks, `NFKC` compatibility forms, Cyrillic and Greek lookalikes, and bidi override spans back to exact UTF-16 offsets while suppressing fixes that would split multi-character ligatures. In collaborative apps enforcing server-side `onAdmit` policy rules, live `platejs/labs/lint` squiggles flag edits as the user types while refused sync batches surface through the sync client's `keptItems()` review queue.
 
 
 ## Components

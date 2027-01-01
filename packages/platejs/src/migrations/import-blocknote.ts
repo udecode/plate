@@ -2,13 +2,8 @@ import type { Descendant } from './detached.internal';
 import * as C from './import-core.internal';
 import { customNodeFor, dispatchNode } from './import-custom-mappers.internal';
 import { readTextMarks } from './import-marks.internal';
-import { type Dialect, importDialect } from './import-pipeline.internal';
-import type {
-  Fields,
-  ImportExternalDocumentOptions,
-  ImportExternalDocumentResult,
-  ImportState,
-} from './import-types.internal';
+import { type Dialect, importer } from './import-pipeline.internal';
+import type { Fields, ImportState } from './import-types.internal';
 
 type ConvertInline = (raw: unknown, path: string, t?: string) => Descendant[];
 
@@ -47,6 +42,7 @@ const applyColor = (
       { [C.IMPORT_META]: [p, t], color, text: '' } as unknown as Descendant,
     ];
   }
+
   return nodes.map((n): Descendant =>
     C.isTextNode(n)
       ? n.color === undefined
@@ -118,7 +114,7 @@ const convertCell = (
   if (rawProps != null && !C.isRecord(rawProps)) {
     C.dropProp(s, `${cp}.props`, 'tableCell');
   }
-  const pr = C.propsOf(s, props, `${cp}.props`, 'tableCell');
+  const pr = new C.Props(s, props, `${cp}.props`, 'tableCell');
   if (C.isRecord(rawProps)) {
     pr.k('backgroundColor colspan rowspan textAlignment textColor');
   }
@@ -127,7 +123,7 @@ const convertCell = (
   else if (C.isRecord(raw)) {
     inline = convertInline(raw.content, `${cp}.content`, 'tableCell');
   } else {
-    C.diagnose(s, 'unsupported-node', cp, 'tableCell');
+    C.unsupported(s, cp, 'tableCell');
     inline = [{ text: '' }];
   }
   return [
@@ -174,14 +170,14 @@ const convertTable = (
   const { content, id } = block;
   return C.withDepth(s, p, t, () => {
     if (!C.isRecord(content) || !Array.isArray(content.rows)) {
-      C.diagnose(s, 'unsupported-node', `${p}.content`, t);
+      C.unsupported(s, `${p}.content`, t);
       return C.element('table', p, t, { id }, [
         C.element('tableRow', p, 'tableRow', undefined, [
           C.element('tableCell', p, 'tableCell'),
         ]),
       ]);
     }
-    const cr = C.propsOf(s, content, `${p}.content`, t);
+    const cr = new C.Props(s, content, `${p}.content`, t);
     cr.k('columnWidths headerCols headerRows rows type');
     const headerRows = nonNegInt(cr, 'headerRows');
     const headerCols = nonNegInt(cr, 'headerCols');
@@ -201,7 +197,7 @@ const convertTable = (
       (content.rows as unknown[]).flatMap((rawRowInput, ri) => {
         const rp = `${p}.content.rows[${ri}]`;
         if (!C.isRecord(rawRowInput) || !Array.isArray(rawRowInput.cells)) {
-          C.diagnose(s, 'unsupported-node', rp, 'tableRow');
+          C.unsupported(s, rp, 'tableRow');
           return [];
         }
         return dispatchNode(
@@ -262,7 +258,7 @@ const convertInlineList = (
           convertInlineList(s, nodes, `${ip}.content`, t)
         ),
       (rec, t) => {
-        const ir = C.propsOf(s, rec, ip, t);
+        const ir = new C.Props(s, rec, ip, t);
         if (t === 'text') {
           ir.k('styles text type');
           const styles = C.isRecord(rec.styles) ? rec.styles : undefined;
@@ -293,7 +289,7 @@ const convertInlineList = (
           ir.k('props type');
           const mp = C.isRecord(rec.props) ? rec.props : {};
           if (rec.props != null && !C.isRecord(rec.props)) ir.d('props');
-          const mr = C.propsOf(s, mp, `${ip}.props`, t);
+          const mr = new C.Props(s, mp, `${ip}.props`, t);
           mr.k('id label user');
           const label = mr.o('label');
           return C.mention(
@@ -308,10 +304,10 @@ const convertInlineList = (
           const inner = C.withDepth(s, ip, t, () =>
             convertInlineList(s, rec.content, `${ip}.content`, t)
           );
-          C.diagnose(s, 'fallback-block', ip, t);
+          C.fallback(s, ip, t);
           return inner;
         }
-        C.diagnose(s, 'unsupported-node', ip, t);
+        C.unsupported(s, ip, t);
         return [];
       },
       { inlineContext: true }
@@ -327,7 +323,7 @@ const blocknote: Dialect = {
     const kids = r.a('children');
     const props = C.isRecord(raw.props) ? raw.props : {};
     if (raw.props != null && !C.isRecord(raw.props)) r.d('props');
-    const pr = C.propsOf(s, props, `${p}.props`, t);
+    const pr = new C.Props(s, props, `${p}.props`, t);
     const { id } = raw;
     const inline = () => convertInlineList(s, raw.content, `${p}.content`, t);
     const colored = () =>
@@ -350,23 +346,21 @@ const blocknote: Dialect = {
             C.diagnose(s, 'dropped-property', p, t, 'lossy', 'indent');
           }
           if (alignOf(props) !== undefined) pr.d('textAlignment');
-          return [
-            emit('details', { id }, [
-              C.element(
-                'summary',
-                p,
-                t,
-                {
-                  level:
-                    typeof level === 'number' && level >= 1 && level <= 6
-                      ? level
-                      : 1,
-                },
-                kidsInl
-              ),
-              ...nested(0),
-            ]),
-          ];
+          return emit('details', { id }, [
+            C.element(
+              'summary',
+              p,
+              t,
+              {
+                level:
+                  typeof level === 'number' && level >= 1 && level <= 6
+                    ? level
+                    : 1,
+              },
+              kidsInl
+            ),
+            ...nested(0),
+          ]);
         }
         if (depth > 0 && !C.acceptsIndent(s, 'heading')) {
           C.diagnose(s, 'dropped-property', p, t, 'lossy', 'indent');
@@ -404,25 +398,23 @@ const blocknote: Dialect = {
     if (t === 'toggleListItem' || t === 'quote') {
       const q = t === 'quote';
       checkProps(pr, TEXT_KEYS, q ? 1 : 5, depth, q ? 'blockquote' : 'details');
-      return [
-        emit(q ? 'blockquote' : 'details', { id }, [
-          C.element(
-            q ? 'paragraph' : 'summary',
-            p,
-            t,
-            q ? { textAlign: alignOf(props) } : undefined,
-            colored(),
-            q ? { textAlign: 'props.textAlignment' } : undefined
-          ),
-          ...nested(0),
-        ]),
-      ];
+      return emit(q ? 'blockquote' : 'details', { id }, [
+        C.element(
+          q ? 'paragraph' : 'summary',
+          p,
+          t,
+          q ? { textAlign: alignOf(props) } : undefined,
+          colored(),
+          q ? { textAlign: 'props.textAlignment' } : undefined
+        ),
+        ...nested(0),
+      ]);
     }
     if (t === 'codeBlock') {
       checkProps(pr, 'language', 0, depth, 'codeBlock');
       const code = inline();
       if (code.some((n) => C.isTextNode(n) && Object.keys(n).length > 1)) {
-        C.diagnose(s, 'dropped-mark', `${p}.content`, t);
+        C.dropMark(s, `${p}.content`, t);
       }
       return [
         emit(t, { id, language: pr.o('language') }, [
@@ -443,6 +435,7 @@ const blocknote: Dialect = {
         ...nested(depth),
       ];
     }
+
     if (MEDIA_RE.test(t)) {
       checkProps(pr, MEDIA_KEYS, 5, depth, t);
       if (props.showPreview != null && props.showPreview !== true) {
@@ -484,9 +477,6 @@ const blocknote: Dialect = {
 };
 
 /** Import a BlockNote JSON block array into canonical Plate v54 format. */
-export function importBlockNote(
-  input: unknown,
-  options?: ImportExternalDocumentOptions
-): ImportExternalDocumentResult {
-  return importDialect('blocknote', input, options, blocknote);
-}
+export const importBlockNote =
+  /*#__PURE__*/
+  importer('blocknote', blocknote);

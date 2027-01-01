@@ -1,4 +1,4 @@
-import type { ElementNode, TextNode } from '../core';
+import type { ElementNode } from '../core';
 import {
   type Descendant,
   type DocumentValue,
@@ -12,7 +12,8 @@ import {
   pathEquals,
   type Point,
   type Range,
-  sameValue,
+  hasSameLeafMarks,
+  visitElements,
   type Selection,
   selectionRoot,
 } from './detached.internal';
@@ -31,38 +32,16 @@ import {
   type SchemaIndex,
 } from './schema-builtins.internal';
 
-const equalTextMarks = (a: TextNode, b: TextNode): boolean => {
-  const ak = Object.keys(a).filter((k) => k !== 'text' && a[k] !== undefined);
-  const bk = Object.keys(b).filter((k) => k !== 'text' && b[k] !== undefined);
-  return ak.length === bk.length && ak.every((k) => sameValue(a[k], b[k]));
-};
-
-const walkEls = (
-  doc: DocumentValue,
-  fn: (el: ElementNode, root: string, path: readonly number[]) => void
-): void => {
-  const visit = (nodes: readonly Descendant[], root: string, pre: Path) => {
-    for (let i = 0; i < nodes.length; i += 1) {
-      const n = nodes[i];
-      if (!isElementNode(n)) continue;
-      const p = [...pre, i];
-      fn(n, root, p);
-      visit(n.children, root, p);
-    }
-  };
-  visit(doc.children, MAIN_ROOT_KEY, []);
-  for (const [r, c] of Object.entries(doc.roots ?? {})) visit(c, r, []);
-};
-
 export const assertUniqueElementIds = (value: DocumentValue): void => {
   const seen = new Map<string, string>();
-  walkEls(value, (n, root, p) => {
+  visitElements(value, (n, root, p) => {
     if (typeof n.id !== 'string' || !n.id) return;
     const loc = `${root}:[${p}]`;
     const prev = seen.get(n.id);
     if (prev) {
       throw new Error(`Duplicate element ID "${n.id}" at ${prev} and ${loc}.`);
     }
+
     seen.set(n.id, loc);
   });
 };
@@ -87,18 +66,10 @@ const pruneRecords = (
     for (const rec of Object.values(records[nb.set] ?? {})) {
       for (const n of nb.names(rec)) kept.add(n);
     }
-    const next: Record<string, Readonly<Record<string, unknown>>> = {};
-    for (const [id, val] of Object.entries(entries)) {
-      if (kept.has(id)) {
-        Object.defineProperty(next, id, {
-          configurable: true,
-          enumerable: true,
-          value: val,
-          writable: true,
-        });
-      } else pruned = true;
-    }
-    out[name] = next;
+    const all = Object.entries(entries);
+    const retained = all.filter(([id]) => kept.has(id));
+    if (retained.length !== all.length) pruned = true;
+    out[name] = Object.fromEntries(retained);
   }
   return pruned ? { pruned: true, records: out } : { pruned: false, records };
 };
@@ -157,15 +128,40 @@ export const createSchemaRuntime = (
       : queryProperty(q);
   }
 
+  const assertTextProperties: MigrationSchema['assertTextProperties'] = (
+    marks,
+    [type, ...ancestors],
+    root,
+    leaf = false
+  ) => {
+    for (const [key, value] of Object.entries(marks)) {
+      if (leaf && key === 'text') continue;
+      const rule = queryProperty({
+        ancestors,
+        key,
+        placement: 'text',
+        root,
+        type,
+      });
+      if (rule) validateProperty(rule, value, key, 'text');
+      else if (unknownPolicy === 'reject') {
+        throw new Error(
+          `Unknown text property "${key}" in closed editor schema.`
+        );
+      }
+    }
+  };
+
   const assertDocument = (doc: DocumentValue): DocumentValue => {
     if (isPlainRecord(doc.meta) && Object.hasOwn(doc.meta, '__proto__')) {
       throw new Error('Document metadata cannot hold the key "__proto__".');
     }
+
     if (isPlainRecord(doc.roots)) {
       let ok: Set<string> | null = null;
       if (unknownPolicy === 'reject') {
         ok = new Set<string>();
-        walkEls(doc, (n) => {
+        visitElements(doc, (n) => {
           const def = elements.get(n.type);
           const cr = (n as Record<string, unknown>).childRoots;
           if (!def || !isPlainRecord(cr)) return;
@@ -183,6 +179,7 @@ export const createSchemaRuntime = (
         if (!rk || !isSafeObjectKey(rk)) {
           throw new Error(`Invalid document root key ${rk}.`);
         }
+
         if (ok && !ok.has(rk)) {
           throw new Error(`Undeclared editor root "${rk}".`);
         }
@@ -196,22 +193,7 @@ export const createSchemaRuntime = (
     ) => {
       for (const node of nodes) {
         if (isTextNode(node)) {
-          for (const [k, v] of Object.entries(node)) {
-            if (k === 'text') continue;
-            const p = queryProperty({
-              ancestors: anc.slice(1),
-              key: k,
-              placement: 'text',
-              root,
-              type: anc[0],
-            });
-            if (p) validateProperty(p, v, k, 'text');
-            else if (unknownPolicy === 'reject') {
-              throw new Error(
-                `Unknown text property "${k}" in closed editor schema.`
-              );
-            }
-          }
+          assertTextProperties(node, anc, root, true);
           continue;
         }
         if (!isElementNode(node)) throw new Error('Invalid document node.');
@@ -219,6 +201,7 @@ export const createSchemaRuntime = (
         if (!def && unknownPolicy === 'reject') {
           throw new Error(`Unknown element type "${node.type}".`);
         }
+
         for (const [k, v] of Object.entries(node)) {
           if (k === 'type' || k === 'children' || k === 'id') continue;
           if (
@@ -228,6 +211,7 @@ export const createSchemaRuntime = (
           ) {
             continue;
           }
+
           const p = queryProperty({
             ancestors: anc,
             key: k,
@@ -295,15 +279,10 @@ export const createSchemaRuntime = (
   const rType = elements.has('tableRow') ? 'tableRow' : undefined;
   const cType = elements.has('tableCell') ? 'tableCell' : undefined;
 
-  const fit = (
-    doc: DocumentValue,
-    opts: Readonly<{
-      elementIds?: 'fill' | 'mint';
-      ranges?: readonly Range[];
-      selection?: Readonly<{ root: string; selection: NonNullable<Selection> }>;
-    }> = {}
+  const fit: MigrationSchema['fitDocumentAndMapPositions'] = (
+    doc,
+    opts = {}
   ) => {
-    const repairs: Array<{ code: string; impact: string }> = [];
     const rCfg = isPlainRecord(schemaConfig?.root) ? schemaConfig.root : null;
     const defBlk =
       Array.isArray(rCfg?.types) && typeof rCfg.types[0] === 'string'
@@ -314,7 +293,7 @@ export const createSchemaRuntime = (
     let ensureId = (el: ElementNode) => el;
     if ((opts.elementIds ?? 'fill') === 'mint') {
       const used = new Set<string>();
-      walkEls(doc, (n) => {
+      visitElements(doc, (n) => {
         if (typeof n.id === 'string' && n.id) used.add(n.id);
       });
       const pre = fnv1a64(
@@ -328,6 +307,7 @@ export const createSchemaRuntime = (
         if (typeof raw === 'string' && raw && !/^fill\.\d+$/.test(raw)) {
           return el;
         }
+
         let id = `${pre}.${seq}`;
         while (used.has(id)) {
           seq += 1;
@@ -350,23 +330,23 @@ export const createSchemaRuntime = (
       items: ReadonlyArray<Readonly<{ fp: Path; node: Descendant }>>,
       toP: Path,
       root: string,
-      anc: readonly string[],
-      rec: boolean
+      anc: readonly string[]
     ): Descendant[] => {
       if (!items.length) return [{ text: '' }];
       const out: Descendant[] = [];
-      let merged = false;
-      let padded = false;
       for (const { fp, node } of items) {
         const prev = out.at(-1);
         if (isTextNode(node)) {
-          if (prev && isTextNode(prev) && equalTextMarks(prev, node)) {
+          if (
+            prev &&
+            isTextNode(prev) &&
+            hasSameLeafMarks(prev, node, undefined, false)
+          ) {
             out[out.length - 1] = { ...prev, text: prev.text + node.text };
             leafMap.set(pk(root, fp), {
               offsetDelta: prev.text.length,
               path: [...toP, out.length - 1],
             });
-            merged = true;
             continue;
           }
           const tp = [...toP, out.length];
@@ -378,20 +358,12 @@ export const createSchemaRuntime = (
         }
         if (!prev || !isTextNode(prev)) {
           out.push({ text: '' });
-          padded = true;
         }
         out.push(fitEl(node, fp, [...toP, out.length], root, anc));
       }
       const last = out.at(-1);
       if (last !== undefined && !isTextNode(last)) {
         out.push({ text: '' });
-        padded = true;
-      }
-      if (rec && merged) {
-        repairs.push({ code: 'merge-text', impact: 'lossless' });
-      }
-      if (rec && padded) {
-        repairs.push({ code: 'pad-inline', impact: 'lossless' });
       }
       return out;
     };
@@ -414,25 +386,26 @@ export const createSchemaRuntime = (
         !def.behavior.inline &&
         !def.content.allowsText;
       const dDef = def?.content.default;
-      const kids = blocks
-        ? fitBlocks(
+      const inline =
+        !blocks && (def?.content.allowsText || inlOnly || !el.children.length);
+      const wrap =
+        blocks && dDef && typeof dDef === 'object' ? dDef.type : defBlk;
+      const kids = inline
+        ? normInline(
+            el.children.map((node, i) => ({ fp: [...fp, i], node })),
+            tp,
+            root,
+            cAnc
+          )
+        : fitBlocks(
             el.children,
             fp,
             tp,
             root,
             cAnc,
-            dDef && typeof dDef === 'object' ? dDef.type : defBlk,
-            def.content.min
-          )
-        : def?.content.allowsText || inlOnly || !el.children.length
-          ? normInline(
-              el.children.map((node, i) => ({ fp: [...fp, i], node })),
-              tp,
-              root,
-              cAnc,
-              true
-            )
-          : fitBlocks(el.children, fp, tp, root, cAnc, defBlk, 0);
+            wrap,
+            blocks ? def.content.min : 0
+          );
       let cur: ElementNode =
         kids === el.children ? el : { ...el, children: kids };
       if (def) {
@@ -457,30 +430,29 @@ export const createSchemaRuntime = (
       return ensureId(cur);
     };
 
-    const wrapTable = (
+    const fitBlock = (
       n: ElementNode,
       fp: Path,
       tp: Path,
       root: string,
       anc: readonly string[]
-    ): ElementNode | null => {
-      if (anc.length || !tType || !rType) return null;
-      if (cType && n.type === cType) {
-        repairs.push({ code: 'wrap-table-cell', impact: 'lossless' });
-        const cell = fitEl(n, fp, [...tp, 0, 0], root, [rType, tType]);
-        return ensureId({
-          children: [ensureId({ children: [cell], type: rType })],
-          type: tType,
-        });
+    ): ElementNode => {
+      if (
+        !anc.length &&
+        tType &&
+        rType &&
+        (n.type === cType || n.type === rType)
+      ) {
+        const row =
+          n.type === rType
+            ? fitEl(n, fp, [...tp, 0], root, [tType])
+            : ensureId({
+                type: rType,
+                children: [fitEl(n, fp, [...tp, 0, 0], root, [rType, tType])],
+              });
+        return ensureId({ children: [row], type: tType });
       }
-      if (n.type === rType) {
-        repairs.push({ code: 'wrap-table-row', impact: 'lossless' });
-        return ensureId({
-          children: [fitEl(n, fp, [...tp, 0], root, [tType])],
-          type: tType,
-        });
-      }
-      return null;
+      return fitEl(n, fp, tp, root, anc);
     };
 
     const fitBlocks = (
@@ -493,32 +465,26 @@ export const createSchemaRuntime = (
       min: number
     ): Descendant[] => {
       const out: Descendant[] = [];
-      let pend: Array<Readonly<{ i: number; node: Descendant }>> = [];
+      let pend: Array<{ fp: Path; node: Descendant }> = [];
       const flush = () => {
         if (!pend.length) return;
-        const kids = normInline(
-          pend.map(({ i, node }) => ({ fp: [...fromP, i], node })),
-          [...toP, out.length],
-          root,
-          [wrapT, ...anc],
-          false
-        );
-        repairs.push({ code: 'wrap-inline', impact: 'lossless' });
+        const kids = normInline(pend, [...toP, out.length], root, [
+          wrapT,
+          ...anc,
+        ]);
         out.push(ensureId({ children: kids, type: wrapT }));
         pend = [];
       };
       for (let i = 0; i < nodes.length; i += 1) {
         const n = nodes[i];
         if (isTextNode(n) || (isElementNode(n) && isInline(n))) {
-          pend.push({ i, node: n });
+          pend.push({ fp: [...fromP, i], node: n });
           continue;
         }
         flush();
         const fp = [...fromP, i];
         const tp = [...toP, out.length];
-        out.push(
-          wrapTable(n, fp, tp, root, anc) ?? fitEl(n, fp, tp, root, anc)
-        );
+        out.push(fitBlock(n, fp, tp, root, anc));
       }
       flush();
       while (out.length < min) {
@@ -527,25 +493,15 @@ export const createSchemaRuntime = (
       return out;
     };
 
-    const nextChildren = fitBlocks(
-      doc.children,
-      [],
-      [],
-      MAIN_ROOT_KEY,
-      [],
-      defBlk,
-      rootMin
-    );
-    const nextRoots = doc.roots
-      ? Object.fromEntries(
-          Object.entries(doc.roots).map(([rk, rc]) => [
-            rk,
-            fitBlocks(rc, [], [], rk, [], defBlk, 0),
-          ])
-        )
-      : undefined;
+    const fitRoot = (nodes: readonly Descendant[], root: string, min = 0) =>
+      fitBlocks(nodes, [], [], root, [], defBlk, min);
+    const nextChildren = fitRoot(doc.children, MAIN_ROOT_KEY, rootMin);
+    const nextRoots =
+      doc.roots &&
+      Object.fromEntries(
+        Object.entries(doc.roots).map(([rk, rc]) => [rk, fitRoot(rc, rk)])
+      );
     const pruned = pruneRecords(doc.records, recordSets);
-    if (pruned.pruned) repairs.push({ code: 'prune-records', impact: 'lossy' });
     const fittedDoc: DocumentValue = {
       children: nextChildren,
       ...(doc.meta !== undefined ? { meta: doc.meta } : {}),
@@ -572,7 +528,7 @@ export const createSchemaRuntime = (
     }));
     let selection: NonNullable<Selection> | undefined;
     if (opts.selection) {
-      const sel = opts.selection.selection;
+      const sel = opts.selection;
       if (isRange(sel)) {
         selection = {
           ...sel,
@@ -597,7 +553,7 @@ export const createSchemaRuntime = (
     return {
       document: fittedDoc,
       ranges,
-      repairs,
+      lossy: pruned.pruned,
       ...(selection !== undefined ? { selection } : {}),
     };
   };
@@ -607,12 +563,8 @@ export const createSchemaRuntime = (
     declaresText: (key) =>
       textProperties.some((p) => matchPropertyKey(p.key, key)),
     element: (type) => elements.get(type),
-    fitDocument: (doc, opts) => fit(doc, opts).document,
+    fitDocument: (doc, opts) => fit(doc, opts ?? {}).document,
     fitDocumentAndMapPositions: fit,
-    fitDocumentWithReport: (doc, opts) => {
-      const r = fit(doc, opts);
-      return { document: r.document, repairs: r.repairs };
-    },
     hasAuthored,
     identity: () => schemaIdentity,
     isInline,
@@ -642,25 +594,6 @@ export const createSchemaRuntime = (
     },
     modelBindings,
     property,
-    unknownPolicy,
-    verifyCompatiblePersistedLoad: (_src, run) => {
-      try {
-        const out = run();
-        if (out.repairs?.some((r) => r.impact === 'lossy')) {
-          throw new Error(
-            'Persisted document does not match current schema (lossy repair required).'
-          );
-        }
-        assertDocument(out.completed);
-        return out.result;
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        if (msg.includes('does not match current schema')) throw error;
-        throw new Error(
-          `Persisted document does not match current schema: ${msg}`,
-          { cause: error }
-        );
-      }
-    },
+    assertTextProperties,
   };
 };

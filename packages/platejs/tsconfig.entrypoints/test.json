@@ -25,9 +25,6 @@
     },
     {
       "path": "./dom.json"
-    },
-    {
-      "path": "./labs-compiler.json"
     }
   ]
 }

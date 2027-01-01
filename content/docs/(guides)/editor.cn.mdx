@@ -513,12 +513,12 @@ cat document.json | pnpm exec plate migrate run --entry src/editor.ts --stdin
 
 ### 编译 Schema 产物
 
-构建工具需要 `compileEditor`、`readEditorSchemaContract`、`diffEditorSchemaContracts` 或 `EditorSchemaContract*` 类型时，使用 `platejs/compiler`。
+构建工具需要 `compileEditor`、`readEditorSchemaContract`、`diffEditorSchemaContracts` 或 `EditorSchemaContract*` 类型时，使用 `@platejs/cli/compiler`。
 普通编辑器直接使用 `createEditor` 或 `useCreateEditor`。
 
 ```ts title="scripts/compile-editor.ts" showLineNumbers
 import { writeFileSync } from "node:fs";
-import { compileEditor } from "platejs/labs/compiler";
+import { compileEditor } from "@platejs/cli/compiler";
 
 import { EditorKit, EditorSchema } from "../src/editor";
 
@@ -537,8 +537,7 @@ writeFileSync("editor.schema.json", JSON.stringify(artifact.schema, null, 2));
 编译会求值配置、API 工厂并执行验证器，不会激活扩展或生成初始文档。返回结果不包含
 编辑器、store 或回调。与创建编辑器时一样，`schema` 是可选的。
 
-`plate generate` 还会生成精确的应用类型。它从 `platejs/compiler` 使用的纯类型导入
-`EditorPropertyTypes` 属于高级工具和生成文件。
+`plate generate` 生成的应用类型无需导入 CLI。
 
 ### 最大长度
 

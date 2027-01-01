@@ -1,6 +1,7 @@
 {
   "compilerOptions": {
     "paths": {
+      "@platejs/cli/compiler": ["./packages/cli/src/compiler/index.ts"],
       "#plate-device": ["./tooling/device/index.ts"],
       "#platejs-test-internal": ["./packages/platejs/test/testing/index.ts"],
       "platejs": ["./packages/platejs/src/subpaths/root/index.ts"],
@@ -64,14 +65,10 @@
       "platejs/labs/approvals": ["./packages/platejs/src/approvals/index.ts"],
       "platejs/labs/calc": ["./packages/platejs/src/calc/index.ts"],
       "platejs/labs/citations": ["./packages/platejs/src/citations/index.ts"],
-      "platejs/labs/compiler": ["./packages/platejs/src/compiler/index.ts"],
       "platejs/labs/database/automations": [
         "./packages/platejs/src/database/automations/index.ts"
       ],
       "platejs/labs/deck": ["./packages/platejs/src/deck/index.ts"],
-      "platejs/labs/diagnostics": [
-        "./packages/platejs/src/diagnostics/index.ts"
-      ],
       "platejs/labs/doc-audio": ["./packages/platejs/src/doc-audio/index.ts"],
       "platejs/labs/doc-share": ["./packages/platejs/src/doc-share/index.ts"],
       "platejs/labs/e2ee-vault": ["./packages/platejs/src/e2ee-vault/index.ts"],

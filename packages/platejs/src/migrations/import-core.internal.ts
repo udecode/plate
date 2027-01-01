@@ -71,6 +71,7 @@ export const copyWellFormed = (value: unknown, safeOnly?: boolean): unknown => {
   if (Array.isArray(value)) {
     return value.map((v) => copyWellFormed(v, safeOnly));
   }
+
   if (!value || typeof value !== 'object') return value;
   const out: R = {};
   for (const [k, v] of Object.entries(value)) {
@@ -83,6 +84,12 @@ export const copyWellFormed = (value: unknown, safeOnly?: boolean): unknown => {
 
 export const dropProp = (s: S, p: string, t: string) =>
   diagnose(s, 'dropped-property', p, t);
+export const dropMark = (s: S, p: string, t: string) =>
+  diagnose(s, 'dropped-mark', p, t);
+export const unsupported = (s: S, p: string, t: string) =>
+  diagnose(s, 'unsupported-node', p, t);
+export const fallback = (s: S, p: string, t: string) =>
+  diagnose(s, 'fallback-block', p, t);
 export const warnUnsafeKey = (s: S, p: string, t: string, key: string) =>
   diagnose(s, 'dropped-property', p, t, 'lossless', key);
 
@@ -113,13 +120,8 @@ export const checkKeys = (s: S, rec: R, p: string, t: string, keys: string) => {
     allowed = new Set(keys ? keys.split(' ') : []);
     KEY_SETS.set(keys, allowed);
   }
-  for (const k in rec) {
-    if (
-      Object.hasOwn(rec, k) &&
-      isSafeObjectKey(k) &&
-      rec[k] != null &&
-      !allowed.has(k)
-    ) {
+  for (const k of Object.keys(rec)) {
+    if (isSafeObjectKey(k) && rec[k] != null && !allowed.has(k)) {
       dropProp(s, `${p}.${k}`, t);
     }
   }
@@ -142,9 +144,9 @@ export const checkDefaults = (
 };
 
 export const isRecord = (v: unknown): v is R =>
-  Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+  v !== null && typeof v === 'object' && !Array.isArray(v);
 export const nonEmpty = (v: unknown): string | undefined =>
-  typeof v === 'string' && v.trim() ? v.trim() : undefined;
+  typeof v === 'string' ? v.trim() || undefined : undefined;
 export const positive = (v: unknown, int?: boolean) =>
   typeof v === 'number' &&
   v > 0 &&
@@ -303,31 +305,13 @@ export class Props {
   }
 }
 
-export const propsOf = (s: S, rec: R, p: string, t: string) =>
-  new Props(s, rec, p, t);
-
 export const hasRawNonEmptyChildren = (raw: readonly unknown[]): boolean =>
-  raw.some((c) => {
-    if (
-      !isRecord(c) ||
-      typeof c.text !== 'string' ||
-      Array.isArray(c.children)
-    ) {
-      return true;
-    }
-    if (c.text) return true;
-    for (const k in c) {
-      if (
-        Object.hasOwn(c, k) &&
-        k !== 'text' &&
-        c[k] != null &&
-        c[k] !== false
-      ) {
-        return true;
-      }
-    }
-    return false;
-  });
+  raw.some(
+    (c) =>
+      !isTextNode(c) ||
+      Boolean(c.text) ||
+      Object.keys(c).some((k) => k !== 'text' && c[k] != null && c[k] !== false)
+  );
 
 export const checkEmpty = (
   s: S,
@@ -395,20 +379,15 @@ export const mention = (
   id?: unknown
 ): Descendant[] => {
   if (ref) {
-    return [
-      element(
-        'mention',
-        p,
-        t,
-        id !== undefined ? { id, label, ref } : { label, ref }
-      ),
-    ];
+    const props = id === undefined ? { label, ref } : { id, label, ref };
+    return [element('mention', p, t, props)];
   }
+
   if (label) {
-    diagnose(s, 'fallback-block', p, t);
+    fallback(s, p, t);
     return [{ text: label }];
   }
-  diagnose(s, 'unsupported-node', p, t);
+  unsupported(s, p, t);
   return [];
 };
 
@@ -423,7 +402,7 @@ export const fallbackBlocks = (
     diagnose(s, 'fallback-block', p, t);
     return [element('paragraph', p, t, id ? { id } : undefined, kids)];
   }
-  diagnose(s, 'unsupported-node', p, t);
+  unsupported(s, p, t);
   return [];
 };
 
@@ -453,10 +432,11 @@ export const applyList = (
 };
 
 export const groupInlineRuns = <T extends Descendant>(
+  s: S,
   items: readonly Descendant[],
-  isInline: (item: Descendant) => boolean,
   wrapRun: (inlineRun: readonly Descendant[], count: number) => T | undefined,
-  onBlock?: (block: Descendant) => void
+  onBlock?: (block: Descendant) => void,
+  isInline = (item: Descendant): boolean => !isBlockElement(item, s)
 ): Descendant[] => {
   const grouped: Descendant[] = [];
   let run: Descendant[] = [];
@@ -495,11 +475,7 @@ export const listBlocks = (
       kids,
       opts?.paragraphKeyMap
     ) as ElementNode;
-  const blocks = groupInlineRuns(
-    nodes,
-    (n) => !isBlockElement(n, s),
-    makePara
-  ) as ElementNode[];
+  const blocks = groupInlineRuns(s, nodes, makePara) as ElementNode[];
   const toEmit = blocks.length
     ? blocks
     : [opts?.emptyBlock ? opts.emptyBlock() : makePara()];

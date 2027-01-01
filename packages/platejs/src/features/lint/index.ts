@@ -6,7 +6,6 @@ import {
   definePlugin,
   type Editor,
   editorOf,
-  type ElementNode,
   ends,
   type FacetNode,
   getPluginStore,
@@ -20,7 +19,6 @@ import {
   rangeOf,
   type Receipt,
   replace,
-  runsIn,
   select,
   selectionOf,
   span,
@@ -30,83 +28,24 @@ import {
   visitBlocks,
 } from '../../core';
 import { selectionRoot } from '../../core/tree-selection';
+import { projectBlock } from './actions';
+import { isPromiseLike } from './controller';
+import {
+  type LintApi,
+  type LintCommands,
+  type LintFinding,
+  type LintFix,
+  type LintMatch,
+  type LintOptions,
+  type LintPluginState,
+  type LintRule,
+  SEVERITY_RANK,
+} from './types';
+
+export * from './diagnostics';
 
 type Decoration =
   ReturnType<DecorationEntry['decorate']> extends Iterable<infer D> ? D : never;
-
-/** A replacement option on a finding, with an optional UI button label. */
-export type LintFix = Readonly<{
-  label?: string;
-  text: string;
-}>;
-
-/** A live diagnostic produced for one text block, with no stored offsets. */
-export type LintFinding = Readonly<{
-  fixes: readonly LintFix[];
-  id: string;
-  message: string;
-  ruleId: string;
-  severity: 'error' | 'info' | 'warning';
-  text: string;
-}>;
-
-/** A rule's match: UTF-16 offsets into the checked text, a message and fixes. */
-export type LintMatch = Readonly<{
-  end: number;
-  fixes?: ReadonlyArray<LintFix | string>;
-  message: string;
-  start: number;
-}>;
-
-/** A sync or async content check that runs on one text block at a time. */
-export type LintRule = Readonly<{
-  check: (
-    text: string,
-    context: Readonly<{
-      block: ElementNode;
-      editor: Editor;
-      signal: AbortSignal;
-    }>
-  ) => Iterable<LintMatch> | PromiseLike<Iterable<LintMatch>>;
-  id: string;
-  severity: LintFinding['severity'];
-}>;
-
-/** Public reactive state for `LintPlugin`. */
-export type LintPluginState = Readonly<{
-  active: boolean;
-  error: Error | null;
-  rules: readonly LintRule[];
-  version: number;
-}>;
-
-/** Configuration options for the document lint plugin. */
-export interface LintOptions {
-  readonly component?: unknown;
-  readonly decorate?: Readonly<{
-    readonly attributes?: Readonly<Record<string, string>>;
-  }>;
-  readonly initialState?: Partial<LintPluginState>;
-  readonly rules?: readonly LintRule[];
-  readonly [key: string]: unknown;
-}
-
-/** Read API exposed by the lint plugin for querying and running rules. */
-export type LintApi = Readonly<{
-  at: () => readonly LintFinding[];
-  clear: () => void;
-  dismiss: (id: string) => boolean;
-  findings: () => readonly LintFinding[];
-  range: (id: string) => Span | null;
-  run: (rules?: readonly LintRule[]) => readonly LintFinding[];
-}>;
-
-/** Commands exposed by the lint plugin to fix or navigate findings. */
-export type LintCommands = Readonly<{
-  fix: (id: string, index?: number, tx?: Transaction) => boolean;
-  move: (delta: -1 | 1, tx?: Transaction) => boolean;
-  select: (id: string, tx?: Transaction) => boolean;
-}>;
 
 const DEFAULT_LINT_OPTIONS: LintOptions = {
   decorate: undefined,
@@ -115,24 +54,7 @@ const DEFAULT_LINT_OPTIONS: LintOptions = {
 
 const NO_FINDINGS: readonly LintFinding[] = Object.freeze([]);
 
-const SEVERITY_RANK: Readonly<Record<LintFinding['severity'], number>> = {
-  error: 3,
-  info: 1,
-  warning: 2,
-};
-
-interface TextSegment {
-  readonly docFrom: number;
-  readonly docTo: number;
-  readonly textEnd: number;
-  readonly textStart: number;
-}
-
-interface ProjectedBlock {
-  readonly block: Block;
-  readonly segments: readonly TextSegment[];
-  readonly text: string;
-}
+type ProjectedBlock = ReturnType<typeof projectBlock<Block>>;
 
 interface StoredMatch {
   readonly end: number;
@@ -141,13 +63,9 @@ interface StoredMatch {
   readonly start: number;
 }
 
-interface StoredLintEntry {
+interface StoredLintEntry extends StoredMatch {
   readonly blockKey: NodeKey;
-  readonly end: number;
-  readonly finding: LintFinding;
   readonly range: Span;
-  readonly ruleIndex: number;
-  readonly start: number;
 }
 
 interface DismissedSpan {
@@ -197,50 +115,6 @@ function normalizeFix(fix: LintFix | string): LintFix {
   return fix.label === undefined
     ? { text: fix.text }
     : { label: fix.label, text: fix.text };
-}
-
-function isPromiseLike<T>(value: unknown): value is PromiseLike<T> {
-  return (
-    value !== null &&
-    (typeof value === 'object' || typeof value === 'function') &&
-    typeof (value as Partial<PromiseLike<T>>).then === 'function'
-  );
-}
-
-function projectBlock(editor: Editor, block: Block): ProjectedBlock {
-  const segments: TextSegment[] = [];
-  let text = '';
-  for (const run of runsIn(
-    editor.doc,
-    span(block.start, block.end, block.root)
-  )) {
-    const start = text.length;
-    text += run.text;
-    segments.push({
-      docFrom: run.from,
-      docTo: run.to,
-      textEnd: text.length,
-      textStart: start,
-    });
-  }
-  return { block, segments, text };
-}
-
-function mapTextRangeToSpan(
-  projected: ProjectedBlock,
-  start: number,
-  end: number
-): Span | null {
-  const first = projected.segments.find(
-    (seg) => seg.textStart <= start && start < seg.textEnd
-  );
-  const last = projected.segments.find(
-    (seg) => seg.textStart < end && end <= seg.textEnd
-  );
-  if (!first || !last) return null;
-  const from = first.docFrom + (start - first.textStart);
-  const to = last.docFrom + (end - last.textStart);
-  return from < to ? span(from, to, projected.block.root) : null;
 }
 
 function computeTextEditSpan(prevText: string, nextText: string) {
@@ -358,7 +232,7 @@ function createLintController(
       );
 
       for (const m of blockMatches) {
-        const range = mapTextRangeToSpan(projected, m.start, m.end);
+        const range = projected.range(m.start, m.end);
         if (!range) continue;
         nextEntries.push({
           blockKey: projected.block.key,

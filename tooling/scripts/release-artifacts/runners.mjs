@@ -1,6 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { pluginProofSource } from '../../entrypoints/plugin-proof.mjs';
 import { DOCS_DIR, PLATE_SKILL_DIR } from '../build-package-docs.mjs';
 import { materializeResolvedDependencyClosureAsync } from './peer-proofs.mjs';
 import {
@@ -151,7 +152,7 @@ export async function verifyIsolatedPackedConsumerAsync({
           ...(runtimeProofs.includes('plate-plugin')
             ? [
                 "import { createEditor as createPlateProofEditor } from 'platejs';",
-                "import { isNominalPluginDescriptor as isPlateProofPlugin } from 'platejs/labs/compiler';",
+                pluginProofSource('isPlateProofPlugin'),
               ]
             : []),
           "runtimeEqual(typeof globalThis.document, 'undefined');",

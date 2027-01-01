@@ -1,5 +1,4 @@
-import type { EditorSchemaContract } from 'platejs/labs/compiler';
-
+import type { EditorSchemaContract } from '../compiler';
 import {
   escapeTemplateLiteralText,
   mergeTypeStrings,

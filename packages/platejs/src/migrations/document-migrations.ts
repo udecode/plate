@@ -6,13 +6,12 @@ import {
   type CommentAnchors,
   type CommentRootStream,
 } from './comment-anchor.internal';
-import {
-  type DocumentValue,
-  type EditorJsonValue,
-  type Range,
-  type SchemaIdentity,
-  type Selection,
-  selectionRoot,
+import type {
+  DocumentValue,
+  EditorJsonValue,
+  Range,
+  SchemaIdentity,
+  Selection,
 } from './detached.internal';
 import {
   fingerprintEditorDocumentValue,
@@ -268,6 +267,7 @@ export function defineDocumentMigrations<
       'defineDocumentMigrations requires an options object with { schema, steps }.'
     );
   }
+
   if (
     !options.schema ||
     typeof options.schema !== 'object' ||
@@ -276,6 +276,7 @@ export function defineDocumentMigrations<
   ) {
     throw new TypeError('Document migrations require a named schema id.');
   }
+
   assertVersion(options.schema.version, 'Document migration target version');
   if (
     !options.steps ||
@@ -300,6 +301,7 @@ export function defineDocumentMigrations<
             'Document migration step version must be a non-negative safe integer.'
           );
         }
+
         const v = Number(rawV);
         assertVersion(v, 'Document migration step version');
         if (v > targetVersion) {
@@ -307,11 +309,13 @@ export function defineDocumentMigrations<
             `Document migration step ${v} exceeds target version ${targetVersion}.`
           );
         }
+
         if (typeof fn !== 'function') {
           throw new TypeError(
             `Document migration step ${v} must be a function.`
           );
         }
+
         return [v, fn];
       })
     )
@@ -363,6 +367,7 @@ const resolveInput = (
   if (current.kind !== 'named') {
     throw new Error('Document migrations require a named current schema.');
   }
+
   let fallback: number | undefined;
   if (sourceOpt !== undefined) {
     fallback = sourceOpt === 'current' ? current.version : sourceOpt;
@@ -393,6 +398,7 @@ const resolveInput = (
   if (fallback === undefined) {
     throw new Error('Raw document input requires explicit source intent.');
   }
+
   return {
     ...splitHistoricalDocument(
       Array.isArray(owned) ? { children: owned } : owned,
@@ -477,23 +483,25 @@ const runStep = (
       if (issue.kind === 'field') {
         throw new TypeError(`${s} field "${issue.field}" is not supported.`);
       }
+
       if (issue.kind === 'missing') {
         throw new TypeError(`${s} field "${issue.field}" is required.`);
       }
+
       throw new TypeError(`${s} must be a plain data object.`);
     }
   );
-  const { mapRanges: mapRangesFn, mapSelection: mapper } = result;
-  if (mapper !== undefined && typeof mapper !== 'function') {
-    throw new Error(
-      `Document migration step ${to} mapSelection must be a function.`
-    );
+  for (const key of ['mapSelection', 'mapRanges'] as const) {
+    if (result[key] !== undefined && typeof result[key] !== 'function') {
+      throw new Error(
+        `Document migration step ${to} ${key} must be a function.`
+      );
+    }
   }
-  if (mapRangesFn !== undefined && typeof mapRangesFn !== 'function') {
-    throw new Error(
-      `Document migration step ${to} mapRanges must be a function.`
-    );
-  }
+  const { mapSelection: mapper, mapRanges } = result as Pick<
+    DocumentMigrationStepResult,
+    'mapSelection' | 'mapRanges'
+  >;
   const nextDoc = readStoredEditorDocument(
     snapshotEditorJsonValue(result.document, label, onMalformed),
     rejectDocument(label)
@@ -510,6 +518,7 @@ const runStep = (
         `Document migration step ${to} legacy must be an object.`
       );
     }
+
     nextLegacy = snapped as LegacyFields;
   }
 
@@ -519,28 +528,19 @@ const runStep = (
 
   if (isConcreteSelection(nextSelection)) {
     const original = nextSelection;
-    let hasMapped = false;
-    let cached: Selection | null = null;
-    const getMapped = () => {
-      if (!hasMapped) {
-        cached = mapDetachedStepSelection(
-          authority.schema,
-          original,
-          changeOf(),
-          before,
-          nextDoc
-        );
-        hasMapped = true;
-      }
-      return cached;
-    };
+    let cached: Selection | null | undefined;
+    const getMapped = () =>
+      cached === undefined
+        ? (cached = mapDetachedStepSelection(
+            authority.schema,
+            original,
+            changeOf(),
+            before,
+            nextDoc
+          ))
+        : cached;
     nextSelection = mapper
-      ? (
-          mapper as (ctx: {
-            readonly mappedSelection: Selection | null;
-            readonly selection: Exclude<Selection, null>;
-          }) => MigrationStepSelection | undefined
-        )(
+      ? mapper(
           Object.freeze({
             get mappedSelection() {
               return getMapped();
@@ -554,6 +554,7 @@ const runStep = (
         `Document migration step ${to} selection mapper must return a selection or null.`
       );
     }
+
     nextSelection = snapshotEditorJsonValue(
       nextSelection,
       `Document migration step ${to} selection`
@@ -568,11 +569,7 @@ const runStep = (
       ? mapStepRanges(
           to,
           ranges,
-          mapRangesFn as
-            | ((ctx: {
-                readonly ranges: readonly Range[];
-              }) => ReadonlyArray<Range | null>)
-            | undefined,
+          mapRanges,
           changeOf,
           nextDoc,
           authority.schema
@@ -598,18 +595,18 @@ export function migrateDocument<
   if (!options || typeof options !== 'object' || !options.migrations) {
     throw new TypeError('migrateDocument requires { migrations }.');
   }
+
   if (options.anchors !== undefined && options.ranges !== undefined) {
     throw new Error('migrateDocument cannot accept both anchors and ranges.');
   }
-  const authority =
-    options.migrations && typeof options.migrations === 'object'
-      ? authorities.get(options.migrations)
-      : undefined;
+
+  const authority = authorities.get(options.migrations);
   if (!authority) {
     throw new TypeError(
       'Document migrations must come from defineDocumentMigrations in this runtime.'
     );
   }
+
   const { migrations } = options;
   const current = authority.schema.identity();
   if (current.kind !== 'named') {
@@ -645,6 +642,7 @@ export function migrateDocument<
         `Missing document migration step ${to} for ${migrations.id}@${source}->${current.version}.`
       );
     }
+
     chain.push(Object.freeze([to, fn] as const));
   }
 
@@ -686,32 +684,11 @@ export function migrateDocument<
       : 'fill';
   const live = ranges?.filter((r): r is Range => r !== null) ?? [];
   const runComplete = () => {
-    const fitted =
-      isConcreteSelection(selection) || live.length
-        ? authority.schema.fitDocumentAndMapPositions(document, {
-            elementIds,
-            ranges: live,
-            ...(compatibleSourceSchema ? { report: true } : {}),
-            ...(isConcreteSelection(selection)
-              ? {
-                  selection: {
-                    root: selectionRoot(selection) ?? 'main',
-                    selection,
-                  },
-                }
-              : {}),
-          })
-        : compatibleSourceSchema
-          ? {
-              ...authority.schema.fitDocumentWithReport(document, {
-                elementIds,
-              }),
-              ranges: [],
-            }
-          : {
-              document: authority.schema.fitDocument(document, { elementIds }),
-              ranges: [],
-            };
+    const fitted = authority.schema.fitDocumentAndMapPositions(document, {
+      elementIds,
+      ranges: live,
+      selection: isConcreteSelection(selection) ? selection : undefined,
+    });
     let mappedRanges: ReadonlyArray<Range | null> | undefined =
       ranges &&
       mapLiveRanges(ranges, fitted.ranges, (r, v) =>
@@ -740,41 +717,37 @@ export function migrateDocument<
       isConcreteSelection(selection) ? fitted.selection : selection,
       repaired
     );
-    return {
-      completed: repaired,
-      fitted: fitted.document,
-      repaired,
-      repairs: fitted.repairs,
-      resolved: sel,
-      result: Object.freeze({
-        document: repaired,
-        ranges: mappedRanges,
-        ...(hasSelection ? { selection: sel } : {}),
-      }),
-    };
-  };
+    if (compatibleSourceSchema && fitted.lossy) {
+      throw new Error(
+        'Persisted document does not match current schema (lossy repair required).'
+      );
+    }
 
-  const out = compatibleSourceSchema
-    ? authority.schema.verifyCompatiblePersistedLoad(
-        compatibleSourceSchema,
-        () => {
-          const inner = runComplete();
-          return { ...inner, inputRecords: document.records, result: inner };
-        }
-      )
-    : runComplete();
-  if (!compatibleSourceSchema && out.repaired !== out.fitted) {
-    authority.schema.assertDocument(out.completed);
+    if (compatibleSourceSchema || repaired !== fitted.document) {
+      authority.schema.assertDocument(repaired);
+    }
+    return { document: repaired, ranges: mappedRanges, selection: sel };
+  };
+  let completed: ReturnType<typeof runComplete>;
+  try {
+    completed = runComplete();
+  } catch (error) {
+    if (!compatibleSourceSchema) throw error;
+    const msg = error instanceof Error ? error.message : String(error);
+    if (msg.includes('does not match current schema')) throw error;
+    throw new Error(
+      `Persisted document does not match current schema: ${msg}`,
+      { cause: error }
+    );
   }
-  if (out.resolved !== undefined) {
+  if (completed.selection !== undefined) {
     assertDetachedSelectionSupported(
       authority.schema,
-      out.resolved,
-      out.completed
+      completed.selection,
+      completed.document
     );
   }
 
-  const completed = out.result;
   const output = snapshotEditorJsonValue(
     {
       document: completed.document,

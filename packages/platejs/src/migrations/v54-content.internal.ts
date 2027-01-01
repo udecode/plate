@@ -11,6 +11,7 @@ import {
   isElementNode,
   isSafeObjectKey,
   isTextNode,
+  mapStable,
   MAIN_ROOT_KEY,
   nodeText,
   type Path,
@@ -25,7 +26,7 @@ import {
   isRecord,
   mapDocumentRoots,
   mapElements,
-  mapStage,
+  receipt,
   mappedPath,
   pathKey,
   withoutKeys,
@@ -111,14 +112,13 @@ export const migrateInputs = ({
         const loc = `${root === MAIN_ROOT_KEY ? 'children' : `roots.${root}`}.${[...from, idx].join('.children.')}`;
         const { data: _d, ...rest } = child;
         const rec = drawingData(child);
-        const authored = Reflect.get(rest, 'authored') as
-          | readonly AuthoredMark[]
-          | undefined;
+        const authored = rest.authored as readonly AuthoredMark[] | undefined;
         if (authored?.some((m) => m.kind === 'format' && m.key === 'data')) {
           throw new Error(
             `Plate v54 migration cannot keep the suggested change to the drawing at ${loc}, because the code block it becomes has no data.`
           );
         }
+
         const path = [...to, at, 0];
         const start = { offset: 0, path };
         const hasCode = Object.hasOwn(rec, 'code');
@@ -159,7 +159,7 @@ export const migrateInputs = ({
           ? INPUT_TRIGGERS[child.type]
           : undefined;
       if (trig !== undefined && isElementNode(child)) {
-        const storedTrig = Reflect.get(child, 'trigger');
+        const storedTrig = child.trigger;
         const stored =
           typeof storedTrig === 'string' && storedTrig ? storedTrig : trig;
         const prev = next.at(-1);
@@ -167,7 +167,7 @@ export const migrateInputs = ({
           stored === '[^' && prev && isTextNode(prev) && prev.text.endsWith('[')
             ? '^'
             : stored;
-        const val = Reflect.get(child, 'value');
+        const val = child.value;
         const text = hasContent(child)
           ? [{ text: prefix }, ...child.children]
           : [{ text: prefix + (typeof val === 'string' ? val : '') }];
@@ -224,43 +224,47 @@ export const migrateInputs = ({
   );
   if (migratedDoc === document) return { document };
 
-  const mapPoint = (pt: Point, edge: PointEdge): Point => {
-    const root = pt.root ?? MAIN_ROOT_KEY;
+  function locate(root: string, source: Path) {
     const path: number[] = [];
-    for (let d = 0; d < pt.path.length; d++) {
-      const idx = pt.path[d];
-      const m = childMappings.get(pathKey(root, pt.path.slice(0, d)))?.[idx];
-      if (m === undefined) path.push(idx);
-      else if (typeof m === 'number') path.push(m);
-      else {
-        const l =
-          edge === 'caret'
-            ? m.caret
-            : 'text' in m
-              ? m.text(pt.path.slice(d + 1), pt.offset)
-              : edge === 'start'
-                ? m.startEdge
-                : m.endEdge;
-        return { ...pt, offset: l.offset, path: [...l.path] };
+    for (const [depth, idx] of source.entries()) {
+      const destination =
+        childMappings.get(pathKey(root, source.slice(0, depth)))?.[idx] ?? idx;
+      if (typeof destination !== 'number') {
+        return {
+          path,
+          replacement: destination,
+          inner: source.slice(depth + 1),
+        };
       }
+      path.push(destination);
     }
-    return { ...pt, path };
+    return { path };
+  }
+  const mapPoint = (pt: Point, edge: PointEdge) => {
+    const {
+      path,
+      replacement: m,
+      inner,
+    } = locate(pt.root ?? MAIN_ROOT_KEY, pt.path);
+    if (!m) return { ...pt, path };
+    const point =
+      edge === 'caret'
+        ? m.caret
+        : 'text' in m
+          ? m.text(inner, pt.offset)
+          : edge === 'start'
+            ? m.startEdge
+            : m.endEdge;
+    return { ...pt, offset: point.offset, path: [...point.path] };
   };
-
-  const mapEl = (root: string, src: Path): Path | null => {
-    const path: number[] = [];
-    for (let d = 0; d < src.length; d++) {
-      const idx = src[d];
-      const m = childMappings.get(pathKey(root, src.slice(0, d)))?.[idx];
-      if (m === undefined) path.push(idx);
-      else if (typeof m === 'number') path.push(m);
-      else if (d === src.length - 1 && m.elementIndex !== undefined) {
-        return [...path, m.elementIndex];
-      } else return null;
-    }
-    return path;
+  const mapEl = (root: string, source: Path) => {
+    const { path, replacement, inner } = locate(root, source);
+    if (!replacement) return path;
+    return !inner.length && replacement.elementIndex !== undefined
+      ? [...path, replacement.elementIndex]
+      : null;
   };
-  return { document: migratedDoc, ...mapStage(mapPoint, mapEl) };
+  return { document: migratedDoc, receipt: receipt(mapPoint, mapEl) };
 };
 
 export const migrateCodeBlocks = ({
@@ -333,19 +337,17 @@ export const migrateCodeBlocks = ({
     if (input.type !== codeBlockType) return undefined;
     const loc = `${root === MAIN_ROOT_KEY ? 'children' : `roots.${root}`}.${path.join('.children.')}`;
     if (input.children.length && input.children.every(isTextNode)) {
-      let changed = false;
-      const kids = input.children.map((c) => {
-        const nc = stripText(c, ancestors, root);
-        if (nc !== c) changed = true;
-        return nc;
-      });
-      return changed ? { ...input, children: kids } : input;
+      const children = mapStable(input.children, (c) =>
+        stripText(c, ancestors, root)
+      );
+      return children === input.children ? input : { ...input, children };
     }
     if (!input.children.every(isElementNode)) {
       throw new Error(
         `Plate v54 migration cannot flatten code block at ${loc}: expected legacy line elements.`
       );
     }
+
     let off = 0;
     input.children.forEach((line, i) => {
       off = collect(line, [...path, i], [...path, 0], root, off);
@@ -369,7 +371,7 @@ export const migrateCodeBlocks = ({
   if (migrated === document) return { document };
   return {
     document: migrated,
-    ...mapStage(
+    receipt: receipt(
       (pt: Point) => {
         const m = pointMap.get(pathKey(pt.root ?? MAIN_ROOT_KEY, pt.path));
         return m
@@ -400,7 +402,7 @@ const STYLE_MARKS = new Set([
 
 const sanitizeStyle = (el: ElementNode): ElementNode => {
   if (!Object.hasOwn(el, 'style')) return el;
-  const raw = Reflect.get(el, 'style');
+  const raw = el.style;
   if (typeof raw === 'string') {
     const clean = sanitizeInterchangeStyleString(raw);
     if (clean === raw) return el;
@@ -450,7 +452,7 @@ export const migrateUrls = ({ document, target }: StageInput): StageResult => {
   };
   const rejectsHref = (el: ElementNode) => {
     if (!Object.hasOwn(el, 'href')) return false;
-    const h = Reflect.get(el, 'href');
+    const h = el.href;
     return (
       typeof h === 'string' &&
       h !== '' &&
@@ -472,27 +474,25 @@ export const migrateUrls = ({ document, target }: StageInput): StageResult => {
         delete next[k];
       }
     }
-    const authored = Reflect.get(leaf, 'authored');
+    const { authored } = leaf;
     if (Array.isArray(authored)) {
       let ac = false;
       const out: unknown[] = [];
       for (const e of authored) {
         const key =
-          e && typeof e === 'object' && Reflect.get(e, 'kind') === 'format'
-            ? Reflect.get(e, 'key')
-            : undefined;
+          e && typeof e === 'object' && e.kind === 'format' ? e.key : undefined;
         if (typeof key !== 'string' || !STYLE_MARKS.has(key)) {
           out.push(e);
           continue;
         }
         const hasB = Object.hasOwn(e, 'before');
-        const bBad = hasB && unsafeStyle(key, Reflect.get(e, 'before'));
-        const w = Reflect.get(e, 'write');
+        const bBad = hasB && unsafeStyle(key, e.before);
+        const w = e.write;
         const wBad =
           !!w &&
           typeof w === 'object' &&
-          Reflect.get(w, 'kind') === 'set' &&
-          unsafeStyle(key, Reflect.get(w, 'value'));
+          w.kind === 'set' &&
+          unsafeStyle(key, w.value);
         if (!bBad && !wBad) {
           out.push(e);
           continue;
@@ -503,10 +503,11 @@ export const migrateUrls = ({ document, target }: StageInput): StageResult => {
           !(hasB && !bBad) &&
           nw &&
           typeof nw === 'object' &&
-          Reflect.get(nw, 'kind') === 'remove'
+          nw.kind === 'remove'
         ) {
           continue;
         }
+
         const c = { ...(e as Record<string, unknown>) };
         if (bBad) delete c.before;
         if (wBad) c.write = nw;
@@ -618,6 +619,7 @@ export const migrateUrls = ({ document, target }: StageInput): StageResult => {
     if (mediaTypes.has(el.type) && rejects(el, 'sourceUrl')) {
       return [withoutKeys(el, ['sourceUrl'])];
     }
+
     const urlProp = target.schema.property({
       key: 'url',
       placement: 'element',
@@ -653,6 +655,6 @@ export const migrateUrls = ({ document, target }: StageInput): StageResult => {
   };
   return {
     document: migratedDoc,
-    ...mapStage(mapPoint, (r, src) => mappedPath(elTargets, r, src)),
+    receipt: receipt(mapPoint, (r, src) => mappedPath(elTargets, r, src)),
   };
 };

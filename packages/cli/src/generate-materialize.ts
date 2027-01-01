@@ -1,5 +1,6 @@
-import type { EditorSchemaContract } from 'platejs/labs/compiler';
+import { readFileSync } from 'node:fs';
 
+import type { EditorSchemaContract } from './compiler';
 import { resolveHelperImportSpecifier } from './generate-bundle';
 import {
   type CompiledApplicationProperty,
@@ -9,6 +10,17 @@ import {
   needsJsonMaterialization,
 } from './render-types';
 import { NativeTypeScriptSession } from './typescript';
+
+const propertyTypes = () =>
+  readFileSync(
+    new URL(
+      import.meta.url.endsWith('.ts')
+        ? './compiler/property-types.ts'
+        : './compiler/property-types.d.ts',
+      import.meta.url
+    ),
+    'utf-8'
+  );
 
 export type MaterializationRequest = Readonly<{
   applicationName: string;
@@ -290,7 +302,7 @@ export const materializePropertyGroups = async (
         'type __PlateTextPrefixesByParent<T extends string> = T extends keyof __PlateProperties["textPrefixesByParent"] ? __PlateProperties["textPrefixesByParent"][T] : Readonly<Record<never, never>>;',
         aliases,
       ].join('\n');
-      const helper = `import type * as EditorModule from ${JSON.stringify(entryImport)};\nimport type { EditorPropertyTypes } from 'platejs/labs/compiler';\n${aliasSource}\n`;
+      const helper = `import type * as EditorModule from ${JSON.stringify(entryImport)};\n${propertyTypes()}\n${aliasSource}\n`;
       const nativeAliases = groups.map(({ aliasName, properties }) => ({
         name: aliasName,
         position: helper.indexOf(`type ${aliasName} =`) + 5,

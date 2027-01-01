@@ -52,12 +52,13 @@ const IGNORED_DIRECTORIES = new Set([
 ]);
 
 const LEGACY_PLATE_PACKAGE_PATTERN =
-  /(?:from\s+|import\s*\(\s*|require\s*\(\s*|vi\.mock\s*\(\s*|jest\.mock\s*\(\s*|mock\.module\s*\(\s*)['"](@platejs\/[a-z0-9-]+)(?:\/[^'"]*)?['"]/g;
+  /(?:from\s+|import\s*(?:\(\s*)?|require\s*\(\s*|vi\.mock\s*\(\s*|jest\.mock\s*\(\s*|mock\.module\s*\(\s*)['"](@platejs\/[a-z0-9-]+)(\/[^'"]*)?['"]/g;
 
 const PLATEJS_IMPORT_PATTERN =
   /(?:from\s+|import\s*\(\s*|require\s*\(\s*|vi\.mock\s*\(\s*|jest\.mock\s*\(\s*|mock\.module\s*\(\s*)['"]platejs(?:\/[^'"]*)?['"]/;
 
 export type PackageJsonSwapResult = Readonly<{
+  addedCli?: boolean;
   addedPlatejs: boolean;
   bumpedPackages?: readonly string[];
   keptPackages?: readonly string[];
@@ -151,15 +152,23 @@ const readSourceWithOverrides = (
 const scanPackageForResidualLegacyPlate = (
   packageRoot: string,
   transformedContents?: ReadonlyMap<string, string>
-): { packages: Set<string>; residualFiles: string[] } => {
+): {
+  packages: Set<string>;
+  residualFiles: string[];
+  usesCompiler: boolean;
+} => {
   const packages = new Set<string>();
   const residualFiles: string[] = [];
+  let usesCompiler = false;
 
   for (const file of collectSourceFiles(packageRoot)) {
     const content = readSourceWithOverrides(file, transformedContents);
     let fileHasLegacy = false;
     for (const match of content.matchAll(LEGACY_PLATE_PACKAGE_PATTERN)) {
       const pkg = match[1];
+      if (pkg === '@platejs/cli' && match[2] === '/compiler') {
+        usesCompiler = true;
+      }
       if (!pkg || V54_KEPT_SCOPED_PACKAGES.has(pkg)) continue;
       packages.add(pkg);
       fileHasLegacy = true;
@@ -169,7 +178,7 @@ const scanPackageForResidualLegacyPlate = (
     }
   }
 
-  return { packages, residualFiles };
+  return { packages, residualFiles, usesCompiler };
 };
 
 const isPreservedVersionSpec = (spec: string) =>
@@ -349,8 +358,11 @@ const updateOwningPackageJsonForV54 = (
   transformedContents?: ReadonlyMap<string, string>
 ): PackageJsonSwapResult => {
   const packageRoot = dirname(packageJsonPath);
-  const { packages: residualPackages, residualFiles } =
-    scanPackageForResidualLegacyPlate(packageRoot, transformedContents);
+  const {
+    packages: residualPackages,
+    residualFiles,
+    usesCompiler,
+  } = scanPackageForResidualLegacyPlate(packageRoot, transformedContents);
   const pkg = JSON.parse(
     readFileSync(packageJsonPath, 'utf-8')
   ) as PackageJsonDoc;
@@ -383,6 +395,7 @@ const updateOwningPackageJsonForV54 = (
     ? pkg[existingPlatejsSection]?.platejs
     : undefined;
   const shouldEnsurePlatejs =
+    usesCompiler ||
     removedPackages.length > 0 ||
     hasPreV54PlaywrightDep(pkg) ||
     hasPlatejsReference(packageRoot, transformedContents);
@@ -392,6 +405,15 @@ const updateOwningPackageJsonForV54 = (
   let unbumpedPlatejsVersion: string | undefined;
   let unbumpedPlatejsReasons: readonly string[] | undefined;
   const targetSpec = `^${readCliVersion()}`;
+  const addCli =
+    usesCompiler &&
+    !DEP_SECTIONS.some((section) => pkg[section]?.['@platejs/cli']);
+  if (addCli) {
+    pkg.devDependencies = {
+      ...pkg.devDependencies,
+      '@platejs/cli': targetSpec,
+    };
+  }
   if (!existingPlatejsSection && shouldEnsurePlatejs) {
     pkg.dependencies = {
       ...pkg.dependencies,
@@ -431,7 +453,7 @@ const updateOwningPackageJsonForV54 = (
   }
 
   const updated =
-    addedPlatejs || bumpedPlaywright || removedPackages.length > 0;
+    addCli || addedPlatejs || bumpedPlaywright || removedPackages.length > 0;
   if (updated && !dry) {
     sortPackageDeps(pkg);
     writeFileSync(
@@ -442,6 +464,7 @@ const updateOwningPackageJsonForV54 = (
   }
 
   return {
+    ...(addCli ? { addedCli: true } : {}),
     addedPlatejs,
     ...(bumpedPlaywright ? { bumpedPackages: ['@platejs/playwright'] } : {}),
     keptPackages,

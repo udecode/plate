@@ -10,6 +10,7 @@ import {
   isElementNode,
   isNodeSelection,
   isRange,
+  findEdgeText,
   isTextNode,
   MAIN_ROOT_KEY,
   nodeAt,
@@ -17,7 +18,6 @@ import {
   type Path,
   pathEquals,
   pathIsAfter,
-  pathIsAncestor,
   pathIsCommon,
   type Point,
   pointEquals,
@@ -39,7 +39,6 @@ import {
 } from './envelope.internal';
 import {
   collectAncestorTypes,
-  validateProperty,
   type MigrationSchema,
 } from './schema-plugins.internal';
 
@@ -50,23 +49,24 @@ export interface StructuralDocumentChange {
 export const assertDetachedSelectionSupported = (
   schema: MigrationSchema,
   selection: Selection | null,
-  document: DocumentValue,
-  defaultRoot: string = MAIN_ROOT_KEY
+  document: DocumentValue
 ): void => {
   if (!selection) return;
-  const root = selectionRoot(selection) ?? defaultRoot;
+  const root = selectionRoot(selection) ?? MAIN_ROOT_KEY;
   const children = rootChildrenOf(document, root);
   if (!children) {
     throw new Error(`Selection references missing root "${root}".`);
   }
+
   if (isRange(selection)) {
     for (const pt of [selection.anchor, selection.focus]) {
-      const node = nodeAt({ children, type: '' }, pt.path);
+      const node = nodeAt(children, pt.path);
       if (!node || !isTextNode(node)) {
         throw new Error(
           `Selection point [${pt.path.join(',')}] does not target a text node.`
         );
       }
+
       if (
         !Number.isInteger(pt.offset) ||
         pt.offset < 0 ||
@@ -79,29 +79,15 @@ export const assertDetachedSelectionSupported = (
     }
     const textSel = isTextSelection(selection) ? selection : null;
     if (textSel?.marks !== undefined) {
-      const [parentType, ...rest] = collectAncestorTypes(
-        children,
-        textSel.focus.path
+      schema.assertTextProperties(
+        textSel.marks,
+        collectAncestorTypes(children, textSel.focus.path),
+        root === MAIN_ROOT_KEY ? null : root
       );
-      for (const [k, v] of Object.entries(textSel.marks)) {
-        const p = schema.property({
-          ancestors: rest,
-          key: k,
-          placement: 'text',
-          root: root === MAIN_ROOT_KEY ? null : root,
-          type: parentType,
-        });
-        if (p) validateProperty(p, v, k, 'text');
-        else if (schema.unknownPolicy === 'reject') {
-          throw new Error(
-            `Unknown text property "${k}" in closed editor schema.`
-          );
-        }
-      }
     }
   } else if (isNodeSelection(selection)) {
     for (const path of selection.paths) {
-      const node = nodeAt({ children, type: '' }, path);
+      const node = nodeAt(children, path);
       if (!node || !isElementNode(node)) {
         throw new Error(
           `Node selection path [${path.join(',')}] does not target an element.`
@@ -111,25 +97,33 @@ export const assertDetachedSelectionSupported = (
   }
 };
 
+const structuralRoots = ({ children, roots }: DocumentValue) =>
+  roots && Object.keys(roots).length ? { children, roots } : { children };
+
 export const computeDocumentChange = (
   before: DocumentValue,
   after: DocumentValue
 ): StructuralDocumentChange => ({
-  empty: sameValue(
-    {
-      children: before.children,
-      ...(before.roots && Object.keys(before.roots).length
-        ? { roots: before.roots }
-        : {}),
-    },
-    {
-      children: after.children,
-      ...(after.roots && Object.keys(after.roots).length
-        ? { roots: after.roots }
-        : {}),
-    }
-  ),
+  empty: sameValue(structuralRoots(before), structuralRoots(after)),
 });
+
+function commonEdges(
+  before: number,
+  after: number,
+  equal: (i: number, j: number) => boolean
+) {
+  const size = Math.min(before, after);
+  let prefix = 0;
+  let suffix = 0;
+  while (prefix < size && equal(prefix, prefix)) prefix += 1;
+  while (
+    suffix < size - prefix &&
+    equal(before - suffix - 1, after - suffix - 1)
+  ) {
+    suffix += 1;
+  }
+  return { prefix, suffix };
+}
 
 interface TextRun {
   readonly end: number;
@@ -138,45 +132,38 @@ interface TextRun {
   readonly text: string;
 }
 
-const collectRuns = (
+function blockStream(
   schema: MigrationSchema,
-  nodes: readonly Descendant[],
-  parent: Path = [],
-  out: TextRun[] = [],
-  cursor = { pos: 0 }
-): TextRun[] => {
-  let sawBlock = false;
-  nodes.forEach((n, idx) => {
-    const path = [...parent, idx];
-    if (isTextNode(n)) {
-      const start = cursor.pos;
-      cursor.pos += n.text.length;
-      out.push({ end: cursor.pos, path, start, text: n.text });
-    } else if (isElementNode(n)) {
-      if (!schema.isInline(n)) {
-        if (sawBlock) cursor.pos += 1;
-        sawBlock = true;
-      }
-      collectRuns(schema, n.children, path, out, cursor);
+  block: Descendant,
+  index: number
+) {
+  const runs: TextRun[] = [];
+  let text = '';
+  let breaks = 0;
+  const visit = (node: Descendant, path: Path) => {
+    if (isTextNode(node)) {
+      text += '\n'.repeat(breaks);
+      breaks = 0;
+      const start = text.length;
+      text += node.text;
+      runs.push({ end: text.length, path, start, text: node.text });
+    } else if (isElementNode(node)) {
+      let sawBlock = false;
+      node.children.forEach((child, idx) => {
+        if (isElementNode(child) && !schema.isInline(child)) {
+          if (sawBlock) breaks += 1;
+          sawBlock = true;
+        }
+        visit(child, [...path, idx]);
+      });
     }
-  });
-  return out;
-};
+  };
+  visit(block, [index]);
+  return { runs, text };
+}
 
-const tryDirectPoint = (
-  children: readonly Descendant[],
-  path: Path,
-  pt: Point
-): Point | null => {
-  const n = nodeAt({ children, type: '' }, path);
-  return n && isTextNode(n)
-    ? {
-        ...(pt.root !== undefined ? { root: pt.root } : {}),
-        offset: Math.min(pt.offset, n.text.length),
-        path,
-      }
-    : null;
-};
+const relocated = (pt: Point, path: Path, offset: number): Point =>
+  pt.root === undefined ? { offset, path } : { offset, path, root: pt.root };
 
 export const mapDetachedSelectionThroughChange = (
   schema: MigrationSchema,
@@ -184,35 +171,17 @@ export const mapDetachedSelectionThroughChange = (
   change: StructuralDocumentChange,
   before: DocumentValue,
   after: DocumentValue,
-  defaultRoot: string = MAIN_ROOT_KEY,
-  options?: Readonly<{
-    association?: 'backward' | 'inward';
-    preferPositionMapping?: boolean;
-  }>
+  association: 'backward' | 'inward' = 'backward'
 ): Selection | null => {
   if (change.empty) return selection;
-  const root = selectionRoot(selection) ?? defaultRoot;
+  const root = selectionRoot(selection) ?? MAIN_ROOT_KEY;
   const bKids = rootChildrenOf(before, root) ?? [];
   const aKids = rootChildrenOf(after, root) ?? [];
   const bLen = bKids.length;
   const aLen = aKids.length;
-  let prefix = 0;
-  while (
-    prefix < bLen &&
-    prefix < aLen &&
-    sameValue(bKids[prefix], aKids[prefix])
-  ) {
-    prefix += 1;
-  }
-  let suffix = 0;
-  while (
-    suffix < bLen - prefix &&
-    suffix < aLen - prefix &&
-    sameValue(bKids[bLen - 1 - suffix], aKids[aLen - 1 - suffix])
-  ) {
-    suffix += 1;
-  }
-
+  const { prefix, suffix } = commonEdges(bLen, aLen, (i, j) =>
+    sameValue(bKids[i], aKids[j])
+  );
   const mapTop = (oldIdx: number): number | null => {
     if (oldIdx < prefix) return oldIdx;
     if (oldIdx >= bLen - suffix) return oldIdx + (aLen - bLen);
@@ -232,17 +201,11 @@ export const mapDetachedSelectionThroughChange = (
     for (let j = prefix; j < aLen - suffix; j++) {
       if (nodeText(aKids[j]) === oldText) matches.push(j);
     }
-    return matches.length === 1
-      ? matches[0]
-      : oldIdx < aLen
-        ? oldIdx
-        : aLen > 0
-          ? aLen - 1
-          : null;
+    if (matches.length === 1) return matches[0];
+    return aLen ? Math.min(oldIdx, aLen - 1) : null;
   };
 
   if (isRange(selection)) {
-    const assoc = options?.association ?? 'backward';
     const collapsed = pointEquals(selection.anchor, selection.focus);
     const back = !collapsed && rangeIsBackward(selection);
     const mapPoint = (
@@ -254,86 +217,55 @@ export const mapDetachedSelectionThroughChange = (
       if (newTop === null) return null;
       const oldBlock = bKids[pt.path[0]];
       const newBlock = aKids[newTop];
-      const candPath = [newTop, ...pt.path.slice(1)];
-      if (oldBlock && newBlock && sameValue(oldBlock, newBlock)) {
-        const direct = tryDirectPoint(aKids, candPath, pt);
-        if (direct) return direct;
-      }
       if (!oldBlock || !newBlock) return null;
-      const runsOf = (blk: Descendant, idx: number): TextRun[] =>
-        isElementNode(blk)
-          ? collectRuns(schema, blk.children, [idx])
-          : [{ end: blk.text.length, path: [idx], start: 0, text: blk.text }];
-      const oldRuns = runsOf(oldBlock, pt.path[0]);
-      const oldRun = oldRuns.find((r) => pathEquals(r.path, pt.path));
-      const newRuns = runsOf(newBlock, newTop);
-      if (!newRuns.length) return null;
-      if (!oldRun) {
-        const direct = tryDirectPoint(aKids, candPath, pt);
-        if (direct) return direct;
-      }
-      const stream = (runs: readonly TextRun[]) => {
-        let t = '';
-        for (const r of runs) {
-          if (r.start > t.length) t += '\n'.repeat(r.start - t.length);
-          t += r.text;
-        }
-        return t;
+      const direct = () => {
+        const path = [newTop, ...pt.path.slice(1)];
+        const leaf = textAt(aKids, path);
+        return (
+          leaf && relocated(pt, path, Math.min(pt.offset, leaf.text.length))
+        );
       };
-      const oldText = stream(oldRuns);
-      const newText = stream(newRuns);
-      const rawOff = oldRun ? oldRun.start + pt.offset : pt.offset;
-      let target = rawOff;
-      if (oldText !== newText) {
-        let cp = 0;
-        const maxP = Math.min(oldText.length, newText.length);
-        while (cp < maxP && oldText.charCodeAt(cp) === newText.charCodeAt(cp)) {
-          cp += 1;
+      if (sameValue(oldBlock, newBlock)) {
+        const hit = direct();
+        if (hit) return hit;
+      }
+      const old = blockStream(schema, oldBlock, pt.path[0]);
+      const next = blockStream(schema, newBlock, newTop);
+      const oldRun = old.runs.find((r) => pathEquals(r.path, pt.path));
+      const last = next.runs.at(-1);
+      if (!last) return null;
+      if (!oldRun) {
+        const hit = direct();
+        if (hit) return hit;
+      }
+      let target = (oldRun?.start ?? 0) + pt.offset;
+      if (old.text !== next.text) {
+        const { prefix: start, suffix: tail } = commonEdges(
+          old.text.length,
+          next.text.length,
+          (i, j) => old.text.charCodeAt(i) === next.text.charCodeAt(j)
+        );
+        if (target > start) {
+          if (target >= old.text.length - tail) {
+            target += next.text.length - old.text.length;
+          } else if (role === 'start' && association === 'inward') {
+            target = start;
+          } else target = Math.min(target, next.text.length - tail);
         }
-        let cs = 0;
-        const maxS = Math.min(oldText.length - cp, newText.length - cp);
-        while (
-          cs < maxS &&
-          oldText.charCodeAt(oldText.length - 1 - cs) ===
-            newText.charCodeAt(newText.length - 1 - cs)
-        ) {
-          cs += 1;
-        }
-        const oldS = oldText.length - cs;
-        const newS = newText.length - cs;
-        target =
-          rawOff <= cp
-            ? rawOff
-            : rawOff >= oldS
-              ? newS + (rawOff - oldS)
-              : role === 'start' && assoc === 'inward'
-                ? cp
-                : Math.min(rawOff, newS);
       }
       const preferNext =
         role === 'start' ||
         (role === 'point' &&
-          assoc === 'inward' &&
+          association === 'inward' &&
           oldRun !== undefined &&
           pt.offset === 0 &&
           oldRun.text.length > 0);
-      for (const r of newRuns) {
-        if (preferNext ? target < r.end : target <= r.end) {
-          return {
-            ...(pt.root !== undefined ? { root: pt.root } : {}),
-            offset: Math.max(0, target - r.start),
-            path: r.path,
-          };
-        }
-      }
-      const last = newRuns.at(-1);
-      return last
-        ? {
-            ...(pt.root !== undefined ? { root: pt.root } : {}),
-            offset: last.text.length,
-            path: last.path,
-          }
-        : null;
+      const run = next.runs.find((r) =>
+        preferNext ? target < r.end : target <= r.end
+      );
+      return run
+        ? relocated(pt, run.path, Math.max(0, target - run.start))
+        : relocated(pt, last.path, last.text.length);
     };
     const anchor = mapPoint(
       selection.anchor,
@@ -371,14 +303,8 @@ export const mapDetachedSelectionThroughChange = (
 };
 
 export const textAt = (children: readonly Descendant[], path: Path) => {
-  let node: Descendant | undefined;
-  let nodes = children;
-  for (const idx of path) {
-    node = nodes[idx];
-    if (!node) return undefined;
-    nodes = isElementNode(node) ? node.children : [];
-  }
-  return node && isTextNode(node) ? node : undefined;
+  const node = nodeAt(children, path);
+  return isTextNode(node) ? node : undefined;
 };
 
 export const historicalSelectionGeometry = (
@@ -420,8 +346,7 @@ export const assertHistoricalSelection = (
     assertDetachedSelectionSupported(
       schema,
       historicalSelectionGeometry(sel),
-      doc,
-      selectionRoot(sel) ?? 'main'
+      doc
     );
   }
 };
@@ -439,9 +364,7 @@ export const mapDetachedStepSelection = (
     geom,
     change,
     before,
-    after,
-    selectionRoot(sel) ?? 'main',
-    { association: 'backward', preferPositionMapping: true }
+    after
   );
   return mapped === geom
     ? sel
@@ -471,10 +394,8 @@ const rangeCoversContent = (
       if (isElementNode(n)) {
         if (
           schema?.isVoid(n) &&
-          !pathIsAncestor(p, start.path) &&
-          !pathIsAncestor(p, end.path) &&
-          !pathEquals(p, start.path) &&
-          !pathEquals(p, end.path)
+          !pathIsCommon(p, start.path) &&
+          !pathIsCommon(p, end.path)
         ) {
           covered = true;
           return;
@@ -530,6 +451,7 @@ export const readCoveringRange = (
       `${label} ${JSON.stringify(r)} points outside the document.`
     );
   }
+
   return rangeCoversContent(kids, r, schema) ? r : null;
 };
 
@@ -556,9 +478,7 @@ export const mapRangesThroughChange = (
           toTextSelection(range),
           change,
           before,
-          after,
-          selectionRoot(range) ?? 'main',
-          { association: 'backward', preferPositionMapping: true }
+          after
         );
         const unc = uncrossedRange(
           range,
@@ -609,6 +529,7 @@ export const mapStepRanges = (
       `Document migration step ${to} mapRanges must return one range or null per range.`
     );
   }
+
   return mapLiveRanges(ranges, mapped, (r, v) =>
     uncrossedRange(
       r,
@@ -622,30 +543,10 @@ export const resolveSelection = (
   doc: DocumentValue
 ): Selection | null | undefined => {
   if (sel !== 'start' && sel !== 'end') return sel;
-  const visit = (
-    nodes: readonly unknown[],
-    parent: readonly number[]
-  ): Point | null => {
-    for (let k = 0; k < nodes.length; k++) {
-      const idx = sel === 'start' ? k : nodes.length - 1 - k;
-      const n = nodes[idx] as Record<string, unknown> | undefined;
-      if (!n || typeof n !== 'object') continue;
-      const path = [...parent, idx];
-      if (typeof n.text === 'string') {
-        return Object.freeze({
-          offset: sel === 'start' ? 0 : n.text.length,
-          path: Object.freeze(path),
-        });
-      }
-      if (isElementNode(n)) {
-        const pt = visit(n.children, path);
-        if (pt) return pt;
-      }
-    }
-    return null;
-  };
-  const pt = visit(doc.children, []);
-  return pt ? toTextSelection({ anchor: pt, focus: pt }) : null;
+  const edge = findEdgeText(doc.children, [], sel === 'end');
+  if (!edge) return null;
+  const pt = Object.freeze({ ...edge, path: Object.freeze(edge.path) });
+  return toTextSelection({ anchor: pt, focus: pt });
 };
 
 export const streamForDocumentRoot = (

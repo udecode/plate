@@ -36,7 +36,40 @@ export type {
   NodeJSON as Descendant,
 };
 export type Path = readonly number[];
-export type NodeEntry<T extends NodeJSON = NodeJSON> = readonly [T, Path];
+type Visitor<T> = (node: T, root: string, path: Path) => void;
+export function visitDocument(doc: DocumentJSON, visit: Visitor<NodeJSON>) {
+  function walk(nodes: readonly NodeJSON[], root: string, parent: Path) {
+    nodes.forEach((node, i) => {
+      const path = [...parent, i];
+      visit(node, root, path);
+      if (isElementNode(node) && Array.isArray(node.children)) {
+        walk(node.children, root, path);
+      }
+    });
+  }
+  walk(doc.children, MAIN_ROOT_KEY, []);
+  for (const [root, nodes] of Object.entries(doc.roots ?? {})) {
+    walk(nodes, root, []);
+  }
+}
+
+export function visitElements(doc: DocumentJSON, visit: Visitor<ElementNode>) {
+  visitDocument(doc, (n, r, p) => {
+    if (isElementNode(n)) visit(n, r, p);
+  });
+}
+
+export function mapStable<T>(
+  nodes: readonly T[],
+  map: (node: T, index: number) => T
+): readonly T[] {
+  let next: T[] | undefined;
+  nodes.forEach((node, i) => {
+    const value = map(node, i);
+    if (value !== node) (next ??= nodes.slice())[i] = value;
+  });
+  return next ?? nodes;
+}
 
 export type Point = Readonly<{
   offset: number;
@@ -115,15 +148,44 @@ export const isNonNegativeSafeInt = (value: unknown): value is number =>
 export const isSafeNonEmptyKey = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && isSafeObjectKey(value);
 
-export const hasSameLeafMarks = (a: TextNode, b: TextNode): boolean => {
-  const keys = (n: TextNode) =>
-    Object.keys(n).filter((k) => k !== 'text' && n[k] !== undefined);
-  const ak = keys(a);
+export function hasSameLeafMarks(
+  a: TextNode,
+  b: TextNode,
+  include: (value: unknown) => boolean = (value) => value !== undefined,
+  requireOwn = true
+) {
+  const keys = (node: TextNode) =>
+    Object.keys(node).filter((k) => k !== 'text' && include(node[k]));
+  const left = keys(a);
   return (
-    ak.length === keys(b).length &&
-    ak.every((k) => Object.hasOwn(b, k) && sameValue(a[k], b[k]))
+    left.length === keys(b).length &&
+    left.every(
+      (k) => (!requireOwn || Object.hasOwn(b, k)) && sameValue(a[k], b[k])
+    )
   );
-};
+}
+
+export function coalesceText(
+  nodes: NodeJSON[],
+  mode: 'authored' | 'review' = 'authored'
+) {
+  const include = (v: unknown) =>
+    mode === 'review' || (v !== undefined && v !== false);
+  let merged: NodeJSON[] | undefined;
+  for (const [i, node] of nodes.entries()) {
+    const prev = merged ? merged.at(-1) : nodes[i - 1];
+    if (
+      prev &&
+      isTextNode(prev) &&
+      isTextNode(node) &&
+      hasSameLeafMarks(prev, node, include)
+    ) {
+      merged ??= nodes.slice(0, i);
+      merged[merged.length - 1] = { ...prev, text: prev.text + node.text };
+    } else merged?.push(node);
+  }
+  return merged ?? nodes;
+}
 
 export const cloneRecordSet = <T>(recordSet: T): T => cloneValue(recordSet);
 
@@ -132,28 +194,33 @@ export const validateSharedStateRecords = (records: unknown): void => {
   if (!isPlainRecord(records)) {
     throw new Error('Document field "records" must be an object.');
   }
+
   for (const [collection, entries] of Object.entries(records)) {
     if (!collection.length || !isSafeObjectKey(collection)) {
       throw new Error(
         `Invalid shared-state record collection "${collection}".`
       );
     }
+
     if (!isPlainRecord(entries)) {
       throw new Error(
         `Shared-state record collection "${collection}" must be an object.`
       );
     }
+
     for (const [id, entry] of Object.entries(entries)) {
       if (!id.length || !isSafeObjectKey(id)) {
         throw new Error(
           `Invalid shared-state record key "${id}" in "${collection}".`
         );
       }
+
       if (!isPlainRecord(entry)) {
         throw new Error(
           `Shared-state record "${collection}.${id}" must be an object.`
         );
       }
+
       if (collection === 'shared-state') {
         for (const key of Object.keys(entry)) {
           if (key !== 'value' && key !== 'writeId') {
@@ -167,6 +234,7 @@ export const validateSharedStateRecords = (records: unknown): void => {
             `Invalid shared-state register "${id}": missing "value".`
           );
         }
+
         if (
           Object.hasOwn(entry, 'writeId') &&
           (typeof entry.writeId !== 'string' || entry.writeId.length === 0)
@@ -233,15 +301,7 @@ export const pathIsAfter = (a: Path, b: Path): boolean => pathCompare(a, b) > 0;
 export const pathIsCommon = (a: Path, b: Path): boolean =>
   pathEquals(a, b) || pathIsAncestor(a, b);
 
-export const pathHasPrevious = (path: Path): boolean =>
-  path.length > 0 && (path.at(-1) ?? 0) > 0;
-
-export const pathPrevious = (path: Path): Path => [
-  ...path.slice(0, -1),
-  (path.at(-1) ?? 1) - 1,
-];
-
-const pointCompare = (a: Point, b: Point): number => {
+export const pointCompare = (a: Point, b: Point): number => {
   const pc = pathCompare(a.path, b.path);
   if (pc !== 0) return pc;
   return a.offset === b.offset ? 0 : a.offset < b.offset ? -1 : 1;
@@ -263,21 +323,34 @@ export const rangeEdges = (range: Range): readonly [Point, Point] =>
     ? [range.focus, range.anchor]
     : [range.anchor, range.focus];
 
-export const nodeAt = (
-  root: Readonly<{ children: readonly NodeJSON[]; type: string }>,
-  path: Path
-): NodeJSON | undefined => {
-  let current: NodeJSON | Readonly<{ children: readonly NodeJSON[] }> = root;
-  for (const idx of path) {
-    if (!('children' in current) || !Array.isArray(current.children)) {
-      return undefined;
+export function findEdgeText(
+  nodes: readonly NodeJSON[],
+  parent: Path,
+  back = false,
+  start = back ? nodes.length - 1 : 0
+): { offset: number; path: Path } | null {
+  for (let i = start; i >= 0 && i < nodes.length; i += back ? -1 : 1) {
+    const node = nodes[i];
+    const path = [...parent, i];
+    if (isTextNode(node)) return { offset: back ? node.text.length : 0, path };
+    if (isElementNode(node)) {
+      const found = findEdgeText(node.children, path, back);
+      if (found) return found;
     }
-    const next: NodeJSON | undefined = current.children[idx];
-    if (!next) return undefined;
-    current = next;
   }
-  return current === root ? undefined : (current as NodeJSON);
-};
+  return null;
+}
+
+export function nodeAt(children: readonly NodeJSON[], path: Path) {
+  let node: NodeJSON | undefined;
+  let nodes = children;
+  for (const index of path) {
+    node = nodes[index];
+    if (!node) return undefined;
+    nodes = Array.isArray(node.children) ? node.children : [];
+  }
+  return node;
+}
 
 export const selectionNodes = (
   paths: readonly Path[],
@@ -291,6 +364,7 @@ export const selectionNodes = (
     ) {
       continue;
     }
+
     deduped.push(p);
   }
   return {
@@ -364,14 +438,14 @@ export const schemaValidateNodes = (
       if (schema.nodes.size > 0 && !schema.nodes.has(node.type)) {
         return `Unknown element type "${node.type}".`;
       }
+
       if (bad.length) {
         return `Invalid properties on "${node.type}": ${bad.join(', ')}.`;
       }
+
       const err = schemaValidateNodes(schema, node.children);
       if (err) return err;
-    } else if (bad.length) {
-      return `Invalid text marks: ${bad.join(', ')}.`;
-    }
+    } else if (bad.length) return `Invalid text marks: ${bad.join(', ')}.`;
   }
   return null;
 };

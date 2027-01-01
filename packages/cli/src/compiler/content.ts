@@ -1,4 +1,5 @@
-import type { EditorSchema, Json, NodeSchema } from '../core';
+import type { EditorSchema, Json, NodeSchema } from 'platejs/core';
+
 import {
   canTargetMatchElement,
   type ElementMeta,

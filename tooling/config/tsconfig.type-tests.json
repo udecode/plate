@@ -5,6 +5,7 @@
     "jsx": "react-jsx",
     "noEmit": true,
     "paths": {
+      "@platejs/cli/compiler": ["../../packages/cli/src/compiler/index.ts"],
       "@/__registry__/*": ["../../apps/www/src/__registry__/*"],
       "@/components/*": ["../../apps/www/src/components/*"],
       "@/config/*": ["../../apps/www/src/config/*"],
@@ -96,14 +97,10 @@
       "platejs/labs/citations": [
         "../../packages/platejs/src/citations/index.ts"
       ],
-      "platejs/labs/compiler": ["../../packages/platejs/src/compiler/index.ts"],
       "platejs/labs/database/automations": [
         "../../packages/platejs/src/database/automations/index.ts"
       ],
       "platejs/labs/deck": ["../../packages/platejs/src/deck/index.ts"],
-      "platejs/labs/diagnostics": [
-        "../../packages/platejs/src/diagnostics/index.ts"
-      ],
       "platejs/labs/doc-audio": [
         "../../packages/platejs/src/doc-audio/index.ts"
       ],

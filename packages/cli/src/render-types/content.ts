@@ -1,5 +1,4 @@
-import type { EditorSchemaContractContentProgram } from 'platejs/labs/compiler';
-
+import type { EditorSchemaContractContentProgram } from '../compiler';
 import {
   parenthesizeUnion,
   propertyName,

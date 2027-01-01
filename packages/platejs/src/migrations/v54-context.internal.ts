@@ -5,6 +5,8 @@ import {
   isElementNode,
   isNodeSelection,
   isRange,
+  findEdgeText,
+  nodeAt,
   isTextNode,
   MAIN_ROOT_KEY,
   type NodeSelection,
@@ -14,6 +16,8 @@ import {
   pathIsAncestor,
   type Point,
   type Range,
+  rangeEquals,
+  mapStable,
   rangeIsBackward,
   type Selection,
   selectionNodes,
@@ -88,13 +92,14 @@ export const getMigrationSchema = (
   target: object
 ): MigrationSchema | undefined => migrationSchemas.get(target);
 
-const requireSchema = (target: object) => {
+export const requireSchema = (target: object) => {
   const schema = migrationSchemas.get(target);
   if (!schema) {
     throw new Error(
       'A document migration requires the migration target from defineDocumentMigrations.'
     );
   }
+
   return schema;
 };
 
@@ -198,11 +203,13 @@ export const propertyOwnership = (target: DocumentMigrationTarget) => {
       ) {
         return element;
       }
+
       if (Object.hasOwn(element, to)) {
         throw new Error(
           `Plate v53 migration collision at ${location}: properties "${from}" and "${to}" are both present.`
         );
       }
+
       const next: Record<string, unknown> = { ...element };
       next[to] = next[from];
       delete next[from];
@@ -214,10 +221,14 @@ export const propertyOwnership = (target: DocumentMigrationTarget) => {
 export type PropertyOwnership = ReturnType<typeof propertyOwnership>;
 export type PointEdge = 'caret' | 'end' | 'start';
 export type ReplacementPoint = Readonly<{ offset: number; path: Path }>;
+export interface Receipt {
+  mapRange: (range: Range) => Range | null;
+  mapSelection: (selection: Selection) => Selection | null;
+}
+
 export type StageResult = Readonly<{
   document: DocumentValue;
-  mapRange?: (range: Range) => Range | null;
-  mapSelection?: (selection: Selection) => Selection | null;
+  receipt?: Receipt;
 }>;
 export type StageInput = Pick<DocumentMigrationContext, 'document' | 'target'>;
 
@@ -228,6 +239,8 @@ export const pathKey = (root: string, path: readonly number[]) =>
   `${root}:${path.join('.')}`;
 export const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
+export const positiveSpan = (v: unknown) =>
+  typeof v === 'number' && Number.isSafeInteger(v) && v > 0 ? v : 1;
 export const hasText = (v: unknown): v is string =>
   typeof v === 'string' && v.trim().length > 0;
 export const describeValue = (v: unknown): string =>
@@ -253,6 +266,19 @@ export const forEachDocumentRoot = (
   }
 };
 
+export function ancestorAt<T>(
+  map: ReadonlyMap<string, T>,
+  root: string,
+  path: Path,
+  includeSelf = false
+) {
+  for (let i = 1; i < path.length + Number(includeSelf); i++) {
+    const found = map.get(pathKey(root, path.slice(0, i)));
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
 export const mappedPath = (
   targets: ReadonlyMap<string, Path | null>,
   root: string,
@@ -276,29 +302,11 @@ export const edgeTextPoint = (
     if (isTextNode(node)) {
       return { offset: edge === 'first' ? 0 : node.text.length, path };
     }
+
     if (!isElementNode(node)) break;
     cur = node.children;
   }
   return { offset: 0, path };
-};
-
-const findEdgeText = (
-  node: Descendant | undefined,
-  path: Path,
-  edge: 'first' | 'last'
-): ReplacementPoint | null => {
-  if (!node) return null;
-  if (isTextNode(node)) {
-    return { offset: edge === 'first' ? 0 : node.text.length, path };
-  }
-  if (!isElementNode(node)) return null;
-  const first = edge === 'first';
-  for (let i = 0; i < node.children.length; i++) {
-    const idx = first ? i : node.children.length - 1 - i;
-    const found = findEdgeText(node.children[idx], [...path, idx], edge);
-    if (found) return found;
-  }
-  return null;
 };
 
 export const adjacentTextPoint = (
@@ -311,27 +319,20 @@ export const adjacentTextPoint = (
   let curIndex = index;
   const back = direction === 'backward';
   for (;;) {
-    let siblings: readonly Descendant[] = rootChildren;
-    for (const idx of curParent) {
-      const n = siblings[idx];
-      if (!n || !isElementNode(n)) {
-        siblings = [];
-        break;
-      }
-      siblings = n.children;
-    }
-    for (
-      let i = back ? curIndex - 1 : curIndex;
-      back ? i >= 0 : i < siblings.length;
-      i += back ? -1 : 1
-    ) {
-      const found = findEdgeText(
-        siblings[i],
-        [...curParent, i],
-        back ? 'last' : 'first'
-      );
-      if (found) return found;
-    }
+    const parent = nodeAt(rootChildren, curParent);
+    const siblings =
+      curParent.length === 0
+        ? rootChildren
+        : isElementNode(parent)
+          ? parent.children
+          : [];
+    const found = findEdgeText(
+      siblings,
+      curParent,
+      back,
+      back ? curIndex - 1 : curIndex
+    );
+    if (found) return found;
     const parentIdx = curParent.at(-1);
     if (parentIdx === undefined) return null;
     curParent = curParent.slice(0, -1);
@@ -374,7 +375,7 @@ const mapNodeSelection = (
   const paths = entries.flatMap(({ mapped }) => (mapped ? [[...mapped]] : []));
   if (!paths.length) return null;
   const rootOpts = selRoot === undefined ? ({} as const) : { root: selRoot };
-  const canonical = selectionNodes([paths[0], ...paths.slice(1)], {
+  const canonical = selectionNodes(paths, {
     mode: 'block',
     ...rootOpts,
   });
@@ -407,10 +408,10 @@ const mapNodeSelection = (
   };
 };
 
-export const mapStage = (
+export const receipt = (
   mapPoint: (point: Point, edge: PointEdge) => Point | null,
   resolveNodePath?: (root: string, path: Path) => Path | null
-): Pick<Required<StageResult>, 'mapRange' | 'mapSelection'> => ({
+): Receipt => ({
   mapRange: (range: Range) => {
     const back = rangeIsBackward(range);
     const anchor = mapPoint(range.anchor, back ? 'end' : 'start');
@@ -423,12 +424,7 @@ export const mapStage = (
       const anchor = mapPoint(sel.anchor, 'caret');
       const focus = mapPoint(sel.focus, 'caret');
       if (!anchor || !focus) return null;
-      return anchor.root === sel.anchor.root &&
-        focus.root === sel.focus.root &&
-        pathEquals(anchor.path, sel.anchor.path) &&
-        anchor.offset === sel.anchor.offset &&
-        pathEquals(focus.path, sel.focus.path) &&
-        focus.offset === sel.focus.offset
+      return rangeEquals(sel, { anchor, focus })
         ? sel
         : { ...sel, anchor, focus };
     }
@@ -437,6 +433,46 @@ export const mapStage = (
       : sel;
   },
 });
+
+type Replacement = Readonly<{
+  first: ReplacementPoint;
+  last: ReplacementPoint;
+  caret?: ReplacementPoint;
+}>;
+
+export function stagePositions() {
+  const leafTargets = new Map<string, Path>();
+  const elTargets = new Map<string, Path | null>();
+  const replacements = new Map<string, Replacement>();
+  function finish(document: DocumentValue, mapNodes = false): StageResult {
+    if (!leafTargets.size && !elTargets.size && !replacements.size) {
+      return { document };
+    }
+    const mapPoint = (pt: Point, edge: PointEdge) => {
+      const root = pt.root ?? MAIN_ROOT_KEY;
+      const rep = ancestorAt(replacements, root, pt.path, mapNodes);
+      if (rep) {
+        const at =
+          edge === 'start'
+            ? rep.last
+            : edge === 'caret' && rep.caret
+              ? rep.caret
+              : rep.first;
+        return { ...pt, offset: at.offset, path: [...at.path] };
+      }
+      const path = leafTargets.get(pathKey(root, pt.path));
+      return path ? { ...pt, path: [...path] } : pt;
+    };
+    return {
+      document,
+      receipt: receipt(
+        mapPoint,
+        mapNodes ? (r, p) => mappedPath(elTargets, r, p) : undefined
+      ),
+    };
+  }
+  return { leafTargets, elTargets, replacements, finish };
+}
 
 export const mapElements = (
   doc: DocumentValue,
@@ -452,9 +488,8 @@ export const mapElements = (
     parent: Path,
     root: string,
     ancestors: readonly string[]
-  ): Value => {
-    let changed = false;
-    const next = nodes.map((node, i) => {
+  ): Value =>
+    mapStable(nodes, (node, i) => {
       if (!isElementNode(node)) return node;
       const path = [...parent, i];
       let res = visit(node, path, root, ancestors);
@@ -465,10 +500,7 @@ export const mapElements = (
         ]);
         res = children === node.children ? node : { ...node, children };
       }
-      if (res !== node) changed = true;
       return res;
     });
-    return changed ? next : nodes;
-  };
   return mapDocumentRoots(doc, (nodes, root) => walk(nodes, [], root, []));
 };

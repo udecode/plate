@@ -307,11 +307,6 @@
       "import": "./dist/labs/citations/index.js",
       "default": "./dist/labs/citations/index.js"
     },
-    "./labs/compiler": {
-      "types": "./dist/labs/compiler/index.d.ts",
-      "import": "./dist/labs/compiler/index.js",
-      "default": "./dist/labs/compiler/index.js"
-    },
     "./labs/database/automations": {
       "types": "./dist/labs/database/automations/index.d.ts",
       "import": "./dist/labs/database/automations/index.js",
@@ -321,11 +316,6 @@
       "types": "./dist/labs/deck/index.d.ts",
       "import": "./dist/labs/deck/index.js",
       "default": "./dist/labs/deck/index.js"
-    },
-    "./labs/diagnostics": {
-      "types": "./dist/labs/diagnostics/index.d.ts",
-      "import": "./dist/labs/diagnostics/index.js",
-      "default": "./dist/labs/diagnostics/index.js"
     },
     "./labs/doc-audio": {
       "types": "./dist/labs/doc-audio/index.d.ts",

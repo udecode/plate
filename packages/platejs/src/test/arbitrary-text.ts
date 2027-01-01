@@ -1,10 +1,8 @@
-import type {
-  EditorSchemaContractContentProgram,
-  EditorSchemaContractElement,
-} from '../compiler';
 import type { ElementNode, Json, NodeJSON, TextNode } from '../core';
 import {
   type ContractProperty,
+  type EditorSchemaContractContentProgram,
+  type EditorSchemaContractElement,
   type GenerationState,
   SAMPLE_WORDS,
   applyProperties,

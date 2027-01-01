@@ -2,13 +2,8 @@ import type { Descendant } from './detached.internal';
 import * as C from './import-core.internal';
 import { customNodeFor } from './import-custom-mappers.internal';
 import { readTextMarks } from './import-marks.internal';
-import { importDialect } from './import-pipeline.internal';
-import type {
-  Fields,
-  ImportExternalDocumentOptions,
-  ImportExternalDocumentResult,
-  ImportState,
-} from './import-types.internal';
+import { importer } from './import-pipeline.internal';
+import type { Fields, ImportState } from './import-types.internal';
 
 const LINE_ATTR_KEYS = 'align blockquote code-block header indent list table';
 const LINE_ATTR_SET = new Set(LINE_ATTR_KEYS.split(' '));
@@ -69,7 +64,7 @@ const styleEmbed = (
 };
 
 const resolveLineType = (s: ImportState, attrs: Fields, p: string) => {
-  const drop = (k: string) => C.diagnose(s, 'dropped-property', `${p}.${k}`, k);
+  const drop = (k: string) => C.dropProp(s, `${p}.${k}`, k);
   const { blockquote, header, list, table } = attrs;
   if (attrs['code-block']) return 'code-block';
   if (table != null && table !== false && typeof table !== 'string') {
@@ -118,10 +113,10 @@ const flushLine = (
     if (type === 'code-block') {
       const code = values[type];
       if (typeof code !== 'boolean' && typeof code !== 'string') {
-        C.diagnose(s, 'dropped-property', `${at}.${type}`, type);
+        C.dropProp(s, `${at}.${type}`, type);
       }
       if (nodes.some((n) => C.isTextNode(n) && Object.keys(n).length > 1)) {
-        C.diagnose(s, 'dropped-mark', p, type);
+        C.dropMark(s, p, type);
       }
       const language =
         typeof code === 'string' && code !== 'plain'
@@ -300,7 +295,7 @@ const insertEmbed = (
     if (attrs) {
       for (const k in attrs) {
         if (Object.hasOwn(attrs, k) && attrs[k] != null && attrs[k] !== false) {
-          C.diagnose(s, 'dropped-mark', `${p}.attributes.${k}`, k);
+          C.dropMark(s, `${p}.attributes.${k}`, k);
         }
       }
     }
@@ -313,7 +308,7 @@ const insertEmbed = (
   }
   const isDiv = et === 'divider' || et === 'hr';
   if (isDiv || et === 'image' || et === 'video') {
-    const ar = attrs ? C.propsOf(s, attrs, `${p}.attributes`, et) : undefined;
+    const ar = attrs ? new C.Props(s, attrs, `${p}.attributes`, et) : undefined;
     ar?.k(et === 'image' ? 'alt width' : et === 'video' ? 'width' : '');
     const block = isDiv
       ? C.element('horizontalRule', p, et)
@@ -332,10 +327,11 @@ const insertEmbed = (
     if (isDiv && !inlineRun.length && !parts.length) {
       return lines.push({ block, kind: 'normal', path: p }) - 1;
     }
+
     pushBlock(block, et);
     return -1;
   }
-  C.diagnose(s, 'unsupported-node', `${p}.insert`, et);
+  C.unsupported(s, `${p}.insert`, et);
   return -1;
 };
 
@@ -371,7 +367,7 @@ const quill = {
       ops.forEach((op, i) => {
         const opPath = `${opsPath}[${i}]`;
         if (!C.isRecord(op)) {
-          C.diagnose(s, 'unsupported-node', opPath, 'op');
+          C.unsupported(s, opPath, 'op');
           pendingEmbed = -1;
           return;
         }
@@ -379,12 +375,12 @@ const quill = {
         C.checkKeys(s, op, opPath, 'op', 'attributes delete insert retain');
         const attrs = C.isRecord(op.attributes) ? op.attributes : undefined;
         if (op.attributes != null && !attrs) {
-          C.diagnose(s, 'dropped-property', `${opPath}.attributes`, 'op');
+          C.dropProp(s, `${opPath}.attributes`, 'op');
         }
         const ins = op.insert;
         if (ins === undefined) {
           if (op.retain !== undefined || op.delete !== undefined) {
-            C.diagnose(s, 'unsupported-node', opPath, 'op');
+            C.unsupported(s, opPath, 'op');
           }
           pendingEmbed = -1;
           return;
@@ -443,7 +439,7 @@ const quill = {
           );
         } else {
           pendingEmbed = -1;
-          C.diagnose(s, 'unsupported-node', `${opPath}.insert`, typeof ins);
+          C.unsupported(s, `${opPath}.insert`, typeof ins);
         }
       });
       if (inlineRun.length || parts.length) flush(undefined, opsPath);
@@ -454,9 +450,6 @@ const quill = {
 };
 
 /** Import a Quill Delta JSON document (`{ ops }`) into canonical Plate v54 format. */
-export function importQuillDelta(
-  input: unknown,
-  options?: ImportExternalDocumentOptions
-): ImportExternalDocumentResult {
-  return importDialect('quill', input, options, quill);
-}
+export const importQuillDelta =
+  /*#__PURE__*/
+  importer('quill', quill);
