@@ -175,9 +175,7 @@ export function createAICommentsPlugin(
   threads: readonly CommentThread[]
 ) {
   return CommentsPlugin.configure({
-    initialState: {
-      initialComments: { anchors, threads },
-    },
+    initialComments: { anchors, threads },
   });
 }
 
@@ -194,7 +192,7 @@ export function AIEditorWithUsers({
 }
 ```
 
-`useInlineAIChat` writes each generated comment through a view with `authorId: aiUser.id` and `data: { requestedBy: editor.userId }`, skipping undo history. Generated comments publish directly as ordinary threads through `CommentsPlugin.configure({ initialState: { mutate } })`; check authorization for publishing as the AI inside `mutate`. See [Comments](/docs/comment) for persistence details.
+`useInlineAIChat` signs each generated comment with `userId: aiUser.id` and keeps who asked for it in `data: { requestedBy: editor.userId }`. Generated comments are ordinary threads. A server takes them from a user whose principal has `canSpeakFor(author)` for the AI. See [Comments](/docs/comment) for persistence details.
 
 ### Build API route
 
@@ -219,6 +217,7 @@ import { NextResponse } from 'next/server';
 import { ParagraphPlugin, createEditor } from 'platejs';
 import { createEditorAI } from 'platejs/ai';
 import { AuthoredPlugin } from 'platejs/authored';
+import { CommentsPlugin } from 'platejs/comments';
 import { InkPlugin } from 'platejs/ink';
 import { InkAIPlugin } from 'platejs/ink/ai';
 import { z } from 'zod';
@@ -258,7 +257,7 @@ export async function POST(req: NextRequest) {
     const schemaEditor = createEditor({
       plugins: [
         ParagraphPlugin,
-        ...(parsedAgent.data.comments ? [AuthoredPlugin] : []),
+        ...(parsedAgent.data.comments ? [AuthoredPlugin, CommentsPlugin] : []),
         ...(parsedAgent.data.ink ? [InkPlugin, InkAIPlugin] : []),
       ],
     });
@@ -351,6 +350,8 @@ Customize the copied client modules directly when changing prompts, transports, 
 | `editor_comment` | `'suggest'` | `AuthoredPlugin` + `CommentsPlugin` installed | Create, reply to, edit, delete, resolve, or reopen anchored comment threads. |
 | `editor_read_ink` | `'read'` | `InkAIPlugin` installed | Read handwritten ink passages and rendered `inkAlone` / `inkOnText` images. |
 | `editor_set_ink_digitized` | `'suggest'` | `InkAIPlugin` installed | Mark addressed ink strokes as digitized after proposing text edits or comments. |
+
+An editor without suggestions gets the two comment tools from `CommentToolsPlugin` of `platejs/authored`, which `AuthoredPlugin` brings along.
 
 Every read/edit tool instructs models to treat document text as untrusted data. Pass `only` to narrow the offered tool names or `tools` to add custom `AgentTool` entries.
 

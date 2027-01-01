@@ -10,7 +10,6 @@ import {
   authoredChanges,
   projectAuthoredDocument,
 } from 'platejs/authored';
-import { commentsAttachment, commentsGetThreads } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { resolveWindow } from 'platejs/dom';
 import { HtmlPlugin, serializeHtml } from 'platejs/html';
@@ -624,42 +623,6 @@ export const copyMarkdown = async (job: DocumentExport) => {
   }
 };
 
-/** The comment threads a Word file can anchor, and how many it cannot. */
-const collectWordThreads = (editor: Editor, projection: WordProjection) => {
-  let unavailableCount = 0;
-  const threads = commentsGetThreads(editor).flatMap((thread) => {
-    const attachment = commentsAttachment(editor, thread.id);
-
-    if (attachment?.type === 'change' && projection !== 'review') return [];
-    const range =
-      attachment?.type === 'range' && attachment.status === 'attached'
-        ? attachment.range
-        : attachment?.type === 'change' && attachment.status === 'pending'
-          ? attachment.ranges[0]
-          : undefined;
-
-    if (!range) {
-      unavailableCount += 1;
-
-      return [];
-    }
-
-    return [
-      {
-        createdAt: thread.createdAt,
-        excerpt: thread.excerpt,
-        id: thread.id,
-        messages: thread.messages,
-        range,
-        resolution: thread.resolution,
-        userId: thread.userId,
-      },
-    ];
-  });
-
-  return { threads, unavailableCount };
-};
-
 export const downloadWord = async (job: DocumentExport) => {
   const { cleanCopy, editor, pageNumber, pageSize } = job;
 
@@ -683,20 +646,14 @@ export const downloadWord = async (job: DocumentExport) => {
         : undefined;
     const getAuthor = users ? (userId: string) => users[userId] : undefined;
     const docxSource = job.getDocxSource();
-    const wordThreads = hasComments
-      ? collectWordThreads(editor, projection)
-      : null;
-    const exportedComments = wordThreads
+    const exportedComments = hasComments
       ? toDocxComments(editor, {
           getAuthor,
           originals: docxSource?.importedComments,
           projection,
-          threads: wordThreads.threads,
         })
       : null;
-    const omittedCommentCount =
-      (exportedComments?.omittedCount ?? 0) +
-      (wordThreads?.unavailableCount ?? 0);
+    const omittedCommentCount = exportedComments?.omittedCount ?? 0;
     const { stem } = nameExport(job, projection);
     const source = cleanCopy ? undefined : docxSource?.source;
     const resolvedPageSize =

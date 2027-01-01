@@ -14,9 +14,10 @@ export {
   syncPeerSelection,
   type SyncState,
 } from './link';
-export { memoryStore, type Store } from './log';
+export { memoryStore, type RoomStore, type Store } from './log';
 export {
   syncDismiss,
+  syncOrder,
   syncRestart,
   syncSetOnline,
   syncSetPresence,

@@ -215,7 +215,7 @@ export async function renameCard(
 
 ### Comments
 
-Local thread creation, resolution, and reopening record document steps by default (pass `{ save: false }` on `editor.update` or call `skipHistory(tx)` to omit a transaction from undo). See [Comments](/docs/comment#document-history-and-versions) for revision and version-restore rules.
+Comments live outside the document, so undo and redo never create, change, or delete a conversation. Undoing an edit of commented text brings its highlight back. See [Comments](/docs/comment#document-history-and-versions) for revision and version-restore rules.
 
 ### Authored changes
 

@@ -1,8 +1,9 @@
 // Ranges that stay with their text. An anchor names the text it covers, and so does each block, so the ranges in a block
 // are where the names meet. Nothing has to follow the edits of a document, whoever makes them.
 import { type NameRun, type Origin, readAnchor } from '../kernel/model/anchor';
-import { firstNot } from '../kernel/model/search';
+import { firstNot, mergeRanges } from '../kernel/model/search';
 import { ends, span, widthOf } from './read';
+import { recall } from './recall';
 import type { Anchor, Doc, EditorState, NodeKey, Span } from './types';
 
 /** All ranges with one anchor, so what a thousand of them name is there once. */
@@ -225,11 +226,8 @@ export class RangeLayer<T> {
     const start = pos + 1;
     const size = widthOf(state, node.value) - 2;
     const found = new Map<Cover<T>, Array<[from: number, to: number]>>();
-    const add = (cover: Cover<T>, from: number, to: number) => {
-      const parts = found.get(cover);
-      if (parts) parts.push([from, to]);
-      else found.set(cover, [[from, to]]);
-    };
+    const add = (cover: Cover<T>, from: number, to: number) =>
+      recall(found, cover, () => []).push([from, to]);
     if (size > 0 && homes.some(({ lanes }) => lanes.size)) {
       for (const [base, [writer, at, length]] of namesIn(
         doc,
@@ -258,12 +256,7 @@ export class RangeLayer<T> {
     }
     const hits: Array<RangeHit<T>> = [];
     for (const [{ values }, parts] of found) {
-      const joined: Array<[from: number, to: number]> = [];
-      for (const part of parts.sort(([a], [b]) => a - b)) {
-        const last = joined.at(-1);
-        if (last?.[1] === part[0]) last[1] = part[1];
-        else joined.push(part);
-      }
+      const joined = mergeRanges(parts);
       for (const [id, value] of values) {
         for (const [from, to] of joined) hits.push({ id, value, from, to });
       }
@@ -281,9 +274,9 @@ export class RangeLayer<T> {
     const { origin, runs } = readAnchor(anchor);
     const { encoded, root } = anchor;
     const name = JSON.stringify([root, origin.epoch, origin.room]);
-    let home = this.#homes.get(name);
-    if (!home) {
-      home = {
+    const home = recall(this.#homes, name, (): Home<T> => {
+      this.#known = undefined;
+      return {
         name,
         origin,
         root,
@@ -291,9 +284,7 @@ export class RangeLayer<T> {
         points: new Set(),
         size: 0,
       };
-      this.#homes.set(name, home);
-      this.#known = undefined;
-    }
+    });
     home.size += 1;
     const cover: Cover<T> = {
       anchor,
@@ -307,8 +298,7 @@ export class RangeLayer<T> {
       this.#places = undefined;
     }
     for (const [writer, at, size] of runs) {
-      const lane = home.lanes.get(writer) ?? new Lane<T>();
-      home.lanes.set(writer, lane);
+      const lane = recall(home.lanes, writer, () => new Lane());
       if (!cover.lanes.has(writer)) lane.size += 1;
       cover.lanes.set(writer, lane);
       lane.add(at, at + size, cover);
@@ -321,35 +311,37 @@ export class RangeLayer<T> {
    */
   #homesIn(doc: Doc, root: string | undefined) {
     if (this.#known?.doc !== doc) this.#known = { doc, of: new Map() };
-    const known =
-      this.#known.of.get(root) ??
+    return recall(this.#known.of, root, () =>
       [...this.#homes.values()].filter(
         (home) => home.root === root && doc.holds(home.origin)
-      );
-    this.#known.of.set(root, known);
-    return known;
+      )
+    );
   }
   /** One search per anchor and document, since what an anchor stands beside can go, come back or change its side. */
   #placesOf(home: Home<T>, doc: Doc) {
     if (this.#places?.doc !== doc) this.#places = { doc, of: new Map() };
-    const known = this.#places.of.get(home);
-    if (known) return known;
-    const places = [...home.points]
-      .flatMap((cover) =>
-        (cover.anchor ? doc.locate(cover.anchor).pieces : []).map(
-          ({ anchor }) => [anchor.pos, cover] as const
+    return recall(this.#places.of, home, () =>
+      [...home.points]
+        .flatMap((cover) =>
+          (cover.anchor ? doc.locate(cover.anchor).pieces : []).map(
+            ({ anchor }) => [anchor.pos, cover] as const
+          )
         )
-      )
-      .sort(([a], [b]) => a - b);
-    this.#places.of.set(home, places);
-    return places;
+        .sort(([a], [b]) => a - b)
+    );
   }
   #touch(anchor: Anchor) {
     this.#changes += 1;
     if (this.#changes > MANY) this.#touched = null;
     const { doc } = this.#host.state;
     if (!this.#touched || !this.#listeners.size) return;
-    for (const { anchor: from, focus: to } of doc.locate(anchor).pieces) {
+    const { pieces } = doc.locate(anchor);
+    // A view that has suggestions in the text can show what the document itself does not have.
+    if (!pieces.length) {
+      this.#touched = null;
+      return;
+    }
+    for (const { anchor: from, focus: to } of pieces) {
       // A caret has the block around it.
       for (const { key } of doc.resolve(from)) this.#touched.add(key);
       if (from.pos === to.pos) continue;

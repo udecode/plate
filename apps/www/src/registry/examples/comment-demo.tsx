@@ -40,7 +40,7 @@ const reviewStaticEditor = createEditor({
   plugins: [
     ...commentStaticKits,
     CommentsPlugin.configure({
-      initialState: { initialComments: basicSnapshot.comments },
+      initialComments: basicSnapshot.comments,
     }),
   ],
 });

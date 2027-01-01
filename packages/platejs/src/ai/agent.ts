@@ -11,7 +11,13 @@ import {
 import { createActivity } from './activity';
 import { isSmall, refuse, schemaFault } from './content';
 import { draft } from './draft';
-import { blockAround, blockIn, lensOf, type Target } from './shown';
+import {
+  blockAround,
+  blockIn,
+  lensOf,
+  type Target,
+  withoutCommentMarks,
+} from './shown';
 import { coreTools, offered } from './tools';
 import type {
   AIEdit,
@@ -56,7 +62,11 @@ function withdraw(owner: Owner, id: string): AIRefusal | AIWritten {
 }
 
 const agentBlock = (block: Target | null): AgentBlock | null =>
-  block && { ...block, revision: revisionOf(block) };
+  block && {
+    ...block,
+    node: withoutCommentMarks(block.node),
+    revision: revisionOf(block),
+  };
 /** What a tool of a plugin or of the app can see. It is looked up when it is asked for, as the document changes. */
 function contextFor(
   owner: Owner,
@@ -79,6 +89,7 @@ function contextFor(
       );
       return isPending ? viewOf(editor, lens).pending.has(id) : !isConfined;
     },
+    project: (value) => lensOf(editor, lens)?.projectValue(value) ?? value,
     refuse(code, reason, blockId) {
       throw new ToolRefusalError(refuse(code, reason, blockId));
     },
@@ -230,7 +241,12 @@ export function createEditorAI(
   ): ReadonlyMap<string, AITool | AgentTool> =>
     offered(
       coreTools(options, facet(editor, suggestionFacet).length > 0),
-      [...facet(editor, agentToolFacet), ...(options.tools ?? [])],
+      [
+        ...facet(editor, agentToolFacet).filter(
+          ({ isOffered }) => !isOffered || isOffered(editor)
+        ),
+        ...(options.tools ?? []),
+      ],
       options,
       isReadOnly
     );

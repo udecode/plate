@@ -200,6 +200,10 @@ export class Authority {
     const record = nameJournal(this.#journal, name);
     return new Held(record ? [record] : []);
   }
+  /** Settles once everything that the room has decided so far is on disk. Rejects when some of it never gets there. */
+  saved(): Promise<void> {
+    return this.#journal.saved();
+  }
   /**
    * Hands out messages once everything that the room has decided so far is on disk, in the order of the calls. After a
    * lost write that never happens. Each message has a few events, so a copy that missed many takes them one turn at a
@@ -223,14 +227,8 @@ export class Authority {
       }
       if (messages.length) send(messages);
     };
-    if (!journal.isStored) {
-      open();
-      return;
-    }
-    journal.saved().then(
-      () => journal.lost || open(),
-      () => {}
-    );
+    if (journal.isStored) journal.saved().then(open, () => {});
+    else open();
   }
   /**
    * Reads the rest of a stored log. A last record that ends too early was never sent, so it is dropped. Any other one
@@ -327,12 +325,8 @@ export class Authority {
         change
       );
       if (code !== null) return { status: 'refused', code };
-      if (
-        this.#authorize &&
-        !this.#authorize(writer, change, doc, () =>
-          this.#wrap(withProposals(folded.core))
-        )
-      ) {
+      const proposed = () => this.#wrap(withProposals(folded.core));
+      if (this.#authorize && !this.#authorize(writer, change, doc, proposed)) {
         return { status: 'refused', code: 'unauthorized' };
       }
       this.#line.adopt(folded.core, op);
@@ -345,13 +339,8 @@ export class Authority {
       act.do === 'root' && act.children ? this.#nameRoot(act.root) : []
     );
     this.#sum = checkTimeline(this.#line);
-    const frame = F.opFrame(
-      this.order,
-      this.#sum,
-      writer,
-      op,
-      this.#journal.names
-    );
+    const { names: known } = this.#journal;
+    const frame = F.opFrame(this.order, this.#sum, writer, op, known);
     this.#push(frame);
     this.rest();
     return {

@@ -19,7 +19,8 @@ import {
   authoredSetView,
   authoredView,
 } from 'platejs/authored';
-import { commentsApplyRemote, encodeCommentAnchor } from 'platejs/comments';
+import { encodeCommentAnchor, type SavedComments } from 'platejs/comments';
+import { CommentsPlugin } from 'platejs/comments/react';
 import {
   createEditor,
   EditorRoot,
@@ -248,10 +249,47 @@ const launchBrief: readonly NodeJSON[] = [
   },
 ];
 
+const createBriefComments = (editor: PlateEditor): SavedComments => {
+  const path = [3, 0];
+  const createdAt = '2026-12-18T10:05:00.000Z';
+  const id = 'legal-review';
+  const anchor = editor.doc.point(path, 0);
+  const focus = editor.doc.point(path, residency.length);
+  const saved =
+    anchor && focus ? encodeCommentAnchor(editor, { anchor, focus }) : null;
+
+  return {
+    anchors: saved ? { [id]: saved } : {},
+    threads: [
+      {
+        createdAt,
+        excerpt: residency,
+        id,
+        messages: [
+          {
+            body: createCommentValue(
+              'Legal needs an extra week for the EU addendum before we send this to customers.'
+            ),
+            createdAt,
+            id: 'legal-review-1',
+            userId: 'david',
+          },
+        ],
+        resolution: null,
+        target: { type: 'range' },
+        userId: 'david',
+      },
+    ],
+  };
+};
+
 function createBriefEditor() {
   const editor = createEditor({
     initialValue: launchBrief,
-    plugins: ExportKit,
+    plugins: [
+      ...ExportKit,
+      CommentsPlugin.configure({ initialComments: createBriefComments }),
+    ],
     userId: 'priya',
   });
   const dateStart = editor.doc.point([1, 0], launchLeadPrefix.length);
@@ -270,40 +308,6 @@ function createBriefEditor() {
       { data: { authorId: 'maya' }, id: 'launch-date' }
     );
   }
-  const path = [3, 0];
-  const createdAt = '2026-12-18T10:05:00.000Z';
-
-  const anchor = editor.doc.point(path, 0);
-  const focus = editor.doc.point(path, residency.length);
-
-  commentsApplyRemote(editor, {
-    upserts: [
-      {
-        anchor:
-          (anchor && focus
-            ? encodeCommentAnchor(editor, { anchor, focus })
-            : null) ?? undefined,
-        thread: {
-          createdAt,
-          excerpt: residency,
-          id: 'legal-review',
-          messages: [
-            {
-              body: createCommentValue(
-                'Legal needs an extra week for the EU addendum before we send this to customers.'
-              ),
-              createdAt,
-              id: 'legal-review-1',
-              userId: 'david',
-            },
-          ],
-          resolution: null,
-          target: { type: 'range' },
-          userId: 'david',
-        },
-      },
-    ],
-  });
 
   return editor;
 }

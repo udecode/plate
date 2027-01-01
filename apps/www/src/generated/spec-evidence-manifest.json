@@ -404,26 +404,10 @@
           "items": [
             {
               "id": "CMT-04",
-              "text": "Comment creation with history undo removes and redo restores the thread"
-            },
-            {
-              "id": "CMT-05",
-              "text": "Inward comment boundaries exclude text inserted before or after while keeping interior edits inside"
-            },
-            {
-              "id": "CMT-07",
-              "text": "Moving a commented block or text keeps its thread attached and isolated from sibling editors"
-            },
-            {
-              "id": "CMT-06",
-              "text": "Multi-block comment stays attached when the first block is removed"
-            },
-            {
-              "id": "CMT-09",
-              "text": "Stays at its text, also after a reload and in a document from elsewhere"
+              "text": "Takes back the last typed word and not the comment made after it, and types it again"
             }
           ],
-          "title": "A comment thread"
+          "title": "Comments of an editor"
         },
         {
           "items": [
@@ -437,6 +421,27 @@
             }
           ],
           "title": "L2: comment and discussion black-box journeys"
+        },
+        {
+          "items": [
+            {
+              "id": "CMT-09",
+              "text": "Is the same after a reload, also next to text that reads the same"
+            },
+            {
+              "id": "CMT-06",
+              "text": "Is what is left when the first of its blocks goes"
+            },
+            {
+              "id": "CMT-05",
+              "text": "Leaves out what somebody types around it or into it"
+            },
+            {
+              "id": "CMT-07",
+              "text": "Moves with its block, through undo and redo, and is in no other editor"
+            }
+          ],
+          "title": "The text of a comment"
         }
       ]
     },

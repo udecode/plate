@@ -316,60 +316,94 @@ React.useEffect(
 
 `scheduleSave` 和 `queueSave` 是应用的保存函数。
 
-显式导入整篇文档时，用导入文档构造完整的替换编辑器，把预配置的 `initialComments` 覆盖为 `null`，用 `encodeCommentAnchor(editor, range)` 和 `applyRemote({ upserts })` 注入导入线程，准备就绪后再替换挂载的编辑器实例，然后用 `useUserDirectory().mergeUsers(importedUsers)` 合并作者资料。
+显式导入整篇文档时，用导入文档构造新的编辑器，并把 `initialComments` 写成函数。函数会收到新编辑器，用 `encodeCommentAnchor(editor, range)` 把范围转换为锚点。准备就绪后再替换挂载的编辑器实例，然后用 `useUserDirectory().mergeUsers(importedUsers)` 合并作者资料。
 
 ```ts
-import { createEditor } from 'platejs';
-import { CommentsPlugin, commentsApplyRemote } from 'platejs/comments';
+import { type DocumentJSON, type Span, createEditor } from 'platejs';
+import {
+  type CommentThread,
+  CommentsPlugin,
+  encodeCommentAnchor,
+} from 'platejs/comments';
 
-const candidate = createEditor({
-  initialValue: importedDocument,
-  plugins: [
-    ...documentPlugins,
-    CommentsPlugin.configure({
-      initialState: {
-        initialComments: null,
-      },
-    }),
-  ],
-  userId: editor.userId,
-});
-
-commentsApplyRemote(candidate, { upserts });
-setEditor(candidate);
+export function openImport(
+  importedDocument: DocumentJSON,
+  imported: ReadonlyArray<{ range: Span; thread: CommentThread }>
+) {
+  return createEditor({
+    initialValue: importedDocument,
+    plugins: [
+      CommentsPlugin.configure({
+        initialComments: (editor) => ({
+          anchors: Object.fromEntries(
+            imported.flatMap(({ range, thread }) => {
+              const anchor = encodeCommentAnchor(editor, range);
+              return anchor ? [[thread.id, anchor]] : [];
+            })
+          ),
+          threads: imported.map(({ thread }) => thread),
+        }),
+      }),
+    ],
+  });
+}
 ```
 
 普通范围评论仍不要求 Authored。普通重新加载从空的本地撤销栈开始。`getThreads()` 读取实时线程记录；应用的表保存它们的持久副本。
 
 ### 授权和提交操作
 
-通过 `CommentsPlugin.configure({ initialState: { mutate } })` 配置应用适配器。回调接收结构有效的 `CommentMutationRequest`，同步或异步返回 `CommentMutationDecision`：
+`CommentStore` 在文档之外保存一个文档的评论，有 `pull`、`submit`、`result`、`watch` 和 `close` 五个方法。编写一个与服务端通信的 store，再用 `remoteComments` 包装它。评论会立即显示，断线时在页面中等待，并且只生效一次：
 
-```ts showLineNumbers
-import type {
-  CommentAnchor,
-  CommentOperation,
-  CommentThread,
-} from "platejs/comments";
+```ts
+import { type Editor, ParagraphPlugin, createEditor } from 'platejs';
+import {
+  type CommentPrincipal,
+  type CommentStore,
+  CommentsPlugin,
+  remoteComments,
+} from 'platejs/comments';
+import {
+  SyncPlugin,
+  type Transport,
+  syncOrder,
+  syncWhenSynced,
+} from 'platejs/sync';
 
-export type CommentMutationRequest = Readonly<{
-  actorId: string;
-  anchor?: CommentAnchor;
-  mutationId: string;
-  operation: CommentOperation;
-  previous: CommentThread | null;
-  proposed: CommentThread | null;
-  signal?: AbortSignal;
-}>;
+export function openRoom(
+  room: string,
+  userId: string,
+  server: CommentStore,
+  transport: Transport
+) {
+  const principal: CommentPrincipal = {
+    actor: crypto.randomUUID(),
+    canWrite: true,
+    scope: room,
+    userId,
+  };
+  const store = remoteComments(server, principal, {
+    async confirmedOrder() {
+      await syncWhenSynced(editor);
+      return syncOrder(editor);
+    },
+  });
+  const editor: Editor = createEditor({
+    plugins: [
+      ParagraphPlugin,
+      CommentsPlugin.configure({ actorId: principal.actor, store }),
+      SyncPlugin.configure({ room, transport }),
+    ],
+    userId,
+  });
 
-export type CommentMutationDecision =
-  | Readonly<{ status: 'commit'; thread: CommentThread | null; version?: number }>
-  | Readonly<{ code?: string; status: 'reject' }>;
+  return { editor, store };
+}
 ```
 
-服务端验证 `actorId`、授权 `operation` 并持久化后，返回 `{ status: 'commit', thread }`，其中 `thread` 是规范记录（可附带服务端单调递增 `version`），删除时为 `null`（可附带删除 `version`）。提交的记录保留提案中的线程 ID 和完整目标身份。拒绝写入时返回 `{ status: 'reject' }`，可附带 `code`。`createThread` 还会收到提交时序列化的持久 `anchor`，方便服务端无文档树直接存储和广播。把 `signal` 透传给网络请求；如果在服务端提交前中止，调用返回 `{ status: 'aborted' }` 并保留输入框内容，若服务端已经提交，则仍会在本地应用且不写入撤销历史。用 `mutationId` 保证重试幂等并在 `applyRemote` 中关联本地回声。
+`actor` 标识这一份编辑器而不是用户，因此每个标签页都需要自己的 `actor`，并作为 `actorId` 传入。`scope` 标识受众，读取同一组评论的人使用相同的 `scope`。
 
-Comments 只在提交后发布记录。拒绝、中止或抛出错误时，保留原记录和输入。操作按线程串行执行；等待期间编辑器或线程失效时，可返回 `stale`。默认适配器在本地提交。隐藏控件或设置文档 `readOnly` 不能替代评论授权。
+服务端用 `reduceComment` 判定每条命令，它返回下一行记录，拒绝时返回 `null`。从会话中取得 `principal`，不要从请求中读取。隐藏控件或设置文档 `readOnly` 不能替代评论授权。
 
 ### 以其他作者身份评论
 
@@ -510,9 +544,7 @@ console.table(report);
 | `commentsGetThread(editor, id)` | 读取稳定的单条记录；不存在时返回 `undefined` |
 | `commentsAnchors(editor)` | 读取随该文档版本保存的 `CommentAnchors`；编辑器销毁后抛出错误 |
 | `encodeCommentAnchor(editor, range)` | 来自 `platejs/comments` 的无状态工具，把实时视图范围编码为持久 `CommentAnchor`；编辑器已销毁、跨根、无效或为空时返回 `null` |
-| `commentsApplyRemote(editor, update)` | 应用增量版本化远程 `{ upserts, deletes }` 并按 `mutationId` 对账回声 |
 | `commentsGetSnapshot(editor)` | 读取稳定的线程 ID、可见 ID、待提交输入与 `issues` |
-| `commentsDiscardOrphan(editor, id)` | 删除没有已加载线程的保存锚点（实时或未解析）；返回 `'discarded'` 或 `'not-orphan'` |
 | `commentsAttachment(editor, id)` | 读取调用视图中的 `CommentAttachment`（已附着范围含 `{ range, elementId, quote }`，建议目标含已解析的 `{ status, activeChangeId, groupId, ranges, locations }`）；线程不存在时返回 `null` |
 | `commentsIdsAt(editor, location)` | 按记录顺序读取调用视图中该位置未解决的重叠评论 ID；未指定根的位置属于该视图的根 |
 | `commentsActiveIds(editor)` | 读取调用视图展示层拥有的当前活动未解决线程 ID |

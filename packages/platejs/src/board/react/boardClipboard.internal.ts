@@ -251,7 +251,8 @@ export const attachBoardClipboard = (
       writeDataTransferFragment(
         editor,
         clipboardData,
-        core.slice(ids) ?? copySlice(editor)
+        core.slice(ids) ?? copySlice(editor),
+        cut ? 'cut' : 'copy'
       );
       if (cut) core.remove(ids);
     }

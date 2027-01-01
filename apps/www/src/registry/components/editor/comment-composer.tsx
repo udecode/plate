@@ -417,15 +417,11 @@ export const setPendingCommentDraft = (
 const COMMENT_INVALID_REASONS: Record<CommentInvalidReason, string> = {
   'ambiguous-quote': 'The quoted text appears more than once.',
   'anchor-unavailable': 'The commented text is no longer in the document.',
-  'document-view': 'Comments cannot change in this document view.',
-  'duplicate-id': 'A comment with this ID already exists.',
   'element-not-found': 'The commented block is no longer in the document.',
   'empty-body': 'The comment is empty.',
   'empty-range': 'Select some text to comment on.',
   'invalid-data': 'The comment data is invalid.',
-  'invalid-id': 'The comment ID is invalid.',
   'invalid-occurrence': 'The quoted text match is invalid.',
-  'invalid-projection': 'Comments cannot be placed in this view.',
   'invalid-range': 'The selected range is invalid.',
   'invalid-target': 'The comment target is invalid.',
   'message-not-found': 'This comment no longer exists.',
@@ -436,7 +432,6 @@ const COMMENT_INVALID_REASONS: Record<CommentInvalidReason, string> = {
   'root-not-found': 'The commented section is no longer in the document.',
   'thread-not-found': 'This thread no longer exists.',
   'thread-resolved': 'This thread is resolved. Reopen it first.',
-  'wrong-root': 'The comment belongs to another part of the document.',
 };
 
 export const describeCommentFailure = (

@@ -574,14 +574,13 @@ function DiscussionPopover({
     (current) => {
       for (const id of activeCommentIds) {
         const a = commentsAttachment(current, id);
-        if (a?.type === 'range' && a.status === 'attached' && inArea(a.range)) {
-          return { changeId: null, range: a.range };
+        if (a?.type === 'range' && a.status === 'attached') {
+          const range = a.ranges.find(inArea);
+          if (range) return { changeId: null, range };
         }
         if (a?.type === 'change' && a.status === 'pending' && suggestions) {
           const location = a.locations.find((loc) => inArea(loc.range));
-          if (location) {
-            return { changeId: location.changeId, range: location.range };
-          }
+          if (location) return location;
           if (
             !a.locations.length &&
             a.activeChangeId &&

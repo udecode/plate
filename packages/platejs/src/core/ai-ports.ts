@@ -13,6 +13,7 @@ import type {
   Json,
   NodeJSON,
   NodeKey,
+  Span,
   Turn,
 } from './types';
 
@@ -89,6 +90,8 @@ export interface AgentToolContext {
   readonly confine: Confine;
   /** Whether the lens shows all that a suggestion changes. */
   readonly isShown: (changeId: string) => boolean;
+  /** A document as the lens shows it. Also one that a plugin made, with records in it of what it keeps somewhere else. */
+  readonly project: (value: DocumentJSON) => DocumentJSON;
   /** Ends the call. The agent answers with the code and the reason. */
   readonly refuse: (
     code: AgentRefusalCode,
@@ -103,6 +106,8 @@ export interface AgentTool {
   /** `edit` changes the document, and an agent that may only suggest does not get it. */
   readonly effect: 'edit' | 'read' | 'suggest';
   readonly input: JsonSchema;
+  /** Whether the editor has what the tool is about. Without this every editor does. */
+  readonly isOffered?: (editor: Editor) => boolean;
   readonly name: string;
   /** Takes what the model sent, after it was checked against `input`. */
   run(context: AgentToolContext, input: Json): Json | Promise<Json>;
@@ -139,6 +144,86 @@ export interface SuggestionPort {
 export const suggestionFacet =
   /*#__PURE__*/
   defineFacet<SuggestionPort>('core.suggestion');
+
+/** What a comment thread is about when that is a suggestion, which can come in several parts. */
+export type CommentedChange = Readonly<{
+  id: string;
+  /** The first edit of the suggestion, since an id that somebody chose can be used again. */
+  incarnation?: string;
+  members?: ReadonlyArray<Readonly<{ id: string }>>;
+  type: 'change';
+}>;
+type Told = Readonly<{
+  /** Who it is by, when that is not the user of the editor. */
+  author?: string;
+  body: readonly NodeJSON[];
+  data?: Readonly<Record<string, Json>>;
+}>;
+/** A comment thread, for code that must work without comments too. */
+export interface CommentedThread {
+  readonly data?: Readonly<Record<string, unknown>>;
+  /** The text it was about when it started. */
+  readonly excerpt: string;
+  readonly id: string;
+  readonly messages: ReadonlyArray<
+    Readonly<{
+      body: readonly NodeJSON[];
+      createdAt: string;
+      editedAt?: string;
+      id: string;
+      reactions?: ReadonlyArray<
+        Readonly<{ emoji: string; userIds: readonly string[] }>
+      >;
+      userId: string;
+    }>
+  >;
+  readonly resolution: Readonly<{
+    resolvedAt: string | null;
+    userId?: string | null;
+  }> | null;
+  readonly target: CommentedChange | Readonly<{ type: 'range' }>;
+  readonly userId: string;
+}
+type Written = Promise<
+  | Readonly<{ status: 'applied'; value: string }>
+  | Readonly<{ status: 'aborted' | 'invalid' | 'rejected' | 'stale' }>
+>;
+/** The comments of an editor. They are no part of its document. */
+export interface CommentPort {
+  /** Where a thread is now. Text has ranges only while the document has some of it. */
+  attachment(
+    id: string,
+    editor: Editor
+  ): Readonly<{
+    quote?: string;
+    ranges?: readonly Span[];
+    status: string;
+  }> | null;
+  getThread(id: string): CommentedThread | undefined;
+  getThreads(): readonly CommentedThread[];
+  /** Changes a thread. The result of a reply has its id. */
+  send(
+    id: string,
+    edit:
+      | (Told & Readonly<{ kind: 'reply' }>)
+      | Readonly<{ body: Told['body']; kind: 'edit'; message: string }>
+      | Readonly<{ kind: 'delete'; message: string }>
+      | Readonly<{ kind: 'reopen' | 'resolve' }>,
+    options?: Readonly<{ signal?: AbortSignal | undefined }>
+  ): Written;
+  /** Starts a thread about some text or a suggestion. The result has its id. */
+  start(
+    about: CommentedChange | Span,
+    told: Told,
+    editor: Editor,
+    options?: Readonly<{ signal?: AbortSignal | undefined }>
+  ): Written;
+}
+
+/** Provided by the comments plugin. */
+export const commentFacet =
+  /*#__PURE__*/
+  defineFacet<(editor: Editor) => CommentPort>('core.comment');
 
 /** Converts blocks to Markdown and back, and keeps going where Markdown cannot say something. */
 export interface MarkdownPort {

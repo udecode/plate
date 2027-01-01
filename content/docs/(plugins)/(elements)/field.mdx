@@ -450,7 +450,7 @@ While a role is set:
 - Undo and redo take back only the role's own answers. Undo stops at the first step that changed anything else, such as the author's edit, and returns `{ reason, status: 'blocked' }`. The first answer after a switch starts a new undo step isolated from earlier edits, and continuous typing within the normal history merge window merges into that single undo step.
 - When `LockPlugin` locks a clause while authoring (`fillRole: null`), clicking a field inside the locked section opens the answer popover so its value can still be filled while the surrounding clause and field settings stay locked.
 - A document replacement, such as `tx.value.replace` or loading another template, is refused, and so is a plugin reconfiguration. Load the template and configure plugins before you set the role, or clear the role first.
-- A comment lands, because creating its thread is a local effect. Your app decides whether people may comment in a fill view. The comment adds an undo step, and undo stops at that step, so the answers before the comment can no longer be undone.
+- A comment lands, because comments live outside the document. Your app decides whether people may comment in a fill view. The comment adds no undo step.
 
 A peer's change passes whole. Every commit tagged `collaboration` passes, so collaborators keep one document. A local write made inside a peer's change takes its `collaboration` tag, passes and never reaches peers. For the same reason, a local update that your app tags `collaboration` passes the fill check.
 

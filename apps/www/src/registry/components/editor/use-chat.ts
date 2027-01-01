@@ -394,7 +394,6 @@ const publishInlineAIComment = (
           requestedBy: editor.userId,
         },
         excerpt: textOf(editor, range),
-        history: 'skip',
         signal,
         target: { range, type: 'range' },
         userId: aiUser.id,

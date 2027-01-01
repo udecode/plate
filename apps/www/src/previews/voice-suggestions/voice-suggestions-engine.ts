@@ -509,7 +509,6 @@ export const applyVoiceFeedbackToEditor = async (
         ],
         data: { kind: 'note', voiceNoteId: meta.noteId },
         excerpt: firstId ? target.preview : text.slice(0, 48),
-        history: 'skip',
         target: commentTarget,
       });
       if (res.status === 'applied') threadId = res.value;

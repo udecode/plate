@@ -1,0 +1,22 @@
+---
+id: 2027-01-01-comments-outside-the-document
+date: 2027-01-01
+status: draft
+kind: behavior
+summary: 'Keep comments outside of the document'
+change: { 'type': 'source', 'date': '2027-01-01', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2027-01-01-comment-keep-comments-outside-document-f3c7c83e","kind":"behavior","migrationNotes":["Move `message.data.reactions` of saved messages to `message.reactions`, a list of `{ emoji, userIds }`."]} -->
+
+- **`comment`**, **`discussion`**: Save each reaction on its own with `commentsReact` and `commentsUnreact`. Two people who react at the same time both count when the store decides with `reduceComment`, as `memoryComments` does.
+
+<!-- entry: {"id":"2027-01-01-import-toolbar-button-open-word-comments-9a41d6e2","kind":"behavior","migrationNotes":[]} -->
+
+- **`import-toolbar-button`**, **`export-toolbar-button`**: Open the comments of a Word file with the new document through `initialComments`, and export them from where their text is.
+
+<!-- entry: {"id":"2027-01-01-use-chat-sign-ai-comments-4c07be13","kind":"behavior","migrationNotes":[]} -->
+
+- **`use-chat`**: Sign generated comments with the `userId` option of `commentsCreateThread`. They never enter document undo.

@@ -1,1 +1,5 @@
-export { firstNot, isMidSurrogatePair } from '../kernel/model/search';
+export {
+  firstNot,
+  isMidSurrogatePair,
+  mergeRanges,
+} from '../kernel/model/search';

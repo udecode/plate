@@ -9,6 +9,7 @@ import {
   type NodeJSON,
   type TextNode,
 } from '../../../core';
+import { recall } from '../../../core/recall';
 import { throwIfDocxAborted } from '../../internal/abort';
 import {
   docxLossyContent,
@@ -31,6 +32,7 @@ import {
   nodeWidth,
   plainTextOfNodes,
 } from '../../internal/docxCodec';
+import { type CommentEdge, edgesIn } from '../../internal/docxComments';
 import {
   collectPageLayoutStoryRoots,
   PAGE_CHROME_SECTION_BREAK_TYPE,
@@ -87,13 +89,6 @@ const extractMarks = (
   return Object.keys(m).length > 0 ? m : undefined;
 };
 
-type CommentAnchor = Readonly<{
-  endPos: number;
-  id: number;
-  root: string;
-  startPos: number;
-}>;
-
 export type CompileDocxOptions = Readonly<{
   allowRemoteImages?: boolean;
   blobs?: DocxBlobSource;
@@ -142,7 +137,7 @@ export const compileDocxDocument = async (
 
   // Map string comment IDs to numeric OOXML comment IDs
   const commentNumericId = new Map<string, number>();
-  const commentAnchors: CommentAnchor[] = [];
+  const commentEdges = new Map<string, CommentEdge[]>();
   comments.forEach((c, i) => {
     const numId = i + 1;
     commentNumericId.set(c.id, numId);
@@ -150,14 +145,20 @@ export const compileDocxDocument = async (
       const a = c.target.range.anchor;
       const f = c.target.range.focus;
       const root = a.root ?? 'main';
-      commentAnchors.push({
-        endPos: Math.max(a.pos, f.pos),
-        id: numId,
-        root,
-        startPos: Math.min(a.pos, f.pos),
-      });
+      const edges = recall(commentEdges, root, () => []);
+      const [from, to] = [Math.min(a.pos, f.pos), Math.max(a.pos, f.pos)];
+      if (from === to) edges.push({ id: numId, kind: 'empty', pos: from });
+      else {
+        edges.push(
+          { id: numId, kind: 'start', pos: from },
+          { id: numId, kind: 'end', pos: to }
+        );
+      }
     }
   });
+  for (const edges of commentEdges.values()) {
+    edges.sort((a, b) => a.pos - b.pos);
+  }
 
   const resolveImg = async (url: string, alt?: string) => {
     throwIfDocxAborted(signal);
@@ -228,9 +229,7 @@ export const compileDocxDocument = async (
   ): Promise<DocxInline[]> => {
     const out: DocxInline[] = [];
     let cursor = baseOffset;
-    const rootAnchors = commentAnchors.filter((a) => a.root === root);
-    const rangedAnchors = rootAnchors.filter((a) => a.startPos < a.endPos);
-    const collapsedAnchors = rootAnchors.filter((a) => a.startPos === a.endPos);
+    const edges = commentEdges.get(root) ?? [];
     const emittedDelPositions = new Set<number>();
     const emittedCollapsedIds = new Set<number>();
     const rootDeletions = reviewPlan.deletionsByRoot.get(root) ?? [];
@@ -242,24 +241,23 @@ export const compileDocxDocument = async (
     };
 
     const emitCollapsedAt = (pos: number) => {
-      for (const a of collapsedAnchors) {
-        if (a.startPos === pos && !emittedCollapsedIds.has(a.id)) {
-          emittedCollapsedIds.add(a.id);
-          out.push(
-            { id: a.id, kind: 'commentRangeStart' },
-            { id: a.id, kind: 'commentRangeEnd' }
-          );
-        }
+      for (const { id, kind } of edgesIn(edges, pos)) {
+        if (kind !== 'empty' || emittedCollapsedIds.has(id)) continue;
+        emittedCollapsedIds.add(id);
+        out.push(
+          { id, kind: 'commentRangeStart' },
+          { id, kind: 'commentRangeEnd' }
+        );
       }
     };
 
-    const pushCommentBoundaries = (pos: number, kind: 'end' | 'start') => {
-      for (const a of rangedAnchors) {
-        if (kind === 'start' && a.startPos === pos) {
-          out.push({ id: a.id, kind: 'commentRangeStart' });
-        } else if (kind === 'end' && a.endPos === pos) {
-          out.push({ id: a.id, kind: 'commentRangeEnd' });
-        }
+    const pushCommentBoundaries = (pos: number, side: 'end' | 'start') => {
+      for (const { id, kind } of edgesIn(edges, pos)) {
+        if (kind !== side) continue;
+        out.push({
+          id,
+          kind: side === 'start' ? 'commentRangeStart' : 'commentRangeEnd',
+        });
       }
     };
 
@@ -273,11 +271,11 @@ export const compileDocxDocument = async (
         const { text } = node;
         const marks = extractMarks(node);
         // Split text at any comment, insertion, format, or deletion boundary inside [cursor, end]
-        const cuts = new Set<number>([cursor, end]);
-        for (const a of rootAnchors) {
-          if (a.startPos > cursor && a.startPos < end) cuts.add(a.startPos);
-          if (a.endPos > cursor && a.endPos < end) cuts.add(a.endPos);
-        }
+        const cuts = new Set<number>([
+          cursor,
+          end,
+          ...edgesIn(edges, cursor, end).map(({ pos }) => pos),
+        ]);
         for (const s of reviewPlan.insertionsByRoot.get(root) ?? []) {
           if (s.from > cursor && s.from < end) cuts.add(s.from);
           if (s.to > cursor && s.to < end) cuts.add(s.to);

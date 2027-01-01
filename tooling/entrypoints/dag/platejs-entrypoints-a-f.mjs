@@ -148,7 +148,7 @@ export const platejsEntrypointsAF = {
   comments: headless(
     directory(
       'features/comments',
-      ['core', 'history', 'interchange', 'labs/lens'],
+      ['core', 'edge-crypto', 'interchange', 'sync', 'sync/e2ee'],
       [],
       {
         runtimeProof: 'plate-plugin',

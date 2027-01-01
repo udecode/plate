@@ -1,6 +1,16 @@
-import type { Editor, NodeJSON, NodeKey, Span } from '../../core';
+import type {
+  Anchor,
+  Editor,
+  Ledger,
+  NodeJSON,
+  NodeKey,
+  Span,
+} from '../../core';
+import type { CommentStore } from './store';
 
+/** What the plugin of suggestions tells about one of them. */
 export interface AuthoredChangeBridgeLike {
+  readonly ledger?: Pick<Ledger, 'project'>;
   readonly change?: (
     id: string,
     incarnation?: string
@@ -10,7 +20,6 @@ export interface AuthoredChangeBridgeLike {
     id: string,
     incarnation?: string
   ) => CommentChangeTargetStatus | null | undefined;
-  readonly view?: () => { readonly preview?: unknown } | null | undefined;
 }
 
 /** JSON-compatible metadata value stored on a comment thread or message. */
@@ -33,6 +42,12 @@ export interface CommentData {
 /** Rich-text node array representing the body of a comment message. */
 export type CommentBodyValue = readonly NodeJSON[];
 
+/** An emoji on a message, and the users who put it there. */
+export type CommentReaction = Readonly<{
+  emoji: string;
+  userIds: readonly string[];
+}>;
+
 /** Single authored message inside a comment thread. */
 export type CommentMessage = Readonly<{
   body: CommentBodyValue;
@@ -40,6 +55,7 @@ export type CommentMessage = Readonly<{
   data?: CommentData;
   editedAt?: string;
   id: string;
+  reactions?: readonly CommentReaction[];
   userId: string;
 }>;
 
@@ -79,15 +95,24 @@ export type CommentChangeTargetStatus =
 export type CommentAttachment =
   | Readonly<{
       elementId: string | null;
+      /** Whether some of the text is gone. */
+      isPartial: boolean;
       quote: string;
       /** The first of `ranges`. */
       range: Span;
-      /** Each part of the text, in order. A block that somebody moved in between is in none of them. */
+      /** Each part of the text, in order. What somebody typed or moved in between is in none of them. */
       ranges: readonly Span[];
       status: 'attached';
       type: 'range';
     }>
-  | Readonly<{ status: 'unavailable'; type: 'range' }>
+  | Readonly<{
+      /**
+       * `detached` when the text was deleted, which undo can bring back. `waiting` when it is newer than this copy of the
+       * document. `unavailable` when the document has nothing like it.
+       */
+      status: 'detached' | 'unavailable' | 'waiting';
+      type: 'range';
+    }>
   | Readonly<{
       activeChangeId: string | null;
       groupId: string | null;
@@ -113,32 +138,45 @@ export type CommentAnchorQuote = Readonly<{
   suffix?: string;
 }>;
 
-/** Persistent document anchor locating a range-targeted comment thread. */
-export type CommentAnchor = Readonly<{
+/** One run of the text that a comment is about. Its start is also its end for a comment on a place without text. */
+export type CommentAnchorPart = Readonly<{
   end: CommentAnchorEndpoint;
   quote: CommentAnchorQuote;
-  revision?: string;
-  root?: string;
   start: CommentAnchorEndpoint;
 }>;
+
+/** Persistent document anchor locating a range-targeted comment thread. */
+export type CommentAnchor = CommentAnchorPart &
+  Readonly<{
+    /** What the letters were called before somebody cut and pasted them, the last time first. An undo brings them back. */
+    before?: readonly Anchor[];
+    /** Names the letters themselves. The other fields are only for a document with other names, as after an export. */
+    docAnchor?: Anchor;
+    /** Whether the quote went away together with the message that picked it. Then no later place has one either. */
+    erased?: true;
+    /** The parts after the first one, when something else was written between them. */
+    more?: readonly CommentAnchorPart[];
+    /** The last edit of the room that the anchor can be about. */
+    order?: number;
+    revision?: string;
+    root?: string;
+    /** Whether some of the text was only suggested. The quote is not looked for then, as it can be about other text. */
+    suggested?: true;
+    /** The only copy of the document that knows `docAnchor`, when no room gave the names of its text. */
+    visit?: string;
+  }>;
 
 /** Map of comment thread IDs to their persistent document anchors. */
 export type CommentAnchors = Readonly<Record<string, CommentAnchor>>;
 
 /** Comment thread containing messages, target metadata, and resolution state. */
 export type CommentThread = Readonly<{
-  /** Optional shorthand metadata preserved alongside canonical messages. */
-  authorId?: string;
-  /** Optional shorthand plain-text body preserved alongside canonical messages. */
-  body?: string;
   createdAt: string;
   data?: CommentData;
   excerpt: string;
   id: string;
   messages: readonly CommentMessage[];
   resolution: CommentResolution;
-  /** Optional shorthand boolean mirror of `resolution !== null`. */
-  resolved?: boolean;
   target: CommentTarget;
   userId: string;
   version?: number;
@@ -172,90 +210,37 @@ export type CreateCommentThreadTarget =
   | Readonly<{
       id: string;
       occurrence?: number;
-      projection?: 'accepted' | 'proposed' | 'stored';
       quote?: string;
       root?: string;
       type: 'element';
     }>
-  | Readonly<{
-      id: string;
-      incarnation?: string;
-      members?: readonly CommentChangeMember[];
-      type: 'change';
-    }>;
+  | Extract<CommentTarget, { type: 'change' }>;
 
-/** Controls whether comment mutations record undo history entries. */
-export type CommentHistoryMode = 'record' | 'skip';
+/** Abort signal and author options passed to comment mutation commands. */
+export type CommentMutationOptions = Readonly<{
+  signal?: AbortSignal;
+  /** Who the message is by, when it is not the user of this editor, as for an assistant. */
+  userId?: string;
+}>;
 
 /** Input payload for creating a new comment thread on a target. */
-export type CreateCommentThreadInput = Readonly<{
-  body: CommentBodyValue | string;
-  data?: CommentData;
-  excerpt?: string;
-  history?: CommentHistoryMode;
-  id?: string;
-  signal?: AbortSignal;
-  target: CreateCommentThreadTarget;
-  userId?: string;
-}>;
-
-/** History and abort signal options passed to comment mutation commands. */
-export type CommentMutationOptions = Readonly<{
-  history?: CommentHistoryMode;
-  signal?: AbortSignal;
-  userId?: string;
-}>;
-
-/** Options passed when creating a comment thread or pending comment. */
-export type CommentCreateOptions = CommentMutationOptions &
+export type CreateCommentThreadInput = CommentMutationOptions &
   Readonly<{
-    history?: CommentHistoryMode;
+    body: CommentBodyValue | string;
+    data?: CommentData;
+    excerpt?: string;
+    target: CreateCommentThreadTarget;
   }>;
-
-/** Mutation operation kind sent to an external comment persistence adapter. */
-export type CommentOperation =
-  | 'createThread'
-  | 'edit'
-  | 'removeMessage'
-  | 'removeThread'
-  | 'reopen'
-  | 'reply'
-  | 'resolve'
-  | 'setData';
-
-/** Proposed comment mutation request passed to an external mutator callback. */
-export type CommentMutationRequest = Readonly<{
-  actorId: string;
-  anchor?: CommentAnchor;
-  mutationId: string;
-  operation: CommentOperation;
-  previous: CommentThread | null;
-  proposed: CommentThread | null;
-  signal?: AbortSignal;
-}>;
-
-/** Commit or reject decision returned by an external comment mutator. */
-export type CommentMutationDecision =
-  | Readonly<{
-      status: 'commit';
-      thread: CommentThread | null;
-      version?: number;
-    }>
-  | Readonly<{ code?: string; status: 'reject' }>;
 
 /** Validation failure code explaining why a comment mutation was rejected locally. */
 export type CommentInvalidReason =
   | 'ambiguous-quote'
   | 'anchor-unavailable'
-  | 'document-view'
-  | 'duplicate-id'
   | 'element-not-found'
   | 'empty-body'
   | 'empty-range'
   | 'invalid-data'
-  | 'invalid-id'
   | 'invalid-occurrence'
-  | 'invalid-projection'
   | 'invalid-range'
   | 'invalid-target'
   | 'message-not-found'
@@ -265,8 +250,7 @@ export type CommentInvalidReason =
   | 'quote-not-found'
   | 'root-not-found'
   | 'thread-not-found'
-  | 'thread-resolved'
-  | 'wrong-root';
+  | 'thread-resolved';
 
 /** Outcome returned by a comment mutation command. */
 export type CommentMutationResult<T = undefined> =
@@ -275,26 +259,6 @@ export type CommentMutationResult<T = undefined> =
   | Readonly<{ reason: CommentInvalidReason; status: 'invalid' }>
   | Readonly<{ code?: string; status: 'rejected' }>
   | Readonly<{ status: 'stale' }>;
-
-/** Remote thread creation or update payload applied from sync. */
-export type CommentRemoteUpsert = Readonly<{
-  anchor?: CommentAnchor;
-  mutationId?: string;
-  thread: CommentThread;
-}>;
-
-/** Remote thread deletion payload applied from sync. */
-export type CommentRemoteDelete = Readonly<{
-  id: string;
-  mutationId?: string;
-  version?: number;
-}>;
-
-/** Batch of remote comment thread upserts and deletes from sync. */
-export type CommentRemoteUpdate = Readonly<{
-  deletes?: readonly CommentRemoteDelete[];
-  upserts?: readonly CommentRemoteUpsert[];
-}>;
 
 /** Snapshot of loaded comment thread IDs, visibility, pending draft, and issues. */
 export type CommentsSnapshot = Readonly<{
@@ -309,70 +273,10 @@ export type CommentsChange = Readonly<{
   ids: readonly string[];
 }>;
 
-/** Persistence strategy controlling whether comments live in CRDT or external storage. */
-export type CommentStorageMode = 'crdt' | 'external';
-
-/** Runtime state configuring comment storage, history mode, and external mutator. */
-export type CommentsPluginState = {
-  history: CommentHistoryMode;
-  initialComments: SavedComments | null;
-  mutate: (
-    request: CommentMutationRequest
-  ) => CommentMutationDecision | Promise<CommentMutationDecision>;
-  storage: CommentStorageMode;
-};
-
 /** Per-view state tracking which comment thread IDs are currently active. */
 export type CommentsPluginViewState = Readonly<{
   activeIds: readonly string[];
 }>;
-
-/** Parsed high-level comment mutation command derived from a mutation request. */
-export type CommentCommand =
-  | {
-      anchor?: CommentAnchor;
-      kind: 'create';
-      thread: CommentThread;
-    }
-  | { kind: 'edit'; message: CommentMessage; previous: CommentMessage }
-  | { kind: 'removeMessage'; previous: CommentMessage }
-  | { kind: 'removeThread'; previous: CommentThread }
-  | { kind: 'reopen' | 'resolve'; previous: CommentThread }
-  | { kind: 'reply'; message: CommentMessage }
-  | {
-      data: CommentMessage['data'];
-      kind: 'setMessageData';
-      previous: CommentMessage;
-    }
-  | {
-      data: CommentThread['data'];
-      kind: 'setThreadData';
-      previous: CommentThread;
-    };
-
-/** Authorization verdict permitting or rejecting a parsed comment command. */
-export type CommentCommandDecision =
-  | { code: string; ok: false; reason?: string }
-  | { ok: true };
-
-/** Actor permissions and current thread context for authorizing comment commands. */
-export type CommentCommandContext = {
-  actorId: string;
-  canCreateMessage?: (
-    message: CommentMessage,
-    actorId: string,
-    info: { kind: 'create' | 'reply'; thread?: CommentThread }
-  ) => boolean;
-  canSpeakFor?: (
-    thread: CommentThread,
-    message: CommentMessage,
-    actorId: string
-  ) => boolean;
-  canWrite: boolean;
-  current: CommentThread | null;
-  isOwner: boolean;
-  isValidBody?: (body: unknown) => boolean;
-};
 
 /** Source and destination editor options for fitting a comment body. */
 export type FitCommentBodyOptions = Readonly<{
@@ -380,44 +284,26 @@ export type FitCommentBodyOptions = Readonly<{
   to: Editor;
 }>;
 
-/** Flexible decision return shape accepted from external comment mutator hooks. */
-export type ExternalCommentMutateDecision =
-  | CommentMutationDecision
-  | boolean
-  | null
-  | undefined
-  | Readonly<{
-      code?: string;
-      ok?: boolean;
-      reason?: string;
-      status?:
-        | 'aborted'
-        | 'applied'
-        | 'commit'
-        | 'reject'
-        | 'rejected'
-        | 'stale';
-      thread?: CommentThread | null;
-      version?: number;
-    }>;
-
-/** Callback persisting or rejecting proposed comment mutations externally. */
-export type ExternalCommentMutator = (
-  request: CommentMutationRequest
-) => ExternalCommentMutateDecision | Promise<ExternalCommentMutateDecision>;
-
 /** Configuration options for the headless comments plugin. */
 export interface CommentsPluginOptions {
-  readonly history?: CommentHistoryMode;
-  readonly initialComments?: SavedComments | null;
-  readonly initialState?: Partial<CommentsPluginState>;
-  readonly mutate?: ExternalCommentMutator;
-  readonly onMutate?: ExternalCommentMutator;
-  readonly storage?: CommentStorageMode;
-  readonly [key: string]: unknown;
+  /** Names this copy of the editor in the store. A store that knows its writers, as an encrypted one does, says which. */
+  readonly actorId?: string;
+  /**
+   * Shown until the store answers. Without a store, comments in memory begin with them. A function gets the new editor, for
+   * comments whose places are positions in its document, as those of a Word file are.
+   */
+  readonly initialComments?:
+    | SavedComments
+    | ((editor: Editor) => SavedComments)
+    | null;
+  /** The plugin has no state to begin with. Its comments are in `initialComments`, so that one in here is an error. */
+  readonly initialState?: never;
+  /** Where the comments are. Without one they are in memory and go with the editor. */
+  readonly store?: CommentStore | null;
 }
 
+/** Comment threads whose place in the document could be another one, and why. */
 export type AttachmentChange = CommentsChange & {
-  readonly reason: 'editor' | 'comments';
   readonly nodeKeys: readonly NodeKey[];
+  readonly reason: 'editor' | 'comments';
 };

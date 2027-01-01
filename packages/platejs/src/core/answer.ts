@@ -2,6 +2,7 @@ import { sameJson } from './json';
 import { nanoid } from './nanoid';
 import { ends, isInline, isTextOnly, span, widthOf } from './read';
 import {
+  addNode,
   cut,
   diff,
   flat,
@@ -69,16 +70,12 @@ function nodesOf(units: readonly Unit[], depth = 0): NodeJSON[] {
   for (let i = 0; i < units.length; i += 1) {
     const { atom, marks, shells, text } = units[i];
     const shell = shells[depth];
-    const last = out.at(-1);
     if (shell) {
       let end = i + 1;
       while (units[end]?.shells[depth] === shell) end += 1;
       out.push({ ...shell, children: nodesOf(units.slice(i, end), depth + 1) });
       i = end - 1;
-    } else if (atom) out.push(atom);
-    else if (last && isTextNode(last) && sameJson(marksOf(last), marks)) {
-      out[out.length - 1] = { ...last, text: last.text + text };
-    } else out.push({ ...marks, text });
+    } else addNode(out, atom ?? { ...marks, text });
   }
   return out;
 }

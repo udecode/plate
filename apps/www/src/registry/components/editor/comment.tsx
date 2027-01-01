@@ -24,17 +24,16 @@ import {
   type NodeJSON,
 } from 'platejs';
 import {
-  type CommentData,
   type CommentMessage,
   type CommentThread,
   commentsEdit,
-  commentsGetThread,
+  commentsReact,
   commentsRemoveMessage,
   commentsRemoveThread,
   commentsReopen,
   commentsReply,
   commentsResolve,
-  commentsSetData,
+  commentsUnreact,
   fitCommentBody,
 } from 'platejs/comments';
 import { CommentsPlugin, useCommentThread } from 'platejs/comments/react';
@@ -485,23 +484,16 @@ function CommentMessageRow({
     [message.id]
   );
   const user = useUser(message.userId);
-  const currentUserId = editor.userId || 'local';
-  const reactions = React.useMemo(
-    () => readMessageReactions(message.data),
-    [message.data]
-  );
-  const reactionItems = React.useMemo(
-    () =>
-      reactions.map(({ emoji, userIds }) => ({
-        count: userIds.length,
-        emoji,
-        mine: userIds.includes(currentUserId),
-        title: userIds
-          .map((uid) => userDirectory.getUser(uid)?.name ?? uid)
-          .join(', '),
-      })),
-    [currentUserId, reactions, userDirectory]
-  );
+  const reactions = (message.reactions ?? []).map(({ emoji, userIds }) => ({
+    count: userIds.length,
+    emoji,
+    mine: userIds.includes(editor.userId),
+    title: userIds
+      .map((uid) => userDirectory.getUser(uid)?.name ?? uid)
+      .join(', '),
+  }));
+  const isMyReaction = (emoji: string) =>
+    reactions.some((entry) => entry.emoji === emoji && entry.mine);
   if (!hasComments) return null;
   const mutate = async (operation: CommentThreadAction) => {
     if (submitting.current) return;
@@ -539,14 +531,8 @@ function CommentMessageRow({
     setReactionMenuOpen(false);
     onInteractionChange(`${message.id}:action`, true);
     try {
-      const liveMessage = commentsGetThread(editor, id)?.messages.find(
-        (entry) => entry.id === message.id
-      );
-      const latestData = liveMessage ? liveMessage.data : message.data;
-      const nextData = buildNextReactionData(latestData, emoji, currentUserId);
-      const result = await commentsSetData(editor, id, nextData, {
-        messageId: message.id,
-      });
+      const change = isMyReaction(emoji) ? commentsUnreact : commentsReact;
+      const result = await change(editor, id, message.id, emoji);
       if (result.status !== 'applied') {
         setFailure(describeCommentFailure(result));
       }
@@ -590,13 +576,7 @@ function CommentMessageRow({
                   <CommentReactionPickerOptions
                     disabled={saving}
                     inkPassthrough
-                    isSelected={(emoji) =>
-                      reactions.some(
-                        (entry) =>
-                          entry.emoji === emoji &&
-                          entry.userIds.includes(currentUserId)
-                      )
-                    }
+                    isSelected={isMyReaction}
                     onSelect={(emoji) => void toggleReaction(emoji)}
                   />
                 </DropdownMenuContent>
@@ -773,7 +753,7 @@ function CommentMessageRow({
               disabled={saving}
               inkPassthrough
               onToggle={(emoji) => void toggleReaction(emoji)}
-              reactions={reactionItems}
+              reactions={reactions}
             />
           </>
         )}
@@ -784,95 +764,6 @@ function CommentMessageRow({
 }
 
 type CommentKind = 'answer' | 'note' | 'question';
-
-type MessageReaction = Readonly<{
-  emoji: string;
-  userIds: readonly string[];
-}>;
-
-const isSafeRecordKey = (key: string): boolean =>
-  key.length > 0 &&
-  key !== '__proto__' &&
-  key !== 'constructor' &&
-  key !== 'prototype';
-
-const readMessageReactions = (
-  data: CommentMessage['data']
-): readonly MessageReaction[] => {
-  const raw =
-    data && typeof data === 'object' && !Array.isArray(data)
-      ? data.reactions
-      : undefined;
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return [];
-
-  const entries: MessageReaction[] = [];
-  for (const [emoji, value] of Object.entries(raw)) {
-    if (!isSafeRecordKey(emoji) || !Array.isArray(value)) continue;
-    const seen = new Set<string>();
-    const userIds: string[] = [];
-    for (const item of value) {
-      if (typeof item === 'string' && item.length > 0 && !seen.has(item)) {
-        seen.add(item);
-        userIds.push(item);
-      }
-    }
-    if (userIds.length > 0) {
-      entries.push({ emoji, userIds });
-    }
-  }
-  return entries;
-};
-
-const buildNextReactionData = (
-  data: CommentMessage['data'],
-  emoji: string,
-  userId: string
-): CommentData | null => {
-  const nextReactionsMap = new Map<string, string[]>();
-  for (const entry of readMessageReactions(data)) {
-    nextReactionsMap.set(entry.emoji, [...entry.userIds]);
-  }
-
-  if (isSafeRecordKey(emoji)) {
-    const current = nextReactionsMap.get(emoji) ?? [];
-    const nextUsers = current.includes(userId)
-      ? current.filter((id) => id !== userId)
-      : [...current, userId];
-
-    if (nextUsers.length > 0) {
-      nextReactionsMap.set(emoji, nextUsers);
-    } else {
-      nextReactionsMap.delete(emoji);
-    }
-  }
-
-  const nextData: Record<string, CommentData[string]> = {};
-  if (data && typeof data === 'object' && !Array.isArray(data)) {
-    for (const [key, value] of Object.entries(data)) {
-      if (key === 'reactions' || !isSafeRecordKey(key)) continue;
-      Object.defineProperty(nextData, key, {
-        configurable: true,
-        enumerable: true,
-        value,
-        writable: true,
-      });
-    }
-  }
-  if (nextReactionsMap.size > 0) {
-    const reactionsRecord: Record<string, string[]> = {};
-    for (const [key, users] of nextReactionsMap) {
-      Object.defineProperty(reactionsRecord, key, {
-        configurable: true,
-        enumerable: true,
-        value: users,
-        writable: true,
-      });
-    }
-    nextData.reactions = reactionsRecord;
-  }
-
-  return Object.keys(nextData).length > 0 ? nextData : null;
-};
 
 const COMMENT_KIND_LABELS: Record<CommentKind, string> = {
   answer: 'Answer',

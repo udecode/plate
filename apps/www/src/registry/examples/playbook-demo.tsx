@@ -147,7 +147,7 @@ function PlaybookWorkbench({
     plugins: [
       ...PLAYBOOK_PLUGINS,
       CommentsPlugin.configure({
-        initialState: { initialComments: preset.comments ?? null },
+        initialComments: preset.comments ?? null,
       }),
     ],
     userId: 'reviewer',

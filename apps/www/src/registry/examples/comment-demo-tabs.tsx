@@ -9,11 +9,11 @@ import {
 import { type EditorOptions, hasEdits, valueOf } from 'platejs';
 import {
   type CommentAnchors,
-  type CommentsPluginState,
   type SavedComments,
   commentsAnchors,
   commentsAttachment,
   commentsGetSnapshot,
+  commentsGetThreads,
   commentsSubscribeAnchors,
   commentsSubscribeAttachments,
   commentsSubscribeSnapshot,
@@ -51,11 +51,7 @@ import { ListKit } from '@/registry/components/editor/list';
 import { Toolbar } from '@/registry/components/editor/toolbar';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
 
-import {
-  commentUsers,
-  createCommentSnapshot,
-  createMemoryCommentStore,
-} from './values/comment-value';
+import { commentUsers, createCommentSnapshot } from './values/comment-value';
 
 export const DEMO_COLUMN =
   'px-3 sm:ps-[max(clamp(24px,12.5%,64px),calc(50%-350px))] sm:pe-[max(clamp(52px,12.5%,64px),calc(50%-350px))]';
@@ -92,10 +88,7 @@ export const formatCommentCounts = (
 export function useCommentDemoEditor(
   initialValue: EditorOptions['initialValue'],
   initialComments: SavedComments,
-  options?: {
-    deps?: React.DependencyList;
-    mutate?: CommentsPluginState['mutate'];
-  }
+  deps?: React.DependencyList
 ) {
   return useCreateEditor(
     {
@@ -103,16 +96,11 @@ export function useCommentDemoEditor(
       plugins: [
         ...commentDocumentKits,
         ...DiscussionKit,
-        CommentsPlugin.configure({
-          initialState: {
-            initialComments,
-            ...(options?.mutate ? { mutate: options.mutate } : {}),
-          },
-        }),
+        CommentsPlugin.configure({ initialComments }),
       ],
       userId: 'alice',
     },
-    options?.deps
+    deps
   );
 }
 
@@ -271,9 +259,9 @@ function SavedVersionPreview({
   toolbar: React.ReactNode;
   toolbarEnd: React.ReactNode;
 }) {
-  const editor = useCommentDemoEditor(snapshot.document, snapshot.comments, {
-    deps: [snapshot],
-  });
+  const editor = useCommentDemoEditor(snapshot.document, snapshot.comments, [
+    snapshot,
+  ]);
   return (
     <EditorRoot editor={editor} readOnly>
       <CommentDemoShell
@@ -325,13 +313,9 @@ export function CommentPersistenceTab() {
     kind: 'dirty' | 'reloaded' | 'saved';
     version: number;
   }>({ kind: 'saved', version: 1 });
-  const [store] = React.useState(() =>
-    createMemoryCommentStore(persistenceInitial.comments.threads)
-  );
-  const editor = useCommentDemoEditor(loaded.document, loaded.comments, {
-    deps: [loaded],
-    mutate: store.mutate,
-  });
+  const editor = useCommentDemoEditor(loaded.document, loaded.comments, [
+    loaded,
+  ]);
 
   const markDirty = React.useCallback(
     () => setStatus({ kind: 'dirty', version: saved.version }),
@@ -367,7 +351,7 @@ export function CommentPersistenceTab() {
           structuredClone({
             comments: {
               anchors: saved.commentAnchors,
-              threads: store.threads(),
+              threads: commentsGetThreads(editor),
             },
             document: saved.document,
             version: saved.version,
@@ -388,7 +372,7 @@ export function CommentPersistenceTab() {
             : structuredClone({
                 comments: {
                   anchors: saved.commentAnchors,
-                  threads: store.threads(),
+                  threads: commentsGetThreads(editor),
                 },
                 document: saved.document,
                 version: saved.version,

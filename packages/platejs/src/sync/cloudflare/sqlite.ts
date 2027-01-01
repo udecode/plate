@@ -1,13 +1,16 @@
-import { type Image, type Store, StoreError } from '../log';
+import { isUnwritten } from '../../kernel/log/store';
+import { type Image, labelOf, type RoomStore, StoreError } from '../log';
 import type { RoomStorage, SqlValue } from './durable-object';
 
 /** Sync log store backed by a Durable Object SQLite database with synchronous image reads. */
-export interface SqliteStore extends Store {
+export interface SqliteStore extends RoomStore {
   /** What it holds, at once. */
   read(): Image | null;
 }
 /** A cell can have 2 MB at most, and a page or a record can be larger. */
 const CELL = 1_500_000;
+/** The head begins with names, and they take less than this. */
+const LABEL = 65_536;
 type Kind = 'head' | 'part' | 'log' | 'history';
 
 const bytesIn = (value: SqlValue | undefined): Uint8Array => {
@@ -96,11 +99,33 @@ export function sqliteStore(storage: RoomStorage): SqliteStore {
       history: history && new TextDecoder().decode(history[1]),
     };
   }
-  return {
+  const schemaNow = (): string | null => {
+    const [row] = sql
+      .exec(
+        "SELECT substr(bytes, 1, ?) AS bytes FROM sync_room WHERE kind = 'head' AND id = 0 AND cell = 0",
+        LABEL
+      )
+      .toArray();
+    return row ? labelOf({ head: bytesIn(row.bytes) }).schema : null;
+  };
+  const store: SqliteStore = {
     read,
     load: () => Promise.resolve(read()),
+    // Nothing else runs in the object between the look and the write.
+    async swap(was, { parts, ...room }, schema) {
+      if (!isUnwritten(read(), was)) return false;
+      store.write({ ...room, added: [...parts], isFresh: true, schema });
+      await store.saved();
+      return true;
+    },
     write({ isFresh, head, added = [], dropped = [], trimmed = 0, ...rest }) {
       if (lost) return;
+      if (rest.schema && !isFresh) {
+        const now = schemaNow();
+        if (now && now !== rest.schema) {
+          throw new StoreError('Another document is here now');
+        }
+      }
       const before = [first, next] as const;
       try {
         storage.transactionSync(() => {
@@ -133,4 +158,5 @@ export function sqliteStore(storage: RoomStorage): SqliteStore {
     saved: () => (lost ? Promise.reject(lost) : Promise.resolve()),
     close: () => (lost ? Promise.reject(lost) : Promise.resolve()),
   };
+  return store;
 }

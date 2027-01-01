@@ -12,9 +12,9 @@ import {
   proposalScopeFacet,
   provide,
   type Reader,
-  type TextNode,
 } from '../core';
 import { SUGGESTED } from '../core/ai-ports';
+import { addNode } from '../core/rewrite';
 import {
   createRegexMaskFn,
   isSafeObjectKey,
@@ -127,23 +127,6 @@ function buildRecordSetMap(
   return setMap;
 }
 
-function hasSameTextMarks(left: TextNode, right: TextNode): boolean {
-  const leftKeys = Object.keys(left);
-  const rightKeys = Object.keys(right);
-  if (leftKeys.length !== rightKeys.length) return false;
-  for (const key of leftKeys) {
-    if (key === 'text') continue;
-    if (!Object.hasOwn(right, key)) return false;
-    if (
-      (left as Readonly<Record<string, unknown>>)[key] !==
-      (right as Readonly<Record<string, unknown>>)[key]
-    ) {
-      return false;
-    }
-  }
-  return true;
-}
-
 function pruneElementChildrenRecursive(
   node: NodeJSON,
   path: readonly number[],
@@ -185,22 +168,7 @@ function pruneElementChildrenRecursive(
   if (!pruned) return node;
 
   const mergedChildren: NodeJSON[] = [];
-  for (const child of kept) {
-    const prev = mergedChildren.at(-1);
-    if (
-      prev &&
-      isTextNode(prev) &&
-      isTextNode(child) &&
-      hasSameTextMarks(prev, child)
-    ) {
-      mergedChildren[mergedChildren.length - 1] = {
-        ...prev,
-        text: prev.text + child.text,
-      };
-    } else {
-      mergedChildren.push(child);
-    }
-  }
+  for (const child of kept) addNode(mergedChildren, child);
   return { ...node, children: mergedChildren };
 }
 

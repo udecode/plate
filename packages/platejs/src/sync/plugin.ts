@@ -119,5 +119,9 @@ export const SyncPlugin =
       provide(viewFacet, selections),
       provide(contributionFacet, { id: 'sync.presence', value: pensOf }),
       provide(contributionFacet, { id: 'sync.events', value: onEvent }),
+      provide(contributionFacet, {
+        id: 'sync.order',
+        value: (editor: Editor) => linkOf(editor)?.order,
+      }),
     ],
   });

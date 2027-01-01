@@ -92,7 +92,7 @@ export const announceCommentThreadAction = (
     action: {
       label: 'Undo',
       onClick: () => {
-        void commentsReopen(editor, threadId, { history: 'skip' });
+        void commentsReopen(editor, threadId);
       },
     },
   });

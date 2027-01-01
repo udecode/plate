@@ -11,6 +11,7 @@ import {
 } from '../core';
 import { SUGGESTED } from '../core/ai-ports';
 import { sameJson } from '../core/json';
+import { recall } from '../core/recall';
 import type { EditorLens } from '../lens';
 import { type LensImage, lensImageOf, rootImageOf } from '../lens/image';
 import { placedAt } from '../lens/moves';
@@ -389,9 +390,7 @@ const projections =
   new WeakMap<EditorState, Projection>();
 /** The document with all suggestions, worked out once for each state. */
 export function projectAll(ledger: Ledger, state: EditorState): Projection {
-  const known = projections.get(state) ?? ledger.project({ kind: 'proposed' });
-  projections.set(state, known);
-  return known;
+  return recall(projections, state, () => ledger.project({ kind: 'proposed' }));
 }
 /** The suggestions that wait, with how often each was added to. */
 export function pendingIn(ledger: Ledger): ReadonlyMap<string, number> {

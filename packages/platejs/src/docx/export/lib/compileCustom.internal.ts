@@ -29,6 +29,7 @@ import {
   resolveElementListStyle,
   type ResolvedDocxImage,
 } from '../../internal/docxCodec';
+import { paraIdsOf } from '../../internal/docxComments';
 import type { NumberedListItem } from '../../internal/numbering';
 import type { DocxComment, DocxDiagnostic } from '../../internal/types';
 import { defined, isRecord } from '../../internal/units';
@@ -1124,6 +1125,7 @@ export const compileDocxComments = async (params: {
     return false;
   };
   const out: DocxCommentEntry[] = [];
+  const paraIdOf = paraIdsOf(comments);
   for (const c of comments) {
     const id = commentNumericId.get(c.id);
     if (id === undefined) continue;
@@ -1139,7 +1141,7 @@ export const compileDocxComments = async (params: {
           : [{ children: [], kind: 'paragraph' }],
       comment: c,
       id,
-      paragraphId: id.toString(16).padStart(8, '0').toUpperCase(),
+      paragraphId: paraIdOf(c),
       ...(parentId !== undefined ? { parentId } : {}),
     });
   }

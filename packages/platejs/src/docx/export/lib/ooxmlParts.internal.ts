@@ -14,6 +14,8 @@ import {
   type ResolvedDocxSection,
   writeSectionProperties,
 } from '../../internal/pageLayout';
+import type { DocxComment } from '../../internal/types';
+import { LIKE } from '../../internal/wordStyles';
 import {
   el,
   escapeXml,
@@ -371,6 +373,68 @@ const stampLastParaId = (
   return res;
 };
 
+const LIKE_EMOJI = '👍';
+/** For a reaction that Word keeps without showing it. */
+const OTHER_REACTION = '2';
+/** Names the emojis of a user among extensions. Their markup is public, but Microsoft has not said what it calls them. */
+const EMOJIS_URI = '{6B0C2B5E-3E0D-4C77-9F2A-5D1E6A94C0B7}';
+/** The reactions to a comment as [MS-OREACTXML] has them. Each user has one entry, and Word itself knows only a Like. */
+const buildReactionsXml = (
+  reactions: NonNullable<DocxComment['reactions']>
+): XmlRaw => {
+  const byUser = Map.groupBy(reactions, ({ author, userId, userProvider }) =>
+    JSON.stringify([userProvider || 'None', userId || author?.name])
+  );
+  const infos = [...byUser.values()].map((own) => {
+    const [{ author, createdAt: at, userId, userProvider }] = own;
+    const id = userId || author?.name || 'Unknown';
+    const isLike = own.some(({ emoji }) => emoji === LIKE_EMOJI);
+    const details = own.map(({ createdAt, emoji }) =>
+      el('rd:reactionDetail', { dateUtc: toIsoUtc(createdAt), reaction: emoji })
+    );
+    const xml = el('cr:reactionInfo', { dateUtc: toIsoUtc(at) }, [
+      el('cr:user', {
+        userId: id,
+        userName: author?.name || id,
+        userProvider: userProvider || 'None',
+      }),
+      isLike && own.length === 1
+        ? null
+        : el('cr:extLst', undefined, [
+            el('oel:ext', { uri: EMOJIS_URI, 'xmlns:oel': NS.oel }, [
+              el('rd:reactionDetails', { 'xmlns:rd': NS.rd }, details),
+            ]),
+          ]),
+    ]);
+    return { isLike, xml };
+  });
+  const kinds = Map.groupBy(infos, ({ isLike }) =>
+    isLike ? LIKE : OTHER_REACTION
+  );
+  return el('w16cex:extLst', undefined, [
+    el(
+      'w16:ext',
+      {
+        'w16:uri': '{CE6994B0-6A32-4C9F-8C6B-6E91EDA988CE}',
+        'xmlns:w16': NS.w16,
+      },
+      [
+        el(
+          'cr:reactions',
+          { 'xmlns:cr': NS.cr },
+          [...kinds].map(([reactionType, all]) =>
+            el(
+              'cr:reaction',
+              { reactionType },
+              all.map(({ xml }) => xml)
+            )
+          )
+        ),
+      ]
+    ),
+  ]);
+};
+
 export const buildCommentsAndPeopleParts = (
   ctx: OoxmlBuildContext,
   compiled: CompiledDocxDocument
@@ -512,38 +576,7 @@ export const buildCommentsAndPeopleParts = (
               'w16cex:durableId': durableId,
             },
             comment.reactions?.length
-              ? [
-                  el('w16cex:extLst', undefined, [
-                    el(
-                      'w16cex:ext',
-                      {
-                        uri: 'http://schemas.microsoft.com/office/word/2020/wordml/cex/reactions',
-                      },
-                      [
-                        el(
-                          'w16cex:reactions',
-                          undefined,
-                          comment.reactions.map((r) => {
-                            const rDate = toIsoUtc(r.createdAt);
-                            return el('w16cex:reaction', {
-                              ...(r.author?.name
-                                ? { 'w16cex:author': r.author.name }
-                                : {}),
-                              ...(rDate ? { 'w16cex:dateUtc': rDate } : {}),
-                              'w16cex:emoji': r.emoji,
-                              ...(r.author?.initials
-                                ? { 'w16cex:initials': r.author.initials }
-                                : {}),
-                              ...(r.userId
-                                ? { 'w16cex:userId': r.userId }
-                                : {}),
-                            });
-                          })
-                        ),
-                      ]
-                    ),
-                  ]),
-                ]
+              ? [buildReactionsXml(comment.reactions)]
               : undefined
           );
         })

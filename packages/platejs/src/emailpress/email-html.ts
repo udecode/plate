@@ -1,5 +1,14 @@
 import { isPlainRecord } from '../internal/engine-kit';
-import { pruneForAudience } from './audience';
+import {
+  type BlockContext,
+  bentoOf,
+  childrenOf,
+  ctaOf,
+  documentFor,
+  imageOf,
+  listAt,
+  paywallOf,
+} from './email-blocks';
 import {
   renderInlineHtml,
   getHeadingLevel,
@@ -8,27 +17,21 @@ import {
   getBentoRadiusPx,
   computeColumnWidthsPx,
   renderEmailButtonHtml,
-  extractInlinePlainText,
   derivePreheader,
   renderRspamdSafePreheaderHtml,
   extractNodePlainText,
+  codeTextOf,
 } from './email-content';
 import {
   type EmailPressJsonNode,
   type EmailPressWarning,
-  isBentoCardStyle,
   sanitizeCssColor,
   escapeHtml,
   sanitizeEmailUrl,
-  formatUnknownUrlSnippet,
   MIN_COLUMN_WIDTH_PX,
   type EmailPressDocument,
   type RenderStaticEmailHtmlOptions,
   type CompiledEmailHtmlResult,
-  DEFAULT_TIER_ORDER,
-  type PruneForAudienceResult,
-  hasUnprojectedAuthoredMarks,
-  EmailPressUnprojectedAuthoredError,
   EMAILPRESS_DEFAULT_CONTAINER_WIDTH_PX,
   EMAILPRESS_DEFAULT_GUTTER_PX,
   sanitizeEmailHeader,
@@ -37,21 +40,33 @@ import {
   type CompiledEmailHeaders,
   utf8ByteLength,
   GMAIL_CLIP_LIMIT_BYTES,
+  type BentoCardStyle,
 } from './email-model';
 
-function renderEmailBlocks(
-  nodes: readonly EmailPressJsonNode[],
-  ctx: Readonly<{
-    accentColor: string;
-    allowHttpUrls: boolean;
-    allowedLinkHosts?: readonly string[];
-    allowedMediaHosts?: readonly string[];
+type EmailContext = BlockContext &
+  Readonly<{
     availableWidthPx: number;
     gutterPx: number;
     insideMsoConditional: boolean;
     textColor: string;
-    warnings: EmailPressWarning[];
-  }>
+  }>;
+
+const alignOf = ({ align }: EmailPressJsonNode): string =>
+  align === 'center' || align === 'right' || align === 'left'
+    ? `text-align:${align};`
+    : '';
+const badgeOf = (
+  bento: BentoCardStyle | undefined,
+  surface: ReturnType<typeof getBentoSurfaceTokens>
+): string => {
+  if (!bento?.badge) return '';
+  const isTinted = bento.surface === 'accent' || bento.surface === 'dark';
+  return `<div style="margin:0 0 8px 0;"><span${isTinted ? '' : ' class="ep-badge-neutral"'} style="display:inline-block;background-color:${surface.badgeBg};color:${surface.badgeColor};font-size:11px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;padding:3px 8px;border-radius:999px;">${escapeHtml(bento.badge)}</span></div>`;
+};
+
+function renderEmailBlocks(
+  nodes: readonly EmailPressJsonNode[],
+  ctx: EmailContext
 ): string {
   const parts: string[] = [];
   let i = 0;
@@ -63,66 +78,28 @@ function renderEmailBlocks(
       continue;
     }
     const type = typeof node.type === 'string' ? node.type : '';
-    const children = Array.isArray(node.children)
-      ? (node.children as readonly EmailPressJsonNode[])
-      : [];
+    const children = childrenOf(node);
 
     // Group contiguous Plate v2 list paragraphs (`listType` / `listStyleType`) into real <ul>/<ol>.
-    const listType =
-      type === 'paragraph' || type === 'p'
-        ? typeof node.listType === 'string'
-          ? node.listType
-          : typeof node.listStyleType === 'string'
-            ? node.listStyleType
-            : ''
-        : '';
-    if (listType) {
-      const isOrdered = listType === 'numbered' || listType === 'decimal';
-      const isTask = listType === 'task' || listType === 'todo';
-      const listTag = isOrdered ? 'ol' : 'ul';
-      const items: string[] = [];
-      while (i < nodes.length) {
-        const cur = nodes[i];
-        if (!isPlainRecord(cur)) break;
-        const curType = typeof cur.type === 'string' ? cur.type : '';
-        const curList =
-          curType === 'paragraph' || curType === 'p'
-            ? typeof cur.listType === 'string'
-              ? cur.listType
-              : typeof cur.listStyleType === 'string'
-                ? cur.listStyleType
-                : ''
-            : '';
-        if (!curList) break;
-        const curOrdered = curList === 'numbered' || curList === 'decimal';
-        const curTask = curList === 'task' || curList === 'todo';
-        if (curOrdered !== isOrdered || curTask !== isTask) break;
+    const list = listAt(nodes, i);
+    if (list) {
+      const { items, kind } = list;
+      i += items.length;
+      const isTask = kind === 'task';
+      const listTag = kind === 'numbered' ? 'ol' : 'ul';
+      const itemsHtml = items.map((item) => {
         const indent =
-          typeof cur.indent === 'number' && cur.indent > 1
-            ? Math.min(6, Math.floor(cur.indent) - 1) * 18
+          typeof item.indent === 'number' && item.indent > 1
+            ? Math.min(6, Math.floor(item.indent) - 1) * 18
             : 0;
-        const checkboxPrefix = curTask
-          ? cur.checked
-            ? '&#9745; '
-            : '&#9744; '
-          : '';
-        const itemHtml = renderInlineHtml(
-          Array.isArray(cur.children) ? cur.children : [],
-          { ...ctx, mode: 'email' }
-        );
-        const itemStyle = curTask
-          ? `list-style-type:none;margin:0 0 6px ${indent}px;color:${ctx.textColor};font-size:15px;line-height:1.6;`
-          : `margin:0 0 6px ${indent}px;color:${ctx.textColor};font-size:15px;line-height:1.6;`;
-        items.push(
-          `<li class="ep-text" style="${itemStyle}">${checkboxPrefix}${itemHtml}</li>`
-        );
-        i += 1;
-      }
+        const checkbox = item.checked ? '&#9745; ' : '&#9744; ';
+        return `<li class="ep-text" style="${isTask ? 'list-style-type:none;' : ''}margin:0 0 6px ${indent}px;color:${ctx.textColor};font-size:15px;line-height:1.6;">${isTask ? checkbox : ''}${renderInlineHtml(childrenOf(item), ctx)}</li>`;
+      });
       const listStyle = isTask
         ? `margin:0 0 14px 0;padding-left:6px;list-style:none;color:${ctx.textColor};`
         : `margin:0 0 14px 0;padding-left:22px;color:${ctx.textColor};`;
       parts.push(
-        `<${listTag} style="${listStyle}">${items.join('')}</${listTag}>`
+        `<${listTag} style="${listStyle}">${itemsHtml.join('')}</${listTag}>`
       );
       continue;
     }
@@ -133,32 +110,18 @@ function renderEmailBlocks(
     if (headingLevel !== null) {
       const sizes = [28, 22, 18, 16, 15, 14];
       const fontSize = sizes[headingLevel - 1] ?? 16;
-      const align =
-        typeof node.align === 'string' &&
-        (node.align === 'center' ||
-          node.align === 'right' ||
-          node.align === 'left')
-          ? `text-align:${node.align};`
-          : '';
-      const inner = renderInlineHtml(children, { ...ctx, mode: 'email' });
+      const inner = renderInlineHtml(children, ctx);
       const headingMargin = headingLevel === 2 ? '36px 0 8px 0' : '0 0 12px 0';
       parts.push(
-        `<h${headingLevel} class="ep-heading" style="margin:${headingMargin};font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:${fontSize}px;font-weight:700;line-height:1.3;color:${ctx.textColor};${align}">${inner}</h${headingLevel}>`
+        `<h${headingLevel} class="ep-heading" style="margin:${headingMargin};font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:${fontSize}px;font-weight:700;line-height:1.3;color:${ctx.textColor};${alignOf(node)}">${inner}</h${headingLevel}>`
       );
       continue;
     }
 
     if (type === 'paragraph' || type === 'p') {
-      const align =
-        typeof node.align === 'string' &&
-        (node.align === 'center' ||
-          node.align === 'right' ||
-          node.align === 'left')
-          ? `text-align:${node.align};`
-          : '';
-      const inner = renderInlineHtml(children, { ...ctx, mode: 'email' });
+      const inner = renderInlineHtml(children, ctx);
       parts.push(
-        `<p class="ep-text" style="margin:0 0 14px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:${ctx.textColor};${align}">${inner || '&nbsp;'}</p>`
+        `<p class="ep-text" style="margin:0 0 14px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:${ctx.textColor};${alignOf(node)}">${inner || '&nbsp;'}</p>`
       );
       continue;
     }
@@ -182,9 +145,7 @@ function renderEmailBlocks(
     }
 
     if (type === 'callout') {
-      const bento = isBentoCardStyle(node.bentoCard)
-        ? node.bentoCard
-        : undefined;
+      const bento = bentoOf(node);
       const cardAccent =
         sanitizeCssColor(bento?.accentColor) ?? ctx.accentColor;
       const surface = getBentoSurfaceTokens(
@@ -195,13 +156,6 @@ function renderEmailBlocks(
       const bg = customBg ?? surface.bg;
       const pad = getBentoPaddingPx(bento?.padding);
       const radius = getBentoRadiusPx(bento?.radius);
-      const badgeClass =
-        bento?.surface === 'accent' || bento?.surface === 'dark'
-          ? ''
-          : ' class="ep-badge-neutral"';
-      const badgeHtml = bento?.badge
-        ? `<div style="margin:0 0 8px 0;"><span${badgeClass} style="display:inline-block;background-color:${surface.badgeBg};color:${surface.badgeColor};font-size:11px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;padding:3px 8px;border-radius:999px;">${escapeHtml(bento.badge)}</span></div>`
-        : '';
       const inner = renderEmailBlocks(children, {
         ...ctx,
         availableWidthPx: Math.max(160, ctx.availableWidthPx - pad * 2),
@@ -209,7 +163,7 @@ function renderEmailBlocks(
       });
       parts.push(
         `<table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" class="${surface.className}" bgcolor="${bg}" style="margin:14px 0;background-color:${bg};border:1px solid ${surface.border};border-radius:${radius}px;border-collapse:separate;">` +
-          `<tr><td style="padding:${pad}px;color:${surface.textColor};">${badgeHtml}${inner}</td></tr></table>`
+          `<tr><td style="padding:${pad}px;color:${surface.textColor};">${badgeOf(bento, surface)}${inner}</td></tr></table>`
       );
       continue;
     }
@@ -282,23 +236,8 @@ function renderEmailBlocks(
     }
 
     if (type === 'ctaButton') {
-      const label =
-        typeof node.label === 'string' && node.label.trim().length > 0
-          ? node.label.trim()
-          : 'Continue reading';
-      const safeUrl = sanitizeEmailUrl(node.url, {
-        allowHttp: ctx.allowHttpUrls,
-        allowMailto: true,
-        allowedHosts: ctx.allowedLinkHosts,
-      });
-      if (!safeUrl) {
-        ctx.warnings.push({
-          code: 'UNSAFE_URL_STRIPPED',
-          detail: `Stripped CTA button with disallowed URL: ${formatUnknownUrlSnippet(node.url)}`,
-          severity: 'warning',
-        });
-        continue;
-      }
+      const cta = ctaOf(node, ctx);
+      if (!cta) continue;
       const isSecondary =
         node.variant === 'secondary' || node.variant === 'outline';
       const bg =
@@ -311,39 +250,22 @@ function renderEmailBlocks(
         renderEmailButtonHtml({
           align: typeof node.align === 'string' ? node.align : 'center',
           backgroundColor: bg,
-          label,
           textColor: fg,
-          url: safeUrl,
+          ...cta,
         })
       );
       continue;
     }
 
     if (type === 'paywall' && node.locked) {
-      const heading =
-        typeof node.heading === 'string' && node.heading.trim().length > 0
-          ? node.heading.trim()
-          : 'Paid subscribers only';
-      const body =
-        typeof node.body === 'string' && node.body.trim().length > 0
-          ? node.body.trim()
-          : 'Upgrade your subscription to unlock the rest of this issue.';
-      const ctaLabel =
-        typeof node.ctaLabel === 'string' && node.ctaLabel.trim().length > 0
-          ? node.ctaLabel.trim()
-          : 'Upgrade subscription';
-      const safeUrl = sanitizeEmailUrl(node.ctaUrl, {
-        allowHttp: ctx.allowHttpUrls,
-        allowMailto: true,
-        allowedHosts: ctx.allowedLinkHosts,
-      });
-      const btnHtml = safeUrl
+      const { body, heading, label, url } = paywallOf(node, ctx);
+      const btnHtml = url
         ? renderEmailButtonHtml({
             align: 'center',
             backgroundColor: ctx.accentColor,
-            label: ctaLabel,
+            label,
             textColor: '#ffffff',
-            url: safeUrl,
+            url,
           })
         : '';
       parts.push(
@@ -358,24 +280,13 @@ function renderEmailBlocks(
     }
 
     if (type === 'image' || type === 'img') {
-      const safeSrc = sanitizeEmailUrl(node.url ?? node.src, {
-        allowHttp: ctx.allowHttpUrls,
-        allowMailto: false,
-        allowedHosts: ctx.allowedMediaHosts,
-      });
-      if (!safeSrc) {
-        ctx.warnings.push({
-          code: 'UNSAFE_URL_STRIPPED',
-          detail: `Blocked unsafe or data: image URL: ${formatUnknownUrlSnippet(node.url ?? node.src)}`,
-          severity: 'warning',
-        });
-        continue;
-      }
-      const alt = typeof node.alt === 'string' ? node.alt.trim() : '';
+      const image = imageOf(node, ctx);
+      if (!image) continue;
+      const { alt, url } = image;
       if (!alt) {
         ctx.warnings.push({
           code: 'IMAGE_MISSING_ALT',
-          detail: `Image ${safeSrc.slice(0, 80)} has empty alt text.`,
+          detail: `Image ${url.slice(0, 80)} has empty alt text.`,
           severity: 'warning',
         });
       }
@@ -388,24 +299,15 @@ function renderEmailBlocks(
         Math.max(48, rawWidth)
       );
       parts.push(
-        `<div style="margin:14px 0;"><img src="${escapeHtml(safeSrc)}" alt="${escapeHtml(alt)}" width="${clampedWidth}" style="display:block;width:100%;max-width:${clampedWidth}px;height:auto;border:0;border-radius:8px;" /></div>`
+        `<div style="margin:14px 0;"><img src="${escapeHtml(url)}" alt="${escapeHtml(alt)}" width="${clampedWidth}" style="display:block;width:100%;max-width:${clampedWidth}px;height:auto;border:0;border-radius:8px;" /></div>`
       );
       continue;
     }
 
     if (type === 'codeBlock' || type === 'code_block') {
-      const codeText = children
-        .map((child) =>
-          isPlainRecord(child) && Array.isArray(child.children)
-            ? extractInlinePlainText(child.children)
-            : isPlainRecord(child) && typeof child.text === 'string'
-              ? child.text
-              : ''
-        )
-        .join('\n');
       parts.push(
         `<table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" bgcolor="#0f172a" style="margin:14px 0;background-color:#0f172a;border-radius:8px;border-collapse:separate;">` +
-          `<tr><td style="padding:14px 16px;"><pre style="margin:0;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:13px;line-height:1.5;color:#f8fafc;white-space:pre-wrap;word-break:break-word;">${escapeHtml(codeText)}</pre></td></tr></table>`
+          `<tr><td style="padding:14px 16px;"><pre style="margin:0;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:13px;line-height:1.5;color:#f8fafc;white-space:pre-wrap;word-break:break-word;">${escapeHtml(codeTextOf(children))}</pre></td></tr></table>`
       );
       continue;
     }
@@ -414,28 +316,21 @@ function renderEmailBlocks(
       const rowsHtml = children
         .map((row) => {
           if (!isPlainRecord(row) || !Array.isArray(row.children)) return '';
-          const cellsHtml = (row.children as readonly EmailPressJsonNode[])
+          const cells = childrenOf(row);
+          const cellsHtml = cells
             .map((cell) => {
               if (!isPlainRecord(cell)) return '';
               const isHeader =
                 cell.type === 'tableHeaderCell' || cell.type === 'th';
               const tag = isHeader ? 'th' : 'td';
               const bg = isHeader ? '#f1f5f9' : '#ffffff';
-              const cellInner = renderEmailBlocks(
-                Array.isArray(cell.children)
-                  ? (cell.children as readonly EmailPressJsonNode[])
-                  : [],
-                {
-                  ...ctx,
-                  availableWidthPx: Math.max(
-                    120,
-                    Math.floor(
-                      ctx.availableWidthPx /
-                        Math.max(1, (row.children as readonly unknown[]).length)
-                    )
-                  ),
-                }
-              );
+              const cellInner = renderEmailBlocks(childrenOf(cell), {
+                ...ctx,
+                availableWidthPx: Math.max(
+                  120,
+                  Math.floor(ctx.availableWidthPx / cells.length)
+                ),
+              });
               return `<${tag} valign="top" bgcolor="${bg}" style="border:1px solid #e2e8f0;padding:8px 10px;text-align:left;background-color:${bg};">${cellInner}</${tag}>`;
             })
             .join('');
@@ -452,10 +347,7 @@ function renderEmailBlocks(
       const lis = children
         .map((li) => {
           if (!isPlainRecord(li) || !Array.isArray(li.children)) return '';
-          const inner = renderInlineHtml(li.children, {
-            ...ctx,
-            mode: 'email',
-          });
+          const inner = renderInlineHtml(li.children, ctx);
           return `<li class="ep-text" style="margin:0 0 6px 0;color:${ctx.textColor};font-size:15px;line-height:1.6;">${inner}</li>`;
         })
         .join('');
@@ -486,30 +378,17 @@ function renderEmailBlocks(
 function renderEmailColumnCard(
   col: EmailPressJsonNode,
   colWidthPx: number,
-  ctx: Readonly<{
-    accentColor: string;
-    allowHttpUrls: boolean;
-    allowedLinkHosts?: readonly string[];
-    allowedMediaHosts?: readonly string[];
-    availableWidthPx: number;
-    gutterPx: number;
-    insideMsoConditional: boolean;
-    textColor: string;
-    warnings: EmailPressWarning[];
-  }>,
+  ctx: EmailContext,
   insideMso: boolean
 ): string {
-  const children = Array.isArray(col.children)
-    ? (col.children as readonly EmailPressJsonNode[])
-    : [];
-  const bento = isBentoCardStyle(col.bentoCard) ? col.bentoCard : undefined;
+  const bento = bentoOf(col);
   const cardAccent = sanitizeCssColor(bento?.accentColor) ?? ctx.accentColor;
   const surface = getBentoSurfaceTokens(bento?.surface, cardAccent);
   const pad = bento ? getBentoPaddingPx(bento.padding) : 8;
   const radius = bento ? getBentoRadiusPx(bento.radius) : 0;
   const innerWidth = Math.max(MIN_COLUMN_WIDTH_PX, colWidthPx - pad * 2);
 
-  const innerHtml = renderEmailBlocks(children, {
+  const innerHtml = renderEmailBlocks(childrenOf(col), {
     ...ctx,
     availableWidthPx: innerWidth,
     insideMsoConditional: insideMso,
@@ -523,17 +402,9 @@ function renderEmailColumnCard(
     );
   }
 
-  const badgeClass =
-    bento.surface === 'accent' || bento.surface === 'dark'
-      ? ''
-      : ' class="ep-badge-neutral"';
-  const badgeHtml = bento.badge
-    ? `<div style="margin:0 0 8px 0;"><span${badgeClass} style="display:inline-block;background-color:${surface.badgeBg};color:${surface.badgeColor};font-size:11px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;padding:3px 8px;border-radius:999px;">${escapeHtml(bento.badge)}</span></div>`
-    : '';
-
   return (
     `<table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" class="${surface.className}" bgcolor="${surface.bg}" style="height:100%;background-color:${surface.bg};border:1px solid ${surface.border};border-radius:${radius}px;border-collapse:separate;">` +
-    `<tr><td style="padding:${pad}px;color:${surface.textColor};vertical-align:top;">${badgeHtml}${innerHtml}</td></tr></table>`
+    `<tr><td style="padding:${pad}px;color:${surface.textColor};vertical-align:top;">${badgeOf(bento, surface)}${innerHtml}</td></tr></table>`
   );
 }
 
@@ -547,33 +418,8 @@ export function renderStaticEmailHtml(
   document: EmailPressDocument,
   options: RenderStaticEmailHtmlOptions = {}
 ): CompiledEmailHtmlResult {
-  const tier = options.tier ?? 'public';
-  const tierOrder = options.tierOrder ?? DEFAULT_TIER_ORDER;
   const warnings: EmailPressWarning[] = [];
-
-  const pruned: PruneForAudienceResult = options.prePruned
-    ? (() => {
-        if (hasUnprojectedAuthoredMarks(document)) {
-          throw new EmailPressUnprojectedAuthoredError();
-        }
-        return {
-          document: { children: document.children },
-          stats: {
-            paywallTruncated: false,
-            strippedBlockCount: 0,
-            strippedChannelBlockCount: 0,
-            strippedFootnoteCount: 0,
-            strippedMalformedAudienceCount: 0,
-            strippedTierBlockCount: 0,
-          },
-        };
-      })()
-    : pruneForAudience(document, {
-        channel: 'email',
-        paywallBehavior: options.paywallBehavior ?? 'cta',
-        tier,
-        tierOrder,
-      });
+  const pruned = documentFor('email', document, options);
 
   const accentColor = sanitizeCssColor(options.accentColor) ?? '#2563eb';
   const allowHttpUrls = options.allowHttpUrls ?? true;

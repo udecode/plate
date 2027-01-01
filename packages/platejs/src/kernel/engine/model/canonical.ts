@@ -15,9 +15,7 @@ export class KernelRefusalError extends Error {
 export function refuse(code: string, detail = code): never {
   throw new KernelRefusalError(code, detail);
 }
-export function unbalanced(): never {
-  refuse('unbalanced');
-}
+export const unbalanced: () => never = () => refuse('unbalanced');
 
 export function copyJson<T>(value: T, above: unknown[] = []): T {
   if (value && typeof value === 'object') {
@@ -57,17 +55,18 @@ export function copyKeys<T extends object>(
   }
   return copy;
 }
-function write(value: unknown): string {
+/** JSON with its keys in order, so that equal values are equal text. A key without a value counts as none. */
+export function stableJson(value: unknown): string {
   if (!value || typeof value !== 'object') return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(write)}]`;
+  if (Array.isArray(value)) return `[${value.map(stableJson)}]`;
   const data = value as Record<string, unknown>;
   return `{${Object.keys(data)
     .filter((k) => data[k] !== undefined)
     .sort()
-    .map((k) => `${write(k)}:${write(data[k])}`)}}`;
+    .map((k) => `${stableJson(k)}:${stableJson(data[k])}`)}}`;
 }
 export const canonicalStringify = (value: unknown): string =>
-  write(copyJson(value));
+  stableJson(copyJson(value));
 export const sameJson = (a: unknown, b: unknown): boolean =>
   canonicalStringify(a) === canonicalStringify(b);
 
@@ -118,5 +117,5 @@ export function validateSchemaContract(schema: Schema): () => string {
     return [r.id, r.type, r.fills ?? null, r.builtin ?? null, r.params ?? null];
   });
   const contract = copyJson({ marks, nodes, roots, rules: entries });
-  return () => `schema:v1:${fnv1a64Hex(write(contract))}`;
+  return () => `schema:v1:${fnv1a64Hex(stableJson(contract))}`;
 }

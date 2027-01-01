@@ -1,84 +1,72 @@
 import {
-  capabilityFacet,
+  commentFacet,
   contributionFacet,
+  dataTransferFormatFacet,
   decorationFacet,
   definePlugin,
   type Editor,
   editorOf,
   lifecycleFacet,
-  markSchema,
-  pluginStoreFacet,
   provide,
-  recordSetSchema,
+  transferFacet,
 } from '../../core';
-import { turnSlot } from './history';
-import {
-  COMMENT_ANCHORS_COLLECTION,
-  COMMENT_MARK,
-  COMMENT_MESSAGES_COLLECTION,
-  COMMENT_THREADS_COLLECTION,
-  getCommentsEditorRuntime,
-} from './runtime';
-import type { CommentsPluginOptions, CommentsPluginViewState } from './types';
+import { CUT_FORMAT } from './moves';
+import { COMMENTS, getCommentsEditorRuntime } from './runtime';
+import type { CommentsPluginOptions } from './types';
 
-/** Headless comments plugin providing anchored inline comment threads, records, and decorations. */
+/** Headless comments plugin that keeps threads in a store outside of the document and colors the text they are about. */
 export const CommentsPlugin =
   /*#__PURE__*/
   definePlugin<CommentsPluginOptions>({
-    key: COMMENT_MARK,
+    key: COMMENTS,
     build: () => [
-      ...markSchema(COMMENT_MARK, { holds: 'set' }),
-      ...recordSetSchema(
-        {
-          names: [
-            COMMENT_THREADS_COLLECTION,
-            COMMENT_ANCHORS_COLLECTION,
-            COMMENT_MESSAGES_COLLECTION,
-          ],
-        },
-        COMMENT_MARK
-      ),
-      provide(contributionFacet, {
-        id: 'comments.threads',
-        value: getCommentsEditorRuntime,
-      }),
+      provide(commentFacet, getCommentsEditorRuntime),
       provide(contributionFacet, {
         id: 'comments.active',
         value: (editor: Editor) => {
-          const rt = getCommentsEditorRuntime(editor);
+          const { activeIds, subscribe } = getCommentsEditorRuntime(editor);
           return {
-            activeIds: rt.activeIds,
-            subscribe: rt.subscribeActive,
+            activeIds,
+            subscribe: (listener: () => void) => subscribe('active', listener),
           };
         },
       }),
-      provide(pluginStoreFacet, {
-        key: COMMENT_MARK,
-        initial: (): CommentsPluginViewState => ({ activeIds: [] }),
-      }),
-      provide(capabilityFacet, turnSlot),
       provide(lifecycleFacet, {
-        mount: ({ editor }) => {
-          getCommentsEditorRuntime(editor);
-        },
+        mount: ({ editor }) => getCommentsEditorRuntime(editor).watch(),
         onCommit: ({ editor, receipt }) => {
           getCommentsEditorRuntime(editor).onCommit(receipt);
         },
       }),
+      provide(dataTransferFormatFacet, {
+        type: CUT_FORMAT,
+        encode: (_slice, state, operation) => {
+          const editor = editorOf(state);
+          const { moves } = getCommentsEditorRuntime(editor);
+          return moves.claim(editor, !operation || operation === 'copy');
+        },
+      }),
+      provide(transferFacet, {
+        onPaste: (slice, state, data) => {
+          const { moves } = getCommentsEditorRuntime(editorOf(state));
+          moves.expect(data?.get(CUT_FORMAT));
+          return slice;
+        },
+      }),
       provide(decorationFacet, {
-        pluginKey: COMMENT_MARK,
+        pluginKey: COMMENTS,
         ranges: (editor) => getCommentsEditorRuntime(editor).ranges.layer(),
         // None of these has a key: the thread under one is the annotation there, and a draft is none yet.
-        selections: (state) =>
-          getCommentsEditorRuntime(editorOf(state)).looks(),
+        selections: (state) => {
+          const editor = editorOf(state);
+          return getCommentsEditorRuntime(editor).looks(editor);
+        },
         observe: ({ editor, refresh }) => {
-          const rt = getCommentsEditorRuntime(editor);
-          const again = () => refresh([]);
-          const offHover = rt.subscribeHovered(again);
-          const offSnap = rt.subscribeSnapshot(again);
+          const { subscribe } = getCommentsEditorRuntime(editor);
+          const stops = (['hovered', 'snapshot'] as const).map((topic) =>
+            subscribe(topic, () => refresh([]))
+          );
           return () => {
-            offHover();
-            offSnap();
+            for (const stop of stops) stop();
           };
         },
       }),

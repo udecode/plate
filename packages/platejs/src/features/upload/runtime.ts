@@ -577,6 +577,16 @@ function startUploadForSlot(
     notifyFailure(rt, failure);
   };
 
+  const finish = (isPlaced: boolean, url: string) => {
+    if (isPlaced) {
+      removeTask();
+      return;
+    }
+    entry.completedUrl = url;
+    const error = new Error('Upload completion transaction was rejected');
+    fail({ code: 'completion-error', error, file, key, phase: 'result', url });
+  };
+
   let uploadPromise: Promise<string>;
   try {
     uploadPromise = Promise.resolve(
@@ -632,19 +642,7 @@ function startUploadForSlot(
             { ids: [entry.proposalId], kind: 'proposed' },
             (tx) => applyUploadCompletion(tx, key, replacement)
           );
-          if (res.status === 'refused' || !res.value) {
-            entry.completedUrl = safeUrl;
-            fail({
-              code: 'completion-error',
-              error: new Error('Upload completion transaction was rejected'),
-              file,
-              key,
-              phase: 'result',
-              url: safeUrl,
-            });
-            return;
-          }
-          removeTask();
+          finish(res.status !== 'refused' && res.value, safeUrl);
           return;
         }
         if (outcome === 'accepted') {
@@ -658,19 +656,7 @@ function startUploadForSlot(
             { kind: 'base' },
             (tx) => applyUploadCompletion(tx, key, replacement)
           );
-          if (res.status === 'refused' || !res.value) {
-            entry.completedUrl = safeUrl;
-            fail({
-              code: 'completion-error',
-              error: new Error('Upload completion transaction was rejected'),
-              file,
-              key,
-              phase: 'result',
-              url: safeUrl,
-            });
-            return;
-          }
-          removeTask();
+          finish(res.status !== 'refused' && res.value, safeUrl);
           return;
         }
       }
@@ -691,19 +677,7 @@ function startUploadForSlot(
         (tx) => applyUploadCompletion(tx, key, replacement),
         { save: false }
       );
-      if (res.status === 'refused' || !res.value) {
-        entry.completedUrl = safeUrl;
-        fail({
-          code: 'completion-error',
-          error: new Error('Upload completion transaction was rejected'),
-          file,
-          key,
-          phase: 'result',
-          url: safeUrl,
-        });
-        return;
-      }
-      removeTask();
+      finish(res.status !== 'refused' && res.value, safeUrl);
     })
     .catch((error: unknown) => {
       if (isStale()) return;

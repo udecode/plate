@@ -6,10 +6,7 @@ import {
   authoredChanges,
   AuthoredPlugin,
   type AuthoredQuery,
-  type AuthoredThread,
-  authoredThreads,
   type AuthoredView,
-  type ThreadQuery,
 } from '..';
 import type { Editor } from '../../core/editor';
 import { useEditorSelector, usePluginStore } from '../../react/selectors';
@@ -46,18 +43,3 @@ export function useAuthoredChange(id: string | null): AuthoredChange | null {
 /** The suggestion that the reader looks at. */
 export const useActiveAuthored = (): AuthoredChange | null =>
   useAuthoredChange(usePluginStore(AuthoredPlugin, 'activeId'));
-/** The comment threads, the oldest one first. */
-export function useAuthoredThreads({
-  changeId,
-  resolved,
-}: ThreadQuery = {}): readonly AuthoredThread[] {
-  const select = useCallback(
-    (editor: Editor) =>
-      authoredThreads(editor, {
-        ...(changeId !== undefined && { changeId }),
-        ...(resolved !== undefined && { resolved }),
-      }),
-    [changeId, resolved]
-  );
-  return useEditorSelector(select, { equalityFn: isSameList });
-}

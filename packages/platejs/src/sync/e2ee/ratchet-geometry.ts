@@ -89,12 +89,12 @@ export interface RatchetConflictResolution {
 
 /** Structural shape of a key epoch record consumed by ratchet algorithms. */
 export interface RatchetEpochLike {
-  readonly checkpointEnvelopeId?: string;
   readonly conflictResolutions?: readonly RatchetConflictResolution[];
   readonly createdAt?: number;
   readonly depth: number;
   readonly docId: string;
   readonly epochId: string;
+  readonly logDigest?: string;
   readonly membersHash: string;
   readonly ops: readonly EpochMembershipOp[];
   readonly parentEpochIds: readonly string[];
@@ -680,8 +680,8 @@ function epochSigningData(ep: RatchetEpochLike): Uint8Array<ArrayBuffer> {
   }
 
   f.push(
-    ep.checkpointEnvelopeId !== undefined ? '1' : '0',
-    ep.checkpointEnvelopeId ?? '',
+    ep.logDigest !== undefined ? '1' : '0',
+    ep.logDigest ?? '',
     ep.createdAt !== undefined ? '1' : '0',
     ep.createdAt !== undefined ? String(ep.createdAt) : ''
   );

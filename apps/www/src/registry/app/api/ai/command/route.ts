@@ -19,6 +19,7 @@ import { NextResponse } from 'next/server';
 import { createEditor, ParagraphPlugin } from 'platejs';
 import { createEditorAI } from 'platejs/ai';
 import { AuthoredPlugin } from 'platejs/authored';
+import { CommentsPlugin } from 'platejs/comments';
 import { InkPlugin } from 'platejs/ink';
 import { InkAIPlugin } from 'platejs/ink/ai';
 import { z } from 'zod';
@@ -504,7 +505,7 @@ export async function POST(req: NextRequest) {
       const schemaEditor = createEditor({
         plugins: [
           ParagraphPlugin,
-          ...(agentConfig.comments ? [AuthoredPlugin] : []),
+          ...(agentConfig.comments ? [AuthoredPlugin, CommentsPlugin] : []),
           ...(agentConfig.ink ? [InkPlugin, InkAIPlugin] : []),
         ],
       });

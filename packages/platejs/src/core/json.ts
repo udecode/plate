@@ -1,3 +1,5 @@
+export { stableJson } from '../kernel/model/query';
+
 /** Whether two JSON values have the same own string keys and the same content. */
 export function sameJson(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;

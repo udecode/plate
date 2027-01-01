@@ -30,22 +30,21 @@ React commits the component, and give them back when it unmounts or the editor
 is replaced.
 
 The replacement editor starts from the options you pass, so capture the old
-editor's document and comment anchors before you switch users. Thread rows come
-from your tables:
+editor's document and comments before you switch users:
 
 ```tsx
 import { useState } from "react";
 import { type DocumentJSON, type Plugin, valueOf } from "platejs";
 import {
-  type CommentAnchors,
-  type CommentThread,
   CommentsPlugin,
+  type SavedComments,
   commentsAnchors,
+  commentsGetThreads,
 } from "platejs/comments";
 import { useCreateEditor } from "platejs/react";
 
 type SavedDocument = {
-  commentAnchors: CommentAnchors;
+  comments: SavedComments;
   document: DocumentJSON;
 };
 
@@ -53,7 +52,6 @@ export function useSwitchableUserEditor(params: {
   plugins: readonly Plugin[];
   saved: SavedDocument;
   session: { user: { id: string } };
-  threads: readonly CommentThread[];
 }) {
   const [userId, setUserId] = useState(params.session.user.id);
   const [snapshot, setSnapshot] = useState(params.saved);
@@ -62,12 +60,7 @@ export function useSwitchableUserEditor(params: {
     plugins: [
       ...params.plugins,
       CommentsPlugin.configure({
-        initialState: {
-          initialComments: {
-            anchors: snapshot.commentAnchors,
-            threads: params.threads,
-          },
-        },
+        initialComments: snapshot.comments,
       }),
     ],
     userId,
@@ -75,7 +68,10 @@ export function useSwitchableUserEditor(params: {
 
   const switchUser = (nextUserId: string) => {
     setSnapshot({
-      commentAnchors: commentsAnchors(editor),
+      comments: {
+        anchors: commentsAnchors(editor),
+        threads: commentsGetThreads(editor),
+      },
       document: valueOf(editor),
     });
     setUserId(nextUserId);
@@ -85,10 +81,8 @@ export function useSwitchableUserEditor(params: {
 }
 ```
 
-A comment change still waiting on `mutate` at the switch reaches your tables
-but not the new editor, which shows it after the next load (or via `applyRemote`). A create's anchor is
-in `anchors()` while it waits, so the new editor keeps it as an orphan until its
-thread loads. The old editor closes its
+With a [comment store](/docs/comment#connect-a-server), make a new one for the
+next user instead, since a store reads and writes as one user. The old editor closes its
 sync room connection when React commits the new one, so the new editor joins the
 room cleanly without holding a duplicate lock.
 

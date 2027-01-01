@@ -2,7 +2,6 @@ import { createEditor, type NodeJSON, valueOf } from 'platejs';
 import {
   type CommentMessage,
   type CommentResolution,
-  type CommentsPluginState,
   type CommentThread,
   encodeCommentAnchor,
   type SavedComments,
@@ -45,12 +44,12 @@ const msg = (
   userId: string,
   createdAt: string,
   text: string,
-  data?: CommentMessage['data']
+  reactions?: CommentMessage['reactions']
 ): CommentMessage => ({
   body: createCommentValue(text),
   createdAt,
-  ...(data ? { data } : {}),
   id,
+  ...(reactions ? { reactions } : {}),
   userId,
 });
 
@@ -233,7 +232,10 @@ const commentThreads: CommentThread[] = [
         'bob',
         '2026-09-10T14:32:00.000Z',
         'Sales emails every annual account 30 days before renewal with a usage estimate.',
-        { reactions: { '👍': ['alice', 'charlie'], '🚀': ['charlie'] } }
+        [
+          { emoji: '👍', userIds: ['alice', 'charlie'] },
+          { emoji: '🚀', userIds: ['charlie'] },
+        ]
       ),
       msg(
         'renewal-follow-up',
@@ -416,17 +418,4 @@ export const createOverlapCommentSnapshot = () => {
   );
   const comments: SavedComments = { anchors, threads: overlapThreads };
   return { comments, document };
-};
-
-export const createMemoryCommentStore = (
-  initialThreads: readonly CommentThread[]
-) => {
-  const threads = new Map(initialThreads.map((item) => [item.id, item]));
-  const mutate: CommentsPluginState['mutate'] = (request) => {
-    const id = request.proposed?.id ?? request.previous?.id;
-    if (request.proposed) threads.set(request.proposed.id, request.proposed);
-    else if (id) threads.delete(id);
-    return { status: 'commit', thread: request.proposed };
-  };
-  return { mutate, threads: () => [...threads.values()] };
 };

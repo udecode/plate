@@ -760,7 +760,7 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
     publish(seat, verdict);
     if (made && onEdit) {
       if (store) {
-        store.saved().then(
+        authority.saved().then(
           () => onEdit(made.edit),
           () => {}
         );
@@ -831,7 +831,7 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
     if (onEdit) {
       if (store) {
         try {
-          await store.saved();
+          await authority.saved();
           onEdit(candidate.edit);
         } catch {
           // Store lost the write; onLost handles teardown.
@@ -1092,7 +1092,7 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
       flush();
     },
     rest: () => authority.rest(),
-    saved: () => store?.saved() ?? Promise.resolve(),
+    saved: () => authority.saved(),
     close,
   };
 }

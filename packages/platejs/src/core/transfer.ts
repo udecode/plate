@@ -4,6 +4,7 @@ import { facet } from './facet';
 import {
   dataTransferFormatFacet,
   gridFacet,
+  type TransferOut,
   type TransferRule,
   transferFacet,
 } from './facets';
@@ -194,7 +195,8 @@ export function parseSlice(reader: Reader, data: string): Slice | null {
 export function encodeSlice(
   reader: Reader,
   content: Slice,
-  remember = true
+  remember = true,
+  operation?: TransferOut
 ): ReadonlyMap<string, string> {
   const state = stateOf(reader);
   const slice = facet(state, transferFacet).reduce(
@@ -203,7 +205,7 @@ export function encodeSlice(
   );
   const data = new Map<string, string>();
   for (const { type, encode } of facet(state, dataTransferFormatFacet)) {
-    const text = data.has(type) ? null : encode?.(slice, state);
+    const text = data.has(type) ? null : encode?.(slice, state, operation);
     if (typeof text === 'string') data.set(type, text);
   }
   if (!data.has('text/plain')) data.set('text/plain', sliceText(state, slice));
@@ -284,7 +286,7 @@ export function decodeSlice(
   const out =
     slice &&
     facet(state, transferFacet).reduce(
-      (value, { onPaste }) => onPaste?.(value, state) ?? value,
+      (value, { onPaste }) => onPaste?.(value, state, data) ?? value,
       slice
     );
   if (out) SLICE_CLIPBOARD_META.set(out, { plain });

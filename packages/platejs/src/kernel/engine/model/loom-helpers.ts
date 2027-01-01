@@ -15,7 +15,7 @@ import type { Act, Token, Write } from './op';
 import type { NameFiller, Schema } from './schema';
 import type { Sorted } from './sorted';
 import { childAt, childBy } from './tree';
-import type { Span } from './weave';
+import type { Span, Weave } from './weave';
 
 export type ActOf<K extends Act['do']> = Extract<Act, { do: K }>;
 export type Range = readonly [from: Pos, to: Pos];
@@ -40,6 +40,18 @@ export interface Repair {
   owns(root: RootId, edits: readonly Edit[]): boolean;
   apply(root: RootId, edits: readonly Edit[]): void;
   readonly name: NameFiller;
+}
+/** What both moves and repairs need of the root that an edit is in. */
+export interface LoomHost {
+  readonly run: Run;
+  readonly root: RootId;
+  readonly schema: Schema;
+  readonly weave: Weave;
+  readonly dirty: Set<number>;
+  readonly moved: Set<number>;
+  readonly rewritten: Set<number>;
+  readonly cut: Set<number>;
+  isPast(stroke: Stroke): boolean;
 }
 export const MAX_PASSES = 32;
 export const WIDE = 64;

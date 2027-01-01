@@ -233,16 +233,28 @@ export interface TransferRule {
     state: EditorState
   ) => boolean;
   readonly onCopy?: (slice: Slice, state: EditorState) => Slice;
-  readonly onPaste?: (slice: Slice, state: EditorState) => Slice;
+  /** `data` is all that the clipboard or the drag had, by type. */
+  readonly onPaste?: (
+    slice: Slice,
+    state: EditorState,
+    data?: ReadonlyMap<string, string>
+  ) => Slice;
 }
 /** Changes or refuses content on its way out of a document or into one. */
 export const transferFacet =
   /*#__PURE__*/
   defineFacet<TransferRule>('transfer');
+/** What somebody does with content that leaves a document. */
+export type TransferOut = 'copy' | 'cut' | 'drag';
 /** One type of data on the clipboard and in a drag. */
 export interface DataTransferFormat {
   readonly type: string;
-  readonly encode?: (slice: Slice, state: EditorState) => string | null;
+  /** `operation` is undefined for code that encodes content without saying what it is for. */
+  readonly encode?: (
+    slice: Slice,
+    state: EditorState,
+    operation?: TransferOut
+  ) => string | null;
   readonly decode?: (
     data: string,
     state: EditorState,

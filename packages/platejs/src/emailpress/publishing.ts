@@ -1,27 +1,30 @@
 import { isPlainRecord } from '../internal/engine-kit';
-import { pruneForAudience } from './audience';
+import {
+  type BlockContext,
+  bentoOf,
+  childrenOf,
+  ctaOf,
+  documentFor,
+  imageOf,
+  listAt,
+  paywallOf,
+} from './email-blocks';
 import {
   renderInlineHtml,
   getHeadingLevel,
-  extractInlinePlainText,
   extractNodePlainText,
   derivePreheader,
+  codeTextOf,
 } from './email-content';
 import { renderStaticEmailHtml } from './email-html';
 import {
   type EmailPressJsonNode,
   type EmailPressWarning,
-  isBentoCardStyle,
   escapeHtml,
   sanitizeEmailUrl,
-  formatUnknownUrlSnippet,
   type EmailPressDocument,
   type CompileWebHtmlOptions,
   type CompiledWebHtmlResult,
-  DEFAULT_TIER_ORDER,
-  type PruneForAudienceResult,
-  hasUnprojectedAuthoredMarks,
-  EmailPressUnprojectedAuthoredError,
   sanitizeCssColor,
   sanitizeEmailHeader,
   utf8ByteLength,
@@ -31,18 +34,17 @@ import {
   escapeCdata,
   type CompileEmailPressIssueOptions,
   type CompiledEmailPressIssue,
+  type BentoCardStyle,
 } from './email-model';
+
+const badgeOf = (bento: BentoCardStyle | undefined): string =>
+  bento?.badge ? `<div class="ep-badge">${escapeHtml(bento.badge)}</div>` : '';
+const buttonOf = ({ label, url }: Readonly<{ label: string; url: string }>) =>
+  `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" class="ep-web-btn">${escapeHtml(label)}</a>`;
 
 function renderSemanticBlocks(
   nodes: readonly EmailPressJsonNode[],
-  ctx: Readonly<{
-    accentColor: string;
-    allowHttpUrls: boolean;
-    allowedLinkHosts?: readonly string[];
-    allowedMediaHosts?: readonly string[];
-    mode: 'rss' | 'web';
-    warnings: EmailPressWarning[];
-  }>
+  ctx: BlockContext
 ): string {
   const parts: string[] = [];
   let i = 0;
@@ -54,51 +56,22 @@ function renderSemanticBlocks(
       continue;
     }
     const type = typeof node.type === 'string' ? node.type : '';
-    const children = Array.isArray(node.children)
-      ? (node.children as readonly EmailPressJsonNode[])
-      : [];
+    const children = childrenOf(node);
 
-    const listType =
-      type === 'paragraph' || type === 'p'
-        ? typeof node.listType === 'string'
-          ? node.listType
-          : typeof node.listStyleType === 'string'
-            ? node.listStyleType
-            : ''
-        : '';
-    if (listType) {
-      const isOrdered = listType === 'numbered' || listType === 'decimal';
-      const isTask = listType === 'task' || listType === 'todo';
-      const tag = isOrdered ? 'ol' : 'ul';
-      const items: string[] = [];
-      while (i < nodes.length) {
-        const cur = nodes[i];
-        if (!isPlainRecord(cur)) break;
-        const curType = typeof cur.type === 'string' ? cur.type : '';
-        const curList =
-          curType === 'paragraph' || curType === 'p'
-            ? typeof cur.listType === 'string'
-              ? cur.listType
-              : typeof cur.listStyleType === 'string'
-                ? cur.listStyleType
-                : ''
-            : '';
-        if (!curList) break;
-        const curOrdered = curList === 'numbered' || curList === 'decimal';
-        const curTask = curList === 'task' || curList === 'todo';
-        if (curOrdered !== isOrdered || curTask !== isTask) {
-          break;
-        }
-        const prefix = curTask ? (cur.checked ? '&#9745; ' : '&#9744; ') : '';
-        items.push(
-          `<li>${prefix}${renderInlineHtml(Array.isArray(cur.children) ? cur.children : [], ctx)}</li>`
-        );
-        i += 1;
-      }
+    const list = listAt(nodes, i);
+    if (list) {
+      const { items, kind } = list;
+      i += items.length;
+      const isTask = kind === 'task';
+      const tag = kind === 'numbered' ? 'ol' : 'ul';
+      const itemsHtml = items.map((item) => {
+        const checkbox = item.checked ? '&#9745; ' : '&#9744; ';
+        return `<li>${isTask ? checkbox : ''}${renderInlineHtml(childrenOf(item), ctx)}</li>`;
+      });
       parts.push(
         isTask
-          ? `<${tag} style="list-style:none;padding-left:0;">${items.join('')}</${tag}>`
-          : `<${tag}>${items.join('')}</${tag}>`
+          ? `<${tag} style="list-style:none;padding-left:0;">${itemsHtml.join('')}</${tag}>`
+          : `<${tag}>${itemsHtml.join('')}</${tag}>`
       );
       continue;
     }
@@ -131,15 +104,10 @@ function renderSemanticBlocks(
     }
 
     if (type === 'callout') {
-      const bento = isBentoCardStyle(node.bentoCard)
-        ? node.bentoCard
-        : undefined;
+      const bento = bentoOf(node);
       const surface = bento?.surface ?? 'subtle';
-      const badgeHtml = bento?.badge
-        ? `<div class="ep-badge">${escapeHtml(bento.badge)}</div>`
-        : '';
       parts.push(
-        `<aside class="ep-web-card ep-web-card-${surface}">${badgeHtml}${renderSemanticBlocks(children, ctx)}</aside>`
+        `<aside class="ep-web-card ep-web-card-${surface}">${badgeOf(bento)}${renderSemanticBlocks(children, ctx)}</aside>`
       );
       continue;
     }
@@ -157,19 +125,11 @@ function renderSemanticBlocks(
             col.width > 0
               ? col.width
               : 1;
-          const bento = isBentoCardStyle(col.bentoCard)
-            ? col.bentoCard
-            : undefined;
+          const bento = bentoOf(col);
           const surfaceClass = bento
             ? ` ep-web-card ep-web-card-${bento.surface ?? 'default'}`
             : '';
-          const badgeHtml = bento?.badge
-            ? `<div class="ep-badge">${escapeHtml(bento.badge)}</div>`
-            : '';
-          const colChildren = Array.isArray(col.children)
-            ? (col.children as readonly EmailPressJsonNode[])
-            : [];
-          return `<div class="ep-web-col${surfaceClass}" style="flex:${w} 1 0%;">${badgeHtml}${renderSemanticBlocks(colChildren, ctx)}</div>`;
+          return `<div class="ep-web-col${surfaceClass}" style="flex:${w} 1 0%;">${badgeOf(bento)}${renderSemanticBlocks(childrenOf(col), ctx)}</div>`;
         })
         .join('');
       parts.push(`<div class="ep-web-bento">${colHtml}</div>`);
@@ -177,52 +137,19 @@ function renderSemanticBlocks(
     }
 
     if (type === 'ctaButton') {
-      const label =
-        typeof node.label === 'string' && node.label.trim().length > 0
-          ? node.label.trim()
-          : 'Continue reading';
-      const safeUrl = sanitizeEmailUrl(node.url, {
-        allowHttp: ctx.allowHttpUrls,
-        allowMailto: true,
-        allowedHosts: ctx.allowedLinkHosts,
-      });
-      if (!safeUrl) {
-        ctx.warnings.push({
-          code: 'UNSAFE_URL_STRIPPED',
-          detail: `Stripped CTA button with disallowed URL: ${formatUnknownUrlSnippet(node.url)}`,
-          severity: 'warning',
-        });
-        continue;
-      }
+      const cta = ctaOf(node, ctx);
+      if (!cta) continue;
       const align =
         node.align === 'left' || node.align === 'right' ? node.align : 'center';
       parts.push(
-        `<p class="ep-web-cta" style="text-align:${align};"><a href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer" class="ep-web-btn">${escapeHtml(label)}</a></p>`
+        `<p class="ep-web-cta" style="text-align:${align};">${buttonOf(cta)}</p>`
       );
       continue;
     }
 
     if (type === 'paywall' && node.locked) {
-      const heading =
-        typeof node.heading === 'string' && node.heading.trim().length > 0
-          ? node.heading.trim()
-          : 'Paid subscribers only';
-      const body =
-        typeof node.body === 'string' && node.body.trim().length > 0
-          ? node.body.trim()
-          : 'Upgrade your subscription to unlock the rest of this issue.';
-      const ctaLabel =
-        typeof node.ctaLabel === 'string' && node.ctaLabel.trim().length > 0
-          ? node.ctaLabel.trim()
-          : 'Upgrade subscription';
-      const safeUrl = sanitizeEmailUrl(node.ctaUrl, {
-        allowHttp: ctx.allowHttpUrls,
-        allowMailto: true,
-        allowedHosts: ctx.allowedLinkHosts,
-      });
-      const ctaHtml = safeUrl
-        ? `<a href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer" class="ep-web-btn">${escapeHtml(ctaLabel)}</a>`
-        : '';
+      const { body, heading, label, url } = paywallOf(node, ctx);
+      const ctaHtml = url ? buttonOf({ label, url }) : '';
       parts.push(
         `<section class="ep-web-paywall"><h3>${escapeHtml(heading)}</h3><p>${escapeHtml(body)}</p>${ctaHtml}</section>`
       );
@@ -230,37 +157,16 @@ function renderSemanticBlocks(
     }
 
     if (type === 'image' || type === 'img') {
-      const safeSrc = sanitizeEmailUrl(node.url ?? node.src, {
-        allowHttp: ctx.allowHttpUrls,
-        allowMailto: false,
-        allowedHosts: ctx.allowedMediaHosts,
-      });
-      if (!safeSrc) {
-        ctx.warnings.push({
-          code: 'UNSAFE_URL_STRIPPED',
-          detail: `Blocked unsafe or data: image URL: ${formatUnknownUrlSnippet(node.url ?? node.src)}`,
-          severity: 'warning',
-        });
-        continue;
-      }
-      const alt = typeof node.alt === 'string' ? node.alt.trim() : '';
+      const image = imageOf(node, ctx);
+      if (!image) continue;
       parts.push(
-        `<figure><img src="${escapeHtml(safeSrc)}" alt="${escapeHtml(alt)}" loading="lazy" /></figure>`
+        `<figure><img src="${escapeHtml(image.url)}" alt="${escapeHtml(image.alt)}" loading="lazy" /></figure>`
       );
       continue;
     }
 
     if (type === 'codeBlock' || type === 'code_block') {
-      const codeText = children
-        .map((child) =>
-          isPlainRecord(child) && Array.isArray(child.children)
-            ? extractInlinePlainText(child.children)
-            : isPlainRecord(child) && typeof child.text === 'string'
-              ? child.text
-              : ''
-        )
-        .join('\n');
-      parts.push(`<pre><code>${escapeHtml(codeText)}</code></pre>`);
+      parts.push(`<pre><code>${escapeHtml(codeTextOf(children))}</code></pre>`);
       continue;
     }
 
@@ -268,14 +174,14 @@ function renderSemanticBlocks(
       const rows = children
         .map((row) => {
           if (!isPlainRecord(row) || !Array.isArray(row.children)) return '';
-          const cells = (row.children as readonly EmailPressJsonNode[])
+          const cells = childrenOf(row)
             .map((cell) => {
               if (!isPlainRecord(cell)) return '';
               const tag =
                 cell.type === 'tableHeaderCell' || cell.type === 'th'
                   ? 'th'
                   : 'td';
-              return `<${tag}>${renderSemanticBlocks(Array.isArray(cell.children) ? (cell.children as readonly EmailPressJsonNode[]) : [], ctx)}</${tag}>`;
+              return `<${tag}>${renderSemanticBlocks(childrenOf(cell), ctx)}</${tag}>`;
             })
             .join('');
           return `<tr>${cells}</tr>`;
@@ -322,33 +228,8 @@ export function compileWebHtml(
   document: EmailPressDocument,
   options: CompileWebHtmlOptions = {}
 ): CompiledWebHtmlResult {
-  const tier = options.tier ?? 'public';
-  const tierOrder = options.tierOrder ?? DEFAULT_TIER_ORDER;
   const warnings: EmailPressWarning[] = [];
-
-  const pruned: PruneForAudienceResult = options.prePruned
-    ? (() => {
-        if (hasUnprojectedAuthoredMarks(document)) {
-          throw new EmailPressUnprojectedAuthoredError();
-        }
-        return {
-          document: { children: document.children },
-          stats: {
-            paywallTruncated: false,
-            strippedBlockCount: 0,
-            strippedChannelBlockCount: 0,
-            strippedFootnoteCount: 0,
-            strippedMalformedAudienceCount: 0,
-            strippedTierBlockCount: 0,
-          },
-        };
-      })()
-    : pruneForAudience(document, {
-        channel: 'web',
-        paywallBehavior: options.paywallBehavior ?? 'cta',
-        tier,
-        tierOrder,
-      });
+  const pruned = documentFor('web', document, options);
 
   const accentColor = sanitizeCssColor(options.accentColor) ?? '#2563eb';
   const allowHttpUrls = options.allowHttpUrls ?? true;
@@ -357,7 +238,6 @@ export function compileWebHtml(
     allowHttpUrls,
     allowedLinkHosts: options.allowedLinkHosts,
     allowedMediaHosts: options.allowedMediaHosts,
-    mode: 'web',
     warnings,
   });
 
@@ -426,33 +306,8 @@ export function compileRssHtml(
   document: EmailPressDocument,
   options: CompileRssHtmlOptions = {}
 ): CompiledRssHtmlResult {
-  const tier = options.tier ?? 'public';
-  const tierOrder = options.tierOrder ?? DEFAULT_TIER_ORDER;
   const warnings: EmailPressWarning[] = [];
-
-  const pruned: PruneForAudienceResult = options.prePruned
-    ? (() => {
-        if (hasUnprojectedAuthoredMarks(document)) {
-          throw new EmailPressUnprojectedAuthoredError();
-        }
-        return {
-          document: { children: document.children },
-          stats: {
-            paywallTruncated: false,
-            strippedBlockCount: 0,
-            strippedChannelBlockCount: 0,
-            strippedFootnoteCount: 0,
-            strippedMalformedAudienceCount: 0,
-            strippedTierBlockCount: 0,
-          },
-        };
-      })()
-    : pruneForAudience(document, {
-        channel: 'rss',
-        paywallBehavior: options.paywallBehavior ?? 'cta',
-        tier,
-        tierOrder,
-      });
+  const pruned = documentFor('rss', document, options);
 
   const allowHttpUrls = options.allowHttpUrls ?? true;
   const html = renderSemanticBlocks(pruned.document.children, {
@@ -460,7 +315,6 @@ export function compileRssHtml(
     allowHttpUrls,
     allowedLinkHosts: options.allowedLinkHosts,
     allowedMediaHosts: options.allowedMediaHosts,
-    mode: 'rss',
     warnings,
   });
   const text = extractNodePlainText(pruned.document.children, {

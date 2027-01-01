@@ -8,7 +8,7 @@ import {
 import type { Attrs } from './edit';
 import { mergeRanges } from './fit';
 import { must } from './loom-helpers';
-import type { Token, TokenRun } from './op';
+import { type Token, type TokenRun, addRun } from './op';
 import { type Entry, type Setting, Sorted } from './sorted';
 
 export interface Bracket {
@@ -279,12 +279,8 @@ export class Weave {
     while (pos < to) {
       const { value, start } = must(this.spans.at(pos));
       const end = Math.min(to, start + value.size);
-      const last = out.at(-1);
-      const at = value.at + pos - start;
       if (all || value.writer !== REPAIR) {
-        if (last && last[0] === value.writer && last[1] + last[2] === at) {
-          out[out.length - 1] = [last[0], last[1], last[2] + end - pos];
-        } else out.push([value.writer, at, end - pos]);
+        addRun(out, [value.writer, value.at + pos - start, end - pos]);
       }
       pos = end;
     }

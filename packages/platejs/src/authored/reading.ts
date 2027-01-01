@@ -20,6 +20,7 @@ import type {
   Transaction,
   UpdateMeta,
 } from '../core/types';
+import { shareVisit } from '../core/visits';
 import { userOf } from '../sync/writer';
 import { deskOf, makeId, originalOf, originals, proposalsOf } from './ledger';
 import { type Parts, partsIn, partsOf, type Projection } from './parts';
@@ -153,6 +154,9 @@ export const readerOf = (editor: Editor): Reader | undefined =>
   (isReading(editor) ? readers.get(originalOf(editor)) : undefined);
 /** Whether `authoredEditor` made an editor. */
 export const isReading = (editor: Editor): boolean => originals.has(editor);
+/** Which suggestions are in the text of an editor. */
+export const lensShown = (editor: Editor): Lens =>
+  (isReading(editor) && lensOf(authoredView(editor))) || { kind: 'base' };
 /** The suggestions in a projection that a view shows, with their places in it. */
 export function partsShown(editor: Editor): Reading['parts'] | null {
   const reading = readerOf(editor)?.read();
@@ -457,7 +461,7 @@ function createReader(
     meta?: UpdateMeta
   ): Result<T> => {
     const lens = lensOf(activeView());
-    if (lens && !meta?.tags?.includes('comments')) {
+    if (lens) {
       return run(idAt(rangeOf(read().state.selection)), lens, edit, meta);
     }
     const { state: before } = read();
@@ -551,6 +555,7 @@ function createReader(
     destroy: () => base.destroy(),
   };
   originals.set(editor, base);
+  shareVisit(own, session);
   return {
     editor,
     read,

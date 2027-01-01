@@ -1,6 +1,6 @@
 ---
 title: Cloudflare DO Collab
-description: Run hibernatable Cloudflare Durable Object collaboration rooms, zero-knowledge E2EE blind relays, workspace shape sync, Ink handwriting AI review loops, and realtime comment sync.
+description: Run hibernatable Cloudflare Durable Object collaboration rooms, zero-knowledge E2EE blind relays, workspace shape sync, Ink handwriting AI review loops, and comments in a live room.
 ---
 
 <ProSliceInfo name="collab-do" />
@@ -14,7 +14,7 @@ Builds on the MIT [`platejs/sync`](/docs/sync) client and server.
 - **Zero-knowledge E2EE blind relay:** Append-only encrypted envelope storage on `BlindRelayRoomHost` (`platejs/sync/server`) with causal BeeKEM `KeyEpochRecord` chain verification, cursor pagination, streaming byte caps, and hibernatable WebSocket fan-out without holding decryption keys.
 - **Workspace Shape partial sync:** Tenant-scoped multi-document partial sync with fail-closed `canReadDocument` filtering, signed cursors, and atomic SQLite batch commits.
 - **Ink handwriting review loop:** End-to-end pen markup and server-side vision LLM review that turns annotations into tracked suggestions.
-- **Realtime comment sync:** Fail-closed realtime comment synchronization across connected peers, paired with MIT floating discussion layout helpers (`@plate/floating-discussion`).
+- **Comments in a live room:** Comments from your own server show up for everybody in the room at once, and only people who may read them receive them. Comments written offline go out when the connection returns. Pairs with the MIT right-margin layout (`@plate/floating-discussion`).
 
 ## Install and deploy
 

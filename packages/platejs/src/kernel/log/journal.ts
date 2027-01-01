@@ -148,16 +148,21 @@ export class Journal {
     if (!store || this.lost) return;
     this.#opening = null;
     const log = [...(opening?.log ?? []), ...(batch.log ?? [])];
-    store.write(opening ? { ...opening, ...batch, log } : batch);
-    store.saved().then(undefined, (error: unknown) => {
+    const { schema } = this.identity;
+    const write = async () => {
+      store.write({ ...opening, ...batch, log, schema });
+      await store.saved();
+    };
+    write().then(undefined, (error: unknown) => {
       if (this.lost) return;
       this.lost = error instanceof StoreError ? error : new StoreError(error);
       this.#onLost?.(this.lost);
     });
   }
   /** Settles once everything so far is on disk, and rejects when some of it never gets there. */
-  saved(): Promise<void> {
-    return this.#store?.saved() ?? Promise.resolve();
+  async saved(): Promise<void> {
+    await this.#store?.saved();
+    if (this.lost) throw this.lost;
   }
   get isStored(): boolean {
     return this.#store !== undefined;
@@ -183,15 +188,10 @@ export class Journal {
     parts: readonly Part[],
     log: readonly Uint8Array[]
   ): Journal {
+    const { identity, names, shelf } = this;
     const from = { order: this.horizon, top: this.#top, edge: this.#edge };
-    const own = new Journal(
-      this.identity,
-      writer,
-      this.names,
-      this.shelf,
-      from,
-      { store: this.#store, onLost: this.#onLost, holds: false }
-    );
+    const options = { store: this.#store, onLost: this.#onLost, holds: false };
+    const own = new Journal(identity, writer, names, shelf, from, options);
     own.next = log.length;
     own.#opening = { isFresh: true, head: own.head, added: parts, log };
     return own;
@@ -245,14 +245,8 @@ export function openJournal(
   while (!step.done) step = pages.next();
   const { bytes, ids } = step.value;
   shelf.replace(ids);
-  const journal = new Journal(
-    identity,
-    '',
-    names,
-    shelf,
-    { order: start.base.order, top: bytes, edge: start },
-    options
-  );
+  const from = { order: start.base.order, top: bytes, edge: start };
+  const journal = new Journal(identity, '', names, shelf, from, options);
   journal.put({ isFresh: true, head: journal.head, added: shelf.take() });
   return journal;
 }

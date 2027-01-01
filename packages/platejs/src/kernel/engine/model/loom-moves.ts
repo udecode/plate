@@ -1,7 +1,6 @@
 import { type Part, birthOf, lineAt, recordOf, sourceOf } from './core';
 import {
   type Piece,
-  type RootId,
   addPieces,
   isClose,
   isOpen,
@@ -13,9 +12,9 @@ import {
   must,
   type ActOf,
   type Lead,
+  type LoomHost,
   type MoveName,
   type Range,
-  type Run,
   type Stroke,
   homeAt,
   isInline,
@@ -24,31 +23,20 @@ import {
   reads,
 } from './loom-helpers';
 import { type Gap, type Lost, type Token, partsOf, refuseOp } from './op';
-import type { Schema } from './schema';
 import type { ElementJSON } from './tree';
 import {
   type Bracket,
   type Place,
   type Span,
-  type Weave,
   NONE,
   SETTLED,
   span as spanOf,
 } from './weave';
 
-export interface LoomMoveHost {
-  readonly run: Run;
-  readonly root: RootId;
-  readonly schema: Schema;
-  readonly weave: Weave;
-  readonly dirty: Set<number>;
-  readonly moved: Set<number>;
-  readonly rewritten: Set<number>;
-  readonly cut: Set<number>;
+export interface LoomMoveHost extends LoomHost {
   isMade(span: Span): boolean;
   isUnseen(span: Span): boolean;
   isForeign(bracket: Bracket): boolean;
-  isPast(stroke: Stroke): boolean;
   nextTo(rank: number, step: -1 | 1): Stroke | null;
   strokes(span: Span, step?: -1 | 1): Generator<Stroke>;
   slot(gap: ActOf<'move'>['gap'], lead: Lead): number | null;

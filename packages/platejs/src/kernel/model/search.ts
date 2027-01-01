@@ -1,1 +1,1 @@
-export { firstNot, isMidSurrogatePair } from './types';
+export { firstNot, isMidSurrogatePair, mergeRanges } from './types';

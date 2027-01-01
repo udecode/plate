@@ -22,7 +22,7 @@ Discussion is copied UI that opens a block's comments and authored changes in on
 | Copied `suggestion` item | Configure `AuthoredReactPlugin`'s content attributes and compose `SuggestionKit` |
 | Copied `discussion` item | Join authored changes to optional comment threads, then render block triggers, cards, and Floating Discussion |
 
-The application stores thread rows in its own tables, saves `api.anchors()` with each document revision, supplies author profiles through `UserDirectoryProvider`, and authorizes durable writes through `initialState.mutate`. Review marks stay on the document's nodes and review records in its envelope. Comment threads contain semantic targets; current placement comes from `attachment(id)` and may refer to a stable authored change ID and member incarnations.
+The application keeps comments in a `CommentStore` that decides who may read and write, or saves them with each document revision, and supplies author profiles through `UserDirectoryProvider`. Review marks stay on the document's nodes and review records in its envelope. Comment threads contain semantic targets; current placement comes from `attachment(id)` and may refer to a stable authored change ID and member incarnations.
 
 ## Kit usage
 
@@ -78,7 +78,7 @@ export function DiscussionEditor({
       ...EditorKit,
       ...DiscussionKit,
       CommentsPlugin.configure({
-        initialState: { initialComments: { anchors, threads } },
+        initialComments: { anchors, threads },
       }),
     ],
     initialValue,
@@ -113,8 +113,7 @@ Discussion groups unresolved records by block and sorts each block chronological
 - threads whose target is a change appear inside the review card holding it;
 - resolving a thread removes its comment decoration;
 - accepting or rejecting a card hides it and its replies;
-- document undo reverses an accept or reject decision without changing messages or thread resolution;
-- resolving or reopening a thread stays outside document undo.
+- document undo reverses an accept or reject decision and never changes a conversation.
 
 `useAuthoredChanges({ at: blockKey })` supplies each block's review cards. Under a preview they are the cards of the content the block shows, as [Suggestions](/docs/suggestion) describes. A card's body reads the changes and parts it shows with `read.groupDetails(card.id, { limit })`, rereads them after each document change, and turns the parts into lines. Discussion derives dates, labels, ranges, and card text in copied registry code, then joins change-targeted threads from Comments.
 
@@ -141,7 +140,7 @@ While the text the popover points at is scrolled out of the editor's visible par
 
 When comment ranges overlap, clicking the shared text opens every thread at that point in source order. The selected group survives edits and source reordering until another activation or thread removal changes it. Clicking unmarked editor content clears the active review. In Safari with an input method such as WeType, a tap gets no click of its own, so its press opens or clears the records instead. A drag clears the active review when the comment or change under the pointer changes from the one where the drag started, or when the pointer leaves the editor.
 
-When `attachment(id)` reports `unavailable`, Discussion removes its inline decoration and block count. It does not remember the previous block or move the thread to nearby text. **All comments** keeps the conversation and original excerpt reachable independently of block placement. Live-session undo can restore exact mapped coverage without rewinding the conversation.
+When `commentsAttachment(editor, id)` reports anything but `attached`, Discussion removes its inline decoration and block count. It does not remember the previous block or move the thread to nearby text. **All comments** keeps the conversation and original excerpt reachable independently of block placement. Undo can bring the text and its highlight back without rewinding the conversation.
 
 Resolved conversations also leave Floating Discussion and remain available through the **Resolved** filter in **All comments**. The dialog belongs to `comment-toolbar-button`; it works with Comments alone and locates authored-change targets only when Authored is installed in that editor view.
 
@@ -184,7 +183,7 @@ Add Discussion only when the product needs cards, replies, authors, dates, or po
 
 Pass each fresh editor an `initialComments` whose anchors were saved with its document value. Use `CommentsPlugin` for a read-only React editor and `CommentsPlugin` with copied static comment styling for `EditorStatic`. Each editor binds its own attachments and suggestion view state; local undo starts empty.
 
-Save `commentsAnchors(editor)` alongside `valueOf(editor)` under the same revision, and keep thread rows in your tables. Observe conversation data through `subscribeThreads` and placement through `subscribeAttachments`. See [Comments](/docs/comment#save-and-load) for loading, saving, load issues, orphan anchors, autosave, remote sync, historical target joins, and awaited actions, and [Suggestions](/docs/suggestion) for modes and authored decisions.
+Save `commentsAnchors(editor)` alongside `valueOf(editor)` and `commentsGetThreads(editor)` under the same revision, or give Comments a `store`. Observe conversation data through `commentsSubscribeThreads` and placement through `commentsSubscribeAttachments`. See [Comments](/docs/comment#save-and-load) for loading, saving, load issues, autosave, servers, historical target joins, and awaited actions, and [Suggestions](/docs/suggestion) for modes and authored decisions.
 
 ## API Reference
 
@@ -198,4 +197,4 @@ For custom composition, mount every entry of `DiscussionSlots` alongside `Commen
 
 ## Pro and Business
 
-Plate Pro ships [`@plate-pro/collab-do`](/docs/pro/slices/collab-do) for wide-screen margin comment and authored-suggestion columns (`expanded`, `minimal`, and `hidden` density modes, Paged and Pageless zoom geometry, and a `platejs/sync` realtime comment bridge), plus the `Plate Space` and `Paper` flagship templates. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) (`policy.comments` quote redaction, internal-only visibility isolation, `actorId` spoofing refusal, and hash-chained WORM comment audits) verified by `plate verify` CI. See [Pricing](/pricing).
+Plate Pro ships [`@plate-pro/collab-do`](/docs/pro/slices/collab-do) for wide-screen margin comment and authored-suggestion columns (`expanded`, `minimal`, and `hidden` density modes, Paged and Pageless zoom geometry, and comments in a live `platejs/sync` room), plus the `Plate Space` and `Paper` flagship templates. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) (`policy.comments` quote redaction, internal-only visibility isolation, `actorId` spoofing refusal, and hash-chained WORM comment audits) verified by `plate verify` CI. See [Pricing](/pricing).

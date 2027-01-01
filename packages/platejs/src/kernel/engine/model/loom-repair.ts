@@ -12,7 +12,6 @@ import {
   type Open,
   type Piece,
   type Pos,
-  type RootId,
   CLOSE,
   endOf,
   frameAt,
@@ -29,12 +28,11 @@ import { type Ranges, mergeRanges, neededEdits } from './fit';
 import {
   must,
   Calm,
+  type LoomHost,
   MAX_PASSES,
   type Range,
   type Repair,
-  type Run,
   type Shown,
-  type Stroke,
   WIDE,
   type Window,
   hidesText,
@@ -44,7 +42,7 @@ import {
 import { Between, type Item, OUTSIDE, condensed, mend } from './mend';
 import { type Token, partsOf, refuseOp } from './op';
 import { type Names, hashOf } from './persistent';
-import { type Schema, RESERVED, named } from './schema';
+import { RESERVED, named } from './schema';
 import {
   type ElementJSON,
   type NodeJSON,
@@ -69,22 +67,14 @@ import {
   SETTLED,
 } from './weave';
 
-export interface LoomRepairHost {
-  readonly run: Run;
-  readonly root: RootId;
-  readonly schema: Schema;
+export interface LoomRepairHost extends LoomHost {
   readonly near: number;
   /** The root before the operation, and after its last step. */
   readonly first: Weave;
   readonly before: Weave;
-  readonly weave: Weave;
   readonly tree: Tree;
   made: Names<Home>;
-  readonly dirty: Set<number>;
-  readonly moved: Set<number>;
-  readonly rewritten: Set<number>;
   readonly removed: Range[];
-  readonly cut: Set<number>;
   unchecked: Ranges;
   disputed: boolean;
   unpaired: boolean;
@@ -99,7 +89,6 @@ export interface LoomRepairHost {
   isOwed(frame: Frame): boolean;
   unmake(rank: number): void;
   commit(): void;
-  isPast(stroke: Stroke): boolean;
   isKept(start: Pos): boolean;
   isRevived(start: Pos): boolean;
 }

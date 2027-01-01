@@ -33,6 +33,7 @@ import {
   type Transaction,
 } from '../core';
 import { sameJson } from '../core/json';
+import { recall } from '../core/recall';
 import { flat, shapeOf } from '../core/rewrite';
 import { bytesToHex } from '../internal/engine-kit';
 import {
@@ -1123,8 +1124,7 @@ export async function refreshAiBlock(
   if (!payload.allowed) return refused(payload.code);
 
   const session = sessionOf(editor);
-  const counts = turns.get(session) ?? new Map<string, number>();
-  turns.set(session, counts);
+  const counts = recall(turns, session, () => new Map());
   const turn = (counts.get(blockId) ?? 0) + 1;
   counts.set(blockId, turn);
   const { includedSectionIds, spotlitContext, spotlitPrompt, systemPreamble } =

@@ -1,7 +1,10 @@
 import type { Change, Doc, Json, Step } from '../core/types';
 import { userOf } from './writer';
 
-/** `comment` can answer, `suggest` can also propose edits, and `edit` can write into the document. */
+/**
+ * `suggest` can propose edits, and `edit` can write into the document. `comment` reads it like `read` does, and tells the
+ * app that this user may answer. Comments are not in the document, so their store decides about them.
+ */
 export type SyncAccess = 'read' | 'comment' | 'suggest' | 'edit';
 /** What a room lets one connection do. A host gives it out after it has checked who is there. */
 export interface SyncGrant {
@@ -24,11 +27,6 @@ export const isExpired = (
   now: number
 ): boolean => grant?.expiresAt !== undefined && grant.expiresAt <= now;
 
-/** The records next to the text that people without the right to edit write to: threads, and the comments in them. */
-export const THREADS = 'authored-threads';
-/** In the name of a comment, between its thread and its own id. */
-export const COMMENT = '/';
-
 type Props = Readonly<Record<string, Json>>;
 const listOf = (value: Json | undefined): readonly Json[] =>
   Array.isArray(value) ? value : [];
@@ -40,22 +38,6 @@ function isOwnSwitch(value: Json, actor: string): boolean {
   return listOf(ops).every(
     (id) => typeof id === 'string' && userOf(writer(id)) === actor
   );
-}
-/** Whether a user leaves alone what others wrote. Anybody can close a thread, open it again and answer. */
-function isOwn(
-  name: string,
-  before: Props | null,
-  after: Props | null,
-  actor: string
-): boolean {
-  if (!name.includes(COMMENT) && before && after) {
-    const [{ resolved: _, ...old }, { resolved, ...next }] = [before, after];
-    return (
-      JSON.stringify(old) === JSON.stringify(next) &&
-      (resolved === undefined || (resolved as Props).by === actor)
-    );
-  }
-  return [before, after].every((record) => !record || record.by === actor);
 }
 /** Whether a change writes to one set of records only, and each of them as `check` lets it. */
 function writesOnly(
@@ -76,11 +58,6 @@ function writesOnly(
     check(id, before.get(id) ?? null, value)
   );
 }
-/** Whether a change writes to threads only, and there only what this user may. */
-const isDiscussion = (change: Change, actor: string): boolean =>
-  writesOnly(THREADS, change, (name, before, after) =>
-    isOwn(name, before, after, actor)
-  );
 /**
  * Whether a change only records, in this user's name, which ink of the document was dealt with. Ink comes open again
  * when its suggestions are rejected, so the next one to deal with it replaces the record of the last one.
@@ -121,9 +98,8 @@ export function isAllowed(
     return true;
   }
   return (
-    isDiscussion(change, actor) ||
-    (access === 'suggest' &&
-      digitize === true &&
-      isDigitizing(change, actor, doc))
+    access === 'suggest' &&
+    digitize === true &&
+    isDigitizing(change, actor, doc)
   );
 }

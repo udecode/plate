@@ -73,7 +73,7 @@ import {
 const createInkDemoPlugins = (comments: SavedInkDemoState['comments']) => [
   ...EditorKit.filter((plugin) => plugin !== FixedToolbarPlugin),
   ...DiscussionKit,
-  CommentsPlugin.configure({ initialState: { initialComments: comments } }),
+  CommentsPlugin.configure({ initialComments: comments }),
   ...InkKit,
   InkAIPlugin,
 ];

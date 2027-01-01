@@ -93,6 +93,8 @@ export const newsOf = (editor: Editor): News =>
 export interface Link {
   readonly room: string;
   readonly client: Promise<Client>;
+  /** The last edit that the room has confirmed here. */
+  readonly order: number;
   options: SyncOptions;
   /** What each of the others said last, by writer. */
   readonly presences: ReadonlyMap<string, Presence>;

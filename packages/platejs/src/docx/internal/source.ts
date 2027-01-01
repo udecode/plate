@@ -141,6 +141,9 @@ const PASSIVE_NAMESPACES = new Set([
     .split(' ')
     .map((s) => `${OOX_S}/package/2006/${s}`),
   `${OOX_S}/markup-compatibility/2006`,
+  X.NS.cr,
+  X.NS.oel,
+  X.NS.rd,
   X.STRICT_WORD_MAIN_NAMESPACE,
   X.WORD_MAIN_NAMESPACE,
   'http://purl.org/dc/dcmitype/',

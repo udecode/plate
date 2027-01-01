@@ -1,4 +1,4 @@
-import { calcSheetKey, cellCoordKey, rangeContainsCell } from './keys';
+import { calcSheetKey, rangeContainsCell } from './keys';
 import type { CalcCellRef, CalcRangeRef } from './types';
 
 const TILE_SIZE = 64;
@@ -24,19 +24,10 @@ export class CalcSpatialRangeIndex {
   private readonly byKey = new Map<string, IndexedRangeRecord>();
   private readonly largeBySheet = new Map<string, Set<string>>();
   private readonly tilesBySheet = new Map<string, Map<string, Set<string>>>();
-  private readonly bySheet = new Map<string, Set<string>>();
 
   add(record: IndexedRangeRecord): void {
     if (this.byKey.has(record.key)) return;
     this.byKey.set(record.key, record);
-
-    let sheetAll = this.bySheet.get(record.sheetKey);
-
-    if (!sheetAll) {
-      sheetAll = new Set();
-      this.bySheet.set(record.sheetKey, sheetAll);
-    }
-    sheetAll.add(record.key);
 
     const { spatialStrip } = record;
     const minTileRow = Math.floor(spatialStrip.startRow / TILE_SIZE);
@@ -83,13 +74,6 @@ export class CalcSpatialRangeIndex {
 
     if (!record) return;
     this.byKey.delete(key);
-
-    const sheetAll = this.bySheet.get(record.sheetKey);
-
-    if (sheetAll) {
-      sheetAll.delete(key);
-      if (sheetAll.size === 0) this.bySheet.delete(record.sheetKey);
-    }
 
     const large = this.largeBySheet.get(record.sheetKey);
 
@@ -160,31 +144,10 @@ export class CalcSpatialRangeIndex {
     return hits;
   }
 
-  /** Find every range (full logical bounds, including chained) whose full rectangle covers `cell`. */
-  findFullCovering(cell: CalcCellRef): string[] {
-    const sk = calcSheetKey(cell.docId, cell.sheet);
-    const all = this.bySheet.get(sk);
-
-    if (!all) return [];
-
-    const hits: string[] = [];
-
-    for (const key of all) {
-      const rec = this.byKey.get(key);
-
-      if (rec && rangeContainsCell(rec.range, cell)) {
-        hits.push(key);
-      }
-    }
-
-    return hits;
-  }
-
   clear(): void {
     this.byKey.clear();
     this.largeBySheet.clear();
     this.tilesBySheet.clear();
-    this.bySheet.clear();
   }
 }
 
@@ -201,7 +164,6 @@ export class CalcSheetOccupancy {
     string,
     Map<number, Map<number, string>>
   >();
-  private readonly bySheetCoord = new Map<string, Map<string, string>>();
 
   set(cell: CalcCellRef, nodeKey: string): void {
     const sk = calcSheetKey(cell.docId, cell.sheet);
@@ -233,14 +195,6 @@ export class CalcSheetOccupancy {
       cols.set(cell.col, colMap);
     }
     colMap.set(cell.row, nodeKey);
-
-    let coords = this.bySheetCoord.get(sk);
-
-    if (!coords) {
-      coords = new Map();
-      this.bySheetCoord.set(sk, coords);
-    }
-    coords.set(cellCoordKey(cell.row, cell.col), nodeKey);
   }
 
   delete(cell: CalcCellRef): void {
@@ -262,24 +216,6 @@ export class CalcSheetOccupancy {
       if (colMap.size === 0) cols?.delete(cell.col);
       if (cols && cols.size === 0) this.bySheetCol.delete(sk);
     }
-
-    const coords = this.bySheetCoord.get(sk);
-
-    if (coords) {
-      coords.delete(cellCoordKey(cell.row, cell.col));
-      if (coords.size === 0) this.bySheetCoord.delete(sk);
-    }
-  }
-
-  getCoordKey(
-    docId: string | undefined,
-    sheet: string,
-    row: number,
-    col: number
-  ): string | undefined {
-    return this.bySheetCoord
-      .get(calcSheetKey(docId, sheet))
-      ?.get(cellCoordKey(row, col));
   }
 
   /**
@@ -380,7 +316,6 @@ export class CalcSheetOccupancy {
   clear(): void {
     this.bySheetRow.clear();
     this.bySheetCol.clear();
-    this.bySheetCoord.clear();
   }
 }
 

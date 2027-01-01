@@ -9,7 +9,6 @@ import {
   isTextblock,
   type NodeJSON,
   type Plugin,
-  pluginOptions,
   type Slice,
   sliceOf,
 } from 'platejs';
@@ -20,10 +19,8 @@ import {
   projectAuthoredDocument,
 } from 'platejs/authored';
 import {
-  type CommentData,
-  type CommentDataValue,
-  commentsApplyRemote,
-  encodeCommentAnchor,
+  commentsGetSnapshot,
+  type CommentsPluginOptions,
 } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import type { ImportedDocxComments } from 'platejs/docx';
@@ -260,28 +257,17 @@ const firstError = (
 
 const createImportedEditor = (
   { editor, plugins }: ImportTarget,
-  initialValue: DocumentJSON
+  initialValue: DocumentJSON,
+  initialComments: CommentsPluginOptions['initialComments'] = null
 ) => {
   const importedPlugins: Plugin[] = [...plugins];
   if (!hasPlugin(editor, NavigationFeedbackPlugin)) {
     importedPlugins.push(NavigationFeedbackPlugin);
   }
   if (hasPlugin(editor, CommentsPlugin)) {
-    const existing = pluginOptions(editor, CommentsPlugin) as
-      | { initialState?: Record<string, unknown> }
-      | undefined;
+    // The store of the open document has the comments of that one.
     importedPlugins.push(
-      CommentsPlugin.configure({
-        initialComments: null,
-        ...(existing?.initialState
-          ? {
-              initialState: {
-                ...existing.initialState,
-                initialComments: null,
-              },
-            }
-          : {}),
-      })
+      CommentsPlugin.configure({ initialComments, store: null })
     );
   }
 
@@ -596,71 +582,6 @@ const insertWordDocument = (
   return true;
 };
 
-const toCommentDataValue = (value: unknown): CommentDataValue | undefined => {
-  if (
-    value === null ||
-    typeof value === 'string' ||
-    typeof value === 'number' ||
-    typeof value === 'boolean'
-  ) {
-    return value;
-  }
-  if (Array.isArray(value)) {
-    return value
-      .map(toCommentDataValue)
-      .filter((v): v is CommentDataValue => v !== undefined);
-  }
-  if (typeof value === 'object') {
-    return toCommentData(value as Readonly<Record<string, unknown>>);
-  }
-
-  return undefined;
-};
-
-const toCommentData = (
-  raw: Readonly<Record<string, unknown>> | undefined
-): CommentData | undefined => {
-  if (!raw) return undefined;
-  const data: Record<string, CommentDataValue> = {};
-
-  for (const [key, value] of Object.entries(raw)) {
-    const clean = toCommentDataValue(value);
-    if (clean !== undefined) data[key] = clean;
-  }
-
-  return data;
-};
-
-const applyWordComments = (
-  editor: Editor,
-  { threads }: ImportedDocxComments
-) => {
-  const upserts = threads.flatMap((thread) => {
-    const anchor = encodeCommentAnchor(editor, thread.range);
-    if (!anchor) return [];
-
-    return [
-      {
-        anchor,
-        thread: {
-          createdAt: thread.createdAt,
-          excerpt: thread.excerpt,
-          id: thread.id,
-          messages: thread.messages.map((message) => ({
-            ...message,
-            data: toCommentData(message.data),
-          })),
-          resolution: thread.resolution,
-          target: { type: 'range' as const },
-          userId: thread.userId,
-        },
-      },
-    ];
-  });
-
-  if (upserts.length > 0) commentsApplyRemote(editor, { upserts });
-};
-
 const importWord = async (
   session: ImportSession,
   file: File,
@@ -708,17 +629,20 @@ const importWord = async (
       return insertWordDocument(session, target, file, result, losses);
     }
 
-    let adopted: ImportedDocxComments | null = null;
+    let adopted = null as ImportedDocxComments | null;
     let importedEditor: Editor;
-    let commentsInstalled = false;
 
     try {
-      importedEditor = createImportedEditor(session.target, result.document);
-      commentsInstalled = hasPlugin(importedEditor, CommentsPlugin);
-
-      if (commentsInstalled) {
-        adopted = fromDocxComments(importedEditor, result.comments);
-        applyWordComments(importedEditor, adopted);
+      importedEditor = createImportedEditor(
+        session.target,
+        result.document,
+        (own) => {
+          adopted = fromDocxComments(own, result.comments);
+          return adopted;
+        }
+      );
+      if (adopted && commentsGetSnapshot(importedEditor).issues.length > 0) {
+        throw new Error('A comment of the file is not valid');
       }
     } catch {
       toast.error('The Word document and its comments could not be imported.');
@@ -754,7 +678,7 @@ const importWord = async (
         : null;
     const skippedWarning =
       skipped > 0
-        ? commentsInstalled
+        ? adopted
           ? `${plural(skipped, 'Word comment')} could not be attached.`
           : `${plural(skipped, 'Word comment')} require the Comments plugin.`
         : null;

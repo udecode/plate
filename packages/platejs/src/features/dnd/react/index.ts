@@ -636,7 +636,7 @@ export function startNativeBlockDrag(
   );
   if (!allowsTransfer(editor, 'move', range)) return false;
   const slice = copySlice(editor, range);
-  writeDataTransferFragment(editor, dt, slice);
+  writeDataTransferFragment(editor, dt, slice, 'drag');
   dt.effectAllowed = 'move';
   return true;
 }

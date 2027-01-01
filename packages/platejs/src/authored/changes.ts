@@ -101,6 +101,7 @@ function changeOf(
     state: stateOf(proposal),
     isOutdated: partsOf(desk).isOutdated(id),
     edits: editsOf(proposal),
+    incarnation: proposal.changes[0]?.id ?? null,
     needs,
     neededBy,
     linkedEdits: Object.fromEntries(

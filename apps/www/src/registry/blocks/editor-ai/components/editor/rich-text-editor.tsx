@@ -251,7 +251,7 @@ export function RichTextEditor({
       ...CopilotKit,
       ...(floatingDiscussion ? FloatingDiscussionKit : DiscussionKit),
       ...(enableBlockLock ? LockKit : []),
-      CommentsPlugin.configure({ initialState: { initialComments } }),
+      CommentsPlugin.configure({ initialComments }),
       ...Object.entries(
         floatingDiscussion ? FloatingDiscussionSlots : DiscussionSlots
       ).map(([name, component]) =>

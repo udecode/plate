@@ -47,6 +47,11 @@ export interface AuthoredChange {
   readonly isOutdated: boolean;
   /** Names of its edits. They tell whether it has changed since it was read. */
   readonly edits: readonly string[];
+  /**
+   * Its first edit, or null while it has none. An id that a caller chose can be used again, and this tells whether a comment
+   * is about the same suggestion.
+   */
+  readonly incarnation: string | null;
   /** Suggestions that it builds on. Accepting it accepts them too. */
   readonly needs: readonly string[];
   /** Suggestions that build on it. Rejecting it rejects them too. */
@@ -57,26 +62,4 @@ export interface AuthoredChange {
   readonly data: Readonly<Record<string, Json>>;
   /** The places it changes, as they are now. The suggestion stays the same object while they only move. */
   readonly parts: readonly AuthoredPart[];
-}
-
-/** One comment entry inside an `AuthoredThread`. */
-export interface AuthoredComment {
-  readonly id: string;
-  readonly author: string;
-  readonly createdAt: number;
-  readonly editedAt: number | null;
-  /** Text, or rich content in a form that the app chooses. */
-  readonly body: Json;
-}
-/** Comments about a suggestion, about a range of text, or about the whole document. */
-export interface AuthoredThread {
-  readonly id: string;
-  readonly author: string;
-  readonly createdAt: number;
-  readonly changeId: string | null;
-  /** The text it was about when it started. */
-  readonly quote: string | null;
-  readonly resolved: Readonly<{ by: string; at: number }> | null;
-  /** The oldest one first. */
-  readonly comments: readonly AuthoredComment[];
 }

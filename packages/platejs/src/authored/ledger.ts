@@ -11,6 +11,7 @@ import type {
   Turn,
   UpdateMeta,
 } from '../core/types';
+import { resumeVisit, visitOf } from '../core/visits';
 import {
   attachHistory,
   type Ledger,
@@ -57,17 +58,6 @@ const desks =
 const resumed =
   /*#__PURE__*/
   new WeakSet<DocumentSession>();
-/** Tells this document from the one of another page. Sessions count from 1 in each page, and so do names of text. */
-const visits =
-  /*#__PURE__*/
-  new WeakMap<DocumentSession, string>();
-export function visitOf(session: DocumentSession): string {
-  const visit = visits.get(session) ?? nanoid(12);
-  visits.set(session, visit);
-  return visit;
-}
-export const isResumedSession = (session: DocumentSession): boolean =>
-  resumed.has(session);
 
 const canonicalJson = (value: unknown): string => {
   if (value === null || typeof value !== 'object') return JSON.stringify(value);
@@ -156,19 +146,15 @@ export function deskOf(from: Editor, saved?: string): Desk {
   const effectiveSaved = saved ?? savedOf(editor);
   if (effectiveSaved !== undefined && !resumed.has(session)) {
     openLedger(session, effectiveSaved);
-    try {
-      const parsed = JSON.parse(effectiveSaved) as Readonly<{
-        authoredVisit?: unknown;
-      }>;
-      if (
-        typeof parsed?.authoredVisit === 'string' &&
-        parsed.authoredVisit.length > 0
-      ) {
-        visits.set(session, parsed.authoredVisit);
-      }
-    } catch {
-      // Ignore malformed optional metadata; openLedger already validated the ledger.
-    }
+    const { authoredVisit } = JSON.parse(effectiveSaved) as Readonly<{
+      authoredVisit?: unknown;
+    }>;
+    resumeVisit(
+      session,
+      typeof authoredVisit === 'string' && authoredVisit
+        ? authoredVisit
+        : undefined
+    );
     resumed.add(session);
   }
   const desk = buildDesk(editor, session);

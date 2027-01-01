@@ -1,8 +1,8 @@
 import { isPlainRecord } from '../internal/engine-kit';
+import { bentoOf, childrenOf, listKindOf, textOr } from './email-blocks';
 import {
   type EmailPressJsonNode,
   sanitizeEmailUrl,
-  isBentoCardStyle,
   sanitizeEmailHeader,
   escapeHtml,
   type BentoCardPadding,
@@ -29,7 +29,7 @@ export function getHeadingLevel(node: EmailPressJsonNode): number | null {
   return null;
 }
 
-export function extractInlinePlainText(
+function extractInlinePlainText(
   nodes: readonly unknown[],
   urlOpts?: Readonly<{
     allowHttp?: boolean;
@@ -69,6 +69,17 @@ export function extractInlinePlainText(
   return parts.join('');
 }
 
+export const codeTextOf = (lines: readonly EmailPressJsonNode[]): string =>
+  lines
+    .map((line) =>
+      isPlainRecord(line) && Array.isArray(line.children)
+        ? extractInlinePlainText(line.children)
+        : isPlainRecord(line) && typeof line.text === 'string'
+          ? line.text
+          : ''
+    )
+    .join('\n');
+
 export function extractNodePlainText(
   nodes: readonly EmailPressJsonNode[],
   urlOpts?: Readonly<{
@@ -84,30 +95,16 @@ export function extractNodePlainText(
       continue;
     }
     const type = typeof node.type === 'string' ? node.type : '';
-    const nodeListType =
-      type === 'paragraph' || type === 'p'
-        ? typeof node.listType === 'string'
-          ? node.listType
-          : typeof node.listStyleType === 'string'
-            ? node.listStyleType
-            : ''
-        : '';
-    if (nodeListType !== 'numbered' && nodeListType !== 'decimal') {
-      numberedRunCounter = 0;
-    }
-    const children = Array.isArray(node.children)
-      ? (node.children as readonly EmailPressJsonNode[])
-      : [];
+    const isParagraph = type === 'paragraph' || type === 'p';
+    if (!isParagraph || listKindOf(node) !== 'numbered') numberedRunCounter = 0;
+    const children = childrenOf(node);
 
     if (type === 'horizontalRule' || type === 'hr') {
       lines.push('---');
       continue;
     }
     if (type === 'ctaButton') {
-      const label =
-        typeof node.label === 'string' && node.label.trim().length > 0
-          ? node.label.trim()
-          : 'Read more';
+      const label = textOr(node.label, 'Read more');
       const safeUrl = sanitizeEmailUrl(node.url, {
         allowHttp: urlOpts?.allowHttp ?? true,
         allowMailto: true,
@@ -118,18 +115,12 @@ export function extractNodePlainText(
     }
     if (type === 'paywall') {
       if (node.locked) {
-        const heading =
-          typeof node.heading === 'string' && node.heading.trim().length > 0
-            ? node.heading.trim()
-            : 'Subscribers only';
-        const body =
-          typeof node.body === 'string' && node.body.trim().length > 0
-            ? node.body.trim()
-            : 'Upgrade your subscription to continue reading.';
-        const ctaLabel =
-          typeof node.ctaLabel === 'string' && node.ctaLabel.trim().length > 0
-            ? node.ctaLabel.trim()
-            : 'Upgrade';
+        const heading = textOr(node.heading, 'Subscribers only');
+        const body = textOr(
+          node.body,
+          'Upgrade your subscription to continue reading.'
+        );
+        const ctaLabel = textOr(node.ctaLabel, 'Upgrade');
         const safeUrl = sanitizeEmailUrl(node.ctaUrl, {
           allowHttp: urlOpts?.allowHttp ?? true,
           allowMailto: true,
@@ -144,32 +135,23 @@ export function extractNodePlainText(
       continue;
     }
     if (type === 'image' || type === 'img') {
-      const alt = typeof node.alt === 'string' ? node.alt.trim() : '';
+      const alt = textOr(node.alt, '');
       if (alt) lines.push(`[Image: ${alt}]`);
       continue;
     }
     if (type === 'columnGroup') {
       for (const col of children) {
         if (!isPlainRecord(col)) continue;
-        const badge =
-          isBentoCardStyle(col.bentoCard) && col.bentoCard.badge
-            ? `[${col.bentoCard.badge}]\n`
-            : '';
-        const colChildren = Array.isArray(col.children)
-          ? (col.children as readonly EmailPressJsonNode[])
-          : [];
-        const colText = extractNodePlainText(colChildren, urlOpts);
-        if (colText) lines.push(`${badge}${colText}`);
+        const badge = bentoOf(col)?.badge;
+        const colText = extractNodePlainText(childrenOf(col), urlOpts);
+        if (colText) lines.push(`${badge ? `[${badge}]\n` : ''}${colText}`);
       }
       continue;
     }
     if (type === 'callout' || type === 'blockquote') {
-      const badge =
-        isBentoCardStyle(node.bentoCard) && node.bentoCard.badge
-          ? `[${node.bentoCard.badge}] `
-          : '';
+      const badge = bentoOf(node)?.badge;
       const inner = extractNodePlainText(children, urlOpts);
-      if (inner) lines.push(`${badge}${inner}`);
+      if (inner) lines.push(`${badge ? `[${badge}] ` : ''}${inner}`);
       continue;
     }
     if (type === 'footnoteDefinition') {
@@ -196,14 +178,7 @@ export function extractNodePlainText(
       continue;
     }
     if (type === 'codeBlock' || type === 'code_block') {
-      const codeLines = children.map((child) =>
-        isPlainRecord(child) && Array.isArray(child.children)
-          ? extractInlinePlainText(child.children)
-          : isPlainRecord(child) && typeof child.text === 'string'
-            ? child.text
-            : ''
-      );
-      lines.push(codeLines.join('\n'));
+      lines.push(codeTextOf(children));
       continue;
     }
     if (type === 'ul' || type === 'ol') {
@@ -234,21 +209,16 @@ export function extractNodePlainText(
       allowedHosts: urlOpts?.allowedLinkHosts,
     }).trim();
     if (!text) continue;
-    const listType =
-      typeof node.listType === 'string'
-        ? node.listType
-        : typeof node.listStyleType === 'string'
-          ? node.listStyleType
-          : '';
-    if (listType === 'task' || listType === 'todo') {
+    const kind = listKindOf(node);
+    if (kind === 'task') {
       lines.push(`${node.checked ? '[x]' : '[ ]'} ${text}`);
-    } else if (listType === 'numbered' || listType === 'decimal') {
+    } else if (kind === 'numbered') {
       numberedRunCounter =
         typeof node.listStart === 'number'
           ? node.listStart
           : numberedRunCounter + 1;
       lines.push(`${numberedRunCounter}. ${text}`);
-    } else if (listType) {
+    } else if (kind) {
       lines.push(`- ${text}`);
     } else {
       lines.push(text);
@@ -414,7 +384,6 @@ export function renderInlineHtml(
     accentColor: string;
     allowHttpUrls: boolean;
     allowedLinkHosts?: readonly string[];
-    mode: 'email' | 'rss' | 'web';
     warnings: EmailPressWarning[];
   }>
 ): string {

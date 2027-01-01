@@ -49,6 +49,8 @@ export interface Client {
   readonly access: SyncAccess | null;
   readonly decide: boolean;
   readonly joined: boolean;
+  /** The last edit that the room has confirmed here. */
+  readonly order: number;
   readonly pending: number;
   readonly kept: readonly Kept[];
   /** What the other connections say about themselves, by writer. */
@@ -224,6 +226,9 @@ export function openClient(
     },
     get joined() {
       return replica.joined;
+    },
+    get order() {
+      return replica.order;
     },
     get pending() {
       return replica.pending;

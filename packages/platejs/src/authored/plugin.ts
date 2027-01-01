@@ -1,5 +1,4 @@
 import {
-  agentToolFacet,
   proposalScopeFacet,
   SUGGESTED,
   suggestionFacet,
@@ -15,8 +14,6 @@ import {
 import { definePlugin } from '../core/plugin';
 import { schemaFacet } from '../core/schema';
 import type { DocumentJSON } from '../core/types';
-import { THREADS } from '../sync/access';
-import { commentTools, suggestionPort } from './agent-tools';
 import {
   authoredChange,
   authoredChanges,
@@ -25,11 +22,12 @@ import {
   authoredReviewOf,
   projectAuthoredDocument,
 } from './changes';
+import { CommentToolsPlugin } from './comment-tools';
 import { suggestions } from './draw';
 import { hydrateReviewProposals, REVIEW_PROPOSALS } from './hydrate-review';
 import { closeDesk, deskOf, ledgerOf, openDeskAt, openDeskOf } from './ledger';
-import { authoredView, KEY, VIEW } from './reading';
-import { authoredThreadRange, exportThreads } from './threads';
+import { authoredView, KEY, lensShown, VIEW } from './reading';
+import { suggestionPort } from './suggestion-port';
 
 /** Configuration options for `AuthoredPlugin`. */
 export interface AuthoredOptions {
@@ -40,21 +38,30 @@ export interface AuthoredOptions {
 }
 const OPTIONS: AuthoredOptions = {};
 /** The suggestions of an editor, for comments and exports that do not load this module. */
-const review = (editor: Editor) => ({
-  ledger: ledgerOf(editor),
-  lens: { kind: 'base' } as const,
-  change: (id: string) => ({ ranges: authoredRanges(editor, id) }),
-  groupOf: (id: string) => authoredChange(editor, id),
-  outcome: (id: string) => authoredOutcome(editor, id),
-  threadRange: (id: string) => authoredThreadRange(editor, id),
-});
+const review = (editor: Editor) => {
+  /** Whether a suggestion is the one that somebody saw: a withdrawn one has no edits, and a new one can have its id. */
+  const isSame = (id: string, incarnation: string | undefined): boolean => {
+    const { edits = [] } = authoredChange(editor, id) ?? {};
+    return !incarnation || !edits.length || edits.includes(incarnation);
+  };
+  return {
+    ledger: ledgerOf(editor),
+    lens: lensShown(editor),
+    change: (id: string, incarnation?: string) =>
+      isSame(id, incarnation) ? { ranges: authoredRanges(editor, id) } : null,
+    groupOf: (id: string) => authoredChange(editor, id),
+    outcome: (id: string, incarnation?: string) =>
+      isSame(id, incarnation) ? authoredOutcome(editor, id) : null,
+  };
+};
 /**
- * Suggestions and comments next to a document. They are in the log of the document and not in its content, so nothing is
- * written into the text until somebody accepts.
+ * Suggestions next to a document. They are in the log of the document and not in its content, so nothing is written into the
+ * text until somebody accepts.
  */
 export const AuthoredPlugin = definePlugin({
   key: KEY,
   options: OPTIONS,
+  requires: [CommentToolsPlugin],
   build: ({ options: { saved } }) => [
     provide(pluginStoreFacet, { key: KEY, initialState: VIEW }),
     // Without a plugin that names collections of records, a document can have any.
@@ -63,7 +70,7 @@ export const AuthoredPlugin = definePlugin({
       ({ records }) => {
         if (records.length) {
           records.push({
-            names: [SUGGESTED, THREADS, REVIEW_PROPOSALS, 'authored-verdicts'],
+            names: [SUGGESTED, REVIEW_PROPOSALS, 'authored-verdicts'],
           });
         }
       },
@@ -85,7 +92,6 @@ export const AuthoredPlugin = definePlugin({
       proposal: (state) => openDeskAt(state)?.activeProposal(state),
     }),
     provide(suggestionFacet, suggestionPort),
-    ...commentTools.map((tool) => provide(agentToolFacet, tool)),
     provide(decorationFacet, suggestions),
     provide(contributionFacet, { id: 'authored.changes', value: review }),
     provide(contributionFacet, {
@@ -96,10 +102,6 @@ export const AuthoredPlugin = definePlugin({
     ...(saved !== undefined
       ? [provide(contributionFacet, { id: 'authored.saved', value: saved })]
       : []),
-    provide(contributionFacet, {
-      id: 'core.exportValue',
-      value: exportThreads,
-    }),
     provide(contributionFacet, {
       id: 'core.branchValue',
       value: (editor: Editor): DocumentJSON | null =>

@@ -15,6 +15,7 @@ export {
   type Store,
   StoreError,
 } from '../kernel/log';
+export type { RoomStore } from '../kernel/log/store';
 
 /** What the head of a stored copy says about it. */
 interface Label {
@@ -30,7 +31,8 @@ const readLabel = (input: In): Label => ({
   room: input.s(),
   schema: input.s(),
 });
-export const labelOf = ({ head }: Image): Label => readLabel(new In(head));
+export const labelOf = ({ head }: Pick<Image, 'head'>): Label =>
+  readLabel(new In(head));
 /** The same copy under the name of another schema, which has to allow all that is in it. */
 export function relabel(image: Image, schema: string): Image {
   const input = new In(image.head);

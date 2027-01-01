@@ -3,12 +3,14 @@ import {
   type DocumentJSON,
   type Editor,
   type ElementNode,
+  isCollapsed,
   isElementNode,
   isTextNode,
   type Json,
   type Mapping,
   type NodeJSON,
   type Slice,
+  span,
   type Span,
   type TextNode,
   valueOf,
@@ -642,6 +644,53 @@ const extractLedgerProposals = (editor: Editor) => {
   };
 };
 
+/** What pieces of text have from the first to the last. An empty one counts only when it is all there is. */
+const around = (pieces: readonly Span[]): Span | null => {
+  const filled = pieces.filter(({ anchor, focus }) => anchor.pos < focus.pos);
+  const [first] = filled.length ? filled : pieces;
+  const last = filled.at(-1) ?? first;
+  return first
+    ? span(first.anchor.pos, last.focus.pos, selectionRoot(first))
+    : null;
+};
+/** Finds text that an editor shows in the document of a file, or nothing when the file does not have it. */
+const rangesInFile = (
+  { ledger, lens }: NonNullable<ReturnType<typeof reviewOf>>,
+  kind: 'base' | 'proposed'
+) => {
+  const shown = ledger.project(lens);
+  const file = ledger.project({ kind });
+  return (range: Span): Span | null => {
+    if (lens.kind === kind && !('ids' in lens && lens.ids)) return range;
+    try {
+      const { anchor, focus } = range;
+      const base = around(shown.toBase(range).pieces);
+      if (!base || (anchor.pos < focus.pos && isCollapsed(base))) return null;
+      if (kind === 'base') return base;
+      const own = around(file.fromBase(base).pieces);
+      if (own) return own;
+      // Suggestions add text there or delete it. What is between the text before and after is about the same.
+      const { root } = anchor;
+      const size = ledger.project({ kind: 'base' }).doc.size(root);
+      const before = file.fromBase(span(0, base.anchor.pos, root)).pieces;
+      const after = file.fromBase(span(base.focus.pos, size, root)).pieces;
+      return span(
+        before.at(-1)?.focus.pos ?? 0,
+        after[0]?.anchor.pos ?? file.doc.size(root),
+        root
+      );
+    } catch {
+      // A caller can count in the document with its suggestions, which is longer.
+      const { anchor, focus } = range;
+      const isInFile =
+        kind === 'proposed' &&
+        anchor.pos >= 0 &&
+        focus.pos <= file.doc.size(anchor.root);
+      return isInFile ? range : null;
+    }
+  };
+};
+
 export const projectExportDocument = (
   source: Editor | DocumentJSON,
   target: DocxTarget,
@@ -667,31 +716,9 @@ export const projectExportDocument = (
     if (editor && review) {
       const { document, hasLiveProposals, proposals, proposedProj } =
         extractLedgerProposals(editor);
-      const projectedComments =
-        hasLiveProposals && proposedProj && review.lens.kind === 'base'
-          ? filterAndRemapComments(comments, (range, rootName) => {
-              let mapped: ReturnType<typeof proposedProj.fromBase>;
-              try {
-                mapped = proposedProj.fromBase(range);
-              } catch {
-                const pSize = proposedProj.doc.size(
-                  rootName === 'main' ? undefined : rootName
-                );
-                const s = Math.min(range.anchor.pos, range.focus.pos);
-                const e = Math.max(range.anchor.pos, range.focus.pos);
-                return s >= 0 && e <= pSize ? range : null;
-              }
-              const first = mapped.pieces[0];
-              const last = mapped.pieces.at(-1);
-              if (!first || !last) return null;
-              const s = Math.min(first.anchor.pos, first.focus.pos);
-              const e = Math.max(last.anchor.pos, last.focus.pos);
-              return {
-                anchor: makePoint(s, rootName, 1),
-                focus: makePoint(e, rootName, e > s ? -1 : 1),
-              };
-            })
-          : comments;
+      const projectedComments = hasLiveProposals
+        ? filterAndRemapComments(comments, rangesInFile(review, 'proposed'))
+        : comments;
       return {
         comments: projectedComments,
         diagnostics: [],
@@ -725,72 +752,13 @@ export const projectExportDocument = (
         .doc.toJSON()
     : stored;
 
-  let projectedComments = comments;
-  if (pendingLedger && proposedProj && review) {
-    if (projection === 'accepted' && review.lens.kind !== 'base') {
-      projectedComments = filterAndRemapComments(
-        comments,
-        (range, rootName) => {
-          const cStart = Math.min(range.anchor.pos, range.focus.pos);
-          const cEnd = Math.max(range.anchor.pos, range.focus.pos);
-          let mapped: ReturnType<typeof proposedProj.toBase>;
-          try {
-            mapped = proposedProj.toBase(range);
-          } catch {
-            return null;
-          }
-          if (cStart < cEnd) {
-            const nonEmpty = mapped.pieces.filter(
-              (p) =>
-                Math.max(p.anchor.pos, p.focus.pos) >
-                Math.min(p.anchor.pos, p.focus.pos)
-            );
-            const first = nonEmpty[0];
-            const last = nonEmpty.at(-1);
-            if (!first || !last) return null;
-            const s = Math.min(first.anchor.pos, first.focus.pos);
-            const e = Math.max(last.anchor.pos, last.focus.pos);
-            return {
-              anchor: makePoint(s, rootName, 1),
-              focus: makePoint(e, rootName, -1),
-            };
-          }
-          if (mapped.pieces.length === 0) return null;
-          const { pos } = mapped.pieces[0].anchor;
-          return {
-            anchor: makePoint(pos, rootName, 1),
-            focus: makePoint(pos, rootName, 1),
-          };
-        }
-      );
-    } else if (projection === 'proposed' && review.lens.kind === 'base') {
-      projectedComments = filterAndRemapComments(
-        comments,
-        (range, rootName) => {
-          let mapped: ReturnType<typeof proposedProj.fromBase>;
-          try {
-            mapped = proposedProj.fromBase(range);
-          } catch {
-            const pSize = proposedProj.doc.size(
-              rootName === 'main' ? undefined : rootName
-            );
-            const s = Math.min(range.anchor.pos, range.focus.pos);
-            const e = Math.max(range.anchor.pos, range.focus.pos);
-            return s >= 0 && e <= pSize ? range : null;
-          }
-          const first = mapped.pieces[0];
-          const last = mapped.pieces.at(-1);
-          if (!first || !last) return null;
-          const s = Math.min(first.anchor.pos, first.focus.pos);
-          const e = Math.max(last.anchor.pos, last.focus.pos);
-          return {
-            anchor: makePoint(s, rootName, 1),
-            focus: makePoint(e, rootName, e > s ? -1 : 1),
-          };
-        }
-      );
-    }
-  }
+  let projectedComments =
+    pendingLedger && review
+      ? filterAndRemapComments(
+          comments,
+          rangesInFile(review, projection === 'accepted' ? 'base' : 'proposed')
+        )
+      : comments;
 
   let document: DocumentJSON;
   if (storedProps.length > 0) {

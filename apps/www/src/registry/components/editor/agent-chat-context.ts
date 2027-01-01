@@ -338,20 +338,9 @@ export function useAgentChatEditorContext(editor: Editor, agent: EditorAI) {
 
         if (!attachment) continue;
 
-        if (attachment.type === 'range') {
-          if (
-            attachment.status === 'attached' &&
-            isVisibleCommentRange(attachment.range)
-          ) {
-            return candidateId;
-          }
-          continue;
-        }
+        const ranges = 'ranges' in attachment ? attachment.ranges : [];
 
-        if (
-          attachment.ranges.length > 0 &&
-          attachment.ranges.every((range) => isVisibleCommentRange(range))
-        ) {
+        if (ranges.length > 0 && ranges.every(isVisibleCommentRange)) {
           return candidateId;
         }
       }

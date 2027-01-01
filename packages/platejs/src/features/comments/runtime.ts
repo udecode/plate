@@ -1,181 +1,150 @@
 import {
+  type Anchor,
   type Editor,
   ends,
-  getPluginStore,
+  type HighlightLook,
   type Receipt,
-  recordDelete,
-  recordGet,
-  recordSet,
   type SelectionLook,
   type Span,
 } from '../../core';
+import { stableJson } from '../../core/json';
 import { nanoid } from '../../core/nanoid';
+import { textInSpans } from '../../core/places';
+import { hostOf, type PluginHost } from '../../core/reader';
 import { recall } from '../../core/recall';
+import { createSignal, type Signal } from '../../core/signal';
 import {
-  isValidCommentAnchor,
-  isValidCommentThread,
-  isValidCommentVersion,
+  isAdmissibleInitialThread,
+  isCommentAnchor,
+  isCommentId,
+  MAX_BEFORE,
   sameJsonValue,
-  snapshotComment,
-  snapshotThread,
 } from './admission';
-import { elementIdAtSpan, encodeCommentAnchor, textInSpan } from './anchors';
+import { elementIdAtSpan, encodeCommentAnchor } from './anchors';
+import { createMemoryFeed } from './memory';
+import { createMoves } from './moves';
+import { type CommentPlace, createCommentRanges } from './ranges';
+import { commentRowOf, commentThreadOf } from './row';
+import { commentAnchorsOf, joinRuns, withoutQuote } from './rules';
+import type {
+  ClockRun,
+  CommentCommand,
+  CommentContext,
+  CommentDelta,
+  CommentRow,
+  Of,
+} from './store';
 import {
-  changedRecords,
-  type CrdtWriteHint,
-  readThread,
-  writeRecords,
-} from './crdt-store';
-import { followTurns, type ThreadStep } from './history';
-import { createCommentRanges } from './ranges';
-import {
-  COMMENT_ANCHORS_COLLECTION,
-  COMMENT_MARK,
-  COMMENT_MESSAGES_COLLECTION,
-  COMMENT_THREADS_COLLECTION,
+  changeTarget,
+  type ChangeTarget,
   isSpanLike,
-  markComment,
-  normalizeIdList,
-  readActorId,
-  readPluginConfig,
-  removeCommentIdFromDoc,
   resolveChangeAttachment,
-  seedInitialComments,
+  roomOrder,
   selectionSpan,
-  threadIdOfMessageKey,
-} from './runtime-helpers';
+  suggestionsOf,
+} from './targets';
 import type {
   AttachmentChange,
   CommentAnchor,
   CommentAnchors,
   CommentAttachment,
-  CommentMessage,
   CommentMutationOptions,
   CommentMutationResult,
-  CommentOperation,
-  CommentRemoteDelete,
-  CommentRemoteUpdate,
-  CommentsChange,
+  CommentsLoadIssue,
+  CommentsPluginOptions,
   CommentsSnapshot,
-  CommentThread,
   PendingComment,
+  SavedComments,
 } from './types';
 
-export {
-  COMMENT_ANCHORS_COLLECTION,
-  COMMENT_MARK,
-  COMMENT_MESSAGES_COLLECTION,
-  COMMENT_THREADS_COLLECTION,
-};
+export const COMMENTS = 'comment';
+/** How long an earlier name can be, so that a command has room for the rest of it. */
+const MAX_NAME = 2048;
 
-type MutationOptions = CommentMutationOptions &
-  Readonly<{
-    actorId?: string;
-    anchor?: CommentAnchor | undefined;
-    deletedMessageId?: string;
-    touchedMessage?: CommentMessage | undefined;
-    /** Runs the undo that this is for. */
-    turn?: () => boolean;
-  }>;
-/** What an editor knows of its comments, and what the functions of the API change them with. */
-export interface CommentsEditorRuntime {
-  readonly activeIds: () => readonly string[];
-  readonly anchors: () => CommentAnchors;
-  readonly applyRemote: (input: CommentRemoteUpdate) => boolean;
-  readonly attachment: (id: string) => CommentAttachment | null;
-  readonly begin: (opts?: Span | Readonly<{ range?: Span }>) => boolean;
-  /** Ends the draft. With an id, its text went to that thread, which is the active one from then on. */
-  readonly cancel: (id?: string) => void;
-  readonly discardOrphan: (id: string) => string;
-  readonly getSnapshot: () => CommentsSnapshot;
-  readonly getThread: (id: string) => CommentThread | undefined;
-  readonly getThreads: () => readonly CommentThread[];
-  readonly hoveredIds: () => readonly string[];
-  /** What a view paints over the colors of `ranges`: the threads under the pointer, and the draft. */
-  readonly looks: () => readonly SelectionLook[];
-  /** Changes a thread once the app agrees. */
-  readonly mutate: <T = undefined>(
-    operation: CommentOperation,
-    threadId: string,
-    previous: CommentThread | null,
-    proposed: CommentThread | null,
-    opts: MutationOptions
-  ) => Promise<CommentMutationResult<T>>;
-  readonly nextId: (prefix: string) => string;
-  readonly onCommit: (receipt: Receipt) => void;
-  readonly pendingRange: () => Span | null;
-  /** Changes a thread without asking the app that stores them. */
-  readonly put: (
-    id: string,
-    to: CommentThread | null,
-    hint: CrdtWriteHint,
-    more?: Readonly<{
-      anchor?: CommentAnchor | undefined;
-      spans?: readonly Span[];
-      step?: ThreadStep | undefined;
-      turn?: (() => boolean) | undefined;
-    }>
-  ) => void;
-  /** Where the text of each thread is. */
-  readonly ranges: ReturnType<typeof createCommentRanges>;
-  readonly setActive: (ids: readonly string[] | string | null) => void;
-  readonly setHovered: (ids: readonly string[]) => void;
-  readonly subscribeActive: (listener: () => void) => () => void;
-  readonly subscribeAnchors: (listener: () => void) => () => void;
-  readonly subscribeAttachments: (
-    listener: (change: AttachmentChange) => void
-  ) => () => void;
-  readonly subscribeHovered: (listener: () => void) => () => void;
-  readonly subscribeSnapshot: (listener: () => void) => () => void;
-  readonly subscribeThread: (id: string, listener: () => void) => () => void;
-  readonly subscribeThreads: (
-    listener: (change: CommentsChange) => void
-  ) => () => void;
-}
+type Without<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+/** What a command says, without who says it and when. */
+export type CommentEdit = Without<
+  CommentCommand,
+  'actor' | 'clock' | 'mutationId' | 'scope' | 'seen' | 'thread' | 'userId'
+>;
 
-type Topic = 'anchors' | 'attachments' | 'snapshot' | 'threads';
+type Topic =
+  | 'active'
+  | 'anchors'
+  | 'attachments'
+  | 'hovered'
+  | 'snapshot'
+  | 'threads'
+  | `thread ${string}`;
 /** What listeners hear of when a thread comes or goes, in this order. */
 const ALL: readonly Topic[] = ['threads', 'anchors', 'attachments', 'snapshot'];
 type Listener = (change: AttachmentChange) => void;
 
-const runtimes = new WeakMap<object, CommentsEditorRuntime>();
+const OPEN: HighlightLook = { channel: 'comment' };
+const ACTIVE: HighlightLook = { channel: 'comment-active' };
+/** A thread that is done has a color only while somebody looks at it. */
+const DONE: HighlightLook = { channel: 'comment-active', print: false };
 
-/** What stands for an editor, also in a wrapper around it. */
-export const runtimeKeyOf = (editor: Editor): object => {
-  try {
-    return getPluginStore(editor, COMMENT_MARK);
-  } catch {
-    return editor;
+type CommentsEditorRuntime = ReturnType<typeof createCommentsEditorRuntime>;
+/** By the states of the plugins, which a view with suggestions in the text shares with its editor. */
+const runtimes = new WeakMap<PluginHost['stores'], CommentsEditorRuntime>();
+
+const toIds = (ids: readonly string[] | string | null): readonly string[] => [
+  ...new Set(
+    (typeof ids === 'string' ? [ids] : (ids ?? [])).filter(isCommentId)
+  ),
+];
+/** The threads that an app saved, and what is wrong with the others. */
+function readSaved(saved: SavedComments | null | undefined) {
+  const issues: CommentsLoadIssue[] = [];
+  const rows = new Map<string, CommentRow>();
+  const anchors = new Map<string, CommentAnchor>();
+  for (const [id, anchor] of Object.entries(saved?.anchors ?? {})) {
+    if (isCommentAnchor(anchor)) anchors.set(id, anchor);
+    else issues.push({ code: 'invalid-anchor', id });
   }
-};
+  for (const thread of saved?.threads ?? []) {
+    const raw: unknown = thread;
+    if (!isAdmissibleInitialThread(raw)) {
+      const id = (raw as { id?: unknown } | null)?.id;
+      issues.push({
+        code: 'invalid-thread',
+        id: typeof id === 'string' ? id : null,
+      });
+    } else if (rows.has(raw.id)) {
+      issues.push({ code: 'duplicate-thread', id: raw.id });
+    } else rows.set(raw.id, commentRowOf(raw, anchors.get(raw.id)));
+  }
+  for (const id of anchors.keys()) {
+    if (!rows.has(id)) issues.push({ code: 'orphan-anchor', id });
+  }
+  return { issues, rows };
+}
 
-function createCommentsEditorRuntime(editor: Editor): CommentsEditorRuntime {
-  const cfg = readPluginConfig(editor);
-  const isCrdt = cfg.storage === 'crdt';
-  /** The last version of each thread that is gone. */
-  const tombstones = new Map<string, number>();
-  /** What the app told of a change that it has not answered yet, by the id of the change. */
-  const echoes = new Map<string, CommentRemoteUpdate[]>();
+/**
+ * What an editor knows of its comments, and what the functions of the API change them with. A view that has suggestions in
+ * the text shares it, and `from` says which of the two a range is in.
+ */
+function createCommentsEditorRuntime(editor: Editor) {
+  const options: CommentsPluginOptions =
+    editor.plugins.options.get(COMMENTS) ?? {};
+  const { initialComments: initial } = options;
+  const { issues, rows } = readSaved(
+    typeof initial === 'function' ? initial(editor) : initial
+  );
+  const actor = options.actorId ?? nanoid();
+  const store =
+    options.store ??
+    createMemoryFeed({ rows: [...rows.values()] }, stableJson)();
 
-  const listeners = new Map<string, Set<Listener>>();
-  const hearing = (topic: string) => (listener: Listener) => {
-    const own = recall(listeners, topic, () => new Set());
-    own.add(listener);
-    return () => {
-      own.delete(listener);
-    };
-  };
+  const signals = new Map<Topic, Signal<[AttachmentChange]>>();
   const tell = (
-    topic: string,
+    topic: Topic,
     ids: readonly string[],
     reason: AttachmentChange['reason'] = 'comments'
-  ) => {
-    for (const listener of listeners.get(topic) ?? []) {
-      listener({ ids, nodeKeys: [], reason });
-    }
-  };
+  ) => signals.get(topic)?.tell({ ids, nodeKeys: [], reason });
   /** Some threads that stand out from the others. */
-  const picksOf = (topic: string) => {
+  const picksOf = (topic: Topic) => {
     let ids: readonly string[] = [];
     const set = (next: readonly string[]) => {
       if (sameJsonValue(ids, next)) return;
@@ -190,495 +159,431 @@ function createCommentsEditorRuntime(editor: Editor): CommentsEditorRuntime {
       drop: (gone: readonly string[]) => {
         set(ids.filter((id) => !gone.includes(id)));
       },
-      subscribe: hearing(topic),
     };
   };
   const active = picksOf('active');
   const hovered = picksOf('hovered');
-  let pendingComment: PendingComment | null = null;
-  /** What is left of the text when the document joins a room, which has other names for it. */
+
+  /** The threads as people read them, in the order of the store. */
+  const threads = new Map(
+    [...rows].flatMap(([id, row]) => {
+      const thread = commentThreadOf(row);
+      return thread ? [[id, thread] as const] : [];
+    })
+  );
+  let pending: PendingComment | null = null;
   let pendingAnchor: CommentAnchor | null = null;
-  let lastSnapshot: CommentsSnapshot | null = null;
-  /** The threads about a suggestion, which can change its state in any commit. */
-  let changeIds: string[] = [];
-
-  let seq = 0;
-  /** The number keeps the ids of this session in order, and the letters keep them apart from all others. */
-  const nextId = (prefix: string): string => {
-    seq += 1;
-    return `${prefix}-${String(seq).padStart(6, '0')}-${nanoid(8)}`;
-  };
-  const {
-    anchors: localAnchors,
-    issues,
-    threads: localThreads,
-  } = seedInitialComments(editor, cfg.initialComments, isCrdt);
-
-  const getThread = (id: string): CommentThread | undefined =>
-    (isCrdt && readThread(editor.state.doc, id)) || localThreads.get(id);
-  const getAnchor = (id: string): CommentAnchor | undefined => {
-    const own = isCrdt && recordGet(editor, COMMENT_ANCHORS_COLLECTION, id);
-    if (isValidCommentAnchor(own)) return own;
-    return (
-      localAnchors.get(id) ??
-      (id === pendingComment?.id ? (pendingAnchor ?? undefined) : undefined)
-    );
-  };
-  /** Everything of one kind, here and in the document. */
-  const readAll = <T>(
-    local: ReadonlyMap<string, T>,
-    collection: string,
-    read: (id: string) => T | undefined
-  ): ReadonlyMap<string, T> => {
-    const all = new Map(local);
-    if (isCrdt) {
-      for (const id of Object.keys(editor.state.doc.records(collection))) {
-        const own = read(id);
-        if (own) all.set(id, own);
-      }
-    }
-    return all;
-  };
-  const getThreads = () =>
-    readAll(localThreads, COMMENT_THREADS_COLLECTION, getThread);
+  /** Where somebody picked the text of the draft. */
+  let pendingIn = editor;
+  let snapshot: CommentsSnapshot | null = null;
+  let isStale = true;
 
   const ranges = createCommentRanges(editor, {
-    activeIds: active.get,
-    getAnchor,
-    getThread,
-    threadIds: () => getThreads().keys(),
+    anchorsOf: (id) => {
+      if (id === pending?.id) return pendingAnchor ? [pendingAnchor] : [];
+      const row = rows.get(id);
+      return row ? commentAnchorsOf(row) : [];
+    },
+    colorOf: (id) => {
+      const thread = threads.get(id);
+      if (thread?.target.type !== 'range') return undefined;
+      const isOpen = !thread.resolution;
+      if (!active.get().includes(id)) return isOpen ? OPEN : undefined;
+      return isOpen ? ACTIVE : DONE;
+    },
+    ids: () => [...threads.keys(), ...(pending ? [pending.id] : [])],
   });
-
-  const pendingRange = () =>
-    (pendingComment && ranges.spansOf(pendingComment.id)[0]) ?? null;
-  const pend = (next: PendingComment | null, anchor: CommentAnchor | null) => {
-    if (pendingComment) ranges.drop(pendingComment.id);
-    pendingComment = next;
-    pendingAnchor = anchor;
+  const spansOf = (id: string, from = editor) =>
+    ranges.locate(id, from)?.pieces ?? [];
+  const savedOf = (id: string) => {
+    const row = rows.get(id);
+    return row && commentAnchorsOf(row)[0];
   };
-
-  const attachment = (id: string): CommentAttachment | null => {
-    const thread = getThread(id);
-    if (!thread) return null;
-    if (thread.target.type === 'change') {
-      return resolveChangeAttachment(editor, thread.target);
-    }
-
-    const spans = ranges.spansOf(id);
-    const [range] = spans;
-    return range
-      ? {
-          type: 'range',
-          status: 'attached',
-          range,
-          ranges: spans,
-          quote: spans
-            .flatMap((each) => textInSpan(editor, each) || [])
-            .join('\n'),
-          elementId: elementIdAtSpan(editor, range),
-        }
-      : { type: 'range', status: 'unavailable' };
-  };
-
-  const computeSnapshot = (): CommentsSnapshot => {
-    const threads = getThreads();
-    const threadIds = [...threads.keys()];
-    changeIds = [];
-    const visibleThreadIds = [...threads]
-      .filter(([id, { target }]) => {
-        if (target.type !== 'change') return ranges.partsOf(id);
-        changeIds.push(id);
-        return resolveChangeAttachment(editor, target).status !== 'unavailable';
-      })
-      .map(([id]) => id);
-    const next: CommentsSnapshot = Object.freeze({
-      issues: Object.freeze(issues),
-      pending: pendingComment,
-      threadIds: Object.freeze(threadIds),
-      visibleThreadIds: Object.freeze(visibleThreadIds),
+  /** Whether the document, or what somebody suggests for it, has text of a thread. */
+  const isShown = (id: string): boolean => {
+    if (ranges.isFound(id)) return true;
+    if (!savedOf(id)?.suggested) return false;
+    const proposed = suggestionsOf(editor)?.ledger?.project({
+      kind: 'proposed',
     });
-    if (!sameJsonValue(lastSnapshot, next)) lastSnapshot = next;
-    return lastSnapshot ?? next;
+    return !!proposed && ranges.isIn(id, proposed.doc);
   };
 
+  const getSnapshot = (): CommentsSnapshot => {
+    if (snapshot && !isStale) return snapshot;
+    isStale = false;
+    const next: CommentsSnapshot = {
+      issues,
+      pending,
+      threadIds: [...threads.keys()],
+      visibleThreadIds: [...threads].flatMap(([id, { target }]) =>
+        (
+          target.type === 'change'
+            ? resolveChangeAttachment(editor, target).status !== 'unavailable'
+            : isShown(id)
+        )
+          ? id
+          : []
+      ),
+    };
+    if (!sameJsonValue(snapshot, next)) snapshot = next;
+    return snapshot ?? next;
+  };
   const notify = (
-    all: readonly string[],
+    ids: readonly string[],
     topics: readonly Topic[],
     reason?: AttachmentChange['reason']
-  ): void => {
-    const ids = [...new Set(all)];
-    if (!reason) ranges.show(ids);
+  ) => {
+    isStale = true;
     for (const topic of topics) {
-      if (topic === 'snapshot') computeSnapshot();
       tell(topic, ids, reason);
       if (topic === 'threads') for (const id of ids) tell(`thread ${id}`, ids);
     }
   };
-
-  /** `turn` runs an undo in place of the edit, when it can. */
-  const put: CommentsEditorRuntime['put'] = (
-    id,
-    to,
-    hint,
-    { anchor, spans = [], step, turn } = {}
+  const pend = (
+    next: PendingComment | null,
+    anchor: CommentAnchor | null = null,
+    from = editor
   ) => {
-    const thread = to && snapshotThread(to);
-    if (!thread) ranges.drop(id);
-    if (!isCrdt) {
-      if (thread) localThreads.set(id, thread);
-      else localThreads.delete(id);
-      if (thread && anchor) localAnchors.set(id, snapshotComment(anchor));
-      if (!thread) localAnchors.delete(id);
-      const isDone = turn?.();
-      if (thread && anchor) ranges.reread(id);
-      if (isDone || (thread && !spans.length && !step)) return;
-    }
-    history.write((tx) => {
-      // Writes the marks anew, since a room keeps the later one of two when somebody undoes the other.
-      if (!thread || (spans.length && hint.operation === 'remoteUpsert')) {
-        removeCommentIdFromDoc(tx, id);
-      }
-      if (isCrdt) writeRecords(tx, thread, id, anchor, spans, hint);
-      else if (spans.length) markComment(tx, spans, id);
-      else if (thread) {
-        // Undo only knows of edits, so a step that changes no text leaves a record with a value of its own.
-        recordSet(tx, COMMENT_THREADS_COLLECTION, id, {
-          resolved: !!thread.resolution,
-          step: nextId('step'),
-        });
-      }
-    }, step);
-    if (step) step.after = threadOf(id);
+    if (pending) ranges.drop(pending.id);
+    pending = next;
+    pendingAnchor = anchor;
+    pendingIn = from;
   };
 
-  /** A card that goes with its thread tells nobody that the pointer left it. */
-  const unpick = (ids: readonly string[]): void => {
-    active.drop(ids);
-    hovered.drop(ids);
-  };
+  // What the store says
 
-  const threadOf = (id: string) => getThread(id) ?? null;
-  /** The latest version that is known of a thread. */
-  const versionOf = (id: string) =>
-    Math.max(getThread(id)?.version ?? -1, tombstones.get(id) ?? -1);
-  /** What the app tells others of a change before it answers comes after that. */
-  const mutate = async <T = undefined>(
-    operation: CommentOperation,
-    threadId: string,
-    previous: CommentThread | null,
-    proposed: CommentThread | null,
-    {
-      actorId = readActorId(editor),
-      anchor,
-      deletedMessageId,
-      history: mode = cfg.history,
-      signal,
-      touchedMessage,
-      turn,
-    }: MutationOptions
-  ): Promise<CommentMutationResult<T>> => {
-    const mutationId = nextId('mut');
-    const own: CommentRemoteUpdate[] = [];
-    echoes.set(mutationId, own);
-    try {
-      if (signal?.aborted) return { status: 'aborted' };
-      let committed = proposed;
-      if (!isCrdt) {
-        if (operation === 'createThread') tombstones.delete(threadId);
-        const answer = await cfg.mutate({
-          actorId,
-          ...(anchor && { anchor }),
-          mutationId,
-          operation,
-          previous,
-          proposed,
-          ...(signal && { signal }),
-        });
-        if (signal?.aborted) return { status: 'aborted' };
-        const {
-          code,
-          ok = answer !== false,
-          status = '',
-          thread = proposed,
-          version = thread?.version,
-        } = (answer || {}) as Readonly<{
-          code?: string;
-          ok?: boolean;
-          status?: string;
-          thread?: CommentThread | null;
-          version?: number;
-        }>;
-        if (!ok || status.startsWith('reject')) {
-          return { status: 'rejected', ...(code && { code }) };
-        }
-        // Something later is here already, or the thread is gone. This answer must not bring back what was before that.
-        if (
-          [threadId, thread?.id ?? threadId].some(
-            (id) => Number(version) < versionOf(id)
-          ) ||
-          (previous && thread && !getThread(threadId))
-        ) {
-          return { status: 'stale' };
-        }
-        committed =
-          thread && version !== undefined ? { ...thread, version } : thread;
-        if (!thread) {
-          tombstones.set(threadId, version ?? previous?.version ?? -1);
-        }
-      }
-      const id = committed?.id ?? threadId;
-      // The text of a new thread as it is now. All of it can be gone by the time that an app answers.
-      const spans = anchor ? ranges.spansOf(threadId) : [];
-      const held = anchor && ranges.anchorOf(threadId);
-      if (held && id !== threadId) ranges.hold(id, held);
-      // What people say to each other stays when somebody undoes an edit.
-      const isStep =
-        !turn &&
-        mode !== 'skip' &&
-        /^(createThread|reopen|resolve)$/.test(operation);
-      put(
-        id,
-        committed,
-        { deletedMessageId, operation, touchedMessage },
-        {
-          anchor:
-            (spans.length ? encodeCommentAnchor(editor, spans[0]) : null) ??
-            anchor,
-          spans,
-          step: isStep ? { id, after: null, before: previous } : undefined,
-          turn,
-        }
-      );
-      const ids = [threadId, id];
-      if (operation === 'resolve' || !committed) unpick(ids);
-      notify(
-        ids,
-        ALL.filter((topic) => topic !== 'anchors' || anchor || !committed)
-      );
-      return {
-        status: 'applied',
-        value: (operation === 'createThread' ? id : undefined) as T,
-      };
-    } finally {
-      echoes.delete(mutationId);
-      for (const echo of own) runtime.applyRemote(echo);
-    }
-  };
-  const history = followTurns(editor, {
-    read: threadOf,
-    keep(id) {
-      const thread = threadOf(id);
-      const anchor = getAnchor(id);
-      const held = ranges.anchorOf(id);
-      const ids = active.get();
-      const again = () => {
-        if (thread && held) ranges.hold(id, held);
-        const spans = thread ? ranges.spansOf(id) : [];
-        put(id, thread, { operation: 'remoteUpsert' }, { anchor, spans });
-        active.set(ids);
-      };
-      again();
-      return again;
-    },
-    ...(!isCrdt && {
-      async replay(step, to, turn) {
-        const { id } = step;
-        const then = step[to];
-        const now = threadOf(id);
-        if (!then) step.anchor = getAnchor(id);
-        const resolution = then?.resolution ?? null;
-        const isLeft = now && then;
-        const { status } = await mutate(
-          isLeft
-            ? resolution
-              ? 'resolve'
-              : 'reopen'
-            : then
-              ? 'createThread'
-              : 'removeThread',
-          id,
-          now,
-          isLeft
-            ? snapshotThread({ ...now, resolution, resolved: !!resolution })
-            : then,
-          { ...(!now && { anchor: step.anchor }), turn }
-        );
-        if (status === 'applied') step[to] = threadOf(id);
-      },
-    }),
-  });
-
-  const runtime: CommentsEditorRuntime = {
-    activeIds: active.get,
-    anchors: () =>
-      Object.fromEntries(
-        readAll(localAnchors, COMMENT_ANCHORS_COLLECTION, getAnchor)
-      ),
-
-    applyRemote: (input) => {
-      const ids: string[] = [];
-      const isNews = (
-        id: string,
-        {
-          mutationId = '',
-          version,
-        }: Pick<CommentRemoteDelete, 'mutationId' | 'version'>,
-        update: CommentRemoteUpdate
-      ) =>
-        !echoes.get(mutationId)?.push(update) &&
-        (version === undefined ||
-          (isValidCommentVersion(version) && version > versionOf(id)));
-      for (const upsert of input.upserts ?? []) {
-        const { anchor, mutationId, thread } = upsert;
-        if (!isValidCommentThread(thread)) continue;
-        const { id, version } = thread;
-        if (!isNews(id, { mutationId, version }, { upserts: [upsert] })) {
+  let cursor: string | null = null;
+  let scope = 'document';
+  let seen: CommentContext = {};
+  let clock = 0;
+  /** Clocks that the store refused, which it has to hear of with the next command. */
+  let lost: readonly ClockRun[] = [];
+  /** Clocks that the store has not answered yet. */
+  const waiting = new Set<number>();
+  let reads = 0;
+  let latest = 0;
+  const apply = (delta: CommentDelta) => {
+    const changed = new Set<string>();
+    const gone = new Set(
+      delta.withdrawn || delta.reset ? rows.keys() : delta.removed
+    );
+    if (!delta.withdrawn) {
+      for (const row of delta.rows) {
+        const { id } = row;
+        gone.delete(id);
+        const before = rows.get(id);
+        if (before === row) continue;
+        // An app can write the place of a comment anew as its text changes. The editor knows better where that is now.
+        const isFollowed =
+          before?.moves?.at(-1)?.mutationId === row.moves?.at(-1)?.mutationId &&
+          isShown(id);
+        rows.set(id, row);
+        const thread = commentThreadOf(row);
+        const isMoved =
+          !before ||
+          !sameJsonValue(commentAnchorsOf(before), commentAnchorsOf(row));
+        if (isMoved && !isFollowed) ranges.drop(id);
+        if (!isMoved && sameJsonValue(threads.get(id) ?? null, thread)) {
           continue;
         }
-        put(
-          id,
-          thread,
-          { operation: 'remoteUpsert' },
-          { anchor: isValidCommentAnchor(anchor) ? anchor : undefined }
-        );
-        ids.push(id);
+        if (thread) threads.set(id, thread);
+        else threads.delete(id);
+        changed.add(id);
       }
-      for (const gone of input.deletes ?? []) {
-        const { id, version } = gone;
-        if (!isNews(id, gone, { deletes: [gone] })) continue;
-        if (version !== undefined) tombstones.set(id, version);
-        const existing = getThread(id);
-        if (!existing) continue;
-        put(id, null, { operation: 'removeThread' });
-        ids.push(id);
+    }
+    for (const id of gone) {
+      rows.delete(id);
+      threads.delete(id);
+      changed.add(id);
+    }
+    ({ cursor, scope, seen } = delta);
+    if (delta.withdrawn) cursor = null;
+    const { prefix = 0 } = seen[actor] ?? {};
+    lost = lost.filter(([, to]) => to > prefix);
+    if (!changed.size) return;
+    const ids = [...changed];
+    const left = ids.filter((id) => !threads.has(id));
+    for (const id of left) ranges.drop(id);
+    // A card that goes with its thread tells nobody that the pointer left it.
+    active.drop(left);
+    hovered.drop(left);
+    ranges.show(ids);
+    notify(ids, ALL);
+  };
+  const pull = async () => {
+    reads += 1;
+    const read = reads;
+    try {
+      const delta = await store.pull(cursor);
+      if (read < latest) return;
+      latest = read;
+      apply(delta);
+    } catch {
+      // The store wakes its readers once it can answer.
+    }
+  };
+  let ready: Promise<void> | null = null;
+  /** Gives the store a command, for a new thread when `id` is null. The result names the thread or message that it made. */
+  const send = async (
+    id: string | null,
+    edit: CommentEdit,
+    { signal }: CommentMutationOptions = {}
+  ): Promise<CommentMutationResult<string>> => {
+    // Nobody knows what the store has before it has said so once.
+    ready ??= pull();
+    await ready;
+    if (signal?.aborted) return { status: 'aborted' };
+    clock += 1;
+    const own = clock;
+    const mutationId = `${actor}~${own}`;
+    const thread = id ?? mutationId;
+    const command = {
+      ...edit,
+      actor,
+      clock,
+      mutationId,
+      ...(lost.length && { reserved: lost }),
+      scope,
+      seen,
+      thread,
+      userId: editor.userId,
+    } as CommentCommand;
+    let isTaken = false;
+    try {
+      const holes = [...waiting];
+      waiting.add(own);
+      const { code, status } = await store.submit(command, signal, holes);
+      isTaken = status === 'committed' || status === 'queued';
+      if (isTaken) {
+        await pull();
+        if (edit.kind === 'resolve') {
+          active.drop([thread]);
+          hovered.drop([thread]);
+        }
+        return { status: 'applied', value: mutationId };
       }
-      if (ids.length) notify(ids, ALL);
-      return ids.length > 0;
+      if (status === 'aborted') return { status };
+      return status === 'conflict'
+        ? { status: 'stale' }
+        : { status: 'rejected', ...(code && { code }) };
+    } finally {
+      waiting.delete(own);
+      if (!isTaken) lost = joinRuns([...lost, [own, own]]);
+    }
+  };
+
+  /** Saves the place of some text, which can have moved apart since somebody picked it. */
+  const anchorTo = (place: Anchor, from: Editor): CommentAnchor | null => {
+    const { doc } = editor.state;
+    return encodeCommentAnchor(from, from.state.doc.locate(place).pieces, {
+      docAnchor: place,
+      order: roomOrder(editor),
+      suggested:
+        doc !== from.state.doc && doc.locate(place).conflicts.length > 0,
+    });
+  };
+  /** The same for the text of a thread, with the places that an undo can bring it back to. */
+  const anchorOf = (
+    id: string,
+    { anchor, chain }: Pick<CommentPlace, 'anchor' | 'chain'>
+  ): CommentAnchor | null => {
+    const now = anchorTo(anchor, editor);
+    const before = chain
+      .filter((each) => each !== anchor && each.encoded.length <= MAX_NAME)
+      .slice(0, MAX_BEFORE);
+    const all = now && { ...now, ...(before.length && { before }) };
+    return all && savedOf(id)?.erased ? withoutQuote(all) : all;
+  };
+  /** Takes a comment to where its text was pasted. */
+  const follow = async (id: string, anchor: Anchor) => {
+    try {
+      const chain = ranges.locate(id)?.chain ?? [];
+      const to = anchorOf(id, { anchor, chain });
+      if (to) await send(id, { anchor: to, kind: 'retarget' });
+    } catch {
+      // In a store that cannot keep that it stays where the text was.
+    }
+  };
+  const idsAt = (range: Span, view: Editor): readonly string[] => {
+    const { from, root, to } = ends(range);
+    const isIn = (piece: Span) => {
+      const own = ends(piece);
+      if (own.root !== root) return false;
+      if (from < to) return own.from < to && own.to > from;
+      // A caret is in the text that it follows, as what somebody types there would be.
+      return own.from <= from && own.to >= from;
+    };
+    return ranges
+      .idsIn(range, view)
+      .filter((id) => threads.has(id) && spansOf(id, view).some(isIn));
+  };
+
+  const moves = createMoves((range, from) =>
+    idsAt(range, from).map((id) => ({ id, pieces: spansOf(id, from) }))
+  );
+
+  return {
+    activeIds: active.get,
+    anchorTo,
+    anchors: (): CommentAnchors =>
+      Object.fromEntries(
+        [...threads.keys()].flatMap((id) => {
+          const at = ranges.locate(id);
+          const now = at?.pieces.length ? anchorOf(id, at) : null;
+          const anchor = now ?? savedOf(id);
+          return anchor ? [[id, anchor]] : [];
+        })
+      ),
+    attachment: (id: string, from: Editor): CommentAttachment | null => {
+      const target = threads.get(id)?.target;
+      if (!target) return null;
+      if (target.type === 'change') {
+        return resolveChangeAttachment(from, target);
+      }
+      const at = ranges.locate(id, from);
+      if (!at) return { status: 'unavailable', type: 'range' };
+      const { isWhole, pieces } = at;
+      const [range] = pieces;
+      const order = savedOf(id)?.order ?? 0;
+      if (!isWhole && order > (roomOrder(editor) ?? order)) {
+        return { status: 'waiting', type: 'range' };
+      }
+      return range
+        ? {
+            elementId: elementIdAtSpan(from, range),
+            isPartial: !isWhole,
+            quote: textInSpans(from, pieces),
+            range,
+            ranges: pieces,
+            status: 'attached',
+            type: 'range',
+          }
+        : { status: 'detached', type: 'range' };
     },
 
-    attachment,
-
-    begin: (opts) => {
-      const candidate = isSpanLike(opts)
+    begin: (
+      opts: Span | Readonly<{ range?: Span }> | undefined,
+      view: Editor
+    ): boolean => {
+      const range = isSpanLike(opts)
         ? opts
-        : opts && 'range' in opts && opts.range
-          ? opts.range
-          : selectionSpan(editor);
-      if (!candidate) return false;
-      const { from, to } = ends(candidate);
+        : (opts?.range ?? selectionSpan(view));
+      if (!range) return false;
+      const { from, to } = ends(range);
       if (from >= to) return false;
-      const anchor = encodeCommentAnchor(editor, candidate);
-      const id = nextId('pending');
-      if (!anchor || !ranges.hold(id, candidate)) return false;
-      pend(
-        Object.freeze({ id, excerpt: textInSpan(editor, candidate) }),
-        anchor
-      );
+      const anchor = anchorTo(view.state.doc.anchor(range), view);
+      if (!anchor) return false;
+      const excerpt = textInSpans(view, [range]);
+      const id = `pending-${nanoid()}`;
+      pend({ excerpt, id }, anchor, view);
       notify([], ['attachments', 'snapshot']);
       return true;
     },
-
-    cancel: (id) => {
-      if (!pendingComment) return;
-      pend(null, null);
+    /** Ends the draft. With an id, its text went to that thread, which is the active one from then on. */
+    cancel: (id?: string) => {
+      if (!pending) return;
+      pend(null);
       if (id) active.set([id]);
       notify(id ? [id] : [], ['attachments', 'snapshot']);
     },
 
-    discardOrphan: (id) => {
-      if (isCrdt) {
-        editor.update(
-          (tx) => {
-            recordDelete(tx, COMMENT_ANCHORS_COLLECTION, id);
-          },
-          { save: false, tags: ['comments'] }
-        );
-      } else {
-        localAnchors.delete(id);
-        ranges.reread(id);
-      }
-      notify([id], ['anchors', 'attachments', 'snapshot']);
-      return id;
-    },
-
-    getSnapshot: computeSnapshot,
-    getThread,
-    getThreads: () => [...getThreads().values()],
-
+    getSnapshot,
+    getThread: (id: string) => threads.get(id),
+    getThreads: () => [...threads.values()],
     hoveredIds: hovered.get,
-
-    onCommit: (receipt) => {
-      history.hear(receipt);
-      const threads = changedRecords(receipt, COMMENT_THREADS_COLLECTION);
-      const anchors = changedRecords(receipt, COMMENT_ANCHORS_COLLECTION);
-      const ids = new Set([
-        ...ranges.follow(receipt, { anchors, threads }),
-        ...changedRecords(receipt, COMMENT_MESSAGES_COLLECTION).flatMap(
-          (key) => threadIdOfMessageKey(key) ?? []
-        ),
-      ]);
-      for (const id of threads) if (!getThread(id)) ranges.drop(id);
-      unpick([...ids].filter((id) => !getThread(id)));
-      const pendingInvalidated = pendingComment !== null && !pendingRange();
-      if (pendingInvalidated) pend(null, null);
-
-      if (![...listeners.values()].some(({ size }) => size)) {
-        if (ids.size) lastSnapshot = null;
-        return;
-      }
-      if (!lastSnapshot) computeSnapshot();
-      for (const id of changeIds) ids.add(id);
-      const isAbout = pendingInvalidated || ids.size > 0;
-      // Blocks that moved can put threads in another order.
-      if (!isAbout && !receipt.reshaped) return;
-      notify([...ids], isAbout ? ALL : ['attachments'], 'editor');
-    },
-
-    looks: () => {
-      const shown = hovered
-        .get()
-        .filter((id) => getThread(id)?.target.type === 'range')
-        .flatMap(ranges.spansOf);
-      const draft = pendingComment ? ranges.spansOf(pendingComment.id) : [];
+    idsAt,
+    /** What a view paints over the colors of `ranges`: the threads under the pointer, and the draft. */
+    looks: (from: Editor): readonly SelectionLook[] => {
       const look = (
         channel: SelectionLook['channel'],
-        spans: readonly Span[]
+        ids: readonly string[]
       ): SelectionLook[] =>
-        spans.map((range) => ({ channel, print: false, range }));
+        ids
+          .flatMap((id) => spansOf(id, from))
+          .map((range) => ({ channel, print: false, range }));
       return [
-        ...look('comment-hover', shown),
-        ...look('comment-active', draft),
+        ...look('comment-hover', hovered.get()),
+        ...look('comment-active', pending ? [pending.id] : []),
       ];
     },
-    mutate,
-    nextId,
-    pendingRange,
-    put,
+    moves,
+
+    onCommit: (receipt: Receipt) => {
+      const ids = new Set(ranges.follow(receipt));
+      for (const { anchor, id } of moves.finish(receipt)) {
+        void follow(id, anchor);
+      }
+      const isLost = pending !== null && !spansOf(pending.id, pendingIn).length;
+      if (isLost) pend(null);
+      if (pending) ids.delete(pending.id);
+      // Any edit can change what became of a suggestion.
+      for (const [id, { target }] of threads) {
+        if (target.type === 'change' || savedOf(id)?.suggested) ids.add(id);
+      }
+      // Blocks that moved can put threads in another order.
+      if (!isLost && !ids.size && !receipt.reshaped) return;
+      const isAbout = isLost || ids.size > 0;
+      notify(
+        [...ids],
+        isAbout ? ['anchors', 'attachments', 'snapshot'] : ['attachments'],
+        'editor'
+      );
+    },
+    /** The place of the draft. */
+    pendingAnchor: () => {
+      const at = pending && ranges.locate(pending.id, pendingIn);
+      return at && anchorTo(at.anchor, pendingIn);
+    },
+    pendingRange: (from: Editor): Span | null =>
+      (pending && spansOf(pending.id, from)[0]) ?? null,
+    /** Where the text of each thread is. */
     ranges,
+    send,
 
-    setActive: (ids) => {
-      active.set(normalizeIdList(ids));
+    setActive: (ids: readonly string[] | string | null) =>
+      active.set(toIds(ids)),
+    setHovered: (ids: readonly string[]) => hovered.set(toIds(ids)),
+    /** Starts a thread about some text or a suggestion. */
+    start: async (
+      about: ChangeTarget | Span,
+      said: Pick<Of<'create'>, 'author' | 'body' | 'data' | 'excerpt'>,
+      from: Editor,
+      opts?: CommentMutationOptions
+    ): Promise<CommentMutationResult<string>> => {
+      const command = { ...said, kind: 'create' as const };
+      if (!isSpanLike(about)) {
+        return send(null, { ...command, target: changeTarget(about) }, opts);
+      }
+      const anchor = anchorTo(from.state.doc.anchor(about), from);
+      return anchor
+        ? send(
+            null,
+            {
+              excerpt: textInSpans(from, [about]),
+              ...command,
+              target: { anchor, type: 'range' },
+            },
+            opts
+          )
+        : { reason: 'anchor-unavailable', status: 'invalid' };
     },
+    store,
 
-    setHovered: (ids) => {
-      hovered.set(normalizeIdList(ids));
+    /** Calls a listener each time something of a topic is another one. The result stops it. */
+    subscribe: (topic: Topic, listener: Listener) =>
+      recall(signals, topic, createSignal).subscribe(listener),
+    /** Listens to the store, until the result runs. */
+    watch: () => {
+      ready ??= pull();
+      return store.watch(() => void pull());
     },
-
-    subscribeActive: active.subscribe,
-    subscribeAnchors: hearing('anchors'),
-    subscribeAttachments: hearing('attachments'),
-    subscribeHovered: hovered.subscribe,
-    subscribeSnapshot: hearing('snapshot'),
-    subscribeThreads: hearing('threads'),
-    subscribeThread: (id, listener) => hearing(`thread ${id}`)(listener),
   };
-
-  return runtime;
 }
 
 export const getCommentsEditorRuntime = (
   editor: Editor
-): CommentsEditorRuntime => {
-  const key = runtimeKeyOf(editor);
-  return recall(runtimes, key, () => createCommentsEditorRuntime(editor));
-};
+): CommentsEditorRuntime =>
+  recall(runtimes, hostOf(editor).stores, () =>
+    createCommentsEditorRuntime(editor)
+  );

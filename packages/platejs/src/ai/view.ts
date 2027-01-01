@@ -16,12 +16,13 @@ import {
   type SuggestionPort,
 } from '../core';
 import { textblocksIn, textOf } from '../core/read';
+import { recall } from '../core/recall';
 import { flat } from '../core/rewrite';
 import { diffTokens } from '../core/word-diff';
 import type { EditorLens } from '../lens';
 import { placedAt } from '../lens/moves';
 import { stripHiddenFormat } from '../safety/untrusted';
-import { isRecord, notFound, refuse } from './content';
+import { notFound, refuse } from './content';
 import {
   keysOf,
   overlayOf,
@@ -46,6 +47,8 @@ import {
   type Target,
   topKeyOf,
   topOf,
+  withoutCommentMarks,
+  withoutComments,
 } from './shown';
 import type {
   AIBlock,
@@ -92,33 +95,6 @@ export interface View extends Shown {
   project(): Projection | null;
 }
 
-const THREADS = 'authored-threads';
-/** Threads without the text next to what they are about, which the lens can hide. */
-function withoutNeighbors(value: DocumentJSON): DocumentJSON {
-  const threads = value.records?.[THREADS];
-  if (!threads) return value;
-  const strip = (quote: Json | undefined): Json | undefined => {
-    if (!isRecord(quote) || typeof quote.exact !== 'string') return quote;
-    const { hint: _, ...kept } = quote;
-    return { ...kept, prefix: '', suffix: '' };
-  };
-  const kept = Object.entries(threads).map(([id, thread]) => {
-    const { place, quote } = thread;
-    return [
-      id,
-      {
-        ...thread,
-        ...(place !== undefined && { place: strip(place) }),
-        ...(quote !== undefined && { quote: strip(quote) }),
-      },
-    ];
-  });
-  return {
-    ...value,
-    records: { ...value.records, [THREADS]: Object.fromEntries(kept) },
-  };
-}
-
 /** Adds suggestions to what a lens shows. `raw` is the document without the lens. */
 function viewFrom(
   shown: Shown,
@@ -144,7 +120,7 @@ function viewFrom(
       shown.docAt(key),
     idsAt,
     pending,
-    value: image ? withoutNeighbors(image.value) : raw,
+    value: withoutComments(shown.state, image?.value ?? raw),
   };
 }
 /** The document without suggestions. */
@@ -269,8 +245,7 @@ const views =
 export function viewOf(editor: Editor, option: AIVisibilityLens): View {
   const lens = lensOf(editor, option);
   const { state } = sessionOf(editor);
-  const known = views.get(state) ?? new Map<EditorLens | null, View>();
-  views.set(state, known);
+  const known = recall(views, state, () => new Map());
   const last = known.get(lens);
   if (last) return last;
   const [port] = facet(editor, suggestionFacet);
@@ -466,7 +441,8 @@ export function dataIn(
   const { type } = block.node;
   const adapter =
     blocks && Object.hasOwn(blocks, type) ? blocks[type] : undefined;
-  const data = adapter?.read?.(block.node, view.value) ?? null;
+  const data =
+    adapter?.read?.(withoutCommentMarks(block.node), view.value) ?? null;
   const revision = revisionOf(block);
   return {
     data,

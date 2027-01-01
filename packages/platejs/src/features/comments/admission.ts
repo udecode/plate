@@ -4,12 +4,14 @@ import {
   isTextNode,
   type NodeJSON,
 } from '../../core';
-import { sameJson } from '../../core/json';
+import { stableJson } from '../../core/json';
+import { MAX_PARTS } from '../../core/places';
 import { getLinkHref } from '../../interchange/link-url';
 import type {
   CommentAnchor,
   CommentBodyValue,
   CommentData,
+  CommentTarget,
   CommentThread,
 } from './types';
 
@@ -23,21 +25,11 @@ export const isPlainRecord = (
   return proto === Object.prototype || proto === null;
 };
 
-export const cloneJsonValue = <T>(value: T, freeze = false): T => {
-  if (value === null || typeof value !== 'object') return value;
-  const out = Array.isArray(value)
-    ? value.map((item) => cloneJsonValue(item, freeze))
-    : Object.fromEntries(
-        Object.entries(value)
-          .filter(([, v]) => v !== undefined)
-          .map(([k, v]) => [k, cloneJsonValue(v, freeze)])
-      );
-  return (freeze ? Object.freeze(out) : out) as T;
-};
+export const cloneJsonValue = <T>(value: T): T =>
+  JSON.parse(JSON.stringify(value)) as T;
 
-/** Whether two values hold the same. A field without a value counts as none. */
 export const sameJsonValue = (a: unknown, b: unknown): boolean =>
-  sameJson(cloneJsonValue(a), cloneJsonValue(b));
+  stableJson(a) === stableJson(b);
 
 export const isPlainJsonValue = (
   value: unknown,
@@ -46,11 +38,11 @@ export const isPlainJsonValue = (
   if (
     value === null ||
     typeof value === 'boolean' ||
-    typeof value === 'string'
+    typeof value === 'string' ||
+    Number.isFinite(value)
   ) {
     return true;
   }
-  if (typeof value === 'number') return Number.isFinite(value);
   if (typeof value !== 'object' || seen.has(value)) return false;
   seen.add(value);
   try {
@@ -69,25 +61,6 @@ export const isPlainJsonValue = (
 
 export const isCommentData = (value: unknown): value is CommentData =>
   isPlainRecord(value) && isPlainJsonValue(value);
-
-export function snapshotComment<T>(value: T): T {
-  if (!isPlainJsonValue(value)) {
-    throw new Error('Comments must contain JSON data');
-  }
-  return cloneJsonValue(value, true);
-}
-
-export function snapshotThread(thread: CommentThread): CommentThread {
-  const clean = <T extends { readonly data?: CommentData }>(record: T): T => {
-    if (record.data != null || !Object.hasOwn(record, 'data')) return record;
-    const { data: _, ...rest } = record;
-    return rest as T;
-  };
-  return snapshotComment({
-    ...clean(thread),
-    messages: thread.messages.map(clean),
-  });
-}
 
 export const normalizeCommentBody = (
   body: CommentBodyValue | string
@@ -135,129 +108,166 @@ export function isPlainCommentBody(body: unknown): body is CommentBodyValue {
   );
 }
 
-export const isCommentId = (value: unknown): value is string =>
-  typeof value === 'string' && value.length > 0;
+/** How many earlier places of its text an anchor knows. */
+export const MAX_BEFORE = 16;
+
+// ---- the shape of a record that can come from anywhere
 
 type Check = (value: unknown) => boolean;
+export type Shape = Readonly<Record<string, Check>>;
 /** Whether a record has the right kind of value in each of these fields. */
-const hasShape = (
+export const hasShape = (
   value: unknown,
-  shape: Readonly<Record<string, Check>>
+  shape: Shape
 ): value is Record<string, unknown> =>
   isPlainRecord(value) &&
   Object.entries(shape).every(([name, check]) => check(value[name]));
 /** The same for a record that must have no other fields. */
-const isExactly = (value: unknown, shape: Readonly<Record<string, Check>>) =>
+export const isExactly = (
+  value: unknown,
+  shape: Shape
+): value is Record<string, unknown> =>
   hasShape(value, shape) &&
   Object.keys(value).every((name) => Object.hasOwn(shape, name));
-const or =
-  (none: string | null | undefined, check: Check): Check =>
-  (value) =>
-    value === none || check(value);
-const isListOf =
+export const orNull =
   (check: Check): Check =>
   (value) =>
-    Array.isArray(value) && value.every((item) => check(item));
-const isStr: Check = (value) => typeof value === 'string';
-const isFull: Check = (value) =>
-  typeof value === 'string' && value.trim().length > 0;
-const isIsoTimestamp: Check = (value) =>
-  typeof value === 'string' &&
-  /^\d{4}-\d{2}-\d{2}T/.test(value) &&
-  !Number.isNaN(Date.parse(value));
-
-const isOffset = (value: unknown): value is number =>
+    value === null || check(value);
+export const maybe =
+  (check: Check): Check =>
+  (value) =>
+    value === undefined || check(value);
+export const isListOf =
+  <T>(check: (value: unknown) => value is T, most = 1 / 0) =>
+  (value: unknown): value is readonly T[] =>
+    Array.isArray(value) && value.length <= most && value.every(check);
+export const isText =
+  (most = 1 / 0, least = 0) =>
+  (value: unknown): value is string =>
+    typeof value === 'string' && value.length >= least && value.length <= most;
+/** A whole number that is not below zero. */
+export const isOffset = (value: unknown): value is number =>
   Number.isSafeInteger(value) && Number(value) >= 0;
-export const isValidCommentVersion = (value: unknown): value is number =>
-  isOffset(value) && value !== Number.MAX_SAFE_INTEGER;
+export const isCommentId =
+  /*#__PURE__*/
+  isText(256, 1);
 
-const isValidCommentNodeList: Check = (nodes) =>
-  Array.isArray(nodes) &&
-  nodes.length > 0 &&
-  nodes.every(
-    (node) =>
-      hasShape(node, { text: isStr }) ||
-      hasShape(node, { children: isValidCommentNodeList, type: isStr })
+const isFull: Check = (value) => isText()(value) && value.trim().length > 0;
+const isIsoTimestamp: Check = (value) =>
+  isText()(value) &&
+  /^\d{4}-\d{2}-\d{2}T/.test(value) &&
+  Number.isFinite(Date.parse(value));
+
+const isValidCommentNode = (node: unknown): node is object =>
+  hasShape(node, { text: isText() }) ||
+  hasShape(node, { children: isValidCommentNodeList, type: isText() });
+const isValidCommentNodeList = (nodes: unknown): nodes is CommentBodyValue =>
+  isListOf(isValidCommentNode)(nodes) && nodes.length > 0;
+/** All nodes of a body, also those that are in others. */
+export const nodesOf = (
+  nodes: readonly unknown[]
+): ReadonlyArray<Record<string, unknown>> =>
+  nodes.flatMap((node) =>
+    isPlainRecord(node)
+      ? [node, ...nodesOf(Array.isArray(node.children) ? node.children : [])]
+      : []
   );
-
 export const hasCommentBodyText = (nodes: readonly unknown[]): boolean =>
-  nodes.some(
-    (node) =>
-      isPlainRecord(node) &&
-      (isFull(node.text) ||
-        isFull(node.ref) ||
-        (Array.isArray(node.children) && hasCommentBodyText(node.children)))
-  );
+  nodesOf(nodes).some(({ ref, text }) => isFull(text) || isFull(ref));
+export const isSaid = (body: unknown): body is CommentBodyValue =>
+  isValidCommentNodeList(body) && hasCommentBodyText(body);
 
-const isStrictTarget: Check = (value) =>
+const isMember = (value: unknown): value is object =>
+  isExactly(value, {
+    id: isCommentId,
+    incarnations: maybe(isListOf(isCommentId, 256)),
+  });
+export const isCommentTarget = (value: unknown): value is CommentTarget =>
   isExactly(value, { type: (type) => type === 'range' }) ||
   isExactly(value, {
     id: isCommentId,
-    incarnation: or(undefined, isCommentId),
-    members: or(
-      undefined,
-      isListOf((member) =>
-        isExactly(member, {
-          id: isCommentId,
-          incarnations: or(undefined, isListOf(isCommentId)),
-        })
-      )
-    ),
+    incarnation: maybe(isCommentId),
+    members: maybe(isListOf(isMember, 256)),
     type: (type) => type === 'change',
   });
-const isOptData: Check = (value) => value == null || isPlainRecord(value);
 
+const isAnchorEnd: Check = (value) =>
+  isExactly(value, { elementId: isCommentId, offset: isOffset });
+const isNames = (value: unknown): value is object =>
+  isExactly(value, {
+    encoded: isText(65_536, 1),
+    epoch: isText(256),
+    root: maybe(isCommentId),
+    version: isOffset,
+  });
+const anchorPart: Shape = {
+  end: isAnchorEnd,
+  quote: (quote) =>
+    isExactly(quote, {
+      exact: isText(65_536),
+      prefix: maybe(isText(64)),
+      suffix: maybe(isText(64)),
+    }),
+  start: isAnchorEnd,
+};
+const isPart = (value: unknown): value is object =>
+  isExactly(value, anchorPart);
+const isOptTrue =
+  /*#__PURE__*/
+  maybe((value) => value === true);
+const isOptId =
+  /*#__PURE__*/
+  maybe(isCommentId);
+export const isCommentAnchor = (value: unknown): value is CommentAnchor =>
+  isExactly(value, {
+    ...anchorPart,
+    before: maybe(isListOf(isNames, MAX_BEFORE)),
+    docAnchor: maybe(isNames),
+    erased: isOptTrue,
+    more: maybe(isListOf(isPart, MAX_PARTS)),
+    order: maybe(isOffset),
+    revision: isOptId,
+    root: isOptId,
+    suggested: isOptTrue,
+    visit: isOptId,
+  });
+
+const isOptData: Check = (value) => value == null || isPlainRecord(value);
+const isReaction = (value: unknown): value is object =>
+  hasShape(value, { emoji: isCommentId, userIds: isListOf(isCommentId) });
 export const isAdmissibleInitialThread = (
   value: unknown
 ): value is CommentThread =>
   hasShape(value, {
     createdAt: isIsoTimestamp,
     data: isOptData,
-    excerpt: isStr,
+    excerpt: isText(),
     id: isCommentId,
     messages: (all) =>
       Array.isArray(all) &&
       all.length > 0 &&
       all.every((message) =>
         hasShape(message, {
-          body: (body) =>
-            isValidCommentNodeList(body) &&
-            hasCommentBodyText(body as readonly unknown[]),
+          body: isSaid,
           createdAt: isIsoTimestamp,
           data: isOptData,
-          editedAt: or(undefined, isIsoTimestamp),
+          editedAt: maybe(isIsoTimestamp),
           id: isCommentId,
+          reactions: maybe(isListOf(isReaction)),
           userId: isCommentId,
         })
       ) &&
       new Set(all.map(({ id }) => id)).size === all.length,
-    resolution: or(null, (resolution) =>
+    resolution: orNull((resolution) =>
       hasShape(resolution, {
-        resolvedAt: or(null, isIsoTimestamp),
-        userId: or(null, isCommentId),
+        resolvedAt: orNull(isIsoTimestamp),
+        userId: orNull(isCommentId),
       })
     ),
-    target: isStrictTarget,
+    target: isCommentTarget,
     userId: isCommentId,
-    version: or(undefined, isValidCommentVersion),
-  });
-
-const isAnchorEnd: Check = (value) =>
-  hasShape(value, { elementId: isCommentId, offset: isOffset });
-
-export const isValidCommentAnchor = (value: unknown): value is CommentAnchor =>
-  hasShape(value, {
-    end: isAnchorEnd,
-    quote: (quote) =>
-      hasShape(quote, {
-        exact: isStr,
-        prefix: or(undefined, isStr),
-        suffix: or(undefined, isStr),
-      }),
-    revision: or(undefined, isCommentId),
-    root: or(undefined, isCommentId),
-    start: isAnchorEnd,
-  });
+    version: maybe(isOffset),
+  }) && isPlainJsonValue(value);
 
 /** Type guard validating the required shape of a CommentThread object. */
 export const isValidCommentThread = (value: unknown): value is CommentThread =>

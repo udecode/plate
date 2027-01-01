@@ -301,7 +301,12 @@ export function writeSelectedCells({
     block && (isAll || at.at)
       ? span(block.start - edge, block.end + edge, block.root)
       : undefined;
-  writeDataTransferFragment(editor, clipboardData, copySlice(editor, range));
+  writeDataTransferFragment(
+    editor,
+    clipboardData,
+    copySlice(editor, range),
+    isCut ? 'cut' : 'copy'
+  );
   const text = tableSerialize(editor, { ...at, format: 'tsv' });
   clipboardData.setData('text/plain', text ?? '');
   if (isCut) tableClearCells(editor);

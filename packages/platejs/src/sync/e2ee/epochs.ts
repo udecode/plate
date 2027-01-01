@@ -135,6 +135,7 @@ function isValidEpochShape(ep: unknown): ep is KeyEpochRecord {
         (ep[k] as unknown[]).every((id) => typeof id === 'string')
     ) &&
     Array.isArray(ep.ops) &&
+    (ep.logDigest === undefined || typeof ep.logDigest === 'string') &&
     (ep.revokedCutoff === undefined || isValidCutoff(ep.revokedCutoff)) &&
     (ep.conflictResolutions === undefined ||
       (Array.isArray(ep.conflictResolutions) &&
@@ -161,7 +162,8 @@ async function finalizeEpoch(
   revOrExcl: readonly string[],
   createdAt?: number,
   revokedCutoff?: VersionVector,
-  conflictResolutions?: readonly EpochConflictResolution[]
+  conflictResolutions?: readonly EpochConflictResolution[],
+  logDigest?: string
 ): Promise<KeyEpochResult> {
   const signer = admin.deviceId;
   const [membersHash, built] = await Promise.all([
@@ -194,6 +196,7 @@ async function finalizeEpoch(
     depth,
     docId,
     epochId,
+    ...(logDigest !== undefined && { logDigest }),
     membersHash,
     ops,
     parentEpochIds: [...parents],
@@ -261,13 +264,17 @@ export async function createGenesisKeyEpoch(
   );
 }
 
-/** Changes who has the key. A device that is taken out gets a last number in `revokedCutoff`. */
+/**
+ * Changes who has the key. A device that is taken out gets a last number in `revokedCutoff`. A `logDigest` lets devices that
+ * come later check what the log had until then.
+ */
 export async function rotateKeyEpoch(
   options: Readonly<{
     addMembers?: readonly E2eeMemberInput[];
     adminIdentity: DeviceIdentity;
     createdAt?: number;
     currentMembers?: readonly E2eeEpochMember[];
+    logDigest?: string;
     parentEpochIds?: readonly KeyEpochId[];
     previousEpoch?: KeyEpochRecord;
     previousEpochs?: readonly KeyEpochRecord[];
@@ -280,6 +287,7 @@ export async function rotateKeyEpoch(
   const {
     adminIdentity,
     createdAt,
+    logDigest,
     revokedCutoff,
     trustedGenesisEpochId: tGen,
   } = options;
@@ -370,7 +378,8 @@ export async function rotateKeyEpoch(
     excludedAndRevoked(rev, res, cand),
     createdAt,
     revokedCutoff,
-    res.conflictResolutions
+    res.conflictResolutions,
+    logDigest
   );
 }
 

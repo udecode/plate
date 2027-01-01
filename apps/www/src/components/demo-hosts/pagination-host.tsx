@@ -283,7 +283,7 @@ function PaginationPagesPanel({ switcher }: { switcher: React.ReactNode }) {
     initialValue,
     plugins: [
       ...ProposalKit,
-      CommentsPlugin.configure({ initialState: { initialComments } }),
+      CommentsPlugin.configure({ initialComments }),
       PaginationPlugin.configure({
         initialState: {
           enabled: true,

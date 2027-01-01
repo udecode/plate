@@ -15,6 +15,7 @@ export {
   type Proposed,
   type ProposeOptions,
 } from './changes';
+export { CommentToolsPlugin } from './comment-tools';
 export {
   type AuthoredWidget,
   authoredWidget,
@@ -30,23 +31,10 @@ export {
 } from './plugin';
 export { authoredEditor, authoredSetView, authoredView } from './reading';
 export { rewriteContent } from '../core/rewrite';
-export {
-  authoredComment,
-  authoredDeleteComment,
-  authoredEditComment,
-  authoredReply,
-  authoredResolve,
-  authoredThread,
-  authoredThreadRange,
-  authoredThreads,
-  type ThreadQuery,
-} from './threads';
 export type {
   AuthoredChange,
-  AuthoredComment,
   AuthoredPart,
   AuthoredReviewState,
-  AuthoredThread,
   AuthoredView,
   AuthoredViewMode,
 } from './types';

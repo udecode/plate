@@ -1,4 +1,5 @@
 import {
+  blocksIn,
   byId,
   ends,
   innerText,
@@ -8,14 +9,15 @@ import {
   visitBlocks,
 } from './read';
 import { type Reader, stateOf } from './reader';
-import type { Block, EditorState, Span } from './types';
+import { recall } from './recall';
+import type { Block, Doc, EditorState, NodeKey, Span } from './types';
 
 /** A quote of the document that can be found again in another version of it, or after an export. */
 export interface TextQuoteAnchor {
   readonly exact: string;
   readonly prefix: string;
   readonly suffix: string;
-  /** Where the quote was in the text, to choose between equal ones. */
+  /** The position where the quote began, to choose between equal ones. */
   readonly hint?: number;
   readonly root?: string;
 }
@@ -77,17 +79,30 @@ function flatten(reader: Reader, root?: string): Flat {
 /** The id that a block has of its own, or null. */
 export const idOf = ({ node: { id } }: Block): string | null =>
   typeof id === 'string' && id.length > 0 ? id : null;
+const places =
+  /*#__PURE__*/
+  new WeakMap<Doc, Map<string, ReadonlyMap<NodeKey, number>>>();
+/** The blocks of text of a root by key, in their order. One walk serves every anchor of a version of the document. */
+const placesIn = (state: EditorState, root = '') =>
+  recall(
+    recall(places, state.doc, () => new Map()),
+    root,
+    () => {
+      const found = new Map<NodeKey, number>();
+      const own = root || undefined;
+      visitBlocks(
+        state,
+        span(0, state.doc.size(own), own),
+        ({ key }, index) => {
+          found.set(key, index);
+        }
+      );
+      return found;
+    }
+  );
 /** What a saved anchor calls a block: its own id, or its place among the blocks of its root when it has none. */
-export function anchorIdOf(state: EditorState, block: Block): string {
-  const id = idOf(block);
-  if (id !== null) return id;
-  let place = 0;
-  visitBlocks(state, span(0, block.end, block.root), ({ key }, index) => {
-    place = index;
-    return key !== block.key;
-  });
-  return `block:${place}`;
-}
+export const anchorIdOf = (state: EditorState, block: Block): string =>
+  idOf(block) ?? `block:${placesIn(state, block.root).get(block.key) ?? 0}`;
 /** The block of text that a saved anchor names. */
 export function blockOfAnchorId(
   state: EditorState,
@@ -96,34 +111,46 @@ export function blockOfAnchorId(
 ): Block | null {
   const key = byId(state, id, root);
   const block = key && textblockOf(state, key);
-  if (block) return block;
-  let found = null as Block | null;
-  if (!id.startsWith('block:')) return found;
-  visitBlocks(state, span(0, state.doc.size(root), root), (each, index) => {
-    if (`block:${index}` !== id) return true;
-    if (idOf(each) === null) found = each;
-    return false;
-  });
-  return found;
+  if (block || !id.startsWith('block:')) return block || null;
+  const [other] =
+    [...placesIn(state, root)].find(([, at]) => `block:${at}` === id) ?? [];
+  const found = other ? textblockOf(state, other) : null;
+  return found && idOf(found) === null ? found : null;
 }
 
-/** Quotes a range with some text around it. */
+/** What some blocks say from one position to another, and around that. Edges of inline elements and atoms are no text. */
+export function quoteIn(
+  state: EditorState,
+  blocks: readonly Block[],
+  from: number,
+  to: number,
+  contextLength = 32
+): Pick<TextQuoteAnchor, 'exact' | 'prefix' | 'suffix'> {
+  const textIn = (block: Block | undefined, start: number, end: number) => {
+    if (!block) return '';
+    const [a, b] = [start, end].map((pos) => Math.max(0, pos - block.start));
+    return innerText(state, block).slice(a, b).replaceAll('\uFFFC', '');
+  };
+  const before = textIn(blocks[0], 0, from);
+  return {
+    exact: blocks.map((block) => textIn(block, from, to)).join(''),
+    prefix: before.slice(Math.max(0, before.length - contextLength)),
+    suffix: textIn(blocks.at(-1), to, 1 / 0).slice(0, contextLength),
+  };
+}
+/** Quotes a range with some text around it. None of that is from another block, which a reader of the quote may not see. */
 export function captureTextQuoteAnchor(
   reader: Reader,
   range: Span,
-  { contextLength = 32 }: Readonly<{ contextLength?: number }> = {}
+  { contextLength }: Readonly<{ contextLength?: number }> = {}
 ): TextQuoteAnchor | null {
   const { from, to, root } = ends(range);
-  const { text, offsetOf } = flatten(reader, root);
-  const [start, end] = [offsetOf(from), offsetOf(to)];
-  if (start === end) return null;
-  return {
-    exact: text.slice(start, end),
-    prefix: text.slice(Math.max(0, start - contextLength), start),
-    suffix: text.slice(end, end + contextLength),
-    hint: start,
-    ...(root !== undefined && { root }),
-  };
+  const state = stateOf(reader);
+  const blocks = blocksIn(state, span(from, to, root));
+  const quote = quoteIn(state, blocks, from, to, contextLength);
+  return quote.exact
+    ? { ...quote, hint: from, ...(root !== undefined && { root }) }
+    : null;
 }
 
 /** How well the text around a place agrees with an anchor. */
@@ -205,12 +232,15 @@ function fuzzy(
 /** Finds a quote again. Text that has changed a little still counts, up to `maxErrorRatio` of its length. */
 export function relocateTextQuoteAnchor(
   reader: Reader,
-  anchor: TextQuoteAnchor,
+  quote: TextQuoteAnchor,
   { maxErrorRatio = 0.25 }: Readonly<{ maxErrorRatio?: number }> = {}
 ): RelocatedTextQuote {
-  const { exact, root } = anchor;
+  const { exact, root } = quote;
   if (!exact) return { status: 'orphaned' };
-  const { text, at } = flatten(reader, root);
+  const { text, at, offsetOf } = flatten(reader, root);
+  const { hint } = quote;
+  const anchor =
+    hint === undefined ? quote : { ...quote, hint: offsetOf(hint) };
   let hits: Hit[] = [];
   for (let i = text.indexOf(exact); i >= 0; i = text.indexOf(exact, i + 1)) {
     const end = i + exact.length;

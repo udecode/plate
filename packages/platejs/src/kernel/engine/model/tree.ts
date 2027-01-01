@@ -55,25 +55,22 @@ export interface Frame {
   readonly index: number;
   readonly childStart: number;
 }
-export interface Leaf extends Notes {
-  readonly height: 0;
-  readonly items: readonly NodeJSON[];
+interface Page extends Notes {
   readonly ends: readonly number[];
   readonly count: number;
   readonly size: number;
   readonly types: bigint;
   readonly deep: bigint;
+}
+export interface Leaf extends Page {
+  readonly height: 0;
+  readonly items: readonly NodeJSON[];
   /** Two numbers for each item: its checksum, once it was read. */
   sums: number[] | null;
 }
-export interface Branch extends Notes {
+export interface Branch extends Page {
   readonly height: number;
   readonly items: readonly Tree[];
-  readonly ends: readonly number[];
-  readonly count: number;
-  readonly size: number;
-  readonly types: bigint;
-  readonly deep: bigint;
 }
 export type Tree = Leaf | Branch;
 export const isText = (node: NodeJSON): node is TextJSON =>

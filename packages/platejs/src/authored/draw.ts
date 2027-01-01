@@ -25,7 +25,6 @@ import { authoredChange } from './changes';
 import { deskOf } from './ledger';
 import { partsOf } from './parts';
 import { authoredView, KEY, partsShown, viewStoreOf } from './reading';
-import { authoredThreadRange, authoredThreads } from './threads';
 import type { AuthoredChange, AuthoredPart } from './types';
 
 /** A part of a block, with the block. */
@@ -279,22 +278,9 @@ function* drawParts(
     }
   }
 }
-function* drawThreads(
-  editor: Editor,
-  state: EditorState,
-  visible: readonly Span[]
-): Generator<Drawn> {
-  for (const { id } of authoredThreads(editor, { resolved: false })) {
-    const range = authoredThreadRange(editor, id);
-    if (range) {
-      yield* cover(state, range, visible, 'span', { 'data-thread': id });
-    }
-  }
-}
 export const suggestions: DecorationSource = {
   pluginKey: KEY,
   *nodes(state, { editor, visible }) {
-    yield* drawThreads(editor, state, visible);
     yield* drawParts(editor, state, visible);
   },
   observe: ({ editor, refresh }) =>

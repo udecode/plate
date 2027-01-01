@@ -1,7 +1,6 @@
 import type { Change, Doc, DocumentJSON, Program } from '../../core/types';
 import { readParts } from '../../kernel/log/journal';
 import { pastOf as openPast } from '../../kernel/log/past';
-import { THREADS } from '../access';
 import {
   Authority,
   BadBytesError,
@@ -52,19 +51,6 @@ export function pastOf(program: Program, authority: Authority) {
   };
 }
 
-/** A new room gives all text new names, so a place from another room is wrong here. The quote of a thread finds its text. */
-function withoutPlaces(value: DocumentJSON): DocumentJSON {
-  const { [THREADS]: threads, ...records } = value.records ?? {};
-  if (!threads) return value;
-  const kept = Object.entries(threads).map(
-    ([id, { anchor: _, visit: __, ...record }]) => [id, record] as const
-  );
-  return {
-    ...value,
-    records: { ...records, [THREADS]: Object.fromEntries(kept) },
-  };
-}
-
 export type RoomOpening = Readonly<{
   authorize: (
     writer: string,
@@ -104,7 +90,7 @@ export function openAuthority(
   // A room has no undo history, so that place in its store is free for what its schema can hold.
   const history = describeSchema(program);
   const startOver = (first: DocumentJSON, name?: string) => {
-    const authority = start(withoutPlaces(first), store, name);
+    const authority = start(first, store, name);
     store?.write({ history });
     return authority;
   };

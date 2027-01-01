@@ -1,4 +1,5 @@
 import { setMark } from './format';
+import { sameJson } from './json';
 import { ends, isInline, isTextblock, point, span, widthOf } from './read';
 import {
   type EditorState,
@@ -26,6 +27,18 @@ export const propsOf = ({
   ...props
 }: NodeJSON) => props as Props;
 export const marksOf = ({ text: _, ...marks }: TextNode) => marks as Props;
+/** Adds a node to a list. A text continues the one at the end when both have the same marks. */
+export function addNode(list: NodeJSON[], node: NodeJSON): void {
+  const last = list.at(-1);
+  if (
+    last &&
+    isTextNode(last) &&
+    isTextNode(node) &&
+    sameJson(marksOf(last), marksOf(node))
+  ) {
+    list[list.length - 1] = { ...last, text: last.text + node.text };
+  } else list.push(node);
+}
 /** A node without ids, which another writer of the same content cannot know. */
 export const shapeOf = (state: EditorState, node: NodeJSON): string => {
   const stripVoidChildren = (value: unknown): unknown => {

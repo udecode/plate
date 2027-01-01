@@ -25,7 +25,16 @@
       "path": "./core.json"
     },
     {
+      "path": "./edge-crypto.json"
+    },
+    {
       "path": "./interchange.json"
+    },
+    {
+      "path": "./sync.json"
+    },
+    {
+      "path": "./sync-e2ee.json"
     }
   ]
 }

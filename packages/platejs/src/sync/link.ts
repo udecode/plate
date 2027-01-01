@@ -316,6 +316,9 @@ export function openLink(editor: Editor, options: SyncOptions): Link {
     get client() {
       return ready;
     },
+    get order() {
+      return client?.order ?? 0;
+    },
     get presences() {
       return presences;
     },

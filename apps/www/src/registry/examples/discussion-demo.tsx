@@ -137,10 +137,7 @@ function OpenReviewSummary() {
 export default function DiscussionDemo() {
   const editor = useCreateEditor({
     initialValue: launchBrief,
-    plugins: [
-      ...documentKits,
-      CommentsPlugin.configure({ initialState: { initialComments } }),
-    ],
+    plugins: [...documentKits, CommentsPlugin.configure({ initialComments })],
     userId: 'maya',
   });
 

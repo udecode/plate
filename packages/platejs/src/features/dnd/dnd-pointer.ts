@@ -177,7 +177,7 @@ export const dndInputSlots: readonly FacetNode[] = [
       event.dataTransfer.effectAllowed = 'move';
       event.dataTransfer.setData(DRAG_KEY_MIME, JSON.stringify(keys));
       const slice = editor.state.doc.slice(range);
-      writeDataTransferFragment(editor, event.dataTransfer, slice);
+      writeDataTransferFragment(editor, event.dataTransfer, slice, 'drag');
     },
 
     dragover: ({ editor, event, mounted }) => {

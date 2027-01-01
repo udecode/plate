@@ -25,6 +25,8 @@ export type DocxComment = Readonly<{
   createdAt: string | null;
   durableId: string | null;
   id: string;
+  /** What Word calls the last paragraph of the comment. Replies and the resolved state go by it. */
+  paraId?: string;
   parentId: string | null;
   reactions?: ReadonlyArray<
     Readonly<{
@@ -32,6 +34,8 @@ export type DocxComment = Readonly<{
       createdAt?: string | null;
       emoji: string;
       userId?: string | null;
+      /** Where `userId` comes from, such as `AD`. Two of them can use one id for different people. */
+      userProvider?: string | null;
     }>
   >;
   resolved: boolean | null;

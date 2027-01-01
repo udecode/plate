@@ -62,6 +62,8 @@ export interface KeyEpochRecord {
   readonly depth: number;
   readonly docId: string;
   readonly epochId: KeyEpochId;
+  /** Stands for all that was in the log when somebody made this epoch, for a log that the relay can cut off. */
+  readonly logDigest?: string;
   readonly membersHash: string;
   readonly ops: readonly EpochMembershipOp[];
   readonly parentEpochIds: readonly KeyEpochId[];

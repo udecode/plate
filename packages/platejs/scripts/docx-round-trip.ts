@@ -9146,7 +9146,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     }
   }
 
-  // Case 66: Modern Word comment @mentions and w16cex reactions round-trip cleanly with retainSource.
+  // Case 66: Modern Word comment @mentions and [MS-OREACTXML] reactions round-trip cleanly with retainSource.
   {
     const mentionPlugins66 = [
       ParagraphPlugin,
@@ -9181,7 +9181,6 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     }
     const threads66: readonly DocxCommentThreadRecord[] = [
       {
-        createdAt: '2026-12-03T10:55:00.000Z',
         excerpt: 'Owner',
         id: 'thread-66',
         messages: [
@@ -9202,17 +9201,8 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
               },
             ],
             createdAt: '2026-12-03T10:55:00.000Z',
-            data: {
-              reactions: [
-                {
-                  author: { initials: 'EP', name: 'Elena Park' },
-                  createdAt: '2026-12-03T11:00:00.000Z',
-                  emoji: '👍',
-                  userId: 'elena',
-                },
-              ],
-            },
             id: 'msg-66',
+            reactions: [{ emoji: '👍', userIds: ['elena'] }],
             userId: 'marcus',
           },
         ],
@@ -9271,11 +9261,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         `Case 66 fromDocxComments mismatch: ${JSON.stringify(adopted66)}`
       );
     }
-    const reactions66 = (
-      adopted66.threads[0]?.messages[0]?.data as
-        | { reactions?: ReadonlyArray<{ emoji?: string }> }
-        | undefined
-    )?.reactions;
+    const reactions66 = adopted66.threads[0]?.messages[0]?.reactions;
 
     if (reactions66?.[0]?.emoji !== '👍') {
       throw new Error(

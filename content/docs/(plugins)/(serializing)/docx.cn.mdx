@@ -187,23 +187,27 @@ imported.source?.dispose();
 
 导入器返回批注格式事实，但不会写入应用的批注存储。`DocxComment` 可以包含富文本 Plate `body`、指向返回文档的精确 `target.range`、Word 作者与日期、durable ID、parent ID 和 resolved 状态。
 
-使用 `platejs/docx` 提供的 `fromDocxComments(editor, result.comments)` 将导入的 Word 批注映射到安装了 `CommentsPlugin` 的编辑器，返回 `{ imported, originals, skipped, upserts, users }`，可直接交给 `applyRemote({ upserts })`、`toDocxComments` 和 `UserDirectoryProvider`：
+使用 `platejs/docx` 提供的 `fromDocxComments(editor, result.comments)` 将导入的 Word 批注转换为线程。它返回 `{ anchors, threads, users, originals, imported, skipped }`。把结果作为新编辑器的 `initialComments`，把 `users` 交给 `UserDirectoryProvider`，把 `originals` 交给 `toDocxComments`：
 
 ```ts
-import { rootsReplace } from "platejs";
-import { commentsApplyRemote } from "platejs/comments";
+import { createEditor } from "platejs";
+import { CommentsPlugin } from "platejs/comments";
 import { fromDocxComments, importDocx } from "platejs/docx";
 
-export async function importDocxWithComments(file: File) {
+export async function openDocxWithComments(file: File) {
   const imported = await importDocx(file, { plugins: BaseEditorKit });
-  if (imported.ok) {
-    editor.update((tx) => {
-      rootsReplace(tx, undefined, imported.document.children);
-    });
-    const { threads, users } = fromDocxComments(editor, imported.comments);
-    void threads;
-    return users;
-  }
+  if (!imported.ok) return null;
+
+  return createEditor({
+    initialValue: imported.document,
+    plugins: [
+      ...BaseEditorKit,
+      CommentsPlugin.configure({
+        initialComments: (editor) =>
+          fromDocxComments(editor, imported.comments),
+      }),
+    ],
+  });
 }
 ```
 

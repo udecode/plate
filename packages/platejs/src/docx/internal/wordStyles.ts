@@ -954,6 +954,48 @@ export const createWordStyleIndex = (
   };
 };
 
+/** The number of a thumbs up. */
+export const LIKE = '1';
+type DocxReaction = NonNullable<DocxComment['reactions']>[number];
+/** Reads the reactions to a comment. A user counts once in all of them, where Word wrote that user last. */
+const readCommentReactions = (comment: XmlElement): DocxReaction[] => {
+  const byUser = new Map<string, DocxReaction[]>();
+  for (const reaction of xmlElements(comment)) {
+    if (reaction.local !== 'reaction') continue;
+    const isLike = xmlGetAttribute(reaction, 'reactionType') === LIKE;
+    for (const info of xmlChildElements(reaction)) {
+      if (info.local !== 'reactionInfo') continue;
+      const user = xmlChildElements(info).find(({ local }) => local === 'user');
+      const name = user && xmlGetAttribute(user, 'userName')?.trim();
+      const userId = user && xmlGetAttribute(user, 'userId')?.trim();
+      const userProvider =
+        user && xmlGetAttribute(user, 'userProvider')?.trim();
+      const createdAt = xmlGetAttribute(info, 'dateUtc');
+      const own = {
+        ...(name && { author: Object.freeze({ name }) }),
+        ...(userId && { userId }),
+        ...(userProvider && { userProvider }),
+      };
+      const details = [...xmlElements(info)].flatMap((detail) => {
+        const emoji =
+          detail.local === 'reactionDetail' &&
+          xmlGetAttribute(detail, 'reaction');
+        const at = xmlGetAttribute(detail, 'dateUtc') ?? createdAt;
+        return emoji
+          ? [Object.freeze({ ...own, ...(at && { createdAt: at }), emoji })]
+          : [];
+      });
+      const like = { ...own, ...(createdAt && { createdAt }), emoji: '👍' };
+      const key = JSON.stringify([userProvider, userId || name || byUser.size]);
+      byUser.delete(key);
+      // Word knows no other number, and shows nothing for one.
+      if (details.length) byUser.set(key, details);
+      else if (isLike) byUser.set(key, [Object.freeze(like)]);
+    }
+  }
+  return [...byUser.values()].flat();
+};
+
 export const readCommentMetadata = (
   entries: ReadonlyMap<string, Uint8Array>,
   limits: DocxImportLimits
@@ -991,10 +1033,7 @@ export const readCommentMetadata = (
   }
 
   const dateUtcByDurableId = new Map<string, string>();
-  const reactionsByDurableId = new Map<
-    string,
-    Array<NonNullable<DocxComment['reactions']>[number]>
-  >();
+  const reactionsByDurableId = new Map<string, readonly DocxReaction[]>();
   const cexDoc = parseOptionalXml(entries, 'word/commentsExtensible.xml');
   if (cexDoc) {
     for (const el of xmlElements(cexDoc)) {
@@ -1008,49 +1047,7 @@ export const readCommentMetadata = (
           dateUtcByDurableId.set(did, new Date(parsedUtc).toISOString());
         }
       }
-      const list: Array<NonNullable<DocxComment['reactions']>[number]> = [];
-      for (const child of xmlElements(el)) {
-        if (child.local !== 'reaction') continue;
-        const emoji =
-          xmlGetAttribute(child, 'emoji') ??
-          xmlGetAttribute(child, 'reactionType');
-        if (!emoji) continue;
-        const infos = xmlChildElements(child).filter(
-          (info) => info.local === 'reactionInfo'
-        );
-        if (infos.length > 0) {
-          for (const info of infos) {
-            const userId = xmlGetAttribute(info, 'userId') ?? null;
-            const createdAt = xmlGetAttribute(info, 'dateUtc') ?? null;
-            list.push(
-              Object.freeze({
-                ...(createdAt ? { createdAt } : {}),
-                emoji,
-                ...(userId ? { userId } : {}),
-              })
-            );
-          }
-        } else {
-          const userId = xmlGetAttribute(child, 'userId') ?? null;
-          const createdAt = xmlGetAttribute(child, 'dateUtc') ?? null;
-          const authorName = xmlGetAttribute(child, 'author');
-          const initials = xmlGetAttribute(child, 'initials');
-          const author = authorName
-            ? Object.freeze({
-                ...(initials ? { initials } : {}),
-                name: authorName,
-              })
-            : undefined;
-          list.push(
-            Object.freeze({
-              ...(author ? { author } : {}),
-              ...(createdAt ? { createdAt } : {}),
-              emoji,
-              ...(userId ? { userId } : {}),
-            })
-          );
-        }
-      }
+      const list = readCommentReactions(el);
       if (list.length > 0) reactionsByDurableId.set(did, list);
     }
   }
@@ -1115,6 +1112,7 @@ export const readCommentMetadata = (
         createdAt,
         durableId,
         id: c.id,
+        ...(c.paraId && { paraId: c.paraId }),
         parentId,
         ...(reactions ? { reactions: Object.freeze(reactions) } : {}),
         resolved,

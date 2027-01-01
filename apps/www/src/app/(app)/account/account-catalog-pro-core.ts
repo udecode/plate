@@ -110,7 +110,7 @@ export const PRO_SLICES_CORE = [
   {
     category: 'collaboration',
     description:
-      'Hibernatable Cloudflare Durable Object document room with SQLite storage, debounced D1 projection, and signed room tokens. Includes an MCP endpoint, zero-knowledge E2EE blind relay, Workspace Shape partial sync, Ink handwriting AI review, and fail-closed realtime comment sync.',
+      'Hibernatable Cloudflare Durable Object document room with SQLite storage, debounced D1 projection, and signed room tokens. Includes an MCP endpoint, zero-knowledge E2EE blind relay, Workspace Shape partial sync, Ink handwriting AI review, and comments in a live room for those who may read them.',
     docHref: '/docs/pro/slices/collab-do',
     files: [
       '@lib/sync/document-room.ts',

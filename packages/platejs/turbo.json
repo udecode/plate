@@ -356,7 +356,10 @@
     "source-hash:partition:comments": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:edge-crypto",
         "source-hash:partition:interchange",
+        "source-hash:partition:sync",
+        "source-hash:partition:sync-e2ee",
         "source-hash:tsconfig"
       ],
       "inputs": [
@@ -2812,11 +2815,7 @@
     "source-hash:test-inputs:authored": {
       "cache": true,
       "dependsOn": [],
-      "inputs": [
-        "src/ai/__tests__/fixtures.ts",
-        "src/core/__tests__/kit.ts",
-        "src/sync/__tests__/kit.ts"
-      ],
+      "inputs": ["src/core/__tests__/kit.ts", "src/sync/__tests__/kit.ts"],
       "outputLogs": "errors-only",
       "outputs": []
     },
@@ -2832,7 +2831,8 @@
       "dependsOn": [],
       "inputs": [
         "$TURBO_ROOT$/packages/platejs/src/docx/html/docx-cleaner/__tests__/input/*.html",
-        "$TURBO_ROOT$/packages/platejs/src/docx/html/docx-cleaner/__tests__/output/*.html"
+        "$TURBO_ROOT$/packages/platejs/src/docx/html/docx-cleaner/__tests__/output/*.html",
+        "src/features/comments/__tests__/kit.ts"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -2966,6 +2966,7 @@
         "test:partition:docx-import",
         "test:partition:docx-paste",
         "test:partition:dom",
+        "test:partition:edge-crypto",
         "test:partition:features-basic",
         "test:partition:field",
         "test:partition:find",
@@ -3384,6 +3385,7 @@
         "source-hash:partition:lock",
         "source-hash:partition:markdown",
         "source-hash:partition:media",
+        "source-hash:partition:migrations",
         "source-hash:partition:root",
         "source-hash:partition:table",
         "source-hash:partition:test",
@@ -3450,16 +3452,10 @@
     "test:partition:authored": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:ai",
         "source-hash:partition:authored",
-        "source-hash:partition:comments",
-        "source-hash:partition:lock",
-        "source-hash:partition:markdown",
-        "source-hash:partition:media",
         "source-hash:partition:migrations",
         "source-hash:partition:root",
         "source-hash:partition:sync-server-core",
-        "source-hash:partition:table",
         "source-hash:partition:test",
         "source-hash:test-harness",
         "source-hash:test-inputs:authored"
@@ -3583,6 +3579,7 @@
     "test:partition:comments": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:authored",
         "source-hash:partition:comments",
         "source-hash:partition:root",
         "source-hash:partition:static",
@@ -3617,6 +3614,7 @@
     "test:partition:core": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:comments",
         "source-hash:partition:html",
         "source-hash:partition:media",
         "source-hash:partition:root",
@@ -3837,7 +3835,7 @@
     "test:partition:dnd-react": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:authored",
+        "source-hash:partition:comments",
         "source-hash:partition:dnd-react",
         "source-hash:partition:react",
         "source-hash:partition:test",
@@ -3866,6 +3864,10 @@
     "test:partition:docx-core": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:authored",
+        "source-hash:partition:comments",
+        "source-hash:partition:docx-export",
+        "source-hash:partition:docx-import",
         "source-hash:partition:docx-paste",
         "source-hash:partition:root",
         "source-hash:partition:test",
@@ -3911,7 +3913,6 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:authored",
-        "source-hash:partition:comments",
         "source-hash:partition:docx-export",
         "source-hash:partition:docx-import",
         "source-hash:partition:root",
@@ -4018,6 +4019,33 @@
         "test/dom.*",
         "test/dom-*",
         "src/core/__tests__/kit.ts"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:edge-crypto": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:edge-crypto",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/internal/edge-crypto/**",
+        "test/internal/edge-crypto/**",
+        "test/internal/edge-crypto.*",
+        "test/internal/edge-crypto-*"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -5070,8 +5098,11 @@
     "test:partition:migrations": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:authored",
+        "source-hash:partition:comments",
         "source-hash:partition:migrations",
         "source-hash:partition:root",
+        "source-hash:partition:sync-server",
         "source-hash:partition:table",
         "source-hash:partition:test",
         "source-hash:test-harness"
@@ -5080,7 +5111,8 @@
         "src/migrations/**",
         "test/migrations/**",
         "test/migrations.*",
-        "test/migrations-*"
+        "test/migrations-*",
+        "src/sync/cloudflare/__tests__/platform.ts"
       ],
       "env": [
         "BENCH_MEASURE",

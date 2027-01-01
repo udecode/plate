@@ -1,3 +1,4 @@
+import type { Ranges } from '../../model/types';
 import type { ContentMatch } from './content';
 import { type Pos, rangeError } from './doc';
 import type { Edit } from './edit';
@@ -15,7 +16,7 @@ import {
   typeOf,
 } from './tree';
 
-export type Ranges = ReadonlyArray<readonly [Pos, Pos]>;
+export { type Ranges, mergeRanges } from '../../model/types';
 const SMALL_LIST = 64;
 /** What only a log knows of a place. */
 export interface Past {
@@ -143,13 +144,4 @@ function advanceRange(
     state = state.next.get(typeOf(node)) ?? null;
   });
   return state;
-}
-export function mergeRanges(ranges: Ranges): Ranges {
-  const out: Array<[Pos, Pos]> = [];
-  for (const [from, to] of [...ranges].sort((a, b) => a[0] - b[0])) {
-    const last = out.at(-1);
-    if (last && from <= last[1]) last[1] = Math.max(last[1], to);
-    else out.push([from, to]);
-  }
-  return out;
 }

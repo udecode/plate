@@ -1,6 +1,6 @@
 import type { Editor } from '../core/editor';
 import { facet } from '../core/facet';
-import { gridFacet } from '../core/facets';
+import { gridFacet, type TransferOut } from '../core/facets';
 import { cellsIn, ends } from '../core/read';
 import {
   allowsTransfer,
@@ -31,7 +31,7 @@ export const transferOf = (
       allowsTransfer(editor, operation, at)
     ),
   encode: (slice, op) => ({
-    data: encodeSlice(editor, slice, op !== 'drag'),
+    data: encodeSlice(editor, slice, op !== 'drag', op),
     finish(ok) {
       if (!ok) clearTransferReceipt(editor);
     },
@@ -39,15 +39,16 @@ export const transferOf = (
   cells: (state) => facet(state, gridFacet)?.copy(state) ?? null,
   decode: (data) => decodeSlice(editor, data),
 });
-/** Writes content into the data of a clipboard or a drag, as copying from the editor does. */
+/** Writes content into a clipboard or a drag. For a `cut` or a `drag`, plugins take along what belongs to the content. */
 export function writeDataTransferFragment(
   editor: Editor,
   data: Pick<DataTransfer, 'setData'>,
-  slice: Slice
+  slice: Slice,
+  operation: TransferOut = 'copy'
 ): void {
   const readable =
     typeof (data as Partial<DataTransfer>).getData === 'function';
-  const encoded = encodeSlice(editor, slice, readable);
+  const encoded = encodeSlice(editor, slice, readable, operation);
   try {
     for (const [type, value] of encoded) {
       data.setData(type, value);

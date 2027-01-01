@@ -981,7 +981,7 @@ export function SuggestionPersistenceTab() {
         ...suggestionDemoKit,
         AuthoredPlugin.configure({ saved: loaded.authored.ledger }),
         CommentsPlugin.configure({
-          initialState: { initialComments: loaded.comments },
+          initialComments: loaded.comments,
         }),
       ],
       userId: suggestionUserId,

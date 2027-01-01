@@ -212,23 +212,27 @@ Any other part, relationship, duplicate root metadata part, active or unknown na
 
 The importer returns comment format facts without writing app comment storage. Each `DocxComment` can include a rich Plate `body` (including inline `@mention` nodes when `MentionPlugin` is installed), an exact `target.range` that addresses the returned document, Word author and date metadata, a durable ID, a parent ID, resolved state, and `w16cex` `reactions`. Import reads all five modern Word comment parts (`word/comments.xml`, `word/commentsExtended.xml`, `word/commentsIds.xml`, `word/commentsExtensible.xml`, and `word/people.xml`), prefers real UTC `w16cex:dateUtc` over Word's local-time `w:date`, resolves multi-paragraph `w14:paraId` reply chains, decodes native Word `mailto:` comment `@mentions`, and snaps point-anchored or reference-only comments inside non-empty text blocks to the enclosing word or character span.
 
-Use `fromDocxComments(editor, result.comments)` from `platejs/docx` to map imported Word comments (including `reactions` on `message.data.reactions`) onto an editor that installs `CommentsPlugin`, returning `{ imported, originals, skipped, upserts, users }` ready for `applyRemote({ upserts })`, `toDocxComments`, and `UserDirectoryProvider`:
+Use `fromDocxComments(editor, result.comments)` from `platejs/docx` to turn imported Word comments into threads, with their reactions on `message.reactions`. It returns `{ anchors, threads, users, originals, imported, skipped }`. Pass it as `initialComments` of a new editor, `users` to `UserDirectoryProvider`, and `originals` to `toDocxComments`:
 
 ```ts
-import { rootsReplace } from "platejs";
-import { commentsApplyRemote } from "platejs/comments";
+import { createEditor } from "platejs";
+import { CommentsPlugin } from "platejs/comments";
 import { fromDocxComments, importDocx } from "platejs/docx";
 
-export async function importDocxWithComments(file: File) {
+export async function openDocxWithComments(file: File) {
   const imported = await importDocx(file, { plugins: BaseEditorKit });
-  if (imported.ok) {
-    editor.update((tx) => {
-      rootsReplace(tx, undefined, imported.document.children);
-    });
-    const { threads, users } = fromDocxComments(editor, imported.comments);
-    void threads;
-    return users;
-  }
+  if (!imported.ok) return null;
+
+  return createEditor({
+    initialValue: imported.document,
+    plugins: [
+      ...BaseEditorKit,
+      CommentsPlugin.configure({
+        initialComments: (editor) =>
+          fromDocxComments(editor, imported.comments),
+      }),
+    ],
+  });
 }
 ```
 
@@ -475,7 +479,7 @@ Each paragraph of a blockquote takes Word's `Quote` paragraph style, and each co
 | Lists, links, bookmarks, rows, cells, and spans                    | Preserve supported semantic structure, user `CT_Bookmark` slugs, `TOC \c` caption tables, and paragraph-flow flags (`pageBreakBefore`, `keepNext`, `keepLines`, `widowControl`); omit unsupported Word layout details with diagnostics |
 | Footnotes                                                          | Export `footnoteReference` and `footnoteDefinition` nodes to `word/footnotes.xml` and import relationship-resolved footnotes back when footnote plugins are installed; report dropped footnotes when absent |
 | Tracked revisions                                                  | Preserve supported insert, delete, paired move, multi-row (`w:trPr/w:ins`, `w:trPr/w:del`), whole-column (`w:cellIns`, `w:cellDel`, `w:tblGridChange`), table/row/cell property (`w:tblPrChange`, `w:trPrChange`, `w:tcPrChange`), native `format` run/paragraph property, and split/join changes when `plugins` include `AuthoredPlugin`; otherwise flatten with a `lossy-content` warning |
-| Main-body and story comments                                       | Round-trip all five modern Word comment parts (`comments.xml`, `commentsExtended.xml`, `commentsIds.xml`, `commentsExtensible.xml`, `people.xml`), preserving rich bodies, `@mentions` (`MentionPlugin`), `w16cex` reactions, ranges (including snapped point anchors and header/footer targets), UTC timestamps, durable IDs, threaded replies, and resolved state |
+| Main-body and story comments                                       | Round-trip all five modern Word comment parts (`comments.xml`, `commentsExtended.xml`, `commentsIds.xml`, `commentsExtensible.xml`, `people.xml`), preserving rich bodies, `@mentions` (`MentionPlugin`), `w16cex` reactions, ranges (including comments on a place without text and header/footer targets), UTC timestamps, durable IDs, threaded replies, and resolved state |
 | Embedded images during import                                      | Decode bounded internal raster body images (`PNG`, `JPEG`, `GIF`, `BMP`, `WebP`, `AVIF`) through `ImagePlugin` within `maxImageBytes` and `maxTotalImageBytes`; omit external, non-raster, comment, oversized, or unmapped images with `resource-omitted` |
 | Code blocks                                                        | Export with Word's `HTML Preformatted` style and import back into `CodeBlockPlugin` while preserving spaces, line breaks, comments, and tracked revisions |
 | Links and images during export                                     | Write absolute navigation-safe links and PNG, JPEG, GIF, or BMP images; report removed destinations and omitted images |

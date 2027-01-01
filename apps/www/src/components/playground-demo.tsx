@@ -236,7 +236,7 @@ export default function PlaygroundDemo({ className }: { className?: string }) {
       plugins: [
         ...plugins,
         CommentsPlugin.configure({
-          initialState: { initialComments: comments },
+          initialComments: comments,
         }),
       ],
       userId: 'alice',

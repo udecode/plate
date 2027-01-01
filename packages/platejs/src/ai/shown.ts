@@ -15,7 +15,9 @@ import {
   widthOf,
 } from '../core';
 import { sameJson } from '../core/json';
-import { flat } from '../core/rewrite';
+import { recall } from '../core/recall';
+import { COMMENT_MARK, COMMENT_RECORDS } from '../core/retired-comments';
+import { addNode, flat } from '../core/rewrite';
 import { composeLenses, type EditorLens, lensesOf } from '../lens';
 import {
   hoistedIndex,
@@ -61,8 +63,7 @@ export function lensOf(
       ...(option === 'allow-all' ? [] : [option]),
     ]),
   ].filter(({ isIdentity }) => !isIdentity);
-  const known = scopes.get(editor) ?? new Map<AIVisibilityLens, Scope>();
-  scopes.set(editor, known);
+  const known = recall(scopes, editor, () => new Map());
   const last = known.get(option);
   if (
     last?.from.length === from.length &&
@@ -99,27 +100,21 @@ export interface Shown {
 /** Keeps the shown blocks of each part with their names. */
 export function partsOf(value: DocumentJSON): Shown['part'] {
   const parts = new Map<string, Part | null>();
-  return (root) => {
-    const known = parts.get(root);
-    if (known !== undefined) return known;
-    const shown = rowsOf(value, root);
-    if (!shown) {
-      parts.set(root, null);
-      return null;
-    }
-    const taken = new Set(shown.map(({ id }) => id));
-    const places = new Map<string, number>();
-    const names = shown.map((node, i) => {
-      if (!isElementNode(node)) return '';
-      let name = typeof node.id === 'string' ? node.id : `@${i}`;
-      while (node.id !== name && taken.has(name)) name = `@${name}`;
-      if (!places.has(name)) places.set(name, i);
-      return name;
+  return (root) =>
+    recall(parts, root, () => {
+      const shown = rowsOf(value, root);
+      if (!shown) return null;
+      const taken = new Set(shown.map(({ id }) => id));
+      const places = new Map<string, number>();
+      const names = shown.map((node, i) => {
+        if (!isElementNode(node)) return '';
+        let name = typeof node.id === 'string' ? node.id : `@${i}`;
+        while (node.id !== name && taken.has(name)) name = `@${name}`;
+        if (!places.has(name)) places.set(name, i);
+        return name;
+      });
+      return { names, places, shown };
     });
-    const part = { names, places, shown };
-    parts.set(root, part);
-    return part;
-  };
 }
 
 /** The key of a stored block, from its index in what a lens starts from. */
@@ -151,6 +146,52 @@ export function shownIn(
     keyAt: keyIn(doc, image),
     part: partsOf(image?.value ?? raw),
     state,
+  };
+}
+
+/** A node without the comment marks of earlier versions. Texts that only such a mark kept apart are one again. */
+export function withoutCommentMarks<T extends NodeJSON>(node: T): T {
+  if (!isElementNode(node)) {
+    if (!Object.hasOwn(node, COMMENT_MARK)) return node;
+    const { [COMMENT_MARK]: _, ...rest } = node;
+    return rest as T;
+  }
+  const { children } = node;
+  const kept = children.map(withoutCommentMarks);
+  if (kept.every((child, i) => child === children[i])) return node;
+  const joined: NodeJSON[] = [];
+  for (const child of kept) addNode(joined, child);
+  return { ...node, children: joined };
+}
+/**
+ * A document without the comments that earlier versions kept in it. They quote text that a lens can hide, and they say which
+ * text has one. Agents read comments with their own tools, which look at what the lens shows.
+ */
+export function withoutComments(
+  { schema }: EditorState,
+  value: DocumentJSON
+): DocumentJSON {
+  const { children, records, roots } = value;
+  const names = Object.keys(records ?? {});
+  const retired = new Set<string>(Object.values(COMMENT_RECORDS));
+  const isMarked = Object.hasOwn(schema.marks, COMMENT_MARK);
+  if (!isMarked && !names.some((name) => retired.has(name))) return value;
+  const clean = (rows: Rows) => rows.map(withoutCommentMarks);
+  const entries = <T>(of: Readonly<Record<string, T>> | undefined) =>
+    Object.entries(of ?? {});
+  return {
+    ...value,
+    children: clean(children),
+    ...(roots && {
+      roots: Object.fromEntries(
+        entries(roots).map(([name, rows]) => [name, clean(rows)])
+      ),
+    }),
+    ...(records && {
+      records: Object.fromEntries(
+        entries(records).filter(([name]) => !retired.has(name))
+      ),
+    }),
   };
 }
 

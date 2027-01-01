@@ -19,6 +19,8 @@ export const syncStatus = (editor: Editor): Readonly<SyncState> =>
 /** Settles once the room has every edit made so far. Rejects when the connection has stopped for good. */
 export const syncWhenSynced = (editor: Editor): Promise<void> =>
   withClient(editor, (client) => client.synced());
+/** The last edit that the room has confirmed here. What names text of a later one means nothing to others yet. */
+export const syncOrder = (editor: Editor): number => connected(editor).order;
 /** Works offline, or connects again. */
 export const syncSetOnline = (
   editor: Editor,

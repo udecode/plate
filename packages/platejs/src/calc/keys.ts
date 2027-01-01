@@ -141,6 +141,3 @@ export const rangeContainsCell = (
   cell.row <= range.endRow &&
   cell.col >= range.startCol &&
   cell.col <= range.endCol;
-
-export const cellCoordKey = (row: number, col: number): string =>
-  `${row}:${col}`;

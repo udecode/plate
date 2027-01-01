@@ -168,10 +168,10 @@ export function registerP0SecurityCases(test: RegisterP0Case): void {
     });
     const range = span(1, 10);
     assert.equal(commentsBegin(ed, range), true);
-    const r1 = await commentsCreate(ed, 'first', { id: 'c1' });
+    const r1 = await commentsCreate(ed, 'first');
     assert.equal(r1.status, 'applied');
     assert.equal(commentsBegin(ed, range), true);
-    const r2 = await commentsCreate(ed, 'second', { id: 'c2' });
+    const r2 = await commentsCreate(ed, 'second');
     assert.equal(r2.status, 'applied');
     // A new comment is the active one, which looks another way.
     commentsSetActive(ed, []);

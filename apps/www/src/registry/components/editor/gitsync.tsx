@@ -703,7 +703,7 @@ function EditableMarkdownUnitEditor({
           ? [
               ...DiscussionKit,
               CommentsPlugin.configure({
-                initialState: { initialComments: setup.comments },
+                initialComments: setup.comments,
               }),
             ]
           : []),

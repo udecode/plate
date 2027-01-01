@@ -552,6 +552,17 @@ export function firstNot(end: number, test: (at: number) => boolean): number {
   }
   return low;
 }
+export type Ranges = ReadonlyArray<readonly [from: number, to: number]>;
+/** Puts ranges in order, and makes one of those that are at most `gap` apart. */
+export function mergeRanges(ranges: Ranges, gap = 0): Ranges {
+  const out: Array<[from: number, to: number]> = [];
+  for (const [from, to] of [...ranges].sort(([a], [b]) => a - b)) {
+    const last = out.at(-1);
+    if (last && from <= last[1] + gap) last[1] = Math.max(last[1], to);
+    else out.push([from, to]);
+  }
+  return out;
+}
 /** What is known for a key, or else what `make` finds, which stays known. */
 export function recall<K, V>(
   known: Readonly<{

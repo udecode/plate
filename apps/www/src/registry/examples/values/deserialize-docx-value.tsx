@@ -1,5 +1,6 @@
 import {
   deleteRange,
+  type Editor,
   insertBlocks,
   insertText,
   type NodeJSON,
@@ -12,9 +13,10 @@ import {
 import { authoredPropose } from 'platejs/authored';
 import {
   type CommentThread,
-  commentsApplyRemote,
   encodeCommentAnchor,
+  type SavedComments,
 } from 'platejs/comments';
+import { CommentsPlugin } from 'platejs/comments/react';
 import { createEditor } from 'platejs/react';
 import { tableCommands } from 'platejs/table';
 
@@ -136,26 +138,22 @@ const THREADS: readonly CommentThread[] = [
   },
 ];
 
-export const createDocxDemoEditor = (extraPlugins: readonly Plugin[] = []) => {
-  const editor = createEditor({
-    plugins: [...DocxImportKit, ...extraPlugins],
-    initialValue: deserializeDocxValue,
-    userId: 'elena',
-  });
-  const rangeOfPath = (
-    doc: typeof editor.doc,
-    path: number[],
-    from: number,
-    to: number
-  ) => {
-    const start = doc.point(path, from);
-    const end = doc.point(path, to);
-    if (!start || !end) {
-      throw new Error(`Invalid docx demo path: ${path.join(',')}`);
-    }
-    return span(start.pos, end.pos);
-  };
-  const upserts = [
+const rangeOfPath = (
+  doc: Editor['doc'],
+  path: number[],
+  from: number,
+  to: number
+) => {
+  const start = doc.point(path, from);
+  const end = doc.point(path, to);
+  if (!start || !end) {
+    throw new Error(`Invalid docx demo path: ${path.join(',')}`);
+  }
+  return span(start.pos, end.pos);
+};
+
+const createDocxDemoComments = (editor: Editor): SavedComments => {
+  const ranges = [
     rangeOfPath(
       editor.doc,
       [3, 0],
@@ -168,12 +166,29 @@ export const createDocxDemoEditor = (extraPlugins: readonly Plugin[] = []) => {
       CAP.indexOf('aggregate'),
       CAP.indexOf(' shall')
     ),
-  ].map((at, index) => ({
-    anchor: encodeCommentAnchor(editor, at) ?? undefined,
-    thread: THREADS[index],
-  }));
+  ];
 
-  commentsApplyRemote(editor, { upserts });
+  return {
+    anchors: Object.fromEntries(
+      THREADS.flatMap(({ id }, index) => {
+        const anchor = encodeCommentAnchor(editor, ranges[index]);
+        return anchor ? [[id, anchor]] : [];
+      })
+    ),
+    threads: THREADS,
+  };
+};
+
+export const createDocxDemoEditor = (extraPlugins: readonly Plugin[] = []) => {
+  const editor = createEditor({
+    plugins: [
+      ...DocxImportKit,
+      CommentsPlugin.configure({ initialComments: createDocxDemoComments }),
+      ...extraPlugins,
+    ],
+    initialValue: deserializeDocxValue,
+    userId: 'elena',
+  });
 
   // Fixed change ids keep SSR and hydration identical; save: false leaves undo to the reviewer.
   const from = PAYMENT.indexOf('forty-five (45)');
