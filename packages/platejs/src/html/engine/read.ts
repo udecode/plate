@@ -3,7 +3,8 @@ import {
   isElementNode,
   type NodeJSON as Descendant,
 } from '../../core';
-import { asArr, getOrInit, isObj, isString } from '../../core/plugin-utils';
+import { asArr, isObj, isString } from '../../core/plugin-utils';
+import { recall } from '../../core/recall';
 import { words } from '../../core/render-values';
 import { readHtmlTree } from './node';
 import { LEAF_MARK_TAGS, parseStyleDeclarations, sanitizeUrl } from './spec';
@@ -84,7 +85,7 @@ export const createStyleReader = (): ((el: Element) => Css) => {
   return (el) => {
     const s = el.getAttribute('style');
     if (!s) return NO_CSS;
-    return getOrInit(cache, s, () => {
+    return recall(cache, s, () => {
       const css = parseStyleDeclarations(s);
       const bg = BG_RE.exec(css.background ?? '')?.[0];
       return bg && !css['background-color']

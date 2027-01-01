@@ -235,13 +235,13 @@ export class Rows {
       1,
       Math.ceil(widthOf(required(this.#state), node) / LETTERS)
     );
-    const units = Array.from({ length: lines }, (_, i) => ({
-      top: i * LINE,
-      bottom: (i + 1) * LINE,
-      line: i,
+    const units = Array.from({ length: lines }, (_, line) => ({
+      top: line * LINE,
+      bottom: (line + 1) * LINE,
+      line,
       lines,
     }));
-    return { height: lines * LINE, before: 0, units };
+    return { ...NOTHING, height: lines * LINE, units };
   }
   /** The height of a note, and where pages can cut it. */
   #noteOf(key: NodeKey) {

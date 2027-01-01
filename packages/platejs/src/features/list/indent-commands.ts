@@ -1,15 +1,16 @@
 import {
   type Block,
-  blocksIn,
   chainAt,
+  editorOf,
   type EditorState,
   type ElementNode,
-  elementOf,
   facet,
+  getPluginStore,
   isElementNode,
   type Json,
   type NodeJSON,
   type NodeKey,
+  pluginOptions,
   point,
   type Props,
   schemaFacet,
@@ -17,6 +18,7 @@ import {
   type Span,
   type Transaction,
 } from '../../core';
+import { sameJson } from '../../core/json';
 import { siblingBlocks } from '../../core/read';
 import {
   indentTargetTypes,
@@ -24,6 +26,7 @@ import {
   resolveIndentOptions,
 } from '../../html/engine/list';
 import { normalizeParagraphTabStops } from '../basic-styles/paragraph';
+import { selectedBlocks } from '../basic/block-utils';
 
 export { indentTargetTypes };
 
@@ -45,38 +48,9 @@ export type ParagraphIndentInput = Readonly<{
 export const isIndentListBlock = (block: ElementNode): boolean =>
   block.listType !== undefined || block.listStyleType !== undefined;
 
-const isIndentTargetBlock = (
-  tx: Transaction,
-  block: ElementNode,
-  rawOptions: unknown
-): boolean => {
-  const schema = facet(tx, schemaFacet);
-  const propSpecs = schema.properties.get('indent');
-  if (propSpecs?.some((s) => !s.targets || s.targets.includes(block.type))) {
-    return true;
-  }
-  const optsObj =
-    rawOptions && typeof rawOptions === 'object'
-      ? (rawOptions as Record<string, unknown>)
-      : {};
-  return (
-    indentTargetTypes(optsObj).includes(block.type) || isIndentListBlock(block)
-  );
-};
-
 export const lockedIndentTarget = (node: NodeJSON): boolean =>
   isElementNode(node) &&
   (node.locked === true || node.children.some(lockedIndentTarget));
-
-export const indentSchemaTargets = (
-  options: Record<string, unknown>,
-  listOptions?: Record<string, unknown>
-): string[] => {
-  if (options.targetPlugins || !listOptions) return indentTargetTypes(options);
-  return listOptions.targetPlugins
-    ? indentTargetTypes(listOptions)
-    : ['paragraph', 'image'];
-};
 
 const listExitProps: Props = {
   checked: null,
@@ -141,299 +115,185 @@ const siblingListStyle = (
   }
 };
 
-function resolveIndentTargets(
-  tx: Transaction,
-  opts?: IndentChangeOptions
-): readonly Block[] {
-  let raw: readonly Block[];
-  if (typeof opts?.at === 'string') {
-    const b = elementOf(tx, opts.at);
-    raw = b ? [b] : [];
-  } else {
-    raw = blocksIn(tx, opts?.at);
-  }
-  const normalized = raw.map((block) => {
-    if (block.node.type === 'summary') {
+/** The blocks that an update is for, without the locked ones. A summary stands for the details around it. */
+const unlockedBlocks = (tx: Transaction, opts?: IndentChangeOptions) =>
+  selectedBlocks(tx, opts?.at)
+    .map((block) => {
+      if (block.node.type !== 'summary') return block;
       const parent = chainAt(tx, point(block.at, block.root)).at(-1);
-      if (parent && parent.node.type === 'details') return parent;
+      return parent?.node.type === 'details' ? parent : block;
+    })
+    .filter(
+      ({ key, node }) =>
+        (opts?.match?.(node, key) ?? true) && !lockedIndentTarget(node)
+    );
+/** Those of them that can have an indent. */
+function indentedBlocks(tx: Transaction, opts?: IndentChangeOptions) {
+  const own = indentTargetTypes(pluginOptions(editorOf(tx), 'indent') ?? {});
+  const specs = facet(tx, schemaFacet).properties.get('indent') ?? [];
+  return unlockedBlocks(tx, opts).filter(
+    ({ node }) =>
+      specs.some(({ targets }) => targets?.includes(node.type) ?? true) ||
+      own.includes(node.type) ||
+      isIndentListBlock(node)
+  );
+}
+const limitsOf = (tx: Transaction) =>
+  resolveIndentOptions(getPluginStore(editorOf(tx), 'indent').get());
+
+/** Writes the properties that differ. Returns whether there were any. */
+function patchEach(
+  tx: Transaction,
+  blocks: readonly Block[],
+  patchOf: (block: Block) => Props | null
+): boolean {
+  let changed = false;
+  for (const block of blocks) {
+    const patch = patchOf(block);
+    if (
+      patch &&
+      Object.entries(patch).some(
+        ([name, value]) => (block.node[name] ?? null) !== value
+      )
+    ) {
+      setProps(tx, block.key, patch);
+      changed = true;
     }
-    return block;
-  });
-  const matchFn = opts?.match;
-  return matchFn
-    ? normalized.filter((b) => matchFn(b.node, b.key))
-    : normalized;
+  }
+  return changed;
 }
 
-export const createIndentTxActions = (tx: Transaction, options: unknown) => {
-  const rawSettings = () =>
-    typeof options === 'function' ? options() : options;
-  const settings = () => resolveIndentOptions(rawSettings());
+export function setIndent(
+  tx: Transaction,
+  level: number,
+  opts?: IndentChangeOptions
+): boolean {
+  if (!Number.isSafeInteger(level)) return false;
+  const indent = Math.min(limitsOf(tx).indentMax, Math.max(0, level)) || null;
+  return patchEach(tx, indentedBlocks(tx, opts), (block) =>
+    inListFamily(tx, block) ? null : { indent, indentStart: null }
+  );
+}
 
-  const set = (level: number, opts?: IndentChangeOptions): boolean => {
-    if (!Number.isSafeInteger(level)) return false;
-    const targets = resolveIndentTargets(tx, opts);
-    const rawOpts = rawSettings();
-    const indent = Math.min(settings().indentMax, Math.max(0, level)) || null;
-    let changed = false;
-    for (const block of targets) {
-      if (
-        !isIndentTargetBlock(tx, block.node, rawOpts) ||
-        lockedIndentTarget(block.node) ||
-        inListFamily(tx, block)
-      ) {
-        continue;
+export const clearIndent = (
+  tx: Transaction,
+  opts?: IndentChangeOptions
+): boolean =>
+  patchEach(tx, unlockedBlocks(tx, opts), (block) => ({
+    firstLineIndent: null,
+    ...(!inListFamily(tx, block) && { indent: null }),
+    indentEnd: null,
+    indentStart: null,
+  }));
+
+export function shiftIndent(
+  tx: Transaction,
+  delta: 1 | -1,
+  opts?: IndentChangeOptions
+): boolean {
+  const { indentMax, offset } = limitsOf(tx);
+  const most = delta > 0 ? indentMax : Infinity;
+  const seen = new Set<NodeKey>();
+  let changed = false;
+  for (const block of indentedBlocks(tx, opts)) {
+    if (seen.has(block.key)) continue;
+    const { indent, indentStart } = block.node;
+    const listed = isIndentListBlock(block.node);
+    const isMeasured = typeof indentStart === 'number';
+    const current = isMeasured
+      ? (delta > 0 ? Math.floor : Math.ceil)(indentStart / offset)
+      : Math.max(listed ? 1 : 0, num(indent));
+    if (
+      !listed &&
+      (delta < 0
+        ? current === 0
+        : current >= most && (isMeasured || inListFamily(tx, block)))
+    ) {
+      continue;
+    }
+    const siblingAt = siblingsAround(tx.state, block);
+    const family = [{ at: 0, level: current, member: block }];
+    if (listed) {
+      for (let at = 1; ; at += 1) {
+        const member = siblingAt(at);
+        const level = num(member?.node.indent);
+        if (!member || level <= current) break;
+        family.push({ at, level, member });
       }
-      if (
-        (block.node.indent ?? null) === indent &&
-        block.node.indentStart === undefined
-      ) {
-        continue;
-      }
-      setProps(tx, block.key, { indent, indentStart: null });
+    }
+    for (const { member } of family) seen.add(member.key);
+    if (
+      listed &&
+      family.some(
+        ({ level, member }) => level >= most || lockedIndentTarget(member.node)
+      )
+    ) {
+      continue;
+    }
+    for (const { at, level, member } of family) {
+      const { node } = member;
+      const next = Math.max(0, Math.min(most, level + delta));
+      if (next === level && node.indentStart === undefined) continue;
+      const isItem = isIndentListBlock(node);
+      setProps(
+        tx,
+        member.key,
+        isItem && !next
+          ? listExitProps
+          : {
+              indent: next || null,
+              indentStart: null,
+              ...(isItem &&
+                !node.listLevels && {
+                  listStyle:
+                    siblingListStyle(node, siblingAt, at, next) ?? null,
+                }),
+            }
+      );
       changed = true;
     }
-    return changed;
-  };
+  }
+  return changed;
+}
 
-  const clear = (opts?: IndentChangeOptions): boolean => {
-    const targets = resolveIndentTargets(tx, opts);
-    let changed = false;
-    for (const block of targets) {
-      if (lockedIndentTarget(block.node)) continue;
-      const inList = inListFamily(tx, block);
-      if (
-        block.node.firstLineIndent === undefined &&
-        (inList || block.node.indent === undefined) &&
-        block.node.indentEnd === undefined &&
-        block.node.indentStart === undefined
-      ) {
-        continue;
-      }
-      setProps(tx, block.key, {
-        firstLineIndent: null,
-        ...(inList ? {} : { indent: null }),
-        indentEnd: null,
-        indentStart: null,
-      });
-      changed = true;
-    }
-    return changed;
-  };
+/** Whether a length says something. Null takes the one that is there away, as 0 does. */
+const isSize = (size: number | null | undefined) =>
+  size === null || Number.isFinite(size);
+export function setParagraphIndent(
+  tx: Transaction,
+  { firstLineIndent, indentEnd, indentStart }: ParagraphIndentInput,
+  opts?: IndentChangeOptions
+): boolean {
+  const { indentMax, offset } = limitsOf(tx);
+  const start = Math.max(0, indentStart ?? 0);
+  return patchEach(tx, indentedBlocks(tx, opts), (block) => {
+    const inList = inListFamily(tx, block);
+    return {
+      ...(isSize(indentStart) &&
+        !(inList && start) && {
+          indentStart: Math.min(start, indentMax * offset) || null,
+          ...(!inList && { indent: null }),
+        }),
+      ...(isSize(indentEnd) && {
+        indentEnd: Math.max(0, indentEnd ?? 0) || null,
+      }),
+      ...(isSize(firstLineIndent) &&
+        !(inList && firstLineIndent) && {
+          firstLineIndent: firstLineIndent || null,
+        }),
+    };
+  });
+}
 
-  const shift = (delta: 1 | -1, opts?: IndentChangeOptions): boolean => {
-    const targets = resolveIndentTargets(tx, opts);
-    const rawOpts = rawSettings();
-    const { indentMax, offset } = settings();
-    const seen = new Set<NodeKey>();
-    let changed = false;
-
-    for (const block of targets) {
-      if (
-        seen.has(block.key) ||
-        !isIndentTargetBlock(tx, block.node, rawOpts) ||
-        lockedIndentTarget(block.node)
-      ) {
-        continue;
-      }
-      const listed = isIndentListBlock(block.node);
-      if (
-        !listed &&
-        delta > 0 &&
-        typeof block.node.indentStart === 'number' &&
-        indentMax < Number.MAX_SAFE_INTEGER &&
-        block.node.indentStart >= indentMax * offset
-      ) {
-        continue;
-      }
-      const current =
-        typeof block.node.indentStart === 'number'
-          ? (delta === 1 ? Math.floor : Math.ceil)(
-              block.node.indentStart / offset
-            )
-          : Math.max(listed ? 1 : 0, num(block.node.indent));
-      if (!listed && current === 0 && delta < 0) continue;
-      if (
-        !listed &&
-        delta > 0 &&
-        current >= indentMax &&
-        inListFamily(tx, block)
-      ) {
-        continue;
-      }
-
-      const siblingAt = siblingsAround(tx.state, block);
-      const family: Array<readonly [Block, number, number]> = [
-        [block, 0, current],
-      ];
-      if (listed) {
-        for (let i = 1; ; i += 1) {
-          const child = siblingAt(i);
-          if (!child || num(child.node.indent) <= current) break;
-          family.push([child, i, num(child.node.indent)]);
-        }
-      }
-      for (const [member] of family) seen.add(member.key);
-      if (
-        listed &&
-        family.some(
-          ([member, , level]) =>
-            lockedIndentTarget(member.node) || (delta > 0 && level >= indentMax)
-        )
-      ) {
-        continue;
-      }
-      for (const [member, at, level] of family) {
-        const next = Math.max(
-          0,
-          delta === 1 ? Math.min(indentMax, level + 1) : level - 1
-        );
-        if (next === level && member.node.indentStart === undefined) continue;
-        const patch: Record<string, Json> =
-          next === 0 && isIndentListBlock(member.node)
-            ? { ...listExitProps }
-            : { indent: next || null, indentStart: null };
-        if (next && isIndentListBlock(member.node) && !member.node.listLevels) {
-          const style = siblingListStyle(member.node, siblingAt, at, next);
-          patch.listStyle = style ?? null;
-        }
-        setProps(tx, member.key, patch);
-        changed = true;
-      }
-    }
-    return changed;
-  };
-
-  const increase = (opts?: IndentChangeOptions) => shift(1, opts);
-  const decrease = (opts?: IndentChangeOptions) => shift(-1, opts);
-
-  const setParagraphIndent = (
-    patch: ParagraphIndentInput,
-    opts?: IndentChangeOptions
-  ): boolean => {
-    const targets = resolveIndentTargets(tx, opts);
-    if (!targets.length) return false;
-    const rawOpts = rawSettings();
-    const { indentMax, offset } = settings();
-    const maxStartPx =
-      indentMax < Number.MAX_SAFE_INTEGER ? indentMax * offset : Infinity;
-    let changed = false;
-
-    for (const block of targets) {
-      if (
-        !isIndentTargetBlock(tx, block.node, rawOpts) ||
-        lockedIndentTarget(block.node)
-      ) {
-        continue;
-      }
-      const inList = inListFamily(tx, block);
-      const nextPatch: Record<string, Json> = {};
-
-      if (patch.indentStart !== undefined) {
-        const isClear =
-          patch.indentStart === null ||
-          (typeof patch.indentStart === 'number' &&
-            Number.isFinite(patch.indentStart) &&
-            patch.indentStart <= 0);
-        if (isClear) {
-          nextPatch.indentStart = null;
-          if (!inList) nextPatch.indent = null;
-        } else if (
-          !inList &&
-          typeof patch.indentStart === 'number' &&
-          Number.isFinite(patch.indentStart) &&
-          patch.indentStart > 0
-        ) {
-          const clamped = Math.min(patch.indentStart, maxStartPx);
-          nextPatch.indentStart = clamped > 0 ? clamped : null;
-          nextPatch.indent = null;
-        }
-      }
-
-      if (patch.indentEnd !== undefined) {
-        const isClear =
-          patch.indentEnd === null ||
-          (typeof patch.indentEnd === 'number' &&
-            Number.isFinite(patch.indentEnd) &&
-            patch.indentEnd <= 0);
-        if (isClear) nextPatch.indentEnd = null;
-        else if (
-          typeof patch.indentEnd === 'number' &&
-          Number.isFinite(patch.indentEnd) &&
-          patch.indentEnd > 0
-        ) {
-          nextPatch.indentEnd = patch.indentEnd;
-        }
-      }
-
-      if (patch.firstLineIndent !== undefined) {
-        if (patch.firstLineIndent === null || patch.firstLineIndent === 0) {
-          nextPatch.firstLineIndent = null;
-        } else if (
-          !inList &&
-          typeof patch.firstLineIndent === 'number' &&
-          Number.isFinite(patch.firstLineIndent) &&
-          patch.firstLineIndent !== 0
-        ) {
-          nextPatch.firstLineIndent = patch.firstLineIndent;
-        }
-      }
-
-      if (
-        Object.entries(nextPatch).some(
-          ([key, value]) => (block.node[key] ?? null) !== value
-        )
-      ) {
-        setProps(tx, block.key, nextPatch);
-        changed = true;
-      }
-    }
-    return changed;
-  };
-
-  const setTabStops = (stops: unknown, opts?: IndentChangeOptions): boolean => {
-    const targets = resolveIndentTargets(tx, opts);
-    if (!targets.length) return false;
-    const rawOpts = rawSettings();
-    const normalized = normalizeParagraphTabStops(stops);
-    let changed = false;
-
-    for (const block of targets) {
-      if (
-        !isIndentTargetBlock(tx, block.node, rawOpts) ||
-        lockedIndentTarget(block.node)
-      ) {
-        continue;
-      }
-      const existing = normalizeParagraphTabStops(block.node.tabStops);
-      const unchanged =
-        existing.length === normalized.length &&
-        existing.every(
-          (stop, index) =>
-            stop.alignment === normalized[index]?.alignment &&
-            stop.positionPx === normalized[index]?.positionPx
-        );
-      if (
-        unchanged &&
-        (normalized.length > 0 || block.node.tabStops === undefined)
-      ) {
-        continue;
-      }
-      setProps(tx, block.key, {
-        tabStops:
-          normalized.length > 0 ? (normalized as unknown as Json) : null,
-      });
-      changed = true;
-    }
-    return changed;
-  };
-
-  return {
-    clear,
-    decrease,
-    increase,
-    set,
-    setParagraphIndent,
-    setTabStops,
-  };
-};
+export function setTabStops(
+  tx: Transaction,
+  given: unknown,
+  opts?: IndentChangeOptions
+): boolean {
+  const stops = normalizeParagraphTabStops(given) as unknown as Json[];
+  return patchEach(tx, indentedBlocks(tx, opts), ({ node: { tabStops } }) =>
+    stops.length && sameJson(normalizeParagraphTabStops(tabStops), stops)
+      ? null
+      : { tabStops: stops.length ? stops : null }
+  );
+}

@@ -120,6 +120,28 @@ export type TableRect = Readonly<
 type Rows = ReadonlyArray<
   Readonly<{ children: readonly NodeJSON[]; type: string }>
 >;
+/** Lays out rows that are in no document, with no more columns than the limit. */
+export const layRows = (rows: Rows, limit: number) =>
+  // The layout measures what it reads, and the content of a cell has no say in it.
+  gridOf(
+    treeOf(
+      rows.map(({ children, type }) => ({
+        children: children.flatMap((cell) =>
+          cell.type === undefined
+            ? []
+            : {
+                children: [],
+                colSpan: spanOf(cell, 'colspan'),
+                rowSpan: spanOf(cell, 'rowspan'),
+                type: cell.type,
+              }
+        ),
+        type,
+      }))
+    ),
+    0,
+    limit
+  );
 /** Where the cells of detached rows are, in flat arrays. Each cell has an ordinal, its place in document order. */
 export class TableIndex {
   readonly cellCols: Int32Array;
@@ -133,21 +155,7 @@ export class TableIndex {
   readonly width: number;
 
   constructor(rows: Rows, limit: number) {
-    // The layout measures what it reads, and the content of a cell has no say in it.
-    const shells = rows.map(({ children, type }) => ({
-      children: children.flatMap((cell) =>
-        cell.type === undefined
-          ? []
-          : {
-              children: [],
-              colSpan: spanOf(cell, 'colspan'),
-              rowSpan: spanOf(cell, 'rowspan'),
-              type: cell.type,
-            }
-      ),
-      type,
-    }));
-    const { rows: laidOut, width } = gridOf(treeOf(shells), 0, limit);
+    const { rows: laidOut, width } = layRows(rows, limit);
     const cells = laidOut.flatMap((row) => row.cells);
     this.cellCols = Int32Array.from(cells, (cell) => cell.column);
     this.cellColSpans = Int32Array.from(cells, (cell) => cell.width);
@@ -155,8 +163,13 @@ export class TableIndex {
     this.cellRows = Int32Array.from(cells, (cell) => cell.row);
     this.cellRowSpans = Int32Array.from(cells, (cell) => cell.height);
     this.grid = new Int32Array(rows.length * width).fill(-1);
-    this.hasSpans = shells.some(({ children }) =>
-      children.some(({ colSpan, rowSpan }) => colSpan > 1 || rowSpan > 1)
+    // A span counts as the cell names it, also when the last row cuts it off.
+    this.hasSpans = rows.some(({ children }) =>
+      children.some(
+        (cell) =>
+          cell.type !== undefined &&
+          (spanOf(cell, 'colspan') > 1 || spanOf(cell, 'rowspan') > 1)
+      )
     );
     this.height = rows.length;
     this.width = width;

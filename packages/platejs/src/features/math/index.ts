@@ -2,7 +2,6 @@ import {
   blockOf,
   createBlockInputRule,
   dataTransferFormatFacet,
-  defineInputRule,
   definePlugin,
   Delete,
   docxRule,
@@ -40,6 +39,8 @@ import {
   textOf,
   type Transaction,
 } from '../../core';
+import { configuredRules } from '../../core/input-rules';
+import { blockStartingAtCaret } from '../../core/read';
 import { escapeHtmlText } from '../../core/render-values';
 import {
   decodeEquationHtml,
@@ -188,13 +189,8 @@ const resolveEquationKey = (
 
 const buildMathCommandOverrides = (): readonly Plugin[] => [
   override(Delete, ({ input, next, tx }) => {
-    if (!input.backward) return next();
-    const range = rangeOf(tx.state.selection);
-    if (!range || !isCollapsed(range)) return next();
-    const block = blockOf(tx, range.focus);
-    if (!block || range.focus.pos !== block.start || block.at <= 0) {
-      return next();
-    }
+    const block = input.backward && blockStartingAtCaret(tx);
+    if (!block || block.at <= 0) return next();
     const prevPos = block.at - 1;
     for (const [key, , node] of tx.state.doc.nodes(
       span(prevPos, prevPos + 1, block.root)
@@ -478,9 +474,7 @@ function equationPlugin(inline: boolean) {
         type: key,
       }),
       ...buildMathCommandOverrides(),
-      ...(options.inputRules ?? []).flatMap((rule) =>
-        defineInputRule({ ...rule, pluginKey: rule.pluginKey ?? key })
-      ),
+      ...configuredRules(key, options.inputRules),
     ],
     key,
     options: {},

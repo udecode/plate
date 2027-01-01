@@ -1,5 +1,6 @@
 import type { Json } from '../core';
 import type { Css } from './engine/read';
+import { SIDES } from './engine/spec';
 
 type SpannedWidth = readonly [start: number, count: number, width: number];
 export type Border = Readonly<{
@@ -9,7 +10,6 @@ export type Border = Readonly<{
 }>;
 const MAX_COLUMNS = 1000;
 const MAX_ROWS = 65_534;
-export const SIDES = ['top', 'right', 'bottom', 'left'] as const;
 export const TABLE_LOOKS = [
   'borderStyle',
   'density',

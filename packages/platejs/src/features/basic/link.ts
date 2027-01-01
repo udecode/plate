@@ -1,5 +1,4 @@
 import {
-  defineInputRule,
   definePlugin,
   domElementSpecFacet,
   draw,
@@ -37,6 +36,7 @@ import {
   widthOf,
   wrap,
 } from '../../core';
+import { configuredRules } from '../../core/input-rules';
 import {
   isTransactionTarget,
   resolveEditorFromTarget,
@@ -368,9 +368,7 @@ export const LinkPlugin =
           },
           'link'
         ),
-        ...(options.inputRules ?? []).flatMap((rule) =>
-          defineInputRule({ ...rule, pluginKey: rule.pluginKey ?? 'link' })
-        ),
+        ...configuredRules('link', options.inputRules),
         provide(pluginStoreFacet, {
           initialState: () => {
             const init = options.initialState;

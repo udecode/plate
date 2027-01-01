@@ -105,6 +105,8 @@ export function rangesOf(draw: Renderer, range: Span) {
 }
 /** The boxes of ranges, without what the elements around the host cut off. */
 export function rectsOf(draw: Renderer, spans: readonly Span[]) {
+  // What cuts them off makes the browser lay out the page, also for nothing.
+  if (!spans.length) return [];
   const limits = ancestors(draw.host).map((el) => el.getBoundingClientRect());
   return spans.map((range) =>
     rangesOf(draw, range)

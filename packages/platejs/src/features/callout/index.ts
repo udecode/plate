@@ -33,6 +33,7 @@ import {
   unwrap,
   wrap,
 } from '../../core';
+import { blockStartingAtCaret } from '../../core/read';
 import { escapeHtmlAttr } from '../../core/render-values';
 
 /** Interactive action button descriptor rendered inside a callout block. */
@@ -597,11 +598,8 @@ export const CalloutPlugin =
         type: 'callout',
       }),
       override(Delete, ({ input, next, tx }) => {
-        if (!input.backward) return next();
-        const range = rangeOf(tx.state.selection);
-        if (!range || !isCollapsed(range)) return next();
-        const block = blockOf(tx, range.focus);
-        if (!block || range.focus.pos !== block.start) return next();
+        const block = input.backward && blockStartingAtCaret(tx);
+        if (!block) return next();
         const parent = chainAt(tx, point(block.at, block.root)).at(-1);
         if (
           !parent ||

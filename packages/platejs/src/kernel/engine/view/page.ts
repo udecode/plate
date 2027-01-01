@@ -1,7 +1,7 @@
 // What the views on one page share, so a page with many of them listens once.
 import { recall } from '../../model/recall';
 import type { View } from './index';
-import { listen, stopAll, trail } from './viewport';
+import { listen, stopAll } from './viewport';
 
 export const mounted = new WeakMap<EventTarget, View>();
 const pages = new WeakMap<Document, ReturnType<typeof open>>();
@@ -58,13 +58,12 @@ export function join(view: View) {
   const { stops, views } = recall(pages, doc, () => open(view));
   const hear = (event: Event) => scroll(view, event);
   // What scrolls in a shadow root does not say so outside of it.
-  const roots = trail(host).map((el) => {
-    const root = el.getRootNode() as ShadowRoot;
-    return listen(root.host && root, 'scroll', hear, true);
-  });
+  let root = host.getRootNode() as ShadowRoot;
+  for (; root.host; root = root.host.getRootNode() as ShadowRoot) {
+    view.stops.push(listen(root, 'scroll', hear, true));
+  }
   views.add(view);
   return () => {
-    stopAll(roots);
     views.delete(view);
     // Only the first view and the last one change what a page listens to.
     if (!views.size) {

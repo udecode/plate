@@ -62,7 +62,7 @@ export const hasAsciiControl = (raw: string): boolean => hasControl(raw);
  */
 export const isSafeRasterDataImageUrl = (value: unknown): boolean =>
   typeof value === 'string' &&
-  !hasAsciiControl(value) &&
+  !hasControl(value) &&
   RASTER_DATA_URL.test(value);
 
 const decodeCssEscapesForUrlProbe = (raw: string): string => {
@@ -102,7 +102,7 @@ export const hasDangerousUrlScheme = (raw: string): boolean => {
   if (SCRIPT_SCHEME.test(compact)) return true;
   if (
     DANGEROUS_DATA_SCHEME.test(compact) &&
-    (hasAsciiControl(raw) ||
+    (hasControl(raw) ||
       INVISIBLE_FORMAT_RE.test(raw) ||
       !isSafeRasterDataImageUrl(trimAsciiSpaces(raw)))
   ) {
@@ -398,7 +398,7 @@ export const parseInterchangeSrcset = (
 ):
   | Readonly<{ candidates: readonly ParsedSrcsetCandidate[]; ok: true }>
   | Readonly<{ ok: false }> => {
-  if (typeof raw !== 'string' || hasAsciiControl(raw)) return { ok: false };
+  if (typeof raw !== 'string' || hasControl(raw)) return { ok: false };
   const candidates = splitSrcsetCandidates(raw);
   // Parentheses are invalid in every descriptor, including those containing commas.
   for (const { descriptor } of candidates) {

@@ -357,9 +357,7 @@ const resolveTargetKeys = (raw: readonly unknown[] | undefined): string[] =>
 
 const optionalTargets = (raw: readonly unknown[] | undefined) =>
   raw?.length ? resolveTargetKeys(raw) : undefined;
-const TARGET_OPTS = {
-  targetPlugins: undefined as readonly unknown[] | undefined,
-};
+const ANY_TARGET = undefined as readonly unknown[] | undefined;
 
 /** Core plugin for paragraph line height and before/after spacing. */
 export const LineHeightPlugin =
@@ -410,7 +408,7 @@ export const LineHeightPlugin =
       ];
     },
     key: 'lineHeight',
-    options: { defaultLineHeight: 1.5, ...TARGET_OPTS },
+    options: { defaultLineHeight: 1.5, targetPlugins: ANY_TARGET },
   });
 
 /** Core plugin for setting and clearing paragraph border properties. */
@@ -454,7 +452,7 @@ export const ParagraphBorderPlugin =
       ),
     ],
     key: 'paragraphBorder',
-    options: TARGET_OPTS,
+    options: { targetPlugins: ANY_TARGET },
   });
 
 /** Core plugin for setting and clearing paragraph background shading. */
@@ -474,7 +472,7 @@ export const ParagraphShadingPlugin =
       ),
     ],
     key: 'paragraphShading',
-    options: TARGET_OPTS,
+    options: { targetPlugins: ANY_TARGET },
   });
 
 /** Core plugin for block horizontal text alignment. */

@@ -1,5 +1,6 @@
 import * as C from '../core';
-import { getOrInit, isObj } from '../core/plugin-utils';
+import { isObj } from '../core/plugin-utils';
+import { recall } from '../core/recall';
 import { startingPluginState } from '../interchange/plugin-state';
 import { LIST_MARKER, resolveIndentOptions } from './engine/list';
 import { compileHtmlRule } from './engine/read';
@@ -34,7 +35,7 @@ export const resolveCompiledPlugins = (
   plugins.keys instanceof Set
     ? (plugins as unknown as C.CompiledPlugins)
     : Array.isArray(plugins) && plugins.length
-      ? getOrInit(compiledPlugins, plugins as readonly C.Plugin[], () =>
+      ? recall(compiledPlugins, plugins as readonly C.Plugin[], () =>
           C.compilePlugins(plugins as readonly C.Plugin[])
         )
       : undefined;
@@ -95,7 +96,7 @@ function compile(plugins?: C.CompiledPlugins) {
     writers,
     all,
     readers: (tag: string) =>
-      getOrInit(byTag, tag, () =>
+      recall(byTag, tag, () =>
         readers.filter((r) => r.match.tags?.includes(tag) ?? true)
       ),
     matches: readers,
@@ -103,7 +104,7 @@ function compile(plugins?: C.CompiledPlugins) {
 }
 export type HtmlCodecs = ReturnType<typeof compile>;
 export function codecsFor(plugins: C.CompiledPlugins): HtmlCodecs {
-  return getOrInit(cache, plugins, () => compile(plugins));
+  return recall(cache, plugins, () => compile(plugins));
 }
 
 type CodecOwner = Readonly<{
@@ -180,7 +181,7 @@ export const stateFor = (codecs: HtmlCodecs, editor?: C.Editor) => {
   if (editor) return liveState(editor);
   const states = new Map<string, unknown>();
   return (key: string) =>
-    getOrInit(
+    recall(
       states,
       key,
       () => codecs.plugins && startingPluginState(codecs.plugins, key)

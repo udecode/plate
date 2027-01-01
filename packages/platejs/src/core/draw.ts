@@ -12,6 +12,7 @@ import {
 import { isTextblock } from './read';
 import { compiledOf, type Reader, stateOf } from './reader';
 import { recall } from './recall';
+import { escapeMarkup } from './render-values';
 import { PARAGRAPH } from './schema';
 import {
   type DOMSpec,
@@ -249,8 +250,6 @@ export function drawer(reader: Reader) {
   };
 }
 
-const escape = (text: string) =>
-  text.replace(/[&<>"]/g, (char) => `&#${char.charCodeAt(0)};`);
 const CLOSED = /^(?:hr|img|br|input|wbr)$/;
 /** Writes nodes as HTML text, the way a view draws them. */
 export function toHTML(reader: Reader, nodes: readonly NodeJSON[]): string {
@@ -258,16 +257,16 @@ export function toHTML(reader: Reader, nodes: readonly NodeJSON[]): string {
     const inner = () =>
       isElementNode(node)
         ? node.children.map(write).join('')
-        : escape(node.text);
+        : escapeMarkup(node.text);
     const open = ({ tag, attrs, children }: DOMSpec): string => {
       const body = (children ?? [0])
         .map((c) =>
-          c === 0 ? inner() : typeof c === 'string' ? escape(c) : open(c)
+          c === 0 ? inner() : typeof c === 'string' ? escapeMarkup(c) : open(c)
         )
         .join('');
       if (tag === '#text') return body;
       const head = Object.entries(attrs ?? {})
-        .map(([k, v]) => ` ${k}="${escape(v)}"`)
+        .map(([k, v]) => ` ${k}="${escapeMarkup(v)}"`)
         .join('');
       return CLOSED.test(tag)
         ? `<${tag}${head}>`

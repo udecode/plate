@@ -26,7 +26,11 @@ export function ordered({ anchor, focus }: Span): Span {
   return anchor.pos <= focus.pos ? span(anchor, focus) : span(focus, anchor);
 }
 export function isSame(a: Span | null | undefined, b: Span) {
-  return a?.anchor.pos === b.anchor.pos && a.focus.pos === b.focus.pos;
+  return (
+    a?.anchor.pos === b.anchor.pos &&
+    a.focus.pos === b.focus.pos &&
+    a.anchor.root === b.anchor.root
+  );
 }
 export function select(tx: Transaction, range: Span) {
   tx.step({ kind: 'selection', value: { kind: 'text', range } });

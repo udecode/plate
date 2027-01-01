@@ -178,6 +178,7 @@ export function showFindings({
   return {
     pluginKey,
     isPaint: true,
+    isActive: (editor) => shownIn(editor).lights.size > 0,
     block(node, { id }) {
       const editor = editors.get(id);
       return (editor && shownIn(editor).lights.get(node)?.parts) ?? [];

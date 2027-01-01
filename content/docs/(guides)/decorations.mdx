@@ -36,7 +36,7 @@ The [Live Markdown plugin](/docs/live-markdown) uses non-atomic inline `replace`
 
 Register a `DecorationSource` inside `definePlugin({ build })` with `decoration({ pluginKey, ... })`. Choose the narrowest lane for what your source reads:
 
-- `block(node, view)`: Computes `BlockPart` items (`DOMPart` or `HighlightPart`) from one block alone. Offsets (`from`, `to`, `at`) count from the start of the block's content. Add `isPaint: true` when `block` returns only `HighlightPart` items so off-screen blocks are skipped.
+- `block(node, view)`: Computes `BlockPart` items (`DOMPart` or `HighlightPart`) from one block alone. Offsets (`from`, `to`, `at`) count from the start of the block's content. Add `isPaint: true` when `block` returns only `HighlightPart` items so off-screen blocks are skipped. With `isPaint`, add `isActive(editor)` when the source often has nothing to highlight, such as a search without a query. While it returns `false` for every source, the view does not measure the page. Call `refresh` from `observe` when its result changes.
 - `container: { types, decorate(node, view) }`: Computes `BlockPart` lists for each child of a matching container element when a line depends on earlier lines, such as code syntax highlighting.
 - `nodes(state, view)`: Computes `[nodeKey, DOMPart]` pairs from the whole `EditorState` and `DecorationContext` (`{ editor, scope, readOnly, visible }`). Use `cutRange(state, range)` to split a document `Span` into `[block, from, to]` slices.
 - `ranges(editor)`: Returns a `RangeLayer<HighlightLook>` for highlight ranges that track edits automatically, such as comments or pins.

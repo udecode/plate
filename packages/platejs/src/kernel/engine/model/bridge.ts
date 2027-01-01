@@ -616,7 +616,7 @@ export function tableNode(doc: Pick<Doc, 'node'>, key: NodeKey) {
     keyOf: (child: string) => makeNodeKey(found.prefix, location.root, child),
   };
 }
-const point = (root: RootId, pos: number, assoc: 1 | -1 = 1): Point =>
+export const point = (root: RootId, pos: number, assoc: 1 | -1 = 1): Point =>
   root === MAIN ? { pos, assoc } : { pos, assoc, root };
 
 export function wrapDoc(

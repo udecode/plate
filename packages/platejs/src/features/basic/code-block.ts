@@ -1,7 +1,6 @@
 import {
   blockOf,
   defineCommand,
-  defineInputRule,
   definePlugin,
   Delete,
   deleteRange,
@@ -17,7 +16,6 @@ import {
   InsertBreak,
   InsertSlice,
   insertText,
-  isCollapsed,
   type Json,
   keymap,
   type NodeJSON,
@@ -30,7 +28,6 @@ import {
   rangeOf,
   replace,
   select,
-  selectionOf,
   setProps,
   type Shortcuts,
   sliceText,
@@ -38,6 +35,8 @@ import {
   textOf,
   type Transaction,
 } from '../../core';
+import { configuredRules } from '../../core/input-rules';
+import { blockStartingAtCaret } from '../../core/read';
 import {
   type BlockUpsertOptions,
   runBlockUpdate,
@@ -48,15 +47,16 @@ import {
 const isCodeBlockType = (type: string): boolean =>
   type === 'codeBlock' || type === 'code_block' || type === 'code-block';
 
+/** The code block the selection starts in. */
+const codeAround = (reader: Editor | Transaction) =>
+  findAbove(reader, ({ type }) => isCodeBlockType(type));
+const lineStartAt = (code: string, offset: number) =>
+  offset && code.lastIndexOf('\n', offset - 1) + 1;
+
 function indentCode(tx: Transaction, reverse = false): boolean {
   const range = rangeOf(tx.state.selection);
-  if (!range) return false;
-  const block = findAbove(
-    tx,
-    (node) => isCodeBlockType(node.type),
-    range.anchor
-  );
-  if (!block) return false;
+  const block = codeAround(tx);
+  if (!range || !block) return false;
   const { from, to, root } = ends(range);
   if (to > block.end) return false;
 
@@ -69,7 +69,7 @@ function indentCode(tx: Transaction, reverse = false): boolean {
   const startOff = Math.max(0, from - block.start);
   const endOff = Math.max(startOff, to - block.start);
   const lineStarts: number[] = [];
-  let line = startOff > 0 ? text.lastIndexOf('\n', startOff - 1) + 1 : 0;
+  let line = lineStartAt(text, startOff);
   do {
     lineStarts.push(line);
     const next = text.indexOf('\n', line);
@@ -97,38 +97,22 @@ function toggleCode(tx: Transaction): boolean {
   );
   if (!blocks.length) return false;
   const reset = blocks.every((block) => isCodeBlockType(block.node.type));
-  const nextType = reset ? 'paragraph' : 'codeBlock';
-
-  if (blocks.length === 1) {
-    const block = blocks[0];
-    if (!block) return false;
-    const text = textOf(tx, block.key);
-    const lines = reset ? text.split('\n') : [text];
-    if (lines.length === 1) {
-      setProps(tx, block.key, {
-        lang: null,
-        language: null,
-        level: null,
-        type: nextType,
-      });
-      return true;
-    }
-    const nodes: ElementNode[] = lines.map((line) => ({
-      children: [{ text: line }],
-      type: nextType,
-    }));
-    replace(tx, block.at, block.end + 1, block.root, nodes);
-    select(tx, point(block.at + 1, block.root));
+  const type = reset ? 'paragraph' : 'codeBlock';
+  const [{ at, end, key, root }] = blocks;
+  const lines = reset && blocks.length === 1 ? textOf(tx, key).split('\n') : [];
+  if (lines.length > 1) {
+    replace(
+      tx,
+      at,
+      end + 1,
+      root,
+      lines.map((text) => ({ children: [{ text }], type }))
+    );
+    select(tx, point(at + 1, root));
     return true;
   }
-
-  for (const block of [...blocks].reverse()) {
-    setProps(tx, block.key, {
-      lang: null,
-      language: null,
-      level: null,
-      type: nextType,
-    });
+  for (const block of blocks) {
+    setProps(tx, block.key, { lang: null, language: null, level: null, type });
   }
   return true;
 }
@@ -166,13 +150,8 @@ export function codeBlockInsert(
 export function codeBlockSelectAll(target: Editor | Transaction): boolean {
   return runBlockUpdate(target, (tx) => {
     const range = rangeOf(tx.state.selection);
-    if (!range) return false;
-    const found = findAbove(
-      tx,
-      (node) => isCodeBlockType(node.type),
-      range.anchor
-    );
-    if (!found) return false;
+    const found = codeAround(tx);
+    if (!range || !found) return false;
     const { from, to } = ends(range);
     if (from === found.start && to === found.end) return false;
     select(tx, span(found.start, found.end, found.root));
@@ -188,9 +167,7 @@ export function codeBlockSet(
 ): boolean {
   return runBlockUpdate(target, (tx) => {
     if (!patch || typeof patch !== 'object') return false;
-    const targetBlock = opts?.at
-      ? elementOf(tx, opts.at)
-      : findAbove(tx, (node) => isCodeBlockType(node.type));
+    const targetBlock = opts?.at ? elementOf(tx, opts.at) : codeAround(tx);
     if (!targetBlock || !isCodeBlockType(targetBlock.node.type)) return false;
     setProps(tx, targetBlock.key, patch);
     return true;
@@ -253,23 +230,15 @@ export const CodeBlockPlugin =
         },
         'codeBlock'
       ),
-      ...(options.inputRules ?? []).flatMap((rule) =>
-        defineInputRule({ ...rule, pluginKey: rule.pluginKey ?? 'codeBlock' })
-      ),
+      ...configuredRules('codeBlock', options.inputRules),
       provide(domElementSpecFacet, {
         reads: ['language', 'lang'],
         renderer: (el) => {
-          const lang =
-            typeof el.language === 'string' && el.language
-              ? el.language
-              : typeof el.lang === 'string' && el.lang
-                ? el.lang
-                : undefined;
+          const lang = [el.language, el.lang].find(
+            (name): name is string => typeof name === 'string' && name !== ''
+          );
           return draw({
-            attrs: {
-              dir: 'ltr',
-              ...(lang ? { 'data-lang': lang } : {}),
-            },
+            attrs: { dir: 'ltr', ...(lang && { 'data-lang': lang }) },
             tag: 'pre',
           });
         },
@@ -294,18 +263,7 @@ export const CodeBlockPlugin =
         },
         untab: {
           handler: ({ editor }) => {
-            if (editor.readOnly) return false;
-            const range = rangeOf(selectionOf(editor));
-            if (!range) return false;
-            if (
-              !findAbove(
-                editor,
-                (node) => isCodeBlockType(node.type),
-                range.anchor
-              )
-            ) {
-              return false;
-            }
+            if (editor.readOnly || !codeAround(editor)) return false;
             codeBlockUntab(editor);
             return true;
           },
@@ -315,24 +273,14 @@ export const CodeBlockPlugin =
       ...(options.shortcuts ? [keymap('codeBlock', options.shortcuts)] : []),
       inputRuleVeto({ element: 'codeBlock' }),
       override(InsertSlice, ({ input, next, tx }) => {
-        const range = rangeOf(tx.state.selection);
-        if (!range) return next();
-        const block = findAbove(
-          tx,
-          (node) => isCodeBlockType(node.type),
-          range.anchor
-        );
-        if (!block) return next();
+        if (!codeAround(tx)) return next();
         const text = sliceText(tx.state, input).replaceAll(/\r\n?/g, '\n');
         if (!text) return false;
         insertText(tx, text);
         return true;
       }),
       override(Delete, ({ input, next, tx }) => {
-        if (!input.backward) return next();
-        const range = rangeOf(tx.state.selection);
-        if (!range || !isCollapsed(range)) return next();
-        const block = blockOf(tx);
+        const block = input.backward && blockStartingAtCaret(tx);
         if (
           !block ||
           !isCodeBlockType(block.node.type) ||
@@ -349,32 +297,24 @@ export const CodeBlockPlugin =
       }),
       override(InsertBreak, ({ next, tx }) => {
         const range = rangeOf(tx.state.selection);
-        if (!range) return next();
-        const block = findAbove(
-          tx,
-          (node) => isCodeBlockType(node.type),
-          range.anchor
-        );
-        if (!block) return next();
+        const block = codeAround(tx);
+        if (!range || !block) return next();
         const { from, to } = ends(range);
         if (to > block.end) return next();
         const code = textOf(tx, block.key);
         const startOffset = Math.max(0, from - block.start);
         const endOffset = Math.max(startOffset, to - block.start);
-        const lineStart =
-          startOffset === 0 ? 0 : code.lastIndexOf('\n', startOffset - 1) + 1;
-        const nextBreak = code.indexOf('\n', startOffset);
-        const lineEnd = nextBreak === -1 ? code.length : nextBreak;
-        const indentDepth = code.slice(lineStart, lineEnd).search(/\S|$/);
-        const suffixIndent =
+        const lineStart = lineStartAt(code, startOffset);
+        const depthAt = (offset: number, blank: RegExp) =>
+          code.slice(offset).search(blank);
+        const indentDepth = depthAt(lineStart, /[\S\n]|$/);
+        // What stands after the caret moves along, so it counts once.
+        const moved =
           endOffset < lineStart + indentDepth
-            ? (code.slice(endOffset).match(/^[ \t]*/)?.[0].length ?? 0)
+            ? depthAt(endOffset, /[^ \t]|$/)
             : 0;
-        const indent = code.slice(
-          lineStart,
-          lineStart + Math.max(0, indentDepth - suffixIndent)
-        );
-        insertText(tx, `\n${indent}`);
+        const indentEnd = lineStart + Math.max(0, indentDepth - moved);
+        insertText(tx, `\n${code.slice(lineStart, indentEnd)}`);
         return true;
       }),
     ],

@@ -1,3 +1,4 @@
+import { isString } from '../../core/plugin-utils';
 import {
   DEFAULT_NAVIGATION_SCHEMES as DEFAULT_LINK_ALLOWED_SCHEMES,
   decideLinkInput,
@@ -14,33 +15,20 @@ const DRAFT_HOST_RE =
   /^(?:(?:\d{1,3}\.){3}\d{1,3}|(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?\.)+(?:\p{L}{2,}|xn--[a-z\d-]+))(?::\d+)?(?:[#/?][^\t\n\r]*)?$/iu;
 
 export function resolveLinkAllowedSchemes(
-  stateOrStore: unknown,
-  options?: unknown
+  store: Readonly<{ get: (key: string) => unknown }> | undefined,
+  options: unknown
 ): readonly string[] {
-  const fromStore =
-    stateOrStore &&
-    typeof stateOrStore === 'object' &&
-    typeof (stateOrStore as { readonly get?: unknown }).get === 'function'
-      ? (stateOrStore as { readonly get: (key: string) => unknown }).get(
-          'allowedSchemes'
-        )
-      : undefined;
-  if (Array.isArray(fromStore)) {
-    return fromStore.filter((s): s is string => typeof s === 'string');
-  }
-  const optRec =
-    options && typeof options === 'object'
-      ? (options as {
-          readonly allowedSchemes?: unknown;
-          readonly initialState?: { readonly allowedSchemes?: unknown };
-        })
-      : undefined;
-  const fromOpts =
-    optRec?.allowedSchemes ?? optRec?.initialState?.allowedSchemes;
-  if (Array.isArray(fromOpts)) {
-    return fromOpts.filter((s): s is string => typeof s === 'string');
-  }
-  return DEFAULT_LINK_ALLOWED_SCHEMES;
+  const own = options as
+    | Readonly<{
+        allowedSchemes?: unknown;
+        initialState?: Readonly<{ allowedSchemes?: unknown }>;
+      }>
+    | undefined;
+  const found = [
+    store?.get('allowedSchemes'),
+    own?.allowedSchemes ?? own?.initialState?.allowedSchemes,
+  ].find(Array.isArray);
+  return found?.filter(isString) ?? DEFAULT_LINK_ALLOWED_SCHEMES;
 }
 
 export function parseLinkDraftUrl(

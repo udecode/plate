@@ -2,8 +2,9 @@ import { facet, type FacetNode, provide } from './facet';
 import { type DOMPart, keyFacet, partsFacet, pressFacet } from './facets';
 import {
   childBeside,
-  elementOf,
   ends,
+  entryAt,
+  isCollapsed,
   isInline,
   isTextblock,
   point,
@@ -25,6 +26,12 @@ const isSelectable = (tx: Transaction, key: NodeKey): boolean => {
   const spec = facet(tx, schemaFacet).nodes.get(type);
   return !!spec?.void && spec.selectable !== false;
 };
+/** Selects an element without content as a whole. Returns whether it can be selected. */
+function choose(tx: Transaction, key: NodeKey | null): boolean {
+  if (!key || !isSelectable(tx, key)) return false;
+  select(tx, { kind: 'node', keys: [key] });
+  return true;
+}
 /** The element without content next to a caret, over the edges of the blocks around it but not over other text. */
 function voidBeside(
   state: EditorState,
@@ -43,9 +50,7 @@ function voidBeside(
     const { at, node } = near;
     if (!isElementNode(node) || isTextblock(state, node.type)) return null;
     if (!schema.nodes[node.type]?.void) continue;
-    for (const [key, { pos: start }] of doc.nodes(span(at, at + 1, root))) {
-      if (start === at) return key;
-    }
+    return entryAt(doc, point(at, root))?.[0] ?? null;
   }
 }
 /** Moves the caret with the left and right arrows onto an element without content, and with any arrow away from it. */
@@ -59,21 +64,15 @@ function step(tx: Transaction, side: -1 | 1, isLine: boolean): boolean {
     const { at, value } = hit;
     const edge = side < 0 ? at.pos : at.pos + widthOf(state, value);
     if (isInline(state, value)) select(tx, point(edge, at.root));
-    else {
-      const near = voidBeside(state, edge, at.root, side);
-      if (near && isSelectable(tx, near)) {
-        select(tx, { kind: 'node', keys: [near] });
-      } else caretInto(tx, edge, at.root, side);
+    else if (!choose(tx, voidBeside(state, edge, at.root, side))) {
+      caretInto(tx, edge, at.root, side);
     }
     return true;
   }
   const range = rangeOf(selection);
-  if (isLine || !range || range.anchor.pos !== range.focus.pos) return false;
-  const { from: pos, root } = ends(range);
-  const key = voidBeside(state, pos, root, side);
-  if (!key || !isSelectable(tx, key) || !elementOf(tx, key)) return false;
-  select(tx, { kind: 'node', keys: [key] });
-  return true;
+  if (isLine || !range || !isCollapsed(range)) return false;
+  const { from, root } = ends(range);
+  return choose(tx, voidBeside(state, from, root, side));
 }
 const ARROWS: Readonly<Record<string, readonly [-1 | 1, boolean]>> = {
   arrowleft: [-1, false],
@@ -92,11 +91,7 @@ const CHOSEN: DOMPart = {
 /** Selects elements without content as a whole, with a press or with the arrow keys, and marks what is selected. */
 export const voidNodes: readonly FacetNode[] = [
   /*#__PURE__*/
-  provide(pressFacet, (tx, key) => {
-    if (!isSelectable(tx, key)) return false;
-    select(tx, { kind: 'node', keys: [key] });
-    return true;
-  }),
+  provide(pressFacet, choose),
   /*#__PURE__*/
   provide(
     keyFacet,
@@ -119,17 +114,14 @@ export const voidNodes: readonly FacetNode[] = [
         for (const node of selection.keys) yield [node, CHOSEN];
       }
       const range = rangeOf(selection);
-      if (!range || range.anchor.pos === range.focus.pos) return;
-      const from = Math.min(range.anchor.pos, range.focus.pos);
-      const to = Math.max(range.anchor.pos, range.focus.pos);
+      if (!range || isCollapsed(range)) return;
+      const { from, root, to } = ends(range);
       for (const { anchor, focus } of visible) {
-        if (anchor.root !== range.anchor.root) continue;
+        if (anchor.root !== root) continue;
         const low = Math.max(from, anchor.pos);
         const high = Math.min(to, focus.pos);
         if (low >= high) continue;
-        for (const [node, at, value] of doc.nodes(
-          span(low, high, anchor.root)
-        )) {
+        for (const [node, at, value] of doc.nodes(span(low, high, root))) {
           const isVoid = isElementNode(value) && schema.nodes[value.type]?.void;
           if (isVoid && at.pos >= from && at.pos < to) {
             yield [node, SELECTED];

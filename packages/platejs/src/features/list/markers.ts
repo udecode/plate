@@ -1,7 +1,9 @@
 import type { ElementNode } from '../../core';
+import { isPlainObj, isString } from '../../core/plugin-utils';
 import {
   isPlainListLevels,
   isSafeListOrdinal,
+  num,
   NUMBERED_ONLY_LIST_STYLES,
   type ResolvedListLevel,
   type ResolvedListLevels,
@@ -66,14 +68,9 @@ export const readListLevelsObj = (
 ): ResolvedListLevels | undefined => {
   if (isPlainListLevels(raw)) return raw;
   if (Array.isArray(raw)) {
-    const out: Record<string, ResolvedListLevel> = {};
-    for (let i = 0; i < raw.length; i += 1) {
-      const entry = raw[i];
-      if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
-        out[String(i + 1)] = entry as ResolvedListLevel;
-      }
-    }
-    return Object.keys(out).length > 0 ? out : undefined;
+    const levels = [...raw.entries()].filter(([, level]) => isPlainObj(level));
+    if (!levels.length) return undefined;
+    return Object.fromEntries(levels.map(([i, level]) => [i + 1, level]));
   }
   return undefined;
 };
@@ -92,7 +89,7 @@ export const isCompatibleListLevelLabel = (
   type: 'bulleted' | 'numbered' | 'task',
   label: string | undefined
 ): label is string => {
-  if (typeof label !== 'string' || label.length === 0) return false;
+  if (!label || !isString(label)) return false;
   if (type === 'numbered') return LIST_LEVEL_PLACEHOLDER_RE.test(label);
   if (type === 'bulleted') return !LIST_LEVEL_PLACEHOLDER_RE.test(label);
   return false;
@@ -125,32 +122,18 @@ const formatRomanListOrdinal = (ordinal: number): string => {
   return result;
 };
 
-const formatListOrdinalValue = (
-  ordinal: number,
-  style: string | undefined = 'decimal'
-): string => {
-  switch (style) {
-    case 'decimal-leading-zero': {
-      return ordinal >= 0 && ordinal < 10 ? `0${ordinal}` : String(ordinal);
-    }
-    case 'lower-alpha':
-    case 'lower-alpha-bracket-end': {
-      return formatAlphaListOrdinal(ordinal);
-    }
-    case 'upper-alpha':
-    case 'upper-alpha-bracket-end': {
-      return formatAlphaListOrdinal(ordinal).toUpperCase();
-    }
-    case 'lower-roman': {
-      return formatRomanListOrdinal(ordinal);
-    }
-    case 'upper-roman': {
-      return formatRomanListOrdinal(ordinal).toUpperCase();
-    }
-    default: {
-      return String(ordinal);
-    }
+const formatListOrdinalValue = (ordinal: number, style: string): string => {
+  const [, letters, alpha] =
+    /^(lower|upper)-(?:(alpha)(?:-bracket-end)?|roman)$/.exec(style) ?? [];
+  if (!letters) {
+    return style === 'decimal-leading-zero' && ordinal >= 0 && ordinal < 10
+      ? `0${ordinal}`
+      : String(ordinal);
   }
+  const text = (alpha ? formatAlphaListOrdinal : formatRomanListOrdinal)(
+    ordinal
+  );
+  return letters === 'upper' ? text.toUpperCase() : text;
 };
 
 const formatCssMarkerString = (label: string): string => {
@@ -159,54 +142,29 @@ const formatCssMarkerString = (label: string): string => {
   return `"${escaped}"`;
 };
 
+const NUMBERED_KIND_RE =
+  /^(?:numbered|decimal(?:-leading-zero)?|(?:lower|upper)-(?:alpha|roman))$/;
+const textOr = (...values: readonly unknown[]): string | undefined =>
+  values.find(isString);
+
 export const normalizeElementListKind = (
   el: ElementNode
 ): 'bulleted' | 'numbered' | 'task' | undefined => {
-  const rawType =
-    typeof el.listType === 'string'
-      ? el.listType
-      : typeof el.listStyleType === 'string'
-        ? el.listStyleType
-        : undefined;
-  if (!rawType && el.type !== 'list') return undefined;
-  if (
-    rawType === 'task' ||
-    rawType === 'todo' ||
-    (!rawType && el.checked !== undefined)
-  ) {
-    return 'task';
+  const type = textOr(el.listType, el.listStyleType);
+  if (!type) {
+    if (el.type !== 'list') return undefined;
+    return el.checked === undefined ? 'bulleted' : 'task';
   }
-  if (
-    rawType === 'numbered' ||
-    rawType === 'decimal' ||
-    rawType === 'decimal-leading-zero' ||
-    rawType === 'lower-alpha' ||
-    rawType === 'upper-alpha' ||
-    rawType === 'lower-roman' ||
-    rawType === 'upper-roman'
-  ) {
-    return 'numbered';
-  }
-  return 'bulleted';
+  if (type === 'task' || type === 'todo') return 'task';
+  return NUMBERED_KIND_RE.test(type) ? 'numbered' : 'bulleted';
 };
 
 export const resolveExplicitListStyle = (
   el: ElementNode
 ): string | undefined => {
-  if (typeof el.listStyle === 'string' && el.listStyle.length > 0) {
-    return el.listStyle;
-  }
-  if (
-    typeof el.listStyleType === 'string' &&
-    el.listStyleType.length > 0 &&
-    el.listStyleType !== 'bulleted' &&
-    el.listStyleType !== 'numbered' &&
-    el.listStyleType !== 'task' &&
-    el.listStyleType !== 'todo'
-  ) {
-    return el.listStyleType;
-  }
-  return undefined;
+  const type = textOr(el.listStyleType);
+  const isKind = !type || /^(?:bulleted|numbered|task|todo)$/.test(type);
+  return textOr(el.listStyle || undefined, isKind ? undefined : type);
 };
 
 export type DefaultListStyleScheme = Readonly<
@@ -225,132 +183,93 @@ export const resolveDefaultListStyle = (
   return kind === 'numbered' ? 'decimal' : 'disc';
 };
 
+const markerOf = (
+  type: ListType,
+  style: ListStyle,
+  label?: string,
+  ordinal?: number,
+  cssStyle = label === undefined ? style : formatCssMarkerString(label)
+): ListMarker => ({ cssStyle, label, ordinal, style, type });
+
+/** The style that holds at a depth: the one of the block, of its level, or the default. */
+const styleAt = (
+  kind: 'bulleted' | 'numbered',
+  depth: number,
+  explicit: string | undefined,
+  level: ResolvedListLevel | undefined,
+  scheme: DefaultListStyleScheme | undefined
+): string =>
+  explicit ??
+  (isCompatibleListLevelStyle(kind, level?.style)
+    ? level.style
+    : resolveDefaultListStyle(kind, depth, scheme));
+
 export const buildMarkerFromOrdinal = (
   el: ElementNode,
-  kind: 'bulleted' | 'numbered' | 'task',
+  kind: ListType,
   ordinal: number | undefined,
   ancestors: ReadonlyMap<
     number,
     { readonly element: ElementNode; readonly ordinal: number }
   >,
-  defaultLevelStyles?: DefaultListStyleScheme
+  scheme?: DefaultListStyleScheme
 ): ListMarker => {
+  const none = (style: ListStyle) =>
+    markerOf(kind, style, undefined, undefined, 'none');
   if (kind === 'task') {
-    return {
-      cssStyle: 'none',
-      label: undefined,
-      ordinal: undefined,
-      style:
-        el.listStyle === 'no-strikethrough'
-          ? 'no-strikethrough'
-          : 'strikethrough',
-      type: 'task',
-    };
+    return none(
+      el.listStyle === 'no-strikethrough' ? 'no-strikethrough' : 'strikethrough'
+    );
   }
-  const depth =
-    typeof el.indent === 'number' && el.indent > 0 ? Math.floor(el.indent) : 1;
+  const depth = Math.floor(Math.max(num(el.indent), 0)) || 1;
   const levels = readListLevelsObj(el.listLevels);
-  const levelRule = levels?.[String(depth)];
-  const explicitStyle = resolveExplicitListStyle(el);
-  const levelStyle = isCompatibleListLevelStyle(kind, levelRule?.style)
-    ? levelRule.style
-    : undefined;
-  const defaultStyle = resolveDefaultListStyle(kind, depth, defaultLevelStyles);
-  const style = explicitStyle ?? levelStyle ?? defaultStyle;
+  const level = levels?.[depth];
+  const explicit = resolveExplicitListStyle(el);
+  const style = styleAt(kind, depth, explicit, level, scheme);
 
   if (kind === 'bulleted') {
-    const customLabel =
-      explicitStyle === undefined &&
-      isCompatibleListLevelLabel('bulleted', levelRule?.label)
-        ? levelRule.label
-        : undefined;
-    return {
-      cssStyle:
-        customLabel !== undefined ? formatCssMarkerString(customLabel) : style,
-      label: customLabel,
-      ordinal: undefined,
+    return markerOf(
+      kind,
       style,
-      type: 'bulleted',
-    };
+      explicit === undefined && isCompatibleListLevelLabel(kind, level?.label)
+        ? level.label
+        : undefined
+    );
   }
+  if (ordinal === undefined) return none(style);
 
-  if (ordinal === undefined) {
-    return {
-      cssStyle: 'none',
-      label: undefined,
-      ordinal: undefined,
-      style,
-      type: 'numbered',
-    };
-  }
-
-  const isOutlinePreset =
-    explicitStyle === 'decimal-outline' ||
-    el.listStyle === 'decimal-outline' ||
-    el.listStyleType === 'decimal-outline';
-  const effectiveStyle = isOutlinePreset ? 'decimal' : style;
+  const isOutline = [explicit, el.listStyle, el.listStyleType].includes(
+    'decimal-outline'
+  );
+  const shown = isOutline ? 'decimal' : style;
   const template =
-    levelRule?.label ??
-    (isOutlinePreset && depth >= 2
+    level?.label ??
+    (isOutline && depth > 1
       ? `${Array.from({ length: depth }, (_, i) => `%${i + 1}`).join('.')}.`
       : undefined);
-  const hasCustomTemplate =
-    isCompatibleListLevelLabel('numbered', template) &&
-    template !== `%${depth}.`;
-  const label = hasCustomTemplate
-    ? template.replaceAll(/%([1-9]\d*)/g, (_m, rawDepth: string) => {
-        const refDepth = Number(rawDepth);
-        if (refDepth === depth) {
-          return formatListOrdinalValue(ordinal, effectiveStyle);
-        }
-        const anc = refDepth < depth ? ancestors.get(refDepth) : undefined;
-        const refOrdinal = anc?.ordinal ?? levels?.[rawDepth]?.start ?? 1;
-        const ancExplicit = anc
-          ? resolveExplicitListStyle(anc.element)
-          : undefined;
-        const rawRefStyle = levels?.[rawDepth]?.style;
-        const refLevelStyle = isCompatibleListLevelStyle(
-          'numbered',
-          rawRefStyle
-        )
-          ? rawRefStyle
-          : undefined;
-        const refStyle =
-          ancExplicit === 'decimal-outline'
-            ? 'decimal'
-            : (ancExplicit ??
-              refLevelStyle ??
-              resolveDefaultListStyle(
-                'numbered',
-                refDepth,
-                defaultLevelStyles
-              ));
-        return formatListOrdinalValue(refOrdinal, refStyle);
-      })
-    : undefined;
-
-  return {
-    cssStyle:
-      label !== undefined ? formatCssMarkerString(label) : effectiveStyle,
-    label,
-    ordinal,
-    style: effectiveStyle,
-    type: 'numbered',
-  };
+  const label =
+    isCompatibleListLevelLabel(kind, template) && template !== `%${depth}.`
+      ? template.replaceAll(/%([1-9]\d*)/g, (_, digits: string) => {
+          const at = Number(digits);
+          if (at === depth) return formatListOrdinalValue(ordinal, shown);
+          const above = at < depth ? ancestors.get(at) : undefined;
+          const ref = styleAt(
+            kind,
+            at,
+            above && resolveExplicitListStyle(above.element),
+            levels?.[digits],
+            scheme
+          );
+          return formatListOrdinalValue(
+            above?.ordinal ?? levels?.[digits]?.start ?? 1,
+            ref
+          );
+        })
+      : undefined;
+  return markerOf(kind, shown, label, ordinal);
 };
 
-export const isStruckListElement = (el: ElementNode): boolean => {
-  const raw = (el as Readonly<Record<string, unknown>>).authored;
-  if (
-    Array.isArray(raw) &&
-    raw.some(
-      (mark) =>
-        Boolean(mark) &&
-        typeof mark === 'object' &&
-        (mark as Readonly<Record<string, unknown>>).kind === 'delete'
-    )
-  ) {
-    return true;
-  }
-  return false;
-};
+export const isStruckListElement = ({
+  authored,
+}: Readonly<Record<string, unknown>>): boolean =>
+  Array.isArray(authored) && authored.some((mark) => mark?.kind === 'delete');

@@ -1,5 +1,5 @@
 import { type ElementNode, isElementNode } from '../../core';
-import { spanOf, TableIndex } from '../../kernel/model/table';
+import { layRows, spanOf, TableIndex } from '../../kernel/model/table';
 import type { TableMapContract } from './contracts';
 import type { TableCellElement, TableRowElement } from './types';
 
@@ -82,6 +82,29 @@ function widthOf(row: ElementNode): number {
   }
   return width;
 }
+/** How many cells each row has when they all have as many and none has a span, or -1. */
+function plainWidth(rows: readonly ElementNode[]): number {
+  const width = rows.length ? widthOf(rows[0]) : -1;
+  return width > 0 && rows.every((row) => widthOf(row) === width) ? width : -1;
+}
+/** The most columns that a map has for a number of rows. */
+function limitOf({ length }: readonly ElementNode[]): number {
+  const most = Math.floor(MAX_TABLE_GRID_CELLS / length);
+  return Math.max(1, Math.min(MAX_TABLE_SPAN, most));
+}
+const columns = new WeakMap<ElementNode, number>();
+/** How many columns a table has. Without spans, a row tells. */
+export function columnsOf(table: ElementNode): number {
+  let width = columns.get(table);
+  if (width === undefined) {
+    const rows = getTableRows(table);
+    const limit = limitOf(rows);
+    width = plainWidth(rows);
+    if (width < 0 || width > limit) ({ width } = layRows(rows, limit));
+    if (Object.isFrozen(table)) columns.set(table, width);
+  }
+  return width;
+}
 /** The last map of a table without spans. Every other one of its size has the same. */
 let plain: TableMap | undefined;
 /**
@@ -93,12 +116,11 @@ export class TableMap extends TableIndex implements TableMapContract {
     const known = maps.get(table);
     if (known) return known;
     const rows = getTableRows(table);
-    const width = rows.length ? widthOf(rows[0]) : -1;
-    const isPlain = width > 0 && rows.every((row) => widthOf(row) === width);
+    const width = plainWidth(rows);
+    const isPlain = width > 0;
     const isSame = plain?.height === rows.length && plain.width === width;
-    const most = Math.floor(MAX_TABLE_GRID_CELLS / rows.length);
-    const limit = Math.max(1, Math.min(MAX_TABLE_SPAN, most));
-    const map = isPlain && isSame && plain ? plain : new TableMap(rows, limit);
+    const map =
+      isPlain && isSame && plain ? plain : new TableMap(rows, limitOf(rows));
     if (isPlain) plain = map;
     if (Object.isFrozen(table)) maps.set(table, map);
     return map;

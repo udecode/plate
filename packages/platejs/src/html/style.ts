@@ -1,4 +1,4 @@
-import { getOrInit } from '../core/plugin-utils';
+import { recall } from '../core/recall';
 import { words } from '../core/render-values';
 import { DEFAULT_TEXT_PARSE_LIMITS } from '../interchange/conversion-laws';
 import * as CS from '../interchange/css-safety';
@@ -120,7 +120,7 @@ export const inlineHtmlDocumentStyleRules = (
   if (rules.length) {
     const index = new Map<string, Element[]>();
     const file = (k: string, el: Element) =>
-      getOrInit(index, k, () => []).push(el);
+      recall(index, k, () => []).push(el);
     visitHtmlEls(target, (el, raw) => {
       const tag = el.localName.toLowerCase();
       if (CLOSED_STYLE_TAGS.has(tag)) return false;
@@ -147,7 +147,7 @@ export const inlineHtmlDocumentStyleRules = (
           if (spent() || matched >= 20_000) break;
           if (!matches(el)) continue;
           matched += 1;
-          const all = getOrInit(found, el, () => []);
+          const all = recall(found, el, () => []);
           for (const decl of declarations) {
             if (spent()) break;
             budget.left -= 1;

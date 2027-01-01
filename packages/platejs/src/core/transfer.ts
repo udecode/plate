@@ -7,6 +7,7 @@ import {
   type TransferRule,
   transferFacet,
 } from './facets';
+import { isPlainObject } from './plugin';
 import { covered, plainText, sliceOf } from './read';
 import { hostOf, type PluginHost, type Reader, stateOf } from './reader';
 import { schemaFacet } from './schema';
@@ -42,12 +43,9 @@ const normalizeClipboardHtml = (html: string): string => {
   return body.replace(/^(?:\s*<meta\b[^>]*>)+/i, '').trim();
 };
 
-const isPlain = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
 /** A copy without unsafe names, and without lists and objects that lie too deep. */
 const sanitizeValue = (value: unknown, depth: number): unknown => {
-  if (value === null || typeof value !== 'object') return value;
+  if (!value || typeof value !== 'object') return value;
   if (depth > MAX_SLICE_DEPTH) return undefined;
   if (Array.isArray(value)) {
     return value.flatMap((item) => {
@@ -132,7 +130,7 @@ export function parseSlice(reader: Reader, data: string): Slice | null {
     roots: unknown,
     depth: number
   ): NodeJSON => {
-    need(depth <= MAX_SLICE_DEPTH && isPlain(node));
+    need(depth <= MAX_SLICE_DEPTH && isPlainObject(node));
     const { children, ...own } = node;
     const { childRoots, id, text, type, url } = own;
     const isElement = children !== undefined;
@@ -150,7 +148,7 @@ export function parseSlice(reader: Reader, data: string): Slice | null {
       }
       need(typeof url !== 'string' || takesUrl(type as string, url));
       if (childRoots !== undefined) {
-        need(isPlain(childRoots) && roots);
+        need(isPlainObject(childRoots) && roots);
         for (const name of Object.values(childRoots)) {
           need(typeof name === 'string' && Object.hasOwn(roots, name));
         }
@@ -165,13 +163,13 @@ export function parseSlice(reader: Reader, data: string): Slice | null {
   };
   try {
     const raw: unknown = JSON.parse(data);
-    need(isPlain(raw) && isPlain(raw.value));
+    need(isPlainObject(raw) && isPlainObject(raw.value));
     const { openEnd, openStart, value } = raw;
     for (const depth of [openStart, openEnd]) {
       need(Number.isSafeInteger(depth) && (depth as number) >= 0);
     }
     const { children, roots } = value;
-    need(roots === undefined || isPlain(roots));
+    need(roots === undefined || isPlainObject(roots));
     need(!roots || !Object.hasOwn(roots, 'main'));
     return {
       openEnd: openEnd as number,
@@ -273,11 +271,11 @@ export function decodeSlice(
       const all = [children, ...Object.values(roots)].flat();
       if (isKnown(state.schema.nodes, all)) return copied;
     }
-    const own = rawSlice ? parseSlice(state, rawSlice) : null;
+    const own = rawSlice && parseSlice(state, rawSlice);
     if (own) return own;
     for (const { type, decode } of facet(state, dataTransferFormatFacet)) {
       const text = data.get(type);
-      const slice = text ? decode?.(text, state, data) : null;
+      const slice = text && decode?.(text, state, data);
       if (slice) return slice;
     }
     return plain ? textSlice(plain) : null;

@@ -4,7 +4,6 @@ import {
   chainAt,
   contributionFacet,
   defineCommand,
-  defineInputRule,
   definePlugin,
   Delete,
   domElementSpecFacet,
@@ -14,7 +13,6 @@ import {
   findAbove,
   type InputRule,
   InsertBreak,
-  isCollapsed,
   isElementNode,
   type Json,
   keymap,
@@ -24,13 +22,14 @@ import {
   override,
   point,
   provide,
-  rangeOf,
   type Shortcuts,
   type Span,
   textOf,
   type Transaction,
   wrap,
 } from '../../core';
+import { configuredRules } from '../../core/input-rules';
+import { blockStartingAtCaret } from '../../core/read';
 import {
   type BlockUpsertOptions,
   runBlockUpdate,
@@ -39,30 +38,24 @@ import {
 } from './block-utils';
 import { ParagraphPlugin } from './paragraph';
 
+const groupsOf = (tx: Transaction, type: string) =>
+  tx.state.schema.nodes[type]?.group?.split(/\s+/) ?? [];
+
 function parentAllowsBlockquote(tx: Transaction, block: Block): boolean {
-  const chain = chainAt(tx, point(block.start, block.root));
-  const parent = chain.length >= 2 ? chain.at(-2) : null;
-  if (!parent) return true;
-  const content = tx.state.schema.nodes[parent.node.type]?.content;
+  const parent = chainAt(tx, point(block.start, block.root)).at(-2);
+  const content = parent && tx.state.schema.nodes[parent.node.type]?.content;
   if (!content) return true;
-  const group = tx.state.schema.nodes.blockquote?.group ?? '';
-  const tokens = new Set(['blockquote', ...group.split(/\s+/).filter(Boolean)]);
-  for (const match of content.matchAll(/[A-Za-z_][A-Za-z0-9_-]*/g)) {
-    if (tokens.has(match[0])) return true;
-  }
-  return false;
+  const fits = new Set(['blockquote', ...groupsOf(tx, 'blockquote')]);
+  return !!content.match(/[a-z_][\w-]*/gi)?.some((name) => fits.has(name));
 }
 
 function wrapQuote(tx: Transaction, target?: Span): boolean {
   const all = selectedBlocks(tx, target);
-  if (!all.length) return false;
   if (
     all.some(
       (block) =>
         block.node.locked ||
-        !tx.state.schema.nodes[block.node.type]?.group
-          ?.split(' ')
-          .includes('block') ||
+        !groupsOf(tx, block.node.type).includes('block') ||
         !parentAllowsBlockquote(tx, block)
     )
   ) {
@@ -81,13 +74,10 @@ function liftQuote(tx: Transaction): boolean {
   const blocks = selectedBlocks(tx).filter(
     (block) =>
       block.node.type !== 'codeBlock' &&
-      Boolean(findAbove(tx, 'blockquote', point(block.start, block.root)))
+      findAbove(tx, 'blockquote', point(block.start, block.root))
   );
-  if (!blocks.length) return false;
-  for (const block of [...blocks].reverse()) {
-    lift(tx, block);
-  }
-  return true;
+  for (const block of blocks.reverse()) lift(tx, block);
+  return blocks.length > 0;
 }
 
 /** Command toggling blockquote wrapping on the current selection. */
@@ -156,9 +146,7 @@ export const BlockquotePlugin =
   }>({
     build: ({ options }) => [
       nodeSchema({ content: 'block+', type: 'blockquote' }, 'blockquote'),
-      ...(options.inputRules ?? []).flatMap((rule) =>
-        defineInputRule({ ...rule, pluginKey: rule.pluginKey ?? 'blockquote' })
-      ),
+      ...configuredRules('blockquote', options.inputRules),
       provide(
         domElementSpecFacet,
         {
@@ -198,13 +186,12 @@ export const BlockquotePlugin =
         return liftQuote(tx) || next();
       }),
       override(Delete, ({ input, next, tx }) => {
-        if (!input.backward) return next();
-        const range = rangeOf(tx.state.selection);
-        if (!range || !isCollapsed(range)) return next();
-        const block = blockOf(tx);
-        if (!block || range.focus.pos !== block.start) return next();
-        if (!findAbove(tx, 'blockquote')) return next();
-        return liftQuote(tx) || next();
+        const leaves =
+          input.backward &&
+          blockStartingAtCaret(tx) &&
+          findAbove(tx, 'blockquote') &&
+          liftQuote(tx);
+        return leaves || next();
       }),
     ],
     key: 'blockquote',

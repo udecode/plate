@@ -1,5 +1,4 @@
 import {
-  defineInputRule,
   definePlugin,
   domLeafSpecFacet,
   draw,
@@ -14,6 +13,7 @@ import {
   type Shortcuts,
   toggleMark,
 } from '../../core';
+import { configuredRules } from '../../core/input-rules';
 
 /** Toggles an inline basic mark key on `editor`'s current selection. */
 export function toggleBasicMark(editor: Editor, mark: string): void {
@@ -109,9 +109,7 @@ const defineMarkPlugin = <const TKey extends string>(
         },
       }),
       ...(options.shortcuts ? [keymap(key, options.shortcuts)] : []),
-      ...(options.inputRules ?? []).flatMap((rule) =>
-        defineInputRule({ ...rule, pluginKey: rule.pluginKey ?? key })
-      ),
+      ...configuredRules(key, options.inputRules),
       ...extra,
     ],
     key,

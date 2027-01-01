@@ -50,10 +50,10 @@ import {
   type TableArea,
 } from './queries';
 import {
+  columnsOf,
   getColSpan,
   getRowSpan,
   readStoredTableWidths,
-  TableMap,
 } from './table-map';
 import type { TablePluginOptions } from './types';
 
@@ -122,7 +122,7 @@ function typeOverCells(tx: Transaction, text: string, target?: Span): boolean {
 function drawnWidths(table: ElementNode, least = 0): number[] | null {
   const stored = readStoredTableWidths(table);
   if (!stored?.length) return null;
-  const length = Math.max(TableMap.get(table).width, stored.length);
+  const length = Math.max(columnsOf(table), stored.length);
   return range(0, length - 1).map((i) =>
     isWidth(stored[i]) ? stored[i] : Math.max(100, least)
   );

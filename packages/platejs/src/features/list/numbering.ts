@@ -7,6 +7,9 @@ import {
   type Receipt,
   span,
 } from '../../core';
+import { isString } from '../../core/plugin-utils';
+import { recall } from '../../core/recall';
+import { firstNot } from '../../core/search';
 import { num } from '../../html/engine/list';
 import { elementsIn } from '../../lib/splices';
 import {
@@ -39,24 +42,14 @@ type Group = {
 };
 
 const lists = new WeakMap<readonly NodeJSON[], ListIndex>();
-const docs = new WeakMap<Doc, Map<string, ListIndex>>();
-
-const latestAtOrAbove = (
-  ancestors: ReadonlyArray<{ index: number; level: number }>,
-  limit: number
-) => {
-  let low = 0;
-  let high = ancestors.length;
-
-  while (low < high) {
-    const middle = (low + high) >> 1;
-
-    if (ancestors[middle].level <= limit) low = middle + 1;
-    else high = middle;
-  }
-
-  return low === 0 ? -1 : ancestors[low - 1].index;
-};
+/** The indexes read from a document. Each entry brings the code that keeps it, so lists drawn without it do not ship it. */
+const docs = new WeakMap<
+  Doc,
+  Readonly<{
+    roots: Map<string, ListIndex>;
+    advance: (receipt: Receipt, prior: ReadonlyMap<string, ListIndex>) => void;
+  }>
+>();
 
 function builder() {
   const index: ListIndex = { entries: new WeakMap(), keys: new Map() };
@@ -69,10 +62,11 @@ function builder() {
     index.entries.set(node, entry);
     if (key) index.keys.set(key, entry);
     if (isStruckListElement(node)) return;
-    const id = typeof node.listId === 'string' ? node.listId : '';
-    let group = groups.get(id);
-    if (!group) groups.set(id, (group = { counters: new Map(), stack: [] }));
-    const { counters, stack } = group;
+    const { counters, stack } = recall(
+      groups,
+      isString(node.listId) ? node.listId : '',
+      (): Group => ({ counters: new Map(), stack: [] })
+    );
     const level = Math.max(1, num(node.indent, 1));
     if (kind === 'numbered') {
       const levels = readListLevelsObj(node.listLevels);
@@ -82,11 +76,10 @@ function builder() {
             ? levels
             : (levels ?? readListLevelsObj(prior.element.listLevels))
         )?.[depth]?.restartAfter;
-        return (
-          restart === 0 ||
-          latestAtOrAbove(stack, Math.min(depth - 1, restart ?? depth - 1)) <
-            prior.index
-        );
+        if (restart === 0) return true;
+        const limit = Math.min(depth - 1, restart ?? depth);
+        const end = firstNot(stack.length, (i) => stack[i].level <= limit);
+        return !end || stack[end - 1].index < prior.index;
       };
       const previous = counters.get(level);
       const start = isSafeListOrdinal(node.listStart)
@@ -113,7 +106,7 @@ function builder() {
         ordinal: entry.ordinal,
       });
     }
-    while (stack.length && (stack.at(-1)?.level ?? 0) >= level) stack.pop();
+    while ((stack.at(-1)?.level ?? 0) >= level) stack.pop();
     stack.push({ level, index: rank });
     rank += 1;
   }
@@ -142,8 +135,7 @@ export function readListMarker(
   node: ElementNode,
   scheme?: DefaultListStyleScheme
 ) {
-  let index = lists.get(children);
-  if (!index) {
+  const index = recall(lists, children, () => {
     const built = builder();
     function visit(nodes: readonly NodeJSON[]) {
       for (const child of nodes) {
@@ -153,9 +145,8 @@ export function readListMarker(
       }
     }
     visit(children);
-    ({ index } = built);
-    lists.set(children, index);
-  }
+    return built.index;
+  });
   return marker(index.entries.get(node), scheme);
 }
 
@@ -181,17 +172,24 @@ function sameNumbering(a: ElementNode, b: ElementNode) {
 function topKey(doc: Doc, index: number, root?: string): NodeKey | undefined {
   const pt = doc.point([index], 0, root);
   if (!pt) return undefined;
-  const nodes = doc.nodes(span(pt.pos, pt.pos + 1, root));
-  const first = nodes[Symbol.iterator]().next();
-  return first.done ? undefined : first.value[0];
+  const [first] = doc.nodes(span(pt.pos, pt.pos + 1, root));
+  return first?.[0];
+}
+
+/** Carries the indexes of a document over to the next one. */
+export function advanceListIndex(receipt: Receipt) {
+  const old = receipt.before.doc;
+  const entry = docs.get(old);
+  if (entry && old !== receipt.after.doc) entry.advance(receipt, entry.roots);
 }
 
 /** Numbering depends on list order and marker properties, never on text or distance between items. */
-export function advanceListIndex({ before, after, changes }: Receipt) {
+function advance(
+  { before, after, changes }: Receipt,
+  prior: ReadonlyMap<string, ListIndex>
+) {
   const old = before.doc;
   const { doc } = after;
-  const prior = docs.get(old);
-  if (!prior || old === doc) return;
   const moved = changes.some((c) =>
     c.steps.some((step) => step.kind === 'move')
   );
@@ -239,7 +237,7 @@ export function advanceListIndex({ before, after, changes }: Receipt) {
   for (const [id, index] of prior) {
     if (reusable(index, id || undefined)) next.set(id, index);
   }
-  docs.set(doc, next);
+  docs.set(doc, { roots: next, advance });
 }
 
 export function readListMarkerInDoc(
@@ -251,15 +249,15 @@ export function readListMarkerInDoc(
   const root =
     ownRoot ?? (typeof at === 'string' ? doc.node(at)?.at.root : undefined);
   const id = root ?? '';
-  let byRoot = docs.get(doc);
-  if (!byRoot) docs.set(doc, (byRoot = new Map()));
-  let index = byRoot.get(id);
-  if (!index) {
+  const { roots } = recall(docs, doc, () => ({
+    roots: new Map<string, ListIndex>(),
+    advance,
+  }));
+  const index = recall(roots, id, () => {
     const built = builder();
     for (const [key, node] of elementsIn(doc, root)) built.add(node, key);
-    ({ index } = built);
-    byRoot.set(id, index);
-  }
+    return built.index;
+  });
   if (typeof at === 'string') return marker(index.keys.get(at), scheme);
   const entry = index.entries.get(at);
   if (entry) return marker(entry, scheme);

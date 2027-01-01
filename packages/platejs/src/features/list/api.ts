@@ -10,7 +10,6 @@ import {
   isElementNode,
   type Json,
   type NodeKey,
-  pluginOptions,
   selectionOf,
   type Span,
   type Transaction,
@@ -21,7 +20,6 @@ import {
   isTransactionTarget,
   runBlockUpdate,
 } from '../basic/block-utils';
-import { createIndentTxActions } from './indent-commands';
 import { createListUpdateActions } from './list-update';
 import {
   type DefaultListStyleScheme,
@@ -90,81 +88,10 @@ export interface ListToggleOptions {
   readonly type?: string;
 }
 
-type ListStoreSnapshot = Readonly<{
-  defaultLevelStyles?: DefaultListStyleScheme;
-}>;
-
-const LIST_STORE_GETTERS =
-  /*#__PURE__*/
-  new WeakMap<Editor, () => ListStoreSnapshot | undefined>();
-
-const INDENT_STORE_GETTERS =
-  /*#__PURE__*/
-  new WeakMap<Editor, () => unknown>();
-
-/** Registers a live list store getter for `editor` during plugin activation. */
-export function registerListStoreGetter(
-  editor: Editor,
-  getter: () => ListStoreSnapshot | undefined
-): () => void {
-  LIST_STORE_GETTERS.set(editor, getter);
-  return () => {
-    if (LIST_STORE_GETTERS.get(editor) === getter) {
-      LIST_STORE_GETTERS.delete(editor);
-    }
-  };
-}
-
-/** Registers a live indent store getter for `editor` during plugin activation. */
-export function registerIndentStoreGetter(
-  editor: Editor,
-  getter: () => unknown
-): () => void {
-  INDENT_STORE_GETTERS.set(editor, getter);
-  return () => {
-    if (INDENT_STORE_GETTERS.get(editor) === getter) {
-      INDENT_STORE_GETTERS.delete(editor);
-    }
-  };
-}
-
-/** Resolves the active indent store/options snapshot for `editor`. */
-export function getIndentStoreOptions(editor: Editor): unknown {
-  const fromStore = INDENT_STORE_GETTERS.get(editor)?.();
-  if (fromStore !== undefined) return fromStore;
-  const liveStore = getPluginStore(editor, 'indent').get();
-  const opts = pluginOptions(editor, 'indent');
-  return {
-    ...opts,
-    ...liveStore,
-  };
-}
-
-/** Decreases indentation on the current selection or target block in `target`. */
-export function indentDecrease(
-  target: Editor | Transaction,
-  opts?: Readonly<{ at?: NodeKey | Span; root?: string }>
-): boolean {
-  return runBlockUpdate(target, (tx, editor) =>
-    createIndentTxActions(tx, () => getIndentStoreOptions(editor)).decrease(
-      opts
-    )
-  );
-}
-
-function resolveListDefaultLevelStyles(
-  editor: Editor
-): DefaultListStyleScheme | undefined {
-  const fromStore =
-    LIST_STORE_GETTERS.get(editor)?.() ?? getPluginStore(editor, 'list').get();
-  if (fromStore && 'defaultLevelStyles' in fromStore) {
-    return fromStore.defaultLevelStyles as DefaultListStyleScheme | undefined;
-  }
-  const opts = pluginOptions<
-    Readonly<{ defaultLevelStyles?: DefaultListStyleScheme }>
-  >(editor, 'list');
-  return opts?.defaultLevelStyles;
-}
+const resolveListDefaultLevelStyles = (editor: Editor) =>
+  getPluginStore(editor, 'list').get('defaultLevelStyles') as
+    | DefaultListStyleScheme
+    | undefined;
 
 function buildListTxActions(tx: Transaction, editor: Editor) {
   return createListUpdateActions({

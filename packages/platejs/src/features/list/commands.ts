@@ -1,14 +1,7 @@
-import {
-  blockOf,
-  type Editor,
-  isCollapsed,
-  rangeOf,
-  selectionOf,
-  type Transaction,
-} from '../../core';
-import { siblingBlocks } from '../../core/read';
+import type { Editor, Transaction } from '../../core';
+import { blockStartingAtCaret, siblingBlocks } from '../../core/read';
 import { num } from '../../html/engine/list';
-import { indentDecrease } from './api';
+import { indentDecrease } from './indent-api';
 import { lockedIndentTarget } from './indent-commands';
 import { normalizeElementListKind } from './markers';
 
@@ -17,11 +10,8 @@ export const exitListOnBackwardDelete = (
   tx?: Transaction
 ): boolean => {
   const reader = tx ?? editor;
-  const range = rangeOf(selectionOf(reader));
-  if (!range || !isCollapsed(range)) return false;
-  const block = blockOf(reader, range.focus);
-  if (!block || range.focus.pos !== block.start) return false;
-  if (!normalizeElementListKind(block.node)) return false;
+  const block = blockStartingAtCaret(reader);
+  if (!block || !normalizeElementListKind(block.node)) return false;
   if (tx) {
     for (const { node } of siblingBlocks(tx.state, block, 1)) {
       if (num(node.indent) <= num(block.node.indent)) break;

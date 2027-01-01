@@ -1,26 +1,12 @@
 import {
   type Block,
-  blocksIn,
-  elementOf,
   type NodeKey,
-  type Span,
   span,
   type Transaction,
   visitBlocks,
 } from '../../core';
 import { siblingBlocks } from '../../core/read';
 import { normalizeElementListKind } from './markers';
-
-export const resolveListTargetBlocks = (
-  tx: Transaction,
-  atOrSpan?: NodeKey | Span
-): readonly Block[] => {
-  if (typeof atOrSpan === 'string') {
-    const b = elementOf(tx, atOrSpan);
-    return b ? [b] : [];
-  }
-  return blocksIn(tx, atOrSpan);
-};
 
 export const collectSameListTargets = (
   tx: Transaction,

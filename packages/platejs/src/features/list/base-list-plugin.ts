@@ -3,11 +3,9 @@ import {
   blocksIn,
   contributionFacet,
   correctionFacet,
-  defineInputRule,
   definePlugin,
   Delete,
   editorOf,
-  getPluginStore,
   hasEdits,
   historyOf,
   type InputRule,
@@ -26,11 +24,13 @@ import {
   textOf,
   transferFacet,
 } from '../../core';
-import { LIST_MARKER } from '../../html/engine/list';
+import { configuredRules } from '../../core/input-rules';
+import { isString } from '../../core/plugin-utils';
+import { recall } from '../../core/recall';
+import { isDepth, LIST_MARKER } from '../../html/engine/list';
 import { ParagraphPlugin as BaseParagraphPlugin } from '../basic/paragraph';
-import { indentDecrease, registerListStoreGetter } from './api';
 import { exitListOnBackwardDelete } from './commands';
-import { indentSchemaTargets } from './indent-commands';
+import { indentTargetTypes, shiftIndent } from './indent-commands';
 import { handleIndentKey, IndentPlugin } from './indent-plugin';
 import {
   type DefaultListStyleScheme,
@@ -52,23 +52,15 @@ export const ListPlugin =
   /*#__PURE__*/
   definePlugin<ListPluginOptions>({
     build: ({ options }) => [
-      ...(options.inputRules ?? []).flatMap((rule) =>
-        defineInputRule({ ...rule, pluginKey: rule.pluginKey ?? 'list' })
-      ),
+      ...configuredRules('list', options.inputRules),
       provide(pluginStoreFacet, {
         initialState: () => ({
-          ...(options.defaultLevelStyles !== undefined
-            ? { defaultLevelStyles: options.defaultLevelStyles }
-            : {}),
+          defaultLevelStyles: options.defaultLevelStyles,
         }),
         key: 'list',
       }),
       provide(lifecycleFacet, {
         key: 'list',
-        mount: ({ editor }) =>
-          registerListStoreGetter(editor, () =>
-            getPluginStore(editor, 'list').get()
-          ),
         onCommit: ({ editor, receipt }) => {
           if (!hasEdits(receipt)) return;
           advanceListIndex(receipt);
@@ -109,12 +101,10 @@ export const ListPlugin =
             checked: { kind: 'boolean' },
             indent: {
               kind: 'number',
-              targets: indentSchemaTargets(
-                {},
-                options as Record<string, unknown>
-              ),
-              validate: (v) =>
-                typeof v === 'number' && Number.isSafeInteger(v) && v > 0,
+              targets: options.targetPlugins
+                ? indentTargetTypes(options)
+                : ['paragraph', 'image'],
+              validate: isDepth,
             },
             listId: { kind: 'string' },
             listLevels: { kind: 'object' },
@@ -170,7 +160,7 @@ export const ListPlugin =
         return block &&
           normalizeElementListKind(block.node) &&
           !textOf(tx, block.key).length
-          ? indentDecrease(tx, { at: block.key })
+          ? shiftIndent(tx, -1, { at: block.key })
           : next();
       }),
       provide(transferFacet, {
@@ -181,16 +171,14 @@ export const ListPlugin =
             if (!isElementNode(node) || !normalizeElementListKind(node)) {
               return node;
             }
-            const srcId =
-              typeof node.listId === 'string' && node.listId
-                ? node.listId
-                : '__anon';
-            let nextId = remapped.get(srcId);
-            if (!nextId) {
-              nextId = `list_${globalThis.crypto?.randomUUID?.().slice(0, 8) ?? Date.now().toString(36)}`;
-              remapped.set(srcId, nextId);
-            }
-            return { ...node, listId: nextId };
+            const srcId = (isString(node.listId) && node.listId) || '__anon';
+            const listId = recall(
+              remapped,
+              srcId,
+              () =>
+                `list_${globalThis.crypto?.randomUUID?.().slice(0, 8) ?? Date.now().toString(36)}`
+            );
+            return { ...node, listId };
           });
           return { ...slice, value: { ...slice.value, children } };
         },

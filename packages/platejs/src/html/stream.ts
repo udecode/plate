@@ -12,7 +12,9 @@ import {
   schemaFacet,
   type Slice,
 } from '../core';
-import { getOrInit, isObj, isString } from '../core/plugin-utils';
+import { isObj, isString } from '../core/plugin-utils';
+import { recall } from '../core/recall';
+import { escapeMarkup } from '../core/render-values';
 import { DEFAULT_TEXT_PARSE_LIMITS } from '../interchange/conversion-laws';
 import {
   decideLinkInput,
@@ -33,13 +35,13 @@ import {
   isUnsafeStyleAttr,
   LEAF_MARK_TAGS,
   SAFE_HTML_TAGS,
+  SIDES,
 } from './engine/spec';
 import { htmlStyleCodec } from './engine/style';
 import {
   attrName,
   type Border,
   tableLayout,
-  SIDES,
   TABLE_LOOKS,
   type createWidthSolver,
 } from './lists-tables';
@@ -174,9 +176,7 @@ export function readStream(
     return kind + serial;
   };
   const listId = (id?: string | null, parent?: List) =>
-    id
-      ? getOrInit(ids, id, () => fresh('list'))
-      : (parent?.id ?? fresh('list'));
+    id ? recall(ids, id, () => fresh('list')) : (parent?.id ?? fresh('list'));
   let line: NodeJSON[] = [];
   let spaces = keep;
   let link: Link | undefined;
@@ -298,17 +298,15 @@ export function readStream(
           continue;
         }
         if (!spaces && !pre && blocks.test(parentName)) {
-          let hasAfter = false;
-          for (let s = el.nextSibling; s; s = s.nextSibling) {
-            if (
-              s.nodeType === 1 ||
-              (s.nodeType === 3 && /[^\t\n\r ]/.test(s.nodeValue ?? ''))
-            ) {
-              hasAfter = true;
-              break;
-            }
+          let next = el.nextSibling;
+          while (
+            next &&
+            next.nodeType !== 1 &&
+            (next.nodeType !== 3 || !/[^\t\n\r ]/.test(next.nodeValue ?? ''))
+          ) {
+            next = next.nextSibling;
           }
-          if (!hasAfter) continue;
+          if (!next) continue;
         }
         append({ text: '\n', ...outerMarks });
         continue;
@@ -745,8 +743,6 @@ export function readStream(
   if (output.length) flush();
   return output.length ? output : line;
 }
-const escape = (s: string) =>
-  s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 type Shape = {
   tag?: string;
   attributes?: Record<string, unknown>;
@@ -826,7 +822,7 @@ export function writeStream(
       }
       const value = attribute(name, k, String(v), path);
       if (value !== undefined) {
-        out += ` ${k}${v === true ? '' : `="${escape(value)}"`}`;
+        out += ` ${k}${v === true ? '' : `="${escapeMarkup(value)}"`}`;
       }
     }
     return body == null || /^(br|col|hr|img|input|source|track|wbr)$/.test(name)
@@ -850,7 +846,7 @@ export function writeStream(
       return html;
     }
     const part = s as Shape;
-    if (isString(part.text)) return escape(part.text);
+    if (isString(part.text)) return escapeMarkup(part.text);
     const patch = { ...part.attributes, ...attrs };
     if (isString(attrs?.style) && isString(part.attributes?.style)) {
       patch.style = `${part.attributes.style}; ${attrs.style}`;
@@ -882,7 +878,7 @@ export function writeStream(
   }
   function encode(n: NodeJSON, pre: boolean, siblings: boolean): string {
     if (n.type === undefined) {
-      let text = escape(n.text);
+      let text = escapeMarkup(n.text);
       if (pre) return text;
       text = text.replaceAll('\n', '<br>');
       if (!text && siblings) text = '<span data-editor-html-empty></span>';

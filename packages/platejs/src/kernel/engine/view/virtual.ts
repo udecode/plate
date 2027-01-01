@@ -154,6 +154,7 @@ export class VirtualViewport extends Viewport {
     });
     const life = new AbortController();
     view.stops.push(() => {
+      this.host.style.overflowAnchor = '';
       life.abort();
       this.#observer?.disconnect();
       // The next view in the host would take them for rows of its own.

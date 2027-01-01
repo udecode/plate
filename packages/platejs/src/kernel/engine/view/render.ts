@@ -409,16 +409,13 @@ export class Renderer {
       },
     ];
     const pass = new Pass(this, state);
-    const release = (ids: readonly string[]) => {
-      for (const id of ids) {
+    const retire = (row: Row) => {
+      for (const id of row.slots) {
         const item = this.slots.get(id);
         if (!item) continue;
         show(item.slot.host, undefined);
         pass.old.set(id, item);
       }
-    };
-    const retire = (row: Row) => {
-      release(row.slots);
       if (!pass.old.has(row.key)) {
         pass.old.set(row.key, { slot: row, portal: null });
       }
@@ -567,16 +564,11 @@ export class Renderer {
   }
   expandAtomic(selection: Span): Span {
     let { anchor, focus } = ordered(selection);
-    for (const fold of this.folds) {
-      if (
-        !fold.atomic ||
-        fold.range.focus.pos <= anchor.pos ||
-        fold.range.anchor.pos >= focus.pos
-      ) {
-        continue;
-      }
-      if (fold.range.anchor.pos < anchor.pos) ({ anchor } = fold.range);
-      if (fold.range.focus.pos > focus.pos) ({ focus } = fold.range);
+    for (const { atomic, range } of this.folds) {
+      const { anchor: from, focus: to } = range;
+      if (!atomic || to.pos <= anchor.pos || from.pos >= focus.pos) continue;
+      if (from.pos < anchor.pos) anchor = from;
+      if (to.pos > focus.pos) focus = to;
     }
     return { anchor, focus };
   }

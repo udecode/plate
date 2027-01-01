@@ -75,6 +75,9 @@ export function decodeHtmlEntities(raw: string): string {
     }
   );
 }
+/** Writes the characters that markup reads by their numbers. */
+export const escapeMarkup = (text: string): string =>
+  text.replace(/[&<>"]/g, (char) => `&#${char.charCodeAt(0)};`);
 const HTML_ESC: Readonly<Record<string, string>> = {
   '"': '&quot;',
   '&': '&amp;',

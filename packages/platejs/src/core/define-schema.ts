@@ -13,7 +13,9 @@ import {
   definePlugin,
   type PluginHandle,
 } from './plugin';
-import { chainAt, ends, point, sliceOf, span } from './read';
+import { isPlainObj } from './plugin-utils';
+import { chainAt, ends, entryAt, point, sliceOf, span } from './read';
+import { recall } from './recall';
 import {
   CONTENT,
   type EditorSchema,
@@ -27,7 +29,7 @@ import {
   schemaFacet,
   type SchemaInput,
 } from './schema';
-import type { Doc, EditorState, NodeJSON, Point, Rule, Step } from './types';
+import type { EditorState, NodeJSON, Point, Rule, Step } from './types';
 import { EMPTY } from './verbs';
 import { voidNodes } from './void-nodes';
 
@@ -40,7 +42,7 @@ function fits(value: unknown, spec: PropertySchema): boolean {
       : kind === 'enum'
         ? !!values?.includes(value as string)
         : kind === 'object'
-          ? typeof value === 'object' && value !== null && !Array.isArray(value)
+          ? isPlainObj(value)
           : typeof value === kind);
   return isKind && (!validate || validate(value));
 }
@@ -56,16 +58,12 @@ const required = new WeakMap<
 >();
 /** The properties that each element of a type needs. */
 function requiredOf(properties: EditorSchema['properties'], type: string) {
-  let byType = required.get(properties);
-  if (!byType) required.set(properties, (byType = new Map()));
-  let names = byType.get(type);
-  if (!names) {
-    names = [...properties].flatMap(([name, specs]) =>
+  const byType = recall(required, properties, () => new Map());
+  return recall(byType, type, () =>
+    [...properties].flatMap(([name, specs]) =>
       specFor(specs, type)?.required ? [name] : []
-    );
-    byType.set(type, names);
-  }
-  return names;
+    )
+  );
 }
 const invalidIn: EditorSchema['invalid'] = (
   { marks, properties },
@@ -92,12 +90,6 @@ const invalidIn: EditorSchema['invalid'] = (
     const value = node[name];
     return value === undefined ? spec?.required : !spec || !fits(value, spec);
   });
-};
-const nodeAt = (doc: Doc, { pos, root }: Point): NodeJSON | null => {
-  for (const [, at, node] of doc.nodes(span(pos, pos + 1, root))) {
-    if (at.pos === pos) return node;
-  }
-  return null;
 };
 /** Where an element that starts at a point is after a step, or null when it is gone. `back` undoes the step. */
 function follow(at: Point, step: Step, back?: Step): Point | null {
@@ -145,7 +137,7 @@ function hasInvalidWrite(
       );
   const isBadAt = (start: Point, i: number, props: readonly string[]) => {
     const at = placeOf(start, i);
-    const node = at && nodeAt(doc, at);
+    const node = at && entryAt(doc, at)?.[1];
     // Another type has other rules for all that the element has.
     const names = props.includes('type') ? undefined : props;
     return !!node && invalidIn(schema, node, names).length > 0;
@@ -169,7 +161,7 @@ function hasInvalidWrite(
       const halves = end ? chainAt(next, end).slice(-openEnd) : [];
       return opened(point(from, root), openEnd).some((start, level) => {
         const at = placeOf(start, i);
-        const [old, node] = [halves[level]?.node, at && nodeAt(doc, at)];
+        const [old, node] = [halves[level]?.node, at && entryAt(doc, at)?.[1]];
         const names = ['type', ...schema.properties.keys()].filter(
           (name) => old?.[name] !== node?.[name]
         );

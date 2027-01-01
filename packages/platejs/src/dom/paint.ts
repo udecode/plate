@@ -335,8 +335,14 @@ export function painterOf(
       if (css) dress(host, win, css);
       heard ??= watch();
       screen = clipOf(ancestors(host));
+      near = find(now);
+    } else {
+      stopAll(heard ?? []);
+      heard = undefined;
+      // Nobody hears of a new theme until something has a color again.
+      looks = new WeakMap();
+      near = [];
     }
-    near = now ? find(now) : [];
     const loose = near.filter(({ channel }) => !EXACT.test(channel));
     // An input method keeps the way that colors are painted. A user who set colors of their own gets them from the browser.
     if (!composing) {
@@ -361,13 +367,13 @@ export function painterOf(
         }
         register();
       }
+      if (!heard && !isPainting()) return;
       if (now.isLaidOut) update();
       else later();
     },
     update,
     clear() {
       page = undefined;
-      stopAll(heard ?? []);
       update();
     },
   };

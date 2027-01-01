@@ -420,7 +420,7 @@ Read plugin state and schema identity through `getPluginStore(editor, Plugin)`,
 
   Registers a typed decoration source from `build()`. Choose the narrowest lane:
 
-  - `block(node, view)`: Returns `BlockPart` (`DOMPart | HighlightPart`) for one block. Add `isPaint: true` when returning only `HighlightPart` items so off-screen blocks are skipped.
+  - `block(node, view)`: Returns `BlockPart` (`DOMPart | HighlightPart`) for one block. Add `isPaint: true` when returning only `HighlightPart` items so off-screen blocks are skipped. With `isPaint`, `isActive(editor)` returns whether `block` can return a highlight now.
   - `container: { types, decorate(node, view) }`: Returns child `BlockPart` arrays for container blocks where a line depends on earlier lines.
   - `nodes(state, view)`: Returns `[nodeKey, DOMPart]` pairs from the whole `EditorState` and `DecorationContext` (use `cutRange(state, range)` to split a `Span` per block).
   - `ranges(editor)`: Returns a `RangeLayer<HighlightLook>` for highlight ranges that track document edits.

@@ -516,12 +516,18 @@ export type DecorationSource =
         /** From a block alone. It runs again when the block changes, or when `observe` says so. */
         block?: (node: ElementNode, view: BlockView) => Iterable<BlockPart>;
         isPaint?: undefined;
+        isActive?: undefined;
       }>)
   | (Lanes &
       Readonly<{
         block: (node: ElementNode, view: BlockView) => Iterable<HighlightPart>;
         /** `block` returns only highlights, so it does not run for blocks away from the screen. */
         isPaint: true;
+        /**
+         * Whether `block` can return a highlight now. Without it, it always can. A view that has nothing to color does not
+         * measure the page, so `observe` has to call `refresh` when this changes.
+         */
+        isActive?: (editor: Editor) => boolean;
       }>);
 /** Something with a highlight at a place in the document. */
 export interface AnnotationHit {

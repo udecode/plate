@@ -74,7 +74,7 @@ export class Press {
         const { anchor, focus } = rangeOf(editor.selection) ?? {};
         const [a, b] =
           anchor && focus ? [anchor.pos, focus.pos].sort((p, q) => p - q) : [];
-        const down = own && view.fromDOM(...own, 1);
+        const down = this.#from(own);
         const at = down?.pos;
         // Selected text can be dragged away. The browser puts the caret there only when the button goes up again.
         const isHeld = clicks < 2 && !e.shiftKey && !!at && at > a && at < b;
@@ -120,6 +120,10 @@ export class Press {
   }
   get #isBeside() {
     return this.#paged.book.layout.isBeside;
+  }
+  /** The place in the text where something on the page is. */
+  #from(spot?: readonly [Node, number] | null) {
+    return spot ? this.#mounted.view.fromDOM(...spot, 1) : null;
   }
   /** The letters on both sides of a place. */
   #letters([node, offset]: readonly [Node, number]) {
@@ -261,8 +265,7 @@ export class Press {
     const text = lettersOf(state, node);
     if (clicks > 2) {
       // Three clicks select the block, so any line of the right one will do.
-      const own = placeAt(this.#mounted.host, x, y);
-      const native = own && view.fromDOM(...own, 1);
+      const native = this.#from(placeAt(this.#mounted.host, x, y));
       return native && textblockAt(state, native)?.key === key
         ? null
         : range(point(start, root), point(start + text.length, root, -1));
@@ -283,7 +286,7 @@ export class Press {
     const { x, y, clicks } = required(this.#now);
     const own = clicks < 2 ? placeAt(this.#mounted.host, x, y) : null;
     const at = own?.[0].parentElement?.closest('td,th')
-      ? this.#mounted.view.fromDOM(...own, 1)
+      ? this.#from(own)
       : null;
     return at && range(at);
   }
@@ -310,7 +313,7 @@ export class Press {
     const held = rangeOf(editor.selection);
     const native = ends(host);
     if (!held || !native || this.#isBeside) return null;
-    const [anchor, focus] = native.map((place) => view.fromDOM(...place, 1));
+    const [anchor, focus] = native.map((place) => this.#from(place));
     if (!anchor || !focus) return null;
     const isAnchor =
       focus.pos === held.focus.pos && anchor.pos !== held.anchor.pos;
@@ -360,13 +363,12 @@ export class Press {
     const now = this.#now;
     if (!now) return this.#touch === null ? null : this.#steady();
     if (now.isHeld) return null;
-    const { host, view } = this.#mounted;
-    const [anchor, focus] = ends(host) ?? [];
+    const [anchor, focus] = ends(this.#mounted.host) ?? [];
     const unit = this.#unit();
     const cell = unit ? null : this.#inCell();
     const to = unit ?? cell;
     const place = (spot?: readonly [Node, number]) => {
-      const at = spot && view.fromDOM(...spot, 1);
+      const at = this.#from(spot);
       return at ? range(at) : null;
     };
     const native = place(anchor);

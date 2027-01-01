@@ -503,8 +503,9 @@ export function switchLocal(
         }
       }
       const removed = new ByWriter(
-        on ? (target.lines[root]?.weave.parts ?? []) : [],
-        ({ gone }) => gone.includes(id)
+        ((on && target.lines[root]?.weave.parts) || []).filter(({ gone }) =>
+          gone.includes(id)
+        )
       );
       for (const { start, value: v } of line.weave.places()) {
         const enclosed = shells.some(

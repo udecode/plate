@@ -200,14 +200,12 @@ export class Breaks {
   }
   /** Space above a block, without what a boundary adds to it now. */
   #above(key: NodeKey) {
+    const { ruler } = this.#book;
     const el = this.#book.elementOf(key);
-    const prev = el?.previousElementSibling;
     if (!el) return 0;
+    const prev = el.previousElementSibling;
     const added = Number(el.dataset.pageSpace ?? 0);
-    if (prev) {
-      const { ruler } = this.#book;
-      return ruler.box(el).top - ruler.box(prev).bottom - added;
-    }
+    if (prev) return ruler.box(el).top - ruler.box(prev).bottom - added;
     const own = marginOf(el, 'Top');
     return Math.max(0, Math.floor(own * gridOf() + 0.1) / gridOf() - added);
   }

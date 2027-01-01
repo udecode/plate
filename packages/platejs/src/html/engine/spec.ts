@@ -10,6 +10,7 @@ export function isSafeObjectKey(key: string): boolean {
   return key !== '__proto__' && key !== 'constructor' && key !== 'prototype';
 }
 
+export const SIDES = ['top', 'right', 'bottom', 'left'] as const;
 export const VOID_TAGS: ReadonlySet<string> =
   /*#__PURE__*/
   words('area base br col embed hr img input link meta param source track wbr');

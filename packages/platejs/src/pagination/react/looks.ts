@@ -465,7 +465,7 @@ export class Looks {
     }
     starts.reverse();
     let shift = open.reduce((sum, { space }) => sum + space, 0);
-    const [first] = open.slice(-1);
+    const first = open.at(-1);
     if (first) {
       add(key, '', {
         'data-page-break': `${first.id}`,

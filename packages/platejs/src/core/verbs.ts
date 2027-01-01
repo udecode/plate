@@ -1,7 +1,6 @@
 import { batchOf, type Builder } from '../kernel/model/bulk';
 import { facet } from './facet';
 import { gridFacet } from './facets';
-import { sameJson } from './json';
 import {
   allowsMark,
   canMark,
@@ -143,9 +142,14 @@ function hollow(tx: Transaction): void {
 
 /** Makes the caret hold on to what is on its right, so that it moves along when something goes in before that. */
 function holdRight(tx: Transaction, pos: number, root: string | undefined) {
-  const range = span(pos, pos, root);
+  const { selection } = tx.state;
   // While somebody types, each letter leaves it that way for the next one.
-  if (!sameJson(tx.state.selection, { kind: 'text', range })) select(tx, range);
+  const isHeld =
+    selection?.kind === 'text' &&
+    [selection.range.anchor, selection.range.focus].every(
+      (at) => at.pos === pos && at.assoc === 1 && at.root === root
+    );
+  if (!isHeld) select(tx, span(pos, pos, root));
 }
 
 /** Types text in place of the selection or of a range. It takes on the marks around it. */

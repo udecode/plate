@@ -7,6 +7,7 @@ import {
   injectFacet,
 } from '../core/facets';
 import { plainText, point, span } from '../core/read';
+import { firstNot } from '../core/search';
 import { selectionRoot } from '../core/tree-selection';
 import type { Doc, ElementNode, NodeJSON, NodeKey, Point } from '../core/types';
 import { select } from '../core/verbs';
@@ -18,16 +19,8 @@ const ITEM = { feed: 'article', list: 'listitem' } as const;
 type Attrs = Readonly<Record<string, string>>;
 
 /** How many top blocks a document has. */
-export function countOf(doc: Doc, root?: string) {
-  let low = 0;
-  let high = doc.size(root);
-  while (low < high) {
-    const mid = (low + high) >> 1;
-    if (doc.point([mid], 0, root)) low = mid + 1;
-    else high = mid;
-  }
-  return low;
-}
+export const countOf = (doc: Doc, root?: string) =>
+  firstNot(doc.size(root), (i) => !!doc.point([i], 0, root));
 /**
  * Says of each block which one of how many it is, for a view with this `role`. Only a feed and a list have numbered
  * items. In a text box, which is what a view is without a role, the numbers would be wrong. A heading is drawn inside of

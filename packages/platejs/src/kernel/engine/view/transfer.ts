@@ -211,8 +211,7 @@ export class Transfers {
       const nodes = !isDrag && isAllowed && this.#whole();
       if (!nodes) return;
       this.publish(e, data, op, transfer.encode(nodes, op), () => {
-        if (op !== 'cut' || !this.#allowsAll(spots, op)) return;
-        v.enter(DEL);
+        if (op === 'cut' && this.#allowsAll(spots, op)) v.enter(DEL);
       });
       return;
     }
@@ -257,11 +256,8 @@ export class Transfers {
         v.session.epoch === epoch &&
         (op !== 'cut' || revision === v.state.version);
       encoded.finish(success);
-      if (!success) {
-        if (op === 'drag' && data && e.eventPhase) claim(e);
-        return;
-      }
-      complete();
+      if (success) complete();
+      else if (op === 'drag' && data && e.eventPhase) claim(e);
     };
     this.#pending.set(end, op);
     if (!data || !encoded.data.size) {
@@ -389,9 +385,7 @@ export class Transfers {
     let result: ReturnType<typeof transfer.decode>;
     try {
       for (const type of data.types) {
-        if (type !== 'Files' && !mime.has(type)) {
-          mime.set(type, data.getData(type));
-        }
+        if (type !== 'Files') mime.set(type, data.getData(type));
       }
       result = transfer.decode(mime, [...(data.files ?? [])], anchor);
     } catch {

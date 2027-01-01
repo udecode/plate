@@ -1,7 +1,6 @@
 import {
   blockOf,
   contributionFacet,
-  defineInputRule,
   definePlugin,
   Delete,
   domElementSpecFacet,
@@ -11,7 +10,6 @@ import {
   getPluginStore,
   type InputRule,
   InsertBreak,
-  isCollapsed,
   type Json,
   type NodeJSON,
   type NodeKey,
@@ -21,7 +19,6 @@ import {
   pluginOptions,
   pluginStoreFacet,
   provide,
-  rangeOf,
   selectionOf,
   setBlock,
   setProps,
@@ -29,6 +26,8 @@ import {
   textOf,
   type Transaction,
 } from '../../core';
+import { configuredRules } from '../../core/input-rules';
+import { blockStartingAtCaret } from '../../core/read';
 import {
   type BlockUpsertOptions,
   runBlockUpdate,
@@ -271,9 +270,7 @@ export const HeadingPlugin =
           pluginKey: 'heading',
           value: true,
         }),
-        ...(options.inputRules ?? []).flatMap((rule) =>
-          defineInputRule({ ...rule, pluginKey: rule.pluginKey ?? 'heading' })
-        ),
+        ...configuredRules('heading', options.inputRules),
         provide(
           domElementSpecFacet,
           {
@@ -309,12 +306,8 @@ export const HeadingPlugin =
           return result;
         }),
         override(Delete, ({ input, next, tx }) => {
-          if (!input.backward) return next();
-          const range = rangeOf(tx.state.selection);
-          if (!range || !isCollapsed(range)) return next();
-          const block = blockOf(tx);
+          const block = input.backward && blockStartingAtCaret(tx);
           if (!block || block.node.type !== nodeType) return next();
-          if (range.focus.pos !== block.start) return next();
           setProps(tx, block.key, { level: null, type: 'paragraph' });
           return true;
         }),

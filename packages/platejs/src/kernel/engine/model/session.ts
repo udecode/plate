@@ -32,6 +32,7 @@ import {
   mappedToMapping,
   piecesToSlice,
   openDocument,
+  point as pointIn,
   projectRoot,
   type Lowered,
   type Writer,
@@ -281,11 +282,7 @@ function repairSteps({ root, edits, was, now }: Repaired) {
     Tree,
     Tree,
   ];
-  const at = (pos: number): Point => ({
-    pos,
-    assoc: 1,
-    ...(root !== MAIN && { root }),
-  });
+  const at = (pos: number) => pointIn(root, pos);
   const replace = (from: number, to: number, insert: readonly Piece[]) => ({
     edit: {
       kind: 'replace',

@@ -144,25 +144,30 @@ function lanesOf(
   let { state } = editor;
   let placed: ReadonlyArray<SelectionLook & Readonly<{ source: string }>> =
     NONE;
-  let isPainting = sources.some(({ isPaint }) => isPaint);
+  /** Whether a source that does not only paint gave a highlight. */
+  let isLit = false;
   const isBuilding = sources.some(
     ({ block, container, isPaint }) => container || (block && !isPaint)
   );
   const isBlock = (node: NodeJSON) => !!node.children && !isInline(state, node);
   const view = (): BlockView => ({ id: idOf(scope), readOnly: readOnly() });
-  const told = (source: string, parts: Iterable<BlockPart> = NONE) =>
+  const told = (
+    source: string,
+    parts: Iterable<BlockPart> = NONE,
+    isPaint = false
+  ) =>
     [...parts].map((part): Said => {
       if (part.kind !== 'highlight') return part;
-      isPainting = true;
+      isLit ||= !isPaint;
       return { ...part, source };
     });
   const ask = (source: DecorationSource, node: NodeJSON) => {
-    const { block, pluginKey } = source;
+    const { block, isPaint, pluginKey } = source;
     if (!block) return NONE;
     return recall(
       recall(asked, node, () => new Map()),
       source,
-      () => told(pluginKey, block(node as ElementNode, view()))
+      () => told(pluginKey, block(node as ElementNode, view()), isPaint)
     );
   };
   const heldIn = (node: NodeJSON, up: NodeJSON | undefined) => {
@@ -233,9 +238,12 @@ function lanesOf(
     /** Whether there can be a highlight, so that a view has to know what is near the screen. */
     get isPainting() {
       return (
-        isPainting ||
+        isLit ||
         placed.length > 0 ||
-        layers.some(([, layer]) => layer.size > 0)
+        layers.some(([, layer]) => layer.size > 0) ||
+        sources.some(
+          ({ isActive, isPaint }) => isPaint && (isActive?.(editor) ?? true)
+        )
       );
     },
     /**

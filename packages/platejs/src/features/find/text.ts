@@ -1,16 +1,17 @@
-const isCasedChar = (ch: string) => ch.toUpperCase() !== ch.toLowerCase();
-
-const transformFirstCased = (text: string, mode: 'lower' | 'upper'): string => {
-  const chars = Array.from(text);
-  for (let i = 0; i < chars.length; i += 1) {
-    if (isCasedChar(chars[i])) {
-      chars[i] =
-        mode === 'upper' ? chars[i].toUpperCase() : chars[i].toLowerCase();
-      return chars.join('');
-    }
-  }
-  return text;
-};
+const isCased = (ch: string) => ch.toUpperCase() !== ch.toLowerCase();
+const isUpper = (ch: string) => ch === ch.toUpperCase();
+const isLower = (ch: string) => ch === ch.toLowerCase();
+const casedIn = (text: string) => Array.from(text).filter(isCased);
+function withFirst(text: string, change: (ch: string) => string): string {
+  const all = Array.from(text);
+  const at = all.findIndex(isCased);
+  return all.map((ch, i) => (i === at ? change(ch) : ch)).join('');
+}
+const capitalize = (text: string) => withFirst(text, (ch) => ch.toUpperCase());
+function isCapitalized(word: string): boolean {
+  const [first, ...rest] = casedIn(word);
+  return !!first && isUpper(first) && rest.every(isLower);
+}
 
 /**
  * Applies locale-insensitive capitalization matching from `matchedText` onto
@@ -21,436 +22,152 @@ export function applyPreserveCase(
   matchedText: string,
   replacement: string
 ): string {
-  if (!matchedText || !replacement) return replacement;
-  let casedCount = 0;
-  let upperCount = 0;
-  let lowerCount = 0;
-  let firstCasedUpper = false;
-
-  for (const ch of matchedText) {
-    if (!isCasedChar(ch)) continue;
-    if (casedCount === 0) firstCasedUpper = ch !== ch.toLowerCase();
-    casedCount += 1;
-    if (ch === ch.toUpperCase()) upperCount += 1;
-    if (ch === ch.toLowerCase()) lowerCount += 1;
-  }
-
-  if (casedCount === 0) return replacement;
-  if (casedCount >= 2 && upperCount === casedCount) {
-    return replacement.toUpperCase();
-  }
-  if (lowerCount === casedCount) {
-    return replacement.toLowerCase();
-  }
+  const cased = casedIn(matchedText);
+  if (!cased.length) return replacement;
+  const upper = cased.filter(isUpper).length;
+  if (upper > 1 && upper === cased.length) return replacement.toUpperCase();
+  const lower = replacement.toLowerCase();
+  if (cased.every(isLower)) return lower;
   const words = matchedText.split(/\s+/).filter(Boolean);
-  if (
-    words.length >= 2 &&
-    words.every((w) => {
-      let seen = false;
-      for (const ch of w) {
-        if (!isCasedChar(ch)) continue;
-        if (!seen) {
-          seen = true;
-          if (ch !== ch.toUpperCase()) return false;
-        } else if (ch !== ch.toLowerCase()) {
-          return false;
-        }
-      }
-      return seen;
-    })
-  ) {
-    return replacement.replace(/\S+/g, (word) =>
-      transformFirstCased(word.toLowerCase(), 'upper')
-    );
+  if (words.length > 1 && words.every(isCapitalized)) {
+    return lower.replaceAll(/\S+/g, capitalize);
   }
-  if (firstCasedUpper && upperCount === 1) {
-    return transformFirstCased(replacement.toLowerCase(), 'upper');
+  if (isLower(cased[0])) {
+    return withFirst(replacement, (ch) => ch.toLowerCase());
   }
-  if (firstCasedUpper) {
-    return transformFirstCased(replacement, 'upper');
-  }
-  return transformFirstCased(replacement, 'lower');
+  return capitalize(upper === 1 ? lower : replacement);
 }
 
-function expandCaptureTemplate(
-  template: string,
-  matchedText: string,
-  groups?: ReadonlyArray<string | undefined>,
-  namedGroups?: Readonly<Record<string, string | undefined>>
-): { readonly hasDynamicCapture: boolean; readonly text: string } {
-  let hasDynamicCapture = false;
-  let out = '';
-  let i = 0;
-  while (i < template.length) {
-    const ch = template[i];
-    if (ch !== '$' || i + 1 >= template.length) {
-      out += ch;
-      i += 1;
-      continue;
-    }
-    const next = template[i + 1];
-    if (next === '$') {
-      out += '$';
-      i += 2;
-      continue;
-    }
-    if (next === '&') {
-      hasDynamicCapture = true;
-      out += matchedText;
-      i += 2;
-      continue;
-    }
-    if (next === '<') {
-      const close = template.indexOf('>', i + 2);
-      if (close !== -1) {
-        const name = template.slice(i + 2, close);
-        if (namedGroups) {
-          hasDynamicCapture = true;
-          out += namedGroups[name] ?? '';
-          i = close + 1;
-          continue;
-        }
-      }
-    }
-    if (next >= '0' && next <= '9') {
-      const digits = next;
-      if (
-        i + 2 < template.length &&
-        template[i + 2] >= '0' &&
-        template[i + 2] <= '9'
-      ) {
-        const twoDigit = Number.parseInt(template.slice(i + 1, i + 3), 10);
-        if (groups && twoDigit >= 1 && twoDigit <= groups.length) {
-          hasDynamicCapture = true;
-          out += groups[twoDigit - 1] ?? '';
-          i += 3;
-          continue;
-        }
-      }
-      const oneDigit = Number.parseInt(digits, 10);
-      if (groups && oneDigit >= 1 && oneDigit <= groups.length) {
-        hasDynamicCapture = true;
-        out += groups[oneDigit - 1] ?? '';
-        i += 2;
-        continue;
-      }
-    }
-    out += ch;
-    i += 1;
-  }
-  return { hasDynamicCapture, text: out };
-}
-
+type Match = Readonly<{
+  groups?: ReadonlyArray<string | undefined>;
+  namedGroups?: Readonly<Record<string, string | undefined>>;
+  text: string;
+}>;
 /** Expands regex capture references and/or preserves match casing on a replacement string. */
 export function expandSearchReplacement(
-  match: Readonly<{
-    groups?: ReadonlyArray<string | undefined>;
-    namedGroups?: Readonly<Record<string, string | undefined>>;
-    text: string;
-  }>,
+  { groups = [], namedGroups, text }: Match,
   replacement: string,
-  options?: Readonly<{
+  options: Readonly<{
     expandCaptures?: boolean;
     preserveCase?: boolean;
     regexp?: boolean;
-  }>
+  }> = {}
 ): string {
-  const preserveCase = Boolean(options?.preserveCase);
-  if (options?.expandCaptures && options.regexp) {
-    const expanded = expandCaptureTemplate(
-      replacement,
-      match.text,
-      match.groups,
-      match.namedGroups
+  let hasCapture = false;
+  const use = (value: string | undefined) => {
+    hasCapture = true;
+    return value ?? '';
+  };
+  const has = (digits: string) => +digits > 0 && +digits <= groups.length;
+  const expand = (template: string): string =>
+    template.replaceAll(
+      /\$(?:([$&])|<([^>]*)>|(\d)(\d?))/g,
+      (all, sign?: string, name?: string, one = '', two = '') => {
+        if (sign) return sign === '$' ? sign : use(text);
+        if (name !== undefined && namedGroups) return use(namedGroups[name]);
+        if (has(one + two)) return use(groups[+(one + two) - 1]);
+        if (has(one)) return use(groups[+one - 1]) + two;
+        // It names no group, and what comes after the sign still can.
+        return `$${expand(all.slice(1))}`;
+      }
     );
-    return preserveCase && !expanded.hasDynamicCapture
-      ? applyPreserveCase(match.text, expanded.text)
-      : expanded.text;
-  }
-  return preserveCase
-    ? applyPreserveCase(match.text, replacement)
-    : replacement;
+  const result =
+    options.expandCaptures && options.regexp
+      ? expand(replacement)
+      : replacement;
+  return options.preserveCase && !hasCapture
+    ? applyPreserveCase(text, result)
+    : result;
 }
 
 const MAX_REGEX_PATTERN_LENGTH = 256;
 const MAX_REGEX_GROUP_DEPTH = 10;
 const MAX_REGEX_QUANTIFIER_BOUND = 100;
-
-interface RegexQuantifierInfo {
-  readonly endIndex: number;
-  readonly repeating: boolean;
-  readonly unbounded: boolean;
-}
-
-function parseRegexQuantifierAt(
-  pattern: string,
-  index: number
-): RegexQuantifierInfo | null {
-  const ch = pattern[index];
-  if (ch === '+' || ch === '*') {
-    const endIndex = pattern[index + 1] === '?' ? index + 2 : index + 1;
-    return { endIndex, repeating: true, unbounded: true };
-  }
-  if (ch === '?') {
-    const endIndex = pattern[index + 1] === '?' ? index + 2 : index + 1;
-    return { endIndex, repeating: false, unbounded: false };
-  }
-  if (ch === '{') {
-    const close = pattern.indexOf('}', index + 1);
-    if (close === -1) return null;
-    const body = pattern.slice(index + 1, close);
-    const m = /^(\d+)(?:,(\d*))?$/.exec(body);
-    if (!m) return null;
-    const min = Number.parseInt(m[1], 10);
-    const hasComma = m[2] !== undefined;
-    const unbounded = hasComma && m[2].length === 0;
-    const max = unbounded
-      ? Number.POSITIVE_INFINITY
-      : hasComma
-        ? Number.parseInt(m[2], 10)
-        : min;
-    if (
-      min > MAX_REGEX_QUANTIFIER_BOUND ||
-      (!unbounded && max > MAX_REGEX_QUANTIFIER_BOUND)
-    ) {
-      throw new RangeError(
-        `Unsafe search regex pattern: quantifier bound exceeds ${MAX_REGEX_QUANTIFIER_BOUND}.`
-      );
-    }
-    const endIndex = pattern[close + 1] === '?' ? close + 2 : close + 1;
-    return {
-      endIndex,
-      repeating: unbounded || max >= 2,
-      unbounded,
-    };
-  }
-  return null;
+/** An escape, a class, the start of a group, or one letter. */
+const ATOM = /\\[^]|\[(?:\\[^]|[^\]\\])*\]?|\((?:\?(?::|<?[=!]))?|[^\\]/y;
+const QUANTIFIER = /(?:[*+?]|\{(\d+)(?:,(\d*))?\})\??/y;
+const unsafe = (why: string, Kind = Error) =>
+  new Kind(`Unsafe search regex pattern: ${why}`);
+interface Group {
+  readonly depth: number;
+  readonly up?: Group;
+  hasAlternation?: boolean;
+  hasLookaround?: boolean;
+  hasRepeat?: boolean;
 }
 
 /**
- * Static ReDoS guard rejecting overly long patterns, backreferences, nested quantifiers
- * (`(a+)+`, `(.*)*`), quantified alternations (`(a|aa)+`), quantified lookarounds, and
- * adjacent unbounded wildcard quantifiers (`.*.*`).
+ * Checks a search expression before compiling it for an editor text run. It rejects overly long patterns, backreferences,
+ * nested quantifiers (`(a+)+`, `(.*)*`), quantified alternations (`(a|aa)+`), quantified lookarounds, and adjacent
+ * unbounded wildcard quantifiers (`.*.*`).
  */
-/** Checks a search expression before compiling it for an editor text run. */
 export function assertSafeSearchRegex(pattern: string): void {
-  if (pattern.length > MAX_REGEX_PATTERN_LENGTH) {
-    throw new RangeError(
-      `Unsafe search regex pattern: length (${pattern.length}) exceeds ${MAX_REGEX_PATTERN_LENGTH}.`
+  const { length } = pattern;
+  if (length > MAX_REGEX_PATTERN_LENGTH) {
+    throw unsafe(
+      `length (${length}) exceeds ${MAX_REGEX_PATTERN_LENGTH}.`,
+      RangeError
     );
   }
-
-  interface GroupFrame {
-    hasAlternation: boolean;
-    hasLookaround: boolean;
-    hasRepeatingQuantifier: boolean;
-    isLookaround: boolean;
-  }
-
-  const stack: GroupFrame[] = [
-    {
-      hasAlternation: false,
-      hasLookaround: false,
-      hasRepeatingQuantifier: false,
-      isLookaround: false,
-    },
-  ];
-  let inCharClass = false;
-  let prevWasUnboundedWildcard = false;
-  const n = pattern.length;
-  let i = 0;
-
-  while (i < n) {
-    const ch = pattern[i];
-
-    if (ch === '\\') {
-      if (i + 1 >= n) break;
-      const next = pattern[i + 1];
-      if (!inCharClass && next >= '1' && next <= '9') {
-        throw new Error(
-          'Unsafe search regex pattern: backreferences are not permitted.'
-        );
+  let group: Group = { depth: 0 };
+  let wasWild = false;
+  let at = 0;
+  const read = (part: RegExp) => {
+    part.lastIndex = at;
+    const found = part.exec(pattern);
+    at += found?.[0].length ?? 0;
+    return found ?? [];
+  };
+  for (let [atom] = read(ATOM); atom; [atom] = read(ATOM)) {
+    const { depth, up } = group;
+    const isStart = atom.startsWith('(');
+    if (isStart && depth === MAX_REGEX_GROUP_DEPTH) {
+      throw unsafe(
+        `group nesting exceeds ${MAX_REGEX_GROUP_DEPTH}.`,
+        RangeError
+      );
+    }
+    if (isStart || atom === '|') {
+      if (!isStart) group.hasAlternation = true;
+      else {
+        const hasLookaround = /[!=]/.test(atom);
+        group = { depth: depth + 1, hasLookaround, up: group };
       }
-      if (!inCharClass && next === 'k' && pattern[i + 2] === '<') {
-        throw new Error(
-          'Unsafe search regex pattern: named backreferences are not permitted.'
-        );
-      }
-      i += 2;
-      if (!inCharClass) {
-        const q = parseRegexQuantifierAt(pattern, i);
-        if (q) {
-          const topFrame = stack.at(-1);
-          if (q.repeating && topFrame) {
-            topFrame.hasRepeatingQuantifier = true;
-          }
-          const isWildcardEscape =
-            next === 's' ||
-            next === 'S' ||
-            next === 'w' ||
-            next === 'W' ||
-            next === 'd' ||
-            next === 'D';
-          if (isWildcardEscape && q.unbounded) {
-            if (prevWasUnboundedWildcard) {
-              throw new Error(
-                'Unsafe search regex pattern: adjacent unbounded wildcard quantifiers.'
-              );
-            }
-            prevWasUnboundedWildcard = true;
-          } else {
-            prevWasUnboundedWildcard = false;
-          }
-          i = q.endIndex;
-        } else {
-          prevWasUnboundedWildcard = false;
-        }
-      }
+      wasWild = false;
       continue;
     }
-
-    if (inCharClass) {
-      if (ch === ']') {
-        inCharClass = false;
-        i += 1;
-        const q = parseRegexQuantifierAt(pattern, i);
-        if (q) {
-          const topFrame = stack.at(-1);
-          if (q.repeating && topFrame) {
-            topFrame.hasRepeatingQuantifier = true;
-          }
-          prevWasUnboundedWildcard = false;
-          i = q.endIndex;
-        } else {
-          prevWasUnboundedWildcard = false;
-        }
-        continue;
-      }
-      i += 1;
-      continue;
+    if (/^\\[1-9]/.test(atom)) {
+      throw unsafe('backreferences are not permitted.');
     }
-
-    if (ch === '[') {
-      inCharClass = true;
-      prevWasUnboundedWildcard = false;
-      i += 1;
-      continue;
+    if (atom === String.raw`\k` && pattern[at] === '<') {
+      throw unsafe('named backreferences are not permitted.');
     }
-
-    if (ch === '(') {
-      if (stack.length > MAX_REGEX_GROUP_DEPTH) {
-        throw new RangeError(
-          `Unsafe search regex pattern: group nesting exceeds ${MAX_REGEX_GROUP_DEPTH}.`
-        );
-      }
-      const isLookaround =
-        pattern.startsWith('(?=', i) ||
-        pattern.startsWith('(?!', i) ||
-        pattern.startsWith('(?<=', i) ||
-        pattern.startsWith('(?<!', i);
-      stack.push({
-        hasAlternation: false,
-        hasLookaround: isLookaround,
-        hasRepeatingQuantifier: false,
-        isLookaround,
-      });
-      prevWasUnboundedWildcard = false;
-      if (pattern.startsWith('(?<=', i) || pattern.startsWith('(?<!', i)) {
-        i += 4;
-      } else if (
-        pattern.startsWith('(?:', i) ||
-        pattern.startsWith('(?=', i) ||
-        pattern.startsWith('(?!', i)
-      ) {
-        i += 3;
-      } else {
-        i += 1;
-      }
-      continue;
+    const closed = atom === ')' ? group : undefined;
+    if (closed && !up) continue;
+    const [sign = '', min = '1', max = min] = read(QUANTIFIER);
+    const isOpen = /^[*+]/.test(sign) || !max;
+    if (Math.max(+min, +max) > MAX_REGEX_QUANTIFIER_BOUND) {
+      throw unsafe(
+        `quantifier bound exceeds ${MAX_REGEX_QUANTIFIER_BOUND}.`,
+        RangeError
+      );
     }
-
-    if (ch === ')') {
-      if (stack.length <= 1) {
-        i += 1;
-        continue;
-      }
-      const closed = stack.pop();
-      const parent = stack.at(-1);
-      if (!closed || !parent) {
-        i += 1;
-        continue;
-      }
-      i += 1;
-      const q = parseRegexQuantifierAt(pattern, i);
-      if (q) {
-        if (q.repeating) {
-          if (closed.hasRepeatingQuantifier) {
-            throw new Error(
-              'Unsafe search regex pattern: nested quantifiers are not permitted.'
-            );
-          }
-          if (closed.hasAlternation) {
-            throw new Error(
-              'Unsafe search regex pattern: quantified alternation is not permitted.'
-            );
-          }
-          if (closed.hasLookaround || closed.isLookaround) {
-            throw new Error(
-              'Unsafe search regex pattern: quantified lookaround is not permitted.'
-            );
-          }
-          parent.hasRepeatingQuantifier = true;
-        }
-        i = q.endIndex;
-      }
-      if (closed.hasRepeatingQuantifier) parent.hasRepeatingQuantifier = true;
-      if (closed.hasLookaround) parent.hasLookaround = true;
-      prevWasUnboundedWildcard = false;
-      continue;
+    const isWild = isOpen && /^(?:\.|\\[dsw])$/i.test(atom);
+    if (isWild && wasWild) {
+      throw unsafe('adjacent unbounded wildcard quantifiers.');
     }
-
-    if (ch === '|') {
-      const topFrame = stack.at(-1);
-      if (topFrame) topFrame.hasAlternation = true;
-      prevWasUnboundedWildcard = false;
-      i += 1;
-      continue;
+    wasWild = isWild;
+    const isRepeat = isOpen || +max > 1;
+    if (closed && up) {
+      const why =
+        (closed.hasRepeat && 'nested quantifiers are') ||
+        (closed.hasAlternation && 'quantified alternation is') ||
+        (closed.hasLookaround && 'quantified lookaround is');
+      if (isRepeat && why) throw unsafe(`${why} not permitted.`);
+      group = up;
+      group.hasRepeat ||= closed.hasRepeat;
+      group.hasLookaround ||= closed.hasLookaround;
     }
-
-    if (ch === '.') {
-      i += 1;
-      const q = parseRegexQuantifierAt(pattern, i);
-      if (q) {
-        const topFrame = stack.at(-1);
-        if (q.repeating && topFrame) {
-          topFrame.hasRepeatingQuantifier = true;
-        }
-        if (q.unbounded) {
-          if (prevWasUnboundedWildcard) {
-            throw new Error(
-              'Unsafe search regex pattern: adjacent unbounded wildcard quantifiers.'
-            );
-          }
-          prevWasUnboundedWildcard = true;
-        } else {
-          prevWasUnboundedWildcard = false;
-        }
-        i = q.endIndex;
-      } else {
-        prevWasUnboundedWildcard = false;
-      }
-      continue;
-    }
-
-    i += 1;
-    const q = parseRegexQuantifierAt(pattern, i);
-    if (q) {
-      const topFrame = stack.at(-1);
-      if (q.repeating && topFrame) {
-        topFrame.hasRepeatingQuantifier = true;
-      }
-      i = q.endIndex;
-    }
-    prevWasUnboundedWildcard = false;
+    group.hasRepeat ||= isRepeat;
   }
 }

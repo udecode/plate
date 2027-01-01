@@ -33,6 +33,7 @@ import {
   textOf,
   type Transaction,
 } from '../../core';
+import { blockStartingAtCaret } from '../../core/read';
 import { escapeHtmlAttr } from '../../core/render-values';
 import { ParagraphPlugin } from '../basic';
 
@@ -661,12 +662,9 @@ export const ColumnGroupPlugin =
         });
       }),
       override(Delete, ({ input, next, tx }) => {
-        if (!input.backward) return next();
-        const range = rangeOf(tx.state.selection);
-        if (!range || !isCollapsed(range)) return next();
-        const block = blockOf(tx, range.focus);
-        if (!block || range.focus.pos !== block.start) return next();
-        const col = findAbove(tx, 'column', range.focus);
+        const block = input.backward && blockStartingAtCaret(tx);
+        if (!block) return next();
+        const col = findAbove(tx, 'column');
         if (
           !col ||
           col.node.children.length !== 1 ||

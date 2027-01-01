@@ -125,20 +125,11 @@ const running: readonly Plugin[] = [
   provide(lifecycleFacet, {
     key: 'core-input-rules',
     onCommit({ editor, receipt }) {
-      const { effects } = receipt.change;
-      let input: string | undefined;
-      for (let i = effects.length - 1; i >= 0; i -= 1) {
-        if (
-          effects[i]?.key === INPUT_RULE_TEXT_EFFECT &&
-          typeof effects[i]?.value === 'string'
-        ) {
-          input = effects[i].value as string;
-          break;
-        }
-      }
-      if (!input) return;
+      const input = receipt.change.effects.findLast(
+        ({ key }) => key === INPUT_RULE_TEXT_EFFECT
+      )?.value;
       const range = rangeOf(editor.selection);
-      if (!range) return;
+      if (typeof input !== 'string' || !range) return;
       const { to: pos, root } = ends(range);
       const typed = span(Math.max(0, pos - input.length), pos, root);
       if (textOf(editor, typed) === input) applyInputRules(editor);
@@ -157,6 +148,14 @@ export const defineInputRule = (rule: InputRule): readonly Plugin[] => [
   provide(inputRuleFacet, rule),
   running,
 ];
+/** Registers the rules a plugin was configured with, under its key. */
+export const configuredRules = (
+  pluginKey: string,
+  rules: readonly InputRule[] = []
+): readonly Plugin[] =>
+  rules.flatMap((rule) =>
+    defineInputRule({ ...rule, pluginKey: rule.pluginKey ?? pluginKey })
+  );
 function isVetoed(state: EditorState, range: Span): boolean {
   const vetoes = facet(state, inputRuleVetoFacet);
   if (!vetoes.length) return false;

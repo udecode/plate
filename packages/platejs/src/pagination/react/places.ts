@@ -65,12 +65,12 @@ export class Places {
    * where the flow has it.
    */
   textAt(x: number, y: number) {
-    const { layout, rows, pages, mounted, ruler } = this.#book;
+    const { layout, rows, pages, ruler } = this.#book;
+    if (!pages.length) return null;
     const { zoom } = this;
     const { left } = ruler;
-    const { top } = mounted.host.getBoundingClientRect();
-    if (!pages.length) return null;
-    const height = (y - top) / zoom + layout.sheetOf().margin.top;
+    const { top } = this.onScreen({ left: 0, top: 0, width: 0, height: 0 });
+    const height = (y - top) / zoom;
     const [low, high] = layout.sheetsIn(height, height);
     // The space between two sheets belongs to the nearer one.
     const near = layout.sheets.slice(Math.max(0, low - 2), high + 3);

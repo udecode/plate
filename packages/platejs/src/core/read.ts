@@ -118,6 +118,16 @@ export const byId = (
 /** The element of a key with its place. */
 export const elementOf = (reader: Reader, key: NodeKey): Block | null =>
   elementAt(stateOf(reader), key);
+/** The key and the node that start at a point. */
+export function entryAt(
+  doc: Doc,
+  { pos, root }: Point
+): readonly [NodeKey, NodeJSON] | undefined {
+  for (const [key, at, node] of doc.nodes(span(pos, pos + 1, root))) {
+    if (at.pos === pos) return [key, node];
+  }
+  return undefined;
+}
 /** The elements around a point, the outermost first. */
 export function chainAt(reader: Reader, at: Point): readonly Block[] {
   const state = stateOf(reader);
@@ -172,6 +182,13 @@ export function blockOf(reader: Reader, at?: Point | NodeKey): Block | null {
   if (range) return textblockAt(state, range.focus);
   const [key] = selection?.kind === 'node' ? selection.keys : [];
   return key ? blockOf(state, key) : null;
+}
+/** The block whose start the caret is at, where a backward delete leaves the block instead of taking a letter. */
+export function blockStartingAtCaret(reader: Reader): Block | null {
+  const range = rangeOf(selectionOf(reader));
+  if (!range || !isCollapsed(range)) return null;
+  const block = blockOf(reader, range.focus);
+  return block && range.focus.pos === block.start ? block : null;
 }
 /** Reads the blocks of text that a range touches one by one, so whoever stops early leaves the rest unread. */
 function* walkBlocks(
@@ -307,19 +324,12 @@ export function textOf(reader: Reader, target?: NodeKey | Span): string {
   const state = stateOf(reader);
   if (target && typeof target === 'object') {
     const { from, to } = ends(target);
-    let text = '';
-    let end: number | null = null;
-    for (const block of textblocksIn(state, target)) {
-      if (end !== null) text += '\n';
-      ({ end } = block);
-      const range = span(
-        Math.max(from, block.start),
-        Math.min(to, block.end),
-        block.root
-      );
-      for (const run of runsIn(state.doc, range)) text += run.text;
-    }
-    return text;
+    return textblocksIn(state, target)
+      .map(({ end, root, start }) => {
+        const range = span(Math.max(from, start), Math.min(to, end), root);
+        return [...runsIn(state.doc, range)].map(({ text }) => text).join('');
+      })
+      .join('\n');
   }
   const node = target ? nodeOf(state, target) : blockOf(state)?.node;
   return node ? plainText(state, node) : '';

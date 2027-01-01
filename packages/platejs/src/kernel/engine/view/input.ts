@@ -203,7 +203,19 @@ export class Input {
         view.decorate();
       } else {
         input.drain();
-        input.#correct(data);
+        // Chromium counts from the text before the composition, so its caret can miss the end.
+        const sel = selection(host);
+        const [node, offset = 0] = input.#start ?? [];
+        if (!input.composing || !data || !sel?.isCollapsed) return;
+        const end = offset + data.length;
+        if (
+          node &&
+          sel.focusNode === node &&
+          sel.focusOffset !== end &&
+          node.nodeValue?.startsWith(data, offset)
+        ) {
+          writeSelection(host, [node, end]);
+        }
       }
     },
     pointerdown: pointed,
@@ -211,22 +223,6 @@ export class Input {
     pointerup: pointed,
     pointercancel: pointed,
   };
-  /** Chromium counts from the text before the composition, so its caret can miss the end. */
-  #correct(data: string | null | undefined) {
-    const { host } = this.#view;
-    const sel = selection(host);
-    const [node, offset = 0] = this.#start ?? [];
-    if (!this.composing || !data || !sel?.isCollapsed) return;
-    const end = offset + data.length;
-    if (
-      node &&
-      sel.focusNode === node &&
-      sel.focusOffset !== end &&
-      node.nodeValue?.startsWith(data, offset)
-    ) {
-      writeSelection(host, [node, end]);
-    }
-  }
   boundary() {
     serial += 1;
     this.#history = `view-${serial}`;

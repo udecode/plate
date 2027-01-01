@@ -1,5 +1,4 @@
 import {
-  defineInputRule,
   definePlugin,
   domLeafSpecFacet,
   draw,
@@ -10,6 +9,7 @@ import {
   provide,
   type Transaction,
 } from '../../core';
+import { configuredRules } from '../../core/input-rules';
 import { isSafeStyleValue } from '../../interchange/css-safety';
 import { resolveEditorFromTarget } from '../basic/block-utils';
 import {
@@ -215,9 +215,7 @@ export const KbdPlugin =
         renderer: (value) => (value ? draw({ tag: 'kbd' }) : null),
         type: 'kbd',
       }),
-      ...(options.inputRules ?? []).flatMap((rule) =>
-        defineInputRule({ ...rule, pluginKey: rule.pluginKey ?? 'kbd' })
-      ),
+      ...configuredRules('kbd', options.inputRules),
     ],
     key: 'kbd',
     options: {},
@@ -251,9 +249,7 @@ export const ScriptPlugin =
         renderer: (value) => (value ? draw({ tag: 'sup' }) : null),
         type: 'superscript',
       }),
-      ...(options.inputRules ?? []).flatMap((rule) =>
-        defineInputRule({ ...rule, pluginKey: rule.pluginKey ?? 'script' })
-      ),
+      ...configuredRules('script', options.inputRules),
     ],
     key: 'script',
     options: {},

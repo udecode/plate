@@ -1,6 +1,5 @@
 import {
   blockOf,
-  defineInputRule,
   definePlugin,
   domElementSpecFacet,
   draw,
@@ -15,6 +14,7 @@ import {
   select,
   type Transaction,
 } from '../../core';
+import { configuredRules } from '../../core/input-rules';
 import {
   type BlockUpsertOptions,
   runBlockUpdate,
@@ -79,12 +79,7 @@ export const HorizontalRulePlugin =
         },
         { precedence: 'low' }
       ),
-      ...(options.inputRules ?? []).flatMap((rule) =>
-        defineInputRule({
-          ...rule,
-          pluginKey: rule.pluginKey ?? 'horizontalRule',
-        })
-      ),
+      ...configuredRules('horizontalRule', options.inputRules),
     ],
     key: 'horizontalRule',
     options: {},

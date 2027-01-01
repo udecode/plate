@@ -1,9 +1,8 @@
 import type { EditorSchema, Json, NodeJSON } from '../../core';
 import { isObj, isString } from '../../core/plugin-utils';
 import { type Css, NO_CSS } from './read';
-import { isUnsafeCssValue } from './spec';
+import { isUnsafeCssValue, SIDES } from './spec';
 
-const SIDES = ['top', 'right', 'bottom', 'left'] as const;
 const BORDER_RE = /^([\d.]+)(px|pt)\s+(solid|dashed|dotted|double)\s+(.+)$/;
 const normFont = (v: string) =>
   v
@@ -225,11 +224,12 @@ export const htmlStyleCodec = {
   ) {
     let css = '';
     for (const [key, prop] of Object.entries(styles)) {
-      if (typeof n[key] === 'string') css += `${prop}:${n[key]};`;
+      if (isString(n[key])) css += `${prop}:${n[key]};`;
     }
     const styled = css ? tag('span', { style: css }, text) : text;
-    return n.script === 'sub' || n.script === 'sup'
-      ? tag(n.script, {}, styled)
+    const { script } = n;
+    return script === 'sub' || script === 'sup'
+      ? tag(script, {}, styled)
       : styled;
   },
 };

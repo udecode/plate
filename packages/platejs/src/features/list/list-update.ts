@@ -22,12 +22,13 @@ import {
 } from '../../core';
 import { siblingBlocks } from '../../core/read';
 import { num } from '../../html/engine/list';
-import { type BlockUpsertOptions, upsertBlockInTx } from '../basic/block-utils';
-import { lockedIndentTarget } from './indent-commands';
 import {
-  collectSameListTargets,
-  resolveListTargetBlocks,
-} from './list-targets';
+  type BlockUpsertOptions,
+  selectedBlocks,
+  upsertBlockInTx,
+} from '../basic/block-utils';
+import { lockedIndentTarget } from './indent-commands';
+import { collectSameListTargets } from './list-targets';
 import {
   type DefaultListStyleScheme,
   isCompatibleListLevelLabel,
@@ -79,7 +80,7 @@ export function createListUpdateActions(ctx: {
       readonly at?: NodeKey | Span;
       readonly preserveProps?: boolean;
     }): boolean => {
-      const blocks = resolveListTargetBlocks(tx, options?.at);
+      const blocks = selectedBlocks(tx, options?.at);
       let changed = false;
       for (const block of blocks) {
         if (lockedIndentTarget(block.node)) continue;
@@ -108,7 +109,7 @@ export function createListUpdateActions(ctx: {
     },
 
     continue: (opts?: { readonly at?: NodeKey | Span }): boolean => {
-      const blocks = resolveListTargetBlocks(tx, opts?.at);
+      const blocks = selectedBlocks(tx, opts?.at);
       let changed = false;
       for (const block of blocks) {
         if (lockedIndentTarget(block.node)) continue;
@@ -190,7 +191,7 @@ export function createListUpdateActions(ctx: {
       readonly start?: number;
     }): boolean => {
       const startVal = opts?.start ?? 1;
-      const blocks = resolveListTargetBlocks(tx, opts?.at);
+      const blocks = selectedBlocks(tx, opts?.at);
       let changed = false;
       for (const block of blocks) {
         if (normalizeElementListKind(block.node) !== 'numbered') continue;
@@ -223,7 +224,7 @@ export function createListUpdateActions(ctx: {
       readonly [key: string]: unknown;
     }): boolean => {
       const range = rangeOf(tx.state.selection);
-      const rawBlocks = resolveListTargetBlocks(tx, props?.at);
+      const rawBlocks = selectedBlocks(tx, props?.at);
       const validLevels =
         props?.levels === null
           ? null
@@ -424,7 +425,7 @@ export function createListUpdateActions(ctx: {
           : rawType === 'numbered' || rawType === 'decimal'
             ? 'numbered'
             : 'bulleted';
-      const blocks = [...resolveListTargetBlocks(tx, opts?.at)];
+      const blocks = [...selectedBlocks(tx, opts?.at)];
       if (!blocks.length) return false;
       let batchListId: string | undefined;
       const allocateBatchListId = (): string => {

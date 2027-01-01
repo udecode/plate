@@ -58,13 +58,11 @@ function run(writer: string, at: number, size: number): Segment {
 
 /** Parts of a weave by who wrote them, in the order of their numbers. */
 export class ByWriter {
+  declare readonly parts: readonly Segment[];
   readonly #lists = new Map<string, Array<[index: number, part: Segment]>>();
-  constructor(
-    parts: readonly Segment[],
-    filter: (part: Segment) => boolean = () => true
-  ) {
+  constructor(parts: readonly Segment[]) {
+    this.parts = parts;
     for (const [index, part] of parts.entries()) {
-      if (!filter(part)) continue;
       recall(this.#lists, part.writer, () => []).push([index, part]);
     }
     for (const list of this.#lists.values()) {
@@ -83,8 +81,19 @@ export class ByWriter {
   }
 }
 
-/** The list that was last searched by writer, and its index. An index for each frame would outweigh the frames. */
-let searched: { parts: readonly Segment[]; index: ByWriter } | undefined;
+/**
+ * The lists that were last searched by writer, the latest first. An edit asks the frames before and after it in turn. An
+ * index for each frame would outweigh the frames.
+ */
+let searched: readonly ByWriter[] = [];
+const indexOf = (parts: readonly Segment[]) => {
+  const found =
+    searched.find((each) => each.parts === parts) ?? new ByWriter(parts);
+  if (found !== searched[0]) {
+    searched = [...new Set([found, ...searched])].slice(0, 4);
+  }
+  return found;
+};
 
 /** The parts of a list in order, with an index by position. */
 class Runs implements LocalRuns {
@@ -138,11 +147,7 @@ class Runs implements LocalRuns {
     return out;
   }
   within([writer, at, size]: TokenRun): Place[] {
-    const { parts } = this;
-    if (searched?.parts !== parts) {
-      searched = { parts, index: new ByWriter(parts) };
-    }
-    return searched.index
+    return indexOf(this.parts)
       .in({ writer, at, size })
       .map(([i, value]) => ({ start: must(this.#starts[i]), value }));
   }

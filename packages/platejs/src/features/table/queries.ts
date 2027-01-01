@@ -36,6 +36,7 @@ import {
 } from '../../kernel/model/table';
 import {
   CELL_TYPES,
+  columnsOf,
   countTableLeadingHeaderRows,
   createEmptyCell,
   isCellElement,
@@ -267,7 +268,7 @@ export function tableWidths(
   table: ElementNode,
   { defaultTableWidth, minColumnWidth = 48 }: TablePluginOptions = {}
 ): number[] {
-  const { width: length } = TableMap.get(table);
+  const length = columnsOf(table);
   if (length <= 0) return [];
   const stored = readStoredTableWidths(table);
   const own = stored?.length === length ? stored : [];
@@ -509,7 +510,7 @@ export function tableCreateResize(
   const config = resolveTableConfig(editor);
   const { minColumnWidth: min = 48 } = config;
   const { colIndex, widths = tableWidths(table, config) } = target;
-  const isFull = widths.length === TableMap.get(table).width;
+  const isFull = widths.length === columnsOf(table);
   check(
     isFull && colIndex in widths && widths.every(isWidth),
     'Expected a column of the table and a width for each of them.'

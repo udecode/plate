@@ -10,7 +10,6 @@ import { type Break, Breaks } from './breaks';
 import { Looks } from './looks';
 import { rowsOf } from './measure';
 import { Places } from './places';
-import type { Known } from './rows';
 import { onSizes } from './screen';
 import type { Sight } from './sight';
 
@@ -238,12 +237,11 @@ export class Paged {
    * layout more for each key. A row that is not as high as was thought is reported before it is painted.
    */
   #isDone() {
-    const [edited, grown] = [this.#edited, this.#grown];
     if (
       this.book.isVirtual ||
       !this.width ||
-      edited.size ||
-      grown.size ||
+      this.#edited.size ||
+      this.#grown.size ||
       !this.looks.isTold
     ) {
       return false;
@@ -293,8 +291,7 @@ export class Paged {
       }
       const inside = this.breaks.in(key);
       if (inside.length) cut.set(key, inside);
-      const now = this.#read(state, i, key, el);
-      if (now) rows.learn(key, now);
+      this.#read(state, i, key, el);
       // The heads of its table, or its frame on two columns, are drawn again on other pages.
       if (
         inside.some(({ page }) => layout.heads[page]) ||
@@ -326,12 +323,7 @@ export class Paged {
     return cut;
   }
   /** Reads a row. The space above it is read after all rows are. */
-  #read(
-    state: EditorState,
-    i: number,
-    key: NodeKey,
-    el: HTMLElement
-  ): Known | null {
+  #read(state: EditorState, i: number, key: NodeKey, el: HTMLElement) {
     const { doc } = state;
     const { root } = this.#mounted;
     const { rows, layout, ruler } = this.book;
@@ -342,12 +334,12 @@ export class Paged {
       doc.point([i + 1], 0, root)?.pos ?? doc.size(root),
       layout.roomOf(rows.sections[i])
     );
-    if (!row) return null;
+    if (!row) return;
     rows.under.add(key);
     // Its margin below joins the one above the next row.
     const next = rows.order[i + 1];
     if (next && rows.known.has(next)) rows.under.add(next);
-    return { ...row, before: rows.known.get(key)?.before ?? 0 };
+    rows.learn(key, { ...row, before: rows.known.get(key)?.before ?? 0 });
   }
   /** The space between a row and the one before it in the text, or the top of the text. Null when a page is between. */
   #gapAbove(el: HTMLElement) {
