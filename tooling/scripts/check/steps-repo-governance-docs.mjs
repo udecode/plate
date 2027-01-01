@@ -65,6 +65,7 @@ export const createDocsGovernanceSteps = ({ isContractProofScanFile }) => [
     name: 'removed-api-teaching',
     land: false,
     lane: 'non-gating',
+    partOf: 'removed-api-teaching-members',
     private: true,
     run: 'node tooling/scripts/check-removed-api-teaching.mjs --no-members',
     fix: 'Replace or delete references to removed Plate APIs/entrypoints in the flagged source or docs files',
@@ -88,16 +89,18 @@ export const createDocsGovernanceSteps = ({ isContractProofScanFile }) => [
       ...PRIVATE_FILES_INPUTS,
       'tooling/scripts/teaching-sweep.mjs'
     ),
-    key: [],
+    key: ['refs'],
   },
   {
     name: 'removed-api-teaching-members',
+    land: true,
     lane: 'non-gating',
+    quick: true,
     private: true,
     run: 'node tooling/scripts/check-removed-api-teaching.mjs',
-    fix: 'Replace or delete references to removed Plate API type members in the flagged docs files',
+    fix: 'Replace or delete references to removed Plate API exports, entrypoints, or compound type members in the flagged docs/skills/source files',
     invariant:
-      'No live docs or skills teach removed compound type members from public Plate APIs.',
+      'No live packages, docs, or skills (including .cn.mdx) teach removed Plate API exports, entrypoints, or compound type members.',
     affected: touches(
       'AGENTS.md',
       'CODING_STANDARDS.md',
@@ -116,7 +119,7 @@ export const createDocsGovernanceSteps = ({ isContractProofScanFile }) => [
       ...PRIVATE_FILES_INPUTS,
       'tooling/scripts/teaching-sweep.mjs'
     ),
-    key: [],
+    key: ['refs'],
   },
   {
     name: 'third-party-notices',
