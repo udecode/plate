@@ -7,9 +7,10 @@ import { useAuthoredChanges } from 'platejs/authored/react';
 import {
   type CommentThread,
   commentsAttachment,
-  commentsGetSnapshot,
+  commentsGetThreads,
   commentsSubscribeAttachments,
   commentsSubscribeSnapshot,
+  commentsSubscribeThreads,
   encodeCommentAnchor,
   type SavedComments,
 } from 'platejs/comments';
@@ -105,17 +106,20 @@ function OpenReviewSummary() {
     (onChange: () => void) => {
       const stopSnapshot = commentsSubscribeSnapshot(editor, onChange);
       const stopAttachments = commentsSubscribeAttachments(editor, onChange);
+      const stopThreads = commentsSubscribeThreads(editor, onChange);
 
       return () => {
         stopSnapshot();
         stopAttachments();
+        stopThreads();
       };
     },
     [editor]
   );
   const countRangeComments = () =>
-    commentsGetSnapshot(editor).visibleThreadIds.filter((id) => {
-      const attachment = commentsAttachment(editor, id);
+    commentsGetThreads(editor).filter((thread) => {
+      if (thread.resolution !== null) return false;
+      const attachment = commentsAttachment(editor, thread.id);
 
       return attachment?.type === 'range' && attachment.status === 'attached';
     }).length;

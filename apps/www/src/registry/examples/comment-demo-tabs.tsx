@@ -12,11 +12,11 @@ import {
   type SavedComments,
   commentsAnchors,
   commentsAttachment,
-  commentsGetSnapshot,
   commentsGetThreads,
   commentsSubscribeAnchors,
   commentsSubscribeAttachments,
   commentsSubscribeSnapshot,
+  commentsSubscribeThreads,
 } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { PointerPlugin } from 'platejs/dnd';
@@ -116,23 +116,27 @@ function CommentCountsTrigger({
     (onChange: () => void) => {
       const a = commentsSubscribeSnapshot(editor, onChange);
       const b = commentsSubscribeAttachments(editor, onChange);
+      const c = commentsSubscribeThreads(editor, onChange);
       return () => {
         a();
         b();
+        c();
       };
     },
     [editor]
   );
   const readSummary = React.useCallback(() => {
-    const { threadIds, visibleThreadIds } = commentsGetSnapshot(editor);
-    const attached = visibleThreadIds.filter((id) => {
-      const att = commentsAttachment(editor, id);
+    const threads = commentsGetThreads(editor);
+    const openThreads = threads.filter((thread) => thread.resolution === null);
+    const resolved = threads.length - openThreads.length;
+    const attached = openThreads.filter((thread) => {
+      const att = commentsAttachment(editor, thread.id);
       return att?.type === 'range' && att.status === 'attached';
     }).length;
     return `${attached} open\0${formatCommentCounts(
       attached,
-      visibleThreadIds.length - attached,
-      threadIds.length - visibleThreadIds.length,
+      openThreads.length - attached,
+      resolved,
       version
     )}`;
   }, [editor, version]);

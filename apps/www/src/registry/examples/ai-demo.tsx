@@ -21,7 +21,12 @@ import {
 } from 'platejs';
 import type { EditorAIOptions } from 'platejs/ai';
 import { useEditorAI } from 'platejs/ai/react';
-import { authoredPropose } from 'platejs/authored';
+import {
+  authoredEditor,
+  AuthoredPlugin,
+  authoredPropose,
+  saveAuthored,
+} from 'platejs/authored';
 import { createEditor, EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -148,14 +153,14 @@ function createSeededAIValue() {
     const blockIndex = blocks.findIndex((block) =>
       nodeText(block).includes(claim)
     );
-    if (blockIndex === -1) return valueOf(seedEditor);
+    if (blockIndex === -1) return saveAuthored(seedEditor);
 
     const blockText = nodeText(blocks[blockIndex]);
     const from = blockText.indexOf(claim);
-    if (from === -1) return valueOf(seedEditor);
+    if (from === -1) return saveAuthored(seedEditor);
 
-    // Fixed change ids render identically on the server and client and group
-    // into one replacement edit with both delete and insert marks.
+    // Fixed change id renders identically on the server and client and groups
+    // the deletion and replacement insertion into one reviewable suggestion.
     const reason = 'Use 48% October figure';
 
     authoredPropose(
@@ -163,33 +168,15 @@ function createSeededAIValue() {
       (tx) => {
         const anchor = tx.state.doc.point([blockIndex, 0], from);
         const focus = tx.state.doc.point([blockIndex, 0], from + claim.length);
-        if (anchor && focus) deleteRange(tx, { anchor, focus });
+        if (anchor && focus) {
+          insertText(tx, 'fell 48% in October', { anchor: focus, focus });
+          deleteRange(tx, { anchor, focus });
+        }
       },
-      { data: { reason }, id: 'ai-results-metric-delete', save: false }
+      { data: { authorId: aiUser.id, reason }, id: 'ai-results-metric' }
     );
 
-    const updatedBlock = valueOf(seedEditor).children[blockIndex];
-    const leafIndex =
-      updatedBlock &&
-      'children' in updatedBlock &&
-      Array.isArray(updatedBlock.children)
-        ? updatedBlock.children.findIndex((leaf) => nodeText(leaf) === claim)
-        : -1;
-
-    if (leafIndex !== -1) {
-      authoredPropose(
-        seedEditor,
-        (tx) => {
-          const at = tx.state.doc.point([blockIndex, leafIndex], claim.length);
-          if (at) {
-            insertText(tx, 'fell 48% in October', { anchor: at, focus: at });
-          }
-        },
-        { data: { reason }, id: 'ai-results-metric-insert', save: false }
-      );
-    }
-
-    return valueOf(seedEditor);
+    return saveAuthored(seedEditor);
   } finally {
     seedEditor.destroy();
   }
@@ -324,10 +311,16 @@ function AIDemoWorkspace({
 }
 
 export default function AIDemo() {
-  const initialValue = React.useMemo(() => createSeededAIValue(), []);
+  const seeded = React.useMemo(() => createSeededAIValue(), []);
   const editor = useCreateEditor({
-    initialValue,
-    plugins: AI_DEMO_PLUGINS,
+    initialValue: seeded.value,
+    plugins: [
+      ...AI_DEMO_PLUGINS,
+      AuthoredPlugin.configure({
+        insertAfterDelete: true,
+        saved: seeded.ledger,
+      }),
+    ],
   });
   const [chatOpen, setChatOpen] = React.useState(false);
   const browserWebMCPEnabled = React.useSyncExternalStore(
@@ -346,7 +339,7 @@ export default function AIDemo() {
 
   return (
     <UserDirectoryProvider initialUsers={AI_DEMO_USERS}>
-      <EditorRoot editor={editor}>
+      <EditorRoot editor={authoredEditor(editor)}>
         <AIDemoWorkspace
           access={access}
           browserWebMCPEnabled={browserWebMCPEnabled}

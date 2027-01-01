@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "id": "2027-01-02-fix-prompt-editor-placeholder",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2027-01-02-fix-prompt-editor-placeholder.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2027-01-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Render placeholder text on empty PromptEditor composers",
+  "targets": [
+    {
+      "name": "prompt-editor",
+      "files": [
+        "apps/www/src/registry/components/editor/prompt-cite-dom.ts",
+        "apps/www/src/registry/components/editor/prompt-cite.tsx",
+        "apps/www/src/registry/components/editor/prompt-composer-attachments.ts",
+        "apps/www/src/registry/components/editor/prompt-composer-state.ts",
+        "apps/www/src/registry/components/editor/prompt-editor-chips.tsx",
+        "apps/www/src/registry/components/editor/prompt-editor-menus.tsx",
+        "apps/www/src/registry/components/editor/prompt-editor-source-menus.tsx",
+        "apps/www/src/registry/components/editor/prompt-editor-types.ts",
+        "apps/www/src/registry/components/editor/prompt-editor.tsx",
+        "apps/www/src/registry/components/editor/prompt-queue.tsx",
+        "apps/www/src/registry/components/editor/prompt-token-chip.tsx",
+        "apps/www/src/registry/components/editor/use-prompt-async-search.ts",
+        "apps/www/src/registry/components/editor/use-prompt-composer.ts",
+        "apps/www/src/registry/components/editor/use-prompt-editor-controller.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals-agent.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2027-01-02-prompt-editor-render-placeholder-text-empty-33a1a03e",
+      "kind": "fix",
+      "summary": "Render placeholder text on empty PromptEditor composers",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["prompt-editor"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2027-01-02",
+          "entry": "2027-01-02-fix-prompt-editor-placeholder",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
