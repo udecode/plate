@@ -117,9 +117,7 @@ const loadStepDefinitions = () => {
   const entries = [];
   if (existsSync(checkDir)) {
     const files = readdirSync(checkDir)
-      .filter(
-        (name) => /^steps-.*\.mjs$/u.test(name) && name !== 'steps-formal.mjs'
-      )
+      .filter((name) => /^steps-.*\.mjs$/u.test(name))
       .sort((a, b) => a.localeCompare(b));
     for (const file of files) {
       entries.push(

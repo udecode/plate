@@ -1,5 +1,4 @@
 import { steps as coreSteps } from './steps-core.mjs';
-import { activeFormalSteps } from './steps-formal.mjs';
 import { steps as plateInvariantSteps } from './steps-plate-invariants.mjs';
 import { steps as repoSteps } from './steps-repo.mjs';
 import { steps as wwwSteps } from './steps-www.mjs';
@@ -17,7 +16,9 @@ export const deepSteps = steps.filter((step) =>
 
 export const liveCheckSteps = new Set(steps.map((step) => step.name));
 
-export { activeFormalSteps };
+export const activeFormalSteps = steps.filter(
+  (step) => Boolean(step.light) && !step.optIn
+);
 
 export const manualOnly = {
   'bench:targets:report:check':
