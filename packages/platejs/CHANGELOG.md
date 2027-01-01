@@ -1,5 +1,41 @@
 # platejs
 
+## 54.0.0-beta.207
+
+### Patch Changes
+
+- [`93e37f3`](https://github.com/udecode/plate/commit/93e37f39a5ead8abe7803d9363e4c50f973b72a1) by [@zbeyens](https://github.com/zbeyens) –
+  - Leave the text alone in `planWorkspaceRefactor` that a locked block owns through `childRoots`, also when those roots own further ones
+  - Separate the cells of an HTML table during a migration, so that the content scan finds a secret that fills one cell and marks the document private
+  - Remove `javascript:` links during a migration when a space comes before the address, when the link text holds brackets, or when an image is the link text
+  - Refuse migration links to every IPv6 link-local address in `fe80::/10`, such as `fe90::1`
+  - Refuse a ZIP migration when the local header of an entry names another file than the directory, when an entry is a symbolic link from any system, or when an entry starts on another disk
+  - Take secrets out of the frontmatter names and values, the title and the path of a migrated note with `dlpAction: 'redact'` or `'block'`, and out of table column options, `aiEnricher` output and the ledger. A note that still has a match in its final Markdown is reported as `blocked` and not as `redacted`. Attached files keep their content and only become private
+  - Find a secret during a migration that follows an escaped line break, such as `"\n"` in a quoted frontmatter value
+  - Count the secrets in `aiEnricher` output in `dlpHitCount`, and list them in `quarantine`
+  - Mark a private table row with the keys of your `cloudSafePolicy`, as the migration does for other notes
+  - Keep the live document and report a conflict when `openWorkspaceFilesystemBridge` runs with `conflictWinner: 'disk'` and cannot serialize that document
+  - Stop treating `visibility: public` as public in `platejs/labs/workspace/gitsync` when the YAML header cannot be read, and refuse edits to the fields of such a header with `frontmatter-unsupported`
+  - Apply the same two rules to a TOML header that repeats a key or a table. A `[[list]]` can still come more than once
+  - Keep `//host?tab=intro` as an external link when document tabs rewrite the links between them
+  - Return the same answer from `evaluateRecordFilter` as from `queryRecords` for missing fields, `null` values and numbers that are not finite
+  - Ignore the case of A to Z in `contains` also in `evaluateRecordFilter` and in shapes, as `queryRecords` does
+  - Match nothing with an incomplete filter, in query stores and in shapes. This covers an unknown `op`, a missing `value`, a number that is not finite, an empty `and` or `or`, more than 32 levels, and a `not` around any of these. An empty `and` matched everything before, so leave `where` out instead
+  - Count only the records that the clearance of the store shows in `status().recordCount`
+  - Hide the records of a document from `queryRecords`, `aggregateRecords` and `status().recordCount` as soon as the document gets a stricter `sensitivity`, also when `ingest` does not send the records again
+  - End `queryRecords` with `nextCursor: null` when `limit` is `0`
+  - Refuse an invalid `limit` in `aggregateRecords` also when no record matches
+  - Support `ingest` of more than 100 documents without their content on Cloudflare D1 and Durable Objects
+  - Accept the writes of a peer whose `access` function returns `admin`, and answer a write with a refusal when that function throws or returns an unknown level
+  - Keep the grant from `updateGrant` when an earlier `authorize` call answers later
+  - Check a waiting write against the current grant of its peer right before the save, so that `updateGrant` also stops writes in the queue. `onAdmit` runs again when the grant changes while it decides
+  - Send later deletes to a subscription that resumes from a cursor on asynchronous storage, also when the delete comes while `shape-subscribe` still waits for the storage
+  - Deliver writes to every peer in the order of their `seq`, also when a message handler writes
+  - Count subscriptions that still wait for the storage toward `maxPeerSubscriptions`
+  - Resume from the cursor of a live update that follows `updateGrant`, instead of a full refetch. A cursor from before the grant changed still needs the refetch
+  - Log and broadcast a document from `createDoc` only after asynchronous storage saves it, and refuse `createDoc` after `destroy()`
+  - Return `invalid-actor` from `applyVoteMutation` and `validateVotingTableTransition` when `actorId` is missing, instead of an error
+
 ## 54.0.0-beta.206
 
 ### Patch Changes
