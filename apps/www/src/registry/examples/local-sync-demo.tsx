@@ -35,10 +35,11 @@ const boot = async () => {
   const room = await createE2eeRoom({
     devices: LOCAL_SYNC_DEVICES,
     docs: LOCAL_SYNC_DOCS,
-    mount: (doc, sync) =>
+    mount: (doc, sync, userId) =>
       createEditor({
         initialValue: structuredClone(doc.value),
         plugins: [...plugins, sync],
+        userId,
       }),
     plugins,
     spaceId: 'ridge-ops',

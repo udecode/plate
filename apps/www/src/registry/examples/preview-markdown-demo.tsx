@@ -187,7 +187,7 @@ const previewModeByView = new WeakMap<ViewId, PreviewMarkdownState['mode']>();
 const BasePreviewMarkdownPlugin = definePlugin({
   build: () => [
     provide(pluginStoreFacet, {
-      initial: (): PreviewMarkdownState => ({ mode: 'preview' }),
+      initialState: (): PreviewMarkdownState => ({ mode: 'preview' }),
       key: 'previewMarkdown',
     }),
     decoration({

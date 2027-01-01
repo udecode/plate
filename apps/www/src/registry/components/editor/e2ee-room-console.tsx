@@ -30,7 +30,6 @@ import {
 } from 'platejs';
 import {
   type BlindRelay,
-  type BlindRelayTransport,
   createBlindRelay,
   createEscrowKeyBundle,
   createGenesisKeyEpoch,
@@ -67,6 +66,7 @@ import {
   SyncPlugin,
   syncSetOnline,
   syncWhenSynced,
+  writerOf,
 } from 'platejs/sync';
 import { type EncryptedTransport, encryptedTransport } from 'platejs/sync/e2ee';
 import { openRoomCopy } from 'platejs/sync/server';
@@ -237,8 +237,6 @@ type RoomDocSpec = Readonly<{
 
 type RoomSyncPlugin = ReturnType<typeof SyncPlugin.configure>;
 
-type RoomEditor = Editor;
-
 /**
  * Boots an E2EE room: one blind relay, one signed genesis epoch per linked
  * doc, and one `SyncPlugin` editor per device and doc over `encryptedTransport`.
@@ -247,7 +245,7 @@ type RoomEditor = Editor;
 export async function createE2eeRoom<
   D extends RoomDeviceSpec,
   T extends RoomDocSpec,
-  E extends RoomEditor,
+  E extends Editor,
 >({
   devices,
   docs,
@@ -257,13 +255,12 @@ export async function createE2eeRoom<
 }: Readonly<{
   devices: readonly D[];
   docs: readonly T[];
-  mount: (doc: T, sync: RoomSyncPlugin) => E;
+  mount: (doc: T, sync: RoomSyncPlugin, userId: string) => E;
   plugins?: readonly Plugin[];
   spaceId: string;
 }>) {
   const relay = createBlindRelay();
-  const relayTransport: BlindRelayTransport =
-    loopbackBlindRelayTransport(relay);
+  const relayTransport = loopbackBlindRelayTransport(relay);
   const identities = await Promise.all(
     devices.map(({ deviceId }) => generateDeviceIdentity({ deviceId }))
   );
@@ -272,7 +269,6 @@ export async function createE2eeRoom<
     ...id.publicIdentity,
     role: i ? ('edit' as const) : ('admin' as const),
   }));
-
   const connect = (
     identity: DeviceIdentity,
     doc: T,
@@ -290,15 +286,12 @@ export async function createE2eeRoom<
       relay: relayTransport,
       spaceId,
     });
-    const editor = mount(
-      doc,
-      SyncPlugin.configure({
-        room: doc.docId,
-        store: memoryStore(),
-        transport,
-      })
-    );
-    return { editor, transport };
+    const sync = SyncPlugin.configure({
+      room: doc.docId,
+      store: memoryStore(),
+      transport,
+    });
+    return { editor: mount(doc, sync, writerOf(identity.deviceId)), transport };
   };
 
   const roomDocs = await Promise.all(
@@ -382,7 +375,7 @@ export async function createE2eeRoom<
 }
 
 export type E2eeRoom = Awaited<
-  ReturnType<typeof createE2eeRoom<RoomDeviceSpec, RoomDocSpec, RoomEditor>>
+  ReturnType<typeof createE2eeRoom<RoomDeviceSpec, RoomDocSpec, Editor>>
 >;
 
 type RevocationProof = Readonly<{
@@ -618,7 +611,7 @@ export function E2eeRoomConsole({
   const [failure, setFailure] = React.useState<string | null>(null);
   const [pairing, setPairing] = React.useState<PairingState | null>(null);
   const [paired, setPaired] = React.useState<ReadonlyArray<
-    Readonly<{ docId: string; editor: RoomEditor }>
+    Readonly<{ docId: string; editor: Editor }>
   > | null>(null);
   const [revoked, setRevoked] = React.useState<
     ReadonlyArray<
@@ -1486,7 +1479,7 @@ export function E2eeRoomConsole({
   );
 }
 
-function PairedDeviceStatus({ editor }: { editor: RoomEditor }) {
+function PairedDeviceStatus({ editor }: { editor: Editor }) {
   return (
     <div className="grid gap-1.5">
       <LocalSyncStatusBar

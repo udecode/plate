@@ -670,12 +670,17 @@ function FloatingColumn({
   // text that reflows, such as after an image loads, both lay the column out
   // again.
   React.useEffect(() => {
+    let cancelled = false;
     const editable = editableRef.current;
+    const doc = editable?.ownerDocument;
     const container = editable?.closest<HTMLElement>(
       '[data-slot="editor-container"]'
     );
-    const view = editable?.ownerDocument.defaultView;
-    const layout = () => layoutRef.current();
+    const view = doc?.defaultView;
+    const fonts = doc?.fonts;
+    const layout = () => {
+      if (!cancelled) layoutRef.current();
+    };
     const observer = createSharedResizeObserver(layout);
     const zoomObserver = new MutationObserver(layout);
 
@@ -690,11 +695,15 @@ function FloatingColumn({
     }
     for (const element of cardsRef.current.values()) observer.observe(element);
     view?.addEventListener('resize', layout);
+    fonts?.addEventListener?.('loadingdone', layout);
+    void fonts?.ready?.then(layout);
 
     return () => {
+      cancelled = true;
       observer.disconnect();
       zoomObserver.disconnect();
       view?.removeEventListener('resize', layout);
+      fonts?.removeEventListener?.('loadingdone', layout);
     };
   }, [editableRef]);
 

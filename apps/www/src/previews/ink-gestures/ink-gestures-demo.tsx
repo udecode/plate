@@ -13,6 +13,7 @@ import { type Block, byId, elementOf, hasPlugin, type NodeJSON } from 'platejs';
 import {
   AuthoredPlugin,
   authoredChanges,
+  authoredEditor,
   authoredSetView,
   authoredView,
 } from 'platejs/authored';
@@ -364,7 +365,7 @@ function InkDraft({ onReset }: { onReset: () => void }) {
       <UserDirectoryProvider
         initialUsers={{ dana: { id: 'dana', name: 'Dana' } }}
       >
-        <EditorRoot editor={editor}>
+        <EditorRoot editor={authoredEditor(editor)}>
           <InkWorkspace onReset={onReset} />
         </EditorRoot>
       </UserDirectoryProvider>

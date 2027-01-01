@@ -135,7 +135,7 @@ const BaseScanHighlightPlugin = definePlugin({
   build: () => [
     provide(pluginStoreFacet, {
       key: 'blackoutScanHighlight',
-      initial: (): ScanHighlightState => ({ activeId: null, spans: [] }),
+      initialState: (): ScanHighlightState => ({ activeId: null, spans: [] }),
     }),
     decoration({
       pluginKey: 'blackoutScanHighlight',

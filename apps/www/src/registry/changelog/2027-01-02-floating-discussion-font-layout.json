@@ -1,0 +1,110 @@
+{
+  "schemaVersion": 1,
+  "id": "2027-01-02-floating-discussion-font-layout",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2027-01-02-floating-discussion-font-layout.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2027-01-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Re-measure floating discussion cards on font load and fix E2EE writer binding and preview store init",
+  "targets": [
+    {
+      "name": "floating-discussion",
+      "files": [
+        "apps/www/src/registry/components/editor/floating-discussion-layout.ts",
+        "apps/www/src/registry/components/editor/floating-discussion.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "e2ee-room-console",
+      "files": [
+        "apps/www/src/registry/components/editor/e2ee-room-console.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "local-sync-demo",
+      "files": [
+        "apps/www/src/registry/examples/local-sync-demo.tsx",
+        "apps/www/src/registry/examples/values/local-sync-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "preview-markdown-demo",
+      "files": [
+        "apps/www/src/registry/examples/preview-markdown-demo.tsx",
+        "apps/www/src/registry/examples/values/preview-md-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2027-01-02-floating-discussion-re-measure-cards-when-44df1084",
+      "kind": "fix",
+      "summary": "Re-measure floating discussion cards when webfonts load.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["floating-discussion"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2027-01-02",
+          "entry": "2027-01-02-floating-discussion-font-layout",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2027-01-02-e2ee-room-console-bind-device-writer-id-7b1c4a2e",
+      "kind": "fix",
+      "summary": "Pass `writerOf(identity.deviceId)` into `createE2eeRoom` mounts so `encryptedTransport` does not reject connections with `writer-mismatch`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["e2ee-room-console", "local-sync-demo"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2027-01-02",
+          "entry": "2027-01-02-floating-discussion-font-layout",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2027-01-02-preview-markdown-demo-initial-state-3d8e9f12",
+      "kind": "fix",
+      "summary": "Use `initialState` in `pluginStoreFacet` so Markdown preview decorations render on initial load.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["preview-markdown-demo"],
+      "source": {
+        "line": 22,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2027-01-02",
+          "entry": "2027-01-02-floating-discussion-font-layout",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
