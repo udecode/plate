@@ -381,30 +381,28 @@ runCase('decorations-lifecycle-invariants-and-position-mapping', () => {
           key: 'nativeDeco',
         }),
         provide(decorationFacet, {
-          *nodes(state, { editor, readOnly }) {
+          decorate({ editor, readOnly, state }) {
             if (
               readOnly ||
               !getPluginStore(editor, 'nativeDeco').get('highlighted')
             ) {
-              return;
+              return [];
             }
             const first = allBlocks(state)[0];
-            if (!first) return;
-            yield [
-              first.key,
+            if (!first) return [];
+            return [
               {
-                from: 0,
-                kind: 'mark',
+                kind: 'mark' as const,
+                range: span(first.start, first.end),
                 spec: draw({
                   attrs: { 'data-native-deco': 'yes' },
                   tag: 'span',
                 }),
-                to: first.end - first.start,
               },
             ];
           },
           observe: ({ editor, refresh }) =>
-            getPluginStore(editor, 'nativeDeco').subscribe(() => refresh([])),
+            getPluginStore(editor, 'nativeDeco').subscribe(refresh),
           pluginKey: 'nativeDeco',
         }),
         provide(lifecycleFacet, {

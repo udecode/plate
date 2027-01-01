@@ -1,4 +1,4 @@
-import type { LintRule } from 'platejs/labs/diagnostics';
+import type { LintRule } from 'platejs/labs/lint';
 
 import {
   commaSpacing,

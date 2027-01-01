@@ -8,6 +8,7 @@ import type {
   CommentAnchor,
   CommentBodyValue,
   CommentData,
+  CommentsLoadIssue,
   CommentTarget,
   CommentThread,
 } from './types';
@@ -92,9 +93,6 @@ export const isPlainJsonValue = (
     seen.delete(value);
   }
 };
-
-export const isCommentData = (value: unknown): value is CommentData =>
-  isPlainRecord(value) && isPlainJsonValue(value);
 
 export function snapshotComment<T>(value: T): T {
   if (!isPlainJsonValue(value)) {
@@ -307,3 +305,15 @@ export function isValidCommentThread(value: unknown): value is CommentThread {
     isValidCommentTarget(rec.target)
   );
 }
+
+export const sameStringList = (
+  a: readonly string[],
+  b: readonly string[]
+): boolean => a.length === b.length && a.every((item, idx) => item === b[idx]);
+
+export const sameIssuesList = (
+  a: readonly CommentsLoadIssue[],
+  b: readonly CommentsLoadIssue[]
+): boolean =>
+  a.length === b.length &&
+  a.every((item, idx) => item.code === b[idx].code && item.id === b[idx].id);

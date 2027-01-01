@@ -1,12 +1,6 @@
 // Reads rows that were never on the page, in a drawing that nobody sees. With their real heights known, no page changes
 // when they come into view.
-import {
-  type DOMPart,
-  drawNode,
-  type EditorState,
-  type NodeKey,
-  span,
-} from '../../core';
+import { drawNode, type EditorState, type NodeKey, span } from '../../core';
 import type { MountedHost } from '../../core/mounted';
 import {
   required,
@@ -103,7 +97,7 @@ export class Scout {
     let first = from - 1;
     while (first > 0 && isHeld(first)) first -= 1;
     first = Math.max(0, first);
-    const looks = new Map<NodeKey, readonly DOMPart[]>();
+    const looks = [];
     for (const [node, { pos }] of doc.nodes(
       span(startOf(first), startOf(to), root)
     )) {
@@ -111,7 +105,7 @@ export class Scout {
       const own =
         at?.length === 1 && pos >= startOf(first) ? css(at[0]) : undefined;
       if (own) {
-        looks.set(node, [{ kind: 'node', attrs: { style: own } }]);
+        looks.push({ kind: 'node' as const, node, attrs: { style: own } });
       }
     }
     const rows = this.#drawing.draw(

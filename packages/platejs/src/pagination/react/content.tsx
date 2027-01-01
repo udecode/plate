@@ -89,7 +89,7 @@ ${TEXT}>[data-editor-chunk]{content-visibility:visible!important;contain-intrins
 [data-page-writing]>*,[data-page-writing]>[data-editor-chunk]>*{clip-path:none!important}
 @media screen{
 ${TEXT}::selection,${TEXT} :not(input,textarea)::selection{color:currentcolor;background:transparent}
-${TEXT} ::highlight(editor-secondary){color:var(--editor-page-selection-foreground,var(--primary-foreground,HighlightText));background:var(--editor-page-selection,var(--editor-primary,var(--primary,Highlight)))}
+${TEXT} ::highlight(page-selection){color:var(--editor-page-selection-foreground,var(--primary-foreground,HighlightText));background:var(--editor-page-selection,var(--editor-primary,var(--primary,Highlight)))}
 }
 [data-page-lift],[data-page-lift]>*{pointer-events:none}[data-page-lift]>*>*{pointer-events:auto}
 [data-page-hold]::before,[data-page-joined]::before{content:"\\A";white-space:pre}

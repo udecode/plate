@@ -1,7 +1,6 @@
 import type {
   CapabilitySlot,
   Change,
-  DOMPart,
   DOMSpec,
   EditorState,
   Receipt,
@@ -10,28 +9,27 @@ import type {
 } from '../kernel/model';
 import type {
   Aim,
+  Decoration,
   InputIntent,
   MultiCursor,
   ViewHooks,
 } from '../kernel/view/types';
 import type { Editor } from './editor';
-import { defineFacet, facet, type FacetNode, provide } from './facet';
+import { defineFacet, type FacetNode, provide } from './facet';
 import type { Keymap, KeymapEntry, Shortcut } from './keymap';
 import type { MountedHost } from './mounted';
 import type { CompiledPlugins, PluginExtras } from './plugin';
-import type { RangeLayer } from './range-layer';
 import type {
   ElementNode,
   Json,
   NodeKey,
   Point,
-  Selection,
   Slice,
   Span,
   TextNode,
 } from './types';
 
-export type { DOMPart };
+export type { Decoration };
 
 /** By type. The first value of a type wins, which is the one with the highest precedence. */
 const byType = <V extends Readonly<{ type: string }>>(
@@ -349,203 +347,39 @@ export const domLeafSpecFacet =
 export const injectFacet =
   /*#__PURE__*/
   defineFacet<(node: ElementNode, spec: DOMSpec) => DOMSpec>('inject');
-/** What a highlight is for. Each one paints over those before it. */
-export type HighlightChannel =
-  | 'inactive'
-  | 'review'
-  | 'comment'
-  | 'comment-2'
-  | 'comment-hover'
-  | 'comment-active'
-  | 'find'
-  | 'find-active'
-  | 'lint-info'
-  | 'lint-warning'
-  | 'lint-error'
-  | 'secondary';
-/** How text looks that a highlight colors. */
-export interface HighlightLook {
-  readonly channel: HighlightChannel;
-  /** Whether it shows only while the view has the focus, or only while it does not. */
-  readonly visibility?: 'always' | 'focused' | 'blurred';
-  /**
-   * The element that stands for it where no browser paints it: on paper and in static output. False leaves it out there.
-   * Comments and suggestions are a `mark` when omitted, and everything else is left out.
-   */
-  readonly print?: 'mark' | 'ins' | 'del' | false;
-}
-/** Color over a part of the text in a block. It costs no element. */
-export interface HighlightPart extends HighlightLook {
-  readonly kind: 'highlight';
-  readonly from: number;
-  readonly to: number;
-  readonly key?: string;
-}
-/** Something that a block shows besides its content. Places count from the start of that. */
-export type BlockPart = DOMPart | HighlightPart;
-/** A view, for what decorates it. */
-export interface DecorationContext {
-  readonly editor: Editor;
-  readonly host?: object;
-  readonly scope: ViewScope;
-  readonly readOnly: boolean;
-  /** What is on the page. */
-  readonly visible: readonly Span[];
-}
-declare const isView: unique symbol;
-/**
- * Stands for one view, and says nothing about it. A source can keep state by it, which `observe` has to announce each
- * change of.
- */
-export type ViewId = Readonly<{ [isView]: true }>;
-/**
- * What a source may know when it reads one block. The editor is not in it: the result is kept until that block changes, so
- * what comes from anywhere else would get stale without a sign.
- */
-export interface BlockView {
-  readonly id: ViewId;
-  readonly readOnly: boolean;
-}
-/** Content that a view closes. It closes the blocks that lie in the range, and the text in others. */
-export interface FoldSpec {
-  readonly key: string;
-  readonly range: Span;
-  readonly atomic?: boolean;
-}
-/** A selection that a view paints, such as another caret of the user. */
-export interface SelectionLook extends HighlightLook {
-  readonly key: string;
-  readonly range: Span;
-}
-/** Something that no highlight can show, drawn over the text: carets, whole blocks, and selections in any color. */
-export type OverItem = Readonly<{
-  key: string;
-  attrs?: Readonly<Record<string, string>>;
-  color?: string;
-}> &
-  (
-    | Readonly<{
-        /** A caret when it is collapsed. */
-        range: Span;
-        selection?: undefined;
-      }>
-    | Readonly<{
-        /** Text, whole blocks, or the cells between two of a grid. */
-        selection: Selection;
-        range?: undefined;
-      }>
-  );
-/** What tells a source that something outside of the document changed. */
-export interface ObserveContext {
-  readonly editor: Editor;
-  readonly scope: ViewScope;
-  /** The one that `block` gets for this view. */
-  readonly id: ViewId;
-  /** Asks again about some blocks, or about all of them with null. */
-  readonly refresh: (blocks: Iterable<NodeKey> | null) => void;
-}
-/** What decorates the views of an editor. Each lane says how much a change can touch. */
-interface Lanes {
+/** Decoration producer and optional invalidation observer registered on `decorationFacet`. */
+export interface DecorationEntry {
   readonly pluginKey: string;
-  /**
-   * Parts of a few blocks, from the whole state, such as the selected ones. It runs at every draw, so it must not walk the
-   * document.
-   */
-  readonly nodes?: (
-    state: EditorState,
-    view: DecorationContext
-  ) => Iterable<readonly [node: NodeKey, part: DOMPart]>;
-  /**
-   * Calls `refresh` when something outside of the document changes what a source says, with the blocks that it is about.
-   * It starts before the view reads the source for the first time. The result stops it.
-   */
-  readonly observe?: (context: ObserveContext) => (() => void) | void;
-  /** From a block for each of its children, as for code where a line depends on those before it. */
-  readonly container?: Readonly<{
-    types: readonly string[];
-    decorate: (
-      node: ElementNode,
-      view: BlockView
-    ) => ReadonlyArray<readonly BlockPart[] | undefined>;
-  }>;
-  /** Ranges that stay with their text, such as comments. */
-  readonly ranges?: (editor: Editor) => RangeLayer<HighlightLook>;
-  readonly folds?: (state: EditorState, scope: ViewScope) => Iterable<FoldSpec>;
-  readonly selections?: (
-    state: EditorState,
-    scope: ViewScope,
-    host?: object
-  ) => Iterable<SelectionLook>;
-  /** It runs after every draw and scroll. */
-  readonly overlays?: (
-    state: EditorState,
-    scope: ViewScope
-  ) => Iterable<OverItem>;
+  /** Returns what to draw over the visible ranges. */
+  readonly decorate: (
+    context: Readonly<{
+      editor: Editor;
+      /** The element of the view. Two views can share a scope. Static output has none. */
+      host?: object;
+      scope: ViewScope;
+      state: EditorState;
+      visible: readonly Span[];
+      readOnly: boolean;
+    }>
+  ) => Iterable<Decoration>;
+  /** Calls `refresh` when something outside of the document changes what `decorate` returns. The result stops it. */
+  readonly observe?: (
+    context: Readonly<{
+      editor: Editor;
+      refresh: () => void;
+      scope?: ViewScope;
+    }>
+  ) => () => void;
 }
-/** Something that decorates the views of an editor. `decoration` adds it. */
-export type DecorationSource =
-  | (Lanes &
-      Readonly<{
-        /** From a block alone. It runs again when the block changes, or when `observe` says so. */
-        block?: (node: ElementNode, view: BlockView) => Iterable<BlockPart>;
-        isPaint?: undefined;
-      }>)
-  | (Lanes &
-      Readonly<{
-        block: (node: ElementNode, view: BlockView) => Iterable<HighlightPart>;
-        /** `block` returns only highlights, so it does not run for blocks away from the screen. */
-        isPaint: true;
-      }>);
-/** Something with a highlight at a place in the document. */
-export interface AnnotationHit {
-  readonly source: string;
-  readonly key: string;
-  readonly channel: HighlightChannel;
-  readonly range: Span;
-}
-/** Facet collecting what decorates the views of an editor. */
+/** Facet collecting dynamic view decorations and their external invalidation observers. */
 export const decorationFacet =
   /*#__PURE__*/
-  defineFacet<DecorationSource>('decoration');
-const ids =
-  /*#__PURE__*/
-  new WeakMap<ViewScope, ViewId>();
-/** What sources know a view by. */
-export function idOf(scope: ViewScope): ViewId {
-  const id = ids.get(scope) ?? (Object.freeze({}) as ViewId);
-  ids.set(scope, id);
-  return id;
-}
-const scoped =
-  /*#__PURE__*/
-  new WeakMap<ViewScope, DecorationSource>();
-/** Decorates the views of one scope, and those in it. The result stops it. */
-export function registerScopeDecorator(
-  scope: ViewScope,
-  source: DecorationSource
-): () => void {
-  scoped.set(scope, source);
-  return () => {
-    if (scoped.get(scope) === source) scoped.delete(scope);
-  };
-}
-/** What decorates a view now. */
-export function sourcesOf(
-  editor: Editor,
-  scope: ViewScope
-): readonly DecorationSource[] {
-  const all = [...facet(editor, decorationFacet)];
-  for (let at: ViewScope | undefined = scope; at; at = at.parent) {
-    const source = scoped.get(at);
-    if (source) all.push(source);
-  }
-  return all;
-}
+  defineFacet<DecorationEntry>('decoration');
 /** Shows suggestions next to the document. The view reads it from the ledger. */
 export type ReviewSource = (
   editor: Editor
 ) => ReturnType<NonNullable<ViewHooks['review']>>;
-/** Facet exposing the active review ledger source for rendering inline suggestions. `reviewing` paints them too. */
+/** Facet exposing the active review ledger source for rendering inline suggestions. */
 export const reviewFacet =
   /*#__PURE__*/
   defineFacet<ReviewSource, ReviewSource | undefined>('review', only);

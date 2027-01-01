@@ -385,7 +385,7 @@ export async function POST(req: NextRequest) {
 
 ## 推测通道（Speculative lanes）
 
-`CopilotPlugin` 基于 Plate 的 `SpeculativeLane` API 运行。触发补全时，`CopilotPlugin` 在光标位置打开一个推测通道，将流式补全文本写入 `tail` 而无需调用 `editor.update`，通过 `decoration(...)` 渲染幽灵文本小部件，并在接受时通过单次可撤销事务提交。通道修订在提升前仅存在于会话中，不会污染撤销历史、持久化文档记录或同步日志。
+`CopilotPlugin` 基于 Plate 的 `SpeculativeLane` API 运行。触发补全时，`CopilotPlugin` 在光标位置打开一个推测通道，将流式补全文本写入 `tail` 而无需调用 `editor.update`，通过 `decorationFacet` 渲染幽灵文本小部件，并在接受时通过单次可撤销事务提交。通道修订在提升前仅存在于会话中，不会污染撤销历史、持久化文档记录或同步日志。
 
 构建自定义行内幽灵文本、流式语音听写，或锚定到点与选区的流式 AI 预览时，可直接使用 `SpeculativeLane`。
 
@@ -453,12 +453,42 @@ export function watchPromotions(editor: Editor) {
 }
 ```
 
-### 在 React 中订阅推测通道
+### 渲染装饰并在 React 中订阅
 
-在编辑器树之外的 React 组件中，使用 `useSpeculativeLanes` 和 `useSpeculativeLane` 订阅快照：
+在插件的 `decorate` 配置中使用 `decorationFacet`，即可在通道所属节点上按帧合并渲染并自动延迟 IME 组合期间的绘制。在编辑器树之外的 React 组件中，使用 `useSpeculativeLanes` 和 `useSpeculativeLane` 订阅快照：
 
 ```tsx title="speculative-overlay.tsx" showLineNumbers
+import {
+  openSpeculativeLane,
+  definePlugin,
+  type LaneSnapshot,
+  decorationFacet,
+  provide,
+} from 'platejs';
 import { useSpeculativeLane, useSpeculativeLanes } from 'platejs/react';
+
+const dictationDecoration = provide(decorationFacet, //
+  React.ReactNode,
+  string
+>({
+  filter: (lane): lane is LaneSnapshot<string, object> =>
+    typeof lane.tail === 'string',
+  id: 'dictation-preview',
+  presentation: 'widget',
+  render: (lane) => (
+    <span className="text-muted-foreground">
+      {lane.tail}
+    </span>
+  ),
+});
+
+export const DictationOverlayPlugin = definePlugin({ key: 'dictation-overlay', build() { return [provide(decorationFacet, { decorate: {
+    observe: ({ editor, refresh }) =>
+      dictationDecoration.observe?.({ editor, refresh }) ?? (() => {}),
+    read: ({ editor, entry }) =>
+      dictationDecoration.read({ editor, entry }),
+    static: false,
+  }, pluginKey: 'dictation-overlay' })]; } });
 
 export function DictationStatusBar() {
   const lanes = useSpeculativeLanes();
@@ -602,6 +632,10 @@ export function DictationStatusBar() {
 ### `speculativeLanes(editor)`
 
 从 `platejs` 导入。订阅 `editor` 上推测通道的新增、修订与终态转换，返回取消订阅函数。
+
+### `decorationFacet`
+
+从 `platejs` 导入。创建无头安全的 `decorationFacet`，在通道所属节点上按值缓存渲染并自动延迟 IME 刷新。支持 `id`、`render`、可选 `filter`、`presentation`（默认 `'widget'`；对符合条件的 `range`/`blocks` 通道可设为 `'replace'`，否则自动回退为 `'widget'`）、`as`、`attributes` 以及 `renderEmpty`（默认 `false`）。
 
 ### 推测提交标记
 

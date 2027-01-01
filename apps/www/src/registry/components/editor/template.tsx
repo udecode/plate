@@ -16,14 +16,12 @@ import {
   UsersIcon,
 } from 'lucide-react';
 import {
-  blockOf,
   chainAt,
   createEditor,
-  decoration,
+  decorationFacet,
   definePlugin,
   DetailsPlugin,
   type DocumentJSON,
-  type DOMPart,
   isElementNode,
   isTextNode,
   type NodeJSON,
@@ -34,6 +32,8 @@ import {
   reactRenderFacet,
   selectionOf,
   setProps,
+  span,
+  type Span,
   valueOf,
 } from 'platejs';
 import {
@@ -112,22 +112,6 @@ import { BaseTemplateRulePlugin } from './template-plugin';
 
 const nodeText = (node: NodeJSON): string =>
   isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
-
-/** Marks every `details` clause open so `DetailsPlugin` never folds a clause shut in previews. */
-const openDetailsChildren = (nodes: readonly NodeJSON[]): readonly NodeJSON[] =>
-  nodes.map((node) =>
-    isElementNode(node)
-      ? {
-          ...node,
-          children: openDetailsChildren(node.children),
-          ...(node.type === 'details' && { open: true }),
-        }
-      : node
-  );
-const openDetailsInDocument = (doc: DocumentJSON): DocumentJSON => ({
-  ...doc,
-  children: openDetailsChildren(doc.children),
-});
 
 /** A signer has to read every clause, so an agreement never folds one shut. */
 function OpenDetailsStatic(
@@ -234,23 +218,43 @@ const getTemplateRuleAttrs = (node: NodeJSON) => {
   };
 };
 
-/** Attaches edit-only `templateRule` indicators without wrapping `tableRow` or `details`. */
+/**
+ * React plugin for `templateRule` block properties. Attaches edit-only visual
+ * indicators directly through decorations and `reactRenderFacet` so `tableRow`
+ * and `details` keep valid native HTML structure with zero wrapper DOM nodes.
+ */
 export const TemplateRulePlugin = [
   BaseTemplateRulePlugin,
-  decoration({
-    pluginKey: 'templateRule',
-    block(node, { readOnly }) {
-      const info = readOnly ? null : getTemplateRuleAttrs(node);
-      return info
-        ? [{ attrs: info.attrs, class: info.className, kind: 'node' }]
-        : [];
+  provide(decorationFacet, {
+    *decorate({ readOnly, state, visible }) {
+      if (readOnly) return;
+      for (const range of visible) {
+        for (const [key, , node] of state.doc.nodes(range)) {
+          if (!isElementNode(node)) continue;
+          const info = getTemplateRuleAttrs(node);
+          if (!info) continue;
+          yield {
+            attrs: info.attrs,
+            className: info.className,
+            kind: 'node' as const,
+            node: key,
+          };
+        }
+      }
     },
+    pluginKey: 'templateRule',
   }),
   provide(reactRenderFacet, {
     type: 'tableRow',
     useAttributes({ node }) {
-      const info = useEditorReadOnly() ? null : getTemplateRuleAttrs(node);
-      return info ? { ...info.attrs, className: info.className } : null;
+      const readOnly = useEditorReadOnly();
+      if (readOnly) return null;
+      const info = getTemplateRuleAttrs(node);
+      if (!info) return null;
+      return {
+        ...info.attrs,
+        className: info.className,
+      };
     },
   }),
 ];
@@ -296,42 +300,48 @@ function TemplateTokenWidget({ widget }: WidgetProps) {
   );
 }
 
-/** Shows each valid `{{variable}}` token as one labeled pill while keeping raw text in the document. */
+/**
+ * Shows each valid `{{variable}}` token as one labeled pill. The document keeps
+ * the raw token text, so `compileTemplate`, copy, and undo still see it.
+ */
 export const TemplateTokenPlugin = definePlugin({
   key: TEMPLATE_TOKEN_KEY,
   build: () => [
-    decoration({
-      pluginKey: TEMPLATE_TOKEN_KEY,
-      nodes: (state, { visible }) => {
-        const out: Array<readonly [NodeKey, DOMPart]> = [];
-        for (const range of visible) {
-          for (const [, at, node] of state.doc.nodes(range)) {
-            if (!isTextNode(node) || !node.text.includes('{{')) continue;
-            const line = blockOf(state, at);
-            if (!line) continue;
-            for (const match of node.text.matchAll(TEMPLATE_TOKEN_RE)) {
-              const variable = match[1].trim();
-              if (!isSafeTemplatePath(variable)) continue;
-              const from = at.pos + match.index;
-              const relFrom = from - line.start;
-              const key = `${TEMPLATE_TOKEN_WIDGET}:${from}:${variable}`;
-              out.push([
-                line.key,
-                {
-                  atomic: true,
-                  from: relFrom,
-                  key,
-                  kind: 'replace',
-                  to: relFrom + match[0].length,
-                },
-              ]);
-            }
+    provide(decorationFacet, {
+      decorate: ({ editor }) => {
+        const size = editor.state.doc.size();
+        if (size <= 0) return [];
+        const decorations: Array<{
+          readonly atomic: true;
+          readonly block: false;
+          readonly key: string;
+          readonly kind: 'replace';
+          readonly range: Span;
+        }> = [];
+        for (const [, at, node] of editor.state.doc.nodes(span(0, size))) {
+          if (!isTextNode(node) || !node.text.includes('{{')) continue;
+          for (const match of node.text.matchAll(TEMPLATE_TOKEN_RE)) {
+            const variable = match[1].trim();
+            if (!isSafeTemplatePath(variable)) continue;
+            const from = at.pos + match.index;
+            const to = from + match[0].length;
+            decorations.push({
+              atomic: true,
+              block: false,
+              key: `${TEMPLATE_TOKEN_WIDGET}:${from}:${variable}`,
+              kind: 'replace',
+              range: span(from, to, at.root),
+            });
           }
         }
-        return out;
+        return decorations;
       },
+      pluginKey: TEMPLATE_TOKEN_KEY,
     }),
-    widgetView({ component: TemplateTokenWidget, name: TEMPLATE_TOKEN_WIDGET }),
+    widgetView({
+      component: TemplateTokenWidget,
+      name: TEMPLATE_TOKEN_WIDGET,
+    }),
   ],
 });
 
@@ -1983,11 +1993,10 @@ export function TemplateIntakeView({
       compiled.document as DocumentJSON,
       started
     );
-    const previewDoc = applied.ok
-      ? applied.document
-      : applyPartialPreviewValues(compiled.document as DocumentJSON, started);
     return createEditor({
-      initialValue: openDetailsInDocument(previewDoc),
+      initialValue: applied.ok
+        ? applied.document
+        : applyPartialPreviewValues(compiled.document as DocumentJSON, started),
       plugins: [...plugins],
     });
   }, [applyPartialPreviewValues, compiled, plugins, submissions]);
@@ -3327,9 +3336,7 @@ export function TemplateMailMergePanel({
   const previewEditor = React.useMemo(() => {
     if (!activePacket || !activePacket.ok) return null;
     return createEditor({
-      initialValue: openDetailsInDocument(
-        activePacket.document as DocumentJSON
-      ),
+      initialValue: activePacket.document as DocumentJSON,
       plugins: [...plugins],
     });
   }, [activePacket, plugins]);

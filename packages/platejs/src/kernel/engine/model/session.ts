@@ -40,7 +40,7 @@ import {
 import { KernelRefusalError, copyJson, refuse } from './canonical';
 import { type Arrival, propsOf } from './change';
 import type { Core } from './core';
-import { type Dirty, dirtyKeys } from './dirty';
+import { dirtyKeys } from './dirty';
 import {
   type Doc as G3Doc,
   MAIN,
@@ -81,7 +81,7 @@ type Mutation = {
   /** What came from the room, for a commit of origin `remote`. */
   arrived?: readonly Arrival[];
   /** The elements that differ, when the rules have asked for them. */
-  dirty?: Dirty | undefined;
+  dirty?: readonly NodeKey[] | undefined;
 };
 type Observer = (
   receipt: Receipt,
@@ -734,9 +734,6 @@ export class Session implements DocumentSession {
       get dirty() {
         return dirty();
       },
-      get reshaped() {
-        return !!dirty().reshaped;
-      },
       map: (target: Point | Span | Anchor) =>
         'encoded' in target
           ? doc.locate(target)
@@ -895,7 +892,7 @@ export class Session implements DocumentSession {
       if (!steps.length && !effects.length && marks === start.storedMarks) {
         return { status: 'unchanged', value };
       }
-      let dirty: Dirty = [];
+      let dirty: readonly NodeKey[] = [];
       let read = view.doc;
       for (let pass = 0; ; pass++) {
         const count = steps.length;

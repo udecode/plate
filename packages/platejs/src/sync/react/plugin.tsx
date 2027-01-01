@@ -1,7 +1,7 @@
 /** @jsxRuntime automatic */
 import { type ComponentType, useLayoutEffect, useRef, useState } from 'react';
 
-import { type SyncPeer, SyncPlugin, userColorOf } from '..';
+import { type SyncPeer, SyncPlugin, USER_COLOR_COUNT, userColorOf } from '..';
 import type { Editor } from '../../core/editor';
 import { provide } from '../../core/facet';
 import { definePlugin, type PluginHandle } from '../../core/plugin';
@@ -13,7 +13,6 @@ import type { Mounted } from '../../dom/mount';
 import { slotView } from '../../react/elements';
 import type { SlotProps } from '../../react/plate-view';
 import { usePluginOption } from '../../react/selectors';
-import { paintOf } from '../color';
 import { linkOf, newsOf, syncPeerSelection } from '../link';
 import { useSyncPeers } from './hooks';
 
@@ -38,7 +37,7 @@ const nameOf = ({ data, user }: SyncPeer): string => {
 };
 /** A bar with a name on top of it. `--remote-0` to `--remote-7` set the colors. */
 export function PeerCaret({ peer, color, caret, view }: PeerCaretProps) {
-  const paint = paintOf(color);
+  const paint = `var(--remote-${color}, hsl(${(color * 360) / USER_COLOR_COUNT} 65% 40%))`;
   const isRight = caret.left - view.left > view.width / 2;
   return (
     <span

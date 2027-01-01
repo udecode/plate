@@ -20,7 +20,7 @@ const factories = new Set(
   createElementWithDefaultText createFoldingRegionsInstance createHeadingFoldProvider
   createHyperscript createMediaPluginApi
   createMediaPluginUpdate createNativeAuthoredCapability createPlateDocProjection
-  createPluginPoint createPortToken createSyncReactPlugin
+  createPluginPoint createPortToken createRemoteCursorDecorate createSyncReactPlugin
   customAlphabet defineBoardShape defineBuiltinPlugin defineCommand defineContributionPoint defineFacet defineLens definePlugin definePluginPoint defineSchema defineStore defineTxExtension
   domEvents failure fields hasOne highlights inexact inputRules inputRuleVeto inputRuleVeto.of inputStages inputSurfaces isApplePlatform isFunction
   isStoredInterchangeUrl keymap lockWriteExemption makeAround makeStandaloneBlock

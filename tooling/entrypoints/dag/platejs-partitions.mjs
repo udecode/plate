@@ -29,6 +29,7 @@ export const platejsSourceOwners = {
   'features/code-block/react/codemirror/external-text-stage':
     'react/external-text',
   'features/code-block/react/external-text': 'react',
+  'features/code-block/react/highlight': 'react',
   'features/combobox/react/index': 'react',
   'features/combobox/react/matcher.internal': 'react',
   'features/combobox/react/owner.internal': 'react',
@@ -134,6 +135,7 @@ export const platejsTaskPartitions = singletonPartitions([
   'labs/format-blocks',
   'labs/guardrails',
   'labs/lens',
+  'labs/lint',
   'labs/mcp-apps',
   'labs/meeting-docs',
   'labs/playbook',
@@ -171,6 +173,7 @@ export const platejsTaskPartitions = singletonPartitions([
   'react-core',
   'root',
   'safety',
+  'search',
   'serialize',
   'spatial',
   'static',

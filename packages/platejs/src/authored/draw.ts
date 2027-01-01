@@ -1,8 +1,7 @@
 import { toHTML } from '../core/draw';
 import type { Editor } from '../core/editor';
-import type { DecorationSource, DOMPart } from '../core/facets';
+import type { DecorationEntry } from '../core/facets';
 import {
-  cutRange,
   ends,
   isInline,
   isTextblock,
@@ -15,7 +14,6 @@ import {
   type EditorState,
   isElementNode,
   type NodeJSON,
-  type NodeKey,
   type Point,
   type Span,
 } from '../core/types';
@@ -28,8 +26,8 @@ import { authoredView, KEY, partsShown, viewStoreOf } from './reading';
 import { authoredThreadRange, authoredThreads } from './threads';
 import type { AuthoredChange, AuthoredPart } from './types';
 
-/** A part of a block, with the block. */
-type Drawn = readonly [NodeKey, DOMPart];
+type Decoration =
+  ReturnType<DecorationEntry['decorate']> extends Iterable<infer D> ? D : never;
 type Attrs = Readonly<Record<string, string>>;
 
 /** Attributes by which a theme colors a suggestion and an app finds it on the page. */
@@ -75,17 +73,6 @@ const hasInlineElementWithText = (
     return hasInlineElementWithText(state, node.children, type, text);
   });
 
-function* mark(
-  state: EditorState,
-  range: Span,
-  tag: string,
-  attrs: Attrs
-): Generator<Drawn> {
-  const spec = { tag, attrs };
-  for (const [key, from, to] of cutRange(state, range)) {
-    yield [key, { kind: 'mark', from, to, spec }];
-  }
-}
 /** Text and whole elements of a range in the part of the document that is on the page. */
 function* cover(
   state: EditorState,
@@ -94,7 +81,7 @@ function* cover(
   tag: string,
   attrs: Attrs,
   unwrap?: (node: NodeJSON) => boolean
-): Generator<Drawn> {
+): Generator<Decoration> {
   const { from, to, root } = ends(range);
   let done = from;
   for (const each of visible) {
@@ -106,12 +93,18 @@ function* cover(
       const end = pos + widthOf(state, node);
       if (!isElementNode(node)) {
         const text = span(Math.max(pos, from), Math.min(end, to), root);
-        yield* mark(state, text, tag, attrs);
+        if (text.anchor.pos < text.focus.pos) {
+          yield {
+            kind: 'mark',
+            range: text,
+            spec: { tag, attrs, children: [0] },
+          };
+        }
       } else if (pos >= from && end <= to) {
         const nodeAttrs = unwrap?.(node)
           ? { ...attrs, 'data-suggestion-kind': 'unwrap' }
           : attrs;
-        yield [key, { kind: 'node', attrs: nodeAttrs }];
+        yield { kind: 'node', node: key, attrs: nodeAttrs };
         done = end;
       }
     }
@@ -136,28 +129,11 @@ const isNear = (range: Span, visible: readonly Span[]) => {
   });
 };
 
-/** A widget in a line, or for a place between blocks one next to the top block that holds it. */
-function* widgetAt(
-  state: EditorState,
-  at: Point,
-  key: string
-): Generator<Drawn> {
-  const line = textblockAt(state, at);
-  if (line) yield [line.key, { kind: 'widget', at: at.pos - line.start, key }];
-  if (line) return;
-  const end = Number(at.pos === state.doc.size(at.root));
-  const from = at.pos - end;
-  const row = state.doc
-    .blocks(span(from, from + 1, at.root))
-    .find(({ pos, size }) => pos <= from && from < pos + size);
-  if (row) yield [row.key, { kind: 'widget', at: end, key, block: true }];
-}
-
 function* drawParts(
   editor: Editor,
   state: EditorState,
   visible: readonly Span[]
-): Generator<Drawn> {
+): Generator<Decoration> {
   const { mode } = authoredView(editor);
   if (mode === 'accepted' || mode === 'original') return;
   const projected = partsShown(editor);
@@ -199,9 +175,13 @@ function* drawParts(
         part.kind === absent ||
         (part.node === null && isBreak(state, part.content.value.children));
       if (isPlace) {
-        // The key changes with the content, so that a component draws it again.
-        const key = [KEY, side, index, change.edits.at(-1), id].join(SEPARATOR);
-        yield* widgetAt(state, at, key);
+        yield {
+          kind: 'widget',
+          at,
+          block: textblockAt(state, at) === null,
+          // The key changes with the content, so that a component draws it again.
+          key: [KEY, side, index, change.edits.at(-1), id].join(SEPARATOR),
+        };
       } else {
         let attrs = suggestionAttributes(editor, change, part.kind);
         if (part.kind === 'format' && part.node !== null) {
@@ -264,7 +244,7 @@ function* drawParts(
             baseNode && unwrapCheck?.(baseNode)
               ? { ...attrs, 'data-suggestion-kind': 'unwrap' }
               : attrs;
-          yield [part.node, { kind: 'node', attrs: nodeAttrs }];
+          yield { kind: 'node', node: part.node, attrs: nodeAttrs } as const;
         } else {
           yield* cover(
             state,
@@ -283,7 +263,7 @@ function* drawThreads(
   editor: Editor,
   state: EditorState,
   visible: readonly Span[]
-): Generator<Drawn> {
+): Generator<Decoration> {
   for (const { id } of authoredThreads(editor, { resolved: false })) {
     const range = authoredThreadRange(editor, id);
     if (range) {
@@ -291,14 +271,13 @@ function* drawThreads(
     }
   }
 }
-export const suggestions: DecorationSource = {
+export const suggestions: DecorationEntry = {
   pluginKey: KEY,
-  *nodes(state, { editor, visible }) {
+  *decorate({ editor, state, visible }) {
     yield* drawThreads(editor, state, visible);
     yield* drawParts(editor, state, visible);
   },
-  observe: ({ editor, refresh }) =>
-    viewStoreOf(editor).subscribe(() => refresh([])),
+  observe: ({ editor, refresh }) => viewStoreOf(editor).subscribe(refresh),
 };
 
 /** What a widget stands for: content that a suggestion adds or removes and that is not in the text of the view. */

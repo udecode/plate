@@ -1,27 +1,22 @@
 import {
   type Block,
-  blockOf,
-  cutRange,
-  decoration,
+  decorationFacet,
   definePlugin,
   type DocumentJSON,
-  type DOMPart,
   draw,
   type Editor,
-  type EditorState,
   elementOf,
   getPluginStore,
   hasPlugin,
   htmlRule,
   isElementNode,
   markdownRule,
-  type NodeKey,
   plainTextRule,
   pluginStoreFacet,
   provide,
   schemaContribution,
   span,
-  speculativeLanes,
+  type Span,
   type Transaction,
 } from 'platejs';
 import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
@@ -46,11 +41,10 @@ export const DOC_AUDIO_SPECULATIVE_LANE_PREFIX = 'doc-audio-dictation:';
 
 const blocksOf = (reader: Editor | Transaction, root?: string): Block[] => {
   const { doc } = reader.state;
-  const docRoot = root === 'main' ? undefined : root;
-  const size = doc.size(docRoot);
+  const size = doc.size(root);
   if (size <= 0) return [];
   const out: Block[] = [];
-  for (const [key, at] of doc.nodes(span(0, size, docRoot))) {
+  for (const [key, at] of doc.nodes(span(0, size, root))) {
     if (doc.resolve(at).length === 0) {
       const blk = elementOf(reader, key);
       if (blk) out.push(blk);
@@ -265,13 +259,8 @@ export const BaseDocAudioPlugin = definePlugin({
         key: 'docAudio',
         initialState: () => ({ ...createInitialDocAudioViewState() }),
       }),
-      decoration({
-        pluginKey: 'docAudio',
-        nodes: (
-          state,
-          { editor: view, host }
-        ): Array<readonly [NodeKey, DOMPart]> => {
-          if (!host) return [];
+      provide(decorationFacet, {
+        decorate: ({ editor: view }) => {
           const audioState = getPluginStore(view, BaseDocAudioPlugin).get();
           if (
             audioState.status === 'idle' ||
@@ -282,9 +271,12 @@ export const BaseDocAudioPlugin = definePlugin({
 
           const activeSet = new Set(audioState.activeBlockIds);
           const viewRoot = audioState.activeRootKey || 'main';
-          const docRoot = viewRoot === 'main' ? undefined : viewRoot;
-          const topBlocks = blocksOf(view, docRoot);
-          const decorations: Array<readonly [NodeKey, DOMPart]> = [];
+          const topBlocks = blocksOf(view, viewRoot);
+          const decorations: Array<{
+            readonly kind: 'mark';
+            readonly range: Span;
+            readonly spec: ReturnType<typeof draw>;
+          }> = [];
           const highlightSpec = draw({
             attrs: {
               'data-doc-audio-active': 'true',
@@ -306,23 +298,19 @@ export const BaseDocAudioPlugin = definePlugin({
               activeSet.has(`${viewRoot}:${topIndex}`)
             ) {
               if (topBlk.end > topBlk.start) {
-                for (const [blockKey, from, to] of cutRange(
-                  state,
-                  span(topBlk.start, topBlk.end, topBlk.root)
-                )) {
-                  decorations.push([
-                    blockKey,
-                    { kind: 'mark', from, to, spec: highlightSpec },
-                  ]);
-                }
+                decorations.push({
+                  kind: 'mark',
+                  range: span(topBlk.start, topBlk.end, topBlk.root),
+                  spec: highlightSpec,
+                });
               }
               continue;
             }
 
             const parentId = topId ?? `${viewRoot}:${topIndex}`;
             let rowIndex = 0;
-            for (const [nestedKey, , nestedNode] of state.doc.nodes(
-              span(topBlk.start, topBlk.end, docRoot)
+            for (const [nestedKey, , nestedNode] of view.state.doc.nodes(
+              span(topBlk.start, topBlk.end, viewRoot)
             )) {
               if (!isElementNode(nestedNode)) continue;
               const nestedId =
@@ -337,17 +325,13 @@ export const BaseDocAudioPlugin = definePlugin({
                 (nestedId !== null && activeSet.has(nestedId)) ||
                 (rowKey !== null && activeSet.has(rowKey))
               ) {
-                const nestedBlk = elementOf(state, nestedKey);
+                const nestedBlk = elementOf(view, nestedKey);
                 if (nestedBlk && nestedBlk.end > nestedBlk.start) {
-                  for (const [blockKey, from, to] of cutRange(
-                    state,
-                    span(nestedBlk.start, nestedBlk.end, nestedBlk.root)
-                  )) {
-                    decorations.push([
-                      blockKey,
-                      { kind: 'mark', from, to, spec: highlightSpec },
-                    ]);
-                  }
+                  decorations.push({
+                    kind: 'mark',
+                    range: span(nestedBlk.start, nestedBlk.end, nestedBlk.root),
+                    spec: highlightSpec,
+                  });
                 }
               }
             }
@@ -355,10 +339,11 @@ export const BaseDocAudioPlugin = definePlugin({
 
           return decorations;
         },
-        observe: ({ editor: view, refresh }): (() => void) =>
+        observe: ({ editor: view, refresh }) =>
           getPluginStore(view, BaseDocAudioPlugin).subscribe(() => {
-            refresh([]);
+            refresh();
           }),
+        pluginKey: 'docAudio',
       }),
     ];
   },
@@ -406,35 +391,6 @@ export function docAudioSetActiveCue(
     activeRootKey: next.rootKey,
     status: next.status,
   });
-}
-
-export function docAudioDictationNodes(
-  state: EditorState,
-  editor: Editor,
-  widgetName: string
-): Array<readonly [NodeKey, DOMPart]> {
-  const out: Array<readonly [NodeKey, DOMPart]> = [];
-  for (const snapshot of speculativeLanes(editor)) {
-    if (
-      snapshot.status !== 'active' ||
-      !snapshot.id.startsWith(DOC_AUDIO_SPECULATIVE_LANE_PREFIX) ||
-      typeof snapshot.tail !== 'string' ||
-      !snapshot.tail.length
-    ) {
-      continue;
-    }
-    const line = blockOf(state, snapshot.at.focus);
-    if (!line) continue;
-    out.push([
-      line.key,
-      {
-        at: snapshot.at.focus.pos - line.start,
-        key: `${widgetName}:${snapshot.id}`,
-        kind: 'widget',
-      },
-    ]);
-  }
-  return out;
 }
 
 export type AudioButtonElementType = {

@@ -3,6 +3,7 @@ import { type Editor, historyOf, sessionOf, startEditor } from '../core/editor';
 import { facet } from '../core/facet';
 import {
   aimFacet,
+  decorationFacet,
   inputFacet,
   keyFacet,
   multiFacet,
@@ -16,12 +17,10 @@ import {
   setMountedDelegatedEvents,
   viewFacet,
 } from '../core/mounted';
-import { rangeOf } from '../core/read';
+import { rangeOf, span } from '../core/read';
 import { clearTransferReceipt } from '../core/transfer';
 import type { NodeKey } from '../core/types';
 import { mount, type ViewHooks } from '../kernel/view';
-import { listen, stopAll } from '../kernel/view/parts';
-import { decorationsOf, drivers } from './decorate';
 import { getActiveElement, type Mounted, mountsOf } from './focus';
 import { createForeignSurfaces } from './foreign';
 import { combosOf, isComposingKeyEvent, usesAppleDOMHotkeys } from './hotkeys';
@@ -106,15 +105,18 @@ export function mountEditor(
     );
   };
   // The view runs its hooks inside of one update. What opens updates itself has to run before, so these come first.
-  const own = <E extends Event>(name: string, run: (event: E) => boolean) =>
-    listen<E>(host, name, (event) => {
+  const own = <E extends Event>(name: string, run: (event: E) => boolean) => {
+    const listen = (event: Event) => {
       if (!isOwn(event)) return;
       view.flush();
-      if (!run(event)) return;
+      if (!run(event as E)) return;
       // native-override: a plugin, a shortcut or undo made the edit that this event asks for
       event.preventDefault();
       follow();
-    });
+    };
+    host.addEventListener(name, listen);
+    return () => host.removeEventListener(name, listen);
+  };
   const owned = [
     own('keydown', press),
     own<InputEvent>('beforeinput', ({ inputType }) => replay(inputType)),
@@ -122,9 +124,17 @@ export function mountEditor(
 
   let plugged: ReadonlyArray<(() => void) | void> = [];
   const plug = () => {
-    plugged = facet(editor, viewFacet).map((run) => run(self));
+    const refresh = () => view.decorate();
+    plugged = [
+      ...facet(editor, viewFacet).map((run) => run(self)),
+      ...facet(editor, decorationFacet).map(({ observe }) =>
+        observe?.({ editor, refresh, scope })
+      ),
+    ];
   };
-  const unplug = () => stopAll(plugged);
+  const unplug = () => {
+    for (const stop of plugged) stop?.();
+  };
   const initialRole = host.getAttribute('role');
   const initialMultiLine = host.getAttribute('aria-multiline');
   const dress = () => {
@@ -144,15 +154,6 @@ export function mountEditor(
     else host.removeAttribute('data-editor-virtualized');
   };
 
-  const decorations = decorationsOf({
-    editor,
-    host,
-    scope,
-    root,
-    readOnly,
-    renamed: overridden,
-    hint: () => options.placeholder,
-  });
   const review = facet(editor, reviewFacet);
   const hooks: ViewHooks = {
     spec: (node, key) => {
@@ -180,9 +181,35 @@ export function mountEditor(
       return options.portal ? options.drawn : NONE;
     },
     portal: (slot) => options.portal?.(slot) ?? null,
-    painter: decorations.painter,
-    parts: decorations.parts,
-    stale: decorations.stale,
+    *decorations(state, visible) {
+      const { placeholder } = options;
+      if (placeholder && state.doc.size(root) === 2) {
+        for (const [node] of state.doc.nodes(span(0, 1, root))) {
+          const attrs = { 'data-placeholder': placeholder };
+          yield { kind: 'node', node, attrs };
+        }
+      }
+      for (const { decorate } of facet(editor, decorationFacet)) {
+        for (const item of decorate({
+          editor,
+          host,
+          scope,
+          state,
+          visible,
+          readOnly: readOnly(),
+        })) {
+          if (
+            item.kind === 'node' &&
+            Object.keys(item.attrs).some(
+              (name) => name.toLowerCase() === 'data-editor-node-key'
+            )
+          ) {
+            overridden.add(item.node);
+          }
+          yield item;
+        }
+      }
+    },
     beforeInput(intent, tx) {
       if (intent.kind !== 'insert') follow();
       return facet(tx, inputFacet).some((run) => run(intent, tx));
@@ -205,10 +232,8 @@ export function mountEditor(
     ...(root !== undefined && { root }),
     ...(rootKind && { rootKind }),
   });
-  decorations.start(view);
   const refresh = () => {
     dress();
-    decorations.refresh(null);
     view.invalidate();
   };
   const all = mountedRegistry.get(editor) ?? new Set<MountedHost>();
@@ -221,7 +246,6 @@ export function mountEditor(
     foreign,
     scope,
     closest,
-    drawOver: decorations.drawOver,
     update(next) {
       options = next;
       refresh();
@@ -231,14 +255,12 @@ export function mountEditor(
       setMountedDelegatedEvents(self);
       all.delete(self);
       unplug();
-      stopAll(owned);
+      for (const release of owned) release();
       stop();
       view.destroy();
-      decorations.destroy();
     },
   };
   setMountedDelegatedEvents(self, options.delegateEvents);
-  drivers.set(self, decorations);
   all.add(self);
   plug();
   const stop = editor.onConfigure(() => {

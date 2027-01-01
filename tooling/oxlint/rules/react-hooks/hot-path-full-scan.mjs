@@ -35,9 +35,6 @@ const HOT_CALLBACK_NAMES = new Set([
   'spec',
 ]);
 
-/** What a decoration source runs once for each editor or view. Its other callbacks run at every draw. */
-const COLD_DECORATION_LANES = new Set(['observe', 'ranges']);
-
 const SYNC_ITERATION_METHODS = new Set([
   'every',
   'filter',
@@ -401,7 +398,7 @@ export const noHotPathFullScan = {
       });
     };
 
-    const checkRuleObject = (objNode, hookLabel, cold) => {
+    const checkRuleObject = (objNode, hookLabel) => {
       if (objNode?.type !== 'ObjectExpression') return;
       if (hasDocumentScope(objNode)) return;
       for (const prop of objNode.properties) {
@@ -409,10 +406,7 @@ export const noHotPathFullScan = {
         const val = stripTsWrappers(prop.value);
         if (!isFunction(val)) continue;
         const name = staticKeyName(prop.key, prop.computed);
-        if (
-          typeof name === 'string' &&
-          (cold?.has(name) || NON_HOT_NESTED_PROP_RE.test(name))
-        ) {
+        if (typeof name === 'string' && NON_HOT_NESTED_PROP_RE.test(name)) {
           continue;
         }
         checkHotFn(val, name ? `${hookLabel}.${name}` : hookLabel);
@@ -470,41 +464,35 @@ export const noHotPathFullScan = {
         const provideFn = resolvePlateSymbol(
           callee,
           imports,
-          new Set(['decoration', 'provide']),
+          new Set(['provide']),
           { allowUnshadowedCanonical: true }
         );
-        if (!provideFn) return;
+        if (!provideFn || node.arguments.length < 2) return;
 
-        const isDecoration = provideFn === 'decoration';
-        const facetName = isDecoration
-          ? 'decorationFacet'
-          : resolvePlateSymbol(
-              node.arguments[0],
-              imports,
-              PLATE_HOT_FACET_SET,
-              { allowUnshadowedCanonical: true }
-            );
+        const facetName = resolvePlateSymbol(
+          node.arguments[0],
+          imports,
+          PLATE_HOT_FACET_SET,
+          { allowUnshadowedCanonical: true }
+        );
         if (!facetName) return;
 
-        const specArg = stripTsWrappers(node.arguments[isDecoration ? 0 : 1]);
+        const specArg = stripTsWrappers(node.arguments[1]);
         if (!specArg) return;
 
-        const label = isDecoration ? provideFn : `provide(${facetName})`;
-        const cold =
-          facetName === 'decorationFacet' ? COLD_DECORATION_LANES : undefined;
         if (isFunction(specArg)) {
-          checkHotFn(specArg, label);
+          checkHotFn(specArg, `provide(${facetName})`);
         } else if (specArg.type === 'ObjectExpression') {
-          checkRuleObject(specArg, label, cold);
+          checkRuleObject(specArg, `provide(${facetName})`);
         } else if (specArg.type === 'Identifier') {
           const values = writtenValues(context, specArg);
           for (const raw of values) {
             const val = stripTsWrappers(raw);
             if (!val) continue;
             if (isFunction(val) || val.type === 'FunctionDeclaration') {
-              checkHotFn(val, label);
+              checkHotFn(val, `provide(${facetName})`);
             } else if (val.type === 'ObjectExpression') {
-              checkRuleObject(val, label, cold);
+              checkRuleObject(val, `provide(${facetName})`);
             }
           }
         }

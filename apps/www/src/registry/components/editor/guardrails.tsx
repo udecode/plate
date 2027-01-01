@@ -6,8 +6,7 @@ import {
   type Block,
   byId,
   CodeBlockPlugin,
-  decoration,
-  type DecorationSource,
+  decorationFacet,
   definePlugin,
   type DocumentJSON,
   type Editor,
@@ -787,9 +786,13 @@ interface GuardrailsRuntime {
 interface GuardrailsInstance {
   readonly acquire: () => () => void;
   readonly beforePublish: () => void;
+  readonly decorate: (
+    view: Editor
+  ) => ReturnType<
+    ReturnType<typeof createDiagnosticDecorationSource>['decorate']
+  >;
   readonly dispose: () => void;
-  readonly nodes: NonNullable<DecorationSource['nodes']>;
-  readonly observe: NonNullable<DecorationSource['observe']>;
+  readonly observe: (refresh: () => void) => () => void;
   readonly onCommit: (commit: Receipt) => void;
   readonly runtime: GuardrailsRuntime;
 }
@@ -1201,17 +1204,16 @@ function ensureGuardrailsInstance(editor: Editor): GuardrailsInstance {
     beforePublish: () => {
       controller.beforePublish();
     },
+    decorate: (view) =>
+      pluginStore.get('active') ? decorationSource.decorate(view) : [],
     dispose: () => {
       GUARDRAILS_RUNTIMES.delete(instanceKey);
       GUARDRAILS_INSTANCES.delete(instanceKey);
       stopStateSync();
       controller.dispose();
     },
-    nodes: (state, view) =>
-      pluginStore.get('active')
-        ? (decorationSource.nodes?.(state, view) ?? [])
-        : [],
-    observe: (context) => decorationSource.observe?.(context),
+    observe: (refresh) =>
+      decorationSource.observe?.({ editor, refresh }) ?? (() => undefined),
     onCommit: (commit) => {
       if (!pluginStore.get('active')) return;
       if (
@@ -1276,12 +1278,12 @@ const BaseGuardrailsPlugin = definePlugin({
           ensureGuardrailsInstance(editor).onCommit(receipt);
         },
       }),
-      decoration({
+      provide(decorationFacet, {
+        decorate: ({ editor }) =>
+          ensureGuardrailsInstance(editor).decorate(editor),
+        observe: ({ editor, refresh }) =>
+          ensureGuardrailsInstance(editor).observe(refresh),
         pluginKey: 'guardrails',
-        nodes: (state, view) =>
-          ensureGuardrailsInstance(view.editor).nodes(state, view),
-        observe: (context) =>
-          ensureGuardrailsInstance(context.editor).observe(context),
       }),
       keymap('guardrails', {
         fix: {

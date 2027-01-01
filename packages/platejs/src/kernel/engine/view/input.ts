@@ -5,7 +5,7 @@ import { cursor, finish, put } from './dom';
 import { block, DEL, ordered, point, sameBlock, span } from './edit';
 import { selection, writeSelection } from './geometry';
 import type { View } from './index';
-import type { Line, Row } from './rows';
+import type { Line } from './rows';
 
 /** The key that a command handled. Its release can reach another view, because an undo can move focus. */
 let handledKey = '';
@@ -59,8 +59,6 @@ export class Input {
   #restores: Array<() => void> = [];
   /** Names the undo step that the next edit joins. */
   #history = '';
-  /** The block that an input method writes in, or wrote in last. */
-  row: Row | undefined;
   #reading = false;
   #suppress = false;
   /** The browser announced an edit, so the next page change is its own. */
@@ -103,10 +101,7 @@ export class Input {
         }
       }
       this.composing = true;
-      this.row = view.range
-        ? view.renderer.lineAt(view.range.focus)?.row
-        : undefined;
-      view.refresh([]);
+      view.notify();
     });
     view.on('compositionend', (e) => {
       this.#finalText = e.data || this.#finalText;

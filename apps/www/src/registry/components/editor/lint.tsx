@@ -6,12 +6,10 @@ import {
   allBlocks,
   type Block,
   CodeBlockPlugin,
-  cutRange,
-  decoration,
+  type DecorationEntry,
+  decorationFacet,
   definePlugin,
-  type DOMPart,
   type Editor,
-  type EditorState,
   type ElementNode,
   ends,
   getPluginStore,
@@ -21,7 +19,6 @@ import {
   isCollapsed,
   keymap,
   lifecycleFacet,
-  type NodeKey,
   pluginElementType,
   pluginStoreFacet,
   type Point,
@@ -46,16 +43,18 @@ import {
   type Diagnostic,
   type DiagnosticAction,
   type DiagnosticStore,
+} from 'platejs/labs/diagnostics';
+import {
+  LintPlugin,
+  type LintFinding,
+  type LintRule,
+  lintMove,
+  lintRange,
   lintAt,
   lintDismiss,
-  type LintFinding,
   lintFindings,
   lintFix,
-  lintMove,
-  LintPlugin,
-  lintRange,
-  type LintRule,
-} from 'platejs/labs/diagnostics';
+} from 'platejs/labs/lint';
 import { LockPlugin, isLocked } from 'platejs/lock';
 import {
   slotView,
@@ -78,7 +77,8 @@ import {
 import { useYieldFloatingToolbar } from '@/registry/components/editor/toolbar-overlay';
 import { useVisibleAnchor } from '@/registry/hooks/use-visible-anchor';
 
-type SentenceLensPart = readonly [NodeKey, DOMPart];
+type Decoration =
+  ReturnType<DecorationEntry['decorate']> extends Iterable<infer D> ? D : never;
 
 const rangeStart = (range: Span): Point => {
   const { from, root } = ends(range);
@@ -1831,9 +1831,7 @@ const EMPTY_LENGTH_REPORT: SentenceLengthReport = computeSentenceLengthReport(
   []
 );
 const NO_ROLE_SUMMARY: readonly SentenceRoleSummaryItem[] = Object.freeze([]);
-const EMPTY_SENTENCE_DECORATIONS: readonly SentenceLensPart[] = Object.freeze(
-  []
-);
+const EMPTY_SENTENCE_DECORATIONS: readonly Decoration[] = Object.freeze([]);
 
 const sentenceLensInitialState: SentenceLensPluginState = {
   active: false,
@@ -1958,8 +1956,8 @@ export function sentenceLensStepRole(
  * and keeps its own per-block cache independent of `platejs/diagnostics` action bridges.
  */
 interface SentenceLensInstance {
+  readonly decorate: (view: Editor) => readonly Decoration[];
   readonly dispose: () => void;
-  readonly nodes: (state: EditorState) => readonly SentenceLensPart[];
   readonly observe: (refresh: () => void) => () => void;
   readonly onCommit: (receipt: Receipt) => void;
   readonly runtime: SentenceLensRuntime;
@@ -2528,18 +2526,15 @@ function ensureSentenceLensInstance(editor: Editor): SentenceLensInstance {
   sentenceLensRuntimes.set(pluginStore, runtime);
 
   const instance: SentenceLensInstance = {
-    dispose: () => {
-      abortAllInflight();
-      listeners.clear();
-      sentenceLensRuntimes.delete(pluginStore);
-      sentenceLensInstances.delete(pluginStore);
-    },
-    nodes: (state) => {
+    decorate: () => {
       const mode = pluginStore.get('mode');
       if (mode === 'off') return EMPTY_SENTENCE_DECORATIONS;
+
       const current = ensureIndex();
       if (current.items.length === 0) return EMPTY_SENTENCE_DECORATIONS;
-      const decorations: SentenceLensPart[] = [];
+
+      const decorations: Decoration[] = [];
+
       for (const info of current.byId.values()) {
         const { attrs, className } = sentenceItemAttributes(
           mode,
@@ -2551,12 +2546,21 @@ function ensureSentenceLensInstance(editor: Editor): SentenceLensInstance {
           info.entry.end
         );
         if (!range) continue;
-        const spec = { attrs: { ...attrs, class: className }, tag: 'span' };
-        for (const [blockKey, from, to] of cutRange(state, range)) {
-          decorations.push([blockKey, { kind: 'mark', from, to, spec }]);
-        }
+
+        decorations.push({
+          kind: 'mark',
+          range,
+          spec: { attrs: { ...attrs, class: className }, tag: 'span' },
+        });
       }
+
       return decorations;
+    },
+    dispose: () => {
+      abortAllInflight();
+      listeners.clear();
+      sentenceLensRuntimes.delete(pluginStore);
+      sentenceLensInstances.delete(pluginStore);
     },
     observe: (refresh) => {
       listeners.add(refresh);
@@ -2598,12 +2602,12 @@ const RawSentenceLensPlugin = definePlugin({
           ensureSentenceLensInstance(editor).onCommit(receipt);
         },
       }),
-      decoration({
-        pluginKey: 'sentenceLens',
-        nodes: (state, { editor }) =>
-          ensureSentenceLensInstance(editor).nodes(state),
+      provide(decorationFacet, {
+        decorate: ({ editor }) =>
+          ensureSentenceLensInstance(editor).decorate(editor),
         observe: ({ editor, refresh }) =>
-          ensureSentenceLensInstance(editor).observe(() => refresh([])),
+          ensureSentenceLensInstance(editor).observe(refresh),
+        pluginKey: 'sentenceLens',
       }),
     ];
   },

@@ -13,11 +13,10 @@ import {
   type CodeHighlightPluginState,
   componentFacet,
   contributionFacet,
-  cutRange,
-  decoration,
+  type DecorationEntry,
+  decorationFacet,
   definePlugin,
   type DocumentJSON,
-  type DOMPart,
   type EditorOptions,
   type ElementNode,
   facet,
@@ -82,7 +81,8 @@ import {
 } from '@/components/ui/select';
 import { observeResize } from '@/registry/lib/resize-observer';
 
-type DiffPart = readonly [NodeKey, DOMPart];
+type Decoration =
+  ReturnType<DecorationEntry['decorate']> extends Iterable<infer D> ? D : never;
 
 const TypedCodeHighlightPlugin =
   CodeHighlightPlugin as typeof CodeHighlightPlugin & {
@@ -3250,7 +3250,7 @@ const createSplitDiffHighlight = () => {
   let codeLayouts: CodeLayouts = noCodeLayouts;
   let effectSummaries = new Map<string, string>();
   let nodeSummaries = new Map<string, string>();
-  const emptyDecorations: readonly DiffPart[] = Object.freeze([]);
+  const emptyDecorations: readonly Decoration[] = Object.freeze([]);
 
   const blockInfoById = new Map<
     string,
@@ -3630,41 +3630,19 @@ const createSplitDiffHighlight = () => {
             pluginKey: 'splitDiffHighlight',
             value: resolveBlockMeta,
           }),
-          decoration({
-            pluginKey: 'splitDiffHighlight',
-            nodes: (state, { editor, visible }) => {
+          provide(decorationFacet, {
+            decorate: ({ editor, state }) => {
               if (!comparison || !hasPlugin(editor, AuthoredPlugin)) {
                 return emptyDecorations;
               }
               const view = authoredView(editor);
-              const pane = paneOfMode('mode' in view ? view.mode : undefined);
-              if (state.doc.size() <= 0) return emptyDecorations;
-              const out: DiffPart[] = [];
-              const seen = new Set<NodeKey>();
-              const pushNode = (
-                key: NodeKey,
-                changeKind: DiffChangeKind,
-                summary: string | null,
-                extra?: Readonly<Record<string, string>>
-              ) =>
-                out.push([
-                  key,
-                  {
-                    attrs: {
-                      ...extra,
-                      'data-diff-change-badge': formatChangeBadge(
-                        changeKind,
-                        summary
-                      ),
-                      'data-diff-change-kind': changeKind,
-                      ...(summary
-                        ? { 'data-diff-change-summary': summary }
-                        : {}),
-                      'data-diff-view': 'true',
-                    },
-                    kind: 'node',
-                  },
-                ]);
+              const mode = 'mode' in view ? view.mode : undefined;
+              const pane = paneOfMode(mode);
+              const size = state.doc.size();
+              if (size <= 0) return emptyDecorations;
+
+              const out: Decoration[] = [];
+
               if (pane) {
                 const paint = splitPaintOf(
                   valueOf(editor).children,
@@ -3682,75 +3660,98 @@ const createSplitDiffHighlight = () => {
                       dec.range.focus.offset
                     );
                     if (a && f && a.pos < f.pos) {
-                      const spec = {
-                        attrs: dec.attributes,
-                        children: [0] as const,
-                        tag: 'span',
-                      };
-                      for (const [blockKey, from, to] of cutRange(
-                        state,
-                        docSpan(a.pos, f.pos, a.root)
-                      )) {
-                        out.push([blockKey, { kind: 'mark', from, to, spec }]);
-                      }
+                      out.push({
+                        kind: 'mark',
+                        range: docSpan(a.pos, f.pos, a.root),
+                        spec: {
+                          attrs: dec.attributes,
+                          children: [0],
+                          tag: 'span',
+                        },
+                      });
                     }
                   }
                 }
                 if (paint.blocks.size > 0) {
-                  for (const range of visible) {
-                    for (const [key, at, node] of state.doc.nodes(range)) {
-                      if (!isElementNode(node) || seen.has(key)) continue;
-                      seen.add(key);
-                      const loc = state.doc.path(at);
-                      const block = loc && paint.blocks.get(loc.path.join(','));
-                      if (!block) continue;
-                      const changeKind: DiffChangeKind =
-                        block.kind === 'insert' || block.kind === 'delete'
-                          ? block.kind
+                  for (const [key, at, node] of state.doc.nodes(
+                    docSpan(0, size)
+                  )) {
+                    if (!isElementNode(node)) continue;
+                    const loc = state.doc.path(at);
+                    if (!loc) continue;
+                    const block = paint.blocks.get(loc.path.join(','));
+                    if (!block) continue;
+                    const changeKind: DiffChangeKind =
+                      block.kind === 'insert'
+                        ? 'insert'
+                        : block.kind === 'delete'
+                          ? 'delete'
                           : 'edit';
-                      const summary =
-                        changeKind === 'edit'
-                          ? (effectSummaries.get(block.effectId) ?? null)
-                          : null;
-                      pushNode(key, changeKind, summary, {
+                    const summary =
+                      changeKind === 'edit'
+                        ? (effectSummaries.get(block.effectId) ?? null)
+                        : null;
+                    out.push({
+                      attrs: {
                         'data-diff-block-kind': block.kind,
+                        'data-diff-change-badge': formatChangeBadge(
+                          changeKind,
+                          summary
+                        ),
+                        'data-diff-change-kind': changeKind,
+                        ...(summary
+                          ? { 'data-diff-change-summary': summary }
+                          : {}),
                         'data-diff-effect-id': block.effectId,
                         'data-diff-hunk-id': block.hunkId,
                         'data-diff-side': pane,
-                      });
-                    }
+                        'data-diff-view': 'true',
+                      },
+                      kind: 'node',
+                      node: key,
+                    });
                   }
                 }
                 return out;
               }
 
-              for (const range of visible) {
-                for (const [key, , node] of state.doc.nodes(range)) {
-                  if (!isElementNode(node) || seen.has(key)) continue;
-                  seen.add(key);
-                  const changes = authoredReviewOf(editor, key);
-                  if (changes.length === 0) continue;
-                  const kinds = changes.flatMap((c) =>
-                    c.parts.filter((p) => p.node === key).map((p) => p.kind)
-                  );
-                  if (kinds.length === 0) continue;
-                  const changeKind: DiffChangeKind = kinds.includes('insert')
-                    ? 'insert'
-                    : kinds.includes('delete')
-                      ? 'delete'
-                      : 'edit';
-                  const id = typeof node.id === 'string' ? node.id : undefined;
-                  pushNode(
-                    key,
-                    changeKind,
-                    changeKind === 'edit' && id
-                      ? (nodeSummaries.get(id) ?? null)
-                      : null
-                  );
-                }
+              // Unified view: attach semantic block change metadata for
+              // elements carrying authored review entries.
+              for (const [key, , node] of state.doc.nodes(docSpan(0, size))) {
+                if (!isElementNode(node)) continue;
+                const changes = authoredReviewOf(editor, key);
+                if (changes.length === 0) continue;
+                const kinds = changes.flatMap((c) =>
+                  c.parts.filter((p) => p.node === key).map((p) => p.kind)
+                );
+                if (kinds.length === 0) continue;
+                const changeKind: DiffChangeKind = kinds.includes('insert')
+                  ? 'insert'
+                  : kinds.includes('delete')
+                    ? 'delete'
+                    : 'edit';
+                const id = typeof node.id === 'string' ? node.id : undefined;
+                const summary =
+                  changeKind === 'edit' && id
+                    ? (nodeSummaries.get(id) ?? null)
+                    : null;
+                out.push({
+                  attrs: {
+                    'data-diff-change-badge': formatChangeBadge(
+                      changeKind,
+                      summary
+                    ),
+                    'data-diff-change-kind': changeKind,
+                    ...(summary ? { 'data-diff-change-summary': summary } : {}),
+                    'data-diff-view': 'true',
+                  },
+                  kind: 'node',
+                  node: key,
+                });
               }
               return out;
             },
+            pluginKey: 'splitDiffHighlight',
           }),
           provide(injectFacet, (_node, spec) => {
             if (!comparison) return spec;

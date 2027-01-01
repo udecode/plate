@@ -106,12 +106,26 @@ export function resolveCommentAnchorSpan(
     const to = endBlock.start + endOffset;
     if (to > from) {
       const candidate = span(from, to, root);
-      const { prefix = '', suffix = '' } = anchor.quote;
-      const before = startText.slice(0, startOffset);
-      const after = endText.slice(endOffset);
-      // The quote can have more text around it than the block has, or less.
-      const prefixOk = before.endsWith(prefix) || prefix.endsWith(before);
-      const suffixOk = after.startsWith(suffix) || suffix.startsWith(after);
+      const beforeInBlock = startText.slice(0, startOffset);
+      const expectedPrefix = anchor.quote.prefix ?? '';
+      const prefixCheckLen = Math.min(
+        expectedPrefix.length,
+        beforeInBlock.length
+      );
+      const prefixOk =
+        prefixCheckLen === 0 ||
+        beforeInBlock.endsWith(
+          expectedPrefix.slice(expectedPrefix.length - prefixCheckLen)
+        );
+      const afterInBlock = endText.slice(endOffset);
+      const expectedSuffix = anchor.quote.suffix ?? '';
+      const suffixCheckLen = Math.min(
+        expectedSuffix.length,
+        afterInBlock.length
+      );
+      const suffixOk =
+        suffixCheckLen === 0 ||
+        afterInBlock.startsWith(expectedSuffix.slice(0, suffixCheckLen));
       if (
         !anchor.quote.exact ||
         (textInSpan(editor, candidate) === anchor.quote.exact &&

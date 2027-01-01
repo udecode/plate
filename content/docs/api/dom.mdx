@@ -107,24 +107,6 @@ Measure the client `DOMRect` for a document `Point`.
 
 Measure the bounding client `DOMRect` for a document `Span`.
 
-## Overlays and annotation hit testing
-
-#### `mounted.drawOver(items: () => Iterable<OverItem>) => () => void`
-
-Draw carets, block boxes, and custom-colored selections over the text of a `Mounted` view. The callback runs after each draw and scroll; call `mounted.view.refresh([])` when external state changes. Returns a cleanup function.
-
-#### `annotationsAt(mounted: Mounted, at: Point) => readonly AnnotationHit[]`
-
-Return highlights covering a document `Point`, topmost first.
-
-#### `hitTest(mounted: Mounted, x: number, y: number, channels?: readonly HighlightChannel[]) => HitResult | null`
-
-Hit-test screen coordinates against painted highlights. Returns `{ point, annotations }` or `null`.
-
-#### `observeAnnotationHover(mounted: Mounted, hear: (hit: HitResult | null) => void, channels?: readonly HighlightChannel[]) => () => void`
-
-Subscribe to pointer hover changes over highlights (at most once per frame) and return a cleanup function.
-
 ## Events and hotkeys
 
 #### `domEvents(handlers)`
@@ -153,4 +135,4 @@ Use `writeDataTransferFragment(dataTransfer, html, text)` to populate drag or cl
 
 ## Exports
 
-<ApiReference entrypoint="platejs/dom" symbols={['mountEditor', 'mountedOf', 'mountsOf', 'focusEditor', 'blurEditor', 'isEditorFocused', 'getEditableElement', 'getActiveElement', 'resolveDOMNode', 'resolveCaretRect', 'resolveRangeRect', 'resolveWindow', 'scrollEditorIntoView', 'annotationsAt', 'hitTest', 'observeAnnotationHover', 'domEvents', 'viewFacet', 'isHotkey', 'isComposingKeyEvent', 'ariaKeyShortcuts', 'combosOf', 'usesAppleDOMHotkeys', 'writeDataTransferFragment']} />
+<ApiReference entrypoint="platejs/dom" symbols={['mountEditor', 'mountedOf', 'mountsOf', 'focusEditor', 'blurEditor', 'isEditorFocused', 'getEditableElement', 'getActiveElement', 'resolveDOMNode', 'resolveCaretRect', 'resolveRangeRect', 'resolveWindow', 'scrollEditorIntoView', 'domEvents', 'viewFacet', 'isHotkey', 'isComposingKeyEvent', 'ariaKeyShortcuts', 'combosOf', 'usesAppleDOMHotkeys', 'writeDataTransferFragment']} />

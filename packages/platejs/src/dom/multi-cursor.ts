@@ -1,12 +1,11 @@
 // Several carets: Alt with a click adds one, and Escape goes back to the primary one.
-import { decoration } from '../core/decoration';
 import type { Editor } from '../core/editor';
 import { provide } from '../core/facet';
-import { multiFacet } from '../core/facets';
+import { decorationFacet, multiFacet } from '../core/facets';
 import { domEvents } from '../core/mounted';
-import { isCollapsed } from '../core/read';
 import { allowsTransfer, decodeSlice } from '../core/transfer';
-import type { EditorState, Point, Selection, Transaction } from '../core/types';
+import type { Point, Selection, Transaction } from '../core/types';
+import type { Decoration } from '../kernel/view';
 import {
   addRange,
   applyMulti,
@@ -21,14 +20,10 @@ import type { Mounted } from './focus';
 
 /** Carets whose rows a virtual view keeps on the page. Edits reach the others all the same. */
 export const MAX_MULTI_CURSOR_PINS = 64;
-/** What a style sheet finds the other carets by. */
-const CARET = { 'data-highlight': 'secondary-caret' };
-
-/** The ranges that the browser does not show itself. */
-function others(state: EditorState) {
-  const { primary, ranges = [] } = many(state) ?? {};
-  return ranges.filter((_, i) => i !== primary);
-}
+/** The name in `CSS.highlights` that a style sheet draws the text of the other ranges with. */
+export const SECONDARY_SELECTION = 'secondary-selection';
+/** The `data-highlight` that a style sheet draws the other carets with. */
+export const SECONDARY_CARET = 'secondary-caret';
 
 /** The places of the carets around the primary one. */
 function pins(selection: Selection) {
@@ -148,16 +143,25 @@ export const multiCursor = () => [
     dragstart: single,
     drop: single,
   }),
-  decoration({
+  provide(decorationFacet, {
     pluginKey: 'multiCursor',
-    *selections(state) {
-      for (const range of others(state)) {
-        yield { key: 'secondary', channel: 'secondary', range };
+    *decorate({ state }): Iterable<Decoration> {
+      const { ranges = [], primary } = many(state) ?? {};
+      const others = ranges.filter((_, i) => i !== primary);
+      const isCaret = ({ anchor, focus }: (typeof others)[number]) =>
+        anchor.pos === focus.pos;
+      for (const [highlight, some] of [
+        [SECONDARY_SELECTION, others.filter((range) => !isCaret(range))],
+        [SECONDARY_CARET, others.filter(isCaret)],
+      ] as const) {
+        if (!some.length) continue;
+        yield {
+          kind: 'inactive',
+          key: highlight,
+          highlight,
+          selection: { kind: 'multi-range', ranges: some, primary: 0 },
+        };
       }
     },
-    overlays: (state) =>
-      others(state)
-        .filter(isCollapsed)
-        .map((range, i) => ({ key: `secondary:${i}`, range, attrs: CARET })),
   }),
 ];

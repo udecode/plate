@@ -1,7 +1,7 @@
 // What the rows on the page are drawn with: decorations that move text and blocks to their pages. A row keeps the same
 // ones until something that they were made from changes.
 import {
-  type DOMPart,
+  type Decoration,
   type EditorState,
   facet,
   type NodeJSON,
@@ -132,12 +132,12 @@ export class Looks {
     return count !== this.#drawn.size;
   }
   /** What the kernel draws the rows with. */
-  decorations(state: EditorState): Array<readonly [NodeKey, DOMPart]> {
+  decorations(state: EditorState): Decoration[] {
     const { ruler, layout } = this.#book;
     ruler.runs.clear();
     ruler.noteRuns.clear();
     this.#drawn = new Map();
-    const all: Array<readonly [NodeKey, DOMPart]> = [];
+    const all: Decoration[] = [];
     for (const [key, { list, runs, noteRuns }] of this.#of(state)) {
       if (!list.length) continue;
       this.#drawn.set(key, list);
@@ -145,20 +145,17 @@ export class Looks {
       for (const each of noteRuns) ruler.noteRuns.set(...each);
       for (const part of list) {
         if (part.kind === 'node') {
-          all.push([part.node, { kind: 'node', attrs: part.attrs }]);
+          all.push(part);
           continue;
         }
-        if (!state.doc.node(part.block)) continue;
-        all.push([
-          part.block,
-          {
-            kind: 'mark',
-            from: part.from - 1,
-            to: part.to - 1,
-            spec: { tag: 'span', attrs: part.attrs, children: [0] },
-            all: true,
-          },
-        ]);
+        const at = state.doc.node(part.block)?.at;
+        if (!at) continue;
+        all.push({
+          kind: 'mark',
+          range: span(at.pos + part.from, at.pos + part.to, at.root),
+          spec: { tag: 'span', attrs: part.attrs, children: [0] },
+          all: true,
+        });
       }
     }
     this.#told = this.#sources();

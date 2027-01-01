@@ -128,7 +128,7 @@
       ],
       "platejs/labs/deck": ["../../packages/platejs/src/deck/index.ts"],
       "platejs/labs/diagnostics": [
-        "../../packages/platejs/src/features/diagnostics/index.ts"
+        "../../packages/platejs/src/diagnostics/index.ts"
       ],
       "platejs/labs/doc-audio": [
         "../../packages/platejs/src/doc-audio/index.ts"
@@ -152,6 +152,9 @@
         "../../packages/platejs/src/guardrails/index.ts"
       ],
       "platejs/labs/lens": ["../../packages/platejs/src/lens/index.ts"],
+      "platejs/labs/lint": [
+        "../../packages/platejs/src/features/lint/index.ts"
+      ],
       "platejs/labs/mcp-apps": ["../../packages/platejs/src/mcp-apps/index.ts"],
       "platejs/labs/meeting-docs": [
         "../../packages/platejs/src/meeting-docs/index.ts"

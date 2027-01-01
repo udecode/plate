@@ -1,14 +1,13 @@
 // The rows of a view: which of them a change draws again, and how places in them map to the document.
 import type {
   Doc,
-  DOMPart,
+  DOMSpec,
   EditorState,
-  NodeJSON,
   NodeKey,
   Point,
   Span,
 } from '../../model';
-import type { ContentSlice, ViewHooks } from '../../view/types';
+import type { ContentSlice, Decoration, ViewHooks } from '../../view/types';
 import {
   advance,
   attributes,
@@ -19,8 +18,23 @@ import {
   settle,
 } from './dom';
 import { ordered, point, required, span } from './edit';
-import { attrsOf, HOME, Pass, type Slot } from './pass';
-import { type Leaf, type Line, type Place, type Row, firstNot } from './rows';
+import {
+  type Extras,
+  HOME,
+  type Look,
+  type Of,
+  type Part as Inside,
+  Pass,
+  type Slot,
+} from './pass';
+import {
+  type Leaf,
+  type Line,
+  type Place,
+  type Row,
+  blockAt,
+  firstNot,
+} from './rows';
 import type { Viewport } from './viewport';
 
 type Part = Row | Span;
@@ -37,13 +51,15 @@ const isRow = (part: Part): part is Row => 'host' in part;
  */
 const CHUNKED = 1000;
 const CHUNK = 500;
-const NONE: readonly DOMPart[] = [];
-interface Fold {
-  readonly key: string;
-  readonly range: Span;
-  readonly atomic: boolean | undefined;
-  readonly block: boolean | undefined;
-}
+const keyOf = (v: unknown): string => {
+  if (v && typeof v === 'object') {
+    const b = Array.isArray(v) ? '[]' : '{}';
+    return `${b[0]}${Object.entries(v).map(([k, x]) => `${k.length}:${k}${keyOf(x)}`)}${b[1]}`;
+  }
+  const s = String(v);
+  return `${typeof v}:${s.length}:${s}`;
+};
+
 function midPair(text: string, offset: number) {
   return (
     /[\uD800-\uDBFF]/.test(text.charAt(offset - 1)) &&
@@ -52,6 +68,8 @@ function midPair(text: string, offset: number) {
 }
 export class Renderer {
   readonly slots = new Map<string, Slot>();
+  /** Slots of the widgets that stand between rows. */
+  #between: string[] = [];
   readonly leaves = new WeakMap<Node, Leaf>();
   /** Nodes that hold no text of the document, with what they stand for. */
   readonly ignored = new WeakMap<Node, string>();
@@ -67,12 +85,13 @@ export class Renderer {
   readonly place: Place;
   readonly doc: Document;
   isFirst = true;
-  /** Rows with something that stands for content. */
-  readonly folded = new Set<Row>();
+  folds: ReadonlyArray<Of<'replace'>> = [];
   /** The blocks on the page, by key and by element. */
   readonly rows = new Map<Node | NodeKey, Row>();
   readonly #broken = new Set<Row>();
   #isBroken = false;
+  /** Rows that decorations changed. */
+  #adorned: Row[] = [];
   /** The row that an input method writes in. It counts in the document from before that. */
   #island: Row | undefined;
   readonly host: HTMLElement;
@@ -170,33 +189,78 @@ export class Renderer {
   elementOf(key: NodeKey) {
     return this.rows.get(key)?.host ?? this.slots.get(key)?.slot.host ?? null;
   }
-  /** What a block shows besides its content. */
-  parts(node: NodeJSON, key: NodeKey, up?: NodeJSON) {
-    return this.hooks.parts?.(node, key, up) ?? NONE;
-  }
-  /** What stands for content. The blocks that one fold closes count as one. */
-  get folds() {
+  /** What decorations do to each row in the drawn ranges. A row whose block and look are the same stays as it is. */
+  #read(
+    state: EditorState,
+    spans: readonly Span[],
+    decorations: readonly Decoration[]
+  ): Extras {
     const { root } = this.viewport;
-    const folds = new Map<string, Fold>();
-    for (const row of this.folded) {
-      for (const d of row.parts) {
-        if (d.kind !== 'replace') continue;
-        const { atomic, block, key } = d;
-        const was = folds.get(key)?.range;
-        const from = block ? row.start : row.start + 1 + d.from;
-        const to = block ? row.end : row.start + 1 + d.to;
-        folds.set(key, {
-          key,
-          atomic,
-          block,
-          range: span(
-            point(Math.min(from, was?.anchor.pos ?? from), root),
-            point(Math.max(to, was?.focus.pos ?? to), root, -1)
-          ),
-        });
+    const { doc } = state;
+    let folds: Array<Of<'replace'>> = [];
+    const attrs = new Map<NodeKey, DOMSpec['attrs']>();
+    const looks = new Map<NodeKey, Look>();
+    type Touch = readonly [a: number, b: number, what: string];
+    const touched: Touch[] = [];
+    const lookOf = ([a, b, what]: Touch, start: number, end: number) =>
+      `${Math.max(a - start, 0)},${Math.min(b, end) - start},${a >= start},${what};`;
+    const touch = (range: Span, what: unknown, part?: Inside) => {
+      const { pos: a } = range.anchor;
+      const { pos: b } = range.focus;
+      const one: Touch = [a, b, keyOf(what)];
+      touched.push(one);
+      for (const { anchor, focus } of spans) {
+        let lo = Math.max(a, anchor.pos);
+        let hi = Math.min(b, focus.pos);
+        if (lo > hi || (lo === hi && a !== b)) continue;
+        if (a === b) {
+          const index = blockAt(doc, point(lo, root));
+          if (index === undefined) continue;
+          lo = this.viewport.boundary(doc, index);
+          hi = this.viewport.boundary(doc, index + 1);
+        }
+        for (const { key, pos, size } of doc.blocks(
+          span(point(lo, root), point(hi, root))
+        )) {
+          const look = looks.get(key) ?? { text: '', parts: [] };
+          look.text += lookOf(one, pos, pos + size);
+          if (part) look.parts.push(part);
+          looks.set(key, look);
+        }
+      }
+    };
+    for (const d of decorations) {
+      if (d.kind === 'node') {
+        const at = doc.node(d.node)?.at;
+        if (!at || at.root !== root) continue;
+        attrs.set(d.node, merged(attrs.get(d.node), d.attrs));
+        touch(span(at), [d.node, d.attrs]);
+      } else if (d.kind === 'mark' && d.range.anchor.root === root) {
+        const mark = { ...d, range: ordered(d.range) };
+        touch(mark.range, [d.spec, d.all], mark);
+      } else if (d.kind === 'widget' && !d.block && d.at.root === root) {
+        touch(span(d.at), d.key, d);
+      } else if (d.kind === 'replace' && d.range.anchor.root === root) {
+        folds.push({ ...d, range: ordered(d.range) });
       }
     }
-    return [...folds.values()];
+    const isHidden = (range: Span) =>
+      folds.some(
+        (d) =>
+          d.block &&
+          d.range.anchor.pos <= range.anchor.pos &&
+          d.range.focus.pos >= range.focus.pos
+      );
+    // Something has to be on the page for the caret to go to.
+    if (spans.every(isHidden)) folds = folds.filter((d) => !d.block);
+    for (const d of folds) touch(d.range, [d.key, d.block, d.atomic], d);
+    this.folds = folds;
+    const look = (start: number, end: number) =>
+      touched
+        .filter(([a, b]) => a <= end && b >= start)
+        .map((one) => lookOf(one, start, end))
+        .join('');
+    return { attrs, looks, look };
   }
   /**
    * Which rows on the page come out for which blocks: one for each place where the document on the page and the new one
@@ -220,6 +284,7 @@ export class Renderer {
   draw(
     state: EditorState,
     spans: readonly Span[],
+    decorations: readonly Decoration[],
     isStale: boolean,
     island?: Row
   ) {
@@ -236,9 +301,22 @@ export class Renderer {
     }
     const { doc: before } = this.place;
     this.place.doc = doc;
-    /** Rows that their parts or the page changed. */
+    const extras = this.#read(state, spans, decorations);
+    const { looks } = extras;
+    const widgets = decorations.filter(
+      (d) => d.kind === 'widget' && d.block && d.at.root === root
+    ) as Array<Of<'widget'>>;
+    const adorned = () =>
+      [...looks.keys()].flatMap((k) => this.rows.get(k) ?? []);
+    /** Rows that decorations or the page changed. */
     const again = new Set(
-      [...this.#broken].filter((row) => !row.up && row !== island)
+      [...this.#broken, ...this.#adorned, ...adorned()].filter(
+        (row) =>
+          !row.up &&
+          row !== island &&
+          (this.#broken.has(row) ||
+            row.look !== (looks.get(row.key)?.text ?? ''))
+      )
     );
     /** What shows the blocks from one place up to another: rows that stay, and ranges to draw. */
     const show = (from: number, to: number) => {
@@ -267,7 +345,9 @@ export class Renderer {
       !spans.length ||
       hooks.viewport ||
       island ||
-      this.#isBroken
+      this.#isBroken ||
+      widgets.length ||
+      this.#between.length
         ? [
             {
               from: 0,
@@ -288,7 +368,7 @@ export class Renderer {
               viewport.boundary(doc, end)
             ),
           }));
-    const pass = new Pass(this, state);
+    const pass = new Pass(this, state, extras);
     const release = (ids: readonly string[]) => {
       for (const id of ids) {
         const item = this.slots.get(id);
@@ -302,21 +382,19 @@ export class Renderer {
       }
       this.rows.delete(row.key);
       this.rows.delete(row.host);
-      this.folded.delete(row);
       for (const { leaves } of row.lines) {
         for (const l of leaves) {
           pass.texts.set(l.id, l.node);
           this.leaves.delete(l.node);
         }
       }
-      const next = isStale ? undefined : doc.node(row.key)?.value;
-      const now = next?.children;
+      const now = isStale ? undefined : doc.node(row.key)?.value.children;
       const same = new Set(now);
       for (const inner of row.rows) {
         if (
           same.has(inner.value) &&
           !this.#broken.has(inner) &&
-          inner.parts === this.parts(inner.value, inner.key, next)
+          inner.look === (looks.size ? extras.look(inner.start, inner.end) : '')
         ) {
           pass.kept.add(inner);
           continue;
@@ -330,6 +408,7 @@ export class Renderer {
     const gone = runs
       .flatMap(({ from, to }) => prior.slice(from, to))
       .filter((row) => !kept.has(row));
+    release(this.#between);
     for (const row of gone) retire(row);
     let done = 0;
     const rows = runs
@@ -350,11 +429,11 @@ export class Renderer {
         island.host,
         merged(
           hooks.spec(value, island.key).attrs,
-          attrsOf(this.parts(value, island.key))
+          extras.attrs.get(island.key)
         )
       );
     }
-    this.#arrange(pass, rows, island, runs);
+    this.#arrange(pass, rows, widgets, island, runs);
     // The rows around these left the window.
     for (const row of pass.kept) retire(row);
     for (const [id, item] of pass.old) {
@@ -364,6 +443,7 @@ export class Renderer {
     }
     for (const [id, item] of pass.next) this.slots.set(id, item);
     for (const item of pass.next.values()) item.portal?.update(state);
+    this.#adorned = adorned();
     // What an input method did to the blocks in its row is put right when it ends.
     for (let row of this.#broken) {
       const broken = row;
@@ -373,37 +453,25 @@ export class Renderer {
     this.#isBroken = false;
     this.isFirst = false;
   }
-  /** The slots of the widgets in front of a row, or of those behind it. */
-  #beside(row: Row | undefined, isBehind: boolean) {
-    return (row?.parts ?? NONE).flatMap((d) =>
-      d.kind === 'widget' && d.block && !!d.at === isBehind ? d.key : []
-    );
-  }
   /** Puts the rows in order, with block widgets between them. */
   #arrange(
     pass: Pass,
     rows: Row[],
+    widgets: ReadonlyArray<Of<'widget'>>,
     island: Row | undefined,
     runs: readonly Run[]
   ) {
     const { chunks, host, viewport } = this;
-    const { rows: prior } = viewport;
+    const { rows: prior, root } = viewport;
     // A row can move under a different parent while descendants are being assembled.
     const top = cursor(host);
     /** Where the next row goes: in the host, or in a chunk with so many rows. */
     let at = top;
     let size = 0;
     let most = CHUNK;
+    const between: string[] = [];
+    pass.slots = between;
     let index = 0;
-    const widgets = (row: Row | undefined, isBehind: boolean) => {
-      for (const key of this.#beside(row, isBehind)) {
-        const id = `widget:${key}`;
-        const item = !pass.old.has(id) && this.slots.get(id);
-        pass.slots = required(row).slots;
-        if (item) put(at, item.slot.host);
-        else pass.widget(at, key, true);
-      }
-    };
     const open = (chunk: Node, tail?: ChildNode | null) => {
       if (at !== top && !tail) finish(at);
       put(top, chunk);
@@ -449,11 +517,17 @@ export class Renderer {
         }
         if (home !== at.parent) size += 1;
       }
-      const row = this.rows.get(node);
-      widgets(row, false);
+      const row = rows[index];
+      if (row?.host === node) {
+        for (const { at: spot, key } of widgets) {
+          if (spot.pos >= row.start && spot.pos < row.end) {
+            pass.widget(at, key, true);
+          }
+        }
+        index += 1;
+      }
       if (isHeld && home === at.parent) finish(at, node);
       put(at, node);
-      widgets(row, true);
     };
     if (this.hooks.viewport) viewport.layout(rows, place);
     else {
@@ -472,15 +546,8 @@ export class Renderer {
         end = rows.length;
       }
       this.#sweep();
-      /** The last node of a row on the page, or the first one. */
-      const edge = (row: Row | undefined, isBehind: boolean) =>
-        this.#beside(row, isBehind).reduce<Element | null | undefined>(
-          (el) =>
-            isBehind ? el?.nextElementSibling : el?.previousElementSibling,
-          row?.host
-        );
-      const before = edge(rows[index - 1], true);
-      top.stop = edge(rows[end], false) ?? undefined;
+      const before = rows[index - 1]?.host;
+      top.stop = rows[end]?.host;
       if (before) {
         if (isChunked) {
           top.next = before.parentNode as Element;
@@ -497,9 +564,13 @@ export class Renderer {
         row.index = start + i;
       }
     }
+    for (const { at: spot, key } of widgets) {
+      if (spot.pos === this.place.doc.size(root)) pass.widget(at, key, true);
+    }
     finish(at);
     if (!top.stop) finish(top);
     this.#sweep();
+    this.#between = between;
   }
   /** Takes the chunks off the page whose last row left. */
   #sweep() {

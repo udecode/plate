@@ -18,14 +18,12 @@ import {
 import {
   allBlocks,
   createEditor,
-  decoration,
+  decorationFacet,
   definePlugin,
   type DocumentJSON,
-  type DOMPart,
   getPluginStore,
   isElementNode,
   type NodeJSON,
-  type NodeKey,
   pluginStoreFacet,
   point,
   provide,
@@ -544,9 +542,8 @@ const BranchEditsPlugin = definePlugin({
           baseTexts: null as readonly string[] | null,
         },
       }),
-      decoration({
-        pluginKey: 'gitsyncBranchEdits',
-        nodes(state, { editor }): Array<readonly [NodeKey, DOMPart]> {
+      provide(decorationFacet, {
+        decorate({ editor, state }) {
           const store = getPluginStore(editor, BranchEditsPlugin);
           const baseTexts = store.get('baseTexts');
           const { children } = valueOf(state);
@@ -558,7 +555,14 @@ const BranchEditsPlugin = definePlugin({
               blockCounterparts.set(children, counterparts);
             }
           }
-          const ranges: Array<readonly [NodeKey, DOMPart]> = [];
+          const ranges: Array<{
+            readonly kind: 'mark';
+            readonly range: ReturnType<typeof span>;
+            readonly spec: {
+              readonly attrs: Readonly<Record<string, string>>;
+              readonly tag: string;
+            };
+          }> = [];
           let topIndex = 0;
           for (const blk of allBlocks(state)) {
             if (state.doc.resolve(point(blk.at, blk.root)).length !== 0) {
@@ -567,52 +571,70 @@ const BranchEditsPlugin = definePlugin({
             const blockIndex = topIndex;
             topIndex += 1;
             const blockText = textOf(state, span(blk.start, blk.end, blk.root));
-            const push = (
-              from: number,
-              to: number,
-              attrs: Readonly<Record<string, string>>
-            ) =>
-              ranges.push([
-                blk.key,
-                { from, kind: 'mark', spec: { attrs, tag: 'span' }, to },
-              ]);
+
             for (const match of blockText.matchAll(/( )?(@file:[^\s,)\]]+)/g)) {
               const fullStart = match.index;
               const space = match[1];
               const ref = match[2];
               if (space) {
-                push(fullStart, fullStart + 1, {
-                  class: 'inline-block w-1.5',
-                  'data-gitsync-file-ref-gap': '',
+                ranges.push({
+                  kind: 'mark',
+                  range: span(
+                    blk.start + fullStart,
+                    blk.start + fullStart + 1,
+                    blk.root
+                  ),
+                  spec: {
+                    attrs: {
+                      class: 'inline-block w-1.5',
+                      'data-gitsync-file-ref-gap': '',
+                    },
+                    tag: 'span',
+                  },
                 });
               }
               const refStart = fullStart + (space ? 1 : 0);
-              push(refStart, refStart + ref.length, {
-                class:
-                  'inline-block whitespace-nowrap rounded-xs bg-muted/70 px-1 py-0.5 font-mono text-xs leading-tight text-muted-foreground',
-                'data-gitsync-file-ref': '',
+              const refEnd = refStart + ref.length;
+              ranges.push({
+                kind: 'mark',
+                range: span(blk.start + refStart, blk.start + refEnd, blk.root),
+                spec: {
+                  attrs: {
+                    class:
+                      'inline-block whitespace-nowrap rounded-xs bg-muted/70 px-1 py-0.5 font-mono text-xs leading-tight text-muted-foreground',
+                    'data-gitsync-file-ref': '',
+                  },
+                  tag: 'span',
+                },
               });
             }
+
             if (counterparts) {
               const { end, start } = diffWords(
                 counterparts[blockIndex] ?? '',
                 blockText
               ).added;
               if (start !== end) {
-                push(start, end, {
-                  class:
-                    'rounded-sm bg-emerald-500/20 box-decoration-clone ring-1 ring-emerald-500/35 text-emerald-950 dark:bg-emerald-500/22 dark:text-emerald-100',
-                  'data-gitsync-branch-edit': '',
+                ranges.push({
+                  kind: 'mark',
+                  range: span(blk.start + start, blk.start + end, blk.root),
+                  spec: {
+                    attrs: {
+                      class:
+                        'rounded-sm bg-emerald-500/20 box-decoration-clone ring-1 ring-emerald-500/35 text-emerald-950 dark:bg-emerald-500/22 dark:text-emerald-100',
+                      'data-gitsync-branch-edit': '',
+                    },
+                    tag: 'span',
+                  },
                 });
               }
             }
           }
           return ranges;
         },
-        observe: ({ editor, refresh }): (() => void) =>
-          getPluginStore(editor, BranchEditsPlugin).subscribe(() =>
-            refresh([])
-          ),
+        observe: ({ editor, refresh }) =>
+          getPluginStore(editor, BranchEditsPlugin).subscribe(refresh),
+        pluginKey: 'gitsyncBranchEdits',
       }),
     ];
   },

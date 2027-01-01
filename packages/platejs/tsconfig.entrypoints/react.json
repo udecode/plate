@@ -30,6 +30,7 @@
     "../src/features/basic/react/placeholder.*",
     "../src/features/basic/react/plugins.*",
     "../src/features/code-block/react/external-text.*",
+    "../src/features/code-block/react/highlight.*",
     "../src/features/combobox/react/index.*",
     "../src/features/combobox/react/matcher.internal.*",
     "../src/features/combobox/react/owner.internal.*",

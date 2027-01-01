@@ -281,8 +281,6 @@ function createReader(
     ...from,
     before,
     after,
-    // An edit inside of a block can bring or take the blocks of a suggestion.
-    reshaped: before.doc !== after.doc,
     map: (target) =>
       after.doc.locate(
         'encoded' in target ? target : before.doc.anchor(target)

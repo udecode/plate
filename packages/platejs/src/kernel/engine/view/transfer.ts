@@ -6,9 +6,9 @@ import type {
   Span,
   Transaction,
 } from '../../model';
-import { elementAt, sliceOf, sliceRange } from '../../model/slice';
+import { elementAt, sliceRange } from '../../model/slice';
 import type { Transfer } from '../../view/types';
-import { DEL, fresh, point, select, span } from './edit';
+import { closed, DEL, fresh, point, select, span } from './edit';
 import type { View } from './index';
 import { claim } from './input';
 
@@ -153,7 +153,7 @@ export class Transfers {
     const children = state.selection.keys.flatMap(
       (key) => state.doc.node(key)?.value ?? []
     );
-    return children.length ? sliceOf(children) : null;
+    return children.length ? closed(children) : null;
   }
   /** What a range gives away, or null when it may not. What a view hides stays behind. */
   take(range: Span, op: 'copy' | 'cut') {
@@ -171,7 +171,7 @@ export class Transfers {
     const slice =
       only && slices.length === 1
         ? only
-        : sliceOf(slices.flatMap(({ value }) => value.children));
+        : closed(slices.flatMap(({ value }) => value.children));
     return { at, isWhole, parts, slice };
   }
   /** Deletes the parts that a range gave away. */

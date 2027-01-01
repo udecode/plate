@@ -5,7 +5,6 @@ import {
 } from '../engine/model/collab';
 import { readGrid as engineReadGrid } from '../engine/model/grid-plan';
 import { openLedger as engineOpenLedger } from '../engine/model/ledger';
-import { repairGrid as engineRepairGrid } from '../engine/model/rectangular';
 import { openSession as engineOpenSession } from '../engine/model/session';
 import type {
   OpenSession,
@@ -14,7 +13,6 @@ import type {
   ConnectReplica,
   ReadGrid,
   OpenLedger,
-  Rule,
 } from './types';
 
 export type {
@@ -54,7 +52,6 @@ export type {
   Lens,
   Proposal,
   Ledger,
-  DOMPart,
   DOMSpec,
 } from './types';
 
@@ -64,7 +61,6 @@ const openAuthority: OpenAuthority = engineOpenAuthority;
 const connectReplica: ConnectReplica = engineConnectReplica;
 const readGrid: ReadGrid = engineReadGrid;
 const openLedger: OpenLedger = engineOpenLedger;
-const repairGrid: NonNullable<Rule['repair']> = engineRepairGrid;
 
 export {
   openSession,
@@ -73,5 +69,4 @@ export {
   connectReplica,
   readGrid,
   openLedger,
-  repairGrid,
 };

@@ -11,6 +11,7 @@ import React, {
 
 import {
   contributionFacet,
+  type DecorationEntry,
   decorationFacet,
   definePlugin,
   type Editor,
@@ -23,7 +24,6 @@ import {
   point,
   type Point,
   provide,
-  span,
   type Span,
   textOf,
   type ViewScope,
@@ -62,6 +62,9 @@ import {
 } from '../../../react/context';
 import { EditorRoot } from '../../../react/editor-root';
 import { useEditorReadOnly, useEditorSelector } from '../../../react/selectors';
+
+type Decoration =
+  ReturnType<DecorationEntry['decorate']> extends Iterable<infer D> ? D : never;
 
 const NOOP_SUBSCRIBE = () => () => {};
 const GET_NULL = () => null;
@@ -144,35 +147,41 @@ const placeholderVersions = new WeakMap<Editor, number>();
 export const TocPlugin = definePlugin<TocReactPluginConfigOptions>({
   build: () => [
     provide(decorationFacet, {
-      pluginKey: CoreTocPlugin.key,
-      *folds(_, scope) {
-        const { editor } = scope;
-        if (!hasPlugin(editor, 'toc')) return;
-        const { collapsedIntervals, version } = tocFoldSnapshot(scope) ?? {};
-        if (!collapsedIntervals?.length) return;
+      decorate: ({ editor, scope }) => {
+        if (!hasPlugin(editor, 'toc')) return [];
+        const snap = tocFoldSnapshot(scope ?? editor);
+        if (!snap || snap.collapsedIntervals.length === 0) return [];
         const blocks = topLevelBlocks(editor);
+        const decorations: Decoration[] = [];
         const placeholderVersion = placeholderVersions.get(editor) ?? 0;
-        for (const { endIndex, startIndex } of collapsedIntervals) {
-          const first = blocks[startIndex];
-          const last = blocks[endIndex];
+        for (const interval of snap.collapsedIntervals) {
+          const first = blocks[interval.startIndex];
+          const last = blocks[interval.endIndex];
           if (!first || !last) continue;
-          yield {
-            key: `toc-fold:${startIndex}:${endIndex}:${version}:${placeholderVersion}`,
-            range: span(first.at, last.end + 1, first.root),
-          };
+          decorations.push({
+            block: true,
+            key: `toc-fold:${interval.startIndex}:${interval.endIndex}:${snap.version}:${placeholderVersion}`,
+            kind: 'replace',
+            range: {
+              anchor: point(first.at, first.root),
+              focus: point(last.end + 1, last.root, -1),
+            },
+          });
         }
+        return decorations;
       },
       observe: ({ editor, refresh, scope }) => {
-        if (!hasPlugin(editor, 'toc')) return undefined;
-        const foldCtrl = tocFoldController(scope);
+        if (!hasPlugin(editor, 'toc')) return NOOP_SUBSCRIBE();
+        const view = scope ?? editor;
+        const foldCtrl = tocFoldController(view);
         const tocStore = getPluginStore(editor, 'toc');
-        const unsubFold = foldCtrl.subscribe(() => refresh([]));
+        const unsubFold = foldCtrl.subscribe(refresh);
         const unsubStore = tocStore.subscribe(() => {
           placeholderVersions.set(
             editor,
             (placeholderVersions.get(editor) ?? 0) + 1
           );
-          refresh([]);
+          refresh();
         });
 
         let unsubFind: (() => void) | undefined;
@@ -196,14 +205,14 @@ export const TocPlugin = definePlugin<TocReactPluginConfigOptions>({
               return;
             }
             foldCtrl.revealRange(match.range);
-            const hoistSnap = tocHoistController(scope).snapshot();
+            const hoistSnap = tocHoistController(view).snapshot();
             if (hoistSnap.status === 'active' && hoistSnap.range) {
               const { pos } = match.range.anchor;
               if (
                 pos < hoistSnap.range.anchor.pos ||
                 pos > hoistSnap.range.focus.pos
               ) {
-                tocUnhoist(scope);
+                tocUnhoist(view);
               }
             }
           };
@@ -217,6 +226,7 @@ export const TocPlugin = definePlugin<TocReactPluginConfigOptions>({
           unsubFind?.();
         };
       },
+      pluginKey: CoreTocPlugin.key,
     }),
   ],
   key: CoreTocPlugin.key,

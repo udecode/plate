@@ -1,6 +1,6 @@
 // The rows on the page. A row looks up where it starts, and its lines and texts count from there, so an edit moves
 // nothing in the rows that it did not draw.
-import type { Doc, DOMPart, NodeJSON, NodeKey, Point } from '../../model';
+import type { Doc, NodeJSON, NodeKey, Point } from '../../model';
 import { required } from './edit';
 
 /** The document that places on the page belong to. */
@@ -38,8 +38,8 @@ export class Row {
   readonly lines: Line[] = [];
   /** Slots drawn in this row. */
   readonly slots: string[] = [];
-  /** What it was drawn with besides its content. */
-  readonly parts: readonly DOMPart[];
+  /** The decorations it was drawn with. */
+  readonly look: string;
   index = 0;
   #place: Place;
   #doc: Doc;
@@ -51,7 +51,7 @@ export class Row {
     start: number,
     size: number,
     host: HTMLElement,
-    parts: readonly DOMPart[]
+    look: string
   ) {
     this.#place = place;
     this.#doc = place.doc;
@@ -60,7 +60,7 @@ export class Row {
     this.value = value;
     this.size = size;
     this.host = host;
-    this.parts = parts;
+    this.look = look;
   }
   get place(): Place {
     return this.up?.place ?? this.#place;

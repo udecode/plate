@@ -9,10 +9,40 @@ import type {
 
 export type StaticPath = readonly number[];
 
+export type StaticPoint = Readonly<{
+  offset: number;
+  path: StaticPath;
+  root?: string;
+}>;
+
 export type StaticSchemaConfig = Readonly<{
   readonly root?: unknown;
   readonly [key: string]: unknown;
 }>;
+
+export interface StaticDecoration {
+  readonly at?: StaticPath | StaticPoint;
+  readonly attributes?: Readonly<Record<string, unknown>>;
+  readonly attrs?: Readonly<Record<string, unknown>>;
+  readonly block?: boolean;
+  readonly className?: string;
+  readonly from?: StaticPath;
+  readonly key?: string;
+  readonly kind: 'replace' | 'widget';
+  readonly range?: {
+    readonly anchor: StaticPoint;
+    readonly focus: StaticPoint;
+  };
+  readonly render?: unknown;
+  readonly side?: number;
+  readonly to?: StaticPath;
+}
+
+export interface StaticInterval {
+  readonly end: StaticPoint;
+  readonly item: StaticDecoration;
+  readonly start: StaticPoint;
+}
 
 export interface SerializeStaticOptions {
   readonly editor?: Editor;

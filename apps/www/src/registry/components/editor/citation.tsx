@@ -10,11 +10,10 @@ import {
   TriangleAlert,
 } from 'lucide-react';
 import {
-  cutRange,
-  decoration,
+  type DecorationEntry,
+  decorationFacet,
   definePlugin,
   deleteRange,
-  type DOMPart,
   draw,
   type EditorState,
   type ElementNode,
@@ -28,7 +27,6 @@ import {
   isElementNode,
   isTextNode,
   type NodeJSON,
-  type NodeKey,
   pluginStoreFacet,
   point,
   provide,
@@ -104,7 +102,8 @@ import {
   BaseCitationTargetPlugin,
 } from './citation-plugin';
 
-type GroundingPart = readonly [NodeKey, DOMPart];
+type Decoration =
+  ReturnType<DecorationEntry['decorate']> extends Iterable<infer D> ? D : never;
 
 const CITATION_TARGET_CLASS = cn(
   '[&_[data-citation-eq-number]]:relative [&_[data-citation-eq-number]]:pr-8 sm:[&_[data-citation-eq-number]]:pr-10 [&_[data-citation-eq-number]]:after:pointer-events-none [&_[data-citation-eq-number]]:after:absolute [&_[data-citation-eq-number]]:after:top-1/2 [&_[data-citation-eq-number]]:after:right-2 [&_[data-citation-eq-number]]:after:-translate-y-1/2 [&_[data-citation-eq-number]]:after:text-xs [&_[data-citation-eq-number]]:after:text-muted-foreground [&_[data-citation-eq-number]]:after:tabular-nums [&_[data-citation-eq-number]]:after:content-[attr(data-citation-eq-number)]',
@@ -325,7 +324,7 @@ type GroundingMark = Readonly<{
 }>;
 
 const EMPTY_MARKS: readonly GroundingMark[] = [];
-const EMPTY_PARTS: readonly GroundingPart[] = [];
+const EMPTY_DECORATIONS: readonly Decoration[] = [];
 
 const isSameMark = (a: GroundingMark, b: GroundingMark | undefined) =>
   b !== undefined &&
@@ -340,7 +339,7 @@ function paintGroundingMark(
   { finding, highlighted }: GroundingMark,
   block: ElementNode,
   blockStart: number
-): GroundingPart[] {
+): Decoration[] {
   const key = getFindingKey(finding);
   const claim = readClaim(state, block, blockStart, finding);
   const claimStart = claim.text.search(/\S/);
@@ -350,39 +349,42 @@ function paintGroundingMark(
       : [];
   const figureRanges = (finding.mismatchedTokens ?? []).flatMap((figure) => {
     const match = findFigure(claim.text, figure);
+
     return match ? claim.toRanges(match) : [];
   });
-  const mark = (
-    ranges: readonly Span[],
-    attrs: Readonly<Record<string, string>>,
-    className: string
-  ): GroundingPart[] => {
-    const spec = draw({ attrs, className, tag: 'span' });
-    return ranges.flatMap((range) =>
-      [...cutRange(state, range)].map(([k, from, to]): GroundingPart => [
-        k,
-        { kind: 'mark', from, to, spec },
-      ])
-    );
-  };
+
   return [
-    ...mark(
-      claimRanges,
-      { 'data-grounding-claim': key },
-      TONE_STYLES[STATUS_COPY[finding.status].tone].claim
-    ),
-    ...mark(
-      figureRanges,
-      { 'data-grounding-figure': key },
-      'cursor-pointer rounded-xs bg-rose-500/15 font-medium text-rose-700 underline decoration-rose-500 decoration-2 underline-offset-4 dark:text-rose-300'
-    ),
+    ...claimRanges.map((range): Decoration => ({
+      kind: 'mark',
+      range,
+      spec: draw({
+        attrs: { 'data-grounding-claim': key },
+        className: TONE_STYLES[STATUS_COPY[finding.status].tone].claim,
+        tag: 'span',
+      }),
+    })),
+    ...figureRanges.map((range): Decoration => ({
+      kind: 'mark',
+      range,
+      spec: draw({
+        attrs: { 'data-grounding-figure': key },
+        className:
+          'cursor-pointer rounded-xs bg-rose-500/15 font-medium text-rose-700 underline decoration-rose-500 decoration-2 underline-offset-4 dark:text-rose-300',
+        tag: 'span',
+      }),
+    })),
   ];
 }
+
 type GroundingStoreState = {
   marks: readonly GroundingMark[];
   onInspect: ((key: string) => void) | null;
 };
-/** Paints grounding findings on claims as view-only marks. */
+
+/**
+ * Paints `CitationWorkspaceProvider` grounding findings on the claims they
+ * judge. Marks are view state and never enter the document or undo history.
+ */
 const BaseCitationGroundingPlugin = definePlugin({
   key: 'citationGrounding',
   build() {
@@ -411,15 +413,14 @@ const BaseCitationGroundingPlugin = definePlugin({
         host.addEventListener('click', onClick);
         return () => host.removeEventListener('click', onClick);
       }),
-      decoration({
-        pluginKey: 'citationGrounding',
-        nodes: (state, { editor: view }): readonly GroundingPart[] => {
+      provide(decorationFacet, {
+        decorate: ({ editor: view, state }): readonly Decoration[] => {
           const marks = getPluginStore(view, CitationGroundingPlugin).get(
             'marks'
           );
-          if (marks.length === 0) return EMPTY_PARTS;
+          if (marks.length === 0) return EMPTY_DECORATIONS;
 
-          const out: GroundingPart[] = [];
+          const out: Decoration[] = [];
           for (const mark of marks) {
             const blockPath = mark.finding.path.slice(0, -1);
             const resolved = resolveElementAtPath(
@@ -434,12 +435,13 @@ const BaseCitationGroundingPlugin = definePlugin({
           }
           return out;
         },
-        observe: ({ editor: view, refresh }): (() => void) =>
+        observe: ({ editor: view, refresh }) =>
           getPluginStore(view, CitationGroundingPlugin).subscribe(
             (state, previous) => {
-              if (state.marks !== previous.marks) refresh([]);
+              if (state.marks !== previous.marks) refresh();
             }
           ),
+        pluginKey: 'citationGrounding',
       }),
     ];
   },

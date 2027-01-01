@@ -2,16 +2,16 @@
 
 import { cn } from 'cn';
 import {
-  decoration,
+  allBlocks,
+  decorationFacet,
   definePlugin,
-  type DOMPart,
   domLeafSpecFacet,
   draw,
   getPluginStore,
   type NodeJSON,
   pluginStoreFacet,
+  point,
   provide,
-  type ViewId,
 } from 'platejs';
 import { InkContent, InkPlugin } from 'platejs/ink/react';
 import { type SlotProps, slotView, useViewStore } from 'platejs/react';
@@ -127,8 +127,6 @@ const HIGHLIGHT_CLASSES = {
   ],
 } as const;
 
-const scanHighlightByView = new WeakMap<ViewId, ScanHighlightState>();
-
 /** Paints pending scan findings over the draft without changing it. */
 const BaseScanHighlightPlugin = definePlugin({
   key: 'blackoutScanHighlight',
@@ -137,49 +135,47 @@ const BaseScanHighlightPlugin = definePlugin({
       key: 'blackoutScanHighlight',
       initial: (): ScanHighlightState => ({ activeId: null, spans: [] }),
     }),
-    decoration({
+    provide(decorationFacet, {
       pluginKey: 'blackoutScanHighlight',
-      observe: ({ editor, id, refresh }) => {
-        const store = getPluginStore(editor, ScanHighlightPlugin);
-        scanHighlightByView.set(id, store.get());
-        const stop = store.subscribe((next) => {
-          scanHighlightByView.set(id, next);
-          refresh(null);
-        });
-        return () => {
-          stop();
-          scanHighlightByView.delete(id);
-        };
-      },
-      block: (node, { id }) => {
-        const state = scanHighlightByView.get(id);
-        const blockId = node.id;
-        if (!state || !blockId || state.spans.length === 0) return [];
-        const out: DOMPart[] = [];
-        for (const target of state.spans) {
-          if (target.blockId !== blockId || target.end <= target.start) {
-            continue;
-          }
-          const risk = target.highRisk ? 'high' : 'standard';
-          const active = state.activeId === target.id;
-          const [baseClass, activeClass] = HIGHLIGHT_CLASSES[risk];
-          out.push({
-            kind: 'mark',
-            from: target.start,
-            to: target.end,
-            spec: draw({
-              tag: 'span',
-              className: cn(
-                'rounded-[3px] underline decoration-dashed underline-offset-4 transition-colors',
-                baseClass,
-                active && activeClass
-              ),
-              attrs: {
-                ...(active ? { 'data-blackout-active': '' } : {}),
-                'data-blackout-risk': risk,
+      observe: ({ editor, refresh }) =>
+        getPluginStore(editor, ScanHighlightPlugin).subscribe(refresh),
+      decorate: ({ editor }) => {
+        const { activeId, spans } = getPluginStore(
+          editor,
+          ScanHighlightPlugin
+        ).get();
+        if (spans.length === 0) return [];
+        const out = [];
+        for (const block of allBlocks(editor)) {
+          const blockId = block.node.id;
+          if (!blockId) continue;
+          for (const target of spans) {
+            if (target.blockId !== blockId || target.end <= target.start) {
+              continue;
+            }
+            const risk = target.highRisk ? 'high' : 'standard';
+            const active = activeId === target.id;
+            const [baseClass, activeClass] = HIGHLIGHT_CLASSES[risk];
+            out.push({
+              kind: 'mark' as const,
+              range: {
+                anchor: point(block.start + target.start, block.root),
+                focus: point(block.start + target.end, block.root),
               },
-            }),
-          });
+              spec: draw({
+                tag: 'span',
+                className: cn(
+                  'rounded-[3px] underline decoration-dashed underline-offset-4 transition-colors',
+                  baseClass,
+                  active && activeClass
+                ),
+                attrs: {
+                  ...(active ? { 'data-blackout-active': '' } : {}),
+                  'data-blackout-risk': risk,
+                },
+              }),
+            });
+          }
         }
         return out;
       },

@@ -1,9 +1,6 @@
 import {
   elementAt,
   isTextblock as readTextblock,
-  point,
-  rangeOf,
-  sliceOf,
   textblockAt,
   widthOf,
 } from '../kernel/model/slice';
@@ -25,11 +22,11 @@ import {
   type Props,
   type Receipt,
   type Selection,
+  type Slice,
   type Span,
-  type TextNode,
 } from './types';
 
-export { point, rangeOf, sliceOf, textblockAt, widthOf };
+export { textblockAt, widthOf };
 
 const textblocks =
   /*#__PURE__*/
@@ -43,6 +40,9 @@ export function isTextblock(state: EditorState, type: string): boolean {
   return is;
 }
 
+/** Creates a document position point with optional named root and boundary association. */
+export const point = (pos: number, root?: string, assoc: -1 | 1 = 1): Point =>
+  root === undefined ? { pos, assoc } : { pos, assoc, root };
 /** Creates a document range span between `from` and `to` in an optional named root. */
 export const span = (from: number, to = from, root?: string): Span => ({
   anchor: point(from, root),
@@ -57,6 +57,12 @@ export const ends = (range: Span) => ({
 /** Returns whether a range span starts and ends at the same position. */
 export const isCollapsed = ({ anchor, focus }: Span): boolean =>
   anchor.pos === focus.pos;
+/** Wraps serialized nodes and open depths into a transferable `Slice`. */
+export const sliceOf = (
+  children: readonly NodeJSON[],
+  openStart = 0,
+  openEnd = openStart
+): Slice => ({ value: { children }, openStart, openEnd });
 
 /** Whether a commit changed the document, and not only the selection or the marks for the next text. */
 export const hasEdits = ({ changes }: Receipt): boolean =>
@@ -79,6 +85,15 @@ export const valueOf = (reader: Reader): DocumentJSON => {
   }
   return value;
 };
+/** The text range of a selection, or null for selected nodes, cells and records. */
+export function rangeOf(selection: Selection | null): Span | null {
+  if (selection?.kind === 'text') return selection.range;
+  if (selection?.kind === 'multi-range') {
+    return selection.ranges[selection.primary] ?? null;
+  }
+  return null;
+}
+
 export const widthOfAll = (
   state: EditorState,
   nodes: readonly NodeJSON[]
@@ -423,33 +438,6 @@ export function inkIn(
 export const isInked = (runs: ReturnType<typeof inkIn>): boolean =>
   runs.some(({ old }) => old !== undefined) &&
   runs.every(({ old, isAllowed }) => old !== undefined || !isAllowed);
-/** The texts of a block and of the inline elements in it, with their places from the start of its content. */
-export function* textsIn(
-  state: EditorState,
-  block: NodeJSON,
-  start = 0
-): Generator<readonly [at: number, node: TextNode]> {
-  let at = start;
-  for (const node of block.children ?? []) {
-    if (!isElementNode(node)) yield [at, node];
-    else if (isInline(state, node) && !state.schema.nodes[node.type]?.void) {
-      yield* textsIn(state, node, at + 1);
-    }
-    at += widthOf(state, node);
-  }
-}
-/** Cuts a range into its part of each block of text. The places count from the start of the content of that. */
-export function* cutRange(
-  state: EditorState,
-  range: Span
-): Generator<readonly [block: NodeKey, from: number, to: number]> {
-  const { from, to } = ends(range);
-  for (const { end, key, start } of walkBlocks(state, range)) {
-    if (from < to && from < end && start < to) {
-      yield [key, Math.max(from - start, 0), Math.min(to, end) - start];
-    }
-  }
-}
 export const hasAny = (props: Props): boolean => Object.keys(props).length > 0;
 /** The marks that text typed at a point gets: those on its left, or on its right at the start of a block. */
 export function marksAt(state: EditorState, at: Point): Props {

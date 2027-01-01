@@ -494,30 +494,34 @@ const plugins = [LinkPlugin, MentionPlugin, HighlightPlugin];
 真正的安装要求应使用 `dependencies`。有冲突的快捷键、输入规则和编解码器各自
 使用局部 `priority`；插件注册没有全局优先级。
 
-### 装饰
+### 装饰样式
 
-在 `build()` 中使用 `decoration({ pluginKey, ... })` 提供 `DecorationSource`。高亮通道通过 `::highlight(editor-<channel>)` CSS 规则设置样式（默认规则位于 `@layer platejs`，未分层的规则优先）。
+在复制的功能文件中配置 `decorate.attributes`。已有的 `read` 负责范围与语义标记，
+`observe` 负责失效通知。
 
 ```tsx
 import {
-  type HighlightPart,
-  decoration,
+  FindPlugin as CoreFindPlugin,
+  decorationFacet,
   definePlugin,
+  provide,
 } from 'platejs';
 
-const TodoHighlightPlugin = definePlugin({
-  key: 'todoHighlight',
+const StyledFindPlugin = definePlugin({
+  key: 'styledFind',
+  requires: [CoreFindPlugin],
   build: () => [
-    decoration({
-      isPaint: true,
-      pluginKey: 'todoHighlight',
-      block: (): HighlightPart[] => [],
+    provide(decorationFacet, {
+      decorate: () => [],
+      pluginKey: 'styledFind',
     }),
   ],
 });
 ```
 
-根据读取范围选用 `block`（纯高亮时设置 `isPaint: true`）、`container`、`nodes`、`ranges`、`folds`、`selections`、`overlays` 和 `observe`。共享的 `Editor` 样式不包含功能选择器。参见
+需要按范围决定样式时，使用接收推断插件上下文、`entry` 和 `decoration` 的纯函数。
+`null` 清除继承的展示属性。类名拼接，style 浅合并，其他属性以最后提供的值为准。
+共享的 `Editor` 样式不包含功能选择器。参见
 [装饰 API](/docs/api/core/plate-plugin#properties-attrs-decorate)。
 
 ### View-Local Element Attribute
@@ -525,7 +529,7 @@ const TodoHighlightPlugin = definePlugin({
 plugin 需要为已渲染 element 添加响应式 attribute 时，使用
 `reactRenderFacet`（`{ type, useAttributes({ editor, node }) }`）。`render.attributes` 与
 `inject(...)` 回调会按 node 运行，因此必须保持纯函数。inline range
-使用 `decoration(...)`，结构化输出使用 component 或 slot。参见
+使用 `decorationFacet`，结构化输出使用 component 或 slot。参见
 [Plate Plugin API](/docs/api/core/plate-plugin#properties-attrs-render)。
 
 ### HTML document preparation

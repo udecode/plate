@@ -42,7 +42,6 @@ import {
   type Selection,
   type Slice,
   type Span,
-  type Step,
   type Transaction,
 } from './types';
 
@@ -225,22 +224,6 @@ const fitTo = (
   pos: number,
   root: string | undefined
 ) => fitMarks(state, nodes, (name) => canMark(state, name, point(pos, root)));
-/** Each run gets its own step, since undo turns a step around and the runs can have other marks. */
-function markRuns(
-  tx: Transaction,
-  runs: ReadonlyArray<
-    Pick<Extract<Step, { kind: 'mark' }>, 'add' | 'range' | 'rem'>
-  >
-): void {
-  for (const { add, range, rem } of runs) {
-    tx.step({
-      kind: 'mark',
-      range,
-      add,
-      rem,
-    });
-  }
-}
 /**
  * Sets a mark on the text in some ranges, and null removes it. A toggle removes it when all of the text has it. A step
  * marks the text of one parent, so each run gets its own. An update of the editor puts them in together.
@@ -285,28 +268,24 @@ export function markRanges(
       });
     if (open) open.mark(edits);
     else {
-      markRuns(
-        tx,
-        edits.map(([edit]) => edit)
-      );
+      for (const [{ range, add: set, rem }] of edits) {
+        tx.step({
+          kind: 'mark',
+          range,
+          add: set,
+          rem,
+        });
+      }
     }
   }
 }
 /** Takes the marks out of a range that a type does not allow. */
 function unmark(tx: Transaction, range: Span, type: string): void {
   if (!tx.state.schema.nodes[type]?.allowMarks) return;
-  const { root } = ends(range);
-  markRuns(
-    tx,
-    [...runsIn(tx.state.doc, range)].flatMap(({ from, to, marks }) => {
-      const rem = Object.fromEntries(
-        Object.entries(marks).filter(
-          ([name]) => !allowsMark(tx.state, type, name)
-        )
-      );
-      return hasAny(rem) ? { range: span(from, to, root), add: {}, rem } : [];
-    })
-  );
+  const runs = [...runsIn(tx.state.doc, range)];
+  for (const name of new Set(runs.flatMap(({ marks }) => Object.keys(marks)))) {
+    if (!allowsMark(tx.state, type, name)) markRanges(tx, name, null, [range]);
+  }
 }
 /** Takes the marks out of a block that a type does not allow, and turns inline elements into text where it holds only that. */
 export function fitContent(tx: Transaction, block: Block, type: string): void {

@@ -246,7 +246,7 @@ export function registerP0DomCases(test: RegisterP0Case): void {
     }
   });
 
-  test('Multi-instance CSS.highlights preserves Editor A highlights when Editor B is destroyed', async () => {
+  test('Multi-instance CSS.highlights preserves Editor A highlights when Editor B is destroyed', () => {
     const fakeReg = new Map<string, { readonly ranges?: unknown[] }>();
     let setCalls = 0;
     const origSet = fakeReg.set.bind(fakeReg);
@@ -295,11 +295,6 @@ export function registerP0DomCases(test: RegisterP0Case): void {
       },
       writable: true,
     });
-    // Every browser with highlights has this too.
-    Object.defineProperty(document, 'fonts', {
-      configurable: true,
-      value: new EventTarget(),
-    });
     const hostA = document.createElement('div');
     const hostB = document.createElement('div');
     document.body.appendChild(hostA);
@@ -309,11 +304,20 @@ export function registerP0DomCases(test: RegisterP0Case): void {
       build: () => [
         provide(decorationFacet, {
           pluginKey: 'find-hl',
-          block: () => [
-            { channel: 'find', from: 0, key: 'f1', kind: 'highlight', to: 2 },
-            { channel: 'find', from: 3, key: 'f2', kind: 'highlight', to: 5 },
+          decorate: () => [
+            {
+              highlight: 'search',
+              key: 'f1',
+              kind: 'find',
+              range: span(1, 3),
+            },
+            {
+              highlight: 'search',
+              key: 'f2',
+              kind: 'find',
+              range: span(3, 5),
+            },
           ],
-          isPaint: true,
         }),
       ],
     });
@@ -328,25 +332,20 @@ export function registerP0DomCases(test: RegisterP0Case): void {
     const mA = mountEditor(hostA, edA);
     const mB = mountEditor(hostB, edB);
     try {
-      // A view colors its text right before the browser paints.
-      await new Promise<number>((resolve) => {
-        requestAnimationFrame(resolve);
-      });
-      const hl = fakeReg.get('editor-find') as { size?: number } | undefined;
+      const hl = fakeReg.get('search') as { size?: number } | undefined;
       assert.ok(hl);
       assert.equal(hl.size, 4);
       assert.equal(setCalls, 1);
       mB.destroy();
-      assert.ok(fakeReg.has('editor-find'));
-      assert.equal((fakeReg.get('editor-find') as { size?: number })?.size, 2);
+      assert.ok(fakeReg.has('search'));
+      assert.equal((fakeReg.get('search') as { size?: number })?.size, 2);
       mA.destroy();
-      assert.equal(fakeReg.has('editor-find'), false);
+      assert.equal(fakeReg.has('search'), false);
     } finally {
       edA.destroy();
       edB.destroy();
       hostA.remove();
       hostB.remove();
-      delete (document as { fonts?: unknown }).fonts;
       if (prevCssDesc) Object.defineProperty(globalThis, 'CSS', prevCssDesc);
       else delete (globalThis as Record<string, unknown>).CSS;
       if (prevHlDesc) {

@@ -28,69 +28,21 @@ export function SearchEditor() {
 }
 ```
 
-Plate 通过 `decoration(...)` 从已安装的插件中收集装饰源。请将视图绘制保留在插件装饰源上，或通过 `registerScopeDecorator(scope, source)` 注册作用域装饰源。
+Plate 会从已安装的插件中收集装饰范围。请将绘制逻辑保留在 `plugin.decorate` 上；编辑器根组件不接受独立的应用装饰源。
 
-[Preview Markdown 示例](/cn/docs/examples/preview-markdown)展示了如何通过自定义装饰源绘制语法标记。[Linting 插件](/cn/docs/lint)使用 `HighlightPart` 绘制规则检查结果，并在延迟的服务端响应改变结果时刷新受影响的块。
+[Preview Markdown 示例](/cn/docs/examples/preview-markdown)展示了如何通过自定义读取器返回语法 token 的带键范围。[Linting 插件](/cn/docs/lint)也采用相同方式绘制规则检查结果，并在延迟的服务端响应改变结果时刷新对应块。
 
 ## 自定义装饰源
 
-在 `definePlugin({ build })` 中使用 `decoration({ pluginKey, ... })` 注册 `DecorationSource`。根据读取范围选择最窄的通道：
+插件的 `decorate.read({ entry, ...context })` 返回带有渲染安全属性的带键（keyed）范围。`decorate.observe({ refresh, ...context })` 订阅外部变化并返回清理函数。静态渲染只会读取装饰源，而不会进行订阅。
 
-- `block(node, view)`：仅根据单个块计算 `BlockPart`（`DOMPart` 或 `HighlightPart`），偏移量（`from`、`to`、`at`）从该块内容起点起算。仅返回 `HighlightPart` 时设置 `isPaint: true`，以跳过屏外块。
-- `container: { types, decorate(node, view) }`：当某一行依赖前面的行时（例如代码块语法高亮），为匹配容器元素的每个子节点计算 `BlockPart` 列表。
-- `nodes(state, view)`：根据完整 `EditorState` 和 `DecorationContext`（`{ editor, scope, readOnly, visible }`）返回 `[nodeKey, DOMPart]` 对。可使用 `cutRange(state, range)` 将文档 `Span` 切分为各块内的 `[block, from, to]`。
-- `ranges(editor)`：返回 `RangeLayer<HighlightLook>`，用于随编辑自动映射的高亮范围（如批注或图钉）。
-- `folds(state, scope)`：返回 `FoldSpec`（`{ key, range, atomic? }`），用于折叠块或文本范围。
-- `selections(state, scope)`：返回 `SelectionLook`（`{ key, range, channel, visibility?, print? }`），用于次级选区高亮。
-- `overlays(state, scope)`：返回绘制在文本上方的 `OverItem`（光标、整块框选或自定义颜色选区，带有 `data-over="caret | range | box"`）。如需命令式绘制覆盖层，可在 `Mounted` 视图上调用 `mounted.drawOver(() => items)`。
-- `observe({ editor, scope, id, refresh })`：订阅外部变化并返回清理函数。调用 `refresh(blocks)` 或 `refresh(null)` 刷新 `block` 与 `container` 通道；调用 `refresh([])` 刷新 `nodes`、`folds` 与 `selections`。静态渲染只读取装饰源，不会订阅。
+请保持范围键在当前装饰源内稳定且唯一。属性支持 `className`、`style`、`aria-*` 和 `data-*`。React 标记和事件处理器应放在组件中。
 
-```tsx title="highlight-plugin.ts" showLineNumbers
-import {
-  type HighlightPart,
-  decoration,
-  definePlugin,
-} from 'platejs';
+如果只想配置展示样式而不想复制现有读取器，请使用 `decorate.attributes`。它的类型推断回调会接收 `entry`、`decoration` 以及插件上下文。返回 `null` 可清除继承的展示样式。类名会拼接，样式会浅合并，其他属性则由后定义的值覆盖。
 
-export const TodoHighlightPlugin = definePlugin({
-  key: 'todoHighlight',
-  build: () => [
-    decoration({
-      isPaint: true,
-      pluginKey: 'todoHighlight',
-      block: (node) => {
-        const parts: HighlightPart[] = [];
-        let offset = 0;
+文档编辑已经会自动刷新受影响的条目。外部拥有者应使用精确变更的输入调用 `refresh({ nodeKeys })`；仅当拥有者无法识别具体节点时才使用 `{ nodeKeys: 'all' }`。仅选区变化不会重新读取文档装饰源。
 
-        for (const child of node.children) {
-          if (typeof child.text === 'string') {
-            const index = child.text.indexOf('TODO');
-            if (index !== -1) {
-              parts.push({
-                channel: 'find',
-                from: offset + index,
-                kind: 'highlight',
-                to: offset + index + 4,
-              });
-            }
-            offset += child.text.length;
-          }
-        }
-
-        return parts;
-      },
-    }),
-  ],
-});
-```
-
-`DOMPart` 支持四种结构类型：`mark`（`{ kind: 'mark', from, to, spec, all? }`）、`node`（`{ kind: 'node', class?, attrs? }`）、`widget`（`{ kind: 'widget', at, key, block? }`）和 `replace`（`{ kind: 'replace', from, to, key, atomic?, block? }`）。块级小部件（`block: true`）挂载在顶层块上，`at: 0` 在块前，其他值在块后。
-
-### 高亮样式
-
-`HighlightPart` 和 `RangeLayer` 通过 CSS Custom Highlights 绘制，不插入额外 DOM 元素。使用 `::highlight(editor-<channel>)`（如 `editor-find`、`editor-find-active`、`editor-comment`、`editor-lint-error`、`editor-secondary`）自定义样式。默认规则位于 `@layer platejs` 内，未分层的样式规则会自动覆盖默认样式。
-
-在打印和静态输出中，批注、建议以及声明了 `print`（`'mark' | 'ins' | 'del'`）的 `HighlightLook` 会渲染为带有 `data-highlight="<channel>"` 的元素；其余高亮在支持 CSS Custom Highlights 的浏览器中不会输出到静态 DOM。
+一次读取依赖于它的 `entry`、内部的节点以及装饰源所观察的状态。元素内部的编辑也会重新读取该元素，因此装饰源可以从元素自身的 `entry` 返回其后代节点的范围。代码高亮器正是通过这种方式对每个代码块只读取一次，而不是对每个文本节点各读取一次。
 
 对另一个文档进行静态渲染（`EditorStatic` 的 `document`）时，会通过上下文编辑器读取该文档。只有当所渲染文档与编辑器共享节点时，标注范围才会出现在这些节点上。属于实时会话的状态（例如远程光标、搜索匹配和已创作更改）在那里不会显示。
 
@@ -98,13 +50,9 @@ export const TodoHighlightPlugin = definePlugin({
 
 ## 标注
 
-标注将持久 ID 和应用数据附着到保留的锚点（`editor.anchor`）或通过插件 `ranges` 通道提供的 `RangeLayer<HighlightLook>` 上。可以在 `editor.subscribeCommit` 中通过 `commit.changed.anchors()` 追踪移动过的锚点，或使用 [Comments 插件](/cn/docs/comment)管理讨论串和附件。
+标注将 ID 和应用数据附着到保留的锚点（`editor.anchor`）上，并针对每个已挂载视图进行解析。可以在 `editor.subscribeCommit` 中通过 `commit.changed.anchors()` 追踪移动过的锚点，或使用 [Comments 插件](/cn/docs/comment)管理讨论串和附件。
 
-从 `platejs/dom` 查询绘制的高亮：
-
-- `annotationsAt(mounted, at)`：返回文档点 `Point` 处的 `AnnotationHit[]`（最上层优先）。
-- `hitTest(mounted, x, y, channels?)`：返回屏幕坐标处的 `{ point, annotations }` 或 `null`。
-- `observeAnnotationHover(mounted, hear, channels?)`：订阅指针在高亮上的悬停变化（每帧最多触发一次）并返回清理函数。
+标注数据本身不会绘制文本。了解视觉状态的功能模块需要提供对应插件的装饰读取器。请将批注正文、权限和审计事件保留在应用自身的存储中。
 
 关于本地锚点、外部存储、通道、删除策略和刷新行为，请参阅[标注（Annotations）](/cn/docs/annotations)。
 

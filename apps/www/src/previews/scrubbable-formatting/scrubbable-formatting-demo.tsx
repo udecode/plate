@@ -12,9 +12,9 @@ import {
 import {
   allBlocks,
   blocksIn,
-  decoration,
+  type DecorationEntry,
+  decorationFacet,
   definePlugin,
-  type DOMPart,
   domLeafSpecFacet,
   draw,
   type Editor as PlateEditor,
@@ -127,6 +127,9 @@ const round = (v: number, d: number) => Math.round(v * 10 ** d) / 10 ** d;
 const num = (v: unknown, def: number) =>
   typeof v === 'number' && Number.isFinite(v) ? v : def;
 
+type Decoration =
+  ReturnType<DecorationEntry['decorate']> extends Iterable<infer D> ? D : never;
+
 export const ScrubFormattingPlugin = definePlugin({
   key: 'scrubFormatting',
   build() {
@@ -161,24 +164,25 @@ export const ScrubFormattingPlugin = definePlugin({
             : null,
         type: 'scrubUnderline',
       }),
-      decoration({
-        pluginKey: 'scrubFormatting',
-        block: (node) => {
-          const out: DOMPart[] = [];
-          let at = 0;
-          for (const child of node.children) {
-            if (!isTextNode(child)) {
-              at += 1;
-              continue;
-            }
-            const deg = num(child.scrubSlant, 0);
-            if (deg) {
-              for (const m of child.text.matchAll(/\S+/gu)) {
+      provide(decorationFacet, {
+        decorate: ({ state, visible }) => {
+          const ranges =
+            visible.length > 0 ? visible : [span(0, state.doc.size())];
+          const out: Decoration[] = [];
+          for (const range of ranges) {
+            for (const [, at, n] of state.doc.nodes(range)) {
+              if (!isTextNode(n)) continue;
+              const deg = num(n.scrubSlant, 0);
+              if (!deg) continue;
+              for (const m of n.text.matchAll(/\S+/gu)) {
                 if (m.index === undefined) continue;
                 out.push({
                   kind: 'mark',
-                  from: at + m.index,
-                  to: at + m.index + m[0].length,
+                  range: span(
+                    at.pos + m.index,
+                    at.pos + m.index + m[0].length,
+                    at.root
+                  ),
                   spec: draw({
                     attrs: {
                       'data-scrub-slant': `${deg}`,
@@ -192,10 +196,10 @@ export const ScrubFormattingPlugin = definePlugin({
                 });
               }
             }
-            at += child.text.length;
           }
           return out;
         },
+        pluginKey: 'scrubFormatting',
       }),
     ];
   },

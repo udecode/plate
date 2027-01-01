@@ -2,9 +2,10 @@ import {
   allowsTransfer,
   componentFacet,
   contributionFacet,
-  cutRange,
   decorationFacet,
+  type DecorationEntry,
   definePlugin,
+  draw,
   type Editor,
   editorOf,
   type EditorState,
@@ -14,7 +15,6 @@ import {
   type FacetNode,
   getPluginStore,
   isElementNode,
-  isInline,
   isTextblock,
   lifecycleFacet,
   type NodeJSON,
@@ -29,18 +29,30 @@ import {
   type Span,
   type StateStore,
   type Transaction,
-  type ViewId,
   widthOf,
 } from '../../core';
+import { viewFacet } from '../../core/mounted';
 import { hostOf, type PluginHost } from '../../core/reader';
 import { selectionRoot } from '../../core/tree-selection';
-import { assertSafeSearchRegex, expandSearchReplacement } from './text';
+import {
+  assertSafeSearchRegex,
+  expandSearchReplacement,
+} from '../../search/text';
+import {
+  CURRENT_HIGHLIGHT,
+  MATCH_HIGHLIGHT,
+  paintsMatches,
+  startPainting,
+} from './paint';
 
 export {
   applyPreserveCase,
   assertSafeSearchRegex,
   expandSearchReplacement,
-} from './text';
+} from '../../search/text';
+
+type Decoration =
+  ReturnType<DecorationEntry['decorate']> extends Iterable<infer D> ? D : never;
 
 /** Text match result pairing anchor and focus points with the matched string. */
 export interface FindSearchMatch {
@@ -138,65 +150,6 @@ function compilePattern(options: Query): RegExp {
   }
   return new RegExp(source, flags);
 }
-interface Found extends Pick<FindHit, 'groups' | 'namedGroups' | 'text'> {
-  readonly from: number;
-  readonly to: number;
-}
-/** Searches one block. A match can go over the edges of the inline elements in it, and not over one without text in it. */
-function findIn(state: EditorState, node: ElementNode, pattern: RegExp) {
-  let text = '';
-  /** Where each text starts, in the text of the block and in its content. */
-  const runs: Array<readonly [start: number, pos: number]> = [];
-  /** What holds no text, such as a mention, is one U+FFFC in the text of the block. */
-  const gaps: number[] = [];
-  const read = (nodes: readonly NodeJSON[], from: number) => {
-    let at = from;
-    for (const child of nodes) {
-      if (!isElementNode(child)) {
-        if (child.text) runs.push([text.length, at]);
-        text += child.text;
-      } else if (
-        isInline(state, child) &&
-        !state.schema.nodes[child.type]?.void
-      ) {
-        read(child.children, at + 1);
-      } else {
-        gaps.push(text.length);
-        text += '\uFFFC';
-      }
-      at += widthOf(state, child);
-    }
-  };
-  read(node.children, 0);
-  const placeOf = (offset: number) => {
-    const [start, pos] = runs.findLast((run) => run[0] <= offset) ?? [0, 0];
-    return pos + offset - start;
-  };
-  const all: Found[] = [];
-  pattern.lastIndex = 0;
-  for (let m = pattern.exec(text); m; m = pattern.exec(text)) {
-    const [found] = m;
-    if (!found) {
-      const letter = text.codePointAt(m.index) ?? 0;
-      pattern.lastIndex = m.index + (letter > 0xff_ff ? 2 : 1);
-      continue;
-    }
-    const end = m.index + found.length;
-    const gap = gaps.find((at) => at >= m.index && at < end);
-    if (gap !== undefined) {
-      pattern.lastIndex = gap + 1;
-      continue;
-    }
-    all.push({
-      from: placeOf(m.index),
-      to: placeOf(end - 1) + 1,
-      groups: m.length > 1 ? m.slice(1) : undefined,
-      namedGroups: m.groups,
-      text: found,
-    });
-  }
-  return all;
-}
 /** Finds the match that a hit had before an edit, so that it keeps its id. */
 type Recall = (key: NodeKey, from: number, to: number) => FindMatch | undefined;
 /** Searches the blocks of text in a range. */
@@ -216,15 +169,46 @@ function scanRange(
     step = nodes.next(isBlock);
     if (!isBlock || !isElementNode(node)) continue;
 
-    for (const { from: start, to: stop, ...found } of findIn(
-      state,
-      node,
-      pattern
-    )) {
-      const [from, to] = [at.pos + 1 + start, at.pos + 1 + stop];
+    let text = '';
+    /** Where each text starts, in the block and in the document. */
+    const runs: Array<readonly [start: number, pos: number]> = [];
+    const read = (children: readonly NodeJSON[], start: number) => {
+      let pos = start;
+      for (const child of children) {
+        if (isElementNode(child)) read(child.children, pos + 1);
+        else if (child.text) {
+          runs.push([text.length, pos]);
+          text += child.text;
+        }
+        pos += widthOf(state, child);
+      }
+    };
+    read(node.children, at.pos + 1);
+    const placeOf = (offset: number) => {
+      const [start, pos] = runs.findLast((run) => run[0] <= offset) ?? [0, 0];
+      return pos + offset - start;
+    };
+
+    pattern.lastIndex = 0;
+    for (let m = pattern.exec(text); m; m = pattern.exec(text)) {
+      const [found] = m;
+      if (!found) {
+        const letter = text.codePointAt(m.index) ?? 0;
+        pattern.lastIndex = m.index + (letter > 0xff_ff ? 2 : 1);
+        continue;
+      }
+      const from = placeOf(m.index);
+      const to = placeOf(m.index + found.length - 1) + 1;
       const match =
         recall(key, from, to) ?? matchOf(`${key}:${nextSeq()}`, from, to, root);
-      hits.push({ ...found, key, match, range: match.range });
+      hits.push({
+        groups: m.length > 1 ? m.slice(1) : undefined,
+        key,
+        match,
+        namedGroups: m.groups,
+        range: match.range,
+        text: found,
+      });
     }
   }
   return hits;
@@ -340,17 +324,24 @@ function isRangeWritable(
   }
   return true;
 }
-/** The browser paints the matches. The active one is an element too, for what has to find it on the page. */
-const CURRENT = {
-  tag: 'span',
-  attrs: { 'data-find-active': 'true', 'data-find-match': 'true' },
-};
+const MATCH =
+  /*#__PURE__*/
+  draw({
+    attrs: { 'data-find-match': 'true' },
+    tag: 'mark',
+  });
+const CURRENT =
+  /*#__PURE__*/
+  draw({
+    attrs: { 'data-find-active': 'true', 'data-find-match': 'true' },
+    tag: 'mark',
+  });
 function createFindController(baseEditor: Editor) {
   const store = getPluginStore(
     baseEditor,
     'find'
   ) as unknown as StateStore<FindPluginState>;
-  const observers = new Set<(blocks: readonly NodeKey[] | null) => void>();
+  const observers = new Set<() => void>();
   let options = toQuery(store.get('query'), store.get());
   /** Null while the query is new or wrong. */
   let pattern: RegExp | null = null;
@@ -362,9 +353,7 @@ function createFindController(baseEditor: Editor) {
   let lastError: Error | null = null;
   let seq = 0;
 
-  /** Another query has other matches in every block, and another active match in none. */
-  const notify = (blocks: readonly NodeKey[] | null = []) =>
-    observers.forEach((refresh) => refresh(blocks));
+  const notify = () => observers.forEach((refresh) => refresh());
   const scanNow = (state: EditorState, prior: Scan | null = scan): Scan => {
     pattern ??= compilePattern(options);
     return scanDoc(state, pattern, prior, () => (seq += 1));
@@ -430,7 +419,7 @@ function createFindController(baseEditor: Editor) {
     const last = JSON.stringify(options);
     options = toQuery(query, opts);
     rescan(target, JSON.stringify(options) !== last);
-    notify(null);
+    notify();
   };
   const setActiveIndex = (target: Editor, index: number): boolean => {
     sync(target);
@@ -506,6 +495,45 @@ function createFindController(baseEditor: Editor) {
     if (options.query && before.doc !== after.doc) rescan(target, false);
   };
   return {
+    decorate: (
+      target: Editor,
+      visible: readonly Span[],
+      isPainted: boolean
+    ): readonly Decoration[] => {
+      const current = hitsFor(target);
+      if (current.hits.length === 0) return [];
+      const activeMatch = current.matchList[activeIndex] ?? null;
+      const shown = (
+        visible.length > 0 ? visible : [span(0, target.doc.size())]
+      ).map(ends);
+      const out: Decoration[] = [];
+      for (const hit of current.hits) {
+        const { from, to, root } = ends(hit.range);
+        if (
+          !shown.some((v) => v.root === root && to >= v.from && from <= v.to)
+        ) {
+          continue;
+        }
+        const isActive = activeMatch === hit.match;
+        if (isPainted) {
+          out.push({
+            highlight: isActive ? CURRENT_HIGHLIGHT : MATCH_HIGHLIGHT,
+            key: hit.match.id,
+            kind: 'find',
+            range: hit.range,
+          });
+        }
+        // The active match is an element everywhere, for what has to find it on the page, such as a scroll to it.
+        if (isActive || !isPainted) {
+          out.push({
+            kind: 'mark',
+            range: hit.range,
+            spec: isActive ? CURRENT : MATCH,
+          });
+        }
+      }
+      return out;
+    },
     dispose: () => observers.clear(),
     find: (target: Editor, query: string, opts?: FindOptions) => {
       if (!query) return [];
@@ -554,19 +582,7 @@ function createFindController(baseEditor: Editor) {
         (activeIndex + delta + matchList.length) % matchList.length
       );
     },
-    /** The active match, for a view to show. */
-    active: (target: Editor) => hitsFor(target).hits[activeIndex],
-    /** The matches in one block. */
-    *paint({ state }: Editor, node: ElementNode) {
-      if (!options.query || !pattern || !isTextblock(state, node.type)) return;
-      for (const { from, to } of findIn(state, node, pattern)) {
-        yield { kind: 'highlight', channel: 'find', from, to } as const;
-      }
-    },
-    observe: (
-      target: Editor,
-      refresh: (blocks: readonly NodeKey[] | null) => void
-    ) => {
+    observe: (target: Editor, refresh: () => void) => {
       observers.add(refresh);
       const stop =
         target === baseEditor
@@ -621,9 +637,6 @@ function runReplace(
     isTx(target) ? target : undefined
   );
 }
-const editors =
-  /*#__PURE__*/
-  new WeakMap<ViewId, Editor>();
 /** Document-wide search, navigation and replacement with view-local highlights. */
 export const FindPlugin = definePlugin<FindPluginOptions>({
   build: ({ options }): FacetNode[] => {
@@ -656,28 +669,24 @@ export const FindPlugin = definePlugin<FindPluginOptions>({
           controllerFor(editor)?.onCommit(editor, receipt),
       }),
       provide(decorationFacet, {
+        decorate: ({ editor, scope, visible }) =>
+          controllerFor(editor)?.decorate(
+            editor,
+            visible,
+            paintsMatches(scope)
+          ) ?? [],
+        observe: ({ editor, refresh }) =>
+          controllerFor(editor)?.observe(editor, refresh) ?? (() => {}),
         pluginKey: 'find',
-        isPaint: true,
-        *block(node, { id }) {
-          const editor = editors.get(id);
-          if (editor) yield* controllerFor(editor)?.paint(editor, node) ?? [];
-        },
-        *selections(_, { editor }) {
-          const { id, range } =
-            controllerFor(editor)?.active(editor)?.match ?? {};
-          if (id && range) yield { channel: 'find-active', key: id, range };
-        },
-        *nodes(state, { editor }) {
-          const range = controllerFor(editor)?.active(editor)?.range;
-          if (!range) return;
-          for (const [key, from, to] of cutRange(state, range)) {
-            yield [key, { kind: 'mark', from, to, spec: CURRENT }];
-          }
-        },
-        observe({ editor, id, refresh }) {
-          editors.set(id, editor);
-          return controllerFor(editor)?.observe(editor, refresh);
-        },
+      }),
+      provide(viewFacet, (mounted) => {
+        // The view drew itself before this. Matches it has from then are marks.
+        if (
+          startPainting(mounted) &&
+          controllerFor(mounted.editor)?.matches(mounted.editor).length
+        ) {
+          mounted.view.decorate();
+        }
       }),
     ];
     if (options.component != null) {

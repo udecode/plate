@@ -15,17 +15,24 @@ import {
   selectionOf,
   type Span,
 } from '../../../core';
-import { getEditableElement } from '../../../dom';
+import { selectionRoot } from '../../../core/tree-selection';
+import {
+  getEditableElement,
+  mountedOf,
+  resolveCaretRect,
+  resolveRangeRect,
+} from '../../../dom';
 import { ScopeContext } from '../../../react/context';
 import {
   cutViewportRect,
   cutViewportRects,
+  domRectToViewportRect,
   measureElementOrRangeGeometry,
   measureLineBoxAnchors,
-  measureRangeAnchors,
-  measureRanges,
+  measureResolvedRangeAnchorGeometry,
   readElementClipRect,
   resolveAnchorElement,
+  resolveRangeAnchorTarget,
   setNamedAnchor,
   subscribeNamedAnchors,
   unionViewportRects,
@@ -280,12 +287,20 @@ export function useRangeAnchorGeometry(
         setGeometry(null);
         return;
       }
-      const container = getContainer();
-      const [next] = measureRangeAnchors(editor, [target], {
-        container,
-        editable,
-      });
-      setGeometry(next ?? null);
+      const resolved = resolveRangeAnchorTarget(editor, target);
+      if (!resolved) {
+        setGeometry(null);
+        return;
+      }
+      setGeometry(
+        measureResolvedRangeAnchorGeometry(
+          editor,
+          editable,
+          resolved.range,
+          resolved.status,
+          getContainer()
+        )
+      );
     };
 
     const schedule = () => {
@@ -334,10 +349,27 @@ function measureEditorRangeGeometry(
   range: Span,
   clipRect: ViewportRect | null
 ): RangeGeometry | null {
-  const [measured] = measureRanges(editor, [range]);
-  if (!measured) return null;
+  const mounted = mountedOf(editor, { root: selectionRoot(range) });
+  const rawRects = mounted
+    ? mounted.view.rects(range).map(domRectToViewportRect)
+    : [];
+  const fallback = resolveRangeRect(editor, range);
+  const rects: readonly ViewportRect[] = Object.freeze(
+    rawRects.length > 0
+      ? rawRects
+      : fallback
+        ? [domRectToViewportRect(fallback)]
+        : []
+  );
+  const boundingRect =
+    unionViewportRects(rects) ??
+    (fallback ? domRectToViewportRect(fallback) : null);
+  if (!boundingRect) return null;
 
-  const { boundingRect, focusRect, rects } = measured;
+  const focusDom = resolveCaretRect(editor, range.focus);
+  const focusRect = focusDom
+    ? domRectToViewportRect(focusDom)
+    : (rects.at(-1) ?? boundingRect);
   const visibleRects = clipRect ? cutViewportRects(rects, clipRect) : rects;
   const visibleFocusRect =
     clipRect && focusRect ? cutViewportRect(focusRect, clipRect) : focusRect;

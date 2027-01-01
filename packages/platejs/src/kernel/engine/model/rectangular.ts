@@ -100,13 +100,15 @@ function commonWidth(widths: readonly number[]): number {
     b[1] > a[1] || (b[1] === a[1] && b[0] > a[0]) ? b : a
   )[0];
 }
-/** Keeps a table a grid, where every place belongs to one cell. */
-export const repairGrid = (table: string, cellType: string): Correction => ({
+export const gridCorrection = (
+  table: string,
+  cellType: string
+): Correction => ({
   type: table,
   fills: cellType,
-  check: (node, start, context) => gridEdits(node, start, context, cellType),
+  check: (node, start, context) => repairGrid(node, start, context, cellType),
 });
-function gridEdits(
+function repairGrid(
   node: ElementJSON,
   start: Pos,
   { schema, isRevived }: RuleContext,

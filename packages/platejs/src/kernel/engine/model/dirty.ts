@@ -26,35 +26,37 @@ function without<T>(
   const known = new Set(others.map(([item]) => item));
   return mine.filter(([item]) => !known.has(item));
 }
-/** The items of the pages that high, in place of those pages. The items of the lowest pages are nodes. */
-const opened = (
+function opened(
   pages: ReadonlyArray<Placed<Tree>>,
   height: number
-): ReadonlyArray<Placed<Tree>> =>
-  pages.flatMap((placed) => {
-    const [page, first] = placed;
+): ReadonlyArray<Placed<Tree>> {
+  return pages.flatMap((placed) => {
+    const [page, start] = placed;
     if (page.height < height) return [placed];
-    let index = first;
+    let index = start;
     return (page as Branch).items.map((item) => {
       const at = index;
-      index += height ? item.count : 1;
+      index += item.count;
       return [item, at] as const;
     });
   });
+}
+const nodesIn = (
+  pages: ReadonlyArray<Placed<Tree>>
+): ReadonlyArray<Placed<NodeJSON>> =>
+  pages.flatMap(([page, start]) =>
+    (page as Leaf).items.map((node, i) => [node, start + i] as const)
+  );
 /** The nodes in pages that only one of two lists has. An edit leaves all other pages as they are. */
 function apart(before: Tree, after: Tree) {
   let old: ReadonlyArray<Placed<Tree>> = [[before, 0]];
   let now: ReadonlyArray<Placed<Tree>> = [[after, 0]];
-  for (let height = Math.max(before.height, after.height); height >= 0;) {
+  for (let height = Math.max(before.height, after.height); ; height -= 1) {
     [old, now] = [without(old, now), without(now, old)];
     work.pages += old.length + now.length;
+    if (!height) return [nodesIn(old), nodesIn(now)] as const;
     [old, now] = [opened(old, height), opened(now, height)];
-    height -= 1;
   }
-  return [old, now] as unknown as readonly [
-    ReadonlyArray<Placed<NodeJSON>>,
-    ReadonlyArray<Placed<NodeJSON>>,
-  ];
 }
 /** The runs of nodes in those pages. As many nodes stand between two runs in both lists, and they are the same ones. */
 export function splices(before: Tree, after: Tree) {
@@ -103,21 +105,24 @@ const isSameHead = (a: NodeJSON, b: NodeJSON): boolean => {
 type Nodes = Tree | (Pick<Leaf, 'height' | 'items'> & { count?: number });
 const nodesOf = (node?: ElementJSON): Nodes =>
   (node && keptContent(node)) ?? { height: 0, items: node?.children ?? [] };
-/** Whether two lists of nodes read differently: 0 no, 1 yes, 3 with elements that came, went or moved. Tells the elements of the second one that do, and those built again without a change. */
+/**
+ * Whether two lists of nodes read differently. Tells the elements of the second one that do, and those built again
+ * without a change.
+ */
 export function differs(
   old: Nodes,
   now: Nodes,
   add: (node: ElementJSON) => void,
   keep?: (own: ElementJSON, node: ElementJSON) => void
 ) {
-  if (old === now) return 0;
+  if (old === now) return false;
   let left = old.items as readonly NodeJSON[];
   let right = now.items as readonly NodeJSON[];
-  let other = 0;
+  let isOther = false;
   // The nodes of one page cost less to compare than pages.
   if (old.height + now.height) {
     const [one, two] = apart(old as Tree, now as Tree);
-    if (one.some(([, index], i) => two[i]?.[1] !== index)) other |= 1;
+    isOther = one.some(([, index], i) => two[i]?.[1] !== index);
     left = one.map(([node]) => node);
     right = two.map(([node]) => node);
   }
@@ -130,16 +135,13 @@ export function differs(
     b -= 1;
   }
   let known: Map<string, ElementJSON> | undefined;
-  if (a !== b) {
-    other |= left.slice(from, a).some((one) => !isText(one)) ? 3 : 1;
-  }
+  isOther ||= a !== b;
   for (let i = from; i < b; i += 1) {
     const node = must(right[i]);
     const was = i < a ? left[i] : undefined;
     if (node === was) continue;
     if (isText(node)) {
-      if (was && !isText(was)) other = 3;
-      else if (!was || !isSameHead(was, node)) other |= 1;
+      isOther ||= !was || !isText(was) || !isSameHead(was, node);
       continue;
     }
     const id = elementId(node);
@@ -152,32 +154,30 @@ export function differs(
       );
       own = known.get(id);
     }
-    // One that is new next to nothing is neither known nor in the place of another.
-    if (!own || own !== was) other = 3;
+    if (own !== was) isOther = true;
     if (own === node) continue;
     const isInside = differs(nodesOf(own), nodesOf(node), add, keep);
-    if (own && !isInside && isSameHead(own, node)) {
-      keep?.(own, node);
-      continue;
+    if (own && !isInside && isSameHead(own, node)) keep?.(own, node);
+    else {
+      add(node);
+      isOther = true;
     }
-    add(node);
-    other |= isInside | 1;
   }
-  return other;
+  return isOther;
 }
 
-/** Those elements, and whether any came, went or moved. */
-export type Dirty = readonly NodeKey[] & { readonly reshaped?: boolean };
 /** The elements that differ between two documents or are only in the second one, and all elements around them. */
-export function dirtyKeys(before: Doc, after: Doc, prefix: string): Dirty {
-  const keys: NodeKey[] & { reshaped?: boolean } = [];
-  const treeOf = ({ roots }: Doc, root: string) =>
-    (Object.hasOwn(roots, root) && roots[root]) || EMPTY;
-  for (const root of Object.keys({ ...after.roots, ...before.roots })) {
-    const other = differs(treeOf(before, root), treeOf(after, root), (node) =>
+export function dirtyKeys(
+  before: Doc,
+  after: Doc,
+  prefix: string
+): readonly NodeKey[] {
+  const keys: NodeKey[] = [];
+  for (const [root, tree] of Object.entries(after.roots)) {
+    const old = Object.hasOwn(before.roots, root) && before.roots[root];
+    differs(old || EMPTY, tree, (node) =>
       keys.push(makeNodeKey(prefix, root, elementId(node)))
     );
-    if (other > 1) keys.reshaped = true;
   }
   return Object.freeze(keys);
 }

@@ -1,4 +1,4 @@
-import type { Editor, NodeJSON, NodeKey, Span } from '../../core';
+import type { Editor, NodeJSON, NodeKey, Receipt, Span } from '../../core';
 
 export interface AuthoredChangeBridgeLike {
   readonly change?: (
@@ -80,10 +80,7 @@ export type CommentAttachment =
   | Readonly<{
       elementId: string | null;
       quote: string;
-      /** The first of `ranges`. */
       range: Span;
-      /** Each part of the text, in order. A block that somebody moved in between is in none of them. */
-      ranges: readonly Span[];
       status: 'attached';
       type: 'range';
     }>
@@ -428,6 +425,7 @@ export type AttachmentChange = CommentsChange & {
 
 export type NotifyScope = Readonly<{
   reason?: 'editor' | 'comments';
+  receipt?: Receipt;
   anchors?: boolean;
   attachments?: boolean;
   snapshot?: boolean;

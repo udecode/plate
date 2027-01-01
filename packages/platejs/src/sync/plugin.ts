@@ -2,14 +2,15 @@ import type { Editor } from '../core/editor';
 import { provide } from '../core/facet';
 import {
   contributionFacet,
+  type DecorationEntry,
+  decorationFacet,
   lifecycleFacet,
   pluginStoreFacet,
 } from '../core/facets';
-import { type MountedHost, viewFacet } from '../core/mounted';
 import { definePlugin } from '../core/plugin';
 import { ends, isCollapsed, span, widthOf } from '../core/read';
 import type { EditorState, NodeKey, Span } from '../core/types';
-import { paintOf, userColorOf } from './color';
+import { userColorOf } from './color';
 import { openLink } from './link';
 import {
   KEY,
@@ -31,36 +32,38 @@ function wholeIn(state: EditorState, range: Span): NodeKey | null {
   }
   return null;
 }
-/** Draws what others have selected over the text of each view. The view does not draw again for it. */
-const selections = (mounted: MountedHost) => {
-  const { editor, view } = mounted;
-  const stop = mounted.drawOver(function* items() {
-    const { state } = editor;
+const isNear = (range: Span, visible: readonly Span[]) => {
+  const { from, to, root } = ends(range);
+  return visible.some((each) => {
+    const near = ends(each);
+    return near.root === root && from <= near.to && to >= near.from;
+  });
+};
+/** Paints what others have selected over the text. Nothing in the text changes for it, so it costs no draw. */
+const selections: DecorationEntry = {
+  pluginKey: KEY,
+  *decorate({ editor, state, visible }) {
     const link = linkOf(editor);
     for (const { writer, user } of storeOf(editor).get('peers')) {
       const presence = link?.presences.get(writer);
       const found = presence && locatePresence(state.doc, presence);
       if (!found) continue;
-      const color = userColorOf(user);
+      const highlight = `remote-${userColorOf(user)}`;
       for (const [index, range] of found.ranges.entries()) {
-        if (isCollapsed(range)) continue;
+        if (isCollapsed(range) || !isNear(range, visible)) continue;
         const key = found.caret ? null : wholeIn(state, range);
         yield {
-          key: `remote:${index}:${writer}`,
+          kind: 'remote',
           selection: key
             ? { kind: 'node', keys: [key] }
             : { kind: 'text', range },
-          color: paintOf(color),
-          attrs: { 'data-highlight': `remote-${color}` },
+          key: `remote:${index}:${writer}`,
+          highlight,
         };
       }
     }
-  });
-  const quiet = newsOf(editor).presence.subscribe(() => view.refresh([]));
-  return () => {
-    quiet();
-    stop();
-  };
+  },
+  observe: ({ editor, refresh }) => newsOf(editor).presence.subscribe(refresh),
 };
 
 /** The pens of others, for plugins to draw with that do not load this module. */
@@ -116,7 +119,7 @@ export const SyncPlugin =
           return () => link.release();
         },
       }),
-      provide(viewFacet, selections),
+      provide(decorationFacet, selections),
       provide(contributionFacet, { id: 'sync.presence', value: pensOf }),
       provide(contributionFacet, { id: 'sync.events', value: onEvent }),
     ],

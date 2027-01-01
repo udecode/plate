@@ -72,7 +72,7 @@ import {
   hasPlugin,
   pluginElementType,
 } from 'platejs';
-import type { LintRule } from 'platejs/labs/diagnostics';
+import type { LintRule } from 'platejs/labs/lint';
 
 const isProse = (editor: Editor, block: ElementNode) => {
   return !hasPlugin(editor, CodeBlockPlugin) || block.type !== pluginElementType(editor, CodeBlockPlugin);
@@ -132,7 +132,7 @@ const terminology: LintRule = {
 
 ```tsx
 import { getPluginStore } from 'platejs';
-import { LintPlugin, lintFindings } from 'platejs/labs/diagnostics';
+import { LintPlugin, lintFindings } from 'platejs/labs/lint';
 import { useEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -152,7 +152,7 @@ export function useLintFindings() {
 `fixes`（`readonly LintFix[]`），不包含偏移量。把它的 `id` 传给 `lintSelect`、`lintFix`、`lintDismiss` 或 `lintRange`：
 
 ```tsx
-import { lintDismiss, lintFix, lintSelect } from 'platejs/labs/diagnostics';
+import { lintDismiss, lintFix, lintSelect } from 'platejs/labs/lint';
 
 function LintList() {
   const editor = useEditor();
@@ -201,7 +201,7 @@ function LintList() {
 
 ```tsx
 import { getPluginStore } from 'platejs';
-import { LintPlugin, lintAt } from 'platejs/labs/diagnostics';
+import { LintPlugin, lintAt } from 'platejs/labs/lint';
 
 export function useLintFindingsAt() {
   const editor = useEditor();
@@ -244,7 +244,7 @@ export function useLintFindingsAt() {
 
 ```ts
 import { createEditor } from 'platejs';
-import { LintPlugin, lintFindings, lintFix } from 'platejs/labs/diagnostics';
+import { LintPlugin, lintFindings, lintFix } from 'platejs/labs/lint';
 
 const editor = createEditor({
   initialValue,
@@ -257,11 +257,13 @@ const [first] = lintFindings(editor);
 if (first) lintFix(editor, first.id);
 ```
 
-检查结果绘制在 `lint-info`、`lint-warning` 和 `lint-error` 高亮通道上，可通过 `::highlight(editor-lint-info)`、`::highlight(editor-lint-warning)` 和 `::highlight(editor-lint-error)` 自定义样式：
+在 React 中用 `createEditor` 扩展插件，并通过 `decorate.attributes` 设置装饰样式。
+重叠问题会在每个文本叶节点上展平为互不重叠的片段，带有最高严重程度问题的
+`data-lint-rule` 和 `data-lint-severity`：
 
 ```tsx
 import { createEditor } from 'platejs';
-import { LintPlugin as CoreLintPlugin } from 'platejs/labs/diagnostics';
+import { LintPlugin as CoreLintPlugin } from 'platejs/labs/lint';
 
 const lintEditor = createEditor({
   plugins: [CoreLintPlugin.configure({ initialState: { rules: [commaSpacing] } })],

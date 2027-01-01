@@ -93,6 +93,9 @@ export const platejsEntrypointsFS = {
     directory('guardrails', ['engine-kit'], [], { edgeSafe: true })
   ),
   'labs/lens': headless(directory('lens', ['core'], [], { edgeSafe: true })),
+  'labs/lint': headless(
+    directory('features/lint', ['core'], [], { runtimeProof: 'plate-plugin' })
+  ),
   'labs/mcp-apps': headless(
     directory('mcp-apps', ['engine-kit'], [], { edgeSafe: true })
   ),
@@ -268,6 +271,7 @@ export const platejsEntrypointsFS = {
     )
   ),
   safety: headless(privateDirectory('safety', [], [], { edgeSafe: true })),
+  search: headless(privateDirectory('search', ['core'], [])),
   serialize: headless(directory('serialize', ['core'], [])),
   spatial: headless(privateDirectory('spatial', [], [])),
   static: ssr(

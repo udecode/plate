@@ -9,9 +9,9 @@ import type {
   Span,
   Transaction,
 } from '../../model';
-import { isTextblock, sliceOf, textblockAt, widthOf } from '../../model/slice';
+import { isTextblock, textblockAt, widthOf } from '../../model/slice';
 import type { InputIntent, MountedView } from '../../view/types';
-import { DEL, fresh, required } from './edit';
+import { closed, DEL, fresh, required } from './edit';
 import type { View } from './index';
 import { firstNot } from './rows';
 
@@ -225,7 +225,7 @@ function share(state: EditorState, { value }: Slice, count: number) {
       ({ type }) => type !== undefined && isTextblock(state, type)
     );
   return isShared
-    ? children.map((block) => sliceOf(block.children ?? []))
+    ? children.map((block) => closed(block.children ?? []))
     : null;
 }
 
@@ -309,7 +309,7 @@ function joinOf(
     const { id: _, ...node } = block.node;
     return [{ ...node, children: value.children }];
   });
-  return sliceOf(children);
+  return closed(children);
 }
 
 type Data = ReadonlyMap<string, string>;

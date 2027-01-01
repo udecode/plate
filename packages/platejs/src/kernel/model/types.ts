@@ -94,8 +94,6 @@ export interface Doc {
   meta(): DocumentJSON['meta'];
   anchor(target: Span | Point): Anchor;
   locate(anchor: Anchor): Mapping;
-  /** Whether names from somewhere are the ones in this document. `locate` refuses an anchor with other ones. */
-  holds(origin: Origin): boolean;
   toJSON(): DocumentJSON;
 }
 export interface Schema {
@@ -140,8 +138,6 @@ export interface Rule {
     | 'void-empty'
     | 'root-owner';
   readonly params?: Readonly<Record<string, Json>>;
-  /** What keeps the elements of a built-in rule with `fills` in order, whoever edits them. `repairGrid` does so for tables. */
-  readonly repair?: (type: string, fills: string) => object;
   check(old: Doc, next: Doc, dirty: readonly NodeKey[]): readonly Step[];
 }
 /** Atomic kernel document mutation step applied inside a transaction. */
@@ -205,8 +201,6 @@ export type Anchor = Readonly<{
   version: number;
   encoded: string;
 }>;
-/** Where the names in an anchor are from. The same name is another character in another room. */
-export type Origin = Readonly<{ epoch: string; room: string }>;
 /** Result of mapping a point, span, or anchor across document changes, including deletions and conflicts. */
 export interface Mapping {
   readonly pieces: readonly Span[];
@@ -234,8 +228,6 @@ export interface Receipt {
   readonly changes: readonly Change[];
   /** The elements that this commit changed or added, and all elements around them. */
   readonly dirty: readonly NodeKey[];
-  /** Whether elements came, went or moved. */
-  readonly reshaped: boolean;
   map(target: Point | Span | Anchor): Mapping;
 }
 /** Immutable editor snapshot combining version, schema, document, selection, stored marks, and capabilities. */
@@ -499,32 +491,6 @@ export type DOMSpec = Readonly<{
   attrs?: Readonly<Record<string, string>>;
   children?: ReadonlyArray<DOMSpec | string | 0>;
 }>;
-/** Something that a block shows besides its content. Places count from the start of that, so no edit around it moves them. */
-export type DOMPart =
-  /** With `all` it holds the widgets in its range, and the places for a caret, as well as the text. */
-  | Readonly<{
-      kind: 'mark';
-      from: number;
-      to: number;
-      spec: DOMSpec;
-      all?: true;
-    }>
-  /** Attributes of the block. Classes and styles join those that it has. */
-  | Readonly<{ kind: 'node'; class?: string; attrs?: DOMSpec['attrs'] }>
-  /**
-   * With `block` it stands in front of the block when `at` is 0, and behind it otherwise. Only a top block of the document
-   * can have one.
-   */
-  | Readonly<{ kind: 'widget'; at: number; key: string; block?: true }>
-  /** Stands for a part of the text. With `block` it closes the whole block, and blocks with one key are one fold. */
-  | Readonly<{
-      kind: 'replace';
-      from: number;
-      to: number;
-      key: string;
-      atomic?: boolean;
-      block?: true;
-    }>;
 /** The widths of containers that came from a document, keyed by schema. */
 export const widths = new WeakMap<object, WeakMap<object, number>>();
 type Mark = Extract<Step, { kind: 'mark' }>;

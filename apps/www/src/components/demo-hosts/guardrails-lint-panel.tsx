@@ -9,7 +9,7 @@ import {
   lintRange,
   lintRun,
   lintSelect,
-} from 'platejs/labs/diagnostics';
+} from 'platejs/labs/lint';
 import { EditorRoot, useCreateEditor, useEditor } from 'platejs/react';
 import * as React from 'react';
 

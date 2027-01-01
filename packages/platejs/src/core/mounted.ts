@@ -6,7 +6,7 @@ import type {
 } from '../kernel/view/types';
 import type { Editor } from './editor';
 import { defineFacet, type FacetNode, provide } from './facet';
-import type { OverItem, ViewScope } from './facets';
+import type { ViewScope } from './facets';
 import type { DOMSpec, EditorState, NodeJSON, NodeKey, Point } from './types';
 
 /** Structural element surface used by headless view hooks without importing DOM runtime code. */
@@ -93,11 +93,6 @@ export interface MountedHost<H extends HostElement = HostElement> {
   readonly scope: ViewScope;
   /** The innermost element of the document around something on the page, with its key. */
   closest(target: EventTarget | null): readonly [NodeKey, H] | null;
-  /**
-   * Draws carets, blocks and selections of others over the text. It reads them again after each draw and scroll, so
-   * something else that changes them calls `view.refresh([])`. The result stops it.
-   */
-  drawOver(items: () => Iterable<OverItem>): () => void;
   /** Takes other options. `root`, `rootKind`, `scope` and `virtual` stay as they were. */
   update(options: MountOptions): void;
   destroy(): void;

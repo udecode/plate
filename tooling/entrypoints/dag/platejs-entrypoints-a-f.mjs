@@ -353,7 +353,7 @@ export const platejsEntrypointsAF = {
       runtimeProof: 'plate-plugin-client',
     })
   ),
-  find: headless(privateDirectory('features/find', ['core'], [])),
+  find: headless(privateDirectory('features/find', ['core', 'search'], [])),
   footnote: headless(
     privateDirectory(
       'features/footnote',
@@ -386,11 +386,7 @@ export const platejsEntrypointsAF = {
   'labs/deck': headless(
     directory('deck', ['engine-kit'], [], { edgeSafe: true })
   ),
-  'labs/diagnostics': headless(
-    directory('features/diagnostics', ['core'], [], {
-      runtimeProof: 'plate-plugin',
-    })
-  ),
+  'labs/diagnostics': headless(directory('diagnostics', ['core'], [])),
   'labs/doc-audio': headless(
     directory('doc-audio', ['engine-kit'], [], { edgeSafe: true })
   ),

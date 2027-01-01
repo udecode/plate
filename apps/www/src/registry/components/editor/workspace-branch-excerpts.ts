@@ -2,18 +2,18 @@
 
 import {
   type Block,
-  decoration,
+  decorationFacet,
   definePlugin,
   type DocumentJSON,
-  type DOMPart,
   type Editor as CoreEditor,
   elementOf,
   hasEdits,
   HistoryPlugin,
   type NodeJSON,
-  type NodeKey,
   type Plugin,
+  point,
   type Point,
+  provide,
   rangeOf,
   type Reader,
   type Receipt,
@@ -389,9 +389,8 @@ export function createBranchInboxMultiBuffer({
     key: 'branchInboxExcerpts',
     build: () => [
       widgetView({ component: ExcerptHeader, name: HEADER_WIDGET }),
-      decoration({
-        pluginKey: 'branchInboxExcerpts',
-        nodes: (_, { editor: view }) =>
+      provide(decorationFacet, {
+        decorate: ({ editor: view }) =>
           topBlocksOf(view).flatMap((block, index) => {
             const excerpt = excerptAt(index);
             if (!excerpt) return [];
@@ -399,38 +398,37 @@ export function createBranchInboxMultiBuffer({
             const status = documents
               .get(excerpt.docId)
               ?.diff.statusByIndex.get(excerpt.from + offset);
-            const parts: Array<readonly [NodeKey, DOMPart]> = [];
-            if (offset === 0) {
-              parts.push([
-                block.key,
-                {
-                  at: 0,
-                  block: true,
-                  key: `${HEADER_WIDGET}:${excerpt.id}`,
-                  kind: 'widget',
-                },
-              ]);
-            }
-            if (status) {
-              parts.push([
-                block.key,
-                {
-                  attrs: { 'data-branch-diff': status },
-                  kind: 'node',
-                },
-              ]);
-            }
-            return parts;
+            return [
+              ...(offset === 0
+                ? [
+                    {
+                      at: point(block.at, block.root),
+                      block: true,
+                      key: `${HEADER_WIDGET}:${excerpt.id}`,
+                      kind: 'widget' as const,
+                    },
+                  ]
+                : []),
+              ...(status
+                ? [
+                    {
+                      attrs: { 'data-branch-diff': status },
+                      kind: 'node' as const,
+                      node: block.key,
+                    },
+                  ]
+                : []),
+            ];
           }),
         observe: ({ refresh }) => {
-          const trigger = () => refresh([]);
-          const stop = subscribe(trigger);
+          const stop = subscribe(refresh);
           // The first draw can come before the view knows its widgets.
           queueMicrotask(() => {
-            if (listeners.has(trigger)) trigger();
+            if (listeners.has(refresh)) refresh();
           });
           return stop;
         },
+        pluginKey: 'branchInboxExcerpts',
       }),
     ],
   });

@@ -9,6 +9,7 @@ import {
 import {
   cutViewportRect,
   cutViewportRects,
+  domRectToViewportRect,
   measureElementOrRangeGeometry,
   readContainerFrame,
   readElementClipRect,
@@ -27,7 +28,7 @@ const createViewportRect = (
   right: number,
   bottom: number
 ): ViewportRect =>
-  Object.freeze({
+  domRectToViewportRect({
     bottom,
     height: Math.max(0, bottom - top),
     left,
@@ -271,7 +272,7 @@ runCase('container-frame-projection-and-union-invariants', () => {
     assert.equal(Object.isFrozen(geom), true);
 
     const merged = unionViewportRects([
-      createViewportRect(10, 20, 40, 35),
+      domRectToViewportRect(mockRect(10, 20, 30, 15)),
       createViewportRect(5, 30, 80, 60),
     ]);
     assertRectMatch('union-rects', merged, createViewportRect(5, 20, 80, 60));

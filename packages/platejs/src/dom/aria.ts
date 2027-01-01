@@ -10,6 +10,7 @@ import { plainText, point, span } from '../core/read';
 import { selectionRoot } from '../core/tree-selection';
 import type { Doc, ElementNode, NodeJSON, NodeKey, Point } from '../core/types';
 import { select } from '../core/verbs';
+import type { Decoration } from '../kernel/view';
 import type { Mounted } from './focus';
 import { slugOf } from './links';
 
@@ -41,7 +42,7 @@ export const itemPositions = (role: keyof typeof ITEM) => [
   }),
   provide(decorationFacet, {
     pluginKey: 'itemPositions',
-    *nodes({ doc }, { visible }) {
+    *decorate({ state: { doc }, visible }): Iterable<Decoration> {
       const [first] = visible;
       const root = first && selectionRoot(first);
       const size = String(countOf(doc, root));
@@ -49,12 +50,15 @@ export const itemPositions = (role: keyof typeof ITEM) => [
         for (const [node, at] of doc.nodes(range)) {
           const { path } = doc.path(at) ?? {};
           if (!path || doc.resolve(at).length) continue;
-          const attrs = {
-            role: ITEM[role],
-            'aria-posinset': String((path[0] ?? 0) + 1),
-            'aria-setsize': size,
+          yield {
+            kind: 'node',
+            node,
+            attrs: {
+              role: ITEM[role],
+              'aria-posinset': String((path[0] ?? 0) + 1),
+              'aria-setsize': size,
+            },
           };
-          yield [node, { kind: 'node', attrs }];
         }
       }
     },
@@ -118,14 +122,14 @@ export const gridPositions = (type: string, spans: Spans) => [
   }),
   provide(decorationFacet, {
     pluginKey: 'gridPositions',
-    *nodes({ doc }, { visible }) {
+    *decorate({ state: { doc }, visible }): Iterable<Decoration> {
       for (const range of visible) {
         // The rows and cells to come, the nearest one last, since a cell can hold another table.
         const next: ReturnType<typeof gridOf>['items'] = [];
         for (const [node, , value] of doc.nodes(range)) {
           if (value === next.at(-1)?.[0]) {
             const [, attrs] = next.pop() ?? [];
-            if (attrs) yield [node, { kind: 'node', attrs }];
+            if (attrs) yield { kind: 'node', node, attrs };
           }
           if (value.type === type) {
             next.push(...gridOf(value, spans).items.reverse());

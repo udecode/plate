@@ -17,7 +17,10 @@ import {
   insertLiveBreak,
   moveLiveLine,
 } from './commands';
-import { drawLiveMarkdown, observeLiveMarkdown } from './decorations';
+import {
+  decorateLiveMarkdown,
+  observeLiveMarkdownDecorations,
+} from './decorations';
 import {
   hasExplicitMode,
   isLiveMarkdownCodeContext,
@@ -135,9 +138,10 @@ export const LiveMarkdownPlugin =
         },
       }),
       provide(decorationFacet, {
+        decorate: ({ editor, readOnly, state, visible }) =>
+          decorateLiveMarkdown({ editor, readOnly, state, visible }),
+        observe: observeLiveMarkdownDecorations,
         pluginKey: LIVE_KEY,
-        nodes: drawLiveMarkdown,
-        observe: observeLiveMarkdown,
       }),
       ...(options.commands === false ? [] : COMMANDS),
     ],

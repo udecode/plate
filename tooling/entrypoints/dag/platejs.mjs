@@ -31,7 +31,7 @@ export const publicFeatureDependencies = Object.freeze({
   dnd: [],
   field: [],
   ink: [],
-  'labs/diagnostics': [],
+  'labs/lint': [],
   'labs/prompt-editor': [],
   'labs/reference': [],
   lock: [],

@@ -1,21 +1,26 @@
 import {
   decorationFacet,
-  type DOMPart,
+  type DecorationEntry,
   definePlugin,
   type Editor,
   type EditorState,
   type ElementNode,
   getPluginStore,
   getPluginViewStore,
+  isElementNode,
+  isInline,
   isTextblock,
   keymap,
   pluginStoreFacet,
   provide,
+  span,
+  type Span,
   type StateStore,
-  textsIn,
-  type ViewId,
   type ViewScope,
 } from '../../core';
+
+type Decoration =
+  ReturnType<DecorationEntry['decorate']> extends Iterable<infer D> ? D : never;
 
 /** Non-printing formatting mark categories rendered by `NonPrintingPlugin`. */
 export type NonPrintingMarkKind =
@@ -127,51 +132,102 @@ export function getNonPrintingBreakElementKind(
   }
 }
 
-const SPACES: Readonly<
-  Record<string, readonly [NonPrintingMarkKind, keyof NonPrintingSymbols]>
-> = {
-  ' ': ['space', 'space'],
-  '\u00A0': ['nbsp', 'nbsp'],
-  '\t': ['tab', 'tab'],
-  '\n': ['soft-break', 'softBreak'],
-};
-/** What shows the spaces, breaks and the end of one block. */
-export function* nonPrintingParts(
+/** Collects non-printing whitespace, break, and paragraph-ending decorations over `visible` spans. */
+export function collectNonPrintingDecorations(
   state: EditorState,
-  node: ElementNode,
-  symbols: NonPrintingSymbols
-): Generator<DOMPart> {
-  for (const [at, { text }] of textsIn(state, node)) {
-    for (const { 0: space, index } of text.matchAll(/[ \u00A0\t\n]/g)) {
-      const [kind, symbol] = SPACES[space];
-      const from = at + index;
-      const attrs = {
-        'data-non-printing': kind,
-        'data-non-printing-glyph': symbols[symbol],
-      };
-      const spec = { tag: 'span', attrs };
-      yield { kind: 'mark', from, to: from + 1, spec };
+  visible: readonly Span[],
+  symbols: NonPrintingSymbols,
+  options?: Readonly<{ marksOnly?: boolean }>
+): readonly Decoration[] {
+  const ranges =
+    visible.length > 0 ? visible : [span(0, state.doc.size(), undefined)];
+  const decorations: Decoration[] = [];
+  const seenNodes = new Set<string>();
+
+  for (const range of ranges) {
+    for (const [key, at, node] of state.doc.nodes(range)) {
+      if (!isElementNode(node)) {
+        const { text } = node;
+        for (let index = 0; index < text.length; index += 1) {
+          const code = text.charCodeAt(index);
+          let kind: 'nbsp' | 'soft-break' | 'space' | 'tab' | null = null;
+          let glyph = '';
+          if (code === 0x20) {
+            kind = 'space';
+            glyph = symbols.space;
+          } else if (code === 0xa0) {
+            kind = 'nbsp';
+            glyph = symbols.nbsp;
+          } else if (code === 0x09) {
+            kind = 'tab';
+            glyph = symbols.tab;
+          } else if (code === 0x0a) {
+            kind = 'soft-break';
+            glyph = symbols.softBreak;
+          } else {
+            continue;
+          }
+          decorations.push({
+            kind: 'mark',
+            range: span(at.pos + index, at.pos + index + 1, at.root),
+            spec: {
+              attrs: {
+                'data-non-printing': kind,
+                'data-non-printing-glyph': glyph,
+              },
+              tag: 'span',
+            },
+          });
+        }
+        continue;
+      }
+
+      if (options?.marksOnly || seenNodes.has(key) || isInline(state, node)) {
+        continue;
+      }
+      seenNodes.add(key);
+
+      const breakElement = getNonPrintingBreakElementKind(node, symbols);
+      if (breakElement) {
+        decorations.push({
+          attrs: {
+            'data-non-printing': breakElement.kind,
+            'data-non-printing-label': breakElement.label,
+          },
+          kind: 'node',
+          node: key,
+        });
+        continue;
+      }
+
+      if (node.pageBreakBefore === true) {
+        decorations.push({
+          attrs: {
+            'data-non-printing': 'page-break',
+            'data-non-printing-label': symbols.pageBreak,
+          },
+          kind: 'node',
+          node: key,
+        });
+      }
+
+      if (
+        !state.schema.nodes[node.type]?.void &&
+        isTextblock(state, node.type)
+      ) {
+        decorations.push({
+          attrs: {
+            'data-non-printing': 'paragraph',
+            'data-non-printing-glyph': symbols.paragraph,
+          },
+          kind: 'node',
+          node: key,
+        });
+      }
     }
   }
-  const label = (kind: NonPrintingMarkKind, text: string): DOMPart => ({
-    kind: 'node',
-    attrs: { 'data-non-printing': kind, 'data-non-printing-label': text },
-  });
-  const pageBreak = getNonPrintingBreakElementKind(node, symbols);
-  if (pageBreak) {
-    yield label(pageBreak.kind, pageBreak.label);
-    return;
-  }
-  if (node.pageBreakBefore === true) {
-    yield label('page-break', symbols.pageBreak);
-  }
-  if (!state.schema.nodes[node.type]?.void && isTextblock(state, node.type)) {
-    const attrs = {
-      'data-non-printing': 'paragraph',
-      'data-non-printing-glyph': symbols.paragraph,
-    };
-    yield { kind: 'node', attrs };
-  }
+
+  return decorations;
 }
 
 /** Configuration options for the non-printing characters plugin. */
@@ -253,13 +309,6 @@ export function nonPrintingToggle(view: Editor | ViewScope): boolean {
   return nonPrintingSetEnabled(view, !nonPrintingIsEnabled(view));
 }
 
-/** What each view shows. A view that is not in here shows nothing. */
-const shownIn =
-  /*#__PURE__*/
-  new WeakMap<
-    ViewId,
-    Readonly<{ editor: Editor; symbols: NonPrintingSymbols }>
-  >();
 /** Headless plugin toggling visible non-printing whitespace and break marks. */
 export const NonPrintingPlugin = definePlugin<NonPrintingPluginOptions>({
   build: ({ options }) => [
@@ -269,37 +318,25 @@ export const NonPrintingPlugin = definePlugin<NonPrintingPluginOptions>({
       key: 'non_printing',
     }),
     provide(decorationFacet, {
-      pluginKey: 'non_printing',
-      block(node, { id }) {
-        const { editor, symbols } = shownIn.get(id) ?? {};
-        return editor && symbols
-          ? nonPrintingParts(editor.state, node, symbols)
-          : [];
+      decorate: ({ editor, scope, state, visible }) => {
+        if (!nonPrintingIsEnabled(scope) && !nonPrintingIsEnabled(editor)) {
+          return [];
+        }
+        const symbols = resolveNonPrintingSymbols(
+          getNonPrintingSessionStore(editor).get('symbols')
+        );
+        return collectNonPrintingDecorations(state, visible, symbols);
       },
-      observe({ editor, id, refresh, scope }) {
-        const read = () => {
-          const { symbols } = getNonPrintingSessionStore(editor).get();
-          if (nonPrintingIsEnabled(scope) || nonPrintingIsEnabled(editor)) {
-            shownIn.set(id, {
-              editor,
-              symbols: resolveNonPrintingSymbols(symbols),
-            });
-          } else shownIn.delete(id);
-        };
-        const reread = () => {
-          read();
-          refresh(null);
-        };
-        read();
-        const stops = [
-          getNonPrintingViewStore(editor),
-          getNonPrintingViewStore(scope),
-          getNonPrintingSessionStore(editor),
-        ].map((store) => store.subscribe(reread));
+      observe: ({ editor, refresh }) => {
+        const stopView = getNonPrintingViewStore(editor).subscribe(refresh);
+        const stopSymbols =
+          getNonPrintingSessionStore(editor).subscribe(refresh);
         return () => {
-          for (const stop of stops) stop();
+          stopView();
+          stopSymbols();
         };
       },
+      pluginKey: 'non_printing',
     }),
     keymap('non_printing', {
       toggle: {

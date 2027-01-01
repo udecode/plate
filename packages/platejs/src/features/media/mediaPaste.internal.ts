@@ -67,7 +67,7 @@ export function buildMediaPasteFacets(
           return next();
         }
         const meta = sliceClipboardMeta(input);
-        if (meta && meta.plain === undefined) return next();
+        if (meta && !meta.hasPlain) return next();
         const raw = meta?.plain ?? sliceText(tx.state, input);
         if (/[\r\n]/.test(raw)) return next();
         const trimmed = raw.trim();

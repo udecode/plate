@@ -4,9 +4,8 @@ import { cn } from 'cn';
 import {
   blockOf,
   contributionFacet,
-  decoration,
+  decorationFacet,
   defineFacet,
-  type DOMPart,
   elementOf,
   type ElementNode,
   facet,
@@ -19,10 +18,10 @@ import {
   type Plugin,
   pluginElementType,
   pluginShortcuts,
+  point,
   provide,
   rangeOf,
   selectionOf,
-  span,
   textOf,
 } from 'platejs';
 import {
@@ -671,9 +670,8 @@ export function createInlineAIKit(
       component: AIInlinePreviewWidget,
       name: 'ai-inline-preview',
     }),
-    decoration({
-      pluginKey: AIPlugin.key,
-      nodes: (state, { editor }) => {
+    provide(decorationFacet, {
+      decorate: ({ editor, state }) => {
         const aiState = getAIState(editor);
         const { anchorKey } = aiState;
         const draft = hasDetachedDraft(aiState);
@@ -682,45 +680,49 @@ export function createInlineAIKit(
         const anchorBlock = elementOf(state, anchorKey);
         if (!anchorBlock) return [];
 
-        const out: Array<readonly [NodeKey, DOMPart]> = [
-          [
-            anchorKey,
-            {
-              attrs: draft
-                ? { 'data-editor-ai-preview-anchor': '' }
-                : { 'data-editor-ai-menu-anchor': '' },
-              kind: 'node',
-            },
-          ],
+        const decorations: Array<
+          | {
+              readonly attrs: Readonly<Record<string, string>>;
+              readonly kind: 'node';
+              readonly node: NodeKey;
+            }
+          | {
+              readonly at: ReturnType<typeof point>;
+              readonly block: boolean;
+              readonly key: string;
+              readonly kind: 'widget';
+            }
+        > = [
+          {
+            attrs: draft
+              ? { 'data-editor-ai-preview-anchor': '' }
+              : { 'data-editor-ai-menu-anchor': '' },
+            kind: 'node',
+            node: anchorKey,
+          },
         ];
 
         if (
           draft ||
           (aiState.isOpen && !isTableStructure(editor, anchorBlock.node))
         ) {
-          const topBlock = state.doc
-            .blocks(span(anchorBlock.at, anchorBlock.at + 1, anchorBlock.root))
-            .find(
-              ({ pos, size }) =>
-                pos <= anchorBlock.at && anchorBlock.at < pos + size
-            );
-          if (topBlock) {
-            out.push([
-              topBlock.key,
-              {
-                at: 1,
-                block: true,
-                key: `ai-inline-preview:${anchorKey}`,
-                kind: 'widget',
-              },
-            ]);
-          }
+          const widgetPos = Math.min(
+            state.doc.size(anchorBlock.root),
+            anchorBlock.end + 1
+          );
+          decorations.push({
+            at: point(widgetPos, anchorBlock.root),
+            block: true,
+            key: `ai-inline-preview:${anchorKey}`,
+            kind: 'widget',
+          });
         }
 
-        return out;
+        return decorations;
       },
       observe: ({ editor, refresh }) =>
-        getPluginStore(editor, AIPlugin).subscribe(() => refresh([])),
+        getPluginStore(editor, AIPlugin).subscribe(refresh),
+      pluginKey: AIPlugin.key,
     }),
     slotView('afterEditable', () => <LoadingBar />),
     slotView('afterEditable', () => <Menu />),
