@@ -1,4 +1,9 @@
-import { PRIVATE_FILES_INPUTS, TEST, touches } from './affected.mjs';
+import {
+  gauntletReach,
+  PRIVATE_FILES_INPUTS,
+  TEST,
+  touches,
+} from './affected.mjs';
 import { isContractProofScanFile } from './contract-proof-scan.mjs';
 import { createDocsGovernanceSteps } from './steps-repo-governance-docs.mjs';
 
@@ -340,9 +345,53 @@ export const steps = [
     key: [],
   },
   {
+    name: 'surface-preflight',
+    land: true,
+    lane: 'www',
+    preflight: true,
+    quick: true,
+    run: 'node tooling/scripts/check-surface-preflight.mjs',
+    fix: 'Fix the reported Core MIT/Vertical registry split, source ban, or editor-{basic,markdown,ai} bundle cap regression and rerun node tooling/scripts/check-surface-preflight.mjs',
+    invariant:
+      'Core MIT editor registry files stay decoupled from Verticals and <=1,200 LOC, avoid banned UI/authored/MutationObserver imports, keep editor-{basic,markdown,ai} within gzip budgets, and keep template registry overrides clean.',
+    affected: gauntletReach({
+      entries: [
+        'apps/www/src/registry/blocks/editor-basic/components/editor/rich-text-editor.tsx',
+        'apps/www/src/registry/blocks/editor-markdown/components/editor/markdown-editor.tsx',
+        'apps/www/src/registry/blocks/editor-ai/components/editor/rich-text-editor.tsx',
+      ],
+      extraPaths: [
+        'apps/www/package.json',
+        'apps/www/scripts/registry-imports.mts',
+        'apps/www/scripts/registry-imports/',
+        'apps/www/src/registry/',
+        'apps/www/tsconfig.json',
+        'packages/platejs/package.json',
+        'private-apps/',
+        'tooling/scripts/check-source-sprawl.mjs',
+        'tooling/scripts/check-surface-preflight.mjs',
+        'tooling/scripts/local-ci-store.mjs',
+        'tooling/scripts/publish-templates.materialize.mjs',
+        'tooling/scripts/publish-templates.validate.mjs',
+        'tooling/scripts/template-deploy.do-guard.mjs',
+        'tooling/scripts/template-deploy.do-lexer.mjs',
+        'tooling/scripts/template-deploy.guards.mjs',
+        'tooling/scripts/ui-changelog/registry-item-files.mjs',
+        'tooling/scripts/vnext-esbuild.mjs',
+        'tooling/scripts/vnext-esbuild/',
+        ...PRIVATE_FILES_INPUTS,
+      ],
+      productRoots: ['packages/platejs/src/', 'apps/www/src/'],
+      wwwRadixOverride: true,
+    }),
+    key: [],
+  },
+  {
     name: 'agent-contracts',
-    land: false,
+    land: true,
     lane: 'non-gating',
+    preflight: true,
+    quick: true,
     private: true,
     run: 'node tooling/scripts/check-agent-contracts.mjs',
     fix: 'Fix the reported agent contract violation above (run pnpm run prepare to sync .claude/skills symlinks) and rerun node tooling/scripts/check-agent-contracts.mjs',

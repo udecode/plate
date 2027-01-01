@@ -1,6 +1,5 @@
 import {
   cutRange,
-  decorationFacet,
   definePlugin,
   type Editor,
   elementOf,
@@ -13,6 +12,7 @@ import {
   provide,
   type Span,
 } from '../../core';
+import { partsFacet } from '../../core/facets';
 
 interface NavigationFlashTargetOptions {
   readonly attributes?: Readonly<Record<string, string | undefined>>;
@@ -152,15 +152,15 @@ export function navigationFeedbackFlashTarget(
 }
 
 /** Plugin highlighting navigated targets with a temporary visual flash decoration. */
-export const NavigationFeedbackPlugin = definePlugin({
-  build: ({ options }) => [
-    provide(pluginStoreFacet, {
-      initialState: { duration: options.duration ?? 1600 },
-      key: 'navigation_feedback',
-    }),
-    provide(decorationFacet, {
-      pluginKey: 'navigation_feedback',
-      *nodes(state, { editor }) {
+export const NavigationFeedbackPlugin =
+  /*#__PURE__*/
+  definePlugin({
+    build: ({ options }) => [
+      provide(pluginStoreFacet, {
+        initialState: { duration: options.duration ?? 1600 },
+        key: 'navigation_feedback',
+      }),
+      provide(partsFacet, function* build(state, { editor }) {
         const { attrs, key, range } = ACTIVE_FLASH.get(editor) ?? {};
         if (key) yield [key, { kind: 'node', attrs }];
         if (!range) return;
@@ -168,24 +168,23 @@ export const NavigationFeedbackPlugin = definePlugin({
           const spec = { tag: 'span', attrs };
           yield [block, { kind: 'mark', from, to, spec }];
         }
-      },
-    }),
-    provide(lifecycleFacet, {
-      key: 'navigation_feedback',
-      mount:
-        ({ editor }) =>
-        () => {
-          clearFlashState(editor, false);
+      }),
+      provide(lifecycleFacet, {
+        key: 'navigation_feedback',
+        mount:
+          ({ editor }) =>
+          () => {
+            clearFlashState(editor, false);
+          },
+        onCommit: ({ editor, receipt }) => {
+          const active = ACTIVE_FLASH.get(editor);
+          if (!active) return;
+          if (active.key !== null && !elementOf(receipt.after, active.key)) {
+            clearFlashState(editor, true);
+          }
         },
-      onCommit: ({ editor, receipt }) => {
-        const active = ACTIVE_FLASH.get(editor);
-        if (!active) return;
-        if (active.key !== null && !elementOf(receipt.after, active.key)) {
-          clearFlashState(editor, true);
-        }
-      },
-    }),
-  ],
-  key: 'navigation_feedback',
-  options: { duration: 1600 },
-});
+      }),
+    ],
+    key: 'navigation_feedback',
+    options: { duration: 1600 },
+  });

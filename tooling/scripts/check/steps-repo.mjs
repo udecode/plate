@@ -102,6 +102,7 @@ export const steps = [
     name: 'consumer-bundle-startup',
     land: true,
     lane: 'non-gating',
+    preflight: true,
     private: true,
     run: 'node tooling/scripts/check-consumer-bundle-startup.mjs',
     fix: 'Extract startup helpers into zero-dep leaf modules or move heavy imports behind dynamic import(), or refresh startup baselines with node tooling/scripts/check-consumer-bundle-startup.mjs --write',

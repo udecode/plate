@@ -103,7 +103,7 @@ const main = async () => {
   if (cli.listOnly) {
     for (const step of steps) {
       console.info(
-        `${step.name}\t${step.run}${step.optIn ? `\t(opt-in: ${step.optIn} or by name)` : ''}${step.light === true ? '\t(--light: the gate)' : step.light ? `\t(--light: ${step.light})` : ''}`
+        `${step.name}\t${step.run}${step.optIn ? `\t(opt-in: ${step.optIn} or by name)` : ''}${step.preflight ? '\t(--preflight)' : ''}${step.light === true ? '\t(--light: the gate)' : step.light ? `\t(--light: ${step.light})` : ''}`
       );
     }
     return 0;
@@ -118,6 +118,7 @@ const main = async () => {
     explicitJobs,
     light,
     names,
+    preflight,
     writing,
   } = cli;
 
@@ -150,6 +151,7 @@ const main = async () => {
     deep,
     light,
     names,
+    preflight,
   });
   if (chosenOutcome.error) {
     console.error(chosenOutcome.error);
@@ -221,7 +223,8 @@ const main = async () => {
       ({ step }) =>
         step.optIn === '--browser' ||
         step.name === 'pagination-gauntlet' ||
-        step.name === 'decorations-gauntlet'
+        step.name === 'decorations-gauntlet' ||
+        step.name === 'decorations-faults'
     );
   const needsSharedWwwServer =
     !writing &&
@@ -298,7 +301,8 @@ const main = async () => {
       ...(step.optIn === '--browser' ||
       step.name === 'test-package-test' ||
       step.name === 'pagination-gauntlet' ||
-      step.name === 'decorations-gauntlet'
+      step.name === 'decorations-gauntlet' ||
+      step.name === 'decorations-faults'
         ? {
             ...(sharedBrowserPool
               ? {

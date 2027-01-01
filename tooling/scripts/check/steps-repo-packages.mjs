@@ -1,27 +1,32 @@
 import { TEST_TIMEOUT_MS } from '../../config/test-suites.mjs';
 import { hasPrivateHalf } from '../private-files.mjs';
-import { CODE, root, runsScript, source, TEST, touches } from './affected.mjs';
+import {
+  CODE,
+  gauntletReach,
+  root,
+  runsScript,
+  source,
+  TEST,
+  touches,
+} from './affected.mjs';
 
-const codecsSourceAffected = (files) =>
-  touches(
+const codecsSourceAffected = gauntletReach({
+  dir: 'tooling/gauntlet/codecs',
+  extraPaths: [
     'tooling/gauntlet/codecs/',
     'packages/platejs/package.json',
-    '.nvmrc'
-  )(files) ||
+    '.nvmrc',
+  ],
+  inlineScripts: ['tooling/gauntlet/codecs/lib/build.mjs'],
+  scanTsPathsInInline: true,
+});
+
+const wsDbProdMatch = (files) =>
   files.some(
     (file) =>
       !TEST.test(file) &&
-      (file.startsWith('packages/platejs/src/markdown/') ||
-        file.startsWith('packages/platejs/src/html/') ||
-        file.startsWith('packages/platejs/src/static/') ||
-        file.startsWith('packages/platejs/src/interchange/') ||
-        file.startsWith('packages/platejs/src/dom/') ||
-        file.startsWith('packages/platejs/src/migrations/') ||
-        file.startsWith('packages/platejs/src/subpaths/root/') ||
-        file === 'packages/platejs/src/core/transfer.ts' ||
-        /^packages\/platejs\/src\/features\/(?:basic|callout|column|date|dnd|field|footnote|layout|list|lock|math|media|mention|reference|table|toc|toggle)\//u.test(
-          file
-        ))
+      (file.startsWith('packages/platejs/src/workspace/') ||
+        file.startsWith('packages/platejs/src/database/'))
   );
 
 export const steps = [
@@ -29,6 +34,7 @@ export const steps = [
     name: 'source-sprawl',
     land: true,
     lane: 'packages',
+    preflight: true,
     quick: true,
     run: 'node tooling/scripts/check-source-sprawl.mjs',
     fix: 'Name files by responsibility, split oversized files, consolidate domain folders, or cut subsystem/registry monolith LOC. Run node tooling/scripts/check-source-sprawl.mjs --lower after cuts.',
@@ -46,6 +52,7 @@ export const steps = [
     name: 'vnext-dag',
     land: true,
     lane: 'packages',
+    preflight: true,
     quick: true,
     run: 'node tooling/scripts/check-vnext-dag.mjs',
     fix: 'Fix unidirectional Layer 0-4 DAG or no-edge legacy bridge violations under packages/platejs/src and rerun node tooling/scripts/check-vnext-dag.mjs',
@@ -115,6 +122,8 @@ export const steps = [
     name: 'kernel-contract',
     land: true,
     lane: 'packages',
+    preflight: true,
+    private: true,
     run: 'node tooling/gauntlet/kernel/contract/check.mjs',
     fix: 'Fix kernel file layout, layer imports, exported symbols, or TypeScript 5/7 declaration errors and rerun node tooling/gauntlet/kernel/contract/check.mjs',
     invariant:
@@ -132,28 +141,32 @@ export const steps = [
     name: 'kernel-bundles',
     land: true,
     lane: 'packages',
+    preflight: true,
+    private: true,
     quick: true,
     run: 'node tooling/gauntlet/kernel/bundles.mjs',
     fix: 'Trim kernel bundle growth or remove unintended cross-layer imports under packages/platejs/src/kernel and rerun node tooling/gauntlet/kernel/bundles.mjs',
     invariant:
       'Kernel local, undo, view, model, and log browser bundles stay within gzip budgets and never retain forbidden layers.',
-    affected: touches(
-      'packages/platejs/package.json',
-      'packages/platejs/scripts/subpath-source-map.json',
-      'packages/platejs/src/kernel/',
-      'packages/platejs/tsconfig.json',
-      'tooling/gauntlet/kernel/bundles.mjs',
-      'tooling/scripts/vnext-esbuild.mjs',
-      'tooling/scripts/vnext-esbuild/',
-      'tooling/scripts/vnext-ratchet.json',
-      'tooling/scripts/vnext-wavea-bundles.mjs'
-    ),
+    affected: gauntletReach({
+      entries: ['tooling/gauntlet/kernel/bundles.mjs'],
+      extraPaths: [
+        'packages/platejs/package.json',
+        'tooling/gauntlet/kernel/bundles.mjs',
+        'tooling/scripts/vnext-esbuild.mjs',
+        'tooling/scripts/vnext-esbuild/',
+        'tooling/scripts/vnext-ratchet.json',
+        'tooling/scripts/vnext-wavea-bundles.mjs',
+      ],
+      inlineScripts: ['tooling/gauntlet/kernel/bundles.mjs'],
+    }),
     key: [],
   },
   {
     name: 'perf-work-counts',
     land: true,
     lane: 'packages',
+    preflight: true,
     quick: true,
     run: 'bun test packages/platejs/src/core/__tests__/perf-work-counts.spec.ts',
     fix: 'Eliminate O(n) document scans or uncached plugin rebuilds in packages/platejs/src and rerun bun test packages/platejs/src/core/__tests__/perf-work-counts.spec.ts',
@@ -171,21 +184,22 @@ export const steps = [
     land: false,
     lane: 'packages',
     cores: 4,
-    run: 'node tooling/gauntlet/kernel/run.mjs quick',
-    fix: 'Fix the failing kernel contract, bundle, behavioral, checkpoint, work-count, or settlement regression and rerun node tooling/gauntlet/kernel/run.mjs quick',
+    private: true,
+    run: 'node tooling/gauntlet/kernel/run.mjs quick --no-nested',
+    fix: 'Fix the failing kernel behavioral, checkpoint, work-count, or settlement regression and rerun node tooling/gauntlet/kernel/run.mjs quick --no-nested',
     invariant:
-      'Kernel contract, bundle budgets, behavioral laws, checkpoints, work counts, and seeded settlement sessions pass.',
-    affected: touches(
-      'packages/platejs/package.json',
-      'packages/platejs/scripts/subpath-source-map.json',
-      'packages/platejs/src/kernel/',
-      'packages/platejs/tsconfig.json',
-      'tooling/gauntlet/kernel/',
-      'tooling/scripts/vnext-esbuild.mjs',
-      'tooling/scripts/vnext-esbuild/',
-      'tooling/scripts/vnext-ratchet.json',
-      'tooling/scripts/vnext-wavea-bundles.mjs'
-    ),
+      'Kernel behavioral laws, checkpoints, work counts, and seeded settlement sessions pass.',
+    affected: gauntletReach({
+      dir: 'tooling/gauntlet/kernel',
+      extraPaths: [
+        'packages/platejs/package.json',
+        'tooling/gauntlet/kernel/',
+        'tooling/scripts/vnext-esbuild.mjs',
+        'tooling/scripts/vnext-esbuild/',
+        'tooling/scripts/vnext-ratchet.json',
+        'tooling/scripts/vnext-wavea-bundles.mjs',
+      ],
+    }),
     key: [],
   },
   {
@@ -201,6 +215,7 @@ export const steps = [
     invariant:
       'Deterministic pre-land codec canary: Plate Markdown, HTML, MDX, live, stream, save, and clipboard-trust codecs match independent CommonMark, GFM, remark, MDX, parse5, and security oracles.',
     affected: codecsSourceAffected,
+    key: [],
   },
   {
     name: 'codecs-gauntlet',
@@ -211,31 +226,77 @@ export const steps = [
     fix: 'Fix the failing Markdown, HTML, or static codec suite and rerun node tooling/gauntlet/codecs/run.mjs',
     invariant:
       'Plate Markdown, HTML, and static codecs match independent CommonMark, GFM, remark, MDX, parse5, and platform URL parsers across spec, random round-trip, save, stream, live, security policy, and clipboard-trust suites.',
-    affected: (files) =>
-      touches('content/docs/')(files) || codecsSourceAffected(files),
+    affected: (files, retargeted, versions) =>
+      touches('content/docs/')(files) ||
+      codecsSourceAffected(files, retargeted, versions),
+    key: [],
+  },
+  {
+    name: 'ai-bundles',
+    land: true,
+    lane: 'packages',
+    preflight: true,
+    private: true,
+    quick: true,
+    run: 'node tooling/gauntlet/ai/bundles.mjs --strict',
+    fix: 'Trim AI bundle growth or forbidden module leaks under packages/platejs/src and rerun node tooling/gauntlet/ai/bundles.mjs --strict',
+    invariant:
+      'Plate editor AI, Copilot, lens, and authored browser bundles stay within strict zero-bridge gzip caps and retain no forbidden modules.',
+    affected: gauntletReach({
+      entries: ['tooling/gauntlet/ai/bundles.mjs'],
+      extraPaths: [
+        'packages/platejs/package.json',
+        'tooling/gauntlet/ai/bundles.mjs',
+        'tooling/scripts/vnext-esbuild.mjs',
+        'tooling/scripts/vnext-esbuild/',
+      ],
+      inlineScripts: ['tooling/gauntlet/ai/bundles.mjs'],
+    }),
+    key: [],
   },
   {
     name: 'ai-gauntlet',
     lane: 'packages',
     alone: 'runs timing-sensitive AI scale and room gauntlet checks',
     cores: 4,
-    run: 'node tooling/gauntlet/ai/bundles.mjs --strict && node tooling/gauntlet/ai/run.mjs',
-    fix: 'Fix the failing AI bundle budget or gauntlet suite and rerun node tooling/gauntlet/ai/bundles.mjs --strict && node tooling/gauntlet/ai/run.mjs',
+    private: true,
+    run: 'node tooling/gauntlet/ai/run.mjs',
+    fix: 'Fix the failing AI gauntlet suite and rerun node tooling/gauntlet/ai/run.mjs',
     invariant:
-      'Plate editor AI, lens, authored review, and safety modules stay within strict zero-bridge bundle budgets and pass the full adversarial AI gauntlet.',
-    affected: (files) =>
-      touches('tooling/gauntlet/ai/', 'packages/platejs/package.json')(files) ||
-      files.some(
-        (file) =>
-          !TEST.test(file) &&
-          (file.startsWith('packages/platejs/src/ai/') ||
-            file.startsWith('packages/platejs/src/lens/') ||
-            file.startsWith('packages/platejs/src/authored/') ||
-            file.startsWith('packages/platejs/src/safety/') ||
-            /^packages\/platejs\/src\/core\/(?:ai-ports|answer|rewrite|word-diff)\.ts$/u.test(
-              file
-            ))
-      ),
+      'Plate editor AI, lens, authored review, and safety modules pass the full adversarial AI gauntlet.',
+    affected: gauntletReach({
+      dir: 'tooling/gauntlet/ai',
+      extraPaths: ['packages/platejs/package.json', 'tooling/gauntlet/ai/'],
+    }),
+    key: [],
+  },
+  {
+    name: 'decorations-bundles',
+    land: true,
+    lane: 'packages',
+    preflight: true,
+    private: true,
+    quick: true,
+    run: 'node tooling/gauntlet/decorations/run.mjs bundles --laws-only --no-nested',
+    fix: 'Keep bare editors under publicDom gzip cap without pulling core/lanes or core/looks before a decoration plugin brings them, then rerun node tooling/gauntlet/decorations/run.mjs bundles --laws-only --no-nested',
+    invariant:
+      'Bare editors stay within publicDom gzip cap and pull zero decoration lane engine modules until a plugin brings them.',
+    affected: gauntletReach({
+      entries: [
+        'tooling/gauntlet/decorations/run.mjs',
+        'tooling/gauntlet/decorations/harness.mjs',
+        'tooling/gauntlet/decorations/laws/bundles.mjs',
+      ],
+      extraPaths: [
+        'packages/platejs/package.json',
+        'tooling/gauntlet/decorations/',
+        'tooling/scripts/vnext-esbuild.mjs',
+        'tooling/scripts/vnext-esbuild/',
+        'tooling/scripts/vnext-ratchet.json',
+      ],
+      inlineScripts: ['tooling/gauntlet/decorations/laws/bundles.mjs'],
+    }),
+    key: [],
   },
   {
     name: 'decorations-gauntlet',
@@ -243,34 +304,68 @@ export const steps = [
     cores: 8,
     reads: ['packages/platejs/dist'],
     private: true,
-    run: 'node tooling/gauntlet/decorations/run.mjs',
-    fix: 'Fix the failing decoration bundle budget, law or planted fault and rerun node tooling/gauntlet/decorations/run.mjs [law]',
+    run: 'node tooling/gauntlet/decorations/run.mjs --laws-only --no-nested',
+    fix: 'Fix the failing decoration law and rerun node tooling/gauntlet/decorations/run.mjs --laws-only --no-nested [law]',
     invariant:
-      'Bare editors and paged apps stay within their bundle caps without pulling the lane engine before a plugin brings it. Live Comments, Find, Lint and Diagnostics paint without splitting DOM text, dense canvas respects backgrounds, transforms, zoom and IME, RangeLayer tracks two-peer edits, static output stays faithful, and accessibility navigation, live announcements and opt-in Review Accessibility Mode hold across Chromium, Firefox and WebKit.',
-    affected: (files) =>
-      touches(
+      'Live Comments, Find, Lint and Diagnostics paint without splitting DOM text, dense canvas respects backgrounds, transforms, zoom and IME, RangeLayer tracks two-peer edits, static output stays faithful, and accessibility navigation, live announcements and opt-in Review Accessibility Mode hold across Chromium, Firefox and WebKit.',
+    affected: gauntletReach({
+      dir: 'tooling/gauntlet/decorations',
+      extraPaths: [
+        'packages/platejs/package.json',
         'tooling/gauntlet/decorations/',
         'tooling/scripts/shared-playwright-browser.mjs',
         'tooling/scripts/shared-playwright-browser/',
-        'packages/platejs/package.json'
-      )(files) ||
-      files.some(
-        (file) =>
-          !TEST.test(file) &&
-          (file.startsWith('packages/platejs/src/dom/') ||
-            file.startsWith('packages/platejs/src/static/') ||
-            file.startsWith('packages/platejs/src/kernel/engine/view/') ||
-            file === 'packages/platejs/src/kernel/engine/model/dirty.ts' ||
-            file === 'packages/platejs/src/kernel/model/overs.ts' ||
-            file === 'packages/platejs/src/kernel/model/anchor.ts' ||
-            /^packages\/platejs\/src\/core\/(?:annotations|decoration|facets|lanes|looks|range-layer)\.ts$/u.test(
-              file
-            ) ||
-            /^packages\/platejs\/src\/features\/(?:comments|details|find|lint)\//u.test(
-              file
-            ))
-      ),
+        'tooling/scripts/vnext-esbuild.mjs',
+        'tooling/scripts/vnext-esbuild/',
+        'tooling/scripts/vnext-ratchet.json',
+      ],
+      faultFiles: ['tooling/gauntlet/decorations/faults.mjs'],
+      inlineScripts: ['tooling/gauntlet/decorations/laws/bundles.mjs'],
+    }),
     ignoredReads: ['packages/platejs/dist/'],
+    key: [],
+  },
+  {
+    name: 'decorations-faults',
+    lane: 'packages',
+    cores: 8,
+    private: true,
+    run: 'node tooling/gauntlet/decorations/run.mjs --faults-only --no-nested',
+    fix: 'Repair the failing planted decoration fault or its law in tooling/gauntlet/decorations/ and rerun node tooling/gauntlet/decorations/run.mjs --faults-only --no-nested',
+    invariant:
+      'Every planted fault in the decorations gauntlet fails its paired law.',
+    affected: touches(
+      'tooling/gauntlet/decorations/',
+      'tooling/gauntlet/kernel/harness/bundle.mjs',
+      'tooling/scripts/shared-playwright-browser.mjs',
+      'tooling/scripts/shared-playwright-browser/',
+      'tooling/scripts/vnext-esbuild.mjs',
+      'tooling/scripts/vnext-esbuild/'
+    ),
+    key: [],
+  },
+  {
+    name: 'pagination-bundles',
+    land: true,
+    lane: 'packages',
+    preflight: true,
+    private: true,
+    quick: true,
+    run: 'node tooling/gauntlet/pagination/bundles.mjs --sources-only',
+    fix: 'Trim paged app bundle growth or remove pagination/page-chrome leaks from non-paged apps, then rerun node tooling/gauntlet/pagination/bundles.mjs --sources-only',
+    invariant:
+      'Paged apps stay within the source bundle cap and non-paged apps pull 0 B of pagination/ or page-chrome/.',
+    affected: gauntletReach({
+      entries: ['tooling/gauntlet/pagination/bundles.mjs'],
+      extraPaths: [
+        'packages/platejs/package.json',
+        'tooling/gauntlet/pagination/bundles.mjs',
+        'tooling/scripts/vnext-esbuild.mjs',
+        'tooling/scripts/vnext-esbuild/',
+      ],
+      inlineScripts: ['tooling/gauntlet/pagination/bundles.mjs'],
+    }),
+    key: [],
   },
   {
     name: 'pagination-gauntlet',
@@ -278,34 +373,50 @@ export const steps = [
     cores: 8,
     reads: ['packages/platejs/dist'],
     private: true,
-    run: 'node tooling/gauntlet/pagination/bundles.mjs && node tooling/gauntlet/pagination/run.mjs',
-    fix: 'Fix the failing page bundle budget or law and rerun node tooling/gauntlet/pagination/bundles.mjs && node tooling/gauntlet/pagination/run.mjs [law]',
+    run: 'node tooling/gauntlet/pagination/bundles.mjs --built-only && node tooling/gauntlet/pagination/run.mjs',
+    fix: 'Fix the failing built page bundle budget or law and rerun node tooling/gauntlet/pagination/bundles.mjs --built-only && node tooling/gauntlet/pagination/run.mjs [law]',
     invariant:
-      'An app with pages stays within its bundle budget. Apps without pages ship 0 B of pagination/ and page-chrome/, and 0 B of core/page-flow.ts, of which an app with footnotes ships at most 100 B minified. Page cuts, editing, selection, notes, tables, spreads, virtual rows, print and work counts hold in Chromium, WebKit and Firefox.',
-    affected: (files) =>
-      touches(
+      'Built packages keep paged apps within bundle budget and non-paged apps free of pagination/ and page-chrome/. Page cuts, editing, selection, notes, tables, spreads, virtual rows, print and work counts hold in Chromium, WebKit and Firefox.',
+    affected: gauntletReach({
+      dir: 'tooling/gauntlet/pagination',
+      extraPaths: [
+        'packages/platejs/package.json',
+        'packages/platejs/scripts/pagination-solver-invariants.ts',
         'tooling/gauntlet/pagination/',
+        'tooling/scripts/ensure-platejs-dist.mjs',
         'tooling/scripts/shared-playwright-browser.mjs',
         'tooling/scripts/shared-playwright-browser/',
-        'packages/platejs/package.json',
-        'packages/platejs/scripts/pagination-solver-invariants.ts'
-      )(files) ||
-      files.some(
-        (file) =>
-          !TEST.test(file) &&
-          (file.startsWith('packages/platejs/src/pagination/') ||
-            file.startsWith('packages/platejs/src/page-chrome/') ||
-            file.startsWith('packages/platejs/src/kernel/engine/view/') ||
-            file === 'packages/platejs/src/core/page-flow.ts' ||
-            file.startsWith('packages/platejs/src/dom/') ||
-            file.startsWith('packages/platejs/src/react/') ||
-            file.startsWith('packages/platejs/src/ink/') ||
-            file.startsWith('packages/platejs/src/ai/react/Copilot') ||
-            /^packages\/platejs\/src\/features\/(?:footnote|table)\//u.test(
-              file
-            ))
-      ),
+        'tooling/scripts/vnext-esbuild.mjs',
+        'tooling/scripts/vnext-esbuild/',
+      ],
+      inlineScripts: ['tooling/gauntlet/pagination/bundles.mjs'],
+    }),
     ignoredReads: ['packages/platejs/dist/'],
+    key: [],
+  },
+  {
+    name: 'ws-db-bundles',
+    land: true,
+    lane: 'packages',
+    preflight: true,
+    private: true,
+    quick: true,
+    run: 'node tooling/gauntlet/workspace-database/bundles.mjs --strict',
+    fix: 'Trim Workspace/Database bundle growth, remove forbidden edge imports or eval/new Function, or split >1,200-LOC files, then rerun node tooling/gauntlet/workspace-database/bundles.mjs --strict',
+    invariant:
+      'Every Workspace and Database entry stays within strict bundle caps, respects edge boundaries, and keeps production files <=1,200 LOC without eval/new Function.',
+    affected: gauntletReach({
+      entries: ['tooling/gauntlet/workspace-database/bundles.mjs'],
+      extraMatch: wsDbProdMatch,
+      extraPaths: [
+        'packages/platejs/package.json',
+        'tooling/gauntlet/workspace-database/bundles.mjs',
+        'tooling/scripts/vnext-esbuild.mjs',
+        'tooling/scripts/vnext-esbuild/',
+      ],
+      inlineScripts: ['tooling/gauntlet/workspace-database/bundles.mjs'],
+    }),
+    key: [],
   },
   {
     name: 'ws-db-gauntlet',
@@ -313,30 +424,36 @@ export const steps = [
     cores: 4,
     reads: ['packages/platejs/dist'],
     private: true,
-    run: 'node tooling/gauntlet/workspace-database/bundles.mjs --strict && node tooling/gauntlet/workspace-database/contract/check.mjs && node tooling/gauntlet/workspace-database/run.mjs',
-    fix: 'Fix the failing Workspace or Database bundle budget, public type or law and rerun node tooling/gauntlet/workspace-database/bundles.mjs --strict && node tooling/gauntlet/workspace-database/contract/check.mjs && node tooling/gauntlet/workspace-database/run.mjs [script[:law,law]]. Add --write to the contract check after an intended change of the public names.',
+    run: 'node tooling/gauntlet/workspace-database/contract/check.mjs && node tooling/gauntlet/workspace-database/run.mjs --laws-only',
+    fix: 'Fix the failing Workspace or Database public type or law and rerun node tooling/gauntlet/workspace-database/contract/check.mjs && node tooling/gauntlet/workspace-database/run.mjs --laws-only [script[:law,law]]. Add --write to the contract check after an intended change of the public names.',
     invariant:
-      'Every Workspace and Database entry stays within its bundle budget, exports its listed names and compiles for strict TypeScript 5 and 7 apps. Views match a brute-force oracle with bounded work, moves undo next to peers, front matter and formulas stay exact, and sync, ZIP, query and redaction refuse what they must. Every planted fault makes its law fail.',
-    affected: (files) =>
-      touches(
+      'Workspace and Database entries export their listed names and compile for strict TypeScript 5 and 7 apps. Views match a brute-force oracle with bounded work, moves undo next to peers, front matter and formulas stay exact, and sync, ZIP, query and redaction refuse what they must.',
+    affected: gauntletReach({
+      dir: 'tooling/gauntlet/workspace-database',
+      extraMatch: wsDbProdMatch,
+      extraPaths: [
+        'packages/platejs/package.json',
         'tooling/gauntlet/workspace-database/',
         'tooling/scripts/consumer-bundle/freshness.mjs',
         'tooling/scripts/vnext-esbuild.mjs',
         'tooling/scripts/vnext-esbuild/',
-        'packages/platejs/package.json',
-        'packages/platejs/scripts/subpath-source-map.json'
-      )(files) ||
-      files.some(
-        (file) =>
-          !TEST.test(file) &&
-          (file.startsWith('packages/platejs/src/database/') ||
-            file.startsWith('packages/platejs/src/workspace/') ||
-            file.startsWith('packages/platejs/src/history/') ||
-            /^packages\/platejs\/src\/internal\/(?:edge-[a-z]+\/|engine-kit\/|(?:doc-source|exact-number|frontmatter-cst)\.ts$)/u.test(
-              file
-            ))
-      ),
+      ],
+      inlineScripts: ['tooling/gauntlet/workspace-database/bundles.mjs'],
+    }),
     ignoredReads: ['packages/platejs/dist/'],
+    key: [],
+  },
+  {
+    name: 'ws-db-faults',
+    lane: 'packages',
+    cores: 4,
+    private: true,
+    run: 'node tooling/gauntlet/workspace-database/run.mjs --faults-only',
+    fix: 'Repair the failing planted Workspace/Database mutant or its law in tooling/gauntlet/workspace-database/ and rerun node tooling/gauntlet/workspace-database/run.mjs --faults-only',
+    invariant:
+      'Every planted fault in the Workspace/Database gauntlet makes its paired law fail.',
+    affected: touches('tooling/gauntlet/workspace-database/'),
+    key: [],
   },
   {
     name: 'bench-targets',
@@ -527,6 +644,7 @@ export const steps = [
     name: 'knip',
     land: true,
     lane: 'packages',
+    preflight: true,
     run: 'node tooling/scripts/check-knip.mjs',
     fix: 'Delete unused files, exports, types, or dependencies (or run node tooling/scripts/check-knip.mjs --lower after cleaning existing baseline entries)',
     invariant:
@@ -727,6 +845,7 @@ export const steps = [
     name: 'entrypoint-graph',
     land: true,
     lane: 'packages',
+    preflight: true,
     quick: true,
     private: true,
     run: 'node tooling/scripts/generate-entrypoint-turbo.mjs check --with-imports',

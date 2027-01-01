@@ -2,7 +2,7 @@
 
 import { cn } from 'cn';
 import { SettingsIcon } from 'lucide-react';
-import { type DocumentJSON, hasEdits, hasPlugin, type Plugin } from 'platejs';
+import { type DocumentJSON, hasEdits, type Plugin } from 'platejs';
 import { authoredEditor, AuthoredPlugin } from 'platejs/authored';
 import {
   CommentsPlugin as CoreCommentsPlugin,
@@ -12,7 +12,6 @@ import {
   commentsSubscribeThreads,
 } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
-import { LintPlugin, type LintRule, lintRun } from 'platejs/labs/lint';
 import {
   EditorRoot,
   slotView,
@@ -43,13 +42,9 @@ import {
   FloatingDiscussionSlots,
 } from '@/registry/components/editor/floating-discussion';
 import { readFloatingDiscussionItems } from '@/registry/components/editor/floating-discussion-layout';
-import { LintKit } from '@/registry/components/editor/lint';
+import { lazyComponent } from '@/registry/components/editor/lazy-component';
 import { LockKit } from '@/registry/components/editor/lock';
 import { createLazyMediaKit } from '@/registry/components/editor/media-lazy-kit';
-import {
-  AI_SETTINGS_OPEN_EVENT,
-  SettingsDialog,
-} from '@/registry/components/editor/settings-dialog';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import { TooltipProvider } from '@/registry/components/editor/tooltip';
 import {
@@ -139,6 +134,29 @@ const useHasMarginCards = (editor: RuntimeEditor, enabled: boolean) => {
 const MARGIN_CARD_TRANSITION =
   'group-data-[has-margin-cards=false]/docs-frame:transition-[padding] group-data-[has-margin-cards=false]/docs-frame:duration-300 group-data-[has-margin-cards=false]/docs-frame:ease-out group-data-[has-margin-cards=false]/docs-frame:motion-reduce:transition-none';
 
+const AI_SETTINGS_OPEN_EVENT = 'editor-ai-settings-open';
+type SettingsDialogProps = {
+  defaultOpen?: boolean;
+  trigger?: React.ReactElement | null;
+};
+
+const LazySettingsDialog = lazyComponent<SettingsDialogProps>(async () => {
+  const mod = await import('@/registry/components/editor/settings-dialog');
+  return { default: mod.SettingsDialog };
+});
+
+function LazyAiSettingsDialog() {
+  const [mounted, setMounted] = React.useState(false);
+
+  React.useEffect(() => {
+    const onOpen = () => setMounted(true);
+    window.addEventListener(AI_SETTINGS_OPEN_EVENT, onOpen);
+    return () => window.removeEventListener(AI_SETTINGS_OPEN_EVENT, onOpen);
+  }, []);
+
+  return mounted ? <LazySettingsDialog defaultOpen trigger={null} /> : null;
+}
+
 function RichTextSettingsToolbar() {
   return (
     <FixedToolbar>
@@ -170,14 +188,12 @@ export function RichTextEditor({
   editorClassName,
   editorVariant = 'demo',
   enableBlockLock = true,
-  enableLint,
   floatingDiscussion = true,
   frameClassName,
   frameProps,
   initialComments = richTextEditorComments,
   initialUsers = DEFAULT_USERS,
   initialValue,
-  lintRules,
   plugins,
   presenceSlot,
   showSettings = true,
@@ -189,8 +205,6 @@ export function RichTextEditor({
   editorClassName?: string;
   editorVariant?: React.ComponentProps<typeof Editor>['variant'];
   enableBlockLock?: boolean;
-  /** Enables optional `LintKit` diagnostics (auto-enabled when `lintRules` is set). */
-  enableLint?: boolean;
   /** Margin cards beside the text instead of a popover per block. */
   floatingDiscussion?: boolean;
   frameClassName?: string;
@@ -201,8 +215,6 @@ export function RichTextEditor({
   initialComments?: SavedComments;
   initialUsers?: Readonly<Record<string, UserProfile>>;
   initialValue?: DocumentJSON;
-  /** Optional lint rules run when `LintKit` is enabled. */
-  lintRules?: readonly LintRule[];
   plugins?: readonly Plugin[];
   /** Rendered inside the frame, with the editor in context. */
   presenceSlot?:
@@ -212,7 +224,6 @@ export function RichTextEditor({
   userId?: string;
 } = {}) {
   const [container, setContainer] = React.useState<HTMLDivElement | null>(null);
-  const lintEnabled = enableLint ?? Boolean(lintRules);
   const editor = useCreateEditor({
     initialValue:
       initialValue ?? (enableBlockLock ? richTextEditorValue : UNLOCKED_VALUE),
@@ -222,7 +233,6 @@ export function RichTextEditor({
       ...CopilotKit,
       ...(floatingDiscussion ? FloatingDiscussionKit : DiscussionKit),
       ...(enableBlockLock ? LockKit : []),
-      ...(lintEnabled ? LintKit : []),
       CommentsPlugin.configure({ initialState: { initialComments } }),
       ...Object.entries(
         floatingDiscussion ? FloatingDiscussionSlots : DiscussionSlots
@@ -241,12 +251,6 @@ export function RichTextEditor({
     userId,
   });
   const hasMarginCards = useHasMarginCards(editor, floatingDiscussion);
-
-  React.useEffect(() => {
-    if (!lintEnabled) return;
-    if (!hasPlugin(editor, LintPlugin)) return;
-    lintRun(editor, lintRules);
-  }, [editor, lintEnabled, lintRules]);
 
   return (
     <TooltipProvider>
@@ -289,7 +293,7 @@ export function RichTextEditor({
               ? presenceSlot({ container })
               : presenceSlot}
           </EditorFrame>
-          {showSettings ? <SettingsDialog trigger={null} /> : null}
+          {showSettings ? <LazyAiSettingsDialog /> : null}
         </EditorRoot>
       </UserDirectoryProvider>
     </TooltipProvider>

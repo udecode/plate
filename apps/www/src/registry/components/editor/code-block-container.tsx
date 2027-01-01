@@ -55,18 +55,11 @@ import {
   setCodeBlockTitle,
 } from '@/registry/components/editor/code-block-languages';
 import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from '@/registry/components/editor/command';
-import {
   FloatingPopover,
   FloatingPopoverContent,
   FloatingPopoverTrigger,
 } from '@/registry/components/editor/floating-popover';
+import { lazyComponent } from '@/registry/components/editor/lazy-component';
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 import { isEditorReviewReadOnlyMode } from '@/registry/lib/editor-facets';
 
@@ -635,6 +628,113 @@ function CodeBlockCopyButton({
 const LANGUAGE_TRIGGER_CLASS =
   'h-6 max-w-full min-w-0 shrink justify-between gap-1 px-2 text-xs text-muted-foreground select-none has-[>svg]:px-2 @max-[160px]/code-block:order-first @max-[160px]/code-block:basis-full pointer-coarse:h-9';
 
+type CodeBlockLanguageCommandProps = {
+  activeValue?: string;
+  editor: Editor;
+  items: readonly CodeBlockLanguageOption[];
+  nodeKey: NodeKey;
+  onClose: () => void;
+  onSearchChange: (value: string) => void;
+  searchValue: string;
+};
+
+const LazyCodeBlockLanguageCommand = lazyComponent(
+  async () => {
+    const {
+      Command,
+      CommandEmpty,
+      CommandGroup,
+      CommandInput,
+      CommandItem,
+      CommandList,
+    } = await import('@/registry/components/editor/command');
+
+    function CodeBlockLanguageCommand({
+      activeValue,
+      editor,
+      items,
+      nodeKey,
+      onClose,
+      onSearchChange,
+      searchValue,
+    }: CodeBlockLanguageCommandProps) {
+      const listRef = React.useRef<HTMLDivElement>(null);
+
+      React.useEffect(() => {
+        if (!activeValue) return undefined;
+        const frame = requestAnimationFrame(() => {
+          listRef.current
+            ?.querySelector<HTMLElement>('[data-active-language="true"]')
+            ?.scrollIntoView({ block: 'center' });
+        });
+
+        return () => cancelAnimationFrame(frame);
+      }, [activeValue]);
+
+      return (
+        <Command
+          defaultValue={activeValue}
+          filter={false}
+          query={searchValue}
+          onQueryChange={onSearchChange}
+        >
+          <CommandInput
+            className="h-9"
+            placeholder="Search language..."
+            onKeyDown={(event) => {
+              if (event.key !== 'Escape' || isComposingKeyEvent(event)) {
+                return;
+              }
+              event.preventDefault();
+              event.stopPropagation();
+              onClose();
+            }}
+          />
+          <CommandEmpty>No language found.</CommandEmpty>
+
+          <CommandList ref={listRef} className="max-h-[344px] overflow-y-auto">
+            <CommandGroup>
+              {items.map((language) => (
+                <CommandItem
+                  key={language.value}
+                  className="cursor-pointer"
+                  data-active-language={
+                    activeValue === language.value ? 'true' : undefined
+                  }
+                  label={language.label}
+                  value={language.value}
+                  onSelect={() => {
+                    codeBlockSet(
+                      editor,
+                      { language: language.value },
+                      { at: nodeKey }
+                    );
+                    onClose();
+                  }}
+                >
+                  <span className="truncate">{language.label}</span>
+                  {activeValue === language.value && (
+                    <Check className="ms-auto size-4 shrink-0" />
+                  )}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          </CommandList>
+        </Command>
+      );
+    }
+
+    return { default: CodeBlockLanguageCommand };
+  },
+  {
+    fallback: () => (
+      <div className="p-3 text-center text-xs text-muted-foreground">
+        Loading languages...
+      </div>
+    ),
+  }
+);
+
 function CodeBlockCombobox({
   canEdit,
   editor,
@@ -653,7 +753,6 @@ function CodeBlockCombobox({
   const [open, setOpen] = React.useState(false);
   const [searchValue, setSearchValue] = React.useState('');
   const triggerRef = React.useRef<HTMLButtonElement>(null);
-  const listRef = React.useRef<HTMLDivElement>(null);
   const restoreFocusRef = React.useRef(false);
   const listId = React.useId();
   const value =
@@ -667,17 +766,6 @@ function CodeBlockCombobox({
       triggerRef.current?.focus();
     }
   }, [open]);
-
-  React.useEffect(() => {
-    if (!open || !activeValue) return undefined;
-    const frame = requestAnimationFrame(() => {
-      listRef.current
-        ?.querySelector<HTMLElement>('[data-active-language="true"]')
-        ?.scrollIntoView({ block: 'center' });
-    });
-
-    return () => cancelAnimationFrame(frame);
-  }, [activeValue, open]);
 
   if (!canEdit) {
     if (!showLanguageLabel) return null;
@@ -717,6 +805,12 @@ function CodeBlockCombobox({
     matchesCodeBlockLanguageQuery(language, searchValue)
   );
 
+  const closeAndRestore = () => {
+    restoreFocusRef.current = true;
+    setSearchValue('');
+    setOpen(false);
+  };
+
   return (
     <FloatingPopover
       open={open}
@@ -739,59 +833,15 @@ function CodeBlockCombobox({
         </Button>
       </FloatingPopoverTrigger>
       <FloatingPopoverContent className="w-[200px] p-0" id={listId}>
-        <Command
-          defaultValue={activeValue}
-          filter={false}
-          query={searchValue}
-          onQueryChange={setSearchValue}
-        >
-          <CommandInput
-            className="h-9"
-            placeholder="Search language..."
-            onKeyDown={(event) => {
-              if (event.key !== 'Escape' || isComposingKeyEvent(event)) {
-                return;
-              }
-              event.preventDefault();
-              event.stopPropagation();
-              restoreFocusRef.current = true;
-              setSearchValue('');
-              setOpen(false);
-            }}
-          />
-          <CommandEmpty>No language found.</CommandEmpty>
-
-          <CommandList ref={listRef} className="max-h-[344px] overflow-y-auto">
-            <CommandGroup>
-              {items.map((language) => (
-                <CommandItem
-                  key={language.value}
-                  className="cursor-pointer"
-                  data-active-language={
-                    activeValue === language.value ? 'true' : undefined
-                  }
-                  label={language.label}
-                  value={language.value}
-                  onSelect={() => {
-                    codeBlockSet(
-                      editor,
-                      { language: language.value },
-                      { at: nodeKey }
-                    );
-                    restoreFocusRef.current = true;
-                    setSearchValue('');
-                    setOpen(false);
-                  }}
-                >
-                  <span className="truncate">{language.label}</span>
-                  {activeValue === language.value && (
-                    <Check className="ms-auto size-4 shrink-0" />
-                  )}
-                </CommandItem>
-              ))}
-            </CommandGroup>
-          </CommandList>
-        </Command>
+        <LazyCodeBlockLanguageCommand
+          activeValue={activeValue}
+          editor={editor}
+          items={items}
+          nodeKey={nodeKey}
+          searchValue={searchValue}
+          onClose={closeAndRestore}
+          onSearchChange={setSearchValue}
+        />
       </FloatingPopoverContent>
     </FloatingPopover>
   );

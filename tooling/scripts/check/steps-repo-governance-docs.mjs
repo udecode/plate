@@ -151,8 +151,9 @@ export const createDocsGovernanceSteps = ({ isContractProofScanFile }) => [
   },
   {
     name: 'verification-index',
-    land: false,
+    land: true,
     lane: 'non-gating',
+    preflight: true,
     quick: true,
     holds: ['apps/www/.registry-build'],
     private: true,

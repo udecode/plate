@@ -52,7 +52,10 @@ export const steps = [
   },
   {
     name: 'spec-evidence',
+    land: true,
     lane: 'www',
+    preflight: true,
+    quick: true,
     private: true,
     run: 'pnpm --filter www spec-evidence:check',
     write: 'pnpm --filter www spec-evidence',

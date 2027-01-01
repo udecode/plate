@@ -230,8 +230,10 @@ const loadGatewayModels = (): Promise<Model[]> => {
 export const AI_SETTINGS_OPEN_EVENT = 'editor-ai-settings-open';
 
 export function SettingsDialog({
+  defaultOpen = false,
   trigger,
 }: {
+  defaultOpen?: boolean;
   trigger?: React.ReactElement | null;
 } = {}) {
   const modelTriggerId = React.useId();
@@ -241,7 +243,7 @@ export function SettingsDialog({
     () => ({ aiGatewayApiKey: getAIConfig().apiKey })
   );
   const [showKey, setShowKey] = React.useState<Record<string, boolean>>({});
-  const [open, setOpen] = React.useState(false);
+  const [open, setOpen] = React.useState(defaultOpen);
   const [openModel, setOpenModel] = React.useState(false);
   const [modelQuery, setModelQuery] = React.useState('');
   const [gatewayModels, setGatewayModels] = React.useState<Model[]>(

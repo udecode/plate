@@ -43,28 +43,8 @@ const editorContainerVariants = cva(
 
 // Set by the export popover on the frame, or on the editable without one,
 // while the chosen format drops comments.
-const EXPORT_CLEAN_PREVIEW_CLASS = cn(
-  'data-[export-clean-preview]:[&_[data-highlight^="comment"]]:bg-transparent!',
-  'data-[export-clean-preview]:[&_[data-highlight^="comment"]]:no-underline!',
-  'data-[export-clean-preview]:[&::highlight(editor-comment)]:bg-transparent!',
-  'data-[export-clean-preview]:[&::highlight(editor-comment)]:no-underline!',
-  'data-[export-clean-preview]:[&::highlight(editor-comment-2)]:bg-transparent!',
-  'data-[export-clean-preview]:[&::highlight(editor-comment-2)]:no-underline!',
-  'data-[export-clean-preview]:[&::highlight(editor-comment-hover)]:bg-transparent!',
-  'data-[export-clean-preview]:[&::highlight(editor-comment-hover)]:no-underline!',
-  'data-[export-clean-preview]:[&::highlight(editor-comment-active)]:bg-transparent!',
-  'data-[export-clean-preview]:[&::highlight(editor-comment-active)]:no-underline!',
-  'data-[export-clean-preview]:[&_::highlight(editor-comment)]:bg-transparent!',
-  'data-[export-clean-preview]:[&_::highlight(editor-comment)]:no-underline!',
-  'data-[export-clean-preview]:[&_::highlight(editor-comment-2)]:bg-transparent!',
-  'data-[export-clean-preview]:[&_::highlight(editor-comment-2)]:no-underline!',
-  'data-[export-clean-preview]:[&_::highlight(editor-comment-hover)]:bg-transparent!',
-  'data-[export-clean-preview]:[&_::highlight(editor-comment-hover)]:no-underline!',
-  'data-[export-clean-preview]:[&_::highlight(editor-comment-active)]:bg-transparent!',
-  'data-[export-clean-preview]:[&_::highlight(editor-comment-active)]:no-underline!',
-  'data-[export-clean-preview]:**:has-[>[data-discussion-block-trigger]]:hidden!',
-  'data-[export-clean-preview]:**:data-discussion-block-trigger:hidden!'
-);
+const EXPORT_CLEAN_PREVIEW_CLASS =
+  'data-[export-clean-preview]:[&_[data-highlight^="comment"]]:bg-transparent! data-[export-clean-preview]:[&_[data-highlight^="comment"]]:no-underline! data-[export-clean-preview]:[&::highlight(editor-comment)]:bg-transparent! data-[export-clean-preview]:[&::highlight(editor-comment)]:no-underline! data-[export-clean-preview]:[&::highlight(editor-comment-2)]:bg-transparent! data-[export-clean-preview]:[&::highlight(editor-comment-2)]:no-underline! data-[export-clean-preview]:[&::highlight(editor-comment-hover)]:bg-transparent! data-[export-clean-preview]:[&::highlight(editor-comment-hover)]:no-underline! data-[export-clean-preview]:[&::highlight(editor-comment-active)]:bg-transparent! data-[export-clean-preview]:[&::highlight(editor-comment-active)]:no-underline! data-[export-clean-preview]:[&_::highlight(editor-comment)]:bg-transparent! data-[export-clean-preview]:[&_::highlight(editor-comment)]:no-underline! data-[export-clean-preview]:[&_::highlight(editor-comment-2)]:bg-transparent! data-[export-clean-preview]:[&_::highlight(editor-comment-2)]:no-underline! data-[export-clean-preview]:[&_::highlight(editor-comment-hover)]:bg-transparent! data-[export-clean-preview]:[&_::highlight(editor-comment-hover)]:no-underline! data-[export-clean-preview]:[&_::highlight(editor-comment-active)]:bg-transparent! data-[export-clean-preview]:[&_::highlight(editor-comment-active)]:no-underline! data-[export-clean-preview]:**:has-[>[data-discussion-block-trigger]]:hidden! data-[export-clean-preview]:**:data-discussion-block-trigger:hidden!';
 
 export function EditorFrame({
   className,
@@ -120,6 +100,9 @@ export function EditorContainer({
   );
 }
 
+const DEFAULT_EDITOR_VARIANT_CLASS =
+  'min-h-full w-full px-3 pt-2 pb-[max(18rem,30vh)] text-base sm:pt-4 sm:ps-[max(clamp(24px,12.5%,64px),calc(50%-350px))] sm:pe-[max(clamp(52px,12.5%,64px),calc(50%-350px))] max-lg:pointer-coarse:pt-2 max-lg:pointer-coarse:ps-3 max-lg:pointer-coarse:pe-9 max-sm:has-[[data-bookmark]]:ps-8 max-lg:pointer-coarse:has-[[data-bookmark]]:ps-8 print:pb-0';
+
 const editorVariants = cva(
   cn(
     'group/editor ignore-click-outside/toolbar',
@@ -148,9 +131,8 @@ const editorVariants = cva(
         comment: cn(
           'rounded-none border-none bg-transparent text-base md:text-sm'
         ),
-        default:
-          'min-h-full w-full px-3 pt-2 pb-[max(18rem,30vh)] text-base sm:pt-4 sm:ps-[max(clamp(24px,12.5%,64px),calc(50%-350px))] sm:pe-[max(clamp(52px,12.5%,64px),calc(50%-350px))] max-lg:pointer-coarse:pt-2 max-lg:pointer-coarse:ps-3 max-lg:pointer-coarse:pe-9 max-sm:has-[[data-bookmark]]:ps-8 max-lg:pointer-coarse:has-[[data-bookmark]]:ps-8 print:pb-0',
-        demo: 'min-h-full w-full px-3 pt-2 pb-[max(18rem,30vh)] text-base sm:pt-4 sm:ps-[max(clamp(24px,12.5%,64px),calc(50%-350px))] sm:pe-[max(clamp(52px,12.5%,64px),calc(50%-350px))] max-lg:pointer-coarse:pt-2 max-lg:pointer-coarse:ps-3 max-lg:pointer-coarse:pe-9 max-sm:has-[[data-bookmark]]:ps-8 max-lg:pointer-coarse:has-[[data-bookmark]]:ps-8 print:pb-0',
+        default: DEFAULT_EDITOR_VARIANT_CLASS,
+        demo: DEFAULT_EDITOR_VARIANT_CLASS,
         fullWidth:
           'min-h-full w-full px-3 pt-2 pb-[max(18rem,30vh)] text-base sm:pt-4 sm:ps-[clamp(24px,15%,96px)] sm:pe-[clamp(52px,15%,96px)] max-lg:pointer-coarse:pt-2 max-lg:pointer-coarse:ps-3 max-lg:pointer-coarse:pe-9 lg:pointer-coarse:ps-6 lg:pointer-coarse:pe-9 max-sm:has-[[data-bookmark]]:ps-8 max-lg:pointer-coarse:has-[[data-bookmark]]:ps-8 print:pb-0',
         none: '',

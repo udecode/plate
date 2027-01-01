@@ -41,6 +41,8 @@ export const manualOnly = {
   'release:check:packages':
     'Manual shortcut for release-artifacts; the release-artifacts step runs check-release-artifacts.mjs directly.',
   test: 'Runs every root test file, which the test and test-slow-* shard steps split between them.',
+  'test:browser':
+    'Runs kernel browser laws plus planted faults together; kernel-browser-gauntlet and kernel-browser-faults cover both in pnpm check.',
   'test:coverage': 'Reports coverage for the root suite; it gates nothing.',
   'test:deferred':
     'Runs quarantined __deferred__ specs, which are kept out of every gate.',

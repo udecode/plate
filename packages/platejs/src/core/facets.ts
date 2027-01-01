@@ -189,7 +189,7 @@ export const partsFacet =
   defineFacet<
     (
       state: EditorState,
-      view: Readonly<{ host: object; visible: readonly Span[] }>
+      view: Readonly<{ editor: Editor; host: object; visible: readonly Span[] }>
     ) => Iterable<readonly [node: NodeKey, part: DOMPart]>
   >('parts');
 type Selected = (state: EditorState, host: object) => Span | null;

@@ -134,7 +134,7 @@ export function decorationsOf(
         }
       }
       for (const read of facet(editor, partsFacet)) {
-        for (const each of read(state, { host, visible })) add(...each);
+        for (const each of read(state, { editor, host, visible })) add(...each);
       }
       chosen = facet(editor, selectedFacet)?.(state, host) ?? null;
       const next = engineOf(editor, scope);

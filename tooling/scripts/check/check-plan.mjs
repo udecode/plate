@@ -226,13 +226,25 @@ export const buildTestShadow = ({ affected, base, baseRef, need }) => {
       };
 };
 
-export const chooseCheckSteps = ({ affected, args, deep, light, names }) => {
+export const chooseCheckSteps = ({
+  affected,
+  args,
+  deep,
+  light,
+  names,
+  preflight = false,
+}) => {
   let chosen = affected
-    ? steps.filter((step) => !step.optIn && (!light || step.light))
+    ? steps.filter(
+        (step) =>
+          !step.optIn &&
+          (!light || step.light) &&
+          (!preflight || step.preflight)
+      )
     : deep
       ? deepSteps
       : selectSteps(args);
-  if (affected && !light) {
+  if (affected && !light && !preflight) {
     const later = chosen.filter((step) => !step.land);
     if (later.length > 0) {
       console.info(

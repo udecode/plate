@@ -5,6 +5,7 @@ import { delimiter, join, relative } from 'node:path';
 
 import { commonDir } from '../check-steps.mjs';
 import { storedGraph } from '../import-graph.mjs';
+import { gauntletReach } from './affected-gauntlets.mjs';
 import {
   CODE,
   FORMATTER_ONLY,
@@ -39,6 +40,7 @@ export {
   directWorkspaceImporters,
   FORMATTER_ONLY,
   formatted,
+  gauntletReach,
   inTestSuite,
   isProse,
   isVersionOnlyPackageJson,

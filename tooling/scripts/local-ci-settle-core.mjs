@@ -42,10 +42,16 @@ const STEP_AREAS = {
   ...Object.fromEntries(
     PLATEJS_TEST_SHARDS.map((shard) => [shard.name, ['packages/platejs']])
   ),
+  'ai-bundles': ['packages/platejs', 'tooling/gauntlet'],
+  'decorations-bundles': ['packages/platejs', 'tooling/gauntlet'],
+  'decorations-faults': ['packages/platejs', 'tooling/gauntlet'],
   'decorations-gauntlet': ['packages/platejs', 'tooling/gauntlet'],
+  'kernel-browser-faults': ['packages/platejs', 'tooling/gauntlet'],
   'kernel-browser-gauntlet': ['packages/platejs', 'tooling/gauntlet'],
+  'pagination-bundles': ['packages/platejs', 'tooling/gauntlet'],
   'pagination-gauntlet': ['packages/platejs', 'tooling/gauntlet'],
   'plite-test': ['packages/platejs'],
+  'surface-preflight': ['apps/www', 'packages/platejs'],
   'sync-template-agent': ['private-apps/agent'],
   'sync-template-paper': ['private-apps/paper'],
   'sync-template-space': ['private-apps/space'],
@@ -53,6 +59,8 @@ const STEP_AREAS = {
   ...Object.fromEntries(
     TEST_SLOW_SHARDS.map((shard) => [shard.name, shard.areas])
   ),
+  'ws-db-bundles': ['packages/platejs', 'tooling/gauntlet'],
+  'ws-db-faults': ['packages/platejs', 'tooling/gauntlet'],
   'ws-db-gauntlet': ['packages/platejs', 'tooling/gauntlet'],
   www: ['apps/www'],
   'www-clipboard-browser': ['apps/www'],

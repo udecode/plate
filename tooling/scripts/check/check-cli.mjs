@@ -25,13 +25,15 @@ export const formatStepFailure = (step, { writing = false } = {}) => {
 
 export const selectSteps = (args) => {
   const writing = args.includes('--write');
+  const preflight = args.includes('--preflight');
   const names = args.filter((arg) => !arg.startsWith('--'));
   return steps.filter(
     (step) =>
       ((names.length === 0 ? !step.optIn : names.includes(step.name)) ||
         args.includes(step.optIn)) &&
       (!writing || step.write) &&
-      (!args.includes('--light') || step.light)
+      (!args.includes('--light') || step.light) &&
+      (!preflight || step.preflight)
   );
 };
 
@@ -102,6 +104,7 @@ const ALLOWED_FLAGS = [
   '--light',
   '--list',
   '--perf',
+  '--preflight',
   '--reads',
   '--write',
 ];
@@ -189,19 +192,39 @@ export const parseCheckCliArgs = (rawArgs) => {
   }
 
   const light = args.includes('--light');
+  const preflight = args.includes('--preflight');
   const heavy = names.filter(
     (name) => !steps.find((step) => step.name === name).light
   );
-  if (light && (deep || writing || optIns.length > 0)) {
+  if (light && (deep || preflight || writing || optIns.length > 0)) {
     return {
       error:
-        '[check] --light runs the light bound of the formal checks it names, of affected active formal checks with --affected, or of every one; run it without --deep, --write, --audit, --build, --browser or --reads.',
+        '[check] --light runs the light bound of the formal checks it names, of affected active formal checks with --affected, or of every one; run it without --deep, --preflight, --write, --audit, --build, --browser or --reads.',
     };
   }
   if (light && heavy.length > 0) {
     return {
       error: `[check] ${heavy.join(', ')} has no light bound. Steps with one: ${steps
         .filter((step) => step.light)
+        .map((step) => step.name)
+        .join(', ')}.`,
+    };
+  }
+  if (preflight && (deep || writing || optIns.length > 0)) {
+    return {
+      error:
+        '[check] --preflight runs fast SOTA/pre-land contract, DAG, bundle, and surface checks (optionally narrowed with --affected); run it without --deep, --light, --write, --audit, --build, --browser or --reads.',
+    };
+  }
+  const nonPreflight = preflight
+    ? names.filter(
+        (name) => !steps.find((step) => step.name === name).preflight
+      )
+    : [];
+  if (nonPreflight.length > 0) {
+    return {
+      error: `[check] ${nonPreflight.join(', ')} is not a --preflight step. Steps in --preflight: ${steps
+        .filter((step) => step.preflight)
         .map((step) => step.name)
         .join(', ')}.`,
     };
@@ -216,6 +239,7 @@ export const parseCheckCliArgs = (rawArgs) => {
     explicitJobs,
     light,
     names,
+    preflight,
     writing,
   };
 };

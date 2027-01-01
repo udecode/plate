@@ -1,11 +1,32 @@
 'use client';
 
+import { definePlugin, hasPlugin, lifecycleFacet, provide } from 'platejs';
+import { LintPlugin, lintRun } from 'platejs/labs/lint';
+
 import { cn } from '@/lib/utils';
 import { RichTextEditor } from '@/registry/blocks/editor-ai/components/editor/rich-text-editor';
+import { LintKit } from '@/registry/components/editor/lint';
 
 import { HOME_USERS, homeDocsComments, homeDocsValue } from './home-content';
 import { HOME_DOCS_LINT_RULES } from './home-docs-lint-rules';
 import { MayaPresence } from './home-docs-presence';
+
+const HomeDocsLintRunPlugin = definePlugin({
+  build: () => [
+    provide(lifecycleFacet, {
+      key: 'home_docs_lint_run',
+      mount: ({ editor }) => {
+        if (hasPlugin(editor, LintPlugin)) {
+          lintRun(editor, HOME_DOCS_LINT_RULES);
+        }
+        return () => undefined;
+      },
+    }),
+  ],
+  key: 'home_docs_lint_run',
+});
+
+const HOME_DOCS_PLUGINS = [...LintKit, HomeDocsLintRunPlugin] as const;
 
 /**
  * The one live editor on the home page. `compact` is the bento tile: no fixed
@@ -48,7 +69,7 @@ export function HomeDocsEditor({ compact }: { compact: boolean }) {
       initialComments={homeDocsComments}
       initialUsers={HOME_USERS}
       initialValue={homeDocsValue}
-      lintRules={HOME_DOCS_LINT_RULES}
+      plugins={HOME_DOCS_PLUGINS}
       presenceSlot={({ container }) => (
         <MayaPresence compact={compact} container={container} />
       )}

@@ -689,11 +689,11 @@ const elapsedMs = Math.round(performance.now() - startedAt);
 if (failures.length > 0) {
   for (const msg of failures) console.error(`  FAIL: ${msg}`);
   console.error(
-    `\n[sota-surface-preflight] FAILED (${failures.length} violation(s), ${elapsedMs}ms)`
+    `\n[surface-preflight] FAILED (${failures.length} violation(s), ${elapsedMs}ms)`
   );
   process.exitCode = 1;
 } else {
   console.log(
-    `\n[sota-surface-preflight] PASSED (regression checks, ${elapsedMs}ms)`
+    `\n[surface-preflight] PASSED (regression checks, ${elapsedMs}ms)`
   );
 }
