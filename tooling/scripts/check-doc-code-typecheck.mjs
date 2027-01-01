@@ -192,7 +192,7 @@ export function checkDocCodeTypecheck({
     tscBinary,
   });
 
-  if (!cold && isCacheInsideRoot && (!seeded || fenceCacheDirty)) {
+  if (!cold && !cacheDir && isCacheInsideRoot && (!seeded || fenceCacheDirty)) {
     saveDocCodeBuildCache({
       buildInfoPath,
       resolvedCacheDir,

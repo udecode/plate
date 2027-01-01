@@ -78,6 +78,7 @@ export const failuresOf = (output, root, step) => {
   const summaries = new Set();
   const rootTestOnly = isRootTestStep(step);
   let nodeFile;
+  let nodeSectionFile = null;
   let pendingOxlint;
   let pendingBunLint;
   let inHashVouch = false;
@@ -133,9 +134,22 @@ export const failuresOf = (output, root, step) => {
       if (!summaries.has(task)) add(headers.get(task) ?? null, bun[1]);
       continue;
     }
+    const nodeBanner = /^\[test\] node (\S+)(?: \[\d+\/\d+\])?$/u.exec(line);
+    if (nodeBanner) {
+      nodeSectionFile = TEST_FILE.test(nodeBanner[1])
+        ? resolve(nodeBanner[1], packageName)
+        : null;
+      nodeFile = undefined;
+      continue;
+    }
+    if (line.startsWith('[test] ')) {
+      nodeSectionFile = null;
+      nodeFile = undefined;
+      continue;
+    }
     const at = /^test at (\S+?):\d+:\d+$/u.exec(line);
     if (at) {
-      nodeFile = resolve(at[1], packageName);
+      nodeFile = resolve(at[1], packageName) ?? nodeSectionFile;
       continue;
     }
     const node = /^✖ (.+?)(?: \([\d.]+m?s\))?$/u.exec(line);
