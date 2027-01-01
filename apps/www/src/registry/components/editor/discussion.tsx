@@ -897,9 +897,9 @@ function DiscussionBlockPortals({
 
       for (const child of Array.from(host.children)) {
         if (!(child instanceof HTMLElement)) continue;
-        const blockKey = child.getAttribute('data-editor-node-key');
-        if (!blockKey) continue;
-        const node = editor.state.doc.node(blockKey as NodeKey)?.value;
+        const [blockKey, shown] = mounted.closest(child) ?? [];
+        if (!blockKey || shown !== child) continue;
+        const node = editor.state.doc.node(blockKey)?.value;
         if (node && usesInlineTriggerWidget(editor.state.schema, node)) {
           continue;
         }
@@ -914,10 +914,7 @@ function DiscussionBlockPortals({
           for (const cls of DISCUSSION_BLOCK_CLASS.split(' ')) {
             if (cls) child.classList.add(cls);
           }
-          const unregister = mounted.foreign.register(
-            container,
-            blockKey as NodeKey
-          );
+          const unregister = mounted.foreign.register(container, blockKey);
           record = { container, unregister };
           containersRef.current.set(child, record);
         }
@@ -925,7 +922,7 @@ function DiscussionBlockPortals({
           child.appendChild(record.container);
         }
         nextEntries.push({
-          blockKey: blockKey as NodeKey,
+          blockKey,
           container: record.container,
         });
       }

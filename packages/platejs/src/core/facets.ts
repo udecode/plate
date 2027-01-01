@@ -21,6 +21,7 @@ import { engine, type LaneEngine } from './lanes';
 import type { MountedHost } from './mounted';
 import type { CompiledPlugins, PluginExtras } from './plugin';
 import type { RangeLayer } from './range-layer';
+import { recall } from './recall';
 import type {
   ElementNode,
   Json,
@@ -129,15 +130,14 @@ export const keymapFacet =
     const named = new Map<string, Shortcut | null>();
     // The first entry has the highest precedence, so it is applied last.
     for (const add of [...entries].reverse()) add(named, options);
-    const keymap = new Map<string, readonly Shortcut[]>();
+    const keymap = new Map<string, Shortcut[]>();
     for (const shortcut of [...named.values()].reverse()) {
       for (const key of shortcut?.keys ?? []) {
-        const list = [...(keymap.get(key) ?? []), shortcut as Shortcut];
-        keymap.set(
-          key,
-          list.sort((a, b) => b.priority - a.priority)
-        );
+        recall(keymap, key, () => []).push(shortcut as Shortcut);
       }
+    }
+    for (const list of keymap.values()) {
+      list.sort((a, b) => b.priority - a.priority);
     }
     return keymap;
   });
@@ -274,10 +274,8 @@ export const formatFacet =
   >('format', (entries) => {
     const formats = new Map<string, Map<string, FormatEntry[]>>();
     for (const entry of entries) {
-      const rules =
-        formats.get(entry.format) ?? new Map<string, FormatEntry[]>();
-      formats.set(entry.format, rules);
-      rules.set(entry.key, [...(rules.get(entry.key) ?? []), entry]);
+      const rules = recall(formats, entry.format, () => new Map());
+      recall(rules, entry.key, () => []).push(entry);
     }
     return formats;
   });
@@ -345,6 +343,8 @@ export type Drawn = DOMSpec & Readonly<{ [isDrawn]: true }>;
 export interface ElementDraw {
   readonly type: string;
   readonly renderer: (node: ElementNode) => Drawn;
+  /** Properties of the element that the drawing reads, so elements with the same values can share it. */
+  readonly reads?: readonly string[];
 }
 /** Draws the elements of a type. What it draws has to depend on the element alone. */
 export const domElementSpecFacet =
@@ -359,6 +359,8 @@ export interface LeafDraw {
   readonly type: string;
   /** Null draws nothing around the text. */
   readonly renderer: (value: Json, node: TextNode) => Drawn | null;
+  /** Other properties of the text node that the drawing reads, so marks with the same values can share it. */
+  readonly reads?: readonly string[];
 }
 /** Draws marks around text. The first one is the outermost. */
 export const domLeafSpecFacet =

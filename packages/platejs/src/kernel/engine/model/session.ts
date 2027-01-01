@@ -14,6 +14,7 @@ import {
   type Point,
   type Program,
   type Receipt,
+  recall,
   type Result,
   type Rule,
   type Selection,
@@ -30,8 +31,8 @@ import {
   compileProgram,
   mappedToMapping,
   piecesToSlice,
+  openDocument,
   projectRoot,
-  toG3Document,
   type Lowered,
   type Writer,
   wrapDoc,
@@ -54,11 +55,13 @@ import {
   rootOf,
   shared,
   sliceTree,
+  treeAt,
 } from './doc';
 import { type Local, type Repaired, local } from './local';
 import { must } from './loom-helpers';
-import { type Op, type Writes, idOf, isWriter, partsOf } from './op';
-import type { Shared, Suggestion } from './shared';
+import { type Op, type Writes, idOf, isWriter } from './op';
+import type { Shared } from './shared';
+import type { Stacks } from './stacks';
 import { type Tree, deepFreeze } from './tree';
 
 let sessionCounter = 0;
@@ -78,8 +81,13 @@ type Mutation = {
   storedMarks?: Marks;
   effects?: Change['effects'];
   meta?: UpdateMeta | undefined;
+  /** Who wrote it and its name, when that is not this session. */
+  actor?: string;
+  id?: string;
   /** What came from the room, for a commit of origin `remote`. */
   arrived?: readonly Arrival[];
+  /** Runs once it is in, before anybody hears of it. */
+  settle?: () => void;
   /** The elements that differ, when the rules have asked for them. */
   dirty?: Dirty | undefined;
 };
@@ -251,7 +259,7 @@ export function mapPointAcrossCores(
     root,
     anchor.assoc
   );
-  if (!doc || Object.hasOwn(afterCore.doc.roots, root)) return mapped;
+  if (!doc || treeAt(afterCore.doc, root)) return mapped;
   return {
     ...mapped,
     conflicts: [...mapped.conflicts, 'root-gone'],
@@ -349,6 +357,23 @@ export const nodesAt = (doc: Doc, anchor: Point) => [
   ...doc.nodes({ anchor, focus: { ...anchor, pos: anchor.pos + 1 } }),
 ];
 
+/** Where a point is after edits, or null when nothing is left around it. */
+export function mapPoint(
+  before: Indexed,
+  after: Indexed,
+  point: Point,
+  side = point.assoc
+): Point | null {
+  const { root = MAIN } = point;
+  const [old, now] = [before, after].map(
+    ({ doc, lines }) => treeAt(doc, root) && lines[root]?.weave
+  );
+  if (!old || !now) return null;
+  // An edit that moves nothing leaves the order of the tokens as it is.
+  if (old === now) return point;
+  const pos = locate(after, anchorAt(before, point.pos, side, root));
+  return pos === null ? null : { ...point, pos };
+}
 function mapSelection(
   selection: Selection | null,
   before: Indexed,
@@ -361,22 +386,9 @@ function mapSelection(
   ) {
     return selection;
   }
-  const next = mapEnds(selection, (value: Point) => {
-    const { root = MAIN } = value;
-    // An edit that moves nothing leaves the order of the tokens as it is.
-    if (
-      Object.hasOwn(after.doc.roots, root) &&
-      after.lines[root]?.weave === before.lines[root]?.weave
-    ) {
-      return value;
-    }
-    const pos = locate(
-      after,
-      anchorAt(before, value.pos, value.assoc, value.root)
-    );
-    return pos === null ? null : { ...value, pos };
-  });
-  return snapshot(next);
+  return snapshot(
+    mapEnds(selection, (point: Point) => mapPoint(before, after, point))
+  );
 }
 
 export function snapshot<T>(value: T): T {
@@ -392,18 +404,14 @@ function inverseOf(
   const { doc } = old;
   switch (edit.kind) {
     case 'selection': {
-      return { kind: 'selection', value: old.selection };
+      return { ...edit, value: old.selection };
     }
     case 'meta': {
-      return { kind: 'meta', value: doc.meta() ?? null };
+      return { ...edit, value: doc.meta() ?? null };
     }
     case 'root': {
-      return {
-        ...edit,
-        children: Object.hasOwn(oldDoc.roots, edit.name)
-          ? projectRoot(must(oldDoc.roots[edit.name]))
-          : null,
-      };
+      const tree = treeAt(oldDoc, edit.name);
+      return { ...edit, children: tree ? projectRoot(tree) : null };
     }
     case 'record': {
       return {
@@ -412,18 +420,14 @@ function inverseOf(
           null) as typeof edit.value,
       };
     }
-    case 'split': {
-      return {
-        ...edit,
-        kind: 'join',
-        at: { ...edit.at, pos: edit.at.pos + edit.depth },
-      };
-    }
+    case 'split':
     case 'join': {
+      const isSplit = edit.kind === 'split';
+      const pos = edit.at.pos + (isSplit ? edit.depth : -edit.depth);
       return {
         ...edit,
-        kind: 'split',
-        at: { ...edit.at, pos: edit.at.pos - edit.depth },
+        kind: isSplit ? 'join' : 'split',
+        at: { ...edit.at, pos },
       };
     }
     case 'mark': {
@@ -449,11 +453,13 @@ function inverseOf(
         anchor: { ...anchor, pos: a },
         focus: { ...focus, pos: b },
       });
-      if (edit.kind === 'wrap') {
-        return { ...edit, kind: 'unwrap', range: span(start, end + 2) };
-      }
-      if (edit.kind === 'unwrap') {
-        return { ...edit, kind: 'wrap', range: span(start, end - 2) };
+      if (edit.kind === 'wrap' || edit.kind === 'unwrap') {
+        const isWrap = edit.kind === 'wrap';
+        return {
+          ...edit,
+          kind: isWrap ? 'unwrap' : 'wrap',
+          range: span(start, end + (isWrap ? 2 : -2)),
+        };
       }
       if (edit.kind === 'move') {
         const width = end - start;
@@ -525,22 +531,11 @@ export function reduceFields(
   return values;
 }
 
-export interface Keeper {
-  /** Called when a room has edits one by one that were joined without it, with the names of each. */
-  split(names: ReadonlyMap<string, readonly string[]>): void;
-  /** Called when a checkpoint forgets confirmed edits, with the confirmed state before and after. */
-  settle(last: Core, next: Core): void;
-  /**
-   * Called before the document forgets edits, with the last state that knows them and the next one, and with the edits
-   * that have no place in the next one. Null: another document.
-   */
-  keep(last: Core, next: Core | null, refused: readonly string[]): void;
-}
 export class Session implements DocumentSession {
   readonly id = `session-${(sessionCounter += 1)}`;
   epoch = 'epoch-1';
-  readonly actor: string;
-  writer: string;
+  declare readonly actor: string;
+  declare writer: string;
   room = this.id;
   get core(): Core {
     if (!('core' in this.engine)) {
@@ -555,16 +550,16 @@ export class Session implements DocumentSession {
   }
   clock = 0;
   seen: number | undefined;
-  engine: Local | Shared;
+  declare engine: Local | Shared;
   readonly changes: LocalChange[] = [];
-  program: Program;
-  state: EditorState;
+  declare program: Program;
+  declare state: EditorState;
   destroyed = false;
   detached = false;
   readonly opListeners = new Set<(op: Op) => void>();
   readonly observers = new Set<Observer>();
-  /** Histories. They have to outlast the edits that they name. */
-  readonly keepers = new Set<Keeper>();
+  /** What the histories hold. It has to outlast the edits that it names. */
+  readonly stacks = new Set<Stacks>();
   readonly #listeners = new Set<(receipt: Receipt) => void>();
   /** One document for each frame, so an edit that changes no text or element leaves the same document. */
   #docs = new WeakMap<Indexed, Doc>();
@@ -586,13 +581,8 @@ export class Session implements DocumentSession {
     this.writer = actor;
     this.actor = actor;
     const { program: compiled, g3 } = compileProgram(program);
-    const issue = program.schema.validate(initial)[0];
-    if (issue) refuse('malformed', issue);
-    let seq = 0;
-    this.engine = local(
-      g3,
-      toG3Document(initial, g3, () => `seed/${(seq += 1)}`, true)
-    );
+    const { doc, find } = openDocument(initial, program.schema, g3, true);
+    this.engine = local(g3, doc, find);
     assertValidSelection(this.engine.doc, selection);
     this.program = this.#configureFields(compiled);
     this.state = stateOf(
@@ -613,17 +603,14 @@ export class Session implements DocumentSession {
   }
 
   wrap(core: Indexed) {
-    let doc = this.#docs.get(core);
-    if (!doc) {
-      doc = wrapDoc(core, {
+    return recall(this.#docs, core, () =>
+      wrapDoc(core, {
         room: this.room,
         epoch: this.epoch,
         schema: this.program.schema,
         sessionPrefix: this.id,
-      });
-      this.#docs.set(core, doc);
-    }
-    return doc;
+      })
+    );
   }
 
   #read(
@@ -662,7 +649,7 @@ export class Session implements DocumentSession {
       this.#listeners,
       this.opListeners,
       this.observers,
-      this.keepers,
+      this.stacks,
       this.#slots,
     ]) {
       set.clear();
@@ -680,14 +667,12 @@ export class Session implements DocumentSession {
   publish(m: Mutation, dry = false): Receipt {
     const before = this.state;
     const version = before.version + 1;
-    const { arrived = [] } = m;
-    const authors = new Set(arrived.map(({ op }) => partsOf(op.id)[0]));
-    const [author = this.actor] = authors;
-    const one = m.op ?? (arrived.length === 1 ? must(arrived[0]).op : null);
+    const { arrived } = m;
     const change: Change = Object.freeze({
-      actor: authors.size > 1 ? '' : author,
+      actor: m.actor ?? this.actor,
       id:
-        one?.id ??
+        m.op?.id ??
+        m.id ??
         (m.size ? idOf(this.writer, this.clock) : `${this.id}/${version}`),
       effects: Object.freeze(m.effects ?? []),
       origin: m.origin,
@@ -702,11 +687,11 @@ export class Session implements DocumentSession {
     const doc = this.wrap(m.frame);
     const isRemote = m.origin === 'remote';
     const changes = once(() =>
-      Object.freeze(isRemote ? arrived.map((each) => each.change()) : [change])
+      Object.freeze(arrived?.map((each) => each.change()) ?? [change])
     );
     let values = this.#values;
     if (this.#slots.size) {
-      for (const each of arrived.length ? changes() : [change]) {
+      for (const each of arrived?.length ? changes() : [change]) {
         values = reduceFields(this.#slots, values, each, doc);
       }
     }
@@ -747,10 +732,11 @@ export class Session implements DocumentSession {
     this.#values = values;
     this.state = after;
     if (!isRemote) this.clock += m.size ?? m.op?.size ?? 0;
+    m.settle?.();
     const { plans, repairs } = m;
     // A plan counts all steps.
     const edits = (steps: readonly Step[]) =>
-      plans ? steps : [...steps.filter(({ kind }) => kind !== 'selection')];
+      plans ? steps : steps.filter(({ kind }) => kind !== 'selection');
     const stored: LocalChange = {
       ...change,
       steps: edits(change.steps),
@@ -789,7 +775,7 @@ export class Session implements DocumentSession {
     run: (tx: Transaction) => T,
     meta?: UpdateMeta,
     dry = false,
-    suggest?: Suggestion
+    view = this.engine
   ): Result<T> {
     const outer = this.#active;
     const running = this.#running;
@@ -799,13 +785,13 @@ export class Session implements DocumentSession {
     this.#running = true;
     try {
       const base = this.engine;
-      const view = suggest?.view ?? base;
-      const start = view === base ? this.state : this.#read(view);
+      /** Whether the edit goes in as it is. Otherwise it is a suggestion, on what its writer sees. */
+      const isDirect = view === base;
+      const start = isDirect ? this.state : this.#read(view);
       let state = start;
       const author = view.begin(
-        idOf(this.writer, this.clock + (suggest ? 1 : 0)),
-        this.seen ?? base.order,
-        suggest
+        idOf(this.writer, this.clock),
+        this.seen ?? base.order
       );
       const steps: Step[] = [];
       const inverse: Step[] = [];
@@ -913,12 +899,14 @@ export class Session implements DocumentSession {
         if (pass >= 31) tx.refuse('nonterminating-repair');
       }
       const made = author.finish();
-      if (suggest) {
+      if (isDirect) {
+        selection = mapSelection(selection, author.frame, made.frame);
+      } else {
         if (!made.op) return { status: 'unchanged', value };
         ({ selection } = start);
-      } else selection = mapSelection(selection, author.frame, made.frame);
+      }
       const count = steps.length;
-      for (const each of 'repairs' in made ? made.repairs : []) {
+      for (const each of made.repairs ?? []) {
         const old = this.#read(each.was);
         for (const { edit, delta } of repairSteps(each)) {
           collect(edit, delta, old, each.was.doc);
@@ -927,8 +915,8 @@ export class Session implements DocumentSession {
       const receipt = this.publish(
         {
           ...made,
-          ...(view === base && read === made.frame.doc && { dirty }),
-          origin: suggest ? 'review' : 'user',
+          ...(isDirect && read === made.frame.doc && { dirty }),
+          origin: isDirect ? 'user' : 'review',
           steps,
           plans,
           inverse: inverse.reverse(),

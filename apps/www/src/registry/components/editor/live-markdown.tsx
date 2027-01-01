@@ -16,7 +16,7 @@ import {
   selectionOf,
   span,
 } from 'platejs';
-import { mountedOf, viewFacet } from 'platejs/dom';
+import { type Mounted, viewFacet } from 'platejs/dom';
 import {
   liveMarkdownGetMode,
   type LiveMarkdownMode,
@@ -143,13 +143,12 @@ const LIVE_MARKDOWN_CONTENT_CLASS = cn(
   '**:data-[live-markdown-mode=source]:py-0.5 **:data-[live-markdown-mode=source]:font-mono **:data-[live-markdown-mode=source]:text-sm **:data-[live-markdown-mode=source]:leading-relaxed **:data-[live-markdown-mode=source]:[font-variant-ligatures:none]'
 );
 
-function toggleTask(editor: Editor, marker: Element) {
+function toggleTask(editor: Editor, mounted: Mounted, marker: Element) {
   if (editor.readOnly || liveMarkdownGetMode(editor) === 'read') {
     return;
   }
 
-  const blockEl = marker.closest<HTMLElement>('[data-editor-node=element]');
-  const key = blockEl?.dataset.editorNodeKey as NodeKey | undefined;
+  const [key] = mounted.closest(marker) ?? [];
   const blk = key ? elementOf(editor, key) : null;
   const boxOffset = Number(
     marker.getAttribute('data-live-markdown-task-offset')
@@ -231,16 +230,15 @@ const hasHiddenDelimiter = (el: Element): boolean => {
 
 function readTouchMarkSpan(
   editor: Editor,
+  mounted: Mounted,
   mark: Element
 ): TouchMarkSpan | null {
   if (!hasHiddenDelimiter(mark)) return null;
 
-  const blockEl = mark.closest<HTMLElement>('[data-editor-node="element"]');
-  const blockKey = blockEl?.dataset.editorNodeKey as NodeKey | undefined;
+  const [blockKey] = mounted.closest(mark) ?? [];
   const blk = blockKey ? elementOf(editor, blockKey) : null;
-  const mounted = mountedOf(editor);
 
-  if (!blockEl || !blk || !mounted) return null;
+  if (!blk) return null;
 
   const startPt = mounted.view.fromDOM(mark, 0, 1);
   const endPt = mounted.view.fromDOM(mark, mark.childNodes.length, -1);
@@ -308,7 +306,7 @@ function LiveMarkdownPointer({ mounted }: SlotProps) {
   React.useEffect(() => {
     const host = editableRef.current;
 
-    if (!host) return undefined;
+    if (!host || !mounted) return undefined;
 
     const doc = host.ownerDocument;
     let isHandledOnPress = false;
@@ -429,7 +427,7 @@ function LiveMarkdownPointer({ mounted }: SlotProps) {
 
       if (event.cancelable) event.preventDefault();
       isHandledOnPress = true;
-      toggleTask(editor, pending.marker);
+      toggleTask(editor, mounted, pending.marker);
     };
     const onTouchCancel = () => {
       pendingTouchTask = null;
@@ -446,7 +444,7 @@ function LiveMarkdownPointer({ mounted }: SlotProps) {
         if (event.pointerType === 'touch') return;
         event.preventDefault();
         isHandledOnPress = true;
-        toggleTask(editor, marker);
+        toggleTask(editor, mounted, marker);
         return;
       }
       if (
@@ -458,7 +456,7 @@ function LiveMarkdownPointer({ mounted }: SlotProps) {
         const mark = closest(event, INLINE_MARK_SELECTOR);
 
         if (mark && !mark.closest('[data-live-markdown="syntax"]')) {
-          const touchSpan = readTouchMarkSpan(editor, mark);
+          const touchSpan = readTouchMarkSpan(editor, mounted, mark);
 
           if (touchSpan) {
             pendingTouchMark = {
@@ -493,17 +491,14 @@ function LiveMarkdownPointer({ mounted }: SlotProps) {
       const marker = closest(event, '[data-live-markdown=task-marker]');
 
       if (marker) {
-        if (!isHandledOnPress) toggleTask(editor, marker);
+        if (!isHandledOnPress) toggleTask(editor, mounted, marker);
         isHandledOnPress = false;
         return;
       }
 
       if (pendingTouchMark) {
         const target = pendingTouchMark;
-        const clickBlockKey = closest(
-          event,
-          '[data-editor-node="element"]'
-        )?.getAttribute('data-editor-node-key');
+        const [clickBlockKey] = mounted.closest(event.target) ?? [];
 
         pendingTouchMark = null;
         if (!target.moved && clickBlockKey === String(target.blockKey)) {
@@ -545,7 +540,7 @@ function LiveMarkdownPointer({ mounted }: SlotProps) {
       host.removeEventListener('pointercancel', onPointerCancel);
       host.removeEventListener('click', onClick);
     };
-  }, [editableRef, editor]);
+  }, [editableRef, editor, mounted]);
 
   return null;
 }

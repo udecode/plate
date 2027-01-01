@@ -521,7 +521,9 @@ function ColumnDragHandle({
             });
             setOpen(true);
           }}
-          onDragStart={(event) => startBlockDrag(editor, event, element)}
+          onDragStart={(event) =>
+            startBlockDrag(editor, event, element, nodeKey)
+          }
           render={
             <Button
               ref={handleRef}

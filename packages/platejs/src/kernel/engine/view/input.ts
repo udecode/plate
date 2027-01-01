@@ -1,10 +1,11 @@
 import type { Point, Span, Transaction } from '../../model';
+import { isMidSurrogatePair } from '../../model/search';
 import { textblockAt } from '../../model/slice';
 import type { InputIntent } from '../../view/types';
 import { cursor, finish, put } from './dom';
 import { block, DEL, ordered, point, sameBlock, span } from './edit';
 import { selection, writeSelection } from './geometry';
-import type { View } from './index';
+import type { Events, View } from './index';
 import type { Line, Row } from './rows';
 
 /** The key that a command handled. Its release can reach another view, because an undo can move focus. */
@@ -20,7 +21,7 @@ export function wordAt(text: string, offset: number, isBefore: boolean) {
 }
 export function claim(event: Event) {
   // native-override: A model command already consumed this gesture.
-  if (!event.defaultPrevented) event.preventDefault();
+  event.preventDefault();
 }
 function diff(was: string, now: string, caret: number) {
   let a = 0;
@@ -30,8 +31,8 @@ function diff(was: string, now: string, caret: number) {
   while (b < Math.min(max, now.length - caret) && same()) b += 1;
   while (a < max - b && was[a] === now[a]) a += 1;
   while (b < max - a && same()) b += 1;
-  if (a && /[\uD800-\uDBFF]/.test(was.charAt(a - 1))) a -= 1;
-  if (b && /[\uDC00-\uDFFF]/.test(was.at(-b) ?? '')) b -= 1;
+  if (isMidSurrogatePair(was, a)) a -= 1;
+  if (isMidSurrogatePair(was, was.length - b)) b -= 1;
   return { a, end: was.length - b, text: now.slice(a, now.length - b) };
 }
 
@@ -49,6 +50,35 @@ function remember(node: Node): () => void {
   };
 }
 
+/** Takes the place that a pointer is at, and offers the event to the host. */
+function pointed(view: View, e: PointerEvent) {
+  const { host } = view;
+  const isDown = e.type === 'pointerdown';
+  const isUp = e.type === 'pointerup';
+  const isMove = e.type === 'pointermove';
+  const isTouch = e.pointerType === 'touch';
+  if (isMove && !e.buttons) return;
+  if (isUp && isTouch) view.touchReleased = true;
+  if (isDown) {
+    view.touchReleased = false;
+    view.input.finish();
+  }
+  view.flush(isUp);
+  if (!isMove) {
+    view.pressed = isDown && !e.shiftKey ? null : undefined;
+    view.touching = isDown && isTouch;
+  }
+  const taken = e.defaultPrevented;
+  if (view.intent(e, view.hit(e.clientX, e.clientY))) {
+    claim(e);
+    if (!taken && isDown && e.isPrimary && e.buttons && e.isTrusted) {
+      host.setPointerCapture(e.pointerId);
+    }
+  }
+  if (!isMove && !isDown && host.hasPointerCapture(e.pointerId)) {
+    host.releasePointerCapture(e.pointerId);
+  }
+}
 export class Input {
   composing = false;
   readonly #observer: MutationObserver;
@@ -68,28 +98,33 @@ export class Input {
   #history = '';
   /** The block that an input method writes in, or wrote in last. */
   row: Row | undefined;
-  #reading = false;
+  reading = false;
   #suppress = false;
   /** The browser announced an edit, so the next page change is its own. */
   #asked = false;
   readonly #view: View;
   constructor(view: View) {
     this.#view = view;
-    const { host, win } = view;
-    this.#observer = new win.MutationObserver((records) => this.#read(records));
+    this.#observer = new view.win.MutationObserver((records) =>
+      this.#read(records)
+    );
     this.#watch();
     this.boundary();
-    view.on('compositionstart', () => {
+  }
+  /** One table for all views. A page with many of them makes no functions for each. */
+  static readonly events: Events = {
+    compositionstart(view) {
+      const { host, input } = view;
       if (view.readOnly) return;
-      this.#wait();
-      if (this.composing) return;
-      this.#relocated = false;
-      this.#finalText = '';
-      this.#start = null;
-      this.#over = undefined;
+      input.#wait();
+      if (input.composing) return;
+      input.#relocated = false;
+      input.#finalText = '';
+      input.#start = null;
+      input.#over = undefined;
       if (!view.isWhole) {
         view.flush();
-        this.boundary();
+        input.boundary();
         const { range } = view;
         // The page can only write over a range inside one text, and not over one of several.
         if (
@@ -100,41 +135,44 @@ export class Input {
         ) {
           // An Android keyboard loses its text when the page changes under it, so the edit waits for the end. With several
           // ranges it also waits, because a text that is cancelled leaves all of them.
-          this.#relocated =
+          input.#relocated =
             view.isMulti || /android/i.test(view.win.navigator.userAgent);
-          if (!this.#relocated) this.#put(DEL, range);
+          if (!input.#relocated) input.#put(DEL, range);
           const sel = selection(host);
-          this.#start = sel?.focusNode
+          input.#start = sel?.focusNode
             ? [sel.focusNode, sel.focusOffset]
             : null;
         }
       }
-      this.composing = true;
-      this.row = view.range
+      input.composing = true;
+      input.row = view.range
         ? view.renderer.lineAt(view.range.focus)?.row
         : undefined;
       view.refresh([]);
-    });
-    view.on('compositionend', (e) => {
-      this.#finalText = e.data || this.#finalText;
-      if (this.#relocated || (this.composing && view.isWhole)) {
-        this.#type();
+    },
+    compositionend(view, { data }) {
+      const { input } = view;
+      input.#finalText = data || input.#finalText;
+      if (input.#relocated || (input.composing && view.isWhole)) {
+        input.#type();
         return;
       }
-      if (e.data ? this.changed || view.isBehind : !this.changed) {
-        this.finish();
+      if (data ? input.changed || view.isBehind : !input.changed) {
+        input.finish();
         return;
       }
       // Korean syllables can restart in the same task while the IME still owns the leaf.
-      this.#ending = globalThis.setTimeout(() => this.finish(), 0);
-    });
-    view.on('compositioncancel', () => {
-      this.cancel();
+      input.#ending = globalThis.setTimeout(() => input.finish(), 0);
+    },
+    compositioncancel(view) {
+      view.input.cancel();
       view.decorate();
-    });
-    view.on('keydown', (e) => this.key(e));
-    view.on('keyup', (e) => {
-      if (this.composing) return;
+    },
+    keydown({ input }, e) {
+      input.key(e);
+    },
+    keyup(view, e) {
+      if (view.composing) return;
       if (
         !handledKey &&
         (e.ctrlKey || e.metaKey) &&
@@ -145,59 +183,34 @@ export class Input {
       }
       handledKey = '';
       view.flush();
-    });
-    view.on('beforeinput', (e) => this.#before(e));
-    view.on('input', (e) => {
+    },
+    beforeinput({ input }, e) {
+      input.#before(e);
+    },
+    input(view, e) {
+      const { host, input } = view;
       // TypeScript 5 has only an `Event` here.
       const { data, inputType }: Partial<InputEvent> = e;
-      const isSuppressed = this.#suppress;
+      const isSuppressed = input.#suppress;
       const isEmptied =
         !host.firstChild &&
-        !this.composing &&
+        !input.composing &&
         inputType === 'deleteContentBackward';
       if (isSuppressed || isEmptied) {
-        this.#suppress = false;
-        this.#discard();
-        if (!isSuppressed) this.#put({ kind: 'delete', backward: true });
+        input.#suppress = false;
+        input.#discard();
+        if (!isSuppressed) input.#put({ kind: 'delete', backward: true });
         view.decorate();
       } else {
-        this.drain();
-        this.#correct(data);
+        input.drain();
+        input.#correct(data);
       }
-    });
-    for (const name of ['down', 'move', 'up', 'cancel'] as const) {
-      view.on(`pointer${name}`, (e) => {
-        const isDown = name === 'down';
-        const isUp = name === 'up';
-        const isMove = name === 'move';
-        const isTouch = e.pointerType === 'touch';
-        if (isMove && !e.buttons) return;
-        if (isUp && isTouch) view.touchReleased = true;
-        if (isDown) {
-          view.touchReleased = false;
-          this.finish();
-        }
-        view.flush(isUp);
-        if (!isMove) {
-          if (isDown && !e.shiftKey) view.pressed = null;
-          else delete view.pressed;
-          view.touching = isDown && isTouch;
-        }
-        const taken = e.defaultPrevented;
-        if (view.intent(e, view.hit(e.clientX, e.clientY))) {
-          claim(e);
-          if (!taken && isDown && e.isPrimary && e.buttons && e.isTrusted) {
-            host.setPointerCapture(e.pointerId);
-          }
-        }
-        if (!isMove && !isDown && host.hasPointerCapture(e.pointerId)) {
-          host.releasePointerCapture(e.pointerId);
-        }
-      });
-    }
-    // The button can come up outside of the host.
-    view.listen(win, 'pointerup', () => delete view.pressed);
-  }
+    },
+    pointerdown: pointed,
+    pointermove: pointed,
+    pointerup: pointed,
+    pointercancel: pointed,
+  };
   /** Chromium counts from the text before the composition, so its caret can miss the end. */
   #correct(data: string | null | undefined) {
     const { host } = this.#view;
@@ -227,7 +240,7 @@ export class Input {
     if (isOwnStep) this.boundary();
   }
   #watch() {
-    if (this.#view.signal.aborted) return;
+    if (this.#view.isGone) return;
     this.#observer.observe(this.#view.host, {
       characterData: true,
       childList: true,
@@ -301,10 +314,10 @@ export class Input {
     this.boundary();
   }
   drain() {
-    if (!this.#reading) this.#read(this.#observer.takeRecords());
+    if (!this.reading) this.#read(this.#observer.takeRecords());
   }
   #read(records: readonly MutationRecord[]) {
-    if (!records.length || this.#reading) return;
+    if (!records.length || this.reading) return;
     const { renderer, host } = this.#view;
     let dirty = false;
     const foreign = (n: Node) => this.#view.foreign(n);
@@ -337,8 +350,7 @@ export class Input {
       } else if (renderer.up(target, renderer.portals)) continue;
       dirty = true;
     }
-    if (this.composing || !dirty) return;
-    this.#commit();
+    if (!this.composing && dirty) this.#commit();
   }
   /** Where a range of the drawn document is in the one being edited. What others put inside it stays. */
   #follow(tx: Transaction, at: Span) {
@@ -367,20 +379,27 @@ export class Input {
     const lines = [...this.#touched].sort((a, b) => b.start - a.start);
     if (over) this.cancel();
     this.#touched.clear();
-    this.#reading = true;
+    this.reading = true;
     try {
       const written = (line: Line) => {
+        // The browser mostly writes in one text, and a line can have many.
+        const { hurt } = renderer;
+        const leaf =
+          hurt && hurt === sel?.focusNode && renderer.leaves.get(hurt);
+        const [part, hole] =
+          leaf && leaf.line === line ? [leaf, hurt] : [line, line.hole];
+        const { start } = part;
         // `textOf` reads every space as a plain one, so a no-break space of the document is no difference.
-        const was = line.text.replaceAll('\u00A0', ' ');
-        const now = renderer.textOf(line);
+        const was = part.text.replaceAll('\u00A0', ' ');
+        const now = renderer.textOf(hole);
         if (now === was) return [];
         const caret =
-          sel?.focusNode && line.hole.contains(sel.focusNode)
-            ? renderer.textOf(line, sel.focusNode, sel.focusOffset).length
+          sel?.focusNode && hole.contains(sel.focusNode)
+            ? renderer.textOf(hole, sel.focusNode, sel.focusOffset).length
             : now.length;
         const { a, end, text } = diff(was, now, caret);
-        const from = point(line.start + a, root);
-        const to = point(line.start + end, root, -1);
+        const from = point(start + a, root);
+        const to = point(start + end, root, -1);
         const at = a === end ? span(from) : span(from, to);
         return [{ at, text: text.replaceAll('\uFFFC', '') }];
       };
@@ -401,15 +420,21 @@ export class Input {
       // The end of a composition also draws what waited for it.
       if (!committed) view.decorate();
     } finally {
-      this.#reading = false;
+      this.reading = false;
     }
   }
   key(e: KeyboardEvent) {
     const v = this.#view;
-    const isIme =
-      e.defaultPrevented ||
-      e.isComposing ||
-      (e as { keyCode?: number }).keyCode === 229;
+    // Native dragstart cancels the pointer stream before the browser delivers drop.
+    if (e.key === 'Escape') v.transfers.release();
+    // A key that only changes others does nothing by itself.
+    if (/^(Alt|Control|Meta|Shift)$/.test(e.key)) return;
+    if (e.defaultPrevented) {
+      // A command took it before, so neither the key nor its release asks for anything.
+      handledKey = e.key;
+      return;
+    }
+    const isIme = e.isComposing || (e as { keyCode?: number }).keyCode === 229;
     if (!isIme) this.settle();
     if (isIme || this.composing) {
       v.intent(e);

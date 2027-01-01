@@ -221,13 +221,10 @@ export function resolveSpatialDrop(
   };
 }
 
-function inside(source: Block, target: Block) {
-  return (
-    source.root === target.root &&
-    source.at <= target.at &&
-    target.end <= source.end
-  );
-}
+const inside = (source: Block, target: Block) =>
+  source.root === target.root &&
+  source.at <= target.at &&
+  target.end <= source.end;
 
 function viewportRows(rows: HTMLCollection, top: number) {
   let lo = 0;
@@ -271,9 +268,12 @@ export function snapshotSpatialBlocks(
     owner?: NodeKey
   ) {
     const rows = parent.children;
-    const count = rows.length;
     const result: Entry[] = [];
-    for (let i = horizontal ? 0 : viewportRows(rows, start); i < count; i++) {
+    for (
+      let i = horizontal ? 0 : viewportRows(rows, start);
+      i < rows.length;
+      i++
+    ) {
       const el = rows[i];
       const own = mounted?.closest(el);
       if (owner && own?.[0] === owner) {
@@ -282,11 +282,8 @@ export function snapshotSpatialBlocks(
       }
       const box = el.getBoundingClientRect();
       const { top, bottom, left, right } = box;
-      if (!horizontal && top > end && bottom > top && right > left) break;
-      if (el.hasAttribute('data-editor-chunk')) {
-        if (bottom >= start) result.push(...collect(el));
-        continue;
-      }
+      const visible = bottom > top && right > left;
+      if (!horizontal && top > end && visible) break;
       if (!own || own[1] !== el) continue;
       const [key] = own;
       if (excluded.has(key)) held.push(box);
@@ -316,7 +313,7 @@ export function snapshotSpatialBlocks(
         cell.children = collect(el, false, horizontal ? key : columnKey, key);
         if (held.length > from && !cell.children.length) held.push(box);
       }
-      if (bottom > top && right > left) result.push(cell);
+      if (visible) result.push(cell);
     }
     return result;
   }

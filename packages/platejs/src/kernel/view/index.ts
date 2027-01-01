@@ -18,4 +18,4 @@ export type {
   VirtualRows,
 } from './types';
 export { virtual } from './virtual';
-export { mount } from './mount';
+export { keyShownBy, mount } from './mount';

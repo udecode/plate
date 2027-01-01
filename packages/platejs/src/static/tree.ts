@@ -7,9 +7,11 @@ import {
   type NodeJSON,
   type NodeKey,
   nodeWrapperFacet,
+  type NodeWrapperProps,
   renderStaticFacet,
   span,
 } from '../core';
+import { recall } from '../core/recall';
 import {
   defaultElementSpec,
   INLINE_CONTENT_TAGS,
@@ -207,35 +209,29 @@ export function buildStaticTree(opts: {
   ];
   const scopedEditors = new Map<string, Editor>([[rootName, rootEditorSource]]);
   const nodeKeysByRoot = new Map<string, Map<NodeJSON, NodeKey>>();
-  const getNodeKeys = (name: string, reader: Editor) => {
-    let map = nodeKeysByRoot.get(name);
-    if (map) return map;
-    map = new Map<NodeJSON, NodeKey>();
-    const rootNodes =
-      name === rootName ? nodes : readDocRootNodes(docForRead, name);
-    const flatEls: ElementNode[] = [];
-    const collectEls = (list: readonly Descendant[]) => {
-      for (const item of list) {
-        if (!isElementNode(item)) continue;
-        flatEls.push(item);
-        collectEls(item.children);
+  const getNodeKeys = (name: string, reader: Editor) =>
+    recall(nodeKeysByRoot, name, () => {
+      const map = new Map<NodeJSON, NodeKey>();
+      const elementsIn = (list: readonly Descendant[]): ElementNode[] =>
+        list.flatMap((item) =>
+          isElementNode(item) ? [item, ...elementsIn(item.children)] : []
+        );
+      const flatEls = elementsIn(
+        name === rootName ? nodes : readDocRootNodes(docForRead, name)
+      );
+      const docRoot = name === 'main' ? undefined : name;
+      const size = reader.doc.size(docRoot);
+      let idx = 0;
+      if (size > 0) {
+        for (const [k, , n] of reader.doc.nodes(span(0, size, docRoot))) {
+          if (!isElementNode(n)) continue;
+          const target = flatEls[idx];
+          idx += 1;
+          if (target) map.set(target, k);
+        }
       }
-    };
-    collectEls(rootNodes);
-    const docRoot = name === 'main' ? undefined : name;
-    const size = reader.doc.size(docRoot);
-    let idx = 0;
-    if (size > 0) {
-      for (const [k, , n] of reader.doc.nodes(span(0, size, docRoot))) {
-        if (!isElementNode(n)) continue;
-        const target = flatEls[idx];
-        idx += 1;
-        if (target) map.set(target, k);
-      }
-    }
-    nodeKeysByRoot.set(name, map);
-    return map;
-  };
+      return map;
+    });
   const wrappers = effectiveKit?.plugins.getFacet(nodeWrapperFacet) ?? [];
   const wrapStaticElement = (
     rendered: StaticReactNode,
@@ -251,21 +247,15 @@ export function buildStaticTree(opts: {
     let out: StaticReactNode = rendered;
     for (const entry of wrappers) {
       if (entry.targets && !entry.targets.includes(el.type)) continue;
-      const Wrapper = entry.wrap({
-        attributes: elementAttrs,
-        children: out,
-        editor: activeReader,
-        element: el,
-        nodeKey,
-      });
-      if (!Wrapper) continue;
-      const wrapProps: Record<string, unknown> = {
+      const wrapProps: NodeWrapperProps & Record<string, unknown> = {
         attributes: elementAttrs,
         children: out,
         editor: activeReader,
         element: el,
         nodeKey,
       };
+      const Wrapper = entry.wrap(wrapProps);
+      if (!Wrapper) continue;
       out = isSerializeMode
         ? (invokeStaticComponent(Wrapper, wrapProps) as StaticReactNode)
         : createStaticElement(
@@ -285,17 +275,14 @@ export function buildStaticTree(opts: {
       ? collectNoteTargets(nodes, rootName, docForRead)
       : undefined;
 
-  const getReader = (r: string) => {
-    const cached = scopedEditors.get(r);
-    if (cached) return cached;
-    const next = createStaticReadEditor(
-      { ...docForRead, children: readDocRootNodes(docForRead, r) },
-      effectiveKit,
-      r
+  const getReader = (r: string) =>
+    recall(scopedEditors, r, () =>
+      createStaticReadEditor(
+        { ...docForRead, children: readDocRootNodes(docForRead, r) },
+        effectiveKit,
+        r
+      )
     );
-    scopedEditors.set(r, next);
-    return next;
-  };
   const getDecor = (name: string, reader: Editor) => {
     if (!decorators.has(name)) {
       decorators.set(

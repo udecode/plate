@@ -5,6 +5,7 @@ import {
   type EditorState,
   type Transaction,
 } from '../core';
+import { recall } from '../core/recall';
 import { createSignal } from '../core/signal';
 
 /** Named editor UI or tool surface where commands and submenus can appear. */
@@ -253,10 +254,8 @@ function preview(editor: Editor) {
     const view = typeof value === 'function' ? value(editor) : value;
     const mode = typeof view === 'string' ? view : view?.mode;
     return (
-      mode === 'preview' ||
-      mode === 'accepted' ||
-      mode === 'original' ||
-      mode === 'active'
+      typeof mode === 'string' &&
+      /^(preview|accepted|original|active)$/.test(mode)
     );
   });
 }
@@ -322,8 +321,7 @@ export function createCommandRegistry(): CommandRegistryApi {
     if ('surfaces' in def) expressions.push(def.precondition, def.toggled);
     const cleanup: Array<() => void> = [];
     function index<K, V>(map: Map<K, Set<V>>, bucketKey: K, value: V) {
-      let bucket = map.get(bucketKey);
-      if (!bucket) map.set(bucketKey, (bucket = new Set()));
+      const bucket = recall(map, bucketKey, () => new Set());
       bucket.add(value);
       cleanup.push(() => {
         bucket.delete(value);
@@ -371,16 +369,13 @@ export function createCommandRegistry(): CommandRegistryApi {
   }
   function listing(editor: Editor) {
     const { state, plugins, readOnly } = editor;
-    let revision = revisions.get(editor);
-    if (!revision) {
+    const { value: version } = recall(revisions, editor, () => {
       const current = { value: 0 };
       editor.onConfigure(() => {
         current.value += 1;
       });
-      revisions.set(editor, current);
-      revision = current;
-    }
-    const version = revision.value;
+      return current;
+    });
     const last = cache.get(editor);
     if (
       last &&

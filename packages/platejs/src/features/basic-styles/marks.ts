@@ -119,24 +119,22 @@ export const scriptValue = (editor: Editor): 'sub' | 'sup' | undefined => {
   return undefined;
 };
 
-/** Clears subscript and superscript marks on `target`. */
-export const scriptClear = (target: Editor | Transaction): boolean =>
+const setScript = (target: Editor | Transaction, script?: string): boolean =>
   applySelectionMarks(target, {
-    script: undefined,
+    script,
     subscript: undefined,
     superscript: undefined,
   });
+
+/** Clears subscript and superscript marks on `target`. */
+export const scriptClear = (target: Editor | Transaction): boolean =>
+  setScript(target, undefined);
 
 /** Sets subscript or superscript mark value on `target`. */
 export const scriptSet = (
   target: Editor | Transaction,
   value?: 'sub' | 'sup' | (string & {})
-): boolean =>
-  applySelectionMarks(target, {
-    script: value,
-    subscript: undefined,
-    superscript: undefined,
-  });
+): boolean => setScript(target, value);
 
 /** Toggles `'sub'` or `'sup'` script formatting on `target`. */
 export const scriptToggle = (
@@ -145,15 +143,8 @@ export const scriptToggle = (
 ): boolean => {
   if (value !== 'sub' && value !== 'sup') return false;
   const editor = resolveEditorFromTarget(target);
-  const cur = readSelectionMarkValue(editor, 'script');
-  const legacyKey = value === 'sub' ? 'subscript' : 'superscript';
-  const active =
-    cur === value || Boolean(readSelectionMarkValue(editor, legacyKey));
-  return applySelectionMarks(target, {
-    script: active ? undefined : value,
-    subscript: undefined,
-    superscript: undefined,
-  });
+  const active = scriptIsActive(editor, value);
+  return setScript(target, active ? undefined : value);
 };
 
 const defineStyleMarkPlugin = <const TKey extends string>(
@@ -170,6 +161,7 @@ const defineStyleMarkPlugin = <const TKey extends string>(
             : typeof v === 'string' && isSafeStyleValue(v),
       }),
       provide(domLeafSpecFacet, {
+        reads: [],
         renderer: (raw) => {
           const cssVal = format
             ? format(raw)
@@ -219,6 +211,7 @@ export const KbdPlugin =
       markSchema('kbd'),
       inputRuleVeto({ mark: 'kbd' }),
       provide(domLeafSpecFacet, {
+        reads: [],
         renderer: (value) => (value ? draw({ tag: 'kbd' }) : null),
         type: 'kbd',
       }),
@@ -239,6 +232,7 @@ export const ScriptPlugin =
     build: ({ options }) => [
       markSchema('script', { kind: 'enum', values: ['sub', 'sup'] }),
       provide(domLeafSpecFacet, {
+        reads: [],
         renderer: (value) =>
           value === 'sub'
             ? draw({ tag: 'sub' })
@@ -248,10 +242,12 @@ export const ScriptPlugin =
         type: 'script',
       }),
       provide(domLeafSpecFacet, {
+        reads: [],
         renderer: (value) => (value ? draw({ tag: 'sub' }) : null),
         type: 'subscript',
       }),
       provide(domLeafSpecFacet, {
+        reads: [],
         renderer: (value) => (value ? draw({ tag: 'sup' }) : null),
         type: 'superscript',
       }),

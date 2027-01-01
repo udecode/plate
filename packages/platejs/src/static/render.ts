@@ -113,14 +113,17 @@ function renderHeadlessLeaf(
   let inner = decorated
     ? renderStaticElementToHtml(decorated)
     : escapeHtmlText(raw);
-  if (isPlainTextLeaf(leaf) && !leafDrawMap?.size) {
-    if (!includeEditorAttrs) return inner;
+  const named = (html: string, extra = '') => {
+    if (!includeEditorAttrs) return html;
     const key = opts.resolveKey?.(leaf);
     const kAttr =
       key != null
         ? ` data-editor-node-key="${escapeHtmlAttr(String(key))}"`
         : '';
-    return `<span data-editor-node="text"${kAttr}${raw ? ' data-editor-string="true"' : ''}>${inner}</span>`;
+    return `<span data-editor-node="text"${kAttr}${extra}>${html}</span>`;
+  };
+  if (isPlainTextLeaf(leaf) && !leafDrawMap?.size) {
+    return named(inner, raw && ' data-editor-string="true"');
   }
   let style: Record<string, string | number | undefined> | undefined;
   for (const k of ['color', 'backgroundColor'] as const) {
@@ -141,23 +144,17 @@ function renderHeadlessLeaf(
       }
     }
   }
-  for (let i = LEAF_MARK_TAGS.length - 1; i >= 0; i -= 1) {
-    const [k, tag] = LEAF_MARK_TAGS[i];
-    if (leaf[k] != null && leaf[k] !== false && !seen.has(tag)) {
-      seen.add(tag);
-      tags.unshift({ attrs: '', tag });
-    }
-  }
-  if (leaf.kbd && !seen.has('kbd')) {
-    seen.add('kbd');
-    tags.unshift({ attrs: '', tag: 'kbd' });
-  }
-  if (
-    (leaf.script === 'sub' || leaf.script === 'sup') &&
-    !seen.has(leaf.script)
-  ) {
-    seen.add(leaf.script);
-    tags.unshift({ attrs: '', tag: leaf.script });
+  const { script } = leaf;
+  for (const tag of [
+    ...LEAF_MARK_TAGS.map(
+      ([k, each]) => leaf[k] != null && leaf[k] !== false && each
+    ).reverse(),
+    leaf.kbd && 'kbd',
+    (script === 'sub' || script === 'sup') && script,
+  ]) {
+    if (!isString(tag) || seen.has(tag)) continue;
+    seen.add(tag);
+    tags.unshift({ attrs: '', tag });
   }
   if (includeEditorAttrs && raw) {
     inner = `<span data-editor-string="true">${inner}</span>`;
@@ -173,11 +170,7 @@ function renderHeadlessLeaf(
       includeEditorAttrs ? { 'data-editor-leaf': 'true' } : undefined
     )}>${inner}</span>`;
   }
-  if (!includeEditorAttrs) return inner;
-  const key = opts.resolveKey?.(leaf);
-  const kAttr =
-    key != null ? ` data-editor-node-key="${escapeHtmlAttr(String(key))}"` : '';
-  return `<span data-editor-node="text"${kAttr}>${inner}</span>`;
+  return named(inner);
 }
 
 const renderHeadlessNodes = (

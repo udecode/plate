@@ -4,14 +4,14 @@ import {
   isElementNode,
   isTextNode,
   type NodeJSON,
-  type NodeKey,
   rangeOf,
   type Receipt,
   selectionOf,
   valueOf,
 } from '../core';
 import { selectionRoot } from '../core/tree-selection';
-import { getActiveElement, type Mounted, mountedOf } from '../dom';
+import { getActiveElement } from '../dom';
+import { nodeKeyOf } from '../dom/node-key';
 import type { TestRange } from './hyperscript-core';
 
 /** Canonical identifiers for the 8 synchronous in-engine editor physics checks. */
@@ -365,7 +365,6 @@ function collectBlockDomText(node: Element, editable: HTMLElement): string {
 function collectTopLevelBlockElements(
   container: Element,
   editable: HTMLElement,
-  mounted: Mounted | null,
   out: HTMLElement[]
 ): void {
   for (
@@ -379,20 +378,11 @@ function collectTopLevelBlockElements(
     if (child.getAttribute('aria-hidden') === 'true') {
       continue;
     }
-    if (child instanceof HTMLElement) {
-      if (child.hasAttribute('data-editor-node-key')) {
-        out.push(child);
-        continue;
-      }
-      if (mounted) {
-        const hit = mounted.closest(child);
-        if (hit && hit[1] === child) {
-          out.push(child);
-          continue;
-        }
-      }
+    if (child instanceof HTMLElement && nodeKeyOf(child)) {
+      out.push(child);
+      continue;
     }
-    collectTopLevelBlockElements(child, editable, mounted, out);
+    collectTopLevelBlockElements(child, editable, out);
   }
 }
 
@@ -426,15 +416,8 @@ function readDomBlocks(
   const blocks = rootBlocks(editor, root);
   const totalModelBlocks = blocks.length;
 
-  const mounted = mountedOf(editor, {
-    root: root === 'main' ? undefined : root,
-  });
-
   const resolveIndex = (el: HTMLElement, domPos: number): number => {
-    const key =
-      (el.getAttribute('data-editor-node-key') as NodeKey | null) ??
-      mounted?.closest(el)?.[0] ??
-      null;
+    const key = nodeKeyOf(el);
     if (key) {
       const hit = doc.node(key);
       const located = hit ? doc.path(hit.at) : null;
@@ -444,7 +427,7 @@ function readDomBlocks(
   };
 
   const elements: HTMLElement[] = [];
-  collectTopLevelBlockElements(editable, editable, mounted, elements);
+  collectTopLevelBlockElements(editable, editable, elements);
   const domBlockCount = elements.length;
   let inspected: Array<{ readonly el: HTMLElement; readonly index: number }>;
 

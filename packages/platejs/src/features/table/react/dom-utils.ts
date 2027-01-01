@@ -24,6 +24,7 @@ import {
 } from '../../../core';
 import { sameJson } from '../../../core/json';
 import { type Mounted, mountsOf } from '../../../dom';
+import { nodeKeyOf } from '../../../dom/node-key';
 import { resolveTableBlock } from '../queries';
 import { readStoredTableWidths } from '../table-map';
 
@@ -39,9 +40,7 @@ export type TableDom = Readonly<{
 /** The cell that a pointer is in. */
 export const cellKeyOf = (target: EventTarget | null) =>
   (target instanceof Element &&
-    (target
-      .closest(':is(td, th)[data-editor-node-key]')
-      ?.getAttribute('data-editor-node-key') as NodeKey | null)) ||
+    nodeKeyOf(target.closest(':is(td, th)[data-editor-node]'))) ||
   null;
 
 type Mark = Readonly<Record<'before' | 'change' | 'key' | 'kind', unknown>>;
@@ -210,9 +209,7 @@ export function tableDomOf(
     '[data-table-wrapper="true"]'
   );
   const tableEl = wrapperEl?.querySelector<HTMLTableElement>(':scope > table');
-  const key = wrapperEl
-    ?.closest('[data-editor-node-key]')
-    ?.getAttribute('data-editor-node-key') as NodeKey | null | undefined;
+  const key = nodeKeyOf(wrapperEl?.closest('[data-editor-node="element"]'));
   return wrapperEl && tableEl && key ? { key, tableEl, wrapperEl } : null;
 }
 

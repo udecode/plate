@@ -536,6 +536,35 @@ export interface Batch {
   mark(edits: ReadonlyArray<readonly [edit: Mark, inverse: Mark]>): void;
 }
 export const batches = new WeakMap<Transaction, Batch>();
+/** The first number for which a test fails, up to `end`. The test holds for all numbers before it and for none after it. */
+export function firstNot(end: number, test: (at: number) => boolean): number {
+  let low = 0;
+  let high = end;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (test(mid)) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+/** What is known for a key, or else what `make` finds, which stays known. */
+export function recall<K, V>(
+  known: Readonly<{
+    get: (key: K) => V | undefined;
+    set: (key: K, value: V) => unknown;
+  }>,
+  key: K,
+  make: () => NoInfer<V>
+): V {
+  const was = known.get(key);
+  if (was !== undefined) return was;
+  const now = make();
+  known.set(key, now);
+  return now;
+}
+/** Whether a place is between the two halves of one character. */
+export const isMidSurrogatePair = (text: string, offset: number): boolean =>
+  offset > 0 && (text.codePointAt(offset - 1) ?? 0) > 0xff_ff;
 const LAZY = Symbol('c');
 export const markLazyChildren = (
   fn: () => readonly unknown[]

@@ -1,3 +1,4 @@
+import { recall } from '../../model/types';
 import { must } from './loom-helpers';
 import { typeBit } from './tree';
 
@@ -6,21 +7,34 @@ export interface ContentMatch {
   readonly next: ReadonlyMap<string, ContentMatch>;
   readonly loop: bigint;
 }
-type Expr =
-  | { readonly kind: 'name'; readonly types: readonly string[] }
-  | { readonly kind: 'sequence'; readonly parts: readonly Expr[] }
-  | { readonly kind: 'choice'; readonly parts: readonly Expr[] }
-  | {
-      readonly kind: 'repeat';
-      readonly part: Expr;
-      readonly min: number;
-      readonly max: number;
-    };
+/** `edges[state]` holds typed edges, and `null` marks an edge that takes no child. */
+interface Edge {
+  readonly type: string | null;
+  readonly to: number;
+}
+/** Adds the states of a part after a state, and returns the last one of them. */
+type Part = (from: number) => number;
 const MAX_STATES = 2000;
+/** Reads an expression into a Thompson construction. */
 function parse(
   source: string,
   resolve: (name: string) => readonly string[]
-): Expr {
+): Edge[][] {
+  const edges: Edge[][] = [[]];
+  const state = (): number => {
+    if (edges.length > MAX_STATES) {
+      throw new RangeError('Content expression is too large');
+    }
+    return edges.push([]) - 1;
+  };
+  const link = (
+    from: number,
+    to = state(),
+    type: string | null = null
+  ): number => {
+    must(edges[from]).push({ type, to });
+    return to;
+  };
   const tokens = source.match(/\w+|\S/g) ?? [];
   let at = 0;
   const fail = (why: string): never => {
@@ -38,20 +52,25 @@ function parse(
       ? Number(token)
       : fail(`Unexpected "${token}"`);
   };
-  const choice = (): Expr => {
+  const choice = (): Part => {
     const parts = [sequence()];
     while (eat('|')) parts.push(sequence());
-    return parts.length === 1 ? must(parts[0]) : { kind: 'choice', parts };
+    if (parts.length === 1) return must(parts[0]);
+    return (from) => {
+      const to = state();
+      for (const part of parts) link(part(link(from)), to);
+      return to;
+    };
   };
-  const sequence = (): Expr => {
-    const parts: Expr[] = [];
+  const sequence = (): Part => {
+    const parts: Part[] = [];
     while (at < tokens.length && tokens[at] !== ')' && tokens[at] !== '|') {
       parts.push(repeated());
     }
     if (!parts.length) fail('Empty branch');
-    return { kind: 'sequence', parts };
+    return (from) => parts.reduce((last, part) => part(last), from);
   };
-  const repeated = (): Expr => {
+  const repeated = (): Part => {
     let part = single();
     for (;;) {
       let min = 0;
@@ -64,10 +83,21 @@ function parse(
         if (eat(',')) max = tokens[at] === '}' ? Infinity : count();
         if (!eat('}') || max < min) fail('Bad repeat');
       } else if (!eat('*')) return part;
-      part = { kind: 'repeat', part, min, max };
+      const once = part;
+      part = (from) => {
+        let last = from;
+        for (let i = 0; i < min; i += 1) last = once(last);
+        const end = link(last);
+        if (max === Infinity) {
+          link(once(end), end);
+          return link(end);
+        }
+        for (let i = min; i < max; i += 1) link((last = once(last)), end);
+        return end;
+      };
     }
   };
-  const single = (): Expr => {
+  const single = (): Part => {
     if (eat('(')) {
       const inner = choice();
       if (!eat(')')) fail('Missing )');
@@ -77,71 +107,24 @@ function parse(
     at += 1;
     if (!name || !/^\w+$/.test(name)) return fail(`Unexpected "${name}"`);
     const types = resolve(name);
-    return types.length
-      ? { kind: 'name', types }
-      : fail(`Unknown type or group "${name}"`);
-  };
-  const expr = choice();
-  return at < tokens.length ? fail(`Unexpected "${tokens[at]}"`) : expr;
-}
-type State = { -readonly [K in keyof ContentMatch]: ContentMatch[K] };
-/** Thompson construction. `edges[state]` holds typed edges, and `null` marks an epsilon edge. */
-interface Edge {
-  readonly type: string | null;
-  readonly to: number;
-}
-function toNfa(expr: Expr): Edge[][] {
-  const edges: Edge[][] = [[]];
-  const state = (): number => {
-    if (edges.length > MAX_STATES) {
-      throw new RangeError('Content expression is too large');
-    }
-    return edges.push([]) - 1;
-  };
-  const link = (
-    from: number,
-    to: number,
-    type: string | null = null
-  ): number => {
-    must(edges[from]).push({ type, to });
-    return to;
-  };
-  const build = (node: Expr, from: number): number => {
-    if (node.kind === 'name') {
+    if (!types.length) fail(`Unknown type or group "${name}"`);
+    return (from) => {
       const to = state();
-      for (const type of node.types) link(from, to, type);
+      for (const type of types) link(from, to, type);
       return to;
-    }
-    if (node.kind === 'sequence') {
-      return node.parts.reduce((at, part) => build(part, at), from);
-    }
-    if (node.kind === 'choice') {
-      const to = state();
-      for (const part of node.parts) link(build(part, link(from, state())), to);
-      return to;
-    }
-    let at = from;
-    for (let i = 0; i < node.min; i += 1) at = build(node.part, at);
-    if (node.max === Infinity) {
-      const loop = link(at, state());
-      link(build(node.part, loop), loop);
-      return link(loop, state());
-    }
-    const end = state();
-    link(at, end);
-    for (let i = node.min; i < node.max; i += 1) {
-      link((at = build(node.part, at)), end);
-    }
-    return end;
+    };
   };
-  link(build(expr, 0), state());
+  const whole = choice();
+  if (at < tokens.length) fail(`Unexpected "${tokens[at]}"`);
+  link(whole(0));
   return edges;
 }
+type State = { -readonly [K in keyof ContentMatch]: ContentMatch[K] };
 export function compileContent(
   source: string,
   resolve: (name: string) => readonly string[]
 ): ContentMatch {
-  const nfa = source.trim() ? toNfa(parse(source, resolve)) : [[]];
+  const nfa = source.trim() ? parse(source, resolve) : [[]];
   const accept = nfa.length - 1;
   const closure = (states: Iterable<number>): number[] => {
     const seen = new Set(states);
@@ -163,9 +146,7 @@ export function compileContent(
     const targets = new Map<string, Set<number>>();
     for (const from of states) {
       for (const { type, to } of must(nfa[from])) {
-        if (type === null) continue;
-        if (!targets.has(type)) targets.set(type, new Set());
-        must(targets.get(type)).add(to);
+        if (type !== null) recall(targets, type, () => new Set()).add(to);
       }
     }
     for (const [type, to] of targets) next.set(type, explore(closure(to)));

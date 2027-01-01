@@ -1,19 +1,9 @@
 // Reads rows that were never on the page, in a drawing that nobody sees. With their real heights known, no page changes
 // when they come into view.
-import {
-  type DOMPart,
-  drawNode,
-  type EditorState,
-  type NodeKey,
-  span,
-} from '../../core';
+import { type DOMPart, type EditorState, type NodeKey, span } from '../../core';
+import { drawer } from '../../core/draw';
 import type { MountedHost } from '../../core/mounted';
-import {
-  required,
-  type Sketch,
-  type SketchSpec,
-  sketch,
-} from '../../dom/layout';
+import { required, type Sketch, sketch } from '../../dom/layout';
 import type { PagedOptions } from './book';
 import { Ruler, shellOf } from './measure';
 import type { Known } from './rows';
@@ -47,33 +37,27 @@ export class Scout {
   readonly #ruler: Ruler;
   readonly #mounted: MountedHost<HTMLElement>;
   readonly #options: ScoutOptions;
+  /** Plugins can draw another way the next time, so each read asks them again. */
+  #draw: ReturnType<typeof drawer>;
   constructor(mounted: MountedHost<HTMLElement>, options: ScoutOptions) {
     this.#mounted = mounted;
     this.#options = options;
     const { host, editor, root } = mounted;
     this.#box = host.ownerDocument.createElement('div');
+    Object.assign(this.#box, { ariaHidden: 'true', inert: true });
     this.#box.dataset.pageScout = '';
-    this.#box.setAttribute('aria-hidden', 'true');
-    this.#box.inert = true;
     this.#box.style.cssText = `position:absolute;left:0;top:0;width:${options.width}px;height:0;overflow:hidden;visibility:hidden;contain:strict;pointer-events:none`;
     this.#shell = shellOf(host);
     this.#shell.style.cssText += `;width:${options.width}px;display:flow-root`;
     this.#box.append(this.#shell);
     host.after(this.#box);
-    const spec: SketchSpec = (node, key) => {
-      const drawn = drawNode(editor, node);
-      return node.type === undefined
-        ? drawn
-        : {
-            ...drawn,
-            attrs: {
-              'data-editor-node': 'element',
-              'data-editor-node-key': key,
-              ...drawn.attrs,
-            },
-          };
-    };
-    this.#drawing = sketch(this.#shell, root, spec, editor.state);
+    this.#draw = drawer(editor);
+    this.#drawing = sketch(
+      this.#shell,
+      root,
+      (node) => this.#draw(node),
+      editor.state
+    );
     this.#ruler = new Ruler(
       {
         editor,
@@ -92,33 +76,28 @@ export class Scout {
     to: number
   ): Map<NodeKey, Seen | null> {
     const { doc } = state;
-    const { root } = this.#mounted;
+    const { editor, root } = this.#mounted;
     const { css, isHeld, room } = this.#options;
+    this.#draw = drawer(editor);
     const startOf = (i: number) =>
       doc.point([i], 0, root)?.pos ?? doc.size(root);
     // Browsers tell where something is less exactly the farther it is from the screen.
-    const { style } = this.#box;
-    style.top = `${Number.parseFloat(style.top) - this.#box.getBoundingClientRect().top}px`;
+    const { style: boxStyle } = this.#box;
+    boxStyle.top = `${Number.parseFloat(boxStyle.top) - this.#box.getBoundingClientRect().top}px`;
     // The space above the first one needs the one before.
     let first = from - 1;
     while (first > 0 && isHeld(first)) first -= 1;
     first = Math.max(0, first);
     const looks = new Map<NodeKey, readonly DOMPart[]>();
-    for (const [node, { pos }] of doc.nodes(
-      span(startOf(first), startOf(to), root)
-    )) {
+    const firstStart = startOf(first);
+    const range = span(firstStart, startOf(to), root);
+    for (const [node, { pos }] of doc.nodes(range)) {
       const at = doc.path(required(doc.node(node)).at)?.path;
-      const own =
-        at?.length === 1 && pos >= startOf(first) ? css(at[0]) : undefined;
-      if (own) {
-        looks.set(node, [{ kind: 'node', attrs: { style: own } }]);
-      }
+      const style =
+        at?.length === 1 && pos >= firstStart ? css(at[0]) : undefined;
+      if (style) looks.set(node, [{ kind: 'node', attrs: { style } }]);
     }
-    const rows = this.#drawing.draw(
-      state,
-      [span(startOf(first), startOf(to), root)],
-      looks
-    );
+    const rows = this.#drawing.draw(state, [range], looks);
     this.#ruler.begin();
     const seen = new Map<NodeKey, Seen | null>();
     let prior: HTMLElement | null = null;

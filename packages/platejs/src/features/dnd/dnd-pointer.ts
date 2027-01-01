@@ -60,11 +60,18 @@ export const subscribeDropIndicator = (editor: Editor, listener: () => void) =>
     if (current.drag !== prev.drag) listener();
   });
 
-const isVoidBlock = (editor: Editor, key: NodeKey): boolean => {
-  const block = elementOf(editor.state, key);
-  if (!block) return false;
-  const spec = editor.state.schema.nodes[block.node.type];
+const isVoidBlock = (state: Editor['state'], key: NodeKey): boolean => {
+  const block = elementOf(state, key);
+  const spec = block && state.schema.nodes[block.node.type];
   return Boolean(spec?.void && !spec.inline);
+};
+const isForeignControl = (target: EventTarget | null, host: HTMLElement) => {
+  const node = target instanceof Node ? target : null;
+  const el = node instanceof Element ? node : node?.parentElement;
+  return Boolean(
+    el?.closest('[data-block-drag], [data-dnd-gutter-for]') ||
+    (el && el.closest('[data-editor]') !== host)
+  );
 };
 
 const resolveDropEdge = (
@@ -106,26 +113,23 @@ const resolveTopLevelBlockKey = (
 /** Pointer selection and void-block click handling without raw DOM selection writes. */
 export const pointerInputSlots: readonly FacetNode[] = [
   provide(pressFacet, (tx, key) => {
-    const block = elementOf(tx.state, key);
-    if (!block) return false;
-    const spec = tx.state.schema.nodes[block.node.type];
-    if (spec?.void && !spec.inline) {
-      select(tx, { kind: 'node', keys: [key], mode: 'block' });
-      return true;
-    }
-    return false;
+    if (!isVoidBlock(tx.state, key)) return false;
+    select(tx, { kind: 'node', keys: [key], mode: 'block' });
+    return true;
   }),
   domEvents({
     pointerdown: ({ editor, event, mounted }) => {
-      if (event.button !== 0 || editor.readOnly) return false;
+      if (
+        event.button !== 0 ||
+        editor.readOnly ||
+        isForeignControl(event.target, mounted.host)
+      ) {
+        return false;
+      }
       const hit = mounted.closest(event.target);
-      if (!hit) return false;
-      const [key] = hit;
-      if (!isVoidBlock(editor, key)) return false;
+      if (!hit || !isVoidBlock(editor.state, hit[0])) return false;
       editor.update(
-        (tx) => {
-          select(tx, { kind: 'node', keys: [key], mode: 'block' });
-        },
+        (tx) => select(tx, { kind: 'node', keys: [hit[0]], mode: 'block' }),
         { save: false }
       );
       focusEditor(editor, { root: mounted.root });
@@ -139,16 +143,20 @@ export const dndInputSlots: readonly FacetNode[] = [
   ...pointerInputSlots,
   domEvents({
     dragstart: ({ editor, event, mounted }) => {
-      if (editor.readOnly || !event.dataTransfer) return;
+      if (
+        editor.readOnly ||
+        !event.dataTransfer ||
+        isForeignControl(event.target, mounted.host)
+      ) {
+        return;
+      }
       const sel = selectionOf(editor.state);
       let keys: readonly NodeKey[] = [];
       if (sel?.kind === 'node' && sel.keys.length > 0) {
         ({ keys } = sel);
       } else {
         const hit = resolveTopLevelBlockKey(mounted, event.target);
-        if (hit && isVoidBlock(editor, hit[0])) {
-          keys = [hit[0]];
-        }
+        if (hit && isVoidBlock(editor.state, hit[0])) keys = [hit[0]];
       }
       if (keys.length === 0) return;
       if (keys.some((k) => isLocked(editor, k))) {
@@ -175,30 +183,18 @@ export const dndInputSlots: readonly FacetNode[] = [
     dragover: ({ editor, event, mounted }) => {
       if (!activeDrag || editor.readOnly) return false;
       const hit = resolveTopLevelBlockKey(mounted, event.target);
-      if (!hit) {
+      if (!hit || activeDrag.keys.includes(hit[0])) {
         setDropIndicator(editor, null);
         return false;
       }
-      const [targetKey, targetEl] = hit;
-      if (activeDrag.keys.includes(targetKey)) {
-        setDropIndicator(editor, null);
-        return false;
-      }
-      const rect = targetEl.getBoundingClientRect();
-      const edge = resolveDropEdge(targetEl, event.clientX, event.clientY);
+      const [key, targetEl] = hit;
+      const { height, left, top, width } = targetEl.getBoundingClientRect();
       setDropIndicator(editor, {
-        key: targetKey,
-        edge,
-        rect: {
-          top: rect.top,
-          left: rect.left,
-          width: rect.width,
-          height: rect.height,
-        },
+        edge: resolveDropEdge(targetEl, event.clientX, event.clientY),
+        key,
+        rect: { height, left, top, width },
       });
-      if (event.dataTransfer) {
-        event.dataTransfer.dropEffect = 'move';
-      }
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
       return true;
     },
 
@@ -214,40 +210,33 @@ export const dndInputSlots: readonly FacetNode[] = [
       activeDrag = null;
       setDropIndicator(editor, null);
       if (!drag || editor.readOnly) return false;
-
       const hit = indicator
         ? ([indicator.key, null] as const)
         : resolveTopLevelBlockKey(mounted, event.target);
-      if (!hit) return false;
-      const targetKey = hit[0];
-      if (drag.editor !== editor || drag.keys.includes(targetKey)) return false;
-
-      const targetBlock = elementOf(editor.state, targetKey);
-      if (!targetBlock || isLocked(editor, targetKey)) return false;
-
+      if (!hit || drag.editor !== editor || drag.keys.includes(hit[0])) {
+        return false;
+      }
+      const targetBlock = elementOf(editor.state, hit[0]);
+      if (!targetBlock || isLocked(editor, hit[0])) return false;
       const edge: DndDropEdge = indicator?.edge ?? 'bottom';
-      const destPos =
+      const dest = point(
         edge === 'top' || edge === 'left'
           ? targetBlock.at
-          : targetBlock.end + 1;
-      const dest = point(destPos, targetBlock.root);
-
+          : targetBlock.end + 1,
+        targetBlock.root
+      );
       const res = editor.updateResult(
         (tx) => {
           for (const key of drag.keys) {
-            if (tx.state.doc.node(key)) {
-              move(tx, key, dest);
-            }
+            if (tx.state.doc.node(key)) move(tx, key, dest);
           }
           select(tx, { kind: 'node', keys: drag.keys, mode: 'block' });
         },
         { merge: false }
       );
-      if (res.status !== 'refused') {
-        focusEditor(editor, { root: targetBlock.root });
-        return true;
-      }
-      return false;
+      if (res.status === 'refused') return false;
+      focusEditor(editor, { root: targetBlock.root });
+      return true;
     },
 
     dragend: ({ editor }) => {

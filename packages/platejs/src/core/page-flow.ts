@@ -1,6 +1,7 @@
 // What pagination and the features that own blocks tell each other. Neither of them loads the other one for it.
 import type { Editor } from './editor';
 import { defineFacet, facet, type FacetNode, provide } from './facet';
+import { recall } from './recall';
 import { createStateStore, type StateStore } from './stores';
 import type { NodeJSON } from './types';
 
@@ -59,11 +60,8 @@ interface Ordinals {
 /** A store for each owner, made when something asks for it. */
 export const storePerOwner = <T extends object>(initial: T) => {
   const stores = new WeakMap<object, StateStore<T>>();
-  return (owner: object): StateStore<T> => {
-    let store = stores.get(owner);
-    if (!store) stores.set(owner, (store = createStateStore(initial)));
-    return store;
-  };
+  return (owner: object): StateStore<T> =>
+    recall(stores, owner, () => createStateStore(initial));
 };
 const storeOf =
   /*#__PURE__*/

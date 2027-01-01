@@ -121,7 +121,9 @@ const ORDER: readonly Precedence[] = [
   'low',
   'lowest',
 ];
-const isPlainObject = (value: unknown): value is Record<string, unknown> => {
+export const isPlainObject = (
+  value: unknown
+): value is Record<string, unknown> => {
   if (typeof value !== 'object' || value === null) return false;
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
@@ -167,6 +169,7 @@ const isData = (value: unknown): value is object =>
     !('$$typeof' in value) &&
     !propertiesOf(value).some(([, own]) => typeof own.value === 'function'));
 
+/** `seen` holds the pairs that are being compared, since options can hold themselves. */
 const sameValue = (
   a: unknown,
   b: unknown,
@@ -174,23 +177,22 @@ const sameValue = (
 ): boolean => {
   if (Object.is(a, b)) return true;
   if (
-    Array.isArray(a)
-      ? !Array.isArray(b)
-      : !(isPlainObject(a) && isPlainObject(b))
+    !(Array.isArray(a) && Array.isArray(b)) &&
+    !(isPlainObject(a) && isPlainObject(b))
   ) {
     return false;
   }
-  const one = a as Record<PropertyKey, unknown>;
-  const other = b as Record<PropertyKey, unknown>;
-  const names = Reflect.ownKeys(one);
-  const pairs = seen.get(one) ?? new WeakSet();
-  if (pairs.has(other)) return true;
-  seen.set(one, pairs.add(other));
+  const pairs = recall(seen, a, () => new WeakSet());
+  if (pairs.has(b)) return true;
+  pairs.add(b);
+  // The length of an array is one of its names.
+  const names = Reflect.ownKeys(a);
   return (
-    names.length === Reflect.ownKeys(other).length &&
+    names.length === Reflect.ownKeys(b).length &&
     names.every(
       (name) =>
-        Object.hasOwn(other, name) && sameValue(one[name], other[name], seen)
+        Object.hasOwn(b, name) &&
+        sameValue(Reflect.get(a, name), Reflect.get(b, name), seen)
     )
   );
 };
@@ -208,29 +210,28 @@ const extendsPlugin = (child: PluginHandle, ancestor: PluginHandle): boolean =>
     return target === ancestor || extendsPlugin(target, ancestor);
   });
 
-const flat = (input: readonly Plugin[]): readonly PluginNode[] =>
-  input.flatMap((item) => (isList(item) ? flat(item) : [item]));
-/**
- * The last compilation that ended with a plugin. Callers build a new list for each editor around the same plugins, so
- * the list itself names nothing.
- */
-const compilations = new WeakMap<PluginNode, CompiledPlugins>();
+const compilations =
+  /*#__PURE__*/
+  new WeakMap<PluginNode, readonly CompiledPlugins[]>();
+const KEPT = 8;
 /**
  * Puts plugins in order and reads what they provide. Lists of the same plugins with the same options share one result,
  * so `build` keeps no state: what belongs to one editor goes into a store or a `WeakMap` by editor.
  */
 export function compilePlugins(plugins: readonly Plugin[]): CompiledPlugins {
-  const input = flat(plugins);
+  const input = (plugins as readonly unknown[]).flat(
+    Infinity
+  ) as readonly PluginNode[];
   const last = input.at(-1);
-  const known = last && compilations.get(last);
-  if (
-    known?.input.length === input.length &&
-    input.every((item, i) => item === known.input[i])
-  ) {
-    return known;
-  }
+  const kept = (last && compilations.get(last)) ?? [];
+  const known = kept.find(
+    (one) =>
+      one.input.length === input.length &&
+      input.every((item, i) => item === one.input[i])
+  );
+  if (known) return known;
   const compiled = compile(input);
-  if (last) compilations.set(last, compiled);
+  if (last) compilations.set(last, [compiled, ...kept.slice(0, KEPT - 1)]);
   return compiled;
 }
 function compile(input: readonly PluginNode[]): CompiledPlugins {
@@ -242,6 +243,8 @@ function compile(input: readonly PluginNode[]): CompiledPlugins {
     const options = new Map<string, Options>();
     const facets = new Map<unknown, FacetNode[]>();
     const keys = new Set<string>();
+    /** What this walk took for the options of a plugin each time that it asked for them. */
+    const taken: Array<readonly [key: string, options: Options]> = [];
     /** Writes down the options of a plugin as they are so far, and returns the ones that it is built with. */
     const settle = (key: string, own?: object): Options => {
       const merged: Options = Object.freeze({
@@ -250,7 +253,9 @@ function compile(input: readonly PluginNode[]): CompiledPlugins {
         ...explicit.get(key),
       });
       options.set(key, merged);
-      return settled.get(key) ?? merged;
+      const now = settled.get(key) ?? merged;
+      taken.push([key, now]);
+      return now;
     };
     const visit = (item: Plugin): void => {
       if (isList(item)) {
@@ -264,7 +269,7 @@ function compile(input: readonly PluginNode[]): CompiledPlugins {
         return;
       }
       const isConfigured = item.kind === 'configured';
-      const plugin = (isConfigured ? item.plugin : item) as PluginHandle;
+      const plugin = unwrapPlugin(item);
       const { key } = plugin;
       const family = recall(plugins, key, () => new Set());
       for (const known of family) {
@@ -297,13 +302,13 @@ function compile(input: readonly PluginNode[]): CompiledPlugins {
       plugin.build({ options: now }).forEach(visit);
     };
     input.forEach(visit);
-    return { plugins, options, facets, keys };
+    return { plugins, options, facets, keys, taken };
   };
 
   let settled: ReadonlyMap<string, Options> = new Map();
   let pass = walk(settled);
   const isSettled = () =>
-    [...pass.options].every(([key, now]) => isSame(settled.get(key), now));
+    pass.taken.every(([key, was]) => isSame(was, pass.options.get(key) ?? {}));
   for (let count = 0; !isSettled(); count += 1) {
     if (count > pass.options.size + 1) {
       throw new Error('Plugins keep changing the options of each other');
@@ -328,15 +333,13 @@ function compile(input: readonly PluginNode[]): CompiledPlugins {
     input,
     keys,
     options,
-    getFacet: <In, Out>(token: Facet<In, Out>) => {
-      if (!values.has(token)) {
+    getFacet: <In, Out>(token: Facet<In, Out>) =>
+      recall(values, token, () => {
         const list = ORDER.flatMap((name) =>
           (facets.get(token) ?? []).filter((node) => node.precedence === name)
         ).map(({ value }) => value as In);
-        values.set(token, token.combine([...new Set(list)], compiled));
-      }
-      return values.get(token) as Out;
-    },
+        return token.combine([...new Set(list)], compiled);
+      }) as Out,
   };
   return compiled;
 }

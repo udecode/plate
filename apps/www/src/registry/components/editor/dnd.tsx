@@ -47,7 +47,13 @@ import {
   useDndDropIndicator,
   useExternalDropHandler,
 } from 'platejs/dnd/react';
-import { blurEditor, focusEditor, mountedOf, type Mounted } from 'platejs/dom';
+import {
+  blurEditor,
+  focusEditor,
+  mountedOf,
+  mountsOf,
+  type Mounted,
+} from 'platejs/dom';
 import { LockPlugin, isLocked, isOwnLocked } from 'platejs/lock';
 import {
   type Editor,
@@ -134,10 +140,15 @@ export function setExternalDragGhost(
 export function startBlockDrag(
   editor: Editor,
   event: React.DragEvent,
-  element: ElementNode
+  element: ElementNode,
+  knownKey?: NodeKey
 ) {
   if (!event.dataTransfer) return;
-  const key = mountedOf(editor)?.closest(event.currentTarget)?.[0];
+  const handle = event.currentTarget as HTMLElement;
+  const host = handle.closest('[data-editor]');
+  // Another view of the editor can have the focus, and it does not show this handle.
+  const own = [...mountsOf(editor)].find((view) => view.host === host);
+  const key = knownKey ?? own?.closest(handle)?.[0];
   startNativeBlockDrag(editor, event as React.DragEvent<HTMLElement>, element, {
     key,
   });
@@ -489,7 +500,7 @@ function Gutter(props: {
           onDragStart={(event) => {
             active(false);
             onClose();
-            startBlockDrag(editor, event, block.node);
+            startBlockDrag(editor, event, block.node, nodeKey);
           }}
         >
           {locked ? (
@@ -913,11 +924,7 @@ const dndUiPlugin = definePlugin({
   key: 'dnd-ui',
   build: () => [
     provide(lifecycleFacet, { mount: ensureBlockIds }),
-    inject((node) =>
-      node.type === 'callout'
-        ? { attrs: { 'data-node-type': 'callout' } }
-        : null
-    ),
+    inject(() => ({ attrs: { 'data-node-type': 'callout' } }), ['callout'], []),
     keymap(DndPlugin.key, {
       copyBlockLink: {
         keys: [BLOCK_LINK_KEYS.apple, BLOCK_LINK_KEYS.other],

@@ -134,7 +134,7 @@ export function authoring<A extends Author>(
   };
 }
 export class Author {
-  readonly fold: Fold;
+  declare readonly fold: Fold;
   #op: Op;
   /** The acts of the operation. The list only grows, so the work of an act does not depend on those before it. */
   #acts: Act[] = [];
@@ -142,7 +142,7 @@ export class Author {
   /** New ids of this operation start with this, so they cannot meet an old one. */
   readonly #prefix: string;
   readonly #core: Core;
-  repairs: boolean;
+  declare repairs: boolean;
   constructor(
     core: Core,
     id: string,

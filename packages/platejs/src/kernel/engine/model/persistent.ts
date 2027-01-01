@@ -3,7 +3,7 @@ import { Sorted } from './sorted';
 
 export class Rows<T> {
   readonly #all: T[];
-  readonly length: number;
+  declare readonly length: number;
   private constructor(all: T[], length: number) {
     this.#all = all;
     this.length = length;

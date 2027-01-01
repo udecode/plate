@@ -1,18 +1,25 @@
 import type { DocumentSession } from '../../model/types';
-import { canonicalStringify, refuse } from './canonical';
+import { refuse, sameJson } from './canonical';
 import { type DocumentJSON as Seed, toJSON } from './doc';
 import type { Op } from './op';
 import { getInternalSession, isOwn, saveHeader } from './session';
+import type { Trace } from './trace';
 
 export type Retained = ReturnType<typeof saveHeader> & {
   local?: { doc: Seed; ops: readonly Op[] };
+  /** How a history switches edits that the log has forgotten, by their names. */
+  traces?: Record<string, readonly Trace[]>;
 };
 
-export function retained(session: DocumentSession): Retained {
+export function retained(
+  session: DocumentSession,
+  traces?: ReadonlyMap<string, readonly Trace[]>
+): Retained {
   const rec = getInternalSession(session);
   const { core, seen } = rec;
   return {
     ...saveHeader(rec),
+    ...(traces?.size && { traces: Object.fromEntries(traces) }),
     ...(seen === undefined &&
       core.base.order === 0 && {
         local: {
@@ -53,10 +60,7 @@ export function resume(
     refuse('wrong-session');
   }
   const restored = engine.restore(data.local.doc, data.local.ops);
-  if (
-    canonicalStringify(rec.wrap(restored).toJSON()) !==
-    canonicalStringify(session.state.doc.toJSON())
-  ) {
+  if (!sameJson(rec.wrap(restored).toJSON(), session.state.doc.toJSON())) {
     refuse('wrong-session');
   }
   rec.engine = restored;

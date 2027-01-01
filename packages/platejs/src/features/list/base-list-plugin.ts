@@ -65,21 +65,20 @@ export const ListPlugin =
       }),
       provide(lifecycleFacet, {
         key: 'list',
-        mount: ({ editor }) => {
-          const store = getPluginStore(editor, 'list');
-          return registerListStoreGetter(editor, () => store.get());
-        },
+        mount: ({ editor }) =>
+          registerListStoreGetter(editor, () =>
+            getPluginStore(editor, 'list').get()
+          ),
         onCommit: ({ editor, receipt }) => {
-          if (hasEdits(receipt)) {
-            advanceListIndex(receipt);
-            if (
-              receipt.change.origin === 'user' &&
-              receipt.change.steps.some(
-                (step) => step.kind === 'props' && 'checked' in step.set
-              )
-            ) {
-              historyOf(editor)?.boundary();
-            }
+          if (!hasEdits(receipt)) return;
+          advanceListIndex(receipt);
+          if (
+            receipt.change.origin === 'user' &&
+            receipt.change.steps.some(
+              (s) => s.kind === 'props' && 'checked' in s.set
+            )
+          ) {
+            historyOf(editor)?.boundary();
           }
         },
       }),
@@ -135,16 +134,14 @@ export const ListPlugin =
         },
         'Mod+Enter': {
           handler: ({ editor }) => {
-            const taskBlocks = blocksIn(editor).filter(
+            const tasks = blocksIn(editor).filter(
               (b) => normalizeElementListKind(b.node) === 'task'
             );
-            if (taskBlocks.length === 0) return false;
-            const nextChecked = taskBlocks.some((b) => b.node.checked !== true);
-            editor.update((tx) => {
-              for (const b of taskBlocks) {
-                setProps(tx, b.key, { checked: nextChecked });
-              }
-            });
+            if (!tasks.length) return false;
+            const checked = tasks.some((b) => b.node.checked !== true);
+            editor.update((tx) =>
+              tasks.forEach((b) => setProps(tx, b.key, { checked }))
+            );
             return true;
           },
           keys: 'mod+enter',
@@ -161,24 +158,20 @@ export const ListPlugin =
           keys: 'tab',
         },
       }),
-      override(Delete, ({ input, next, tx }) => {
-        if (!input.backward) return next();
-        if (exitListOnBackwardDelete(editorOf(tx), tx)) return true;
-        return next();
-      }),
+      override(Delete, ({ input, next, tx }) =>
+        input.backward && exitListOnBackwardDelete(editorOf(tx), tx)
+          ? true
+          : next()
+      ),
       override(InsertBreak, ({ input, next, tx }) => {
-        if (input.soft) return next();
-        const range = rangeOf(tx.state.selection);
-        if (!range || !isCollapsed(range)) return next();
-        const block = blockOf(tx, range.focus);
-        if (
-          block &&
+        const range = input.soft ? null : rangeOf(tx.state.selection);
+        const block =
+          range && isCollapsed(range) ? blockOf(tx, range.focus) : null;
+        return block &&
           normalizeElementListKind(block.node) &&
-          textOf(tx, block.key).length === 0
-        ) {
-          return indentDecrease(tx, { at: block.key });
-        }
-        return next();
+          !textOf(tx, block.key).length
+          ? indentDecrease(tx, { at: block.key })
+          : next();
       }),
       provide(transferFacet, {
         onPaste: (slice) => {

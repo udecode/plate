@@ -104,43 +104,23 @@ export function EditorElement<E extends NodeJSON = ElementNode>({
 }
 
 /** Draws the elements of a type with a component. A type can be the key of the plugin that owns it. */
-export const nodeView = <E extends NodeJSON = ElementNode>({
-  type,
-  component,
-}: Readonly<{
-  type: string;
-  component: ComponentType<EditorElementProps<E>>;
-}>): FacetNode => provide(componentFacet, { type, component });
+export const nodeView = <E extends NodeJSON = ElementNode>(
+  entry: Readonly<{
+    type: string;
+    component: ComponentType<EditorElementProps<E>>;
+  }>
+): FacetNode => provide(componentFacet, entry);
 /** Draws widgets with a component. The name of a widget is what its key has before the colon. */
 export const widgetView = ({
-  name,
+  name: type,
   component,
 }: Readonly<{
   name: string;
   component: ComponentType<WidgetProps>;
-}>): FacetNode => provide(componentFacet, { type: name, component });
+}>): FacetNode => provide(componentFacet, { type, component });
 
-const PLACES = {
-  /** Around the view and what is beside it. The component has to put its `children` somewhere. */
-  wrapRoot: (component: ComponentType<SlotProps>) =>
-    provide(slotFacet, component, { precedence: 'high' }),
-  beforeEditable: (Component: ComponentType<SlotProps>) =>
-    provide(slotFacet, ({ children, ...props }: SlotProps) => (
-      <>
-        <Component {...props} />
-        {children}
-      </>
-    )),
-  afterEditable: (Component: ComponentType<SlotProps>) =>
-    provide(slotFacet, ({ children, ...props }: SlotProps) => (
-      <>
-        {children}
-        <Component {...props} />
-      </>
-    )),
-};
-type Place = keyof typeof PLACES;
-type GatedPlace = Exclude<Place, 'wrapRoot'>;
+type GatedPlace = 'beforeEditable' | 'afterEditable';
+type Place = 'wrapRoot' | GatedPlace;
 type SlotOptions =
   | Readonly<{
       name: 'wrapRoot';
@@ -181,13 +161,27 @@ export function slotView(
       'slotView({ name: "wrapRoot" }) does not support `when` because toggling a wrapper remounts the editor.'
     );
   }
-  return PLACES[name](
-    when
-      ? (props) =>
-          useEditorSelector(when, { editor: props.editor }) ? (
-            <Component {...props} />
-          ) : null
-      : Component
+  const View: ComponentType<SlotProps> = when
+    ? (props) =>
+        useEditorSelector(when, { editor: props.editor }) ? (
+          <Component {...props} />
+        ) : null
+    : Component;
+  if (name === 'wrapRoot') {
+    return provide(slotFacet, View, { precedence: 'high' });
+  }
+  return provide(slotFacet, ({ children, ...props }: SlotProps) =>
+    name === 'beforeEditable' ? (
+      <>
+        <View {...props} />
+        {children}
+      </>
+    ) : (
+      <>
+        {children}
+        <View {...props} />
+      </>
+    )
   );
 }
 
@@ -203,8 +197,10 @@ export function SlotSlice({
   const view = useContext(ViewContext)?.mounted?.view;
   const host = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
-    const { content, slices } = node ?? {};
-    if (!host.current || !content || !slices || !view) return undefined;
+    const { content } = node ?? {};
+    if (!host.current || !node || !content || !view) return undefined;
+    node.slices ??= new Set();
+    const { slices } = node;
     const slice: ContentSlice = { host: host.current, from, to };
     slices.add(slice);
     view.slice(content, [...slices]);

@@ -12,6 +12,7 @@ import {
 } from '../../core';
 import { recall } from '../../core/recall';
 import { required } from '../../dom/layout';
+import { over } from '../compose';
 import { type Book, exact, posOf } from './book';
 import { NOTE_GAP, RULE } from './layout';
 import { isText, type Offset } from './measure';
@@ -77,7 +78,6 @@ export class Notes {
         new Map(list.map((part) => [part.page, part])),
       ])
     );
-    const cursors = new Map<NodeKey, number>();
     /** Where notes start, from the top left of the text of the first page. */
     const starts = new Map<string, Offset>();
     for (const [page, { notes }] of pages.entries()) {
@@ -104,7 +104,7 @@ export class Notes {
           );
           continue;
         }
-        const pos = this.#partAt(state, key, from, cursors);
+        const pos = this.#partAt(state, key, from);
         if (pos === null) continue;
         const was = old.get(key)?.get(page);
         const own = { x: x - start.x, y: exact(top - start.y - from) };
@@ -119,19 +119,11 @@ export class Notes {
     this.#parts = parts;
     this.#css = css;
   }
-  /** The place in a note that lies some way below its top. Parts come in order, so a cursor goes on from the last one. */
-  #partAt(
-    state: EditorState,
-    key: NodeKey,
-    from: number,
-    cursors: Map<NodeKey, number>
-  ): number | null {
+  /** The place in a note that lies some way below its top. */
+  #partAt(state: EditorState, key: NodeKey, from: number): number | null {
     const { units = [], places } = this.#book.rows.known.get(key) ?? {};
-    let i = cursors.get(key) ?? 0;
-    if ((units[i]?.top ?? 1 / 0) > from + 0.5) i = 0;
-    while (i < units.length && units[i].top < from - 0.5) i += 1;
-    if (i >= units.length || Math.abs(units[i].top - from) >= 0.5) return null;
-    cursors.set(key, i + 1);
+    const i = over(units, ({ top }) => top > from - 0.5);
+    if (!(units[i]?.top < from + 0.5)) return null;
     const [place] = places?.[i] ?? [];
     const el = place && this.#book.elementOf(key);
     if (!el) return null;

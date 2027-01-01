@@ -133,8 +133,8 @@ export class Fold implements Run {
   readonly schema;
   base;
   readonly floor;
-  readonly ops: Map<string, Sorted<OpRecord>>;
-  readonly moves: Core['moves'];
+  declare readonly ops: Map<string, Sorted<OpRecord>>;
+  declare readonly moves: Core['moves'];
   id: string;
   readonly seen: number;
   readonly #known: readonly string[];
@@ -142,12 +142,12 @@ export class Fold implements Run {
   readonly #looms = new Map<RootId, Loom>();
   readonly #patches = new Map<RootId, Array<readonly Edit[]>>();
   #lines: Core['lines'];
-  inserted: Core['inserted'];
-  made: Core['made'];
+  declare inserted: Core['inserted'];
+  declare made: Core['made'];
   #records: Names<RecordLine>;
-  values: Doc['records'];
-  proposals: Core['proposals'];
-  readonly suggested: Map<string, Sorted<Suggested>>;
+  declare values: Doc['records'];
+  declare proposals: Core['proposals'];
+  declare readonly suggested: Map<string, Sorted<Suggested>>;
   readonly #stuck: Set<string>;
   readonly #turned = new Set<string>();
   /** The ids that operations give deleted elements, because their own go to new ones. */

@@ -51,8 +51,6 @@ export interface DrivenView extends LaneView {
   isPaper: boolean;
   /** Whether elements stand for the highlights: on paper, for a screen reader, and in a browser that paints none. */
   readonly isDrawn: () => boolean;
-  /** Gets the blocks whose element has the key of another one. */
-  readonly renamed: Set<NodeKey>;
   /** Asks again about some blocks, or about all of them with null, and about the whole state when it is wide. */
   readonly refresh: (
     blocks: Iterable<NodeKey> | null,
@@ -352,11 +350,12 @@ function shellsOf(lights: readonly Light[]) {
 }
 /** Reads the sources of a view on the page, and follows them. */
 function drive(view: DrivenView) {
-  const { editor, renamed, scope } = view;
+  const { editor, scope } = view;
   const known = new WeakMap<
     PageRow,
     Readonly<{
       version: number;
+      value: NodeJSON;
       up: NodeJSON | undefined;
       runs: readonly Run[];
     }>
@@ -398,11 +397,6 @@ function drive(view: DrivenView) {
       up?: NodeJSON
     ): readonly DOMPart[] {
       const parts = lanes.parts(wide, node, up);
-      for (const part of parts) {
-        if (part.kind === 'node' && part.attrs?.['data-editor-node-key']) {
-          renamed.add(key);
-        }
-      }
       if (!view.isDrawn()) return parts;
       // Outside all others, so that a click that turns one on or off leaves the element under the pointer in place.
       const all = lights(node, key, up);
@@ -412,11 +406,15 @@ function drive(view: DrivenView) {
     /** The colors of a block. The same list as long as they are in the same places. */
     runs(row: PageRow): readonly Run[] {
       const was = known.get(row);
+      const { key, value } = row;
       const up = row.up?.value;
-      if (was?.version === version && was.up === up) return was.runs;
-      const now = runsOf(lights(row.value, row.key, up));
+      // An edit in one text changes the block of a row, and the row stays.
+      if (was?.version === version && was.value === value && was.up === up) {
+        return was.runs;
+      }
+      const now = runsOf(lights(value, key, up));
       const runs = was && isSame(was.runs, now) ? was.runs : now;
-      known.set(row, { version, up, runs });
+      known.set(row, { version, value, up, runs });
       return runs;
     },
     /** The same as for lanes. Without blocks, only what shows of them can be something else. */

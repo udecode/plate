@@ -30,23 +30,41 @@ export interface PageFlowReadValue {
   readonly widowControl?: boolean;
 }
 
+const FLOW_KEYS = [
+  'columnBreakBefore',
+  'keepLinesTogether',
+  'keepWithNext',
+  'pageBreakAfter',
+  'pageBreakBefore',
+  'widowControl',
+] as const;
+type FlowKey = (typeof FLOW_KEYS)[number];
+const FLOW_ATTRS: ReadonlyArray<readonly [FlowKey, string]> = [
+  ['columnBreakBefore', 'data-editor-column-break-before'],
+  ['keepLinesTogether', 'data-editor-keep-lines-together'],
+  ['keepWithNext', 'data-editor-keep-with-next'],
+  ['pageBreakAfter', 'data-page-break-after'],
+  ['pageBreakBefore', 'data-editor-page-break-before'],
+  ['widowControl', 'data-editor-widow-control'],
+];
+
 const writePageFlowProps = (
   target: Editor | Transaction,
   patch: Readonly<Record<string, boolean | null>>,
   opts?: PageFlowTargetOptions
 ): boolean =>
   runBlockUpdate(target, (tx, editor) => {
+    const block = typeof opts?.at === 'string' ? elementOf(tx, opts.at) : null;
     const blocks =
       typeof opts?.at === 'string'
-        ? (() => {
-            const b = elementOf(tx, opts.at);
-            return b ? [b] : [];
-          })()
+        ? block
+          ? [block]
+          : []
         : blocksIn(tx, opts?.at);
     let changed = false;
-    for (const block of blocks) {
-      if (!isBlockWritable(block, editor)) continue;
-      setProps(tx, block.key, patch);
+    for (const item of blocks) {
+      if (!isBlockWritable(item, editor)) continue;
+      setProps(tx, item.key, patch);
       changed = true;
     }
     return changed;
@@ -54,13 +72,7 @@ const writePageFlowProps = (
 
 const setPageFlowProp = (
   target: Editor | Transaction,
-  prop:
-    | 'columnBreakBefore'
-    | 'keepLinesTogether'
-    | 'keepWithNext'
-    | 'pageBreakAfter'
-    | 'pageBreakBefore'
-    | 'widowControl',
+  prop: FlowKey,
   value: boolean | null,
   opts?: PageFlowTargetOptions
 ): boolean => writePageFlowProps(target, { [prop]: value }, opts);
@@ -76,14 +88,7 @@ export const pageFlowClear = (
 ): boolean =>
   writePageFlowProps(
     target,
-    {
-      columnBreakBefore: null,
-      keepLinesTogether: null,
-      keepWithNext: null,
-      pageBreakAfter: null,
-      pageBreakBefore: null,
-      widowControl: null,
-    },
+    Object.fromEntries(FLOW_KEYS.map((key) => [key, null])),
     opts
   );
 
@@ -134,26 +139,11 @@ export const pageFlowSetWidowControl = (
 /** Reads all active pagination flow properties from the current selection block on `editor`. */
 export const pageFlowRead = (editor: Editor): PageFlowReadValue => {
   const b = readActivePageFlowBlock(editor);
-  return {
-    ...(typeof b?.columnBreakBefore === 'boolean'
-      ? { columnBreakBefore: b.columnBreakBefore }
-      : {}),
-    ...(typeof b?.keepLinesTogether === 'boolean'
-      ? { keepLinesTogether: b.keepLinesTogether }
-      : {}),
-    ...(typeof b?.keepWithNext === 'boolean'
-      ? { keepWithNext: b.keepWithNext }
-      : {}),
-    ...(typeof b?.pageBreakAfter === 'boolean'
-      ? { pageBreakAfter: b.pageBreakAfter }
-      : {}),
-    ...(typeof b?.pageBreakBefore === 'boolean'
-      ? { pageBreakBefore: b.pageBreakBefore }
-      : {}),
-    ...(typeof b?.widowControl === 'boolean'
-      ? { widowControl: b.widowControl }
-      : {}),
-  };
+  const out: Record<string, boolean> = {};
+  for (const key of FLOW_KEYS) {
+    if (typeof b?.[key] === 'boolean') out[key] = b[key];
+  }
+  return out;
 };
 
 /** Returns whether `columnBreakBefore` is enabled on the current block of `editor`. */
@@ -187,70 +177,41 @@ export const PageFlowPlugin =
     build: () => [
       schemaContribution(
         {
-          properties: {
-            columnBreakBefore: { kind: 'boolean' },
-            keepLinesTogether: { kind: 'boolean' },
-            keepWithNext: { kind: 'boolean' },
-            pageBreakAfter: { kind: 'boolean' },
-            pageBreakBefore: { kind: 'boolean' },
-            widowControl: { kind: 'boolean' },
-          },
+          properties: Object.fromEntries(
+            FLOW_KEYS.map((key) => [key, { kind: 'boolean' as const }])
+          ),
         },
         'pageFlow'
       ),
-      inject((element) => {
-        const attrs: Record<string, string> = {};
-        const style: Record<string, string> = {};
-        if (element.columnBreakBefore !== undefined) {
-          attrs['data-editor-column-break-before'] = String(
-            Boolean(element.columnBreakBefore)
-          );
-        }
-        if (element.keepLinesTogether !== undefined) {
-          attrs['data-editor-keep-lines-together'] = String(
-            Boolean(element.keepLinesTogether)
-          );
-        }
-        if (element.keepWithNext !== undefined) {
-          attrs['data-editor-keep-with-next'] = String(
-            Boolean(element.keepWithNext)
-          );
-          if (element.keepWithNext === true) {
-            style.breakAfter = 'avoid';
+      inject(
+        (element) => {
+          const attrs: Record<string, string> = {};
+          const style: Record<string, string> = {};
+          for (const [key, attr] of FLOW_ATTRS) {
+            if (
+              key === 'pageBreakAfter'
+                ? element[key]
+                : element[key] !== undefined
+            ) {
+              attrs[attr] = String(Boolean(element[key]));
+            }
           }
-        }
-        if (element.pageBreakAfter) {
-          attrs['data-page-break-after'] = 'true';
-        }
-        if (element.pageBreakBefore !== undefined) {
-          attrs['data-editor-page-break-before'] = String(
-            Boolean(element.pageBreakBefore)
-          );
-        }
-        if (element.widowControl !== undefined) {
-          attrs['data-editor-widow-control'] = String(
-            Boolean(element.widowControl)
-          );
-        }
-        if (
-          Object.keys(attrs).length === 0 &&
-          Object.keys(style).length === 0
-        ) {
-          return null;
-        }
-        return {
-          ...(Object.keys(attrs).length > 0 ? { attrs } : {}),
-          ...(Object.keys(style).length > 0 ? { style } : {}),
-        };
-      }),
+          if (element.keepWithNext === true) style.breakAfter = 'avoid';
+          if (!Object.keys(attrs).length && !Object.keys(style).length) {
+            return null;
+          }
+          return {
+            ...(Object.keys(attrs).length ? { attrs } : {}),
+            ...(Object.keys(style).length ? { style } : {}),
+          };
+        },
+        undefined,
+        FLOW_KEYS
+      ),
     ],
     key: 'pageFlow',
-    options: {
-      columnBreakBefore: false,
-      keepLinesTogether: false,
-      keepWithNext: false,
-      pageBreakAfter: false,
-      pageBreakBefore: false,
-      widowControl: false,
-    },
+    options: Object.fromEntries(FLOW_KEYS.map((key) => [key, false])) as Record<
+      FlowKey,
+      boolean
+    >,
   });

@@ -131,8 +131,16 @@ const px = (size: unknown) =>
   typeof size === 'number' ? `${size}px` : undefined;
 const textOr = (v: unknown) => (typeof v === 'string' ? v : undefined);
 /** How an element looks where no component draws it. */
-const drawAs = (type: string, renderer: (node: ElementNode) => Drawn) =>
-  provide(domElementSpecFacet, { renderer, type }, { precedence: 'low' });
+const drawAs = (
+  type: string,
+  renderer: (node: ElementNode) => Drawn,
+  reads?: readonly string[]
+) =>
+  provide(
+    domElementSpecFacet,
+    { ...(reads && { reads }), renderer, type },
+    { precedence: 'low' }
+  );
 const BOOLEAN = { kind: 'boolean' } as const;
 const NUMBER = { kind: 'number' } as const;
 const STRING = { kind: 'string' } as const;
@@ -162,20 +170,33 @@ export const TableCellPlugin =
         },
         'tableCell'
       ),
-      drawAs('tableCell', (cell) => {
-        const [colSpan, rowSpan] = [getColSpan(cell), getRowSpan(cell)];
-        return draw({
-          attrs: {
-            colspan: colSpan > 1 ? String(colSpan) : undefined,
-            rowspan: rowSpan > 1 ? String(rowSpan) : undefined,
-          },
-          style: {
-            backgroundColor: textOr(cell.background ?? cell.backgroundColor),
-            verticalAlign: textOr(cell.verticalAlign),
-          },
-          tag: cell.header === true ? 'th' : 'td',
-        });
-      }),
+      drawAs(
+        'tableCell',
+        (cell) => {
+          const [colSpan, rowSpan] = [getColSpan(cell), getRowSpan(cell)];
+          return draw({
+            attrs: {
+              colspan: colSpan > 1 ? String(colSpan) : undefined,
+              rowspan: rowSpan > 1 ? String(rowSpan) : undefined,
+            },
+            style: {
+              backgroundColor: textOr(cell.background ?? cell.backgroundColor),
+              verticalAlign: textOr(cell.verticalAlign),
+            },
+            tag: cell.header === true ? 'th' : 'td',
+          });
+        },
+        [
+          'colspan',
+          'colSpan',
+          'rowspan',
+          'rowSpan',
+          'background',
+          'backgroundColor',
+          'verticalAlign',
+          'header',
+        ]
+      ),
     ],
     key: 'tableCell',
   });
@@ -198,8 +219,11 @@ export const TableRowPlugin =
         pluginKey: 'tableRow',
         value: exportRows,
       }),
-      drawAs('tableRow', ({ height, size }) =>
-        draw({ style: { height: px(height) ?? px(size) }, tag: 'tr' })
+      drawAs(
+        'tableRow',
+        ({ height, size }) =>
+          draw({ style: { height: px(height) ?? px(size) }, tag: 'tr' }),
+        ['height', 'size']
       ),
     ],
     key: 'tableRow',

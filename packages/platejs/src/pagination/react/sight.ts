@@ -3,7 +3,7 @@
 import { type EditorState, type NodeKey, point } from '../../core';
 import { required } from '../../dom/layout';
 import { type Book, TINY } from './book';
-import { letterAt, nextRow } from './measure';
+import { letterAt } from './measure';
 import type { Paged } from './paged';
 import { idle, Scout, type Seen } from './scout';
 import { watched } from './screen';
@@ -197,12 +197,13 @@ export class Sight {
     const { mounted, rows } = this.#book;
     const find = (side: 'previousElementSibling' | 'nextElementSibling') => {
       const gaps: HTMLElement[] = [];
-      for (let at = nextRow(el, side); at; at = nextRow(at, side)) {
+      for (let at = el[side] as HTMLElement | null; at;) {
         const i = rows.at(mounted.closest(at)?.[0]);
         if (i !== undefined && !rows.held.has(rows.order[i])) {
           return { el: at, i, gaps };
         }
         if (this.#talls.has(at)) gaps.push(at);
+        at = at[side] as HTMLElement | null;
       }
       return { el: null, i: -1, gaps };
     };

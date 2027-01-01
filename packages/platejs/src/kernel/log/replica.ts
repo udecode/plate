@@ -1,11 +1,12 @@
 import { KernelRefusalError, copyJson } from '../engine/model/canonical';
-import { type Arrival, arrivalOf } from '../engine/model/change';
+import { type Arrival, arrivalOf, commitOf } from '../engine/model/change';
 import { type Core, coreOf } from '../engine/model/core';
 import { isTextPiece, same } from '../engine/model/doc';
 import { applyOp } from '../engine/model/fold';
 import { type Op, idOf, ownOp, partsOf } from '../engine/model/op';
 import type { Session } from '../engine/model/session';
 import { promote, shared } from '../engine/model/shared';
+import { keep, settle } from '../engine/model/stacks';
 import { type Sum, sumOf } from '../engine/model/sum';
 import type { DocumentSession } from '../model/types';
 import { BATCH, PAGES } from './authority';
@@ -677,7 +678,7 @@ export class Replica {
       this.#foreign = true;
       this.#arrived = [];
       if (isOther) {
-        for (const each of rec.keepers) each.keep(rec.core, null, []);
+        keep(rec, rec.core, null);
       }
       this.#box = [];
       this.#journal = journal.seat(writer, parts, rows);
@@ -728,7 +729,7 @@ export class Replica {
   }
   #tell(last: Core, next: Core): void {
     this.#passed.push(last);
-    for (const each of this.#rec.keepers) each.settle(last, next);
+    settle(this.#rec, last, next);
   }
   #give(op: Op, code: string): void {
     if (op.acts.length) {
@@ -791,7 +792,7 @@ export class Replica {
     if (core === last) return;
     const gone = this.#given.slice(known).map(({ id }) => id);
     if (core.base !== last.base || gone.length) {
-      for (const each of rec.keepers) each.keep(last, core, gone);
+      keep(rec, last, core, gone);
     }
     const frame = shared(core);
     if (!foreign && !changed && sumOf(core) === sumOf(last)) {
@@ -802,11 +803,6 @@ export class Replica {
     }
     // A room that starts anew has another epoch, so a place in the text of the old one is not looked up in the new one.
     if (this.#journal) rec.epoch = this.#journal.identity.epoch;
-    rec.publish({
-      frame,
-      op: null,
-      origin: 'remote',
-      arrived,
-    });
+    rec.publish({ frame, ...commitOf(rec, arrived) });
   }
 }

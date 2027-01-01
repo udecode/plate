@@ -1,4 +1,5 @@
 import { domLeafSpecFacet, type Editor, type TextNode } from '../core';
+import { recall } from '../core/recall';
 import {
   isUnsafeCssValue,
   resolveSanitizedAttrs,
@@ -38,6 +39,7 @@ const LEAF_MARKS: ReadonlyArray<readonly [string, string | null]> = [
   ['superscript', 'sup'],
   ['script', null],
 ];
+const SCRIPTS = { sub: 'subscript', sup: 'superscript' } as const;
 const BUILTIN_MARKS = new Set(LEAF_MARKS.map(([k]) => k));
 const DIRECT_STRING_TAGS = new Set(['code', 'kbd', 'mark', 'sub', 'sup']);
 
@@ -143,18 +145,13 @@ export function renderStaticLeaf(opts: {
   ) ?? []) {
     const value = leaf[markName];
     if (value === undefined || value === null || value === false) continue;
-    const hasOwner = Boolean(componentRenderers?.has(markName));
     const drawn = renderer(value, leaf);
-    if (!drawn) continue;
+    if (!drawn || componentRenderers?.has(markName)) continue;
     const safeTag = sanitizeTag(drawn.tag, 'span');
-    if (hasOwner) continue;
     if (VOID_TAGS.has(safeTag)) continue;
     const tp = sanitized({ attrs: drawn.attrs }) ?? {};
-    if (
-      !(safeTag === 'span' && !Object.keys(tp).length) &&
-      !leafSpecByTag.has(safeTag)
-    ) {
-      leafSpecByTag.set(safeTag, tp);
+    if (safeTag !== 'span' || Object.keys(tp).length) {
+      recall(leafSpecByTag, safeTag, () => tp);
     }
   }
 
@@ -167,27 +164,13 @@ export function renderStaticLeaf(opts: {
   for (const [markKey, fb] of LEAF_MARKS) {
     const val = leafRec[markKey];
     if (val == null || val === false) continue;
-    const rk =
-      markKey === 'script'
-        ? val === 'sub'
-          ? 'subscript'
-          : val === 'sup'
-            ? 'superscript'
-            : markKey
-        : markKey;
+    const script =
+      markKey === 'script' && (val === 'sub' || val === 'sup') ? val : null;
+    const rk = script ? SCRIPTS[script] : markKey;
     active.push({
-      cfg:
-        markConfigs.get(markKey) ??
-        (rk !== markKey ? markConfigs.get(rk) : undefined),
-      comp:
-        componentRenderers?.get(markKey) ??
-        (rk !== markKey ? componentRenderers?.get(rk) : undefined),
-      fallbackTag:
-        markKey === 'script'
-          ? val === 'sub' || val === 'sup'
-            ? val
-            : null
-          : fb,
+      cfg: markConfigs.get(markKey) ?? markConfigs.get(rk),
+      comp: componentRenderers?.get(markKey) ?? componentRenderers?.get(rk),
+      fallbackTag: script ?? fb,
       markKey,
     });
   }

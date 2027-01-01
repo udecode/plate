@@ -93,6 +93,7 @@ const defineMarkPlugin = <const TKey extends string>(
       provide(
         domLeafSpecFacet,
         {
+          reads: [],
           renderer: (value) => (value ? draw({ tag }) : null),
           type: key,
         },

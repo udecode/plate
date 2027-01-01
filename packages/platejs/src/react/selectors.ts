@@ -11,7 +11,9 @@ import { isElementNode } from '../core';
 import { type Editor, historyOf } from '../core/editor';
 import type { EditorHistory } from '../core/history';
 import type { PluginHandle } from '../core/plugin';
-import { elementOf, hasEdits, rangeOf } from '../core/read';
+import { elementOf, ends, hasEdits, rangeOf } from '../core/read';
+import { recall } from '../core/recall';
+import { createSignal } from '../core/signal';
 import {
   getPluginStore,
   getPluginViewStore,
@@ -57,8 +59,8 @@ function usePart<S, T>(
   select: Read<S, T>,
   isEqual: IsEqual<T> = Object.is
 ): T {
-  const [recall] = useState(createMemory<S, T>);
-  const read = () => recall(snapshot(), select, isEqual);
+  const [memo] = useState(createMemory<S, T>);
+  const read = () => memo(snapshot(), select, isEqual);
   return useSyncExternalStore(subscribe, read, read);
 }
 
@@ -103,8 +105,7 @@ const graphs =
 let active: { editor: Editor; deps: Dependency[]; seen: number } | undefined;
 
 function link<K>(map: Map<K, Bucket>, key: K, sub: Sub) {
-  let bucket = map.get(key);
-  if (!bucket) map.set(key, (bucket = new Set()));
+  const bucket = recall(map, key, () => new Set());
   bucket.add(sub);
   return () => {
     bucket.delete(sub);
@@ -120,39 +121,29 @@ function changedNodes(
 ) {
   const old = r.before.doc;
   const next = r.after.doc;
-  if (nodes.size <= 64 || !r.dirty.length) {
-    for (const [k, bucket] of nodes) {
-      if (old.node(k)?.value !== next.node(k)?.value) send(bucket);
-    }
-    return;
-  }
-  for (const key of r.dirty) {
-    if (nodes.has(key) && old.node(key)?.value !== next.node(key)?.value) {
-      send(nodes.get(key));
-    }
-  }
-  if (
-    r.changes.length &&
+  const moved = (k: NodeKey) => old.node(k)?.value !== next.node(k)?.value;
+  const isWhole =
+    r.changes.length > 0 &&
     !r.changes.some((c) =>
       c.steps.some(
         (s) =>
-          s.kind === 'join' ||
-          s.kind === 'unwrap' ||
-          s.kind === 'root' ||
-          s.kind === 'move' ||
+          /^(?:join|unwrap|root|move)$/.test(s.kind) ||
           (s.kind === 'replace' && s.range.anchor.pos !== s.range.focus.pos)
       )
-    )
-  ) {
+    );
+  if (!r.dirty.length || (!isWhole && nodes.size <= 64)) {
+    for (const [k, bucket] of nodes) if (moved(k)) send(bucket);
     return;
   }
+  for (const key of r.dirty) {
+    if (nodes.has(key) && moved(key)) send(nodes.get(key));
+  }
+  if (isWhole) return;
   // Step positions can refer to intermediate or remote documents. Skip shared subtrees in old coordinates.
   for (const root of [undefined, ...old.roots()]) {
     for (const [from, to] of next.splices(old, root)) {
       for (const [key] of elementsIn(old, root, next, from, to)) {
-        if (old.node(key)?.value !== next.node(key)?.value) {
-          send(nodes.get(key));
-        }
+        if (moved(key)) send(nodes.get(key));
       }
     }
   }
@@ -277,33 +268,26 @@ class Graph {
   publish(r?: Receipt, missed = false) {
     this.version += 1;
     const pending = new Set<Sub>();
-    const send = (bucket?: Bucket) =>
-      bucket?.forEach((sub) => pending.add(sub));
+    const send = (bucket?: Bucket) => bucket?.forEach((s) => pending.add(s));
+    const group = (name: string) => send(this.groups.get(name));
     if (missed) {
       for (const map of [this.groups, this.nodes, this.slots]) {
         map.forEach(send);
       }
     } else if (!r) {
-      send(this.groups.get('configuration'));
-      send(this.groups.get('refresh'));
+      group('configuration');
+      group('refresh');
       this.slots.forEach(send);
     } else {
       const { before, after } = r;
-      if (before.selection !== after.selection) {
-        send(this.groups.get('selection'));
-      }
-      if (before.storedMarks !== after.storedMarks) {
-        send(this.groups.get('marks'));
-      }
+      const selChanged = before.selection !== after.selection;
+      const marksChanged = before.storedMarks !== after.storedMarks;
+      if (selChanged) group('selection');
+      if (marksChanged) group('marks');
       if (hasEdits(r)) {
-        send(this.groups.get('document'));
+        group('document');
         if (this.nodes.size) changedNodes(r, this.nodes, send);
-      } else if (
-        before.selection === after.selection &&
-        before.storedMarks === after.storedMarks
-      ) {
-        send(this.groups.get('effect'));
-      }
+      } else if (!selChanged && !marksChanged) group('effect');
       for (const [slot, bucket] of this.slots) {
         if (!Object.is(field(before, slot), field(after, slot))) send(bucket);
       }
@@ -336,11 +320,8 @@ class Graph {
 type Snapshot<T> = { value: T; deps: readonly Dependency[] };
 const same = (a: readonly Dependency[], b: readonly Dependency[]) =>
   a.length === b.length && a.every((d, i) => d === b[i]);
-function graphOf(editor: Editor) {
-  let g = graphs.get(editor);
-  if (!g) graphs.set(editor, (g = new Graph(editor)));
-  return g;
-}
+const graphOf = (editor: Editor) =>
+  recall(graphs, editor, () => new Graph(editor));
 
 function subscription<T>(g: Graph, auto: boolean) {
   let current: Snapshot<T> | undefined;
@@ -599,9 +580,7 @@ export function useSelected(): 'node' | 'text' | null {
       const range = rangeOf(selection);
       const block = range && elementOf(editor, key);
       if (!block || block.root !== range.anchor.root) return null;
-      const { anchor, focus } = range;
-      const from = Math.min(anchor.pos, focus.pos);
-      const to = Math.max(anchor.pos, focus.pos);
+      const { from, to } = ends(range);
       if (from <= block.at && to > block.end) return 'node';
       return from <= block.end && to >= block.start ? 'text' : null;
     },
@@ -617,12 +596,24 @@ export function useEditorFocused(own?: Editor): boolean {
   return useSyncExternalStore(onFocus, read, never);
 }
 const never = () => false;
+/** Every component on the page that asks for the focus shares its two listeners. */
+const focus =
+  /*#__PURE__*/
+  createSignal();
+let focusReaders = 0;
 const onFocus = (notify: () => void) => {
-  document.addEventListener('focusin', notify);
-  document.addEventListener('focusout', notify);
+  const stop = focus.subscribe(notify);
+  focusReaders += 1;
+  if (focusReaders === 1) {
+    document.addEventListener('focusin', focus.tell);
+    document.addEventListener('focusout', focus.tell);
+  }
   return () => {
-    document.removeEventListener('focusin', notify);
-    document.removeEventListener('focusout', notify);
+    stop();
+    focusReaders -= 1;
+    if (focusReaders) return;
+    document.removeEventListener('focusin', focus.tell);
+    document.removeEventListener('focusout', focus.tell);
   };
 };
 /** Snapshot of whether the editor's undo and redo stacks currently have steps. */

@@ -14,6 +14,8 @@ import {
   type Slice,
   type Span,
   type Step,
+  isMidSurrogatePair,
+  recall,
   widths,
 } from '../../model/types';
 import {
@@ -33,9 +35,10 @@ import {
   canonicalStringify,
   copyJson,
   copyKeys,
-  isMidSurrogatePair,
+  sameJson,
   validateSchemaContract,
 } from './canonical';
+import type { Home } from './core';
 import { differs, splices } from './dirty';
 import {
   type Doc as G3Doc,
@@ -44,8 +47,9 @@ import {
   CLOSE,
   MAIN,
   dict,
+  docOf,
+  filled,
   frameAt,
-  fromJSON as g3FromJSON,
   indexedRecords,
   isClose,
   isInt,
@@ -57,19 +61,34 @@ import {
   resolve as g3Resolve,
   rootOf,
   same,
+  seedWriter,
   sliceTree,
+  treeAt,
 } from './doc';
 import { withAttrs } from './edit';
 import { must } from './loom-helpers';
 import { idOf, partsOf, type Token, type TokenRun, type Writes } from './op';
-import { type Correction, type NodeSpec, Schema as G3Schema } from './schema';
+import {
+  type Correction,
+  type NodeSpec,
+  type NodeType,
+  Schema as G3Schema,
+  advance,
+  checkContent,
+  isBroken,
+} from './schema';
 import type { Step as G3Step } from './state';
 import {
   EMPTY,
+  SEED,
+  type ElementJSON,
   type NodeJSON as G3NodeJSON,
   type Leaf,
   type Tree,
+  adopt,
+  adoptOver,
   childAt,
+  deepFreeze,
   headOf,
   hiddenId,
   hideId,
@@ -84,8 +103,10 @@ import {
   ownProps,
   putChildren,
   sizeOf,
-  deepFreeze,
+  typeBit,
+  typeOf,
   emptyContainers,
+  treeOf,
 } from './tree';
 
 export const META_RECORD_KEY = '\u0000meta';
@@ -129,7 +150,8 @@ export function compileProgram(hooks: Program) {
   return { program: { ...hooks, schema }, g3 };
 }
 function compileSchema(schema: Program['schema']) {
-  const id = validateSchemaContract(schema);
+  const digest = validateSchemaContract(schema);
+  let id: string | undefined;
   const nodes = dict<NodeSpec>();
   for (const [name, spec] of Object.entries(schema.nodes)) {
     const content = spec.void ? undefined : (spec.content ?? 'text*');
@@ -151,7 +173,13 @@ function compileSchema(schema: Program['schema']) {
     corrections.push(repair(type, fills) as Correction);
   }
   return {
-    schema: { ...schema, id, rules },
+    schema: {
+      ...schema,
+      get id() {
+        return (id ??= digest());
+      },
+      rules,
+    },
     g3: new G3Schema(
       nodes,
       schema.marks,
@@ -164,84 +192,154 @@ function compileSchema(schema: Program['schema']) {
 
 const nodeId = (id: unknown, next: () => string) =>
   typeof id === 'string' && id ? id : SYNTHETIC_ID_PREFIX + next();
-/** Reads a node. With `above`, the node comes from outside: this copies it, and checks it as `copyJson` does. */
-function toG3Node(
-  node: NodeJSON,
+/**
+ * Reads nodes into those of the engine. One walk copies, checks and freezes them, and notes where each element starts.
+ * With `next` they belong to an edit, and it makes their ids.
+ */
+function readerOf(
   g3Schema: G3Schema,
-  nextId: () => string,
-  seenIds: Set<string>,
-  above?: unknown[],
+  next?: (() => string) | null,
   isHidden?: boolean
-): G3NodeJSON {
-  if (typeof node?.text === 'string') {
-    const keys = Object.keys(node);
-    // Most text has no marks.
-    if (above && keys.length === 1) return { text: copyJson(node.text) };
-    for (const key of keys) {
-      if (
-        key !== 'text' &&
-        !Object.hasOwn(g3Schema.marks, key) &&
-        !g3Schema.marks['*']
-      ) {
-        refuse('unknown-mark', key);
-      }
+) {
+  const { marks, partialIds, types } = g3Schema;
+  const ids = new Map<string, number>();
+  /** Where the elements without an id start. The first one is named `seed/1`. */
+  const seeds: number[] = [];
+  const starts: Array<readonly [root: string, start: number]> = [];
+  const above: unknown[] = [];
+  let pos = 0;
+  /** Whether `checkContent` has something to say about what was read. */
+  let isSuspect = false;
+  const nextId = next ?? (() => `seed/${seeds.length}`);
+  /** Reads a node. With a parent, it leaves out an empty text that says nothing there. */
+  function read(
+    node: NodeJSON,
+    parent?: NodeType | null,
+    isOnly?: boolean
+  ): G3NodeJSON | undefined {
+    // Everything below reads this copy, because a getter can answer differently the next time.
+    const own: Record<string, unknown> = { ...node };
+    const { id: given, text, type: name } = own;
+    const keys = Object.keys(own);
+    if (typeof text === 'string') {
+      const isMarked = keys.length > 1;
+      const isLeftOut =
+        !text && parent && !(parent.textblock && (isMarked || !isOnly));
+      if (isMarked) {
+        for (const key of isLeftOut ? [] : keys) {
+          if (key !== 'text' && !Object.hasOwn(marks, key) && !marks['*']) {
+            refuse('unknown-mark', key);
+          }
+        }
+        copyKeys(own, above);
+      } else copyJson(text);
+      if (isLeftOut) return undefined;
+      pos += text.length;
+      return adoptOver(own as G3NodeJSON);
     }
-    return above ? copyJson(node) : node;
-  }
-  const type =
-    typeof node?.type === 'string' &&
-    (g3Schema.types.get(node.type) ?? g3Schema.types.get('*'));
-  if (!type) refuse('malformed', `Invalid type ${node?.type}`);
-  const id = nodeId(node.id, nextId);
-  if (!g3Schema.partialIds && seenIds.has(id)) {
-    refuse('malformed', `Duplicate id ${id}`);
-  }
-  seenIds.add(id);
-  const out = ownProps(node);
-  if (isHidden && id !== node.id) {
-    delete out.id;
-    hideId(out, id);
-  } else out.id = id;
-  const { content } = type.spec;
-  if (above) {
+    const type =
+      typeof name === 'string' &&
+      text === undefined &&
+      (types.get(name) ?? types.get('*'));
+    if (!type) refuse('malformed', `Invalid type ${String(name)}`);
+    const isNamed = !!given && typeof given === 'string';
+    if (!isNamed) seeds.push(pos);
+    const id = isNamed || !isHidden || !partialIds ? nodeId(given, nextId) : '';
+    if (isNamed || !partialIds) {
+      if (!partialIds && ids.has(id)) refuse('malformed', `Duplicate id ${id}`);
+      ids.set(id, pos);
+    }
+    const isAtom = type.spec.content === undefined;
     if (above.includes(node)) refuse('malformed', 'Cyclic JSON');
     above.push(node);
-    copyKeys(out, above);
-  }
-  if (content !== undefined) {
-    const children = Array.isArray(node.children) ? node.children : [];
-    if (!children.length && g3Schema.types.has('*')) emptyContainers.add(out);
-    out.children = (children as readonly NodeJSON[]).flatMap((child) => {
-      if (
-        child?.text !== '' ||
-        (type.textblock &&
-          (children.length > 1 || Object.keys(child).length > 1))
-      ) {
-        return toG3Node(child, g3Schema, nextId, seenIds, above, isHidden);
+    // Most elements have only a type that is known, and children.
+    const isBare =
+      !isAtom && keys.length < 3 && !!own.children && types.has(name);
+    // An id that is no name goes before anything reads it.
+    if (isNamed || !isHidden) own.id = id;
+    else {
+      if ('id' in own) delete own.id;
+      hideId(own, seeds.length);
+    }
+    if (!isBare) copyKeys(own, above, isAtom ? undefined : 'children');
+    const { children } = own;
+    const list = (Array.isArray(children) ? children : []) as NodeJSON[];
+    pos += 1;
+    if (isAtom) delete own.children;
+    else {
+      if (!list.length && types.has('*')) emptyContainers.add(own);
+      own.children = readAll(list, type);
+      pos += 1;
+    }
+    above.pop();
+    // A node that came from a document stays the object that views already hold.
+    if (Object.isFrozen(node)) {
+      if (isNamed && isPlain(node) && isFixed(node) && same(own, node)) {
+        return adopt(node);
       }
-      if (above) copyJson(child, above);
-      return [];
-    });
-  } else if (
-    above &&
-    Object.hasOwn(node, 'children') &&
-    node.children !== undefined
+      if (hiddenId(node) || projected.has(node)) projected.set(own, node);
+    }
+    const made = adoptOver(own as G3NodeJSON, isBare) as ElementJSON;
+    isSuspect ||= isBroken(g3Schema, made);
+    return made;
+  }
+  /** Reads what is in an element, or in a root. */
+  function readAll(
+    list: readonly NodeJSON[],
+    parent?: NodeType,
+    sizes?: number[]
   ) {
-    copyJson(node.children, above);
+    let kinds = 0n;
+    let last = '';
+    // With `push`, each array would hold room for 17.
+    const found = list.map((node) => {
+      const start = pos;
+      const item = read(node, parent, list.length < 2);
+      if (item) {
+        sizes?.push(pos - start);
+        const type = typeOf(item);
+        if (type !== last) kinds |= typeBit((last = type));
+      }
+      return item;
+    });
+    // Unlike `every`, this also finds the holes of an array.
+    const items = (
+      found.includes(undefined) ? found.filter(Boolean) : found
+    ) as G3NodeJSON[];
+    isSuspect ||= !advance(
+      { height: 0, items, types: kinds },
+      parent?.match ?? g3Schema.top
+    )?.validEnd;
+    return items;
   }
-  above?.pop();
-  // A node that came from a document stays the object that views already hold.
-  if (node.id && isFixed(node) && isPlain(node) && same(out, node)) {
-    return node;
-  }
-  if (hiddenId(node) || projected.has(node)) projected.set(out, node);
-  return out as unknown as G3NodeJSON;
+  return {
+    readAll,
+    root(name: string, list: readonly NodeJSON[]) {
+      starts.push([name, pos]);
+      const sizes: number[] = [];
+      return treeOf(readAll([...list], undefined, sizes), sizes);
+    },
+    isSuspect: () => isSuspect,
+    find: (id: string): Home | undefined => {
+      const n = Number(id.slice(SEED.length));
+      const seed = id === SEED + n ? seeds[n - 1] : undefined;
+      const at = Math.max(ids.get(id) ?? -1, seed ?? -1);
+      const last = starts.findLast(([, start]) => start <= at);
+      return (
+        last && { root: last[0], token: [seedWriter(last[0]), at - last[1]] }
+      );
+    },
+  };
 }
 
+/** Whether a value can never read differently. A frozen object still can where it has a getter. */
 const isFixed = (value: unknown): boolean =>
   !value ||
   typeof value !== 'object' ||
-  (Object.isFrozen(value) && Object.values(value).every(isFixed));
+  (Object.isFrozen(value) &&
+    Object.values(Object.getOwnPropertyDescriptors(value)).every(
+      (own) => !own.get && isFixed(own.value)
+    ));
 /** Such an element of a document reads the same on both sides. Most of them do, and go without the map below. */
 const isPlain = (node: G3NodeJSON): boolean =>
   !isText(node) &&
@@ -275,28 +373,28 @@ export function fromG3Node(node: G3NodeJSON): NodeJSON {
   return result;
 }
 
-/** With `isHidden`, only `elementId` tells the ids that it gives. A room and a file need them all, so it goes with a local session. */
-export function toG3Document(
+/**
+ * Reads a document from outside and refuses a broken one. With `isHidden`, only `elementId` tells the ids that it gives.
+ * A room and a file need them all, so it goes with a local session.
+ */
+export function openDocument(
   input: DocumentJSON,
+  schema: Pick<Schema, 'validate'>,
   g3Schema: G3Schema,
-  nextId: () => string,
   isHidden?: boolean
-): G3Doc {
+) {
+  const [issue] = schema.validate(input);
+  if (issue) refuse('malformed', issue);
   if (!Array.isArray(input?.children)) {
     refuse('malformed', 'Invalid children');
   }
-  const seenIds = new Set<string>();
-  const convert = (list: readonly NodeJSON[]) =>
-    Array.from(list, (n) =>
-      toG3Node(n, g3Schema, nextId, seenIds, [], isHidden)
-    );
-  const children = convert(input.children);
-  const roots: Record<string, readonly G3NodeJSON[]> = {};
+  const reader = readerOf(g3Schema, null, isHidden);
+  const roots = { [MAIN]: reader.root(MAIN, input.children) };
   for (const [name, list] of Object.entries(input.roots ?? {})) {
     if (name === MAIN || !isName(copyJson(name)) || !Array.isArray(list)) {
       refuse('malformed', name);
     }
-    roots[name] = convert(list);
+    roots[name] = reader.root(name, list);
   }
   const records: Record<string, unknown> = {};
   const buckets = dict<Record<string, unknown>>();
@@ -311,47 +409,42 @@ export function toG3Document(
     }
   }
   recordBuckets.set(deepFreeze(records), deepFreeze(buckets));
-  return g3FromJSON({ children, roots, records });
+  const doc = docOf(roots, records);
+  if (reader.isSuspect()) checkContent(g3Schema, doc);
+  return { doc, find: reader.find };
 }
 
 const sequences = new WeakMap<object, readonly NodeJSON[]>();
 function sequence(nodes: readonly G3NodeJSON[], key: object = nodes) {
   if (nodes.every(isText)) return nodes as readonly NodeJSON[];
-  let result = sequences.get(key);
-  if (!result) {
-    sequences.set(key, (result = Object.freeze(nodes.map(fromG3Node))));
-  }
-  return result;
+  return recall(sequences, key, () => Object.freeze(nodes.map(fromG3Node)));
 }
 /** The blocks of a tree. Each page keeps its own, so after an edit only the pages around that edit are read again. */
-export function projectRoot(tree: Tree): readonly NodeJSON[] {
-  let result = sequences.get(tree);
-  if (!result) {
-    result = tree.height
-      ? ([] as NodeJSON[]).concat(
-          ...(tree.items as readonly Tree[]).map(projectRoot)
-        )
-      : sequence((tree as Leaf).items, tree);
-    sequences.set(tree, Object.freeze(result));
-  }
-  return result;
-}
+export const projectRoot = (tree: Tree): readonly NodeJSON[] =>
+  recall(sequences, tree, () =>
+    Object.freeze(
+      tree.height
+        ? ([] as NodeJSON[]).concat(
+            ...(tree.items as readonly Tree[]).map(projectRoot)
+          )
+        : sequence((tree as Leaf).items, tree)
+    )
+  );
 /** Nodes that a snapshot or a rebase built again without a change stay the objects that views already hold. */
 export function keepBlocks(held: G3Doc, next: G3Doc) {
   for (const [root, tree] of Object.entries(next.roots)) {
-    if (!Object.hasOwn(held.roots, root)) continue;
+    const old = treeAt(held, root);
+    if (!old) continue;
     differs(
-      rootOf(held, root),
+      old,
       tree,
       () => {},
-      (old, node) => {
-        if (!projected.has(node)) projected.set(node, fromG3Node(old));
+      (own, node) => {
+        if (!projected.has(node)) projected.set(node, fromG3Node(own));
       }
     );
   }
 }
-const filled = <K extends string, T extends object>(key: K, part: T) =>
-  Object.keys(part).length ? { [key]: Object.freeze(part) } : {};
 type RecordMap = Readonly<Record<string, Readonly<Record<string, Json>>>>;
 const NO_RECORDS: RecordMap = Object.freeze(Object.create(null));
 function fromG3Document(doc: G3Doc): DocumentJSON {
@@ -369,8 +462,7 @@ function fromG3Document(doc: G3Doc): DocumentJSON {
 
 /** The content of a root, empty where the document has none by that name. */
 function treeIn(doc: G3Doc | undefined, root?: string): Tree {
-  const id = toRootId(root);
-  return doc && Object.hasOwn(doc.roots, id) ? must(doc.roots[id]) : EMPTY;
+  return (doc && treeAt(doc, toRootId(root))) ?? EMPTY;
 }
 function assertValidPoint(
   doc: G3Doc,
@@ -385,9 +477,7 @@ function assertValidPoint(
     invalidPoint();
   }
   const root = toRootId(point.root);
-  const tree = Object.hasOwn(doc.roots, root)
-    ? must(doc.roots[root])
-    : invalidPoint();
+  const tree = treeAt(doc, root) ?? invalidPoint();
   assertBoundary(tree, point.pos);
   return { pos: point.pos, root, tree };
 }
@@ -533,8 +623,7 @@ export function wrapDoc(
   }
 ): Doc {
   const { doc } = core;
-  let sized = widths.get(ctx.schema);
-  if (!sized) widths.set(ctx.schema, (sized = new WeakMap()));
+  const sized = recall(widths, ctx.schema, () => new WeakMap());
   const expose = (node: G3NodeJSON): NodeJSON => {
     const value = fromG3Node(node);
     if (keptContent(node)) sized.set(value, sizeOf(node));
@@ -626,9 +715,7 @@ export function wrapDoc(
             },
           };
       const res = mappedToMapping(mapCapture(core, cap), root, data.assoc);
-      return !Object.hasOwn(doc.roots, root)
-        ? { ...res, conflicts: ['root-gone'] }
-        : res;
+      return treeAt(doc, root) ? res : { ...res, conflicts: ['root-gone'] };
     },
     node(key: NodeKey) {
       const parsed = splitKey(key);
@@ -637,7 +724,7 @@ export function wrapDoc(
       const element = prefix === ctx.sessionPrefix;
       if (
         (!element && prefix !== `${ctx.sessionPrefix}-text`) ||
-        !Object.hasOwn(doc.roots, root)
+        !treeAt(doc, root)
       ) {
         return null;
       }
@@ -724,11 +811,8 @@ export function wrapDoc(
       }
     },
     point(path, offset, root, assoc = 1) {
-      const r = root ?? MAIN;
-      if (!Object.hasOwn(doc.roots, r) || !isInt(offset)) {
-        return null;
-      }
-      let tree = must(doc.roots[r]);
+      let tree = treeAt(doc, root ?? MAIN);
+      if (!tree || !isInt(offset)) return null;
       let pos = 0;
       let left = path.length;
       // WebKit 26.5 can crash when it compiles a loop over `path.entries()` here.
@@ -868,6 +952,7 @@ function lowerStep(
     }
     return { open: { ...head, id: nodeId(head.id, nextId) } };
   };
+  const reader = () => readerOf(g3Schema, nextId);
   if (step.kind === 'selection') {
     assertValidSelection(doc, step.value);
     return { g3Steps: [], repair: false, root: MAIN, selection: step.value };
@@ -880,19 +965,16 @@ function lowerStep(
     if (step.children?.some((n) => typeof n.text === 'string')) {
       refuse('malformed', root);
     }
-    const seen = new Set<string>();
-    const children =
-      step.children?.map((n) => toG3Node(n, g3Schema, nextId, seen)) ?? null;
+    const children = step.children && reader().readAll(step.children);
     return lowered(root, { children, root });
   }
   if (step.kind === 'replace') {
     const span = assertValidSpan(doc, step.range);
     const { root } = span;
     let { from, to } = span;
-    const seen = new Set<string>();
-    let insert: readonly G3NodeJSON[] = step.insert.value.children
-      .filter((child) => child.text !== '')
-      .map((child) => toG3Node(child, g3Schema, nextId, seen));
+    let insert: readonly G3NodeJSON[] = reader().readAll(
+      step.insert.value.children.filter((child) => child.text !== '')
+    );
     // Keep an identical enclosing shell and its anchors when only the content changes.
     while (insert.length === 1 && from + 1 < to) {
       const node = must(insert[0]);
@@ -902,8 +984,7 @@ function lowerStep(
         !frame.node ||
         frame.start !== from + 1 ||
         frame.content.size !== to - from - 2 ||
-        canonicalStringify(headOf(node)) !==
-          canonicalStringify(headOf(frame.node))
+        !sameJson(headOf(node), headOf(frame.node))
       ) {
         break;
       }

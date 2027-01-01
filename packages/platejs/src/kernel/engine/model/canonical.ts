@@ -2,8 +2,8 @@ import type { Json, Rule, Schema } from '../../model/types';
 
 export class KernelRefusalError extends Error {
   readonly status = 'refused' as const;
-  readonly code: string;
-  readonly blockers: readonly string[];
+  declare readonly code: string;
+  declare readonly blockers: readonly string[];
   constructor(code: string, message: string, blockers: readonly string[] = []) {
     super(message);
     this.code = code;
@@ -17,10 +17,6 @@ export function refuse(code: string, detail = code): never {
 }
 export function unbalanced(): never {
   refuse('unbalanced');
-}
-
-export function isMidSurrogatePair(text: string, offset: number): boolean {
-  return offset > 0 && (text.codePointAt(offset - 1) ?? 0) > 0xff_ff;
 }
 
 export function copyJson<T>(value: T, above: unknown[] = []): T {
@@ -72,6 +68,8 @@ function write(value: unknown): string {
 }
 export const canonicalStringify = (value: unknown): string =>
   write(copyJson(value));
+export const sameJson = (a: unknown, b: unknown): boolean =>
+  canonicalStringify(a) === canonicalStringify(b);
 
 export function canonicalParse<T = Json>(raw: string): T {
   if (typeof raw !== 'string') {
@@ -89,28 +87,23 @@ export function canonicalParse<T = Json>(raw: string): T {
   return parsed as T;
 }
 
-/** Two 64-bit FNV-1a lanes held as 32-bit halves. The second also mixes in each position. */
+/** Two 64-bit FNV-1a lanes. The second also mixes in each position. */
 function fnv1a64Hex(input: string): string {
-  const lane = (start: number, end: number, step: number) => {
-    let high = start;
-    let low = end;
+  const lane = (start: bigint, step: number) => {
+    let hash = start;
     for (let i = 0; i < input.length; i += 1) {
-      const mixed = (low ^ (input.charCodeAt(i) + step * (i + 1))) >>> 0;
-      low = mixed * 435;
-      high = (high * 435 + mixed * 256 + ((low / 2 ** 32) | 0)) >>> 0;
-      low >>>= 0;
+      const next = BigInt(input.charCodeAt(i) + step * (i + 1));
+      hash = BigInt.asUintN(64, (hash ^ next) * 0x1_00_00_00_01_b3n);
     }
-    return (
-      high.toString(16).padStart(8, '0') + low.toString(16).padStart(8, '0')
-    );
+    return hash.toString(16).padStart(16, '0');
   };
   return (
-    lane(0xcb_f2_9c_e4, 0x84_22_23_25, 0) +
-    lane(0x84_22_23_25, 0xcb_f2_9c_e4, 1)
+    lane(0xcb_f2_9c_e4_84_22_23_25n, 0) + lane(0x84_22_23_25_cb_f2_9c_e4n, 1)
   );
 }
 
-export function validateSchemaContract(schema: Schema) {
+/** Refuses a schema that is broken. The result reads the id of the schema, which takes longer than the rest of it. */
+export function validateSchemaContract(schema: Schema): () => string {
   const { id, marks, nodes, roots, rules } = schema;
   if (!Array.isArray(rules) || typeof id !== 'string' || !id) {
     refuse('missing-rule-id', 'Invalid schema');
@@ -124,8 +117,6 @@ export function validateSchemaContract(schema: Schema) {
     seen.add(r.id);
     return [r.id, r.type, r.fills ?? null, r.builtin ?? null, r.params ?? null];
   });
-  const digest = fnv1a64Hex(
-    canonicalStringify({ marks, nodes, roots, rules: entries })
-  );
-  return `schema:v1:${digest}`;
+  const contract = copyJson({ marks, nodes, roots, rules: entries });
+  return () => `schema:v1:${fnv1a64Hex(write(contract))}`;
 }

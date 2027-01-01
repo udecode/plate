@@ -42,7 +42,6 @@ export function drawnOf(
       const scope: NodeScope = {
         content: null,
         key: nodeKey,
-        slices: new Set(),
       };
       const Component = components.get(type) as
         | ComponentType<NodeViewProps>

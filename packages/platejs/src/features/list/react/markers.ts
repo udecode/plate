@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useSyncExternalStore } from 'react';
 
 import { definePlugin, getPluginStore, visitBlocks } from '../../../core';
-import { resolveDOMNode } from '../../../dom';
 import { slotView } from '../../../react/elements';
 import type { SlotProps } from '../../../react/plate-view';
 import { ListPlugin as CoreListPlugin } from '../../../subpaths/root/base';
@@ -30,8 +29,7 @@ const findOwnListMarkerTarget = (
 ): HTMLElement | null => {
   if (host.style.display === 'list-item') return host;
   const candidate = host.querySelector<HTMLElement>(isNumbered ? 'ol' : 'ul');
-  if (!candidate) return null;
-  return candidate.closest('[data-editor-node-key]') === host
+  return candidate?.closest('[data-editor-node="element"]') === host
     ? candidate
     : null;
 };
@@ -43,45 +41,37 @@ function ListNumberWriter({ editor, mounted }: SlotProps) {
     () => editor.doc
   );
   const listStore = getPluginStore(editor, CoreListPlugin);
+  const readStyles = () =>
+    (listStore.get() as Readonly<{ defaultLevelStyles?: unknown }>)
+      .defaultLevelStyles;
   const defaultLevelStyles = useSyncExternalStore(
     listStore.subscribe ?? noopSubscribe,
-    () =>
-      (listStore.get() as Readonly<{ defaultLevelStyles?: unknown }>)
-        .defaultLevelStyles,
-    () =>
-      (listStore.get() as Readonly<{ defaultLevelStyles?: unknown }>)
-        .defaultLevelStyles
+    readStyles,
+    readStyles
   );
 
   useIsomorphicLayoutEffect(() => {
     void version;
-    const content = mounted?.host ?? null;
-    if (!content) return;
-    const root = mounted?.root;
-    visitBlocks(editor, root, (block) => {
-      const { node } = block;
-      const { listType } = node as Readonly<{ listType?: unknown }>;
+    if (!mounted) return;
+    const { root } = mounted;
+    visitBlocks(editor, root, ({ key, node }) => {
+      const { indent, listType } = node as Readonly<{
+        indent?: unknown;
+        listType?: unknown;
+      }>;
       if (typeof listType !== 'string' || listType === 'task') return;
-      const local =
-        content.querySelector<HTMLElement>(
-          `[data-editor-node-key="${block.key.replaceAll('"', '\\"')}"]`
-        ) ?? resolveDOMNode(editor, block.key);
-      if (!local || !content.contains(local)) return;
-      const target = findOwnListMarkerTarget(local, listType === 'numbered');
-      if (!target) return;
-      const marker = listMarker(editor, block.key, root);
-      if (!marker) return;
+      const local = mounted.view.elementOf(key);
+      const target =
+        local && findOwnListMarkerTarget(local, listType === 'numbered');
+      const marker = target && listMarker(editor, key, root);
+      if (!target || !marker) return;
       if (target.tagName === 'OL') {
         if (marker.ordinal === undefined) target.removeAttribute('start');
         else if (target.getAttribute('start') !== String(marker.ordinal)) {
           target.setAttribute('start', String(marker.ordinal));
         }
-        const overflowPx = getListMarkerOverflowPx(
-          marker.label,
-          (node as Readonly<{ indent?: unknown }>).indent
-        );
-        target.style.paddingInlineStart =
-          overflowPx > 0 ? `${overflowPx}px` : '';
+        const overflow = getListMarkerOverflowPx(marker.label, indent);
+        target.style.paddingInlineStart = overflow > 0 ? `${overflow}px` : '';
       }
       if (marker.label) target.setAttribute('data-list-marker', marker.label);
       else target.removeAttribute('data-list-marker');

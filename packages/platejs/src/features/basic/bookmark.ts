@@ -472,6 +472,7 @@ export const BookmarkPlugin =
           'bookmark'
         ),
         provide(domElementSpecFacet, {
+          reads: ['bookmark', 'slug'],
           renderer: (el) => {
             const slug = isValidBookmarkSlug(el.bookmark)
               ? el.bookmark
@@ -491,7 +492,8 @@ export const BookmarkPlugin =
             isValidBookmarkSlug(node.bookmark)
               ? { attrs: { 'data-bookmark': node.bookmark } }
               : null,
-          targetTypes
+          targetTypes,
+          ['bookmark']
         ),
         provide(lifecycleFacet, {
           key: 'bookmark',

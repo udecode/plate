@@ -4,6 +4,7 @@ export { type ViewportPolicy, type VirtualRows, virtual } from '../kernel/view';
 export {
   ancestors,
   blockAt,
+  elementAround,
   ends,
   listen,
   meet,
@@ -11,7 +12,6 @@ export {
   placeAt,
   required,
   type Sketch,
-  type SketchSpec,
   sketch,
   stopAll,
   trail,

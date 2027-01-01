@@ -6,7 +6,7 @@ import {
   invariantFacet,
   lifecycleFacet,
 } from './facets';
-import { compilePlugins } from './plugin';
+import { compilePlugins, isPlainObject } from './plugin';
 import { span } from './read';
 import { createHost, hostSlot, type PluginHost } from './reader';
 import { recall } from './recall';
@@ -49,15 +49,15 @@ function hasRepeat(was: Doc, doc: Doc, steps: readonly Step[]): boolean {
 }
 
 const freezeClone = <T>(value: T): T => {
-  if (typeof value !== 'object' || value === null) return value;
   if (Array.isArray(value)) {
     return Object.freeze(value.map(freezeClone)) as unknown as T;
   }
-  const proto = Object.getPrototypeOf(value);
-  if (proto !== Object.prototype && proto !== null) return value;
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(value)) out[k] = freezeClone(v);
-  return Object.freeze(out) as T;
+  if (!isPlainObject(value)) return value;
+  return Object.freeze(
+    Object.fromEntries(
+      Object.entries(value).map(([name, each]) => [name, freezeClone(each)])
+    )
+  ) as T;
 };
 
 const schemas = new WeakMap<PluginHost['compiled'], Program['schema']>();

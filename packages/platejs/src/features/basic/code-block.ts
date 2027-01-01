@@ -257,6 +257,7 @@ export const CodeBlockPlugin =
         defineInputRule({ ...rule, pluginKey: rule.pluginKey ?? 'codeBlock' })
       ),
       provide(domElementSpecFacet, {
+        reads: ['language', 'lang'],
         renderer: (el) => {
           const lang =
             typeof el.language === 'string' && el.language

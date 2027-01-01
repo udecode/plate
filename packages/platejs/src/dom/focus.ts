@@ -3,6 +3,7 @@ import { type MountedHost, mountedRegistry } from '../core/mounted';
 import { ends, point, span, textblockAt } from '../core/read';
 import { selectionRoot } from '../core/tree-selection';
 import type { NodeKey, Point, Span } from '../core/types';
+import { elementAround } from '../kernel/view/parts';
 import { getActiveElement } from './active';
 
 export { getActiveElement } from './active';
@@ -107,7 +108,7 @@ export function caretBox(
   const [own] = view.rects(span(pos, pos, root));
   const block = textblockAt(editor.state, at);
   const [node, offset = 0] = view.toDOM(at) ?? [];
-  const el = node?.nodeType === 1 ? (node as Element) : node?.parentElement;
+  const el = elementAround(node);
   if (!block || !node || !el) return own;
   const boxesOf = (...[from, start, to, end]: [Node, number, Node, number]) => {
     const range = host.ownerDocument.createRange();

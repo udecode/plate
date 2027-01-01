@@ -1,3 +1,4 @@
+import { firstNot, recall } from '../../model/types';
 import type { Indexed, Locations, Place, Segment } from './anchor';
 import type { Draft } from './author';
 import { writeOn } from './bridge';
@@ -6,7 +7,6 @@ import type { Home } from './core';
 import {
   type Doc,
   type Piece,
-  addPieces,
   elementsIn,
   frameAt,
   isName,
@@ -14,8 +14,9 @@ import {
   isTextPiece,
   piecesSize,
   rootOf,
-  slicePieces,
+  seedWriter,
   sliceTree,
+  treeAt,
   withKey,
 } from './doc';
 import {
@@ -36,7 +37,7 @@ import {
   partsOf,
   isShallow,
 } from './op';
-import { type Schema, named, checkContent } from './schema';
+import { type Schema, named } from './schema';
 import type { LocalChange } from './session';
 import type { Step } from './state';
 import {
@@ -46,7 +47,6 @@ import {
   adopt,
   childBy,
   isText,
-  toArray,
   treeOf,
 } from './tree';
 
@@ -65,9 +65,7 @@ export class ByWriter {
   ) {
     for (const [index, part] of parts.entries()) {
       if (!filter(part)) continue;
-      const list = this.#lists.get(part.writer);
-      if (list) list.push([index, part]);
-      else this.#lists.set(part.writer, [[index, part]]);
+      recall(this.#lists, part.writer, () => []).push([index, part]);
     }
     for (const list of this.#lists.values()) {
       list.sort((a, b) => a[1].at - b[1].at);
@@ -76,15 +74,12 @@ export class ByWriter {
   /** Those that have something of a run. */
   in({ writer, at, size }: Pick<Segment, 'writer' | 'at' | 'size'>) {
     const list = this.#lists.get(writer) ?? [];
-    let [low, high] = [0, list.length];
-    while (low < high) {
-      const middle = (low + high) >> 1;
-      const part = must(list[middle])[1];
-      if (part.at + part.size > at) high = middle;
-      else low = middle + 1;
-    }
-    while (high < list.length && must(list[high])[1].at < at + size) high += 1;
-    return list.slice(low, high);
+    const where = (test: (part: Segment) => boolean) =>
+      firstNot(list.length, (i) => test(must(list[i])[1]));
+    return list.slice(
+      where((part) => part.at + part.size <= at),
+      where((part) => part.at < at + size)
+    );
   }
 }
 
@@ -94,7 +89,7 @@ let searched: { parts: readonly Segment[]; index: ByWriter } | undefined;
 /** The parts of a list in order, with an index by position. */
 class Runs implements LocalRuns {
   readonly spans = this;
-  readonly parts: readonly Segment[];
+  declare readonly parts: readonly Segment[];
   /** Where each part starts, and where the last one ends. */
   readonly #starts: number[] = [0];
   constructor(parts: readonly Segment[]) {
@@ -115,13 +110,7 @@ class Runs implements LocalRuns {
   /** The index of the shown part that has a position, or the number of parts. */
   #indexAt(pos: number) {
     const starts = this.#starts;
-    let [low, high] = [0, starts.length];
-    while (low < high) {
-      const middle = (low + high) >> 1;
-      if (must(starts[middle]) > pos) high = middle;
-      else low = middle + 1;
-    }
-    return low - 1;
+    return firstNot(starts.length, (i) => must(starts[i]) <= pos) - 1;
   }
   at(pos: number): Place | null {
     const from = pos < 0 ? Infinity : this.#indexAt(pos);
@@ -156,86 +145,6 @@ class Runs implements LocalRuns {
     return searched.index
       .in({ writer, at, size })
       .map(([i, value]) => ({ start: must(this.#starts[i]), value }));
-  }
-  /** Takes deletions under one name as part of those under another. */
-  renamed(from: string, to: string) {
-    const next: Segment[] = [];
-    for (const part of this.parts) {
-      const gone = part.gone.map((name) => (name === from ? to : name));
-      const prev = next.at(-1);
-      if (
-        prev?.hidden &&
-        part.hidden &&
-        prev.writer === part.writer &&
-        prev.at + prev.size === part.at &&
-        [prev.gone, gone].every(
-          (names) => names.length === 1 && names[0] === to
-        )
-      ) {
-        const hidden = [...prev.hidden];
-        addPieces(hidden, part.hidden);
-        next[next.length - 1] = {
-          ...prev,
-          size: prev.size + part.size,
-          hidden,
-        };
-      } else next.push({ ...part, gone });
-    }
-    return this.with(next);
-  }
-  /** These runs, with what only `other` has. That stays hidden, behind what it follows there. */
-  keeping(other: LocalRuns, tree: Tree, name: string) {
-    const known = new ByWriter(this.parts);
-    const more = new Map<number, Array<[offset: number, part: Segment]>>();
-    let behind = -1;
-    let offset = 0;
-    for (const { start, value: v } of other.places()) {
-      const end = v.at + v.size;
-      let { at } = v;
-      const add = (stop: number) => {
-        if (stop <= at) return;
-        const [from, to] = [at - v.at, stop - v.at];
-        const part = {
-          ...v,
-          at,
-          size: stop - at,
-          shown: false,
-          gone: v.shown ? [name] : v.gone,
-          hidden: v.shown
-            ? sliceTree(tree, start + from, start + to)
-            : slicePieces(must(v.hidden), from, to),
-        };
-        const parts = more.get(behind);
-        if (parts) parts.push([offset, part]);
-        else more.set(behind, [[offset, part]]);
-      };
-      for (const [index, part] of known.in(v)) {
-        add(part.at);
-        at = Math.min(end, part.at + part.size);
-        behind = index;
-        offset = at - part.at;
-      }
-      add(end);
-    }
-    if (!more.size) return this;
-    const parts = (more.get(-1) ?? []).map(([, part]) => part);
-    for (const [index, part] of this.parts.entries()) {
-      let from = 0;
-      const cut = (to: number) => {
-        if (from === to) return;
-        const hidden = part.hidden && slicePieces(part.hidden, from, to);
-        parts.push({ ...part, at: part.at + from, size: to - from, hidden });
-        from = to;
-      };
-      // A move in the other runs can turn the order around.
-      const extras = (more.get(index) ?? []).sort(([a], [b]) => a - b);
-      for (const [to, extra] of extras) {
-        cut(to);
-        parts.push(extra);
-      }
-      cut(part.size);
-    }
-    return this.with(parts);
   }
   edit(
     tree: Tree,
@@ -330,12 +239,10 @@ export interface Repaired {
   readonly was: Local;
   readonly now: Local;
 }
-interface LocalRuns extends Locations {
+export interface LocalRuns extends Locations {
   readonly parts: readonly Segment[];
   with(parts: readonly Segment[]): LocalRuns;
   places(from?: number): Generator<Place>;
-  renamed(from: string, to: string): LocalRuns;
-  keeping(other: LocalRuns, tree: Tree, name: string): LocalRuns;
   edit(
     tree: Tree,
     edits: readonly Edit[],
@@ -370,15 +277,11 @@ export interface Local extends Indexed {
   >;
 }
 
-export function local(schema: Schema, doc: Doc): Local {
-  checkContent(schema, doc);
-  const writerOf = (root: string) => (root === 'main' ? '@' : `@${root}`);
-  /** Where the elements of each root are. One object for each element would take longer than the rest of this. */
-  const names = new Map<string, Map<string, number>>();
+/** A frame of a document as it was opened. `find` tells where an element of it is by its id. */
+export function local(schema: Schema, doc: Doc, find: Local['find']): Local {
   const lines = Object.fromEntries(
     Object.entries(doc.roots).map(([root, tree]) => {
-      names.set(root, new Map(elementsIn(toArray(tree))));
-      const weave = new Runs([run(writerOf(root), 0, tree.size)]);
+      const weave = new Runs([run(seedWriter(root), 0, tree.size)]);
       return [root, { tree, weave }];
     })
   );
@@ -394,11 +297,13 @@ export function local(schema: Schema, doc: Doc): Local {
       return draftOn(this, id);
     },
     find(id) {
-      let home = this.added.get(id);
-      if (home) return home;
-      for (const [root, ids] of names) {
-        const n = ids.get(id);
-        if (n !== undefined) home = { root, token: [writerOf(root), n] };
+      let home = this.added.get(id) ?? find(id);
+      // While the edit that took an id is undone, the element before has it again.
+      while (
+        home?.was &&
+        !this.lines[home.root]?.weave.positionOf(home.token)?.shown
+      ) {
+        home = home.was;
       }
       return home;
     },
@@ -407,6 +312,18 @@ export function local(schema: Schema, doc: Doc): Local {
     },
   };
 }
+
+/** A frame with other content in a root. Without a tree, its document has that root no longer. */
+export const withRoot = (
+  frame: Local,
+  root: string,
+  line: Local['lines'][string],
+  tree?: Tree
+): Local => ({
+  ...frame,
+  lines: { ...frame.lines, [root]: line },
+  doc: { ...frame.doc, roots: withKey(frame.doc.roots, root, tree) },
+});
 
 /** A saved Plate document may hold text beside its top blocks. Only a shared room gathers it into one. */
 const holdsText = (schema: Schema, node: ElementJSON | null): boolean =>
@@ -427,31 +344,25 @@ function draftOn(base: Local, id: string) {
     const size = piecesSize(pieces);
     count += size;
     const made = elementsIn(pieces, start);
-    let isShared = frame.added === added;
-    for (const [key] of made) {
-      if (!key || key.startsWith('~')) refuse('bad-node');
-      const home = frame.find(key);
-      if (!home) continue;
-      isShared = false;
-      if (schema.partialIds) continue;
-      if (!schema.types.has('*')) refuse('duplicate-id');
-      reused.push(home);
-    }
-    // New names go in the map of the frames before, which have no place for them. One that is taken again needs a copy.
-    if (made.length && !isShared) {
-      frame = { ...frame, added: (added = new Map(frame.added)) };
+    // The frames before have no place for what is new here, so one map does for the whole draft.
+    if (made.length && !added) {
+      added = new Map(frame.added);
+      frame = { ...frame, added };
     }
     for (const [key, at] of made) {
-      added?.set(key, { root, token: [writer, at] });
+      if (!key || key.startsWith('~')) refuse('bad-node');
+      const home = frame.find(key);
+      if (home && !schema.partialIds) {
+        if (!schema.types.has('*')) refuse('duplicate-id');
+        reused.push(home);
+      }
+      added?.set(key, {
+        root,
+        token: [writer, at],
+        was: added.get(key) ?? home,
+      });
     }
     return run(writer, start, size);
-  }
-  function put(root: string, tree: Tree, weave: LocalRuns) {
-    frame = {
-      ...frame,
-      lines: { ...frame.lines, [root]: { tree, weave } },
-      doc: { ...frame.doc, roots: withKey(frame.doc.roots, root, tree) },
-    };
   }
   function apply(root: string, all: readonly Edit[]) {
     const edits = all.filter((e) => e.from < e.to || e.insert?.length);
@@ -470,7 +381,7 @@ function draftOn(base: Local, id: string) {
     }
     ranges.push(...changedRanges(edits));
     dirty.set(root, ranges);
-    put(root, next, weave);
+    frame = withRoot(frame, root, { tree: next, weave }, next);
   }
   function step(input: Step, root: string, fit: boolean) {
     repair ||= fit;
@@ -490,11 +401,7 @@ function draftOn(base: Local, id: string) {
       const line = tree
         ? { tree, weave: new Runs([make(root, must(children))]) }
         : { ...must(lines[root]), gone: id };
-      frame = {
-        ...frame,
-        lines: { ...lines, [root]: line },
-        doc: { ...doc, roots: withKey(doc.roots, root, tree) },
-      };
+      frame = withRoot(frame, root, line, tree);
       if (tree) dirty.set(root, [[0, tree.size]]);
     } else if ('dest' in input) {
       const { from, to, dest } = input;
@@ -599,11 +506,14 @@ function draftOn(base: Local, id: string) {
       // Looping text grammars stay valid when marks split or join leaves; stricter ones still validate.
       if (isInked) {
         if (checked.length) {
-          const ranges = dirty.get(root) ?? [];
-          ranges.push(...checked);
-          dirty.set(root, ranges);
+          recall(dirty, root, () => []).push(...checked);
         }
-        put(root, next, must(lines[root]).weave);
+        frame = withRoot(
+          frame,
+          root,
+          { ...must(lines[root]), tree: next },
+          next
+        );
       }
       apply(root, inOrder(edits));
     }
@@ -620,13 +530,10 @@ function draftOn(base: Local, id: string) {
       const repairs: Repaired[] = [];
       for (const root of dirty.keys()) {
         for (let pass = 0; ; pass++) {
-          if (!Object.hasOwn(frame.doc.roots, root)) break;
-          const tree = rootOf(frame.doc, root);
+          const tree = treeAt(frame.doc, root);
+          if (!tree) break;
           const ranges = must(dirty.get(root)).sort((a, b) => a[0] - b[0]);
-          const fixes = neededEdits(schema, tree, ranges, {
-            isKept: () => false,
-            isRevived: () => false,
-          });
+          const fixes = neededEdits(schema, tree, ranges);
           if (!fixes.length) break;
           if (!repair) refuse('illegal-content');
           if (pass >= 31) refuse('nonterminating-repair');

@@ -1,6 +1,7 @@
 import { batchOf } from '../kernel/model/bulk';
 import { facet } from './facet';
 import { gridFacet } from './facets';
+import { sameJson } from './json';
 import {
   allowsMark,
   canMark,
@@ -141,8 +142,11 @@ function hollow(tx: Transaction): void {
 // ---- insert
 
 /** Makes the caret hold on to what is on its right, so that it moves along when something goes in before that. */
-const holdRight = (tx: Transaction, pos: number, root: string | undefined) =>
-  select(tx, point(pos, root));
+function holdRight(tx: Transaction, pos: number, root: string | undefined) {
+  const range = span(pos, pos, root);
+  // While somebody types, each letter leaves it that way for the next one.
+  if (!sameJson(tx.state.selection, { kind: 'text', range })) select(tx, range);
+}
 
 /** Types text in place of the selection or of a range. It takes on the marks around it. */
 export function insertText(tx: Transaction, text: string, target?: Span): void {
@@ -468,7 +472,8 @@ export function deleteRange(tx: Transaction, target?: Span): void {
     at = cut(tx, range);
   });
   at = Math.min(at, tx.state.doc.size(root));
-  if (textblockAt(tx.state, point(at, root))) select(tx, point(at, root));
+  const pos = point(at, root);
+  if (textblockAt(tx.state, pos)) select(tx, pos);
   else if (!caretInto(tx, at, root, side)) {
     caretInto(tx, at, root, side < 0 ? 1 : -1);
   }
@@ -569,18 +574,20 @@ let letters: Intl.Segmenter | undefined;
 /** How far the next edge of a unit is from an offset. */
 function reach(text: string, offset: number, unit: Unit, side: -1 | 1): number {
   if (unit === 'block') return side < 0 ? offset : text.length - offset;
-  words ??= new Intl.Segmenter(undefined, { granularity: 'word' });
-  letters ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  const isWord = unit === 'word';
+  const seg = isWord
+    ? (words ??= new Intl.Segmenter(undefined, { granularity: 'word' }))
+    : (letters ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' }));
   // A letter is short, so a window keeps this independent of the length of the block.
-  const width = unit === 'word' ? text.length : 64;
+  const width = isWord ? text.length : 64;
   const start = side < 0 ? Math.max(0, offset - width) : offset;
   const part = text.slice(start, side < 0 ? offset : offset + width);
-  const parts = [...(unit === 'word' ? words : letters).segment(part)];
+  const parts = [...seg.segment(part)];
   if (side < 0) parts.reverse();
   let size = 0;
   for (const { segment, isWordLike } of parts) {
     size += segment.length;
-    if (unit === 'character' || isWordLike) break;
+    if (!isWord || isWordLike) break;
   }
   return size;
 }
@@ -781,11 +788,8 @@ export function unwrap(
   type: string | NodeKey,
   target?: Span
 ): boolean {
-  const named = tx.state.doc.node(type as NodeKey)
-    ? elementOf(tx, type as NodeKey)
-    : null;
   const shell =
-    named ??
+    elementOf(tx, type as NodeKey) ??
     chainAt(tx.state, rangeIn(tx, target).anchor).findLast(
       ({ node }) => node.type === type
     );

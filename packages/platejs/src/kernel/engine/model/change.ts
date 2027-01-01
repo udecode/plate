@@ -11,6 +11,8 @@ import { applyEdits } from './edit';
 import type { Folded } from './fold';
 import { inlineGaps } from './inline-gaps';
 import { type Op, partsOf } from './op';
+import type { Session } from './session';
+import { arrive } from './stacks';
 import { type Props, deepFreeze, toArray } from './tree';
 
 /** What an edit of attributes sets and what it takes away. */
@@ -37,6 +39,21 @@ export function arrivalOf(
   if (!op.acts.length) return null;
   const next = { core: { doc: core.doc }, patches };
   return { op, change: () => changeFor({ doc, schema }, next, op, 'remote') };
+}
+
+/** A commit of what came from the room. One edit keeps its name, and edits of several people have no actor. */
+export function commitOf(rec: Session, arrived: readonly Arrival[]) {
+  const [first, ...others] = arrived;
+  const actors = new Set(arrived.map(({ op }) => partsOf(op.id)[0]));
+  const [actor] = actors;
+  return {
+    op: null,
+    origin: 'remote' as const,
+    arrived,
+    settle: () => arrive(rec),
+    ...(actor !== undefined && { actor: actors.size > 1 ? '' : actor }),
+    ...(first && !others.length && { id: first.op.id }),
+  };
 }
 
 // Only the fold knows which writes won, which moved, and which no longer show.

@@ -18,6 +18,7 @@ import {
 import { type Editor, type NodeKey, setProps } from '../../../core';
 import { sameJson } from '../../../core/json';
 import type { Mounted } from '../../../dom';
+import { nodeKeyOf } from '../../../dom/node-key';
 import { findSlot } from '../queries';
 import {
   bandAt,
@@ -189,7 +190,7 @@ export function createTableSurface(editor: Editor, mounted: Mounted | null) {
     const { map, tableEl } = table;
     rows = [...tableEl.children]
       .flatMap((section) => [...section.children] as HTMLElement[])
-      .filter(({ dataset }) => dataset.editorNodeKey);
+      .filter(nodeKeyOf);
     const widths =
       measureDomColumnWidths(tableEl, map.width) ??
       // A table without widths shares its own one out evenly.
@@ -225,7 +226,7 @@ export function createTableSurface(editor: Editor, mounted: Mounted | null) {
       const space = axis === 'row' ? spaces[index] : 0;
       return {
         isSelected: view.menu?.axis === axis || target.selected[axis] === index,
-        key: axis === 'row' ? rows[index]?.dataset.editorNodeKey : undefined,
+        key: (axis === 'row' && nodeKeyOf(rows[index])) || undefined,
         style: { [SIDE[axis]]: offsetOf(axis, (from + to + space) / 2) },
       };
     };
@@ -426,8 +427,8 @@ export function createTableSurface(editor: Editor, mounted: Mounted | null) {
     const index = edgeOf(grip[axis]);
     const sizes = lines[axis].slice(1).map((line, i) => line - lines[axis][i]);
     if (axis === 'row') {
-      const { dataset, style } = rows[index];
-      const rowKey = dataset.editorNodeKey as NodeKey;
+      const { style } = rows[index];
+      const rowKey = nodeKeyOf(rows[index]) as NodeKey;
       const last = style.getPropertyValue(ROW_HEIGHT);
       const own = sizes[index] - spaces[index];
       const heightOf = (delta: number) =>

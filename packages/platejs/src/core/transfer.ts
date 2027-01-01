@@ -1,5 +1,5 @@
 import { sliceRange } from '../kernel/model/slice';
-import { safeUrl } from './draw';
+import { IMAGE, safeUrl } from './draw';
 import { facet } from './facet';
 import {
   dataTransferFormatFacet,
@@ -18,15 +18,8 @@ export const SLICE_FORMAT = 'application/x-platejs-slice';
 const MAX_RECEIPT_BYTES = 1_000_000;
 const MAX_RECEIPT_MS = 300_000;
 const MAX_SLICE_DEPTH = 64;
-const UNSAFE_KEYS = new Set([
-  '$js',
-  '__proto__',
-  'authored',
-  'constructor',
-  'dangerouslySetInnerHTML',
-  'expression',
-  'prototype',
-]);
+const UNSAFE_KEY =
+  /^(?:(?:\$js|__proto__|authored|constructor|dangerouslySetInnerHTML|expression|prototype)$|\{|suggestion)/;
 
 type TransferReceipt = Readonly<{
   at: number;
@@ -52,24 +45,20 @@ const normalizeClipboardHtml = (html: string): string => {
 const isPlain = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const sanitizeValue = (value: unknown, depth = 0): unknown => {
+/** A copy without unsafe names, and without lists and objects that lie too deep. */
+const sanitizeValue = (value: unknown, depth: number): unknown => {
+  if (value === null || typeof value !== 'object') return value;
   if (depth > MAX_SLICE_DEPTH) return undefined;
   if (Array.isArray(value)) {
-    return value
-      .map((item) => sanitizeValue(item, depth + 1))
-      .filter((item) => item !== undefined);
+    return value.flatMap((item) => {
+      const clean = sanitizeValue(item, depth + 1);
+      return clean === undefined ? [] : [clean];
+    });
   }
-  if (!isPlain(value)) return value;
   const out: Record<string, unknown> = {};
-  for (const [key, each] of Object.entries(value)) {
-    if (
-      UNSAFE_KEYS.has(key) ||
-      key.startsWith('{') ||
-      key.startsWith('suggestion')
-    ) {
-      continue;
-    }
-    const clean = sanitizeValue(each, depth + 1);
+  for (const [key, item] of Object.entries(value)) {
+    if (UNSAFE_KEY.test(key)) continue;
+    const clean = sanitizeValue(item, depth + 1);
     if (clean !== undefined) out[key] = clean;
   }
   return out;
@@ -114,100 +103,91 @@ export const textSlice = (text: string): Slice => {
     1
   );
 };
+/** Ends the reading of data that is no slice. */
+function need(isFine: unknown): asserts isFine {
+  if (!isFine) throw new Error('slice');
+}
+/** Whether an element can come in with an address. Nobody here can read a blob of another app. */
+const takesUrl = (type: string, url: string): boolean => {
+  if (safeUrl(url) === null) return isImage(type) && IMAGE.test(url);
+  return (
+    isImage(type) ||
+    !/^[\0- ]*b[\0- ]*l[\0- ]*o[\0- ]*b[\0- ]*:/i.test(url) ||
+    /^blob:(?:sha256:)?[0-9a-f]{64}$/.test(url.trim())
+  );
+};
+const isImage = (type: string) => type === 'image' || type === 'img';
 /** A slice from data that an editor wrote, or null when the text is none or holds elements that this one does not know. */
 export function parseSlice(reader: Reader, data: string): Slice | null {
   const state = stateOf(reader);
   const { nodes } = state.schema;
   const editorSchema = facet(state, schemaFacet);
   const ids = new Set<string>();
-  let rawRoots: Readonly<Record<string, unknown>> | undefined;
-  const cleanNode = (node: unknown, depth: number): NodeJSON | null => {
-    if (depth > MAX_SLICE_DEPTH || !isPlain(node)) return null;
-    const isElement = 'children' in node;
-    if (
+  const cleanAll = (list: unknown, roots: unknown, depth: number) => {
+    need(Array.isArray(list));
+    return list.map((node) => cleanNode(node, roots, depth));
+  };
+  const cleanNode = (
+    node: unknown,
+    roots: unknown,
+    depth: number
+  ): NodeJSON => {
+    need(depth <= MAX_SLICE_DEPTH && isPlain(node));
+    const { children, ...own } = node;
+    const { childRoots, id, text, type, url } = own;
+    const isElement = children !== undefined;
+    need(
       isElement
-        ? typeof node.type !== 'string' ||
-          !Object.hasOwn(nodes, node.type) ||
-          'text' in node
-        : typeof node.text !== 'string' || 'type' in node
-    ) {
-      return null;
-    }
+        ? typeof type === 'string' &&
+            Object.hasOwn(nodes, type) &&
+            text === undefined
+        : typeof text === 'string' && type === undefined
+    );
     if (isElement) {
-      const { childRoots, id, type, url } = node;
       if (id !== undefined) {
-        if (typeof id !== 'string' || !id || ids.has(id)) return null;
+        need(typeof id === 'string' && id && !ids.has(id));
         ids.add(id);
       }
-      if (typeof url === 'string') {
-        const isImage = type === 'image' || type === 'img';
-        const isRaster =
-          isImage &&
-          /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp);base64,/i.test(url);
-        const isForeignBlob =
-          !isImage &&
-          /^[\0- ]*b[\0- ]*l[\0- ]*o[\0- ]*b[\0- ]*:/i.test(url) &&
-          !/^blob:(?:sha256:)?[0-9a-f]{64}$/.test(url.trim());
-        if (isForeignBlob || (safeUrl(url) === null && !isRaster)) return null;
-      }
-      if (
-        childRoots !== undefined &&
-        !(
-          isPlain(childRoots) &&
-          rawRoots &&
-          Object.values(childRoots).every(
-            (name) =>
-              typeof name === 'string' &&
-              name !== 'main' &&
-              Object.hasOwn(rawRoots ?? {}, name)
-          )
-        )
-      ) {
-        return null;
+      need(typeof url !== 'string' || takesUrl(type as string, url));
+      if (childRoots !== undefined) {
+        need(isPlain(childRoots) && roots);
+        for (const name of Object.values(childRoots)) {
+          need(typeof name === 'string' && Object.hasOwn(roots, name));
+        }
       }
     }
-    const children = isElement && cleanAll(node.children, depth + 1);
-    if (isElement && !children) return null;
-    const { children: _, ...rest } = node;
     const out = {
-      ...(sanitizeValue(rest, depth) as object),
-      ...(children && { children }),
+      ...(isElement && { children: cleanAll(children, roots, depth + 1) }),
+      ...(sanitizeValue(own, depth) as object),
     } as NodeJSON;
-    return editorSchema.invalid(editorSchema, out).length ? null : out;
-  };
-  const cleanAll = (list: unknown, depth: number): NodeJSON[] | null => {
-    if (!Array.isArray(list)) return null;
-    const cleaned = list.map((node) => cleanNode(node, depth));
-    return cleaned.every((node) => node !== null) ? cleaned : null;
+    need(!editorSchema.invalid(editorSchema, out).length);
+    return out;
   };
   try {
     const raw: unknown = JSON.parse(data);
-    if (!isPlain(raw) || !isPlain(raw.value)) return null;
+    need(isPlain(raw) && isPlain(raw.value));
     const { openEnd, openStart, value } = raw;
-    const isDepth = (depth: unknown): depth is number =>
-      Number.isSafeInteger(depth) && Number(depth) >= 0;
-    if (!isDepth(openStart) || !isDepth(openEnd)) return null;
-    let roots: Record<string, NodeJSON[]> | undefined;
-    if (value.roots !== undefined) {
-      if (!isPlain(value.roots) || Object.hasOwn(value.roots, 'main')) {
-        return null;
-      }
-      rawRoots = value.roots;
-      roots = {};
-      for (const [name, list] of Object.entries(rawRoots)) {
-        const cleaned = cleanAll(list, 1);
-        if (!cleaned) return null;
-        roots[name] = cleaned;
-      }
+    for (const depth of [openStart, openEnd]) {
+      need(Number.isSafeInteger(depth) && (depth as number) >= 0);
     }
-    const children = cleanAll(value.children, 0);
-    return (
-      children && {
-        openEnd,
-        openStart,
-        value: { children, ...(roots && { roots }) },
-      }
-    );
+    const { children, roots } = value;
+    need(roots === undefined || isPlain(roots));
+    need(!roots || !Object.hasOwn(roots, 'main'));
+    return {
+      openEnd: openEnd as number,
+      openStart: openStart as number,
+      value: {
+        ...(roots && {
+          roots: Object.fromEntries(
+            Object.entries(roots).map(([name, list]) => [
+              name,
+              cleanAll(list, roots, 1),
+            ])
+          ),
+        }),
+        children: cleanAll(children, roots, 0),
+      },
+    };
   } catch {
     return null;
   }
@@ -251,17 +231,14 @@ export function encodeSlice(
   }
   return data;
 }
-/** Whether a schema knows all elements in some content. */
+/** Whether an editor knows all elements. */
 const isKnown = (
-  nodes: Readonly<Record<string, unknown>>,
+  nodes: EditorState['schema']['nodes'],
   list: readonly NodeJSON[]
 ): boolean =>
   list.every(
-    ({ children, type }) =>
-      !children ||
-      (type !== undefined &&
-        Object.hasOwn(nodes, type) &&
-        isKnown(nodes, children))
+    ({ type, children }) =>
+      !children || (Object.hasOwn(nodes, type) && isKnown(nodes, children))
   );
 export interface SliceClipboardMeta {
   readonly plain: string | undefined;

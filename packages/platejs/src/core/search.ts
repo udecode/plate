@@ -1,1 +1,1 @@
-export { firstNot } from '../kernel/model/search';
+export { firstNot, isMidSurrogatePair } from '../kernel/model/search';

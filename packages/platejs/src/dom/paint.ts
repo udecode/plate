@@ -5,6 +5,7 @@ import { CHANNELS, type HighlightChannel, highlightName } from '../core/facets';
 import type { Run } from '../core/lanes';
 import { ends } from '../core/read';
 import { recall } from '../core/recall';
+import { firstNot } from '../core/search';
 import type { NodeKey, Span } from '../core/types';
 import type { Page, PageRow, Painter } from '../kernel/view';
 import {
@@ -55,6 +56,8 @@ export interface PaintSource {
 const DENSE = 64;
 /** With so few of them in a block, it costs more to ask where they are than to paint those that nobody sees. */
 const FEW = 32;
+/** From this many rows on, it looks for the first one on the screen, and not at all of them. */
+const MANY = 1000;
 /** What a reader looks for. There are few of them at a time. */
 const EXACT = /-(active|hover)/;
 /** How every browser writes a color that is not there. */
@@ -132,7 +135,8 @@ export function painterOf(
     if (was && row === composing) return was.pieces;
     const all = runs(row);
     const range = selected();
-    if (was?.said[0] === all && was.said[1] === range) return was.pieces;
+    const said = [all, range, row.value];
+    if (was?.said.every((each, i) => each === said[i])) return was.pieces;
     const now = [...all];
     if (range) {
       const { from, to } = ends(range);
@@ -140,20 +144,21 @@ export function painterOf(
       now.push(['secondary', from - start, to - start]);
       now.sort((a, b) => a[1] - b[1]);
     }
-    const pieces = cutRuns(row, now);
-    known.set(row, { said: [all, range], pieces });
+    // A row finds its texts when somebody asks, and most of them have no color.
+    const pieces = now.length ? cutRuns(row, now) : [];
+    known.set(row, { said, pieces });
     return pieces;
   };
+  const styleOf = (el: Element, pseudo?: string) =>
+    win.getComputedStyle(el, pseudo);
+  const boxOf = (el: Element | Range) => el.getBoundingClientRect();
   const lookOf = ({ channel, node }: Piece) => {
     const el = node.parentElement ?? host;
     return recall(
       recall(looks, el, () => new Map<HighlightChannel, Look>()),
       channel,
       () => {
-        const style = win.getComputedStyle(
-          el,
-          `::highlight(${highlightName(channel)})`
-        );
+        const style = styleOf(el, `::highlight(${highlightName(channel)})`);
         return {
           cuts: ancestors(el),
           fill: style.backgroundColor,
@@ -162,9 +167,9 @@ export function painterOf(
             : '',
           weight: Number.parseFloat(style.textDecorationThickness) || 1,
           isFlat:
-            style.color === win.getComputedStyle(el).color &&
+            style.color === styleOf(el).color &&
             trail(el, host).every((each) => {
-              const around = win.getComputedStyle(each);
+              const around = styleOf(each);
               return (
                 around.backgroundImage === 'none' &&
                 CLEAR.test(around.backgroundColor)
@@ -178,22 +183,23 @@ export function painterOf(
   const clipOf = (cuts: readonly Element[]) => {
     const { innerHeight: bottom, innerWidth: right } = win;
     return cuts
-      .map((each) => each.getBoundingClientRect())
+      .map(boxOf)
       .reduce<Box>(meet, { left: 0, top: 0, right, bottom });
   };
   /** Finds what has a color near the screen. */
-  const find = ({ chunks, rows, viewport }: Page) => {
+  const find = (now: Page) => {
+    const { rows } = now.viewport;
     const slack = (screen.bottom - screen.top) / 4;
-    const isNear = ({ bottom, top }: Box) =>
-      bottom >= screen.top - slack && top <= screen.bottom + slack;
-    const isSeen = (each: Element | Range) =>
-      isNear(each.getBoundingClientRect());
+    const isAbove = ({ bottom }: Box) => bottom < screen.top - slack;
+    const isBelow = ({ top }: Box) => top > screen.bottom + slack;
+    const isNear = (box: Box) => !isAbove(box) && !isBelow(box);
+    const isSeen = (each: Element | Range) => isNear(boxOf(each));
     /** Leaves out what is away from the screen. The box of a range has all of its text in it, whichever way that goes. */
     const cut = (list: readonly Piece[]): readonly Piece[] => {
       const [first] = list;
       if (!first || list.length <= FEW) return list;
       const last = list.reduce((a, b) => (b.to > a.to ? b : a));
-      const box = aim(measure, first, last).getBoundingClientRect();
+      const box = boxOf(aim(measure, first, last));
       const middle = list.length >> 1;
       // WebKit has an empty box for all letters of some long lines, and can measure no more than a few in a frame.
       return box.width &&
@@ -206,22 +212,33 @@ export function painterOf(
     const all = new Set<PageRow>();
     const visit = (row: PageRow) => {
       if (!isSeen(row.host)) return;
-      if (row.lines.length) all.add(row);
+      if (!row.rows.length) all.add(row);
       row.rows.forEach(visit);
     };
-    const homes = new Map<Element | null, boolean>();
-    for (const row of viewport.rows) {
-      const home = row.host.parentElement;
-      // The rows of a chunk away from the screen get no layout for this.
-      if (
-        recall(homes, home, () => !home || !chunks.has(home) || isSeen(home))
-      ) {
-        visit(row);
+    const isStacked =
+      rows.length > MANY &&
+      trail(host).every((el) => styleOf(el).columns === 'auto');
+    const first = isStacked
+      ? firstNot(rows.length, (i) => {
+          for (let p = i; p < rows.length; p += 1) {
+            const box = boxOf(rows[p].host);
+            if (box.width || box.height) return isAbove(box);
+          }
+          return false;
+        })
+      : 0;
+    for (let i = first; i < rows.length; i += 1) {
+      const row = rows[i];
+      if (isStacked) {
+        const box = boxOf(row.host);
+        if (!box.width && !box.height) continue;
+        if (isBelow(box)) break;
       }
+      visit(row);
     }
     // Letters of these can be anywhere.
     for (const key of moved) {
-      const row = rows.get(key);
+      const row = now.rowAt(key);
       if (row) all.add(row);
     }
     return [...all].flatMap((row) =>

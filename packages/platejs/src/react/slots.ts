@@ -15,18 +15,26 @@ export interface Slot {
 export function createSlots() {
   const open = new Set<Slot>();
   const { tell, subscribe } = createSignal();
+  /** Undefined from the first change until someone reads it. */
   let list: readonly Slot[] | undefined;
+  let isTold = true;
   let count = 0;
-  const publish = () => {
+  const change = () => {
     list = undefined;
-    tell();
+    isTold = false;
   };
   return {
     read: () => (list ??= [...open]),
     subscribe: (listener: () => void) => {
       // An <Activity> that shows again mounts the view before React listens to it.
-      listener();
+      if (!list) listener();
       return subscribe(listener);
+    },
+    /** Tells React of the slots that a draw opened and closed. One draw can open a hundred. */
+    publish: () => {
+      if (isTold) return;
+      isTold = true;
+      tell();
     },
     open(view: NodeView, initial: NodeJSON | null) {
       let node = initial;
@@ -39,21 +47,19 @@ export function createSlots() {
         subscribe: watchers.subscribe,
       };
       open.add(slot);
-      publish();
+      change();
       return {
         update({ doc }: EditorState) {
           const next =
             typeof view.key === 'string' && doc.node(view.key)?.value;
           if (!next || next === node) return;
-          const prevType = node && 'type' in node ? node.type : undefined;
-          const nextType = 'type' in next ? next.type : undefined;
+          if (next.type !== node?.type) change();
           node = next;
-          if (prevType !== nextType) publish();
           watchers.tell();
         },
         destroy() {
           open.delete(slot);
-          publish();
+          change();
         },
       };
     },

@@ -390,6 +390,7 @@ export const LinkPlugin =
         provide(
           domElementSpecFacet,
           {
+            reads: ['url', 'target'],
             renderer: (el) => {
               const safe =
                 typeof el.url === 'string'

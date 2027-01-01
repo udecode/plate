@@ -1,3 +1,4 @@
+import { recall } from '../../model/types';
 import { cutText, joinText } from './chunks';
 import { must } from './loom-helpers';
 import {
@@ -91,11 +92,16 @@ export const isInt = (
   (value as number) >= min &&
   (value as number) <= max;
 export const MAIN: RootId = 'main';
+/** The writer of what a root held when its document was made. */
+export const seedWriter = (root: RootId): string =>
+  root === MAIN ? '@' : `@${root}`;
 export const isName = (name: unknown): name is string =>
   typeof name === 'string' && name !== '' && !(name in Object.prototype);
+/** The content of a root, if the document has one by that name. */
+export const treeAt = ({ roots }: Doc, root: RootId): Tree | undefined =>
+  Object.hasOwn(roots, root) ? roots[root] : undefined;
 export const rootOf = (doc: Doc, root: RootId = MAIN): Tree =>
-  (Object.hasOwn(doc.roots, root) ? doc.roots[root] : undefined) ??
-  rangeError(`No root "${root}"`);
+  treeAt(doc, root) ?? rangeError(`No root "${root}"`);
 const RECORD_PREFIX = '\0rec:';
 export const recordKey = (collection: string, id: string) =>
   `${RECORD_PREFIX + encodeURIComponent(collection)}:${encodeURIComponent(id)}`;
@@ -116,16 +122,14 @@ export const recordBuckets = new WeakMap<
 export function indexedRecords(
   source: Doc['records']
 ): Readonly<Record<string, Readonly<Record<string, unknown>>>> {
-  let records = recordBuckets.get(source);
-  if (!records) {
+  return recall(recordBuckets, source, () => {
     const built = dict<Record<string, unknown>>();
     for (const [k, v] of Object.entries(source)) {
       const pair = parseRecordKey(k);
       if (pair && v != null) (built[pair[0]] ??= dict())[pair[1]] = v;
     }
-    recordBuckets.set(source, (records = deepFreeze(built)));
-  }
-  return records;
+    return deepFreeze(built);
+  });
 }
 export function withKey<T>(
   map: Readonly<Record<string, T>>,
@@ -172,6 +176,9 @@ export function fromJSON(json: DocumentJSON): Doc {
   }
   return docOf(roots, json.records);
 }
+/** A part of a document, or nothing when it is empty. */
+export const filled = <K extends string, T extends object>(key: K, part: T) =>
+  Object.keys(part).length ? { [key]: Object.freeze(part) } : {};
 /** A document for a room or a file, with every id written out. */
 export function toJSON({ roots, records }: Doc): DocumentJSON {
   const write = (node: NodeJSON): NodeJSON => {
@@ -185,8 +192,8 @@ export function toJSON({ roots, records }: Doc): DocumentJSON {
   );
   return {
     children: must(main),
-    ...(Object.keys(rest).length > 0 && { roots: rest }),
-    ...(Object.keys(records).length > 0 && { records }),
+    ...filled('roots', rest),
+    ...filled('records', records),
   };
 }
 function pathTo(root: Tree, pos: Pos): readonly Frame[] {

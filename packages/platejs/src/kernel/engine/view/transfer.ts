@@ -9,7 +9,7 @@ import type {
 import { elementAt, sliceOf, sliceRange } from '../../model/slice';
 import type { Transfer } from '../../view/types';
 import { DEL, fresh, point, select, span } from './edit';
-import type { View } from './index';
+import type { Events, View } from './index';
 import { claim } from './input';
 
 type Drag = { source: Transfers; anchor: Anchor; move: boolean };
@@ -29,85 +29,83 @@ export class Transfers {
   readonly #view: View;
   constructor(view: View) {
     this.#view = view;
-    for (const name of ['copy', 'cut', 'paste'] as const) {
-      view.on(name, (e) => {
-        const { clipboardData: data } = e;
-        view.flush();
-        // Selected nodes and cells have no text range. What is pasted takes their place.
-        const target = view.isWhole ? null : view.range;
-        if (name !== 'paste') this.#write(e, data, name);
-        else if ((target || view.isWhole) && data && !view.readOnly) {
-          if (target && !view.state.selection) view.choose(target);
-          this.#read(e, data, target);
-        } else claim(e);
-      });
-    }
-    for (const name of [
-      'dragstart',
-      'dragenter',
-      'dragover',
-      'dragleave',
-      'drop',
-      'dragend',
-    ] as const) {
-      view.on(name, (e) => {
-        view.flush();
-        const at = view.hit(e.clientX, e.clientY);
-        if (view.intent(e, at)) {
-          if (name === 'dragend' || name === 'drop') this.#release();
-          claim(e);
-          return;
-        }
-        if (name === 'dragstart') {
-          this.#release();
-          this.#write(e, e.dataTransfer, 'drag');
-        }
-        if (
-          (name === 'dragover' || name === 'dragenter') &&
-          !view.readOnly &&
-          at &&
-          view.hooks.transfer
-        ) {
-          claim(e);
-          const drag = drags.get(view.doc);
-          if (e.dataTransfer) {
-            e.dataTransfer.dropEffect =
-              drag?.move && !e.altKey && !e.ctrlKey ? 'move' : 'copy';
-          }
-          const { scroller } = view.viewport;
-          const rect = scroller.getBoundingClientRect();
-          if (e.clientY < rect.top + 16) scroller.scrollTop -= 16;
-          if (e.clientY > rect.bottom - 16) scroller.scrollTop += 16;
-        }
-        if (name === 'drop' && e.dataTransfer) {
-          if (view.readOnly) claim(e);
-          else if (at) {
-            this.#read(e, e.dataTransfer, span(at), drags.get(view.doc));
-          }
-          drags.delete(view.doc);
-        }
-        if (name === 'dragend') this.#release();
-      });
-    }
-    // Native dragstart cancels the pointer stream before the browser delivers drop.
-    view.on('keydown', (e) => {
-      if (e.key === 'Escape') this.#release();
-    });
   }
+  static #clip(this: void, view: View, e: ClipboardEvent) {
+    const { transfers } = view;
+    const { clipboardData: data, type } = e;
+    view.flush();
+    // Selected nodes and cells have no text range. What is pasted takes their place.
+    const target = view.isWhole ? null : view.range;
+    if (type !== 'paste') transfers.#write(e, data, type as 'copy' | 'cut');
+    else if ((target || view.isWhole) && data && !view.readOnly) {
+      if (target && !view.state.selection) view.choose(target);
+      transfers.#read(e, data, target);
+    } else claim(e);
+  }
+  static #drag(this: void, view: View, e: DragEvent) {
+    const { transfers } = view;
+    const { dataTransfer: data, type } = e;
+    view.flush();
+    const at = view.hit(e.clientX, e.clientY);
+    const isDrop = type === 'drop';
+    if (view.intent(e, at)) {
+      if (type === 'dragend' || isDrop) transfers.release();
+      claim(e);
+      return;
+    }
+    if (type === 'dragstart') {
+      transfers.release();
+      transfers.#write(e, data, 'drag');
+    }
+    const drag = drags.get(view.doc);
+    if (
+      (type === 'dragover' || type === 'dragenter') &&
+      !view.readOnly &&
+      at &&
+      view.hooks.transfer
+    ) {
+      claim(e);
+      if (data) {
+        data.dropEffect =
+          drag?.move && !e.altKey && !e.ctrlKey ? 'move' : 'copy';
+      }
+      const { scroller } = view.viewport;
+      const rect = scroller.getBoundingClientRect();
+      if (e.clientY < rect.top + 16) scroller.scrollTop -= 16;
+      if (e.clientY > rect.bottom - 16) scroller.scrollTop += 16;
+    }
+    if (isDrop && data) {
+      if (view.readOnly) claim(e);
+      else if (at) transfers.#read(e, data, span(at), drag);
+      drags.delete(view.doc);
+    }
+    if (type === 'dragend') transfers.release();
+  }
+  static readonly events: Events = {
+    copy: Transfers.#clip,
+    cut: Transfers.#clip,
+    paste: Transfers.#clip,
+    dragstart: Transfers.#drag,
+    dragenter: Transfers.#drag,
+    dragover: Transfers.#drag,
+    dragleave: Transfers.#drag,
+    drop: Transfers.#drag,
+    dragend: Transfers.#drag,
+  };
   pin() {
     const drag = drags.get(this.#view.doc);
     return drag?.source === this
       ? single(this.#view.state.doc.locate(drag.anchor))?.anchor
       : null;
   }
-  #release() {
+  release() {
     for (const [end, op] of this.#pending) if (op === 'drag') end(false);
     if (drags.get(this.#view.doc)?.source === this) {
       drags.delete(this.#view.doc);
     }
   }
   destroy() {
-    this.#release();
+    this.release();
     this.#lifetime += 1;
     for (const [end] of this.#pending) end(false);
   }

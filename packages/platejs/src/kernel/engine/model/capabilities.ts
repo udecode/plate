@@ -13,7 +13,6 @@ import type {
 } from '../../model/types';
 import type { Indexed } from './anchor';
 import { canonicalParse, canonicalStringify, refuse } from './canonical';
-import { type Core, recordOf } from './core';
 import { dirtyKeys, isSameDoc } from './dirty';
 import type { Local } from './local';
 import {
@@ -21,7 +20,6 @@ import {
   changeWith,
   frameOf,
   type Item,
-  type Items,
   join,
   localStatus,
   place,
@@ -37,13 +35,11 @@ import {
   type Ranged,
   fixesOf,
   getInternalSession,
-  isOwn,
   mapEnds,
   nodesAt,
   toRefusal,
 } from './session';
-import { COUNTER, type Shared, idIn } from './shared';
-import type { Trace } from './trace';
+import { idsOf, type Stacks, without } from './stacks';
 import { deepFreeze } from './tree';
 
 /** A selection whose points and nodes are held as `P` and `K`. */
@@ -102,14 +98,6 @@ interface Group {
   before: Bookmark | Near;
   after: Bookmark | Near;
 }
-const idsOf = (groups: readonly Group[]) =>
-  groups.flatMap(({ operations }) => operations);
-const without = (groups: readonly Group[], ids: readonly string[]) =>
-  groups.flatMap((group) => {
-    const operations = group.operations.filter((id) => !ids.includes(id));
-    return operations.length ? { ...group, operations } : [];
-  });
-
 const nothing = (reason: string, blockers: readonly string[] = []): Turn => ({
   ok: false,
   reason,
@@ -138,9 +126,6 @@ export function attachHistory(
 ): History {
   const rec = getInternalSession(session);
   const closed = nothing('session-closed');
-  /** Whether groups are gone that nobody has taken back. */
-  const lost = { undo: false, redo: false };
-  const items: Items = new Map();
   const anchored = (held: Group['before']): Bookmark => {
     if (!held || !('stamp' in held)) return held;
     const { selection, stamp } = held;
@@ -152,103 +137,36 @@ export function attachHistory(
       before: anchored(group.before),
       after: anchored(group.after),
     }));
-  /** How to switch edits that the log has forgotten. */
-  const traces = new Map<string, readonly Trace[]>();
   let open = false;
   let detached = false;
   /** Moves the steps of a running undo or redo to the other side. */
   let settling: ((id: string) => void) | null = null;
   const limit = Math.max(0, Math.trunc(options.limit));
   const kept = (groups: Group[] = []) => (limit ? groups.slice(-limit) : []);
-  let undo = kept(options.undo);
-  let redo = kept(options.redo);
-  const all = () => [...undo, ...redo];
+  const own: Stacks<Group> = {
+    undo: kept(options.undo),
+    redo: kept(options.redo),
+    lost: { undo: false, redo: false },
+    items: new Map(),
+    traces: new Map(),
+  };
+  const { items, lost, traces } = own;
   if (options.saved) {
-    const data = canonicalParse<
-      Saved & { undo: Group[]; redo: Group[]; traces?: Record<string, Trace[]> }
-    >(options.saved);
+    const data = canonicalParse<Saved & Pick<Stacks<Group>, 'undo' | 'redo'>>(
+      options.saved
+    );
     if (!Array.isArray(data.undo) || !Array.isArray(data.redo)) {
       refuse('malformed', 'Invalid history');
     }
-    const isShared = 'core' in rec.engine && rec.seen !== undefined;
-    if (isShared && rec.room === data.room && isOwn(rec, data)) {
-      // The replica has brought the edits back, and the history only names them.
-      for (const [name, steps] of Object.entries(data.traces ?? {})) {
-        traces.set(name, steps);
-      }
-    } else if ('core' in rec.engine) rec.engine.resume(session, data);
+    [own.undo, own.redo] = [kept(data.undo), kept(data.redo)];
+    if ('core' in rec.engine) rec.engine.takeUp(session, own, data);
     else restoreLocal(rec, rec.engine, items, data);
-    [undo, redo] = [kept(data.undo), kept(data.redo)];
-    if (isShared) forget();
-  }
-  function left(nextUndo: Group[], nextRedo: Group[]) {
-    lost.undo ||= nextUndo.length < undo.length;
-    lost.redo ||= nextRedo.length < redo.length;
-    [undo, redo] = [nextUndo, nextRedo];
-  }
-  /** Lets go of entries from the last one on that nothing can switch any more. */
-  function forget(core = rec.core) {
-    const isKnown = (name: string) =>
-      traces.has(name) ||
-      recordOf(core.ops, idIn(name)) !== null ||
-      (items.get(name)?.change.effects.length ?? 0) > 0;
-    const cut = (groups: readonly Group[]) =>
-      groups.slice(
-        groups.findLastIndex(({ operations }) => !operations.every(isKnown)) + 1
-      );
-    left(cut(undo), cut(redo));
-    const named = new Set(idsOf(all()));
-    for (const name of traces.keys()) if (!named.has(name)) traces.delete(name);
-  }
-  function keep(last: Core, next: Core | null, refused: readonly string[]) {
-    const { engine } = rec;
-    if (!next || !('core' in engine)) {
-      items.clear();
-      traces.clear();
-      left([], []);
-      return;
-    }
-    if (refused.length) left(without(undo, refused), without(redo, refused));
-    trace(engine, last, next);
-    forget(next);
-  }
-  /** Writes down how to switch the edits that only the last state knows. */
-  function trace(engine: Shared, last: Core, next: Core) {
-    for (const [groups, on] of [
-      [undo, false],
-      [redo, true],
-    ] as const) {
-      for (const name of idsOf(groups)) {
-        const id = idIn(name);
-        if (traces.has(name) || recordOf(next.ops, id)) continue;
-        const steps = engine.traceOf(last, id, on !== name.startsWith(COUNTER));
-        if (steps) {
-          traces.set(
-            name,
-            steps.map((step) => engine.carried(step, rec.writer, last, next))
-          );
-        }
-      }
-    }
-  }
-  function settle(last: Core, next: Core) {
-    const { engine } = rec;
-    if (!('core' in engine)) return;
-    for (const [name, steps] of traces) {
-      traces.set(
-        name,
-        steps.map((step) => engine.carried(step, rec.writer, last, next))
-      );
-    }
-    trace(engine, last, next);
   }
   function clear() {
     items.clear();
     traces.clear();
-    undo = [];
-    redo = [];
-    lost.undo = false;
-    lost.redo = false;
+    Object.assign(own, { undo: [], redo: [] });
+    Object.assign(lost, { undo: false, redo: false });
     open = false;
   }
   function observe(
@@ -272,6 +190,7 @@ export function attachHistory(
       );
     const near = (state: EditorState, { stamp }: Indexed) =>
       stamp ? { selection: state.selection, stamp } : remember(state);
+    const { redo, undo } = own;
     const prev = undo.at(-1);
     if (
       open &&
@@ -306,26 +225,9 @@ export function attachHistory(
     open = true;
   }
   rec.observers.add(observe);
-  function split(names: ReadonlyMap<string, readonly string[]>) {
-    for (const group of all()) {
-      group.operations = group.operations.flatMap((id) => names.get(id) ?? id);
-    }
-    for (const id of names.keys()) items.delete(id);
-  }
-  const keeper = { settle, keep, split };
-  rec.keepers.add(keeper);
-  const unsubscribe = session.subscribe(({ change }) => {
-    if (change.origin === 'remote') {
-      items.clear();
-      // The authority refused operations of this writer, and their numbers are free again.
-      const isGone = (id: string) => partsOf(id)[1] >= rec.clock;
-      const gone = idsOf(all()).filter(isGone);
-      if (gone.length) left(without(undo, gone), without(redo, gone));
-    }
-    if (
-      change.steps.length &&
-      change.steps.every((step) => step.kind === 'selection')
-    ) {
+  rec.stacks.add(own);
+  const unsubscribe = session.subscribe(({ change: { steps } }) => {
+    if (steps.length && steps.every(({ kind }) => kind === 'selection')) {
       open = false;
     }
   });
@@ -371,17 +273,12 @@ export function attachHistory(
       const popped = source.splice(-count);
       if (on) popped.reverse();
       const names = idsOf(popped);
-      const forgotten = names.filter((name) => traces.has(name));
+      const { engine } = rec;
       dest.push({
         ...must(popped[0]),
-        operations: [
-          ...names.filter((name) => !traces.has(name)),
-          // This one did what the log could not, so switching it off takes that back.
-          ...(forgotten.length ? [`${on ? '' : COUNTER}${id}`] : []),
-        ],
+        operations: 'core' in engine ? engine.named(own, names, on, id) : names,
         after: must(popped.at(-1)).after,
       });
-      for (const name of forgotten) traces.delete(name);
       open = false;
       settled?.();
     };
@@ -397,15 +294,18 @@ export function attachHistory(
       let effects = effectsOf(ops);
       let size = 0;
       if ('core' in frame) {
-        const { core } = frame;
-        if (
-          !effects.length ||
-          ops.some((name) => recordOf(core.ops, idIn(name)))
-        ) {
-          return turned(
-            frame.replay(rec, groups, on, bookmark, repairs, linear, traces)
-          );
-        }
+        const isMore = effects.length > 0;
+        const result = frame.replay(
+          rec,
+          own,
+          groups,
+          on,
+          isMore,
+          bookmark,
+          repairs,
+          linear
+        );
+        if (result) return turned(result);
       } else {
         // Up to the first group that makes a difference. Only the last one when none does, because something outside of
         // the history has deleted what they wrote.
@@ -459,34 +359,26 @@ export function attachHistory(
       open = false;
     },
     get canRedo() {
-      return !detached && redo.length > 0;
+      return !detached && own.redo.length > 0;
     },
     get canUndo() {
-      return !detached && undo.length > 0;
+      return !detached && own.undo.length > 0;
     },
     clear,
     detach() {
       items.clear();
       detached = true;
       rec.observers.delete(observe);
-      rec.keepers.delete(keeper);
+      rec.stacks.delete(own);
       unsubscribe();
     },
-    redo: () => replay(redo, undo, true),
+    redo: () => replay(own.redo, own.undo, true),
     revert(name) {
       const { engine, changes } = rec;
       const isLocal = !('core' in engine);
       const id = isLocal ? changeWith(items, name) : name;
-      const status = (each: string) => {
-        if (isLocal) return localStatus(changes, each);
-        const record = recordOf(engine.core.ops, each);
-        return (
-          record && {
-            on: record.on,
-            turn: record.op.acts.find((act) => act.do === 'switch'),
-          }
-        );
-      };
+      const status = (each: string) =>
+        isLocal ? localStatus(changes, each) : engine.status(each);
       const hit = status(id);
       const operations = [...(hit?.turn?.ops ?? [id])];
       if (!hit || (isLocal && !operations.every((each) => items.has(each)))) {
@@ -496,20 +388,19 @@ export function attachHistory(
       if (status(must(operations[0]))?.on === on) return nothing('empty');
       const before = remember(session.state);
       return replay([{ id, operations, before, after: before }], [], on, () => {
-        undo = without(undo, operations);
-        redo = without(redo, operations);
+        own.undo = without(own.undo, operations);
+        own.redo = without(own.redo, operations);
       });
     },
     save: () =>
       canonicalStringify({
         ...('core' in rec.engine
-          ? rec.engine.retained(session)
+          ? rec.engine.retained(session, own.traces)
           : saveLocal(rec, rec.engine)),
-        redo: saved(redo),
-        undo: saved(undo),
-        ...(traces.size > 0 && { traces: Object.fromEntries(traces) }),
+        redo: saved(own.redo),
+        undo: saved(own.undo),
       }),
-    undo: () => replay(undo, redo, false),
+    undo: () => replay(own.undo, own.redo, false),
   };
 }
 /** Edits from before the session had a log, for a history that takes over there. */

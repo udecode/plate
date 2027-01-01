@@ -125,6 +125,9 @@ function collectIds(nodes: Nodes, out = new Set<string>()): Set<string> {
   return out;
 }
 
+const hasShared = (a: ReadonlySet<string>, b: ReadonlySet<string>) =>
+  [...a].some((id) => b.has(id));
+
 /** Merges hunks that move an id across one another so a single replace avoids transient duplicate-id refusals. */
 function coalesceMovedIdHunks(
   before: Nodes,
@@ -132,53 +135,43 @@ function coalesceMovedIdHunks(
   hunksDesc: readonly Hunk[]
 ): readonly Hunk[] {
   if (hunksDesc.length <= 1) return hunksDesc;
-  const hunks = [...hunksDesc].reverse();
+  const make = (
+    from: number,
+    to: number,
+    afterFrom: number,
+    afterTo: number
+  ) => {
+    const nodes = after.slice(afterFrom, afterTo);
+    return {
+      afterFrom,
+      afterTo,
+      delIds: collectIds(before.slice(from, to)),
+      from,
+      insIds: collectIds(nodes),
+      nodes,
+      to,
+    };
+  };
   // Track each hunk's corresponding after-slice bounds via cumulative delta.
   let delta = 0;
-  const spans = hunks.map((h) => {
+  const merged: Array<ReturnType<typeof make>> = [];
+  for (const h of [...hunksDesc].reverse()) {
     const afterFrom = h.from + delta;
     const afterTo = afterFrom + h.nodes.length;
     delta += h.nodes.length - (h.to - h.from);
-    return {
-      ...h,
-      afterFrom,
-      afterTo,
-      delIds: collectIds(before.slice(h.from, h.to)),
-      insIds: collectIds(h.nodes),
-    };
-  });
-  const merged: typeof spans = [];
-  for (const cur of spans) {
-    let overlapIdx = -1;
-    for (let i = 0; i < merged.length; i += 1) {
-      const prev = merged[i];
-      if (!prev) continue;
-      let shares = false;
-      for (const id of cur.insIds) if (prev.delIds.has(id)) shares = true;
-      for (const id of cur.delIds) if (prev.insIds.has(id)) shares = true;
-      if (shares) {
-        overlapIdx = i;
-        break;
-      }
-    }
-    if (overlapIdx === -1) {
-      merged.push(cur);
-    } else {
-      const first = merged[overlapIdx];
-      const { from } = first;
-      const { to } = cur;
-      const { afterFrom } = first;
-      const { afterTo } = cur;
-      const nodes = after.slice(afterFrom, afterTo);
-      merged.splice(overlapIdx, merged.length - overlapIdx, {
-        afterFrom,
-        afterTo,
-        delIds: collectIds(before.slice(from, to)),
-        from,
-        insIds: collectIds(nodes),
-        nodes,
-        to,
-      });
+    const cur = make(h.from, h.to, afterFrom, afterTo);
+    const index = merged.findIndex(
+      (prev) =>
+        hasShared(cur.insIds, prev.delIds) || hasShared(cur.delIds, prev.insIds)
+    );
+    const first = merged[index];
+    if (!first) merged.push(cur);
+    else {
+      merged.splice(
+        index,
+        merged.length,
+        make(first.from, cur.to, first.afterFrom, cur.afterTo)
+      );
     }
   }
   return merged.reverse();
@@ -268,15 +261,15 @@ function rewriteElement(
     return;
   }
   const gone = Object.keys(prevProps).map((name) => [name, null]);
-  const now = tx.state.doc.nodes(span(at, at + 1, root));
-  for (const [, place, node] of now) {
-    if (place.pos !== at) continue;
-    writeProps(tx, node, point(at, root), {
-      ...Object.fromEntries(gone),
-      ...nextProps,
-      type: b.type,
-    });
-    return;
+  for (const [, place, node] of tx.state.doc.nodes(span(at, at + 1, root))) {
+    if (place.pos === at) {
+      writeProps(tx, node, point(at, root), {
+        ...Object.fromEntries(gone),
+        ...nextProps,
+        type: b.type,
+      });
+      return;
+    }
   }
 }
 /** The runs between two offsets of a text. */

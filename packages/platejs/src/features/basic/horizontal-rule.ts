@@ -73,6 +73,7 @@ export const HorizontalRulePlugin =
       provide(
         domElementSpecFacet,
         {
+          reads: [],
           renderer: () => draw({ children: [], tag: 'hr' }),
           type: 'horizontalRule',
         },

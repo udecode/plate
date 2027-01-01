@@ -139,7 +139,7 @@ function* touched(
 }
 /** Writes down what settled operations say about shells, on top of what earlier checkpoints wrote. */
 class Facts {
-  readonly facts: Map<string, Sorted<Fact>>;
+  declare readonly facts: Map<string, Sorted<Fact>>;
   readonly #mine = new Set<string>();
   readonly #floor: Core;
   constructor(floor: Core) {

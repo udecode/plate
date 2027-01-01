@@ -208,14 +208,19 @@ export function ledgerOn(session: DocumentSession): Omit<OpenLedger, 'save'> {
       }
       const base = rec.core;
       const view = lens.kind === 'base' ? base : withProposals(base, lens.ids);
+      const frame = shared(view);
       return rec.execute(run, meta, false, {
-        view: shared(view),
-        saw: shownIn(view, base, id),
-        propose(inner) {
-          const op = ownOp(
-            suggestionOf(view, idOf(rec.writer, rec.clock), id, inner)
-          );
-          return { op, core: applyOp(base, op).core };
+        ...frame,
+        // The suggestion takes the next number, and what is in it the one after that.
+        begin(name, seen) {
+          const [writer, clock] = partsOf(name);
+          return frame.begin.call(this, idOf(writer, clock + 1), seen, {
+            saw: shownIn(view, base, id),
+            propose(inner) {
+              const op = ownOp(suggestionOf(view, name, id, inner));
+              return { op, core: applyOp(base, op).core };
+            },
+          });
         },
       });
     },

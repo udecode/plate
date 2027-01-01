@@ -1,6 +1,7 @@
 import type { Editor } from './editor';
 import { pluginStoreFacet, type ViewScope } from './facets';
 import { compiledOf, hostOf, type Reader } from './reader';
+import { recall } from './recall';
 import { createSignal } from './signal';
 
 /** State of a plugin that is not part of the document. */
@@ -62,37 +63,31 @@ export type ViewStoreOf<P> = State<
   P extends Readonly<{ __viewStore?: infer S }> ? S : unknown
 >;
 
-function storeIn(
+const storeIn = <T extends object>(
   stores: Map<string, StateStore<object>>,
   reader: Reader,
-  key: string,
+  plugin: PluginRef,
   field: 'initialState' | 'initialViewState'
-): StateStore<object> {
-  const known = stores.get(key);
-  if (known) return known;
-  const { getFacet, options } = compiledOf(reader);
-  const own = options.get(key) ?? {};
-  const values = [{ ...own, key }, ...getFacet(pluginStoreFacet)]
-    .filter((spec) => spec.key === key)
-    .map(({ [field]: value }) =>
-      typeof value === 'function' ? value(own) : value
-    );
-  // The first value has the highest precedence, so later ones only fill in.
-  const store = createStateStore(Object.assign({}, ...values.reverse()));
-  stores.set(key, store);
-  return store;
-}
+) => {
+  const key = typeof plugin === 'string' ? plugin : plugin.key;
+  return recall(stores, key, () => {
+    const { getFacet, options } = compiledOf(reader);
+    const own = options.get(key) ?? {};
+    const values = [{ ...own, key }, ...getFacet(pluginStoreFacet)]
+      .filter((spec) => spec.key === key)
+      .map(({ [field]: value }) =>
+        typeof value === 'function' ? value(own) : value
+      );
+    // The first value has the highest precedence, so later ones only fill in.
+    return createStateStore(Object.assign({}, ...values.reverse()));
+  }) as unknown as StateStore<T>;
+};
 /** The state of a plugin in an editor. All views share it. */
 export const getPluginStore = <P extends PluginRef>(
   reader: Reader,
   plugin: P
 ): StateStore<StoreOf<P>> =>
-  storeIn(
-    hostOf(reader).stores,
-    reader,
-    typeof plugin === 'string' ? plugin : plugin.key,
-    'initialState'
-  ) as unknown as StateStore<StoreOf<P>>;
+  storeIn(hostOf(reader).stores, reader, plugin, 'initialState');
 
 const viewStores =
   /*#__PURE__*/
@@ -112,22 +107,14 @@ export function getPluginViewStore<P extends PluginRef>(
   plugin: P
 ): StateStore<ViewStoreOf<P>> {
   const editor = 'editor' in view ? view.editor : view;
-  let key: object = view;
-  if ('editor' in view) {
-    const primary = primaryScopes.get(editor);
-    if (!primary || primary === view) {
-      if (!primary) primaryScopes.set(editor, view);
-      key = editor;
-    }
-  }
-  const stores = viewStores.get(key) ?? new Map<string, StateStore<object>>();
-  viewStores.set(key, stores);
+  const isPrimary =
+    'editor' in view && recall(primaryScopes, editor, () => view) === view;
   return storeIn(
-    stores,
+    recall(viewStores, isPrimary ? editor : view, () => new Map()),
     editor,
-    typeof plugin === 'string' ? plugin : plugin.key,
+    plugin,
     'initialViewState'
-  ) as unknown as StateStore<ViewStoreOf<P>>;
+  );
 }
 /** Gives another editor the plugin states of this one. */
 export function copyPluginStores(from: Reader, to: Reader): void {

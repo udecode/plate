@@ -8,7 +8,8 @@ import {
   widthOf,
 } from '../../core';
 import type { MountedHost } from '../../core/mounted';
-import { required } from '../../dom/layout';
+import { firstNot, isMidSurrogatePair } from '../../core/search';
+import { elementAround, required } from '../../dom/layout';
 import { over, type Unit } from '../compose';
 
 /** A line of text: its block, how far its box lies below the top of its row or cell, and the height of that box. */
@@ -55,34 +56,16 @@ export interface Drawn extends Pick<
 /** The height of a line before any was read. */
 export const LINE = 24;
 type Cites = (node: NodeJSON) => string | undefined;
-type Side = 'previousElementSibling' | 'nextElementSibling';
-/** Whether an element holds rows of a long document, and is none itself. */
-const isChunk = (el: Element | null): el is HTMLElement =>
-  !!el && el.hasAttribute('data-editor-chunk');
-/** The row next to one, also in another chunk. */
-export const nextRow = (el: Element, side: Side): HTMLElement | null => {
-  const next = el[side];
-  if (next || !isChunk(el.parentElement)) return next as HTMLElement | null;
-  const chunk = el.parentElement[side];
-  return isChunk(chunk)
-    ? (chunk[
-        side === 'nextElementSibling' ? 'firstElementChild' : 'lastElementChild'
-      ] as HTMLElement | null)
-    : (chunk as HTMLElement | null);
-};
 /** All rows of a view on the page, in order. */
 export const rowsOf = (host: HTMLElement) =>
-  Array.from(host.children, (el) =>
-    isChunk(el) ? [...el.children] : el
-  ).flat() as HTMLElement[];
+  [...host.children] as HTMLElement[];
 /** The row around an element in a view. */
 export const rowAround = (host: HTMLElement, inner: Element) => {
   let el: Element | null = inner;
-  while (el && el.parentElement !== host && !isChunk(el.parentElement)) {
-    el = el.parentElement;
-  }
+  while (el && el.parentElement !== host) el = el.parentElement;
   return el as HTMLElement | null;
 };
+const px = (value: string) => Number.parseFloat(value) || 0;
 /** The margin of an element, joined with those of the ones that it starts or ends with. */
 export const marginOf = (el: Element, side: 'Top' | 'Bottom') => {
   let margin: number | undefined;
@@ -90,12 +73,12 @@ export const marginOf = (el: Element, side: 'Top' | 'Bottom') => {
   while (at) {
     const style = getComputedStyle(at);
     if (style.display !== 'contents') {
-      const own = Number.parseFloat(style[`margin${side}`]) || 0;
+      const own = px(style[`margin${side}`]);
       margin = margin === undefined ? own : Math.max(margin, own);
       if (
         !/^(block|list-item)$/.test(style.display) ||
-        Number.parseFloat(style[`padding${side}`]) ||
-        Number.parseFloat(style[`border${side}Width`])
+        px(style[`padding${side}`]) ||
+        px(style[`border${side}Width`])
       ) {
         break;
       }
@@ -192,10 +175,6 @@ export interface Offset {
   readonly y: number;
 }
 export const NOWHERE: Offset = { x: 0, y: 0 };
-/** The element that a node is, or the one that it is in. */
-export const elementAt = (node: Node | undefined) =>
-  node?.nodeType === 1 ? (node as Element) : node?.parentElement;
-
 export class Ruler {
   /** Offsets of the pages as they are drawn now. Empty when all lie below each other. */
   offsets: readonly Offset[] = [];
@@ -224,15 +203,14 @@ export class Ruler {
     const { host } = this.#mounted;
     const { left, width } = host.getBoundingClientRect();
     const { paddingLeft, paddingRight } = getComputedStyle(host);
-    const before = Number.parseFloat(paddingLeft) || 0;
-    this.width =
-      host.offsetWidth - before - (Number.parseFloat(paddingRight) || 0);
+    const before = px(paddingLeft);
+    this.width = host.offsetWidth - before - px(paddingRight);
     this.scale = (host.offsetWidth && width / host.offsetWidth) || 1;
     this.left = left + before * this.scale;
   }
   #offsetOf(node: Node): Offset {
     if (!this.offsets.length && !this.runs.size) return NOWHERE;
-    const el = elementAt(node);
+    const el = elementAround(node);
     const note = el?.closest<HTMLElement>('[data-note-at]')?.dataset.noteAt;
     if (note) {
       const [x = 0, y = 0] = note.split(' ').map(Number);
@@ -308,9 +286,7 @@ export class Ruler {
   /** How far the style of an element draws it from where it is in the flow. */
   raise(el: Element): Offset {
     const { position, top, left } = getComputedStyle(el);
-    return position === 'static'
-      ? NOWHERE
-      : { x: Number.parseFloat(left) || 0, y: Number.parseFloat(top) || 0 };
+    return position === 'static' ? NOWHERE : { x: px(left), y: px(top) };
   }
   /**
    * Where a place in the text is on the page, before what follows it or after what it follows. The view has none beside
@@ -490,7 +466,7 @@ export class Ruler {
         last.bottom = Math.max(last.bottom, bottom);
       } else if (!last || top >= last.top) lines.push({ top, bottom });
     }
-    const el = elementAt(this.#range(inside, from, to)?.startContainer);
+    const el = elementAround(this.#range(inside, from, to)?.startContainer);
     const each = Number.parseFloat(
       (el && getComputedStyle(el).lineHeight) ?? ''
     );
@@ -780,12 +756,12 @@ export class Ruler {
     const text = lettersOf(state, node.value);
     const natural = this.#naturals.get(el) ?? this.#natural(el, !!cell);
     /** An emoji is two units long, and no place is between them. */
-    const isHalf = (at: number) => (text.charCodeAt(at) & 0xfc_00) === 0xdc_00;
+    const half = (at: number) => Number(isMidSurrogatePair(text, at));
     const box = (at: number) => {
       const r = this.#range(
         el,
-        start + at - Number(isHalf(at)),
-        start + at + 1 + Number(isHalf(at + 1))
+        start + at - half(at),
+        start + at + 1 + half(at + 1)
       );
       if (!r) return null;
       // Safari gives the first letter of a line from right to left a box without width on the line above as well.
@@ -797,22 +773,17 @@ export class Ruler {
         : this.box(r);
     };
     /** The first letter that is not above a height. */
-    const below = (edge: number, least = 0) => {
-      let low = least;
-      let high = text.length;
-      while (low < high) {
-        const mid = (low + high) >>> 1;
-        let seen = mid;
-        let at = box(seen);
+    const below = (edge: number) =>
+      firstNot(text.length, (i) => {
+        let own: Box | null = null;
         // Some things have no height, so the next one that has one tells on which side they are.
-        while (!at?.height && seen + 1 < high) at = box((seen += 1));
-        if (!at?.height || natural(at.top) + at.height / 2 >= edge) high = mid;
-        else low = seen + 1;
-      }
-      return low;
-    };
+        for (let at = i; !own?.height && at < text.length; at += 1) {
+          own = box(at);
+        }
+        return !!own?.height && natural(own.top) + own.height / 2 < edge;
+      });
     let from = below(y);
-    if (from === below(y + line, from)) {
+    if (from === below(y + line)) {
       // No letter is on a blank line. Its line break is as many places before the next letter as it is lines above it.
       const next = box(from);
       from -= next ? Math.round((natural(next.top) - y) / line) : 1;

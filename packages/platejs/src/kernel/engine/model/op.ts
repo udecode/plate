@@ -117,7 +117,7 @@ export type RefusalCode =
   | 'crowded'
   | 'malformed';
 export class RefusedError extends KernelRefusalError {
-  override readonly code: RefusalCode;
+  declare readonly code: RefusalCode;
   constructor(
     code: RefusalCode,
     message: string,
@@ -138,7 +138,8 @@ export function refuseOp(
 export const idOf = (writer: string, at: number): string => `${writer}:${at}`;
 /** Other first characters belong to the kernel, and `#` divides the name of an act. */
 export const isWriter = (name: string): boolean =>
-  /^[\p{L}\p{N}][^#]*$/u.test(name);
+  // Most names need no table of Unicode, which takes a while to build.
+  /^[a-zA-Z\d][^#]*$/.test(name) || /^[\p{L}\p{N}][^#]*$/u.test(name);
 export function partsOf(id: string): Token {
   const colon = id.lastIndexOf(':');
   return [id.slice(0, colon), Number(id.slice(colon + 1))];

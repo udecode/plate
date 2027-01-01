@@ -30,16 +30,20 @@ interface First {
   readonly isLost?: boolean;
 }
 
+const NONE = new Float64Array(0);
 /** The heights of all rows, and where each of them starts. */
 export class HeightMap {
   /** Height of a row that was never measured. It stays once some were, so a gap does not change under the reader. */
-  usual: number;
+  declare usual: number;
   /** Rows that take no place. */
   #folded: ReadonlySet<number> = new Set();
   #isSure = false;
-  #own = new Float64Array(0);
-  /** A Fenwick tree of the heights: a new height or a sum reads and writes one entry for each bit of the row count. */
-  #tree: Float64Array | undefined;
+  #own = NONE;
+  /**
+   * A Fenwick tree of the heights, so that a new height or a sum reads one entry for each bit of the row count. It is
+   * empty until the next sum.
+   */
+  #tree = NONE;
   constructor(usual: number) {
     this.usual = usual;
   }
@@ -55,7 +59,7 @@ export class HeightMap {
     const n = own.length;
     if (n === count && runs.every(([a, b, c, d]) => a === c && b === d)) return;
     this.#own = new Float64Array(count);
-    this.#tree = undefined;
+    this.#tree = NONE;
     let from = 0;
     let to = 0;
     for (const [a, b, c, d] of [...runs, [n, n, count, count] as const]) {
@@ -67,55 +71,44 @@ export class HeightMap {
   fold(rows: ReadonlySet<number>) {
     if (!rows.size && !this.#folded.size) return;
     this.#folded = rows;
-    this.#tree = undefined;
+    this.#tree = NONE;
   }
   set(heights: ReadonlyArray<readonly [index: number, height: number]>) {
     let isNew = false;
     for (const [index, height] of heights) {
-      const was = this.get(index);
       // The same row reads a little differently at another place on the screen.
       if (Math.abs(this.get(index, 0) - height) < 0.1) continue;
+      this.#add(index, height - this.get(index));
       this.#own[index] = height;
       isNew = true;
-      if (this.#tree) this.#add(this.#tree, index, height - was);
     }
     if (!this.#isSure && isNew) {
       this.#isSure = true;
       this.usual = heights.reduce((sum, [, h]) => sum + h, 0) / heights.length;
-      this.#tree = undefined;
+      this.#tree = NONE;
     }
     return isNew;
   }
-  #add(tree: Float64Array, index: number, by: number) {
+  #add(index: number, by: number) {
+    const tree = this.#tree;
     if (this.#folded.has(index)) return;
     for (let i = index + 1; i < tree.length; i += i & -i) {
       tree[i] = required(tree[i]) + by;
     }
   }
-  get #sums() {
-    if (!this.#tree) {
-      this.#tree = new Float64Array(this.#own.length + 1);
-      for (const i of this.#own.keys()) this.#add(this.#tree, i, this.get(i));
-    }
-    return this.#tree;
-  }
   /** The height of the first `n` rows. */
   sum(n: number) {
+    if (!this.#tree.length) {
+      this.#tree = new Float64Array(this.#own.length + 1);
+      for (const i of this.#own.keys()) this.#add(i, this.get(i));
+    }
     let sum = 0;
-    for (let i = n; i > 0; i -= i & -i) sum += this.#sums[i] ?? 0;
+    for (let i = n; i; i &= i - 1) sum += required(this.#tree[i]);
     return sum;
   }
   /** The row at a height. */
   at(y: number) {
-    let at = 0;
-    let left = y;
-    for (let step = 1 << 30; step; step >>= 1) {
-      const sum = this.#sums[at + step] ?? 1 / 0;
-      if (sum > left) continue;
-      at += step;
-      left -= sum;
-    }
-    return at;
+    return firstNot(this.#own.length, (i) => this.sum(i + 1) <= y);
   }
 }
 
@@ -123,6 +116,7 @@ export class VirtualViewport extends Viewport {
   #pieces: Piece[] = [];
   readonly #gaps: HTMLElement[] = [];
   #watched = new Set<HTMLElement>();
+  #observer: ResizeObserver | undefined;
   /** Shows every row, as for a printer. */
   #isFull = false;
   readonly #heights: HeightMap;
@@ -153,15 +147,22 @@ export class VirtualViewport extends Viewport {
   }
   /** Listens to what only a virtual view has to do itself. */
   override start(view: View) {
-    const { win, signal } = view;
-    // The view keeps the rows still itself.
-    this.host.style.overflowAnchor = 'none';
-    // The renderer skips gaps, so the next view of the same element would keep them.
-    signal.addEventListener('abort', () => {
+    this.#observer = new this.win.ResizeObserver(() => {
+      this.steady();
+      // The last draw knows the heights it made itself.
+      view.settled(!this.measure() && this.filled());
+    });
+    const life = new AbortController();
+    view.stops.push(() => {
+      life.abort();
+      this.#observer?.disconnect();
+      // The next view in the host would take them for rows of its own.
       for (const el of this.#gaps) el.remove();
     });
+    // The view keeps the rows still itself.
+    this.host.style.overflowAnchor = 'none';
     // The browser prints what is on the page. Rows have other heights there, so the first one waits for the screen.
-    this.#isFull = onPaper(win, signal, (isOn) => {
+    this.#isFull = onPaper(this.win, life.signal, (isOn) => {
       this.#isFull = isOn;
       this.#scrolled = this.scroller.scrollTop;
       view.decorate();
@@ -293,24 +294,22 @@ export class VirtualViewport extends Viewport {
     const { index, key, y } = this.#first;
     /** Goes on from a place until rows fill the room and some more are there. */
     const grow = (from: number, by: -1 | 1, space: number) => {
-      let at = from;
+      let row = from;
       let room = this.#isKnown ? 0 : space;
       let left = this.#isFull ? 1 / 0 : overscan;
-      while ((room > 0 || left > 0) && (by < 0 ? at > 0 : at < count)) {
-        const row = by < 0 ? at - 1 : at;
-        at += by;
+      for (; (room > 0 || left > 0) && row >= 0 && row < count; row += by) {
         if (folded.has(row)) continue;
         if (room > 0) room -= heights.get(row, this.#nearby);
         else left -= 1;
       }
-      return at;
+      return row;
     };
     const known = window?.(doc, frame.top, frame.bottom, this.#first) ?? [];
     const [first, last, ...others] = known.map(place);
     for (const other of others) wanted.add(other);
     this.#isKnown = first !== undefined && last !== undefined;
     const start = Math.min(count - 1, place(key) ?? index);
-    const from = grow(first ?? start, -1, y);
+    const from = grow((first ?? start) - 1, -1, y) + 1;
     const to = grow(
       last === undefined ? start : last + 1,
       1,
@@ -319,9 +318,8 @@ export class VirtualViewport extends Viewport {
     this.#near = [from, to];
     for (let i = from; i < to; i += 1) wanted.add(i);
     const ranges: Span[] = [];
-    for (const row of [...wanted]
-      .flatMap((i) => (i === undefined || folded.has(i) ? [] : i))
-      .sort((a, b) => a - b)) {
+    for (const row of [...wanted].sort((a, b) => required(a) - required(b))) {
+      if (row === undefined || folded.has(row)) continue;
       const begin = this.boundary(doc, row);
       const before = ranges.at(-1)?.focus.pos === begin && ranges.pop();
       ranges.push(
@@ -405,7 +403,8 @@ export class VirtualViewport extends Viewport {
     return isFull;
   }
   /** A row can change height without the document changing, as when a component draws into it. */
-  override watch(observer: ResizeObserver) {
+  override watch() {
+    const observer = required(this.#observer);
     const hosts = new Set([this.host, ...this.rows.map(({ host }) => host)]);
     for (const el of this.#watched) if (!hosts.has(el)) observer.unobserve(el);
     for (const el of hosts) {

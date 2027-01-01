@@ -1,5 +1,5 @@
 import { admitNames, admitOp, takeIn } from '../engine/model/admit';
-import { compileProgram, toG3Document, wrapDoc } from '../engine/model/bridge';
+import { compileProgram, openDocument, wrapDoc } from '../engine/model/bridge';
 import { KernelRefusalError, copyJson } from '../engine/model/canonical';
 import { changeFor } from '../engine/model/change';
 import { type Core, coreOf } from '../engine/model/core';
@@ -122,10 +122,7 @@ export class Authority {
       this.#replay(saved.log);
       return;
     }
-    const [issue] = program.schema.validate(value);
-    if (issue) throw new KernelRefusalError('malformed', issue);
-    let serial = 0;
-    const seed = toG3Document(value, g3, () => `seed/${(serial += 1)}`);
+    const { doc: seed } = openDocument(value, program.schema, g3);
     const core = coreOf(g3, seed);
     this.#line = new Timeline(core);
     this.#sum = sumOf(core);

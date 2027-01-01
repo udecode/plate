@@ -8,6 +8,7 @@ import {
   point,
 } from '../../core';
 import type { MountedHost } from '../../core/mounted';
+import { recall } from '../../core/recall';
 import { compose, dirtyPage, type Page } from '../compose';
 import { Layout, type LayoutOptions, NOTE_GAP, RULE } from './layout';
 import { type Place, Ruler } from './measure';
@@ -115,12 +116,9 @@ export class Book {
   }
   /** Where the text of a line starts, and whether that is inside of a word. */
   startOf(state: EditorState, el: Element, place: Place) {
-    let start = this.#starts.get(place);
-    if (start === undefined) {
-      start = this.ruler.first(state, el, place);
-      this.#starts.set(place, start);
-    }
-    return start;
+    return recall(this.#starts, place, () =>
+      this.ruler.first(state, el, place)
+    );
   }
   /** Whether a line starts inside of a word. Nothing tells that of a row that is not on the page. */
   readonly #joins = (i: number, unit: number, cell = -1, line = 0) => {

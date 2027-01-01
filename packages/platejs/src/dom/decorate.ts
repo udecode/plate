@@ -26,8 +26,6 @@ export function decorationsOf(
     Readonly<{
       host: HTMLElement;
       hint(): string | undefined;
-      /** Gets the blocks whose element has the key of another one. */
-      renamed: Set<NodeKey>;
       /** Whether elements stand for the highlights, so that a screen reader tells them. */
       reviewAccessibilityMode?: boolean | undefined;
     }>
@@ -51,8 +49,12 @@ export function decorationsOf(
     view?.refresh(keys);
     if (isWide) view?.decorate();
   };
-  /** Nothing on paper has a color of the browser. */
-  const canPaint = () => !own.isPaper && !!win.CSS?.highlights;
+  /** Nothing on paper has a color of the browser, and some browsers have only a part of what it takes. */
+  const canPaint = () =>
+    !own.isPaper &&
+    !!win.CSS?.highlights &&
+    !!win.Highlight &&
+    typeof win.CSSStyleSheet?.prototype.replaceSync === 'function';
   const own: typeof given &
     DrivenView & { reviewAccessibilityMode?: boolean | undefined } = {
     ...given,

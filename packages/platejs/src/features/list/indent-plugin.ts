@@ -168,62 +168,40 @@ export const IndentPlugin =
           }),
           key: 'indent',
         }),
-        inject((element) => {
-          const indentLevel =
-            typeof element.indent === 'number' && element.indent > 0
-              ? element.indent
-              : 0;
-          const indentStart =
-            typeof element.indentStart === 'number' &&
-            Number.isFinite(element.indentStart)
-              ? element.indentStart
-              : undefined;
-          const indentEnd =
-            typeof element.indentEnd === 'number' &&
-            Number.isFinite(element.indentEnd)
-              ? element.indentEnd
-              : undefined;
-          const firstLineIndent =
-            typeof element.firstLineIndent === 'number' &&
-            Number.isFinite(element.firstLineIndent) &&
-            element.firstLineIndent !== 0
-              ? element.firstLineIndent
-              : undefined;
-          if (
-            indentLevel === 0 &&
-            indentStart === undefined &&
-            indentEnd === undefined &&
-            firstLineIndent === undefined
-          ) {
-            return null;
-          }
-          const startPx =
-            indentStart !== undefined
-              ? `${indentStart}${unit}`
-              : indentLevel > 0
-                ? `${indentLevel * offset}${unit}`
-                : undefined;
-          const style: Record<string, string> = {};
-          if (startPx) style.marginInlineStart = startPx;
-          if (indentEnd !== undefined) {
-            style.marginInlineEnd = `${indentEnd}${unit}`;
-          }
-          if (firstLineIndent !== undefined) {
-            style.textIndent = `${firstLineIndent}${unit}`;
-          }
-          return {
-            ...(indentLevel > 0
-              ? { attrs: { 'data-indent': String(indentLevel) } }
-              : {}),
-            ...(Object.keys(style).length > 0 ? { style } : {}),
-          };
-        }, targets),
+        inject(
+          (element) => {
+            const finite = (v: unknown) =>
+              typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+            const level =
+              typeof element.indent === 'number' && element.indent > 0
+                ? element.indent
+                : 0;
+            const start = finite(element.indentStart);
+            const end = finite(element.indentEnd);
+            const first = finite(element.firstLineIndent) || undefined;
+            if (!level && start === undefined && end === undefined && !first) {
+              return null;
+            }
+            const style: Record<string, string> = {};
+            if (start !== undefined || level > 0) {
+              style.marginInlineStart = `${start ?? level * offset}${unit}`;
+            }
+            if (end !== undefined) style.marginInlineEnd = `${end}${unit}`;
+            if (first !== undefined) style.textIndent = `${first}${unit}`;
+            return {
+              ...(level > 0 && { attrs: { 'data-indent': String(level) } }),
+              ...(Object.keys(style).length > 0 && { style }),
+            };
+          },
+          targets,
+          ['indent', 'indentStart', 'indentEnd', 'firstLineIndent']
+        ),
         provide(lifecycleFacet, {
           key: 'indent',
-          mount: ({ editor }) => {
-            const store = getPluginStore(editor, 'indent');
-            return registerIndentStoreGetter(editor, () => store.get());
-          },
+          mount: ({ editor }) =>
+            registerIndentStoreGetter(editor, () =>
+              getPluginStore(editor, 'indent').get()
+            ),
         }),
         provide(contributionFacet, {
           id: LIST_MARKER,
@@ -316,9 +294,6 @@ export const handleIndentKey = (
   if (!range) return false;
   const blocks = blocksIn(editor, range);
   if (blocks.some((b) => b.node.type === 'codeBlock')) return false;
-  if (options?.listOnly && !blocks.some((b) => isIndentListBlock(b.node))) {
-    return false;
-  }
   const targets = indentTargetTypes(pluginOptions(editor, 'indent') ?? {});
   const canLift = facet(editor, contributionFacet).some(
     (c) => c.id === 'indent.blockquote-lift'
@@ -354,12 +329,9 @@ export const handleIndentKey = (
           visited.add(child.key);
         }
       }
-      if (backwards) actions.decrease({ at: block.key });
-      else actions.increase({ at: block.key });
+      actions[backwards ? 'decrease' : 'increase']({ at: block.key });
     }
-    for (const key of [...lifted].reverse()) {
-      unwrap(tx, key);
-    }
+    for (const key of [...lifted].reverse()) unwrap(tx, key);
   });
   return true;
 };

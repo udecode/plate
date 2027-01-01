@@ -15,7 +15,7 @@ import {
   stepRecord,
   writeOn,
 } from './bridge';
-import { canonicalStringify, refuse } from './canonical';
+import { refuse, sameJson } from './canonical';
 import { changeFor } from './change';
 import { type Core, coreOf, recordOf } from './core';
 import { isSameDoc } from './dirty';
@@ -32,8 +32,8 @@ import {
 import { applyOp, metaPatch, withRoom } from './fold';
 import { indexed } from './lineage';
 import { must } from './loom-helpers';
-import { type Op, idOf, ownOp, partsOf } from './op';
-import { retained, resume } from './retained';
+import { type Act, type Op, idOf, ownOp, partsOf } from './op';
+import { retained } from './retained';
 import {
   getInternalSession,
   type LocalChange,
@@ -43,12 +43,12 @@ import {
   type Session,
   toRefusal,
 } from './session';
-import { type Trace, actsOf, carried, traceOf } from './trace';
+import { COUNTER, idIn, named, split, type Stacks, takeUp } from './stacks';
+import { actsOf } from './trace';
 import { childBy, sizeOf } from './tree';
 import { isUntyped } from './untyped';
 
-export interface Suggestion {
-  view: Shared;
+interface Suggestion {
   saw: readonly string[];
   propose(op: Op): { core: Core; op: Op };
 }
@@ -60,14 +60,23 @@ export interface Shared extends Indexed {
     id: string,
     seen: number,
     suggest?: Suggestion
-  ): ReturnType<typeof writeOn<Shared, { frame: Shared; op: Op | null }>>;
+  ): ReturnType<
+    typeof writeOn<
+      Shared,
+      { frame: Shared; op: Op | null; repairs?: undefined }
+    >
+  >;
   replay: typeof replay;
   /** The same session from its first document and its log. */
   restore(seed: DocumentJSON, ops: readonly Op[]): Shared;
   retained: typeof retained;
-  resume: typeof resume;
-  traceOf: typeof traceOf;
-  carried: typeof carried;
+  takeUp: typeof takeUp;
+  named: typeof named;
+  /** Whether an edit applies, and what it switched. Null for one that the log does not know. */
+  status(id: string): {
+    readonly on: boolean;
+    readonly turn: Extract<Act, { do: 'switch' }> | undefined;
+  } | null;
 }
 
 export function shared(core: Core): Shared {
@@ -84,9 +93,17 @@ export function shared(core: Core): Shared {
       return shared(from);
     },
     retained,
-    resume,
-    traceOf,
-    carried,
+    takeUp,
+    named,
+    status(id) {
+      const record = recordOf(core.ops, id);
+      return (
+        record && {
+          on: record.on,
+          turn: record.op.acts.find((act) => act.do === 'switch'),
+        }
+      );
+    },
     begin(id, seen, suggest) {
       const run = authoring(
         core,
@@ -152,23 +169,18 @@ export function control(
   }
 }
 
-/** The name of an edit in the history. In front of one that took another edit back stands this. */
-export const COUNTER = '-';
-/** The edit behind a name in the history. */
-export const idIn = (name: string): string =>
-  name.startsWith(COUNTER) ? name.slice(1) : name;
 /** Acts that switch some edits. Those that the log has forgotten come from their traces. */
 function turning(
   core: Core,
   id: string,
   names: readonly string[],
   on: boolean,
-  traces?: ReadonlyMap<string, readonly Trace[]>
+  traces: Stacks['traces']
 ): Array<Op['acts'][number]> {
   const known: [string[], string[]] = [[], []];
   const acts: Array<Op['acts'][number]> = [];
   for (const name of names) {
-    const trace = traces?.get(name);
+    const trace = traces.get(name);
     if (trace) acts.push(...actsOf(core, trace, id));
     else must(known[name.startsWith(COUNTER) ? 1 : 0]).push(idIn(name));
   }
@@ -221,15 +233,19 @@ function rejoin(rec: Session, ops: readonly string[]): Op['acts'] {
   }
   return acts;
 }
+/** Undoes or redoes the first group that makes a difference. Null when the log knows no edit of one that did `isMore`. */
 function replay(
   rec: Session,
+  { traces }: Stacks,
   groups: ReadonlyArray<readonly string[]>,
   on: boolean,
+  isMore: boolean,
   bookmark: (doc: Doc, count: number) => Selection | null | undefined,
   repairs: (frame: Indexed) => readonly Edit[],
-  linear?: Pick<Change, 'steps' | 'inverse'>,
-  traces?: ReadonlyMap<string, readonly Trace[]>
+  linear?: Pick<Change, 'steps' | 'inverse'>
 ) {
+  const isKnown = (name: string) => !!recordOf(rec.core.ops, idIn(name));
+  if (isMore && !groups[0]?.some(isKnown)) return null;
   let count = 1;
   let probe = rec.core;
   for (const [i, ops] of groups.entries()) {
@@ -355,8 +371,7 @@ export function promote(session: DocumentSession) {
   const frame = shared(core);
   if (
     rec.changes.length &&
-    canonicalStringify(rec.wrap(frame).toJSON()) !==
-      canonicalStringify(rec.state.doc.toJSON())
+    !sameJson(rec.wrap(frame).toJSON(), rec.state.doc.toJSON())
   ) {
     refuse(
       'wrong-session',
@@ -365,7 +380,7 @@ export function promote(session: DocumentSession) {
   }
   rec.engine = frame;
   rec.changes.length = 0;
-  for (const keeper of rec.keepers) keeper.split(names);
+  split(rec, names);
   rec.connect(rec.room);
   return rec;
 }

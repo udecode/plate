@@ -1,0 +1,18 @@
+---
+id: 2027-01-01-find-blocks-by-view
+date: 2027-01-01
+status: draft
+kind: wiring
+summary: 'Find blocks through the view that shows them'
+change: { 'type': 'source', 'date': '2027-01-01', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2027-01-01-dnd-find-blocks-through-mounted-b3fe342e","kind":"wiring","migrationNotes":["Copy these components again when you update `platejs`. Plain blocks no longer have a `data-editor-node-key` attribute, so older copies cannot find them."]} -->
+
+- **`dnd`**, **`column`**, **`discussion`**, **`live-markdown`**: Find blocks with `closest` of the nearest view that shows them, or pass the known `nodeKey` from a handle, instead of reading the `data-editor-node-key` attribute.
+
+<!-- entry: {"id":"2027-01-01-table-selected-cells-by-node-4d1c7a52","kind":"wiring","migrationNotes":["Copy `table-spec.ts` again when you update `platejs`. In your own CSS, replace `:is(td,th)[data-editor-node-key]` with `:is(td,th)[data-editor-node]`, and build the CSS of your exports again."]} -->
+
+- **`table`**: Tint selected cells through `:is(td,th)[data-editor-node]` instead of `data-editor-node-key`.

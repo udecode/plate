@@ -16,10 +16,11 @@ export { ends, placeAt } from '../engine/view/geometry';
 export { wordAt } from '../engine/view/input';
 export { onPaper } from '../engine/view/paper';
 export { blockAt } from '../engine/view/rows';
-export { type Sketch, type SketchSpec, sketch } from '../engine/view/sketch';
+export { type Sketch, sketch } from '../engine/view/sketch';
 export {
   ancestors,
   type Box,
+  elementAround,
   listen,
   meet,
   stopAll,

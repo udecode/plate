@@ -69,12 +69,7 @@ function wrapQuote(tx: Transaction, target?: Span): boolean {
     return false;
   }
   const blocks = all.filter(
-    (block) =>
-      !findAbove(tx, 'blockquote', {
-        pos: block.start,
-        assoc: 1,
-        ...(block.root ? { root: block.root } : {}),
-      })
+    (block) => !findAbove(tx, 'blockquote', point(block.start, block.root))
   );
   if (!blocks.length) return false;
   const before = tx.state.doc;
@@ -83,16 +78,11 @@ function wrapQuote(tx: Transaction, target?: Span): boolean {
 }
 
 function liftQuote(tx: Transaction): boolean {
-  const blocks = selectedBlocks(tx).filter((block) => {
-    if (block.node.type === 'codeBlock') return false;
-    return Boolean(
-      findAbove(tx, 'blockquote', {
-        pos: block.start,
-        assoc: 1,
-        ...(block.root ? { root: block.root } : {}),
-      })
-    );
-  });
+  const blocks = selectedBlocks(tx).filter(
+    (block) =>
+      block.node.type !== 'codeBlock' &&
+      Boolean(findAbove(tx, 'blockquote', point(block.start, block.root)))
+  );
   if (!blocks.length) return false;
   for (const block of [...blocks].reverse()) {
     lift(tx, block);
@@ -172,6 +162,7 @@ export const BlockquotePlugin =
       provide(
         domElementSpecFacet,
         {
+          reads: [],
           renderer: () => draw({ tag: 'blockquote' }),
           type: 'blockquote',
         },

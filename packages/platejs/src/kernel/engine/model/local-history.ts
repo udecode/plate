@@ -1,33 +1,51 @@
-import type { Change, Json, Point, Slice, Step } from '../../model/types';
-import { anchorAt, locate, type Segment } from './anchor';
-import { piecesToSlice, stepRecord } from './bridge';
-import { canonicalParse, canonicalStringify, refuse } from './canonical';
+import type {
+  Change,
+  DocumentJSON,
+  Json,
+  Point,
+  Slice,
+  Step,
+} from '../../model/types';
+import type { Segment } from './anchor';
+import { openDocument, piecesToSlice, stepRecord } from './bridge';
+import { canonicalParse, refuse, sameJson } from './canonical';
+import type { Home } from './core';
 import {
   frameAt,
   rootOf,
   type DocumentJSON as Seed,
   type Piece,
   addPieces,
+  docOf,
   elementsIn,
-  fromJSON,
   piecesSize,
+  slicePieces,
   sliceTree,
   toJSON,
 } from './doc';
 import { type Edit, applyEdits } from './edit';
-import { ByWriter, type Local, type Run, type Stamp, local } from './local';
+import {
+  ByWriter,
+  type Local,
+  type LocalRuns,
+  type Run,
+  type Stamp,
+  local,
+  withRoot,
+} from './local';
 import { must } from './loom-helpers';
-import { partsOf } from './op';
+import { type Token, partsOf } from './op';
 import {
   type LocalChange,
   type Replay,
   type Session,
   isOwn,
   replayEdits,
+  mapPoint,
   mapPointAcrossCores,
   saveHeader,
 } from './session';
-import { childBy, sizeOf } from './tree';
+import { type Tree, childBy, sizeOf } from './tree';
 
 export type Saved = ReturnType<typeof saveHeader> & {
   seed?: Seed;
@@ -179,7 +197,7 @@ export function join(rec: Session, a: Item, b: Item): Item | null {
     const { root = 'main' } = one.at;
     const { lines } = rec.engine;
     const line = must(lines[root]);
-    const weave = line.weave.renamed(b.change.id, id);
+    const weave = renamed(line.weave, b.change.id, id);
     rec.engine = {
       ...rec.engine,
       lines: { ...lines, [root]: { ...line, weave } },
@@ -198,8 +216,7 @@ export function changeWith(items: Items, id: string): string {
   return id;
 }
 type Fields = Record<string, Json> | undefined;
-const same = (a: unknown, b: unknown) =>
-  canonicalStringify(a ?? null) === canonicalStringify(b ?? null);
+const same = (a: unknown, b: unknown) => sameJson(a ?? null, b ?? null);
 const nodeAt = (tree: Local['doc']['roots'][string], pos: number) => {
   const f = frameAt(tree, pos);
   return f.index < f.content.count
@@ -222,6 +239,88 @@ export function applyLocal(frame: Local, id: string, change: Replay) {
   return draft.finish();
 }
 
+/** Takes deletions under one name as part of those under another. */
+function renamed(runs: LocalRuns, from: string, to: string) {
+  const next: Segment[] = [];
+  for (const part of runs.parts) {
+    const gone = part.gone.map((name) => (name === from ? to : name));
+    const prev = next.at(-1);
+    if (
+      prev?.hidden &&
+      part.hidden &&
+      prev.writer === part.writer &&
+      prev.at + prev.size === part.at &&
+      [prev.gone, gone].every((names) => names.length === 1 && names[0] === to)
+    ) {
+      const hidden = [...prev.hidden];
+      addPieces(hidden, part.hidden);
+      next[next.length - 1] = {
+        ...prev,
+        size: prev.size + part.size,
+        hidden,
+      };
+    } else next.push({ ...part, gone });
+  }
+  return runs.with(next);
+}
+/** Runs with what only `other` has. That stays hidden, behind what it follows there. */
+function keeping(runs: LocalRuns, other: LocalRuns, tree: Tree, name: string) {
+  const known = new ByWriter(runs.parts);
+  /** What comes before the first part, and then behind each of them. */
+  const more: Array<Array<[offset: number, part: Segment]>> = [];
+  let behind = 0;
+  let offset = 0;
+  for (const { start, value: v } of other.places()) {
+    const end = v.at + v.size;
+    let { at } = v;
+    const add = (stop: number) => {
+      if (stop <= at) return;
+      const [from, to] = [at - v.at, stop - v.at];
+      const part = {
+        ...v,
+        at,
+        size: stop - at,
+        shown: false,
+        gone: v.shown ? [name] : v.gone,
+        hidden: v.shown
+          ? sliceTree(tree, start + from, start + to)
+          : slicePieces(must(v.hidden), from, to),
+      };
+      (more[behind] ??= []).push([offset, part]);
+    };
+    for (const [index, part] of known.in(v)) {
+      add(part.at);
+      at = Math.min(end, part.at + part.size);
+      behind = index + 1;
+      offset = at - part.at;
+    }
+    add(end);
+  }
+  if (!more.length) return runs;
+  const parts = (more[0] ?? []).map(([, part]) => part);
+  for (const [index, part] of runs.parts.entries()) {
+    let from = 0;
+    const cut = (to: number) => {
+      if (from === to) return;
+      const hidden = part.hidden && slicePieces(part.hidden, from, to);
+      parts.push({ ...part, at: part.at + from, size: to - from, hidden });
+      from = to;
+    };
+    // A move in the other runs can turn the order around.
+    const extras = (more[index + 1] ?? []).sort(([a], [b]) => a - b);
+    for (const [to, extra] of extras) {
+      cut(to);
+      parts.push(extra);
+    }
+    cut(part.size);
+  }
+  return runs.with(parts);
+}
+/** The elements that had an id, without the one at a token. */
+const without = (home: Home, token: Token): Home | undefined =>
+  same(home.token, token)
+    ? home.was
+    : { ...home, was: home.was && without(home.was, token) };
 /** A block comes back under a new id when another block took its id while it was gone. */
 function unique(base: Local, back: ReadonlyArray<[string, Segment]>): Local {
   const added = new Map(base.added);
@@ -231,23 +330,22 @@ function unique(base: Local, back: ReadonlyArray<[string, Segment]>): Local {
   for (const [root, { writer, at, hidden }] of back) {
     for (const [id, n] of elementsIn(must(hidden), at)) {
       const token = [writer, n] as const;
-      const home = frame.find(id);
-      const held = home && lines[home.root]?.weave.positionOf(home.token);
-      if (!held?.shown || same(home?.token, token)) continue;
+      if (same(frame.find(id)?.token, token)) continue;
       let next = n;
       let name: string;
-      for (;;) {
+      do {
         name = `${writer}.${next}`;
         next += 1;
-        const taken = frame.find(name);
-        if (!taken) break;
-      }
+        // oxlint-disable-next-line unicorn/prefer-array-some -- it finds a block by its id, not Array.prototype.find
+      } while (frame.find(name));
       const line = must(lines[root]);
       const from = must(line.weave.positionOf(token)).pos;
       const tree = applyEdits(line.tree, [
         { from, to: from + 1, attrs: { id: name }, node: true },
       ]);
       added.set(name, { root, token });
+      // The other block has the id, and when that one goes, nothing has it.
+      added.set(id, without(must(added.get(id)), token) as Home);
       lines[root] = { ...line, tree };
       roots[root] = tree;
     }
@@ -274,7 +372,7 @@ export function switchLocal(
         const next = lines[root];
         const name = `+${id}`;
         lines[root] = next
-          ? { ...next, weave: next.weave.keeping(line.weave, line.tree, name) }
+          ? { ...next, weave: keeping(next.weave, line.weave, line.tree, name) }
           : { ...line, gone: name };
       }
       const { added, schema } = frame;
@@ -283,34 +381,20 @@ export function switchLocal(
     }
     const source = frameOf(held);
     const edits = on ? item.change.steps : item.change.inverse;
-    const point = (p: Point, side: 1 | -1 = 1) => {
-      const { root = 'main' } = p;
-      const anchor =
-        Object.hasOwn(source.doc.roots, root) &&
-        Object.hasOwn(frame.doc.roots, root)
-          ? anchorAt(source, p.pos, side, root)
-          : null;
-      const pos = anchor && locate(frame, anchor);
-      return typeof pos === 'number' ? { ...p, pos } : null;
-    };
+    const point = (p: Point, side: 1 | -1 = 1) =>
+      mapPoint(source, frame, p, side);
     const mapped = edits.flatMap<Step>((edit) => {
       if (edit.kind === 'root' && edit.children) {
         const line = frame.lines[edit.name];
         if (!line?.gone) return edit;
         // It comes back as it was, with what is hidden in it.
         const { gone: _, ...rest } = line;
-        const { doc, lines } = frame;
-        frame = {
-          ...frame,
-          lines: { ...lines, [edit.name]: rest },
-          doc: { ...doc, roots: { ...doc.roots, [edit.name]: line.tree } },
-        };
+        frame = withRoot(frame, edit.name, rest, line.tree);
         return [];
       }
       if (edit.kind === 'mark') {
-        const { kind, add, rem } = edit;
         return mapPointAcrossCores(source, frame, edit.range).pieces.map(
-          (range) => ({ kind, range, add, rem })
+          (range) => ({ ...edit, range })
         );
       }
       if (edit.kind === 'move') {
@@ -324,11 +408,8 @@ export function switchLocal(
       if (edit.kind === 'props') {
         const at = point(edit.at);
         if (!at) return [];
-        const before = nodeAt(
-          rootOf(source.doc, edit.at.root ?? 'main'),
-          edit.at.pos
-        );
-        const now = nodeAt(rootOf(frame.doc, at.root ?? 'main'), at.pos);
+        const before = nodeAt(rootOf(source.doc, at.root), edit.at.pos);
+        const now = nodeAt(rootOf(frame.doc, at.root), at.pos);
         const unchanged = (key: string) => same(before?.[key], now?.[key]);
         return {
           ...edit,
@@ -403,7 +484,7 @@ export function switchLocal(
             if ('text' in node) continue;
             const token =
               typeof node.id === 'string'
-                ? frame.find(node.id)?.token
+                ? source.find(node.id)?.token
                 : source.lines[root]?.weave.tokenAt(edit.range.anchor.pos);
             const p = token && line.weave.positionOf(token);
             if (
@@ -497,7 +578,14 @@ export function restoreLocal(
   ) {
     invalid();
   }
-  let before = local(engine.schema, fromJSON(data.seed));
+  const { records, ...content } = data.seed;
+  const { doc, find } = openDocument(
+    content as DocumentJSON,
+    // What comes out has to be the live document, which was valid.
+    { validate: () => [] },
+    engine.schema
+  );
+  let before = local(engine.schema, docOf(doc.roots, records), find);
   for (const change of data.changes) {
     const op = turnOf(change);
     if (op) {

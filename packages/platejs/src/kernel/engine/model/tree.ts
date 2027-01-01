@@ -1,4 +1,4 @@
-import { markLazyChildren } from '../../model/types';
+import { firstNot, markLazyChildren } from '../../model/types';
 import { type Run, ownText } from './chunks';
 import { must } from './loom-helpers';
 
@@ -24,7 +24,6 @@ const FANOUT = 32;
 const PROMOTE = 64;
 const LIGHT = 8;
 const CONTENT = Symbol('c');
-const ID = Symbol('id');
 /**
  * What was found out about a page. It is here because a WeakMap with an entry for each page stops everything for up to
  * 100 ms when it grows, and makes each garbage collection longer.
@@ -81,10 +80,34 @@ export const isText = (node: NodeJSON): node is TextJSON =>
   (node as TextJSON).text !== undefined;
 export const isContainer = (node: NodeJSON): node is ElementJSON =>
   'children' in node;
-/** The id of an element that came without one. Nobody outside sees it, so the element can go out as it is. */
-export const hiddenId = (node: object) => (node as { [ID]?: string })[ID];
-export const hideId = <T extends object>(node: T, id: string): T =>
-  Object.defineProperty(node, ID, { value: id });
+/** What the ids start with that a document gets for its elements without one. */
+export const SEED = '\u0001k:seed/';
+/**
+ * The id of an element that came without one. Nobody outside sees it, so the element can go out as it is. As long as
+ * nobody reads it, it stays the number of the element, because the texts take a third of the time that a document needs.
+ */
+// oxlint-disable-next-line typescript/no-extraneous-class -- it only hands its subclass the node that gets the private field
+class Hidden extends class {
+  constructor(node: object) {
+    // oxlint-disable-next-line no-constructor-return -- the subclass puts its private field on this object
+    return node;
+  }
+} {
+  #id: string | number;
+  /** Puts an id on a node that is not frozen yet. A private field takes a third of the time of a hidden property. */
+  constructor(node: object, id: string | number) {
+    super(node);
+    this.#id = id;
+  }
+  static read = (node: object): string | undefined => {
+    if (!(#id in node)) return undefined;
+    const id = node.#id;
+    return typeof id === 'string' ? id : (node.#id = SEED + id);
+  };
+}
+export const hiddenId = Hidden.read;
+export const hideId = (node: object, id: string | number): object =>
+  new Hidden(node, id);
 export const elementId = (node: object): string =>
   hiddenId(node) ?? ((node as ElementJSON).id as string);
 const typeBits = new Map<string, bigint>([['text', 1n]]);
@@ -235,8 +258,14 @@ function stack(level: readonly Tree[]): Tree {
   }
   return root;
 }
-export const treeOf = (items: readonly NodeJSON[]): Tree =>
-  items.length ? stack(pages(items).map((page) => leaf(page))) : EMPTY;
+export function treeOf(
+  items: readonly NodeJSON[],
+  sizes?: readonly number[]
+): Tree {
+  if (!items.length) return EMPTY;
+  const parts = sizes && pages(sizes);
+  return stack(pages(items).map((page, i) => leaf(page, parts?.[i])));
+}
 export interface Change {
   readonly from: number;
   readonly to: number;
@@ -337,24 +366,16 @@ export interface Found {
   index: number;
   start: number;
 }
-const firstAbove = (ends: readonly number[], pos: number): number => {
-  let low = 0;
-  let high = ends.length - 1;
-  while (low < high) {
-    const mid = (low + high) >> 1;
-    if (must(ends[mid]) > pos) high = mid;
-    else low = mid + 1;
-  }
-  return low;
-};
 export function childAt(tree: Tree, pos: number): Found {
   let node = tree;
   let start = 0;
   let index = 0;
   for (;;) {
     work.pages += 1;
-    const i = firstAbove(node.ends, pos - start);
-    if (i) start += must(node.ends[i - 1]);
+    const { ends } = node;
+    const rest = pos - start;
+    const i = firstNot(ends.length - 1, (at) => must(ends[at]) <= rest);
+    if (i) start += must(ends[i - 1]);
     if (node.height === 0) {
       return { node: must((node as Leaf).items[i]), index: index + i, start };
     }
@@ -391,7 +412,7 @@ export function eachChild(
 ): void {
   const { ends, height } = tree;
   const items = tree.items as ReadonlyArray<NodeJSON & Tree>;
-  const first = firstAbove(ends, from - start - 1);
+  const first = firstNot(ends.length - 1, (i) => start + must(ends[i]) < from);
   let at = first ? start + must(ends[first - 1]) : start;
   let count = index;
   for (let i = height ? 0 : first; i < items.length && at <= to; i += 1) {
@@ -462,20 +483,23 @@ export function deepFreeze<T>(value: T): T {
 }
 export function adopt(node: NodeJSON): NodeJSON {
   if (keptContent(node)) return node;
-  for (const key in node) if (key !== 'children') deepFreeze(node[key]);
-  if (isText(node)) return ownText(node);
-  if (!isContainer(node)) return Object.freeze(node);
+  if (isText(node) || !isContainer(node)) return adoptOver(node);
   const children = node.children as NodeJSON[];
-  let same = true;
-  const own = children.map((child) => {
-    const next = adopt(child);
-    same &&= next === child;
-    return next;
-  });
-  const light = !own.length || weigh(own, LIGHT + 1) <= LIGHT;
-  if (same && light) {
-    Object.freeze(children);
-    return Object.freeze(node);
+  const own = children.map(adopt);
+  return own.some((child, i) => child !== children[i])
+    ? element(node, treeOf(own))
+    : adoptOver(node);
+}
+/** Takes a node whose children were taken before. A bare one has nothing else to freeze. */
+export function adoptOver(node: NodeJSON, isBare?: boolean): NodeJSON {
+  if (!isBare) {
+    for (const key in node) if (key !== 'children') deepFreeze(node[key]);
   }
-  return element(node, treeOf(own));
+  if (isText(node)) return ownText(node);
+  const { children } = node;
+  if (children && weigh(children, LIGHT + 1) > LIGHT) {
+    return element(node, treeOf(children));
+  }
+  Object.freeze(children);
+  return Object.freeze(node);
 }

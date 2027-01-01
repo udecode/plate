@@ -47,7 +47,7 @@ export const WITHDRAWN: readonly string[] = Object.freeze([
 ]);
 /** Thrown when two spans leave no number between them. The caller spaces the weave out and starts over. */
 export class CrowdedError extends Error {
-  readonly rank: number;
+  declare readonly rank: number;
   constructor(rank: number) {
     super('No room between two spans');
     this.name = 'CrowdedError';
@@ -110,10 +110,10 @@ export const nextTo = ({ spans }: Weave, key: number, step: -1 | 1) =>
   step < 0 ? spans.below(key) : spans.above(key);
 export class Weave {
   /** Sorted by rank, a number that only orders spans within this copy. Weights are the tokens that show. */
-  readonly spans: Sorted<Span>;
+  declare readonly spans: Sorted<Span>;
   readonly #names: Map<string, Sorted<number>>;
-  readonly debts: Sorted<true>;
-  readonly brackets: Sorted<true>;
+  declare readonly debts: Sorted<true>;
+  declare readonly brackets: Sorted<true>;
   #repairs;
   private constructor(
     spans: Sorted<Span>,

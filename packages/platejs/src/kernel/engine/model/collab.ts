@@ -11,15 +11,16 @@ import type {
   Update,
 } from '../../model/types';
 import { admitNames, admitOp, takeIn } from './admit';
-import { compileProgram, keepBlocks, toG3Document, wrapDoc } from './bridge';
+import { compileProgram, keepBlocks, openDocument, wrapDoc } from './bridge';
 import {
   KernelRefusalError,
   copyJson,
   canonicalParse,
   canonicalStringify,
   refuse as fail,
+  sameJson,
 } from './canonical';
-import { type Arrival, arrivalOf, changeFor } from './change';
+import { type Arrival, arrivalOf, changeFor, commitOf } from './change';
 import { type Core, coreOf, recordOf } from './core';
 import { isInt } from './doc';
 import { applyOp, type Folded } from './fold';
@@ -57,7 +58,7 @@ function checkIdentity(frame: Update | Checkpoint, identity: Identity) {
 }
 function sameOperation(core: Core, op: Op): boolean {
   const prior = recordOf(core.ops, op.id);
-  return !!prior && canonicalStringify(prior.op) === canonicalStringify(op);
+  return !!prior && sameJson(prior.op, op);
 }
 /** Whether an operation has text that does not show. */
 const isHidden = ({ lines }: Core, { id, acts }: Op): boolean => {
@@ -145,7 +146,6 @@ export function openAuthority(
       sessionPrefix: `authority/${room}`,
     });
   const { slots, values: initial } = fieldsOf(program);
-  let serial = 0;
   function branch(
     core: Core,
     clocks: Clocks,
@@ -211,10 +211,7 @@ export function openAuthority(
           const clock = clocks.get(update.writer) ?? { sequence: 0, clock: 0 };
           const known = recordOf(core.ops, op.id);
           if (known) {
-            if (
-              canonicalStringify(known.op) !== canonicalStringify(op) ||
-              update.sequence > clock.sequence
-            ) {
+            if (!sameJson(known.op, op) || update.sequence > clock.sequence) {
               return refuse('conflict');
             }
             return {
@@ -268,16 +265,8 @@ export function openAuthority(
     const { core, clocks } = restore(seed, identity, g3);
     return branch(core, clocks, []);
   }
-  const issue = program.schema.validate(seed)[0];
-  if (issue) fail('malformed');
-  return branch(
-    coreOf(
-      g3,
-      toG3Document(seed, g3, () => `seed/${(serial += 1)}`)
-    ),
-    new Map(),
-    []
-  );
+  const { doc } = openDocument(seed, program.schema, g3);
+  return branch(coreOf(g3, doc), new Map(), []);
 }
 
 type Pending = { update: Update; op: Op };
@@ -490,12 +479,7 @@ export function connectReplica(
             : {
                 status: 'committed',
                 value,
-                receipt: rec.publish({
-                  frame,
-                  op: null,
-                  origin: 'remote',
-                  arrived,
-                }),
+                receipt: rec.publish({ frame, ...commitOf(rec, arrived) }),
               };
         refusals.push(...rejected);
         return result;

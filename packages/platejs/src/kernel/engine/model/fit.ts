@@ -17,6 +17,7 @@ import {
 
 export type Ranges = ReadonlyArray<readonly [Pos, Pos]>;
 const SMALL_LIST = 64;
+/** What only a log knows of a place. */
 export interface Past {
   isKept(start: Pos): boolean;
   isRevived(start: Pos): boolean;
@@ -25,10 +26,10 @@ export function neededEdits(
   schema: Schema,
   tree: Tree,
   ranges: Ranges,
-  past: Past
+  past?: Past
 ): readonly Edit[] {
   const isSpare = ({ node, start }: Child): boolean =>
-    schema.isSpare(node) && !past.isKept(start);
+    schema.isSpare(node) && !past?.isKept(start);
   const edits: Edit[] = [];
   const corrections: Edit[] = [];
   const visit = (
@@ -95,7 +96,7 @@ export function neededEdits(
           corrections.push(
             ...check(node, start - 1, {
               schema,
-              isRevived: (at) => past.isRevived(at),
+              isRevived: (at) => !!past?.isRevived(at),
             })
           );
         }

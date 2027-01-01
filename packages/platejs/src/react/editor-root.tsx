@@ -239,9 +239,10 @@ export function EditorRoot({
     () => (isInner ? undefined : follow(editor)),
     [editor, isInner]
   );
+  const hostOf = () => mountedOf(editor, { root })?.host;
   useLayoutEffect(() => {
     // The row of the block stays on the page while this root has focus.
-    const host = mountedOf(editor, { root })?.host;
+    const host = hostOf();
     return host && owner && around?.mounted?.foreign.register(host, owner);
   });
   const { props } = exitsOf(
@@ -249,7 +250,7 @@ export function EditorRoot({
     outer,
     !!around?.readOnly,
     owner,
-    ({ target }) => target === mountedOf(editor, { root })?.host
+    ({ target }) => target === hostOf()
   );
   return (
     <ScopeContext value={scope}>

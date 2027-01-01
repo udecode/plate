@@ -12,10 +12,16 @@ export function selection(host: HTMLElement) {
 type End = readonly [node: Node, offset: number];
 /** Where the browser's selection starts and ends, when an element holds all of it. */
 export function ends(host: HTMLElement, within = host) {
-  const sel = selection(host);
-  if (!sel?.anchorNode || !sel.focusNode) return null;
-  const { anchorNode, anchorOffset, focusNode, focusOffset } = sel;
-  return within.contains(anchorNode) && within.contains(focusNode)
+  const {
+    anchorNode,
+    anchorOffset = 0,
+    focusNode,
+    focusOffset = 0,
+  } = selection(host) ?? {};
+  return anchorNode &&
+    focusNode &&
+    within.contains(anchorNode) &&
+    within.contains(focusNode)
     ? ([
         [anchorNode, anchorOffset],
         [focusNode, focusOffset],

@@ -1,14 +1,15 @@
+import { firstNot } from '../../model/types';
 import { must } from './loom-helpers';
 import { type Placed, work } from './tree';
 
 const FANOUT = 32;
 
+/** A page does not change once it is made, so maps and stores can share it. */
 export interface Page<V> extends Placed {
-  owner: object;
   readonly height: number;
-  readonly keys: number[];
-  readonly items: Array<V | Page<V>>;
-  readonly ends: number[];
+  readonly keys: readonly number[];
+  readonly items: ReadonlyArray<V | Page<V>>;
+  readonly ends: readonly number[];
 }
 export type Setting<V> = readonly [key: number, value: V | undefined];
 export interface Entry<V> {
@@ -17,16 +18,8 @@ export interface Entry<V> {
   readonly start: number;
 }
 /** Index of the last key that is not above `key`, or -1. */
-export function lastUpTo(keys: readonly number[], key: number): number {
-  let low = 0;
-  let high = keys.length;
-  while (low < high) {
-    const mid = (low + high) >> 1;
-    if (must(keys[mid]) <= key) low = mid + 1;
-    else high = mid;
-  }
-  return low - 1;
-}
+export const lastUpTo = (keys: readonly number[], key: number): number =>
+  firstNot(keys.length, (at) => must(keys[at]) <= key) - 1;
 function inOrder<V>(
   settings: ReadonlyArray<Setting<V>>
 ): ReadonlyArray<Setting<V>> {
@@ -38,49 +31,52 @@ function inOrder<V>(
   return settings;
 }
 const totalOf = (page: Page<unknown>): number => page.ends.at(-1) ?? 0;
+const countOf = ({ height, items }: Page<unknown>): number =>
+  height
+    ? items.reduce<number>(
+        (sum, item) => sum + countOf(item as Page<unknown>),
+        0
+      )
+    : items.length;
 export class Sorted<V> {
-  #owner: object = {};
-  #root: Page<V> = this.#page(0);
+  #root: Page<V>;
   #count = 0;
   readonly #weigh: (value: V) => number;
   constructor(weigh: (value: V) => number) {
     this.#weigh = weigh;
+    this.#root = this.#page(0, [], []);
   }
-  #page(height: number): Page<V> {
-    const owner = this.#owner;
-    return { owner, height, keys: [], items: [], ends: [], place: null };
+  #page(
+    height: number,
+    keys: readonly number[],
+    items: ReadonlyArray<V | Page<V>>
+  ): Page<V> {
+    return Sorted.page(this.#weigh, height, keys, items);
   }
   /** A map from pages that were read back. */
   static load<V>(weigh: (value: V) => number, top: Page<V> | null): Sorted<V> {
     const all = new Sorted<V>(weigh);
-    if (!top) return all;
-    const count = (page: Page<V>): number =>
-      page.height
-        ? page.items.reduce<number>(
-            (sum, item) => sum + count(item as Page<V>),
-            0
-          )
-        : page.items.length;
-    all.#root = top;
-    all.#count = count(top);
+    if (top) {
+      all.#root = top;
+      all.#count = countOf(top);
+    }
     return all;
   }
   /** One page as a store holds it. */
   static page<V>(
     weigh: (value: V) => number,
     height: number,
-    keys: number[],
-    items: Array<V | Page<V>>
+    keys: readonly number[],
+    items: ReadonlyArray<V | Page<V>>
   ): Page<V> {
     let total = 0;
     const ends = items.map(
       (item) => (total += height ? totalOf(item as Page<V>) : weigh(item as V))
     );
-    return { owner: {}, height, keys, items, ends, place: null };
+    return { height, keys, items, ends, place: null };
   }
-  /** The pages, for a store that holds each of them once. They do not change afterwards. */
+  /** The pages, for a store that holds each of them once. */
   get top(): Page<V> {
-    this.#owner = {};
     return this.#root;
   }
   get size(): number {
@@ -93,7 +89,6 @@ export class Sorted<V> {
     const copy = new Sorted<V>(this.#weigh);
     copy.#root = this.#root;
     copy.#count = this.#count;
-    this.#owner = {};
     return copy;
   }
   /** Goes down from the top, in each page to the item that `pick` names. */
@@ -126,22 +121,8 @@ export class Sorted<V> {
     });
   }
   above(key: number): Entry<V> | null {
-    const search = (page: Page<V>, start: number): Entry<V> | null => {
-      work.pages += 1;
-      const from = lastUpTo(page.keys, key);
-      for (let i = Math.max(from, 0); i < page.items.length; i += 1) {
-        const before = start + (i ? must(page.ends[i - 1]) : 0);
-        const item = must(page.items[i]);
-        if (page.height > 0) {
-          const found = search(item as Page<V>, before);
-          if (found) return found;
-        } else if (must(page.keys[i]) > key) {
-          return { key: must(page.keys[i]), value: item as V, start: before };
-        }
-      }
-      return null;
-    };
-    return search(this.#root, 0);
+    for (const entry of this.from(key)) if (entry.key > key) return entry;
+    return null;
   }
   first(): Entry<V> | null {
     return this.above(-Infinity);
@@ -154,7 +135,6 @@ export class Sorted<V> {
     return this.#down(({ ends }, start) => lastUpTo(ends, offset - start) + 1);
   }
   *from(key = -Infinity): Generator<Entry<V>> {
-    this.#owner = {};
     const path: Array<{ page: Page<V>; next: number; start: number }> = [];
     const enter = (page: Page<V>, start: number) => {
       work.pages += 1;
@@ -177,17 +157,13 @@ export class Sorted<V> {
       }
     }
   }
-  set(key: number, value: V): void {
-    this.#root = this.#owned(this.#root);
-    const split = this.#put(this.#root, key, value);
-    if (!split) return;
-    const root = this.#page(this.#root.height + 1);
-    for (const child of [this.#root, split]) {
-      root.keys.push(must(child.keys[0]));
-      root.items.push(child);
-    }
-    this.#root = this.#weighed(root, 0);
+  set(key: number, value: V | undefined): void {
+    this.setAll([[key, value]]);
   }
+  delete(key: number): void {
+    this.set(key, undefined);
+  }
+  /** Puts entries in, and takes out those without a value. */
   setAll(settings: ReadonlyArray<Setting<V>>): void {
     if (!settings.length) return;
     const entries = inOrder(settings);
@@ -196,32 +172,10 @@ export class Sorted<V> {
       const keys = level.map((page) => must(page.keys[0]));
       level = this.#paged(must(level[0]).height + 1, keys, level);
     }
-    this.#top(level[0]);
-  }
-  delete(key: number): void {
-    if (this.get(key) === undefined) return;
-    this.#count -= 1;
-    this.#root = this.#owned(this.#root);
-    this.#drop(this.#root, key);
-    this.#top(this.#root);
-  }
-  /** Puts a page on top, without those that hold one page only. */
-  #top(page: Page<V> | undefined): void {
-    let top = page;
+    // A page that holds one other page says nothing.
+    let [top] = level;
     while (top?.height && top.items.length < 2) top = top.items[0] as Page<V>;
-    this.#root = top ?? this.#page(0);
-  }
-  #owned(page: Page<V>): Page<V> {
-    if (page.owner === this.#owner) return page;
-    work.copies += 1;
-    return {
-      owner: this.#owner,
-      place: null,
-      height: page.height,
-      keys: page.keys.slice(),
-      items: page.items.slice(),
-      ends: page.ends.slice(),
-    };
+    this.#root = top ?? this.#page(0, [], []);
   }
   #merged(
     page: Page<V>,
@@ -286,69 +240,7 @@ export class Sorted<V> {
     const at = (i: number) => Math.floor((i * items.length) / count);
     return Array.from({ length: count }, (_, i) => {
       const [from, to] = [at(i), at(i + 1)];
-      const own = { keys: keys.slice(from, to), items: items.slice(from, to) };
-      return this.#weighed(Object.assign(this.#page(height), own), 0);
+      return this.#page(height, keys.slice(from, to), items.slice(from, to));
     });
-  }
-  #weighed(page: Page<V>, from: number): Page<V> {
-    const { items, ends, height } = page;
-    ends.length = items.length;
-    let total = from ? must(ends[from - 1]) : 0;
-    for (let i = from; i < items.length; i += 1) {
-      const item = must(items[i]);
-      total += height ? totalOf(item as Page<V>) : this.#weigh(item as V);
-      ends[i] = total;
-    }
-    return page;
-  }
-  #put(page: Page<V>, key: number, value: V): Page<V> | null {
-    const { keys, items } = page;
-    let i = lastUpTo(keys, key);
-    if (page.height === 0) {
-      if (i >= 0 && keys[i] === key) items[i] = value;
-      else {
-        this.#count += 1;
-        i += 1;
-        keys.splice(i, 0, key);
-        items.splice(i, 0, value);
-      }
-    } else {
-      i = Math.max(i, 0);
-      const child = this.#owned(items[i] as Page<V>);
-      items[i] = child;
-      const split = this.#put(child, key, value);
-      keys[i] = must(child.keys[0]);
-      if (split) {
-        keys.splice(i + 1, 0, must(split.keys[0]));
-        items.splice(i + 1, 0, split);
-      }
-    }
-    if (items.length <= FANOUT) {
-      this.#weighed(page, i);
-      return null;
-    }
-    const half = i === items.length - 1 ? FANOUT - 4 : FANOUT >> 1;
-    const right = this.#page(page.height);
-    right.keys.push(...keys.splice(half));
-    right.items.push(...items.splice(half));
-    this.#weighed(page, Math.min(i, half));
-    return this.#weighed(right, 0);
-  }
-  #drop(page: Page<V>, key: number): void {
-    const { keys, items } = page;
-    const i = lastUpTo(keys, key);
-    let empty = true;
-    if (page.height > 0) {
-      const child = this.#owned(items[i] as Page<V>);
-      items[i] = child;
-      this.#drop(child, key);
-      empty = !child.items.length;
-      if (!empty) keys[i] = must(child.keys[0]);
-    }
-    if (empty) {
-      keys.splice(i, 1);
-      items.splice(i, 1);
-    }
-    this.#weighed(page, i);
   }
 }

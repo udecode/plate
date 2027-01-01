@@ -17,9 +17,9 @@ export function layerIn(host: HTMLElement) {
     if (layer) return layer;
     layer = doc.createElement('div');
     // The view skips an element with these three, and its own rows go in front of it.
-    layer.setAttribute('aria-hidden', 'true');
-    layer.setAttribute('contenteditable', 'false');
-    layer.setAttribute('data-foreign-surface', 'over');
+    layer.ariaHidden = 'true';
+    layer.contentEditable = 'false';
+    layer.dataset.foreignSurface = 'over';
     // Its size says how much the elements around it enlarge what is in it.
     layer.style.cssText =
       'position:absolute;top:0;left:0;width:1px;height:1px;pointer-events:none;user-select:none';
@@ -42,14 +42,10 @@ export function layerIn(host: HTMLElement) {
     place() {
       const { left: x0, top: y0 } = get().getBoundingClientRect();
       const own = (ruler as HTMLElement).getBoundingClientRect();
-      const from = {
-        left: x0,
-        top: y0,
-        width: own.width / 4096,
-        height: own.height / 4096,
-      };
+      const x = own.width / 4096;
+      const y = own.height / 4096;
       return ({ bottom, left, right, top }: Box) =>
-        `position:absolute;left:${(left - from.left) / from.width}px;top:${(top - from.top) / from.height}px;width:${(right - left) / from.width}px;height:${(bottom - top) / from.height}px;`;
+        `position:absolute;left:${(left - x0) / x}px;top:${(top - y0) / y}px;width:${(right - left) / x}px;height:${(bottom - top) / y}px;`;
     },
     remove() {
       layer?.remove();
@@ -81,26 +77,23 @@ export function overOf(
     const texts = all.length ? [...view.rectsBatch(all.flatMap(spansOf))] : [];
     const drawn = all.flatMap((item) => {
       const { selection } = item;
-      const boxes: Array<readonly [shape: string, box: Box]> = spansOf(
-        item
-      ).flatMap((range) => {
-        const rects = texts.shift() ?? [];
+      const lines = spansOf(item).flatMap((range) => {
         const isCaret = isCollapsed(range);
-        return rects
+        return (texts.shift() ?? [])
           .slice(0, isCaret ? 1 : undefined)
-          .map((box) => [isCaret ? 'caret' : 'range', box] as const);
+          .map((box) => [item, isCaret ? 'caret' : 'range', box] as const);
       });
-      const keys =
-        selection?.kind === 'grid'
-          ? [selection.anchor, selection.focus]
-          : selection?.kind === 'node'
-            ? selection.keys
-            : [];
+      const isGrid = selection?.kind === 'grid';
+      const keys = isGrid
+        ? [selection.anchor, selection.focus]
+        : selection?.kind === 'node'
+          ? selection.keys
+          : [];
       const cells: Box[] = keys.flatMap(
         (key) => view.elementOf(key)?.getBoundingClientRect() ?? []
       );
       const around =
-        selection?.kind === 'grid' && cells.length
+        isGrid && cells.length
           ? [
               cells.reduce((a, b) => ({
                 left: Math.min(a.left, b.left),
@@ -110,8 +103,7 @@ export function overOf(
               })),
             ]
           : cells;
-      boxes.push(...around.map((box) => ['box', box] as const));
-      return boxes.map(([shape, box]) => [item, shape, box] as const);
+      return [...lines, ...around.map((box) => [item, 'box', box] as const)];
     });
     const place = drawn.length ? layer.place() : undefined;
     for (const [i, [{ attrs, color }, shape, box]] of drawn.entries()) {

@@ -68,24 +68,22 @@ export function ariaKeyShortcuts(
 ): string | undefined {
   const isApple = platform ? platform === 'apple' : usesAppleDOMHotkeys();
   const names: Readonly<Record<string, string>> = {
-    alt: 'Alt',
     ctrl: 'Control',
-    meta: 'Meta',
     mod: isApple ? 'Meta' : 'Control',
-    shift: 'Shift',
-    arrowdown: 'ArrowDown',
-    arrowleft: 'ArrowLeft',
-    arrowright: 'ArrowRight',
-    arrowup: 'ArrowUp',
-    pagedown: 'PageDown',
-    pageup: 'PageUp',
     '+': 'Plus',
   };
   const all = listOf(keys ?? []).map((each) =>
     normalizeShortcutCombo(each)
       .split(/\+(?=.)/)
       .map(
-        (name) => names[name] ?? name.charAt(0).toUpperCase() + name.slice(1)
+        (name) =>
+          names[name] ??
+          name.replace(
+            /^(arrow|page)?(.)/,
+            (_, head: string | undefined, char: string) =>
+              (head ? head[0].toUpperCase() + head.slice(1) : '') +
+              char.toUpperCase()
+          )
       )
       .join('+')
   );

@@ -1,5 +1,7 @@
 // Writes elements in place: a walk over the children of an element that keeps every node that is already right.
 import type { DOMSpec } from '../../model';
+import { recall } from '../../model/recall';
+import { focused } from './geometry';
 
 export type Cursor = {
   parent: HTMLElement;
@@ -10,7 +12,7 @@ export type Cursor = {
   /** The first node after the part being drawn. */
   stop?: Node | undefined;
 };
-export function advance(c: Cursor, next: ChildNode | null) {
+function advance(c: Cursor, next: ChildNode | null) {
   // Portal controls can sit on either side of a nested content hole.
   c.next = next;
   while (
@@ -24,21 +26,34 @@ export function advance(c: Cursor, next: ChildNode | null) {
     c.next = c.next.nextSibling;
   }
 }
-export function cursor(parent: HTMLElement, own?: WeakSet<Node>): Cursor {
-  const c: Cursor = { parent, next: null, last: null, own };
-  advance(c, parent.firstChild);
+/** Goes to what comes after the last node that was put. */
+export function resume(c: Cursor) {
+  advance(c, c.last ? c.last.nextSibling : c.parent.firstChild);
+}
+/** Starts behind a node, or at the first one, and ends in front of another. */
+export function cursor(
+  parent: HTMLElement,
+  own?: WeakSet<Node>,
+  last: Node | null = null,
+  stop?: Node
+) {
+  const c: Cursor = { parent, next: null, last, own, stop };
+  resume(c);
   return c;
 }
 /** A nested draw can take the next node away, so the cursor finds its place again. */
-export function settle(c: Cursor) {
-  if (c.next && c.next.parentNode !== c.parent) {
-    advance(c, c.last ? c.last.nextSibling : c.parent.firstChild);
-  }
+function settle(c: Cursor) {
+  if (c.next && c.next.parentNode !== c.parent) resume(c);
 }
 export function put(c: Cursor, node: Node) {
   c.own?.add(node);
   settle(c);
   c.last = node;
+  if (!node.parentNode) {
+    // A node from nowhere holds no focus, and to find the active element the page reads its styles.
+    c.parent.insertBefore(node, c.next);
+    return;
+  }
   if (c.next !== node) {
     const { parent } = c;
     const host = parent as HTMLElement & {
@@ -48,22 +63,26 @@ export function put(c: Cursor, node: Node) {
     if (host.moveBefore && node.isConnected && parent.isConnected) {
       host.moveBefore(node, c.next);
     } else {
-      // A node from nowhere holds no focus, and to find the active element the page reads its styles.
-      const active =
-        node.parentNode &&
-        ((parent.getRootNode() as Document)
-          .activeElement as HTMLElement | null);
-      const isFocused = !!active && node.contains(active);
+      const active = focused(parent) as HTMLElement;
+      const isFocused = node.contains(active);
       if (isFocused && node.parentNode === parent) {
-        // Here the nodes before the focused node move instead.
-        while (c.next && c.next !== node) {
-          const before = c.next;
-          advance(c, before.nextSibling);
-          (node as ChildNode).after(before);
+        // Here the nodes between the focused node and its new place move instead.
+        const after = node.nextSibling;
+        if (c.next && node.compareDocumentPosition(c.next) & 2) {
+          while (c.next && c.next !== node) {
+            const before = c.next;
+            advance(c, before.nextSibling);
+            // oxlint-disable-next-line unicorn/prefer-modern-dom-apis -- a null sibling puts it last, where there is nothing to call `before` on
+            parent.insertBefore(before, after);
+          }
+        } else {
+          for (let n = after; n && n !== c.next; n = node.nextSibling) {
+            (node as ChildNode).before(n);
+          }
         }
       } else {
-        if (c.next) c.next.before(node);
-        else parent.append(node);
+        // oxlint-disable-next-line unicorn/prefer-modern-dom-apis -- a null sibling puts it last, where there is nothing to call `before` on
+        parent.insertBefore(node, c.next);
         if (isFocused) active.focus({ preventScroll: true });
       }
     }
@@ -112,17 +131,14 @@ export function merged(own: DOMSpec['attrs'], more: DOMSpec['attrs']) {
     ? { ...own, ...more, ...joined('style', ';'), ...joined('class', ' ') }
     : (own ?? more);
 }
-const written = new WeakMap<HTMLElement, NonNullable<DOMSpec['attrs']>>();
-/** The element that `element` made last, while nothing wrote its attributes. */
-let made: HTMLElement | undefined;
-export function attributes(el: HTMLElement, attrs: DOMSpec['attrs'] = {}) {
-  const isNew = el === made;
-  const last = isNew ? {} : written.get(el);
-  made = undefined;
+const WRITTEN = Symbol('written');
+type Written = HTMLElement & { [WRITTEN]?: DOMSpec['attrs'] };
+export function attributes(el: Written, attrs: DOMSpec['attrs'] = {}) {
+  const last = el[WRITTEN];
   for (const name of last ? Object.keys(last) : el.getAttributeNames()) {
     if (!Object.hasOwn(attrs, name)) el.removeAttribute(name);
   }
-  written.set(el, attrs);
+  el[WRITTEN] = attrs;
   for (const name of Object.keys(attrs)) {
     const value = attrs[name];
     if (
@@ -134,9 +150,8 @@ export function attributes(el: HTMLElement, attrs: DOMSpec['attrs'] = {}) {
       throw new TypeError('Invalid DOM attribute');
     }
     if (
-      isNew ||
-      (!(/^(class|style|draggable)$/.test(name) && last?.[name] === value) &&
-        el.getAttribute(name) !== value)
+      !(/^(class|style|draggable)$/.test(name) && last?.[name] === value) &&
+      el.getAttribute(name) !== value
     ) {
       el.setAttribute(name, value);
     }
@@ -160,5 +175,41 @@ export function element(
   tags.add(tag);
   return (prior as Element | undefined)?.localName === tag
     ? (prior as HTMLElement)
-    : (made = doc.createElement(tag));
+    : doc.createElement(tag);
+}
+const models = new WeakMap<DOMSpec, HTMLElement | null>();
+/** Names of attributes that an element can load something for as soon as it has one, whatever their value is. */
+const LOADS =
+  /^(src(set)?|(xlink:)?href|poster|data|ping|(form)?action|background)$/i;
+/**
+ * What to copy for a spec that is one element in another around the content, or null when copying it could load or run
+ * something.
+ */
+export const modelOf = (doc: Document, spec: DOMSpec): HTMLElement | null =>
+  recall(models, spec, () => {
+    const { attrs, children = [0], tag } = spec;
+    const [child] = children;
+    const inner = typeof child === 'object' ? modelOf(doc, child) : undefined;
+    if (
+      children.length !== 1 ||
+      typeof child === 'string' ||
+      inner === null ||
+      tag.includes('-') ||
+      Object.keys(attrs ?? {}).some((name) => LOADS.test(name))
+    ) {
+      return null;
+    }
+    const el = element(doc, tag, null);
+    attributes(el, attrs);
+    // Another spec can have the same one in it.
+    if (inner) el.append(inner.cloneNode(true));
+    return el;
+  });
+/** Copies a model. Gives the outer element, and the one that holds the content. */
+export function copyOf(model: Written) {
+  const el = model.cloneNode(true) as Written;
+  el[WRITTEN] = model[WRITTEN];
+  let hole: HTMLElement = el;
+  while (hole.firstChild) hole = hole.firstChild as HTMLElement;
+  return [el, hole] as const;
 }

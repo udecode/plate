@@ -81,26 +81,10 @@ const AskedContext =
 
 /** On all that is only drawn. */
 const DRAWN = { [FURNITURE]: '', 'aria-hidden': true } as const;
+const OFF: CSSProperties = { display: 'contents' };
 const TEXT = '[data-editor][data-editor-paged]';
 // Blocks that lie on columns beside each other are drawn part by part, so all that is around their text is not.
-const STYLE = `@property --page-space{syntax:"<length>";inherits:false;initial-value:0px}
-${TEXT}{position:relative!important;display:flow-root!important;box-sizing:border-box!important;width:auto!important;height:auto!important;max-width:none!important;min-height:100%!important;padding:0 var(--page-after) 0 var(--page-before)!important;margin:0 0 0 calc(-1*var(--page-out))!important;background:none!important;overflow-anchor:none;-webkit-nbsp-mode:normal}
-${TEXT}>[data-editor-chunk]{content-visibility:visible!important;contain-intrinsic-size:none!important}
-[data-page-writing]>*,[data-page-writing]>[data-editor-chunk]>*{clip-path:none!important}
-@media screen{
-${TEXT}::selection,${TEXT} :not(input,textarea)::selection{color:currentcolor;background:transparent}
-${TEXT} ::highlight(editor-secondary){color:var(--editor-page-selection-foreground,var(--primary-foreground,HighlightText));background:var(--editor-page-selection,var(--editor-primary,var(--primary,Highlight)))}
-}
-[data-page-lift],[data-page-lift]>*{pointer-events:none}[data-page-lift]>*>*{pointer-events:auto}
-[data-page-hold]::before,[data-page-joined]::before{content:"\\A";white-space:pre}
-[data-page-inner] :has(>[data-page-run]),[data-page-on=end][data-page-inner]:not(:has([data-page-run])){padding-bottom:var(--page-pad)}
-[data-editor-page-break=true]{height:0!important;margin-block:0!important;padding-block:0!important}
-[data-page-frame],[data-page-frame] :has([data-page-at]){&,&::before,&::after{border-color:transparent!important;background:none!important;box-shadow:none!important;overflow:visible!important}}
-[data-page-at] tr{background:none!important}
-[data-page-note=first]::before,[data-note-part]::before{content:"";position:absolute;top:-7px;left:0;width:33%;border-top:1px solid}
-[data-note-part]::before{width:200px}
-@media print{:has([${PLAIN}]),[${PLAIN}],[${PLAIN}] ${TEXT}{display:block!important;position:static!important;overflow:visible!important;width:auto!important;height:auto!important;margin:0!important;padding:0!important;transform:none!important}
-[${PLAIN}] [${FURNITURE}]{display:none!important}}`;
+const STYLE = `@property --page-space{syntax:"<length>";inherits:false;initial-value:0px}${TEXT}{position:relative!important;display:flow-root!important;box-sizing:border-box!important;width:auto!important;height:auto!important;max-width:none!important;min-height:100%!important;padding:0 var(--page-after) 0 var(--page-before)!important;margin:0 0 0 calc(-1*var(--page-out))!important;background:none!important;overflow-anchor:none;-webkit-nbsp-mode:normal}[data-page-writing]>*{clip-path:none!important}@media screen{${TEXT}::selection,${TEXT} :not(input,textarea)::selection{color:currentcolor;background:transparent}${TEXT} ::highlight(editor-secondary){color:var(--editor-page-selection-foreground,var(--primary-foreground,HighlightText));background:var(--editor-page-selection,var(--editor-primary,var(--primary,Highlight)))}}[data-page-lift],[data-page-lift]>*{pointer-events:none}[data-page-lift]>*>*{pointer-events:auto}[data-page-hold]::before,[data-page-joined]::before{content:"\\A";white-space:pre}[data-page-inner] :has(>[data-page-run]),[data-page-on=end][data-page-inner]:not(:has([data-page-run])){padding-bottom:var(--page-pad)}[data-editor-page-break=true]{height:0!important;margin-block:0!important;padding-block:0!important}[data-page-frame],[data-page-frame] :has([data-page-at]){&,&::before,&::after{border-color:transparent!important;background:none!important;box-shadow:none!important;overflow:visible!important}}[data-page-at] tr{background:none!important}[data-page-note=first]::before,[data-note-part]::before{content:"";position:absolute;top:-7px;left:0;width:33%;border-top:1px solid}[data-note-part]::before{width:200px}@media print{:has([${PLAIN}]),[${PLAIN}],[${PLAIN}] ${TEXT}{display:block!important;position:static!important;overflow:visible!important;width:auto!important;height:auto!important;margin:0!important;padding:0!important;transform:none!important}[${PLAIN}] [${FURNITURE}]{display:none!important}}`;
 
 const useRead = <T,>(subscribe: Desk['subscribe'], read: () => T) =>
   useSyncExternalStore(subscribe, read, read);
@@ -120,7 +104,12 @@ const renderPropsOf = (frame: FrameProps): PaginationRenderPageProps => {
 /** The margin of a page below its text. */
 const belowOf = ({ contentRect, height }: PageLayoutPage) =>
   Math.max(0, height - contentRect.top - contentRect.height);
-const placeOf = ({ left, top, width, height }: PageLayoutPage) => ({
+const placeOf = ({
+  left,
+  top,
+  width,
+  height,
+}: Pick<PageLayoutPage, 'left' | 'top' | 'width' | 'height'>) => ({
   position: 'absolute' as const,
   left,
   top,
@@ -158,12 +147,8 @@ function PaperView({
         <div
           key={x}
           style={{
+            ...placeOf({ left: x, top, width: 1, height }),
             backgroundColor: 'var(--border, #94a3b873)',
-            position: 'absolute',
-            left: x,
-            top,
-            width: 1,
-            height,
           }}
         />
       ))}
@@ -255,12 +240,12 @@ function CoverView({
       {...{ [FURNITURE]: '' }}
       style={{ ...placeOf(page), pointerEvents: 'none' }}
     >
-      {renderHeader ? (
+      {renderHeader && (
         <Band {...frame} area="header" desk={desk} render={renderHeader} />
-      ) : null}
-      {renderFooter ? (
+      )}
+      {renderFooter && (
         <Band {...frame} area="footer" desk={desk} render={renderFooter} />
-      ) : null}
+      )}
       {gap && page.index < frame.pageCount - 1 ? (
         <div
           aria-hidden
@@ -429,7 +414,7 @@ function Shown({
         position: 'relative',
         width: right,
       } as CSSProperties)
-    : { display: 'contents' };
+    : OFF;
   const shell = (
     <div
       {...rest}
@@ -448,11 +433,11 @@ function Shown({
               width: '100%',
               ...style,
             }
-          : { display: 'contents', ...style }
+          : { ...OFF, ...style }
       }
     >
       <div {...{ [DESK]: isOn ? '' : undefined }} style={deskStyle}>
-        {isOn ? (
+        {isOn && (
           <>
             <style>{`${STYLE}@page{size:${base.width}px ${base.height}px;margin:${margin.top}px ${margin.right}px ${margin.bottom}px ${margin.left}px}`}</style>
             <Pages
@@ -463,9 +448,9 @@ function Shown({
             />
             <Copies desk={desk} read={frames} />
           </>
-        ) : null}
+        )}
         {children}
-        {isOn ? (
+        {isOn && (
           <>
             <Copies desk={desk} read={heads} />
             <Pages
@@ -480,7 +465,7 @@ function Shown({
               }}
             />
           </>
-        ) : null}
+        )}
       </div>
     </div>
   );

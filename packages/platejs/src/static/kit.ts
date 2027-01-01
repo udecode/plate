@@ -21,6 +21,8 @@ import {
   slotFacet,
   valueOf,
 } from '../core';
+import { isString } from '../core/plugin-utils';
+import { recall } from '../core/recall';
 import { words } from '../core/render-values';
 import {
   defaultElementSpec,
@@ -265,14 +267,8 @@ export function compilePresentationKit(
   if (!flat.length) return undefined;
   let node = PRES_TRIE_ROOT;
   for (const plugin of flat) {
-    const key = plugin as unknown as object;
     node.next ??= new WeakMap();
-    let child = node.next.get(key);
-    if (!child) {
-      child = {};
-      node.next.set(key, child);
-    }
-    node = child;
+    node = recall(node.next, plugin as unknown as object, () => ({}));
   }
   if (node.kit) return node.kit;
   try {
@@ -574,13 +570,7 @@ const REMOTE_MEDIA_TYPES =
 
 export const isRemoteMediaElement = (el: ElementNode): string | null => {
   if (!REMOTE_MEDIA_TYPES.has(el.type)) return null;
-  const raw =
-    typeof el.url === 'string'
-      ? el.url
-      : typeof el.src === 'string'
-        ? el.src
-        : '';
-  const trimmed = raw.trim();
+  const trimmed = ([el.url, el.src].find(isString) ?? '').trim();
   return /^(?:https?:|\/\/)/iu.test(trimmed) ? trimmed : null;
 };
 
@@ -600,11 +590,8 @@ const renderMemos = new WeakMap<
   Editor,
   WeakMap<NodeJSON, { deps: readonly unknown[]; result: StaticReactNode }>
 >();
-export const memoFor = (ed: Editor) => {
-  let m = renderMemos.get(ed);
-  if (!m) renderMemos.set(ed, (m = new WeakMap()));
-  return m;
-};
+export const memoFor = (ed: Editor) =>
+  recall(renderMemos, ed, () => new WeakMap());
 
 const prefixKeys = new WeakMap<
   NodeJSON,
@@ -676,13 +663,8 @@ export function createStaticNodeKeyResolver() {
   const alloc = () => `static_${(next += 1)}` as NodeKey;
   return (node: unknown): NodeKey => {
     if (!node || typeof node !== 'object') return alloc();
-    const cached = keys.get(node);
-    if (cached) return cached;
-    const key = (
-      'id' in node && typeof node.id === 'string' && node.id ? node.id : alloc()
-    ) as NodeKey;
-    keys.set(node, key);
-    return key;
+    const id = 'id' in node && isString(node.id) ? node.id : '';
+    return recall(keys, node, () => (id as NodeKey) || alloc());
   };
 }
 

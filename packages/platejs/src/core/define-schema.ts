@@ -231,15 +231,46 @@ function kernelParts({
     known.add(spec.type);
     for (const group of groupsOf(spec)) known.add(group);
   }
+  /** Leaves out the choices that no plugin adds. */
+  const keep = (part: string, name: string) => (known.has(name) ? part : '');
   const prune = (content: string) =>
     content
-      .replace(/\|\s*(\w+)[*+?]?/g, (part, name: string) =>
-        known.has(name) ? part : ''
-      )
-      .replace(/(\w+)[*+?]?\s*\|/g, (part, name: string) =>
-        known.has(name) ? part : ''
-      );
+      .replace(/\|\s*(\w+)[*+?]?/g, keep)
+      .replace(/(\w+)[*+?]?\s*\|/g, keep);
   const parts = [root, ...new Set(Object.values(roots))].map(prune);
+  const validate: Schema['validate'] = ({ children, roots: docRoots }) => {
+    if (!children.length) return ['A document needs at least one block'];
+    const errors: string[] = [];
+    // Every document that opens goes through here, so the walk makes nothing for a node that is fine. Nothing read the
+    // document before, and the reader refuses what is no node.
+    const check = (list: unknown) => {
+      if (Array.isArray(list)) list.forEach(checkNode);
+      else errors.push('Children must be a list.');
+    };
+    const checkNode = (node: NodeJSON | null | undefined) => {
+      if (node?.type === undefined) return;
+      const { children: inner, type } = node;
+      for (const name in node) {
+        if (!Object.hasOwn(node, name)) continue;
+        const value = node[name];
+        const specs = properties.get(name);
+        if (!specs || value === undefined) continue;
+        const spec = specFor(specs, type);
+        if (!spec) {
+          errors.push(
+            `Editor element property "${name}" cannot target element "${type}".`
+          );
+        } else if (spec.strictInitial && !fits(value, spec)) {
+          errors.push(
+            `Editor element property "${name}" fails custom property validation.`
+          );
+        }
+      }
+      check(inner ?? []);
+    };
+    [children, ...Object.values(docRoots ?? {})].forEach(check);
+    return errors;
+  };
   return {
     nodes: Object.fromEntries(
       [...nodes.values()].map((spec): [string, Schema['nodes'][string]] => {
@@ -277,36 +308,7 @@ function kernelParts({
           : (parts[0] ?? ROOT),
       named: roots,
     },
-    validate: ({ children, roots: docRoots }) => {
-      if (!children.length) return ['A document needs at least one block'];
-      const errors: string[] = [];
-      const checkNode = (node: NodeJSON) => {
-        if (node.type === undefined) return;
-        for (const name of Object.keys(node)) {
-          const value = node[name];
-          const specs = properties.get(name);
-          if (value === undefined || !specs) continue;
-          const spec = specFor(specs, node.type);
-          if (!spec) {
-            errors.push(
-              `Editor element property "${name}" cannot target element "${node.type}".`
-            );
-          } else if (spec.strictInitial && !fits(value, spec)) {
-            errors.push(
-              `Editor element property "${name}" fails custom property validation.`
-            );
-          }
-        }
-        node.children?.forEach(checkNode);
-      };
-      children.forEach(checkNode);
-      if (docRoots) {
-        for (const list of Object.values(docRoots)) {
-          list.forEach(checkNode);
-        }
-      }
-      return errors;
-    },
+    validate,
   };
 }
 /** Content for other roots can let a document be empty, and a caret needs a place. */

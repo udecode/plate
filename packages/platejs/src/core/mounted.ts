@@ -7,6 +7,7 @@ import type {
 import type { Editor } from './editor';
 import { defineFacet, type FacetNode, provide } from './facet';
 import type { OverItem, ViewScope } from './facets';
+import { recall } from './recall';
 import type { DOMSpec, EditorState, NodeJSON, NodeKey, Point } from './types';
 
 /** Structural element surface used by headless view hooks without importing DOM runtime code. */
@@ -189,23 +190,14 @@ export const domEvents = <M extends MountedHost = MountedHost>(
     const { editor, foreign, host } = mounted;
     const control = new AbortController();
     const delegated = delegatedEventNames.get(mounted);
-    let byName = mountedDomHandlers.get(mounted);
-    if (!byName) {
-      byName = new Map();
-      mountedDomHandlers.set(mounted, byName);
-    }
+    const byName = recall(mountedDomHandlers, mounted, () => new Map());
     const added: Array<[string, DomEventHandler<Event, MountedHost>]> = [];
     for (const [name, handle] of Object.entries(handlers) as Array<
       [string, DomEventHandler<Event, M> | undefined]
     >) {
       if (!handle) continue;
       const fn = handle as DomEventHandler<Event, MountedHost>;
-      let set = byName.get(name);
-      if (!set) {
-        set = new Set();
-        byName.set(name, set);
-      }
-      set.add(fn);
+      recall(byName, name, () => new Set()).add(fn);
       added.push([name, fn]);
       if (delegated?.has(name)) continue;
       const listen = (event: Event) => {

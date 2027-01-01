@@ -1,4 +1,4 @@
-import { drawNode } from '../core/draw';
+import { drawer } from '../core/draw';
 import { type Editor, historyOf, sessionOf, startEditor } from '../core/editor';
 import { facet } from '../core/facet';
 import {
@@ -18,10 +18,10 @@ import {
 import { rangeOf } from '../core/read';
 import { recall } from '../core/recall';
 import { clearTransferReceipt } from '../core/transfer';
-import type { NodeKey } from '../core/types';
 import { mount, type ViewHooks } from '../kernel/view';
-import { listen, stopAll } from '../kernel/view/parts';
+import { elementAround, listen, stopAll } from '../kernel/view/parts';
 import { decorationsOf, drivers } from './decorate';
+import { editParagraphs } from './edit';
 import { getActiveElement, type Mounted, mountsOf } from './focus';
 import { createForeignSurfaces } from './foreign';
 import { combosOf, isComposingKeyEvent, usesAppleDOMHotkeys } from './hotkeys';
@@ -56,21 +56,7 @@ export function mountEditor(
   const doc = host.ownerDocument;
   const readOnly = () => !!options.readOnly || editor.readOnly;
   const foreign = createForeignSurfaces(doc);
-  const overridden = new Set<NodeKey>();
-  const closest: Mounted['closest'] = (target) => {
-    let el = target as HTMLElement | null;
-    for (; el && el !== host; el = el.parentElement) {
-      const key = el.getAttribute?.('data-editor-node-key') as NodeKey;
-      // Another editor in this one, or a component, can have elements with keys of its own.
-      if (key && view.elementOf(key) === el) return [key, el];
-      for (const candidate of overridden) {
-        const node = view.elementOf(candidate);
-        if (!node) overridden.delete(candidate);
-        else if (node === el) return [candidate, el];
-      }
-    }
-    return null;
-  };
+  const closest: Mounted['closest'] = (target) => view.closest(target);
   /** Shows the caret after an edit that the browser did not make, since it only scrolls to its own. */
   const follow = () =>
     queueMicrotask(() => {
@@ -94,9 +80,10 @@ export function mountEditor(
     if (history) history.turn(step);
     return !!history;
   };
+  let isApple: boolean | undefined;
   const press = (event: KeyboardEvent) => {
     const { getFacet, keys } = editor.plugins;
-    const isApple = usesAppleDOMHotkeys(doc.defaultView ?? undefined);
+    isApple ??= usesAppleDOMHotkeys(doc.defaultView ?? undefined);
     const combos = combosOf(event, isApple);
     const context = { editor, scope, event, combos, readOnly: readOnly() };
     return (
@@ -129,17 +116,18 @@ export function mountEditor(
   const initialMultiLine = host.getAttribute('aria-multiline');
   const dress = () => {
     const role = initialRole ?? 'textbox';
+    const isReadOnly = readOnly();
     Object.assign(host, {
       role,
       ariaMultiLine: initialMultiLine ?? (role === 'textbox' ? 'true' : null),
       ariaPlaceholder: options.placeholder ?? null,
       // A feed or a list that can be edited has no such state.
-      ariaReadOnly: role === 'textbox' || readOnly() ? `${readOnly()}` : null,
+      ariaReadOnly: role === 'textbox' || isReadOnly ? `${isReadOnly}` : null,
     });
-    host.setAttribute('data-editor', 'true');
-    host.setAttribute('data-editor-root', root ?? 'main');
-    if (virtual) host.setAttribute('data-editor-virtualized', 'true');
-    else host.removeAttribute('data-editor-virtualized');
+    host.dataset.editor = 'true';
+    host.dataset.editorRoot = root ?? 'main';
+    if (virtual) host.dataset.editorVirtualized = 'true';
+    else delete host.dataset.editorVirtualized;
   };
 
   const decorations = decorationsOf({
@@ -149,22 +137,26 @@ export function mountEditor(
     scope,
     root,
     readOnly,
-    renamed: overridden,
     hint: () => options.placeholder,
   });
   const review = facet(editor, reviewFacet);
+  let draw = drawer(editor);
   const hooks: ViewHooks = {
     spec: (node, key) => {
-      const drawn = options.spec?.(node, key) ?? drawNode(editor, node);
-      if (!node.type) return drawn;
+      const drawn = key && options.spec?.(node, key);
+      if (!drawn) return draw(node);
       return {
         ...drawn,
         attrs: {
           'data-editor-node': 'element',
           ...drawn.attrs,
+          // A component gets its element by React, which has no other way to name the node.
           'data-editor-node-key': key,
         },
       };
+    },
+    renew() {
+      draw = drawer(editor);
     },
     readOnly,
     foreign,
@@ -184,12 +176,22 @@ export function mountEditor(
     stale: decorations.stale,
     beforeInput(intent, tx) {
       if (intent.kind !== 'insert') follow();
-      return facet(tx, inputFacet).some((run) => run(intent, tx));
+      if (!facet(tx, inputFacet).some((run) => run(intent, tx))) {
+        editParagraphs(intent, tx);
+      }
     },
     intent(event, at, tx) {
       const { type, target } = event;
       if (facet(tx, multiFacet)?.take(event, at, tx)) return true;
       if (type !== 'pointerdown') return false;
+      const el = elementAround(target as Node | null);
+      if (
+        el &&
+        (el.closest('[data-block-drag],[data-dnd-gutter-for]') ||
+          el.closest('[data-editor]') !== host)
+      ) {
+        return false;
+      }
       const [key] = closest(target) ?? [];
       if (!key || !facet(tx, pressFacet).some((take) => take(tx, key))) {
         return false;

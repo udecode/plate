@@ -1,9 +1,9 @@
+import { recall } from '../../model/types';
 import { type ContentMatch, compileContent } from './content';
 import { type Doc, type Pos, CLOSE, dict, isOpen, rangeError } from './doc';
 import type { Edit } from './edit';
 import { must } from './loom-helpers';
 import {
-  type Branch,
   type ElementJSON,
   type NodeJSON,
   type Props,
@@ -57,11 +57,11 @@ export class Schema {
   readonly #minimum = new Map<string, readonly string[]>();
   /** Bits of the types that a repair can take away again. What a rule fills its container with is not one of them. */
   readonly #spares: bigint;
-  readonly top: ContentMatch;
-  readonly partialIds: boolean;
-  readonly nodes: Readonly<Record<string, NodeSpec>>;
-  readonly marks: Readonly<Record<string, 'value' | 'set'>>;
-  readonly corrections: readonly Correction[];
+  declare readonly top: ContentMatch;
+  declare readonly partialIds: boolean;
+  declare readonly nodes: Readonly<Record<string, NodeSpec>>;
+  declare readonly marks: Readonly<Record<string, 'value' | 'set'>>;
+  declare readonly corrections: readonly Correction[];
   constructor(
     nodes: Readonly<Record<string, NodeSpec>>,
     marks: Readonly<Record<string, 'value' | 'set'>>,
@@ -188,35 +188,30 @@ export function holds(schema: Schema, parent: string | null, type: string) {
   const match = parent === null ? schema.top : schema.type(parent).match;
   return typesIn(match).has(type);
 }
-function typesIn(match: ContentMatch): ReadonlySet<string> {
-  const cached = accepted.get(match);
-  if (cached) return cached;
-  const types = new Set<string>();
-  const states = new Set([match]);
-  for (const { next } of states) {
-    for (const [type, state] of next) {
-      types.add(type);
-      states.add(state);
+const typesIn = (match: ContentMatch): ReadonlySet<string> =>
+  recall(accepted, match, () => {
+    const types = new Set<string>();
+    const states = new Set([match]);
+    for (const { next } of states) {
+      for (const [type, state] of next) {
+        types.add(type);
+        states.add(state);
+      }
     }
-  }
-  accepted.set(match, types);
-  return types;
-}
+    return types;
+  });
 /** Advances over every child. Skips whole pages while the grammar loops. */
-export function advance(tree: Tree, match: ContentMatch): ContentMatch | null {
-  if (match.loop && !(tree.types & ~match.loop)) return match;
+export function advance(
+  tree: Pick<Tree, 'height' | 'items' | 'types'>,
+  match: ContentMatch
+): ContentMatch | null {
   let state: ContentMatch | null = match;
-  if (tree.height > 0) {
-    for (const page of (tree as Branch).items) {
-      if (state) state = advance(page, state);
-    }
-  } else {
-    for (const node of tree.items) {
-      state =
-        must(state).next.get(typeOf(node as NodeJSON)) ??
-        must(state).next.get('*') ??
-        null;
-      if (!state) return null;
+  for (const item of tree.items) {
+    if (!state || (state.loop && !(tree.types & ~state.loop))) return state;
+    if (tree.height > 0) state = advance(item as Tree, state);
+    else {
+      const { next }: ContentMatch = state;
+      state = next.get(typeOf(item as NodeJSON)) ?? next.get('*') ?? null;
     }
   }
   return state;
@@ -226,6 +221,13 @@ export function isHollow(node: NodeJSON): boolean {
   const { children } = node as ElementJSON;
   return children !== undefined && children.every(isHollow);
 }
+/** Whether a rule of the schema has something to repair in an element. */
+export const isBroken = (schema: Schema, node: ElementJSON): boolean =>
+  schema.corrections.some(
+    ({ type, check }) =>
+      type === node.type &&
+      check(node, 0, { schema, isRevived: () => false }).length > 0
+  );
 /** The local reader validates node shapes and IDs on ingress. Restored
  * operation logs also need structural validation before becoming live. */
 export function checkContent(schema: Schema, doc: Doc) {
@@ -236,18 +238,8 @@ export function checkContent(schema: Schema, doc: Doc) {
     eachChild(content, 0, content.size, (child) => {
       if (isContainer(child)) check(child, contentOf(child));
     });
-    if (node) {
-      for (const rule of schema.corrections) {
-        if (
-          rule.type === node.type &&
-          rule.check(node, 0, {
-            schema,
-            isRevived: () => false,
-          }).length
-        ) {
-          rangeError(`Invalid ${node.type}`);
-        }
-      }
+    if (node && isBroken(schema, node)) {
+      rangeError(`Invalid ${node.type}`);
     }
   }
   for (const tree of Object.values(doc.roots)) check(null, tree);
@@ -305,10 +297,8 @@ export function repair(
   /** Used when nothing legal holds all children: the container ends early, and the rest goes to its parent. */
   let spill: Step[] = [];
   const made = new Map<string, ElementJSON>();
-  const make = (type: string): ElementJSON => {
-    if (!made.has(type)) made.set(type, schema.make(type, UNNAMED));
-    return must(made.get(type));
-  };
+  const make = (type: string): ElementJSON =>
+    recall(made, type, () => schema.make(type, UNNAMED));
   let steps: Step[] = [
     { cost: 0, state: from, wrap: null, previous: null, edits: [] },
   ];
@@ -316,11 +306,9 @@ export function repair(
     const kept = new Map<ContentMatch, Map<string, Step>>();
     for (const step of found) {
       const key = step.wrap ? step.wrap.path.join(',') : '';
-      if (!kept.has(step.state)) kept.set(step.state, new Map());
-      const old = must(kept.get(step.state)).get(key);
-      if (!old || step.cost < old.cost) {
-        must(kept.get(step.state)).set(key, step);
-      }
+      const ways = recall(kept, step.state, () => new Map());
+      const old = ways.get(key);
+      if (!old || step.cost < old.cost) ways.set(key, step);
     }
     return [...kept.values()].flatMap((group) => [...group.values()]);
   };

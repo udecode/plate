@@ -41,7 +41,8 @@ export interface NodeScope {
   readonly key: NodeKey;
   /** What holds the children of the element. Null for one without content. */
   readonly content: HTMLElement | null;
-  readonly slices: Set<ContentSlice>;
+  /** Most components keep their content whole. */
+  slices?: Set<ContentSlice>;
 }
 export const NodeContext =
   /*#__PURE__*/

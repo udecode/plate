@@ -9,6 +9,7 @@ import {
   recordSet,
   type StateStore,
 } from '../core';
+import { recall } from '../core/recall';
 import { schemaFacet } from '../core/schema';
 import {
   DEFAULT_PAGE_GAP,
@@ -36,11 +37,7 @@ const INITIAL_STATE: Readonly<PaginationState> = Object.freeze({
 const decoded = new WeakMap<object, PageSettings | null>();
 const decodeStored = (entry: unknown): PageSettings | null => {
   if (!entry || typeof entry !== 'object') return null;
-  let page = decoded.get(entry);
-  if (page === undefined) {
-    decoded.set(entry, (page = decodeStoredPageSettings(entry)));
-  }
-  return page;
+  return recall(decoded, entry, () => decodeStoredPageSettings(entry));
 };
 const readStoredPageSettings = (editor: Editor): PageSettings | null =>
   decodeStored(recordGet(editor, 'shared-state', PAGE_SETTINGS_FIELD_KEY)) ??

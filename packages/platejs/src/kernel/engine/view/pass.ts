@@ -1,20 +1,27 @@
 // One drawing pass: turns blocks into rows, in the elements and texts that showed them before.
-import type { Doc, DOMPart, DOMSpec, EditorState, Span } from '../../model';
+import type {
+  DOMPart,
+  DOMSpec,
+  EditorState,
+  NodeJSON,
+  NodeKey,
+} from '../../model';
 import { type Over, Overs } from '../../model/overs';
 import type { NodeView, ViewHooks } from '../../view/types';
 import {
   attributes,
+  copyOf,
   type Cursor,
   cursor,
   element,
   finish,
   merged,
+  modelOf,
   put,
 } from './dom';
 import type { Renderer } from './render';
-import { Leaf, Line, Row } from './rows';
+import { Leaf, Line, type PlacedNode, Row, show } from './rows';
 
-type PlacedNode = ReturnType<Doc['blocks']>[number];
 export type Slot = {
   /** An element that the view draws alone has only a host. */
   slot: Pick<NodeView, 'host'> & Partial<NodeView>;
@@ -42,7 +49,7 @@ export class Pass {
   readonly texts = new Map<string, Text>();
   readonly next = new Map<string, Slot>();
   /** Rows inside the ones that are drawn again, which stay as they are. */
-  readonly kept = new Set<Row>();
+  readonly kept = new Map<NodeKey, Row>();
   /** Where the slots of the part being drawn are listed. */
   slots: string[] = [];
   /** What the row that is being drawn shows over its text. */
@@ -194,7 +201,8 @@ export class Pass {
     const draw = this.#draw;
     const text = value.text as string;
     const end = start + size;
-    let spec = draw.hooks.spec(value, key);
+    const drawn = draw.hooks.spec(value, key);
+    let spec = drawn;
     if (spec.children?.length === 1 && spec.children[0] === text) {
       spec = { ...spec, children: [0] };
     }
@@ -221,12 +229,11 @@ export class Pass {
         const pad =
           b === line.end && !line.parent && part.endsWith('\n') ? '\n' : '';
         const id = a === start ? key : `${key}:${a - start}`;
-        const saved = texts.size ? texts.get(id) : undefined;
-        const shown = part + pad;
+        const saved = texts.get(id);
         const isFree = saved && !draw.leaves.has(saved);
-        const node = this.#text(into, shown, isFree ? saved : undefined);
+        const node = this.#text(into, part + pad, isFree ? saved : undefined);
         draw.ignored.delete(node);
-        this.#place(new Leaf(line, id, node, a, b, pad), line);
+        draw.leaves.set(node, new Leaf(line, id, node, a, b, pad, drawn));
         put(into, node);
       });
     }
@@ -240,10 +247,6 @@ export class Pass {
       });
     }
   }
-  #place(leaf: Leaf, line: Line) {
-    line.leaves.push(leaf);
-    this.#draw.leaves.set(leaf.node, leaf);
-  }
   /** Something for the caret to stand in where a line has no letters. */
   #empty(c: Cursor, line: Line, pos: number) {
     const draw = this.#draw;
@@ -254,7 +257,10 @@ export class Pass {
       if (line.parent || line.text) {
         const node = this.#text(inner, HOME);
         put(inner, node);
-        this.#place(new Leaf(line, `home:${pos}`, node, pos, pos, HOME), line);
+        draw.leaves.set(
+          node,
+          new Leaf(line, `home:${pos}`, node, pos, pos, HOME)
+        );
       } else {
         put(inner, element(draw.doc, 'br', inner.next));
         line.gap = gap;
@@ -262,47 +268,98 @@ export class Pass {
       finish(inner);
     });
   }
-  /** Draws the blocks in a range. */
-  rows(range: Span) {
-    return this.#state.doc
-      .blocks(range)
-      .flatMap((each) => (each.node.children ? this.#element(each) : []));
+  /** Draws an element that needs only its spec, and that nothing on the page showed. Most of a new page is that. */
+  #copy(
+    at: PlacedNode,
+    parts: readonly DOMPart[],
+    spec: DOMSpec,
+    model: HTMLElement,
+    c?: Cursor,
+    up?: Row
+  ): Row | undefined {
+    const draw = this.#draw;
+    const { nodes } = this.#state.schema;
+    const { node } = at;
+    const kids = node.children as readonly NodeJSON[];
+    const [first] = kids;
+    if (!first) return undefined;
+    const isLine = first.text !== undefined;
+    const inside = !isLine || this.texts.size ? at.inside() : [];
+    // The caret stays in the text that it is in.
+    if (isLine && inside.some((each) => this.texts.has(each.key))) {
+      return undefined;
+    }
+    const [el, hole] = copyOf(model);
+    if (isLine) {
+      for (const kid of kids) {
+        const { text } = kid;
+        if (typeof text !== 'string' || !text || text.endsWith('\n')) {
+          return undefined;
+        }
+        const look = draw.hooks.spec(kid);
+        const mark = look.tag === '#text' ? hole : modelOf(draw.doc, look);
+        if (!mark) return undefined;
+        const [outer, into] = mark === hole ? [] : copyOf(mark);
+        into?.append(text);
+        hole.append(outer ?? text);
+      }
+    } else if (kids.some(({ type }) => !type || nodes[type]?.inline)) {
+      return undefined;
+    }
+    if (c) put(c, el);
+    const row = new Row(draw, at, el, parts, spec, up);
+    if (isLine) row.hole = hole;
+    else {
+      const h = cursor(hole);
+      for (const each of inside) this.row(each, row, h);
+    }
+    return row;
   }
   /** Draws an element, in the block around it or in a line of that. */
-  #element(at: PlacedNode, up?: Row, c?: Cursor, line?: Line): Row {
+  row(at: PlacedNode, up?: Row, c?: Cursor, line?: Line): Row {
     const draw = this.#draw;
     const { hooks } = draw;
     const { nodes } = this.#state.schema;
     const { key, node: value, pos: start, size } = at;
     const type = value.type as string;
-    const known = up && !line && this.kept.size && draw.rows.get(key);
-    if (known && c && this.kept.delete(known)) {
+    const known = up && !line && this.kept.get(key);
+    if (known && c) {
+      this.kept.delete(key);
       put(c, known.host);
       known.up = up;
-      up.rows.push(known);
+      up.push(known);
       return known;
     }
     const parts = draw.parts(value, key, up?.value);
     if (!line) this.#overs = new Overs(parts, start + 1);
     const spec = hooks.spec(value, key);
-    const was = this.old.get(key);
+    const isPortal = hooks.drawn?.has(type) ?? true;
+    const isVoid = nodes[type]?.void;
     const adopted = this.#adopted;
+    const was = this.old.get(key);
+    /** What the page held here before the first draw. */
+    const there = draw.isFirst ? (c ? c.next : adopted) : null;
+    const model =
+      !parts.length &&
+      !line &&
+      !was &&
+      !there &&
+      !isPortal &&
+      !isVoid &&
+      modelOf(draw.doc, spec);
+    const copy = model && this.#copy(at, parts, spec, model, c, up);
+    if (copy) return copy;
     if (!c && adopted) this.#adopted = adopted.nextSibling;
-    const el = element(
-      draw.doc,
-      spec.tag,
-      was?.slot.host ?? (draw.isFirst ? (c ? c.next : adopted) : null)
-    );
+    const el = element(draw.doc, spec.tag, was?.slot.host ?? there);
     if (c) put(c, el);
     const { slots } = this;
-    const row =
-      line?.row ?? new Row(draw.place, key, value, start, size, el, parts);
-    if (!line) {
+    const row = line?.row ?? new Row(draw, at, el, parts, spec, up);
+    if (line) show(el, { key, row });
+    else {
+      row.slots = [];
       this.slots = row.slots;
-      draw.rows.set(key, row).set(el, row);
+      row.lines = [];
       if (parts.some((d) => d.kind === 'replace')) draw.folded.add(row);
-      row.up = up;
-      up?.rows.push(row);
     }
     const fold = parts.find((d) => d.kind === 'replace' && d.block) as
       | Extract<DOMPart, { kind: 'replace' }>
@@ -341,7 +398,7 @@ export class Pass {
         this.#empty(lead, own, own.start);
       } else {
         for (const [i, each] of inside.entries()) {
-          if (each.node.type) this.#element(each, row, into(own ? 0 : i), own);
+          if (each.node.type) this.row(each, row, into(own ? 0 : i), own);
           else if (own && each.size) this.#leaf(lead, each, own);
           else if (own) this.#empty(lead, own, each.pos);
         }
@@ -354,7 +411,7 @@ export class Pass {
     // An element in a line has attributes of its own, and all else is of the block around it.
     const extra = attrsOf(parts);
     let hole: HTMLElement | null = null;
-    if (!nodes[type]?.void && spec.children?.length !== 0) {
+    if (!isVoid && spec.children?.length !== 0) {
       const own = was?.portal && held !== el ? draw.shells : undefined;
       hole = this.#shell(el, spec, content, extra, held, own);
     } else if (was?.portal || !spec.children) {
@@ -368,10 +425,9 @@ export class Pass {
     ) {
       el.removeAttribute('contenteditable');
     } else el.contentEditable = 'false';
-    if (line) draw.ignored.set(el, '\uFFFC'.repeat(size));
-    else if (hole) draw.ignored.delete(el);
-    else draw.ignored.set(el, '\uFFFC');
-    if (!hooks.drawn || hooks.drawn.has(type)) this.#attach(key, key, el, hole);
+    if (hole && !line) draw.ignored.delete(el);
+    else draw.ignored.set(el, '\uFFFC'.repeat(line ? size : 1));
+    if (isPortal) this.#attach(key, key, el, hole);
     else if (line) {
       this.slots.push(key);
       this.next.set(key, { slot: { host: el }, portal: null });

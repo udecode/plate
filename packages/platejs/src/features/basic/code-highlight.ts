@@ -176,6 +176,7 @@ const createBaseCodeHighlightPlugin = (
         },
       }),
       provide(domLeafSpecFacet, {
+        reads: [],
         renderer: (value) =>
           typeof value === 'string' && value
             ? draw({

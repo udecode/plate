@@ -134,7 +134,7 @@ function PortalView({
   const { key, host, contentDOM: content } = slot.view;
   const nodeKey = key as NodeKey;
   const scope = useMemo<NodeScope>(
-    () => ({ key: nodeKey, content, slices: new Set() }),
+    () => ({ key: nodeKey, content }),
     [nodeKey, content]
   );
   const inner = content && contentOf(content);
@@ -332,6 +332,8 @@ function Editable({
       virtual,
     });
     mounted.current = now;
+    slots.publish();
+    now.view.subscribe(slots.publish);
     onMount?.(now);
     if (autoFocus) now.view.focus();
     return [
@@ -339,6 +341,7 @@ function Editable({
         mounted.current = null;
       },
       () => now.destroy(),
+      slots.publish,
       ...DRAGS.map((name) => listen(element, name, hearDrag)),
     ];
   });

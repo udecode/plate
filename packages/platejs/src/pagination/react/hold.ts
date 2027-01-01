@@ -1,8 +1,8 @@
 // Keeps the text after a page break in its place while an input method writes before it in the same block. Nothing is
 // drawn again until the method is done, so a shorter first part would pull the first words of the next page up beside it.
 import type { MountedHost } from '../../core/mounted';
-import { ends, required } from '../../dom/layout';
-import { elementAt, letterAt } from './measure';
+import { elementAround, ends, required } from '../../dom/layout';
+import { letterAt } from './measure';
 
 interface Run {
   readonly el: HTMLElement;
@@ -64,7 +64,7 @@ export function holdRuns(
       if (range.comparePoint(...focus) < 0) range.setStart(...focus);
       else range.setEnd(...focus);
       const { startContainer: from, endContainer: to } = range;
-      const block = elementAt(from)?.closest<HTMLElement>(
+      const block = elementAround(from)?.closest<HTMLElement>(
         ':has([data-page-run]):not(span,a,strong,em)'
       );
       if (

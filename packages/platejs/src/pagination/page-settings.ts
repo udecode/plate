@@ -389,15 +389,16 @@ const fields =
   ): Read<T> =>
   (v) => {
     if (!isRecord(v)) return undefined;
-    const out = compact(
-      Object.fromEntries(
-        Object.entries<Read<unknown>>(readers).map(([k, read]) => [
-          k,
-          read(v[k]),
-        ])
-      )
-    );
-    return Object.keys(out).length < least ? undefined : (out as T);
+    const out: Record<string, unknown> = {};
+    let n = 0;
+    for (const [k, read] of Object.entries<Read<unknown>>(readers)) {
+      const value = read(v[k]);
+      if (value !== undefined) {
+        out[k] = value;
+        n += 1;
+      }
+    }
+    return n < least ? undefined : (Object.freeze(out) as T);
   };
 const oneOf =
   <T extends string>(...all: readonly T[]): Read<T> =>
@@ -405,13 +406,14 @@ const oneOf =
     all.find((each) => each === v);
 const bool: Read<boolean> = (v) => (typeof v === 'boolean' ? v : undefined);
 const numberIn =
-  (least: number, most = Number.MAX_VALUE): Read<number> =>
+  (least: number, most = Number.MAX_VALUE, whole = false): Read<number> =>
   (v) =>
-    typeof v === 'number' && v >= least && v <= most ? v : undefined;
-const wholeIn =
-  (least: number, most?: number): Read<number> =>
-  (v) =>
-    Number.isSafeInteger(v) ? numberIn(least, most)(v) : undefined;
+    typeof v === 'number' &&
+    (!whole || Number.isSafeInteger(v)) &&
+    v >= least &&
+    v <= most
+      ? v
+      : undefined;
 const length =
   /*#__PURE__*/
   numberIn(0);
@@ -427,7 +429,7 @@ const sides =
 const columns =
   /*#__PURE__*/
   fields<PageColumns>({
-    count: wholeIn(1, 12),
+    count: numberIn(1, 12, true),
     fill: oneOf('auto', 'balance'),
     separator: bool,
     spacePx: length,
@@ -483,7 +485,7 @@ const section =
   /*#__PURE__*/
   fields<PageSectionSettings>(
     {
-      afterBlockIndex: wholeIn(-1),
+      afterBlockIndex: numberIn(-1, undefined, true),
       breakType: oneOf('continuous', 'evenPage', 'nextPage', 'oddPage'),
       ...SHARED,
       linkFooterToPrevious: bool,

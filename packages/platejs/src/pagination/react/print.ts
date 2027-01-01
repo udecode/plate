@@ -11,14 +11,7 @@ import { rowsOf, shellOf } from './measure';
 import type { Paged } from './paged';
 
 // `contain: strict` makes a page one piece: it is never cut, its overflow is not drawn and does not shrink the print.
-const STYLE = `
-@media screen{[data-paper]{position:absolute;left:-1e5px;top:0;visibility:hidden}}
-@media print{
-  html,body,:has([data-paper]){display:block!important;position:static!important;overflow:visible!important;width:auto!important;height:auto!important;margin:0!important;padding:0!important;transform:none!important;background:none!important;isolation:auto!important;visibility:visible!important}
-  body :not(:has([data-paper]),[data-paper],[data-paper] *){display:none!important}
-  [data-paper]{print-color-adjust:exact;-webkit-print-color-adjust:exact}
-}
-[data-paper]>section{contain:strict;position:relative;break-after:page}`;
+const STYLE = `@media screen{[data-paper]{position:absolute;left:-1e5px;top:0;visibility:hidden}}@media print{html,body,:has([data-paper]){display:block!important;position:static!important;overflow:visible!important;width:auto!important;height:auto!important;margin:0!important;padding:0!important;transform:none!important;background:none!important;isolation:auto!important;visibility:visible!important}body :not(:has([data-paper]),[data-paper],[data-paper] *){display:none!important}[data-paper]{print-color-adjust:exact;-webkit-print-color-adjust:exact}}[data-paper]>section{contain:strict;position:relative;break-after:page}`;
 type Area = { left: number; top: number; right: number; bottom: number };
 const overlap = (a: Area, b: Area) =>
   a.left < b.right - 1 &&

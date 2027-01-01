@@ -15,7 +15,7 @@ import { required } from '../../dom/layout';
 import type { Page } from '../compose';
 import { type Book, exact, isLike, posOf, sameItems } from './book';
 import type { Break, Breaks, Cut } from './breaks';
-import { isText, marginOf, nextRow, NOWHERE, type Offset } from './measure';
+import { isText, marginOf, NOWHERE, type Offset } from './measure';
 import { moved, Notes, type RowPart, runOf, type Runs } from './notes';
 
 /** A block that lies on more than one column: the first and the last of them, and columns that a head above it is on. */
@@ -597,8 +597,8 @@ export class Looks {
   /** The row drawn before one in the text. Undefined when it is not on the page, and null when there is none. */
   priorOn(el: Element) {
     const { mounted, rows } = this.#book;
-    let prior = nextRow(el, 'previousElementSibling');
-    for (; prior; prior = nextRow(prior, 'previousElementSibling')) {
+    let prior = el.previousElementSibling;
+    for (; prior; prior = prior.previousElementSibling) {
       if (prior.ariaHidden) return undefined;
       if (!rows.held.has(mounted.closest(prior)?.[0] as NodeKey)) break;
     }

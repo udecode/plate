@@ -40,10 +40,8 @@ export interface PageRow {
 /** What a view has on the page, for what colors the text of it without elements. */
 export interface Page {
   readonly host: HTMLElement;
-  readonly rows: Readonly<{ get(key: NodeKey): PageRow | undefined }>;
   readonly viewport: Readonly<{ rows: readonly PageRow[] }>;
-  /** The elements around rows, where there are very many of those. */
-  readonly chunks: Readonly<{ has(node: Node): boolean }>;
+  rowAt(key: NodeKey): PageRow | undefined;
 }
 /** Colors text without elements around it. The view calls it after each draw and scroll, and at each end of a composition. */
 export interface Painter {
@@ -110,8 +108,13 @@ export interface ViewHooks {
   aim?(): Aim | undefined;
   readonly multi?: MultiCursor | undefined;
   review?(): Readonly<{ ledger: Ledger; lens: Lens; into?: string }>;
-  /** Depends on the node alone. Anything else that changes how it looks is a decoration, or needs `invalidate`. */
-  spec(node: NodeJSON, key: NodeKey): DOMSpec;
+  /**
+   * Depends on the node alone. Anything else that changes how it looks is a decoration, or needs `invalidate`. The view
+   * copies the elements of a spec that it gets again. A text can come without its key.
+   */
+  spec(node: NodeJSON, key?: NodeKey): DOMSpec;
+  /** The view is about to draw all rows, so what `spec` read before no longer counts. */
+  renew?(): void;
   /** Types of the elements that `portal` hears of, besides widgets. All of them when omitted. */
   readonly drawn?: ReadonlySet<string> | undefined;
   /** `update` runs when the row of the slot is drawn again. */
@@ -129,11 +132,8 @@ export interface ViewHooks {
     state: EditorState,
     visible: readonly Span[]
   ) => Iterable<NodeKey> | null;
-  /**
-   * Returns true when it made the edit. The view makes it otherwise, but only the host knows what to do with input over
-   * selected nodes or cells.
-   */
-  beforeInput?(intent: InputIntent, tx: Transaction): boolean;
+  /** Makes the edit of an input where the selection is. Only the host knows its elements, so the view edits nothing itself. */
+  beforeInput(intent: InputIntent, tx: Transaction): void;
   /** Keys, presses, drags, and browser commands that `beforeInput` has no intent for, such as undo from a menu. */
   intent(
     event: KeyboardEvent | InputEvent | PointerEvent | DragEvent,
@@ -249,6 +249,8 @@ export interface MountedView {
   readonly visibleRange: readonly [start: number, end: number] | null;
   /** The element of a node, or null when it is not on the page. */
   elementOf(key: NodeKey): HTMLElement | null;
+  /** The innermost node of this view around something on the page, with its element. */
+  closest(target: EventTarget | null): readonly [NodeKey, HTMLElement] | null;
   toDOM(at: Point): readonly [Node, number] | null;
   fromDOM(node: Node, offset: number, assoc: -1 | 1): Point | null;
   hit(x: number, y: number): Point | null;

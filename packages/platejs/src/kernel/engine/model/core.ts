@@ -1,3 +1,4 @@
+import { firstNot } from '../../model/types';
 import { type Proposals, proposalAt } from './dependencies';
 import {
   type Doc,
@@ -84,7 +85,7 @@ export interface Home {
   readonly root: RootId;
   readonly token: Token;
   /** The element that had the id before. It has it again while the insertion is off. */
-  readonly was?: Home;
+  readonly was?: Home | undefined;
 }
 /** What the document alone would not tell about a settled open or close token. */
 export interface Fact {
@@ -415,13 +416,7 @@ export function actAt({ op }: Pick<OpRecord, 'op'>, at: number) {
     if (contentOfAct(act).length) acts.push(act as Insertion);
   }
   const rest = at - partsOf(op.id)[1];
-  let low = 0;
-  for (let high = acts.length; low < high;) {
-    const mid = (low + high) >> 1;
-    if (must(acts[mid]).at <= rest) low = mid + 1;
-    else high = mid;
-  }
-  const act = acts[low - 1];
+  const act = acts[firstNot(acts.length, (i) => must(acts[i]).at <= rest) - 1];
   const offset = act ? rest - act.at : -1;
   if (act && offset >= 0 && offset < must(endsOf(contentOfAct(act)).at(-1))) {
     return { act, offset };

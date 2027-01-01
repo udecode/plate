@@ -8,6 +8,7 @@ import {
   rangeError,
   slicePieces,
   sliceTree,
+  treeAt,
 } from './doc';
 import type { Stamp } from './local';
 import { must } from './loom-helpers';
@@ -71,7 +72,7 @@ function lineOf({ lines }: Indexed, root: RootId) {
   return line;
 }
 function removalOf(core: Indexed, root: RootId) {
-  return Object.hasOwn(core.doc.roots, root) ? null : core.removal(root);
+  return treeAt(core.doc, root) ? null : core.removal(root);
 }
 export function anchorAt(
   core: Indexed,

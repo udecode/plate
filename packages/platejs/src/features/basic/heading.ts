@@ -68,12 +68,17 @@ const getHeadingNodeType = (editor: Editor): string => {
 };
 
 const isHeadingLevelAllowed = (editor: Editor, level: number): boolean => {
-  const store = getPluginStore(editor, HeadingPlugin);
-  const levels = store.get('levels');
-  if (Array.isArray(levels)) return levels.includes(level);
-  const opts = pluginOptions<HeadingPluginOptions>(editor, 'heading');
-  if (Array.isArray(opts?.levels)) return opts.levels.includes(level);
-  return DEFAULT_HEADING_LEVELS.includes(level as 1);
+  const fromStore = getPluginStore(editor, HeadingPlugin).get('levels');
+  const fromOpts = pluginOptions<HeadingPluginOptions>(
+    editor,
+    'heading'
+  )?.levels;
+  const levels = Array.isArray(fromStore)
+    ? fromStore
+    : Array.isArray(fromOpts)
+      ? fromOpts
+      : DEFAULT_HEADING_LEVELS;
+  return (levels as readonly number[]).includes(level);
 };
 
 const changeHeadingInTx = (
@@ -126,14 +131,15 @@ export function headingIsActive(
   const sel = selectionOf(editor);
   if (!sel || (sel.kind !== 'text' && sel.kind !== 'multi-range')) return false;
   const heading = findAbove(editor, getHeadingNodeType(editor));
-  if (heading) {
-    return opts?.level === undefined || heading.node.level === opts.level;
-  }
-  const summary = findAbove(editor, 'summary');
-  if (summary && typeof summary.node.level === 'number') {
-    return opts?.level === undefined || summary.node.level === opts.level;
-  }
-  return false;
+  const target =
+    heading ??
+    (() => {
+      const s = findAbove(editor, 'summary');
+      return s && typeof s.node.level === 'number' ? s : null;
+    })();
+  return Boolean(
+    target && (opts?.level === undefined || target.node.level === opts.level)
+  );
 }
 
 /** Reads the normalized heading level (`1..6`) from a node, or `undefined` if not a heading. */
@@ -145,19 +151,20 @@ export function headingLevel(
 ): number | undefined {
   const node = maybeNode !== undefined ? maybeNode : editorOrNode;
   if (!node || typeof node !== 'object') return undefined;
-  const el = node as { readonly level?: unknown; readonly type?: unknown };
-  if (typeof el.type !== 'string') return undefined;
-  if (el.type === 'heading') {
-    const raw = Number(el.level);
-    return Number.isFinite(raw) && raw >= 1 && raw <= 6 ? Math.floor(raw) : 1;
-  }
-  if (el.type === 'summary') {
-    const raw = Number(el.level);
+  const { level, type } = node as {
+    readonly level?: unknown;
+    readonly type?: unknown;
+  };
+  if (typeof type !== 'string') return undefined;
+  if (type === 'heading' || type === 'summary') {
+    const raw = Number(level);
     return Number.isFinite(raw) && raw >= 1 && raw <= 6
       ? Math.floor(raw)
-      : undefined;
+      : type === 'heading'
+        ? 1
+        : undefined;
   }
-  const match = /^h([1-6])$/.exec(el.type);
+  const match = /^h([1-6])$/.exec(type);
   return match ? Number(match[1]) : undefined;
 }
 
@@ -270,6 +277,7 @@ export const HeadingPlugin =
         provide(
           domElementSpecFacet,
           {
+            reads: ['level'],
             renderer: (el) =>
               draw({
                 tag: /^h[1-6]$/.test(el.type)

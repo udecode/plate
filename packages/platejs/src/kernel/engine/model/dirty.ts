@@ -1,10 +1,9 @@
-import type { NodeKey } from '../../model/types';
+import { type NodeKey, recall } from '../../model/types';
 import { makeNodeKey } from './bridge';
-import { canonicalStringify } from './canonical';
-import type { Doc } from './doc';
+import { sameJson } from './canonical';
+import { type Doc, treeAt } from './doc';
 import { must } from './loom-helpers';
 import {
-  type Branch,
   EMPTY,
   type ElementJSON,
   type Leaf,
@@ -17,44 +16,51 @@ import {
 } from './tree';
 
 /** A page or a node, and how many nodes stand before it among its siblings. */
-type Placed<T> = readonly [item: T, index: number];
+type Placed = readonly [item: Tree | NodeJSON, index: number];
 
-function without<T>(
-  mine: ReadonlyArray<Placed<T>>,
-  others: ReadonlyArray<Placed<T>>
-): ReadonlyArray<Placed<T>> {
-  const known = new Set(others.map(([item]) => item));
-  return mine.filter(([item]) => !known.has(item));
-}
-/** The items of the pages that high, in place of those pages. The items of the lowest pages are nodes. */
-const opened = (
-  pages: ReadonlyArray<Placed<Tree>>,
-  height: number
-): ReadonlyArray<Placed<Tree>> =>
+/** What is in the pages of a list that are as high as the highest. */
+const opened = (pages: readonly Placed[], height: number): Placed[] =>
   pages.flatMap((placed) => {
-    const [page, first] = placed;
+    const [page, start] = placed as readonly [Tree, number];
     if (page.height < height) return [placed];
-    let index = first;
-    return (page as Branch).items.map((item) => {
+    let index = start;
+    return page.items.map((item): Placed => {
       const at = index;
-      index += height ? item.count : 1;
-      return [item, at] as const;
+      index += height ? (item as Tree).count : 1;
+      return [item, at];
     });
   });
-/** The nodes in pages that only one of two lists has. An edit leaves all other pages as they are. */
+/**
+ * The nodes that two lists do not share, without those that both start and end with. An edit leaves all other pages as
+ * they are, and in the same order.
+ */
 function apart(before: Tree, after: Tree) {
-  let old: ReadonlyArray<Placed<Tree>> = [[before, 0]];
-  let now: ReadonlyArray<Placed<Tree>> = [[after, 0]];
-  for (let height = Math.max(before.height, after.height); height >= 0;) {
-    [old, now] = [without(old, now), without(now, old)];
+  let old: Placed[] = [[before, 0]];
+  let now: Placed[] = [[after, 0]];
+  for (let height = Math.max(before.height, after.height); ; height -= 1) {
+    const isShared = (at: number) =>
+      old.length && now.length && old.at(at)?.[0] === now.at(at)?.[0];
+    while (isShared(-1)) {
+      old.pop();
+      now.pop();
+    }
+    let first = 0;
+    while (isShared(first)) first += 1;
+    [old, now] = [old.slice(first), now.slice(first)];
+    if (height < 0) {
+      return [old, now] as readonly [
+        old: ReadonlyArray<readonly [node: NodeJSON, index: number]>,
+        now: ReadonlyArray<readonly [node: NodeJSON, index: number]>,
+      ];
+    }
+    const [mine, others] = [old, now].map(
+      (list) => new Set(list.map(([page]) => page))
+    );
+    old = old.filter(([page]) => !others?.has(page));
+    now = now.filter(([page]) => !mine?.has(page));
     work.pages += old.length + now.length;
     [old, now] = [opened(old, height), opened(now, height)];
-    height -= 1;
   }
-  return [old, now] as unknown as readonly [
-    ReadonlyArray<Placed<NodeJSON>>,
-    ReadonlyArray<Placed<NodeJSON>>,
-  ];
 }
 /** The runs of nodes in those pages. As many nodes stand between two runs in both lists, and they are the same ones. */
 export function splices(before: Tree, after: Tree) {
@@ -62,9 +68,9 @@ export function splices(before: Tree, after: Tree) {
   const runs = new Map<number, [old: number, now: number]>();
   for (const [side, list] of apart(before, after).entries()) {
     for (const [i, [, index]] of list.entries()) {
-      const run = runs.get(index - i) ?? [0, 0];
-      run[side as 0 | 1] += 1;
-      runs.set(index - i, run);
+      recall(runs, index - i, () => [0, 0] as [number, number])[
+        side as 0 | 1
+      ] += 1;
     }
   }
   let from = 0;
@@ -94,8 +100,7 @@ const isSameHead = (a: NodeJSON, b: NodeJSON): boolean => {
         a[key] === b[key] ||
         (key in b &&
           (key === 'children' ||
-            (typeof a[key] === 'object' &&
-              canonicalStringify(a[key]) === canonicalStringify(b[key]))))
+            (typeof a[key] === 'object' && sameJson(a[key], b[key]))))
     )
   );
 };
@@ -171,11 +176,11 @@ export type Dirty = readonly NodeKey[] & { readonly reshaped?: boolean };
 /** The elements that differ between two documents or are only in the second one, and all elements around them. */
 export function dirtyKeys(before: Doc, after: Doc, prefix: string): Dirty {
   const keys: NodeKey[] & { reshaped?: boolean } = [];
-  const treeOf = ({ roots }: Doc, root: string) =>
-    (Object.hasOwn(roots, root) && roots[root]) || EMPTY;
   for (const root of Object.keys({ ...after.roots, ...before.roots })) {
-    const other = differs(treeOf(before, root), treeOf(after, root), (node) =>
-      keys.push(makeNodeKey(prefix, root, elementId(node)))
+    const other = differs(
+      treeAt(before, root) ?? EMPTY,
+      treeAt(after, root) ?? EMPTY,
+      (node) => keys.push(makeNodeKey(prefix, root, elementId(node)))
     );
     if (other > 1) keys.reshaped = true;
   }
@@ -184,21 +189,19 @@ export function dirtyKeys(before: Doc, after: Doc, prefix: string): Dirty {
 
 /** Whether two documents read the same. */
 export function isSameDoc(a: Doc, b: Doc): boolean {
-  const names = (values: object) =>
-    canonicalStringify(Object.keys(values).sort());
+  const names = (values: object) => Object.keys(values).sort();
   return (
     a === b ||
-    (names(a.roots) === names(b.roots) &&
-      names(a.records) === names(b.records) &&
+    (Object.entries(a.roots).every(([key, tree]) => {
+      const other = treeAt(b, key);
+      // Most edits make one longer, and that takes no walk to see.
+      return tree.size === other?.size && !differs(tree, other, () => {});
+    }) &&
+      sameJson(names(a.roots), names(b.roots)) &&
+      sameJson(names(a.records), names(b.records)) &&
       Object.entries(a.records).every(
         ([key, value]) =>
-          value === b.records[key] ||
-          canonicalStringify(value) === canonicalStringify(b.records[key])
-      ) &&
-      Object.entries(a.roots).every(
-        ([key, tree]) =>
-          Object.hasOwn(b.roots, key) &&
-          !differs(tree, must(b.roots[key]), () => {})
+          value === b.records[key] || sameJson(value, b.records[key])
       ))
   );
 }

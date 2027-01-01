@@ -24,7 +24,10 @@ export function listen<E extends Event>(
 export const stopAll = (stops: Iterable<(() => void) | void>) => {
   for (const stop of stops) stop?.();
 };
-export function trail(el: Element | null, stop?: Element | null) {
+/** The element that a node is, or the one that it is in. */
+export const elementAround = (node: Node | null | undefined) =>
+  node?.nodeType === 1 ? (node as Element) : node?.parentElement;
+export function trail(el: Element | null | undefined, stop?: Element | null) {
   const out: HTMLElement[] = [];
   for (
     let at = el;
@@ -72,9 +75,9 @@ export class Viewport {
   shown: readonly [start: number, end: number] | null = null;
   /** What a policy collapsed. */
   collapsed: readonly Coverage[] = [];
-  readonly host: HTMLElement;
-  readonly root: string | undefined;
-  readonly win: ViewWindow;
+  declare readonly host: HTMLElement;
+  declare readonly root: string | undefined;
+  declare readonly win: ViewWindow;
   constructor(host: HTMLElement, root: string | undefined) {
     this.host = host;
     this.win = required(host.ownerDocument.defaultView);
@@ -93,8 +96,9 @@ export class Viewport {
     if (scroller === host.ownerDocument.scrollingElement) {
       return new win.DOMRect(0, 0, win.innerWidth, win.innerHeight);
     }
-    const { x, y, width } = scroller.getBoundingClientRect();
-    return new win.DOMRect(x, y, width, scroller.clientHeight);
+    const box = scroller.getBoundingClientRect();
+    box.height = scroller.clientHeight;
+    return box;
   }
   boundary(doc: Doc, index: number) {
     return doc.point([index], 0, this.root)?.pos ?? doc.size(this.root);
@@ -133,6 +137,7 @@ export class Viewport {
   measure() {
     return false;
   }
-  watch(_observer: ResizeObserver) {}
+  /** Hears when a row gets another height. */
+  watch() {}
   reveal(_at: Point) {}
 }

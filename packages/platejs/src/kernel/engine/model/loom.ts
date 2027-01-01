@@ -98,8 +98,8 @@ import { attrsOf, writtenOf } from './written';
 
 export type { Repair, Run } from './loom-helpers';
 export class Loom implements LoomMoveHost, LoomRepairHost {
-  before: Weave;
-  weave: Weave;
+  declare before: Weave;
+  declare weave: Weave;
   readonly patches: Array<readonly Edit[]> = [];
   readonly dirty = new Set<number>();
   readonly moved = new Set<number>();
@@ -111,12 +111,12 @@ export class Loom implements LoomMoveHost, LoomRepairHost {
   #structural = false;
   unpaired = false;
   checking = false;
-  readonly first: Weave;
+  declare readonly first: Weave;
   readonly near = 1000;
-  readonly run: Run;
-  readonly root: RootId;
-  public tree: Tree;
-  public made: Names<Home>;
+  declare readonly run: Run;
+  declare readonly root: RootId;
+  declare public tree: Tree;
+  declare public made: Names<Home>;
   constructor(
     run: Run,
     root: RootId,
