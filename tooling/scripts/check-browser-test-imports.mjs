@@ -16,7 +16,6 @@ import {
   moveImports,
   PACKAGE,
   SOURCE_FILE,
-  SPEC_FILE,
 } from './check-browser-test-imports/ast-rules.mjs';
 import {
   checkPlaywrightCollection,
@@ -25,6 +24,12 @@ import {
 import { trackedFiles } from './private-files.mjs';
 
 export { checkPlaywrightCollection, collectPlaywrightApp };
+
+const BUNDLED_SYNC_ENTRY =
+  /(?:^|\/)sync-m3-(?:worker|node-server)\.[cm]?[jt]sx?$/u;
+
+export const selectRuntimePlateImportFiles = (files) =>
+  files.filter((file) => !BUNDLED_SYNC_ENTRY.test(file.replaceAll('\\', '/')));
 
 export const checkRuntimePlateImports = ({ files, root }) => {
   const problems = [];
@@ -113,7 +118,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
         pathspecs: FOLDERS,
         untracked: true,
       }).filter((file) => SOURCE_FILE.test(file));
-  const specFiles = files.filter((file) => SPEC_FILE.test(file));
+  const runtimePlateFiles = selectRuntimePlateImportFiles(files);
 
   const { moved, problems: importProblems } = checkBrowserTestImports({
     files,
@@ -121,7 +126,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     root,
   });
   const { problems: plateRuntimeProblems } = checkRuntimePlateImports({
-    files: specFiles,
+    files: runtimePlateFiles,
     root,
   });
   const { problems: layer2Problems } = checkLayer2EngineAgnostic({
