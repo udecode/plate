@@ -38,6 +38,7 @@
     {
       "name": "code-block",
       "files": [
+        "apps/www/src/registry/components/editor/code-block-highlight.ts",
         "apps/www/src/registry/components/editor/code-block-lowlight.ts",
         "apps/www/src/registry/components/editor/code-block.tsx"
       ],
