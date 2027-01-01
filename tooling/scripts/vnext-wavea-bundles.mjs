@@ -293,9 +293,17 @@ export async function verifyWaveABundles(fail, { log = console.log } = {}) {
               return;
             }
             const { contents } = found.file;
-            const retained = Object.entries(found.outMeta.inputs ?? {})
-              .filter(([, input]) => input.bytesInOutput > 0)
-              .map(([path]) => path);
+            const retainedEntries = Object.entries(
+              found.outMeta.inputs ?? {}
+            ).filter(([, input]) => input.bytesInOutput > 0);
+            const retained = retainedEntries.map(([path]) => path);
+            const topInputs = retainedEntries
+              .sort((a, b) => b[1].bytesInOutput - a[1].bytesInOutput)
+              .slice(0, 5)
+              .map(
+                ([path, input]) =>
+                  `${path} (${(input.bytesInOutput / 1024).toFixed(1)} KiB raw)`
+              );
             const gzBytes = gzipSync(contents).length;
             const kbGz = Number((gzBytes / 1024).toFixed(2));
             const total = {
@@ -306,6 +314,7 @@ export async function verifyWaveABundles(fail, { log = console.log } = {}) {
               name,
               ok: gzBytes <= maxKbGz * 1024,
               retained,
+              topInputs,
             };
             const split = hasReachableDynamicImport(
               res.metafile.inputs,
@@ -356,8 +365,12 @@ export async function verifyWaveABundles(fail, { log = console.log } = {}) {
       `[vnext-bench] ${name} total=${total.kbGz} KiB gz initial=${initial} KiB gz cap=${maxKbGz} KiB gz lazyChunks=${lazyChunks}/${maxLazy}`
     );
     if (!total.ok) {
+      const breakdown =
+        total.topInputs?.length > 0
+          ? ` [top raw inputs: ${total.topInputs.join(', ')}]`
+          : '';
       fail(
-        `${name} total closure ${total.gzBytes} B gz exceeds ${maxKbGz} KiB gz`
+        `${name} total closure ${total.gzBytes} B gz exceeds ${maxKbGz} KiB gz${breakdown}`
       );
     }
     if (initialGzBytes > maxKbGz * 1024) {

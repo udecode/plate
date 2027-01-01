@@ -34,6 +34,23 @@ const wsDbProdMatch = (files) =>
         file.startsWith('packages/platejs/src/database/'))
   );
 
+const vnextDagAffected = touches(
+  'packages/platejs/src/',
+  'packages/platejs/package.json',
+  'packages/platejs/scripts/build-vnext.mjs',
+  'packages/platejs/scripts/build-initializers.mjs',
+  'packages/platejs/scripts/subpath-source-map.json',
+  'packages/platejs/tsconfig.json',
+  'pnpm-lock.yaml',
+  'tooling/scripts/check-vnext-dag.mjs',
+  'tooling/scripts/vnext-dag/',
+  'tooling/scripts/verify-vnext-benchmarks.mjs',
+  'tooling/scripts/vnext-wavea-bundles.mjs',
+  'tooling/scripts/vnext-esbuild.mjs',
+  'tooling/scripts/vnext-esbuild/',
+  'tooling/scripts/vnext-ratchet.json'
+);
+
 export const steps = [
   {
     name: 'source-sprawl',
@@ -57,53 +74,27 @@ export const steps = [
     name: 'vnext-dag',
     land: true,
     lane: 'packages',
+    partOf: 'vnext-dag-budgets',
     preflight: true,
     quick: true,
     run: 'node tooling/scripts/check-vnext-dag.mjs',
     fix: 'Fix unidirectional Layer 0-4 DAG or no-edge legacy bridge violations under packages/platejs/src and rerun node tooling/scripts/check-vnext-dag.mjs',
     invariant:
       'platejs vNext enforces a unidirectional Layer 0 to 4 import DAG, sideEffects: false, export source-map parity, DOM/React-free core/static/history closures, single-host guard, and zero import edges between legacy plitejs/platejs and vnext.',
-    affected: touches(
-      'packages/platejs/src/',
-      'packages/platejs/package.json',
-      'packages/platejs/scripts/build-vnext.mjs',
-      'packages/platejs/scripts/build-initializers.mjs',
-      'packages/platejs/scripts/subpath-source-map.json',
-      'packages/platejs/tsconfig.json',
-      'pnpm-lock.yaml',
-      'tooling/scripts/check-vnext-dag.mjs',
-      'tooling/scripts/vnext-dag/',
-      'tooling/scripts/verify-vnext-benchmarks.mjs',
-      'tooling/scripts/vnext-wavea-bundles.mjs',
-      'tooling/scripts/vnext-esbuild.mjs',
-      'tooling/scripts/vnext-esbuild/',
-      'tooling/scripts/vnext-ratchet.json'
-    ),
+    affected: vnextDagAffected,
     key: [],
   },
   {
     name: 'vnext-dag-budgets',
+    land: true,
     lane: 'packages',
+    preflight: true,
+    quick: true,
     run: 'node tooling/scripts/check-vnext-dag.mjs --wave-a',
-    fix: 'Fix Wave A gzip bundle or substrate/total src LOC ratchets in tooling/scripts/vnext-ratchet.json and rerun node tooling/scripts/check-vnext-dag.mjs --wave-a',
+    fix: 'Trim the offending packages/platejs/src bundle closure or LOC growth to stay within tooling/scripts/vnext-ratchet.json (or fix Wave A entry/DAG errors) and rerun node tooling/scripts/check-vnext-dag.mjs --wave-a',
     invariant:
-      'platejs Wave A production browser bundle budgets and substrate/total src LOC ratchets stay within tooling/scripts/vnext-ratchet.json.',
-    affected: touches(
-      'packages/platejs/src/',
-      'packages/platejs/package.json',
-      'packages/platejs/scripts/build-vnext.mjs',
-      'packages/platejs/scripts/build-initializers.mjs',
-      'packages/platejs/scripts/subpath-source-map.json',
-      'packages/platejs/tsconfig.json',
-      'pnpm-lock.yaml',
-      'tooling/scripts/check-vnext-dag.mjs',
-      'tooling/scripts/vnext-dag/',
-      'tooling/scripts/verify-vnext-benchmarks.mjs',
-      'tooling/scripts/vnext-wavea-bundles.mjs',
-      'tooling/scripts/vnext-esbuild.mjs',
-      'tooling/scripts/vnext-esbuild/',
-      'tooling/scripts/vnext-ratchet.json'
-    ),
+      'platejs vNext enforces Layer 0 to 4 DAG, DOM/React-free closures, Wave A production browser bundle budgets, and substrate/total src LOC ratchets within tooling/scripts/vnext-ratchet.json.',
+    affected: vnextDagAffected,
     key: [],
   },
   {
