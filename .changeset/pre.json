@@ -830,6 +830,7 @@
     "wave2a-editor-perf",
     "workspace-ai-session-and-inbox-controller",
     "workspace-context-panel-and-action-menu",
+    "workspace-core-doc-source",
     "workspace-default-template-bundle-isolation",
     "workspace-home-and-template-gallery-controller",
     "workspace-local-save-unload-flush",
