@@ -193,49 +193,6 @@ In the copied `FindKit` configuration, add `beforeEditable: FindButton` alongsid
 
 Search controls call standalone helpers from `platejs` (`findSearch`, `findMove`, `findReplace`, `findReplaceAll`, `findMatches`). Controls that display results can subscribe with `usePluginStore(FindPlugin, 'count')`, `'activeIndex'`, or `'error'`. Opening controls do not need these subscriptions.
 
-## Search cursors, controllers, and decorations
-
-Import `platejs` directly for compiled search queries, stateless node matching, stateful match cursors, reactive controllers, and decoration sources without installing `FindKit`:
-
-```ts
-import {
-  compileSearchQuery,
-  createSearchController,
-  createSearchCursor,
-  createSearchDecorationSource,
-  matchNodes,
-  revealSearchMatch,
-} from 'platejs/labs/workspace/query';
-import {
-  createEditor,
-  valueOf,
-} from 'platejs';
-
-const editor = createEditor({
-  initialValue: [
-    { type: 'paragraph', children: [{ text: 'First draft and final draft.' }] },
-  ],
-});
-const compiled = compileSearchQuery('draft', { wholeWord: true });
-
-const matches = matchNodes(editor, compiled);
-const cursor = createSearchCursor(editor, compiled);
-
-for (const match of cursor.matches()) {
-  console.log(match.text, match.anchor, match.focus);
-}
-
-const controller = createSearchController(editor);
-const decorations = createSearchDecorationSource(controller, 'search-matches');
-controller.setQuery('draft', { wholeWord: true });
-const active = controller.next();
-
-if (active) revealSearchMatch(editor, active);
-console.log(matches.length, decorations.pluginKey);
-```
-
-`compileSearchQuery` bundles a query string with `SearchOptions` (`caseSensitive`, `wholeWord`, `regexp`, `maxMatches`). `matchNodes` returns `readonly SearchMatch[]` (`anchor`, `focus`, `text`, and optional regex `groups` / `namedGroups`), while `createSearchCursor` wraps those matches with `current()`, `next()`, `previous()`, and `matches()`. `createSearchController` tracks query, matches, and active index over an `Editor` and pairs with `createSearchDecorationSource` and `revealSearchMatch`.
-
 ## Keyboard behavior
 
 | Key | Behavior |

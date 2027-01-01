@@ -1,6 +1,6 @@
 ---
 title: 工作区
-description: 管理多文档工作区、反向链接图谱、跨文档索引、可重建 SQLite FTS5 查询缓存、内容寻址 Blob 存储、原子多文档事务、Shape 局部同步与 Markdown 知识库桥接。
+description: 基于 DocSource、DocCatalog、反向链接图谱、SQLite FTS5 查询缓存、内容寻址 Blob 存储、Shape 局部同步与 Markdown 知识库桥接协调多文档工作区。
 toc: true
 docs:
   - route: /cn/docs/sync
@@ -11,25 +11,24 @@ docs:
     title: 协作
 ---
 
-当应用需要协同管理多篇互相关联的 Plate 文档而非单个独立房间时，使用 `platejs/workspace`。它提供带 LRU 淘汰的按需文档句柄、实时链接与反向链接图谱、增量跨文档索引、原子多文档事务，以及基于 Shape 过滤条件的局部同步流。
+当应用需要协同管理多篇互相关联的 Plate 文档而非单个独立房间时，使用 `platejs/labs/workspace`。它基于应用持有的 `DocSource` 与 `DocCatalog` 提供文档投影与反向链接图谱、实时跨文档嵌入、Shape 局部同步服务端、带 CloudSafe 隐私闸门的 Markdown 知识库桥接、可重建 SQLite FTS5 查询缓存与内容寻址 Blob 存储。
 
 单房间实时协作见[实时同步](/cn/docs/sync)，单文档离线持久化与端到端加密见[本地同步](/cn/docs/local-sync)。
 
 ## 功能特性
 
-- **按需文档句柄与 LRU 淘汰：** 通过 `workspace.open(id)` 按需水合编辑器，并受 `maxOpenDocs`（默认 `64`）内存上限约束。未保留且无脏改动的编辑器可回收至 `'idle'` 状态，同时保留轻量级 `DocSummary` 元数据。
-- **Plate 感知的链接与反向链接图谱：** `createPlateDocProjection()` 遍历主 `children` 与命名 `roots`，提取 `doc://` 链接与嵌入、`mention` 的 `/<docId>` 目标、`ReferencePlugin` 的 `ref:` 与 `[[wikilink]]`/`![[embed]]` 引用、frontmatter 中的 `title`/`tags`/`aliases`/`properties`、一级标题与行内标签。
-- **增量跨文档索引：** 使用 `defineWorkspaceIndex` 定义单例索引、按键缓存的 DAG 索引或 `O(delta)` 分桶倒排索引。
-- **原子多文档事务：** 在写时复制的 `WorkspaceBranch` 上通过 `workspace.transaction((branch) => ...)` 暂存跨文档创建、编辑与删除，统一原子提交；冲突或受阻时抛出 `WorkspaceError('transaction-aborted')`，不污染任何线上文档。
-- **Shape 局部同步与 React 绑定：** 结合 `platejs/workspace/server` 与 `platejs/workspace/react`（`WorkspaceProvider`、`useDocHandle`、`useWorkspaceGraph`、`useWorkspaceIndex`、`useWorkspaceShape`）按条件流式订阅文档集合。
+- **由应用持有的 `DocSource` 与 `DocCatalog`：** 文档生命周期、缓存与淘汰由应用自主控制，同时可直接接入 `readDocGraph`、`createWorkspaceTransclusion`、`openWorkspaceFilesystemBridge` 与 `WorkspaceProvider`。
+- **Plate 感知的链接与反向链接图谱：** `createPlateDocProjection()` 与 `extractPlateDocProjection()` 遍历主 `children` 与命名 `roots`，提取 `doc://` 链接与嵌入、`mention` 的 `/<docId>` 目标、`ReferencePlugin` 的 `ref:` 与 `[[wikilink]]`/`![[embed]]` 引用、frontmatter 中的 `title`/`tags`/`aliases`/`properties`、一级标题与行内标签。
+- **实时跨文档嵌入（`platejs/labs/workspace`）：** 通过 `createWorkspaceTransclusion(source)` 在已打开编辑器间镜像同步区块，并在 `platejs/labs/workspace/react` 中结合 `useWorkspaceTransclusion` 订阅状态。
+- **Shape 局部同步（`platejs/labs/workspace/server`）：** 通过 `createWorkspaceSyncServer`、`loopbackWorkspaceTransport` 与 `memoryWorkspaceStorage` 按条件流式推送文档集合。
 - **Markdown 知识库桥接与 CloudSafe 隐私闸门：** 通过 `openWorkspaceFilesystemBridge` 对纯 `.md` 目录执行无损三方磁盘与 CRDT 同步，使用 `.workspace/authority.lock` 单权威目录锁（`acquireFolderAuthorityLock`）与默认拒绝的 frontmatter 隐私闸门（`parseStrictFrontmatter`、`verifyCloudSafeFile`、`CloudSafeReceipt`）。
-- **可重建 SQLite FTS5 查询缓存（`platejs/workspace/query`）：** 将工作区文档与类型化记录索引至 SQLite，提供 BM25 全文检索、JSON1 生成列索引、键集分页、类型化记录聚合、`workspace.subscribeDeltas()` 增量订阅与零 COOP/COEP Web Worker RPC。
-- **内容寻址 Blob 存储（`platejs/workspace`）：** 将大于 `BLOB_INLINE_THRESHOLD_BYTES`（`65_536` 字节）的二进制资源存放在 CRDT 文档之外，使用规范 `blob:<sha256>` URI 引用，支持分块流式写入、SHA-256 校验、可选零知识 E2EE、引用计数对象 URL、工作区同步与默认拒绝垃圾回收。
+- **可重建 SQLite FTS5 查询缓存（`platejs/labs/workspace/query`）：** 将工作区文档与类型化记录索引至 SQLite，提供 BM25 全文检索、JSON1 生成列索引、键集分页与类型化记录聚合。
+- **内容寻址 Blob 存储（`platejs/labs/workspace`）：** 将二进制资源存放在 CRDT 文档之外，使用规范 `blob:<sha256>` URI 引用，支持 SHA-256 校验、对象 URL 缓存、工作区同步与垃圾回收。
 - **自有源码 MIT 工作区 UI 组件：** 通过 `<WorkspaceBranchInbox>`（`@plate/workspace-branch-inbox`，含零 JS `<WorkspaceBranchInboxStatic>`）审阅多文档智能体分支并预览原子工作区重构，通过 `<WorkspaceQueryPalette>`（`@plate/workspace-query-bar`）实现即时 SQLite FTS5 BM25 检索与类型化记录汇总。
 
 ## 快速开始
 
-安装 `platejs`，使用 `createPlateDocProjection()` 创建工作区：
+安装 `platejs`，使用 `createPlateDocProjection()` 与 `readDocGraph()` 在 `DocCatalog` 上读取反向链接：
 
 ```bash
 npm install platejs
@@ -40,128 +39,106 @@ import {
   HeadingPlugin,
   LinkPlugin,
   createEditor,
+  valueOf,
   type DocumentJSON,
+  type Editor,
 } from "platejs";
 import {
   createPlateDocProjection,
-  createWorkspace,
-  defineWorkspaceIndex,
   formatDocUrl,
   parseDocId,
+  readDocGraph,
+  runDocProjection,
+  type DocCatalog,
+  type DocId,
 } from "platejs/labs/workspace";
 
-const docsByTag = defineWorkspaceIndex("docsByTag", {
-  from: "docs",
-  keys: (summary) => summary.tags,
-});
+const projection = createPlateDocProjection();
+const editors = new Map<DocId, Editor>();
 
-const workspace = createWorkspace({
-  createEditor: ({ docId, initialValue }) =>
-    createEditor({
-      id: docId,
-      initialValue: initialValue ?? {
-        children: [{ children: [{ text: "" }], type: "paragraph" }],
-      },
-      plugins: [HeadingPlugin, LinkPlugin],
+const catalog: DocCatalog = {
+  editor: (id) => editors.get(id as DocId) ?? null,
+  list: () =>
+    [...editors.entries()].map(([id, editor]) => {
+      const projected = runDocProjection(projection, valueOf(editor), id);
+      return {
+        aliases: projected.aliases ?? [],
+        id,
+        links: projected.links,
+        properties: projected.properties ?? {},
+        tags: projected.tags ?? [],
+        title: projected.title ?? "",
+      };
     }),
-  projection: createPlateDocProjection(),
-});
+  subscribe: () => () => {},
+};
 
 const specId = parseDocId("arch-spec");
 const indexId = parseDocId("index");
 
 if (specId && indexId) {
-  workspace.create({
-    id: specId,
-    initialValue: {
-      children: [
-        { children: [{ text: "Architecture" }], level: 1, type: "heading" },
-      ],
-    } as unknown as DocumentJSON,
-    summary: { tags: ["design"] },
-  });
+  editors.set(
+    specId,
+    createEditor({
+      initialValue: {
+        children: [
+          { children: [{ text: "Architecture" }], level: 1, type: "heading" },
+        ],
+        meta: { tags: ["design"] },
+      } as unknown as DocumentJSON,
+      plugins: [HeadingPlugin, LinkPlugin],
+    })
+  );
 
-  workspace.create({
-    id: indexId,
-    initialValue: {
-      children: [
-        {
-          children: [
-            {
-              children: [{ text: "Architecture Spec" }],
-              type: "link",
-              url: formatDocUrl(specId),
-            },
-          ],
-          type: "paragraph",
-        },
-      ],
-    } as unknown as DocumentJSON,
-  });
+  editors.set(
+    indexId,
+    createEditor({
+      initialValue: {
+        children: [
+          {
+            children: [
+              {
+                children: [{ text: "Architecture Spec" }],
+                type: "link",
+                url: formatDocUrl(specId),
+              },
+            ],
+            type: "paragraph",
+          },
+        ],
+      } as unknown as DocumentJSON,
+      plugins: [HeadingPlugin, LinkPlugin],
+    })
+  );
 
-  const backlinks = workspace.graph.backlinks(specId);
-  const tagged = workspace.readIndex(docsByTag, "design");
+  const graph = readDocGraph(catalog);
+  const backlinks = graph.backlinks(specId);
+  const tagged = catalog
+    .list()
+    .filter((summary) => summary.tags.includes("design"));
+  console.log(backlinks.length, tagged.length);
 }
 ```
 
-卸载工作区时调用 `workspace.destroy()`。若需在页面刷新后持久化并恢复工作区集合，可向 `openWorkspace({ createEditor, storage })` 传入 `StorageAdapter`（例如 `platejs/sync` 中的 `browserStore` 或 `opfsStorageAdapter`，`namespace` 默认为 `'workspace'`）。
+## 文档标识、`DocSource` 与 `DocCatalog`
 
-## 文档句柄与保留机制
+每篇文档由带品牌类型的 `DocId`（`parseDocId` / `isValidDocId`）或标准 `doc://<id>[?root=<root>][#<blockId>]` URL（`parseDocUrl` / `formatDocUrl`）唯一标识。
 
-每篇文档由带品牌类型的 `DocId`（`parseDocId`）或标准 `doc://<id>[?root=<root>][#<blockId>]` URL（`parseDocUrl` / `formatDocUrl`）唯一标识。
-
-- 调用 `workspace.doc(idOrUrl)` 同步获取 `DocHandle`，不会立即水合编辑器。
-- 调用 `handle.retain()` 锁定打开的编辑器以防止 LRU 淘汰（`maxOpenDocs` 默认为 `64`），视图卸载时调用返回的释放函数。
-- 调用 `await workspace.open(id, { resolve: { embeds: true, maxDocs: 32 }, signal })` 打开文档，并可选预加载关联链接或嵌入目标（`maxDocs` 默认 `32`）。
-- 无权访问与不存在的文档均返回 `status() === 'unavailable'`，避免客户端探测隐藏文档 ID。
-
-## 原子多文档分支提交
-
-使用 `platejs/workspace` 中的 `createWorkspaceBranch(workspace)` 跨多篇文档暂存改动并原子提交：
-
-```ts
-import { insertText, span } from "platejs";
-import { createWorkspaceBranch, type DocId } from "platejs/labs/workspace";
-
-export async function editAcrossDocs(indexId: DocId, specId: DocId) {
-  const branch = createWorkspaceBranch(workspace);
-
-  try {
-    const indexDoc = await branch.open(indexId);
-    const specDoc = await branch.open(specId);
-
-    indexDoc.update((tx) => {
-      insertText(tx, " (Updated)", span(18, 18));
-    });
-
-    specDoc.update((tx) => {
-      insertText(tx, " v2", span(13, 13));
-    });
-
-    const merged = branch.merge();
-
-    if (merged.status !== "merged") {
-      throw new Error(`Workspace merge failed with status "${merged.status}".`);
-    }
-  } finally {
-    branch.destroy();
-  }
-}
-```
-
-只要分支中任意一篇文档发生冲突或被服务端准入拒绝，`branch.merge()` 就会返回 `{ status: 'conflict' | 'blocked', ... }`，且所有线上文档保持不变。
+- 实现 `DocSource`（`editor(id)` 与 `subscribe(listener)`），即可将已打开的编辑器接入跨文档嵌入、`<WorkspaceProvider>` 与 `WorkspaceQueryStore.attach(source)`。
+- 实现 `DocCatalog`（扩展 `list()`），为 `readDocGraph(catalog)` 提供已打开与未打开文档的摘要列表。
+- 调用 `readDocGraph(catalog)` 直接基于当前已打开编辑器读取 `backlinks(id, kind?)`、`outgoing(id, kind?)`、`reaches(from, to, kind)` 与 `cyclic(kind)`。
 
 ## Shape 局部同步
 
-`platejs/workspace/server` 提供权威多文档同步服务端，仅向客户端流式推送同时满足 `ShapeFilter` 与 `WorkspaceGrant` 的文档集合。
+`platejs/labs/workspace/server` 提供权威多文档同步服务端，仅向客户端推送同时满足 `ShapeFilter` 与 `WorkspaceGrant` 的文档集合。
 
 ```ts title="workspace-server.ts"
 import { createEditor } from "platejs";
-import { createPlateDocProjection, createWorkspace } from "platejs/labs/workspace";
+import { createPlateDocProjection } from "platejs/labs/workspace";
 import {
   createWorkspaceSyncServer,
-  loopbackWorkspaceTransport,
   memoryWorkspaceStorage,
+  type WorkspaceGrant,
 } from "platejs/labs/workspace/server";
 
 const server = createWorkspaceSyncServer({
@@ -170,53 +147,54 @@ const server = createWorkspaceSyncServer({
     actor,
     projectionKey: `actor:${actor}`,
   }),
-  createEditor: ({ docId, initialValue }) =>
-    createEditor({ id: docId, initialValue }),
+  createEditor: ({ initialValue }) => createEditor({ initialValue }),
   projection: createPlateDocProjection(),
   storage: memoryWorkspaceStorage(),
 });
 
-const workspace = createWorkspace({
-  createEditor: ({ docId, initialValue }) =>
-    createEditor({ id: docId, initialValue }),
-  projection: createPlateDocProjection(),
-  transport: loopbackWorkspaceTransport(server, { actor: "alice" }),
-});
+export async function syncDesignDocs(grant: WorkspaceGrant) {
+  await server.putDocument(
+    {
+      id: "arch-spec",
+      tags: ["design"],
+      title: "Architecture",
+    },
+    grant
+  );
 
-const shape = workspace.subscribeShape({
-  where: { field: "tags", op: "contains", value: "design" },
-});
+  return server.syncShape({
+    grant,
+    shape: {
+      where: { field: "tags", op: "contains", value: "design" },
+    },
+  });
+}
 ```
 
 服务端安全契约：
 
 - **先脱敏后过滤：** `projectSummary` 与授权 `lens` 总在 `ShapeFilter` 求值前执行，探测已脱敏字段只会返回零匹配。
 - **有界过滤表达式：** `ShapeFilter` 支持针对 `'aliases' | 'collection' | 'id' | 'tags' | 'title'` 与 `'properties.<key>'` 的 `eq`、`neq`、`gt`、`gte`、`lt`、`lte`、`contains`、`exists`、`in`、`linksTo`、`and`、`or`、`not` 运算符，深度上限 `8`、节点上限 `64`。
-- **重叠订阅引用计数：** 多个重叠 Shape 订阅在 `workspace.list()` 与 `workspace.graph` 中共享带引用计数的 `DocSummary`，仅当所有包含该文档的订阅都取消后才将其移出。
-- **封闭选项校验：** 向 `createWorkspace`、`openWorkspace`、`create`、`open`、`subscribeShape`、`branch.merge`、`branch.rebase` 或 `defineWorkspaceIndex` 传入未知键时会抛出 `TypeError`。
 
 ## Markdown 知识库桥接
 
-结合 `openWorkspaceFilesystemBridge` 与 [`parseMarkdownWithSpans` / `serializeMarkdownPreservingSpans`](/cn/docs/markdown#保留源码范围的往返转换)，可在不向 `.md` 文件写入任何块 ID 的前提下，对纯 Markdown 目录与 `Workspace` 执行无损三方磁盘与 CRDT 同步。
+结合 `openWorkspaceFilesystemBridge` 与 [`parseMarkdownWithSpans` / `serializeMarkdownPreservingSpans`](/cn/docs/markdown#保留源码范围的往返转换)，可在不向 `.md` 文件写入任何块 ID 的前提下，对纯 Markdown 目录与 `WorkspaceBridgeDocuments` 执行无损三方磁盘与 CRDT 同步。
 
 <ComponentPreview name="vault-bridge-workbench-demo" caption="在 Plate 或右侧原始 .md 文件中编辑笔记，然后点击 Reconcile。将笔记标记为 Private 后云端发送计数立即停止。Agent diff 会以追踪建议形式暂存修改，在你接受前不会改动磁盘文件。" />
 
-该演示中的 `VaultBridgeWorkbench` 使用 `conflictPolicy: 'conflict-file'` 连接桥接器：当双端修改了同一行时，编辑器保留当前版本，磁盘版本则写入同级 `.conflict-<sha>.md` 文件。Keep editor 会删除冲突副本，Keep disk 会将其写回并对账，Keep both 则将其块追加到当前笔记。在 Chromium 浏览器中，Open folder 可通过 `directoryHandleFileSystemAdapter` 连接真实本地目录。
-
 ```ts title="vault-bridge.ts"
-import { HeadingPlugin, createEditor } from "platejs";
+import { HeadingPlugin, type DocumentJSON } from "platejs";
 import {
   parseMarkdownWithSpans,
   serializeMarkdown,
   serializeMarkdownPreservingSpans,
 } from "platejs/markdown";
 import { ReferencePlugin } from "platejs/labs/reference";
-import { memoryStore } from "platejs/sync";
 import {
-  createPlateDocProjection,
-  createWorkspace,
   memoryFileSystemAdapter,
   openWorkspaceFilesystemBridge,
+  type DocId,
+  type WorkspaceBridgeDocuments,
 } from "platejs/labs/workspace";
 
 const plugins = [
@@ -224,17 +202,13 @@ const plugins = [
   ReferencePlugin.configure({ initialState: { markdownFormat: "wikilink" } }),
 ] as const;
 
-const workspace = createWorkspace({
-  createEditor: ({ docId, initialValue }) =>
-    createEditor({
-      id: docId,
-      initialValue: initialValue ?? {
-        children: [{ children: [{ text: "" }], type: "paragraph" }],
-      },
-      plugins,
-    }),
-  projection: createPlateDocProjection(),
-});
+const docs = new Map<DocId, DocumentJSON>();
+const documents: WorkspaceBridgeDocuments = {
+  importCold: async (docId, document) => {
+    docs.set(docId, document);
+  },
+  readDocument: async (docId) => docs.get(docId) ?? null,
+};
 
 const fs = memoryFileSystemAdapter({
   "notes/arch.md": "---\ntags: [design]\n---\n\n# Architecture\n\nSee [[Spec]].\n",
@@ -263,7 +237,7 @@ const bridgeStorage = {
   },
 };
 
-const opened = await openWorkspaceFilesystemBridge(workspace, {
+const opened = await openWorkspaceFilesystemBridge(documents, {
   codec: {
     parseWithSpans: (source: string) =>
       parseMarkdownWithSpans(source, { lossPolicy: "allow", plugins }),
@@ -295,82 +269,66 @@ if (opened.ok) {
 }
 ```
 
-核心桥接契约：
+## 单权威目录锁与 CloudSafe 隐私闸门
 
-- **运行时无关的文件系统适配与路径校验：** 为 Node、Electron、Tauri 或浏览器文件系统实现 `FileSystemAdapter`（必需 `readFile`、`writeFile`、`rename`、`deleteFile`、`stat`、`listFiles`，可选原子 CAS 方法 `createFileExclusive`、`writeFileIfMatch`、`deleteFileIfMatch`），或在测试中使用 `memoryFileSystemAdapter`。`normalizeVaultPath` 与 `isValidVaultPath` 校验 NFC 规范化的相对 POSIX `VaultPath`，拒绝 `..`、首尾斜杠、反斜杠、Windows 盘符前缀、控制字符以及超过 1024 UTF-8 字节的路径。
-- **冷导入与四阶段递归 ID 重绑定：** `reconcileFile` 与 `reconcileAll` 通过 `workspace.importCold` 冷导入磁盘文件，不会水合 `'idle'` 编辑器；`workspace.readDocument(id)` 可在 `'ready'` 或 `'idle'` 状态下读取最新快照。外部磁盘改动经过四阶段 `rebindDocumentIds`（显式 Obsidian `^block-id`、语义哈希 LCS、有界间隙 Dice 相似度 `>= 0.35` 以及保持 `listId` 连续性的递归子节点重绑定）。当相同重复块数量减少时，`ambiguousBaseIds` 会升级为冲突而不是猜测归属。
-- **保留非 Markdown 状态与源码范围拼接：** Markdown 之外的命名 `roots` 与非 frontmatter 的 `meta` 在三方合并中完整保留。提供 `oplogForDoc` 时，合并后的磁盘改动会提交回单文档 本地同步。写回磁盘时，`serializeMarkdownPreservingSpans` 原样拼接未改动块、frontmatter 注释、HTML 注释、CRLF 换行符与 UTF-8 BOM 字节。
-- **崩溃安全 WAL、回声抑制与防误删保护：** 修改磁盘或 CRDT 前，桥接器先在 `storage` 中持久化预写意图（WAL），中断后可安全恢复且不会生成重复文档。自写入触发的重复读取会以 `echoDropped: true` 丢弃（`verifyDigestOnEcho` 默认为 `true`）。默认策略防止外部同步异常造成破坏：`conflictPolicy: 'conflict-file'`（`'conflict-file' | 'crdt-wins' | 'disk-wins' | 'keep-conflicts'`，`conflictWinner: 'crdt'`）、`deletePolicy: 'keep-crdt'`（`'delete' | 'keep-crdt'`，防止 iCloud 占位或卸载卷清空远端节点）、`massAbsenceThreshold: 0.5`（当至少 4 个已追踪文件中消失比例达到 50% 时，`reconcileAll` 以 `abortedReason: 'mass-absence'` 中止）、`includeExtensions: ['.md']`、`namespace: 'fs-bridge'`、`pathToDocId`（`md-<sha24>`）与 `docIdToPath`（`<docId>.md`）。
-
-## 单权威目录锁
-
-`openWorkspaceFilesystemBridge` 会自动在 `CANONICAL_AUTHORITY_LOCK_PATH`（`'.workspace/authority.lock'`）获取单权威租约，也可以先调用 `acquireFolderAuthorityLock(fs, options)` 再显式传入：
-
-```ts
-import { acquireFolderAuthorityLock } from "platejs/labs/workspace";
-
-const acquired = await acquireFolderAuthorityLock(fs, {
-  leaseMs: 30_000,
-  stealStale: true,
-});
-
-if (acquired.ok) {
-  const renewed = await acquired.lock.renew();
-  const checked = await acquired.lock.verify();
-  await acquired.lock.release();
-}
-```
-
-- **租约令牌隔离：** 每次加锁生成唯一 `leaseToken`（`lease-...`），过期持有者调用 `release()` 不会误删新持有者的锁。并发 `renew()` 会合并为单次单飞（single-flight）CAS 写入，并支持 `{ reclaimUncontested?: boolean }`。
-- **默认拒绝的冲突检测：** 遇到有效租约（`already-locked`）、损坏锁文件（`foreign-lock`）或第三方同步哨兵文件（`foreign-sync-detected`，包括 `.obsidian/plugins/relay/data.json`、`.obsidian/sync.json`、`.obsidian/plugins/peerdraft/data.json`、`.peerdraft.json`、`.com.apple.bird.*`、`*.sync-conflict-*` 与 `*conflicted copy*`）时，`acquireFolderAuthorityLock` 返回 `{ ok: false, conflict }`。未下载的 `.icloud` 占位文件不会触发外部同步冲突。
-
-## CloudSafe Frontmatter 隐私闸门
-
-使用默认拒绝（fail-closed）的 `CloudSafe` frontmatter 隐私闸门，防止标记为本地私有或格式异常的知识库笔记泄露到云端同步传输或 AI 接口。
+`openWorkspaceFilesystemBridge` 自动获取 `CANONICAL_AUTHORITY_LOCK_PATH`（`'.workspace/authority.lock'`）单权威租约，也可调用 `acquireFolderAuthorityLock(fs, options)` 显式获取；调用 `verifyCloudSafeFile(fs, path, { liveDocument })` 与 `assertCloudSafeReceipt(receipt)` 可在云端发送前校验 frontmatter 与内存文档隐私策略。
 
 ```ts
 import {
+  acquireFolderAuthorityLock,
   assertCloudSafeReceipt,
+  type CloudSafeFilePayload,
+  type DocId,
+  type FileSystemAdapter,
   normalizeVaultPath,
   verifyCloudSafeFile,
+  type WorkspaceBridgeDocuments,
 } from "platejs/labs/workspace";
 
-const path = normalizeVaultPath("notes/private.md");
-
-if (path) {
-  const checked = await verifyCloudSafeFile(fs, path, {
-    liveDocument: await workspace.readDocument(docId) ?? undefined,
+export async function uploadIfCloudSafe(
+  fs: FileSystemAdapter,
+  documents: WorkspaceBridgeDocuments,
+  docId: DocId,
+  uploadToCloud: (payload: Readonly<CloudSafeFilePayload>) => Promise<void>
+) {
+  const acquired = await acquireFolderAuthorityLock(fs, {
+    leaseMs: 30_000,
+    stealStale: true,
   });
 
-  if (checked.ok) {
-    assertCloudSafeReceipt(checked.receipt);
-    await uploadToCloud(checked.receipt.payload);
+  if (acquired.ok) {
+    await acquired.lock.verify();
+    await acquired.lock.release();
+  }
+
+  const path = normalizeVaultPath("notes/private.md");
+
+  if (path) {
+    const checked = await verifyCloudSafeFile(fs, path, {
+      liveDocument: (await documents.readDocument(docId)) ?? undefined,
+    });
+
+    if (checked.ok) {
+      assertCloudSafeReceipt(checked.receipt);
+      await uploadToCloud(checked.receipt.value);
+    }
   }
 }
 ```
 
-- **默认策略（`DEFAULT_CLOUD_SAFE_POLICY`）：**
-  - `denyWhenTrueKeys`：`['local_only', 'localonly', 'no_cloud', 'nocloud', 'private']`（值为真或非显式 `false` / `null` 时拒绝）。
-  - `denyWhenFalseKeys`：`['ai', 'ai_allowed', 'aiallowed', 'cloud', 'cloud_safe', 'cloudsafe']`（值为假或非显式 `true` 时拒绝）。
-  - `denyWhenValueIn`：`sync` 为 `['disabled', 'local', 'none', 'off']`，或 `visibility` 为 `['confidential', 'internal', 'local', 'private', 'restricted', 'secret']`。
-  - `optInKeys`：`['cloud_safe', 'cloudsafe', 'public']`，默认 `requireExplicitOptIn: false`。
-- **严格默认拒绝解析器（`parseStrictFrontmatter`）：** 区分 `'absent'`、`'valid'` 与 `'malformed'`。遇到非法 UTF-8、`%YAML` 或 `%TAG` 指令、`...` YAML 结束标记、未闭合的类配置围栏、重复键、锚点或别名（`&a`、`*a`）、合并键（`<<:`）、流式映射、嵌套块或原型污染键（`__proto__`、`constructor`、`prototype`）时一律返回 `'malformed'` 并拒绝外发。
-- **不可伪造凭证：** `CloudSafeReceipt<T>` 由模块私有 `WeakSet` 追踪，对象展开副本（`{ ...receipt }`）或类型强转都无法通过 `isCloudSafeReceipt(value)`，并在 `assertCloudSafeReceipt(value)` 中抛出异常。向 `verifyCloudSafeFile` 传入 `liveDocument` 会同时校验磁盘字节与内存元数据（`inspectDocumentMetaCloudSafe`），任一拒绝即拒绝。
-- **工作区传输层自动拦截：** `blockPrivateOnTransport` 默认为 `true`，任何未通过 `CloudSafe` 检查或 frontmatter 格式异常的文档在 `importCold` 与提交队列中都不会通过 `WorkspaceTransport` 推送到远端。
+## 本地 SQLite 查询存储（`platejs/labs/workspace/query`）
 
-## 本地 SQLite 查询存储（`platejs/workspace/query`）
-
-使用 `platejs/workspace/query` 为工作区全文检索、文档条件查询与类型化记录统计构建可随时丢弃重建的 SQLite 缓存，且不改变 `Workspace` 作为文档唯一真源的架构。
+使用 `platejs/labs/workspace/query` 为工作区全文检索、文档条件查询与类型化记录统计构建可随时丢弃重建的 SQLite 缓存。
 
 ```ts title="workspace-query.ts"
-import type { Workspace } from "platejs/labs/workspace";
+import type { DocSource } from "platejs/labs/workspace";
 import {
   createWorkspaceQueryStore,
   type SqliteQueryDriver,
 } from "platejs/labs/workspace/query";
 
 export async function openQueryStore(
-  workspace: Workspace,
+  source: DocSource,
   driver: SqliteQueryDriver
 ) {
   const store = await createWorkspaceQueryStore({
@@ -381,7 +339,7 @@ export async function openQueryStore(
     ],
   });
 
-  const detach = store.attach(workspace);
+  const detach = store.attach(source);
   await store.flush();
 
   const searchPage = await store.searchDocs({
@@ -402,7 +360,7 @@ export async function openQueryStore(
       { as: "totalItems", fn: "count" },
       { as: "avgScore", field: "data.score", fn: "avg" },
     ],
-    groupBy: "data.assignee",
+    groupBy: ["data.assignee"],
     orderBy: [{ direction: "desc", field: "avgScore" }],
     recordSet: "tasks",
   });
@@ -413,129 +371,110 @@ export async function openQueryStore(
 
 卸载时调用 `detach()` 与 `await store.close()`。
 
-### 查询存储契约
-
-- **可丢弃重建的 SQLite 缓存：** `createWorkspaceQueryStore` 启动时校验 UTF-8 `PRAGMA encoding` 与 SQLite 版本（要求 `>= 3.31.0`，启用 `tokenizer: 'trigram'` 时要求 `>= 3.34.0`），并在 `tablePrefix`（默认 `'wq_'`）元数据表中记录 SHA-256 `schema_fingerprint` 与 `index_generation`。模式指纹变更或重建中断时，仅清理并重建 `tablePrefix` 前缀表与触发器；调用 `store.rebuild(workspace)` 可全量重建，调用 `store.verifyIntegrity()` 可执行 FTS5 完整性校验。
-- **FTS5 BM25 检索与安全摘要片段：** `searchDocs` 基于外部内容 FTS5 表与 `compileFts5Query` 执行检索（默认 `prefix: true`，`tokenizer` 支持 `'unicode61'` 默认、`'porter'` 与 `'trigram'`），默认 BM25 权重为 `{ title: 10, tags: 4, aliases: 4, body: 1 }`。每条命中同时返回 `snippet`（`maxTokens` 默认 `16`，整数范围 `1..64`）与防 XSS 的结构化 `snippetSegments`（`{ highlight: boolean; text: string }[]`）。配置 `fts: false` 会禁用 FTS5 触发器，此时调用 `searchDocs` 抛出 `WorkspaceQueryError('invalid-query')`。
-- **JSON1 生成列与索引下推：** 通过 `generatedColumns` 为 `table: 'docs' | 'records'` 声明 `path`（`properties.<key>` 或 `data.<key>`）、`type: 'boolean' | 'number' | 'text'` 与 `storage: 'virtual' | 'stored'`（默认 `'virtual'`）。每列自动创建 B-tree 索引，JSON 类型不匹配时求值为 `NULL`，`compileShapeFilterToSql` 与 `compileRecordFilterToSql` 会将匹配谓词自动改写到对应索引列。
-- **键集分页：** `searchDocs`、`queryDocs` 与 `queryRecords` 均采用键集游标分页（`limit` 默认 `50`，整数范围 `1..1000`，返回 `nextCursor: string | null`，传入 `includeTotal: true` 时返回 `totalCount`）。游标携带查询形状指纹，其中 `searchDocs` 游标同时绑定 `indexGeneration`，若查询条件或索引代际变化则抛出 `WorkspaceQueryError('invalid-cursor')`。
-- **类型化记录聚合：** `aggregateRecords` 支持 `count`、`sum`、`avg`、`min` 与 `max`，可组合 `groupBy`（`'docId' | 'recordSet' | 'recordId' | 'data.<path>'`）、`where`、`orderBy` 与 `limit`（`1..1000`）。分组严格区分不同 JSON 类型，`sum` 与 `avg` 仅统计数值型 JSON 字段，指标别名（`as`）不可与 `'count'` 或 `'groupkey'` 冲突。
-- **增量事件流（`workspace.subscribeDeltas()`）：** `workspace.subscribeDeltas(listener)` 按单调递增的 `deltaSeq` 顺序以 FIFO 交付 `WorkspaceDelta` 批次（`{ deltaSeq, entries, grantGeneration }`），覆盖 `upsert`、`remove`（`'deleted' | 'revoked' | 'uncovered'`）、`invalidate-content` 与 `clear`，订阅时不发送初始快照。`store.attach(workspace, { reconcile: true })` 会先将 `workspace.list()` 与缓存哈希对账，再订阅实时增量；单个查询存储同一时刻只能绑定一个工作区（重复绑定抛出 `WorkspaceQueryError('already-attached')`）。
-
-## 内容寻址 Blob 存储（`platejs/workspace`）
-
-使用 `platejs/workspace` 将超过 `BLOB_INLINE_THRESHOLD_BYTES`（`65_536` 字节 / 64 KiB）的二进制资源保持在 CRDT 文档之外，并在文档中保存不可变的内容寻址 `blob:<sha256>` URI。
+## 内容寻址 Blob 存储（`platejs/labs/workspace`）
 
 ```ts title="workspace-blobs.ts" showLineNumbers
 import {
-  type BlobRemote,
   collectWorkspaceBlobGarbage,
   createBlobStore,
   createBlobUploadHandler,
   createBlobUrlCache,
-  type FileSystemAdapter,
   fileSystemBlobStorageAdapter,
   isBlobUri,
   scanDocumentBlobRefs,
   syncWorkspaceBlobs,
-  type Workspace,
+  type BlobRemote,
+  type DocId,
+  type WorkspaceBridgeDocuments,
 } from "platejs/labs/workspace";
 
 export async function setupWorkspaceBlobs(
-  workspace: Workspace,
-  fs: FileSystemAdapter,
+  bridgeDocs: WorkspaceBridgeDocuments,
+  docId: DocId,
+  fsAdapter: Readonly<{
+    delete?: (hash: string) => Promise<void> | void;
+    get: (hash: string) => Promise<Uint8Array | null> | Uint8Array | null;
+    put: (hash: string, bytes: Uint8Array) => Promise<void> | void;
+  }>,
+  storedHashes: readonly string[],
   remote?: BlobRemote
 ) {
-  const store = createBlobStore({
-    remote,
-    storage: fileSystemBlobStorageAdapter(fs, ".workspace/blobs"),
-  });
+  const fsRemote = fileSystemBlobStorageAdapter(fsAdapter);
+  const store = createBlobStore({ remote: remote ?? fsRemote });
   const upload = createBlobUploadHandler(store, { push: Boolean(remote) });
   const urls = createBlobUrlCache(store);
+  const doc = await bridgeDocs.readDocument(docId);
+  const uris = doc ? scanDocumentBlobRefs(doc) : [];
 
-  const syncReport = await syncWorkspaceBlobs({
-    blobs: store,
-    pull: true,
-    workspace,
-  });
+  const syncReport = await syncWorkspaceBlobs(uris, store, remote ?? fsRemote);
+  const removed = await collectWorkspaceBlobGarbage(
+    uris,
+    storedHashes,
+    async (hash) => {
+      await fsAdapter.delete?.(hash);
+    }
+  );
 
-  const gcReport = await collectWorkspaceBlobGarbage({
-    blobs: store,
-    gracePeriodMs: 60_000,
-    workspace,
-  });
-
-  return { gcReport, isBlobUri, scanDocumentBlobRefs, store, syncReport, upload, urls };
+  return { isBlobUri, removed, scanDocumentBlobRefs, store, syncReport, upload, urls };
 }
 ```
 
-卸载时调用 `urls.dispose()` 与 `store.destroy()`。将 `createBlobUploadHandler(store)` 直接接入 [`UploadPlugin`](/cn/docs/upload#内容寻址工作区-blob)，即可把拖入或选择的文件持久化为 `blob:<sha256>` 句柄。
+## React 绑定（`platejs/labs/workspace/react`）
 
-### Blob 存储契约
-
-- **存储适配器与远端：** `createBlobStore({ storage, remote?, chunkSize?, maxBlobBytes?, namespace?, e2ee?, authorizeEgress?, locks?, now? })` 可运行在任意 `StorageAdapter` 上（如 `platejs/sync` 中的 `browserStore`、`opfsStorageAdapter`，或封装 `FileSystemAdapter` 的 `fileSystemBlobStorageAdapter(fs, rootDir = '.workspace/blobs')`）。测试可使用 `createMemoryBlobRemote()`。默认值：`chunkSize: DEFAULT_BLOB_CHUNK_BYTES`（`262_144` 字节，范围由 `MIN_BLOB_CHUNK_BYTES` `4096` 至 `MAX_BLOB_CHUNK_BYTES` `4_194_304` 约束）、`namespace: 'blobs'`。
-- **流式写入、字节范围读取与完整性校验：** 通过 `store.put(source, options?)`（支持 `Uint8Array`、`ReadableStream<Uint8Array>` 或 `AsyncIterable<Uint8Array>`）或 `store.openWrite(options?)`（`write`、`commit`、`abort`）写入对象。写入流每 8 个分块或每 15 秒续约租期，且禁止并发未等待的 `write()`/`commit()` 调用。读取使用 `store.stat`、`store.read`（`maxBytes` 默认为 `maxBlobBytes ?? 64 * 1024 * 1024`）、`store.openRead`（支持 `{ range: { start, end? }, fetchRemote?: true }`）、`store.pull` 与 `store.push`。完整读取通过 `createSha256Hasher()` 校验整对象 SHA-256；字节范围读取校验本地分块索引哈希或 E2EE AES-256-GCM AEAD 标签。
-- **规范 URI 与防 XSS MIME 嗅探：** `isBlobUri`、`parseBlobUri`、`formatBlobUri`、`blobHashFromUri`、`isBlobHash` 与 `parseBlobHash` 校验小写 64 位十六进制 `blob:<sha256>` 句柄（与浏览器临时 `blob:<origin>/<uuid>` URL 严格区分）。`sniffSafeBlobMimeType(bytes)` 仅依据魔数白名单识别安全类型（PNG、JPEG、GIF、WebP、BMP、AVIF、PDF、MP4、WebM、WAV、OGG、FLAC、MPEG），其余一律回退为 `'application/octet-stream'`，绝不返回 `text/html` 或 `image/svg+xml`。
-- **引用计数对象 URL 缓存：** `createBlobUrlCache(store, { maxBytes?, urlApi? })` 返回 `{ acquire, dispose }`。`acquire(uri, { fetchRemote?, maxBytes?, signal? })` 合并并发读取，在创建对象 URL 前嗅探安全 MIME 类型，并在所有 `handle.release()` 调用将引用计数降至 0 时立即撤销 URL。
-- **工作区引用扫描、同步与默认拒绝垃圾回收：** `scanDocumentBlobRefs(doc)` 遍历 `children`、`roots`、`records` 与 `meta` 提取全部 `BlobUri`。`syncWorkspaceBlobs({ workspace, blobs, authorizeDoc?, pull?, signal? })` 区分本地与缺失引用并顺序执行 `store.sync()`，在 `report.failed` 中记录单对象错误（同时遵守 `authorizeDoc` 与 `authorizeEgress`）。`collectWorkspaceBlobGarbage({ workspace, blobs, extraRoots?, gracePeriodMs?, allowPartialCoverage? })` 在工作区存在无法读取的文档时默认抛出 `BlobStoreError('incomplete-coverage')`（除非传入 `allowPartialCoverage: true`），并保留处于 `gracePeriodMs`（默认 `60_000` 毫秒）宽限期内的对象。
-- **可选零知识 E2EE：** 传入 `e2ee: BlobE2eeConfig` 可用独立随机对象密钥与 Ed25519 签名信封封装槽位，通过 `deriveBlobSlotId` 保护槽位隐私（本地头记录不存储明文哈希），支持 `store.rewrap(uri, targetEpochId)` 进行 O(1) 纪元重封装，以及 `store.reencrypt(uri, targetEpochId)` 进行撤销后流式重加密。垃圾回收遇到缺失或不可读 E2EE 密钥时默认安全跳过并计入 `skippedUnreadable`。
-
-## React Hooks（`platejs/workspace/react`）
-
-用 `<WorkspaceProvider workspace={workspace}>` 包裹应用，并使用基于 `useSyncExternalStore` 的 Hook 订阅状态：
+用 `<WorkspaceProvider source={source}>` 向下传递 `DocSource`，并通过 `useDocSource()` 获取当前已打开的编辑器：
 
 ```tsx title="doc-pane.tsx"
 import { EditorRoot } from "platejs/react";
-import type { DocId } from "platejs/labs/workspace";
+import type { DocId, DocSource } from "platejs/labs/workspace";
 import {
-  useDocHandle,
-  useWorkspace,
-  useWorkspaceGraph,
-  useWorkspaceShape,
+  useDocSource,
   WorkspaceProvider,
 } from "platejs/labs/workspace/react";
 import { Editor, EditorContainer } from "@/components/editor/editor";
 
 function DocPane({ docId }: { docId: DocId }) {
-  const workspace = useWorkspace();
-  const snapshot = useDocHandle(workspace, docId, { autoOpen: true });
-  const graph = useWorkspaceGraph(workspace);
-  const designDocs = useWorkspaceShape(workspace, {
-    where: { field: "tags", op: "contains", value: "design" },
-  });
+  const source = useDocSource();
+  const editor = source.editor(docId);
 
-  if (snapshot?.status !== "ready" || !snapshot.editor) {
+  if (!editor) {
     return null;
   }
 
   return (
-    <EditorRoot editor={snapshot.editor}>
-      <div>Backlinks: {graph.backlinks(docId).length}</div>
-      <div>Design docs: {designDocs.docs.length}</div>
+    <EditorRoot editor={editor}>
       <EditorContainer>
         <Editor />
       </EditorContainer>
     </EditorRoot>
   );
 }
-```
 
-`useDocHandle` 在组件挂载时自动调用 `handle.retain()`，卸载时自动释放并中止尚未完成的异步打开请求。
+export function WorkspaceShell({
+  docId,
+  source,
+}: {
+  docId: DocId;
+  source: DocSource;
+}) {
+  return (
+    <WorkspaceProvider source={source}>
+      <DocPane docId={docId} />
+    </WorkspaceProvider>
+  );
+}
+```
 
 ## 工作区 UI 组件
 
-从 Plate 注册表安装复制到代码库的 MIT 工作区 UI 组件，将 `WorkspaceBranch` 审阅工作流与 `platejs/workspace/query` 查询存储直接接入 React 界面。
-
 ### 分支审阅收件箱（`<WorkspaceBranchInbox>`）
-
-使用 `<WorkspaceBranchInbox>` 按目录树审阅多文档智能体分支、执行写集合边界检查（`BranchWriteSetPolicy`）与锁定区块校验、分诊跨文档审阅评论、预览原子工作区查找替换重构（自动跳过锁定与 `CloudSafe` 私有文档），并在一次原子提交中合并或变基已批准文件。可在 [/blocks/branch-review-inbox-demo](/blocks/branch-review-inbox-demo) 体验在线演示。
 
 ```bash
 npx shadcn@latest add @plate/workspace-branch-inbox
 ```
 
 ```tsx title="branch-review-panel.tsx"
-import type { Workspace, WorkspaceBranch } from "platejs/labs/workspace";
+import { type DocumentJSON, rootsReplace } from "platejs";
+import type { DocId } from "platejs/labs/workspace";
 import * as React from "react";
 import {
   executeSelectiveBranchMerge,
@@ -543,37 +482,46 @@ import {
   rebaseApprovedBranchFiles,
   WorkspaceBranchInbox,
 } from "@/components/editor/workspace-branch-inbox";
+import type { DocumentBranch } from "@/registry/lib/document-branch";
+import type { OpenDocuments } from "@/registry/lib/open-documents";
 
 export function BranchReviewPanel({
   branch,
-  workspace,
+  documents,
 }: {
-  branch: WorkspaceBranch;
-  workspace: Workspace;
+  branch: DocumentBranch;
+  documents: OpenDocuments;
 }) {
   const [snapshots, setSnapshots] = React.useState(() =>
-    readBranchInboxSnapshots({ branch, workspace })
+    readBranchInboxSnapshots({ branch, documents })
   );
   const refresh = () =>
-    setSnapshots(readBranchInboxSnapshots({ branch, workspace }));
+    setSnapshots(readBranchInboxSnapshots({ branch, documents }));
 
   return (
     <WorkspaceBranchInbox
       branchId="agent/pricing-refresh"
       branchTitle="Agent: pricing refresh"
       currentUserId="reviewer"
+      onEditDocs={(updates: Readonly<Record<string, DocumentJSON>>) => {
+        for (const [docId, next] of Object.entries(updates)) {
+          branch.doc(docId as DocId).update((tx) => {
+            rootsReplace(tx, undefined, next.children);
+          });
+        }
+        refresh();
+      }}
       onMerge={async (files) => {
-        const result = await executeSelectiveBranchMerge({
+        const result = executeSelectiveBranchMerge({
           files,
           snapshots,
           sourceBranch: branch,
-          workspace,
         });
         refresh();
         return result;
       }}
-      onRebase={(files) => {
-        const result = rebaseApprovedBranchFiles({
+      onRebase={async (files) => {
+        const result = await rebaseApprovedBranchFiles({
           files,
           sourceBranch: branch,
         });
@@ -586,12 +534,7 @@ export function BranchReviewPanel({
 }
 ```
 
-- **包含的辅助函数：** `@plate/workspace-branch-inbox` 会复制 `@/components/editor/workspace-branch-inbox`（`WorkspaceBranchInbox`、`readBranchInboxSnapshots`、`executeSelectiveBranchMerge`、`rebaseApprovedBranchFiles`、`digestBranchDocument`）与 `@/components/editor/workspace-branch-inbox-static`（`WorkspaceBranchInboxStatic`），并从 `platejs/workspace/branch-inbox` 导入边缘安全引擎（`buildBranchFolderTree`、`evaluateBranchWriteSet`、`planWorkspaceRefactor`、`triageBranchComments`、`formatBranchReviewFeedback`、`inspectLockedBlockIntegrity`）。
-- **零 JS 服务端渲染：** 若仅需在 React Server Components 中无客户端 JavaScript 渲染分支目录树、写集合策略徽章与未解决的审阅评论，可单独安装 `@plate/workspace-branch-inbox-static` 使用 `<WorkspaceBranchInboxStatic>`。
-
 ### 查询面板（`<WorkspaceQueryPalette>`）
-
-将 `<WorkspaceQueryPalette>` 与 `WorkspaceQueryStore`（`platejs/workspace/query`）配合使用，获得即时 SQLite FTS5 BM25 全文检索与防 XSS 高亮摘要片段（`snippetSegments`）、`ShapeFilter` 分面筛选、键集分页、实时类型化记录汇总（`recordAggregate`）、缓存完整性健康检查与一键重建索引（`onRebuild`）。可在 [/blocks/vault-bridge-workbench-demo](/blocks/vault-bridge-workbench-demo) 体验在线演示。
 
 ```bash
 npx shadcn@latest add @plate/workspace-query-bar
@@ -632,7 +575,7 @@ export function WorkspaceSearch({
       onSelectDoc={onSelectDoc}
       recordAggregate={{
         aggregates: [{ as: "budget", field: "data.budget", fn: "sum" }],
-        groupBy: "data.status",
+        groupBy: ["data.status"],
         recordSet: "deliverables",
       }}
       store={store}
@@ -645,41 +588,17 @@ export function WorkspaceSearch({
 
 ### 子路径入口
 
-| 入口 | 导出符号 |
+| 入口 | 职责 |
 | --- | --- |
-| `platejs/workspace` | `createWorkspace`、`createPlateDocProjection`、`extractPlateDocProjection`、`defaultDocProjection`、`defineWorkspaceIndex`、`evaluateShapeFilter`、`parseDocId`、`isValidDocId`、`parseDocUrl`、`isDocUrl`、`formatDocUrl`、`parseStrictFrontmatter`、`inspectFrontmatterCloudSafe`、`inspectDocumentMetaCloudSafe`、`DEFAULT_CLOUD_SAFE_POLICY`、`WorkspaceError` |
-| `platejs/workspace` | `openWorkspace`、`attachWorkspaceCoordinator`、`coordinatedWorkspaceTransport` |
-| `platejs/workspace` | `createWorkspaceBranch`、`createWorkspaceUndoManager`、`createWorkspaceCheckpoints`、`createDocumentCheckpoints` |
-| `platejs/workspace` | `createMultiBuffer`、`WORKSPACE_MULTIBUFFER_ORIGIN` |
-| `platejs/toc` | `openDocumentSkeleton`、`tocHeadings` |
-| `platejs/workspace` | `openWorkspaceFilesystemBridge`、`memoryFileSystemAdapter`、`directoryHandleFileSystemAdapter`、`normalizeVaultPath`、`isValidVaultPath`、`acquireFolderAuthorityLock`、`CANONICAL_AUTHORITY_LOCK_PATH`、`verifyCloudSafeFile`、`isCloudSafeReceipt`、`assertCloudSafeReceipt`、`rebindDocumentIds`、`mintRandomElementId` |
-| `platejs/workspace` | `createWorkspaceTransclusion`、`attachTransclusionPortal`、`detachTransclusionPortal`、`flattenTransclusions`、`isTransclusionEditorMutable`、`validateTransclusionGraph` |
-| `platejs/workspace/query` | `searchWorkspace`、`createWorkspaceSearchMultiBuffer` |
-| `platejs/workspace` | `packWorkspaceContext`、`rankWorkspaceGraph`、`applyWorkspacePatch` |
-| `platejs/diagnostics` | `connectWorkspaceDiagnostics`、`applyWorkspaceDiagnosticActions`、`locateMultiBufferDiagnostic`、`createMultiBufferDiagnosticDecorationSource` |
-| `platejs/workspace` | `createBlobStore`、`createBlobUploadHandler`、`createBlobUrlCache`、`fileSystemBlobStorageAdapter`、`createMemoryBlobRemote`、`scanDocumentBlobRefs`、`collectWorkspaceBlobGarbage`、`syncWorkspaceBlobs`、`isBlobUri`、`parseBlobUri`、`formatBlobUri`、`blobHashFromUri`、`isBlobHash`、`parseBlobHash`、`sniffSafeBlobMimeType`、`deriveBlobSlotId`、`createSha256Hasher`、`BLOB_INLINE_THRESHOLD_BYTES`、`DEFAULT_BLOB_CHUNK_BYTES`、`MIN_BLOB_CHUNK_BYTES`、`MAX_BLOB_CHUNK_BYTES`、`MAX_BLOB_CHUNK_INDEX`、`BlobStoreError` |
-| `platejs/workspace/query` | `createWorkspaceQueryStore`、`compileFts5Query`、`compileShapeFilterToSql`、`compileRecordFilterToSql`、`extractDocumentBodyText`、`WorkspaceQueryError` |
-| `platejs/workspace/react` | `WorkspaceProvider`、`useWorkspace`、`useDocHandle`、`useWorkspaceGraph`、`useWorkspaceIndex`、`useWorkspaceShape` |
-| `platejs/workspace/server` | `createWorkspaceSyncServer`、`loopbackWorkspaceTransport`、`memoryWorkspaceStorage` |
-
-### `defineWorkspaceIndex` 形态
-
-| 形态 | 签名 | 适用场景 |
-| --- | --- | --- |
-| 单例索引 | `defineWorkspaceIndex(name, { compute, equals? })` | 基于文档摘要或其他索引计算的工作区全局聚合。 |
-| 按键 DAG 索引 | `defineWorkspaceIndex(name, { compute, equals?, keyed: true, maxEntries?, onCycle? })` | 按键记忆化派生计算（`maxEntries` 默认 `10_000`）。 |
-| 分桶索引（`O(delta)`） | `defineWorkspaceIndex(name, { from: 'docs', keys: (summary) => readonly TKey[] })` | 标签、集合或状态等倒排查找表。 |
-
-### `workspace.graph`（`WorkspaceGraphReader`）
-
-| 方法 | 说明 |
-| --- | --- |
-| `backlinks(id)` | 返回指向 `id` 的入向 `WorkspaceGraphEdge[]`。 |
-| `outgoing(id)` | 返回从 `id` 发出的出向 `WorkspaceGraphEdge[]`。 |
-| `unresolved(id?)` | 返回单篇文档或整个工作区的 `WorkspaceUnresolvedLink[]`。 |
-| `resolveAlias(alias)` | 将工作区别名解析为匹配的文档 ID 列表。 |
-| `reachable(from, options?)` | 遍历文档图谱中的可达节点。 |
-| `hasCycle(id)` / `wouldCreateCycle(from, to)` | 检测已有环路，或预判新增链接是否会形成环路。 |
+| `platejs/labs/workspace` | 文档投影、`DocSource`/`DocCatalog`、`readDocGraph`、跨文档嵌入、双向同步块、知识库桥接、单权威目录锁、CloudSafe 隐私闸门与 Blob 存储。 |
+| `platejs/labs/workspace/react` | `WorkspaceProvider`、`useDocSource` 与 `useWorkspaceTransclusion`。 |
+| `platejs/labs/workspace/branch-inbox` | 多文档分支审阅目录树、写集合策略校验与评论分诊。 |
+| `platejs/labs/workspace/document-tabs` | 嵌套文档标签页、子树投影、跨标签链接重写与打包导出。 |
+| `platejs/labs/workspace/gitsync` | 最小差异 `.md`/`.mdx` Git 同步、RFC 清单与密钥扫描。 |
+| `platejs/labs/workspace/migrator` | Notion、Obsidian、Logseq、Evernote、Confluence 与 DOCX 知识库迁移。 |
+| `platejs/labs/workspace/query` | 可重建 SQLite FTS5 查询缓存、Shape 过滤与类型化记录查询聚合。 |
+| `platejs/labs/workspace/server` | 多文档同步服务端、多路复用套接字与回环传输。 |
+| `platejs/labs/workspace/supertags` | Supertag 模式、YAML Base 视图、公式与查看者脱敏。 |
 
 ## 相关文档
 
@@ -691,4 +610,4 @@ export function WorkspaceSearch({
 
 ## Pro 与 Business
 
-Plate Pro 提供 [`@plate-pro/vault-git`](/cn/docs/pro/slices/vault-git)（基于 D1 的多文档分支审阅会话、跨文档评论分诊与 MCP `2025-11-25` 编程智能体钩子）、[`@plate-pro/workspace-graph`](/cn/docs/pro/slices/workspace-graph)（基于 D1 的反向链接索引、环路受限跨文档嵌入解析与工作区引用漂移扫描）以及 [`@plate-pro/workspace-graph`](/cn/docs/pro/slices/workspace-graph)（跨文档双向同步组件）。Plate Business 在 [`@plate-business/security-kernel`](/cn/docs/business/security-kernel) 与 [`plate verify`](/cn/docs/business/verify) CI 中强制执行服务端权威写集合边界、重构锁以及零存在性泄露的反向链接与嵌入脱敏。详见[定价](/cn/pricing)。
+Plate Pro 提供 [`@plate-pro/vault-git`](/cn/docs/pro/slices/vault-git)（基于 D1 的多文档分支审阅会话、跨文档评论分诊与 MCP `2025-11-25` 编程智能体钩子）与 [`@plate-pro/workspace-graph`](/cn/docs/pro/slices/workspace-graph)（基于 D1 的反向链接索引、环路受限跨文档嵌入解析、工作区引用漂移扫描与跨文档双向同步组件）。Plate Business 在 [`@plate-business/security-kernel`](/cn/docs/business/security-kernel) 与 [`plate verify`](/cn/docs/business/verify) CI 中强制执行服务端权威写集合边界、重构锁以及零存在性泄露的反向链接与嵌入脱敏。详见[定价](/cn/pricing)。

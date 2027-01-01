@@ -490,7 +490,7 @@ const WorkerPlugins = [
   LinkPlugin,
 ] as const;
 
-export async function exportDocument(value: DocumentJSON) {
+export async function serializeDocument(value: DocumentJSON) {
   const staticResult = await renderStaticHtml(value, { plugins: WorkerPlugins });
   const semanticHtml = serializeHtml(value, {
     lossPolicy: 'reject',

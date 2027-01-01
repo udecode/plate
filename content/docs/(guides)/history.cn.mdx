@@ -250,23 +250,6 @@ historyOf(editor)?.undo();
 
 调用 `historyOf(editor)?.revert(changeId)` 可按变更 ID 回退指定编辑，返回 `Turn`（`{ ok: true, receipt }` 或 `{ ok: false, reason, blockers }`）。
 
-若需跨多个工作区文档执行原子撤销、重做和选择性回退，请使用 `createWorkspaceUndoManager`：
-
-```typescript
-import { createWorkspaceUndoManager } from 'platejs/labs/workspace';
-
-export async function runWorkspaceUndo(
-  workspace: Parameters<typeof createWorkspaceUndoManager>[0]
-) {
-  const undoManager = createWorkspaceUndoManager(workspace, {
-    ignoredOrigins: ['background-sync'],
-  });
-
-  await undoManager.undo();
-  await undoManager.revert({ author: 'agent-b', kind: 'author' });
-}
-```
-
 ### 应用级工作区历史与跨挂载保留 [#app-level-workspace-history-and-cross-mount-retention]
 
 若需在已挂载的编辑器与应用级工作区操作（例如侧边栏移动、重命名或移入回收站）之间按时间顺序协调撤销/重做，并在路由切换时保留已卸载编辑器的历史栈，请从 `platejs/history` 创建 `HistoryCoordinator` 并绑定到 `useGlobalHistoryShortcuts({ scope, target })`：

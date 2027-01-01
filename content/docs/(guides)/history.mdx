@@ -250,23 +250,6 @@ historyOf(editor)?.undo();
 
 Call `historyOf(editor)?.revert(changeId)` to revert a specific change ID; it returns a `Turn` (`{ ok: true, receipt }` or `{ ok: false, reason, blockers }`).
 
-For atomic undo, redo, and selective revert across multiple workspace documents, use `createWorkspaceUndoManager`:
-
-```typescript
-import { createWorkspaceUndoManager } from 'platejs/labs/workspace';
-
-export async function runWorkspaceUndo(
-  workspace: Parameters<typeof createWorkspaceUndoManager>[0]
-) {
-  const undoManager = createWorkspaceUndoManager(workspace, {
-    ignoredOrigins: ['background-sync'],
-  });
-
-  await undoManager.undo();
-  await undoManager.revert({ author: 'agent-b', kind: 'author' });
-}
-```
-
 ### App-level workspace history and cross-mount retention
 
 To coordinate chronological undo/redo across mounted editors and app-level workspace actions (such as sidebar moves, renames, or trash) while retaining each detached editor's history across route switches, create a `HistoryCoordinator` from `platejs/history` and bind it to `useGlobalHistoryShortcuts({ scope, target })`:

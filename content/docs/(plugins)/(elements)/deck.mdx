@@ -119,26 +119,6 @@ In `mode="live"` (the default for `DeckPresenter` and `DeckSlideCanvas`), docume
 
 Board-frame slides mount live editable `BoardSurface` canvases inside `DeckLiveSlide` when `editable` is enabled and `BoardKit` is installed, automatically fitting the projected frame into the 16:9 stage while keeping off-frame scratchpads and speaker notes excluded through the lens. Locked audience views and static thumbnails render `EditorStatic`. Pass `editable={false}` to lock live editing by default (viewers can toggle Live edit / Locked in `DeckPresenter`), or pass `mode="static"` to render static snapshots via `EditorStatic`.
 
-To build a live multi-document slide deck across a `Workspace`, pass projected slides from one or more documents to `createDeckMultiBuffer`:
-
-```ts
-import type { DeckSlide } from 'platejs/labs/deck';
-import type { Workspace } from 'platejs/labs/workspace';
-
-import { createDeckMultiBuffer } from '@/components/editor/deck-lenses';
-
-export function buildMultiDocDeck(
-  workspace: Workspace,
-  roadmapSlide: DeckSlide,
-  metricsSlide: DeckSlide
-) {
-  return createDeckMultiBuffer(workspace, [
-    { doc: 'doc://roadmap', slide: roadmapSlide },
-    { doc: 'doc://metrics', slide: metricsSlide },
-  ]);
-}
-```
-
 ## Slide boundaries
 
 `projectDeck(document, options)` derives slides without mutating the source document:

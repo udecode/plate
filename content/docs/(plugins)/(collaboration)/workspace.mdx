@@ -11,27 +11,25 @@ docs:
     title: Collaboration
 ---
 
-Use `platejs/labs/workspace` when your app coordinates multiple linked Plate documents instead of a single standalone room. It manages lazy document handles with LRU eviction, maintains a live link and backlink graph, computes incremental cross-document indexes, commits multi-document transactions atomically, and streams partial document cohorts over Shape filters.
+Use `platejs/labs/workspace` when your app coordinates multiple linked Plate documents instead of a single standalone room. It provides document projection and backlink graph reading over your app's `DocSource` and `DocCatalog`, live cross-document transclusion, Shape partial sync servers, a Markdown vault filesystem bridge with CloudSafe gating, a disposable SQLite FTS5 query store, and content-addressed blob storage.
 
 Use [Sync](/docs/sync) for single-room real-time collaboration, or [Local Sync](/docs/local-sync) for offline storage and end-to-end encryption on individual documents.
 
 ## Features
 
-- **Lazy document handles and LRU eviction:** Open documents on demand (`workspace.open(id)`) with bounded memory (`maxOpenDocs`, default `64`). Clean, unretained editors evict back to `'idle'` while keeping lightweight `DocSummary` metadata available.
-- **Plate-aware link and backlink graph:** `createPlateDocProjection()` extracts `doc://` links and embeds, `mention` `/<docId>` targets, `ReferencePlugin` `ref:` and `[[wikilink]]`/`![[embed]]` references, frontmatter `title`, `tags`, `aliases`, and `properties`, level-1 heading titles, and inline tags across primary `children` and named `roots`.
-- **Incremental cross-document indexes:** Define singleton, keyed DAG, or `O(delta)` bucket indexes with `defineWorkspaceIndex`.
-- **Atomic multi-document branches (`platejs/labs/workspace`):** Stage creates, edits, and deletes on a copy-on-write `WorkspaceBranch` via `createWorkspaceBranch(workspace)`, check `branch.merge()` status explicitly, and call `branch.destroy()` in `finally`.
-- **Shape partial sync and React bindings:** Subscribe to filtered document cohorts with `platejs/labs/workspace/server` and `platejs/labs/workspace/react` (`WorkspaceProvider`, `useDocHandle`, `useWorkspaceGraph`, `useWorkspaceIndex`, `useWorkspaceShape`).
-- **Markdown vault bridge and CloudSafe gate (`platejs/labs/workspace`):** Bridge plain `.md` folders with 3-way disk-vs-CRDT reconciliation (`openWorkspaceFilesystemBridge`), single-authority `.workspace/authority.lock` fencing (`acquireFolderAuthorityLock`), and fail-closed frontmatter privacy gating (`parseStrictFrontmatter` from `platejs/labs/workspace`; `verifyCloudSafeFile` and `CloudSafeReceipt` from `platejs/labs/workspace`).
-- **Disposable SQLite FTS5 query cache (`platejs/labs/workspace/query`):** Index workspace documents and typed records in SQLite with BM25 full-text search, JSON1 generated columns, keyset pagination, typed aggregations, incremental Z-set `watch` views, and `workspace.subscribeDeltas()`.
-- **Workspace search (`platejs/labs/workspace/query`)** Find documents by title or body text and open matching documents together in a multi-buffer.
-- **Content-addressed blob store (`platejs/labs/workspace`):** Store large binary assets outside CRDT documents (`BLOB_INLINE_THRESHOLD_BYTES`, `65_536` bytes) under canonical `blob:<sha256>` URIs with chunked streaming writes, SHA-256 verification, optional zero-knowledge E2EE, ref-counted object URLs, workspace sync, and fail-closed garbage collection.
+- **Host-owned `DocSource` and `DocCatalog`:** Keep document lifecycle, caching, and eviction in your app while plugging directly into `readDocGraph`, `createWorkspaceTransclusion`, `openWorkspaceFilesystemBridge`, and `WorkspaceProvider`.
+- **Plate-aware link and backlink graph:** `createPlateDocProjection()` and `extractPlateDocProjection()` extract `doc://` links and embeds, `mention` `/<docId>` targets, `ReferencePlugin` `ref:` and `[[wikilink]]`/`![[embed]]` references, frontmatter `title`, `tags`, `aliases`, and `properties`, level-1 heading titles, and inline tags across primary `children` and named `roots`.
+- **Live cross-document transclusion (`platejs/labs/workspace`):** Mirror blocks across open editors via `createWorkspaceTransclusion(source)` with cycle checks, split-block tracking, and `useWorkspaceTransclusion` from `platejs/labs/workspace/react`.
+- **Shape partial sync (`platejs/labs/workspace/server`):** Stream filtered document cohorts with `createWorkspaceSyncServer`, `loopbackWorkspaceTransport`, and `memoryWorkspaceStorage`.
+- **Markdown vault bridge and CloudSafe gate (`platejs/labs/workspace`):** Bridge plain `.md` folders with 3-way disk-vs-CRDT reconciliation (`openWorkspaceFilesystemBridge`), single-authority `.workspace/authority.lock` fencing (`acquireFolderAuthorityLock`), and fail-closed frontmatter privacy gating (`parseStrictFrontmatter`, `verifyCloudSafeFile`, `CloudSafeReceipt`).
+- **Disposable SQLite FTS5 query cache (`platejs/labs/workspace/query`):** Index documents and typed records in SQLite with BM25 full-text search, JSON1 generated columns, keyset pagination, and grouped record aggregations.
+- **Content-addressed blob store (`platejs/labs/workspace`):** Store large binary assets outside CRDT documents under canonical `blob:<sha256>` URIs with SHA-256 verification, cached URL resolution, workspace sync, and garbage collection.
 - **Edge-safe workspace engines:** Import zero-Node, zero-external-dep workspace engines directly from `platejs/labs/workspace/branch-inbox`, `platejs/labs/workspace/document-tabs`, `platejs/labs/workspace/gitsync`, `platejs/labs/workspace/migrator`, `platejs/labs/workspace/supertags`, and `platejs/labs/workspace` across browser, Worker, and server runtimes.
 - **Copied MIT workspace UI components:** Add `<WorkspaceBranchInbox>` (`@plate/workspace-branch-inbox`, zero-JS `<WorkspaceBranchInboxStatic>`) for multi-document agent branch review and atomic workspace refactor previews, and `<WorkspaceQueryPalette>` (`@plate/workspace-query-bar`) for instant SQLite FTS5 BM25 search and typed record rollups.
 
 ## Quickstart
 
-Install `platejs` and create a workspace with `createPlateDocProjection()`:
+Install `platejs`, project document metadata with `createPlateDocProjection()`, and read backlinks from a `DocCatalog` with `readDocGraph()`:
 
 ```bash
 npm install platejs
@@ -42,166 +40,94 @@ import {
   HeadingPlugin,
   LinkPlugin,
   createEditor,
+  valueOf,
   type DocumentJSON,
+  type Editor,
 } from "platejs";
 import {
   createPlateDocProjection,
-  createWorkspace,
-  defineWorkspaceIndex,
   formatDocUrl,
   parseDocId,
+  readDocGraph,
+  runDocProjection,
+  type DocCatalog,
+  type DocId,
 } from "platejs/labs/workspace";
 
-const docsByTag = defineWorkspaceIndex({
-  key: "docsByTag",
-  keys: (summary) => summary.tags ?? [],
-});
+const projection = createPlateDocProjection();
+const editors = new Map<DocId, Editor>();
 
-const workspace = createWorkspace({
-  createEditor: ({ docId, initialValue }) =>
-    createEditor({
-      id: docId,
-      initialValue: initialValue ?? {
-        children: [{ children: [{ text: "" }], type: "paragraph" }],
-      },
-      plugins: [HeadingPlugin, LinkPlugin],
+const catalog: DocCatalog = {
+  editor: (id) => editors.get(id as DocId) ?? null,
+  list: () =>
+    [...editors.entries()].map(([id, editor]) => {
+      const projected = runDocProjection(projection, valueOf(editor), id);
+      return {
+        aliases: projected.aliases ?? [],
+        id,
+        links: projected.links,
+        properties: projected.properties ?? {},
+        tags: projected.tags ?? [],
+        title: projected.title ?? "",
+      };
     }),
-  projection: createPlateDocProjection(),
-});
+  subscribe: () => () => {},
+};
 
 const specId = parseDocId("arch-spec");
 const indexId = parseDocId("index");
 
 if (specId && indexId) {
-  workspace.create({
-    id: specId,
-    initialValue: {
-      children: [
-        { children: [{ text: "Architecture" }], level: 1, type: "heading" },
-      ],
-    } as unknown as DocumentJSON,
-    summary: { tags: ["design"] },
-  });
+  editors.set(
+    specId,
+    createEditor({
+      initialValue: {
+        children: [
+          { children: [{ text: "Architecture" }], level: 1, type: "heading" },
+        ],
+        meta: { tags: ["design"] },
+      } as unknown as DocumentJSON,
+      plugins: [HeadingPlugin, LinkPlugin],
+    })
+  );
 
-  workspace.create({
-    id: indexId,
-    initialValue: {
-      children: [
-        {
-          children: [
-            {
-              children: [{ text: "Architecture Spec" }],
-              type: "link",
-              url: formatDocUrl(specId),
-            },
-          ],
-          type: "paragraph",
-        },
-      ],
-    } as unknown as DocumentJSON,
-  });
+  editors.set(
+    indexId,
+    createEditor({
+      initialValue: {
+        children: [
+          {
+            children: [
+              {
+                children: [{ text: "Architecture Spec" }],
+                type: "link",
+                url: formatDocUrl(specId),
+              },
+            ],
+            type: "paragraph",
+          },
+        ],
+      } as unknown as DocumentJSON,
+      plugins: [HeadingPlugin, LinkPlugin],
+    })
+  );
 
-  const backlinks = workspace.graph.backlinks(specId);
-  const tagged = workspace
+  const graph = readDocGraph(catalog);
+  const backlinks = graph.backlinks(specId);
+  const tagged = catalog
     .list()
-    .filter((summary) => docsByTag.keys(summary).includes("design"));
+    .filter((summary) => summary.tags.includes("design"));
+  console.log(backlinks.length, tagged.length);
 }
 ```
 
-Call `workspace.destroy()` when tearing down the workspace. To persist and hydrate workspace cohorts across reloads, pass a `StorageAdapter` (such as `browserStore` or `opfsStorageAdapter` from `platejs/sync`) to `openWorkspace({ createEditor, storage })` from `platejs/labs/workspace` (`namespace` defaults to `'workspace'`).
+## Document IDs, `DocSource`, and `DocCatalog`
 
-`openWorkspace` persists each document as a canonical `DocumentJSON` envelope (`{ document, schema }`) alongside a v4 cohort manifest and passes `initialValue?: DocumentJSON | DocumentJSON` into `createEditor`:
+Every document is addressed by a branded `DocId` (`parseDocId` / `isValidDocId`) or canonical `doc://<id>[?root=<root>][#<blockId>]` URL (`parseDocUrl` / `formatDocUrl`).
 
-- Corrupt manifests, tampered or missing document chunks, and malformed stored envelopes throw `WorkspaceError` with `code: 'corrupt-storage'` instead of opening blank documents.
-- Opening or cold-reading a persisted document whose schema identity differs from the current editor throws `WorkspaceError` with `code: 'schema-mismatch'`.
-- To upgrade stored documents in place across schema versions, compose [`migrateDocument`](/docs/editor#document-migrations) inside `createEditor` with `source: 'current'` (so raw documents from `create()` or branches validate as current while stored envelopes migrate from their recorded schema identity). Both `workspace.open()` and cold `workspace.readDocument()` conditionally write upgraded envelopes back to storage without overwriting concurrent newer edits:
-
-```ts
-import { type DocumentJSON, type Plugin, createEditor } from "platejs";
-import {
-  type DocumentMigrations,
-  migrateDocument,
-} from "platejs/migrations";
-import {
-  type OpenWorkspaceStorageAdapter,
-  openWorkspace,
-} from "platejs/labs/workspace";
-
-export async function openMigratingWorkspace({
-  migrations,
-  plugins,
-  defaultDoc,
-  storage,
-}: {
-  defaultDoc: () => DocumentJSON;
-  migrations: DocumentMigrations;
-  plugins: readonly Plugin[];
-  storage?: OpenWorkspaceStorageAdapter;
-}) {
-  return openWorkspace({
-    createEditor: ({ docId, initialValue }) => {
-      const migrated = initialValue
-        ? migrateDocument(initialValue, {
-            migrations,
-            source: "current",
-          }).output
-        : defaultDoc();
-      const doc = "document" in migrated ? migrated.document : migrated;
-      return createEditor({
-        id: docId,
-        initialValue: doc,
-        plugins,
-      });
-    },
-    storage,
-  });
-}
-```
-
-## Document handles and retention
-
-Every document is addressed by a branded `DocId` (`parseDocId`) or canonical `doc://<id>[?root=<root>][#<blockId>]` URL (`parseDocUrl` / `formatDocUrl`).
-
-- Call `workspace.doc(idOrUrl)` to obtain a `DocHandle` synchronously without hydrating the editor.
-- Call `handle.retain()` to pin an open editor against LRU eviction (`maxOpenDocs` defaults to `64`). Invoke the returned release function when the view unmounts.
-- Call `await workspace.open(id, { resolve: { embeds: true, maxDocs: 32 }, signal })` to hydrate a document and optionally pre-open linked or embedded targets up to `maxDocs` (default `32`).
-- Unauthorized and nonexistent documents both report `status() === 'unavailable'` so clients cannot probe hidden document IDs.
-
-## Atomic multi-document transactions
-
-Use `createWorkspaceBranch(workspace)` from `platejs/labs/workspace` to stage edits across several documents and commit them as one unit:
-
-```ts
-import { insertText, span } from "platejs";
-import { createWorkspaceBranch, type DocId } from "platejs/labs/workspace";
-
-export async function editAcrossDocs(indexId: DocId, specId: DocId) {
-  const branch = createWorkspaceBranch(workspace);
-
-  try {
-    const indexDoc = await branch.open(indexId);
-    const specDoc = await branch.open(specId);
-
-    indexDoc.update((tx) => {
-      insertText(tx, " (Updated)", span(18, 18));
-    });
-
-    specDoc.update((tx) => {
-      insertText(tx, " v2", span(13, 13));
-    });
-
-    const merged = branch.merge();
-
-    if (merged.status !== "merged") {
-      throw new Error(`Workspace merge failed with status "${merged.status}".`);
-    }
-  } finally {
-    branch.destroy();
-  }
-}
-```
-
-If any document in the branch conflicts or is blocked by server admission, `branch.merge()` returns `{ status: 'conflict' | 'blocked', ... }` and leaves every live document untouched.
+- Implement `DocSource` (`editor(id)` and `subscribe(listener)`) to connect your app's open editors to transclusion, `<WorkspaceProvider>`, and `WorkspaceQueryStore.attach(source)`.
+- Implement `DocCatalog` (`DocSource` plus `list()`) to supply document summaries for both open and closed documents to `readDocGraph(catalog)`.
+- Call `readDocGraph(catalog)` to inspect `backlinks(id, kind?)`, `outgoing(id, kind?)`, `reaches(from, to, kind)`, and `cyclic(kind)` against live open editors without waiting for a save.
 
 ## Shape partial sync
 
@@ -209,11 +135,11 @@ If any document in the branch conflicts or is blocked by server admission, `bran
 
 ```ts title="workspace-server.ts"
 import { createEditor } from "platejs";
-import { createPlateDocProjection, createWorkspace } from "platejs/labs/workspace";
+import { createPlateDocProjection } from "platejs/labs/workspace";
 import {
   createWorkspaceSyncServer,
-  loopbackWorkspaceTransport,
   memoryWorkspaceStorage,
+  type WorkspaceGrant,
 } from "platejs/labs/workspace/server";
 
 const server = createWorkspaceSyncServer({
@@ -222,53 +148,56 @@ const server = createWorkspaceSyncServer({
     actor,
     projectionKey: `actor:${actor}`,
   }),
-  createEditor: ({ docId, initialValue }) =>
-    createEditor({ id: docId, initialValue }),
+  createEditor: ({ initialValue }) => createEditor({ initialValue }),
   projection: createPlateDocProjection(),
   storage: memoryWorkspaceStorage(),
 });
 
-const workspace = createWorkspace({
-  createEditor: ({ docId, initialValue }) =>
-    createEditor({ id: docId, initialValue }),
-  projection: createPlateDocProjection(),
-  transport: loopbackWorkspaceTransport(server, { actor: "alice" }),
-});
+export async function syncDesignDocs(grant: WorkspaceGrant) {
+  await server.putDocument(
+    {
+      id: "arch-spec",
+      tags: ["design"],
+      title: "Architecture",
+    },
+    grant
+  );
 
-const shape = workspace.subscribeShape({
-  where: { field: "tags", op: "contains", value: "design" },
-});
+  return server.syncShape({
+    grant,
+    shape: {
+      where: { field: "tags", op: "contains", value: "design" },
+    },
+  });
+}
 ```
 
 Server security contracts:
 
 - **Filter after redaction:** `projectSummary` and any grant `lens` run before evaluating `ShapeFilter`, so probing redacted fields returns zero matches.
 - **Bounded filter expressions:** `ShapeFilter` supports `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `contains`, `exists`, `in`, `linksTo`, `and`, `or`, and `not` over `'aliases' | 'collection' | 'id' | 'tags' | 'title'` and `'properties.<key>'`, bounded to depth `8` and `64` nodes.
-- **Ref-counted overlap:** Overlapping Shape subscriptions share ref-counted `DocSummary` entries in `workspace.list()` and `workspace.graph`. Unsubscribing one shape removes a document only when no active shape still includes it.
-- **Closed options validation:** Unknown option keys passed to `createWorkspace`, `openWorkspace`, `create`, `open`, `subscribeShape`, `branch.merge`, `branch.rebase`, or `defineWorkspaceIndex` throw `TypeError`.
 
 ## Markdown vault bridge
 
-Use `openWorkspaceFilesystemBridge` with [`parseMarkdownWithSpans` and `serializeMarkdownPreservingSpans`](/docs/markdown#span-preserving-round-trip) to synchronize a plain `.md` folder with a `Workspace` using lossless 3-way disk-vs-CRDT reconciliation without writing block IDs into Markdown files.
+Use `openWorkspaceFilesystemBridge` with [`parseMarkdownWithSpans` and `serializeMarkdownPreservingSpans`](/docs/markdown#span-preserving-round-trip) to synchronize a plain `.md` folder with any `WorkspaceBridgeDocuments` store using lossless 3-way disk-vs-CRDT reconciliation without writing block IDs into Markdown files.
 
 <ComponentPreview name="vault-bridge-workbench-demo" caption="Accept the staged agent proposal to write plain .md to disk, edit in Plate or Raw .md, or open CloudSafe to mark a note private and stop cloud sends." />
 
 The demo's `VaultBridgeWorkbench` wires the bridge with `conflictPolicy: 'conflict-file'`, so when both sides change the same lines the editor keeps its version and the disk version goes to a sibling `.conflict-<sha>.md` file. Keep mine deletes the sibling, Keep disk copies it back and reconciles, and Keep both merges the differing blocks into the note. From the overflow menu, Open local folder connects a real directory through `directoryHandleFileSystemAdapter` in Chromium browsers.
 
 ```ts title="vault-bridge.ts"
-import { HeadingPlugin, createEditor } from "platejs";
+import { HeadingPlugin, type DocumentJSON } from "platejs";
 import {
   parseMarkdownWithSpans,
   serializeMarkdown,
   serializeMarkdownPreservingSpans,
 } from "platejs/markdown";
 import { ReferencePlugin } from "platejs/labs/reference";
-import { memoryStore } from "platejs/sync";
 import {
-  createPlateDocProjection,
-  createWorkspace,
   memoryFileSystemAdapter,
   openWorkspaceFilesystemBridge,
+  type DocId,
+  type WorkspaceBridgeDocuments,
 } from "platejs/labs/workspace";
 
 const plugins = [
@@ -276,17 +205,13 @@ const plugins = [
   ReferencePlugin.configure({ initialState: { markdownFormat: "wikilink" } }),
 ] as const;
 
-const workspace = createWorkspace({
-  createEditor: ({ docId, initialValue }) =>
-    createEditor({
-      id: docId,
-      initialValue: initialValue ?? {
-        children: [{ children: [{ text: "" }], type: "paragraph" }],
-      },
-      plugins,
-    }),
-  projection: createPlateDocProjection(),
-});
+const docs = new Map<DocId, DocumentJSON>();
+const documents: WorkspaceBridgeDocuments = {
+  importCold: async (docId, document) => {
+    docs.set(docId, document);
+  },
+  readDocument: async (docId) => docs.get(docId) ?? null,
+};
 
 const fs = memoryFileSystemAdapter({
   "notes/arch.md": "---\ntags: [design]\n---\n\n# Architecture\n\nSee [[Spec]].\n",
@@ -315,7 +240,7 @@ const bridgeStorage = {
   },
 };
 
-const opened = await openWorkspaceFilesystemBridge(workspace, {
+const opened = await openWorkspaceFilesystemBridge(documents, {
   codec: {
     parseWithSpans: (source: string) =>
       parseMarkdownWithSpans(source, { lossPolicy: "allow", plugins }),
@@ -350,7 +275,7 @@ if (opened.ok) {
 Key bridge contracts:
 
 - **Runtime-neutral filesystem adapter and paths:** Implement `FileSystemAdapter` (`readFile`, `writeFile`, `rename`, `deleteFile`, `stat`, `listFiles`, plus optional atomic CAS methods `createFileExclusive`, `writeFileIfMatch`, `deleteFileIfMatch`) for Node, Electron, Tauri, or browser FS Access, or use `memoryFileSystemAdapter` in tests. `normalizeVaultPath` and `isValidVaultPath` validate NFC-normalized relative POSIX `VaultPath` values and reject `..`, leading or trailing slashes, backslashes, Windows drive prefixes, control characters, and paths over 1024 UTF-8 bytes.
-- **Cold import and recursive ID rebinding:** `reconcileFile` and `reconcileAll` import disk files through `workspace.importCold` without hydrating `'idle'` editors, and `workspace.readDocument(id)` reads the latest snapshot in either `'ready'` or `'idle'` state. External disk edits pass through 4-pass `rebindDocumentIds` (explicit Obsidian `^block-id`, semantic-hash LCS, bounded-gap Dice similarity `>= 0.35`, and recursive descendant rebinding with `listId` continuity). When identical duplicate blocks shrink in count, `ambiguousBaseIds` escalates to a conflict instead of guessing.
+- **Cold import and recursive ID rebinding:** `reconcileFile` and `reconcileAll` import disk files through `documents.importCold` without hydrating idle editors, and `documents.readDocument(id)` reads the latest snapshot. External disk edits pass through 4-pass `rebindDocumentIds` (explicit Obsidian `^block-id`, semantic-hash LCS, bounded-gap Dice similarity `>= 0.35`, and recursive descendant rebinding with `listId` continuity). When identical duplicate blocks shrink in count, `ambiguousBaseIds` escalates to a conflict instead of guessing.
 - **Preserved non-Markdown state and span splicing:** Named `roots` outside Markdown and non-frontmatter `meta` survive 3-way merges intact. Passing `oplogForDoc` commits merged disk edits back into per-document local sync storage. On writeback, `serializeMarkdownPreservingSpans` splices untouched blocks, frontmatter comments, HTML comments, CRLF line endings, and UTF-8 BOM bytes verbatim.
 - **Crash-safe WAL, echo suppression, and delete guards:** Before mutating disk or CRDT state, the bridge persists a write-ahead intent in `storage` so interrupted runs recover without duplicating documents. Self-write re-reads drop with `echoDropped: true` (`verifyDigestOnEcho` defaults to `true`). Defaults protect against destructive external sync glitches: `conflictPolicy: 'conflict-file'` (`'conflict-file' | 'crdt-wins' | 'disk-wins' | 'keep-conflicts'`, `conflictWinner: 'crdt'`), `deletePolicy: 'keep-crdt'` (`'delete' | 'keep-crdt'`), `massAbsenceThreshold: 0.5` (aborts `reconcileAll` with `abortedReason: 'mass-absence'` if at least 50% of 4 or more tracked files disappear at once), `includeExtensions: ['.md']`, `namespace: 'fs-bridge'`, `pathToDocId` (`md-<sha24>`), and `docIdToPath` (`<docId>.md`).
 
@@ -385,11 +310,15 @@ import {
   assertCloudSafeReceipt,
   type CloudSafeFilePayload,
   type DocId,
+  type FileSystemAdapter,
   normalizeVaultPath,
   verifyCloudSafeFile,
+  type WorkspaceBridgeDocuments,
 } from "platejs/labs/workspace";
 
 export async function uploadIfCloudSafe(
+  fs: FileSystemAdapter,
+  documents: WorkspaceBridgeDocuments,
   docId: DocId,
   uploadToCloud: (payload: Readonly<CloudSafeFilePayload>) => Promise<void>
 ) {
@@ -397,7 +326,7 @@ export async function uploadIfCloudSafe(
 
   if (path) {
     const checked = await verifyCloudSafeFile(fs, path, {
-      liveDocument: (await workspace.readDocument(docId)) ?? undefined,
+      liveDocument: (await documents.readDocument(docId)) ?? undefined,
     });
 
     if (checked.ok) {
@@ -419,17 +348,17 @@ export async function uploadIfCloudSafe(
 
 ## Local SQLite query store (`platejs/labs/workspace/query`)
 
-Use `platejs/labs/workspace/query` to back workspace search, filtered document lists, and typed record rollups with a disposable SQLite cache that rebuilds cleanly from a `Workspace` without changing the document source of truth.
+Use `platejs/labs/workspace/query` to back workspace search, filtered document lists, and typed record rollups with a disposable SQLite cache that rebuilds cleanly from a `WorkspaceQuerySource` without changing your document source of truth.
 
 ```ts title="workspace-query.ts"
-import type { Workspace } from "platejs/labs/workspace";
+import type { DocSource } from "platejs/labs/workspace";
 import {
   createWorkspaceQueryStore,
   type SqliteQueryDriver,
 } from "platejs/labs/workspace/query";
 
 export async function openQueryStore(
-  workspace: Workspace,
+  source: DocSource,
   driver: SqliteQueryDriver
 ) {
   const store = await createWorkspaceQueryStore({
@@ -441,7 +370,7 @@ export async function openQueryStore(
     ],
   });
 
-  const detach = store.attach(workspace);
+  const detach = store.attach(source);
   await store.flush();
 
   const searchPage = await store.searchDocs({
@@ -475,17 +404,16 @@ Call `detach()` and `await store.close()` during teardown.
 
 ### Query store contracts
 
-- **Disposable SQLite cache:** `createWorkspaceQueryStore` validates UTF-8 `PRAGMA encoding`, SQLite `>= 3.31.0` (`>= 3.34.0` when `tokenizer: 'trigram'`), and an atomic `driver.batch` method. It stores a SHA-256 `schema_fingerprint` and `index_generation` under `tablePrefix` (default `'wq_'`). On schema mismatch or interrupted rebuild, it drops and recreates only `tablePrefix`-owned tables and triggers; call `store.rebuild(workspace)` to repopulate and `store.verifyIntegrity()` to run the FTS5 integrity check.
+- **Disposable SQLite cache:** `createWorkspaceQueryStore` validates UTF-8 `PRAGMA encoding`, SQLite `>= 3.31.0` (`>= 3.34.0` when `tokenizer: 'trigram'`), and an atomic `driver.batch` method. It stores a SHA-256 `schema_fingerprint` and `index_generation` under `tablePrefix` (default `'wq_'`). On schema mismatch or interrupted rebuild, it drops and recreates only `tablePrefix`-owned tables and triggers; call `store.rebuild(source)` to repopulate and `store.verifyIntegrity()` to run the FTS5 integrity check.
 - **FTS5 BM25 search and safe snippets:** `searchDocs` queries an external-content FTS5 table using `compileFts5Query` (`prefix: true` by default; `tokenizer` accepts `'unicode61'` default, `'porter'`, or `'trigram'`). `compileFts5Query` supports `"quoted phrases"`, whitespace-preceded `-term` / `-"phrase"` exclusions, and automatic `Intl.Segmenter` CJK/Thai word segmentation on `'unicode61'` and `'porter'` indexes. Pass `ftsFilterFields` (`properties.<path>` entries, max 32, requires `fts: true` and non-`'trigram'` tokenizer) to hash scope/tenant filter values into FTS5 so `searchDocs({ where })` intersects supported `eq`, `in`, `contains`, `and`, and `or` predicates inside the FTS5 inverted index before joining docs while keeping exact SQL `WHERE` enforcement. Default BM25 weights are `{ title: 10, tags: 4, aliases: 4, body: 1 }`. Each hit returns both `snippet` (`maxTokens` default `16`, integer `1..64`) and XSS-safe `snippetSegments` (`{ highlight: boolean; text: string }[]`). Setting `fts: false` disables FTS5 triggers and makes `searchDocs` throw `WorkspaceQueryError('invalid-query')`.
-- **JSON1 generated columns:** Pass `generatedColumns` with `table: 'docs' | 'records'`, `path` (`properties.<key>` or `data.<key>`), `type: 'boolean' | 'number' | 'text'`, and `storage: 'virtual' | 'stored'` (default `'virtual'`). Each column gets a B-tree index, mismatched JSON types evaluate to `NULL`, and `compileShapeFilterToSql` / `compileRecordFilterToSql` rewrite matching predicates onto the indexed column automatically.
+- **JSON1 generated columns:** Pass `generatedColumns` with `table: 'docs' | 'records'`, `path` (`properties.<key>` or `data.<key>`), `type: 'boolean' | 'number' | 'text'`, and `storage: 'virtual' | 'stored'` (default `'virtual'`). Each column gets a B-tree index, mismatched JSON types evaluate to `NULL`, and matching predicates rewrite onto the indexed column automatically.
 - **Keyset pagination:** `searchDocs`, `queryDocs`, and `queryRecords` use keyset cursors (`limit` defaults to `50`, integer `1..1000`, `nextCursor: string | null`, and optional `totalCount` when `includeTotal: true`). Cursors carry a query-shape fingerprint, and `searchDocs` cursors bind `indexGeneration`, throwing `WorkspaceQueryError('invalid-cursor')` if the query shape or index generation changes.
-- **Typed record aggregations and live IVM projections:** `aggregateRecords` and `watch({ aggregate })` support `count`, `countDistinct`, `sum`, `avg`, `min`, and `max` over multi-key `groupBy` arrays (`readonly string[]`, up to 8 dimensions) with `grouping: 'flat' | 'rollup' | 'cube'` or explicit `GROUPING SETS`, returning JSON-safe `{ key, groupKeys, groupingMask, missingMask, count, metrics }`. Grouping keeps distinct JSON types separate, `sum` / `avg` use exact numeric accumulation over numeric JSON values, live aggregates bound group cardinality with `maxGroups` (default `100_000`), and metric aliases (`as`) cannot collide with `'count'`, `'groupKeys'`, `'groupingMask'`, `'missingMask'`, or `'key'`.
-- **Delta streaming (`workspace.subscribeDeltas()`):** `workspace.subscribeDeltas(listener)` emits monotonic `WorkspaceDelta` barriers (`{ deltaSeq, entries, grantGeneration }`) in FIFO order for `upsert`, `remove` (`'deleted' | 'revoked' | 'uncovered'`), `invalidate-content`, and `clear` events without an initial snapshot. `store.attach(workspace, { reconcile: true })` reconciles `workspace.list()` against cached hashes before streaming live deltas, and a store attaches to at most one workspace at a time (`WorkspaceQueryError('already-attached')`).
-- **Sensitivity clearance confinement:** Pass `clearance` and optional `sensitivityLattice` on `createWorkspaceQueryStore` (store-wide default) or per query (`searchDocs`, `queryDocs`, `queryRecords`, `aggregateRecords`, `queryHierarchy`, `watch`). Clearance pre-filters SQL, FTS5 snippets, and both legs of IVM joins, floors record visibility by each parent document's sensitivity label, joins sensitivity labels across joined and aggregated outputs, and isolates shared live IVM caches by `(clearance, latticeFingerprint)`.
+- **Typed record aggregations:** `aggregateRecords` supports `count`, `countDistinct`, `sum`, `avg`, `min`, and `max` over multi-key `groupBy` arrays (`readonly string[]`, up to 8 dimensions) with `grouping: 'flat' | 'rollup' | 'cube'` or explicit `GROUPING SETS`, returning JSON-safe `{ key, groupKeys, groupingMask, missingMask, count, metrics }`. Grouping keeps distinct JSON types separate, `sum` / `avg` use exact numeric accumulation over numeric JSON values, and metric aliases (`as`) cannot collide with `'count'`, `'groupKeys'`, `'groupingMask'`, `'missingMask'`, or `'key'`.
+- **Sensitivity clearance confinement:** Pass `clearance` and optional `sensitivityLattice` on `createWorkspaceQueryStore` (store-wide default) or per query (`searchDocs`, `queryDocs`, `queryRecords`, `aggregateRecords`). Clearance pre-filters SQL and FTS5 snippets and floors record visibility by each parent document's sensitivity label.
 
 ## Content-addressed blob store (`platejs/labs/workspace`)
 
-Use `platejs/labs/workspace` to keep binary assets larger than `BLOB_INLINE_THRESHOLD_BYTES` (`65_536` bytes / 64 KiB) out of CRDT documents while referencing them by immutable, content-addressed `blob:<sha256>` URIs.
+Use `platejs/labs/workspace` to keep binary assets out of CRDT documents while referencing them by immutable, content-addressed `blob:<sha256>` URIs.
 
 ```ts title="workspace-blobs.ts" showLineNumbers
 import {
@@ -499,11 +427,11 @@ import {
   syncWorkspaceBlobs,
   type BlobRemote,
   type DocId,
-  type Workspace,
+  type WorkspaceBridgeDocuments,
 } from "platejs/labs/workspace";
 
 export async function setupWorkspaceBlobs(
-  workspace: Workspace,
+  bridgeDocs: WorkspaceBridgeDocuments,
   docId: DocId,
   fsAdapter: Readonly<{
     delete?: (hash: string) => Promise<void> | void;
@@ -517,7 +445,7 @@ export async function setupWorkspaceBlobs(
   const store = createBlobStore({ remote: remote ?? fsRemote });
   const upload = createBlobUploadHandler(store, { push: Boolean(remote) });
   const urls = createBlobUrlCache(store);
-  const doc = await workspace.readDocument(docId);
+  const doc = await bridgeDocs.readDocument(docId);
   const uris = doc ? scanDocumentBlobRefs(doc) : [];
 
   const syncReport = await syncWorkspaceBlobs(uris, store, remote ?? fsRemote);
@@ -541,73 +469,75 @@ export async function setupWorkspaceBlobs(
 }
 ```
 
-Call `urls.dispose()` and `store.destroy()` during teardown. Pair `createBlobUploadHandler(store)` directly with [`UploadPlugin`](/docs/upload#content-addressed-workspace-blobs) to persist dropped or picked files as `blob:<sha256>` handles.
+Call `urls.clear()` during teardown. Pair `createBlobUploadHandler(store)` directly with [`UploadPlugin`](/docs/upload#content-addressed-workspace-blobs) to persist dropped or picked files as `blob:<sha256>` handles.
 
 ### Blob store contracts
 
-- **Storage adapters and remotes:** `createBlobStore({ storage, remote?, chunkSize?, maxBlobBytes?, namespace?, e2ee?, authorizeEgress?, locks?, now? })` works over any `StorageAdapter` (such as `browserStore` or `opfsStorageAdapter` from `platejs/sync`, or `fileSystemBlobStorageAdapter(fs, rootDir = '.workspace/blobs')` over a `FileSystemAdapter`). Use `createMemoryBlobRemote()` in tests. Defaults: `chunkSize: DEFAULT_BLOB_CHUNK_BYTES` (`262_144` bytes; bounded by `MIN_BLOB_CHUNK_BYTES` `4096` and `MAX_BLOB_CHUNK_BYTES` `4_194_304`), `namespace: 'blobs'`.
-- **Streaming writes, range reads, and integrity:** Write blobs via `store.put(source, options?)` (`Uint8Array`, `ReadableStream<Uint8Array>`, or `AsyncIterable<Uint8Array>`) or `store.openWrite(options?)` (`write`, `commit`, `abort`). Active write streams refresh their lease every 8 chunks or 15 seconds and forbid concurrent un-awaited `write()`/`commit()` calls. Read blobs via `store.stat`, `store.read` (`maxBytes` defaults to `maxBlobBytes ?? 64 * 1024 * 1024`), `store.openRead` (supports `{ range: { start, end? }, fetchRemote?: true }`), `store.pull`, and `store.push`. Full reads verify whole-blob SHA-256 through `createSha256Hasher()`; partial range reads verify per-chunk hashes against the local chunk index or E2EE AES-256-GCM AEAD tags.
-- **Canonical URIs and XSS-safe MIME sniffing:** `isBlobUri`, `parseBlobUri`, `formatBlobUri`, `blobHashFromUri`, `isBlobHash`, and `parseBlobHash` validate lowercase 64-hex `blob:<sha256>` handles (disjoint from ephemeral browser `blob:<origin>/<uuid>` URLs). `sniffSafeBlobMimeType(bytes)` inspects magic bytes against an explicit safe allowlist (PNG, JPEG, GIF, WebP, BMP, AVIF, PDF, MP4, WebM, WAV, OGG, FLAC, MPEG) and falls back to `'application/octet-stream'`, never returning `text/html` or `image/svg+xml`.
-- **Ref-counted object URLs:** `createBlobUrlCache(store, { maxBytes?, urlApi? })` returns `{ acquire, dispose }`. `acquire(uri, { fetchRemote?, maxBytes?, signal? })` coalesces concurrent loads, sniffs a safe MIME type before creating the object URL, and revokes the URL as soon as all `handle.release()` calls drop the reference count to zero.
-- **Workspace scanning, sync, and fail-closed GC:** `scanDocumentBlobRefs(doc)` walks `children`, `roots`, `records`, and `meta` to collect every referenced `BlobUri`. `syncWorkspaceBlobs({ workspace, blobs, authorizeDoc?, pull?, signal? })` partitions local and missing refs and runs `store.sync()` sequentially while recording per-blob errors in `report.failed` (respecting `authorizeDoc` and `authorizeEgress`). `collectWorkspaceBlobGarbage({ workspace, blobs, extraRoots?, gracePeriodMs?, allowPartialCoverage? })` throws `BlobStoreError('incomplete-coverage')` if any listed workspace document cannot be read unless `allowPartialCoverage: true`, keeping unreferenced objects inside `gracePeriodMs` (default `60_000` ms) intact.
+- **Storage adapters and remotes:** `createBlobStore({ remote?, hash?, storage? })` verifies SHA-256 digests on remote fetches and works with `fileSystemBlobStorageAdapter` or `createMemoryBlobRemote()` in tests.
+- **Canonical URIs:** `isBlobUri` validates `blob:<sha256>` handles and `scanDocumentBlobRefs(doc)` walks `children`, `roots`, `records`, and `meta` to collect every referenced blob URI.
+- **Cached object URLs:** `createBlobUrlCache(store)` caches resolved URLs per blob URI and revokes them on `release(uri)` or `clear()`.
+- **Sync and garbage collection:** `syncWorkspaceBlobs(uris, source, target)` uploads referenced blobs to a remote and reports `synced` and `missing` hashes; `collectWorkspaceBlobGarbage(referencedUris, storedHashes, remove)` deletes unreferenced hashes.
 
-## React hooks (`platejs/labs/workspace/react`)
+## React bindings (`platejs/labs/workspace/react`)
 
-Wrap your app in `<WorkspaceProvider workspace={workspace}>` and subscribe with hooks built on `useSyncExternalStore`:
+Wrap your app in `<WorkspaceProvider source={source}>` to provide your `DocSource` to descendant components and follow transclusions with `useWorkspaceTransclusion`:
 
 ```tsx title="doc-pane.tsx"
 import { EditorRoot } from "platejs/react";
-import type { DocId } from "platejs/labs/workspace";
+import type { DocId, DocSource } from "platejs/labs/workspace";
 import {
-  useDocHandle,
-  useWorkspace,
-  useWorkspaceGraph,
-  useWorkspaceShape,
+  useDocSource,
   WorkspaceProvider,
 } from "platejs/labs/workspace/react";
 import { Editor, EditorContainer } from "@/components/editor/editor";
 
 function DocPane({ docId }: { docId: DocId }) {
-  const workspace = useWorkspace();
-  const snapshot = useDocHandle(workspace, docId, { autoOpen: true });
-  const graph = useWorkspaceGraph(workspace);
-  const designDocs = useWorkspaceShape(workspace, {
-    where: { field: "tags", op: "contains", value: "design" },
-  });
+  const source = useDocSource();
+  const editor = source.editor(docId);
 
-  if (snapshot?.status !== "ready" || !snapshot.editor) {
+  if (!editor) {
     return null;
   }
 
   return (
-    <EditorRoot editor={snapshot.editor}>
-      <div>Backlinks: {graph.backlinks(docId).length}</div>
-      <div>Design docs: {designDocs.docs.length}</div>
+    <EditorRoot editor={editor}>
       <EditorContainer>
         <Editor />
       </EditorContainer>
     </EditorRoot>
   );
 }
-```
 
-`useDocHandle` calls `handle.retain()` on mount and releases it automatically on unmount, aborting in-flight async opens when the component unmounts.
+export function WorkspaceShell({
+  docId,
+  source,
+}: {
+  docId: DocId;
+  source: DocSource;
+}) {
+  return (
+    <WorkspaceProvider source={source}>
+      <DocPane docId={docId} />
+    </WorkspaceProvider>
+  );
+}
+```
 
 ## Workspace UI components
 
-Install the copied MIT workspace UI components from the Plate registry to pair `WorkspaceBranch` review workflows and `platejs/labs/workspace/query` stores with copied React components.
+Install the copied MIT workspace UI components from the Plate registry to pair `DocumentBranch` review workflows and `platejs/labs/workspace/query` stores with copied React components.
 
 ### Branch review inbox (`<WorkspaceBranchInbox>`)
 
-Use `<WorkspaceBranchInbox>` to inspect and edit multi-document agent branches in one live `MultiBuffer` composite editor with atomic `WorkspaceBranch` commits, cross-document `WorkspaceUndoManager` undo/redo, a folder tree, write-set fences (`BranchWriteSetPolicy`), locked-block lenses, single-file `<DocumentDiff>` inspection, and cross-document review comments. It also stages atomic workspace find-and-replace refactors (skipping locked clauses and `CloudSafe` private documents) and merges or rebases approved files in one atomic commit. Try the live demo at [/blocks/branch-review-inbox-demo](/blocks/branch-review-inbox-demo).
+Use `<WorkspaceBranchInbox>` to inspect and edit multi-document agent branches with atomic `DocumentBranch` commits, a folder tree, write-set fences (`BranchWriteSetPolicy`), locked-block lenses, single-file `<DocumentDiff>` inspection, and cross-document review comments. It also stages atomic workspace find-and-replace refactors (skipping locked clauses and `CloudSafe` private documents) and merges or rebases approved files in one atomic commit. Try the live demo at [/blocks/branch-review-inbox-demo](/blocks/branch-review-inbox-demo).
 
 ```bash
 npx shadcn@latest add @plate/workspace-branch-inbox
 ```
 
 ```tsx title="branch-review-panel.tsx"
-import type { DocumentJSON } from "platejs";
-import type { DocId, Workspace, WorkspaceBranch } from "platejs/labs/workspace";
+import { type DocumentJSON, rootsReplace } from "platejs";
+import type { DocId } from "platejs/labs/workspace";
 import * as React from "react";
 import {
   executeSelectiveBranchMerge,
@@ -615,20 +545,21 @@ import {
   rebaseApprovedBranchFiles,
   WorkspaceBranchInbox,
 } from "@/components/editor/workspace-branch-inbox";
-import { rootsReplace } from 'platejs';
+import type { DocumentBranch } from "@/registry/lib/document-branch";
+import type { OpenDocuments } from "@/registry/lib/open-documents";
 
 export function BranchReviewPanel({
   branch,
-  workspace,
+  documents,
 }: {
-  branch: WorkspaceBranch;
-  workspace: Workspace;
+  branch: DocumentBranch;
+  documents: OpenDocuments;
 }) {
   const [snapshots, setSnapshots] = React.useState(() =>
-    readBranchInboxSnapshots({ branch, workspace })
+    readBranchInboxSnapshots({ branch, documents })
   );
   const refresh = () =>
-    setSnapshots(readBranchInboxSnapshots({ branch, workspace }));
+    setSnapshots(readBranchInboxSnapshots({ branch, documents }));
 
   return (
     <WorkspaceBranchInbox
@@ -644,17 +575,16 @@ export function BranchReviewPanel({
         refresh();
       }}
       onMerge={async (files) => {
-        const result = await executeSelectiveBranchMerge({
+        const result = executeSelectiveBranchMerge({
           files,
           snapshots,
           sourceBranch: branch,
-          workspace,
         });
         refresh();
         return result;
       }}
-      onRebase={(files) => {
-        const result = rebaseApprovedBranchFiles({
+      onRebase={async (files) => {
+        const result = await rebaseApprovedBranchFiles({
           files,
           sourceBranch: branch,
         });
@@ -667,7 +597,7 @@ export function BranchReviewPanel({
 }
 ```
 
-- **Included helpers:** `@plate/workspace-branch-inbox` copies `@/components/editor/workspace-branch-inbox` (`WorkspaceBranchInbox`, `createBranchInboxMultiBuffer`, `readBranchInboxSnapshots`, `executeSelectiveBranchMerge`, `rebaseApprovedBranchFiles`, `digestBranchDocument`) and `@/components/editor/workspace-branch-inbox-static` (`WorkspaceBranchInboxStatic`), importing the edge-safe engine from `platejs/labs/workspace/branch-inbox` (`buildBranchFolderTree`, `evaluateBranchWriteSet`, `planWorkspaceRefactor`, `triageBranchComments`, `formatBranchReviewFeedback`, `inspectLockedBlockIntegrity`).
+- **Included helpers:** `@plate/workspace-branch-inbox` copies `@/components/editor/workspace-branch-inbox` (`WorkspaceBranchInbox`, `useWorkspaceBranchInbox`, `readBranchInboxSnapshots`, `executeSelectiveBranchMerge`, `rebaseApprovedBranchFiles`) and `@/components/editor/workspace-branch-inbox-static` (`WorkspaceBranchInboxStatic`), importing the edge-safe engine from `platejs/labs/workspace/branch-inbox` (`buildBranchFolderTree`, `evaluateBranchWriteSet`, `planWorkspaceRefactor`, `triageBranchComments`, `formatBranchReviewFeedback`, `inspectLockedBlockIntegrity`).
 - **Zero-JS server rendering:** Install `@plate/workspace-branch-inbox-static` when you only need `<WorkspaceBranchInboxStatic>` to render branch folder trees, write-set policy badges, and open review comments in React Server Components without client JavaScript.
 
 ### Query palette (`<WorkspaceQueryPalette>`)
@@ -722,47 +652,6 @@ export function WorkspaceSearch({
 }
 ```
 
-## Workspace search
-
-`searchWorkspace` matches a case-insensitive substring in each document summary's title or body text. Use the same query to open matching documents in a multi-buffer.
-
-```ts title="workspace-search.ts"
-import {
-  createWorkspaceSearchMultiBuffer,
-  searchWorkspace,
-} from "platejs/labs/workspace/query";
-
-const hits = searchWorkspace(workspace, "v1_api");
-const review = createWorkspaceSearchMultiBuffer(workspace, "v1_api");
-```
-
-## Offline workspace persistence
-
-Pass a `browserStore` (or custom `Store`) alongside `openWorkspace` to keep workspace documents and projections available offline and reconcile automatically on reconnect:
-
-```ts title="offline-workspace.ts"
-import { createEditor } from "platejs";
-import { browserStore } from "platejs/sync";
-import {
-  createPlateDocProjection,
-  openWorkspace,
-  type WorkspaceTransport,
-} from "platejs/labs/workspace";
-
-export async function openPersistentWorkspace(transport: WorkspaceTransport) {
-  const store = browserStore();
-
-  const workspace = await openWorkspace({
-    createEditor: ({ docId, initialValue }) =>
-      createEditor({ id: docId, initialValue }),
-    projection: createPlateDocProjection(),
-    transport,
-  });
-
-  return { store, workspace };
-}
-```
-
 ## API Reference
 
 ### Core and React exports
@@ -771,47 +660,19 @@ export async function openPersistentWorkspace(transport: WorkspaceTransport) {
 
 <ApiReference entrypoint="platejs/labs/workspace/react" runtimeOnly />
 
-<ApiReference entrypoint="platejs/labs/workspace" runtimeOnly />
-
 ### Additional workspace subpaths
 
 | Subpath | Role |
 | --- | --- |
-| `platejs/labs/workspace` | Content-addressed blob store, upload handlers, garbage collection, and blob URI codecs. |
+| `platejs/labs/workspace` | Document projection, `DocSource`/`DocCatalog`, `readDocGraph`, transclusion, synced blocks, filesystem bridge, folder authority lock, CloudSafe receipts, and blob store. |
+| `platejs/labs/workspace/react` | `WorkspaceProvider`, `useDocSource`, and `useWorkspaceTransclusion`. |
 | `platejs/labs/workspace/branch-inbox` | Multi-document branch review folder trees, write-set policy evaluation, and comment triage. |
-| `platejs/labs/workspace` | Workspace graph ranking, context packing, and batch patches. |
-| `platejs/labs/diagnostics` | Workspace and MultiBuffer diagnostic aggregation and decorations. |
 | `platejs/labs/workspace/document-tabs` | Nested document tabs, subtree projection, cross-tab link rewrites, and bundle export. |
-| `platejs/labs/workspace` | Markdown vault filesystem bridge, folder authority lock, and CloudSafe receipts. |
 | `platejs/labs/workspace/gitsync` | Diff-minimal `.md`/`.mdx` Git sync, RFC checklists, and secret scanning. |
-| `platejs/labs/workspace` | Workspace branches, cross-doc undo manager, and checkpoints. |
 | `platejs/labs/workspace/migrator` | Notion, Obsidian, Logseq, Evernote, Confluence, and DOCX vault migration. |
-| `platejs/labs/workspace` | Multi-document live excerpt buffers (`createMultiBuffer`). |
-| `platejs/labs/workspace/query` | Workspace search, multi-buffer results, SQLite FTS5, shape filters, and record queries. |
+| `platejs/labs/workspace/query` | Disposable SQLite FTS5 store, shape filters, and typed record queries and aggregations. |
 | `platejs/labs/workspace/server` | Workspace sync server, multiplexed sockets, and loopback transports. |
-| `platejs` | Lightweight document skeleton extraction without opening full editors. |
 | `platejs/labs/workspace/supertags` | Supertag schemas, YAML Base views, formulas, and viewer redaction. |
-| `platejs/labs/workspace` | Two-way synced blocks, Loop components, voting/status state, and unlinked mentions. |
-| `platejs/labs/workspace` | Live and flattened cross-document transclusion portals with cycle checks. |
-
-### `defineWorkspaceIndex` forms
-
-| Form | Signature | Use case |
-| --- | --- | --- |
-| Singleton | `defineWorkspaceIndex(name, { compute, equals? })` | Workspace-wide aggregate derived from summaries or other indexes. |
-| Keyed DAG | `defineWorkspaceIndex(name, { compute, equals?, keyed: true, maxEntries?, onCycle? })` | Per-key memoized derivation (`maxEntries` default `10_000`). |
-| Bucket (`O(delta)`) | `defineWorkspaceIndex(name, { from: 'docs', keys: (summary) => readonly TKey[] })` | Inverted lookup tables such as tags, collections, or status buckets. |
-
-### `workspace.graph` (`WorkspaceGraphReader`)
-
-| Method | Description |
-| --- | --- |
-| `backlinks(id)` | Returns incoming `WorkspaceGraphEdge[]` pointing to `id`. |
-| `outgoing(id)` | Returns outgoing `WorkspaceGraphEdge[]` emitted from `id`. |
-| `unresolved(id?)` | Returns `WorkspaceUnresolvedLink[]` for one document or the whole workspace. |
-| `resolveAlias(alias)` | Resolves a workspace alias to matching document IDs. |
-| `reachable(from, options?)` | Walks reachable nodes in the document graph. |
-| `hasCycle(id)` / `wouldCreateCycle(from, to)` | Detects existing cycles or cycles a proposed link would introduce. |
 
 ## Related
 
@@ -823,4 +684,4 @@ export async function openPersistentWorkspace(transport: WorkspaceTransport) {
 
 ## Pro and Business
 
-Plate Pro ships [`@plate-pro/vault-git`](/docs/pro/slices/vault-git) for D1-persisted multi-document branch review sessions, cross-document comment triage, and MCP `2025-11-25` coding-agent hooks, [`@plate-pro/workspace-graph`](/docs/pro/slices/workspace-graph) for D1-persisted backlink indexes, cycle-bounded transclusion resolvers, and workspace citation drift scans, plus [`@plate-pro/workspace-graph`](/docs/pro/slices/workspace-graph) for two-way synced components across documents. Plate Business enforces server-authoritative branch write-set fences, refactor locks, and zero-oracle backlink and transclusion redaction in [`@plate-business/security-kernel`](/docs/business/security-kernel) and [`plate verify`](/docs/business/verify) CI. See [Pricing](/pricing).
+Plate Pro ships [`@plate-pro/vault-git`](/docs/pro/slices/vault-git) for D1-persisted multi-document branch review sessions, cross-document comment triage, and MCP `2025-11-25` coding-agent hooks, and [`@plate-pro/workspace-graph`](/docs/pro/slices/workspace-graph) for D1-persisted backlink indexes, cycle-bounded transclusion resolvers, workspace citation drift scans, and two-way synced components across documents. Plate Business enforces server-authoritative branch write-set fences, refactor locks, and zero-oracle backlink and transclusion redaction in [`@plate-business/security-kernel`](/docs/business/security-kernel) and [`plate verify`](/docs/business/verify) CI. See [Pricing](/pricing).

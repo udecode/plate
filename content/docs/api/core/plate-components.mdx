@@ -437,7 +437,6 @@ Root provider for one editor instance.
 | `lens` | `EditorLens` *(optional)* | Bidirectional writable lens projecting this mounted view. |
 | `nested` | `NestedEditorOptions` *(optional)* | Policy when this independent `EditorRoot` is mounted inside a parent `PlateView`. |
 | `readOnly` | `boolean` *(optional)* | Read-only state provided to content views. Defaults to `editor.state.readOnly`. |
-| `unknownWidget` | `RenderUnknownElementRenderer` *(optional)* | Renders opaque elements kept by the schema's preserve policy. |
 | `primary` | `boolean` *(optional)* | Registers the editor as a primary editor for `EditorRoot`. |
 | `onCommit` | `({ commit, editor, snapshot }) => void` *(optional)* | Observes every published editor commit for the lifetime of the `EditorRoot` provider. |
 | `onValueChange` | `({ commit, editor, snapshot, value: DocumentJSON }) => void` *(optional)* | Observes commits that change the serializable document. `value` contains primary `children`, named `roots`, and persisted `meta`. |
