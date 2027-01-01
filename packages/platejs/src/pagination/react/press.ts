@@ -4,7 +4,7 @@ import { type Point, point, rangeOf, type Span } from '../../core';
 import type { MountedHost } from '../../core/mounted';
 import { textblockAt } from '../../core/read';
 import { ends, placeAt, required, wordAt } from '../../dom/layout';
-import { letterAt, lettersOf } from './measure';
+import { letterAt, lettersOf, px } from './measure';
 import type { Paged } from './paged';
 import { off, type Places } from './places';
 import type { Rect as Box } from './screen';
@@ -70,7 +70,7 @@ export class Press {
           return;
         }
         const { clientX: x, clientY: y, detail: clicks } = e;
-        const own = placeAt(this.#mounted.host, x, y);
+        const own = placeAt(host, x, y);
         const { anchor, focus } = rangeOf(editor.selection) ?? {};
         const [a, b] =
           anchor && focus ? [anchor.pos, focus.pos].sort((p, q) => p - q) : [];
@@ -278,18 +278,6 @@ export class Press {
         )
       : range(at);
   }
-  /**
-   * The place that the pointer is on in a table. Firefox selects cells there instead of letters, from the edges of
-   * the first one, and takes the wrong row when the next is on another page.
-   */
-  #inCell(): Span | null {
-    const { x, y, clicks } = required(this.#now);
-    const own = clicks < 2 ? placeAt(this.#mounted.host, x, y) : null;
-    const at = own?.[0].parentElement?.closest('td,th')
-      ? this.#from(own)
-      : null;
-    return at && range(at);
-  }
   /** The lines of a block from top to bottom, each with all its text. */
   #rowsOf(block: Element) {
     const rows: Array<{ top: number; bottom: number }> = [];
@@ -337,7 +325,7 @@ export class Press {
       );
     const [i, j] = [at(was), at(to)];
     if (i < 0 || j < 0 || Math.abs(i - j) < 2) return null;
-    const shift = Number.parseFloat(run.style.top);
+    const shift = px(run.style.top);
     const { top, bottom } = rows[j];
     const space = Math.max(0, top - rows[j - 1].bottom) / 2 + 1;
     // The space above the line, and the one below it.
@@ -365,7 +353,15 @@ export class Press {
     if (now.isHeld) return null;
     const [anchor, focus] = ends(this.#mounted.host) ?? [];
     const unit = this.#unit();
-    const cell = unit ? null : this.#inCell();
+    // Firefox selects cells in a table instead of letters and takes the wrong row across pages.
+    const own =
+      !unit && now.clicks < 2
+        ? placeAt(this.#mounted.host, now.x, now.y)
+        : null;
+    const cellAt = own?.[0].parentElement?.closest('td,th')
+      ? this.#from(own)
+      : null;
+    const cell = cellAt && range(cellAt);
     const to = unit ?? cell;
     const place = (spot?: readonly [Node, number]) => {
       const at = this.#from(spot);

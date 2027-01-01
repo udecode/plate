@@ -12,6 +12,8 @@ import type { Line, Row } from './rows';
 let handledKey = '';
 let serial = 0;
 const wordsIn = new Intl.Segmenter(undefined, { granularity: 'word' });
+const selectAll = (v: View) =>
+  v.choose(span(point(0, v.root), point(v.state.doc.size(v.root), v.root, -1)));
 /** The word of a text that an offset is in, or the nearest one on a side of it. */
 export function wordAt(text: string, offset: number, isBefore: boolean) {
   const words = [...wordsIn.segment(text)].filter((s) => s.isWordLike);
@@ -50,6 +52,36 @@ function remember(node: Node): () => void {
   };
 }
 
+function follow(view: View, tx: Transaction, at: Span) {
+  const locate = (target: Span | Point) =>
+    tx.state.doc.locate(view.state.doc.anchor(target));
+  const { conflicts, pieces } = locate(at);
+  if (conflicts.length) tx.refuse('composition-context');
+  const [first] = pieces;
+  if (first && pieces.length > 1) {
+    for (const part of [...pieces].reverse()) view.put(tx, DEL, part);
+    return span(first.anchor);
+  }
+  return (
+    first ?? locate(at.anchor).pieces[0] ?? tx.refuse('composition-context')
+  );
+}
+function wordEnd(view: View, at: Point, right: boolean) {
+  const line = view.renderer.lineAt(at);
+  if (!line) return null;
+  const offset = at.pos - line.start;
+  const near =
+    line.text[right ? offset : offset - 1] ?? line.text[offset] ?? '';
+  const forward = right !== /[\u0590-\u08FF]/.test(near);
+  const word = wordAt(line.text, offset, !forward);
+  return word
+    ? point(
+        line.start + word.index + (forward ? word.segment.length : 0),
+        at.root,
+        forward ? -1 : 1
+      )
+    : null;
+}
 /** Takes the place that a pointer is at, and offers the event to the host. */
 function pointed(view: View, e: PointerEvent) {
   const { host } = view;
@@ -88,10 +120,7 @@ export class Input {
   /** Where the page writes the composed text, when starting it changed the page. */
   #start: readonly [Node, number] | null = null;
   #relocated = false;
-  /**
-   * What a composition writes over at the edge of a component. The browser can write it outside of the content, so the
-   * page goes back to how it was, and the text goes in at the end. Undefined until the composition writes something.
-   */
+  /** Span a composition overwrites at a component edge; undefined until the composition writes. */
   #over: Span | null | undefined;
   #restores: Array<() => void> = [];
   /** Names the undo step that the next edit joins. */
@@ -102,12 +131,12 @@ export class Input {
   #suppress = false;
   /** The browser announced an edit, so the next page change is its own. */
   #asked = false;
+  /** macOS consumes Cmd+A to commit marked IME text, so select all once composition ends. */
+  #all = false;
   readonly #view: View;
   constructor(view: View) {
     this.#view = view;
-    this.#observer = new view.win.MutationObserver((records) =>
-      this.#read(records)
-    );
+    this.#observer = new view.win.MutationObserver((r) => this.#read(r));
     this.#watch();
     this.boundary();
   }
@@ -118,6 +147,7 @@ export class Input {
       if (view.readOnly) return;
       input.#wait();
       if (input.composing) return;
+      input.#all = false;
       input.#relocated = false;
       input.#finalText = '';
       input.#start = null;
@@ -152,27 +182,30 @@ export class Input {
     },
     compositionend(view, { data }) {
       const { input } = view;
+      const all = input.#all;
+      input.#all = false;
       input.drain();
       input.#finalText = data || input.#finalText;
-      if (input.#relocated || (input.composing && view.isWhole)) {
-        input.#type();
-        return;
-      }
-      if (data ? input.changed || view.isBehind : !input.changed) {
+      if (input.#relocated || (input.composing && view.isWhole)) input.#type();
+      else if (
+        all ||
+        (data ? input.changed || view.isBehind : !input.changed)
+      ) {
         input.finish();
+      } else {
+        // Korean syllables can restart in the same task while the IME still owns the leaf.
+        input.#ending = globalThis.setTimeout(() => input.finish(), 0);
         return;
       }
-      // Korean syllables can restart in the same task while the IME still owns the leaf.
-      input.#ending = globalThis.setTimeout(() => input.finish(), 0);
+      if (all && !view.isGone && !view.composing) selectAll(view);
     },
     compositioncancel(view) {
       view.input.cancel();
       view.decorate();
     },
-    keydown({ input }, e) {
-      input.key(e);
-    },
+    keydown: ({ input }, e) => input.key(e),
     keyup(view, e) {
+      view.input.#all = false;
       if (view.composing) return;
       if (
         !handledKey &&
@@ -185,9 +218,7 @@ export class Input {
       handledKey = '';
       view.flush();
     },
-    beforeinput({ input }, e) {
-      input.#before(e);
-    },
+    beforeinput: ({ input }, e) => input.#before(e),
     input(view, e) {
       const { host, input } = view;
       // TypeScript 5 has only an `Event` here.
@@ -225,8 +256,7 @@ export class Input {
     pointercancel: pointed,
   };
   boundary() {
-    serial += 1;
-    this.#history = `view-${serial}`;
+    this.#history = `view-${(serial += 1)}`;
   }
   /** Makes one edit where the selection is, or in place of a range. Typing in a row is one undo step. */
   #put(intent: InputIntent, range?: Span, isOwnStep?: boolean) {
@@ -268,6 +298,7 @@ export class Input {
     this.#relocated = true;
   }
   cancel() {
+    this.#all = false;
     this.#relocated = false;
     this.#wait();
     this.silent(() => {
@@ -300,6 +331,7 @@ export class Input {
     }
   }
   finish() {
+    this.#all = false;
     this.#wait();
     if (!this.composing) return;
     if (this.#relocated) this.#type();
@@ -356,25 +388,6 @@ export class Input {
     }
     if (!this.composing && dirty) this.#commit();
   }
-  /** Where a range of the drawn document is in the one being edited. What others put inside it stays. */
-  #follow(tx: Transaction, at: Span) {
-    const view = this.#view;
-    const { doc } = tx.state;
-    const locate = (target: Span | Point) =>
-      doc.locate(view.state.doc.anchor(target));
-    const { conflicts, pieces } = locate(at);
-    if (conflicts.length) tx.refuse('composition-context');
-    const [first] = pieces;
-    if (first && pieces.length > 1) {
-      for (const part of [...pieces].reverse()) {
-        view.put(tx, DEL, part);
-      }
-      return span(first.anchor);
-    }
-    return (
-      first ?? locate(at.anchor).pieces[0] ?? tx.refuse('composition-context')
-    );
-  }
   #commit() {
     const over = this.#over;
     const view = this.#view;
@@ -414,7 +427,7 @@ export class Input {
         edits.length > 0 &&
         view.change((tx) => {
           for (const { at, text } of edits) {
-            const now = view.isBehind ? this.#follow(tx, at) : at;
+            const now = view.isBehind ? follow(view, tx, at) : at;
             if (text) view.put(tx, { kind: 'insert', text }, now);
             else if (now.anchor.pos !== now.focus.pos) {
               view.put(tx, DEL, now);
@@ -430,45 +443,61 @@ export class Input {
   key(e: KeyboardEvent) {
     const v = this.#view;
     // Native dragstart cancels the pointer stream before the browser delivers drop.
-    if (e.key === 'Escape') v.transfers.release();
+    if (e.key === 'Escape') {
+      v.transfers.release();
+      if (this.composing) e.stopPropagation();
+    }
     // A key that only changes others does nothing by itself.
     if (/^(Alt|Control|Meta|Shift)$/.test(e.key)) return;
+    this.#all = false;
     if (e.defaultPrevented) {
       // A command took it before, so neither the key nor its release asks for anything.
       handledKey = e.key;
       return;
     }
-    const isIme = e.isComposing || (e as { keyCode?: number }).keyCode === 229;
+    const isIme =
+      e.isComposing ||
+      (e as { keyCode?: number }).keyCode === 229 ||
+      e.key === 'Process';
+    const k = e.key ?? '';
+    const low = k.toLowerCase();
     if (!isIme) this.settle();
     if (isIme || this.composing) {
+      this.#all =
+        !v.readOnly &&
+        e.metaKey &&
+        !(e.ctrlKey || e.altKey || e.shiftKey || e.repeat) &&
+        /mac|iphone|ipad|ipod/i.test(v.win.navigator?.platform ?? '') &&
+        (low === 'a' ||
+          (e.code === 'KeyA' &&
+            (k === 'Process' || (k.length === 1 && !/[a-z]/.test(low)))));
       v.intent(e);
       return;
     }
     v.flush(true);
     handledKey = '';
     if (v.intent(e)) {
-      handledKey = e.key;
+      handledKey = k;
       claim(e);
       this.boundary();
       return;
     }
     const { range, root } = v;
-    const { key } = e;
-    if ((e.metaKey || e.ctrlKey) && !e.altKey && key?.toLowerCase() === 'a') {
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && low === 'a') {
       claim(e);
-      v.choose(span(point(0, root), point(v.state.doc.size(root), root, -1)));
+      selectAll(v);
       return;
     }
-    if (!range || !/^(Arrow|Page|Home|End)/.test(key)) return;
+    if (!range || !/^(Arrow|Page|Home|End)/.test(k)) return;
     this.boundary();
-    const isRight = key === 'ArrowRight';
-    if (isRight || key === 'ArrowLeft') {
+    const isRight = k === 'ArrowRight';
+    if (isRight || k === 'ArrowLeft') {
       const { pos } = range.focus;
       const fold = v.renderer.folds.find(
         (d) => (isRight ? d.range.anchor : d.range.focus).pos === pos
       );
       const dest =
-        ((e.altKey || e.ctrlKey) && this.#word(range.focus, isRight)) ||
+        ((e.altKey || e.ctrlKey) && wordEnd(v, range.focus, isRight)) ||
         (fold?.atomic
           ? fold.range[isRight ? 'focus' : 'anchor']
           : fold && point(pos + (isRight ? 1 : -1), root));
@@ -479,22 +508,6 @@ export class Input {
       }
     }
     if (v.hooks.viewport) void v.reveal(range.focus);
-  }
-  /** The end of the word next to a place, on one side. */
-  #word(at: Point, right: boolean) {
-    const line = this.#view.renderer.lineAt(at);
-    if (!line) return null;
-    const offset = at.pos - line.start;
-    const near =
-      line.text[right ? offset : offset - 1] ?? line.text[offset] ?? '';
-    const forward = right !== /[\u0590-\u08FF]/.test(near);
-    const word = wordAt(line.text, offset, !forward);
-    if (!word) return null;
-    return point(
-      line.start + word.index + (forward ? word.segment.length : 0),
-      at.root,
-      forward ? -1 : 1
-    );
   }
   /** What an edit replaces. At a caret that can be the word before it. */
   #target(e: InputEvent) {

@@ -178,43 +178,130 @@ export class Paged {
   }
   /** Reads what changed on the page, makes pages of it, and draws when that moves a boundary. */
   sync() {
+    const { book, breaks, looks, sight } = this;
+    const [edited, grown] = [this.#edited, this.#grown];
+    const { rows, ruler, layout } = book;
+    const { under } = rows;
     if (
       this.#depth > 3 ||
       this.isPlain ||
       this.#isDrawing ||
-      this.#isDone() ||
-      !this.#mounted.host.offsetWidth
+      !this.#mounted.host.offsetWidth ||
+      (!book.isVirtual &&
+        this.width &&
+        !edited.size &&
+        !grown.size &&
+        looks.isTold &&
+        ![...under].some((key) => {
+          const el = book.elementOf(key);
+          return el && !el.dataset.pageBreak && !el.dataset.pageShift;
+        }))
     ) {
       return;
     }
-    const { book, breaks, looks, sight } = this;
     this.#synced += 1;
     this.#depth += 1;
     try {
-      book.ruler.begin();
+      ruler.begin();
       if (!book.state) this.#draw();
-      if (Math.abs(book.ruler.width - this.width) > 0.5) {
+      if (Math.abs(ruler.width - this.width) > 0.5) {
         if (this.width) {
           this.configure({});
           return;
         }
-        this.width = book.ruler.width;
+        this.width = ruler.width;
       }
       const state = required(book.state);
       looks.settle(state);
-      const cut = this.#learn(state);
-      let again = book.rows.take();
+      const cut = new Map<NodeKey, readonly Break[]>();
+      const touched = [...new Set([...grown, ...edited])];
+      // When all rows are on the page, only an edit or a change of height can make one different. Any row of a view that
+      // draws what is visible can be new there.
+      const isAll =
+        book.isVirtual ||
+        rows.known.size < rows.order.length - touched.length ||
+        rows.order.length < 200;
+      const keys = isAll
+        ? Array.from(book.indexes(), (i) => rows.order[i])
+        : touched;
+      const { doc } = state;
+      const { root } = this.#mounted;
+      for (const key of keys) {
+        const el = book.elementOf(key);
+        const known = rows.known.get(key);
+        const value = book.valueOf(state, key);
+        const i = rows.at(key);
+        if (!el || !value || i === undefined) continue;
+        const isKnown = known?.value === value && !grown.has(key);
+        if (isKnown && this.#watched.get(el)?.key === key) continue;
+        const parts = this.#partsOf(el);
+        // Once more for a row with other parts, since those may not be drawn yet.
+        if (parts !== this.#watched.get(el)?.parts) this.#observer.observe(el);
+        this.#watched.set(el, { key, parts });
+        // What was read of it before it was on the page can be wrong, as when a component draws it.
+        if (isKnown && Math.abs(ruler.height(el) - known.height) < 0.02) {
+          const before = this.#gapAbove(el);
+          if (before !== null && Math.abs(before - known.before) > 0.01) {
+            under.add(key);
+          }
+          continue;
+        }
+        const inside = breaks.in(key);
+        if (inside.length) cut.set(key, inside);
+        const row = ruler.row(
+          state,
+          el,
+          key,
+          doc.point([i + 1], 0, root)?.pos ?? doc.size(root),
+          layout.roomOf(rows.sections[i])
+        );
+        if (row) {
+          under.add(key);
+          // Its margin below joins the one above the next row.
+          const next = rows.order[i + 1];
+          if (next && rows.known.has(next)) under.add(next);
+          rows.learn(key, { ...row, before: known?.before ?? 0 });
+        }
+        // The heads of its table, or its frame on two columns, are drawn again on other pages.
+        if (
+          inside.some(({ page }) => layout.heads[page]) ||
+          (inside.length && layout.spots.length)
+        ) {
+          this.#changes += 1;
+        }
+      }
+      // What was read of a row that is not on the page does not hold after an edit.
+      for (const key of edited) {
+        const known = rows.known.get(key);
+        if (known && known.value !== book.valueOf(state, key)) rows.learn(key);
+      }
+      // That waits while a page starts with one.
+      for (const key of under) {
+        const known = rows.known.get(key);
+        if (known) {
+          const el = book.elementOf(key);
+          const before = el ? this.#gapAbove(el) : null;
+          if (before === null) continue;
+          if (Math.abs(before - known.before) > 0.01) {
+            rows.learn(key, { ...known, before });
+          }
+        }
+        under.delete(key);
+      }
+      edited.clear();
+      grown.clear();
+      let again = rows.take();
       do {
         if (again) book.make(again);
         breaks.place(state);
-        again = book.rows.take();
+        again = rows.take();
       } while (again);
       looks.notes.place(state);
       if ((book.isVirtual && sight?.isAway) || looks.isStale(state)) {
         // An edit can have left a boundary between two spaces, where Safari wraps in another way. Such a row was read
         // too early.
         for (const [key, was] of cut) {
-          if (!sameItems(was, breaks.in(key))) this.#grown.add(key);
+          if (!sameItems(was, breaks.in(key))) grown.add(key);
         }
         const synced = this.#synced;
         sight?.grow();
@@ -231,115 +318,6 @@ export class Paged {
     } finally {
       this.#depth -= 1;
     }
-  }
-  /**
-   * Whether the last draw left nothing to read or to change, with all rows on the page. Reading anything would cost a
-   * layout more for each key. A row that is not as high as was thought is reported before it is painted.
-   */
-  #isDone() {
-    if (
-      this.book.isVirtual ||
-      !this.width ||
-      this.#edited.size ||
-      this.#grown.size ||
-      !this.looks.isTold
-    ) {
-      return false;
-    }
-    for (const key of this.book.rows.under) {
-      const el = this.book.elementOf(key);
-      if (el && !el.dataset.pageBreak && !el.dataset.pageShift) return false;
-    }
-    return true;
-  }
-  /** Reads the rows that changed. Returns those that were read with a boundary inside. */
-  #learn(state: EditorState) {
-    const { book } = this;
-    const [edited, grown] = [this.#edited, this.#grown];
-    const { rows, ruler, layout } = book;
-    const { under } = rows;
-    const cut = new Map<NodeKey, readonly Break[]>();
-    const touched = [...new Set([...grown, ...edited])];
-    // When all rows are on the page, only an edit or a change of height can make one different. Any row of a view that
-    // draws what is visible can be new there.
-    const isAll =
-      book.isVirtual ||
-      rows.known.size < rows.order.length - touched.length ||
-      rows.order.length < 200;
-    const keys = isAll
-      ? Array.from(book.indexes(), (i) => rows.order[i])
-      : touched;
-    for (const key of keys) {
-      const el = book.elementOf(key);
-      const known = rows.known.get(key);
-      const value = book.valueOf(state, key);
-      const i = rows.at(key);
-      if (!el || !value || i === undefined) continue;
-      const isKnown = known?.value === value && !grown.has(key);
-      if (isKnown && this.#watched.get(el)?.key === key) continue;
-      const parts = this.#partsOf(el);
-      // Once more for a row with other parts, since those may not be drawn yet.
-      if (parts !== this.#watched.get(el)?.parts) this.#observer.observe(el);
-      this.#watched.set(el, { key, parts });
-      // What was read of it before it was on the page can be wrong, as when a component draws it.
-      if (isKnown && Math.abs(ruler.height(el) - known.height) < 0.02) {
-        const before = this.#gapAbove(el);
-        if (before !== null && Math.abs(before - known.before) > 0.01) {
-          under.add(key);
-        }
-        continue;
-      }
-      const inside = this.breaks.in(key);
-      if (inside.length) cut.set(key, inside);
-      this.#read(state, i, key, el);
-      // The heads of its table, or its frame on two columns, are drawn again on other pages.
-      if (
-        inside.some(({ page }) => layout.heads[page]) ||
-        (inside.length && layout.spots.length)
-      ) {
-        this.#changes += 1;
-      }
-    }
-    // What was read of a row that is not on the page does not hold after an edit.
-    for (const key of edited) {
-      const known = rows.known.get(key);
-      if (known && known.value !== book.valueOf(state, key)) rows.learn(key);
-    }
-    // That waits while a page starts with one.
-    for (const key of under) {
-      const known = rows.known.get(key);
-      if (known) {
-        const el = book.elementOf(key);
-        const before = el ? this.#gapAbove(el) : null;
-        if (before === null) continue;
-        if (Math.abs(before - known.before) > 0.01) {
-          rows.learn(key, { ...known, before });
-        }
-      }
-      under.delete(key);
-    }
-    edited.clear();
-    grown.clear();
-    return cut;
-  }
-  /** Reads a row. The space above it is read after all rows are. */
-  #read(state: EditorState, i: number, key: NodeKey, el: HTMLElement) {
-    const { doc } = state;
-    const { root } = this.#mounted;
-    const { rows, layout, ruler } = this.book;
-    const row = ruler.row(
-      state,
-      el,
-      key,
-      doc.point([i + 1], 0, root)?.pos ?? doc.size(root),
-      layout.roomOf(rows.sections[i])
-    );
-    if (!row) return;
-    rows.under.add(key);
-    // Its margin below joins the one above the next row.
-    const next = rows.order[i + 1];
-    if (next && rows.known.has(next)) rows.under.add(next);
-    rows.learn(key, { ...row, before: rows.known.get(key)?.before ?? 0 });
   }
   /** The space between a row and the one before it in the text, or the top of the text. Null when a page is between. */
   #gapAbove(el: HTMLElement) {

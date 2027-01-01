@@ -34,9 +34,9 @@ export const IMAGE = /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp);base64,/i;
 export function safeUrl(url: unknown): string | null {
   if (typeof url !== 'string') return null;
   // Browsers ignore control characters and spaces in a scheme.
-  let plain = '';
-  for (const char of url) if (char > ' ') plain += char;
-  return /^(?:https?:|mailto:|tel:|sms:|ftp:|blob:|[/#?.]|[^:]*$)/i.test(plain)
+  return /^(?:https?:|mailto:|tel:|sms:|ftp:|blob:|[/#?.]|[^:]*$)/i.test(
+    url.replace(/[\0- ]+/g, '')
+  )
     ? url.trim()
     : null;
 }

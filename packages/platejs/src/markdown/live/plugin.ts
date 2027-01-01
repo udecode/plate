@@ -21,6 +21,7 @@ import { drawLiveMarkdown, observeLiveMarkdown } from './decorations';
 import {
   hasExplicitMode,
   isLiveMarkdownCodeContext,
+  isLiveMarkdownInlineCode,
   isLiveView,
   LIVE_KEY,
   liveMarkdownGetMode,
@@ -35,6 +36,7 @@ import {
 
 export {
   isLiveMarkdownCodeContext,
+  isLiveMarkdownInlineCode,
   liveMarkdownGetMode,
   type LiveMarkdownMode,
   type LiveMarkdownOptions,

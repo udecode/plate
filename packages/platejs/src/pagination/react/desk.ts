@@ -119,18 +119,19 @@ const pageOf = (
   footnotes: NonNullable<PageLayoutPage['footnotes']>
 ): PageLayoutPage => {
   const { margin, columns, columnGap } = sheet;
+  const { bottom, left, right, top } = margin;
   const contentRect = {
-    left: margin.left,
-    top: margin.top,
-    width: width - margin.left - margin.right,
-    height: height - margin.top - margin.bottom,
+    left,
+    top,
+    width: width - left - right,
+    height: height - top - bottom,
   };
   const wide = (contentRect.width - (columns - 1) * columnGap) / columns;
   const boxes = Array.from({ length: columns }, (_, columnIndex) => ({
     columnIndex,
     rect: {
       ...contentRect,
-      left: margin.left + columnIndex * (wide + columnGap),
+      left: left + columnIndex * (wide + columnGap),
       width: wide,
     },
   }));
@@ -146,10 +147,10 @@ const pageOf = (
     columns: columns > 1 ? boxes : undefined,
     columnSeparators: (page.sections?.[sectionIndex]?.columns ?? page.columns)
       ?.separator
-      ? boxes.slice(1).map(({ rect: { height: tall, top, left } }) => ({
-          height: tall,
-          top,
-          x: left - columnGap / 2,
+      ? boxes.slice(1).map(({ rect }) => ({
+          height: rect.height,
+          top: rect.top,
+          x: rect.left - columnGap / 2,
         }))
       : undefined,
     footnotes,
@@ -317,11 +318,107 @@ export class Desk {
       : null;
   }
   #update() {
-    this.#make();
+    const { paged, mounted } = this;
+    const settings = this.#settings;
+    if (paged && mounted) {
+      const { book, places } = paged;
+      const { layout, pages, rows } = book;
+      const was = this.shown?.layout;
+      let section = 0;
+      let nth = -1;
+      // A view that is not shown yet has no lines to make pages of, and still has a first page.
+      const sheets = layout.sheets.length
+        ? layout.sheets
+        : [blank(layout.sheetOf())];
+      const all = sheets.map((sheet, index) => {
+        const frame = Math.min(sheet.first, Math.max(0, sheet.last));
+        const own = rows.sections[pages[frame]?.start.block ?? -1] ?? section;
+        nth = own === section ? nth + 1 : 0;
+        section = own;
+        const notes = pages
+          .slice(sheet.first, sheet.last + 1)
+          .flatMap((page) => page.notes)
+          .flatMap(({ id, height: tall }) => {
+            const key = rows.notes.get(id);
+            const citing = rows.order[rows.citing(id) ?? -1];
+            return key
+              ? [{ height: tall, id: key, originBlockKey: citing ?? key }]
+              : [];
+          });
+        const old = was?.pages[index];
+        const last = this.#made[index];
+        const { sheet: paper, y, height } = sheet;
+        // Other settings make other options, and so does a header that wants more room.
+        const now = [book.options, paper, y, height, section, nth];
+        this.#made[index] = now;
+        return old && sameItems(last, now) && sameJson(old.footnotes, notes)
+          ? old
+          : pageOf(settings, sheet, index, section, nth, notes);
+      });
+      const isSame = was && sameItems(was.pages, all);
+      if (!isSame) {
+        this.#numbers = computeDisplayPageNumbers(all, settings.page);
+        const ordinals = new Map<string, number>();
+        for (const { footnotes = [] } of all) {
+          for (const [i, { id }] of footnotes.entries()) {
+            if (!ordinals.has(id)) ordinals.set(id, i + 1);
+          }
+        }
+        this.#ordinals = ordinals;
+      }
+      const numbers = this.#numbers;
+      const numberOf = (index: number) => numbers[index] ?? null;
+      const introspector: Shown['introspector'] = Object.freeze({
+        getDisplayPageNumber: numberOf,
+        getPageOfBlock: (key: string) => {
+          const own = key as NodeKey;
+          const at =
+            rows.at(own) ??
+            (book.state ? rows.at(book.pathOf(book.state, own)[0]) : undefined);
+          if (at === undefined) return null;
+          const [pageIndex, endPageIndex] = places.pagesOfBlock(rows.order[at]);
+          const page = all[pageIndex];
+          return {
+            pageIndex,
+            endPageIndex,
+            displayPageNumber: numberOf(pageIndex),
+            endDisplayPageNumber: numberOf(endPageIndex),
+            sectionIndex: page?.sectionIndex ?? 0,
+            sectionPageIndex: page?.sectionPageIndex ?? 0,
+          };
+        },
+        pageCount: all.length,
+        pageOfPoint: (at: Point) =>
+          rows.around(at) ? places.pageAt(at) : null,
+        rectOf: (index: number) => {
+          const { left, top, width, height } = all[index] ?? {};
+          return left === undefined ? null : { left, top, width, height };
+        },
+      });
+      this.shown = {
+        introspector,
+        layout: isSame
+          ? was
+          : Object.freeze({
+              pageCount: all.length,
+              pageGap: settings.gap,
+              pageOfPoint: introspector.pageOfPoint,
+              pages: Object.freeze(all),
+              rectOf: introspector.rectOf,
+              settings: settings.page,
+              get zoom() {
+                return places.zoom;
+              },
+            }),
+      };
+      const { editor, host } = mounted;
+      setPagedFootnoteOrdinals(host, this.#ordinals);
+      if (shelfOf(editor).get('desks')[0] === this) this.#publish(editor);
+    }
     this.sight = this.#sightOf();
     this.#tell();
     // The margins let go of a header whose page is gone.
-    this.configure(this.#settings);
+    this.configure(settings);
   }
   look() {
     const sight = this.#sightOf();
@@ -337,7 +434,7 @@ export class Desk {
     const clip = this.#clip();
     const { places } = this.paged;
     const { zoom } = places;
-    const { top } = places.onScreen({ left: 0, top: 0, width: 0, height: 0 });
+    const { top } = places.onScreen();
     const [from, to] = [(clip.top - top) / zoom, (clip.bottom - top) / zoom];
     const [first, last] = layout.sheetsIn(from, to);
     let main = first;
@@ -350,111 +447,6 @@ export class Desk {
     }
     const more = this.isPrinted ? 1 / 0 : OVERSCAN;
     return [Math.max(0, first - more), Math.min(end, last + more), main];
-  }
-  /** Works out the pages. A page that an edit did not change stays the same object. */
-  #make() {
-    const { paged, mounted } = this;
-    const settings = this.#settings;
-    if (!paged || !mounted) return;
-    const { book, places } = paged;
-    const { layout, pages, rows } = book;
-    const was = this.shown?.layout;
-    let section = 0;
-    let nth = -1;
-    // A view that is not shown yet has no lines to make pages of, and still has a first page.
-    const sheets = layout.sheets.length
-      ? layout.sheets
-      : [blank(layout.sheetOf())];
-    const all = sheets.map((sheet, index) => {
-      const frame = Math.min(sheet.first, Math.max(0, sheet.last));
-      const own = rows.sections[pages[frame]?.start.block ?? -1] ?? section;
-      nth = own === section ? nth + 1 : 0;
-      section = own;
-      const notes = pages
-        .slice(sheet.first, sheet.last + 1)
-        .flatMap((page) => page.notes)
-        .flatMap(({ id, height: tall }) => {
-          const key = rows.notes.get(id);
-          const citing = rows.order[rows.citing(id) ?? -1];
-          return key
-            ? [{ height: tall, id: key, originBlockKey: citing ?? key }]
-            : [];
-        });
-      const old = was?.pages[index];
-      const last = this.#made[index];
-      const { sheet: paper, y, height } = sheet;
-      // Other settings make other options, and so does a header that wants more room.
-      const now = [book.options, paper, y, height, section, nth];
-      this.#made[index] = now;
-      return old && sameItems(last, now) && sameJson(old.footnotes, notes)
-        ? old
-        : pageOf(settings, sheet, index, section, nth, notes);
-    });
-    const isSame = was && sameItems(was.pages, all);
-    if (!isSame) {
-      this.#numbers = computeDisplayPageNumbers(all, settings.page);
-      const ordinals = new Map<string, number>();
-      for (const { footnotes = [] } of all) {
-        for (const [i, { id }] of footnotes.entries()) {
-          if (!ordinals.has(id)) ordinals.set(id, i + 1);
-        }
-      }
-      this.#ordinals = ordinals;
-    }
-    const introspector = this.#introspect(paged, all);
-    this.shown = {
-      introspector,
-      layout: isSame
-        ? was
-        : Object.freeze({
-            pageCount: all.length,
-            pageGap: settings.gap,
-            pageOfPoint: introspector.pageOfPoint,
-            pages: Object.freeze(all),
-            rectOf: introspector.rectOf,
-            settings: settings.page,
-            get zoom() {
-              return places.zoom;
-            },
-          }),
-    };
-    const { editor, host } = mounted;
-    setPagedFootnoteOrdinals(host, this.#ordinals);
-    if (shelfOf(editor).get('desks')[0] === this) this.#publish(editor);
-  }
-  #introspect(
-    { book, places }: Paged,
-    pages: readonly PageLayoutPage[]
-  ): Shown['introspector'] {
-    const { rows } = book;
-    const numbers = this.#numbers;
-    const numberOf = (index: number) => numbers[index] ?? null;
-    return Object.freeze({
-      getDisplayPageNumber: numberOf,
-      getPageOfBlock: (key: string) => {
-        const own = key as NodeKey;
-        const at =
-          rows.at(own) ??
-          (book.state ? rows.at(book.pathOf(book.state, own)[0]) : undefined);
-        if (at === undefined) return null;
-        const [pageIndex, endPageIndex] = places.pagesOfBlock(rows.order[at]);
-        const page = pages[pageIndex];
-        return {
-          pageIndex,
-          endPageIndex,
-          displayPageNumber: numberOf(pageIndex),
-          endDisplayPageNumber: numberOf(endPageIndex),
-          sectionIndex: page?.sectionIndex ?? 0,
-          sectionPageIndex: page?.sectionPageIndex ?? 0,
-        };
-      },
-      pageCount: pages.length,
-      pageOfPoint: (at: Point) => (rows.around(at) ? places.pageAt(at) : null),
-      rectOf: (index: number) => {
-        const { left, top, width, height } = pages[index] ?? {};
-        return left === undefined ? null : { left, top, width, height };
-      },
-    });
   }
   /** Tells what lies outside of all views and shows page numbers of its own. */
   #publish(editor: Editor) {

@@ -70,9 +70,8 @@ export class Layout {
   readonly tops: Float64Array;
   readonly ends: Float64Array;
   readonly sheets: readonly PlacedSheet[];
-  /** The sheet and the column of each page. A sheet that no page has is blank. */
+  /** The sheet of each page. A sheet that no page has is blank. */
   readonly #numbers: number[] = [];
-  readonly #columns: number[] = [];
   readonly pages: readonly Page[];
   readonly #rows: Laid;
   readonly options: LayoutOptions;
@@ -92,9 +91,135 @@ export class Layout {
       options.facing !== undefined || columns.some(({ count: n }) => n > 1);
     this.isEven =
       !this.isBeside && columns.every(({ left, right }) => !left && !right);
-    this.#number();
-    this.#measure();
-    [this.sheets, this.spots] = this.#lay();
+    const numbers = this.#numbers;
+    const cols: number[] = [];
+    for (const [i, { start, section }] of pages.entries()) {
+      const isSame = !!i && pages[i - 1].section === section;
+      const isBreak =
+        !start.unit &&
+        !start.part &&
+        start.block < count &&
+        rows.block(start.block).breakBefore === true;
+      const column = isSame && !isBreak ? cols[i - 1] + 1 : 0;
+      const isNext = column > 0 && column < this.sheetOf(section).columns;
+      const number = i ? numbers[i - 1] + (isNext ? 0 : 1) : 0;
+      const side = i && !isSame ? options.side(section) : -1;
+      numbers.push(side < 0 || number % 2 === side ? number : number + 1);
+      cols.push(isNext ? column : 0);
+    }
+    const { flow, heads, talls } = this;
+    /** The last page with text, and the end of that text. */
+    let end = 0;
+    let isFirst = true;
+    /** The end of the sheet before. */
+    let foot = 0;
+    for (const [f, page] of pages.entries()) {
+      const { start, used, section } = page;
+      const block = this.isText(f) ? rows.block(start.block) : undefined;
+      heads.push(block ? headOf(block, start) : 0);
+      const sheet = this.sheetOf(section);
+      const { margin } = sheet;
+      const free = this.roomOf(section) - heads[f] - used;
+      const noted = this.noted(f);
+      // A page grows when one thing on it is taller.
+      talls.push(heads[f] + used + (free < noted - 1 ? noted : free));
+      flow.push(
+        f
+          ? foot +
+              options.gap +
+              // A blank sheet can lie between the two.
+              (numbers[f] - numbers[f - 1] > 1
+                ? sheet.height + options.gap
+                : 0) +
+              margin.top
+          : 0
+      );
+      foot = flow[f] + talls[f] + margin.bottom;
+      if (!block) {
+        this.spaces.push(0);
+        continue;
+      }
+      // Margin above the unit that a page starts with vanishes there.
+      const lost =
+        start.unit && !start.part
+          ? block.units[start.unit].top - block.units[start.unit - 1].bottom
+          : 0;
+      let y = flow[f] + heads[f];
+      this.spaces.push(isFirst ? 0 : y - end - lost);
+      isFirst = false;
+      let next = f + 1;
+      while (next < pages.length && !this.isText(next)) next += 1;
+      const until = pages[next]?.start ?? {
+        block: count,
+        unit: 0,
+        part: undefined,
+      };
+      for (
+        let i = start.block;
+        i < until.block || (i === until.block && (until.unit || until.part));
+        i += 1
+      ) {
+        const b = rows.block(i);
+        const isRest = i === start.block && (start.unit > 0 || !!start.part);
+        if (!isRest) {
+          if (i !== start.block || !i) y += b.before;
+          this.homes[i] = f;
+          this.tops[i] = y;
+        }
+        if (i === until.block) break;
+        y += b.height - (isRest ? skippedOf(b, start) : 0);
+        this.lasts[i] = f;
+        this.ends[i] = y;
+      }
+      end = this.endOf(f);
+    }
+    const { facing, gap, lead } = options;
+    const base = this.sheetOf();
+    /** The left edge of the pages on the right. */
+    const rightEdge = lead ? 0 : base.width + (facing ?? 0);
+    const spots: Spot[] = [];
+    const sheets: Array<{
+      -readonly [K in keyof PlacedSheet]: PlacedSheet[K];
+    }> = [];
+    /** Top of the sheets beside each other, and their height. */
+    let top = 0;
+    let tall = 0;
+    for (const [i, { section }] of pages.entries()) {
+      const sheet = this.sheetOf(section);
+      const { margin, width } = sheet;
+      const middle = (base.width - width) / 2;
+      const number = numbers[i];
+      for (let n = sheets.length; n <= number; n += 1) {
+        const isRight = (n + lead) % 2 > 0;
+        if (n && !(facing !== undefined && isRight)) {
+          top += tall + gap;
+          tall = 0;
+        }
+        const height = n < number ? sheet.height : 0;
+        tall = Math.max(tall, height);
+        // Sheets beside each other meet at the fold. Below each other they have one middle line.
+        const x =
+          facing === undefined
+            ? middle
+            : isRight
+              ? rightEdge
+              : rightEdge - facing - width;
+        sheets.push({ sheet, x, y: top, width, height, first: i, last: i - 1 });
+      }
+      const own = sheets[number];
+      own.last = i;
+      own.height = Math.max(own.height, talls[i] + margin.top + margin.bottom);
+      tall = Math.max(tall, own.height);
+      if (!this.isBeside) continue;
+      const y = top + margin.top - base.margin.top;
+      spots.push({
+        x: own.x - middle + cols[i] * this.column(section).pitch,
+        y: y - flow[i],
+        top: y,
+      });
+    }
+    this.sheets = sheets;
+    this.spots = spots;
   }
   sheetOf(section = 0): Sheet {
     return this.options.sheet(section);
@@ -146,147 +271,6 @@ export class Layout {
   /** Top of the text of a page as it is drawn, from that of the first one. */
   topOf(frame: number) {
     return this.spots[frame]?.top ?? this.flow[frame] ?? 0;
-  }
-  #number() {
-    const { pages } = this;
-    const [rows, numbers, columns] = [this.#rows, this.#numbers, this.#columns];
-    for (const [i, { start, section }] of pages.entries()) {
-      const isSame = !!i && pages[i - 1].section === section;
-      const isBreak =
-        !start.unit &&
-        !start.part &&
-        start.block < rows.count &&
-        rows.block(start.block).breakBefore === true;
-      const column = isSame && !isBreak ? columns[i - 1] + 1 : 0;
-      const isNext = column > 0 && column < this.sheetOf(section).columns;
-      const number = i ? numbers[i - 1] + (isNext ? 0 : 1) : 0;
-      const side = i && !isSame ? this.options.side(section) : -1;
-      numbers.push(side < 0 || number % 2 === side ? number : number + 1);
-      columns.push(isNext ? column : 0);
-    }
-  }
-  #measure() {
-    const { pages, options, flow, heads, talls } = this;
-    const rows = this.#rows;
-    /** The last page with text, and the end of that text. */
-    let end = 0;
-    let isFirst = true;
-    /** The end of the sheet before. */
-    let foot = 0;
-    for (const [f, page] of pages.entries()) {
-      const { start, used, section } = page;
-      const isText = this.isText(f);
-      const block = isText ? rows.block(start.block) : undefined;
-      heads.push(block ? headOf(block, start) : 0);
-      const sheet = this.sheetOf(section);
-      const { margin } = sheet;
-      const free = this.roomOf(section) - heads[f] - used;
-      const noted = this.noted(f);
-      // A page grows when one thing on it is taller.
-      talls.push(heads[f] + used + (free < noted - 1 ? noted : free));
-      flow.push(
-        f
-          ? foot +
-              options.gap +
-              // A blank sheet can lie between the two.
-              (this.#numbers[f] - this.#numbers[f - 1] > 1
-                ? sheet.height + options.gap
-                : 0) +
-              margin.top
-          : 0
-      );
-      foot = flow[f] + talls[f] + margin.bottom;
-      if (!block) {
-        this.spaces.push(0);
-        continue;
-      }
-      // Margin above the unit that a page starts with vanishes there.
-      const lost =
-        start.unit && !start.part
-          ? block.units[start.unit].top - block.units[start.unit - 1].bottom
-          : 0;
-      let y = flow[f] + heads[f];
-      this.spaces.push(isFirst ? 0 : y - end - lost);
-      isFirst = false;
-      let next = f + 1;
-      while (next < pages.length && !this.isText(next)) next += 1;
-      const until = pages[next]?.start ?? {
-        block: rows.count,
-        unit: 0,
-        part: undefined,
-      };
-      for (
-        let i = start.block;
-        i < until.block || (i === until.block && (until.unit || until.part));
-        i += 1
-      ) {
-        const b = rows.block(i);
-        const isRest = i === start.block && (start.unit > 0 || !!start.part);
-        if (!isRest) {
-          if (i !== start.block || !i) y += b.before;
-          this.homes[i] = f;
-          this.tops[i] = y;
-        }
-        if (i === until.block) break;
-        y += b.height - (isRest ? skippedOf(b, start) : 0);
-        this.lasts[i] = f;
-        this.ends[i] = y;
-      }
-      end = this.endOf(f);
-    }
-  }
-  /** Puts sheets below or beside each other, from the top left of the first one, and the text of pages on them. */
-  #lay(): readonly [readonly PlacedSheet[], readonly Spot[]] {
-    const { isBeside } = this;
-    const { facing, gap, lead } = this.options;
-    const base = this.sheetOf();
-    /** The left edge of the pages on the right. */
-    const right = lead ? 0 : base.width + (facing ?? 0);
-    const spots: Spot[] = [];
-    const sheets: Array<{
-      -readonly [K in keyof PlacedSheet]: PlacedSheet[K];
-    }> = [];
-    /** Top of the sheets beside each other, and their height. */
-    let top = 0;
-    let tall = 0;
-    for (const [i, { section }] of this.pages.entries()) {
-      const sheet = this.sheetOf(section);
-      const { margin, width } = sheet;
-      const middle = (base.width - width) / 2;
-      const number = this.#numbers[i];
-      for (let n = sheets.length; n <= number; n += 1) {
-        const isRight = (n + lead) % 2 > 0;
-        if (n && !(facing !== undefined && isRight)) {
-          top += tall + gap;
-          tall = 0;
-        }
-        const height = n < number ? sheet.height : 0;
-        tall = Math.max(tall, height);
-        // Sheets beside each other meet at the fold. Below each other they have one middle line.
-        const x =
-          facing === undefined
-            ? middle
-            : isRight
-              ? right
-              : right - facing - width;
-        sheets.push({ sheet, x, y: top, width, height, first: i, last: i - 1 });
-      }
-      const own = sheets[number];
-      own.last = i;
-      own.height = Math.max(
-        own.height,
-        this.talls[i] + margin.top + margin.bottom
-      );
-      tall = Math.max(tall, own.height);
-      if (!isBeside) continue;
-      const y = top + margin.top - base.margin.top;
-      spots.push({
-        x: own.x - middle + this.#columns[i] * this.column(section).pitch,
-        y: y - this.flow[i],
-        top: y,
-      });
-    }
-    return [sheets, spots];
   }
   sheetNo(frame: number) {
     return this.#numbers[frame] ?? 0;

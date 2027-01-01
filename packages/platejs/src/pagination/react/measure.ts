@@ -65,7 +65,7 @@ export const rowAround = (host: HTMLElement, inner: Element) => {
   while (el && el.parentElement !== host) el = el.parentElement;
   return el as HTMLElement | null;
 };
-const px = (value: string) => Number.parseFloat(value) || 0;
+export const px = (value: string) => Number.parseFloat(value) || 0;
 /** The margin of an element, joined with those of the ones that it starts or ends with. */
 export const marginOf = (el: Element, side: 'Top' | 'Bottom') => {
   let margin: number | undefined;
@@ -414,13 +414,13 @@ export class Ruler {
         tr.querySelector<HTMLElement>('[data-page-row]')?.dataset.pageSpace ?? 0
       );
       if (tr.querySelector('[data-page-space]:not([data-page-row])')) {
-        const cells = [...tr.cells].map((cell) => ({
-          drawn: this.#content(cell).height,
-          extra: this.#sum(cell, true),
-        }));
+        const cells = [...tr.cells].map((cell) => [
+          this.#content(cell).height,
+          this.#sum(cell, true),
+        ]);
         extra +=
-          Math.max(...cells.map((c) => c.drawn)) -
-          Math.max(...cells.map((c) => c.drawn - c.extra));
+          Math.max(...cells.map(([d]) => d)) -
+          Math.max(...cells.map(([d, e]) => d - e));
       }
       const height = box.bottom - last - extra;
       last = box.bottom;
@@ -467,9 +467,7 @@ export class Ruler {
       } else if (!last || top >= last.top) lines.push({ top, bottom });
     }
     const el = elementAround(this.#range(inside, from, to)?.startContainer);
-    const each = Number.parseFloat(
-      (el && getComputedStyle(el).lineHeight) ?? ''
-    );
+    const each = px((el && getComputedStyle(el).lineHeight) ?? '');
     const letters = Math.min(...lines.map(({ top, bottom }) => bottom - top));
     const lead = each ? (each - letters) / 2 : 0;
     /** The edge between two lines, from the one that nothing makes taller than a line of letters. */
@@ -606,9 +604,8 @@ export class Ruler {
     };
     for (const [i, { tr, bottom, height }] of this.#rows(table).entries()) {
       const cells = [...tr.cells].flatMap((td) => {
-        const key = this.#isOwn(td)
-          ? this.#mounted.closest(td)?.[0]
-          : undefined;
+        const own = this.#mounted.closest(td);
+        const key = own?.[1] === td ? own[0] : undefined;
         const node = key && doc.node(key);
         return node
           ? [

@@ -1,8 +1,20 @@
 'use client';
 
 import { cn } from 'cn';
-import { getPluginStore, hasEdits, isCollapsed, selectionOf } from 'platejs';
-import { focusEditor, isComposingKeyEvent } from 'platejs/dom';
+import {
+  getPluginStore,
+  hasEdits,
+  insertText,
+  isCollapsed,
+  selectionOf,
+  split,
+} from 'platejs';
+import {
+  createShiftEnterReplayGuard,
+  focusEditor,
+  isComposingKeyEvent,
+  mountedOf,
+} from 'platejs/dom';
 import {
   PROMPT_EDITOR_RECEIVE_TAG,
   PromptEditorPlugin,
@@ -11,6 +23,7 @@ import {
   promptEditorSetMessage,
   promptEditorSubmit,
 } from 'platejs/labs/prompt-editor';
+import { isLiveMarkdownInlineCode } from 'platejs/markdown';
 import { PlateView, EditorRoot } from 'platejs/react';
 import * as React from 'react';
 // oxlint-disable-next-line react-doctor/no-flush-sync -- Enter presses Send in the same keydown, so a form that reads its own state must have rendered the text first.
@@ -83,6 +96,8 @@ export function PromptEditor(props: PromptEditorProps) {
   const autoFocusOnMount = React.useRef(Boolean(autoFocus && !disabled));
   const [dragOver, setDragOver] = React.useState(false);
   const rawPasteUntilRef = React.useRef(0);
+  const [shiftEnterGuard] = React.useState(createShiftEnterReplayGuard);
+  const shiftEnterVersionRef = React.useRef<number | null>(null);
   const onPasteRef = React.useRef(onPaste);
   const onFilesRef = React.useRef(onFiles);
   React.useLayoutEffect(() => {
@@ -204,21 +219,61 @@ export function PromptEditor(props: PromptEditorProps) {
       }
 
       const files = Array.from(event.clipboardData?.files ?? []);
-      if (files.length === 0) return;
+      if (files.length > 0) {
+        const alreadyHandled = event.defaultPrevented;
+        event.preventDefault();
+        if (!disabled && !alreadyHandled) {
+          event.stopImmediatePropagation();
+          onFilesRef.current?.(files);
+        }
+        return;
+      }
 
-      const alreadyHandled = event.defaultPrevented;
-      event.preventDefault();
-      if (!disabled && !alreadyHandled) {
-        event.stopImmediatePropagation();
-        onFilesRef.current?.(files);
+      if (!disabled && !editor.readOnly) {
+        mountedOf(editor)?.view.flush();
+        const plain = event.clipboardData?.getData('text/plain') ?? '';
+        if (plain && !plain.includes('`') && isLiveMarkdownInlineCode(editor)) {
+          const singleLine = plain.replace(/\r\n?|\n/g, ' ');
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          editor.update((tx) => {
+            insertText(tx, singleLine);
+          });
+        }
       }
     };
 
+    const handleNativeKeyDown = (event: KeyboardEvent) => {
+      if (disabled || editor.readOnly || isComposingKeyEvent(event, editor)) {
+        return;
+      }
+      if (event.key === 'Enter' && event.shiftKey) {
+        shiftEnterVersionRef.current = editor.state.version;
+      }
+      if (shiftEnterGuard.onKeyDown(event)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (editor.state.version === shiftEnterVersionRef.current) {
+          editor.update((tx) => {
+            split(tx);
+          });
+        }
+      }
+    };
+
+    const handleNativeBlur = () => {
+      shiftEnterGuard.reset();
+    };
+
     editableHost.addEventListener('paste', handleNativePaste, true);
+    editableHost.addEventListener('keydown', handleNativeKeyDown, true);
+    editableHost.addEventListener('blur', handleNativeBlur);
     return () => {
       editableHost.removeEventListener('paste', handleNativePaste, true);
+      editableHost.removeEventListener('keydown', handleNativeKeyDown, true);
+      editableHost.removeEventListener('blur', handleNativeBlur);
     };
-  }, [disabled, editableHost, rawPasteShortcut]);
+  }, [disabled, editableHost, editor, rawPasteShortcut, shiftEnterGuard]);
 
   const showDragOver = dragOver && Boolean(onFiles) && !disabled;
 
@@ -284,7 +339,12 @@ export function PromptEditor(props: PromptEditorProps) {
             }
           }}
           onKeyDown={(event) => {
-            const isComposing = isComposingKeyEvent(event);
+            const isComposing = isComposingKeyEvent(event, editor);
+            if (isComposing && event.key === 'Escape') {
+              event.stopPropagation();
+              event.nativeEvent.stopPropagation();
+              return;
+            }
             const menuOpen = isPromptMenuShowing(editor);
 
             if (!disabled && !isComposing && typeof event.key === 'string') {

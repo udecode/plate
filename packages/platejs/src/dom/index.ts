@@ -27,6 +27,7 @@ export {
 export {
   ariaKeyShortcuts,
   combosOf,
+  createShiftEnterReplayGuard,
   type HotkeyOptions,
   type HotkeyPlatform,
   isComposingKeyEvent,

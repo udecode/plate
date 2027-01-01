@@ -290,6 +290,7 @@ export function MentionElement(
 
   const [previewOpen, setPreviewOpen] = React.useState(false);
   const [chipEl, setChipEl] = React.useState<HTMLElement | null>(null);
+  const [pillEl, setPillEl] = React.useState<HTMLElement | null>(null);
   const [asyncResult, setAsyncResult] = React.useState<{
     key: string;
     state: AsyncPreviewState;
@@ -428,17 +429,9 @@ export function MentionElement(
       ref={hasPreview ? setChipEl : undefined}
       element={element}
       as="span"
-      className={cn(
-        'inline-block indent-0 rounded-md bg-muted px-1.5 py-0.5 align-baseline font-medium text-sm in-data-[editor-focused=true]:data-[editor-selection-mode~=text]:ring-2 in-data-[editor-focused=true]:data-[editor-selection-mode~=text]:ring-ring',
-        hasPreview && 'cursor-pointer hover:bg-muted/80',
-        inlineSuggestionVariants(),
-        leaf.bold === true && 'font-bold',
-        leaf.italic === true && 'italic',
-        hasUnderline && hasStrikethrough
-          ? '[text-decoration-line:underline_line-through]'
-          : cn(hasUnderline && 'underline', hasStrikethrough && 'line-through'),
-        className
-      )}
+      // Chromium paints the caret before a wrapped chip on the chip's line; an
+      // empty inline-block anchor keeps it beside preceding text while unselected.
+      className="before:inline-block before:content-[''] in-data-[editor-selection-mode]:before:content-none in-data-[selected=true]:before:content-none data-[editor-selection-mode]:before:content-none data-[selected=true]:before:content-none"
       contentEditable={false}
       data-editor-value={label}
       data-state={hasPreview ? (previewOpen ? 'open' : 'closed') : undefined}
@@ -484,37 +477,57 @@ export function MentionElement(
           : undefined
       }
     >
-      {mounted && usesAppleDOMHotkeys() ? (
-        // Mac OS IME https://github.com/ianstormtaylor/slate/issues/3490
-        <>
-          {props.children}
-          {iconNode}
-          {prefix}
-          {label}
-        </>
-      ) : (
-        // Others like Android https://github.com/ianstormtaylor/slate/pull/5360
-        <>
-          {iconNode}
-          {prefix}
-          {label}
-          {props.children}
-        </>
-      )}
+      <span
+        ref={hasPreview ? setPillEl : undefined}
+        className={cn(
+          'inline-block indent-0 rounded-md bg-muted px-1.5 py-0.5 align-baseline font-medium text-sm in-data-[editor-focused=true]:data-[editor-selection-mode~=text]:ring-2 in-data-[editor-focused=true]:data-[editor-selection-mode~=text]:ring-ring',
+          hasPreview && 'cursor-pointer hover:bg-muted/80',
+          inlineSuggestionVariants(),
+          leaf.bold === true && 'font-bold',
+          leaf.italic === true && 'italic',
+          hasUnderline && hasStrikethrough
+            ? '[text-decoration-line:underline_line-through]'
+            : cn(
+                hasUnderline && 'underline',
+                hasStrikethrough && 'line-through'
+              ),
+          className
+        )}
+      >
+        {mounted && usesAppleDOMHotkeys() ? (
+          // Mac OS IME https://github.com/ianstormtaylor/slate/issues/3490
+          <>
+            {props.children}
+            {iconNode}
+            {prefix}
+            {label}
+          </>
+        ) : (
+          // Others like Android https://github.com/ianstormtaylor/slate/pull/5360
+          <>
+            {iconNode}
+            {prefix}
+            {label}
+            {props.children}
+          </>
+        )}
+      </span>
     </EditorElement>
   );
 
   if (!hasPreview) return chip;
 
+  const previewAnchor = pillEl ?? chipEl;
+
   return (
     <>
       {chip}
-      {previewOpen && chipEl ? (
+      {previewOpen && previewAnchor ? (
         <FloatingPopover
           open={previewOpen}
           onOpenChange={handlePreviewOpenChange}
         >
-          <FloatingPopoverAnchor element={chipEl} />
+          <FloatingPopoverAnchor element={previewAnchor} />
           <FloatingPopoverContent
             align="start"
             className="w-72 p-3 text-sm"

@@ -262,6 +262,39 @@ export function isLiveMarkdownCodeContext(editor: Editor, at?: Point): boolean {
   );
 }
 
+/** Returns true when the current text selection lies strictly inside one inline code span. */
+export function isLiveMarkdownInlineCode(editor: Editor): boolean {
+  const range = rangeOf(selectionOf(editor));
+  if (!range) return false;
+  const fromPoint =
+    range.anchor.pos <= range.focus.pos ? range.anchor : range.focus;
+  const toPoint =
+    range.anchor.pos <= range.focus.pos ? range.focus : range.anchor;
+  if (fromPoint.root !== toPoint.root) return false;
+  const { blocks, doc } = readLive(editor, fromPoint.root);
+  const index = blockIndexAt(blocks, fromPoint.pos);
+  if (index < 0 || index !== blockIndexAt(blocks, toPoint.pos)) {
+    return false;
+  }
+  const block: LiveBlock | undefined = doc.blocks[index];
+  const liveBlock = blocks[index];
+  if (!block || !liveBlock) return false;
+  const selFrom = positionOf(editor.state, liveBlock, fromPoint);
+  const selTo = positionOf(editor.state, liveBlock, toPoint);
+  const row = block.rows.find(({ from, to }) => selFrom >= from && selTo <= to);
+  if (!row || row.kind === 'code-block' || row.kind === 'code-fence') {
+    return false;
+  }
+  return block.texts.some((text) =>
+    text.spans.some(
+      (s) =>
+        s.kind === 'code' &&
+        text.at + s.open <= selFrom &&
+        selTo <= text.at + s.close
+    )
+  );
+}
+
 const EXPLICIT =
   /*#__PURE__*/
   new WeakSet<Editor>();

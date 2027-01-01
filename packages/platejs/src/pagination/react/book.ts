@@ -76,7 +76,7 @@ export class Book {
       pages,
       {
         count: order.length,
-        sections: Math.max(0, ...rows.sections.slice(-1)) + 1,
+        sections: (rows.sections.at(-1) ?? 0) + 1,
         block: rows.block,
         isHeld: (i) => rows.held.has(order[i]),
       },

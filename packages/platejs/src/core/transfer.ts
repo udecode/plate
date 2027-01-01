@@ -109,7 +109,7 @@ const takesUrl = (type: string, url: string): boolean => {
   if (safeUrl(url) === null) return isImage(type) && IMAGE.test(url);
   return (
     isImage(type) ||
-    !/^[\0- ]*b[\0- ]*l[\0- ]*o[\0- ]*b[\0- ]*:/i.test(url) ||
+    !/^blob:/i.test(url.replace(/[\0- ]+/g, '')) ||
     /^blob:(?:sha256:)?[0-9a-f]{64}$/.test(url.trim())
   );
 };

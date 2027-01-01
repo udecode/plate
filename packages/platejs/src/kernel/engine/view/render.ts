@@ -239,21 +239,6 @@ export class Renderer {
     return [...folds.values()];
   }
   /**
-   * Which rows on the page come out for which blocks: one for each place where the document on the page and the new one
-   * differ, and for each row that is drawn again.
-   */
-  #runs(before: Doc, doc: Doc, again: ReadonlySet<Row>) {
-    const moved = doc.splices(before, this.viewport.root);
-    const runs = [...moved];
-    for (const { index } of again) {
-      const [, end = 0, , to = 0] =
-        moved.findLast(([from]) => from <= index) ?? [];
-      const now = index + to - end;
-      if (index >= end) runs.push([index, index + 1, now, now + 1]);
-    }
-    return runs.sort(([a], [b]) => a - b);
-  }
-  /**
    * Writes what changed in one text into the row that shows it, and returns by how much it grew. The row has to be drawn
    * when anything else in it changed, or looks different now.
    */
@@ -351,15 +336,27 @@ export class Renderer {
     const again = new Set(
       [...this.#broken].filter((row) => !row.up && row !== island)
     );
-    const moved =
-      isStale ||
-      !prior.length ||
-      !spans.length ||
-      hooks.viewport ||
-      island ||
-      this.#isBroken
-        ? undefined
-        : this.#runs(before, doc, again);
+    let moved: Array<readonly [number, number, number, number]> | undefined;
+    if (
+      !(
+        isStale ||
+        !prior.length ||
+        !spans.length ||
+        hooks.viewport ||
+        island ||
+        this.#isBroken
+      )
+    ) {
+      const splices = doc.splices(before, root);
+      moved = [...splices];
+      for (const { index } of again) {
+        const [, end = 0, , to = 0] =
+          splices.findLast(([from]) => from <= index) ?? [];
+        const now = index + to - end;
+        if (index >= end) moved.push([index, index + 1, now, now + 1]);
+      }
+      moved.sort(([a], [b]) => a - b);
+    }
     /** The rows that can go. */
     const old = moved
       ? moved.flatMap(([from, to]) => prior.slice(from, to))
@@ -466,7 +463,71 @@ export class Renderer {
         )
       );
     }
-    this.#arrange(pass, drawn, island, runs);
+    // Put the rows in order, with block widgets between them.
+    const { host } = this;
+    const place = (at: Cursor, node: Node) => {
+      const row = shownBy(node)?.row;
+      const widgets = (isBehind: boolean) => {
+        for (const key of this.#beside(row, isBehind)) {
+          const id = `widget:${key}`;
+          const item = !pass.old.has(id) && this.slots.get(id);
+          pass.slots = required(row).slots;
+          if (item) put(at, item.slot.host);
+          else pass.widget(at, key, true);
+        }
+      };
+      widgets(false);
+      // Never reinsert the composing row, even when the previous window moves past it.
+      if (row && row === island && node.parentNode === host) finish(at, node);
+      put(at, node);
+      widgets(true);
+    };
+    if (hooks.viewport) {
+      const at = cursor(host);
+      viewport.layout(drawn.flat(), (node) => place(at, node));
+      finish(at);
+    } else {
+      let last = 0;
+      let isShifted = false;
+      const rows = runs
+        .flatMap(({ from, to }, i) => {
+          const now = drawn[i] ?? [];
+          const keptRows = prior.slice(last, from);
+          last = to;
+          isShifted ||= now.length !== to - from;
+          return keptRows.concat(now);
+        })
+        .concat(prior.slice(last));
+      viewport.rows = rows;
+      viewport.counts = { visible: rows.length, overscan: 0, pinned: 0 };
+      /** The last node of a row on the page, or the first one. */
+      const edge = (row: Row | undefined, isBehind: boolean) =>
+        this.#beside(row, isBehind).reduce<ChildNode | null | undefined>(
+          (el) => (isBehind ? el?.nextSibling : el?.previousSibling),
+          row?.host
+        ) ?? undefined;
+      const cursors = runs.map(({ start }, i) => {
+        const now = drawn[i] ?? [];
+        const end = start + now.length;
+        const at = cursor(
+          host,
+          undefined,
+          edge(rows[start - 1], true),
+          edge(rows[end], false)
+        );
+        for (const row of now) place(at, row.host);
+        for (let j = start; j < (isShifted && !i ? rows.length : end); j += 1) {
+          required(rows[j]).index = j;
+        }
+        return [at, rows[end]] as const;
+      });
+      // A row can go to a later place, so what is left goes last. The widgets of the next row are on the page only now.
+      for (const [at, nextRow] of cursors) {
+        at.stop = edge(nextRow, false);
+        resume(at);
+        finish(at);
+      }
+    }
     // The rows around these left the window.
     for (const row of pass.kept.values()) retire(row);
     for (const [id, item] of pass.old) {
@@ -490,79 +551,6 @@ export class Renderer {
     return (row?.parts ?? NONE).flatMap((d) =>
       d.kind === 'widget' && d.block && !!d.at === isBehind ? d.key : []
     );
-  }
-  /** Puts the rows in order, with block widgets between them. */
-  #arrange(
-    pass: Pass,
-    drawn: readonly Row[][],
-    island: Row | undefined,
-    runs: readonly Run[]
-  ) {
-    const { host, viewport } = this;
-    const { rows: prior } = viewport;
-    const place = (at: Cursor, node: Node) => {
-      const row = shownBy(node)?.row;
-      const widgets = (isBehind: boolean) => {
-        for (const key of this.#beside(row, isBehind)) {
-          const id = `widget:${key}`;
-          const item = !pass.old.has(id) && this.slots.get(id);
-          pass.slots = required(row).slots;
-          if (item) put(at, item.slot.host);
-          else pass.widget(at, key, true);
-        }
-      };
-      widgets(false);
-      // Never reinsert the composing row, even when the previous window moves past it.
-      if (row && row === island && node.parentNode === host) finish(at, node);
-      put(at, node);
-      widgets(true);
-    };
-    if (this.hooks.viewport) {
-      const at = cursor(host);
-      viewport.layout(drawn.flat(), (node) => place(at, node));
-      finish(at);
-      return;
-    }
-    let last = 0;
-    let isShifted = false;
-    const rows = runs
-      .flatMap(({ from, to }, i) => {
-        const now = drawn[i] ?? [];
-        const kept = prior.slice(last, from);
-        last = to;
-        isShifted ||= now.length !== to - from;
-        return kept.concat(now);
-      })
-      .concat(prior.slice(last));
-    viewport.rows = rows;
-    viewport.counts = { visible: rows.length, overscan: 0, pinned: 0 };
-    /** The last node of a row on the page, or the first one. */
-    const edge = (row: Row | undefined, isBehind: boolean) =>
-      this.#beside(row, isBehind).reduce<ChildNode | null | undefined>(
-        (el) => (isBehind ? el?.nextSibling : el?.previousSibling),
-        row?.host
-      ) ?? undefined;
-    const cursors = runs.map(({ start }, i) => {
-      const now = drawn[i] ?? [];
-      const end = start + now.length;
-      const at = cursor(
-        host,
-        undefined,
-        edge(rows[start - 1], true),
-        edge(rows[end], false)
-      );
-      for (const row of now) place(at, row.host);
-      for (let j = start; j < (isShifted && !i ? rows.length : end); j += 1) {
-        required(rows[j]).index = j;
-      }
-      return [at, rows[end]] as const;
-    });
-    // A row can go to a later place, so what is left goes last. The widgets of the next row are on the page only now.
-    for (const [at, next] of cursors) {
-      at.stop = edge(next, false);
-      resume(at);
-      finish(at);
-    }
   }
   expandAtomic(selection: Span): Span {
     let { anchor, focus } = ordered(selection);

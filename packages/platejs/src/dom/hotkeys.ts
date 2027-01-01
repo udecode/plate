@@ -1,4 +1,6 @@
+import type { Editor } from '../core/editor';
 import { normalizeShortcutCombo } from '../core/keymap';
+import { hostOf } from '../core/reader';
 
 /** What a key press has to have to be matched, so that a test or another framework can make one. */
 export interface KeyPress {
@@ -17,7 +19,6 @@ export type HotkeyPlatform = 'apple' | 'standard';
 export interface HotkeyOptions {
   readonly platform?: HotkeyPlatform;
 }
-
 /** Whether `mod` is the Command key, as on a Mac, an iPhone or an iPad. */
 export const usesAppleDOMHotkeys = ({
   navigator,
@@ -87,8 +88,75 @@ export function ariaKeyShortcuts(
   );
   return all.length ? [...new Set(all)].join(' ') : undefined;
 }
-/** Whether an input method has the key. A shortcut must leave such a key alone. */
+type ComposingKey = Readonly<{
+  isComposing?: boolean;
+  keyCode?: number;
+  key?: string;
+}>;
+type ComposingKeyLike = ComposingKey & Readonly<{ nativeEvent?: ComposingKey }>;
+export const isImeKey = (e?: ComposingKey): boolean =>
+  !!e && (!!e.isComposing || e.keyCode === 229 || e.key === 'Process');
+/** Whether an input method has the key, or a mounted view of `editor` is composing. */
 export const isComposingKeyEvent = (
-  event: Readonly<{ isComposing?: boolean; keyCode?: number; key?: string }>
-): boolean =>
-  !!event.isComposing || event.keyCode === 229 || event.key === 'Process';
+  event: ComposingKeyLike,
+  editor?: Editor | null
+): boolean => {
+  if (isImeKey(event) || isImeKey(event.nativeEvent)) return true;
+  if (editor) {
+    for (const { view } of hostOf(editor).mounted) {
+      if (view.composing) return true;
+    }
+  }
+  return false;
+};
+
+type ShiftEnterKeyLike = KeyPress &
+  Readonly<{ nativeEvent?: Event; target?: EventTarget | null }>;
+/** Tracks a recent `Shift+Enter` keydown so composers keep newlines across iPadOS Safari replays. */
+export function createShiftEnterReplayGuard({
+  windowMs = 250,
+}: Readonly<{ windowMs?: number }> = {}): Readonly<{
+  onKeyDown: (event: ShiftEnterKeyLike) => boolean;
+  reset: () => void;
+}> {
+  let shiftEnterAt: number | null = null;
+  const now = () =>
+    typeof performance !== 'undefined' ? performance.now() : Date.now();
+  return {
+    onKeyDown(event) {
+      const { altKey, ctrlKey, key, metaKey, shiftKey } = event;
+      if (!key || /^(Alt|Control|Meta|Shift)$/.test(key)) return false;
+      if (key === 'Enter' && !metaKey && !ctrlKey && !altKey) {
+        if (shiftKey) {
+          shiftEnterAt = now();
+          return false;
+        }
+        if (shiftEnterAt !== null) {
+          const elapsed = now() - shiftEnterAt;
+          shiftEnterAt = null;
+          const target = event.target as
+            | { defaultView?: Window | null; ownerDocument?: Document | null }
+            | null
+            | undefined;
+          const win = (target?.ownerDocument?.defaultView ??
+            target?.defaultView ??
+            globalThis) as typeof globalThis;
+          const platform = win.navigator?.platform ?? '';
+          const isTouchApple =
+            /iphone|ipad|ipod/i.test(platform) ||
+            (/mac/i.test(platform) && (win.navigator?.maxTouchPoints ?? 0) > 1);
+          return (
+            (typeof win.KeyboardEvent === 'function' &&
+              !((event.nativeEvent ?? event) instanceof win.KeyboardEvent)) ||
+            (elapsed <= windowMs && isTouchApple)
+          );
+        }
+      }
+      shiftEnterAt = null;
+      return false;
+    },
+    reset: () => {
+      shiftEnterAt = null;
+    },
+  };
+}

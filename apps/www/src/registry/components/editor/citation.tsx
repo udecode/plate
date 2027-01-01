@@ -40,6 +40,7 @@ import {
 import {
   focusEditor,
   getEditableElement,
+  isComposingKeyEvent,
   isEditorFocused,
   scrollEditorIntoView,
   viewFacet,
@@ -1330,6 +1331,7 @@ function SidenoteInlineEditor({
 }) {
   const modelEditor = useEditor();
   const containerRef = React.useRef<HTMLDivElement | null>(null);
+  const onExitEvent = React.useEffectEvent(onExit);
 
   React.useEffect(() => {
     const el = containerRef.current;
@@ -1337,24 +1339,24 @@ function SidenoteInlineEditor({
     if (!el) return undefined;
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (
-        event.key !== 'Escape' ||
-        event.defaultPrevented ||
-        event.isComposing
-      ) {
+      if (event.key !== 'Escape' || event.defaultPrevented) {
+        return;
+      }
+      if (isComposingKeyEvent(event, modelEditor)) {
+        event.stopPropagation();
         return;
       }
       // native-override: Escape exits margin sidenote editing back to the cited prose
       event.preventDefault();
       event.stopPropagation();
-      onExit();
+      onExitEvent();
     };
 
     el.addEventListener('keydown', handleKeyDown);
     return () => {
       el.removeEventListener('keydown', handleKeyDown);
     };
-  }, [onExit]);
+  }, [modelEditor]);
 
   return (
     <div

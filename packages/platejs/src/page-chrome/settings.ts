@@ -7,16 +7,12 @@ import type {
 
 /** Canonical Plate element type (`sectionBreak`) dividing document pagination sections. */
 export const PAGE_CHROME_SECTION_BREAK_TYPE = 'sectionBreak' as const;
-
 /** Canonical Plate element type (`inlineCaption`) for auto-numbered figure, table, equation, and listing captions. */
 export const PAGE_CHROME_INLINE_CAPTION_TYPE = 'inlineCaption' as const;
-
 /** Canonical Plate element type (`crossRef`) for live bookmark and caption cross-references. */
 export const PAGE_CHROME_CROSS_REF_TYPE = 'crossRef' as const;
-
 /** Canonical Plate element type (`tableOfCaptions`) for generated lists of figures or tables. */
 export const PAGE_CHROME_TABLE_OF_CAPTIONS_TYPE = 'tableOfCaptions' as const;
-
 /** Supported editor content-width presets in pageless view (`narrow`, `medium`, `wide`, `full`). */
 export const PAGELESS_WIDTH_PRESETS = [
   'narrow',
@@ -24,20 +20,12 @@ export const PAGELESS_WIDTH_PRESETS = [
   'wide',
   'full',
 ] as const;
-
 /** Union of supported pageless viewport width presets. */
 export type PagelessWidthPreset = (typeof PAGELESS_WIDTH_PRESETS)[number];
-
 /** Pixel widths mapped to each `PagelessWidthPreset` (`null` for `full`). */
 export const PAGELESS_WIDTH_PX: Readonly<
   Record<PagelessWidthPreset, number | null>
-> = Object.freeze({
-  full: null,
-  medium: 768,
-  narrow: 640,
-  wide: 960,
-});
-
+> = Object.freeze({ full: null, medium: 768, narrow: 640, wide: 960 });
 /** Supported auto-numbered caption categories (`figure`, `table`, `equation`, `listing`). */
 export const INLINE_CAPTION_KINDS = [
   'figure',
@@ -45,10 +33,8 @@ export const INLINE_CAPTION_KINDS = [
   'equation',
   'listing',
 ] as const;
-
 /** Union of supported auto-numbered inline caption categories. */
 export type InlineCaptionKind = (typeof INLINE_CAPTION_KINDS)[number];
-
 /** Human-readable singular prefix labels mapped to each `InlineCaptionKind`. */
 export const INLINE_CAPTION_LABELS: Readonly<
   Record<InlineCaptionKind, string>
@@ -58,7 +44,6 @@ export const INLINE_CAPTION_LABELS: Readonly<
   listing: 'Listing',
   table: 'Table',
 });
-
 /** Supported display formats for `crossRef` nodes (`label-and-number`, `full`, `page-number`, `text`). */
 export const CROSS_REF_FORMATS = [
   'label-and-number',
@@ -66,25 +51,19 @@ export const CROSS_REF_FORMATS = [
   'page-number',
   'text',
 ] as const;
-
 /** Union of supported cross-reference rendering formats. */
 export type CrossRefFormat = (typeof CROSS_REF_FORMATS)[number];
-
 /** Legal line-numbering restart modes (`continuous`, `newPage`, `newSection`). */
 export const LINE_NUMBER_RESTART_MODES = [
   'continuous',
   'newPage',
   'newSection',
 ] as const;
-
 /** Union of supported legal line-numbering restart modes. */
 export type LineNumberRestartMode = (typeof LINE_NUMBER_RESTART_MODES)[number];
-
 const WATERMARK_LAYOUTS = ['diagonal', 'tiled', 'banner'] as const;
-
 /** Supported page watermark layout modes. */
 export type WatermarkLayout = (typeof WATERMARK_LAYOUTS)[number];
-
 /** Legal line-numbering configuration (enabled flag, restart mode, start number, and step). */
 export type PageLineNumbersConfig = Readonly<{
   enabled: boolean;
@@ -92,7 +71,6 @@ export type PageLineNumbersConfig = Readonly<{
   start: number;
   step: number;
 }>;
-
 /** Page watermark configuration (text, layout, angle, color, opacity, and font size). */
 export type PageWatermarkConfig = Readonly<{
   angleDeg: number;
@@ -103,20 +81,15 @@ export type PageWatermarkConfig = Readonly<{
   opacity: number;
   text: string;
 }>;
-
 /** Document cover banner image configuration with validated URL, alt text, and vertical focal point. */
 export type PageCoverConfig = Readonly<{
   alt?: string;
   focalY?: number;
   url: string;
 }>;
-
 /** Per-section page geometry, orientation, columns, headers/footers, and line-numbering settings. */
 export type PageChromeSectionSettings = PageSectionSettings &
-  Readonly<{
-    lineNumbers?: PageLineNumbersConfig;
-  }>;
-
+  Readonly<{ lineNumbers?: PageLineNumbersConfig }>;
 /** Top-level page chrome configuration combining cover, watermark, line numbers, and pageless width. */
 export type PageChromeConfig = Readonly<{
   cover?: PageCoverConfig | null;
@@ -124,7 +97,6 @@ export type PageChromeConfig = Readonly<{
   pagelessWidth?: PagelessWidthPreset;
   watermark?: PageWatermarkConfig;
 }>;
-
 /** Minimal Plate AST node shape accepted by page-chrome indexing and print compilers. */
 export type PageChromeNodeLike = Readonly<{
   [key: string]: unknown;
@@ -132,7 +104,6 @@ export type PageChromeNodeLike = Readonly<{
   text?: string;
   type?: string;
 }>;
-
 /** Minimal rooted document shape accepted by page-chrome settings readers. */
 export type PageChromeDocumentLike = Readonly<{
   children?: readonly PageChromeNodeLike[];
@@ -140,7 +111,6 @@ export type PageChromeDocumentLike = Readonly<{
   records?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
   roots?: Readonly<Record<string, readonly PageChromeNodeLike[]>>;
 }>;
-
 /** Indexed caption entry recording sequential number, bookmark slug, label, and block index. */
 export type IndexedCaptionEntry = Readonly<{
   blockIndex: number;
@@ -153,7 +123,6 @@ export type IndexedCaptionEntry = Readonly<{
   sectionIndex: number;
   seqCategory: string;
 }>;
-
 /** Indexed named bookmark target usable by cross-references and TOC/caption tables. */
 export type IndexedBookmarkEntry = Readonly<{
   blockIndex: number;
@@ -165,7 +134,6 @@ export type IndexedBookmarkEntry = Readonly<{
   sectionIndex: number;
   text: string;
 }>;
-
 /** Resolved or unresolved cross-reference occurrence with formatted display text. */
 export type IndexedCrossRefEntry = Readonly<{
   displayText: string;
@@ -173,7 +141,6 @@ export type IndexedCrossRefEntry = Readonly<{
   resolved: boolean;
   targetId: string;
 }>;
-
 /** Compiled list-of-captions entry collecting matching `IndexedCaptionEntry` rows for one block. */
 export type IndexedTableOfCaptions = Readonly<{
   blockIndex: number;
@@ -181,7 +148,6 @@ export type IndexedTableOfCaptions = Readonly<{
   entries: readonly IndexedCaptionEntry[];
   title: string;
 }>;
-
 /** Complete document index of bookmarks, numbered captions, cross-references, and caption tables. */
 export type PageChromeDocumentIndex = Readonly<{
   bookmarks: readonly IndexedBookmarkEntry[];
@@ -192,42 +158,26 @@ export type PageChromeDocumentIndex = Readonly<{
   crossRefs: readonly IndexedCrossRefEntry[];
   tablesOfCaptions: readonly IndexedTableOfCaptions[];
 }>;
-
 /** Options for compiling browser `@media print` `@page` rules from live page settings and story roots. */
 export type PageChromeBrowserPrintCssOptions = Readonly<{
   pageSettings?: PageSettings | null;
   roots?: Readonly<Record<string, readonly PageChromeNodeLike[]>>;
 }>;
-
 const BOOKMARK_SLUG_RE = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
-
 const AUTO_BOOKMARK_RE = /^bookmark_\d+$/i;
-
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
-
 const RASTER_DATA_URL_RE =
   /^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i;
-
 export const MAX_TREE_NODES = 25_000;
-
 const MAX_WATERMARK_TEXT_CHARS = 200;
-
 /** Control characters that XML has no place for. */
 const ILLEGAL_RE = /[^\P{Cc}\t\n\r\u0080-\u009F]/gu;
-
 /** Fallback display text (`[Unresolved reference]`) rendered when a cross-reference target is missing. */
 export const UNRESOLVED_CROSS_REF_LABEL = '[Unresolved reference]' as const;
-
 /** Frozen default disabled legal line-numbering configuration. */
 export const DEFAULT_LINE_NUMBERS_CONFIG: PageLineNumbersConfig = Object.freeze(
-  {
-    enabled: false,
-    restart: 'newPage',
-    start: 1,
-    step: 1,
-  }
+  { enabled: false, restart: 'newPage', start: 1, step: 1 }
 );
-
 /** Frozen default disabled diagonal watermark configuration. */
 export const DEFAULT_WATERMARK_CONFIG: PageWatermarkConfig = Object.freeze({
   angleDeg: -38,
@@ -238,35 +188,24 @@ export const DEFAULT_WATERMARK_CONFIG: PageWatermarkConfig = Object.freeze({
   opacity: 0.14,
   text: 'CONFIDENTIAL',
 });
-
 const clampFinite = (
   value: unknown,
   min: number,
   max: number,
   fallback: number
-): number =>
+) =>
   typeof value === 'number' && Number.isFinite(value)
     ? Math.min(max, Math.max(min, value))
     : fallback;
-
-const clampInt = (
-  value: unknown,
-  min: number,
-  max: number,
-  fallback: number
-): number => Math.round(clampFinite(value, min, max, fallback));
-
-// Validators and normalizers
-
+const clampInt = (value: unknown, min: number, max: number, fallback: number) =>
+  Math.round(clampFinite(value, min, max, fallback));
 const isOneOf = <T>(all: readonly T[], value: unknown): value is T =>
   all.some((each) => each === value);
-
 /** Type guard validating safe OOXML/HTML bookmark slug syntax. */
 export const isValidBookmarkSlug = (value: unknown): value is string =>
   typeof value === 'string' &&
   BOOKMARK_SLUG_RE.test(value) &&
   !AUTO_BOOKMARK_RE.test(value);
-
 /** Normalizes arbitrary text into a valid bookmark slug, returning `null` if empty. */
 export function normalizeBookmarkSlug(value: string): string | null {
   const cleaned = value
@@ -276,16 +215,13 @@ export function normalizeBookmarkSlug(value: string): string | null {
     .slice(0, 40);
   return isValidBookmarkSlug(cleaned) ? cleaned : null;
 }
-
 /** Type guard checking whether an unknown value is a supported `InlineCaptionKind`. */
 export const isInlineCaptionKind = (
   value: unknown
 ): value is InlineCaptionKind => isOneOf(INLINE_CAPTION_KINDS, value);
-
 /** Type guard checking whether an unknown value is a supported `CrossRefFormat`. */
 export const isCrossRefFormat = (value: unknown): value is CrossRefFormat =>
   isOneOf(CROSS_REF_FORMATS, value);
-
 /** Validates a cover image URL against safe scheme allowlists before rendering or export. */
 export function isSafeCoverImageUrl(
   url: unknown,
@@ -293,15 +229,15 @@ export function isSafeCoverImageUrl(
 ): url is string {
   if (typeof url !== 'string') return false;
   const trimmed = url.trim();
-  if (trimmed.length === 0 || trimmed.length > 4_000_000) return false;
   return (
-    RASTER_DATA_URL_RE.test(trimmed) ||
-    (allowHttps &&
-      URL.canParse(trimmed) &&
-      new URL(trimmed).protocol === 'https:')
+    trimmed.length > 0 &&
+    trimmed.length <= 4_000_000 &&
+    (RASTER_DATA_URL_RE.test(trimmed) ||
+      (allowHttps &&
+        URL.canParse(trimmed) &&
+        new URL(trimmed).protocol === 'https:'))
   );
 }
-
 /** Sanitizes and bounds raw line-numbering config input into a valid `PageLineNumbersConfig`. */
 export function normalizeLineNumbersConfig(
   input: unknown
@@ -316,7 +252,6 @@ export function normalizeLineNumbersConfig(
     step: clampInt(input.step, 1, 100, 1),
   };
 }
-
 /** Sanitizes and bounds raw watermark config input into a valid `PageWatermarkConfig`. */
 export function normalizeWatermarkConfig(input: unknown): PageWatermarkConfig {
   if (!isRecord(input)) return DEFAULT_WATERMARK_CONFIG;
@@ -344,44 +279,39 @@ export function normalizeWatermarkConfig(input: unknown): PageWatermarkConfig {
     text: rawText || DEFAULT_WATERMARK_CONFIG.text,
   };
 }
-
+const SEQ_ALIASES: Readonly<Record<string, InlineCaptionKind>> = {
+  code: 'listing',
+  eq: 'equation',
+  equation: 'equation',
+  fig: 'figure',
+  figure: 'figure',
+  listing: 'listing',
+  table: 'table',
+  tbl: 'table',
+};
 /** Maps an `InlineCaptionKind` to its Word `SEQ` field sequence identifier. */
-export function getCaptionSeqCategory(kind: InlineCaptionKind): string {
-  return INLINE_CAPTION_LABELS[kind];
-}
-
+export const getCaptionSeqCategory = (kind: InlineCaptionKind): string =>
+  INLINE_CAPTION_LABELS[kind];
 /** Parses a Word `SEQ` sequence category label back into an `InlineCaptionKind`. */
-export function parseCaptionSeqCategory(raw: string): InlineCaptionKind | null {
-  const normalized = raw.trim().toLowerCase();
-  if (normalized === 'figure' || normalized === 'fig') return 'figure';
-  if (normalized === 'table' || normalized === 'tbl') return 'table';
-  if (normalized === 'equation' || normalized === 'eq') return 'equation';
-  if (normalized === 'listing' || normalized === 'code') return 'listing';
-  return null;
-}
-
+export const parseCaptionSeqCategory = (
+  raw: string
+): InlineCaptionKind | null => SEQ_ALIASES[raw.trim().toLowerCase()] ?? null;
 /** Builds a native Word `SEQ <Category> \* ARABIC` field instruction for an inline caption. */
-export function buildCaptionSeqInstruction(kind: InlineCaptionKind): string {
-  return `SEQ ${getCaptionSeqCategory(kind)} \\* ARABIC`;
-}
-
+export const buildCaptionSeqInstruction = (kind: InlineCaptionKind): string =>
+  `SEQ ${getCaptionSeqCategory(kind)} \\* ARABIC`;
 /** Parses a Word `SEQ` field instruction string back into its `InlineCaptionKind`. */
-export function parseCaptionSeqInstruction(
+export const parseCaptionSeqInstruction = (
   instruction: string
-): InlineCaptionKind | null {
+): InlineCaptionKind | null => {
   const match = /^\s*SEQ\s+"?([A-Za-z]+)"?(?:\s|$)/i.exec(instruction);
   return match?.[1] ? parseCaptionSeqCategory(match[1]) : null;
-}
-
+};
 /** Builds a native Word `REF` or `PAGEREF` field instruction for a bookmark cross-reference. */
-export function buildCrossRefInstruction(
+export const buildCrossRefInstruction = (
   targetId: string,
   format: CrossRefFormat
-): string {
-  const slug = isValidBookmarkSlug(targetId) ? targetId : 'ref_target';
-  return `${format === 'page-number' ? 'PAGEREF' : 'REF'} ${slug} \\h`;
-}
-
+): string =>
+  `${format === 'page-number' ? 'PAGEREF' : 'REF'} ${isValidBookmarkSlug(targetId) ? targetId : 'ref_target'} \\h`;
 /** Parses a Word `REF` or `PAGEREF` field instruction into its target bookmark slug and `CrossRefFormat`. */
 export function parseCrossRefInstruction(
   instruction: string

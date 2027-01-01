@@ -25,8 +25,8 @@ const EDGE_LABEL = {
   start: { cn: '返回前面的演示', en: 'Previous demos' },
 } as const;
 
-/** Width in px of the `w-8` edge control on an overflowing strip. */
-const EDGE_WIDTH = 32;
+/** Width in px of the `w-10` edge control on an overflowing strip. */
+const EDGE_WIDTH = 40;
 
 function DockButton({
   active,
@@ -48,7 +48,7 @@ function DockButton({
       aria-selected={active}
       className={cn(
         'group/dock relative flex min-h-11 w-14 shrink-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-[10px] px-1 pt-1.5 pb-2.5 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none max-sm:first:snap-start max-sm:last:snap-end md:w-[4.125rem] md:pt-2 lg:w-[4.75rem] lg:px-1.5',
-        pro ? 'max-sm:w-[calc(17.5%-0.45rem)]' : 'max-sm:w-[calc(20%-0.5rem)]',
+        pro ? 'max-sm:w-[calc(19%-0.45rem)]' : 'max-sm:w-[calc(20%-0.5rem)]',
         active
           ? 'bg-muted text-foreground'
           : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground active:bg-muted'
@@ -103,8 +103,10 @@ function DockEdge({
     <button
       aria-label={EDGE_LABEL[side][locale]}
       className={cn(
-        'absolute inset-y-0 z-10 flex w-8 cursor-pointer items-center justify-center from-background from-80% to-transparent text-muted-foreground transition-colors duration-150 hover:text-foreground active:text-foreground motion-reduce:transition-none',
-        side === 'end' ? 'right-0 bg-linear-to-l' : 'left-0 bg-linear-to-r',
+        'absolute inset-y-0 z-10 flex w-10 cursor-pointer items-center justify-center from-background from-80% to-transparent text-muted-foreground transition-colors duration-150 hover:text-foreground active:text-foreground motion-reduce:transition-none',
+        side === 'end'
+          ? 'right-0 justify-end bg-linear-to-l pe-2'
+          : 'left-0 justify-start bg-linear-to-r ps-2',
         className
       )}
       data-slot={`home-dock-${side}`}

@@ -243,62 +243,59 @@ export class Rows {
     }));
     return { ...NOTHING, height: lines * LINE, units };
   }
-  /** The height of a note, and where pages can cut it. */
-  #noteOf(key: NodeKey) {
-    const { height, units } =
-      this.known.get(key) ?? this.#guess(required(this.values.get(key)));
-    return {
-      height,
-      cuts: units.flatMap((unit, i) =>
-        i && !unit.cells && mayCut(unit) ? [unit.top] : []
-      ),
-    };
-  }
   readonly block = (i: number): Block => {
     const made = this.#blocks[i];
     if (made) return made;
     const key = this.order[i];
     const at = this.sections[i] ?? 0;
     const section = this.#options.flows[at] ?? at;
-    const block = {
-      ...(this.held.has(key) ? NOTHING : this.#ruled(i, section)),
-      section,
-    };
+    let block: Block;
+    if (this.held.has(key)) block = { ...NOTHING, section };
+    else {
+      const value = required(this.values.get(key));
+      const known = this.known.get(key);
+      const { height, before, units } =
+        value.type === 'page_break' ? NOTHING : (known ?? this.#guess(value));
+      const rule = this.#ruleOf(value);
+      const prior = this.priorTo(i);
+      const isAfterBreak =
+        prior >= 0 &&
+        this.#ruleOf(required(this.values.get(this.order[prior]))).isLast;
+      const notes = (known?.cites ?? []).flatMap(({ id, unit }) => {
+        const holder = this.notes.get(id);
+        if (!holder || this.citing(id) !== i) return [];
+        const note =
+          this.known.get(holder) ??
+          this.#guess(required(this.values.get(holder)));
+        return [
+          {
+            id,
+            unit,
+            height: note.height,
+            cuts: note.units.flatMap((u, k) =>
+              k && !u.cells && mayCut(u) ? [u.top] : []
+            ),
+          },
+        ];
+      });
+      block = {
+        height,
+        before,
+        units:
+          rule.isWhole && height <= this.#room(section)
+            ? []
+            : rule.isLoose
+              ? units.map((unit) => ({ ...unit, line: 0, lines: 0 }))
+              : units,
+        keepWithNext: rule.keepWithNext,
+        breakBefore: isAfterBreak || rule.before,
+        notes,
+        section,
+      };
+    }
     this.#blocks[i] = block;
     return block;
   };
-  /** A row in the text, with what its properties and those of the row before say. */
-  #ruled(i: number, section: number): Block {
-    const key = this.order[i];
-    const value = required(this.values.get(key));
-    const known = this.known.get(key);
-    const { height, before, units } =
-      value.type === 'page_break' ? NOTHING : (known ?? this.#guess(value));
-    const rule = this.#ruleOf(value);
-    const prior = this.priorTo(i);
-    const isAfterBreak =
-      prior >= 0 &&
-      this.#ruleOf(required(this.values.get(this.order[prior]))).isLast;
-    const notes = (known?.cites ?? []).flatMap(({ id, unit }) => {
-      const holder = this.notes.get(id);
-      return holder && this.citing(id) === i
-        ? [{ id, unit, ...this.#noteOf(holder) }]
-        : [];
-    });
-    return {
-      height,
-      before,
-      units:
-        rule.isWhole && height <= this.#room(section)
-          ? []
-          : rule.isLoose
-            ? units.map((unit) => ({ ...unit, line: 0, lines: 0 }))
-            : units,
-      keepWithNext: rule.keepWithNext,
-      breakBefore: isAfterBreak || rule.before,
-      notes,
-    };
-  }
   /** Follows an edit, whatever made it. Returns the rows that read another way. */
   follow(state: EditorState): readonly NodeKey[] {
     const { doc } = state;
@@ -340,14 +337,12 @@ export class Rows {
     if (!state || at.root !== this.#root) return undefined;
     return this.order[blockAt(state.doc, at) ?? -1];
   }
-  #startOf(i: number) {
-    const { doc } = required(this.#state);
-    return doc.point([i], 0, this.#root)?.pos ?? doc.size(this.#root);
-  }
   /** The blocks from one row up to another. What is inside of them stays unread. */
   #inside(from: number, to: number) {
-    const [start, end] = [this.#startOf(from), this.#startOf(to)];
     const { doc } = required(this.#state);
+    const at = (i: number) =>
+      doc.point([i], 0, this.#root)?.pos ?? doc.size(this.#root);
+    const [start, end] = [at(from), at(to)];
     return end > start ? doc.blocks(span(start, end, this.#root)) : [];
   }
   /** Lists the rows between those that stay on both ends. */

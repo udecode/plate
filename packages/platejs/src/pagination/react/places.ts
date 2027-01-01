@@ -42,7 +42,12 @@ export class Places {
     return this.#book.ruler.scale;
   }
   /** A box on the desk as it lies on the screen. */
-  onScreen({ left, top, width, height }: PageRect) {
+  onScreen({
+    left = 0,
+    top = 0,
+    width = 0,
+    height = 0,
+  }: Partial<PageRect> = {}) {
     const { zoom } = this;
     const { layout, mounted, ruler } = this.#book;
     const { margin } = layout.sheetOf();
@@ -69,7 +74,7 @@ export class Places {
     if (!pages.length) return null;
     const { zoom } = this;
     const { left } = ruler;
-    const { top } = this.onScreen({ left: 0, top: 0, width: 0, height: 0 });
+    const { top } = this.onScreen();
     const height = (y - top) / zoom;
     const [low, high] = layout.sheetsIn(height, height);
     // The space between two sheets belongs to the nearer one.

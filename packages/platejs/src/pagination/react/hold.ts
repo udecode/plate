@@ -2,7 +2,7 @@
 // drawn again until the method is done, so a shorter first part would pull the first words of the next page up beside it.
 import type { MountedHost } from '../../core/mounted';
 import { elementAround, ends, required } from '../../dom/layout';
-import { letterAt } from './measure';
+import { letterAt, px } from './measure';
 
 interface Run {
   readonly el: HTMLElement;
@@ -112,12 +112,12 @@ export function holdRuns(
           now = startOf(el, block);
         }
         if (Math.abs(now.y - y) > 0.01) {
-          el.style.top = `${Number.parseFloat(el.style.top) - now.y + y}px`;
+          el.style.top = `${px(el.style.top) - now.y + y}px`;
         }
       }
       const more = block.offsetHeight - height;
       if (more) {
-        block.style.paddingBottom = `${Math.max(0, Number.parseFloat(getComputedStyle(block).paddingBottom) - more)}px`;
+        block.style.paddingBottom = `${Math.max(0, px(getComputedStyle(block).paddingBottom) - more)}px`;
       }
     },
     { signal }

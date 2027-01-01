@@ -488,7 +488,26 @@ export class View implements MountedView {
         this.#ime = undefined;
         const { folds } = this.renderer;
         this.#fill(this.state, pins, keys);
-        this.#repairPaint(folds);
+        // WebKit retains stale selection paint when folds inside the range open during a drag.
+        if (folds.length && this.range && active(this.host)) {
+          const { anchor, focus } = ordered(this.range);
+          const hasOpened = folds.some(
+            (d) =>
+              !d.atomic &&
+              anchor.pos < d.range.anchor.pos &&
+              d.range.focus.pos < focus.pos &&
+              !this.renderer.folds.some((f) => f.key === d.key)
+          );
+          const end = hasOpened && this.renderer.toDOM(focus)?.[0];
+          const container = end && end.parentNode;
+          if (container && end.nodeType === 3) {
+            writeSelection(this.host, null);
+            const next = end.nextSibling;
+            (end as Text).remove();
+            // oxlint-disable-next-line unicorn/prefer-modern-dom-apis -- a null sibling puts it last, where there is nothing to call `before` on
+            container.insertBefore(end, next);
+          }
+        }
         if (!this.range && active(this.host)) {
           const native = this.#intended ? null : ends(this.host);
           const [a, b] = native?.map((end) => this.at(...end)) ?? [];
@@ -505,7 +524,19 @@ export class View implements MountedView {
           !this.isSet &&
           !this.readOnly
         ) {
-          this.#catchText();
+          const native = selection(this.host);
+          this.#ime = this.doc.createElement('span');
+          this.#ime.style.cssText =
+            'position:absolute;width:0;height:0;overflow:hidden';
+          this.host.append(this.#ime);
+          if (
+            native &&
+            (!native.anchorNode ||
+              native.isCollapsed ||
+              this.host.contains(native.anchorNode))
+          ) {
+            writeSelection(this.host, [this.#ime, 0]);
+          }
         } else this.write();
         this.#show();
       });
@@ -579,27 +610,6 @@ export class View implements MountedView {
     if (this.#reread(blocks) || this.#drawing) this.decorate();
     else this.#show();
   }
-  /** WebKit retains stale selection paint when folds inside the range open during a drag. */
-  #repairPaint(before: Renderer['folds']) {
-    const { range } = this;
-    if (!before.length || !range || !active(this.host)) return;
-    const { anchor, focus } = ordered(range);
-    const hasOpened = before.some(
-      (d) =>
-        !d.atomic &&
-        anchor.pos < d.range.anchor.pos &&
-        d.range.focus.pos < focus.pos &&
-        !this.renderer.folds.some((f) => f.key === d.key)
-    );
-    const end = hasOpened && this.renderer.toDOM(focus)?.[0];
-    const container = end && end.parentNode;
-    if (!container || end.nodeType !== 3) return;
-    writeSelection(this.host, null);
-    const next = end.nextSibling;
-    (end as Text).remove();
-    // oxlint-disable-next-line unicorn/prefer-modern-dom-apis -- a null sibling puts it last, where there is nothing to call `before` on
-    container.insertBefore(end, next);
-  }
   /** The document changed while the page waited for an input method. */
   get isBehind() {
     return this.state.version !== this.session.state.version;
@@ -616,21 +626,6 @@ export class View implements MountedView {
   /** Makes an edit where the selection is, as input does. */
   enter(intent: InputIntent) {
     return this.change((tx) => this.put(tx, intent));
-  }
-  #catchText() {
-    const native = selection(this.host);
-    this.#ime = this.doc.createElement('span');
-    this.#ime.style.cssText =
-      'position:absolute;width:0;height:0;overflow:hidden';
-    this.host.append(this.#ime);
-    if (
-      native &&
-      (!native.anchorNode ||
-        native.isCollapsed ||
-        this.host.contains(native.anchorNode))
-    ) {
-      writeSelection(this.host, [this.#ime, 0]);
-    }
   }
   get rows() {
     return this.viewport.counts;

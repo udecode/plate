@@ -1,6 +1,7 @@
 export { getMarkdownFrontmatter } from './frontmatter';
 export {
   isLiveMarkdownCodeContext,
+  isLiveMarkdownInlineCode,
   liveMarkdownGetMode,
   type LiveMarkdownMode,
   type LiveMarkdownOptions,

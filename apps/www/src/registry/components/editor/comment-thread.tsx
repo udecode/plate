@@ -337,6 +337,24 @@ function AttachmentChip({
   );
 }
 
+type ComposingTextareaKey = Readonly<{
+  isComposing?: boolean;
+  key?: string;
+  keyCode?: number;
+}>;
+
+const isComposingTextareaKey = (
+  event: ComposingTextareaKey & Readonly<{ nativeEvent?: ComposingTextareaKey }>
+): boolean =>
+  Boolean(
+    event.isComposing ||
+    event.nativeEvent?.isComposing ||
+    event.keyCode === 229 ||
+    event.nativeEvent?.keyCode === 229 ||
+    event.key === 'Process' ||
+    event.nativeEvent?.key === 'Process'
+  );
+
 function EditComposer({
   initial,
   onCancel,
@@ -348,6 +366,7 @@ function EditComposer({
 }) {
   const [value, setValue] = React.useState(initial);
   const ref = React.useRef<HTMLTextAreaElement>(null);
+  const composingRef = React.useRef(false);
 
   React.useEffect(() => {
     const textarea = ref.current;
@@ -371,9 +390,24 @@ function EditComposer({
         aria-label="Edit message"
         className="block [field-sizing:content] max-h-32 min-h-9 w-full resize-none bg-transparent px-2.5 py-2 text-base outline-none sm:text-sm"
         value={value}
+        onBlur={() => {
+          composingRef.current = false;
+        }}
         onChange={(event) => setValue(event.target.value)}
+        onCompositionEnd={() => {
+          composingRef.current = false;
+        }}
+        onCompositionStart={() => {
+          composingRef.current = true;
+        }}
         onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return;
+          if (isComposingTextareaKey(event) || composingRef.current) {
+            if (event.key === 'Escape') {
+              event.stopPropagation();
+              event.nativeEvent.stopPropagation();
+            }
+            return;
+          }
           if (event.key === 'Escape') {
             event.preventDefault();
             onCancel();

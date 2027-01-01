@@ -27,7 +27,6 @@ import type {
 import { paginationGetPage, paginationStore } from '../plugin-state';
 import { frames, heads, type Read, show } from './copies';
 import {
-  DESK,
   Desk,
   type DeskSettings,
   firstPage,
@@ -79,8 +78,6 @@ const AskedContext =
   /*#__PURE__*/
   createContext<PaginationContentProps | null>(null);
 
-/** On all that is only drawn. */
-const DRAWN = { [FURNITURE]: '', 'aria-hidden': true } as const;
 const OFF: CSSProperties = { display: 'contents' };
 const TEXT = '[data-editor][data-editor-paged]';
 // Blocks that lie on columns beside each other are drawn part by part, so all that is around their text is not.
@@ -125,10 +122,11 @@ function PaperView({
   const { page } = frame;
   return (
     <div
-      {...DRAWN}
+      aria-hidden
       data-editor-page-margin-bottom={Math.round(belowOf(page))}
       data-editor-page-margin-top={Math.round(page.contentRect.top)}
       data-editor-page-surface="true"
+      data-page-furniture=""
       style={placeOf(page)}
     >
       {renderPage ? (
@@ -237,7 +235,7 @@ function CoverView({
   const { page } = frame;
   return (
     <div
-      {...{ [FURNITURE]: '' }}
+      data-page-furniture=""
       style={{ ...placeOf(page), pointerEvents: 'none' }}
     >
       {renderHeader && (
@@ -374,9 +372,13 @@ function Shown({
     (changed) => editor.subscribe(changed),
     () => ownPage ?? paginationGetPage(editor)
   );
-  const bands = { header: !!renderHeader, footer: !!renderFooter };
   // An app can make the same settings again for each render.
-  const says = JSON.stringify({ page, gap, spread, bands });
+  const says = JSON.stringify({
+    page,
+    gap,
+    spread,
+    bands: { header: !!renderHeader, footer: !!renderFooter },
+  });
   const settings = useMemo((): DeskSettings => JSON.parse(says), [says]);
   const [desk] = useState(() => new Desk(settings));
   useLayoutEffect(() => desk.configure(settings), [desk, settings]);
@@ -387,11 +389,10 @@ function Shown({
   const drawn = useDeskLayout(desk);
   const base = sheetOf(settings.page);
   const { margin } = base;
-  const first = useMemo(
-    () => ({ pages: [firstPage(settings)], settings: settings.page }),
-    [settings]
-  );
-  const layout = drawn ?? first;
+  const layout = drawn ?? {
+    pages: [firstPage(settings)],
+    settings: settings.page,
+  };
   const { pages } = layout;
   const left = Math.min(
     // The place beside the first page is there before a second one is.
@@ -436,7 +437,7 @@ function Shown({
           : { ...OFF, ...style }
       }
     >
-      <div {...{ [DESK]: isOn ? '' : undefined }} style={deskStyle}>
+      <div data-page-desk={isOn ? '' : undefined} style={deskStyle}>
         {isOn && (
           <>
             <style>{`${STYLE}@page{size:${base.width}px ${base.height}px;margin:${margin.top}px ${margin.right}px ${margin.bottom}px ${margin.left}px}`}</style>

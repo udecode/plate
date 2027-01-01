@@ -137,9 +137,10 @@ function frameOf(
     }
     if (!/^t[dh]$/.test(each.localName)) return copy;
     // The column of a cell can decide how it looks.
-    const row = bare(required(each.parentElement));
+    const parent = required(each.parentElement);
+    const row = bare(parent);
     row.style.cssText = 'display:contents';
-    for (const cell of required(each.parentElement).children) {
+    for (const cell of parent.children) {
       if (cell === each) break;
       const other = bare(cell as HTMLElement);
       other.style.cssText = 'display:none';

@@ -37,7 +37,11 @@ import {
   fitCommentBody,
 } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
-import { focusEditor, isComposingKeyEvent } from 'platejs/dom';
+import {
+  createShiftEnterReplayGuard,
+  focusEditor,
+  isComposingKeyEvent,
+} from 'platejs/dom';
 import {
   EditorElement,
   type EditorElementProps,
@@ -467,24 +471,12 @@ export function CommentError({ message }: { message: string }) {
   );
 }
 
-export function CommentComposer(props: {
-  ariaLabel: string;
-  onSubmit: (
-    body: readonly NodeJSON[]
-  ) => Promise<CommentMutationResult<string | undefined>>;
-  placeholder: string;
-  autoFocus?: boolean;
-  className?: string;
-  focusRef?: React.RefObject<(() => void) | null>;
-  initialBody?: readonly NodeJSON[];
-  onAttach?: (files: File[]) => void;
-  onCancel?: () => void;
-  onDraftChange?: (body: readonly NodeJSON[] | null) => void;
-  onInteractionChange?: (blocked: boolean) => void;
-  takeBufferedInput?: () => Readonly<{ submit: boolean; text: string }> | null;
-  /** `card` draws its own floating card; `inline` sits flush inside a host card. */
-  variant?: 'card' | 'inline';
-}) {
+export function CommentComposer(
+  props: Omit<
+    React.ComponentProps<typeof CommentInput>,
+    'showAvatar' | 'skipUnchangedSubmit'
+  >
+) {
   return <CommentInput {...props} showAvatar />;
 }
 
@@ -646,17 +638,16 @@ export function CommentInput({
   const draftChangeRef = React.useRef(onDraftChange);
   const interactionChangeRef = React.useRef(onInteractionChange);
   const formRef = React.useRef<HTMLFormElement>(null);
+  const [shiftEnterGuard] = React.useState(createShiftEnterReplayGuard);
+  const shiftEnterVersionRef = React.useRef<number | null>(null);
   const [focusRestoreTick, setFocusRestoreTick] = React.useState(0);
   const [focused, setFocused] = React.useState(autoFocus);
   const [mentionMenuOpen, setMentionMenuOpen] = React.useState(false);
 
-  React.useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     draftChangeRef.current = onDraftChange;
-  }, [onDraftChange]);
-
-  React.useEffect(() => {
     interactionChangeRef.current = onInteractionChange;
-  }, [onInteractionChange]);
+  }, [onDraftChange, onInteractionChange]);
 
   React.useEffect(() => {
     unmountedRef.current = false;
@@ -822,6 +813,14 @@ export function CommentInput({
     [commentEditor, reportInteraction]
   );
 
+  const guardComposingKey = (event: React.KeyboardEvent) => {
+    if (!isComposingKeyEvent(event, commentEditor)) return false;
+    if (event.key === 'Escape') {
+      event.stopPropagation();
+      event.nativeEvent.stopPropagation();
+    }
+    return true;
+  };
   const showToolbar =
     variant !== 'inline' ||
     focused ||
@@ -862,17 +861,26 @@ export function CommentInput({
         }
       }}
       onKeyDown={(event) => {
+        if (guardComposingKey(event)) return;
+        if (event.key === 'Enter' && event.shiftKey) {
+          shiftEnterVersionRef.current = commentEditor.state.version;
+        }
+        if (shiftEnterGuard.onKeyDown(event)) {
+          event.preventDefault();
+          if (commentEditor.state.version === shiftEnterVersionRef.current) {
+            commentEditor.update((tx) => {
+              tx.run(InsertBreak, { soft: false });
+            });
+          }
+          return;
+        }
         if (event.key === 'Escape' && onCancel && !submitting.current) {
           event.preventDefault();
           event.stopPropagation();
           cancel();
           return;
         }
-        if (
-          event.key === 'Enter' &&
-          !event.shiftKey &&
-          !isComposingKeyEvent(event)
-        ) {
+        if (event.key === 'Enter' && !event.shiftKey) {
           event.preventDefault();
           void submit();
         }
@@ -912,11 +920,13 @@ export function CommentInput({
       tabIndex={-1}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) {
+          shiftEnterGuard.reset();
           setFocused(false);
         }
       }}
       onFocus={() => setFocused(true)}
       onKeyDown={(event) => {
+        if (guardComposingKey(event)) return;
         if (
           event.key !== 'Escape' ||
           event.defaultPrevented ||

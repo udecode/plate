@@ -15,7 +15,7 @@ import { required } from '../../dom/layout';
 import type { Page } from '../compose';
 import { type Book, exact, isLike, posOf, sameItems } from './book';
 import type { Break, Breaks, Cut } from './breaks';
-import { isText, marginOf, NOWHERE, type Offset } from './measure';
+import { isText, marginOf, NOWHERE, type Offset, px } from './measure';
 import { moved, Notes, type RowPart, runOf, type Runs } from './notes';
 
 /** A block that lies on more than one column: the first and the last of them, and columns that a head above it is on. */
@@ -137,62 +137,56 @@ export class Looks {
     // An edit can have taken a block away since somebody made this.
     return this.#drawn.filter(([key]) => state.doc.node(key));
   }
-  /** Rows on the page that something is drawn on: all of them when some lie beside others, and those that a page cuts. */
-  #cutRows(): readonly number[] {
-    const book = this.#book;
-    const { layout, laid, pages, rows } = book;
-    if (!layout.isEven) return [...book.indexes()];
-    const cut: number[] = [];
-    let last = -1;
-    for (let f = 1; f < pages.length; f += 1) {
-      const { block } = pages[f].start;
-      if (block === last || !layout.isText(f)) continue;
-      last = block;
-      const i = laid === rows.order ? block : rows.at(laid[block]);
-      if (book.isHere(i) && !rows.held.has(rows.order[i])) cut.push(i);
-    }
-    for (const key of rows.held) {
-      const i = rows.at(key);
-      if (book.isHere(i)) cut.push(i);
-    }
-    return cut;
-  }
   /** What the rows on the page are drawn with. To ask again before anything changed costs nothing. */
   #of(state: EditorState) {
     const book = this.#book;
     const from = [state.doc, ...this.#sources(), ...book.here.flat()];
     if (!sameItems(from, this.#last.from)) {
+      const { layout, laid, pages, rows } = book;
+      let cut: number[];
+      if (layout.isEven) {
+        cut = [];
+        let last = -1;
+        for (let f = 1; f < pages.length; f += 1) {
+          const { block } = pages[f].start;
+          if (block === last || !layout.isText(f)) continue;
+          last = block;
+          const i = laid === rows.order ? block : rows.at(laid[block]);
+          if (book.isHere(i) && !rows.held.has(rows.order[i])) cut.push(i);
+        }
+        for (const key of rows.held) {
+          const i = rows.at(key);
+          if (book.isHere(i)) cut.push(i);
+        }
+      } else cut = [...book.indexes()];
       this.#last = {
         from,
-        all: this.#cutRows().map((i) => this.#lookOf(state, i)),
+        all: cut.map((i) => {
+          const key = rows.order[i];
+          const was = this.#made.get(key);
+          const value = book.valueOf(state, key);
+          // Pages come after an edit. Until then a row that it left alone stays as it is.
+          if (
+            was &&
+            was.inputs[0] === value &&
+            laid !== rows.order &&
+            was.isNote === rows.held.has(key)
+          ) {
+            return was;
+          }
+          const inputs = value ? this.#inputs(state, i, value) : [];
+          if (inputs.length < 2) {
+            this.#made.delete(key);
+            return NOTHING;
+          }
+          if (was && sameItems(was.inputs, inputs)) return was;
+          const now = { ...this.#look(state, i, required(value)), inputs };
+          this.#made.set(key, now);
+          return now;
+        }),
       };
     }
     return this.#last.all;
-  }
-  /** What a row is drawn with. */
-  #lookOf(state: EditorState, i: number): Look {
-    const { laid, rows } = this.#book;
-    const key = rows.order[i];
-    const was = this.#made.get(key);
-    const value = this.#book.valueOf(state, key);
-    // Pages come after an edit. Until then a row that it left alone stays as it is.
-    if (
-      was &&
-      was.inputs[0] === value &&
-      laid !== rows.order &&
-      was.isNote === rows.held.has(key)
-    ) {
-      return was;
-    }
-    const inputs = value ? this.#inputs(state, i, value) : [];
-    if (inputs.length < 2) {
-      this.#made.delete(key);
-      return NOTHING;
-    }
-    if (was && sameItems(was.inputs, inputs)) return was;
-    const now = { ...this.#look(state, i, required(value)), inputs };
-    this.#made.set(key, now);
-    return now;
   }
   /** All that decides what a row is drawn with. Its value comes first, and alone when the row needs nothing. */
   #inputs(state: EditorState, i: number, value: NodeJSON): unknown[] {
@@ -514,7 +508,15 @@ export class Looks {
           continue;
         }
         if (!isRun) {
-          const raised = this.#raisedOf(row, id);
+          let raised = this.#raised.get(id);
+          if (!raised) {
+            const el = this.#book.elementOf(id);
+            if (!el || el.dataset.pageAt) this.#unread.set(id, row);
+            else {
+              raised = this.#book.ruler.raise(el);
+              this.#raised.set(id, raised);
+            }
+          }
           add(id, raised ? this.#move(page, own, shift, raised) : '', {
             ...(isFirst ? attrs : {}),
             ...side,
@@ -523,47 +525,32 @@ export class Looks {
         isFirst = false;
       }
     }
-    if (shift) this.#padBelow(key, value, shift, add);
+    if (shift) {
+      const { editor } = this.#book.mounted;
+      // A component draws its frame inside of the element that decorations reach, so the space goes to the text itself.
+      if (value.type && facet(editor, componentFacet).has(value.type)) {
+        add(key, `--page-pad:${shift}px`, { 'data-page-inner': '' });
+      } else {
+        const known = this.#pads.get(key);
+        let pad: number;
+        if (known && isLike(known.value, value)) pad = known.own;
+        else {
+          const el = this.#book.elementOf(key);
+          if (el) {
+            pad = Math.max(
+              0,
+              px(getComputedStyle(el).paddingBottom) -
+                Number(el.dataset.pagePad ?? 0)
+            );
+            this.#pads.set(key, { value, own: pad });
+          } else pad = known?.own ?? 0;
+        }
+        add(key, `padding-bottom:${pad + shift}px`, {
+          'data-page-pad': `${shift}`,
+        });
+      }
+    }
     return starts.map(({ start }) => start - pos);
-  }
-  /** Gives a block the space below its text that a boundary took, so that what it is drawn with holds all of it. */
-  #padBelow(key: NodeKey, value: NodeJSON, shift: number, add: Add) {
-    const { editor } = this.#book.mounted;
-    // A component draws its frame inside of the element that decorations reach, so the space goes to the text itself.
-    if (value.type && facet(editor, componentFacet).has(value.type)) {
-      add(key, `--page-pad:${shift}px`, { 'data-page-inner': '' });
-    } else {
-      add(key, `padding-bottom:${this.#padOf(key, value) + shift}px`, {
-        'data-page-pad': `${shift}`,
-      });
-    }
-  }
-  /** Space below a block, without what a boundary adds to it now. */
-  #padOf(key: NodeKey, value: NodeJSON) {
-    const known = this.#pads.get(key);
-    if (known && isLike(known.value, value)) return known.own;
-    const el = this.#book.elementOf(key);
-    if (!el) return known?.own ?? 0;
-    const own = Math.max(
-      0,
-      Number.parseFloat(getComputedStyle(el).paddingBottom) -
-        Number(el.dataset.pagePad ?? 0)
-    );
-    this.#pads.set(key, { value, own });
-    return own;
-  }
-  /** How the style of something in a line moves it. It can be read only before pages move it. */
-  #raisedOf(row: NodeKey, key: NodeKey) {
-    const known = this.#raised.get(key);
-    if (known) return known;
-    const el = this.#book.elementOf(key);
-    if (!el || el.dataset.pageAt) {
-      this.#unread.set(key, row);
-      return undefined;
-    }
-    const raised = this.#book.ruler.raise(el);
-    this.#raised.set(key, raised);
-    return raised;
   }
   /** Reads what was not on the page yet, and finds margins that nobody told of. */
   settle(state: EditorState) {

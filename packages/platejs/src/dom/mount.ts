@@ -23,7 +23,7 @@ import { decorationsOf, drivers } from './decorate';
 import { editParagraphs } from './edit';
 import { hasFocus, type Mounted, mountsOf } from './focus';
 import { createForeignSurfaces } from './foreign';
-import { combosOf, isComposingKeyEvent, usesAppleDOMHotkeys } from './hotkeys';
+import { combosOf, isImeKey, usesAppleDOMHotkeys } from './hotkeys';
 import { transferOf } from './transfer';
 
 export type { Mounted, MountOptions };
@@ -63,7 +63,7 @@ export function mountEditor(
   const isOwn = (event: Event) =>
     !event.defaultPrevented &&
     !view.composing &&
-    !isComposingKeyEvent(event as KeyboardEvent) &&
+    !isImeKey(event as KeyboardEvent) &&
     (event.target as Element).closest(
       '[contenteditable],input,textarea,select'
     ) === host &&
@@ -134,16 +134,17 @@ export function mountEditor(
   const hooks: ViewHooks = {
     spec: (node, key) => {
       const drawn = key && options.spec?.(node, key);
-      if (!drawn) return draw(node);
-      return {
-        ...drawn,
-        attrs: {
-          'data-editor-node': 'element',
-          ...drawn.attrs,
-          // A component gets its element by React, which has no other way to name the node.
-          'data-editor-node-key': key,
-        },
-      };
+      return drawn
+        ? {
+            ...drawn,
+            attrs: {
+              'data-editor-node': 'element',
+              ...drawn.attrs,
+              // A component gets its element by React, which has no other way to name the node.
+              'data-editor-node-key': key,
+            },
+          }
+        : draw(node);
     },
     renew() {
       draw = drawer(editor);
