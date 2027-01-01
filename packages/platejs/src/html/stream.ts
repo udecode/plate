@@ -86,6 +86,8 @@ const paragraph = (children: NodeJSON[]): NodeJSON => ({
 const noop = () => {};
 const integer = (s?: string | null) =>
   s && /^\d{1,7}$/.test(s) ? Number(s) : 0;
+const headingLevel = (value: unknown) =>
+  typeof value === 'number' && value >= 1 && value <= 6 ? Math.floor(value) : 0;
 type List = {
   id: string;
   style?: string;
@@ -934,7 +936,7 @@ export function writeStream(
     });
     const name =
       type === 'heading'
-        ? `h${Number(n.level)}`
+        ? `h${headingLevel(n.level) || 1}`
         : type === 'tableCell' && n.header
           ? 'th'
           : Object.keys(tags).find((k) => tags[k] === type);
@@ -968,13 +970,9 @@ export function writeStream(
       attrs[`${own}language`] = n.language;
       if (body.startsWith('\n')) body = tag('code', {}, body);
     }
-    if (
-      type === 'summary' &&
-      typeof n.level === 'number' &&
-      n.level >= 1 &&
-      n.level <= 6
-    ) {
-      body = tag(`h${n.level}`, {}, body);
+    if (type === 'summary') {
+      const level = headingLevel(n.level);
+      if (level) body = tag(`h${level}`, {}, body);
     }
     if (type === 'tableCell') {
       attrs.colspan = n.colSpan;
