@@ -216,8 +216,11 @@ const PATCH_ORDERED_LINE_RE = /^\s*\d+\.\s+(.*)$/;
 const PATCH_BOLD_RE =
   /\*\*([^\n*][^\n]*?)\*\*|(?<![\p{L}\p{N}])__([^\n_][^\n]*?)__(?![\p{L}\p{N}])/gu;
 
+const decodeSpaceEntity = (raw: string): string =>
+  raw.replaceAll(/&#x20;/gi, ' ');
+
 const unescapePatchText = (raw: string): string =>
-  raw
+  decodeSpaceEntity(raw)
     .replaceAll(/(?<!\\)!?\[((?:\\.|[^\]])*)\]\([^)]*\)/g, '$1')
     .replaceAll(/\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g, '$1');
 
@@ -366,7 +369,7 @@ export const parsePatchPreviewBlocks = (
 
 /** Strips raw Markdown syntax and table-alignment separator dashes from plain excerpts. */
 export const sanitizePlainSnippet = (raw: string): string =>
-  raw
+  decodeSpaceEntity(raw)
     .replaceAll(TABLE_SEPARATOR_ROW_RE, ' ')
     .replaceAll(HORIZONTAL_RULE_LINE_RE, ' ')
     .replaceAll(/```[^\n]*/g, ' ')
@@ -381,6 +384,55 @@ export const sanitizePlainSnippet = (raw: string): string =>
     .replaceAll(TABLE_ALIGNMENT_TOKEN_RE, ' ')
     .replaceAll(/\s+/g, ' ')
     .trim();
+
+export type UserPromptSegmentBlock = Readonly<{
+  kind: 'quote' | 'text';
+  text: string;
+}>;
+
+/** Splits a serialized user prompt text segment into clean quote blocks and plain text runs. */
+export const parseUserPromptBlocks = (
+  segment: string
+): readonly UserPromptSegmentBlock[] => {
+  const normalized = decodeSpaceEntity(segment).replaceAll(/\r\n?/g, '\n');
+  if (!/^[ \t]*>/m.test(normalized)) {
+    return normalized ? [{ kind: 'text', text: normalized }] : [];
+  }
+
+  const blocks: UserPromptSegmentBlock[] = [];
+  let quoteLines: string[] = [];
+  let textLines: string[] = [];
+
+  const flushQuote = () => {
+    if (quoteLines.length === 0) return;
+    const cleaned = sanitizePatchPreview(quoteLines.join('\n'));
+    if (cleaned) blocks.push({ kind: 'quote', text: cleaned });
+    quoteLines = [];
+  };
+
+  const flushText = () => {
+    if (textLines.length === 0) return;
+    const joined = textLines.join('\n').replace(/^\n+|\n+$/g, '');
+    if (joined) blocks.push({ kind: 'text', text: joined });
+    textLines = [];
+  };
+
+  for (const line of normalized.split('\n')) {
+    const match = /^[ \t]*>(?:[ \t]?(.*))?$/.exec(line);
+    if (match) {
+      flushText();
+      quoteLines.push(match[1] ?? '');
+    } else {
+      flushQuote();
+      textLines.push(line);
+    }
+  }
+
+  flushQuote();
+  flushText();
+
+  return blocks;
+};
 
 /** Numbers reply citations 1..N, in the order the inline `[n]` markers use. */
 export const toInlineCitations = (

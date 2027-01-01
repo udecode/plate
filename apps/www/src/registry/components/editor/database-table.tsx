@@ -103,6 +103,7 @@ import {
   useCollapsedGroups,
   useEditorEdgeBleed,
   useHorizontalScrollFade,
+  useScrollEditingCellIntoView,
 } from './database-views';
 
 export {
@@ -493,7 +494,6 @@ export function DatabaseTable({
   const edgeBleed = useEditorEdgeBleed(tableHostRef);
   const focusCursor = useRef(false);
   const lastGridFocus = useRef(false);
-  const lastScrolledEditRef = useRef<string | null>(null);
   const [isNarrowViewport, setIsNarrowViewport] = useState(
     () =>
       typeof window !== 'undefined' && window.innerWidth < MOBILE_BREAKPOINT_PX
@@ -1054,25 +1054,14 @@ export function DatabaseTable({
   const editingRow = editingCoord?.row ?? null;
   const editingCol = editingCoord?.col ?? null;
 
-  useLayoutEffect(() => {
-    const editKey =
-      editingRow === null || editingCol === null
-        ? null
-        : `${editingRow}:${editingCol}`;
-
-    if (editKey === lastScrolledEditRef.current) return;
-    if (editingRow === null || editingCol === null) {
-      lastScrolledEditRef.current = null;
-
-      return;
-    }
-    if (editingRow >= gridMap.rowCount || editingCol >= gridMap.colCount) {
-      return;
-    }
-
-    lastScrolledEditRef.current = editKey;
-    gridWindow.scrollToCell(editingRow, editingCol, 'auto');
-  }, [editingCol, editingRow, gridMap.colCount, gridMap.rowCount, gridWindow]);
+  useScrollEditingCellIntoView(
+    editingRow,
+    editingCol,
+    gridMap.rowCount,
+    gridMap.colCount,
+    gridWindow,
+    tableRef
+  );
 
   const select = (cell: GridCell, focus: boolean) => {
     focusCursor.current = focus;
@@ -1940,7 +1929,7 @@ export function DatabaseTable({
       >
         <div
           className={cn(
-            'relative isolate max-h-[min(70vh,40rem)] overflow-auto pb-3',
+            'relative isolate max-h-[min(70vh,40rem)] overflow-auto pb-1 [scrollbar-color:var(--border)_transparent] [scrollbar-width:thin] [&::-webkit-scrollbar]:h-1.5 [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-border/80 [&::-webkit-scrollbar-track]:bg-transparent',
             edit &&
               '[--db-gutter:0px] sm:ml-[calc(var(--db-bleed,3.75rem)*-1)] sm:[--db-gutter:var(--db-desktop-gutter,3.75rem)]'
           )}
@@ -2332,6 +2321,15 @@ export function DatabaseTable({
               </tfoot>
             )}
           </table>
+          {onAddRow && (
+            <div className="sticky left-0 w-full">
+              <NewRowButton
+                aria-label="New row"
+                className="rounded-none max-sm:px-0"
+                onClick={() => addRow()}
+              />
+            </div>
+          )}
         </div>
         {scrollElement && canScrollLeft && !pinLeftCols && (
           <div
@@ -2348,13 +2346,6 @@ export function DatabaseTable({
           />
         )}
       </div>
-      {onAddRow && (
-        <NewRowButton
-          aria-label="New row"
-          className="rounded-none max-sm:px-0"
-          onClick={() => addRow()}
-        />
-      )}
     </div>
   );
 }

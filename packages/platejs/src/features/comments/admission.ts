@@ -5,6 +5,7 @@ import {
   type NodeJSON,
 } from '../../core';
 import { sameJson } from '../../core/json';
+import { getLinkHref } from '../../interchange/link-url';
 import type {
   CommentAnchor,
   CommentBodyValue,
@@ -111,7 +112,16 @@ export const getCommentBodyText = (
 ): string =>
   typeof body === 'string' ? body : body.map(nodePlainText).join('\n');
 
-/** Type guard checking whether a comment body consists of non-empty plain paragraphs. */
+const isCommentInlineNode = (node: unknown): boolean =>
+  isTextNode(node) ||
+  (isElementNode(node) &&
+    node.type === 'link' &&
+    typeof (node as Record<string, unknown>).url === 'string' &&
+    Boolean(getLinkHref((node as Record<string, unknown>).url as string)) &&
+    node.children.length > 0 &&
+    node.children.every((child) => isTextNode(child)));
+
+/** Type guard checking whether a comment body consists of non-empty paragraphs with text or safe inline links. */
 export function isPlainCommentBody(body: unknown): body is CommentBodyValue {
   if (!Array.isArray(body) || body.length === 0) return false;
   return (
@@ -120,7 +130,7 @@ export function isPlainCommentBody(body: unknown): body is CommentBodyValue {
         isElementNode(node as NodeJSON) &&
         (node as ElementNode).type === 'paragraph' &&
         (node as ElementNode).children.length > 0 &&
-        (node as ElementNode).children.every((child) => isTextNode(child))
+        (node as ElementNode).children.every(isCommentInlineNode)
     ) && getCommentBodyText(body).trim().length > 0
   );
 }

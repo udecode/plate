@@ -60,7 +60,10 @@ import {
   getModeCopy,
 } from '@/registry/components/editor/workspace-ai-drawer-model';
 import { applyWorkspaceAiEdits } from '@/registry/components/editor/workspace-ai-edits';
-import { replyTitle } from '@/registry/components/editor/workspace-ai-formatting';
+import {
+  parseUserPromptBlocks,
+  replyTitle,
+} from '@/registry/components/editor/workspace-ai-formatting';
 import { WorkspaceAiHeader } from '@/registry/components/editor/workspace-ai-header';
 import {
   AgentAccessSettingsPanel,
@@ -535,6 +538,33 @@ export function WorkspaceAiDrawer(props: WorkspaceAiDrawerProps) {
                         <div className="max-w-full rounded-2xl bg-muted px-3.5 py-2 text-sm break-words text-foreground">
                           <PromptMessageContent
                             onJumpToCite={jumpToCite}
+                            renderText={(segment, partIndex) => {
+                              const blocks = parseUserPromptBlocks(segment);
+                              if (
+                                blocks.length === 1 &&
+                                blocks[0]?.kind === 'text'
+                              ) {
+                                return blocks[0].text;
+                              }
+                              return blocks.map((block, blockIndex) =>
+                                block.kind === 'quote' ? (
+                                  <blockquote
+                                    className="my-1 border-s-2 border-border/80 ps-2.5 text-xs whitespace-pre-wrap text-muted-foreground first:mt-0 last:mb-0"
+                                    data-workspace-ai-quote=""
+                                    key={`${partIndex}:q:${blockIndex}`}
+                                  >
+                                    {block.text}
+                                  </blockquote>
+                                ) : (
+                                  <span
+                                    className="block whitespace-pre-wrap"
+                                    key={`${partIndex}:t:${blockIndex}`}
+                                  >
+                                    {block.text}
+                                  </span>
+                                )
+                              );
+                            }}
                             text={message.text}
                           />
                         </div>

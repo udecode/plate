@@ -68,9 +68,9 @@ export { moveMenuFocusByArrow };
 export const NO_MOTION =
   'data-closed:animate-none! data-open:animate-none! data-[state=closed]:animate-none! data-[state=open]:animate-none!';
 
-/** Bleeds a horizontally scrolling database container to the right viewport edge on narrow screens. */
+/** Bleeds a horizontally scrolling database container toward the right viewport edge while clearing any host right rail inset. */
 export const MOBILE_BLEED_CLASS =
-  'max-sm:mr-[calc(50%-50vw)] [[data-database-contain]_&]:mr-0';
+  'max-sm:mr-[min(0px,calc(50%-50vw+var(--editor-mobile-right-inset,0px)))] [[data-database-contain]_&]:mr-0';
 
 export type AddRowOptions = {
   afterRowId?: RowId;
@@ -403,6 +403,102 @@ export function useEditorEdgeBleed(hostRef: RefObject<HTMLDivElement | null>) {
   }, [hostRef]);
 
   return bleed;
+}
+
+/** Keeps an active cell editor scrolled into view on entry and after the mobile soft keyboard shrinks visualViewport. */
+export function useScrollEditingCellIntoView(
+  editingRow: number | null,
+  editingCol: number | null,
+  rowCount: number,
+  colCount: number,
+  gridWindow: {
+    scrollToCell: (row: number, col: number, align?: 'auto') => boolean;
+  },
+  tableRef: RefObject<HTMLTableElement | null>
+) {
+  const lastScrolledEditRef = useRef<string | null>(null);
+
+  const revealFocusedInput = useCallback(
+    (block: ScrollLogicalPosition) => {
+      const table = tableRef.current;
+      if (!table) return;
+      const active = table.ownerDocument.activeElement;
+      const target =
+        active instanceof HTMLElement && table.contains(active)
+          ? active
+          : table.querySelector<HTMLElement>(
+              'input, textarea, [contenteditable="true"]'
+            );
+      target?.scrollIntoView?.({ block, inline: 'nearest' });
+    },
+    [tableRef]
+  );
+
+  useLayoutEffect(() => {
+    const editKey =
+      editingRow === null || editingCol === null
+        ? null
+        : `${editingRow}:${editingCol}`;
+
+    if (editKey === lastScrolledEditRef.current) return undefined;
+    if (editingRow === null || editingCol === null) {
+      lastScrolledEditRef.current = null;
+      return undefined;
+    }
+    if (editingRow >= rowCount || editingCol >= colCount) return undefined;
+
+    lastScrolledEditRef.current = editKey;
+    gridWindow.scrollToCell(editingRow, editingCol, 'auto');
+    const frame = window.requestAnimationFrame(() =>
+      revealFocusedInput('nearest')
+    );
+    return () => window.cancelAnimationFrame(frame);
+  }, [
+    colCount,
+    editingCol,
+    editingRow,
+    gridWindow,
+    revealFocusedInput,
+    rowCount,
+  ]);
+
+  useEffect(() => {
+    if (
+      editingRow === null ||
+      editingCol === null ||
+      editingRow >= rowCount ||
+      editingCol >= colCount
+    ) {
+      return undefined;
+    }
+    const vv = window.visualViewport;
+    if (!vv) return undefined;
+
+    let lastHeight = vv.height;
+    let frame = 0;
+    const onResize = () => {
+      const nextHeight = vv.height;
+      const shrunk = nextHeight < lastHeight - 24;
+      lastHeight = nextHeight;
+      if (!shrunk) return;
+      gridWindow.scrollToCell(editingRow, editingCol, 'auto');
+      window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(() => revealFocusedInput('center'));
+    };
+
+    vv.addEventListener('resize', onResize, { passive: true });
+    return () => {
+      vv.removeEventListener('resize', onResize);
+      window.cancelAnimationFrame(frame);
+    };
+  }, [
+    colCount,
+    editingCol,
+    editingRow,
+    gridWindow,
+    revealFocusedInput,
+    rowCount,
+  ]);
 }
 
 /** Put a freshly added row's title into edit mode once it renders. */

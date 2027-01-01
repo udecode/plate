@@ -355,7 +355,10 @@
     },
     "source-hash:partition:comments": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "dependsOn": [
+        "source-hash:partition:interchange",
+        "source-hash:tsconfig"
+      ],
       "inputs": [
         "src/features/comments/**",
         "!src/features/comments/react/**",

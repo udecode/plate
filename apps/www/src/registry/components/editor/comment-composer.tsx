@@ -138,6 +138,60 @@ export const createCommentValue = (text = ''): readonly NodeJSON[] => [
 export const getCommentText = (body: readonly NodeJSON[]) =>
   body.map((node) => nodeText(node)).join('\n');
 
+const BARE_URL_RE = /(?:https?:\/\/|www\.)\S+/gi;
+const URL_CLOSERS: Readonly<Record<string, string>> = {
+  ')': '(',
+  ']': '[',
+  '}': '{',
+};
+
+const trimUrlToken = (raw: string): string => {
+  let token = raw.replace(/[.,;:!?]+$/, '');
+  while (token.length > 0) {
+    const last = token.at(-1) ?? '';
+    const open = URL_CLOSERS[last];
+    if (!open || token.split(open).length >= token.split(last).length) break;
+    token = token.slice(0, -1).replace(/[.,;:!?]+$/, '');
+  }
+  return token;
+};
+
+const autolinkCommentBody = (body: readonly NodeJSON[]): readonly NodeJSON[] =>
+  body.map((node) => {
+    if (!isElementNode(node) || node.type !== 'paragraph') return node;
+    const children: NodeJSON[] = [];
+    for (const child of node.children) {
+      if (isElementNode(child)) {
+        children.push(child);
+        continue;
+      }
+      const { text, ...marks } = child;
+      let cursor = 0;
+      for (const match of text.matchAll(BARE_URL_RE)) {
+        const start = match.index ?? 0;
+        const token = trimUrlToken(match[0]);
+        const href = getLinkHref(
+          /^www\./i.test(token) ? `https://${token}` : token
+        );
+        if (!href) continue;
+        if (start > cursor) {
+          children.push({ ...marks, text: text.slice(cursor, start) });
+        }
+        children.push({
+          children: [{ ...marks, text: token }],
+          type: LinkPlugin.key,
+          url: href,
+        });
+        cursor = start + token.length;
+      }
+      if (cursor === 0) children.push(child);
+      else if (cursor < text.length) {
+        children.push({ ...marks, text: text.slice(cursor) });
+      }
+    }
+    return { ...node, children };
+  });
+
 const normalizeBody = (
   body: readonly NodeJSON[]
 ): readonly NodeJSON[] | null => (getCommentText(body).trim() ? body : null);
@@ -681,8 +735,9 @@ export function CommentInput({
       cancel();
       return;
     }
-    const nextBody = normalizeBody(valueOf(commentEditor).children);
-    if (!nextBody) return;
+    const rawBody = normalizeBody(valueOf(commentEditor).children);
+    if (!rawBody) return;
+    const nextBody = autolinkCommentBody(rawBody);
     const shouldRestoreFocus = shouldRestoreComposerFocus(
       formRef.current,
       document.activeElement

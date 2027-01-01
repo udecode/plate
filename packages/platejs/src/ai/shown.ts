@@ -303,6 +303,7 @@ export function markdownOf(editor: Editor, nodes: Rows): string {
   if (!port) return stripHiddenFormat(nodes.map(flat).join('\n\n'));
   // An empty paragraph is written as a space that takes no room.
   return stripHiddenFormat(port.encode(editor, nodes))
+    .replaceAll('&#x20;', ' ')
     .replace(/^\u200B$/gm, '')
     .trimEnd();
 }
