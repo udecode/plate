@@ -5,17 +5,15 @@ import type { DeserializeMdOptions } from '../deserializeMd';
 import { MarkdownPlugin } from '../../MarkdownPlugin';
 import { stripMarkdownBlocks } from './stripMarkdown';
 
-const LEADING_SPACES_REGEX = /^\s*/;
-const TRAILING_SPACES_REGEX = /\s*$/;
-
 export const deserializeInlineMd = (
   editor: SlateEditor,
   text: string,
   options?: DeserializeMdOptions
 ) => {
-  const trimmedText = text.trim();
-  const leadingSpaces = LEADING_SPACES_REGEX.exec(text)?.[0] || '';
-  const trailingSpaces = TRAILING_SPACES_REGEX.exec(text)?.[0] || '';
+  const trimmedStart = text.trimStart();
+  const leadingSpaces = text.slice(0, text.length - trimmedStart.length);
+  const trimmedText = trimmedStart.trimEnd();
+  const trailingSpaces = trimmedStart.slice(trimmedText.length);
 
   const strippedText = stripMarkdownBlocks(trimmedText);
 
