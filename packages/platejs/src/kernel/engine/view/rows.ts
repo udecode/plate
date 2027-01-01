@@ -1,6 +1,6 @@
 // The rows on the page. A row looks up where it starts, and its lines and texts count from there, so an edit moves
 // nothing in the rows that it did not draw.
-import type { Doc, NodeJSON, NodeKey, Point } from '../../model';
+import type { Doc, DOMPart, NodeJSON, NodeKey, Point } from '../../model';
 import { required } from './edit';
 
 /** The document that places on the page belong to. */
@@ -15,17 +15,6 @@ export function blockAt(doc: Doc, at: Point): number | undefined {
   }
   return undefined;
 }
-/** The first number for which a test fails, up to `end`. */
-export function firstNot(end: number, test: (at: number) => boolean) {
-  let low = 0;
-  let high = end;
-  while (low < high) {
-    const mid = Math.floor((low + high) / 2);
-    if (test(mid)) low = mid + 1;
-    else high = mid;
-  }
-  return low;
-}
 /** A block on the page. The blocks in it are rows of their own, so an edit draws the ones around it and no others. */
 export class Row {
   readonly rows: Row[] = [];
@@ -38,8 +27,8 @@ export class Row {
   readonly lines: Line[] = [];
   /** Slots drawn in this row. */
   readonly slots: string[] = [];
-  /** The decorations it was drawn with. */
-  readonly look: string;
+  /** What it was drawn with besides its content. */
+  readonly parts: readonly DOMPart[];
   index = 0;
   #place: Place;
   #doc: Doc;
@@ -51,7 +40,7 @@ export class Row {
     start: number,
     size: number,
     host: HTMLElement,
-    look: string
+    parts: readonly DOMPart[]
   ) {
     this.#place = place;
     this.#doc = place.doc;
@@ -60,7 +49,7 @@ export class Row {
     this.value = value;
     this.size = size;
     this.host = host;
-    this.look = look;
+    this.parts = parts;
   }
   get place(): Place {
     return this.up?.place ?? this.#place;

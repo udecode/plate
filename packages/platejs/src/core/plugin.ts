@@ -8,6 +8,7 @@ import type {
   Precedence,
 } from './facet';
 import type { Shortcuts } from './keymap';
+import { recall } from './recall';
 
 type Options = Readonly<Record<string, unknown>>;
 type StateOf<S> = S | ((options: Options) => S);
@@ -169,7 +170,7 @@ const isData = (value: unknown): value is object =>
 const sameValue = (
   a: unknown,
   b: unknown,
-  seen?: WeakMap<object, WeakSet<object>>
+  seen = new WeakMap<object, WeakSet<object>>()
 ): boolean => {
   if (Object.is(a, b)) return true;
   if (
@@ -182,15 +183,14 @@ const sameValue = (
   const one = a as Record<PropertyKey, unknown>;
   const other = b as Record<PropertyKey, unknown>;
   const names = Reflect.ownKeys(one);
-  const tracked = seen ?? new WeakMap<object, WeakSet<object>>();
-  const pairs = tracked.get(one) ?? new WeakSet();
+  const pairs = seen.get(one) ?? new WeakSet();
   if (pairs.has(other)) return true;
-  tracked.set(one, pairs.add(other));
+  seen.set(one, pairs.add(other));
   return (
     names.length === Reflect.ownKeys(other).length &&
     names.every(
       (name) =>
-        Object.hasOwn(other, name) && sameValue(one[name], other[name], tracked)
+        Object.hasOwn(other, name) && sameValue(one[name], other[name], seen)
     )
   );
 };
@@ -201,21 +201,12 @@ const isSame = (a: Options | undefined, b: Options) =>
 const unwrapPlugin = (node: DefinitionNode | ConfiguredNode): PluginHandle =>
   (node.kind === 'configured' ? node.plugin : node) as PluginHandle;
 
-const extendsPlugin = (
-  child: PluginHandle,
-  ancestor: PluginHandle,
-  seen = new Set<PluginHandle>()
-): boolean => {
-  if (seen.has(child)) return false;
-  seen.add(child);
-  for (const needed of child.requires) {
+/** A plugin is made after all that it needs, so no chain of them comes back to its start. */
+const extendsPlugin = (child: PluginHandle, ancestor: PluginHandle): boolean =>
+  child.requires.some((needed) => {
     const target = unwrapPlugin(needed);
-    if (target === ancestor || extendsPlugin(target, ancestor, seen)) {
-      return true;
-    }
-  }
-  return false;
-};
+    return target === ancestor || extendsPlugin(target, ancestor);
+  });
 
 const flat = (input: readonly Plugin[]): readonly PluginNode[] =>
   input.flatMap((item) => (isList(item) ? flat(item) : [item]));
@@ -246,19 +237,20 @@ function compile(input: readonly PluginNode[]): CompiledPlugins {
   /** One walk over all plugins. A plugin can configure one before it, so its options come from the walk before. */
   const walk = (settled: ReadonlyMap<string, Options>) => {
     const plugins = new Map<string, Set<PluginHandle>>();
-    const visited = new Set<PluginHandle>();
-    const defaults = new Map<string, Record<string, unknown>>();
+    const defaults = new Map<string, Options>();
     const explicit = new Map<string, Record<string, unknown>>();
     const options = new Map<string, Options>();
     const facets = new Map<unknown, FacetNode[]>();
     const keys = new Set<string>();
-    const syncOptions = (key: string): Options => {
+    /** Writes down the options of a plugin as they are so far, and returns the ones that it is built with. */
+    const settle = (key: string, own?: object): Options => {
       const merged: Options = Object.freeze({
         ...defaults.get(key),
+        ...own,
         ...explicit.get(key),
       });
       options.set(key, merged);
-      return merged;
+      return settled.get(key) ?? merged;
     };
     const visit = (item: Plugin): void => {
       if (isList(item)) {
@@ -266,15 +258,15 @@ function compile(input: readonly PluginNode[]): CompiledPlugins {
         return;
       }
       if (item.kind === 'facet') {
-        const list = facets.get(item.facet) ?? [];
-        list.push(item);
-        facets.set(item.facet, list);
+        const { brings } = item.facet;
+        if (brings && !facets.has(item.facet)) visit(brings());
+        recall(facets, item.facet, () => []).push(item);
         return;
       }
       const isConfigured = item.kind === 'configured';
       const plugin = (isConfigured ? item.plugin : item) as PluginHandle;
       const { key } = plugin;
-      const family = plugins.get(key) ?? new Set<PluginHandle>();
+      const family = recall(plugins, key, () => new Set());
       for (const known of family) {
         if (
           known !== plugin &&
@@ -285,32 +277,21 @@ function compile(input: readonly PluginNode[]): CompiledPlugins {
         }
       }
       if (isConfigured) {
-        const overrides = explicit.get(key) ?? {};
+        const overrides = recall(explicit, key, () => ({}));
         for (const [name, value] of Object.entries(item.options)) {
           if (value !== undefined) overrides[name] = value;
         }
-        explicit.set(key, overrides);
       }
-      if (visited.has(plugin)) {
-        syncOptions(key);
+      if (family.has(plugin)) {
+        settle(key);
         return;
       }
-      visited.add(plugin);
-      plugins.set(key, family.add(plugin));
-      const preview: Options = Object.freeze({
-        ...defaults.get(key),
-        ...plugin.defaultOptions,
-        ...explicit.get(key),
-      });
-      const initial = settled.get(key) ?? preview;
-      if (initial.enabled === false) {
-        options.set(key, preview);
-        return;
-      }
+      family.add(plugin);
+      const { defaultOptions } = plugin;
+      if (settle(key, defaultOptions).enabled === false) return;
       plugin.requires.forEach(visit);
-      defaults.set(key, { ...defaults.get(key), ...plugin.defaultOptions });
-      const merged = syncOptions(key);
-      const now = settled.get(key) ?? merged;
+      defaults.set(key, { ...defaults.get(key), ...defaultOptions });
+      const now = settle(key);
       if (now.enabled === false) return;
       keys.add(key);
       plugin.build({ options: now }).forEach(visit);

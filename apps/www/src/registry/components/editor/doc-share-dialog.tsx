@@ -16,13 +16,16 @@ import {
 } from 'lucide-react';
 import {
   allBlocks,
-  decorationFacet,
+  cutRange,
+  decoration,
   definePlugin,
+  type DOMPart,
   type Editor,
   getPluginStore,
   hasPlugin,
   isElementNode,
   type NodeJSON,
+  type NodeKey,
   type Plugin,
   pluginStoreFacet,
   provide,
@@ -1510,21 +1513,15 @@ export const CommentTaskAnchorsPlugin = definePlugin({
       },
       key: 'commentTaskAnchors',
     }),
-    provide(decorationFacet, {
-      decorate({ editor, state }) {
+    decoration({
+      pluginKey: 'commentTaskAnchors',
+      nodes(state, { editor }): Array<readonly [NodeKey, DOMPart]> {
         const store = getPluginStore(editor, CommentTaskAnchorsPlugin);
         const anchors = store.get('anchors') as Record<string, string>;
         const activeId = store.get('activeId');
         const entries = Object.entries(anchors);
         if (entries.length === 0) return [];
-        const result: Array<{
-          readonly kind: 'mark';
-          readonly range: ReturnType<typeof span>;
-          readonly spec: {
-            readonly attrs: Readonly<Record<string, string>>;
-            readonly tag: string;
-          };
-        }> = [];
+        const result: Array<readonly [NodeKey, DOMPart]> = [];
         for (const blk of allBlocks(state)) {
           const text = textOf(state, span(blk.start, blk.end, blk.root));
           if (!text) continue;
@@ -1532,32 +1529,33 @@ export const CommentTaskAnchorsPlugin = definePlugin({
             if (!quote) continue;
             const start = text.indexOf(quote);
             if (start === -1) continue;
-            result.push({
-              kind: 'mark',
-              range: span(
+            const spec = {
+              attrs: {
+                class:
+                  'cursor-pointer rounded-t-xs rounded-b-none border-b-2 border-highlight/60 bg-highlight/20 transition-colors data-thread-active:border-highlight data-thread-active:bg-highlight/45',
+                ...(activeId === threadId ? { 'data-thread-active': '' } : {}),
+                'data-thread-id': threadId,
+              },
+              tag: 'span',
+            };
+            for (const [blockKey, from, to] of cutRange(
+              state,
+              span(
                 blk.start + start,
                 blk.start + start + quote.length,
                 blk.root
-              ),
-              spec: {
-                attrs: {
-                  class:
-                    'cursor-pointer rounded-t-xs rounded-b-none border-b-2 border-highlight/60 bg-highlight/20 transition-colors data-thread-active:border-highlight data-thread-active:bg-highlight/45',
-                  ...(activeId === threadId
-                    ? { 'data-thread-active': '' }
-                    : {}),
-                  'data-thread-id': threadId,
-                },
-                tag: 'span',
-              },
-            });
+              )
+            )) {
+              result.push([blockKey, { kind: 'mark', from, to, spec }]);
+            }
           }
         }
         return result;
       },
-      observe: ({ editor, refresh }) =>
-        getPluginStore(editor, CommentTaskAnchorsPlugin).subscribe(refresh),
-      pluginKey: 'commentTaskAnchors',
+      observe: ({ editor, refresh }): (() => void) =>
+        getPluginStore(editor, CommentTaskAnchorsPlugin).subscribe(() =>
+          refresh([])
+        ),
     }),
   ],
 });

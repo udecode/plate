@@ -2,10 +2,10 @@ import {
   type Block,
   blockOf,
   contributionFacet,
-  type Decoration,
   decorationFacet,
   definePlugin,
   Delete,
+  type Doc,
   domElementSpecFacet,
   draw,
   type Editor,
@@ -16,11 +16,13 @@ import {
   isCollapsed,
   isElementNode,
   keymap,
+  type NodeJSON,
   type NodeKey,
   nodeSchema,
   override,
   pluginStoreFacet,
   point,
+  type Point,
   provide,
   rangeOf,
   renderStaticFacet,
@@ -28,8 +30,11 @@ import {
   select,
   selectionOf,
   setProps,
+  span,
+  type Span,
   textOf,
   type Transaction,
+  type ViewScope,
   widthOf,
 } from '../../core';
 import {
@@ -72,6 +77,54 @@ export {
 };
 
 const defaultDetailsOptions: DetailsPluginOptions = {};
+const known =
+  /*#__PURE__*/
+  new WeakMap<NodeJSON, boolean>();
+/** Whether there are details in a node. Most nodes of a document are the ones that it had before an edit. */
+function hasDetails(node: NodeJSON): boolean {
+  if (!isElementNode(node)) return false;
+  const has =
+    known.get(node) ??
+    (node.type === 'details' || node.children.some(hasDetails));
+  known.set(node, has);
+  return has;
+}
+const seen =
+  /*#__PURE__*/
+  new WeakMap<ViewScope, Readonly<{ doc: Doc; keys: readonly NodeKey[] }>>();
+/** The details that a view shows, in order. After an edit, only the blocks that it changed are read. */
+function detailsIn(doc: Doc, scope: ViewScope) {
+  const was = seen.get(scope);
+  if (was?.doc === doc) return was.keys;
+  const found = new Set(was?.keys);
+  for (const root of [undefined, ...doc.roots()]) {
+    const placeOf = (index: number) =>
+      doc.point([index], 0, root)?.pos ?? doc.size(root);
+    const runs = was
+      ? doc.splices(was.doc, root).map((run) => run.slice(2))
+      : [[0, Infinity]];
+    for (const [start = 0, end = 0] of runs) {
+      const changed = span(placeOf(start), placeOf(end), root);
+      const nodes = doc.nodes(changed)[Symbol.iterator]();
+      for (let step = nodes.next(); !step.done;) {
+        const [key, , node] = step.value;
+        if (node.type === 'details') found.add(key);
+        step = nodes.next(!hasDetails(node));
+      }
+    }
+  }
+  const keys = [...found]
+    .flatMap((key) => {
+      const { at, value } = doc.node(key) ?? {};
+      return at && value?.type === 'details' ? { at, key } : [];
+    })
+    .sort(({ at: { pos: a, root: of = '' } }, { at: { pos: b, root = '' } }) =>
+      of === root ? a - b : of < root ? -1 : 1
+    )
+    .map(({ key }) => key);
+  seen.set(scope, { doc, keys });
+  return keys;
+}
 
 /** Headless plugin defining the summary child node of a details block. */
 export const DetailsSummaryPlugin =
@@ -148,45 +201,33 @@ export const DetailsPlugin =
         key: 'details',
       }),
       provide(decorationFacet, {
-        decorate: ({ editor, scope, state, visible }) => {
-          const decorations: Decoration[] = [];
-          const view = scope ?? editor;
-          for (const range of visible) {
-            for (const [key, at, node] of state.doc.nodes(range)) {
-              if (
-                !isElementNode(node) ||
-                node.type !== 'details' ||
-                node.children.length <= 1 ||
-                detailsIsOpen(view, key)
-              ) {
-                continue;
-              }
-              const summaryWidth = widthOf(state, node.children[0]);
-              const bodyStart = at.pos + 1 + summaryWidth;
-              const bodyEnd = at.pos + widthOf(state, node) - 1;
-              if (bodyStart < bodyEnd) {
-                decorations.push({
-                  block: true,
-                  key: `details-collapse:${key}`,
-                  kind: 'replace',
-                  range: {
-                    anchor: point(bodyStart, at.root),
-                    focus: point(bodyEnd, at.root),
-                  },
-                });
-              }
-            }
-          }
-          return decorations;
-        },
-        observe: ({ editor, refresh, scope }) =>
-          getPluginViewStore(scope ?? editor, 'details').subscribe(refresh),
         pluginKey: 'details',
+        *folds(state, scope) {
+          for (const [i, key] of detailsIn(state.doc, scope).entries()) {
+            const { at, value } = state.doc.node(key) ?? {};
+            if (!at || !value || !isElementNode(value)) continue;
+            const [summary, ...body] = value.children;
+            if (!body.length || detailsIsOpen(scope, key)) continue;
+            const from = at.pos + 1 + widthOf(state, summary);
+            const to = at.pos + widthOf(state, value) - 1;
+            yield {
+              // A static export has other node keys, and a position would name another block after each letter above it.
+              key: `details-collapse:${i}`,
+              range: span(from, to, at.root),
+            };
+          }
+        },
+        observe: ({ refresh, scope }) =>
+          getPluginViewStore(scope, 'details').subscribe(() => refresh([])),
       }),
       provide(contributionFacet, {
         id: 'dom.revealTarget',
         pluginKey: 'details',
-        value: detailsReveal,
+        value: (
+          editor: Editor,
+          target: Point | Span,
+          view: Editor | ViewScope = editor
+        ) => detailsReveal(view, target),
       }),
       provide(contributionFacet, {
         id: 'block.insertAnchor',

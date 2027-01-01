@@ -225,15 +225,18 @@ const fitTo = (
   pos: number,
   root: string | undefined
 ) => fitMarks(state, nodes, (name) => canMark(state, name, point(pos, root)));
+/** Each run gets its own step, since undo turns a step around and the runs can have other marks. */
 function markRuns(
   tx: Transaction,
-  runs: ReadonlyArray<Omit<Extract<Step, { kind: 'mark' }>, 'kind'>>
+  runs: ReadonlyArray<
+    Pick<Extract<Step, { kind: 'mark' }>, 'add' | 'range' | 'rem'>
+  >
 ): void {
   for (const { add, range, rem } of runs) {
     tx.step({
-      add,
       kind: 'mark',
       range,
+      add,
       rem,
     });
   }
@@ -297,9 +300,11 @@ function unmark(tx: Transaction, range: Span, type: string): void {
     tx,
     [...runsIn(tx.state.doc, range)].flatMap(({ from, to, marks }) => {
       const rem = Object.fromEntries(
-        Object.entries(marks).filter(([k]) => !allowsMark(tx.state, type, k))
+        Object.entries(marks).filter(
+          ([name]) => !allowsMark(tx.state, type, name)
+        )
       );
-      return hasAny(rem) ? [{ range: span(from, to, root), add: {}, rem }] : [];
+      return hasAny(rem) ? { range: span(from, to, root), add: {}, rem } : [];
     })
   );
 }

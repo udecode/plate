@@ -16,8 +16,7 @@ import { createSignal } from '../core/signal';
 import { selectionRoot } from '../core/tree-selection';
 import type { EditorState, NodeKey } from '../core/types';
 import { caretInto, select } from '../core/verbs';
-import { getActiveElement } from '../dom/active';
-import { mountedOf } from '../dom/focus';
+import { hasFocus, mountedOf } from '../dom/focus';
 import { combosOf } from '../dom/hotkeys';
 import { mountsOf, UNDO } from '../dom/mount';
 import {
@@ -57,6 +56,10 @@ function leave({ editor, root }: Scope, owner: NodeKey, to: Exit): void {
   });
   mountedOf(editor, { root })?.view.focus();
 }
+const TABS: Readonly<Record<string, Exit>> = {
+  tab: 'after',
+  'shift+tab': 'before',
+};
 const combosIn = ({ nativeEvent }: KeyboardEvent) =>
   nativeEvent.isComposing ? [] : combosOf(nativeEvent);
 /** The keys that leave something inside of a block, or that undo runs in the editor around it. */
@@ -93,14 +96,7 @@ function exitsOf(
         if (!options || event.isDefaultPrevented() || !isHere(event)) return;
         const { exitOnEscape = 'block', exitOnTab } = options;
         const [name = ''] = combosIn(event);
-        const to =
-          name === 'escape'
-            ? exitOnEscape
-            : exitOnTab && (name === 'tab' || name === 'shift+tab')
-              ? name === 'tab'
-                ? 'after'
-                : 'before'
-              : false;
+        const to = name === 'escape' ? exitOnEscape : exitOnTab && TABS[name];
         if (!to || !outer || !owner) return;
         // native-override: the key moves the caret out of the block instead of to the next control
         event.preventDefault();
@@ -197,9 +193,7 @@ const follow = (editor: Editor) =>
   editor.subscribe(({ before, after }) => {
     if (!after.selection || before.selection === after.selection) return;
     const root = rootOf(after);
-    const focused = [...mountsOf(editor)].find(
-      ({ host }) => getActiveElement(host.ownerDocument) === host
-    );
+    const focused = [...mountsOf(editor)].find(hasFocus);
     if (focused && focused.root !== root) {
       queueMicrotask(() => mountedOf(editor, { root })?.view.focus());
     }

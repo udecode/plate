@@ -1,3 +1,4 @@
+import { firstNot } from '../kernel/model/search';
 import { historyOf } from './editor';
 import { type FacetNode, provide } from './facet';
 import { keyFacet } from './facets';
@@ -56,16 +57,12 @@ function lineEdge(
     line = boxAt(here);
   }
   if (!line) return point(pos, root);
-  const find = (from: number, to: number, isOn: boolean) => {
-    let [low, high] = [from, to];
-    while (low < high) {
-      const middle = (low + high) >> 1;
-      const box = boxAt(middle);
-      if (!!box && isOneLine(box, line) === isOn) high = middle;
-      else low = middle + 1;
-    }
-    return low;
-  };
+  const find = (from: number, to: number, isOn: boolean) =>
+    from +
+    firstNot(to - from, (i) => {
+      const box = boxAt(from + i);
+      return !box || isOneLine(box, line) !== isOn;
+    });
   if (isStart) return point(block.start + find(min, here, true), root);
   const end = find(here, max, false);
   // A browser shows a caret after the last space of a line on the next one.

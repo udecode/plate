@@ -114,7 +114,7 @@ Click "up to 24 hours" to open both conversations. Edit the highlighted text, th
 
 <ComponentPreview name="comment-demo" defaultTab="overlap" hideTabs height="360px" caption="Edit text inside and around overlapping comment ranges to see anchors expand, contract, and survive undo." />
 
-Inserting text inside a range expands it; deleting text contracts it. Text inserted at either boundary stays outside. An intentional atomic replacement carries the target to its replacement text. Deleting the target and typing later is a separate edit, so the later text does not inherit the comment. Content that lands between a deleted range's ends can still join it, such as text typed into a paragraph the range emptied or a block moved into that spot. When no range can be shown, `attachment(id)` reports `unavailable`; **All comments** keeps the thread and its original excerpt reachable without a stale block badge. Undo and redo in the live session restore mapped coverage, including backward direction and overlaps.
+Inserting text inside a range expands it; deleting text contracts it. Text inserted at either boundary stays outside. An intentional atomic replacement carries the target to its replacement text. Deleting the target and typing later is a separate edit, so the later text does not inherit the comment. Text typed into a paragraph the range emptied can still join it. Moving a block between two parts of a comment keeps only the original parts without attaching the moved block. When no range can be shown, `attachment(id)` reports `unavailable`; **All comments** keeps the thread and its original excerpt reachable without a stale block badge. Undo and redo in the live session restore mapped coverage, including backward direction and overlaps.
 
 Drag a commented phrase, or cut it and paste it right away in the same editor, and the comment moves with the text. Undo and redo move it back and forth. When only part of the phrase moves, the comment keeps the part that stays, and letters the move brings from outside never join it. In Suggesting, the comment stays on the struck original until the move is accepted or rejected. A pasted copy, and a cut pasted a second time, carry no comment. A paste without formatting, a paste after another edit or into another editor, and any move in a document bound to a sync room map the comment by position, so a comment whose whole text moves reads `unavailable`.
 
@@ -136,10 +136,12 @@ Open the toolbar comments counter (**All comments**) or select text and click **
 
 Set `readOnly` on both `EditorRoot` and `Editor` to prevent document edits. Comment permissions remain an application decision; this example permits new comments and replies.
 
-For static rendering, configure `CommentsPlugin` with `commentDecorationAttributes` from the copied `comment-static` item, then pass the editor to `EditorStatic`. Install those items when adding a static view:
+`CommentsPlugin` paints highlights natively on CSS Custom Highlight channels (`::highlight(editor-comment)`, `::highlight(editor-comment-2)`, `::highlight(editor-comment-hover)`, and `::highlight(editor-comment-active)`) with default styles in `@layer platejs` and zero wrapper elements in live DOM. Use `commentsSetHovered(editor, ids)` (and `useHoveredCommentIds()` from `platejs/comments/react`) to coordinate hover state between custom margin cards and text highlights.
+
+In static rendering (`EditorStatic` or `renderStaticHtml`), print, browsers without `CSS.highlights`, and **Review accessibility mode** (`setReviewAccessibilityMode(mounted, true)` from `platejs/dom`), Plate renders semantic `<mark data-highlight="comment" data-highlight-key="...">` elements automatically. Pass an editor configured with `CommentsPlugin` directly to `EditorStatic`:
 
 ```bash
-npx shadcn@latest add @plate/comment-static @plate/editor-static
+npx shadcn@latest add @plate/editor-static
 ```
 
 Each independently loaded editor resolves `CommentAnchors` against its document revision. Views of one model share that loaded data. When a saved anchor comes from a different revision, Comments verifies the quote context before reattaching and leaves unmatched anchors unresolved rather than relocating them onto unrelated text.
@@ -176,7 +178,7 @@ export function selectCommentThread(threadId: string) {
 
 | Value | Meaning |
 | --- | --- |
-| `{ type: 'range', status: 'attached', range, elementId, quote }` | Current mapped coverage, start block ID, and live quote text are available |
+| `{ type: 'range', status: 'attached', range, ranges, elementId, quote }` | Current mapped coverage (`range` is the first piece in `ranges`), start block ID, and live quote text are available |
 | `{ type: 'range', status: 'unavailable' }` | No range can be shown in this document projection |
 | `{ type: 'change', id, status, activeChangeId, groupId, ranges, locations, incarnation?, members? }` | Resolved authored change outcome (`pending`, `accepted`, `rejected`, `contested`, `deleted`, or `unavailable` when `AuthoredPlugin` is absent); `ranges` and `locations` are empty under a preview while `activeChangeId` and `groupId` stay populated |
 | `null` | No thread exists for that ID |
@@ -222,7 +224,9 @@ The `data` passed to `createThread` belongs to the thread; its first message get
 
 ### Discover conversations
 
-Render `AllCommentsButton` inside a toolbar whenever the editor installs Comments. It opens a lazy, paginated dialog over published records and works without a document selection, in read-only views, and without Suggestions. The **All**, **Open**, **Mine**, and **Resolved** filters show live counts and pair with instant search over quoted excerpts, message text, and author names; target availability does not remove a record from those filters.
+Render `AllCommentsButton` inside a toolbar whenever the editor installs Comments. It opens a lazy, paginated dialog over published records and works without a document selection, in read-only views, and without Suggestions. The **All**, **Open**, **Mine**, and **Resolved** filters show live counts and pair with instant search over quoted excerpts, message text, and author names; target availability does not remove a record from those filters. The **Annotations** filter lists every live comment, suggestion, and diagnostic in reading order (`Enter` jumps to and activates the target; `Escape` closes and returns focus to the editor caret), alongside a **Review accessibility mode** switch that renders semantic `<mark>` elements on demand for screen readers.
+
+In `DiscussionKit` and `FloatingDiscussionKit`, press `Alt+F8` / `Shift+Alt+F8` to cycle across annotations, `Alt+C` to focus the active thread or diagnostic popover at the caret, and `Escape` to return focus to the exact editor caret. Caret entry into annotations is announced through a debounced `aria-live="polite"` region.
 
 Rows whose target cannot be shown in the current view display **Target unavailable in this view**; attached rows enable **Show in document** directly. A thread on a suggestion says what the review did once the suggestion is no longer pending: **Suggestion accepted**, **Suggestion rejected**, **Suggestion accepted and rejected** when it holds both verdicts, or **Suggestion deleted** when it left with no verdict, such as when accepting a struck table took it. These labels read the same after a reload. A pending suggestion reads **Target unavailable in this view** under a preview, because its ranges name places of the stored document.
 
@@ -528,8 +532,8 @@ const serverComments = CoreCommentsPlugin.configure({
 | Owner | Responsibility |
 | --- | --- |
 | `platejs/comments` | Own records, optional `storage: 'crdt'` document record sets, quote-verified anchors, `encodeCommentAnchor`, `fitCommentBody`, versioned `applyRemote`, actions, subscriptions, change-target attachment resolution, and private native range handles |
-| `platejs/comments/react` | Add selection commands, shortcuts, highlight clicks, `useActiveCommentIds`, `usePendingComment`, `useCommentThread`, `useOpenCommentThreadIds`, and `useCommentThreadIndex` |
-| Copied `comment`, `comment-toolbar-button`, `user-directory`, `discussion`, and `floating-discussion` items | Style highlights; supply author profiles; render forms, cards, live block triggers, popover discussions, right-margin `FloatingDiscussionKit` columns, and document-level discovery |
+| `platejs/comments/react` | Add selection commands, shortcuts, highlight clicks, `useActiveCommentIds`, `useHoveredCommentIds`, `usePendingComment`, `useCommentThread`, `useOpenCommentThreadIds`, and `useCommentThreadIndex` |
+| Copied `comment`, `comment-toolbar-button`, `user-directory`, `discussion`, and `floating-discussion` items | Supply author profiles; render forms, cards, live block triggers, popover discussions, right-margin `FloatingDiscussionKit` columns, keyboard annotation navigation (`Alt+F8`, `Shift+Alt+F8`, `Alt+C`, `Escape`), live screen-reader announcements, and document-level discovery with Review accessibility mode |
 | Your application | Choose `storage: 'external'` (store thread rows, save `anchors()`, and broadcast `applyRemote` updates) or `storage: 'crdt'` (configure matching `SyncServer` plugins), supply author profiles to `UserDirectoryProvider`, and authorize mutations |
 
 Comment messages remain separate from document nodes and marks. A message edit notifies that thread's subscribers without resolving anchors or refreshing editor decorations. Author profiles live in the copied `UserDirectoryProvider` mounted above `EditorRoot`; read them with `useUser(id)` or `useUserDirectory()`, and merge profiles at runtime with `mergeUsers` when `writable` is `true`. Threads, replies and resolutions record the author of the view they run through, else the editor's `userId`, or the local user, `'local'`, when the editor has none.
@@ -626,19 +630,19 @@ Review every report row, then save `migrated.output` together with the non-null 
 
 | Group | Helpers |
 | --- | --- |
-| Reads | `commentsGetThreads(editor)`, `commentsGetThread(editor, id)`, `commentsGetSnapshot(editor)`, `commentsAnchors(editor)`, `commentsAttachment(editor, id)`, `commentsIdsAt(editor, location)`, `commentsActiveIds(editor)`, `commentsPendingRange(editor)` |
-| Presentation and sync | `commentsSetActive(editor, ids)`, `commentsApplyRemote(editor, update)`, `commentsDiscardOrphan(editor, id)` |
+| Reads | `commentsGetThreads(editor)`, `commentsGetThread(editor, id)`, `commentsGetSnapshot(editor)`, `commentsAnchors(editor)`, `commentsAttachment(editor, id)`, `commentsIdsAt(editor, location)`, `commentsActiveIds(editor)`, `commentsHoveredIds(editor)`, `commentsPendingRange(editor)` |
+| Presentation and sync | `commentsSetActive(editor, ids)`, `commentsSetHovered(editor, ids)`, `commentsApplyRemote(editor, update)`, `commentsDiscardOrphan(editor, id)` |
 | Pending composer | `commentsBegin(editor, range?)`, `commentsCancel(editor)`, `commentsCreate(editor, body, options?)` |
 | Durable actions | `commentsCreateThread(editor, input)`, `commentsReply(editor, id, body, options?)`, `commentsEdit(editor, id, messageId, body, options?)`, `commentsRemoveMessage(editor, id, messageId, options?)`, `commentsRemoveThread(editor, id, options?)`, `commentsSetData(editor, id, data, options?)`, `commentsResolve(editor, id, options?)`, `commentsReopen(editor, id, options?)` |
-| Subscriptions | `commentsSubscribeThread(editor, id, fn)`, `commentsSubscribeThreads(editor, fn)`, `commentsSubscribeAttachments(editor, fn)`, `commentsSubscribeSnapshot(editor, fn)`, `commentsSubscribeActive(editor, fn)`, `commentsSubscribeAnchors(editor, fn)` |
+| Subscriptions | `commentsSubscribeThread(editor, id, fn)`, `commentsSubscribeThreads(editor, fn)`, `commentsSubscribeAttachments(editor, fn)`, `commentsSubscribeSnapshot(editor, fn)`, `commentsSubscribeActive(editor, fn)`, `commentsSubscribeHovered(editor, fn)`, `commentsSubscribeAnchors(editor, fn)` |
 
 - `commentsCreate` and `commentsCreateThread` resolve to `Promise<CommentMutationResult<string>>`; all other durable actions resolve to `Promise<CommentMutationResult<undefined>>`. Check `result.status === 'applied'` before clearing composer input (`'aborted'`, `'invalid'` with `reason`, `'rejected'`, and `'stale'` keep input intact).
 - Pass ranges from the calling view to `commentsBegin` and `commentsCreateThread`, and read `commentsPendingRange(editor)`, `commentsAttachment(editor, id)`, and `commentsSubscribeAttachments(editor, fn)` through the exact view consuming them.
-- `commentsSubscribeThread` and `commentsSubscribeThreads` observe semantic thread changes only; `commentsSubscribeAttachments` observes placement mapping; `commentsSubscribeAnchors` fires before `mutate` on create and when saved anchors or orphan issues change.
+- `commentsSubscribeThread` and `commentsSubscribeThreads` observe semantic thread changes only; `commentsSubscribeAttachments` observes placement mapping; `commentsSubscribeAnchors` fires when a thread's saved anchor is committed, replaced, or removed, or when orphan issues change.
 
 ### Copied UI and floating margin column
 
-- `CommentKit` (`@plate/comment`) configures highlight styling; `DiscussionKit` (`@plate/discussion`) adds block triggers and popover threads; `UserDirectoryProvider` (`@plate/user-directory`) supplies `UserProfile` records above `EditorRoot`.
+- `CommentKit` (`@plate/comment`) installs `CommentsPlugin` (highlights paint via `::highlight(editor-comment*)` with `@layer platejs` defaults); `DiscussionKit` (`@plate/discussion`) adds block triggers, popover threads, `Alt+F8` / `Shift+Alt+F8` / `Alt+C` / `Escape` navigation, and `announceAnnotations`; `UserDirectoryProvider` (`@plate/user-directory`) supplies `UserProfile` records above `EditorRoot`.
 - Install `npx shadcn@latest add @plate/floating-discussion` to swap `FloatingDiscussionKit` in place of `DiscussionKit` for a non-overlapping right-margin comment and suggestion column that falls back to the popover on narrow viewports.
 - Custom overlays can combine `useRangeAnchorGeometry` / `useLineBoxAnchors` (`platejs/react`) with `captureTextQuoteAnchor` / `relocateTextQuoteAnchor` (`platejs`).
 

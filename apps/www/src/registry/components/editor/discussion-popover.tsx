@@ -20,6 +20,8 @@ import {
 import { useActiveCommentIds, usePendingComment } from 'platejs/comments/react';
 import {
   focusEditor as plateFocusEditor,
+  hitTest,
+  type Mounted,
   mountedOf,
   mountsOf,
   resolveDOMNode,
@@ -65,6 +67,7 @@ import {
 import {
   DISCUSSION_PAGE_SIZE,
   type DiscussionItem,
+  hasSameEditorAncestor,
   NO_GROUPS,
   NO_IDS,
   PendingCommentFocusGuardProvider,
@@ -174,75 +177,220 @@ function useMargin(host: HTMLElement, enabled: boolean, reservable: boolean) {
   return enabled && (mode !== 'reserve' || reservable) ? mode : null;
 }
 
+const COMMENT_HIT_CHANNELS = [
+  'comment',
+  'comment-2',
+  'comment-hover',
+  'comment-active',
+] as const;
+
+type AnnotationClickHit = Readonly<{
+  changeId: string | null;
+  commentIds: readonly string[];
+}>;
+
+const decodeHighlightKeys = (el: Element): readonly string[] => {
+  const raw = el.getAttribute('data-highlight-key');
+  if (!raw) return [];
+  return raw.split(' ').flatMap((part) => {
+    if (!part) return [];
+    try {
+      return [decodeURIComponent(part)];
+    } catch {
+      return [part];
+    }
+  });
+};
+
+const isCoveredByOpenSheet = (
+  doc: Document,
+  clientX: number,
+  clientY: number
+): boolean => {
+  if (!doc.querySelector('dialog[data-discussion-sheet][open]')) return false;
+  if (!(clientX || clientY)) return true;
+  const top = doc.elementFromPoint(clientX, clientY);
+  return Boolean(top?.closest('dialog[data-discussion-sheet][open]'));
+};
+
 function useAnnotations(
   editor: Editor,
-  host: HTMLElement,
+  mounted: Mounted,
   enabled: boolean,
   suggestions: boolean,
   narrow: boolean
 ) {
+  const { host } = mounted;
   const coarse = useCoarsePointer(host.ownerDocument);
   React.useEffect(() => {
     if (!enabled) return undefined;
     const owner = new AbortController();
     const options = { signal: owner.signal };
-    const annotation = (target: EventTarget | null) => {
+    const annotation = (
+      target: EventTarget | null,
+      clientX: number,
+      clientY: number
+    ): AnnotationClickHit | null => {
       if (
         !(target instanceof Element) ||
+        target.closest(
+          'dialog[data-discussion-sheet], [data-discussion-popover]'
+        ) ||
         target.closest('[data-editor=true]') !== host ||
         target.closest('button,input,textarea,select')
       ) {
         return null;
       }
-      return (
-        target.closest('[data-comment-id],[data-suggestion]') ??
-        target.closest('a')?.querySelector('[data-comment-id]')
-      );
-    };
-    const activate = (el: Element) => {
+
       const ids = new Set<string>();
-      for (
-        let node: Element | null = el;
-        node && host.contains(node);
-        node = node.parentElement
-      ) {
-        const id = node.getAttribute('data-comment-id');
-        if (id && commentsGetThread(editor, id)) ids.add(id);
+      const geometryHit = hitTest(
+        mounted,
+        clientX,
+        clientY,
+        COMMENT_HIT_CHANNELS
+      );
+      if (geometryHit) {
+        for (const entry of geometryHit.annotations) {
+          if (commentsGetThread(editor, entry.key)) ids.add(entry.key);
+        }
       }
-      const id = el
+
+      if (ids.size === 0) {
+        const hostRect = host.getBoundingClientRect();
+        if (
+          !geometryHit ||
+          !(clientX || clientY) ||
+          !(hostRect.width || hostRect.height)
+        ) {
+          const highlightEl =
+            target.closest('[data-highlight^="comment"][data-highlight-key]') ??
+            target
+              .closest('a')
+              ?.querySelector(
+                '[data-highlight^="comment"][data-highlight-key]'
+              );
+          for (
+            let node: Element | null = highlightEl ?? null;
+            node && host.contains(node);
+            node = node.parentElement
+          ) {
+            if (!node.getAttribute('data-highlight')?.startsWith('comment')) {
+              continue;
+            }
+            for (const id of decodeHighlightKeys(node)) {
+              if (commentsGetThread(editor, id)) ids.add(id);
+            }
+          }
+        }
+      }
+
+      const suggestionId = target
         .closest('[data-suggestion]')
         ?.getAttribute('data-suggestion')
         ?.split(' ')[0];
-      const change =
-        suggestions && id && authoredChange(editor, id)?.state === 'pending'
-          ? id
+      const changeId =
+        suggestions &&
+        suggestionId &&
+        authoredChange(editor, suggestionId)?.state === 'pending'
+          ? suggestionId
           : null;
-      if (!ids.size && !change) return false;
-      commentsSetActive(editor, [...ids]);
+
+      if (!ids.size && !changeId) return null;
+      return { changeId, commentIds: [...ids] };
+    };
+    const activate = (hit: AnnotationClickHit) => {
+      if (!hit.commentIds.length && !hit.changeId) return false;
+      commentsSetActive(editor, hit.commentIds);
       if (suggestions) {
-        authoredSetView(editor, { activeId: ids.size ? null : change });
+        authoredSetView(editor, {
+          activeId: hit.commentIds.length ? null : hit.changeId,
+        });
       }
       return true;
     };
+    const isEditablePlainTarget = (target: EventTarget | null) =>
+      target instanceof Element &&
+      !target.closest(
+        'dialog[data-discussion-sheet], [data-discussion-popover]'
+      ) &&
+      target.closest('[data-editor=true]') === host &&
+      !target.closest(
+        'button,input,textarea,select,[data-discussion-block-trigger]'
+      );
+    let lastPointerDownWasPlain = false;
     host.addEventListener(
       'pointerdown',
       (event) => {
-        if (event.button !== 0 || (narrow && event.pointerType === 'touch')) {
+        if (
+          event.defaultPrevented ||
+          event.button !== 0 ||
+          (narrow && event.pointerType === 'touch')
+        ) {
+          lastPointerDownWasPlain = false;
           return;
         }
-        const el = annotation(event.target);
-        if (el) activate(el);
+        if (
+          isCoveredByOpenSheet(host.ownerDocument, event.clientX, event.clientY)
+        ) {
+          lastPointerDownWasPlain = false;
+          return;
+        }
+        const hit = annotation(event.target, event.clientX, event.clientY);
+        if (hit) {
+          lastPointerDownWasPlain = false;
+          activate(hit);
+          return;
+        }
+        if (isEditablePlainTarget(event.target)) {
+          lastPointerDownWasPlain = true;
+          if (commentsActiveIds(editor).length > 0) {
+            commentsSetActive(editor, []);
+          }
+          if (suggestions) authoredSetView(editor, { activeId: null });
+          return;
+        }
+        lastPointerDownWasPlain = false;
       },
       options
     );
-    if (narrow && coarse) {
-      listenForTaps(host, annotation, activate, owner.signal);
+    host.addEventListener(
+      'click',
+      (event) => {
+        const wasPlain = lastPointerDownWasPlain;
+        lastPointerDownWasPlain = false;
+        if (
+          !wasPlain ||
+          event.defaultPrevented ||
+          isCoveredByOpenSheet(
+            host.ownerDocument,
+            event.clientX,
+            event.clientY
+          ) ||
+          !isEditablePlainTarget(event.target) ||
+          annotation(event.target, event.clientX, event.clientY)
+        ) {
+          return;
+        }
+        if (commentsActiveIds(editor).length > 0) {
+          commentsSetActive(editor, []);
+        }
+        if (suggestions) authoredSetView(editor, { activeId: null });
+      },
+      options
+    );
+    if (narrow) {
+      listenForTaps(host, annotation, activate, owner.signal, coarse);
     }
     return () => owner.abort();
-  }, [coarse, editor, enabled, host, narrow, suggestions]);
+  }, [coarse, editor, enabled, host, mounted, narrow, suggestions]);
 }
 
-type Area = { host: HTMLElement; primary: boolean; root?: string };
+type Area = {
+  host: HTMLElement;
+  mounted: Mounted;
+  primary: boolean;
+  root?: string;
+};
 
 function sheetTitle(items: DiscussionItem[]) {
   const comments = items.some((item) => item.kind === 'comment');
@@ -254,6 +402,7 @@ function sheetTitle(items: DiscussionItem[]) {
 
 function DiscussionPopover({
   host,
+  mounted,
   primary,
   root,
   activeId = null,
@@ -276,7 +425,7 @@ function DiscussionPopover({
   const rawPending = usePendingComment();
   const view = useEditorSelector(readAuthoredViewMode);
   const narrow = useNarrowScreen(host);
-  useAnnotations(editor, host, primary && !panel.open, suggestions, narrow);
+  useAnnotations(editor, mounted, primary && !panel.open, suggestions, narrow);
   const inArea = (range: Span) =>
     index.areaBlockIndexOf(rangeStart(range)) !== undefined;
   const pendingRange = useEditorSelector(
@@ -518,7 +667,12 @@ function DiscussionPopover({
     else blocked.current.delete(id);
   };
   const focus = () => {
-    if (!plateFocusEditor(editor)) host.focus({ preventScroll: true });
+    const targetRoot = range ? ends(range).root : root;
+    if (
+      !plateFocusEditor(editor, targetRoot ? { root: targetRoot } : undefined)
+    ) {
+      host.focus({ preventScroll: true });
+    }
   };
   const restoreFocus = (node: HTMLElement | null = host) => {
     if (isFocusLostOrOnAncestor(node, host.ownerDocument.activeElement)) {
@@ -657,7 +811,9 @@ function DiscussionPopover({
           open && (
             <DiscussionSheet
               host={host}
-              onDismiss={dismiss}
+              onDismiss={() => {
+                if (dismiss()) restoreFocus(popover.current);
+              }}
               onFocus={onFocus}
               onOpen={onPlaced}
               ref={popover}
@@ -732,23 +888,38 @@ function Review(props: Area) {
   return <DiscussionPopover {...props} activeId={change?.id} />;
 }
 
+function NestedAreaAnnotations({ mounted }: { mounted: Mounted }) {
+  const editor = useEditor();
+  const panel = useCommentsPanelState(editor);
+  const suggestions =
+    React.useContext(SuggestionsInstalledContext) &&
+    !(panel.open && panel.suggestions);
+  const narrow = useNarrowScreen(mounted.host);
+  useAnnotations(editor, mounted, !panel.open, suggestions, narrow);
+  return null;
+}
+
 export function Discussion({ mounted }: SlotProps) {
   const editor = useEditor();
   const suggestions = React.useContext(SuggestionsInstalledContext);
-  if (!mounted || mounted.host.parentElement?.closest('[data-editor=true]')) {
+  if (!mounted) {
     return null;
   }
   const { host, root, scope } = mounted;
+  if (hasSameEditorAncestor(editor, host)) {
+    return <NestedAreaAnnotations mounted={mounted} />;
+  }
   const first = [...mountsOf(editor)].find(
     (m) =>
       m.scope === scope &&
       (m.root ?? 'main') === (root ?? 'main') &&
-      !m.host.parentElement?.closest('[data-editor=true]')
+      !hasSameEditorAncestor(editor, m.host)
   );
   const AreaComponent = suggestions ? Review : DiscussionPopover;
   return (
     <AreaComponent
       host={host}
+      mounted={mounted}
       root={root}
       primary={!first || first === mounted}
     />

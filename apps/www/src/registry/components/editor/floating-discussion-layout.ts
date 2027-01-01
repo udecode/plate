@@ -457,18 +457,15 @@ const escapeCssAttrValue = (value: string): string => {
 };
 
 /**
- * Builds a `CSS.escape`-safe bidirectional hover highlight rule for a margin
- * comment or authored-suggestion card.
+ * Builds a `CSS.escape`-safe hover highlight rule for a margin authored-suggestion
+ * card. Comments paint hover natively through `commentsSetHovered` and return `null`.
  */
 export function buildFloatingDiscussionHoverRule(
   item: Readonly<{ id: string; kind: 'comment' | 'pending' | 'suggestion' }>
 ): string | null {
-  if (item.kind === 'pending' || item.id.length === 0) return null;
+  if (item.kind !== 'suggestion' || item.id.length === 0) return null;
   const escaped = escapeCssAttrValue(item.id);
 
-  if (item.kind === 'comment') {
-    return `[data-comment-id="${escaped}"]{border-bottom-color:var(--color-highlight)!important;background-color:color-mix(in oklab,var(--color-highlight) 30%,transparent)!important}`;
-  }
   return `[data-suggestion~="${escaped}"]{--suggestion-bg:var(--suggestion-hover)!important}`;
 }
 

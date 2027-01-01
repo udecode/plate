@@ -27,6 +27,105 @@ import { useToolbarScrollDismiss } from '@/registry/components/editor/toolbar-ov
 
 export { runWithOutsideFocusRestore };
 
+/** Tracks whether focus currently sits inside `popoverRef` across capture-phase focus transitions. */
+export function usePopoverFocused(
+  popoverRef: React.RefObject<HTMLElement | null>,
+  host: HTMLElement | null
+): boolean {
+  const focusedRef = React.useRef(false);
+  const subscribe = React.useCallback(
+    (notify: () => void) => {
+      const doc =
+        host?.ownerDocument ??
+        popoverRef.current?.ownerDocument ??
+        (typeof document !== 'undefined' ? document : null);
+      if (!doc) return () => undefined;
+
+      const sync = (next: boolean) => {
+        if (focusedRef.current === next) return;
+        focusedRef.current = next;
+        notify();
+      };
+      const onFocusIn = (event: FocusEvent) => {
+        const el = popoverRef.current;
+        sync(
+          Boolean(
+            el?.isConnected &&
+            event.target instanceof Node &&
+            el.contains(event.target)
+          )
+        );
+      };
+      const onFocusOut = (event: FocusEvent) => {
+        const el = popoverRef.current;
+        const next = event.relatedTarget;
+        sync(
+          Boolean(el?.isConnected && next instanceof Node && el.contains(next))
+        );
+      };
+
+      doc.addEventListener('focusin', onFocusIn, true);
+      doc.addEventListener('focusout', onFocusOut, true);
+      return () => {
+        doc.removeEventListener('focusin', onFocusIn, true);
+        doc.removeEventListener('focusout', onFocusOut, true);
+      };
+    },
+    [host, popoverRef]
+  );
+  const getSnapshot = React.useCallback(() => {
+    const el = popoverRef.current;
+    if (!el?.isConnected) return false;
+    const active = el.ownerDocument.activeElement;
+    return focusedRef.current || (active !== null && el.contains(active));
+  }, [popoverRef]);
+
+  return React.useSyncExternalStore(subscribe, getSnapshot, () => false);
+}
+
+/** Cancels a pending hover open/close timer for an anchored diagnostic popover. */
+export const clearPopoverHoverTimer = (
+  ref: React.RefObject<number | null>,
+  kindRef: React.RefObject<'close' | 'open' | null>
+): void => {
+  if (ref.current !== null) {
+    window.clearTimeout(ref.current);
+    ref.current = null;
+  }
+  kindRef.current = null;
+};
+
+/** Restarts a hover open/close timer for an anchored diagnostic popover. */
+export const restartPopoverHoverTimer = (
+  ref: React.RefObject<number | null>,
+  kindRef: React.RefObject<'close' | 'open' | null>,
+  kind: 'close' | 'open',
+  delayMs: number,
+  callback: () => void
+): void => {
+  clearPopoverHoverTimer(ref, kindRef);
+  kindRef.current = kind;
+  ref.current = window.setTimeout(() => {
+    ref.current = null;
+    kindRef.current = null;
+    callback();
+  }, delayMs);
+};
+
+/** Whether a keyboard shortcut should reopen a dismissed diagnostic popover. */
+export const isDiagnosticPopoverReopenKey = (event: KeyboardEvent): boolean =>
+  event.key === 'F8' ||
+  (event.altKey && (event.key?.toLowerCase() === 'c' || event.code === 'KeyC'));
+
+/** Runs `restore` when keyboard focus currently sits inside `popoverRef`. */
+export const restoreFocusFromPopover = (
+  popoverRef: React.RefObject<HTMLElement | null>,
+  restore: () => void
+): void => {
+  const el = popoverRef.current;
+  if (el?.contains(el.ownerDocument.activeElement)) restore();
+};
+
 type ContentCallbacks = {
   /** Return false to ignore Escape without closing or preventing default. */
   onEscapeKeyDown?: (event: KeyboardEvent) => boolean | void;

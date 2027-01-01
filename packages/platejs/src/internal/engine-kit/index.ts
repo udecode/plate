@@ -22,9 +22,10 @@ export class EdgeError extends Error {
     this.detail = detail;
   }
 }
-const plainPrototypes = new Set([null, Object.prototype]);
-export const isPlainRecord = (x: unknown): x is Record<string, unknown> =>
-  isRecord(x) && plainPrototypes.has(Object.getPrototypeOf(x));
+export const isPlainRecord = (x: unknown): x is Record<string, unknown> => {
+  const proto: unknown = isRecord(x) ? Object.getPrototypeOf(x) : undefined;
+  return proto === null || proto === Object.prototype;
+};
 /** Orders text by its UTF-16 units, so that no locale changes a digest. */
 export const compareStrings = (a: string, b: string): number =>
   a < b ? -1 : a > b ? 1 : 0;

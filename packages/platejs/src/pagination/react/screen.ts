@@ -1,5 +1,12 @@
 // The part of the screen that shows an element.
-import { ancestors, required } from '../../dom/layout';
+import {
+  ancestors,
+  listen,
+  meet,
+  required,
+  stopAll,
+  trail,
+} from '../../dom/layout';
 
 export interface Rect {
   readonly left: number;
@@ -42,73 +49,48 @@ export function onSizes(
   return { sizes, stop };
 }
 
-/** Follows what holds an element: how it cuts the element off, and when that can have changed. */
-export class Screen {
-  #holders: ReadonlyArray<{
-    readonly el: Element;
-    readonly x: boolean;
-    readonly y: boolean;
-  }> = [];
-  readonly #el: HTMLElement;
-  constructor(el: HTMLElement, changed: () => unknown, signal: AbortSignal) {
-    this.#el = el;
-    const page = el.ownerDocument;
-    const win = required(page.defaultView);
-    this.#look();
-    signal.addEventListener(
-      'abort',
-      onSizes(el, () => [el, ...this.#holders.map((at) => at.el)], changed).stop
-    );
-    const onScroll = (event: Event) => {
-      const target = event.target as Node;
-      if (target === page || target.contains(el)) changed();
-    };
-    const again = () => {
-      this.#look();
-      changed();
-    };
-    const root = el.getRootNode();
-    for (const each of new Set([win, root])) {
-      each.addEventListener('scroll', onScroll, {
-        capture: true,
-        passive: true,
-        signal,
+/**
+ * Follows what cuts an element off, and runs `changed` when it can have changed. The result tells what is left of the
+ * window. That can have less than no width or height.
+ */
+export function screenOf(
+  el: HTMLElement,
+  changed: () => unknown,
+  signal: AbortSignal
+) {
+  const page = el.ownerDocument;
+  const win = required(page.defaultView);
+  const holders = () => ancestors(el).filter((each) => each !== el);
+  const stops = [
+    onSizes(el, () => [el, ...holders()], changed).stop,
+    ...[...trail(el), win].map((at) => listen(at, 'scroll', changed)),
+    listen(win, 'resize', changed),
+    listen(page, 'transitionend', changed, true),
+    listen(page, 'animationend', changed, true),
+  ];
+  signal.addEventListener('abort', () => stopAll(stops));
+  return (): Rect => {
+    const { clientWidth, clientHeight } = page.documentElement;
+    return holders()
+      .map((each): Rect => {
+        const { overflowX, overflowY } = getComputedStyle(each);
+        const { left, top, right, bottom } = each.getBoundingClientRect();
+        const [x, y] = [overflowX, overflowY].map((how) =>
+          how === 'visible' ? 1 / 0 : 0
+        );
+        // An axis on which nothing is cut off has no end.
+        return {
+          left: left - x,
+          top: top - y,
+          right: right + x,
+          bottom: bottom + y,
+        };
+      })
+      .reduce(meet, {
+        left: 0,
+        top: 0,
+        right: clientWidth,
+        bottom: clientHeight,
       });
-    }
-    win.addEventListener('resize', again, { signal });
-    for (const type of ['transitionend', 'animationend']) {
-      page.addEventListener(type, again, { capture: true, signal });
-    }
-  }
-  #look() {
-    const { body, documentElement } = this.#el.ownerDocument;
-    this.#holders = ancestors(this.#el).flatMap((el) => {
-      if ([this.#el, body, documentElement].includes(el)) return [];
-      const { overflowX, overflowY } = getComputedStyle(el);
-      return { el, x: overflowX !== 'visible', y: overflowY !== 'visible' };
-    });
-  }
-  /** What is left of the window after everything that cuts the element off. */
-  clip(): Rect {
-    const { clientWidth, clientHeight } =
-      this.#el.ownerDocument.documentElement;
-    let [left, top, right, bottom] = [0, 0, clientWidth, clientHeight];
-    for (const { el, x, y } of this.#holders) {
-      const box = el.getBoundingClientRect();
-      if (x) {
-        left = Math.max(left, box.left);
-        right = Math.min(right, box.right);
-      }
-      if (y) {
-        top = Math.max(top, box.top);
-        bottom = Math.min(bottom, box.bottom);
-      }
-    }
-    return {
-      left,
-      top,
-      right: Math.max(left, right),
-      bottom: Math.max(top, bottom),
-    };
-  }
+  };
 }

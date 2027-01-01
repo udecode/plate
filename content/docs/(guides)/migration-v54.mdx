@@ -175,7 +175,7 @@ Use these tables to port app-owned plugins, hooks, utilities, and custom routes 
 | `.overrideEditor({ normalizeNode })` | `provide(correctionFacet, ...)` | Structural document normalization runs through `correctionFacet` |
 | `rules.break` / `rules.delete` / `isStrictSiblings` | `commandFacet`, `schema.element.textBlock({ ownsExit: true })`, `blockContent: false` + `schema.content.element(...)` | Express structural constraints in `schemaContribution` and break rules in `commandFacet` |
 | `createRuleFactory` / `@platejs/autoformat` rules | `defineInputRule` + `inputRuleFacet` | Input rule `apply` receives `tx` and `decline()` |
-| `decorate` | `provide(decorationFacet, ...)` | Returns ranged decorations without mutating the document |
+| `decorate` | `decoration({ pluginKey, ... })` | Declares typed decoration lanes (`block`, `container`, `nodes`, `ranges`, `folds`, `selections`, `overlays`, `observe`) without mutating the document |
 | `shortcuts` / `useHotkeys` | `keymap(pluginKey, { 'mod+shift+k': ... })` | Keymap bindings live inside `build()` and work across React and headless DOM hosts |
 | `.extend(...)` / `withReact` split | `definePlugin({ key, build: () => [CorePlugin, ...] })` | Extends a headless plugin with React views, slots, and DOM handlers |
 | `override.enabled: { [key]: false }` / `override.components` | Omit plugin, `.configure({ enabled: false })`, or pass `nodeView(...)` | Compose the active plugin array directly |

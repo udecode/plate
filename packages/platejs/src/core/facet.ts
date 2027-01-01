@@ -8,6 +8,8 @@ export type Precedence = 'highest' | 'high' | 'default' | 'low' | 'lowest';
 export interface Facet<In, Out = readonly In[]> {
   readonly name: string;
   combine(values: readonly In[], plugins: CompiledPlugins): Out;
+  /** What comes along with the first value, such as the code that reads them. An app that gives no value never loads it. */
+  readonly brings?: (() => Plugin) | undefined;
 }
 /** Atomic facet provision node emitted by `provide(...)`. */
 export interface FacetNode {
@@ -38,8 +40,9 @@ export const defineFacet = <In, Out = readonly In[]>(
   name: string,
   combine: (values: readonly In[], plugins: CompiledPlugins) => Out = (
     values
-  ) => values as unknown as Out
-): Facet<In, Out> => Object.freeze({ name, combine });
+  ) => values as unknown as Out,
+  brings?: () => Plugin
+): Facet<In, Out> => Object.freeze({ name, combine, brings });
 
 /** Adds a value to a facet. One that several plugins bring along counts once. */
 export const provide = <In, Out, const V extends In = In>(

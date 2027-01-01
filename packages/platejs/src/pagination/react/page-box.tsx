@@ -23,7 +23,7 @@ import {
   usePageOfBlock,
   usePageOfPoint,
 } from './hooks';
-import { type Rect, Screen } from './screen';
+import { type Rect, screenOf } from './screen';
 
 type ViewportRect = Readonly<Omit<DOMRectReadOnly, 'toJSON'>>;
 
@@ -110,10 +110,16 @@ const round = (scale: number) => Math.round(scale * 1e4) / 1e4 || 1;
 function read(
   { host }: MountedHost<HTMLElement>,
   desk: Desk | null,
-  screen: Screen,
+  clipOf: () => Rect,
   index: number | null
 ): PageBox | null {
-  const clip = screen.clip();
+  const { left: start, top: head, right: end, bottom: foot } = clipOf();
+  const clip: Rect = {
+    left: start,
+    top: head,
+    right: Math.max(start, end),
+    bottom: Math.max(head, foot),
+  };
   const shown = desk?.mounted?.host === host ? desk.shown : null;
   let page: Rect;
   let content: Rect;
@@ -215,9 +221,9 @@ export function usePageBox({
       say(null);
       return undefined;
     }
-    const update = () => say(read(mounted, desk, screen, index));
+    const update = () => say(read(mounted, desk, clipOf, index));
     const life = new AbortController();
-    const screen = new Screen(mounted.host, update, life.signal);
+    const clipOf = screenOf(mounted.host, update, life.signal);
     update();
     const stop = desk?.subscribe(update);
     return () => {

@@ -477,37 +477,36 @@ const plugins = [LinkPlugin, MentionPlugin, HighlightPlugin];
 
 Use `requires` for a real installation requirement. Competing shortcuts, input rules, and format mappings own their local `priority`; plugin registration has no global priority.
 
-### Decoration styling
+### Decorations
 
-Configure `decorate.attributes` in the copied feature file. The existing `read` keeps ownership of ranges and semantic markers, and `observe` keeps ownership of invalidation.
+Provide a `DecorationSource` from `build()` with `decoration({ pluginKey, ... })`. Style highlight channels with `::highlight(editor-<channel>)` CSS rules (defaults live in `@layer platejs`, so unlayered rules win).
 
 ```tsx
 import {
-  FindPlugin as CoreFindPlugin,
-  decorationFacet,
+  type HighlightPart,
+  decoration,
   definePlugin,
-  provide,
 } from 'platejs';
 
-const StyledFindPlugin = definePlugin({
-  key: 'styledFind',
-  requires: [CoreFindPlugin],
+const TodoHighlightPlugin = definePlugin({
+  key: 'todoHighlight',
   build: () => [
-    provide(decorationFacet, {
-      decorate: () => [],
-      pluginKey: 'styledFind',
+    decoration({
+      isPaint: true,
+      pluginKey: 'todoHighlight',
+      block: (): HighlightPart[] => [],
     }),
   ],
 });
 ```
 
-Use a pure callback for per-range presentation. It receives the inferred plugin context, `entry`, and `decoration`. `null` clears inherited presentation. Classes concatenate and styles merge shallowly; later attributes win other collisions. Keep feature selectors out of shared `Editor` skins. See the [decoration API](/docs/api/core/plate-plugin#properties-attrs-decorate).
+Use `block` (with `isPaint: true` for highlight-only sources), `container`, `nodes`, `ranges`, `folds`, `selections`, `overlays`, and `observe` depending on what the source reads. Keep feature selectors out of shared `Editor` skins. See the [decoration API](/docs/api/core/plate-plugin#properties-attrs-decorate).
 
 ### View-local element attributes
 
 Use `reactRenderFacet` (`{ type, useAttributes({ editor, node }) }`) when a plugin needs reactive attributes on rendered elements. Allowed keys are `className`, `placeholder`, `style`, `aria-*`, and `data-*`; reserved editor host attributes are rejected.
 
-Keep `render.attributes` and `inject(...)` callbacks pure because those callbacks run per node. Inline ranges use `decorationFacet`; structural output uses components or slots. See the [Plate Plugin API](/docs/api/core/plate-plugin#properties-attrs-render).
+Keep `render.attributes` and `inject(...)` callbacks pure because those callbacks run per node. Inline ranges use `decoration(...)`; structural output uses components or slots. See the [Plate Plugin API](/docs/api/core/plate-plugin#properties-attrs-render).
 
 ### Declarative DOM specs
 

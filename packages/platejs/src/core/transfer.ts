@@ -31,9 +31,9 @@ const UNSAFE_KEYS = new Set([
 type TransferReceipt = Readonly<{
   at: number;
   host: PluginHost;
+  /** What is left of it once a clipboard has wrapped it in something. */
   html: string;
   json: string;
-  slice: Slice;
 }>;
 let lastReceipt: TransferReceipt | null = null;
 let receiptSeq = 0;
@@ -44,12 +44,8 @@ export function clearTransferReceipt(reader?: Reader): void {
 }
 
 const normalizeClipboardHtml = (html: string): string => {
-  const start = html.indexOf('<!--StartFragment-->');
-  const end = html.lastIndexOf('<!--EndFragment-->');
-  const body =
-    start !== -1 && end > start
-      ? html.slice(start + '<!--StartFragment-->'.length, end)
-      : html;
+  const [, body = html] =
+    /<!--StartFragment-->([^]*)<!--EndFragment-->/.exec(html) ?? [];
   return body.replace(/^(?:\s*<meta\b[^>]*>)+/i, '').trim();
 };
 
@@ -58,14 +54,14 @@ const isPlain = (value: unknown): value is Record<string, unknown> =>
 
 const sanitizeValue = (value: unknown, depth = 0): unknown => {
   if (depth > MAX_SLICE_DEPTH) return undefined;
-  if (value === null || typeof value !== 'object') return value;
   if (Array.isArray(value)) {
     return value
       .map((item) => sanitizeValue(item, depth + 1))
       .filter((item) => item !== undefined);
   }
+  if (!isPlain(value)) return value;
   const out: Record<string, unknown> = {};
-  for (const key of Object.keys(value)) {
+  for (const [key, each] of Object.entries(value)) {
     if (
       UNSAFE_KEYS.has(key) ||
       key.startsWith('{') ||
@@ -73,10 +69,7 @@ const sanitizeValue = (value: unknown, depth = 0): unknown => {
     ) {
       continue;
     }
-    const clean = sanitizeValue(
-      (value as Record<string, unknown>)[key],
-      depth + 1
-    );
+    const clean = sanitizeValue(each, depth + 1);
     if (clean !== undefined) out[key] = clean;
   }
   return out;
@@ -130,139 +123,91 @@ export function parseSlice(reader: Reader, data: string): Slice | null {
   let rawRoots: Readonly<Record<string, unknown>> | undefined;
   const cleanNode = (node: unknown, depth: number): NodeJSON | null => {
     if (depth > MAX_SLICE_DEPTH || !isPlain(node)) return null;
-    if ('children' in node) {
+    const isElement = 'children' in node;
+    if (
+      isElement
+        ? typeof node.type !== 'string' ||
+          !Object.hasOwn(nodes, node.type) ||
+          'text' in node
+        : typeof node.text !== 'string' || 'type' in node
+    ) {
+      return null;
+    }
+    if (isElement) {
+      const { childRoots, id, type, url } = node;
+      if (id !== undefined) {
+        if (typeof id !== 'string' || !id || ids.has(id)) return null;
+        ids.add(id);
+      }
+      if (typeof url === 'string') {
+        const isImage = type === 'image' || type === 'img';
+        const isRaster =
+          isImage &&
+          /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp);base64,/i.test(url);
+        const isForeignBlob =
+          !isImage &&
+          /^[\0- ]*b[\0- ]*l[\0- ]*o[\0- ]*b[\0- ]*:/i.test(url) &&
+          !/^blob:(?:sha256:)?[0-9a-f]{64}$/.test(url.trim());
+        if (isForeignBlob || (safeUrl(url) === null && !isRaster)) return null;
+      }
       if (
-        typeof node.type !== 'string' ||
-        !Object.hasOwn(nodes, node.type) ||
-        !Array.isArray(node.children) ||
-        'text' in node
+        childRoots !== undefined &&
+        !(
+          isPlain(childRoots) &&
+          rawRoots &&
+          Object.values(childRoots).every(
+            (name) =>
+              typeof name === 'string' &&
+              name !== 'main' &&
+              Object.hasOwn(rawRoots ?? {}, name)
+          )
+        )
       ) {
         return null;
       }
-      if ('id' in node && node.id !== undefined) {
-        if (typeof node.id !== 'string' || !node.id || ids.has(node.id)) {
-          return null;
-        }
-        ids.add(node.id);
-      }
-      if (typeof node.url === 'string') {
-        const isImage = node.type === 'image' || node.type === 'img';
-        const isRaster =
-          isImage &&
-          /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp);base64,/i.test(
-            node.url
-          );
-        const isForeignBlob =
-          !isImage &&
-          /^[\0- ]*b[\0- ]*l[\0- ]*o[\0- ]*b[\0- ]*:/i.test(node.url) &&
-          !/^blob:(?:sha256:)?[0-9a-f]{64}$/.test(node.url.trim());
-        if (isForeignBlob || (safeUrl(node.url) === null && !isRaster)) {
-          return null;
-        }
-      }
-      if ('childRoots' in node && node.childRoots !== undefined) {
-        if (!isPlain(node.childRoots) || !rawRoots) return null;
-        for (const rootName of Object.values(node.childRoots)) {
-          if (
-            typeof rootName !== 'string' ||
-            rootName === 'main' ||
-            !Object.hasOwn(rawRoots, rootName)
-          ) {
-            return null;
-          }
-        }
-      }
-      const children: NodeJSON[] = [];
-      for (const child of node.children) {
-        const nextChild = cleanNode(child, depth + 1);
-        if (!nextChild) return null;
-        children.push(nextChild);
-      }
-      const out: Record<string, unknown> = { children, type: node.type };
-      for (const key of Object.keys(node)) {
-        if (
-          key === 'children' ||
-          key === 'type' ||
-          UNSAFE_KEYS.has(key) ||
-          key.startsWith('{') ||
-          key.startsWith('suggestion')
-        ) {
-          continue;
-        }
-        const cleaned = sanitizeValue(node[key], depth + 1);
-        if (cleaned !== undefined) out[key] = cleaned;
-      }
-      return editorSchema.invalid(editorSchema, out as unknown as NodeJSON)
-        .length === 0
-        ? (out as unknown as NodeJSON)
-        : null;
     }
-    if (typeof node.text !== 'string' || 'type' in node) return null;
-    const out: Record<string, unknown> = { text: node.text };
-    for (const key of Object.keys(node)) {
-      if (
-        key === 'text' ||
-        UNSAFE_KEYS.has(key) ||
-        key.startsWith('{') ||
-        key.startsWith('suggestion')
-      ) {
-        continue;
-      }
-      const cleaned = sanitizeValue(node[key], depth + 1);
-      if (cleaned !== undefined) out[key] = cleaned;
-    }
-    return editorSchema.invalid(editorSchema, out as unknown as NodeJSON)
-      .length === 0
-      ? (out as unknown as NodeJSON)
-      : null;
+    const children = isElement && cleanAll(node.children, depth + 1);
+    if (isElement && !children) return null;
+    const { children: _, ...rest } = node;
+    const out = {
+      ...(sanitizeValue(rest, depth) as object),
+      ...(children && { children }),
+    } as NodeJSON;
+    return editorSchema.invalid(editorSchema, out).length ? null : out;
+  };
+  const cleanAll = (list: unknown, depth: number): NodeJSON[] | null => {
+    if (!Array.isArray(list)) return null;
+    const cleaned = list.map((node) => cleanNode(node, depth));
+    return cleaned.every((node) => node !== null) ? cleaned : null;
   };
   try {
     const raw: unknown = JSON.parse(data);
     if (!isPlain(raw) || !isPlain(raw.value)) return null;
     const { openEnd, openStart, value } = raw;
-    if (
-      typeof openStart !== 'number' ||
-      typeof openEnd !== 'number' ||
-      !Number.isSafeInteger(openStart) ||
-      !Number.isSafeInteger(openEnd) ||
-      openStart < 0 ||
-      openEnd < 0 ||
-      !Array.isArray(value.children)
-    ) {
-      return null;
-    }
-    let cleanedRoots: Record<string, NodeJSON[]> | undefined;
-    if ('roots' in value && value.roots !== undefined) {
+    const isDepth = (depth: unknown): depth is number =>
+      Number.isSafeInteger(depth) && Number(depth) >= 0;
+    if (!isDepth(openStart) || !isDepth(openEnd)) return null;
+    let roots: Record<string, NodeJSON[]> | undefined;
+    if (value.roots !== undefined) {
       if (!isPlain(value.roots) || Object.hasOwn(value.roots, 'main')) {
         return null;
       }
       rawRoots = value.roots;
-      cleanedRoots = {};
+      roots = {};
       for (const [name, list] of Object.entries(rawRoots)) {
-        if (!Array.isArray(list)) return null;
-        const cleanedList: NodeJSON[] = [];
-        for (const n of list) {
-          const nextNode = cleanNode(n, 1);
-          if (!nextNode) return null;
-          cleanedList.push(nextNode);
-        }
-        cleanedRoots[name] = cleanedList;
+        const cleaned = cleanAll(list, 1);
+        if (!cleaned) return null;
+        roots[name] = cleaned;
       }
     }
-    const children: NodeJSON[] = [];
-    for (const n of value.children) {
-      const nextNode = cleanNode(n, 0);
-      if (!nextNode) return null;
-      children.push(nextNode);
-    }
-    return {
-      openEnd,
-      openStart,
-      value: {
-        children,
-        ...(cleanedRoots ? { roots: cleanedRoots } : {}),
-      },
-    };
+    const children = cleanAll(value.children, 0);
+    return (
+      children && {
+        openEnd,
+        openStart,
+        value: { children, ...(roots && { roots }) },
+      }
+    );
   } catch {
     return null;
   }
@@ -288,6 +233,7 @@ export function encodeSlice(
   data.set(SLICE_FORMAT, json);
   if (remember) {
     const rawHtml = data.get('text/html') ?? '';
+    lastReceipt = null;
     if (
       json.length <= MAX_RECEIPT_BYTES &&
       rawHtml.length <= MAX_RECEIPT_BYTES
@@ -298,41 +244,27 @@ export function encodeSlice(
       lastReceipt = {
         at: Date.now(),
         host: hostOf(state),
-        html,
+        html: normalizeClipboardHtml(html),
         json,
-        slice: JSON.parse(json) as Slice,
       };
-    } else {
-      lastReceipt = null;
     }
   }
   return data;
 }
-const fitsSchemaNodes = (
+/** Whether a schema knows all elements in some content. */
+const isKnown = (
   nodes: Readonly<Record<string, unknown>>,
   list: readonly NodeJSON[]
 ): boolean =>
-  list.every((node) => {
-    if (!('children' in node) || !Array.isArray(node.children)) return true;
-    return (
-      typeof node.type === 'string' &&
-      Object.hasOwn(nodes, node.type) &&
-      fitsSchemaNodes(nodes, node.children)
-    );
-  });
-const receiptFitsState = (state: EditorState, slice: Slice): boolean => {
-  const { nodes } = state.schema;
-  if (!fitsSchemaNodes(nodes, slice.value.children)) return false;
-  if (slice.value.roots) {
-    for (const rootList of Object.values(slice.value.roots)) {
-      if (!fitsSchemaNodes(nodes, rootList)) return false;
-    }
-  }
-  return true;
-};
+  list.every(
+    ({ children, type }) =>
+      !children ||
+      (type !== undefined &&
+        Object.hasOwn(nodes, type) &&
+        isKnown(nodes, children))
+  );
 export interface SliceClipboardMeta {
-  readonly hasPlain: boolean;
-  readonly plain?: string;
+  readonly plain: string | undefined;
 }
 const SLICE_CLIPBOARD_META = new WeakMap<Slice, SliceClipboardMeta>();
 
@@ -348,7 +280,6 @@ export function decodeSlice(
 ): Slice | null {
   const state = stateOf(reader);
   const plain = data.get('text/plain');
-  const hasPlain = plain !== undefined;
   const read = (): Slice | null => {
     const rawSlice = data.get(SLICE_FORMAT);
     const rawHtml = data.get('text/html');
@@ -357,12 +288,13 @@ export function decodeSlice(
       lastReceipt.host.start !== null &&
       Date.now() - lastReceipt.at <= MAX_RECEIPT_MS &&
       rawHtml &&
-      normalizeClipboardHtml(rawHtml) ===
-        normalizeClipboardHtml(lastReceipt.html) &&
-      (!rawSlice || rawSlice === lastReceipt.json) &&
-      receiptFitsState(state, lastReceipt.slice)
+      normalizeClipboardHtml(rawHtml) === lastReceipt.html &&
+      (!rawSlice || rawSlice === lastReceipt.json)
     ) {
-      return JSON.parse(lastReceipt.json) as Slice;
+      const copied = JSON.parse(lastReceipt.json) as Slice;
+      const { children, roots = {} } = copied.value;
+      const all = [children, ...Object.values(roots)].flat();
+      if (isKnown(state.schema.nodes, all)) return copied;
     }
     const own = rawSlice ? parseSlice(state, rawSlice) : null;
     if (own) return own;
@@ -371,8 +303,7 @@ export function decodeSlice(
       const slice = text ? decode?.(text, state, data) : null;
       if (slice) return slice;
     }
-    const text = data.get('text/plain');
-    return text ? textSlice(text) : null;
+    return plain ? textSlice(plain) : null;
   };
   const slice = read();
   const out =
@@ -381,11 +312,6 @@ export function decodeSlice(
       (value, { onPaste }) => onPaste?.(value, state) ?? value,
       slice
     );
-  if (out) {
-    SLICE_CLIPBOARD_META.set(out, {
-      hasPlain,
-      ...(plain !== undefined && { plain }),
-    });
-  }
+  if (out) SLICE_CLIPBOARD_META.set(out, { plain });
   return out;
 }

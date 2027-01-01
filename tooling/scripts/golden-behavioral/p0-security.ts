@@ -14,6 +14,7 @@ import {
 import {
   commentsBegin,
   commentsCreate,
+  commentsSetActive,
   CommentsPlugin,
 } from 'platejs/comments';
 
@@ -172,13 +173,16 @@ export function registerP0SecurityCases(test: RegisterP0Case): void {
     assert.equal(commentsBegin(ed, range), true);
     const r2 = await commentsCreate(ed, 'second', { id: 'c2' });
     assert.equal(r2.status, 'applied');
+    // A new comment is the active one, which looks another way.
+    commentsSetActive(ed, []);
     const { data: html } = await renderStaticHtml(ed);
-    assert.ok(html.includes(`data-comment-id="${r1.value}"`), html);
+    const marks = html.match(/<mark[^>]*>/g) ?? [];
+    assert.equal(marks.length, 1, html);
+    assert.ok(marks[0]?.includes('data-highlight="comment"'), html);
     assert.ok(
-      html.includes(`data-comment-ids="${r1.value} ${r2.value}"`),
+      marks[0]?.includes(`data-highlight-key="${r1.value} ${r2.value}"`),
       html
     );
-    assert.equal(html.match(/data-comment-id=/g)?.length, 1);
     ed.destroy();
   });
 

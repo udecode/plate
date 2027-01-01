@@ -20,7 +20,8 @@ export interface ViewChoice {
   /** The root it shows. */
   readonly root?: string | undefined;
 }
-const hasFocus = ({ host }: Mounted) =>
+/** Whether the focus is on a view itself. */
+export const hasFocus = ({ host }: Mounted): boolean =>
   getActiveElement(host.ownerDocument) === host;
 const caretOf = ({ doc, selection }: Editor): Point | undefined => {
   if (selection?.kind === 'text') return selection.range.focus;

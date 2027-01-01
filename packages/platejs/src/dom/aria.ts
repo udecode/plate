@@ -10,9 +10,9 @@ import { plainText, point, span } from '../core/read';
 import { selectionRoot } from '../core/tree-selection';
 import type { Doc, ElementNode, NodeJSON, NodeKey, Point } from '../core/types';
 import { select } from '../core/verbs';
-import type { Decoration } from '../kernel/view';
 import type { Mounted } from './focus';
 import { slugOf } from './links';
+import { speakFrom } from './live';
 
 const ITEM = { feed: 'article', list: 'listitem' } as const;
 type Attrs = Readonly<Record<string, string>>;
@@ -42,7 +42,7 @@ export const itemPositions = (role: keyof typeof ITEM) => [
   }),
   provide(decorationFacet, {
     pluginKey: 'itemPositions',
-    *decorate({ state: { doc }, visible }): Iterable<Decoration> {
+    *nodes({ doc }, { visible }) {
       const [first] = visible;
       const root = first && selectionRoot(first);
       const size = String(countOf(doc, root));
@@ -50,15 +50,12 @@ export const itemPositions = (role: keyof typeof ITEM) => [
         for (const [node, at] of doc.nodes(range)) {
           const { path } = doc.path(at) ?? {};
           if (!path || doc.resolve(at).length) continue;
-          yield {
-            kind: 'node',
-            node,
-            attrs: {
-              role: ITEM[role],
-              'aria-posinset': String((path[0] ?? 0) + 1),
-              'aria-setsize': size,
-            },
+          const attrs = {
+            role: ITEM[role],
+            'aria-posinset': String((path[0] ?? 0) + 1),
+            'aria-setsize': size,
           };
+          yield [node, { kind: 'node', attrs }];
         }
       }
     },
@@ -122,14 +119,14 @@ export const gridPositions = (type: string, spans: Spans) => [
   }),
   provide(decorationFacet, {
     pluginKey: 'gridPositions',
-    *decorate({ state: { doc }, visible }): Iterable<Decoration> {
+    *nodes({ doc }, { visible }) {
       for (const range of visible) {
         // The rows and cells to come, the nearest one last, since a cell can hold another table.
         const next: ReturnType<typeof gridOf>['items'] = [];
         for (const [node, , value] of doc.nodes(range)) {
           if (value === next.at(-1)?.[0]) {
             const [, attrs] = next.pop() ?? [];
-            if (attrs) yield { kind: 'node', node, attrs };
+            if (attrs) yield [node, { kind: 'node', attrs }];
           }
           if (value.type === type) {
             next.push(...gridOf(value, spans).items.reverse());
@@ -247,35 +244,14 @@ export function announceViewportJump(
   say: (range: readonly [start: number, end: number]) => string | null,
   wait = 150
 ) {
-  const page = host.ownerDocument;
-  const live = page.createElement('div');
-  live.setAttribute('aria-live', 'polite');
-  live.style.cssText =
-    'position:fixed;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)';
-  host.after(live);
   let told = view.visibleRange;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  /** Nobody hears a message from an editor that has no focus, or from a hidden page. */
-  const isHeard = () => {
-    const { activeElement } = host.getRootNode() as Document | ShadowRoot;
-    return page.visibilityState === 'visible' && host.contains(activeElement);
-  };
-  const stop = view.subscribe(() => {
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      const now = view.visibleRange;
-      const was = told;
-      told = now;
-      if (!now || !was || (now[0] <= was[1] + 1 && now[1] >= was[0] - 1)) {
-        return;
-      }
-      const text = isHeard() ? say(now) : null;
-      if (text) live.textContent = text;
-    }, wait);
+  return speakFrom(host, view, wait, (isHeard) => {
+    const now = view.visibleRange;
+    const was = told;
+    told = now;
+    if (!now || !was || (now[0] <= was[1] + 1 && now[1] >= was[0] - 1)) {
+      return null;
+    }
+    return isHeard ? say(now) || null : null;
   });
-  return () => {
-    clearTimeout(timer);
-    stop();
-    live.remove();
-  };
 }

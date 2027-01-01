@@ -4,20 +4,25 @@ import { cn } from 'cn';
 import { ChevronDownIcon, ChevronUpIcon } from 'lucide-react';
 import {
   type Block,
+  type BlockView,
   byId,
   CodeBlockPlugin,
-  decorationFacet,
+  decoration,
+  type DecorationSource,
   definePlugin,
   type DocumentJSON,
   type Editor,
+  type ElementNode,
   elementOf,
   ends,
   getPluginStore,
   hasEdits,
   hasPlugin,
+  type HighlightPart,
   insertBlocks,
   isCollapsed,
   isElementNode,
+  isInline,
   keymap,
   lifecycleFacet,
   type NodeJSON,
@@ -37,13 +42,16 @@ import {
   type Span,
   type Transaction,
   valueOf,
+  type ViewId,
 } from 'platejs';
 import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
 import {
   focusEditor,
   getEditableElement,
+  hitTest,
   isEditorFocused,
   mountedOf,
+  observeAnnotationHover,
   scrollEditorIntoView,
 } from 'platejs/dom';
 import {
@@ -90,16 +98,48 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
+  clearPopoverHoverTimer as clearHoverTimer,
   FloatingPopover,
   FloatingPopoverAnchor,
   FloatingPopoverContent,
+  isDiagnosticPopoverReopenKey,
+  restartPopoverHoverTimer as restartHoverTimer,
+  restoreFocusFromPopover,
+  usePopoverFocused,
 } from '@/registry/components/editor/floating-popover';
 import { useYieldFloatingToolbar } from '@/registry/components/editor/toolbar-overlay';
 import { useVisibleAnchor } from '@/registry/hooks/use-visible-anchor';
 import { observeResize } from '@/registry/lib/resize-observer';
 
-const nodeText = (node: NodeJSON): string =>
-  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
+const GUARDRAILS_HIGHLIGHT_CHANNELS = [
+  'lint-error',
+  'lint-warning',
+  'lint-info',
+] as const;
+
+/** Projects a block to UTF-16 text with U+FFFC placeholders for inline voids, matching `diagnostics/shared.ts`. */
+const projectBlockText = (
+  state: Editor['state'],
+  node: ElementNode
+): string => {
+  let text = '';
+  const read = (nodes: readonly NodeJSON[]) => {
+    for (const child of nodes) {
+      if (!isElementNode(child)) {
+        text += child.text;
+      } else if (
+        isInline(state, child) &&
+        !state.schema.nodes[child.type]?.void
+      ) {
+        read(child.children);
+      } else {
+        text += '\uFFFC';
+      }
+    }
+  };
+  read(node.children);
+  return text;
+};
 
 const blocksOf = (reader: Editor | Transaction, root?: string): Block[] => {
   const { doc } = reader.state;
@@ -707,20 +747,6 @@ const sameStringSet = (
   (previous.size === next.size &&
     [...previous].every((item) => next.has(item)));
 
-const GUARDRAIL_UNDERLINE_CLASS =
-  'underline decoration-wavy decoration-from-font underline-offset-4 data-[diagnostic-severity=error]:decoration-destructive data-[diagnostic-severity=info]:decoration-sky-600 dark:data-[diagnostic-severity=info]:decoration-sky-400 data-[diagnostic-severity=warning]:decoration-amber-600 dark:data-[diagnostic-severity=warning]:decoration-amber-400';
-
-const guardrailDecorationAttributes = (
-  diagnostic: Diagnostic
-): Readonly<Record<string, string>> => ({
-  className: GUARDRAIL_UNDERLINE_CLASS,
-  'data-diagnostic-owner': diagnostic.owner,
-  'data-diagnostic-severity': diagnostic.severity,
-  ...(diagnostic.code !== undefined
-    ? { 'data-diagnostic-code': diagnostic.code }
-    : {}),
-});
-
 const resolveSpanDOMRange = (
   editor: Editor,
   target: Span
@@ -786,13 +812,12 @@ interface GuardrailsRuntime {
 interface GuardrailsInstance {
   readonly acquire: () => () => void;
   readonly beforePublish: () => void;
-  readonly decorate: (
-    view: Editor
-  ) => ReturnType<
-    ReturnType<typeof createDiagnosticDecorationSource>['decorate']
-  >;
+  readonly block: (
+    node: ElementNode,
+    view: BlockView
+  ) => Iterable<HighlightPart>;
   readonly dispose: () => void;
-  readonly observe: (refresh: () => void) => () => void;
+  readonly observe: NonNullable<DecorationSource['observe']>;
   readonly onCommit: (commit: Receipt) => void;
   readonly runtime: GuardrailsRuntime;
 }
@@ -863,7 +888,7 @@ function buildTrimmedEmptyRemovalOverrides(
         : null);
     if (!blockNode || !isElementNode(blockNode)) continue;
 
-    const blockText = nodeText(blockNode);
+    const blockText = projectBlockText(editor.state, blockNode);
     let startOff = Math.max(0, Math.min(blockText.length, start));
     let endOff = Math.max(startOff, Math.min(blockText.length, end));
     if (quote?.exact && blockText.slice(startOff, endOff) !== quote.exact) {
@@ -983,6 +1008,7 @@ const withDiagnosticOverrides = (
 
 const GUARDRAILS_RUNTIMES = new WeakMap<object, GuardrailsRuntime>();
 const GUARDRAILS_INSTANCES = new WeakMap<object, GuardrailsInstance>();
+const GUARDRAILS_VIEW_INSTANCES = new WeakMap<ViewId, GuardrailsInstance>();
 
 // Commits arrive on the base editor and React reads through a view handle. The
 // plugin store is the one object both share, so it keys the runtime.
@@ -1044,14 +1070,12 @@ function ensureGuardrailsInstance(editor: Editor): GuardrailsInstance {
 
   const controller = createDiagnosticsController(editor, {
     analyzers: buildAnalyzers(currentRulepack),
-    attributes: guardrailDecorationAttributes,
     canWrite,
     captureQuotes: true,
     store: diagnosticStore,
   });
 
   const decorationSource = createDiagnosticDecorationSource(diagnosticStore, {
-    attributes: guardrailDecorationAttributes,
     docId: editor.id,
     id: 'guardrails',
     owner: GUARDRAILS_DIAGNOSTIC_OWNER,
@@ -1204,16 +1228,34 @@ function ensureGuardrailsInstance(editor: Editor): GuardrailsInstance {
     beforePublish: () => {
       controller.beforePublish();
     },
-    decorate: (view) =>
-      pluginStore.get('active') ? decorationSource.decorate(view) : [],
+    block: (node, view) =>
+      pluginStore.get('active') && decorationSource.isPaint
+        ? decorationSource.block(node, view)
+        : [],
     dispose: () => {
       GUARDRAILS_RUNTIMES.delete(instanceKey);
       GUARDRAILS_INSTANCES.delete(instanceKey);
       stopStateSync();
       controller.dispose();
     },
-    observe: (refresh) =>
-      decorationSource.observe?.({ editor, refresh }) ?? (() => undefined),
+    observe: (context) => {
+      GUARDRAILS_VIEW_INSTANCES.set(context.id, instance);
+      const stopSource = decorationSource.observe?.(context);
+      let wasActive = pluginStore.get('active');
+      const stopActive = pluginStore.subscribe(() => {
+        const isActive = pluginStore.get('active');
+        if (isActive === wasActive) return;
+        wasActive = isActive;
+        context.refresh(null);
+      });
+      return () => {
+        if (GUARDRAILS_VIEW_INSTANCES.get(context.id) === instance) {
+          GUARDRAILS_VIEW_INSTANCES.delete(context.id);
+        }
+        stopActive();
+        stopSource?.();
+      };
+    },
     onCommit: (commit) => {
       if (!pluginStore.get('active')) return;
       if (
@@ -1278,12 +1320,13 @@ const BaseGuardrailsPlugin = definePlugin({
           ensureGuardrailsInstance(editor).onCommit(receipt);
         },
       }),
-      provide(decorationFacet, {
-        decorate: ({ editor }) =>
-          ensureGuardrailsInstance(editor).decorate(editor),
-        observe: ({ editor, refresh }) =>
-          ensureGuardrailsInstance(editor).observe(refresh),
+      decoration({
         pluginKey: 'guardrails',
+        isPaint: true,
+        block: (node, view) =>
+          GUARDRAILS_VIEW_INSTANCES.get(view.id)?.block(node, view) ?? [],
+        observe: (context) =>
+          ensureGuardrailsInstance(context.editor).observe(context),
       }),
       keymap('guardrails', {
         fix: {
@@ -1444,33 +1487,6 @@ const SEVERITY_ORDER: Record<Diagnostic['severity'], number> = {
 const HOVER_OPEN_DELAY_MS = 140;
 const HOVER_CLOSE_DELAY_MS = 180;
 
-const clearHoverTimer = (
-  ref: React.RefObject<number | null>,
-  kindRef: React.RefObject<'close' | 'open' | null>
-) => {
-  if (ref.current !== null) {
-    window.clearTimeout(ref.current);
-    ref.current = null;
-  }
-  kindRef.current = null;
-};
-
-const restartHoverTimer = (
-  ref: React.RefObject<number | null>,
-  kindRef: React.RefObject<'close' | 'open' | null>,
-  kind: 'close' | 'open',
-  delayMs: number,
-  callback: () => void
-) => {
-  clearHoverTimer(ref, kindRef);
-  kindRef.current = kind;
-  ref.current = window.setTimeout(() => {
-    ref.current = null;
-    kindRef.current = null;
-    callback();
-  }, delayMs);
-};
-
 const getEmptyDiagnosticsSnapshot = () => NO_DIAGNOSTICS;
 
 function areDiagnosticListsEqual(
@@ -1589,6 +1605,7 @@ export function GuardrailsPopover({ mounted }: SlotProps) {
     }),
     [mounted]
   );
+  const popoverRef = React.useRef<HTMLDivElement>(null);
   const editor = useEditor();
   const caretDiagnostics = useGuardrailDiagnosticsAt();
   const allDiagnostics = useGuardrailDiagnostics();
@@ -1597,6 +1614,10 @@ export function GuardrailsPopover({ mounted }: SlotProps) {
   const focused = useEditorFocused();
   const readOnly = useEditorReadOnly();
   const editableElement = getEditableElement(editor);
+  const popoverFocused = usePopoverFocused(
+    popoverRef,
+    mounted?.host ?? editableElement
+  );
 
   const [closed, setClosed] = React.useState<Readonly<{
     code: string | undefined;
@@ -1611,11 +1632,11 @@ export function GuardrailsPopover({ mounted }: SlotProps) {
   >({});
   const hoverTimerRef = React.useRef<number | null>(null);
   const hoverTimerKindRef = React.useRef<'close' | 'open' | null>(null);
-  const hoveredSpanRef = React.useRef<HTMLElement | null>(null);
+  const hoveredKeyRef = React.useRef<string | null>(null);
 
   const closeHover = React.useCallback(() => {
     clearHoverTimer(hoverTimerRef, hoverTimerKindRef);
-    hoveredSpanRef.current = null;
+    hoveredKeyRef.current = null;
     setHoveredIds(null);
   }, []);
 
@@ -1631,7 +1652,7 @@ export function GuardrailsPopover({ mounted }: SlotProps) {
       'close',
       HOVER_CLOSE_DELAY_MS,
       () => {
-        hoveredSpanRef.current = null;
+        hoveredKeyRef.current = null;
         setHoveredIds(null);
       }
     );
@@ -1670,7 +1691,7 @@ export function GuardrailsPopover({ mounted }: SlotProps) {
   const caretPrimary = caretDiagnostics[0];
   const caretOpen =
     caretPrimary !== undefined &&
-    focused &&
+    (focused || popoverFocused) &&
     !readOnly &&
     !manualRange &&
     closed === null;
@@ -1731,54 +1752,29 @@ export function GuardrailsPopover({ mounted }: SlotProps) {
   );
 
   React.useEffect(() => {
-    const editable = editableElement ?? editableRef.current;
+    const activeMounted = mounted ?? mountedOf(editor);
+    const editable =
+      activeMounted?.host ?? editableElement ?? editableRef.current;
 
-    if (!editable || readOnly) return undefined;
+    if (!activeMounted || !editable || readOnly) return undefined;
 
-    const resolveSpanDiagnostics = (spanEl: HTMLElement): readonly string[] => {
-      const spanRange = document.createRange();
-
-      if (spanEl.firstChild?.nodeType === Node.TEXT_NODE) {
-        spanRange.setStart(spanEl.firstChild, 0);
-        spanRange.setEnd(
-          spanEl.firstChild,
-          spanEl.firstChild.textContent?.length ?? 0
-        );
-      } else {
-        spanRange.selectNodeContents(spanEl);
-      }
-
-      const matched: Diagnostic[] = [];
-
-      for (const diagnostic of guardrailsDiagnostics(editor)) {
-        const range = guardrailsRange(editor, diagnostic.id);
-        const diagnosticDom = range && resolveSpanDOMRange(editor, range);
-
-        if (!diagnosticDom) continue;
-        if (
-          diagnosticDom.compareBoundaryPoints(
-            globalThis.Range.START_TO_END,
-            spanRange
-          ) > 0 &&
-          diagnosticDom.compareBoundaryPoints(
-            globalThis.Range.END_TO_START,
-            spanRange
-          ) < 0
-        ) {
-          matched.push(diagnostic);
-        }
-      }
-
-      matched.sort(
-        (a, b) => SEVERITY_ORDER[b.severity] - SEVERITY_ORDER[a.severity]
+    const resolveDiagnosticHitIds = (
+      hits: ReadonlyArray<{ readonly key: string; readonly source: string }>
+    ): readonly string[] => {
+      const hitIds = new Set(
+        hits.filter((hit) => hit.source === 'guardrails').map((hit) => hit.key)
       );
-
-      return matched.map((diagnostic) => diagnostic.id);
+      if (hitIds.size === 0) return [];
+      return guardrailsDiagnostics(editor)
+        .filter((diagnostic) => hitIds.has(diagnostic.id))
+        .sort((a, b) => SEVERITY_ORDER[b.severity] - SEVERITY_ORDER[a.severity])
+        .map((diagnostic) => diagnostic.id);
     };
 
     const view = editable.ownerDocument.defaultView ?? window;
     let holdingHoverClick = false;
     let handoffFrame = 0;
+    let isTouchPointer = false;
 
     const cancelHandoff = () => {
       holdingHoverClick = false;
@@ -1791,7 +1787,7 @@ export function GuardrailsPopover({ mounted }: SlotProps) {
     const resetHover = () => {
       cancelHandoff();
       clearHoverTimer(hoverTimerRef, hoverTimerKindRef);
-      hoveredSpanRef.current = null;
+      hoveredKeyRef.current = null;
       setHoveredIds(null);
     };
 
@@ -1802,37 +1798,32 @@ export function GuardrailsPopover({ mounted }: SlotProps) {
         'close',
         HOVER_CLOSE_DELAY_MS,
         () => {
-          hoveredSpanRef.current = null;
+          hoveredKeyRef.current = null;
           setHoveredIds(null);
         }
       );
     };
 
     const onPointerDown = (event: PointerEvent) => {
+      isTouchPointer = event.pointerType === 'touch';
       cancelHandoff();
       clearHoverTimer(hoverTimerRef, hoverTimerKindRef);
 
-      const target = event.target instanceof HTMLElement ? event.target : null;
-      const spanEl =
-        target?.closest<HTMLElement>(
-          `[data-diagnostic-owner="${GUARDRAILS_DIAGNOSTIC_OWNER}"][data-diagnostic-severity]`
-        ) ?? null;
       const activeHoveredIds = liveHoverStateRef.current.hoveredIds;
-
-      if (
-        event.pointerType === 'touch' ||
-        event.button !== 0 ||
-        !spanEl ||
-        !editable.contains(spanEl) ||
-        activeHoveredIds === null
-      ) {
+      if (isTouchPointer || event.button !== 0 || activeHoveredIds === null) {
         resetHover();
         return;
       }
 
-      const matchesHovered = resolveSpanDiagnostics(spanEl).some((id) =>
-        activeHoveredIds.includes(id)
+      const hit = hitTest(
+        activeMounted,
+        event.clientX,
+        event.clientY,
+        GUARDRAILS_HIGHLIGHT_CHANNELS
       );
+      const matchesHovered = resolveDiagnosticHitIds(
+        hit?.annotations ?? []
+      ).some((id) => activeHoveredIds.includes(id));
 
       if (!matchesHovered) {
         resetHover();
@@ -1853,48 +1844,44 @@ export function GuardrailsPopover({ mounted }: SlotProps) {
       });
     };
 
-    const onPointerMove = (event: PointerEvent) => {
-      if (event.pointerType === 'touch') return;
-      const target = event.target instanceof HTMLElement ? event.target : null;
-      const spanEl =
-        target?.closest<HTMLElement>(
-          `[data-diagnostic-owner="${GUARDRAILS_DIAGNOSTIC_OWNER}"][data-diagnostic-severity]`
-        ) ?? null;
-
-      if (!spanEl || !editable.contains(spanEl)) {
-        if (hoveredSpanRef.current !== null) {
-          hoveredSpanRef.current = null;
-          queueClose();
-        }
-        return;
-      }
-
-      if (spanEl === hoveredSpanRef.current) {
-        if (hoverTimerKindRef.current === 'close') {
-          clearHoverTimer(hoverTimerRef, hoverTimerKindRef);
-        }
-        return;
-      }
-
-      hoveredSpanRef.current = spanEl;
-      restartHoverTimer(
-        hoverTimerRef,
-        hoverTimerKindRef,
-        'open',
-        HOVER_OPEN_DELAY_MS,
-        () => {
-          if (!spanEl.isConnected) return;
-          const ids = resolveSpanDiagnostics(spanEl);
-
-          setHoveredIds(ids.length > 0 ? ids : null);
-        }
-      );
+    const onPointerMoveType = (event: PointerEvent) => {
+      isTouchPointer = event.pointerType === 'touch';
     };
 
-    const onPointerLeave = () => {
-      hoveredSpanRef.current = null;
-      queueClose();
-    };
+    const stopHover = observeAnnotationHover(
+      activeMounted,
+      (hit) => {
+        if (isTouchPointer) return;
+        const ids = hit ? resolveDiagnosticHitIds(hit.annotations) : [];
+        if (ids.length === 0) {
+          if (hoveredKeyRef.current !== null) {
+            hoveredKeyRef.current = null;
+            queueClose();
+          }
+          return;
+        }
+        const key = ids.join(',');
+        if (key === hoveredKeyRef.current) {
+          if (hoverTimerKindRef.current === 'close') {
+            clearHoverTimer(hoverTimerRef, hoverTimerKindRef);
+          }
+          return;
+        }
+        hoveredKeyRef.current = key;
+        restartHoverTimer(
+          hoverTimerRef,
+          hoverTimerKindRef,
+          'open',
+          HOVER_OPEN_DELAY_MS,
+          () => {
+            if (hoveredKeyRef.current === key) {
+              setHoveredIds(ids);
+            }
+          }
+        );
+      },
+      GUARDRAILS_HIGHLIGHT_CHANNELS
+    );
 
     const offCommit = editor.subscribe((commit) => {
       if (
@@ -1911,21 +1898,20 @@ export function GuardrailsPopover({ mounted }: SlotProps) {
     });
 
     editable.addEventListener('pointerdown', onPointerDown);
-    editable.addEventListener('pointermove', onPointerMove);
-    editable.addEventListener('pointerleave', onPointerLeave);
+    editable.addEventListener('pointermove', onPointerMoveType, true);
     view.addEventListener('pointerup', onPointerEnd, true);
     view.addEventListener('pointercancel', onPointerEnd, true);
 
     return () => {
       offCommit();
+      stopHover();
       editable.removeEventListener('pointerdown', onPointerDown);
-      editable.removeEventListener('pointermove', onPointerMove);
-      editable.removeEventListener('pointerleave', onPointerLeave);
+      editable.removeEventListener('pointermove', onPointerMoveType, true);
       view.removeEventListener('pointerup', onPointerEnd, true);
       view.removeEventListener('pointercancel', onPointerEnd, true);
       resetHover();
     };
-  }, [editableElement, editableRef, editor, readOnly]);
+  }, [editableElement, editableRef, editor, mounted, readOnly]);
 
   React.useEffect(() => {
     if (!isHoverMode) return undefined;
@@ -1974,7 +1960,7 @@ export function GuardrailsPopover({ mounted }: SlotProps) {
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'F8') setClosed(null);
+      if (isDiagnosticPopoverReopenKey(event)) setClosed(null);
     };
     const onFocusOut = () => {
       dismissHover();
@@ -2075,6 +2061,13 @@ export function GuardrailsPopover({ mounted }: SlotProps) {
 
   if (!isOpen || !primary) return null;
 
+  const restoreFocusIfInside = () =>
+    restoreFocusFromPopover(popoverRef, () => {
+      const target = mounted ?? mountedOf(editor);
+      if (target) target.view.focus();
+      else focusEditor(editor);
+    });
+
   return (
     <FloatingPopover
       isInside={(target) => Boolean(editableRef.current?.contains(target))}
@@ -2090,11 +2083,14 @@ export function GuardrailsPopover({ mounted }: SlotProps) {
         data-mode={isHoverMode ? 'hover' : 'caret'}
         data-severity={primary.severity}
         data-slot="guardrails-popover"
+        ref={popoverRef}
+        tabIndex={-1}
         onEscapeKeyDown={() => {
           dismissHover();
           if (!isHoverMode) {
             setClosed({ code: primary.code, id: primary.id });
           }
+          restoreFocusIfInside();
         }}
         onFinalFocus={(event) => event.preventDefault()}
         onInitialFocus={(event) => event.preventDefault()}
@@ -2167,6 +2163,7 @@ export function GuardrailsPopover({ mounted }: SlotProps) {
                       onClick={() => {
                         guardrailsApplyAction(editor, diagnostic.id, action);
                         if (isHoverMode) closeHover();
+                        restoreFocusIfInside();
                       }}
                       size="sm"
                       title={
@@ -2211,6 +2208,7 @@ export function GuardrailsPopover({ mounted }: SlotProps) {
                     onClick={() => {
                       guardrailsDismiss(editor, diagnostic.id);
                       if (isHoverMode) closeHover();
+                      restoreFocusIfInside();
                     }}
                     size="sm"
                     variant="ghost"

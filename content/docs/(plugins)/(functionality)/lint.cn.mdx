@@ -257,9 +257,7 @@ const [first] = lintFindings(editor);
 if (first) lintFix(editor, first.id);
 ```
 
-在 React 中用 `createEditor` 扩展插件，并通过 `decorate.attributes` 设置装饰样式。
-重叠问题会在每个文本叶节点上展平为互不重叠的片段，带有最高严重程度问题的
-`data-lint-rule` 和 `data-lint-severity`：
+检查结果绘制在 `lint-info`、`lint-warning` 和 `lint-error` 高亮通道上，可通过 `::highlight(editor-lint-info)`、`::highlight(editor-lint-warning)` 和 `::highlight(editor-lint-error)` 自定义样式：
 
 ```tsx
 import { createEditor } from 'platejs';

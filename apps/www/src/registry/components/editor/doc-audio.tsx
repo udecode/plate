@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import {
   type Block,
-  decorationFacet,
+  decoration,
   definePlugin,
   deleteRange,
   type DocumentJSON,
@@ -28,7 +28,6 @@ import {
   openSpeculativeLane,
   PLUGINS,
   point,
-  provide,
   rangeOf,
   select,
   selectionOf,
@@ -94,6 +93,7 @@ import {
   BaseDocAudioPlugin,
   DOC_AUDIO_SPECULATIVE_LANE_PREFIX,
   docAudioClearActiveCue,
+  docAudioDictationNodes,
   docAudioRequestPlayback,
   docAudioSetActiveCue,
   extractAcceptedDocSpeechBlocks,
@@ -1807,23 +1807,10 @@ export const DocAudioDictationPlugin = definePlugin({
   key: 'docAudioDictation',
   build() {
     return [
-      provide(decorationFacet, {
-        decorate: ({ editor }) =>
-          speculativeLanes(editor)
-            .filter(
-              (snapshot) =>
-                snapshot.status === 'active' &&
-                snapshot.id.startsWith(DOC_AUDIO_SPECULATIVE_LANE_PREFIX) &&
-                typeof snapshot.tail === 'string' &&
-                snapshot.tail.length > 0
-            )
-            .map((snapshot) => ({
-              at: snapshot.at.focus,
-              block: false,
-              key: `${DICTATION_WIDGET_NAME}:${snapshot.id}`,
-              kind: 'widget' as const,
-            })),
+      decoration({
         pluginKey: 'docAudioDictation',
+        nodes: (state, { editor }) =>
+          docAudioDictationNodes(state, editor, DICTATION_WIDGET_NAME),
       }),
       widgetView({
         component: DictationGhostWidget,

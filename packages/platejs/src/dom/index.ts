@@ -36,13 +36,20 @@ export {
 } from './hotkeys';
 export { lineKeys } from './keys';
 export { deepLinks, slugOf } from './links';
-export { mountEditor, type MountOptions } from './mount';
 export {
-  MAX_MULTI_CURSOR_PINS,
-  multiCursor,
-  SECONDARY_CARET,
-  SECONDARY_SELECTION,
-} from './multi-cursor';
+  announceAnnotations,
+  type AnnounceAnnotationsOptions,
+  annotationsAt,
+  type HitResult,
+  hitTest,
+  isReviewAccessibilityMode,
+  listAnnotations,
+  nextAnnotation,
+  observeAnnotationHover,
+  setReviewAccessibilityMode,
+} from './annotations';
+export { mountEditor, type MountOptions } from './mount';
+export { MAX_MULTI_CURSOR_PINS, multiCursor } from './multi-cursor';
 export { MAX_NATIVE_FIND_BLOCKS, nativeFind } from './native-find';
 export { writeDataTransferFragment } from './transfer';
 export { type ViewportPolicy, type VirtualRows, virtual } from '../kernel/view';

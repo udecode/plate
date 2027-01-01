@@ -166,24 +166,37 @@ export const showMatch = (scope: ViewScope, host: HTMLElement | null) => {
   const { height, hosts, open } = barOf(scope).get();
   const match = findOf(editor).get('activeMatch');
   if (!match) return;
-  const { from, root } = ends(match.range);
+  const { from, root, to } = ends(match.range);
   const mounted = viewOf(editor, [open, host, ...hosts], root);
   if (!mounted) return;
   void mounted.view.reveal(point(from, root));
 
-  const mark = mounted.host.querySelector('[data-find-active]');
   const scroller = surroundingsOf(mounted.host).clippers.find(
     ({ element, y }) => y && element.scrollHeight > element.clientHeight
   )?.element;
-  if (!mark || !scroller) return;
-  const text = mark.ownerDocument.createRange();
-  text.selectNodeContents(mark);
-  const { bottom, top } = text.getBoundingClientRect();
+  if (!scroller) return;
+  const rects = mounted.view.rectsBatch([match.range])[0] ?? [];
+  let top: number;
+  let bottom: number;
+  if (rects.length > 0) {
+    top = Math.min(...rects.map((r) => r.top));
+    bottom = Math.max(...rects.map((r) => r.bottom));
+  } else {
+    const startDom = mounted.view.toDOM(point(from, root));
+    const endDom = mounted.view.toDOM(point(to, root, -1));
+    if (!startDom || !endDom) return;
+    const text = mounted.host.ownerDocument.createRange();
+    text.setStart(...startDom);
+    text.setEnd(...endDom);
+    const box = text.getBoundingClientRect();
+    if (!box.width && !box.height) return;
+    ({ bottom, top } = box);
+  }
   const area = scroller.getBoundingClientRect();
   const start = area.top + (open ? height + 12 : 0);
   if (top >= start && bottom <= area.bottom) return;
-  const to = Math.max(0, scroller.scrollTop + top - start);
-  scroller.scroll({ behavior: 'auto', top: to });
+  const targetTop = Math.max(0, scroller.scrollTop + top - start);
+  scroller.scroll({ behavior: 'auto', top: targetTop });
 };
 
 /** Makes a view the one that a call without a view means. */

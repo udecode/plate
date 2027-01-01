@@ -3,13 +3,14 @@
 import {
   CalloutPlugin,
   DatePlugin,
-  decorationFacet,
+  decoration,
   defineInputRule,
   definePlugin,
   deleteRange,
   DetailsPlugin,
   DetailsSummaryPlugin,
   domElementSpecFacet,
+  type DOMPart,
   ends,
   EquationPlugin,
   getPluginStore,
@@ -20,7 +21,6 @@ import {
   isElementNode,
   MathRules,
   type NodeKey,
-  point,
   provide,
   span,
 } from 'platejs';
@@ -81,7 +81,6 @@ import {
 import {
   barFallback,
   boxFallback,
-  COMMENT_DECORATION_ATTRIBUTES,
   createFloatingToolbarGuard,
   createRetryableLoader,
   createTableActiveOverlayGuard,
@@ -356,8 +355,9 @@ export function createLazyStandardKits(lazyLoader: LazyComponentLoader) {
   const LazyDiscussionBlockPlugin = definePlugin({
     key: 'discussionBlock',
     build: () => [
-      provide(decorationFacet, {
-        decorate: ({ editor, state }) => {
+      decoration({
+        pluginKey: 'discussionBlock',
+        nodes: (state, { editor, visible }) => {
           const hasComments =
             hasPlugin(editor, CommentsPlugin) &&
             (() => {
@@ -367,33 +367,35 @@ export function createLazyStandardKits(lazyLoader: LazyComponentLoader) {
           const hasAuthored = hasPlugin(editor, AuthoredPlugin);
           if (!hasComments && !hasAuthored) return [];
 
-          const out: Array<{
-            readonly at: ReturnType<typeof point>;
-            readonly block: true;
-            readonly key: string;
-            readonly kind: 'widget';
-          }> = [];
-          for (const root of [undefined, ...state.doc.roots()]) {
+          const seen = new Set<NodeKey>();
+          const out: Array<readonly [NodeKey, DOMPart]> = [];
+          for (const range of visible) {
+            const { from, to, root } = ends(range);
             const size = state.doc.size(root);
             if (size <= 0) continue;
-            for (const [key, at, node] of state.doc.nodes(
-              span(0, size, root)
+            const start = Math.max(0, Math.min(from, size));
+            const end = Math.max(start, Math.min(to, size));
+            if (start >= end) continue;
+            for (const { key, node } of state.doc.blocks(
+              span(start, end, root)
             )) {
-              if (!isElementNode(node)) continue;
-              const loc = state.doc.path(at);
-              if (!loc || loc.path.length !== 1) continue;
+              if (seen.has(key) || !isElementNode(node)) continue;
+              seen.add(key);
               if (
                 !hasComments &&
                 !(hasAuthored && authoredReviewOf(editor, key).length > 0)
               ) {
                 continue;
               }
-              out.push({
-                at: point(at.pos, at.root),
-                block: true,
-                key: `${LAZY_DISCUSSION_BLOCK_WIDGET_PREFIX}${key}`,
-                kind: 'widget',
-              });
+              out.push([
+                key,
+                {
+                  at: 0,
+                  block: true,
+                  key: `${LAZY_DISCUSSION_BLOCK_WIDGET_PREFIX}${key}`,
+                  kind: 'widget',
+                },
+              ]);
             }
           }
           return out;
@@ -401,18 +403,19 @@ export function createLazyStandardKits(lazyLoader: LazyComponentLoader) {
         observe: ({ editor, refresh }) => {
           const unsubs: Array<() => void> = [];
           if (hasPlugin(editor, CommentsPlugin)) {
-            unsubs.push(commentsSubscribeSnapshot(editor, refresh));
+            unsubs.push(commentsSubscribeSnapshot(editor, () => refresh([])));
           }
           if (hasPlugin(editor, AuthoredPlugin)) {
             unsubs.push(
-              getPluginStore(editor, AuthoredPlugin.key).subscribe(refresh)
+              getPluginStore(editor, AuthoredPlugin.key).subscribe(() =>
+                refresh([])
+              )
             );
           }
           return () => {
             for (const unsub of unsubs) unsub();
           };
         },
-        pluginKey: 'discussionBlock',
       }),
       widgetView({
         component: LazyDiscussionBlockWidget,
@@ -464,9 +467,7 @@ export function createLazyStandardKits(lazyLoader: LazyComponentLoader) {
   }
 
   const FloatingDiscussionKit = [
-    CommentsPlugin.configure({
-      decorate: { attributes: COMMENT_DECORATION_ATTRIBUTES },
-    }),
+    CommentsPlugin,
     LazyDiscussionBlockPlugin,
     slotView('afterEditable', FloatingDiscussionGuard),
     slotView('wrapRoot', DiscussionRootGuard),

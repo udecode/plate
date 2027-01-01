@@ -1,63 +1,67 @@
 import {
+  type Anchor,
+  type Doc,
   type Editor,
   ends,
   getPluginStore,
+  type HighlightLook,
   historyOf,
   type NodeKey,
   type Point,
+  type RangeLayer,
   type Receipt,
   recordDelete,
   recordGet,
   recordSet,
   type Selection,
-  span,
+  type SelectionLook,
   type Span,
+  type Transaction,
 } from '../../core';
+import { nanoid } from '../../core/nanoid';
+import { recall } from '../../core/recall';
 import {
-  cloneJsonValue,
   hasCommentBodyText,
-  isPlainJsonValue,
+  isCommentData,
+  isCommentId,
   isPlainRecord,
   isValidCommentAnchor,
   isValidCommentThread,
   isValidCommentVersion,
   normalizeCommentBody,
-  sameIssuesList,
   sameJsonValue,
-  sameStringList,
   snapshotComment,
   snapshotThread,
 } from './admission';
+import { elementIdAtSpan, encodeCommentAnchor, textInSpan } from './anchors';
 import {
-  elementIdAtSpan,
-  encodeCommentAnchor,
-  resolveCommentAnchorSpan,
-  textInSpan,
-} from './anchors';
-import { createCommentsCrdtStore, type CrdtWriteHint } from './crdt-store';
+  changedRecords,
+  type CrdtWriteHint,
+  readThread,
+  writeRecords,
+} from './crdt-store';
+import { createCommentRanges } from './ranges';
 import {
-  addCommentIdToMarkRange,
   addSimpleCommentRecord,
+  changeTarget,
   COMMENT_ANCHORS_COLLECTION,
   COMMENT_MARK,
   COMMENT_MESSAGES_COLLECTION,
   COMMENT_THREADS_COLLECTION,
   commentIdsAtLocation,
-  findMarkedSpanForComment,
+  decodeCommentMessageKey,
   isSpanLike,
+  markComment,
   nextMonotonicCreatedAt,
   normalizeExternalDecision,
   normalizeIdList,
   readActorId,
   readPluginConfig,
-  remapPendingSpan,
   removeCommentIdFromDoc,
-  removeSimpleCommentRecord,
   resolveChangeAttachment,
   resolveCreateTargetRange,
   seedInitialComments,
   selectionSpan,
-  stripInlineMessagesForCrdt,
 } from './runtime-helpers';
 import type {
   AttachmentChange,
@@ -71,7 +75,6 @@ import type {
   CommentInvalidReason,
   CommentMessage,
   CommentMutationOptions,
-  CommentMutationRequest,
   CommentMutationResult,
   CommentOperation,
   CommentRemoteUpdate,
@@ -92,75 +95,115 @@ export {
 };
 
 export interface CommentsEditorRuntime {
-  activeIds(): readonly string[];
-  anchors(): CommentAnchors;
-  applyRemote(input: CommentRemoteUpdate): boolean;
-  attachment(id: string): CommentAttachment | null;
-  begin(opts?: Span | Readonly<{ range?: Span }>): boolean;
-  cancel(): void;
-  create(
+  readonly activeIds: () => readonly string[];
+  readonly anchors: () => CommentAnchors;
+  readonly applyRemote: (input: CommentRemoteUpdate) => boolean;
+  readonly attachment: (id: string) => CommentAttachment | null;
+  readonly begin: (opts?: Span | Readonly<{ range?: Span }>) => boolean;
+  readonly cancel: () => void;
+  readonly create: (
     body: CommentBodyValue | string,
     opts?: CommentCreateOptions
-  ): Promise<CommentMutationResult<string>>;
-  createThread(
+  ) => Promise<CommentMutationResult<string>>;
+  readonly createThread: (
     input: CreateCommentThreadInput
-  ): Promise<CommentMutationResult<string>>;
-  discardOrphan(id: string): string;
-  edit(
+  ) => Promise<CommentMutationResult<string>>;
+  readonly discardOrphan: (id: string) => string;
+  readonly edit: (
     threadId: string,
     messageId: string,
     body: CommentBodyValue | string,
     opts?: CommentMutationOptions
-  ): Promise<CommentMutationResult>;
-  getSnapshot(): CommentsSnapshot;
-  getThread(id: string): CommentThread | undefined;
-  getThreads(): readonly CommentThread[];
-  idsAt(
+  ) => Promise<CommentMutationResult>;
+  readonly getSnapshot: () => CommentsSnapshot;
+  readonly getThread: (id: string) => CommentThread | undefined;
+  readonly getThreads: () => readonly CommentThread[];
+  readonly hoveredIds: () => readonly string[];
+  readonly idsAt: (
     location: Point | Span | Selection | NodeKey | string | null
-  ): readonly string[];
-  onCommit(receipt: Receipt): void;
-  pendingRange(): Span | null;
-  removeMessage(
+  ) => readonly string[];
+  readonly onCommit: (receipt: Receipt) => void;
+  /** What a view paints over the colors of `ranges`: the threads under the pointer, and the draft. */
+  readonly looks: () => readonly SelectionLook[];
+  readonly pendingRange: () => Span | null;
+  /** The text of all threads that show, for a view. */
+  readonly ranges: () => RangeLayer<HighlightLook>;
+  readonly removeMessage: (
     threadId: string,
     messageId: string,
     opts?: CommentMutationOptions
-  ): Promise<CommentMutationResult>;
-  removeThread(
+  ) => Promise<CommentMutationResult>;
+  readonly removeThread: (
     threadId: string,
     opts?: CommentMutationOptions
-  ): Promise<CommentMutationResult>;
-  reopen(
+  ) => Promise<CommentMutationResult>;
+  readonly reopen: (
     threadId: string,
     opts?: CommentMutationOptions
-  ): Promise<CommentMutationResult>;
-  reply(
+  ) => Promise<CommentMutationResult>;
+  readonly reply: (
     threadId: string,
     body: CommentBodyValue | string,
     opts?: CommentMutationOptions & { data?: CommentData }
-  ): Promise<CommentMutationResult>;
-  resolve(
+  ) => Promise<CommentMutationResult>;
+  readonly resolve: (
     threadId: string,
     opts?: CommentMutationOptions
-  ): Promise<CommentMutationResult>;
-  setActive(ids: readonly string[] | string | null): void;
-  setData(
+  ) => Promise<CommentMutationResult>;
+  readonly setActive: (ids: readonly string[] | string | null) => void;
+  readonly setData: (
     threadId: string,
     data: CommentData | null | undefined,
     opts?: CommentMutationOptions & Readonly<{ messageId?: string }>
-  ): Promise<CommentMutationResult>;
-  subscribeActive(listener: () => void): () => void;
-  subscribeAnchors(listener: () => void): () => void;
-  subscribeAttachments(
+  ) => Promise<CommentMutationResult>;
+  readonly setHovered: (ids: readonly string[]) => void;
+  readonly subscribeActive: (listener: () => void) => () => void;
+  readonly subscribeAnchors: (listener: () => void) => () => void;
+  readonly subscribeAttachments: (
     listener: (change: AttachmentChange) => void
-  ): () => void;
-  subscribeSnapshot(listener: () => void): () => void;
-  subscribeThread(id: string, listener: () => void): () => void;
-  subscribeThreads(listener: (change: CommentsChange) => void): () => void;
+  ) => () => void;
+  readonly subscribeHovered: (listener: () => void) => () => void;
+  readonly subscribeSnapshot: (listener: () => void) => () => void;
+  readonly subscribeThread: (id: string, listener: () => void) => () => void;
+  readonly subscribeThreads: (
+    listener: (change: CommentsChange) => void
+  ) => () => void;
+}
+
+/** Adds a listener to those of one kind. */
+const hearing =
+  <T>(listeners: Set<T>) =>
+  (listener: T) => {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  };
+/** Some threads that stand out from the others. `show` runs before listeners hear of it, with the ones from before too. */
+function picksOf(show?: (ids: readonly string[]) => void) {
+  const listeners = new Set<() => void>();
+  let ids: readonly string[] = [];
+  const set = (next: readonly string[]) => {
+    if (sameJsonValue(ids, next)) return;
+    const changed = [...ids, ...next];
+    ids = next;
+    show?.(changed);
+    for (const listener of listeners) listener();
+  };
+  return {
+    get: () => ids,
+    set,
+    drop: (gone: readonly string[]) => {
+      set(ids.filter((id) => !gone.includes(id)));
+    },
+    subscribe: hearing(listeners),
+  };
 }
 
 const runtimes = new WeakMap<object, CommentsEditorRuntime>();
 
-const runtimeKeyOf = (editor: Editor): object => {
+/** What stands for an editor, also in a wrapper around it. */
+export const runtimeKeyOf = (editor: Editor): object => {
   try {
     return getPluginStore(editor, COMMENT_MARK);
   } catch {
@@ -175,61 +218,82 @@ function createCommentsEditorRuntime(editor: Editor): CommentsEditorRuntime {
   const loadIssues: CommentsLoadIssue[] = [];
   const tombstones = new Map<string, number>();
 
-  const liveAnchors = new Map<string, ReturnType<Editor['doc']['anchor']>>();
-  const activeListeners = new Set<() => void>();
   const anchorListeners = new Set<() => void>();
   const attachmentListeners = new Set<(change: AttachmentChange) => void>();
   const snapshotListeners = new Set<() => void>();
   const threadListeners = new Set<(change: CommentsChange) => void>();
   const singleThreadListeners = new Map<string, Set<() => void>>();
 
-  let activeIdsState: readonly string[] = [];
+  const active = picksOf((ids) => {
+    ranges.show(ids);
+  });
+  const hovered = picksOf();
   let pendingComment: PendingComment | null = null;
+  /** What is left of the text when the document joins a room, which has other names for it. */
   let pendingAnchor: CommentAnchor | null = null;
-  let pendingRangeState: Span | null = null;
   let lastSnapshot: CommentsSnapshot | null = null;
+  /** The threads about a suggestion, which can change its state in any commit. */
+  let changeIds: string[] = [];
 
-  const isCrdt = (): boolean => cfg.storage === 'crdt';
-  const crdt = createCommentsCrdtStore(editor, isCrdt);
-  const nextId = (prefix: string): string =>
-    crdt.nextId(prefix, new Set(localThreads.keys()));
-  const readThreadsMap = (): Map<string, CommentThread> =>
-    crdt.readThreadsMap(localThreads);
-  const readAnchorsMap = (): Map<string, CommentAnchor> =>
-    crdt.readAnchorsMap(localAnchors);
-  const getKnownThreadIdList = (): readonly string[] => {
-    if (!isCrdt()) return [...localThreads.keys()];
-    const out = new Set<string>(localThreads.keys());
-    for (const id of crdt.getKnownThreadIds()) out.add(id);
-    return [...out];
+  const isCrdt = cfg.storage === 'crdt';
+  let seq = 0;
+  /** The number keeps the ids of this session in order, and the letters keep them apart from all others. */
+  const nextId = (prefix: string): string => {
+    seq += 1;
+    return `${prefix}-${String(seq).padStart(6, '0')}-${nanoid(8)}`;
   };
-
   if (cfg.initialComments) {
     seedInitialComments(
       editor,
       cfg.initialComments,
-      isCrdt(),
+      isCrdt,
       localThreads,
       localAnchors,
       loadIssues
     );
-    for (const t of localThreads.values()) crdt.noteLocalThread(t);
   }
 
-  const getThread = (id: string): CommentThread | undefined => {
-    if (isCrdt()) {
-      const assembled = crdt.getThread(id);
-      if (assembled) return assembled;
-    }
-    return localThreads.get(id);
-  };
-
+  const getThread = (id: string): CommentThread | undefined =>
+    (isCrdt && readThread(editor.state.doc, id)) || localThreads.get(id);
   const getAnchor = (id: string): CommentAnchor | undefined => {
-    if (isCrdt()) {
-      const rec = recordGet(editor.state, COMMENT_ANCHORS_COLLECTION, id);
-      if (isValidCommentAnchor(rec)) return rec;
+    const own = isCrdt && recordGet(editor, COMMENT_ANCHORS_COLLECTION, id);
+    if (isValidCommentAnchor(own)) return own;
+    return (
+      localAnchors.get(id) ??
+      (id === pendingComment?.id ? (pendingAnchor ?? undefined) : undefined)
+    );
+  };
+  /** Everything of one kind, here and in the document. */
+  const readAll = <T>(
+    local: ReadonlyMap<string, T>,
+    collection: string,
+    read: (id: string) => T | undefined
+  ): ReadonlyMap<string, T> => {
+    const all = new Map(local);
+    if (isCrdt) {
+      for (const id of Object.keys(editor.state.doc.records(collection))) {
+        const own = read(id);
+        if (own) all.set(id, own);
+      }
     }
-    return localAnchors.get(id);
+    return all;
+  };
+  const getThreads = () =>
+    readAll(localThreads, COMMENT_THREADS_COLLECTION, getThread);
+
+  const ranges = createCommentRanges(editor, {
+    activeIds: active.get,
+    getAnchor,
+    getThread,
+    threadIds: () => getThreads().keys(),
+  });
+
+  const pendingRange = () =>
+    (pendingComment && ranges.spansOf(pendingComment.id)[0]) ?? null;
+  const pend = (next: PendingComment | null, anchor: CommentAnchor | null) => {
+    if (pendingComment) ranges.drop(pendingComment.id);
+    pendingComment = next;
+    pendingAnchor = anchor;
   };
 
   const attachment = (id: string): CommentAttachment | null => {
@@ -239,89 +303,46 @@ function createCommentsEditorRuntime(editor: Editor): CommentsEditorRuntime {
       return resolveChangeAttachment(editor, thread.target);
     }
 
-    const liveAnchor = liveAnchors.get(id);
-    if (liveAnchor) {
-      const located = editor.doc.locate(liveAnchor);
-      if (!located.conflicts.includes('wrong-session')) {
-        const first = located.pieces[0];
-        const last = located.pieces.at(-1);
-        if (first && last) {
-          const f = ends(first);
-          const l = ends(last);
-          if (f.root === l.root && l.to > f.from) {
-            const liveRange = span(f.from, l.to, f.root);
-            return {
-              type: 'range',
-              status: 'attached',
-              range: liveRange,
-              quote: textInSpan(editor, liveRange),
-              elementId: elementIdAtSpan(editor, liveRange),
-            };
-          }
+    const spans = ranges.spansOf(id);
+    const [range] = spans;
+    return range
+      ? {
+          type: 'range',
+          status: 'attached',
+          range,
+          ranges: spans,
+          quote: spans
+            .flatMap((each) => textInSpan(editor, each) || [])
+            .join('\n'),
+          elementId: elementIdAtSpan(editor, range),
         }
-        return { type: 'range', status: 'unavailable' };
-      }
-    }
-
-    const markedRange = findMarkedSpanForComment(editor, id);
-    if (markedRange) {
-      return {
-        type: 'range',
-        status: 'attached',
-        range: markedRange,
-        quote: textInSpan(editor, markedRange),
-        elementId: elementIdAtSpan(editor, markedRange),
-      };
-    }
-
-    const anchor = getAnchor(id);
-    const resolvedAnchor = anchor
-      ? resolveCommentAnchorSpan(editor, anchor)
-      : null;
-    if (resolvedAnchor) {
-      return {
-        type: 'range',
-        status: 'attached',
-        range: resolvedAnchor,
-        quote: textInSpan(editor, resolvedAnchor),
-        elementId: elementIdAtSpan(editor, resolvedAnchor),
-      };
-    }
-    return { type: 'range', status: 'unavailable' };
+      : { type: 'range', status: 'unavailable' };
   };
 
   const computeSnapshot = (): CommentsSnapshot => {
-    const threads = readThreadsMap();
+    const threads = getThreads();
     const threadIds = [...threads.keys()];
-    const visibleThreadIds = threadIds.filter((id) => {
-      const att = attachment(id);
-      if (!att) return false;
-      return att.type === 'range'
-        ? att.status === 'attached'
-        : att.status !== 'unavailable';
-    });
+    changeIds = [];
+    const visibleThreadIds = [...threads]
+      .filter(([id, { target }]) => {
+        if (target.type !== 'change') return ranges.partsOf(id);
+        changeIds.push(id);
+        return resolveChangeAttachment(editor, target).status !== 'unavailable';
+      })
+      .map(([id]) => id);
     const next: CommentsSnapshot = Object.freeze({
       issues: Object.freeze([...loadIssues]),
       pending: pendingComment,
       threadIds: Object.freeze(threadIds),
       visibleThreadIds: Object.freeze(visibleThreadIds),
     });
-    if (
-      lastSnapshot &&
-      sameStringList(lastSnapshot.threadIds, next.threadIds) &&
-      sameStringList(lastSnapshot.visibleThreadIds, next.visibleThreadIds) &&
-      sameIssuesList(lastSnapshot.issues, next.issues) &&
-      lastSnapshot.pending?.id === next.pending?.id &&
-      lastSnapshot.pending?.excerpt === next.pending?.excerpt
-    ) {
-      return lastSnapshot;
-    }
-    lastSnapshot = next;
-    return next;
+    if (!sameJsonValue(lastSnapshot, next)) lastSnapshot = next;
+    return lastSnapshot ?? next;
   };
 
   const notify = (ids: readonly string[], scope: NotifyScope = {}): void => {
     const uniqueIds = [...new Set(ids)];
+    if (scope.reason !== 'editor') ranges.show(uniqueIds);
     if (scope.threads) {
       for (const listener of threadListeners) {
         listener({ ids: uniqueIds });
@@ -353,45 +374,45 @@ function createCommentsEditorRuntime(editor: Editor): CommentsEditorRuntime {
     thread: CommentThread | null,
     threadId: string,
     anchor: CommentAnchor | undefined,
-    range: Span | null,
+    spans: readonly Span[],
     historyMode: CommentHistoryMode,
-    hint?: CrdtWriteHint
+    hint: CrdtWriteHint
   ): void => {
-    if (isCrdt()) {
-      crdt.write(thread, threadId, anchor, range, historyMode, hint);
+    if (thread === null) ranges.drop(threadId);
+    const write = (run: (tx: Transaction) => void) => {
+      const isSkipped = historyMode === 'skip';
+      editor.update(run, {
+        ...(isSkipped && { save: false }),
+        tags: ['comments'],
+      });
+    };
+    if (isCrdt) {
+      write((tx) => {
+        writeRecords(tx, thread, threadId, anchor, spans, hint);
+      });
       return;
     }
-    const meta =
-      historyMode === 'skip'
-        ? { save: false, tags: ['comments'] }
-        : { tags: ['comments'] };
     if (thread === null) {
       localThreads.delete(threadId);
       localAnchors.delete(threadId);
     } else {
-      const frozen = snapshotThread(thread);
-      localThreads.set(threadId, frozen);
-      crdt.noteLocalThread(frozen);
-      if (anchor) localAnchors.set(threadId, snapshotComment(anchor));
+      localThreads.set(threadId, snapshotThread(thread));
+      if (anchor) {
+        localAnchors.set(threadId, snapshotComment(anchor));
+        ranges.reread(threadId);
+      }
     }
-    if (range && thread !== null) {
-      editor.update((tx) => {
-        addCommentIdToMarkRange(tx, range, threadId);
-      }, meta);
-    } else if (thread === null) {
-      editor.update((tx) => {
-        removeCommentIdFromDoc(tx, threadId);
-      }, meta);
-    }
+    if (thread && !spans.length) return;
+    write((tx) => {
+      if (thread) markComment(tx, spans, threadId);
+      else removeCommentIdFromDoc(tx, threadId);
+    });
   };
 
-  const pruneActiveIds = (idsToRemove: readonly string[]): void => {
-    if (idsToRemove.length === 0 || activeIdsState.length === 0) return;
-    const removeSet = new Set(idsToRemove);
-    const next = activeIdsState.filter((entry) => !removeSet.has(entry));
-    if (next.length === activeIdsState.length) return;
-    activeIdsState = next;
-    for (const listener of activeListeners) listener();
+  /** A card that goes with its thread tells nobody that the pointer left it. */
+  const unpick = (ids: readonly string[]): void => {
+    active.drop(ids);
+    hovered.drop(ids);
   };
 
   const runMutation = async <T>(
@@ -400,132 +421,77 @@ function createCommentsEditorRuntime(editor: Editor): CommentsEditorRuntime {
     previous: CommentThread | null,
     proposed: CommentThread | null,
     value: T,
-    opts?: Readonly<{
+    opts: Readonly<{
       actorId?: string;
       anchor?: CommentAnchor;
       deletedMessageId?: string;
       history?: CommentHistoryMode;
-      range?: Span | null;
       signal?: AbortSignal;
       touchedMessage?: CommentMessage;
     }>
   ): Promise<CommentMutationResult<T>> => {
-    if (opts?.signal?.aborted) return { status: 'aborted' };
-    const historyMode = opts?.history ?? cfg.history;
-    if (isCrdt()) {
-      writeThreadAndAnchor(
+    const { anchor, deletedMessageId, signal, touchedMessage } = opts;
+    if (signal?.aborted) return { status: 'aborted' };
+    const historyMode = opts.history ?? cfg.history;
+    let committed = proposed;
+    if (!isCrdt) {
+      const mutationId = nextId('mut');
+      const raw = await cfg.mutate({
+        actorId: opts.actorId ?? readActorId(editor),
+        ...(anchor && { anchor }),
+        mutationId,
+        operation,
+        previous,
         proposed,
-        threadId,
-        opts?.anchor,
-        opts?.range ?? null,
-        historyMode,
-        {
-          deletedMessageId: opts?.deletedMessageId,
-          operation,
-          previousMessages: previous?.messages,
-          touchedMessage: opts?.touchedMessage,
-        }
-      );
-      if (proposed === null) {
-        liveAnchors.delete(threadId);
-      } else if (opts?.range) {
-        try {
-          liveAnchors.set(threadId, editor.doc.anchor(opts.range));
-        } catch {
-          // Ignore if range cannot be anchored on current doc.
-        }
-      }
-      if (
-        operation === 'resolve' ||
-        operation === 'removeThread' ||
-        proposed === null
-      ) {
-        pruneActiveIds([threadId]);
-      }
-      notify([threadId], {
-        threads: true,
-        anchors: Boolean(opts?.anchor) || proposed === null,
-        attachments: true,
-        snapshot: true,
+        ...(signal && { signal }),
       });
-      return { status: 'applied', value };
+      if (signal?.aborted) return { status: 'aborted' };
+      const decision = normalizeExternalDecision(raw, proposed);
+      if (decision.status === 'reject') {
+        const { code } = decision;
+        return { status: 'rejected', ...(code && { code }) };
+      }
+      const { thread, version } = decision;
+      committed =
+        thread && version !== undefined ? { ...thread, version } : thread;
     }
-
-    const mutationId = nextId('mut');
-    const request: CommentMutationRequest = {
-      actorId: opts?.actorId ?? readActorId(editor),
-      ...(opts?.anchor ? { anchor: opts.anchor } : {}),
-      mutationId,
-      operation,
-      previous,
-      proposed,
-      ...(opts?.signal ? { signal: opts.signal } : {}),
-    };
-    const raw = await cfg.mutate(request);
-    if (opts?.signal?.aborted) return { status: 'aborted' };
-    const decision = normalizeExternalDecision(raw, proposed);
-    if (decision.status === 'reject') {
-      return {
-        status: 'rejected',
-        ...(decision.code ? { code: decision.code } : {}),
-      };
-    }
-    const committed =
-      decision.thread && decision.version !== undefined
-        ? { ...decision.thread, version: decision.version }
-        : decision.thread;
     const effectiveId = committed?.id ?? threadId;
-    const liveRange = opts?.anchor
-      ? (resolveCommentAnchorSpan(editor, opts.anchor) ?? opts.range ?? null)
-      : (opts?.range ?? null);
-    const liveAnchor =
-      liveRange && opts?.anchor
-        ? (encodeCommentAnchor(editor, liveRange) ?? opts.anchor)
-        : opts?.anchor;
+    // The text of a new thread as it is now. All of it can be gone by the time that an app answers.
+    const live = anchor ? ranges.spansOf(threadId) : [];
+    const held = anchor && ranges.anchorOf(threadId);
+    if (held && effectiveId !== threadId) ranges.hold(effectiveId, held);
     writeThreadAndAnchor(
       committed,
       effectiveId,
-      liveAnchor,
-      liveRange,
-      historyMode
+      (live.length ? encodeCommentAnchor(editor, live[0]) : null) ?? anchor,
+      live,
+      historyMode,
+      { deletedMessageId, operation, touchedMessage }
     );
-    if (committed === null) {
-      liveAnchors.delete(threadId);
-      liveAnchors.delete(effectiveId);
-    } else if (liveRange) {
-      try {
-        liveAnchors.set(effectiveId, editor.doc.anchor(liveRange));
-      } catch {
-        // Ignore if range cannot be anchored on current doc.
-      }
-    }
     if (
+      !isCrdt &&
       (operation === 'resolve' || operation === 'reopen') &&
       historyMode !== 'skip' &&
-      committed !== null
+      committed
     ) {
+      const resolved = committed.resolution !== null;
       const history = historyOf(editor);
       history?.boundary();
       editor.update(
         (tx) => {
-          recordSet(tx, COMMENT_THREADS_COLLECTION, effectiveId, {
-            resolved: committed.resolution !== null,
-          });
+          recordSet(tx, COMMENT_THREADS_COLLECTION, effectiveId, { resolved });
         },
         { tags: ['comments'] }
       );
       history?.boundary();
     }
-    if (
-      operation === 'resolve' ||
-      operation === 'removeThread' ||
-      committed === null
-    ) {
-      pruneActiveIds([threadId, effectiveId]);
+    const ids = [threadId, effectiveId];
+    if (operation === 'resolve' || operation === 'removeThread' || !committed) {
+      unpick(ids);
     }
-    notify(effectiveId === threadId ? [threadId] : [threadId, effectiveId], {
+    notify(ids, {
       threads: true,
-      anchors: Boolean(opts?.anchor) || committed === null,
+      anchors: Boolean(anchor) || !committed,
       attachments: true,
       snapshot: true,
     });
@@ -541,81 +507,149 @@ function createCommentsEditorRuntime(editor: Editor): CommentsEditorRuntime {
   ): Promise<CommentMutationResult<T>> =>
     Promise.resolve({ status: 'invalid', reason });
 
+  /** Changes a thread. `edit` says what is wrong instead, or returns null when there is nothing to do. */
+  const change = async (
+    operation: CommentOperation,
+    threadId: string,
+    opts: CommentMutationOptions | undefined,
+    edit: (thread: CommentThread) =>
+      | CommentInvalidReason
+      | Readonly<{
+          actorId?: string;
+          deletedMessageId?: string;
+          thread: CommentThread | null;
+          /** The index of the one message that it writes. */
+          touched?: number;
+        }>
+      | null
+  ): Promise<CommentMutationResult> => {
+    const existing = getThread(threadId);
+    if (!existing) return invalid('thread-not-found');
+    const next = edit(existing);
+    if (!next) return { status: 'applied', value: undefined };
+    if (typeof next === 'string') return invalid(next);
+    const { thread, touched, ...rest } = next;
+    const proposed = thread && snapshotThread(thread);
+    return runMutation(operation, threadId, existing, proposed, undefined, {
+      ...opts,
+      ...rest,
+      ...(touched !== undefined && {
+        touchedMessage: proposed?.messages.at(touched),
+      }),
+    });
+  };
+  /** A later version of a thread is here already. */
+  const isStale = (id: string, version: number) =>
+    version <= Math.max(getThread(id)?.version ?? -1, tombstones.get(id) ?? -1);
+
+  /** Creates a thread. `from` names the text of a draft, which can have moved apart since. */
+  const createThread = async (
+    input: CreateCommentThreadInput,
+    from?: Anchor
+  ): Promise<CommentMutationResult<string>> => {
+    if (input.id !== undefined) {
+      if (!isCommentId(input.id)) return invalid('invalid-id');
+      if (getThread(input.id)) return invalid('duplicate-id');
+    }
+    if (input.data !== undefined && !isCommentData(input.data)) {
+      return invalid('invalid-data');
+    }
+    const normalizedBody = normalizeCommentBody(input.body);
+    if (!hasCommentBodyText(normalizedBody)) return invalid('empty-body');
+
+    const { target } = input;
+    const range = resolveCreateTargetRange(editor, target);
+    if (typeof range === 'string') return invalid(range);
+
+    const anchor = range ? encodeCommentAnchor(editor, range) : undefined;
+    if (range && !anchor) return invalid('anchor-unavailable');
+
+    const actorId = isCommentId(input.userId)
+      ? input.userId
+      : readActorId(editor);
+    const now = new Date().toISOString();
+    const id = input.id ?? nextId('comment');
+    const message: CommentMessage = {
+      id: nextId('msg'),
+      userId: actorId,
+      createdAt: now,
+      body: normalizedBody,
+    };
+    const excerpt = input.excerpt ?? (range ? textInSpan(editor, range) : '');
+    const thread: CommentThread = snapshotThread({
+      id,
+      userId: actorId,
+      createdAt: now,
+      excerpt,
+      target:
+        target.type === 'change' ? changeTarget(target) : { type: 'range' },
+      resolution: null,
+      messages: [message],
+      ...(input.data ? { data: input.data } : {}),
+    });
+
+    if (range && !ranges.hold(id, from ?? range)) {
+      return invalid('invalid-range');
+    }
+    try {
+      return await runMutation('createThread', id, null, thread, id, {
+        actorId,
+        anchor: anchor ?? undefined,
+        history: input.history,
+        signal: input.signal,
+      });
+    } finally {
+      if (!getThread(id)) ranges.drop(id);
+    }
+  };
+
   const runtime: CommentsEditorRuntime = {
-    activeIds: () => activeIdsState,
-    anchors: () => Object.fromEntries(readAnchorsMap()),
+    activeIds: active.get,
+    anchors: () =>
+      Object.fromEntries(
+        readAll(localAnchors, COMMENT_ANCHORS_COLLECTION, getAnchor)
+      ),
 
     applyRemote: (input) => {
-      let changed = false;
-      const changedIds: string[] = [];
-      for (const upsert of input.upserts ?? []) {
-        if (!isValidCommentThread(upsert.thread)) continue;
-        const { id } = upsert.thread;
-        const nextVer = upsert.thread.version;
-        if (nextVer !== undefined && !isValidCommentVersion(nextVer)) continue;
+      const ids: string[] = [];
+      const isNews = (id: string, version: number | undefined) =>
+        version === undefined ||
+        (isValidCommentVersion(version) && !isStale(id, version));
+      for (const { anchor, thread } of input.upserts ?? []) {
+        if (!isValidCommentThread(thread)) continue;
+        const { id, version } = thread;
+        if (!isNews(id, version)) continue;
+        writeThreadAndAnchor(
+          snapshotThread(thread),
+          id,
+          anchor && isValidCommentAnchor(anchor)
+            ? snapshotComment(anchor)
+            : undefined,
+          [],
+          'skip',
+          { operation: 'remoteUpsert' }
+        );
+        ids.push(id);
+      }
+      for (const { id, version } of input.deletes ?? []) {
+        if (!isNews(id, version)) continue;
+        if (version !== undefined) tombstones.set(id, version);
         const existing = getThread(id);
-        const tombVer = tombstones.get(id);
-        if (
-          tombVer !== undefined &&
-          nextVer !== undefined &&
-          nextVer <= tombVer
-        ) {
-          continue;
-        }
-        if (
-          existing &&
-          existing.version !== undefined &&
-          nextVer !== undefined &&
-          nextVer <= existing.version
-        ) {
-          continue;
-        }
-        const frozen = snapshotThread(upsert.thread);
-        const anchor =
-          upsert.anchor && isValidCommentAnchor(upsert.anchor)
-            ? snapshotComment(upsert.anchor)
-            : undefined;
-        writeThreadAndAnchor(frozen, id, anchor, null, 'skip', {
-          operation: 'remoteUpsert',
-        });
-        changed = true;
-        changedIds.push(id);
-      }
-      for (const del of input.deletes ?? []) {
-        if (del.version !== undefined && !isValidCommentVersion(del.version)) {
-          continue;
-        }
-        const existing = getThread(del.id);
-        const tombVer = tombstones.get(del.id);
-        if (del.version !== undefined) {
-          if (
-            existing?.version !== undefined &&
-            del.version <= existing.version
-          ) {
-            continue;
-          }
-          if (tombVer !== undefined && del.version <= tombVer) {
-            continue;
-          }
-          tombstones.set(del.id, del.version);
-        }
         if (!existing) continue;
-        writeThreadAndAnchor(null, del.id, undefined, null, 'skip', {
+        writeThreadAndAnchor(null, id, undefined, [], 'skip', {
           operation: 'removeThread',
-          previousMessages: existing.messages,
         });
-        changed = true;
-        changedIds.push(del.id);
+        ids.push(id);
       }
-      if (changed) {
-        notify(changedIds, {
+      if (ids.length) {
+        notify(ids, {
           threads: true,
           anchors: true,
           attachments: true,
           snapshot: true,
         });
       }
-      return changed;
+      return ids.length > 0;
     },
 
     attachment,
@@ -630,114 +664,48 @@ function createCommentsEditorRuntime(editor: Editor): CommentsEditorRuntime {
       const { from, to } = ends(candidate);
       if (from >= to) return false;
       const anchor = encodeCommentAnchor(editor, candidate);
-      if (!anchor) return false;
-      pendingRangeState = candidate;
-      pendingAnchor = anchor;
-      pendingComment = Object.freeze({
-        id: nextId('pending'),
-        excerpt: textInSpan(editor, candidate),
-      });
+      const id = nextId('pending');
+      if (!anchor || !ranges.hold(id, candidate)) return false;
+      pend(
+        Object.freeze({ id, excerpt: textInSpan(editor, candidate) }),
+        anchor
+      );
       notify([], { snapshot: true, attachments: true });
       return true;
     },
 
     cancel: () => {
-      if (!pendingComment && !pendingRangeState) return;
-      pendingComment = null;
-      pendingAnchor = null;
-      pendingRangeState = null;
+      if (!pendingComment) return;
+      pend(null, null);
       notify([], { snapshot: true, attachments: true });
     },
 
     create: async (body, opts) => {
-      if (!pendingComment || !pendingRangeState) {
-        return invalid('no-pending-comment');
-      }
-      const pendingId = pendingComment.id;
-      const range = pendingRangeState;
-      const { excerpt } = pendingComment;
-      const result = await runtime.createThread({
-        body,
-        excerpt,
-        history: opts?.history,
-        signal: opts?.signal,
-        target: { type: 'range', range },
-      });
+      const range = pendingRange();
+      if (!pendingComment || !range) return invalid('no-pending-comment');
+      const { excerpt, id: pendingId } = pendingComment;
+      const result = await createThread(
+        {
+          body,
+          excerpt,
+          history: opts?.history,
+          signal: opts?.signal,
+          target: { type: 'range', range },
+        },
+        ranges.anchorOf(pendingId)
+      );
       if (result.status === 'applied' && pendingComment?.id === pendingId) {
-        pendingComment = null;
-        pendingAnchor = null;
-        pendingRangeState = null;
-        activeIdsState = [result.value];
+        pend(null, null);
+        active.set([result.value]);
         notify([result.value], { snapshot: true });
-        for (const listener of activeListeners) listener();
       }
       return result;
     },
 
-    createThread: async (input) => {
-      if (input.id !== undefined) {
-        if (typeof input.id !== 'string' || input.id.length === 0) {
-          return invalid('invalid-id');
-        }
-        if (getThread(input.id)) return invalid('duplicate-id');
-      }
-      if (
-        input.data !== undefined &&
-        (!isPlainRecord(input.data) || !isPlainJsonValue(input.data))
-      ) {
-        return invalid('invalid-data');
-      }
-      const normalizedBody = normalizeCommentBody(input.body);
-      if (!hasCommentBodyText(normalizedBody)) return invalid('empty-body');
-
-      const resolved = resolveCreateTargetRange(editor, input.target);
-      if (!resolved.ok) return invalid(resolved.reason);
-
-      const anchor = resolved.range
-        ? (encodeCommentAnchor(editor, resolved.range) ?? pendingAnchor)
-        : undefined;
-      if (resolved.commentTarget.type === 'range' && !anchor) {
-        return invalid('anchor-unavailable');
-      }
-
-      const actorId =
-        typeof input.userId === 'string' && input.userId.length > 0
-          ? input.userId
-          : readActorId(editor);
-      const now = new Date().toISOString();
-      const id = input.id ?? nextId('comment');
-      const message: CommentMessage = {
-        id: nextId('msg'),
-        userId: actorId,
-        createdAt: now,
-        body: normalizedBody,
-      };
-      const excerpt =
-        input.excerpt ??
-        (resolved.range ? textInSpan(editor, resolved.range) : '');
-      const thread: CommentThread = snapshotThread({
-        id,
-        userId: actorId,
-        createdAt: now,
-        excerpt,
-        target: resolved.commentTarget,
-        resolution: null,
-        messages: [message],
-        ...(input.data ? { data: input.data } : {}),
-      });
-
-      const result = await runMutation('createThread', id, null, thread, id, {
-        actorId,
-        anchor: anchor ?? undefined,
-        history: input.history,
-        range: resolved.range,
-        signal: input.signal,
-      });
-      return result;
-    },
+    createThread,
 
     discardOrphan: (id) => {
-      if (isCrdt()) {
+      if (isCrdt) {
         editor.update(
           (tx) => {
             recordDelete(tx, COMMENT_ANCHORS_COLLECTION, id);
@@ -746,347 +714,201 @@ function createCommentsEditorRuntime(editor: Editor): CommentsEditorRuntime {
         );
       } else {
         localAnchors.delete(id);
+        ranges.reread(id);
       }
       notify([id], { anchors: true, attachments: true, snapshot: true });
       return id;
     },
 
-    edit: async (threadId, messageId, body, opts) => {
-      const existing = getThread(threadId);
-      if (!existing) return invalid('thread-not-found');
-      const idx = existing.messages.findIndex((m) => m.id === messageId);
-      if (idx === -1) return invalid('message-not-found');
-      const normalizedBody = normalizeCommentBody(body);
-      if (!hasCommentBodyText(normalizedBody)) return invalid('empty-body');
-      const editedAt = new Date().toISOString();
-      const updatedMsg: CommentMessage = {
-        ...existing.messages[idx],
-        body: normalizedBody,
-        editedAt,
-      };
-      const nextMessages = existing.messages.map((m, i) =>
-        i === idx ? updatedMsg : m
-      );
-      const proposed = snapshotThread({ ...existing, messages: nextMessages });
-      return runMutation('edit', threadId, existing, proposed, undefined, {
-        ...opts,
-        touchedMessage: proposed.messages[idx],
-      });
-    },
+    edit: (threadId, messageId, body, opts) =>
+      change('edit', threadId, opts, (thread) => {
+        const touched = thread.messages.findIndex((m) => m.id === messageId);
+        if (touched === -1) return 'message-not-found';
+        const next = normalizeCommentBody(body);
+        if (!hasCommentBodyText(next)) return 'empty-body';
+        const editedAt = new Date().toISOString();
+        const messages = thread.messages.with(touched, {
+          ...thread.messages[touched],
+          body: next,
+          editedAt,
+        });
+        return { thread: { ...thread, messages }, touched };
+      }),
 
-    getSnapshot: () => computeSnapshot(),
+    getSnapshot: computeSnapshot,
     getThread,
-    getThreads: () => [...readThreadsMap().values()],
+    getThreads: () => [...getThreads().values()],
 
+    hoveredIds: hovered.get,
     idsAt: (location) => commentIdsAtLocation(editor, location),
 
     onCommit: (receipt) => {
-      const touched = crdt.syncCommit(receipt);
-      const docChanged = receipt.before.doc !== receipt.after.doc;
-      let pendingInvalidated = false;
+      const threads = changedRecords(receipt, COMMENT_THREADS_COLLECTION);
+      const anchors = changedRecords(receipt, COMMENT_ANCHORS_COLLECTION);
+      const ids = new Set([
+        ...ranges.follow(receipt, { anchors, threads }),
+        ...changedRecords(receipt, COMMENT_MESSAGES_COLLECTION).flatMap(
+          (key) => decodeCommentMessageKey(key)?.[0] ?? []
+        ),
+      ]);
+      for (const id of threads) if (!getThread(id)) ranges.drop(id);
+      unpick([...ids].filter((id) => !getThread(id)));
+      const pendingInvalidated = pendingComment !== null && !pendingRange();
+      if (pendingInvalidated) pend(null, null);
 
-      if (docChanged && pendingRangeState) {
-        const nextRange = remapPendingSpan(
-          editor,
-          receipt,
-          pendingRangeState,
-          pendingAnchor
-        );
-        if (nextRange) {
-          pendingRangeState = nextRange;
-          pendingAnchor =
-            encodeCommentAnchor(editor, nextRange) ?? pendingAnchor;
-        } else {
-          pendingRangeState = null;
-          pendingAnchor = null;
-          pendingComment = null;
-          pendingInvalidated = true;
-        }
-      }
-
-      if (docChanged && liveAnchors.size > 0) {
-        for (const [threadId, existingAnchor] of liveAnchors) {
-          const located = receipt.after.doc.locate(existingAnchor);
-          const firstPiece = located.pieces[0];
-          const lastPiece = located.pieces.at(-1);
-          if (located.pieces.length >= 2 && firstPiece && lastPiece) {
-            const f = ends(firstPiece);
-            const l = ends(lastPiece);
-            if (f.root === l.root && l.to > f.from) {
-              try {
-                liveAnchors.set(
-                  threadId,
-                  receipt.after.doc.anchor(span(f.from, l.to, f.root))
-                );
-              } catch {
-                // Keep previous anchor if re-anchoring fails.
-              }
-            }
-          }
-        }
-      }
       if (
-        !isCrdt() &&
+        !isCrdt &&
         (receipt.change.origin === 'undo' || receipt.change.origin === 'redo')
       ) {
-        for (const id of new Set(touched.threads)) {
-          const beforeRec = receipt.before.doc.record(
-            COMMENT_THREADS_COLLECTION,
-            id
-          );
-          const afterRec = receipt.after.doc.record(
-            COMMENT_THREADS_COLLECTION,
-            id
-          );
-          const beforeVal = isPlainRecord(beforeRec)
-            ? beforeRec.resolved
-            : undefined;
-          const afterVal = isPlainRecord(afterRec)
-            ? afterRec.resolved
-            : undefined;
-          if (beforeVal === afterVal || typeof afterVal !== 'boolean') continue;
+        const readResolved = (doc: Doc, id: string) => {
+          const rec = doc.record(COMMENT_THREADS_COLLECTION, id);
+          return isPlainRecord(rec) ? rec.resolved : undefined;
+        };
+        for (const id of threads) {
+          const afterVal = readResolved(receipt.after.doc, id);
+          if (
+            readResolved(receipt.before.doc, id) === afterVal ||
+            typeof afterVal !== 'boolean'
+          ) {
+            continue;
+          }
           const existing = getThread(id);
-          if (!existing) continue;
-          if (afterVal && existing.resolution === null) {
-            void runtime.resolve(id, { history: 'skip' });
-          } else if (!afterVal && existing.resolution !== null) {
-            void runtime.reopen(id, { history: 'skip' });
+          if (existing && afterVal === (existing.resolution === null)) {
+            void (afterVal ? runtime.resolve : runtime.reopen)(id, {
+              history: 'skip',
+            });
           }
         }
       }
 
-      const hasListeners =
-        threadListeners.size > 0 ||
-        anchorListeners.size > 0 ||
-        attachmentListeners.size > 0 ||
-        snapshotListeners.size > 0 ||
-        singleThreadListeners.size > 0;
-      if (!hasListeners && !pendingInvalidated) return;
-
-      const threadIds = hasListeners ? getKnownThreadIdList() : [];
-      notify(threadIds, {
+      const hasListeners = [
+        threadListeners,
+        anchorListeners,
+        attachmentListeners,
+        snapshotListeners,
+        singleThreadListeners,
+      ].some(({ size }) => size);
+      if (!hasListeners) {
+        if (ids.size) lastSnapshot = null;
+        return;
+      }
+      if (!lastSnapshot) computeSnapshot();
+      for (const id of changeIds) ids.add(id);
+      const isAbout = pendingInvalidated || ids.size > 0;
+      // Blocks that moved can put threads in another order.
+      if (!isAbout && !receipt.reshaped) return;
+      notify([...ids], {
         reason: 'editor',
-        receipt,
-        anchors: hasListeners,
+        anchors: isAbout,
         attachments: true,
-        snapshot: true,
-        threads: hasListeners,
+        snapshot: isAbout,
+        threads: isAbout,
       });
     },
 
-    pendingRange: () => pendingRangeState,
-
-    removeMessage: async (threadId, messageId, opts) => {
-      const existing = getThread(threadId);
-      if (!existing) return invalid('thread-not-found');
-      if (!existing.messages.some((m) => m.id === messageId)) {
-        return invalid('message-not-found');
-      }
-      const remaining = existing.messages.filter((m) => m.id !== messageId);
-      const proposed =
-        remaining.length === 0
-          ? null
-          : snapshotThread({ ...existing, messages: remaining });
-      return runMutation(
-        'removeMessage',
-        threadId,
-        existing,
-        proposed,
-        undefined,
-        { ...opts, deletedMessageId: messageId }
-      );
+    looks: () => {
+      const shown = hovered
+        .get()
+        .filter((id) => getThread(id)?.target.type === 'range')
+        .flatMap(ranges.spansOf);
+      const draft = pendingComment ? ranges.spansOf(pendingComment.id) : [];
+      const look = (
+        channel: SelectionLook['channel'],
+        spans: readonly Span[]
+      ): SelectionLook[] =>
+        spans.map((range) => ({ channel, print: false, range }));
+      return [
+        ...look('comment-hover', shown),
+        ...look('comment-active', draft),
+      ];
     },
+    pendingRange,
+    ranges: ranges.layer,
 
-    removeThread: async (threadId, opts) => {
-      const existing = getThread(threadId);
-      if (!existing) return invalid('thread-not-found');
-      return runMutation(
-        'removeThread',
-        threadId,
-        existing,
-        null,
-        undefined,
-        opts
-      );
-    },
+    removeMessage: (threadId, messageId, opts) =>
+      change('removeMessage', threadId, opts, (thread) => {
+        const messages = thread.messages.filter((m) => m.id !== messageId);
+        if (messages.length === thread.messages.length) {
+          return 'message-not-found';
+        }
+        return {
+          deletedMessageId: messageId,
+          thread: messages.length ? { ...thread, messages } : null,
+        };
+      }),
 
-    reopen: async (threadId, opts) => {
-      const existing = getThread(threadId);
-      if (!existing) return invalid('thread-not-found');
-      if (existing.resolution === null) return invalid('not-resolved');
-      const proposed = snapshotThread({
-        ...existing,
-        resolution: null,
-        resolved: false,
-      });
-      return runMutation(
-        'reopen',
-        threadId,
-        existing,
-        proposed,
-        undefined,
-        opts
-      );
-    },
+    removeThread: (threadId, opts) =>
+      change('removeThread', threadId, opts, () => ({ thread: null })),
 
-    reply: async (threadId, body, opts) => {
-      const existing = getThread(threadId);
-      if (!existing) return invalid('thread-not-found');
-      if (existing.resolution !== null) return invalid('thread-resolved');
-      if (
-        opts?.data !== undefined &&
-        (!isPlainRecord(opts.data) || !isPlainJsonValue(opts.data))
-      ) {
-        return invalid('invalid-data');
-      }
-      const normalizedBody = normalizeCommentBody(body);
-      if (!hasCommentBodyText(normalizedBody)) return invalid('empty-body');
-      const actorId =
-        typeof opts?.userId === 'string' && opts.userId.length > 0
-          ? opts.userId
-          : readActorId(editor);
-      const message: CommentMessage = {
-        id: nextId('msg'),
-        userId: actorId,
-        createdAt: nextMonotonicCreatedAt(existing.messages),
-        body: normalizedBody,
-        ...(opts?.data ? { data: opts.data } : {}),
-      };
-      const proposed = snapshotThread({
-        ...existing,
-        messages: [...existing.messages, message],
-      });
-      return runMutation('reply', threadId, existing, proposed, undefined, {
-        ...opts,
-        actorId,
-        touchedMessage: proposed.messages.at(-1),
-      });
-    },
+    reopen: (threadId, opts) =>
+      change('reopen', threadId, opts, (thread) =>
+        thread.resolution === null
+          ? 'not-resolved'
+          : { thread: { ...thread, resolution: null, resolved: false } }
+      ),
 
-    resolve: async (threadId, opts) => {
-      const existing = getThread(threadId);
-      if (!existing) return invalid('thread-not-found');
-      const proposed = snapshotThread({
-        ...existing,
-        resolution: {
-          resolvedAt: new Date().toISOString(),
-          userId: readActorId(editor),
-        },
-        resolved: true,
-      });
-      return runMutation(
-        'resolve',
-        threadId,
-        existing,
-        proposed,
-        undefined,
-        opts
-      );
-    },
+    reply: (threadId, body, opts) =>
+      change('reply', threadId, opts, (thread) => {
+        if (thread.resolution !== null) return 'thread-resolved';
+        const { data, userId } = opts ?? {};
+        if (data !== undefined && !isCommentData(data)) return 'invalid-data';
+        const normalizedBody = normalizeCommentBody(body);
+        if (!hasCommentBodyText(normalizedBody)) return 'empty-body';
+        const actorId = userId || readActorId(editor);
+        const message: CommentMessage = {
+          id: nextId('msg'),
+          userId: actorId,
+          createdAt: nextMonotonicCreatedAt(thread.messages),
+          body: normalizedBody,
+          ...(data ? { data } : {}),
+        };
+        const messages = [...thread.messages, message];
+        return { actorId, thread: { ...thread, messages }, touched: -1 };
+      }),
+
+    resolve: (threadId, opts) =>
+      change('resolve', threadId, opts, (thread) => ({
+        thread: asResolved(editor, thread),
+      })),
 
     setActive: (ids) => {
-      const next = normalizeIdList(ids);
-      if (sameStringList(activeIdsState, next)) return;
-      activeIdsState = next;
-      for (const listener of activeListeners) listener();
+      active.set(normalizeIdList(ids));
     },
 
-    setData: async (threadId, data, opts) => {
-      const existing = getThread(threadId);
-      if (!existing) return invalid('thread-not-found');
-      if (
-        data !== null &&
-        data !== undefined &&
-        (!isPlainRecord(data) || !isPlainJsonValue(data))
-      ) {
-        return invalid('invalid-data');
-      }
-      if (opts?.messageId) {
-        const idx = existing.messages.findIndex((m) => m.id === opts.messageId);
-        if (idx === -1) return invalid('message-not-found');
-        const nextMessages = existing.messages.map((m, i) => {
-          if (i !== idx) return m;
-          if (data == null) {
-            const { data: _old, ...rest } = m;
-            return rest;
-          }
-          return { ...m, data };
+    setData: (threadId, data, opts) =>
+      change('setData', threadId, opts, (thread) => {
+        if (data != null && !isCommentData(data)) return 'invalid-data';
+        // A record without data has no such field.
+        const own = { data: data ?? undefined };
+        if (!opts?.messageId) return { thread: { ...thread, ...own } };
+        const touched = thread.messages.findIndex(
+          (m) => m.id === opts.messageId
+        );
+        if (touched === -1) return 'message-not-found';
+        const messages = thread.messages.with(touched, {
+          ...thread.messages[touched],
+          ...own,
         });
-        const proposed = snapshotThread({
-          ...existing,
-          messages: nextMessages,
-        });
-        if (sameJsonValue(existing, proposed)) {
-          return { status: 'applied', value: undefined };
-        }
-        return runMutation('setData', threadId, existing, proposed, undefined, {
-          ...opts,
-          touchedMessage: proposed.messages[idx],
-        });
-      }
-      const nextThread: CommentThread =
-        data == null
-          ? (() => {
-              const { data: _old, ...rest } = existing;
-              return rest;
-            })()
-          : { ...existing, data };
-      const proposed = snapshotThread(nextThread);
-      return runMutation(
-        'setData',
-        threadId,
-        existing,
-        proposed,
-        undefined,
-        opts
-      );
+        const next = { ...thread, messages };
+        return sameJsonValue(thread, next) ? null : { thread: next, touched };
+      }),
+
+    setHovered: (ids) => {
+      hovered.set(normalizeIdList(ids));
     },
 
-    subscribeActive: (listener) => {
-      activeListeners.add(listener);
-      return () => {
-        activeListeners.delete(listener);
-      };
-    },
-    subscribeAnchors: (listener) => {
-      crdt.ensureIndexed();
-      anchorListeners.add(listener);
-      return () => {
-        anchorListeners.delete(listener);
-      };
-    },
-    subscribeAttachments: (listener) => {
-      crdt.ensureIndexed();
-      attachmentListeners.add(listener);
-      return () => {
-        attachmentListeners.delete(listener);
-      };
-    },
-    subscribeSnapshot: (listener) => {
-      crdt.ensureIndexed();
-      snapshotListeners.add(listener);
-      return () => {
-        snapshotListeners.delete(listener);
-      };
-    },
+    subscribeActive: active.subscribe,
+    subscribeAnchors: hearing(anchorListeners),
+    subscribeAttachments: hearing(attachmentListeners),
+    subscribeHovered: hovered.subscribe,
+    subscribeSnapshot: hearing(snapshotListeners),
+    subscribeThreads: hearing(threadListeners),
     subscribeThread: (id, listener) => {
-      crdt.ensureIndexed();
-      let set = singleThreadListeners.get(id);
-      if (!set) {
-        set = new Set();
-        singleThreadListeners.set(id, set);
-      }
+      const set = recall(singleThreadListeners, id, () => new Set());
       set.add(listener);
       return () => {
-        set?.delete(listener);
-        if (set?.size === 0) singleThreadListeners.delete(id);
-      };
-    },
-    subscribeThreads: (listener) => {
-      crdt.ensureIndexed();
-      threadListeners.add(listener);
-      return () => {
-        threadListeners.delete(listener);
+        set.delete(listener);
+        if (!set.size) singleThreadListeners.delete(id);
       };
     },
   };
@@ -1098,12 +920,7 @@ export const getCommentsEditorRuntime = (
   editor: Editor
 ): CommentsEditorRuntime => {
   const key = runtimeKeyOf(editor);
-  let rt = runtimes.get(key);
-  if (!rt) {
-    rt = createCommentsEditorRuntime(editor);
-    runtimes.set(key, rt);
-  }
-  return rt;
+  return recall(runtimes, key, () => createCommentsEditorRuntime(editor));
 };
 
 export const addCommentOnEditor = (
@@ -1121,35 +938,30 @@ export const removeCommentOnEditor = (
   _target: Span | Point | NodeKey | null,
   id: string
 ): void => {
-  const existing = getCommentsEditorRuntime(editor).getThread(id);
-  removeSimpleCommentRecord(
-    editor,
-    id,
-    existing?.messages.map((m) => m.id) ?? []
+  editor.update(
+    (tx) => {
+      writeRecords(tx, null, id, undefined, [], { operation: 'removeThread' });
+    },
+    { tags: ['comments'] }
   );
 };
 
+/** A thread as its author at the editor resolves it. */
+const asResolved = (editor: Editor, thread: CommentThread): CommentThread => ({
+  ...thread,
+  resolution: {
+    resolvedAt: new Date().toISOString(),
+    userId: readActorId(editor),
+  },
+  resolved: true,
+});
 export const resolveCommentOnEditor = (editor: Editor, id: string): void => {
-  const existing = getCommentsEditorRuntime(editor).getThread(id);
-  if (!existing) return;
-  const raw = recordGet(editor.state, COMMENT_THREADS_COLLECTION, id);
-  const keepInline = isValidCommentThread(raw) ? raw.messages : [];
-  const resolved = snapshotThread(
-    stripInlineMessagesForCrdt(
-      {
-        ...existing,
-        resolution: {
-          resolvedAt: new Date().toISOString(),
-          userId: readActorId(editor),
-        },
-        resolved: true,
-      },
-      keepInline
-    )
-  );
+  const thread = getCommentsEditorRuntime(editor).getThread(id);
+  if (!thread) return;
   editor.update(
     (tx) => {
-      recordSet(tx, COMMENT_THREADS_COLLECTION, id, cloneJsonValue(resolved));
+      const next = asResolved(editor, thread);
+      writeRecords(tx, next, id, undefined, [], { operation: 'resolve' });
     },
     { tags: ['comments'] }
   );

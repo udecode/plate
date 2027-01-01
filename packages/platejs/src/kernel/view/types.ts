@@ -2,6 +2,7 @@ import type {
   Anchor,
   Doc,
   DocumentSession,
+  DOMPart,
   DOMSpec,
   EditorState,
   Ledger,
@@ -16,36 +17,47 @@ import type {
   Transaction,
 } from '../model';
 
-/** Transient visual overlay painted by the DOM view without mutating document state. */
-export type Decoration =
-  /** With `all` it holds the widgets in its range, and the places for a caret, as well as the text. */
-  | Readonly<{ kind: 'mark'; range: Span; spec: DOMSpec; all?: true }>
-  | Readonly<{
-      kind: 'node';
-      node: NodeKey;
-      attrs: Readonly<Record<string, string>>;
+/** A block on the page, with the blocks and the texts in it. */
+export interface PageRow {
+  readonly key: NodeKey;
+  readonly value: NodeJSON;
+  readonly parts: readonly DOMPart[];
+  readonly start: number;
+  readonly host: HTMLElement;
+  /** The block around it. */
+  readonly up: PageRow | undefined;
+  readonly rows: readonly PageRow[];
+  /** The ones of elements in the line come before the line itself. */
+  readonly lines: ReadonlyArray<
+    Readonly<{
+      hole: HTMLElement;
+      leaves: ReadonlyArray<
+        Readonly<{ node: Text; start: number; end: number }>
+      >;
     }>
-  | Readonly<{ kind: 'widget'; at: Point; key: string; block: boolean }>
-  | Readonly<{
-      kind: 'replace';
-      range: Span;
-      key: string;
-      block: boolean;
-      atomic?: boolean;
+  >;
+}
+/** What a view has on the page, for what colors the text of it without elements. */
+export interface Page {
+  readonly host: HTMLElement;
+  readonly rows: Readonly<{ get(key: NodeKey): PageRow | undefined }>;
+  readonly viewport: Readonly<{ rows: readonly PageRow[] }>;
+  /** The elements around rows, where there are very many of those. */
+  readonly chunks: Readonly<{ has(node: Node): boolean }>;
+}
+/** Colors text without elements around it. The view calls it after each draw and scroll, and at each end of a composition. */
+export interface Painter {
+  show(
+    page: Page,
+    now: Readonly<{
+      /** Whether the page has its layout, so that reading it costs nothing. */
+      isLaidOut: boolean;
+      /** The block that an input method writes in. Its text on the page is not the text of the document. */
+      composing: PageRow | undefined;
     }>
-  | Readonly<{
-      kind: 'find' | 'review';
-      range: Span;
-      key: string;
-      highlight?: string;
-    }>
-  /** `highlight` names the entry of `CSS.highlights` that paints it. Without one that is its kind. */
-  | Readonly<{
-      kind: 'remote' | 'inactive';
-      selection: Selection;
-      key: string;
-      highlight?: string;
-    }>;
+  ): void;
+  clear(): void;
+}
 /**
  * Content that a user puts in or takes out, whatever it came through: a key, an input method, the clipboard or a drop.
  * The selection of the transaction is what it replaces.
@@ -106,10 +118,17 @@ export interface ViewHooks {
   portal(
     slot: NodeView
   ): Readonly<{ update(state: EditorState): void; destroy(): void }> | null;
-  decorations(
+  /** What a block in another one shows besides its content. The same list as long as nothing in it changes. */
+  parts?(node: NodeJSON, key: NodeKey, up?: NodeJSON): readonly DOMPart[];
+  readonly painter?: Painter | undefined;
+  /**
+   * Runs before each draw. Names the blocks that show something else although they are the same ones, or returns null for
+   * all of them.
+   */
+  readonly stale?: (
     state: EditorState,
     visible: readonly Span[]
-  ): Iterable<Decoration>;
+  ) => Iterable<NodeKey> | null;
   /**
    * Returns true when it made the edit. The view makes it otherwise, but only the host knows what to do with input over
    * selected nodes or cells.
@@ -234,6 +253,8 @@ export interface MountedView {
   fromDOM(node: Node, offset: number, assoc: -1 | 1): Point | null;
   hit(x: number, y: number): Point | null;
   rects(range: Span): readonly DOMRectReadOnly[];
+  /** The boxes of several ranges. It reads what can cut them off only once. */
+  rectsBatch(spans: readonly Span[]): ReadonlyArray<readonly DOMRectReadOnly[]>;
   coverage(range: Span): readonly Coverage[];
   reveal(at: Point): Promise<boolean>;
   focus(): void;
@@ -241,8 +262,10 @@ export interface MountedView {
   enter(intent: InputIntent): boolean;
   /** Reads every hook again and draws all rows. */
   invalidate(): void;
-  /** Reads the decorations again. Rows that look the same with them stay as they are. */
+  /** Draws what changed. */
   decorate(): void;
+  /** Asks again what some blocks and the ones in them show besides their content, or all. Those that show the same stay as they are. */
+  refresh(blocks: Iterable<NodeKey> | null): void;
   /** Moves the content of a block into the component that draws it, with the caret in it. */
   adopt(into: HTMLElement, content: HTMLElement): void;
   /** Draws the children of a block in several places of its component. None puts them back in one. */
@@ -253,9 +276,9 @@ export interface MountedView {
 }
 /** Root name and layout kind options passed when mounting a kernel DOM view. */
 export interface MountOptions {
-  readonly root?: string;
+  readonly root?: string | undefined;
   /** The blocks of a `set` lie next to each other in no order, as on a board, so text never goes between them. */
-  readonly rootKind?: 'blocks' | 'set';
+  readonly rootKind?: 'blocks' | 'set' | undefined;
 }
 export type Mount = (
   session: DocumentSession,

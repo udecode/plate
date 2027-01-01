@@ -1,472 +1,338 @@
 import {
+  allBlocks,
   type Block,
   byId,
   deleteRange,
   type Editor,
-  type ElementNode,
+  editorOf,
+  type EditorState,
   elementOf,
+  ends,
   insertText,
   type NodeKey,
   point,
   type Point,
-  type Receipt,
-  runsIn,
   select,
-  span,
   type Span,
+  span,
   textOf,
   type Transaction,
-  visitBlocks,
 } from '../../core';
+import { selectionRoot } from '../../core/tree-selection';
+import { compareEdges, given, isTouching, project } from './shared';
 import type {
   ApplyDiagnosticActionOptions,
   Diagnostic,
   DiagnosticAction,
   DiagnosticActionOutcome,
   DiagnosticActionRequest,
+  DiagnosticActionWriteGuard,
   DiagnosticBatchActionOutcome,
-  DiagnosticPath,
+  DiagnosticRangeTarget,
   DiagnosticsController,
   DiagnosticTextQuoteAnchor,
   ResolvedDiagnosticTarget,
 } from './types';
 
-export const DIAGNOSTICS_CONTROLLERS = new WeakMap<
-  Editor,
-  DiagnosticsController
->();
+export const DIAGNOSTICS_CONTROLLERS =
+  /*#__PURE__*/
+  new WeakMap<Editor, DiagnosticsController>();
 
-export interface CollectedDiagnosticBlock {
-  readonly block: ElementNode;
-  readonly blockId?: string;
-  readonly blockKey: NodeKey;
-  readonly end: number;
-  readonly path: DiagnosticPath;
-  readonly root?: string;
-  readonly start: number;
-  readonly text: string;
+/** Where the controllers of an editor let actions write. Each one that has a guard has a say. */
+export const WRITE_GUARDS =
+  /*#__PURE__*/
+  new WeakMap<Editor, Map<DiagnosticsController, DiagnosticActionWriteGuard>>();
+
+/** The name of a root as the document has it, where the main one has none. */
+export const nameOf = (root?: string) => (root === 'main' ? undefined : root);
+/** The range of a target in the root that the target names, or null when the two name different ones. */
+export function rangeOn({ range, root }: DiagnosticRangeTarget): Span | null {
+  const { anchor, focus } = range;
+  const own = nameOf(anchor.root);
+  const isOther =
+    root !== undefined && anchor.root !== undefined && own !== nameOf(root);
+  if (isOther || own !== nameOf(focus.root)) return null;
+  const name = own ?? nameOf(root);
+  return anchor.root === name && focus.root === name
+    ? range
+    : {
+        anchor: point(anchor.pos, name, anchor.assoc),
+        focus: point(focus.pos, name, focus.assoc),
+      };
 }
 
-export function comparePoints(a: Point, b: Point): number {
-  const rootCmp = (a.root ?? '').localeCompare(b.root ?? '');
-  if (rootCmp !== 0) return rootCmp;
-  return a.pos - b.pos;
-}
-
-export function orderRangePoints(range: Span): readonly [Point, Point] {
-  return comparePoints(range.anchor, range.focus) <= 0
-    ? [range.anchor, range.focus]
-    : [range.focus, range.anchor];
-}
-
-type TextBlock = Pick<CollectedDiagnosticBlock, 'start' | 'end' | 'root'>;
-
-export function projectBlock<B extends TextBlock>(editor: Editor, block: B) {
-  const segments: Array<{
-    from: number;
-    to: number;
-    start: number;
-    end: number;
-  }> = [];
-  let text = '';
-  for (const { from, to, text: run } of runsIn(
-    editor.doc,
-    span(block.start, block.end, block.root)
-  )) {
-    const start = text.length;
-    text += run;
-    segments.push({ from, to, start, end: text.length });
-  }
-
-  // At a mark boundary, start on the right run and end on the left.
-  function range(start: number, end: number, clamp = false): Span | null {
-    if (!clamp && (start < 0 || end > text.length)) return null;
-    const first = segments.find((seg) => start < seg.end);
-    const last = segments.find((seg) => end <= seg.end);
-    const from = first ? first.from + (start - first.start) : undefined;
-    const to = last
-      ? last.from + (end - last.start)
-      : clamp
-        ? segments.at(-1)?.to
-        : undefined;
-    return from !== undefined && to !== undefined && from < to
-      ? span(from, to, block.root)
-      : null;
-  }
-
-  return { block, range, text };
-}
-
-function resolveText(
-  editor: Editor,
-  block: TextBlock,
-  blockKey: NodeKey,
-  start: number,
-  end: number,
-  status: 'exact' | 'fuzzy'
-): ResolvedDiagnosticTarget | null {
-  const range = projectBlock(editor, block).range(start, end, true);
-  if (!range) return null;
-  return {
+type ResolvedRange = Extract<ResolvedDiagnosticTarget, { kind: 'range' }>;
+const resolvedAt = (
+  range: Span,
+  status: ResolvedRange['status'],
+  blockKey?: NodeKey
+): ResolvedRange =>
+  given({
     blockKey,
     kind: 'range',
-    range: Object.freeze(range),
-    ...(block.root !== undefined ? { root: block.root } : {}),
+    range,
+    root: selectionRoot(range),
     status,
     verifiedLive: true,
-  };
-}
-
-export function collectDiagnosticBlocks(
-  editor: Editor,
-  root?: string
-): CollectedDiagnosticBlock[] {
-  const out: CollectedDiagnosticBlock[] = [];
-  visitBlocks(editor, root, (blk) => {
-    const blockId =
-      typeof blk.node.id === 'string' && blk.node.id.length > 0
-        ? blk.node.id
-        : undefined;
-    const path = editor.doc.path(point(blk.start, blk.root))?.path ?? [];
-    out.push({
-      block: blk.node,
-      ...(blockId !== undefined ? { blockId } : {}),
-      blockKey: blk.key,
-      end: blk.end,
-      path,
-      ...(blk.root !== undefined ? { root: blk.root } : {}),
-      start: blk.start,
-      text: textOf(editor, blk.key),
-    });
   });
-  return out;
-}
-
-function resolveBlockForTarget(
-  editor: Editor,
-  blockKey: NodeKey | undefined,
-  blockId: string | undefined,
-  root?: string
-): Block | null {
-  if (blockKey !== undefined) {
-    const found = elementOf(editor, blockKey);
-    if (found) return found;
+/** The places of a quote in some blocks. In one block, the words around the quote choose between equal places. */
+function* placesOf(
+  state: EditorState,
+  blocks: readonly Block[],
+  { exact, prefix = '', suffix = '' }: DiagnosticTextQuoteAnchor
+): Generator<ResolvedRange> {
+  if (!exact) return;
+  for (const block of blocks) {
+    const { spanOf, text } = project(state, block);
+    const all: number[] = [];
+    for (let at = text.indexOf(exact); at !== -1;) {
+      all.push(at);
+      at = text.indexOf(exact, at + 1);
+    }
+    const near = all.filter(
+      (at) =>
+        text.slice(0, at).endsWith(prefix) &&
+        text.startsWith(suffix, at + exact.length)
+    );
+    for (const at of near.length ? near : all) {
+      const range = spanOf(at, at + exact.length);
+      if (range) yield resolvedAt(range, 'fuzzy', block.key);
+    }
   }
-  if (blockId !== undefined) {
-    const key = byId(editor, blockId, root);
-    if (key) return elementOf(editor, key);
-  }
-  return null;
 }
+/** The only place of a quote. With several, nothing says which one is meant. */
+const onlyOf = (places: Iterable<ResolvedRange>): ResolvedDiagnosticTarget => {
+  const [first, second] = places;
+  return first && !second ? first : ORPHANED;
+};
 
-/** Resolves a diagnostic's target anchor against the current editor document state. */
+const ORPHANED: ResolvedDiagnosticTarget = {
+  kind: 'orphaned',
+  status: 'orphaned',
+  verifiedLive: false,
+};
+const EXACT = { status: 'exact', verifiedLive: true } as const;
+
+/**
+ * Resolves a diagnostic's target anchor against the current editor document state. One that quotes its text is orphaned
+ * once other text stands there and the quote has no other single place.
+ */
 export function resolveDiagnosticTarget(
   editor: Editor,
   diagnostic: Diagnostic
 ): ResolvedDiagnosticTarget {
   const { target } = diagnostic;
-  if (target.kind === 'range') {
-    return {
-      kind: 'range',
-      range: target.range,
-      ...(target.root !== undefined ? { root: target.root } : {}),
-      status: 'exact',
-      verifiedLive: true,
-    };
-  }
-  if (target.kind === 'block-text') {
-    const blk = resolveBlockForTarget(
-      editor,
-      target.blockKey,
-      target.blockId,
-      target.root
+  const quote = captureDiagnosticQuote(editor, diagnostic);
+  const blockOf = (
+    { blockKey, root }: Readonly<{ blockKey?: NodeKey; root?: string }>,
+    id?: string
+  ) => {
+    const named = id === undefined ? null : byId(editor, id, nameOf(root));
+    return (
+      (blockKey !== undefined && elementOf(editor, blockKey)) ||
+      (named && elementOf(editor, named)) ||
+      null
     );
-    if (blk) {
-      const text = textOf(editor, blk.key);
-      let startOff = Math.max(0, Math.min(text.length, target.start));
-      let endOff = Math.max(startOff, Math.min(text.length, target.end));
-      let status: 'exact' | 'fuzzy' = 'exact';
-      if (
-        target.quote?.exact &&
-        text.slice(startOff, endOff) !== target.quote.exact
-      ) {
-        const idx = text.indexOf(target.quote.exact);
-        if (idx !== -1) {
-          startOff = idx;
-          endOff = idx + target.quote.exact.length;
-          status = 'fuzzy';
-        }
+  };
+  switch (target.kind) {
+    case 'document': {
+      return given({ kind: target.kind, root: target.root, ...EXACT });
+    }
+    case 'range': {
+      const range = rangeOn(target);
+      const { root, to } = range ? ends(range) : { to: 0 };
+      if (!range || to > editor.doc.size(root)) return ORPHANED;
+      return !quote?.exact || textOf(editor, range) === quote.exact
+        ? resolvedAt(range, 'exact')
+        : onlyOf(placesOf(editor.state, allBlocks(editor, root), quote));
+    }
+    case 'record': {
+      const { field, kind, recordId, recordSet } = target;
+      return given({ field, kind, recordId, recordSet, ...EXACT });
+    }
+    case 'node': {
+      const block = blockOf(target, target.nodeId);
+      const path =
+        target.path ??
+        (block && editor.doc.path(point(block.start, block.root))?.path);
+      return path
+        ? given({
+            blockKey: block?.key ?? target.blockKey,
+            kind: target.kind,
+            path,
+            root: target.root,
+            ...EXACT,
+          })
+        : ORPHANED;
+    }
+    case 'quote': {
+      const [first] = placesOf(editor.state, allBlocks(editor), target.anchor);
+      return first ?? ORPHANED;
+    }
+    case 'block-text': {
+      const block = blockOf(target, target.blockId);
+      if (!block) return ORPHANED;
+      const { end, start } = target;
+      const { spanOf, text } = project(editor.state, block);
+      if (quote?.exact && text.slice(start, end) !== quote.exact) {
+        return onlyOf(placesOf(editor.state, [block], quote));
       }
-      const hit = resolveText(editor, blk, blk.key, startOff, endOff, status);
-      if (hit) return hit;
+      const range = spanOf(start, end);
+      return range ? resolvedAt(range, 'exact', block.key) : ORPHANED;
     }
-    return { kind: 'orphaned', status: 'orphaned', verifiedLive: false };
-  }
-  if (target.kind === 'quote' && target.anchor.exact.length > 0) {
-    const blocks = collectDiagnosticBlocks(editor);
-    for (const blk of blocks) {
-      const idx = blk.text.indexOf(target.anchor.exact);
-      if (idx === -1) continue;
-      const hit = resolveText(
-        editor,
-        blk,
-        blk.blockKey,
-        idx,
-        idx + target.anchor.exact.length,
-        'fuzzy'
-      );
-      if (hit) return hit;
-    }
-    return { kind: 'orphaned', status: 'orphaned', verifiedLive: false };
-  }
-  if (target.kind === 'document') {
-    return {
-      kind: 'document',
-      ...(target.root !== undefined ? { root: target.root } : {}),
-      status: 'exact',
-      verifiedLive: true,
-    };
-  }
-  if (target.kind === 'record') {
-    return {
-      ...(target.field !== undefined ? { field: target.field } : {}),
-      kind: 'record',
-      recordId: target.recordId,
-      recordSet: target.recordSet,
-      status: 'exact',
-      verifiedLive: true,
-    };
-  }
-  if (target.kind === 'node') {
-    const blk = resolveBlockForTarget(
-      editor,
-      target.blockKey,
-      target.nodeId,
-      target.root
-    );
-    const resolvedPath =
-      target.path ??
-      (blk ? editor.doc.path(point(blk.start, blk.root))?.path : undefined);
-    if (resolvedPath) {
-      return {
-        ...(blk
-          ? { blockKey: blk.key }
-          : target.blockKey !== undefined
-            ? { blockKey: target.blockKey }
-            : {}),
-        kind: 'node',
-        path: resolvedPath,
-        ...(target.root !== undefined ? { root: target.root } : {}),
-        status: 'exact',
-        verifiedLive: true,
-      };
+    default: {
+      return ORPHANED;
     }
   }
-  return { kind: 'orphaned', status: 'orphaned', verifiedLive: false };
 }
 
 /** Capture a resilient `TextQuoteAnchor` for a diagnostic span. */
 export function captureDiagnosticQuote(
   _editor: Editor,
-  diagnostic: Diagnostic
+  { matchedText, target }: Diagnostic
 ): DiagnosticTextQuoteAnchor | null {
-  const { target } = diagnostic;
   if (target.kind === 'quote') return target.anchor;
-  if (
-    (target.kind === 'block-text' || target.kind === 'range') &&
-    target.quote
-  ) {
-    return target.quote;
-  }
-  if (diagnostic.matchedText) {
-    return Object.freeze({ exact: diagnostic.matchedText });
-  }
-  return null;
+  if ('quote' in target && target.quote) return target.quote;
+  return matchedText ? Object.freeze({ exact: matchedText }) : null;
 }
 
-function resolveDiagnosticFromEditor(
+type Refusal = Extract<DiagnosticActionOutcome, { reason: unknown }>;
+const STATUS: Partial<Record<Refusal['reason'], Refusal['status']>> = {
+  'action-not-found': 'not-found',
+  'diagnostic-not-found': 'not-found',
+  orphaned: 'stale',
+  'read-only': 'read-only',
+};
+const refuse = (
+  diagnosticId: string,
+  reason: Refusal['reason'],
+  actionId?: string
+): DiagnosticActionOutcome =>
+  given({
+    actionId,
+    diagnosticId,
+    reason,
+    status: STATUS[reason] ?? 'refused',
+  });
+
+type Wanted = DiagnosticAction | number | string | undefined;
+const actionOf = ({ actions }: Diagnostic, wanted: Wanted) =>
+  typeof wanted === 'number'
+    ? actions[wanted]
+    : typeof wanted === 'string'
+      ? actions.find(({ id }) => id === wanted)
+      : (wanted ?? actions.find((each) => each.isPreferred) ?? actions[0]);
+
+interface Plan {
+  readonly action: DiagnosticAction;
+  readonly id: string;
+  readonly index: number;
+}
+/** Runs actions in one update, and says for each what came of it. */
+function applyAll(
   editor: Editor,
-  diagnosticOrId: Diagnostic | string,
-  options?: ApplyDiagnosticActionOptions
-): Diagnostic | undefined {
-  if (typeof diagnosticOrId !== 'string') return diagnosticOrId;
-  const fromStore = options?.store?.get(diagnosticOrId);
-  if (fromStore) return fromStore;
-
-  return DIAGNOSTICS_CONTROLLERS.get(editor)?.store.get(diagnosticOrId);
-}
-
-function resolveActionForDiagnostic(
-  diagnostic: Diagnostic,
-  actionOrIndex?: DiagnosticAction | number | string
-): DiagnosticAction | undefined {
-  if (typeof actionOrIndex === 'number') {
-    return diagnostic.actions[actionOrIndex];
+  requests: ReadonlyArray<
+    Readonly<{ asked: Diagnostic | string; wanted: Wanted }>
+  >,
+  options: ApplyDiagnosticActionOptions = {}
+): DiagnosticActionOutcome[] {
+  const outcomes: DiagnosticActionOutcome[] = [];
+  const texts: Array<
+    Plan & Readonly<{ edges: ReturnType<typeof ends>; text: string }>
+  > = [];
+  const customs: Array<Plan & Readonly<{ run: (tx: Transaction) => unknown }>> =
+    [];
+  const own = editorOf(editor);
+  const guards = [
+    ...(WRITE_GUARDS.get(own)?.values() ?? []),
+    ...(options.canWrite ? [options.canWrite] : []),
+  ];
+  for (const [index, { asked, wanted }] of requests.entries()) {
+    const id = typeof asked === 'string' ? asked : asked.id;
+    const diagnostic =
+      typeof asked === 'string'
+        ? (options.store?.get(id) ??
+          DIAGNOSTICS_CONTROLLERS.get(own)?.store.get(id))
+        : asked;
+    const action = diagnostic && actionOf(diagnostic, wanted);
+    if (!diagnostic || !action || editor.readOnly) {
+      const reason = !diagnostic
+        ? 'diagnostic-not-found'
+        : editor.readOnly
+          ? 'read-only'
+          : 'action-not-found';
+      outcomes[index] = refuse(id, reason);
+      continue;
+    }
+    const plan = { action, id, index };
+    const { edit } = action;
+    const resolved = resolveDiagnosticTarget(editor, diagnostic);
+    if (resolved.kind === 'orphaned') {
+      outcomes[index] = refuse(id, 'orphaned', action.id);
+    } else if (!guards.every((canWrite) => canWrite(editor, resolved))) {
+      outcomes[index] = refuse(id, 'write-denied', action.id);
+    } else if (edit.kind === 'custom') {
+      const run = (tx: Transaction) =>
+        edit.apply({ diagnostic, editor, resolved, tx });
+      customs.push({ ...plan, run });
+    } else if (resolved.kind === 'range') {
+      texts.push({ ...plan, edges: ends(resolved.range), text: edit.text });
+    } else outcomes[index] = refuse(id, 'no-op', action.id);
   }
-  if (typeof actionOrIndex === 'string') {
-    return diagnostic.actions.find((a) => a.id === actionOrIndex);
+  // The last one in the document goes first, so that no edit moves the place of another.
+  texts.sort((a, b) => compareEdges(b.edges, a.edges));
+  let next: (typeof texts)[number]['edges'] | undefined;
+  for (const { action, edges, id, index } of texts) {
+    if (next && isTouching(edges, next) && edges.to !== next.from) {
+      outcomes[index] = refuse(id, 'overlapping-batch-target', action.id);
+    } else next = edges;
   }
-  if (actionOrIndex) {
-    return actionOrIndex;
-  }
-  return diagnostic.actions.find((a) => a.isPreferred) ?? diagnostic.actions[0];
-}
-
-function validateDiagnosticAction(
-  editor: Editor,
-  diagnostic: Diagnostic,
-  actionOrIndex: DiagnosticAction | number | string | undefined,
-  options?: ApplyDiagnosticActionOptions
-) {
-  const action = resolveActionForDiagnostic(diagnostic, actionOrIndex);
-  if (!action) {
-    return {
-      ok: false as const,
-      outcome: {
-        diagnosticId: diagnostic.id,
-        reason: 'action-not-found',
-        status: 'not-found',
-      } satisfies DiagnosticActionOutcome,
-    };
-  }
-  const resolved = resolveDiagnosticTarget(editor, diagnostic);
-  if (resolved.kind === 'orphaned') {
-    return {
-      ok: false as const,
-      outcome: {
-        actionId: action.id,
-        diagnosticId: diagnostic.id,
-        reason: 'orphaned',
-        status: 'stale',
-      } satisfies DiagnosticActionOutcome,
-    };
-  }
-  if (options?.canWrite && !options.canWrite(editor, resolved)) {
-    return {
-      ok: false as const,
-      outcome: {
-        actionId: action.id,
-        diagnosticId: diagnostic.id,
-        reason: 'write-denied',
-        status: 'refused',
-      } satisfies DiagnosticActionOutcome,
-    };
-  }
-  return { action, ok: true as const, resolved };
-}
-
-function setCollapsedCaret(tx: Transaction, at: Point): void {
-  select(tx, at);
-}
-
-function applyReplaceTextInTx(
-  tx: Transaction,
-  range: Span,
-  replacement: string,
-  root?: string
-): boolean {
-  const [start, end] = orderRangePoints(range);
-  const rangeRoot = root ?? start.root;
-  const targetSpan = span(start.pos, end.pos, rangeRoot);
-  if (end.pos === start.pos && replacement.length === 0) return false;
-  if (replacement.length > 0) {
-    insertText(tx, replacement, targetSpan);
-  } else {
-    deleteRange(tx, targetSpan);
-  }
-  return true;
+  const done = new Set<number>();
+  const isCommitted =
+    (texts.length > 0 || customs.length > 0) &&
+    editor.update(
+      (tx) => {
+        let caret: Point | null = null;
+        for (const { edges, index, text } of texts) {
+          const { from, root, to } = edges;
+          if (outcomes[index] || (from === to && !text)) continue;
+          if (text) insertText(tx, text, span(from, to, root));
+          else deleteRange(tx, span(from, to, root));
+          caret = point(from + text.length, root);
+          done.add(index);
+        }
+        for (const { index, run } of customs) {
+          if (run(tx) !== false) done.add(index);
+        }
+        if (caret) select(tx, caret);
+      },
+      { merge: false }
+    ) !== null;
+  const settle = (plans: readonly Plan[], reason: Refusal['reason']) => {
+    for (const { action, id, index } of plans) {
+      outcomes[index] ??=
+        isCommitted && done.has(index)
+          ? { actionId: action.id, diagnosticId: id, status: 'applied' }
+          : refuse(id, reason, action.id);
+    }
+  };
+  settle(texts, 'no-op');
+  settle(customs, 'declined');
+  return outcomes;
 }
 
 /** Applies a single diagnostic action against the editor and returns its outcome. */
-export function applyDiagnosticAction(
+export const applyDiagnosticAction = (
   editor: Editor,
   diagnosticOrId: Diagnostic | string,
   actionOrIndex?: DiagnosticAction | number | string,
   options?: ApplyDiagnosticActionOptions
-): DiagnosticActionOutcome {
-  const diagnostic = resolveDiagnosticFromEditor(
+): DiagnosticActionOutcome =>
+  applyAll(
     editor,
-    diagnosticOrId,
+    [{ asked: diagnosticOrId, wanted: actionOrIndex }],
     options
-  );
-  const diagnosticId =
-    typeof diagnosticOrId === 'string' ? diagnosticOrId : diagnosticOrId.id;
-  if (!diagnostic) {
-    return {
-      diagnosticId,
-      reason: 'diagnostic-not-found',
-      status: 'not-found',
-    };
-  }
-
-  if (editor.readOnly) {
-    return {
-      diagnosticId: diagnostic.id,
-      reason: 'read-only',
-      status: 'read-only',
-    };
-  }
-
-  const validated = validateDiagnosticAction(
-    editor,
-    diagnostic,
-    actionOrIndex,
-    options
-  );
-  if (!validated.ok) return validated.outcome;
-  const { action, resolved } = validated;
-
-  if (action.edit.kind === 'custom') {
-    let ok = true;
-    const customEdit = action.edit;
-    const committed: Receipt | null = editor.update(
-      (tx) => {
-        const res = customEdit.apply({ diagnostic, editor, resolved, tx });
-        if (res === false) ok = false;
-      },
-      { merge: false }
-    );
-    return ok && committed !== null
-      ? { actionId: action.id, diagnosticId: diagnostic.id, status: 'applied' }
-      : {
-          actionId: action.id,
-          diagnosticId: diagnostic.id,
-          reason: 'declined',
-          status: 'refused',
-        };
-  }
-
-  if (resolved.kind === 'range') {
-    const replacement = action.edit.text;
-    const [start] = orderRangePoints(resolved.range);
-    const rangeRoot = resolved.root ?? start.root;
-    const committed: Receipt | null = editor.update(
-      (tx) => {
-        if (applyReplaceTextInTx(tx, resolved.range, replacement, rangeRoot)) {
-          setCollapsedCaret(
-            tx,
-            point(start.pos + replacement.length, rangeRoot)
-          );
-        }
-      },
-      { merge: false }
-    );
-    if (committed !== null) {
-      return {
-        actionId: action.id,
-        diagnosticId: diagnostic.id,
-        status: 'applied',
-      };
-    }
-  }
-
-  return {
-    actionId: action.id,
-    diagnosticId: diagnostic.id,
-    reason: 'no-op',
-    status: 'refused',
-  };
-}
+  )[0];
 
 /** Applies multiple diagnostic actions in sequence and returns their batch summary. */
 export function applyDiagnosticActions(
@@ -474,194 +340,20 @@ export function applyDiagnosticActions(
   requests: readonly DiagnosticActionRequest[],
   options?: ApplyDiagnosticActionOptions
 ): DiagnosticBatchActionOutcome {
-  if (requests.length === 0) {
-    return { appliedCount: 0, outcomes: [], skippedCount: 0 };
-  }
-  if (editor.readOnly) {
-    const outcomes: DiagnosticActionOutcome[] = requests.map((req) => ({
-      diagnosticId: req.diagnosticId,
-      reason: 'read-only',
-      status: 'read-only',
-    }));
-    return { appliedCount: 0, outcomes, skippedCount: outcomes.length };
-  }
-
-  type PlannedItem = {
-    readonly action: DiagnosticAction;
-    readonly diagnostic: Diagnostic;
-    readonly index: number;
-    readonly resolved: ResolvedDiagnosticTarget;
-  };
-  type RangePlannedItem = PlannedItem & {
-    readonly end: Point;
-    readonly start: Point;
-  };
-
-  const outcomes = new Array<DiagnosticActionOutcome | undefined>(
-    requests.length
-  );
-  const rangePlans: RangePlannedItem[] = [];
-  const customPlans: PlannedItem[] = [];
-
-  for (let i = 0; i < requests.length; i += 1) {
-    const req = requests[i];
-    const diagnostic = resolveDiagnosticFromEditor(
-      editor,
-      req.diagnosticId,
-      options
-    );
-    if (!diagnostic) {
-      outcomes[i] = {
-        diagnosticId: req.diagnosticId,
-        reason: 'diagnostic-not-found',
-        status: 'not-found',
-      };
-      continue;
-    }
-    const validated = validateDiagnosticAction(
-      editor,
-      diagnostic,
-      req.action,
-      options
-    );
-    if (!validated.ok) {
-      outcomes[i] = validated.outcome;
-      continue;
-    }
-    const { action, resolved } = validated;
-    if (action.edit.kind === 'custom') {
-      customPlans.push({ action, diagnostic, index: i, resolved });
-    } else if (resolved.kind === 'range') {
-      const [start, end] = orderRangePoints(resolved.range);
-      rangePlans.push({ action, diagnostic, end, index: i, resolved, start });
-    } else {
-      outcomes[i] = {
-        actionId: action.id,
-        diagnosticId: diagnostic.id,
-        reason: 'no-op',
-        status: 'refused',
-      };
-    }
-  }
-
-  // Sort range plans in reverse document order so later edits never shift earlier offsets.
-  rangePlans.sort(
-    (a, b) => comparePoints(b.start, a.start) || comparePoints(b.end, a.end)
-  );
-
-  const nonOverlappingRangePlans: RangePlannedItem[] = [];
-  let prevStart: Point | null = null;
-  let prevRoot: string | undefined;
-  for (const plan of rangePlans) {
-    const planRoot =
-      plan.resolved.kind === 'range'
-        ? (plan.resolved.root ?? plan.start.root)
-        : undefined;
-    if (
-      prevStart !== null &&
-      planRoot === prevRoot &&
-      comparePoints(plan.end, prevStart) > 0
-    ) {
-      outcomes[plan.index] = {
-        actionId: plan.action.id,
-        diagnosticId: plan.diagnostic.id,
-        reason: 'overlapping-batch-target',
-        status: 'refused',
-      };
-      continue;
-    }
-    nonOverlappingRangePlans.push(plan);
-    prevStart = plan.start;
-    prevRoot = planRoot;
-  }
-
-  if (nonOverlappingRangePlans.length > 0 || customPlans.length > 0) {
-    const appliedInTx = new Set<number>();
-    const declinedInTx = new Set<number>();
-    const committed: Receipt | null = editor.update(
-      (tx) => {
-        let lastCaret: Point | null = null;
-        for (const plan of nonOverlappingRangePlans) {
-          if (
-            plan.action.edit.kind !== 'replace-text' ||
-            plan.resolved.kind !== 'range'
-          ) {
-            continue;
-          }
-          const rangeRoot = plan.resolved.root ?? plan.start.root;
-          const replacement = plan.action.edit.text;
-          if (
-            applyReplaceTextInTx(
-              tx,
-              plan.resolved.range,
-              replacement,
-              rangeRoot
-            )
-          ) {
-            appliedInTx.add(plan.index);
-            lastCaret = point(plan.start.pos + replacement.length, rangeRoot);
-          }
-        }
-        for (const plan of customPlans) {
-          if (plan.action.edit.kind !== 'custom') continue;
-          const res = plan.action.edit.apply({
-            diagnostic: plan.diagnostic,
-            editor,
-            resolved: plan.resolved,
-            tx,
-          });
-          if (res === false) {
-            declinedInTx.add(plan.index);
-          } else {
-            appliedInTx.add(plan.index);
-          }
-        }
-        if (lastCaret) {
-          setCollapsedCaret(tx, lastCaret);
-        }
-      },
-      { merge: false }
-    );
-
-    for (const plan of [...nonOverlappingRangePlans, ...customPlans]) {
-      if (declinedInTx.has(plan.index)) {
-        outcomes[plan.index] = {
-          actionId: plan.action.id,
-          diagnosticId: plan.diagnostic.id,
-          reason: 'declined',
-          status: 'refused',
-        };
-      } else if (committed !== null && appliedInTx.has(plan.index)) {
-        outcomes[plan.index] = {
-          actionId: plan.action.id,
-          diagnosticId: plan.diagnostic.id,
-          status: 'applied',
-        };
-      } else {
-        outcomes[plan.index] = {
-          actionId: plan.action.id,
-          diagnosticId: plan.diagnostic.id,
-          reason: 'no-op',
-          status: 'refused',
-        };
-      }
-    }
-  }
-
-  const finalOutcomes: DiagnosticActionOutcome[] = outcomes.map(
-    (o, i) =>
-      o ?? {
-        diagnosticId: requests[i].diagnosticId,
-        reason: 'no-op',
-        status: 'refused',
-      }
-  );
-  const appliedCount = finalOutcomes.filter(
-    (o) => o.status === 'applied'
-  ).length;
+  const outcomes = editor.readOnly
+    ? requests.map(({ diagnosticId }) => refuse(diagnosticId, 'read-only'))
+    : applyAll(
+        editor,
+        requests.map(({ action, diagnosticId }) => ({
+          asked: diagnosticId,
+          wanted: action,
+        })),
+        options
+      );
+  const appliedCount = outcomes.filter((o) => o.status === 'applied').length;
   return {
     appliedCount,
-    outcomes: finalOutcomes,
-    skippedCount: finalOutcomes.length - appliedCount,
+    outcomes,
+    skippedCount: outcomes.length - appliedCount,
   };
 }

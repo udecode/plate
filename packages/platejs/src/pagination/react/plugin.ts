@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 
-import { decorationFacet, definePlugin, provide, slotFacet } from '../../core';
-import { aimFacet } from '../../core/facets';
+import { definePlugin, provide, slotFacet } from '../../core';
+import { aimFacet, partsFacet, selectedFacet } from '../../core/facets';
 import {
   type ViewportPolicy,
   type VirtualRows,
@@ -42,11 +42,15 @@ export const PaginationPlugin = definePlugin({
     ...paginationFacets(),
     provide(slotFacet, PaginationRootSlot, { precedence: 'lowest' }),
     provide(aimFacet, (host) => deskOf(host)?.press ?? undefined),
-    provide(decorationFacet, {
-      pluginKey: 'pagination',
-      decorate: ({ host, state, visible }) =>
-        (host && deskOf(host)?.decorations(state, visible)) ?? [],
-    }),
+    provide(
+      partsFacet,
+      (state, { host, visible }) =>
+        deskOf(host)?.decorations(state, visible) ?? []
+    ),
+    provide(
+      selectedFacet,
+      (state, host) => deskOf(host)?.selection(state) ?? null
+    ),
   ],
   key: 'pagination',
 });

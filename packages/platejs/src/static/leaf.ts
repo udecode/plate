@@ -1,12 +1,10 @@
 import { domLeafSpecFacet, type Editor, type TextNode } from '../core';
-import type { HtmlRenderSpec } from '../html/engine/render';
 import {
   isUnsafeCssValue,
   resolveSanitizedAttrs,
   sanitizeTag,
   VOID_TAGS,
 } from '../html/engine/spec';
-import { renderStaticDecoratedText } from './decorate';
 import { createStaticElement } from './element-writer';
 import {
   mergeAttributes,
@@ -14,12 +12,7 @@ import {
   staticRender,
   toStaticReactProps,
 } from './kit';
-import type {
-  StaticInterval,
-  StaticPath,
-  StaticReactElement,
-  StaticReactNode,
-} from './types';
+import type { StaticPath, StaticReactElement, StaticReactNode } from './types';
 
 type Path = StaticPath;
 
@@ -86,12 +79,12 @@ export function collectMarkConfigs(
 /** One text with its marks, spans and injected attributes. */
 export function renderStaticLeaf(opts: {
   readonly componentRenderers?: ReadonlyMap<string, unknown>;
-  readonly decorateTextLeaf?: HtmlRenderSpec['decorateTextLeaf'];
+  /** The letters, when something decorates them. */
+  readonly decorated?: readonly StaticReactNode[];
   readonly effectiveKit?: StaticKit;
   readonly includeEditorAttrs?: boolean;
   readonly includeStringSpan?: boolean;
   readonly injectKit?: StaticKit;
-  readonly inline?: readonly StaticInterval[];
   readonly key: string;
   readonly leaf: TextNode;
   readonly markConfigs: ReadonlyMap<string, MarkConfig>;
@@ -101,12 +94,11 @@ export function renderStaticLeaf(opts: {
 }): StaticReactElement {
   const {
     componentRenderers,
-    decorateTextLeaf,
+    decorated,
     effectiveKit,
     includeEditorAttrs = true,
     includeStringSpan,
     injectKit = effectiveKit,
-    inline,
     key,
     leaf,
     markConfigs,
@@ -114,31 +106,20 @@ export function renderStaticLeaf(opts: {
     readEditor,
     rootName,
   } = opts;
-  const decoratedSpans = decorateTextLeaf?.(leaf, path);
   const rawTextNode: StaticReactNode =
-    decoratedSpans?.length || inline?.length
-      ? renderStaticDecoratedText(
-          leaf.text,
-          (decoratedSpans as
-            | ReadonlyArray<import('./decorate').LeafDecorationSpan>
-            | undefined) ?? [],
-          key,
-          includeStringSpan,
-          inline,
-          path
+    decorated ??
+    (includeStringSpan
+      ? createStaticElement(
+          'span',
+          {
+            'data-editor-end': leaf.text.length,
+            'data-editor-start': 0,
+            'data-editor-string': 'true',
+          },
+          leaf.text || '\uFEFF',
+          `${key}.s`
         )
-      : includeStringSpan
-        ? createStaticElement(
-            'span',
-            {
-              'data-editor-end': leaf.text.length,
-              'data-editor-start': 0,
-              'data-editor-string': 'true',
-            },
-            leaf.text || '\uFEFF',
-            `${key}.s`
-          )
-        : leaf.text;
+      : leaf.text);
 
   const leafRec = leaf as Readonly<Record<string, unknown>>;
   const textAttrs: Record<string, unknown> = {};
@@ -282,7 +263,7 @@ export function renderStaticLeaf(opts: {
   const directStr =
     includeEditorAttrs &&
     !includeStringSpan &&
-    !(decoratedSpans?.length || inline?.length) &&
+    !decorated &&
     firstLeaf &&
     !firstLeaf.cfg?.leafComponent &&
     firstLeaf.fallbackTag &&

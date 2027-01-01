@@ -42,9 +42,6 @@ export type DiagnosticTextQuoteAnchor = Readonly<{
   suffix?: string;
 }>;
 
-/** DOM or decoration attributes attached to rendered diagnostic highlights. */
-export type DiagnosticDecorationAttributes = Readonly<Record<string, unknown>>;
-
 /** Diagnostic target anchored to character offsets within a specific block. */
 export type DiagnosticBlockTextTarget = Readonly<{
   blockId?: string;
@@ -451,7 +448,6 @@ export type DiagnosticsPluginState = Readonly<{
 /** Configuration options for the diagnostics plugin and controller. */
 export type DiagnosticsPluginOptions = Readonly<{
   analyzers?: readonly DiagnosticAnalyzer[];
-  attributes?: (diagnostic: Diagnostic) => DiagnosticDecorationAttributes;
   canWrite?: DiagnosticActionWriteGuard;
   captureQuotes?: boolean;
   docId?: string;
@@ -460,9 +456,8 @@ export type DiagnosticsPluginOptions = Readonly<{
   store?: DiagnosticStore;
 }>;
 
-/** Options controlling filtering, styling, and widgets for diagnostic decorations. */
+/** Options controlling filtering and widgets for diagnostic decorations. */
 export type DiagnosticDecorationOptions<TWidget = never> = Readonly<{
-  attributes?: (diagnostic: Diagnostic) => DiagnosticDecorationAttributes;
   docId?: string;
   filter?: (diagnostic: Diagnostic) => boolean;
   id?: string;
@@ -521,77 +516,3 @@ export const SEVERITY_RANK: Readonly<Record<DiagnosticSeverity, number>> =
     info: 2,
     warning: 3,
   });
-
-/** A replacement option on a finding, with an optional UI button label. */
-export type LintFix = Readonly<{
-  label?: string;
-  text: string;
-}>;
-
-/** A live diagnostic produced for one text block, with no stored offsets. */
-export type LintFinding = Readonly<{
-  fixes: readonly LintFix[];
-  id: string;
-  message: string;
-  ruleId: string;
-  severity: DocumentDiagnostic['severity'];
-  text: string;
-}>;
-
-/** A rule's match: UTF-16 offsets into the checked text, a message and fixes. */
-export type LintMatch = Readonly<{
-  end: number;
-  fixes?: ReadonlyArray<LintFix | string>;
-  message: string;
-  start: number;
-}>;
-
-/** A sync or async content check that runs on one text block at a time. */
-export type LintRule = Readonly<{
-  check: (
-    text: string,
-    context: Readonly<{
-      block: ElementNode;
-      editor: Editor;
-      signal: AbortSignal;
-    }>
-  ) => Iterable<LintMatch> | PromiseLike<Iterable<LintMatch>>;
-  id: string;
-  severity: LintFinding['severity'];
-}>;
-
-/** Public reactive state for `LintPlugin`. */
-export type LintPluginState = Readonly<{
-  active: boolean;
-  error: Error | null;
-  rules: readonly LintRule[];
-  version: number;
-}>;
-
-/** Configuration options for the document lint plugin. */
-export interface LintOptions {
-  readonly component?: unknown;
-  readonly decorate?: Readonly<{
-    readonly attributes?: Readonly<Record<string, string>>;
-  }>;
-  readonly initialState?: Partial<LintPluginState>;
-  readonly rules?: readonly LintRule[];
-  readonly [key: string]: unknown;
-}
-
-/** Read API exposed by the lint plugin for querying and running rules. */
-export type LintApi = Readonly<{
-  at: () => readonly LintFinding[];
-  clear: () => void;
-  dismiss: (id: string) => boolean;
-  findings: () => readonly LintFinding[];
-  range: (id: string) => Span | null;
-  run: (rules?: readonly LintRule[]) => readonly LintFinding[];
-}>;
-
-/** Commands exposed by the lint plugin to fix or navigate findings. */
-export type LintCommands = Readonly<{
-  fix: (id: string, index?: number, tx?: Transaction) => boolean;
-  move: (delta: -1 | 1, tx?: Transaction) => boolean;
-  select: (id: string, tx?: Transaction) => boolean;
-}>;

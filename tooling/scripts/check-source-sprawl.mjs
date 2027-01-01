@@ -29,7 +29,6 @@ export const LAYER_BUCKETS = Object.freeze({
     'lib',
     'migrations',
     'outline',
-    'search',
     'serialize',
     'timeline',
   ],

@@ -3,7 +3,6 @@ import { type Editor, historyOf, sessionOf, startEditor } from '../core/editor';
 import { facet } from '../core/facet';
 import {
   aimFacet,
-  decorationFacet,
   inputFacet,
   keyFacet,
   multiFacet,
@@ -11,16 +10,18 @@ import {
   reviewFacet,
 } from '../core/facets';
 import {
-  type MountedHost,
   mountedRegistry,
   type MountOptions,
   setMountedDelegatedEvents,
   viewFacet,
 } from '../core/mounted';
-import { rangeOf, span } from '../core/read';
+import { rangeOf } from '../core/read';
+import { recall } from '../core/recall';
 import { clearTransferReceipt } from '../core/transfer';
 import type { NodeKey } from '../core/types';
 import { mount, type ViewHooks } from '../kernel/view';
+import { listen, stopAll } from '../kernel/view/parts';
+import { decorationsOf, drivers } from './decorate';
 import { getActiveElement, type Mounted, mountsOf } from './focus';
 import { createForeignSurfaces } from './foreign';
 import { combosOf, isComposingKeyEvent, usesAppleDOMHotkeys } from './hotkeys';
@@ -51,7 +52,7 @@ export function mountEditor(
   // React draws a view before the hook that made the editor can start it.
   startEditor(editor);
   let options = initial;
-  const { root, rootKind, scope = { editor }, virtual } = initial;
+  const { root, scope = { editor }, virtual } = initial;
   const doc = host.ownerDocument;
   const readOnly = () => !!options.readOnly || editor.readOnly;
   const foreign = createForeignSurfaces(doc);
@@ -105,18 +106,15 @@ export function mountEditor(
     );
   };
   // The view runs its hooks inside of one update. What opens updates itself has to run before, so these come first.
-  const own = <E extends Event>(name: string, run: (event: E) => boolean) => {
-    const listen = (event: Event) => {
+  const own = <E extends Event>(name: string, run: (event: E) => boolean) =>
+    listen<E>(host, name, (event) => {
       if (!isOwn(event)) return;
       view.flush();
-      if (!run(event as E)) return;
+      if (!run(event)) return;
       // native-override: a plugin, a shortcut or undo made the edit that this event asks for
       event.preventDefault();
       follow();
-    };
-    host.addEventListener(name, listen);
-    return () => host.removeEventListener(name, listen);
-  };
+    });
   const owned = [
     own('keydown', press),
     own<InputEvent>('beforeinput', ({ inputType }) => replay(inputType)),
@@ -124,26 +122,16 @@ export function mountEditor(
 
   let plugged: ReadonlyArray<(() => void) | void> = [];
   const plug = () => {
-    const refresh = () => view.decorate();
-    plugged = [
-      ...facet(editor, viewFacet).map((run) => run(self)),
-      ...facet(editor, decorationFacet).map(({ observe }) =>
-        observe?.({ editor, refresh, scope })
-      ),
-    ];
+    plugged = facet(editor, viewFacet).map((run) => run(self));
   };
-  const unplug = () => {
-    for (const stop of plugged) stop?.();
-  };
+  const unplug = () => stopAll(plugged);
   const initialRole = host.getAttribute('role');
   const initialMultiLine = host.getAttribute('aria-multiline');
   const dress = () => {
     const role = initialRole ?? 'textbox';
     Object.assign(host, {
       role,
-      ...(role === 'textbox' || initialMultiLine !== null
-        ? { ariaMultiLine: initialMultiLine ?? 'true' }
-        : {}),
+      ariaMultiLine: initialMultiLine ?? (role === 'textbox' ? 'true' : null),
       ariaPlaceholder: options.placeholder ?? null,
       // A feed or a list that can be edited has no such state.
       ariaReadOnly: role === 'textbox' || readOnly() ? `${readOnly()}` : null,
@@ -154,11 +142,21 @@ export function mountEditor(
     else host.removeAttribute('data-editor-virtualized');
   };
 
+  const decorations = decorationsOf({
+    ...initial,
+    editor,
+    host,
+    scope,
+    root,
+    readOnly,
+    renamed: overridden,
+    hint: () => options.placeholder,
+  });
   const review = facet(editor, reviewFacet);
   const hooks: ViewHooks = {
     spec: (node, key) => {
       const drawn = options.spec?.(node, key) ?? drawNode(editor, node);
-      if (typeof key !== 'string' || !('type' in node)) return drawn;
+      if (!node.type) return drawn;
       return {
         ...drawn,
         attrs: {
@@ -181,35 +179,9 @@ export function mountEditor(
       return options.portal ? options.drawn : NONE;
     },
     portal: (slot) => options.portal?.(slot) ?? null,
-    *decorations(state, visible) {
-      const { placeholder } = options;
-      if (placeholder && state.doc.size(root) === 2) {
-        for (const [node] of state.doc.nodes(span(0, 1, root))) {
-          const attrs = { 'data-placeholder': placeholder };
-          yield { kind: 'node', node, attrs };
-        }
-      }
-      for (const { decorate } of facet(editor, decorationFacet)) {
-        for (const item of decorate({
-          editor,
-          host,
-          scope,
-          state,
-          visible,
-          readOnly: readOnly(),
-        })) {
-          if (
-            item.kind === 'node' &&
-            Object.keys(item.attrs).some(
-              (name) => name.toLowerCase() === 'data-editor-node-key'
-            )
-          ) {
-            overridden.add(item.node);
-          }
-          yield item;
-        }
-      }
-    },
+    painter: decorations.painter,
+    parts: decorations.parts,
+    stale: decorations.stale,
     beforeInput(intent, tx) {
       if (intent.kind !== 'insert') follow();
       return facet(tx, inputFacet).some((run) => run(intent, tx));
@@ -228,16 +200,14 @@ export function mountEditor(
     },
   };
   dress();
-  const view = mount(sessionOf(editor), host, hooks, {
-    ...(root !== undefined && { root }),
-    ...(rootKind && { rootKind }),
-  });
+  const view = mount(sessionOf(editor), host, hooks, initial);
+  decorations.start(view);
   const refresh = () => {
     dress();
+    decorations.refresh(null);
     view.invalidate();
   };
-  const all = mountedRegistry.get(editor) ?? new Set<MountedHost>();
-  mountedRegistry.set(editor, all);
+  const all = recall(mountedRegistry, editor, () => new Set());
   const self: Mounted = {
     editor,
     root,
@@ -246,6 +216,7 @@ export function mountEditor(
     foreign,
     scope,
     closest,
+    drawOver: decorations.drawOver,
     update(next) {
       options = next;
       refresh();
@@ -255,17 +226,20 @@ export function mountEditor(
       setMountedDelegatedEvents(self);
       all.delete(self);
       unplug();
-      for (const release of owned) release();
+      stopAll(owned);
       stop();
       view.destroy();
+      decorations.destroy();
     },
   };
   setMountedDelegatedEvents(self, options.delegateEvents);
+  drivers.set(self, decorations);
   all.add(self);
   plug();
   const stop = editor.onConfigure(() => {
     unplug();
     plug();
+    decorations.reset();
     refresh();
   });
   return self;

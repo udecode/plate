@@ -29,7 +29,7 @@ import {
   useCommentThreadIndex,
   usePendingComment,
 } from 'platejs/comments/react';
-import { isComposingKeyEvent } from 'platejs/dom';
+import { isComposingKeyEvent, mountsOf } from 'platejs/dom';
 import { type SlotProps, useEditor, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 
@@ -563,11 +563,30 @@ export const resolveBlockPath = (
   return null;
 };
 
+export const hasSameEditorAncestor = (
+  editor: RuntimeEditor,
+  host: HTMLElement
+): boolean => {
+  const ownHosts = new Set([...mountsOf(editor)].map((m) => m.host));
+  for (
+    let ancestor = host.parentElement?.closest<HTMLElement>(
+      '[data-editor="true"]'
+    );
+    ancestor;
+    ancestor = ancestor.parentElement?.closest<HTMLElement>(
+      '[data-editor="true"]'
+    )
+  ) {
+    if (ownHosts.has(ancestor)) return true;
+  }
+  return false;
+};
+
 const useDiscussionController = (mounted: SlotProps['mounted']) => {
   const editor = useEditor();
   const owner = getCommentsPanelOwner(editor);
   const isNested = Boolean(
-    mounted?.host.parentElement?.closest('[data-editor="true"]')
+    mounted && hasSameEditorAncestor(editor, mounted.host)
   );
   const areaRoot = mounted ? (mounted.root ?? 'main') : undefined;
   const threadIndex = useCommentThreadIndex(

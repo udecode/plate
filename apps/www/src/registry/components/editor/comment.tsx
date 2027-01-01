@@ -92,16 +92,7 @@ export {
   setPendingCommentDraft,
 };
 
-export const commentDecorationAttributes: Readonly<{ className: string }> = {
-  className:
-    'border-b-2 border-b-amber-700 bg-highlight/20 transition-colors hover:bg-highlight/30 data-comment-active:border-b-amber-800! data-comment-active:bg-highlight/35! dark:border-b-amber-400/80 dark:bg-highlight/15 dark:hover:bg-highlight/25 dark:data-comment-active:border-b-amber-300! dark:data-comment-active:bg-highlight/30! [&_[data-comment-id]]:border-b-amber-800 [&_[data-comment-id]]:bg-highlight/30',
-};
-
-export const CommentKit = [
-  CommentsPlugin.configure({
-    decorate: { attributes: commentDecorationAttributes },
-  }),
-];
+export const CommentKit = [CommentsPlugin];
 
 function CommentBodyLinkStatic({
   attributes,

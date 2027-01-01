@@ -8,7 +8,6 @@ import type {
   CommentAnchor,
   CommentBodyValue,
   CommentData,
-  CommentsLoadIssue,
   CommentTarget,
   CommentThread,
 } from './types';
@@ -23,14 +22,16 @@ export const isPlainRecord = (
   return proto === Object.prototype || proto === null;
 };
 
-export const cloneJsonValue = <T>(value: T): T => {
+export const cloneJsonValue = <T>(value: T, freeze = false): T => {
   if (value === null || typeof value !== 'object') return value;
-  if (Array.isArray(value)) return value.map(cloneJsonValue) as unknown as T;
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(value)) {
-    if (v !== undefined) out[k] = cloneJsonValue(v);
-  }
-  return out as T;
+  const out = Array.isArray(value)
+    ? value.map((item) => cloneJsonValue(item, freeze))
+    : Object.fromEntries(
+        Object.entries(value)
+          .filter(([, v]) => v !== undefined)
+          .map(([k, v]) => [k, cloneJsonValue(v, freeze)])
+      );
+  return (freeze ? Object.freeze(out) : out) as T;
 };
 
 export const sameJsonValue = (a: unknown, b: unknown): boolean => {
@@ -84,8 +85,7 @@ export const isPlainJsonValue = (
       }
       return true;
     }
-    const proto = Object.getPrototypeOf(value);
-    if (proto !== Object.prototype && proto !== null) return false;
+    if (!isPlainRecord(value)) return false;
     return Object.values(Object.getOwnPropertyDescriptors(value)).every(
       (desc) => 'value' in desc && isPlainJsonValue(desc.value, seen)
     );
@@ -94,26 +94,21 @@ export const isPlainJsonValue = (
   }
 };
 
+export const isCommentData = (value: unknown): value is CommentData =>
+  isPlainRecord(value) && isPlainJsonValue(value);
+
 export function snapshotComment<T>(value: T): T {
   if (!isPlainJsonValue(value)) {
     throw new Error('Comments must contain JSON data');
   }
-  const freeze = (item: unknown): void => {
-    if (!item || typeof item !== 'object') return;
-    for (const child of Object.values(item)) freeze(child);
-    Object.freeze(item);
-  };
-  const result = cloneJsonValue(value);
-  freeze(result);
-  return result;
+  return cloneJsonValue(value, true);
 }
 
 export function snapshotThread(thread: CommentThread): CommentThread {
   const clean = <T extends { readonly data?: CommentData }>(record: T): T => {
     if (record.data != null || !Object.hasOwn(record, 'data')) return record;
-    const result = { ...record };
-    Reflect.deleteProperty(result, 'data');
-    return result;
+    const { data: _, ...rest } = record;
+    return rest as T;
   };
   return snapshotComment({
     ...clean(thread),
@@ -228,6 +223,11 @@ const isValidStrictCommentTarget = (value: unknown): value is CommentTarget => {
   );
 };
 
+const isOpt = (value: unknown, check: (v: unknown) => boolean) =>
+  value === undefined || check(value);
+const isOptData = (value: unknown) =>
+  value === undefined || value === null || isPlainRecord(value);
+
 export const isAdmissibleInitialThread = (
   value: unknown
 ): value is CommentThread => {
@@ -237,11 +237,9 @@ export const isAdmissibleInitialThread = (
     !isCommentId(value.userId) ||
     !isIsoTimestamp(value.createdAt) ||
     typeof value.excerpt !== 'string' ||
-    (value.version !== undefined && !isValidCommentVersion(value.version)) ||
+    !isOpt(value.version, isValidCommentVersion) ||
     !isValidStrictCommentTarget(value.target) ||
-    (value.data !== undefined &&
-      value.data !== null &&
-      !isPlainRecord(value.data)) ||
+    !isOptData(value.data) ||
     (value.resolution !== null &&
       (!isPlainRecord(value.resolution) ||
         (value.resolution.resolvedAt !== null &&
@@ -261,10 +259,8 @@ export const isAdmissibleInitialThread = (
       seenMsgIds.has(msg.id) ||
       !isCommentId(msg.userId) ||
       !isIsoTimestamp(msg.createdAt) ||
-      (msg.editedAt !== undefined && !isIsoTimestamp(msg.editedAt)) ||
-      (msg.data !== undefined &&
-        msg.data !== null &&
-        !isPlainRecord(msg.data)) ||
+      !isOpt(msg.editedAt, isIsoTimestamp) ||
+      !isOptData(msg.data) ||
       !isValidCommentNodeList(msg.body) ||
       !hasCommentBodyText(msg.body as readonly unknown[])
     ) {
@@ -282,18 +278,18 @@ const isValidCommentAnchorEndpoint = (ep: unknown): boolean =>
   Number.isSafeInteger(ep.offset) &&
   ep.offset >= 0;
 
+const isStr = (v: unknown) => typeof v === 'string';
+
 export const isValidCommentAnchor = (value: unknown): value is CommentAnchor =>
   isPlainRecord(value) &&
   isValidCommentAnchorEndpoint(value.start) &&
   isValidCommentAnchorEndpoint(value.end) &&
   isPlainRecord(value.quote) &&
-  typeof value.quote.exact === 'string' &&
-  (value.quote.prefix === undefined ||
-    typeof value.quote.prefix === 'string') &&
-  (value.quote.suffix === undefined ||
-    typeof value.quote.suffix === 'string') &&
-  (value.revision === undefined || isCommentId(value.revision)) &&
-  (value.root === undefined || isCommentId(value.root));
+  isStr(value.quote.exact) &&
+  isOpt(value.quote.prefix, isStr) &&
+  isOpt(value.quote.suffix, isStr) &&
+  isOpt(value.revision, isCommentId) &&
+  isOpt(value.root, isCommentId);
 
 /** Type guard validating the required shape of a CommentThread object. */
 export function isValidCommentThread(value: unknown): value is CommentThread {
@@ -305,15 +301,3 @@ export function isValidCommentThread(value: unknown): value is CommentThread {
     isValidCommentTarget(rec.target)
   );
 }
-
-export const sameStringList = (
-  a: readonly string[],
-  b: readonly string[]
-): boolean => a.length === b.length && a.every((item, idx) => item === b[idx]);
-
-export const sameIssuesList = (
-  a: readonly CommentsLoadIssue[],
-  b: readonly CommentsLoadIssue[]
-): boolean =>
-  a.length === b.length &&
-  a.every((item, idx) => item.code === b[idx].code && item.id === b[idx].id);

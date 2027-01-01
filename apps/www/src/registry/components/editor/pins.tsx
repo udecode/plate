@@ -15,8 +15,10 @@ import {
   type Anchor,
   type Block,
   captureTextQuoteAnchor,
-  decorationFacet,
+  cutRange,
+  decoration,
   definePlugin,
+  type DOMPart,
   draw,
   elementOf,
   ends,
@@ -26,6 +28,7 @@ import {
   isCollapsed,
   isElementNode,
   type NodeJSON,
+  type NodeKey,
   pluginStoreFacet,
   provide,
   rangeOf,
@@ -730,6 +733,10 @@ export const PinsPlugin = definePlugin({
       }),
       provide(viewFacet, ({ editor: view, host, scope }) => {
         mountedPinScopes.add(scope);
+        for (const trigger of pinRuntimesByRoot.get(view)?.paintRefreshers ??
+          []) {
+          trigger();
+        }
         const onClick = (event: MouseEvent) => {
           const domSelection = resolveWindow(view)?.getSelection();
           if (domSelection && !domSelection.isCollapsed) return;
@@ -751,9 +758,10 @@ export const PinsPlugin = definePlugin({
           host.removeEventListener('click', onClick);
         };
       }),
-      provide(decorationFacet, {
-        decorate: ({ editor: view, scope }) => {
-          if (!scope || !mountedPinScopes.has(scope)) {
+      decoration({
+        pluginKey: 'pins',
+        nodes: (state, { editor: view, scope }) => {
+          if (!mountedPinScopes.has(scope)) {
             return [];
           }
           const runtime = pinRuntimesByRoot.get(view);
@@ -762,54 +770,46 @@ export const PinsPlugin = definePlugin({
             return [];
           }
 
-          const decorations: Array<{
-            readonly kind: 'mark';
-            readonly range: Span;
-            readonly spec: ReturnType<typeof draw>;
-          }> = [];
+          const decorations: Array<readonly [NodeKey, DOMPart]> = [];
+          const push = (
+            range: Span,
+            attrs: Readonly<Record<string, string>>,
+            className: string
+          ) => {
+            const spec = draw({ attrs, className, tag: 'span' });
+            for (const [k, from, to] of cutRange(state, range)) {
+              decorations.push([k, { kind: 'mark', from, to, spec }]);
+            }
+          };
 
           for (const entry of runtime.entries) {
-            if (!entry.anchor) continue;
-
-            const resolved = resolvePinAnchor(view, entry.anchor);
-
+            const resolved =
+              entry.anchor && resolvePinAnchor(view, entry.anchor);
             if (!resolved || isCollapsed(resolved)) continue;
-
-            const isActive = runtime.activePinId === entry.pin.id;
-            const meta = PIN_COLOR_META[entry.pin.color];
-
-            decorations.push({
-              kind: 'mark',
-              range: resolved,
-              spec: draw({
-                attrs: {
-                  ...(isActive ? { 'data-pin-active': 'true' } : {}),
-                  'data-pin-color': entry.pin.color,
-                  'data-pin-id': entry.pin.id,
-                  'data-pin-source': entry.pin.source,
-                },
-                className: meta.highlight,
-                tag: 'span',
-              }),
-            });
+            push(
+              resolved,
+              {
+                ...(runtime.activePinId === entry.pin.id
+                  ? { 'data-pin-active': 'true' }
+                  : {}),
+                'data-pin-color': entry.pin.color,
+                'data-pin-id': entry.pin.id,
+                'data-pin-source': entry.pin.source,
+              },
+              PIN_COLOR_META[entry.pin.color].highlight
+            );
           }
 
           if (runtime.draftPin && !isCollapsed(runtime.draftPin.range)) {
-            const meta = PIN_COLOR_META[runtime.draftPin.color];
-
-            decorations.push({
-              kind: 'mark',
-              range: runtime.draftPin.range,
-              spec: draw({
-                attrs: {
-                  'data-pin-active': 'true',
-                  'data-pin-color': runtime.draftPin.color,
-                  'data-pin-draft': 'true',
-                },
-                className: meta.highlight,
-                tag: 'span',
-              }),
-            });
+            push(
+              runtime.draftPin.range,
+              {
+                'data-pin-active': 'true',
+                'data-pin-color': runtime.draftPin.color,
+                'data-pin-draft': 'true',
+              },
+              PIN_COLOR_META[runtime.draftPin.color].highlight
+            );
           }
 
           return decorations;
@@ -822,7 +822,7 @@ export const PinsPlugin = definePlugin({
             onPinsChange: store.get('onPinsChange'),
             onSelectPin: store.get('onSelectPin'),
           });
-          const triggerRefresh = () => refresh();
+          const triggerRefresh = () => refresh([]);
 
           runtime.paintRefreshers.add(triggerRefresh);
           ensureCommitSubscription(runtime);
@@ -833,7 +833,6 @@ export const PinsPlugin = definePlugin({
             detachIdleCommitSubscription(runtime);
           };
         },
-        pluginKey: 'pins',
       }),
     ];
   },

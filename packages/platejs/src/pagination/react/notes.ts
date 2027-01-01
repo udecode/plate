@@ -2,6 +2,7 @@
 // later pages move there on their own.
 import {
   type Anchor,
+  type DOMPart,
   type EditorState,
   type NodeJSON,
   type NodeKey,
@@ -9,31 +10,33 @@ import {
   span,
   widthOf,
 } from '../../core';
+import { recall } from '../../core/recall';
 import { required } from '../../dom/layout';
 import { type Book, exact, posOf } from './book';
 import { NOTE_GAP, RULE } from './layout';
 import { isText, type Offset } from './measure';
 
-/** Adds something to the list of a key. */
-export const addTo = <K, V>(all: Map<K, V[]>, key: K, value: V) => {
-  const list = all.get(key) ?? [];
-  all.set(key, list);
-  list.push(value);
-};
-/** What a row is drawn with. The range of a mark counts from the start of its block. */
-export type RowPart =
-  | Readonly<{
-      kind: 'node';
-      node: NodeKey;
-      attrs: Readonly<Record<string, string>>;
-    }>
-  | Readonly<{
-      kind: 'run';
-      block: NodeKey;
-      from: number;
-      to: number;
-      attrs: Readonly<Record<string, string>>;
-    }>;
+/** Draws something away from its place. */
+export const moved = (x: number, y: number) =>
+  `position:relative;top:${y}px${x ? `;left:${x}px` : ''}`;
+/** What a block of a row is drawn with. */
+export type RowPart = readonly [block: NodeKey, part: DOMPart];
+/** An element around a part of the text of a block. Places count from the start of the block. */
+export const runOf = (
+  block: NodeKey,
+  from: number,
+  to: number,
+  attrs: Readonly<Record<string, string>>
+): RowPart => [
+  block,
+  {
+    kind: 'mark',
+    from: from - 1,
+    to: to - 1,
+    spec: { tag: 'span', attrs },
+    all: true,
+  },
+];
 export type Runs = ReadonlyArray<
   readonly [block: NodeKey, starts: readonly number[]]
 >;
@@ -108,9 +111,7 @@ export class Notes {
         const isSame =
           was?.x === own.x && was.y === own.y && posOf(state, was.at) === pos;
         const at = point(pos, this.#book.mounted.root);
-        addTo(
-          parts,
-          key,
+        recall(parts, key, () => []).push(
           isSame ? was : { ...own, page, at: state.doc.anchor(at) }
         );
       }
@@ -154,17 +155,12 @@ export class Notes {
     const parts = this.#parts.get(key) ?? [];
     const end = pos + widthOf(state, value) - 1;
     const starts = parts.map(({ at }) => posOf(state, at) ?? end);
-    const list: RowPart[] = [
-      {
-        kind: 'node',
-        node: key,
-        attrs: {
-          style: this.#css.get(key) ?? this.hidden(key),
-          'data-page-note': this.#firsts.has(key) ? 'first' : '',
-        },
-      },
-    ];
-    const noteRuns = new Map<NodeKey, number[]>();
+    const attrs = {
+      style: this.#css.get(key) ?? this.hidden(key),
+      'data-page-note': this.#firsts.has(key) ? 'first' : '',
+    };
+    const list: RowPart[] = [[key, { kind: 'node', attrs }]];
+    const runs = new Map<NodeKey, number[]>();
     for (const [i, { page, x, y }] of parts.entries()) {
       const [start, to] = [starts[i], starts[i + 1] ?? end];
       if (start <= pos || start >= to) continue;
@@ -177,21 +173,17 @@ export class Notes {
           Math.min(to, from + widthOf(state, node) - 1),
         ];
         if (!isText(state, node) || a >= b) continue;
-        addTo(noteRuns, block, a - from);
-        list.push({
-          kind: 'run',
-          block,
-          from: a - from,
-          to: b - from,
-          attrs: {
+        recall(runs, block, () => []).push(a - from);
+        list.push(
+          runOf(block, a - from, b - from, {
             'data-note-at': `${x} ${y}`,
             ...(a === start ? { 'data-note-part': `${page}` } : {}),
-            style: `position:relative;top:${y}px${x ? `;left:${x}px` : ''}`,
-          },
-        });
+            style: moved(x, y),
+          })
+        );
       }
     }
-    return { list, noteRuns: [...noteRuns] as Runs, isNote: true };
+    return { list, runs: [...runs], isNote: true };
   }
   /** The page of a place in a note. */
   pageAt(state: EditorState, key: NodeKey, pos: number, page: number) {

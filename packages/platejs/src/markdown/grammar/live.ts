@@ -368,6 +368,8 @@ export class LiveBlock {
   after = TOP;
   /** The links and footnotes that it defines. */
   links: T.References['links'] | null = null;
+  /** Another one each time that the block reads differently. */
+  version = 0;
   private above: LiveState | null = null;
   private below: Columns = null;
   private runs: Run[] = [];
@@ -406,6 +408,7 @@ export class LiveBlock {
     ) {
       return false;
     }
+    this.version += 1;
     this.source = source;
     this.above = above;
     this.below = below;
@@ -447,7 +450,10 @@ export class LiveBlock {
   forget(labels: ReadonlySet<string>): boolean {
     const asked = this.held.filter((text) => text.forget(labels));
 
-    if (asked.length) this.isScanned = false;
+    if (asked.length) {
+      this.isScanned = false;
+      this.version += 1;
+    }
 
     return asked.length > 0;
   }

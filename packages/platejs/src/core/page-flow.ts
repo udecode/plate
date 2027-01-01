@@ -23,9 +23,11 @@ const flowFacet =
   defineFacet<PagedFlowSource>('paginationFlow');
 
 /** Plugin extension point for what pagination has to know of a feature's blocks. */
-export const paginationFlowSource = Object.freeze({
-  provide: (value: PagedFlowSource): FacetNode => provide(flowFacet, value),
-});
+export const paginationFlowSource =
+  /*#__PURE__*/
+  Object.freeze({
+    provide: (value: PagedFlowSource): FacetNode => provide(flowFacet, value),
+  });
 
 /** The flow rules of all installed plugins as one. The first plugin that knows a node answers for it. */
 export const resolvePaginationFlow = (

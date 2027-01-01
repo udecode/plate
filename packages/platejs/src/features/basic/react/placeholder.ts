@@ -1,7 +1,6 @@
 import {
   blockOf,
   decorationFacet,
-  type DecorationEntry,
   definePlugin,
   type Editor,
   type ElementNode,
@@ -15,9 +14,6 @@ import {
   rangeOf,
 } from '../../../core';
 import { isEditorFocused } from '../../../dom';
-
-type Decoration =
-  ReturnType<DecorationEntry['decorate']> extends Iterable<infer D> ? D : never;
 
 /** Plugin state configuring CSS classes and dynamic text for empty block placeholders. */
 export interface BlockPlaceholderState {
@@ -43,52 +39,41 @@ export const BlockPlaceholderPlugin =
         key: 'block_placeholder',
       }),
       provide(decorationFacet, {
-        decorate: ({ editor, readOnly, state }): readonly Decoration[] => {
-          if (readOnly || !hasPlugin(editor, 'block_placeholder')) return [];
-          if (!isEditorFocused(editor)) return [];
+        pluginKey: 'block_placeholder',
+        *nodes(state, { editor, readOnly }) {
+          if (readOnly || !hasPlugin(editor, 'block_placeholder')) return;
+          if (!isEditorFocused(editor)) return;
           const range = rangeOf(state.selection);
-          if (!range || !isCollapsed(range)) return [];
-          const block = blockOf(state, range.focus);
-          if (!block) return [];
-          const element = block.node;
-          if (
-            element.children.length > 1 ||
-            (element.children.length === 1 &&
-              (!isTextNode(element.children[0]) ||
-                element.children[0].text.length !== 0))
-          ) {
-            return [];
+          const block =
+            range && isCollapsed(range) && blockOf(state, range.focus);
+          if (!block) return;
+          const { key, node } = block;
+          const [first, ...others] = node.children;
+          if (others.length || (first && (!isTextNode(first) || first.text))) {
+            return;
           }
-          const storeState = getPluginStore(
+          const { className, placeholder } = getPluginStore(
             editor,
             BlockPlaceholderPlugin
           ).get();
-          const { className, placeholder } = storeState;
-          if (!placeholder) return [];
           const text =
             typeof placeholder === 'function'
-              ? placeholder({
-                  editor,
-                  key: block.key,
-                  node: element,
-                  type: element.type,
-                })
+              ? placeholder({ editor, key, node, type: node.type })
               : placeholder;
-          if (typeof text !== 'string' || !text) return [];
-          return [
+          if (typeof text !== 'string' || !text) return;
+          yield [
+            key,
             {
-              attrs: {
-                'data-placeholder': text,
-                ...(className ? { class: className } : {}),
-              },
               kind: 'node',
-              node: block.key,
+              attrs: { 'data-placeholder': text },
+              ...(className && { class: className }),
             },
           ];
         },
         observe: ({ editor, refresh }) =>
-          getPluginStore(editor, BlockPlaceholderPlugin).subscribe(refresh),
-        pluginKey: 'block_placeholder',
+          getPluginStore(editor, BlockPlaceholderPlugin).subscribe(() =>
+            refresh([])
+          ),
       }),
     ],
     key: 'block_placeholder',

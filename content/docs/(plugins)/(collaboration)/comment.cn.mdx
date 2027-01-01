@@ -118,7 +118,7 @@ export function CommentsEditor({ value, anchors, threads, users, userId }: {
 
 <ComponentPreview name="comment-demo" defaultTab="overlap" height="360px" />
 
-在范围内插入文本会扩大范围，删除文本会缩小范围；边界处插入的文本保持在范围之外。原子替换会把目标延续到替换文本上。删除目标后重新输入属于独立编辑，新文本不会继承该评论。落在被删范围两端之间的内容仍可能进入评论，例如在被清空的段落中输入的文本或移入该位置的块。当没有可显示的范围时，`attachment(id)` 返回 `unavailable`；**All comments** 保留线程及其原始摘录，不会残留过期区块计数。同一会话中的撤销和重做会恢复映射范围，包括反向选区和重叠范围。
+在范围内插入文本会扩大范围，删除文本会缩小范围；边界处插入的文本保持在范围之外。原子替换会把目标延续到替换文本上。删除目标后重新输入属于独立编辑，新文本不会继承该评论。在被清空的段落中输入的文本仍可能进入评论。将另一个块移动到评论两段之间时，评论只保留原有片段，不会附着到移入的块上。当没有可显示的范围时，`attachment(id)` 返回 `unavailable`；**All comments** 保留线程及其原始摘录，不会残留过期区块计数。同一会话中的撤销和重做会恢复映射范围，包括反向选区和重叠范围。
 
 拖动带评论的短语，或在同一编辑器中剪切并立即粘贴，评论会随文本一起移动，撤销和重做也会让它来回移动。仅移动部分短语时，评论保留留下的部分，从外部带入的字符不会加入评论。在建议模式中，评论留在被划去的原文上，直到移动被接受或拒绝。粘贴复制内容，或把同一次剪切粘贴第二次，均不带评论。无格式粘贴、在其他编辑之后或跨编辑器粘贴，以及绑定同步房间的文档中的任何移动，都按位置映射评论，因此整段文本被移走的评论显示为 `unavailable`。
 
@@ -140,10 +140,12 @@ export function CommentsEditor({ value, anchors, threads, users, userId }: {
 
 在 `EditorRoot` 和 `Editor` 上同时设置 `readOnly` 以禁止文档编辑。评论权限始终由应用决定；本示例允许新建评论和回复。
 
-静态渲染时，使用复制的 `comment-static` 项中的 `commentDecorationAttributes` 配置 `CommentsPlugin`，然后将编辑器传给 `EditorStatic`。添加静态视图时安装以下项：
+`CommentsPlugin` 通过原生 CSS Custom Highlight 通道（`::highlight(editor-comment)`、`::highlight(editor-comment-2)`、`::highlight(editor-comment-hover)`、`::highlight(editor-comment-active)`）绘制高亮，默认规则位于 `@layer platejs`，实时 DOM 不插入额外包裹元素。自定义侧边卡片可通过 `commentsSetHovered(editor, ids)`（以及 `platejs/comments/react` 的 `useHoveredCommentIds()`）与正文高亮同步悬停状态。
+
+在静态渲染（`EditorStatic` 或 `renderStaticHtml`）、打印、不支持 `CSS.highlights` 的浏览器以及**审阅无障碍模式**（`platejs/dom` 的 `setReviewAccessibilityMode(mounted, true)`）下，Plate 会自动输出语义化的 `<mark data-highlight="comment" data-highlight-key="...">` 元素。直接将安装了 `CommentsPlugin` 的编辑器传给 `EditorStatic` 即可：
 
 ```bash
-npx shadcn@latest add @plate/comment-static @plate/editor-static
+npx shadcn@latest add @plate/editor-static
 ```
 
 每个独立加载的编辑器按自身文档版本解析 `CommentAnchors`。同一模型的多个视图共享已加载数据。当保存的锚点来自不同版本时，Comments 会先校验引用上下文再重新附着，未匹配的锚点保持未解析状态，而不会误落到无关文本上。
@@ -175,7 +177,7 @@ if (attachment?.type === "range" && attachment.status === "attached") {
 
 | 值 | 含义 |
 | --- | --- |
-| `{ type: 'range', status: 'attached', range, elementId, quote }` | 当前映射范围、起始块 ID 和实时引用文本可用 |
+| `{ type: 'range', status: 'attached', range, ranges, elementId, quote }` | 当前映射范围（`range` 为 `ranges` 中的第一段）、起始块 ID 和实时引用文本可用 |
 | `{ type: 'range', status: 'unavailable' }` | 当前文档投影没有可显示的范围 |
 | `{ type: 'change', id, status, activeChangeId, groupId, ranges, locations, incarnation?, members? }` | 已解析的 authored change 结果（`pending`、`accepted`、`rejected`、`contested`、`deleted`，未安装 `AuthoredPlugin` 时为 `unavailable`）；在 preview 下 `ranges` 和 `locations` 为空，同时保留 `activeChangeId` 和 `groupId` |
 | `null` | 线程不存在 |
@@ -205,7 +207,9 @@ await commentsSetData(editor, threadId, null);
 
 ### 发现对话
 
-编辑器安装 Comments 时，在工具栏中渲染 `AllCommentsButton`。它按需打开分页 dialog，无需文档选区，也可用于只读视图或未安装 Suggestions 的编辑器。**All**、**Open** 和 **Resolved** 按对话状态筛选；目标是否可用不会移除记录。
+编辑器安装 Comments 时，在工具栏中渲染 `AllCommentsButton`。它按需打开分页 dialog，无需文档选区，也可用于只读视图或未安装 Suggestions 的编辑器。**All**、**Open**、**Mine** 和 **Resolved** 按对话状态筛选；目标是否可用不会移除记录。**Annotations** 视图按阅读顺序汇总所有评论、建议与诊断（按 `Enter` 跳转并激活，按 `Escape` 关闭并返回编辑器光标），并提供 **Review accessibility mode** 开关，按需为屏幕阅读器渲染语义 `<mark>` 元素。
+
+在 `DiscussionKit` 和 `FloatingDiscussionKit` 中，可按 `Alt+F8` / `Shift+Alt+F8` 循环浏览标注，按 `Alt+C` 聚焦光标所在标注的讨论面板或诊断提示框，按 `Escape` 准确返回编辑器光标处，并通过 `aria-live="polite"` 播报光标进入的标注。
 
 每一行都会标注其目标。当前视图能显示的目标显示 **Attached to document**，无法显示的范围显示 **Target unavailable in this view**。建议不再待处理后，其上的线程会说明审阅结果：**Suggestion accepted**、**Suggestion rejected**、同时带有两种裁决时显示 **Suggestion accepted and rejected**，没有裁决地离开审阅时显示 **Suggestion deleted**，例如接受被划掉的表格时把它一起带走。重新加载后这些标签不变。在 preview 下，待处理建议显示 **Target unavailable in this view**，因为它的范围指向存储文档中的位置。
 
@@ -513,7 +517,10 @@ console.table(report);
 | `commentsIdsAt(editor, location)` | 按记录顺序读取调用视图中该位置未解决的重叠评论 ID；未指定根的位置属于该视图的根 |
 | `commentsActiveIds(editor)` | 读取调用视图展示层拥有的当前活动未解决线程 ID |
 | `commentsSetActive(editor, ids)` | 为调用视图展示层选择有序 ID 组；`[]` 清空选择 |
+| `commentsHoveredIds(editor)` | 读取当前通过 `commentsSetHovered` 标记悬停的线程 ID |
+| `commentsSetHovered(editor, ids)` | 设置指针或卡片悬停的线程 ID（在 `editor-comment-hover` 通道高亮） |
 | `commentsSubscribeActive(editor, listener)` | 观察调用视图展示层的活动线程 ID 变化 |
+| `commentsSubscribeHovered(editor, listener)` | 观察悬停线程 ID 变化 |
 | `commentsSubscribeSnapshot(editor, listener)` | 观察 `commentsGetSnapshot(editor)` 的任何变化（线程、可见性、待提交输入或 `issues`） |
 | `commentsSubscribeAttachments(editor, listener)` | 观察调用视图中的范围附着映射和投影变化（建议目标请观察 authored 审阅变化） |
 | `commentsSubscribeAnchors(editor, listener)` | 观察线程获得、失去或替换保存的锚点 |
@@ -629,13 +636,13 @@ if (result.status === "applied") {
 
 通过精确视图的 API 调用 `subscribeAttachments(listener)`，观察该视图的范围位置变化。装饰也在同一视图中读取和观察。切换其他视图的投影不会切换此订阅的视图。取消订阅会释放视图观察，不会释放共享对话目标。
 
-`subscribeSnapshot(listener)` 观察 `getSnapshot()` 的任何变化，包括线程 ID、可见 ID、待提交输入和 `issues`。`subscribeActive(listener)` 观察调用视图展示层中 `activeIds()` 的变化。线程 ID 进入或离开 `anchors()`、某个 ID 保存的锚点被另一个替换，以及 `issues` 中的孤立锚点变化时，`subscribeAnchors` 运行。创建在提交时、`mutate` 结束之前触发它；拒绝、删除、`discardOrphan` 和 `applyRemote` 也会触发它。文档映射不会触发它。各方法均返回取消订阅函数。
+`subscribeSnapshot(listener)` 观察 `getSnapshot()` 的任何变化，包括线程 ID、可见 ID、待提交输入和 `issues`。`subscribeActive(listener)` 观察调用视图展示层中 `activeIds()` 的变化。线程 ID 进入或离开 `anchors()`、某个 ID 保存的锚点被另一个替换，以及 `issues` 中的孤立锚点变化时，`subscribeAnchors` 运行。创建在提交完成后触发它；删除、`discardOrphan` 和 `applyRemote` 也会触发它。文档映射不会触发它。各方法均返回取消订阅函数。
 
-监听器在操作结果确定之后运行，只有创建触发的 `subscribeAnchors` 监听器例外，它在 `mutate` 之前运行。操作随后再次检查：该监听器销毁了编辑器或使线程失效时，不会调用 `mutate`，操作返回 `stale`；`request.anchor` 在监听器之后序列化，所以监听器所做的编辑会让锚点跟随文字更新。任何监听器都可以抛出错误或调用任何操作。同步抛出的错误会通过 `reportError`（或 `console.error`）上报，后续监听器仍会运行，操作仍返回实际保存的结果。通知只表示"需要重新读取"，因为嵌套操作可能已经改变了状态，所以通过 `getThread`、`getSnapshot` 和 `attachment` 读取当前状态。由 Comments 操作唤醒的附着位置监听器或装饰监听器在所有视图刷新之后才运行，所以每个视图向它提供相同的位置。通知期间添加的监听器从下一次通知开始运行，通知期间移除的监听器会被跳过。
+监听器在操作结果确定之后运行。任何监听器都可以抛出错误或调用任何操作。同步抛出的错误会通过 `reportError`（或 `console.error`）上报，后续监听器仍会运行，操作仍返回实际保存的结果。通知只表示"需要重新读取"，因为嵌套操作可能已经改变了状态，所以通过 `getThread`、`getSnapshot` 和 `attachment` 读取当前状态。由 Comments 操作唤醒的附着位置监听器或装饰监听器在所有视图刷新之后才运行，所以每个视图向它提供相同的位置。通知期间添加的监听器从下一次通知开始运行，通知期间移除的监听器会被跳过。
 
 ### 复制的 UI
 
-复制的 `comment` 项提供的 `CommentKit` 配置高亮样式。从 `platejs/comments/react` 导入 `useActiveCommentIds`、`usePendingComment`、`useCommentThread` 和 `useOpenCommentThreadIds`，分别读取当前视图的活跃线程、待提交输入（`{ excerpt, id }`）、单个线程以及未解决线程 ID。`DiscussionKit` 添加区块按钮和浮动线程视图。复制的 `user-directory` 项提供的 `UserDirectoryProvider`、`useUser` 和 `useUserDirectory` 在 `EditorRoot` 上方提供 `UserProfile` 记录。使用导出的 `CommentThreadCard` 和 `CommentComposer` 构建自定义线程布局。
+复制的 `comment` 项提供的 `CommentKit` 安装 `CommentsPlugin`（通过 `::highlight(editor-comment*)` 与 `@layer platejs` 默认样式绘制高亮）。从 `platejs/comments/react` 导入 `useActiveCommentIds`、`useHoveredCommentIds`、`usePendingComment`、`useCommentThread` 和 `useOpenCommentThreadIds`，分别读取当前视图的活跃线程、悬停线程、待提交输入（`{ excerpt, id }`）、单个线程以及未解决线程 ID。`DiscussionKit` 添加区块按钮、浮动线程视图、`Alt+F8` / `Shift+Alt+F8` / `Alt+C` / `Escape` 键盘导航与 `announceAnnotations` 光标进入播报。复制的 `user-directory` 项提供的 `UserDirectoryProvider`、`useUser` 和 `useUserDirectory` 在 `EditorRoot` 上方提供 `UserProfile` 记录。使用导出的 `CommentThreadCard` 和 `CommentComposer` 构建自定义线程布局。
 
 如需在宽屏右侧栏以无重叠方式堆叠评论与建议卡片（并在窄屏自动回退到气泡弹窗），请安装 MIT `floating-discussion` 项并使用 `FloatingDiscussionKit`；自定义侧边栏评论面板在 `EditorRoot` 内调用 `useRegisterCommentsPanel({ composer: true })`，即可仅针对当前编辑器运行时让出右侧栏卡片与新建气泡，不影响页面中的其他编辑器。
 

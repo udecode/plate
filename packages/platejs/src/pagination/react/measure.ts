@@ -199,10 +199,8 @@ export const elementAt = (node: Node | undefined) =>
 export class Ruler {
   /** Offsets of the pages as they are drawn now. Empty when all lie below each other. */
   offsets: readonly Offset[] = [];
-  /** Where runs start in the text blocks that pages cut, as they are drawn now, from the start of the block. */
-  readonly runs = new Map<NodeKey, readonly number[]>();
-  /** The same for text of notes, whose later parts say themselves how far away they are drawn. */
-  readonly noteRuns = new Map<NodeKey, readonly number[]>();
+  /** Where runs start that lie beside each other or are parts of notes, by their block and from the start of it. */
+  runs: ReadonlyMap<NodeKey, readonly number[]> = new Map();
   /** How the view is zoomed, and the left edge of the text on the screen. */
   scale = 1;
   left = 0;
@@ -233,7 +231,7 @@ export class Ruler {
     this.left = left + before * this.scale;
   }
   #offsetOf(node: Node): Offset {
-    if (!this.offsets.length && !this.noteRuns.size) return NOWHERE;
+    if (!this.offsets.length && !this.runs.size) return NOWHERE;
     const el = elementAt(node);
     const note = el?.closest<HTMLElement>('[data-note-at]')?.dataset.noteAt;
     if (note) {
@@ -467,10 +465,7 @@ export class Ruler {
     natural: (y: number) => number
   ) {
     const lines: Array<{ top: number; bottom: number }> = [];
-    const runs =
-      this.noteRuns.get(key) ??
-      (this.offsets.length ? this.runs.get(key) : undefined) ??
-      [];
+    const runs = this.runs.get(key) ?? [];
     const cuts = [
       from,
       ...runs.map((at) => from - 1 + at).filter((at) => at > from && at < to),

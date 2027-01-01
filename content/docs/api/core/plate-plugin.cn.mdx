@@ -353,7 +353,7 @@ const ActiveFirstBlockPlugin = definePlugin({ key: "activeFirstBlock", build() {
 attribute 仅支持 `className`、`placeholder`、`style`，以及 primitive
 `aria-*` 或 `data-*` 值；编辑器保留宿主属性（`data-editor-node`、
 `data-editor-node-key`、`data-editor-path`、`data-editor-void`、
-`data-editor-inline`）、ref 和 event handler 会被拒绝。inline text range 使用 `decorationFacet`，结构使用
+`data-editor-inline`）、ref 和 event handler 会被拒绝。inline text range 使用 `decoration(...)`，结构使用
 component 或 slot。
 </APISubListItem>
 <APISubListItem parent="render" name="mark" type="object" optional>
@@ -504,22 +504,19 @@ component 或 slot。
   启用或禁用插件。Plate 使用此属性决定是否使用该插件。
 </APIItem>
 
-<APIItem name="decorate" type="Decorate<D>" optional>
-  `read({ entry, ...context })` 返回带 key 的临时范围。
-  `observe({ refresh, ...context })` 管理失效通知与清理；静态渲染只读取来源，不订阅。
-  一次读取取决于其 entry、entry 内部的节点以及来源观察的状态，因此 element entry
-  可以返回其后代的范围。
+<APIItem name="decoration(source)" type="DecorationSource" optional>
+  在 `build()` 中注册类型化的装饰源，按需选择最窄的通道：
 
-  `attributes` 接受 属性对象 对象、纯函数，或用于清除继承样式的
-  `null`。回调接收推断的插件上下文，以及 `entry` 和 `decoration`。
-  已有装饰来源可单独配置 `attributes`，无需重复 `read` 或 `observe`；新来源必须提供 `read`。
+  - `block(node, view)`：按单个块返回 `BlockPart`（`DOMPart | HighlightPart`）；仅返回 `HighlightPart` 时设置 `isPaint: true` 以跳过屏外块。
+  - `container: { types, decorate(node, view) }`：当某一行依赖前面的行时，为容器块的子节点返回 `BlockPart` 数组。
+  - `nodes(state, view)`：根据完整 `EditorState` 和 `DecorationContext` 返回 `[nodeKey, DOMPart]` 对（可用 `cutRange(state, range)` 将 `Span` 切分到各块）。
+  - `ranges(editor)`：返回 `RangeLayer<HighlightLook>`，用于随文档编辑自动映射的高亮范围。
+  - `folds(state, scope)`：返回 `FoldSpec`，用于折叠块或文本范围。
+  - `selections(state, scope)`：返回 `SelectionLook`，用于次级选区高亮。
+  - `overlays(state, scope)`：返回绘制在文本上方的 `OverItem`（`data-over="caret | range | box"`）。
+  - `observe({ editor, scope, id, refresh })`：订阅外部变化并返回清理函数（`block`/`container` 调用 `refresh(blocks)` 或 `refresh(null)`；`nodes`/`folds`/`selections` 调用 `refresh([])`）。静态渲染仅读取来源，不订阅。
 
-  展示类名与语义类名拼接，style 浅合并，其他提供的属性覆盖 reader 的对应属性。
-  使用 `className`、`style`、`data-*` 和 `aria-*`；行内结构与事件处理器属于组件。
-  回调在每次来源读取后运行，不增加订阅。外部输入的变化由来源的 `observe` 负责通知。
-
-  设置 `static: false` 可让仅用于编辑的装饰来源（例如查找高亮、lint 波浪线或远端光标）
-  不参与 `<EditorStatic>` 与 `renderStaticHtml`。默认为 `true`。
+  高亮通道通过 `::highlight(editor-<channel>)` 设置样式（默认规则位于 `@layer platejs`）。在打印和静态输出中，批注、建议以及声明了 `print`（`'mark' | 'ins' | 'del'`）的 `HighlightLook` 会渲染为带 `data-highlight="<channel>"` 的元素，其余高亮会被省略。
 </APIItem>
 
 <APIItem name="editOnly" type="boolean | EditOnlyConfig" optional>

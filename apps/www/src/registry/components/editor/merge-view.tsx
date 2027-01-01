@@ -8,16 +8,18 @@ import {
   Undo2Icon,
 } from 'lucide-react';
 import {
-  decorationFacet,
+  cutRange,
+  decoration,
   definePlugin,
   type DocumentJSON,
+  type DOMPart,
   type Editor,
   type EditorOptions,
   isElementNode,
   isTextNode,
   type NodeJSON,
+  type NodeKey,
   type Plugin,
-  provide,
   rootsReplace,
   type Slice,
   span,
@@ -729,19 +731,13 @@ const createMergeHighlight = () => {
       key: 'mergePreviewHighlight',
       build() {
         return [
-          provide(decorationFacet, {
-            decorate({ state: editorState }) {
+          decoration({
+            pluginKey: 'mergePreviewHighlight',
+            nodes(editorState) {
               const { children } = valueOf(editorState);
               const texts = textsOf(children);
               if (texts.size === 0) return [];
-              const result: Array<{
-                readonly kind: 'mark';
-                readonly range: ReturnType<typeof span>;
-                readonly spec: {
-                  readonly attrs: Readonly<Record<string, string>>;
-                  readonly tag: string;
-                };
-              }> = [];
+              const result: Array<readonly [NodeKey, DOMPart]> = [];
               const walkNodes = (
                 nodes: readonly NodeJSON[],
                 path: readonly number[],
@@ -763,11 +759,13 @@ const createMergeHighlight = () => {
                         for (const [k, v] of Object.entries(rawAttrs)) {
                           if (v !== undefined) attrs[k] = v;
                         }
-                        result.push({
-                          kind: 'mark',
-                          range: span(pos + range.start, pos + range.end),
-                          spec: { attrs, tag: 'span' },
-                        });
+                        const spec = { attrs, tag: 'span' };
+                        for (const [k, from, to] of cutRange(
+                          editorState,
+                          span(pos + range.start, pos + range.end)
+                        )) {
+                          result.push([k, { kind: 'mark', from, to, spec }]);
+                        }
                       }
                     }
                   } else if (isElementNode(node)) {
@@ -780,12 +778,10 @@ const createMergeHighlight = () => {
               return result;
             },
             observe: ({ refresh }) => {
-              refreshers.add(refresh);
-              return () => {
-                refreshers.delete(refresh);
-              };
+              const trigger = () => refresh([]);
+              refreshers.add(trigger);
+              return () => refreshers.delete(trigger);
             },
-            pluginKey: 'mergePreviewHighlight',
           }),
         ];
       },

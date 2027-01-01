@@ -6,7 +6,7 @@ import type {
 } from '../kernel/view/types';
 import type { Editor } from './editor';
 import { defineFacet, type FacetNode, provide } from './facet';
-import type { ViewScope } from './facets';
+import type { OverItem, ViewScope } from './facets';
 import type { DOMSpec, EditorState, NodeJSON, NodeKey, Point } from './types';
 
 /** Structural element surface used by headless view hooks without importing DOM runtime code. */
@@ -68,6 +68,11 @@ export interface MountOptions {
   readonly readOnly?: boolean | undefined;
   /** Text for an empty document. It is in `data-placeholder` of the first block, for a style to show. */
   readonly placeholder?: string | undefined;
+  /**
+   * Draws comments, suggestions, matches and findings as elements, for screen readers that do not tell the highlights of a
+   * browser. False when omitted. `setReviewAccessibilityMode` changes it in place.
+   */
+  readonly reviewAccessibilityMode?: boolean | undefined;
   /** Mounts only the blocks near the viewport, when it is what `virtual` returns. An app without it never loads that. */
   readonly virtual?: VirtualRows | undefined;
   /** What the state that plugins keep for this view belongs to. The view alone when omitted. */
@@ -93,7 +98,12 @@ export interface MountedHost<H extends HostElement = HostElement> {
   readonly scope: ViewScope;
   /** The innermost element of the document around something on the page, with its key. */
   closest(target: EventTarget | null): readonly [NodeKey, H] | null;
-  /** Takes other options. `root`, `rootKind`, `scope` and `virtual` stay as they were. */
+  /**
+   * Draws carets, blocks and selections of others over the text. It reads them again after each draw and scroll, so
+   * something else that changes them calls `view.refresh([])`. The result stops it.
+   */
+  drawOver(items: () => Iterable<OverItem>): () => void;
+  /** Takes other options. `root`, `rootKind`, `scope`, `virtual` and `reviewAccessibilityMode` stay as they were. */
   update(options: MountOptions): void;
   destroy(): void;
 }

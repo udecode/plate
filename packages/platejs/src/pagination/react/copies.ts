@@ -130,11 +130,10 @@ function frameOf(
     const box = each.getBoundingClientRect();
     const copy = bare(each);
     copy.style.cssText += `;display:block;position:absolute;margin:0;width:auto;min-width:0;max-width:none;height:auto;padding:0;box-sizing:border-box;inset:${isFirst ? box.top - outer.top : 0}px ${outer.right - box.right}px ${isLast ? outer.bottom - box.bottom : 0}px ${box.left - outer.left}px`;
-    for (const side of [
-      ...(isFirst ? [] : ['top']),
-      ...(isLast ? [] : ['bottom']),
-    ]) {
-      copy.style.cssText += `;border-${side}:0;border-${side}-left-radius:0;border-${side}-right-radius:0`;
+    for (const side of [!isFirst && 'top', !isLast && 'bottom']) {
+      if (side) {
+        copy.style.cssText += `;border-${side}:0;border-${side}-left-radius:0;border-${side}-right-radius:0`;
+      }
     }
     if (!/^t[dh]$/.test(each.localName)) return copy;
     // The column of a cell can decide how it looks.

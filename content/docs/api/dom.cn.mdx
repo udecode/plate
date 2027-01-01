@@ -61,7 +61,6 @@ if (host) {
 | `domSpec` | 将元素与文本叶节点映射到自定义 DOM 提示（`element`、`leaf`、`decorateTextLeaf`）。 |
 | `adopt` | 原地接管已有的服务端渲染元素（`host`），而不是新建子节点。 |
 | `root` | 挂载指定的命名附加文档根，而不是主文档正文。 |
-| `decorations` | 提供由 CSS Custom Highlight 驱动渲染的高亮范围。 |
 | `inspect` | 为本次挂载附加检查器，在销毁时调用其清理函数。浏览器测试可使用 `platejs/test` 中的 `browserHandle`。 |
 | `virtual` | 布尔值或 `Omit<ViewportPolicy, 'held'>`，用于启用视口虚拟化（支持 `estimate`、`overscan`、`visible`、`measured` 与 `reveal`）。 |
 | `scrollContainer` | 指定用于滚动定位和虚拟化跟踪的滚动容器。 |
@@ -79,6 +78,7 @@ if (host) {
 | `view.rows` | 返回当前已挂载顶层块的计数（`{ visible, overscan, pinned }`）。 |
 | `scrollTo(scrollTop)` | 滚动当前视口或滚动容器。 |
 | `update(options)` | 无需重新挂载即可更新选项（`root`、`rootKind`、`scope` 与 `virtual` 保持不变）。 |
+| `drawOver(items)` | 在文本上方绘制光标、整块或自定义颜色选区（`() => Iterable<OverItem>`），每次绘制和滚动后重新读取，返回清理函数。 |
 | `destroy()` | 卸载监听器、释放视图注册；当 `adopt` 为 `false` 时同时移除生成的可编辑元素。 |
 
 ## 视图
@@ -192,6 +192,40 @@ function FocusThisView() {
 #### `resolveRangeRect(editor, range: Range): DOMRect | null`
 
 解析编辑器范围的边界矩形。当该范围当前无法映射到已挂载的 DOM，或页面文本与编辑器模型不一致时（例如更新刚结束或处于 IME 组合输入期间），返回 `null`。
+
+## 覆盖层与标注辅助函数
+
+#### `annotationsAt(mounted: Mounted, at: Point, channels?: readonly HighlightChannel[]): readonly AnnotationHit[]`
+
+返回覆盖文档点 `at` 的高亮标注列表（最上层优先）。
+
+#### `hitTest(mounted: Mounted, x: number, y: number, channels?: readonly HighlightChannel[]): HitResult | null`
+
+按屏幕坐标命中测试已绘制的高亮，返回 `{ point, annotations }` 或 `null`。
+
+#### `observeAnnotationHover(mounted: Mounted, hear: (hit: HitResult | null) => void, channels?: readonly HighlightChannel[]): () => void`
+
+订阅指针在高亮上的悬停变化（每帧最多回调一次），返回清理函数。
+
+#### `listAnnotations(mounted: Mounted, channels?: readonly HighlightChannel[]): readonly AnnotationEntry[]`
+
+按阅读顺序列出 `mounted` 所属根中的所有标注（包括屏外块），将跨块标注合并为单个 `AnnotationEntry`（`{ source, key, channel, range, ranges, text }`）。
+
+#### `nextAnnotation(mounted: Mounted, delta: -1 | 1, channels?: readonly HighlightChannel[]): AnnotationEntry | null`
+
+将选区移动到下一个（`1`）或上一个（`-1`）标注的起点并滚动显现，返回该 `AnnotationEntry` 或 `null`。
+
+#### `announceAnnotations(mounted: Mounted, options?: AnnounceAnnotationsOptions): () => void`
+
+在 `mounted.host` 后挂载防抖去重的 `aria-live="polite"` 区域，当聚焦光标进入标注时播报，返回清理函数。
+
+#### `isReviewAccessibilityMode(mounted: Mounted): boolean`
+
+返回 `mounted` 当前是否将高亮渲染为语义 DOM 元素。
+
+#### `setReviewAccessibilityMode(mounted: Mounted, enabled: boolean): void`
+
+在已挂载视图上原地切换审阅无障碍模式，在零 DOM 的 CSS Custom Highlights 与带 `data-highlight`、`data-highlight-key` 的语义 `<mark>` / `<ins>` / `<del>` 元素之间切换。
 
 #### `scrollEditorIntoView(editor, target: Path | Point | Range | DOMRange, options?: ScrollIntoViewOptions): () => void`
 

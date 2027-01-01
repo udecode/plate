@@ -42,6 +42,7 @@ const STEP_AREAS = {
   ...Object.fromEntries(
     PLATEJS_TEST_SHARDS.map((shard) => [shard.name, ['packages/platejs']])
   ),
+  'decorations-gauntlet': ['packages/platejs', 'tooling/gauntlet'],
   'kernel-browser-gauntlet': ['packages/platejs', 'tooling/gauntlet'],
   'pagination-gauntlet': ['packages/platejs', 'tooling/gauntlet'],
   'plite-test': ['packages/platejs'],

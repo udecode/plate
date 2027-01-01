@@ -3,19 +3,22 @@ import { useCallback, useRef, useSyncExternalStore } from 'react';
 import {
   definePlugin,
   type Editor,
+  type ElementNode,
   ends,
-  getPluginStore,
   hasPlugin,
   isElementNode,
   keymap,
   type NodeKey,
   type Point,
   provide,
+  rangeOf,
   span,
   visitBlocks,
   widthOf,
 } from '../../../core';
 import { domEvents, type MountedHost, viewFacet } from '../../../core/mounted';
+import { recall } from '../../../core/recall';
+import { createSignal, type Signal } from '../../../core/signal';
 import {
   CommentsPlugin as CoreCommentsPlugin,
   commentsActiveIds,
@@ -24,10 +27,12 @@ import {
   commentsGetSnapshot,
   commentsGetThread,
   commentsGetThreads,
+  commentsHoveredIds,
   commentsSetActive,
   commentsSubscribeActive,
   commentsSubscribeAnchors,
   commentsSubscribeAttachments,
+  commentsSubscribeHovered,
   commentsSubscribeSnapshot,
   commentsSubscribeThread,
   commentsSubscribeThreads,
@@ -36,52 +41,83 @@ import {
   type PendingComment,
 } from '../../../features/comments';
 import { useOptionalEditor } from '../../../react';
+import {
+  annotationsAt,
+  hitTest,
+  type Mounted,
+} from '../../../react/annotations';
+import { runtimeKeyOf } from '../runtime';
 
-const mountListenersByEditor = new WeakMap<object, Set<() => void>>();
-const mountsByEditor = new WeakMap<object, Set<MountedHost>>();
-
-const mountKeyOf = (editor: Editor): object => {
-  try {
-    return getPluginStore(editor, CoreCommentsPlugin.key);
-  } catch {
-    return editor;
-  }
-};
-
+const mounts =
+  /*#__PURE__*/
+  new WeakMap<
+    object,
+    Readonly<{ changed: Signal<[]>; views: Set<MountedHost> }>
+  >();
+/** The views of an editor, and who hears when one comes or goes. */
+const mountsIn = (editor: Editor) =>
+  recall(mounts, runtimeKeyOf(editor), () => ({
+    changed: createSignal(),
+    views: new Set<MountedHost>(),
+  }));
 const registerMount = (mounted: MountedHost) => {
-  const key = mountKeyOf(mounted.editor);
-  let set = mountsByEditor.get(key);
-  if (!set) {
-    set = new Set();
-    mountsByEditor.set(key, set);
-  }
-  set.add(mounted);
-  notifyMountListeners(mounted.editor);
+  const { changed, views } = mountsIn(mounted.editor);
+  views.add(mounted);
+  changed.tell();
   return () => {
-    set.delete(mounted);
-    if (set.size === 0) mountsByEditor.delete(key);
-    notifyMountListeners(mounted.editor);
+    views.delete(mounted);
+    changed.tell();
   };
 };
 
-const notifyMountListeners = (editor: Editor) => {
-  const listeners = mountListenersByEditor.get(mountKeyOf(editor));
-  if (!listeners) return;
-  for (const listener of [...listeners]) listener();
-};
-
-const subscribeMountListeners = (editor: Editor, listener: () => void) => {
-  const key = mountKeyOf(editor);
-  let listeners = mountListenersByEditor.get(key);
-  if (!listeners) {
-    listeners = new Set();
-    mountListenersByEditor.set(key, listeners);
+const COMMENT_CHANNELS = ['comment', 'comment-active'] as const;
+/** The threads of the commented text that somebody presses. */
+function pressedIds(
+  mounted: Mounted,
+  { clientX, clientY, target }: MouseEvent
+): readonly string[] {
+  const hit = hitTest(mounted, clientX, clientY, COMMENT_CHANNELS);
+  const { height, width } = mounted.host.getBoundingClientRect();
+  let hits = hit?.annotations ?? [];
+  // A key or a script presses at no place, and a page without a layout has none. What was pressed can stand for the
+  // highlight, and otherwise the caret is there.
+  if (!(clientX || clientY) || !(height || width)) {
+    const keys = (target as Element)
+      .closest('[data-highlight^="comment"][data-highlight-key]')
+      ?.getAttribute('data-highlight-key');
+    if (keys) return keys.split(' ').map(decodeURIComponent);
+    const caret = rangeOf(mounted.editor.selection)?.focus;
+    hits = caret ? annotationsAt(mounted, caret, COMMENT_CHANNELS) : [];
   }
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-    if (listeners.size === 0) mountListenersByEditor.delete(key);
-  };
+  return hits.map(({ key }) => key);
+}
+/**
+ * A press on commented text makes its threads the active ones, and not before it is over: what an app opens for them can lie
+ * over the text and would get the rest of the press. Beside all comments it leaves them at once. Only a finger has to go up
+ * first, since it can start a scroll.
+ */
+const press = ({
+  editor,
+  event,
+  mounted,
+}: Readonly<{ editor: Editor; event: PointerEvent; mounted: Mounted }>) => {
+  const { button, defaultPrevented, pointerType, target, type } = event;
+  // Another editor in this one has comments of its own.
+  if ((target as Element).closest('[data-editor="true"]') !== mounted.host) {
+    return;
+  }
+  const ids = pressedIds(mounted, event);
+  if (
+    type === 'click'
+      ? ids.length
+      : !ids.length &&
+        !button &&
+        !defaultPrevented &&
+        (pointerType === 'touch') === (type === 'pointerup') &&
+        commentsActiveIds(editor).length
+  ) {
+    commentsSetActive(editor, ids);
+  }
 };
 
 /** React plugin for anchored inline comment threads, press activation, and keyboard shortcut. */
@@ -91,58 +127,11 @@ export const CommentsPlugin =
     key: CoreCommentsPlugin.key,
     requires: [CoreCommentsPlugin],
     build: () => [
-      provide(viewFacet, (mounted) => registerMount(mounted)),
-      domEvents({
-        pointerdown({ editor, event }) {
-          const { target } = event;
-          const el =
-            target instanceof Element
-              ? target
-              : target instanceof Node
-                ? target.parentElement
-                : null;
-          const commentEl =
-            el?.closest('[data-comment-id]') ??
-            (el?.tagName === 'A'
-              ? el.querySelector('[data-comment-id]')
-              : null);
-          if (commentEl) {
-            const rawIds =
-              commentEl.getAttribute('data-comment-ids') ??
-              commentEl.getAttribute('data-comment-id');
-            const ids = rawIds ? rawIds.split(/\s+/).filter(Boolean) : [];
-            if (ids.length > 0) {
-              commentsSetActive(editor, ids);
-              return;
-            }
-          }
-          if (commentsActiveIds(editor).length > 0) {
-            commentsSetActive(editor, []);
-          }
-        },
-        click({ editor, event }) {
-          const { target } = event;
-          const el =
-            target instanceof Element
-              ? target
-              : target instanceof Node
-                ? target.parentElement
-                : null;
-          const commentEl =
-            el?.closest('[data-comment-id]') ??
-            (el?.tagName === 'A'
-              ? el.querySelector('[data-comment-id]')
-              : null);
-          if (commentEl) {
-            const rawIds =
-              commentEl.getAttribute('data-comment-ids') ??
-              commentEl.getAttribute('data-comment-id');
-            const ids = rawIds ? rawIds.split(/\s+/).filter(Boolean) : [];
-            if (ids.length > 0) {
-              commentsSetActive(editor, ids);
-            }
-          }
-        },
+      provide(viewFacet, registerMount),
+      domEvents<Mounted>({
+        pointerdown: press,
+        pointerup: press,
+        click: press,
       }),
       keymap(CoreCommentsPlugin.key, {
         comment: {
@@ -162,13 +151,17 @@ export type CommentThreadIndex = Readonly<{
   threadBlocks: ReadonlyMap<string, readonly NodeKey[]>;
 }>;
 
-const EMPTY_STRING_IDS: readonly string[] = Object.freeze([]);
-const EMPTY_INDEX: CommentThreadIndex = Object.freeze({
-  areaBlockIndexOf: () => undefined,
-  blockThreads: new Map(),
-  groupThreads: new Map(),
-  threadBlocks: new Map(),
-});
+const EMPTY_STRING_IDS: readonly string[] =
+  /*#__PURE__*/
+  Object.freeze([]);
+const EMPTY_INDEX: CommentThreadIndex =
+  /*#__PURE__*/
+  Object.freeze({
+    areaBlockIndexOf: () => undefined,
+    blockThreads: new Map(),
+    groupThreads: new Map(),
+    threadBlocks: new Map(),
+  });
 const emptySubscribe = (_listener: () => void) => () => {};
 
 function sameReadonlyArray<T>(a: readonly T[], b: readonly T[]): boolean {
@@ -217,6 +210,28 @@ interface ChildRootOwner {
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
+function pushUnique<K, V>(map: Map<K, V[]>, key: K, value: V) {
+  const list = recall(map, key, () => []);
+  if (!list.includes(value)) list.push(value);
+}
+
+function topBlockInfo(
+  editor: Editor,
+  key: NodeKey,
+  at: Point,
+  node: ElementNode,
+  index: number
+): TopLevelBlockInfo {
+  const width = widthOf(editor.state, node);
+  return {
+    at: at.pos,
+    end: at.pos + Math.max(1, width) - 1,
+    id: typeof node.id === 'string' && node.id.length > 0 ? node.id : undefined,
+    index,
+    key,
+  };
+}
+
 function readTopLevelBlocks(
   editor: Editor,
   root: string | undefined
@@ -228,15 +243,7 @@ function readTopLevelBlocks(
     if (!isElementNode(node)) continue;
     const loc = editor.state.doc.path(at);
     if (!loc || loc.path.length !== 1) continue;
-    const width = widthOf(editor.state, node);
-    out.push({
-      at: at.pos,
-      end: at.pos + Math.max(1, width) - 1,
-      id:
-        typeof node.id === 'string' && node.id.length > 0 ? node.id : undefined,
-      index: loc.path[0] ?? out.length,
-      key,
-    });
+    out.push(topBlockInfo(editor, key, at, node, loc.path[0] ?? out.length));
   }
   return out;
 }
@@ -245,10 +252,8 @@ function collectMountedAreaRoots(
   editor: Editor,
   scope: unknown
 ): ReadonlySet<string> | null {
-  const mounts = mountsByEditor.get(mountKeyOf(editor));
-  if (!mounts || mounts.size === 0) return null;
   const roots = new Set<string>();
-  for (const m of mounts) {
+  for (const m of mountsIn(editor).views) {
     if (scope !== undefined && m.scope !== scope) continue;
     if (
       typeof Element !== 'undefined' &&
@@ -280,17 +285,7 @@ function buildChildRootOwners(
       if (!isElementNode(node)) continue;
       const loc = editor.state.doc.path(at);
       if (loc && loc.path.length === 1) {
-        const width = widthOf(editor.state, node);
-        currentTop = {
-          at: at.pos,
-          end: at.pos + Math.max(1, width) - 1,
-          id:
-            typeof node.id === 'string' && node.id.length > 0
-              ? node.id
-              : undefined,
-          index: loc.path[0] ?? 0,
-          key,
-        };
+        currentTop = topBlockInfo(editor, key, at, node, loc.path[0] ?? 0);
       }
       if (!currentTop) continue;
       const childRoots = isRecord(node.childRoots) ? node.childRoots : null;
@@ -361,24 +356,6 @@ function buildCommentThreadIndex(
     }
   };
 
-  const addBlockThread = (blockKey: NodeKey | string, id: string) => {
-    let list = blockThreads.get(blockKey);
-    if (!list) {
-      list = [];
-      blockThreads.set(blockKey, list);
-    }
-    if (!list.includes(id)) list.push(id);
-  };
-
-  const addThreadBlock = (id: string, blockKey: NodeKey) => {
-    let list = threadBlocks.get(id);
-    if (!list) {
-      list = [];
-      threadBlocks.set(id, list);
-    }
-    if (!list.includes(blockKey)) list.push(blockKey);
-  };
-
   for (const thread of commentsGetThreads(editor)) {
     if (thread.resolution !== null) continue;
     const att = commentsAttachment(editor, thread.id);
@@ -386,13 +363,11 @@ function buildCommentThreadIndex(
     const ranges =
       att.type === 'range'
         ? att.status === 'attached'
-          ? [att.range]
+          ? att.ranges
           : []
         : att.ranges;
     if (att.type === 'change' && att.groupId) {
-      const list = groupThreads.get(att.groupId) ?? [];
-      if (!list.includes(thread.id)) list.push(thread.id);
-      groupThreads.set(att.groupId, list);
+      pushUnique(groupThreads, att.groupId, thread.id);
     }
     let anchoredFirst = false;
     for (const range of ranges) {
@@ -405,12 +380,14 @@ function buildCommentThreadIndex(
         const { owner } = resolved;
         if (!anchoredFirst) {
           if (att.type === 'range') {
-            addBlockThread(owner.topBlockKey, thread.id);
-            if (owner.topBlockId) addBlockThread(owner.topBlockId, thread.id);
+            pushUnique(blockThreads, owner.topBlockKey, thread.id);
+            if (owner.topBlockId) {
+              pushUnique(blockThreads, owner.topBlockId, thread.id);
+            }
           }
           anchoredFirst = true;
         }
-        addThreadBlock(thread.id, owner.topBlockKey);
+        pushUnique(threadBlocks, thread.id, owner.topBlockKey);
         continue;
       }
 
@@ -421,12 +398,12 @@ function buildCommentThreadIndex(
         if (block.end < from || block.at > to) continue;
         if (!anchoredFirst) {
           if (att.type === 'range') {
-            addBlockThread(block.key, thread.id);
-            if (block.id) addBlockThread(block.id, thread.id);
+            pushUnique(blockThreads, block.key, thread.id);
+            if (block.id) pushUnique(blockThreads, block.id, thread.id);
           }
           anchoredFirst = true;
         }
-        addThreadBlock(thread.id, block.key);
+        pushUnique(threadBlocks, thread.id, block.key);
       }
     }
   }
@@ -490,7 +467,7 @@ export function useCommentThreadIndex(
       const u5 = editor.subscribe((receipt) => {
         if (receipt.before.doc !== receipt.after.doc) onStoreChange();
       });
-      const u6 = subscribeMountListeners(editor, onStoreChange);
+      const u6 = mountsIn(editor).changed.subscribe(onStoreChange);
       return () => {
         u1();
         u2();
@@ -549,8 +526,28 @@ export function useCommentThread(id: string | null): CommentThread | undefined {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
+const readOpenThreadIds = (editor: Editor): readonly string[] =>
+  commentsGetThreads(editor)
+    .filter((t) => t.resolution === null)
+    .map((t) => t.id);
+
+const subscribeOpenThreadIds = (editor: Editor, listener: () => void) => {
+  const u1 = commentsSubscribeThreads(editor, listener);
+  const u2 = commentsSubscribeSnapshot(editor, listener);
+  return () => {
+    u1();
+    u2();
+  };
+};
+
 /** Subscribes to IDs of all unresolved (open) comment threads in the editor. */
-export function useOpenCommentThreadIds(): readonly string[] {
+export const useOpenCommentThreadIds = (): readonly string[] =>
+  useCommentIds(readOpenThreadIds, subscribeOpenThreadIds);
+
+function useCommentIds(
+  read: (editor: Editor) => readonly string[],
+  hear: (editor: Editor, listener: () => void) => () => void
+): readonly string[] {
   const editor = useOptionalEditor();
   const enabled = Boolean(editor && hasPlugin(editor, CoreCommentsPlugin));
   const cacheRef = useRef<readonly string[]>(EMPTY_STRING_IDS);
@@ -558,53 +555,27 @@ export function useOpenCommentThreadIds(): readonly string[] {
   const subscribe = useCallback(
     (onStoreChange: () => void) => {
       if (!editor || !enabled) return emptySubscribe(onStoreChange);
-      const u1 = commentsSubscribeThreads(editor, onStoreChange);
-      const u2 = commentsSubscribeSnapshot(editor, onStoreChange);
-      return () => {
-        u1();
-        u2();
-      };
+      return hear(editor, onStoreChange);
     },
-    [editor, enabled]
+    [editor, enabled, hear]
   );
 
   const getSnapshot = useCallback((): readonly string[] => {
     if (!editor || !enabled) return EMPTY_STRING_IDS;
-    const next = commentsGetThreads(editor)
-      .filter((t) => t.resolution === null)
-      .map((t) => t.id);
+    const next = read(editor);
     if (sameReadonlyArray(cacheRef.current, next)) return cacheRef.current;
     cacheRef.current = next;
     return next;
-  }, [editor, enabled]);
+  }, [editor, enabled, read]);
 
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
-
 /** Subscribes to the currently active comment thread IDs. */
-export function useActiveCommentIds(): readonly string[] {
-  const editor = useOptionalEditor();
-  const enabled = Boolean(editor && hasPlugin(editor, CoreCommentsPlugin));
-  const cacheRef = useRef<readonly string[]>(EMPTY_STRING_IDS);
-
-  const subscribe = useCallback(
-    (onStoreChange: () => void) => {
-      if (!editor || !enabled) return emptySubscribe(onStoreChange);
-      return commentsSubscribeActive(editor, onStoreChange);
-    },
-    [editor, enabled]
-  );
-
-  const getSnapshot = useCallback((): readonly string[] => {
-    if (!editor || !enabled) return EMPTY_STRING_IDS;
-    const next = commentsActiveIds(editor);
-    if (sameReadonlyArray(cacheRef.current, next)) return cacheRef.current;
-    cacheRef.current = next;
-    return next;
-  }, [editor, enabled]);
-
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-}
+export const useActiveCommentIds = (): readonly string[] =>
+  useCommentIds(commentsActiveIds, commentsSubscribeActive);
+/** Subscribes to the comment thread IDs under the pointer, in the text or on a card. */
+export const useHoveredCommentIds = (): readonly string[] =>
+  useCommentIds(commentsHoveredIds, commentsSubscribeHovered);
 
 /** Subscribes to the current pending comment draft, or `null` if none. */
 export function usePendingComment(): PendingComment | null {

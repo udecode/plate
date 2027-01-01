@@ -60,7 +60,6 @@ export {
   type NestedContentRootSlotProps,
 } from './roots/nested-roots';
 export * from '../features/basic/react/plugins';
-export * from '../features/code-block/react/highlight';
 export * from '../features/list/react/markers';
 export * from '../features/basic/react/placeholder';
 export {

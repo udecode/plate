@@ -48,7 +48,7 @@ const editor = useCreateEditor({
 });
 ```
 
-`FindPlugin` owns the current query, query options, private per-root match index, navigation, replacement commands, and transient decoration data. `FindKit` supplies the floating Find & Replace bar, shortcuts, click-a-match activation, deferred input, and presentation-scoped `<FindToolbarButton>` bridge (with a fallback corner button when no toolbar opener is mounted). Its configured `decorate.attributes` supplies ordinary and active match styling. Each mounted presentation owns its open bar, draft, and focus, and scrolls a match clear of its bar only when needed. Views of the same editor share committed queries and results; opening one bar does not open another. Open bars follow the committed query when they have no pending draft. Only the focused bar scrolls its view. Detaching a view preserves the shared search. Search state stays outside the document and history.
+`FindPlugin` owns the current query, query options, private per-root match index, navigation, replacement commands, and transient decoration data. `FindKit` supplies the floating Find & Replace bar, shortcuts, click-a-match activation, deferred input, and presentation-scoped `<FindToolbarButton>` bridge (with a fallback corner button when no toolbar opener is mounted). Matches paint on the `find` and `find-active` highlight channels; style them with `::highlight(editor-find)` and `::highlight(editor-find-active)`. Each mounted presentation owns its open bar, draft, and focus, and scrolls a match clear of its bar only when needed. Views of the same editor share committed queries and results; opening one bar does not open another. Open bars follow the committed query when they have no pending draft. Only the focused bar scrolls its view. Detaching a view preserves the shared search. Search state stays outside the document and history.
 
 <ComponentSource name="find" />
 
@@ -142,12 +142,14 @@ store selectors read the plugin's private index. Each `FindMatch` contains a
 range and an opaque ID preserved across unrelated edits and block shifts. A
 commit that leaves every match, the active result, and `error` unchanged
 notifies no store subscriber. Match data is transient and never stored as
-document marks. In browsers with the CSS Custom Highlight API, style non-active
-matches with `::highlight(editor-search)` and the active `<mark>` element with
-`data-find-match` and `data-find-active`. Browsers without the CSS Custom
-Highlight API fall back to `<mark>` elements with `data-find-match` and
-`data-find-active`, while static HTML renders (`renderStaticHtml`) emit `<span>`
-elements with those attributes.
+document marks. Both ordinary and active matches paint with zero DOM wrapper
+elements through the CSS Custom Highlight API (`::highlight(editor-find)` and
+`::highlight(editor-find-active)`), with default styles in `@layer platejs`.
+Browsers without the CSS Custom Highlight API and views in Review Accessibility
+Mode fall back to `<mark data-highlight="find">` and
+`<mark data-highlight="find-active" data-highlight-key="...">` elements, while
+print and static HTML renders (`renderStaticHtml`) omit transient search
+highlights.
 
 ## Custom controls
 

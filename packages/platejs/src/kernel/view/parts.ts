@@ -9,9 +9,19 @@ export {
   partsOf,
   takeMany,
 } from '../engine/view/multi';
+/** What a view and its driver both do. */
+export { attributes } from '../engine/view/dom';
 export { required } from '../engine/view/edit';
 export { ends, placeAt } from '../engine/view/geometry';
+export { wordAt } from '../engine/view/input';
 export { onPaper } from '../engine/view/paper';
 export { blockAt } from '../engine/view/rows';
-export { ancestors } from '../engine/view/viewport';
 export { type Sketch, type SketchSpec, sketch } from '../engine/view/sketch';
+export {
+  ancestors,
+  type Box,
+  listen,
+  meet,
+  stopAll,
+  trail,
+} from '../engine/view/viewport';

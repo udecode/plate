@@ -297,10 +297,7 @@ const [first] = lintFindings(editor);
 if (first) lintFix(editor, first.id);
 ```
 
-In React, extend it with `createEditor` and style its decorations through
-`decorate.attributes`. Overlapping findings flatten into disjoint spans per leaf
-carrying `data-lint-rule` and `data-lint-severity` for the highest-severity
-finding:
+Findings paint on the `lint-info`, `lint-warning`, and `lint-error` highlight channels; style them with `::highlight(editor-lint-info)`, `::highlight(editor-lint-warning)`, and `::highlight(editor-lint-error)`:
 
 ```tsx
 import { createEditor } from 'platejs';

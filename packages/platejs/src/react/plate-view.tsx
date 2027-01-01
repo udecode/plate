@@ -17,7 +17,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 
-import { markupOf } from '#react-markup-source';
+import { drawnOf, markupOf } from '#react-markup-source';
 
 import { drawNode } from '../core/draw';
 import type { Editor } from '../core/editor';
@@ -28,7 +28,6 @@ import {
   slotFacet,
 } from '../core/facets';
 import { dispatchMountedDomEvent } from '../core/mounted';
-import { selectionOf, span } from '../core/read';
 import {
   type DOMSpec,
   type ElementNode,
@@ -36,6 +35,7 @@ import {
   type NodeJSON,
   type NodeKey,
 } from '../core/types';
+import { listen, stopAll } from '../dom/layout';
 import { type Mounted, mountEditor, type MountOptions } from '../dom/mount';
 import type { NodeView } from '../kernel/view/types';
 import {
@@ -46,6 +46,7 @@ import {
   ViewContext,
 } from './context';
 import { createSlots, type Slot } from './slots';
+import { wrapped, wrappersOf } from './wrappers';
 
 /** What a component gets that draws an element. */
 export interface NodeViewProps<E extends NodeJSON = ElementNode> {
@@ -114,34 +115,6 @@ function holeTag(spec: DOMSpec): string | undefined {
   }
   return undefined;
 }
-function matchNodeWrappers(
-  wrappers: readonly NodeWrapperEntry[],
-  editor: Editor,
-  element: ElementNode,
-  nodeKey: NodeKey
-) {
-  const matched: Array<NonNullable<ReturnType<NodeWrapperEntry['wrap']>>> = [];
-  for (const entry of wrappers) {
-    if (entry.targets && !entry.targets.includes(element.type)) continue;
-    const fn = entry.wrap({ editor, element, nodeKey });
-    if (fn) matched.push(fn);
-  }
-  return matched;
-}
-
-function hasNodeWrapper(
-  wrappers: readonly NodeWrapperEntry[],
-  editor: Editor,
-  element: ElementNode,
-  nodeKey: NodeKey
-): boolean {
-  for (const entry of wrappers) {
-    if (entry.targets && !entry.targets.includes(element.type)) continue;
-    if (entry.wrap({ editor, element, nodeKey })) return true;
-  }
-  return false;
-}
-
 function PortalView({
   slot,
   editor,
@@ -164,29 +137,20 @@ function PortalView({
     () => ({ key: nodeKey, content, slices: new Set() }),
     [nodeKey, content]
   );
-  let body: ReactNode = Component ? (
+  const inner = content && contentOf(content);
+  const body = Component ? (
     <Component editor={editor} element={element} nodeKey={nodeKey}>
-      {content && contentOf(content)}
+      {inner}
     </Component>
   ) : (
-    content && contentOf(content)
+    inner
   );
-  if (wrappers.length > 0 && isElementNode(element)) {
-    for (const Wrapper of matchNodeWrappers(
-      wrappers,
-      editor,
-      element,
-      nodeKey
-    )) {
-      body = Wrapper({
-        children: body,
-        editor,
-        element,
-        nodeKey,
-      }) as ReactNode;
-    }
-  }
-  return createPortal(<NodeContext value={scope}>{body}</NodeContext>, host);
+  return createPortal(
+    <NodeContext value={scope}>
+      {wrapped(wrappers, editor, element, nodeKey, body)}
+    </NodeContext>,
+    host
+  );
 }
 const Portal =
   /*#__PURE__*/
@@ -208,106 +172,35 @@ const STYLE: CSSProperties = {
   position: 'relative',
   whiteSpace: 'pre-wrap',
 };
+const DRAGS = ['dragover', 'drop', 'dragleave'] as const;
 const DELEGATED_DRAG_EVENTS: ReadonlySet<string> =
   /*#__PURE__*/
-  new Set(['dragover', 'drop', 'dragleave']);
+  new Set(DRAGS);
+const SEEN_DRAGS = new WeakSet<Event>();
 
-function wrapNativeDragEvent(
-  event: Event,
-  currentTarget: HTMLDivElement
-): ReactDragEvent<HTMLDivElement> {
-  let stopped = false;
-  return {
-    bubbles: event.bubbles,
-    cancelable: event.cancelable,
+/**
+ * A drag the way React tells of one. React does not see that what a component draws is in the host, so the host hears of
+ * all drags itself.
+ */
+function toReact(event: Event, currentTarget: HTMLElement) {
+  let isStopped = false;
+  const own: Record<PropertyKey, unknown> = {
     currentTarget,
-    dataTransfer: (event as DragEvent).dataTransfer,
-    defaultPrevented: event.defaultPrevented,
-    eventPhase: event.eventPhase,
     isDefaultPrevented: () => event.defaultPrevented,
-    isPropagationStopped: () => stopped,
-    isTrusted: event.isTrusted,
-    nativeEvent: event as DragEvent,
+    isPropagationStopped: () => isStopped,
+    nativeEvent: event,
     persist() {},
-    preventDefault() {
-      // native-override: caller drag prop handler invoked preventDefault on a portaled node
-      event.preventDefault();
-    },
     stopPropagation() {
-      stopped = true;
+      isStopped = true;
       event.stopPropagation();
     },
-    target: event.target as EventTarget,
-    timeStamp: event.timeStamp,
-    type: event.type,
-  } as unknown as ReactDragEvent<HTMLDivElement>;
-}
-
-function renderStaticNodes(
-  editor: Editor,
-  components: ReadonlyMap<string, unknown>,
-  wrappers: readonly NodeWrapperEntry[],
-  nodes: readonly NodeJSON[],
-  path: string
-): ReactNode {
-  let seq = 0;
-  const rendered: ReactNode[] = [];
-  for (const node of nodes) {
-    seq += 1;
-    if (!isElementNode(node)) {
-      rendered.push(node.text);
-      continue;
-    }
-    const elemId =
-      typeof node.id === 'string' && node.id.length > 0
-        ? node.id
-        : `${path}.${seq}`;
-    const children = renderStaticNodes(
-      editor,
-      components,
-      wrappers,
-      node.children,
-      elemId
-    );
-    const Component = components.get(node.type) as
-      | ComponentType<NodeViewProps>
-      | undefined;
-    const nodeKey = elemId as NodeKey;
-    const matched =
-      wrappers.length > 0
-        ? matchNodeWrappers(wrappers, editor, node, nodeKey)
-        : [];
-    let body: ReactNode;
-    if (Component) {
-      const scope: NodeScope = {
-        content: null,
-        key: nodeKey,
-        slices: new Set(),
-      };
-      body = (
-        <NodeContext key={elemId} value={scope}>
-          <Component editor={editor} element={node} nodeKey={nodeKey}>
-            {children}
-          </Component>
-        </NodeContext>
-      );
-    } else {
-      const drawn = drawNode(editor, node);
-      const Tag = drawn.tag as 'div';
-      const isVoid = editor.state.schema.nodes[node.type]?.void;
-      body = isVoid ? <Tag key={elemId} /> : <Tag key={elemId}>{children}</Tag>;
-    }
-    for (const Wrapper of matched) {
-      body = Wrapper({
-        children: body,
-        editor,
-        element: node,
-        nodeKey,
-      }) as ReactNode;
-    }
-    rendered.push(body);
-  }
-  return rendered;
+  };
+  return new Proxy(event, {
+    get(_, name) {
+      const value = own[name] ?? Reflect.get(event, name);
+      return typeof value === 'function' ? value.bind(event) : value;
+    },
+  }) as unknown as ReactDragEvent<HTMLDivElement>;
 }
 
 /** The host of a view, with the components that draw into it. */
@@ -316,6 +209,7 @@ function Editable({
   rootKind,
   readOnly,
   placeholder,
+  reviewAccessibilityMode,
   virtual,
   autoFocus,
   onMount,
@@ -337,13 +231,36 @@ function Editable({
   ).__EDITOR_REACT_RENDER_PROFILER__?.record({ kind: 'editable' });
   const host = useRef<HTMLDivElement>(null);
   const mounted = useRef<Mounted | null>(null);
-  const portalHosts = useRef<Set<HTMLElement>>(new Set());
-  const handledDragEvents = useRef<WeakSet<Event>>(new WeakSet());
-  const dragProps = useRef({ onDragLeave, onDragOver, onDrop });
-  useLayoutEffect(() => {
-    dragProps.current = { onDragLeave, onDragOver, onDrop };
-  });
   const [slots] = useState(createSlots);
+  const runDrag = (
+    event: Event,
+    reactEvent?: ReactDragEvent<HTMLDivElement>
+  ) => {
+    const { current } = mounted;
+    if (!current || SEEN_DRAGS.has(event)) return;
+    SEEN_DRAGS.add(event);
+    const name = event.type as (typeof DRAGS)[number];
+    const synthetic = reactEvent ?? toReact(event, current.host);
+    (name === 'drop'
+      ? onDrop
+      : name === 'dragover'
+        ? onDragOver
+        : onDragLeave)?.(synthetic);
+    if (!synthetic.isDefaultPrevented() && !event.defaultPrevented) {
+      dispatchMountedDomEvent(current, name, event);
+    }
+  };
+  const onDrag = (event: ReactDragEvent<HTMLDivElement>) =>
+    runDrag(event.nativeEvent, event);
+  const hearDrag = useEffectEvent((event: Event) => {
+    const { target } = event;
+    if (
+      target instanceof Node &&
+      slots.read().some(({ view }) => view.host.contains(target))
+    ) {
+      runDrag(event);
+    }
+  });
   const compiledPlugins = usePlugins(editor);
   const editorReadOnly = useSyncExternalStore(
     editor.onConfigure,
@@ -353,37 +270,28 @@ function Editable({
   const isReadOnly = Boolean(readOnly || editorReadOnly);
   const components = compiledPlugins.getFacet(componentFacet);
   const wrappers = compiledPlugins.getFacet(nodeWrapperFacet);
-  // Only a wrapper that names no types can want any element.
-  const drawnTypes = useMemo(
-    () =>
-      wrappers.every(({ targets }) => targets)
-        ? new Set([
-            ...components.keys(),
-            ...wrappers.flatMap(({ targets = [] }) => targets),
-          ])
-        : undefined,
-    [components, wrappers]
-  );
   // React leaves the content alone as long as it gets the same object.
   const [html] = useState(() => ({ __html: markupOf(editor, root) }));
-  const options = useMemo<MountOptions>(
-    () => ({
+  const options = useMemo<MountOptions>(() => {
+    const isDrawn = (node: NodeJSON | null | undefined, key: NodeKey) =>
+      components.has(`${node?.type}`) ||
+      wrappersOf(wrappers, editor, node, key).length > 0;
+    return {
       root,
       rootKind,
       readOnly,
       placeholder,
       scope,
       delegateEvents: DELEGATED_DRAG_EVENTS,
-      drawn: drawnTypes,
+      // Only a wrapper that names no types can want any element.
+      drawn: wrappers.every(({ targets }) => targets)
+        ? new Set([
+            ...components.keys(),
+            ...wrappers.flatMap(({ targets = [] }) => targets),
+          ])
+        : undefined,
       spec(node, key): DOMSpec | null {
-        if (!isElementNode(node)) return null;
-        const hasComp = components.has(node.type);
-        const hasWrap =
-          !hasComp &&
-          wrappers.length > 0 &&
-          typeof key === 'string' &&
-          hasNodeWrapper(wrappers, editor, node, key);
-        if (!hasComp && !hasWrap) return null;
+        if (!isElementNode(node) || !isDrawn(node, key)) return null;
         const { inline, void: isVoid } =
           editor.state.schema.nodes[node.type] ?? {};
         const drawn = drawNode(editor, node);
@@ -398,191 +306,71 @@ function Editable({
       },
       portal(view) {
         const { key } = view;
-        const node =
-          typeof key === 'string' ? editor.doc.node(key)?.value : null;
-        const name = node ? node.type : nameOf(key);
-        const hasComp = components.has(name ?? '');
-        const hasWrap =
-          !hasComp &&
-          wrappers.length > 0 &&
-          typeof key === 'string' &&
-          node !== null &&
-          isElementNode(node) &&
-          hasNodeWrapper(wrappers, editor, node, key);
-        if (!hasComp && !hasWrap) return null;
-        const handle = slots.open(view, node ?? null);
-        portalHosts.current.add(view.host);
-        return {
-          update(next) {
-            handle.update(next);
-          },
-          destroy() {
-            portalHosts.current.delete(view.host);
-            handle.destroy();
-          },
-        };
+        if (typeof key !== 'string') {
+          return components.has(nameOf(key)) ? slots.open(view, null) : null;
+        }
+        const node = editor.doc.node(key)?.value;
+        return node && isDrawn(node, key) ? slots.open(view, node) : null;
       },
-    }),
-    [
-      editor,
-      scope,
-      slots,
-      components,
-      wrappers,
-      drawnTypes,
-      root,
-      rootKind,
-      readOnly,
-      placeholder,
-    ]
-  );
-  useLayoutEffect(() => mounted.current?.update(options), [options]);
-  const portalDragLife = useRef<AbortController | null>(null);
-  const start = useEffectEvent((element: HTMLDivElement) => {
-    const now = mountEditor(element, editor, { ...options, virtual });
-    mounted.current = now;
-    const ac = new AbortController();
-    portalDragLife.current = ac;
-    const isPortalTarget = (target: EventTarget | null) => {
-      if (!(target instanceof Node)) return false;
-      for (const container of portalHosts.current) {
-        if (container.contains(target)) return true;
-      }
-      return false;
     };
-    const onNativeDrag =
-      (
-        name: 'dragover' | 'drop' | 'dragleave',
-        propKey: 'onDragOver' | 'onDrop' | 'onDragLeave'
-      ) =>
-      (event: Event) => {
-        if (
-          handledDragEvents.current.has(event) ||
-          !isPortalTarget(event.target)
-        ) {
-          return;
-        }
-        handledDragEvents.current.add(event);
-        const handler = dragProps.current[propKey];
-        if (handler) {
-          handler(wrapNativeDragEvent(event, element));
-        }
-        if (!event.defaultPrevented && mounted.current) {
-          dispatchMountedDomEvent(mounted.current, name, event);
-        }
-      };
-    element.addEventListener(
-      'dragover',
-      onNativeDrag('dragover', 'onDragOver'),
-      { signal: ac.signal }
-    );
-    element.addEventListener('drop', onNativeDrag('drop', 'onDrop'), {
-      signal: ac.signal,
+  }, [
+    editor,
+    scope,
+    slots,
+    components,
+    wrappers,
+    root,
+    rootKind,
+    readOnly,
+    placeholder,
+  ]);
+  useLayoutEffect(() => mounted.current?.update(options), [options]);
+  const start = useEffectEvent((element: HTMLDivElement) => {
+    const now = mountEditor(element, editor, {
+      ...options,
+      reviewAccessibilityMode,
+      virtual,
     });
-    element.addEventListener(
-      'dragleave',
-      onNativeDrag('dragleave', 'onDragLeave'),
-      { signal: ac.signal }
-    );
+    mounted.current = now;
     onMount?.(now);
     if (autoFocus) now.view.focus();
+    return [
+      () => {
+        mounted.current = null;
+      },
+      () => now.destroy(),
+      ...DRAGS.map((name) => listen(element, name, hearDrag)),
+    ];
   });
-  const end = useEffectEvent(() => {
-    portalDragLife.current?.abort();
-    portalDragLife.current = null;
-    portalHosts.current.clear();
-    mounted.current?.destroy();
-    mounted.current = null;
-    onMount?.(null);
-  });
+  const end = useEffectEvent(() => onMount?.(null));
   const isVirtual = !!virtual;
   useLayoutEffect(() => {
-    if (host.current) start(host.current);
-    const applied = new Set<HTMLElement>();
-    const syncNodeSelectionMode = () => {
-      const sel = selectionOf(editor);
-      if (!applied.size && sel?.kind !== 'node') return;
-      const rootEl = host.current;
-      const next = new Set<HTMLElement>();
-      if (rootEl && sel?.kind === 'node') {
-        for (const key of sel.keys) {
-          const escaped = String(key).replace(/["\\]/g, '\\$&');
-          const el = rootEl.querySelector<HTMLElement>(
-            `[data-editor-node-key="${escaped}"]`
-          );
-          if (el) next.add(el);
-        }
-      }
-      for (const el of applied) {
-        if (!next.has(el)) {
-          el.removeAttribute('data-editor-selection-mode');
-          applied.delete(el);
-        }
-      }
-      for (const el of next) {
-        if (!applied.has(el)) {
-          el.setAttribute('data-editor-selection-mode', 'node');
-          applied.add(el);
-        }
-      }
-    };
-    syncNodeSelectionMode();
-    const unsub = editor.subscribe(syncNodeSelectionMode);
+    const stops = host.current ? start(host.current) : [];
     return () => {
-      unsub();
-      for (const el of applied) {
-        el.removeAttribute('data-editor-selection-mode');
-      }
-      applied.clear();
+      stopAll(stops);
       end();
     };
-  }, [editor, scope, root, rootKind, isVirtual]);
-  const handleReactDrag = (
-    name: 'dragover' | 'drop' | 'dragleave',
-    handler: PlateViewProps['onDrop'],
-    event: ReactDragEvent<HTMLDivElement>
-  ) => {
-    if (handledDragEvents.current.has(event.nativeEvent)) return;
-    handledDragEvents.current.add(event.nativeEvent);
-    handler?.(event);
-    if (
-      !event.isDefaultPrevented() &&
-      !event.nativeEvent.defaultPrevented &&
-      mounted.current
-    ) {
-      dispatchMountedDomEvent(mounted.current, name, event.nativeEvent);
-    }
-  };
+  }, [editor, scope, root, rootKind, isVirtual, reviewAccessibilityMode]);
   const open = useSyncExternalStore(slots.subscribe, slots.read, slots.read);
-  if (
-    typeof document === 'undefined' &&
-    (components.size > 0 || wrappers.length > 0)
-  ) {
-    const all = editor.doc.slice(span(0, editor.doc.size(root), root));
-    return (
-      <div {...props} style={{ ...STYLE, ...style }} suppressHydrationWarning>
-        {renderStaticNodes(
-          editor,
-          components,
-          wrappers,
-          all.value.children,
-          root ?? 'main'
-        )}
-      </div>
-    );
-  }
+  const own = {
+    ...props,
+    style: { ...STYLE, ...style },
+    suppressHydrationWarning: true,
+    // A browser lets Tab into text that can be edited only, and a reader has shortcuts too.
+    tabIndex: props.tabIndex ?? (isReadOnly ? 0 : undefined),
+  };
+  const drawn = drawnOf(editor, root, own);
+  if (drawn) return drawn;
   return (
     <>
       {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- Contenteditable host receives drag and key events managed by mount(). */}
       <div
-        {...props}
+        {...own}
         aria-readonly={isReadOnly ? 'true' : undefined}
         ref={host}
-        onDragLeave={(event) =>
-          handleReactDrag('dragleave', onDragLeave, event)
-        }
-        onDragOver={(event) => handleReactDrag('dragover', onDragOver, event)}
-        onDrop={(event) => handleReactDrag('drop', onDrop, event)}
+        onDragLeave={onDrag}
+        onDragOver={onDrag}
+        onDrop={onDrag}
         onKeyDown={
           onKeyDown
             ? (event) => {
@@ -590,10 +378,8 @@ function Editable({
               }
             : undefined
         }
-        style={{ ...STYLE, ...style }}
         // oxlint-disable-next-line react/no-danger -- `toHTML` escapes the text and leaves out what could run code.
         dangerouslySetInnerHTML={html}
-        suppressHydrationWarning
       />
       {open.map((slot) => {
         const { key, host: into } = slot.view;

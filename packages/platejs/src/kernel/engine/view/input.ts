@@ -5,12 +5,19 @@ import { cursor, finish, put } from './dom';
 import { block, DEL, ordered, point, sameBlock, span } from './edit';
 import { selection, writeSelection } from './geometry';
 import type { View } from './index';
-import type { Line } from './rows';
+import type { Line, Row } from './rows';
 
 /** The key that a command handled. Its release can reach another view, because an undo can move focus. */
 let handledKey = '';
 let serial = 0;
 const wordsIn = new Intl.Segmenter(undefined, { granularity: 'word' });
+/** The word of a text that an offset is in, or the nearest one on a side of it. */
+export function wordAt(text: string, offset: number, isBefore: boolean) {
+  const words = [...wordsIn.segment(text)].filter((s) => s.isWordLike);
+  return isBefore
+    ? words.findLast((s) => s.index < offset)
+    : words.find((s) => s.index + s.segment.length > offset);
+}
 export function claim(event: Event) {
   // native-override: A model command already consumed this gesture.
   if (!event.defaultPrevented) event.preventDefault();
@@ -59,6 +66,8 @@ export class Input {
   #restores: Array<() => void> = [];
   /** Names the undo step that the next edit joins. */
   #history = '';
+  /** The block that an input method writes in, or wrote in last. */
+  row: Row | undefined;
   #reading = false;
   #suppress = false;
   /** The browser announced an edit, so the next page change is its own. */
@@ -101,7 +110,10 @@ export class Input {
         }
       }
       this.composing = true;
-      view.notify();
+      this.row = view.range
+        ? view.renderer.lineAt(view.range.focus)?.row
+        : undefined;
+      view.refresh([]);
     });
     view.on('compositionend', (e) => {
       this.#finalText = e.data || this.#finalText;
@@ -447,10 +459,7 @@ export class Input {
     const near =
       line.text[right ? offset : offset - 1] ?? line.text[offset] ?? '';
     const forward = right !== /[\u0590-\u08FF]/.test(near);
-    const words = [...wordsIn.segment(line.text)].filter((s) => s.isWordLike);
-    const word = forward
-      ? words.find((s) => s.index + s.segment.length > offset)
-      : words.findLast((s) => s.index < offset);
+    const word = wordAt(line.text, offset, !forward);
     if (!word) return null;
     return point(
       line.start + word.index + (forward ? word.segment.length : 0),

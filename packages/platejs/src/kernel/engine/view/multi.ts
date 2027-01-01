@@ -9,11 +9,11 @@ import type {
   Span,
   Transaction,
 } from '../../model';
-import { isTextblock, textblockAt, widthOf } from '../../model/slice';
+import { firstNot } from '../../model/search';
+import { isTextblock, sliceOf, textblockAt, widthOf } from '../../model/slice';
 import type { InputIntent, MountedView } from '../../view/types';
-import { closed, DEL, fresh, required } from './edit';
+import { DEL, fresh, required } from './edit';
 import type { View } from './index';
-import { firstNot } from './rows';
 
 /** The type of clipboard data that holds what each range copied, as the data that it would have on its own. */
 export const PARTS = 'application/x-platejs-ranges';
@@ -225,7 +225,7 @@ function share(state: EditorState, { value }: Slice, count: number) {
       ({ type }) => type !== undefined && isTextblock(state, type)
     );
   return isShared
-    ? children.map((block) => closed(block.children ?? []))
+    ? children.map((block) => sliceOf(block.children ?? []))
     : null;
 }
 
@@ -309,7 +309,7 @@ function joinOf(
     const { id: _, ...node } = block.node;
     return [{ ...node, children: value.children }];
   });
-  return closed(children);
+  return sliceOf(children);
 }
 
 type Data = ReadonlyMap<string, string>;

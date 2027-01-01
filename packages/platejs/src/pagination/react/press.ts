@@ -3,7 +3,7 @@
 import { type Point, point, rangeOf, type Span } from '../../core';
 import type { MountedHost } from '../../core/mounted';
 import { textblockAt } from '../../core/read';
-import { ends, placeAt, required } from '../../dom/layout';
+import { ends, placeAt, required, wordAt } from '../../dom/layout';
 import { letterAt, lettersOf } from './measure';
 import type { Paged } from './paged';
 import { off, type Places } from './places';
@@ -18,11 +18,6 @@ type Area = NonNullable<ReturnType<Places['textAt']>>;
 /** Whether text is drawn below the place of its line boxes. */
 const isMoved = (node: Node) =>
   !!node.parentElement?.closest('[data-page-run],[data-note-at]');
-const words =
-  /*#__PURE__*/
-  new Intl.Segmenter(undefined, {
-    granularity: 'word',
-  });
 const range = (anchor: Point, focus = anchor): Span => ({ anchor, focus });
 const holds = (b: Box, x: number, y: number) =>
   !off(x, b.left, b.right) && !off(y, b.top, b.bottom);
@@ -272,10 +267,7 @@ export class Press {
         ? null
         : range(point(start, root), point(start + text.length, root, -1));
     }
-    const all = [...words.segment(text)].filter((s) => s.isWordLike);
-    const word = isBehind
-      ? all.findLast((s) => start + s.index < at.pos)
-      : all.find((s) => start + s.index + s.segment.length > at.pos);
+    const word = wordAt(text, at.pos - start, isBehind);
     return word
       ? range(
           point(start + word.index, root),

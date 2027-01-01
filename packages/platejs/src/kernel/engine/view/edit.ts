@@ -4,14 +4,22 @@ import type {
   NodeJSON,
   NodeKey,
   Point,
-  Selection,
   Slice,
   Span,
   Transaction,
 } from '../../model';
-import { elementAt, isTextblock, widthOf, withoutIds } from '../../model/slice';
+import {
+  elementAt,
+  isTextblock,
+  point,
+  rangeOf,
+  sliceOf,
+  widthOf,
+  withoutIds,
+} from '../../model/slice';
 import type { InputIntent } from '../../view/types';
 
+export { point };
 export const DEL = {
   kind: 'delete',
   backward: false,
@@ -19,9 +27,6 @@ export const DEL = {
 export function required<T>(value: T | null | undefined): T {
   if (value == null) throw new RangeError('Missing view boundary');
   return value;
-}
-export function point(pos: number, root?: string, assoc: -1 | 1 = 1): Point {
-  return root === undefined ? { pos, assoc } : { pos, root, assoc };
 }
 export function span(anchor: Point, focus = anchor): Span {
   return { anchor, focus };
@@ -32,22 +37,11 @@ export function ordered({ anchor, focus }: Span): Span {
 export function isSame(a: Span | null | undefined, b: Span) {
   return a?.anchor.pos === b.anchor.pos && a.focus.pos === b.focus.pos;
 }
-export function primary(sel: Selection | null) {
-  return sel?.kind === 'text'
-    ? sel.range
-    : sel?.kind === 'multi-range'
-      ? sel.ranges[sel.primary]
-      : null;
-}
 export function select(tx: Transaction, range: Span) {
   tx.step({ kind: 'selection', value: { kind: 'text', range } });
 }
-/** Content that is whole at both ends. */
-export function closed(children: readonly NodeJSON[]): Slice {
-  return { value: { children }, openStart: 0, openEnd: 0 };
-}
 function inline(text: string, marks: EditorState['storedMarks'] = {}): Slice {
-  return closed(text ? [{ ...marks, text }] : []);
+  return sliceOf(text ? [{ ...marks, text }] : []);
 }
 /** The marks that text gets in place of a range: those of the text it replaces, or else of the text before it. */
 function marksFor({ state }: Transaction, range: Span) {
@@ -194,7 +188,7 @@ function joinAt(tx: Transaction, at: Point, isBackward: boolean) {
 }
 /** What the view does with input that the host leaves to it. */
 export function apply(tx: Transaction, intent: InputIntent) {
-  const range = primary(tx.state.selection);
+  const range = rangeOf(tx.state.selection);
   if (!range) return;
   const { anchor, focus } = ordered(range);
   if (intent.kind === 'paste') insertAt(tx, range, intent.slice);

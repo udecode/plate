@@ -8,6 +8,8 @@ import {
   XIcon,
 } from 'lucide-react';
 import {
+  type AnnotationEntry,
+  contributionFacet,
   ends,
   getPluginStore,
   hasPlugin,
@@ -16,8 +18,16 @@ import {
   select,
   selectionOf,
   type Span,
+  textOf,
+  type ViewScope,
 } from 'platejs';
-import { AuthoredPlugin, authoredView } from 'platejs/authored';
+import {
+  AuthoredPlugin,
+  authoredChanges,
+  authoredRanges,
+  authoredSetView,
+  authoredView,
+} from 'platejs/authored';
 import type { CommentThread } from 'platejs/comments';
 import {
   commentsAttachment,
@@ -27,6 +37,7 @@ import {
   commentsSetActive,
   commentsSubscribeAttachments,
   commentsSubscribeThreads,
+  getCommentBodyText,
 } from 'platejs/comments';
 import {
   CommentsPlugin,
@@ -36,8 +47,14 @@ import {
 import {
   focusEditor,
   getEditableElement,
+  isReviewAccessibilityMode,
+  listAnnotations,
+  type Mounted,
+  mountedOf,
+  mountsOf,
   resolveDOMNode,
   scrollEditorIntoView,
+  setReviewAccessibilityMode,
 } from 'platejs/dom';
 import {
   type Editor,
@@ -71,7 +88,27 @@ import {
 } from '@/registry/lib/sync-status';
 
 const PAGE_SIZE = 20;
-type CommentFilter = 'all' | 'mine' | 'open' | 'resolved';
+const ANNOTATION_LIST_CHANNELS = [
+  'comment',
+  'comment-2',
+  'comment-hover',
+  'comment-active',
+  'review',
+  'lint-info',
+  'lint-warning',
+  'lint-error',
+] as const;
+
+type CommentFilter = 'all' | 'annotations' | 'mine' | 'open' | 'resolved';
+type AnnotationListItem = Readonly<{
+  channel: string;
+  detail: string;
+  key: string;
+  kind: 'comment' | 'diagnostic' | 'suggestion';
+  label: string;
+  range: Span;
+  text: string;
+}>;
 type CommentTarget =
   | Readonly<{
       blockKey: NodeKey;
@@ -266,6 +303,56 @@ function AllCommentsButtonImpl({
     },
     [editor]
   );
+  const navigateAnnotation = React.useCallback(
+    (item: AnnotationListItem) => {
+      setMessage(null);
+      setOpen(false);
+      requestAnimationFrame(() => {
+        if (!editor.readOnly) {
+          editor.update((tx) => {
+            select(tx, item.range);
+          });
+        }
+        if (item.kind === 'comment') {
+          commentsSetActive(editor, [item.key]);
+          if (hasPlugin(editor, AuthoredPlugin)) {
+            authoredSetView(editor, { activeId: null });
+          }
+        } else if (item.kind === 'suggestion') {
+          commentsSetActive(editor, []);
+          if (hasPlugin(editor, AuthoredPlugin)) {
+            authoredSetView(editor, { activeId: item.key });
+          }
+        } else {
+          commentsSetActive(editor, []);
+          if (hasPlugin(editor, AuthoredPlugin)) {
+            authoredSetView(editor, { activeId: null });
+          }
+        }
+        const { root } = ends(item.range);
+        setRevealing({
+          range: item.range,
+          root: root && root !== 'main' ? root : undefined,
+        });
+      });
+    },
+    [editor]
+  );
+  const [returningFocus, setReturningFocus] = React.useState(false);
+  React.useEffect(() => {
+    if (!returningFocus || open) return undefined;
+    focusEditor(editor);
+    const timer = globalThis.setTimeout(() => {
+      focusEditor(editor);
+      setReturningFocus(false);
+    }, 0);
+    return () => globalThis.clearTimeout(timer);
+  }, [editor, open, returningFocus]);
+  const handleEscapeClose = React.useCallback(() => {
+    setMessage(null);
+    setReturningFocus(true);
+    setOpen(false);
+  }, []);
   const changeOpen = (nextOpen: boolean) => {
     if (!nextOpen && blocked) return;
     setMessage(null);
@@ -296,7 +383,9 @@ function AllCommentsButtonImpl({
               editor={editor}
               message={message}
               onBlockedChange={setBlocked}
+              onEscapeClose={handleEscapeClose}
               onNavigate={navigate}
+              onNavigateAnnotation={navigateAnnotation}
             />
           </Plate>
         )}
@@ -313,6 +402,27 @@ function AllCommentsButtonImpl({
   );
 }
 
+const revealRangeInMount = (
+  editor: Editor,
+  mounted: Mounted | null,
+  range: Span
+): void => {
+  let revealed = false;
+  for (const { id, value } of editor.plugins.getFacet(contributionFacet)) {
+    if (id === 'dom.revealTarget' && typeof value === 'function') {
+      const changed = (
+        value as (
+          targetEditor: Editor,
+          targetRange: Span,
+          targetView?: ViewScope
+        ) => unknown
+      )(editor, range, mounted?.scope);
+      if (changed) revealed = true;
+    }
+  }
+  if (revealed) mounted?.view.decorate();
+};
+
 function RevealSelection({
   onRevealed,
   range,
@@ -326,7 +436,12 @@ function RevealSelection({
 
   React.useEffect(() => {
     const focusAndSelect = () => {
-      if (root) {
+      const targetMount = mountedOf(editor, root ? { root } : undefined);
+      revealRangeInMount(editor, targetMount, range);
+
+      if (targetMount) {
+        targetMount.view.focus();
+      } else if (root) {
         const editable = getEditableElement(editor);
         const selector = `[data-editor-root="${CSS.escape(root)}"]`;
         const rootEl =
@@ -345,7 +460,8 @@ function RevealSelection({
           select(tx, range);
         });
       }
-      void scrollEditorIntoView(editor, range.anchor);
+      if (targetMount) void targetMount.view.reveal(range.anchor);
+      else void scrollEditorIntoView(editor, range.anchor);
     };
 
     focusAndSelect();
@@ -360,26 +476,207 @@ function RevealSelection({
   return null;
 }
 
+const describeAnnotationListItem = (
+  editor: Editor,
+  entry: AnnotationEntry,
+  getUserName: (id: string) => string
+): AnnotationListItem => {
+  if (entry.channel.startsWith('comment')) {
+    const thread = commentsGetThread(editor, entry.key);
+    const author = thread ? getUserName(thread.userId) : '';
+    const first = thread?.messages[0];
+    const body = first ? getCommentBodyText(first.body).trim() : '';
+    return {
+      channel: entry.channel,
+      detail: body || entry.text,
+      key: entry.key,
+      kind: 'comment',
+      label: author ? `Comment by ${author}` : 'Comment',
+      range: entry.range,
+      text: entry.text,
+    };
+  }
+  if (entry.channel === 'review') {
+    return {
+      channel: entry.channel,
+      detail: entry.text,
+      key: entry.key,
+      kind: 'suggestion',
+      label: 'Suggestion',
+      range: entry.range,
+      text: entry.text,
+    };
+  }
+  const label =
+    entry.channel === 'lint-error'
+      ? 'Lint error'
+      : entry.channel === 'lint-warning'
+        ? 'Lint warning'
+        : 'Lint note';
+  return {
+    channel: entry.channel,
+    detail: entry.text,
+    key: entry.key,
+    kind: 'diagnostic',
+    label,
+    range: entry.range,
+    text: entry.text,
+  };
+};
+
+const readAnnotationsInOrder = (
+  editor: Editor,
+  getUserName: (id: string) => string
+): readonly AnnotationListItem[] => {
+  const items: AnnotationListItem[] = [];
+  const seen = new Set<string>();
+  const seenSuggestions = new Set<string>();
+  const mountsByRoot = new Map<string, Mounted>();
+
+  for (const mounted of mountsOf(editor)) {
+    const rootKey = mounted.root ?? 'main';
+    if (!mountsByRoot.has(rootKey)) {
+      mountsByRoot.set(rootKey, mounted);
+    }
+  }
+
+  for (const [rootKey, mounted] of mountsByRoot) {
+    for (const entry of listAnnotations(mounted, ANNOTATION_LIST_CHANNELS)) {
+      const id = `${rootKey}:${entry.source}:${entry.key}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      if (entry.channel === 'review') {
+        seenSuggestions.add(`${rootKey}:${entry.key}`);
+      }
+      items.push(describeAnnotationListItem(editor, entry, getUserName));
+    }
+  }
+
+  if (hasPlugin(editor, AuthoredPlugin)) {
+    for (const change of authoredChanges(editor)) {
+      if (change.state !== 'pending') continue;
+      const ranges = authoredRanges(editor, change.id);
+      const earliestByRoot = new Map<string, Span>();
+      for (const range of ranges) {
+        const rootKey = ends(range).root ?? 'main';
+        const prev = earliestByRoot.get(rootKey);
+        if (!prev || ends(range).from < ends(prev).from) {
+          earliestByRoot.set(rootKey, range);
+        }
+      }
+      for (const [rootKey, range] of earliestByRoot) {
+        const suggestionKey = `${rootKey}:${change.id}`;
+        if (seenSuggestions.has(suggestionKey)) continue;
+        seenSuggestions.add(suggestionKey);
+        const author = getUserName(change.author);
+        const excerpt = textOf(editor, range).trim();
+        items.push({
+          channel: 'review',
+          detail: excerpt,
+          key: change.id,
+          kind: 'suggestion',
+          label: author ? `Suggestion by ${author}` : 'Suggestion',
+          range,
+          text: excerpt,
+        });
+      }
+    }
+  }
+
+  items.sort((a, b) => {
+    const ae = ends(a.range);
+    const be = ends(b.range);
+    const ar = ae.root ?? '';
+    const br = be.root ?? '';
+    return ar.localeCompare(br) || ae.from - be.from || ae.to - be.to;
+  });
+
+  return items;
+};
+
+const subscribeAnnotationChanges = (
+  editor: Editor,
+  bump: () => void
+): (() => void) => {
+  const viewStops = new Map<Mounted, () => void>();
+  const syncViews = () => {
+    const live = mountsOf(editor);
+    for (const [m, stop] of viewStops) {
+      if (!live.has(m)) {
+        stop();
+        viewStops.delete(m);
+      }
+    }
+    for (const m of live) {
+      if (!viewStops.has(m)) {
+        viewStops.set(m, m.view.subscribe(bump));
+      }
+    }
+  };
+  const onUpdate = () => {
+    syncViews();
+    bump();
+  };
+  const stops: Array<() => void> = [
+    editor.subscribe(onUpdate),
+    editor.onConfigure(onUpdate),
+    commentsSubscribeAttachments(editor, bump),
+    commentsSubscribeThreads(editor, bump),
+  ];
+  if (hasPlugin(editor, AuthoredPlugin)) {
+    stops.push(getPluginStore(editor, AuthoredPlugin.key).subscribe(bump));
+  }
+  syncViews();
+  return () => {
+    for (const stop of stops) stop();
+    for (const stop of viewStops.values()) stop();
+    viewStops.clear();
+  };
+};
+
 function AllCommentsDialog({
   editor,
   message,
   onBlockedChange,
+  onEscapeClose,
   onNavigate,
+  onNavigateAnnotation,
 }: {
   editor: Editor;
   message: string | null;
   onBlockedChange: (blocked: boolean) => void;
+  onEscapeClose: () => void;
   onNavigate: (id: string) => void;
+  onNavigateAnnotation: (item: AnnotationListItem) => void;
 }) {
   const userDirectory = useUserDirectory();
   const [filter, setFilter] = React.useState<CommentFilter>('all');
   const [query, setQuery] = React.useState('');
   const [page, setPage] = React.useState(0);
+  const reviewA11yLabelId = React.useId();
+  const [reviewA11yMode, setReviewA11yMode] = React.useState(() =>
+    [...mountsOf(editor)].some((m) => isReviewAccessibilityMode(m))
+  );
+  const [annotationVersion, setAnnotationVersion] = React.useState(0);
   const blockedIdsRef = React.useRef<ReadonlySet<string>>(new Set());
   const [blockedIds, setBlockedIds] = React.useState<ReadonlySet<string>>(
     () => new Set()
   );
   const threadsRef = React.useRef<readonly CommentThread[]>([]);
+  React.useEffect(
+    () =>
+      subscribeAnnotationChanges(editor, () =>
+        setAnnotationVersion((v) => v + 1)
+      ),
+    [editor]
+  );
+  const toggleReviewA11yMode = () => {
+    const next = !reviewA11yMode;
+    for (const mounted of mountsOf(editor)) {
+      setReviewAccessibilityMode(mounted, next);
+    }
+    setReviewA11yMode(next);
+  };
   const readThreads = React.useCallback(() => {
     const next: CommentThread[] = [];
     const { threadIds } = commentsGetSnapshot(editor);
@@ -407,9 +704,23 @@ function AllCommentsDialog({
     readThreads
   );
   const normalizedQuery = query.trim().toLowerCase();
+  const annotations = React.useMemo(() => {
+    void annotationVersion;
+    const getUserName = (userId: string) =>
+      userDirectory.getUser(userId)?.name ?? userId;
+    const all = readAnnotationsInOrder(editor, getUserName);
+    if (normalizedQuery.length === 0) return all;
+    return all.filter(
+      (item) =>
+        item.label.toLowerCase().includes(normalizedQuery) ||
+        item.detail.toLowerCase().includes(normalizedQuery) ||
+        item.text.toLowerCase().includes(normalizedQuery)
+    );
+  }, [annotationVersion, editor, normalizedQuery, userDirectory]);
   const { counts, eligibleIds } = React.useMemo(() => {
     const nextCounts: Record<CommentFilter, number> = {
       all: 0,
+      annotations: annotations.length,
       mine: 0,
       open: 0,
       resolved: 0,
@@ -435,15 +746,31 @@ function AllCommentsDialog({
       if (filter === 'open' && !isOpen) continue;
       if (filter === 'resolved' && isOpen) continue;
       if (filter === 'mine' && !isMine) continue;
+      if (filter === 'annotations') continue;
 
       nextEligible.push(thread.id);
     }
 
     return { counts: nextCounts, eligibleIds: nextEligible };
-  }, [editor.userId, filter, normalizedQuery, threads, userDirectory]);
-  const pageCount = Math.max(1, Math.ceil(eligibleIds.length / PAGE_SIZE));
+  }, [
+    annotations.length,
+    editor.userId,
+    filter,
+    normalizedQuery,
+    threads,
+    userDirectory,
+  ]);
+  const isAnnotationsView = filter === 'annotations';
+  const totalItems = isAnnotationsView
+    ? annotations.length
+    : eligibleIds.length;
+  const pageCount = Math.max(1, Math.ceil(totalItems / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount - 1);
   const pageIds = eligibleIds.slice(
+    currentPage * PAGE_SIZE,
+    (currentPage + 1) * PAGE_SIZE
+  );
+  const pageAnnotations = annotations.slice(
     currentPage * PAGE_SIZE,
     (currentPage + 1) * PAGE_SIZE
   );
@@ -469,36 +796,45 @@ function AllCommentsDialog({
   };
   const empty =
     normalizedQuery.length > 0
-      ? 'No matching comments'
-      : filter === 'open'
-        ? 'No open comments'
-        : filter === 'resolved'
-          ? 'No resolved comments'
-          : filter === 'mine'
-            ? 'No comments from you yet'
-            : 'No comments yet';
+      ? isAnnotationsView
+        ? 'No matching annotations'
+        : 'No matching comments'
+      : isAnnotationsView
+        ? 'No annotations in this document'
+        : filter === 'open'
+          ? 'No open comments'
+          : filter === 'resolved'
+            ? 'No resolved comments'
+            : filter === 'mine'
+              ? 'No comments from you yet'
+              : 'No comments yet';
 
   return (
     <DialogContent
       className="max-h-[min(760px,calc(100dvh-2rem))] gap-0 overflow-hidden p-0 sm:max-w-xl"
       data-all-comments=""
       onKeyDown={(event) => {
-        if (event.key !== 'Escape' || !blocked) return;
-        event.preventDefault();
-        if (event.target instanceof Element) {
-          const cancelButton = event.target
-            .closest('[data-slot="comment-composer"]')
-            ?.querySelector<HTMLButtonElement>(
-              'button[aria-label="Cancel comment"], button[aria-label="Cancel edit"]'
-            );
-          cancelButton?.click();
+        if (event.key !== 'Escape') return;
+        if (blocked) {
+          event.preventDefault();
+          if (event.target instanceof Element) {
+            const cancelButton = event.target
+              .closest('[data-slot="comment-composer"]')
+              ?.querySelector<HTMLButtonElement>(
+                'button[aria-label="Cancel comment"], button[aria-label="Cancel edit"]'
+              );
+            cancelButton?.click();
+          }
+          return;
         }
+        event.preventDefault();
+        onEscapeClose();
       }}
     >
       <DialogHeader className="border-b p-5 pe-12">
         <DialogTitle>All comments</DialogTitle>
         <DialogDescription>
-          Search and manage conversations in this document.
+          Search and manage conversations and annotations in this document.
         </DialogDescription>
       </DialogHeader>
 
@@ -534,39 +870,67 @@ function AllCommentsDialog({
             </button>
           )}
         </div>
-        <div className="flex flex-wrap gap-1" role="group">
-          {(['all', 'open', 'resolved', 'mine'] as const).map((value) => (
-            <Button
-              aria-pressed={filter === value}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap gap-1" role="group">
+            {(['all', 'open', 'resolved', 'mine', 'annotations'] as const).map(
+              (value) => (
+                <Button
+                  aria-pressed={filter === value}
+                  className={cn(
+                    'capitalize',
+                    filter === value
+                      ? 'text-foreground'
+                      : 'text-muted-foreground hover:text-foreground'
+                  )}
+                  disabled={blocked}
+                  key={value}
+                  onClick={() => {
+                    setFilter(value);
+                    setPage(0);
+                  }}
+                  size="sm"
+                  variant={filter === value ? 'secondary' : 'ghost'}
+                >
+                  {value}
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      'ms-1 text-xs tabular-nums',
+                      filter === value
+                        ? 'text-foreground/70 dark:text-muted-foreground'
+                        : 'text-muted-foreground'
+                    )}
+                  >
+                    {counts[value]}
+                  </span>
+                </Button>
+              )
+            )}
+          </div>
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <span id={reviewA11yLabelId}>Review accessibility mode</span>
+            <button
+              aria-checked={reviewA11yMode}
+              aria-labelledby={reviewA11yLabelId}
               className={cn(
-                'capitalize',
-                filter === value
-                  ? 'text-foreground'
-                  : 'text-muted-foreground hover:text-foreground'
+                'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-transparent transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+                reviewA11yMode ? 'bg-primary' : 'bg-input'
               )}
+              data-review-accessibility-switch=""
               disabled={blocked}
-              key={value}
-              onClick={() => {
-                setFilter(value);
-                setPage(0);
-              }}
-              size="sm"
-              variant={filter === value ? 'secondary' : 'ghost'}
+              onClick={toggleReviewA11yMode}
+              role="switch"
+              type="button"
             >
-              {value}
               <span
                 aria-hidden="true"
                 className={cn(
-                  'ms-1 text-xs tabular-nums',
-                  filter === value
-                    ? 'text-foreground/70 dark:text-muted-foreground'
-                    : 'text-muted-foreground'
+                  'pointer-events-none block size-4 rounded-full bg-background shadow-xs transition-transform',
+                  reviewA11yMode ? 'translate-x-4' : 'translate-x-0.5'
                 )}
-              >
-                {counts[value]}
-              </span>
-            </Button>
-          ))}
+              />
+            </button>
+          </div>
         </div>
       </div>
 
@@ -580,7 +944,45 @@ function AllCommentsDialog({
       )}
 
       <div className="flex min-h-32 flex-col gap-4 overflow-y-auto p-5">
-        {displayedIds.length === 0 ? (
+        {isAnnotationsView ? (
+          pageAnnotations.length === 0 ? (
+            <p className="py-10 text-center text-sm text-muted-foreground">
+              {empty}
+            </p>
+          ) : (
+            <ul
+              aria-label="Document annotations"
+              className="flex flex-col gap-2"
+              data-annotations-list=""
+            >
+              {pageAnnotations.map((item) => (
+                <li
+                  key={`${ends(item.range).root ?? 'main'}:${item.channel}:${item.key}`}
+                >
+                  <button
+                    className="flex w-full flex-col gap-1 rounded-lg border p-3 text-start transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                    data-annotation-channel={item.channel}
+                    data-annotation-item={item.key}
+                    onClick={() => onNavigateAnnotation(item)}
+                    type="button"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                      <span className="font-medium text-foreground">
+                        {item.label}
+                      </span>
+                      <span className="capitalize">{item.kind}</span>
+                    </div>
+                    {item.detail && (
+                      <p className="line-clamp-2 text-sm text-muted-foreground">
+                        {item.detail}
+                      </p>
+                    )}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )
+        ) : displayedIds.length === 0 ? (
           <p className="py-10 text-center text-sm text-muted-foreground">
             {empty}
           </p>
@@ -600,8 +1002,10 @@ function AllCommentsDialog({
 
       <div className="flex items-center justify-between border-t px-5 py-3">
         <span className="text-xs text-muted-foreground">
-          {eligibleIds.length === 0
-            ? '0 comments'
+          {totalItems === 0
+            ? isAnnotationsView
+              ? '0 annotations'
+              : '0 comments'
             : `Page ${currentPage + 1} of ${pageCount}`}
         </span>
         <div className="flex gap-2">

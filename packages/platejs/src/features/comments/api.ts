@@ -21,7 +21,7 @@ import type {
   CreateCommentThreadInput,
 } from './types';
 
-/** Returns the currently active (focused or hovered) comment thread IDs on `editor`. */
+/** Returns the currently active comment thread IDs on `editor`. */
 export const commentsActiveIds = (editor: Editor): readonly string[] =>
   getCommentsEditorRuntime(editor).activeIds();
 
@@ -95,6 +95,10 @@ export const commentsGetThread = (
 export const commentsGetThreads = (editor: Editor): readonly CommentThread[] =>
   getCommentsEditorRuntime(editor).getThreads();
 
+/** Returns the comment thread IDs that `commentsSetHovered` set on `editor`. */
+export const commentsHoveredIds = (editor: Editor): readonly string[] =>
+  getCommentsEditorRuntime(editor).hoveredIds();
+
 /** Returns comment thread IDs anchored at `location` on `editor`. */
 export const commentsIdsAt = (
   editor: Editor,
@@ -155,6 +159,17 @@ export const commentsSetActive = (
   getCommentsEditorRuntime(editor).setActive(ids);
 };
 
+/**
+ * Sets the comment threads under the pointer, in the text or on a card. Every view of `editor` paints their text, and no
+ * ids clear it. It changes neither the document nor which threads are active.
+ */
+export const commentsSetHovered = (
+  editor: Editor,
+  ids: readonly string[]
+): void => {
+  getCommentsEditorRuntime(editor).setHovered(ids);
+};
+
 /** Attaches or clears structured `data` on `threadId` (or one message when `opts.messageId` is set). */
 export const commentsSetData = (
   editor: Editor,
@@ -170,13 +185,22 @@ export const commentsSubscribeActive = (
   listener: () => void
 ): (() => void) => getCommentsEditorRuntime(editor).subscribeActive(listener);
 
+/** Subscribes to hovered comment ID changes on `editor`. */
+export const commentsSubscribeHovered = (
+  editor: Editor,
+  listener: () => void
+): (() => void) => getCommentsEditorRuntime(editor).subscribeHovered(listener);
+
 /** Subscribes to comment anchor changes on `editor`. */
 export const commentsSubscribeAnchors = (
   editor: Editor,
   listener: () => void
 ): (() => void) => getCommentsEditorRuntime(editor).subscribeAnchors(listener);
 
-/** Subscribes to comment attachment changes on `editor`. */
+/**
+ * Subscribes to comment attachment changes on `editor`: when the text of a comment changes, comes or goes, or when blocks
+ * do. An edit elsewhere only shifts positions and makes no call, so read `commentsAttachment` when you need a range.
+ */
 export const commentsSubscribeAttachments = (
   editor: Editor,
   listener: (change: AttachmentChange) => void

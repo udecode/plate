@@ -1,7 +1,6 @@
 // What the rows on the page are drawn with: decorations that move text and blocks to their pages. A row keeps the same
 // ones until something that they were made from changes.
 import {
-  type Decoration,
   type EditorState,
   facet,
   type NodeJSON,
@@ -11,24 +10,23 @@ import {
   widthOf,
 } from '../../core';
 import { sameJson } from '../../core/json';
+import { recall } from '../../core/recall';
 import { required } from '../../dom/layout';
 import type { Page } from '../compose';
 import { type Book, exact, isLike, posOf, sameItems } from './book';
 import type { Break, Breaks, Cut } from './breaks';
 import { isText, marginOf, nextRow, NOWHERE, type Offset } from './measure';
-import { addTo, Notes, type RowPart, type Runs } from './notes';
+import { moved, Notes, type RowPart, runOf, type Runs } from './notes';
 
 /** A block that lies on more than one column: the first and the last of them, and columns that a head above it is on. */
 interface Frame {
   readonly first: number;
-  readonly last: number;
-  readonly heads: ReadonlySet<number>;
+  last: number;
+  readonly heads: Set<number>;
 }
 interface Look {
-  /** The same list as long as it says the same. */
   readonly list: readonly RowPart[];
   readonly runs: Runs;
-  readonly noteRuns: Runs;
   readonly frames: ReadonlyMap<NodeKey, Frame>;
   readonly isNote: boolean;
 }
@@ -40,7 +38,6 @@ type Add = (
 const NOTHING: Look = {
   list: [],
   runs: [],
-  noteRuns: [],
   frames: new Map(),
   isNote: false,
 };
@@ -55,15 +52,15 @@ export class Looks {
     NodeKey,
     Look & { readonly inputs: readonly unknown[] }
   >();
-  /** What the kernel drew each row with. */
-  #drawn = new Map<NodeKey, Look['list']>();
+  /** What the kernel drew the rows with. */
+  #drawn: readonly RowPart[] = [];
   /** What the kernel was told last. As long as it holds there is nothing to do again. */
   #told: readonly unknown[] = [];
   /** How often something was read that rows are drawn with, and that is no part of a row itself. */
   #corrections = 0;
   #last: {
     readonly from: readonly unknown[];
-    readonly all: ReadonlyArray<readonly [NodeKey, Look]>;
+    readonly all: readonly Look[];
   } = { from: [], all: [] };
   /** Space below blocks that they have without a boundary. */
   readonly #pads = new Map<
@@ -122,45 +119,23 @@ export class Looks {
   }
   /** Whether the kernel drew something else than what the rows need now. */
   isStale(state: EditorState) {
-    if (sameItems(this.#told, this.#sources())) return false;
-    let count = 0;
-    for (const [key, { list }] of this.#of(state)) {
-      if (!list.length) continue;
-      if (list !== this.#drawn.get(key)) return true;
-      count += 1;
-    }
-    return count !== this.#drawn.size;
+    return (
+      !sameItems(this.#told, this.#sources()) &&
+      !sameJson(this.#drawn, this.#listOf(state))
+    );
+  }
+  #listOf(state: EditorState) {
+    return this.#of(state).flatMap(({ list }) => list);
   }
   /** What the kernel draws the rows with. */
-  decorations(state: EditorState): Decoration[] {
+  decorations(state: EditorState): readonly RowPart[] {
     const { ruler, layout } = this.#book;
-    ruler.runs.clear();
-    ruler.noteRuns.clear();
-    this.#drawn = new Map();
-    const all: Decoration[] = [];
-    for (const [key, { list, runs, noteRuns }] of this.#of(state)) {
-      if (!list.length) continue;
-      this.#drawn.set(key, list);
-      for (const each of runs) ruler.runs.set(...each);
-      for (const each of noteRuns) ruler.noteRuns.set(...each);
-      for (const part of list) {
-        if (part.kind === 'node') {
-          all.push(part);
-          continue;
-        }
-        const at = state.doc.node(part.block)?.at;
-        if (!at) continue;
-        all.push({
-          kind: 'mark',
-          range: span(at.pos + part.from, at.pos + part.to, at.root),
-          spec: { tag: 'span', attrs: part.attrs, children: [0] },
-          all: true,
-        });
-      }
-    }
-    this.#told = this.#sources();
+    ruler.runs = new Map(this.#of(state).flatMap(({ runs }) => runs));
     ruler.offsets = layout.spots;
-    return all;
+    this.#drawn = this.#listOf(state);
+    this.#told = this.#sources();
+    // An edit can have taken a block away since somebody made this.
+    return this.#drawn.filter(([key]) => state.doc.node(key));
   }
   /** Rows on the page that something is drawn on: all of them when some lie beside others, and those that a page cuts. */
   #cutRows(): readonly number[] {
@@ -189,15 +164,12 @@ export class Looks {
     if (!sameItems(from, this.#last.from)) {
       this.#last = {
         from,
-        all: this.#cutRows().map((i) => [
-          book.rows.order[i],
-          this.#lookOf(state, i),
-        ]),
+        all: this.#cutRows().map((i) => this.#lookOf(state, i)),
       };
     }
     return this.#last.all;
   }
-  /** What a row is drawn with. The same list as long as it says the same. */
+  /** What a row is drawn with. */
   #lookOf(state: EditorState, i: number): Look {
     const { laid, rows } = this.#book;
     const key = rows.order[i];
@@ -218,9 +190,7 @@ export class Looks {
       return NOTHING;
     }
     if (was && sameItems(was.inputs, inputs)) return was;
-    const made = this.#look(state, i, required(value));
-    const list = was && sameJson(was.list, made.list) ? was.list : made.list;
-    const now = { ...made, inputs, list };
+    const now = { ...this.#look(state, i, required(value)), inputs };
     this.#made.set(key, now);
     return now;
   }
@@ -329,10 +299,12 @@ export class Looks {
       { css: Set<string>; attrs: Record<string, string> }
     >();
     const add: Add = (node, css, attrs) => {
-      const now = nodes.get(node) ?? { css: new Set(), attrs: {} };
+      const now = recall(nodes, node, () => ({
+        css: new Set<string>(),
+        attrs: {},
+      }));
       if (css) now.css.add(css);
       Object.assign(now.attrs, attrs);
-      nodes.set(node, now);
     };
     const isBeside = layout.spots.length > 0;
     const at = book.laidAt(i);
@@ -374,7 +346,7 @@ export class Looks {
       if (part) for (const cell of cells) add(cell, 'vertical-align:top');
       for (const cut of cuts) {
         if (cut.at !== undefined) {
-          addTo(texts, cut.key, { ...cut, id, page });
+          recall(texts, cut.key, () => []).push({ ...cut, id, page });
           continue;
         }
         // A row that reads another way now has its own margin until that was read.
@@ -394,7 +366,7 @@ export class Looks {
       Number(nodes.get(inner)?.attrs['data-page-at'] ?? home);
     const runs = [...texts].flatMap(([block, cuts]) => {
       const starts = this.#split(state, key, block, cuts, pageOf, add, list);
-      return starts.length ? [[block, starts] as const] : [];
+      return isBeside && starts.length ? [[block, starts] as const] : [];
     });
     const frames = isBeside ? this.#framesOf(state, breaks) : NOTHING.frames;
     for (const block of frames.keys()) {
@@ -403,13 +375,8 @@ export class Looks {
       });
     }
     for (const [node, { css, attrs }] of nodes) {
-      if (state.doc.node(node)) {
-        list.push({
-          kind: 'node',
-          node,
-          attrs: css.size ? { ...attrs, style: [...css].join(';') } : attrs,
-        });
-      }
+      if (css.size) attrs.style = [...css].join(';');
+      list.push([node, { kind: 'node', attrs }]);
     }
     return { ...NOTHING, list, runs, frames };
   }
@@ -460,9 +427,7 @@ export class Looks {
     const { layout } = this.#book;
     const [a, b] = [layout.offset(page), layout.offset(holder)];
     const [x, y] = [a.x - b.x + own.x, a.y - b.y + down + own.y];
-    return x || y
-      ? `position:relative;top:${y}px${x ? `;left:${x}px` : ''}`
-      : '';
+    return x || y ? moved(x, y) : '';
   }
   /** Moves the text of a block down from each place that a page starts with. Returns those places. */
   #split(
@@ -525,19 +490,15 @@ export class Looks {
       const side: Record<string, string> = isBeside
         ? { 'data-page-at': `${page}` }
         : {};
-      list.push({
-        kind: 'run',
-        block: key,
-        from: start - pos,
-        to: to - pos,
-        attrs: {
+      list.push(
+        runOf(key, start - pos, to - pos, {
           'data-page-run': `${name}`,
           ...(joined ? { 'data-page-joined': '' } : {}),
           ...attrs,
           ...side,
           style: this.#move(page, own, shift),
-        },
-      });
+        })
+      );
       let isFirst = true;
       // Things that are no text move on their own.
       for (const [id, { pos: from }, inner] of doc.nodes(
@@ -656,8 +617,7 @@ export class Looks {
     return below;
   }
   #nameOf(key: NodeKey) {
-    if (!this.#names.has(key)) this.#names.set(key, this.#names.size);
-    return `--page-frame-${this.#names.get(key)}`;
+    return `--page-frame-${recall(this.#names, key, () => this.#names.size)}`;
   }
   /** Blocks that a page cuts, when what they are drawn with would stay on the first of their columns. */
   #framesOf(state: EditorState, breaks: readonly Break[]) {
@@ -670,12 +630,14 @@ export class Looks {
       const before = book.textBefore(page);
       /** `isBelow` when the block starts below the head of its table. */
       const add = (key: NodeKey, isBelow: boolean, isNew = false) => {
-        const was = frames.get(key) ?? {
-          first: isNew ? page : before,
+        const first = isNew ? page : before;
+        const frame = recall(frames, key, () => ({
+          first,
+          last: page,
           heads: new Set<number>(),
-        };
-        const heads = isBelow ? new Set([...was.heads, page]) : was.heads;
-        frames.set(key, { ...was, last: page, heads });
+        }));
+        frame.last = page;
+        if (isBelow) frame.heads.add(page);
       };
       const around = cuts.flatMap(({ key, at }) => {
         const path = book.pathOf(state, key);

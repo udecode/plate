@@ -1,5 +1,6 @@
 // Puts blocks on pages. It knows heights and nothing else: no document, no DOM, no styles.
 import { sameJson } from '../core/json';
+import { firstNot } from '../core/search';
 
 /** Something that a page boundary cannot cut: a line of text, an image, a row of a table. */
 export interface Unit {
@@ -102,16 +103,8 @@ const sameStart = (a: Start, b: Start, moved: number) =>
 export const headOf = ({ units }: Block, { unit, part, isBare }: Start) =>
   !isBare && (unit || part) ? (units[unit]?.head ?? 0) : 0;
 /** The first of some things in order that is over a limit. */
-export const over = <T>(list: readonly T[], isOver: (each: T) => boolean) => {
-  let low = 0;
-  let high = list.length;
-  while (low < high) {
-    const mid = (low + high) >>> 1;
-    if (isOver(list[mid])) high = mid;
-    else low = mid + 1;
-  }
-  return low;
-};
+export const over = <T>(list: readonly T[], isOver: (each: T) => boolean) =>
+  firstNot(list.length, (i) => !isOver(list[i]));
 
 export const mayCut = ({ line, lines, joined }: Unit) =>
   !joined && (line === 0 || (line >= RUN && lines - line >= RUN));
@@ -303,13 +296,15 @@ export function compose(
     for (const n of here.owed) cite(n, true);
     let next: Start | null = null;
     /** The page as it was above the headings at its end. They go along with a block that does not fit below them. */
-    let kept: {
-      block: number;
-      used: number;
-      noted: number;
-      notes: number;
-      owed: number;
-    } | null = null;
+    let kept:
+      | readonly [
+          block: number,
+          used: number,
+          noted: number,
+          notes: number,
+          owed: number,
+        ]
+      | null = null;
     let { block, unit } = here;
     /** Where the page after a block that fills this one starts. What has no height stays here, as a page break does. */
     const below = (): Start => {
@@ -349,16 +344,9 @@ export function compose(
         !b.height ||
         b.height - skipped + needs(cited, 1 / 0) <= left + EPSILON
       ) {
-        if (!b.keepWithNext) kept = null;
-        else {
-          kept ??= {
-            block,
-            used,
-            noted,
-            notes: notes.length,
-            owed: owed.length,
-          };
-        }
+        kept = b.keepWithNext
+          ? (kept ?? [block, used, noted, notes.length, owed.length])
+          : null;
         used += gap + b.height - skipped;
         isBare &&= !b.height;
         for (const n of cited) cite(n, false);
@@ -428,11 +416,10 @@ export function compose(
         isBare = false;
         for (const n of cited) if (n.unit < cut) cite(n, false);
         next = cut < units.length ? { block, unit: cut, owed } : below();
-      } else if (kept && kept.block > here.block) {
-        ({ used, noted } = kept);
-        notes.length = kept.notes;
-        owed.length = kept.owed;
-        next = { block: kept.block, unit: 0, owed };
+      } else if (kept && kept[0] > here.block) {
+        // `reach` needs the block that did not fit, so that one stays.
+        [, used, noted, notes.length, owed.length] = kept;
+        next = { block: kept[0], unit: 0, owed };
       } else next = { block, unit: 0, owed };
       break;
     }

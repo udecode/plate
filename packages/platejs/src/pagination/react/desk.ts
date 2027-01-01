@@ -1,6 +1,5 @@
 // The pages of one view for what is drawn around the text and for apps. It joins the engine with the page settings.
 import {
-  type Decoration,
   type Editor,
   type EditorState,
   getPluginStore,
@@ -33,7 +32,7 @@ import { holdRuns } from './hold';
 import type { PlacedSheet, Sheet } from './layout';
 import { Paged, type PagedOptions } from './paged';
 import { Press } from './press';
-import { Screen } from './screen';
+import { screenOf } from './screen';
 
 /** On what holds the text and all that is drawn around it. */
 export const DESK = 'data-page-desk';
@@ -43,11 +42,6 @@ export const FURNITURE = 'data-page-furniture';
 export const PLAIN = 'data-page-plain';
 /** Views that `pagedPrint` prints. */
 export const printers = new WeakSet<HTMLElement>();
-/**
- * The name in `CSS.highlights` of the selected text. Chromium paints its own selection from where a line would be to
- * where it is drawn, over the lines between, so the view paints it instead.
- */
-const PAGE_SELECTION = 'page-selection';
 /** Space between two pages that lie side by side. */
 export const FOLD = 24;
 /** Sheets above and below those in sight that are drawn too. */
@@ -192,7 +186,7 @@ export class Desk {
   #shape = '';
   /** Draws all pages at once, and not only those in sight. */
   isPrinted = false;
-  #screen: Screen | null = null;
+  #clip: ReturnType<typeof screenOf> | null = null;
   /** How tall the headers and footers want to be, by their page. */
   readonly #bands = {
     header: new Map<number, number>(),
@@ -227,7 +221,7 @@ export class Desk {
     this.press = new Press(mounted, paged, signal);
     desks.set(host, this);
     host.dataset.editorPaged = 'true';
-    this.#screen = new Screen(host, () => this.look(), signal);
+    this.#clip = screenOf(host, () => this.look(), signal);
     const plain = (isOn: boolean) => {
       paged.isPlain = isOn;
       host.closest(`[${DESK}]`)?.toggleAttribute(PLAIN, isOn);
@@ -302,25 +296,25 @@ export class Desk {
     this.configure(this.#settings);
     return true;
   }
-  /** Boundaries of the rows that the kernel draws, and the text that is selected over them. */
-  decorations(state: EditorState, visible: readonly Span[]): Decoration[] {
+  /** Boundaries of the rows that the kernel draws. */
+  decorations(state: EditorState, visible: readonly Span[]) {
+    const { paged } = this;
+    return !paged || paged.isPlain ? [] : paged.decorations(state, visible);
+  }
+  /**
+   * The text that is selected over paged rows. Chromium paints its own selection from where a line would be to where it is
+   * drawn, over the lines between, so the view paints it instead.
+   */
+  selection(state: EditorState): Span | null {
     const { paged, mounted } = this;
-    if (!paged || paged.isPlain) return [];
-    const all = paged.decorations(state, visible);
     const range = rangeOf(state.selection);
-    if (
+    return paged &&
+      !paged.isPlain &&
       range &&
       range.anchor.root === mounted?.root &&
       range.anchor.pos !== range.focus.pos
-    ) {
-      all.push({
-        kind: 'inactive',
-        key: PAGE_SELECTION,
-        highlight: PAGE_SELECTION,
-        selection: { kind: 'text', range },
-      });
-    }
-    return all;
+      ? range
+      : null;
   }
   #update() {
     this.#make();
@@ -337,17 +331,13 @@ export class Desk {
     return true;
   }
   #sightOf(): Desk['sight'] {
-    if (!this.paged || !this.#screen) return [0, 0, 0];
+    if (!this.paged || !this.#clip) return [0, 0, 0];
     const { layout } = this.paged.book;
     const end = Math.max(0, layout.sheets.length - 1);
-    const clip = this.#screen.clip();
-    const { top, bottom } = this.paged.places.onScreen({
-      left: 0,
-      top: 0,
-      width: 0,
-      height: 1,
-    });
-    const zoom = bottom - top || 1;
+    const clip = this.#clip();
+    const { places } = this.paged;
+    const { zoom } = places;
+    const { top } = places.onScreen({ left: 0, top: 0, width: 0, height: 0 });
     const [from, to] = [(clip.top - top) / zoom, (clip.bottom - top) / zoom];
     const [first, last] = layout.sheetsIn(from, to);
     let main = first;

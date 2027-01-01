@@ -238,6 +238,41 @@ export const steps = [
       ),
   },
   {
+    name: 'decorations-gauntlet',
+    lane: 'packages',
+    cores: 8,
+    reads: ['packages/platejs/dist'],
+    private: true,
+    run: 'node tooling/gauntlet/decorations/run.mjs',
+    fix: 'Fix the failing decoration bundle budget, law or planted fault and rerun node tooling/gauntlet/decorations/run.mjs [law]',
+    invariant:
+      'Bare editors and paged apps stay within their bundle caps without pulling the lane engine before a plugin brings it. Live Comments, Find, Lint and Diagnostics paint without splitting DOM text, dense canvas respects backgrounds, transforms, zoom and IME, RangeLayer tracks two-peer edits, static output stays faithful, and accessibility navigation, live announcements and opt-in Review Accessibility Mode hold across Chromium, Firefox and WebKit.',
+    affected: (files) =>
+      touches(
+        'tooling/gauntlet/decorations/',
+        'tooling/scripts/shared-playwright-browser.mjs',
+        'tooling/scripts/shared-playwright-browser/',
+        'packages/platejs/package.json'
+      )(files) ||
+      files.some(
+        (file) =>
+          !TEST.test(file) &&
+          (file.startsWith('packages/platejs/src/dom/') ||
+            file.startsWith('packages/platejs/src/static/') ||
+            file.startsWith('packages/platejs/src/kernel/engine/view/') ||
+            file === 'packages/platejs/src/kernel/engine/model/dirty.ts' ||
+            file === 'packages/platejs/src/kernel/model/overs.ts' ||
+            file === 'packages/platejs/src/kernel/model/anchor.ts' ||
+            /^packages\/platejs\/src\/core\/(?:annotations|decoration|facets|lanes|looks|range-layer)\.ts$/u.test(
+              file
+            ) ||
+            /^packages\/platejs\/src\/features\/(?:comments|details|find|lint)\//u.test(
+              file
+            ))
+      ),
+    ignoredReads: ['packages/platejs/dist/'],
+  },
+  {
     name: 'pagination-gauntlet',
     lane: 'packages',
     cores: 8,

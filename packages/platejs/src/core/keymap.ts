@@ -96,12 +96,7 @@ function addTo(
       named.set(id, null);
       continue;
     }
-    const keys =
-      spec.keys !== undefined
-        ? spec.keys
-        : 'keys' in spec
-          ? (known?.keys ?? [])
-          : (known?.keys ?? name);
+    const keys = spec.keys ?? known?.keys ?? ('keys' in spec ? [] : name);
     named.set(id, {
       pluginKey,
       name,

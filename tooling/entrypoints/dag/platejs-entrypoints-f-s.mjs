@@ -270,7 +270,6 @@ export const platejsEntrypointsFS = {
     )
   ),
   safety: headless(privateDirectory('safety', [], [], { edgeSafe: true })),
-  search: headless(privateDirectory('search', ['core'], [])),
   serialize: headless(directory('serialize', ['core'], [])),
   spatial: headless(privateDirectory('spatial', [], [])),
   static: ssr(

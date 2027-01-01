@@ -353,7 +353,7 @@ export const platejsEntrypointsAF = {
       runtimeProof: 'plate-plugin-client',
     })
   ),
-  find: headless(privateDirectory('features/find', ['core', 'search'], [])),
+  find: headless(privateDirectory('features/find', ['core'], [])),
   footnote: headless(
     privateDirectory(
       'features/footnote',

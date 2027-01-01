@@ -39,12 +39,30 @@ export function DiscussionSheet({
     const doc = sheet.ownerDocument;
     const view = doc.defaultView;
     const viewport = view?.visualViewport;
-    const backdrop = (event: MouseEvent) => {
-      if (event.target === sheet) dismiss();
+    let backdropDown = false;
+    const onBackdropDown = (event: Event) => {
+      backdropDown = event.target === sheet;
     };
+    const backdrop = (event: MouseEvent) => {
+      if (event.target !== sheet) {
+        backdropDown = false;
+        return;
+      }
+      if (backdropDown || event.detail === 0) {
+        backdropDown = false;
+        dismiss();
+      }
+    };
+    sheet.addEventListener('pointerdown', onBackdropDown);
+    sheet.addEventListener('mousedown', onBackdropDown);
     sheet.addEventListener('click', backdrop);
     sheet.showModal();
     ref.current?.focus({ preventScroll: true });
+    const focusFrame = view?.requestAnimationFrame(() => {
+      if (sheet.open && !sheet.contains(doc.activeElement)) {
+        ref.current?.focus({ preventScroll: true });
+      }
+    });
     placed();
     const stop = watchViewport(doc);
     // iOS positions bottom:0 against the large viewport behind the keyboard.
@@ -73,11 +91,14 @@ export function DiscussionSheet({
     sheet.addEventListener('focusin', place);
     place();
     return () => {
+      if (focusFrame !== undefined) view?.cancelAnimationFrame(focusFrame);
       off();
       stop?.();
       viewport?.removeEventListener('resize', place);
       viewport?.removeEventListener('scroll', place);
       sheet.removeEventListener('focusin', place);
+      sheet.removeEventListener('pointerdown', onBackdropDown);
+      sheet.removeEventListener('mousedown', onBackdropDown);
       sheet.removeEventListener('click', backdrop);
       sheet.close();
     };
@@ -147,16 +168,26 @@ export function useNarrowScreen(host: HTMLElement) {
   );
 }
 
-export function listenForTaps(
+export function listenForTaps<T>(
   host: HTMLElement,
-  annotation: (target: EventTarget | null) => Element | null | undefined,
-  activate: (el: Element) => boolean,
-  signal: AbortSignal
+  annotation: (
+    target: EventTarget | null,
+    clientX: number,
+    clientY: number
+  ) => T | null | undefined,
+  activate: (hit: T) => boolean,
+  signal: AbortSignal,
+  suppressMouseFocus = true
 ) {
   let start: Touch | undefined;
   let time = 0;
   const down = (event: MouseEvent) => {
-    if (event.button === 0 && annotation(event.target)) event.preventDefault();
+    if (
+      event.button === 0 &&
+      annotation(event.target, event.clientX, event.clientY)
+    ) {
+      event.preventDefault();
+    }
   };
   const begin = (event: TouchEvent) => {
     start = event.touches.length === 1 ? event.touches[0] : undefined;
@@ -176,7 +207,7 @@ export function listenForTaps(
     ) {
       return;
     }
-    const el = annotation(start.target);
+    const hit = annotation(start.target, end.clientX, end.clientY);
     const selection = host.ownerDocument.getSelection();
     if (
       selection &&
@@ -185,9 +216,9 @@ export function listenForTaps(
     ) {
       return;
     }
-    if (el && activate(el)) event.preventDefault();
+    if (hit && activate(hit)) event.preventDefault();
   };
-  host.addEventListener('mousedown', down, { signal });
+  if (suppressMouseFocus) host.addEventListener('mousedown', down, { signal });
   host.addEventListener('touchstart', begin, { signal, passive: true });
   host.addEventListener('touchend', release, { signal, passive: false });
 }

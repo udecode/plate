@@ -50,7 +50,11 @@ const readStoredPageSettings = (editor: Editor): PageSettings | null =>
 
 /** The store that holds `PaginationState`, filled from the options of the plugin. */
 export const paginationStore = (editor: Editor): StateStore<PaginationState> =>
-  getPluginStore(editor, PaginationBasePlugin);
+  // By its key, so that the React plugin does not load this one.
+  getPluginStore(
+    editor,
+    'pagination'
+  ) as unknown as StateStore<PaginationState>;
 
 /** Returns whether pagination layout is currently enabled on `editor`. */
 export const paginationIsEnabled = (editor: Editor): boolean =>
@@ -105,7 +109,9 @@ export const paginationFacets = () =>
   ] as const;
 
 /** Base editor plugin registering pagination state and document page settings. */
-export const PaginationBasePlugin = definePlugin({
-  build: paginationFacets,
-  key: 'pagination',
-});
+export const PaginationBasePlugin =
+  /*#__PURE__*/
+  definePlugin({
+    build: paginationFacets,
+    key: 'pagination',
+  });

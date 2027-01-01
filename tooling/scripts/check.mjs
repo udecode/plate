@@ -219,7 +219,9 @@ const main = async () => {
     !writing &&
     selected.some(
       ({ step }) =>
-        step.optIn === '--browser' || step.name === 'pagination-gauntlet'
+        step.optIn === '--browser' ||
+        step.name === 'pagination-gauntlet' ||
+        step.name === 'decorations-gauntlet'
     );
   const needsSharedWwwServer =
     !writing &&
@@ -295,7 +297,8 @@ const main = async () => {
       ...(forceWwwBuild ? { PLATE_WWW_BROWSER_FORCE_BUILD: '1' } : {}),
       ...(step.optIn === '--browser' ||
       step.name === 'test-package-test' ||
-      step.name === 'pagination-gauntlet'
+      step.name === 'pagination-gauntlet' ||
+      step.name === 'decorations-gauntlet'
         ? {
             ...(sharedBrowserPool
               ? {

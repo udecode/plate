@@ -841,11 +841,7 @@
     },
     "source-hash:partition:find": {
       "cache": true,
-      "dependsOn": [
-        "source-hash:partition:core",
-        "source-hash:partition:search",
-        "source-hash:tsconfig"
-      ],
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
       "inputs": [
         "src/features/find/**",
         "!src/**/*.spec.*",
@@ -1854,7 +1850,6 @@
         "src/features/basic/react/placeholder.*",
         "src/features/basic/react/plugins.*",
         "src/features/code-block/react/external-text.*",
-        "src/features/code-block/react/highlight.*",
         "src/features/combobox/react/index.*",
         "src/features/combobox/react/matcher.internal.*",
         "src/features/combobox/react/owner.internal.*",
@@ -1959,7 +1954,6 @@
         "!src/features/code-block/react/codemirror/external-text-host.*",
         "!src/features/code-block/react/codemirror/external-text-stage.*",
         "!src/features/code-block/react/external-text.*",
-        "!src/features/code-block/react/highlight.*",
         "!src/features/combobox/react/index.*",
         "!src/features/combobox/react/matcher.internal.*",
         "!src/features/combobox/react/owner.internal.*",
@@ -2084,7 +2078,6 @@
         "!src/pagination/react/**",
         "!src/react/**",
         "!src/safety/**",
-        "!src/search/**",
         "!src/serialize/**",
         "!src/spatial/**",
         "!src/static/**",
@@ -2126,19 +2119,6 @@
       "dependsOn": ["source-hash:tsconfig"],
       "inputs": [
         "src/safety/**",
-        "!src/**/*.spec.*",
-        "!src/**/*.test.*",
-        "!src/**/*-contract.*",
-        "!src/**/__tests__/**"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "source-hash:partition:search": {
-      "cache": true,
-      "dependsOn": ["source-hash:tsconfig"],
-      "inputs": [
-        "src/search/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -3595,6 +3575,7 @@
       "dependsOn": [
         "source-hash:partition:comments",
         "source-hash:partition:root",
+        "source-hash:partition:static",
         "source-hash:partition:sync-server-core",
         "source-hash:partition:test",
         "source-hash:test-harness",
@@ -4012,7 +3993,10 @@
     "test:partition:dom": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:comments",
+        "source-hash:partition:labs-lint",
         "source-hash:partition:root",
+        "source-hash:partition:static",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -4021,7 +4005,8 @@
         "src/markdown/grammar/entities.browser.*",
         "test/dom/**",
         "test/dom.*",
-        "test/dom-*"
+        "test/dom-*",
+        "src/core/__tests__/kit.ts"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -4101,6 +4086,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:root",
+        "source-hash:partition:static",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -5193,7 +5179,6 @@
         "!src/features/code-block/react/codemirror/external-text-host.*",
         "!src/features/code-block/react/codemirror/external-text-stage.*",
         "!src/features/code-block/react/external-text.*",
-        "!src/features/code-block/react/highlight.*",
         "!src/features/combobox/react/index.*",
         "!src/features/combobox/react/matcher.internal.*",
         "!src/features/combobox/react/owner.internal.*",
@@ -5318,7 +5303,6 @@
         "!src/pagination/react/**",
         "!src/react/**",
         "!src/safety/**",
-        "!src/search/**",
         "!src/serialize/**",
         "!src/spatial/**",
         "!src/static/**",
@@ -5672,9 +5656,6 @@
         "!test/safety/**",
         "!test/safety.*",
         "!test/safety-*",
-        "!test/search/**",
-        "!test/search.*",
-        "!test/search-*",
         "!test/serialize/**",
         "!test/serialize.*",
         "!test/serialize-*",
@@ -6195,6 +6176,7 @@
         "source-hash:partition:markdown",
         "source-hash:partition:react",
         "source-hash:partition:root",
+        "source-hash:partition:static",
         "source-hash:partition:sync-server-core",
         "source-hash:partition:test",
         "source-hash:test-files:comments",

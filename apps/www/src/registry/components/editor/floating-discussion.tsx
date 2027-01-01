@@ -13,6 +13,7 @@ import {
   commentsGetSnapshot,
   commentsGetThread,
   commentsSetActive,
+  commentsSetHovered,
   commentsSubscribeAttachments,
   commentsSubscribeSnapshot,
   commentsSubscribeThreads,
@@ -23,7 +24,7 @@ import {
   useOpenCommentThreadIds,
   usePendingComment,
 } from 'platejs/comments/react';
-import { focusEditor } from 'platejs/dom';
+import { focusEditor, type Mounted, observeAnnotationHover } from 'platejs/dom';
 import {
   navigationFeedbackClear,
   navigationFeedbackFlashTarget,
@@ -86,6 +87,12 @@ import {
 const PAGED_GAP = 16;
 const PAGED_MIN_TOP = 12;
 const PENDING_ID = FLOATING_DISCUSSION_PENDING_ID;
+const COMMENT_HOVER_CHANNELS = [
+  'comment',
+  'comment-2',
+  'comment-hover',
+  'comment-active',
+] as const;
 
 type RuntimeEditor = ReturnType<typeof useEditor>;
 
@@ -502,6 +509,7 @@ function FloatingColumn({
   column,
   editableRef,
   items,
+  mounted,
   setActiveSuggestionId,
   suggestions,
 }: {
@@ -509,6 +517,7 @@ function FloatingColumn({
   column: MarginColumn;
   editableRef: React.RefObject<HTMLDivElement | null>;
   items: readonly FloatingItem[];
+  mounted: Mounted | null | undefined;
   setActiveSuggestionId: ((id: string | null) => void) | null;
   suggestions: boolean;
 }) {
@@ -693,32 +702,56 @@ function FloatingColumn({
   }, [activeFocusThreadId, editableRef, hasPending, isSubmitting]);
 
   // Hovering a card or its text marks the pair, the way activating it does.
-  const [hoverId, setHoverId] = React.useState<string | null>(null);
+  const [cardHoverId, setCardHoverId] = React.useState<string | null>(null);
+  const [commentTextHoverId, setCommentTextHoverId] = React.useState<
+    string | null
+  >(null);
+  const [suggestionTextHoverId, setSuggestionTextHoverId] = React.useState<
+    string | null
+  >(null);
+  const itemsRef = React.useRef(items);
+  React.useLayoutEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
+
+  React.useEffect(() => {
+    if (!mounted) return undefined;
+
+    return observeAnnotationHover(
+      mounted,
+      (hit) => {
+        if (!hit) {
+          setCommentTextHoverId(null);
+          return;
+        }
+        const ids = new Set(
+          hit.annotations.map((annotation) => annotation.key)
+        );
+        const item = itemsRef.current.find(
+          ({ id, kind }) => kind === 'comment' && ids.has(id)
+        );
+        setCommentTextHoverId(item?.id ?? null);
+      },
+      COMMENT_HOVER_CHANNELS
+    );
+  }, [mounted]);
+
   React.useEffect(() => {
     const root = editableRef.current;
-    if (!root) return undefined;
+    if (!root || !suggestions) return undefined;
 
     const onMouseOver = (event: MouseEvent) => {
       const target = event.target instanceof Element ? event.target : null;
-      const mark = target?.closest('[data-comment-id], [data-suggestion]');
-      const ids =
-        mark?.getAttribute('data-comment-id')?.split(' ') ??
-        mark?.getAttribute('data-suggestion')?.split(' ') ??
-        [];
-      const item = items.find(
-        ({ id, kind }) => kind !== 'pending' && ids.includes(id)
+      const mark = target?.closest('[data-suggestion]');
+      const ids = mark?.getAttribute('data-suggestion')?.split(' ') ?? [];
+      const item = itemsRef.current.find(
+        ({ id, kind }) => kind === 'suggestion' && ids.includes(id)
       );
 
-      setHoverId(item?.id ?? null);
+      setSuggestionTextHoverId(item?.id ?? null);
     };
-    // React runs a card's onMouseEnter before the page's native mouseleave,
-    // so moving onto a card must not clear the hover it just set.
-    const onMouseLeave = (event: MouseEvent) => {
-      const next =
-        event.relatedTarget instanceof Element ? event.relatedTarget : null;
-
-      if (next?.closest('[data-floating-discussion-card]')) return;
-      setHoverId(null);
+    const onMouseLeave = () => {
+      setSuggestionTextHoverId(null);
     };
 
     root.addEventListener('mouseover', onMouseOver);
@@ -728,9 +761,19 @@ function FloatingColumn({
       root.removeEventListener('mouseover', onMouseOver);
       root.removeEventListener('mouseleave', onMouseLeave);
     };
-  }, [editableRef, items]);
+  }, [editableRef, suggestions]);
 
+  const hoverId = cardHoverId ?? commentTextHoverId ?? suggestionTextHoverId;
   const hoveredItem = items.find((item) => item.id === hoverId);
+  const hoveredCommentId =
+    hoveredItem?.kind === 'comment' ? hoveredItem.id : null;
+
+  React.useEffect(() => {
+    commentsSetHovered(editor, hoveredCommentId ? [hoveredCommentId] : []);
+  }, [editor, hoveredCommentId]);
+
+  React.useEffect(() => () => commentsSetHovered(editor, []), [editor]);
+
   const hoverRule = hoveredItem
     ? buildFloatingDiscussionHoverRule(hoveredItem)
     : null;
@@ -811,7 +854,9 @@ function FloatingColumn({
         runWithOutsideFocusRestore(
           editableRef.current?.ownerDocument.documentElement,
           () => {
-            editableRef.current?.focus({ preventScroll: true });
+            if (!focusEditor(editor)) {
+              editableRef.current?.focus({ preventScroll: true });
+            }
           }
         );
       }}
@@ -837,7 +882,7 @@ function FloatingColumn({
           id={item.id}
           key={`${item.kind}-${item.id}`}
           onActivate={() => activate(item)}
-          onHover={setHoverId}
+          onHover={setCardHoverId}
           registerCard={registerCard}
           top={tops.get(item.id)}
         >
@@ -897,6 +942,7 @@ function SuggestionFloatingColumn(props: {
   column: MarginColumn;
   editableRef: React.RefObject<HTMLDivElement | null>;
   items: readonly FloatingItem[];
+  mounted: Mounted | null | undefined;
 }) {
   const editor = useEditor();
   const activeChange = useActiveAuthored();
@@ -1030,6 +1076,7 @@ function FloatingDiscussion(slotProps: SlotProps) {
               column={column}
               editableRef={editableRef}
               items={items}
+              mounted={mounted}
             />
           ) : (
             <FloatingColumn
@@ -1037,6 +1084,7 @@ function FloatingDiscussion(slotProps: SlotProps) {
               column={column}
               editableRef={editableRef}
               items={items}
+              mounted={mounted}
               setActiveSuggestionId={null}
               suggestions={false}
             />

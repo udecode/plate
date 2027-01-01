@@ -32,11 +32,10 @@ import {
 } from 'lucide-react';
 import {
   type Block,
-  type Decoration,
   type DocumentJSON,
   type Editor,
   elementOf,
-  ends,
+  type FoldSpec,
   hasPlugin,
   insertBlocks,
   type NodeJSON,
@@ -1581,43 +1580,41 @@ function DeckSlideScopeFilter({
   const { editor } = scope;
 
   React.useLayoutEffect(() => {
-    const unregister = registerScopeDecorator(scope, ({ state, visible }) => {
-      const { hasLiveBoardFrame, options, slide } = filterRef.current;
-      const root = visible[0] ? ends(visible[0]).root : undefined;
-      const docVal = valueOf(state);
-      const list = (
-        root ? (docVal.roots?.[root] ?? []) : docVal.children
-      ) as readonly DeckJsonNode[];
-      const targetRoot = root ?? 'main';
-
-      if (hasLiveBoardFrame && root && root !== slide.source.boardRootKey) {
-        return [];
-      }
-
-      const kept = new Set(
-        selectDeckSlideRootIndices(list, targetRoot, slide, options)
-      );
-      if (kept.size === list.length) return [];
-
-      const decorations: Decoration[] = [];
-      let pos = 0;
-      for (let index = 0; index < list.length; index += 1) {
-        const child = list[index] as unknown as NodeJSON;
-        const w = widthOf(state, child);
-        if (!kept.has(index)) {
-          decorations.push({
-            block: true,
-            key: `deck-hide:${slide.id}:${targetRoot}:${index}`,
-            kind: 'replace',
-            range: {
-              anchor: point(pos, root),
-              focus: point(pos + w, root),
-            },
-          });
+    const unregister = registerScopeDecorator(scope, {
+      pluginKey: 'deckSlideFilter',
+      folds: (state) => {
+        const { hasLiveBoardFrame, options, slide } = filterRef.current;
+        const docVal = valueOf(state);
+        const folds: FoldSpec[] = [];
+        for (const root of [undefined, ...state.doc.roots()]) {
+          if (hasLiveBoardFrame && root && root !== slide.source.boardRootKey) {
+            continue;
+          }
+          const list = (
+            root ? (docVal.roots?.[root] ?? []) : docVal.children
+          ) as readonly DeckJsonNode[];
+          const targetRoot = root ?? 'main';
+          const kept = new Set(
+            selectDeckSlideRootIndices(list, targetRoot, slide, options)
+          );
+          if (kept.size === list.length) continue;
+          let pos = 0;
+          for (let index = 0; index < list.length; index += 1) {
+            const w = widthOf(state, list[index] as unknown as NodeJSON);
+            if (!kept.has(index)) {
+              folds.push({
+                key: `deck-hide:${slide.id}:${targetRoot}:${index}`,
+                range: {
+                  anchor: point(pos, root),
+                  focus: point(pos + w, root),
+                },
+              });
+            }
+            pos += w;
+          }
         }
-        pos += w;
-      }
-      return decorations;
+        return folds;
+      },
     });
     editor.refresh();
     return () => {

@@ -2,11 +2,12 @@
 // page now, and the page is filled until measured rows reach its end. A wrong estimate then costs a round of drawing and
 // never leaves an empty page.
 import type { Doc, NodeKey, Point, Span } from '../../model';
+import { firstNot } from '../../model/search';
 import type { ViewportPolicy } from '../../view/types';
 import { ordered, point, required, span } from './edit';
 import type { View } from './index';
 import { onPaper } from './paper';
-import { type Row, blockAt, firstNot } from './rows';
+import { type Row, blockAt } from './rows';
 import { Viewport } from './viewport';
 
 /** A row on the page, or a gap that stands for the rows from one up to another. */

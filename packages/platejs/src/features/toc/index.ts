@@ -473,11 +473,15 @@ export const tocUpsert = (
 ): boolean =>
   runTocTxOp(target, (tx) => upsertTocInTx(tx, properties, options));
 
-function revealTocTarget(editor: Editor, target: Span | FoldTarget): boolean {
-  const changed = tocFoldController(editor).reveal(target);
-  const hoisted = tocHoistState(editor).targetId;
+function revealTocTarget(
+  editor: Editor,
+  target: Span | FoldTarget,
+  view: Editor | ViewScope = editor
+): boolean {
+  const changed = tocFoldController(view).reveal(target);
+  const hoisted = tocHoistState(view).targetId;
   if (!hoisted) return changed;
-  const region = tocFoldRegion(editor, hoisted);
+  const region = tocFoldRegion(view, hoisted);
   const blocks = topLevelBlocks(editor);
   const index =
     typeof target === 'object' && target !== null && 'anchor' in target
@@ -488,7 +492,7 @@ function revealTocTarget(editor: Editor, target: Span | FoldTarget): boolean {
     index >= 0 &&
     (index < region.startIndex || index > region.endIndex)
   ) {
-    tocUnhoist(editor);
+    tocUnhoist(view);
     return true;
   }
   return changed;
@@ -576,12 +580,11 @@ export const TocPlugin = definePlugin<TocPluginOptions>({
       value: revealTocTarget,
     }),
     provide(decorationFacet, {
-      decorate: ({ editor, state }) => {
-        const flash = TOC_FLASH.get(editor);
-        if (!flash || !state.doc.node(flash.key)) return [];
-        return [{ attrs: flash.attrs, kind: 'node', node: flash.key }];
-      },
       pluginKey: 'toc',
+      *nodes(_, { editor }) {
+        const flash = TOC_FLASH.get(editor);
+        if (flash) yield [flash.key, { kind: 'node', attrs: flash.attrs }];
+      },
     }),
   ],
   key: 'toc',

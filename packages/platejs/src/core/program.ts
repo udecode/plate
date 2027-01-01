@@ -9,6 +9,7 @@ import {
 import { compilePlugins } from './plugin';
 import { span } from './read';
 import { createHost, hostSlot, type PluginHost } from './reader';
+import { recall } from './recall';
 import { schemaFacet } from './schema';
 
 /** Lets a deleted element come back under its own id. The kernel then leaves the check to `hasRepeat`. */
@@ -61,19 +62,15 @@ const freezeClone = <T>(value: T): T => {
 
 const schemas = new WeakMap<PluginHost['compiled'], Program['schema']>();
 /** The kernel compiles a frozen schema once, so editors with the same plugins share the result. */
-function schemaOf(compiled: PluginHost['compiled']): Program['schema'] {
-  let schema = schemas.get(compiled);
-  if (!schema) {
+const schemaOf = (compiled: PluginHost['compiled']): Program['schema'] =>
+  recall(schemas, compiled, () => {
     const parts = compiled.getFacet(schemaFacet);
-    schema = freezeClone({
+    return freezeClone({
       id: 'platejs',
       ...parts.kernel(parts),
       rules: [RETURNING_IDS, ...compiled.getFacet(correctionFacet)],
     });
-    schemas.set(compiled, schema);
-  }
-  return schema;
-}
+  });
 
 /** What the kernel runs for these plugins. */
 export function programOf(host: PluginHost): Program {

@@ -6,10 +6,12 @@ import {
   allBlocks,
   type Block,
   CodeBlockPlugin,
-  type DecorationEntry,
-  decorationFacet,
+  cutRange,
+  decoration,
   definePlugin,
+  type DOMPart,
   type Editor,
+  type EditorState,
   type ElementNode,
   ends,
   getPluginStore,
@@ -19,6 +21,7 @@ import {
   isCollapsed,
   keymap,
   lifecycleFacet,
+  type NodeKey,
   pluginElementType,
   pluginStoreFacet,
   type Point,
@@ -33,9 +36,13 @@ import {
   span,
 } from 'platejs';
 import {
+  annotationsAt,
   focusEditor,
   getEditableElement,
+  hitTest,
+  type Mounted,
   mountedOf,
+  observeAnnotationHover,
   scrollEditorIntoView,
 } from 'platejs/dom';
 import {
@@ -43,15 +50,15 @@ import {
   type Diagnostic,
   type DiagnosticAction,
   type DiagnosticStore,
-  LintPlugin,
-  type LintFinding,
-  type LintRule,
-  lintMove,
-  lintRange,
   lintAt,
   lintDismiss,
+  type LintFinding,
   lintFindings,
   lintFix,
+  lintMove,
+  LintPlugin,
+  lintRange,
+  type LintRule,
 } from 'platejs/labs/lint';
 import { LockPlugin, isLocked } from 'platejs/lock';
 import {
@@ -67,16 +74,26 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
+  clearPopoverHoverTimer as clearTimer,
   FloatingPopover,
   FloatingPopoverAnchor,
   FloatingPopoverContent,
   FloatingPopoverTrigger,
+  isDiagnosticPopoverReopenKey,
+  restartPopoverHoverTimer as restartTimer,
+  restoreFocusFromPopover,
+  usePopoverFocused,
 } from '@/registry/components/editor/floating-popover';
 import { useYieldFloatingToolbar } from '@/registry/components/editor/toolbar-overlay';
 import { useVisibleAnchor } from '@/registry/hooks/use-visible-anchor';
 
-type Decoration =
-  ReturnType<DecorationEntry['decorate']> extends Iterable<infer D> ? D : never;
+type SentenceLensPart = readonly [NodeKey, DOMPart];
+
+const LINT_HIGHLIGHT_CHANNELS = [
+  'lint-error',
+  'lint-warning',
+  'lint-info',
+] as const;
 
 const rangeStart = (range: Span): Point => {
   const { from, root } = ends(range);
@@ -175,33 +192,6 @@ const SEVERITY_ORDER: Record<LintFinding['severity'], number> = {
 
 const HOVER_OPEN_DELAY_MS = 140;
 const HOVER_CLOSE_DELAY_MS = 180;
-
-const clearTimer = (
-  ref: React.RefObject<number | null>,
-  kindRef: React.RefObject<'close' | 'open' | null>
-) => {
-  if (ref.current !== null) {
-    window.clearTimeout(ref.current);
-    ref.current = null;
-  }
-  kindRef.current = null;
-};
-
-const restartTimer = (
-  ref: React.RefObject<number | null>,
-  kindRef: React.RefObject<'close' | 'open' | null>,
-  kind: 'close' | 'open',
-  delayMs: number,
-  callback: () => void
-) => {
-  clearTimer(ref, kindRef);
-  kindRef.current = kind;
-  ref.current = window.setTimeout(() => {
-    ref.current = null;
-    kindRef.current = null;
-    callback();
-  }, delayMs);
-};
 
 /** Apply the primary fix for the highest-severity finding at the caret. */
 export function applyPrimaryLintFix(editor: Editor): boolean {
@@ -317,6 +307,7 @@ export function LintPopover({
     }),
     [mounted]
   );
+  const popoverRef = React.useRef<HTMLDivElement>(null);
   const editor = useEditor();
   const lintStore = getPluginStore(editor, LintPlugin);
   const caretFindings = useLintFindingsAt();
@@ -325,6 +316,10 @@ export function LintPopover({
   const focused = useEditorFocused();
   const readOnly = useEditorReadOnly();
   const editableElement = getEditableElement(editor);
+  const popoverFocused = usePopoverFocused(
+    popoverRef,
+    mounted?.host ?? editableElement
+  );
   const [closed, setClosed] = React.useState<Readonly<{
     id: string;
     ruleId: string;
@@ -335,11 +330,11 @@ export function LintPopover({
   const [layoutTick, setLayoutTick] = React.useState(0);
   const hoverTimerRef = React.useRef<number | null>(null);
   const hoverTimerKindRef = React.useRef<'close' | 'open' | null>(null);
-  const hoveredSpanRef = React.useRef<HTMLElement | null>(null);
+  const hoveredKeyRef = React.useRef<string | null>(null);
 
   const closeHover = React.useCallback(() => {
     clearTimer(hoverTimerRef, hoverTimerKindRef);
-    hoveredSpanRef.current = null;
+    hoveredKeyRef.current = null;
     setHoveredIds(null);
   }, []);
 
@@ -355,7 +350,7 @@ export function LintPopover({
       'close',
       HOVER_CLOSE_DELAY_MS,
       () => {
-        hoveredSpanRef.current = null;
+        hoveredKeyRef.current = null;
         setHoveredIds(null);
       }
     );
@@ -394,7 +389,7 @@ export function LintPopover({
 
   const caretOpen =
     caretFindings.length > 0 &&
-    focused &&
+    (focused || popoverFocused) &&
     !readOnly &&
     !manualRange &&
     closed === null;
@@ -449,54 +444,29 @@ export function LintPopover({
   );
 
   React.useEffect(() => {
-    const editable = editableElement ?? editableRef.current;
+    const activeMounted = mounted ?? mountedOf(editor);
+    const editable =
+      activeMounted?.host ?? editableElement ?? editableRef.current;
 
-    if (!editable || readOnly) return undefined;
+    if (!activeMounted || !editable || readOnly) return undefined;
 
-    const resolveSpanFindings = (spanEl: HTMLElement): readonly string[] => {
-      const spanRange = document.createRange();
-
-      if (spanEl.firstChild?.nodeType === Node.TEXT_NODE) {
-        spanRange.setStart(spanEl.firstChild, 0);
-        spanRange.setEnd(
-          spanEl.firstChild,
-          spanEl.firstChild.textContent?.length ?? 0
-        );
-      } else {
-        spanRange.selectNodeContents(spanEl);
-      }
-
-      const matched: LintFinding[] = [];
-
-      for (const finding of lintFindings(editor)) {
-        const range = lintRange(editor, finding.id);
-        const findingDom = range && resolveDOMRange(editor, range);
-
-        if (!findingDom) continue;
-        if (
-          findingDom.compareBoundaryPoints(
-            globalThis.Range.START_TO_END,
-            spanRange
-          ) > 0 &&
-          findingDom.compareBoundaryPoints(
-            globalThis.Range.END_TO_START,
-            spanRange
-          ) < 0
-        ) {
-          matched.push(finding);
-        }
-      }
-
-      matched.sort(
-        (a, b) => SEVERITY_ORDER[b.severity] - SEVERITY_ORDER[a.severity]
+    const resolveLintHitIds = (
+      hits: ReadonlyArray<{ readonly key: string; readonly source: string }>
+    ): readonly string[] => {
+      const hitIds = new Set(
+        hits.filter((hit) => hit.source === 'lint').map((hit) => hit.key)
       );
-
-      return matched.map((finding) => finding.id);
+      if (hitIds.size === 0) return [];
+      return lintFindings(editor)
+        .filter((finding) => hitIds.has(finding.id))
+        .sort((a, b) => SEVERITY_ORDER[b.severity] - SEVERITY_ORDER[a.severity])
+        .map((finding) => finding.id);
     };
 
     const view = editable.ownerDocument.defaultView ?? window;
     let holdingHoverClick = false;
     let handoffFrame = 0;
+    let isTouchPointer = false;
 
     const cancelHandoff = () => {
       holdingHoverClick = false;
@@ -509,7 +479,7 @@ export function LintPopover({
     const resetHover = () => {
       cancelHandoff();
       clearTimer(hoverTimerRef, hoverTimerKindRef);
-      hoveredSpanRef.current = null;
+      hoveredKeyRef.current = null;
       setHoveredIds(null);
     };
 
@@ -520,34 +490,31 @@ export function LintPopover({
         'close',
         HOVER_CLOSE_DELAY_MS,
         () => {
-          hoveredSpanRef.current = null;
+          hoveredKeyRef.current = null;
           setHoveredIds(null);
         }
       );
     };
 
     const onPointerDown = (event: PointerEvent) => {
+      isTouchPointer = event.pointerType === 'touch';
       cancelHandoff();
       clearTimer(hoverTimerRef, hoverTimerKindRef);
 
-      const target = event.target instanceof HTMLElement ? event.target : null;
-      const spanEl =
-        target?.closest<HTMLElement>('[data-lint-severity]') ?? null;
       const activeHoveredIds = liveHoverStateRef.current.hoveredIds;
-
-      if (
-        event.pointerType === 'touch' ||
-        event.button !== 0 ||
-        !spanEl ||
-        !editable.contains(spanEl) ||
-        activeHoveredIds === null
-      ) {
+      if (isTouchPointer || event.button !== 0 || activeHoveredIds === null) {
         resetHover();
         return;
       }
 
-      const matchesHovered = resolveSpanFindings(spanEl).some((id) =>
-        activeHoveredIds.includes(id)
+      const hit = hitTest(
+        activeMounted,
+        event.clientX,
+        event.clientY,
+        LINT_HIGHLIGHT_CHANNELS
+      );
+      const matchesHovered = resolveLintHitIds(hit?.annotations ?? []).some(
+        (id) => activeHoveredIds.includes(id)
       );
 
       if (!matchesHovered) {
@@ -569,46 +536,44 @@ export function LintPopover({
       });
     };
 
-    const onPointerMove = (event: PointerEvent) => {
-      if (event.pointerType === 'touch') return;
-      const target = event.target instanceof HTMLElement ? event.target : null;
-      const spanEl =
-        target?.closest<HTMLElement>('[data-lint-severity]') ?? null;
-
-      if (!spanEl || !editable.contains(spanEl)) {
-        if (hoveredSpanRef.current !== null) {
-          hoveredSpanRef.current = null;
-          queueClose();
-        }
-        return;
-      }
-
-      if (spanEl === hoveredSpanRef.current) {
-        if (hoverTimerKindRef.current === 'close') {
-          clearTimer(hoverTimerRef, hoverTimerKindRef);
-        }
-        return;
-      }
-
-      hoveredSpanRef.current = spanEl;
-      restartTimer(
-        hoverTimerRef,
-        hoverTimerKindRef,
-        'open',
-        HOVER_OPEN_DELAY_MS,
-        () => {
-          if (!spanEl.isConnected) return;
-          const ids = resolveSpanFindings(spanEl);
-
-          setHoveredIds(ids.length > 0 ? ids : null);
-        }
-      );
+    const onPointerMoveType = (event: PointerEvent) => {
+      isTouchPointer = event.pointerType === 'touch';
     };
 
-    const onPointerLeave = () => {
-      hoveredSpanRef.current = null;
-      queueClose();
-    };
+    const stopHover = observeAnnotationHover(
+      activeMounted,
+      (hit) => {
+        if (isTouchPointer) return;
+        const ids = hit ? resolveLintHitIds(hit.annotations) : [];
+        if (ids.length === 0) {
+          if (hoveredKeyRef.current !== null) {
+            hoveredKeyRef.current = null;
+            queueClose();
+          }
+          return;
+        }
+        const key = ids.join(',');
+        if (key === hoveredKeyRef.current) {
+          if (hoverTimerKindRef.current === 'close') {
+            clearTimer(hoverTimerRef, hoverTimerKindRef);
+          }
+          return;
+        }
+        hoveredKeyRef.current = key;
+        restartTimer(
+          hoverTimerRef,
+          hoverTimerKindRef,
+          'open',
+          HOVER_OPEN_DELAY_MS,
+          () => {
+            if (hoveredKeyRef.current === key) {
+              setHoveredIds(ids);
+            }
+          }
+        );
+      },
+      LINT_HIGHLIGHT_CHANNELS
+    );
 
     const offCommit = editor.subscribe((receipt) => {
       if (
@@ -625,21 +590,20 @@ export function LintPopover({
     });
 
     editable.addEventListener('pointerdown', onPointerDown);
-    editable.addEventListener('pointermove', onPointerMove);
-    editable.addEventListener('pointerleave', onPointerLeave);
+    editable.addEventListener('pointermove', onPointerMoveType, true);
     view.addEventListener('pointerup', onPointerEnd, true);
     view.addEventListener('pointercancel', onPointerEnd, true);
 
     return () => {
       offCommit();
+      stopHover();
       editable.removeEventListener('pointerdown', onPointerDown);
-      editable.removeEventListener('pointermove', onPointerMove);
-      editable.removeEventListener('pointerleave', onPointerLeave);
+      editable.removeEventListener('pointermove', onPointerMoveType, true);
       view.removeEventListener('pointerup', onPointerEnd, true);
       view.removeEventListener('pointercancel', onPointerEnd, true);
       resetHover();
     };
-  }, [editableElement, editableRef, editor, readOnly]);
+  }, [editableElement, editableRef, editor, mounted, readOnly]);
 
   React.useEffect(() => {
     if (!isHoverMode) return undefined;
@@ -692,7 +656,7 @@ export function LintPopover({
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'F8') setClosed(null);
+      if (isDiagnosticPopoverReopenKey(event)) setClosed(null);
     };
     const onFocusOut = () => {
       dismissHover();
@@ -770,6 +734,13 @@ export function LintPopover({
 
   if (!isOpen || !primary) return null;
 
+  const restoreFocusIfInside = () =>
+    restoreFocusFromPopover(popoverRef, () => {
+      const target = mounted ?? mountedOf(editor);
+      if (target) target.view.focus();
+      else focusEditor(editor);
+    });
+
   return (
     <FloatingPopover
       isInside={(target) => Boolean(editableRef.current?.contains(target))}
@@ -785,11 +756,14 @@ export function LintPopover({
         data-mode={isHoverMode ? 'hover' : 'caret'}
         data-severity={primary.severity}
         data-slot="lint-popover"
+        ref={popoverRef}
+        tabIndex={-1}
         onEscapeKeyDown={() => {
           dismissHover();
           if (!isHoverMode) {
             setClosed({ id: primary.id, ruleId: primary.ruleId });
           }
+          restoreFocusIfInside();
         }}
         onFinalFocus={(event) => event.preventDefault()}
         onInitialFocus={(event) => event.preventDefault()}
@@ -879,6 +853,7 @@ export function LintPopover({
                         onClick={() => {
                           lintFix(editor, finding.id, index);
                           if (isHoverMode) closeHover();
+                          restoreFocusIfInside();
                         }}
                         size="sm"
                         title={
@@ -921,6 +896,7 @@ export function LintPopover({
                     onClick={() => {
                       lintDismiss(editor, finding.id);
                       if (isHoverMode) closeHover();
+                      restoreFocusIfInside();
                     }}
                     size="sm"
                     variant="ghost"
@@ -1829,7 +1805,9 @@ const EMPTY_LENGTH_REPORT: SentenceLengthReport = computeSentenceLengthReport(
   []
 );
 const NO_ROLE_SUMMARY: readonly SentenceRoleSummaryItem[] = Object.freeze([]);
-const EMPTY_SENTENCE_DECORATIONS: readonly Decoration[] = Object.freeze([]);
+const EMPTY_SENTENCE_DECORATIONS: readonly SentenceLensPart[] = Object.freeze(
+  []
+);
 
 const sentenceLensInitialState: SentenceLensPluginState = {
   active: false,
@@ -1951,11 +1929,11 @@ export function sentenceLensStepRole(
 /**
  * View-local dual-mode sentence highlight lens (`Off | Sentence length | Sentence roles`).
  * Paints transient decorations with `static: false` (zero canonical document mutation)
- * and keeps its own per-block cache independent of `platejs/labs/lint` action bridges.
+ * and keeps its own per-block cache independent of `platejs/diagnostics` action bridges.
  */
 interface SentenceLensInstance {
-  readonly decorate: (view: Editor) => readonly Decoration[];
   readonly dispose: () => void;
+  readonly nodes: (state: EditorState) => readonly SentenceLensPart[];
   readonly observe: (refresh: () => void) => () => void;
   readonly onCommit: (receipt: Receipt) => void;
   readonly runtime: SentenceLensRuntime;
@@ -2524,15 +2502,18 @@ function ensureSentenceLensInstance(editor: Editor): SentenceLensInstance {
   sentenceLensRuntimes.set(pluginStore, runtime);
 
   const instance: SentenceLensInstance = {
-    decorate: () => {
+    dispose: () => {
+      abortAllInflight();
+      listeners.clear();
+      sentenceLensRuntimes.delete(pluginStore);
+      sentenceLensInstances.delete(pluginStore);
+    },
+    nodes: (state) => {
       const mode = pluginStore.get('mode');
       if (mode === 'off') return EMPTY_SENTENCE_DECORATIONS;
-
       const current = ensureIndex();
       if (current.items.length === 0) return EMPTY_SENTENCE_DECORATIONS;
-
-      const decorations: Decoration[] = [];
-
+      const decorations: SentenceLensPart[] = [];
       for (const info of current.byId.values()) {
         const { attrs, className } = sentenceItemAttributes(
           mode,
@@ -2544,21 +2525,12 @@ function ensureSentenceLensInstance(editor: Editor): SentenceLensInstance {
           info.entry.end
         );
         if (!range) continue;
-
-        decorations.push({
-          kind: 'mark',
-          range,
-          spec: { attrs: { ...attrs, class: className }, tag: 'span' },
-        });
+        const spec = { attrs: { ...attrs, class: className }, tag: 'span' };
+        for (const [blockKey, from, to] of cutRange(state, range)) {
+          decorations.push([blockKey, { kind: 'mark', from, to, spec }]);
+        }
       }
-
       return decorations;
-    },
-    dispose: () => {
-      abortAllInflight();
-      listeners.clear();
-      sentenceLensRuntimes.delete(pluginStore);
-      sentenceLensInstances.delete(pluginStore);
     },
     observe: (refresh) => {
       listeners.add(refresh);
@@ -2600,12 +2572,12 @@ const RawSentenceLensPlugin = definePlugin({
           ensureSentenceLensInstance(editor).onCommit(receipt);
         },
       }),
-      provide(decorationFacet, {
-        decorate: ({ editor }) =>
-          ensureSentenceLensInstance(editor).decorate(editor),
-        observe: ({ editor, refresh }) =>
-          ensureSentenceLensInstance(editor).observe(refresh),
+      decoration({
         pluginKey: 'sentenceLens',
+        nodes: (state, { editor }) =>
+          ensureSentenceLensInstance(editor).nodes(state),
+        observe: ({ editor, refresh }) =>
+          ensureSentenceLensInstance(editor).observe(() => refresh([])),
       }),
     ];
   },
@@ -2701,28 +2673,20 @@ const formatTopRoleSummary = (scores: readonly SentenceRoleScore[]): string =>
 
 const isCaretInsideDiagnosticSpan = (
   editor: Editor,
-  editable: HTMLElement | null
+  mounted: Mounted | null | undefined
 ): boolean => {
   if (hasPlugin(editor, LintPlugin) && lintAt(editor).length > 0) {
     return true;
   }
-  if (!editable) return false;
+  const activeMounted = mounted ?? mountedOf(editor);
+  if (!activeMounted) return false;
 
   const selection = rangeOf(selectionOf(editor));
-
   if (!selection) return false;
 
-  const domRange = resolveDOMRange(editor, selection);
-
-  if (!domRange) return false;
-
-  const container =
-    domRange.startContainer.nodeType === Node.ELEMENT_NODE
-      ? (domRange.startContainer as HTMLElement)
-      : domRange.startContainer.parentElement;
-
-  return Boolean(
-    container?.closest('[data-lint-severity], [data-diagnostic-severity]')
+  return (
+    annotationsAt(activeMounted, selection.focus, LINT_HIGHLIGHT_CHANNELS)
+      .length > 0
   );
 };
 
@@ -2804,10 +2768,7 @@ export function SentenceLensTooltip({ mounted }: SlotProps) {
       );
 
       return {
-        diagnosticAtCaret: isCaretInsideDiagnosticSpan(
-          current,
-          editableElement ?? editableRef.current
-        ),
+        diagnosticAtCaret: isCaretInsideDiagnosticSpan(current, mounted),
         manualRange: expanded && !matched,
         matchesSentence: matched,
       };
@@ -2889,7 +2850,16 @@ export function SentenceLensTooltip({ mounted }: SlotProps) {
       const target = event.target instanceof HTMLElement ? event.target : null;
 
       // Yield hover inspection whenever the pointer rests on a lint or guardrail underline.
-      if (target?.closest('[data-lint-severity], [data-diagnostic-severity]')) {
+      const activeMounted = mounted ?? mountedOf(editor);
+      if (
+        activeMounted &&
+        (hitTest(
+          activeMounted,
+          event.clientX,
+          event.clientY,
+          LINT_HIGHLIGHT_CHANNELS
+        )?.annotations.length ?? 0) > 0
+      ) {
         if (hoveredSpanRef.current !== null) {
           hoveredSpanRef.current = null;
           scheduleHoverClose();
@@ -2948,7 +2918,15 @@ export function SentenceLensTooltip({ mounted }: SlotProps) {
       editable.removeEventListener('pointerdown', onPointerDown);
       dismissHover();
     };
-  }, [dismissHover, editableElement, editableRef, mode, scheduleHoverClose]);
+  }, [
+    dismissHover,
+    editableElement,
+    editableRef,
+    editor,
+    mode,
+    mounted,
+    scheduleHoverClose,
+  ]);
 
   const isOpen = mode !== 'off' && activeSentence !== null;
 
