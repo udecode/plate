@@ -4,11 +4,11 @@ import * as React from 'react';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 const LINT_WARNING_CLASS =
-  'underline decoration-wavy decoration-from-font underline-offset-4 decoration-amber-600 dark:decoration-amber-400';
+  'underline decoration-wavy decoration-2 decoration-[#e69600]';
 const LINT_ERROR_CLASS =
-  'underline decoration-wavy decoration-from-font underline-offset-4 decoration-destructive';
+  'underline decoration-wavy decoration-2 decoration-[#dc2828]';
 const LINT_INFO_CLASS =
-  'underline decoration-wavy decoration-from-font underline-offset-4 decoration-sky-600 dark:decoration-sky-400';
+  'underline decoration-wavy decoration-2 decoration-[#3c82f0]';
 
 const SIGN_OFF_ROWS = [
   ['Legal', 'Maya Chen', 'Pending §8.2 cap'],
@@ -77,7 +77,7 @@ export function HomeDocsFallback() {
           <span className="me-1 text-foreground/75 line-through decoration-foreground/55 dark:text-muted-foreground dark:decoration-muted-foreground/70">
             90&nbsp;days
           </span>
-          <span className="ms-1 rounded-xs bg-[color-mix(in_oklab,var(--editor-suggestion-7)_14%,transparent)] text-[var(--editor-suggestion-7)] underline decoration-2 underline-offset-2">
+          <span className="ms-1 rounded-xs bg-[color-mix(in_oklab,var(--editor-suggestion-8)_14%,transparent)] text-[var(--editor-suggestion-8)] underline decoration-2 underline-offset-2">
             30&nbsp;days
           </span>
           , then purged from primary and{' '}
@@ -150,7 +150,7 @@ export function HomeDocsFallback() {
 
       <div
         aria-hidden
-        className="pointer-events-none absolute top-[109px] right-3 hidden w-[268px] flex-col gap-2.5 @min-[560px]:flex"
+        className="pointer-events-none absolute top-[149px] right-3 hidden w-[268px] flex-col gap-2.5 @min-[560px]:flex"
       >
         <div className="rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-xs">
           <div className="flex min-h-6 items-center gap-1.5">
@@ -164,7 +164,7 @@ export function HomeDocsFallback() {
                 Agent
               </span>
               <span className="shrink-0 text-xs leading-4 text-muted-foreground tabular-nums">
-                Dec 9
+                now
               </span>
             </div>
           </div>
@@ -196,7 +196,7 @@ export function HomeDocsFallback() {
                   Maya Chen
                 </span>
                 <span className="shrink-0 text-xs leading-4 text-muted-foreground tabular-nums">
-                  Dec 8
+                  Dec 8, 2026
                 </span>
               </div>
               <div className="ms-auto -me-1.5 flex shrink-0 items-center">
@@ -224,7 +224,7 @@ export function HomeDocsFallback() {
                   Devon Brooks
                 </span>
                 <span className="shrink-0 text-xs leading-4 text-muted-foreground tabular-nums">
-                  Dec 8
+                  Dec 8, 2026
                 </span>
               </div>
               <div className="ms-auto -me-1.5 flex shrink-0 items-center">

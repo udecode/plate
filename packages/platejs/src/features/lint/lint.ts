@@ -3,7 +3,6 @@ import {
   decorationFacet,
   definePlugin,
   type Editor,
-  editorOf,
   type ElementNode,
   ends,
   type FacetNode,
@@ -25,6 +24,7 @@ import {
   type Transaction,
   visitBlocks,
 } from '../../core';
+import { hostOf, type PluginHost } from '../../core/reader';
 import { recall } from '../../core/recall';
 import {
   given,
@@ -145,12 +145,12 @@ type LintController = ReturnType<typeof createLintController>;
 
 const LINT_RUNTIMES =
   /*#__PURE__*/
-  new WeakMap<Editor, LintController>();
+  new WeakMap<PluginHost['stores'], LintController>();
 
 const isTx = (target: Editor | Transaction): target is Transaction =>
   'step' in target && 'start' in target;
 const runtimeOf = (target: Editor | Transaction) =>
-  LINT_RUNTIMES.get(editorOf(target));
+  LINT_RUNTIMES.get(hostOf(target).stores);
 const txOf = (target: Editor | Transaction) =>
   isTx(target) ? target : undefined;
 
@@ -622,12 +622,13 @@ export const LintPlugin = definePlugin<LintOptions>({
       provide(lifecycleFacet, {
         key: 'lint',
         mount: ({ editor }) => {
+          const { stores } = hostOf(editor);
           const controller = createLintController(editor);
-          LINT_RUNTIMES.set(editor, controller);
+          LINT_RUNTIMES.set(stores, controller);
           return () => {
             controller.dispose();
-            if (LINT_RUNTIMES.get(editor) === controller) {
-              LINT_RUNTIMES.delete(editor);
+            if (LINT_RUNTIMES.get(stores) === controller) {
+              LINT_RUNTIMES.delete(stores);
             }
           };
         },

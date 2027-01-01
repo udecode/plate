@@ -105,10 +105,10 @@ export function HomeDocsEditor({ compact }: { compact: boolean }) {
         compact &&
           '[&_[data-comment-excerpt]]:hidden [&_[data-slot=fixed-toolbar]]:hidden [&_[data-suggestion-review]_.mb-4]:mb-0 [&_[data-suggestion-review]_[data-slot=comment-composer]]:hidden',
         // The tile's margin column is narrow, so the AI card drops its avatar
-        // indent and sets its rationale smaller. On short screens the thread
-        // drops its reply box so both cards fit the tile.
+        // indent and rationale box so Accept/Reject fit above the fold. On
+        // short screens the comment thread also drops its second reply.
         compact &&
-          '[&_[data-suggestion-review]>div]:ps-0 [&_[data-slot=suggestion-reason]]:py-1.5 [&_[data-slot=suggestion-reason]]:text-[13px] [@media(max-height:1000px)]:[&_[data-comment-thread]>div:nth-of-type(n+2)]:hidden',
+          '[&_[data-suggestion-review]>div]:ps-0 [&_[data-slot=suggestion-reason]]:hidden [@media(max-height:1000px)]:[&_[data-comment-thread]>div:nth-of-type(n+2)]:hidden',
         // Keep compact tile tables readable without splitting words mid-word
         // beside the margin column; narrower panes scroll inside the table.
         compact &&

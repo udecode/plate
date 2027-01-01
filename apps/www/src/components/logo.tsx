@@ -1,16 +1,12 @@
-'use client';
-
 import Link from 'next/link';
 
 import { Button } from '@/components/ui/button';
 import { siteConfig } from '@/config/site';
-import { getLocalizedPath, useLocale } from '@/hooks/useLocale';
+import { hrefWithLocale } from '@/lib/withLocale';
 
 import { Icons } from './icons';
 
-export function Logo() {
-  const locale = useLocale();
-
+export function Logo({ locale = 'en' }: { locale?: 'cn' | 'en' }) {
   return (
     <Button
       asChild
@@ -18,7 +14,7 @@ export function Logo() {
       variant="ghost"
       className="h-8 shrink-0 gap-1.5 px-2 text-foreground lg:mr-1"
     >
-      <Link href={getLocalizedPath(locale, '/')}>
+      <Link href={hrefWithLocale('/', locale)}>
         <Icons.logo aria-hidden="true" className="size-4 shrink-0" />
         <span className="text-sm font-semibold tracking-tight">
           {siteConfig.name}

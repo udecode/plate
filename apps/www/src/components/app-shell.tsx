@@ -4,7 +4,13 @@ import { DesignerRouteSync } from '@/components/shell-layout-frame';
 import { SiteFooter } from '@/components/site-footer';
 import { SiteHeader } from '@/components/site-header';
 
-export function AppShell({ children }: { children: ReactNode }) {
+export function AppShell({
+  children,
+  locale = 'en',
+}: {
+  children: ReactNode;
+  locale?: 'cn' | 'en';
+}) {
   return (
     <div
       data-slot="layout"
@@ -13,16 +19,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <Suspense fallback={null}>
         <DesignerRouteSync targetSlot="layout" />
       </Suspense>
-      <Suspense
-        fallback={
-          <header
-            aria-hidden="true"
-            className="sticky top-0 z-50 h-(--header-height) w-full bg-background"
-          />
-        }
-      >
-        <SiteHeader />
-      </Suspense>
+      <SiteHeader locale={locale} />
       <main className="flex min-h-0 flex-1 flex-col">{children}</main>
       <Suspense fallback={null}>
         <SiteFooter />

@@ -1,7 +1,6 @@
 import {
   blocksIn,
   type Editor,
-  editorOf,
   ends,
   hasEdits,
   type NodeKey,
@@ -11,6 +10,7 @@ import {
   selectionOf,
   span,
 } from '../../core';
+import { hostOf } from '../../core/reader';
 import { recall } from '../../core/recall';
 import { selectionRoot } from '../../core/tree-selection';
 import {
@@ -555,9 +555,10 @@ export function createDiagnosticsController(
       setProviders([]);
       listeners.clear();
       if (!editor) return;
-      WRITE_GUARDS.get(editorOf(editor))?.delete(controller);
-      if (DIAGNOSTICS_CONTROLLERS.get(editor) === controller) {
-        DIAGNOSTICS_CONTROLLERS.delete(editor);
+      const { stores } = hostOf(editor);
+      WRITE_GUARDS.get(stores)?.delete(controller);
+      if (DIAGNOSTICS_CONTROLLERS.get(stores) === controller) {
+        DIAGNOSTICS_CONTROLLERS.delete(stores);
       }
     },
     docId: () => docId,
@@ -619,7 +620,7 @@ export function createDiagnosticsController(
     },
   };
   if (editor && canWrite) {
-    recall(WRITE_GUARDS, editorOf(editor), () => new Map()).set(
+    recall(WRITE_GUARDS, hostOf(editor).stores, () => new Map()).set(
       controller,
       canWrite
     );

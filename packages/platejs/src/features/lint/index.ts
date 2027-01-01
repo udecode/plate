@@ -9,6 +9,7 @@ import {
   type NodeJSON,
   provide,
 } from '../../core';
+import { hostOf } from '../../core/reader';
 import { DIAGNOSTICS_CONTROLLERS, resolveDiagnosticTarget } from './actions';
 import { createDiagnosticsController } from './controller';
 import { given, showFindings } from './shared';
@@ -104,28 +105,34 @@ export const createDiagnosticsPlugin = (
         showFindings({
           pluginKey: 'diagnostics',
           read: (editor) => {
-            const controller = DIAGNOSTICS_CONTROLLERS.get(editor);
+            const controller = DIAGNOSTICS_CONTROLLERS.get(
+              hostOf(editor).stores
+            );
             if (!controller) return [];
             const { root } = options;
             const docId = controller.docId();
             return findingsIn(editor, controller.store, given({ docId, root }));
           },
           subscribe: (editor, listener) =>
-            DIAGNOSTICS_CONTROLLERS.get(editor)?.store.subscribe(listener),
+            DIAGNOSTICS_CONTROLLERS.get(hostOf(editor).stores)?.store.subscribe(
+              listener
+            ),
           versionOf: (editor) =>
-            DIAGNOSTICS_CONTROLLERS.get(editor)?.store.version(),
+            DIAGNOSTICS_CONTROLLERS.get(hostOf(editor).stores)?.store.version(),
         })
       ),
       provide(lifecycleFacet, {
         key: 'diagnostics',
         mount: ({ editor }) => {
           const controller = createDiagnosticsController(editor, options);
-          DIAGNOSTICS_CONTROLLERS.set(editor, controller);
+          DIAGNOSTICS_CONTROLLERS.set(hostOf(editor).stores, controller);
           controller.getDiagnostics();
           return () => controller.dispose();
         },
         onCommit: ({ editor, receipt }) =>
-          DIAGNOSTICS_CONTROLLERS.get(editor)?.handleCommit(receipt),
+          DIAGNOSTICS_CONTROLLERS.get(hostOf(editor).stores)?.handleCommit(
+            receipt
+          ),
       }),
     ],
     key: 'diagnostics',

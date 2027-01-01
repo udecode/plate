@@ -4,7 +4,6 @@ import {
   byId,
   deleteRange,
   type Editor,
-  editorOf,
   type EditorState,
   elementOf,
   ends,
@@ -18,6 +17,7 @@ import {
   textOf,
   type Transaction,
 } from '../../core';
+import { hostOf, type PluginHost } from '../../core/reader';
 import { selectionRoot } from '../../core/tree-selection';
 import { compareEdges, given, isTouching, project } from './shared';
 import type {
@@ -36,12 +36,15 @@ import type {
 
 export const DIAGNOSTICS_CONTROLLERS =
   /*#__PURE__*/
-  new WeakMap<Editor, DiagnosticsController>();
+  new WeakMap<PluginHost['stores'], DiagnosticsController>();
 
 /** Where the controllers of an editor let actions write. Each one that has a guard has a say. */
 export const WRITE_GUARDS =
   /*#__PURE__*/
-  new WeakMap<Editor, Map<DiagnosticsController, DiagnosticActionWriteGuard>>();
+  new WeakMap<
+    PluginHost['stores'],
+    Map<DiagnosticsController, DiagnosticActionWriteGuard>
+  >();
 
 /** The name of a root as the document has it, where the main one has none. */
 export const nameOf = (root?: string) => (root === 'main' ? undefined : root);
@@ -252,9 +255,9 @@ function applyAll(
   > = [];
   const customs: Array<Plan & Readonly<{ run: (tx: Transaction) => unknown }>> =
     [];
-  const own = editorOf(editor);
+  const { stores } = hostOf(editor);
   const guards = [
-    ...(WRITE_GUARDS.get(own)?.values() ?? []),
+    ...(WRITE_GUARDS.get(stores)?.values() ?? []),
     ...(options.canWrite ? [options.canWrite] : []),
   ];
   for (const [index, { asked, wanted }] of requests.entries()) {
@@ -262,7 +265,7 @@ function applyAll(
     const diagnostic =
       typeof asked === 'string'
         ? (options.store?.get(id) ??
-          DIAGNOSTICS_CONTROLLERS.get(own)?.store.get(id))
+          DIAGNOSTICS_CONTROLLERS.get(stores)?.store.get(id))
         : asked;
     const action = diagnostic && actionOf(diagnostic, wanted);
     if (!diagnostic || !action || editor.readOnly) {

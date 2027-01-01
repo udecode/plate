@@ -646,6 +646,7 @@
     "test:partition:labs-explainer": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-explainer",
     "test:partition:labs-format-blocks": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-format-blocks",
     "test:partition:labs-lens": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-lens",
+    "test:partition:labs-lint": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-lint",
     "test:partition:labs-mcp-apps": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-mcp-apps",
     "test:partition:labs-meeting-docs": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-meeting-docs",
     "test:partition:labs-workspace": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-workspace",
@@ -681,7 +682,7 @@
     "test:partition:upload": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs upload",
     "test:partition:virtualized": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs virtualized",
     "test:partition:workspace-synced-block": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-synced-block",
-    "test:shard:features": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs comments,database,database-react,database-records,date,details,dnd-react,field,find,footnote,labs-database-automations,labs-doc-audio,labs-format-blocks,lock --shard-task=test:shard:features",
+    "test:shard:features": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs comments,database,database-react,database-records,date,details,dnd-react,field,find,footnote,labs-database-automations,labs-doc-audio,labs-format-blocks,labs-lint,lock --shard-task=test:shard:features",
     "test:shard:tables-docs": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs docx-core,docx-export,docx-import,docx-paste,math,pagination,table,table-react --shard-task=test:shard:tables-docs",
     "test:watch": "node ../../tooling/scripts/plate-pkg.cjs p:test:watch",
     "typecheck": "node ../../tooling/scripts/typecheck.mjs platejs"
