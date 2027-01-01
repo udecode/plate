@@ -1,5 +1,13 @@
 # platejs
 
+## 54.0.0-beta.209
+
+### Patch Changes
+
+- [`7ebb416`](https://github.com/udecode/plate/commit/7ebb416687543ec41a2468d930c65cfb401d735b) by [@zbeyens](https://github.com/zbeyens) –
+  - Import diagnostics from `platejs/labs/lint` alongside lint rules and fixes.
+  - Import schema compilation tools from `@platejs/cli/compiler`. Generated editor types work without a CLI import.
+
 ## 54.0.0-beta.208
 
 ### Patch Changes
