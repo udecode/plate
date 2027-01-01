@@ -542,7 +542,7 @@
       ]
     },
     "dnd": {
-      "count": 8,
+      "count": 12,
       "groups": [
         {
           "items": [
@@ -564,8 +564,16 @@
         {
           "items": [
             {
+              "id": "DND-03",
+              "text": "A drop into another editor copies and undoes only there"
+            },
+            {
               "id": "DND-06",
               "text": "Block handle menu opens, runs duplicate, and Escape returns focus to editor"
+            },
+            {
+              "id": "DND-03",
+              "text": "Both split panes offer handles regardless of caret focus"
             },
             {
               "id": "DND-12",
@@ -578,6 +586,14 @@
             {
               "id": "DND-08",
               "text": "Right-click block context menu and bottom-padding click preserve selection and focus"
+            },
+            {
+              "id": "DND-06",
+              "text": "The block menu shortcut reveals its offscreen anchor"
+            },
+            {
+              "id": "DND-10",
+              "text": "The gutter leaves the task checkbox clickable"
             }
           ],
           "title": "L2: DnD blocks, columns, and handle menus black-box journeys"
