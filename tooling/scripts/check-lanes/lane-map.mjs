@@ -119,6 +119,7 @@ export const LANE_MAP = Object.freeze({
       'packages/platejs/src/pagination/**',
       'packages/platejs/src/react/virtualized/**',
       'packages/platejs/type-tests/pagination-*',
+      'tooling/gauntlet/pagination/**',
     ]),
   }),
   react: Object.freeze({

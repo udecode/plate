@@ -70,12 +70,6 @@ export class Sight {
   constructor(paged: Paged) {
     this.#book = paged.book;
     this.#paged = paged;
-    // Rows that are not on the page do not report that they have other letters now.
-    paged.book.mounted.host.ownerDocument.fonts?.addEventListener(
-      'loadingdone',
-      () => paged.configure({}),
-      { signal: paged.signal }
-    );
     paged.signal.addEventListener('abort', () => {
       this.rest();
       if (!this.#sizes) return;

@@ -49,7 +49,7 @@ export const printers = new WeakSet<HTMLElement>();
  */
 const PAGE_SELECTION = 'page-selection';
 /** Space between two pages that lie side by side. */
-const FOLD = 24;
+export const FOLD = 24;
 /** Sheets above and below those in sight that are drawn too. */
 const OVERSCAN = 1;
 
@@ -57,11 +57,12 @@ const OVERSCAN = 1;
 export interface DeskSettings {
   readonly page: PageSettings;
   readonly gap: number;
-  readonly isSpread: boolean;
+  readonly spread: boolean | 'cover';
   /** Whether pages have a header and a footer. */
   readonly bands: Readonly<Record<Area, boolean>>;
 }
 type Area = 'footer' | 'header';
+const leadOf = (spread: DeskSettings['spread']) => (spread === 'cover' ? 1 : 0);
 export const sheetOf = (
   page: PageSettings,
   section = 0,
@@ -78,9 +79,9 @@ export const sheetOf = (
     columnGap: spacePx,
   };
 };
-/** What the engine makes of the settings, and all in them that decides where text lies but the ends of the sections. */
+/** What the engine makes of the settings, and all in them that decides where lines wrap but the ends of the sections. */
 const optionsOf = (
-  { page, gap, isSpread }: DeskSettings,
+  { page, gap, spread }: DeskSettings,
   insets: ChromeMarginInsets,
   editor: Editor
 ): readonly [options: PagedOptions, shape: string] => {
@@ -98,7 +99,8 @@ const optionsOf = (
     ...resolvePaginationFlow(editor),
     sheet: (section: number) => sheets[section] ?? required(sheets.at(-1)),
     gap,
-    facing: isSpread ? FOLD : undefined,
+    facing: spread ? FOLD : undefined,
+    lead: leadOf(spread),
     ends: sections
       .slice(0, -1)
       .map(({ afterBlockIndex = 1 / 0 }) => afterBlockIndex),
@@ -107,7 +109,7 @@ const optionsOf = (
       ['oddPage', 'evenPage'].indexOf(sections[section]?.breakType ?? ''),
   };
   const breaks = sections.map(({ breakType }) => breakType);
-  return [options, JSON.stringify([gap, isSpread, sheets, breaks])];
+  return [options, JSON.stringify([sheets, breaks])];
 };
 /** A sheet without text. */
 const blank = (sheet: Sheet): PlacedSheet => {
@@ -115,7 +117,7 @@ const blank = (sheet: Sheet): PlacedSheet => {
   return { sheet, x: 0, y: 0, width, height, first: 0, last: 0 };
 };
 const pageOf = (
-  { isSpread, page }: DeskSettings,
+  { spread, page }: DeskSettings,
   { sheet, x, y, width, height }: PlacedSheet,
   index: number,
   sectionIndex: number,
@@ -157,7 +159,7 @@ const pageOf = (
         }))
       : undefined,
     footnotes,
-    spreadIndex: isSpread ? Math.floor(index / 2) : undefined,
+    spreadIndex: spread ? (index + leadOf(spread)) >> 1 : undefined,
   });
 };
 /** The page that is there before any text was read. */
@@ -265,9 +267,7 @@ export class Desk {
     const [options, shape] = optionsOf(settings, this.#insets, mounted.editor);
     if (isSame && shape === this.#shape) return;
     if (shape === this.#shape && paged.book.rows.isDivided(options.ends)) {
-      paged.book.options = options;
-      this.#make();
-      this.#tell();
+      paged.arrange(options);
       return;
     }
     this.#shape = shape;

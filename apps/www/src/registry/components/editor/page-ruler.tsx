@@ -263,10 +263,23 @@ function TabStopGlyph({
   );
 }
 
-const observeRulerResize = (
+/**
+ * Measures again when the ruler or what scrolls below it has another size. Call it once per mount: an element that is
+ * observed again while sizes are reported waits for the next frame, and browsers raise an error for that.
+ */
+function observeRulerHost(
   elements: ReadonlyArray<Element | null | undefined>,
   callback: () => void
-): (() => void) => observeResize(new Set(elements), callback);
+): () => void {
+  const unobserve = observeResize(new Set(elements), callback);
+
+  window.addEventListener('resize', callback, { passive: true });
+
+  return () => {
+    unobserve();
+    window.removeEventListener('resize', callback);
+  };
+}
 
 export function PageRuler({
   className,
@@ -437,166 +450,156 @@ export function PageRuler({
       )
     : 72;
 
-  React.useLayoutEffect(() => {
-    if (!layout || layout.pages.length === 0) return undefined;
+  const measureHost = React.useEffectEvent(() => {
+    if (!layout || layout.pages.length === 0) return;
+    const bar = barRef.current;
 
-    const measureHost = () => {
-      const bar = barRef.current;
+    if (!bar) {
+      setBarBounds(null);
+      return;
+    }
 
-      if (!bar) {
-        setBarBounds((prev) => (prev === null ? prev : null));
-        return;
-      }
+    const barRect = bar.getBoundingClientRect();
+    const scrollRect =
+      scrollContainerRef?.current?.getBoundingClientRect() ??
+      pageBox?.clipRect ??
+      null;
+    const nextGuideBottom =
+      scrollRect && scrollRect.bottom > barRect.bottom
+        ? scrollRect.bottom
+        : window.innerHeight;
 
-      const barRect = bar.getBoundingClientRect();
-      const scrollRect =
-        scrollContainerRef?.current?.getBoundingClientRect() ??
-        pageBox?.clipRect ??
-        null;
-      const nextGuideBottom =
-        scrollRect && scrollRect.bottom > barRect.bottom
-          ? scrollRect.bottom
-          : typeof window !== 'undefined'
-            ? window.innerHeight
-            : barRect.bottom + 600;
-
-      setBarBounds((prev) =>
-        prev &&
-        Math.abs(prev.barLeft - barRect.left) < 0.5 &&
-        Math.abs(prev.barTop - barRect.top) < 0.5 &&
-        Math.abs(prev.barBottom - barRect.bottom) < 0.5 &&
-        Math.abs(prev.barWidth - barRect.width) < 0.5 &&
-        Math.abs(prev.guideBottom - nextGuideBottom) < 0.5
-          ? prev
-          : {
-              barBottom: barRect.bottom,
-              barLeft: barRect.left,
-              barTop: barRect.top,
-              barWidth: barRect.width,
-              guideBottom: nextGuideBottom,
-            }
-      );
-
-      const editable = getEditableElement(editor);
-      const editableRect = editable?.getBoundingClientRect() ?? null;
-      const activeEditableRect =
-        editableRect && editableRect.width > 0 ? editableRect : null;
-      const hasDomRect =
-        measuredPageBox !== null || activeEditableRect !== null;
-      const sheetLeft = measuredPageBox
-        ? measuredPageBox.pageRect.left
-        : (activeEditableRect?.left ?? 0);
-
-      // Resolve active page index and active band (table cell / multi-column / page).
-      const targetEl = paragraph.targetBlockKey
-        ? resolveDOMNode(editor, paragraph.targetBlockKey)
-        : null;
-      const blockY =
-        targetEl && activeEditableRect
-          ? (targetEl.getBoundingClientRect().top - activeEditableRect.top) /
-            scale
-          : null;
-      const resolvedPageIdx = resolveActiveRulerPageIndex({
-        blockY,
-        fallbackPageIndex: measuredPageBox?.pageIndex ?? 0,
-        pages: layout.pages,
-        topBlockLocation,
-      });
-
-      setActivePageIndex((prev) =>
-        prev === resolvedPageIdx ? prev : resolvedPageIdx
-      );
-
-      const page = layout.pages[resolvedPageIdx] ?? layout.pages[0];
-
-      if (!page) {
-        setMeasuredBand(null);
-        return;
-      }
-
-      if (paragraph.tableCellKey && hasDomRect) {
-        const cellEl = resolveDOMNode(editor, paragraph.tableCellKey);
-
-        if (cellEl) {
-          const cellRect = cellEl.getBoundingClientRect();
-          const style = window.getComputedStyle(cellEl);
-          const padLeft = Number.parseFloat(style.paddingLeft) || 0;
-          const padRight = Number.parseFloat(style.paddingRight) || 0;
-          const cellLeft = Math.max(
-            0,
-            Math.min(page.width, (cellRect.left - sheetLeft) / scale + padLeft)
-          );
-          const cellRight = Math.max(
-            cellLeft + 24,
-            Math.min(
-              page.width,
-              (cellRect.right - sheetLeft) / scale - padRight
-            )
-          );
-
-          setMeasuredBand((prev) =>
-            prev?.scope === 'table-cell' &&
-            Math.abs(prev.leftPx - cellLeft) < 0.5 &&
-            Math.abs(prev.rightPx - cellRight) < 0.5
-              ? prev
-              : { leftPx: cellLeft, rightPx: cellRight, scope: 'table-cell' }
-          );
-          return;
-        }
-      }
-
-      if (page.columns && page.columns.length > 1 && targetEl && hasDomRect) {
-        const blockRect = targetEl.getBoundingClientRect();
-        const blockX = (blockRect.left - sheetLeft) / scale + 2;
-        const col =
-          page.columns.find(
-            (candidate) =>
-              blockX >= candidate.rect.left - 4 &&
-              blockX <= candidate.rect.left + candidate.rect.width + 4
-          ) ?? page.columns[0];
-
-        if (col) {
-          const leftPx = col.rect.left;
-          const rightPx = col.rect.left + col.rect.width;
-
-          setMeasuredBand((prev) =>
-            prev?.scope === 'column' &&
-            Math.abs(prev.leftPx - leftPx) < 0.5 &&
-            Math.abs(prev.rightPx - rightPx) < 0.5
-              ? prev
-              : { leftPx, rightPx, scope: 'column' }
-          );
-          return;
-        }
-      }
-
-      setMeasuredBand((prev) => (prev === null ? prev : null));
-    };
-
-    measureHost();
-
-    const unobserve = observeRulerResize(
-      [barRef.current, scrollContainerRef?.current],
-      measureHost
+    setBarBounds((prev) =>
+      prev &&
+      Math.abs(prev.barLeft - barRect.left) < 0.5 &&
+      Math.abs(prev.barTop - barRect.top) < 0.5 &&
+      Math.abs(prev.barBottom - barRect.bottom) < 0.5 &&
+      Math.abs(prev.barWidth - barRect.width) < 0.5 &&
+      Math.abs(prev.guideBottom - nextGuideBottom) < 0.5
+        ? prev
+        : {
+            barBottom: barRect.bottom,
+            barLeft: barRect.left,
+            barTop: barRect.top,
+            barWidth: barRect.width,
+            guideBottom: nextGuideBottom,
+          }
     );
 
-    window.addEventListener('resize', measureHost, { passive: true });
+    const editable = getEditableElement(editor);
+    const editableRect = editable?.getBoundingClientRect() ?? null;
+    const activeEditableRect =
+      editableRect && editableRect.width > 0 ? editableRect : null;
+    const hasDomRect = measuredPageBox !== null || activeEditableRect !== null;
+    const sheetLeft = measuredPageBox
+      ? measuredPageBox.pageRect.left
+      : (activeEditableRect?.left ?? 0);
 
-    return () => {
-      unobserve();
-      window.removeEventListener('resize', measureHost);
-    };
-  }, [
-    editor,
-    layout,
-    measuredPageBox,
-    pageBox?.clipRect,
-    paragraph.tableCellKey,
-    paragraph.targetBlockKey,
-    scale,
-    scrollContainerRef,
-    topBlockLocation,
-  ]);
+    // Resolve active page index and active band (table cell / multi-column / page).
+    const targetEl = paragraph.targetBlockKey
+      ? resolveDOMNode(editor, paragraph.targetBlockKey)
+      : null;
+    const blockY =
+      targetEl && activeEditableRect
+        ? (targetEl.getBoundingClientRect().top - activeEditableRect.top) /
+          scale
+        : null;
+    const resolvedPageIdx = resolveActiveRulerPageIndex({
+      blockY,
+      fallbackPageIndex: measuredPageBox?.pageIndex ?? 0,
+      pages: layout.pages,
+      topBlockLocation,
+    });
+
+    setActivePageIndex(resolvedPageIdx);
+
+    const page = layout.pages[resolvedPageIdx] ?? layout.pages[0];
+
+    if (!page) {
+      setMeasuredBand(null);
+      return;
+    }
+
+    if (paragraph.tableCellKey && hasDomRect) {
+      const cellEl = resolveDOMNode(editor, paragraph.tableCellKey);
+
+      if (cellEl) {
+        const cellRect = cellEl.getBoundingClientRect();
+        const style = window.getComputedStyle(cellEl);
+        const padLeft = Number.parseFloat(style.paddingLeft) || 0;
+        const padRight = Number.parseFloat(style.paddingRight) || 0;
+        const cellLeft = Math.max(
+          0,
+          Math.min(page.width, (cellRect.left - sheetLeft) / scale + padLeft)
+        );
+        const cellRight = Math.max(
+          cellLeft + 24,
+          Math.min(page.width, (cellRect.right - sheetLeft) / scale - padRight)
+        );
+
+        setMeasuredBand((prev) =>
+          prev?.scope === 'table-cell' &&
+          Math.abs(prev.leftPx - cellLeft) < 0.5 &&
+          Math.abs(prev.rightPx - cellRight) < 0.5
+            ? prev
+            : { leftPx: cellLeft, rightPx: cellRight, scope: 'table-cell' }
+        );
+        return;
+      }
+    }
+
+    if (page.columns && page.columns.length > 1 && targetEl && hasDomRect) {
+      const blockRect = targetEl.getBoundingClientRect();
+      const blockX = (blockRect.left - sheetLeft) / scale + 2;
+      const col =
+        page.columns.find(
+          (candidate) =>
+            blockX >= candidate.rect.left - 4 &&
+            blockX <= candidate.rect.left + candidate.rect.width + 4
+        ) ?? page.columns[0];
+
+      if (col) {
+        const leftPx = col.rect.left;
+        const rightPx = col.rect.left + col.rect.width;
+
+        setMeasuredBand((prev) =>
+          prev?.scope === 'column' &&
+          Math.abs(prev.leftPx - leftPx) < 0.5 &&
+          Math.abs(prev.rightPx - rightPx) < 0.5
+            ? prev
+            : { leftPx, rightPx, scope: 'column' }
+        );
+        return;
+      }
+    }
+
+    setMeasuredBand(null);
+  });
+
+  React.useLayoutEffect(
+    () => measureHost(),
+    [
+      editor,
+      layout,
+      measuredPageBox,
+      pageBox?.clipRect,
+      paragraph.tableCellKey,
+      paragraph.targetBlockKey,
+      scale,
+      scrollContainerRef,
+      topBlockLocation,
+    ]
+  );
+
+  const hasPages = Boolean(layout?.pages.length);
+
+  React.useLayoutEffect(() => {
+    if (!hasPages) return undefined;
+
+    return observeRulerHost([barRef.current, scrollContainerRef?.current], () =>
+      measureHost()
+    );
+  }, [hasPages, scrollContainerRef]);
 
   React.useEffect(
     () => () => {
@@ -1739,62 +1742,58 @@ export function PageVerticalRuler({
     readout: string;
   }> | null>(null);
 
-  React.useLayoutEffect(() => {
-    if (!paginationInstalled || !layout || layout.pages.length === 0) {
-      return undefined;
+  const hasPages = Boolean(paginationInstalled && layout?.pages.length);
+  const measureHost = React.useEffectEvent(() => {
+    if (!hasPages) return;
+    const root = rootRef.current;
+
+    if (!root) {
+      setHostBounds(null);
+      return;
     }
 
-    const measureHost = () => {
-      const root = rootRef.current;
-
-      if (!root) {
-        setHostBounds((prev) => (prev === null ? prev : null));
-        return;
-      }
-
-      const rootRect = root.getBoundingClientRect();
-      const scrollRect =
-        scrollContainerRef?.current?.getBoundingClientRect() ?? null;
-      const measuredScrollRect =
-        scrollRect && (scrollRect.width > 0 || scrollRect.height > 0)
-          ? scrollRect
-          : null;
-      const next: VerticalHostBounds = {
-        rootBottom: rootRect.bottom,
-        rootHeight: rootRect.height,
-        rootLeft: rootRect.left,
-        rootTop: rootRect.top,
-        scrollBottom: measuredScrollRect ? measuredScrollRect.bottom : null,
-        scrollTop: measuredScrollRect ? measuredScrollRect.top : null,
-      };
-
-      setHostBounds((prev) =>
-        prev &&
-        Math.abs(prev.rootTop - next.rootTop) < 0.5 &&
-        Math.abs(prev.rootBottom - next.rootBottom) < 0.5 &&
-        Math.abs(prev.rootHeight - next.rootHeight) < 0.5 &&
-        Math.abs(prev.rootLeft - next.rootLeft) < 0.5 &&
-        prev.scrollTop === next.scrollTop &&
-        prev.scrollBottom === next.scrollBottom
-          ? prev
-          : next
-      );
+    const rootRect = root.getBoundingClientRect();
+    const scrollRect =
+      scrollContainerRef?.current?.getBoundingClientRect() ?? null;
+    const measuredScrollRect =
+      scrollRect && (scrollRect.width > 0 || scrollRect.height > 0)
+        ? scrollRect
+        : null;
+    const next: VerticalHostBounds = {
+      rootBottom: rootRect.bottom,
+      rootHeight: rootRect.height,
+      rootLeft: rootRect.left,
+      rootTop: rootRect.top,
+      scrollBottom: measuredScrollRect ? measuredScrollRect.bottom : null,
+      scrollTop: measuredScrollRect ? measuredScrollRect.top : null,
     };
 
-    measureHost();
-
-    const unobserve = observeRulerResize(
-      [rootRef.current, scrollContainerRef?.current],
-      measureHost
+    setHostBounds((prev) =>
+      prev &&
+      Math.abs(prev.rootTop - next.rootTop) < 0.5 &&
+      Math.abs(prev.rootBottom - next.rootBottom) < 0.5 &&
+      Math.abs(prev.rootHeight - next.rootHeight) < 0.5 &&
+      Math.abs(prev.rootLeft - next.rootLeft) < 0.5 &&
+      prev.scrollTop === next.scrollTop &&
+      prev.scrollBottom === next.scrollBottom
+        ? prev
+        : next
     );
+  });
 
-    window.addEventListener('resize', measureHost, { passive: true });
+  React.useLayoutEffect(
+    () => measureHost(),
+    [layout, pageBox, paginationInstalled, scrollContainerRef]
+  );
 
-    return () => {
-      unobserve();
-      window.removeEventListener('resize', measureHost);
-    };
-  }, [layout, pageBox, paginationInstalled, scrollContainerRef]);
+  React.useLayoutEffect(() => {
+    if (!hasPages) return undefined;
+
+    return observeRulerHost(
+      [rootRef.current, scrollContainerRef?.current],
+      () => measureHost()
+    );
+  }, [hasPages, scrollContainerRef]);
 
   React.useEffect(
     () => () => {

@@ -71,16 +71,6 @@ export type PageOverlayProps = Readonly<{
 }> &
   Readonly<Record<`data-${string}`, string | undefined>>;
 
-const cut = (a: Rect, b: Rect): Rect => {
-  const left = Math.max(a.left, b.left);
-  const top = Math.max(a.top, b.top);
-  return {
-    left,
-    top,
-    right: Math.max(left, Math.min(a.right, b.right)),
-    bottom: Math.max(top, Math.min(a.bottom, b.bottom)),
-  };
-};
 const rectOf = ({ left, top, right, bottom }: Rect): ViewportRect => ({
   bottom,
   height: Math.max(0, bottom - top),
@@ -92,32 +82,27 @@ const rectOf = ({ left, top, right, bottom }: Rect): ViewportRect => ({
   y: top,
 });
 const seen = (rect: Rect, clip: Rect) => {
-  const part = rectOf(cut(rect, clip));
+  const part = rectOf({
+    left: Math.max(rect.left, clip.left),
+    top: Math.max(rect.top, clip.top),
+    right: Math.min(rect.right, clip.right),
+    bottom: Math.min(rect.bottom, clip.bottom),
+  });
   return part.width && part.height ? part : null;
 };
-const upFrom = (el: Element): Element | null =>
-  el.assignedSlot ??
-  el.parentElement ??
-  (el.getRootNode() as ShadowRoot).host ??
-  null;
-
 /** Whether something around an element is transformed, so that a fixed element in there does not follow the screen. */
-function isTrapped(host: HTMLElement) {
-  const { body, documentElement } = host.ownerDocument;
-  for (
-    let el = upFrom(host);
-    el && el !== body && el !== documentElement;
-    el = upFrom(el)
-  ) {
-    const { contain, filter, perspective, transform } = getComputedStyle(el);
-    if (
-      [transform, filter, perspective].some((v) => v && v !== 'none') ||
-      /layout|paint|strict|content/.test(contain)
-    ) {
-      return true;
-    }
-  }
-  return false;
+function isTrapped(el: Element): boolean {
+  const around =
+    el.assignedSlot ??
+    el.parentElement ??
+    (el.getRootNode() as ShadowRoot).host;
+  if (!around || around.matches('html,body')) return false;
+  const { contain, filter, perspective, transform } = getComputedStyle(around);
+  return (
+    [transform, filter, perspective].some((v) => v && v !== 'none') ||
+    /layout|paint|strict|content/.test(contain) ||
+    isTrapped(around)
+  );
 }
 const round = (scale: number) => Math.round(scale * 1e4) / 1e4 || 1;
 

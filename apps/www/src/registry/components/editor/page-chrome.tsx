@@ -53,7 +53,6 @@ import {
   isSafeCoverImageUrl,
   projectPageSettingsFromSectionBreaks,
   resolvePageHeaderFooterRoots,
-  type PageChromeSectionBreakEntry,
 } from 'platejs/page-chrome';
 import {
   resolvePageNumberDisplay,
@@ -62,7 +61,6 @@ import {
   PageBreakPlugin,
   pageBreakInsert,
   type PageNumberPosition,
-  type PageSectionSettings,
   type PageSettings,
   normalizePageMargins,
   pageSettingsCodec,
@@ -160,7 +158,6 @@ import {
   removeStoryArea,
   samePrintRoots,
   sameSectionBreakEntries,
-  sectionLineNumbersFromBreaks,
   updateSectionBreak,
   writePaginationPageRecord,
 } from './page-chrome-plugin';
@@ -210,12 +207,6 @@ type ChromeState = Readonly<{
 }>;
 /** View-only chrome held by `PageChromeWorkspace`. */
 export type PageChromeState = ChromeState;
-type ChromeRenderProps = PaginationRenderPageProps &
-  Readonly<{
-    section?: PageSectionSettings;
-    sectionIndex?: number;
-    sectionPageIndex?: number;
-  }>;
 
 const DEFAULT_CHROME: ChromeState = {
   cover: null,
@@ -624,7 +615,7 @@ export function PageChromeStoryBand({
   props,
 }: {
   area: StoryArea;
-  props: ChromeRenderProps;
+  props: PaginationRenderPageProps;
 }) {
   const editor = useEditor();
   const isAuthoredPreview = useEditorSelector((current) => {
@@ -637,10 +628,7 @@ export function PageChromeStoryBand({
   const readOnly = useEditorReadOnly() || isAuthoredPreview;
   const introspector = useLayoutIntrospector();
   const { active, setActive } = usePageChrome();
-  const { page, pageCount, settings } = props;
-  const sectionIndex = props.sectionIndex ?? 0;
-  const section = props.section ?? settings.sections?.[sectionIndex];
-  const sectionPageIndex = props.sectionPageIndex ?? page.index;
+  const { page, pageCount, section, sectionPageIndex, settings } = props;
   const resolved = resolvePageHeaderFooterRoots({
     pageIndex: page.index,
     pageSettings: settings,
@@ -766,35 +754,39 @@ export function PageChromeStoryBand({
 }
 
 function PageSurface({
-  breaks,
   pageColor,
   props,
+  sectionLineNumbers,
   surfaceClassName,
   surfaceProps,
 }: {
-  breaks: readonly PageChromeSectionBreakEntry[];
   pageColor?: string | null;
-  props: ChromeRenderProps;
+  props: PaginationRenderPageProps;
+  /** For each section break, the line numbers that its section has of its own. */
+  sectionLineNumbers: ReadonlyArray<PageLineNumbersConfig | undefined>;
   surfaceClassName?: string;
   surfaceProps?: React.HTMLAttributes<HTMLDivElement> &
     Readonly<Record<`data-${string}`, string | undefined>>;
 }) {
   const { chrome } = usePageChrome();
   const { page } = props;
-  const sectionIndex = props.sectionIndex ?? 0;
-  const own = sectionLineNumbersFromBreaks(breaks, sectionIndex);
-  const lineNumbers = own ?? chrome.lineNumbers;
-  const lines = Math.max(
-    0,
-    Math.floor(page.contentRect.height / LINE_PITCH_PX)
-  );
-  const pageInRun =
-    lineNumbers.restart === 'continuous'
-      ? page.index
-      : lineNumbers.restart === 'newSection'
-        ? (props.sectionPageIndex ?? page.index)
-        : 0;
-  const first = lineNumbers.start + pageInRun * lines;
+  const pages = usePageLayout()?.pages ?? [page];
+  let { lineNumbers } = chrome;
+  let lines = 0;
+  let first = 0;
+  let next = 0;
+  // A page goes on from the one before it, which can have other margins and so hold another number of lines.
+  for (const each of pages.slice(0, page.index + 1)) {
+    lineNumbers =
+      sectionLineNumbers[each.sectionIndex - 1] ?? chrome.lineNumbers;
+    const { enabled, restart, start } = lineNumbers;
+    const isNew =
+      restart === 'newPage' ||
+      (restart === 'newSection' && !each.sectionPageIndex);
+    first = isNew || !next ? start : next;
+    lines = Math.max(0, Math.floor(each.contentRect.height / LINE_PITCH_PX));
+    if (enabled) next = first + lines;
+  }
   const watermark = watermarkImageSrc(chrome.watermark);
   const {
     className: surfacePropsClassName,
@@ -1157,6 +1149,10 @@ function PageChromeMainContent({
   );
   const layout = usePageLayout();
   const paged = layout !== null;
+  const sectionLineNumbers = React.useMemo(
+    () => breaks.map(({ node }) => readSectionBreakProps(node).lineNumbers),
+    [breaks]
+  );
   const width = PAGELESS_WIDTH_PX[chrome.pagelessWidth];
   const { cover } = chrome;
 
@@ -1208,9 +1204,9 @@ function PageChromeMainContent({
         )}
         renderPage={(props) => (
           <PageSurface
-            breaks={breaks}
             pageColor={pageColor}
             props={props}
+            sectionLineNumbers={sectionLineNumbers}
             surfaceClassName={pageSurfaceClassName}
             surfaceProps={pageSurfaceProps}
           />

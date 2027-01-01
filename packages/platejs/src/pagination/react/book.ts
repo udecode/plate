@@ -82,6 +82,11 @@ export class Book {
       this.options
     );
   }
+  /** Puts the same pages where the options want them now. */
+  arrange(options: PagedOptions) {
+    this.options = options;
+    this.layout = this.#lay(this.pages);
+  }
   /** Lines wrap somewhere else now, so there are no pages until rows are read again. */
   clear() {
     this.rows.forget();

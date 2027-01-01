@@ -6,6 +6,7 @@ export const PROOF_SCAN_ROOTS = [
   'packages/platejs/test',
   'tooling/gauntlet/kernel',
   'tooling/gauntlet/codecs',
+  'tooling/gauntlet/pagination',
   'apps/www/tests',
   'apps/www/src/registry',
   'apps/www/src/__tests__',
@@ -26,6 +27,7 @@ const PERMANENT_PROOF_DIR_PREFIXES = [
   'packages/platejs/scripts/',
   'tooling/gauntlet/kernel/',
   'tooling/gauntlet/codecs/',
+  'tooling/gauntlet/pagination/',
 ];
 
 const SCRIPT_EXT_RE = /\.(?:ts|tsx|mts|js|mjs)$/u;

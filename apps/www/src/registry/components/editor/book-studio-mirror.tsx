@@ -8,43 +8,31 @@ import {
   insertText,
   isElementNode,
   type NodeJSON,
-  type NodeKey,
   point,
   type Point,
-  rangeOf,
-  selectionOf,
   span,
   type Transaction,
   valueOf,
 } from 'platejs';
 import {
   authoredAccept,
-  authoredChange,
+  authoredChanges,
   authoredPropose,
   authoredReject,
 } from 'platejs/authored';
-import { getEditableElement, resolveDOMNode } from 'platejs/dom';
-import type { PageLayoutPage } from 'platejs/pagination';
-import {
-  type Editor as PlateEditor,
-  useEditor,
-  useEditorSelector,
-} from 'platejs/react';
+import { type Editor as PlateEditor, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 
 import { Button, buttonVariants } from '@/components/ui/button';
 import {
   BOOK_3D_PERSPECTIVE_PX,
   BOOK_AUTHOR_ID,
-  BOOK_CHANGE_ID,
   BOOK_DRAG_COMMIT_THRESHOLD,
   BOOK_DRAG_VELOCITY_THRESHOLD,
-  BOOK_PAGE_GEOMETRY,
   type BookChapterMeta,
   type BookCoverPhase,
   type BookDocumentAsset,
   type BookFlipDirection,
-  type BookPageGeometry,
   type BookPageSlice,
   type BookRewritePreset,
   type BookTurnSpec,
@@ -53,12 +41,10 @@ import {
   clamp01,
   findPageIndexForBlock,
   formatBookTransform,
-  getBookTypeClass,
   nodePlainText,
   PAGE_H,
   PAGE_W,
   resolveBookSpread,
-  resolvePageBlockRange,
   resolveScrubberPageIndex,
   sampleBookCover3D,
   sampleBookLeafTurn3D,
@@ -86,8 +72,6 @@ const blocksOf = (
   }
   return out;
 };
-
-const comparePoints = (a: Point, b: Point): number => a.pos - b.pos;
 
 const REWRITE_CTA_CONTENT = (
   <>
@@ -177,12 +161,15 @@ function BookTitlePageActions({
   );
 }
 
+/** The rewrite that waits for a decision. */
+export const pendingRewrite = (editor: PlateEditor) =>
+  authoredChanges(editor, { author: BOOK_AUTHOR_ID })[0];
+
 export function decideBookRewrite(
   editor: PlateEditor,
-  action: 'accept' | 'reject',
-  _newBatch = true
+  action: 'accept' | 'reject'
 ) {
-  const change = authoredChange(editor, BOOK_CHANGE_ID);
+  const change = pendingRewrite(editor);
 
   if (!change) return;
 
@@ -203,14 +190,6 @@ export function blockPoint(
   if (!blk) return null;
   const clamped = Math.max(0, Math.min(offset, blk.end - blk.start));
   return point(blk.start + clamped, blk.root);
-}
-
-export function blockIndexOfPoint(editor: PlateEditor, pt: Point): number {
-  const blocks = blocksOf(editor);
-  const idx = blocks.findIndex(
-    (blk) => pt.pos >= blk.at && pt.pos <= blk.end + 1
-  );
-  return idx !== -1 ? idx : 0;
 }
 
 export function proposeBookRewrite(
@@ -243,7 +222,6 @@ export function proposeBookRewrite(
     },
     {
       data: { authorId: BOOK_AUTHOR_ID, reason },
-      id: BOOK_CHANGE_ID,
       merge: false,
     }
   );
@@ -296,682 +274,61 @@ export function pickRewriteTarget(
   return fallback;
 }
 
-export function resolvePageBlockElements(
-  editor: PlateEditor,
-  slices: readonly BookPageSlice[],
-  pageIndex: number
-): HTMLElement[] {
-  const topBlocks = blocksOf(editor);
-  const range = resolvePageBlockRange(slices, pageIndex, topBlocks.length);
-
-  if (!range) return [];
-
-  const keys: NodeKey[] = [];
-
-  for (let i = range.start; i <= range.end; i += 1) {
-    const key = topBlocks[i]?.key;
-    if (key) keys.push(key);
-  }
-
-  const elements: HTMLElement[] = [];
-
-  for (const key of keys) {
-    const el = resolveDOMNode(editor, key);
-
-    if (el && el.dataset.editorNode === 'element') {
-      elements.push(el);
-    }
-  }
-
-  return elements;
-}
-
-export function findPageIndexForOffsetTop(
-  pages: readonly PageLayoutPage[],
-  offsetTop: number
-): number {
-  if (pages.length === 0) return 0;
-
-  let lo = 0;
-  let hi = pages.length - 1;
-  let best = 0;
-
-  while (lo <= hi) {
-    const mid = (lo + hi) >>> 1;
-    const cur = pages[mid];
-    const next = pages[mid + 1];
-
-    if (!cur) break;
-    const boundary = next
-      ? Math.min(cur.top + cur.height - 2, next.top)
-      : Number.POSITIVE_INFINITY;
-
-    if (offsetTop + 2 >= boundary) {
-      lo = mid + 1;
-      best = Math.min(pages.length - 1, mid + 1);
-    } else if (offsetTop + 2 < cur.top) {
-      hi = mid - 1;
-    } else {
-      return mid;
-    }
-  }
-
-  return best;
-}
-
-/** Where page coordinates start on the screen, above the margin of the first page. The zoom is 0 before it is drawn. */
-export const paperOf = (editable: HTMLElement) => {
-  const desk = editable.closest<HTMLElement>('[data-page-desk]') ?? editable;
-  const { left, top, width } = desk.getBoundingClientRect();
-  return { left, top, zoom: desk.offsetWidth && width / desk.offsetWidth };
-};
-
-/** Clones only the mounted live blocks overlapping one page in O(blocks-on-page). */
-export function cloneBookPage(
-  editor: PlateEditor,
-  editable: HTMLElement,
-  pages: readonly PageLayoutPage[],
-  slices: readonly BookPageSlice[],
-  pageIndex: number
-) {
-  const page = pages[pageIndex];
-  const nextPage = pages[pageIndex + 1];
-  const clones: HTMLElement[] = [];
-
-  if (!page) return clones;
-
-  const minTop = page.top - 2;
-  const maxTop = nextPage
-    ? Math.min(page.top + page.height - 2, nextPage.top - 2)
-    : page.top + page.height - 2;
-
-  const blocks = resolvePageBlockElements(editor, slices, pageIndex);
-
-  if (blocks.length === 0) return clones;
-
-  const { left, top, zoom } = paperOf(editable);
-
-  for (const child of blocks) {
-    const rect = zoom ? child.getBoundingClientRect() : null;
-    const exactTop = rect ? (rect.top - top) / zoom : child.offsetTop;
-    const exactHeight = rect ? rect.height / zoom : child.offsetHeight;
-
-    if (exactTop >= maxTop) continue;
-    if (exactTop + exactHeight <= minTop) continue;
-
-    const exactLeft = rect ? (rect.left - left) / zoom : child.offsetLeft;
-    const exactWidth = rect ? rect.width / zoom : child.offsetWidth;
-    const clone = child.cloneNode(true) as HTMLElement;
-
-    clone.removeAttribute('contenteditable');
-    Object.assign(clone.style, {
-      left: `${exactLeft}px`,
-      margin: '0',
-      position: 'absolute',
-      top: `${exactTop - page.top}px`,
-      transform: 'none',
-      width: `${exactWidth}px`,
-    });
-    clones.push(clone);
-  }
-
-  return clones;
-}
-
-export function blockCharOffset(
-  editor: PlateEditor,
-  blockIndex: number,
-  pt: Point
-): number {
-  const blk = blocksOf(editor)[blockIndex];
-  if (!blk) return 0;
-  return Math.max(0, Math.min(pt.pos - blk.start, blk.end - blk.start));
-}
-
-const isZeroWidthTextNode = (node: Text): boolean =>
-  Boolean(
-    node.parentElement?.closest(
-      '[data-editor-zero-width], [data-editor-fragment-break="true"], [data-editor-break-hyphen="true"]'
-    )
-  );
-
-const visibleTextLength = (text: string): number => {
-  let count = 0;
-
-  for (let i = 0; i < text.length; i += 1) {
-    if (text.charCodeAt(i) !== 0xfe_ff) count += 1;
-  }
-
-  return count;
-};
-
-const visibleIndexToDomOffset = (text: string, visibleIdx: number): number => {
-  if (visibleIdx <= 0) return 0;
-  let seen = 0;
-
-  for (let i = 0; i < text.length; i += 1) {
-    if (text.charCodeAt(i) !== 0xfe_ff) {
-      seen += 1;
-      if (seen === visibleIdx) return i + 1;
-    }
-  }
-
-  return text.length;
-};
-
-export function createBlockDomRange(
-  blockEl: HTMLElement,
-  startChar: number,
-  endChar: number
-): globalThis.Range | null {
-  const walker = blockEl.ownerDocument.createTreeWalker(
-    blockEl,
-    NodeFilter.SHOW_TEXT
-  );
-  let consumed = 0;
-  let startNode: Text | null = null;
-  let startOffset = 0;
-  let endNode: Text | null = null;
-  let endOffset = 0;
-  let lastTextNode: Text | null = null;
-  let current = walker.nextNode() as Text | null;
-
-  while (current) {
-    if (isZeroWidthTextNode(current)) {
-      current = walker.nextNode() as Text | null;
-      continue;
-    }
-    lastTextNode = current;
-    const len = visibleTextLength(current.data);
-    const nextConsumed = consumed + len;
-
-    if (!startNode && startChar <= nextConsumed) {
-      startNode = current;
-      startOffset = visibleIndexToDomOffset(
-        current.data,
-        Math.max(0, startChar - consumed)
-      );
-    }
-    if (endChar <= nextConsumed) {
-      endNode = current;
-      endOffset = visibleIndexToDomOffset(
-        current.data,
-        Math.max(0, endChar - consumed)
-      );
-      break;
-    }
-    consumed = nextConsumed;
-    current = walker.nextNode() as Text | null;
-  }
-
-  if (!startNode) return null;
-  if (!endNode) {
-    const fallback = lastTextNode ?? startNode;
-
-    endNode = fallback;
-    endOffset = fallback.data.length;
-  }
-  const range = blockEl.ownerDocument.createRange();
-
-  range.setStart(startNode, startOffset);
-  range.setEnd(endNode, endOffset);
-
-  return range;
-}
-
-export function expandWordOffsets(
-  text: string,
-  offset: number
-): [number, number] {
-  if (text.length === 0) return [0, 0];
-  const clamped = Math.min(Math.max(0, offset), text.length - 1);
-  const isWord = (ch: string) => /[\p{L}\p{N}_’']/u.test(ch);
-
-  if (!isWord(text[clamped] ?? '')) {
-    return [clamped, Math.min(text.length, clamped + 1)];
-  }
-  let start = clamped;
-  let end = clamped + 1;
-
-  while (start > 0 && isWord(text[start - 1] ?? '')) start -= 1;
-  while (end < text.length && isWord(text[end] ?? '')) end += 1;
-
-  return [start, end];
-}
-
-export function caretDomPositionFromPoint(
-  doc: Document,
-  x: number,
-  y: number
-): { node: Node; offset: number } | null {
-  const caretPosFn = Reflect.get(doc, 'caretPositionFromPoint') as
-    | ((px: number, py: number) => { offset: number; offsetNode: Node } | null)
-    | undefined;
-
-  if (typeof caretPosFn === 'function') {
-    const pos = caretPosFn.call(doc, x, y);
-
-    if (pos) return { node: pos.offsetNode, offset: pos.offset };
-  }
-  const caretRangeFn = Reflect.get(doc, 'caretRangeFromPoint') as
-    | ((px: number, py: number) => globalThis.Range | null)
-    | undefined;
-
-  if (typeof caretRangeFn === 'function') {
-    const range = caretRangeFn.call(doc, x, y);
-
-    if (range) return { node: range.startContainer, offset: range.startOffset };
-  }
-
-  return null;
-}
-
-/** Maps any viewport coordinate inside a live or mirrored page to an exact Plate Point in O(blocks-on-page). */
-export function resolvePointInBlocks(
-  editor: PlateEditor,
-  doc: Document,
-  candidateBlocks: readonly HTMLElement[],
-  clientX: number,
-  clientY: number,
-  visibleBounds?: DOMRect
-): Point | null {
-  const blocks = visibleBounds
-    ? candidateBlocks.filter((child) => {
-        const rect = child.getBoundingClientRect();
-
-        return (
-          rect.bottom > visibleBounds.top + 2 &&
-          rect.top < visibleBounds.bottom - 2
-        );
-      })
-    : candidateBlocks;
-
-  const firstBlock = blocks[0];
-
-  if (!firstBlock) return null;
-
-  let bestBlock = firstBlock;
-  let bestRect = bestBlock.getBoundingClientRect();
-  let bestDist = Number.POSITIVE_INFINITY;
-
-  for (const block of blocks) {
-    const rect = block.getBoundingClientRect();
-    const dist =
-      clientY < rect.top
-        ? rect.top - clientY
-        : clientY > rect.bottom
-          ? clientY - rect.bottom
-          : 0;
-
-    if (dist < bestDist) {
-      bestDist = dist;
-      bestBlock = block;
-      bestRect = rect;
-      if (dist === 0) break;
-    }
-  }
-
-  const nodeKey = bestBlock.dataset.editorNodeKey;
-  const blockIndex = nodeKey
-    ? blocksOf(editor).findIndex((blk) => blk.key === nodeKey)
-    : -1;
-
-  if (blockIndex < 0) return null;
-
-  const modelBlock = valueChildren(valueOf(editor))[blockIndex];
-
-  if (!modelBlock || !isElementNode(modelBlock)) return null;
-
-  const plainText = nodeText(modelBlock);
-
-  if (clientY < bestRect.top - 4 && bestBlock === blocks[0]) {
-    return blockPoint(editor, blockIndex, 0);
-  }
-  if (clientY > bestRect.bottom + 4 && bestBlock === blocks.at(-1)) {
-    return blockPoint(editor, blockIndex, plainText.length);
-  }
-
-  const clampedX = Math.min(
-    Math.max(clientX, bestRect.left + 1),
-    Math.max(bestRect.left + 1, bestRect.right - 1)
-  );
-  const clampedY = Math.min(
-    Math.max(clientY, bestRect.top + 2),
-    Math.max(bestRect.top + 2, bestRect.bottom - 2)
-  );
-  const pos = caretDomPositionFromPoint(doc, clampedX, clampedY);
-
-  let charOffset = 0;
-
-  if (pos && bestBlock.contains(pos.node)) {
-    const walker = doc.createTreeWalker(bestBlock, NodeFilter.SHOW_TEXT);
-    let current = walker.nextNode() as Text | null;
-    let found = false;
-
-    while (current) {
-      if (isZeroWidthTextNode(current)) {
-        if (current === pos.node) {
-          found = true;
-          break;
-        }
-        current = walker.nextNode() as Text | null;
-        continue;
-      }
-      if (current === pos.node) {
-        charOffset += visibleTextLength(
-          current.data.slice(0, Math.min(pos.offset, current.data.length))
-        );
-        found = true;
-        break;
-      }
-      charOffset += visibleTextLength(current.data);
-      current = walker.nextNode() as Text | null;
-    }
-
-    if (!found && pos.node instanceof globalThis.Element) {
-      const before = doc.createRange();
-
-      before.selectNodeContents(bestBlock);
-      before.setEnd(pos.node, pos.offset);
-      charOffset = visibleTextLength(before.toString());
-    }
-  } else if (clientX >= bestRect.right - 2) {
-    charOffset = plainText.length;
-  }
-
-  return blockPoint(editor, blockIndex, charOffset);
-}
-
 type PageSlot = 'left' | 'right' | 'single';
 export type RenderFace = (
   pageIndex: number | null,
-  slot: PageSlot,
-  interactive?: boolean
+  slot: PageSlot
 ) => React.ReactNode;
 
-export type MirrorSelectionRect = {
-  height: number;
+/** A still of one page of the live frame, for the leaf that turns. Nothing in it can be edited or selected. */
+export function PageStill({
+  frameRef,
+  isAhead,
+  left,
+  top,
+}: {
+  frameRef: React.RefObject<HTMLElement | null>;
+  /** The live frame goes to this page when the turn starts, and draws it in the next frame. */
+  isAhead: boolean;
   left: number;
   top: number;
-  width: number;
-};
-
-const mergeSelectionRects = (
-  rects: readonly MirrorSelectionRect[]
-): MirrorSelectionRect[] => {
-  if (rects.length <= 1) return [...rects];
-
-  const sorted = [...rects].sort(
-    (a, b) => a.top - b.top || a.left - b.left || b.width - a.width
-  );
-  const lines: MirrorSelectionRect[][] = [];
-
-  for (const rect of sorted) {
-    const rectBottom = rect.top + rect.height;
-    let placed = false;
-
-    for (const line of lines) {
-      const sample = line[0];
-      const sampleBottom = sample.top + sample.height;
-      const overlapY =
-        Math.min(rectBottom, sampleBottom) - Math.max(rect.top, sample.top);
-
-      if (overlapY > Math.min(rect.height, sample.height) * 0.5) {
-        line.push(rect);
-        placed = true;
-        break;
-      }
-    }
-
-    if (!placed) {
-      lines.push([rect]);
-    }
-  }
-
-  const merged: MirrorSelectionRect[] = [];
-
-  for (const line of lines) {
-    line.sort((a, b) => a.left - b.left || b.width - a.width);
-
-    for (const rect of line) {
-      const prev = merged.at(-1);
-      const prevOnSameLine =
-        prev !== undefined &&
-        Math.min(prev.top + prev.height, rect.top + rect.height) -
-          Math.max(prev.top, rect.top) >
-          Math.min(prev.height, rect.height) * 0.5;
-
-      if (prev && prevOnSameLine) {
-        const prevRight = prev.left + prev.width;
-        const rectRight = rect.left + rect.width;
-        const overlapsX = rect.left < prevRight - 0.5;
-        const touchesSameBand =
-          rect.left <= prevRight + 1 &&
-          Math.abs(rect.top - prev.top) <= 2 &&
-          Math.abs(rect.top + rect.height - (prev.top + prev.height)) <= 2;
-
-        if (overlapsX || touchesSameBand) {
-          const top = Math.min(prev.top, rect.top);
-          const bottom = Math.max(
-            prev.top + prev.height,
-            rect.top + rect.height
-          );
-          const left = Math.min(prev.left, rect.left);
-          const right = Math.max(prevRight, rectRight);
-
-          prev.left = left;
-          prev.top = top;
-          prev.width = right - left;
-          prev.height = bottom - top;
-          continue;
-        }
-      }
-
-      merged.push({ ...rect });
-    }
-  }
-
-  return merged;
-};
-
-function MirrorSelectionHighlight({
-  editorFocused,
-  hostRef,
-  measureRef,
-  pageIndex,
-  scale,
-  slice,
-  version,
-}: {
-  editorFocused: boolean;
-  hostRef: React.RefObject<HTMLDivElement | null>;
-  measureRef: React.RefObject<(() => void) | null>;
-  pageIndex: number;
-  scale: number;
-  slice: BookPageSlice | undefined;
-  version: number;
 }) {
-  const editor = useEditor();
-  const selection = useEditorSelector((current) => selectionOf(current));
-  const [rects, setRects] = React.useState<
-    ReadonlyArray<{ height: number; left: number; top: number; width: number }>
-  >([]);
-
-  const computeRects = React.useEffectEvent(() => {
-    const host = hostRef.current;
-    const selRange = rangeOf(selection);
-
-    if (
-      !host ||
-      !editorFocused ||
-      !selRange ||
-      comparePoints(selRange.anchor, selRange.focus) === 0
-    ) {
-      setRects((prev) => (prev.length === 0 ? prev : []));
-      return;
-    }
-
-    const forward = comparePoints(selRange.anchor, selRange.focus) <= 0;
-    const startPt = forward ? selRange.anchor : selRange.focus;
-    const endPt = forward ? selRange.focus : selRange.anchor;
-    const startBlock = blockIndexOfPoint(editor, startPt);
-    const endBlock = blockIndexOfPoint(editor, endPt);
-    const topBlocks = blocksOf(editor);
-    const topIndexByKey = new Map(
-      topBlocks.map((blk, blockIdx) => [blk.key, blockIdx])
-    );
-    const children = valueChildren(valueOf(editor));
-    const hostRect = host.getBoundingClientRect();
-    const invScale = scale > 0 ? 1 / scale : 1;
-    const next: Array<{
-      height: number;
-      left: number;
-      top: number;
-      width: number;
-    }> = [];
-
-    for (const child of Array.from(host.children)) {
-      if (
-        !(child instanceof HTMLElement) ||
-        child.dataset.editorNode !== 'element'
-      ) {
-        continue;
-      }
-      const nodeKey = child.dataset.editorNodeKey as NodeKey | undefined;
-      const idx = nodeKey ? topIndexByKey.get(nodeKey) : undefined;
-
-      if (typeof idx !== 'number' || idx < startBlock || idx > endBlock) {
-        continue;
-      }
-      const modelBlock = children[idx];
-
-      if (!modelBlock || !isElementNode(modelBlock)) continue;
-      const plainLen = nodeText(modelBlock).length;
-      const fromChar =
-        idx === startBlock ? blockCharOffset(editor, idx, startPt) : 0;
-      const toChar =
-        idx === endBlock ? blockCharOffset(editor, idx, endPt) : plainLen;
-
-      if (toChar <= fromChar) continue;
-      const domRange = createBlockDomRange(child, fromChar, toChar);
-
-      if (!domRange) continue;
-      for (const rect of Array.from(domRange.getClientRects())) {
-        if (rect.width < 0.5 || rect.height < 0.5) continue;
-        next.push({
-          height: rect.height * invScale,
-          left: (rect.left - hostRect.left) * invScale,
-          top: (rect.top - hostRect.top) * invScale,
-          width: rect.width * invScale,
-        });
-      }
-    }
-
-    setRects(mergeSelectionRects(next));
-  });
+  const ref = React.useRef<HTMLDivElement>(null);
 
   React.useLayoutEffect(() => {
-    measureRef.current = computeRects;
-    computeRects();
+    const copy = () => {
+      const frame = frameRef.current;
+      const still = ref.current;
 
-    return () => {
-      if (measureRef.current === computeRects) measureRef.current = null;
+      if (!frame || !still) return;
+      still.style.width = `${frame.clientWidth}px`;
+      still.replaceChildren(
+        ...Array.from(frame.childNodes, (node) => node.cloneNode(true))
+      );
+      for (const el of still.querySelectorAll('[contenteditable]')) {
+        el.removeAttribute('contenteditable');
+      }
     };
-  }, [editorFocused, measureRef, pageIndex, scale, selection, slice, version]);
 
-  if (rects.length === 0) return null;
+    if (!isAhead) {
+      copy();
+
+      return undefined;
+    }
+    const id = requestAnimationFrame(copy);
+
+    return () => cancelAnimationFrame(id);
+  }, [frameRef, isAhead]);
 
   return (
     <div
       aria-hidden
-      className="pointer-events-none absolute inset-0 z-[1]"
-      data-slot="book-mirror-selection"
-    >
-      {rects.map((rect, index) => (
-        <span
-          className="absolute rounded-[1px] bg-(--book-accent)/22"
-          key={index}
-          style={{
-            height: rect.height,
-            left: rect.left,
-            top: rect.top,
-            width: rect.width,
-          }}
-        />
-      ))}
-    </div>
-  );
-}
-
-export function PageMirror({
-  compact = false,
-  diffClassName,
-  editorFocused = false,
-  interactive = false,
-  margins = BOOK_PAGE_GEOMETRY.margins,
-  pageIndex,
-  pages,
-  scale = 1,
-  slices,
-  version,
-}: {
-  compact?: boolean;
-  diffClassName?: string;
-  editorFocused?: boolean;
-  interactive?: boolean;
-  margins?: BookPageGeometry['margins'];
-  pageIndex: number;
-  pages: readonly PageLayoutPage[];
-  scale?: number;
-  slices: readonly BookPageSlice[];
-  version: number;
-}) {
-  const editor = useEditor();
-  const ref = React.useRef<HTMLDivElement>(null);
-  const measureSelectionRef = React.useRef<(() => void) | null>(null);
-  const slice = slices[pageIndex];
-
-  React.useLayoutEffect(() => {
-    const host = ref.current;
-    const editable = getEditableElement(editor);
-
-    if (!host) return;
-    host.replaceChildren(
-      ...(editable && slice
-        ? cloneBookPage(editor, editable, pages, slices, pageIndex)
-        : [])
-    );
-    measureSelectionRef.current?.();
-  }, [editor, pageIndex, pages, slice, slices, version]);
-
-  return (
-    <>
-      <div
-        aria-hidden
-        className={cn(
-          'absolute inset-0 select-none',
-          getBookTypeClass(compact),
-          diffClassName
-        )}
-        data-book-mirror-host={interactive ? 'true' : undefined}
-        ref={ref}
-        style={{
-          clipPath: `inset(${margins.top}px 0 ${margins.bottom}px 0)`,
-        }}
-        tabIndex={-1}
-      />
-      {interactive && (
-        <MirrorSelectionHighlight
-          editorFocused={editorFocused}
-          hostRef={ref}
-          measureRef={measureSelectionRef}
-          pageIndex={pageIndex}
-          scale={scale}
-          slice={slice}
-          version={version}
-        />
-      )}
-    </>
+      className="absolute select-none"
+      data-book-still="true"
+      inert
+      ref={ref}
+      style={{ left: -left, top: -top }}
+    />
   );
 }
 
@@ -1292,20 +649,20 @@ export function TurnLayer({
   const { origin } = initialPose;
   const initialShadowWidth = (pageWidth * initialPose.castShadowWidthPct) / 100;
 
+  /** What stays flat while the leaf turns. The live frame shows the pages that come. */
   let underlay: React.ReactNode;
   let front: React.ReactNode;
   let back: React.ReactNode;
 
   if (spread) {
     underlay = (
-      <>
-        <div className="absolute inset-y-0 left-0 w-1/2">
-          {renderFace(next ? from.leftPageIndex : to.leftPageIndex, 'left')}
-        </div>
-        <div className="absolute inset-y-0 right-0 w-1/2">
-          {renderFace(next ? to.rightPageIndex : from.rightPageIndex, 'right')}
-        </div>
-      </>
+      <div
+        className={cn('absolute inset-y-0 w-1/2', next ? 'left-0' : 'right-0')}
+      >
+        {next
+          ? renderFace(from.leftPageIndex, 'left')
+          : renderFace(from.rightPageIndex, 'right')}
+      </div>
     );
     front = renderFace(
       next ? from.rightPageIndex : from.leftPageIndex,
@@ -1316,7 +673,7 @@ export function TurnLayer({
       next ? 'left' : 'right'
     );
   } else {
-    underlay = renderFace(next ? turn.to : turn.from, 'single');
+    underlay = next ? null : renderFace(turn.from, 'single');
     front = renderFace(next ? turn.from : turn.to, 'single');
     back = (
       <div className="absolute inset-0 bg-(--book-paper)">
@@ -1973,17 +1330,18 @@ export function FindResults({
   );
 }
 
+/** Where the pages start in the frame, and how much smaller than the document they are drawn. */
 export function readScrollMetrics(
   frame: HTMLElement,
   editable: HTMLElement | null
 ): Readonly<{ fitZoom: number; offset: number }> {
-  if (!editable) return { fitZoom: 1, offset: 0 };
-  const frameRect = frame.getBoundingClientRect();
-  const { top, zoom } = paperOf(editable);
-  const rawOffset = top - frameRect.top + frame.scrollTop;
+  const desk = editable?.closest<HTMLElement>('[data-page-desk]');
+
+  if (!desk?.offsetWidth) return { fitZoom: 1, offset: 0 };
+  const { top, width } = desk.getBoundingClientRect();
 
   return {
-    fitZoom: zoom || 1,
-    offset: Number.isFinite(rawOffset) ? rawOffset : 0,
+    fitZoom: width / desk.offsetWidth || 1,
+    offset: top - frame.getBoundingClientRect().top + frame.scrollTop,
   };
 }

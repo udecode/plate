@@ -30,23 +30,20 @@ export const GET_NULL = () => null;
 export const DeskContext =
   /*#__PURE__*/
   createContext<Desk | null>(null);
+/** Follows what the pages say. A server has none. */
+const useSaid = <T>(
+  from: Pick<Desk, 'subscribe'> | null,
+  read: () => T | null
+) => useSyncExternalStore(from?.subscribe ?? NEVER, read, GET_NULL);
 export const useDeskLayout = (desk: Desk | null): PageLayoutSnapshot | null =>
-  useSyncExternalStore(
-    desk?.subscribe ?? NEVER,
-    () => desk?.shown?.layout ?? null,
-    GET_NULL
-  );
+  useSaid(desk, () => desk?.shown?.layout ?? null);
 
 /** The pages around a component, or those of the first view of the editor around it that shows some. */
 export function useDesk(): Desk | null {
   const own = useContext(DeskContext);
   const editor = useOptionalEditor();
   const shelf = editor ? shelfOf(editor) : null;
-  const shown = useSyncExternalStore(
-    shelf?.subscribe ?? NEVER,
-    () => shelf?.get('desks')[0] ?? null,
-    GET_NULL
-  );
+  const shown = useSaid(shelf, () => shelf?.get('desks')[0] ?? null);
   return own ?? shown;
 }
 
@@ -93,11 +90,7 @@ function markerOf(
 /** Returns what tells where pages, blocks and points lie, or null while the editor shows no pages. */
 export function useLayoutIntrospector(): LayoutIntrospector | null {
   const desk = useDesk();
-  const own = useSyncExternalStore(
-    desk?.subscribe ?? NEVER,
-    () => desk?.shown?.introspector ?? null,
-    GET_NULL
-  );
+  const own = useSaid(desk, () => desk?.shown?.introspector ?? null);
   return useMemo(
     () =>
       desk &&
@@ -119,10 +112,8 @@ export function usePageOfBlock(
   key?: NodeKey | string | null
 ): PageBlockLocation | null {
   const desk = useDesk();
-  const said = useSyncExternalStore(
-    desk?.subscribe ?? NEVER,
-    () => JSON.stringify(key && desk?.shown?.introspector.getPageOfBlock(key)),
-    GET_NULL
+  const said = useSaid(desk, () =>
+    JSON.stringify(key && desk?.shown?.introspector.getPageOfBlock(key))
   );
   return useMemo(() => (said ? JSON.parse(said) : null), [said]);
 }
@@ -130,10 +121,9 @@ export function usePageOfBlock(
 /** Returns the index of the page that a point is drawn on, or null when no page shows it. */
 export function usePageOfPoint(at?: Point | null): number | null {
   const desk = useDesk();
-  return useSyncExternalStore(
-    desk?.subscribe ?? NEVER,
-    () => (at && desk?.shown?.introspector.pageOfPoint(at)) ?? null,
-    GET_NULL
+  return useSaid(
+    desk,
+    () => (at && desk?.shown?.introspector.pageOfPoint(at)) ?? null
   );
 }
 
@@ -144,14 +134,11 @@ export type UseVisiblePageNumberOptions = Readonly<{ enabled?: boolean }>;
 export function useVisiblePageNumber({
   enabled = true,
 }: UseVisiblePageNumberOptions = {}): number | null {
-  const desk = useDesk();
-  return useSyncExternalStore(
-    (enabled && desk?.subscribe) || NEVER,
-    () =>
-      enabled && desk?.shown
-        ? desk.shown.introspector.getDisplayPageNumber(desk.sight[2])
-        : null,
-    GET_NULL
+  const shown = useDesk();
+  const desk = enabled ? shown : null;
+  return useSaid(
+    desk,
+    () => desk?.shown?.introspector.getDisplayPageNumber(desk.sight[2]) ?? null
   );
 }
 

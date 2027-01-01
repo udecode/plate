@@ -31,6 +31,7 @@ import {
   Desk,
   type DeskSettings,
   firstPage,
+  FOLD,
   FURNITURE,
   PLAIN,
   sheetOf,
@@ -69,8 +70,8 @@ export type PaginationContentProps = Omit<
     renderFooter?: RenderPage;
     renderHeader?: RenderPage;
     renderPage?: RenderPage;
-    /** Puts two pages side by side. */
-    spread?: boolean;
+    /** Puts two pages side by side. With `'cover'` the first page lies alone on the right, as in a book. */
+    spread?: boolean | 'cover';
   }>;
 
 /** What a `PaginationContent` around a whole view asks of the one that the plugin puts into it. */
@@ -373,7 +374,7 @@ function Shown({
   renderFooter,
   renderHeader,
   renderPage,
-  spread: isSpread = false,
+  spread = false,
   style,
   ...rest
 }: PaginationContentProps & {
@@ -390,7 +391,7 @@ function Shown({
   );
   const bands = { header: !!renderHeader, footer: !!renderFooter };
   // An app can make the same settings again for each render.
-  const says = JSON.stringify({ page, gap, isSpread, bands });
+  const says = JSON.stringify({ page, gap, spread, bands });
   const settings = useMemo((): DeskSettings => JSON.parse(says), [says]);
   const [desk] = useState(() => new Desk(settings));
   useLayoutEffect(() => desk.configure(settings), [desk, settings]);
@@ -407,7 +408,11 @@ function Shown({
   );
   const layout = drawn ?? first;
   const { pages } = layout;
-  const left = Math.min(...pages.map((each) => each.left));
+  const left = Math.min(
+    // The place beside the first page is there before a second one is.
+    spread === 'cover' ? -FOLD - base.width : 0,
+    ...pages.map((each) => each.left)
+  );
   const right = Math.max(...pages.map((each) => each.left + each.width));
   const bottom = Math.max(...pages.map((each) => each.top + each.height));
   // The margins beside the text belong to the element that is edited, so that a click or a drag can start there.
@@ -469,7 +474,7 @@ function Shown({
               of={Cover}
               own={{
                 desk,
-                gap: isSpread ? 0 : gap,
+                gap: spread ? 0 : gap,
                 renderFooter,
                 renderHeader,
               }}

@@ -279,12 +279,26 @@ export const PrintablePagesKit = [PaginationPlugin, pagedPrint()];
 Without it the browser breaks the text by itself, on paper of the same size and
 without headers, footers, and columns. `PageChromeKit` includes `pagedPrint()`.
 
+Ink over the pages prints with them. Put `data-page-print` on your own element
+inside `PaginationContent` to print it on each page that it lies over. To print
+larger or smaller pages, set `zoom` on `[data-paper]`, which holds the pages for
+the printer. The paper gets the same size:
+
+```css
+[data-paper] {
+  zoom: 0.8;
+}
+```
+
 ### Pages side by side
 
 `spread` on `PaginationContent` puts two pages side by side. Add `spreadKeys()` to
 your plugins with it, or with columns, so Up and Down go from the last line of a
 page to the first line of the page or column beside it. `PageChromeKit` includes
 it.
+
+With `spread="cover"` the first page lies alone on the right, as in a book, so
+pages 2 and 3 face each other. Clicks, drags, and typing work on both pages.
 
 ## Scaling long paged documents
 
@@ -398,7 +412,8 @@ Runs without React or a DOM, for servers and DOCX pipelines.
 - `PaginationContent`: the pages. It accepts `renderPage`, `renderHeader`,
   `renderFooter`, `page`, `matchRoot`, `enabled`, `fitToContainer`, `spread`,
   `className`, and `style`. `fitToContainer` makes the pages smaller when they are
-  wider than their container. `spread` puts two pages side by side.
+  wider than their container. `spread` puts two pages side by side, and
+  `'cover'` leaves the place beside the first page empty.
 - `pagedPrint()`: a plugin list entry that prints the pages of the screen.
 - `spreadKeys()`: a plugin list entry for Up and Down between pages and columns
   that lie side by side.

@@ -3,7 +3,7 @@
 ---
 
 - Keep paragraphs, list items, and table rows whole in the DOM when a page ends inside them, so typing, input methods, selection, find, and copy work across page ends
-- Add `pagedPrint` to `platejs/pagination/react`, which prints the pages of the screen with the same breaks, headers, footers, and footnotes
+- Add `pagedPrint` to `platejs/pagination/react`, which prints the pages of the screen with the same breaks, headers, footers, footnotes, and ink. Give your own elements over the pages `data-page-print` to print them too
 
   **Migration:** Add it next to `PaginationPlugin`. Without it the browser prints the text without page furniture, on paper of the same size.
 
@@ -14,7 +14,7 @@
   ```
 
 - Clip Copilot suggestions to the page that the caret is on
-- Add `pagedRows` for the `virtual` prop, `usePageOfPoint`, the `spread` prop of `PaginationContent`, and `spreadKeys` for Up and Down between pages side by side to `platejs/pagination/react`, and `pageOfPoint` and `rectOf` to the page layout
+- Add `pagedRows` for the `virtual` prop, `usePageOfPoint`, the `spread` prop of `PaginationContent` (`'cover'` puts the first page alone on the right), and `spreadKeys` for Up and Down between pages side by side to `platejs/pagination/react`, and `pageOfPoint` and `rectOf` to the page layout
 - Add `host`, the element of the view, to what `decorate` gets in `decorationFacet`
 - Add `meta()` to the document of an editor state, which reads the `meta` of the document without building its JSON
 - Move page chrome to `platejs/page-chrome`

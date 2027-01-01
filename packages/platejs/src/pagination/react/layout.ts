@@ -17,8 +17,10 @@ export interface LayoutOptions {
   readonly sheet: (section: number) => Sheet;
   /** Space between two pages. */
   readonly gap: number;
-  /** Puts odd pages to the right of even ones, with this much between them. */
+  /** Puts each second page to the right of the one before it, with this much between them. */
   readonly facing: number | undefined;
+  /** How many places before the first page stay empty. With 1 it lies alone on the right, as in a book. */
+  readonly lead: number;
   /** The side of the sheet that a section has to start on: 0 for the first of two, 1 for the second, or -1. */
   readonly side: (section: number) => number;
 }
@@ -236,8 +238,10 @@ export class Layout {
   /** Puts sheets below or beside each other, from the top left of the first one, and the text of pages on them. */
   #lay(): readonly [readonly PlacedSheet[], readonly Spot[]] {
     const { isBeside } = this;
-    const { facing, gap } = this.options;
+    const { facing, gap, lead } = this.options;
     const base = this.sheetOf();
+    /** The left edge of the pages on the right. */
+    const right = lead ? 0 : base.width + (facing ?? 0);
     const spots: Spot[] = [];
     const sheets: Array<{
       -readonly [K in keyof PlacedSheet]: PlacedSheet[K];
@@ -251,7 +255,8 @@ export class Layout {
       const middle = (base.width - width) / 2;
       const number = this.#numbers[i];
       for (let n = sheets.length; n <= number; n += 1) {
-        if (n && (facing === undefined || n % 2 === 0)) {
+        const isRight = (n + lead) % 2 > 0;
+        if (n && !(facing !== undefined && isRight)) {
           top += tall + gap;
           tall = 0;
         }
@@ -261,9 +266,9 @@ export class Layout {
         const x =
           facing === undefined
             ? middle
-            : n % 2
-              ? base.width + facing
-              : middle * 2;
+            : isRight
+              ? right
+              : right - facing - width;
         sheets.push({ sheet, x, y: top, width, height, first: i, last: i - 1 });
       }
       const own = sheets[number];

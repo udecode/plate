@@ -238,6 +238,39 @@ export const steps = [
       ),
   },
   {
+    name: 'pagination-gauntlet',
+    lane: 'packages',
+    cores: 8,
+    reads: ['packages/platejs/dist'],
+    private: true,
+    run: 'node tooling/gauntlet/pagination/bundles.mjs && node tooling/gauntlet/pagination/run.mjs',
+    fix: 'Fix the failing page bundle budget or law and rerun node tooling/gauntlet/pagination/bundles.mjs && node tooling/gauntlet/pagination/run.mjs [law]',
+    invariant:
+      'An app with pages stays within its bundle budget. Apps without pages ship 0 B of pagination/ and page-chrome/, and 0 B of core/page-flow.ts, of which an app with footnotes ships at most 100 B minified. Page cuts, editing, selection, notes, tables, spreads, virtual rows, print and work counts hold in Chromium, WebKit and Firefox.',
+    affected: (files) =>
+      touches(
+        'tooling/gauntlet/pagination/',
+        'packages/platejs/package.json',
+        'packages/platejs/scripts/pagination-solver-invariants.ts'
+      )(files) ||
+      files.some(
+        (file) =>
+          !TEST.test(file) &&
+          (file.startsWith('packages/platejs/src/pagination/') ||
+            file.startsWith('packages/platejs/src/page-chrome/') ||
+            file.startsWith('packages/platejs/src/kernel/engine/view/') ||
+            file === 'packages/platejs/src/core/page-flow.ts' ||
+            file.startsWith('packages/platejs/src/dom/') ||
+            file.startsWith('packages/platejs/src/react/') ||
+            file.startsWith('packages/platejs/src/ink/') ||
+            file.startsWith('packages/platejs/src/ai/react/Copilot') ||
+            /^packages\/platejs\/src\/features\/(?:footnote|table)\//u.test(
+              file
+            ))
+      ),
+    ignoredReads: ['packages/platejs/dist/'],
+  },
+  {
     name: 'bench-targets',
     land: false,
     lane: 'non-gating',

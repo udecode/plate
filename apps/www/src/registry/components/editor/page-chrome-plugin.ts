@@ -1674,17 +1674,6 @@ export function readPageChromeSectionBreaks(
   return entries.length === 0 ? EMPTY_SECTION_BREAKS : Object.freeze(entries);
 }
 
-/** O(1) lookup of per-section line-number overrides from `readPageChromeSectionBreaks`. */
-export function sectionLineNumbersFromBreaks(
-  breaks: readonly PageChromeSectionBreakEntry[],
-  sectionIndex: number
-): PageLineNumbersConfig | undefined {
-  if (sectionIndex <= 0) return undefined;
-  const entry = breaks[sectionIndex - 1];
-
-  return entry ? readSectionBreakProps(entry.node).lineNumbers : undefined;
-}
-
 /** Reads one named story root (`header:*`, `footer:*`), or `undefined` when absent. */
 export function readPageChromeStoryRoot(
   reader: Reader,

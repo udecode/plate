@@ -1,11 +1,21 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import {
+import { GlobalRegistrator } from '@happy-dom/global-registrator';
+
+import type {
+  BookChapterMeta,
+  BookStageAction,
+  BookStageState,
+} from '../src/registry/components/editor/book-studio';
+
+// React looks for a DOM when it loads.
+GlobalRegistrator.register({ url: 'http://localhost/' });
+const { act, createElement } = await import('react');
+const { createRoot } = await import('react-dom/client');
+const {
   BOOK_PAGE_GEOMETRY,
-  type BookChapterMeta,
-  type BookStageAction,
-  type BookStageState,
+  BookStudioWorkspace,
   buildScrubberChapterTicks,
   computeBookPageSlices,
   findPageIndexForBlock,
@@ -14,11 +24,11 @@ import {
   initialCoverShiftPx,
   isCoverShadowConfined,
   isLivePageHidden,
+  leafWidthOf,
   reduceBookStage,
   resolveBookSpread,
-  resolvePageBlockRange,
   resolveScrubberPageIndex,
-} from '../src/registry/components/editor/book-studio';
+} = await import('../src/registry/components/editor/book-studio');
 
 const light = process.argv.includes('--light');
 const BOOK_STUDIO_PATHS = [
@@ -99,7 +109,7 @@ for (const seed of stageSeeds) {
       next.kind !== 'idle' ||
         (!isCoverShadowConfined(next, true) &&
           initialCoverShiftPx(next, true) === '0px' &&
-          !isLivePageHidden(next, true, false, true, 0)),
+          !isLivePageHidden(next, true, false)),
       `Idle stage leaked cover shadow/shift/visibility (${JSON.stringify(next)})`,
       'Ensure INITIAL_BOOK_STAGE has unconfined shadow, 0px shift, and visible live page.'
     );
@@ -119,7 +129,7 @@ for (const seed of stageSeeds) {
         (next.phase === 'closing'
           ? initialCoverShiftPx(next, true) === '0px'
           : initialCoverShiftPx(next, true) ===
-            `${-BOOK_PAGE_GEOMETRY.width / 2}px`),
+            `${-leafWidthOf(BOOK_PAGE_GEOMETRY.width, true) / 2}px`),
       `Cover shift mismatch for ${JSON.stringify(next)}.`,
       'Keep --cover-shift centered on closed/opening cover and 0px on closing/idle.'
     );
@@ -127,7 +137,7 @@ for (const seed of stageSeeds) {
     check(
       'printing-never-hides-live-page',
       id,
-      !isLivePageHidden(next, true, true, true, 0),
+      !isLivePageHidden(next, true, true),
       `Live page was hidden while printing in stage ${JSON.stringify(next)}.`,
       'Always keep live page visible when printing is true.'
     );
@@ -175,7 +185,7 @@ for (const pageCount of pageCounts) {
   );
 }
 
-// 3. Introspector-backed slice parity + O(1) page-window work-count gate on a 2,277-block book.
+// 3. Introspector-backed slice parity on a 2,277-block book.
 const TOTAL_BLOCKS = 2277;
 const BLOCKS_PER_PAGE = 6;
 const TOTAL_PAGES = Math.ceil(TOTAL_BLOCKS / BLOCKS_PER_PAGE);
@@ -236,31 +246,6 @@ check(
   'Keep chapter ticks ordered monotonically across pageCount.'
 );
 
-let maxWindowBlocks = 0;
-
-for (let p = 0; p < TOTAL_PAGES; p += light ? 7 : 1) {
-  const range = resolvePageBlockRange(slices, p, TOTAL_BLOCKS);
-
-  check(
-    'page-window-bounded',
-    `window:${p}`,
-    range !== null && range.start >= 0 && range.end < TOTAL_BLOCKS,
-    `Missing or out-of-bounds page block range for page ${p}.`,
-    'Ensure resolvePageBlockRange returns a valid bounded window.'
-  );
-  if (range) {
-    maxWindowBlocks = Math.max(maxWindowBlocks, range.end - range.start + 1);
-  }
-}
-
-check(
-  'o1-page-window-work-count',
-  'work-count-2277',
-  maxWindowBlocks > 0 && maxWindowBlocks <= 24,
-  `Expected O(blocks-on-page) <= 24 blocks per drag/clone window on 2,277-block book, got ${maxWindowBlocks}.`,
-  'Scope cloneBookPage and live pointer hit-testing to resolvePageBlockRange instead of scanning all document blocks.'
-);
-
 for (let b = 0; b < TOTAL_BLOCKS; b += light ? 29 : 5) {
   const found = findPageIndexForBlock(slices, b);
 
@@ -273,7 +258,66 @@ for (let b = 0; b < TOTAL_BLOCKS; b += light ? 29 : 5) {
   );
 }
 
-// 4. Structural single-authority guards across all book-studio modules.
+// 4. What the turning leaf copies, counted in real turns of the whole novel. Text has no height here, so a page is one of
+// the 61 chapters and holds more blocks than in a browser.
+const MAX_STILL_NODES = 256;
+const book = readFileSync(
+  resolve(import.meta.dir, '../public/books/pride-and-prejudice.json'),
+  'utf-8'
+);
+
+globalThis.fetch = Object.assign(() => Promise.resolve(new Response(book)), {
+  preconnect: () => {},
+});
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+for (const [name, value] of Object.entries({
+  clientHeight: 900,
+  clientWidth: 1200,
+  offsetHeight: 900,
+  offsetWidth: 1200,
+})) {
+  Object.defineProperty(HTMLElement.prototype, name, {
+    configurable: true,
+    get: () => value,
+  });
+}
+const container = document.body.appendChild(document.createElement('div'));
+const root = createRoot(container);
+const rest = (ms: number) => act(() => Bun.sleep(ms));
+const pageLabel = () =>
+  container.textContent?.match(/p\. (\d+) of (\d+)/)?.slice(1) ?? [];
+
+act(() => root.render(createElement(BookStudioWorkspace)));
+for (let i = 0; i < 100 && pageLabel()[1] !== '61'; i += 1) await rest(20);
+
+for (let turn = 1; turn <= (light ? 1 : 3); turn += 1) {
+  const [before] = pageLabel();
+  act(() =>
+    [...container.querySelectorAll<HTMLElement>('[aria-label="Next page"]')]
+      .at(-1)
+      ?.click()
+  );
+  // A page that the live frame turns to is copied in the next frame.
+  await rest(40);
+  const copied = Array.from(
+    container.querySelectorAll('[data-book-still]'),
+    (still) => still.querySelectorAll('*').length
+  );
+
+  check(
+    'turn-copies-rows-in-sight',
+    `turn:${turn}`,
+    copied.length >= 2 &&
+      copied.every((count) => count > 0 && count <= MAX_STILL_NODES),
+    `Turning from p. ${before} of ${pageLabel()[1]} copied ${copied.join(' and ') || 'no'} nodes, expected two or more faces of 1 to ${MAX_STILL_NODES} each from the ${TOTAL_BLOCKS}-block book.`,
+    'Keep virtual={BOOK_ROWS} on PlateView so that PageStill copies the rows in sight and not the book.'
+  );
+  // The leaf settles by itself.
+  await rest(500);
+}
+act(() => root.unmount());
+
+// 5. Structural single-authority guards across all book-studio modules.
 const source = BOOK_STUDIO_PATHS.map((filePath) =>
   readFileSync(filePath, 'utf-8')
 ).join('\n');
@@ -291,16 +335,35 @@ check(
   'zero-mutation-observer',
   !source.includes('new MutationObserver('),
   'book-studio.tsx re-introduced a MutationObserver over the editable DOM.',
-  'Drive mirror and caret updates from usePageLayout/useLayoutIntrospector and editor.subscribeCommit.'
+  'Drive caret and page updates from usePageLayout/useLayoutIntrospector and editor.subscribe.'
 );
 
 check(
-  'no-full-book-pointer-scan',
-  'zero-full-book-hit-test',
-  !source.includes('resolvePointInBlocksContainer') &&
-    source.includes('resolvePageBlockElements'),
-  'book-studio.tsx must hit-test only page-window elements via resolvePageBlockElements.',
-  'Use resolvePageBlockElements + resolvePointInBlocks instead of scanning all container.children.'
+  'live-spread',
+  'both-pages-are-the-editor',
+  source.includes("spread={spread && 'cover'}") &&
+    source.includes('spreadKeys()') &&
+    source.includes('<PaginationContent') &&
+    (source.match(/<PlateView\b/g) ?? []).length === 1,
+  'Both pages of a Book Studio spread must be the one live PlateView inside PaginationContent.',
+  "Pass spread={spread && 'cover'} to PaginationContent, keep spreadKeys() in the plugins, and mount one PlateView."
+);
+
+check(
+  'virtual-book',
+  'only-rows-in-sight',
+  source.includes('pagedRows(') && source.includes('virtual={'),
+  'Book Studio draws all 2,277 blocks of the book instead of the rows in sight.',
+  'Pass pagedRows() as virtual to PlateView.'
+);
+
+check(
+  'native-hit-testing',
+  'browser-owns-the-pointer',
+  !/caret(?:PositionFromPoint|RangeFromPoint)|elementsFromPoint/.test(source) &&
+    source.includes('.pageOfPoint('),
+  'Book Studio works out text positions from pointer coordinates of its own.',
+  'Leave presses and drags to the live view, and ask introspector.pageOfPoint for the page of the caret.'
 );
 
 check(
@@ -338,7 +401,7 @@ check(
   source.includes('data-slot="book-back-chrome"') &&
     source.includes('data-slot="book-front-chrome"'),
   'livePageRef must sit between stable book-back-chrome and book-front-chrome containers so mounting/unmounting cover or page chrome never triggers sibling-selector style recalculation across all book blocks [plate-private#452].',
-  'Wrap dynamic back chrome (PageStack, book-shadow) in data-slot="book-back-chrome" and dynamic front overlays (partner, RunningHead, edges, TurnLayer, CoverLayer) in data-slot="book-front-chrome".'
+  'Wrap dynamic back chrome (PageStack, book-shadow) in data-slot="book-back-chrome" and dynamic front overlays (Bookplate, RunningHead, edges, TurnLayer, CoverLayer) in data-slot="book-front-chrome".'
 );
 
 check(
@@ -370,5 +433,5 @@ if (violations.length > 0) {
 }
 
 console.log(
-  `book-studio-invariants: ok (${casesChecked} checks, maxPageWindow=${maxWindowBlocks} blocks of ${TOTAL_BLOCKS}${light ? ', light' : ''})`
+  `book-studio-invariants: ok (${casesChecked} checks, ${TOTAL_BLOCKS} blocks${light ? ', light' : ''})`
 );

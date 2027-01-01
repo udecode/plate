@@ -43,6 +43,7 @@ const STEP_AREAS = {
     PLATEJS_TEST_SHARDS.map((shard) => [shard.name, ['packages/platejs']])
   ),
   'kernel-browser-gauntlet': ['packages/platejs', 'tooling/gauntlet'],
+  'pagination-gauntlet': ['packages/platejs', 'tooling/gauntlet'],
   'plite-test': ['packages/platejs'],
   'sync-template-agent': ['private-apps/agent'],
   'sync-template-paper': ['private-apps/paper'],

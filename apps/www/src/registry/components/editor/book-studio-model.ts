@@ -20,6 +20,13 @@ export type BookPageGeometry = Readonly<{
   width: number;
 }>;
 
+/** What the binding takes of each leaf, between the page and the spine. */
+export const BOOK_GUTTER_PX = 12;
+
+/** Width of a leaf: a page, and its part of the binding when two lie open. */
+export const leafWidthOf = (pageWidth: number, spread: boolean): number =>
+  spread ? pageWidth + BOOK_GUTTER_PX : pageWidth;
+
 /** Classic ~2:3 trade-book proportion rendered 1:1 on desktop viewports. */
 export const BOOK_PAGE_GEOMETRY: BookPageGeometry = {
   height: 708,
@@ -251,16 +258,14 @@ export function isCoverShadowConfined(
 export function isLivePageHidden(
   stage: BookStageState,
   paged: boolean,
-  printing: boolean,
-  spread: boolean,
-  liveLeft: number
+  printing: boolean
 ): boolean {
   return (
     paged &&
     !printing &&
     stage.kind === 'cover' &&
-    ((stage.phase === 'closed' && !stage.revealed) ||
-      (stage.phase === 'closing' && spread && liveLeft === 0))
+    stage.phase === 'closed' &&
+    !stage.revealed
   );
 }
 
@@ -271,7 +276,7 @@ export function initialCoverShiftPx(
   return spread &&
     stage.kind === 'cover' &&
     (stage.phase === 'closed' || stage.phase === 'opening')
-    ? `${-PAGE_W / 2}px`
+    ? `${-leafWidthOf(PAGE_W, spread) / 2}px`
     : '0px';
 }
 
@@ -627,54 +632,6 @@ export function computeBookPageSlices(
   return { chapterPageIndices, slices };
 }
 
-/**
- * Resolve the O(blocks-on-page) top-level block index range covering `pageIndex`,
- * including a 1-block guard on each side for sub-pixel overhang without scanning the full book.
- */
-export function resolvePageBlockRange(
-  slices: readonly BookPageSlice[],
-  pageIndex: number,
-  totalBlocks: number
-): Readonly<{ end: number; start: number }> | null {
-  if (totalBlocks <= 0) return null;
-  const slice = slices[pageIndex];
-
-  if (!slice) return null;
-
-  let first =
-    slice.firstCoveringBlockIndex >= 0
-      ? slice.firstCoveringBlockIndex
-      : slice.startBlockIndex;
-  let last =
-    slice.lastCoveringBlockIndex >= 0
-      ? slice.lastCoveringBlockIndex
-      : slice.endBlockIndex;
-
-  if (first < 0) {
-    for (let p = pageIndex - 1; p >= 0; p -= 1) {
-      const prev = slices[p];
-
-      if (!prev) continue;
-      const candidate =
-        prev.lastCoveringBlockIndex >= 0
-          ? prev.lastCoveringBlockIndex
-          : prev.endBlockIndex;
-
-      if (candidate >= 0) {
-        first = candidate;
-        last = candidate;
-        break;
-      }
-    }
-  }
-  if (first < 0 || last < 0) return null;
-
-  return {
-    end: Math.min(totalBlocks - 1, last + 1),
-    start: Math.max(0, first - 1),
-  };
-}
-
 /** O(log P) lookup of the page owning `blockIndex`, resilient to empty slices. */
 export function findPageIndexForBlock(
   slices: readonly BookPageSlice[],
@@ -850,11 +807,9 @@ export const COMPACT_MAX_WIDTH = 640;
 export const SPREAD_MIN_WIDTH = 960;
 export const TURN_MS = 340;
 export const BOOK_AUTHOR_ID = 'book-studio-ai';
-export const BOOK_CHANGE_ID = 'book-studio-rewrite';
 export const BOOK_SERIF =
   'Georgia, "Iowan Old Style", "Palatino Linotype", serif';
 
-// Shared by the live editable and every cloned page so both set type identically.
 const BOOK_TYPE_BASE =
   'whitespace-pre-wrap break-words text-(--book-ink) [font-family:var(--book-serif)] [font-kerning:normal] [-webkit-line-break:auto] [-webkit-nbsp-mode:normal] [&_strong]:font-bold [&_p]:m-0 [&_p]:indent-[1.4em] [&_p]:hyphens-auto [&_h2]:m-0 [&_h2]:text-center [&_h2]:text-[12px] [&_h2]:font-normal [&_h2]:tracking-[0.34em] [&_h2]:text-(--book-muted) [&_h2]:uppercase [&_h2]:after:mx-auto [&_h2]:after:block [&_h2]:after:h-px [&_h2]:after:w-8 [&_h2]:after:bg-(--book-accent) [&_blockquote]:m-0 [&_blockquote]:py-0.5 [&_blockquote]:ps-7 [&_blockquote]:pe-4 [&_blockquote]:italic [&_h2+p]:indent-0';
 

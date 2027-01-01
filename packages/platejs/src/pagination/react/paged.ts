@@ -30,8 +30,8 @@ export class Paged {
   readonly places: Places;
   /** What a view that keeps only some rows on the page asks for. `pagedRows` brings it, so others do not load it. */
   sight: Sight | null = null;
-  /** Something changed its height while an input method wrote. */
-  #isLate = false;
+  /** What waits until an input method is done writing. */
+  #late: (() => void) | null = null;
   /** Rows that changed in the document, or on their own, as when an image arrives or a component draws. */
   readonly #edited = new Set<NodeKey>();
   readonly #grown = new Set<NodeKey>();
@@ -96,8 +96,9 @@ export class Paged {
       if (this.isComposing === isOn) return;
       this.isComposing = isOn;
       host.toggleAttribute('data-page-writing', isOn);
-      if (!isOn && this.#isLate && !signal.aborted) {
-        win.requestAnimationFrame(() => this.reread());
+      if (!isOn && this.#late && !signal.aborted) {
+        win.requestAnimationFrame(this.#late);
+        this.#late = null;
       }
     };
     host.addEventListener('compositionstart', write(true), { signal });
@@ -105,6 +106,12 @@ export class Paged {
     for (const type of ['compositionend', 'compositioncancel', 'blur']) {
       host.addEventListener(type, write(false), { signal });
     }
+    // Other letters can wrap in other places while each row stays as high, so no size tells of them.
+    const refont = () => {
+      if (this.isComposing) this.#late = refont;
+      else this.configure({});
+    };
+    page.fonts?.addEventListener('loadingdone', refont, { signal });
     const forget = mounted.view.subscribe(() => this.sync());
     signal.addEventListener('abort', () => {
       forget();
@@ -129,6 +136,11 @@ export class Paged {
     this.sync();
     this.#changed();
   }
+  /** Takes sheets that can lie somewhere else. Lines wrap where they did, so all that was read holds. */
+  arrange(options: PagedOptions) {
+    this.book.arrange(options);
+    this.sync();
+  }
   /** Draws, and looks at nothing after it. */
   #draw() {
     this.#isDrawing = true;
@@ -146,8 +158,10 @@ export class Paged {
    */
   reread(rows: Iterable<Element> = rowsOf(this.#mounted.host)) {
     const { ruler, rows: all } = this.book;
-    this.#isLate = this.isComposing;
-    if (this.#isLate) return;
+    if (this.isComposing) {
+      this.#late ??= () => this.reread();
+      return;
+    }
     ruler.begin();
     for (const el of rows) {
       const key = this.#mounted.closest(el)?.[0];

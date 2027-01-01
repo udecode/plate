@@ -1,6 +1,6 @@
 import * as React from 'react';
 
-import { inkMark, type InkDigitizedMode, type InkTool } from '..';
+import { inkMark, type InkTool } from '..';
 import { hasEdits, select } from '../../core';
 import { blurEditor, focusEditor, getEditableElement } from '../../dom';
 import {
@@ -288,10 +288,6 @@ export function InkContent({
   const view = useEditor();
   const tool = useViewStore(InkPlugin, (s) => s.tool);
   const hidden = useViewStore(InkPlugin, (s) => s.hidden);
-  const digitizedMode = useViewStore(InkPlugin, (s) => s.digitizedMode);
-  const fingerDraws = useViewStore(InkPlugin, (s) => s.fingerDraws) ?? false;
-  const picked = useViewStore(InkPlugin, (s) => s.picked) ?? EMPTY_PICKED;
-  const printInk = useViewStore(InkPlugin, (s) => s.printInk) ?? true;
   const readOnly = useEditorSelector(
     (current) => current.readOnly || readShownPreview(current) !== undefined,
     { dependsOn: 'configuration', editor: view }
@@ -304,12 +300,8 @@ export function InkContent({
       <InkLayer
         activeTool={activeTool}
         className={className}
-        digitizedMode={digitizedMode}
-        fingerDraws={fingerDraws}
         hidden={hidden}
         mounted={mounted}
-        picked={picked}
-        printInk={printInk}
         readOnly={readOnly}
         style={style}
       />
@@ -320,28 +312,24 @@ export function InkContent({
 function InkLayer({
   activeTool,
   className,
-  digitizedMode,
-  fingerDraws,
   hidden,
   mounted,
-  picked,
-  printInk,
   readOnly,
   style,
 }: {
   activeTool: InkTool | null;
   className?: string;
-  digitizedMode: InkDigitizedMode;
-  fingerDraws: boolean;
   hidden: boolean;
   mounted?: SlotProps['mounted'];
-  picked: readonly string[];
-  printInk: boolean;
   readOnly: boolean;
   style?: React.CSSProperties;
 }) {
   const view = useEditor();
   const editor = view;
+  const digitizedMode = useViewStore(InkPlugin, (s) => s.digitizedMode);
+  const fingerDraws = useViewStore(InkPlugin, (s) => s.fingerDraws) ?? false;
+  const picked = useViewStore(InkPlugin, (s) => s.picked) ?? EMPTY_PICKED;
+  const printInk = useViewStore(InkPlugin, (s) => s.printInk) ?? true;
   const editableRef = React.useMemo<React.RefObject<HTMLElement | null>>(
     () => ({
       get current() {
@@ -864,11 +852,21 @@ function InkLayer({
       }}
       tabIndex={activeTool ? -1 : undefined}
     >
-      <svg aria-hidden data-ink-highlights="" style={HIGHLIGHTS_SVG_STYLE}>
+      <svg
+        aria-hidden
+        data-ink-highlights=""
+        data-page-print={printInk ? '' : undefined}
+        style={HIGHLIGHTS_SVG_STYLE}
+      >
         <g ref={setHighlightsGroup} />
         <path data-ink-highlight-stroke="" ref={highlightPreview} />
       </svg>
-      <svg aria-hidden data-ink-strokes="" style={STROKES_SVG_STYLE}>
+      <svg
+        aria-hidden
+        data-ink-strokes=""
+        data-page-print={printInk ? '' : undefined}
+        style={STROKES_SVG_STYLE}
+      >
         <g ref={setStrokesGroup} />
         <g data-ink-remote-live="" ref={setRemoteGroup} />
         <g data-ink-laser-layer="" ref={setLaserGroup} />

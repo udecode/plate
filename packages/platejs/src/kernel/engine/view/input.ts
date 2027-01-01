@@ -358,15 +358,15 @@ export class Input {
     this.#reading = true;
     try {
       const written = (line: Line) => {
+        // `textOf` reads every space as a plain one, so a no-break space of the document is no difference.
+        const was = line.text.replaceAll('\u00A0', ' ');
         const now = renderer.textOf(line);
-        if (now === line.text || now === line.text.replaceAll('\u00A0', ' ')) {
-          return [];
-        }
+        if (now === was) return [];
         const caret =
           sel?.focusNode && line.hole.contains(sel.focusNode)
             ? renderer.textOf(line, sel.focusNode, sel.focusOffset).length
             : now.length;
-        const { a, end, text } = diff(line.text, now, caret);
+        const { a, end, text } = diff(was, now, caret);
         const from = point(line.start + a, root);
         const to = point(line.start + end, root, -1);
         const at = a === end ? span(from) : span(from, to);

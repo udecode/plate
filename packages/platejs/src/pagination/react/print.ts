@@ -93,7 +93,9 @@ function paper(mounted: MountedHost<HTMLElement>, paged: Paged): () => void {
     }
     if (!isNote) rows.push({ el, area });
   }
-  for (const el of desk.querySelectorAll<HTMLElement>(`[${FURNITURE}]`)) {
+  for (const el of desk.querySelectorAll<HTMLElement>(
+    `[${FURNITURE}],[data-page-print]`
+  )) {
     const piece = { el, area: areaOf(el) };
     const isUnder = !!(host.compareDocumentPosition(el) & 2);
     for (const page of on(piece.area)) {
@@ -116,7 +118,7 @@ function paper(mounted: MountedHost<HTMLElement>, paged: Paged): () => void {
   const out = doc.createElement('div');
   out.dataset.paper = '';
   out.inert = true;
-  const sizes = new Map<string, string>();
+  const papers = new Map<string, readonly [number, number, string]>();
   const flows: Array<{ flow: HTMLElement; top: number }> = [];
   const turns: Array<{ page: HTMLElement; height: number }> = [];
   for (const [i, { x, y, width, height }] of sheets.entries()) {
@@ -128,10 +130,7 @@ function paper(mounted: MountedHost<HTMLElement>, paged: Paged): () => void {
       height <= sheets[0].width;
     const [w, h] = isTurned ? [height, width] : [width, height];
     const name = `p${Math.round(w)}x${Math.round(h)}${isTurned ? 'turned' : ''}`;
-    sizes.set(
-      name,
-      `size:${w}px ${h}px;margin:0${isTurned ? ';page-orientation:rotate-left' : ''}`
-    );
+    papers.set(name, [w, h, isTurned ? ';page-orientation:rotate-left' : '']);
     const piece = doc.createElement('section');
     piece.style.cssText = `width:${w}px;height:${h}px;page:${name}`;
     const page = isTurned ? piece.appendChild(doc.createElement('div')) : piece;
@@ -164,9 +163,17 @@ function paper(mounted: MountedHost<HTMLElement>, paged: Paged): () => void {
     out.append(piece);
   }
   const style = doc.createElement('style');
-  style.textContent = `${STYLE}\n${[...sizes].map(([name, css], i) => `${i ? '' : `@page{${css}}`}@page ${name}{${css}}`).join('')}`;
+  style.textContent = STYLE;
   out.append(style);
   desk.after(out);
+  // A CSS `zoom` on the copy draws the pages larger or smaller, and the sheets of paper follow.
+  const zoom = out.currentCSSZoom ?? 1;
+  style.textContent += [...papers]
+    .map(([name, [w, h, turn]], i) => {
+      const css = `{size:${w * zoom}px ${h * zoom}px;margin:0${turn}}`;
+      return `${i ? '' : `@page${css}`}@page ${name}${css}`;
+    })
+    .join('');
   // The first row of a page keeps its margins, so where it lies is read, not worked out.
   const own = out.getBoundingClientRect().width / out.offsetWidth || 1;
   const starts = flows.map(

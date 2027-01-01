@@ -413,7 +413,7 @@ export const plateUiInvariantSteps = [
     private: false,
     land: false,
     invariant:
-      'Live Book Studio consumes LayoutIntrospector as its single page-to-block authority, bounds page cloning and pointer hit-testing to O(blocks-on-page) without MutationObserver or full-book DOM scans, and enforces mutually exclusive turn/cover stage transitions with confined closed-cover shadows.',
+      'Live Book Studio consumes LayoutIntrospector as its single page-to-block authority, shows both pages of a spread in one editor and copies pages only for the turning sheet, without MutationObserver or full-book DOM scans, and enforces mutually exclusive turn/cover stage transitions with confined closed-cover shadows.',
     fix: 'Fix the reported Book Studio stage, slice, work-count, or single-authority invariant and rerun pnpm check book-studio-invariants',
     affected: runsScript(
       'apps/www/scripts/book-studio-invariants.ts',
