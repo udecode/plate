@@ -155,7 +155,6 @@ export function mergeMembers(
   initial: unknown,
   writes: ReadonlyArray<{ write: Write }>
 ) {
-  const members = new Map<string, unknown>();
   const entries = (items: unknown) =>
     new Map<string, unknown>(
       (Array.isArray(items) ? items : []).map((entry) => [
@@ -163,7 +162,7 @@ export function mergeMembers(
         entry,
       ])
     );
-  for (const [id, entry] of entries(initial)) members.set(id, entry);
+  const members = entries(initial);
   for (const { write } of writes) {
     if (!('to' in write)) continue;
     const previous = entries(write.was);

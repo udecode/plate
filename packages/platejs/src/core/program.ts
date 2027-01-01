@@ -48,41 +48,37 @@ function hasRepeat(was: Doc, doc: Doc, steps: readonly Step[]): boolean {
   return false;
 }
 
-const freezeClone = <T>(value: T): T => {
-  if (Array.isArray(value)) {
-    return Object.freeze(value.map(freezeClone)) as unknown as T;
-  }
-  if (!isPlainObject(value)) return value;
-  return Object.freeze(
-    Object.fromEntries(
-      Object.entries(value).map(([name, each]) => [name, freezeClone(each)])
-    )
-  ) as T;
-};
+const freezeClone = <T>(value: T): T =>
+  Array.isArray(value)
+    ? (Object.freeze(value.map(freezeClone)) as unknown as T)
+    : isPlainObject(value)
+      ? (Object.freeze(
+          Object.fromEntries(
+            Object.entries(value).map(([k, v]) => [k, freezeClone(v)])
+          )
+        ) as T)
+      : value;
 
 const schemas = new WeakMap<PluginHost['compiled'], Program['schema']>();
-/** The kernel compiles a frozen schema once, so editors with the same plugins share the result. */
-const schemaOf = (compiled: PluginHost['compiled']): Program['schema'] =>
-  recall(schemas, compiled, () => {
-    const parts = compiled.getFacet(schemaFacet);
-    return freezeClone({
-      id: 'platejs',
-      ...parts.kernel(parts),
-      rules: [RETURNING_IDS, ...compiled.getFacet(correctionFacet)],
-    });
-  });
 
 /** What the kernel runs for these plugins. */
 export function programOf(host: PluginHost): Program {
   const { getFacet } = host.compiled;
-  const slots = getFacet(capabilityFacet);
+  host.schema ??= () => host.compiled.getFacet(schemaFacet);
   const invariants = getFacet(invariantFacet);
   const lifecycles = getFacet(lifecycleFacet);
   return {
-    schema: schemaOf(host.compiled),
+    schema: recall(schemas, host.compiled, () => {
+      const parts = getFacet(schemaFacet);
+      return freezeClone({
+        id: 'platejs',
+        ...parts.kernel(parts),
+        rules: [RETURNING_IDS, ...getFacet(correctionFacet)],
+      });
+    }),
     fields(register) {
       register(hostSlot(host));
-      for (const slot of slots) register(slot);
+      for (const slot of getFacet(capabilityFacet)) register(slot);
     },
     before(tx) {
       host.history?.rest();

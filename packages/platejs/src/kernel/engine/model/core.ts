@@ -1,4 +1,4 @@
-import { firstNot } from '../../model/types';
+import { firstNot, recall } from '../../model/types';
 import { type Proposals, proposalAt } from './dependencies';
 import {
   type Doc,
@@ -168,7 +168,7 @@ function indexOf(doc: Doc, weaves: Base['weaves']) {
       visit(rootOf(doc, root), 0);
       for (const { value } of must(weaves[root]).spans.from()) {
         for (const [id, at] of elementsIn(value.hidden ?? [], value.at)) {
-          if (!ids.has(id)) ids.set(id, { root, token: [value.writer, at] });
+          recall(ids, id, () => ({ root, token: [value.writer, at] as const }));
         }
       }
     }

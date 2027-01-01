@@ -183,10 +183,6 @@ export class Author {
   /** Tokens numbered so far. */
   #numbered = 0;
   #emptyLeaf: { root: RootId; at: number; marks: Props } | undefined;
-  /** Edits so far, as a number of lists. */
-  steps(root: RootId): number {
-    return this.fold.patchesOf(root).length;
-  }
   step(step: Step, root: RootId): void {
     if ('dest' in step) this.move(root, step.from, step.to, step.dest);
     else if ('record' in step) this.setRecord(step.record, step.value);
@@ -447,7 +443,7 @@ export class Author {
         open: Object.freeze(copyJson(piece.open)),
       });
     }
-    return adopt(copy(piece));
+    return adopt(copyJson(piece));
   }
   /** Gives each new open or close token the line of the token it pairs with. */
   #label(
@@ -985,7 +981,6 @@ const nodeAt = (tree: Tree, pos: Pos) => {
   const frame: Frame = frameAt(tree, pos);
   return childBy(frame.content, frame.index);
 };
-const copy = (node: NodeJSON): NodeJSON => copyJson(node);
 /** Makes one deletion of neighboring ones, so a boundary between them counts as one. */
 const joined = (drafts: readonly Draft[]): readonly Draft[] =>
   drafts.reduce<Draft[]>((out, draft) => {

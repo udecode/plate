@@ -17,7 +17,7 @@ import type { Schema } from './schema';
 import { marked } from './settle';
 import { suggestions } from './suggestions';
 import { deepFreeze } from './tree';
-import { type SpanInit, Weave } from './weave';
+import { type SpanInit, type Weave, weaveFrom } from './weave';
 
 // Sharing a state with a new client
 /** A pending proposal without its past: what counts in it, and no decisions. */
@@ -102,7 +102,7 @@ export function loadCore(schema: Schema, json: CoreJSON): Core {
   const weaves: Record<RootId, Weave> = {};
   const lines: Record<RootId, Line> = {};
   for (const [root, list] of Object.entries(spans)) {
-    const weave = Weave.from(list);
+    const weave = weaveFrom(list);
     weaves[root] = weave;
     lines[root] = { ...must(start.lines[root]), weave };
   }

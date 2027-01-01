@@ -18,10 +18,10 @@ import {
   type Op,
   type Token,
   type TokenRun,
-  RefusedError,
   addRun,
   ownOp,
   partsOf,
+  refuseOp,
 } from '../engine/model/op';
 import {
   type Trace,
@@ -150,7 +150,7 @@ class Relocation {
         const acts = settled.flatMap((id) => {
           const source = this.#last((core) => recordOf(core.ops, id) !== null);
           const trace = traceOf(source ?? from, id, act.on);
-          if (!trace) throw new RefusedError('expired', `"${id}" is settled`);
+          if (!trace) refuseOp('expired', `"${id}" is settled`);
           return this.#steps(trace);
         });
         return here.length ? [...acts, { ...act, ops: here }] : acts;
@@ -170,9 +170,7 @@ class Relocation {
         for (const id of act.proposals) {
           const now = to.proposals.get(id);
           if (!now) {
-            throw new RefusedError('expired', `Proposal "${id}" is settled`, [
-              id,
-            ]);
+            refuseOp('expired', `Proposal "${id}" is settled`, [id]);
           }
           // The decision was about what its author had read. A checkpoint may have forgotten what was taken back since.
           const [was, is] = [from, to].map((core) => heldBy(core, id)) as [
@@ -180,9 +178,7 @@ class Relocation {
             Set<string>,
           ];
           if (was.size !== is.size || [...was].some((part) => !is.has(part))) {
-            throw new RefusedError('grown', `"${id}" has changed since then`, [
-              id,
-            ]);
+            refuseOp('grown', `"${id}" has changed since then`, [id]);
           }
         }
         return [act];
@@ -201,7 +197,7 @@ class Relocation {
     if (this.#roots.has(root)) return [act];
     const line = to.lines[root];
     if (!line || !Object.hasOwn(to.doc.roots, root)) {
-      throw new RefusedError('missing', `No root "${root}"`);
+      refuseOp('missing', `No root "${root}"`);
     }
     if (act.do === 'guard') return [act];
     if (act.do === 'insert') return this.#insert(act);

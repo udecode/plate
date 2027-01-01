@@ -18,7 +18,6 @@ import {
   type Token,
   type TokenRun,
   DEEPEST,
-  RefusedError,
   idOf,
   isOwned,
   isShallow,
@@ -199,12 +198,13 @@ export function takeIn(given: unknown): {
   const isFine = isShallow(value, DEEPEST + AROUND) && isOp(value);
   return { id, op: isFine ? ownOp(value) : null };
 }
-function unknownOp(core: Core, id: string): RefusedError {
+function unknownOp(core: Core, id: string): never {
   const [writer, clock] = partsOf(id);
   const earlier = core.ops.get(writer)?.floor(clock);
-  return core.base.order > 0 && !earlier
-    ? new RefusedError('expired', `"${id}" is settled`)
-    : new RefusedError('missing', `"${id}" is unknown`);
+  refuseOp(
+    core.base.order > 0 && !earlier ? 'expired' : 'missing',
+    `"${id}" is ${core.base.order > 0 && !earlier ? 'settled' : 'unknown'}`
+  );
 }
 /** Refuses to put content back under numbers that nobody has used yet. Their owner is going to use them for other content. */
 export function admitNames(
@@ -296,7 +296,7 @@ export function admitOp(
     }
     if (act.do === 'switch') {
       for (const id of carriersOf(core.suggested, act.ops)) {
-        if (!recordOf(core.ops, id)) throw unknownOp(core, id);
+        if (!recordOf(core.ops, id)) unknownOp(core, id);
       }
     }
     if (act.do === 'propose') {

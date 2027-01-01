@@ -2,8 +2,6 @@ import type { Editor } from '../core/editor';
 import { span } from '../core/read';
 import { historyOf, hostOf, sessionOf } from '../core/reader';
 import { recall } from '../core/recall';
-import { schemaFacet } from '../core/schema';
-import { isElementNode } from '../core/types';
 import type { OpenStore } from './browser-store';
 import { type Client, openClient } from './client';
 import {
@@ -55,6 +53,9 @@ const HISTORY = 1000;
 const keptList =
   /*#__PURE__*/
   new WeakMap<Client['kept'], readonly SyncKept[]>();
+const EMPTY_MAP: ReadonlyMap<string, never> =
+  /*#__PURE__*/
+  new Map<string, never>();
 /** Sends what the tabs that were closed offline could not send any more, until `ending` says that this one closes too. */
 async function sendLeft(
   editor: Editor,
@@ -85,13 +86,9 @@ async function sendLeft(
       retry: link.options.retry,
     });
     const stop = () => client.close();
-    if (ending.aborted) {
-      stop();
-      copy.destroy();
-      return;
-    }
     ending.addEventListener('abort', stop);
     try {
+      if (ending.aborted) return;
       await client.synced();
       if (!client.kept.length) await drop();
     } finally {
@@ -108,46 +105,46 @@ function transportOf({ options: { transport } }: Pick<Link, 'options'>) {
 
 /** Checks the live document against the editor's declared schema (ignoring wildcard preservation). */
 function findContentError(editor: Editor): SyncContentError | null {
-  const schema = editor.plugins.getFacet(schemaFacet);
+  const schema = hostOf(editor).schema?.();
+  if (!schema) return null;
   for (const root of [undefined, ...editor.doc.roots()]) {
     const size = editor.doc.size(root);
     if (!size) continue;
+    const fail = (
+      code: SyncContentErrorCode,
+      detail: {
+        nodeType?: string;
+        mark?: string;
+        properties?: readonly string[];
+      }
+    ) =>
+      new SyncContentError(
+        code,
+        detail.properties
+          ? `Invalid "${detail.nodeType}": ${detail.properties.join(', ')}`
+          : `${code}: "${detail.nodeType ?? detail.mark}"`,
+        { ...detail, root }
+      );
     for (const hit of editor.doc.nodes(span(0, size, root))) {
       const node = hit[2];
-      if (!isElementNode(node)) continue;
-      if (node.type === '*' || !schema.nodes.has(node.type)) {
-        return new SyncContentError(
-          'unknown-node',
-          `Unknown element type "${node.type}".`,
-          { nodeType: node.type, root }
-        );
+      const { type } = node;
+      if (type === undefined) continue;
+      if (type === '*' || !schema.nodes.has(type)) {
+        return fail('unknown-node', { nodeType: type });
       }
       const bad = schema.invalid(schema, node);
-      if (bad.length > 0) {
-        return new SyncContentError(
-          'invalid-content',
-          `Invalid properties on "${node.type}": ${bad.join(', ')}.`,
-          { nodeType: node.type, properties: bad, root }
-        );
+      if (bad.length) {
+        return fail('invalid-content', { nodeType: type, properties: bad });
       }
-      for (const child of node.children) {
-        if (isElementNode(child)) continue;
-        for (const name of Object.keys(child)) {
-          if (name === 'text') continue;
-          if (name === '*' || !schema.marks.has(name)) {
-            return new SyncContentError(
-              'unknown-mark',
-              `Unknown mark "${name}".`,
-              { mark: name, root }
-            );
-          }
-          const badMark = schema.invalid(schema, child, [name]);
-          if (badMark.length > 0) {
-            return new SyncContentError(
-              'invalid-content',
-              `Invalid mark "${name}".`,
-              { mark: name, root }
-            );
+      for (const child of node.children ?? []) {
+        if (child.type !== undefined) continue;
+        for (const mark of Object.keys(child)) {
+          if (mark === 'text') continue;
+          const isUnknown = mark === '*' || !schema.marks.has(mark);
+          if (isUnknown || schema.invalid(schema, child, [mark]).length) {
+            return fail(isUnknown ? 'unknown-mark' : 'invalid-content', {
+              mark,
+            });
           }
         }
       }
@@ -194,72 +191,65 @@ export function openLink(editor: Editor, options: SyncOptions): Link {
       wasReadOnly = null;
     }
   };
+  const isMismatch = () =>
+    client?.connection === 'stopped' && client.error === 'schema-mismatch';
+  const stopTimer = () => {
+    clearTimeout(timer);
+    timer = undefined;
+  };
+  const canBroadcast = () =>
+    !isClosed && contentError === null && !isSyncDisabled;
   const applyLock = () => {
     if (isClosed) return;
     lock(
       contentError !== null ||
-        !client ||
-        !client.joined ||
+        !client?.joined ||
         client.access === 'read' ||
         client.access === 'comment' ||
-        (client.connection === 'stopped' && client.error === 'schema-mismatch')
+        isMismatch()
     );
   };
   const disableSync = () => {
     isSyncDisabled = true;
-    clearTimeout(timer);
-    timer = undefined;
+    stopTimer();
     client?.setOnline(false);
   };
-  const detectContentError = (): SyncContentError | null => {
-    if (
-      client?.connection === 'stopped' &&
-      client.error === 'schema-mismatch'
-    ) {
-      return contentError?.code === 'schema-mismatch'
+  const detectContentError = (): SyncContentError | null =>
+    isMismatch()
+      ? contentError?.code === 'schema-mismatch'
         ? contentError
-        : new SyncContentError(
-            'schema-mismatch',
-            'Room schema does not match editor schema.'
-          );
-    }
-    if (link.options.onContentError || contentError !== null) {
-      return findContentError(editor);
-    }
-    return null;
-  };
+        : new SyncContentError('schema-mismatch', 'Schema mismatch')
+      : link.options.onContentError || contentError !== null
+        ? findContentError(editor)
+        : null;
   const syncQuarantine = () => {
     if (isClosed) return;
     const next = detectContentError();
     const was = contentError;
-    if (next !== null) {
-      if (was === null) {
-        contentError = next;
-        state.set({ contentError });
-        applyLock();
-        clearTimeout(timer);
-        timer = undefined;
-        client?.setPresence('');
-        link.options.onContentError?.({ editor, error: next, disableSync });
-      } else if (was.code !== next.code || was.message !== next.message) {
-        contentError = next;
-        state.set({ contentError });
-        applyLock();
-      }
+    if (
+      next === was ||
+      (next && was && was.code === next.code && was.message === next.message)
+    ) {
       return;
     }
-    if (was !== null) {
-      contentError = null;
-      state.set({ contentError: null });
-      applyLock();
-      if (!isSyncDisabled) saySoon();
+    contentError = next;
+    state.set({ contentError });
+    applyLock();
+    if (next) {
+      if (was === null) {
+        stopTimer();
+        client?.setPresence('');
+        link.options.onContentError?.({ editor, error: next, disableSync });
+      }
+    } else if (!isSyncDisabled) {
+      saySoon();
     }
   };
 
   // What others do
   const heard = newsOf(editor);
-  let messages: ReadonlyMap<string, string> = new Map();
-  let presences: ReadonlyMap<string, Presence> = new Map();
+  let messages: ReadonlyMap<string, string> = EMPTY_MAP;
+  let presences: ReadonlyMap<string, Presence> = EMPTY_MAP;
   let peers: readonly SyncPeer[] = [];
   const listen = (next: Client['peers']) => {
     if (next === messages) return;
@@ -305,12 +295,7 @@ export function openLink(editor: Editor, options: SyncOptions): Link {
     });
     syncQuarantine();
     applyLock();
-    if (
-      contentError === null &&
-      !isSyncDisabled &&
-      said !== null &&
-      said !== session.epoch
-    ) {
+    if (canBroadcast() && said !== null && said !== session.epoch) {
       saySoon();
     }
   };
@@ -324,21 +309,14 @@ export function openLink(editor: Editor, options: SyncOptions): Link {
   let said: string | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const say = () => {
-    clearTimeout(timer);
-    timer = undefined;
-    if (isClosed || contentError !== null || isSyncDisabled) return;
+    stopTimer();
+    if (!canBroadcast()) return;
     last = Date.now();
     said = session.epoch;
     client?.setPresence(writePresence(source, data, pen));
   };
   const saySoon = () => {
-    if (
-      !client ||
-      isClosed ||
-      contentError !== null ||
-      isSyncDisabled ||
-      timer !== undefined
-    ) {
+    if (!client || !canBroadcast() || timer !== undefined) {
       return;
     }
     const wait = last + PRESENCE - Date.now();
@@ -359,13 +337,12 @@ export function openLink(editor: Editor, options: SyncOptions): Link {
   const follow = (next: Editor) => {
     shown.push(next);
     source = next;
-    const stop = listenTo(next, () => true);
-    let isActive = true;
+    let stop: (() => void) | null = listenTo(next, () => true);
     saySoon();
     return () => {
-      if (!isActive) return;
-      isActive = false;
+      if (!stop) return;
       stop();
+      stop = null;
       const index = shown.indexOf(next);
       if (index !== -1) shown.splice(index, 1);
       if (shown.includes(source)) return;
@@ -378,9 +355,12 @@ export function openLink(editor: Editor, options: SyncOptions): Link {
 
   // The undo history
   let saving: ReturnType<typeof setTimeout> | undefined;
-  const saveHistory = () => {
+  const stopSaving = () => {
     clearTimeout(saving);
     saving = undefined;
+  };
+  const saveHistory = () => {
+    stopSaving();
     const history = client?.joined && historyOf(editor)?.save();
     if (history) store?.write({ history });
   };
@@ -390,6 +370,7 @@ export function openLink(editor: Editor, options: SyncOptions): Link {
   const page = typeof window === 'undefined' ? null : window;
   page?.addEventListener('pagehide', saveHistory);
 
+  const issue = (event: SyncIssue) => link.options.onIssue?.(event);
   async function open(): Promise<Client> {
     const { userId } = editor;
     const user = userOf(userId);
@@ -422,10 +403,9 @@ export function openLink(editor: Editor, options: SyncOptions): Link {
         link.options.onText?.(message);
         heard.text.tell(message);
       },
-      onRestart: (error) => link.options.onIssue?.({ kind: 'restart', error }),
-      onRollback: (rollback) =>
-        link.options.onIssue?.({ kind: 'rollback', ...rollback }),
-      onLost: (error) => link.options.onIssue?.({ kind: 'storage', error }),
+      onRestart: (error) => issue({ kind: 'restart', error }),
+      onRollback: (rollback) => issue({ kind: 'rollback', ...rollback }),
+      onLost: (error) => issue({ kind: 'storage', error }),
     });
     client = made;
     if (isSyncDisabled) made.setOnline(false);
@@ -453,16 +433,14 @@ export function openLink(editor: Editor, options: SyncOptions): Link {
     isClosed = true;
     ending.abort();
     links.delete(state);
-    clearTimeout(timer);
-    timer = undefined;
-    clearTimeout(saving);
-    saving = undefined;
+    stopTimer();
+    stopSaving();
     page?.removeEventListener('pagehide', saveHistory);
     unfollow();
     stopConfigure();
     stopHistory?.();
-    messages = new Map();
-    presences = new Map();
+    messages = EMPTY_MAP;
+    presences = EMPTY_MAP;
     peers = [];
     client?.close();
     if (hostOf(editor).start !== null) lock(false);
@@ -524,7 +502,7 @@ export function openLink(editor: Editor, options: SyncOptions): Link {
     if (isClosed) return;
     const lost = error as Error;
     state.set({ connection: 'stopped', error: lost.message });
-    link.options.onIssue?.({ kind: 'storage', error: lost });
+    issue({ kind: 'storage', error: lost });
   });
   return link;
 }

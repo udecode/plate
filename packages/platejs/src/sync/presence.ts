@@ -44,25 +44,22 @@ function selected({ selection, state }: Editor): {
     const { anchor, focus } = selection.range;
     return { ranges: [selection.range], side: focus.pos < anchor.pos ? -1 : 1 };
   }
-  if (selection?.kind === 'multi-range') {
-    return { ranges: selection.ranges, side: 0 };
-  }
-  if (selection?.kind === 'node') {
-    const ranges = selection.keys.flatMap((key) => {
-      const { at, value } = state.doc.node(key) ?? {};
-      return at && value
-        ? span(at.pos, at.pos + widthOf(state, value), at.root)
-        : [];
-    });
-    return { ranges, side: 0 };
-  }
-  if (selection?.kind !== 'grid') return { ranges: [], side: 0 };
-  // The content of a cell starts right after the start of the cell.
-  const cells = facet(state, gridFacet)?.cells(state) ?? [];
-  const ranges = cells.map((cell) => {
-    const { from, to, root } = ends(cell);
-    return span(from - 1, to + 1, root);
-  });
+  const ranges: readonly Span[] =
+    selection?.kind === 'multi-range'
+      ? selection.ranges
+      : selection?.kind === 'node'
+        ? selection.keys.flatMap((key) => {
+            const { at, value } = state.doc.node(key) ?? {};
+            return at && value
+              ? span(at.pos, at.pos + widthOf(state, value), at.root)
+              : [];
+          })
+        : selection?.kind === 'grid'
+          ? (facet(state, gridFacet)?.cells(state) ?? []).map((cell) => {
+              const { from, to, root } = ends(cell);
+              return span(from - 1, to + 1, root);
+            })
+          : [];
   return { ranges, side: 0 };
 }
 /** Says where the caret of an editor is, in a way that stays true while others edit. */

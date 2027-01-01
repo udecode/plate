@@ -122,8 +122,8 @@ export class In {
     return value % 2 ? -(value + 1) / 2 : value / 2;
   }
   f(): number {
-    const { buffer, byteOffset } = this.raw(8);
-    return new DataView(buffer, byteOffset).getFloat64(0, true);
+    floatBytes.set(this.raw(8));
+    return float.getFloat64(0, true);
   }
   /** A copy of what has been read since `from`. */
   slice(from: number): Uint8Array {

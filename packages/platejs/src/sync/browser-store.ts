@@ -26,9 +26,9 @@ const claim = (name: string): Promise<(() => void) | null> =>
           resolve(null);
           return undefined;
         }
-        const held = Promise.withResolvers<void>();
-        resolve(held.resolve);
-        return held.promise;
+        return new Promise<void>((resolveLock) => {
+          resolve(resolveLock);
+        });
       })
       .catch(reject);
   });

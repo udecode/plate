@@ -1,6 +1,8 @@
 import { must } from './loom-helpers';
 import { Sorted } from './sorted';
 
+const ZERO = () => 0;
+
 export class Rows<T> {
   readonly #all: T[];
   declare readonly length: number;
@@ -47,7 +49,7 @@ export class Names<V> {
     this.#byHash = byHash;
   }
   static empty<V>(): Names<V> {
-    return new Names(new Sorted(() => 0));
+    return new Names(new Sorted(ZERO));
   }
   static load<V>(
     byHash: Sorted<ReadonlyArray<readonly [string, V]>>
@@ -90,7 +92,7 @@ export class Roster<V extends { readonly id: string }> {
   static of<V extends { readonly id: string }>(
     items: readonly V[] = []
   ): Roster<V> {
-    const none = new Roster<V>(Names.empty(), new Sorted(() => 0));
+    const none = new Roster<V>(Names.empty(), new Sorted(ZERO));
     let next = 0;
     return none.with(
       items.map(({ id }) => id),

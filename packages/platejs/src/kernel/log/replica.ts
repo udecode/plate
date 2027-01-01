@@ -95,19 +95,19 @@ function coalesceInserts(a: Op, b: Op): Op | null {
     x.at ||
     y.at ||
     x.sides ||
-    y.sides
+    y.sides ||
+    x.pieces.length !== 1 ||
+    y.pieces.length !== 1
   ) {
     return null;
   }
-  const [pA, extraA] = x.pieces;
-  const [pB, extraB] = y.pieces;
+  const [pA] = x.pieces;
+  const [pB] = y.pieces;
   const [wa, ca] = partsOf(a.id);
   const [wb, cb] = partsOf(b.id);
   if (
     !pA ||
     !pB ||
-    extraA ||
-    extraB ||
     wa !== wb ||
     cb !== ca + a.size ||
     !isTextPiece(pA) ||
@@ -118,9 +118,8 @@ function coalesceInserts(a: Op, b: Op): Op | null {
     return null;
   }
   return ownOp({
-    id: a.id,
+    ...a,
     size: a.size + b.size,
-    seen: a.seen,
     acts: [
       {
         ...x,
@@ -141,6 +140,12 @@ const LONG = 256;
 /** Thrown when this copy cannot go on from where it is. It has to load the checkpoint of the room. */
 export class OutOfStepError extends Error {
   override name = 'OutOfStepError';
+}
+function badBytes(message: string): never {
+  throw new BadBytesError(message);
+}
+function outOfStep(message: string): never {
+  throw new OutOfStepError(message);
 }
 
 /** One copy of a shared document. Edits take effect at once and wait in a queue until the room has numbered them. */
@@ -199,12 +204,12 @@ export class Replica {
     [this.#rec, this.#writer] = [rec, writer];
     this.#options = { store, onLost, holds: false };
     const { schema, base, log } = rec.core;
-    this.#line = Timeline.of(schema, base.doc);
-    this.#sum = sumOf(this.#line.core);
+    let core = coreOf(schema, base.doc);
+    this.#line = new Timeline(core);
+    this.#sum = sumOf(core);
     this.#seed = this.#sum;
     rec.connect(room);
     rec.writer = writer;
-    let core = coreOf(schema, base.doc);
     for (const { value: op } of log.from()) {
       ({ core } = applyOp(core, op));
       this.#queue.push(entryOf(op, 0, core));
@@ -253,9 +258,6 @@ export class Replica {
   get order(): number {
     return this.#line.order;
   }
-  get horizon(): number {
-    return this.#line.horizon;
-  }
   get pending(): number {
     return this.#queue.length + (this.#staged ? 1 : 0);
   }
@@ -266,15 +268,6 @@ export class Replica {
   /** Edits that the room refused, or that have no place in its document any more. */
   get kept(): readonly Kept[] {
     return this.#given;
-  }
-  /** Why the store stopped, or null while every write gets there. */
-  get lost(): StoreError | null {
-    return this.#journal?.lost ?? null;
-  }
-  /** Settles once everything here is in the store. Rejects when some of it never gets there. */
-  saved(): Promise<void> {
-    this.#flushStaged();
-    return this.#journal?.saved() ?? Promise.resolve();
   }
   dismiss(id: string): void {
     this.#flushStaged();
@@ -398,8 +391,7 @@ export class Replica {
         const order = input.u();
         F.readSum(input);
         if (isNew(order)) {
-          const [entry] = this.#queue;
-          if (!entry) throw new BadBytesError('Nothing to confirm');
+          const entry = this.#queue[0] ?? badBytes('Nothing to confirm');
           line.apply(line.brought(entry.op));
           this.#queue.shift();
         }
@@ -413,8 +405,8 @@ export class Replica {
           const needed = first && Math.max(first.place, this.#listed);
           this.#cuts.mark(Math.min(whole + 1, needed ?? Infinity), moved);
         }
-      } else throw new BadBytesError('Unknown record');
-      if (input.more) throw new BadBytesError('More than one record');
+      } else badBytes('Unknown record');
+      if (input.more) badBytes('More than one record');
     };
     for (const record of image.log) {
       try {
@@ -429,9 +421,10 @@ export class Replica {
     journal.resume(image.log, whole);
     this.#seed = journal.identity.seed;
     this.#sum = sumOf(line.core);
+    const lastOp = this.#queue.at(-1)?.op;
     rec.clock = Math.max(
       line.endOf(writer),
-      ...this.#queue.slice(-1).map(({ op }) => partsOf(op.id)[1] + op.size)
+      lastOp ? partsOf(lastOp.id)[1] + lastOp.size : 0
     );
     this.#broken = true;
     this.#foreign = true;
@@ -523,23 +516,23 @@ export class Replica {
         refused = { clock: input.u(), code: input.s() };
       } else if (kind === F.LIVE) {
         if (input.u() !== (loading?.line ?? this).order) {
-          throw new OutOfStepError('Missed an edit');
+          outOfStep('Missed an edit');
         }
         live = true;
       } else if (kind === F.PRESENCE) presence.push([input.s(), input.s()]);
       else if (kind === F.CLOSED) closed = input.s();
-      else throw new BadBytesError('Unknown message');
+      else badBytes('Unknown message');
     }
     const rec = this.#rec;
     const { core } = this.#loading?.line ?? this.#line;
     // Both sides have applied the same events, so their documents are the same, edits on their way or not.
     if (last !== null && sumOf(core) !== last) {
-      throw new OutOfStepError('The documents differ');
+      outOfStep('The documents differ');
     }
     if (last !== null && !this.#loading) this.#sum = last;
     if (live) this.#goLive();
     if (refused?.code === 'out-of-order') {
-      throw new OutOfStepError('The room expects another edit');
+      outOfStep('The room expects another edit');
     }
     const line = this.#line;
     // What others did waits until this copy has caught up, and while the room works through a long queue: each time it
@@ -580,13 +573,9 @@ export class Replica {
   }
   #start(input: In): void {
     const { head, parts } = readParts(input);
-    const read = Journal.read(
-      this.#rec.core.schema,
-      head,
-      parts,
-      this.#options
-    );
-    if (!read) throw new BadBytesError('Unknown version');
+    const read =
+      Journal.read(this.#rec.core.schema, head, parts, this.#options) ??
+      badBytes('Unknown version');
     this.#loading = {
       ...read,
       parts: [...parts],
@@ -597,8 +586,7 @@ export class Replica {
   #confirm(order: number, sum: Sum): void {
     const line = this.#line;
     const queue = this.#queue;
-    const entry = queue.shift();
-    if (!entry) throw new OutOfStepError('Nothing to confirm');
+    const entry = queue.shift() ?? outOfStep('Nothing to confirm');
     this.#sent = Math.max(0, this.#sent - 1);
     const op = line.brought(entry.op);
     if (this.#broken || entry.skipped) {
@@ -607,13 +595,13 @@ export class Replica {
       this.#foreign ||= entry.skipped;
     } else if (entry.core) line.adopt(entry.core, op);
     else line.apply(op);
-    if (line.order !== order) throw new OutOfStepError('Missed an edit');
+    if (line.order !== order) outOfStep('Missed an edit');
     this.#append(F.ackFrame(order, sum));
   }
   #event({ order, sum, op, horizon }: F.Event, frame: Uint8Array): void {
     const loading = this.#loading;
     const line = loading?.line ?? this.#line;
-    if (order !== line.order + 1) throw new OutOfStepError('Missed an edit');
+    if (order !== line.order + 1) outOfStep('Missed an edit');
     const [first] = this.#queue;
     if (op && !loading && first?.op.id === op.id) {
       if (JSON.stringify(line.brought(first.op)) === JSON.stringify(op)) {

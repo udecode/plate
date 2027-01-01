@@ -1,3 +1,4 @@
+import { recall } from '../../model/types';
 import {
   type Home,
   birthOf,
@@ -148,8 +149,7 @@ function groupsOf(host: LoomRepairHost, extra: readonly Range[]): Window[][] {
   }
   const groups = new Map<Pos, Window[]>();
   for (const window of kept) {
-    const { start } = window.frame;
-    groups.set(start, [...(groups.get(start) ?? []), window]);
+    recall(groups, window.frame.start, () => []).push(window);
   }
   return [...groups.values()];
 }

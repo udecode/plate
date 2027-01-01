@@ -1,6 +1,7 @@
+import { recall } from '../../model/types';
 import { type Chunks, type Run, CHUNK, chunksOf } from './chunks';
 import type { Core } from './core';
-import { type Part, type Proposal, isOn } from './dependencies';
+import { isOn } from './dependencies';
 import { must } from './loom-helpers';
 import {
   type Leaf,
@@ -77,14 +78,6 @@ function chunkSum(chunks: Chunks, text: string, at: number): Run {
   chunks.sum = sum;
   return sum;
 }
-/** `textSum(node.text, 1)`, from the chunks that are already read. */
-function longSum(node: { readonly text: string }): Lanes {
-  const [low, high] = joined(
-    [1, 1, 1, 1],
-    chunkSum(chunksOf(node), node.text, 0)
-  );
-  return [low, high];
-}
 /** Mixes numbers into one pair, by place. */
 function mixed(...parts: readonly number[]): Lanes {
   let [a, b] = [parts.length, 7];
@@ -124,9 +117,12 @@ function propsSum(props: Props): Lanes {
   let sum: Lanes = [0, 0];
   for (const [name, value] of Object.entries(props)) {
     if (name === 'children' || value === undefined) continue;
-    const own =
+    const own: Lanes =
       name === 'text' && typeof value === 'string' && value.length > CHUNK
-        ? longSum(props as { readonly text: string })
+        ? (joined(
+            [1, 1, 1, 1],
+            chunkSum(chunksOf(props as { readonly text: string }), value, 0)
+          ).slice(0, 2) as unknown as Lanes)
         : valueSum(value);
     sum = add(sum, mixed(...textSum(name, 5), ...own));
   }
@@ -168,21 +164,7 @@ function treeSum(tree: Tree): Run {
   tree.sum = sum;
   return sum;
 }
-const records = new WeakMap<object, Lanes>();
-const proposals = new WeakMap<object, Lanes>();
-const states = new WeakMap<Proposal, Lanes>();
-const parts = new WeakMap<Part, Lanes>();
-const memo = <K extends object>(
-  map: WeakMap<K, Lanes>,
-  key: K,
-  make: () => Lanes
-): Lanes => {
-  const known = map.get(key);
-  if (known) return known;
-  const sum = make();
-  map.set(key, sum);
-  return sum;
-};
+const cached = new WeakMap<object, Lanes>();
 export type Sum = string;
 /** The checksum as fourteen hexadecimal digits. */
 export function sumOf({
@@ -190,13 +172,13 @@ export function sumOf({
   ops,
   proposals: all,
 }: Pick<Core, 'doc' | 'ops' | 'proposals'>): Sum {
-  let sum = memo(records, doc.records, () => propsSum(doc.records));
+  let sum = recall(cached, doc.records, () => propsSum(doc.records));
   for (const [name, tree] of Object.entries(doc.roots)) {
     sum = add(sum, mixed(...textSum(name, 6), ...treeSum(tree)));
   }
   sum = add(
     sum,
-    memo(proposals, all, () => {
+    recall(cached, all, () => {
       let open: Lanes = [0, 0];
       for (const each of all) {
         if (each.status !== 'pending') continue;
@@ -207,7 +189,7 @@ export function sumOf({
             if (isOn({ ops }, part)) {
               held = add(
                 held,
-                memo(parts, part, () =>
+                recall(cached, part, () =>
                   mixed(...textSum(part.by, 7), ...textSum(each.id, 8))
                 )
               );
@@ -215,7 +197,7 @@ export function sumOf({
           }
           return held;
         };
-        open = add(open, memo(states, each, make));
+        open = add(open, recall(cached, each, make));
       }
       return open;
     })

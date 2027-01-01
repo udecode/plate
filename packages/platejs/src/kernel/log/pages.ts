@@ -28,6 +28,7 @@ import {
   Weave,
   span,
 } from '../engine/model/weave';
+import { recall } from '../model/types';
 import { BadBytesError, In, Out, bytesOf } from './bytes';
 import type { Names } from './codec';
 
@@ -194,8 +195,7 @@ export class Shelf {
     out.u(waiting.length);
     for (const each of waiting) {
       const { id, author, parts } = each;
-      const at = this.#proposals.get(each) ?? { place: null };
-      this.#proposals.set(each, at);
+      const at = recall(this.#proposals, each, () => ({ place: null }));
       top(
         this.#known(at) ??
           (yield* this.#keep(at, [], (page) =>
@@ -304,27 +304,17 @@ export class Shelf {
         )
       );
     }
+    const loadLight = <V>() =>
+      Sorted.load(
+        light,
+        sorted<V>(topId(), light, (input) => deepFreeze(input.json() as V))
+      );
     const facts = new Map<string, Sorted<Fact>>();
     for (let count = top.u(); count; count -= 1) {
-      const writer = names.read(top);
-      facts.set(
-        writer,
-        Sorted.load(
-          light,
-          sorted(topId(), light, (input) => deepFreeze(input.json() as Fact))
-        )
-      );
+      facts.set(names.read(top), loadLight<Fact>());
     }
     type Bucket<V> = ReadonlyArray<readonly [string, V]>;
-    const dictionary = <V>() =>
-      Dictionary.load(
-        Sorted.load(
-          light,
-          sorted<Bucket<V>>(topId(), light, (input) =>
-            deepFreeze(input.json() as Bucket<V>)
-          )
-        )
-      );
+    const dictionary = <V>() => Dictionary.load(loadLight<Bucket<V>>());
     this.#records = dictionary<unknown>();
     const closed = dictionary<true>();
     const proposals: Proposal[] = [];

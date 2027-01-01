@@ -50,18 +50,18 @@ export interface JournalOptions {
  * written a few pages at a time. Until all of them are there, the one before it and the whole log since then count.
  */
 export class Journal {
-  readonly names: Names;
-  readonly identity: Identity;
+  declare readonly names: Names;
+  declare readonly identity: Identity;
   /** The writer that this copy belongs to. Empty for a room. */
-  readonly owner: string;
+  declare readonly owner: string;
   /** The place of the stored checkpoint. */
-  horizon: number;
+  declare horizon: number;
   /** The number of the next record. */
   next = 0;
   /** Why the store stopped. Nothing after that is on disk. */
   lost: StoreError | null = null;
-  readonly shelf: Shelf;
-  readonly #store: Store | undefined;
+  declare readonly shelf: Shelf;
+  declare readonly store: Store | undefined;
   readonly #onLost: JournalOptions['onLost'];
   readonly #top: Uint8Array;
   readonly #edge: Edge;
@@ -70,7 +70,7 @@ export class Journal {
   #job: Job | null = null;
   /** The start of a copy that is not in the store yet. It goes there with the first records of its own. */
   #opening: Batch | null = null;
-  head: Uint8Array;
+  declare head: Uint8Array;
   constructor(
     identity: Identity,
     owner: string,
@@ -80,7 +80,7 @@ export class Journal {
     { store, onLost }: JournalOptions
   ) {
     [this.identity, this.owner, this.names] = [identity, owner, names];
-    [this.shelf, this.#store, this.#onLost] = [shelf, store, onLost];
+    [this.shelf, this.store, this.#onLost] = [shelf, store, onLost];
     [this.horizon, this.#top, this.#edge] = [from.order, from.top, from.edge];
     this.head = this.#encode(from.order, from.edge, from.top);
   }
@@ -143,7 +143,7 @@ export class Journal {
     });
   }
   put(batch: Batch): void {
-    const store = this.#store;
+    const { store } = this;
     const opening = this.#opening;
     if (!store || this.lost) return;
     this.#opening = null;
@@ -159,13 +159,8 @@ export class Journal {
       this.#onLost?.(this.lost);
     });
   }
-  /** Settles once everything so far is on disk, and rejects when some of it never gets there. */
-  async saved(): Promise<void> {
-    await this.#store?.saved();
-    if (this.lost) throw this.lost;
-  }
   get isStored(): boolean {
-    return this.#store !== undefined;
+    return this.store !== undefined;
   }
   append(log: readonly Uint8Array[]): void {
     if (!log.length) return;
@@ -190,7 +185,7 @@ export class Journal {
   ): Journal {
     const { identity, names, shelf } = this;
     const from = { order: this.horizon, top: this.#top, edge: this.#edge };
-    const options = { store: this.#store, onLost: this.#onLost, holds: false };
+    const options = { store: this.store, onLost: this.#onLost, holds: false };
     const own = new Journal(identity, writer, names, shelf, from, options);
     own.next = log.length;
     own.#opening = { isFresh: true, head: own.head, added: parts, log };
@@ -232,6 +227,10 @@ export class Journal {
     this.#first = cut;
     return false;
   }
+}
+export async function savedJournal(journal: Journal): Promise<void> {
+  await journal.store?.saved();
+  if (journal.lost) throw journal.lost;
 }
 export function openJournal(
   identity: Identity,

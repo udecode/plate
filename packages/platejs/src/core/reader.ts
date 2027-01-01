@@ -7,6 +7,7 @@ import type { Editor } from './editor';
 import type { EditorHistory } from './history';
 import type { MountedHost } from './mounted';
 import type { CompiledPlugins } from './plugin';
+import type { EditorSchema } from './schema';
 import type { StateStore } from './stores';
 
 /** Anything the state of an editor can be read from. */
@@ -15,6 +16,7 @@ export type Reader = EditorState | Readonly<{ state: EditorState }>;
 /** What the plugins of one editor share. It stays the same object when the plugins change. */
 export interface PluginHost {
   compiled: CompiledPlugins;
+  schema?: () => EditorSchema;
   /** The last export as JSON. There is one, since each holds the text of the whole document. */
   serialized?: { value: object; children: string; document?: string };
   readonly stores: Map<string, StateStore<object>>;
@@ -70,12 +72,13 @@ export const sessionOf = (editor: Editor): DocumentSession =>
 export const historyOf = (editor: Editor): EditorHistory | null =>
   hostOf(editor).history;
 
-type HistorySteps = Readonly<Record<'undo' | 'redo', readonly string[]>>;
 /** The names of the steps in a saved history, the latest one last. A step keeps its name through undo and redo. */
-export function stepsOf(saved: string): HistorySteps {
+export function stepsOf(
+  saved: string
+): Readonly<Record<'undo' | 'redo', readonly string[]>> {
   const { undo, redo } = JSON.parse(saved) as Record<
     'undo' | 'redo',
-    ReadonlyArray<Readonly<{ id: string }>>
+    Array<{ id: string }>
   >;
   return { undo: undo.map(({ id }) => id), redo: redo.map(({ id }) => id) };
 }

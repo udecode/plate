@@ -1,6 +1,4 @@
 import type { Base, Core } from '../engine/model/core';
-import { coreOf } from '../engine/model/core';
-import type { Doc } from '../engine/model/doc';
 import { type Folded, applyOp } from '../engine/model/fold';
 import { must } from '../engine/model/loom-helpers';
 import { type Op, ownOp, partsOf } from '../engine/model/op';
@@ -48,13 +46,13 @@ const CATCH_UP = 2;
  * the same part with the same edit, so all of them are ready at once.
  */
 export class Timeline {
-  core: Core;
+  declare core: Core;
   /** The next free number of each writer. */
-  readonly ends: Map<string, number>;
+  declare readonly ends: Map<string, number>;
   /** Runs since the horizon, oldest first. The first one can start before it. */
-  runs: Run[];
+  declare runs: Run[];
   marked: Omit<Start, 'base'> | null = null;
-  settled: Omit<Start, 'base'>;
+  declare settled: Omit<Start, 'base'>;
   /** The state that goes on from the last checkpoint, without the late edits. Null when it cannot take its place. */
   other: Core | null = null;
   #making: Paced<Core | null> | null = null;
@@ -94,9 +92,6 @@ export class Timeline {
       }
     }
     if (!this.other && !this.#making) this.late = [];
-  }
-  static of(schema: Schema, doc: Doc): Timeline {
-    return new Timeline(coreOf(schema, doc));
   }
   static from(schema: Schema, { base, ends, run }: Start): Timeline {
     return new Timeline(coreAt(schema, base), ends, run);

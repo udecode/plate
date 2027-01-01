@@ -10,6 +10,10 @@ import {
 import type { Props } from '../engine/model/tree';
 import { BadBytesError, type In, type Out } from './bytes';
 
+const bad = (message: string): never => {
+  throw new BadBytesError(message);
+};
+
 /** Names that repeat in every edit. The server appends writers, so an index never changes. */
 export class Names {
   readonly list = ['main', '@'];
@@ -22,9 +26,6 @@ export class Names {
   }
   get added(): readonly string[] {
     return this.list.slice(2);
-  }
-  has(name: string) {
-    return this.#index.has(name);
   }
   /** Returns whether it was new. */
   add(name: string): boolean {
@@ -40,16 +41,12 @@ export class Names {
     else out.u(index + 2);
   }
   read(input: In): string {
-    const name = this.maybe(input);
-    if (name === null) throw new BadBytesError('No name');
-    return name;
+    return this.maybe(input) ?? bad('No name');
   }
   maybe(input: In): string | null {
     const index = input.u();
     if (index < 2) return index ? input.s() : null;
-    const name = this.list[index - 2];
-    if (name === undefined) throw new BadBytesError('Unknown name');
-    return name;
+    return this.list[index - 2] ?? bad('Unknown name');
   }
 }
 
@@ -69,7 +66,7 @@ function writeText(out: Out, piece: Piece) {
 }
 function readText(input: In): unknown {
   const shape = input.u();
-  if (shape > 2) throw new BadBytesError('Unknown piece');
+  if (shape > 2) bad('Unknown piece');
   if (shape === 2) return input.json();
   const text = input.s();
   return shape ? { ...(input.json() as object), text } : { text };
@@ -136,11 +133,7 @@ export function readOp(
     const name = names.maybe(input);
     return name === null ? null : [name, clock - input.z()];
   };
-  const named = (): Token => {
-    const found = token();
-    if (!found) throw new BadBytesError('No token');
-    return found;
-  };
+  const named = (): Token => token() ?? bad('No token');
   const size = input.u();
   const seen = near - input.z();
   const head = input.u();
@@ -185,7 +178,7 @@ export function readOp(
       }
       acts.push({ do: 'switch', ops, on: mark % 2 === 1 });
     } else if (kind === OTHER) acts.push(input.json() as Act);
-    else throw new BadBytesError('Unknown act');
+    else bad('Unknown act');
   }
   return {
     id: idOf(writer, clock),

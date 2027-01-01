@@ -1,3 +1,4 @@
+import { recall } from '../../model/types';
 import {
   type Piece,
   type Pos,
@@ -29,6 +30,7 @@ export interface Span {
   readonly refit: Attrs | null;
   readonly bracket: Bracket | null;
 }
+const ZERO = () => 0;
 export const REPAIR = '~';
 export const BRACKET = '[';
 export const NONE: readonly string[] = Object.freeze([]);
@@ -140,45 +142,30 @@ export class Weave {
     const weave = new Weave(
       new Sorted((s) => (s.shown ? s.size : 0)),
       new Map(),
-      new Sorted(() => 0),
-      new Sorted(() => 0)
+      new Sorted(ZERO),
+      new Sorted(ZERO)
     );
     if (size) weave.put(0, span({ writer, at, size }));
-    return weave;
-  }
-  /** Puts spans in this order. Neighbors that nothing tells apart join. */
-  static from(list: readonly SpanInit[]): Weave {
-    const weave = Weave.of('', 0, 0);
-    list.forEach((init, i) => weave.put(i, span(init)));
-    weave.join([...list.keys()], () => false);
     return weave;
   }
   /** The weave of a checkpoint, from spans that a store held. */
   static load(spans: Sorted<Span>): Weave {
     const names = new Map<string, Array<Setting<number>>>();
-    const debts = new Sorted<true>(() => 0);
+    const debts = new Sorted<true>(ZERO);
     let repairs = 0;
     for (const { key, value } of spans.from()) {
       if (isOwed(value)) debts.set(key, true);
       if (value.writer === REPAIR) {
         repairs = Math.max(repairs, value.at + value.size);
       }
-      const list = names.get(value.writer) ?? [];
-      if (!list.length) names.set(value.writer, list);
-      list.push([value.at, key]);
+      recall(names, value.writer, () => []).push([value.at, key]);
     }
     const sorted = [...names].map(([writer, list]) => {
-      const all = new Sorted<number>(() => 0);
+      const all = new Sorted<number>(ZERO);
       all.setAll(list);
       return [writer, all] as const;
     });
-    return new Weave(
-      spans,
-      new Map(sorted),
-      debts,
-      new Sorted(() => 0),
-      repairs
-    );
+    return new Weave(spans, new Map(sorted), debts, new Sorted(ZERO), repairs);
   }
   /** A copy that can change without touching this one. */
   fork(): Weave {
@@ -478,8 +465,7 @@ export class Weave {
         const { key, value } = place;
         const from = Math.max(run[1] - value.at, 0);
         const to = Math.min(run[1] + run[2] - value.at, value.size);
-        if (!found.has(key)) found.set(key, { place, parts: [] });
-        must(found.get(key)).parts.push([from, to]);
+        recall(found, key, () => ({ place, parts: [] })).parts.push([from, to]);
       }
     }
     const spans: Array<Setting<Span>> = [];
@@ -564,8 +550,7 @@ export class Weave {
   ): void {
     const names = new Map<string, Array<Setting<number>>>();
     for (const [{ writer, at }, rank] of renamed) {
-      if (!names.has(writer)) names.set(writer, []);
-      must(names.get(writer)).push([at, rank]);
+      recall(names, writer, () => []).push([at, rank]);
     }
     for (const [writer, list] of names) this.#namesOf(writer).setAll(list);
     for (const [rank, value] of spans) {
@@ -586,10 +571,17 @@ export class Weave {
   #namesOf(writer: string): Sorted<number> {
     let names = this.#names.get(writer);
     if (!names || !this.#mine.has(writer)) {
-      names = names?.fork() ?? new Sorted(() => 0);
+      names = names?.fork() ?? new Sorted(ZERO);
       this.#names.set(writer, names);
       this.#mine.add(writer);
     }
     return names;
   }
+}
+/** Puts spans in this order. Neighbors that nothing tells apart join. */
+export function weaveFrom(list: readonly SpanInit[]): Weave {
+  const weave = Weave.of('', 0, 0);
+  list.forEach((init, i) => weave.put(i, span(init)));
+  weave.join([...list.keys()], () => false);
+  return weave;
 }

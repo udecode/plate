@@ -1,3 +1,4 @@
+import { recall } from '../../model/types';
 import {
   type Core,
   type OpRecord,
@@ -178,9 +179,7 @@ export function dependentsOf(
   const users = new Map<string, string[]>();
   for (const proposal of ledger.proposals) {
     for (const name of namesIn(ledger, proposal)) {
-      const list = users.get(name) ?? [];
-      if (!list.length) users.set(name, list);
-      list.push(proposal.id);
+      recall(users, name, () => []).push(proposal.id);
     }
   }
   return reach(ids, (id) => users.get(id) ?? []);

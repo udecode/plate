@@ -1,3 +1,4 @@
+import { recall } from '../../model/types';
 import { must } from './loom-helpers';
 import { type Token, idOf } from './op';
 import { holds, type Schema } from './schema';
@@ -133,9 +134,9 @@ function pairUp(items: readonly Item[], on: readonly boolean[]): Pairs {
     if (on[i] || paired.has(i) || (kind !== 'open' && kind !== 'close')) return;
     for (const name of by) {
       const key = `${name}/${root(must(line))}`;
-      const opens = waiting.get(key) ?? [];
+      const opens = recall(waiting, key, () => []);
       if (kind === 'open') {
-        waiting.set(key, [...opens, i]);
+        opens.push(i);
         continue;
       }
       const open = opens.pop();

@@ -21,6 +21,7 @@ import {
   type JournalOptions,
   nameJournal,
   openJournal,
+  savedJournal,
   writeJournalParts,
 } from './journal';
 import type { Image, Store, StoreError } from './store';
@@ -202,7 +203,7 @@ export class Authority {
   }
   /** Settles once everything that the room has decided so far is on disk. Rejects when some of it never gets there. */
   saved(): Promise<void> {
-    return this.#journal.saved();
+    return savedJournal(this.#journal);
   }
   /**
    * Hands out messages once everything that the room has decided so far is on disk, in the order of the calls. After a
@@ -227,7 +228,7 @@ export class Authority {
       }
       if (messages.length) send(messages);
     };
-    if (journal.isStored) journal.saved().then(open, () => {});
+    if (journal.isStored) savedJournal(journal).then(open, () => {});
     else open();
   }
   /**

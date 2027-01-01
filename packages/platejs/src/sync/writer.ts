@@ -1,8 +1,15 @@
-import { customAlphabet } from '../core/nanoid';
-
-const randomPart =
-  /*#__PURE__*/
-  customAlphabet('0123456789abcdefghijklmnopqrstuvwxyz', 10);
+const randomPart = (): string => {
+  const bytes = new Uint8Array(16);
+  let id = '';
+  while (id.length < 10) {
+    crypto.getRandomValues(bytes);
+    for (const byte of bytes) {
+      const value = byte & 63;
+      if (value < 36 && id.length < 10) id += value.toString(36);
+    }
+  }
+  return id;
+};
 
 /**
  * A name for one open copy of a document. The room keeps the edits of each copy apart by it, so two tabs of the same

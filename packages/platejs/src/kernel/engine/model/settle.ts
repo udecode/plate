@@ -1,3 +1,4 @@
+import { recall } from '../../model/types';
 import {
   type Base,
   type Core,
@@ -215,7 +216,7 @@ function* join(
  * edits on the way can still name it. Only lone shells still say who hid them, because that pairs them.
  */
 class Settling {
-  readonly weave: Weave;
+  declare readonly weave: Weave;
   readonly #floor: Core;
   readonly #root: RootId;
   readonly #facts: Facts;
@@ -614,8 +615,7 @@ function* settled(floor: Core): Paced<Base> {
       ops.flatMap(({ acts }) => acts)
     )) {
       if (!('root' in act) || act.do === 'guard') continue;
-      const names = needed.get(act.root) ?? [];
-      if (!names.length) needed.set(act.root, names);
+      const names = recall(needed, act.root, () => []);
       names.push(...runsOf(act));
       for (const side of (act.do === 'insert' && act.sides) || []) {
         if (side) names.push([...side[0], 1]);

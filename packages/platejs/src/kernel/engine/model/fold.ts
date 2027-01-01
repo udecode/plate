@@ -1,3 +1,4 @@
+import { recall } from '../../model/types';
 import { META_RECORD_KEY } from './bridge';
 import { isCurrent } from './column-plan';
 import {
@@ -130,13 +131,13 @@ function note<T>(
   lists.set(writer, list);
 }
 export class Fold implements Run {
-  readonly schema;
-  base;
-  readonly floor;
+  declare readonly schema: Core['schema'];
+  declare base: Core['base'];
+  declare readonly floor: Core['floor'];
   declare readonly ops: Map<string, Sorted<OpRecord>>;
   declare readonly moves: Core['moves'];
-  id: string;
-  readonly seen: number;
+  declare id: string;
+  declare readonly seen: number;
   readonly #known: readonly string[];
   readonly #mine = new Set<string>();
   readonly #looms = new Map<RootId, Loom>();
@@ -230,21 +231,14 @@ export class Fold implements Run {
     return must(this.ops.get(writer));
   }
   loom(root: RootId): Loom {
-    let loom = this.#looms.get(root);
-    if (!loom) {
+    return recall(this.#looms, root, () => {
       const line = this.#lines[root];
       if (!line) fail('missing', `No root "${root}"`);
-      loom = new Loom(this, root, line.tree, line.weave, this.made);
-      this.#looms.set(root, loom);
-    }
-    return loom;
+      return new Loom(this, root, line.tree, line.weave, this.made);
+    });
   }
   contested = false;
   #news = Infinity;
-  patchesOf(root: RootId): ReadonlyArray<readonly Edit[]> {
-    const now = this.#looms.get(root)?.patches ?? [];
-    return [...(this.#patches.get(root) ?? []), ...now];
-  }
   #settle(repair?: Repair): void {
     this.#arrange();
     for (const [root, loom] of this.#looms) {
@@ -257,9 +251,7 @@ export class Fold implements Run {
         ...this.#lines,
         [root]: { ...must(this.#lines[root]), tree, weave },
       };
-      const all = this.#patches.get(root) ?? [];
-      this.#patches.set(root, all);
-      all.push(...loom.patches);
+      recall(this.#patches, root, () => []).push(...loom.patches);
     }
     this.#looms.clear();
   }
@@ -440,9 +432,7 @@ export class Fold implements Run {
     const lists = new Map<string, Array<readonly [number, OpRecord]>>();
     for (const record of records) {
       const [writer, clock] = partsOf(record.op.id);
-      const list = lists.get(writer) ?? [];
-      if (!list.length) lists.set(writer, list);
-      list.push([clock, { ...record, on, turned }]);
+      recall(lists, writer, () => []).push([clock, { ...record, on, turned }]);
     }
     // Every record has to say how it is before any of them takes effect.
     for (const [writer, list] of lists) this.#recordsOf(writer).setAll(list);
@@ -457,13 +447,12 @@ export class Fold implements Run {
           const act = must(acts[i]);
           const isBack = on ? hasContent(act) : act.do === 'delete';
           if (isBack && 'root' in act) {
-            const names = arrivals.get(act.root) ?? [];
-            if (!names.length) arrivals.set(act.root, names);
-            names.push(on ? id : `${UNDONE}${id}`);
+            recall(arrivals, act.root, () => []).push(
+              on ? id : `${UNDONE}${id}`
+            );
           }
           if (act.do === 'insert') {
-            const runs = inserted.get(act.root) ?? [];
-            if (!runs.length) inserted.set(act.root, runs);
+            const runs = recall(inserted, act.root, () => []);
             // The tokens of its other acts in this root went along, and those of other roots are not found here.
             const last = runs.at(-1);
             const isIn =

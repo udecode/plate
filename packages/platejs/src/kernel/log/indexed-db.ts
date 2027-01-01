@@ -107,13 +107,21 @@ export function indexedDBStore(
     async load(): Promise<Image | null> {
       const open = await db;
       const [heads, parts, records] = stores(open.transaction(NAMES));
-      const [head, history, ids, bytes, log] = await Promise.all([
-        result<Uint8Array | undefined>(heads.get('head')),
-        result<string | undefined>(heads.get('history')),
-        result(parts.getAllKeys()),
-        result<Uint8Array[]>(parts.getAll()),
-        result<Uint8Array[]>(records.getAll()),
-      ]);
+      const [head, history, ids, bytes, log] = (await Promise.all(
+        [
+          heads.get('head'),
+          heads.get('history'),
+          parts.getAllKeys(),
+          parts.getAll(),
+          records.getAll(),
+        ].map((req) => result(req as IDBRequest<unknown>))
+      )) as [
+        Uint8Array | undefined,
+        string | undefined,
+        IDBValidKey[],
+        Uint8Array[],
+        Uint8Array[],
+      ];
       if (!head) return null;
       const pages = ids.map((id, i) => [Number(id), must(bytes[i])] as const);
       return { head, history, log, parts: new Map(pages) };

@@ -1,3 +1,4 @@
+import { recall } from '../../model/types';
 import { type Core, birthOf, writeOf } from './core';
 import { submittedAt } from './dependencies';
 import {
@@ -35,8 +36,8 @@ export function attrsOf(
     if (isTextPiece(piece) === (act.node === true)) continue;
     const order = submittedAt(suggested, record);
     for (const [key, write] of Object.entries(act.writes)) {
-      if (!lists.has(key)) lists.set(key, []);
-      if (record.on) must(lists.get(key)).push({ write, order });
+      const list = recall(lists, key, () => []);
+      if (record.on) list.push({ write, order });
     }
   }
   const attrs = [...lists].map(([key, writes]) => {

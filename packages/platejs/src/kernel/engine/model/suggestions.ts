@@ -1,3 +1,4 @@
+import { recall } from '../../model/types';
 import {
   type Core,
   type OpRecord,
@@ -66,8 +67,12 @@ export function suggestions(proposals: Iterable<Proposal>) {
     for (const { ops, order, by } of parts) {
       for (const op of ops) {
         const [writer, clock] = partsOf(op.id);
-        if (!suggested.has(writer)) suggested.set(writer, ordered());
-        must(suggested.get(writer)).set(clock, { op, proposal, order, by });
+        recall(suggested, writer, ordered).set(clock, {
+          op,
+          proposal,
+          order,
+          by,
+        });
       }
     }
   }

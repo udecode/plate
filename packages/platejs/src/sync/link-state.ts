@@ -35,11 +35,11 @@ export type SyncContentErrorCode =
 /** Structured error passed to `SyncOptions.onContentError` when synced content violates the local schema. */
 export class SyncContentError extends Error {
   override name = 'SyncContentError';
-  readonly code: SyncContentErrorCode;
-  readonly nodeType?: string | undefined;
-  readonly mark?: string | undefined;
-  readonly properties?: readonly string[] | undefined;
-  readonly root?: string | undefined;
+  declare readonly code: SyncContentErrorCode;
+  declare readonly nodeType?: string | undefined;
+  declare readonly mark?: string | undefined;
+  declare readonly properties?: readonly string[] | undefined;
+  declare readonly root?: string | undefined;
 
   constructor(
     code: SyncContentErrorCode,
@@ -52,15 +52,9 @@ export class SyncContentError extends Error {
       root?: string | undefined;
     }>
   ) {
-    super(
-      message,
-      detail?.cause !== undefined ? { cause: detail.cause } : undefined
-    );
-    this.code = code;
-    this.nodeType = detail?.nodeType;
-    this.mark = detail?.mark;
-    this.properties = detail?.properties;
-    this.root = detail?.root;
+    const { cause, ...rest } = detail ?? {};
+    super(message, cause !== undefined ? { cause } : undefined);
+    Object.assign(this, rest, { code });
   }
 }
 

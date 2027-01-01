@@ -1,3 +1,4 @@
+import { recall } from '../../model/types';
 import { KernelRefusalError } from './canonical';
 import { type Piece, type RootId, boundariesIn, isShell, same } from './doc';
 import { type NodeJSON, type Props, adopt, deepFreeze } from './tree';
@@ -212,8 +213,7 @@ const joinsBy = new WeakMap<Op, readonly [undone: Joins, done: Joins]>();
  * each open to its close.
  */
 export function joinsOf(op: Op, on: boolean): Joins {
-  let both = joinsBy.get(op);
-  if (!both) {
+  const both = recall(joinsBy, op, () => {
     const [undone, done] = [
       new Map<string, string>(),
       new Map<string, string>(),
@@ -234,8 +234,8 @@ export function joinsOf(op: Op, on: boolean): Joins {
         }
       }
     }
-    joinsBy.set(op, (both = [undone, done]));
-  }
+    return [undone, done] as const;
+  });
   return both[on ? 1 : 0];
 }
 /** Folds writes into the first value of one attribute, in the order in which they were made. */

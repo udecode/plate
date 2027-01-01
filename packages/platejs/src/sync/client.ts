@@ -66,6 +66,9 @@ export interface Client {
 
 /** Restarts in a row before it gives up. Each one waits longer than the one before. */
 const RESTARTS = 8;
+const EMPTY_PEERS: ReadonlyMap<string, string> =
+  /*#__PURE__*/
+  new Map<string, string>();
 const backoff = (attempt: number) => Math.min(30_000, 250 * 2 ** attempt);
 
 export function openClient(
@@ -83,10 +86,6 @@ export function openClient(
     image: image && relabel(image, schema.id),
     onLost: options.onLost,
   });
-  let connection: SyncConnection = replica.joined ? 'offline' : 'loading';
-  let failure: string | null = null;
-  let access: SyncAccess | null = null;
-  let decide = true;
   let isOnline = true;
   let isClosed = false;
   let channel: ReturnType<Transport> | null = null;
@@ -95,31 +94,33 @@ export function openClient(
   let restarts = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let presence = '';
-  let peers: ReadonlyMap<string, string> = new Map();
   const waiting = new Set<PromiseWithResolvers<void>>();
-  const isAtRest = () => connection === 'live' && !replica.pending;
+  const isAtRest = () => client.connection === 'live' && !replica.pending;
+  const drain = (reason?: string) => {
+    for (const entry of waiting) {
+      if (reason === undefined) entry.resolve();
+      else entry.reject(new Error(reason));
+    }
+    waiting.clear();
+  };
 
   const notify = () => {
     if (isClosed) return;
-    if (isAtRest()) {
-      for (const { resolve } of waiting) resolve();
-      waiting.clear();
-    }
+    if (isAtRest()) drain();
     options.onChange?.();
   };
   const sendPresence = () =>
     channel?.send(bytesOf((out) => out.u(PRESENCE).s(presence)));
   function stop(reason: string) {
-    connection = 'stopped';
-    failure = reason;
+    client.connection = 'stopped';
+    client.error = reason;
     clearTimeout(timer);
     const last = channel;
     channel = null;
-    peers = new Map();
+    client.peers = EMPTY_PEERS;
     replica.leave();
     last?.close();
-    for (const { reject } of waiting) reject(new Error(reason));
-    waiting.clear();
+    drain(reason);
   }
   function receive(bytes: Uint8Array) {
     const to = channel;
@@ -130,11 +131,15 @@ export function openClient(
       return;
     }
     if (answer.presence.length) {
-      const next = new Map([...peers, ...answer.presence]);
-      peers = new Map([...next].filter(([, value]) => value));
+      const next = new Map(client.peers);
+      for (const [key, value] of answer.presence) {
+        if (value) next.set(key, value);
+        else next.delete(key);
+      }
+      client.peers = next;
     }
     if (answer.live) {
-      connection = 'live';
+      client.connection = 'live';
       attempt = 0;
       if (presence) sendPresence();
     }
@@ -145,10 +150,10 @@ export function openClient(
   function lose(code?: number, reason?: string) {
     channel = null;
     replica.leave();
-    peers = new Map();
+    client.peers = EMPTY_PEERS;
     if (isFinal(code)) stop(reason || `${code}`);
     else {
-      if (connection !== 'loading') connection = 'offline';
+      if (client.connection !== 'loading') client.connection = 'offline';
       attempt += 1;
       clearTimeout(timer);
       if (isOnline) {
@@ -159,13 +164,15 @@ export function openClient(
   }
   function open() {
     clearTimeout(timer);
-    if (channel || !isOnline || isClosed || connection === 'stopped') return;
+    if (channel || !isOnline || isClosed || client.connection === 'stopped') {
+      return;
+    }
     const opened = transport(
       { room, writer },
       {
         open() {
           if (channel !== opened) return;
-          if (connection !== 'loading') connection = 'joining';
+          if (client.connection !== 'loading') client.connection = 'joining';
           opened.send(replica.hello());
           notify();
         },
@@ -191,7 +198,8 @@ export function openClient(
           if (channel !== opened) return;
           const { grant, words } = readText(text);
           if (grant) {
-            ({ access, decide = access === 'edit' } = grant);
+            client.access = grant.access;
+            client.decide = grant.decide ?? grant.access === 'edit';
             notify();
           } else if (words !== undefined) options.onText?.(words);
         },
@@ -202,28 +210,17 @@ export function openClient(
     );
     channel = opened;
   }
-  const stopListening = session.subscribe(({ change }) => {
-    if (change.origin !== 'remote') notify();
-  });
-  // The page knows before the next try that the network is back.
-  const page = typeof window === 'undefined' ? null : window;
-  page?.addEventListener('online', open);
-  open();
-
-  return {
+  const client: {
+    -readonly [
+      K in 'connection' | 'error' | 'access' | 'decide' | 'peers'
+    ]: Client[K];
+  } & Omit<Client, 'connection' | 'error' | 'access' | 'decide' | 'peers'> = {
     writer,
-    get connection() {
-      return connection;
-    },
-    get error() {
-      return failure;
-    },
-    get access() {
-      return access;
-    },
-    get decide() {
-      return decide;
-    },
+    connection: replica.joined ? 'offline' : 'loading',
+    error: null,
+    access: null,
+    decide: true,
+    peers: EMPTY_PEERS,
     get joined() {
       return replica.joined;
     },
@@ -236,17 +233,14 @@ export function openClient(
     get kept() {
       return replica.kept;
     },
-    get peers() {
-      return peers;
-    },
     dismiss(id) {
       replica.dismiss(id);
       notify();
     },
     synced() {
       if (isAtRest()) return Promise.resolve();
-      if (connection === 'stopped' || isClosed) {
-        return Promise.reject(new Error(failure ?? 'closed'));
+      if (client.connection === 'stopped' || isClosed) {
+        return Promise.reject(new Error(client.error ?? 'closed'));
       }
       const next = Promise.withResolvers<void>();
       waiting.add(next);
@@ -265,12 +259,12 @@ export function openClient(
     setPresence(value) {
       if (value === presence) return;
       presence = value;
-      if (connection === 'live') sendPresence();
+      if (client.connection === 'live') sendPresence();
     },
     restart() {
-      if (connection !== 'stopped') return;
-      connection = replica.joined ? 'offline' : 'loading';
-      [failure, attempt, restarts] = [null, 0, 0];
+      if (client.connection !== 'stopped') return;
+      client.connection = replica.joined ? 'offline' : 'loading';
+      [client.error, attempt, restarts] = [null, 0, 0];
       open();
       notify();
     },
@@ -279,8 +273,17 @@ export function openClient(
       isClosed = true;
       page?.removeEventListener('online', open);
       stopListening();
-      if (connection !== 'stopped') stop('closed');
+      if (client.connection !== 'stopped') stop('closed');
       replica.detach();
     },
   };
+  const stopListening = session.subscribe(({ change }) => {
+    if (change.origin !== 'remote') notify();
+  });
+  // The page knows before the next try that the network is back.
+  const page = typeof window === 'undefined' ? null : window;
+  page?.addEventListener('online', open);
+  open();
+
+  return client;
 }
