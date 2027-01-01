@@ -4,30 +4,16 @@ import { cn } from 'cn';
 import { ImageUpIcon } from 'lucide-react';
 import {
   type Anchor,
-  blockOf,
-  CodeBlockPlugin,
-  codeIsActive,
-  CodePlugin,
-  definePlugin,
   deleteRange,
   ends,
   getPluginStore,
   getPluginViewStore,
   hasPlugin,
-  InsertText,
   isCollapsed,
-  marksAt,
-  override,
   pluginElementType,
-  pluginStoreFacet,
   point,
-  provide,
-  rangeOf,
   select,
-  selectionOf,
-  setMark,
   type Span,
-  textOf,
   type Transaction,
 } from 'platejs';
 import {
@@ -39,7 +25,6 @@ import { imageInsert, imageNormalizeUrl, ImagePlugin } from 'platejs/media';
 import {
   type Editor,
   type SlotProps,
-  slotView,
   useEditor,
   usePluginStore,
   useViewStore,
@@ -59,7 +44,6 @@ import { observeResize } from '@/registry/lib/resize-observer';
 import { CommandArgumentPopover } from './command-argument-popover';
 import { matchParameterizedCommand } from './command-arguments';
 import {
-  InlineCombobox,
   InlineComboboxContent,
   InlineComboboxEmpty,
   InlineComboboxGroup,
@@ -75,19 +59,14 @@ import {
   acceptsUpload,
   getAvailableSlashGroups,
   IMAGE_ITEM,
-  type ImageFallback,
-  isInside,
-  isPlain,
-  NO_ITEMS,
   openSlashImageFallback,
   putBlock,
   recordSlashColor,
   runSlashItem,
-  SLASH_KEY,
-  type SlashItem,
   type SlashMenuItem,
   TURN_INTO,
 } from './slash-commands';
+import { type PendingSlashCommand, SlashPlugin } from './slash-kit';
 
 export {
   applyToggleHeading,
@@ -100,29 +79,13 @@ export {
   type SlashMenuItem,
 } from './slash-commands';
 
-const BLOCKING_MARKS = [
-  ...['bold', 'code', 'fontFamily', 'fontSize', 'highlight', 'italic', 'kbd'],
-  ...['script', 'strikethrough', 'sub', 'subscript', 'sup', 'superscript'],
-  'underline',
-];
-
-export const isNotInCode = (editor: Editor) =>
-  !isInside(editor, CodeBlockPlugin) &&
-  (!hasPlugin(editor, CodePlugin) || !codeIsActive(editor));
-
-/**
- * Whether typing `/` should open the slash menu: not in code, and not while
- * the caret carries a non-color formatting mark, where `/` is usually prose
- * (`and/or`). Color marks stay eligible so colored blocks can recolor or reset
- * via `/red` or `/default`.
- */
-export const canTriggerSlash = (editor: Editor) => {
-  if (!isNotInCode(editor)) return false;
-  const range = rangeOf(selectionOf(editor));
-  const marks = range ? marksAt(editor.state, range.anchor) : null;
-
-  return !marks || !BLOCKING_MARKS.some((key) => Boolean(marks[key]));
-};
+export {
+  canTriggerSlash,
+  isNotInCode,
+  SlashCombobox,
+  SlashKit,
+  SlashPlugin,
+} from './slash-kit';
 
 /** Takes a typed command out of the page and puts the caret where it was. */
 const takeTyped = (tx: Transaction, anchor: Anchor) => {
@@ -134,46 +97,32 @@ const takeTyped = (tx: Transaction, anchor: Anchor) => {
   return true;
 };
 
-type Pending = {
-  anchor: Anchor;
-  anchorRect: DOMRect;
-  inlineArg: string;
-  item: SlashMenuItem;
-};
-
-export function SlashCombobox(slotProps: SlotProps) {
-  const { mounted } = slotProps;
-  const editor = useEditor();
-  const editableRef = React.useMemo(
-    () => ({ current: (mounted?.host as HTMLDivElement | undefined) ?? null }),
-    [mounted]
-  );
-  const [pending, setPending] = React.useState<Pending | null>(null);
-
+export function SlashOptions({
+  onArguments,
+  onReady,
+  ...slotProps
+}: SlotProps &
+  React.ComponentProps<typeof SlashComboboxContent> & {
+    onReady: (ready: boolean) => void;
+  }) {
+  React.useLayoutEffect(() => onReady(true), [onReady]);
   return (
     <>
-      <InlineCombobox
-        editableRef={editableRef}
-        maxQueryLength={200}
-        trigger="/"
-        triggerQuery={canTriggerSlash}
-      >
-        <SlashComboboxContent
-          onArguments={(chosen, range, inlineArg) =>
-            setPending({
-              anchor: editor.doc.anchor(range),
-              anchorRect:
-                resolveRangeRect(editor, range) ??
-                mounted?.host.getBoundingClientRect() ??
-                new DOMRect(),
-              inlineArg,
-              item: chosen,
-            })
-          }
-        />
-        <SlashQueryHint {...slotProps} />
-      </InlineCombobox>
+      <SlashComboboxContent onArguments={onArguments} />
+      <SlashQueryHint {...slotProps} />
+    </>
+  );
+}
 
+export function SlashDialogs({
+  pending,
+  onClose,
+  ...slotProps
+}: SlotProps & { pending: PendingSlashCommand | null; onClose: () => void }) {
+  const editor = useEditor();
+  const { mounted } = slotProps;
+  return (
+    <>
       {pending?.item.arguments ? (
         <CommandArgumentPopover
           anchorRect={pending.anchorRect}
@@ -184,11 +133,11 @@ export function SlashCombobox(slotProps: SlotProps) {
           open={true}
           title={pending.item.label}
           onCancel={() => {
-            setPending(null);
+            onClose();
             plateFocusEditor(editor);
           }}
           onSubmit={(values) => {
-            setPending(null);
+            onClose();
             if (!editor.readOnly) {
               editor.updateResult((tx) => {
                 const isThere = takeTyped(tx, pending.anchor);
@@ -678,54 +627,3 @@ function SlashImageFallbackDialog({ mounted }: SlotProps) {
     </MediaUrlAlertDialog>
   );
 }
-
-const SlashPluginBase = definePlugin({
-  key: SLASH_KEY,
-  build: () => [
-    provide(pluginStoreFacet, {
-      key: SLASH_KEY,
-      initialState: (): { items: readonly SlashItem[] } => ({
-        items: NO_ITEMS,
-      }),
-      initialViewState: (): { imageFallback: ImageFallback | null } => ({
-        imageFallback: null,
-      }),
-    }),
-    slotView('afterEditable', SlashCombobox),
-    override(InsertText, ({ input, next, tx }) => {
-      const range = rangeOf(tx.state.selection);
-      const block =
-        input === '/' && range && isCollapsed(range)
-          ? blockOf(tx, range.anchor)
-          : null;
-      const isCode =
-        hasPlugin(tx, CodeBlockPlugin) &&
-        block?.node.type === pluginElementType(tx, CodeBlockPlugin);
-      // Clear lingering formatting marks (for example after Cmd+A + Backspace)
-      // when `/` starts an empty block, while keeping non-empty prose like
-      // `**and/**` formatted and closed. Collaboration marks such as `comment`
-      // stay, so that `/` also works in Suggesting mode.
-      if (
-        range &&
-        block &&
-        !isCode &&
-        isPlain(block.node) &&
-        textOf(tx, block.key) === ''
-      ) {
-        const marks = marksAt(tx.state, range.anchor);
-        for (const key of [...BLOCKING_MARKS, 'backgroundColor', 'color']) {
-          if (marks[key]) setMark(tx, key, null);
-        }
-      }
-
-      return next();
-    }),
-  ],
-});
-
-export const SlashPlugin = SlashPluginBase as typeof SlashPluginBase & {
-  readonly __store?: { items: readonly SlashItem[] };
-  readonly __viewStore?: { imageFallback: ImageFallback | null };
-};
-
-export const SlashKit = [SlashPlugin];

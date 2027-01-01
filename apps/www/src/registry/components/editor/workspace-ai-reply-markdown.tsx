@@ -37,6 +37,7 @@ import {
   compileSlidePlanToPlateBlocks,
 } from '@/registry/components/editor/deck';
 import { EditorStatic } from '@/registry/components/editor/editor-shell';
+import { lazyComponent } from '@/registry/components/editor/lazy-component';
 import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
 import {
   createStreamingMarkdownPlugins,
@@ -300,11 +301,10 @@ export function WorkspaceAiMarkdown({
   );
 }
 
-export const DeckPresenter = React.lazy(() =>
-  import('@/registry/components/editor/deck-presenter').then((module) => ({
-    default: module.DeckPresenter,
-  }))
-);
+export const DeckPresenter = lazyComponent(async () => {
+  const mod = await import('@/registry/components/editor/deck-presenter');
+  return { default: mod.DeckPresenter };
+});
 
 export function DeckPreviewCard({
   citations,
@@ -470,18 +470,16 @@ export function DeckPreviewCard({
       )}
       {presenting && (
         <ReplyCitationsContext value={replyCitations}>
-          <React.Suspense fallback={null}>
-            <DeckPresenter
-              editable={false}
-              editor={presenting}
-              mode="static"
-              onOpenChange={(next) => {
-                if (!next) setPresenting(null);
-              }}
-              open
-              presentation={REPLY_MARKDOWN_PLUGINS}
-            />
-          </React.Suspense>
+          <DeckPresenter
+            editable={false}
+            editor={presenting}
+            mode="static"
+            onOpenChange={(next) => {
+              if (!next) setPresenting(null);
+            }}
+            open
+            presentation={REPLY_MARKDOWN_PLUGINS}
+          />
         </ReplyCitationsContext>
       )}
     </section>

@@ -93,7 +93,13 @@ const useIsomorphicLayoutEffect =
 
 export { AIChatEditor, AILoadingBar, AIMenuHost };
 
-export function AIMenu() {
+export function AIMenu({
+  draft: promptDraft,
+  pending = null,
+}: {
+  draft?: [string, React.Dispatch<React.SetStateAction<string>>];
+  pending?: React.ReactNode;
+} = {}) {
   const editor = useEditor();
   const chat = React.use(InlineAIChatContext);
   const storeOpen = usePluginStore(AIPlugin, 'isOpen');
@@ -114,7 +120,8 @@ export function AIMenu() {
   const error =
     uiError ?? (chatError && chatError !== dismissedError ? chatError : null);
   const readOnly = useEditorReadOnly();
-  const [input, setInput] = React.useState('');
+  const localDraft = React.useState('');
+  const [input, setInput] = promptDraft ?? localDraft;
   const [value, setValue] = React.useState<string | null>(null);
   const [subMenu, setSubMenu] = React.useState<AISubMenu | null>(null);
   const [confirmDismissOpen, setConfirmDismissOpen] = React.useState(false);
@@ -160,7 +167,7 @@ export function AIMenu() {
     storeOpen,
   });
 
-  const allowPresetHighlightRef = React.useRef(true);
+  const allowPresetHighlightRef = React.useRef(!input.trim());
   const lastMatchedValueRef = React.useRef<string | null>(null);
   const inputRef = React.useRef<HTMLInputElement>(null);
   const statusStopRef = React.useRef<HTMLButtonElement>(null);
@@ -285,7 +292,7 @@ export function AIMenu() {
     setConfirmDismissOpen(false);
     setInput('');
     setSubMenu(null);
-  }, []);
+  }, [setInput]);
 
   useIsomorphicLayoutEffect(
     () => registerInlineAIMenuClose(editor, resetMenuState),
@@ -356,7 +363,7 @@ export function AIMenu() {
 
   // A detached draft streams in place with the loading bar, and comments
   // stream into threads, so the menu waits for them. An answer streams here.
-  if (!chat || (!anchorElement && !inlineHost)) return null;
+  if (!chat || (!anchorElement && !inlineHost)) return pending;
   if (busy && !ask && (!hasSuggestion || chat.intent === 'comment')) {
     return confirmDialog;
   }

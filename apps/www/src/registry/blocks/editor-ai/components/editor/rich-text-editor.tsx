@@ -21,7 +21,9 @@ import {
 } from 'platejs/react';
 import * as React from 'react';
 
+import { createLazyAIKit } from '@/registry/components/editor/ai-lazy-kit';
 import { CopilotKit } from '@/registry/components/editor/copilot';
+import { createEditorKit } from '@/registry/components/editor/create-editor-kit';
 import {
   DiscussionKit,
   DiscussionSlots,
@@ -43,15 +45,15 @@ import {
 import { readFloatingDiscussionItems } from '@/registry/components/editor/floating-discussion-layout';
 import { LintKit } from '@/registry/components/editor/lint';
 import { LockKit } from '@/registry/components/editor/lock';
-import { EditorKit } from '@/registry/components/editor/plugins';
+import { createLazyMediaKit } from '@/registry/components/editor/media-lazy-kit';
 import {
   AI_SETTINGS_OPEN_EVENT,
   SettingsDialog,
 } from '@/registry/components/editor/settings-dialog';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import { TooltipProvider } from '@/registry/components/editor/tooltip';
-import { aiUser } from '@/registry/components/editor/use-chat';
 import {
+  aiUser,
   UserDirectoryProvider,
   type UserProfile,
 } from '@/registry/components/editor/user-directory';
@@ -60,6 +62,8 @@ import {
   richTextEditorComments,
   richTextEditorValue,
 } from './rich-text-editor-value';
+
+const EditorKit = createEditorKit(createLazyAIKit(), createLazyMediaKit());
 
 const DEFAULT_USERS: Readonly<Record<string, UserProfile>> = {
   [aiUser.id]: aiUser,

@@ -17,11 +17,13 @@ import {
   byId,
   caretInto,
   chainAt,
+  domElementSpecFacet,
   elementOf,
   hasPlugin,
   isElementNode,
   nodeOf,
   point,
+  provide,
   select,
   span,
 } from 'platejs';
@@ -84,8 +86,8 @@ import {
   TableCellElement,
   TableDataToolsContext,
   TableElement,
-  TableRowElement,
 } from './table';
+import { tableRowDomSpec } from './table-spec';
 
 export {
   type DocumentWorkbook,
@@ -1101,8 +1103,8 @@ export const LedgerTableKit = [
   }),
   slotView('afterEditable', LedgerTableActiveOverlay),
   TableRowPlugin,
-  nodeView({
-    component: TableRowElement,
+  provide(domElementSpecFacet, {
+    renderer: tableRowDomSpec,
     type: TableRowPlugin.key,
   }),
   TableCellPlugin,

@@ -30,9 +30,9 @@ import {
 import { TablePlugin } from 'platejs/table/react';
 import * as React from 'react';
 
-export type LazyComponentLoader = <T extends React.ComponentType<any>>(
-  loader: () => Promise<{ default: T }>
-) => React.LazyExoticComponent<T>;
+import { lazyComponent } from './lazy-component';
+
+export type LazyComponentLoader = typeof React.lazy;
 
 /**
  * Memoizes a dynamic import promise and clears the cache on rejection so a
@@ -92,23 +92,15 @@ export function useLatch(active: boolean): boolean {
   return latched || active;
 }
 
-export function lazyElement<P extends EditorElementProps<any>>(
+export function lazyElement<P extends EditorElementProps>(
   load: () => Promise<{ default: React.ComponentType<P> }>,
   fallback: (props: P) => React.ReactNode,
   lazy: LazyComponentLoader = React.lazy
 ): React.ComponentType<P> {
-  const Lazy = lazy(load);
-
-  return function LazyElementShell(props: P) {
-    return (
-      <React.Suspense fallback={fallback(props)}>
-        <Lazy {...props} />
-      </React.Suspense>
-    );
-  };
+  return lazyComponent(load, { fallback, lazy });
 }
 
-export const barFallback = <P extends EditorElementProps<any>>(
+export const barFallback = <P extends EditorElementProps>(
   outerClass: string,
   barClass: string
 ) =>
@@ -121,9 +113,7 @@ export const barFallback = <P extends EditorElementProps<any>>(
     );
   };
 
-export const boxFallback = <P extends EditorElementProps<any>>(
-  className: string
-) =>
+export const boxFallback = <P extends EditorElementProps>(className: string) =>
   function BoxFallback(props: P) {
     return (
       <EditorElement {...props} className={className}>
@@ -206,7 +196,7 @@ export function createTableActiveOverlayGuard(
   load: () => Promise<{ default: React.ComponentType }>,
   lazy: LazyComponentLoader = React.lazy
 ): () => React.ReactElement | null {
-  const LazyTableActiveOverlay = lazy(load);
+  const LazyTableActiveOverlay = lazyComponent(load, { lazy });
 
   return function TableActiveOverlayGuard() {
     const editor = useEditor();
@@ -224,11 +214,7 @@ export function createTableActiveOverlayGuard(
 
     if (!activated) return null;
 
-    return (
-      <React.Suspense fallback={null}>
-        <LazyTableActiveOverlay />
-      </React.Suspense>
-    );
+    return <LazyTableActiveOverlay />;
   };
 }
 
@@ -279,7 +265,7 @@ export function createFloatingToolbarGuard(
   load: () => Promise<{ default: React.ComponentType }>,
   lazy: LazyComponentLoader = React.lazy
 ): () => React.ReactElement | null {
-  const LazyFloatingToolbarButtons = lazy(load);
+  const LazyFloatingToolbarButtons = lazyComponent(load, { lazy });
 
   return function FloatingToolbarGuard() {
     const editor = useEditor();
@@ -318,10 +304,6 @@ export function createFloatingToolbarGuard(
 
     if (!activated) return null;
 
-    return (
-      <React.Suspense fallback={null}>
-        <LazyFloatingToolbarButtons />
-      </React.Suspense>
-    );
+    return <LazyFloatingToolbarButtons />;
   };
 }

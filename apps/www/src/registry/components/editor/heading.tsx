@@ -1,5 +1,7 @@
 'use client';
 
+import { cn } from 'cn';
+import { domElementSpecFacet, draw, PLUGINS, provide } from 'platejs';
 import { EditorElement, type EditorElementProps } from 'platejs/react';
 
 import { getHeadingDomSpec, headingVariants } from './basic-blocks-spec';
@@ -27,3 +29,31 @@ HeadingElement.domSpec = ({
 }: {
   element: EditorElementProps['element'];
 }) => getHeadingDomSpec(element);
+
+export function detailsSummaryProps(level: unknown) {
+  const heading =
+    typeof level === 'number' && level >= 1 && level <= 6
+      ? (level as 1 | 2 | 3 | 4 | 5 | 6)
+      : undefined;
+  return {
+    tag: heading ? (`h${heading}` as const) : ('div' as const),
+    className: cn(
+      'editor-detailsSummary min-h-6 font-medium',
+      heading && headingVariants({ level: heading }),
+      'm-0'
+    ),
+  };
+}
+
+export const detailsSummaryView = provide(
+  domElementSpecFacet,
+  {
+    renderer: (element) =>
+      draw({
+        ...detailsSummaryProps(element.level),
+        attrs: { 'data-details-summary': 'true' },
+      }),
+    type: PLUGINS.detailsSummary,
+  },
+  { precedence: 'high' }
+);

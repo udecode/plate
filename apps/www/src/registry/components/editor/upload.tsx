@@ -1,7 +1,6 @@
 'use client';
 
 import { cn } from 'cn';
-import { createFilesClient } from 'files-sdk/client';
 import { AudioLines, FileUp, Film, ImageIcon, LinkIcon } from 'lucide-react';
 import {
   elementOf,
@@ -49,7 +48,14 @@ import { useObjectUrl } from '@/registry/hooks/use-object-url';
 
 // The copied playground uses one document; applications supply their active document ID.
 const endpoint = '/api/files?documentId=playground';
-const client = createFilesClient({ endpoint });
+let client:
+  | ReturnType<typeof import('files-sdk/client').createFilesClient>
+  | undefined;
+async function getFilesClient() {
+  const { createFilesClient } = await import('files-sdk/client');
+  client ??= createFilesClient({ endpoint });
+  return client;
+}
 
 const CONTENT: Record<
   UploadKind,
@@ -684,7 +690,8 @@ export const UploadKit = [
         },
       },
       upload: async (file, { onProgress, signal }) => {
-        const { key } = await client.upload(file, { onProgress, signal });
+        const files = await getFilesClient();
+        const { key } = await files.upload(file, { onProgress, signal });
         const url = new URL(endpoint, window.location.origin);
         url.searchParams.set('op', 'download');
         url.searchParams.set('key', key);

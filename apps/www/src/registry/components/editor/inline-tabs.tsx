@@ -9,8 +9,11 @@ import {
   Trash2Icon,
 } from 'lucide-react';
 import {
+  domElementSpecFacet,
+  draw,
   elementOf,
   type NodeKey,
+  provide,
   rangeOf,
   select,
   selectionOf,
@@ -18,6 +21,7 @@ import {
 } from 'platejs';
 import {
   canAddInlineTab,
+  INLINE_TAB_ITEM_TYPE,
   INLINE_TABS_MAX_COUNT,
   resolveSurvivingTabIndex,
   sanitizeInlineTabTitle,
@@ -400,9 +404,9 @@ export function InlineTabItemElement(props: EditorElementProps) {
 
 export const InlineTabsKit = [
   InlineTabItemPlugin,
-  nodeView({
-    component: InlineTabItemElement,
-    type: InlineTabItemPlugin.key,
+  provide(domElementSpecFacet, {
+    renderer: () => draw({ tag: 'div', attrs: { 'data-slot': 'inline-tab' } }),
+    type: INLINE_TAB_ITEM_TYPE,
   }),
   InlineTabGroupPlugin,
   nodeView({

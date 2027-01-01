@@ -25,15 +25,10 @@ import {
   BlockquotePlugin,
   blockquoteToggle,
   blocksIn,
-  CalloutPlugin,
   calloutToggle,
   caretInto,
-  CodeBlockPlugin,
   codeBlockToggle,
-  ColumnGroupPlugin,
   columnGroupToggle,
-  DetailsPlugin,
-  DetailsSummaryPlugin,
   detailsToggle,
   findAbove,
   hasPlugin,
@@ -172,7 +167,7 @@ const isContiguousSiblingRun = (editor: Editor, entries: readonly Block[]) => {
 const hasWrapper = (
   editor: Editor,
   entry: Block,
-  plugin: typeof BlockquotePlugin | typeof CalloutPlugin | typeof DetailsPlugin
+  plugin: typeof BlockquotePlugin | 'callout' | 'details'
 ) => {
   if (!hasPlugin(editor, plugin)) return false;
   const targetType = pluginElementType(editor, plugin);
@@ -203,35 +198,33 @@ const getStructuralState = (editor: Editor): StructuralState => {
     hasPlugin(editor, BlockquotePlugin) &&
     hasSelection &&
     entries.every((entry) => hasWrapper(editor, entry, BlockquotePlugin));
-  const calloutMembership = hasPlugin(editor, CalloutPlugin)
-    ? leafEntries.map((entry) => hasWrapper(editor, entry, CalloutPlugin))
+  const calloutMembership = hasPlugin(editor, 'callout')
+    ? leafEntries.map((entry) => hasWrapper(editor, entry, 'callout'))
     : [];
   const calloutActive =
     leafEntries.length > 0 && calloutMembership.every(Boolean);
   const calloutMixed = calloutMembership.some(Boolean) && !calloutActive;
-  const detailsMembership = hasPlugin(editor, DetailsPlugin)
-    ? entries.map((entry) => hasWrapper(editor, entry, DetailsPlugin))
+  const detailsMembership = hasPlugin(editor, 'details')
+    ? entries.map((entry) => hasWrapper(editor, entry, 'details'))
     : [];
   const detailsActive = hasSelection && detailsMembership.every(Boolean);
-  const codeMembership = hasPlugin(editor, CodeBlockPlugin)
+  const codeMembership = hasPlugin(editor, 'codeBlock')
     ? entries.map(
         ({ node }) =>
-          !node.listType &&
-          node.type === pluginElementType(editor, CodeBlockPlugin)
+          !node.listType && node.type === pluginElementType(editor, 'codeBlock')
       )
     : [];
   const codeActive = hasSelection && codeMembership.every(Boolean);
   const codeMixed = codeMembership.some(Boolean) && !codeActive;
   // codeBlock.toggle converts a Details title only on its own.
   const holdsTitleAndMore =
-    hasPlugin(editor, DetailsSummaryPlugin) &&
+    hasPlugin(editor, 'detailsSummary') &&
     leafEntries.length > 1 &&
     leafEntries.some(
-      ({ node }) =>
-        node.type === pluginElementType(editor, DetailsSummaryPlugin)
+      ({ node }) => node.type === pluginElementType(editor, 'detailsSummary')
     );
-  const columnGroupType = hasPlugin(editor, ColumnGroupPlugin)
-    ? pluginElementType(editor, ColumnGroupPlugin)
+  const columnGroupType = hasPlugin(editor, 'columnGroup')
+    ? pluginElementType(editor, 'columnGroup')
     : null;
   const columnGroup =
     columnGroupType && entries.length === 1
@@ -249,14 +242,14 @@ const getStructuralState = (editor: Editor): StructuralState => {
     callout: {
       active: calloutActive,
       eligible:
-        hasPlugin(editor, CalloutPlugin) &&
+        hasPlugin(editor, 'callout') &&
         !calloutMixed &&
         (calloutActive || !hasContainerNodeSelection),
     },
     code: {
       active: codeActive,
       eligible:
-        hasPlugin(editor, CodeBlockPlugin) &&
+        hasPlugin(editor, 'codeBlock') &&
         !codeMixed &&
         !holdsTitleAndMore &&
         (selectedKeys.length > 0 || isContiguousSiblingRun(editor, entries)),
@@ -267,13 +260,13 @@ const getStructuralState = (editor: Editor): StructuralState => {
         ? columnGroup.children.filter(isElementNode).length
         : 0,
       eligible:
-        hasPlugin(editor, ColumnGroupPlugin) &&
+        hasPlugin(editor, 'columnGroup') &&
         (columnActive || (!hasContainerNodeSelection && entries.length === 1)),
     },
     details: {
       active: detailsActive,
       eligible:
-        hasPlugin(editor, DetailsPlugin) &&
+        hasPlugin(editor, 'details') &&
         (detailsActive ||
           (!hasContainerNodeSelection &&
             isContiguousSiblingRun(editor, entries))),
@@ -397,7 +390,7 @@ const getRefusedItems = (editor: Editor) => {
     refused.push('quote');
   }
   if (
-    hasPlugin(editor, CalloutPlugin) &&
+    hasPlugin(editor, 'callout') &&
     !editor.can((tx) => {
       if (!calloutToggle(tx)) tx.refuse('turn-into-refused');
     })
@@ -405,7 +398,7 @@ const getRefusedItems = (editor: Editor) => {
     refused.push('callout');
   }
   if (
-    hasPlugin(editor, DetailsPlugin) &&
+    hasPlugin(editor, 'details') &&
     !editor.can((tx) => {
       if (!detailsToggle(tx)) tx.refuse('turn-into-refused');
     })
@@ -413,14 +406,14 @@ const getRefusedItems = (editor: Editor) => {
     refused.push('details');
   }
   if (
-    hasPlugin(editor, CodeBlockPlugin) &&
+    hasPlugin(editor, 'codeBlock') &&
     !editor.can((tx) => {
       if (!codeBlockToggle(tx)) tx.refuse('turn-into-refused');
     })
   ) {
     refused.push('code');
   }
-  if (hasPlugin(editor, ColumnGroupPlugin)) {
+  if (hasPlugin(editor, 'columnGroup')) {
     for (const count of [2, 3] as const) {
       if (state.columns.active && state.columns.count === count) continue;
 
@@ -558,8 +551,7 @@ export function TurnIntoToolbarButton({
   );
   const formatShortcut = useFormatShortcut();
   const headingLevels = useEditorSelector(getConfiguredHeadingLevels);
-  const codeActive =
-    hasPlugin(editor, CodeBlockPlugin) && structural.code.active;
+  const codeActive = hasPlugin(editor, 'codeBlock') && structural.code.active;
   const triggerLabel = codeActive ? 'Code' : getLeafFormatLabel(leafValue);
   const compactTriggerLabel = codeActive
     ? 'Code'
@@ -636,7 +628,7 @@ export function TurnIntoToolbarButton({
           },
         ]
       : []),
-    ...(hasPlugin(editor, CalloutPlugin)
+    ...(hasPlugin(editor, 'callout')
       ? [
           {
             ...structural.callout,
@@ -647,7 +639,7 @@ export function TurnIntoToolbarButton({
             onSelect: () => {
               const current = getStructuralState(editor).callout;
               if (
-                !hasPlugin(editor, CalloutPlugin) ||
+                !hasPlugin(editor, 'callout') ||
                 !current.eligible ||
                 editor.readOnly
               ) {
@@ -659,7 +651,7 @@ export function TurnIntoToolbarButton({
           },
         ]
       : []),
-    ...(hasPlugin(editor, DetailsPlugin)
+    ...(hasPlugin(editor, 'details')
       ? [
           {
             ...structural.details,
@@ -671,14 +663,14 @@ export function TurnIntoToolbarButton({
               const current = getStructuralState(editor).details;
 
               if (!current.eligible || editor.readOnly) return;
-              if (!hasPlugin(editor, DetailsPlugin)) return;
+              if (!hasPlugin(editor, 'details')) return;
 
               detailsToggle(editor);
             },
           },
         ]
       : []),
-    ...(hasPlugin(editor, CodeBlockPlugin)
+    ...(hasPlugin(editor, 'codeBlock')
       ? [
           {
             ...structural.code,
@@ -686,14 +678,14 @@ export function TurnIntoToolbarButton({
             icon: <FileCodeIcon />,
             label: 'Code',
             shortcut: formatShortcut(
-              pluginShortcuts(editor, CodeBlockPlugin).find(
+              pluginShortcuts(editor, 'codeBlock').find(
                 (shortcut) => shortcut.name === 'toggle'
               )?.keys
             ),
             onSelect: () => {
               const current = getStructuralState(editor).code;
               if (
-                !hasPlugin(editor, CodeBlockPlugin) ||
+                !hasPlugin(editor, 'codeBlock') ||
                 !current.eligible ||
                 editor.readOnly
               ) {
@@ -705,7 +697,7 @@ export function TurnIntoToolbarButton({
           },
         ]
       : []),
-    ...(hasPlugin(editor, ColumnGroupPlugin)
+    ...(hasPlugin(editor, 'columnGroup')
       ? ([2, 3] as const).map((count) => ({
           // Inside a group, the other count re-splits it into that many columns.
           active:
@@ -718,7 +710,7 @@ export function TurnIntoToolbarButton({
           onSelect: () => {
             const current = getStructuralState(editor).columns;
             if (
-              !hasPlugin(editor, ColumnGroupPlugin) ||
+              !hasPlugin(editor, 'columnGroup') ||
               !current.eligible ||
               editor.readOnly
             ) {

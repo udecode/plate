@@ -50,7 +50,7 @@ import {
   resolveAiGatewayModelId,
 } from '@/registry/components/editor/ai-models';
 import { createCommentValue } from '@/registry/components/editor/comment';
-import type { UserProfile } from '@/registry/components/editor/user-directory';
+import { aiUser } from '@/registry/components/editor/user-directory';
 
 import {
   type InlineAIAsk,
@@ -69,10 +69,7 @@ export {
   type InlineAIIntent,
 };
 
-export const aiUser: UserProfile = {
-  id: 'ai',
-  name: 'AI',
-};
+export { aiUser };
 
 type TableChunk =
   | { markdown: string; ref: string; status: 'streaming' }

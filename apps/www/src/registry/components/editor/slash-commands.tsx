@@ -46,26 +46,18 @@ import {
   BlockquotePlugin,
   blockquoteToggle,
   blockquoteUpsert,
-  CalloutPlugin,
   calloutToggle,
   calloutUpsert,
-  CodeBlockPlugin,
   codeBlockToggle,
   codeBlockUpsert,
-  ColumnGroupPlugin,
   columnGroupToggle,
   columnGroupUpsert,
-  ColumnItemPlugin,
   dateInsert,
-  DatePlugin,
-  DetailsPlugin,
-  DetailsSummaryPlugin,
   detailsToggle,
   detailsUpsert,
   detailsWrap,
   type ElementNode,
   elementOf,
-  EquationPlugin,
   equationUpsert,
   findAbove,
   FontBackgroundColorPlugin,
@@ -73,7 +65,6 @@ import {
   FontColorPlugin,
   fontColorValue,
   footnoteInsert,
-  FootnotePlugin,
   getPluginStore,
   getPluginViewStore,
   hasPlugin,
@@ -83,7 +74,6 @@ import {
   HorizontalRulePlugin,
   horizontalRuleUpsert,
   inlineEquationInsert,
-  InlineEquationPlugin,
   insertBlocks,
   isElementNode,
   isTextNode,
@@ -104,7 +94,6 @@ import {
   type Span,
   span,
   textOf,
-  TocPlugin,
   tocUpsert,
   type Transaction,
   widthOf,
@@ -157,6 +146,10 @@ import {
   getLeafFormatLabel,
   isLeafFormatActive,
 } from '@/registry/lib/turn-into-block';
+
+import { SLASH_KEY } from './slash-kit';
+
+export { SLASH_KEY };
 
 type Try = (editor: Editor, tx: Transaction) => boolean | void;
 
@@ -212,6 +205,18 @@ const OPTIONAL: Readonly<Record<string, string>> = {
   field: 'field.insertDefault',
   table: 'table.upsert',
 };
+// Strings also name raw schema nodes. Keyed targets resolve configured plugin types.
+const CALLOUT_TARGET = { key: 'callout' };
+const CODE_BLOCK_TARGET = { key: 'codeBlock' };
+const COLUMN_GROUP_TARGET = { key: 'columnGroup' };
+const COLUMN_ITEM_TARGET = { key: 'column' };
+const DATE_TARGET = { key: 'date' };
+const DETAILS_TARGET = { key: 'details' };
+const DETAILS_SUMMARY_TARGET = { key: 'detailsSummary' };
+const EQUATION_TARGET = { key: 'equation' };
+const FOOTNOTE_TARGET = { key: 'footnote' };
+const INLINE_EQUATION_TARGET = { key: 'inlineEquation' };
+const TOC_TARGET = { key: 'toc' };
 const SELECT = { select: true } as const;
 const TAB_ITEM = 'inline_tab_item';
 export const TURN_INTO = 'Turn into ';
@@ -234,8 +239,8 @@ export const isInside = (editor: Editor, target: Target) => {
   return !!findAbove(editor, (node) => node.type === type, range.anchor);
 };
 const isTitle = (editor: Editor, reader: Editor | Transaction = editor) =>
-  hasPlugin(editor, DetailsSummaryPlugin) &&
-  blockOf(reader)?.node.type === typeOf(editor, DetailsSummaryPlugin);
+  hasPlugin(editor, DETAILS_SUMMARY_TARGET) &&
+  blockOf(reader)?.node.type === typeOf(editor, DETAILS_SUMMARY_TARGET);
 export const isPlain = (node: ElementNode) =>
   node.children.every((child) => isTextNode(child));
 const emptyOf = (type: string): ElementNode => ({
@@ -350,14 +355,16 @@ export const applyToggleHeading = (
   }
 
   const anchor = rangeOf(tx.state.selection)?.anchor;
-  const type = typeOf(editor, DetailsPlugin);
+  const type = typeOf(editor, DETAILS_TARGET);
   const details = anchor && findAbove(tx, (node) => node.type === type, anchor);
   const summary =
     details &&
     tx.state.doc
       .resolve(point(details.at + 2, details.root))
       .map(({ key }) => elementOf(tx, key))
-      .find((each) => each?.node.type === typeOf(editor, DetailsSummaryPlugin));
+      .find(
+        (each) => each?.node.type === typeOf(editor, DETAILS_SUMMARY_TARGET)
+      );
   if (!summary) return false;
   setProps(tx, summary.key, { level });
   return true;
@@ -501,9 +508,9 @@ const toggleHeading = (level: Level): SlashMenuItem => {
   const run: Try = (editor, tx) =>
     applyToggleHeading(editor, tx, level, 'insert');
   return {
-    ...insert(`Toggle heading ${level}`, icon, DetailsPlugin, run, {
+    ...insert(`Toggle heading ${level}`, icon, DETAILS_TARGET, run, {
       when: (editor) =>
-        hasPlugin(editor, DetailsSummaryPlugin) && hasLevel(editor, level),
+        hasPlugin(editor, DETAILS_SUMMARY_TARGET) && hasLevel(editor, level),
     }),
     keywords: ['toggle', 'collapsible', `toggle h${level}`, `th${level}`],
   };
@@ -512,10 +519,10 @@ const columns = (count: 2 | 3) =>
   insert(
     `${count} columns`,
     count === 2 ? <Columns2Icon /> : <Columns3Icon />,
-    ColumnGroupPlugin,
+    COLUMN_GROUP_TARGET,
     (_, tx) => columnGroupUpsert(tx, { columns: count }, SELECT),
     // Column groups do not nest.
-    { when: (editor) => !isInside(editor, ColumnItemPlugin) }
+    { when: (editor) => !isInside(editor, COLUMN_ITEM_TARGET) }
   );
 const field = (
   kind: string,
@@ -541,8 +548,6 @@ export type ImageFallback = {
   isTyped: boolean;
   replaceEmpty: boolean;
 };
-/** The key of `SlashPlugin`, which imports this file. */
-export const SLASH_KEY = 'slashCommand';
 
 /** Opens the slash image fallback dialog in `editor`'s active view. */
 export function openSlashImageFallback(
@@ -625,7 +630,7 @@ const INSERTS: readonly SlashMenuGroup[] = [
         },
       }),
       insert('Table', <TableIcon />, 'table', upsertOptionalTable),
-      upsert('Callout', <LightbulbIcon />, CalloutPlugin, calloutUpsert),
+      upsert('Callout', <LightbulbIcon />, CALLOUT_TARGET, calloutUpsert),
     ],
   },
   {
@@ -647,8 +652,8 @@ const INSERTS: readonly SlashMenuGroup[] = [
       list('Bulleted list', BULLETED_ICON, 'bulleted'),
       list('Numbered list', <ListOrderedIcon />, 'numbered'),
       list('To-do list', <SquareIcon />, 'task'),
-      upsert('Details', TOGGLE_ICON, DetailsPlugin, detailsUpsert),
-      upsert('Code block', <Code2Icon />, CodeBlockPlugin, codeBlockUpsert),
+      upsert('Details', TOGGLE_ICON, DETAILS_TARGET, detailsUpsert),
+      upsert('Code block', <Code2Icon />, CODE_BLOCK_TARGET, codeBlockUpsert),
       upsert('Blockquote', <QuoteIcon />, BlockquotePlugin, blockquoteUpsert),
       upsert(
         'Divider',
@@ -684,7 +689,7 @@ const INSERTS: readonly SlashMenuGroup[] = [
       upsert(
         'Table of contents',
         <TableOfContentsIcon />,
-        TocPlugin,
+        TOC_TARGET,
         tocUpsert
       ),
       insert('Breadcrumb', <ChevronsRightIcon />, 'breadcrumb', (_, tx) => {
@@ -715,21 +720,21 @@ const INSERTS: readonly SlashMenuGroup[] = [
       insert('AI block', AI_ICON, 'aiBlock', insertOptionalAIBlock, {
         when: (editor) => !isInside(editor, 'aiBlock'),
       }),
-      upsert('Equation', <RadicalIcon />, EquationPlugin, equationUpsert),
+      upsert('Equation', <RadicalIcon />, EQUATION_TARGET, equationUpsert),
       insert('Board', <PenToolIcon />, 'board', insertOptionalBoard),
     ],
   },
   {
     group: 'Inline',
     items: [
-      upsert('Date', <CalendarIcon />, DatePlugin, dateInsert),
-      insert('Footnote', <SuperscriptIcon />, FootnotePlugin, (_, tx) =>
+      upsert('Date', <CalendarIcon />, DATE_TARGET, dateInsert),
+      insert('Footnote', <SuperscriptIcon />, FOOTNOTE_TARGET, (_, tx) =>
         footnoteInsert(tx)
       ),
       upsert(
         'Inline Equation',
         <RadicalIcon />,
-        InlineEquationPlugin,
+        INLINE_EQUATION_TARGET,
         inlineEquationInsert
       ),
     ],
@@ -800,17 +805,17 @@ const TURNS: readonly SlashMenuItem[] = [
         fit: 'turn-title',
         isNow: (editor) =>
           isLeafFormatActive(editor, format) &&
-          (format !== 'text' || !isInside(editor, CodeBlockPlugin)),
+          (format !== 'text' || !isInside(editor, CODE_BLOCK_TARGET)),
       }
     )
   ),
-  turn('Details', DetailsPlugin, 'toggle|details|collapsible', (tx) =>
+  turn('Details', DETAILS_TARGET, 'toggle|details|collapsible', (tx) =>
     detailsToggle(tx)
   ),
   ...([1, 2, 3, 4] as const).map((level) =>
     turn(
       `Toggle heading ${level}`,
-      DetailsPlugin,
+      DETAILS_TARGET,
       `toggle h${level}|th${level}|toggle heading|h${level}`,
       (tx, editor) => applyToggleHeading(editor, tx, level, 'turn-into'),
       {
@@ -820,7 +825,7 @@ const TURNS: readonly SlashMenuItem[] = [
       }
     )
   ),
-  turn('Code block', CodeBlockPlugin, 'code|codeblock', (tx) => {
+  turn('Code block', CODE_BLOCK_TARGET, 'code|codeblock', (tx) => {
     codeBlockToggle(tx);
   }),
   turn('Blockquote', BlockquotePlugin, 'quote|blockquote', (tx) => {
@@ -828,11 +833,11 @@ const TURNS: readonly SlashMenuItem[] = [
     if (toggled && hasPlugin(tx, ListPlugin)) listClear(tx);
     return toggled;
   }),
-  turn('Callout', CalloutPlugin, 'callout|note', (tx) => calloutToggle(tx)),
+  turn('Callout', CALLOUT_TARGET, 'callout|note', (tx) => calloutToggle(tx)),
   ...([2, 3] as const).map((count) =>
     turn(
       `${count} columns`,
-      ColumnGroupPlugin,
+      COLUMN_GROUP_TARGET,
       `${count} col|${count} columns|col`,
       (tx) => columnGroupToggle(tx, { columns: count })
     )
@@ -844,7 +849,7 @@ const canPaint: Try = (editor, tx) => {
   return (
     !!type &&
     !editor.state.schema.nodes[type]?.void &&
-    !isInside(editor, CodeBlockPlugin)
+    !isInside(editor, CODE_BLOCK_TARGET)
   );
 };
 /** Colors the whole block, or what is typed next in an empty one. */

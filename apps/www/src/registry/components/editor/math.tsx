@@ -1,7 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
-import katex, { type KatexOptions } from 'katex';
+import type { KatexOptions } from 'katex';
 import { CornerDownLeftIcon, RadicalIcon } from 'lucide-react';
 import {
   elementOf,
@@ -71,6 +71,8 @@ const INLINE_KATEX_OPTIONS: KatexOptions = {
   displayMode: false,
 };
 
+const loadKatex = () => import('katex');
+
 function useEquation({
   katexElement,
   latex,
@@ -80,18 +82,36 @@ function useEquation({
   latex: string;
   options: KatexOptions;
 }) {
-  React.useEffect(() => {
-    if (!katexElement) return;
-    if (latex.length > 0) {
-      ensureKatexStylesheet(katexElement.ownerDocument);
-    }
+  const [katex, setKatex] = React.useState<typeof import('katex').default>();
 
-    katex.render(latex, katexElement, options);
-  }, [katexElement, latex, options]);
+  React.useEffect(() => {
+    let cancelled = false;
+    void loadKatex().then(
+      (module) => {
+        if (!cancelled) setKatex(module.default);
+      },
+      () => {}
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  React.useLayoutEffect(() => {
+    if (!katexElement) return;
+    if (latex) ensureKatexStylesheet(katexElement.ownerDocument);
+    if (katex) katex.render(latex, katexElement, options);
+  }, [katex, katexElement, latex, options]);
+
+  return katex;
 }
 
 // The tolerant render paints the bad token red without saying what is wrong.
-function readParseError(latex: string, options: KatexOptions) {
+function readParseError(
+  katex: typeof import('katex').default,
+  latex: string,
+  options: KatexOptions
+) {
   if (latex.trim().length === 0) return null;
 
   try {
@@ -530,7 +550,11 @@ export function EquationElement(
     readOnlyRef.current = readOnly;
   });
 
-  useEquation({ katexElement, latex, options: BLOCK_KATEX_OPTIONS });
+  const katex = useEquation({
+    katexElement,
+    latex,
+    options: BLOCK_KATEX_OPTIONS,
+  });
 
   React.useEffect(
     () =>
@@ -549,7 +573,9 @@ export function EquationElement(
           ref={setKatexElement}
           className="max-w-full min-w-0 overflow-x-auto overflow-y-hidden max-sm:[&_.katex]:text-[0.88em]!"
           dir="ltr"
-        />
+        >
+          {katex ? null : latex}
+        </span>
       ) : (
         <span className="flex h-7 w-full items-center gap-2 text-sm whitespace-nowrap text-muted-foreground">
           <RadicalIcon className="size-6 text-muted-foreground/80" />
@@ -595,6 +621,7 @@ export function EquationElement(
           </FloatingPopoverTrigger>
 
           <EquationPopoverContent
+            katex={katex}
             draft={draft}
             isInline={false}
             open={isOpen}
@@ -655,7 +682,11 @@ export function InlineEquationElement(
   });
   const latex = isOpen ? draft : element.latex;
 
-  useEquation({ katexElement, latex, options: INLINE_KATEX_OPTIONS });
+  const katex = useEquation({
+    katexElement,
+    latex,
+    options: INLINE_KATEX_OPTIONS,
+  });
 
   React.useEffect(
     () =>
@@ -674,7 +705,9 @@ export function InlineEquationElement(
         ref={setKatexElement}
         className={cn(latex.length === 0 && 'hidden', 'font-mono leading-none')}
         dir="ltr"
-      />
+      >
+        {katex ? null : latex}
+      </span>
       {latex.length === 0 && (
         <span>
           <RadicalIcon className="me-1 inline-block h-[19px] w-4 py-[1.5px] align-text-bottom" />
@@ -758,6 +791,7 @@ export function InlineEquationElement(
           </FloatingPopoverTrigger>
 
           <EquationPopoverContent
+            katex={katex}
             className="my-auto"
             draft={draft}
             open={isOpen}
@@ -780,6 +814,7 @@ function EquationPopoverContent({
   className,
   draft,
   isInline,
+  katex,
   onClose,
   onLeave,
   onRemove,
@@ -789,6 +824,7 @@ function EquationPopoverContent({
 }: {
   draft: string;
   isInline: boolean;
+  katex?: typeof import('katex').default;
   onClose: (commit: boolean) => void;
   onLeave: (edge: 'left' | 'right') => void;
   onRemove: () => void;
@@ -800,13 +836,14 @@ function EquationPopoverContent({
   const errorId = React.useId();
   const parseError = React.useMemo(
     () =>
-      open
+      open && katex
         ? readParseError(
+            katex,
             draft,
             isInline ? INLINE_KATEX_OPTIONS : BLOCK_KATEX_OPTIONS
           )
         : null,
-    [draft, isInline, open]
+    [draft, isInline, katex, open]
   );
 
   React.useEffect(() => {

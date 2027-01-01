@@ -1,58 +1,38 @@
 'use client';
 
-import {
-  CodeBlockPlugin,
-  CodeBlockRules,
-  CodeHighlightPlugin,
-  keymap,
-} from 'platejs';
+import { CodeBlockPlugin, CodeBlockRules, keymap } from 'platejs';
 import {
   EditorElement,
   type EditorElementProps,
   nodeView,
 } from 'platejs/react';
-import * as React from 'react';
 
+import { CodeBlockHighlightKit } from './code-block-highlight';
 import { resolveCodeBlockLanguage } from './code-block-languages';
-import {
-  type LazyComponentLoader,
-  createRetryableLoader,
-} from './lazy-kit-helpers';
-
-const loadDiagramCodeBlockRuntime = createRetryableLoader(
-  () => import('./code-block-diagram-runtime')
-);
+import { type LazyComponentLoader, lazyElement } from './lazy-kit-helpers';
 
 export function createLazyCodeBlockKit(
   options: { lazy?: LazyComponentLoader } = {}
 ) {
-  const lazy = options.lazy ?? React.lazy;
-  const LazyDiagramCodeBlockElement = lazy(() =>
-    loadDiagramCodeBlockRuntime().then((m) => ({
-      default: m.DiagramCodeBlockElement,
-    }))
+  const LazyCodeBlockElementShell = lazyElement<EditorElementProps>(
+    async () => {
+      const mod = await import('./code-block-diagram-runtime');
+      return { default: mod.DiagramCodeBlockElement };
+    },
+    (props) => (
+      <EditorElement {...props} className="py-1">
+        <pre
+          className="overflow-x-auto rounded-md bg-muted/50 p-4 font-mono [font-feature-settings:'liga'_0,'calt'_0] text-sm leading-[normal] [tab-size:2] [font-variant-ligatures:none]"
+          spellCheck={false}
+        >
+          <code className='[font-feature-settings:"liga"_0,"calt"_0] [font-variant-ligatures:none]'>
+            {props.children}
+          </code>
+        </pre>
+      </EditorElement>
+    ),
+    options.lazy
   );
-
-  function LazyCodeBlockElementShell(props: EditorElementProps) {
-    return (
-      <React.Suspense
-        fallback={
-          <EditorElement {...props} className="py-1">
-            <pre
-              className="overflow-x-auto rounded-md bg-muted/50 p-4 font-mono [font-feature-settings:'liga'_0,'calt'_0] text-sm leading-[normal] [tab-size:2] [font-variant-ligatures:none]"
-              spellCheck={false}
-            >
-              <code className='[font-feature-settings:"liga"_0,"calt"_0] [font-variant-ligatures:none]'>
-                {props.children}
-              </code>
-            </pre>
-          </EditorElement>
-        }
-      >
-        <LazyDiagramCodeBlockElement {...props} />
-      </React.Suspense>
-    );
-  }
 
   return [
     CodeBlockPlugin.configure({
@@ -72,6 +52,6 @@ export function createLazyCodeBlockKit(
       type: CodeBlockPlugin.key,
     }),
     keymap(CodeBlockPlugin.key, { toggle: { keys: 'mod+alt+digit8' } }),
-    CodeHighlightPlugin,
+    ...CodeBlockHighlightKit,
   ];
 }

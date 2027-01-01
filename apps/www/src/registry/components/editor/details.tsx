@@ -20,7 +20,10 @@ import {
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
-import { headingVariants } from '@/registry/components/editor/heading';
+import {
+  detailsSummaryProps,
+  detailsSummaryView,
+} from '@/registry/components/editor/heading';
 import { observeResize } from '@/registry/lib/resize-observer';
 
 export function DetailsElement(props: EditorElementProps) {
@@ -158,28 +161,13 @@ function firstLineExtent(container: HTMLElement) {
 export function DetailsSummaryElement(
   props: EditorElementProps<DetailsSummaryElementNode>
 ) {
-  const { level } = props.element;
-  return (
-    <EditorElement
-      {...props}
-      as={level ? (`h${level}` as const) : 'div'}
-      className={cn(
-        'editor-detailsSummary min-h-6 font-medium',
-        level && headingVariants({ level }),
-        'm-0'
-      )}
-    >
-      {props.children}
-    </EditorElement>
-  );
+  const { tag, className } = detailsSummaryProps(props.element.level);
+  return <EditorElement {...props} as={tag} className={className} />;
 }
 
 export const DetailsKit = [
   DetailsSummaryPlugin,
-  nodeView({
-    component: DetailsSummaryElement,
-    type: DetailsSummaryPlugin.key,
-  }),
+  detailsSummaryView,
   DetailsPlugin,
   nodeView({
     component: DetailsElement,

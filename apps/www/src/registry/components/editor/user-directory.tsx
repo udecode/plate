@@ -9,6 +9,11 @@ export type UserProfile = Readonly<{
   avatarUrl?: string;
 }>;
 
+export const aiUser: UserProfile = {
+  id: 'ai',
+  name: 'AI',
+};
+
 export type UserDirectory = Readonly<{
   getUser: (id: string | null | undefined) => UserProfile | undefined;
   getUsers: () => Readonly<Record<string, UserProfile>>;

@@ -19,13 +19,13 @@ import {
 } from 'platejs/react';
 import * as React from 'react';
 import LiteYouTubeEmbed from 'react-lite-youtube-embed';
-import { Tweet } from 'react-tweet';
 
 import { Caption, getMediaTextAlign } from './caption';
 import {
   isInertRemoteMedia,
   PendingRemoteMediaCard,
 } from './inert-remote-media';
+import { lazyComponent } from './lazy-component';
 import {
   getMediaEmbedAspectClass,
   parseGenericEmbedUrl,
@@ -40,6 +40,11 @@ import {
 
 const OBJECT_SELECTED_RING =
   'in-data-[editor-focused=true]:group-data-[editor-selection-mode~=object]/selected:ring-2 in-data-[editor-focused=true]:group-data-[editor-selection-mode~=object]/selected:ring-ring in-data-[editor-focused=true]:group-data-[editor-selection-mode~=object]/selected:ring-offset-2';
+
+const Tweet = lazyComponent(async () => {
+  const mod = await import('react-tweet');
+  return { default: mod.Tweet };
+});
 
 export function MediaEmbedElement(
   props: EditorElementProps<MediaEmbedElementNode>

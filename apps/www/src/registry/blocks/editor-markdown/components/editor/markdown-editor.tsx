@@ -25,6 +25,7 @@ import {
   CodePlugin,
   CodeRules,
   definePlugin,
+  domElementSpecFacet,
   domLeafSpecFacet,
   draw,
   horizontalRuleInsert,
@@ -107,12 +108,16 @@ import {
 } from '@/registry/components/editor/list-toolbar-button';
 import { MarkToolbarButton } from '@/registry/components/editor/mark-toolbar-button';
 import {
+  markdownImageDomSpec,
   MarkdownImageElement,
   MarkdownTableCellElement,
   MarkdownTableElement,
   MarkdownTableRowElement,
+  markdownTableCellDomSpec,
+  markdownTableDomSpec,
+  markdownTableRowDomSpec,
 } from '@/registry/components/editor/markdown-elements';
-import { SlashKit } from '@/registry/components/editor/slash';
+import { SlashKit } from '@/registry/components/editor/slash-kit';
 import {
   ToolbarButton,
   ToolbarGroup,
@@ -268,27 +273,46 @@ const MarkdownEditorKit = [
   ...LinkKit,
   ...CodeBlockKit,
   TablePlugin,
-  nodeView({
-    component: MarkdownTableElement,
+  provide(domElementSpecFacet, {
+    renderer: markdownTableDomSpec,
     type: TablePlugin.key,
   }),
   TableRowPlugin,
-  nodeView({
-    component: MarkdownTableRowElement,
+  provide(domElementSpecFacet, {
+    renderer: markdownTableRowDomSpec,
     type: TableRowPlugin.key,
   }),
   TableCellPlugin,
-  nodeView({
-    component: MarkdownTableCellElement,
+  provide(domElementSpecFacet, {
+    renderer: markdownTableCellDomSpec,
     type: TableCellPlugin.key,
   }),
   ImagePlugin.configure({
     inputRules: [ImageRules.autoImage({ variant: 'paste' })],
   }),
-  nodeView({
-    component: MarkdownImageElement,
-    type: ImagePlugin.key,
-  }),
+  provide(
+    domElementSpecFacet,
+    {
+      renderer: markdownImageDomSpec,
+      type: ImagePlugin.key,
+    },
+    { precedence: 'high' }
+  ),
+  // The server view only emits the outer tag of a DOM spec.
+  ...(typeof document === 'undefined'
+    ? [
+        nodeView({ component: MarkdownTableElement, type: TablePlugin.key }),
+        nodeView({
+          component: MarkdownTableRowElement,
+          type: TableRowPlugin.key,
+        }),
+        nodeView({
+          component: MarkdownTableCellElement,
+          type: TableCellPlugin.key,
+        }),
+        nodeView({ component: MarkdownImageElement, type: ImagePlugin.key }),
+      ]
+    : []),
   ...ExitBreakKit,
   ...SlashKit,
   HtmlPlugin,

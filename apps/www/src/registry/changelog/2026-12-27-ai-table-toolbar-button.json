@@ -21,7 +21,10 @@
       "name": "ai",
       "files": [
         "apps/www/src/registry/components/editor/ai-kit-core.tsx",
-        "apps/www/src/registry/components/editor/ai.tsx"
+        "apps/www/src/registry/components/editor/ai-lazy-kit.tsx",
+        "apps/www/src/registry/components/editor/ai-lazy-runtime.tsx",
+        "apps/www/src/registry/components/editor/ai.tsx",
+        "apps/www/src/registry/components/editor/lazy-kit-helpers.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []

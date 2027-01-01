@@ -14,10 +14,10 @@ import {
 } from './ai-kit-core';
 import type { DemoTransportFactory } from './ai-lazy-runtime';
 import { type InlineAIChat, InlineAIChatContext } from './ai-toolbar-button';
+import { lazyComponent } from './lazy-component';
 import {
   type LazyComponentLoader,
   createRetryableLoader,
-  useLatch,
 } from './lazy-kit-helpers';
 
 type DemoAiContextValue = Readonly<{
@@ -49,8 +49,20 @@ export function DemoAiProvider({
 
 const loadAiRuntime = createRetryableLoader(() => import('./ai-lazy-runtime'));
 
-function PendingAIMenuFallback() {
+type PromptProps = {
+  draft: [string, React.Dispatch<React.SetStateAction<string>>];
+};
+
+function PendingAIMenuFallback({
+  draft: [value, setValue],
+  failed,
+}: PromptProps & { failed?: boolean }) {
   const editor = useEditor();
+  const input = React.useRef<HTMLInputElement>(null);
+
+  React.useLayoutEffect(() => {
+    input.current?.focus({ preventScroll: true });
+  }, []);
 
   React.useEffect(
     () =>
@@ -76,7 +88,30 @@ function PendingAIMenuFallback() {
     [editor]
   );
 
-  return null;
+  return (
+    <div
+      className="sticky bottom-2 z-10 flex items-center gap-2 rounded-xl border bg-popover px-3 py-1 shadow-md"
+      data-editor-ai-surface=""
+      data-editor-keep-selection-visible=""
+    >
+      <input
+        ref={input}
+        aria-label="Ask AI"
+        className="h-9 min-w-0 flex-1 bg-transparent text-base outline-none md:text-sm"
+        onChange={(event) => setValue(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') event.preventDefault();
+        }}
+        placeholder="Ask AI anything..."
+        value={value}
+      />
+      {failed && (
+        <span role="status" className="text-sm">
+          Reopen AI to try again.
+        </span>
+      )}
+    </div>
+  );
 }
 
 export function createLazyAIKit(
@@ -85,21 +120,45 @@ export function createLazyAIKit(
     presentation?: readonly Plugin[];
   } = {}
 ) {
-  const lazy = options.lazy ?? React.lazy;
-  const LazyInlineAIChatBridge = lazy(() =>
-    loadAiRuntime().then((m) => ({ default: m.LazyInlineAIChatBridge }))
+  const { lazy } = options;
+  const LazyInlineAIChatBridge = lazyComponent(
+    async () => {
+      const mod = await loadAiRuntime();
+      return { default: mod.LazyInlineAIChatBridge };
+    },
+    { lazy }
   );
-  const LazyAIChatEditor = lazy(() =>
-    loadAiRuntime().then((m) => ({ default: m.AIChatEditor }))
+  const LazyAIChatEditor = lazyComponent(
+    async () => {
+      const mod = await loadAiRuntime();
+      return { default: mod.AIChatEditor };
+    },
+    { lazy }
   );
-  const LazyAIMenuHost = lazy(() =>
-    loadAiRuntime().then((m) => ({ default: m.AIMenuHost }))
+  const LazyAIMenuHost = lazyComponent(
+    async () => {
+      const mod = await loadAiRuntime();
+      return { default: mod.AIMenuHost };
+    },
+    { lazy }
   );
-  const LazyAILoadingBar = lazy(() =>
-    loadAiRuntime().then((m) => ({ default: m.AILoadingBar }))
+  const LazyAILoadingBar = lazyComponent(
+    async () => {
+      const mod = await loadAiRuntime();
+      return { default: mod.AILoadingBar };
+    },
+    { lazy }
   );
-  const LazyAIMenu = lazy(() =>
-    loadAiRuntime().then((m) => ({ default: m.AIMenu }))
+  const LazyAIMenu = lazyComponent<PromptProps & { pending: React.ReactNode }>(
+    async () => {
+      const mod = await loadAiRuntime();
+      return { default: mod.AIMenu };
+    },
+    {
+      fallback: ({ pending }) => pending,
+      failed: ({ draft }) => <PendingAIMenuFallback draft={draft} failed />,
+      lazy,
+    }
   );
 
   function LazyAILoadingBarSlot() {
@@ -120,29 +179,27 @@ export function createLazyAIKit(
 
     if (!active && !busy) return null;
 
+    return <LazyAILoadingBar />;
+  }
+
+  function OpenAIMenu() {
+    const draft = React.useState('');
     return (
-      <React.Suspense fallback={null}>
-        <LazyAILoadingBar />
-      </React.Suspense>
+      <LazyAIMenu
+        draft={draft}
+        pending={<PendingAIMenuFallback draft={draft} />}
+      />
     );
   }
 
   function LazyAIMenuSlot() {
     const open = usePluginStore(AIPlugin, 'isOpen');
-
-    if (!open) return null;
-
-    return (
-      <React.Suspense fallback={<PendingAIMenuFallback />}>
-        <LazyAIMenu />
-      </React.Suspense>
-    );
+    return open ? <OpenAIMenu /> : null;
   }
 
   function LazyAIIntegration({ children }: SlotProps) {
     const { createDemoTransport, demoMode } = React.useContext(DemoAiContext);
     const active = usePluginStore(AIPlugin, isAiActive);
-    const activated = useLatch(active);
     const [chat, setChat] = React.useState<InlineAIChat | null>(null);
     const publishChat = React.useCallback((next: InlineAIChat | null) => {
       setChat((current) => (current === next ? current : next));
@@ -152,14 +209,12 @@ export function createLazyAIKit(
       <InlineAIChatContext value={chat}>
         {children}
         <InlineAIEscapeOwner />
-        {activated && (
-          <React.Suspense fallback={null}>
-            <LazyInlineAIChatBridge
-              createDemoTransport={createDemoTransport}
-              demoMode={demoMode}
-              onChat={publishChat}
-            />
-          </React.Suspense>
+        {(active || chat) && (
+          <LazyInlineAIChatBridge
+            createDemoTransport={createDemoTransport}
+            demoMode={demoMode}
+            onChat={publishChat}
+          />
         )}
       </InlineAIChatContext>
     );

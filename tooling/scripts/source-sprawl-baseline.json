@@ -33,7 +33,7 @@
     "components/editor/deck-workbench.tsx": 3301,
     "components/editor/deck.tsx": 1873,
     "components/editor/deep-research.tsx": 1376,
-    "components/editor/diff.tsx": 6702,
+    "components/editor/diff.tsx": 6696,
     "components/editor/doc-audio.tsx": 1848,
     "components/editor/doc-share-dialog.tsx": 2168,
     "components/editor/document-tabs.tsx": 1373,
@@ -70,9 +70,9 @@
     "components/editor/template.tsx": 3390,
     "components/editor/vault-bridge-workbench.tsx": 3174,
     "components/editor/workspace-branch-inbox.tsx": 3678,
-    "registry-editor.ts": 1646,
+    "registry-editor.ts": 1628,
     "registry-examples.ts": 1829,
-    "registry-features.ts": 2843
+    "registry-features.ts": 2835
   },
   "schemaVersion": 2,
   "splitDomains": {},

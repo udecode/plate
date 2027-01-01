@@ -39,7 +39,7 @@ import {
 } from 'platejs/comments';
 import { CommentsPlugin, useCommentThread } from 'platejs/comments/react';
 import { focusEditor } from 'platejs/dom';
-import { nodeView, useEditor } from 'platejs/react';
+import { useEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
@@ -63,7 +63,7 @@ import {
   CommentComposer,
   CommentError,
   CommentInput,
-  CommentLinkElement,
+  commentLinkView,
   createCommentValue,
   describeCommentError,
   describeCommentFailure,
@@ -125,10 +125,7 @@ function CommentBodyLinkStatic({
 const CommentBodyPlugins = [
   ...BaseBasicMarksKit,
   LinkPlugin.configure({ component: CommentBodyLinkStatic }),
-  nodeView({
-    component: CommentLinkElement,
-    type: LinkPlugin.key,
-  }),
+  commentLinkView,
 ];
 
 /** Whether the user authored, requested, or replied in a comment thread. */

@@ -10,14 +10,11 @@ export const registryFeatures: Registry['items'] = [
   ...registryStaticFeatures,
   {
     files: [
-      {
-        path: 'components/editor/ai-kit-core.tsx',
-        type: 'registry:component',
-      },
-      {
-        path: 'components/editor/ai.tsx',
-        type: 'registry:component',
-      },
+      { path: 'components/editor/ai-kit-core.tsx', type: component },
+      { path: 'components/editor/ai-lazy-kit.tsx', type: component },
+      { path: 'components/editor/ai-lazy-runtime.tsx', type: component },
+      { path: 'components/editor/lazy-kit-helpers.tsx', type: component },
+      { path: 'components/editor/ai.tsx', type: component },
     ],
     name: 'ai',
     registryDependencies: ['@plate/ai-api'],
@@ -502,21 +499,22 @@ export const registryFeatures: Registry['items'] = [
     ],
     name: 'code-block-container',
     title: 'Code Block Container',
-    type: 'registry:component',
+    type: component,
   },
   {
     files: [
+      { path: 'components/editor/code-block.tsx', type: component },
       {
-        path: 'components/editor/code-block.tsx',
-        type: 'registry:component',
+        path: 'components/editor/code-block-highlight.ts',
+        type: component,
       },
       {
         path: 'components/editor/code-block-lowlight.ts',
-        type: 'registry:component',
+        type: component,
       },
     ],
     name: 'code-block',
-    type: 'registry:component',
+    type: component,
     description:
       'A code block with syntax highlighting and language selection.',
     title: 'Code Block',
@@ -527,10 +525,7 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     files: [
-      {
-        path: 'components/editor/code-block-codemirror.tsx',
-        type: 'registry:component',
-      },
+      { path: 'components/editor/code-block-codemirror.tsx', type: component },
     ],
     name: 'code-block-codemirror',
     type: 'registry:component',
@@ -909,10 +904,9 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     files: [
-      {
-        path: 'components/editor/plugins.ts',
-        type: 'registry:component',
-      },
+      { path: 'components/editor/create-editor-kit.ts', type: component },
+      { path: 'components/editor/media-lazy-kit.tsx', type: component },
+      { path: 'components/editor/plugins.ts', type: component },
     ],
     name: 'editor-plugins',
     title: 'Editor Plugins',
@@ -1289,11 +1283,9 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     files: [
-      { path: 'components/editor/slash.tsx', type: 'registry:component' },
-      {
-        path: 'components/editor/slash-commands.tsx',
-        type: 'registry:component',
-      },
+      { path: 'components/editor/slash.tsx', type: component },
+      { path: 'components/editor/slash-kit.tsx', type: component },
+      { path: 'components/editor/slash-commands.tsx', type: component },
     ],
     name: 'slash',
     type: 'registry:component',

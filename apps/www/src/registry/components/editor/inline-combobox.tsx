@@ -64,6 +64,8 @@ const useInlineComboboxDismiss = () => useInlineComboboxContext().dismiss;
 const useInlineComboboxQuery = () => useInlineComboboxMatch()?.query ?? '';
 
 type InlineComboboxOptions = Omit<UseComboboxOptions, 'onKeyDown'> & {
+  /** Apply an early Enter or Tab once the same query has options. */
+  deferPick?: boolean;
   hideWhenNoValue?: boolean;
   /** Options are still loading: Enter and Tab do nothing. */
   loading?: boolean;
@@ -72,6 +74,7 @@ type InlineComboboxOptions = Omit<UseComboboxOptions, 'onKeyDown'> & {
 };
 
 function useInlineCombobox({
+  deferPick,
   editableRef,
   hideWhenNoValue = false,
   loading = false,
@@ -80,16 +83,17 @@ function useInlineCombobox({
 }: InlineComboboxOptions) {
   const [menu] = React.useState(createComboboxMenu);
   const isConfirmingRef = React.useRef(false);
+  const pendingPick = React.useRef<string | null>(null);
   const box = useCombobox({
     ...options,
     editableRef,
     onKeyDown: (event) => {
       if (onKeyDown?.(event)) return true;
       const isPick = event.key === 'Enter' || event.key === 'Tab';
+      if (isPick && isConfirmingRef.current) return true;
+      if (deferPick && isPick && loading) pendingPick.current = event.key;
 
-      return (
-        (isPick && isConfirmingRef.current) || menu.onKeyDown(event, loading)
-      );
+      return menu.onKeyDown(event, loading);
     },
   });
   const { complete, dismiss, listboxId, match, syncPopup } = box;
@@ -102,12 +106,19 @@ function useInlineCombobox({
 
   React.useLayoutEffect(() => {
     const queryChanged = lastQueryRef.current !== query;
+    if (!isActive || queryChanged) pendingPick.current = null;
     lastQueryRef.current = query;
     menu.update(
       { dismiss, isActive, isLoading: loading, isProse, syncPopup },
       queryChanged
     );
   }, [dismiss, isActive, isProse, loading, menu, query, syncPopup]);
+  React.useEffect(() => {
+    const key = pendingPick.current;
+    if (!key || loading) return;
+    pendingPick.current = null;
+    if (editableRef.current?.matches(':focus')) menu.onKeyDown({ key }, false);
+  }, [editableRef, loading, menu]);
   React.useEffect(() => {
     if (isProse) menu.dismissProse();
   }, [isProse, menu, query]);

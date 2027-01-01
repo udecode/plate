@@ -42,7 +42,6 @@ import {
   EditorElement,
   type EditorElementProps,
   EditorRoot,
-  nodeView,
   useCreateEditor,
   useEditor,
   useEditorReadOnly,
@@ -74,24 +73,34 @@ const nodeText = (node: NodeJSON): string =>
 const useIsomorphicLayoutEffect =
   typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
 
-export function CommentLinkElement(props: EditorElementProps) {
-  const url =
-    'url' in props.element && typeof props.element.url === 'string'
-      ? props.element.url
-      : undefined;
-  const href = getLinkHref(url);
+const commentLinkClass =
+  'font-medium text-[var(--brand-active,var(--primary))] underline decoration-current/50 underline-offset-4 transition-colors hover:decoration-current dark:text-primary';
 
+function commentLinkAttrs(url: unknown) {
+  const href = getLinkHref(typeof url === 'string' ? url : undefined);
+  return href
+    ? { href, rel: 'noopener noreferrer', target: '_blank' }
+    : undefined;
+}
+
+export const commentLinkView = provide(domElementSpecFacet, {
+  renderer: (element) =>
+    draw({
+      tag: 'a',
+      className: commentLinkClass,
+      attrs: commentLinkAttrs(element.url),
+    }),
+  type: LinkPlugin.key,
+});
+
+export function CommentLinkElement(props: EditorElementProps) {
   return (
     <EditorElement
       {...props}
       as="a"
-      {...(href
-        ? { href, rel: 'noopener noreferrer', target: '_blank' }
-        : undefined)}
-      className="font-medium text-[var(--brand-active,var(--primary))] underline decoration-current/50 underline-offset-4 transition-colors hover:decoration-current dark:text-primary"
-    >
-      {props.children}
-    </EditorElement>
+      {...commentLinkAttrs(props.element.url)}
+      className={commentLinkClass}
+    />
   );
 }
 
@@ -109,10 +118,7 @@ const CommentComposerPlugins = [
       LinkRules.autolink({ variant: 'break' }),
     ],
   }),
-  nodeView({
-    component: CommentLinkElement,
-    type: LinkPlugin.key,
-  }),
+  commentLinkView,
 ];
 
 let sharedCommentComposerSchemaEditor: ReturnType<typeof createEditor> | null =

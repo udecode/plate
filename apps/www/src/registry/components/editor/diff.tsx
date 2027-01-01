@@ -2929,8 +2929,8 @@ const clipModifyRowRanges = (
   });
 };
 
-// Splits one line at every syntax-token and diff-range boundary, so each
-// segment carries one syntax class list and at most one diff paint.
+// Hunk navigation keeps references to the outer spans. Loading syntax
+// should only change their children, never split a measured hunk.
 const codeSegmentsOf = (
   line: SplitCodeLine,
   tokens: readonly SyntaxToken[],
@@ -2939,30 +2939,39 @@ const codeSegmentsOf = (
   const overlaps = ({ end, start }: TextRange) =>
     start < line.end && end > line.start;
   const lineTokens = tokens.filter(overlaps);
-  const lineRanges = ranges.filter(overlaps);
+  const lineRanges = ranges.filter(overlaps).reverse();
   const cuts = new Set([line.start, line.end]);
-
-  for (const { end, start } of [...lineTokens, ...lineRanges]) {
+  for (const { end, start } of lineRanges) {
     cuts.add(Math.max(start, line.start));
     cuts.add(Math.min(end, line.end));
   }
-
-  const points = [...cuts].sort((left, right) => left - right);
-
+  const points = [...cuts].sort((a, b) => a - b);
+  const slice = (a: number, b: number) =>
+    line.text.slice(a - line.start, b - line.start);
   return points.slice(1).map((end, index) => {
     const start = points[index];
-    const covers = (range: TextRange) =>
-      range.start <= start && range.end >= end;
-
-    return {
-      className: lineTokens
-        .filter(covers)
-        .map(({ className }) => className)
-        .join(' '),
-      diff: [...lineRanges].reverse().find(covers)?.attributes,
-      start,
-      text: line.text.slice(start - line.start, end - line.start),
-    };
+    const diff = lineRanges.find(
+      (r) => r.start <= start && r.end >= end
+    )?.attributes;
+    const text: React.ReactNode[] = [];
+    let pos = start;
+    for (const token of lineTokens) {
+      if (token.start >= end) break;
+      if (token.end <= start) continue;
+      if (token.start > pos) text.push(slice(pos, token.start));
+      pos = Math.min(end, token.end);
+      text.push(
+        <span
+          key={token.start}
+          className={token.className}
+          data-code-block-syntax=""
+        >
+          {slice(Math.max(start, token.start), pos)}
+        </span>
+      );
+    }
+    if (pos < end) text.push(slice(pos, end));
+    return { diff, start, text };
   });
 };
 
@@ -2977,12 +2986,7 @@ const emptyLineDiffOf = (
       ranges.find(({ end, start }) => start <= position && position < end) ?? []
   )[0]?.attributes;
 
-/**
- * One code-diff row: a line number and sign gutter drawn from attributes
- * (never copied), a 2px semantic left rule, and the line's syntax tokens
- * merged with its diff paint. A missing line renders a hatched spacer row
- * facing the other pane's unmatched line.
- */
+// The gutter uses attributes so copying the code omits line numbers and signs.
 function CodeDiffLineRow({
   dualLineNumbers = false,
   pane,
@@ -3096,13 +3100,12 @@ function CodeDiffLineRow({
           line,
           tokens,
           clipModifyRowRanges(row, pane, ranges)
-        ).map(({ className, diff, start, text }) => (
+        ).map(({ diff, start, text }) => (
           <span
             key={start}
             {...diff}
             className={
               cn(
-                className,
                 diff &&
                   (row.kind === 'modify'
                     ? (diff['data-diff-kind'] === 'delete' ||
@@ -3111,7 +3114,6 @@ function CodeDiffLineRow({
                     : changed && 'bg-transparent!')
               ) || undefined
             }
-            data-code-block-syntax={className ? '' : undefined}
           >
             {text}
           </span>
@@ -3148,10 +3150,6 @@ const useCodeSyntax = (editor: Editor, element: ElementNode) => {
 const codeRowKeyOf = (row: SplitCodeRow) =>
   `${row.before?.lineNumber ?? ''}:${row.after?.lineNumber ?? ''}`;
 
-/**
- * Renders one pane of a paired code block as rows aligned with the other
- * pane, painted from this pane's live split preview.
- */
 function SplitCodeBlockLines({
   blockIndex,
   comparison,
@@ -3189,11 +3187,7 @@ function SplitCodeBlockLines({
   ));
 }
 
-/**
- * Renders a changed code block in the Unified view with separate old/new line
- * number columns, ordering deletions before additions within each contiguous
- * changed run so both number columns stay strictly monotonic.
- */
+// Flush deletions before insertions to keep both line-number columns monotonic.
 function UnifiedCodeBlockLines({
   editor,
   element,

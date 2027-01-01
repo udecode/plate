@@ -36,16 +36,6 @@ import {
   useOpenCommentThreadIds,
   usePendingComment,
 } from 'platejs/comments/react';
-import { MarkdownPlugin } from 'platejs/markdown';
-import {
-  ImageRules,
-  MediaEmbedRules,
-  AudioPlugin,
-  FilePlugin,
-  ImagePlugin,
-  MediaEmbedPlugin,
-  VideoPlugin,
-} from 'platejs/media';
 import {
   EditorElement,
   nodeView,
@@ -53,7 +43,6 @@ import {
   type EditorElementProps,
   type SlotProps,
   type WidgetProps,
-  useEditor,
   widgetView,
 } from 'platejs/react';
 import {
@@ -68,7 +57,6 @@ import {
   createContext,
   type PropsWithChildren,
   type ReactNode,
-  Suspense,
   useContext,
   useEffect,
 } from 'react';
@@ -80,6 +68,7 @@ import {
   DISCUSSION_BLOCK_TRIGGER_SLOT_CLASS,
 } from '@/registry/components/editor/discussion-shared';
 import { PendingCommentFocusGuardProvider } from '@/registry/components/editor/discussion-store';
+import { detailsSummaryView } from '@/registry/components/editor/heading';
 import {
   InlineCombobox,
   InlineComboboxContent,
@@ -100,22 +89,18 @@ import {
   lazyElement as createLazyElement,
   useLatch,
 } from '@/registry/components/editor/lazy-kit-helpers';
-import { MediaPreviewPlugin } from '@/registry/components/editor/media-preview-dialog';
-import { MediaUrlPlugin } from '@/registry/components/editor/media-url-dialog';
+import { createLazyMediaKit } from '@/registry/components/editor/media-lazy-kit';
 import {
   tableCellDomSpec,
   tableDomSpec,
   tableRowDomSpec,
 } from '@/registry/components/editor/table-spec';
 
+import { lazyComponent } from './lazy-component';
+import { MarkdownKit } from './markdown';
+
 const EMOJI_QUERY_PATTERN = /^[\p{L}\p{N}_+\-:]$/u;
 const EMOJI_SHORTCODE_RE = /(?:^|\s):([\p{L}\p{N}_+-]+):$/u;
-
-const TypedMarkdownPlugin = MarkdownPlugin as typeof MarkdownPlugin & {
-  readonly __store?: {
-    syntax?: { emoji?: (name: string) => string | undefined };
-  };
-};
 
 const CALLOUT_FALLBACK_VARIANT_CLASS: Record<string, string> = {
   caution:
@@ -183,12 +168,7 @@ type AiBlockRefreshConfig = Omit<
   'children'
 >;
 
-export function createLazyStandardKits<
-  const TEmojiPluginName extends string = 'markdownEmojiLoader',
->(
-  lazyLoader: LazyComponentLoader,
-  options?: { markdownEmojiPluginName?: TEmojiPluginName }
-) {
+export function createLazyStandardKits(lazyLoader: LazyComponentLoader) {
   const lazyEl = (
     load: () => Promise<{ default: ComponentType<never> }>,
     fallback: (props: EditorElementProps) => ReactNode
@@ -232,69 +212,7 @@ export function createLazyStandardKits<
     }),
   ];
 
-  const MediaKit = [
-    ImagePlugin.configure({
-      inputRules: [ImageRules.autoImage({ variant: 'paste' })],
-    }),
-    nodeView({
-      component: lazyEl(
-        () =>
-          import('@/registry/components/editor/media-image').then((m) => ({
-            default: m.ImageElement,
-          })),
-        barFallback('py-2', 'h-32 rounded-sm bg-muted/40')
-      ),
-      type: ImagePlugin.key,
-    }),
-    MediaPreviewPlugin,
-    MediaUrlPlugin,
-    VideoPlugin,
-    nodeView({
-      component: lazyEl(
-        () =>
-          import('@/registry/components/editor/media-video').then((m) => ({
-            default: m.VideoElement,
-          })),
-        barFallback('py-2', 'h-32 rounded-sm bg-muted/40')
-      ),
-      type: VideoPlugin.key,
-    }),
-    AudioPlugin,
-    nodeView({
-      component: lazyEl(
-        () =>
-          import('@/registry/components/editor/media-audio').then((m) => ({
-            default: m.AudioElement,
-          })),
-        barFallback('py-2', 'h-12 rounded-sm bg-muted/40')
-      ),
-      type: AudioPlugin.key,
-    }),
-    FilePlugin,
-    nodeView({
-      component: lazyEl(
-        () =>
-          import('@/registry/components/editor/media-file').then((m) => ({
-            default: m.FileElement,
-          })),
-        barFallback('py-1', 'h-10 rounded-sm bg-muted/40')
-      ),
-      type: FilePlugin.key,
-    }),
-    MediaEmbedPlugin.configure({
-      inputRules: [MediaEmbedRules.autoEmbed({ variant: 'paste' })],
-    }),
-    nodeView({
-      component: lazyEl(
-        () =>
-          import('@/registry/components/editor/media-embed').then((m) => ({
-            default: m.MediaEmbedElement,
-          })),
-        barFallback('py-2', 'h-32 rounded-sm bg-muted/40')
-      ),
-      type: MediaEmbedPlugin.key,
-    }),
-  ];
+  const MediaKit = createLazyMediaKit(lazyLoader);
 
   const loadTableModule = createRetryableLoader(
     () => import('@/registry/components/editor/table')
@@ -366,16 +284,7 @@ export function createLazyStandardKits<
   );
   const DetailsKit = [
     DetailsSummaryPlugin,
-    nodeView({
-      component: lazyEl(
-        () =>
-          loadDetailsModule().then((m) => ({
-            default: m.DetailsSummaryElement,
-          })),
-        boxFallback('font-medium')
-      ),
-      type: DetailsSummaryPlugin.key,
-    }),
+    detailsSummaryView,
     DetailsPlugin,
     nodeView({
       component: lazyEl(
@@ -407,15 +316,19 @@ export function createLazyStandardKits<
   const loadFloatingDiscussion = createRetryableLoader(
     () => import('@/registry/components/editor/floating-discussion')
   );
-  const LazyFloatingDiscussionRuntime = lazyLoader(() =>
-    loadFloatingDiscussion().then((m) => ({
-      default: m.FloatingDiscussionRuntime,
-    }))
+  const LazyFloatingDiscussionRuntime = lazyComponent(
+    async () => {
+      const mod = await loadFloatingDiscussion();
+      return { default: mod.FloatingDiscussionRuntime };
+    },
+    { lazy: lazyLoader }
   );
-  const LazyDiscussionBlockTrigger = lazyLoader(() =>
-    loadFloatingDiscussion().then((m) => ({
-      default: m.DiscussionBlockTrigger,
-    }))
+  const LazyDiscussionBlockTrigger = lazyComponent(
+    async () => {
+      const mod = await loadFloatingDiscussion();
+      return { default: mod.DiscussionBlockTrigger };
+    },
+    { lazy: lazyLoader }
   );
   const DiscussionActiveContext = createContext(false);
 
@@ -434,11 +347,7 @@ export function createLazyStandardKits<
           className={DISCUSSION_BLOCK_TRIGGER_SLOT_CLASS}
           contentEditable={false}
         >
-          {activated && (
-            <Suspense fallback={null}>
-              <LazyDiscussionBlockTrigger blockKey={blockKey} />
-            </Suspense>
-          )}
+          {activated && <LazyDiscussionBlockTrigger blockKey={blockKey} />}
         </div>
       </div>
     );
@@ -549,9 +458,7 @@ export function createLazyStandardKits<
 
     return (
       <PendingCommentFocusGuardProvider editableRef={editableRef}>
-        <Suspense fallback={null}>
-          <LazyFloatingDiscussionRuntime {...slotProps} />
-        </Suspense>
+        <LazyFloatingDiscussionRuntime {...slotProps} />
       </PendingCommentFocusGuardProvider>
     );
   }
@@ -565,60 +472,6 @@ export function createLazyStandardKits<
     slotView('wrapRoot', DiscussionRootGuard),
   ];
 
-  const loadEmojiNames = createRetryableLoader(() => import('node-emoji'));
-
-  function LazyMarkdownEmojiLoader({ children }: SlotProps) {
-    const editor = useEditor();
-
-    useEffect(() => {
-      let cancelled = false;
-      const load = () => {
-        loadEmojiNames()
-          .then(({ get: getEmoji }) => {
-            if (cancelled) return;
-            if (!hasPlugin(editor, MarkdownPlugin)) return;
-            if (
-              getPluginStore(editor, TypedMarkdownPlugin).get().syntax?.emoji
-            ) {
-              return;
-            }
-            getPluginStore(editor, TypedMarkdownPlugin).set((prev) => ({
-              ...prev,
-              syntax: { ...prev.syntax, emoji: getEmoji },
-            }));
-          })
-          .catch(() => {});
-      };
-      if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
-        const idleId = window.requestIdleCallback(load, { timeout: 2500 });
-
-        return () => {
-          cancelled = true;
-          window.cancelIdleCallback(idleId);
-        };
-      }
-
-      const timeoutId = setTimeout(load, 1500);
-
-      return () => {
-        cancelled = true;
-        clearTimeout(timeoutId);
-      };
-    }, [editor]);
-
-    return <>{children}</>;
-  }
-
-  const MarkdownKit = [
-    MarkdownPlugin.configure({ syntax: { cjk: true, gfm: true, math: true } }),
-    definePlugin({
-      key: options?.markdownEmojiPluginName ?? 'markdownEmojiLoader',
-      build() {
-        return [slotView('wrapRoot', LazyMarkdownEmojiLoader)];
-      },
-    }),
-  ];
-
   let loadedEmojiData: EmojiDataModule | null = null;
   const loadEmojiData = createRetryableLoader(() =>
     import('@/registry/lib/emoji-data').then((mod) => {
@@ -627,8 +480,9 @@ export function createLazyStandardKits<
     })
   );
 
-  const LazyEmojiComboboxResults = lazyLoader(() =>
-    loadEmojiData().then((emojiData) => {
+  const LazyEmojiComboboxResults = lazyComponent(
+    async () => {
+      const emojiData = await loadEmojiData();
       const EmojiComboboxResults = () => {
         const match = useInlineComboboxMatch();
         const query = useInlineComboboxQuery();
@@ -680,7 +534,24 @@ export function createLazyStandardKits<
       };
 
       return { default: EmojiComboboxResults };
-    })
+    },
+    {
+      lazy: lazyLoader,
+      fallback: () => (
+        <InlineComboboxContent aria-busy="true">
+          <InlineComboboxEmpty role="status">
+            Loading emoji…
+          </InlineComboboxEmpty>
+        </InlineComboboxContent>
+      ),
+      failed: () => (
+        <InlineComboboxContent>
+          <InlineComboboxEmpty role="status">
+            Emoji unavailable
+          </InlineComboboxEmpty>
+        </InlineComboboxContent>
+      ),
+    }
   );
 
   const lazyEmojiShortcodeRule: InputRule = {
@@ -714,19 +585,7 @@ export function createLazyStandardKits<
 
     if (!match) return null;
 
-    return (
-      <Suspense
-        fallback={
-          <InlineComboboxContent aria-busy="true">
-            <InlineComboboxEmpty role="status">
-              Loading emoji…
-            </InlineComboboxEmpty>
-          </InlineComboboxContent>
-        }
-      >
-        <LazyEmojiComboboxResults />
-      </Suspense>
-    );
+    return <LazyEmojiComboboxResults />;
   }
 
   function EmojiComboboxGuard({ mounted }: SlotProps) {
@@ -777,8 +636,9 @@ export function createLazyStandardKits<
   }
 
   const AiBlockPlugin = BaseAiBlockPlugin;
-  const LazyAiBlockElement = lazyLoader(() =>
-    import('@/registry/components/editor/ai-block').then((m) => {
+  const LazyAiBlockElement = lazyComponent(
+    async () => {
+      const m = await import('@/registry/components/editor/ai-block');
       const AiBlockWithProvider = ({
         config,
         ...props
@@ -791,23 +651,21 @@ export function createLazyStandardKits<
       );
 
       return { default: AiBlockWithProvider };
-    })
+    },
+    {
+      lazy: lazyLoader,
+      fallback: ({ config: _config, ...props }) => (
+        <EditorElement {...props} className="my-2 rounded-md border p-3">
+          {props.children}
+        </EditorElement>
+      ),
+    }
   );
 
   function AiBlockElementShell(props: EditorElementProps) {
     const config = useContext(AiBlockRefreshConfigContext);
 
-    return (
-      <Suspense
-        fallback={
-          <EditorElement {...props} className="my-2 rounded-md border p-3">
-            {props.children}
-          </EditorElement>
-        }
-      >
-        <LazyAiBlockElement {...props} config={config} />
-      </Suspense>
-    );
+    return <LazyAiBlockElement {...props} config={config} />;
   }
 
   const AiBlockKit = [

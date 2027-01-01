@@ -8,13 +8,14 @@
  *      (`@ui-sdk/*`, `@base-ui/*`, `radix-ui`) only through `registry/bases/*`.
  *   4. Zero `MutationObserver` in the overlay, combobox, find and table modules, and zero
  *      `platejs/authored` in them and the command surfaces.
- *   5. Real esbuild (`splitting: false`, browser ESM, min+gzip, external React) caps and
- *      forbidden-module closures for `editor-basic` and `editor-markdown`.
+ *   5. Browser ESM size and dependency budgets for Basic, Markdown and AI.
+ *      Count each synchronously imported JS file once, gzipped separately.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { gzipSync } from 'node:zlib';
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
 
 import { resolveEsbuildStrict } from './vnext-esbuild.mjs';
 
@@ -69,6 +70,7 @@ const COMMAND_MODULES = [
   'block-menu.tsx',
   'floating-toolbar-buttons.tsx',
   'slash-commands.tsx',
+  'slash-kit.tsx',
   'slash.tsx',
 ];
 
@@ -88,7 +90,7 @@ const SOURCE_BANS = [
     file: `${EDITOR_DIR}/${name}`,
     label: `${name} must read review state from lib/editor-facets.ts, not platejs/authored`,
   })),
-  ...['slash-commands.tsx', 'slash.tsx'].map((name) => ({
+  ...['slash-commands.tsx', 'slash-kit.tsx', 'slash.tsx'].map((name) => ({
     banned:
       /from\s+['"](?:platejs\/(?:labs\/board|field|table|ai(?:\/react)?)|\.\/ai-block-plugin)['"]/,
     file: `${EDITOR_DIR}/${name}`,
@@ -207,8 +209,52 @@ function createWwwAliasPlugin() {
   };
 }
 
-async function measureBundle({ entry, forbidden, maxGzipKiB, name }) {
+const gzipFile = promisify(gzip);
+const INITIAL_BANS = [
+  {
+    label: 'optional renderer or emoji dictionary',
+    pattern:
+      /node_modules\/(?:highlight\.js|lowlight|katex|node-emoji|emojilib|react-tweet)\//,
+  },
+  {
+    label: 'media renderer or upload client',
+    pattern:
+      /node_modules\/files-sdk\/|\/editor\/media-(?:audio|embed|file|image|video)\.tsx$/,
+  },
+  {
+    label: 'AI runtime',
+    pattern:
+      /node_modules\/(?:ai|@ai-sdk|zod)\/|\/editor\/(?:ai-menu(?:-[^/]+)?|ai-lazy-runtime|use-chat)\.tsx?$/,
+  },
+];
+
+function initialFiles(outputs, entry) {
+  const root = Object.keys(outputs).find(
+    (path) => outputs[path].entryPoint === entry
+  );
+  if (!root) throw new Error(`Missing entry output for ${entry}`);
+
+  const files = new Set([root]);
+  for (const path of files) {
+    for (const dependency of outputs[path].imports) {
+      if (!dependency.external && dependency.kind !== 'dynamic-import') {
+        files.add(dependency.path);
+      }
+    }
+  }
+  return files;
+}
+
+async function measureBundle({
+  entry,
+  forbidden = [],
+  maxGzipKiB,
+  targetGzipKiB,
+  name,
+  splitting = true,
+}) {
   const result = await esbuild.build({
+    absWorkingDir: REPO_ROOT,
     bundle: true,
     entryPoints: [resolve(REPO_ROOT, entry)],
     external: EXTERNAL_BROWSER_PKGS,
@@ -217,15 +263,32 @@ async function measureBundle({ entry, forbidden, maxGzipKiB, name }) {
     minify: true,
     platform: 'browser',
     plugins: [createPlatejsSourcePlugin(), createWwwAliasPlugin()],
-    splitting: false,
+    outdir: 'out',
+    splitting,
     target: 'es2022',
     write: false,
   });
-  const jsOut =
-    result.outputFiles.find((f) => f.path.endsWith('.js')) ??
-    result.outputFiles[0];
-  const gzipKiB = gzipSync(jsOut.contents, { level: 9 }).byteLength / 1024;
-  const inputs = Object.keys(result.metafile.inputs);
+  const { outputs } = result.metafile;
+  const files = initialFiles(outputs, entry);
+  const bytes = new Map(
+    result.outputFiles.map((file) => [
+      relative(REPO_ROOT, file.path),
+      file.contents,
+    ])
+  );
+  const sizes = await Promise.all(
+    [...files].map(async (path) => {
+      const compressed = await gzipFile(bytes.get(path), { level: 9 });
+      return compressed.byteLength;
+    })
+  );
+  const gzipKiB = sizes.reduce((total, size) => total + size, 0) / 1024;
+  const retained = new Set();
+  for (const path of files) {
+    for (const [file, input] of Object.entries(outputs[path].inputs)) {
+      if (input.bytesInOutput > 0) retained.add(file);
+    }
+  }
   const violations = [];
 
   if (gzipKiB > maxGzipKiB) {
@@ -233,15 +296,19 @@ async function measureBundle({ entry, forbidden, maxGzipKiB, name }) {
       `${name}: gzip ${gzipKiB.toFixed(1)} KiB exceeds cap ${maxGzipKiB} KiB`
     );
   }
-  for (const rule of forbidden) {
-    const matched = inputs.filter((file) => rule.pattern.test(file));
-    if (matched.length > 0) {
-      violations.push(
-        `${name}: forbidden ${rule.label} retained (${matched.slice(0, 3).join(', ')})`
-      );
+  function checkImports(rules, inputs) {
+    for (const rule of rules) {
+      const matched = inputs.filter((file) => rule.pattern.test(file));
+      if (matched.length > 0) {
+        violations.push(
+          `${name}: forbidden ${rule.label} retained (${matched.slice(0, 3).join(', ')})`
+        );
+      }
     }
   }
-  return { gzipKiB, name, violations };
+  checkImports(forbidden, Object.keys(result.metafile.inputs));
+  if (splitting) checkImports(INITIAL_BANS, [...retained]);
+  return { gzipKiB, name, targetGzipKiB, violations };
 }
 
 const startedAt = performance.now();
@@ -288,10 +355,17 @@ for (const dir of SHARED_REGISTRY_DIRS) {
   }
 }
 
+const basicEntry =
+  'apps/www/src/registry/blocks/editor-basic/components/editor/rich-text-editor.tsx';
+const markdownEntry =
+  'apps/www/src/registry/blocks/editor-markdown/components/editor/markdown-editor.tsx';
+const aiEntry =
+  'apps/www/src/registry/blocks/editor-ai/components/editor/rich-text-editor.tsx';
+// Enforce the measured regression ceilings and show the remaining gap to each size target.
 const bundleResults = await Promise.all([
   measureBundle({
-    entry:
-      'apps/www/src/registry/blocks/editor-basic/components/editor/rich-text-editor.tsx',
+    entry: basicEntry,
+    splitting: false,
     forbidden: [
       {
         label: 'platejs/authored',
@@ -319,12 +393,19 @@ const bundleResults = await Promise.all([
         pattern: /node_modules\/(?:@ui-sdk|@base-ui)\//,
       },
     ],
-    maxGzipKiB: 220,
-    name: 'editor-basic',
+    maxGzipKiB: 216,
+    targetGzipKiB: 195,
+    name: 'editor-basic full',
   }),
   measureBundle({
-    entry:
-      'apps/www/src/registry/blocks/editor-markdown/components/editor/markdown-editor.tsx',
+    entry: basicEntry,
+    maxGzipKiB: 216,
+    targetGzipKiB: 195,
+    name: 'editor-basic initial',
+  }),
+  measureBundle({
+    entry: markdownEntry,
+    splitting: false,
     forbidden: [
       {
         label: 'platejs/authored',
@@ -349,14 +430,29 @@ const bundleResults = await Promise.all([
       },
     ],
     maxGzipKiB: 556,
-    name: 'editor-markdown',
+    name: 'editor-markdown full',
+  }),
+  measureBundle({
+    entry: markdownEntry,
+    maxGzipKiB: 392,
+    targetGzipKiB: 240,
+    name: 'editor-markdown initial',
+  }),
+  measureBundle({
+    entry: aiEntry,
+    maxGzipKiB: 859,
+    targetGzipKiB: 340,
+    name: 'editor-ai initial',
   }),
 ]);
 
 for (const b of bundleResults) {
   failures.push(...b.violations);
+  const gap = b.targetGzipKiB ? b.gzipKiB - b.targetGzipKiB : 0;
+  const target =
+    gap > 0 ? ` (${gap.toFixed(2)} over ${b.targetGzipKiB} KiB target)` : '';
   console.log(
-    `${b.violations.length === 0 ? 'PASS' : 'FAIL'}  ${b.name.padEnd(18)} ${b.gzipKiB.toFixed(2).padStart(7)} KiB gzip`
+    `${b.violations.length === 0 ? 'PASS' : 'FAIL'}  ${b.name.padEnd(24)} ${b.gzipKiB.toFixed(2).padStart(7)} KiB gzip${target}`
   );
 }
 
@@ -369,6 +465,6 @@ if (failures.length > 0) {
   process.exitCode = 1;
 } else {
   console.log(
-    `\n[sota-surface-preflight] PASSED (all checks green, ${elapsedMs}ms)`
+    `\n[sota-surface-preflight] PASSED (regression checks, ${elapsedMs}ms)`
   );
 }

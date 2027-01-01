@@ -2,13 +2,19 @@ import type { Registry } from 'shadcn/schema';
 
 import { registrySurfaces } from './registry-surfaces';
 
+const component = 'registry:component';
+
 export const editorComponents: Registry['items'] = [
   {
-    dependencies: [],
+    description:
+      'Load an optional editor component and retry on the next mount.',
+    files: [{ path: 'components/editor/lazy-component.tsx', type: component }],
+    name: 'lazy-component',
+    type: component,
+  },
+  {
     description: 'Live editor frame, scroll container, and content components.',
-    files: [
-      { path: 'components/editor/editor.tsx', type: 'registry:component' },
-    ],
+    files: [{ path: 'components/editor/editor.tsx', type: component }],
     meta: {
       docs: [
         {
@@ -25,73 +31,52 @@ export const editorComponents: Registry['items'] = [
     },
     name: 'editor',
     title: 'Editor',
-    type: 'registry:component',
+    type: component,
   },
   {
-    dependencies: [],
     description: 'Lightweight host action-guard context for editor actions.',
     files: [
-      {
-        path: 'components/editor/editor-action-guard.tsx',
-        type: 'registry:component',
-      },
+      { path: 'components/editor/editor-action-guard.tsx', type: component },
     ],
     name: 'editor-action-guard',
-    type: 'registry:component',
+    type: component,
   },
   {
-    dependencies: [],
     description: 'Server-safe static editor component.',
-    files: [
-      {
-        path: 'components/editor/editor-shell.tsx',
-        type: 'registry:component',
-      },
-    ],
+    files: [{ path: 'components/editor/editor-shell.tsx', type: component }],
     name: 'editor-static',
     title: 'Static Editor',
-    type: 'registry:component',
+    type: component,
   },
   {
     description:
       'Document comparison: DocumentDiff renders inline suggestion marks with change navigation, Diff lists filterable change groups, and inlineDiffClassName styles the marks.',
-    files: [{ path: 'components/editor/diff.tsx', type: 'registry:component' }],
+    files: [{ path: 'components/editor/diff.tsx', type: component }],
     meta: {
       examples: ['version-history-demo'],
     },
     name: 'diff',
     title: 'Diff',
-    type: 'registry:component',
+    type: component,
   },
   {
     description:
       'Three-way merge workspace: MergeView previews merged output, lists conflicts with keep-current, take-incoming, keep-both, and custom controls, and commits directly without suggestions.',
-    files: [
-      { path: 'components/editor/merge-view.tsx', type: 'registry:component' },
-    ],
+    files: [{ path: 'components/editor/merge-view.tsx', type: component }],
     meta: {
       examples: ['merge-demo'],
     },
     name: 'merge-view',
     title: 'Merge View',
-    type: 'registry:component',
+    type: component,
   },
   {
     description: 'A menu for AI-powered content generation and insertion.',
     files: [
-      { path: 'components/editor/ai-menu.tsx', type: 'registry:component' },
-      {
-        path: 'components/editor/ai-menu-host.tsx',
-        type: 'registry:component',
-      },
-      {
-        path: 'components/editor/ai-menu-items.tsx',
-        type: 'registry:component',
-      },
-      {
-        path: 'components/editor/ai-menu-preview.tsx',
-        type: 'registry:component',
-      },
+      { path: 'components/editor/ai-menu.tsx', type: component },
+      { path: 'components/editor/ai-menu-host.tsx', type: component },
+      { path: 'components/editor/ai-menu-items.tsx', type: component },
+      { path: 'components/editor/ai-menu-preview.tsx', type: component },
     ],
     meta: {
       docs: [{ route: '/docs/ai', title: 'AI' }],
@@ -99,15 +84,12 @@ export const editorComponents: Registry['items'] = [
     },
     name: 'ai-menu',
     title: 'AI Menu',
-    type: 'registry:component',
+    type: component,
   },
   {
     description: 'A toolbar button for accessing AI features.',
     files: [
-      {
-        path: 'components/editor/ai-toolbar-button.tsx',
-        type: 'registry:component',
-      },
+      { path: 'components/editor/ai-toolbar-button.tsx', type: component },
     ],
     meta: {
       docs: [{ route: '/docs/ai', title: 'AI' }],
