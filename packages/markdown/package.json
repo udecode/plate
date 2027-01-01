@@ -1,6 +1,6 @@
 {
   "name": "@platejs/markdown",
-  "version": "53.5.10",
+  "version": "53.6.10",
   "description": "Markdown serializer plugin for Plate",
   "keywords": [
     "markdown",

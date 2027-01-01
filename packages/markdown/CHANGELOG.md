@@ -1,5 +1,11 @@
 # @platejs/markdown
 
+## 53.6.10
+
+### Patch Changes
+
+- [#5652](https://github.com/udecode/plate/pull/5652) by [@zbeyens](https://github.com/zbeyens) – Keep `stripMarkdown`, `stripMarkdownBlocks`, `stripMarkdownInline`, and `deserializeInlineMd` linear-time on long malformed link and whitespace inputs.
+
 ## 53.5.10
 
 ### Patch Changes
