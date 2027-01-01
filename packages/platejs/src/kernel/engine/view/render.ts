@@ -311,10 +311,10 @@ export class Renderer {
         !leaf.pad &&
         leaves.length === now.length &&
         this.host.contains(leaf.node) &&
-        (!this.#broken.size || this.hurt === leaf.node) &&
+        (!this.#broken.size ||
+          (this.hurt === leaf.node && this.textOf(leaf.node) === text)) &&
         typeof text === 'string' &&
         /[^\n]$/.test(text) &&
-        this.textOf(leaf.node) === text &&
         isSame() &&
         leaf.spec === hooks.spec(next)
       ) {
