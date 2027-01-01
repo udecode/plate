@@ -10,6 +10,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 export const pidAlive = (pid) => {
@@ -407,4 +408,45 @@ export const withDirLock = (
     }
     sleepSync(25);
   }
+};
+
+export const withDirLockAsync = async (
+  lockDir,
+  fn,
+  { pollMs = 25, staleMs = null, timeoutMs = 120_000 } = {}
+) => {
+  const waitMs = Math.max(1, pollMs);
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const attempt = tryAcquireLockDir(lockDir, { staleMs });
+    if (attempt.acquired) {
+      try {
+        return await fn();
+      } finally {
+        releaseLockDir(lockDir, attempt.token);
+      }
+    }
+    if (Date.now() >= deadline) {
+      throw new Error(
+        `timed out waiting for lock ${lockDir}${attempt.holder ? ` (held by pid ${attempt.holder})` : ''}`
+      );
+    }
+    await new Promise((resolve) => {
+      setTimeout(resolve, waitMs);
+    });
+  }
+};
+
+export const osClipboardLockDir = ({
+  env = process.env,
+  platform = process.platform,
+  uid = process.getuid?.(),
+} = {}) => {
+  const explicit = env.PLATE_CLIPBOARD_LOCK_DIR?.trim();
+  if (explicit) return explicit;
+  // On macOS, launchd omits TMPDIR (os.tmpdir() -> /tmp) while interactive
+  // shells set /var/folders/.../T, so anchor POSIX locks under /tmp directly.
+  const base = platform === 'win32' ? tmpdir() : '/tmp';
+  const suffix = Number.isInteger(uid) ? `-${uid}` : '';
+  return join(base, `plate-os-clipboard${suffix}.lock`);
 };
