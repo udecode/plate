@@ -6,7 +6,7 @@ import {
   piecesToSlice,
 } from './bridge';
 import type { Core } from './core';
-import { MAIN, type Piece, piecesSize, sliceTree } from './doc';
+import { MAIN, type Piece, piecesSize, sliceTree, treeAt } from './doc';
 import { applyEdits } from './edit';
 import type { Folded } from './fold';
 import { inlineGaps } from './inline-gaps';
@@ -67,17 +67,12 @@ export function changeFor(
   const steps: Step[] = [];
   const inverse: Step[] = [];
   const effects: Array<{ key: string; value: Json }> = [];
-  const roots = new Set([
-    ...Object.keys(before.doc.roots),
-    ...Object.keys(core.doc.roots),
-  ]);
-  for (const name of roots) {
-    let previous = Object.hasOwn(before.doc.roots, name)
-      ? before.doc.roots[name]
-      : undefined;
-    const current = Object.hasOwn(core.doc.roots, name)
-      ? core.doc.roots[name]
-      : undefined;
+  for (const name of Object.keys({
+    ...before.doc.roots,
+    ...core.doc.roots,
+  })) {
+    let previous = treeAt(before.doc, name);
+    const current = treeAt(core.doc, name);
     if (previous === current) continue;
     if (name !== MAIN && (!previous || !current)) {
       steps.push({
@@ -144,10 +139,10 @@ export function changeFor(
     }
   }
   if (before.doc.records !== core.doc.records) {
-    for (const key of new Set([
-      ...Object.keys(before.doc.records),
-      ...Object.keys(core.doc.records),
-    ])) {
+    for (const key of Object.keys({
+      ...before.doc.records,
+      ...core.doc.records,
+    })) {
       const old = before.doc.records[key];
       const next = core.doc.records[key];
       if (old === next) continue;

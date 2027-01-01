@@ -15,19 +15,9 @@ import {
   COMMENT_MARK,
   COMMENT_MESSAGES_COLLECTION,
   COMMENT_THREADS_COLLECTION,
-  addCommentOnEditor,
   getCommentsEditorRuntime,
-  removeCommentOnEditor,
-  resolveCommentOnEditor,
 } from './runtime';
 import type { CommentsPluginOptions, CommentsPluginViewState } from './types';
-
-export {
-  addCommentOnEditor,
-  getCommentsEditorRuntime,
-  removeCommentOnEditor,
-  resolveCommentOnEditor,
-};
 
 /** Headless comments plugin providing anchored inline comment threads, records, and decorations. */
 export const CommentsPlugin =
@@ -74,7 +64,7 @@ export const CommentsPlugin =
       }),
       provide(decorationFacet, {
         pluginKey: COMMENT_MARK,
-        ranges: (editor) => getCommentsEditorRuntime(editor).ranges(),
+        ranges: (editor) => getCommentsEditorRuntime(editor).ranges.layer(),
         // None of these has a key: the thread under one is the annotation there, and a draft is none yet.
         selections: (state) =>
           getCommentsEditorRuntime(editorOf(state)).looks(),

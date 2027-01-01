@@ -77,7 +77,7 @@ export class Shelf {
   /** Pages of a store that no checkpoint uses. */
   readonly strays: number[] = [];
   #next = 1;
-  #tops: readonly number[] = [];
+  tops: readonly number[] = [];
   #added: Part[] = [];
   #records = Dictionary.empty<unknown>();
   readonly #holds: boolean;
@@ -215,22 +215,9 @@ export class Shelf {
   replace(ids: readonly number[]): readonly number[] {
     for (const id of ids) must(this.pages.get(id)).refs += 1;
     const dropped: number[] = [];
-    for (const id of this.#tops) this.#release(id, dropped);
-    this.#tops = ids;
+    for (const id of this.tops) this.#release(id, dropped);
+    this.tops = ids;
     return dropped;
-  }
-  /** The pages of the last checkpoint. The next one can be half written already. */
-  *held(
-    ids: readonly number[] = this.#tops,
-    done = new Set<number>()
-  ): Iterable<Part> {
-    for (const id of ids) {
-      if (done.has(id)) continue;
-      done.add(id);
-      const { bytes, kids } = must(this.pages.get(id));
-      if (bytes) yield [id, bytes];
-      yield* this.held(kids, done);
-    }
   }
   #release(id: number, dropped: number[]) {
     const page = must(this.pages.get(id));
@@ -410,3 +397,17 @@ function readSpan(input: In, names: Names): Span {
 }
 const ownPiece = (piece: NonNullable<Span['hidden']>[number]) =>
   'open' in piece || 'close' in piece ? deepFreeze(piece) : adopt(piece);
+
+export function* heldPages(
+  shelf: Shelf,
+  ids: readonly number[] = shelf.tops,
+  done = new Set<number>()
+): Iterable<Part> {
+  for (const id of ids) {
+    if (done.has(id)) continue;
+    done.add(id);
+    const { bytes, kids } = must(shelf.pages.get(id));
+    if (bytes) yield [id, bytes];
+    yield* heldPages(shelf, kids, done);
+  }
+}

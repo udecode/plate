@@ -1,4 +1,8 @@
-import { KernelRefusalError, copyJson } from '../engine/model/canonical';
+import {
+  KernelRefusalError,
+  copyJson,
+  refuse,
+} from '../engine/model/canonical';
 import { type Arrival, arrivalOf, commitOf } from '../engine/model/change';
 import { type Core, coreOf } from '../engine/model/core';
 import { isTextPiece, same } from '../engine/model/doc';
@@ -187,16 +191,10 @@ export class Replica {
     this.#coalesce = coalesce;
     const rec = promote(session);
     if (rec.seen !== undefined) {
-      throw new KernelRefusalError(
-        'already-connected',
-        'This session is in a room'
-      );
+      refuse('already-connected', 'This session is in a room');
     }
     if (rec.core.order && rec.writer !== writer) {
-      throw new KernelRefusalError(
-        'writer-mismatch',
-        'The session has edits by another writer'
-      );
+      refuse('writer-mismatch', 'The session has edits by another writer');
     }
     [this.#rec, this.#writer] = [rec, writer];
     this.#options = { store, onLost, holds: false };
@@ -368,10 +366,7 @@ export class Replica {
     }
     const { journal, line } = read;
     if (journal.owner !== writer) {
-      throw new KernelRefusalError(
-        'writer-mismatch',
-        'The store belongs to another writer'
-      );
+      refuse('writer-mismatch', 'The store belongs to another writer');
     }
     const { names } = journal;
     // What this session did before it opened the store is given up. Stored edits have those numbers.

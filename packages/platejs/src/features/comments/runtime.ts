@@ -4,11 +4,9 @@ import {
   type Editor,
   ends,
   getPluginStore,
-  type HighlightLook,
   historyOf,
   type NodeKey,
   type Point,
-  type RangeLayer,
   type Receipt,
   recordDelete,
   recordGet,
@@ -96,66 +94,70 @@ export {
 
 export interface CommentsEditorRuntime {
   readonly activeIds: () => readonly string[];
-  readonly anchors: () => CommentAnchors;
-  readonly applyRemote: (input: CommentRemoteUpdate) => boolean;
   readonly attachment: (id: string) => CommentAttachment | null;
   readonly begin: (opts?: Span | Readonly<{ range?: Span }>) => boolean;
-  readonly cancel: () => void;
-  readonly create: (
-    body: CommentBodyValue | string,
-    opts?: CommentCreateOptions
-  ) => Promise<CommentMutationResult<string>>;
-  readonly createThread: (
-    input: CreateCommentThreadInput
-  ) => Promise<CommentMutationResult<string>>;
-  readonly discardOrphan: (id: string) => string;
-  readonly edit: (
+  readonly change: (
+    operation: CommentOperation,
     threadId: string,
-    messageId: string,
-    body: CommentBodyValue | string,
-    opts?: CommentMutationOptions
+    opts: CommentMutationOptions | undefined,
+    edit: (thread: CommentThread) =>
+      | CommentInvalidReason
+      | Readonly<{
+          actorId?: string;
+          deletedMessageId?: string;
+          thread: CommentThread | null;
+          touched?: number;
+        }>
+      | null
   ) => Promise<CommentMutationResult>;
+  readonly editor: Editor;
+  readonly getAnchor: (id: string) => CommentAnchor | undefined;
   readonly getSnapshot: () => CommentsSnapshot;
   readonly getThread: (id: string) => CommentThread | undefined;
   readonly getThreads: () => readonly CommentThread[];
   readonly hoveredIds: () => readonly string[];
-  readonly idsAt: (
-    location: Point | Span | Selection | NodeKey | string | null
-  ) => readonly string[];
-  readonly onCommit: (receipt: Receipt) => void;
-  /** What a view paints over the colors of `ranges`: the threads under the pointer, and the draft. */
+  readonly isCrdt: boolean;
+  readonly localAnchors: Map<string, CommentAnchor>;
   readonly looks: () => readonly SelectionLook[];
+  readonly nextId: (prefix: string) => string;
+  readonly notify: (ids: readonly string[], scope?: NotifyScope) => void;
+  readonly onCommit: (receipt: Receipt) => void;
+  readonly pend: (
+    next: PendingComment | null,
+    anchor: CommentAnchor | null
+  ) => void;
+  readonly pending: () => PendingComment | null;
   readonly pendingRange: () => Span | null;
-  /** The text of all threads that show, for a view. */
-  readonly ranges: () => RangeLayer<HighlightLook>;
-  readonly removeMessage: (
-    threadId: string,
-    messageId: string,
-    opts?: CommentMutationOptions
-  ) => Promise<CommentMutationResult>;
-  readonly removeThread: (
-    threadId: string,
-    opts?: CommentMutationOptions
-  ) => Promise<CommentMutationResult>;
+  readonly ranges: ReturnType<typeof createCommentRanges>;
+  readonly readAll: <T>(
+    local: ReadonlyMap<string, T>,
+    collection: string,
+    read: (id: string) => T | undefined
+  ) => ReadonlyMap<string, T>;
   readonly reopen: (
     threadId: string,
     opts?: CommentMutationOptions
-  ) => Promise<CommentMutationResult>;
-  readonly reply: (
-    threadId: string,
-    body: CommentBodyValue | string,
-    opts?: CommentMutationOptions & { data?: CommentData }
   ) => Promise<CommentMutationResult>;
   readonly resolve: (
     threadId: string,
     opts?: CommentMutationOptions
   ) => Promise<CommentMutationResult>;
-  readonly setActive: (ids: readonly string[] | string | null) => void;
-  readonly setData: (
+  readonly runMutation: <T>(
+    operation: CommentOperation,
     threadId: string,
-    data: CommentData | null | undefined,
-    opts?: CommentMutationOptions & Readonly<{ messageId?: string }>
-  ) => Promise<CommentMutationResult>;
+    previous: CommentThread | null,
+    proposed: CommentThread | null,
+    value: T,
+    opts: Readonly<{
+      actorId?: string;
+      anchor?: CommentAnchor;
+      deletedMessageId?: string;
+      history?: CommentHistoryMode;
+      signal?: AbortSignal;
+      touchedMessage?: CommentMessage;
+    }>
+  ) => Promise<CommentMutationResult<T>>;
+  readonly setActive: (ids: readonly string[] | string | null) => void;
   readonly setHovered: (ids: readonly string[]) => void;
   readonly subscribeActive: (listener: () => void) => () => void;
   readonly subscribeAnchors: (listener: () => void) => () => void;
@@ -168,6 +170,15 @@ export interface CommentsEditorRuntime {
   readonly subscribeThreads: (
     listener: (change: CommentsChange) => void
   ) => () => void;
+  readonly tombstones: Map<string, number>;
+  readonly writeThreadAndAnchor: (
+    thread: CommentThread | null,
+    threadId: string,
+    anchor: CommentAnchor | undefined,
+    spans: readonly Span[],
+    historyMode: CommentHistoryMode,
+    hint: CrdtWriteHint
+  ) => void;
 }
 
 /** Adds a listener to those of one kind. */
@@ -210,6 +221,11 @@ export const runtimeKeyOf = (editor: Editor): object => {
     return editor;
   }
 };
+
+const invalid = <T = undefined>(
+  reason: CommentInvalidReason
+): Promise<CommentMutationResult<T>> =>
+  Promise.resolve({ status: 'invalid', reason });
 
 function createCommentsEditorRuntime(editor: Editor): CommentsEditorRuntime {
   const cfg = readPluginConfig(editor);
@@ -502,11 +518,6 @@ function createCommentsEditorRuntime(editor: Editor): CommentsEditorRuntime {
     };
   };
 
-  const invalid = <T = undefined>(
-    reason: CommentInvalidReason
-  ): Promise<CommentMutationResult<T>> =>
-    Promise.resolve({ status: 'invalid', reason });
-
   /** Changes a thread. `edit` says what is wrong instead, or returns null when there is nothing to do. */
   const change = async (
     operation: CommentOperation,
@@ -538,120 +549,19 @@ function createCommentsEditorRuntime(editor: Editor): CommentsEditorRuntime {
       }),
     });
   };
-  /** A later version of a thread is here already. */
-  const isStale = (id: string, version: number) =>
-    version <= Math.max(getThread(id)?.version ?? -1, tombstones.get(id) ?? -1);
-
-  /** Creates a thread. `from` names the text of a draft, which can have moved apart since. */
-  const createThread = async (
-    input: CreateCommentThreadInput,
-    from?: Anchor
-  ): Promise<CommentMutationResult<string>> => {
-    if (input.id !== undefined) {
-      if (!isCommentId(input.id)) return invalid('invalid-id');
-      if (getThread(input.id)) return invalid('duplicate-id');
-    }
-    if (input.data !== undefined && !isCommentData(input.data)) {
-      return invalid('invalid-data');
-    }
-    const normalizedBody = normalizeCommentBody(input.body);
-    if (!hasCommentBodyText(normalizedBody)) return invalid('empty-body');
-
-    const { target } = input;
-    const range = resolveCreateTargetRange(editor, target);
-    if (typeof range === 'string') return invalid(range);
-
-    const anchor = range ? encodeCommentAnchor(editor, range) : undefined;
-    if (range && !anchor) return invalid('anchor-unavailable');
-
-    const actorId = isCommentId(input.userId)
-      ? input.userId
-      : readActorId(editor);
-    const now = new Date().toISOString();
-    const id = input.id ?? nextId('comment');
-    const message: CommentMessage = {
-      id: nextId('msg'),
-      userId: actorId,
-      createdAt: now,
-      body: normalizedBody,
-    };
-    const excerpt = input.excerpt ?? (range ? textInSpan(editor, range) : '');
-    const thread: CommentThread = snapshotThread({
-      id,
-      userId: actorId,
-      createdAt: now,
-      excerpt,
-      target:
-        target.type === 'change' ? changeTarget(target) : { type: 'range' },
-      resolution: null,
-      messages: [message],
-      ...(input.data ? { data: input.data } : {}),
-    });
-
-    if (range && !ranges.hold(id, from ?? range)) {
-      return invalid('invalid-range');
-    }
-    try {
-      return await runMutation('createThread', id, null, thread, id, {
-        actorId,
-        anchor: anchor ?? undefined,
-        history: input.history,
-        signal: input.signal,
-      });
-    } finally {
-      if (!getThread(id)) ranges.drop(id);
-    }
-  };
+  const reopen = (threadId: string, opts?: CommentMutationOptions) =>
+    change('reopen', threadId, opts, (thread) =>
+      thread.resolution === null
+        ? 'not-resolved'
+        : { thread: { ...thread, resolution: null, resolved: false } }
+    );
+  const resolve = (threadId: string, opts?: CommentMutationOptions) =>
+    change('resolve', threadId, opts, (thread) => ({
+      thread: asResolved(editor, thread),
+    }));
 
   const runtime: CommentsEditorRuntime = {
     activeIds: active.get,
-    anchors: () =>
-      Object.fromEntries(
-        readAll(localAnchors, COMMENT_ANCHORS_COLLECTION, getAnchor)
-      ),
-
-    applyRemote: (input) => {
-      const ids: string[] = [];
-      const isNews = (id: string, version: number | undefined) =>
-        version === undefined ||
-        (isValidCommentVersion(version) && !isStale(id, version));
-      for (const { anchor, thread } of input.upserts ?? []) {
-        if (!isValidCommentThread(thread)) continue;
-        const { id, version } = thread;
-        if (!isNews(id, version)) continue;
-        writeThreadAndAnchor(
-          snapshotThread(thread),
-          id,
-          anchor && isValidCommentAnchor(anchor)
-            ? snapshotComment(anchor)
-            : undefined,
-          [],
-          'skip',
-          { operation: 'remoteUpsert' }
-        );
-        ids.push(id);
-      }
-      for (const { id, version } of input.deletes ?? []) {
-        if (!isNews(id, version)) continue;
-        if (version !== undefined) tombstones.set(id, version);
-        const existing = getThread(id);
-        if (!existing) continue;
-        writeThreadAndAnchor(null, id, undefined, [], 'skip', {
-          operation: 'removeThread',
-        });
-        ids.push(id);
-      }
-      if (ids.length) {
-        notify(ids, {
-          threads: true,
-          anchors: true,
-          attachments: true,
-          snapshot: true,
-        });
-      }
-      return ids.length > 0;
-    },
-
     attachment,
 
     begin: (opts) => {
@@ -674,73 +584,35 @@ function createCommentsEditorRuntime(editor: Editor): CommentsEditorRuntime {
       return true;
     },
 
-    cancel: () => {
-      if (!pendingComment) return;
-      pend(null, null);
-      notify([], { snapshot: true, attachments: true });
-    },
-
-    create: async (body, opts) => {
-      const range = pendingRange();
-      if (!pendingComment || !range) return invalid('no-pending-comment');
-      const { excerpt, id: pendingId } = pendingComment;
-      const result = await createThread(
-        {
-          body,
-          excerpt,
-          history: opts?.history,
-          signal: opts?.signal,
-          target: { type: 'range', range },
-        },
-        ranges.anchorOf(pendingId)
-      );
-      if (result.status === 'applied' && pendingComment?.id === pendingId) {
-        pend(null, null);
-        active.set([result.value]);
-        notify([result.value], { snapshot: true });
-      }
-      return result;
-    },
-
-    createThread,
-
-    discardOrphan: (id) => {
-      if (isCrdt) {
-        editor.update(
-          (tx) => {
-            recordDelete(tx, COMMENT_ANCHORS_COLLECTION, id);
-          },
-          { save: false, tags: ['comments'] }
-        );
-      } else {
-        localAnchors.delete(id);
-        ranges.reread(id);
-      }
-      notify([id], { anchors: true, attachments: true, snapshot: true });
-      return id;
-    },
-
-    edit: (threadId, messageId, body, opts) =>
-      change('edit', threadId, opts, (thread) => {
-        const touched = thread.messages.findIndex((m) => m.id === messageId);
-        if (touched === -1) return 'message-not-found';
-        const next = normalizeCommentBody(body);
-        if (!hasCommentBodyText(next)) return 'empty-body';
-        const editedAt = new Date().toISOString();
-        const messages = thread.messages.with(touched, {
-          ...thread.messages[touched],
-          body: next,
-          editedAt,
-        });
-        return { thread: { ...thread, messages }, touched };
-      }),
-
+    change,
+    editor,
+    getAnchor,
     getSnapshot: computeSnapshot,
     getThread,
     getThreads: () => [...getThreads().values()],
-
     hoveredIds: hovered.get,
-    idsAt: (location) => commentIdsAtLocation(editor, location),
+    isCrdt,
+    localAnchors,
+
+    looks: () => {
+      const shown = hovered
+        .get()
+        .filter((id) => getThread(id)?.target.type === 'range')
+        .flatMap(ranges.spansOf);
+      const draft = pendingComment ? ranges.spansOf(pendingComment.id) : [];
+      const look = (
+        channel: SelectionLook['channel'],
+        spans: readonly Span[]
+      ): SelectionLook[] =>
+        spans.map((range) => ({ channel, print: false, range }));
+      return [
+        ...look('comment-hover', shown),
+        ...look('comment-active', draft),
+      ];
+    },
+
+    nextId,
+    notify,
 
     onCommit: (receipt) => {
       const threads = changedRecords(receipt, COMMENT_THREADS_COLLECTION);
@@ -774,9 +646,7 @@ function createCommentsEditorRuntime(editor: Editor): CommentsEditorRuntime {
           }
           const existing = getThread(id);
           if (existing && afterVal === (existing.resolution === null)) {
-            void (afterVal ? runtime.resolve : runtime.reopen)(id, {
-              history: 'skip',
-            });
+            void (afterVal ? resolve : reopen)(id, { history: 'skip' });
           }
         }
       }
@@ -806,92 +676,18 @@ function createCommentsEditorRuntime(editor: Editor): CommentsEditorRuntime {
       });
     },
 
-    looks: () => {
-      const shown = hovered
-        .get()
-        .filter((id) => getThread(id)?.target.type === 'range')
-        .flatMap(ranges.spansOf);
-      const draft = pendingComment ? ranges.spansOf(pendingComment.id) : [];
-      const look = (
-        channel: SelectionLook['channel'],
-        spans: readonly Span[]
-      ): SelectionLook[] =>
-        spans.map((range) => ({ channel, print: false, range }));
-      return [
-        ...look('comment-hover', shown),
-        ...look('comment-active', draft),
-      ];
-    },
+    pend,
+    pending: () => pendingComment,
     pendingRange,
-    ranges: ranges.layer,
-
-    removeMessage: (threadId, messageId, opts) =>
-      change('removeMessage', threadId, opts, (thread) => {
-        const messages = thread.messages.filter((m) => m.id !== messageId);
-        if (messages.length === thread.messages.length) {
-          return 'message-not-found';
-        }
-        return {
-          deletedMessageId: messageId,
-          thread: messages.length ? { ...thread, messages } : null,
-        };
-      }),
-
-    removeThread: (threadId, opts) =>
-      change('removeThread', threadId, opts, () => ({ thread: null })),
-
-    reopen: (threadId, opts) =>
-      change('reopen', threadId, opts, (thread) =>
-        thread.resolution === null
-          ? 'not-resolved'
-          : { thread: { ...thread, resolution: null, resolved: false } }
-      ),
-
-    reply: (threadId, body, opts) =>
-      change('reply', threadId, opts, (thread) => {
-        if (thread.resolution !== null) return 'thread-resolved';
-        const { data, userId } = opts ?? {};
-        if (data !== undefined && !isCommentData(data)) return 'invalid-data';
-        const normalizedBody = normalizeCommentBody(body);
-        if (!hasCommentBodyText(normalizedBody)) return 'empty-body';
-        const actorId = userId || readActorId(editor);
-        const message: CommentMessage = {
-          id: nextId('msg'),
-          userId: actorId,
-          createdAt: nextMonotonicCreatedAt(thread.messages),
-          body: normalizedBody,
-          ...(data ? { data } : {}),
-        };
-        const messages = [...thread.messages, message];
-        return { actorId, thread: { ...thread, messages }, touched: -1 };
-      }),
-
-    resolve: (threadId, opts) =>
-      change('resolve', threadId, opts, (thread) => ({
-        thread: asResolved(editor, thread),
-      })),
+    ranges,
+    readAll,
+    reopen,
+    resolve,
+    runMutation,
 
     setActive: (ids) => {
       active.set(normalizeIdList(ids));
     },
-
-    setData: (threadId, data, opts) =>
-      change('setData', threadId, opts, (thread) => {
-        if (data != null && !isCommentData(data)) return 'invalid-data';
-        // A record without data has no such field.
-        const own = { data: data ?? undefined };
-        if (!opts?.messageId) return { thread: { ...thread, ...own } };
-        const touched = thread.messages.findIndex(
-          (m) => m.id === opts.messageId
-        );
-        if (touched === -1) return 'message-not-found';
-        const messages = thread.messages.with(touched, {
-          ...thread.messages[touched],
-          ...own,
-        });
-        const next = { ...thread, messages };
-        return sameJsonValue(thread, next) ? null : { thread: next, touched };
-      }),
 
     setHovered: (ids) => {
       hovered.set(normalizeIdList(ids));
@@ -911,10 +707,299 @@ function createCommentsEditorRuntime(editor: Editor): CommentsEditorRuntime {
         if (!set.size) singleThreadListeners.delete(id);
       };
     },
+    tombstones,
+    writeThreadAndAnchor,
   };
 
   return runtime;
 }
+
+export const anchorsOnEditor = (editor: Editor): CommentAnchors => {
+  const rt = getCommentsEditorRuntime(editor);
+  return Object.fromEntries(
+    rt.readAll(rt.localAnchors, COMMENT_ANCHORS_COLLECTION, rt.getAnchor)
+  );
+};
+
+export const applyRemoteOnEditor = (
+  editor: Editor,
+  input: CommentRemoteUpdate
+): boolean => {
+  const rt = getCommentsEditorRuntime(editor);
+  const ids: string[] = [];
+  const isStale = (id: string, version: number) =>
+    version <=
+    Math.max(rt.getThread(id)?.version ?? -1, rt.tombstones.get(id) ?? -1);
+  const isNews = (id: string, version: number | undefined) =>
+    version === undefined ||
+    (isValidCommentVersion(version) && !isStale(id, version));
+  for (const { anchor, thread } of input.upserts ?? []) {
+    if (!isValidCommentThread(thread)) continue;
+    const { id, version } = thread;
+    if (!isNews(id, version)) continue;
+    rt.writeThreadAndAnchor(
+      snapshotThread(thread),
+      id,
+      anchor && isValidCommentAnchor(anchor)
+        ? snapshotComment(anchor)
+        : undefined,
+      [],
+      'skip',
+      { operation: 'remoteUpsert' }
+    );
+    ids.push(id);
+  }
+  for (const { id, version } of input.deletes ?? []) {
+    if (!isNews(id, version)) continue;
+    if (version !== undefined) rt.tombstones.set(id, version);
+    if (!rt.getThread(id)) continue;
+    rt.writeThreadAndAnchor(null, id, undefined, [], 'skip', {
+      operation: 'removeThread',
+    });
+    ids.push(id);
+  }
+  if (ids.length) {
+    rt.notify(ids, {
+      threads: true,
+      anchors: true,
+      attachments: true,
+      snapshot: true,
+    });
+  }
+  return ids.length > 0;
+};
+
+export const cancelOnEditor = (editor: Editor): void => {
+  const rt = getCommentsEditorRuntime(editor);
+  if (!rt.pending()) return;
+  rt.pend(null, null);
+  rt.notify([], { snapshot: true, attachments: true });
+};
+
+/** Creates a thread. `from` names the text of a draft, which can have moved apart since. */
+export const createThreadOnEditor = async (
+  editor: Editor,
+  input: CreateCommentThreadInput,
+  from?: Anchor
+): Promise<CommentMutationResult<string>> => {
+  const rt = getCommentsEditorRuntime(editor);
+  if (input.id !== undefined) {
+    if (!isCommentId(input.id)) return invalid('invalid-id');
+    if (rt.getThread(input.id)) return invalid('duplicate-id');
+  }
+  if (input.data !== undefined && !isCommentData(input.data)) {
+    return invalid('invalid-data');
+  }
+  const normalizedBody = normalizeCommentBody(input.body);
+  if (!hasCommentBodyText(normalizedBody)) return invalid('empty-body');
+
+  const { target } = input;
+  const range = resolveCreateTargetRange(editor, target);
+  if (typeof range === 'string') return invalid(range);
+
+  const anchor = range ? encodeCommentAnchor(editor, range) : undefined;
+  if (range && !anchor) return invalid('anchor-unavailable');
+
+  const actorId = isCommentId(input.userId)
+    ? input.userId
+    : readActorId(editor);
+  const now = new Date().toISOString();
+  const id = input.id ?? rt.nextId('comment');
+  const message: CommentMessage = {
+    id: rt.nextId('msg'),
+    userId: actorId,
+    createdAt: now,
+    body: normalizedBody,
+  };
+  const excerpt = input.excerpt ?? (range ? textInSpan(editor, range) : '');
+  const thread: CommentThread = snapshotThread({
+    id,
+    userId: actorId,
+    createdAt: now,
+    excerpt,
+    target: target.type === 'change' ? changeTarget(target) : { type: 'range' },
+    resolution: null,
+    messages: [message],
+    ...(input.data ? { data: input.data } : {}),
+  });
+
+  if (range && !rt.ranges.hold(id, from ?? range)) {
+    return invalid('invalid-range');
+  }
+  try {
+    return await rt.runMutation('createThread', id, null, thread, id, {
+      actorId,
+      anchor: anchor ?? undefined,
+      history: input.history,
+      signal: input.signal,
+    });
+  } finally {
+    if (!rt.getThread(id)) rt.ranges.drop(id);
+  }
+};
+
+export const createOnEditor = async (
+  editor: Editor,
+  body: CommentBodyValue | string,
+  opts?: CommentCreateOptions
+): Promise<CommentMutationResult<string>> => {
+  const rt = getCommentsEditorRuntime(editor);
+  const pendingComment = rt.pending();
+  const range = rt.pendingRange();
+  if (!pendingComment || !range) return invalid('no-pending-comment');
+  const { excerpt, id: pendingId } = pendingComment;
+  const result = await createThreadOnEditor(
+    editor,
+    {
+      body,
+      excerpt,
+      history: opts?.history,
+      signal: opts?.signal,
+      target: { type: 'range', range },
+    },
+    rt.ranges.anchorOf(pendingId)
+  );
+  if (result.status === 'applied' && rt.pending()?.id === pendingId) {
+    rt.pend(null, null);
+    rt.setActive([result.value]);
+    rt.notify([result.value], { snapshot: true });
+  }
+  return result;
+};
+
+export const discardOrphanOnEditor = (editor: Editor, id: string): string => {
+  const rt = getCommentsEditorRuntime(editor);
+  if (rt.isCrdt) {
+    editor.update(
+      (tx) => {
+        recordDelete(tx, COMMENT_ANCHORS_COLLECTION, id);
+      },
+      { save: false, tags: ['comments'] }
+    );
+  } else {
+    rt.localAnchors.delete(id);
+    rt.ranges.reread(id);
+  }
+  rt.notify([id], { anchors: true, attachments: true, snapshot: true });
+  return id;
+};
+
+export const editOnEditor = (
+  editor: Editor,
+  threadId: string,
+  messageId: string,
+  body: CommentBodyValue | string,
+  opts?: CommentMutationOptions
+): Promise<CommentMutationResult> =>
+  getCommentsEditorRuntime(editor).change('edit', threadId, opts, (thread) => {
+    const touched = thread.messages.findIndex((m) => m.id === messageId);
+    if (touched === -1) return 'message-not-found';
+    const next = normalizeCommentBody(body);
+    if (!hasCommentBodyText(next)) return 'empty-body';
+    const editedAt = new Date().toISOString();
+    const messages = thread.messages.with(touched, {
+      ...thread.messages[touched],
+      body: next,
+      editedAt,
+    });
+    return { thread: { ...thread, messages }, touched };
+  });
+
+export const idsAtOnEditor = (
+  editor: Editor,
+  location: Point | Span | Selection | NodeKey | string | null
+): readonly string[] => {
+  getCommentsEditorRuntime(editor);
+  return commentIdsAtLocation(editor, location);
+};
+
+export const removeMessageOnEditor = (
+  editor: Editor,
+  threadId: string,
+  messageId: string,
+  opts?: CommentMutationOptions
+): Promise<CommentMutationResult> =>
+  getCommentsEditorRuntime(editor).change(
+    'removeMessage',
+    threadId,
+    opts,
+    (thread) => {
+      const messages = thread.messages.filter((m) => m.id !== messageId);
+      if (messages.length === thread.messages.length) {
+        return 'message-not-found';
+      }
+      return {
+        deletedMessageId: messageId,
+        thread: messages.length ? { ...thread, messages } : null,
+      };
+    }
+  );
+
+export const removeThreadOnEditor = (
+  editor: Editor,
+  threadId: string,
+  opts?: CommentMutationOptions
+): Promise<CommentMutationResult> =>
+  getCommentsEditorRuntime(editor).change(
+    'removeThread',
+    threadId,
+    opts,
+    () => ({
+      thread: null,
+    })
+  );
+
+export const replyOnEditor = (
+  editor: Editor,
+  threadId: string,
+  body: CommentBodyValue | string,
+  opts?: CommentMutationOptions & { data?: CommentData }
+): Promise<CommentMutationResult> => {
+  const rt = getCommentsEditorRuntime(editor);
+  return rt.change('reply', threadId, opts, (thread) => {
+    if (thread.resolution !== null) return 'thread-resolved';
+    const { data, userId } = opts ?? {};
+    if (data !== undefined && !isCommentData(data)) return 'invalid-data';
+    const normalizedBody = normalizeCommentBody(body);
+    if (!hasCommentBodyText(normalizedBody)) return 'empty-body';
+    const actorId = userId || readActorId(editor);
+    const message: CommentMessage = {
+      id: rt.nextId('msg'),
+      userId: actorId,
+      createdAt: nextMonotonicCreatedAt(thread.messages),
+      body: normalizedBody,
+      ...(data ? { data } : {}),
+    };
+    const messages = [...thread.messages, message];
+    return { actorId, thread: { ...thread, messages }, touched: -1 };
+  });
+};
+
+export const setDataOnEditor = (
+  editor: Editor,
+  threadId: string,
+  data: CommentData | null | undefined,
+  opts?: CommentMutationOptions & Readonly<{ messageId?: string }>
+): Promise<CommentMutationResult> =>
+  getCommentsEditorRuntime(editor).change(
+    'setData',
+    threadId,
+    opts,
+    (thread) => {
+      if (data != null && !isCommentData(data)) return 'invalid-data';
+      // A record without data has no such field.
+      const own = { data: data ?? undefined };
+      if (!opts?.messageId) return { thread: { ...thread, ...own } };
+      const touched = thread.messages.findIndex((m) => m.id === opts.messageId);
+      if (touched === -1) return 'message-not-found';
+      const messages = thread.messages.with(touched, {
+        ...thread.messages[touched],
+        ...own,
+      });
+      const next = { ...thread, messages };
+      return sameJsonValue(thread, next) ? null : { thread: next, touched };
+    }
+  );
 
 export const getCommentsEditorRuntime = (
   editor: Editor

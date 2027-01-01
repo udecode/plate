@@ -1,10 +1,22 @@
 import type { Editor, NodeKey, Point, Selection, Span } from '../../core';
 import {
   addCommentOnEditor,
+  anchorsOnEditor,
+  applyRemoteOnEditor,
+  cancelOnEditor,
+  createOnEditor,
+  createThreadOnEditor,
+  discardOrphanOnEditor,
+  editOnEditor,
   getCommentsEditorRuntime,
+  idsAtOnEditor,
   removeCommentOnEditor,
+  removeMessageOnEditor,
+  removeThreadOnEditor,
+  replyOnEditor,
   resolveCommentOnEditor,
-} from './plugin';
+  setDataOnEditor,
+} from './runtime';
 import type {
   AttachmentChange,
   CommentAnchors,
@@ -27,13 +39,13 @@ export const commentsActiveIds = (editor: Editor): readonly string[] =>
 
 /** Returns the persisted anchor map for all comment threads on `editor`. */
 export const commentsAnchors = (editor: Editor): CommentAnchors =>
-  getCommentsEditorRuntime(editor).anchors();
+  anchorsOnEditor(editor);
 
 /** Applies an incoming remote comment upsert or deletion update to `editor`. */
 export const commentsApplyRemote = (
   editor: Editor,
   input: CommentRemoteUpdate
-): boolean => getCommentsEditorRuntime(editor).applyRemote(input);
+): boolean => applyRemoteOnEditor(editor, input);
 
 /** Reads the live document attachment status and range for comment thread `id`. */
 export const commentsAttachment = (
@@ -49,7 +61,7 @@ export const commentsBegin = (
 
 /** Cancels any active pending comment draft on `editor`. */
 export const commentsCancel = (editor: Editor): void => {
-  getCommentsEditorRuntime(editor).cancel();
+  cancelOnEditor(editor);
 };
 
 /** Commits the active pending comment draft on `editor` with `body`. */
@@ -57,19 +69,18 @@ export const commentsCreate = (
   editor: Editor,
   body: CommentBodyValue | string,
   opts?: CommentCreateOptions
-): Promise<CommentMutationResult<string>> =>
-  getCommentsEditorRuntime(editor).create(body, opts);
+): Promise<CommentMutationResult<string>> => createOnEditor(editor, body, opts);
 
 /** Creates a new comment thread directly from `input` on `editor`. */
 export const commentsCreateThread = (
   editor: Editor,
   input: CreateCommentThreadInput
 ): Promise<CommentMutationResult<string>> =>
-  getCommentsEditorRuntime(editor).createThread(input);
+  createThreadOnEditor(editor, input);
 
 /** Discards an orphaned comment anchor for thread `id` on `editor`. */
 export const commentsDiscardOrphan = (editor: Editor, id: string): string =>
-  getCommentsEditorRuntime(editor).discardOrphan(id);
+  discardOrphanOnEditor(editor, id);
 
 /** Edits the body of `messageId` in `threadId` on `editor`. */
 export const commentsEdit = (
@@ -79,7 +90,7 @@ export const commentsEdit = (
   body: CommentBodyValue | string,
   opts?: CommentMutationOptions
 ): Promise<CommentMutationResult> =>
-  getCommentsEditorRuntime(editor).edit(threadId, messageId, body, opts);
+  editOnEditor(editor, threadId, messageId, body, opts);
 
 /** Returns a snapshot of visible comment thread IDs, pending draft, and load issues on `editor`. */
 export const commentsGetSnapshot = (editor: Editor): CommentsSnapshot =>
@@ -103,7 +114,7 @@ export const commentsHoveredIds = (editor: Editor): readonly string[] =>
 export const commentsIdsAt = (
   editor: Editor,
   location: Point | Span | Selection | NodeKey | string | null
-): readonly string[] => getCommentsEditorRuntime(editor).idsAt(location);
+): readonly string[] => idsAtOnEditor(editor, location);
 
 /** Returns the document range of the active pending comment draft, or `null` if none. */
 export const commentsPendingRange = (editor: Editor): Span | null =>
@@ -116,7 +127,7 @@ export const commentsRemoveMessage = (
   messageId: string,
   opts?: CommentMutationOptions
 ): Promise<CommentMutationResult> =>
-  getCommentsEditorRuntime(editor).removeMessage(threadId, messageId, opts);
+  removeMessageOnEditor(editor, threadId, messageId, opts);
 
 /** Deletes `threadId` and clears its comment marks and anchors on `editor`. */
 export const commentsRemoveThread = (
@@ -124,7 +135,7 @@ export const commentsRemoveThread = (
   threadId: string,
   opts?: CommentMutationOptions
 ): Promise<CommentMutationResult> =>
-  getCommentsEditorRuntime(editor).removeThread(threadId, opts);
+  removeThreadOnEditor(editor, threadId, opts);
 
 /** Reopens a resolved comment thread on `editor`. */
 export const commentsReopen = (
@@ -141,7 +152,7 @@ export const commentsReply = (
   body: CommentBodyValue | string,
   opts?: CommentMutationOptions & { data?: CommentData }
 ): Promise<CommentMutationResult> =>
-  getCommentsEditorRuntime(editor).reply(threadId, body, opts);
+  replyOnEditor(editor, threadId, body, opts);
 
 /** Marks `threadId` as resolved on `editor`. */
 export const commentsResolve = (
@@ -177,7 +188,7 @@ export const commentsSetData = (
   data: CommentData | null | undefined,
   opts?: CommentMutationOptions & Readonly<{ messageId?: string }>
 ): Promise<CommentMutationResult> =>
-  getCommentsEditorRuntime(editor).setData(threadId, data, opts);
+  setDataOnEditor(editor, threadId, data, opts);
 
 /** Subscribes to active comment ID changes on `editor`. */
 export const commentsSubscribeActive = (

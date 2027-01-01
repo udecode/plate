@@ -1,4 +1,5 @@
 import type { Editor } from '../core/editor';
+import { recall } from '../core/recall';
 import { createSignal, type Signal } from '../core/signal';
 import { getPluginStore, type StateStore } from '../core/stores';
 import type { Json } from '../core/types';
@@ -82,14 +83,11 @@ export interface News {
 const news =
   /*#__PURE__*/
   new WeakMap<StateStore<SyncState>, News>();
-export function newsOf(editor: Editor): News {
-  const store = storeOf(editor);
-  const known = news.get(store);
-  if (known) return known;
-  const made: News = { presence: createSignal(), text: createSignal() };
-  news.set(store, made);
-  return made;
-}
+export const newsOf = (editor: Editor): News =>
+  recall(news, storeOf(editor), () => ({
+    presence: createSignal(),
+    text: createSignal(),
+  }));
 
 /** The connection of one document. It outlives a change of the plugins. */
 export interface Link {

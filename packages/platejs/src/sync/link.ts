@@ -1,5 +1,6 @@
 import type { Editor } from '../core/editor';
 import { historyOf, hostOf, sessionOf } from '../core/reader';
+import { recall } from '../core/recall';
 import type { OpenStore } from './browser-store';
 import { type Client, openClient } from './client';
 import {
@@ -42,15 +43,9 @@ export {
 const PRESENCE = 50;
 /** Milliseconds after an edit in which the undo history goes into the store. */
 const HISTORY = 1000;
-
-/** Runs a function again only when it gets something else. */
-function forLast<I, O>(run: (input: I) => O): (input: I) => O {
-  let last: { readonly input: I; readonly output: O } | null = null;
-  return (input) => {
-    if (last?.input !== input) last = { input, output: run(input) };
-    return last.output;
-  };
-}
+const keptList =
+  /*#__PURE__*/
+  new WeakMap<Client['kept'], readonly SyncKept[]>();
 /** Sends what the tabs that were closed offline could not send any more, until `ending` says that this one closes too. */
 async function sendLeft(
   editor: Editor,
@@ -162,9 +157,10 @@ export function openLink(editor: Editor, options: SyncOptions): Link {
     heard.presence.tell();
   };
 
-  const listKept = forLast((kept: Client['kept']): readonly SyncKept[] =>
-    kept.map(({ id, code, text }) => ({ id, code, text }))
-  );
+  const listKept = (kept: Client['kept']) =>
+    recall(keptList, kept, () =>
+      kept.map(({ id, code, text }) => ({ id, code, text }))
+    );
   const show = () => {
     if (!client || isClosed) return;
     const { connection, error, access, decide, pending, kept, writer } = client;
@@ -260,31 +256,26 @@ export function openLink(editor: Editor, options: SyncOptions): Link {
     if (label && (userOf(label.owner) !== user || label.room !== room)) {
       throw new Error('The store has the document of another user or room');
     }
-    const own = label?.owner;
-    const connect = (writer: string) =>
-      openClient(session, {
-        room: room as string,
-        writer,
-        store: store ?? undefined,
-        image,
-        transport: (...to) => transportOf(link)(...to),
-        retry: options.retry,
-        onChange: show,
-        onText(message) {
-          link.options.onText?.(message);
-          heard.text.tell(message);
-        },
-        onRestart: (error) =>
-          link.options.onIssue?.({ kind: 'restart', error }),
-        onRollback: (rollback) =>
-          link.options.onIssue?.({ kind: 'rollback', ...rollback }),
-        onLost: (error) => link.options.onIssue?.({ kind: 'storage', error }),
-      });
-    const made = connect(
-      session.state.version > 0
-        ? userId
-        : own || (userId === user ? writerOf(user) : userId)
-    );
+    const made = openClient(session, {
+      room: room as string,
+      writer:
+        session.state.version > 0
+          ? userId
+          : label?.owner || (userId === user ? writerOf(user) : userId),
+      store: store ?? undefined,
+      image,
+      transport: (...to) => transportOf(link)(...to),
+      retry: options.retry,
+      onChange: show,
+      onText(message) {
+        link.options.onText?.(message);
+        heard.text.tell(message);
+      },
+      onRestart: (error) => link.options.onIssue?.({ kind: 'restart', error }),
+      onRollback: (rollback) =>
+        link.options.onIssue?.({ kind: 'rollback', ...rollback }),
+      onLost: (error) => link.options.onIssue?.({ kind: 'storage', error }),
+    });
     client = made;
     if (image?.history) {
       try {

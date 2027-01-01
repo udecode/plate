@@ -5,8 +5,9 @@ import {
   Replica,
   type Rollback,
 } from '../kernel/log';
+import { PRESENCE } from '../kernel/log/frames';
 import type { SyncAccess } from './access';
-import { bytesOf, frames as F, type Image, relabel, type Store } from './log';
+import { bytesOf, type Image, relabel, type Store } from './log';
 import { isFinal, readText, type Transport } from './transport';
 
 /**
@@ -105,7 +106,7 @@ export function openClient(
     options.onChange?.();
   };
   const sendPresence = () =>
-    channel?.send(bytesOf((out) => out.u(F.PRESENCE).s(presence)));
+    channel?.send(bytesOf((out) => out.u(PRESENCE).s(presence)));
   function stop(reason: string) {
     connection = 'stopped';
     failure = reason;

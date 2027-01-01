@@ -14,9 +14,17 @@ import type { Change, Doc, DocumentJSON, Program } from '../model/types';
 import { BadBytesError, TruncatedError, bytesOf, In } from './bytes';
 import { readOp } from './codec';
 import * as F from './frames';
-import { Cuts, type Identity, Journal, type JournalOptions } from './journal';
+import {
+  Cuts,
+  type Identity,
+  Journal,
+  type JournalOptions,
+  nameJournal,
+  openJournal,
+  writeJournalParts,
+} from './journal';
 import type { Image, Store, StoreError } from './store';
-import { Timeline } from './timeline';
+import { checkTimeline, forkTimeline, Timeline } from './timeline';
 
 export interface AuthorityOptions {
   readonly room: string;
@@ -132,7 +140,7 @@ export class Authority {
       epoch,
       seed: this.#sum,
     };
-    this.#journal = Journal.of(identity, this.#line.start, options);
+    this.#journal = openJournal(identity, this.#line.start, options);
     for (const name of Object.keys(seed.roots)) this.#nameRoot(name);
   }
   get order(): number {
@@ -183,13 +191,13 @@ export class Authority {
   #nameRoot(name: string): Uint8Array[] {
     return name === 'main'
       ? []
-      : [this.#journal.name(name), this.#journal.name(`@${name}`)].filter(
-          (record) => record !== null
-        );
+      : [name, `@${name}`]
+          .map((n) => nameJournal(this.#journal, n))
+          .filter((record) => record !== null);
   }
   /** Gives a writer a number that stands for its name in every message. */
   name(name: string): Held {
-    const record = this.#journal.name(name);
+    const record = nameJournal(this.#journal, name);
     return new Held(record ? [record] : []);
   }
   /**
@@ -239,7 +247,7 @@ export class Authority {
       const { op, order, sum, horizon } = event;
       if (op) this.#line.apply(op);
       else this.#cuts.mark(whole, this.#line.settle(horizon));
-      this.#sum = this.#line.check();
+      this.#sum = checkTimeline(this.#line);
       if (order !== this.order || sum !== this.#sum) {
         throw new StoredLogError(`Event ${order} of the stored log differs`);
       }
@@ -336,7 +344,7 @@ export class Authority {
     const names = op.acts.flatMap((act) =>
       act.do === 'root' && act.children ? this.#nameRoot(act.root) : []
     );
-    this.#sum = this.#line.check();
+    this.#sum = checkTimeline(this.#line);
     const frame = F.opFrame(
       this.order,
       this.#sum,
@@ -363,7 +371,7 @@ export class Authority {
    */
   checkpoint(): Held {
     // On a copy, so a checkpoint counts as a whole or not at all.
-    const line = this.#line.fork();
+    const line = forkTimeline(this.#line);
     const moved = line.settle(
       canSettle(line.core, line.trial) ? line.floor : line.horizon
     );
@@ -394,7 +402,7 @@ export class Authority {
     if (this.#held?.horizon !== journal.horizon) {
       this.#held = {
         horizon: journal.horizon,
-        bytes: bytesOf((out) => journal.writeParts(out.u(F.BASE))),
+        bytes: bytesOf((out) => writeJournalParts(journal, out.u(F.BASE))),
       };
     }
     return {

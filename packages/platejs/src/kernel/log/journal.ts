@@ -3,7 +3,7 @@ import { type Sum, sumBytes } from '../engine/model/sum';
 import { type In, type Out, bytesOf, In as Reader } from './bytes';
 import { Names } from './codec';
 import { nameFrame, readSum } from './frames';
-import { type Part, Shelf } from './pages';
+import { heldPages, type Part, Shelf } from './pages';
 import { type Batch, type Store, StoreError } from './store';
 import { type Start, Timeline } from './timeline';
 
@@ -60,7 +60,7 @@ export class Journal {
   next = 0;
   /** Why the store stopped. Nothing after that is on disk. */
   lost: StoreError | null = null;
-  readonly #shelf: Shelf;
+  readonly shelf: Shelf;
   readonly #store: Store | undefined;
   readonly #onLost: JournalOptions['onLost'];
   readonly #top: Uint8Array;
@@ -71,7 +71,7 @@ export class Journal {
   /** The start of a copy that is not in the store yet. It goes there with the first records of its own. */
   #opening: Batch | null = null;
   head: Uint8Array;
-  private constructor(
+  constructor(
     identity: Identity,
     owner: string,
     names: Names,
@@ -80,23 +80,9 @@ export class Journal {
     { store, onLost }: JournalOptions
   ) {
     [this.identity, this.owner, this.names] = [identity, owner, names];
-    [this.#shelf, this.#store, this.#onLost] = [shelf, store, onLost];
+    [this.shelf, this.#store, this.#onLost] = [shelf, store, onLost];
     [this.horizon, this.#top, this.#edge] = [from.order, from.top, from.edge];
     this.head = this.#encode(from.order, from.edge, from.top);
-  }
-  /** Starts the journal of a new document. */
-  static of(identity: Identity, start: Start, options: JournalOptions) {
-    const shelf = new Shelf(options.holds);
-    const names = new Names();
-    const pages = shelf.save(start.base, names);
-    let step = pages.next();
-    while (!step.done) step = pages.next();
-    const { bytes, ids } = step.value;
-    shelf.replace(ids);
-    const from = { order: start.base.order, top: bytes, edge: start };
-    const journal = new Journal(identity, '', names, shelf, from, options);
-    journal.#put({ isFresh: true, head: journal.head, added: shelf.take() });
-    return journal;
   }
   /** Reads the head and pages of a checkpoint, from a store or from the room. Null for a version this one cannot read. */
   static read(
@@ -156,7 +142,7 @@ export class Journal {
       out.raw(top);
     });
   }
-  #put(batch: Batch): void {
+  put(batch: Batch): void {
     const store = this.#store;
     const opening = this.#opening;
     if (!store || this.lost) return;
@@ -179,13 +165,13 @@ export class Journal {
   append(log: readonly Uint8Array[]): void {
     if (!log.length) return;
     this.next += log.length;
-    this.#put({ log });
+    this.put({ log });
   }
   /** Goes on from the records of a store. `whole` of them could be read, and those after that are taken out. */
   resume(log: readonly Uint8Array[], whole = log.length): void {
     this.next = whole;
     if (whole < log.length) {
-      this.#put({ trimmed: log.length, log: log.slice(0, whole) });
+      this.put({ trimmed: log.length, log: log.slice(0, whole) });
     }
   }
   /**
@@ -202,7 +188,7 @@ export class Journal {
       this.identity,
       writer,
       this.names,
-      this.#shelf,
+      this.shelf,
       from,
       { store: this.#store, onLost: this.#onLost, holds: false }
     );
@@ -213,7 +199,7 @@ export class Journal {
   /** Starts to make a checkpoint the stored one, unless another one is still on its way. */
   follow(start: Start, cut: number): void {
     if (this.#job || start.base.order <= this.horizon) return;
-    const pages = this.#shelf.save(start.base, this.names);
+    const pages = this.shelf.save(start.base, this.names);
     this.#job = { start, cut, pages, tops: null };
   }
   /** The place of the checkpoint that is on its way, or null. */
@@ -226,7 +212,7 @@ export class Journal {
    */
   step(pages: number, isFit = true): boolean {
     const job = this.#job;
-    const shelf = this.#shelf;
+    const { shelf } = this;
     if (!job) return false;
     for (let left = pages; !job.tops && left > 0; left -= 1) {
       const { done, value } = job.pages.next();
@@ -234,7 +220,7 @@ export class Journal {
     }
     const added = shelf.take();
     if (!job.tops || !isFit) {
-      if (added.length) this.#put({ added });
+      if (added.length) this.put({ added });
       return !job.tops;
     }
     const { start, cut, tops } = job;
@@ -242,23 +228,44 @@ export class Journal {
     this.horizon = start.base.order;
     this.head = this.#encode(this.horizon, start, tops.bytes);
     const dropped = [...shelf.strays.splice(0), ...shelf.replace(tops.ids)];
-    this.#put({ head: this.head, added, dropped, trimmed: cut - this.#first });
+    this.put({ head: this.head, added, dropped, trimmed: cut - this.#first });
     this.#first = cut;
     return false;
   }
-  /** Gives a name a number. Returns the record of it, or null when it had one. */
-  name(name: string): Uint8Array | null {
-    if (!this.names.add(name)) return null;
-    const record = nameFrame(name, this.names);
-    this.append([record]);
-    return record;
-  }
-  /** The stored checkpoint, for a new client. */
-  writeParts(out: Out): void {
-    const pages = [...this.#shelf.held()];
-    out.u(this.head.length).raw(this.head).u(pages.length);
-    for (const [id, bytes] of pages) out.u(id).u(bytes.length).raw(bytes);
-  }
+}
+export function openJournal(
+  identity: Identity,
+  start: Start,
+  options: JournalOptions
+): Journal {
+  const shelf = new Shelf(options.holds);
+  const names = new Names();
+  const pages = shelf.save(start.base, names);
+  let step = pages.next();
+  while (!step.done) step = pages.next();
+  const { bytes, ids } = step.value;
+  shelf.replace(ids);
+  const journal = new Journal(
+    identity,
+    '',
+    names,
+    shelf,
+    { order: start.base.order, top: bytes, edge: start },
+    options
+  );
+  journal.put({ isFresh: true, head: journal.head, added: shelf.take() });
+  return journal;
+}
+export function nameJournal(journal: Journal, name: string): Uint8Array | null {
+  if (!journal.names.add(name)) return null;
+  const record = nameFrame(name, journal.names);
+  journal.append([record]);
+  return record;
+}
+export function writeJournalParts(journal: Journal, out: Out): void {
+  const pages = [...heldPages(journal.shelf)];
+  out.u(journal.head.length).raw(journal.head).u(pages.length);
+  for (const [id, bytes] of pages) out.u(id).u(bytes.length).raw(bytes);
 }
 /** The head and pages of a checkpoint that `writeParts` wrote. */
 export function readParts(input: In): {
