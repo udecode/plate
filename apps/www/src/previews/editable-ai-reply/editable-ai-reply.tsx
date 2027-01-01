@@ -5,19 +5,23 @@ import {
   CheckIcon,
   CopyIcon,
   LockIcon,
+  PencilLineIcon,
   PlayIcon,
   Redo2Icon,
   RotateCcwIcon,
+  SquareIcon,
   Undo2Icon,
 } from 'lucide-react';
-import { rootsReplace } from 'platejs';
+import { type NodeJSON, valueOf } from 'platejs';
 import type { HistoryCoordinator } from 'platejs/history';
 import {
   EditorRoot,
   useEditor,
   useEditorSelector,
   useGlobalHistoryShortcuts,
+  usePluginStore,
 } from 'platejs/react';
+import { SyncPlugin } from 'platejs/sync';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -27,7 +31,6 @@ import {
   EditorContainer,
   EditorFrame,
 } from '@/registry/components/editor/editor';
-import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { CollaborationPlugin } from '@/registry/components/editor/remote-cursor-overlay';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
 
@@ -42,15 +45,16 @@ import {
   createEditableAiReplyRoom,
   createMarkdownParserEditor,
   type EditableAiReplyRoom,
-  EMPTY_STREAM_APPLY_STATE,
   exportLineupMarkdown,
   extractLineupSnapshot,
   INITIAL_PROMPT,
   type LineupReplySnapshot,
   parseInitialLineupDocument,
+  parseLineupHeading,
   type ReplyPhase,
   ReplySubmissionController,
   runMarkdownReplyStream,
+  settleStoppedStream,
   toggleLineupOptionById,
   type UiSubmitEvent,
 } from './editable-ai-reply-model';
@@ -63,6 +67,11 @@ const USERS = {
   maya: { id: 'maya', name: 'Collaborator' },
   you: { id: 'you', name: 'You' },
 } as const;
+
+const PANE_HEADER =
+  'flex h-8 shrink-0 items-center justify-between gap-2 border-b border-border/70 bg-muted/35 px-4 text-xs md:h-9 md:px-5';
+const PANE_FOOTER =
+  'flex min-h-14 shrink-0 items-center border-t border-border/70 bg-muted/20 px-3 py-2.5 md:px-5 [@media(min-height:820px)]:min-h-16 [@media(min-height:820px)]:py-3';
 
 const ICON_BTN =
   'inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40';
@@ -85,6 +94,8 @@ function areSnapshotsEqual(
     if (
       left.id !== right.id ||
       left.label !== right.label ||
+      left.stage !== right.stage ||
+      left.time !== right.time ||
       left.checked !== right.checked ||
       left.isCustom !== right.isCustom
     ) {
@@ -95,316 +106,377 @@ function areSnapshotsEqual(
   return true;
 }
 
-function PromptStrip() {
+function StreamingStatus() {
   return (
-    <div className="flex min-h-12 shrink-0 items-center justify-end border-b border-border/60 px-4 py-2 sm:px-5">
-      <div className="inline-flex max-w-full items-center rounded-2xl rounded-br-sm bg-muted px-3.5 py-1.5 text-xs font-medium text-foreground sm:text-[13px]">
-        <span className="truncate">{INITIAL_PROMPT}</span>
+    <span className="inline-flex items-center gap-1.5 font-mono text-xs text-[#C82B11] dark:text-[#FF7A63]">
+      <span className="size-1.5 rounded-full bg-current motion-safe:animate-pulse" />
+      Streaming…
+    </span>
+  );
+}
+
+function LeftMarkdownPane({
+  phase,
+  pulsedIds,
+  revision,
+}: Readonly<{
+  phase: ReplyPhase;
+  pulsedIds: ReadonlySet<string>;
+  revision: number;
+}>) {
+  const readOnly = phase !== 'interactive';
+  const ctxValue = React.useMemo(() => ({ pulsedIds }), [pulsedIds]);
+
+  return (
+    <section
+      aria-label="Editable Markdown projection"
+      className="flex min-w-0 flex-col border-border bg-background max-md:border-b md:min-h-0 md:border-e"
+      data-phase={phase}
+      data-slot="editable-reply-markdown-pane"
+    >
+      <header className={PANE_HEADER}>
+        <span className="truncate font-mono font-medium text-foreground">
+          lineup.md
+        </span>
+        {phase === 'submitted' ? (
+          <span
+            className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border bg-background px-2 py-0.5 font-mono text-xs font-medium text-foreground tabular-nums"
+            data-slot="markdown-locked-badge"
+          >
+            <LockIcon className="size-3" />
+            Locked · rev #{revision}
+          </span>
+        ) : phase === 'streaming' ? (
+          <StreamingStatus />
+        ) : (
+          <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
+            rev #{revision}
+          </span>
+        )}
+      </header>
+
+      <MarkdownProjectionContext value={ctxValue}>
+        <EditorFrame className="flex-1">
+          <EditorContainer>
+            <Editor
+              aria-label="lineup.md editable Markdown reply"
+              className={cn(
+                'min-h-full rounded-none outline-none [&_div[data-editor-node=element]]:m-0! [&_div[data-editor-node=element]]:p-0! [&_h2]:m-0! [&_h2]:p-0!',
+                readOnly && 'cursor-default'
+              )}
+              readOnly={readOnly}
+              spellCheck={false}
+              variant="none"
+            />
+          </EditorContainer>
+        </EditorFrame>
+      </MarkdownProjectionContext>
+
+      <p
+        className="bg-muted/20 px-4 py-2 text-xs leading-relaxed text-muted-foreground md:hidden"
+        data-slot={
+          phase === 'interactive' ? 'editable-reply-cue-mobile' : undefined
+        }
+      >
+        {phase === 'interactive' ? (
+          <>
+            Press{' '}
+            <kbd className="rounded border border-border bg-background px-1.5 py-0.5 font-mono text-xs text-foreground">
+              Enter
+            </kbd>{' '}
+            after any act to add one. Switches and poster sync live.
+          </>
+        ) : phase === 'streaming' ? (
+          'You can edit when the reply finishes.'
+        ) : (
+          'Read-only while the poster is locked.'
+        )}
+      </p>
+    </section>
+  );
+}
+
+function LineupSwitches({
+  isStreaming,
+  onToggleOption,
+  section,
+  snapshot,
+}: Readonly<{
+  isStreaming: boolean;
+  onToggleOption: (optionId: string) => void;
+  section: string;
+  snapshot: LineupReplySnapshot;
+}>) {
+  const rightEditor = useEditor();
+  const { hasEmptyDraftRow, options } = snapshot;
+
+  return (
+    <div
+      className="flex shrink-0 flex-col overflow-hidden rounded-lg border border-border bg-card"
+      data-slot="festival-pass-card"
+    >
+      <div className="flex h-8 items-center justify-between gap-3 border-b border-border/70 px-3.5 md:h-9 md:px-4 md:[@media(max-height:780px)]:h-8">
+        <h2
+          className="truncate text-sm font-semibold tracking-tight text-foreground"
+          data-slot="festival-pass-heading"
+        >
+          {section}
+        </h2>
+        {options.length > 0 && (
+          <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
+            {options.filter((option) => option.checked).length}/{options.length}{' '}
+            on
+          </span>
+        )}
+      </div>
+
+      <div
+        aria-label={section}
+        className="divide-y divide-border/60"
+        data-slot="festival-pass-options"
+        role="group"
+      >
+        {options.map((option) => {
+          const switchId = `reply-switch-${option.id}`;
+          const meta = [option.stage, option.time].filter(Boolean).join(' · ');
+
+          return (
+            <div
+              key={option.id}
+              className={cn(
+                'flex min-h-8 items-center pe-3.5 transition-colors duration-150 md:min-h-9 md:pe-4 md:[@media(max-height:780px)]:min-h-7',
+                !isStreaming && 'hover:bg-muted/50'
+              )}
+              data-custom={option.isCustom ? 'true' : undefined}
+              data-option-id={option.id}
+              data-slot="festival-pass-row"
+            >
+              <label
+                className={cn(
+                  'flex min-w-0 flex-1 items-center gap-2 self-stretch ps-3.5 pe-3 select-none md:ps-4',
+                  isStreaming ? 'cursor-default' : 'cursor-pointer'
+                )}
+                htmlFor={switchId}
+              >
+                <span
+                  className={cn(
+                    'truncate text-sm font-medium transition-colors',
+                    option.checked ? 'text-foreground' : 'text-muted-foreground'
+                  )}
+                >
+                  {option.label}
+                </span>
+                {option.isCustom && (
+                  <span
+                    className="shrink-0 rounded-full border border-[#C82B11]/30 bg-[#C82B11]/8 px-1.5 font-mono text-[11px] leading-[1.125rem] font-medium text-[#B0240D] dark:border-[#FF7A63]/35 dark:bg-[#FF7A63]/12 dark:text-[#FF9A87]"
+                    data-slot="custom-option-badge"
+                  >
+                    Added
+                  </span>
+                )}
+                {meta && (
+                  <span className="ms-auto shrink-0 text-xs text-muted-foreground tabular-nums">
+                    {meta}
+                  </span>
+                )}
+              </label>
+              <Switch
+                aria-label={option.label}
+                checked={option.checked}
+                className="focus-visible:ring-[#C82B11]/40 data-[state=checked]:bg-[#C82B11] dark:**:data-[slot=switch-thumb]:bg-white! dark:data-[state=checked]:bg-[#E8391D]"
+                data-option-label={option.label}
+                data-slot="festival-pass-switch"
+                disabled={isStreaming}
+                id={switchId}
+                onCheckedChange={(checked) => {
+                  toggleLineupOptionById(rightEditor, option.id, checked);
+                  onToggleOption(option.id);
+                }}
+              />
+            </div>
+          );
+        })}
+
+        {!isStreaming && (hasEmptyDraftRow || options.length === 0) && (
+          <p
+            className="flex min-h-11 items-center px-4 text-xs text-muted-foreground md:min-h-9"
+            data-slot="festival-pass-draft-row"
+          >
+            {hasEmptyDraftRow
+              ? 'Type an artist name in lineup.md'
+              : 'Add a line such as * [x] Artist to lineup.md'}
+          </p>
+        )}
       </div>
     </div>
   );
 }
 
-function LeftMarkdownPane({
-  originalOptionIds,
+function RightCollaboratorPane({
+  onToggleOption,
   phase,
-  pulsedIds,
-  revision,
+  submittedEvent,
 }: Readonly<{
-  originalOptionIds: ReadonlySet<string>;
+  onToggleOption: (optionId: string) => void;
   phase: ReplyPhase;
-  pulsedIds: ReadonlySet<string>;
-  revision: number;
+  submittedEvent: UiSubmitEvent | null;
 }>) {
-  const locked = phase !== 'interactive';
-  const ctxValue = React.useMemo(() => ({ pulsedIds }), [pulsedIds]);
-  const hasCustomOption = useEditorSelector(
-    (editor) =>
-      extractLineupSnapshot(editor, originalOptionIds).options.some(
-        (item) => item.isCustom
-      ),
-    { equalityFn: Object.is }
-  );
+  const connection = usePluginStore(SyncPlugin, 'connection');
+  const snapshot = useEditorSelector(extractLineupSnapshot, {
+    equalityFn: areSnapshotsEqual,
+  });
+
+  const isStreaming = phase === 'streaming';
+  const isLive = connection === 'live';
+  const { section, title } = parseLineupHeading(snapshot.heading);
+  const acts =
+    submittedEvent?.selectedItems ??
+    snapshot.options.filter((option) => option.checked);
 
   return (
     <section
-      aria-label="Editable Markdown projection"
-      className="flex min-h-[280px] min-w-0 flex-col bg-zinc-50/70 md:min-h-0 dark:bg-zinc-950/70"
+      aria-label="Collaborator live interactive UI"
+      className="flex min-w-0 flex-col bg-background md:min-h-0"
       data-phase={phase}
-      data-slot="editable-reply-markdown-pane"
+      data-slot="editable-reply-ui-pane"
     >
-      <header className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border/70 bg-muted/35 px-4 text-xs">
-        <div className="flex min-w-0 items-center gap-2">
-          <span
-            aria-hidden="true"
-            className="size-2 shrink-0 rounded-full bg-[#E8391D]"
-          />
-          <span className="truncate font-mono font-medium text-foreground">
-            lineup.md
+      <header className={PANE_HEADER}>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate font-medium text-foreground">
+            Collaborator
           </span>
+          <span className="shrink-0 text-muted-foreground">· Live UI</span>
         </div>
-        <div className="flex shrink-0 items-center gap-2 text-muted-foreground">
-          {phase === 'submitted' ? (
-            <span
-              className="inline-flex items-center gap-1 rounded-full border border-border bg-background px-2 py-0.5 font-mono text-xs font-medium text-foreground"
-              data-slot="markdown-locked-badge"
-            >
-              <LockIcon className="size-3" />
-              Locked · rev #{revision}
-            </span>
-          ) : phase === 'streaming' ? (
-            <span className="inline-flex items-center gap-1.5 font-mono text-xs text-[#E8391D] dark:text-[#FF5A3D]">
-              <span className="size-1.5 animate-pulse rounded-full bg-current" />
-              Streaming…
-            </span>
-          ) : (
-            <span className="font-mono text-xs text-muted-foreground tabular-nums">
-              rev #{revision}
-            </span>
-          )}
-        </div>
+        {isStreaming ? (
+          <StreamingStatus />
+        ) : (
+          <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-xs text-muted-foreground">
+            {!submittedEvent && (
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'size-1.5 rounded-full',
+                  isLive ? 'bg-emerald-500' : 'bg-muted-foreground/50'
+                )}
+              />
+            )}
+            {submittedEvent
+              ? 'Poster locked'
+              : isLive
+                ? 'Synced live'
+                : connection === 'stopped'
+                  ? 'Sync stopped'
+                  : 'Connecting…'}
+          </span>
+        )}
       </header>
 
-      <PromptStrip />
-
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-4 sm:px-6 sm:py-5 [@media(max-height:600px)]:py-3">
-        <div className="overflow-hidden rounded-xl border border-border/75 bg-background shadow-xs dark:bg-zinc-900/55">
-          <MarkdownProjectionContext value={ctxValue}>
-            <EditorFrame className="min-h-0 flex-1">
-              <EditorContainer>
-                <Editor
-                  aria-label="lineup.md editable Markdown reply"
-                  className={cn(
-                    'min-h-[144px] w-full outline-none [&_div[data-editor-node=element]]:m-0! [&_div[data-editor-node=element]]:p-0! [&_h2]:m-0! [&_h2]:p-0!',
-                    locked && 'cursor-default'
-                  )}
-                  readOnly={locked}
-                  spellCheck={false}
-                  variant="none"
-                />
-              </EditorContainer>
-            </EditorFrame>
-          </MarkdownProjectionContext>
-        </div>
-
-        {phase === 'interactive' && !hasCustomOption && (
-          <p
-            className="mt-3 shrink-0 px-1 text-xs leading-relaxed text-muted-foreground"
-            data-slot="editable-reply-cue"
-          >
-            Press{' '}
-            <kbd className="rounded border border-border bg-background px-1.5 py-0.5 font-mono text-xs text-foreground">
-              Enter
-            </kbd>{' '}
-            after Echo to add an option, then toggle it on the right.
-          </p>
+      <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-3 md:px-5 md:py-3 [@media(min-height:820px)]:gap-3 [@media(min-height:820px)]:py-4">
+        {!submittedEvent && (
+          <LineupSwitches
+            isStreaming={isStreaming}
+            section={section || title}
+            snapshot={snapshot}
+            onToggleOption={onToggleOption}
+          />
         )}
+        <FestivalPoster
+          acts={acts}
+          emptyLabel={
+            isStreaming ? 'First act coming up' : 'Switch on an act to print it'
+          }
+          heading={snapshot.heading}
+          lockedRevision={submittedEvent?.baseRevision ?? null}
+        />
       </div>
     </section>
   );
 }
 
-function RightCollaboratorPane({
+function WorkspaceFooter({
   onEdit,
-  onReplay,
   onSubmit,
-  onToggleOption,
-  originalOptionIds,
   phase,
-  streamClearing,
   submittedEvent,
 }: Readonly<{
   onEdit: () => void;
-  onReplay: () => void;
   onSubmit: (snapshot: LineupReplySnapshot) => void;
-  onToggleOption: (optionId: string, nextChecked: boolean) => void;
-  originalOptionIds: ReadonlySet<string>;
   phase: ReplyPhase;
-  streamClearing: boolean;
   submittedEvent: UiSubmitEvent | null;
 }>) {
-  const rightEditor = useEditor();
-  const snapshot = useEditorSelector(
-    (editor) => extractLineupSnapshot(editor, originalOptionIds),
-    { equalityFn: areSnapshotsEqual }
-  );
+  const actionRef = React.useRef<HTMLButtonElement>(null);
+  const wasLockedRef = React.useRef(false);
+  const snapshot = useEditorSelector(extractLineupSnapshot, {
+    equalityFn: areSnapshotsEqual,
+  });
+  const isLocked = submittedEvent !== null;
   const isStreaming = phase === 'streaming';
-  const visibleOptions = isStreaming && streamClearing ? [] : snapshot.options;
-  const displayHeading = isStreaming
-    ? streamClearing
-      ? ''
-      : snapshot.heading
-    : snapshot.heading || 'Lineup';
-  const selectedCount = visibleOptions.filter((item) => item.checked).length;
+  const selectedCount = snapshot.options.filter(
+    (option) => option.checked
+  ).length;
+
+  React.useEffect(() => {
+    if (wasLockedRef.current !== isLocked) {
+      actionRef.current?.focus({ preventScroll: true });
+    }
+    wasLockedRef.current = isLocked;
+  }, [isLocked]);
 
   return (
-    <section
-      aria-label="Collaborator live interactive UI"
-      className="flex min-h-[300px] min-w-0 flex-col bg-background md:min-h-0"
-      data-phase={phase}
-      data-slot="editable-reply-ui-pane"
-    >
-      <header className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border/70 bg-muted/35 px-4 text-xs">
-        <div className="flex min-w-0 items-center gap-2">
-          <span
-            aria-hidden="true"
-            className={cn(
-              'size-2 shrink-0 rounded-full',
-              isStreaming
-                ? 'animate-pulse bg-[#E8391D] dark:bg-[#FF5A3D]'
-                : 'bg-emerald-500'
-            )}
-          />
-          <span className="truncate font-medium text-foreground">
-            Collaborator
-          </span>
-          <span className="hidden text-muted-foreground sm:inline">
-            · Live UI
-          </span>
-        </div>
-        <span className="shrink-0 font-mono text-xs text-muted-foreground">
-          {phase === 'submitted'
-            ? 'Poster ready'
-            : isStreaming
-              ? 'Waiting for stream'
-              : 'Synced live'}
-        </span>
-      </header>
-
-      <PromptStrip />
-
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-4 sm:px-6 sm:py-5 [@media(max-height:600px)]:py-3">
-        {phase === 'submitted' && submittedEvent ? (
-          <FestivalPoster
-            event={submittedEvent}
-            heading={displayHeading || 'Lineup'}
-            onEdit={onEdit}
-            onReplay={onReplay}
-          />
+    <div className="grid shrink-0 grid-cols-1 border-t border-border/70 bg-muted/20 md:grid-cols-2">
+      <div className="hidden items-center border-e border-border px-5 py-2.5 text-xs leading-relaxed text-muted-foreground md:flex [@media(min-height:820px)]:min-h-16 [@media(min-height:820px)]:py-3">
+        {phase === 'interactive' ? (
+          <p className="text-pretty" data-slot="editable-reply-cue">
+            Press{' '}
+            <kbd className="rounded border border-border bg-background px-1.5 py-0.5 font-mono text-xs text-foreground">
+              Enter
+            </kbd>{' '}
+            after any act to add one. Switches and poster sync live.
+          </p>
         ) : (
-          <div
-            className="flex flex-col overflow-hidden rounded-xl border border-border bg-card shadow-xs"
-            data-slot="festival-pass-card"
-          >
-            <div className="flex min-h-11 items-center justify-between gap-3 border-b border-border/70 bg-muted/25 px-4 py-2">
-              <div className="flex min-w-0 items-center gap-2">
-                <PlateAiIcon
-                  aria-hidden="true"
-                  className="size-3.5 shrink-0 text-[#E8391D]"
-                  state={isStreaming ? 'writing' : 'idle'}
-                />
-                <h2
-                  className="truncate text-[15px] font-semibold tracking-tight text-foreground"
-                  data-slot="festival-pass-heading"
-                >
-                  {displayHeading}
-                </h2>
-              </div>
-              <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
-                {selectedCount}/{visibleOptions.length} on
-              </span>
-            </div>
-
-            <div
-              className="divide-y divide-border/60"
-              data-slot="festival-pass-options"
-              role="group"
-              aria-label={displayHeading || 'Lineup'}
-            >
-              {visibleOptions.map((option) => {
-                const switchId = `reply-switch-${option.id}`;
-
-                return (
-                  <div
-                    key={option.id}
-                    className={cn(
-                      'flex min-h-12 items-center justify-between gap-3 px-4 py-2 transition-colors duration-150',
-                      !isStreaming && 'hover:bg-muted/35',
-                      option.isCustom &&
-                        'bg-[#E8391D]/[0.035] dark:bg-[#FF5A3D]/[0.05]'
-                    )}
-                    data-custom={option.isCustom ? 'true' : undefined}
-                    data-option-id={option.id}
-                    data-slot="festival-pass-row"
-                  >
-                    <label
-                      className={cn(
-                        'flex min-w-0 flex-1 items-center gap-2 text-sm font-medium text-foreground select-none',
-                        isStreaming
-                          ? 'cursor-wait opacity-70'
-                          : 'cursor-pointer'
-                      )}
-                      htmlFor={switchId}
-                    >
-                      <span className="truncate">{option.label}</span>
-                      {option.isCustom && (
-                        <span
-                          className="shrink-0 rounded-full border border-[#E8391D]/30 bg-[#E8391D]/10 px-1.5 py-0.5 font-mono text-xs font-medium text-[#C82D14] dark:border-[#FF5A3D]/35 dark:bg-[#FF5A3D]/15 dark:text-[#FF7A63]"
-                          data-slot="custom-option-badge"
-                        >
-                          Added
-                        </span>
-                      )}
-                    </label>
-                    <Switch
-                      aria-label={option.label}
-                      checked={option.checked}
-                      className="focus-visible:ring-[#E8391D]/50 **:data-[slot=switch-thumb]:transition-[transform,background-color]! **:data-[slot=switch-thumb]:duration-150 data-[state=checked]:bg-[#E8391D] dark:**:data-[slot=switch-thumb]:bg-white! dark:data-[state=checked]:bg-[#E8391D]"
-                      data-option-label={option.label}
-                      data-slot="festival-pass-switch"
-                      disabled={isStreaming}
-                      id={switchId}
-                      onCheckedChange={(checked) => {
-                        if (isStreaming) return;
-                        toggleLineupOptionById(rightEditor, option.id, checked);
-                        onToggleOption(option.id, checked);
-                      }}
-                    />
-                  </div>
-                );
-              })}
-
-              {!isStreaming && snapshot.hasEmptyDraftRow && (
-                <div
-                  className="flex min-h-12 items-center justify-between gap-3 px-4 py-2 text-xs text-muted-foreground"
-                  data-slot="festival-pass-draft-row"
-                >
-                  <span className="truncate italic">
-                    Type an artist name on the left…
-                  </span>
-                  <span className="h-[1.15rem] w-8 rounded-full border border-dashed border-border bg-muted/40" />
-                </div>
-              )}
-
-              {visibleOptions.length === 0 &&
-                (isStreaming || !snapshot.hasEmptyDraftRow) && (
-                  <div className="flex min-h-12 items-center px-4 py-3 text-xs text-muted-foreground">
-                    {isStreaming
-                      ? 'Receiving Markdown lineup…'
-                      : 'Add a task line (* [ ] Artist) on the left.'}
-                  </div>
-                )}
-            </div>
-
-            <div className="border-t border-border/70 bg-muted/20 p-3.5">
-              <Button
-                className="h-9 w-full bg-[#E8391D] font-medium text-white shadow-xs hover:bg-[#D03017] focus-visible:ring-[#E8391D]/50 disabled:opacity-50 dark:bg-[#E8391D] dark:text-white dark:hover:bg-[#D03017]"
-                data-slot="make-poster-button"
-                disabled={isStreaming || selectedCount === 0}
-                type="button"
-                onClick={() => onSubmit(snapshot)}
-              >
-                {isStreaming
-                  ? 'Streaming reply…'
-                  : selectedCount === 0
-                    ? 'Select at least one artist'
-                    : 'Make poster'}
-              </Button>
-            </div>
-          </div>
+          <p>
+            {phase === 'streaming'
+              ? 'You can edit when the reply finishes.'
+              : 'Read-only while the poster is locked.'}
+          </p>
         )}
       </div>
-    </section>
+
+      <div className={cn(PANE_FOOTER, 'border-t-0')}>
+        {isLocked ? (
+          <Button
+            ref={actionRef}
+            className="w-full bg-[#0D0C0B] font-semibold text-[#F8F3EC] shadow-xs hover:bg-[#2A2624] focus-visible:ring-[#0D0C0B]/40 dark:bg-foreground dark:text-background dark:hover:bg-foreground/90"
+            data-slot="poster-edit-button"
+            type="button"
+            onClick={onEdit}
+          >
+            <PencilLineIcon />
+            Edit lineup
+          </Button>
+        ) : (
+          <Button
+            ref={actionRef}
+            className="w-full bg-[#C82B11] font-semibold text-white shadow-xs hover:bg-[#B0240D] focus-visible:ring-[#C82B11]/40"
+            data-slot="make-poster-button"
+            disabled={isStreaming || selectedCount === 0}
+            type="button"
+            onClick={() => onSubmit(snapshot)}
+          >
+            {isStreaming ? (
+              'Streaming reply…'
+            ) : selectedCount === 0 ? (
+              'Switch on at least one act'
+            ) : (
+              <>
+                <LockIcon />
+                Lock poster
+              </>
+            )}
+          </Button>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -475,14 +547,16 @@ function EditableAiReplyWorkspace({
   }, []);
   const callCounterRef = React.useRef(1);
   const submitSeqRef = React.useRef(0);
-  const abortRef = React.useRef<AbortController | null>(null);
+  const streamRef = React.useRef<{
+    abort: AbortController;
+    draft: string;
+    previous: readonly NodeJSON[];
+  } | null>(null);
   const pulseTimersRef = React.useRef<
     Map<string, ReturnType<typeof setTimeout>>
   >(new Map());
 
   const [phase, setPhase] = React.useState<ReplyPhase>('interactive');
-  const [streamClearing, setStreamClearing] = React.useState(false);
-  const streamClearingRef = React.useRef(false);
   const [submittedEvent, setSubmittedEvent] =
     React.useState<UiSubmitEvent | null>(null);
   const [pulsedIds, setPulsedIds] = React.useState<ReadonlySet<string>>(
@@ -498,21 +572,8 @@ function EditableAiReplyWorkspace({
 
   React.useEffect(() => {
     const syncRev = () => setRevision(room.getRevision());
-    const syncRight = () => {
-      syncRev();
-      if (streamClearingRef.current) {
-        const snap = extractLineupSnapshot(
-          room.rightEditor,
-          room.originalOptionIds
-        );
-        if (snap.heading === '' && snap.options.length === 0) {
-          streamClearingRef.current = false;
-          setStreamClearing(false);
-        }
-      }
-    };
     const unsubLeft = room.leftEditor.subscribe(syncRev);
-    const unsubRight = room.rightEditor.subscribe(syncRight);
+    const unsubRight = room.rightEditor.subscribe(syncRev);
     syncRev();
 
     return () => {
@@ -525,7 +586,7 @@ function EditableAiReplyWorkspace({
     const timers = pulseTimersRef.current;
 
     return () => {
-      abortRef.current?.abort();
+      streamRef.current?.abort.abort();
       for (const timer of timers.values()) clearTimeout(timer);
       timers.clear();
     };
@@ -554,13 +615,6 @@ function EditableAiReplyWorkspace({
     pulseTimersRef.current.set(optionId, timer);
   }, []);
 
-  const handleRightToggle = React.useCallback(
-    (optionId: string, _nextChecked: boolean) => {
-      triggerLeftPulse(optionId);
-    },
-    [triggerLeftPulse]
-  );
-
   const handleSubmit = React.useCallback(
     (snapshot: LineupReplySnapshot) => {
       const controller = getController();
@@ -580,69 +634,57 @@ function EditableAiReplyWorkspace({
   );
 
   const handleEdit = React.useCallback(() => {
-    abortRef.current?.abort();
-    streamClearingRef.current = false;
-    setStreamClearing(false);
     callCounterRef.current += 1;
     getController().reopen(`call-${callCounterRef.current}`, 'interactive');
     setSubmittedEvent(null);
     setPhase('interactive');
   }, [getController]);
 
-  const handleStreamReplay = React.useCallback(() => {
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
+  const handleStream = React.useCallback(() => {
+    const stream = {
+      abort: new AbortController(),
+      draft: '',
+      previous: valueOf(room.leftEditor).children,
+    };
+    streamRef.current = stream;
 
     callCounterRef.current += 1;
     getController().reopen(`call-${callCounterRef.current}`, 'streaming');
-    streamClearingRef.current = true;
-    setStreamClearing(true);
     setSubmittedEvent(null);
     setPhase('streaming');
-
     room.clearHistory();
 
-    // Clear the shared document before streaming chunks in via Plate's markdownStream.
-    room.leftEditor.update(
-      (tx) => {
-        rootsReplace(tx, undefined, [
-          { children: [{ text: '' }], id: 'stream-empty', type: 'paragraph' },
-        ]);
-      },
-      { save: false }
-    );
-
     const parser = createMarkdownParserEditor();
-    let applyState = EMPTY_STREAM_APPLY_STATE;
 
     void runMarkdownReplyStream({
       chunks: chunkMarkdownForStream(),
       delayMs: STREAM_TICK_MS,
-      onChunk: (nodes) => {
-        applyState = applyStreamedNodesToEditor(
-          room.leftEditor,
-          applyState,
-          nodes
-        );
+      onChunk: (nodes, draft) => {
+        stream.draft = draft;
+        applyStreamedNodesToEditor(room.leftEditor, nodes);
       },
       onFinish: (nodes) => {
-        applyState = applyStreamedNodesToEditor(
-          room.leftEditor,
-          applyState,
-          nodes
-        );
-        streamClearingRef.current = false;
-        setStreamClearing(false);
+        applyStreamedNodesToEditor(room.leftEditor, nodes);
+        streamRef.current = null;
         getController().setPhase('interactive');
         setPhase('interactive');
-        setRevision(room.getRevision());
       },
       parser,
-      signal: controller.signal,
+      signal: stream.abort.signal,
     }).finally(() => {
       parser.destroy();
     });
+  }, [getController, room]);
+
+  const handleStop = React.useCallback(() => {
+    const stream = streamRef.current;
+    if (!stream) return;
+
+    stream.abort.abort();
+    streamRef.current = null;
+    settleStoppedStream(room.leftEditor, stream);
+    getController().setPhase('interactive');
+    setPhase('interactive');
   }, [getController, room]);
 
   const handleCopyMarkdown = React.useCallback(() => {
@@ -665,20 +707,16 @@ function EditableAiReplyWorkspace({
         data-slot="editable-ai-reply-demo"
       >
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-background shadow-xs">
-          <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border bg-background/95 px-3 sm:px-4">
-            <div className="flex min-w-0 items-center gap-2">
-              <h1 className="truncate text-sm font-semibold tracking-tight text-foreground max-sm:sr-only">
-                Editable AI reply
-              </h1>
-              <span
-                className="shrink-0 rounded-full border border-border bg-muted/60 px-2 py-0.5 text-xs font-medium text-muted-foreground"
-                data-slot="scripted-preview-badge"
-              >
-                Scripted preview
-              </span>
-            </div>
+          <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-3 sm:px-4 md:pe-5">
+            <p
+              className="min-w-0 truncate rounded-2xl rounded-bl-sm bg-muted px-2.5 py-1.5 text-xs font-medium text-foreground sm:px-3 sm:text-[13px]"
+              data-slot="reply-prompt"
+            >
+              <span className="sr-only">Prompt: </span>
+              {INITIAL_PROMPT}
+            </p>
 
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-0.5 sm:gap-1.5">
               <EditorRoot editor={room.leftEditor}>
                 <HeaderHistoryControls
                   disabled={phase !== 'interactive'}
@@ -688,7 +726,7 @@ function EditableAiReplyWorkspace({
 
               <Button
                 aria-label="Copy GFM Markdown"
-                className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+                className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground sm:min-w-[5.5rem]"
                 data-slot="copy-markdown-button"
                 size="sm"
                 type="button"
@@ -706,33 +744,38 @@ function EditableAiReplyWorkspace({
               </Button>
 
               <Button
-                className="h-7 gap-1.5 rounded-full px-2.5 text-xs"
+                className="h-7 min-w-[5rem] gap-1.5 rounded-full px-2 text-xs sm:min-w-[7.25rem] sm:px-2.5"
                 data-slot="stream-reply-button"
                 size="sm"
                 type="button"
                 variant="outline"
-                onClick={handleStreamReplay}
+                onClick={phase === 'streaming' ? handleStop : handleStream}
               >
-                {phase === 'submitted' ? (
-                  <RotateCcwIcon className="size-3" />
+                {phase === 'streaming' ? (
+                  <>
+                    <SquareIcon className="size-3 fill-current" />
+                    Stop
+                  </>
+                ) : phase === 'submitted' ? (
+                  <>
+                    <RotateCcwIcon className="size-3" />
+                    Replay
+                  </>
                 ) : (
-                  <PlayIcon className="size-3" />
+                  <>
+                    <PlayIcon className="size-3" />
+                    <span>
+                      Stream<span className="max-sm:sr-only"> reply</span>
+                    </span>
+                  </>
                 )}
-                <span>
-                  {phase === 'streaming'
-                    ? 'Restart'
-                    : phase === 'submitted'
-                      ? 'Replay'
-                      : 'Stream reply'}
-                </span>
               </Button>
             </div>
           </header>
 
-          <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-border overflow-y-auto md:grid-cols-2 md:divide-x md:divide-y-0">
+          <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto md:grid-cols-2 md:overflow-hidden">
             <EditorRoot editor={room.leftEditor}>
               <LeftMarkdownPane
-                originalOptionIds={room.originalOptionIds}
                 phase={phase}
                 pulsedIds={pulsedIds}
                 revision={revision}
@@ -741,17 +784,21 @@ function EditableAiReplyWorkspace({
 
             <EditorRoot editor={room.rightEditor}>
               <RightCollaboratorPane
-                onEdit={handleEdit}
-                onReplay={handleStreamReplay}
-                onSubmit={handleSubmit}
-                onToggleOption={handleRightToggle}
-                originalOptionIds={room.originalOptionIds}
+                onToggleOption={triggerLeftPulse}
                 phase={phase}
-                streamClearing={streamClearing}
                 submittedEvent={submittedEvent}
               />
             </EditorRoot>
           </div>
+
+          <EditorRoot editor={room.rightEditor}>
+            <WorkspaceFooter
+              onEdit={handleEdit}
+              onSubmit={handleSubmit}
+              phase={phase}
+              submittedEvent={submittedEvent}
+            />
+          </EditorRoot>
         </div>
       </div>
     </UserDirectoryProvider>

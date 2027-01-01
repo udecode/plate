@@ -1,3 +1,4 @@
+import { nanoid } from 'nanoid';
 import {
   BlockquotePlugin,
   byId,
@@ -16,7 +17,6 @@ import {
   ParagraphPlugin,
   type Plugin,
   replace,
-  rootsReplace,
   setProps,
   span,
   valueOf,
@@ -41,10 +41,13 @@ const nodeText = (node: NodeJSON): string =>
 export const INITIAL_PROMPT = 'Make our festival poster';
 
 export const INITIAL_REPLY_MARKDOWN = [
-  '## Lineup',
+  '## Night Signal · Lineup',
   '',
-  '* [x] Luna',
-  '* [ ] Echo',
+  '* [x] Luna — Main Stage · 21:00',
+  '* [x] Vesper — Warehouse · 22:30',
+  '* [x] Solis — Rooftop · 23:45',
+  '* [ ] Echo — Main Stage · 01:00',
+  '* [ ] Kora — Warehouse · 02:15',
 ].join('\n');
 
 export const EDITABLE_AI_REPLY_ROOM = 'editable-ai-reply-demo';
@@ -55,7 +58,26 @@ export const EDITABLE_AI_REPLY_SCHEMA = {
 } as const;
 
 export const INITIAL_HEADING_ID = 'reply-heading-lineup';
-export const INITIAL_OPTION_IDS = ['reply-opt-luna', 'reply-opt-echo'] as const;
+export const INITIAL_OPTION_IDS = [
+  'reply-opt-luna',
+  'reply-opt-vesper',
+  'reply-opt-solis',
+  'reply-opt-echo',
+  'reply-opt-kora',
+] as const;
+
+/** Marks the acts that the reply wrote. A row without it was typed by a person. */
+const REPLY_OPTION_PREFIX = 'reply-opt-';
+
+const isReplyOption = (node: NodeJSON): boolean =>
+  typeof node.id === 'string' && node.id.startsWith(REPLY_OPTION_PREFIX);
+
+/** Names a row in both panes. A typed row has no id, and its sync key is the same for every peer. */
+export function optionIdOf(key: NodeKey, node: NodeJSON): string {
+  return typeof node.id === 'string' && node.id
+    ? node.id
+    : key.slice(key.lastIndexOf('\u0000') + 1);
+}
 
 export type ReplyPhase = 'interactive' | 'streaming' | 'submitted';
 
@@ -63,7 +85,10 @@ export type LineupOption = Readonly<{
   checked: boolean;
   id: string;
   isCustom: boolean;
+  /** The artist alone. `stage` and `time` are empty when the line names neither. */
   label: string;
+  stage: string;
+  time: string;
 }>;
 
 export type LineupReplySnapshot = Readonly<{
@@ -90,6 +115,33 @@ export type UiSubmitResult =
         | 'empty-selection'
         | 'not-ready';
     }>;
+
+const PART_SEPARATOR_RE = /\s*[—–][\s·—–-]*|(?:^|\s+)[·-](?:[\s·-]+|$)/u;
+
+/** Dropping empty parts keeps a half-typed `Nova —` from showing its separator. */
+const splitParts = (line: string): string[] =>
+  line
+    .split(PART_SEPARATOR_RE)
+    .map((part) => part.trim())
+    .filter(Boolean);
+
+/** Reads `Artist — Stage · Time`, where everything after the artist is optional. */
+export function parseActLine(
+  line: string
+): Pick<LineupOption, 'label' | 'stage' | 'time'> {
+  const [label = '', stage = '', ...rest] = splitParts(line);
+
+  return { label, stage, time: rest.join(' · ') };
+}
+
+/** Reads `Event · Section`. A heading without a separator is all title. */
+export function parseLineupHeading(
+  heading: string
+): Readonly<{ section: string; title: string }> {
+  const [title = 'Lineup', ...rest] = splitParts(heading);
+
+  return { section: rest.join(' · '), title };
+}
 
 const CORE_MARKDOWN_PLUGIN = MarkdownPlugin.configure({
   syntax: { gfm: true },
@@ -123,7 +175,8 @@ function assignStableSeedIds(nodes: readonly NodeJSON[]): ElementNode[] {
 
       if (node.listType === 'task') {
         const seedId =
-          INITIAL_OPTION_IDS[taskIndex] ?? `reply-opt-seed-${taskIndex}`;
+          INITIAL_OPTION_IDS[taskIndex] ??
+          `${REPLY_OPTION_PREFIX}seed-${taskIndex}`;
         taskIndex += 1;
 
         return {
@@ -165,10 +218,7 @@ export function parseInitialLineupDocument(
   }
 }
 
-export function extractLineupSnapshot(
-  editor: Editor,
-  originalOptionIds: ReadonlySet<string>
-): LineupReplySnapshot {
+export function extractLineupSnapshot(editor: Editor): LineupReplySnapshot {
   const { children } = valueOf(editor);
   let heading = '';
   let hasEmptyDraftRow = false;
@@ -179,7 +229,7 @@ export function extractLineupSnapshot(
     const width = widthOf(editor.state, node);
     const [hit] = editor.doc.nodes(span(pos, pos + 1));
     pos += width;
-    if (!isElementNode(node)) continue;
+    if (!isElementNode(node) || !hit) continue;
 
     if (node.type === 'heading') {
       const text = nodeText(node).trim();
@@ -189,24 +239,17 @@ export function extractLineupSnapshot(
 
     if (node.listType !== 'task') continue;
 
-    const label = nodeText(node).trim();
-    const rawKey = hit ? String(hit[0]) : '';
-    const crdtSuffix = rawKey.includes('\u0000')
-      ? rawKey.slice(rawKey.lastIndexOf('\u0000') + 1)
-      : rawKey;
-    const id =
-      typeof node.id === 'string' && node.id.length > 0 ? node.id : crdtSuffix;
-
-    if (!label) {
+    const act = parseActLine(nodeText(node));
+    if (!act.label) {
       hasEmptyDraftRow = true;
       continue;
     }
 
     options.push({
       checked: node.checked === true,
-      id,
-      isCustom: !originalOptionIds.has(id),
-      label,
+      id: optionIdOf(hit[0], node),
+      isCustom: !isReplyOption(node),
+      ...act,
     });
   }
 
@@ -264,16 +307,6 @@ export function exportLineupMarkdown(editor: Editor): string {
   return result.ok ? result.data.trim() : '';
 }
 
-export type StreamApplyState = Readonly<{
-  ids: readonly string[];
-  nodes: readonly ElementNode[];
-}>;
-
-export const EMPTY_STREAM_APPLY_STATE: StreamApplyState = {
-  ids: [],
-  nodes: [],
-};
-
 const PARTIAL_TASK_PREFIX_RE = /^\[[ xX]?$/;
 
 function normalizeStreamedNodes(rawNodes: readonly NodeJSON[]): ElementNode[] {
@@ -316,91 +349,113 @@ function normalizeStreamedNodes(rawNodes: readonly NodeJSON[]): ElementNode[] {
   return assignStableSeedIds(normalized);
 }
 
+const isSameBlock = (live: NodeJSON, target: ElementNode): boolean =>
+  live.type === target.type &&
+  live.level === target.level &&
+  live.listType === target.listType &&
+  isReplyOption(live) === isReplyOption(target);
+
+/** A synced room refuses an id whose block was deleted, so a block that comes in never brings an old one. */
+const asNewBlock = (block: ElementNode): ElementNode => {
+  const { id: _spent, ...node } = block;
+
+  return isReplyOption(block)
+    ? { ...node, id: `${REPLY_OPTION_PREFIX}${nanoid()}` }
+    : node;
+};
+
 /**
- * Reconciles incremental `markdownStream` output onto a live synced editor
- * without replacing untouched prefix blocks or polluting undo history.
+ * Turns the document into `target` outside of undo history. Blocks that match
+ * are edited in place, so a streamed token reaches the other peer as an insert
+ * and its row keeps its identity.
  */
-export function applyStreamedNodesToEditor(
-  editor: Editor,
-  prev: StreamApplyState,
-  rawNodes: readonly NodeJSON[]
-): StreamApplyState {
-  const incoming = normalizeStreamedNodes(rawNodes);
-  if (incoming.length === 0) return prev;
-
-  const currentChildren = valueOf(editor).children;
-  let common = 0;
-
-  while (
-    common < incoming.length &&
-    common < prev.nodes.length &&
-    common < currentChildren.length
-  ) {
-    const prevNode = prev.nodes[common];
-    const nextNode = incoming[common];
-    const liveNode = currentChildren[common];
-
-    if (
-      isElementNode(liveNode) &&
-      liveNode.id === prev.ids[common] &&
-      prevNode.type === nextNode.type &&
-      prevNode.listType === nextNode.listType &&
-      prevNode.checked === nextNode.checked &&
-      nodeText(prevNode) === nodeText(nextNode)
-    ) {
-      common += 1;
-    } else {
-      break;
-    }
-  }
-
-  if (common === incoming.length && common === currentChildren.length) {
-    return prev;
-  }
-
+function reconcileBlocks(editor: Editor, target: readonly ElementNode[]): void {
   editor.update(
     (tx) => {
-      if (common === 0) {
-        rootsReplace(tx, undefined, incoming);
-      } else {
-        let startPos = 0;
-        const liveChildren = valueOf(tx).children;
-        for (let i = 0; i < common && i < liveChildren.length; i += 1) {
-          startPos += widthOf(tx.state, liveChildren[i]);
-        }
+      const kept: Array<
+        Readonly<{ key: NodeKey; live: NodeJSON; start: number; width: number }>
+      > = [];
+      let end = 0;
+      for (const live of valueOf(tx).children) {
+        const next = target[kept.length];
+        const [hit] = tx.state.doc.nodes(span(end, end + 1));
+        if (!next || !hit || !isSameBlock(live, next)) break;
+        const width = widthOf(tx.state, live);
+        kept.push({ key: hit[0], live, start: end, width });
+        end += width;
+      }
+
+      const size = tx.state.doc.size();
+      if (end < size || kept.length < target.length) {
         replace(
           tx,
-          startPos,
-          tx.state.doc.size(),
+          end,
+          size,
           undefined,
-          incoming.slice(common)
+          target.slice(kept.length).map(asNewBlock)
         );
+      }
+
+      // Back to front, so each start still holds when its block is written.
+      for (const [index, { key, live, start, width }] of [
+        ...kept.entries(),
+      ].reverse()) {
+        const next = target[index];
+        const before = nodeText(live);
+        const after = nodeText(next);
+        if (before !== after) {
+          const isAppend = before !== '' && after.startsWith(before);
+          const close = start + width - 1;
+          replace(
+            tx,
+            isAppend ? close : start + 1,
+            close,
+            undefined,
+            isAppend ? [{ text: after.slice(before.length) }] : next.children
+          );
+        }
+        if (live.checked !== next.checked) {
+          setProps(tx, key, { checked: next.checked ?? null });
+        }
       }
     },
     { save: false }
   );
+}
 
-  const updatedChildren = valueOf(editor).children;
-  let updatedPos = 0;
-  const ids = updatedChildren.map((child) => {
-    const width = widthOf(editor.state, child);
-    const [hit] = editor.doc.nodes(span(updatedPos, updatedPos + 1));
-    updatedPos += width;
-    return isElementNode(child) && typeof child.id === 'string'
-      ? child.id
-      : String(hit?.[0] ?? '');
-  });
+/** Writes what `markdownStream` has parsed so far into the synced document. */
+export function applyStreamedNodesToEditor(
+  editor: Editor,
+  rawNodes: readonly NodeJSON[]
+): void {
+  const incoming = normalizeStreamedNodes(rawNodes);
+  if (incoming.length > 0) reconcileBlocks(editor, incoming);
+}
 
-  return {
-    ids,
-    nodes: incoming,
-  };
+/**
+ * Settles a stopped stream on its finished lines. When no act had arrived yet,
+ * the document from before the stream comes back.
+ */
+export function settleStoppedStream(
+  editor: Editor,
+  stopped: Readonly<{ draft: string; previous: readonly NodeJSON[] }>
+): void {
+  const finished = parseInitialLineupDocument(
+    stopped.draft.slice(0, stopped.draft.lastIndexOf('\n') + 1)
+  );
+
+  reconcileBlocks(
+    editor,
+    finished.some((node) => node.listType === 'task')
+      ? finished
+      : stopped.previous.filter((node) => isElementNode(node))
+  );
 }
 
 /** Splits scripted Markdown into realistic small streaming chunks. */
 export function chunkMarkdownForStream(
   source = INITIAL_REPLY_MARKDOWN,
-  chunkSize = 2
+  chunkSize = 4
 ): string[] {
   const chars = Array.from(source);
   const chunks: string[] = [];
@@ -434,44 +489,24 @@ export async function runMarkdownReplyStream(
   let draft = '';
 
   try {
-    for (let index = 0; index < options.chunks.length; index += 1) {
-      if (options.signal.aborted) {
-        stream.reset();
-        return false;
-      }
-
+    for (const [index, chunk] of options.chunks.entries()) {
       if (index > 0 && options.delayMs > 0) {
         await waitWithAbort(options.delayMs, options.signal);
-        if (options.signal.aborted) {
-          stream.reset();
-          return false;
-        }
       }
+      if (options.signal.aborted) return false;
 
-      draft += options.chunks[index];
+      draft += chunk;
       const snap = stream.set(draft);
-      if (snap.ok) {
-        options.onChunk(snap.nodes, draft);
-      }
-    }
-
-    if (options.signal.aborted) {
-      stream.reset();
-      return false;
+      if (snap.ok) options.onChunk(snap.nodes, draft);
     }
 
     const finished = stream.finish();
-    stream.reset();
+    if (!finished.ok || options.signal.aborted) return false;
 
-    if (finished.ok) {
-      options.onFinish(finished.slice.content);
-      return true;
-    }
-
-    return false;
-  } catch {
+    options.onFinish(finished.slice.content);
+    return true;
+  } finally {
     stream.reset();
-    return false;
   }
 }
 
@@ -499,7 +534,6 @@ export type EditableAiReplyRoom = Readonly<{
   getRevision: () => number;
   history: HistoryCoordinator;
   leftEditor: Editor;
-  originalOptionIds: ReadonlySet<string>;
   rightEditor: Editor;
   room: string;
   server: SyncServer;
@@ -516,6 +550,7 @@ export type CreateEditableAiReplyRoomOptions = Readonly<{
   leftPlugins?: readonly Plugin[];
   rightPlugins?: readonly Plugin[];
   room?: string;
+  serverPlugins?: readonly Plugin[];
 }>;
 
 /**
@@ -537,6 +572,8 @@ export function createEditableAiReplyRoom(
         transport: ReturnType<typeof loopbackTransport>;
       }>
     ) => SyncPlugin.configure(syncOpts));
+  const leftPlugins = options.leftPlugins ?? CORE_PLUGINS;
+  const rightPlugins = options.rightPlugins ?? CORE_PLUGINS;
 
   const server = createSyncServer({
     authorize: ({ token }) => ({
@@ -544,13 +581,11 @@ export function createEditableAiReplyRoom(
       actor: token ?? 'anon',
       decide: false,
     }),
-    plugins: CORE_PLUGINS,
+    // The room refuses a client whose schema differs, and its editor stays read-only.
+    plugins: options.serverPlugins ?? rightPlugins,
     store: () => memoryStore(),
     value: () => ({ children: structuredClone(seed) }),
   });
-
-  const leftPlugins = options.leftPlugins ?? CORE_PLUGINS;
-  const rightPlugins = options.rightPlugins ?? CORE_PLUGINS;
 
   const leftEditor = createEditor({
     id: `${room}-you`,
@@ -611,7 +646,6 @@ export function createEditableAiReplyRoom(
     getRevision: () => revision,
     history,
     leftEditor,
-    originalOptionIds: new Set(INITIAL_OPTION_IDS),
     rightEditor,
     room,
     server,
