@@ -130,7 +130,7 @@ const AX_W11_BASE_PLUGIN_TARGET_MODULES: Readonly<Record<string, string>> = {
   'platejs/details': 'platejs',
   'platejs/find': 'platejs',
   'platejs/footnote': 'platejs',
-  'platejs/lint': 'platejs/labs/lint',
+  'platejs/lint': 'platejs/labs/diagnostics',
   'platejs/markdown/live': 'platejs/markdown',
   'platejs/math': 'platejs',
   'platejs/mention': 'platejs',

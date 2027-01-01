@@ -1,14 +1,11 @@
 'use client';
 
 import {
-  allBlocks,
   CodeBlockPlugin,
-  decorationFacet,
+  decoration,
   definePlugin,
   draw,
-  innerText,
-  point,
-  provide,
+  isTextNode,
   TrailingBlockPlugin,
 } from 'platejs';
 import {
@@ -102,41 +99,36 @@ const RangeHighlights = definePlugin({
   key: 'codeRangeHighlights',
   build() {
     return [
-      provide(decorationFacet, {
+      decoration({
         pluginKey: 'codeRangeHighlights',
-        decorate: ({ editor }) => {
-          const out = [];
-          for (const block of allBlocks(editor)) {
-            const text = innerText(editor.state, block);
-            if (text.length < 12) continue;
-            out.push(
-              {
-                kind: 'mark' as const,
-                range: {
-                  anchor: point(block.start, block.root),
-                  focus: point(block.start + 12, block.root),
-                },
-                spec: draw({
-                  tag: 'span',
-                  attrs: { 'data-code-note': '' },
-                  style: { backgroundColor: '#facc1540' },
-                }),
-              },
-              {
-                kind: 'mark' as const,
-                range: {
-                  anchor: point(block.start + 3, block.root),
-                  focus: point(block.start + 8, block.root),
-                },
-                spec: draw({
-                  tag: 'span',
-                  attrs: { 'data-code-search': '' },
-                  style: { textDecoration: 'underline' },
-                }),
-              }
-            );
+        block: (node) => {
+          let textLen = 0;
+          for (const child of node.children) {
+            if (isTextNode(child)) textLen += child.text.length;
           }
-          return out;
+          if (textLen < 12) return [];
+          return [
+            {
+              kind: 'mark',
+              from: 0,
+              to: 12,
+              spec: draw({
+                tag: 'span',
+                attrs: { 'data-code-note': '' },
+                style: { backgroundColor: '#facc1540' },
+              }),
+            },
+            {
+              kind: 'mark',
+              from: 3,
+              to: 8,
+              spec: draw({
+                tag: 'span',
+                attrs: { 'data-code-search': '' },
+                style: { textDecoration: 'underline' },
+              }),
+            },
+          ];
         },
       }),
     ];

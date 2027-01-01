@@ -12,6 +12,7 @@ import {
   removeNode,
   setBlock,
   setProps,
+  span,
   type Transaction,
 } from '../../core';
 import {
@@ -40,18 +41,7 @@ export function paragraphToggle(target: Editor | Transaction): boolean {
         setBlock(
           tx,
           { type: 'paragraph' },
-          {
-            anchor: {
-              pos: block.start,
-              assoc: 1,
-              ...(block.root ? { root: block.root } : {}),
-            },
-            focus: {
-              pos: block.end,
-              assoc: -1,
-              ...(block.root ? { root: block.root } : {}),
-            },
-          }
+          span(block.start, block.end, block.root)
         );
         changed = true;
       }

@@ -44,8 +44,10 @@ export const PaginationPlugin = definePlugin({
     provide(aimFacet, (host) => deskOf(host)?.press ?? undefined),
     provide(decorationFacet, {
       pluginKey: 'pagination',
-      decorate: ({ host, state, visible }) =>
+      nodes: (state, { host, visible }) =>
         (host && deskOf(host)?.decorations(state, visible)) ?? [],
+      selections: (state, _scope, host) =>
+        (host && deskOf(host)?.selection(state)) ?? [],
     }),
   ],
   key: 'pagination',

@@ -1,624 +1,423 @@
+// What static output shows besides the content of a document. One walk over a root works it out, and both writers draw it.
 import {
-  type DecorationEntry,
   decorationFacet,
+  type DOMPart,
+  type DOMSpec,
   type Editor,
-  ends,
-  isTextNode,
+  flatText,
+  isInline,
   type NodeJSON,
   span,
 } from '../core';
-import { escapeHtmlText } from '../core/render-values';
+import { idOf } from '../core/facets';
+import { lanesOf, type Over, Overs, tagOf } from '../core/lanes';
 import {
-  coerceStaticString,
-  createStaticElement,
-  renderStaticElementToHtml,
-} from './element-writer';
-import {
-  mergeAttributes,
-  type StaticKit,
-  staticKitFromEditor,
-  toStaticReactProps,
-} from './kit';
-import type {
-  StaticDecoration,
-  StaticInterval,
-  StaticPath,
-  StaticPoint,
-  StaticReactNode,
-} from './types';
+  INLINE_CONTENT_TAGS,
+  isUnsafeStyleAttr,
+  sanitizeTag,
+  VOID_TAGS,
+} from '../html/engine/spec';
+import { createStaticElement } from './element-writer';
+import { type StaticKit, staticKitFromEditor, toStaticReactProps } from './kit';
+import type { StaticReactNode } from './types';
 
-type StaticEditorDecoration =
-  ReturnType<DecorationEntry['decorate']> extends Iterable<infer D> ? D : never;
-
-export interface LeafDecorationSpan {
-  readonly anchorOffset: number;
-  readonly attrs?: Readonly<Record<string, string | undefined>>;
-  readonly className?: string;
-  readonly focusOffset: number;
-  readonly key?: string;
-  readonly kind?: 'mark' | 'replace' | 'widget';
-  readonly render?: unknown;
-  readonly side?: number;
+type PlacedNode = ReturnType<Editor['state']['doc']['blocks']>[number];
+type Attrs = Readonly<Record<string, string | undefined>>;
+type Items = readonly StaticReactNode[];
+/** A node in static output. */
+export interface StaticDecoration {
+  readonly attrs?: Attrs | undefined;
+  /** The letters of a text, with elements around them. */
+  readonly text?: Items | undefined;
+  readonly before?: Items | undefined;
+  readonly after?: Items | undefined;
+  /** What stands for the node. */
+  readonly fold?: Items | undefined;
 }
-
-type CellRange = {
-  readonly align?: string;
+interface Mark {
+  readonly spec: DOMSpec;
+  readonly tag: string;
+  /** Marks over the same letters with one name share an element. */
+  readonly name?: string;
+}
+/** An element for some marks. */
+type Shell = readonly Mark[];
+/** Where the next letters go. */
+interface Hole {
+  readonly into: StaticReactNode[];
+  readonly isLink: boolean;
+  /** The ids that marks have given to elements. Each is there once, also when its mark goes on in another element. */
+  readonly ids: Set<string>;
+}
+/** What is over the text of a block. */
+interface Line extends Pick<Hole, 'isLink'> {
+  readonly overs: Overs;
+  readonly marks: ReadonlyMap<DOMPart, Mark>;
+  readonly folds: ReadonlyArray<
+    Readonly<{ key: string; from: number; to: number }>
+  >;
   readonly end: number;
-  readonly key: string;
-  readonly start: number;
-};
-
-type CommentLayer = {
-  active: boolean;
-  attrs?: Record<string, string | undefined>;
-  className: string;
-  readonly id: string;
-};
-
-const pathCompare = (a: StaticPath, b: StaticPath): number => {
-  const min = Math.min(a.length, b.length);
-  for (let i = 0; i < min; i += 1) {
-    if (a[i] !== b[i]) return a[i] - b[i];
-  }
-  return a.length - b.length;
-};
-
-const pathEquals = (a: StaticPath, b: StaticPath): boolean =>
-  a.length === b.length && a.every((v, i) => v === b[i]);
-
-const cmpPt = (a: StaticPoint, b: StaticPoint) =>
-  pathCompare(a.path, b.path) || a.offset - b.offset;
-
-function resolveInlineReplaceWinners<
-  T extends Readonly<{ end: number; start: number }>,
->(items: readonly T[]): T[] {
-  const sorted = [...items].sort((a, b) => a.start - b.start || b.end - a.end);
-  const winners: T[] = [];
-  let cursor = -1;
-  for (const item of sorted) {
-    if (item.start >= cursor) {
-      winners.push(item);
-      cursor = item.end;
-    }
-  }
-  return winners;
 }
 
-function collectEditorDecorations(
-  editor: Editor | undefined,
-  kit: StaticKit | undefined,
-  root?: string
-): StaticEditorDecoration[] {
-  if (!editor) return [];
-  const active = kit ?? staticKitFromEditor(editor);
-  const entries = active.plugins.getFacet(decorationFacet);
-  if (!entries.length) return [];
-  const normRoot = root === 'main' ? undefined : root;
-  const size = editor.doc.size(normRoot);
-  const visible = [span(0, size, normRoot)];
-  const out: StaticEditorDecoration[] = [];
-  for (const entry of entries) {
-    try {
-      for (const deco of entry.decorate({
-        editor,
-        readOnly: true,
-        scope: { editor },
-        state: editor.state,
-        visible,
-      })) {
-        out.push(deco);
-      }
-    } catch {
-      // Ignore interactive-only decorators during static render.
+/** The most marks around one letter that have an element each. Browsers move what is some hundred deep out of its parent. */
+const DEEP = 24;
+
+/** The attributes of several sources. An element for several marks lists what each of them says. */
+export function joinAttrs(
+  sources: ReadonlyArray<Attrs | undefined>,
+  isList = false
+): Record<string, string> {
+  const said = new Map<string, Set<string>>();
+  for (const attrs of sources) {
+    for (const [given, value] of Object.entries(attrs ?? {})) {
+      const name = given.toLowerCase();
+      const all = said.get(name);
+      if (value === undefined) continue;
+      if (name === 'style' && isUnsafeStyleAttr(value)) continue;
+      // An element has one of these, whatever the marks say.
+      if (isList && all && /^(id|href)$/.test(name)) continue;
+      if (all && (isList || /^(class|style)$/.test(name))) all.add(value);
+      else said.set(name, new Set([value]));
     }
   }
-  return out;
-}
-
-export function createStaticDecorateTextLeaf(
-  editor: Editor | undefined,
-  kit: StaticKit | undefined,
-  _pres?: StaticKit,
-  root?: string
-): ((leaf: NodeJSON, path: StaticPath) => LeafDecorationSpan[]) | undefined {
-  const decorations = collectEditorDecorations(editor, kit, root);
-  if (!decorations.length || !editor) return undefined;
-
-  type ResolvedMark = {
-    readonly attrs?: Readonly<Record<string, string | undefined>>;
-    readonly className?: string;
-    readonly end: StaticPoint;
-    readonly key?: string;
-    readonly kind: 'mark' | 'replace' | 'widget';
-    readonly start: StaticPoint;
-  };
-  const resolved: ResolvedMark[] = [];
-  for (const d of decorations) {
-    if (d.kind === 'mark') {
-      const { from, root: r, to } = ends(d.range);
-      const a = editor.doc.path({
-        assoc: 1,
-        pos: from,
-        ...(r ? { root: r } : {}),
-      });
-      const b = editor.doc.path({
-        assoc: -1,
-        pos: to,
-        ...(r ? { root: r } : {}),
-      });
-      if (!a || !b) continue;
-      const attrs: Record<string, string | undefined> = {};
-      let className: string | undefined;
-      for (const [k, v] of Object.entries(d.spec.attrs ?? {})) {
-        if (k === 'class') className = v;
-        else attrs[k] = v;
-      }
-      resolved.push({
-        ...(Object.keys(attrs).length ? { attrs } : {}),
-        ...(className ? { className } : {}),
-        end: { offset: b.offset, path: b.path },
-        kind: 'mark',
-        start: { offset: a.offset, path: a.path },
-      });
-    } else if (d.kind === 'find' || d.kind === 'review') {
-      const { from, root: r, to } = ends(d.range);
-      const a = editor.doc.path({
-        assoc: 1,
-        pos: from,
-        ...(r ? { root: r } : {}),
-      });
-      const b = editor.doc.path({
-        assoc: -1,
-        pos: to,
-        ...(r ? { root: r } : {}),
-      });
-      if (!a || !b) continue;
-      resolved.push({
-        attrs: {
-          'data-editor-highlight': d.highlight ?? d.kind,
-          'data-editor-highlight-key': d.key,
-        },
-        end: { offset: b.offset, path: b.path },
-        key: d.key,
-        kind: 'mark',
-        start: { offset: a.offset, path: a.path },
-      });
-    } else if (d.kind === 'replace' && !d.block) {
-      const { from, root: r, to } = ends(d.range);
-      const a = editor.doc.path({
-        assoc: 1,
-        pos: from,
-        ...(r ? { root: r } : {}),
-      });
-      const b = editor.doc.path({
-        assoc: -1,
-        pos: to,
-        ...(r ? { root: r } : {}),
-      });
-      if (!a || !b) continue;
-      resolved.push({
-        end: { offset: b.offset, path: b.path },
-        key: d.key,
-        kind: 'replace',
-        start: { offset: a.offset, path: a.path },
-      });
-    } else if (d.kind === 'widget' && !d.block) {
-      const p = editor.doc.path(d.at);
-      if (!p) continue;
-      const pt = { offset: p.offset, path: p.path };
-      resolved.push({ end: pt, key: d.key, kind: 'widget', start: pt });
-    }
-  }
-  if (!resolved.length) return undefined;
-
-  return (leaf: NodeJSON, path: StaticPath) => {
-    if (!isTextNode(leaf)) return [];
-    const out: LeafDecorationSpan[] = [];
-    const len = leaf.text.length;
-    for (const item of resolved) {
-      const cStart = pathCompare(path, item.start.path);
-      const cEnd = pathCompare(path, item.end.path);
-      if (cStart < 0 || cEnd > 0) continue;
-      const anchorOffset = cStart === 0 ? Math.min(len, item.start.offset) : 0;
-      const focusOffset = cEnd === 0 ? Math.min(len, item.end.offset) : len;
-      if (item.kind !== 'widget' && focusOffset <= anchorOffset) continue;
-      out.push({
-        anchorOffset,
-        ...(item.attrs ? { attrs: item.attrs } : {}),
-        ...(item.className ? { className: item.className } : {}),
-        focusOffset,
-        ...(item.key ? { key: item.key } : {}),
-        kind: item.kind,
-      });
-    }
-    return out;
-  };
-}
-
-export function createStaticDecorateNode(
-  editor: Editor | undefined,
-  kit: StaticKit | undefined,
-  _pres?: StaticKit,
-  root?: string
-):
-  | ((
-      node: NodeJSON,
-      path: StaticPath
-    ) => { attrs: Record<string, string>; className?: string } | undefined)
-  | undefined {
-  const decorations = collectEditorDecorations(editor, kit, root);
-  if (!decorations.length || !editor) return undefined;
-  const byPath = new Map<
-    string,
-    { attrs: Record<string, string>; className?: string }
-  >();
-  for (const d of decorations) {
-    if (d.kind !== 'node') continue;
-    const found = editor.doc.node(d.node);
-    if (!found) continue;
-    const loc = editor.doc.path(found.at);
-    if (!loc) continue;
-    const key = loc.path.join(',');
-    const prev = byPath.get(key) ?? { attrs: {} };
-    for (const [k, v] of Object.entries(d.attrs)) {
-      if (k === 'class') {
-        prev.className = prev.className ? `${prev.className} ${v}` : v;
-      } else {
-        prev.attrs[k] = v;
-      }
-    }
-    byPath.set(key, prev);
-  }
-  if (!byPath.size) return undefined;
-  return (_node: NodeJSON, path: StaticPath) => byPath.get(path.join(','));
-}
-
-export function collectStaticIntervals(
-  editor: Editor | undefined,
-  kit: StaticKit | undefined,
-  rootName: string
-): Map<string, StaticInterval[]> {
-  const byRoot = new Map<string, StaticInterval[]>();
-  const decorations = collectEditorDecorations(editor, kit, rootName);
-  if (!decorations.length || !editor) return byRoot;
-  const list: StaticInterval[] = [];
-  for (const d of decorations) {
-    if (d.kind === 'replace' && d.block) {
-      const { from, root: r, to } = ends(d.range);
-      const a = editor.doc.path({
-        assoc: 1,
-        pos: from,
-        ...(r ? { root: r } : {}),
-      });
-      const b = editor.doc.path({
-        assoc: -1,
-        pos: to,
-        ...(r ? { root: r } : {}),
-      });
-      if (!a || !b) continue;
-      const start: StaticPoint = { offset: a.offset, path: a.path };
-      const end: StaticPoint = { offset: b.offset, path: b.path };
-      list.push({
-        end: cmpPt(start, end) <= 0 ? end : start,
-        item: { block: true, key: d.key, kind: 'replace' },
-        start: cmpPt(start, end) <= 0 ? start : end,
-      });
-    } else if (d.kind === 'widget' && d.block) {
-      const p = editor.doc.path(d.at);
-      if (!p) continue;
-      const pt: StaticPoint = { offset: p.offset, path: p.path };
-      list.push({
-        end: pt,
-        item: { block: true, key: d.key, kind: 'widget' },
-        start: pt,
-      });
-    }
-  }
-  if (list.length) byRoot.set(rootName, list);
-  return byRoot;
-}
-
-export function decorationHost(item: StaticDecoration): StaticReactNode {
-  const attrs: Record<string, unknown> = {
-    'data-editor-decoration': 'true',
-    'data-editor-decoration-kind': item.kind,
-    ...(item.key ? { 'data-editor-decoration-key': item.key } : {}),
-  };
-  if (item.attrs) mergeAttributes(attrs, item.attrs);
-  if (item.attributes) mergeAttributes(attrs, item.attributes);
-  if (item.className) {
-    attrs.className =
-      typeof attrs.className === 'string' && attrs.className
-        ? `${attrs.className} ${item.className}`
-        : item.className;
-  }
-  const rendered =
-    typeof item.render === 'function'
-      ? (item.render as () => StaticReactNode)()
-      : typeof item.render === 'string'
-        ? item.render
-        : null;
-  return createStaticElement(
-    item.block ? 'div' : 'span',
-    attrs,
-    rendered,
-    item.key ?? null
+  return Object.fromEntries(
+    [...said].map(([name, all]) => [
+      name,
+      [...all].join(name === 'style' ? ';' : ' '),
+    ])
   );
 }
-
-export function renderStaticDecoratedText(
-  rawText: string,
-  spans: readonly LeafDecorationSpan[],
-  keyPrefix: string,
-  includeStringSpan = false,
-  inline: readonly StaticInterval[] = [],
-  path: StaticPath = [],
-  commentIdsOut?: Set<string>
-): StaticReactNode {
-  const len = rawText.length;
-  const cuts = new Set<number>([0, len]);
-  const rawReplaces: Array<{
-    end: number;
-    span: LeafDecorationSpan;
-    start: number;
-  }> = [];
-  const widgets: Array<{
-    offset: number;
-    side: number;
-    span: LeafDecorationSpan;
-  }> = [];
-  const contentMarks: LeafDecorationSpan[] = [];
-  const cellRanges: CellRange[] = [];
-
-  for (const s of spans) {
-    if (s.kind === 'replace') {
-      const start = Math.max(0, Math.min(len, s.anchorOffset));
-      const end = Math.max(start, Math.min(len, s.focusOffset));
-      if (end > start) rawReplaces.push({ end, span: s, start });
-    } else if (s.kind === 'widget') {
-      const offset = Math.max(0, Math.min(len, s.anchorOffset));
-      widgets.push({ offset, side: s.side ?? 1, span: s });
-    } else if (s.attrs?.['data-live-markdown'] === 'table-cell') {
-      const start = Math.max(0, Math.min(len, s.anchorOffset));
-      const end = Math.max(start, Math.min(len, s.focusOffset));
-      if (end > start) {
-        cellRanges.push({
-          ...(s.attrs['data-live-markdown-align']
-            ? { align: s.attrs['data-live-markdown-align'] }
-            : {}),
-          end,
-          key: s.attrs['data-live-markdown-cell'] ?? `${start}:${end}`,
-          start,
-        });
-        cuts.add(start);
-        cuts.add(end);
-      }
-    } else {
-      const start = Math.max(0, Math.min(len, s.anchorOffset));
-      const end = Math.max(start, Math.min(len, s.focusOffset));
-      if (end > start) {
-        contentMarks.push(s);
-        cuts.add(start);
-        cuts.add(end);
-      }
+const holesIn = ({ children = [0] }: DOMSpec): number =>
+  children.reduce<number>(
+    (sum, child) =>
+      sum + (child === 0 ? 1 : typeof child === 'string' ? 0 : holesIn(child)),
+    0
+  );
+/** The tag of a spec, if it can stand in a line and hold what it has to. */
+const nameOf = (spec: DOMSpec) => {
+  const tag = sanitizeTag(spec.tag, 'span');
+  return INLINE_CONTENT_TAGS.has(tag) && !(VOID_TAGS.has(tag) && holesIn(spec))
+    ? tag
+    : 'span';
+};
+/** The view refuses the same specs. */
+function markOf(spec: DOMSpec, name?: string): Mark {
+  const holes = holesIn(spec);
+  if (holes !== 1) {
+    throw new TypeError(holes ? 'Duplicate content hole' : 'Missing text hole');
+  }
+  return { spec, tag: nameOf(spec), ...(name && { name }) };
+}
+function shellsOf(marks: readonly Mark[]): readonly Shell[] {
+  const shells = new Map<unknown, Mark[]>();
+  for (const mark of marks) {
+    const name = mark.name ?? (marks.length > DEEP ? mark.tag : mark);
+    const shell = shells.get(name);
+    if (shell) shell.push(mark);
+    else shells.set(name, [mark]);
+  }
+  return [...shells.values()];
+}
+/** Adds an element, and returns the place in it. A link in another one would end that. */
+function enter({ ids, into, isLink }: Hole, tag: string, given: Attrs): Hole {
+  const { id } = given;
+  const attrs = id && ids.has(id) ? { ...given, id: undefined } : given;
+  if (id) ids.add(id);
+  const inner: StaticReactNode[] = [];
+  const name = tag === 'a' && isLink ? 'span' : tag;
+  into.push(
+    createStaticElement(
+      name,
+      toStaticReactProps(attrs, undefined, undefined),
+      VOID_TAGS.has(name) ? undefined : inner,
+      `${into.length}`
+    )
+  );
+  return { ids, into: inner, isLink: isLink || name === 'a' };
+}
+/** Draws what a spec has in it, and returns the place for its content. */
+function fill({ children = [0] }: DOMSpec, at: Hole): Hole {
+  let hole = at;
+  for (const child of children) {
+    if (child === 0) {
+      if (children.length === 1) return at;
+      hole = { ...at, into: [] };
+      at.into.push(hole.into);
+    } else if (typeof child === 'string') at.into.push(child);
+    else {
+      const inner = fill(child, enter(at, nameOf(child), child.attrs ?? {}));
+      if (holesIn(child)) hole = inner;
     }
   }
-
-  const replaces = resolveInlineReplaceWinners(rawReplaces);
-  cellRanges.sort((a, b) => a.start - b.start);
-  const cellAt = (pos: number) =>
-    cellRanges.find((c) => pos >= c.start && pos < c.end);
-  const overlays = [
-    ...inline.map(({ end, item, start }) => ({
-      first: pathEquals(start.path, path),
-      from: pathEquals(start.path, path) ? start.offset : 0,
-      item,
-      to: pathEquals(end.path, path) ? end.offset : len,
-    })),
-    ...replaces.map(({ end, span: sp, start }, i) => ({
-      first: true,
-      from: start,
-      item: {
-        ...(sp.attrs ? { attrs: sp.attrs } : {}),
-        ...(sp.className ? { className: sp.className } : {}),
-        ...(sp.render ? { render: sp.render } : {}),
-        key: sp.key ?? `${keyPrefix}.r.${i}`,
-        kind: 'replace' as const,
-      } as StaticDecoration,
-      to: end,
-    })),
-    ...widgets.map(({ offset, side, span: sp }, i) => ({
-      first: true,
-      from: offset,
-      item: {
-        ...(sp.attrs ? { attrs: sp.attrs } : {}),
-        ...(sp.className ? { className: sp.className } : {}),
-        ...(sp.render ? { render: sp.render } : {}),
-        key: sp.key ?? `${keyPrefix}.w.${i}`,
-        kind: 'widget' as const,
-        side,
-      } as StaticDecoration,
-      to: offset,
-    })),
-  ];
-  for (const o of overlays) {
-    if (o.from >= 0 && o.from <= len) cuts.add(o.from);
-    if (o.to >= 0 && o.to <= len) cuts.add(o.to);
+  return hole;
+}
+function open(shell: Shell, at: Hole): Hole {
+  const specs = shell.map(({ spec }) => spec);
+  let hole = enter(at, shell[0]?.tag ?? 'span', {
+    'data-editor-decoration': 'true',
+    ...joinAttrs(
+      specs.map(({ attrs }) => attrs),
+      true
+    ),
+  });
+  // Links go to an id, so each one needs an element.
+  for (const id of specs.flatMap(({ attrs }) => attrs?.id ?? [])) {
+    if (!at.ids.has(id)) enter(hole, 'span', { id });
   }
-  if (!overlays.length && !contentMarks.length && !cellRanges.length) {
-    return includeStringSpan
-      ? createStaticElement(
-          'span',
-          {
-            'data-editor-end': len,
-            'data-editor-start': 0,
-            'data-editor-string': 'true',
-          },
-          rawText || '\uFEFF',
-          `${keyPrefix}.s`
-        )
-      : rawText;
-  }
-
-  const points = [...cuts].sort((a, b) => a - b);
-  const parts: StaticReactNode[] = [];
-  let activeCell: CellRange | undefined;
-  let cellParts: StaticReactNode[] = [];
-  const flush = () => {
-    if (!activeCell) return;
-    parts.push(
-      createStaticElement(
-        'span',
-        {
-          'data-editor-decoration': 'true',
-          'data-live-markdown': 'table-cell',
-          'data-live-markdown-cell': activeCell.key,
-          ...(activeCell.align
-            ? { 'data-live-markdown-align': activeCell.align }
-            : {}),
-        },
-        cellParts,
-        `${keyPrefix}.cell.${activeCell.key}`
-      )
-    );
-    activeCell = undefined;
-    cellParts = [];
-  };
-  const push = (node: StaticReactNode, cell?: CellRange) => {
-    if (!cellRanges.length) {
-      parts.push(node);
-      return;
-    }
-    if (cell?.key !== activeCell?.key) {
-      flush();
-      activeCell = cell;
-    }
-    (activeCell ? cellParts : parts).push(node);
-  };
-  const emitted = new Set<object>();
-  for (let i = 0; i < points.length; i += 1) {
-    const start = points[i];
-    const end = points[i + 1];
-    let hidden = false;
-    for (const o of overlays) {
-      if (o.item.kind === 'replace' && start >= o.from && start < o.to) {
-        hidden = true;
-      }
-      if (o.first && start === o.from && !emitted.has(o)) {
-        emitted.add(o);
-        const isEmptyCell =
-          o.item.kind === 'widget' &&
-          o.item.attrs?.['data-live-markdown-cell'] !== undefined;
-        push(decorationHost(o.item), isEmptyCell ? undefined : cellAt(o.from));
-      }
-    }
-    if (hidden || end === undefined || end <= start) continue;
-    let attrs: Record<string, string | undefined> | undefined;
-    let className = '';
-    const comments: CommentLayer[] = [];
-    for (const s of contentMarks) {
-      if (s.anchorOffset > start || s.focusOffset < end) continue;
-      const rawId = s.attrs?.['data-comment-id'];
-      if (typeof rawId === 'string' && rawId) {
-        const active =
-          s.attrs?.['data-comment-active'] === 'true' ||
-          s.attrs?.['data-comment-active'] === '';
-        let extra: Record<string, string | undefined> | undefined;
-        for (const [k, v] of Object.entries(s.attrs ?? {})) {
-          if (
-            v !== undefined &&
-            !/^data-comment(?:$|-(?:id|ids|active)$)/.test(k)
-          ) {
-            (extra ??= {})[k] = coerceStaticString(v);
-          }
-        }
-        for (const id of rawId.split(/\s+/).filter(Boolean)) {
-          commentIdsOut?.add(id);
-          const cur = comments.find((c) => c.id === id);
-          if (cur) {
-            if (active) cur.active = true;
-            if (s.className) {
-              cur.className = cur.className
-                ? `${cur.className} ${s.className}`
-                : s.className;
-            }
-            if (extra) cur.attrs = Object.assign(cur.attrs ?? {}, extra);
-          } else {
-            comments.push({
-              active,
-              ...(extra ? { attrs: { ...extra } } : {}),
-              className: s.className ?? '',
-              id,
-            });
-          }
-        }
-      } else {
-        if (s.attrs) attrs = Object.assign(attrs ?? {}, s.attrs);
-        if (s.className) {
-          className = className ? `${className} ${s.className}` : s.className;
-        }
-      }
-    }
-    let node: StaticReactNode = includeStringSpan
-      ? createStaticElement(
-          'span',
-          {
-            'data-editor-end': end,
-            'data-editor-start': start,
-            'data-editor-string': 'true',
-          },
-          rawText.slice(start, end),
-          `${keyPrefix}.s.${i}`
-        )
-      : rawText.slice(start, end);
-    if (attrs || className) {
-      node = createStaticElement(
-        'span',
-        {
-          'data-editor-decoration': 'true',
-          ...toStaticReactProps(attrs, className || undefined, undefined),
-        },
-        node,
-        `${keyPrefix}.d.${i}`
-      );
-    }
-    for (let ci = comments.length - 1; ci >= 0; ci -= 1) {
-      const c = comments[ci];
-      node = createStaticElement(
-        'span',
-        {
-          'data-comment': 'true',
-          ...(c.active ? { 'data-comment-active': 'true' } : {}),
-          'data-comment-id': c.id,
-          'data-editor-decoration': 'true',
-          ...toStaticReactProps(c.attrs, c.className || undefined, undefined),
-        },
-        node,
-        `${keyPrefix}.c.${i}.${ci}`
-      );
-    }
-    push(node, cellAt(start));
-  }
-  flush();
-  return parts;
+  for (const spec of specs) hole = fill(spec, hole);
+  return hole;
 }
 
-export function renderStaticDecoratedHtml(
-  rawText: string,
-  spans: readonly LeafDecorationSpan[],
-  commentIds: Set<string>
-): string {
-  return spans.length
-    ? renderStaticElementToHtml(
-        renderStaticDecoratedText(
-          rawText,
-          spans,
-          'h',
-          false,
-          [],
-          [],
-          commentIds
+/** Reads what decorates a root, by the path of each node. Nothing is returned for an editor that nothing decorates. */
+export function decorateStatic(
+  editor: Editor | undefined,
+  kit: StaticKit | undefined,
+  rootName = 'main',
+  isSplit = false
+): ((path: readonly number[]) => StaticDecoration | undefined) | undefined {
+  if (!editor) return undefined;
+  const { plugins } = kit ?? staticKitFromEditor(editor);
+  const sources = plugins.getFacet(decorationFacet);
+  if (!sources.length) return undefined;
+  const { state } = editor;
+  const root = rootName === 'main' ? undefined : rootName;
+  const scope = { editor };
+  const found = new Map<string, StaticDecoration>();
+  const shown = new Set<string>();
+  const ids = new Set<string>();
+  const lanes = lanesOf({ editor, root, scope, readOnly: () => true }, sources);
+  /** Places for what has a key. Each is there once, however many blocks and texts it goes over. */
+  const hosts = (kind: string, keys: readonly string[] = [], tag = 'span') => {
+    const items = keys.flatMap((key) => {
+      const id = `${kind}:${key}`;
+      if (shown.has(id)) return [];
+      shown.add(id);
+      const attrs = {
+        'data-editor-decoration': 'true',
+        'data-editor-decoration-kind': kind,
+        'data-editor-decoration-key': key,
+      };
+      return createStaticElement(tag, attrs, null, id);
+    });
+    return items.length || kind === 'replace' ? items : undefined;
+  };
+  const lineOf = (
+    { node, pos, size }: PlacedNode,
+    parts: readonly DOMPart[],
+    lights: ReturnType<typeof lanes.lights>
+  ): Line => {
+    const marks = new Map<DOMPart, Mark>();
+    const text = flatText(state, node);
+    /** A place in the line that is not within a letter. */
+    const place = (given: number, by: number) => {
+      const at = Math.min(Math.max(Math.trunc(given), 0), size - 2);
+      const isIn = /^[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(
+        text.slice(at, at + 2)
+      );
+      return isIn ? at + by : at;
+    };
+    const cut = <T extends Readonly<{ from: number; to: number }>>(
+      part: T
+    ) => ({
+      ...part,
+      from: place(part.from, -1),
+      to: place(part.to, 1),
+    });
+    const all = parts.flatMap((part): readonly DOMPart[] => {
+      if (part.kind === 'widget') {
+        return part.block ? [] : [{ ...part, at: place(part.at, -1) }];
+      }
+      if (part.kind === 'node') return [];
+      const own = cut(part);
+      if (own.kind === 'mark') marks.set(own, markOf(own.spec));
+      return [own];
+    });
+    for (const light of lights) {
+      const tag = tagOf(light);
+      // Static output never has the focus.
+      if (!tag || light.visibility === 'focused') continue;
+      const { channel, key } = light;
+      const attrs = {
+        'data-highlight': channel,
+        ...(key && { 'data-highlight-key': encodeURIComponent(key) }),
+      };
+      const spec = { tag, attrs };
+      const own = cut({ ...light, kind: 'mark', spec } as const);
+      marks.set(own, markOf(spec, `${tag} ${channel}`));
+      all.push(own);
+    }
+    return {
+      overs: new Overs(all, pos + 1),
+      marks,
+      folds: all.flatMap((part) => {
+        if (part.kind !== 'replace') return [];
+        const { from, key, to } = part;
+        return { key, from: from + pos + 1, to: to + pos + 1 };
+      }),
+      end: pos + size - 1,
+      isLink: false,
+    };
+  };
+  const write = (
+    { node, pos, size }: PlacedNode,
+    { end: last, folds, isLink, marks, overs }: Line
+  ): StaticDecoration | undefined => {
+    const text = node.text as string;
+    const end = pos + size;
+    const top: Hole = { ids, into: [], isLink };
+    let opened: ReadonlyArray<readonly [shell: Shell, hole: Hole]> = [];
+    let hasLetters = false;
+    const put = (items: Items = [], over: readonly Mark[] = []) => {
+      if (!items.length) return;
+      const shells = shellsOf(over);
+      const other = shells.findIndex((shell, i) => {
+        const was = opened[i]?.[0];
+        return (
+          was?.length !== shell.length ||
+          shell.some((mark, k) => mark !== was[k])
+        );
+      });
+      opened = opened.slice(0, other === -1 ? shells.length : other);
+      for (const shell of shells.slice(opened.length)) {
+        const at = opened.at(-1)?.[1] ?? top;
+        opened = [...opened, [shell, open(shell, at)]];
+      }
+      (opened.at(-1)?.[1] ?? top).into.push(...items);
+    };
+    const marksIn = (over: readonly Over[]) =>
+      over.flatMap(({ part }) => marks.get(part) ?? []);
+    /** Places for what has no letters, in the marks that hold such things too. */
+    const putHosts = (items: Items | undefined, at: number) => {
+      put(
+        items,
+        marksIn(
+          overs.all.filter(
+            ({ from, to }) => from <= at && (at < to || to === last)
+          )
         )
+      );
+    };
+    const putText = (from: number, to: number, over?: readonly Mark[]) => {
+      const letters = text.slice(from, to);
+      const attrs = {
+        'data-editor-end': to,
+        'data-editor-start': from,
+        'data-editor-string': 'true',
+      };
+      const item = isSplit
+        ? createStaticElement('span', attrs, letters || '\uFEFF', `s${from}`)
+        : letters;
+      hasLetters = true;
+      put([item], over);
+    };
+    for (const [a, b, over] of overs.pieces(pos, end)) {
+      putHosts(hosts('widget', overs.widgets.get(a)), a);
+      const fold = folds.find(({ from, to }) => from <= a && a < to);
+      if (fold) putHosts(hosts('replace', [fold.key]), a);
+      else putText(a - pos, b - pos, marksIn(over));
+    }
+    putHosts(hosts('widget', overs.widgets.get(end)), end);
+    if (!text) putText(0, 0);
+    const { into } = top;
+    if (into.length === 1 && into[0] === text) return undefined;
+    return hasLetters ? { text: into } : { fold: into };
+  };
+  const walk = (
+    at: PlacedNode,
+    path: string,
+    up?: NodeJSON,
+    line?: Line
+  ): void => {
+    const { key, node, pos, size } = at;
+    const keep = (now: StaticDecoration = {}) => {
+      if (Object.values(now).some(Boolean)) found.set(path, now);
+    };
+    if (!node.children) {
+      if (line) keep(write(at, line));
+      return;
+    }
+    const parts = lanes.parts(node, key, up);
+    const attrs = joinAttrs(
+      parts.flatMap((part) =>
+        part.kind === 'node' ? [part.attrs, { class: part.class }] : []
       )
-    : escapeHtmlText(rawText);
+    );
+    const own = { attrs: Object.keys(attrs).length ? attrs : undefined };
+    if (isInline(state, node)) {
+      const widgets = (place: number) =>
+        hosts('widget', line?.overs.widgets.get(place));
+      const fold = line?.folds.find(
+        ({ from, to }) => from <= pos && pos + size <= to
+      );
+      const now = {
+        ...own,
+        before: widgets(pos),
+        fold: fold && hosts('replace', [fold.key]),
+      };
+      const isLink = line?.isLink || typeof node.url === 'string';
+      if (!fold) each(at, path, line && { ...line, isLink });
+      keep({ ...now, after: widgets(pos + size) });
+      return;
+    }
+    const beside = (isBehind: boolean) =>
+      hosts(
+        'widget',
+        parts.flatMap((part) =>
+          part.kind === 'widget' && part.block && !!part.at === isBehind
+            ? part.key
+            : []
+        ),
+        'div'
+      );
+    const fold = parts.find((part) => part.kind === 'replace' && part.block);
+    const before = beside(false);
+    if (!fold) {
+      const lights = lanes.lights(node, key, up);
+      const isBare =
+        !lights.length &&
+        parts.every((part) => part.kind === 'node' || 'block' in part);
+      each(at, path, isBare ? undefined : lineOf(at, parts, lights));
+    }
+    keep({
+      ...own,
+      before,
+      fold:
+        fold && 'key' in fold ? hosts('replace', [fold.key], 'div') : undefined,
+      after: beside(true),
+    });
+  };
+  const each = (at: PlacedNode, path: string, line?: Line) => {
+    const inside = at.inside();
+    for (const [i, child] of inside.entries()) {
+      walk(child, `${path},${i}`, at.node, line);
+    }
+    // The empty text of an empty element has no place of its own.
+    if (line && !inside.length) {
+      const empty = { ...at, node: { text: '' }, pos: at.pos + 1, size: 0 };
+      walk(empty, `${path},0`, at.node, line);
+    }
+  };
+  const stops: Array<(() => void) | void> = [];
+  try {
+    for (const { observe } of sources) {
+      stops.push(observe?.({ editor, scope, id: idOf(scope), refresh() {} }));
+    }
+    const whole = span(0, state.doc.size(root), root);
+    lanes.survey(state, [whole]);
+    for (const [i, at] of state.doc.blocks(whole).entries()) walk(at, `${i}`);
+  } finally {
+    for (const stop of stops) stop?.();
+  }
+  return found.size ? (path) => found.get(`${path}`) : undefined;
+}
+/** Draws a node between what stands beside it, or what stands for it. */
+export function drawAround<T>(
+  around: StaticDecoration | undefined,
+  print: (items: Items | undefined) => T,
+  draw: () => T
+): T | T[] {
+  const { after, before, fold } = around ?? {};
+  return fold || before || after
+    ? [print(before), fold ? print(fold) : draw(), print(after)]
+    : draw();
 }

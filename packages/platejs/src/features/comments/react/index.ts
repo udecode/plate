@@ -4,7 +4,6 @@ import {
   definePlugin,
   type Editor,
   ends,
-  getPluginStore,
   hasPlugin,
   isElementNode,
   keymap,
@@ -16,6 +15,7 @@ import {
   widthOf,
 } from '../../../core';
 import { domEvents, type MountedHost, viewFacet } from '../../../core/mounted';
+import { recall } from '../../../core/recall';
 import {
   CommentsPlugin as CoreCommentsPlugin,
   commentsActiveIds,
@@ -36,25 +36,14 @@ import {
   type PendingComment,
 } from '../../../features/comments';
 import { useOptionalEditor } from '../../../react';
+import { runtimeKeyOf } from '../runtime';
 
 const mountListenersByEditor = new WeakMap<object, Set<() => void>>();
 const mountsByEditor = new WeakMap<object, Set<MountedHost>>();
 
-const mountKeyOf = (editor: Editor): object => {
-  try {
-    return getPluginStore(editor, CoreCommentsPlugin.key);
-  } catch {
-    return editor;
-  }
-};
-
 const registerMount = (mounted: MountedHost) => {
-  const key = mountKeyOf(mounted.editor);
-  let set = mountsByEditor.get(key);
-  if (!set) {
-    set = new Set();
-    mountsByEditor.set(key, set);
-  }
+  const key = runtimeKeyOf(mounted.editor);
+  const set = recall(mountsByEditor, key, () => new Set());
   set.add(mounted);
   notifyMountListeners(mounted.editor);
   return () => {
@@ -65,24 +54,38 @@ const registerMount = (mounted: MountedHost) => {
 };
 
 const notifyMountListeners = (editor: Editor) => {
-  const listeners = mountListenersByEditor.get(mountKeyOf(editor));
+  const listeners = mountListenersByEditor.get(runtimeKeyOf(editor));
   if (!listeners) return;
   for (const listener of [...listeners]) listener();
 };
 
 const subscribeMountListeners = (editor: Editor, listener: () => void) => {
-  const key = mountKeyOf(editor);
-  let listeners = mountListenersByEditor.get(key);
-  if (!listeners) {
-    listeners = new Set();
-    mountListenersByEditor.set(key, listeners);
-  }
+  const key = runtimeKeyOf(editor);
+  const listeners = recall(mountListenersByEditor, key, () => new Set());
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
     if (listeners.size === 0) mountListenersByEditor.delete(key);
   };
 };
+
+/** The threads of the commented text that somebody presses, or of that in a pressed link. */
+function commentIdsUnder(target: EventTarget | null): readonly string[] {
+  const el =
+    target instanceof Element
+      ? target
+      : target instanceof Node
+        ? target.parentElement
+        : null;
+  const marked = '[data-comment-id]';
+  const hit =
+    el?.closest(marked) ??
+    (el?.tagName === 'A' ? el.querySelector(marked) : null);
+  const ids =
+    hit?.getAttribute('data-comment-ids') ??
+    hit?.getAttribute('data-comment-id');
+  return ids?.split(/\s+/).filter(Boolean) ?? [];
+}
 
 /** React plugin for anchored inline comment threads, press activation, and keyboard shortcut. */
 export const CommentsPlugin =
@@ -94,54 +97,14 @@ export const CommentsPlugin =
       provide(viewFacet, (mounted) => registerMount(mounted)),
       domEvents({
         pointerdown({ editor, event }) {
-          const { target } = event;
-          const el =
-            target instanceof Element
-              ? target
-              : target instanceof Node
-                ? target.parentElement
-                : null;
-          const commentEl =
-            el?.closest('[data-comment-id]') ??
-            (el?.tagName === 'A'
-              ? el.querySelector('[data-comment-id]')
-              : null);
-          if (commentEl) {
-            const rawIds =
-              commentEl.getAttribute('data-comment-ids') ??
-              commentEl.getAttribute('data-comment-id');
-            const ids = rawIds ? rawIds.split(/\s+/).filter(Boolean) : [];
-            if (ids.length > 0) {
-              commentsSetActive(editor, ids);
-              return;
-            }
-          }
-          if (commentsActiveIds(editor).length > 0) {
-            commentsSetActive(editor, []);
+          const ids = commentIdsUnder(event.target);
+          if (ids.length > 0 || commentsActiveIds(editor).length > 0) {
+            commentsSetActive(editor, ids);
           }
         },
         click({ editor, event }) {
-          const { target } = event;
-          const el =
-            target instanceof Element
-              ? target
-              : target instanceof Node
-                ? target.parentElement
-                : null;
-          const commentEl =
-            el?.closest('[data-comment-id]') ??
-            (el?.tagName === 'A'
-              ? el.querySelector('[data-comment-id]')
-              : null);
-          if (commentEl) {
-            const rawIds =
-              commentEl.getAttribute('data-comment-ids') ??
-              commentEl.getAttribute('data-comment-id');
-            const ids = rawIds ? rawIds.split(/\s+/).filter(Boolean) : [];
-            if (ids.length > 0) {
-              commentsSetActive(editor, ids);
-            }
-          }
+          const ids = commentIdsUnder(event.target);
+          if (ids.length > 0) commentsSetActive(editor, ids);
         },
       }),
       keymap(CoreCommentsPlugin.key, {
@@ -245,7 +208,7 @@ function collectMountedAreaRoots(
   editor: Editor,
   scope: unknown
 ): ReadonlySet<string> | null {
-  const mounts = mountsByEditor.get(mountKeyOf(editor));
+  const mounts = mountsByEditor.get(runtimeKeyOf(editor));
   if (!mounts || mounts.size === 0) return null;
   const roots = new Set<string>();
   for (const m of mounts) {
@@ -386,7 +349,7 @@ function buildCommentThreadIndex(
     const ranges =
       att.type === 'range'
         ? att.status === 'attached'
-          ? [att.range]
+          ? att.ranges
           : []
         : att.ranges;
     if (att.type === 'change' && att.groupId) {

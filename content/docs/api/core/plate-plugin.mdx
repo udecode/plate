@@ -359,7 +359,7 @@ Read plugin state and schema identity through `getPluginStore(editor, Plugin)`,
   `data-editor-inline`, `data-editor-leaf`, `data-editor-root`,
   `data-editor-string`, `data-editor-zero-width`, `data-editor-selected`,
   `data-editor-focused`, `data-editor-selection-mode`), refs, and event handlers
-  are rejected. Use `decorationFacet` for inline text ranges and components or
+  are rejected. Use `decoration(...)` for inline text ranges and components or
   slots for structure.
 - `render.mark` (`object` *(optional)*):
 
@@ -416,30 +416,20 @@ Read plugin state and schema identity through `getPluginStore(editor, Plugin)`,
 
   Enables or disables the plugin. Used by Plate to determine if the plugin
   should be used.
-- <span id="properties-attrs-decorate" />`decorate` (`Decorate<D>` *(optional)*):
+- <span id="properties-attrs-decorate" />`decoration(source)` (`DecorationSource`):
 
-  Supplies transient keyed ranges through `read({ entry, ...context })`.
-  `observe({ refresh, ...context })` owns source invalidation and cleanup;
-  static rendering reads the source without subscribing. A read depends on
-  its entry, the nodes inside it and observed state, so an element entry may
-  return ranges for its descendants.
+  Registers a typed decoration source from `build()`. Choose the narrowest lane:
 
-  `attributes` accepts a plain attribute object, a pure callback
-  receiving the inferred plugin context plus `entry` and `decoration`, or
-  `null` to clear inherited presentation. Configure an existing source's
-  attributes without repeating its reader or observer. A new source requires
-  `read`.
+  - `block(node, view)`: Returns `BlockPart` (`DOMPart | HighlightPart`) for one block. Add `isPaint: true` when returning only `HighlightPart` items so off-screen blocks are skipped.
+  - `container: { types, decorate(node, view) }`: Returns child `BlockPart` arrays for container blocks where a line depends on earlier lines.
+  - `nodes(state, view)`: Returns `[nodeKey, DOMPart]` pairs from the whole `EditorState` and `DecorationContext` (use `cutRange(state, range)` to split a `Span` per block).
+  - `ranges(editor)`: Returns a `RangeLayer<HighlightLook>` for highlight ranges that track document edits.
+  - `folds(state, scope)`: Returns `FoldSpec` entries to collapse blocks or text spans.
+  - `selections(state, scope)`: Returns `SelectionLook` entries for secondary selections.
+  - `overlays(state, scope)`: Returns `OverItem` entries drawn over text (`data-over="caret | range | box"`).
+  - `observe({ editor, scope, id, refresh })`: Subscribes to external changes and returns cleanup (`refresh(blocks)` or `refresh(null)` for `block`/`container`; `refresh([])` for `nodes`/`folds`/`selections`). Static rendering reads sources without subscribing.
 
-  Presentation classes concatenate with semantic classes, styles merge
-  shallowly, and other supplied attributes override the reader's attributes.
-  Use `className`, `style`, `data-*`, and `aria-*`; inline markup and event
-  handlers belong to components. Callbacks run after each source read and
-  add no subscription. Changes to external inputs require the source's
-  `observe` contract.
-
-  Set `static: false` to omit an editing-only decoration source (such as search
-  highlights, lint underlines, or remote cursors) from `<EditorStatic>` and
-  `renderStaticHtml`. Defaults to `true`.
+  Style highlight channels with `::highlight(editor-<channel>)` (defaults live in `@layer platejs`). In print and static output, comments, suggestions, and any `HighlightLook` with `print` (`'mark' | 'ins' | 'del'`) render elements with `data-highlight="<channel>"`; all other highlights are omitted.
 - `editOnly` (`boolean | EditOnlyConfig` *(optional)*):
 
   Configures which plugin functionalities are active only when the editor is not read-only.

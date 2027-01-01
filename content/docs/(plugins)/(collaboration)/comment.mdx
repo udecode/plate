@@ -114,7 +114,7 @@ Click "up to 24 hours" to open both conversations. Edit the highlighted text, th
 
 <ComponentPreview name="comment-demo" defaultTab="overlap" hideTabs height="360px" caption="Edit text inside and around overlapping comment ranges to see anchors expand, contract, and survive undo." />
 
-Inserting text inside a range expands it; deleting text contracts it. Text inserted at either boundary stays outside. An intentional atomic replacement carries the target to its replacement text. Deleting the target and typing later is a separate edit, so the later text does not inherit the comment. Content that lands between a deleted range's ends can still join it, such as text typed into a paragraph the range emptied or a block moved into that spot. When no range can be shown, `attachment(id)` reports `unavailable`; **All comments** keeps the thread and its original excerpt reachable without a stale block badge. Undo and redo in the live session restore mapped coverage, including backward direction and overlaps.
+Inserting text inside a range expands it; deleting text contracts it. Text inserted at either boundary stays outside. An intentional atomic replacement carries the target to its replacement text. Deleting the target and typing later is a separate edit, so the later text does not inherit the comment. Text typed into a paragraph the range emptied can still join it. Moving a block between two parts of a comment keeps only the original parts without attaching the moved block. When no range can be shown, `attachment(id)` reports `unavailable`; **All comments** keeps the thread and its original excerpt reachable without a stale block badge. Undo and redo in the live session restore mapped coverage, including backward direction and overlaps.
 
 Drag a commented phrase, or cut it and paste it right away in the same editor, and the comment moves with the text. Undo and redo move it back and forth. When only part of the phrase moves, the comment keeps the part that stays, and letters the move brings from outside never join it. In Suggesting, the comment stays on the struck original until the move is accepted or rejected. A pasted copy, and a cut pasted a second time, carry no comment. A paste without formatting, a paste after another edit or into another editor, and any move in a document bound to a sync room map the comment by position, so a comment whose whole text moves reads `unavailable`.
 
@@ -176,7 +176,7 @@ export function selectCommentThread(threadId: string) {
 
 | Value | Meaning |
 | --- | --- |
-| `{ type: 'range', status: 'attached', range, elementId, quote }` | Current mapped coverage, start block ID, and live quote text are available |
+| `{ type: 'range', status: 'attached', range, ranges, elementId, quote }` | Current mapped coverage (`range` is the first piece in `ranges`), start block ID, and live quote text are available |
 | `{ type: 'range', status: 'unavailable' }` | No range can be shown in this document projection |
 | `{ type: 'change', id, status, activeChangeId, groupId, ranges, locations, incarnation?, members? }` | Resolved authored change outcome (`pending`, `accepted`, `rejected`, `contested`, `deleted`, or `unavailable` when `AuthoredPlugin` is absent); `ranges` and `locations` are empty under a preview while `activeChangeId` and `groupId` stay populated |
 | `null` | No thread exists for that ID |
@@ -634,7 +634,7 @@ Review every report row, then save `migrated.output` together with the non-null 
 
 - `commentsCreate` and `commentsCreateThread` resolve to `Promise<CommentMutationResult<string>>`; all other durable actions resolve to `Promise<CommentMutationResult<undefined>>`. Check `result.status === 'applied'` before clearing composer input (`'aborted'`, `'invalid'` with `reason`, `'rejected'`, and `'stale'` keep input intact).
 - Pass ranges from the calling view to `commentsBegin` and `commentsCreateThread`, and read `commentsPendingRange(editor)`, `commentsAttachment(editor, id)`, and `commentsSubscribeAttachments(editor, fn)` through the exact view consuming them.
-- `commentsSubscribeThread` and `commentsSubscribeThreads` observe semantic thread changes only; `commentsSubscribeAttachments` observes placement mapping; `commentsSubscribeAnchors` fires before `mutate` on create and when saved anchors or orphan issues change.
+- `commentsSubscribeThread` and `commentsSubscribeThreads` observe semantic thread changes only; `commentsSubscribeAttachments` observes placement mapping; `commentsSubscribeAnchors` fires when a thread's saved anchor is committed, replaced, or removed, or when orphan issues change.
 
 ### Copied UI and floating margin column
 

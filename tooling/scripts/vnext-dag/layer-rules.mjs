@@ -15,7 +15,6 @@ export const CORE_LEAVES = new Set([
   'html/engine/list',
   'html/engine/node',
   'html/engine/read',
-  'html/engine/render',
   'html/engine/selector',
   'html/engine/spec',
   'html/engine/write',
@@ -38,7 +37,6 @@ export const LAYER_3_ORDERED = [
 export const LAYER_3_SIBLINGS = new Set([
   'calc',
   'compiler',
-  'diagnostics',
   'diff',
   'interchange',
   'lens',
@@ -47,7 +45,6 @@ export const LAYER_3_SIBLINGS = new Set([
   'outline',
   'pagination',
   'safety',
-  'search',
   'spatial',
   'template',
   'timeline',

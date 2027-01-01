@@ -94,7 +94,7 @@ For headless editors or custom decoration renderers without React, import `NonPr
 
 Visibility lives in each mounted view's `initialViewState` (`enabled: boolean | null`), falling back to `initialState.defaultEnabled` (`false` by default). Two views mounted on the same editor toggle independently.
 
-`NonPrintingPlugin` emits mark decorations for inline whitespace (`data-non-printing="space" | "nbsp" | "tab" | "soft-break"` with `data-non-printing-glyph`). In React, `NonPrintingPlugin` emits `aria-hidden="true"` zero-shift widget decorations for leaf block endings (`data-non-printing="paragraph"`) and manual breaks (`data-non-printing="page-break" | "column-break" | "section-break"` with `data-non-printing-label`), while headless `NonPrintingPlugin` emits node decorations for those entries. Static rendering skips non-printing decorations (`decorate.static = false`).
+`NonPrintingPlugin` uses `nonPrintingParts(state, node, symbols)` (from `platejs/non-printing`) inside its `block` decoration lane to emit `DOMPart` marks for inline whitespace (`data-non-printing="space" | "nbsp" | "tab" | "soft-break"` with `data-non-printing-glyph`), zero-shift widget parts for leaf block endings (`data-non-printing="paragraph"`), and markers for manual breaks (`data-non-printing="page-break" | "column-break" | "section-break"` with `data-non-printing-label`). Static rendering omits non-printing markers.
 
 ## Keyboard behavior
 

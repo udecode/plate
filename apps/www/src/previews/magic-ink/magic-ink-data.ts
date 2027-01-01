@@ -1,19 +1,17 @@
 import {
-  type DecorationEntry,
-  decorationFacet,
+  decoration,
   definePlugin,
+  type DOMPart,
   draw,
+  type Editor,
   getPluginStore,
-  isTextNode,
   type NodeJSON,
   pluginStoreFacet,
   provide,
-  span,
+  textsIn,
+  type ViewId,
 } from 'platejs';
 import type { InkBrush } from 'platejs/ink';
-
-type Decoration =
-  ReturnType<DecorationEntry['decorate']> extends Iterable<infer D> ? D : never;
 
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -182,6 +180,11 @@ const HIGHLIGHT_CLASSES = {
     'rounded-[3px] bg-violet-100/90 text-violet-900 underline decoration-violet-500/80 decoration-2 underline-offset-2 dark:bg-violet-950/60 dark:text-violet-200',
 };
 
+const magicHighlightByView = new WeakMap<
+  ViewId,
+  Readonly<{ editor: Editor; state: HighlightState }>
+>();
+
 const MagicHighlightPluginBase = definePlugin({
   key: 'magicHighlight',
   build: () => [
@@ -189,40 +192,47 @@ const MagicHighlightPluginBase = definePlugin({
       initialState: (): HighlightState => ({ applied: [], pending: [] }),
       key: 'magicHighlight',
     }),
-    provide(decorationFacet, {
-      decorate: ({ editor, state, visible }) => {
-        const store = getPluginStore(editor, BaseMagicHighlightPlugin);
-        const ranges =
-          visible.length > 0 ? visible : [span(0, state.doc.size())];
-        const decorations: Decoration[] = [];
-        for (const range of ranges) {
-          for (const [, at, node] of state.doc.nodes(range)) {
-            if (!isTextNode(node) || node.text.length === 0) continue;
-            for (const kind of ['pending', 'applied'] as const) {
-              for (const word of store.get(kind)) {
-                for (const [start, end] of findWholeWordSpans(
-                  node.text,
-                  word
-                )) {
-                  decorations.push({
-                    kind: 'mark',
-                    range: span(at.pos + start, at.pos + end, at.root),
-                    spec: draw({
-                      attrs: { 'data-magic-match': kind },
-                      className: HIGHLIGHT_CLASSES[kind],
-                      tag: 'span',
-                    }),
-                  });
-                }
+    decoration({
+      pluginKey: 'magicHighlight',
+      block: (node, { id }) => {
+        const entry = magicHighlightByView.get(id);
+        if (!entry) return [];
+        const { editor, state } = entry;
+        if (state.pending.length === 0 && state.applied.length === 0) return [];
+        const out: DOMPart[] = [];
+        for (const [at, leaf] of textsIn(editor.state, node)) {
+          if (leaf.text.length === 0) continue;
+          for (const kind of ['pending', 'applied'] as const) {
+            for (const word of state[kind]) {
+              for (const [start, end] of findWholeWordSpans(leaf.text, word)) {
+                out.push({
+                  kind: 'mark',
+                  from: at + start,
+                  to: at + end,
+                  spec: draw({
+                    attrs: { 'data-magic-match': kind },
+                    className: HIGHLIGHT_CLASSES[kind],
+                    tag: 'span',
+                  }),
+                });
               }
             }
           }
         }
-        return decorations;
+        return out;
       },
-      observe: ({ editor, refresh }) =>
-        getPluginStore(editor, BaseMagicHighlightPlugin).subscribe(refresh),
-      pluginKey: 'magicHighlight',
+      observe: ({ editor, id, refresh }) => {
+        const store = getPluginStore(editor, BaseMagicHighlightPlugin);
+        magicHighlightByView.set(id, { editor, state: store.get() });
+        const stop = store.subscribe((next) => {
+          magicHighlightByView.set(id, { editor, state: next });
+          refresh(null);
+        });
+        return () => {
+          stop();
+          magicHighlightByView.delete(id);
+        };
+      },
     }),
   ],
 });

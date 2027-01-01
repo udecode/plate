@@ -1,7 +1,7 @@
 // Shows a document on pages. Rows stay in one flow; a page boundary is space inside of it, drawn by the kernel as a
 // decoration: the text after it moves down as it is and its block gets the same space below it. No line box changes, so
 // a boundary never changes where a line wraps, and rows are read where they stand.
-import type { Decoration, EditorState, NodeKey, Span } from '../../core';
+import type { DOMPart, EditorState, NodeKey, Span } from '../../core';
 import { point } from '../../core';
 import type { MountedHost } from '../../core/mounted';
 import { blockAt, required } from '../../dom/layout';
@@ -362,7 +362,10 @@ export class Paged {
       : ruler.box(el).top - ruler.box(this.#mounted.host).top;
   }
   /** What the kernel draws on the rows of a document that it shows a part of. */
-  decorations(state: EditorState, visible: readonly Span[]): Decoration[] {
+  decorations(
+    state: EditorState,
+    visible: readonly Span[]
+  ): Array<readonly [NodeKey, DOMPart]> {
     const { book } = this;
     if (book.state?.doc !== state.doc) {
       for (const key of book.rows.follow(state)) this.#edited.add(key);

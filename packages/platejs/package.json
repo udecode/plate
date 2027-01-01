@@ -367,11 +367,6 @@
       "import": "./dist/labs/lens/index.js",
       "default": "./dist/labs/lens/index.js"
     },
-    "./labs/lint": {
-      "types": "./dist/labs/lint/index.d.ts",
-      "import": "./dist/labs/lint/index.js",
-      "default": "./dist/labs/lint/index.js"
-    },
     "./labs/mcp-apps": {
       "types": "./dist/labs/mcp-apps/index.d.ts",
       "import": "./dist/labs/mcp-apps/index.js",

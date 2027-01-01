@@ -4,14 +4,14 @@ import { cva } from 'class-variance-authority';
 import { cn } from 'cn';
 import { ChevronRight, Maximize2 } from 'lucide-react';
 import {
-  decorationFacet,
+  decoration,
   elementOf,
+  type FoldSpec,
   hasPlugin,
   type Heading,
   isElementNode,
   type NodeKey,
   point,
-  provide,
   tocFoldRegion,
   tocHeadings,
   tocHoist,
@@ -726,78 +726,61 @@ function TocHoistHideWidget() {
 }
 
 const tocUiDecorations = [
-  provide(decorationFacet, {
-    decorate: ({ editor, scope }) => {
-      const view = scope ?? editor;
-      const flashKey = TOC_FLASH_STATES.get(view)?.key;
-      const decorations: Array<
-        | {
-            readonly attrs: Readonly<Record<string, string>>;
-            readonly kind: 'node';
-            readonly node: NodeKey;
-          }
-        | {
-            readonly block: true;
-            readonly key: string;
-            readonly kind: 'replace';
-            readonly range: {
-              readonly anchor: ReturnType<typeof point>;
-              readonly focus: ReturnType<typeof point>;
-            };
-          }
-      > = [];
-      if (flashKey && elementOf(editor, flashKey)) {
-        decorations.push({
-          attrs: { 'data-nav-target': 'true' },
-          kind: 'node',
-          node: flashKey,
+  decoration({
+    pluginKey: TocPlugin.key,
+    nodes: (state, { scope }) => {
+      const flashKey = TOC_FLASH_STATES.get(scope)?.key;
+      if (!flashKey || !elementOf(state, flashKey)) return [];
+      return [
+        [
+          flashKey,
+          {
+            attrs: { 'data-nav-target': 'true' },
+            kind: 'node',
+          },
+        ],
+      ];
+    },
+    folds: (state, scope) => {
+      if (!hasPlugin(scope.editor, TocPlugin)) return [];
+      const hoist = tocHoistController(scope).snapshot();
+      if (hoist.status !== 'active' || !hoist.range) return [];
+      const folds: FoldSpec[] = [];
+      const docSize = state.doc.size();
+      const startPos = hoist.range.anchor.pos;
+      const endPos = hoist.range.focus.pos;
+      if (startPos > 0) {
+        folds.push({
+          key: `toc-hoist-hide:before:${startPos}`,
+          range: {
+            anchor: point(0),
+            focus: point(startPos, undefined, -1),
+          },
         });
       }
-      if (hasPlugin(editor, TocPlugin)) {
-        const hoist = tocHoistController(view).snapshot();
-        if (hoist.status === 'active' && hoist.range) {
-          const docSize = editor.state.doc.size();
-          const startPos = hoist.range.anchor.pos;
-          const endPos = hoist.range.focus.pos;
-          if (startPos > 0) {
-            decorations.push({
-              block: true,
-              key: `toc-hoist-hide:before:${startPos}`,
-              kind: 'replace',
-              range: {
-                anchor: point(0),
-                focus: point(startPos, undefined, -1),
-              },
-            });
-          }
-          if (endPos < docSize) {
-            decorations.push({
-              block: true,
-              key: `toc-hoist-hide:after:${endPos}`,
-              kind: 'replace',
-              range: {
-                anchor: point(endPos),
-                focus: point(docSize, undefined, -1),
-              },
-            });
-          }
-        }
+      if (endPos < docSize) {
+        folds.push({
+          key: `toc-hoist-hide:after:${endPos}`,
+          range: {
+            anchor: point(endPos),
+            focus: point(docSize, undefined, -1),
+          },
+        });
       }
-      return decorations;
+      return folds;
     },
     observe: ({ editor, refresh, scope }) => {
-      const view = scope ?? editor;
-      const flashState = getTocFlashState(view);
-      flashState.listeners.add(refresh);
+      const trigger = () => refresh([]);
+      const flashState = getTocFlashState(scope);
+      flashState.listeners.add(trigger);
       const unsubHoist = hasPlugin(editor, TocPlugin)
-        ? tocHoistController(view).subscribe(refresh)
+        ? tocHoistController(scope).subscribe(trigger)
         : undefined;
       return () => {
-        flashState.listeners.delete(refresh);
+        flashState.listeners.delete(trigger);
         unsubHoist?.();
       };
     },
-    pluginKey: TocPlugin.key,
   }),
 ];
 

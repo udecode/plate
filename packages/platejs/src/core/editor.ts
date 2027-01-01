@@ -135,6 +135,17 @@ export function openEditor(options: EditorOptions = {}): Editor {
     for (const clean of last?.reverse() ?? []) clean();
     return !!last;
   };
+  const updateResult: Editor['updateResult'] = (run, meta) => {
+    const nextMeta: UpdateMeta = { ...meta };
+    return session.update((tx) => {
+      ACTIVE_UPDATE_META.set(tx, nextMeta);
+      try {
+        return run(tx);
+      } finally {
+        ACTIVE_UPDATE_META.delete(tx);
+      }
+    }, nextMeta);
+  };
   const editor: Editor = {
     id,
     userId,
@@ -159,28 +170,10 @@ export function openEditor(options: EditorOptions = {}): Editor {
       refresh();
     },
     update(run, meta) {
-      const nextMeta: UpdateMeta = meta ? { ...meta } : {};
-      const result = session.update((tx) => {
-        ACTIVE_UPDATE_META.set(tx, nextMeta);
-        try {
-          return run(tx);
-        } finally {
-          ACTIVE_UPDATE_META.delete(tx);
-        }
-      }, nextMeta);
+      const result = updateResult(run, meta);
       return result.status === 'committed' ? result.receipt : null;
     },
-    updateResult(run, meta) {
-      const nextMeta: UpdateMeta = meta ? { ...meta } : {};
-      return session.update((tx) => {
-        ACTIVE_UPDATE_META.set(tx, nextMeta);
-        try {
-          return run(tx);
-        } finally {
-          ACTIVE_UPDATE_META.delete(tx);
-        }
-      }, nextMeta);
-    },
+    updateResult,
     can: (run) => {
       const prev = host.isDry;
       host.isDry = true;

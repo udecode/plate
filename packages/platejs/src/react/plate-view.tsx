@@ -28,7 +28,7 @@ import {
   slotFacet,
 } from '../core/facets';
 import { dispatchMountedDomEvent } from '../core/mounted';
-import { selectionOf, span } from '../core/read';
+import { span } from '../core/read';
 import {
   type DOMSpec,
   type ElementNode,
@@ -114,33 +114,32 @@ function holeTag(spec: DOMSpec): string | undefined {
   }
   return undefined;
 }
-function matchNodeWrappers(
+/** What draws around an element, the innermost first. */
+const wrappersOf = (
+  wrappers: readonly NodeWrapperEntry[],
+  editor: Editor,
+  element: NodeJSON | null | undefined,
+  nodeKey: NodeKey
+) =>
+  element && isElementNode(element)
+    ? wrappers.flatMap(({ targets, wrap }) =>
+        !targets || targets.includes(element.type)
+          ? (wrap({ editor, element, nodeKey }) ?? [])
+          : []
+      )
+    : [];
+const wrapped = (
   wrappers: readonly NodeWrapperEntry[],
   editor: Editor,
   element: ElementNode,
-  nodeKey: NodeKey
-) {
-  const matched: Array<NonNullable<ReturnType<NodeWrapperEntry['wrap']>>> = [];
-  for (const entry of wrappers) {
-    if (entry.targets && !entry.targets.includes(element.type)) continue;
-    const fn = entry.wrap({ editor, element, nodeKey });
-    if (fn) matched.push(fn);
-  }
-  return matched;
-}
-
-function hasNodeWrapper(
-  wrappers: readonly NodeWrapperEntry[],
-  editor: Editor,
-  element: ElementNode,
-  nodeKey: NodeKey
-): boolean {
-  for (const entry of wrappers) {
-    if (entry.targets && !entry.targets.includes(element.type)) continue;
-    if (entry.wrap({ editor, element, nodeKey })) return true;
-  }
-  return false;
-}
+  nodeKey: NodeKey,
+  body: ReactNode
+) =>
+  wrappersOf(wrappers, editor, element, nodeKey).reduce(
+    (children, Wrapper) =>
+      Wrapper({ children, editor, element, nodeKey }) as ReactNode,
+    body
+  );
 
 function PortalView({
   slot,
@@ -164,29 +163,20 @@ function PortalView({
     () => ({ key: nodeKey, content, slices: new Set() }),
     [nodeKey, content]
   );
-  let body: ReactNode = Component ? (
+  const inner = content && contentOf(content);
+  const body = Component ? (
     <Component editor={editor} element={element} nodeKey={nodeKey}>
-      {content && contentOf(content)}
+      {inner}
     </Component>
   ) : (
-    content && contentOf(content)
+    inner
   );
-  if (wrappers.length > 0 && isElementNode(element)) {
-    for (const Wrapper of matchNodeWrappers(
-      wrappers,
-      editor,
-      element,
-      nodeKey
-    )) {
-      body = Wrapper({
-        children: body,
-        editor,
-        element,
-        nodeKey,
-      }) as ReactNode;
-    }
-  }
-  return createPortal(<NodeContext value={scope}>{body}</NodeContext>, host);
+  return createPortal(
+    <NodeContext value={scope}>
+      {wrapped(wrappers, editor, element, nodeKey, body)}
+    </NodeContext>,
+    host
+  );
 }
 const Portal =
   /*#__PURE__*/
@@ -208,9 +198,10 @@ const STYLE: CSSProperties = {
   position: 'relative',
   whiteSpace: 'pre-wrap',
 };
+const DRAGS = ['dragover', 'drop', 'dragleave'] as const;
 const DELEGATED_DRAG_EVENTS: ReadonlySet<string> =
   /*#__PURE__*/
-  new Set(['dragover', 'drop', 'dragleave']);
+  new Set(DRAGS);
 
 function wrapNativeDragEvent(
   event: Event,
@@ -273,10 +264,6 @@ function renderStaticNodes(
       | ComponentType<NodeViewProps>
       | undefined;
     const nodeKey = elemId as NodeKey;
-    const matched =
-      wrappers.length > 0
-        ? matchNodeWrappers(wrappers, editor, node, nodeKey)
-        : [];
     let body: ReactNode;
     if (Component) {
       const scope: NodeScope = {
@@ -297,15 +284,7 @@ function renderStaticNodes(
       const isVoid = editor.state.schema.nodes[node.type]?.void;
       body = isVoid ? <Tag key={elemId} /> : <Tag key={elemId}>{children}</Tag>;
     }
-    for (const Wrapper of matched) {
-      body = Wrapper({
-        children: body,
-        editor,
-        element: node,
-        nodeKey,
-      }) as ReactNode;
-    }
-    rendered.push(body);
+    rendered.push(wrapped(wrappers, editor, node, nodeKey, body));
   }
   return rendered;
 }
@@ -339,10 +318,26 @@ function Editable({
   const mounted = useRef<Mounted | null>(null);
   const portalHosts = useRef<Set<HTMLElement>>(new Set());
   const handledDragEvents = useRef<WeakSet<Event>>(new WeakSet());
-  const dragProps = useRef({ onDragLeave, onDragOver, onDrop });
-  useLayoutEffect(() => {
-    dragProps.current = { onDragLeave, onDragOver, onDrop };
-  });
+  const dragProps = {
+    dragleave: onDragLeave,
+    dragover: onDragOver,
+    drop: onDrop,
+  };
+  /** A drag over what a component draws gets here from the page, and any other one from React. */
+  const drag = (event: ReactDragEvent<HTMLDivElement>) => {
+    const { nativeEvent } = event;
+    const name = nativeEvent.type as (typeof DRAGS)[number];
+    if (handledDragEvents.current.has(nativeEvent)) return;
+    handledDragEvents.current.add(nativeEvent);
+    dragProps[name]?.(event);
+    if (
+      !event.isDefaultPrevented() &&
+      !nativeEvent.defaultPrevented &&
+      mounted.current
+    ) {
+      dispatchMountedDomEvent(mounted.current, name, nativeEvent);
+    }
+  };
   const [slots] = useState(createSlots);
   const compiledPlugins = usePlugins(editor);
   const editorReadOnly = useSyncExternalStore(
@@ -366,8 +361,11 @@ function Editable({
   );
   // React leaves the content alone as long as it gets the same object.
   const [html] = useState(() => ({ __html: markupOf(editor, root) }));
-  const options = useMemo<MountOptions>(
-    () => ({
+  const options = useMemo<MountOptions>(() => {
+    const isDrawn = (node: NodeJSON | null | undefined, key: NodeKey) =>
+      components.has(`${node?.type}`) ||
+      wrappersOf(wrappers, editor, node, key).length > 0;
+    return {
       root,
       rootKind,
       readOnly,
@@ -376,14 +374,7 @@ function Editable({
       delegateEvents: DELEGATED_DRAG_EVENTS,
       drawn: drawnTypes,
       spec(node, key): DOMSpec | null {
-        if (!isElementNode(node)) return null;
-        const hasComp = components.has(node.type);
-        const hasWrap =
-          !hasComp &&
-          wrappers.length > 0 &&
-          typeof key === 'string' &&
-          hasNodeWrapper(wrappers, editor, node, key);
-        if (!hasComp && !hasWrap) return null;
+        if (!isElementNode(node) || !isDrawn(node, key)) return null;
         const { inline, void: isVoid } =
           editor.state.schema.nodes[node.type] ?? {};
         const drawn = drawNode(editor, node);
@@ -400,16 +391,13 @@ function Editable({
         const { key } = view;
         const node =
           typeof key === 'string' ? editor.doc.node(key)?.value : null;
-        const name = node ? node.type : nameOf(key);
-        const hasComp = components.has(name ?? '');
-        const hasWrap =
-          !hasComp &&
-          wrappers.length > 0 &&
-          typeof key === 'string' &&
-          node !== null &&
-          isElementNode(node) &&
-          hasNodeWrapper(wrappers, editor, node, key);
-        if (!hasComp && !hasWrap) return null;
+        if (
+          typeof key === 'string'
+            ? !isDrawn(node, key)
+            : !components.has(nameOf(key))
+        ) {
+          return null;
+        }
         const handle = slots.open(view, node ?? null);
         portalHosts.current.add(view.host);
         return {
@@ -422,68 +410,36 @@ function Editable({
           },
         };
       },
-    }),
-    [
-      editor,
-      scope,
-      slots,
-      components,
-      wrappers,
-      drawnTypes,
-      root,
-      rootKind,
-      readOnly,
-      placeholder,
-    ]
-  );
+    };
+  }, [
+    editor,
+    scope,
+    slots,
+    components,
+    wrappers,
+    drawnTypes,
+    root,
+    rootKind,
+    readOnly,
+    placeholder,
+  ]);
   useLayoutEffect(() => mounted.current?.update(options), [options]);
   const portalDragLife = useRef<AbortController | null>(null);
+  const portalDrag = useEffectEvent((event: Event, element: HTMLDivElement) =>
+    drag(wrapNativeDragEvent(event, element))
+  );
   const start = useEffectEvent((element: HTMLDivElement) => {
     const now = mountEditor(element, editor, { ...options, virtual });
     mounted.current = now;
     const ac = new AbortController();
     portalDragLife.current = ac;
-    const isPortalTarget = (target: EventTarget | null) => {
-      if (!(target instanceof Node)) return false;
-      for (const container of portalHosts.current) {
-        if (container.contains(target)) return true;
-      }
-      return false;
+    const hear = (event: Event) => {
+      const isInPortal = [...portalHosts.current].some((each) =>
+        each.contains(event.target as Node)
+      );
+      if (isInPortal) portalDrag(event, element);
     };
-    const onNativeDrag =
-      (
-        name: 'dragover' | 'drop' | 'dragleave',
-        propKey: 'onDragOver' | 'onDrop' | 'onDragLeave'
-      ) =>
-      (event: Event) => {
-        if (
-          handledDragEvents.current.has(event) ||
-          !isPortalTarget(event.target)
-        ) {
-          return;
-        }
-        handledDragEvents.current.add(event);
-        const handler = dragProps.current[propKey];
-        if (handler) {
-          handler(wrapNativeDragEvent(event, element));
-        }
-        if (!event.defaultPrevented && mounted.current) {
-          dispatchMountedDomEvent(mounted.current, name, event);
-        }
-      };
-    element.addEventListener(
-      'dragover',
-      onNativeDrag('dragover', 'onDragOver'),
-      { signal: ac.signal }
-    );
-    element.addEventListener('drop', onNativeDrag('drop', 'onDrop'), {
-      signal: ac.signal,
-    });
-    element.addEventListener(
-      'dragleave',
-      onNativeDrag('dragleave', 'onDragLeave'),
-      { signal: ac.signal }
-    );
+    for (const name of DRAGS) element.addEventListener(name, hear, ac);
     onMount?.(now);
     if (autoFocus) now.view.focus();
   });
@@ -498,61 +454,8 @@ function Editable({
   const isVirtual = !!virtual;
   useLayoutEffect(() => {
     if (host.current) start(host.current);
-    const applied = new Set<HTMLElement>();
-    const syncNodeSelectionMode = () => {
-      const sel = selectionOf(editor);
-      if (!applied.size && sel?.kind !== 'node') return;
-      const rootEl = host.current;
-      const next = new Set<HTMLElement>();
-      if (rootEl && sel?.kind === 'node') {
-        for (const key of sel.keys) {
-          const escaped = String(key).replace(/["\\]/g, '\\$&');
-          const el = rootEl.querySelector<HTMLElement>(
-            `[data-editor-node-key="${escaped}"]`
-          );
-          if (el) next.add(el);
-        }
-      }
-      for (const el of applied) {
-        if (!next.has(el)) {
-          el.removeAttribute('data-editor-selection-mode');
-          applied.delete(el);
-        }
-      }
-      for (const el of next) {
-        if (!applied.has(el)) {
-          el.setAttribute('data-editor-selection-mode', 'node');
-          applied.add(el);
-        }
-      }
-    };
-    syncNodeSelectionMode();
-    const unsub = editor.subscribe(syncNodeSelectionMode);
-    return () => {
-      unsub();
-      for (const el of applied) {
-        el.removeAttribute('data-editor-selection-mode');
-      }
-      applied.clear();
-      end();
-    };
+    return () => end();
   }, [editor, scope, root, rootKind, isVirtual]);
-  const handleReactDrag = (
-    name: 'dragover' | 'drop' | 'dragleave',
-    handler: PlateViewProps['onDrop'],
-    event: ReactDragEvent<HTMLDivElement>
-  ) => {
-    if (handledDragEvents.current.has(event.nativeEvent)) return;
-    handledDragEvents.current.add(event.nativeEvent);
-    handler?.(event);
-    if (
-      !event.isDefaultPrevented() &&
-      !event.nativeEvent.defaultPrevented &&
-      mounted.current
-    ) {
-      dispatchMountedDomEvent(mounted.current, name, event.nativeEvent);
-    }
-  };
   const open = useSyncExternalStore(slots.subscribe, slots.read, slots.read);
   if (
     typeof document === 'undefined' &&
@@ -578,11 +481,9 @@ function Editable({
         {...props}
         aria-readonly={isReadOnly ? 'true' : undefined}
         ref={host}
-        onDragLeave={(event) =>
-          handleReactDrag('dragleave', onDragLeave, event)
-        }
-        onDragOver={(event) => handleReactDrag('dragover', onDragOver, event)}
-        onDrop={(event) => handleReactDrag('drop', onDrop, event)}
+        onDragLeave={drag}
+        onDragOver={drag}
+        onDrop={drag}
         onKeyDown={
           onKeyDown
             ? (event) => {

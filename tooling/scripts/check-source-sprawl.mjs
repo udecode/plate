@@ -25,13 +25,11 @@ export const LAYER_BUCKETS = Object.freeze({
   core: [
     'compiler',
     'core',
-    'diagnostics',
     'history',
     'internal',
     'lib',
     'migrations',
     'outline',
-    'search',
     'serialize',
     'timeline',
   ],

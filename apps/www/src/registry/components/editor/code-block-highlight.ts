@@ -3,11 +3,10 @@ import {
   type CodeHighlightLowlight,
   CodeHighlightPlugin,
   type CodeHighlightPluginState,
-  decorationFacet,
+  decoration,
   type Editor,
   getPluginStore,
-  isElementNode,
-  provide,
+  type ViewId,
 } from 'platejs';
 
 const readRegister = (lowlight: CodeHighlightLowlight | null | undefined) =>
@@ -71,22 +70,26 @@ export function loadCodeBlockLowlight(editor: Editor, language: unknown) {
     .finally(() => requests.delete(key));
 }
 
+const editors = new WeakMap<ViewId, Editor>();
+
 // A diff or custom node view can replace CodeBlockElement. The highlight
 // plugin observes the same store and invalidates its tokens on registration.
 export const CodeBlockHighlightKit = [
   CodeHighlightPlugin,
-  provide(decorationFacet, {
+  decoration({
     pluginKey: CodeHighlightPlugin.key,
-    decorate: ({ editor, state, visible }) => {
-      for (const range of visible) {
-        for (const entry of state.doc.nodes(range)) {
-          const node = entry[2];
-          if (isElementNode(node) && node.type === CodeBlockPlugin.key) {
-            loadCodeBlockLowlight(editor, node.language || node.lang);
-          }
-        }
+    block: (node, { id }) => {
+      if (node.type === CodeBlockPlugin.key) {
+        const editor = editors.get(id);
+        if (editor) loadCodeBlockLowlight(editor, node.language || node.lang);
       }
       return [];
+    },
+    observe({ editor, id }) {
+      editors.set(id, editor);
+      return () => {
+        editors.delete(id);
+      };
     },
   }),
 ] as const;

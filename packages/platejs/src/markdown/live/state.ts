@@ -61,7 +61,6 @@ export type Live = {
   readonly doc: LiveDoc;
   nodes: Array<ElementNode | null>;
   readonly settings: string;
-  readonly stale: Set<ElementNode | null>;
   version: number;
 };
 
@@ -97,7 +96,6 @@ const createLive = (editor: Editor, settings: string): Live => {
     ),
     nodes: [],
     settings,
-    stale: new Set(),
     version: -1,
   };
 };
@@ -146,17 +144,15 @@ export const readLive = (
     fresh.push(nextBlocks[index]?.node ?? null);
   }
   const end = to - (count - nodes.length);
-  const others =
-    fresh.length || end > from
-      ? live.doc.splice(from, end, fresh.map(sourceOf))
-      : [];
+  if (fresh.length || end > from) {
+    live.doc.splice(from, end, fresh.map(sourceOf));
+  }
   if (fresh.length === end - from) {
     for (const [index, node] of fresh.entries()) nodes[from + index] = node;
   } else {
     live.nodes = nodes.slice(0, from).concat(fresh, nodes.slice(end));
   }
   live.blocks = nextBlocks;
-  for (const index of others) live.stale.add(live.nodes[index] ?? null);
   live.version = target === editor ? docVersion : -1;
   return live;
 };

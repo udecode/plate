@@ -2,19 +2,17 @@
 
 import { cn } from 'cn';
 import {
-  allBlocks,
-  decorationFacet,
+  decoration,
   definePlugin,
   draw,
   getPluginStore,
-  innerText,
   isElementNode,
   type NodeJSON,
   ParagraphPlugin,
   pluginStoreFacet,
-  point,
   provide,
   valueOf,
+  type ViewId,
 } from 'platejs';
 import {
   EditorElement,
@@ -184,44 +182,43 @@ type PreviewMarkdownState = {
   mode: 'preview' | 'raw';
 };
 
+const previewModeByView = new WeakMap<ViewId, PreviewMarkdownState['mode']>();
+
 const BasePreviewMarkdownPlugin = definePlugin({
   build: () => [
     provide(pluginStoreFacet, {
       initial: (): PreviewMarkdownState => ({ mode: 'preview' }),
       key: 'previewMarkdown',
     }),
-    provide(decorationFacet, {
+    decoration({
       pluginKey: 'previewMarkdown',
-      observe: ({ editor, refresh }) =>
-        getPluginStore(editor, PreviewMarkdownPlugin).subscribe(refresh),
-      decorate: ({ editor }) => {
-        if (
-          getPluginStore(editor, PreviewMarkdownPlugin).get('mode') !==
-          'preview'
-        ) {
-          return [];
-        }
-        const out = [];
-        for (const block of allBlocks(editor)) {
-          const text = innerText(editor.state, block);
-          for (const { className, end, start, type } of getMarkdownRanges(
-            text
-          )) {
-            out.push({
-              kind: 'mark' as const,
-              range: {
-                anchor: point(block.start + start, block.root),
-                focus: point(block.start + end, block.root),
-              },
-              spec: draw({
-                tag: 'span',
-                className,
-                attrs: { 'data-preview-markdown': type },
-              }),
-            });
-          }
-        }
-        return out;
+      observe: ({ editor, id, refresh }) => {
+        const store = getPluginStore(editor, PreviewMarkdownPlugin);
+        previewModeByView.set(id, store.get('mode'));
+        const stop = store.subscribe((next) => {
+          previewModeByView.set(id, next.mode);
+          refresh(null);
+        });
+        return () => {
+          stop();
+          previewModeByView.delete(id);
+        };
+      },
+      block: (node, { id }) => {
+        if (previewModeByView.get(id) !== 'preview') return [];
+        const text = nodeText(node);
+        return getMarkdownRanges(text).map(
+          ({ className, end, start, type }) => ({
+            kind: 'mark' as const,
+            from: start,
+            to: end,
+            spec: draw({
+              tag: 'span',
+              className,
+              attrs: { 'data-preview-markdown': type },
+            }),
+          })
+        );
       },
     }),
   ],

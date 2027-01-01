@@ -1,4 +1,5 @@
 import {
+  cutRange,
   decorationFacet,
   definePlugin,
   type Editor,
@@ -158,25 +159,16 @@ export const NavigationFeedbackPlugin = definePlugin({
       key: 'navigation_feedback',
     }),
     provide(decorationFacet, {
-      decorate: ({ editor, state }) => {
-        const active = ACTIVE_FLASH.get(editor);
-        if (!active) return [];
-        if (active.key !== null) {
-          if (!state.doc.node(active.key)) return [];
-          return [{ attrs: active.attrs, kind: 'node', node: active.key }];
-        }
-        if (active.range) {
-          return [
-            {
-              kind: 'mark',
-              range: active.range,
-              spec: { attrs: active.attrs, tag: 'span' },
-            },
-          ];
-        }
-        return [];
-      },
       pluginKey: 'navigation_feedback',
+      *nodes(state, { editor }) {
+        const { attrs, key, range } = ACTIVE_FLASH.get(editor) ?? {};
+        if (key) yield [key, { kind: 'node', attrs }];
+        if (!range) return;
+        for (const [block, from, to] of cutRange(state, range)) {
+          const spec = { tag: 'span', attrs };
+          yield [block, { kind: 'mark', from, to, spec }];
+        }
+      },
     }),
     provide(lifecycleFacet, {
       key: 'navigation_feedback',

@@ -28,40 +28,90 @@ export function SearchEditor() {
 }
 ```
 
-Plate collects decoration ranges from installed plugins. Keep paint on `plugin.decorate`; the editor root does not accept a separate application decoration source.
+Plate collects decoration sources from installed plugins via `decoration(...)`. Keep view paint on plugin decoration sources or a scoped decorator registered with `registerScopeDecorator(scope, source)`.
 
-The [Live Markdown plugin](/docs/live-markdown) uses non-atomic inline `replace` decorations (`atomic: false`) and `mark` decorations to hide and reveal Markdown syntax delimiters as the caret moves. The [Preview Markdown demo](/blocks/preview-markdown-demo) shows a smaller custom reader that keeps markers visible. The [Linting plugin](/docs/lint) paints your rules' findings the same way and refreshes a block when a late server reply changes them.
+The [Live Markdown plugin](/docs/live-markdown) uses non-atomic inline `replace` parts (`atomic: false`) and `mark` parts to hide and reveal Markdown syntax delimiters as the caret moves. The [Preview Markdown demo](/blocks/preview-markdown-demo) shows a smaller custom source that keeps markers visible. The [Linting plugin](/docs/lint) paints rule findings with `HighlightPart` and refreshes affected blocks when a late server reply changes them.
 
 ## Custom sources
 
-A plugin's `decorate.read({ entry, ...context })` returns keyed ranges with render-safe attributes. `decorate.observe({ refresh, ...context })` subscribes to external changes and returns cleanup. Static rendering reads the source without subscribing.
+Register a `DecorationSource` inside `definePlugin({ build })` with `decoration({ pluginKey, ... })`. Choose the narrowest lane for what your source reads:
 
-Keep range keys stable and unique within the source. Attributes support `className`, `style`, `aria-*`, and `data-*`. React markup and event handlers belong in components.
+- `block(node, view)`: Computes `BlockPart` items (`DOMPart` or `HighlightPart`) from one block alone. Offsets (`from`, `to`, `at`) count from the start of the block's content. Add `isPaint: true` when `block` returns only `HighlightPart` items so off-screen blocks are skipped.
+- `container: { types, decorate(node, view) }`: Computes `BlockPart` lists for each child of a matching container element when a line depends on earlier lines, such as code syntax highlighting.
+- `nodes(state, view)`: Computes `[nodeKey, DOMPart]` pairs from the whole `EditorState` and `DecorationContext` (`{ editor, scope, readOnly, visible }`). Use `cutRange(state, range)` to split a document `Span` into `[block, from, to]` slices.
+- `ranges(editor)`: Returns a `RangeLayer<HighlightLook>` for highlight ranges that track edits automatically, such as comments or pins.
+- `folds(state, scope)`: Returns `FoldSpec` items (`{ key, range, atomic? }`) that collapse blocks or text spans.
+- `selections(state, scope)`: Returns `SelectionLook` items (`{ key, range, channel, visibility?, print? }`) for secondary selections.
+- `overlays(state, scope)`: Returns `OverItem` entries drawn over text (carets, whole blocks, or custom-colored selections with `data-over="caret | range | box"`). For imperative view overlays, call `mounted.drawOver(() => items)` on a `Mounted` view.
+- `observe({ editor, scope, id, refresh })`: Subscribes to external changes and returns a cleanup function. Call `refresh(blocks)` or `refresh(null)` to invalidate `block` and `container` lanes, or `refresh([])` to invalidate `nodes`, `folds`, and `selections`. Static rendering reads sources without subscribing.
 
-Use `decorate.attributes` for presentation without copying an existing reader. Its inferred callback receives `entry` and `decoration` as well as plugin context. `null` clears inherited presentation. Classes concatenate, styles merge shallowly, and later values win for other attributes.
+```tsx title="highlight-plugin.ts" showLineNumbers
+import {
+  type HighlightPart,
+  decoration,
+  definePlugin,
+} from 'platejs';
 
-Document edits already refresh affected entries. External owners call `refresh({ nodeKeys })` with exact changed inputs; use `{ nodeKeys: 'all' }` only when the owner cannot identify them. Selection-only changes do not reread document decoration sources.
+export const TodoHighlightPlugin = definePlugin({
+  key: 'todoHighlight',
+  build: () => [
+    decoration({
+      isPaint: true,
+      pluginKey: 'todoHighlight',
+      block: (node) => {
+        const parts: HighlightPart[] = [];
+        let offset = 0;
 
-A read depends on its entry, the nodes inside it, and state the source observes. An edit inside an element rereads the element too, so a source can return ranges for an element's descendants from the element's own entry. The code highlighter reads each code block once this way instead of once per text node.
+        for (const child of node.children) {
+          if (typeof child.text === 'string') {
+            const index = child.text.indexOf('TODO');
+            if (index !== -1) {
+              parts.push({
+                channel: 'find',
+                from: offset + index,
+                kind: 'highlight',
+                to: offset + index + 4,
+              });
+            }
+            offset += child.text.length;
+          }
+        }
 
-A static render of another document (`EditorStatic`'s `document`) reads that document through the context editor. Annotation ranges appear only on nodes the rendered document shares with the editor. State that belongs to the live session, such as remote cursors, search matches and authored changes, shows nothing there.
+        return parts;
+      },
+    }),
+  ],
+});
+```
+
+`DOMPart` supports four structural kinds: `mark` (`{ kind: 'mark', from, to, spec, all? }`), `node` (`{ kind: 'node', class?, attrs? }`), `widget` (`{ kind: 'widget', at, key, block? }`), and `replace` (`{ kind: 'replace', from, to, key, atomic?, block? }`). Block widgets (`block: true`) attach to top-level blocks with `at: 0` (before) or `at: 1` (after).
+
+### Styling highlights
+
+`HighlightPart` and `RangeLayer` paint through CSS Custom Highlights without inserting DOM elements. Style channels with `::highlight(editor-<channel>)` (`editor-find`, `editor-find-active`, `editor-comment`, `editor-lint-error`, `editor-secondary`, and so on). Default styles live in `@layer platejs`, so any unlayered rule overrides them.
+
+In print and static output, comments, suggestions, and any `HighlightLook` with `print` (`'mark' | 'ins' | 'del'`) render elements with `data-highlight="<channel>"`; all other highlights are omitted unless the browser lacks CSS Custom Highlight support.
+
+A static render of another document (`EditorStatic`'s `document`) reads that document through the context editor. Annotation ranges appear only on nodes the rendered document shares with the editor. Session-only state, such as remote cursors, search matches, and authored changes, shows nothing there.
 
 Whole-element reactive paint uses `reactRenderFacet` (`useAttributes`). Keep per-node `inject(...)` and attribute callbacks free of hooks.
 
 ## Annotations
 
-Annotations attach IDs and application data to retained anchors (`editor.anchor`) and resolve them against each mounted view. Track moved anchors with `commit.changed.anchors()` in `editor.subscribeCommit`, or use the [Comments plugin](/docs/comment) for managed threads and attachments.
+Attach durable IDs and application data to retained anchors (`editor.anchor`) or a `RangeLayer<HighlightLook>` supplied through a plugin's `ranges` lane. Track moved anchors with `commit.changed.anchors()` in `editor.subscribeCommit`, or use the [Comments plugin](/docs/comment) for managed threads and attachments.
 
-Annotation data does not paint text by itself. The feature that knows the visual states supplies its plugin's decoration reader. Keep comment bodies, permissions, and audit events in their application store.
+Query painted highlights from `platejs/dom`:
 
-Use `editor.anchor` to retain local or remote anchors across edits, listen to `commit.changed.anchors()` for moved or deleted ranges, and trigger view refresh when external annotation state changes.
+- `annotationsAt(mounted, at)`: Returns `AnnotationHit[]` at a document `Point`, topmost first.
+- `hitTest(mounted, x, y, channels?)`: Returns `{ point, annotations }` at screen coordinates, or `null`.
+- `observeAnnotationHover(mounted, hear, channels?)`: Subscribes to pointer hover changes over highlights (at most once per frame) and returns a cleanup function.
 
 Document content stays in nodes, named roots, and document metadata. Decoration
 ranges and selection geometry are view data. Keep annotations in their
 application-owned store, and resolve their ranges through each anchor in the
 exact mounted view. See the [Pins demo](/blocks/pins-demo) for an out-of-band
 reading-highlight and agent-citation kit built on `TextQuoteAnchor`,
-`editor.anchor`, and `decorationFacet`, and [React Hooks](/docs/api/react-hooks)
+`editor.anchor`, `RangeLayer`, and `decoration`, and [React Hooks](/docs/api/react-hooks)
 for exact hook contracts.
 
 ## Pro and Business

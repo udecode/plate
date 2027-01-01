@@ -1,21 +1,24 @@
 import {
   type Block,
-  type DecorationEntry,
-  draw,
-  type Editor,
+  type DecorationContext,
+  type DOMPart,
   type EditorState,
   ends,
-  hasEdits,
+  type NodeKey,
+  type ObserveContext,
   point,
   rangeOf,
   selectionOf,
   type Span,
+  type ViewScope,
 } from '../../core';
 import type { LiveBlock, LiveRow, LiveSpan } from '../grammar/live';
 import {
   defer,
   isPointerDragging,
   liveMarkdownGetMode,
+  type LiveMarkdownMode,
+  type LiveMarkdownOptions,
   liveOptions,
   pointAt,
   positionOf,
@@ -24,9 +27,8 @@ import {
   textOffset,
 } from './state';
 
-type Decoration =
-  ReturnType<DecorationEntry['decorate']> extends Iterable<infer D> ? D : never;
-
+/** A part of a block, with the block. */
+type Drawn = readonly [NodeKey, DOMPart];
 type Attributes = Readonly<Record<string, string>>;
 type Caret = readonly [from: number, to: number];
 
@@ -50,11 +52,8 @@ const FORMATS: Partial<Record<LiveSpan['kind'], string>> = {
 const caretIn = (
   state: EditorState,
   block: Block,
-  index: number,
-  blocks: readonly Block[]
+  range: Span
 ): Caret | null => {
-  const range = rangeOf(selectionOf(state));
-  if (!range) return null;
   const { from, to, root } = ends(range);
   if (root !== block.root) return null;
   if (to < block.start || from > block.end) return null;
@@ -64,8 +63,6 @@ const caretIn = (
     to >= block.end
       ? positionOf(state, block, point(block.end, root))
       : positionOf(state, block, point(to, root));
-  void index;
-  void blocks;
   return [start, end];
 };
 
@@ -94,29 +91,37 @@ const blockAttributes = ({
   return attributes;
 };
 
+/** Marks a part of the source of a block. */
+const markOf = (
+  state: EditorState,
+  block: Block,
+  from: number,
+  to: number,
+  attrs: Attributes
+): readonly DOMPart[] => {
+  const start = from < to ? pointAt(state, block, from).pos : 0;
+  const end = from < to ? pointAt(state, block, to).pos : 0;
+  return start < end
+    ? [
+        {
+          kind: 'mark',
+          from: start - block.start,
+          to: end - block.start,
+          spec: { tag: 'span', attrs },
+        },
+      ]
+    : [];
+};
+
 const drawBlockText = (
   state: EditorState,
   block: Block,
-  index: number,
   { rows, source, texts }: LiveBlock,
   isShown: (from: number, to: number) => boolean
-): readonly Decoration[] => {
-  const decorations: Decoration[] = [];
-  const rangeFor = (from: number, to: number): Span | null => {
-    if (from >= to) return null;
-    const anchor = pointAt(state, block, from);
-    const focus = pointAt(state, block, to);
-    if (anchor.pos >= focus.pos) return null;
-    return { anchor, focus };
-  };
+): readonly DOMPart[] => {
+  const parts: DOMPart[] = [];
   const mark = (from: number, to: number, attrs: Attributes): void => {
-    const range = rangeFor(from, to);
-    if (!range) return;
-    decorations.push({
-      kind: 'mark',
-      range,
-      spec: draw({ attrs, tag: 'span' }),
-    });
+    parts.push(...markOf(state, block, from, to, attrs));
   };
   const hide = (
     from: number,
@@ -179,11 +184,10 @@ const drawBlockText = (
       last = from + right;
       if (left < right) mark(cell, last, attrs);
       else {
-        decorations.push({
-          at: pointAt(state, block, cell),
-          block: false,
-          key: `lmd-ec-${index}-${from}:${column}-${cell}`,
+        parts.push({
           kind: 'widget',
+          at: pointAt(state, block, cell).pos - block.start,
+          key: `lmd-ec-${block.key}-${from}:${column}-${cell}`,
         });
       }
     }
@@ -227,143 +231,124 @@ const drawBlockText = (
     for (const liveSpan of spans) drawSpan(at, liveSpan);
   }
   for (const row of rows) if (row.cells.length) drawCells(row);
-  return decorations;
+  return parts;
 };
 
 const drawLinks = (
   state: EditorState,
   block: Block,
   { texts }: LiveBlock
-): readonly Decoration[] => {
-  const out: Decoration[] = [];
-  for (const { at, spans } of texts) {
-    for (const { from, to, url } of spans) {
-      if (!url) continue;
-      const anchor = pointAt(state, block, at + from);
-      const focus = pointAt(state, block, at + to);
-      if (anchor.pos >= focus.pos) continue;
-      out.push({
-        kind: 'mark',
-        range: { anchor, focus },
-        spec: draw({ attrs: { [`${LM}-href`]: url }, tag: 'span' }),
-      });
-    }
+): readonly DOMPart[] =>
+  texts.flatMap(({ at, spans }) =>
+    spans.flatMap(({ from, to, url }) =>
+      url
+        ? markOf(state, block, at + from, at + to, { [`${LM}-href`]: url })
+        : []
+    )
+  );
+
+interface Look {
+  readonly mode: LiveMarkdownMode;
+  readonly readOnly: boolean;
+  readonly reveal: NonNullable<LiveMarkdownOptions['reveal']>;
+  readonly caret: Caret | null;
+}
+const drawBlock = (
+  state: EditorState,
+  block: Block,
+  live: LiveBlock,
+  { caret, mode, readOnly, reveal }: Look
+): readonly DOMPart[] => {
+  if (mode === 'source') {
+    return [
+      { kind: 'node', attrs: { [`${LM}-mode`]: mode } },
+      ...(readOnly ? [] : drawLinks(state, block, live)),
+    ];
   }
-  return out;
+  const isAlways = mode === 'live' && reveal === 'always';
+  const { source } = live;
+  const isShown = (from: number, to: number): boolean => {
+    if (isAlways || !caret) return isAlways;
+    if (reveal !== 'line') return from <= caret[1] && caret[0] <= to;
+    const end = source.indexOf('\n', to);
+    return (
+      (from ? source.lastIndexOf('\n', from - 1) + 1 : 0) <= caret[1] &&
+      caret[0] <= (end === -1 ? source.length : end)
+    );
+  };
+  const attrs = {
+    ...blockAttributes(live.rows[0]),
+    [`${LM}-mode`]: mode,
+    ...(caret || isAlways ? flag('active') : {}),
+  };
+  return [
+    { kind: 'node', attrs },
+    ...drawBlockText(state, block, live, isShown),
+  ];
 };
 
-export function decorateLiveMarkdown({
-  editor,
-  readOnly,
-  state,
-  visible,
-}: Readonly<{
-  editor: Editor;
-  readOnly: boolean;
-  state: EditorState;
-  visible: readonly Span[];
-}>): readonly Decoration[] {
+interface Known {
+  readonly node: Block['node'];
+  readonly name: string;
+  readonly parts: readonly Drawn[];
+}
+/** What each block was drawn as, so that a draw reads only those of which something changed. */
+const known =
+  /*#__PURE__*/
+  new WeakMap<LiveBlock, Known>();
+/** The selection that a view shows. While the user drags, it is the one from before that. */
+const shown =
+  /*#__PURE__*/
+  new WeakMap<ViewScope, Span | null>();
+
+/** Shows Markdown as what it means, and the syntax of it only around the caret. */
+export function* drawLiveMarkdown(
+  state: EditorState,
+  { editor, readOnly, scope, visible }: DecorationContext
+): Generator<Drawn> {
   const own = liveMarkdownGetMode(editor);
   const mode = readOnly && own !== 'source' ? 'read' : own;
-  const roots = new Set<string | undefined>(
-    visible.length ? visible.map((range) => ends(range).root) : [undefined]
-  );
-  const out: Decoration[] = [];
   const { reveal = 'token' } = liveOptions(editor);
-  const isAlways = mode === 'live' && reveal === 'always';
-
-  for (const root of roots) {
+  if (!shown.has(scope) || !isPointerDragging(editor)) {
+    shown.set(scope, rangeOf(selectionOf(state)));
+  }
+  const selected = mode === 'live' ? (shown.get(scope) ?? null) : null;
+  for (const range of visible) {
+    const { from, root, to } = ends(range);
     const { blocks, doc } = readLive(editor, root);
-    const rootVisible = visible.filter((range) => ends(range).root === root);
-    for (let index = 0; index < blocks.length; index += 1) {
-      const block = blocks[index];
-      const live = doc.blocks[index];
-      if (!block || !live) continue;
-      if (
-        rootVisible.length > 0 &&
-        !rootVisible.some((range) => {
-          const { from, to } = ends(range);
-          return block.end >= from && block.start <= to;
-        })
-      ) {
-        continue;
+    const first = blocks.findIndex(({ end }) => end >= from);
+    for (let i = first; i >= 0 && i < blocks.length; i += 1) {
+      const block = blocks[i];
+      const live = doc.blocks[i];
+      if (!block || !live || block.start > to) break;
+      const caret = selected && caretIn(state, block, selected);
+      const { key, node } = block;
+      const name = `${live.version} ${key} ${mode} ${reveal} ${readOnly} ${caret}`;
+      let now = known.get(live);
+      if (now?.node !== node || now.name !== name) {
+        const look = { caret, mode, readOnly, reveal };
+        const parts = drawBlock(state, block, live, look);
+        now = { node, name, parts: parts.map((part) => [key, part]) };
+        known.set(live, now);
       }
-      if (mode === 'source') {
-        out.push({
-          attrs: { [`${LM}-mode`]: mode },
-          kind: 'node',
-          node: block.key,
-        });
-        if (!readOnly) {
-          out.push(...drawLinks(state, block, live));
-        }
-        continue;
-      }
-      const caret =
-        mode === 'read' ? null : caretIn(state, block, index, blocks);
-      out.push({
-        attrs: {
-          ...blockAttributes(live.rows[0]),
-          [`${LM}-mode`]: mode,
-          ...(caret || isAlways ? flag('active') : {}),
-        },
-        kind: 'node',
-        node: block.key,
-      });
-      const { source } = live;
-      const isShown = (from: number, to: number): boolean => {
-        if (isAlways || !caret) return isAlways;
-        if (reveal !== 'line') return from <= caret[1] && caret[0] <= to;
-        const end = source.indexOf('\n', to);
-        return (
-          (from ? source.lastIndexOf('\n', from - 1) + 1 : 0) <= caret[1] &&
-          caret[0] <= (end === -1 ? source.length : end)
-        );
-      };
-      out.push(...drawBlockText(state, block, index, live, isShown));
+      yield* now.parts;
     }
   }
-  return out;
 }
 
-export function observeLiveMarkdownDecorations({
+/** Each commit draws the view, except for a selection that the user still drags. */
+export function observeLiveMarkdown({
   editor,
   refresh,
-}: Readonly<{
-  editor: Editor;
-  refresh: () => void;
-}>): () => void {
-  let selection = selectionOf(editor);
+}: ObserveContext): () => void {
+  const draw = () => refresh([]);
   let cancel: (() => void) | undefined;
-  const trigger = () => {
-    if (isPointerDragging(editor)) cancel = defer(editor, refresh);
-    else refresh();
-  };
-  const stopCommit = editor.subscribe((receipt) => {
-    const next = selectionOf(editor);
-    const docChanged = hasEdits(receipt);
-    let needsRefresh = false;
-    if (docChanged) {
-      const { stale } = readLive(editor);
-      if (stale.size > 0) {
-        stale.clear();
-        needsRefresh = true;
-      }
-    }
-    if (next !== selection) {
-      selection = next;
-      if (
-        liveMarkdownGetMode(editor) === 'live' &&
-        liveOptions(editor).reveal !== 'always'
-      ) {
-        needsRefresh = true;
-      }
-    }
-    if (needsRefresh) trigger();
+  const stopCommit = editor.subscribe(() => {
+    if (!isPointerDragging(editor)) return;
+    cancel?.();
+    cancel = defer(editor, draw);
   });
-  const stopMode = subscribeMode(editor, () => {
-    refresh();
-  });
+  const stopMode = subscribeMode(editor, draw);
   return () => {
     stopCommit();
     stopMode();

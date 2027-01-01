@@ -1,7 +1,7 @@
 import { extractPromptSlots } from '../../agent/prompt';
 import {
+  blocksIn,
   decorationFacet,
-  type DecorationEntry,
   type Editor,
   ends,
   getPluginStore,
@@ -14,59 +14,42 @@ import {
   span,
   type Span,
   type StateStore,
+  textsIn,
 } from '../../core';
 import type { PromptEditorPluginState } from './runtime';
 
-type Decoration =
-  ReturnType<DecorationEntry['decorate']> extends Iterable<infer D> ? D : never;
+const storeOf = (editor: Editor) =>
+  getPluginStore(
+    editor,
+    'prompt_editor'
+  ) as unknown as StateStore<PromptEditorPluginState>;
 
 /** Builds the `decorationFacet` highlighting declared `{{slot}}` tokens outside code contexts. */
 export const createPromptSlotDecoration = () =>
   provide(decorationFacet, {
-    decorate: ({ editor, state, visible }) => {
-      const store = getPluginStore(
-        editor,
-        'prompt_editor'
-      ) as unknown as StateStore<PromptEditorPluginState>;
-      const { isCodeContext, slots } = store.get();
-      if (!slots || slots.length === 0) return [];
-
-      const ranges = visible.length > 0 ? visible : [span(0, state.doc.size())];
-      const decorations: Decoration[] = [];
-      for (const range of ranges) {
-        for (const [, at, node] of state.doc.nodes(range)) {
-          if (!isTextNode(node) || node.text.length === 0) continue;
-          const foundSlots = extractPromptSlots(node.text, slots);
-          for (const slot of foundSlots) {
-            const startPt = point(at.pos + slot.start, at.root);
-            if (isCodeContext(editor, startPt)) continue;
-            decorations.push({
-              kind: 'mark',
-              range: span(at.pos + slot.start, at.pos + slot.end, at.root),
-              spec: {
-                attrs: {
-                  'data-slot-name': slot.name,
-                  'data-slot-token': 'true',
-                },
-                tag: 'span',
-              },
-            });
+    pluginKey: 'prompt_editor',
+    *nodes(state, { editor, visible }) {
+      const { isCodeContext, slots } = storeOf(editor).get();
+      if (!slots?.length) return;
+      for (const { key, node, root, start } of visible.flatMap((range) =>
+        blocksIn(state, range)
+      )) {
+        for (const [at, { text }] of textsIn(state, node)) {
+          for (const slot of extractPromptSlots(text, slots)) {
+            const from = at + slot.start;
+            if (isCodeContext(editor, point(start + from, root))) continue;
+            const attrs = {
+              'data-slot-name': slot.name,
+              'data-slot-token': 'true',
+            };
+            const spec = { tag: 'span', attrs };
+            yield [key, { kind: 'mark', from, to: at + slot.end, spec }];
           }
         }
       }
-      return decorations;
     },
-    observe: ({ editor, refresh }) => {
-      const store = getPluginStore(
-        editor,
-        'prompt_editor'
-      ) as unknown as StateStore<PromptEditorPluginState>;
-      const stopStore = store.subscribe(refresh);
-      return () => {
-        stopStore();
-      };
-    },
-    pluginKey: 'prompt_editor',
+    observe: ({ editor, refresh }) =>
+      storeOf(editor).subscribe(() => refresh([])),
   });
 
 /**
@@ -77,11 +60,7 @@ export function promptEditorJumpSlot(
   editor: Editor,
   options?: Readonly<{ direction?: 'next' | 'prev' }>
 ): Readonly<{ name: string; range: Span }> | null {
-  const store = getPluginStore(
-    editor,
-    'prompt_editor'
-  ) as unknown as StateStore<PromptEditorPluginState>;
-  const { isCodeContext, slots } = store.get();
+  const { isCodeContext, slots } = storeOf(editor).get();
   if (!slots || slots.length === 0) return null;
 
   const sel = rangeOf(selectionOf(editor));

@@ -75,7 +75,7 @@ import {
   hasPlugin,
   pluginElementType,
 } from 'platejs';
-import type { LintRule } from 'platejs/labs/lint';
+import type { LintRule } from 'platejs/labs/diagnostics';
 
 const isProse = (editor: Editor, block: ElementNode) => {
   return !hasPlugin(editor, CodeBlockPlugin) || block.type !== pluginElementType(editor, CodeBlockPlugin);
@@ -107,7 +107,7 @@ store's `error` holds the failure.
 Set the rules through `initialState`, or pass new rules to `api.run`:
 
 ```ts
-import { lintRun } from 'platejs/labs/lint';
+import { lintRun } from 'platejs/labs/diagnostics';
 
 import { fillerWords } from '@/components/editor/lint';
 
@@ -153,7 +153,7 @@ the store's `version` moves. Subscribe to the store to read it in React:
 
 ```tsx
 import { getPluginStore } from 'platejs';
-import { LintPlugin, lintFindings } from 'platejs/labs/lint';
+import { LintPlugin, lintFindings } from 'platejs/labs/diagnostics';
 import { useEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -174,7 +174,7 @@ normalized `fixes` (`readonly LintFix[]`), with no offsets. Pass its `id` to
 `lintSelect`, `lintFix`, `lintDismiss` or `lintRange`:
 
 ```tsx
-import { lintDismiss, lintFix, lintSelect } from 'platejs/labs/lint';
+import { lintDismiss, lintFix, lintSelect } from 'platejs/labs/diagnostics';
 
 function LintList() {
   const editor = useEditor();
@@ -225,7 +225,7 @@ changes and commits, so a server reply that lands under a still caret opens
 
 ```tsx
 import { getPluginStore } from 'platejs';
-import { LintPlugin, lintAt } from 'platejs/labs/lint';
+import { LintPlugin, lintAt } from 'platejs/labs/diagnostics';
 
 export function useLintFindingsAt() {
   const editor = useEditor();
@@ -282,7 +282,7 @@ Use the headless plugin without the copied UI:
 
 ```ts
 import { createEditor } from 'platejs';
-import { LintPlugin, lintFindings, lintFix } from 'platejs/labs/lint';
+import { LintPlugin, lintFindings, lintFix } from 'platejs/labs/diagnostics';
 
 const editor = createEditor({
   initialValue: [
@@ -297,14 +297,11 @@ const [first] = lintFindings(editor);
 if (first) lintFix(editor, first.id);
 ```
 
-In React, extend it with `createEditor` and style its decorations through
-`decorate.attributes`. Overlapping findings flatten into disjoint spans per leaf
-carrying `data-lint-rule` and `data-lint-severity` for the highest-severity
-finding:
+Findings paint on the `lint-info`, `lint-warning`, and `lint-error` highlight channels; style them with `::highlight(editor-lint-info)`, `::highlight(editor-lint-warning)`, and `::highlight(editor-lint-error)`:
 
 ```tsx
 import { createEditor } from 'platejs';
-import { LintPlugin as CoreLintPlugin } from 'platejs/labs/lint';
+import { LintPlugin as CoreLintPlugin } from 'platejs/labs/diagnostics';
 
 const lintEditor = createEditor({
   plugins: [CoreLintPlugin.configure({ initialState: { rules: [commaSpacing] } })],

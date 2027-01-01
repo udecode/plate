@@ -5,6 +5,25 @@ import { point, required, span } from './edit';
 import type { View } from './index';
 import type { Row } from './rows';
 
+export type Listening<E extends Event> = [
+  /** A browser can lack the thing to listen to. */
+  target: EventTarget | null | undefined,
+  name: string,
+  run: (event: E) => void,
+  isCapture?: boolean,
+];
+/** Returns what stops it. A page with many editors spends more on an abort signal than on a listener. */
+export function listen<E extends Event>(
+  ...[target, name, run, isCapture]: Listening<E>
+) {
+  const hear = run as (event: Event) => void;
+  target?.addEventListener(name, hear, isCapture);
+  return () => target?.removeEventListener(name, hear, isCapture);
+}
+/** Ends what was started, such as what `listen` returns. */
+export const stopAll = (stops: Iterable<(() => void) | void>) => {
+  for (const stop of stops) stop?.();
+};
 export function trail(el: Element | null, stop?: Element | null) {
   const out: HTMLElement[] = [];
   for (
@@ -16,14 +35,24 @@ export function trail(el: Element | null, stop?: Element | null) {
   }
   return out;
 }
-export function ancestors(host: HTMLElement, scroll?: boolean) {
-  const win = required(host.ownerDocument.defaultView);
-  return trail(host).filter((el) =>
-    (scroll ? /auto|scroll/ : /auto|scroll|clip|hidden/).test(
-      win.getComputedStyle(el)[scroll ? 'overflowY' : 'overflow']
-    )
-  );
+export function ancestors(host: Element, scroll?: boolean) {
+  const { body, defaultView } = host.ownerDocument;
+  const win = required(defaultView);
+  return trail(host).filter((el) => {
+    const { overflow, overflowY } = win.getComputedStyle(el);
+    if (scroll) return /auto|scroll/.test(overflowY);
+    // The window does this for the body, which scrolls away in it.
+    return !el.contains(body) && /auto|scroll|clip|hidden/.test(overflow);
+  });
 }
+export type Box = Readonly<Pick<DOMRect, 'left' | 'top' | 'right' | 'bottom'>>;
+/** What is in both boxes. It can have less than no width or height. */
+export const meet = (a: Box, b: Box): Box => ({
+  left: Math.max(a.left, b.left),
+  top: Math.max(a.top, b.top),
+  right: Math.min(a.right, b.right),
+  bottom: Math.min(a.bottom, b.bottom),
+});
 
 /** Minimal DOM window surface: animation-frame hooks may be absent in linkedom/jsdom hosts. */
 export type ViewWindow = Omit<

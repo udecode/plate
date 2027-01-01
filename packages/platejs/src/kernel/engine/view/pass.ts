@@ -1,6 +1,7 @@
 // One drawing pass: turns blocks into rows, in the elements and texts that showed them before.
-import type { Doc, DOMSpec, EditorState, NodeKey, Span } from '../../model';
-import type { Decoration, NodeView, ViewHooks } from '../../view/types';
+import type { Doc, DOMPart, DOMSpec, EditorState, Span } from '../../model';
+import { type Over, Overs } from '../../model/overs';
+import type { NodeView, ViewHooks } from '../../view/types';
 import {
   attributes,
   type Cursor,
@@ -14,29 +15,26 @@ import type { Renderer } from './render';
 import { Leaf, Line, Row } from './rows';
 
 type PlacedNode = ReturnType<Doc['blocks']>[number];
-export type Of<K extends Decoration['kind']> = Extract<Decoration, { kind: K }>;
 export type Slot = {
   /** An element that the view draws alone has only a host. */
   slot: Pick<NodeView, 'host'> & Partial<NodeView>;
   portal: ReturnType<ViewHooks['portal']>;
 };
-/** A decoration inside of a row. */
-export type Part = Of<'mark' | 'replace' | 'widget'>;
-/** What decorations do to a top block. */
-export interface Look {
-  text: string;
-  readonly parts: Part[];
-}
-/** The decorations that change rows, with their ranges in order. */
-export interface Extras {
-  readonly attrs: ReadonlyMap<NodeKey, DOMSpec['attrs']>;
-  /** What they do to each top block they touch. */
-  readonly looks: ReadonlyMap<NodeKey, Look>;
-  /** What they do to a block inside another one. */
-  look(start: number, end: number): string;
-}
 /** Holds the caret in an empty text beside an inline element, where a line break would split the line. */
 export const HOME = '\uFEFF';
+
+/** The attributes that parts add to a block. */
+export function attrsOf(parts: readonly DOMPart[]) {
+  let all: DOMSpec['attrs'];
+  for (const d of parts) {
+    if (d.kind !== 'node') continue;
+    all = merged(
+      merged(all, d.attrs),
+      d.class ? { class: d.class } : undefined
+    );
+  }
+  return all;
+}
 
 export class Pass {
   /** Slots, elements and texts of the rows that are drawn again. */
@@ -47,16 +45,14 @@ export class Pass {
   readonly kept = new Set<Row>();
   /** Where the slots of the part being drawn are listed. */
   slots: string[] = [];
-  /** The decorations in the row that is being drawn. */
-  #parts: readonly Part[] = [];
+  /** What the row that is being drawn shows over its text. */
+  #overs = new Overs();
   #adopted: ChildNode | null;
   readonly #draw: Renderer;
   readonly #state: EditorState;
-  readonly #extras: Extras;
-  constructor(draw: Renderer, state: EditorState, extras: Extras) {
+  constructor(draw: Renderer, state: EditorState) {
     this.#draw = draw;
     this.#state = state;
-    this.#extras = extras;
     this.#adopted = draw.isFirst ? draw.host.firstChild : null;
   }
   #attach(
@@ -87,10 +83,11 @@ export class Pass {
     this.slots.push(id);
     this.old.delete(id);
   }
-  /** The text that comes next, or a new one. */
+  /** The text that comes next, or a new one. One that is right where it is stays, however far an edit moved its place. */
   #text(c: Cursor, data: string, saved?: Text) {
-    const node =
-      saved ?? (c.next?.nodeType === 3 ? (c.next as Text) : undefined);
+    const next = c.next?.nodeType === 3 ? (c.next as Text) : undefined;
+    const isRight = next?.data === data && !this.#draw.leaves.has(next);
+    const node = isRight ? next : (saved ?? next);
     if (!node) return this.#draw.doc.createTextNode(data);
     if (node.data !== data) node.data = data;
     return node;
@@ -181,12 +178,9 @@ export class Pass {
   }
   /** Draws something that is no text, inside of the marks around it that hold `all`. */
   #held(c: Cursor, at: number, line: Line, body: (c: Cursor) => void) {
-    const around = this.#parts.flatMap((d) =>
-      d.kind === 'mark' &&
-      d.all &&
-      d.range.anchor.pos <= at &&
-      (at < d.range.focus.pos || d.range.focus.pos === line.end)
-        ? d.spec
+    const around = this.#overs.all.flatMap(({ from, part, to }) =>
+      'spec' in part && from <= at && (at < to || to === line.end)
+        ? part.spec
         : []
     );
     this.#wrap(c, around, body);
@@ -198,47 +192,29 @@ export class Pass {
   ) {
     const { texts } = this;
     const draw = this.#draw;
-    const parts = this.#parts;
     const text = value.text as string;
     const end = start + size;
     let spec = draw.hooks.spec(value, key);
     if (spec.children?.length === 1 && spec.children[0] === text) {
       spec = { ...spec, children: [0] };
     }
-    const cuts = parts
-      .flatMap((d) =>
-        d.kind === 'widget' ? d.at : [d.range.anchor, d.range.focus]
-      )
-      .map(({ pos }) => pos)
-      .filter((pos) => pos > start && pos < end);
-    let next = start;
-    for (const b of cuts[0]
-      ? new Set([...cuts.sort((x, y) => x - y), end])
-      : [end]) {
-      const a = next;
-      next = b;
+    for (const [a, b, over] of this.#overs.pieces(start, end)) {
       this.#widgets(c, a, line);
-      const covers = ({ range }: { range: Span }) =>
-        range.anchor.pos <= a && range.focus.pos >= b;
-      const fold = parts.find(
-        (d) => d.kind === 'replace' && !d.block && covers(d)
-      ) as Of<'replace'> | undefined;
-      if (fold) {
-        const { anchor, focus } = fold.range;
+      const wrappers: DOMSpec[] = [];
+      let fold: Over | undefined;
+      for (const each of over) {
+        if ('spec' in each.part) wrappers.push(each.part.spec);
+        else fold ??= each;
+      }
+      if (fold && 'key' in fold.part) {
         const hidden = line.text.slice(
-          Math.max(0, anchor.pos - line.start),
-          focus.pos - line.start
+          Math.max(0, fold.from - line.start),
+          fold.to - line.start
         );
-        this.widget(c, fold.key, false, hidden);
+        this.widget(c, fold.part.key, false, hidden);
         continue;
       }
-      const wrappers = parts.flatMap((d) =>
-        d.kind === 'mark' && covers(d) ? d.spec : []
-      );
-      if (spec.tag !== '#text') {
-        const attrs = merged(spec.attrs, this.#extras.attrs.get(key));
-        wrappers.push({ ...spec, ...(attrs && { attrs }) });
-      }
+      if (spec.tag !== '#text') wrappers.push(spec);
       this.#wrap(c, wrappers, (into) => {
         const part = text.slice(a - start, b - start);
         // The page shows a last empty line only when something follows its line break.
@@ -258,12 +234,10 @@ export class Pass {
   }
   /** Draws the inline widgets at a place. */
   #widgets(c: Cursor, pos: number, line: Line) {
-    for (const d of this.#parts) {
-      if (d.kind === 'widget' && d.at.pos === pos) {
-        this.#held(c, pos, line, (h) => {
-          this.widget(h, d.key, false);
-        });
-      }
+    for (const key of this.#overs.widgets.get(pos) ?? []) {
+      this.#held(c, pos, line, (h) => {
+        this.widget(h, key, false);
+      });
     }
   }
   #place(leaf: Leaf, line: Line) {
@@ -297,11 +271,9 @@ export class Pass {
   /** Draws an element, in the block around it or in a line of that. */
   #element(at: PlacedNode, up?: Row, c?: Cursor, line?: Line): Row {
     const draw = this.#draw;
-    const extras = this.#extras;
     const { hooks } = draw;
     const { nodes } = this.#state.schema;
     const { key, node: value, pos: start, size } = at;
-    const end = start + size;
     const type = value.type as string;
     const known = up && !line && this.kept.size && draw.rows.get(key);
     if (known && c && this.kept.delete(known)) {
@@ -310,8 +282,8 @@ export class Pass {
       up.rows.push(known);
       return known;
     }
-    const look = up ? undefined : extras.looks.get(key);
-    if (!up) this.#parts = look?.parts ?? [];
+    const parts = draw.parts(value, key, up?.value);
+    if (!line) this.#overs = new Overs(parts, start + 1);
     const spec = hooks.spec(value, key);
     const was = this.old.get(key);
     const adopted = this.#adopted;
@@ -324,29 +296,17 @@ export class Pass {
     if (c) put(c, el);
     const { slots } = this;
     const row =
-      line?.row ??
-      new Row(
-        draw.place,
-        key,
-        value,
-        start,
-        size,
-        el,
-        up ? extras.look(start, end) : (look?.text ?? '')
-      );
+      line?.row ?? new Row(draw.place, key, value, start, size, el, parts);
     if (!line) {
       this.slots = row.slots;
       draw.rows.set(key, row).set(el, row);
+      if (parts.some((d) => d.kind === 'replace')) draw.folded.add(row);
       row.up = up;
       up?.rows.push(row);
     }
-    const fold = this.#parts.find(
-      (d) =>
-        d.kind === 'replace' &&
-        d.block &&
-        d.range.anchor.pos <= start &&
-        d.range.focus.pos >= end
-    ) as Of<'replace'> | undefined;
+    const fold = parts.find((d) => d.kind === 'replace' && d.block) as
+      | Extract<DOMPart, { kind: 'replace' }>
+      | undefined;
     const content = (h: Cursor) => {
       const inside = at.inside();
       // An unknown element beside a text is part of its line.
@@ -391,7 +351,8 @@ export class Pass {
       for (const s of slices ?? []) finish(s.c);
     };
     const held = was?.portal && was.slot.contentDOM;
-    const extra = extras.attrs.get(key);
+    // An element in a line has attributes of its own, and all else is of the block around it.
+    const extra = attrsOf(parts);
     let hole: HTMLElement | null = null;
     if (!nodes[type]?.void && spec.children?.length !== 0) {
       const own = was?.portal && held !== el ? draw.shells : undefined;

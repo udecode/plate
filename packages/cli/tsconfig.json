@@ -54,7 +54,9 @@
         "../platejs/src/database/automations/index.ts"
       ],
       "platejs/labs/deck": ["../platejs/src/deck/index.ts"],
-      "platejs/labs/diagnostics": ["../platejs/src/diagnostics/index.ts"],
+      "platejs/labs/diagnostics": [
+        "../platejs/src/features/diagnostics/index.ts"
+      ],
       "platejs/labs/doc-audio": ["../platejs/src/doc-audio/index.ts"],
       "platejs/labs/doc-share": ["../platejs/src/doc-share/index.ts"],
       "platejs/labs/e2ee-vault": ["../platejs/src/e2ee-vault/index.ts"],
@@ -63,7 +65,6 @@
       "platejs/labs/format-blocks": ["../platejs/src/format-blocks/index.ts"],
       "platejs/labs/guardrails": ["../platejs/src/guardrails/index.ts"],
       "platejs/labs/lens": ["../platejs/src/lens/index.ts"],
-      "platejs/labs/lint": ["../platejs/src/features/lint/index.ts"],
       "platejs/labs/mcp-apps": ["../platejs/src/mcp-apps/index.ts"],
       "platejs/labs/meeting-docs": ["../platejs/src/meeting-docs/index.ts"],
       "platejs/labs/playbook": ["../platejs/src/playbook/index.ts"],

@@ -176,7 +176,10 @@ export const commentsSubscribeAnchors = (
   listener: () => void
 ): (() => void) => getCommentsEditorRuntime(editor).subscribeAnchors(listener);
 
-/** Subscribes to comment attachment changes on `editor`. */
+/**
+ * Subscribes to comment attachment changes on `editor`: when the text of a comment changes, comes or goes, or when blocks
+ * do. An edit elsewhere only shifts positions and makes no call, so read `commentsAttachment` when you need a range.
+ */
 export const commentsSubscribeAttachments = (
   editor: Editor,
   listener: (change: AttachmentChange) => void

@@ -49,7 +49,7 @@ const editor = createEditor({
 });
 ```
 
-`FindPlugin` 管理查询、查询选项、私有按根索引、导航、替换命令与临时装饰数据。`FindKit` 提供悬浮查找与替换栏、快捷键、点击匹配项激活、延迟输入与按呈现隔离的 `<FindToolbarButton>` 桥接（未挂载工具栏按钮时显示备用角落按钮）。`FindKit` 还通过 `decorate.attributes` 配置普通与当前匹配项的高亮样式。每个 Editable 独立管理搜索栏的开关、输入草稿、焦点和滚动请求（通过 `scrollMargin` 配合 `scrollMode: 'if-needed'` 避开搜索栏）。同一编辑器的视图共享已提交的查询和结果，打开一个搜索栏不会打开另一个。没有待处理草稿的搜索栏会跟随共享查询，只有获得焦点的搜索栏会滚动其视图，卸载视图不会清除共享搜索。
+`FindPlugin` 管理查询、查询选项、私有按根索引、导航、替换命令与临时装饰数据。`FindKit` 提供悬浮查找与替换栏、快捷键、点击匹配项激活、延迟输入与按呈现隔离的 `<FindToolbarButton>` 桥接（未挂载工具栏按钮时显示备用角落按钮）。普通与当前匹配项通过 `find` 与 `find-active` 高亮通道绘制，可使用 `::highlight(editor-find)` 与 `::highlight(editor-find-active)` 自定义样式。每个 Editable 独立管理搜索栏的开关、输入草稿、焦点和滚动请求（通过 `scrollMargin` 配合 `scrollMode: 'if-needed'` 避开搜索栏）。同一编辑器的视图共享已提交的查询和结果，打开一个搜索栏不会打开另一个。没有待处理草稿的搜索栏会跟随共享查询，只有获得焦点的搜索栏会滚动其视图，卸载视图不会清除共享搜索。
 
 <ComponentSource name="find" />
 
@@ -90,7 +90,7 @@ findReplaceAll(editor, 'sample');
 
 当前结果会跟随其匹配项经过编辑：只要搜索仍在原处找到同一段文本，它就停留在该匹配项上；编辑破坏该匹配项后，它移到在旧匹配项起点之后结束的第一个匹配项，没有则回到第一个匹配项。新查询从第一个匹配项开始。
 
-`FindPluginState` 保存标量字段 `query`、`caseSensitive`、`wholeWord`、`regexp`、`activeIndex`、`error` 和 `version`。`count` 和 `activeMatch` 为只读 store 选择器，从插件私有索引读取。每个 `FindMatch` 包含范围与在无关编辑和块移动后保持稳定的不透明 ID。不改变匹配项、当前结果和 `error` 的提交不会通知 store 订阅者。`FindKit` 通过 `decorate.attributes` 为 `data-find-match` 和 `data-find-active` 属性提供样式。
+`FindPluginState` 保存标量字段 `query`、`caseSensitive`、`wholeWord`、`regexp`、`activeIndex`、`error` 和 `version`。`count` 和 `activeMatch` 为只读 store 选择器，从插件私有索引读取。每个 `FindMatch` 包含范围与在无关编辑和块移动后保持稳定的不透明 ID。不改变匹配项、当前结果和 `error` 的提交不会通知 store 订阅者。匹配项通过 `::highlight(editor-find)` 和 `::highlight(editor-find-active)` 绘制样式。
 
 ## 自定义控件
 

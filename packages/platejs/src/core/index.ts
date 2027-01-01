@@ -71,6 +71,9 @@ export {
   provide,
 } from './facet';
 export {
+  type AnnotationHit,
+  type BlockPart,
+  type BlockView,
   capabilityFacet,
   type ComponentEntry,
   componentFacet,
@@ -79,8 +82,8 @@ export {
   correctionFacet,
   type DataTransferFormat,
   dataTransferFormatFacet,
-  type Decoration,
-  type DecorationEntry,
+  type DecorationContext,
+  type DecorationSource,
   decorationFacet,
   docxRule,
   domElementSpecFacet,
@@ -88,7 +91,9 @@ export {
   type Drawn,
   type DrawProps,
   type DrawSpec,
+  type DOMPart,
   type ElementDraw,
+  type FoldSpec,
   type FormatEntry,
   formatFacet,
   type FormatRule,
@@ -96,6 +101,9 @@ export {
   type GridReader,
   historyFacet,
   type HistorySettings,
+  type HighlightChannel,
+  type HighlightLook,
+  type HighlightPart,
   htmlRule,
   injectFacet,
   type Invariant,
@@ -111,6 +119,8 @@ export {
   type NodeWrapperEntry,
   type NodeWrapperProps,
   nodeWrapperFacet,
+  type ObserveContext,
+  type OverItem,
   plainTextFacet,
   type PlainTextEntry,
   plainTextRule,
@@ -120,16 +130,19 @@ export {
   type PluginStoreSpec,
   type ReactRenderEntry,
   reactRenderFacet,
+  registerScopeDecorator,
   type RenderStaticEntry,
   renderStaticFacet,
   reviewFacet,
   type ReviewSource,
+  type SelectionLook,
   type ShortcutContext,
   type SlotComponent,
   type SlotComponentProps,
   slotFacet,
   transferFacet,
   type TransferRule,
+  type ViewId,
   type ViewScope,
 } from './facets';
 export {
@@ -184,6 +197,7 @@ export {
   byId,
   chainAt,
   covered,
+  cutRange,
   elementOf,
   ends,
   findAbove,
@@ -204,12 +218,14 @@ export {
   sliceOf,
   span,
   textOf,
+  textsIn,
   valueOf,
   visitBlocks,
   widthOf,
 } from './read';
 export { editorOf, type Reader, stateOf } from './reader';
-export { registerScopeDecorator } from './void-nodes';
+export { decoration, reviewing } from './decoration';
+export { RangeLayer, type RangeHit } from './range-layer';
 export {
   hasRoot,
   recordDelete,

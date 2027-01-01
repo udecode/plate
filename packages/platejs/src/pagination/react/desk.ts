@@ -1,6 +1,6 @@
 // The pages of one view for what is drawn around the text and for apps. It joins the engine with the page settings.
 import {
-  type Decoration,
+  type DOMPart,
   type Editor,
   type EditorState,
   getPluginStore,
@@ -8,6 +8,7 @@ import {
   type NodeKey,
   type Point,
   rangeOf,
+  type SelectionLook,
   type Span,
 } from '../../core';
 import { sameJson } from '../../core/json';
@@ -302,25 +303,35 @@ export class Desk {
     this.configure(this.#settings);
     return true;
   }
-  /** Boundaries of the rows that the kernel draws, and the text that is selected over them. */
-  decorations(state: EditorState, visible: readonly Span[]): Decoration[] {
+  /** Boundaries of the rows that the kernel draws. */
+  decorations(
+    state: EditorState,
+    visible: readonly Span[]
+  ): Array<readonly [NodeKey, DOMPart]> {
+    const { paged } = this;
+    if (!paged || paged.isPlain) return [];
+    return paged.decorations(state, visible);
+  }
+  /** The text that is selected over paged rows. */
+  selection(state: EditorState): SelectionLook[] {
     const { paged, mounted } = this;
     if (!paged || paged.isPlain) return [];
-    const all = paged.decorations(state, visible);
     const range = rangeOf(state.selection);
     if (
-      range &&
-      range.anchor.root === mounted?.root &&
-      range.anchor.pos !== range.focus.pos
+      !range ||
+      range.anchor.root !== mounted?.root ||
+      range.anchor.pos === range.focus.pos
     ) {
-      all.push({
-        kind: 'inactive',
-        key: PAGE_SELECTION,
-        highlight: PAGE_SELECTION,
-        selection: { kind: 'text', range },
-      });
+      return [];
     }
-    return all;
+    return [
+      {
+        channel: 'secondary',
+        key: PAGE_SELECTION,
+        range,
+        visibility: 'always',
+      },
+    ];
   }
   #update() {
     this.#make();

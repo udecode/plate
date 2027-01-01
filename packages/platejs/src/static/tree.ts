@@ -19,12 +19,7 @@ import {
 } from '../html/engine/spec';
 import { sanitizeHtmlFragment } from '../html/engine/write';
 import { readStaticPendingMediaAttributes } from './authored';
-import {
-  collectStaticIntervals,
-  createStaticDecorateNode,
-  createStaticDecorateTextLeaf,
-  decorationHost,
-} from './decorate';
+import { decorateStatic, drawAround } from './decorate';
 import {
   createStaticElement,
   invokeStaticComponent,
@@ -34,7 +29,6 @@ import {
   collectComponentRenderers,
   compilePresentationKit,
   createStaticReadEditor,
-  emptyStaticCompilation,
   isReactHookContextError,
   isRemoteMediaElement,
   memoFor,
@@ -48,15 +42,12 @@ import {
   type StaticKit,
   staticRender,
   staticView,
-  stripEditOnlyInjects,
-  stripWrapNodeChildrenSlot,
   toStaticReactProps,
   withDocumentRead,
 } from './kit';
 import { collectMarkConfigs, renderStaticLeaf } from './leaf';
 import type {
   SerializeStaticOptions,
-  StaticInterval,
   StaticPath,
   StaticReactNode,
 } from './types';
@@ -64,14 +55,6 @@ import type {
 type Descendant = NodeJSON;
 type DocumentValue = DocumentJSON;
 type Path = StaticPath;
-
-const pathCompare = (a: Path, b: Path): number => {
-  const min = Math.min(a.length, b.length);
-  for (let i = 0; i < min; i += 1) {
-    if (a[i] !== b[i]) return a[i] - b[i];
-  }
-  return a.length - b.length;
-};
 
 const resolveStaticNodeKey = (
   reader: Editor,
@@ -199,11 +182,8 @@ export function buildStaticTree(opts: {
     rootName,
   } = opts;
   const presentationKit = compilePresentationKit(presentation);
-  const effectiveKit = stripEditOnlyInjects(
-    mergeStaticKits(activeKit, presentationKit)
-  );
+  const effectiveKit = mergeStaticKits(activeKit, presentationKit);
   const drawingKit = presentation === undefined ? activeKit : presentationKit;
-  const kitWithoutWrapSlots = stripWrapNodeChildrenSlot(effectiveKit);
   const componentRenderers = collectComponentRenderers(
     presentation,
     activeKit,
@@ -297,15 +277,7 @@ export function buildStaticTree(opts: {
     }
     return out;
   };
-  const decorators = new Map<
-    string,
-    ReturnType<typeof createStaticDecorateTextLeaf>
-  >();
-  const nodeDecorators = new Map<
-    string,
-    ReturnType<typeof createStaticDecorateNode>
-  >();
-  const intervals = new Map<string, StaticInterval[]>();
+  const decorators = new Map<string, ReturnType<typeof decorateStatic>>();
 
   const pluginKeys = activeKit?.plugins.keys;
   const noteTargets =
@@ -326,30 +298,12 @@ export function buildStaticTree(opts: {
   };
   const getDecor = (name: string, reader: Editor) => {
     if (!decorators.has(name)) {
-      const collected = collectStaticIntervals(reader, effectiveKit, name);
-      intervals.set(name, collected.get(name) ?? []);
       decorators.set(
         name,
-        createStaticDecorateTextLeaf(
-          reader,
-          effectiveKit,
-          presentation === undefined
-            ? undefined
-            : (presentationKit ?? emptyStaticCompilation()),
-          name
-        )
+        decorateStatic(reader, effectiveKit, name, includeStringSpan)
       );
     }
     return decorators.get(name);
-  };
-  const getNodeDecor = (name: string, reader: Editor) => {
-    if (!nodeDecorators.has(name)) {
-      nodeDecorators.set(
-        name,
-        createStaticDecorateNode(reader, effectiveKit, presentationKit, name)
-      );
-    }
-    return nodeDecorators.get(name);
   };
   const reuse = (
     node: Descendant,
@@ -375,23 +329,32 @@ export function buildStaticTree(opts: {
     path: Path,
     pathKey: string,
     currentRoot = rootName,
+    ...rest: [
+      visited?: ReadonlySet<string>,
+      prefix?: object,
+      tableWidths?: unknown,
+      insideInline?: boolean,
+    ]
+  ): StaticReactNode =>
+    drawAround<StaticReactNode>(
+      getDecor(currentRoot, getReader(currentRoot))?.(path),
+      (items) => items,
+      () => drawNode(node, path, pathKey, currentRoot, ...rest)
+    );
+  const drawNode = (
+    node: Descendant,
+    path: Path,
+    pathKey: string,
+    currentRoot: string,
     visited: ReadonlySet<string> = new Set([rootName]),
     prefix?: object,
     tableWidths?: unknown,
     insideInline = false
   ): StaticReactNode => {
     const activeReader = getReader(currentRoot);
-    const decorate = getDecor(currentRoot, activeReader);
-    const spans = decorate?.(node, path);
+    const decoration = getDecor(currentRoot, activeReader)?.(path);
     if (isTextNode(node)) {
-      const inline = intervals
-        .get(currentRoot)
-        ?.filter(
-          ({ end, item, start }) =>
-            !item.block &&
-            pathCompare(start.path, path) <= 0 &&
-            pathCompare(path, end.path) <= 0
-        );
+      const decorated = decoration?.text;
       const parent =
         !node.text.endsWith('\n') || path.length === 1
           ? undefined
@@ -399,7 +362,7 @@ export function buildStaticTree(opts: {
       const extraBreak =
         !isSerializeMode &&
         node.text.endsWith('\n') &&
-        (decorate || includeEditorAttrs !== false) &&
+        (decorators.get(currentRoot) || includeEditorAttrs !== false) &&
         parent &&
         isElementNode(parent) &&
         path.at(-1) === parent.children.length - 1;
@@ -410,8 +373,7 @@ export function buildStaticTree(opts: {
           pathKey,
           currentRoot,
           extraBreak,
-          inline?.length ? inline : null,
-          spans?.length ? JSON.stringify(spans) : null,
+          decorated && JSON.stringify(decorated),
           node.authored ? documentKey : undefined,
         ],
         () => {
@@ -420,7 +382,7 @@ export function buildStaticTree(opts: {
             () =>
               renderStaticLeaf({
                 componentRenderers,
-                decorateTextLeaf: spans ? () => spans : undefined,
+                decorated,
                 effectiveKit: drawingKit,
                 includeEditorAttrs:
                   includeEditorAttrs === undefined
@@ -428,7 +390,6 @@ export function buildStaticTree(opts: {
                     : includeEditorAttrs,
                 includeStringSpan,
                 injectKit: effectiveKit,
-                inline,
                 key: pathKey,
                 leaf: node,
                 markConfigs,
@@ -495,7 +456,6 @@ export function buildStaticTree(opts: {
         includeEditorAttrs,
         insideInline,
         kit: effectiveKit,
-        kitWithoutWrapSlots,
         path,
         presentationKit,
         skipEditOnlyRender: !isSerializeMode,
@@ -613,11 +573,11 @@ export function buildStaticTree(opts: {
         true
       );
     }
-    const nodeDeco = getNodeDecor(currentRoot, activeReader)?.(el, path);
-    if (nodeDeco) {
+    const added = decoration?.attrs;
+    if (added) {
       mergeAttributes(
         elementAttrs,
-        toStaticReactProps(nodeDeco.attrs, nodeDeco.className, undefined)
+        toStaticReactProps(added, undefined, undefined)
       );
     }
     key += `:${Object.keys(elementAttrs).join(',')}`;
@@ -645,7 +605,7 @@ export function buildStaticTree(opts: {
         readsDoc || namedRoots ? documentKey : undefined,
         typeof el.ref === 'string' &&
           noteTargets?.has(`${currentRoot}:${noteTarget}:${el.ref}`),
-        elementAttrs['data-editor-authored-groups'],
+        added && JSON.stringify(added),
       ],
       () => {
         const wrappedChildren: StaticReactNode = renderedChildren;
@@ -879,28 +839,7 @@ export function buildStaticTree(opts: {
       prefix
     );
     prefix = prefixKey(node, prefix);
-    const blocks = intervals
-      .get(rootName)
-      ?.filter(
-        ({ end, item, start }) =>
-          item.block && start.path[0] <= i && end.path[0] >= i
-      );
-    if (!blocks?.length) return rendered;
-    const fold = blocks.find(({ item }) => item.kind === 'replace');
-    const widgets = blocks.filter(({ item }) => item.kind === 'widget');
-    return [
-      ...widgets
-        .filter(({ item }) => (item.side ?? 1) < 0)
-        .map(({ item }) => decorationHost(item)),
-      fold
-        ? fold.start.path[0] === i
-          ? decorationHost(fold.item)
-          : null
-        : rendered,
-      ...widgets
-        .filter(({ item }) => (item.side ?? 1) >= 0)
-        .map(({ item }) => decorationHost(item)),
-    ];
+    return rendered;
   });
 
   return { drawingKit, tree };

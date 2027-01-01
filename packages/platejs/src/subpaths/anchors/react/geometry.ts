@@ -5,18 +5,22 @@ import {
   ends,
   isCollapsed,
   type NodeKey,
+  type Point,
   relocateTextQuoteAnchor,
+  span,
   type Span,
   type TextQuoteAnchor,
 } from '../../../core';
+import { recall } from '../../../core/recall';
 import { selectionRoot } from '../../../core/tree-selection';
 import {
   getEditableElement,
+  type Mounted,
   mountedOf,
-  resolveCaretRect,
+  mountsOf,
   resolveDOMNode,
-  resolveRangeRect,
 } from '../../../dom';
+import { caretBox } from '../../../dom/focus';
 import type {
   AnchorGeometry,
   LineBox,
@@ -26,6 +30,7 @@ import type {
   RangeAnchorGeometry,
   RangeAnchorStatus,
   RangeAnchorTarget,
+  RangeRects,
   ViewportRect,
 } from './types';
 
@@ -82,7 +87,7 @@ function createViewportRect(
   });
 }
 
-export const domRectToViewportRect = (
+const domRectToViewportRect = (
   rect: Readonly<{
     bottom: number;
     height: number;
@@ -204,59 +209,67 @@ function toRelativeRect(
   return createViewportRect(left, top, left + width, top + height);
 }
 
+/** Places in the viewport, with the same ones in the container and the parts of them that show. */
+function geometryOf(
+  { boundingRect, focusRect, rects }: RangeRects,
+  frame: ContainerFrame | null,
+  clipRect: ViewportRect | null
+) {
+  const relativeRect = toRelativeRect(boundingRect, frame);
+  const visibleRect = clipRect
+    ? cutViewportRect(boundingRect, clipRect)
+    : boundingRect;
+  return {
+    ...boundingRect,
+    boundingRect,
+    clipRect,
+    containerScaleX: frame?.scaleX ?? null,
+    containerScaleY: frame?.scaleY ?? null,
+    estimated: false,
+    focusRect,
+    layoutRect: relativeRect,
+    paddingOriginLeft: frame?.paddingOriginLeft ?? 0,
+    paddingOriginTop: frame?.paddingOriginTop ?? 0,
+    rects,
+    relativeRect,
+    relativeRects: frame
+      ? Object.freeze(
+          rects.flatMap((each) => toRelativeRect(each, frame) ?? [])
+        )
+      : null,
+    scaleX: frame?.scaleX ?? 1,
+    scaleY: frame?.scaleY ?? 1,
+    scrollLeft: frame?.scrollLeft ?? 0,
+    scrollTop: frame?.scrollTop ?? 0,
+    viewportRect: boundingRect,
+    visible: Boolean(
+      visibleRect && (visibleRect.width > 0 || visibleRect.height > 0)
+    ),
+    visibleRect,
+    visibleRects: clipRect ? cutViewportRects(rects, clipRect) : rects,
+  };
+}
+
 export function measureElementOrRangeGeometry(
   target: HTMLElement | globalThis.Range | null,
   container: HTMLElement | null
 ): AnchorGeometry | null {
   if (!target) return null;
   if (target instanceof HTMLElement && !target.isConnected) return null;
-  const rawRect = target.getBoundingClientRect();
-  const viewportRect = domRectToViewportRect(rawRect);
-  const rawRects =
-    typeof target.getClientRects === 'function'
-      ? Array.from(target.getClientRects(), domRectToViewportRect)
-      : [viewportRect];
-  const rects = Object.freeze(rawRects.length > 0 ? rawRects : [viewportRect]);
+  const boundingRect = domRectToViewportRect(target.getBoundingClientRect());
+  const own = Array.from(
+    target.getClientRects?.() ?? [],
+    domRectToViewportRect
+  );
+  const rects = Object.freeze(own.length > 0 ? own : [boundingRect]);
   const frame = container ? readContainerFrame(container) : null;
-  const relativeRect = toRelativeRect(viewportRect, frame);
-  const relativeRects = frame
-    ? Object.freeze(
-        rects
-          .map((r) => toRelativeRect(r, frame))
-          .filter((r): r is ViewportRect => r !== null)
-      )
-    : null;
-  const clipRect = readElementClipRect(container);
-  const visibleRect = clipRect
-    ? cutViewportRect(viewportRect, clipRect)
-    : viewportRect;
-  const visibleRects = clipRect ? cutViewportRects(rects, clipRect) : rects;
-
-  return Object.freeze({
-    ...viewportRect,
-    boundingRect: viewportRect,
-    clipRect,
-    containerScaleX: frame?.scaleX ?? null,
-    containerScaleY: frame?.scaleY ?? null,
-    estimated: false,
-    focusRect: viewportRect,
-    layoutRect: relativeRect,
-    paddingOriginLeft: frame?.paddingOriginLeft ?? 0,
-    paddingOriginTop: frame?.paddingOriginTop ?? 0,
-    rects,
-    relativeRect,
-    relativeRects,
-    scaleX: frame?.scaleX ?? 1,
-    scaleY: frame?.scaleY ?? 1,
-    scrollLeft: frame?.scrollLeft ?? 0,
-    scrollTop: frame?.scrollTop ?? 0,
-    viewportRect,
-    visible: Boolean(
-      visibleRect && (visibleRect.width > 0 || visibleRect.height > 0)
-    ),
-    visibleRect,
-    visibleRects,
-  });
+  return Object.freeze(
+    geometryOf(
+      { boundingRect, focusRect: boundingRect, rects },
+      frame,
+      readElementClipRect(container)
+    )
+  );
 }
 
 export function resolveAnchorElement(
@@ -330,7 +343,7 @@ function isRangeValidInEditor(editor: Editor, range: Span): boolean {
   return from >= 0 && to <= size && from <= to;
 }
 
-export function resolveRangeAnchorTarget(
+function resolveRangeAnchorTarget(
   editor: Editor,
   rawTarget: RangeAnchorTarget | Record<string, unknown>
 ): Readonly<{ range: Span; status: RangeAnchorStatus }> | null {
@@ -368,78 +381,62 @@ export function resolveRangeAnchorTarget(
   return null;
 }
 
-export function measureResolvedRangeAnchorGeometry(
+/** Firefox draws a caret after a line break on the line before it. */
+const isAfterBreak = ({ view }: Mounted, at: Point): boolean => {
+  const [node, offset = 0] = view.toDOM(at) ?? [];
+  return (node as Partial<Text> | undefined)?.data?.[offset - 1] === '\n';
+};
+
+/**
+ * The boxes of each range and that of its focus, with the element that its view is in. All ranges in one view take one
+ * read of the page. `editable` chooses between the views of a root.
+ */
+export function measureRanges(
   editor: Editor,
-  editable: HTMLElement | null,
-  range: Span,
-  status: RangeAnchorStatus,
-  container: HTMLElement | null
-): RangeAnchorGeometry | null {
-  const mounted = mountedOf(editor, { root: selectionRoot(range) });
-  const rawRects = mounted
-    ? mounted.view.rects(range).map(domRectToViewportRect)
-    : [];
-  const fallbackRect = isCollapsed(range)
-    ? resolveCaretRect(editor, range.focus)
-    : resolveRangeRect(editor, range);
-  const rects = Object.freeze(
-    rawRects.length > 0
-      ? rawRects
-      : fallbackRect
-        ? [domRectToViewportRect(fallbackRect)]
-        : []
-  );
-  const viewportRect =
-    unionViewportRects(rects) ??
-    (fallbackRect ? domRectToViewportRect(fallbackRect) : null);
-  if (!viewportRect) return null;
-
-  const focusDomRect = resolveCaretRect(editor, range.focus);
-  const focusRect = focusDomRect
-    ? domRectToViewportRect(focusDomRect)
-    : (rects.at(-1) ?? viewportRect);
-  const frame = container ? readContainerFrame(container) : null;
-  const relativeRect = toRelativeRect(viewportRect, frame);
-  const relativeRects = frame
-    ? Object.freeze(
-        rects
-          .map((r) => toRelativeRect(r, frame))
-          .filter((r): r is ViewportRect => r !== null)
-      )
-    : null;
-  const clipRect = readElementClipRect(container ?? editable);
-  const visibleRect = clipRect
-    ? cutViewportRect(viewportRect, clipRect)
-    : viewportRect;
-  const visibleRects = clipRect ? cutViewportRects(rects, clipRect) : rects;
-
-  return Object.freeze({
-    ...viewportRect,
-    boundingRect: viewportRect,
-    clipRect,
-    containerScaleX: frame?.scaleX ?? null,
-    containerScaleY: frame?.scaleY ?? null,
-    estimated: false,
-    focusRect,
-    layoutRect: relativeRect,
-    paddingOriginLeft: frame?.paddingOriginLeft ?? 0,
-    paddingOriginTop: frame?.paddingOriginTop ?? 0,
-    rects,
-    relativeRect,
-    relativeRects,
-    resolvedRange: range,
-    scaleX: frame?.scaleX ?? 1,
-    scaleY: frame?.scaleY ?? 1,
-    scrollLeft: frame?.scrollLeft ?? 0,
-    scrollTop: frame?.scrollTop ?? 0,
-    status,
-    viewportRect,
-    visible: Boolean(
-      visibleRect && (visibleRect.width > 0 || visibleRect.height > 0)
-    ),
-    visibleRect,
-    visibleRects,
-  });
+  ranges: readonly Span[],
+  editable?: HTMLElement | null
+): ReadonlyArray<(RangeRects & Readonly<{ host: HTMLElement }>) | null> {
+  const mounts = [...mountsOf(editor)];
+  const shown = new Map<string | undefined, Mounted | null>();
+  const views = new Map<Mounted, Span[]>();
+  for (const range of ranges) {
+    const root = selectionRoot(range);
+    const mounted = recall(
+      shown,
+      root,
+      () =>
+        mounts.find((each) => each.host === editable && each.root === root) ??
+        mountedOf(editor, { root })
+    );
+    if (mounted) recall(views, mounted, () => []).push(range);
+  }
+  const measured = new Map<Span, ReturnType<typeof measureRanges>[number]>();
+  for (const [mounted, own] of views) {
+    const carets = own.map(({ focus }) =>
+      span(focus.pos, focus.pos, mounted.root)
+    );
+    const boxes = mounted.view.rectsBatch([...own, ...carets]);
+    for (const [i, range] of own.entries()) {
+      const all = boxes[i] ?? [];
+      if (!all.length && !isCollapsed(range)) continue;
+      const { anchor: at } = carets[i];
+      const [known] = boxes[own.length + i] ?? [];
+      const caret =
+        known && !isAfterBreak(mounted, at) ? known : caretBox(mounted, at.pos);
+      const focus = caret && domRectToViewportRect(caret);
+      const rects = all.map(domRectToViewportRect);
+      if (!rects.length && focus) rects.push(focus);
+      const boundingRect = unionViewportRects(rects);
+      if (!boundingRect) continue;
+      measured.set(range, {
+        boundingRect,
+        focusRect: focus ?? rects.at(-1) ?? boundingRect,
+        host: mounted.host,
+        rects: Object.freeze(rects),
+      });
+    }
+  }
+  return ranges.map((range) => measured.get(range) ?? null);
 }
 
 function collectLineBoxesFromElement(
@@ -563,18 +560,29 @@ export function measureRangeAnchors(
     editable?: HTMLElement | null;
   }>
 ): ReadonlyArray<RangeAnchorGeometry | null> {
-  const editable = options?.editable ?? getEditableElement(editor);
-  const container = options?.container ?? null;
-  return targets.map((target) => {
-    const resolved = resolveRangeAnchorTarget(editor, target);
-    if (!resolved) return null;
-    return measureResolvedRangeAnchorGeometry(
-      editor,
-      editable,
-      resolved.range,
-      resolved.status,
-      container
-    );
+  const { container = null, editable } = options ?? {};
+  const resolved = targets.map((each) =>
+    resolveRangeAnchorTarget(editor, each)
+  );
+  const ranges = resolved.flatMap((each) => each?.range ?? []);
+  if (!ranges.length) return targets.map(() => null);
+  const measured = measureRanges(editor, ranges, editable).values();
+  const frame = container ? readContainerFrame(container) : null;
+  const isView = [...mountsOf(editor)].some(({ host }) => host === editable);
+  const within = container ?? (isView ? null : editable);
+  const clips = new Map<HTMLElement, ViewportRect | null>();
+  // A target in another root is in another element, so that is what cuts it.
+  const clipOf = (host: HTMLElement) =>
+    recall(clips, within ?? host, () => readElementClipRect(within ?? host));
+  return resolved.map((each) => {
+    const boxes = each && measured.next().value;
+    if (!boxes) return null;
+    const { range: resolvedRange, status } = each;
+    return Object.freeze({
+      ...geometryOf(boxes, frame, clipOf(boxes.host)),
+      resolvedRange,
+      status,
+    });
   });
 }
 

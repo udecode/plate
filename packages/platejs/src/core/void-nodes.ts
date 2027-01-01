@@ -1,11 +1,5 @@
 import { facet, type FacetNode, provide } from './facet';
-import {
-  type DecorationEntry,
-  decorationFacet,
-  keyFacet,
-  pressFacet,
-  type ViewScope,
-} from './facets';
+import { decorationFacet, type DOMPart, keyFacet, pressFacet } from './facets';
 import {
   childBeside,
   elementOf,
@@ -87,42 +81,16 @@ const ARROWS: Readonly<Record<string, readonly [-1 | 1, boolean]>> = {
   arrowup: [-1, true],
   arrowdown: [1, true],
 };
-const SELECTED = { 'data-selected': 'true' };
-type ScopeDecorator = DecorationEntry['decorate'];
-
-const SCOPE_DECORATORS =
-  /*#__PURE__*/
-  new WeakMap<ViewScope, ScopeDecorator>();
-
-/** Registers a view-scoped decoration generator for `scope` (inherited by nested scopes). */
-export function registerScopeDecorator(
-  scope: ViewScope,
-  decorate: ScopeDecorator
-): () => void {
-  SCOPE_DECORATORS.set(scope, decorate);
-  return () => {
-    if (SCOPE_DECORATORS.get(scope) === decorate) {
-      SCOPE_DECORATORS.delete(scope);
-    }
-  };
-}
-
+const SELECTED: DOMPart = {
+  kind: 'node',
+  attrs: { 'data-selected': 'true' },
+};
+const CHOSEN: DOMPart = {
+  kind: 'node',
+  attrs: { ...SELECTED.attrs, 'data-editor-selection-mode': 'node' },
+};
 /** Selects elements without content as a whole, with a press or with the arrow keys, and marks what is selected. */
 export const voidNodes: readonly FacetNode[] = [
-  /*#__PURE__*/
-  provide(decorationFacet, {
-    pluginKey: 'scope-filter',
-    *decorate(context) {
-      for (
-        let cur: ViewScope | undefined = context.scope;
-        cur;
-        cur = cur.parent
-      ) {
-        const run = SCOPE_DECORATORS.get(cur);
-        if (run) yield* run(context);
-      }
-    },
-  }),
   /*#__PURE__*/
   provide(pressFacet, (tx, key) => {
     if (!isSelectable(tx, key)) return false;
@@ -146,11 +114,9 @@ export const voidNodes: readonly FacetNode[] = [
   /*#__PURE__*/
   provide(decorationFacet, {
     pluginKey: 'void',
-    *decorate({ state: { doc, schema, selection }, visible }) {
+    *nodes({ doc, schema, selection }, { visible }) {
       if (selection?.kind === 'node') {
-        for (const node of selection.keys) {
-          yield { kind: 'node', node, attrs: SELECTED };
-        }
+        for (const node of selection.keys) yield [node, CHOSEN];
       }
       const range = rangeOf(selection);
       if (!range || range.anchor.pos === range.focus.pos) return;
@@ -166,7 +132,7 @@ export const voidNodes: readonly FacetNode[] = [
         )) {
           const isVoid = isElementNode(value) && schema.nodes[value.type]?.void;
           if (isVoid && at.pos >= from && at.pos < to) {
-            yield { kind: 'node', node, attrs: SELECTED };
+            yield [node, SELECTED];
           }
         }
       }

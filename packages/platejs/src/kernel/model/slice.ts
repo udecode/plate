@@ -3,6 +3,7 @@ import {
   type NodeJSON,
   type NodeKey,
   type Point,
+  type Selection,
   type Slice,
   type Span,
   widths,
@@ -30,6 +31,23 @@ export interface Block {
   readonly node: Extract<NodeJSON, { type: string }>;
 }
 
+/** Creates a document position point with optional named root and boundary association. */
+export const point = (pos: number, root?: string, assoc: -1 | 1 = 1): Point =>
+  root === undefined ? { pos, assoc } : { pos, assoc, root };
+/** Wraps serialized nodes and open depths into a transferable `Slice`. */
+export const sliceOf = (
+  children: readonly NodeJSON[],
+  openStart = 0,
+  openEnd = openStart
+): Slice => ({ value: { children }, openStart, openEnd });
+/** The text range of a selection, or null for selected nodes, cells and records. */
+export function rangeOf(selection: Selection | null): Span | null {
+  if (selection?.kind === 'text') return selection.range;
+  if (selection?.kind === 'multi-range') {
+    return selection.ranges[selection.primary] ?? null;
+  }
+  return null;
+}
 /** How many positions a node takes up. A void element takes one. */
 export function widthOf(state: EditorState, node: NodeJSON): number {
   if (node.type === undefined) return node.text.length;

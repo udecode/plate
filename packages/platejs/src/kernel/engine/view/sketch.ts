@@ -1,8 +1,10 @@
 // Draws some rows of a document into an element that nobody sees, the way a view does, so that they can be read.
-import type { EditorState, NodeKey, Point, Span } from '../../model';
-import type { Decoration, ViewHooks } from '../../view/types';
+import type { DOMPart, EditorState, NodeKey, Point, Span } from '../../model';
+import type { ViewHooks } from '../../view/types';
 import { Renderer } from './render';
 import { Viewport } from './viewport';
+
+const NONE: readonly DOMPart[] = [];
 
 /** It hears no events and follows no edits. What a framework draws in a portal is missing. */
 export function sketch(
@@ -12,6 +14,7 @@ export function sketch(
   state: EditorState
 ) {
   const owners = new WeakMap<Node, NodeKey>();
+  let current: ReadonlyMap<NodeKey, readonly DOMPart[]> | undefined;
   const renderer = new Renderer(
     host,
     {
@@ -20,7 +23,7 @@ export function sketch(
         if (typeof key === 'string') owners.set(el, key);
         return null;
       },
-      decorations: () => [],
+      parts: (_node, key) => current?.get(key) ?? NONE,
       intent: () => false,
       readOnly: () => true,
       foreign: { register: () => () => {}, owns: () => false },
@@ -32,9 +35,10 @@ export function sketch(
     draw(
       now: EditorState,
       spans: readonly Span[],
-      looks: readonly Decoration[]
+      looks?: ReadonlyMap<NodeKey, readonly DOMPart[]>
     ) {
-      renderer.draw(now, spans, looks, true);
+      current = looks;
+      renderer.draw(now, spans, true);
       return renderer.viewport.rows;
     },
     toDOM: (at: Point) => renderer.toDOM(at),

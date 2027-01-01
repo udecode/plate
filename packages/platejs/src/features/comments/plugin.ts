@@ -1,20 +1,22 @@
 import {
   contributionFacet,
   decorationFacet,
-  type DecorationEntry,
   definePlugin,
   domLeafSpecFacet,
+  type DOMPart,
   draw,
   type Editor,
-  ends,
   lifecycleFacet,
   markSchema,
+  type NodeKey,
   pluginStoreFacet,
   provide,
   recordSetSchema,
   runsIn,
   span,
 } from '../../core';
+import { isPlainRecord } from './admission';
+import type { CommentPart } from './ranges';
 import {
   COMMENT_ANCHORS_COLLECTION,
   COMMENT_MARK,
@@ -25,11 +27,8 @@ import {
   removeCommentOnEditor,
   resolveCommentOnEditor,
 } from './runtime';
-import { findMarkedSpanForComment } from './runtime-helpers';
+import { commentIdsFromMarkValue } from './runtime-helpers';
 import type { CommentsPluginOptions, CommentsPluginViewState } from './types';
-
-type DecorationItem =
-  ReturnType<DecorationEntry['decorate']> extends Iterable<infer D> ? D : never;
 
 export {
   addCommentOnEditor,
@@ -38,71 +37,48 @@ export {
   resolveCommentOnEditor,
 };
 
-const commentIdsOf = (value: unknown): readonly string[] => {
-  if (typeof value === 'string' && value.length > 0) return [value];
-  if (Array.isArray(value)) {
-    return value.filter(
-      (item): item is string => typeof item === 'string' && item.length > 0
-    );
-  }
-  return [];
-};
-
-const readCommentDecorateProps = (
-  options: CommentsPluginOptions | undefined
-): Readonly<{
-  attrs?: Readonly<Record<string, string>>;
-  className?: string;
-  style?: Readonly<Record<string, string | number | undefined>>;
-}> => {
-  const raw = options?.decorate?.attributes;
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-    return {};
-  }
-  const record = raw as Readonly<Record<string, unknown>>;
-  const className =
-    typeof record.className === 'string' && record.className.length > 0
-      ? record.className
-      : typeof record.class === 'string' && record.class.length > 0
-        ? record.class
-        : undefined;
-  const style =
-    typeof record.style === 'object' &&
-    record.style !== null &&
-    !Array.isArray(record.style)
-      ? (record.style as Readonly<Record<string, string | number | undefined>>)
-      : undefined;
-  let attrs: Record<string, string> | undefined;
-  for (const [k, v] of Object.entries(record)) {
-    if (k === 'className' || k === 'class' || k === 'style') continue;
-    if (typeof v === 'string') {
-      attrs ??= {};
-      attrs[k] = v;
-    }
-  }
-  return {
-    ...(attrs ? { attrs } : {}),
-    ...(className ? { className } : {}),
-    ...(style ? { style } : {}),
-  };
-};
-
+type CommentStyle = Readonly<Record<string, string | number | undefined>>;
 const drawCommentSpan = (
   options: CommentsPluginOptions | undefined,
-  attrs: Readonly<Record<string, string>>
+  own: Readonly<Record<string, string>>
 ) => {
-  const extra = readCommentDecorateProps(options);
+  const given = options?.decorate?.attributes;
+  const {
+    class: name,
+    className = name,
+    style,
+    ...rest
+  } = isPlainRecord(given) ? given : {};
+  const attrs: Record<string, string> = {};
+  for (const [key, value] of Object.entries(rest)) {
+    if (typeof value === 'string') attrs[key] = value;
+  }
   return draw({
     tag: 'span',
-    ...(extra.className ? { className: extra.className } : {}),
-    ...(extra.style ? { style: extra.style } : {}),
-    attrs: {
-      ...extra.attrs,
-      ...attrs,
-    },
+    ...(typeof className === 'string' && { className }),
+    ...(isPlainRecord(style) && { style: style as CommentStyle }),
+    attrs: { ...attrs, ...own },
     children: [0],
   });
 };
+
+const attrsOf = (ids: readonly string[]) => ({
+  'data-comment': 'true',
+  'data-comment-id': ids[0],
+  'data-comment-ids': ids.join(' '),
+});
+
+type CommentMark = readonly [block: NodeKey, part: DOMPart];
+const drawn =
+  /*#__PURE__*/
+  new WeakMap<
+    CommentPart,
+    Readonly<{
+      isActive: boolean;
+      live: CommentsPluginOptions | undefined;
+      marks: readonly CommentMark[];
+    }>
+  >();
 
 /** Headless comments plugin providing anchored inline comment threads, records, and decorations. */
 export const CommentsPlugin =
@@ -154,85 +130,78 @@ export const CommentsPlugin =
       provide(domLeafSpecFacet, {
         type: COMMENT_MARK,
         renderer: (value) => {
-          const ids = commentIdsOf(value);
+          const ids = commentIdsFromMarkValue(value);
           if (ids.length === 0) return null;
-          return drawCommentSpan(options, {
-            'data-comment': 'true',
-            'data-comment-id': ids[0],
-            'data-comment-ids': ids.join(' '),
-          });
+          return drawCommentSpan(options, attrsOf(ids));
         },
       }),
       provide(decorationFacet, {
         pluginKey: COMMENT_MARK,
-        decorate: ({ editor, state }) => {
+        ranges: (editor) => getCommentsEditorRuntime(editor).ranges(),
+        *nodes({ doc }, { editor }) {
           const rt = getCommentsEditorRuntime(editor);
-          const liveOptions =
-            editor.plugins.options.get(COMMENT_MARK) ?? options;
-          const decorations: DecorationItem[] = [];
+          const live = editor.plugins.options.get(COMMENT_MARK) ?? options;
+          const drawOver = (attrs: Readonly<Record<string, string>>) => {
+            const spec = drawCommentSpan(live, attrs);
+            return (key: NodeKey, from: number, to: number): CommentMark => [
+              key,
+              { kind: 'mark', from, to, spec },
+            ];
+          };
+          /** The marks of a part. They stay the same until its blocks change, so a draw only reads those that did. */
+          const marksOf = (
+            part: CommentPart,
+            isActive = false,
+            id?: string
+          ) => {
+            const was = drawn.get(part);
+            if (was?.live === live && was.isActive === isActive) {
+              return was.marks;
+            }
+            const active = { 'data-comment-active': 'true' };
+            const over = drawOver(
+              id ? active : { 'data-comment-pending': 'true' }
+            );
+            const own =
+              id && drawOver({ ...attrsOf([id]), ...(isActive && active) });
+            const marks = part.cuts.flatMap(([key, from, to]) => {
+              const { at } = doc.node(key) ?? {};
+              if (!at) return [];
+              if (!own) return [over(key, from, to)];
+              const start = at.pos + 1;
+              const range = span(start + from, start + to, at.root);
+              const runs = [...runsIn(doc, range)];
+              // The renderer of the mark is around the rest.
+              const bare = runs.filter(
+                (run) =>
+                  !commentIdsFromMarkValue(run.marks[COMMENT_MARK]).includes(id)
+              );
+              if (bare.length === runs.length) return [own(key, from, to)];
+              return [
+                ...bare.map((run) =>
+                  own(key, run.from - start, run.to - start)
+                ),
+                ...(isActive ? [over(key, from, to)] : []),
+              ];
+            });
+            drawn.set(part, { isActive, live, marks });
+            return marks;
+          };
           const active = new Set(rt.activeIds());
-          for (const thread of rt.getThreads()) {
-            const isActive = active.has(thread.id);
-            if (thread.resolution !== null && !isActive) continue;
-            const att = rt.attachment(thread.id);
-            if (att?.type !== 'range' || att.status !== 'attached') continue;
-            const hasMark =
-              findMarkedSpanForComment(editor, thread.id) !== null;
-            if (hasMark) {
-              const { from, to, root } = ends(att.range);
-              for (const run of runsIn(state.doc, span(from, to, root))) {
-                if (run.to <= run.from) continue;
-                const ids = commentIdsOf(run.marks[COMMENT_MARK]);
-                if (!ids.includes(thread.id)) {
-                  decorations.push({
-                    kind: 'mark',
-                    range: span(run.from, run.to, root),
-                    spec: drawCommentSpan(liveOptions, {
-                      'data-comment': 'true',
-                      'data-comment-id': thread.id,
-                      'data-comment-ids': thread.id,
-                      ...(isActive ? { 'data-comment-active': 'true' } : {}),
-                    }),
-                  });
-                }
-              }
-              if (!isActive) continue;
-              decorations.push({
-                kind: 'mark',
-                range: att.range,
-                spec: drawCommentSpan(liveOptions, {
-                  'data-comment-active': 'true',
-                }),
-              });
-            } else {
-              decorations.push({
-                kind: 'mark',
-                range: att.range,
-                spec: drawCommentSpan(liveOptions, {
-                  'data-comment': 'true',
-                  'data-comment-id': thread.id,
-                  'data-comment-ids': thread.id,
-                  ...(isActive ? { 'data-comment-active': 'true' } : {}),
-                }),
-              });
+          for (const { id, resolution } of rt.getThreads()) {
+            const isActive = active.has(id);
+            if (resolution !== null && !isActive) continue;
+            for (const part of rt.partsOf(id)) {
+              yield* marksOf(part, isActive, id);
             }
           }
-          const pending = rt.pendingRange();
-          if (pending) {
-            decorations.push({
-              kind: 'mark',
-              range: pending,
-              spec: drawCommentSpan(liveOptions, {
-                'data-comment-pending': 'true',
-              }),
-            });
-          }
-          return decorations;
+          for (const part of rt.partsOf()) yield* marksOf(part);
         },
         observe: ({ editor, refresh }) => {
           const rt = getCommentsEditorRuntime(editor);
-          const unsubActive = rt.subscribeActive(refresh);
-          const unsubSnap = rt.subscribeSnapshot(refresh);
+          const again = () => refresh([]);
+          const unsubActive = rt.subscribeActive(again);
+          const unsubSnap = rt.subscribeSnapshot(again);
           return () => {
             unsubActive();
             unsubSnap();

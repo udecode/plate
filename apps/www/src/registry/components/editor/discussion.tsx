@@ -2,8 +2,9 @@
 
 import { MessageSquareTextIcon, PencilLineIcon } from 'lucide-react';
 import {
-  decorationFacet,
+  decoration,
   definePlugin,
+  type DOMPart,
   ends,
   getPluginStore,
   hasPlugin,
@@ -12,9 +13,7 @@ import {
   type NodeJSON,
   type NodeKey,
   point,
-  provide,
   span,
-  widthOf,
 } from 'platejs';
 import {
   type AuthoredChange,
@@ -480,8 +479,9 @@ function DiscussionRootWithPortals(props: SlotProps) {
 export const DiscussionBlockPlugin = definePlugin({
   key: 'discussionBlock',
   build: () => [
-    provide(decorationFacet, {
-      decorate: ({ editor, state, visible }) => {
+    decoration({
+      pluginKey: 'discussionBlock',
+      nodes: (state, { editor, visible }) => {
         const hasComments =
           hasPlugin(editor, CommentsPlugin) &&
           (() => {
@@ -491,27 +491,20 @@ export const DiscussionBlockPlugin = definePlugin({
         const hasAuthored = hasPlugin(editor, AuthoredPlugin);
         if (!hasComments && !hasAuthored) return [];
 
-        const visibleRoots = new Set<string | undefined>(
-          visible.map((range) => ends(range).root)
-        );
-        const roots =
-          visibleRoots.size > 0
-            ? [...visibleRoots]
-            : [undefined, ...state.doc.roots()];
-
-        const out: Array<{
-          readonly at: ReturnType<typeof point>;
-          readonly block: false;
-          readonly key: string;
-          readonly kind: 'widget';
-        }> = [];
-        for (const root of roots) {
+        const seen = new Set<NodeKey>();
+        const out: Array<readonly [NodeKey, DOMPart]> = [];
+        for (const range of visible) {
+          const { from, to, root } = ends(range);
           const size = state.doc.size(root);
           if (size <= 0) continue;
-          for (const [key, at, node] of state.doc.nodes(span(0, size, root))) {
-            if (!isElementNode(node)) continue;
-            const loc = state.doc.path(at);
-            if (!loc || loc.path.length !== 1) continue;
+          const start = Math.max(0, Math.min(from, size));
+          const end = Math.max(start, Math.min(to, size));
+          if (start >= end) continue;
+          for (const { key, node, size: width } of state.doc.blocks(
+            span(start, end, root)
+          )) {
+            if (seen.has(key) || !isElementNode(node)) continue;
+            seen.add(key);
             if (!usesInlineTriggerWidget(state.schema, node)) continue;
             if (
               !hasComments &&
@@ -519,14 +512,14 @@ export const DiscussionBlockPlugin = definePlugin({
             ) {
               continue;
             }
-            const width = widthOf(state, node);
-            const endInside = at.pos + Math.max(2, width) - 1;
-            out.push({
-              at: point(endInside, at.root),
-              block: false,
-              key: `${DISCUSSION_BLOCK_WIDGET_PREFIX}${key}`,
-              kind: 'widget',
-            });
+            out.push([
+              key,
+              {
+                at: Math.max(0, width - 2),
+                key: `${DISCUSSION_BLOCK_WIDGET_PREFIX}${key}`,
+                kind: 'widget',
+              },
+            ]);
           }
         }
         return out;
@@ -534,18 +527,19 @@ export const DiscussionBlockPlugin = definePlugin({
       observe: ({ editor, refresh }) => {
         const unsubs: Array<() => void> = [];
         if (hasPlugin(editor, CommentsPlugin)) {
-          unsubs.push(commentsSubscribeSnapshot(editor, refresh));
+          unsubs.push(commentsSubscribeSnapshot(editor, () => refresh([])));
         }
         if (hasPlugin(editor, AuthoredPlugin)) {
           unsubs.push(
-            getPluginStore(editor, AuthoredPlugin.key).subscribe(refresh)
+            getPluginStore(editor, AuthoredPlugin.key).subscribe(() =>
+              refresh([])
+            )
           );
         }
         return () => {
           for (const unsub of unsubs) unsub();
         };
       },
-      pluginKey: 'discussionBlock',
     }),
     widgetView({
       component: DiscussionBlockWidget,

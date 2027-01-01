@@ -7,7 +7,7 @@ import type {
   Receipt,
   Span,
   Transaction,
-} from '../core';
+} from '../../core';
 
 /** Tree index path used by stateless node diagnostics. */
 export type DiagnosticPath = readonly number[];

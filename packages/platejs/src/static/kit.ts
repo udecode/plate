@@ -171,11 +171,6 @@ export const readEditorNodeAt = (
   root?: string
 ): NodeJSON | null => getNodeAt(readEditorRootNodes(ed, root), path);
 
-export const readEditorNodeKey = (
-  _ed: Editor,
-  _node: NodeJSON
-): NodeKey | undefined => undefined;
-
 const KIT_CACHE =
   /*#__PURE__*/
   new WeakMap<CompiledPlugins, StaticKit>();
@@ -387,26 +382,12 @@ export function mergeStaticKits(
   };
 }
 
-export function stripEditOnlyInjects(
-  kit: StaticKit | undefined
-): StaticKit | undefined {
-  return kit;
-}
-
-export function stripWrapNodeChildrenSlot(
-  kit: StaticKit | undefined
-): StaticKit | undefined {
-  return kit;
-}
-
 export function resolveStaticElementSpec(opts: {
   readonly editor?: Editor;
   readonly el: ElementNode;
   readonly includeEditorAttrs?: boolean;
   readonly insideInline?: boolean;
   readonly kit?: StaticKit;
-  readonly kitWithoutWrapSlots?: StaticKit;
-  readonly nodeDeco?: { attrs: Record<string, string>; className?: string };
   readonly path: StaticPath;
   readonly presentationKit?: StaticKit;
   readonly skipEditOnlyRender?: boolean;
@@ -419,8 +400,6 @@ export function resolveStaticElementSpec(opts: {
     includeEditorAttrs,
     insideInline = false,
     kit,
-    kitWithoutWrapSlots,
-    nodeDeco,
     presentationKit,
     skipEditOnlyRender = false,
   } = opts;
@@ -438,27 +417,11 @@ export function resolveStaticElementSpec(opts: {
           insideInline,
           schema: kit?.schema,
         }));
-  const injects = kitWithoutWrapSlots?.plugins.getFacet(injectFacet) ?? [];
-  const injected = injects.reduce<DOMSpec>(
+  const injects = kit?.plugins.getFacet(injectFacet) ?? [];
+  const spec = injects.reduce<DOMSpec>(
     (acc, change) => change(el, acc),
     baseSpec
   );
-  const spec: DOMSpec = nodeDeco
-    ? {
-        ...injected,
-        attrs: {
-          ...injected.attrs,
-          ...nodeDeco.attrs,
-          ...(nodeDeco.className
-            ? {
-                class: injected.attrs?.class
-                  ? `${injected.attrs.class} ${nodeDeco.className}`
-                  : nodeDeco.className,
-              }
-            : {}),
-        },
-      }
-    : injected;
   return { hasElementRenderer: Boolean(ownDraw), spec };
 }
 
@@ -723,6 +686,15 @@ export function createStaticNodeKeyResolver() {
   };
 }
 
+const withoutSync = (plugins: readonly Plugin[]): readonly Plugin[] =>
+  plugins.flatMap((plugin): readonly Plugin[] =>
+    Array.isArray(plugin)
+      ? withoutSync(plugin)
+      : 'key' in plugin && plugin.key === 'sync'
+        ? []
+        : [plugin]
+  );
+
 export function createStaticReadEditor(
   doc: DocumentJSON,
   kit?: StaticKit,
@@ -736,7 +708,7 @@ export function createStaticReadEditor(
   const editor = createEditor({
     history: false,
     initialValue,
-    plugins: effectiveKit.plugins.input,
+    plugins: withoutSync(effectiveKit.plugins.input),
     readOnly: true,
   });
   if (rootName !== 'main') ROOT_SCOPE.set(editor, rootName);

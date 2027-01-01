@@ -12,7 +12,7 @@ import {
   commentsSubscribeThreads,
 } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
-import { LintPlugin, type LintRule, lintRun } from 'platejs/labs/lint';
+import { LintPlugin, type LintRule, lintRun } from 'platejs/labs/diagnostics';
 import {
   EditorRoot,
   slotView,

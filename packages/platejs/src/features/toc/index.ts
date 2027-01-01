@@ -576,12 +576,11 @@ export const TocPlugin = definePlugin<TocPluginOptions>({
       value: revealTocTarget,
     }),
     provide(decorationFacet, {
-      decorate: ({ editor, state }) => {
-        const flash = TOC_FLASH.get(editor);
-        if (!flash || !state.doc.node(flash.key)) return [];
-        return [{ attrs: flash.attrs, kind: 'node', node: flash.key }];
-      },
       pluginKey: 'toc',
+      *nodes(_, { editor }) {
+        const flash = TOC_FLASH.get(editor);
+        if (flash) yield [flash.key, { kind: 'node', attrs: flash.attrs }];
+      },
     }),
   ],
   key: 'toc',

@@ -3,13 +3,15 @@
 import { cn } from 'cn';
 import { Copy, KeyboardIcon } from 'lucide-react';
 import {
-  type DecorationEntry,
-  decorationFacet,
+  cutRange,
+  decoration,
   definePlugin,
+  type DOMPart,
   draw,
   getPluginStore,
   isElementNode,
   type NodeJSON,
+  type NodeKey,
   pluginStoreFacet,
   provide,
   span,
@@ -28,9 +30,6 @@ import type {
   DocumentProvenance,
   ReplayEvent,
 } from './writing-replay-model';
-
-type Decoration =
-  ReturnType<DecorationEntry['decorate']> extends Iterable<infer D> ? D : never;
 
 export const ORIGINS: readonly AuthorshipOrigin[] = ['typed', 'pasted', 'ai'];
 
@@ -122,10 +121,11 @@ const BaseWritingReplayPlugin = definePlugin({
         provenance: {},
       }),
     }),
-    provide(decorationFacet, {
-      decorate: ({ editor, state }) => {
+    decoration({
+      pluginKey: 'writingReplay',
+      nodes: (state, { editor }): Array<readonly [NodeKey, DOMPart]> => {
         const paint = getPluginStore(editor, WritingReplayPlugin).get();
-        const decorations: Decoration[] = [];
+        const out: Array<readonly [NodeKey, DOMPart]> = [];
         const walk = (
           nodes: readonly NodeJSON[],
           startPos: number,
@@ -150,35 +150,38 @@ const BaseWritingReplayPlugin = definePlugin({
                   !broken && paint.filter !== 'all' && paint.filter !== origin;
                 const { active: activeClass, span: spanClass } =
                   ORIGIN_META[origin];
-                decorations.push({
-                  kind: 'mark',
-                  range: span(pos + start, pos + end),
-                  spec: draw({
-                    attrs: {
-                      ...(muted ? { 'data-replay-muted': '' } : {}),
-                      'data-replay-origin': origin,
-                    },
-                    className: cn(
-                      'rounded-[3px] transition-colors duration-150',
-                      !muted && !broken && [spanClass, active && activeClass],
-                      muted && 'text-neutral-500 dark:text-neutral-400',
-                      broken &&
-                        'bg-red-500/20 ring-1 ring-red-600/75 dark:bg-red-500/28 dark:ring-red-400/75'
-                    ),
-                    tag: 'span',
-                  }),
+                const spec = draw({
+                  attrs: {
+                    ...(muted ? { 'data-replay-muted': '' } : {}),
+                    'data-replay-origin': origin,
+                  },
+                  className: cn(
+                    'rounded-[3px] transition-colors duration-150',
+                    !muted && !broken && [spanClass, active && activeClass],
+                    muted && 'text-neutral-500 dark:text-neutral-400',
+                    broken &&
+                      'bg-red-500/20 ring-1 ring-red-600/75 dark:bg-red-500/28 dark:ring-red-400/75'
+                  ),
+                  tag: 'span',
                 });
+                for (const [key, from, to] of cutRange(
+                  state,
+                  span(pos + start, pos + end)
+                )) {
+                  out.push([key, { kind: 'mark', from, to, spec }]);
+                }
               }
             }
             pos += width;
           }
         };
         walk(valueOf(state).children, 0, []);
-        return decorations;
+        return out;
       },
-      observe: ({ editor, refresh }) =>
-        getPluginStore(editor, WritingReplayPlugin).subscribe(refresh),
-      pluginKey: 'writingReplay',
+      observe: ({ editor, refresh }): (() => void) =>
+        getPluginStore(editor, WritingReplayPlugin).subscribe(() =>
+          refresh([])
+        ),
     }),
   ],
 });

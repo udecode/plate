@@ -118,7 +118,7 @@ export function CommentsEditor({ value, anchors, threads, users, userId }: {
 
 <ComponentPreview name="comment-demo" defaultTab="overlap" height="360px" />
 
-在范围内插入文本会扩大范围，删除文本会缩小范围；边界处插入的文本保持在范围之外。原子替换会把目标延续到替换文本上。删除目标后重新输入属于独立编辑，新文本不会继承该评论。落在被删范围两端之间的内容仍可能进入评论，例如在被清空的段落中输入的文本或移入该位置的块。当没有可显示的范围时，`attachment(id)` 返回 `unavailable`；**All comments** 保留线程及其原始摘录，不会残留过期区块计数。同一会话中的撤销和重做会恢复映射范围，包括反向选区和重叠范围。
+在范围内插入文本会扩大范围，删除文本会缩小范围；边界处插入的文本保持在范围之外。原子替换会把目标延续到替换文本上。删除目标后重新输入属于独立编辑，新文本不会继承该评论。在被清空的段落中输入的文本仍可能进入评论。将另一个块移动到评论两段之间时，评论只保留原有片段，不会附着到移入的块上。当没有可显示的范围时，`attachment(id)` 返回 `unavailable`；**All comments** 保留线程及其原始摘录，不会残留过期区块计数。同一会话中的撤销和重做会恢复映射范围，包括反向选区和重叠范围。
 
 拖动带评论的短语，或在同一编辑器中剪切并立即粘贴，评论会随文本一起移动，撤销和重做也会让它来回移动。仅移动部分短语时，评论保留留下的部分，从外部带入的字符不会加入评论。在建议模式中，评论留在被划去的原文上，直到移动被接受或拒绝。粘贴复制内容，或把同一次剪切粘贴第二次，均不带评论。无格式粘贴、在其他编辑之后或跨编辑器粘贴，以及绑定同步房间的文档中的任何移动，都按位置映射评论，因此整段文本被移走的评论显示为 `unavailable`。
 
@@ -175,7 +175,7 @@ if (attachment?.type === "range" && attachment.status === "attached") {
 
 | 值 | 含义 |
 | --- | --- |
-| `{ type: 'range', status: 'attached', range, elementId, quote }` | 当前映射范围、起始块 ID 和实时引用文本可用 |
+| `{ type: 'range', status: 'attached', range, ranges, elementId, quote }` | 当前映射范围（`range` 为 `ranges` 中的第一段）、起始块 ID 和实时引用文本可用 |
 | `{ type: 'range', status: 'unavailable' }` | 当前文档投影没有可显示的范围 |
 | `{ type: 'change', id, status, activeChangeId, groupId, ranges, locations, incarnation?, members? }` | 已解析的 authored change 结果（`pending`、`accepted`、`rejected`、`contested`、`deleted`，未安装 `AuthoredPlugin` 时为 `unavailable`）；在 preview 下 `ranges` 和 `locations` 为空，同时保留 `activeChangeId` 和 `groupId` |
 | `null` | 线程不存在 |
@@ -629,9 +629,9 @@ if (result.status === "applied") {
 
 通过精确视图的 API 调用 `subscribeAttachments(listener)`，观察该视图的范围位置变化。装饰也在同一视图中读取和观察。切换其他视图的投影不会切换此订阅的视图。取消订阅会释放视图观察，不会释放共享对话目标。
 
-`subscribeSnapshot(listener)` 观察 `getSnapshot()` 的任何变化，包括线程 ID、可见 ID、待提交输入和 `issues`。`subscribeActive(listener)` 观察调用视图展示层中 `activeIds()` 的变化。线程 ID 进入或离开 `anchors()`、某个 ID 保存的锚点被另一个替换，以及 `issues` 中的孤立锚点变化时，`subscribeAnchors` 运行。创建在提交时、`mutate` 结束之前触发它；拒绝、删除、`discardOrphan` 和 `applyRemote` 也会触发它。文档映射不会触发它。各方法均返回取消订阅函数。
+`subscribeSnapshot(listener)` 观察 `getSnapshot()` 的任何变化，包括线程 ID、可见 ID、待提交输入和 `issues`。`subscribeActive(listener)` 观察调用视图展示层中 `activeIds()` 的变化。线程 ID 进入或离开 `anchors()`、某个 ID 保存的锚点被另一个替换，以及 `issues` 中的孤立锚点变化时，`subscribeAnchors` 运行。创建在提交完成后触发它；删除、`discardOrphan` 和 `applyRemote` 也会触发它。文档映射不会触发它。各方法均返回取消订阅函数。
 
-监听器在操作结果确定之后运行，只有创建触发的 `subscribeAnchors` 监听器例外，它在 `mutate` 之前运行。操作随后再次检查：该监听器销毁了编辑器或使线程失效时，不会调用 `mutate`，操作返回 `stale`；`request.anchor` 在监听器之后序列化，所以监听器所做的编辑会让锚点跟随文字更新。任何监听器都可以抛出错误或调用任何操作。同步抛出的错误会通过 `reportError`（或 `console.error`）上报，后续监听器仍会运行，操作仍返回实际保存的结果。通知只表示"需要重新读取"，因为嵌套操作可能已经改变了状态，所以通过 `getThread`、`getSnapshot` 和 `attachment` 读取当前状态。由 Comments 操作唤醒的附着位置监听器或装饰监听器在所有视图刷新之后才运行，所以每个视图向它提供相同的位置。通知期间添加的监听器从下一次通知开始运行，通知期间移除的监听器会被跳过。
+监听器在操作结果确定之后运行。任何监听器都可以抛出错误或调用任何操作。同步抛出的错误会通过 `reportError`（或 `console.error`）上报，后续监听器仍会运行，操作仍返回实际保存的结果。通知只表示"需要重新读取"，因为嵌套操作可能已经改变了状态，所以通过 `getThread`、`getSnapshot` 和 `attachment` 读取当前状态。由 Comments 操作唤醒的附着位置监听器或装饰监听器在所有视图刷新之后才运行，所以每个视图向它提供相同的位置。通知期间添加的监听器从下一次通知开始运行，通知期间移除的监听器会被跳过。
 
 ### 复制的 UI
 

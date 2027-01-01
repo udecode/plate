@@ -62,7 +62,6 @@ import {
 import { withAttrs } from './edit';
 import { must } from './loom-helpers';
 import { idOf, partsOf, type Token, type TokenRun, type Writes } from './op';
-import { gridCorrection } from './rectangular';
 import { type Correction, type NodeSpec, Schema as G3Schema } from './schema';
 import type { Step as G3Step } from './state';
 import {
@@ -146,13 +145,10 @@ function compileSchema(schema: Program['schema']) {
   const rules = schema.rules.filter(
     ({ builtin, params }) => builtin !== 'unique-id' || params?.defer !== true
   );
-  for (const rule of rules) {
-    if (rule.builtin && rule.fills) {
-      if (rule.builtin !== 'table-rect') {
-        throw new Error(`Nothing repairs "${rule.builtin}"`);
-      }
-      corrections.push(gridCorrection(rule.type, rule.fills));
-    }
+  for (const { builtin, fills, repair, type } of rules) {
+    if (!builtin || !fills) continue;
+    if (!repair) throw new Error(`Nothing repairs "${builtin}"`);
+    corrections.push(repair(type, fills) as Correction);
   }
   return {
     schema: { ...schema, id, rules },
@@ -599,6 +595,9 @@ export function wrapDoc(
         ? null
         : makeNodeKey(ctx.sessionPrefix, found.root, id);
     },
+    // The room does not know the names that a session gave before it joined, but the session does.
+    holds: ({ epoch, room }) =>
+      epoch === ctx.epoch && (room === ctx.room || room === ctx.sessionPrefix),
     locate(anchor: Anchor): Mapping {
       const root = anchor.root ?? MAIN;
       const data = canonicalParse<{
@@ -610,11 +609,7 @@ export function wrapDoc(
         right: string | null;
         skip?: number;
       }>(anchor.encoded);
-      if (
-        anchor.epoch !== ctx.epoch ||
-        data.epoch !== ctx.epoch ||
-        (data.room !== ctx.room && data.room !== ctx.sessionPrefix)
-      ) {
+      if (anchor.epoch !== data.epoch || !facade.holds(data)) {
         return { conflicts: ['wrong-session'], deleted: [], pieces: [] };
       }
       const parse = (name: string | null) =>

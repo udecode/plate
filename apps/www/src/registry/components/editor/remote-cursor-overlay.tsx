@@ -3,13 +3,13 @@
 import { cn } from 'cn';
 import {
   contributionFacet,
-  decorationFacet,
+  cutRange,
+  decoration,
   definePlugin,
   type Editor,
   facet,
   getPluginStore,
   isCollapsed,
-  provide,
   span,
 } from 'platejs';
 import { resolveRangeRect } from 'platejs/dom';
@@ -537,9 +537,9 @@ const BaseCollaborationOverlayPlugin = definePlugin({
   key: 'collaborationOverlay',
   requires: [SyncReactPlugin],
   build: () => [
-    provide(decorationFacet, {
+    decoration({
       pluginKey: 'collaborationOverlay',
-      *decorate({ editor }) {
+      *nodes(state, { editor }) {
         const peers = getPluginStore(editor, SyncPlugin).get('peers');
         for (const peer of peers) {
           const selection = syncPeerSelection(editor, peer.writer);
@@ -549,25 +549,25 @@ const BaseCollaborationOverlayPlugin = definePlugin({
           const { selectionBackground } = resolveRemoteCursorStyle(peer.user, {
             isAI,
           });
+          const spec = {
+            attrs: {
+              'data-remote-actor': peer.user,
+              'data-remote-peer': peer.writer,
+              'data-remote-selection': '',
+              style: `background-color: ${selectionBackground}`,
+            },
+            tag: 'span',
+          };
           for (const range of selection.ranges) {
             if (isCollapsed(range)) continue;
-            yield {
-              kind: 'mark',
-              range,
-              spec: {
-                attrs: {
-                  'data-remote-actor': peer.user,
-                  'data-remote-peer': peer.writer,
-                  'data-remote-selection': '',
-                  style: `background-color: ${selectionBackground}`,
-                },
-                tag: 'span',
-              },
-            };
+            for (const [blockKey, from, to] of cutRange(state, range)) {
+              yield [blockKey, { kind: 'mark', from, to, spec }] as const;
+            }
           }
         }
       },
-      observe: ({ editor, refresh }) => subscribeSyncPresence(editor, refresh),
+      observe: ({ editor, refresh }) =>
+        subscribeSyncPresence(editor, () => refresh([])),
     }),
     slotView('afterEditable', RemoteCursorOverlay),
   ],

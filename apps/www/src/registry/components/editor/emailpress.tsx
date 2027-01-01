@@ -14,15 +14,7 @@ import {
   SmartphoneIcon,
 } from 'lucide-react';
 import type { DocumentJSON } from 'platejs';
-import {
-  blockOf,
-  decorationFacet,
-  insertBlocks,
-  isElementNode,
-  point,
-  provide,
-  setProps,
-} from 'platejs';
+import { blockOf, decoration, insertBlocks, point, setProps } from 'platejs';
 import { isComposingKeyEvent } from 'platejs/dom';
 import {
   type BentoCardStyle,
@@ -87,43 +79,39 @@ const AUDIENCE_EXCLUDED_TYPES = new Set([
 
 export const EmailPressAudiencePlugin = [
   BaseEmailPressAudiencePlugin,
-  provide(decorationFacet, {
-    *decorate({ readOnly, state, visible }) {
-      if (readOnly) return;
-      for (const range of visible) {
-        for (const [key, , node] of state.doc.nodes(range)) {
-          if (
-            !isElementNode(node) ||
-            AUDIENCE_EXCLUDED_TYPES.has(node.type) ||
-            !isEmailPressAudience(node.audience)
-          ) {
-            continue;
-          }
-
-          const label = formatAudienceLabel(node.audience);
-          const isPaid =
-            node.audience.minTier && node.audience.minTier !== 'public';
-
-          yield {
-            attrs: {
-              'aria-label': `Audience: ${label}`,
-              'data-audience-label': label,
-            },
-            className: cn(
-              'my-3 rounded-r-md py-1.5 pr-2.5 pl-2.5 before:mb-0.5 before:block before:text-[10px] before:font-semibold before:tracking-wider before:uppercase before:select-none before:content-[attr(data-audience-label)]',
-              isPaid
-                ? 'border-l-2 border-amber-500/70 bg-amber-500/5 before:text-amber-700 dark:before:text-amber-300'
-                : node.audience.channels === 'email'
-                  ? 'border-l-2 border-blue-500/70 bg-blue-500/5 before:text-blue-700 dark:before:text-blue-300'
-                  : 'border-l-2 border-emerald-500/70 bg-emerald-500/5 before:text-emerald-700 dark:before:text-emerald-300'
-            ),
-            kind: 'node' as const,
-            node: key,
-          };
-        }
-      }
-    },
+  decoration({
     pluginKey: 'emailPressAudience',
+    block(node, { readOnly }) {
+      if (
+        readOnly ||
+        AUDIENCE_EXCLUDED_TYPES.has(node.type) ||
+        !isEmailPressAudience(node.audience)
+      ) {
+        return [];
+      }
+
+      const label = formatAudienceLabel(node.audience);
+      const isPaid =
+        node.audience.minTier && node.audience.minTier !== 'public';
+
+      return [
+        {
+          attrs: {
+            'aria-label': `Audience: ${label}`,
+            'data-audience-label': label,
+          },
+          class: cn(
+            'my-3 rounded-r-md py-1.5 pr-2.5 pl-2.5 before:mb-0.5 before:block before:text-[10px] before:font-semibold before:tracking-wider before:uppercase before:select-none before:content-[attr(data-audience-label)]',
+            isPaid
+              ? 'border-l-2 border-amber-500/70 bg-amber-500/5 before:text-amber-700 dark:before:text-amber-300'
+              : node.audience.channels === 'email'
+                ? 'border-l-2 border-blue-500/70 bg-blue-500/5 before:text-blue-700 dark:before:text-blue-300'
+                : 'border-l-2 border-emerald-500/70 bg-emerald-500/5 before:text-emerald-700 dark:before:text-emerald-300'
+          ),
+          kind: 'node',
+        },
+      ];
+    },
   }),
 ];
 
