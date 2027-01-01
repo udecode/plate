@@ -25,6 +25,7 @@ import {
 } from 'platejs';
 import {
   type CommentMessage,
+  type CommentMutationResult,
   type CommentThread,
   commentsEdit,
   commentsReact,
@@ -40,6 +41,7 @@ import { CommentsPlugin, useCommentThread } from 'platejs/comments/react';
 import { focusEditor } from 'platejs/dom';
 import { useEditor } from 'platejs/react';
 import * as React from 'react';
+import { toast } from 'sonner';
 
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
@@ -92,6 +94,27 @@ export {
 };
 
 export const CommentKit = [CommentsPlugin];
+
+/** Makes a change that no card shows, and says once why it failed. Nobody waits for one that ended with its page. */
+export const changeCommentWithToast = async <T,>(
+  title: string,
+  change: () => Promise<CommentMutationResult<T>>
+): Promise<CommentMutationResult<T> | null> => {
+  const fail = (description: string) => toast.error(title, { description });
+
+  try {
+    const result = await change();
+    if (result.status !== 'applied' && result.status !== 'aborted') {
+      fail(describeCommentFailure(result));
+    }
+
+    return result;
+  } catch (error) {
+    fail(describeCommentError(error));
+
+    return null;
+  }
+};
 
 function CommentBodyLinkStatic({
   attributes,

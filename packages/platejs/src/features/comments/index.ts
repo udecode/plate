@@ -70,7 +70,6 @@ export type {
   CommentsChange,
   CommentsLoadIssue,
   CommentsPluginOptions,
-  CommentsPluginViewState,
   CommentsSnapshot,
   CommentTarget,
   CommentThread,

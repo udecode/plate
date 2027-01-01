@@ -434,6 +434,12 @@ const COMMENT_INVALID_REASONS: Record<CommentInvalidReason, string> = {
   'thread-resolved': 'This thread is resolved. Reopen it first.',
 };
 
+const COMMENT_REFUSALS: Readonly<Record<string, string>> = {
+  forbidden: 'You cannot change this comment.',
+  locked: 'This page is locked.',
+  stale: 'The thread changed elsewhere. Try again.',
+};
+
 export const describeCommentFailure = (
   failure: Exclude<CommentMutationResult<unknown>, { status: 'applied' }>
 ) =>
@@ -441,10 +447,11 @@ export const describeCommentFailure = (
     ? COMMENT_INVALID_REASONS[failure.reason]
     : failure.status === 'rejected'
       ? failure.code
-        ? `The comment service refused the change (${failure.code}).`
+        ? (COMMENT_REFUSALS[failure.code] ??
+          `The comment service refused the change (${failure.code}).`)
         : 'The comment service refused the change.'
       : failure.status === 'stale'
-        ? 'The thread changed elsewhere. Try again.'
+        ? COMMENT_REFUSALS.stale
         : 'The request was cancelled.';
 
 export const describeCommentError = (error: unknown) =>

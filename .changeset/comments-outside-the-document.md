@@ -13,7 +13,7 @@ Keep comments in a `CommentStore` outside of the document. Comments stay out of 
 - Move a comment with text that is cut and pasted in the same editor
 - Write Word comment reactions in the format that Word specifies, and read them into `message.reactions`. Two people with one name stay two people
 - Keep a Word comment on a place without text where it is
-- Remove `mutate`, `storage`, `history` and `initialState` from `CommentsPlugin`, and `commentsApplyRemote`, `commentsDiscardOrphan`, `parseCommentCommand`, `decideCommentCommand`, `bindSyncCommentUpdates`, `broadcastCommentUpdate` and `parseCommentSyncPayload`
+- Remove `mutate`, `storage`, `history` and `initialState` from `CommentsPlugin`, the type `CommentsPluginViewState`, and `commentsApplyRemote`, `commentsDiscardOrphan`, `parseCommentCommand`, `decideCommentCommand`, `bindSyncCommentUpdates`, `broadcastCommentUpdate` and `parseCommentSyncPayload`
 - Remove `authoredThreads`, `authoredThread`, `authoredThreadRange`, `authoredComment`, `authoredReply`, `authoredEditComment`, `authoredDeleteComment`, `authoredResolve` and `useAuthoredThreads`. Use `platejs/comments` with a `{ type: 'change', id }` target for a comment on a suggestion
 
 **Migration:** Pass saved comments as an option, and replace `mutate` and `commentsApplyRemote` with a `store`:

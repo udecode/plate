@@ -20,3 +20,7 @@ diagnostics: []
 <!-- entry: {"id":"2027-01-01-use-chat-sign-ai-comments-4c07be13","kind":"behavior","migrationNotes":[]} -->
 
 - **`use-chat`**: Sign generated comments with the `userId` option of `commentsCreateThread`. They never enter document undo.
+
+<!-- entry: {"id":"2027-01-01-discussion-name-refused-undo-5b90d1c4","kind":"fix","migrationNotes":[]} -->
+
+- **`comment`**, **`discussion`**, **`floating-toolbar-buttons`**: Say once, in a toast, why the service refused the **Undo** of a resolved comment, an emoji reaction from the toolbar, or a new comment whose text was deleted while it was being saved. Say nothing when the page was closed first. Remove any toast that your own `store` shows for the same refusal.

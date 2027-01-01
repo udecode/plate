@@ -101,7 +101,7 @@ import {
   useBlockCommands,
 } from './block-commands';
 import { BlockMenuFooter, copyBlockLink, readMenuBlocks } from './block-meta';
-import { createCommentValue } from './comment';
+import { changeCommentWithToast, createCommentValue } from './comment';
 import { CommentToolbarButton } from './comment-toolbar-button';
 import { useEditorActionGuard } from './editor-action-guard';
 import { InlineEquationToolbarButton } from './equation-toolbar-button';
@@ -303,13 +303,17 @@ function ReactionItems({ className }: { className: string }) {
     const range = rangeOf(selectionOf(editor));
     if (!range || isCollapsed(range)) return;
 
-    const result = await commentsCreateThread(editor, {
-      body: createCommentValue(emoji),
-      excerpt: textOf(editor, range),
-      target: { range, type: 'range' },
-    });
+    const result = await changeCommentWithToast('Could not save comment', () =>
+      commentsCreateThread(editor, {
+        body: createCommentValue(emoji),
+        excerpt: textOf(editor, range),
+        target: { range, type: 'range' },
+      })
+    );
 
-    if (result.status === 'applied') commentsSetActive(editor, [result.value]);
+    if (result?.status === 'applied') {
+      commentsSetActive(editor, [result.value]);
+    }
   };
 
   return ['👍', '❤️', '🎉', '👀', '😂', '🚀'].map((emoji) => (

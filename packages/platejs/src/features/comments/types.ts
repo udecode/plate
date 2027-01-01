@@ -273,11 +273,6 @@ export type CommentsChange = Readonly<{
   ids: readonly string[];
 }>;
 
-/** Per-view state tracking which comment thread IDs are currently active. */
-export type CommentsPluginViewState = Readonly<{
-  activeIds: readonly string[];
-}>;
-
 /** Source and destination editor options for fitting a comment body. */
 export type FitCommentBodyOptions = Readonly<{
   from?: Editor;

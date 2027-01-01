@@ -52,9 +52,14 @@ import {
   CommentThreadCard,
   getPendingCommentDraft,
   isOwnCommentThread,
+  changeCommentWithToast,
   matchesCommentQuery,
   setPendingCommentDraft,
 } from '@/registry/components/editor/comment';
+import {
+  describeCommentError,
+  describeCommentFailure,
+} from '@/registry/components/editor/comment-composer';
 import { resolvePendingChangeThreadGroupIds } from '@/registry/components/editor/discussion-shared';
 import {
   claimPendingCommentFocus,
@@ -91,9 +96,10 @@ export const announceCommentThreadAction = (
   toast('Comment resolved', {
     action: {
       label: 'Undo',
-      onClick: () => {
-        void commentsReopen(editor, threadId);
-      },
+      onClick: () =>
+        void changeCommentWithToast('Could not reopen comment', () =>
+          commentsReopen(editor, threadId)
+        ),
     },
   });
 };
@@ -568,6 +574,15 @@ export function PendingCommentComposer({
         }
 
         const token = onSubmitStart?.() ?? 0;
+        const fail = (description: string | null) => {
+          onSubmitFailed?.(token);
+          // The draft went with its text, and the composer that shows a failure went with the draft.
+          const isShown =
+            commentsGetSnapshot(submitEditor).pending?.id === pending.id;
+          if (description && !isShown) {
+            toast.error('Could not save comment', { description });
+          }
+        };
         try {
           const result = await commentsCreate(submitEditor, body);
 
@@ -575,12 +590,16 @@ export function PendingCommentComposer({
             setPendingCommentDraft(editor, pending.id, null);
             onCreated?.(result.value, token);
           } else {
-            onSubmitFailed?.(token);
+            fail(
+              result.status === 'aborted'
+                ? null
+                : describeCommentFailure(result)
+            );
           }
 
           return result;
         } catch (error) {
-          onSubmitFailed?.(token);
+          fail(describeCommentError(error));
           throw error;
         }
       }}
