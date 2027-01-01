@@ -19,7 +19,10 @@
   "targets": [
     {
       "name": "dnd",
-      "files": ["apps/www/src/registry/components/editor/dnd.tsx"],
+      "files": [
+        "apps/www/src/registry/components/editor/block-handle-menu.tsx",
+        "apps/www/src/registry/components/editor/dnd.tsx"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []
     },

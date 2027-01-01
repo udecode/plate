@@ -4,6 +4,8 @@ import { registryStaticFeatures } from './registry-static-features';
 
 export { registryStaticFeatures };
 
+const component = 'registry:component';
+
 export const registryFeatures: Registry['items'] = [
   ...registryStaticFeatures,
   {
@@ -626,12 +628,7 @@ export const registryFeatures: Registry['items'] = [
     },
   },
   {
-    files: [
-      {
-        path: 'components/editor/column.tsx',
-        type: 'registry:component',
-      },
-    ],
+    files: [{ path: 'components/editor/column.tsx', type: component }],
     name: 'column',
     type: 'registry:component',
     description: 'Resizable column components for layout.',
@@ -643,10 +640,7 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     files: [
-      {
-        path: 'components/editor/comment.tsx',
-        type: 'registry:component',
-      },
+      { path: 'components/editor/comment.tsx', type: component },
       {
         path: 'components/editor/comment-composer.tsx',
         type: 'registry:component',
@@ -681,29 +675,18 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     files: [
-      {
-        path: 'components/editor/discussion.tsx',
-        type: 'registry:component',
-      },
-      {
-        path: 'components/editor/discussion-panel-model.tsx',
-        type: 'registry:component',
-      },
-      {
-        path: 'components/editor/discussion-popover.tsx',
-        type: 'registry:component',
-      },
+      { path: 'components/editor/discussion.tsx', type: component },
+      { path: 'components/editor/discussion-panel-model.tsx', type: component },
+      { path: 'components/editor/discussion-popover.tsx', type: component },
+      { path: 'components/editor/discussion-sheet.tsx', type: component },
       {
         path: 'components/editor/discussion-shared.ts',
         type: 'registry:lib',
       },
-      {
-        path: 'components/editor/discussion-store.tsx',
-        type: 'registry:component',
-      },
+      { path: 'components/editor/discussion-store.tsx', type: component },
       {
         path: 'components/editor/discussion-suggestion-card.tsx',
-        type: 'registry:component',
+        type: component,
       },
     ],
     name: 'discussion',
@@ -723,10 +706,7 @@ export const registryFeatures: Registry['items'] = [
         path: 'components/editor/floating-discussion-layout.ts',
         type: 'registry:lib',
       },
-      {
-        path: 'components/editor/floating-discussion.tsx',
-        type: 'registry:component',
-      },
+      { path: 'components/editor/floating-discussion.tsx', type: component },
     ],
     name: 'floating-discussion',
     description:
@@ -883,10 +863,8 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     files: [
-      {
-        path: 'components/editor/dnd.tsx',
-        type: 'registry:component',
-      },
+      { path: 'components/editor/dnd.tsx', type: component },
+      { path: 'components/editor/block-handle-menu.tsx', type: component },
     ],
     name: 'dnd',
     type: 'registry:component',

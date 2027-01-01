@@ -1,0 +1,100 @@
+{
+  "schemaVersion": 1,
+  "id": "2027-01-01-block-drops-and-discussions",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2027-01-01-block-drops-and-discussions.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2027-01-01",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Drag blocks into columns and keep discussion cards near their text",
+  "targets": [
+    {
+      "name": "dnd",
+      "files": [
+        "apps/www/src/registry/components/editor/block-handle-menu.tsx",
+        "apps/www/src/registry/components/editor/dnd.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "column",
+      "files": ["apps/www/src/registry/components/editor/column.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "discussion",
+      "files": [
+        "apps/www/src/registry/components/editor/discussion-panel-model.tsx",
+        "apps/www/src/registry/components/editor/discussion-popover.tsx",
+        "apps/www/src/registry/components/editor/discussion-shared.ts",
+        "apps/www/src/registry/components/editor/discussion-sheet.tsx",
+        "apps/www/src/registry/components/editor/discussion-store.tsx",
+        "apps/www/src/registry/components/editor/discussion-suggestion-card.tsx",
+        "apps/www/src/registry/components/editor/discussion.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "floating-discussion",
+      "files": [
+        "apps/www/src/registry/components/editor/floating-discussion-layout.ts",
+        "apps/www/src/registry/components/editor/floating-discussion.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2027-01-01-block-drops",
+      "kind": "fix",
+      "summary": "Click a handle to open its menu or drag it to move selected blocks into a column.",
+      "details": [],
+      "migrationNotes": [
+        "Reinstall `@plate/dnd` and `@plate/column` together to include the new handle menu."
+      ],
+      "targets": ["dnd", "column"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2027-01-01",
+          "entry": "2027-01-01-block-drops-and-discussions",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2027-01-01-discussion-cards",
+      "kind": "behavior",
+      "summary": "Keep the active thread beside its text and move nearby cards to make room.",
+      "details": [],
+      "migrationNotes": [
+        "Reinstall `@plate/discussion` to include the mobile sheet."
+      ],
+      "targets": ["discussion", "floating-discussion"],
+      "source": {
+        "line": 16,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2027-01-01",
+          "entry": "2027-01-01-block-drops-and-discussions",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

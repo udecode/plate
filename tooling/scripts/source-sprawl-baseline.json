@@ -34,8 +34,6 @@
     "components/editor/deck.tsx": 1873,
     "components/editor/deep-research.tsx": 1376,
     "components/editor/diff.tsx": 6702,
-    "components/editor/discussion-popover.tsx": 2289,
-    "components/editor/dnd.tsx": 5649,
     "components/editor/doc-audio.tsx": 1848,
     "components/editor/doc-share-dialog.tsx": 2168,
     "components/editor/document-tabs.tsx": 1373,
@@ -75,7 +73,7 @@
     "components/editor/workspace-branch-inbox.tsx": 4598,
     "registry-editor.ts": 1646,
     "registry-examples.ts": 1829,
-    "registry-features.ts": 2870
+    "registry-features.ts": 2848
   },
   "schemaVersion": 2,
   "splitDomains": {},

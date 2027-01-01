@@ -50,6 +50,8 @@ function createPlatejsSourcePlugin() {
 
 const EDITOR_DIR = 'apps/www/src/registry/components/editor';
 const OVERLAY_MODULES = [
+  'block-handle-menu.tsx',
+  'dnd.tsx',
   'find-commands.ts',
   'find.tsx',
   'floating-popover.tsx',
@@ -69,7 +71,12 @@ const COMMAND_MODULES = [
 ];
 
 const SOURCE_BANS = [
-  ...OVERLAY_MODULES.map((name) => ({
+  ...[
+    ...OVERLAY_MODULES,
+    'discussion-popover.tsx',
+    'discussion-sheet.tsx',
+    'floating-discussion-layout.ts',
+  ].map((name) => ({
     banned: /\bMutationObserver\b/,
     file: `${EDITOR_DIR}/${name}`,
     label: `${name} must follow editor, scroll and resize events, not a MutationObserver`,

@@ -1,0 +1,193 @@
+'use client';
+
+import * as React from 'react';
+import { createPortal } from 'react-dom';
+
+import { Button } from '@/components/ui/button';
+import {
+  softKeyboardUp,
+  useOverlayPortalContainer,
+  watchViewport,
+} from '@/registry/components/editor/toolbar-overlay';
+import { observeResize } from '@/registry/lib/resize-observer';
+
+export function DiscussionSheet({
+  children,
+  host,
+  onDismiss,
+  onFocus,
+  onOpen,
+  ref,
+  title,
+}: {
+  children: React.ReactNode;
+  host: HTMLElement;
+  onDismiss: () => void;
+  onFocus: React.FocusEventHandler<HTMLDivElement>;
+  onOpen: () => void;
+  ref: React.RefObject<HTMLDivElement | null>;
+  title: string;
+}) {
+  const container = useOverlayPortalContainer(host);
+  const dialogRef = React.useRef<HTMLDialogElement>(null);
+  const titleId = React.useId();
+  const placed = React.useEffectEvent(onOpen);
+  const dismiss = React.useEffectEvent(onDismiss);
+  React.useLayoutEffect(() => {
+    const sheet = dialogRef.current;
+    if (!sheet) return undefined;
+    const doc = sheet.ownerDocument;
+    const view = doc.defaultView;
+    const viewport = view?.visualViewport;
+    const backdrop = (event: MouseEvent) => {
+      if (event.target === sheet) dismiss();
+    };
+    sheet.addEventListener('click', backdrop);
+    sheet.showModal();
+    ref.current?.focus({ preventScroll: true });
+    placed();
+    const stop = watchViewport(doc);
+    // iOS positions bottom:0 against the large viewport behind the keyboard.
+    const place = () => {
+      if (!viewport || !view) return;
+      const lifted =
+        softKeyboardUp(doc) || view.innerHeight - viewport.height > 120;
+      const max = Math.max(160, viewport.height - 16);
+      const height = Math.min(sheet.offsetHeight, max);
+      const top = viewport.offsetTop + viewport.height - height;
+      Object.assign(sheet.style, {
+        bottom: lifted ? 'auto' : '',
+        top: lifted ? `${top}px` : '',
+        maxHeight: lifted ? `${max}px` : '',
+        paddingBottom: lifted ? '0px' : '',
+        transform: lifted && !height ? 'translateY(-100%)' : '',
+      });
+      const active = doc.activeElement;
+      if (lifted && active && sheet.contains(active)) {
+        active.scrollIntoView({ block: 'nearest' });
+      }
+    };
+    const off = observeResize(sheet, place);
+    viewport?.addEventListener('resize', place);
+    viewport?.addEventListener('scroll', place);
+    sheet.addEventListener('focusin', place);
+    place();
+    return () => {
+      off();
+      stop?.();
+      viewport?.removeEventListener('resize', place);
+      viewport?.removeEventListener('scroll', place);
+      sheet.removeEventListener('focusin', place);
+      sheet.removeEventListener('click', backdrop);
+      sheet.close();
+    };
+  }, [container, ref]);
+  if (!container) return null;
+  return createPortal(
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      className="fixed inset-x-0 top-auto bottom-0 m-0 hidden max-h-[min(72dvh,calc(100dvh-4.5rem))] w-full max-w-none flex-col overflow-hidden overscroll-contain rounded-t-2xl border-0 bg-popover p-0 pb-[env(safe-area-inset-bottom)] text-popover-foreground shadow-xl ring-1 ring-border outline-none backdrop:bg-black/25 open:flex"
+      data-discussion-popover=""
+      data-discussion-sheet=""
+      data-editor-keep-selection-visible=""
+      onCancel={(event) => {
+        event.preventDefault();
+        if (
+          !event.currentTarget.querySelector(
+            '[role=menu], [role=listbox], [role=alertdialog]'
+          )
+        ) {
+          onDismiss();
+        }
+      }}
+    >
+      <div
+        ref={ref}
+        className="flex min-h-0 flex-auto flex-col outline-none"
+        tabIndex={-1}
+        onFocus={onFocus}
+      >
+        <div
+          aria-hidden
+          className="mx-auto mt-2.5 h-1 w-9 shrink-0 rounded-full bg-muted-foreground/25"
+        />
+        <div className="flex shrink-0 items-center justify-between border-b px-4 py-2.5">
+          <h2 className="text-sm font-semibold" id={titleId}>
+            {title}
+          </h2>
+          <Button
+            aria-label="Close discussion"
+            onClick={onDismiss}
+            size="sm"
+            variant="ghost"
+          >
+            Done
+          </Button>
+        </div>
+        <div className="min-h-0 flex-auto overflow-y-auto overscroll-contain">
+          {children}
+        </div>
+      </div>
+    </dialog>,
+    container
+  );
+}
+
+export function useNarrowScreen(host: HTMLElement) {
+  const media =
+    host.ownerDocument.defaultView?.matchMedia('(max-width: 639px)');
+  return React.useSyncExternalStore(
+    (cb) => {
+      media?.addEventListener('change', cb);
+      return () => media?.removeEventListener('change', cb);
+    },
+    () => media?.matches ?? false,
+    () => false
+  );
+}
+
+export function listenForTaps(
+  host: HTMLElement,
+  annotation: (target: EventTarget | null) => Element | null | undefined,
+  activate: (el: Element) => boolean,
+  signal: AbortSignal
+) {
+  let start: Touch | undefined;
+  let time = 0;
+  const down = (event: MouseEvent) => {
+    if (event.button === 0 && annotation(event.target)) event.preventDefault();
+  };
+  const begin = (event: TouchEvent) => {
+    start = event.touches.length === 1 ? event.touches[0] : undefined;
+    time = event.timeStamp;
+  };
+  const release = (event: TouchEvent) => {
+    const end = event.changedTouches[0];
+    if (
+      !start ||
+      end.identifier !== start.identifier ||
+      event.timeStamp - time > 350
+    ) {
+      return;
+    }
+    if (
+      Math.hypot(end.clientX - start.clientX, end.clientY - start.clientY) > 10
+    ) {
+      return;
+    }
+    const el = annotation(start.target);
+    const selection = host.ownerDocument.getSelection();
+    if (
+      selection &&
+      !selection.isCollapsed &&
+      host.contains(selection.anchorNode)
+    ) {
+      return;
+    }
+    if (el && activate(el)) event.preventDefault();
+  };
+  host.addEventListener('mousedown', down, { signal });
+  host.addEventListener('touchstart', begin, { signal, passive: true });
+  host.addEventListener('touchend', release, { signal, passive: false });
+}

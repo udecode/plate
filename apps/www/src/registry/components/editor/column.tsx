@@ -155,6 +155,16 @@ const readResizePartner = (editor: Editor, columnKey: NodeKey) => {
   return next.key;
 };
 
+// The editor wraps each React node view. The outer box is the flex item
+// and is also the box measured for drops inside this column.
+function setColumnWeight(column: HTMLElement, weight: number) {
+  const box = column.parentElement;
+  if (box?.matches('[data-editor-node]')) {
+    box.style.setProperty('--column-weight', String(weight));
+  }
+  column.style.setProperty('--column-weight', String(weight));
+}
+
 export function ColumnElement({
   children,
   element,
@@ -170,6 +180,9 @@ export function ColumnElement({
   return (
     <div
       className="group/column relative min-w-0 sm:flex-(--column-weight) hover:[&>.editor-column-drag-handle]:opacity-100"
+      ref={(column) => {
+        if (column) setColumnWeight(column, weightOf(element));
+      }}
       data-slot="column"
       style={{ '--column-weight': weightOf(element) } as React.CSSProperties}
     >
@@ -235,13 +248,13 @@ const restoreDragWeights = (editor: Editor, current: ColumnDividerDrag) => {
   const liveLeft = elementOf(editor, current.leftKey)?.node;
   const liveRight = elementOf(editor, current.rightKey)?.node;
 
-  current.left.style.setProperty(
-    '--column-weight',
-    String(liveLeft ? weightOf(liveLeft) : current.leftWeight)
+  setColumnWeight(
+    current.left,
+    liveLeft ? weightOf(liveLeft) : current.leftWeight
   );
-  current.right.style.setProperty(
-    '--column-weight',
-    String(liveRight ? weightOf(liveRight) : current.rightWeight)
+  setColumnWeight(
+    current.right,
+    liveRight ? weightOf(liveRight) : current.rightWeight
   );
 };
 
@@ -412,8 +425,8 @@ function ColumnDivider({
         );
 
         current.next = next;
-        current.left.style.setProperty('--column-weight', String(next[0]));
-        current.right.style.setProperty('--column-weight', String(next[1]));
+        setColumnWeight(current.left, next[0]);
+        setColumnWeight(current.right, next[1]);
       }}
       onPointerUp={(event) => finish(event, true)}
     >
@@ -580,7 +593,7 @@ function ColumnDragHandle({
 export function ColumnGroupElement(props: EditorElementProps) {
   return (
     <EditorElement className="my-4" {...props}>
-      <div className="flex size-full flex-col gap-4 rounded sm:flex-row [&>[data-editor-content-host]>[data-widget-content]]:contents [&>[data-editor-content-host]>[data-widget-content]>[data-widget-key]]:contents [&>[data-widget-key]]:contents">
+      <div className="flex size-full flex-col gap-4 rounded sm:flex-row [&>[data-editor-content-host]>[data-widget-content]]:contents [&>[data-editor-content-host]>[data-widget-content]>[data-widget-key]]:contents [&>[data-widget-key]]:contents [&>span>div]:contents [&>span>div>[data-editor-node]]:min-w-0 sm:[&>span>div>[data-editor-node]]:flex-(--column-weight)">
         {props.children}
       </div>
     </EditorElement>

@@ -99,6 +99,54 @@ const PAGELESS_MIN_MARGIN_WIDTH =
   PAGELESS_RIGHT_INSET;
 const PAGED_MARGIN_GAP = 16;
 
+// Subtract each card's packed offset. Non-overlap is now a monotone
+// least-squares fit, with the active card fixed between the two halves.
+function layoutMarginCards(
+  cards: readonly FloatingDiscussionCardAnchor[],
+  {
+    gap,
+    minY,
+    maxY,
+    activeIndex,
+  }: { gap: number; minY: number; maxY: number; activeIndex: number }
+) {
+  let total = 0;
+  const offsets = cards.map(({ cardHeight }) => {
+    const offset = total;
+    total += cardHeight + gap;
+    return offset;
+  });
+  // When the column is too short, keep its top and let the bottom scroll.
+  const ceiling = Math.max(minY, maxY - total + gap);
+  const desired = cards.map((card, i) => card.anchorTop - offsets[i]);
+  const pin = Math.max(minY, Math.min(ceiling, desired[activeIndex]));
+  const result = offsets.slice();
+  function fit(start: number, end: number, low: number, high: number) {
+    const stack: Array<{ count: number; sum: number }> = [];
+    for (let i = start; i < end; i++) {
+      const pool = { count: 1, sum: desired[i] };
+      while (stack.length) {
+        const prev = stack.at(-1);
+        if (!prev || prev.sum * pool.count <= pool.sum * prev.count) break;
+        pool.sum += prev.sum;
+        pool.count += prev.count;
+        stack.pop();
+      }
+      stack.push(pool);
+    }
+    let index = start;
+    for (const { count, sum } of stack) {
+      const y = Math.max(low, Math.min(high, sum / count));
+      for (let i = 0; i < count; i++) result[index + i] += y;
+      index += count;
+    }
+  }
+  fit(0, activeIndex, minY, pin);
+  result[activeIndex] += pin;
+  fit(activeIndex + 1, cards.length, pin, ceiling);
+  return result;
+}
+
 /**
  * Computes collision-free vertical positions for wide-screen margin comment
  * and suggestion cards, pinning the active thread closest to its anchor line
@@ -120,35 +168,15 @@ export function computeFloatingDiscussionPositions(
   const sorted = options?.preserveOrder
     ? anchors
     : [...anchors].sort((a, b) => a.anchorTop - b.anchorTop);
-  const tops = sorted.map((card) => Math.max(minTop, card.anchorTop));
-  const activeIdx = sorted.findIndex((card) => card.isActive);
-
-  if (activeIdx !== -1) {
-    for (let i = activeIdx - 1; i >= 0; i -= 1) {
-      const nextTop = tops[i + 1];
-      const maxTop = nextTop - sorted[i].cardHeight - gapPx;
-      tops[i] = Math.min(tops[i], maxTop);
-    }
-    for (let i = activeIdx + 1; i < sorted.length; i += 1) {
-      const prevBottom = tops[i - 1] + sorted[i - 1].cardHeight + gapPx;
-      tops[i] = Math.max(tops[i], prevBottom);
-    }
-  } else {
-    for (let i = 1; i < sorted.length; i += 1) {
-      const prevBottom = tops[i - 1] + sorted[i - 1].cardHeight + gapPx;
-      tops[i] = Math.max(tops[i], prevBottom);
-    }
-  }
-
-  const clampTop = options?.clampTop ?? true;
-
-  if (clampTop && tops.length > 0 && tops[0] < minTop) {
-    tops[0] = minTop;
-    for (let i = 1; i < sorted.length; i += 1) {
-      const prevBottom = tops[i - 1] + sorted[i - 1].cardHeight + gapPx;
-      tops[i] = Math.max(tops[i], prevBottom);
-    }
-  }
+  const tops = layoutMarginCards(sorted, {
+    gap: gapPx,
+    minY: options?.clampTop === false ? -Infinity : minTop,
+    maxY: Infinity,
+    activeIndex: Math.max(
+      0,
+      sorted.findIndex((card) => card.isActive)
+    ),
+  });
 
   return sorted.map((card, idx) => ({
     id: card.id,

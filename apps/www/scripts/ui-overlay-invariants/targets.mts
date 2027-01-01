@@ -155,6 +155,10 @@ export const CORE_UI_MIRROR_MODULES: ReadonlyArray<{
     template: 'components/editor/block-commands.tsx',
   },
   {
+    canonical: 'components/editor/block-handle-menu.tsx',
+    template: 'components/editor/block-handle-menu.tsx',
+  },
+  {
     canonical: 'components/editor/block-menu.tsx',
     template: 'components/editor/block-menu.tsx',
   },
@@ -295,6 +299,7 @@ const DISCUSSION_MODULE_NAMES = [
   'discussion.tsx',
   'discussion-panel-model.tsx',
   'discussion-popover.tsx',
+  'discussion-sheet.tsx',
   'discussion-shared.ts',
   'discussion-store.tsx',
   'discussion-suggestion-card.tsx',
@@ -334,6 +339,7 @@ export const COMMENT_DISCUSSION_MIRROR_MODULES = [
   'discussion.tsx',
   'discussion-panel-model.tsx',
   'discussion-popover.tsx',
+  'discussion-sheet.tsx',
   'discussion-shared.ts',
   'discussion-store.tsx',
   'discussion-suggestion-card.tsx',
