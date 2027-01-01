@@ -842,6 +842,7 @@
     "toolbar-text-selection",
     "typing-beside-no-break-spaces",
     "unify-geometry-dom-engine",
+    "view-selection-ime-placeholder-fixes",
     "view-shared-extend-lifecycle",
     "view-virtual-rows-and-multi-cursor",
     "visit-blocks-explicit-span",

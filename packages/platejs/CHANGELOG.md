@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.213
+
+### Patch Changes
+
+- [`70715ba`](https://github.com/udecode/plate/commit/70715baca4c9c07096983e5559c3887aad3d2765) by [@zbeyens](https://github.com/zbeyens) – Clear held `node` and `grid` selections when clicking into another text block, clamp DOM selection offsets and recover removed composing blocks during Safari IME replacement, and preserve editor-level `placeholder` text over `BlockPlaceholderPlugin` on an empty single-paragraph document.
+
 ## 54.0.0-beta.212
 
 ### Patch Changes
