@@ -853,6 +853,7 @@
     "workspace-transclusion-host",
     "workspace-transclusion-identity-plate",
     "workspace-transclusion-plate",
+    "workspace-unification",
     "workspace-version-history-controller",
     "zero-bridge-perf-closure"
   ]
