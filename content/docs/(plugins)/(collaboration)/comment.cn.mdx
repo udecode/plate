@@ -25,8 +25,8 @@ docs:
 - 成功创建本地线程后的会话撤销与重做
 - 重叠线程与跨文本片段的评论
 - 面向打开、已解决和目标不可用对话的文档级发现入口
-- 线程行存于应用自己的表，基于引用校验的 `CommentAnchor` 随每个文档版本保存
-- 通过版本化 `applyRemote({ upserts, deletes })` 增量同步远程更新
+- 通过统一的 `CommentStore` 在内存、自有服务端或端到端加密模式下保存评论
+- 评论立即显示并在断线重连后持续重试送达服务端
 - 线程和消息上的应用数据
 - 以其他作者身份评论，例如 AI
 - 支持只读视图、预览视图评论以及静态高亮
@@ -83,7 +83,7 @@ export function CommentsEditor({ value, anchors, threads, users, userId }: {
       ...LinkKit,
       ...DiscussionKit,
       CommentsPlugin.configure({
-        initialState: { initialComments: { anchors, threads } },
+        initialComments: { anchors, threads },
       }),
     ],
     initialValue: value,
@@ -106,7 +106,7 @@ export function CommentsEditor({ value, anchors, threads, users, userId }: {
 }
 ```
 
-`initialComments` 只在每个编辑器初始化时读取一次。传入与 `value` 一起保存的 `CommentAnchors`（或块带有永久元素 ID 且引用上下文匹配的较早版本锚点）。修改初始属性不会替换当前记录；运行期远程更新请通过 `api.applyRemote` 推入。
+`initialComments` 只在每个编辑器初始化时读取一次，随后评论保存在内存中。传入与 `value` 一起保存的 `CommentAnchors`。修改初始属性不会替换当前记录；如需从服务端读取评论并接收他人的更新，请按[授权和提交操作](#授权和提交操作)传入 `store`。
 
 </Steps>
 
@@ -273,15 +273,7 @@ Comments 逐行接收数据。格式错误的线程、重复的线程 ID，以�
 | `'invalid-thread'` | 线程行格式错误，未加载 |
 | `'duplicate-thread'` | 后一行重复使用线程 ID；第一行已加载 |
 | `'invalid-anchor'` | 锚点格式错误，或属于建议上的线程 |
-| `'orphan-anchor'` | 保存的锚点没有已加载的线程；孤立锚点重新附着或被丢弃后，它离开 `issues` |
-
-只有 `threads` 不是数组或 `anchors` 不是记录时，加载才会抛出错误。
-
-#### 孤立锚点
-
-孤立锚点是没有已加载线程的保存锚点。它随文档映射（或在未解析状态下等待），`anchors()` 会再次保存它，但它不绘制任何高亮。某次加载缺少的线程（例如查询失败）会以这种方式保留锚点，`mutate` 抛出错误的创建也是如此。线程通过 `applyRemote` 或已提交的创建加载后，孤立锚点会重新附着。
-
-服务端确认线程已被拒绝或删除时，调用 `api.discardOrphan(id)`。它返回 `'discarded'`；该 ID 没有孤立锚点时返回 `'not-orphan'`。`mutate` 抛出错误时，创建的锚点保留为孤立锚点，因为服务端可能已经保存了该创建。被 `mutate` 拒绝的创建只丢弃这次尝试添加的锚点。更早一次尝试保留的孤立锚点不受影响，所以服务端因已保存该线程而拒绝的重试会保留其锚点。
+| `'orphan-anchor'` | 保存的锚点没有已加载的线程，因此被略过 |
 
 #### 变更时保存
 
@@ -448,26 +440,11 @@ const initialComments: SavedComments = {
 
 恢复历史版本时，在文档头版本检查下创建新的应用版本，保留当前线程行，只加载所选版本的锚点。随后创建本地历史为空的新编辑器。本地线程创建、解决与重新打开的撤销记录只属于当前会话，不会从保存的锚点或 `History.toJSON()` 恢复。参阅 [History](/cn/docs/history)。
 
-### 远程同步
-
-使用 `api.applyRemote({ upserts, deletes })` 向已挂载的编辑器推入服务端增量更新：
-
-```ts
-comments.applyRemote({
-  upserts: [{ anchor, mutationId, thread }],
-  deletes: [{ id: deletedId, mutationId, version: 4 }],
-});
-```
-
-- **单调版本与墓碑：** 服务端按线程分配递增整数 `version`。`applyRemote` 会忽略版本落后于本地记录或已记录删除墓碑的旧更新和旧删除。
-- **回声对账：** 在服务端广播回声中携带发起请求的 `mutationId`。当本地 `mutate` 仍在途时，`applyRemote` 会缓冲匹配的回声，使本地完成时干净应用，不会误判 `stale` 或破坏撤销回放。
-- **快照水合与重新校验：** 若远端锚点引用的块尚未通过同步到达，Comments 会保留原始锚点，待匹配块 ID、`replace` 提交或同步快照提交（`collaboration-snapshot`）到达后延迟附着。同步快照提交还会按保存的引用重新校验受影响的实时锚点，重新绑定被移动的块，并将未匹配的锚点降级为未解析状态，避免高亮落到无关文字上。使用 `platejs/sync` 的应用可在 `mutate` 中通过 `server.broadcast` 广播评论更新，并在客户端经 同步事件监听器 喂给 `applyRemote`，只读文档权限的协作者同样适用。
-
 ### 所有权
 
 | 所有者 | 职责 |
 | --- | --- |
-| `platejs/comments` | 管理记录、引用校验锚点、`encodeCommentAnchor`、版本化 `applyRemote`、操作、订阅、建议目标附着解析和私有原生范围句柄 |
+| `platejs/comments` | `CommentStore` 端口及其内存、远程和加密实现、命令规则、锚点、操作、订阅以及线程与建议目标的附着解析 |
 | `platejs/comments/react` | 添加选区命令、快捷键、高亮点击行为和 `useCommentThreadIndex` |
 | 复制的 `comment`、`comment-toolbar-button`、`user-directory` 与 `discussion` 项 | 设置高亮样式，提供作者资料，渲染表单、卡片、区块触发器、浮动讨论和文档级发现入口 |
 | 应用 | 存储线程行，随每个文档版本保存 `anchors()`，广播远程增量更新，向 `UserDirectoryProvider` 提供作者资料并授权操作 |
@@ -668,7 +645,7 @@ if (result.status === "applied") {
 
 通过精确视图的 API 调用 `subscribeAttachments(listener)`，观察该视图的范围位置变化。装饰也在同一视图中读取和观察。切换其他视图的投影不会切换此订阅的视图。取消订阅会释放视图观察，不会释放共享对话目标。
 
-`subscribeSnapshot(listener)` 观察 `getSnapshot()` 的任何变化，包括线程 ID、可见 ID、待提交输入和 `issues`。`subscribeActive(listener)` 观察调用视图展示层中 `activeIds()` 的变化。线程 ID 进入或离开 `anchors()`、某个 ID 保存的锚点被另一个替换，以及 `issues` 中的孤立锚点变化时，`subscribeAnchors` 运行。创建在提交完成后触发它；删除、`discardOrphan` 和 `applyRemote` 也会触发它。文档映射不会触发它。各方法均返回取消订阅函数。
+`commentsSubscribeSnapshot(editor, listener)` 观察 `commentsGetSnapshot(editor)` 的任何变化，包括线程 ID、可见 ID、待提交输入和 `issues`。`commentsSubscribeActive(editor, listener)` 观察调用视图展示层中 `commentsActiveIds(editor)` 的变化。线程出现或消失，以及带评论文本发生编辑导致 `commentsAnchors(editor)` 变化时，`commentsSubscribeAnchors(editor, listener)` 运行。各方法均返回取消订阅函数。
 
 监听器在操作结果确定之后运行。任何监听器都可以抛出错误或调用任何操作。同步抛出的错误会通过 `reportError`（或 `console.error`）上报，后续监听器仍会运行，操作仍返回实际保存的结果。通知只表示"需要重新读取"，因为嵌套操作可能已经改变了状态，所以通过 `getThread`、`getSnapshot` 和 `attachment` 读取当前状态。由 Comments 操作唤醒的附着位置监听器或装饰监听器在所有视图刷新之后才运行，所以每个视图向它提供相同的位置。通知期间添加的监听器从下一次通知开始运行，通知期间移除的监听器会被跳过。
 

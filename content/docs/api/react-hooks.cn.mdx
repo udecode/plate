@@ -20,7 +20,7 @@ description: "在 React 中读取编辑器状态、根状态、选区几何信�
 
 创建一个由组件持有的编辑器。当 `id`、`userId` 所标识的用户或可选依赖列表中的某一项发生变化时，会根据该次渲染传入的选项创建一个替换编辑器；其他选项变化则会保留当前编辑器。省略、为空或为 `'local'` 的 `userId` 均表示本地用户。请仅在提供 `userId` 的会话加载完成后，再挂载调用 `useCreateEditor` 的组件。插件会在 React 提交该组件时获取外部资源（例如同步房间连接），并在组件卸载或编辑器被替换时释放这些资源。
 
-替换编辑器会从你传入的选项重新初始化，因此在切换用户前，请先捕获旧编辑器的文档和评论锚点。讨论串行数据来自你自己的数据表：
+替换编辑器会从你传入的选项重新初始化，因此在切换用户前，请先捕获旧编辑器的文档和评论：
 
 ```tsx
 const [userId, setUserId] = useState(session.user.id);
@@ -30,9 +30,7 @@ const editor = useCreateEditor({
   plugins: [
     ...plugins,
     CommentsPlugin.configure({
-      initialState: {
-        initialComments: { anchors: snapshot.commentAnchors, threads },
-      },
+      initialComments: snapshot.comments,
     }),
   ],
   userId,
@@ -40,14 +38,17 @@ const editor = useCreateEditor({
 
 const switchUser = (nextUserId: string) => {
   setSnapshot({
-    commentAnchors: commentsAnchors(editor),
+    comments: {
+      anchors: commentsAnchors(editor),
+      threads: commentsGetThreads(editor),
+    },
     document: valueOf(editor),
   });
   setUserId(nextUserId);
 };
 ```
 
-在切换瞬间仍在等待 `mutate` 完成的评论变更会写入你的数据表，但不会进入新编辑器，新编辑器会在下次加载后（或通过 `applyRemote`）显示该变更。新建评论在等待期间，其锚点已经包含在 `anchors()` 中，因此新编辑器会先将其保留为孤立锚点，直到对应讨论串加载完成。旧编辑器会在 React 提交新编辑器时关闭其同步房间连接，因此新编辑器可以干净地加入房间，不会持有重复的锁。
+如果使用[评论存储](/cn/docs/comment#授权和提交操作)，请在切换用户时为新用户创建新的 store，因为每个 store 都以单一用户身份读写。旧编辑器会在 React 提交新编辑器时关闭其同步房间连接，因此新编辑器可以干净地加入房间，不会持有重复的锁。
 
 #### `useEditor(): Editor`
 
