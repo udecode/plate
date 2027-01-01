@@ -205,7 +205,11 @@ const main = async () => {
     );
   const initialUntracked = enforceCleanTree ? cache.untrackedFiles() : null;
   const needsSharedBrowser =
-    !writing && selected.some(({ step }) => step.optIn === '--browser');
+    !writing &&
+    selected.some(
+      ({ step }) =>
+        step.optIn === '--browser' || step.name === 'pagination-gauntlet'
+    );
   const needsSharedWwwServer =
     !writing &&
     !process.env.PLAYWRIGHT_BASE_URL &&
@@ -278,7 +282,9 @@ const main = async () => {
           }
         : {}),
       ...(forceWwwBuild ? { PLATE_WWW_BROWSER_FORCE_BUILD: '1' } : {}),
-      ...(step.optIn === '--browser' || step.name === 'test-package-test'
+      ...(step.optIn === '--browser' ||
+      step.name === 'test-package-test' ||
+      step.name === 'pagination-gauntlet'
         ? {
             ...(sharedBrowserPool
               ? {

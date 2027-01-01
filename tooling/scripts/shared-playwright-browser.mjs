@@ -1,4 +1,6 @@
 import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 
 import {
   hasInteractivePlaywrightFlags,
@@ -114,6 +116,33 @@ export const ensureSharedPlaywrightBrowserPool = async ({
   };
 };
 
+const withDirectLaunchDefaults = (
+  browserName,
+  launchOptions,
+  { env = process.env, platform = process.platform } = {}
+) => {
+  if (
+    browserName !== 'firefox' ||
+    platform !== 'darwin' ||
+    launchOptions?.env?.MOZ_APP_DATA ||
+    env?.MOZ_APP_DATA
+  ) {
+    return launchOptions;
+  }
+
+  return {
+    ...launchOptions,
+    env: {
+      ...env,
+      ...launchOptions?.env,
+      MOZ_APP_DATA: path.join(
+        env.TMPDIR || os.tmpdir(),
+        'playwright-firefox-app-data'
+      ),
+    },
+  };
+};
+
 export const connectOrLaunchPlaywrightBrowser = async (
   browserType,
   launchOptions = {},
@@ -122,6 +151,7 @@ export const connectOrLaunchPlaywrightBrowser = async (
     env = process.env,
     nativeOnly = false,
     platform = process.platform,
+    scope,
     timeout = DEFAULT_CONNECT_TIMEOUT_MS,
   } = {}
 ) => {
@@ -131,6 +161,7 @@ export const connectOrLaunchPlaywrightBrowser = async (
     env,
     nativeOnly,
     platform,
+    scope,
   });
 
   if (connectOptions?.wsEndpoint && typeof browserType.connect === 'function') {
@@ -149,5 +180,7 @@ export const connectOrLaunchPlaywrightBrowser = async (
     }
   }
 
-  return browserType.launch(launchOptions);
+  return browserType.launch(
+    withDirectLaunchDefaults(browserName, launchOptions, { env, platform })
+  );
 };

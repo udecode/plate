@@ -250,6 +250,8 @@ export const steps = [
     affected: (files) =>
       touches(
         'tooling/gauntlet/pagination/',
+        'tooling/scripts/shared-playwright-browser.mjs',
+        'tooling/scripts/shared-playwright-browser/',
         'packages/platejs/package.json',
         'packages/platejs/scripts/pagination-solver-invariants.ts'
       )(files) ||
