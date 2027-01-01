@@ -33,15 +33,7 @@ export function lazyComponent<P extends object>(
   let current = create();
 
   return function LazyComponent(props: P) {
-    const [mount] = React.useState(() =>
-      resolved
-        ? { Component: resolved, immediate: true }
-        : { Component: current, immediate: false }
-    );
-    const { Component, immediate } = mount;
-    if (immediate) {
-      return <Component {...props} />;
-    }
+    const [Component] = React.useState(() => resolved ?? current);
     return (
       <React.Suspense fallback={<Fallback {...props} />}>
         <Component {...props} />
