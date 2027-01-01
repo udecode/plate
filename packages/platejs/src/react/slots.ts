@@ -53,7 +53,6 @@ export function createSlots() {
           const next =
             typeof view.key === 'string' && doc.node(view.key)?.value;
           if (!next || next === node) return;
-          if (next.type !== node?.type) change();
           node = next;
           watchers.tell();
         },

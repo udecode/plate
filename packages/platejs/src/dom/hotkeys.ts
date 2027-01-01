@@ -35,7 +35,7 @@ export function combosOf(
   const key = event.key === ' ' ? 'space' : (event.key?.toLowerCase() ?? '');
   const keys = [key];
   // Other scripts, Option on a Mac and Shift on a digit give a letter that no shortcut names.
-  const physical = code.replace(/^(?:Key|Digit)/, '').toLowerCase();
+  const physical = code.replace(/^(Key|Digit)/, '').toLowerCase();
   if (physical && physical !== key && !/^[a-z]$/.test(key)) keys.push(physical);
   const tail = (altKey ? 'alt+' : '') + (shiftKey ? 'shift+' : '');
   const meta = metaKey ? 'meta+' : '';
@@ -57,9 +57,7 @@ export function isHotkey(
 ): boolean {
   const isApple = platform ? platform === 'apple' : usesAppleDOMHotkeys();
   const pressed = combosOf(event, isApple);
-  return listOf(keys).some((each) =>
-    pressed.includes(normalizeShortcutCombo(each))
-  );
+  return listOf(keys).some((k) => pressed.includes(normalizeShortcutCombo(k)));
 }
 /** Combinations as the value of `aria-keyshortcuts`. */
 export function ariaKeyShortcuts(
@@ -93,6 +91,4 @@ export function ariaKeyShortcuts(
 export const isComposingKeyEvent = (
   event: Readonly<{ isComposing?: boolean; keyCode?: number; key?: string }>
 ): boolean =>
-  event.isComposing === true ||
-  event.keyCode === 229 ||
-  event.key === 'Process';
+  !!event.isComposing || event.keyCode === 229 || event.key === 'Process';

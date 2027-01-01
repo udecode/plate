@@ -229,12 +229,9 @@ function Editable({
 }: PlateViewProps) {
   const scope = useScope();
   const { editor } = scope;
+  type Profiler = { record: (e: { kind: string }) => void };
   (
-    globalThis as {
-      __EDITOR_REACT_RENDER_PROFILER__?: {
-        record: (e: { kind: string }) => void;
-      };
-    }
+    globalThis as { __EDITOR_REACT_RENDER_PROFILER__?: Profiler }
   ).__EDITOR_REACT_RENDER_PROFILER__?.record({ kind: 'editable' });
   const host = useRef<HTMLDivElement>(null);
   const mounted = useRef<Mounted | null>(null);
@@ -317,8 +314,11 @@ function Editable({
         const inner = /^(table|tbody)$/.test(holeTag(drawn) ?? '')
           ? 'tbody'
           : box;
-        const children = isVoid ? [] : [{ tag: inner, children: [0] as const }];
-        return { ...drawn, tag, children };
+        return {
+          ...drawn,
+          tag,
+          children: isVoid ? [] : [{ tag: inner, children: [0] }],
+        };
       },
       portal(view) {
         const { key } = view;
@@ -357,9 +357,9 @@ function Editable({
       () => {
         mounted.current = null;
         now.destroy();
+        slots.publish();
         tell(null);
       },
-      slots.publish,
       ...[...DRAGS].map((name) => listen(element, name, hearDrag)),
     ];
   });

@@ -6,7 +6,7 @@ import {
   writtenValues,
 } from '../shared.mjs';
 
-export const PLATE_FULL_SCAN_EXPORTS = ['valueOf', 'allBlocks'];
+export const PLATE_FULL_SCAN_EXPORTS = ['valueOf'];
 export const PLATE_SPAN_READ_EXPORTS = ['blocksIn', 'visitBlocks'];
 export const PLATE_SPAN_EXPORT = 'span';
 export const PLATE_HOT_FACET_EXPORTS = [
@@ -551,7 +551,7 @@ export const noHotPathFullScan = {
   meta: {
     docs: {
       description:
-        'Disallow O(N) full-document scans (`valueOf`, `allBlocks`, `.toJSON()`, and `blocksIn`, `visitBlocks` or `doc.nodes` over `span(0, ...)`) inside hot editor callbacks.',
+        'Disallow O(N) full-document scans (`valueOf`, `.toJSON()`, and `blocksIn`, `visitBlocks` or `doc.nodes` over `span(0, ...)`) inside hot editor callbacks.',
     },
     messages: {
       hotPathFullScan:

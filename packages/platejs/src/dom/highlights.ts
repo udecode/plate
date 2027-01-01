@@ -26,40 +26,46 @@ export type Shown = ReadonlyMap<HighlightChannel, ReadonlySet<AbstractRange>>;
 export function swap(win: Realm, was: Shown, now: Shown): Shown {
   const registry = win.CSS?.highlights;
   const made = new Map<HighlightChannel, Highlight>();
+  const empty: ReadonlySet<AbstractRange> = new Set();
   try {
     for (const channel of CHANNELS) {
-      const before = was.get(channel) ?? new Set();
-      const after = now.get(channel) ?? new Set();
-      if (
-        before.size === after.size &&
-        [...before].every((range) => after.has(range))
-      ) {
-        continue;
-      }
+      const before = was.get(channel) ?? empty;
+      const after = now.get(channel) ?? empty;
+      const isKept =
+        before.size <= after.size &&
+        [...before].every((range) => after.has(range));
+      if (isKept && before.size === after.size) continue;
       // Taking ranges out one by one can take a browser seconds, so a new one gets those of other views, and then these.
       const old = registry.get(highlightName(channel));
       const next = new win.Highlight();
-      for (const range of old ?? []) {
+      for (const range of old ?? empty) {
         if (!before.has(range)) next.add(range);
       }
       for (const range of after) next.add(range);
-      made.set(channel, next);
+      made.set(channel, old && isKept ? old : next);
     }
   } catch (error) {
     win.reportError(error);
     return was;
   }
   let isNew = false;
-  for (const channel of made.size ? CHANNELS : []) {
-    const name = highlightName(channel);
-    const next = made.get(channel) ?? registry.get(name);
-    // The last one registered paints on top. Priorities would say this too, but WebKit 26.5 crashes when they come in some
-    // orders, so those above a new one move behind it.
-    const isShown = !!next?.size;
-    isNew ||= !!next?.size && !registry.has(name);
-    // WebKit works out a style for each piece of text and each highlight, also for one without ranges.
-    if (isNew || !isShown) registry.delete(name);
-    if (isShown && registry.get(name) !== next) registry.set(name, next);
+  if (made.size) {
+    for (const channel of CHANNELS) {
+      const name = highlightName(channel);
+      const old = registry.get(name);
+      const own = made.get(channel);
+      const next = own ?? old;
+      if (own && own === old) {
+        for (const range of now.get(channel) ?? empty) old.add(range);
+      }
+      // The last one registered paints on top. Priorities would say this too, but WebKit 26.5 crashes when they come in some
+      // orders, so those above a new one move behind it.
+      const isShown = !!next?.size;
+      isNew ||= !!next?.size && !registry.has(name);
+      // WebKit works out a style for each piece of text and each highlight, also for one without ranges.
+      if (isNew || !isShown) registry.delete(name);
+      if (isShown && registry.get(name) !== next) registry.set(name, next);
+    }
   }
   return now;
 }

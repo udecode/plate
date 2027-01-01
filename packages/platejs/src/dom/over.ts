@@ -116,7 +116,9 @@ export function overOf(
         ] as const
     );
     // One read of the layout for all of them, and then the writes.
-    const texts = [...view.rectsBatch(all.flatMap(([, own]) => own))];
+    const texts = all.length
+      ? [...view.rectsBatch(all.flatMap(([, own]) => own))]
+      : [];
     const drawn: Array<readonly [item: OverItem, shape: string, box: Box]> = [];
     for (const [item, own] of all) {
       for (const range of own) {

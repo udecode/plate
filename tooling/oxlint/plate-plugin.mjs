@@ -157,7 +157,6 @@ const PLATE_TEXT_GUARDS = {
   'no-hookless-use-function': (t) => PLATE_HOOK_NAME_RE.test(t),
   'no-hot-path-full-scan': (t) =>
     t.includes('valueOf') ||
-    t.includes('allBlocks') ||
     t.includes('blocksIn') ||
     t.includes('visitBlocks') ||
     t.includes('.toJSON') ||

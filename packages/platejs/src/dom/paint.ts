@@ -164,12 +164,13 @@ export function painterOf(
     );
   };
   /** The part of the screen that is left when some elements cut it off. */
-  const clipOf = (cuts: readonly Element[]) => {
-    const { innerHeight: bottom, innerWidth: right } = win;
-    return cuts
-      .map(boxOf)
-      .reduce<Box>(meet, { left: 0, top: 0, right, bottom });
-  };
+  const clipOf = (cuts: readonly Element[]) =>
+    cuts.map(boxOf).reduce<Box>(meet, {
+      left: 0,
+      top: 0,
+      right: win.innerWidth,
+      bottom: win.innerHeight,
+    });
   /** Finds what has a color near the screen. */
   const find = (now: Page) => {
     const { rows } = now.viewport;
@@ -269,10 +270,8 @@ export function painterOf(
       listen(doc.fonts, 'loadingdone', restyle),
       listen(forced, 'change', restyle),
       listen(media('(prefers-color-scheme:dark)'), 'change', restyle),
-      () => {
-        styles.disconnect();
-        sizes.disconnect();
-      },
+      () => styles.disconnect(),
+      () => sizes.disconnect(),
     ];
   };
   const draw = () => {

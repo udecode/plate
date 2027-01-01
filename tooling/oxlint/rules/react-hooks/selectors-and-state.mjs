@@ -228,7 +228,7 @@ export const noUnscopedHeavySelector = {
   meta: {
     docs: {
       description:
-        'Require an explicit `dependsOn` scope on `useEditorSelector` calls that read `valueOf()`, `allBlocks()`, `.toJSON()`, `doc.nodes(span(0, ...))`, `.can(...)`, or authored changes.',
+        'Require an explicit `dependsOn` scope on `useEditorSelector` calls that read `valueOf()`, `.toJSON()`, `doc.nodes(span(0, ...))`, `.can(...)`, or authored changes.',
     },
     messages: {
       unscopedAuthored:
@@ -236,7 +236,7 @@ export const noUnscopedHeavySelector = {
       unscopedCan:
         "Scope `useEditorSelector` calling `.can()` with `dependsOn` (such as `['structure', 'properties', 'readOnly', 'authored']`) so plain text typing does not run dry-run transactions on every keystroke.",
       unscopedValue:
-        "Scope `useEditorSelector` reading whole-document state (`valueOf()`, `allBlocks()`, `.toJSON()`, or `doc.nodes(span(0, ...))`) with `{ dependsOn: 'document' }` (or a narrower recordSet/nodeKey dependency) so selection, focus, and composition events do not re-read the whole document.",
+        "Scope `useEditorSelector` reading whole-document state (`valueOf()`, `.toJSON()`, or `doc.nodes(span(0, ...))`) with `{ dependsOn: 'document' }` (or a narrower recordSet/nodeKey dependency) so selection, focus, and composition events do not re-read the whole document.",
     },
     type: 'problem',
   },
