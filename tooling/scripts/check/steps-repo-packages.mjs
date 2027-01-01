@@ -108,19 +108,27 @@ export const steps = [
   },
   {
     name: 'vnext-behavioral',
+    land: true,
     lane: 'packages',
+    preflight: true,
+    quick: true,
     run: 'node tooling/scripts/verify-golden-behavioral.mjs && node tooling/scripts/verify-vnext-types.mjs',
     fix: 'Fix vNext golden behavioral parity, P0 regressions, or nominal PluginHandle TS7056/TS2589 type regressions and rerun node tooling/scripts/verify-golden-behavioral.mjs && node tooling/scripts/verify-vnext-types.mjs',
     invariant:
       'platejs passes deterministic golden behavioral and P0 regressions plus 100/1000-plugin nominal declaration emit without TS7056/TS2589.',
-    affected: touches(
-      'packages/platejs/src/',
-      'packages/platejs/package.json',
-      'config/plate-source-aliases.ts',
-      'tooling/scripts/golden-behavioral/',
-      'tooling/scripts/verify-golden-behavioral.mjs',
-      'tooling/scripts/verify-vnext-types.mjs'
-    ),
+    affected: (files) =>
+      touches(
+        'packages/platejs/package.json',
+        'packages/platejs/scripts/subpath-source-map.json',
+        'config/plate-source-aliases.ts',
+        'config/workspace-source-entries.mjs',
+        'tooling/scripts/golden-behavioral/',
+        'tooling/scripts/verify-golden-behavioral.mjs',
+        'tooling/scripts/verify-vnext-types.mjs'
+      )(files) ||
+      files.some(
+        (file) => file.startsWith('packages/platejs/src/') && !TEST.test(file)
+      ),
     key: [],
   },
   {
