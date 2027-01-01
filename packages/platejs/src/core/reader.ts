@@ -5,6 +5,7 @@ import type {
 } from '../kernel/model';
 import type { Editor } from './editor';
 import type { EditorHistory } from './history';
+import type { MountedHost } from './mounted';
 import type { CompiledPlugins } from './plugin';
 import type { StateStore } from './stores';
 
@@ -21,6 +22,7 @@ export interface PluginHost {
   editor: Editor | null;
   session: DocumentSession | null;
   history: EditorHistory | null;
+  readonly mounted: Set<MountedHost>;
   /** Mounts the plugins, once. Null after the editor is destroyed. */
   start: (() => void) | null;
   /** Opens a detached, history-free peer editor for the same plugin input without statically importing `openEditor`. */
@@ -34,6 +36,7 @@ export const createHost = (compiled: CompiledPlugins): PluginHost => ({
   editor: null,
   session: null,
   history: null,
+  mounted: new Set(),
   start: null,
   openDetached: null,
   isDry: false,

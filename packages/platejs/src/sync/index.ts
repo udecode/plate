@@ -8,6 +8,9 @@ export {
 export type { SyncConnection } from './client';
 export { USER_COLOR_COUNT, userColorOf } from './color';
 export {
+  SyncContentError,
+  type SyncContentErrorCode,
+  type SyncContentErrorContext,
   type SyncIssue,
   type SyncKept,
   type SyncOptions,

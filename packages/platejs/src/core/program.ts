@@ -89,10 +89,13 @@ export function programOf(host: PluginHost): Program {
       for (const { before } of lifecycles) before?.(tx);
     },
     admit(start, next, change) {
-      if (change.origin === 'undo' || change.origin === 'redo') return null;
-      if (hasRepeat(start.doc, next.doc, change.steps)) return 'duplicate-id';
-      for (const { check } of invariants) {
-        const code = check(start, next, change);
+      const isHistory = change.origin === 'undo' || change.origin === 'redo';
+      if (!isHistory && hasRepeat(start.doc, next.doc, change.steps)) {
+        return 'duplicate-id';
+      }
+      for (const { blockHistory, check } of invariants) {
+        const code =
+          !isHistory || blockHistory ? check(start, next, change) : null;
         if (code !== null) return code;
       }
       return null;

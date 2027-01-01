@@ -1,10 +1,12 @@
 import { openSession } from '../kernel/model';
+import { markdownReadFacet } from './ai-ports';
 import type { Plugin } from './facet';
 import { historyFacet, type HistorySettings, lifecycleFacet } from './facets';
 import { openHistory } from './history';
 import { type CompiledPlugins, compilePlugins } from './plugin';
 import { programOf } from './program';
 import { createHost, historyOf, hostOf, sessionOf } from './reader';
+import { rootsReplace } from './records';
 import { createSignal } from './signal';
 import type {
   Doc,
@@ -19,11 +21,17 @@ import type {
 } from './types';
 import { EMPTY } from './verbs';
 
+/** Format of `initialValue` or `setContent` input. */
+export type ContentType = 'json' | 'markdown';
+type InitialContent = DocumentJSON | readonly NodeJSON[] | string;
+
 /** Configuration options accepted by `createEditor`. */
 export interface EditorOptions {
   readonly id?: string | undefined;
   readonly plugins?: readonly Plugin[] | undefined;
-  readonly initialValue?: DocumentJSON | readonly NodeJSON[] | undefined;
+  readonly initialValue?: InitialContent | undefined;
+  /** How to interpret `initialValue`. Defaults to `'json'`; pass `'markdown'` with `MarkdownPlugin` for Markdown strings. */
+  readonly contentType?: ContentType | undefined;
   readonly initialSelection?: Selection | null | undefined;
   /** Names this writer in a document that others can write to. */
   readonly userId?: string | undefined;
@@ -57,6 +65,8 @@ export interface Editor {
   /** Draws again. Call it when something outside of the document changes how it looks. */
   refresh(): void;
   configure(plugins: readonly Plugin[]): void;
+  /** Detaches all mounted DOM views without destroying the editor, document, history, or plugins. */
+  unmount(): void;
   destroy(): void;
 }
 export { historyOf, sessionOf };
@@ -80,17 +90,37 @@ export function createEditor(options?: EditorOptions): Editor {
   startEditor(editor);
   return editor;
 }
+function parseContent(
+  compiled: CompiledPlugins,
+  target: Editor | readonly Plugin[],
+  value: EditorOptions['initialValue'],
+  contentType?: ContentType
+): DocumentJSON {
+  const raw =
+    contentType === 'markdown'
+      ? compiled.getFacet(markdownReadFacet)[0]?.parseDocument?.(target, value)
+      : typeof value === 'string'
+        ? undefined
+        : (value ?? [EMPTY]);
+  if (!raw) {
+    throw new TypeError('MarkdownPlugin / contentType: "markdown"');
+  }
+  return 'children' in raw ? raw : { children: raw };
+}
+
 /**
  * Makes an editor whose plugins are not mounted yet. React can throw away what a render made without a word, and
  * nothing would clean up after a plugin then.
  */
 export function openEditor(options: EditorOptions = {}): Editor {
-  const { plugins = [], initialValue: value = [EMPTY] } = options;
+  const { plugins = [], initialValue, contentType } = options;
   const { userId = 'local', id = `editor-${(count += 1)}` } = options;
-  const host = createHost(compilePlugins(plugins));
+  const compiled = compilePlugins(plugins);
+  const initial = parseContent(compiled, plugins, initialValue, contentType);
+  const host = createHost(compiled);
   const session = openSession(
     programOf(host),
-    'children' in value ? value : { children: value },
+    initial,
     userId,
     options.initialSelection ?? null
   );
@@ -198,7 +228,11 @@ export function openEditor(options: EditorOptions = {}): Editor {
       if (stop()) host.start?.();
       refresh();
     },
+    unmount() {
+      host.mounted.forEach((mounted) => mounted.destroy());
+    },
     destroy() {
+      editor.unmount();
       host.start = null;
       delete host.serialized;
       stop();
@@ -209,6 +243,25 @@ export function openEditor(options: EditorOptions = {}): Editor {
   };
   host.editor = editor;
   return editor;
+}
+
+/** Options configuring `setContent`. */
+export interface SetContentOptions {
+  readonly contentType?: ContentType | undefined;
+  readonly root?: string | undefined;
+}
+/** Replaces the document (or a named root) with JSON nodes or Markdown text. */
+export function setContent<T extends ContentType = 'json'>(
+  editor: Editor,
+  content: T extends 'markdown' ? string : DocumentJSON | readonly NodeJSON[],
+  options?: SetContentOptions & Readonly<{ contentType?: T }>
+): Receipt | null {
+  const { contentType, root } = options ?? {};
+  const nextDoc = parseContent(editor.plugins, editor, content, contentType);
+  return editor.update((tx) => {
+    rootsReplace(tx, root, nextDoc.children);
+    if (!root && nextDoc.meta) tx.step({ kind: 'meta', value: nextDoc.meta });
+  });
 }
 /** Gives an editor other plugins. The document, its history and the state of the plugins stay. */
 export const setPlugins = (editor: Editor, plugins: readonly Plugin[]): void =>

@@ -56,9 +56,12 @@ export {
 export { draw, drawNode, inject, safeUrl, toHTML, wrapNode } from './draw';
 export { historyOf, sessionOf, stepsOf } from './reader';
 export {
+  type ContentType,
   createEditor,
   type Editor,
   type EditorOptions,
+  setContent,
+  type SetContentOptions,
   setPlugins,
   skipHistory,
 } from './editor';

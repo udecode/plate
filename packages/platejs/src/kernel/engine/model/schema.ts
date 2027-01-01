@@ -23,7 +23,6 @@ export interface NodeSpec {
   readonly group: string | undefined;
   readonly inline: boolean | undefined;
   readonly props: Props | undefined;
-  readonly authored?: boolean;
 }
 export interface RuleContext {
   readonly schema: Schema;
@@ -100,15 +99,13 @@ export class Schema {
       .reduce((bits, name) => bits | typeBit(name), 0n);
     for (let size = -1; size !== this.#minimum.size;) {
       ({ size } = this.#minimum);
-      for (const { name, spec, match } of this.types.values()) {
+      for (const { name, match } of this.types.values()) {
         const fill =
-          !spec.authored && !this.#minimum.has(name) && this.fill(match);
+          name !== '*' && !this.#minimum.has(name) && this.fill(match);
         if (fill) this.#minimum.set(name, fill);
       }
     }
-    if (!this.fill(this.top)) {
-      throw new SyntaxError('Invalid top content');
-    }
+    if (!this.fill(this.top)) throw new SyntaxError('Invalid top content');
   }
   type(name: string): NodeType {
     return (
@@ -168,13 +165,13 @@ export class Schema {
   }
   /** Wrappers, outermost first, that let `type` stand where `match` is. */
   wrapping(match: ContentMatch, type: string): readonly string[] | null {
-    const seen = new Set<string>();
+    const seen = new Set(['*']);
     const queue: Array<[ContentMatch, readonly string[]]> = [[match, []]];
     for (const [state, path] of queue) {
       if (path.length && state.next.get(type)) return path;
       for (const [name, after] of state.next) {
         const inner = this.types.get(name);
-        if (!inner || inner.spec.authored || seen.has(name)) continue;
+        if (!inner || seen.has(name)) continue;
         if (path.length && !after.validEnd) continue;
         seen.add(name);
         queue.push([inner.match, [...path, name]]);

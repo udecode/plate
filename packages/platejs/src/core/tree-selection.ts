@@ -5,6 +5,6 @@ export function selectionRoot({
   anchor: { root },
   focus,
 }: Span): string | undefined {
-  if (focus.root !== root) throw new Error('A range has to stay in one root');
+  if (focus.root !== root) throw new Error('Range crosses roots');
   return root;
 }

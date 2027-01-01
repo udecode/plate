@@ -2,12 +2,14 @@ import type { Editor } from '../core/editor';
 import { provide } from '../core/facet';
 import {
   contributionFacet,
+  invariantFacet,
   lifecycleFacet,
   pluginStoreFacet,
 } from '../core/facets';
 import { type MountedHost, viewFacet } from '../core/mounted';
 import { definePlugin } from '../core/plugin';
 import { ends, isCollapsed, span, widthOf } from '../core/read';
+import { hostOf } from '../core/reader';
 import type { EditorState, NodeKey, Span } from '../core/types';
 import { paintOf, userColorOf } from './color';
 import { openLink } from './link';
@@ -109,6 +111,16 @@ export const SyncPlugin =
     options: OPTIONS,
     build: ({ options }) => [
       provide(pluginStoreFacet, { key: KEY, initialState: STATE }),
+      provide(invariantFacet, {
+        pluginKey: KEY,
+        blockHistory: true,
+        check: (_start, next) => {
+          const { editor } = hostOf(next);
+          return editor && storeOf(editor).get('contentError') !== null
+            ? 'content-error'
+            : null;
+        },
+      }),
       provide(lifecycleFacet, {
         key: KEY,
         mount({ editor }) {

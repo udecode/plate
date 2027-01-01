@@ -4921,8 +4921,7 @@
         "source-hash:partition:labs-reference",
         "source-hash:partition:markdown",
         "source-hash:partition:media",
-        "source-hash:partition:root",
-        "source-hash:partition:static",
+        "source-hash:partition:react",
         "source-hash:partition:table",
         "source-hash:partition:test",
         "source-hash:test-harness"

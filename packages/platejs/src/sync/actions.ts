@@ -22,18 +22,13 @@ export const syncWhenSynced = (editor: Editor): Promise<void> =>
 /** The last edit that the room has confirmed here. What names text of a later one means nothing to others yet. */
 export const syncOrder = (editor: Editor): number => connected(editor).order;
 /** Works offline, or connects again. */
-export const syncSetOnline = (
+export const syncSetOnline = async (
   editor: Editor,
   isOnline: boolean
-): Promise<void> =>
-  withClient(editor, (client) => {
-    client.setOnline(isOnline);
-  });
+): Promise<void> => connected(editor).setOnline(isOnline);
 /** Connects again after `stopped`, as when the user has signed in. */
-export const syncRestart = (editor: Editor): Promise<void> =>
-  withClient(editor, (client) => {
-    client.restart();
-  });
+export const syncRestart = async (editor: Editor): Promise<void> =>
+  connected(editor).restart();
 /** Forgets an edit that the room refused, once the user has seen it. */
 export const syncDismiss = (editor: Editor, id: string): Promise<void> =>
   withClient(editor, (client) => {

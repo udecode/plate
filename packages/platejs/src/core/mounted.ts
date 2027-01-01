@@ -7,9 +7,18 @@ import type {
 import type { Editor } from './editor';
 import { defineFacet, type FacetNode, provide } from './facet';
 import type { OverItem, ViewScope } from './facets';
+import { hostOf } from './reader';
 import { recall } from './recall';
 import type { DOMSpec, EditorState, NodeJSON, NodeKey, Point } from './types';
 
+type RectLike = Readonly<{
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+  width: number;
+  height: number;
+}>;
 /** Structural element surface used by headless view hooks without importing DOM runtime code. */
 export interface HostElement {
   readonly ownerDocument: {
@@ -20,14 +29,7 @@ export interface HostElement {
     createRange(): {
       setStart(node: unknown, offset: number): void;
       setEnd(node: unknown, offset: number): void;
-      getClientRects(): ArrayLike<{
-        readonly top: number;
-        readonly bottom: number;
-        readonly left: number;
-        readonly right: number;
-        readonly width: number;
-        readonly height: number;
-      }>;
+      getClientRects(): ArrayLike<RectLike>;
     };
   };
   readonly tagName: string;
@@ -40,14 +42,7 @@ export interface HostElement {
     listener: (event: Event) => void,
     options?: { readonly capture?: boolean; readonly signal?: AbortSignal }
   ): void;
-  getBoundingClientRect(): {
-    readonly top: number;
-    readonly bottom: number;
-    readonly left: number;
-    readonly right: number;
-    readonly width: number;
-    readonly height: number;
-  };
+  getBoundingClientRect(): RectLike;
   scrollIntoView?(options?: {
     readonly behavior?: 'auto' | 'instant' | 'smooth';
     readonly block?: 'center' | 'end' | 'nearest' | 'start';
@@ -87,6 +82,8 @@ export interface MountOptions {
   readonly portal?: (
     slot: NodeView
   ) => { update(state: EditorState): void; destroy(): void } | null;
+  /** Called once when this mounted view is torn down, including via `editor.unmount()`. */
+  readonly onDestroy?: (() => void) | undefined;
 }
 
 /** One view of an editor on the page. */
@@ -115,13 +112,8 @@ export interface ViewChoice {
   readonly root?: string | undefined;
 }
 
-/** Active mounted views per editor. Populated by `dom/mount.ts` when an editor mounts in a browser. */
-export const mountedRegistry =
-  /*#__PURE__*/
-  new WeakMap<Editor, Set<MountedHost>>();
-
 export const mountedViewsOf = (editor: Editor): ReadonlySet<MountedHost> =>
-  mountedRegistry.get(editor) ?? new Set();
+  hostOf(editor).mounted;
 
 /** Event names a host framework drives directly after React/ancestor listeners. */
 export const delegatedEventNames =
@@ -190,20 +182,20 @@ export const domEvents = <M extends MountedHost = MountedHost>(
       recall(byName, name, () => new Set()).add(fn);
       added.push([name, fn]);
       if (delegated?.has(name)) continue;
-      const listen = (event: Event) => {
-        if (
-          !foreign.owns(event.composedPath()) &&
-          handle({ editor, event, mounted: mounted as M })
-        ) {
-          // native-override: a handler returned true, so what the browser would do is taken
-          event.preventDefault();
-          event.stopImmediatePropagation();
-        }
-      };
-      host.addEventListener(name, listen, {
-        capture: true,
-        signal: control.signal,
-      });
+      host.addEventListener(
+        name,
+        (event) => {
+          if (
+            !foreign.owns(event.composedPath()) &&
+            fn({ editor, event, mounted })
+          ) {
+            // native-override: a handler returned true, so what the browser would do is taken
+            event.preventDefault();
+            event.stopImmediatePropagation();
+          }
+        },
+        { capture: true, signal: control.signal }
+      );
     }
     return () => {
       control.abort();

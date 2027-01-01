@@ -11,12 +11,11 @@ import {
 } from '../core/facets';
 import {
   delegatedEventNames,
-  mountedRegistry,
   type MountOptions,
   viewFacet,
 } from '../core/mounted';
 import { rangeOf } from '../core/read';
-import { recall } from '../core/recall';
+import { hostOf } from '../core/reader';
 import { clearTransferReceipt } from '../core/transfer';
 import { mount, type ViewHooks } from '../kernel/view';
 import { elementAround, listen, stopAll } from '../kernel/view/parts';
@@ -57,10 +56,8 @@ export function mountEditor(
   /** Shows the caret after an edit that the browser did not make, since it only scrolls to its own. */
   const follow = () =>
     queueMicrotask(() => {
-      const range = rangeOf(editor.selection);
-      if (range && hasFocus(self)) {
-        void view.reveal(range.focus);
-      }
+      const range = all.has(self) && rangeOf(editor.selection);
+      if (range && hasFocus(self)) void view.reveal(range.focus);
     });
   /** Whether a key is for this view, and not for a field or another editor inside of it. */
   const isOwn = (event: Event) =>
@@ -202,7 +199,7 @@ export function mountEditor(
     decorations.refresh(null);
     view.invalidate();
   };
-  const all = recall(mountedRegistry, editor, () => new Set());
+  const all = hostOf(editor).mounted;
   const self: Mounted = {
     editor,
     root,
@@ -217,11 +214,12 @@ export function mountEditor(
       refresh();
     },
     destroy() {
+      if (!all.delete(self)) return;
       clearTransferReceipt(editor);
-      all.delete(self);
       stopAll([...plugged, ...owned, stop]);
       view.destroy();
       decorations.destroy();
+      options.onDestroy?.();
     },
   };
   if (options.delegateEvents?.size) {

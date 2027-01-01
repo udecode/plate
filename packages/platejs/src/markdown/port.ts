@@ -1,4 +1,10 @@
-import { type Editor, isElementNode, isTextNode, type NodeJSON } from '../core';
+import {
+  type DocumentJSON,
+  type Editor,
+  isElementNode,
+  isTextNode,
+  type NodeJSON,
+} from '../core';
 import type { MarkdownPort } from '../core/ai-ports';
 import { flat } from '../core/rewrite';
 import { parseMarkdown, parseMarkdownPlaceholders } from './parse';
@@ -82,6 +88,26 @@ export const markdownPort: MarkdownPort = {
       mode: 'slice',
     });
     return result.ok ? result.slice.content : null;
+  },
+  parseDocument(target, text) {
+    if (text === undefined) {
+      return { children: [{ type: 'paragraph', children: [] }] };
+    }
+    if (typeof text !== 'string') {
+      throw new TypeError('Expected Markdown string');
+    }
+    const result = Array.isArray(target)
+      ? parseMarkdown(text, {
+          lossPolicy: 'allow',
+          mode: 'document',
+          plugins: target,
+        })
+      : parseMarkdown(text, target as Editor, {
+          lossPolicy: 'allow',
+          mode: 'document',
+        });
+    if (!result.ok) throw new Error('Invalid Markdown');
+    return result.document as DocumentJSON;
   },
   parts(editor, text, tag) {
     const result = parseMarkdownPlaceholders(editor, text, {

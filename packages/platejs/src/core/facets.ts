@@ -69,6 +69,8 @@ export const correctionFacet =
 /** Document invariant entry validated against candidate transactions before commit. */
 export interface Invariant {
   readonly pluginKey?: string;
+  /** When true, also validates `undo` and `redo` commits. */
+  readonly blockHistory?: boolean;
   /** Returns why a change is refused, or null. */
   readonly check: (
     start: EditorState,

@@ -444,7 +444,8 @@ export class Replica {
   /** The first message on a new connection. */
   hello(): Uint8Array {
     this.leave();
-    const known = this.#doubt ? null : this.#journal?.identity;
+    const id = this.#doubt ? null : this.#journal?.identity;
+    const known = id?.schema === this.#rec.program.schema.id ? id : null;
     return bytesOf((out) => {
       out
         .u(F.HELLO)

@@ -1159,7 +1159,7 @@ function ConflictCard({
 const documentBlocks = (
   document: DocumentJSON | EditorOptions['initialValue'] | null
 ): readonly NodeJSON[] => {
-  if (!document) return [];
+  if (!document || typeof document === 'string') return [];
   if (Array.isArray(document)) return document;
 
   return 'children' in document ? document.children : [];

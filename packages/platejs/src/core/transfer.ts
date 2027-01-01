@@ -49,10 +49,9 @@ const sanitizeValue = (value: unknown, depth: number): unknown => {
   if (!value || typeof value !== 'object') return value;
   if (depth > MAX_SLICE_DEPTH) return undefined;
   if (Array.isArray(value)) {
-    return value.flatMap((item) => {
-      const clean = sanitizeValue(item, depth + 1);
-      return clean === undefined ? [] : [clean];
-    });
+    return value
+      .map((item) => sanitizeValue(item, depth + 1))
+      .filter((clean) => clean !== undefined);
   }
   const out: Record<string, unknown> = {};
   for (const [key, item] of Object.entries(value)) {
@@ -72,9 +71,8 @@ export function copySlice(reader: Reader, range?: Span): Slice {
   const parts = (range ? [range] : covered(state)).map((each) =>
     sliceRange(state, each)
   );
-  const [only] = parts;
-  return parts.length === 1 && only
-    ? only
+  return parts.length === 1
+    ? parts[0]
     : sliceOf(parts.flatMap(({ value }) => value.children));
 }
 /** Whether the plugins let content go in or out. */
@@ -170,8 +168,10 @@ export function parseSlice(reader: Reader, data: string): Slice | null {
       need(Number.isSafeInteger(depth) && (depth as number) >= 0);
     }
     const { children, roots } = value;
-    need(roots === undefined || isPlainObject(roots));
-    need(!roots || !Object.hasOwn(roots, 'main'));
+    need(
+      roots === undefined ||
+        (isPlainObject(roots) && !Object.hasOwn(roots, 'main'))
+    );
     return {
       openEnd: openEnd as number,
       openStart: openStart as number,
@@ -214,10 +214,7 @@ export function encodeSlice(
   if (remember) {
     const rawHtml = data.get('text/html') ?? '';
     lastReceipt = null;
-    if (
-      json.length <= MAX_RECEIPT_BYTES &&
-      rawHtml.length <= MAX_RECEIPT_BYTES
-    ) {
+    if (Math.max(json.length, rawHtml.length) <= MAX_RECEIPT_BYTES) {
       receiptSeq += 1;
       const html = `${rawHtml}<!--editor-copy:${receiptSeq}-->`;
       data.set('text/html', html);

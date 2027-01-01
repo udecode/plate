@@ -223,7 +223,7 @@ export function EditorRoot({
   const owner = useContext(NodeContext)?.key;
   const around = useContext(ViewContext);
   const editor = own ?? outer?.editor;
-  if (!editor) throw new Error('Pass an editor to the outermost <EditorRoot>');
+  if (!editor) throw new Error('Missing <EditorRoot> editor');
   const scope = useMemo<Scope>(
     () => ({ editor, parent: outer ?? undefined, root }),
     [editor, outer, root]

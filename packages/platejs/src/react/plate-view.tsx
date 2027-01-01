@@ -343,23 +343,22 @@ function Editable({
   useLayoutEffect(() => mounted.current?.update(options), [options]);
   const tell = useEffectEvent((next: Mounted | null) => onMount?.(next));
   const start = useEffectEvent((element: HTMLDivElement) => {
+    const set = (next: Mounted | null) => {
+      mounted.current = next;
+      slots.publish();
+      tell(next);
+    };
     const now = mountEditor(element, editor, {
       ...options,
+      onDestroy: () => set(null),
       reviewAccessibilityMode,
       virtual,
     });
-    mounted.current = now;
-    slots.publish();
+    set(now);
     now.view.subscribe(slots.publish);
-    tell(now);
     if (autoFocus) now.view.focus();
     return [
-      () => {
-        mounted.current = null;
-        now.destroy();
-        slots.publish();
-        tell(null);
-      },
+      () => now.destroy(),
       ...[...DRAGS].map((name) => listen(element, name, hearDrag)),
     ];
   });

@@ -6,7 +6,7 @@ import type {
   Transaction,
 } from '../kernel/model';
 import type { Editor } from './editor';
-import { defineFacet } from './facet';
+import { defineFacet, type Plugin } from './facet';
 import type {
   DocumentJSON,
   ElementNode,
@@ -16,6 +16,29 @@ import type {
   Span,
   Turn,
 } from './types';
+
+/** Converts blocks to Markdown and back, keeping going where Markdown cannot represent a node. */
+export interface MarkdownPort {
+  encode(editor: Editor, nodes: readonly NodeJSON[]): string;
+  parse(editor: Editor, text: string): readonly NodeJSON[] | null;
+  parseDocument?(
+    target: Editor | readonly Plugin[],
+    text: unknown
+  ): DocumentJSON;
+  parts(
+    editor: Editor,
+    text: string,
+    tag: string
+  ): ReadonlyArray<readonly NodeJSON[] | string> | null;
+  stream(editor: Editor): Readonly<{
+    finish(): readonly NodeJSON[] | null;
+    set(text: string): readonly NodeJSON[] | null;
+  }>;
+}
+/** Provided by the Markdown plugin. Without it, text is read and written plain. */
+export const markdownReadFacet =
+  /*#__PURE__*/
+  defineFacet<MarkdownPort>('markdownRead');
 
 /**
  * Synchronous proposal admission context provided by review plugins so write guards
@@ -224,28 +247,3 @@ export interface CommentPort {
 export const commentFacet =
   /*#__PURE__*/
   defineFacet<(editor: Editor) => CommentPort>('core.comment');
-
-/** Converts blocks to Markdown and back, and keeps going where Markdown cannot say something. */
-export interface MarkdownPort {
-  encode(editor: Editor, nodes: readonly NodeJSON[]): string;
-  parse(editor: Editor, text: string): readonly NodeJSON[] | null;
-  /**
-   * Reads text with `<tag ref="..." />` in the place of blocks that are not in it. Those come back as their refs, between
-   * the blocks that were written. Null also when one of them is inside of a block.
-   */
-  parts(
-    editor: Editor,
-    text: string,
-    tag: string
-  ): ReadonlyArray<readonly NodeJSON[] | string> | null;
-  /** Reads text that is still being written. */
-  stream(editor: Editor): Readonly<{
-    finish(): readonly NodeJSON[] | null;
-    set(text: string): readonly NodeJSON[] | null;
-  }>;
-}
-
-/** Provided by the Markdown plugin. Without it, text is read and written plain. */
-export const markdownReadFacet =
-  /*#__PURE__*/
-  defineFacet<MarkdownPort>('core.markdownRead');

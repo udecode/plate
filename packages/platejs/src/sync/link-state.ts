@@ -25,6 +25,53 @@ export type SyncIssue =
   | Readonly<{ kind: 'rollback'; repeated: number; missing: number }>
   /** Edits are not stored on this device any more. */
   | Readonly<{ kind: 'storage'; error: Error }>;
+/** Reason why synced content triggered quarantine in `onContentError`. */
+export type SyncContentErrorCode =
+  | 'schema-mismatch'
+  | 'unknown-node'
+  | 'unknown-mark'
+  | 'invalid-content';
+
+/** Structured error passed to `SyncOptions.onContentError` when synced content violates the local schema. */
+export class SyncContentError extends Error {
+  override name = 'SyncContentError';
+  readonly code: SyncContentErrorCode;
+  readonly nodeType?: string | undefined;
+  readonly mark?: string | undefined;
+  readonly properties?: readonly string[] | undefined;
+  readonly root?: string | undefined;
+
+  constructor(
+    code: SyncContentErrorCode,
+    message: string,
+    detail?: Readonly<{
+      cause?: unknown;
+      nodeType?: string | undefined;
+      mark?: string | undefined;
+      properties?: readonly string[] | undefined;
+      root?: string | undefined;
+    }>
+  ) {
+    super(
+      message,
+      detail?.cause !== undefined ? { cause: detail.cause } : undefined
+    );
+    this.code = code;
+    this.nodeType = detail?.nodeType;
+    this.mark = detail?.mark;
+    this.properties = detail?.properties;
+    this.root = detail?.root;
+  }
+}
+
+/** Arguments delivered to `SyncOptions.onContentError` on a `null -> Error` quarantine transition. */
+export interface SyncContentErrorContext {
+  readonly editor: Editor;
+  readonly error: SyncContentError;
+  /** Pauses sync so this editor will not broadcast edits until restarted or re-enabled. */
+  readonly disableSync: () => void;
+}
+
 /** Configuration options for SyncPlugin room connection, persistence, presence, and callbacks. */
 export interface SyncOptions {
   /** The document, by the name that the host knows it by. */
@@ -37,6 +84,11 @@ export interface SyncOptions {
   /** Milliseconds before the next connection, by the number of tries that failed. */
   readonly retry?: (attempt: number) => number;
   readonly onIssue?: (issue: SyncIssue) => void;
+  /**
+   * Called once when synced content violates this editor's declared schema or the room reports a schema mismatch.
+   * Local edits, undo/redo, and presence broadcasts stay paused until compatible remote state arrives or plugins update.
+   */
+  readonly onContentError?: (context: SyncContentErrorContext) => void;
   /** Hears what the host sends with `Room.broadcast`. */
   readonly onText?: (text: string) => void;
 }
@@ -56,6 +108,8 @@ export interface SyncState {
   readonly pending: number;
   readonly kept: readonly SyncKept[];
   readonly peers: readonly SyncPeer[];
+  /** Active schema content error while this editor is quarantined, or null when healthy. */
+  readonly contentError: SyncContentError | null;
   /** The name of this copy in the room. Null while it opens. */
   readonly writer: string | null;
 }
@@ -68,6 +122,7 @@ export const STATE: SyncState = {
   pending: 0,
   kept: [],
   peers: [],
+  contentError: null,
   writer: null,
 };
 const STORE: Readonly<{ key: string; __store?: SyncState }> = { key: KEY };
@@ -102,6 +157,8 @@ export interface Link {
   follow(editor: Editor): () => void;
   setPresence(data: Json): void;
   setPen(pen: Pen | null): void;
+  setOnline(isOnline: boolean): Promise<void>;
+  restart(): Promise<void>;
   /** Keeps the connection when the plugin mounts again in the same task. */
   release(): void;
   hold(): void;

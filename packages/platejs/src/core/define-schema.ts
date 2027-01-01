@@ -13,7 +13,6 @@ import {
   definePlugin,
   type PluginHandle,
 } from './plugin';
-import { isPlainObj } from './plugin-utils';
 import { chainAt, ends, entryAt, point, sliceOf, span } from './read';
 import { recall } from './recall';
 import {
@@ -42,7 +41,7 @@ function fits(value: unknown, spec: PropertySchema): boolean {
       : kind === 'enum'
         ? !!values?.includes(value as string)
         : kind === 'object'
-          ? isPlainObj(value)
+          ? !!value && typeof value === 'object' && !Array.isArray(value)
           : typeof value === kind);
   return isKind && (!validate || validate(value));
 }
@@ -66,7 +65,7 @@ function requiredOf(properties: EditorSchema['properties'], type: string) {
   );
 }
 const invalidIn: EditorSchema['invalid'] = (
-  { marks, properties },
+  { marks, nodes, properties },
   node,
   only
 ) => {
@@ -77,6 +76,7 @@ const invalidIn: EditorSchema['invalid'] = (
       return spec && node[name] !== undefined && !fits(node[name], spec);
     });
   }
+  if (nodes.has('*') && !nodes.has(type)) return [];
   // An element has a few properties, and a schema with many plugins has hundreds.
   const names =
     only ??
@@ -157,9 +157,10 @@ function hasInvalidWrite(
       }
       // A room sees a split as the end of some elements and the start of as many, without the names of what is new.
       const { from, root } = ends(step.range);
-      const end = placeOf(point(from, root), i);
+      const base = point(from, root);
+      const end = placeOf(base, i);
       const halves = end ? chainAt(next, end).slice(-openEnd) : [];
-      return opened(point(from, root), openEnd).some((start, level) => {
+      return opened(base, openEnd).some((start, level) => {
         const at = placeOf(start, i);
         const [old, node] = [halves[level]?.node, at && entryAt(doc, at)?.[1]];
         const names = ['type', ...schema.properties.keys()].filter(
@@ -177,18 +178,15 @@ function hasInvalidWrite(
       return isBadAt(step.at, i, [...Object.keys(step.set), ...step.unset]);
     }
     if (step.kind === 'split') {
-      const props = [
-        ...Object.keys(step.props ?? {}),
-        ...steps
-          .slice(0, i)
-          .flatMap((earlier) =>
-            earlier.kind === 'props'
-              ? [...Object.keys(earlier.set), ...earlier.unset]
-              : earlier.kind === 'split'
-                ? Object.keys(earlier.props ?? {})
-                : []
-          ),
-      ];
+      const props = steps
+        .slice(0, i + 1)
+        .flatMap((earlier) =>
+          earlier.kind === 'props'
+            ? [...Object.keys(earlier.set), ...earlier.unset]
+            : earlier.kind === 'split'
+              ? Object.keys(earlier.props ?? {})
+              : []
+        );
       return opened(step.at, step.depth).some((start) =>
         isBadAt(start, i, props)
       );
@@ -242,20 +240,20 @@ function kernelParts({
     const checkNode = (node: NodeJSON | null | undefined) => {
       if (node?.type === undefined) return;
       const { children: inner, type } = node;
-      for (const name in node) {
-        if (!Object.hasOwn(node, name)) continue;
-        const value = node[name];
-        const specs = properties.get(name);
-        if (!specs || value === undefined) continue;
-        const spec = specFor(specs, type);
-        if (!spec) {
-          errors.push(
-            `Editor element property "${name}" cannot target element "${type}".`
-          );
-        } else if (spec.strictInitial && !fits(value, spec)) {
-          errors.push(
-            `Editor element property "${name}" fails custom property validation.`
-          );
+      if (!nodes.has('*') || nodes.has(type)) {
+        for (const name of Object.keys(node)) {
+          const value = node[name];
+          const specs = properties.get(name);
+          if (!specs || value === undefined) continue;
+          const spec = specFor(specs, type);
+          const reason = !spec
+            ? `cannot target element "${type}".`
+            : spec.strictInitial && !fits(value, spec)
+              ? 'fails custom property validation.'
+              : '';
+          if (reason) {
+            errors.push(`Editor element property "${name}" ${reason}`);
+          }
         }
       }
       check(inner ?? []);
@@ -263,41 +261,30 @@ function kernelParts({
     [children, ...Object.values(docRoots ?? {})].forEach(check);
     return errors;
   };
+  const kernelNodes: Record<string, Schema['nodes'][string]> = {};
+  for (const spec of nodes.values()) {
+    const { type, content = CONTENT, inline, isolating, defaults } = spec;
+    const group = groupsOf(spec).join(' ');
+    const out: Record<string, unknown> = {};
+    if (group) out.group = group;
+    if (!spec.void) out.content = prune(content);
+    if (inline) out.inline = true;
+    if (spec.void) out.void = true;
+    if (isolating) out.isolating = true;
+    if (spec.marks) out.allowMarks = spec.marks;
+    if (defaults) out.defaults = defaults;
+    kernelNodes[type] = out;
+  }
+  const kernelMarks: Record<string, 'value' | 'set'> = {};
+  for (const [name, { holds = 'value' }] of marks) kernelMarks[name] = holds;
   return {
-    nodes: Object.fromEntries(
-      [...nodes.values()].map((spec): [string, Schema['nodes'][string]] => {
-        const { type, content = CONTENT, inline, isolating, defaults } = spec;
-        const fields = {
-          group: groupsOf(spec).join(' '),
-          content: spec.void ? undefined : prune(content),
-          inline,
-          void: spec.void,
-          isolating,
-          allowMarks: spec.marks,
-          defaults,
-        };
-        // The kernel makes the id of a schema from its fields, so one that is not set has to be missing.
-        return [
-          type,
-          Object.fromEntries(
-            Object.entries(fields).filter(
-              ([key, field]) =>
-                field !== undefined &&
-                field !== false &&
-                (field !== '' || key === 'content')
-            )
-          ),
-        ];
-      })
-    ),
-    marks: Object.fromEntries(
-      [...marks].map(([name, { holds = 'value' }]) => [name, holds])
-    ),
+    nodes: kernelNodes,
+    marks: kernelMarks,
     roots: {
       primary:
         parts.length > 1
           ? parts.map((part) => `(${part})`).join('|')
-          : (parts[0] ?? ROOT),
+          : parts[0],
       named: roots,
     },
     validate,
@@ -367,6 +354,14 @@ function addSchema(
   addAll(part.properties);
   draft.root ??= part.root;
   draft.roots = { ...part.roots, ...draft.roots };
+  if (part.unknown === 'preserve') {
+    nodes.set('*', {
+      type: '*',
+      group: 'block inline',
+      content: '(text|inline|block)*',
+    });
+    marks.set('*', {});
+  }
   if (part.records) draft.records.push(part.records);
   draft.kernel = kernelParts;
   draft.invalid = invalidIn;

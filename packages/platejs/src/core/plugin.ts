@@ -83,7 +83,7 @@ export function definePlugin<
   OrOptions<StoreState<B, 'initialState'>>,
   OrOptions<StoreState<B, 'initialViewState'>>
 > {
-  if (!spec.key) throw new TypeError('A plugin needs a key');
+  if (!spec.key) throw new TypeError('Missing plugin key');
   const plugin: PluginHandle<
     O,
     OrOptions<StoreState<B, 'initialState'>>,
@@ -140,12 +140,11 @@ function fixedOptions<O extends object>(options: O, plugin: string): O {
       ? []
       : Object.create(Object.getPrototypeOf(value));
     copies.set(value, out);
-    for (const [name, own] of propertiesOf(value)) {
+    for (const name of Reflect.ownKeys(value)) {
+      const own = Object.getOwnPropertyDescriptor(value, name) ?? {};
       const at = `${path}${String(name)}`;
       if (!('value' in own)) {
-        throw new TypeError(
-          `Option "${at}" of plugin "${plugin}" is a getter, and options are read once. Pass its value, or a function to call later.`
-        );
+        throw new TypeError(`Option "${at}" of plugin "${plugin}" is a getter`);
       }
       const held: unknown = own.value;
       Object.defineProperty(out, name, {
@@ -157,17 +156,14 @@ function fixedOptions<O extends object>(options: O, plugin: string): O {
   };
   return copy(options, '');
 }
-/** Its own properties, without a read of any. The length of an array and names that are symbols are among them. */
-const propertiesOf = (value: object) =>
-  Reflect.ownKeys(value).map(
-    (name) =>
-      [name, Object.getOwnPropertyDescriptor(value, name) ?? {}] as const
-  );
 const isData = (value: unknown): value is object =>
   Array.isArray(value) ||
   (isPlainObject(value) &&
     !('$$typeof' in value) &&
-    !propertiesOf(value).some(([, own]) => typeof own.value === 'function'));
+    !Reflect.ownKeys(value).some(
+      (k) =>
+        typeof Object.getOwnPropertyDescriptor(value, k)?.value === 'function'
+    ));
 
 /** `seen` holds the pairs that are being compared, since options can hold themselves. */
 const sameValue = (
@@ -311,7 +307,7 @@ function compile(input: readonly PluginNode[]): CompiledPlugins {
     pass.taken.every(([key, was]) => isSame(was, pass.options.get(key) ?? {}));
   for (let count = 0; !isSettled(); count += 1) {
     if (count > pass.options.size + 1) {
-      throw new Error('Plugins keep changing the options of each other');
+      throw new Error('Plugin options cycle');
     }
     settled = pass.options;
     pass = walk(settled);
@@ -321,9 +317,7 @@ function compile(input: readonly PluginNode[]): CompiledPlugins {
     for (const handle of plugins.get(key) ?? []) {
       for (const needed of handle.requires) {
         if (!keys.has(needed.key)) {
-          throw new Error(
-            `Plugin "${key}" needs "${needed.key}", which is off`
-          );
+          throw new Error(`Plugin "${key}" needs "${needed.key}"`);
         }
       }
     }

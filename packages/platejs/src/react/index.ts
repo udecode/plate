@@ -1,4 +1,5 @@
-export { createEditor, type Editor, type EditorOptions } from '../core/editor';
+export type { Editor, EditorOptions } from '../core/editor';
+export { createEditor, setContent } from '../core/editor';
 export { HistoryPlugin } from '../subpaths/root/base';
 export { serializePlainText } from '../subpaths/root';
 export {

@@ -70,6 +70,8 @@ export interface SchemaDefinition {
   readonly root?: string;
   /** What other roots hold, as the shapes of a board. The kernel lets each root have what any of them can. */
   readonly roots?: Readonly<Record<string, string>>;
+  /** How the schema treats undeclared element types and marks. `'preserve'` keeps unknown nodes intact. */
+  readonly unknown?: 'reject' | 'preserve';
 }
 export type SchemaInput =
   | SchemaDefinition

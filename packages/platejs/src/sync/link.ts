@@ -1,6 +1,9 @@
 import type { Editor } from '../core/editor';
+import { span } from '../core/read';
 import { historyOf, hostOf, sessionOf } from '../core/reader';
 import { recall } from '../core/recall';
+import { schemaFacet } from '../core/schema';
+import { isElementNode } from '../core/types';
 import type { OpenStore } from './browser-store';
 import { type Client, openClient } from './client';
 import {
@@ -10,6 +13,9 @@ import {
   newsOf,
   STATE,
   storeOf,
+  SyncContentError,
+  type SyncContentErrorCode,
+  type SyncContentErrorContext,
   type SyncIssue,
   type SyncKept,
   type SyncOptions,
@@ -33,6 +39,9 @@ export {
   newsOf,
   STATE,
   storeOf,
+  SyncContentError,
+  type SyncContentErrorCode,
+  type SyncContentErrorContext,
   type SyncIssue,
   type SyncKept,
   type SyncOptions,
@@ -76,6 +85,11 @@ async function sendLeft(
       retry: link.options.retry,
     });
     const stop = () => client.close();
+    if (ending.aborted) {
+      stop();
+      copy.destroy();
+      return;
+    }
     ending.addEventListener('abort', stop);
     try {
       await client.synced();
@@ -90,6 +104,56 @@ async function sendLeft(
 function transportOf({ options: { transport } }: Pick<Link, 'options'>) {
   if (!transport) throw new Error('SyncPlugin needs a transport');
   return transport;
+}
+
+/** Checks the live document against the editor's declared schema (ignoring wildcard preservation). */
+function findContentError(editor: Editor): SyncContentError | null {
+  const schema = editor.plugins.getFacet(schemaFacet);
+  for (const root of [undefined, ...editor.doc.roots()]) {
+    const size = editor.doc.size(root);
+    if (!size) continue;
+    for (const hit of editor.doc.nodes(span(0, size, root))) {
+      const node = hit[2];
+      if (!isElementNode(node)) continue;
+      if (node.type === '*' || !schema.nodes.has(node.type)) {
+        return new SyncContentError(
+          'unknown-node',
+          `Unknown element type "${node.type}".`,
+          { nodeType: node.type, root }
+        );
+      }
+      const bad = schema.invalid(schema, node);
+      if (bad.length > 0) {
+        return new SyncContentError(
+          'invalid-content',
+          `Invalid properties on "${node.type}": ${bad.join(', ')}.`,
+          { nodeType: node.type, properties: bad, root }
+        );
+      }
+      for (const child of node.children) {
+        if (isElementNode(child)) continue;
+        for (const name of Object.keys(child)) {
+          if (name === 'text') continue;
+          if (name === '*' || !schema.marks.has(name)) {
+            return new SyncContentError(
+              'unknown-mark',
+              `Unknown mark "${name}".`,
+              { mark: name, root }
+            );
+          }
+          const badMark = schema.invalid(schema, child, [name]);
+          if (badMark.length > 0) {
+            return new SyncContentError(
+              'invalid-content',
+              `Invalid mark "${name}".`,
+              { mark: name, root }
+            );
+          }
+        }
+      }
+    }
+  }
+  return null;
 }
 
 export function openLink(editor: Editor, options: SyncOptions): Link {
@@ -115,6 +179,8 @@ export function openLink(editor: Editor, options: SyncOptions): Link {
   const ending = new AbortController();
   let isClosed = false;
   let isHeld = true;
+  let contentError: SyncContentError | null = null;
+  let isSyncDisabled = false;
 
   // Input waits for the document of the room, and stops for those who may not write.
   let wasReadOnly: boolean | null = null;
@@ -126,6 +192,67 @@ export function openLink(editor: Editor, options: SyncOptions): Link {
     } else {
       editor.readOnly = wasReadOnly ?? false;
       wasReadOnly = null;
+    }
+  };
+  const applyLock = () => {
+    if (isClosed) return;
+    lock(
+      contentError !== null ||
+        !client ||
+        !client.joined ||
+        client.access === 'read' ||
+        client.access === 'comment' ||
+        (client.connection === 'stopped' && client.error === 'schema-mismatch')
+    );
+  };
+  const disableSync = () => {
+    isSyncDisabled = true;
+    clearTimeout(timer);
+    timer = undefined;
+    client?.setOnline(false);
+  };
+  const detectContentError = (): SyncContentError | null => {
+    if (
+      client?.connection === 'stopped' &&
+      client.error === 'schema-mismatch'
+    ) {
+      return contentError?.code === 'schema-mismatch'
+        ? contentError
+        : new SyncContentError(
+            'schema-mismatch',
+            'Room schema does not match editor schema.'
+          );
+    }
+    if (link.options.onContentError || contentError !== null) {
+      return findContentError(editor);
+    }
+    return null;
+  };
+  const syncQuarantine = () => {
+    if (isClosed) return;
+    const next = detectContentError();
+    const was = contentError;
+    if (next !== null) {
+      if (was === null) {
+        contentError = next;
+        state.set({ contentError });
+        applyLock();
+        clearTimeout(timer);
+        timer = undefined;
+        client?.setPresence('');
+        link.options.onContentError?.({ editor, error: next, disableSync });
+      } else if (was.code !== next.code || was.message !== next.message) {
+        contentError = next;
+        state.set({ contentError });
+        applyLock();
+      }
+      return;
+    }
+    if (was !== null) {
+      contentError = null;
+      state.set({ contentError: null });
+      applyLock();
+      if (!isSyncDisabled) saySoon();
     }
   };
 
@@ -176,8 +303,16 @@ export function openLink(editor: Editor, options: SyncOptions): Link {
       kept: listKept(kept),
       ...(before !== peers && { peers }),
     });
-    lock(!client.joined || access === 'read' || access === 'comment');
-    if (said !== null && said !== session.epoch) saySoon();
+    syncQuarantine();
+    applyLock();
+    if (
+      contentError === null &&
+      !isSyncDisabled &&
+      said !== null &&
+      said !== session.epoch
+    ) {
+      saySoon();
+    }
   };
 
   // What this copy says about itself
@@ -191,18 +326,28 @@ export function openLink(editor: Editor, options: SyncOptions): Link {
   const say = () => {
     clearTimeout(timer);
     timer = undefined;
+    if (isClosed || contentError !== null || isSyncDisabled) return;
     last = Date.now();
     said = session.epoch;
     client?.setPresence(writePresence(source, data, pen));
   };
   const saySoon = () => {
-    if (!client || isClosed || timer !== undefined) return;
+    if (
+      !client ||
+      isClosed ||
+      contentError !== null ||
+      isSyncDisabled ||
+      timer !== undefined
+    ) {
+      return;
+    }
     const wait = last + PRESENCE - Date.now();
     if (wait <= 0) say();
     else timer = setTimeout(say, wait);
   };
   const listenTo = (next: Editor, isShown: () => boolean) =>
     next.subscribe(({ before, after, change }) => {
+      if (next === editor && change.origin === 'remote') syncQuarantine();
       const hasMoved = before.selection !== after.selection;
       // An anchor stays at its text while others edit.
       if (!hasMoved || change.origin === 'remote' || !isShown()) return;
@@ -215,16 +360,21 @@ export function openLink(editor: Editor, options: SyncOptions): Link {
     shown.push(next);
     source = next;
     const stop = listenTo(next, () => true);
+    let isActive = true;
     saySoon();
     return () => {
+      if (!isActive) return;
+      isActive = false;
       stop();
-      shown.splice(shown.indexOf(next), 1);
+      const index = shown.indexOf(next);
+      if (index !== -1) shown.splice(index, 1);
       if (shown.includes(source)) return;
       source = shown.at(-1) ?? editor;
-      saySoon();
+      if (!isClosed && isHeld) saySoon();
     };
   };
   const unfollow = listenTo(editor, () => !shown.length);
+  const stopConfigure = editor.onConfigure(() => syncQuarantine());
 
   // The undo history
   let saving: ReturnType<typeof setTimeout> | undefined;
@@ -250,6 +400,7 @@ export function openLink(editor: Editor, options: SyncOptions): Link {
           ? { store: storage }
           : null;
     store = opened?.store ?? null;
+    if (isClosed) throw new Error('closed');
     const image = await store?.load();
     if (isClosed) throw new Error('closed');
     const label = image && labelOf(image);
@@ -277,6 +428,7 @@ export function openLink(editor: Editor, options: SyncOptions): Link {
       onLost: (error) => link.options.onIssue?.({ kind: 'storage', error }),
     });
     client = made;
+    if (isSyncDisabled) made.setOnline(false);
     if (image?.history) {
       try {
         historyOf(editor)?.restore(image.history);
@@ -302,12 +454,18 @@ export function openLink(editor: Editor, options: SyncOptions): Link {
     ending.abort();
     links.delete(state);
     clearTimeout(timer);
+    timer = undefined;
     clearTimeout(saving);
+    saving = undefined;
     page?.removeEventListener('pagehide', saveHistory);
     unfollow();
+    stopConfigure();
     stopHistory?.();
+    messages = new Map();
+    presences = new Map();
+    peers = [];
     client?.close();
-    lock(false);
+    if (hostOf(editor).start !== null) lock(false);
     if (client) store?.close().catch(() => {});
   }
   const link: Link = {
@@ -331,12 +489,27 @@ export function openLink(editor: Editor, options: SyncOptions): Link {
       pen = next;
       saySoon();
     },
+    async setOnline(isOnline) {
+      isSyncDisabled = !isOnline;
+      const live = await ready;
+      live.setOnline(isOnline);
+    },
+    async restart() {
+      isSyncDisabled = false;
+      const live = await ready;
+      live.setOnline(true);
+      live.restart();
+    },
     hold() {
       isHeld = true;
     },
     release() {
       isHeld = false;
       saveHistory();
+      if (hostOf(editor).start === null) {
+        close();
+        return;
+      }
       queueMicrotask(() => {
         if (!isHeld) close();
       });

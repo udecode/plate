@@ -552,6 +552,9 @@ function createReader(
     onConfigure: base.onConfigure,
     refresh: () => base.refresh(),
     configure: (plugins) => base.configure(plugins),
+    unmount() {
+      base.unmount();
+    },
     destroy: () => base.destroy(),
   };
   originals.set(editor, base);

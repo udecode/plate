@@ -1,5 +1,5 @@
 import type { Editor } from '../core/editor';
-import { type MountedHost, mountedRegistry } from '../core/mounted';
+import { type MountedHost, mountedViewsOf } from '../core/mounted';
 import { ends, point, rangeOf, span, textblockAt } from '../core/read';
 import { selectionRoot } from '../core/tree-selection';
 import type { NodeKey, Point, Span } from '../core/types';
@@ -13,8 +13,7 @@ export type Mounted = MountedHost<HTMLElement>;
 
 /** The views of an editor that are on the page. */
 export const mountsOf = (editor: Editor): ReadonlySet<Mounted> =>
-  (mountedRegistry.get(editor) as ReadonlySet<Mounted> | undefined) ??
-  new Set();
+  mountedViewsOf(editor) as ReadonlySet<Mounted>;
 
 /** Names one of the views of an editor. */
 export interface ViewChoice {

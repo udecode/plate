@@ -23,7 +23,7 @@ function parse(
   const edges: Edge[][] = [[]];
   const state = (): number => {
     if (edges.length > MAX_STATES) {
-      throw new RangeError('Content expression is too large');
+      throw new RangeError('Expression too large');
     }
     return edges.push([]) - 1;
   };
@@ -38,7 +38,7 @@ function parse(
   const tokens = source.match(/\w+|\S/g) ?? [];
   let at = 0;
   const fail = (why: string): never => {
-    throw new SyntaxError(`${why} in content expression "${source}"`);
+    throw new SyntaxError(`${why}: "${source}"`);
   };
   const eat = (token: string): boolean => {
     if (tokens[at] !== token) return false;
@@ -67,7 +67,7 @@ function parse(
     while (at < tokens.length && tokens[at] !== ')' && tokens[at] !== '|') {
       parts.push(repeated());
     }
-    if (!parts.length) fail('Empty branch');
+    if (!parts.length) fail('Empty');
     return (from) => parts.reduce((last, part) => part(last), from);
   };
   const repeated = (): Part => {
@@ -107,7 +107,7 @@ function parse(
     at += 1;
     if (!name || !/^\w+$/.test(name)) return fail(`Unexpected "${name}"`);
     const types = resolve(name);
-    if (!types.length) fail(`Unknown type or group "${name}"`);
+    if (!types.length) fail(`Unknown "${name}"`);
     return (from) => {
       const to = state();
       for (const type of types) link(from, to, type);

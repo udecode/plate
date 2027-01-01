@@ -86,7 +86,7 @@ export function neededEdits(
       : (windowed && repairRange(node, content, start, low, high + 1)) ||
         repairRange(node, content, start, 0, content.count);
     if (!fixes && !node) {
-      rangeError('The top content cannot be repaired');
+      rangeError('Unrepairable top content');
     }
     if (!fixes) {
       edits.push({ from: start - 1, to: start }, { from: end, to: end + 1 });

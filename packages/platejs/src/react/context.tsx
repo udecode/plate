@@ -60,7 +60,7 @@ export function Plate({ editor, children }: PlateProps) {
   return <ScopeContext value={scope}>{children}</ScopeContext>;
 }
 function missing(): never {
-  throw new Error('Render this inside <Plate> or <EditorRoot>');
+  throw new Error('Missing <Plate> or <EditorRoot>');
 }
 /** Returns the active editor and view scope from the nearest `<Plate>` or `<EditorRoot>`. */
 export const useScope = (): Scope => useContext(ScopeContext) ?? missing();

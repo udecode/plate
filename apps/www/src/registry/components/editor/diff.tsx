@@ -5154,7 +5154,7 @@ const touchesNamedRoot = ({ change, changes }: Comparison) =>
 const unwrapDocumentValue = (
   value: EditorOptions['initialValue']
 ): DocumentJSON | readonly NodeJSON[] => {
-  if (!value) return { children: [] };
+  if (!value || typeof value === 'string') return { children: [] };
   if ('children' in value) return value;
   return value;
 };
