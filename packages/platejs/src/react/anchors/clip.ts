@@ -1,7 +1,7 @@
 import { type RefObject, useCallback } from 'react';
 
-import { getEditableElement } from '../../../dom';
-import { useOptionalEditor } from '../../../react/context';
+import { getEditableElement } from '../../dom';
+import { useOptionalEditor } from '../context';
 import { cutViewportRects, readElementClipRect } from './geometry';
 import type { ViewportRect } from './types';
 

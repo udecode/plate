@@ -126,11 +126,7 @@ export const LANE_MAP = Object.freeze({
     include: Object.freeze([
       'packages/platejs/scripts/plate-react-*',
       'packages/platejs/src/react/**',
-      'packages/platejs/src/subpaths/anchors/**',
-      'packages/platejs/src/subpaths/editor/**',
-      'packages/platejs/src/subpaths/foreign-surface/**',
       'packages/platejs/src/features/preview/react/**',
-      'packages/platejs/src/subpaths/store/**',
       'packages/platejs/test/ax-w8-*',
       'packages/platejs/test/react-subpath-*',
       'packages/platejs/type-tests/external-text-*',

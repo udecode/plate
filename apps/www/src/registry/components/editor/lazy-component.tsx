@@ -16,17 +16,32 @@ export function lazyComponent<P extends object>(
     lazy?: typeof React.lazy;
   } = {}
 ) {
+  let resolved: React.ComponentType<P> | null = null;
   const create = () =>
     lazy(() =>
-      load().catch(() => {
-        current = create();
-        return { default: Failed };
-      })
+      load().then(
+        (mod) => {
+          resolved = mod.default;
+          return mod;
+        },
+        () => {
+          current = create();
+          return { default: Failed };
+        }
+      )
     );
   let current = create();
 
   return function LazyComponent(props: P) {
-    const [Component] = React.useState(() => current);
+    const [mount] = React.useState(() =>
+      resolved
+        ? { Component: resolved, immediate: true }
+        : { Component: current, immediate: false }
+    );
+    const { Component, immediate } = mount;
+    if (immediate) {
+      return <Component {...props} />;
+    }
     return (
       <React.Suspense fallback={<Fallback {...props} />}>
         <Component {...props} />

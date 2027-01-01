@@ -399,6 +399,7 @@ function snapshotOf<S, T>(
     } finally {
       active = outer;
     }
+    ({ state, plugins, readOnly } = editor);
     if (reads.seen) {
       coarse.forEach((d, i) => {
         if (reads.seen & (1 << i)) next.push(d);

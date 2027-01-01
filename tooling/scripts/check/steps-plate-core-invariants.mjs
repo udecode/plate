@@ -195,7 +195,6 @@ export const plateCoreInvariantSteps = [
       'packages/platejs/src/dom/geometry.ts',
       'packages/platejs/src/react/plate-view-shared.ts',
       'packages/platejs/src/react/',
-      'packages/platejs/src/subpaths/anchors/react/',
       'packages/platejs/src/features/dnd/react/',
       'packages/platejs/src/sync/react/index.ts',
       'packages/platejs/src/ai/react/useEditorAI.ts',

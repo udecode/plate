@@ -542,7 +542,8 @@ function SlashImageFallbackDialog({ mounted }: SlotProps) {
         host &&
         hasPlugin(editor, SlashPlugin) &&
         getPluginViewStore(editor, SlashPlugin).get('imageFallback')?.host ===
-          host
+          host &&
+        !host.isConnected
       ) {
         closeSlashImageFallback(editor);
       }

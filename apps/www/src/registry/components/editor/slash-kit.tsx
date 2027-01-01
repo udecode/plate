@@ -80,9 +80,12 @@ function DismissSlash() {
   return null;
 }
 
+let loadedSlash: typeof import('./slash') | null = null;
+
 const SlashOptions = lazyComponent(
   async () => {
     const mod = await import('./slash');
+    loadedSlash = mod;
     return { default: mod.SlashOptions };
   },
   {
@@ -96,10 +99,20 @@ const SlashOptions = lazyComponent(
     ),
   }
 );
-const SlashDialogs = lazyComponent(async () => {
+const LazySlashDialogs = lazyComponent(async () => {
   const mod = await import('./slash');
+  loadedSlash = mod;
   return { default: mod.SlashDialogs };
 });
+
+function SlashDialogs(
+  props: React.ComponentProps<typeof LazySlashDialogs>
+): React.ReactElement {
+  const [Dialogs] = React.useState(
+    () => loadedSlash?.SlashDialogs ?? LazySlashDialogs
+  );
+  return <Dialogs {...props} />;
+}
 
 export type PendingSlashCommand = {
   anchor: Anchor;

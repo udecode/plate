@@ -24,7 +24,10 @@ import { gzip } from 'node:zlib';
 
 import { parseModuleImports } from '../../apps/www/scripts/registry-imports.mts';
 import { countLines, MAX_FILE_LOC } from './check-source-sprawl.mjs';
-import { extractRegistryItemFiles } from './ui-changelog/registry-item-files.mjs';
+import {
+  extractRegistryItemDependencies,
+  extractRegistryItemFiles,
+} from './ui-changelog/registry-item-files.mjs';
 import { resolveEsbuildStrict } from './vnext-esbuild.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -362,17 +365,25 @@ function resolveRegistryTarget(contents, fromFile, specifier, base) {
     return null;
   }
 
-  const candidates = ['', '.ts', '.tsx', '/index.ts', '/index.tsx'].map(
-    (ext) => basePath + ext
-  );
+  const stem = basePath.replace(/\.(?:[cm]?js|jsx)$/, '');
+  const roots = stem === basePath ? [basePath] : [basePath, stem];
+  const exts = ['', '.ts', '.tsx', '/index.ts', '/index.tsx'];
   if (base && basePath.startsWith('components/editor/')) {
-    const leaf = basePath.slice('components/editor/'.length);
-    for (const ext of ['', '.ts', '.tsx', '/index.ts', '/index.tsx']) {
-      const variant = `bases/${base}/${leaf}${ext}`;
-      if (contents.has(variant)) return variant;
+    for (const rootPath of roots) {
+      const leaf = rootPath.slice('components/editor/'.length);
+      for (const ext of exts) {
+        const variant = `bases/${base}/${leaf}${ext}`;
+        if (contents.has(variant)) return variant;
+      }
     }
   }
-  return candidates.find((candidate) => contents.has(candidate)) ?? null;
+  for (const rootPath of roots) {
+    for (const ext of exts) {
+      const candidate = rootPath + ext;
+      if (contents.has(candidate)) return candidate;
+    }
+  }
+  return null;
 }
 
 function readRegistryImports() {
@@ -430,22 +441,48 @@ function findImportPath(imports, entry, targets) {
   return null;
 }
 
+const normalizeRegistryDep = (dep) =>
+  dep
+    .replace(/^@plate\//, '')
+    .replace(/^https?:\/\/[^/]+\/r\/(?:[^/]+\/)?/, '')
+    .replace(/\.json$/, '');
+
 function checkRegistrySplit() {
   const errors = [];
   const { contents, importsByBase } = readRegistryImports();
   const installed = { core: new Set(), vertical: new Set() };
+  const itemSide = { core: new Set(), vertical: new Set() };
+  const itemDeps = new Map();
   for (const name of readdirSync(resolve(REPO_ROOT, REGISTRY_DIR))) {
     if (!/^registry-[^.]+\.ts$/.test(name)) continue;
 
     const side = VERTICAL_REGISTRY_FILES.has(name) ? 'vertical' : 'core';
-    const items = extractRegistryItemFiles(
-      readFileSync(resolve(REPO_ROOT, REGISTRY_DIR, name), 'utf-8')
+    const source = readFileSync(
+      resolve(REPO_ROOT, REGISTRY_DIR, name),
+      'utf-8'
     );
+    const items = extractRegistryItemFiles(source);
     for (const { path } of [...items.values()].flat()) {
       installed[side].add(path);
     }
+    for (const [itemName, deps] of extractRegistryItemDependencies(source)) {
+      itemSide[side].add(itemName);
+      itemDeps.set(itemName, [
+        ...(itemDeps.get(itemName) ?? []),
+        ...deps.map(normalizeRegistryDep),
+      ]);
+    }
   }
   const verticalFiles = installed.vertical.difference(installed.core);
+  const verticalItems = itemSide.vertical.difference(itemSide.core);
+  for (const coreItem of itemSide.core) {
+    const path = findImportPath(itemDeps, coreItem, verticalItems);
+    if (path) {
+      errors.push(
+        `Core item ${coreItem} reaches Vertical item ${path.at(-1)} via registryDependencies (${path.join(' > ')})`
+      );
+    }
+  }
   const split = {
     core: { files: 0, lines: 0 },
     vertical: { files: 0, lines: 0 },
@@ -581,6 +618,11 @@ for (const dir of SHARED_REGISTRY_DIRS) {
         `${REGISTRY_DIR}/${rel} imports a UI vendor. Import the part from @/registry/components/editor/*, which has a file per base`
       );
     }
+    if (dir === 'lib' && /\bMutationObserver\b/.test(content)) {
+      failures.push(
+        `${REGISTRY_DIR}/${rel} must not use MutationObserver in a shared registry lib helper`
+      );
+    }
   }
 }
 
@@ -623,13 +665,13 @@ const bundleResults = await Promise.all([
       },
     ],
     maxGzipKiB: 214,
-    targetGzipKiB: 195,
+    targetGzipKiB: 160,
     name: 'editor-basic full',
   }),
   measureBundle({
     entry: basicEntry,
     maxGzipKiB: 214,
-    targetGzipKiB: 195,
+    targetGzipKiB: 160,
     name: 'editor-basic initial',
   }),
   measureBundle({
@@ -659,6 +701,7 @@ const bundleResults = await Promise.all([
       },
     ],
     maxGzipKiB: 538,
+    targetGzipKiB: 380,
     name: 'editor-markdown full',
   }),
   measureBundle({

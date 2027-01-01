@@ -1,6 +1,6 @@
 import type { RefObject } from 'react';
 
-import type { Editor, NodeKey, Span, TextQuoteAnchor } from '../../../core';
+import type { Editor, NodeKey, Span, TextQuoteAnchor } from '../../core';
 
 /** Immutable viewport-relative rectangle. */
 export interface ViewportRect {

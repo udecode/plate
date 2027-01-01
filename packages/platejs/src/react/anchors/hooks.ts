@@ -14,9 +14,9 @@ import {
   rangeOf,
   selectionOf,
   type Span,
-} from '../../../core';
-import { getEditableElement } from '../../../dom';
-import { ScopeContext } from '../../../react/context';
+} from '../../core';
+import { getEditableElement } from '../../dom';
+import { ScopeContext } from '../context';
 import {
   cutViewportRect,
   cutViewportRects,

@@ -10,17 +10,17 @@ import {
   span,
   type Span,
   type TextQuoteAnchor,
-} from '../../../core';
-import { recall } from '../../../core/recall';
-import { selectionRoot } from '../../../core/tree-selection';
+} from '../../core';
+import { recall } from '../../core/recall';
+import { selectionRoot } from '../../core/tree-selection';
 import {
   getEditableElement,
   type Mounted,
   mountedOf,
   mountsOf,
   resolveDOMNode,
-} from '../../../dom';
-import { caretBox } from '../../../dom/focus';
+} from '../../dom';
+import { caretBox } from '../../dom/focus';
 import type {
   AnchorGeometry,
   LineBox,

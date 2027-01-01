@@ -18,10 +18,10 @@ export const platejsSourceOwners = {
   'lib/splices': 'core',
   'markdown/grammar/entities.browser': 'dom',
   'react/index': 'react',
-  'subpaths/anchors/react/clip': 'react',
-  'subpaths/anchors/react/geometry': 'react',
-  'subpaths/anchors/react/hooks': 'react',
-  'subpaths/anchors/react/types': 'react',
+  'react/anchors/clip': 'react',
+  'react/anchors/geometry': 'react',
+  'react/anchors/hooks': 'react',
+  'react/anchors/types': 'react',
   'features/basic/react/placeholder': 'react',
   'features/basic/react/plugins': 'react',
   'features/code-block/react/codemirror/external-text-host':
@@ -45,7 +45,7 @@ export const platejsSourceOwners = {
   'react/roots/hooks': 'react',
   'react/roots/nested-roots': 'react',
   'react/stats/hooks': 'react',
-  'subpaths/store/react/hooks': 'react',
+  'react/store/hooks': 'react',
   'react/tabbable/index': 'react',
   'timeline/react/hooks': 'react',
 };

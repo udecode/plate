@@ -17,8 +17,8 @@ import {
   setNamedAnchor,
   subscribeNamedAnchors,
   unionViewportRects,
-} from '../src/subpaths/anchors/react/geometry';
-import type { ViewportRect } from '../src/subpaths/anchors/react/types';
+} from '../src/react/anchors/geometry';
+import type { ViewportRect } from '../src/react/anchors/types';
 import { createEditor, ParagraphPlugin } from '../src/subpaths/root';
 
 const createViewportRect = (

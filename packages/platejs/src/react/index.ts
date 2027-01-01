@@ -69,7 +69,6 @@ export {
 } from './navigation/feedback';
 export * from '../features/code-block/react/external-text';
 export * from '../features/dnd/react/node-selection';
-export * from '../subpaths/anchors/react/types';
 export {
   type EditableHistoryReplayEvent,
   type GlobalHistoryTarget,
@@ -92,17 +91,18 @@ export {
   type StoreEqOption,
   useSpeculativeLane,
   useSpeculativeLanes,
-} from '../subpaths/store/react/hooks';
+} from './store/hooks';
 export * from './stats/hooks';
-export * from '../subpaths/anchors/react/clip';
+export * from './anchors/types';
+export * from './anchors/clip';
 export {
   measureLineBoxAnchors,
   measureRangeAnchors,
   readContainerFrame,
   requestMeasure,
   resolveAnchorPoint,
-} from '../subpaths/anchors/react/geometry';
-export * from '../subpaths/anchors/react/hooks';
+} from './anchors/geometry';
+export * from './anchors/hooks';
 export * from '../timeline/react/hooks';
 export * from '../features/combobox/react';
 export * from '../features/format-painter/react';

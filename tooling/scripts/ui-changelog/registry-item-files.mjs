@@ -12,6 +12,7 @@ const getBabelParse = () => {
 };
 
 const registryItemFilesCache = new Map();
+const registryItemDepsCache = new Map();
 
 const getObjectProperty = (node, name) =>
   node.properties.find(
@@ -57,6 +58,45 @@ const extractRegistryItemFilesBabel = (content) => {
         });
 
         items.set(nameProperty.value.value, files);
+      }
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (SKIPPED_AST_KEYS.has(key)) continue;
+      if (Array.isArray(value)) value.forEach(visit);
+      else visit(value);
+    }
+  };
+
+  visit(ast.program);
+  return items;
+};
+
+const extractRegistryItemDepsBabel = (content) => {
+  const items = new Map();
+  const ast = getBabelParse()(content, {
+    plugins: ['typescript', 'jsx'],
+    sourceType: 'module',
+  });
+  const visit = (node) => {
+    if (!node || typeof node !== 'object') return;
+    if (node.type === 'ObjectExpression') {
+      const nameProperty = getObjectProperty(node, 'name');
+      const depsProperty = getObjectProperty(node, 'registryDependencies');
+
+      if (nameProperty?.value.type === 'StringLiteral') {
+        const deps =
+          depsProperty?.value.type === 'ArrayExpression'
+            ? depsProperty.value.elements.flatMap((element) =>
+                element?.type === 'StringLiteral' ? [element.value] : []
+              )
+            : [];
+        if (
+          depsProperty ||
+          getObjectProperty(node, 'files') ||
+          getObjectProperty(node, 'type')
+        ) {
+          items.set(nameProperty.value.value, deps);
+        }
       }
     }
     for (const [key, value] of Object.entries(node)) {
@@ -399,5 +439,14 @@ export const extractRegistryItemFiles = (content) => {
     extractRegistryItemFilesFast(content) ??
     extractRegistryItemFilesBabel(content);
   registryItemFilesCache.set(content, items);
+  return items;
+};
+
+export const extractRegistryItemDependencies = (content) => {
+  const cached = registryItemDepsCache.get(content);
+  if (cached) return cached;
+
+  const items = extractRegistryItemDepsBabel(content);
+  registryItemDepsCache.set(content, items);
   return items;
 };

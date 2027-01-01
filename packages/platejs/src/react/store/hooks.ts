@@ -5,8 +5,8 @@ import {
   type LaneSnapshot,
   speculativeLanes,
   subscribeSpeculativeLanes,
-} from '../../../core';
-import { ScopeContext } from '../../../react/context';
+} from '../../core';
+import { ScopeContext } from '../context';
 
 /** Equality comparator option accepted by React plugin store subscription hooks. */
 export type StoreEqOption<T> =

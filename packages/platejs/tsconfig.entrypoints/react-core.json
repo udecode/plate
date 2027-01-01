@@ -13,6 +13,10 @@
   },
   "exclude": [
     "../src/react/index.*",
+    "../src/react/anchors/clip.*",
+    "../src/react/anchors/geometry.*",
+    "../src/react/anchors/hooks.*",
+    "../src/react/anchors/types.*",
     "../src/react/navigation/feedback.*",
     "../src/react/nodes/hooks.*",
     "../src/react/resizable/index.*",
@@ -20,6 +24,7 @@
     "../src/react/roots/hooks.*",
     "../src/react/roots/nested-roots.*",
     "../src/react/stats/hooks.*",
+    "../src/react/store/hooks.*",
     "../src/react/tabbable/index.*",
     "../src/react/virtualized/**/*",
     "../src/**/*.spec.*",
