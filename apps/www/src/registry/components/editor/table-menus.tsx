@@ -487,7 +487,7 @@ export function TableFloatingToolbar({
           >
             <Toolbar
               ref={setScroller}
-              className="no-scrollbar flex w-auto max-w-full flex-row overflow-x-auto p-1"
+              className="no-scrollbar flex w-auto max-w-full touch-pan-x flex-row overflow-x-auto overscroll-x-contain p-1"
               contentEditable={false}
               onOverlayOpenChange={(next) => {
                 setIsMenuOpen(next);

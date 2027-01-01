@@ -26,7 +26,7 @@ import {
   XIcon,
 } from 'lucide-react';
 import type { Editor, NodeKey, Transaction } from 'platejs';
-import { focusEditor, type Mounted } from 'platejs/dom';
+import { focusEditor, mountedOf, type Mounted } from 'platejs/dom';
 import { useEditor, useEditorSelector } from 'platejs/react';
 import {
   tableDistributeColumns,
@@ -245,6 +245,17 @@ export function TableStyleItems({
   at?: NodeKey;
 }) {
   const editor = useEditor();
+  const mounted = React.useContext(TableViewContext) ?? mountedOf(editor);
+  const tableKey = at ?? tableSelection(editor)?.tableKey;
+  const tableScroll = tableKey
+    ? mounted?.view
+        .elementOf(tableKey)
+        ?.querySelector<HTMLElement>('[data-table-scroll="true"]')
+    : null;
+  const isOverflowingX =
+    !!tableScroll &&
+    tableScroll.getAttribute('data-table-scroll-x-fit') !== 'true' &&
+    tableScroll.scrollWidth > tableScroll.clientWidth + 2;
   const target = at ? { at } : {};
   const isOn = (style: object, fallback?: string) =>
     Object.entries(style).every(
@@ -279,18 +290,30 @@ export function TableStyleItems({
       <DropdownMenuSeparator />
       <DropdownMenuGroup>
         <DropdownMenuLabel>Display</DropdownMenuLabel>
-        {DISPLAYS.map(([name, on, off]) => (
-          <DropdownMenuCheckboxItem
-            key={name}
-            checked={isOn(on)}
-            disabled={!canStyleTable}
-            onCheckedChange={() =>
-              tableSetStyle(editor, { ...target, ...(isOn(on) ? off : on) })
-            }
-          >
-            {name}
-          </DropdownMenuCheckboxItem>
-        ))}
+        {DISPLAYS.map(([name, on, off]) => {
+          const checked = isOn(on);
+          const stickyUnavailable = name === 'Sticky header' && isOverflowingX;
+          return (
+            <DropdownMenuCheckboxItem
+              key={name}
+              checked={checked}
+              data-table-sticky-unavailable={stickyUnavailable || undefined}
+              disabled={!canStyleTable || (stickyUnavailable && !checked)}
+              onCheckedChange={() =>
+                tableSetStyle(editor, { ...target, ...(checked ? off : on) })
+              }
+            >
+              <span className="flex flex-col">
+                <span>{name}</span>
+                {stickyUnavailable && (
+                  <span className="text-xs leading-tight font-normal text-muted-foreground">
+                    Unavailable while table scrolls sideways
+                  </span>
+                )}
+              </span>
+            </DropdownMenuCheckboxItem>
+          );
+        })}
       </DropdownMenuGroup>
       <DropdownMenuSeparator />
       {choices('Width', LAYOUTS, 'default')}

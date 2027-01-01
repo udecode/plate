@@ -145,6 +145,7 @@ export function DropdownMenu({
               modal={root.modal ? 'pointer' : false}
               onOpenChange={(nextOpen, details) => {
                 if (
+                  !nextOpen &&
                   details.event &&
                   isToolbarSwipe(root.toolbar, details.event)
                 ) {

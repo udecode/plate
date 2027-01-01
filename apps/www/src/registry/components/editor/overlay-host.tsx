@@ -390,11 +390,19 @@ function dockBoxOf(
     }
     if (each === boundary) break;
     const box = each.getBoundingClientRect();
+    const isScrollable = each.scrollHeight > each.clientHeight + 1;
     const isArea =
-      each.scrollHeight > each.clientHeight + 1 ||
-      (each !== container && box.height >= 240 && box.bottom <= bottom);
-    if (!isArea || box.bottom <= 0 || box.bottom > bottom) continue;
-    ({ bottom } = box);
+      isScrollable ||
+      (each !== container && box.height >= 240 && box.bottom <= bottom + 2);
+    if (
+      !isArea ||
+      box.bottom <= 0 ||
+      (!isScrollable && box.bottom > bottom + 2) ||
+      box.top >= bottom
+    ) {
+      continue;
+    }
+    bottom = Math.min(bottom, box.bottom);
     area = each;
   }
 
@@ -801,12 +809,13 @@ export function OverlayHost({
             right: page.right - EDGE,
             top: page.top + EDGE,
           };
+      const dock =
+        collision === 'dock' ? dockBoxOf(context, boundary, page) : page;
       const next = placeBeside(
         box,
         { height, width },
         {
-          dock:
-            collision === 'dock' ? dockBoxOf(context, boundary, page) : page,
+          dock,
           isRtl: doc.defaultView?.getComputedStyle(host).direction === 'rtl',
           page,
           slide,
@@ -819,8 +828,12 @@ export function OverlayHost({
       if (keyboard && (inset > 0 || softKeyboardUp(doc))) {
         const padding =
           keyboard === 'reveal' ? VISUAL_VIEWPORT_PADDING_PX : EDGE;
+        const top =
+          collision === 'dock'
+            ? Math.max(screen.top + padding, dock.top + EDGE)
+            : screen.top + padding;
         const lowest = screen.bottom - inset - padding - height;
-        y = Math.max(screen.top + padding, Math.min(y, lowest));
+        y = Math.max(top, Math.min(y, lowest));
       }
 
       const free =

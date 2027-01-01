@@ -614,9 +614,11 @@ export function PageChromeStoryEditor({
 
 export function PageChromeStoryBand({
   area,
+  pageColor,
   props,
 }: {
   area: StoryArea;
+  pageColor?: string | null;
   props: PaginationRenderPageProps;
 }) {
   const editor = useEditor();
@@ -687,15 +689,19 @@ export function PageChromeStoryBand({
         'group/story relative flex h-full flex-col',
         editing
           ? area === 'header'
-            ? 'justify-end pt-2 pb-1.5'
-            : 'justify-start pt-1.5 pb-2'
+            ? 'justify-end border-b border-border/70 bg-background/95 pt-2 pb-3'
+            : 'justify-start border-t border-border/70 bg-background/95 pt-3 pb-2'
           : area === 'header'
             ? 'justify-end pt-2 pb-4'
             : 'justify-start pt-4 pb-2'
       )}
       data-slot={`page-chrome-${area}`}
       data-state={editing ? 'editing' : 'idle'}
-      style={{ paddingLeft: margins.left, paddingRight: margins.right }}
+      style={{
+        backgroundColor: editing && pageColor ? pageColor : undefined,
+        paddingLeft: margins.left,
+        paddingRight: margins.right,
+      }}
       onDoubleClick={(event) => {
         if (editing || readOnly) return;
         event.stopPropagation();
@@ -1183,10 +1189,18 @@ function PageChromeMainContent({
         matchRoot={matchRoot}
         page={page}
         renderFooter={(props) => (
-          <PageChromeStoryBand area="footer" props={props} />
+          <PageChromeStoryBand
+            area="footer"
+            pageColor={pageColor}
+            props={props}
+          />
         )}
         renderHeader={(props) => (
-          <PageChromeStoryBand area="header" props={props} />
+          <PageChromeStoryBand
+            area="header"
+            pageColor={pageColor}
+            props={props}
+          />
         )}
         renderPage={(props) => (
           <PageSurface

@@ -127,7 +127,7 @@ export function DropdownMenu({
         actionsRef={menuActionsRef}
         modal={root.modal}
         onOpenChange={(open, details) => {
-          if (isToolbarSwipe(root.toolbar, details.event)) {
+          if (!open && isToolbarSwipe(root.toolbar, details.event)) {
             details.cancel();
 
             return;

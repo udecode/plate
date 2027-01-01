@@ -265,7 +265,7 @@ export function useToolbarOverlayTrigger(
         ({ pointerType, type }: PointerEvent) =>
           timer.start(
             release,
-            type === 'pointerup' && pointerType === 'touch' ? 180 : 0
+            type === 'pointerup' && pointerType === 'touch' ? 450 : 0
           ),
         { capture: true }
       );

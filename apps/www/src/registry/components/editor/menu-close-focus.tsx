@@ -807,12 +807,12 @@ export function useMenuRoot(
 
     const vv = ownerView.visualViewport;
     ownerDoc.addEventListener('focusout', onFocusOut, true);
-    vv?.addEventListener('resize', checkDismiss);
+    vv?.addEventListener('resize', onFocusOut);
 
     return () => {
       ownerView.cancelAnimationFrame(pendingFrame);
       ownerDoc.removeEventListener('focusout', onFocusOut, true);
-      vv?.removeEventListener('resize', checkDismiss);
+      vv?.removeEventListener('resize', onFocusOut);
     };
   }, [closeWithoutFocus, editor, keepEditorFocus, open, toolbar]);
 
