@@ -786,6 +786,7 @@
     "slice-replace-node-selection-container",
     "slot-components-and-page-overlays",
     "sota-ai-zero-bridge-cutover",
+    "sota-decorations-block-lanes-and-highlights",
     "sota-perf-w0-kernel-scaling",
     "sota-perf-w2-streaming-html",
     "sota-perf-w3-bulk-table-serialize",
