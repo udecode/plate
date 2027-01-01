@@ -1,26 +1,21 @@
-import { canonicalJson, bytesToHex } from '../../../internal/engine-kit';
+import { sha256HexSync } from '../../../internal/edge-crypto';
+import { canonicalJson, isReserved } from '../../../internal/engine-kit';
 import {
+  isScalarColumn,
   isValidRelationalWorkspaceInput,
-  type RelationalColumnDef,
   type RelationalRow,
   type RelationalScalarColumnDef,
   type RelationalTableInput,
+  type RelationalTableSchema,
   type RelationalWorkspaceInput,
 } from '../records/relations';
 import {
   formatFormulaScalar,
-  formatScaledDecimal,
   isDecimalValue,
   parseDecimalToScaled,
-  type DecimalValue,
   type FormulaScalar,
 } from '../records/scalars';
-import {
-  BLOCKED_OBJECT_KEYS,
-  isValidTableIoColumnId,
-  makeOpaqueRowId,
-} from './columns';
-import { UTF8_ENCODER, nullProto, toArrayBuffer } from './encoding';
+import { isValidTableIoColumnId, makeOpaqueRowId } from './columns';
 import {
   parseBooleanString,
   parseFormattedNumberString,
@@ -31,7 +26,7 @@ import {
   resolveTableIoLimits,
   tableIoFailure,
   type TableIoColumnMapping,
-  type TableIoErrorCode,
+  type TableIoFailure,
   type TableIoLimits,
   type TableIoParsedTable,
 } from './tables';
@@ -66,8 +61,8 @@ export type TableMergePlanOptions = Readonly<{
 
 /** Structured payload carrying `after`, `before`, `columnId` for the edge-safe engine. */
 export type TableMergeCellChange = Readonly<{
-  after: DecimalValue | FormulaScalar | readonly string[];
-  before: DecimalValue | FormulaScalar | readonly string[] | undefined;
+  after: FormulaScalar;
+  before: FormulaScalar | undefined;
   columnId: string;
 }>;
 
@@ -129,11 +124,7 @@ export type ApplyTableMergeOptions = Readonly<{
 
 /** Discriminated union of 2 table merge apply result shapes in the edge-safe engine. */
 export type TableMergeApplyResult =
-  | Readonly<{
-      code: TableIoErrorCode;
-      message: string;
-      ok: false;
-    }>
+  | TableIoFailure
   | Readonly<{
       appliedLinks: Readonly<
         Record<string, Readonly<Record<string, readonly string[]>>>
@@ -144,252 +135,210 @@ export type TableMergeApplyResult =
 
 // Merge with CSV (Primary-Key Upsert + Dry-Run Diff + Digest + Apply)
 
-function coerceValueForColumn(
-  displayVal: string,
-  rawVal: DecimalValue | FormulaScalar | readonly string[] | undefined,
-  kind: RelationalScalarColumnDef['kind'],
+type ScalarKind = RelationalScalarColumnDef['kind'];
+const isBlank = (value: FormulaScalar | undefined) =>
+  value === null || value === undefined || value === '';
+
+/** The value that a column of this kind stores, or why it cannot. */
+function coerceCell(
+  display: string,
+  raw: FormulaScalar | undefined,
+  kind: ScalarKind,
   decimalComma: boolean
-):
-  | Readonly<{ ok: false; reason: string }>
-  | Readonly<{
-      ok: true;
-      value: DecimalValue | FormulaScalar | readonly string[];
-    }> {
-  const trimmed = displayVal.trim();
-  if (
-    trimmed === '' &&
-    (rawVal === undefined || rawVal === null || rawVal === '')
-  ) {
-    return { ok: true, value: null };
-  }
-
-  if (kind === 'number') {
-    if (isDecimalValue(rawVal)) return { ok: true, value: rawVal };
-    if (typeof rawVal === 'number' && Number.isFinite(rawVal)) {
-      const scaled = parseDecimalToScaled(String(rawVal));
-      if (scaled !== null) {
-        return {
-          ok: true,
-          value: { kind: 'decimal', value: formatScaledDecimal(scaled) },
-        };
-      }
+): Readonly<{ reason: string } | { value: FormulaScalar }> {
+  switch (kind) {
+    case 'boolean': {
+      const value =
+        typeof raw === 'boolean' ? raw : parseBooleanString(display);
+      return value === null ? { reason: 'Invalid boolean value.' } : { value };
     }
-    const parsed = parseFormattedNumberString(displayVal, decimalComma);
-    if (!parsed) {
-      return { ok: false, reason: 'Invalid numeric value.' };
+    case 'date': {
+      const value = parseStrictIsoDateString(display);
+      return value ? { value } : { reason: 'Invalid ISO date value.' };
     }
-    return {
-      ok: true,
-      value: { kind: 'decimal', value: parsed.value },
-    };
-  }
-
-  if (kind === 'boolean') {
-    if (typeof rawVal === 'boolean') return { ok: true, value: rawVal };
-    const b = parseBooleanString(displayVal);
-    if (b === null) {
-      return { ok: false, reason: 'Invalid boolean value.' };
+    case 'number': {
+      if (isDecimalValue(raw)) return { value: raw };
+      const number = parseFormattedNumberString(display, decimalComma);
+      return number
+        ? { value: { kind: 'decimal', value: number.value } }
+        : { reason: 'Invalid numeric value.' };
     }
-    return { ok: true, value: b };
-  }
-
-  if (kind === 'date') {
-    const iso = parseStrictIsoDateString(displayVal);
-    if (!iso) {
-      return { ok: false, reason: 'Invalid ISO date value.' };
+    case 'select': {
+      return { value: Array.isArray(raw) ? raw : display.trim() };
     }
-    return { ok: true, value: iso };
+    default: {
+      return { value: display };
+    }
   }
-
-  if (kind === 'select') {
-    if (Array.isArray(rawVal)) return { ok: true, value: rawVal };
-    return { ok: true, value: trimmed };
-  }
-
-  return { ok: true, value: displayVal };
 }
 
-function canonicalizeKeyValue(
-  value: DecimalValue | FormulaScalar | readonly string[] | undefined,
-  kind: RelationalScalarColumnDef['kind'],
-  matchMode: 'case-insensitive-trimmed' | 'exact'
+/** One text for all spellings of a key, or null for a cell that cannot be a key. */
+function keyOf(
+  value: FormulaScalar | undefined,
+  kind: ScalarKind,
+  matchMode: TableMergePlanOptions['primaryKeyMatch']
 ): string | null {
   if (value === null || value === undefined) return null;
-  if (kind === 'number') {
-    if (isDecimalValue(value)) {
-      const scaled = parseDecimalToScaled(value.value);
-      return scaled !== null ? `num:${scaled.toString()}` : null;
+  const text = formatFormulaScalar(value);
+  switch (kind) {
+    case 'boolean': {
+      const isText = typeof value === 'string' || typeof value === 'boolean';
+      const flag = isText ? parseBooleanString(text) : null;
+      return flag === null ? null : `bool:${flag}`;
     }
-    if (typeof value === 'number' && Number.isFinite(value)) {
-      const scaled = parseDecimalToScaled(String(value));
-      return scaled !== null ? `num:${scaled.toString()}` : null;
+    case 'date': {
+      const date = parseStrictIsoDateString(text);
+      return date && `date:${date}`;
     }
-    if (typeof value === 'string') {
-      const parsed = parseFormattedNumberString(value, false);
-      return parsed ? `num:${parsed.scaled.toString()}` : null;
+    case 'number': {
+      const scaled = isDecimalValue(value)
+        ? parseDecimalToScaled(value.value)
+        : typeof value === 'string'
+          ? parseFormattedNumberString(value)?.scaled
+          : null;
+      return typeof scaled === 'bigint' ? `num:${scaled}` : null;
     }
-    return null;
+    default: {
+      if (!text.trim()) return null;
+      return `str:${matchMode === 'exact' ? text : text.trim().toLowerCase()}`;
+    }
   }
-  if (kind === 'date') {
-    const str = typeof value === 'string' ? value : formatFormulaScalar(value);
-    const iso = parseStrictIsoDateString(str);
-    return iso ? `date:${iso}` : null;
-  }
-  if (kind === 'boolean') {
-    if (typeof value === 'boolean') return `bool:${String(value)}`;
-    if (typeof value === 'string') {
-      const b = parseBooleanString(value);
-      return b !== null ? `bool:${String(b)}` : null;
-    }
-    return null;
-  }
-  const str = formatFormulaScalar(value);
-  const normalized =
-    matchMode === 'case-insensitive-trimmed' ? str.trim().toLowerCase() : str;
-  if (normalized.trim() === '') return null;
-  return `str:${normalized}`;
 }
 
-function cellValuesEqual(
-  a: DecimalValue | FormulaScalar | readonly string[] | undefined,
-  b: DecimalValue | FormulaScalar | readonly string[] | undefined
+function isSameCell(
+  a: FormulaScalar | undefined,
+  b: FormulaScalar | undefined
 ): boolean {
-  if (
-    (a === null || a === undefined || a === '') &&
-    (b === null || b === undefined || b === '')
-  ) {
-    return true;
-  }
+  if (isBlank(a) && isBlank(b)) return true;
   if (isDecimalValue(a) && isDecimalValue(b)) {
-    const sa = parseDecimalToScaled(a.value);
-    const sb = parseDecimalToScaled(b.value);
-    return sa !== null && sb !== null ? sa === sb : a.value === b.value;
+    const scaled = parseDecimalToScaled(a.value);
+    return scaled === null
+      ? a.value === b.value
+      : scaled === parseDecimalToScaled(b.value);
   }
   if (Array.isArray(a) && Array.isArray(b)) {
-    if (a.length !== b.length) return false;
-    return a.every((item, idx) => item === b[idx]);
+    return a.length === b.length && a.every((item, i) => item === b[i]);
   }
   return a === b;
 }
 
-async function sha256Hex(text: string): Promise<string> {
-  const bytes = UTF8_ENCODER.encode(text);
-  const digest = await crypto.subtle.digest('SHA-256', toArrayBuffer(bytes));
-  return bytesToHex(new Uint8Array(digest));
-}
-
 /** Computes deterministic table merge plan digest from `existingTable`, `plan` in the edge-safe engine. */
-export async function computeTableMergePlanDigest(
+export function computeTableMergePlanDigest(
   existingTable: RelationalTableInput,
   plan: TableMergeDiffPlan
 ): Promise<TableMergePlanDigests> {
-  const baseSha256 = await sha256Hex(canonicalJson(existingTable));
-  const planSha256 = await sha256Hex(
+  const { entries, mappings, mode, newColumns } = plan;
+  const baseSha256 = sha256HexSync(canonicalJson(existingTable));
+  const planSha256 = sha256HexSync(
     canonicalJson({
       baseSha256,
-      entries: plan.entries,
-      mappings: plan.mappings,
-      mode: plan.mode,
-      newColumns: plan.newColumns,
+      entries,
+      mappings,
+      mode,
+      newColumns,
       primaryKeyColumnId: plan.primaryKeyColumnId ?? null,
     })
   );
-  return { baseSha256, planSha256 };
+  return Promise.resolve({ baseSha256, planSha256 });
 }
 
 /** Runs apply table merge from `existingTable`, `plan`, `options` within the edge-safe engine. */
 export function applyTableMerge(
   existingTable: RelationalTableInput,
   plan: TableMergeDiffPlan,
-  options?: ApplyTableMergeOptions
+  options: ApplyTableMergeOptions = {}
 ): TableMergeApplyResult {
+  const { expectedBaseSha256, observedBaseSha256 } = options;
   if (
-    options?.expectedBaseSha256 &&
-    options.observedBaseSha256 &&
-    options.expectedBaseSha256 !== options.observedBaseSha256
+    expectedBaseSha256 &&
+    observedBaseSha256 &&
+    expectedBaseSha256 !== observedBaseSha256
   ) {
     return tableIoFailure(
       'tableio-stale-base',
       'Existing table changed since dry-run preview was generated.'
     );
   }
-  if (!options?.allowBlocked) {
-    if (plan.blockedReason) {
-      return tableIoFailure('tableio-merge-blocked', plan.blockedReason);
-    }
-    if (plan.summary.conflicts > 0 || plan.summary.errors > 0) {
-      return tableIoFailure(
-        'tableio-merge-blocked',
-        `Merge blocked by ${String(plan.summary.conflicts)} conflict(s) and ${String(plan.summary.errors)} error(s).`
-      );
-    }
+  const { conflicts, errors } = plan.summary;
+  const blockedReason =
+    plan.blockedReason ??
+    (conflicts || errors
+      ? `Merge blocked by ${conflicts} conflict(s) and ${errors} error(s).`
+      : undefined);
+  if (blockedReason && !options.allowBlocked) {
+    return tableIoFailure('tableio-merge-blocked', blockedReason);
   }
 
-  const nextColumns: RelationalColumnDef[] = [
-    ...existingTable.schema.columns,
-    ...plan.newColumns,
-  ];
-
-  const deleteIds = new Set<string>();
-  const updateMap = new Map<string, TableMergeRowDiff>();
-  const createEntries: TableMergeRowDiff[] = [];
-
-  for (const e of plan.entries) {
-    if (e.action === 'delete') deleteIds.add(e.targetRowId);
-    else if (e.action === 'update') updateMap.set(e.targetRowId, e);
-    else if (e.action === 'create') createEntries.push(e);
-  }
-
-  const nextRows: RelationalRow[] = [];
-  for (const row of existingTable.rows) {
-    if (deleteIds.has(row.id)) continue;
-    const upd = updateMap.get(row.id);
-    if (!upd) {
-      nextRows.push(row);
-      continue;
+  const change = (
+    { changes, targetRowId }: TableMergeRowDiff,
+    from: RelationalRow['cells'] = {}
+  ): RelationalRow => {
+    const cells = Object.create(null);
+    for (const [key, value] of Object.entries(from)) {
+      if (!isReserved(key)) cells[key] = value;
     }
-    const nextCells = nullProto<
-      DecimalValue | FormulaScalar | readonly string[]
-    >();
-    for (const [k, v] of Object.entries(row.cells)) {
-      if (!BLOCKED_OBJECT_KEYS.has(k)) {
-        nextCells[k] = v;
-      }
-    }
-    for (const ch of upd.changes) {
-      nextCells[ch.columnId] = ch.after;
-    }
-    nextRows.push({
-      cells: nextCells as RelationalRow['cells'],
-      id: row.id,
-    });
-  }
-
-  for (const cr of createEntries) {
-    const cells = nullProto<DecimalValue | FormulaScalar | readonly string[]>();
-    for (const ch of cr.changes) {
-      cells[ch.columnId] = ch.after;
-    }
-    nextRows.push({
-      cells: cells as RelationalRow['cells'],
-      id: cr.targetRowId,
-    });
-  }
-
-  const nextTable: RelationalTableInput = {
-    rows: nextRows,
-    schema: {
-      ...existingTable.schema,
-      columns: nextColumns,
+    for (const { after, columnId } of changes) cells[columnId] = after;
+    return { cells, id: targetRowId };
+  };
+  const byRow = new Map(
+    plan.entries.map((entry) => [`${entry.action}:${entry.targetRowId}`, entry])
+  );
+  const kept = existingTable.rows.flatMap((row) => {
+    if (byRow.has(`delete:${row.id}`)) return [];
+    const update = byRow.get(`update:${row.id}`);
+    return update ? change(update, row.cells) : row;
+  });
+  const created = plan.entries.filter(({ action }) => action === 'create');
+  const { schema } = existingTable;
+  return {
+    appliedLinks: Object.create(null),
+    ok: true,
+    table: {
+      rows: [...kept, ...created.map((entry) => change(entry))],
+      schema: { ...schema, columns: [...schema.columns, ...plan.newColumns] },
     },
   };
-
-  return {
-    appliedLinks: nullProto<Readonly<Record<string, readonly string[]>>>(),
-    ok: true,
-    table: nextTable,
-  };
 }
+
+/** Which columns the merge writes and which it adds. `blockedReason` is the first thing that is wrong with the mappings. */
+function resolveMappings(
+  { columns }: RelationalTableSchema,
+  mappings: readonly TableIoColumnMapping[],
+  createMissingColumns: boolean
+) {
+  const active: TableIoColumnMapping[] = [];
+  const newColumns: RelationalScalarColumnDef[] = [];
+  const seen = new Set<string>();
+  let blockedReason: string | undefined;
+  for (const mapping of mappings) {
+    const { skip, sourceHeader, targetColumnId, targetKind } = mapping;
+    if (skip) continue;
+    const key = targetColumnId.toLowerCase();
+    const column = columns.find(({ id }) => id === targetColumnId);
+    const problem = !isValidTableIoColumnId(targetColumnId)
+      ? 'Invalid target column ID'
+      : seen.has(key)
+        ? 'Duplicate target column mapping'
+        : column && !isScalarColumn(column)
+          ? 'Cannot map import column into computed/relation column'
+          : !column && !createMissingColumns
+            ? 'Schema creation disabled; unknown target column'
+            : undefined;
+    if (isValidTableIoColumnId(targetColumnId)) seen.add(key);
+    if (problem) {
+      blockedReason ??= `${problem}: ${targetColumnId}`;
+    } else if (column && isScalarColumn(column)) {
+      active.push({ ...mapping, targetKind: column.kind });
+    } else {
+      const name = mapping.targetLabel?.trim() || sourceHeader;
+      newColumns.push({ id: targetColumnId, kind: targetKind, name });
+      active.push(mapping);
+    }
+  }
+  return { active, blockedReason, newColumns };
+}
+
+const UNCHANGED = 'No mapped cell values changed.';
 
 /** Runs plan table merge from `existingTable`, `sourceTable`, `options` within the edge-safe engine. */
 export function planTableMerge(
@@ -398,423 +347,224 @@ export function planTableMerge(
   options: TableMergePlanOptions
 ): TableMergeDiffPlan {
   const limits = resolveTableIoLimits(options.limits);
-  const { mode } = options;
-  const emptyCellPolicy = options.emptyCellPolicy ?? 'skip';
-  const dupPolicy = options.duplicateSourceKeyPolicy ?? 'conflict';
-  const matchMode = options.primaryKeyMatch ?? 'case-insensitive-trimmed';
-  const createMissingColumns = options.createMissingColumns ?? true;
-  const coercionMode = options.coercionMode ?? 'coerce';
-  const decimalComma = sourceTable.delimiter === ';';
-  const warnings: string[] = [...sourceTable.warnings];
-
-  const mappings =
+  const { mode, primaryKeyColumnId: keyColumnId } = options;
+  const { schema } = existingTable;
+  const duplicates = options.duplicateSourceKeyPolicy ?? 'conflict';
+  const warnings = [...sourceTable.warnings];
+  const { active, newColumns, ...resolved } = resolveMappings(
+    schema,
     options.columnMappings ??
-    suggestColumnMappings(sourceTable.inferredColumns, existingTable.schema);
-
-  const existingColMap = new Map<string, RelationalColumnDef>();
-  for (const col of existingTable.schema.columns) {
-    existingColMap.set(col.id, col);
-  }
-
-  const activeMappings: TableIoColumnMapping[] = [];
-  const newColumns: RelationalScalarColumnDef[] = [];
-  const seenTargets = new Set<string>();
-  let blockedReason: string | undefined;
-
-  for (const m of mappings) {
-    if (m.skip) continue;
-    if (!isValidTableIoColumnId(m.targetColumnId)) {
-      blockedReason ??= `Invalid target column ID: ${m.targetColumnId}`;
-      continue;
-    }
-    if (seenTargets.has(m.targetColumnId.toLowerCase())) {
-      blockedReason ??= `Duplicate target column mapping: ${m.targetColumnId}`;
-      continue;
-    }
-    seenTargets.add(m.targetColumnId.toLowerCase());
-
-    const existingCol = existingColMap.get(m.targetColumnId);
-    if (existingCol) {
-      if (
-        existingCol.kind === 'formula' ||
-        existingCol.kind === 'lookup' ||
-        existingCol.kind === 'rollup' ||
-        existingCol.kind === 'relation'
-      ) {
-        blockedReason ??= `Cannot map import column into computed/relation column: ${existingCol.id}`;
-        continue;
-      }
-      activeMappings.push({ ...m, targetKind: existingCol.kind });
-    } else {
-      if (!createMissingColumns) {
-        blockedReason ??= `Schema creation disabled; unknown target column: ${m.targetColumnId}`;
-        continue;
-      }
-      newColumns.push({
-        id: m.targetColumnId,
-        kind: m.targetKind,
-        name: m.targetLabel?.trim() || m.sourceHeader,
-      });
-      activeMappings.push(m);
-    }
-  }
-
-  const pkColId = options.primaryKeyColumnId;
-  const pkMapping = pkColId
-    ? activeMappings.find((m) => m.targetColumnId === pkColId)
-    : undefined;
-  const pkExistingCol = pkColId ? existingColMap.get(pkColId) : undefined;
-  const pkKind: RelationalScalarColumnDef['kind'] =
-    pkMapping?.targetKind ??
-    (pkExistingCol &&
-    (pkExistingCol.kind === 'boolean' ||
-      pkExistingCol.kind === 'date' ||
-      pkExistingCol.kind === 'number' ||
-      pkExistingCol.kind === 'select' ||
-      pkExistingCol.kind === 'text')
-      ? pkExistingCol.kind
-      : 'text');
-
-  if (mode === 'upsert' && (!pkColId || !pkMapping)) {
+      suggestColumnMappings(sourceTable.inferredColumns, schema),
+    options.createMissingColumns ?? true
+  );
+  let { blockedReason } = resolved;
+  const keyMapping = active.find((m) => m.targetColumnId === keyColumnId);
+  if (mode === 'upsert' && !keyMapping) {
     blockedReason ??= 'Upsert mode requires a mapped primaryKeyColumnId.';
   }
+  const keyColumn = schema.columns.find(({ id }) => id === keyColumnId);
+  const keyKind =
+    keyMapping?.targetKind ??
+    (keyColumn && isScalarColumn(keyColumn) ? keyColumn.kind : 'text');
+  const keyCellOf = (cells: RelationalRow['cells']) =>
+    keyColumnId && Object.hasOwn(cells, keyColumnId)
+      ? cells[keyColumnId]
+      : undefined;
 
-  // Index existing rows by canonical primary key, detecting duplicate existing keys.
-  const existingByKey = new Map<string, RelationalRow[]>();
-  if (pkColId) {
-    for (const row of existingTable.rows) {
-      const val = Object.hasOwn(row.cells, pkColId)
-        ? row.cells[pkColId]
-        : undefined;
-      const canon = canonicalizeKeyValue(val, pkKind, matchMode);
-      if (canon === null) continue;
-      const bucket = existingByKey.get(canon);
-      if (bucket) bucket.push(row);
-      else existingByKey.set(canon, [row]);
-    }
+  const usedRowIds = new Set<string>();
+  const rowsByKey = new Map<string, RelationalRow[]>();
+  for (const row of existingTable.rows) {
+    usedRowIds.add(row.id);
+    const key = keyOf(keyCellOf(row.cells), keyKind, options.primaryKeyMatch);
+    if (key === null) continue;
+    const rows = rowsByKey.get(key);
+    if (rows) rows.push(row);
+    else rowsByKey.set(key, [row]);
   }
-
-  const usedRowIds = new Set<string>(existingTable.rows.map((r) => r.id));
-  const seenSourceKeys = new Map<string, number>();
-  const matchedExistingIds = new Set<string>();
-  const entries: TableMergeRowDiff[] = [];
-
-  const allocateNewRowId = (rowIndex: number): string => {
-    if (options.generateRowId) {
-      for (let attempt = 0; attempt < 32; attempt += 1) {
-        const candidate = options.generateRowId(rowIndex);
-        if (candidate && !usedRowIds.has(candidate)) {
-          usedRowIds.add(candidate);
-          return candidate;
-        }
-      }
+  const newRowId = (index: number): string => {
+    for (let attempt = 0; options.generateRowId && attempt < 32; attempt += 1) {
+      const id = options.generateRowId(index);
+      if (!id || usedRowIds.has(id)) continue;
+      usedRowIds.add(id);
+      return id;
     }
-    return makeOpaqueRowId(
-      options.idPrefix ?? existingTable.schema.id,
-      rowIndex,
-      usedRowIds
-    );
+    return makeOpaqueRowId(options.idPrefix ?? schema.id, index, usedRowIds);
   };
 
-  for (let i = 0; i < sourceTable.rows.length; i++) {
-    const srcRow = sourceTable.rows[i];
-    const rawRow = sourceTable.rawCells?.[i];
-    const missingSet = sourceTable.rowMissingHeaders?.[i];
-
-    const coercedCells = nullProto<
-      DecimalValue | FormulaScalar | readonly string[]
-    >();
-    const presentTargets = new Set<string>();
-    const rowErrors: string[] = [];
-
-    for (const m of activeMappings) {
-      const isMissing = missingSet?.has(m.sourceHeader) === true;
-      const disp = Object.hasOwn(srcRow, m.sourceHeader)
-        ? srcRow[m.sourceHeader]
-        : '';
-      const rawVal =
-        rawRow && Object.hasOwn(rawRow, m.sourceHeader)
-          ? rawRow[m.sourceHeader]
-          : undefined;
-
-      if (isMissing) continue;
-
-      const isBlank =
-        disp.trim() === '' &&
-        (rawVal === undefined || rawVal === null || rawVal === '');
-      if (isBlank) {
-        if (emptyCellPolicy === 'clear') {
-          coercedCells[m.targetColumnId] = null;
-          presentTargets.add(m.targetColumnId);
+  const readRow = (index: number) => {
+    const cells = new Map<string, FormulaScalar>();
+    const problems: string[] = [];
+    const row = sourceTable.rows[index];
+    const raws = sourceTable.rawCells?.[index] ?? {};
+    for (const { sourceHeader, targetColumnId, targetKind } of active) {
+      if (sourceTable.rowMissingHeaders?.[index]?.has(sourceHeader)) continue;
+      const own = (from: object) => Object.hasOwn(from, sourceHeader);
+      const display = own(row) ? row[sourceHeader] : '';
+      const raw = own(raws) ? raws[sourceHeader] : undefined;
+      if (!display.trim() && isBlank(raw)) {
+        if (options.emptyCellPolicy === 'clear') {
+          cells.set(targetColumnId, null);
         }
         continue;
       }
-
-      const coerced = coerceValueForColumn(
-        disp,
-        rawVal,
-        m.targetKind,
-        decimalComma
-      );
-      if (!coerced.ok) {
-        if (coercionMode !== 'strict') {
-          warnings.push(
-            `Row ${String(i + 1)} column "${m.targetColumnId}": ${coerced.reason}`
-          );
-        }
-        rowErrors.push(`${m.targetColumnId}: ${coerced.reason}`);
-      } else {
-        coercedCells[m.targetColumnId] = coerced.value;
-        presentTargets.add(m.targetColumnId);
+      const isSemicolon = sourceTable.delimiter === ';';
+      const cell = coerceCell(display, raw, targetKind, isSemicolon);
+      if ('value' in cell) {
+        cells.set(targetColumnId, cell.value);
+        continue;
+      }
+      problems.push(`${targetColumnId}: ${cell.reason}`);
+      if (options.coercionMode !== 'strict') {
+        warnings.push(
+          `Row ${index + 1} column "${targetColumnId}": ${cell.reason}`
+        );
       }
     }
+    return { cells, problems };
+  };
 
-    if (rowErrors.length > 0) {
-      entries.push({
-        action: 'error',
-        changes: [],
-        reason: rowErrors.join('; '),
-        sourceRowIndex: i,
-        targetRowId: allocateNewRowId(i),
-      });
-      continue;
+  const entries: TableMergeRowDiff[] = [];
+  const firstByKey = new Map<string, number>();
+  const matchedIds = new Set<string>();
+  const planRow = (
+    index: number
+  ): Omit<TableMergeRowDiff, 'sourceRowIndex'> => {
+    const { cells, problems } = readRow(index);
+    if (problems.length) {
+      const reason = problems.join('; ');
+      const targetRowId = newRowId(index);
+      return { action: 'error', changes: [], reason, targetRowId };
     }
-
-    if (mode === 'append' || (mode === 'replace' && !pkMapping)) {
-      const newId = allocateNewRowId(i);
-      const changes: TableMergeCellChange[] = [...presentTargets].map(
-        (colId) => ({
-          after: coercedCells[colId],
-          before: undefined,
-          columnId: colId,
-        })
-      );
-      entries.push({
-        action: 'create',
-        changes,
-        sourceRowIndex: i,
-        targetRowId: newId,
-      });
-      continue;
+    const changesTo = (row?: RelationalRow): TableMergeCellChange[] =>
+      Array.from(cells, ([columnId, after]) => ({
+        after,
+        before:
+          row && Object.hasOwn(row.cells, columnId)
+            ? row.cells[columnId]
+            : undefined,
+        columnId,
+      }));
+    const create = () => ({
+      action: 'create' as const,
+      changes: changesTo(),
+      targetRowId: newRowId(index),
+    });
+    if (mode === 'append' || (mode === 'replace' && !keyMapping)) {
+      return create();
     }
-
-    // Primary-key matching for 'upsert' (and keyed 'replace').
-    const pkVal = pkColId ? coercedCells[pkColId] : undefined;
-    const canonKey = canonicalizeKeyValue(pkVal, pkKind, matchMode);
-    const pkDisplay =
-      pkVal === null || pkVal === undefined ? '' : formatFormulaScalar(pkVal);
-
-    if (canonKey === null) {
-      entries.push({
-        action: 'conflict',
-        changes: [],
+    const keyCell = cells.get(keyColumnId ?? '') ?? null;
+    const primaryKeyValue = formatFormulaScalar(keyCell);
+    const refuseRow = (
+      action: 'conflict' | 'skip',
+      reason: string,
+      targetRowId = ''
+    ) => ({ action, changes: [], primaryKeyValue, reason, targetRowId });
+    const key = keyOf(keyCell, keyKind, options.primaryKeyMatch);
+    if (key === null) {
+      return {
+        ...refuseRow('conflict', 'Missing or empty primary key value.'),
         primaryKeyValue: '',
-        reason: 'Missing or empty primary key value.',
-        sourceRowIndex: i,
-        targetRowId: '',
-      });
-      continue;
+      };
     }
-
-    const prevSourceIdx = seenSourceKeys.get(canonKey);
-    if (prevSourceIdx !== undefined) {
-      if (dupPolicy === 'conflict') {
-        entries.push({
-          action: 'conflict',
-          changes: [],
-          primaryKeyValue: pkDisplay,
-          reason: `Duplicate primary key in source (first seen at row ${String(prevSourceIdx + 1)}).`,
-          sourceRowIndex: i,
-          targetRowId: '',
-        });
-        continue;
+    const first = firstByKey.get(key);
+    if (first !== undefined) {
+      if (duplicates === 'conflict') {
+        return refuseRow(
+          'conflict',
+          `Duplicate primary key in source (first seen at row ${first + 1}).`
+        );
       }
-      if (dupPolicy === 'first-wins') {
-        entries.push({
-          action: 'skip',
-          changes: [],
-          primaryKeyValue: pkDisplay,
-          reason: 'Duplicate source key skipped (first-wins).',
-          sourceRowIndex: i,
-          targetRowId: '',
-        });
-        continue;
+      if (duplicates === 'first-wins') {
+        return refuseRow('skip', 'Duplicate source key skipped (first-wins).');
       }
-      // last-wins: mark previous entry as skip
-      const prevEntryIdx = entries.findIndex(
-        (e) => e.sourceRowIndex === prevSourceIdx
-      );
-      if (prevEntryIdx !== -1) {
-        const prev = entries[prevEntryIdx];
-        entries[prevEntryIdx] = {
-          ...prev,
-          action: 'skip',
-          changes: [],
-          reason: 'Superseded by later source row (last-wins).',
-        };
-      }
-    }
-    seenSourceKeys.set(canonKey, i);
-
-    const existingMatches = existingByKey.get(canonKey) ?? [];
-    if (existingMatches.length > 1) {
-      entries.push({
-        action: 'conflict',
+      entries[first] = {
+        ...entries[first],
+        action: 'skip',
         changes: [],
-        primaryKeyValue: pkDisplay,
-        reason: `Ambiguous primary key matches ${String(existingMatches.length)} existing rows.`,
-        sourceRowIndex: i,
-        targetRowId: existingMatches[0].id,
-      });
-      continue;
+        reason: 'Superseded by later source row (last-wins).',
+      };
     }
-
-    if (existingMatches.length === 1) {
-      const targetRow = existingMatches[0];
-      matchedExistingIds.add(targetRow.id);
-      const changes: TableMergeCellChange[] = [];
-
-      for (const colId of presentTargets) {
-        const beforeVal = Object.hasOwn(targetRow.cells, colId)
-          ? targetRow.cells[colId]
-          : undefined;
-        const afterVal = coercedCells[colId];
-        if (!cellValuesEqual(beforeVal, afterVal)) {
-          changes.push({
-            after: afterVal,
-            before: beforeVal,
-            columnId: colId,
-          });
-        }
-      }
-
-      entries.push({
-        action: changes.length > 0 ? 'update' : 'skip',
-        changes,
-        primaryKeyValue: pkDisplay,
-        ...(changes.length === 0
-          ? { reason: 'No mapped cell values changed.' }
-          : {}),
-        sourceRowIndex: i,
-        targetRowId: targetRow.id,
-      });
-    } else {
-      const newId = allocateNewRowId(i);
-      const changes: TableMergeCellChange[] = [...presentTargets].map(
-        (colId) => ({
-          after: coercedCells[colId],
-          before: undefined,
-          columnId: colId,
-        })
+    firstByKey.set(key, index);
+    const [row, ...others] = rowsByKey.get(key) ?? [];
+    if (!row) return { ...create(), primaryKeyValue };
+    if (others.length) {
+      return refuseRow(
+        'conflict',
+        `Ambiguous primary key matches ${others.length + 1} existing rows.`,
+        row.id
       );
-      entries.push({
-        action: 'create',
-        changes,
-        primaryKeyValue: pkDisplay,
-        sourceRowIndex: i,
-        targetRowId: newId,
-      });
     }
+    matchedIds.add(row.id);
+    const changes = changesTo(row).filter(
+      ({ after, before }) => !isSameCell(before, after)
+    );
+    return changes.length
+      ? { action: 'update', changes, primaryKeyValue, targetRowId: row.id }
+      : refuseRow('skip', UNCHANGED, row.id);
+  };
+  for (let index = 0; index < sourceTable.rows.length; index += 1) {
+    entries.push({ ...planRow(index), sourceRowIndex: index });
+  }
+  for (const { cells, id } of mode === 'replace' ? existingTable.rows : []) {
+    if (matchedIds.has(id)) continue;
+    const keyCell = keyCellOf(cells);
+    const hasKey = keyCell !== null && keyCell !== undefined;
+    entries.push({
+      action: 'delete',
+      changes: [],
+      ...(hasKey && { primaryKeyValue: formatFormulaScalar(keyCell) }),
+      reason: 'Unmatched existing row removed by replace mode.',
+      sourceRowIndex: -1,
+      targetRowId: id,
+    });
   }
 
-  // Explicit delete entries for unmatched existing rows in 'replace' mode.
-  if (mode === 'replace') {
-    for (const row of existingTable.rows) {
-      if (!matchedExistingIds.has(row.id)) {
-        const pkVal =
-          pkColId && Object.hasOwn(row.cells, pkColId)
-            ? row.cells[pkColId]
-            : undefined;
-        const pkDisplay =
-          pkVal === null || pkVal === undefined
-            ? undefined
-            : isDecimalValue(pkVal)
-              ? pkVal.value
-              : Array.isArray(pkVal)
-                ? pkVal.join(', ')
-                : String(pkVal);
-        entries.push({
-          action: 'delete',
-          changes: [],
-          ...(pkDisplay !== undefined ? { primaryKeyValue: pkDisplay } : {}),
-          reason: 'Unmatched existing row removed by replace mode.',
-          sourceRowIndex: -1,
-          targetRowId: row.id,
-        });
-      }
-    }
+  const count = (action: TableMergeRowAction) =>
+    entries.filter((entry) => entry.action === action).length;
+  const summary: TableMergeDiffSummary = {
+    conflicts: count('conflict'),
+    creates: count('create'),
+    deletes: count('delete'),
+    errors: count('error'),
+    skips: count('skip'),
+    totalSourceRows: sourceTable.rows.length,
+    unchanged: entries.filter(({ reason }) => reason === UNCHANGED).length,
+    updates: count('update'),
+  };
+  const rowCount =
+    existingTable.rows.length + summary.creates - summary.deletes;
+  if (rowCount > limits.maxRows) {
+    blockedReason ??= `Post-merge row count (${rowCount}) exceeds maxRows (${limits.maxRows}).`;
   }
-
-  let conflicts = 0;
-  let creates = 0;
-  let deletes = 0;
-  let errors = 0;
-  let skips = 0;
-  let unchanged = 0;
-  let updates = 0;
-
-  for (const e of entries) {
-    if (e.action === 'conflict') conflicts += 1;
-    else if (e.action === 'create') creates += 1;
-    else if (e.action === 'delete') deletes += 1;
-    else if (e.action === 'error') errors += 1;
-    else if (e.action === 'update') updates += 1;
-    else if (e.action === 'skip') {
-      skips += 1;
-      if (e.reason === 'No mapped cell values changed.') unchanged += 1;
-    }
+  const columnCount = schema.columns.length + newColumns.length;
+  if (columnCount > limits.maxColumns) {
+    blockedReason ??= `Post-merge column count (${columnCount}) exceeds maxColumns (${limits.maxColumns}).`;
   }
-
-  const finalRowCount = existingTable.rows.length + creates - deletes;
-  if (finalRowCount > limits.maxRows) {
-    blockedReason ??= `Post-merge row count (${String(finalRowCount)}) exceeds maxRows (${String(limits.maxRows)}).`;
-  }
-  const finalColCount = existingTable.schema.columns.length + newColumns.length;
-  if (finalColCount > limits.maxColumns) {
-    blockedReason ??= `Post-merge column count (${String(finalColCount)}) exceeds maxColumns (${String(limits.maxColumns)}).`;
-  }
-
   const plan: TableMergeDiffPlan = {
-    ...(blockedReason ? { blockedReason } : {}),
     entries,
-    mappings: activeMappings,
+    mappings: active,
     mode,
     newColumns,
-    ...(pkColId ? { primaryKeyColumnId: pkColId } : {}),
-    summary: {
-      conflicts,
-      creates,
-      deletes,
-      errors,
-      skips,
-      totalSourceRows: sourceTable.rows.length,
-      unchanged,
-      updates,
-    },
+    ...(keyColumnId && { primaryKeyColumnId: keyColumnId }),
+    summary,
     warnings,
   };
-
-  // Validate post-merge workspace structure against records-engine laws.
-  if (!plan.blockedReason && conflicts === 0 && errors === 0) {
-    const previewApplied = applyTableMerge(existingTable, plan);
-    if (previewApplied.ok) {
-      const wsToCheck: RelationalWorkspaceInput = options.workspace
-        ? {
-            ...options.workspace,
-            tables: options.workspace.tables.map((t) =>
-              t.schema.id === existingTable.schema.id ? previewApplied.table : t
-            ),
-          }
-        : { tables: [previewApplied.table] };
-      if (!isValidRelationalWorkspaceInput(wsToCheck)) {
-        return {
-          ...plan,
-          blockedReason:
-            'Post-merge table violates relational workspace schema constraints.',
-        };
-      }
+  if (!blockedReason) {
+    // A table that the records engine would refuse must not leave the dry run.
+    const applied = applyTableMerge(existingTable, plan);
+    const workspace = options.workspace ?? { tables: [existingTable] };
+    const isValid =
+      !applied.ok ||
+      isValidRelationalWorkspaceInput({
+        ...workspace,
+        tables: workspace.tables.map((table) =>
+          table.schema.id === schema.id ? applied.table : table
+        ),
+      });
+    if (!isValid) {
+      blockedReason =
+        'Post-merge table violates relational workspace schema constraints.';
     }
   }
-
-  return plan;
+  return blockedReason ? { blockedReason, ...plan } : plan;
 }

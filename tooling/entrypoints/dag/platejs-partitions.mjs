@@ -2,6 +2,16 @@ import { singletonPartitions } from './builders.mjs';
 
 // Keep the headless codecs in the same composite project as their core types.
 export const platejsSourceOwners = {
+  // The engine has no types of a document, so that `database/records` can run it on the edge.
+  'database/data': 'database/engine',
+  'database/decimal': 'database/engine',
+  'database/exact': 'database/engine',
+  'database/functions': 'database/engine',
+  'database/predicate': 'database/engine',
+  'database/values': 'database/engine',
+  // Nothing of a database reads these two yet, and bases need the types of the records.
+  'database/bases': 'database/records',
+  'database/policy': 'database/records',
   'features/footnote/react/index': 'react',
   'features/non-printing/react/index': 'react',
   'features/toc/react/index': 'react',
@@ -63,6 +73,7 @@ export const platejsTaskPartitions = singletonPartitions([
   'comments/react',
   'core',
   'database',
+  'database/engine',
   'database/react',
   'database/records',
   'date',
@@ -80,6 +91,7 @@ export const platejsTaskPartitions = singletonPartitions([
   'edge-cron',
   'edge-crypto',
   'edge-csv',
+  'edge-xml',
   'edge-zip',
   'engine-kit',
   'exact-number',
@@ -89,6 +101,7 @@ export const platejsTaskPartitions = singletonPartitions([
   'field/react',
   'find',
   'footnote',
+  'frontmatter-cst',
   'history',
   'html',
   'html/engine',

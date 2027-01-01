@@ -140,7 +140,7 @@ export {
   type ChartProjection,
   type ChartSvgOptions,
 } from './records/chart';
-export { evaluateBasesQuery } from './records/query';
+export { evaluateBasesQuery } from '../bases';
 export {
   projectGalleryView,
   sanitizeGalleryUrl,
@@ -152,6 +152,7 @@ export {
   type LedgerRecordsProjection,
 } from './records/projection';
 export { type PivotCell } from './records/aggregation';
+export { escapeSvgText } from './records/svg';
 export {
   projectPivotView,
   type PivotProjection,
@@ -221,14 +222,14 @@ export {
   scanSafeXml,
   type SafeXmlHandlers,
   type SafeXmlScanResult,
-} from './tableio/xml';
+} from './tableio/archive';
 export {
   buildTableIoZipArchive,
   readSafeZipArchive,
   type SafeZipEntry,
   type SafeZipReadResult,
   type ZipArchiveEntryInput,
-} from './tableio/zip';
+} from './tableio/archive';
 export {
   exportEvaluatedXlsxWorkbook,
   exportStyledXlsxWorkbook,
@@ -377,7 +378,6 @@ export {
 export {
   MAX_MAP_HEIGHT,
   MAX_MAP_WIDTH,
-  escapeSvgText,
   parsePlaceValue,
   projectMapView,
   quantizePlaceValue,

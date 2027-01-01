@@ -20,8 +20,15 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/database/records/**/*"],
+  "include": [
+    "../src/database/records/**/*",
+    "../src/database/bases.*",
+    "../src/database/policy.*"
+  ],
   "references": [
+    {
+      "path": "./database-engine.json"
+    },
     {
       "path": "./edge-crypto.json"
     },
@@ -29,10 +36,16 @@
       "path": "./edge-csv.json"
     },
     {
+      "path": "./edge-xml.json"
+    },
+    {
       "path": "./edge-zip.json"
     },
     {
       "path": "./engine-kit.json"
+    },
+    {
+      "path": "./frontmatter-cst.json"
     },
     {
       "path": "./labs-calc.json"

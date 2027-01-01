@@ -1,4 +1,4 @@
-/** Discriminated union of 5 row scalar value shapes in the row automations, cron, and update-request engine. */
+/** One cell of a row, as JSON holds it. */
 export type RowScalarValue =
   | boolean
   | number
@@ -6,7 +6,10 @@ export type RowScalarValue =
   | string
   | null;
 
-/** Structured payload carrying `createdBy`, `id`, `lastEditedBy`, `lockApprovedAt`, `lockApprovedBy`, and more for the row automations, cron, and update-request engine. */
+/** Field names with the value that each one gets or has. */
+type RowValues = Readonly<Record<string, RowScalarValue>>;
+
+/** A row with its revision, its approval lock and the people who wrote to it. */
 export type RowAutomationRow = Readonly<{
   createdBy?: string;
   id: string;
@@ -17,10 +20,10 @@ export type RowAutomationRow = Readonly<{
   lockedReason?: string;
   pendingProposers?: readonly string[];
   revision: number;
-  values: Readonly<Record<string, RowScalarValue>>;
+  values: RowValues;
 }>;
 
-/** Allowed row condition operator values ('contains' | 'empty' | 'eq' | 'gt' | 'gte' (11 variants)) in the row automations, cron, and update-request engine. */
+/** How a condition compares a field. */
 export type RowConditionOperator =
   | 'contains'
   | 'empty'
@@ -34,30 +37,23 @@ export type RowConditionOperator =
   | 'notEmpty'
   | 'notIn';
 
-/** Structured payload carrying `field`, `op`, `value` for the row automations, cron, and update-request engine. */
+/** Compares one field with one value. */
 export type RowFieldCondition = Readonly<{
   field: string;
   op: RowConditionOperator;
   value?: RowScalarValue;
 }>;
 
-/** Discriminated union of 3 row condition shapes in the row automations, cron, and update-request engine. */
+/** A test on a row: one field, or groups of tests up to eight levels deep. */
 export type RowCondition =
   | Readonly<{ all: readonly RowCondition[] }>
   | Readonly<{ any: readonly RowCondition[] }>
   | RowFieldCondition;
 
-/** Discriminated union of 5 row action step shapes in the row automations, cron, and update-request engine. */
+/** One thing that a button or a rule does. Only a button can use `approveAndLock`. */
 export type RowActionStep =
-  | Readonly<{
-      kind: 'approveAndLock';
-      patch?: Readonly<Record<string, RowScalarValue>>;
-      reason?: string;
-    }>
-  | Readonly<{
-      kind: 'lockRow';
-      reason?: string;
-    }>
+  | Readonly<{ kind: 'approveAndLock'; patch?: RowValues; reason?: string }>
+  | Readonly<{ kind: 'lockRow'; reason?: string }>
   | Readonly<{
       allowDecision?: boolean;
       editableFields: readonly string[];
@@ -68,10 +64,7 @@ export type RowActionStep =
       ttlSec?: number;
       visibleFields?: readonly string[];
     }>
-  | Readonly<{
-      kind: 'setFields';
-      patch: Readonly<Record<string, RowScalarValue>>;
-    }>
+  | Readonly<{ kind: 'setFields'; patch: RowValues }>
   | Readonly<{
       eventType: string;
       includeFields?: readonly string[];
@@ -79,14 +72,14 @@ export type RowActionStep =
       url: string;
     }>;
 
-/** Allowed row button variant values ('default' | 'destructive' | 'outline' | 'secondary') in the row automations, cron, and update-request engine. */
+/** The look of a row button. */
 export type RowButtonVariant =
   | 'default'
   | 'destructive'
   | 'outline'
   | 'secondary';
 
-/** Structured payload carrying `actions`, `allowedRoles`, `confirmMessage`, `disableIf`, `id`, and more for the row automations, cron, and update-request engine. */
+/** A button on a row, with the actions it runs and who can press it. */
 export type RowButtonDefinition = Readonly<{
   actions: readonly RowActionStep[];
   allowedRoles?: readonly string[];
@@ -99,11 +92,11 @@ export type RowButtonDefinition = Readonly<{
   variant?: RowButtonVariant;
 }>;
 
-/** Discriminated union of 4 row automation trigger shapes in the row automations, cron, and update-request engine. */
+/** What starts a rule. */
 export type RowAutomationTrigger =
   | Readonly<{ buttonId: string; kind: 'button' }>
-  | Readonly<{ fields: readonly string[]; kind: 'fieldChange' }>
   | Readonly<{ cron: string; filter?: RowCondition; kind: 'schedule' }>
+  | Readonly<{ fields: readonly string[]; kind: 'fieldChange' }>
   | Readonly<{
       field: string;
       from?: readonly RowScalarValue[];
@@ -111,7 +104,7 @@ export type RowAutomationTrigger =
       to: readonly RowScalarValue[];
     }>;
 
-/** Structured payload carrying `actions`, `enabled`, `id`, `maxDepth`, `name`, and more for the row automations, cron, and update-request engine. */
+/** An event, a condition and the actions that follow when both hold. */
 export type RowAutomationRule = Readonly<{
   actions: readonly RowActionStep[];
   enabled: boolean;
@@ -122,7 +115,7 @@ export type RowAutomationRule = Readonly<{
   when?: RowCondition;
 }>;
 
-/** Structured payload carrying `actorId`, `isAgent`, `isSystem`, `roles` for the row automations, cron, and update-request engine. */
+/** Who acts on a row. An agent and the system can never approve on their own. */
 export type RowAutomationActor = Readonly<{
   actorId: string;
   isAgent?: boolean;
@@ -130,7 +123,7 @@ export type RowAutomationActor = Readonly<{
   roles?: readonly string[];
 }>;
 
-/** Allowed row update request status values ('approved' | 'declined' | 'expired' | 'pending' | 'revoked' | 'submitted') in the row automations, cron, and update-request engine. */
+/** Where an update request stands. Only a `pending` one can be answered. */
 export type RowUpdateRequestStatus =
   | 'approved'
   | 'declined'
@@ -139,10 +132,10 @@ export type RowUpdateRequestStatus =
   | 'revoked'
   | 'submitted';
 
-/** Allowed row update request decision values ('approve' | 'decline') in the row automations, cron, and update-request engine. */
+/** The answer to a request that asks for an approval. */
 export type RowUpdateRequestDecision = 'approve' | 'decline';
 
-/** Structured payload carrying `allowDecision`, `createdAt`, `decision`, `editableFields`, `expiresAt`, and more for the row automations, cron, and update-request engine. */
+/** Asks one person to fill in some fields of one row, and to approve it when `allowDecision` is set. */
 export type RowUpdateRequest = Readonly<{
   allowDecision: boolean;
   createdAt: string;
@@ -159,37 +152,32 @@ export type RowUpdateRequest = Readonly<{
   status: RowUpdateRequestStatus;
   submittedAt?: string;
   submittedBy?: string;
-  submittedPatch?: Readonly<Record<string, RowScalarValue>>;
+  submittedPatch?: RowValues;
   tableId: string;
   visibleFields: readonly string[];
 }>;
 
-/** Structured payload carrying `allowDecision`, `editableFields`, `editableValues`, `expiresAt`, `fieldDigest`, and more for the row automations, cron, and update-request engine. */
-export type ProjectedUpdateRequestView = Readonly<{
-  allowDecision: boolean;
-  editableFields: readonly string[];
-  editableValues: Readonly<Record<string, RowScalarValue>>;
-  expiresAt: string;
-  fieldDigest: string;
-  message?: string;
-  recipientEmail: string;
-  requestId: string;
-  rowId: string;
-  rowRevision: number;
-  status: RowUpdateRequestStatus;
-  tableId: string;
-  visibleFields: readonly string[];
-  visibleValues: Readonly<Record<string, RowScalarValue>>;
-}>;
+/** What the recipient of an update request may see. It has no requester and no other field of the row. */
+export type ProjectedUpdateRequestView = Readonly<
+  Omit<
+    RowUpdateRequest,
+    | 'createdAt'
+    | 'decision'
+    | 'requesterId'
+    | 'submittedAt'
+    | 'submittedBy'
+    | 'submittedPatch'
+  > & { editableValues: RowValues; visibleValues: RowValues }
+>;
 
-/** Structured payload carrying `correlationId`, `eventId`, `eventType`, `hopDepth`, `maxHopDepth`, and more for the row automations, cron, and update-request engine. */
+/** A webhook to send. `hopDepth` and `visitedRuleRows` come back with the answer, so a loop through another service stops. */
 export type PlannedWebhookDispatch = Readonly<{
   correlationId: string;
   eventId: string;
   eventType: string;
   hopDepth: number;
   maxHopDepth: number;
-  payload: Readonly<Record<string, RowScalarValue>>;
+  payload: RowValues;
   rowId: string;
   ruleId?: string;
   tableId: string;
@@ -197,14 +185,14 @@ export type PlannedWebhookDispatch = Readonly<{
   visitedRuleRows: readonly string[];
 }>;
 
-/** Allowed row automation run status values ('blocked' | 'executed' | 'loop-capped' | 'replayed') in the row automations, cron, and update-request engine. */
+/** How a run ended. */
 export type RowAutomationRunStatus =
   | 'blocked'
   | 'executed'
   | 'loop-capped'
   | 'replayed';
 
-/** Structured payload carrying `actorId`, `actorIsAgent`, `buttonId`, `changedFields`, `correlationId`, and more for the row automations, cron, and update-request engine. */
+/** The audit entry of one run, also when it was refused. */
 export type RowAutomationRunRecord = Readonly<{
   actorId: string;
   actorIsAgent?: boolean;
@@ -222,17 +210,11 @@ export type RowAutomationRunRecord = Readonly<{
   status: RowAutomationRunStatus;
   tableId: string;
   timestamp: string;
-  triggerKind:
-    | 'button'
-    | 'fieldChange'
-    | 'schedule'
-    | 'statusChange'
-    | 'unlock'
-    | 'updateRequest';
+  triggerKind: RowAutomationTrigger['kind'] | 'unlock' | 'updateRequest';
   webhookCount: number;
 }>;
 
-/** Allowed row automation error code values ('actor-required' | 'agent-approver-forbidden' | 'button-disabled' | 'button-not-found' | 'cron-invalid' (23 variants)) in the row automations, cron, and update-request engine. */
+/** Why an automation did not do what somebody asked. */
 export type RowAutomationErrorCode =
   | 'actor-required'
   | 'agent-approver-forbidden'
@@ -258,7 +240,7 @@ export type RowAutomationErrorCode =
   | 'update-request-field-forbidden'
   | 'update-request-revision-drift';
 
-/** Structured payload carrying `code`, `createdUpdateRequests`, `ok`, `pendingWebhooks`, `reason`, and more for the row automations, cron, and update-request engine. */
+/** The row after an automation, with what the caller still has to store and send. */
 export type RowAutomationExecutionResult = Readonly<{
   code?: RowAutomationErrorCode;
   createdUpdateRequests: readonly RowUpdateRequest[];
@@ -269,19 +251,11 @@ export type RowAutomationExecutionResult = Readonly<{
   runs: readonly RowAutomationRunRecord[];
 }>;
 
-/** Structured payload carrying `code`, `createdUpdateRequests`, `ok`, `pendingWebhooks`, `reason`, and more for the row automations, cron, and update-request engine. */
-export type RowUpdateRequestSubmissionResult = Readonly<{
-  code?: RowAutomationErrorCode;
-  createdUpdateRequests: readonly RowUpdateRequest[];
-  ok: boolean;
-  pendingWebhooks: readonly PlannedWebhookDispatch[];
-  reason?: string;
-  request: RowUpdateRequest;
-  row: RowAutomationRow;
-  runs: readonly RowAutomationRunRecord[];
-}>;
+/** The result of an answer, with the request as it stands after it. */
+export type RowUpdateRequestSubmissionResult = RowAutomationExecutionResult &
+  Readonly<{ request: RowUpdateRequest }>;
 
-/** Structured payload carrying `daysOfMonth`, `daysOfWeek`, `domWildcard`, `dowWildcard`, `expression`, and more for the row automations, cron, and update-request engine. */
+/** A cron expression as the values that each of its fields lets through. */
 export type ParsedCronExpression = Readonly<{
   daysOfMonth: ReadonlySet<number>;
   daysOfWeek: ReadonlySet<number>;
@@ -293,39 +267,37 @@ export type ParsedCronExpression = Readonly<{
   months: ReadonlySet<number>;
 }>;
 
-/** Structured payload carrying `actor`, `allowAgentApproval`, `button`, `completedIdempotencyKeys`, `correlationId`, and more for the row automations, cron, and update-request engine. */
-export type ExecuteRowButtonInput = Readonly<{
+/** Where a change comes from. A chain that started somewhere else passes its own values on. */
+type CascadeInput = Readonly<{
   actor: RowAutomationActor;
-  allowAgentApproval?: boolean;
-  button: RowButtonDefinition;
-  completedIdempotencyKeys?: ReadonlySet<string>;
-  correlationId?: string;
-  hopDepth?: number;
-  idempotencyKey?: string;
-  maxHops?: number;
-  nowMs: number;
-  row: RowAutomationRow;
-  rules?: readonly RowAutomationRule[];
-  tableId: string;
-  visitedRuleRows?: readonly string[];
-}>;
-
-/** Structured payload carrying `actor`, `afterRow`, `beforeRow`, `completedIdempotencyKeys`, `correlationId`, and more for the row automations, cron, and update-request engine. */
-export type EvaluateRowTriggersInput = Readonly<{
-  actor: RowAutomationActor;
-  afterRow: RowAutomationRow;
-  beforeRow: RowAutomationRow;
   completedIdempotencyKeys?: ReadonlySet<string>;
   correlationId?: string;
   hopDepth?: number;
   maxHops?: number;
   nowMs: number;
-  rules: readonly RowAutomationRule[];
   tableId: string;
   visitedRuleRows?: readonly string[];
 }>;
 
-/** Structured payload carrying `allowDecision`, `editableFields`, `message`, `nowMs`, `recipientEmail`, and more for the row automations, cron, and update-request engine. */
+/** A press of a button on a row. `rules` are the ones that the change can set off. */
+export type ExecuteRowButtonInput = CascadeInput &
+  Readonly<{
+    allowAgentApproval?: boolean;
+    button: RowButtonDefinition;
+    idempotencyKey?: string;
+    row: RowAutomationRow;
+    rules?: readonly RowAutomationRule[];
+  }>;
+
+/** A change to a row, and the rules that it can set off. */
+export type EvaluateRowTriggersInput = CascadeInput &
+  Readonly<{
+    afterRow: RowAutomationRow;
+    beforeRow: RowAutomationRow;
+    rules: readonly RowAutomationRule[];
+  }>;
+
+/** What somebody asks for, from whom, and for how long the link works. */
 export type CreateRowUpdateRequestInput = Readonly<{
   allowDecision?: boolean;
   editableFields: readonly string[];
@@ -340,23 +312,23 @@ export type CreateRowUpdateRequestInput = Readonly<{
   visibleFields?: readonly string[];
 }>;
 
-/** Structured payload carrying `actor`, `allowAgentApproval`, `completedIdempotencyKeys`, `decision`, `enforceDistinctApprover`, and more for the row automations, cron, and update-request engine. */
-export type SubmitRowUpdateRequestInput = Readonly<{
-  actor: RowAutomationActor;
-  allowAgentApproval?: boolean;
-  completedIdempotencyKeys?: ReadonlySet<string>;
-  decision?: RowUpdateRequestDecision;
-  enforceDistinctApprover?: boolean;
-  idempotencyKey?: string;
-  maxHops?: number;
-  nowMs: number;
-  patch: Readonly<Record<string, RowScalarValue>>;
-  request: RowUpdateRequest;
-  row: RowAutomationRow;
-  rules?: readonly RowAutomationRule[];
-}>;
+/** An answer to an update request, with the live row to check it against. */
+export type SubmitRowUpdateRequestInput = Pick<
+  CascadeInput,
+  'actor' | 'completedIdempotencyKeys' | 'maxHops' | 'nowMs'
+> &
+  Readonly<{
+    allowAgentApproval?: boolean;
+    decision?: RowUpdateRequestDecision;
+    enforceDistinctApprover?: boolean;
+    idempotencyKey?: string;
+    patch: RowValues;
+    request: RowUpdateRequest;
+    row: RowAutomationRow;
+    rules?: readonly RowAutomationRule[];
+  }>;
 
-/** Structured payload carrying `actor`, `allowAgentApproval`, `nowMs`, `reason`, `row`, and more for the row automations, cron, and update-request engine. */
+/** A second person who takes the approval lock off a row. */
 export type UnlockApprovedRowInput = Readonly<{
   actor: RowAutomationActor;
   allowAgentApproval?: boolean;
@@ -366,7 +338,7 @@ export type UnlockApprovedRowInput = Readonly<{
   tableId: string;
 }>;
 
-/** Structured payload carrying `afterMs`, `completedSlotRowKeys`, `maxHops`, `maxRowsPerTick`, `maxSlotsPerRule`, and more for the row automations, cron, and update-request engine. */
+/** One tick of the scheduler. It covers every minute after `afterMs`, up to `nowMs`. */
 export type EvaluateCronRulesInput = Readonly<{
   afterMs: number;
   completedSlotRowKeys?: ReadonlySet<string>;
@@ -379,40 +351,33 @@ export type EvaluateCronRulesInput = Readonly<{
   tableId: string;
 }>;
 
-/** Structured payload carrying `createdUpdateRequests`, `dueSlotsByRule`, `executedCount`, `pendingWebhooks`, `rows`, and more for the row automations, cron, and update-request engine. */
-export type CronEvaluationResult = Readonly<{
-  createdUpdateRequests: readonly RowUpdateRequest[];
-  dueSlotsByRule: Readonly<Record<string, readonly string[]>>;
-  executedCount: number;
-  pendingWebhooks: readonly PlannedWebhookDispatch[];
-  rows: readonly RowAutomationRow[];
-  runs: readonly RowAutomationRunRecord[];
-  skippedIdempotentCount: number;
-}>;
+/** All rows after one tick, with what the caller still has to store and send. */
+export type CronEvaluationResult = Pick<
+  RowAutomationExecutionResult,
+  'createdUpdateRequests' | 'pendingWebhooks' | 'runs'
+> &
+  Readonly<{
+    dueSlotsByRule: Readonly<Record<string, readonly string[]>>;
+    executedCount: number;
+    rows: readonly RowAutomationRow[];
+    skippedIdempotentCount: number;
+  }>;
 
-/** Default max cascade hops (4) used when callers omit an override in the row automations, cron, and update-request engine. */
+/** How many rounds of rules one change can set off when the caller gives no number. */
 export const DEFAULT_MAX_CASCADE_HOPS = 4;
-
-/** Upper safety cap on cascade hops (10) in the row automations, cron, and update-request engine. */
+/** The most rounds that a caller can ask for. */
 export const HARD_MAX_CASCADE_HOPS = 10;
-
-/** Upper safety cap on actions per rule (25) in the row automations, cron, and update-request engine. */
+/** The most actions in one rule or button. More of them refuse the run. */
 export const MAX_ACTIONS_PER_RULE = 25;
-
-/** Upper safety cap on rules per table (50) in the row automations, cron, and update-request engine. */
+/** The most rules that a table runs. The ones after it do nothing. */
 export const MAX_RULES_PER_TABLE = 50;
-
-/** Upper safety cap on condition depth (8) in the row automations, cron, and update-request engine. */
+/** How deep groups of conditions can go. A deeper one never holds. */
 export const MAX_CONDITION_DEPTH = 8;
-
-/** Upper safety cap on cron list items (64) in the row automations, cron, and update-request engine. */
+/** The most parts in one list of a cron field. */
 export const MAX_CRON_LIST_ITEMS = 64;
-
-/** Upper safety cap on cron lookback minutes (7 * 24 * 60) in the row automations, cron, and update-request engine. */
+/** How far back a late tick looks for minutes that it missed: seven days. */
 export const MAX_CRON_LOOKBACK_MINUTES = 7 * 24 * 60;
-
-/** Default update request ttl sec (7 * 24 * 60 * 60) used when callers omit an override in the row automations, cron, and update-request engine. */
+/** How long an update request stays open when the caller gives no time: seven days. */
 export const DEFAULT_UPDATE_REQUEST_TTL_SEC = 7 * 24 * 60 * 60;
-
-/** Upper safety cap on update request ttl sec (30 * 24 * 60 * 60) in the row automations, cron, and update-request engine. */
+/** The longest that an update request can stay open: 30 days. */
 export const MAX_UPDATE_REQUEST_TTL_SEC = 30 * 24 * 60 * 60;

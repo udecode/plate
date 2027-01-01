@@ -1,14 +1,15 @@
 import { formatIsoDate, parseIsoDate } from '../records/dates';
-import type {
-  RelationalScalarColumnDef,
-  RelationalTableSchema,
+import {
+  isScalarColumn,
+  type RelationalTableSchema,
 } from '../records/relations';
 import { formatScaledDecimal, parseDecimalToScaled } from '../records/scalars';
 import { isValidTableIoColumnId, makeValidTableIoColumnId } from './columns';
 import type {
-  TableIoColumnFormatHint,
   TableIoColumnMapping,
+  TableIoDetectedFormula,
   TableIoInferredColumn,
+  TableStreamEvent,
 } from './tables';
 
 /** Structured payload carrying `decimalComma`, `existingIds` for the edge-safe engine. */
@@ -17,16 +18,16 @@ export type InferTableColumnsOptions = Readonly<{
   existingIds?: ReadonlySet<string>;
 }>;
 
-// Column-to-property inference & exact decimal/date parsing
-
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-
 const URL_RE = /^https?:\/\/[^\s/$.?#].[^\s]*$/i;
-
-const ISO_DATE_STRICT_RE =
-  /^(\d{4})-(\d{2})-(\d{2})(?:[T\s]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
-
-const LEADING_ZERO_ID_RE = /^0\d+$/;
+/** A date with any time behind it, whether or not the time exists. */
+const ISO_DATE_RE =
+  /^(\d{4}-\d{2}-\d{2})(?:[T\s]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+const NUMBER_RE = /^(?:(-?)([$€£])\s*)?([+-]?)\s*(\d[\d.,\s]*)(%?)$/;
+const COMMA_GROUPS_RE = /^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/;
+const DOT_GROUPS_RE = /^\d{1,3}(?:\.\d{3})+(?:,\d+)?$/;
+const TRUE_RE = /^(?:true|yes|checked)$/i;
+const FALSE_RE = /^(?:false|no|unchecked)$/i;
 
 export function parseFormattedNumberString(
   raw: string,
@@ -38,101 +39,122 @@ export function parseFormattedNumberString(
   scaled: bigint;
   value: string;
 } | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  if (LEADING_ZERO_ID_RE.test(trimmed)) return null;
-
-  let s = trimmed;
-  let negative = false;
-  if (s.startsWith('(') && s.endsWith(')') && s.length >= 3) {
-    negative = true;
-    s = s.slice(1, -1).trim();
+  const text = raw.trim();
+  // An account number that starts with zero is no number.
+  if (/^0\d+$/.test(text)) return null;
+  const inner = /^\((.+)\)$/s.exec(text)?.[1].trim();
+  const match = NUMBER_RE.exec(inner ?? text);
+  if (!match) return null;
+  const [, outerSign, currency, sign, body, percent] = match;
+  if (currency && percent) return null;
+  let digits = body.replaceAll(/\s/g, '');
+  // Neither is a card or tracking number, which has too many digits and no format.
+  if (!currency && !percent && /^\d{16,}$/.test(digits)) return null;
+  if ((decimalComma ? DOT_GROUPS_RE : COMMA_GROUPS_RE).test(digits)) {
+    digits = digits.replaceAll(decimalComma ? '.' : ',', '');
   }
-
-  let currencySymbol: '$' | '€' | '£' | undefined;
-  let isPercent = false;
-
-  if (s.startsWith('-$') || s.startsWith('-€') || s.startsWith('-£')) {
-    negative = !negative;
-    currencySymbol = s[1] as '$' | '€' | '£';
-    s = s.slice(2).trim();
-  } else if (s.startsWith('$') || s.startsWith('€') || s.startsWith('£')) {
-    currencySymbol = s[0] as '$' | '€' | '£';
-    s = s.slice(1).trim();
-  } else if (s.endsWith('%')) {
-    isPercent = true;
-    s = s.slice(0, -1).trim();
-  }
-
-  if (s.startsWith('+')) {
-    s = s.slice(1).trim();
-  } else if (s.startsWith('-')) {
-    negative = !negative;
-    s = s.slice(1).trim();
-  }
-
-  if (!s) return null;
-
-  // Reject bare digit strings > 15 digits (credit cards, tracking IDs) when unformatted.
-  const digitsOnly = s.replaceAll(/[.,\s_]/g, '');
-  if (!/^\d+$/.test(digitsOnly)) return null;
-  if (
-    !currencySymbol &&
-    !isPercent &&
-    !s.includes('.') &&
-    !s.includes(',') &&
-    digitsOnly.length > 15
-  ) {
-    return null;
-  }
-
-  let normalized = s.replaceAll(/\s/g, '');
-  if (decimalComma) {
-    if (/^\d{1,3}(?:\.\d{3})+(?:,\d+)?$/.test(normalized)) {
-      normalized = normalized.replaceAll('.', '').replace(',', '.');
-    } else if (/^\d+,\d+$/.test(normalized)) {
-      normalized = normalized.replace(',', '.');
-    } else if (normalized.includes(',')) {
-      return null;
-    }
-  } else if (/^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(normalized)) {
-    normalized = normalized.replaceAll(',', '');
-  } else if (normalized.includes(',')) {
-    return null;
-  }
-
-  if (!/^\d+(?:\.\d+)?$/.test(normalized)) return null;
-  const signed = negative ? `-${normalized}` : normalized;
-  const scaled = parseDecimalToScaled(signed);
+  if (decimalComma) digits = digits.replace(',', '.');
+  if (!/^\d+(?:\.\d+)?$/.test(digits)) return null;
+  const minuses = [inner !== undefined, outerSign === '-', sign === '-'];
+  const isNegative = minuses.filter(Boolean).length % 2 === 1;
+  const scaled = parseDecimalToScaled(`${isNegative ? '-' : ''}${digits}`);
   if (scaled === null) return null;
-
-  const isInteger = !normalized.includes('.');
   return {
-    currencySymbol,
-    isInteger,
-    isPercent,
+    currencySymbol: currency as '$' | '€' | '£' | undefined,
+    isInteger: !digits.includes('.'),
+    isPercent: percent === '%',
     scaled,
     value: formatScaledDecimal(scaled),
   };
 }
 
 export function parseBooleanString(raw: string): boolean | null {
-  const lower = raw.trim().toLowerCase();
-  if (lower === 'true' || lower === 'yes' || lower === 'checked') return true;
-  if (lower === 'false' || lower === 'no' || lower === 'unchecked') {
-    return false;
-  }
-  return null;
+  const text = raw.trim();
+  if (TRUE_RE.test(text)) return true;
+  return FALSE_RE.test(text) ? false : null;
 }
 
 export function parseStrictIsoDateString(raw: string): string | null {
-  const trimmed = raw.trim();
-  const m = ISO_DATE_STRICT_RE.exec(trimmed);
-  if (!m) return null;
-  const datePart = `${m[1]}-${m[2]}-${m[3]}`;
-  const dayNum = parseIsoDate(datePart);
-  if (dayNum === null) return null;
-  return formatIsoDate(dayNum);
+  const day = parseIsoDate(ISO_DATE_RE.exec(raw.trim())?.[1]);
+  return day === null ? null : formatIsoDate(day);
+}
+
+/** Drops the digits that a binary float adds past the 15 that Excel keeps. */
+export function normalizeExcelFloatString(raw: string): string {
+  const text = raw.trim();
+  const isShort =
+    /^-?\d+(?:\.\d+)?$/.test(text) && text.replaceAll(/[-.]/g, '').length <= 15;
+  const value = Number(text);
+  if (isShort || !Number.isFinite(value)) return text;
+  return String(Number(value.toPrecision(15)));
+}
+
+const TEXT_PATTERNS = [
+  ['date', 'date', (text: string) => parseStrictIsoDateString(text) !== null],
+  ['email', 'text', (text: string) => EMAIL_RE.test(text)],
+  ['url', 'text', (text: string) => URL_RE.test(text)],
+] as const;
+/** How many of the values must have a type before the column has it. */
+const MIN_SHARE = 0.9;
+
+function inferKind(
+  values: readonly string[],
+  distinct: readonly string[],
+  decimalComma: boolean
+): Pick<
+  TableIoInferredColumn,
+  'confidence' | 'currencySymbol' | 'formatHint' | 'kind' | 'selectOptions'
+> {
+  if (!values.length) {
+    return { confidence: 0.5, formatHint: 'plain', kind: 'text' };
+  }
+  if (values.every((text) => parseBooleanString(text) !== null)) {
+    return { confidence: 1, formatHint: 'plain', kind: 'boolean' };
+  }
+  const shareOf = (hits: readonly unknown[]) => hits.length / values.length;
+  const confidenceOf = (hits: readonly unknown[]) =>
+    Number(shareOf(hits).toFixed(2));
+  const numbers = values.flatMap(
+    (text) => parseFormattedNumberString(text, decimalComma) ?? []
+  );
+  if (shareOf(numbers) >= MIN_SHARE) {
+    const amounts = numbers.filter((number) => number.currencySymbol);
+    const percents = numbers.filter((number) => number.isPercent);
+    const isInteger = numbers.every((number) => number.isInteger);
+    return {
+      confidence: confidenceOf(numbers),
+      ...(amounts.length && { currencySymbol: amounts[0].currencySymbol }),
+      formatHint:
+        shareOf(amounts) >= 0.5
+          ? 'currency'
+          : shareOf(percents) >= 0.5
+            ? 'percent'
+            : isInteger
+              ? 'integer'
+              : 'plain',
+      kind: 'number',
+    };
+  }
+  for (const [formatHint, kind, test] of TEXT_PATTERNS) {
+    const hits = values.filter(test);
+    if (shareOf(hits) >= MIN_SHARE) {
+      return { confidence: confidenceOf(hits), formatHint, kind };
+    }
+  }
+  const isSelect =
+    values.length >= 3 &&
+    distinct.length >= 2 &&
+    distinct.length <= 12 &&
+    shareOf(distinct) <= 0.6 &&
+    distinct.every((text) => text.length <= 48);
+  return isSelect
+    ? {
+        confidence: 0.85,
+        formatHint: 'select',
+        kind: 'select',
+        selectOptions: [...distinct].sort(),
+      }
+    : { confidence: 1, formatHint: 'plain', kind: 'text' };
 }
 
 /** Runs infer table columns from `headers`, `rows`, `options` within the edge-safe engine. */
@@ -141,180 +163,85 @@ export function inferTableColumns(
   rows: ReadonlyArray<Readonly<Record<string, string>>>,
   options?: InferTableColumnsOptions
 ): readonly TableIoInferredColumn[] {
-  const usedIds = new Set<string>(
-    options?.existingIds
-      ? [...options.existingIds].map((id) => id.toLowerCase())
-      : []
+  const usedIds = new Set(
+    Array.from(options?.existingIds ?? [], (id) => id.toLowerCase())
   );
-  const decimalComma = options?.decimalComma === true;
-
-  return headers.map((header, idx) => {
-    const id = makeValidTableIoColumnId(header, usedIds, idx);
-    const nonEmpty: string[] = [];
-    const distinct = new Set<string>();
-
-    for (const row of rows) {
-      const val = Object.hasOwn(row, header) ? (row[header] ?? '').trim() : '';
-      if (!val) continue;
-      nonEmpty.push(val);
-      if (distinct.size < 64) distinct.add(val);
-    }
-
-    const sampleValues = nonEmpty.slice(0, 3);
-    const nonEmptyCount = nonEmpty.length;
-    const distinctCount = distinct.size;
-
-    if (nonEmptyCount === 0) {
-      return {
-        confidence: 0.5,
-        distinctCount: 0,
-        formatHint: 'plain',
-        header,
-        id,
-        kind: 'text',
-        nonEmptyCount: 0,
-        sampleValues: [],
-      };
-    }
-
-    let boolHits = 0;
-    let numHits = 0;
-    let intHits = 0;
-    let currencyHits = 0;
-    let percentHits = 0;
-    let dateHits = 0;
-    let emailHits = 0;
-    let urlHits = 0;
-    let currencySymbol: '$' | '€' | '£' | undefined;
-
-    for (const val of nonEmpty) {
-      if (parseBooleanString(val) !== null) boolHits += 1;
-      const num = parseFormattedNumberString(val, decimalComma);
-      if (num !== null) {
-        numHits += 1;
-        if (num.isInteger) intHits += 1;
-        if (num.currencySymbol) {
-          currencyHits += 1;
-          currencySymbol ??= num.currencySymbol;
-        }
-        if (num.isPercent) percentHits += 1;
-      }
-      if (parseStrictIsoDateString(val) !== null) dateHits += 1;
-      if (EMAIL_RE.test(val)) emailHits += 1;
-      if (URL_RE.test(val)) urlHits += 1;
-    }
-
-    const ratio = (hits: number) => hits / nonEmptyCount;
-
-    if (boolHits === nonEmptyCount) {
-      return {
-        confidence: 1,
-        distinctCount,
-        formatHint: 'plain',
-        header,
-        id,
-        kind: 'boolean',
-        nonEmptyCount,
-        sampleValues,
-      };
-    }
-
-    if (ratio(numHits) >= 0.9) {
-      let formatHint: TableIoColumnFormatHint = 'plain';
-      if (currencyHits > 0 && ratio(currencyHits) >= 0.5) {
-        formatHint = 'currency';
-      } else if (percentHits > 0 && ratio(percentHits) >= 0.5) {
-        formatHint = 'percent';
-      } else if (intHits === numHits) {
-        formatHint = 'integer';
-      }
-      return {
-        confidence: Number(ratio(numHits).toFixed(2)),
-        ...(currencySymbol ? { currencySymbol } : {}),
-        distinctCount,
-        formatHint,
-        header,
-        id,
-        kind: 'number',
-        nonEmptyCount,
-        sampleValues,
-      };
-    }
-
-    if (ratio(dateHits) >= 0.9) {
-      return {
-        confidence: Number(ratio(dateHits).toFixed(2)),
-        distinctCount,
-        formatHint: 'date',
-        header,
-        id,
-        kind: 'date',
-        nonEmptyCount,
-        sampleValues,
-      };
-    }
-
-    if (ratio(emailHits) >= 0.9) {
-      return {
-        confidence: Number(ratio(emailHits).toFixed(2)),
-        distinctCount,
-        formatHint: 'email',
-        header,
-        id,
-        kind: 'text',
-        nonEmptyCount,
-        sampleValues,
-      };
-    }
-
-    if (ratio(urlHits) >= 0.9) {
-      return {
-        confidence: Number(ratio(urlHits).toFixed(2)),
-        distinctCount,
-        formatHint: 'url',
-        header,
-        id,
-        kind: 'text',
-        nonEmptyCount,
-        sampleValues,
-      };
-    }
-
-    const maxDistinctLen = [...distinct].reduce(
-      (max, v) => Math.max(max, v.length),
-      0
-    );
-    if (
-      nonEmptyCount >= 3 &&
-      distinctCount >= 2 &&
-      distinctCount <= 12 &&
-      distinctCount / nonEmptyCount <= 0.6 &&
-      maxDistinctLen <= 48
-    ) {
-      return {
-        confidence: 0.85,
-        distinctCount,
-        formatHint: 'select',
-        header,
-        id,
-        kind: 'select',
-        nonEmptyCount,
-        sampleValues,
-        selectOptions: [...distinct].sort(),
-      };
-    }
-
+  return headers.map((header, index) => {
+    const values = rows.flatMap((row) => {
+      const text = Object.hasOwn(row, header) ? (row[header] ?? '').trim() : '';
+      return text || [];
+    });
+    const distinct = [...new Set(values)].slice(0, 64);
     return {
-      confidence: 1,
-      distinctCount,
-      formatHint: 'plain',
+      ...inferKind(values, distinct, options?.decimalComma === true),
+      distinctCount: distinct.length,
       header,
-      id,
-      kind: 'text',
-      nonEmptyCount,
-      sampleValues,
+      id: makeValidTableIoColumnId(header, usedIds, index),
+      nonEmptyCount: values.length,
+      sampleValues: values.slice(0, 3),
     };
   });
+}
+
+/** Gives each column a name of its own. A header that repeats gets a number that no other column has. */
+function deduplicateHeaders(
+  cells: ReadonlyArray<string | undefined>
+): readonly string[] {
+  const headers = Array.from(
+    cells,
+    (cell, index) => cell?.trim() || `Column ${index + 1}`
+  );
+  const taken = new Set(headers.map((header) => header.toLowerCase()));
+  const counts = new Map<string, number>();
+  return headers.map((header) => {
+    const key = header.toLowerCase();
+    let count = (counts.get(key) ?? 0) + 1;
+    while (count > 1 && taken.has(`${key} (${count})`)) count += 1;
+    counts.set(key, count);
+    return count === 1 ? header : `${header} (${count})`;
+  });
+}
+
+/** Makes a table of what a codec reads. Without `headers`, they are in the first row. */
+export function collectTable(
+  events: Iterable<TableStreamEvent>,
+  options: Readonly<{
+    decimalComma?: boolean;
+    headers?: readonly string[];
+  }> = {}
+) {
+  let { headers } = options;
+  const detectedFormulas: TableIoDetectedFormula[] = [];
+  const rows: Array<Readonly<Record<string, string>>> = [];
+  const rowMissingHeaders: Array<ReadonlySet<string>> = [];
+  for (const event of events) {
+    if (event.kind === 'formula') {
+      detectedFormulas.push(event.formula);
+      continue;
+    }
+    const { cells } = event;
+    if (!headers) {
+      headers = deduplicateHeaders(cells);
+      continue;
+    }
+    const row: Record<string, string> = Object.create(null);
+    headers.forEach((header, index) => {
+      row[header] = cells[index] ?? '';
+    });
+    rows.push(row);
+    rowMissingHeaders.push(
+      new Set(headers.filter((_, index) => cells[index] === undefined))
+    );
+  }
+  headers ??= [];
+  const inferredColumns = inferTableColumns(headers, rows, options);
+  return {
+    detectedFormulas,
+    headers,
+    inferredColumns,
+    rowMissingHeaders,
+    rows,
+  };
 }
 
 /** Runs suggest column mappings from `inferred`, `existingSchema` within the edge-safe engine. */
@@ -322,112 +249,40 @@ export function suggestColumnMappings(
   inferred: readonly TableIoInferredColumn[],
   existingSchema?: RelationalTableSchema
 ): readonly TableIoColumnMapping[] {
-  const existingScalarCols = (existingSchema?.columns ?? []).filter(
-    (col): col is RelationalScalarColumnDef =>
-      col.kind === 'boolean' ||
-      col.kind === 'date' ||
-      col.kind === 'number' ||
-      col.kind === 'select' ||
-      col.kind === 'text'
-  );
-  const computedIds = new Set(
-    (existingSchema?.columns ?? [])
-      .filter(
-        (col) =>
-          col.kind === 'formula' ||
-          col.kind === 'lookup' ||
-          col.kind === 'rollup' ||
-          col.kind === 'relation'
-      )
-      .map((col) => col.id.toLowerCase())
-  );
-  const existingAllIds = new Set(
-    (existingSchema?.columns ?? []).map((col) => col.id.toLowerCase())
-  );
+  const existing = existingSchema?.columns ?? [];
+  const scalars = existing.filter(isScalarColumn);
+  const usedIds = new Set(existing.map(({ id }) => id.toLowerCase()));
+  const assigned = new Set<string>();
+  const keyOf = (name: string) => name.trim().toLowerCase();
+  const slugOf = (name: string) => keyOf(name).replaceAll(/[^a-z0-9]+/g, '_');
 
-  const byId = new Map<string, RelationalScalarColumnDef>();
-  const byName = new Map<string, RelationalScalarColumnDef>();
-  const bySlug = new Map<string, RelationalScalarColumnDef>();
-
-  for (const col of existingScalarCols) {
-    byId.set(col.id.toLowerCase(), col);
-    byName.set(col.name.trim().toLowerCase(), col);
-    const slug = col.name
-      .trim()
-      .toLowerCase()
-      .replaceAll(/[^a-z0-9]+/g, '_');
-    if (slug) bySlug.set(slug, col);
-  }
-
-  const assignedTargets = new Set<string>();
-  const usedNewIds = new Set<string>(existingAllIds);
-
-  return inferred.map((col, idx) => {
-    if (col.readOnly) {
+  return inferred.map((column, index) => {
+    const { formatHint, header, kind, readOnly } = column;
+    const mapping = { formatHint, skip: false, sourceHeader: header };
+    const added = { ...mapping, targetKind: kind, targetLabel: header };
+    if (readOnly) return { ...added, skip: true, targetColumnId: column.id };
+    const [key, slug] = [keyOf(header), slugOf(header)];
+    const match =
+      scalars.findLast(({ id }) => id.toLowerCase() === keyOf(column.id)) ??
+      scalars.findLast(({ id }) => id.toLowerCase() === key) ??
+      scalars.findLast(({ name }) => keyOf(name) === key) ??
+      scalars.findLast(({ name }) => slug !== '' && slugOf(name) === slug);
+    if (match && !assigned.has(match.id)) {
+      assigned.add(match.id);
       return {
-        formatHint: col.formatHint,
-        skip: true,
-        sourceHeader: col.header,
-        targetColumnId: col.id,
-        targetKind: col.kind,
-        targetLabel: col.header,
+        ...mapping,
+        targetColumnId: match.id,
+        targetKind: match.kind,
+        targetLabel: match.name,
       };
     }
-
-    const headerKey = col.header.trim().toLowerCase();
-    const headerSlug = headerKey.replaceAll(/[^a-z0-9]+/g, '_');
-    const matched =
-      byId.get(col.id.toLowerCase()) ??
-      byId.get(headerKey) ??
-      byName.get(headerKey) ??
-      bySlug.get(headerSlug);
-
-    if (matched && !assignedTargets.has(matched.id.toLowerCase())) {
-      assignedTargets.add(matched.id.toLowerCase());
-      return {
-        formatHint: col.formatHint,
-        skip: false,
-        sourceHeader: col.header,
-        targetColumnId: matched.id,
-        targetKind: matched.kind,
-        targetLabel: matched.name,
-      };
-    }
-
-    let targetId = col.id;
-    if (
-      computedIds.has(targetId.toLowerCase()) ||
-      assignedTargets.has(targetId.toLowerCase()) ||
-      usedNewIds.has(targetId.toLowerCase()) ||
-      !isValidTableIoColumnId(targetId)
-    ) {
-      targetId = makeValidTableIoColumnId(col.header, usedNewIds, idx);
+    let targetColumnId = column.id;
+    const isFree = !usedIds.has(targetColumnId.toLowerCase());
+    if (isFree && isValidTableIoColumnId(targetColumnId)) {
+      usedIds.add(targetColumnId.toLowerCase());
     } else {
-      usedNewIds.add(targetId.toLowerCase());
+      targetColumnId = makeValidTableIoColumnId(header, usedIds, index);
     }
-    assignedTargets.add(targetId.toLowerCase());
-
-    return {
-      formatHint: col.formatHint,
-      skip: false,
-      sourceHeader: col.header,
-      targetColumnId: targetId,
-      targetKind: col.kind,
-      targetLabel: col.header,
-    };
+    return { ...added, targetColumnId };
   });
-}
-
-export function normalizeExcelFloatString(raw: string): string {
-  const trimmed = raw.trim();
-  if (
-    /^-?\d+(?:\.\d+)?$/.test(trimmed) &&
-    trimmed.replace('-', '').replace('.', '').length <= 15
-  ) {
-    return trimmed;
-  }
-  const n = Number(trimmed);
-  if (!Number.isFinite(n)) return trimmed;
-  const rounded = Number(n.toPrecision(15));
-  return String(rounded);
 }

@@ -152,7 +152,7 @@ export const platejsEntrypointsAF = {
       'database',
       [
         'core',
-        'database/records',
+        'database/engine',
         'doc-source',
         'engine-kit',
         'exact-number',
@@ -163,6 +163,12 @@ export const platejsEntrypointsAF = {
       [],
       { runtimeProof: 'plate-plugin' }
     )
+  ),
+  'database/engine': headless(
+    file('database/formula-vm', ['engine-kit', 'exact-number'], [], {
+      edgeSafe: true,
+      public: false,
+    })
   ),
   'database/react': client(
     directory(
@@ -178,7 +184,17 @@ export const platejsEntrypointsAF = {
   'database/records': headless(
     directory(
       'database/records',
-      ['edge-crypto', 'edge-csv', 'edge-zip', 'engine-kit', 'labs/calc'],
+      [
+        'database/engine',
+        'edge-crypto',
+        'edge-csv',
+        'edge-xml',
+        'edge-zip',
+        'engine-kit',
+        'exact-number',
+        'frontmatter-cst',
+        'labs/calc',
+      ],
       [],
       { edgeSafe: true }
     )
@@ -268,10 +284,19 @@ export const platejsEntrypointsAF = {
     privateDirectory('internal/edge-crypto', [], [], { edgeSafe: true })
   ),
   'edge-csv': headless(
-    privateDirectory('internal/edge-csv', [], [], { edgeSafe: true })
+    privateDirectory('internal/edge-csv', ['engine-kit'], [], {
+      edgeSafe: true,
+    })
+  ),
+  'edge-xml': headless(
+    privateDirectory('internal/edge-xml', ['engine-kit'], [], {
+      edgeSafe: true,
+    })
   ),
   'edge-zip': headless(
-    privateDirectory('internal/edge-zip', [], [], { edgeSafe: true })
+    privateDirectory('internal/edge-zip', ['engine-kit'], [], {
+      edgeSafe: true,
+    })
   ),
   'engine-kit': headless(
     privateDirectory('internal/engine-kit', [], [], { edgeSafe: true })
@@ -312,6 +337,12 @@ export const platejsEntrypointsAF = {
       []
     )
   ),
+  'frontmatter-cst': headless(
+    file('internal/frontmatter-cst', ['engine-kit', 'exact-number'], [], {
+      edgeSafe: true,
+      public: false,
+    })
+  ),
   'labs/approvals': headless(
     directory('approvals', ['engine-kit'], [], { edgeSafe: true })
   ),
@@ -342,7 +373,7 @@ export const platejsEntrypointsAF = {
   'labs/database/automations': headless(
     directory(
       'database/automations',
-      ['edge-cron', 'edge-crypto', 'engine-kit'],
+      ['database/engine', 'edge-cron', 'edge-crypto', 'engine-kit'],
       [],
       { edgeSafe: true }
     )

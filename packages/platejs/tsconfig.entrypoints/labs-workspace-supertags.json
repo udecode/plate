@@ -23,6 +23,18 @@
   "include": ["../src/workspace/supertags/**/*"],
   "references": [
     {
+      "path": "./database-engine.json"
+    },
+    {
+      "path": "./engine-kit.json"
+    },
+    {
+      "path": "./exact-number.json"
+    },
+    {
+      "path": "./frontmatter-cst.json"
+    },
+    {
       "path": "./workspace-values.json"
     }
   ]

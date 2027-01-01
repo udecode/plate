@@ -1,5 +1,6 @@
+import { EdgeError } from '../../../internal/engine-kit';
 import type { RelationalScalarColumnDef } from '../records/relations';
-import type { DecimalValue, FormulaScalar } from '../records/scalars';
+import type { FormulaScalar } from '../records/scalars';
 
 /** Allowed table io format values ('airtable-json' | 'airtable-zip' | 'csv' | 'xlsx') in the edge-safe engine. */
 export type TableIoFormat = 'airtable-json' | 'airtable-zip' | 'csv' | 'xlsx';
@@ -114,27 +115,32 @@ export type TableIoParsedTable = Readonly<{
   headers: readonly string[];
   inferredColumns: readonly TableIoInferredColumn[];
   name: string;
-  rawCells?: ReadonlyArray<
-    Readonly<Record<string, DecimalValue | FormulaScalar | readonly string[]>>
-  >;
+  rawCells?: ReadonlyArray<Readonly<Record<string, FormulaScalar>>>;
   recordIds?: ReadonlyArray<string | undefined>;
   rowMissingHeaders?: ReadonlyArray<ReadonlySet<string>>;
   rows: ReadonlyArray<Readonly<Record<string, string>>>;
   warnings: readonly string[];
 }>;
 
+export type TableIoFailure = Readonly<{
+  code: TableIoErrorCode;
+  message: string;
+  ok: false;
+}>;
+
 /** Discriminated union of 2 table io parse result shapes in the edge-safe engine. */
 export type TableIoParseResult =
-  | Readonly<{
-      code: TableIoErrorCode;
-      message: string;
-      ok: false;
-    }>
+  | TableIoFailure
   | Readonly<{
       ok: true;
       tables: readonly TableIoParsedTable[];
       warnings: readonly string[];
     }>;
+
+/** What a codec reads from its source, in order. The first row has the headers, and `undefined` is a cell that is absent. */
+export type TableStreamEvent =
+  | Readonly<{ cells: ReadonlyArray<string | undefined>; kind: 'row' }>
+  | Readonly<{ formula: TableIoDetectedFormula; kind: 'formula' }>;
 
 /** Structured payload carrying `formatHint`, `skip`, `sourceHeader`, `targetColumnId`, `targetKind`, and more for the edge-safe engine. */
 export type TableIoColumnMapping = Readonly<{
@@ -161,6 +167,43 @@ export function resolveTableIoLimits(
   return resolved;
 }
 
-export function tableIoFailure(code: TableIoErrorCode, message: string) {
-  return { code, message, ok: false as const };
+export const tableIoFailure = (
+  code: TableIoErrorCode,
+  message: string
+): TableIoFailure => ({ code, message, ok: false });
+
+type TableIoRefusal = TableIoErrorCode extends `tableio-${infer Code}`
+  ? Code
+  : never;
+/** Stops a codec. `failureOf` makes the result of it at the public function. */
+export const refuse = (code: TableIoRefusal, message: string) =>
+  new EdgeError(code, message);
+
+/** Refuses a source that has more of something than the limit allows. */
+export function checkLimit(
+  unit: 'cell' | 'column' | 'row' | 'sheet',
+  size: number,
+  limits: ResolvedTableIoLimits,
+  source: string
+): void {
+  const limit = (
+    {
+      cell: 'maxCells',
+      column: 'maxColumns',
+      row: 'maxRows',
+      sheet: 'maxSheets',
+    } as const
+  )[unit];
+  if (size <= limits[limit]) return;
+  throw refuse(
+    `${unit}-limit-exceeded`,
+    `${source} exceeds ${limit} (${limits[limit]}).`
+  );
+}
+
+/** The result for what a codec threw. Every code of an edge codec is one of `TableIoErrorCode` without its prefix. */
+export function failureOf(error: unknown): TableIoFailure {
+  if (!(error instanceof EdgeError)) throw error;
+  const code = `tableio-${error.code}` as TableIoErrorCode;
+  return tableIoFailure(code, error.message);
 }

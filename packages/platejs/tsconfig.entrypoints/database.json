@@ -12,6 +12,15 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/database.tsbuildinfo"
   },
   "exclude": [
+    "../src/database/data.*",
+    "../src/database/decimal.*",
+    "../src/database/exact.*",
+    "../src/database/functions.*",
+    "../src/database/predicate.*",
+    "../src/database/values.*",
+    "../src/database/bases.*",
+    "../src/database/policy.*",
+    "../src/database/formula-vm.*",
     "../src/database/react/**/*",
     "../src/database/records/**/*",
     "../src/database/automations/**/*",
@@ -27,13 +36,10 @@
       "path": "./core.json"
     },
     {
+      "path": "./database-engine.json"
+    },
+    {
       "path": "./doc-source.json"
-    },
-    {
-      "path": "./engine-kit.json"
-    },
-    {
-      "path": "./exact-number.json"
     },
     {
       "path": "./history.json"

@@ -1,28 +1,38 @@
 import { evaluateFormulaAst } from './evaluate';
 import {
+  cellAtRef,
+  isFormulaCell,
   prepareGrid,
-  gridCellAtRef,
-  formulaCell,
-  literalCell,
-  buildRangeMatrix,
-  buildFlatRange,
-  parseGridFormula,
-  evaluateGrid,
-  isColumnTotalFormulaForColumn,
   slugifyColumnHeader,
+  summarizeGrid,
+  totalsColumn,
+  type GridCell,
+  type GridWork,
   type LedgerCellResult,
   type LedgerEvaluation,
-  type PreparedWorkbookSheet,
-  type RawGridCell,
+  type LedgerGrid,
 } from './grid';
-import { extractFormulaDependencies, normalizeCellRef } from './parser';
+import {
+  extractFormulaDependencies,
+  normalizeCellRef,
+  parseCellRefCoords,
+  parseFormula,
+} from './parser';
 import {
   DEFAULT_MAX_EVAL_DEPTH,
   DEFAULT_MAX_STEPS,
+  formatFormulaScalar,
   isBlockedPropertyKey,
   isFormulaError,
+  scalarToScaled,
+  formatScaledDecimal,
+  type FormulaAstNode,
+  type FormulaDependency,
   type FormulaErrorValue,
+  type FormulaEvalContext,
+  type FormulaLimits,
   type FormulaMatrixValue,
+  type FormulaParseResult,
   type FormulaScalar,
 } from './scalars';
 import {
@@ -34,437 +44,350 @@ import {
   type WorkbookNamedRange,
 } from './workbook-schema';
 
+const BUDGET: FormulaErrorValue = { error: '#BUDGET!' };
+const REF: FormulaErrorValue = { error: '#REF!' };
+type Options = NonNullable<
+  Parameters<NonNullable<FormulaEvalContext['resolveField']>>[1]
+>;
+type Place = Readonly<{ cell: GridCell; sheet: LedgerGrid }>;
+
+/** Reserves work for that many cells, or none of it. */
+function spend(work: GridWork, cells: number): boolean {
+  const fits = work.count + cells <= work.limit;
+  if (!fits) work.exceeded = true;
+  work.count = fits ? work.count + cells : work.limit;
+  return fits;
+}
+
+/** What text in a cell means. `007` is an id, not a number. */
+function literalOf(text: string): FormulaScalar {
+  if (!text) return null;
+  const scaled = /^0\d+$/.test(text) ? null : scalarToScaled(text);
+  return scaled === null
+    ? text
+    : { kind: 'decimal', value: formatScaledDecimal(scaled) };
+}
+
+/**
+ * Evaluates the formulas of sheets that can name each other. All of them share one count of work. A cell that needs
+ * itself is an error, and `cycles` gets the cells on the way.
+ */
+export function evaluateSheets(
+  input: Readonly<{
+    find: (name: string) => LedgerGrid | undefined;
+    limits?: FormulaLimits;
+    maxDepth: number;
+    named: ReadonlyMap<string, WorkbookNamedRange>;
+    /** A lookup in a workbook sees each row of a column. One in a lone table skips totals and its own cell. */
+    readsPositions: boolean;
+    sheets: readonly LedgerGrid[];
+    work: GridWork;
+  }>
+): Readonly<{
+  cycles: readonly string[];
+  sheets: readonly LedgerEvaluation[];
+}> {
+  const { find, limits, maxDepth, named, readsPositions, sheets, work } = input;
+  const parsed = new Map<GridCell, FormulaParseResult>();
+  const results = new Map<GridCell, LedgerCellResult>();
+  const visiting = new Map<GridCell, string>();
+  const cycles = new Set<string>();
+
+  const parse = (cell: GridCell): FormulaParseResult => {
+    const known = parsed.get(cell) ?? parseFormula(cell.rawText, limits);
+    parsed.set(cell, known);
+    return known;
+  };
+  const astOf = (cell: GridCell): FormulaAstNode | null => {
+    const result = isFormulaCell(cell) ? parse(cell) : null;
+    return result?.ok ? result.ast : null;
+  };
+
+  const readRange = (
+    sheet: LedgerGrid,
+    from: string,
+    to: string,
+    isMatrix: boolean,
+    depth: number
+  ): FormulaErrorValue | FormulaMatrixValue | readonly FormulaScalar[] => {
+    const [a, b] = [parseCellRefCoords(from), parseCellRefCoords(to)];
+    if (!a || !b) return REF;
+    const [top, left] = [Math.min(a.row, b.row), Math.min(a.col, b.col)];
+    const last = isMatrix ? Infinity : 0;
+    const bottom = Math.min(Math.max(a.row, b.row), last || sheet.rowCount - 1);
+    const right = Math.min(Math.max(a.col, b.col), last || sheet.colCount - 1);
+    const rowCount = Math.max(0, bottom - top + 1);
+    const colCount = Math.max(0, right - left + 1);
+    if (!spend(work, rowCount * colCount)) return BUDGET;
+    const places = Array.from({ length: rowCount }, (_, r) =>
+      Array.from({ length: colCount }, (__, c) =>
+        sheet.cells.get(`${top + r}:${left + c}`)
+      )
+    );
+    const read = (cell: GridCell | undefined) =>
+      cell ? evaluate({ cell, sheet }, depth).value : null;
+    if (isMatrix) {
+      const rows = places.map((row) => row.map(read));
+      return { colCount, kind: 'matrix', rowCount, rows };
+    }
+    const own = new Set(places.flat());
+    own.delete(undefined);
+    return [...own].map(read);
+  };
+  const readColumn = (
+    sheet: LedgerGrid,
+    col: number,
+    caller: GridCell,
+    isMatrix: boolean,
+    depth: number
+  ): FormulaErrorValue | FormulaMatrixValue | readonly FormulaScalar[] => {
+    const first = Number(sheet.hasHeaderRow);
+    if (!spend(work, Math.max(0, sheet.rowCount - first))) return BUDGET;
+    const values: FormulaScalar[] = [];
+    for (let row = first; row < sheet.rowCount; row += 1) {
+      const cell = sheet.cells.get(`${row}:${col}`);
+      if (isMatrix) {
+        values.push(cell ? evaluate({ cell, sheet }, depth).value : null);
+        continue;
+      }
+      if (!cell || cell.row !== row || cell === caller) continue;
+      const ast = sheet.excluded.has(row) ? null : astOf(cell);
+      if (sheet.excluded.has(row) || (ast && totalsColumn(ast, sheet, col))) {
+        continue;
+      }
+      values.push(evaluate({ cell, sheet }, depth).value);
+    }
+    if (!isMatrix) return values;
+    const rows = values.map((value) => [value]);
+    return { colCount: 1, kind: 'matrix', rowCount: rows.length, rows };
+  };
+  /** A range, a column by its name, or a cell, in this order. */
+  const readRef = (
+    sheet: LedgerGrid | undefined,
+    ref: string,
+    caller: GridCell,
+    depth: number,
+    options: Options & Readonly<{ to?: string }> = {}
+  ): FormulaMatrixValue | FormulaScalar => {
+    if (!sheet) return REF;
+    const { inAggregate, mode = inAggregate ? 'aggregate' : 'scalar' } =
+      options;
+    const isMatrix = mode === 'matrix' || mode === 'vector';
+    const [from, to = options.to] = ref.split(':');
+    if (to !== undefined) return readRange(sheet, from, to, isMatrix, depth);
+    const col = sheet.columnSlugs.indexOf(ref.toLowerCase());
+    if (col !== -1 && mode !== 'scalar') {
+      return readColumn(sheet, col, caller, isMatrix && readsPositions, depth);
+    }
+    const isCell = normalizeCellRef(ref) !== null;
+    if (col === -1 && !isCell) return { error: '#NAME?' };
+    const cell =
+      col === -1
+        ? cellAtRef(sheet, ref)
+        : sheet.cells.get(`${caller.row}:${col}`);
+    if (cell) return evaluate({ cell, sheet }, depth).value;
+    return col === -1 ? REF : null;
+  };
+
+  const run = ({ cell, sheet }: Place, depth: number): FormulaScalar => {
+    const formula = parse(cell);
+    if (!formula.ok) {
+      if (formula.error === '#BUDGET!') work.exceeded = true;
+      return { error: formula.error };
+    }
+    if (work.count >= work.limit) {
+      work.exceeded = true;
+      return BUDGET;
+    }
+    const next = depth + 1;
+    const context: FormulaEvalContext = {
+      maxEvalDepth: maxDepth,
+      resolveCell: (ref) => {
+        const target = cellAtRef(sheet, ref);
+        return target ? evaluate({ cell: target, sheet }, next).value : REF;
+      },
+      resolveField: (name, options) => {
+        const range = named.get(name.toLowerCase());
+        return range
+          ? readRef(find(range.sheet), range.ref, cell, next, options)
+          : readRef(sheet, name, cell, next, options);
+      },
+      resolveRange: (from, to) => {
+        const values = readRange(sheet, from, to, false, next);
+        return Array.isArray(values) ? values : [values as FormulaErrorValue];
+      },
+      resolveRangeMatrix: (from, to) =>
+        readRange(sheet, from, to, true, next) as FormulaMatrixValue,
+      resolveSheetRef: (name, ref, options) =>
+        readRef(find(name), ref, cell, next, options),
+    };
+    const maxSteps = Math.max(1, work.limit - work.count);
+    const { steps, value } = evaluateFormulaAst(formula.ast, context, {
+      ...limits,
+      maxSteps,
+    });
+    work.count += steps;
+    if (work.count > work.limit) work.exceeded = true;
+    return value;
+  };
+  const evaluate = (place: Place, depth: number): LedgerCellResult => {
+    const { cell, sheet } = place;
+    const known = results.get(cell);
+    if (known) return known;
+    if (!isFormulaCell(cell)) {
+      const value = literalOf(cell.rawText);
+      const result = {
+        ...cell,
+        display: cell.rawText,
+        isFormula: false,
+        value,
+      };
+      results.set(cell, result);
+      return result;
+    }
+    const isCycle = visiting.has(cell);
+    const isTooDeep = !isCycle && depth > maxDepth;
+    let value: FormulaScalar = isCycle ? { error: '#CYCLE!' } : BUDGET;
+    if (isCycle) {
+      const way = [...visiting];
+      const start = way.findIndex(([other]) => other === cell);
+      for (const [, key] of way.slice(start)) cycles.add(key);
+    } else if (isTooDeep) work.exceeded = true;
+    else {
+      visiting.set(cell, `${sheet.id}:${cell.ref}`);
+      value = run(place, depth);
+      visiting.delete(cell);
+    }
+    const result: LedgerCellResult = {
+      ...cell,
+      display: formatFormulaScalar(value),
+      ...(isFormulaError(value) ? { error: value.error } : {}),
+      formula: cell.rawText,
+      isFormula: true,
+      value,
+    };
+    if (!isCycle && !isTooDeep) results.set(cell, result);
+    return result;
+  };
+
+  /** The one cell that a part of a formula names, if it names one. */
+  const placeOf = (
+    { cell, sheet }: Place,
+    { kind, name, refKind, sheet: sheetName = '' }: FormulaDependency
+  ): Place | undefined => {
+    const range = kind === 'field' ? named.get(name.toLowerCase()) : undefined;
+    const isOther = kind === 'sheet' && refKind === 'ref';
+    if (kind !== 'cell' && kind !== 'field' && !isOther) return undefined;
+    const target = range
+      ? find(range.sheet)
+      : isOther
+        ? find(sheetName)
+        : sheet;
+    const ref = range?.ref ?? name;
+    const col = range
+      ? -1
+      : (target?.columnSlugs.indexOf(ref.toLowerCase()) ?? -1);
+    const found =
+      target && col >= 0
+        ? target.cells.get(`${cell.row}:${col}`)
+        : target && cellAtRef(target, ref);
+    return found && target && isFormulaCell(found)
+      ? { cell: found, sheet: target }
+      : undefined;
+  };
+  // What a formula needs runs before it, so that a long chain of cells does not nest calls.
+  const queued = new Set<GridCell>();
+  for (const sheet of sheets) {
+    for (const cell of sheet.rows.flat()) {
+      if (!isFormulaCell(cell)) continue;
+      const stack: Array<Place & { isReady?: true }> = [{ cell, sheet }];
+      for (let top = stack.pop(); top; top = stack.pop()) {
+        if (top.isReady) evaluate(top, 0);
+        if (top.isReady || queued.has(top.cell)) continue;
+        queued.add(top.cell);
+        stack.push({ ...top, isReady: true });
+        const ast = astOf(top.cell);
+        for (const needed of ast ? extractFormulaDependencies(ast) : []) {
+          const place = placeOf(top, needed);
+          if (place && !queued.has(place.cell)) stack.push(place);
+        }
+      }
+    }
+  }
+  return {
+    cycles: [...cycles].sort(),
+    sheets: sheets.map((sheet) =>
+      summarizeGrid(sheet, (cell) => evaluate({ cell, sheet }, 0), astOf, work)
+    ),
+  };
+}
+
 /**
  * Evaluates a multi-sheet Plate workbook (`sheets[]` + `namedRanges`) with one
  * unified cross-sheet cell evaluator, global `${sheetId}:${cellRef}` cycle
  * detection, shared work-count and eval-depth budgets, and 2D positional matrix
  * resolution for `XLOOKUP`, `INDEX`, `MATCH`, `SUMIF`, `COUNTIF`, and `PMT`.
- * Never reads or writes the single-table `LEDGER_EVAL_CACHE`.
  */
 export function evaluateWorkbook(
   input: WorkbookInput,
   options?: WorkbookEvaluateOptions
 ): WorkbookEvaluation {
-  const maxSheets = options?.maxSheets ?? MAX_WORKBOOK_SHEETS;
+  const namedRanges: Record<string, WorkbookNamedRange> = Object.create(null);
+  const named = new Map<string, WorkbookNamedRange>();
+  for (const [name, range] of Object.entries(input.namedRanges ?? {})) {
+    if (isBlockedPropertyKey(name)) continue;
+    namedRanges[name] = range;
+    named.set(name.toLowerCase(), range);
+  }
+  const sheets: Record<string, LedgerEvaluation> = Object.create(null);
   const maxCells = options?.maxCells ?? MAX_WORKBOOK_CELLS;
-  const maxEvalDepth = options?.maxEvalDepth ?? DEFAULT_MAX_EVAL_DEPTH;
-  const authoredMode = options?.authoredMode ?? 'accepted';
-  const namedRangesOut: Record<string, WorkbookNamedRange> =
-    Object.create(null);
-  const namedRangesByLower = new Map<string, WorkbookNamedRange>();
-  if (input.namedRanges) {
-    for (const [k, v] of Object.entries(input.namedRanges)) {
-      if (!isBlockedPropertyKey(k)) {
-        namedRangesOut[k] = v;
-        namedRangesByLower.set(k.toLowerCase(), v);
-      }
-    }
+  const budget = { cells: 0, maxCells, occupied: 0 };
+  const overBudget = (): WorkbookEvaluation => ({
+    budgetExceeded: true,
+    cycles: [],
+    namedRanges,
+    sheets,
+    workCount: budget.cells,
+  });
+  if (input.sheets.length > (options?.maxSheets ?? MAX_WORKBOOK_SHEETS)) {
+    return overBudget();
   }
 
-  function overBudget(workCount: number): WorkbookEvaluation {
-    return {
-      budgetExceeded: true,
-      cycles: [],
-      namedRanges: namedRangesOut,
-      sheets: Object.create(null),
-      workCount,
-    };
-  }
-  if (input.sheets.length > maxSheets) return overBudget(0);
-
-  const preparedSheets: PreparedWorkbookSheet[] = [];
-  const sheetByKey = new Map<string, PreparedWorkbookSheet>();
-  const budget = { cells: 0, occupied: 0, maxCells };
-  for (let sIdx = 0; sIdx < input.sheets.length; sIdx += 1) {
-    const sheetInput = input.sheets[sIdx];
-    const result = prepareGrid(
-      sheetInput.table,
-      authoredMode,
-      sheetInput.headerRow,
-      budget
-    );
-    if (!result.ok) return overBudget(budget.cells);
-    const prepared = {
-      ...result.grid,
-      id: sheetInput.id,
-      name: sheetInput.name,
-    };
-    preparedSheets.push(prepared);
-    sheetByKey.set(sheetInput.id.toLowerCase(), prepared);
-    sheetByKey.set(sheetInput.name.trim().toLowerCase(), prepared);
-    const slugName = slugifyColumnHeader(sheetInput.name, sIdx);
-    if (!sheetByKey.has(slugName)) {
-      sheetByKey.set(slugName, prepared);
-    }
-    for (const alias of sheetInput.aliases ?? []) {
+  const grids: LedgerGrid[] = [];
+  const byName = new Map<string, LedgerGrid>();
+  for (const [at, sheet] of input.sheets.entries()) {
+    const mode = options?.authoredMode ?? 'accepted';
+    const { aliases = [], headerRow, id, name, table } = sheet;
+    const grid = prepareGrid(table, id, mode, headerRow, budget);
+    if ('isTooLarge' in grid) return overBudget();
+    grids.push(grid);
+    byName.set(id.toLowerCase(), grid);
+    byName.set(name.trim().toLowerCase(), grid);
+    for (const alias of [slugifyColumnHeader(name, at), ...aliases]) {
       const key = alias.trim().toLowerCase();
-      if (key && !sheetByKey.has(key)) sheetByKey.set(key, prepared);
+      if (key && !byName.has(key)) byName.set(key, grid);
     }
   }
-
-  const maxSteps =
+  const limit =
     options?.maxSteps ??
     options?.limits?.maxSteps ??
     Math.max(DEFAULT_MAX_STEPS, Math.min(300_000, budget.cells * 64));
-  const visiting = new Set<string>();
-  const cycleRefs = new Set<string>();
-
-  const work = { count: budget.cells, exceeded: false, limit: maxSteps };
-
-  const buildColumnVector = (
-    sheet: PreparedWorkbookSheet,
-    targetCol: number,
-    callerSheetId: string,
-    callerCell: RawGridCell,
-    depth: number,
-    positional: boolean
-  ): FormulaErrorValue | FormulaMatrixValue | readonly FormulaScalar[] => {
-    const startRow = sheet.hasHeaderRow ? 1 : 0;
-    const targetSlug = sheet.columnSlugs[targetCol] ?? `col_${targetCol + 1}`;
-    const vals: FormulaScalar[] = [];
-    for (let r = startRow; r < sheet.rowCount; r += 1) {
-      work.count += 1;
-      if (work.count > maxSteps) {
-        work.exceeded = true;
-        return { error: '#BUDGET!' };
-      }
-      if (
-        !positional &&
-        (sheet.excludedRowIndices.has(r) ||
-          (sheet.id === callerSheetId &&
-            r === callerCell.row &&
-            targetCol === callerCell.col))
-      ) {
-        continue;
-      }
-      const candidate = sheet.rawByCoord.get(`${r}:${targetCol}`);
-      if (!candidate) {
-        if (positional) vals.push(null);
-        continue;
-      }
-      if (!positional) {
-        if (candidate.row !== r) continue;
-        const candAst = parseGridFormula(sheet, candidate, options?.limits);
-        if (
-          candAst?.ok &&
-          isColumnTotalFormulaForColumn(candAst.ast, targetCol, targetSlug, r)
-        ) {
-          continue;
-        }
-      }
-      vals.push(evalCell(sheet, candidate, depth + 1).value);
-    }
-    if (positional) {
-      return {
-        colCount: 1,
-        kind: 'matrix',
-        rowCount: vals.length,
-        rows: vals.map((v) => [v]),
-      };
-    }
-    return vals;
-  };
-
-  const resolveSheetTargetRef = (
-    targetSheet: PreparedWorkbookSheet,
-    ref: string,
-    callerSheetId: string,
-    callerCell: RawGridCell,
-    depth: number,
-    opts?: Readonly<{
-      inAggregate?: boolean;
-      mode?: 'aggregate' | 'matrix' | 'scalar' | 'vector';
-      to?: string;
-    }>
-  ): FormulaMatrixValue | FormulaScalar => {
-    const mode = opts?.mode ?? (opts?.inAggregate ? 'aggregate' : 'scalar');
-    const range =
-      mode === 'matrix' || mode === 'vector'
-        ? buildRangeMatrix
-        : buildFlatRange;
-    const read = (target: RawGridCell) =>
-      evalCell(targetSheet, target, depth + 1).value;
-    if (opts?.to) return range(targetSheet, ref, opts.to, work, read);
-    if (ref.includes(':')) {
-      const [fromRaw, toRaw] = ref.split(':');
-      const from = normalizeCellRef(fromRaw ?? '');
-      const to = normalizeCellRef(toRaw ?? '');
-      if (!from || !to) return { error: '#REF!' };
-      return range(targetSheet, from, to, work, read);
-    }
-
-    const colIdx = targetSheet.slugToCol.get(ref.toLowerCase());
-    if (colIdx !== undefined) {
-      if (mode !== 'scalar') {
-        return buildColumnVector(
-          targetSheet,
-          colIdx,
-          callerSheetId,
-          callerCell,
-          depth,
-          mode === 'matrix' || mode === 'vector'
-        );
-      }
-      const sameRow = targetSheet.rawByCoord.get(`${callerCell.row}:${colIdx}`);
-      return sameRow ? evalCell(targetSheet, sameRow, depth + 1).value : null;
-    }
-
-    const normalizedCell = normalizeCellRef(ref);
-    if (normalizedCell) {
-      const target = gridCellAtRef(targetSheet, normalizedCell);
-      return target ? read(target) : { error: '#REF!' };
-    }
-    return { error: '#NAME?' };
-  };
-
-  const evalCell = (
-    sheet: PreparedWorkbookSheet,
-    cell: RawGridCell,
-    depth = 0
-  ): LedgerCellResult => {
-    const cached = sheet.evaluatedByRef.get(cell.ref);
-    if (cached) return cached;
-
-    if (!cell.rawText.startsWith('=')) {
-      const res = literalCell(cell);
-      sheet.evaluatedByRef.set(cell.ref, res);
-      return res;
-    }
-
-    if (depth > maxEvalDepth) {
-      work.exceeded = true;
-      return formulaCell(cell, { error: '#BUDGET!' });
-    }
-
-    const globalKey = `${sheet.id}:${cell.ref}`;
-    if (visiting.has(globalKey)) {
-      let inCycle = false;
-      for (const vKey of visiting) {
-        if (vKey === globalKey) inCycle = true;
-        if (inCycle) cycleRefs.add(vKey);
-      }
-      return formulaCell(cell, { error: '#CYCLE!' });
-    }
-
-    visiting.add(globalKey);
-    const parsed = parseGridFormula(sheet, cell, options?.limits);
-    if (!parsed) {
-      throw new Error(`Expected parsed formula for sheet cell ${globalKey}.`);
-    }
-    let evalValue: FormulaScalar;
-
-    if (!parsed.ok) {
-      evalValue = { error: parsed.error };
-      if (parsed.error === '#BUDGET!') work.exceeded = true;
-    } else if (work.count >= maxSteps) {
-      work.exceeded = true;
-      evalValue = { error: '#BUDGET!' };
-    } else {
-      const remainingSteps = Math.max(1, maxSteps - work.count);
-      const read = (target: RawGridCell) =>
-        evalCell(sheet, target, depth + 1).value;
-      const evalRes = evaluateFormulaAst(
-        parsed.ast,
-        {
-          maxEvalDepth: Math.max(1, maxEvalDepth - depth),
-          resolveCell: (ref) => {
-            const target = gridCellAtRef(sheet, ref);
-            return target ? read(target) : { error: '#REF!' };
-          },
-          resolveField: (name, fieldOpts) => {
-            const nr = namedRangesByLower.get(name.toLowerCase());
-            if (nr) {
-              const targetSheet = sheetByKey.get(nr.sheet.trim().toLowerCase());
-              if (!targetSheet) return { error: '#REF!' };
-              return resolveSheetTargetRef(
-                targetSheet,
-                nr.ref,
-                sheet.id,
-                cell,
-                depth,
-                fieldOpts
-              );
-            }
-            return resolveSheetTargetRef(
-              sheet,
-              name,
-              sheet.id,
-              cell,
-              depth,
-              fieldOpts
-            );
-          },
-          resolveRange: (from, to) =>
-            buildFlatRange(sheet, from, to, work, read),
-          resolveRangeMatrix: (from, to) =>
-            buildRangeMatrix(sheet, from, to, work, read),
-          resolveSheetRef: (targetSheetName, ref, sheetOpts) => {
-            const targetSheet = sheetByKey.get(
-              targetSheetName.trim().toLowerCase()
-            );
-            if (!targetSheet) return { error: '#REF!' };
-            return resolveSheetTargetRef(
-              targetSheet,
-              ref,
-              sheet.id,
-              cell,
-              depth,
-              sheetOpts
-            );
-          },
-        },
-        { ...options?.limits, maxSteps: remainingSteps }
-      );
-      work.count += evalRes.steps;
-      if (
-        work.count > maxSteps ||
-        (isFormulaError(evalRes.value) && evalRes.value.error === '#BUDGET!')
-      ) {
-        work.exceeded = true;
-      }
-      evalValue = evalRes.value;
-    }
-
-    visiting.delete(globalKey);
-    const result = formulaCell(cell, evalValue);
-    sheet.evaluatedByRef.set(cell.ref, result);
-    return result;
-  };
-
-  // Iterative post-order pre-evaluation across sheets so deep same-sheet or
-  // cross-sheet reverse chains evaluate bottom-up in O(1) JS stack depth.
-  {
-    const preVisited = new Set<string>();
-    const preStack: Array<{
-      cell: RawGridCell;
-      expanded: boolean;
-      sheet: PreparedWorkbookSheet;
-    }> = [];
-    for (const sheet of preparedSheets) {
-      for (const rawRow of sheet.rawGrid) {
-        for (const rawCell of rawRow) {
-          const gKey = `${sheet.id}:${rawCell.ref}`;
-          if (!rawCell.rawText.startsWith('=') || preVisited.has(gKey)) {
-            continue;
-          }
-          preStack.push({ cell: rawCell, expanded: false, sheet });
-          while (preStack.length > 0) {
-            const frame = preStack.pop();
-            if (!frame) break;
-            const fKey = `${frame.sheet.id}:${frame.cell.ref}`;
-            if (frame.expanded) {
-              evalCell(frame.sheet, frame.cell, 0);
-              continue;
-            }
-            if (preVisited.has(fKey)) continue;
-            preVisited.add(fKey);
-            preStack.push({
-              cell: frame.cell,
-              expanded: true,
-              sheet: frame.sheet,
-            });
-            const parsed = parseGridFormula(
-              frame.sheet,
-              frame.cell,
-              options?.limits
-            );
-            if (parsed?.ok) {
-              for (const dep of extractFormulaDependencies(parsed.ast)) {
-                let targetSheet: PreparedWorkbookSheet | undefined;
-                let depCell: RawGridCell | undefined;
-                if (dep.kind === 'cell') {
-                  targetSheet = frame.sheet;
-                  depCell = frame.sheet.rawByRef.get(
-                    normalizeCellRef(dep.name) ?? dep.name.toUpperCase()
-                  );
-                } else if (dep.kind === 'field') {
-                  const lowerName = dep.name.toLowerCase();
-                  const namedRange = namedRangesByLower.get(lowerName);
-                  if (namedRange && !namedRange.ref.includes(':')) {
-                    targetSheet =
-                      sheetByKey.get(namedRange.sheet) ??
-                      sheetByKey.get(namedRange.sheet.toLowerCase());
-                    const normRef = normalizeCellRef(namedRange.ref);
-                    depCell = normRef
-                      ? targetSheet?.rawByRef.get(normRef)
-                      : undefined;
-                  } else {
-                    targetSheet = frame.sheet;
-                    const targetCol = frame.sheet.slugToCol.get(lowerName);
-                    if (targetCol !== undefined) {
-                      depCell = frame.sheet.rawByCoord.get(
-                        `${frame.cell.row}:${targetCol}`
-                      );
-                    } else {
-                      const maybeCell = normalizeCellRef(dep.name);
-                      if (maybeCell) {
-                        depCell = frame.sheet.rawByRef.get(maybeCell);
-                      }
-                    }
-                  }
-                } else if (
-                  dep.kind === 'sheet' &&
-                  dep.sheet &&
-                  dep.refKind === 'ref'
-                ) {
-                  const normSheet = dep.sheet.trim().toLowerCase();
-                  targetSheet =
-                    sheetByKey.get(dep.sheet) ?? sheetByKey.get(normSheet);
-                  if (targetSheet) {
-                    const targetCol = targetSheet.slugToCol.get(
-                      dep.name.toLowerCase()
-                    );
-                    if (targetCol !== undefined) {
-                      depCell = targetSheet.rawByCoord.get(
-                        `${frame.cell.row}:${targetCol}`
-                      );
-                    } else {
-                      const normRef = normalizeCellRef(dep.name);
-                      depCell = normRef
-                        ? targetSheet.rawByRef.get(normRef)
-                        : undefined;
-                    }
-                  }
-                }
-                const dKey =
-                  targetSheet && depCell
-                    ? `${targetSheet.id}:${depCell.ref}`
-                    : '';
-                if (
-                  targetSheet &&
-                  depCell &&
-                  depCell.rawText.startsWith('=') &&
-                  !preVisited.has(dKey)
-                ) {
-                  preStack.push({
-                    cell: depCell,
-                    expanded: false,
-                    sheet: targetSheet,
-                  });
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-
-  const sheetsOut: Record<string, LedgerEvaluation> = Object.create(null);
-
-  for (const sheet of preparedSheets) {
-    sheetsOut[sheet.id] = evaluateGrid(
-      sheet,
-      (cell) => evalCell(sheet, cell, 0),
-      work
-    );
-  }
-
+  const work = { count: budget.cells, exceeded: false, limit };
+  const result = evaluateSheets({
+    find: (name) => byName.get(name.trim().toLowerCase()),
+    limits: options?.limits,
+    maxDepth: options?.maxEvalDepth ?? DEFAULT_MAX_EVAL_DEPTH,
+    named,
+    readsPositions: true,
+    sheets: grids,
+    work,
+  });
+  for (const [at, grid] of grids.entries()) sheets[grid.id] = result.sheets[at];
   return {
     ...(work.exceeded ? { budgetExceeded: true } : {}),
-    cycles: [...cycleRefs].sort(),
-    namedRanges: namedRangesOut,
-    sheets: sheetsOut,
+    cycles: result.cycles,
+    namedRanges,
+    sheets,
     workCount: work.count,
   };
 }

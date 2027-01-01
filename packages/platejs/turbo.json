@@ -355,9 +355,8 @@
     "source-hash:partition:database": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:database-engine",
         "source-hash:partition:doc-source",
-        "source-hash:partition:engine-kit",
-        "source-hash:partition:exact-number",
         "source-hash:partition:history",
         "source-hash:partition:html-engine",
         "source-hash:partition:sync",
@@ -365,9 +364,41 @@
       ],
       "inputs": [
         "src/database/**",
+        "!src/database/data.*",
+        "!src/database/decimal.*",
+        "!src/database/exact.*",
+        "!src/database/functions.*",
+        "!src/database/predicate.*",
+        "!src/database/values.*",
+        "!src/database/bases.*",
+        "!src/database/policy.*",
+        "!src/database/formula-vm.*",
         "!src/database/react/**",
         "!src/database/records/**",
         "!src/database/automations/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:database-engine": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:engine-kit",
+        "source-hash:partition:exact-number",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/database/formula-vm.*",
+        "src/database/data.*",
+        "src/database/decimal.*",
+        "src/database/exact.*",
+        "src/database/functions.*",
+        "src/database/predicate.*",
+        "src/database/values.*",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -396,15 +427,19 @@
     "source-hash:partition:database-records": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:database-engine",
         "source-hash:partition:edge-crypto",
         "source-hash:partition:edge-csv",
+        "source-hash:partition:edge-xml",
         "source-hash:partition:edge-zip",
-        "source-hash:partition:engine-kit",
+        "source-hash:partition:frontmatter-cst",
         "source-hash:partition:labs-calc",
         "source-hash:tsconfig"
       ],
       "inputs": [
         "src/database/records/**",
+        "src/database/bases.*",
+        "src/database/policy.*",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -630,7 +665,7 @@
     },
     "source-hash:partition:edge-csv": {
       "cache": true,
-      "dependsOn": ["source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
       "inputs": [
         "src/internal/edge-csv/**",
         "!src/**/*.spec.*",
@@ -641,9 +676,22 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "source-hash:partition:edge-xml": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
+      "inputs": [
+        "src/internal/edge-xml/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "source-hash:partition:edge-zip": {
       "cache": true,
-      "dependsOn": ["source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
       "inputs": [
         "src/internal/edge-zip/**",
         "!src/**/*.spec.*",
@@ -768,6 +816,23 @@
       "inputs": [
         "src/features/footnote/**",
         "!src/features/footnote/react/index.*",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:frontmatter-cst": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:engine-kit",
+        "source-hash:partition:exact-number",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/internal/frontmatter-cst.*",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -1041,9 +1106,9 @@
     "source-hash:partition:labs-database-automations": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:database-engine",
         "source-hash:partition:edge-cron",
         "source-hash:partition:edge-crypto",
-        "source-hash:partition:engine-kit",
         "source-hash:tsconfig"
       ],
       "inputs": [
@@ -1489,6 +1554,8 @@
     "source-hash:partition:labs-workspace-supertags": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:database-engine",
+        "source-hash:partition:frontmatter-cst",
         "source-hash:partition:workspace-values",
         "source-hash:tsconfig"
       ],
@@ -1858,6 +1925,14 @@
       ],
       "inputs": [
         "src/**",
+        "!src/database/data.*",
+        "!src/database/decimal.*",
+        "!src/database/exact.*",
+        "!src/database/functions.*",
+        "!src/database/predicate.*",
+        "!src/database/values.*",
+        "!src/database/bases.*",
+        "!src/database/policy.*",
         "!src/features/footnote/react/index.*",
         "!src/features/non-printing/react/index.*",
         "!src/features/toc/react/index.*",
@@ -1914,6 +1989,7 @@
         "!src/features/comments/react/**",
         "!src/core/**",
         "!src/database/**",
+        "!src/database/formula-vm.*",
         "!src/database/react/**",
         "!src/database/records/**",
         "!src/features/date/**",
@@ -1931,6 +2007,7 @@
         "!src/internal/edge-cron/**",
         "!src/internal/edge-crypto/**",
         "!src/internal/edge-csv/**",
+        "!src/internal/edge-xml/**",
         "!src/internal/edge-zip/**",
         "!src/internal/engine-kit/**",
         "!src/internal/exact-number.*",
@@ -1939,6 +2016,7 @@
         "!src/features/field/react/**",
         "!src/features/find/**",
         "!src/features/footnote/**",
+        "!src/internal/frontmatter-cst.*",
         "!src/approvals/**",
         "!src/board/**",
         "!src/board/react/**",
@@ -2364,12 +2442,24 @@
       "dependsOn": [],
       "inputs": [
         "src/database/**",
+        "!src/database/data.*",
+        "!src/database/decimal.*",
+        "!src/database/exact.*",
+        "!src/database/functions.*",
+        "!src/database/predicate.*",
+        "!src/database/values.*",
+        "!src/database/bases.*",
+        "!src/database/policy.*",
+        "!src/database/formula-vm.*",
         "!src/database/react/**",
         "!src/database/records/**",
         "!src/database/automations/**",
         "test/database/**",
         "test/database.*",
         "test/database-*",
+        "!test/database/formula-vm/**",
+        "!test/database/formula-vm.*",
+        "!test/database/formula-vm-*",
         "!test/database/react/**",
         "!test/database/react.*",
         "!test/database/react-*",
@@ -2401,6 +2491,8 @@
       "dependsOn": [],
       "inputs": [
         "src/database/records/**",
+        "src/database/bases.*",
+        "src/database/policy.*",
         "test/database/records/**",
         "test/database/records.*",
         "test/database/records-*"
@@ -3481,18 +3573,31 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:database-react",
+        "source-hash:partition:database-records",
         "source-hash:partition:markdown",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
       "inputs": [
         "src/database/**",
+        "!src/database/data.*",
+        "!src/database/decimal.*",
+        "!src/database/exact.*",
+        "!src/database/functions.*",
+        "!src/database/predicate.*",
+        "!src/database/values.*",
+        "!src/database/bases.*",
+        "!src/database/policy.*",
+        "!src/database/formula-vm.*",
         "!src/database/react/**",
         "!src/database/records/**",
         "!src/database/automations/**",
         "test/database/**",
         "test/database.*",
         "test/database-*",
+        "!test/database/formula-vm/**",
+        "!test/database/formula-vm.*",
+        "!test/database/formula-vm-*",
         "!test/database/react/**",
         "!test/database/react.*",
         "!test/database/react-*",
@@ -3553,6 +3658,8 @@
       ],
       "inputs": [
         "src/database/records/**",
+        "src/database/bases.*",
+        "src/database/policy.*",
         "test/database/records/**",
         "test/database/records.*",
         "test/database/records-*"
@@ -4635,6 +4742,7 @@
     "test:partition:labs-workspace-supertags": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:database-records",
         "source-hash:partition:labs-workspace-query",
         "source-hash:partition:labs-workspace-supertags",
         "source-hash:partition:root",
@@ -4959,8 +5067,8 @@
         "source-hash:partition:authored",
         "source-hash:partition:comments",
         "source-hash:partition:dnd",
-        "source-hash:partition:exact-number",
         "source-hash:partition:field",
+        "source-hash:partition:frontmatter-cst",
         "source-hash:partition:labs-lint",
         "source-hash:partition:labs-reference",
         "source-hash:partition:media",
@@ -4972,6 +5080,14 @@
       ],
       "inputs": [
         "src/**",
+        "!src/database/data.*",
+        "!src/database/decimal.*",
+        "!src/database/exact.*",
+        "!src/database/functions.*",
+        "!src/database/predicate.*",
+        "!src/database/values.*",
+        "!src/database/bases.*",
+        "!src/database/policy.*",
         "!src/features/footnote/react/index.*",
         "!src/features/non-printing/react/index.*",
         "!src/features/toc/react/index.*",
@@ -5028,6 +5144,7 @@
         "!src/features/comments/react/**",
         "!src/core/**",
         "!src/database/**",
+        "!src/database/formula-vm.*",
         "!src/database/react/**",
         "!src/database/records/**",
         "!src/features/date/**",
@@ -5045,6 +5162,7 @@
         "!src/internal/edge-cron/**",
         "!src/internal/edge-crypto/**",
         "!src/internal/edge-csv/**",
+        "!src/internal/edge-xml/**",
         "!src/internal/edge-zip/**",
         "!src/internal/engine-kit/**",
         "!src/internal/exact-number.*",
@@ -5053,6 +5171,7 @@
         "!src/features/field/react/**",
         "!src/features/find/**",
         "!src/features/footnote/**",
+        "!src/internal/frontmatter-cst.*",
         "!src/approvals/**",
         "!src/board/**",
         "!src/board/react/**",
@@ -5201,6 +5320,9 @@
         "!test/database/**",
         "!test/database.*",
         "!test/database-*",
+        "!test/database/formula-vm/**",
+        "!test/database/formula-vm.*",
+        "!test/database/formula-vm-*",
         "!test/database/react/**",
         "!test/database/react.*",
         "!test/database/react-*",
@@ -5252,6 +5374,9 @@
         "!test/internal/edge-csv/**",
         "!test/internal/edge-csv.*",
         "!test/internal/edge-csv-*",
+        "!test/internal/edge-xml/**",
+        "!test/internal/edge-xml.*",
+        "!test/internal/edge-xml-*",
         "!test/internal/edge-zip/**",
         "!test/internal/edge-zip.*",
         "!test/internal/edge-zip-*",
@@ -5279,6 +5404,9 @@
         "!test/features/footnote/**",
         "!test/features/footnote.*",
         "!test/features/footnote-*",
+        "!test/internal/frontmatter-cst/**",
+        "!test/internal/frontmatter-cst.*",
+        "!test/internal/frontmatter-cst-*",
         "!test/approvals/**",
         "!test/approvals.*",
         "!test/approvals-*",

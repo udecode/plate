@@ -3,6 +3,22 @@ export const isRecord = (x: unknown): x is Record<string, unknown> =>
 const RESERVED = new Set(['__proto__', 'constructor', 'prototype']);
 /** Whether a name could reach `Object.prototype` when somebody uses it as a key. */
 export const isReserved = (name: string): boolean => RESERVED.has(name);
+/** Whether a name is a member of every object, so that a path which names it leaves the data. */
+export const isPrototypeKey = (name: string): boolean =>
+  name === 'prototype' || name in Object.prototype;
+/** Whether text has an ASCII control character, which a reader doesn't see and a browser may drop. */
+export const hasControlCharacter = (text: string): boolean =>
+  // oxlint-disable-next-line no-control-regex -- these are what it looks for.
+  /[\u0000-\u001F\u007F]/.test(text);
+/** An edge codec refuses its input. Each caller puts its own prefix in front of `code`. */
+export class EdgeError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = 'EdgeError';
+    this.code = code;
+  }
+}
 const plainPrototypes = new Set([null, Object.prototype]);
 export const isPlainRecord = (x: unknown): x is Record<string, unknown> =>
   isRecord(x) && plainPrototypes.has(Object.getPrototypeOf(x));

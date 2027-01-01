@@ -1,4 +1,17 @@
-import { isRecord, readBlockPlainText, readHeadingLevel } from '../values';
+import { isWire } from '../../internal/exact-number';
+import {
+  type Frontmatter,
+  HASH,
+  hideHashes,
+  parseFrontmatter,
+  showHashes,
+} from '../../internal/frontmatter-cst';
+import {
+  compareStrings,
+  isRecord,
+  readBlockPlainText,
+  readHeadingLevel,
+} from '../values';
 import {
   SUPERTAG_PROPS_RECORD_KEY,
   SUPERTAG_PROPS_RECORD_SET,
@@ -6,16 +19,18 @@ import {
   SUPERTAG_TAGS_RECORD_SET,
   type SupertagScalarValue,
   isForbiddenPropertyKey,
+  isScalarList,
   normalizePropertyKey,
   normalizeSupertagId,
-  normalizeZero,
+  normalizeSupertagIds,
 } from './schema-types';
 
-/** Allowed supertag property source values ('frontmatter' | 'inline' | 'record') in the workspace supertags schema, migration, and query engine. */
+/** Where a property comes from. A record wins over the text, and the text wins over the front matter. */
 export type SupertagPropertySource = 'frontmatter' | 'inline' | 'record';
 
-/** Interface defining extracted supertag document state in the workspace supertags schema, migration, and query engine. */
+/** The supertags and the properties of a document, from all three sources. */
 export interface ExtractedSupertagDocumentState {
+  /** Why the front matter cannot be read. Nothing of it is in the other fields then. */
   readonly frontmatterError?: string;
   readonly hasFrontmatter: boolean;
   readonly properties: Readonly<Record<string, SupertagScalarValue>>;
@@ -24,21 +39,20 @@ export interface ExtractedSupertagDocumentState {
   readonly title: string;
 }
 
-/** Interface defining extract supertag document options in the workspace supertags schema, migration, and query engine. */
+/** Options of `extractSupertagDocumentState`. */
 export interface ExtractSupertagDocumentOptions {
   readonly fallbackTitle?: string;
 }
 
-export const INLINE_PROP_LINE_RE =
-  /^\s*([A-Za-z_][A-Za-z0-9_-]{0,63})\s*::\s*(.*)$/;
+type SupertagProperties = Readonly<Record<string, SupertagScalarValue>>;
+/** What one source says about a document. */
+interface TaggedProperties {
+  readonly properties: SupertagProperties;
+  readonly supertags: readonly string[];
+}
 
-export const INLINE_BRACKET_PROP_RE =
-  /\[([A-Za-z_][A-Za-z0-9_-]{0,63})\s*::\s*([^\]]+)\]/g;
-
-const INLINE_TAG_RE =
-  /(?:^|[\s(])#([A-Za-z0-9][A-Za-z0-9_-]{0,63})(?=$|[\s),.;:!?])/g;
-
-export const SKIPPED_BLOCK_TYPES = new Set<string>([
+type Node = Record<string, unknown>;
+const SKIPPED_TYPES = new Set<unknown>([
   'actionButton',
   'action_button',
   'code_block',
@@ -48,437 +62,290 @@ export const SKIPPED_BLOCK_TYPES = new Set<string>([
   'records_query',
   'supertag_base',
 ]);
+const INLINE_TYPES = new Set<unknown>(['a', 'link', 'supertag']);
 
-export const isUnacceptedInsertNode = (
-  node: Record<string, unknown>
-): boolean => {
-  if (node.authoredInsert === true) {
-    return true;
-  }
-  if (Array.isArray(node.authored)) {
-    return node.authored.some(
-      (entry) => isRecord(entry) && entry.kind === 'insert'
-    );
-  }
-  return isRecord(node.authored) && node.authored.kind === 'insert';
+/** Whether the document does not have this content yet, or shows it without meaning it. */
+export const isSkipped = (node: Node): boolean => {
+  const marks = Array.isArray(node.authored) ? node.authored : [node.authored];
+  return (
+    node.authoredInsert === true ||
+    marks.some((mark) => isRecord(mark) && mark.kind === 'insert') ||
+    SKIPPED_TYPES.has(node.type)
+  );
 };
-
-export const hasNestedBlockChild = (children: readonly unknown[]): boolean =>
-  children.some(
+/** Whether a block holds text and no other block. */
+export const isTextBlock = (children: readonly unknown[]): boolean =>
+  !children.some(
     (child) =>
       isRecord(child) &&
       Array.isArray(child.children) &&
-      child.type !== 'supertag' &&
-      child.type !== 'a' &&
-      child.type !== 'link'
+      !INLINE_TYPES.has(child.type)
+  );
+/** The text that can hold properties. Code and supertags cannot. */
+export const propertyTextOf = (block: Node): string =>
+  readBlockPlainText(
+    block,
+    (node, isNested) =>
+      isSkipped(node) ||
+      (isNested && node.type === 'supertag') ||
+      (typeof node.text === 'string' && node.code === true)
   );
 
-export const parseScalarLiteral = (rawInput: string): SupertagScalarValue => {
-  const raw = rawInput.trim();
-  if (raw.length === 0 || raw === 'null' || raw === '~') return null;
-  if (raw === 'true') return true;
-  if (raw === 'false') return false;
-  if (
-    (raw.startsWith('"') && raw.endsWith('"') && raw.length >= 2) ||
-    (raw.startsWith("'") && raw.endsWith("'") && raw.length >= 2)
-  ) {
-    const inner = raw.slice(1, -1);
-    return raw.startsWith('"')
-      ? inner
-          .replaceAll('\\n', '\n')
-          .replaceAll('\\"', '"')
-          .replaceAll('\\\\', '\\')
-      : inner.replaceAll("''", "'");
+const LINE_PROPERTY = /^\s*([A-Za-z_][\w-]{0,63})\s*::\s*(.*)$/;
+export const BRACKET_PROPERTY = /\[([A-Za-z_][\w-]{0,63})\s*::\s*([^\]]+)\]/g;
+const INLINE_TAG = /(?:^|[\s(])#([A-Za-z0-9][\w-]{0,63})(?=$|[\s),.;:!?])/g;
+
+/** `key:: value` over the whole line. */
+export const linePropertyOf = (text: string) => {
+  const match = LINE_PROPERTY.exec(text);
+  return match && { key: normalizePropertyKey(match[1]), value: match[2] };
+};
+/** Every `[key:: value]` of the line. */
+export const bracketPropertiesOf = (text: string) =>
+  Array.from(text.matchAll(BRACKET_PROPERTY), ([, key, value]) => ({
+    key: normalizePropertyKey(key),
+    value,
+  }));
+
+/** The value of a property that is written in text, such as `12`, `"a b"` or `[a, b]`. */
+export const parseScalarLiteral = (input: string): SupertagScalarValue => {
+  const raw = input.trim();
+  if (raw === '' || raw === 'null' || raw === '~') return null;
+  if (raw === 'true' || raw === 'false') return raw === 'true';
+  if (/^"[^]*"$/.test(raw)) {
+    return raw
+      .slice(1, -1)
+      .replaceAll(/\\([n"\\])/g, (_, name) => (name === 'n' ? '\n' : name));
   }
-  if (raw.startsWith('[') && raw.endsWith(']')) {
-    const body = raw.slice(1, -1).trim();
-    if (body.length === 0) return [];
-    return body
+  if (/^'[^]*'$/.test(raw)) return raw.slice(1, -1).replaceAll("''", "'");
+  if (/^\[[^]*\]$/.test(raw)) {
+    return raw
+      .slice(1, -1)
       .split(',')
-      .map((item) => {
-        const parsed = parseScalarLiteral(item);
-        return parsed === null ? '' : String(parsed);
-      })
-      .filter((item) => item.length > 0);
+      .map((item) => String(parseScalarLiteral(item) ?? ''))
+      .filter(Boolean);
   }
-  if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(raw)) {
-    const n = Number(raw);
-    if (Number.isFinite(n)) return normalizeZero(n);
-  }
-  return raw;
+  const isNumber = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(raw);
+  return isNumber && Number.isFinite(Number(raw)) ? Number(raw) + 0 : raw;
 };
 
-const coerceScalarValue = (value: unknown): SupertagScalarValue | undefined => {
-  if (value === null) return null;
-  if (typeof value === 'boolean' || typeof value === 'string') return value;
+/** Makes a plain number of each one that JSON holds as text. */
+const numbersOf = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(numbersOf);
+  return isWire(value) ? Number(value.value) : value;
+};
+/** Undefined when no property can hold the value. */
+export const propertyValueOf = (
+  value: unknown
+): SupertagScalarValue | undefined => {
+  if (value === null || typeof value === 'boolean') return value;
+  if (typeof value === 'string') return value;
   if (typeof value === 'number') {
-    return Number.isFinite(value) ? normalizeZero(value) : undefined;
+    return Number.isFinite(value) ? value + 0 : undefined;
   }
-  if (Array.isArray(value)) {
-    const items: string[] = [];
-    for (const item of value) {
-      if (typeof item === 'string') items.push(item);
-      else if (
-        (typeof item === 'number' && Number.isFinite(item)) ||
-        typeof item === 'boolean'
-      ) {
-        items.push(String(item));
-      }
-    }
-    return items;
-  }
-  return undefined;
+  if (!Array.isArray(value)) return undefined;
+  return value
+    .map(propertyValueOf)
+    .filter(
+      (item) => item !== null && item !== undefined && !isScalarList(item)
+    )
+    .map(String);
 };
 
-const skipPropertyText = (
-  node: Record<string, unknown>,
-  nested: boolean
-): boolean =>
-  isUnacceptedInsertNode(node) ||
-  (nested && node.type === 'supertag') ||
-  (typeof node.type === 'string' && SKIPPED_BLOCK_TYPES.has(node.type)) ||
-  (typeof node.text === 'string' && node.code === true);
-
-export const collectAcceptedTextFromElement = (
-  node: Record<string, unknown>
-): string => readBlockPlainText(node, skipPropertyText);
-
-/** Evaluates extract inline properties from nodes in the workspace supertags schema, migration, and query engine. */
+/** Finds the supertags and the `key:: value` properties in the text of some blocks. */
 export const extractInlinePropertiesFromNodes = (
   nodes: readonly unknown[]
-): Readonly<{
-  properties: Readonly<Record<string, SupertagScalarValue>>;
-  supertags: readonly string[];
-}> => {
+): TaggedProperties => {
   const properties: Record<string, SupertagScalarValue> = {};
-  const tags = new Set<string>();
-
-  const walk = (list: readonly unknown[]): void => {
-    for (const rawNode of list) {
-      if (!isRecord(rawNode)) continue;
-      if (isUnacceptedInsertNode(rawNode)) continue;
-      const nodeType = typeof rawNode.type === 'string' ? rawNode.type : '';
-      if (nodeType && SKIPPED_BLOCK_TYPES.has(nodeType)) continue;
-
-      if (nodeType === 'supertag') {
-        const rawTag =
-          typeof rawNode.tag === 'string'
-            ? rawNode.tag
-            : typeof rawNode.value === 'string'
-              ? rawNode.value
-              : '';
-        const normalized = normalizeSupertagId(rawTag);
-        if (normalized) tags.add(normalized);
-        continue;
-      }
-
-      if (typeof rawNode.text === 'string') {
-        if (rawNode.code === true) continue;
-        INLINE_TAG_RE.lastIndex = 0;
-        let match = INLINE_TAG_RE.exec(rawNode.text);
-        while (match !== null) {
-          const normalized = normalizeSupertagId(match[1] ?? '');
-          if (normalized) tags.add(normalized);
-          match = INLINE_TAG_RE.exec(rawNode.text);
-        }
-        continue;
-      }
-
-      if (Array.isArray(rawNode.children)) {
-        if (!hasNestedBlockChild(rawNode.children)) {
-          const lineText = collectAcceptedTextFromElement(rawNode);
-          const lineMatch = INLINE_PROP_LINE_RE.exec(lineText);
-          if (lineMatch) {
-            const key = normalizePropertyKey(lineMatch[1] ?? '');
-            if (key) {
-              properties[key] = parseScalarLiteral(lineMatch[2] ?? '');
-            }
-          } else {
-            INLINE_BRACKET_PROP_RE.lastIndex = 0;
-            let bMatch = INLINE_BRACKET_PROP_RE.exec(lineText);
-            while (bMatch !== null) {
-              const key = normalizePropertyKey(bMatch[1] ?? '');
-              if (key) {
-                properties[key] = parseScalarLiteral(bMatch[2] ?? '');
-              }
-              bMatch = INLINE_BRACKET_PROP_RE.exec(lineText);
-            }
+  const tags: string[] = [];
+  const visit = (list: readonly unknown[]): void => {
+    for (const node of list) {
+      if (!isRecord(node) || isSkipped(node)) continue;
+      if (node.type === 'supertag') {
+        const tag = typeof node.tag === 'string' ? node.tag : node.value;
+        tags.push(normalizeSupertagId(tag as string));
+      } else if (typeof node.text === 'string') {
+        if (node.code === true) continue;
+        for (const [, tag] of node.text.matchAll(INLINE_TAG)) tags.push(tag);
+      } else if (Array.isArray(node.children)) {
+        if (isTextBlock(node.children)) {
+          const text = propertyTextOf(node);
+          const line = linePropertyOf(text);
+          for (const { key, value } of line
+            ? [line]
+            : bracketPropertiesOf(text)) {
+            if (key) properties[key] = parseScalarLiteral(value);
           }
         }
-
-        walk(rawNode.children);
+        visit(node.children);
       }
     }
   };
+  visit(nodes);
+  return { properties, supertags: normalizeSupertagIds(tags) };
+};
 
-  walk(nodes);
+type YamlNode = NonNullable<Frontmatter['root']>;
+/** What a node holds. Each number is a plain one, so a map never passes for the text of a number. */
+const valueOf = ({ entries, kind, value }: YamlNode): unknown => {
+  if (kind === 'list') return entries.map(({ node }) => valueOf(node));
+  if (kind === 'map') {
+    return Object.fromEntries(
+      entries.map(({ key, node }) => [showHashes(String(key)), valueOf(node)])
+    );
+  }
+  return typeof value === 'string' ? showHashes(value) : numbersOf(value);
+};
 
+/** Whether a value goes on over the next line without a `|` or a `>`. A property with a typo in its colon would be a part of it. */
+const runsOver = (source: string, { entries }: YamlNode): boolean =>
+  entries.some(({ mark, node }) => {
+    if (node.kind !== 'scalar') return runsOver(source, node);
+    const text = source.slice(mark, node.to);
+    return text.includes('\n') && !/^[ \t]*[|>]/.test(text);
+  });
+
+/**
+ * Reads a YAML map that has no fences around it. Gives the reason when it cannot.
+ * `#deal` stays text, because a tag that gets lost takes the redaction of its fields with it.
+ */
+export const readYaml = (
+  yaml: string
+): Readonly<Record<string, unknown>> | string => {
+  if (yaml.includes(HASH)) return 'It has a character that is no text';
+  const source = `---\n${hideHashes(yaml)}\n---\n`;
+  const parsed = parseFrontmatter(source);
+  if (!parsed.ok) return parsed.message;
+  if (parsed.body !== source.length) return 'It has a fence inside';
+  if (!parsed.root) return {};
+  if (runsOver(source, parsed.root)) {
+    return 'Text over more than one line needs a | or a >';
+  }
+  return valueOf(parsed.root) as Record<string, unknown>;
+};
+interface SupertagFrontmatter extends TaggedProperties {
+  readonly title?: string;
+}
+/** Reads front matter without its fences. It gives the reason when one part cannot be a property, because a redaction has to know them all. */
+export const readSupertagFrontmatter = (
+  yaml: string
+): SupertagFrontmatter | string => {
+  const data = readYaml(yaml);
+  if (typeof data === 'string') return `Malformed frontmatter: ${data}.`;
+  const properties: Record<string, SupertagScalarValue> = {};
+  const tags: string[] = [];
+  let title: string | undefined;
+  for (const [key, raw] of Object.entries(data)) {
+    if (isForbiddenPropertyKey(key)) {
+      return `Forbidden frontmatter key "${key}".`;
+    }
+    const value = propertyValueOf(raw);
+    const isNested = Array.isArray(raw) && raw.some(isRecord);
+    if (value === undefined || isNested) {
+      return `Frontmatter key "${key}" holds more than text, numbers and lists.`;
+    }
+    const name = key.toLowerCase();
+    if (name === 'title' && typeof value === 'string' && value.trim()) {
+      title = value.trim();
+    } else if (name === 'tags' || name === 'supertags') {
+      const text = typeof value === 'string' ? [value] : [];
+      const named = isScalarList(value) ? value : text;
+      if (named.some((tag) => /,|#\w/.test(tag.replace(/^\s*#+/, '')))) {
+        return `Several tags in "${key}" need a list.`;
+      }
+      tags.push(...named);
+    } else if (normalizePropertyKey(key)) {
+      properties[normalizePropertyKey(key)] = value;
+    }
+  }
+  return { properties, supertags: normalizeSupertagIds(tags), title };
+};
+
+/** The front matter text that a document carries, if any. */
+export const frontmatterOf = (document: Node) => {
+  const meta = isRecord(document.meta) ? document.meta : {};
+  const frontmatter = meta['markdown.frontmatter'];
+  return isRecord(frontmatter) && typeof frontmatter.value === 'string'
+    ? { format: undefined, ...frontmatter, value: frontmatter.value }
+    : null;
+};
+/** The blocks of the document, and then those of its other roots in the order of their names. */
+export const contentsOf = (
+  document: Node
+): ReadonlyArray<readonly unknown[]> => {
+  const roots = Object.entries(isRecord(document.roots) ? document.roots : {})
+    .sort(([a], [b]) => compareStrings(a, b))
+    .map(([, blocks]) => blocks);
+  return [document.children, ...roots].filter((list) => Array.isArray(list));
+};
+const recordOf = (document: Node, set: string, key: string): Node => {
+  const records = isRecord(document.records) ? document.records[set] : null;
+  const row = isRecord(records) ? records[key] : null;
+  return isRecord(row) ? row : {};
+};
+const readRecords = (document: Node): TaggedProperties => {
+  const properties: Record<string, SupertagScalarValue> = {};
+  const row = recordOf(
+    document,
+    SUPERTAG_PROPS_RECORD_SET,
+    SUPERTAG_PROPS_RECORD_KEY
+  );
+  for (const [raw, value] of Object.entries(row)) {
+    const key = normalizePropertyKey(raw);
+    const scalar = propertyValueOf(numbersOf(value));
+    if (key && scalar !== undefined) properties[key] = scalar;
+  }
+  const { tags } = recordOf(
+    document,
+    SUPERTAG_TAGS_RECORD_SET,
+    SUPERTAG_TAGS_RECORD_KEY
+  );
   return {
     properties,
-    supertags: [...tags].sort(),
+    supertags: normalizeSupertagIds(Array.isArray(tags) ? tags : []),
   };
 };
 
-type StrictFrontmatterParseResult = Readonly<{
-  error?: string;
-  fields: Readonly<Record<string, SupertagScalarValue>>;
-  ok: boolean;
-  tags: readonly string[];
-  title?: string;
-}>;
-
-const fmFail = (error: string): StrictFrontmatterParseResult => ({
-  error,
-  fields: {},
-  ok: false,
-  tags: [],
-});
-
-export const parseStrictFrontmatterText = (
-  rawYaml: string
-): StrictFrontmatterParseResult => {
-  const fields: Record<string, SupertagScalarValue> = {};
-  const tags = new Set<string>();
-  const seenKeys = new Set<string>();
-  let title: string | undefined;
-
-  const lines = rawYaml.replaceAll('\r\n', '\n').split('\n');
-  let i = 0;
-  while (i < lines.length) {
-    const line = lines[i];
-    const trimmed = line.trim();
-    if (trimmed.length === 0 || trimmed.startsWith('#')) {
-      i += 1;
-      continue;
-    }
-    if (/^\s/.test(line)) {
-      return fmFail(`Unexpected indentation at frontmatter line ${i + 1}.`);
-    }
-    const colonIdx = line.indexOf(':');
-    if (colonIdx <= 0) {
-      return fmFail(`Malformed frontmatter line ${i + 1}.`);
-    }
-    const rawKey = line.slice(0, colonIdx).trim();
-    if (isForbiddenPropertyKey(rawKey)) {
-      return fmFail(`Forbidden frontmatter key "${rawKey}".`);
-    }
-    const lowerKey = rawKey.toLowerCase();
-    if (seenKeys.has(lowerKey)) {
-      return fmFail(`Duplicate frontmatter key "${rawKey}".`);
-    }
-    seenKeys.add(lowerKey);
-
-    const rest = line.slice(colonIdx + 1).trim();
-    if (rest.startsWith('&') || rest.startsWith('*') || rest.startsWith('!')) {
-      return fmFail(
-        'YAML anchors, aliases, and custom tags are forbidden in frontmatter.'
-      );
-    }
-
-    let value: SupertagScalarValue;
-    if (rest.length === 0) {
-      const listItems: string[] = [];
-      let j = i + 1;
-      while (j < lines.length) {
-        const sub = lines[j];
-        if (sub.trim().length === 0 || sub.trim().startsWith('#')) {
-          j += 1;
-          continue;
-        }
-        const itemMatch = /^\s+-\s+(.*)$/.exec(sub);
-        if (!itemMatch) break;
-        const parsedItem = parseScalarLiteral(itemMatch[1] ?? '');
-        if (parsedItem !== null) listItems.push(String(parsedItem));
-        j += 1;
-      }
-      if (j === i + 1) {
-        value = null;
-      } else {
-        value = listItems;
-        i = j - 1;
-      }
-    } else {
-      if (
-        (rest.startsWith('"') && !rest.endsWith('"')) ||
-        (rest.startsWith("'") && !rest.endsWith("'")) ||
-        (rest.startsWith('[') && !rest.endsWith(']'))
-      ) {
-        return fmFail(
-          `Unterminated scalar or array in frontmatter key "${rawKey}".`
-        );
-      }
-      value = parseScalarLiteral(rest);
-    }
-
-    if (lowerKey === 'title' && typeof value === 'string' && value.trim()) {
-      title = value.trim();
-    } else if (lowerKey === 'tags' || lowerKey === 'supertags') {
-      const list = Array.isArray(value)
-        ? value
-        : typeof value === 'string'
-          ? [value]
-          : [];
-      for (const item of list) {
-        const normalized = normalizeSupertagId(item);
-        if (normalized) tags.add(normalized);
-      }
-    } else {
-      const normalizedKey = normalizePropertyKey(rawKey);
-      if (normalizedKey) {
-        fields[normalizedKey] = value;
-      }
-    }
-    i += 1;
-  }
-
-  return {
-    fields,
-    ok: true,
-    tags: [...tags].sort(),
-    ...(title !== undefined ? { title } : {}),
-  };
-};
-
-export const serializeFrontmatterScalar = (
-  value: SupertagScalarValue
-): string => {
-  if (value === null) return 'null';
-  if (typeof value === 'boolean' || typeof value === 'number') {
-    return String(value);
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map((item) => JSON.stringify(item)).join(', ')}]`;
-  }
-  return JSON.stringify(value);
-};
-
-const extractTitleFromNodes = (
-  nodes: readonly unknown[]
-): string | undefined => {
-  for (const node of nodes) {
-    if (!isRecord(node) || isUnacceptedInsertNode(node)) continue;
-    if (readHeadingLevel(node) === 1) {
-      const text = collectAcceptedTextFromElement(node).trim();
-      if (text.length > 0) return text;
-    }
-  }
-  return undefined;
-};
-
-const extractRecordBackedSupertags = (
-  document: Record<string, unknown>
-): Readonly<{
-  properties: Readonly<Record<string, SupertagScalarValue>>;
-  supertags: readonly string[];
-}> => {
-  const properties: Record<string, SupertagScalarValue> = {};
-  const tags = new Set<string>();
-  const { records } = document;
-  if (!isRecord(records)) return { properties, supertags: [] };
-
-  const propsSet = records[SUPERTAG_PROPS_RECORD_SET];
-  if (isRecord(propsSet)) {
-    const propsRow = propsSet[SUPERTAG_PROPS_RECORD_KEY];
-    if (isRecord(propsRow)) {
-      for (const [rawKey, rawVal] of Object.entries(propsRow)) {
-        const key = normalizePropertyKey(rawKey);
-        if (!key) continue;
-        const coerced = coerceScalarValue(rawVal);
-        if (coerced !== undefined) properties[key] = coerced;
-      }
-    }
-  }
-
-  const tagsSet = records[SUPERTAG_TAGS_RECORD_SET];
-  if (isRecord(tagsSet)) {
-    const tagsRow = tagsSet[SUPERTAG_TAGS_RECORD_KEY];
-    if (isRecord(tagsRow) && Array.isArray(tagsRow.tags)) {
-      for (const rawTag of tagsRow.tags) {
-        if (typeof rawTag !== 'string') continue;
-        const normalized = normalizeSupertagId(rawTag);
-        if (normalized) tags.add(normalized);
-      }
-    }
-  }
-
-  return { properties, supertags: [...tags].sort() };
-};
-
-/** Evaluates extract supertag document state in the workspace supertags schema, migration, and query engine. */
+/** Reads the supertags, the properties and the title of an editor document. */
 export const extractSupertagDocumentState = (
   document: unknown,
-  options?: ExtractSupertagDocumentOptions
+  { fallbackTitle = 'Untitled' }: ExtractSupertagDocumentOptions = {}
 ): ExtractedSupertagDocumentState => {
-  if (!isRecord(document)) {
-    return {
-      hasFrontmatter: false,
-      properties: {},
-      sources: {},
-      supertags: [],
-      title: options?.fallbackTitle ?? 'Untitled',
-    };
+  const doc = isRecord(document) ? document : {};
+  const frontmatter = frontmatterOf(doc);
+  const isYaml =
+    frontmatter?.format === undefined || frontmatter.format === 'yaml';
+  const header =
+    frontmatter && isYaml ? readSupertagFrontmatter(frontmatter.value) : null;
+  const sources: Array<[SupertagPropertySource, TaggedProperties]> = [
+    ['inline', extractInlinePropertiesFromNodes(contentsOf(doc).flat())],
+    ['record', readRecords(doc)],
+  ];
+  if (header && typeof header !== 'string') {
+    sources.unshift(['frontmatter', header]);
   }
-
-  const children = Array.isArray(document.children) ? document.children : [];
-  const rootNodes: unknown[] = [...children];
-  if (isRecord(document.roots)) {
-    for (const rootKey of Object.keys(document.roots).sort()) {
-      const rootVal = Object.hasOwn(document.roots, rootKey)
-        ? document.roots[rootKey]
-        : undefined;
-      if (Array.isArray(rootVal)) rootNodes.push(...rootVal);
-    }
-  }
-
-  const properties: Record<string, SupertagScalarValue> = {};
-  const sources: Record<string, SupertagPropertySource> = {};
-  const tags = new Set<string>();
-  let title: string | undefined;
-  let hasFrontmatter = false;
-  let frontmatterError: string | undefined;
-
-  // Precedence order: 1. local frontmatter < 2. inline children < 3. replicated #1 records.
-  if (isRecord(document.meta)) {
-    const fm = document.meta['markdown.frontmatter'];
-    if (isRecord(fm) && typeof fm.value === 'string') {
-      hasFrontmatter = true;
-      if (fm.format === 'yaml' || fm.format === undefined) {
-        const parsed = parseStrictFrontmatterText(fm.value);
-        if (!parsed.ok) {
-          frontmatterError = parsed.error ?? 'Malformed frontmatter.';
-        } else {
-          if (parsed.title) ({ title } = parsed);
-          for (const tag of parsed.tags) tags.add(tag);
-          for (const [k, v] of Object.entries(parsed.fields)) {
-            properties[k] = v;
-            sources[k] = 'frontmatter';
-          }
-        }
-      }
-    }
-  }
-
-  const inline = extractInlinePropertiesFromNodes(rootNodes);
-  for (const tag of inline.supertags) tags.add(tag);
-  for (const [k, v] of Object.entries(inline.properties)) {
-    properties[k] = v;
-    sources[k] = 'inline';
-  }
-
-  const rec = extractRecordBackedSupertags(document);
-  for (const tag of rec.supertags) tags.add(tag);
-  for (const [k, v] of Object.entries(rec.properties)) {
-    properties[k] = v;
-    sources[k] = 'record';
-  }
-
-  const headingTitle = extractTitleFromNodes(children);
+  const headings = (Array.isArray(doc.children) ? doc.children : []).map(
+    (node) =>
+      isRecord(node) && readHeadingLevel(node) === 1
+        ? propertyTextOf(node).trim()
+        : ''
+  );
+  const title = typeof header === 'string' ? undefined : header?.title;
   return {
-    ...(frontmatterError ? { frontmatterError } : {}),
-    hasFrontmatter,
-    properties,
-    sources,
-    supertags: [...tags].sort(),
-    title: title ?? headingTitle ?? options?.fallbackTitle ?? 'Untitled',
+    ...(typeof header === 'string' ? { frontmatterError: header } : {}),
+    hasFrontmatter: frontmatter !== null,
+    properties: Object.assign(
+      {},
+      ...sources.map(([, from]) => from.properties)
+    ),
+    sources: Object.fromEntries(
+      sources.flatMap(([source, { properties }]) =>
+        Object.keys(properties).map((key) => [key, source])
+      )
+    ),
+    supertags: normalizeSupertagIds(
+      sources.flatMap(([, { supertags }]) => supertags)
+    ),
+    title: title ?? headings.find(Boolean) ?? fallbackTitle,
   };
 };

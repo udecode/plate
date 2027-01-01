@@ -1,9 +1,6 @@
+import { hasControlCharacter } from '../../../internal/engine-kit';
 import type { BasesEvaluatedRow, BasesGalleryConfig } from './bases-types';
-import {
-  firstPresentField,
-  readProjectedRowField,
-  resolveRowLabel,
-} from './projection';
+import { fieldOf, readProjectedRowField, resolveRowLabel } from './projection';
 import { formatFormulaScalar } from './scalars';
 
 /** Structured payload carrying `coverUrl`, `fields`, `id`, `row`, `title` for the records formula and workbook engine. */
@@ -22,6 +19,9 @@ export type GalleryProjection = Readonly<{
   fit: 'contain' | 'cover';
 }>;
 
+const LOCAL = 'https://local.invalid';
+/** A browser reads `//` and `/\\` at the start as another host. */
+const OTHER_HOST = /^\/[/\\]/;
 /**
  * Validates Gallery cover URLs via `new URL`, permitting only safe `http:`,
  * `https:`, or clean same-origin root-relative paths while rejecting
@@ -29,33 +29,15 @@ export type GalleryProjection = Readonly<{
  * ASCII control characters.
  */
 export function sanitizeGalleryUrl(raw: unknown): string | null {
-  if (typeof raw !== 'string') return null;
-  for (let i = 0; i < raw.length; i += 1) {
-    const code = raw.charCodeAt(i);
-    if (code <= 0x1f || code === 0x7f) return null;
-  }
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  if (trimmed.startsWith('//') || trimmed.startsWith('/\\')) return null;
-  if (trimmed.startsWith('/')) {
-    try {
-      const parsed = new URL(trimmed, 'https://local.invalid');
-      if (parsed.origin !== 'https://local.invalid') return null;
-      const normalized = `${parsed.pathname}${parsed.search}${parsed.hash}`;
-      if (normalized.startsWith('//') || normalized.startsWith('/\\')) {
-        return null;
-      }
-      return normalized;
-    } catch {
-      return null;
-    }
-  }
+  if (typeof raw !== 'string' || hasControlCharacter(raw)) return null;
+  const text = raw.trim();
+  const isLocal = text.startsWith('/');
+  if (OTHER_HOST.test(text)) return null;
   try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-      return null;
-    }
-    return parsed.href;
+    const url = new URL(text, isLocal ? LOCAL : undefined);
+    if (!isLocal) return /^https?:$/.test(url.protocol) ? url.href : null;
+    const path = `${url.pathname}${url.search}${url.hash}`;
+    return url.origin !== LOCAL || OTHER_HOST.test(path) ? null : path;
   } catch {
     return null;
   }
@@ -64,35 +46,23 @@ export function sanitizeGalleryUrl(raw: unknown): string | null {
 /** Projects gallery view from `rows`, `config` into a view-ready structure for the records formula and workbook engine. */
 export function projectGalleryView(
   rows: readonly BasesEvaluatedRow[],
-  config?: BasesGalleryConfig
+  config: BasesGalleryConfig = {}
 ): GalleryProjection {
-  const aspectRatio = config?.aspectRatio ?? '16:9';
-  const fit = config?.fit ?? 'cover';
-  const coverField =
-    config?.coverField ??
-    firstPresentField(rows, ['cover', 'image', 'thumbnail', 'avatar']);
-
-  const cards: GalleryCardItem[] = rows.map((row) => {
-    const coverRaw = readProjectedRowField(row, coverField);
-    const coverUrl = sanitizeGalleryUrl(formatFormulaScalar(coverRaw));
-    const fields: Array<{ key: string; value: string }> = [];
-    for (const [k, v] of Object.entries(row.values)) {
-      if (k === coverField || k === 'file.name') continue;
-      const text = formatFormulaScalar(v);
-      if (text) fields.push({ key: k, value: text });
-    }
+  const { aspectRatio = '16:9', fit = 'cover' } = config;
+  const coverField = fieldOf(rows, 'gallery', 'coverField', config.coverField);
+  const cards = rows.map((row) => {
+    const cover = formatFormulaScalar(readProjectedRowField(row, coverField));
     return {
-      coverUrl,
-      fields,
+      coverUrl: sanitizeGalleryUrl(cover),
+      fields: Object.entries(row.values).flatMap(([key, raw]) => {
+        const value = formatFormulaScalar(raw);
+        const isShown = value && key !== coverField && key !== 'file.name';
+        return isShown ? [{ key, value }] : [];
+      }),
       id: row.id,
       row,
       title: resolveRowLabel(row),
     };
   });
-
-  return {
-    aspectRatio,
-    cards,
-    fit,
-  };
+  return { aspectRatio, cards, fit };
 }

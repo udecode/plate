@@ -1,439 +1,288 @@
-import { evaluateFormulaAst } from '../records/evaluate';
-import type {
-  RelationalRow,
-  RelationalTableSchema,
+import { compileMembrane, NOT_FOUND, type Policy } from '../../policy';
+import {
+  isScalarColumn,
+  type RelationalRow,
+  type RelationalTableInput,
+  type RelationalTableSchema,
 } from '../records/relations';
 import {
-  isBlockedPropertyKey,
-  isFormulaError,
-  type FormulaLimits,
+  normalizeCanonicalScalar,
   type FormulaScalar,
 } from '../records/scalars';
-import {
-  DEFAULT_RULE_STEP_LIMIT,
-  isScalarColumn,
-  normalizeCellScalar,
-  validatePortalConditionAst,
-} from './conditions';
+import { conditionsFor, type ConditionFacts, type Values } from './conditions';
 import type {
   PortalActor,
-  PortalConditionRoot,
   PortalDefinition,
+  PortalMutationRefusalCode,
   PortalPermissionFlag,
+  PortalProjectOptions,
   PortalRowOwnerMatchKey,
-  PortalRuleScope,
 } from './model';
 
-/** Normalizes portal owner identity from `actor`, `matchKey` for safe handling in the edge-safe engine. */
-export function normalizePortalOwnerIdentity(
-  actor: PortalActor,
-  matchKey: PortalRowOwnerMatchKey = 'email'
-): string | null {
-  if (matchKey === 'id') {
-    const trimmed = typeof actor.id === 'string' ? actor.id.trim() : '';
-    return trimmed ? trimmed : null;
-  }
-  const email =
-    typeof actor.email === 'string' ? actor.email.trim().toLowerCase() : '';
-  if (!email || !email.includes('@')) return null;
-  return email;
-}
+type Refusal = readonly [code: PortalMutationRefusalCode, reason: string];
 
-export function normalizeOwnerCellToken(
+/** The name of an owner, in one form for the actor and for the cells. */
+export function ownerToken(
   raw: unknown,
   matchKey: PortalRowOwnerMatchKey
 ): string | null {
-  if (typeof raw !== 'string') return null;
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  if (matchKey === 'email') {
-    const lower = trimmed.toLowerCase();
-    return lower.includes('@') ? lower : null;
-  }
-  return trimmed;
+  const text = typeof raw === 'string' ? raw.trim() : '';
+  if (matchKey === 'id') return text || null;
+  return text.includes('@') ? text.toLowerCase() : null;
 }
+
+/** Normalizes portal owner identity from `actor`, `matchKey` for safe handling in the edge-safe engine. */
+export const normalizePortalOwnerIdentity = (
+  actor: PortalActor,
+  matchKey: PortalRowOwnerMatchKey = 'email'
+): string | null =>
+  ownerToken(matchKey === 'id' ? actor.id : actor.email, matchKey);
 
 /** Returns whether the given input satisfies the portal row owner bypass check in the edge-safe engine. */
 export function isPortalRowOwnerBypass(
   portal: PortalDefinition,
   actor: PortalActor
 ): boolean {
-  if (actor.isOwner === true) return true;
-  const bypass = portal.rowOwnerBypassRoles;
-  if (!bypass || bypass.length === 0) return false;
-  const bypassSet = new Set(bypass.map((r) => r.trim().toLowerCase()));
-  const actorRoles = [actor.role, ...(actor.roles ?? [])];
-  return actorRoles.some(
-    (r) => typeof r === 'string' && bypassSet.has(r.trim().toLowerCase())
+  const fold = (role: unknown) =>
+    typeof role === 'string' ? role.trim().toLowerCase() : null;
+  const bypass = new Set((portal.rowOwnerBypassRoles ?? []).map(fold));
+  return (
+    actor.isOwner === true ||
+    [actor.role, ...(actor.roles ?? [])].some(
+      (role) => typeof role === 'string' && bypass.has(fold(role))
+    )
   );
 }
 
+const OWN_ROWS: Policy = {
+  read: {
+    kind: 'or',
+    items: [
+      { kind: 'cmp', op: 'eq', path: ['actor', 'seesAll'], value: true },
+      {
+        kind: 'arr',
+        op: 'hasAny',
+        path: ['row', 'owners'],
+        values: { path: ['actor', 'names'] },
+      },
+    ],
+  },
+};
+/** Decides which rows belong to an actor. A portal that names no owner gives every row to everybody. */
+function ownerGate(portal: PortalDefinition, actor: PortalActor) {
+  const { rowOwnerColumns = [], rowOwnerMatchKey = 'email' } = portal;
+  const name = normalizePortalOwnerIdentity(actor, rowOwnerMatchKey);
+  const seesAll =
+    rowOwnerColumns.length === 0 || isPortalRowOwnerBypass(portal, actor);
+  const viewer = { names: name ? [name] : [], seesAll };
+  const gate = compileMembrane(OWN_ROWS, viewer, 'read', { columns: [] });
+  return ({ cells }: RelationalRow): boolean => {
+    const owners = rowOwnerColumns
+      .flatMap((id) => cells[id] as readonly unknown[] | string)
+      .flatMap((raw) => ownerToken(raw, rowOwnerMatchKey) ?? []);
+    return gate.read({ cells: { owners } }) !== NOT_FOUND;
+  };
+}
 /** Runs matches portal row owner from `row`, `portal`, `actor` within the edge-safe engine. */
-export function matchesPortalRowOwner(
+export const matchesPortalRowOwner = (
   row: RelationalRow,
   portal: PortalDefinition,
   actor: PortalActor
-): boolean {
-  const ownerCols = portal.rowOwnerColumns;
-  if (!ownerCols || ownerCols.length === 0) return true;
-  if (isPortalRowOwnerBypass(portal, actor)) return true;
-  const matchKey = portal.rowOwnerMatchKey ?? 'email';
-  const identity = normalizePortalOwnerIdentity(actor, matchKey);
-  if (!identity) return false;
+): boolean => ownerGate(portal, actor)(row);
 
-  for (const colId of ownerCols) {
-    const cell = row.cells[colId];
-    if (typeof cell === 'string') {
-      const token = normalizeOwnerCellToken(cell, matchKey);
-      if (token !== null && token === identity) return true;
-    } else if (Array.isArray(cell)) {
-      for (const item of cell) {
-        const token = normalizeOwnerCellToken(item, matchKey);
-        if (token !== null && token === identity) return true;
-      }
-    }
-  }
-  return false;
-}
-
-function buildMemberResolver(
-  env: Readonly<{
-    actor: PortalActor;
-    form?: Readonly<Record<string, FormulaScalar>>;
-    newRec?: Readonly<Record<string, FormulaScalar>>;
-    rec?: Readonly<Record<string, FormulaScalar>>;
-    scalarColumns?: ReadonlySet<string>;
-  }>
-): (path: readonly string[]) => FormulaScalar | undefined {
-  const normalizedRoles = [
-    ...new Set(
-      [env.actor.role, ...(env.actor.roles ?? [])]
-        .filter(
-          (r): r is string => typeof r === 'string' && r.trim().length > 0
-        )
-        .map((r) => r.trim())
-    ),
-  ];
-
-  return (path: readonly string[]): FormulaScalar | undefined => {
-    if (path.length < 2) return undefined;
-    for (const seg of path) {
-      if (isBlockedPropertyKey(seg)) return { error: '#NAME?' };
-    }
-    const [root, second, third] = path;
-    if (root === 'user') {
-      if (path.length === 2) {
-        switch (second) {
-          case 'id': {
-            return env.actor.id || null;
-          }
-          case 'email': {
-            return env.actor.email
-              ? env.actor.email.trim().toLowerCase()
-              : null;
-          }
-          case 'role': {
-            return env.actor.role || null;
-          }
-          case 'roles': {
-            return normalizedRoles;
-          }
-          case 'isOwner': {
-            return env.actor.isOwner === true;
-          }
-          case 'tenantId': {
-            return env.actor.tenantId ?? null;
-          }
-          default: {
-            return undefined;
-          }
-        }
-      }
-      if (path.length === 3 && second === 'attributes' && third) {
-        if (
-          env.actor.attributes &&
-          Object.hasOwn(env.actor.attributes, third)
-        ) {
-          return normalizeCellScalar(env.actor.attributes[third]);
-        }
-        return { error: '#NAME?' };
-      }
-      return undefined;
-    }
-
-    if (root === 'rec' && path.length === 2 && env.rec) {
-      if (env.scalarColumns && !env.scalarColumns.has(second)) {
-        return { error: '#NAME?' };
-      }
-      return Object.hasOwn(env.rec, second) ? env.rec[second] : null;
-    }
-
-    if (root === 'newRec' && path.length === 2 && env.newRec) {
-      if (env.scalarColumns && !env.scalarColumns.has(second)) {
-        return { error: '#NAME?' };
-      }
-      return Object.hasOwn(env.newRec, second) ? env.newRec[second] : null;
-    }
-
-    if (root === 'form' && path.length === 2 && env.form) {
-      if (!Object.hasOwn(env.form, second)) {
-        return { error: '#NAME?' };
-      }
-      return env.form[second];
-    }
-
-    return undefined;
-  };
-}
-
-type ConditionEvalOutcome =
-  | Readonly<{ ok: true; value: boolean }>
-  | Readonly<{ error: string; ok: false }>;
-
-export function evaluateConditionBoolean(
-  expression: string,
-  allowedRoots: readonly PortalConditionRoot[],
-  env: Readonly<{
-    actor: PortalActor;
-    form?: Readonly<Record<string, FormulaScalar>>;
-    newRec?: Readonly<Record<string, FormulaScalar>>;
-    rec?: Readonly<Record<string, FormulaScalar>>;
-    scalarColumns?: ReadonlySet<string>;
-  }>,
-  limits?: FormulaLimits,
-  ruleStepLimit = DEFAULT_RULE_STEP_LIMIT,
-  strictNullComparison = true
-): ConditionEvalOutcome {
-  const checked = validatePortalConditionAst(expression, allowedRoots, {
-    limits,
-    scalarColumnIds:
-      allowedRoots.includes('rec') || allowedRoots.includes('newRec')
-        ? env.scalarColumns
-        : undefined,
-  });
-  if (!checked.ok) return { error: checked.error, ok: false };
-
-  const effectiveLimits: FormulaLimits = {
-    ...limits,
-    maxSteps: Math.min(limits?.maxSteps ?? ruleStepLimit, ruleStepLimit),
-  };
-
-  const res = evaluateFormulaAst(
-    checked.ast,
-    {
-      resolveMember: buildMemberResolver(env),
-      strictNullComparison,
-    },
-    effectiveLimits
-  );
-
-  if (isFormulaError(res.value)) {
-    return { error: res.value.error, ok: false };
-  }
-  if (typeof res.value !== 'boolean') {
-    return {
-      error: 'Condition must evaluate strictly to a boolean',
-      ok: false,
-    };
-  }
-  return { ok: true, value: res.value };
-}
-
+/** The stored cells of a row, with null for those that it lacks. */
 export function rowToScalarRecord(
-  row: RelationalRow,
+  { cells }: Pick<RelationalRow, 'cells'>,
   schema: RelationalTableSchema
 ): Record<string, FormulaScalar> {
-  const out: Record<string, FormulaScalar> = Object.create(null);
-  for (const col of schema.columns) {
-    if (!isScalarColumn(col)) continue;
-    out[col.id] = Object.hasOwn(row.cells, col.id)
-      ? normalizeCellScalar(row.cells[col.id])
+  const record: Record<string, FormulaScalar> = Object.create(null);
+  for (const { id } of schema.columns.filter(isScalarColumn)) {
+    record[id] = Object.hasOwn(cells, id)
+      ? normalizeCanonicalScalar(cells[id])
       : null;
   }
-  return out;
+  return record;
 }
 
-export function evaluateTableFlag(
-  portal: PortalDefinition,
-  tableId: string,
-  flag: PortalPermissionFlag,
-  allowedRoots: readonly PortalConditionRoot[],
-  env: Readonly<{
-    actor: PortalActor;
-    newRec?: Readonly<Record<string, FormulaScalar>>;
-    rec?: Readonly<Record<string, FormulaScalar>>;
-    scalarColumns?: ReadonlySet<string>;
-  }>,
-  limits?: FormulaLimits,
-  ruleStepLimit = DEFAULT_RULE_STEP_LIMIT
-): boolean {
-  const scope: PortalRuleScope = flag === 'S' ? 'structure' : 'table';
-  const rules = portal.rules.filter(
-    (r) =>
-      r.scope === scope &&
-      (r.tableId ?? portal.tableId) === tableId &&
-      typeof r.permissions[flag] === 'boolean'
-  );
+/** What one actor may do in one portal. */
+export class PortalAccess {
+  readonly isBypass: boolean;
+  readonly owners: ReadonlySet<string>;
+  readonly test;
+  private readonly actor: PortalActor;
+  private readonly check;
+  private readonly options: PortalProjectOptions;
+  private readonly ownsRow;
+  private readonly portal: PortalDefinition;
 
-  for (const rule of rules) {
-    if (!rule.condition) {
-      return rule.permissions[flag] === true;
-    }
-    const outcome = evaluateConditionBoolean(
-      rule.condition,
-      allowedRoots,
-      env,
-      limits,
-      ruleStepLimit
-    );
-    // Error-aborts-scope: any condition error immediately denies the flag
-    // without falling through to a later broad allow rule.
-    if (!outcome.ok) return false;
-    if (outcome.value) {
-      return rule.permissions[flag] === true;
-    }
-  }
-  return false;
-}
-
-export function evaluateColumnFlag(
-  portal: PortalDefinition,
-  tableId: string,
-  columnId: string,
-  flag: 'C' | 'R' | 'U',
-  tableAllowed: boolean,
-  allowedRoots: readonly PortalConditionRoot[],
-  env: Readonly<{
-    actor: PortalActor;
-    newRec?: Readonly<Record<string, FormulaScalar>>;
-    rec?: Readonly<Record<string, FormulaScalar>>;
-    scalarColumns?: ReadonlySet<string>;
-  }>,
-  limits?: FormulaLimits,
-  ruleStepLimit = DEFAULT_RULE_STEP_LIMIT
-): boolean {
-  if (!tableAllowed) return false;
-
-  const targeted = portal.rules.filter(
-    (r) =>
-      r.scope === 'columns' &&
-      (r.tableId ?? portal.tableId) === tableId &&
-      r.columns?.includes(columnId) &&
-      typeof r.permissions[flag] === 'boolean'
-  );
-  if (targeted.length === 0) return tableAllowed;
-
-  let hasTargetedAllow = false;
-  for (const rule of targeted) {
-    if (rule.permissions[flag] === true) hasTargetedAllow = true;
-    if (!rule.condition) {
-      return rule.permissions[flag] === true;
-    }
-    const outcome = evaluateConditionBoolean(
-      rule.condition,
-      allowedRoots,
-      env,
-      limits,
-      ruleStepLimit
-    );
-    if (!outcome.ok) return false;
-    if (outcome.value) {
-      return rule.permissions[flag] === true;
-    }
+  constructor(
+    portal: PortalDefinition,
+    actor: PortalActor,
+    options: PortalProjectOptions
+  ) {
+    const { check, test } = conditionsFor(actor, options);
+    this.actor = actor;
+    this.check = check;
+    this.isBypass = isPortalRowOwnerBypass(portal, actor);
+    this.options = options;
+    this.owners = new Set(portal.rowOwnerColumns);
+    this.ownsRow = ownerGate(portal, actor);
+    this.portal = portal;
+    this.test = test;
   }
 
-  // If any targeted column rule was an allowlist grant and none matched, fail closed.
-  return hasTargetedAllow ? false : tableAllowed;
-}
-
-export function hasConditionalColumnRule(
-  portal: PortalDefinition,
-  tableId: string,
-  columnId: string,
-  flag: 'R',
-  limits?: FormulaLimits
-): boolean {
-  return portal.rules.some((r) => {
-    if (
-      r.scope !== 'columns' ||
-      (r.tableId ?? portal.tableId) !== tableId ||
-      !r.columns?.includes(columnId) ||
-      typeof r.permissions[flag] !== 'boolean' ||
-      typeof r.condition !== 'string'
-    ) {
-      return false;
-    }
-    const parsed = validatePortalConditionAst(r.condition, ['user', 'rec'], {
-      limits,
-    });
-    return parsed.ok && parsed.referencedRowColumns.length > 0;
-  });
-}
-
-export const AGGREGATE_FORMULA_RE =
-  /\b(?:SUM|AVG|MEAN|MIN|MAX|COUNT|UNIQUE|SUMIF|COUNTIF|XLOOKUP|MATCH|INDEX)\s*\(/i;
-
-export function canActorModifySchema(
-  portal: PortalDefinition,
-  actor: PortalActor,
-  limits?: FormulaLimits,
-  ruleStepLimit = DEFAULT_RULE_STEP_LIMIT
-): boolean {
-  if (portal.schemaLocked === false) return true;
-  if (actor.isOwner === true) {
-    // Even owners obey explicit structure deny rules if present; otherwise allowed.
-    const hasStructRule = portal.rules.some((r) => r.scope === 'structure');
-    if (!hasStructRule) return true;
-  }
-  return evaluateTableFlag(
-    portal,
-    portal.tableId,
-    'S',
-    ['user'],
-    { actor },
-    limits,
-    ruleStepLimit
-  );
-}
-
-export function computeTableCanCreate(
-  portal: PortalDefinition,
-  actor: PortalActor,
-  scalarColumns: ReadonlySet<string>,
-  limits?: FormulaLimits,
-  ruleStepLimit = DEFAULT_RULE_STEP_LIMIT
-): boolean {
-  const tableRules = portal.rules.filter(
-    (r) =>
-      r.scope === 'table' &&
-      (r.tableId ?? portal.tableId) === portal.tableId &&
-      typeof r.permissions.C === 'boolean'
-  );
-  if (tableRules.length === 0) return false;
-  // For UI capability flag, check whether any C=true rule could match this actor
-  // (evaluating user-only rules directly, and allowing newRec-dependent C=true rules
-  // to show the form while exact newRec validation runs on submit).
-  for (const rule of tableRules) {
-    if (!rule.condition) return rule.permissions.C === true;
-    const parsed = validatePortalConditionAst(
-      rule.condition,
-      ['user', 'newRec'],
-      { limits, scalarColumnIds: scalarColumns }
+  private rules(tableId: string, flag: PortalPermissionFlag, column?: string) {
+    const scope = flag === 'S' ? 'structure' : 'table';
+    return this.portal.rules.filter(
+      (rule) =>
+        rule.scope === (column === undefined ? scope : 'columns') &&
+        (rule.tableId ?? this.portal.tableId) === tableId &&
+        (column === undefined || rule.columns?.includes(column)) &&
+        rule.permissions[flag] !== undefined
     );
-    if (!parsed.ok) return false;
-    if (parsed.referencedRowColumns.length > 0) {
-      if (rule.permissions.C === true) return true;
-      continue;
-    }
-    const out = evaluateConditionBoolean(
-      rule.condition,
-      ['user', 'newRec'],
-      { actor, newRec: Object.create(null), scalarColumns },
-      limits,
-      ruleStepLimit
-    );
-    if (!out.ok) return false;
-    if (out.value) return rule.permissions.C === true;
   }
-  return false;
+
+  /** The first rule that applies decides. Undefined when none does. */
+  private decide(
+    rules: PortalDefinition['rules'],
+    flag: PortalPermissionFlag,
+    facts: ConditionFacts
+  ): boolean | undefined {
+    for (const { condition, permissions } of rules) {
+      const hit = condition ? this.test(condition, facts) : true;
+      if (hit !== false) return hit === true && permissions[flag] === true;
+    }
+    return undefined;
+  }
+
+  allows(
+    flag: PortalPermissionFlag,
+    facts: ConditionFacts,
+    tableId = this.portal.tableId
+  ): boolean {
+    return this.decide(this.rules(tableId, flag), flag, facts) ?? false;
+  }
+
+  /** What the rules of a column say on top of those of its table. An allow that nobody gets refuses all others. */
+  allowsColumn(
+    column: string,
+    flag: 'C' | 'R' | 'U',
+    facts: ConditionFacts,
+    tableId = this.portal.tableId
+  ): boolean {
+    const rules = this.rules(tableId, flag, column);
+    return (
+      this.decide(rules, flag, facts) ??
+      !rules.some(({ permissions }) => permissions[flag])
+    );
+  }
+
+  private readsRow(condition: string | undefined, root: 'newRec' | 'rec') {
+    const checked = condition && this.check(condition, ['user', root]);
+    return !!checked && checked.ok && checked.referencedRowColumns.length > 0;
+  }
+
+  /** Whether the rules about who reads a column of the portal look at the row. */
+  hasConditionalRead(column: string): boolean {
+    return this.rules(this.portal.tableId, 'R', column).some(({ condition }) =>
+      this.readsRow(condition, 'rec')
+    );
+  }
+
+  /** Whether to offer the form. A rule that reads the new row may still allow it, so only the submit decides that one. */
+  canCreate(): boolean {
+    const rules = this.rules(this.portal.tableId, 'C').filter(
+      ({ condition, permissions }) =>
+        permissions.C || !this.readsRow(condition, 'newRec')
+    );
+    for (const rule of rules) {
+      if (this.readsRow(rule.condition, 'newRec')) return true;
+      const answer = this.decide([rule], 'C', { newRec: {} });
+      if (answer !== undefined) return answer;
+    }
+    return false;
+  }
+
+  /** An owner obeys only the rules that somebody wrote about the structure. */
+  canModifySchema(): boolean {
+    const { rules, schemaLocked } = this.portal;
+    const isFree =
+      this.actor.isOwner === true &&
+      !rules.some(({ scope }) => scope === 'structure');
+    return schemaLocked === false || isFree || this.allows('S', {});
+  }
+
+  /** Whether the actor sees a row. One of another table needs the host to say so. */
+  seesRow({ schema }: RelationalTableInput, row: RelationalRow): boolean {
+    const { canReadTableRow } = this.options;
+    const isTarget = schema.id === this.portal.tableId;
+    const isGranted = canReadTableRow?.(schema.id, row) ?? isTarget;
+    if (!isGranted || (isTarget && !this.ownsRow(row))) return false;
+    if (!isTarget && this.rules(schema.id, 'R').length === 0) return true;
+    const rec = rowToScalarRecord(row, schema);
+    return this.allows('R', { rec }, schema.id);
+  }
+
+  /** Whether a column can be there at all. Rules about single rows come on top. */
+  showsColumn(tableId: string, column: string): boolean {
+    const { canReadTableField, canReadTableRow } = this.options;
+    if (tableId !== this.portal.tableId && !canReadTableRow) return false;
+    return (
+      (canReadTableField?.(tableId, column) ??
+        tableId === this.portal.tableId) &&
+      (tableId !== this.portal.tableId ||
+        (this.portal.visibleColumns?.includes(column) ?? true))
+    );
+  }
+
+  /** Why nobody but the server writes a column. */
+  guard(column: string): Refusal | null {
+    const { createdByColumn, tableId } = this.portal;
+    if (!this.isBypass && this.owners.has(column)) {
+      return [
+        'portal-row-owner-spoof',
+        'Row owner columns cannot be modified by visitors',
+      ];
+    }
+    const isWritable =
+      column !== createdByColumn &&
+      (this.options.canWriteTableField?.(tableId, column) ?? true);
+    return isWritable
+      ? null
+      : ['portal-column-write-denied', 'Column is not writable in this portal'];
+  }
+
+  /** Whether the actor may type into a column of this row. */
+  isEditable(column: string, rec: Values): boolean {
+    const { actionOnlyColumns, editableColumns, tableId } = this.portal;
+    return (
+      Object.hasOwn(rec, column) &&
+      !actionOnlyColumns?.includes(column) &&
+      (editableColumns?.includes(column) ?? true) &&
+      this.showsColumn(tableId, column)
+    );
+  }
+
+  /** Whether the rules of a column let the actor write it, once its table does. */
+  canWrite(column: string, flag: 'C' | 'U', facts: ConditionFacts): boolean {
+    return !this.guard(column) && this.allowsColumn(column, flag, facts);
+  }
+
+  /** Why the actor may not write these columns. Null when they may. */
+  refuses(
+    flag: 'C' | 'U',
+    facts: ConditionFacts,
+    columns: readonly string[]
+  ): Refusal | null {
+    for (const column of columns) {
+      const refusal = this.guard(column);
+      if (refusal) return refusal;
+    }
+    const isAllowed =
+      this.allows(flag, facts) &&
+      columns.every((column) => this.allowsColumn(column, flag, facts));
+    return isAllowed
+      ? null
+      : ['portal-rule-denied', 'Denied by the access rules of this portal'];
+  }
 }

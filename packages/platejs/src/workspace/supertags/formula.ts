@@ -1,31 +1,52 @@
+import type { ErrorValue, ScalarValue } from '../../database/data';
+import { toNumber } from '../../database/decimal';
+import { compileFormula, runFormula } from '../../database/formula-vm';
+import { summaryNamed } from '../../database/functions';
+import {
+  type Budget,
+  BudgetError,
+  charge,
+  display,
+  isDecimal,
+  isError,
+  isList,
+  scalarOf,
+  truthy,
+} from '../../database/values';
+import { isPrototypeKey } from '../../internal/engine-kit';
 import { utf8ByteLength } from '../values';
 import type { SupertagDocumentRecord } from './document';
-import {
-  type FormulaAst,
-  FormulaLimitError,
-  type InlineFormulaErrorCode,
-  type InlineFormulaLimits,
-  type InlineFormulaValue,
-  formatFormulaValue,
-  resolveFormulaLimits,
-  tokenizeFormula,
-} from './formula-lex';
-import { parseFormulaAst } from './formula-parser';
-import { expandSupertagDescendants, resolveEffectiveDocSchema } from './schema';
+import { expandSupertagDescendants, propertyReader } from './schema';
 import {
   type SupertagSchemaRegistry,
   isScalarList,
   normalizeSupertagId,
-  normalizeZero,
 } from './schema-types';
 
-export type {
-  InlineFormulaErrorCode,
-  InlineFormulaLimits,
-  InlineFormulaValue,
-} from './formula-lex';
+/** Limits of one formula. Each has a default and a maximum that a caller cannot raise. */
+export interface InlineFormulaLimits {
+  readonly maxAstDepth?: number;
+  readonly maxAstNodes?: number;
+  readonly maxExpressionLength?: number;
+  readonly maxOutputBytes?: number;
+  /** Instructions and scanned documents together. */
+  readonly maxSteps?: number;
+}
 
-/** Interface defining inline formula eval result in the workspace supertags schema, migration, and query engine. */
+/** What a formula answers with. */
+export type InlineFormulaValue = boolean | number | string | null;
+
+/** Why a formula has no answer. A server uses `denied-field` for a field that its viewer may not read. */
+export type InlineFormulaErrorCode =
+  | 'cycle'
+  | 'denied-field'
+  | 'div-zero'
+  | 'forbidden-ident'
+  | 'invalid-syntax'
+  | 'limit-exceeded'
+  | 'type-error';
+
+/** The answer of a formula and its text. */
 export interface InlineFormulaEvalResult {
   readonly errorCode?: InlineFormulaErrorCode;
   readonly errorMessage?: string;
@@ -35,7 +56,7 @@ export interface InlineFormulaEvalResult {
   readonly value: InlineFormulaValue;
 }
 
-/** Interface defining inline formula context in the workspace supertags schema, migration, and query engine. */
+/** What a formula can read. It sees every property of these documents, so a server redacts them first. */
 export interface InlineFormulaContext {
   readonly currentDoc?: SupertagDocumentRecord;
   readonly docs?: readonly SupertagDocumentRecord[];
@@ -43,375 +64,316 @@ export interface InlineFormulaContext {
   readonly visited?: ReadonlySet<string>;
 }
 
-const compareOrdered = (
-  op: '<' | '<=' | '>' | '>=',
-  left: InlineFormulaValue,
-  right: InlineFormulaValue
-): boolean => {
-  if (
-    !(
-      (typeof left === 'number' && typeof right === 'number') ||
-      (typeof left === 'string' && typeof right === 'string')
-    )
-  ) {
-    return false;
+/** The default and the maximum of each limit. */
+const LIMITS = {
+  maxAstDepth: [16, 24],
+  maxAstNodes: [128, 256],
+  maxExpressionLength: [512, 1024],
+  maxOutputBytes: [4096, 8192],
+  maxSteps: [2000, 5000],
+} as const;
+const FUNCTIONS = new Set([
+  'avg',
+  'coalesce',
+  'concat',
+  'count',
+  'if',
+  'len',
+  'lower',
+  'max',
+  'min',
+  'round',
+  'sum',
+  'upper',
+]);
+/** Words that mean the same in every place, in the spelling of the engine. */
+const WORDS = new Map([
+  ['and', '&&'],
+  ['false', 'false'],
+  ['not', '!'],
+  ['null', 'null'],
+  ['or', '||'],
+  ['true', 'true'],
+]);
+/** Nothing in a formula could reach these. Whoever writes one is trying to, so they are refused even in a branch that never runs. */
+const RUNTIME_NAMES = new Set([
+  'Function',
+  'document',
+  'eval',
+  'fetch',
+  'global',
+  'globalThis',
+  'import',
+  'process',
+  'require',
+  'self',
+  'window',
+]);
+const TOKEN =
+  /\s*(?:(?<number>\d+(?:\.\d+)?)|(?<text>"(?:[^"\\]|\\[^])*"|'(?:[^'\\]|\\[^])*')|#(?<tag>[\w-]+)|(?<name>[A-Za-z_][\w-]*)|(?<op>&&|\|\||[!<=>]=|[-!()*+,./<=>])|(?<other>[^]))/g;
+
+class FormulaFaultError extends Error {
+  override readonly name = 'FormulaFaultError';
+  readonly code: InlineFormulaErrorCode;
+  constructor(code: InlineFormulaErrorCode, message: string) {
+    super(message);
+    this.code = code;
   }
-  if (op === '<') return left < right;
-  if (op === '<=') return left <= right;
-  if (op === '>') return left > right;
-  return left >= right;
+}
+/** What the engine refused, in the codes of this module. */
+const toFault = ({ error }: ErrorValue): Error => {
+  if (error === '#BUDGET!') return new BudgetError();
+  return error === '#DIV/0!'
+    ? new FormulaFaultError('div-zero', 'Division by zero.')
+    : new FormulaFaultError('type-error', 'A value has the wrong type.');
 };
 
-const reduceNumericAggregate = (
-  op: 'avg' | 'max' | 'min' | 'sum',
-  nums: readonly number[],
-  overflowMessage: string
-): InlineFormulaValue => {
-  if (nums.length === 0) return op === 'sum' ? 0 : null;
-  if (op === 'min') return normalizeZero(Math.min(...nums));
-  if (op === 'max') return normalizeZero(Math.max(...nums));
-  let sum = 0;
-  for (const n of nums) {
-    sum += n;
-    if (!Number.isFinite(sum)) {
-      throw new FormulaLimitError('type-error', overflowMessage);
+type Row = SupertagDocumentRecord | undefined;
+type Evaluate = (row: Row) => ScalarValue;
+
+/**
+ * Puts a formula in the language of the shared engine. Each text, property and aggregate becomes `prop("n")`, so the
+ * engine sees no name that a user wrote, and `#tag.field where …` needs no syntax of its own in there.
+ */
+const readFormula = (
+  source: string,
+  context: InlineFormulaContext,
+  limitOf: (name: keyof typeof LIMITS) => number,
+  budget: Budget
+): Evaluate => {
+  const { currentDoc, docs = [], registry } = context;
+  const tokens = Array.from(source.matchAll(TOKEN), ({ groups = {} }) => {
+    const [kind, text] = Object.entries(groups).find(
+      (entry) => entry[1] !== undefined
+    ) as [string, string];
+    return { kind, text };
+  });
+  let at = 0;
+  let nodes = 0;
+  const syntaxError = (): never => {
+    throw new FormulaFaultError(
+      'invalid-syntax',
+      at < tokens.length
+        ? `Unexpected "${tokens[at].text}" in the formula.`
+        : 'The formula ends too early.'
+    );
+  };
+  const isAt = (kind: string, text?: string, place = at): boolean =>
+    tokens[place]?.kind === kind &&
+    (text === undefined || tokens[place].text.toLowerCase() === text);
+  const takeName = (): string => {
+    if (!isAt('name')) syntaxError();
+    const { text } = tokens[at];
+    if (RUNTIME_NAMES.has(text) || isPrototypeKey(text)) {
+      throw new FormulaFaultError(
+        'forbidden-ident',
+        `Forbidden identifier "${text}".`
+      );
     }
-  }
-  return normalizeZero(op === 'avg' ? sum / nums.length : sum);
+    at += 1;
+    return text;
+  };
+
+  const readProperty = propertyReader(registry);
+  const read = (doc: Row, field: string): ScalarValue => {
+    if (!doc) return null;
+    if (field === 'title' || field === 'docId') return doc[field];
+    const { value } = readProperty(doc, field);
+    return isScalarList(value) ? value.join(', ') : scalarOf(value);
+  };
+
+  /** `#tag.field where …)`, after the name of the aggregate and its parenthesis. */
+  const aggregate = (name: string): Evaluate => {
+    const tag = normalizeSupertagId(tokens[at].text);
+    if (!tag) syntaxError();
+    at += 1;
+    let field = '';
+    if (isAt('op', '.')) {
+      at += 1;
+      field = takeName();
+    }
+    let where: Evaluate | null = null;
+    if (isAt('name', 'where')) {
+      at += 1;
+      where = expression();
+    }
+    if (!isAt('op', ')') || (!field && name !== 'count')) syntaxError();
+    at += 1;
+    const tags = registry ? expandSupertagDescendants(registry, tag) : [tag];
+    const summarize = summaryNamed(name);
+    return () => {
+      const values: ScalarValue[] = [];
+      for (const doc of docs) {
+        const hasTag = doc.supertags.some((id) =>
+          tags.includes(normalizeSupertagId(id))
+        );
+        // A run of `where` pays for its document itself.
+        if (!hasTag || !where) charge(budget);
+        if (!hasTag) continue;
+        const fits = where ? where(doc) : true;
+        if (isError(fits)) return fits;
+        if (!truthy(fits)) continue;
+        const value = name === 'count' || read(doc, field);
+        const isCounted = name === 'count' || isDecimal(value);
+        if (isCounted || isError(value)) values.push(value);
+      }
+      return summarize?.(values) ?? null;
+    };
+  };
+
+  /** Reads to the end, or to the parenthesis that closes the aggregate around it. */
+  const expression = (): Evaluate => {
+    const inputs: Evaluate[] = [];
+    let text = '';
+    let depth = 0;
+    const load = (input: Evaluate): void => {
+      text += ` prop("${inputs.push(input) - 1}")`;
+    };
+    while (at < tokens.length) {
+      const { kind, text: word } = tokens[at];
+      const isBracket = kind === 'op' && '(),'.includes(word);
+      if (!isBracket) nodes += 1;
+      if (nodes > limitOf('maxAstNodes')) throw new BudgetError();
+      if (kind === 'name') {
+        const name = takeName();
+        const lower = name.toLowerCase();
+        const known = WORDS.get(lower);
+        if (known) text += ` ${known}`;
+        else if (isAt('op', '.')) {
+          at += 1;
+          const field = takeName();
+          if (name !== 'this' && name !== 'row') {
+            throw new FormulaFaultError(
+              'forbidden-ident',
+              `Unknown formula object "${name}".`
+            );
+          }
+          load((row) => read(name === 'this' ? currentDoc : row, field));
+        } else if (!isAt('op', '(')) load((row) => read(row, name));
+        else if (summaryNamed(lower) && isAt('tag', undefined, at + 1)) {
+          at += 1;
+          load(aggregate(lower));
+        } else if (FUNCTIONS.has(lower) && lower !== 'count') {
+          text += ` ${lower}`;
+        } else {
+          throw new FormulaFaultError(
+            'forbidden-ident',
+            `Unsupported formula function "${name}".`
+          );
+        }
+        continue;
+      }
+      if (kind === 'text') {
+        const value = word
+          .slice(1, -1)
+          .replaceAll(/\\([^])/g, (_, char) => (char === 'n' ? '\n' : char));
+        load(() => value);
+      } else if (kind === 'number' || (kind === 'op' && word !== '.')) {
+        if (word === '(') depth += 1;
+        if (word === ')') depth -= 1;
+        if (depth < 0) break;
+        text += ` ${word}`;
+      } else syntaxError();
+      at += 1;
+    }
+    const program = compileFormula(text, {
+      maxDepth: limitOf('maxAstDepth'),
+      maxLength: Infinity,
+      maxStack: limitOf('maxAstNodes'),
+    });
+    if (program.problem) {
+      const [answer] = program.constants;
+      throw isError(answer) && answer.error === '#BUDGET!'
+        ? toFault(answer)
+        : new FormulaFaultError(
+            'invalid-syntax',
+            'The formula is not complete.'
+          );
+    }
+    return (row) => {
+      // An aggregate pays for each document, so nothing reads one before its branch runs.
+      const frame = program.refs.map(
+        ({ name }) =>
+          () =>
+            inputs[Number(name)](row)
+      );
+      return runFormula(program, frame, budget);
+    };
+  };
+
+  const evaluate = expression();
+  if (at < tokens.length) syntaxError();
+  return evaluate;
 };
 
-const failFormula = (
-  errorCode: InlineFormulaErrorCode,
-  errorMessage: string,
-  stepsUsed = 0
-): InlineFormulaEvalResult => ({
-  errorCode,
-  errorMessage,
-  formatted: '',
-  ok: false,
-  stepsUsed,
-  value: null,
-});
-
-/** Evaluates evaluate inline formula in the workspace supertags schema, migration, and query engine. */
+/**
+ * Evaluates an inline formula such as `=sum(#deal.amount where stage == "won")`. It runs on the formula engine of
+ * `platejs/database`, so numbers are exact decimals with 12 digits after the point. Values of two types are never equal.
+ */
 export const evaluateInlineFormula = (
   expression: string,
   context: InlineFormulaContext,
-  limitsInput?: InlineFormulaLimits
+  limits?: InlineFormulaLimits
 ): InlineFormulaEvalResult => {
-  const limits = resolveFormulaLimits(limitsInput);
-  const raw = typeof expression === 'string' ? expression.trim() : '';
-  const stripped = raw.startsWith('=') ? raw.slice(1).trim() : raw;
-
-  if (stripped.length === 0) {
-    return failFormula('invalid-syntax', 'Formula expression is empty.');
-  }
-  if (stripped.length > limits.maxExpressionLength) {
-    return failFormula(
-      'limit-exceeded',
-      `Formula length exceeds ${limits.maxExpressionLength} characters.`
-    );
-  }
-
-  const cycleKey = context.currentDoc
-    ? `${context.currentDoc.docId}:${stripped}`
-    : stripped;
-  if (context.visited?.has(cycleKey)) {
-    return failFormula('cycle', 'Formula evaluation cycle detected.');
-  }
-
-  let stepsUsed = 0;
-  const chargeStep = (amount = 1): void => {
-    stepsUsed += amount;
-    if (stepsUsed > limits.maxSteps) {
-      throw new FormulaLimitError(
-        'limit-exceeded',
-        'Formula step budget exceeded.'
-      );
-    }
+  const limitOf = (name: keyof typeof LIMITS): number => {
+    const [preset, most] = LIMITS[name];
+    return Math.max(1, Math.min(limits?.[name] ?? preset, most));
   };
-
-  const readDocProp = (
-    doc: SupertagDocumentRecord | undefined,
-    field: string
-  ): InlineFormulaValue => {
-    if (!doc) return null;
-    if (field === 'title') return doc.title;
-    if (field === 'docId') return doc.docId;
-    if (Object.hasOwn(doc.properties, field)) {
-      const val = doc.properties[field];
-      if (isScalarList(val)) return val.join(', ');
-      return val ?? null;
-    }
-    if (context.registry) {
-      const effective = resolveEffectiveDocSchema(
-        doc.supertags,
-        context.registry
-      );
-      const def = effective.fields[field];
-      if (def && def.defaultValue !== undefined) {
-        return isScalarList(def.defaultValue)
-          ? def.defaultValue.join(', ')
-          : def.defaultValue;
-      }
-    }
-    return null;
+  const budget: Budget = {
+    isStrict: true,
+    maxText: limitOf('maxOutputBytes'),
+    steps: limitOf('maxSteps'),
   };
-
-  const evalNode = (
-    node: FormulaAst,
-    rowDoc: SupertagDocumentRecord | undefined
-  ): InlineFormulaValue => {
-    chargeStep(1);
-    switch (node.kind) {
-      case 'literal': {
-        return node.value;
-      }
-      case 'prop': {
-        if (node.object === 'this') {
-          return readDocProp(context.currentDoc, node.field);
-        }
-        if (node.object === 'row') {
-          return readDocProp(rowDoc ?? context.currentDoc, node.field);
-        }
-        throw new FormulaLimitError(
-          'forbidden-ident',
-          `Unknown formula object "${node.object}".`
-        );
-      }
-      case 'unary': {
-        const val = evalNode(node.operand, rowDoc);
-        if (node.op === '!') return !val;
-        if (node.op === '-') {
-          if (typeof val !== 'number' || !Number.isFinite(val)) {
-            throw new FormulaLimitError(
-              'type-error',
-              'Unary "-" requires a number.'
-            );
-          }
-          return normalizeZero(-val);
-        }
-        throw new FormulaLimitError(
-          'invalid-syntax',
-          `Unknown unary op "${node.op}".`
-        );
-      }
-      case 'binary': {
-        if (node.op === 'and') {
-          const left = evalNode(node.left, rowDoc);
-          return left ? Boolean(evalNode(node.right, rowDoc)) : false;
-        }
-        if (node.op === 'or') {
-          const left = evalNode(node.left, rowDoc);
-          return left ? true : Boolean(evalNode(node.right, rowDoc));
-        }
-        const left = evalNode(node.left, rowDoc);
-        const right = evalNode(node.right, rowDoc);
-        switch (node.op) {
-          case '==': {
-            return left === right;
-          }
-          case '!=': {
-            return left !== right;
-          }
-          case '<':
-          case '<=':
-          case '>':
-          case '>=': {
-            return compareOrdered(node.op, left, right);
-          }
-          case '+':
-          case '-':
-          case '*':
-          case '/': {
-            if (typeof left !== 'number' || typeof right !== 'number') {
-              throw new FormulaLimitError(
-                'type-error',
-                `Operator "${node.op}" requires numeric operands.`
-              );
-            }
-            if (node.op === '/' && right === 0) {
-              throw new FormulaLimitError('div-zero', 'Division by zero.');
-            }
-            const res =
-              node.op === '+'
-                ? left + right
-                : node.op === '-'
-                  ? left - right
-                  : node.op === '*'
-                    ? left * right
-                    : left / right;
-            if (!Number.isFinite(res)) {
-              throw new FormulaLimitError('type-error', 'Numeric overflow.');
-            }
-            return normalizeZero(res);
-          }
-          default: {
-            throw new FormulaLimitError(
-              'invalid-syntax',
-              `Unknown binary op "${node.op}".`
-            );
-          }
-        }
-      }
-      case 'call': {
-        if (node.callee === 'if') {
-          if (node.args.length !== 3) {
-            throw new FormulaLimitError(
-              'invalid-syntax',
-              'if() expects 3 arguments.'
-            );
-          }
-          const cond = evalNode(node.args[0], rowDoc);
-          return cond
-            ? evalNode(node.args[1], rowDoc)
-            : evalNode(node.args[2], rowDoc);
-        }
-        if (node.callee === 'coalesce') {
-          for (const arg of node.args) {
-            const val = evalNode(arg, rowDoc);
-            if (val !== null && val !== '') return val;
-          }
-          return null;
-        }
-        if (node.callee === 'concat') {
-          let acc = '';
-          for (const arg of node.args) {
-            acc += formatFormulaValue(evalNode(arg, rowDoc));
-            if (utf8ByteLength(acc) > limits.maxOutputBytes) {
-              throw new FormulaLimitError(
-                'limit-exceeded',
-                `Formula string output exceeds ${limits.maxOutputBytes} bytes.`
-              );
-            }
-          }
-          return acc;
-        }
-        if (node.callee === 'round') {
-          if (node.args.length < 1 || node.args.length > 2) {
-            throw new FormulaLimitError(
-              'invalid-syntax',
-              'round() expects 1 or 2 arguments.'
-            );
-          }
-          const num = evalNode(node.args[0], rowDoc);
-          const digits = node.args[1] ? evalNode(node.args[1], rowDoc) : 0;
-          if (typeof num !== 'number' || typeof digits !== 'number') {
-            throw new FormulaLimitError(
-              'type-error',
-              'round() expects numeric arguments.'
-            );
-          }
-          const clamped = Math.max(-12, Math.min(12, Math.trunc(digits)));
-          const factor = 10 ** clamped;
-          const rounded = Math.round(num * factor) / factor;
-          if (!Number.isFinite(rounded)) {
-            throw new FormulaLimitError('type-error', 'round() overflow.');
-          }
-          return normalizeZero(rounded);
-        }
-        if (
-          node.callee === 'lower' ||
-          node.callee === 'upper' ||
-          node.callee === 'len'
-        ) {
-          if (node.args.length !== 1) {
-            throw new FormulaLimitError(
-              'invalid-syntax',
-              `${node.callee}() expects 1 argument.`
-            );
-          }
-          const val = formatFormulaValue(evalNode(node.args[0], rowDoc));
-          if (node.callee === 'len') return val.length;
-          return node.callee === 'lower'
-            ? val.toLowerCase()
-            : val.toUpperCase();
-        }
-        if (
-          node.callee === 'min' ||
-          node.callee === 'max' ||
-          node.callee === 'sum' ||
-          node.callee === 'avg'
-        ) {
-          const nums: number[] = [];
-          for (const arg of node.args) {
-            const val = evalNode(arg, rowDoc);
-            if (typeof val === 'number' && Number.isFinite(val)) nums.push(val);
-          }
-          return reduceNumericAggregate(node.callee, nums, 'Numeric overflow.');
-        }
-        throw new FormulaLimitError(
-          'forbidden-ident',
-          `Unsupported function "${node.callee}".`
-        );
-      }
-      case 'aggregate': {
-        const docs = context.docs ?? [];
-        const allowedTags = context.registry
-          ? new Set(expandSupertagDescendants(context.registry, node.tag))
-          : new Set([node.tag]);
-        const nums: number[] = [];
-        let matchedCount = 0;
-
-        for (const doc of docs) {
-          chargeStep(1);
-          const hasTag = doc.supertags.some((t) =>
-            allowedTags.has(normalizeSupertagId(t))
-          );
-          if (!hasTag) continue;
-          if (node.where && !evalNode(node.where, doc)) continue;
-          matchedCount += 1;
-          if (node.aggregate === 'count') continue;
-          if (!node.field) {
-            throw new FormulaLimitError(
-              'invalid-syntax',
-              `${node.aggregate}() requires a #tag.field selector.`
-            );
-          }
-          const val = readDocProp(doc, node.field);
-          if (typeof val === 'number' && Number.isFinite(val)) {
-            nums.push(val);
-          }
-        }
-
-        if (node.aggregate === 'count') return matchedCount;
-        return reduceNumericAggregate(
-          node.aggregate,
-          nums,
-          'Aggregate numeric overflow.'
-        );
-      }
-      default: {
-        const exhaustive: never = node;
-        throw new FormulaLimitError(
-          'invalid-syntax',
-          `Unsupported formula node: ${String(exhaustive)}.`
-        );
-      }
-    }
-  };
-
+  const source =
+    typeof expression === 'string'
+      ? expression.trim().replace(/^=/, '').trim()
+      : '';
+  const { currentDoc, visited } = context;
+  const identity = currentDoc ? `${currentDoc.docId}:${source}` : source;
   try {
-    const tokens = tokenizeFormula(stripped, limits);
-    const ast = parseFormulaAst(tokens, limits);
-    const value = evalNode(ast, context.currentDoc);
-    const formatted = formatFormulaValue(value);
-    if (utf8ByteLength(formatted) > limits.maxOutputBytes) {
-      return failFormula(
-        'limit-exceeded',
-        `Formula output exceeds ${limits.maxOutputBytes} bytes.`,
-        stepsUsed
+    if (!source) {
+      throw new FormulaFaultError(
+        'invalid-syntax',
+        'Formula expression is empty.'
       );
     }
-    return { formatted, ok: true, stepsUsed, value };
-  } catch (error) {
-    if (error instanceof FormulaLimitError) {
-      return failFormula(error.code, error.message, stepsUsed);
+    if (source.length > limitOf('maxExpressionLength')) throw new BudgetError();
+    if (visited?.has(identity)) {
+      throw new FormulaFaultError(
+        'cycle',
+        'Formula evaluation cycle detected.'
+      );
     }
-    return failFormula(
-      'type-error',
-      error instanceof Error ? error.message : String(error),
-      stepsUsed
-    );
+    const value = readFormula(source, context, limitOf, budget)(currentDoc);
+    if (isError(value)) throw toFault(value);
+    const formatted = display(value);
+    if (utf8ByteLength(formatted) > budget.maxText) throw new BudgetError();
+    return {
+      formatted,
+      ok: true,
+      stepsUsed: limitOf('maxSteps') - budget.steps,
+      value: isDecimal(value)
+        ? toNumber(value)
+        : isList(value)
+          ? formatted
+          : value,
+    };
+  } catch (error) {
+    const fault =
+      error instanceof BudgetError
+        ? new FormulaFaultError(
+            'limit-exceeded',
+            'The formula needs more than its limits allow.'
+          )
+        : error;
+    if (!(fault instanceof FormulaFaultError)) throw error;
+    return {
+      errorCode: fault.code,
+      errorMessage: fault.message,
+      formatted: '',
+      ok: false,
+      stepsUsed: limitOf('maxSteps') - budget.steps,
+      value: null,
+    };
   }
 };

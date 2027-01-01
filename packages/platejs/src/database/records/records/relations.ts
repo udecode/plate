@@ -1,5 +1,16 @@
 import { isRecord } from '../../../internal/engine-kit';
 import type { RecordFieldValue } from './bases-types';
+import {
+  isDistinct,
+  isFlag,
+  isOneOf,
+  isText,
+  listOf,
+  mapOf,
+  optional,
+  shapeOf,
+  type Check,
+} from './checks';
 import { CELL_REF_RE } from './parser';
 import {
   isBlockedPropertyKey,
@@ -196,241 +207,162 @@ export const RESERVED_RELATIONAL_COLUMN_IDS = new Set([
   'values',
 ]);
 
-const VALID_ROLLUP_AGGS = new Set<RollupAggKind>([
-  'avg',
-  'count',
-  'list',
-  'max',
-  'min',
-  'sum',
-  'unique',
-]);
+const SCALAR_KINDS = new Set(['boolean', 'date', 'number', 'select', 'text']);
+const ROLLUP_KINDS = ['avg', 'count', 'list', 'max', 'min', 'sum', 'unique'];
+/** Whether the cells of a column hold what people typed, and not what the engine computes. */
+export const isScalarColumn = (
+  column: RelationalColumnDef
+): column is RelationalScalarColumnDef => SCALAR_KINDS.has(column.kind);
 
 /** Runs resolve backlink column id from `sourceTableId`, `col` within the records formula and workbook engine. */
 export function resolveBacklinkColumnId(
   sourceTableId: string,
   col: RelationalRelationColumnDef
 ): string | null {
-  if (col.backlinkColumn) return col.backlinkColumn;
-  if (col.twoWay) return `${sourceTableId}__${col.id}`;
-  return null;
+  const preset = col.twoWay ? `${sourceTableId}__${col.id}` : null;
+  return col.backlinkColumn || preset;
 }
 
-export function isValidRelationalIdentifier(id: unknown): id is string {
-  if (typeof id !== 'string') return false;
-  const trimmed = id.trim();
-  if (!trimmed || trimmed !== id || trimmed.length > 128) return false;
-  if (isBlockedPropertyKey(trimmed)) return false;
-  if (trimmed.includes('.')) return false;
-  return true;
+export const isValidRelationalIdentifier = (id: unknown): id is string =>
+  typeof id === 'string' &&
+  id !== '' &&
+  id.trim() === id &&
+  id.length <= 128 &&
+  !id.includes('.') &&
+  !isBlockedPropertyKey(id);
+
+export const isValidRelationalColumnId = (id: unknown): id is string =>
+  isValidRelationalIdentifier(id) &&
+  !RESERVED_RELATIONAL_COLUMN_IDS.has(id.toLowerCase()) &&
+  !CELL_REF_RE.test(id);
+
+/** A name that people read. */
+export const isLabel = (name: unknown): name is string =>
+  typeof name === 'string' &&
+  name.trim() !== '' &&
+  !isBlockedPropertyKey(name.trim());
+
+/** Takes the names of a table or sheet. False when another one has one of them, because a formula could mean either. */
+export function claimNames(
+  owners: Map<string, string>,
+  id: string,
+  names: readonly string[]
+): boolean {
+  if (owners.has(id.toLowerCase())) return false;
+  return [id, ...names].every((name) => {
+    const key = name.trim().toLowerCase();
+    const owner = owners.get(key) ?? id;
+    owners.set(key, owner);
+    return owner === id;
+  });
 }
 
-export function isValidRelationalColumnId(id: unknown): id is string {
-  if (!isValidRelationalIdentifier(id)) return false;
-  const lower = id.toLowerCase();
-  if (RESERVED_RELATIONAL_COLUMN_IDS.has(lower)) return false;
-  if (CELL_REF_RE.test(id)) return false;
-  return true;
+function workspaceShape(): Check {
+  const linked = {
+    relationColumn: isValidRelationalColumnId,
+    targetColumn: isValidRelationalColumnId,
+  };
+  /** What a column of each kind has on top of its id and name. */
+  const kinds = new Map([
+    ['formula', shapeOf({ formula: isText })],
+    ['lookup', shapeOf(linked)],
+    [
+      'relation',
+      shapeOf({
+        backlinkColumn: optional(isValidRelationalColumnId),
+        multiple: optional(isFlag),
+        targetTable: isValidRelationalIdentifier,
+        twoWay: optional(isFlag),
+      }),
+    ],
+    [
+      'rollup',
+      shapeOf({
+        ...linked,
+        agg: isOneOf(ROLLUP_KINDS),
+        filter: optional(isText),
+      }),
+    ],
+  ]);
+  const isColumn: Check = (column) =>
+    isRecord(column) &&
+    isValidRelationalColumnId(column.id) &&
+    isText(column.name) &&
+    column.name.trim() !== '' &&
+    isText(column.kind) &&
+    (SCALAR_KINDS.has(column.kind) || !!kinds.get(column.kind)?.(column));
+  const isRow = shapeOf({
+    cells: mapOf(
+      (key) => !isBlockedPropertyKey(key as string),
+      () => true
+    ),
+    id: isValidRelationalIdentifier,
+  });
+  const isTable = shapeOf({
+    rows: listOf(isRow, MAX_RELATIONAL_ROWS),
+    schema: shapeOf({
+      columns: listOf(isColumn),
+      id: isValidRelationalIdentifier,
+      name: isLabel,
+    }),
+  });
+  return shapeOf({ tables: listOf(isTable, MAX_RELATIONAL_TABLES) });
 }
 
 /** Returns whether the given input satisfies the valid relational workspace input check in the records formula and workbook engine. */
 export function isValidRelationalWorkspaceInput(
   value: unknown
 ): value is RelationalWorkspaceInput {
-  if (!isRecord(value) || !Array.isArray(value.tables)) return false;
-  if (value.tables.length > MAX_RELATIONAL_TABLES) return false;
-
-  const tableIdsLower = new Set<string>();
-  const tableNamesLower = new Set<string>();
-  const tableIdByKey = new Map<string, string>();
-  const allColIdsLower = new Set<string>();
-  const explicitColsByTable = new Map<string, Set<string>>();
-  const backlinkColsByTable = new Map<string, Set<string>>();
-  let totalRows = 0;
-
-  for (const table of value.tables) {
-    if (!isRecord(table) || !isRecord(table.schema)) return false;
-    if (!Array.isArray(table.rows)) return false;
-    const { schema } = table;
-    if (!isValidRelationalIdentifier(schema.id)) return false;
-    if (
-      typeof schema.name !== 'string' ||
-      !schema.name.trim() ||
-      isBlockedPropertyKey(schema.name.trim())
-    ) {
+  if (!workspaceShape()(value)) return false;
+  const { namedRanges, tables } = value as RelationalWorkspaceInput;
+  const rowCount = tables.reduce((sum, { rows }) => sum + rows.length, 0);
+  if (rowCount > MAX_RELATIONAL_ROWS) return false;
+  const owners = new Map<string, string>();
+  const columns = new Map<string, Set<string>>();
+  for (const { rows, schema } of tables) {
+    const { columns: own, primaryColumn } = schema;
+    const hasPrimary =
+      primaryColumn === undefined || own.some(({ id }) => id === primaryColumn);
+    if (!hasPrimary || !isDistinct(own, 'id') || !isDistinct(rows, 'id')) {
       return false;
     }
-    const idLower = schema.id.toLowerCase();
-    const nameLower = schema.name.trim().toLowerCase();
-    // Reject duplicate table IDs (case-insensitive), duplicate names, and any
-    // cross-table ID/name shadowing so lookup resolution is unambiguous.
-    if (
-      tableIdsLower.has(idLower) ||
-      tableNamesLower.has(nameLower) ||
-      (tableIdByKey.has(idLower) && tableIdByKey.get(idLower) !== schema.id) ||
-      (tableIdByKey.has(nameLower) && tableIdByKey.get(nameLower) !== schema.id)
-    ) {
-      return false;
-    }
-    tableIdsLower.add(idLower);
-    tableNamesLower.add(nameLower);
-    tableIdByKey.set(idLower, schema.id);
-    tableIdByKey.set(nameLower, schema.id);
-
-    if (!Array.isArray(schema.columns)) return false;
-    const colIds = new Set<string>();
+    if (!claimNames(owners, schema.id, [schema.name])) return false;
+    columns.set(schema.id, new Set(schema.columns.map(({ id }) => id)));
+  }
+  // A back-link is one more column of the table that the relation points to.
+  for (const { schema } of tables) {
     for (const col of schema.columns) {
-      if (!isRecord(col) || !isValidRelationalColumnId(col.id)) return false;
-      if (typeof col.name !== 'string' || !col.name.trim()) return false;
-      if (colIds.has(col.id)) return false;
-      colIds.add(col.id);
-      allColIdsLower.add(col.id.toLowerCase());
-
-      if (
-        col.kind === 'text' ||
-        col.kind === 'number' ||
-        col.kind === 'boolean' ||
-        col.kind === 'date' ||
-        col.kind === 'select'
-      ) {
-        continue;
-      }
-      if (col.kind === 'relation') {
-        if (!isValidRelationalIdentifier(col.targetTable)) return false;
-        if (
-          col.backlinkColumn !== undefined &&
-          !isValidRelationalColumnId(col.backlinkColumn)
-        ) {
-          return false;
-        }
-        if (col.twoWay !== undefined && typeof col.twoWay !== 'boolean') {
-          return false;
-        }
-        if (col.multiple !== undefined && typeof col.multiple !== 'boolean') {
-          return false;
-        }
-        continue;
-      }
-      if (col.kind === 'lookup') {
-        if (
-          !isValidRelationalColumnId(col.relationColumn) ||
-          !isValidRelationalColumnId(col.targetColumn)
-        ) {
-          return false;
-        }
-        continue;
-      }
-      if (col.kind === 'rollup') {
-        if (
-          !isValidRelationalColumnId(col.relationColumn) ||
-          !isValidRelationalColumnId(col.targetColumn) ||
-          !VALID_ROLLUP_AGGS.has(col.agg as RollupAggKind)
-        ) {
-          return false;
-        }
-        if (col.filter !== undefined && typeof col.filter !== 'string') {
-          return false;
-        }
-        continue;
-      }
-      if (col.kind === 'formula') {
-        if (typeof col.formula !== 'string') return false;
-        continue;
-      }
-      return false;
-    }
-
-    if (
-      schema.primaryColumn !== undefined &&
-      (!isValidRelationalColumnId(schema.primaryColumn) ||
-        !colIds.has(schema.primaryColumn))
-    ) {
-      return false;
-    }
-
-    explicitColsByTable.set(schema.id, colIds);
-    backlinkColsByTable.set(schema.id, new Set());
-
-    totalRows += table.rows.length;
-    if (totalRows > MAX_RELATIONAL_ROWS) return false;
-    const rowIds = new Set<string>();
-    for (const row of table.rows) {
-      if (!isRecord(row) || !isValidRelationalIdentifier(row.id)) {
-        return false;
-      }
-      if (rowIds.has(row.id)) return false;
-      rowIds.add(row.id);
-      if (!isRecord(row.cells)) return false;
-      for (const cellKey of Object.keys(row.cells)) {
-        if (isBlockedPropertyKey(cellKey)) return false;
-      }
+      const backlink =
+        col.kind === 'relation' && resolveBacklinkColumnId(schema.id, col);
+      if (!backlink || col.kind !== 'relation') continue;
+      if (!isValidRelationalColumnId(backlink)) return false;
+      const target = owners.get(col.targetTable.toLowerCase());
+      const taken = columns.get(target ?? '') ?? new Set<string>();
+      if (taken.has(backlink)) return false;
+      columns.set(target ?? ` ${col.targetTable}`, taken.add(backlink));
     }
   }
-
-  // Validate back-link collisions across all relation columns using canonical target table IDs.
-  for (const table of value.tables) {
-    const { schema } = table as RelationalTableInput;
-    for (const col of schema.columns) {
-      if (col.kind !== 'relation') continue;
-      const backlinkId = resolveBacklinkColumnId(schema.id, col);
-      if (!backlinkId) continue;
-      if (!isValidRelationalColumnId(backlinkId)) return false;
-      const canonicalTargetId =
-        tableIdByKey.get(col.targetTable.toLowerCase()) ?? col.targetTable;
-      if (canonicalTargetId === schema.id && backlinkId === col.id) {
-        return false;
-      }
-      const targetExplicit = explicitColsByTable.get(canonicalTargetId);
-      if (targetExplicit?.has(backlinkId)) return false;
-      const targetBacklinks = backlinkColsByTable.get(canonicalTargetId);
-      if (targetBacklinks) {
-        if (targetBacklinks.has(backlinkId)) return false;
-        targetBacklinks.add(backlinkId);
-      }
-      allColIdsLower.add(backlinkId.toLowerCase());
-    }
-  }
-
-  if (value.namedRanges !== undefined) {
-    if (!isRecord(value.namedRanges)) return false;
-    for (const [k, v] of Object.entries(value.namedRanges)) {
-      if (
-        !isValidRelationalColumnId(k) ||
-        allColIdsLower.has(k.toLowerCase()) ||
-        !isRecord(v) ||
-        !isValidRelationalIdentifier(v.table) ||
-        !isValidRelationalColumnId(v.ref)
-      ) {
-        return false;
-      }
-    }
-  }
-
-  return true;
+  const names = new Set(
+    [...columns.values()].flatMap((ids) =>
+      Array.from(ids, (id) => id.toLowerCase())
+    )
+  );
+  const isFreeName: Check = (name) =>
+    isValidRelationalColumnId(name) && !names.has(name.toLowerCase());
+  const isRange = shapeOf({
+    ref: isValidRelationalColumnId,
+    table: isValidRelationalIdentifier,
+  });
+  return optional(mapOf(isFreeName, isRange))(namedRanges);
 }
 
+/** The ids of the rows in a relation cell, each one once. */
 export function normalizeLinkCellIds(
   raw: unknown,
   maxLinks: number
 ): readonly string[] {
-  const rawList: string[] = [];
-  if (typeof raw === 'string' && raw.trim()) {
-    rawList.push(raw.trim());
-  } else if (Array.isArray(raw)) {
-    for (const item of raw) {
-      if (typeof item === 'string' && item.trim()) {
-        rawList.push(item.trim());
-      }
-    }
-  }
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const id of rawList) {
-    if (!seen.has(id)) {
-      seen.add(id);
-      out.push(id);
-      if (out.length >= maxLinks) break;
-    }
-  }
-  return out;
+  const ids = (Array.isArray(raw) ? raw : [raw]).flatMap((id: unknown) =>
+    typeof id === 'string' && id.trim() ? [id.trim()] : []
+  );
+  return [...new Set(ids)].slice(0, maxLinks);
 }

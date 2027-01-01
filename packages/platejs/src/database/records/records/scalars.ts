@@ -1,3 +1,8 @@
+import { isPrototypeKey, isRecord } from '../../../internal/engine-kit';
+import type { DecimalValue as Exact, ScalarValue } from '../../data';
+import { format, parseDecimal } from '../../decimal';
+import { isDecimal, isList, toDecimal, truthy, VALUE } from '../../values';
+
 /** Allowed formula error code values ('#BUDGET!' | '#CYCLE!' | '#DIV/0!' | '#N/A' | '#NAME?' (7 variants)) in the records formula and workbook engine. */
 export type FormulaErrorCode =
   | '#BUDGET!'
@@ -169,444 +174,135 @@ export type FormulaEvalContext = Readonly<{
   strictNullComparison?: boolean;
 }>;
 
-export const DECIMAL_SCALE = 12;
-
-export const SCALE_FACTOR = 1_000_000_000_000n;
-
-// 26 integer digits + 12 fractional digits = DECIMAL(38, 12), blocking BigInt bit-blowup DoS.
-const MAX_ABS_SCALED = BigInt(`1${'0'.repeat(38)}`);
-
 export const DEFAULT_MAX_EXPRESSION_LENGTH = 2048;
-
 export const DEFAULT_MAX_AST_DEPTH = 32;
-
 export const DEFAULT_MAX_STEPS = 10_000;
-
 export const DEFAULT_MAX_CONCAT_LENGTH = 16_384;
-
 export const DEFAULT_MAX_EVAL_DEPTH = 64;
 
-export const MAX_ARRAY_RESULT_LENGTH = 2000;
-
-const BLOCKED_KEYS = new Set([
-  '__defineGetter__',
-  '__defineSetter__',
-  '__lookupGetter__',
-  '__lookupSetter__',
-  '__proto__',
-  'constructor',
-  'hasOwnProperty',
-  'isPrototypeOf',
-  'propertyIsEnumerable',
-  'prototype',
-  'toLocaleString',
-  'toString',
-  'valueOf',
-]);
-
 /** Returns whether the given input satisfies the blocked property key check in the records formula and workbook engine. */
-export function isBlockedPropertyKey(key: string): boolean {
-  return BLOCKED_KEYS.has(key);
-}
+export const isBlockedPropertyKey = (key: string): boolean =>
+  isPrototypeKey(key);
 
-export function isFormulaMatrix(value: unknown): value is FormulaMatrixValue {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    (value as { kind?: unknown }).kind === 'matrix' &&
-    Array.isArray((value as { rows?: unknown }).rows)
-  );
-}
+export const isFormulaMatrix = (value: unknown): value is FormulaMatrixValue =>
+  isRecord(value) && value.kind === 'matrix' && Array.isArray(value.rows);
 
 /** Returns whether the given input satisfies the decimal value check in the records formula and workbook engine. */
-export function isDecimalValue(value: unknown): value is DecimalValue {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    (value as { kind?: unknown }).kind === 'decimal' &&
-    typeof (value as { value?: unknown }).value === 'string'
-  );
-}
+export const isDecimalValue = (value: unknown): value is DecimalValue =>
+  isRecord(value) &&
+  value.kind === 'decimal' &&
+  typeof value.value === 'string';
 
 /** Returns whether the given input satisfies the formula error check in the records formula and workbook engine. */
-export function isFormulaError(value: unknown): value is FormulaErrorValue {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    typeof (value as { error?: unknown }).error === 'string'
-  );
+export const isFormulaError = (value: unknown): value is FormulaErrorValue =>
+  isRecord(value) && typeof value.error === 'string';
+
+/** Whether a formula gave up on a value, or on an item of it. */
+export const isOverBudget = (value: FormulaScalar): boolean =>
+  Array.isArray(value)
+    ? value.some(isOverBudget)
+    : isFormulaError(value) && value.error === '#BUDGET!';
+
+/** What the formula functions compute with. */
+export function toValue(scalar: FormulaScalar): ScalarValue {
+  if (Array.isArray(scalar)) return scalar.map(toValue);
+  if (isDecimalValue(scalar)) return parseDecimal(scalar.value) ?? VALUE;
+  return scalar as FormulaErrorValue | boolean | string | null;
+}
+export const wireDecimal = (value: Exact): DecimalValue => ({
+  kind: 'decimal',
+  value: format(value),
+});
+/** What a cell of an evaluation holds. */
+export function toScalar(value: ScalarValue): FormulaScalar {
+  if (typeof value !== 'object' || value === null) return value;
+  if (isList(value)) return value.map(toScalar);
+  return isDecimal(value) ? wireDecimal(value) : { error: value.error };
 }
 
-export class BudgetError extends Error {
-  readonly code: FormulaErrorCode = '#BUDGET!';
-
-  constructor(message: string) {
-    super(message);
-    this.name = 'BudgetError';
-  }
-}
-
-export function assertScaledMagnitude(scaled: bigint): bigint {
-  if (scaled > MAX_ABS_SCALED || scaled < -MAX_ABS_SCALED) {
-    throw new BudgetError('Decimal magnitude exceeds DECIMAL(38, 12) limit');
-  }
-  return scaled;
-}
-
-function pow10(exp: number): bigint {
-  let result = 1n;
-  for (let i = 0; i < exp; i += 1) {
-    result *= 10n;
-  }
-  return result;
-}
-
-export function divRoundHalfAwayFromZero(
-  numerator: bigint,
-  divisor: bigint
-): bigint {
-  if (divisor === 0n) {
-    throw new Error('Division by zero');
-  }
-  const negative = numerator < 0n !== divisor < 0n;
-  const absNum = numerator < 0n ? -numerator : numerator;
-  const absDiv = divisor < 0n ? -divisor : divisor;
-  const quotient = absNum / absDiv;
-  const remainder = absNum % absDiv;
-  const rounded = remainder * 2n >= absDiv ? quotient + 1n : quotient;
-  return negative ? -rounded : rounded;
-}
-
-export const STRICT_DECIMAL_RE = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
-
-const SCIENTIFIC_DECIMAL_RE =
-  /^([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))[eE]([+-]?\d+)$/;
-
-const THOUSANDS_DECIMAL_RE = /^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d*)?$/;
-
-function expandScientificDecimal(raw: string): string | null {
-  const m = SCIENTIFIC_DECIMAL_RE.exec(raw);
-  if (!m) return null;
-  const sign = m[1] ?? '';
-  const intPart = m[2] ?? '';
-  const fracPart = m[3] ?? m[4] ?? '';
-  const exp = Number.parseInt(m[5] ?? '0', 10);
-  if (!Number.isFinite(exp) || exp > 30 || exp < -30) return null;
-  const digits = `${intPart}${fracPart}`;
-  const decimalPos = intPart.length + exp;
-  if (decimalPos <= 0) {
-    return `${sign}0.${'0'.repeat(-decimalPos)}${digits}`;
-  }
-  if (decimalPos >= digits.length) {
-    return `${sign}${digits}${'0'.repeat(decimalPos - digits.length)}`;
-  }
-  return `${sign}${digits.slice(0, decimalPos)}.${digits.slice(decimalPos)}`;
-}
-
-export function cleanDisplayDecimalString(raw: string): string | null {
-  let t = raw.trim();
-  if (!t) return null;
-  let sign = '';
-  if (t.startsWith('-') || t.startsWith('+')) {
-    sign = t[0];
-    t = t.slice(1).trimStart();
-  }
-  if (t.startsWith('$')) {
-    t = t.slice(1).trimStart();
-    if (!sign && (t.startsWith('-') || t.startsWith('+'))) {
-      sign = t[0];
-      t = t.slice(1).trimStart();
-    }
-  }
-  if (t.includes(',')) {
-    if (!THOUSANDS_DECIMAL_RE.test(t)) return null;
-    t = t.replaceAll(',', '');
-  }
-  return `${sign}${t}`;
-}
-
+const scale = ({ m, s }: Exact) => BigInt(m) * 10n ** BigInt(12 - s);
 /** Parses and validates decimal to scaled from `raw` for the records formula and workbook engine. */
 export function parseDecimalToScaled(raw: string): bigint | null {
-  let trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 64) {
-    return null;
-  }
-  if (!STRICT_DECIMAL_RE.test(trimmed)) {
-    const expanded = expandScientificDecimal(trimmed);
-    if (!expanded || !STRICT_DECIMAL_RE.test(expanded)) return null;
-    trimmed = expanded;
-  }
-  let negative = false;
-  let body = trimmed;
-  if (body.startsWith('-')) {
-    negative = true;
-    body = body.slice(1);
-  } else if (body.startsWith('+')) {
-    body = body.slice(1);
-  }
-  const dotIndex = body.indexOf('.');
-  const intPart = dotIndex === -1 ? body : body.slice(0, dotIndex) || '0';
-  const fracPart = dotIndex === -1 ? '' : body.slice(dotIndex + 1);
-
-  if (intPart.replace(/^0+/, '').length > 26) {
-    return null;
-  }
-
-  let scaled: bigint;
-  if (fracPart.length <= DECIMAL_SCALE) {
-    const padded = fracPart.padEnd(DECIMAL_SCALE, '0');
-    scaled = BigInt(intPart) * SCALE_FACTOR + BigInt(padded || '0');
-  } else {
-    const kept = fracPart.slice(0, DECIMAL_SCALE);
-    const nextDigit = fracPart.charCodeAt(DECIMAL_SCALE) - 48;
-    scaled = BigInt(intPart) * SCALE_FACTOR + BigInt(kept);
-    if (nextDigit >= 5) {
-      scaled += 1n;
-    }
-  }
-  const signed = negative && scaled !== 0n ? -scaled : scaled;
-  return assertScaledMagnitude(signed);
+  const text = raw.trim();
+  const number = /[$,\s]/.test(text) ? null : parseDecimal(text);
+  return number && scale(number);
 }
 
 /** Formats scaled decimal from `scaled`, `fixedDigits` into canonical display or wire text in the records formula and workbook engine. */
-export function formatScaledDecimal(
+export const formatScaledDecimal = (
   scaled: bigint,
   fixedDigits?: number
-): string {
-  const negative = scaled < 0n;
-  const abs = negative ? -scaled : scaled;
-  let target = abs;
-
-  if (fixedDigits !== undefined) {
-    const clamped = Math.max(
-      0,
-      Math.min(DECIMAL_SCALE, Math.trunc(fixedDigits))
-    );
-    if (clamped < DECIMAL_SCALE) {
-      const factor = pow10(DECIMAL_SCALE - clamped);
-      target = divRoundHalfAwayFromZero(abs, factor) * factor;
-    }
-    const intPart = target / SCALE_FACTOR;
-    if (clamped === 0) {
-      return `${negative && target !== 0n ? '-' : ''}${intPart.toString()}`;
-    }
-    const fracStr = (target % SCALE_FACTOR)
-      .toString()
-      .padStart(DECIMAL_SCALE, '0')
-      .slice(0, clamped);
-    return `${negative && target !== 0n ? '-' : ''}${intPart.toString()}.${fracStr}`;
-  }
-
-  const intPart = target / SCALE_FACTOR;
-  const fracPart = target % SCALE_FACTOR;
-  if (fracPart === 0n) {
-    return `${negative && target !== 0n ? '-' : ''}${intPart.toString()}`;
-  }
-  const fracStr = fracPart
-    .toString()
-    .padStart(DECIMAL_SCALE, '0')
-    .replace(/0+$/, '');
-  return `${negative ? '-' : ''}${intPart.toString()}.${fracStr}`;
-}
+): string => format({ m: scaled, s: 12 }, fixedDigits);
 
 /** Runs decimal from `value` within the records formula and workbook engine. */
 export function decimal(value: string): DecimalValue {
   const scaled = parseDecimalToScaled(value);
-  if (scaled === null) {
-    throw new Error(`Invalid decimal literal: ${value}`);
-  }
+  if (scaled === null) throw new Error(`Invalid decimal literal: ${value}`);
   return { kind: 'decimal', value: formatScaledDecimal(scaled) };
-}
-
-export function addScaled(a: bigint, b: bigint): bigint {
-  return assertScaledMagnitude(a + b);
-}
-
-export function subScaled(a: bigint, b: bigint): bigint {
-  return assertScaledMagnitude(a - b);
-}
-
-export function mulScaled(a: bigint, b: bigint): bigint {
-  const product = a * b;
-  return assertScaledMagnitude(divRoundHalfAwayFromZero(product, SCALE_FACTOR));
-}
-
-export function divScaled(a: bigint, b: bigint): bigint | null {
-  if (b === 0n) return null;
-  const scaledNum = a * SCALE_FACTOR;
-  return assertScaledMagnitude(divRoundHalfAwayFromZero(scaledNum, b));
-}
-
-export function roundScaled(a: bigint, digits: number): bigint {
-  const clamped = Math.max(0, Math.min(DECIMAL_SCALE, Math.trunc(digits)));
-  if (clamped >= DECIMAL_SCALE) return a;
-  const factor = pow10(DECIMAL_SCALE - clamped);
-  return assertScaledMagnitude(divRoundHalfAwayFromZero(a, factor) * factor);
 }
 
 /** Runs scalar to scaled from `value` within the records formula and workbook engine. */
 export function scalarToScaled(value: FormulaScalar): bigint | null {
-  if (isDecimalValue(value)) {
-    return parseDecimalToScaled(value.value);
-  }
-  if (typeof value === 'string') {
-    const cleaned = cleanDisplayDecimalString(value);
-    if (!cleaned) return null;
-    return parseDecimalToScaled(cleaned);
-  }
-  if (typeof value === 'boolean') {
-    return value ? SCALE_FACTOR : 0n;
-  }
-  return null;
+  const number = toDecimal(toValue(value));
+  return number && scale(number);
 }
 
 /** Formats formula scalar from `value` into canonical display or wire text in the records formula and workbook engine. */
 export function formatFormulaScalar(value: FormulaScalar): string {
-  if (value === null) return '';
+  if (typeof value !== 'object') return String(value ?? '');
+  if (Array.isArray(value)) return value.map(formatFormulaScalar).join(', ');
   if (isFormulaError(value)) return value.error;
-  if (isDecimalValue(value)) return value.value;
-  if (typeof value === 'boolean') return value ? 'true' : 'false';
-  if (typeof value === 'string') return value;
-  if (Array.isArray(value)) {
-    return value.map((item) => formatFormulaScalar(item)).join(', ');
-  }
-  return '';
+  return isDecimalValue(value) ? value.value : '';
 }
 
 /** Formats rounded decimal from `value`, `digits` into canonical display or wire text in the records formula and workbook engine. */
 export function formatRoundedDecimal(value: string, digits = 2): string {
-  const dotIdx = value.indexOf('.');
-  if (dotIdx === -1 || value.length - dotIdx - 1 <= digits) return value;
+  const point = value.indexOf('.');
+  if (point === -1 || value.length - point - 1 <= digits) return value;
   const scaled = parseDecimalToScaled(value);
   if (scaled === null) return value;
-  try {
-    return formatScaledDecimal(roundScaled(scaled, digits));
-  } catch {
-    return value;
-  }
+  const fixed = formatScaledDecimal(scaled, digits);
+  return fixed.includes('.') ? fixed.replace(/\.?0+$/, '') : fixed;
 }
 
 /** Normalizes canonical scalar from `value` for safe handling in the records formula and workbook engine. */
 export function normalizeCanonicalScalar(value: unknown): FormulaScalar {
   if (value === null || value === undefined) return null;
-  if (isFormulaError(value)) return value;
-  if (isDecimalValue(value)) {
-    const parsed = parseDecimalToScaled(value.value);
-    return parsed === null
-      ? { error: '#VALUE!' }
-      : { kind: 'decimal', value: formatScaledDecimal(parsed) };
-  }
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) return { error: '#VALUE!' };
-    const parsed = parseDecimalToScaled(String(value));
-    return parsed === null
-      ? { error: '#VALUE!' }
-      : { kind: 'decimal', value: formatScaledDecimal(parsed) };
-  }
+  if (Array.isArray(value)) return value.map(normalizeCanonicalScalar);
   if (typeof value === 'boolean' || typeof value === 'string') return value;
-  if (Array.isArray(value)) {
-    return value.map((item) => normalizeCanonicalScalar(item));
-  }
-  return { error: '#VALUE!' };
+  if (isFormulaError(value)) return value;
+  const number = typeof value === 'number' ? String(value) : null;
+  const text = isDecimalValue(value) ? value.value : number;
+  const scaled = text === null ? null : parseDecimalToScaled(text);
+  return scaled === null
+    ? { error: '#VALUE!' }
+    : { kind: 'decimal', value: formatScaledDecimal(scaled) };
 }
 
-export function toBoolean(value: FormulaScalar): boolean {
-  if (value === null || value === false) return false;
-  if (value === true) return true;
-  if (isFormulaError(value)) return false;
-  if (isDecimalValue(value)) {
-    const s = parseDecimalToScaled(value.value);
-    return s !== null && s !== 0n;
-  }
-  if (typeof value === 'string') return value.length > 0;
-  if (Array.isArray(value)) return value.length > 0;
-  return false;
-}
+export const isTruthy = (value: FormulaScalar): boolean =>
+  truthy(toValue(value));
 
-export function flattenValues(
-  values: ReadonlyArray<FormulaMatrixValue | FormulaScalar>,
-  charge?: () => void
-): FormulaScalar[] {
-  const out: FormulaScalar[] = [];
-  const pushItem = (val: FormulaMatrixValue | FormulaScalar): void => {
-    charge?.();
-    if (isFormulaMatrix(val)) {
-      for (const row of val.rows) {
-        for (const cell of row) {
-          pushItem(cell);
-        }
-      }
-      return;
-    }
-    if (Array.isArray(val)) {
-      for (const item of val) {
-        pushItem(item);
-      }
-      return;
-    }
-    out.push(val);
-  };
-  for (const val of values) {
-    pushItem(val);
-  }
-  return out;
-}
-
-export function compareScalars(
-  left: FormulaScalar,
-  right: FormulaScalar
-): number | null {
-  if (left === null && right === null) return 0;
-  if (left === null) return -1;
-  if (right === null) return 1;
-  if (isDecimalValue(left) || isDecimalValue(right)) {
-    const leftScaled = scalarToScaled(left);
-    const rightScaled = scalarToScaled(right);
-    if (leftScaled !== null && rightScaled !== null) {
-      if (leftScaled < rightScaled) return -1;
-      if (leftScaled > rightScaled) return 1;
-      return 0;
-    }
-  }
-  if (typeof left === 'boolean' && typeof right === 'boolean') {
-    return left === right ? 0 : left ? 1 : -1;
-  }
-  const ls = formatFormulaScalar(left);
-  const rs = formatFormulaScalar(right);
-  if (ls < rs) return -1;
-  if (ls > rs) return 1;
-  return 0;
-}
-
-export function readFileMetaProperty(
+export function fileProperty(
   file: WorkspaceFileMeta | null | undefined,
-  prop: string
+  name: string
 ): FormulaScalar {
   if (!file) return null;
-  switch (prop) {
-    case 'name': {
-      return file.name;
-    }
-    case 'path': {
-      return file.path;
-    }
+  switch (name) {
+    case 'name':
+    case 'path':
     case 'folder': {
-      return file.folder;
+      return file[name];
+    }
+    case 'tags':
+    case 'links':
+    case 'backlinks': {
+      return [...(file[name] ?? [])];
     }
     case 'ext': {
       return file.ext ?? 'md';
     }
     case 'mtime': {
       return file.mtime ?? null;
-    }
-    case 'tags': {
-      return file.tags ? [...file.tags] : [];
-    }
-    case 'links': {
-      return file.links ? [...file.links] : [];
-    }
-    case 'backlinks': {
-      return file.backlinks ? [...file.backlinks] : [];
     }
     default: {
       return null;

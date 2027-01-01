@@ -171,11 +171,7 @@ export type PortalIntakeEvaluation = Readonly<{
 /** Structured payload carrying `approvalActions`, `budgetExceeded`, `columns`, `description`, `intake`, and more for the edge-safe engine. */
 export type PortalProjectionResult = Readonly<{
   approvalActions: ReadonlyArray<
-    Readonly<{
-      id: string;
-      label: string;
-      variant?: 'default' | 'destructive' | 'outline';
-    }>
+    Pick<PortalApprovalActionSpec, 'id' | 'label' | 'variant'>
   >;
   budgetExceeded?: boolean;
   columns: readonly PortalProjectedColumn[];

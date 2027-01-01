@@ -60,9 +60,18 @@ export const platejsEntrypointsTZ = {
     )
   ),
   'labs/workspace/supertags': headless(
-    directory('workspace/supertags', ['workspace/values'], [], {
-      edgeSafe: true,
-    })
+    directory(
+      'workspace/supertags',
+      [
+        'database/engine',
+        'engine-kit',
+        'exact-number',
+        'frontmatter-cst',
+        'workspace/values',
+      ],
+      [],
+      { edgeSafe: true }
+    )
   ),
   table: headless(
     directory('features/table', ['core', 'dom', 'kernel-model'], [], {

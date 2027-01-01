@@ -1,48 +1,56 @@
 import { isRecord } from '../../../internal/engine-kit';
-import type { RecordFieldValue } from '../records/bases-types';
+import { toFieldValue } from '../records/projection';
 import type {
   RelationalRow,
   RelationalWorkspaceInput,
 } from '../records/relations';
-import type { DecimalValue, FormulaScalar } from '../records/scalars';
-import {
-  DEFAULT_MAX_PORTAL_ROWS,
-  DEFAULT_RULE_STEP_LIMIT,
-  isSafeNonEmptyId,
-  isSafeScalarValue,
-  isScalarColumn,
-  normalizeCellScalar,
-  toStoredRecordValue,
-} from './conditions';
+import { isFormulaError, type FormulaScalar } from '../records/scalars';
+import { isSafeScalarValue, type Values } from './conditions';
 import { evaluateIntakeFormState } from './intake';
 import type {
   PortalActor,
   PortalDefinition,
   PortalMutationDecision,
-  PortalMutationRefusalCode,
   PortalMutationInput,
+  PortalMutationRefusalCode,
   PortalProjectOptions,
 } from './model';
 import {
-  canActorModifySchema,
-  evaluateColumnFlag,
-  evaluateConditionBoolean,
-  evaluateTableFlag,
-  isPortalRowOwnerBypass,
-  matchesPortalRowOwner,
-  normalizeOwnerCellToken,
   normalizePortalOwnerIdentity,
+  ownerToken,
+  PortalAccess,
   rowToScalarRecord,
 } from './permissions';
-import { projectPortalView } from './projection';
-import { validatePortalForWorkspace } from './validation';
+import {
+  DEFAULT_MAX_PORTAL_ROWS,
+  normalizeCells,
+  projectPortalView,
+} from './projection';
+import { isSafeNonEmptyId, validatePortalForWorkspace } from './validation';
 
-function deny(
+type Mutation<Kind> = Extract<PortalMutationInput, { kind: Kind }>;
+type Refused = Extract<PortalMutationDecision, { ok: false }>;
+type Written = Readonly<{ ok: true; values: Values }> | Refused;
+
+const deny = (
   code: PortalMutationRefusalCode,
-  reason: string
-): PortalMutationDecision {
-  return { code, ok: false, reason };
-}
+  reason: string,
+  fieldErrors?: Refused['fieldErrors']
+): Refused => ({
+  code,
+  ...(fieldErrors ? { fieldErrors } : {}),
+  ok: false,
+  reason,
+});
+/** A row that the visitor can't see gets the same answer as one that isn't there. */
+const NO_ROW =
+  /*#__PURE__*/
+  deny('portal-row-not-found-or-denied', 'Row not found or access denied');
+const NO_COLUMN =
+  /*#__PURE__*/
+  deny('portal-column-write-denied', 'Column is not writable in this portal');
+const invalidValue = (column: string) =>
+  deny('portal-invalid-payload', `Invalid scalar value for column '${column}'`);
 
 /** Evaluates portal mutation from `workspace`, `portal`, `actor`, `mutation` deterministically in the edge-safe engine. */
 export function evaluatePortalMutation(
@@ -50,640 +58,254 @@ export function evaluatePortalMutation(
   portal: PortalDefinition,
   actor: PortalActor,
   mutation: PortalMutationInput,
-  options?: PortalProjectOptions
+  options: PortalProjectOptions = {}
 ): PortalMutationDecision {
-  const validation = validatePortalForWorkspace(
-    workspace,
-    portal,
-    options?.limits
+  const { limits, maxRows = DEFAULT_MAX_PORTAL_ROWS } = options;
+  const validation = validatePortalForWorkspace(workspace, portal, limits);
+  const target = workspace.tables.find(
+    ({ schema }) => schema.id === portal.tableId
   );
-  if (!validation.ok) {
-    return deny('portal-invalid-definition', validation.errors.join('; '));
+  if (!validation.ok || !target) {
+    const errors = validation.ok ? [] : validation.errors;
+    return deny('portal-invalid-definition', errors.join('; '));
   }
-
-  const maxRows = options?.maxRows ?? DEFAULT_MAX_PORTAL_ROWS;
-  const totalRows = workspace.tables.reduce((s, t) => s + t.rows.length, 0);
-  if (totalRows > maxRows) {
+  const rowCount = workspace.tables.reduce((sum, t) => sum + t.rows.length, 0);
+  if (rowCount > maxRows) {
     return deny(
       'portal-row-limit-exceeded',
       `Workspace row count exceeds portal limit (${maxRows})`
     );
   }
+  const access = new PortalAccess(portal, actor, options);
 
-  const ruleStepLimit = options?.ruleStepLimit ?? DEFAULT_RULE_STEP_LIMIT;
-  const targetTable = workspace.tables.find(
-    (t) => t.schema.id === portal.tableId
-  );
-  if (!targetTable) {
-    return deny(
-      'portal-invalid-definition',
-      `Target table '${portal.tableId}' not found in workspace`
-    );
-  }
-  const targetScalarIds = new Set(
-    targetTable.schema.columns.filter(isScalarColumn).map((c) => c.id)
-  );
-  const editableAllowlist = portal.editableColumns
-    ? new Set(portal.editableColumns)
-    : null;
-  const actionOnlySet = new Set(portal.actionOnlyColumns);
-  const ownerColsSet = new Set(portal.rowOwnerColumns);
-  const rowOwnerBypass = isPortalRowOwnerBypass(portal, actor);
-  const matchKey = portal.rowOwnerMatchKey ?? 'email';
-
-  if (mutation.kind === 'schema') {
-    if (!canActorModifySchema(portal, actor, options?.limits, ruleStepLimit)) {
-      return deny(
-        'portal-schema-locked',
-        'Schema modifications are locked for this visitor'
-      );
-    }
-    return {
-      changedColumns: [],
-      kind: 'schema',
-      ok: true,
+  /** Stores the cells, and shows the visitor what they then see of the row. */
+  const commit = (
+    kind: 'create' | 'update',
+    written: Values,
+    { cells = {}, id }: Partial<RelationalRow> & Pick<RelationalRow, 'id'>,
+    beforeRow?: RelationalRow
+  ): PortalMutationDecision => {
+    const changedColumns = Object.keys(written).sort();
+    const stored = changedColumns.map((column) => {
+      const value = written[column];
+      return [column, isFormulaError(value) ? null : toFieldValue(value)];
+    });
+    const nextRow: RelationalRow = {
+      cells: { ...cells, ...Object.fromEntries(stored) },
+      id,
     };
-  }
-
-  if (mutation.kind === 'delete' || mutation.kind === 'update') {
-    if (!isSafeNonEmptyId(mutation.rowId)) {
-      return deny(
-        'portal-row-not-found-or-denied',
-        'Row not found or access denied'
-      );
-    }
-    const existing = targetTable.rows.find((r) => r.id === mutation.rowId);
-    if (
-      !existing ||
-      (options?.canReadTableRow &&
-        !options.canReadTableRow(portal.tableId, existing)) ||
-      !matchesPortalRowOwner(existing, portal, actor)
-    ) {
-      return deny(
-        'portal-row-not-found-or-denied',
-        'Row not found or access denied'
-      );
-    }
-    const rec = rowToScalarRecord(existing, targetTable.schema);
-    const canRead = evaluateTableFlag(
-      portal,
-      portal.tableId,
-      'R',
-      ['user', 'rec'],
-      { actor, rec, scalarColumns: targetScalarIds },
-      options?.limits,
-      ruleStepLimit
+    const rows = beforeRow
+      ? target.rows.map((row) => (row === beforeRow ? nextRow : row))
+      : [...target.rows, nextRow];
+    const tables = workspace.tables.map((table) =>
+      table === target ? { ...table, rows } : table
     );
-    if (!canRead) {
-      return deny(
-        'portal-row-not-found-or-denied',
-        'Row not found or access denied'
-      );
-    }
-    if (mutation.kind === 'delete') {
-      const canDelete = evaluateTableFlag(
-        portal,
-        portal.tableId,
-        'D',
-        ['user', 'rec'],
-        { actor, rec, scalarColumns: targetScalarIds },
-        options?.limits,
-        ruleStepLimit
-      );
-      if (!canDelete) {
-        return deny(
-          'portal-rule-denied',
-          'Delete permission denied by portal access rules'
-        );
-      }
-      return {
-        beforeRow: existing,
-        changedColumns: [],
-        kind: 'delete',
-        ok: true,
-        rowId: existing.id,
-      };
-    }
-
-    let effectivePatch: Record<string, FormulaScalar>;
-    let isActionUpdate = false;
-
-    if (mutation.actionId !== undefined) {
-      if (mutation.patch && Object.keys(mutation.patch).length > 0) {
-        return deny(
-          'portal-column-write-denied',
-          'Action updates cannot include additional raw cell patches'
-        );
-      }
-      const action = (portal.approvalActions ?? []).find(
-        (a) => a.id === mutation.actionId
-      );
-      if (!action) {
-        return deny(
-          'portal-action-denied',
-          'Approval action not found or denied'
-        );
-      }
-      // Re-evaluate action.visibleWhen server-side against post-ACL readable cells.
-      const preProjection = projectPortalView(
-        workspace,
-        portal,
-        actor,
-        options
-      );
-      const projectedExisting = preProjection.rows.find(
-        (r) => r.id === existing.id
-      );
-      if (!projectedExisting) {
-        return deny(
-          'portal-row-not-found-or-denied',
-          'Row not found or access denied'
-        );
-      }
-      if (action.visibleWhen) {
-        const authCols = new Set(Object.keys(projectedExisting.cells));
-        const visOut = evaluateConditionBoolean(
-          action.visibleWhen,
-          ['user', 'rec'],
-          { actor, rec: projectedExisting.cells, scalarColumns: authCols },
-          options?.limits,
-          ruleStepLimit
-        );
-        if (!visOut.ok || !visOut.value) {
-          return deny(
-            'portal-action-denied',
-            'Approval action is not available for this row'
-          );
-        }
-      }
-      effectivePatch = Object.create(null);
-      for (const [k, v] of Object.entries(action.setCells)) {
-        effectivePatch[k] = normalizeCellScalar(v);
-      }
-      isActionUpdate = true;
-    } else {
-      if (!mutation.patch || !isRecord(mutation.patch)) {
-        return deny(
-          'portal-invalid-payload',
-          'Update mutation requires a non-empty patch object'
-        );
-      }
-      const keys = Object.keys(mutation.patch);
-      if (keys.length === 0) {
-        return deny(
-          'portal-invalid-payload',
-          'Update patch must include at least one column'
-        );
-      }
-      effectivePatch = Object.create(null);
-      // Key-presence-first check BEFORE comparing values (zero value/existence oracle).
-      for (const key of keys) {
-        if (!isSafeNonEmptyId(key)) {
-          return deny(
-            'portal-column-write-denied',
-            'Column is not writable in this portal'
-          );
-        }
-        const rawVal = mutation.patch[key];
-        if (rawVal === undefined || !isSafeScalarValue(rawVal)) {
-          return deny(
-            'portal-invalid-payload',
-            `Invalid scalar value for column '${key}'`
-          );
-        }
-        if (!rowOwnerBypass && ownerColsSet.has(key)) {
-          return deny(
-            'portal-row-owner-spoof',
-            'Row owner columns cannot be modified by visitors'
-          );
-        }
-        if (portal.createdByColumn && key === portal.createdByColumn) {
-          return deny(
-            'portal-column-write-denied',
-            'Creator provenance column is immutable'
-          );
-        }
-        if (
-          !targetScalarIds.has(key) ||
-          actionOnlySet.has(key) ||
-          (editableAllowlist && !editableAllowlist.has(key)) ||
-          (options?.canWriteTableField &&
-            !options.canWriteTableField(portal.tableId, key))
-        ) {
-          return deny(
-            'portal-column-write-denied',
-            'Column is not writable in this portal'
-          );
-        }
-        // Also require column readability on this row so visitors cannot blind-write hidden columns.
-        const colReadable =
-          (!portal.visibleColumns || portal.visibleColumns.includes(key)) &&
-          (!options?.canReadTableField ||
-            options.canReadTableField(portal.tableId, key)) &&
-          evaluateColumnFlag(
-            portal,
-            portal.tableId,
-            key,
-            'R',
-            true,
-            ['user', 'rec'],
-            { actor, rec, scalarColumns: targetScalarIds },
-            options?.limits,
-            ruleStepLimit
-          );
-        if (!colReadable) {
-          return deny(
-            'portal-column-write-denied',
-            'Column is not writable in this portal'
-          );
-        }
-        effectivePatch[key] = normalizeCellScalar(rawVal);
-      }
-    }
-
-    // For action updates, still block non-bypass owner column changes and business write denies.
-    if (isActionUpdate) {
-      for (const key of Object.keys(effectivePatch)) {
-        if (!rowOwnerBypass && ownerColsSet.has(key)) {
-          return deny(
-            'portal-row-owner-spoof',
-            'Action cannot alter row owner column'
-          );
-        }
-        if (portal.createdByColumn && key === portal.createdByColumn) {
-          return deny(
-            'portal-column-write-denied',
-            'Action cannot alter creator provenance column'
-          );
-        }
-        if (
-          options?.canWriteTableField &&
-          !options.canWriteTableField(portal.tableId, key)
-        ) {
-          return deny(
-            'portal-column-write-denied',
-            'Column is not writable by this principal'
-          );
-        }
-      }
-    }
-
-    const newRec: Record<string, FormulaScalar> = { ...rec };
-    const changedColumns = Object.keys(effectivePatch).sort();
-    for (const key of changedColumns) {
-      newRec[key] = effectivePatch[key];
-    }
-
-    const tableCanUpdate = evaluateTableFlag(
-      portal,
-      portal.tableId,
-      'U',
-      ['user', 'rec', 'newRec'],
-      { actor, newRec, rec, scalarColumns: targetScalarIds },
-      options?.limits,
-      ruleStepLimit
-    );
-    if (!tableCanUpdate) {
-      return deny(
-        'portal-rule-denied',
-        'Update denied by portal cell-condition access rules'
-      );
-    }
-
-    for (const key of changedColumns) {
-      const colAllowed = evaluateColumnFlag(
-        portal,
-        portal.tableId,
-        key,
-        'U',
-        tableCanUpdate,
-        ['user', 'rec', 'newRec'],
-        { actor, newRec, rec, scalarColumns: targetScalarIds },
-        options?.limits,
-        ruleStepLimit
-      );
-      if (!colAllowed) {
-        return deny(
-          'portal-rule-denied',
-          `Update to column '${key}' denied by portal access rules`
-        );
-      }
-    }
-
-    // Preserve all untouched stored cells (including hidden cells and relation links).
-    const nextCells: Record<
-      string,
-      DecimalValue | RecordFieldValue | readonly string[]
-    > = {
-      ...existing.cells,
-    };
-    for (const key of changedColumns) {
-      nextCells[key] = toStoredRecordValue(effectivePatch[key]);
-    }
-    const nextRow: RelationalRow = { cells: nextCells, id: existing.id };
-
-    const updatedWorkspace: RelationalWorkspaceInput = {
-      ...workspace,
-      tables: workspace.tables.map((t) =>
-        t.schema.id === portal.tableId
-          ? {
-              ...t,
-              rows: t.rows.map((r) => (r.id === existing.id ? nextRow : r)),
-            }
-          : t
-      ),
-    };
-    const postProjection = projectPortalView(
-      updatedWorkspace,
+    const next = { ...workspace, tables };
+    const projectedRow = projectPortalView(
+      next,
       portal,
       actor,
       options
-    );
-    const projectedRow = postProjection.rows.find((r) => r.id === existing.id);
-
+    ).rows.find((row) => row.id === id);
     return {
-      beforeRow: existing,
+      ...(beforeRow ? { beforeRow } : {}),
       changedColumns,
-      kind: 'update',
+      kind,
       nextRow,
       ok: true,
       ...(projectedRow ? { projectedRow } : {}),
-      rowId: existing.id,
+      rowId: id,
     };
-  }
+  };
 
-  // kind === 'create'
-  if (!isSafeNonEmptyId(mutation.rowId)) {
-    return deny(
-      'portal-invalid-payload',
-      'Create mutation requires a valid server-assigned rowId'
-    );
-  }
-  if (!isRecord(mutation.cells)) {
-    return deny(
-      'portal-invalid-payload',
-      'Create mutation requires a cells object'
-    );
-  }
-  if (targetTable.rows.some((r) => r.id === mutation.rowId)) {
-    return deny('portal-invalid-payload', 'Row ID already exists');
-  }
-
-  const submittedValues: Record<string, FormulaScalar> = Object.create(null);
-
-  if (portal.intake) {
-    const intakeEval = evaluateIntakeFormState(
-      portal,
-      actor,
-      mutation.cells,
-      options?.limits
-    );
-    if (intakeEval.lockedTamperedColumns.length > 0) {
-      return {
-        code: 'portal-locked-field-tamper',
-        fieldErrors: intakeEval.fieldErrors,
-        ok: false,
-        reason: `Locked intake fields cannot be altered: ${intakeEval.lockedTamperedColumns.join(', ')}`,
-      };
-    }
-    if (intakeEval.hiddenSubmittedColumns.length > 0) {
-      return deny(
-        'portal-hidden-field-submitted',
-        `Hidden intake fields cannot be submitted: ${intakeEval.hiddenSubmittedColumns.join(', ')}`
-      );
-    }
-    if (intakeEval.unknownSubmittedColumns.length > 0) {
+  /** The values that an approval action sets, if the visitor is offered it on this row. */
+  const readAction = (
+    { actionId, patch }: Mutation<'update'>,
+    row: RelationalRow
+  ): Written => {
+    if (patch && Object.keys(patch).length > 0) {
       return deny(
         'portal-column-write-denied',
-        'Submission contains columns outside the intake form schema'
+        'Action updates cannot include additional raw cell patches'
       );
     }
-    if (!intakeEval.ok) {
-      return {
-        code: 'portal-validation-failed',
-        fieldErrors: intakeEval.fieldErrors,
-        ok: false,
-        reason: 'Intake form validation failed',
-      };
+    const action = portal.approvalActions?.find(({ id }) => id === actionId);
+    const unavailable = deny(
+      'portal-action-denied',
+      'Approval action not found or denied'
+    );
+    if (!action) return unavailable;
+    const view = projectPortalView(workspace, portal, actor, options);
+    const seen = view.rows.find(({ id }) => id === row.id);
+    if (!seen) return NO_ROW;
+    const isOffered =
+      !action.visibleWhen ||
+      access.test(action.visibleWhen, { rec: seen.cells }) === true;
+    return isOffered
+      ? { ok: true, values: normalizeCells(action.setCells) }
+      : unavailable;
+  };
+  /**
+   * The values that a visitor typed. This looks at which columns are there before it looks at any value, so nobody can
+   * learn a hidden value from an update that changes nothing.
+   */
+  const readPatch = ({ patch }: Mutation<'update'>, rec: Values): Written => {
+    if (!isRecord(patch) || Object.keys(patch).length === 0) {
+      return deny(
+        'portal-invalid-payload',
+        'Update mutation requires a non-empty patch object'
+      );
     }
-    for (const field of intakeEval.fields) {
-      if (field.visible) {
-        submittedValues[field.columnId] =
-          intakeEval.effectiveValues[field.columnId];
-      }
+    for (const [column, raw] of Object.entries(patch)) {
+      if (!isSafeNonEmptyId(column)) return NO_COLUMN;
+      if (!isSafeScalarValue(raw)) return invalidValue(column);
+      const guarded = access.guard(column);
+      if (guarded) return deny(...guarded);
+      const isOpen =
+        access.isEditable(column, rec) &&
+        access.allowsColumn(column, 'R', { rec });
+      if (!isOpen) return NO_COLUMN;
     }
-  } else {
-    for (const [key, rawVal] of Object.entries(mutation.cells)) {
-      if (!isSafeNonEmptyId(key) || !targetScalarIds.has(key)) {
-        return deny(
-          'portal-column-write-denied',
-          'Column is not writable in this portal'
-        );
-      }
-      if (rawVal === undefined || !isSafeScalarValue(rawVal)) {
-        return deny(
-          'portal-invalid-payload',
-          `Invalid scalar value for column '${key}'`
-        );
-      }
-      if (
-        portal.createdByColumn &&
-        key === portal.createdByColumn &&
-        !ownerColsSet.has(key)
-      ) {
-        return deny(
-          'portal-column-write-denied',
-          'Creator provenance column is server-stamped and cannot be submitted'
-        );
-      }
-      if (
-        !ownerColsSet.has(key) &&
-        ((editableAllowlist && !editableAllowlist.has(key)) ||
-          actionOnlySet.has(key) ||
-          (portal.visibleColumns && !portal.visibleColumns.includes(key)) ||
-          (options?.canReadTableField &&
-            !options.canReadTableField(portal.tableId, key)))
-      ) {
-        return deny(
-          'portal-column-write-denied',
-          'Column is not writable on create'
-        );
-      }
-      if (!ownerColsSet.has(key)) {
-        const colReadableOnCreate = evaluateColumnFlag(
-          portal,
-          portal.tableId,
-          key,
-          'R',
-          true,
-          ['user'],
-          { actor, scalarColumns: targetScalarIds },
-          options?.limits,
-          ruleStepLimit
-        );
-        if (!colReadableOnCreate) {
-          return deny(
-            'portal-column-write-denied',
-            'Column is not writable on create'
+    return { ok: true, values: normalizeCells(patch) };
+  };
+  const change = (
+    request: Mutation<'delete' | 'update'>
+  ): PortalMutationDecision => {
+    const row = target.rows.find(({ id }) => id === request.rowId);
+    if (!row || !access.seesRow(target, row)) return NO_ROW;
+    const rec = rowToScalarRecord(row, target.schema);
+    if (request.kind === 'delete') {
+      return access.allows('D', { rec })
+        ? {
+            beforeRow: row,
+            changedColumns: [],
+            kind: 'delete',
+            ok: true,
+            rowId: row.id,
+          }
+        : deny(
+            'portal-rule-denied',
+            'Delete permission denied by portal access rules'
           );
-        }
-      }
-      submittedValues[key] = normalizeCellScalar(rawVal);
     }
-  }
+    const written =
+      request.actionId === undefined
+        ? readPatch(request, rec)
+        : readAction(request, row);
+    if (!written.ok) return written;
+    const { values } = written;
+    const facts = { newRec: { ...rec, ...values }, rec };
+    const refusal = access.refuses('U', facts, Object.keys(values));
+    return refusal ? deny(...refusal) : commit('update', values, row, row);
+  };
 
-  // Row Owner anti-spoof & server stamping on Create.
-  let creatorStampedByOwnerBlock = false;
-  if (portal.rowOwnerColumns && portal.rowOwnerColumns.length > 0) {
-    if (!rowOwnerBypass) {
-      const identity = normalizePortalOwnerIdentity(actor, matchKey);
-      if (!identity) {
+  /** The values of a new row, before the server adds its own. */
+  const readCells = (cells: Readonly<Record<string, unknown>>): Written => {
+    if (!portal.intake) {
+      const blank = rowToScalarRecord({ cells: {} }, target.schema);
+      for (const [column, raw] of Object.entries(cells)) {
+        if (!Object.hasOwn(blank, column)) return NO_COLUMN;
+        if (!isSafeScalarValue(raw)) return invalidValue(column);
+        const isOpen =
+          column !== portal.createdByColumn &&
+          access.isEditable(column, blank) &&
+          access.allowsColumn(column, 'R', {});
+        if (!isOpen && !access.owners.has(column)) return NO_COLUMN;
+      }
+      return { ok: true, values: normalizeCells(cells) };
+    }
+    const form = evaluateIntakeFormState(portal, actor, cells, limits);
+    const { fieldErrors, hiddenSubmittedColumns, lockedTamperedColumns } = form;
+    if (lockedTamperedColumns.length > 0) {
+      const reason = `Locked intake fields cannot be altered: ${lockedTamperedColumns.join(', ')}`;
+      return deny('portal-locked-field-tamper', reason, fieldErrors);
+    }
+    if (hiddenSubmittedColumns.length > 0) {
+      const reason = `Hidden intake fields cannot be submitted: ${hiddenSubmittedColumns.join(', ')}`;
+      return deny('portal-hidden-field-submitted', reason);
+    }
+    if (form.unknownSubmittedColumns.length > 0) return NO_COLUMN;
+    if (!form.ok) {
+      const reason = 'Intake form validation failed';
+      return deny('portal-validation-failed', reason, fieldErrors);
+    }
+    const visible = form.fields.filter((field) => field.visible);
+    const values = visible.map(({ columnId, value }) => [columnId, value]);
+    return { ok: true, values: Object.fromEntries(values) };
+  };
+  /** Writes who owns and who made the row. A visitor may only repeat their own name. */
+  const stamp = (
+    cells: Readonly<Record<string, unknown>>,
+    values: Values
+  ): Written => {
+    const { createdByColumn, rowOwnerColumns = [], rowOwnerMatchKey } = portal;
+    const [ownerColumn] = rowOwnerColumns;
+    const stamped: Record<string, FormulaScalar> = { ...values };
+    const answer = { ok: true, values: stamped } as const;
+    const name = normalizePortalOwnerIdentity(actor, rowOwnerMatchKey);
+    let isOwnerStamped = false;
+    if (ownerColumn !== undefined && !access.isBypass) {
+      const isSpoofed = rowOwnerColumns.some((column) => {
+        const raw = Object.hasOwn(cells, column) ? cells[column] : null;
+        const token = ownerToken(raw, rowOwnerMatchKey ?? 'email');
+        return (raw ?? '') !== '' && token !== name;
+      });
+      if (!name || isSpoofed) {
         return deny(
           'portal-row-owner-spoof',
-          `Visitor lacks a valid ${matchKey} identity for Row Owner stamping`
+          'The row owner has to be the authenticated visitor'
         );
       }
-      for (const ownerCol of portal.rowOwnerColumns) {
-        if (Object.hasOwn(mutation.cells, ownerCol)) {
-          const rawOwner = mutation.cells[ownerCol];
-          if (rawOwner !== undefined && rawOwner !== null && rawOwner !== '') {
-            const token = normalizeOwnerCellToken(rawOwner, matchKey);
-            if (token === null || token !== identity) {
-              return deny(
-                'portal-row-owner-spoof',
-                'Submitted row owner does not match authenticated visitor'
-              );
-            }
-          }
-        }
-      }
-      submittedValues[portal.rowOwnerColumns[0]] = identity;
-      if (portal.rowOwnerColumns[0] === portal.createdByColumn) {
-        creatorStampedByOwnerBlock = true;
-      }
-    } else if (!Object.hasOwn(submittedValues, portal.rowOwnerColumns[0])) {
-      const identity = normalizePortalOwnerIdentity(actor, matchKey);
-      if (identity) {
-        submittedValues[portal.rowOwnerColumns[0]] = identity;
-        if (portal.rowOwnerColumns[0] === portal.createdByColumn) {
-          creatorStampedByOwnerBlock = true;
-        }
-      }
     }
-  }
-
-  // Always server-stamp createdByColumn with the authenticated actor's identity
-  // unless the Row Owner block already stamped that same column with the actor's identity.
-  if (portal.createdByColumn) {
-    if (
-      !ownerColsSet.has(portal.createdByColumn) &&
-      Object.hasOwn(mutation.cells, portal.createdByColumn)
-    ) {
-      return deny(
-        'portal-column-write-denied',
-        'Creator provenance column is server-stamped and cannot be submitted'
-      );
+    if (ownerColumn !== undefined && name) {
+      isOwnerStamped = !access.isBypass || !Object.hasOwn(stamped, ownerColumn);
+      if (isOwnerStamped) stamped[ownerColumn] = name;
     }
-    if (!creatorStampedByOwnerBlock) {
-      const stamp =
-        normalizePortalOwnerIdentity(actor, 'email') ??
+    if (!createdByColumn) return answer;
+    const isOwn = access.owners.has(createdByColumn);
+    if (!isOwn && Object.hasOwn(cells, createdByColumn)) return NO_COLUMN;
+    if (!isOwnerStamped || createdByColumn !== ownerColumn) {
+      stamped[createdByColumn] =
+        normalizePortalOwnerIdentity(actor) ??
         normalizePortalOwnerIdentity(actor, 'id') ??
         actor.id;
-      submittedValues[portal.createdByColumn] = stamp;
     }
-  }
-
-  // Check Business write allowlist on submitted columns (excluding server-stamped owner/creator).
-  for (const key of Object.keys(submittedValues)) {
-    const isServerStamped =
-      key === portal.createdByColumn ||
-      (!rowOwnerBypass && ownerColsSet.has(key));
-    if (
-      !isServerStamped &&
-      options?.canWriteTableField &&
-      !options.canWriteTableField(portal.tableId, key)
-    ) {
+    return answer;
+  };
+  const create = ({
+    cells,
+    rowId,
+  }: Mutation<'create'>): PortalMutationDecision => {
+    const isFree = target.rows.every(({ id }) => id !== rowId);
+    if (!isSafeNonEmptyId(rowId) || !isRecord(cells) || !isFree) {
       return deny(
-        'portal-column-write-denied',
-        'Column is not writable by this principal'
+        'portal-invalid-payload',
+        'Create mutation requires a cells object and a new row id from the server'
       );
     }
-  }
-
-  // Build exact newRec that will commit and evaluate C rules.
-  const newRec: Record<string, FormulaScalar> = Object.create(null);
-  for (const col of targetTable.schema.columns) {
-    if (!isScalarColumn(col)) continue;
-    newRec[col.id] = Object.hasOwn(submittedValues, col.id)
-      ? submittedValues[col.id]
-      : null;
-  }
-
-  const tableCanCreate = evaluateTableFlag(
-    portal,
-    portal.tableId,
-    'C',
-    ['user', 'newRec'],
-    { actor, newRec, scalarColumns: targetScalarIds },
-    options?.limits,
-    ruleStepLimit
-  );
-  if (!tableCanCreate) {
-    return deny('portal-rule-denied', 'Create denied by portal access rules');
-  }
-
-  const writtenColumns = Object.keys(submittedValues).sort();
-  for (const colId of writtenColumns) {
-    const isServerStamped =
-      colId === portal.createdByColumn ||
-      (!rowOwnerBypass && ownerColsSet.has(colId));
-    if (isServerStamped) continue;
-    const colOk = evaluateColumnFlag(
-      portal,
-      portal.tableId,
-      colId,
-      'C',
-      tableCanCreate,
-      ['user', 'newRec'],
-      { actor, newRec, scalarColumns: targetScalarIds },
-      options?.limits,
-      ruleStepLimit
+    const typed = readCells(cells);
+    const written = typed.ok ? stamp(cells, typed.values) : typed;
+    if (!written.ok) return written;
+    const { values } = written;
+    const newRec = {
+      ...rowToScalarRecord({ cells: {} }, target.schema),
+      ...values,
+    };
+    const own = Object.keys(values).filter(
+      (column) =>
+        column !== portal.createdByColumn &&
+        (access.isBypass || !access.owners.has(column))
     );
-    if (!colOk) {
-      return deny(
-        'portal-rule-denied',
-        `Create for column '${colId}' denied by portal access rules`
+    const refusal = access.refuses('C', { newRec }, own);
+    return refusal ? deny(...refusal) : commit('create', values, { id: rowId });
+  };
+
+  if (mutation.kind === 'create') return create(mutation);
+  if (mutation.kind !== 'schema') return change(mutation);
+  return access.canModifySchema()
+    ? { changedColumns: [], kind: 'schema', ok: true }
+    : deny(
+        'portal-schema-locked',
+        'Schema modifications are locked for this visitor'
       );
-    }
-  }
-
-  const storedCells: Record<string, DecimalValue | RecordFieldValue> =
-    Object.create(null);
-  for (const key of writtenColumns) {
-    storedCells[key] = toStoredRecordValue(submittedValues[key]);
-  }
-  const nextRow: RelationalRow = { cells: storedCells, id: mutation.rowId };
-
-  const updatedWorkspace: RelationalWorkspaceInput = {
-    ...workspace,
-    tables: workspace.tables.map((t) =>
-      t.schema.id === portal.tableId ? { ...t, rows: [...t.rows, nextRow] } : t
-    ),
-  };
-  const postProjection = projectPortalView(
-    updatedWorkspace,
-    portal,
-    actor,
-    options
-  );
-  const projectedRow = postProjection.rows.find((r) => r.id === nextRow.id);
-
-  return {
-    changedColumns: writtenColumns,
-    kind: 'create',
-    nextRow,
-    ok: true,
-    ...(projectedRow ? { projectedRow } : {}),
-    rowId: nextRow.id,
-  };
 }

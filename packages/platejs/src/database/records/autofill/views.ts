@@ -1,11 +1,14 @@
+import { clampCount, compareCodeUnits, pushTo } from '../records/aggregation';
 import { sanitizeHttpUrl } from './autofill';
 import {
-  compareCellValues,
-  compareCodeUnits,
+  cellOf,
+  compareCells,
   encodeUnionRowKey,
+  foldCell,
   formatCellDisplay,
   isBlockedFieldKey,
   toNumericValue,
+  type DataSourceCells,
   type DataSourceCellValue,
 } from './cells';
 import {
@@ -153,59 +156,36 @@ export type DashboardBarBucket = Readonly<{
 }>;
 
 /** Discriminated union of 5 dashboard widget projection shapes in the edge-safe engine. */
-export type DashboardWidgetProjection =
-  | Readonly<{
-      agg: DashboardMetricAgg;
-      colSpan: 3 | 4 | 6 | 8 | 12;
-      count: number;
-      formattedValue: string;
-      id: string;
-      kind: 'kpi';
-      sourceId: string;
-      sourceName: string;
-      title: string;
-      value: number | null;
-    }>
-  | Readonly<{
-      agg: DashboardMetricAgg;
-      buckets: readonly DashboardBarBucket[];
-      colSpan: 3 | 4 | 6 | 8 | 12;
-      id: string;
-      kind: 'bar_chart';
-      maxValue: number;
-      sourceId: string;
-      sourceName: string;
-      title: string;
-      xField: string;
-    }>
-  | Readonly<{
-      colSpan: 3 | 4 | 6 | 8 | 12;
-      columns: readonly string[];
-      id: string;
-      kind: 'table';
-      rows: readonly ProjectedLinkedRow[];
-      sourceId: string;
-      sourceName: string;
-      title: string;
-    }>
-  | Readonly<{
-      colSpan: 3 | 4 | 6 | 8 | 12;
-      id: string;
-      items: readonly FeedItemProjection[];
-      kind: 'feed';
-      sourceId: string;
-      sourceName: string;
-      title: string;
-    }>
-  | Readonly<{
-      colSpan: 3 | 4 | 6 | 8 | 12;
-      id: string;
-      kind: 'map';
-      map: MapViewProjection;
-      sourceId: string;
-      sourceName: string;
-      title: string;
-    }>;
+export type DashboardWidgetProjection = Readonly<{
+  colSpan: 3 | 4 | 6 | 8 | 12;
+  id: string;
+  sourceId: string;
+  sourceName: string;
+  title: string;
+}> &
+  (
+    | Readonly<{
+        agg: DashboardMetricAgg;
+        buckets: readonly DashboardBarBucket[];
+        kind: 'bar_chart';
+        maxValue: number;
+        xField: string;
+      }>
+    | Readonly<{
+        agg: DashboardMetricAgg;
+        count: number;
+        formattedValue: string;
+        kind: 'kpi';
+        value: number | null;
+      }>
+    | Readonly<{
+        columns: readonly string[];
+        kind: 'table';
+        rows: readonly ProjectedLinkedRow[];
+      }>
+    | Readonly<{ items: readonly FeedItemProjection[]; kind: 'feed' }>
+    | Readonly<{ kind: 'map'; map: MapViewProjection }>
+  );
 
 /** Structured payload carrying `widgets` for the edge-safe engine. */
 export type DashboardViewProjection = Readonly<{
@@ -244,203 +224,118 @@ export type LinkedViewResolution = Readonly<{
 /** Upper safety cap on dashboard widgets (16) in the edge-safe engine. */
 export const MAX_DASHBOARD_WIDGETS = 16;
 
+/** The fields that a feed or a map reads. The rest of its config says how it looks. */
+const fieldsOf = (config: FeedViewConfig | MapViewConfig | undefined) =>
+  Object.entries(config ?? {}).flatMap(([key, field]) =>
+    key.endsWith('Field') && typeof field === 'string' ? field : []
+  );
 /** Extracts linked view dependencies from `viewSpec` for dependency or static analysis in the edge-safe engine. */
-export function extractLinkedViewDependencies(
-  viewSpec: LinkedViewSpec
-): LinkedViewDependencies {
-  const sourceSet = new Set<string>();
-  const fieldsMap = new Map<string, Set<string>>();
-  const colorMap = new Map<string, Set<string>>();
-  const filterMap = new Map<string, Set<string>>();
-  const sortMap = new Map<string, Set<string>>();
-
-  const addField = (
-    target: Map<string, Set<string>>,
+export function extractLinkedViewDependencies({
+  tabs,
+}: LinkedViewSpec): LinkedViewDependencies {
+  const sources = new Set<string>();
+  const all = new Map<string, string[]>();
+  const colors = new Map<string, string[]>();
+  const filters = new Map<string, string[]>();
+  const sorts = new Map<string, string[]>();
+  const add = (
     sourceId: string,
-    field: string | undefined
+    fields: ReadonlyArray<string | undefined>,
+    target?: Map<string, string[]>
   ) => {
-    if (!field || isBlockedFieldKey(field)) return;
-    let set = target.get(sourceId);
-    if (!set) {
-      set = new Set();
-      target.set(sourceId, set);
+    for (const field of fields) {
+      if (!field || isBlockedFieldKey(field)) continue;
+      pushTo(all, sourceId, field);
+      if (target) pushTo(target, sourceId, field);
     }
-    set.add(field);
-    let all = fieldsMap.get(sourceId);
-    if (!all) {
-      all = new Set();
-      fieldsMap.set(sourceId, all);
-    }
-    all.add(field);
   };
-
-  for (const tab of viewSpec.tabs) {
+  const addView = (
+    sourceId: string,
+    view: DashboardWidgetSpec | LinkedViewTabSpec
+  ) => {
+    sources.add(sourceId);
+    add(sourceId, [...fieldsOf(view.feed), ...fieldsOf(view.map)]);
+    add(sourceId, view.filters?.map(({ field }) => field) ?? [], filters);
+    const painted = extractConditionalColorDependencies(view.conditionalColor);
+    add(sourceId, painted, colors);
+  };
+  for (const tab of tabs) {
     for (const sourceId of tab.sourceIds) {
-      sourceSet.add(sourceId);
-      for (const col of tab.visibleColumns ?? []) {
-        addField(fieldsMap, sourceId, col);
-      }
-      for (const f of tab.filters ?? []) {
-        addField(filterMap, sourceId, f.field);
-      }
-      for (const s of tab.sort ?? []) {
-        addField(sortMap, sourceId, s.field);
-      }
-      addField(fieldsMap, sourceId, tab.groupBy);
-      for (const cf of extractConditionalColorDependencies(
-        tab.conditionalColor
-      )) {
-        addField(colorMap, sourceId, cf);
-      }
-      if (tab.feed) {
-        addField(fieldsMap, sourceId, tab.feed.titleField);
-        addField(fieldsMap, sourceId, tab.feed.authorField);
-        addField(fieldsMap, sourceId, tab.feed.bodyField);
-        addField(fieldsMap, sourceId, tab.feed.coverField);
-        addField(fieldsMap, sourceId, tab.feed.statusField);
-        addField(fieldsMap, sourceId, tab.feed.tagsField);
-        addField(fieldsMap, sourceId, tab.feed.timestampField);
-      }
-      if (tab.map) {
-        addField(fieldsMap, sourceId, tab.map.placeField);
-        addField(fieldsMap, sourceId, tab.map.latField);
-        addField(fieldsMap, sourceId, tab.map.lngField);
-        addField(fieldsMap, sourceId, tab.map.labelField);
-        addField(fieldsMap, sourceId, tab.map.colorField);
-      }
+      addView(sourceId, tab);
+      add(sourceId, [...(tab.visibleColumns ?? []), tab.groupBy]);
+      add(sourceId, tab.sort?.map(({ field }) => field) ?? [], sorts);
     }
-
-    if (tab.dashboard) {
-      for (const widget of tab.dashboard.widgets.slice(
-        0,
-        MAX_DASHBOARD_WIDGETS
-      )) {
-        sourceSet.add(widget.sourceId);
-        addField(fieldsMap, widget.sourceId, widget.valueField);
-        addField(fieldsMap, widget.sourceId, widget.xField);
-        for (const col of widget.columns ?? []) {
-          addField(fieldsMap, widget.sourceId, col);
-        }
-        for (const f of widget.filters ?? []) {
-          addField(filterMap, widget.sourceId, f.field);
-        }
-        for (const cf of extractConditionalColorDependencies(
-          widget.conditionalColor
-        )) {
-          addField(colorMap, widget.sourceId, cf);
-        }
-        if (widget.feed) {
-          addField(fieldsMap, widget.sourceId, widget.feed.titleField);
-          addField(fieldsMap, widget.sourceId, widget.feed.bodyField);
-          addField(fieldsMap, widget.sourceId, widget.feed.authorField);
-          addField(fieldsMap, widget.sourceId, widget.feed.timestampField);
-          addField(fieldsMap, widget.sourceId, widget.feed.coverField);
-          addField(fieldsMap, widget.sourceId, widget.feed.statusField);
-          addField(fieldsMap, widget.sourceId, widget.feed.tagsField);
-        }
-        if (widget.map) {
-          addField(fieldsMap, widget.sourceId, widget.map.placeField);
-          addField(fieldsMap, widget.sourceId, widget.map.latField);
-          addField(fieldsMap, widget.sourceId, widget.map.lngField);
-          addField(fieldsMap, widget.sourceId, widget.map.labelField);
-          addField(fieldsMap, widget.sourceId, widget.map.colorField);
-        }
-      }
+    const widgets = tab.dashboard?.widgets.slice(0, MAX_DASHBOARD_WIDGETS);
+    for (const widget of widgets ?? []) {
+      const { columns = [], sourceId, valueField, xField } = widget;
+      addView(sourceId, widget);
+      add(sourceId, [...columns, valueField, xField]);
     }
   }
-
-  const mapToRecord = (m: Map<string, Set<string>>) => {
-    const out: Record<string, readonly string[]> = {};
-    for (const [k, v] of [...m.entries()].sort(([a], [b]) =>
-      compareCodeUnits(a, b)
-    )) {
-      out[k] = [...v].sort(compareCodeUnits);
-    }
-    return out;
-  };
-
+  const sorted = (names: Iterable<string>) =>
+    [...new Set(names)].sort(compareCodeUnits);
+  const bySource = (fields: ReadonlyMap<string, readonly string[]>) =>
+    Object.fromEntries(
+      sorted(fields.keys()).map((id) => [id, sorted(fields.get(id) ?? [])])
+    );
   return {
-    conditionalColorFieldsBySource: mapToRecord(colorMap),
-    fieldsBySource: mapToRecord(fieldsMap),
-    filterFieldsBySource: mapToRecord(filterMap),
-    sortFieldsBySource: mapToRecord(sortMap),
-    sourceIds: [...sourceSet].sort(compareCodeUnits),
+    conditionalColorFieldsBySource: bySource(colors),
+    fieldsBySource: bySource(all),
+    filterFieldsBySource: bySource(filters),
+    sortFieldsBySource: bySource(sorts),
+    sourceIds: sorted(sources),
   };
 }
 
-function projectRowsForTab(
+/** The rows of a view. Empty cells go to the end, or to the start when it sorts down. */
+function projectRows(
   sources: readonly DataSourceDefinition[],
-  sourceIds: readonly string[],
-  filters?: readonly LinkedViewFilterRule[],
-  sort?: readonly LinkedViewSortRule[],
-  conditionalColor?: readonly ConditionalColorRule[],
-  search?: string,
-  limit?: number
+  view: Pick<
+    LinkedViewTabSpec,
+    'conditionalColor' | 'filters' | 'limit' | 'sort'
+  >,
+  search = ''
 ): readonly ProjectedLinkedRow[] {
-  const sourceById = new Map(sources.map((s) => [s.id, s]));
-  const searchLower = search?.trim().toLowerCase() ?? '';
-  const merged: ProjectedLinkedRow[] = [];
-
-  for (const sourceId of sourceIds) {
-    const source = sourceById.get(sourceId);
-    if (!source) continue;
-    for (const row of source.rows) {
-      if (filters && filters.length > 0) {
-        let ok = true;
-        for (const rule of filters) {
-          if (isBlockedFieldKey(rule.field)) {
-            ok = false;
-            break;
-          }
-          const cellVal = Object.hasOwn(row.cells, rule.field)
-            ? row.cells[rule.field]
-            : undefined;
-          if (!matchesCondition(cellVal, rule.op, rule.value, rule.values)) {
-            ok = false;
-            break;
-          }
-        }
-        if (!ok) continue;
-      }
-
-      if (searchLower) {
-        const hay = Object.values(row.cells)
-          .map((v) => formatCellDisplay(v).toLowerCase())
-          .join(' ');
-        if (!hay.includes(searchLower)) continue;
-      }
-
-      const color = evaluateConditionalColor(row.cells, conditionalColor);
-      merged.push({
-        ...(row.autofillMeta ? { autofillMeta: row.autofillMeta } : {}),
-        cells: row.cells,
-        color,
-        locked: row.locked === true,
-        rowId: row.id,
-        rowKey: encodeUnionRowKey(source.id, row.id),
+  const query = search.trim().toLowerCase();
+  const isMatch = (cells: DataSourceCells) =>
+    (view.filters ?? []).every(
+      ({ field, op, value, values }) =>
+        !isBlockedFieldKey(field) &&
+        matchesCondition(cellOf(cells, field), op, value, values)
+    ) &&
+    (!query || Object.values(cells).map(foldCell).join(' ').includes(query));
+  const rows = sources.flatMap((source) =>
+    source.rows
+      .filter(({ cells }) => isMatch(cells))
+      .map(({ autofillMeta, cells, id, locked }): ProjectedLinkedRow => ({
+        ...(autofillMeta ? { autofillMeta } : {}),
+        cells,
+        color: evaluateConditionalColor(cells, view.conditionalColor),
+        locked: locked === true,
+        rowId: id,
+        rowKey: encodeUnionRowKey(source.id, id),
         sourceId: source.id,
         sourceName: source.name,
-      });
-    }
-  }
-
-  if (sort && sort.length > 0) {
-    merged.sort((a, b) => {
-      for (const rule of sort) {
-        if (isBlockedFieldKey(rule.field)) continue;
-        const cmp = compareCellValues(a.cells[rule.field], b.cells[rule.field]);
-        if (cmp !== 0) {
-          return rule.direction === 'desc' ? -cmp : cmp;
-        }
+      }))
+  );
+  const rules = view.sort?.filter(({ field }) => !isBlockedFieldKey(field));
+  const isBlank = (value: DataSourceCellValue | undefined) =>
+    (value ?? '') === '';
+  if (view.sort?.length) {
+    rows.sort((a, b) => {
+      for (const { direction, field } of rules ?? []) {
+        const [x, y] = [cellOf(a.cells, field), cellOf(b.cells, field)];
+        const side =
+          isBlank(x) || isBlank(y)
+            ? Number(isBlank(x)) - Number(isBlank(y))
+            : compareCells(x, y);
+        if (side !== 0) return direction === 'desc' ? -side : side;
       }
       return compareCodeUnits(a.rowKey, b.rowKey);
     });
   }
-
-  if (typeof limit === 'number' && Number.isFinite(limit) && limit >= 0) {
-    return merged.slice(0, Math.floor(limit));
-  }
-  return merged;
+  const { limit = -1 } = view;
+  return Number.isFinite(limit) && limit >= 0 ? rows.slice(0, limit) : rows;
 }
 
 /** Projects feed view from `rows`, `config` into a view-ready structure for the edge-safe engine. */
@@ -448,355 +343,212 @@ export function projectFeedView(
   rows: readonly ProjectedLinkedRow[],
   config: FeedViewConfig
 ): readonly FeedItemProjection[] {
-  const maxExcerpt = Math.max(
-    40,
-    Math.min(1000, Math.floor(config.maxExcerptChars ?? 220))
+  const maxChars = clampCount(config.maxExcerptChars, 40, 1000, 220);
+  const items = rows.map(
+    ({ cells, color, rowId, rowKey, sourceId, sourceName }) => {
+      const textOf = (field: string | undefined) =>
+        formatCellDisplay(cellOf(cells, field)) || null;
+      const body = textOf(config.bodyField) ?? '';
+      const tags = cellOf(cells, config.tagsField);
+      const isList = Array.isArray(tags);
+      const names: readonly unknown[] = isList
+        ? tags
+        : typeof tags === 'string'
+          ? tags.split(',').map((tag) => tag.trim())
+          : [];
+      return {
+        author: textOf(config.authorField),
+        color,
+        coverUrl: sanitizeHttpUrl(cellOf(cells, config.coverField)),
+        excerpt:
+          body.length > maxChars
+            ? `${body.slice(0, maxChars - 1).trimEnd()}...`
+            : body,
+        rowId,
+        rowKey,
+        sourceId,
+        sourceName,
+        status: textOf(config.statusField),
+        tags: names.filter(
+          (name): name is string => typeof name === 'string' && !!name.trim()
+        ),
+        timestamp: textOf(config.timestampField),
+        title: textOf(config.titleField) ?? rowId,
+      };
+    }
   );
-
-  const items = rows.map((row): FeedItemProjection => {
-    const title = formatCellDisplay(row.cells[config.titleField]) || row.rowId;
-    const rawBody = config.bodyField
-      ? formatCellDisplay(row.cells[config.bodyField])
-      : '';
-    const excerpt =
-      rawBody.length > maxExcerpt
-        ? `${rawBody.slice(0, maxExcerpt - 1).trimEnd()}...`
-        : rawBody;
-    const author = config.authorField
-      ? formatCellDisplay(row.cells[config.authorField]) || null
-      : null;
-    const timestamp = config.timestampField
-      ? formatCellDisplay(row.cells[config.timestampField]) || null
-      : null;
-    const status = config.statusField
-      ? formatCellDisplay(row.cells[config.statusField]) || null
-      : null;
-    const coverUrl = config.coverField
-      ? sanitizeHttpUrl(row.cells[config.coverField])
-      : null;
-    const rawTags = config.tagsField ? row.cells[config.tagsField] : undefined;
-    const tags = Array.isArray(rawTags)
-      ? rawTags.filter(
-          (item): item is string =>
-            typeof item === 'string' && item.trim().length > 0
-        )
-      : typeof rawTags === 'string' && rawTags.trim()
-        ? rawTags
-            .split(',')
-            .map((t) => t.trim())
-            .filter(Boolean)
-        : [];
-
-    return {
-      author,
-      color: row.color,
-      coverUrl,
-      excerpt,
-      rowId: row.rowId,
-      rowKey: row.rowKey,
-      sourceId: row.sourceId,
-      sourceName: row.sourceName,
-      status,
-      tags,
-      timestamp,
-      title,
-    };
-  });
-
-  if (config.timestampField) {
-    items.sort((a, b) =>
-      compareCodeUnits(b.timestamp ?? '', a.timestamp ?? '')
-    );
-  }
-
-  return items;
+  return config.timestampField
+    ? items.sort((a, b) =>
+        compareCodeUnits(b.timestamp ?? '', a.timestamp ?? '')
+      )
+    : items;
 }
 
-function computeAggregateMetric(
+function aggregate(
   rows: readonly ProjectedLinkedRow[],
   agg: DashboardMetricAgg,
-  valueField?: string
+  field: string | undefined
 ): number | null {
   if (agg === 'count') return rows.length;
-  if (!valueField) return null;
-  const nums: number[] = [];
-  for (const row of rows) {
-    const num = toNumericValue(row.cells[valueField]);
-    if (num !== null) nums.push(num);
-  }
-  if (nums.length === 0) return null;
-  if (agg === 'sum') {
-    return (
-      Math.round(nums.reduce((acc, n) => acc + n, 0) * 1_000_000) / 1_000_000
-    );
-  }
-  if (agg === 'avg') {
-    return (
-      Math.round((nums.reduce((acc, n) => acc + n, 0) / nums.length) * 100) /
-      100
-    );
-  }
-  if (agg === 'min') {
-    let min = nums[0];
-    for (let i = 1; i < nums.length; i += 1) {
-      if (nums[i] < min) min = nums[i];
-    }
-    return min;
-  }
-  let max = nums[0];
-  for (let i = 1; i < nums.length; i += 1) {
-    if (nums[i] > max) max = nums[i];
-  }
-  return max;
+  const numbers = rows.flatMap(
+    ({ cells }) => toNumericValue(cellOf(cells, field)) ?? []
+  );
+  if (numbers.length === 0) return null;
+  if (agg === 'max') return numbers.reduce((a, b) => Math.max(a, b));
+  if (agg === 'min') return numbers.reduce((a, b) => Math.min(a, b));
+  const sum = numbers.reduce((a, b) => a + b, 0);
+  return agg === 'sum'
+    ? Math.round(sum * 1e6) / 1e6
+    : Math.round((sum / numbers.length) * 100) / 100;
 }
+const groupRows = (
+  rows: readonly ProjectedLinkedRow[],
+  field: string,
+  blank: string
+) => {
+  const groups = new Map<string, ProjectedLinkedRow[]>();
+  for (const row of rows) {
+    pushTo(groups, formatCellDisplay(cellOf(row.cells, field)) || blank, row);
+  }
+  return [...groups];
+};
+const placeFieldOf = (columns: readonly DataSourceColumnDef[]): string =>
+  columns.find(({ kind }) => kind === 'place')?.id ?? 'place';
 
+function projectWidget(
+  widget: DashboardWidgetSpec,
+  source: DataSourceDefinition
+): DashboardWidgetProjection {
+  const { agg = 'count', colSpan = 6, id, kind, title, valueField } = widget;
+  const base = {
+    colSpan,
+    id,
+    sourceId: source.id,
+    sourceName: source.name,
+    title,
+  };
+  const isMetric = kind === 'kpi' || kind === 'bar_chart';
+  const { conditionalColor, filters } = widget;
+  const limit = isMetric ? undefined : widget.limit;
+  const rows = projectRows([source], { conditionalColor, filters, limit });
+  const [firstColumn] = source.columns;
+  switch (kind) {
+    case 'kpi': {
+      const value = aggregate(rows, agg, valueField);
+      const formattedValue = String(value ?? '-');
+      return { ...base, agg, count: rows.length, formattedValue, kind, value };
+    }
+    case 'bar_chart': {
+      const xField = widget.xField ?? firstColumn?.id ?? 'id';
+      const buckets = groupRows(rows, xField, '(Empty)')
+        .map(([key, group]) => ({
+          count: group.length,
+          key,
+          label: key,
+          value: aggregate(group, agg, valueField) ?? 0,
+        }))
+        .sort((a, b) => b.value - a.value || compareCodeUnits(a.key, b.key))
+        .slice(0, clampCount(widget.maxBuckets, 1, 24, 8));
+      const maxValue = buckets.reduce(
+        (max, { value }) => Math.max(max, Math.abs(value)),
+        0
+      );
+      return { ...base, agg, buckets, kind, maxValue, xField };
+    }
+    case 'table': {
+      const columns = widget.columns?.length
+        ? widget.columns
+        : source.columns.map((column) => column.id);
+      return { ...base, columns, kind, rows };
+    }
+    case 'feed': {
+      const feed = widget.feed ?? { titleField: firstColumn?.id ?? 'title' };
+      return { ...base, items: projectFeedView(rows, feed), kind };
+    }
+    default: {
+      const placeField = placeFieldOf(source.columns);
+      const map = widget.map ?? { height: 280, placeField, width: 560 };
+      return { ...base, kind, map: projectMapView(rows, map) };
+    }
+  }
+}
 /** Projects dashboard view from `sources`, `config` into a view-ready structure for the edge-safe engine. */
 export function projectDashboardView(
   sources: readonly DataSourceDefinition[],
-  config: DashboardViewConfig
+  { widgets }: DashboardViewConfig
 ): DashboardViewProjection {
-  const sourceById = new Map(sources.map((s) => [s.id, s]));
-  const widgets: DashboardWidgetProjection[] = [];
-
-  for (const widget of config.widgets.slice(0, MAX_DASHBOARD_WIDGETS)) {
-    const source = sourceById.get(widget.sourceId);
-    if (!source) continue;
-    const colSpan = widget.colSpan ?? 6;
-    const rows = projectRowsForTab(
-      [source],
-      [source.id],
-      widget.filters,
-      undefined,
-      widget.conditionalColor,
-      undefined,
-      widget.kind === 'kpi' || widget.kind === 'bar_chart'
-        ? undefined
-        : widget.limit
-    );
-
-    if (widget.kind === 'kpi') {
-      const agg = widget.agg ?? 'count';
-      const value = computeAggregateMetric(rows, agg, widget.valueField);
-      widgets.push({
-        agg,
-        colSpan,
-        count: rows.length,
-        formattedValue: value === null ? '-' : String(value),
-        id: widget.id,
-        kind: 'kpi',
-        sourceId: source.id,
-        sourceName: source.name,
-        title: widget.title,
-        value,
-      });
-      continue;
-    }
-
-    if (widget.kind === 'bar_chart') {
-      const agg = widget.agg ?? 'count';
-      const xField = widget.xField ?? source.columns[0]?.id ?? 'id';
-      const maxBuckets = Math.max(
-        1,
-        Math.min(24, Math.floor(widget.maxBuckets ?? 8))
-      );
-      const grouped = new Map<string, ProjectedLinkedRow[]>();
-      for (const row of rows) {
-        const key = formatCellDisplay(row.cells[xField]) || '(Empty)';
-        const list = grouped.get(key) ?? [];
-        list.push(row);
-        grouped.set(key, list);
-      }
-      const buckets: DashboardBarBucket[] = [...grouped.entries()]
-        .map(([key, bucketRows]) => ({
-          count: bucketRows.length,
-          key,
-          label: key,
-          value:
-            computeAggregateMetric(bucketRows, agg, widget.valueField) ?? 0,
-        }))
-        .sort((a, b) =>
-          b.value !== a.value
-            ? b.value - a.value
-            : compareCodeUnits(a.key, b.key)
-        )
-        .slice(0, maxBuckets);
-      const maxValue = buckets.reduce(
-        (m, b) => Math.max(m, Math.abs(b.value)),
-        0
-      );
-      widgets.push({
-        agg,
-        buckets,
-        colSpan,
-        id: widget.id,
-        kind: 'bar_chart',
-        maxValue,
-        sourceId: source.id,
-        sourceName: source.name,
-        title: widget.title,
-        xField,
-      });
-      continue;
-    }
-
-    if (widget.kind === 'table') {
-      const columns =
-        widget.columns && widget.columns.length > 0
-          ? widget.columns
-          : source.columns.map((c) => c.id);
-      widgets.push({
-        colSpan,
-        columns,
-        id: widget.id,
-        kind: 'table',
-        rows,
-        sourceId: source.id,
-        sourceName: source.name,
-        title: widget.title,
-      });
-      continue;
-    }
-
-    if (widget.kind === 'feed') {
-      const feedConfig: FeedViewConfig = widget.feed ?? {
-        titleField: source.columns[0]?.id ?? 'title',
-      };
-      widgets.push({
-        colSpan,
-        id: widget.id,
-        items: projectFeedView(rows, feedConfig),
-        kind: 'feed',
-        sourceId: source.id,
-        sourceName: source.name,
-        title: widget.title,
-      });
-      continue;
-    }
-
-    if (widget.kind === 'map') {
-      const mapConfig: MapViewConfig = widget.map ?? {
-        height: 280,
-        placeField:
-          source.columns.find((c) => c.kind === 'place')?.id ?? 'place',
-        width: 560,
-      };
-      widgets.push({
-        colSpan,
-        id: widget.id,
-        kind: 'map',
-        map: projectMapView(rows, mapConfig),
-        sourceId: source.id,
-        sourceName: source.name,
-        title: widget.title,
-      });
-    }
-  }
-
-  return { widgets };
+  const byId = new Map(sources.map((source) => [source.id, source]));
+  return {
+    widgets: widgets.slice(0, MAX_DASHBOARD_WIDGETS).flatMap((widget) => {
+      const source = byId.get(widget.sourceId);
+      return source ? projectWidget(widget, source) : [];
+    }),
+  };
 }
 
 /** Runs resolve linked view from `sources`, `viewSpec`, `options` within the edge-safe engine. */
 export function resolveLinkedView(
   sources: readonly DataSourceDefinition[],
   viewSpec: LinkedViewSpec,
-  options?: Readonly<{ activeTabId?: string; search?: string }>
+  options: Readonly<{ activeTabId?: string; search?: string }> = {}
 ): LinkedViewResolution {
-  const activeTab = viewSpec.tabs.find(
-    (t) => t.id === (options?.activeTabId ?? viewSpec.activeTabId)
+  const tabId = options.activeTabId ?? viewSpec.activeTabId;
+  const activeTab: LinkedViewTabSpec = viewSpec.tabs.find(
+    ({ id }) => id === tabId
   ) ??
     viewSpec.tabs[0] ?? {
       id: 'default',
       name: 'Table',
-      sourceIds: sources[0] ? [sources[0].id] : [],
-      viewType: 'table' as const,
+      sourceIds: sources.slice(0, 1).map(({ id }) => id),
+      viewType: 'table',
     };
-
-  const sourceById = new Map(sources.map((s) => [s.id, s]));
-  const sourcesUsed: Array<{ id: string; name: string }> = [];
+  const { dashboard, groupBy, viewType, visibleColumns } = activeTab;
+  const byId = new Map(sources.map((source) => [source.id, source]));
+  const used = activeTab.sourceIds.flatMap((id) => byId.get(id) ?? []);
   const columnsById = new Map<string, DataSourceColumnDef>();
-  for (const sourceId of activeTab.sourceIds) {
-    const src = sourceById.get(sourceId);
-    if (!src) continue;
-    sourcesUsed.push({ id: src.id, name: src.name });
-    for (const col of src.columns) {
-      if (!columnsById.has(col.id)) {
-        columnsById.set(col.id, col);
-      }
-    }
+  for (const column of used.flatMap(({ columns }) => columns)) {
+    if (!columnsById.has(column.id)) columnsById.set(column.id, column);
   }
-
-  const allColumns = [...columnsById.values()];
-  const columns =
-    activeTab.visibleColumns && activeTab.visibleColumns.length > 0
-      ? activeTab.visibleColumns
-          .map((id) => columnsById.get(id))
-          .filter((c): c is DataSourceColumnDef => Boolean(c))
-      : allColumns;
-
-  const rows = projectRowsForTab(
-    sources,
-    activeTab.sourceIds,
-    activeTab.filters,
-    activeTab.sort,
-    activeTab.conditionalColor,
-    options?.search,
-    activeTab.limit
-  );
-
-  let boardGroups: readonly LinkedViewBoardGroup[] | undefined;
-  if (activeTab.viewType === 'board') {
-    const groupField =
-      activeTab.groupBy ??
-      allColumns.find((c) => c.kind === 'select')?.id ??
-      allColumns[0]?.id ??
-      'status';
-    const grouped = new Map<string, ProjectedLinkedRow[]>();
-    for (const row of rows) {
-      const label = formatCellDisplay(row.cells[groupField]) || 'Uncategorized';
-      const list = grouped.get(label) ?? [];
-      list.push(row);
-      grouped.set(label, list);
-    }
-    boardGroups = [...grouped.entries()].map(([key, groupRows]) => ({
-      key,
-      label: key,
-      rows: groupRows,
-    }));
-  }
-
-  const feed =
-    activeTab.viewType === 'feed'
-      ? projectFeedView(
-          rows,
-          activeTab.feed ?? { titleField: allColumns[0]?.id ?? 'title' }
-        )
-      : undefined;
-
-  const map =
-    activeTab.viewType === 'map'
-      ? projectMapView(
-          rows,
-          activeTab.map ?? {
-            placeField:
-              allColumns.find((c) => c.kind === 'place')?.id ?? 'place',
-          }
-        )
-      : undefined;
-
-  const dashboard =
-    activeTab.viewType === 'dashboard' && activeTab.dashboard
-      ? projectDashboardView(sources, activeTab.dashboard)
-      : undefined;
-
+  const all = [...columnsById.values()];
+  const rows = projectRows(used, activeTab, options.search);
+  const groupField =
+    groupBy ??
+    all.find(({ kind }) => kind === 'select')?.id ??
+    all[0]?.id ??
+    'status';
   return {
     activeTab,
-    ...(boardGroups ? { boardGroups } : {}),
-    columns,
-    ...(dashboard ? { dashboard } : {}),
-    ...(feed ? { feed } : {}),
-    ...(map ? { map } : {}),
+    ...(viewType === 'board'
+      ? {
+          boardGroups: groupRows(rows, groupField, 'Uncategorized').map(
+            ([key, group]) => ({ key, label: key, rows: group })
+          ),
+        }
+      : {}),
+    columns: visibleColumns?.length
+      ? visibleColumns.flatMap((id) => columnsById.get(id) ?? [])
+      : all,
+    ...(viewType === 'dashboard' && dashboard
+      ? { dashboard: projectDashboardView(sources, dashboard) }
+      : {}),
+    ...(viewType === 'feed'
+      ? {
+          feed: projectFeedView(
+            rows,
+            activeTab.feed ?? { titleField: all[0]?.id ?? 'title' }
+          ),
+        }
+      : {}),
+    ...(viewType === 'map'
+      ? {
+          map: projectMapView(
+            rows,
+            activeTab.map ?? { placeField: placeFieldOf(all) }
+          ),
+        }
+      : {}),
     rows,
-    sourcesUsed,
+    sourcesUsed: used.map(({ id, name }) => ({ id, name })),
     viewId: viewSpec.id,
   };
 }

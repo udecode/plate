@@ -1,42 +1,31 @@
-import type { RecordFieldValue } from '../records/bases-types';
-import { parseFormula, unwrapMemberChain } from '../records/parser';
-import type {
-  RelationalColumnDef,
-  RelationalScalarColumnDef,
-} from '../records/relations';
+import { evaluateFormulaAst } from '../records/evaluate';
+import { childNodes, parseFormula, unwrapMemberChain } from '../records/parser';
 import {
-  formatFormulaScalar,
   isBlockedPropertyKey,
   isDecimalValue,
-  isFormulaError,
   normalizeCanonicalScalar,
-  type DecimalValue,
   type FormulaAstNode,
+  type FormulaLimits,
   type FormulaScalar,
 } from '../records/scalars';
 import type {
-  PortalAccessRule,
+  PortalActor,
   PortalConditionRoot,
   PortalConditionValidateOptions,
   PortalConditionValidation,
-  PortalPermissionFlag,
 } from './model';
 
-export const MAX_PORTAL_RULES = 64;
+export type Values = Readonly<Record<string, FormulaScalar>>;
+/** What a condition can read besides the actor. */
+export type ConditionFacts = Readonly<{
+  form?: Values;
+  newRec?: Values;
+  rec?: Values;
+}>;
 
-export const MAX_PORTAL_COLUMNS = 256;
-
-export const MAX_PORTAL_INTAKE_FIELDS = 128;
-
-export const MAX_PORTAL_APPROVAL_ACTIONS = 32;
-
-export const DEFAULT_MAX_PORTAL_ROWS = 5000;
-
-export const DEFAULT_RULE_STEP_LIMIT = 256;
-
-const IDENTIFIER_SAFE_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
-
-const USER_ROOT_PROPS = new Set<string>([
+const DEFAULT_RULE_STEP_LIMIT = 256;
+const NAME = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+const USER_FIELDS = new Set([
   'attributes',
   'email',
   'id',
@@ -45,111 +34,32 @@ const USER_ROOT_PROPS = new Set<string>([
   'roles',
   'tenantId',
 ]);
+const UNSUPPORTED = new Set(['cell', 'omitted', 'range', 'sheetRef']);
+/** They turn an error into a value, and an error has to refuse. */
+const BANNED = new Set(['IFERROR', 'IFNA']);
 
-const BANNED_CONDITION_FUNCTIONS = new Set<string>(['IFERROR', 'IFNA']);
-
-export function isScalarColumn(
-  col: RelationalColumnDef
-): col is RelationalScalarColumnDef {
-  return (
-    col.kind !== 'formula' &&
-    col.kind !== 'lookup' &&
-    col.kind !== 'relation' &&
-    col.kind !== 'rollup'
-  );
-}
-
-export function isSafeNonEmptyId(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  const trimmed = value.trim();
-  if (!trimmed || trimmed.length > 128) return false;
-  if (trimmed !== value) return false;
-  if (isBlockedPropertyKey(trimmed)) return false;
-  for (let i = 0; i < trimmed.length; i += 1) {
-    const code = trimmed.charCodeAt(i);
-    if (code < 0x20 || code === 0x7f) return false;
-  }
-  return true;
-}
-
-const STRICT_DECIMAL_RE = /^-?\d+(?:\.\d+)?$/;
-
-export function isSafeScalarValue(value: unknown): value is FormulaScalar {
-  if (
-    value === null ||
-    typeof value === 'string' ||
-    typeof value === 'boolean' ||
-    typeof value === 'number'
-  ) {
-    if (typeof value === 'number' && !Number.isFinite(value)) return false;
-    return true;
-  }
-  if (isDecimalValue(value)) {
-    return STRICT_DECIMAL_RE.test(value.value.trim());
-  }
-  if (Array.isArray(value)) {
-    return value.every(
+const DECIMAL = /^-?\d+(?:\.\d+)?$/;
+/** Whether a cell can hold a value that somebody sent. */
+export const isSafeScalarValue = (value: unknown): value is FormulaScalar =>
+  value === null ||
+  typeof value === 'string' ||
+  typeof value === 'boolean' ||
+  (typeof value === 'number' && Number.isFinite(value)) ||
+  (isDecimalValue(value) && DECIMAL.test(value.value.trim())) ||
+  (Array.isArray(value) &&
+    value.every(
       (item) =>
-        typeof item === 'string' ||
-        typeof item === 'boolean' ||
-        (isDecimalValue(item) && STRICT_DECIMAL_RE.test(item.value.trim()))
-    );
-  }
-  return false;
-}
-
-export function normalizeCellScalar(value: unknown): FormulaScalar {
-  if (value === undefined || value === null) return null;
-  if (Array.isArray(value)) {
-    return value.map((item) => normalizeCanonicalScalar(item));
-  }
-  return normalizeCanonicalScalar(value);
-}
-
-export function toStoredRecordValue(
-  value: FormulaScalar
-): DecimalValue | RecordFieldValue {
-  if (value === null || isFormulaError(value)) return null;
-  if (isDecimalValue(value)) return value;
-  if (typeof value === 'string' || typeof value === 'boolean') return value;
-  return value.map((item) => formatFormulaScalar(item));
-}
-
-export function allowedRootsForRule(
-  rule: PortalAccessRule
-): PortalConditionRoot[] {
-  const flags = Object.entries(rule.permissions)
-    .filter(([, v]) => typeof v === 'boolean')
-    .map(([k]) => k as PortalPermissionFlag);
-  if (flags.length === 0) return ['user'];
-
-  const sets: Array<ReadonlySet<PortalConditionRoot>> = flags.map((flag) => {
-    switch (flag) {
-      case 'R':
-      case 'D': {
-        return new Set<PortalConditionRoot>(['rec', 'user']);
-      }
-      case 'C': {
-        return new Set<PortalConditionRoot>(['newRec', 'user']);
-      }
-      case 'U': {
-        return new Set<PortalConditionRoot>(['newRec', 'rec', 'user']);
-      }
-      default: {
-        return new Set<PortalConditionRoot>(['user']);
-      }
-    }
-  });
-
-  const all: PortalConditionRoot[] = ['user', 'rec', 'newRec'];
-  return all.filter((root) => sets.every((s) => s.has(root)));
-}
+        typeof item !== 'number' &&
+        item !== null &&
+        !Array.isArray(item) &&
+        isSafeScalarValue(item)
+    ));
 
 /** Validates portal condition ast from `expression`, `allowedRoots`, `options` against safety and schema rules in the edge-safe engine. */
 export function validatePortalConditionAst(
   expression: string,
   allowedRoots: readonly PortalConditionRoot[],
-  options?: PortalConditionValidateOptions
+  options: PortalConditionValidateOptions = {}
 ): PortalConditionValidation {
   if (typeof expression !== 'string' || !expression.trim()) {
     return {
@@ -157,165 +67,147 @@ export function validatePortalConditionAst(
       ok: false,
     };
   }
-  const parsed = parseFormula(expression, options?.limits);
+  const parsed = parseFormula(expression, options.limits);
   if (!parsed.ok) {
     return { error: `Invalid condition syntax: ${parsed.error}`, ok: false };
   }
+  const formColumns = new Set<string>();
+  const rowColumns = new Set<string>();
 
-  const allowedSet = new Set<string>(allowedRoots);
-  const referencedRowColumns = new Set<string>();
-  const referencedFormColumns = new Set<string>();
-  let firstError: string | null = null;
-
-  const fail = (message: string) => {
-    if (!firstError) firstError = message;
-  };
-
-  const walk = (node: FormulaAstNode) => {
-    if (firstError) return;
-    switch (node.kind) {
-      case 'boolean':
-      case 'decimal':
-      case 'null':
-      case 'string': {
-        return;
-      }
-      case 'cell':
-      case 'omitted':
-      case 'range':
-      case 'sheetRef': {
-        fail(`Unsupported node kind '${node.kind}' in portal condition`);
-        return;
-      }
-      case 'identifier': {
-        fail(
-          `Bare identifier '${node.name}' is not allowed; qualify with ${allowedRoots.join('/')}.<field>`
-        );
-        return;
-      }
-      case 'unary': {
-        walk(node.operand);
-        return;
-      }
-      case 'binary': {
-        walk(node.left);
-        walk(node.right);
-        return;
-      }
-      case 'call': {
-        if (BANNED_CONDITION_FUNCTIONS.has(node.name.toUpperCase())) {
-          fail(`Function '${node.name}' is disallowed in portal conditions`);
-          return;
-        }
-        for (const arg of node.args) walk(arg);
-        return;
-      }
-      case 'method': {
-        if (isBlockedPropertyKey(node.method)) {
-          fail(`Blocked method '${node.method}'`);
-          return;
-        }
-        walk(node.object);
-        for (const arg of node.args) walk(arg);
-        return;
-      }
-      case 'member': {
-        const chain = unwrapMemberChain(node);
-        if (!chain || chain.length < 2) {
-          fail('Member expressions must start from an allowed root');
-          return;
-        }
-        for (const seg of chain) {
-          if (isBlockedPropertyKey(seg)) {
-            fail(`Blocked property key '${seg}' in portal condition`);
-            return;
-          }
-        }
-        const [root, second, third] = chain;
-        if (!allowedSet.has(root)) {
-          fail(
-            `Root '${root}' is not allowed in this condition (allowed: ${allowedRoots.join(', ')})`
-          );
-          return;
-        }
-
-        if (root === 'user') {
-          if (!USER_ROOT_PROPS.has(second)) {
-            fail(`Unknown user property '${second}'`);
-            return;
-          }
-          if (second === 'attributes') {
-            if (chain.length < 3 || chain.length > 4) {
-              fail('user.attributes requires an attribute key');
-              return;
-            }
-            if (chain.length === 4 && chain[3] !== 'length') {
-              fail(`Unsupported nested path '${chain.join('.')}'`);
-              return;
-            }
-          } else if (
-            chain.length > 3 ||
-            (chain.length === 3 && third !== 'length')
-          ) {
-            fail(`Unsupported nested path '${chain.join('.')}'`);
-            return;
-          }
-          return;
-        }
-
-        if (root === 'rec' || root === 'newRec') {
-          if (chain.length > 3 || (chain.length === 3 && third !== 'length')) {
-            fail(`Unsupported nested path '${chain.join('.')}'`);
-            return;
-          }
-          if (!IDENTIFIER_SAFE_RE.test(second)) {
-            fail(`Column '${second}' is not identifier-safe`);
-            return;
-          }
-          if (
-            options?.scalarColumnIds &&
-            !options.scalarColumnIds.has(second)
-          ) {
-            fail(
-              `Column '${second}' is not a stored scalar column on the target table`
-            );
-            return;
-          }
-          referencedRowColumns.add(second);
-          return;
-        }
-
-        if (root === 'form') {
-          if (chain.length > 3 || (chain.length === 3 && third !== 'length')) {
-            fail(`Unsupported nested path '${chain.join('.')}'`);
-            return;
-          }
-          if (!IDENTIFIER_SAFE_RE.test(second)) {
-            fail(`Form field '${second}' is not identifier-safe`);
-            return;
-          }
-          if (
-            options?.intakeColumnIds &&
-            !options.intakeColumnIds.has(second)
-          ) {
-            fail(
-              `Form field '${second}' is not declared in portal intake.fields`
-            );
-            return;
-          }
-          referencedFormColumns.add(second);
-        }
-      }
+  const problemOfPath = (path: readonly string[]): string | undefined => {
+    const [root, name] = path;
+    const blocked = path.find(isBlockedPropertyKey);
+    if (blocked) return `Blocked property key '${blocked}' in portal condition`;
+    if (!allowedRoots.some((allowed) => allowed === root)) {
+      return `Root '${root}' is not allowed in this condition (allowed: ${allowedRoots.join(', ')})`;
     }
+    const length = root === 'user' && name === 'attributes' ? 3 : 2;
+    if (path.length < length) {
+      return 'user.attributes requires an attribute key';
+    }
+    const rest = path.slice(length);
+    if (rest.length > 1 || (rest[0] ?? 'length') !== 'length') {
+      return `Unsupported nested path '${path.join('.')}'`;
+    }
+    if (root === 'user') {
+      return USER_FIELDS.has(name)
+        ? undefined
+        : `Unknown user property '${name}'`;
+    }
+    if (!NAME.test(name)) return `Column '${name}' is not identifier-safe`;
+    const isForm = root === 'form';
+    const known = isForm ? options.intakeColumnIds : options.scalarColumnIds;
+    if (known && !known.has(name)) {
+      return isForm
+        ? `Form field '${name}' is not declared in portal intake.fields`
+        : `Column '${name}' is not a stored scalar column on the target table`;
+    }
+    (isForm ? formColumns : rowColumns).add(name);
+    return undefined;
   };
-
-  walk(parsed.ast);
-  if (firstError) return { error: firstError, ok: false };
-
+  const problemOf = (node: FormulaAstNode): string | undefined => {
+    if (UNSUPPORTED.has(node.kind)) {
+      return `Unsupported node kind '${node.kind}' in portal condition`;
+    }
+    if (node.kind === 'identifier') {
+      return `Bare identifier '${node.name}' is not allowed; qualify with ${allowedRoots.join('/')}.<field>`;
+    }
+    if (node.kind === 'member') {
+      const path = unwrapMemberChain(node);
+      return path
+        ? problemOfPath(path)
+        : 'Member expressions must start from an allowed root';
+    }
+    if (node.kind === 'call' && BANNED.has(node.name.toUpperCase())) {
+      return `Function '${node.name}' is disallowed in portal conditions`;
+    }
+    if (node.kind === 'method' && isBlockedPropertyKey(node.method)) {
+      return `Blocked method '${node.method}'`;
+    }
+    for (const child of childNodes(node)) {
+      const problem = problemOf(child);
+      if (problem) return problem;
+    }
+    return undefined;
+  };
+  const error = problemOf(parsed.ast);
+  if (error) return { error, ok: false };
   return {
     ast: parsed.ast,
     ok: true,
-    referencedFormColumns: [...referencedFormColumns].sort(),
-    referencedRowColumns: [...referencedRowColumns].sort(),
+    referencedFormColumns: [...formColumns].sort(),
+    referencedRowColumns: [...rowColumns].sort(),
   };
+}
+
+/** Reads the conditions of a portal for one actor. */
+export function conditionsFor(
+  actor: PortalActor,
+  {
+    limits,
+    ruleStepLimit = DEFAULT_RULE_STEP_LIMIT,
+  }: Readonly<{ limits?: FormulaLimits; ruleStepLimit?: number }>
+) {
+  const roles = [actor.role, ...(actor.roles ?? [])]
+    .map((role) => (typeof role === 'string' ? role.trim() : ''))
+    .filter(Boolean);
+  const user: Values = {
+    email: actor.email ? actor.email.trim().toLowerCase() : null,
+    id: actor.id || null,
+    isOwner: actor.isOwner === true,
+    role: actor.role || null,
+    roles: [...new Set(roles)],
+    tenantId: actor.tenantId ?? null,
+  };
+  const maxSteps = Math.min(limits?.maxSteps ?? ruleStepLimit, ruleStepLimit);
+  const checks = new Map<string, PortalConditionValidation>();
+  const check = (
+    expression: string,
+    roots: readonly PortalConditionRoot[]
+  ): PortalConditionValidation => {
+    const key = `${roots.join(',')} ${expression}`;
+    const result =
+      checks.get(key) ??
+      validatePortalConditionAst(expression, roots, { limits });
+    checks.set(key, result);
+    return result;
+  };
+  /** Null means that the condition failed. That has to refuse, and not let a later rule decide. */
+  const test = (
+    expression: string,
+    facts: ConditionFacts,
+    strictNullComparison = true
+  ): boolean | null => {
+    const { form, newRec, rec } = facts;
+    const roots = Object.keys(facts) as Array<keyof ConditionFacts>;
+    const checked = check(expression, ['user', ...roots]);
+    if (!checked.ok) return null;
+    // A hidden column fails the whole condition, even in a part that would not run.
+    const isMissing = (name: string) =>
+      [newRec, rec].some((values) => values && !Object.hasOwn(values, name));
+    if (checked.referencedRowColumns.some(isMissing)) return null;
+    const roomOf = { form, newRec, rec, user };
+    const { value } = evaluateFormulaAst(
+      checked.ast,
+      {
+        resolveMember: ([root, name, key, ...rest]) => {
+          const isAttribute = root === 'user' && name === 'attributes';
+          if (rest.length > 0 || (key !== undefined) !== isAttribute) {
+            return undefined;
+          }
+          const values = isAttribute
+            ? actor.attributes
+            : roomOf[root as PortalConditionRoot];
+          const field = isAttribute ? key : name;
+          return values && Object.hasOwn(values, field)
+            ? normalizeCanonicalScalar(values[field])
+            : { error: '#NAME?' };
+        },
+        strictNullComparison,
+      },
+      { ...limits, maxSteps }
+    );
+    return typeof value === 'boolean' ? value : null;
+  };
+  return { check, test };
 }

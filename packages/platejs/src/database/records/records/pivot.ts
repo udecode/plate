@@ -1,20 +1,17 @@
 import {
+  aggregateCells,
+  clampCount,
   compareCodeUnits,
-  createAccumulator,
-  finalizeAccumulator,
-  pushToAccumulator,
-  type AggregateAccumulator,
+  pushTo,
   type PivotCell,
 } from './aggregation';
 import type { BasesEvaluatedRow, BasesPivotConfig } from './bases-types';
-import { readProjectedRowField } from './projection';
-import { formatFormulaScalar, type LedgerSummaryKind } from './scalars';
+import { bucketLabel, readProjectedRowField } from './projection';
+import type { FormulaScalar, LedgerSummaryKind } from './scalars';
 
-const MAX_PIVOT_ROW_FIELDS = 4;
-
-const MAX_PIVOT_COL_FIELDS = 2;
-
-const HARD_MAX_PIVOT_CELLS = 2500;
+const MAX_ROW_FIELDS = 4;
+const MAX_COL_FIELDS = 2;
+const MAX_CELLS = 2500;
 
 /** Structured payload carrying `cells`, `key`, `labels`, `total` for the records formula and workbook engine. */
 export type PivotRow = Readonly<{
@@ -49,151 +46,70 @@ export function projectPivotView(
   rows: readonly BasesEvaluatedRow[],
   config: BasesPivotConfig
 ): PivotProjection {
+  const { agg, valueField = null } = config;
   const diagnostics: string[] = [];
-  const rowFields = config.rowFields.slice(0, MAX_PIVOT_ROW_FIELDS);
-  const colFields = (config.colFields ?? []).slice(0, MAX_PIVOT_COL_FIELDS);
-  if (config.rowFields.length > MAX_PIVOT_ROW_FIELDS) {
-    diagnostics.push(`Pivot rowFields capped at ${MAX_PIVOT_ROW_FIELDS}`);
-  }
-  if ((config.colFields?.length ?? 0) > MAX_PIVOT_COL_FIELDS) {
-    diagnostics.push(`Pivot colFields capped at ${MAX_PIVOT_COL_FIELDS}`);
-  }
-  const rawMaxCells = config.maxCells;
-  const maxCells = Math.max(
-    1,
-    Math.min(
-      HARD_MAX_PIVOT_CELLS,
-      typeof rawMaxCells === 'number' && Number.isFinite(rawMaxCells)
-        ? Math.trunc(rawMaxCells)
-        : HARD_MAX_PIVOT_CELLS
-    )
-  );
-  const { agg } = config;
-  const valueField = config.valueField ?? null;
-
-  const rowLabelsMap = new Map<string, readonly string[]>();
-  const colLabelsMap = new Map<string, readonly string[]>();
-  const cellAcc = new Map<string, AggregateAccumulator>();
-  const rowTotalAcc = new Map<string, AggregateAccumulator>();
-  const colTotalAcc = new Map<string, AggregateAccumulator>();
-  const grandTotalAcc = createAccumulator();
-
-  let budgetExceeded = false;
-
-  for (const row of rows) {
-    const rLabels = rowFields.map(
-      (f) =>
-        formatFormulaScalar(readProjectedRowField(row, f)) || 'Uncategorized'
+  const cap = (name: 'colFields' | 'rowFields', most: number) => {
+    const fields = config[name] ?? [];
+    if (fields.length > most) {
+      diagnostics.push(`Pivot ${name} capped at ${most}`);
+    }
+    return fields.slice(0, most);
+  };
+  const rowFields = cap('rowFields', MAX_ROW_FIELDS);
+  const colFields = cap('colFields', MAX_COL_FIELDS);
+  const maxCells = clampCount(config.maxCells, 1, MAX_CELLS);
+  const keyOf = (row: BasesEvaluatedRow, fields: readonly string[]) =>
+    JSON.stringify(
+      fields.length > 0
+        ? fields.map((field) => bucketLabel(row, field))
+        : ['Value']
     );
-    const rKey = JSON.stringify(rLabels);
-    const cLabels =
-      colFields.length > 0
-        ? colFields.map(
-            (f) =>
-              formatFormulaScalar(readProjectedRowField(row, f)) ||
-              'Uncategorized'
-          )
-        : ['Value'];
-    const cKey = JSON.stringify(cLabels);
 
-    if (!rowLabelsMap.has(rKey)) rowLabelsMap.set(rKey, rLabels);
-    if (!colLabelsMap.has(cKey)) colLabelsMap.set(cKey, cLabels);
-
-    if (rowLabelsMap.size * Math.max(1, colLabelsMap.size) > maxCells) {
-      budgetExceeded = true;
+  const rowTotals = new Map<string, FormulaScalar[]>();
+  const colTotals = new Map<string, FormulaScalar[]>();
+  const cells = new Map<string, FormulaScalar[]>();
+  const all: FormulaScalar[] = [];
+  const empty = { agg, colFields, diagnostics, rowFields, valueField };
+  for (const row of rows) {
+    const rowKey = rowFields.length > 0 ? keyOf(row, rowFields) : '[]';
+    const colKey = keyOf(row, colFields);
+    const value = readProjectedRowField(row, valueField ?? undefined);
+    pushTo(rowTotals, rowKey, value);
+    pushTo(colTotals, colKey, value);
+    if (rowTotals.size * colTotals.size > maxCells) {
       diagnostics.push(`Pivot matrix exceeded maxCells cap (${maxCells})`);
-      break;
+      return {
+        ...empty,
+        budgetExceeded: true,
+        colHeaders: [],
+        colTotals: [],
+        grandTotal: null,
+        rows: [],
+      };
     }
-
-    const val = valueField ? readProjectedRowField(row, valueField) : null;
-    const cellKey = JSON.stringify([rKey, cKey]);
-    let acc = cellAcc.get(cellKey);
-    if (!acc) {
-      acc = createAccumulator();
-      cellAcc.set(cellKey, acc);
-    }
-    pushToAccumulator(acc, val);
-
-    let rAcc = rowTotalAcc.get(rKey);
-    if (!rAcc) {
-      rAcc = createAccumulator();
-      rowTotalAcc.set(rKey, rAcc);
-    }
-    pushToAccumulator(rAcc, val);
-
-    let cAcc = colTotalAcc.get(cKey);
-    if (!cAcc) {
-      cAcc = createAccumulator();
-      colTotalAcc.set(cKey, cAcc);
-    }
-    pushToAccumulator(cAcc, val);
-
-    pushToAccumulator(grandTotalAcc, val);
+    pushTo(cells, `${rowKey}${colKey}`, value);
+    all.push(value);
   }
-
-  if (budgetExceeded) {
-    return {
-      agg,
-      budgetExceeded: true,
-      colFields,
-      colHeaders: [],
-      colTotals: [],
-      diagnostics,
-      grandTotal: null,
-      rowFields,
-      rows: [],
-      valueField,
-    };
-  }
-
-  const sortedRowKeys = [...rowLabelsMap.keys()].sort(compareCodeUnits);
-  const sortedColKeys = [...colLabelsMap.keys()].sort(compareCodeUnits);
-
-  const colHeaders = sortedColKeys.map((key) => ({
-    key,
-    labels: colLabelsMap.get(key) ?? ['Value'],
-  }));
-
-  const showRowTotals = config.showRowTotals !== false;
-  const showColTotals = config.showColTotals !== false;
-  const showGrandTotal = config.showGrandTotal !== false;
-
-  const pivotRows: PivotRow[] = sortedRowKeys.map((rKey) => {
-    const cells = sortedColKeys.map((cKey) => {
-      const acc = cellAcc.get(JSON.stringify([rKey, cKey]));
-      return acc ? finalizeAccumulator(acc, agg) : null;
-    });
-    const rAcc = rowTotalAcc.get(rKey);
-    return {
-      cells,
-      key: rKey,
-      labels: rowLabelsMap.get(rKey) ?? [],
-      total: showRowTotals && rAcc ? finalizeAccumulator(rAcc, agg) : null,
-    };
-  });
-
-  const colTotals = showColTotals
-    ? sortedColKeys.map((cKey) => {
-        const cAcc = colTotalAcc.get(cKey);
-        return cAcc ? finalizeAccumulator(cAcc, agg) : null;
-      })
-    : [];
-
-  const grandTotal =
-    showGrandTotal && grandTotalAcc.count > 0
-      ? finalizeAccumulator(grandTotalAcc, agg)
-      : null;
-
+  const total = (
+    values: readonly FormulaScalar[] | undefined,
+    isShown = true
+  ) => (isShown && values?.length ? aggregateCells(values, agg) : null);
+  const labelsOf = (key: string): readonly string[] => JSON.parse(key);
+  const colKeys = [...colTotals.keys()].sort(compareCodeUnits);
   return {
-    agg,
+    ...empty,
     budgetExceeded: false,
-    colFields,
-    colHeaders,
-    colTotals,
-    diagnostics,
-    grandTotal,
-    rowFields,
-    rows: pivotRows,
-    valueField,
+    colHeaders: colKeys.map((key) => ({ key, labels: labelsOf(key) })),
+    colTotals:
+      config.showColTotals === false
+        ? []
+        : colKeys.map((key) => total(colTotals.get(key))),
+    grandTotal: total(all, config.showGrandTotal !== false),
+    rows: [...rowTotals.keys()].sort(compareCodeUnits).map((key) => ({
+      cells: colKeys.map((colKey) => total(cells.get(`${key}${colKey}`))),
+      key,
+      labels: labelsOf(key),
+      total: total(rowTotals.get(key), config.showRowTotals !== false),
+    })),
   };
 }

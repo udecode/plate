@@ -5,7 +5,7 @@ import {
   isStorableText,
   type Literal,
   type PredicateIR,
-} from './contract';
+} from './data';
 import { compareExact, type ExactNumber, exactNumber, isWire } from './exact';
 
 /** Kleene's three values. Null means that nobody can tell, and only `true` lets anything through. */
@@ -31,6 +31,7 @@ const DATE_OPS = {
   onOrBefore: 'lte',
 } as const;
 const unknown = (reason: string): PredicateIR => ({ kind: 'unknown', reason });
+const bool = (value: boolean): PredicateIR => ({ kind: 'bool', value });
 
 /** A number, a boolean, or text with something in it. Blank text counts as empty everywhere. */
 const isValue = (value: unknown): value is Literal =>
@@ -46,17 +47,17 @@ const pathOf = (operand: unknown): FieldPath | null => {
   const path = (operand as { path?: unknown } | null)?.path;
   return isPath(path) ? path : null;
 };
-const isLiteral = (value: unknown): value is Literal =>
+export const isLiteral = (value: unknown): value is Literal =>
   isValue(value) &&
   (typeof value !== 'string' ||
     (value.length <= MAX_TEXT && isStorableText(value)));
-const isLiterals = (values: unknown): values is readonly Literal[] =>
+export const isLiterals = (values: unknown): values is readonly Literal[] =>
   Array.isArray(values) &&
   values.length <= MAX_NODES &&
   values.every(isLiteral);
 
 /** Reads a predicate that somebody stored. A part that makes no sense becomes `unknown`, so it never lets a row through. */
-function parsePredicate(raw: unknown): PredicateIR {
+export function parsePredicate(raw: unknown): PredicateIR {
   let left = MAX_NODES;
   const visit = (input: unknown, depth: number): PredicateIR => {
     left -= 1;
@@ -187,7 +188,7 @@ function matcher({ op, value, fold: isFolded }: Node<'str'>) {
     return typeof raw === 'string' && isValue(raw) ? test(raw) : null;
   };
 }
-const isEmpty = (value: unknown): boolean =>
+export const isEmpty = (value: unknown): boolean =>
   value === null ||
   value === undefined ||
   (typeof value === 'string' && value.trim() === '') ||
@@ -256,4 +257,24 @@ export function compileJS<Row>(
     };
   };
   return make(parsePredicate(ir));
+}
+
+/** Takes out what is certain. The three values of the result stay the same for every row. */
+export function simplify(node: PredicateIR): PredicateIR {
+  if (node.kind === 'not') {
+    const item = simplify(node.item);
+    if (item.kind === 'bool') return bool(!item.value);
+    if (item.kind === 'unknown') return item;
+    return item.kind === 'not' ? item.item : { kind: 'not', item };
+  }
+  if (node.kind !== 'and' && node.kind !== 'or') return node;
+  const { kind } = node;
+  const settled = kind === 'or';
+  const items = node.items.map(simplify).flatMap((item) => {
+    if (item.kind === kind) return item.items;
+    return item.kind === 'bool' && item.value !== settled ? [] : [item];
+  });
+  if (items.some((item) => item.kind === 'bool')) return bool(settled);
+  if (!items.length) return bool(!settled);
+  return items.length === 1 ? items[0] : { kind, items };
 }

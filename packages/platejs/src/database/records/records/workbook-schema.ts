@@ -1,12 +1,16 @@
 import { isRecord } from '../../../internal/engine-kit';
+import { isFlag, listOf, mapOf, optional, shapeOf } from './checks';
 import {
-  extractNodeText,
   isValidLedgerTableNode,
+  nodeText,
   slugifyColumnHeader,
+  type AuthoredMode,
   type LedgerEvaluation,
   type LedgerTableNodeLike,
 } from './grid';
 import {
+  claimNames,
+  isLabel,
   isValidRelationalColumnId,
   isValidRelationalIdentifier,
 } from './relations';
@@ -35,7 +39,7 @@ export type WorkbookInput = Readonly<{
 
 /** Structured payload carrying `authoredMode`, `limits`, `maxCells`, `maxEvalDepth`, `maxSheets`, and more for the records formula and workbook engine. */
 export type WorkbookEvaluateOptions = Readonly<{
-  authoredMode?: 'accepted' | 'all' | 'original';
+  authoredMode?: AuthoredMode;
   limits?: FormulaLimits;
   maxCells?: number;
   maxEvalDepth?: number;
@@ -65,92 +69,26 @@ export const MAX_WORKBOOK_CELLS = 20_000;
 
 /** Returns whether the given input satisfies the valid workbook input check in the records formula and workbook engine. */
 export function isValidWorkbookInput(value: unknown): value is WorkbookInput {
-  if (!isRecord(value) || !Array.isArray(value.sheets)) return false;
-  if (value.sheets.length === 0 || value.sheets.length > MAX_WORKBOOK_SHEETS) {
-    return false;
-  }
-  const seenIdsLower = new Set<string>();
-  const seenKeysLower = new Map<string, string>();
-  for (const sheet of value.sheets) {
-    if (!isRecord(sheet)) return false;
-    if (!isValidRelationalIdentifier(sheet.id)) return false;
-    if (
-      typeof sheet.name !== 'string' ||
-      !sheet.name.trim() ||
-      isBlockedPropertyKey(sheet.name.trim())
-    ) {
-      return false;
-    }
-    const idLower = sheet.id.toLowerCase();
-    const nameLower = sheet.name.trim().toLowerCase();
-    if (
-      seenIdsLower.has(idLower) ||
-      (seenKeysLower.has(idLower) && seenKeysLower.get(idLower) !== sheet.id) ||
-      (seenKeysLower.has(nameLower) &&
-        seenKeysLower.get(nameLower) !== sheet.id)
-    ) {
-      return false;
-    }
-    seenIdsLower.add(idLower);
-    seenKeysLower.set(idLower, sheet.id);
-    seenKeysLower.set(nameLower, sheet.id);
-    if (sheet.headerRow !== undefined && typeof sheet.headerRow !== 'boolean') {
-      return false;
-    }
-    if (sheet.aliases !== undefined) {
-      if (
-        !Array.isArray(sheet.aliases) ||
-        !sheet.aliases.every(
-          (a) =>
-            typeof a === 'string' &&
-            a.trim().length > 0 &&
-            !isBlockedPropertyKey(a.trim())
-        )
-      ) {
-        return false;
-      }
-      for (const alias of sheet.aliases) {
-        const aliasLower = alias.trim().toLowerCase();
-        if (
-          seenKeysLower.has(aliasLower) &&
-          seenKeysLower.get(aliasLower) !== sheet.id
-        ) {
-          return false;
-        }
-        seenKeysLower.set(aliasLower, sheet.id);
-      }
-    }
-    if (!isValidLedgerTableNode(sheet.table)) return false;
-  }
-  if (value.namedRanges !== undefined) {
-    if (!isRecord(value.namedRanges)) return false;
-    for (const [k, v] of Object.entries(value.namedRanges)) {
-      if (
-        !isValidRelationalColumnId(k) ||
-        !isRecord(v) ||
-        typeof v.sheet !== 'string' ||
-        !v.sheet.trim() ||
-        isBlockedPropertyKey(v.sheet.trim()) ||
-        typeof v.ref !== 'string' ||
-        !v.ref.trim() ||
-        isBlockedPropertyKey(v.ref.trim())
-      ) {
-        return false;
-      }
-    }
-  }
-  return true;
+  const isSheet = shapeOf({
+    aliases: optional(listOf(isLabel)),
+    headerRow: optional(isFlag),
+    id: isValidRelationalIdentifier,
+    name: isLabel,
+    table: isValidLedgerTableNode,
+  });
+  const isRange = shapeOf({ ref: isLabel, sheet: isLabel });
+  const isWorkbook = shapeOf({
+    namedRanges: optional(mapOf(isValidRelationalColumnId, isRange)),
+    sheets: listOf(isSheet, MAX_WORKBOOK_SHEETS, 1),
+  });
+  if (!isWorkbook(value)) return false;
+  const owners = new Map<string, string>();
+  return (value as WorkbookInput).sheets.every(({ aliases, id, name }) =>
+    claimNames(owners, id, [name, ...(aliases ?? [])])
+  );
 }
 
-const HEADING_BLOCK_TYPES = new Set([
-  'h1',
-  'h2',
-  'h3',
-  'h4',
-  'h5',
-  'h6',
-  'heading',
-]);
+const HEADING = /^(?:h[1-6]|heading)$/;
 
 /**
  * Extracts all top-level Plate `table` nodes in document order into a
@@ -161,60 +99,43 @@ const HEADING_BLOCK_TYPES = new Set([
  */
 export function extractDocumentWorkbook(
   nodes: readonly unknown[],
-  options?: Readonly<{ authoredMode?: 'accepted' | 'all' | 'original' }>
+  options?: Readonly<{ authoredMode?: AuthoredMode }>
 ): DocumentWorkbookExtraction {
-  const authoredMode = options?.authoredMode ?? 'accepted';
   const sheets: WorkbookSheetInput[] = [];
   const sheetIdByTableNode = new WeakMap<object, string>();
   const sheetNameById: Record<string, string> = Object.create(null);
-  const usedNamesLower = new Set<string>();
-  let pendingHeading: string | null = null;
-
-  for (const rawNode of nodes) {
-    if (!isRecord(rawNode)) continue;
-    const node = rawNode as LedgerTableNodeLike;
-    if (typeof node.type === 'string' && HEADING_BLOCK_TYPES.has(node.type)) {
-      const text = extractNodeText(node, authoredMode).trim();
-      pendingHeading = text || null;
-      continue;
+  const used = new Set<string>();
+  let heading = '';
+  for (const raw of nodes) {
+    if (!isRecord(raw)) continue;
+    const node = raw as LedgerTableNodeLike;
+    if (typeof node.type === 'string' && HEADING.test(node.type)) {
+      const mode = options?.authoredMode ?? 'accepted';
+      heading = (nodeText(node, mode) ?? '').trim();
     }
-    if (node.type === 'table') {
-      const ordinal = sheets.length + 1;
-      const fallbackName = `Sheet${ordinal}`;
-      const rawHeading = pendingHeading;
-      pendingHeading = null;
-      const baseName = rawHeading
-        ? slugifyColumnHeader(rawHeading, ordinal - 1)
-        : fallbackName;
-      let name = baseName;
-      let suffix = 2;
-      while (usedNamesLower.has(name.toLowerCase())) {
-        name = `${baseName}_${suffix}`;
-        suffix += 1;
-      }
-      usedNamesLower.add(name.toLowerCase());
-      const id = name;
-      const aliases: string[] = [];
-      if (
-        rawHeading &&
-        !isBlockedPropertyKey(rawHeading) &&
-        rawHeading.toLowerCase() !== name.toLowerCase()
-      ) {
-        aliases.push(rawHeading);
-      }
-      if (fallbackName.toLowerCase() !== name.toLowerCase()) {
-        aliases.push(fallbackName);
-      }
-      sheets.push({
-        ...(aliases.length > 0 ? { aliases } : {}),
-        id,
-        name,
-        table: node,
-      });
-      sheetIdByTableNode.set(node, id);
-      sheetNameById[id] = name;
+    if (node.type !== 'table') continue;
+    const preset = `Sheet${sheets.length + 1}`;
+    const base = heading ? slugifyColumnHeader(heading, sheets.length) : preset;
+    let id = base;
+    for (let next = 2; used.has(id.toLowerCase()); next += 1) {
+      id = `${base}_${next}`;
     }
+    used.add(id.toLowerCase());
+    const aliases = [heading, preset].filter(
+      (name) =>
+        name &&
+        !isBlockedPropertyKey(name) &&
+        name.toLowerCase() !== id.toLowerCase()
+    );
+    heading = '';
+    sheets.push({
+      ...(aliases.length > 0 ? { aliases } : {}),
+      id,
+      name: id,
+      table: node,
+    });
+    sheetIdByTableNode.set(node, id);
+    sheetNameById[id] = id;
   }
-
   return { sheetIdByTableNode, sheetNameById, sheets };
 }

@@ -23,6 +23,9 @@
   "include": ["../src/database/automations/**/*"],
   "references": [
     {
+      "path": "./database-engine.json"
+    },
+    {
       "path": "./edge-cron.json"
     },
     {

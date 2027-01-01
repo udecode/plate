@@ -21,5 +21,9 @@
   ],
   "extends": "../tsconfig.json",
   "include": ["../src/internal/edge-zip/**/*"],
-  "references": []
+  "references": [
+    {
+      "path": "./engine-kit.json"
+    }
+  ]
 }

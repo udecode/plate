@@ -3,22 +3,23 @@ import {
   type SupertagDocumentRecord,
   evaluateDocumentAgainstSchemas,
   planSupertagCellPatch,
+  refuse,
 } from './document';
 import {
   type InlineFormulaContext,
   type InlineFormulaLimits,
   evaluateInlineFormula,
 } from './formula';
-import { resolveEffectiveDocSchema } from './schema';
+import { propertyReader, resolveEffectiveDocSchema } from './schema';
 import {
   type SupertagScalarValue,
   type SupertagSchemaRegistry,
   normalizePropertyKey,
   normalizeSupertagId,
+  normalizeSupertagIds,
 } from './schema-types';
-import { getEffectiveDocProperty } from './views';
 
-/** Union of 5 workspace button action shapes in the workspace supertags schema, migration, and query engine. */
+/** What a button does. Without `targetDocId` it changes the document that holds the button. */
 export type WorkspaceButtonAction =
   | Readonly<{ kind: 'addSupertag'; tag: string; targetDocId?: string }>
   | Readonly<{
@@ -36,16 +37,17 @@ export type WorkspaceButtonAction =
     }>
   | Readonly<{ field: string; kind: 'toggleProperty'; targetDocId?: string }>;
 
-/** Interface defining workspace button definition in the workspace supertags schema, migration, and query engine. */
+/** A button in a document. `disableIf` is an inline formula. */
 export interface WorkspaceButtonDefinition {
   readonly action: WorkspaceButtonAction;
   readonly disableIf?: string;
   readonly id: string;
   readonly label: string;
+  /** The actor needs one of these roles. */
   readonly requireRole?: readonly string[];
 }
 
-/** Interface defining plan workspace button input in the workspace supertags schema, migration, and query engine. */
+/** What `planWorkspaceButtonExecution` needs. The caller loads `targetDoc` and checks the access to it. */
 export interface PlanWorkspaceButtonInput {
   readonly actorRoles?: readonly string[];
   readonly allowLockedOverride?: boolean;
@@ -58,7 +60,7 @@ export interface PlanWorkspaceButtonInput {
   readonly targetDoc?: SupertagDocumentRecord;
 }
 
-/** Interface defining plan workspace button result in the workspace supertags schema, migration, and query engine. */
+/** The document that a click creates or changes, or why the click is refused. */
 export interface PlanWorkspaceButtonResult {
   readonly createdDoc?: SupertagDocumentRecord;
   readonly errorCode?:
@@ -76,228 +78,149 @@ export interface PlanWorkspaceButtonResult {
   readonly targetDocId?: string;
 }
 
-/** Evaluates evaluate workspace button disabled in the workspace supertags schema, migration, and query engine. */
+/** Whether a button is off now. A formula that fails turns it off. */
 export const evaluateWorkspaceButtonDisabled = (
-  button: WorkspaceButtonDefinition,
+  { disableIf }: WorkspaceButtonDefinition,
   context: InlineFormulaContext,
   limits?: InlineFormulaLimits
 ): Readonly<{ disabled: boolean; error?: string; reason?: string }> => {
-  if (!button.disableIf || button.disableIf.trim().length === 0) {
-    return { disabled: false };
-  }
-  const result = evaluateInlineFormula(button.disableIf, context, limits);
+  if (!disableIf?.trim()) return { disabled: false };
+  const result = evaluateInlineFormula(disableIf, context, limits);
   if (!result.ok) {
     return {
       disabled: true,
-      error: result.errorMessage ?? 'Button disableIf evaluation failed.',
-      reason: result.errorCode ?? 'invalid-syntax',
+      error: result.errorMessage,
+      reason: result.errorCode,
     };
   }
-  return {
-    disabled: Boolean(result.value),
-    ...(result.value ? { reason: 'disableIf-true' } : {}),
-  };
+  return result.value
+    ? { disabled: true, reason: 'disableIf-true' }
+    : { disabled: false };
 };
 
-/** Evaluates plan workspace button execution in the workspace supertags schema, migration, and query engine. */
+/** Plans what a click does. It checks the role and `disableIf` first, and the schemas of the result last. */
 export const planWorkspaceButtonExecution = (
   input: PlanWorkspaceButtonInput
 ): PlanWorkspaceButtonResult => {
-  const { button } = input;
-  if (button.requireRole && button.requireRole.length > 0) {
-    const roles = new Set(input.actorRoles);
-    const allowed = button.requireRole.some((role) => roles.has(role));
-    if (!allowed) {
-      return {
-        errorCode: 'role-denied',
-        errorMessage: `Actor lacks required role for button "${button.id}".`,
-        ok: false,
-      };
-    }
+  const { allowLockedOverride, button, registry, sourceDoc } = input;
+  const { action, requireRole } = button;
+  if (
+    requireRole?.length &&
+    !requireRole.some((role) => input.actorRoles?.includes(role))
+  ) {
+    return refuse(
+      'role-denied',
+      `Actor lacks required role for button "${button.id}".`
+    );
   }
-
-  const disabled = evaluateWorkspaceButtonDisabled(
+  const { disabled, error } = evaluateWorkspaceButtonDisabled(
     button,
-    {
-      currentDoc: input.sourceDoc,
-      docs: input.contextDocs ?? [input.sourceDoc],
-      registry: input.registry,
-    },
+    { currentDoc: sourceDoc, docs: input.contextDocs ?? [sourceDoc], registry },
     input.formulaLimits
   );
-  if (disabled.disabled) {
-    return {
-      errorCode: 'button-disabled',
-      errorMessage:
-        disabled.error ?? `Button "${button.id}" is currently disabled.`,
-      ok: false,
-    };
-  }
-
-  const { action } = button;
-  if (action.kind === 'createDoc') {
-    const cleanTags: string[] = [];
-    for (const raw of action.supertags) {
-      const normalized = normalizeSupertagId(raw);
-      if (normalized && !cleanTags.includes(normalized)) {
-        cleanTags.push(normalized);
-      }
-    }
-    cleanTags.sort();
-    const cleanProps: Record<string, SupertagScalarValue> = {};
-    for (const [rawKey, rawVal] of Object.entries(action.properties ?? {})) {
-      const key = normalizePropertyKey(rawKey);
-      if (!key) {
-        return {
-          errorCode: 'forbidden-key',
-          errorMessage: `Invalid property key "${rawKey}" in createDoc button.`,
-          ok: false,
-        };
-      }
-      cleanProps[key] = rawVal;
-    }
-    const createdDoc: SupertagDocumentRecord = {
-      docId:
-        input.newDocId ??
-        `doc-${fnv1aHex8(`${input.sourceDoc.docId}:${button.id}:${action.title}`)}`,
-      properties: cleanProps,
-      supertags: cleanTags,
-      title: action.title.trim() || 'Untitled',
-    };
-    const validation = evaluateDocumentAgainstSchemas(
-      createdDoc,
-      input.registry
+  if (disabled) {
+    return refuse(
+      'button-disabled',
+      error ?? `Button "${button.id}" is currently disabled.`
     );
-    if (!validation.ok) {
-      return {
-        errorCode: 'validation-failed',
-        errorMessage:
-          validation.issues[0]?.message ??
-          'Created doc failed schema validation.',
-        ok: false,
-      };
+  }
+  /** Lets a document through when its schemas allow it. */
+  const admit = (
+    doc: SupertagDocumentRecord,
+    as: 'createdDoc' | 'nextTargetDoc'
+  ): PlanWorkspaceButtonResult => {
+    const { issues, ok } = evaluateDocumentAgainstSchemas(doc, registry);
+    return ok
+      ? { [as]: doc, ok, targetDocId: doc.docId }
+      : refuse('validation-failed', issues[0].message);
+  };
+
+  if (action.kind === 'createDoc') {
+    const properties: Record<string, SupertagScalarValue> = {};
+    for (const [raw, value] of Object.entries(action.properties ?? {})) {
+      const key = normalizePropertyKey(raw);
+      if (!key) {
+        return refuse(
+          'forbidden-key',
+          `Invalid property key "${raw}" in createDoc button.`
+        );
+      }
+      properties[key] = value;
     }
-    return {
-      createdDoc,
-      ok: true,
-      targetDocId: createdDoc.docId,
-    };
+    const id = `${sourceDoc.docId}:${button.id}:${action.title}`;
+    return admit(
+      {
+        docId: input.newDocId ?? `doc-${fnv1aHex8(id)}`,
+        properties,
+        supertags: normalizeSupertagIds(action.supertags),
+        title: action.title.trim() || 'Untitled',
+      },
+      'createdDoc'
+    );
   }
 
-  const targetDoc =
-    action.targetDocId && action.targetDocId !== input.sourceDoc.docId
-      ? input.targetDoc
-      : (input.targetDoc ?? input.sourceDoc);
-
-  if (!targetDoc) {
-    return {
-      errorCode: 'target-missing',
-      errorMessage: `Target document "${action.targetDocId ?? input.sourceDoc.docId}" was not found.`,
-      ok: false,
-    };
+  const isElsewhere =
+    action.targetDocId && action.targetDocId !== sourceDoc.docId;
+  const target = input.targetDoc ?? (isElsewhere ? undefined : sourceDoc);
+  if (!target) {
+    return refuse(
+      'target-missing',
+      `Target document "${action.targetDocId}" was not found.`
+    );
   }
-
-  const priorEffective = resolveEffectiveDocSchema(
-    targetDoc.supertags,
-    input.registry
-  );
 
   if (action.kind === 'setProperty' || action.kind === 'toggleProperty') {
-    const key = normalizePropertyKey(action.field);
-    if (!key) {
-      return {
-        errorCode: 'forbidden-key',
-        errorMessage: `Invalid property key "${action.field}".`,
-        ok: false,
-      };
+    const field = normalizePropertyKey(action.field);
+    if (!field) {
+      return refuse('forbidden-key', `Invalid property key "${action.field}".`);
     }
-    const current = getEffectiveDocProperty(
-      targetDoc,
-      key,
-      input.registry
-    ).value;
-    const nextValue: SupertagScalarValue =
-      action.kind === 'toggleProperty' ? !current : action.value;
     const patched = planSupertagCellPatch({
-      allowLockedOverride: input.allowLockedOverride,
-      doc: targetDoc,
-      field: key,
-      nextValue,
-      registry: input.registry,
+      allowLockedOverride,
+      doc: target,
+      field,
+      nextValue:
+        action.kind === 'setProperty'
+          ? action.value
+          : !propertyReader(registry)(target, field).value,
+      registry,
     });
-    if (!patched.ok || !patched.nextDoc) {
-      return {
-        errorCode:
-          patched.errorCode === 'field-locked'
-            ? 'field-locked'
-            : patched.errorCode === 'forbidden-key'
-              ? 'forbidden-key'
-              : 'validation-failed',
-        errorMessage: patched.errorMessage,
-        ok: false,
-      };
+    if (!patched.ok) {
+      const { errorCode, errorMessage = '' } = patched;
+      return refuse(
+        errorCode === 'field-locked' ? errorCode : 'validation-failed',
+        errorMessage
+      );
     }
     return {
       nextTargetDoc: patched.nextDoc,
       ok: true,
-      targetDocId: targetDoc.docId,
+      targetDocId: target.docId,
     };
   }
 
-  if (action.kind === 'addSupertag' || action.kind === 'removeSupertag') {
-    const tag = normalizeSupertagId(action.tag);
-    if (!tag) {
-      return {
-        errorCode: 'invalid-action',
-        errorMessage: `Invalid supertag "${action.tag}".`,
-        ok: false,
-      };
-    }
-    if (
-      !input.allowLockedOverride &&
-      (targetDoc.locked ||
-        (action.kind === 'removeSupertag' &&
-          (priorEffective.locked || priorEffective.lockedFields.length > 0)))
-    ) {
-      return {
-        errorCode: 'schema-locked',
-        errorMessage: `Cannot ${action.kind} on locked document or schema.`,
-        ok: false,
-      };
-    }
-    const nextTags = new Set(
-      targetDoc.supertags.map(normalizeSupertagId).filter(Boolean)
-    );
-    if (action.kind === 'addSupertag') nextTags.add(tag);
-    else nextTags.delete(tag);
-
-    const nextTargetDoc: SupertagDocumentRecord = {
-      ...targetDoc,
-      supertags: [...nextTags].sort(),
-    };
-    const validation = evaluateDocumentAgainstSchemas(
-      nextTargetDoc,
-      input.registry
-    );
-    if (!validation.ok) {
-      return {
-        errorCode: 'validation-failed',
-        errorMessage:
-          validation.issues[0]?.message ??
-          'Target document failed schema validation.',
-        ok: false,
-      };
-    }
-    return {
-      nextTargetDoc,
-      ok: true,
-      targetDocId: targetDoc.docId,
-    };
+  if (action.kind !== 'addSupertag' && action.kind !== 'removeSupertag') {
+    return refuse('invalid-action', 'Unsupported workspace button action.');
   }
-
-  return {
-    errorCode: 'invalid-action',
-    errorMessage: 'Unsupported workspace button action.',
-    ok: false,
-  };
+  const tag = normalizeSupertagId(action.tag);
+  if (!tag) {
+    return refuse('invalid-action', `Invalid supertag "${action.tag}".`);
+  }
+  const isAdding = action.kind === 'addSupertag';
+  const schema = resolveEffectiveDocSchema(target.supertags, registry);
+  // Without the supertag, its locks would be gone as well.
+  const isHeld = !isAdding && (schema.locked || schema.lockedFields.length > 0);
+  if (!allowLockedOverride && (target.locked || isHeld)) {
+    return refuse(
+      'schema-locked',
+      `Cannot ${action.kind} on locked document or schema.`
+    );
+  }
+  const kept = target.supertags.filter((id) => normalizeSupertagId(id) !== tag);
+  return admit(
+    {
+      ...target,
+      supertags: normalizeSupertagIds(isAdding ? [...kept, tag] : kept),
+    },
+    'nextTargetDoc'
+  );
 };

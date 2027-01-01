@@ -4,7 +4,7 @@ import type {
   ErrorCode,
   ErrorValue,
   ScalarValue,
-} from './contract';
+} from './data';
 import {
   compare,
   format,
@@ -89,6 +89,8 @@ export function compareLookup(a: ScalarValue, b: ScalarValue): number | null {
 export interface Budget {
   steps: number;
   readonly maxText: number;
+  /** Compares without conversions: values of two types are unequal, and neither comes first. */
+  readonly isStrict?: boolean;
 }
 export class BudgetError extends Error {
   override readonly name = 'BudgetError';

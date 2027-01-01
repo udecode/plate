@@ -1,4 +1,4 @@
-import { type ErrorCode, isReserved, type ScalarValue } from './contract';
+import { type ErrorCode, isReserved, type ScalarValue } from './data';
 import {
   add,
   isZero,
@@ -52,43 +52,44 @@ const NAME = failure('#NAME?');
 const DIV = failure('#DIV/0!');
 const CYCLE = failure('#CYCLE!');
 
-enum Op {
-  Return = 0,
-  Const = 1,
-  Load = 2,
-  Call = 3,
-  Fail = 4,
+const Op = {
+  Return: 0,
+  Const: 1,
+  Load: 2,
+  Call: 3,
+  Fail: 4,
   // Two values in, one out.
-  Add = 5,
-  Subtract = 6,
-  Multiply = 7,
-  Divide = 8,
-  Modulo = 9,
-  Power = 10,
-  Equal = 11,
-  Unequal = 12,
-  Less = 13,
-  LessEqual = 14,
-  Greater = 15,
-  GreaterEqual = 16,
+  Add: 5,
+  Subtract: 6,
+  Multiply: 7,
+  Divide: 8,
+  Modulo: 9,
+  Power: 10,
+  Equal: 11,
+  Unequal: 12,
+  Less: 13,
+  LessEqual: 14,
+  Greater: 15,
+  GreaterEqual: 16,
   // One in, one out.
-  Negate = 17,
-  Plus = 18,
-  Not = 19,
-  Truth = 20,
-  Length = 21,
-  Drop = 22,
+  Negate: 17,
+  Plus: 18,
+  Not: 19,
+  Truth: 20,
+  Length: 21,
+  Drop: 22,
   // Jumps. All of them go forward, so a program ends.
-  Jump = 23,
+  Jump: 23,
   /** Takes the condition. Goes to `else` when it is false, and to the end with an error. */
-  Branch = 24,
+  Branch: 24,
   /** These keep the value and jump when it settles the answer. Otherwise they drop it. */
-  And = 25,
-  Or = 26,
-  IfError = 27,
-  IfNa = 28,
-  Coalesce = 29,
-}
+  And: 25,
+  Or: 26,
+  IfError: 27,
+  IfNa: 28,
+  Coalesce: 29,
+} as const;
+type Op = (typeof Op)[keyof typeof Op];
 
 type Kind = 'end' | 'name' | 'number' | 'op' | 'text';
 /** Binding power and code of the operators between two values. */
@@ -450,7 +451,10 @@ const failed = (code: ErrorCode, problem: string): Program => ({
   problem,
 });
 /** Reads a formula. The last 256 stay in memory, so rows and views share one program. */
-function compileFormula(source: string, limits?: FormulaLimits): Program {
+export function compileFormula(
+  source: string,
+  limits?: FormulaLimits
+): Program {
   const all = { ...LIMITS, ...limits };
   if (source.length > all.maxLength) {
     return failed('#BUDGET!', 'The formula is too long');
@@ -475,6 +479,10 @@ function compileFormula(source: string, limits?: FormulaLimits): Program {
   return program;
 }
 
+/** Whether a strict run finds no order between two values. Two blanks are equal, and neither comes first. */
+const isApart = (op: Op, a: ScalarValue, b: ScalarValue): boolean =>
+  typeof a !== typeof b ||
+  ((a === null || b === null) && (a !== b || op > Op.Unequal));
 function binary(
   op: Op,
   a: ScalarValue,
@@ -482,6 +490,7 @@ function binary(
   budget: Budget
 ): ScalarValue {
   if (op >= Op.Equal) {
+    if (budget.isStrict && isApart(op, a, b)) return op === Op.Unequal;
     const side = compareValues(a, b);
     if (op === Op.Equal) return side === 0;
     if (op === Op.Unequal) return side !== 0;
@@ -521,15 +530,18 @@ function settles(op: Op, value: ScalarValue): boolean {
   if (op === Op.Coalesce) return value !== null && value !== '';
   return truthy(value) === (op === Op.Or);
 }
-/** One stack for every run. Nothing that a program calls starts another program. */
+/** A value, or what reads it once the program gets there. A branch that does not run reads nothing. */
+type Input = ScalarValue | (() => ScalarValue);
+/** One stack for every run. A run that an input starts writes above the values that wait for it, from `floor` on. */
 const STACK: ScalarValue[] = [];
+let floor = 0;
 function execute(
   { code, constants }: Code,
-  frame: readonly ScalarValue[],
+  frame: readonly Input[],
   budget: Budget
 ): ScalarValue {
   let at = 0;
-  let top = -1;
+  let top = floor - 1;
   while (budget.steps > 0) {
     budget.steps -= 1;
     const op = code[at] as Op;
@@ -539,10 +551,19 @@ function execute(
       case Op.Return: {
         return value;
       }
-      case Op.Const:
-      case Op.Load: {
+      case Op.Const: {
         top += 1;
-        STACK[top] = (op === Op.Const ? constants : frame)[next] ?? null;
+        STACK[top] = constants[next];
+        at += 2;
+        break;
+      }
+      case Op.Load: {
+        const input = frame[next] ?? null;
+        top += 1;
+        if (typeof input === 'function') {
+          floor = top;
+          STACK[top] = input();
+        } else STACK[top] = input;
         at += 2;
         break;
       }
@@ -601,21 +622,25 @@ function execute(
   }
   return BUDGET;
 }
-function attempt(
+/** Runs a program over the values of its `refs`, in their order. Runs that share a budget spend it together. */
+export function runFormula(
   program: Code,
-  frame: readonly ScalarValue[],
-  { maxSteps, maxText }: typeof LIMITS
+  frame: readonly Input[],
+  budget: Budget
 ): ScalarValue {
+  const before = floor;
   try {
-    return execute(program, frame, { steps: maxSteps, maxText });
+    return execute(program, frame, budget);
   } catch (error) {
     if (error instanceof BudgetError) return BUDGET;
     throw error;
+  } finally {
+    floor = before;
   }
 }
 
 /** Tarjan's strong components, without recursion. What a formula needs comes before it in `order`. */
-function arrange(edges: ReadonlyArray<readonly number[]>) {
+export function arrange(edges: ReadonlyArray<readonly number[]>) {
   const [order, open, path]: number[][] = [[], [], []] as const;
   const [seen, low, next]: number[][] = [[], [], []] as const;
   const [closed, cyclic] = [new Set<number>(), new Set<number>()];
@@ -666,7 +691,7 @@ export function compileFormulas(
   formulaOf: (ref: FormulaRef) => string | null = (ref) =>
     ref.kind === 'formula' ? ref.name : null
 ): FormulaSet {
-  const all = { ...LIMITS, ...limits };
+  const { maxSteps, maxText } = { ...LIMITS, ...limits };
   const names = [...formulas.keys()];
   const places = new Map(names.map((name, at) => [name, at]));
   const read = [...formulas.values()].map((text) =>
@@ -703,7 +728,7 @@ export function compileFormulas(
       for (const at of order) {
         frame[inputs.length + at] = cyclic.has(at)
           ? CYCLE
-          : attempt(linked[at], frame, all);
+          : runFormula(linked[at], frame, { steps: maxSteps, maxText });
       }
     },
   };

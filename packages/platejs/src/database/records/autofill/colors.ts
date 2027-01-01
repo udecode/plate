@@ -1,8 +1,10 @@
+import { compareCodeUnits } from '../records/aggregation';
 import {
-  compareCodeUnits,
-  formatCellDisplay,
+  cellOf,
+  compareCells,
+  foldCell,
   isBlockedFieldKey,
-  toNumericValue,
+  type DataSourceCells,
   type DataSourceCellValue,
 } from './cells';
 
@@ -48,7 +50,7 @@ export type ConditionalColorResult = Readonly<{
   rowColor: ConditionalColorToken | null;
 }>;
 
-const VALID_COLOR_TOKENS = new Set<ConditionalColorToken>([
+const COLORS: readonly ConditionalColorToken[] = [
   'amber',
   'blue',
   'gray',
@@ -56,135 +58,102 @@ const VALID_COLOR_TOKENS = new Set<ConditionalColorToken>([
   'pink',
   'purple',
   'red',
-]);
+];
+export const colorNamed = (
+  value: DataSourceCellValue | undefined
+): ConditionalColorToken =>
+  COLORS.find((color) => color === foldCell(value).trim()) ?? 'blue';
 
-export function normalizeColorToken(raw: unknown): ConditionalColorToken {
-  if (typeof raw === 'string') {
-    const lower = raw.trim().toLowerCase() as ConditionalColorToken;
-    if (VALID_COLOR_TOKENS.has(lower)) return lower;
-  }
-  return 'blue';
-}
+export const isEmptyCell = (value: DataSourceCellValue | undefined): boolean =>
+  (value ?? '') === '' || (Array.isArray(value) && value.length === 0);
 
 /** Runs matches condition from `cellValue`, `op`, `targetValue`, `targetValues` within the edge-safe engine. */
 export function matchesCondition(
   cellValue: DataSourceCellValue | undefined,
   op: ConditionalColorOperator,
   targetValue?: DataSourceCellValue,
-  targetValues?: readonly DataSourceCellValue[]
+  targetValues: readonly DataSourceCellValue[] = []
 ): boolean {
-  const isEmpty =
-    cellValue === null ||
-    cellValue === undefined ||
-    cellValue === '' ||
-    (Array.isArray(cellValue) && cellValue.length === 0);
-
+  const isEmpty = isEmptyCell(cellValue);
   if (op === 'is_empty') return isEmpty;
   if (op === 'is_not_empty') return !isEmpty;
   if (isEmpty) return false;
-
-  const display = formatCellDisplay(cellValue).toLowerCase();
-  const targetDisplay = formatCellDisplay(targetValue).toLowerCase();
-
-  if (op === 'eq') {
-    const numA = toNumericValue(cellValue);
-    const numB = toNumericValue(targetValue);
-    if (numA !== null && numB !== null) return numA === numB;
-    if (typeof cellValue === 'boolean' && typeof targetValue === 'boolean') {
-      return cellValue === targetValue;
+  const isSame = (target: DataSourceCellValue | undefined) =>
+    compareCells(cellValue, target) === 0;
+  const texts = Array.isArray(cellValue)
+    ? cellValue.map(foldCell)
+    : [foldCell(cellValue)];
+  const hasTarget = () =>
+    texts.some((text) => text.includes(foldCell(targetValue)));
+  switch (op) {
+    case 'eq': {
+      return isSame(targetValue);
     }
-    return display === targetDisplay;
-  }
-  if (op === 'neq') {
-    return !matchesCondition(cellValue, 'eq', targetValue, targetValues);
-  }
-  if (op === 'contains') {
-    if (Array.isArray(cellValue)) {
-      return cellValue.some((item) =>
-        item.toLowerCase().includes(targetDisplay)
-      );
+    case 'neq': {
+      return !isSame(targetValue);
     }
-    return display.includes(targetDisplay);
-  }
-  if (op === 'not_contains') {
-    return !matchesCondition(cellValue, 'contains', targetValue, targetValues);
-  }
-  if (op === 'in') {
-    const list = targetValues ?? [];
-    if (Array.isArray(cellValue)) {
-      return cellValue.some((item) =>
-        list.some(
-          (candidate) =>
-            item.toLowerCase() === formatCellDisplay(candidate).toLowerCase()
-        )
-      );
+    case 'contains': {
+      return hasTarget();
     }
-    return list.some((candidate) =>
-      matchesCondition(cellValue, 'eq', candidate)
-    );
+    case 'not_contains': {
+      return !hasTarget();
+    }
+    case 'in': {
+      return Array.isArray(cellValue)
+        ? targetValues.some((target) => texts.includes(foldCell(target)))
+        : targetValues.some(isSame);
+    }
+    case 'gt': {
+      return compareCells(cellValue, targetValue) > 0;
+    }
+    case 'gte': {
+      return compareCells(cellValue, targetValue) >= 0;
+    }
+    case 'lt': {
+      return compareCells(cellValue, targetValue) < 0;
+    }
+    case 'lte': {
+      return compareCells(cellValue, targetValue) <= 0;
+    }
+    default: {
+      return false;
+    }
   }
-
-  const numA = toNumericValue(cellValue);
-  const numB = toNumericValue(targetValue);
-  if (numA !== null && numB !== null) {
-    if (op === 'gt') return numA > numB;
-    if (op === 'gte') return numA >= numB;
-    if (op === 'lt') return numA < numB;
-    if (op === 'lte') return numA <= numB;
-  }
-  const cmp = compareCodeUnits(display, targetDisplay);
-  if (op === 'gt') return cmp > 0;
-  if (op === 'gte') return cmp >= 0;
-  if (op === 'lt') return cmp < 0;
-  if (op === 'lte') return cmp <= 0;
-  return false;
 }
 
 /** Evaluates conditional color from `cells`, `rules` deterministically in the edge-safe engine. */
 export function evaluateConditionalColor(
-  cells: Readonly<Record<string, DataSourceCellValue>>,
-  rules: readonly ConditionalColorRule[] | undefined
+  cells: DataSourceCells,
+  rules: readonly ConditionalColorRule[] = []
 ): ConditionalColorResult {
-  if (!rules || rules.length === 0) {
-    return { cellColors: {}, rowColor: null };
-  }
   let rowColor: ConditionalColorToken | null = null;
   const cellColors: Record<string, ConditionalColorToken> = {};
-
-  for (const rule of rules) {
-    if (isBlockedFieldKey(rule.field)) continue;
-    const cellVal = Object.hasOwn(cells, rule.field)
-      ? cells[rule.field]
-      : undefined;
-    if (!matchesCondition(cellVal, rule.op, rule.value, rule.values)) continue;
-
-    if (rule.target === 'row') {
-      if (rowColor === null) rowColor = rule.color;
-    } else {
-      const targetField = rule.targetField ?? rule.field;
-      if (
-        !isBlockedFieldKey(targetField) &&
-        !Object.hasOwn(cellColors, targetField)
-      ) {
-        cellColors[targetField] = rule.color;
-      }
+  for (const { color, field, op, target, targetField, ...rule } of rules) {
+    const value = cellOf(cells, field);
+    const isHit =
+      !isBlockedFieldKey(field) &&
+      matchesCondition(value, op, rule.value, rule.values);
+    if (!isHit) continue;
+    const painted = targetField ?? field;
+    if (target === 'row') rowColor ??= color;
+    else if (
+      !isBlockedFieldKey(painted) &&
+      !Object.hasOwn(cellColors, painted)
+    ) {
+      cellColors[painted] = color;
     }
   }
-
   return { cellColors, rowColor };
 }
 
 /** Extracts conditional color dependencies from `rules` for dependency or static analysis in the edge-safe engine. */
-export function extractConditionalColorDependencies(
-  rules: readonly ConditionalColorRule[] | undefined
-): readonly string[] {
-  if (!rules || rules.length === 0) return [];
-  const fields = new Set<string>();
-  for (const rule of rules) {
-    if (rule.field && !isBlockedFieldKey(rule.field)) fields.add(rule.field);
-    if (rule.targetField && !isBlockedFieldKey(rule.targetField)) {
-      fields.add(rule.targetField);
-    }
-  }
-  return [...fields].sort(compareCodeUnits);
-}
+export const extractConditionalColorDependencies = (
+  rules: readonly ConditionalColorRule[] = []
+): readonly string[] =>
+  [
+    ...new Set(
+      rules.flatMap(({ field, targetField = '' }) => [field, targetField])
+    ),
+  ]
+    .filter((field) => field && !isBlockedFieldKey(field))
+    .sort(compareCodeUnits);

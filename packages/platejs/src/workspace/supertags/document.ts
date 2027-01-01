@@ -5,13 +5,15 @@ import {
 } from './schema';
 import {
   type SupertagFieldDefinition,
+  type SupertagFieldType,
   type SupertagScalarValue,
   type SupertagSchemaRegistry,
+  isScalarList,
   normalizePropertyKey,
   normalizeSupertagId,
 } from './schema-types';
 
-/** Interface defining supertag document record in the workspace supertags schema, migration, and query engine. */
+/** A document as the supertag functions see it. */
 export interface SupertagDocumentRecord {
   readonly cloudSafePrivate?: boolean;
   readonly collection?: string;
@@ -22,7 +24,7 @@ export interface SupertagDocumentRecord {
   readonly title: string;
 }
 
-/** Interface defining supertag validation issue in the workspace supertags schema, migration, and query engine. */
+/** Something in a document that its schemas do not allow. */
 export interface SupertagValidationIssue {
   readonly code:
     | 'field-type-conflict'
@@ -37,13 +39,13 @@ export interface SupertagValidationIssue {
   readonly tag?: string;
 }
 
-/** Interface defining supertag validation result in the workspace supertags schema, migration, and query engine. */
+/** Every issue of a document. It is fine when there is none. */
 export interface SupertagValidationResult {
   readonly issues: readonly SupertagValidationIssue[];
   readonly ok: boolean;
 }
 
-/** Interface defining supertag property patch in the workspace supertags schema, migration, and query engine. */
+/** A change of one property, for the caller to store in the records of the document. */
 export interface SupertagPropertyPatch {
   readonly docId: string;
   readonly field: string;
@@ -52,7 +54,7 @@ export interface SupertagPropertyPatch {
   readonly storageTarget: 'record';
 }
 
-/** Interface defining plan supertag cell patch input in the workspace supertags schema, migration, and query engine. */
+/** What `planSupertagCellPatch` needs. Only an admin path should set `allowLockedOverride`. */
 export interface PlanSupertagCellPatchInput {
   readonly allowLockedOverride?: boolean;
   readonly doc: SupertagDocumentRecord;
@@ -61,7 +63,7 @@ export interface PlanSupertagCellPatchInput {
   readonly registry: SupertagSchemaRegistry;
 }
 
-/** Interface defining plan supertag cell patch result in the workspace supertags schema, migration, and query engine. */
+/** The patch and the document after it, or why the change is refused. */
 export interface PlanSupertagCellPatchResult {
   readonly errorCode?:
     | 'field-locked'
@@ -75,233 +77,154 @@ export interface PlanSupertagCellPatchResult {
   readonly patch?: SupertagPropertyPatch;
 }
 
-const ISO_DATE_RE =
+export const refuse = <Code extends string>(
+  errorCode: Code,
+  errorMessage: string
+) => ({ errorCode, errorMessage, ok: false as const });
+
+const DATE =
   /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
-
-const SAFE_URL_RE = /^https?:\/\/[^\s]+$/i;
-
-const isValueValidForField = (
-  value: SupertagScalarValue,
-  field: SupertagFieldDefinition
-): Readonly<{ code?: 'invalid-option' | 'invalid-type'; ok: boolean }> => {
-  if (value === null) return { ok: true };
-  switch (field.type) {
-    case 'boolean': {
-      return typeof value === 'boolean'
-        ? { ok: true }
-        : { code: 'invalid-type', ok: false };
-    }
-    case 'number': {
-      return typeof value === 'number' && Number.isFinite(value)
-        ? { ok: true }
-        : { code: 'invalid-type', ok: false };
-    }
-    case 'date': {
-      return typeof value === 'string' && ISO_DATE_RE.test(value)
-        ? { ok: true }
-        : { code: 'invalid-type', ok: false };
-    }
-    case 'url': {
-      return typeof value === 'string' && SAFE_URL_RE.test(value)
-        ? { ok: true }
-        : { code: 'invalid-type', ok: false };
-    }
-    case 'text':
-    case 'relation': {
-      return typeof value === 'string'
-        ? { ok: true }
-        : { code: 'invalid-type', ok: false };
-    }
-    case 'select': {
-      if (typeof value !== 'string') return { code: 'invalid-type', ok: false };
-      if (
-        field.options &&
-        field.options.length > 0 &&
-        !field.options.includes(value)
-      ) {
-        return { code: 'invalid-option', ok: false };
-      }
-      return { ok: true };
-    }
-    case 'multi-select': {
-      if (!Array.isArray(value)) return { code: 'invalid-type', ok: false };
-      for (const item of value) {
-        if (typeof item !== 'string') {
-          return { code: 'invalid-type', ok: false };
-        }
-        if (
-          field.options &&
-          field.options.length > 0 &&
-          !field.options.includes(item)
-        ) {
-          return { code: 'invalid-option', ok: false };
-        }
-      }
-      return { ok: true };
-    }
-    default: {
-      return { code: 'invalid-type', ok: false };
-    }
-  }
+const URL_TEXT = /^https?:\/\/[^\s]+$/i;
+const isText = (value: unknown) => typeof value === 'string';
+const FITS: Readonly<Record<SupertagFieldType, (value: unknown) => boolean>> = {
+  boolean: (value) => typeof value === 'boolean',
+  date: (value) => typeof value === 'string' && DATE.test(value),
+  'multi-select': (value) => Array.isArray(value) && value.every(isText),
+  number: Number.isFinite,
+  relation: isText,
+  select: isText,
+  text: isText,
+  url: (value) => typeof value === 'string' && URL_TEXT.test(value),
 };
+/** Why a field refuses a value. Every field can be empty. */
+const problemOf = (
+  value: SupertagScalarValue,
+  { options, type }: SupertagFieldDefinition
+): 'invalid-option' | 'invalid-type' | null => {
+  if (value === null) return null;
+  if (!Object.hasOwn(FITS, type) || !FITS[type](value)) return 'invalid-type';
+  const isChoice = type === 'select' || type === 'multi-select';
+  if (!isChoice || !options?.length) return null;
+  const chosen = isScalarList(value) ? value : [String(value)];
+  return chosen.every((option) => options.includes(option))
+    ? null
+    : 'invalid-option';
+};
+const isBlank = (value: SupertagScalarValue) =>
+  value === null || value === '' || (isScalarList(value) && value.length === 0);
 
-/** Evaluates evaluate document against schemas in the workspace supertags schema, migration, and query engine. */
+/** Checks the supertags and the properties of a document against the registry. */
 export const evaluateDocumentAgainstSchemas = (
   doc: SupertagDocumentRecord,
   registry: SupertagSchemaRegistry
 ): SupertagValidationResult => {
-  const resolution = resolveSupertagRegistry(registry);
+  const { quarantinedIds, resolved } = resolveSupertagRegistry(registry);
   const issues: SupertagValidationIssue[] = [];
-  const normalizedTags = new Set<string>();
-
-  for (const raw of doc.supertags) {
-    const id = normalizeSupertagId(raw);
-    if (!id) continue;
-    normalizedTags.add(id);
-    if (resolution.quarantinedIds.includes(id)) {
+  const tags = doc.supertags.map(normalizeSupertagId).filter(Boolean);
+  for (const tag of tags) {
+    if (quarantinedIds.includes(tag)) {
       issues.push({
         code: 'quarantined-schema',
-        message: `Supertag "#${id}" is quarantined due to a schema error.`,
-        tag: id,
+        message: `Supertag "#${tag}" is quarantined due to a schema error.`,
+        tag,
       });
-    } else if (!resolution.resolved[id]) {
+    } else if (!Object.hasOwn(resolved, tag)) {
       issues.push({
         code: 'unknown-schema',
-        message: `Unknown supertag "#${id}".`,
-        tag: id,
+        message: `Unknown supertag "#${tag}".`,
+        tag,
       });
     }
   }
-
-  if (doc.collection) {
-    for (const [id, def] of Object.entries(registry.schemas ?? {})) {
-      const normalizedId = normalizeSupertagId(def.id ?? id);
-      if (!normalizedId || !resolution.resolved[normalizedId]) continue;
-      if (def.requiredOnCollection === doc.collection) {
-        const descendants = expandSupertagDescendants(registry, normalizedId);
-        const hasRequired = descendants.some((tag) => normalizedTags.has(tag));
-        if (!hasRequired) {
-          issues.push({
-            code: 'missing-required-tag',
-            message: `Collection "${doc.collection}" requires supertag "#${normalizedId}".`,
-            tag: normalizedId,
-          });
-        }
-      }
-    }
-  }
-
-  const effective = resolveEffectiveDocSchema([...normalizedTags], registry);
-  for (const diag of effective.diagnostics) {
-    issues.push({
-      code: 'field-type-conflict',
-      ...(diag.fieldKey ? { field: diag.fieldKey } : {}),
-      message: diag.message,
-      tag: diag.schemaId,
-    });
-  }
-
-  for (const field of Object.values(effective.fields)) {
-    const hasOwn = Object.hasOwn(doc.properties, field.key);
-    const val = hasOwn
-      ? (doc.properties[field.key] ?? null)
-      : (field.defaultValue ?? null);
+  for (const [name, def] of Object.entries(registry.schemas ?? {})) {
+    const tag = normalizeSupertagId(def.id ?? name);
     if (
-      field.required &&
-      (val === null ||
-        val === undefined ||
-        val === '' ||
-        (Array.isArray(val) && val.length === 0))
+      doc.collection &&
+      def.requiredOnCollection === doc.collection &&
+      Object.hasOwn(resolved, tag) &&
+      !expandSupertagDescendants(registry, tag).some((id) => tags.includes(id))
     ) {
       issues.push({
-        code: 'missing-required-field',
-        field: field.key,
-        message: `Required field "${field.key}" (from #${field.definedOn}) is missing.`,
-        tag: field.definedOn,
+        code: 'missing-required-tag',
+        message: `Collection "${doc.collection}" requires supertag "#${tag}".`,
+        tag,
       });
-      continue;
-    }
-    if (val !== null && val !== undefined) {
-      const check = isValueValidForField(val, field);
-      if (!check.ok) {
-        issues.push({
-          code: check.code ?? 'invalid-type',
-          field: field.key,
-          message: `Field "${field.key}" failed ${check.code ?? 'validation'} for type "${field.type}".`,
-          tag: field.definedOn,
-        });
-      }
     }
   }
 
+  const effective = resolveEffectiveDocSchema(tags, registry);
+  for (const { fieldKey, message, schemaId } of effective.diagnostics) {
+    issues.push({
+      code: 'field-type-conflict',
+      field: fieldKey,
+      message,
+      tag: schemaId,
+    });
+  }
+  for (const field of Object.values(effective.fields)) {
+    const { definedOn, key, type } = field;
+    const value =
+      (Object.hasOwn(doc.properties, key)
+        ? doc.properties[key]
+        : field.defaultValue) ?? null;
+    const code =
+      field.required && isBlank(value)
+        ? 'missing-required-field'
+        : problemOf(value, field);
+    if (!code) continue;
+    issues.push({
+      code,
+      field: key,
+      message:
+        code === 'missing-required-field'
+          ? `Required field "${key}" (from #${definedOn}) is missing.`
+          : `Field "${key}" failed ${code} for type "${type}".`,
+      tag: definedOn,
+    });
+  }
   return { issues, ok: issues.length === 0 };
 };
 
-/** Evaluates plan supertag cell patch in the workspace supertags schema, migration, and query engine. */
-export const planSupertagCellPatch = (
-  input: PlanSupertagCellPatchInput
-): PlanSupertagCellPatchResult => {
-  const key = normalizePropertyKey(input.field);
+/** Plans the change of one property. A locked document, schema or field refuses it. */
+export const planSupertagCellPatch = ({
+  allowLockedOverride,
+  doc,
+  field,
+  nextValue,
+  registry,
+}: PlanSupertagCellPatchInput): PlanSupertagCellPatchResult => {
+  const key = normalizePropertyKey(field);
   if (!key) {
-    return {
-      errorCode: 'forbidden-key',
-      errorMessage: `Invalid or forbidden property key "${input.field}".`,
-      ok: false,
-    };
+    return refuse(
+      'forbidden-key',
+      `Invalid or forbidden property key "${field}".`
+    );
   }
-  const effective = resolveEffectiveDocSchema(
-    input.doc.supertags,
-    input.registry
-  );
-  if (!effective.ok) {
-    return {
-      errorCode: 'schema-error',
-      errorMessage:
-        effective.diagnostics[0]?.message ?? 'Effective schema conflict.',
-      ok: false,
-    };
+  const schema = resolveEffectiveDocSchema(doc.supertags, registry);
+  if (!schema.ok) return refuse('schema-error', schema.diagnostics[0].message);
+  const def = Object.hasOwn(schema.fields, key) ? schema.fields[key] : null;
+  if (!allowLockedOverride && (doc.locked || schema.locked || def?.locked)) {
+    return refuse(
+      'field-locked',
+      `Property "${key}" is locked by supertag schema.`
+    );
   }
-  const fieldDef = effective.fields[key];
-  if (
-    !input.allowLockedOverride &&
-    (input.doc.locked || effective.locked || fieldDef?.locked)
-  ) {
-    return {
-      errorCode: 'field-locked',
-      errorMessage: `Property "${key}" is locked by supertag schema.`,
-      ok: false,
-    };
+  const { properties } = doc;
+  const problem = def && problemOf(nextValue, def);
+  if (problem) {
+    return refuse(problem, `Value for "${key}" failed ${problem} validation.`);
   }
-  if (fieldDef && input.nextValue !== null) {
-    const check = isValueValidForField(input.nextValue, fieldDef);
-    if (!check.ok) {
-      return {
-        errorCode: check.code ?? 'invalid-type',
-        errorMessage: `Value for "${key}" failed ${check.code ?? 'type'} validation.`,
-        ok: false,
-      };
-    }
-  }
-  const previousValue = Object.hasOwn(input.doc.properties, key)
-    ? (input.doc.properties[key] ?? null)
-    : (fieldDef?.defaultValue ?? null);
-
-  const nextDoc: SupertagDocumentRecord = {
-    ...input.doc,
-    properties: {
-      ...input.doc.properties,
-      [key]: input.nextValue,
-    },
-  };
-
   return {
-    nextDoc,
+    nextDoc: { ...doc, properties: { ...properties, [key]: nextValue } },
     ok: true,
     patch: {
-      docId: input.doc.docId,
+      docId: doc.docId,
       field: key,
-      nextValue: input.nextValue,
-      previousValue,
+      nextValue,
+      previousValue:
+        (Object.hasOwn(properties, key)
+          ? properties[key]
+          : def?.defaultValue) ?? null,
       storageTarget: 'record',
     },
   };

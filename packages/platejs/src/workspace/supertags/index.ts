@@ -51,14 +51,4 @@ export {
   normalizePropertyKey,
   normalizeSupertagId,
 } from './schema-types';
-export {
-  type SupertagBaseViewGroup,
-  type SupertagBaseViewResult,
-  type SupertagGeneratedColumnSpec,
-  type SupertagShapeFilter,
-  type SupertagShapePrimitive,
-  compareSupertagSortValues,
-  compileSupertagBaseToShapeFilter,
-  deriveSupertagGeneratedColumns,
-  evaluateSupertagBaseView,
-} from './views';
+export * from './views';

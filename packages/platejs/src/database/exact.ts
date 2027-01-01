@@ -1,5 +1,5 @@
 import { type ExactNumber, makeWire } from '../internal/exact-number';
-import type { DecimalValue } from './contract';
+import type { DecimalValue } from './data';
 import { compare, format, fromNumber, toNumber } from './decimal';
 
 export {

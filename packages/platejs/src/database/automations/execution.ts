@@ -1,581 +1,230 @@
-import { applyActionSteps, makeDeterministicId } from './actions';
-import {
-  evaluateRowCondition,
-  isBlockedAutomationKey,
-  isRowButtonDisabled,
-  normalizeRowScalarEquality,
-} from './conditions';
+import { type Refusal, refuseButton } from './approval';
+import { evaluateRowCondition } from './conditions';
 import { enumerateDueCronSlots } from './cron';
 import {
-  DEFAULT_MAX_CASCADE_HOPS,
-  HARD_MAX_CASCADE_HOPS,
-  MAX_RULES_PER_TABLE,
   type CronEvaluationResult,
   type EvaluateCronRulesInput,
   type EvaluateRowTriggersInput,
   type ExecuteRowButtonInput,
+  MAX_RULES_PER_TABLE,
   type PlannedWebhookDispatch,
-  type RowAutomationErrorCode,
   type RowAutomationExecutionResult,
   type RowAutomationRow,
   type RowAutomationRule,
   type RowAutomationRunRecord,
   type RowUpdateRequest,
 } from './model';
+import {
+  contextOf,
+  type EffectPlan,
+  linkOf,
+  planActions,
+  type PlanContext,
+  planRefusal,
+  planRule,
+} from './plan';
+import { mintId } from './requests';
 
-function clampMaxHops(requested?: number): number {
-  if (typeof requested !== 'number' || !Number.isFinite(requested)) {
-    return DEFAULT_MAX_CASCADE_HOPS;
+/** The result of one call while it is being made. Only `commit` writes to it. */
+type Outcome = {
+  -readonly [
+    Key in keyof RowAutomationExecutionResult
+  ]: RowAutomationExecutionResult[Key];
+} & {
+  createdUpdateRequests: RowUpdateRequest[];
+  pendingWebhooks: PlannedWebhookDispatch[];
+  runs: RowAutomationRunRecord[];
+};
+const open = (row: RowAutomationRow): Outcome => ({
+  createdUpdateRequests: [],
+  ok: true,
+  pendingWebhooks: [],
+  row,
+  runs: [],
+});
+
+/** Carries out a plan. */
+export function commit(
+  effects: readonly EffectPlan[],
+  { row }: Pick<PlanContext, 'row'>,
+  out: Outcome = open(row)
+): Outcome {
+  for (const effect of effects) {
+    if (effect.kind === 'log') out.runs.push(effect.run);
+    else if (effect.kind === 'write') out.row = effect.row;
+    else if (effect.kind === 'webhook') {
+      out.pendingWebhooks.push(effect.dispatch);
+    } else if (effect.kind === 'request') {
+      out.createdUpdateRequests.push(effect.request);
+    } else if (effect.kind === 'refuse') {
+      out.ok = effect.refusal.code === 'idempotency-replayed';
+      Object.assign(out, effect.refusal);
+    }
   }
-  return Math.max(1, Math.min(HARD_MAX_CASCADE_HOPS, Math.floor(requested)));
+  return out;
 }
+/** Ends a call before it does anything. `tag` tells its audit entry from others with the same key. */
+export const refuse = (
+  context: PlanContext,
+  refusal: Refusal,
+  tag: string = refusal.code,
+  status: RowAutomationRunRecord['status'] = 'blocked'
+): Outcome => {
+  const runId = mintId('run', [context.envelope.idempotencyKey, tag]);
+  return commit(planRefusal(context, refusal, { runId, status }), context);
+};
 
-function matchesRowTrigger(
-  rule: RowAutomationRule,
-  beforeRow: RowAutomationRow,
-  afterRow: RowAutomationRow
-): boolean {
-  if (!rule.enabled) return false;
-  if (rule.trigger.kind === 'statusChange') {
-    const { field } = rule.trigger;
-    if (isBlockedAutomationKey(field)) return false;
-    const prev = beforeRow.values[field] ?? null;
-    const next = afterRow.values[field] ?? null;
-    if (normalizeRowScalarEquality(prev, next)) return false;
-    if (
-      rule.trigger.from &&
-      rule.trigger.from.length > 0 &&
-      !rule.trigger.from.some((f) => normalizeRowScalarEquality(prev, f))
-    ) {
-      return false;
-    }
-    if (!rule.trigger.to.some((t) => normalizeRowScalarEquality(next, t))) {
-      return false;
-    }
-  } else if (rule.trigger.kind === 'fieldChange') {
-    const anyChanged = rule.trigger.fields.some((field) => {
-      if (isBlockedAutomationKey(field)) return false;
-      return !normalizeRowScalarEquality(
-        beforeRow.values[field] ?? null,
-        afterRow.values[field] ?? null
+/** Runs the rules that a change sets off, round after round, until a round changes nothing or the chain is too long. */
+function cascade(
+  out: Outcome,
+  context: PlanContext,
+  rules: readonly RowAutomationRule[]
+): Outcome {
+  const active = rules.slice(0, MAX_RULES_PER_TABLE);
+  let { envelope } = context;
+  let delta = { after: out.row, before: context.row };
+  for (;;) {
+    for (const rule of active) {
+      const now = { ...context, envelope, row: out.row };
+      const effects = planRule(rule, delta, now);
+      commit(effects, now, out);
+      const links = effects.flatMap((effect) =>
+        effect.kind === 'enter' ? [effect.link] : []
       );
-    });
-    if (!anyChanged) return false;
-  } else {
-    return false;
+      const originRuleChain = [...envelope.originRuleChain, ...links];
+      envelope = { ...envelope, originRuleChain };
+      // One audit entry is enough to say that the whole round stopped.
+      if (effects.length > 0 && envelope.hopCount >= envelope.maxHops) {
+        return out;
+      }
+    }
+    if (out.row === delta.after) return out;
+    delta = { after: out.row, before: delta.after };
+    envelope = { ...envelope, hopCount: envelope.hopCount + 1 };
   }
-
-  if (rule.when && !evaluateRowCondition(afterRow, rule.when)) {
-    return false;
-  }
-  return true;
+}
+/** Runs the rules on what a button, a schedule or an answer changed. They are one hop further than it. */
+export function followUp(
+  out: Outcome,
+  context: PlanContext,
+  rules: readonly RowAutomationRule[] = []
+): Outcome {
+  const { envelope } = context;
+  const isChanged = out.runs.at(-1)?.changedFields.length;
+  return out.ok && isChanged
+    ? cascade(
+        out,
+        {
+          ...context,
+          envelope: { ...envelope, hopCount: envelope.hopCount + 1 },
+        },
+        rules
+      )
+    : out;
 }
 
-/** Evaluates row triggers from `input` deterministically in the row automations, cron, and update-request engine. */
+/** Runs the rules that answer to a change of one row, and the rules that answer to those. */
 export function evaluateRowTriggers(
   input: EvaluateRowTriggersInput
 ): RowAutomationExecutionResult {
-  const maxHops = clampMaxHops(input.maxHops);
-  const startHop = Math.max(0, Math.floor(input.hopDepth ?? 0));
-  const correlationId =
-    input.correlationId?.trim() ||
-    makeDeterministicId('corr', [
-      input.tableId,
-      input.afterRow.id,
-      input.afterRow.revision,
-      input.nowMs,
-    ]);
-  const timestamp = new Date(input.nowMs).toISOString();
-  const visited = new Set<string>(input.visitedRuleRows);
-  const runs: RowAutomationRunRecord[] = [];
-  const createdUpdateRequests: RowUpdateRequest[] = [];
-  const pendingWebhooks: PlannedWebhookDispatch[] = [];
-  const activeRules = input.rules.slice(0, MAX_RULES_PER_TABLE);
-
-  let currentRow = input.afterRow;
-  let prevRow = input.beforeRow;
-  let hop = startHop;
-  let loopCappedCode: RowAutomationErrorCode | undefined;
-  let loopCappedReason: string | undefined;
-
-  while (true) {
-    const matched = activeRules.filter((rule) =>
-      matchesRowTrigger(rule, prevRow, currentRow)
-    );
-    if (matched.length === 0) break;
-
-    if (hop >= maxHops) {
-      loopCappedCode = 'loop-depth-exceeded';
-      loopCappedReason = `Cascade hop depth ${hop} reached limit ${maxHops}.`;
-      runs.push({
-        actorId: input.actor.actorId,
-        actorIsAgent: input.actor.isAgent,
-        changedFields: [],
-        correlationId,
-        hopDepth: hop,
-        idempotencyKey: makeDeterministicId('cap', [correlationId, hop]),
-        reason: loopCappedReason,
-        rowId: currentRow.id,
-        ruleId: matched[0]?.id,
-        runId: makeDeterministicId('run', [correlationId, hop, 'cap']),
-        status: 'loop-capped',
-        tableId: input.tableId,
-        timestamp,
-        triggerKind:
-          matched[0]?.trigger.kind === 'fieldChange'
-            ? 'fieldChange'
-            : 'statusChange',
-        webhookCount: 0,
-      });
-      break;
-    }
-
-    const roundStartRow = currentRow;
-    let anyRuleMutated = false;
-
-    for (const rule of matched) {
-      const ruleMaxDepth = clampMaxHops(
-        rule.maxDepth !== undefined ? Math.min(rule.maxDepth, maxHops) : maxHops
-      );
-      if (hop >= ruleMaxDepth) {
-        loopCappedCode = 'loop-depth-exceeded';
-        loopCappedReason = `Rule "${rule.id}" exceeded maxDepth ${ruleMaxDepth}.`;
-        runs.push({
-          actorId: input.actor.actorId,
-          actorIsAgent: input.actor.isAgent,
-          changedFields: [],
-          correlationId,
-          hopDepth: hop,
-          idempotencyKey: makeDeterministicId('cap', [
-            correlationId,
-            rule.id,
-            hop,
-          ]),
-          reason: loopCappedReason,
-          rowId: currentRow.id,
-          ruleId: rule.id,
-          runId: makeDeterministicId('run', [
-            correlationId,
-            rule.id,
-            hop,
-            'cap',
-          ]),
-          status: 'loop-capped',
-          tableId: input.tableId,
-          timestamp,
-          triggerKind:
-            rule.trigger.kind === 'fieldChange'
-              ? 'fieldChange'
-              : 'statusChange',
-          webhookCount: 0,
-        });
-        continue;
-      }
-
-      const cycleKey = JSON.stringify([rule.id, currentRow.id]);
-      if (visited.has(cycleKey)) {
-        loopCappedCode = 'rule-cycle-detected';
-        loopCappedReason = `Cycle blocked for rule "${rule.id}" on row "${currentRow.id}".`;
-        runs.push({
-          actorId: input.actor.actorId,
-          actorIsAgent: input.actor.isAgent,
-          changedFields: [],
-          correlationId,
-          hopDepth: hop,
-          idempotencyKey: makeDeterministicId('cyc', [correlationId, rule.id]),
-          reason: loopCappedReason,
-          rowId: currentRow.id,
-          ruleId: rule.id,
-          runId: makeDeterministicId('run', [
-            correlationId,
-            rule.id,
-            hop,
-            'cyc',
-          ]),
-          status: 'loop-capped',
-          tableId: input.tableId,
-          timestamp,
-          triggerKind:
-            rule.trigger.kind === 'fieldChange'
-              ? 'fieldChange'
-              : 'statusChange',
-          webhookCount: 0,
-        });
-        continue;
-      }
-
-      const ruleIdempotencyKey = makeDeterministicId('idem', [
-        correlationId,
-        rule.id,
-        currentRow.id,
-        currentRow.revision,
-      ]);
-      if (input.completedIdempotencyKeys?.has(ruleIdempotencyKey)) {
-        runs.push({
-          actorId: input.actor.actorId,
-          actorIsAgent: input.actor.isAgent,
-          changedFields: [],
-          correlationId,
-          hopDepth: hop,
-          idempotencyKey: ruleIdempotencyKey,
-          reason: 'Replayed idempotent trigger.',
-          rowId: currentRow.id,
-          ruleId: rule.id,
-          runId: makeDeterministicId('run', [ruleIdempotencyKey, 'replay']),
-          status: 'replayed',
-          tableId: input.tableId,
-          timestamp,
-          triggerKind:
-            rule.trigger.kind === 'fieldChange'
-              ? 'fieldChange'
-              : 'statusChange',
-          webhookCount: 0,
-        });
-        continue;
-      }
-
-      visited.add(cycleKey);
-      const stepRes = applyActionSteps({
-        actions: rule.actions,
-        actor: {
-          actorId: input.actor.actorId,
-          isAgent: input.actor.isAgent,
-          isSystem: true,
-          roles: input.actor.roles,
-        },
-        correlationId,
-        hopDepth: hop,
-        idempotencyKey: ruleIdempotencyKey,
-        maxHops,
-        nowMs: input.nowMs,
-        row: currentRow,
-        ruleId: rule.id,
-        tableId: input.tableId,
-        triggerKind:
-          rule.trigger.kind === 'fieldChange' ? 'fieldChange' : 'statusChange',
-        visitedRuleRows: [...visited],
-      });
-      runs.push(stepRes.run);
-      if (stepRes.ok) {
-        if (stepRes.row.revision !== currentRow.revision) {
-          anyRuleMutated = true;
-        }
-        currentRow = stepRes.row;
-        createdUpdateRequests.push(...stepRes.createdUpdateRequests);
-        pendingWebhooks.push(...stepRes.pendingWebhooks);
-      }
-    }
-
-    if (!anyRuleMutated) break;
-    prevRow = roundStartRow;
-    hop += 1;
-  }
-
-  return {
-    code: loopCappedCode,
-    createdUpdateRequests,
-    ok: loopCappedCode === undefined,
-    pendingWebhooks,
-    reason: loopCappedReason,
-    row: currentRow,
-    runs,
-  };
+  const { afterRow, beforeRow, nowMs, rules, tableId } = input;
+  const context = contextOf({ ...input, row: beforeRow }, '', {
+    correlation: [tableId, afterRow.id, afterRow.revision, nowMs],
+    source: { triggerKind: 'fieldChange' },
+  });
+  return cascade(open(afterRow), context, rules);
 }
 
-/** Runs execute row button from `input` within the row automations, cron, and update-request engine. */
+/** Presses a button on a row for an actor, then runs the rules that its change sets off. */
 export function executeRowButton(
   input: ExecuteRowButtonInput
 ): RowAutomationExecutionResult {
-  const maxHops = clampMaxHops(input.maxHops);
-  const hopDepth = Math.max(0, Math.floor(input.hopDepth ?? 0));
-  const correlationId =
-    input.correlationId?.trim() ||
-    makeDeterministicId('corr', [
-      input.tableId,
-      input.row.id,
-      input.button.id,
-      input.nowMs,
-    ]);
-  const idempotencyKey =
+  const { actor, allowAgentApproval, button, nowMs, row, tableId } = input;
+  const place = [tableId, row.id];
+  const key =
     input.idempotencyKey?.trim() ||
-    makeDeterministicId('btn', [
-      input.tableId,
-      input.row.id,
-      input.row.revision,
-      input.button.id,
-      input.actor.actorId,
-      input.nowMs,
-    ]);
-  const timestamp = new Date(input.nowMs).toISOString();
-
-  function skipButton(
-    code: RowAutomationErrorCode,
-    reason: string | undefined
-  ): RowAutomationExecutionResult {
-    const replay = code === 'idempotency-replayed';
-    return {
-      code,
-      createdUpdateRequests: [],
-      ok: replay,
-      pendingWebhooks: [],
-      reason,
-      row: input.row,
-      runs: [
-        {
-          actorId: input.actor.actorId,
-          actorIsAgent: input.actor.isAgent,
-          buttonId: input.button.id,
-          changedFields: [],
-          correlationId,
-          hopDepth,
-          idempotencyKey,
-          reason,
-          rowId: input.row.id,
-          runId: makeDeterministicId('run', [
-            idempotencyKey,
-            replay ? 'replay' : 'blocked',
-          ]),
-          status: replay ? 'replayed' : 'blocked',
-          tableId: input.tableId,
-          timestamp,
-          triggerKind: 'button',
-          webhookCount: 0,
-        },
-      ],
-    };
-  }
-
-  if (input.completedIdempotencyKeys?.has(idempotencyKey)) {
-    return skipButton(
-      'idempotency-replayed',
-      'Idempotency key already executed.'
-    );
-  }
-
-  const disabled = isRowButtonDisabled(input.row, input.button, {
-    actorId: input.actor.actorId,
-    allowAgentApproval: input.allowAgentApproval,
-    isAgent: input.actor.isAgent,
-    isSystem: input.actor.isSystem,
-    roles: input.actor.roles,
+    mintId('btn', [...place, row.revision, button.id, actor.actorId, nowMs]);
+  const context = contextOf(input, key, {
+    correlation: [...place, button.id, nowMs],
+    source: { buttonId: button.id, triggerKind: 'button' },
   });
-  if (disabled.disabled) {
-    const needsApproval =
-      input.button.requiresApproval ||
-      input.button.requiresDistinctApprover ||
-      input.button.actions.some((a) => a.kind === 'approveAndLock');
-    const code: RowAutomationErrorCode = input.row.locked
-      ? 'row-approved-locked'
-      : needsApproval && !input.actor.actorId.trim()
-        ? 'actor-required'
-        : needsApproval && input.actor.isSystem
-          ? 'system-actor-forbidden'
-          : needsApproval && input.actor.isAgent && !input.allowAgentApproval
-            ? 'agent-approver-forbidden'
-            : disabled.reason?.includes('self-approve')
-              ? 'self-approval-forbidden'
-              : disabled.reason?.startsWith('Requires role')
-                ? 'role-not-authorized'
-                : 'button-disabled';
-
-    return skipButton(code, disabled.reason);
+  if (input.completedIdempotencyKeys?.has(key)) {
+    const reason = 'Idempotency key already executed.';
+    const replay = { code: 'idempotency-replayed', reason } as const;
+    return refuse(context, replay, 'replay', 'replayed');
   }
-
-  const primary = applyActionSteps({
-    actions: input.button.actions,
-    actor: input.actor,
-    allowAgentApproval: input.allowAgentApproval,
-    buttonId: input.button.id,
-    correlationId,
-    hopDepth,
-    idempotencyKey,
-    maxHops,
-    nowMs: input.nowMs,
-    row: input.row,
-    tableId: input.tableId,
-    triggerKind: 'button',
-    visitedRuleRows: input.visitedRuleRows ?? [],
-  });
-
-  if (!primary.ok) {
-    return {
-      code: primary.code,
-      createdUpdateRequests: [],
-      ok: false,
-      pendingWebhooks: [],
-      reason: primary.reason,
-      row: input.row,
-      runs: [primary.run],
-    };
-  }
-
-  const allRuns: RowAutomationRunRecord[] = [primary.run];
-  const allRequests: RowUpdateRequest[] = [...primary.createdUpdateRequests];
-  const allWebhooks: PlannedWebhookDispatch[] = [...primary.pendingWebhooks];
-  let finalRow = primary.row;
-  let finalCode: RowAutomationErrorCode | undefined;
-  let finalReason: string | undefined;
-
-  if (
-    input.rules &&
-    input.rules.length > 0 &&
-    primary.changedFields.length > 0
-  ) {
-    const cascade = evaluateRowTriggers({
-      actor: input.actor,
-      afterRow: primary.row,
-      beforeRow: input.row,
-      completedIdempotencyKeys: input.completedIdempotencyKeys,
-      correlationId,
-      hopDepth: hopDepth + 1,
-      maxHops,
-      nowMs: input.nowMs,
-      rules: input.rules,
-      tableId: input.tableId,
-      visitedRuleRows: input.visitedRuleRows,
-    });
-    finalRow = cascade.row;
-    allRuns.push(...cascade.runs);
-    allRequests.push(...cascade.createdUpdateRequests);
-    allWebhooks.push(...cascade.pendingWebhooks);
-    if (!cascade.ok) {
-      finalCode = cascade.code;
-      finalReason = cascade.reason;
-    }
-  }
-
-  return {
-    code: finalCode,
-    createdUpdateRequests: allRequests,
-    ok: finalCode === undefined,
-    pendingWebhooks: allWebhooks,
-    reason: finalReason,
-    row: finalRow,
-    runs: allRuns,
-  };
+  const refusal = refuseButton(row, button, { ...actor, allowAgentApproval });
+  if (refusal) return refuse(context, refusal, 'blocked');
+  const out = commit(planActions(button.actions, context), context);
+  return followUp(out, context, input.rules);
 }
 
-/** Evaluates cron rules from `input` deterministically in the row automations, cron, and update-request engine. */
+const clamp = (value: number, most: number) =>
+  Math.max(1, Math.min(most, Math.floor(value)));
+
+/** Runs every schedule that came due since the last tick, once for each row and minute. */
 export function evaluateCronRules(
   input: EvaluateCronRulesInput
 ): CronEvaluationResult {
-  const maxHops = clampMaxHops(input.maxHops);
-  const maxRowsPerTick = Math.max(
-    1,
-    Math.min(500, Math.floor(input.maxRowsPerTick ?? 100))
-  );
-  const maxSlotsPerRule = Math.max(
-    1,
-    Math.min(60, Math.floor(input.maxSlotsPerRule ?? 12))
-  );
+  const { maxHops, nowMs, tableId } = input;
+  const maxRows = clamp(input.maxRowsPerTick ?? 100, 500);
+  const maxSlots = clamp(input.maxSlotsPerRule ?? 12, 60);
+  const completed = new Set(input.completedSlotRowKeys);
+  const rows = new Map(input.rows.map((row) => [row.id, row]));
   const dueSlotsByRule: Record<string, readonly string[]> = {};
-  const runs: RowAutomationRunRecord[] = [];
   const createdUpdateRequests: RowUpdateRequest[] = [];
   const pendingWebhooks: PlannedWebhookDispatch[] = [];
-  const rowMap = new Map<string, RowAutomationRow>(
-    input.rows.map((r) => [r.id, r])
-  );
-  const localCompleted = new Set<string>(input.completedSlotRowKeys);
+  const runs: RowAutomationRunRecord[] = [];
   let executedCount = 0;
   let skippedIdempotentCount = 0;
 
-  const scheduleRules = input.rules
-    .slice(0, MAX_RULES_PER_TABLE)
-    .filter((rule) => rule.enabled && rule.trigger.kind === 'schedule');
-
-  for (const rule of scheduleRules) {
-    if (rule.trigger.kind !== 'schedule') continue;
-    const dueSlots = enumerateDueCronSlots(
-      rule.trigger.cron,
+  for (const rule of input.rules.slice(0, MAX_RULES_PER_TABLE)) {
+    const { id: ruleId, trigger, when } = rule;
+    if (!rule.enabled || trigger.kind !== 'schedule') continue;
+    const slots = enumerateDueCronSlots(
+      trigger.cron,
       input.afterMs,
-      input.nowMs,
-      maxSlotsPerRule
+      nowMs,
+      maxSlots
     );
-    dueSlotsByRule[rule.id] = dueSlots;
-    if (dueSlots.length === 0) continue;
-
-    let processedForRule = 0;
-    for (const slot of dueSlots) {
-      for (const row of rowMap.values()) {
-        if (processedForRule >= maxRowsPerTick) break;
-        if (
-          rule.trigger.filter &&
-          !evaluateRowCondition(row, rule.trigger.filter)
-        ) {
-          continue;
-        }
-        if (rule.when && !evaluateRowCondition(row, rule.when)) {
-          continue;
-        }
-
-        const slotKey = JSON.stringify([
-          'cron',
-          input.tableId,
-          rule.id,
-          slot,
-          row.id,
-        ]);
-        if (localCompleted.has(slotKey)) {
+    dueSlotsByRule[ruleId] = slots;
+    const tests = [trigger.filter, when].filter((test) => test !== undefined);
+    let left = maxRows;
+    for (const slot of slots) {
+      for (const row of rows.values()) {
+        if (left === 0) break;
+        if (!tests.every((test) => evaluateRowCondition(row, test))) continue;
+        const key = JSON.stringify(['cron', tableId, ruleId, slot, row.id]);
+        if (completed.has(key)) {
           skippedIdempotentCount += 1;
           continue;
         }
-
-        const correlationId = makeDeterministicId('corr', [slotKey]);
-        const res = applyActionSteps({
-          actions: rule.actions,
-          actor: { actorId: 'system-cron', isSystem: true },
-          correlationId,
-          hopDepth: 0,
-          idempotencyKey: slotKey,
-          maxHops,
-          nowMs: input.nowMs,
-          row,
-          ruleId: rule.id,
-          tableId: input.tableId,
-          triggerKind: 'schedule',
-          visitedRuleRows: [JSON.stringify([rule.id, row.id])],
-        });
-        runs.push(res.run);
-        localCompleted.add(slotKey);
-        processedForRule += 1;
-
-        if (res.ok) {
+        completed.add(key);
+        left -= 1;
+        const actor = { actorId: 'system-cron', isSystem: true };
+        const visitedRuleRows = [linkOf(ruleId, row.id)];
+        const context = contextOf(
+          { actor, maxHops, nowMs, row, tableId, visitedRuleRows },
+          key,
+          { correlation: [key], source: { ruleId, triggerKind: 'schedule' } }
+        );
+        const out = commit(planActions(rule.actions, context), context);
+        if (out.ok) {
           executedCount += 1;
-          let updatedRow = res.row;
-          createdUpdateRequests.push(...res.createdUpdateRequests);
-          pendingWebhooks.push(...res.pendingWebhooks);
-
-          if (res.changedFields.length > 0) {
-            const cascade = evaluateRowTriggers({
-              actor: { actorId: 'system-cron', isSystem: true },
-              afterRow: updatedRow,
-              beforeRow: row,
-              correlationId,
-              hopDepth: 1,
-              maxHops,
-              nowMs: input.nowMs,
-              rules: input.rules,
-              tableId: input.tableId,
-              visitedRuleRows: [JSON.stringify([rule.id, row.id])],
-            });
-            updatedRow = cascade.row;
-            runs.push(...cascade.runs);
-            createdUpdateRequests.push(...cascade.createdUpdateRequests);
-            pendingWebhooks.push(...cascade.pendingWebhooks);
-          }
-
-          rowMap.set(row.id, updatedRow);
+          rows.set(row.id, followUp(out, context, input.rules).row);
         }
+        createdUpdateRequests.push(...out.createdUpdateRequests);
+        pendingWebhooks.push(...out.pendingWebhooks);
+        runs.push(...out.runs);
       }
     }
   }
-
   return {
     createdUpdateRequests,
     dueSlotsByRule,
     executedCount,
     pendingWebhooks,
-    rows: input.rows.map((r) => rowMap.get(r.id) ?? r),
+    rows: input.rows.map((row) => rows.get(row.id) ?? row),
     runs,
     skippedIdempotentCount,
   };

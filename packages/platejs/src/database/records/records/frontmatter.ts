@@ -1,3 +1,11 @@
+import {
+  HASH,
+  hideHashes,
+  MAX_YAML_BYTES,
+  parseFrontmatter,
+  showHashes,
+  type Frontmatter,
+} from '../../../internal/frontmatter-cst';
 import type {
   FrontmatterBlockInput,
   FrontmatterRecordInput,
@@ -5,560 +13,269 @@ import type {
   WorkspaceRecordResult,
 } from './bases-types';
 import {
-  STRICT_DECIMAL_RE,
   formatScaledDecimal,
   isBlockedPropertyKey,
-  isDecimalValue,
   parseDecimalToScaled,
-  type WorkspaceFileMeta,
+  type DecimalValue,
 } from './scalars';
 
-const MAX_YAML_BYTES = 65_536;
-
 export const MAX_YAML_DEPTH = 16;
+/** Each repair reads the text again. */
+const MAX_REPAIRS = 100;
 
-type YamlNode = Record<string, unknown> | boolean | null | string | unknown[];
+interface Line {
+  readonly source: string;
+  text: string;
+  repairs: number;
+}
+type Node = NonNullable<Frontmatter['root']>;
+/** A number of the file. A map with the same two keys is an object of no class, so nothing counts it. */
+export class YamlDecimal implements DecimalValue {
+  readonly kind = 'decimal';
+  readonly value: string;
+  constructor(value: string) {
+    this.value = value;
+  }
+}
 
-function stripYamlInlineComment(line: string): string {
-  let inSingle = false;
-  let inDouble = false;
-  for (let i = 0; i < line.length; i += 1) {
-    const ch = line[i];
-    if (ch === '\\' && inDouble) {
-      i += 1;
-      continue;
-    }
-    if (ch === "'" && !inDouble) {
-      inSingle = !inSingle;
-      continue;
-    }
-    if (ch === '"' && !inSingle) {
-      inDouble = !inDouble;
-      continue;
-    }
-    if (
-      ch === '#' &&
-      !inSingle &&
-      !inDouble &&
-      (i === 0 || line[i - 1] === ' ' || line[i - 1] === '\t')
-    ) {
-      return line.slice(0, i).trimEnd();
+const LITERAL = /^(?:"((?:\\[^]|[^"\\])*)"|'((?:[^']|'')*)')$/;
+const ESCAPES: Readonly<Record<string, string>> = { n: '\n', r: '\r', t: '\t' };
+function unquote(raw: string): string {
+  const [, double, single] = LITERAL.exec(raw) ?? [];
+  if (double === undefined) return single?.replaceAll("''", "'") ?? raw;
+  return double.replace(/\\([\\"nrt])/g, (_, char) => ESCAPES[char] ?? char);
+}
+const quote = (raw: string) => JSON.stringify(unquote(raw));
+
+// Neither a colon nor a hash inside of quotes ends anything.
+const UNTIL_COLON = /(?:"(?:\\.|[^"\\])*"|'[^']*'|:(?![ \t]|$)|[^:])*/y;
+const UNTIL_COMMENT = /(?:"(?:\\.|[^"\\])*"|'[^']*'|(?<![ \t]|^)#|[^#])*/y;
+function take(pattern: RegExp, text: string): string {
+  pattern.lastIndex = 0;
+  return pattern.exec(text)?.[0] ?? '';
+}
+/** The dashes, the key and the value of a line. */
+function split(text: string) {
+  const lead = /^ *(?:-(?: +|$))*/.exec(text)?.[0] ?? '';
+  const content = take(UNTIL_COMMENT, text.slice(lead.length)).trim();
+  const key = /^[[{]/.test(content) ? content : take(UNTIL_COLON, content);
+  return key && key.length < content.length
+    ? { key: key.trim(), lead, value: content.slice(key.length + 1).trim() }
+    : { key: null, lead, value: content };
+}
+const indentOf = (text: string) => text.search(/[^ ]|$/);
+
+/** Quotes what YAML would misread without a word about it. */
+function prepare(lines: Line[], skip: (at: number) => void): void {
+  let longText = Infinity;
+  for (let at = 0; at < lines.length; at += 1) {
+    const line = lines[at];
+    const indent = indentOf(line.text);
+    const { key, lead, value } = split(line.text);
+    if (!value || indent > longText) continue;
+    // YAML refuses a tab here, and people still type one.
+    line.text = line.text.replace(/^( *)\t[ \t]*/, '$1');
+    longText = /^[|>][-+]?$/.test(value) ? indent : Infinity;
+    if (key !== null || /^["'[\]{}]/.test(value)) continue;
+    // YAML would read a key in `title == "a: b"`, and would join text at the left with the line below.
+    if (/:[ \t]/.test(value)) line.text = lead + quote(value);
+    if (!lead) {
+      skip(at);
+      at -= 1;
     }
   }
-  return line.trimEnd();
 }
-
-function findYamlKeySeparator(text: string): number {
-  let inSingle = false;
-  let inDouble = false;
-  for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i];
-    if (ch === '\\' && inDouble) {
-      i += 1;
-      continue;
-    }
-    if (ch === "'" && !inDouble) {
-      inSingle = !inSingle;
-      continue;
-    }
-    if (ch === '"' && !inSingle) {
-      inDouble = !inDouble;
-      continue;
-    }
-    if (ch === ':' && !inSingle && !inDouble) {
-      const next = text[i + 1];
-      if (next === undefined || next === ' ' || next === '\t') {
-        return i;
-      }
-    }
+/** Removes an entry with everything below it. A dash stays, for the keys that follow in the same item. */
+function drop(lines: Line[], at: number): void {
+  const { key, lead, value } = split(lines[at].text);
+  const column = lead.length;
+  const isBelow = ({ text }: Line) =>
+    !text.trim() ||
+    indentOf(text) > column ||
+    (key !== null && !value && /^-(?: |$)/.test(text.slice(column)));
+  let end = at + 1;
+  while (end < lines.length && isBelow(lines[end])) end += 1;
+  const dash = lead.trimEnd();
+  const isEmpty = key === null && !value;
+  const rest =
+    dash && !isEmpty ? [{ repairs: 2, source: dash, text: dash }] : [];
+  lines.splice(at, end - at, ...rest);
+}
+/** The line of an offset in the fenced text, and the column in it. */
+function placeOf(text: string, offset: number) {
+  const before = text.slice(0, offset).split('\n');
+  return { at: before.length - 2, column: before.at(-1)?.length ?? 0 };
+}
+/** Where a list or map opens that no line closes before `at`. */
+function findOpen(lines: readonly Line[], at: number): number {
+  for (let place = at - 1; place >= 0; place -= 1) {
+    const { value } = split(lines[place].text);
+    if (/[\]}],?$/.test(value)) break;
+    if (/^[[{]/.test(value)) return place;
   }
-  return -1;
+  return at;
 }
 
-function isSingleQuotedYamlLiteral(t: string): boolean {
-  if (t.length < 2) return false;
-  const quote = t[0];
-  if ((quote !== '"' && quote !== "'") || t.at(-1) !== quote) return false;
-  for (let i = 1; i < t.length - 1; i += 1) {
-    const ch = t[i];
-    if (quote === '"' && ch === '\\') {
-      i += 1;
-      if (i >= t.length - 1) return false;
-      continue;
+/** Keeps the text of a number that a formula could not write the same way, such as `1e5` or `0x10`. */
+function toField(source: string, node: Node): unknown {
+  const { entries, kind, value } = node;
+  if (kind === 'list') return entries.map((item) => toField(source, item.node));
+  if (kind === 'map') {
+    const record: Record<string, unknown> = Object.create(null);
+    for (const { key, node: item } of entries) {
+      if (key !== null) record[showHashes(key)] = toField(source, item);
     }
-    if (quote === "'" && ch === "'" && t[i + 1] === "'") {
-      i += 1;
-      continue;
+    return record;
+  }
+  const text = source.slice(node.from, node.to);
+  if (typeof value === 'string') {
+    return showHashes(/^[|>]/.test(text) ? value.replace(/\n$/, '') : value);
+  }
+  if (value === null || typeof value === 'boolean') return value;
+  const isPlain = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(text);
+  const scaled = isPlain ? parseDecimalToScaled(text) : null;
+  return scaled === null ? text : new YamlDecimal(formatScaledDecimal(scaled));
+}
+
+/** Flat TOML has the same values as YAML in one line. */
+const fromToml = (texts: readonly string[], diagnostics: string[]) =>
+  texts.flatMap((text) => {
+    const line = take(UNTIL_COMMENT, text).trim();
+    const at = line.indexOf('=');
+    if (!line) return [];
+    if (at > 0 && !line.startsWith('[')) {
+      return `${line.slice(0, at).trim()}: ${line.slice(at + 1).trim()}`;
     }
-    if (ch === quote) return false;
-  }
-  return true;
-}
-
-function unquoteYamlString(raw: string): string {
-  const t = raw.trim();
-  if (!isSingleQuotedYamlLiteral(t)) return t;
-  if (t.startsWith('"')) {
-    return t.slice(1, -1).replace(/\\([\\"nrt])/g, (_match, esc: string) => {
-      switch (esc) {
-        case 'n': {
-          return '\n';
-        }
-        case 'r': {
-          return '\r';
-        }
-        case 't': {
-          return '\t';
-        }
-        default: {
-          return esc;
-        }
-      }
-    });
-  }
-  return t.slice(1, -1).replaceAll("''", "'");
-}
-
-const UTF8_ENCODER = new TextEncoder();
-
-function utf8ByteLen(text: string): number {
-  return UTF8_ENCODER.encode(text).byteLength;
-}
-
-function parseYamlFlowArray(
-  raw: string,
-  depth = 0,
-  diagnostics?: string[]
-): unknown[] {
-  if (depth > MAX_YAML_DEPTH) {
-    diagnostics?.push(`YAML flow nesting exceeds ${MAX_YAML_DEPTH}`);
+    const what = line.startsWith('[') ? 'table header' : 'line';
+    diagnostics.push(`Unsupported TOML ${what}: ${line.slice(0, 40)}`);
     return [];
-  }
-  const inner = raw.slice(1, -1).trim();
-  if (!inner) return [];
-  const items: unknown[] = [];
-  let inSingle = false;
-  let inDouble = false;
-  let bracketDepth = 0;
-  let braceDepth = 0;
-  let start = 0;
-  for (let i = 0; i <= inner.length; i += 1) {
-    const ch = inner[i];
-    if (ch === '\\' && inDouble) {
-      i += 1;
-      continue;
-    }
-    if (ch === "'" && !inDouble) {
-      inSingle = !inSingle;
-      continue;
-    }
-    if (ch === '"' && !inSingle) {
-      inDouble = !inDouble;
-      continue;
-    }
-    if (!inSingle && !inDouble) {
-      if (ch === '[') bracketDepth += 1;
-      else if (ch === ']' && bracketDepth > 0) bracketDepth -= 1;
-      else if (ch === '{') braceDepth += 1;
-      else if (ch === '}' && braceDepth > 0) braceDepth -= 1;
-    }
-    if (
-      (ch === ',' &&
-        !inSingle &&
-        !inDouble &&
-        bracketDepth === 0 &&
-        braceDepth === 0) ||
-      i === inner.length
-    ) {
-      const seg = inner.slice(start, i).trim();
-      if (seg) items.push(parseYamlScalar(seg, depth + 1, diagnostics));
-      start = i + 1;
-    }
-  }
-  return items;
-}
-
-function parseYamlFlowMap(
-  raw: string,
-  depth: number,
-  diagnostics?: string[]
-): Record<string, YamlNode> {
-  const obj = Object.create(null) as Record<string, YamlNode>;
-  if (depth > MAX_YAML_DEPTH) {
-    diagnostics?.push(`YAML flow nesting exceeds max depth ${MAX_YAML_DEPTH}`);
-    return obj;
-  }
-  const inner = raw.slice(1, -1).trim();
-  if (!inner) return obj;
-  let inSingle = false;
-  let inDouble = false;
-  let bracketDepth = 0;
-  let braceDepth = 0;
-  let start = 0;
-  for (let i = 0; i <= inner.length; i += 1) {
-    const ch = inner[i];
-    if (ch === '\\' && inDouble) {
-      i += 1;
-      continue;
-    }
-    if (ch === "'" && !inDouble) {
-      inSingle = !inSingle;
-      continue;
-    }
-    if (ch === '"' && !inSingle) {
-      inDouble = !inDouble;
-      continue;
-    }
-    if (!inSingle && !inDouble) {
-      if (ch === '[') bracketDepth += 1;
-      else if (ch === ']' && bracketDepth > 0) bracketDepth -= 1;
-      else if (ch === '{') braceDepth += 1;
-      else if (ch === '}' && braceDepth > 0) braceDepth -= 1;
-    }
-    if (
-      (ch === ',' &&
-        !inSingle &&
-        !inDouble &&
-        bracketDepth === 0 &&
-        braceDepth === 0) ||
-      i === inner.length
-    ) {
-      const seg = inner.slice(start, i).trim();
-      start = i + 1;
-      if (!seg) continue;
-      const colonIdx = findYamlKeySeparator(seg);
-      if (colonIdx <= 0) {
-        diagnostics?.push(
-          `Skipped unparseable flow-map entry: ${seg.slice(0, 40)}`
-        );
-        continue;
-      }
-      const key = unquoteYamlString(seg.slice(0, colonIdx));
-      const valStr = seg.slice(colonIdx + 1).trim();
-      if (isBlockedPropertyKey(key)) continue;
-      obj[key] = parseYamlScalar(valStr, depth + 1, diagnostics);
-    }
-  }
-  return obj;
-}
-
-function parseYamlScalar(
-  raw: string,
-  depth = 0,
-  diagnostics?: string[]
-): YamlNode {
-  const t = raw.trim();
-  if (!t || t === 'null' || t === '~') return null;
-  if (t === 'true') return true;
-  if (t === 'false') return false;
-  if (isSingleQuotedYamlLiteral(t)) {
-    return unquoteYamlString(t);
-  }
-  if (t.startsWith('[') && t.endsWith(']')) {
-    return parseYamlFlowArray(t, depth, diagnostics);
-  }
-  if (t.startsWith('{') && t.endsWith('}')) {
-    return parseYamlFlowMap(t, depth, diagnostics);
-  }
-  if (STRICT_DECIMAL_RE.test(t)) {
-    const scaled = parseDecimalToScaled(t);
-    if (scaled !== null) {
-      return {
-        kind: 'decimal',
-        value: formatScaledDecimal(scaled),
-      };
-    }
-  }
-  return t;
-}
-
+  });
+/** Reads strict YAML. Where it is none, it repairs or skips single lines, because people write these files by hand. */
 export function parseYamlDocument(
-  source: string
+  source: string,
+  format: FrontmatterBlockInput['format'] = 'yaml'
 ): Readonly<{ diagnostics: string[]; value: Record<string, unknown> }> {
   const diagnostics: string[] = [];
-  const root = Object.create(null) as Record<string, unknown>;
-  if (utf8ByteLen(source) > MAX_YAML_BYTES) {
-    diagnostics.push(`YAML input exceeds ${MAX_YAML_BYTES} byte limit`);
-    return { diagnostics, value: root };
-  }
-
-  const rawLines = source
-    .replaceAll('\r\n', '\n')
-    .replaceAll('\r', '\n')
-    .split('\n');
-  type LineEntry = Readonly<{ indent: number; raw: string; text: string }>;
-  const lines: LineEntry[] = [];
-  for (const rawLine of rawLines) {
-    const cleaned = stripYamlInlineComment(rawLine);
-    if (!cleaned.trim()) continue;
-    let indent = 0;
-    while (indent < cleaned.length && cleaned[indent] === ' ') indent += 1;
-    lines.push({ indent, raw: rawLine, text: cleaned.slice(indent) });
-  }
-
-  let index = 0;
-
-  const parseChildBlock = (parentIndent: number, depth: number): unknown => {
-    if (index < lines.length) {
-      const nextLine = lines[index];
-      if (
-        nextLine.indent === parentIndent &&
-        (nextLine.text === '-' || nextLine.text.startsWith('- '))
-      ) {
-        return parseBlock(parentIndent, depth);
-      }
-    }
-    return parseBlock(parentIndent + 1, depth);
-  };
-
-  const parseBlock = (minIndent: number, depth: number): unknown => {
-    if (depth > MAX_YAML_DEPTH) {
-      diagnostics.push(`YAML nesting exceeds max depth ${MAX_YAML_DEPTH}`);
-      return Object.create(null);
-    }
-    if (index >= lines.length) return Object.create(null);
-    const first = lines[index];
-    if (first.indent < minIndent) return Object.create(null);
-
-    if (first.text === '-' || first.text.startsWith('- ')) {
-      const seqIndent = first.indent;
-      const arr: unknown[] = [];
-      while (index < lines.length) {
-        const line = lines[index];
-        if (line.indent < seqIndent) break;
-        if (line.indent > seqIndent) {
-          index += 1;
-          continue;
-        }
-        if (!(line.text === '-' || line.text.startsWith('- '))) break;
-        const rest = line.text.slice(1).trim();
-        index += 1;
-        if (!rest) {
-          arr.push(parseBlock(seqIndent + 1, depth + 1));
-          continue;
-        }
-        const colonIdx = findYamlKeySeparator(rest);
-        if (colonIdx > 0) {
-          const itemObj = Object.create(null) as Record<string, unknown>;
-          const key = unquoteYamlString(rest.slice(0, colonIdx));
-          const valStr = rest.slice(colonIdx + 1).trim();
-          if (!isBlockedPropertyKey(key)) {
-            if (!valStr) {
-              itemObj[key] = parseChildBlock(seqIndent + 1, depth + 1);
-            } else {
-              itemObj[key] = parseYamlScalar(valStr, depth + 1, diagnostics);
-            }
-          }
-          // Consume sibling map keys indented deeper than the `-` marker.
-          while (index < lines.length && lines[index].indent > seqIndent) {
-            const sub = lines[index];
-            const subColon = findYamlKeySeparator(sub.text);
-            if (subColon <= 0) break;
-            const subKey = unquoteYamlString(sub.text.slice(0, subColon));
-            const subVal = sub.text.slice(subColon + 1).trim();
-            index += 1;
-            if (isBlockedPropertyKey(subKey)) continue;
-            if (!subVal) {
-              itemObj[subKey] = parseChildBlock(sub.indent, depth + 1);
-            } else {
-              itemObj[subKey] = parseYamlScalar(subVal, depth + 1, diagnostics);
-            }
-          }
-          arr.push(itemObj);
-        } else {
-          arr.push(parseYamlScalar(rest, depth + 1, diagnostics));
-        }
-      }
-      return arr;
-    }
-
-    const mapIndent = first.indent;
-    const obj = Object.create(null) as Record<string, unknown>;
-    while (index < lines.length) {
-      const line = lines[index];
-      if (line.indent < mapIndent) break;
-      if (line.indent > mapIndent) {
-        index += 1;
-        continue;
-      }
-      const colonIdx = findYamlKeySeparator(line.text);
-      if (colonIdx <= 0) {
-        diagnostics.push(
-          `Skipped unparseable YAML line: ${line.text.slice(0, 40)}`
-        );
-        index += 1;
-        continue;
-      }
-      const key = unquoteYamlString(line.text.slice(0, colonIdx));
-      const valStr = line.text.slice(colonIdx + 1).trim();
-      index += 1;
-      if (isBlockedPropertyKey(key)) {
-        if (!valStr) parseChildBlock(mapIndent, depth + 1);
-        continue;
-      }
-      if (valStr === '|' || valStr === '>') {
-        const blockLines: string[] = [];
-        while (index < lines.length && lines[index].indent > mapIndent) {
-          blockLines.push(lines[index].text);
-          index += 1;
-        }
-        obj[key] = blockLines.join(valStr === '|' ? '\n' : ' ');
-      } else if (!valStr) {
-        obj[key] = parseChildBlock(mapIndent, depth + 1);
-      } else {
-        obj[key] = parseYamlScalar(valStr, depth + 1, diagnostics);
-      }
-    }
-    return obj;
-  };
-
-  const parsed = parseBlock(0, 0);
-  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-    return { diagnostics, value: parsed as Record<string, unknown> };
-  }
-  return { diagnostics, value: root };
-}
-
-function parseBasicTomlDocument(
-  source: string
-): Readonly<{ diagnostics: string[]; value: Record<string, unknown> }> {
-  const diagnostics: string[] = [];
-  const obj = Object.create(null) as Record<string, unknown>;
-  if (utf8ByteLen(source) > MAX_YAML_BYTES) {
-    diagnostics.push(`TOML frontmatter exceeds ${MAX_YAML_BYTES} byte limit`);
-    return { diagnostics, value: obj };
-  }
-  const lines = source
-    .replaceAll('\r\n', '\n')
-    .replaceAll('\r', '\n')
-    .split('\n');
-  for (const rawLine of lines) {
-    const cleaned = stripYamlInlineComment(rawLine).trim();
-    if (!cleaned) continue;
-    if (cleaned.startsWith('[')) {
-      diagnostics.push(
-        `Unsupported TOML table header: ${cleaned.slice(0, 40)}`
-      );
-      continue;
-    }
-    const eqIdx = cleaned.indexOf('=');
-    if (eqIdx <= 0) {
-      diagnostics.push(`Unsupported TOML line: ${cleaned.slice(0, 40)}`);
-      continue;
-    }
-    const key = unquoteYamlString(cleaned.slice(0, eqIdx));
-    const valStr = cleaned.slice(eqIdx + 1).trim();
-    if (isBlockedPropertyKey(key)) continue;
-    obj[key] = parseYamlScalar(valStr, 0, diagnostics);
-  }
-  return { diagnostics, value: obj };
-}
-
-function extractRawFrontmatterFromMarkdown(
-  markdown: string
-): FrontmatterBlockInput | null {
-  const source = markdown.startsWith('\uFEFF') ? markdown.slice(1) : markdown;
-  const lines = source
-    .replaceAll('\r\n', '\n')
-    .replaceAll('\r', '\n')
-    .split('\n');
-  const first = lines[0]?.trim();
-  if (first !== '---' && first !== '+++') return null;
-  const format: 'toml' | 'yaml' = first === '+++' ? 'toml' : 'yaml';
-  const closeFence = format === 'toml' ? '+++' : '---';
-  let endIndex = -1;
-  for (let i = 1; i < lines.length; i += 1) {
-    const trimmed = lines[i].trim();
-    if (trimmed === closeFence || (format === 'yaml' && trimmed === '...')) {
-      endIndex = i;
-      break;
-    }
-  }
-  if (endIndex === -1) return null;
-  return {
-    format,
-    value: lines.slice(1, endIndex).join('\n'),
-  };
-}
-
-function toRecordFieldValue(value: unknown): RecordFieldValue {
-  if (value === null || value === undefined) return null;
-  if (isDecimalValue(value)) return value;
-  if (typeof value === 'boolean' || typeof value === 'string') return value;
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    const scaled = parseDecimalToScaled(String(value));
-    return scaled === null
-      ? String(value)
-      : { kind: 'decimal', value: formatScaledDecimal(scaled) };
-  }
-  if (Array.isArray(value)) {
-    return value.map((item) =>
-      isDecimalValue(item) ? item.value : String(item ?? '')
+  if (new TextEncoder().encode(source).length > MAX_YAML_BYTES) {
+    diagnostics.push(
+      `${format.toUpperCase()} input exceeds ${MAX_YAML_BYTES} byte limit`
     );
+    return { diagnostics, value: {} };
   }
-  return null;
+  // A file that has this character anyway must not get a `#` for it.
+  const clean = source.replaceAll(HASH, '\uFFFD');
+  const raw = (format === 'toml' ? clean : hideHashes(clean)).split(/\r\n?|\n/);
+  const texts =
+    format === 'toml'
+      ? fromToml(raw, diagnostics)
+      : raw.filter((text) => !/^(?:---|\.\.\.)[ \t]*$/.test(text));
+  const lines = texts.map((text): Line => ({ repairs: 0, source: text, text }));
+  const skip = (at: number) => {
+    const text = showHashes(lines[at].source.trim());
+    diagnostics.push(`Skipped unparseable YAML line: ${text.slice(0, 40)}`);
+    drop(lines, at);
+  };
+  prepare(lines, skip);
+  for (let left = MAX_REPAIRS; ; left -= 1) {
+    const text = `---\n${lines.map((line) => line.text).join('\n')}\n---\n`;
+    const result = parseFrontmatter(text, { isCaseExact: true });
+    if (result.ok) {
+      const value = result.root ? toField(text, result.root) : {};
+      return { diagnostics, value: value as Record<string, unknown> };
+    }
+    const { code, first, offset } = result;
+    const place = placeOf(text, offset);
+    const last = Math.min(place.at, lines.length - 1);
+    const twin = first === undefined ? null : placeOf(text, first);
+    const isInside =
+      twin && split(lines[twin.at].text).lead.length !== twin.column;
+    const at = isInside ? twin.at : findOpen(lines, last);
+    const line = lines[at];
+    if (left <= 0) {
+      diagnostics.push('Skipped the rest, which has too many mistakes');
+      lines.length = at;
+      continue;
+    }
+    const { key, lead, value } = split(line.text);
+    const isKey =
+      key !== null &&
+      at === place.at &&
+      place.column < lead.length + key.length;
+    // The last one counts. A key inside of brackets has no line that could go.
+    if (twin && isKey) {
+      drop(lines, twin.at);
+      continue;
+    }
+    const isReserved = code === 'RESERVED_KEY' && isKey;
+    if (line.repairs < 2 && value && code !== 'TOO_DEEP' && !isReserved) {
+      const name = isKey ? quote(key) : key;
+      line.text = `${lead}${name === null ? '' : `${name}: `}${isKey ? value : quote(value)}`;
+      line.repairs += 1;
+      continue;
+    }
+    if (isReserved || line.text.trim() === '-') {
+      drop(lines, at);
+    } else skip(at);
+  }
+}
+
+function blockOf(markdown: string): FrontmatterBlockInput | null {
+  const lines = markdown.replace(/^\uFEFF/, '').split(/\r\n?|\n/);
+  const fence = lines[0].trim();
+  if (fence !== '---' && fence !== '+++') return null;
+  // An indented marker is a part of some text.
+  const closing = fence === '---' ? /^(?:---|\.\.\.)[ \t]*$/ : /^\+\+\+[ \t]*$/;
+  const end = lines.findIndex((line, at) => at > 0 && closing.test(line));
+  const value = lines.slice(1, end).join('\n');
+  return end === -1
+    ? null
+    : { format: fence === '---' ? 'yaml' : 'toml', value };
+}
+function textOf(value: unknown): string {
+  if (Array.isArray(value)) return value.map(textOf).join(',');
+  if (value instanceof YamlDecimal) return value.value;
+  if (value === null || value === undefined) return '';
+  return typeof value === 'string' ? value : JSON.stringify(value);
+}
+function toFieldValue(value: unknown): RecordFieldValue {
+  if (Array.isArray(value)) return value.map(textOf);
+  if (value instanceof YamlDecimal) {
+    return { kind: 'decimal', value: value.value };
+  }
+  return typeof value === 'boolean' || typeof value === 'string' ? value : null;
 }
 
 /** Parses and validates frontmatter record from `input` for the records formula and workbook engine. */
 export function parseFrontmatterRecord(
   input: FrontmatterRecordInput
 ): WorkspaceRecordResult {
-  const block =
-    input.frontmatter ??
-    (input.markdown ? extractRawFrontmatterFromMarkdown(input.markdown) : null);
-
-  let diagnostics: string[] = [];
-  let rawObj: Record<string, unknown> = Object.create(null);
-
-  if (block) {
-    const parsed =
-      block.format === 'toml'
-        ? parseBasicTomlDocument(block.value)
-        : parseYamlDocument(block.value);
-    ({ diagnostics, value: rawObj } = parsed);
-  }
-
+  const { file = {}, id, markdown } = input;
+  const block = input.frontmatter ?? (markdown ? blockOf(markdown) : null);
+  const { diagnostics, value } = block
+    ? parseYamlDocument(block.value, block.format)
+    : { diagnostics: [], value: {} };
   const properties: Record<string, RecordFieldValue> = {};
-  for (const key of Object.keys(rawObj)) {
-    if (isBlockedPropertyKey(key)) continue;
-    properties[key] = toRecordFieldValue(rawObj[key]);
+  for (const [key, field] of Object.entries(value)) {
+    if (!isBlockedPropertyKey(key)) properties[key] = toFieldValue(field);
   }
-
-  const rawPath = input.file?.path ?? input.id ?? 'untitled.md';
-  const normalizedPath = rawPath.replace(/^\/+/, '');
-  const lastSlash = normalizedPath.lastIndexOf('/');
-  const folder =
-    input.file?.folder ??
-    (lastSlash === -1 ? '' : normalizedPath.slice(0, lastSlash));
-  const baseName =
-    input.file?.name ??
-    (lastSlash === -1
-      ? normalizedPath
-      : normalizedPath.slice(lastSlash + 1)
-    ).replace(/\.[^.]+$/, '');
-
-  const tagsFromProps = Array.isArray(properties.tags)
-    ? properties.tags
-    : typeof properties.tag === 'string'
-      ? [properties.tag]
-      : [];
-
-  const file: WorkspaceFileMeta = {
-    backlinks: input.file?.backlinks ?? [],
-    ext: input.file?.ext ?? 'md',
-    folder,
-    links: input.file?.links ?? [],
-    mtime: input.file?.mtime,
-    name: baseName,
-    path: normalizedPath,
-    tags: input.file?.tags ?? tagsFromProps,
-  };
-
+  const path = (file.path ?? id ?? 'untitled.md').replace(/^\/+/, '');
+  const slash = path.lastIndexOf('/');
+  const { tag, tags } = properties;
+  const single = typeof tag === 'string' ? [tag] : [];
   return {
     diagnostics,
     record: {
-      file,
-      id: input.id ?? normalizedPath,
+      file: {
+        backlinks: file.backlinks ?? [],
+        ext: file.ext ?? 'md',
+        folder: file.folder ?? path.slice(0, Math.max(0, slash)),
+        links: file.links ?? [],
+        mtime: file.mtime,
+        name: file.name ?? path.slice(slash + 1).replace(/\.[^.]+$/, ''),
+        path,
+        tags: file.tags ?? (Array.isArray(tags) ? tags : single),
+      },
+      id: id ?? path,
       properties,
     },
   };

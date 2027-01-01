@@ -1,4 +1,4 @@
-import type { DecimalValue } from './contract';
+import type { DecimalValue } from './data';
 
 /** DECIMAL(38, 12): results keep 12 digits after the point and 26 before it. A tie rounds away from zero. */
 const SCALE = 12;
@@ -152,9 +152,8 @@ export function format(a: DecimalValue, digits?: number): string {
     digits === undefined
       ? undefined
       : Math.max(0, Math.min(SCALE, Math.trunc(digits)));
-  const kept = fixed === undefined ? a : roundTiesToAway(a, fixed);
-  if (!kept) throw new RangeError('Over 26 digits');
-  const { m, s } = kept;
+  const s = fixed === undefined ? a.s : Math.min(fixed, a.s);
+  const m = s === a.s ? a.m : shrink(a.m, a.s - s);
   const raw = String(m);
   const isNegative = raw.startsWith('-');
   const text = (isNegative ? raw.slice(1) : raw).padStart(s + 1, '0');

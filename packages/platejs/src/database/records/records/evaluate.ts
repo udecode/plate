@@ -1,28 +1,45 @@
-import { evaluateFormulaCall } from './functions';
-import { parseFormula, unwrapMemberChain } from './parser';
+import type { ScalarValue } from '../../data';
 import {
+  add,
+  isZero,
+  multiply,
+  negate,
+  parseDecimal,
+  quotient,
+  subtract,
+  ZERO,
+} from '../../decimal';
+import {
+  callFunction,
+  functionNamed,
+  FUNCTIONS,
+  MISSING,
+} from '../../functions';
+import {
+  BUDGET,
   BudgetError,
+  charge,
+  compareValues,
+  display,
+  failure,
+  isDecimal,
+  isError,
+  isList,
+  toDecimal,
+  truthy,
+  VALUE,
+} from '../../values';
+import { FILE_METHODS, parseFormula, unwrapMemberChain } from './parser';
+import {
   DEFAULT_MAX_CONCAT_LENGTH,
   DEFAULT_MAX_EVAL_DEPTH,
   DEFAULT_MAX_STEPS,
-  SCALE_FACTOR,
-  addScaled,
-  compareScalars,
-  divScaled,
+  fileProperty,
   formatFormulaScalar,
-  formatScaledDecimal,
-  isDecimalValue,
-  isFormulaError,
   isFormulaMatrix,
-  mulScaled,
-  parseDecimalToScaled,
-  readFileMetaProperty,
-  roundScaled,
-  scalarToScaled,
-  subScaled,
-  toBoolean,
+  toScalar,
+  toValue,
   type FormulaAstNode,
-  type FormulaErrorValue,
   type FormulaEvalContext,
   type FormulaEvalResult,
   type FormulaLimits,
@@ -30,506 +47,414 @@ import {
   type FormulaScalar,
 } from './scalars';
 
+type Mode = 'aggregate' | 'matrix' | 'scalar' | 'vector';
+type NodeOf<Kind> = Extract<FormulaAstNode, { kind: Kind }>;
+/** Rows and columns. Only a function that asks for them can read one. */
+class Grid {
+  readonly rows: ReadonlyArray<readonly ScalarValue[]>;
+  constructor(rows: ReadonlyArray<readonly ScalarValue[]>) {
+    this.rows = rows;
+  }
+}
+
+const NAME = failure('#NAME?');
+const REF = failure('#REF!');
+const BINDINGS: Readonly<Record<string, Mode>> = {
+  a: 'aggregate',
+  g: 'matrix',
+  m: 'matrix',
+  n: 'scalar',
+  s: 'scalar',
+  v: 'vector',
+};
+/**
+ * How many arguments a function takes, and how it binds each one. The last letter repeats. `a` reads every cell of a
+ * column, `v` one line of cells, `m` rows and columns, `g` the same but no single value, `s` one value, and `n` a number
+ * that may be left out. `XLOOKUP` runs its fourth argument only when it finds nothing.
+ */
+const SIGNATURES: Readonly<Record<string, readonly [number, number, string]>> =
+  {
+    ABS: [0, 255, 's'],
+    AVG: [0, 255, 'a'],
+    CONCAT: [0, 255, 's'],
+    CONTAINS: [0, 255, 's'],
+    COUNT: [0, 255, 'a'],
+    COUNTIF: [2, 2, 'ms'],
+    INDEX: [2, 3, 'gnn'],
+    LEN: [0, 255, 's'],
+    LOWER: [0, 255, 's'],
+    MATCH: [2, 3, 'svn'],
+    MAX: [0, 255, 'a'],
+    MEAN: [0, 255, 'a'],
+    MIN: [0, 255, 'a'],
+    NUMBER: [0, 255, 's'],
+    PMT: [3, 5, 'n'],
+    ROUND: [0, 255, 's'],
+    STRING: [0, 255, 's'],
+    SUM: [0, 255, 'a'],
+    SUMIF: [2, 3, 'msm'],
+    UNIQUE: [1, 1, 'm'],
+    UPPER: [0, 255, 's'],
+    XLOOKUP: [3, 6, 'svm-nn'],
+  };
+const METHODS = new Set([
+  'abs',
+  'avg',
+  'contains',
+  'count',
+  'endsWith',
+  'join',
+  'lower',
+  'max',
+  'mean',
+  'min',
+  'round',
+  'startsWith',
+  'sum',
+  'toFixed',
+  'trim',
+  'upper',
+]);
+
+/** Whether a function reads a whole column when its argument names one. */
+export const isAggregateName = (name: string): boolean => {
+  const key = name.toUpperCase();
+  return Object.hasOwn(SIGNATURES, key) && SIGNATURES[key][2] === 'a';
+};
+
+class Evaluator {
+  readonly budget;
+  private readonly context: FormulaEvalContext;
+  private readonly maxDepth: number;
+
+  constructor(context: FormulaEvalContext, limits: FormulaLimits | undefined) {
+    this.budget = {
+      maxText: limits?.maxConcatLength ?? DEFAULT_MAX_CONCAT_LENGTH,
+      steps: limits?.maxSteps ?? DEFAULT_MAX_STEPS,
+    };
+    this.context = context;
+    this.maxDepth = context.maxEvalDepth ?? DEFAULT_MAX_EVAL_DEPTH;
+  }
+
+  /** One value. Rows and columns are none. */
+  scalar(node: FormulaAstNode, depth: number): ScalarValue {
+    const value = this.run(node, 'scalar', depth);
+    return value instanceof Grid ? VALUE : value;
+  }
+
+  private run(
+    node: FormulaAstNode,
+    mode: Mode,
+    depth: number
+  ): Grid | ScalarValue {
+    charge(this.budget);
+    if (depth > this.maxDepth) throw new BudgetError();
+    const { context } = this;
+    const options = { inAggregate: mode !== 'scalar', mode };
+    switch (node.kind) {
+      case 'null':
+      case 'omitted': {
+        return null;
+      }
+      case 'boolean':
+      case 'string': {
+        return node.value;
+      }
+      case 'decimal': {
+        const isLong = /^0*[1-9]\d{26}/.test(node.value);
+        return (
+          parseDecimal(node.value) ?? (isLong ? failure('#BUDGET!') : VALUE)
+        );
+      }
+      case 'cell': {
+        if (context.resolveCell) return toValue(context.resolveCell(node.ref));
+        return read(context.resolveField?.(node.ref, options), REF);
+      }
+      case 'identifier': {
+        return read(context.resolveField?.(node.name, options), NAME);
+      }
+      case 'range': {
+        const isGrid = mode === 'matrix' || mode === 'vector';
+        return isGrid && context.resolveRangeMatrix
+          ? read(context.resolveRangeMatrix(node.from, node.to), REF)
+          : read(context.resolveRange?.(node.from, node.to), REF);
+      }
+      case 'sheetRef': {
+        const { ref, sheet, to } = node;
+        const target = { ...options, ...(to ? { to } : {}) };
+        return read(context.resolveSheetRef?.(sheet, ref, target), REF);
+      }
+      case 'unary': {
+        const value = this.scalar(node.operand, depth + 1);
+        if (isError(value)) return value;
+        if (node.op === '!') return !truthy(value);
+        const number = toDecimal(value);
+        return (number && node.op === '-' ? negate(number) : number) ?? VALUE;
+      }
+      case 'binary': {
+        return this.binary(node, depth + 1);
+      }
+      case 'member': {
+        return this.member(node, depth + 1);
+      }
+      case 'method': {
+        return this.method(node, depth + 1);
+      }
+      case 'call': {
+        return this.call(node, mode, depth + 1);
+      }
+      default: {
+        return VALUE;
+      }
+    }
+  }
+
+  private binary({ left, op, right }: NodeOf<'binary'>, depth: number) {
+    const a = this.scalar(left, depth);
+    if (isError(a)) return a;
+    const isLogic = op === '&&' || op === '||';
+    if (isLogic && truthy(a) === (op === '||')) return op === '||';
+    const b = this.scalar(right, depth);
+    if (isError(b)) return b;
+    if (isLogic) return truthy(b);
+    const isEquality = op === '=' || op === '==' || op === '!=';
+    if (isEquality || op.startsWith('<') || op.startsWith('>')) {
+      const asksForNull =
+        isEquality && (left.kind === 'null' || right.kind === 'null');
+      if (
+        this.context.strictNullComparison &&
+        (a === null || b === null) &&
+        !asksForNull
+      ) {
+        return VALUE;
+      }
+      const side = compareValues(a, b);
+      if (op === '!=') return side !== 0;
+      if (side === 0) return op.endsWith('=');
+      return op.startsWith(side < 0 ? '<' : '>');
+    }
+    const [x, y] = [toDecimal(a), toDecimal(b)];
+    if (!x || !y) {
+      if (op !== '+' || (typeof a !== 'string' && typeof b !== 'string')) {
+        return VALUE;
+      }
+      const text = display(a) + display(b);
+      if (text.length > this.budget.maxText) throw new BudgetError();
+      return text;
+    }
+    if (op === '/' && isZero(y)) return failure('#DIV/0!');
+    const answer =
+      op === '+'
+        ? add(x, y)
+        : op === '-'
+          ? subtract(x, y)
+          : op === '*'
+            ? multiply(x, y)
+            : quotient(x, y);
+    if (!answer) throw new BudgetError();
+    return answer;
+  }
+
+  private size(value: ScalarValue, other: ScalarValue): ScalarValue {
+    if (isError(value)) return value;
+    return typeof value === 'string' || isList(value)
+      ? { m: value.length, s: 0 }
+      : other;
+  }
+
+  /** A path such as `file.name`, `note.tags.length` or `this.file.path`. */
+  private member(node: NodeOf<'member'>, depth: number): ScalarValue {
+    const { context } = this;
+    const isLength = node.property === 'length';
+    const names = unwrapMemberChain(node) ?? [];
+    const path = isLength ? names.slice(0, -1) : names;
+    const [root, name, part] = path;
+    const isKnown = ['file', 'formula', 'note', 'this'].includes(names[0]);
+    if (names.length > 0 && !isKnown && context.resolveMember) {
+      const direct = context.resolveMember(names);
+      if (direct !== undefined) return toValue(direct);
+      const owner = path.length > 1 && isLength && context.resolveMember(path);
+      if (owner === false || owner === undefined) return NAME;
+      const other = context.strictNullComparison ? VALUE : ZERO;
+      return this.size(toValue(owner), other);
+    }
+    let found: Grid | ScalarValue;
+    if (path.length === 1) found = read(context.resolveField?.(root), NAME);
+    else if (root === 'formula') {
+      found = read(context.resolveFormula?.(name), NAME);
+    } else if (root === 'note') {
+      found = read(context.resolveField?.(name), null);
+    } else if (root === 'file') {
+      found = toValue(fileProperty(context.file, name));
+    } else if (root === 'this' && context.resolveThis) {
+      found = toValue(context.resolveThis(path.slice(1)));
+    } else if (root === 'this') {
+      const file = name === 'file' ? context.currentFile : null;
+      found = part ? toValue(fileProperty(file, part)) : null;
+    } else {
+      found = this.scalar(node.object, depth);
+      if (!isLength) return isError(found) ? found : null;
+    }
+    if (found instanceof Grid) return VALUE;
+    return isLength ? this.size(found, ZERO) : found;
+  }
+
+  private method(node: NodeOf<'method'>, depth: number): ScalarValue {
+    const owner = unwrapMemberChain(node.object)?.join('.');
+    const part = FILE_METHODS.get(node.method);
+    const isFile = owner === 'file' || owner === 'this.file';
+    let target: ScalarValue = null;
+    if (isFile) {
+      const { currentFile, file } = this.context;
+      const meta = owner === 'file' ? file : currentFile;
+      target = (part && meta?.[part]) ?? (part === 'folder' ? '' : []);
+    } else target = this.scalar(node.object, depth);
+    if (isError(target)) return target;
+    const args = node.args.map((arg) => this.scalar(arg, depth));
+    const failed = args.find(isError);
+    if (failed) return failed;
+    if (isFile ? !part : !METHODS.has(node.method)) return NAME;
+    const name = node.method.toUpperCase();
+    if (isAggregateName(name)) return this.apply(name, [target]);
+    // Digits that are no number count as none.
+    const isRounding = name === 'ROUND' || name === 'TOFIXED';
+    const rest = isRounding ? [toDecimal(args[0] ?? null) ?? ZERO] : args;
+    return this.apply(name, [target, ...rest]);
+  }
+
+  private call(
+    node: NodeOf<'call'>,
+    mode: Mode,
+    depth: number
+  ): Grid | ScalarValue {
+    const name = node.name.toUpperCase();
+    const { args } = node;
+    switch (name) {
+      case 'IF': {
+        if (args.length < 2 || args.length > 3) return VALUE;
+        const test = this.scalar(args[0], depth);
+        if (isError(test)) return test;
+        const branch = args[truthy(test) ? 1 : 2];
+        return branch ? this.run(branch, mode, depth) : null;
+      }
+      case 'IFERROR':
+      case 'IFNA': {
+        if (args.length !== 2) return VALUE;
+        const value = this.scalar(args[0], depth);
+        const isCaught =
+          isError(value) && (name === 'IFERROR' || value.error === '#N/A');
+        return isCaught ? this.run(args[1], mode, depth) : value;
+      }
+      case 'AND':
+      case 'OR': {
+        for (const arg of args) {
+          const value = this.scalar(arg, depth);
+          if (isError(value)) return value;
+          if (truthy(value) === (name === 'OR')) return name === 'OR';
+        }
+        return name === 'AND';
+      }
+      case 'NOT': {
+        const value = args[0] ? this.scalar(args[0], depth) : null;
+        return isError(value) ? value : !truthy(value);
+      }
+      case 'COALESCE': {
+        for (const arg of args) {
+          const value = this.scalar(arg, depth);
+          if (value !== null && value !== '') return value;
+        }
+        return null;
+      }
+      default: {
+        return this.eager(node, name, mode, depth);
+      }
+    }
+  }
+
+  private eager(
+    { args }: NodeOf<'call'>,
+    name: string,
+    mode: Mode,
+    depth: number
+  ): Grid | ScalarValue {
+    const signature = Object.hasOwn(SIGNATURES, name) ? SIGNATURES[name] : null;
+    const [min, max, letters] = signature ?? [0, 255, 's'];
+    if (args.length < min || args.length > max) return VALUE;
+    const values: ScalarValue[] = [];
+    for (const [at, arg] of args.entries()) {
+      const letter = letters[at] ?? letters.at(-1) ?? 's';
+      const isRange = letter === 'g' || letter === 'm' || letter === 'v';
+      if (letter === '-' || (arg.kind === 'omitted' && letter !== 's')) {
+        values.push(null);
+        continue;
+      }
+      const bound = this.run(arg, BINDINGS[letter], depth);
+      if (bound instanceof Grid) {
+        if (letter === 's' || letter === 'n') return VALUE;
+        values.push(bound.rows);
+      } else if (isError(bound)) return bound;
+      else if (isRange && isList(bound)) {
+        values.push(bound.map((cell) => [cell]));
+      } else if (letter === 'g' || (letter === 'n' && !toDecimal(bound))) {
+        return VALUE;
+      } else values.push(isRange ? [[bound]] : bound);
+    }
+    if (!signature) return NAME;
+    const answer = this.apply(name, values);
+    const other = args[3];
+    return answer === MISSING && other && other.kind !== 'omitted'
+      ? this.run(other, mode, depth)
+      : answer;
+  }
+
+  private apply(name: string, args: readonly ScalarValue[]): ScalarValue {
+    const at = functionNamed(name);
+    const [min, max] = FUNCTIONS[at];
+    const given = Array.from(
+      { length: Math.max(min, Math.min(max, args.length)) },
+      (_, i) => args[i] ?? null
+    );
+    // No digits before the point: a spreadsheet rounds there, this dialect never did.
+    const digits = given[1] ?? null;
+    if (name === 'ROUND' && isDecimal(digits) && digits.m < 0) given[1] = ZERO;
+    const answer = callFunction(at, given, this.budget);
+    // A spent budget ends the formula, so that `IFERROR` can't hide it. `PMT` answers with its own limit.
+    if (answer === BUDGET && name !== 'PMT') throw new BudgetError();
+    return answer;
+  }
+}
+
+/** What a resolver gave. `other` stands in when the context has no such resolver. */
+function read(
+  raw: FormulaMatrixValue | FormulaScalar | undefined,
+  other: ScalarValue
+): Grid | ScalarValue {
+  if (raw === undefined) return other;
+  return isFormulaMatrix(raw)
+    ? new Grid(raw.rows.map((row) => row.map(toValue)))
+    : toValue(raw);
+}
+
 /** Evaluates formula ast from `ast`, `context`, `limits` deterministically in the records formula and workbook engine. */
 export function evaluateFormulaAst(
   ast: FormulaAstNode,
   context: FormulaEvalContext,
   limits?: FormulaLimits
 ): FormulaEvalResult {
-  const maxSteps = limits?.maxSteps ?? DEFAULT_MAX_STEPS;
-  const maxConcat = limits?.maxConcatLength ?? DEFAULT_MAX_CONCAT_LENGTH;
-  const maxEvalDepth = context.maxEvalDepth ?? DEFAULT_MAX_EVAL_DEPTH;
-  let steps = 0;
-
-  const tick = () => {
-    steps += 1;
-    if (steps > maxSteps) {
-      throw new BudgetError(`Formula step budget (${maxSteps}) exceeded`);
-    }
-  };
-
-  const toScalar = (val: FormulaMatrixValue | FormulaScalar): FormulaScalar =>
-    isFormulaMatrix(val) ? { error: '#VALUE!' } : val;
-
-  const evaluateRaw = (
-    node: FormulaAstNode,
-    mode: 'aggregate' | 'matrix' | 'scalar' | 'vector' = 'scalar',
-    depth = 0
-  ): FormulaMatrixValue | FormulaScalar => {
-    tick();
-    if (depth > maxEvalDepth) {
-      throw new BudgetError(
-        `Formula evaluation depth (${maxEvalDepth}) exceeded`
-      );
-    }
-    const inAggregate = mode !== 'scalar';
-    switch (node.kind) {
-      case 'null':
-      case 'omitted': {
-        return null;
-      }
-      case 'boolean': {
-        return node.value;
-      }
-      case 'string': {
-        return node.value;
-      }
-      case 'decimal': {
-        const dotIdx = node.value.indexOf('.');
-        const intPart = (
-          dotIdx === -1 ? node.value : node.value.slice(0, dotIdx)
-        ).replace(/^[+-]?0+/, '');
-        if (intPart.length > 26) {
-          return { error: '#BUDGET!' };
-        }
-        const scaled = parseDecimalToScaled(node.value);
-        if (scaled === null) return { error: '#VALUE!' };
-        return { kind: 'decimal', value: formatScaledDecimal(scaled) };
-      }
-      case 'cell': {
-        if (context.resolveCell) return context.resolveCell(node.ref);
-        if (context.resolveField) {
-          return context.resolveField(node.ref, { inAggregate, mode });
-        }
-        return { error: '#REF!' };
-      }
-      case 'range': {
-        if (
-          (mode === 'matrix' || mode === 'vector') &&
-          context.resolveRangeMatrix
-        ) {
-          return context.resolveRangeMatrix(node.from, node.to);
-        }
-        if (!context.resolveRange) return { error: '#REF!' };
-        return context.resolveRange(node.from, node.to);
-      }
-      case 'sheetRef': {
-        if (!context.resolveSheetRef) return { error: '#REF!' };
-        return context.resolveSheetRef(node.sheet, node.ref, {
-          inAggregate,
-          mode,
-          ...(node.to ? { to: node.to } : {}),
-        });
-      }
-      case 'identifier': {
-        if (context.resolveField) {
-          return context.resolveField(node.name, { inAggregate, mode });
-        }
-        return { error: '#NAME?' };
-      }
-      case 'unary': {
-        const val = toScalar(evaluateRaw(node.operand, 'scalar', depth + 1));
-        if (isFormulaError(val)) return val;
-        if (node.op === '!') return !toBoolean(val);
-        const scaled = scalarToScaled(val);
-        if (scaled === null) return { error: '#VALUE!' };
-        const res = node.op === '-' ? -scaled : scaled;
-        return { kind: 'decimal', value: formatScaledDecimal(res) };
-      }
-      case 'binary': {
-        if (node.op === '&&') {
-          const left = toScalar(evaluateRaw(node.left, 'scalar', depth + 1));
-          if (isFormulaError(left)) return left;
-          if (!toBoolean(left)) return false;
-          const right = toScalar(evaluateRaw(node.right, 'scalar', depth + 1));
-          if (isFormulaError(right)) return right;
-          return toBoolean(right);
-        }
-        if (node.op === '||') {
-          const left = toScalar(evaluateRaw(node.left, 'scalar', depth + 1));
-          if (isFormulaError(left)) return left;
-          if (toBoolean(left)) return true;
-          const right = toScalar(evaluateRaw(node.right, 'scalar', depth + 1));
-          if (isFormulaError(right)) return right;
-          return toBoolean(right);
-        }
-        const left = toScalar(evaluateRaw(node.left, 'scalar', depth + 1));
-        if (isFormulaError(left)) return left;
-        const right = toScalar(evaluateRaw(node.right, 'scalar', depth + 1));
-        if (isFormulaError(right)) return right;
-
-        if (node.op === '==' || node.op === '=') {
-          if (
-            context.strictNullComparison &&
-            (left === null || right === null) &&
-            node.left.kind !== 'null' &&
-            node.right.kind !== 'null'
-          ) {
-            return { error: '#VALUE!' };
-          }
-          const cmp = compareScalars(left, right);
-          return cmp === 0;
-        }
-        if (node.op === '!=') {
-          if (
-            context.strictNullComparison &&
-            (left === null || right === null) &&
-            node.left.kind !== 'null' &&
-            node.right.kind !== 'null'
-          ) {
-            return { error: '#VALUE!' };
-          }
-          const cmp = compareScalars(left, right);
-          return cmp !== 0;
-        }
-        if (
-          node.op === '<' ||
-          node.op === '<=' ||
-          node.op === '>' ||
-          node.op === '>='
-        ) {
-          if (
-            context.strictNullComparison &&
-            (left === null || right === null)
-          ) {
-            return { error: '#VALUE!' };
-          }
-          const cmp = compareScalars(left, right);
-          if (cmp === null) return { error: '#VALUE!' };
-          if (node.op === '<') return cmp < 0;
-          if (node.op === '<=') return cmp <= 0;
-          if (node.op === '>') return cmp > 0;
-          return cmp >= 0;
-        }
-        if (
-          node.op === '+' &&
-          (typeof left === 'string' || typeof right === 'string') &&
-          !(isDecimalValue(left) && isDecimalValue(right))
-        ) {
-          const ls = scalarToScaled(left);
-          const rs = scalarToScaled(right);
-          // Only concatenate strings when at least one side is non-numeric text
-          if (ls === null || rs === null) {
-            const combined =
-              formatFormulaScalar(left) + formatFormulaScalar(right);
-            if (combined.length > maxConcat) {
-              throw new BudgetError(`String length exceeds ${maxConcat}`);
-            }
-            return combined;
-          }
-        }
-        const ls = scalarToScaled(left);
-        const rs = scalarToScaled(right);
-        if (ls === null || rs === null) return { error: '#VALUE!' };
-        if (node.op === '+') {
-          return {
-            kind: 'decimal',
-            value: formatScaledDecimal(addScaled(ls, rs)),
-          };
-        }
-        if (node.op === '-') {
-          return {
-            kind: 'decimal',
-            value: formatScaledDecimal(subScaled(ls, rs)),
-          };
-        }
-        if (node.op === '*') {
-          return {
-            kind: 'decimal',
-            value: formatScaledDecimal(mulScaled(ls, rs)),
-          };
-        }
-        const divided = divScaled(ls, rs);
-        if (divided === null) return { error: '#DIV/0!' };
-        return { kind: 'decimal', value: formatScaledDecimal(divided) };
-      }
-      case 'member': {
-        const rawChain = unwrapMemberChain(node);
-        if (rawChain) {
-          const hasTrailingLength =
-            rawChain.length >= 2 && rawChain.at(-1) === 'length';
-          const [rawRoot] = rawChain;
-          if (
-            rawChain.length >= 2 &&
-            context.resolveMember &&
-            rawRoot !== 'formula' &&
-            rawRoot !== 'note' &&
-            rawRoot !== 'file' &&
-            rawRoot !== 'this'
-          ) {
-            const direct = context.resolveMember(rawChain);
-            if (direct !== undefined) {
-              return toScalar(direct);
-            }
-            if (hasTrailingLength && rawChain.length >= 3) {
-              const base = context.resolveMember(rawChain.slice(0, -1));
-              if (base !== undefined) {
-                const scalar = toScalar(base);
-                if (isFormulaError(scalar)) return scalar;
-                if (typeof scalar === 'string' || Array.isArray(scalar)) {
-                  return { kind: 'decimal', value: String(scalar.length) };
-                }
-                return context.strictNullComparison
-                  ? { error: '#VALUE!' }
-                  : { kind: 'decimal', value: '0' };
-              }
-            }
-            return { error: '#NAME?' };
-          }
-          const chain = hasTrailingLength ? rawChain.slice(0, -1) : rawChain;
-          let resolved: FormulaMatrixValue | FormulaScalar | undefined;
-          const [root, second, ...rest] = chain;
-          if (chain.length === 1) {
-            resolved = context.resolveField
-              ? context.resolveField(root)
-              : { error: '#NAME?' };
-          } else if (root === 'formula' && second) {
-            resolved = context.resolveFormula
-              ? context.resolveFormula(second)
-              : { error: '#NAME?' };
-          } else if (root === 'note' && second) {
-            resolved = context.resolveField
-              ? context.resolveField(second)
-              : null;
-          } else if (root === 'file' && second) {
-            resolved = readFileMetaProperty(context.file, second);
-          } else if (root === 'this' && second) {
-            if (context.resolveThis) {
-              resolved = context.resolveThis(chain.slice(1));
-            } else if (second === 'file' && rest[0]) {
-              resolved = readFileMetaProperty(context.currentFile, rest[0]);
-            } else {
-              resolved = null;
-            }
-          }
-          if (resolved !== undefined) {
-            const scalar = toScalar(resolved);
-            if (!hasTrailingLength) return scalar;
-            if (isFormulaError(scalar)) return scalar;
-            if (typeof scalar === 'string' || Array.isArray(scalar)) {
-              return { kind: 'decimal', value: String(scalar.length) };
-            }
-            return { kind: 'decimal', value: '0' };
-          }
-        }
-        const target = toScalar(evaluateRaw(node.object, 'scalar', depth + 1));
-        if (isFormulaError(target)) return target;
-        if (node.property === 'length') {
-          if (typeof target === 'string' || Array.isArray(target)) {
-            return { kind: 'decimal', value: String(target.length) };
-          }
-          return { kind: 'decimal', value: '0' };
-        }
-        return null;
-      }
-      case 'method': {
-        const chain = unwrapMemberChain(node.object);
-        const isRowFile = chain && chain.length === 1 && chain[0] === 'file';
-        const isThisFile =
-          chain &&
-          chain.length === 2 &&
-          chain[0] === 'this' &&
-          chain[1] === 'file';
-        if (isRowFile || isThisFile) {
-          const meta = isThisFile ? context.currentFile : context.file;
-          const argVals = node.args.map((a) =>
-            toScalar(evaluateRaw(a, 'scalar', depth + 1))
-          );
-          for (const a of argVals) if (isFormulaError(a)) return a;
-          const needle = formatFormulaScalar(argVals[0] ?? '');
-          if (node.method === 'hasTag') {
-            const tags = meta?.tags ?? [];
-            const clean = needle.replace(/^#/, '').toLowerCase();
-            return tags.some(
-              (t) => t.replace(/^#/, '').toLowerCase() === clean
-            );
-          }
-          if (node.method === 'inFolder') {
-            const folder = (meta?.folder ?? '').replace(/^\/|\/$/g, '');
-            const targetFolder = needle.replace(/^\/|\/$/g, '');
-            if (!targetFolder) return true;
-            return (
-              folder === targetFolder || folder.startsWith(`${targetFolder}/`)
-            );
-          }
-          if (node.method === 'hasLink') {
-            const links = meta?.links ?? [];
-            const targetLink = needle.toLowerCase();
-            return links.some((l) => l.toLowerCase() === targetLink);
-          }
-          return { error: '#NAME?' };
-        }
-
-        const target = toScalar(evaluateRaw(node.object, 'scalar', depth + 1));
-        if (isFormulaError(target)) return target;
-        const argVals = node.args.map((a) =>
-          toScalar(evaluateRaw(a, 'scalar', depth + 1))
-        );
-        for (const a of argVals) if (isFormulaError(a)) return a;
-
-        switch (node.method) {
-          case 'toFixed': {
-            const scaled = scalarToScaled(target);
-            if (scaled === null) return { error: '#VALUE!' };
-            const digitsScaled = argVals[0] ? scalarToScaled(argVals[0]) : 0n;
-            const digits =
-              digitsScaled === null ? 0 : Number(digitsScaled / SCALE_FACTOR);
-            return formatScaledDecimal(scaled, digits);
-          }
-          case 'round': {
-            const scaled = scalarToScaled(target);
-            if (scaled === null) return { error: '#VALUE!' };
-            const digitsScaled = argVals[0] ? scalarToScaled(argVals[0]) : 0n;
-            const digits =
-              digitsScaled === null ? 0 : Number(digitsScaled / SCALE_FACTOR);
-            return {
-              kind: 'decimal',
-              value: formatScaledDecimal(roundScaled(scaled, digits)),
-            };
-          }
-          case 'abs': {
-            const scaled = scalarToScaled(target);
-            if (scaled === null) return { error: '#VALUE!' };
-            return {
-              kind: 'decimal',
-              value: formatScaledDecimal(scaled < 0n ? -scaled : scaled),
-            };
-          }
-          case 'toString': {
-            return formatFormulaScalar(target);
-          }
-          case 'lower': {
-            return formatFormulaScalar(target).toLowerCase();
-          }
-          case 'upper': {
-            return formatFormulaScalar(target).toUpperCase();
-          }
-          case 'trim': {
-            return formatFormulaScalar(target).trim();
-          }
-          case 'contains': {
-            const needle = formatFormulaScalar(argVals[0] ?? '');
-            if (Array.isArray(target)) {
-              return target.some(
-                (item) =>
-                  formatFormulaScalar(item).toLowerCase() ===
-                  needle.toLowerCase()
-              );
-            }
-            return formatFormulaScalar(target)
-              .toLowerCase()
-              .includes(needle.toLowerCase());
-          }
-          case 'startsWith': {
-            return formatFormulaScalar(target).startsWith(
-              formatFormulaScalar(argVals[0] ?? '')
-            );
-          }
-          case 'endsWith': {
-            return formatFormulaScalar(target).endsWith(
-              formatFormulaScalar(argVals[0] ?? '')
-            );
-          }
-          case 'join': {
-            if (!Array.isArray(target)) return formatFormulaScalar(target);
-            const sep = formatFormulaScalar(argVals[0] ?? ', ');
-            const joined = target.map(formatFormulaScalar).join(sep);
-            if (joined.length > maxConcat) {
-              throw new BudgetError(`String length exceeds ${maxConcat}`);
-            }
-            return joined;
-          }
-          case 'sum':
-          case 'mean':
-          case 'avg':
-          case 'min':
-          case 'max':
-          case 'count': {
-            const items = Array.isArray(target) ? target : [target];
-            return evaluateAggregate(node.method.toUpperCase(), items);
-          }
-          default: {
-            return { error: '#NAME?' };
-          }
-        }
-      }
-      case 'call': {
-        return evaluateFormulaCall({
-          context,
-          depth,
-          evaluateAggregate,
-          evaluateRaw,
-          maxConcat,
-          mode,
-          node,
-          tick,
-          toScalar,
-        });
-      }
-      default: {
-        return { error: '#VALUE!' };
-      }
-    }
-  };
-
-  const evaluateAggregate = (
-    fn: string,
-    items: readonly FormulaScalar[]
-  ): FormulaScalar => {
-    for (const item of items) {
-      tick();
-      if (isFormulaError(item)) return item;
-    }
-    if (fn === 'COUNT') {
-      let count = 0;
-      for (const item of items) {
-        if (item !== null && item !== '') count += 1;
-      }
-      return { kind: 'decimal', value: String(count) };
-    }
-    const nums: bigint[] = [];
-    for (const item of items) {
-      if (item === null || item === '') continue;
-      const s = scalarToScaled(item);
-      if (s !== null) nums.push(s);
-    }
-    if (nums.length === 0) {
-      return fn === 'SUM' ? { kind: 'decimal', value: '0' } : null;
-    }
-    if (fn === 'SUM') {
-      let total = 0n;
-      for (const n of nums) total = addScaled(total, n);
-      return { kind: 'decimal', value: formatScaledDecimal(total) };
-    }
-    if (fn === 'AVG' || fn === 'MEAN') {
-      let total = 0n;
-      for (const n of nums) total = addScaled(total, n);
-      const avg = divScaled(total, BigInt(nums.length) * SCALE_FACTOR);
-      return avg === null
-        ? { error: '#DIV/0!' }
-        : { kind: 'decimal', value: formatScaledDecimal(avg) };
-    }
-    if (fn === 'MIN') {
-      let best = nums[0];
-      for (let i = 1; i < nums.length; i += 1) {
-        if (nums[i] < best) best = nums[i];
-      }
-      return { kind: 'decimal', value: formatScaledDecimal(best) };
-    }
-    if (fn === 'MAX') {
-      let best = nums[0];
-      for (let i = 1; i < nums.length; i += 1) {
-        if (nums[i] > best) best = nums[i];
-      }
-      return { kind: 'decimal', value: formatScaledDecimal(best) };
-    }
-    return { error: '#NAME?' };
-  };
-
+  const evaluator = new Evaluator(context, limits);
+  const { steps } = evaluator.budget;
+  let value: FormulaScalar;
   try {
-    const value = toScalar(evaluateRaw(ast, 'scalar', 0));
-    return {
-      display: formatFormulaScalar(value),
-      steps,
-      value,
-    };
+    value = toScalar(evaluator.scalar(ast, 0));
   } catch (error) {
-    if (error instanceof BudgetError) {
-      const value: FormulaErrorValue = { error: '#BUDGET!' };
-      return { display: '#BUDGET!', steps, value };
-    }
-    throw error;
+    if (!(error instanceof BudgetError)) throw error;
+    value = { error: '#BUDGET!' };
   }
+  return {
+    display: formatFormulaScalar(value),
+    steps: steps - evaluator.budget.steps,
+    value,
+  };
 }
 
 /** Evaluates formula from `source`, `context`, `limits` deterministically in the records formula and workbook engine. */
@@ -539,9 +464,7 @@ export function evaluateFormula(
   limits?: FormulaLimits
 ): FormulaEvalResult {
   const parsed = parseFormula(source, limits);
-  if (!parsed.ok) {
-    const value: FormulaErrorValue = { error: parsed.error };
-    return { display: parsed.error, steps: 0, value };
-  }
-  return evaluateFormulaAst(parsed.ast, context, limits);
+  if (parsed.ok) return evaluateFormulaAst(parsed.ast, context, limits);
+  const value = { error: parsed.error };
+  return { display: parsed.error, steps: 0, value };
 }

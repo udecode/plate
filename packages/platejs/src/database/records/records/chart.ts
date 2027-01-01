@@ -1,30 +1,27 @@
-import {
-  compareNaturalCodeUnits,
-  createAccumulator,
-  finalizeAccumulator,
-  mergeAccumulator,
-  pushToAccumulator,
-  type AggregateAccumulator,
-} from './aggregation';
+import { add, ZERO } from '../../decimal';
+import { toDecimal } from '../../values';
+import { aggregateCells, clampCount, pushTo } from './aggregation';
 import type {
   BasesChartConfig,
   BasesChartType,
   BasesEvaluatedRow,
 } from './bases-types';
-import { readProjectedRowField } from './projection';
+import { bucketLabel, readProjectedRowField } from './projection';
 import {
-  addScaled,
   formatFormulaScalar,
   formatScaledDecimal,
   isDecimalValue,
   isFormulaError,
   scalarToScaled,
+  toValue,
+  wireDecimal,
   type DecimalValue,
   type FormulaScalar,
   type LedgerSummaryKind,
 } from './scalars';
+import { element, escapeSvgText, image, label, titleOf } from './svg';
 
-const HARD_MAX_CHART_BUCKETS = 50;
+const MAX_BUCKETS = 50;
 
 /** Structured payload carrying `count`, `display`, `key`, `label`, `numericCount`, and more for the records formula and workbook engine. */
 export type ChartBucket = Readonly<{
@@ -62,196 +59,114 @@ export type ChartSvgOptions = Readonly<{
   width?: number;
 }>;
 
+const DIGITS = /\d+/y;
+function digitsAt(text: string, at: number): string | undefined {
+  DIGITS.lastIndex = at;
+  return DIGITS.exec(text)?.[0];
+}
+/** Orders `Week 2` before `Week 10`. */
+function compareNatural(a: string, b: string): number {
+  let i = 0;
+  let j = 0;
+  while (i < a.length && j < b.length) {
+    const [x, y] = [digitsAt(a, i), digitsAt(b, j)];
+    if (x && y) {
+      const [p, q] = [BigInt(x), BigInt(y)];
+      if (p !== q) return p < q ? -1 : 1;
+      if (x.length !== y.length) return x.length - y.length;
+    }
+    const side = a.charCodeAt(i) - b.charCodeAt(j);
+    if (side !== 0) return side;
+    i += x?.length ?? 1;
+    j += y?.length ?? 1;
+  }
+  return a.length - b.length;
+}
+
 /**
  * Projects rows into an exact-decimal 1D Bar, Line (with optional cumulative
- * running sum), or Donut chart model bounded by `HARD_MAX_CHART_BUCKETS`.
+ * running sum), or Donut chart model of at most 50 buckets.
  */
 export function projectChartView(
   rows: readonly BasesEvaluatedRow[],
   config: BasesChartConfig
 ): ChartProjection {
+  const { agg, chartType, xField, yField } = config;
   const diagnostics: string[] = [];
-  const rawMaxBuckets = config.maxBuckets;
-  const maxBuckets = Math.max(
-    1,
-    Math.min(
-      HARD_MAX_CHART_BUCKETS,
-      typeof rawMaxBuckets === 'number' && Number.isFinite(rawMaxBuckets)
-        ? Math.trunc(rawMaxBuckets)
-        : HARD_MAX_CHART_BUCKETS
-    )
-  );
-  const { agg } = config;
-  const { chartType } = config;
-  const { xField } = config;
-  const yField = config.yField ?? null;
+  const maxBuckets = clampCount(config.maxBuckets, 1, MAX_BUCKETS);
   const cumulative = chartType === 'line' && config.cumulative === true;
-  const horizontal = chartType === 'bar' && config.horizontal === true;
-
-  const bucketAcc = new Map<string, AggregateAccumulator>();
+  const groups = new Map<string, FormulaScalar[]>();
   let budgetExceeded = false;
-
   for (const row of rows) {
-    const label =
-      formatFormulaScalar(readProjectedRowField(row, xField)) ||
-      'Uncategorized';
-    let acc = bucketAcc.get(label);
-    if (!acc) {
-      if (bucketAcc.size >= maxBuckets) {
-        if (!budgetExceeded) {
-          budgetExceeded = true;
-          diagnostics.push(`Chart capped at ${maxBuckets} distinct buckets`);
-        }
-        continue;
-      }
-      acc = createAccumulator();
-      bucketAcc.set(label, acc);
-    }
-    const val = yField ? readProjectedRowField(row, yField) : null;
-    pushToAccumulator(acc, val);
+    const key = bucketLabel(row, xField);
+    if (groups.size >= maxBuckets && !groups.has(key)) budgetExceeded = true;
+    else pushTo(groups, key, readProjectedRowField(row, yField));
+  }
+  if (budgetExceeded) {
+    diagnostics.push(`Chart capped at ${maxBuckets} distinct buckets`);
   }
 
-  const sortedKeys = [...bucketAcc.keys()].sort(compareNaturalCodeUnits);
-  const overallAcc = createAccumulator();
-  const rawBuckets: Array<{
-    count: number;
-    key: string;
-    label: string;
-    numericCount: number;
-    scaled: bigint | null;
-    value: FormulaScalar;
-  }> = [];
-
-  let runningSum = 0n;
-  let runningBudgetExceeded = false;
-
-  for (const key of sortedKeys) {
-    const acc = bucketAcc.get(key);
-    if (!acc) continue;
-    const finalized = finalizeAccumulator(acc, agg);
-    let val = finalized.value;
-    let scaled = scalarToScaled(val);
-
-    if (cumulative && scaled !== null) {
-      if (runningBudgetExceeded) {
-        val = { error: '#BUDGET!' };
-        scaled = null;
-      } else {
-        try {
-          runningSum = addScaled(runningSum, scaled);
-          scaled = runningSum;
-          val = { kind: 'decimal', value: formatScaledDecimal(runningSum) };
-        } catch {
-          runningBudgetExceeded = true;
-          val = { error: '#BUDGET!' };
-          scaled = null;
-        }
-      }
+  let sum: typeof ZERO | null = ZERO;
+  const shown: FormulaScalar[] = [];
+  const bars: Array<Omit<ChartBucket, 'sharePercent'>> = [];
+  for (const key of [...groups.keys()].sort(compareNatural)) {
+    const values = groups.get(key) ?? [];
+    const cell = aggregateCells(values, agg);
+    let { value } = cell;
+    const number = toDecimal(toValue(value));
+    if (cumulative && number) {
+      sum &&= add(sum, number);
+      value = sum ? wireDecimal(sum) : { error: '#BUDGET!' };
     }
-
-    if (chartType === 'donut' && scaled !== null && scaled < 0n) {
+    if (chartType === 'donut' && Number(number?.m ?? 0) < 0) {
       diagnostics.push(
-        `Excluded negative bucket "${key}" (${formatScaledDecimal(scaled)}) from donut chart`
+        `Excluded negative bucket "${key}" (${cell.display}) from donut chart`
       );
       continue;
     }
-
-    mergeAccumulator(overallAcc, acc);
-    rawBuckets.push({
-      count: finalized.count,
-      key,
-      label: key,
-      numericCount: finalized.numericCount,
-      scaled,
-      value: val,
-    });
+    for (const item of values) shown.push(item);
+    const display = formatFormulaScalar(value);
+    bars.push({ ...cell, display, key, label: key, value });
   }
 
-  let minScaled: bigint | null = null;
-  let maxScaled: bigint | null = null;
-  let additiveSumScaled = 0n;
-  let additiveSumValid = true;
-  let numericBucketCount = 0;
-
-  for (const b of rawBuckets) {
-    if (b.scaled === null) continue;
-    numericBucketCount += 1;
-    if (minScaled === null || b.scaled < minScaled) minScaled = b.scaled;
-    if (maxScaled === null || b.scaled > maxScaled) maxScaled = b.scaled;
-    if (additiveSumValid) {
-      try {
-        additiveSumScaled = addScaled(additiveSumScaled, b.scaled);
-      } catch {
-        additiveSumValid = false;
-      }
-    }
-  }
-
-  const isAdditiveShare = !cumulative && (agg === 'sum' || agg === 'count');
-
-  const buckets: ChartBucket[] = rawBuckets.map((b) => {
-    let sharePercent: number | null = null;
-    if (
-      isAdditiveShare &&
-      b.scaled !== null &&
-      additiveSumValid &&
-      additiveSumScaled > 0n &&
-      b.scaled >= 0n
-    ) {
-      const bps = Number((b.scaled * 10_000n) / additiveSumScaled);
-      sharePercent = Number((bps / 100).toFixed(2));
-    }
-    return {
-      count: b.count,
-      display: formatFormulaScalar(b.value),
-      key: b.key,
-      label: b.label,
-      numericCount: b.numericCount,
-      sharePercent,
-      value: b.value,
-    };
-  });
-
-  let totalValue: DecimalValue | null = null;
-  if (!cumulative && numericBucketCount > 0) {
-    if (agg === 'sum' || agg === 'count') {
-      if (additiveSumValid) {
-        totalValue = {
-          kind: 'decimal',
-          value: formatScaledDecimal(additiveSumScaled),
-        };
-      }
-    } else {
-      const overallFinal = finalizeAccumulator(overallAcc, agg);
-      if (isDecimalValue(overallFinal.value)) {
-        totalValue = overallFinal.value;
-      }
-    }
-  }
-
+  const heights = bars.map(({ value }) => value);
+  const over = (
+    values: readonly FormulaScalar[],
+    kind: LedgerSummaryKind
+  ): DecimalValue | null => {
+    const { value } = aggregateCells(values, kind);
+    return isDecimalValue(value) ? value : null;
+  };
+  const isAdditive = agg === 'sum' || agg === 'count';
+  const maxValue = over(heights, 'max');
+  const total = isAdditive ? over(heights, 'sum') : over(shown, agg);
+  const totalValue = cumulative || !maxValue ? null : total;
+  const whole = isAdditive ? scalarToScaled(totalValue) : null;
   return {
     agg,
-    buckets,
+    buckets: bars.map((bar) => {
+      const part = scalarToScaled(bar.value);
+      const hasShare = whole && whole > 0n && part !== null && part >= 0n;
+      return {
+        ...bar,
+        // To a hundredth of a percent.
+        sharePercent: hasShare ? Number((part * 10_000n) / whole) / 100 : null,
+      };
+    }),
     budgetExceeded,
     chartType,
     cumulative,
     diagnostics,
-    horizontal,
-    maxValue:
-      maxScaled !== null
-        ? { kind: 'decimal', value: formatScaledDecimal(maxScaled) }
-        : null,
-    minValue:
-      minScaled !== null
-        ? { kind: 'decimal', value: formatScaledDecimal(minScaled) }
-        : null,
+    horizontal: chartType === 'bar' && config.horizontal === true,
+    maxValue,
+    minValue: over(heights, 'min'),
     totalValue,
     xField,
-    yField,
+    yField: yField ?? null,
   };
 }
 
-const DEFAULT_SVG_PALETTE = [
+const PALETTE = [
   '#2563eb',
   '#0d9488',
   '#d97706',
@@ -260,42 +175,195 @@ const DEFAULT_SVG_PALETTE = [
   '#0284c7',
   '#65a30d',
   '#ea580c',
-] as const;
+];
+const AXIS = { stroke: '#94a3b8', 'stroke-width': 1 };
+const EDGE = { stroke: '#cbd5e1', 'stroke-width': 1 };
+const TICK = { 'font-size': 10, fill: '#64748b' };
+const NAME = { 'font-size': 10, fill: '#475569' };
 
-function sanitizeXmlText(input: string): string {
-  let clean = '';
-  for (let i = 0; i < input.length; i += 1) {
-    const code = input.charCodeAt(i);
-    if (
-      code <= 0x08 ||
-      code === 0x0b ||
-      code === 0x0c ||
-      (code >= 0x0e && code <= 0x1f) ||
-      code === 0x7f
-    ) {
-      continue;
+interface Mark {
+  readonly bucket: ChartBucket;
+  readonly color: string;
+  readonly scaled: bigint;
+}
+/** A share of the whole. It divides as integers, so that 10^25 and 10^25 + 1 stay apart. */
+const ratio = (part: bigint, whole: bigint): number =>
+  Number((part * 1_000_000n) / whole) / 1_000_000;
+const describe = ({ bucket }: Mark) =>
+  titleOf(`${bucket.label}: ${bucket.display}`);
+
+function renderDonut(
+  { totalValue }: ChartProjection,
+  marks: readonly Mark[],
+  width: number,
+  height: number
+): string {
+  const cx = width * 0.36;
+  const cy = height * 0.5;
+  const outer = Math.min(cx, cy) - 24;
+  const inner = outer * 0.58;
+  const ring = (stroke: string, body?: string) =>
+    element(
+      'circle',
+      {
+        cx,
+        cy,
+        r: (outer + inner) / 2,
+        fill: 'none',
+        stroke,
+        'stroke-width': outer - inner,
+      },
+      body
+    );
+  const point = (radius: number, angle: number) =>
+    [cx + radius * Math.cos(angle), cy + radius * Math.sin(angle)] as const;
+  const positive = marks.filter(({ scaled }) => scaled > 0n);
+  const whole = positive.reduce((sum, { scaled }) => sum + scaled, 0n);
+  let from = -Math.PI / 2;
+  const slices = positive.map((mark) => {
+    const share = ratio(mark.scaled, whole);
+    const to = from + share * Math.PI * 2;
+    const [a, b] = [point(outer, from), point(outer, to)];
+    const [c, d] = [point(inner, to), point(inner, from)];
+    from = to;
+    // An arc that ends where it starts draws nothing.
+    const isClosed =
+      Math.abs(a[0] - b[0]) < 0.02 && Math.abs(a[1] - b[1]) < 0.02;
+    if (share >= 0.9999 || (share > 0.5 && isClosed)) {
+      return ring(mark.color, describe(mark));
     }
-    clean += input[i];
+    if (isClosed) return '';
+    const at = (place: readonly [number, number]) =>
+      place.map((part) => part.toFixed(2)).join(' ');
+    const arc = (radius: number, sweep: 0 | 1, end: typeof a) =>
+      `A ${at([radius, radius])} 0 ${share > 0.5 ? 1 : 0} ${sweep} ${at(end)}`;
+    const path = `M ${at(a)} ${arc(outer, 1, b)} L ${at(c)} ${arc(inner, 0, d)} Z`;
+    return element('path', { d: path, fill: mark.color }, describe(mark));
+  });
+  const legendX = Math.max(cx + outer + 28, width * 0.64);
+  const legend = marks.slice(0, 8).flatMap(({ bucket, color }, at) => {
+    const y = 36 + at * 24;
+    const { display, sharePercent } = bucket;
+    const share = sharePercent === null ? '' : ` (${sharePercent}%)`;
+    const text = `${bucket.label.slice(0, 18)}: ${display}${share}`;
+    return [
+      element('rect', {
+        x: legendX,
+        y: y - 9,
+        width: 10,
+        height: 10,
+        rx: 2,
+        fill: color,
+      }),
+      label(legendX + 16, y, text, { 'font-size': 11, fill: '#334155' }),
+    ];
+  });
+  return [
+    ...(positive.length > 0 ? slices : [ring('#cbd5e1')]),
+    totalValue
+      ? label(cx, cy + 4, totalValue.value, {
+          'text-anchor': 'middle',
+          'font-size': 14,
+          'font-weight': 600,
+          fill: '#0f172a',
+        })
+      : '',
+    ...legend,
+  ].join('');
+}
+
+/** Bars and lines. A horizontal chart swaps the two axes. */
+function renderPlot(
+  { chartType, horizontal }: ChartProjection,
+  marks: readonly Mark[],
+  palette: readonly string[],
+  width: number,
+  height: number
+): string {
+  const [left, right, top, bottom] = horizontal
+    ? [96, 24, 20, 36]
+    : [56, 20, 24, 46];
+  const plotWidth = Math.max(100, width - left - right);
+  const plotHeight = Math.max(80, height - top - bottom);
+  const floor = top + plotHeight;
+  const heights = marks.map(({ scaled }) => scaled);
+  const low = heights.reduce((a, b) => (a < b ? a : b), 0n);
+  const high = heights.reduce((a, b) => (a > b ? a : b), 0n);
+  const shareOf = (part: bigint) =>
+    high === low ? 0.5 : ratio(part, high - low);
+  const valueAt = (scaled: bigint) =>
+    horizontal
+      ? left + shareOf(scaled - low) * plotWidth
+      : top + shareOf(high - scaled) * plotHeight;
+  const zero = valueAt(0n);
+  const line = (
+    [x1, y1, x2, y2]: readonly number[],
+    style: Readonly<Record<string, number | string>>
+  ) => element('line', { x1, y1, x2, y2, ...style });
+  const end = { ...TICK, 'text-anchor': 'end' };
+  const [lowText, highText] = [low, high].map((value) =>
+    formatScaledDecimal(value)
+  );
+  const axes = horizontal
+    ? [
+        line([zero, top, zero, floor], AXIS),
+        line([left, floor, left + plotWidth, floor], EDGE),
+        label(left, floor + 16, lowText, { ...TICK, 'text-anchor': 'start' }),
+        label(left + plotWidth, floor + 16, highText, end),
+      ]
+    : [
+        line([left, zero, left + plotWidth, zero], AXIS),
+        line([left, top, left, floor], EDGE),
+        label(left - 6, top + 4, highText, end),
+        label(left - 6, floor, lowText, end),
+      ];
+
+  const step = (horizontal ? plotHeight : plotWidth) / marks.length;
+  const middleOf = (at: number) =>
+    (horizontal ? top : left) + step * at + step / 2;
+  const names = marks.map(({ bucket }, at) =>
+    horizontal
+      ? label(left - 8, middleOf(at) + 4, bucket.label.slice(0, 14), {
+          ...NAME,
+          'text-anchor': 'end',
+        })
+      : label(middleOf(at), floor + 18, bucket.label.slice(0, 12), {
+          ...NAME,
+          'text-anchor': 'middle',
+        })
+  );
+  if (chartType === 'line') {
+    const [color] = palette;
+    const points = marks.map(({ scaled }, at) =>
+      [middleOf(at), valueAt(scaled)].map((part) => part.toFixed(2)).join(',')
+    );
+    const dots = marks.map((mark, at) =>
+      element(
+        'circle',
+        { cx: middleOf(at), cy: valueAt(mark.scaled), r: 4, fill: color },
+        describe(mark)
+      )
+    );
+    const path = element('polyline', {
+      fill: 'none',
+      stroke: color,
+      'stroke-width': 2.5,
+      points: points.join(' '),
+    });
+    return [...axes, path, ...dots, ...names].join('');
   }
-  return clean
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
-}
-
-function bigIntRatio(numerator: bigint, denominator: bigint): number {
-  if (denominator === 0n) return 0;
-  // Scale to 10^6 fixed precision in BigInt so huge values like 10^25 vs 10^25+1 stay exact.
-  const MICRO = 1_000_000n;
-  const scaled = (numerator * MICRO) / denominator;
-  return Number(scaled) / 1_000_000;
-}
-
-function fmtCoord(n: number): string {
-  if (!Number.isFinite(n)) return '0.00';
-  return n.toFixed(2);
+  const thick = Math.max(8, Math.min(horizontal ? 32 : 48, step * 0.68));
+  const bars = marks.map((mark, at) => {
+    const value = valueAt(mark.scaled);
+    const along = middleOf(at) - thick / 2;
+    const from = Math.min(value, zero);
+    const size = Math.max(1, Math.abs(value - zero));
+    const box = horizontal
+      ? { x: from, y: along, width: size, height: thick }
+      : { x: along, y: from, width: thick, height: size };
+    return element('rect', { ...box, rx: 3, fill: mark.color }, describe(mark));
+  });
+  return [...axes, ...bars, ...names].join('');
 }
 
 /**
@@ -305,248 +373,32 @@ function fmtCoord(n: number): string {
  */
 export function renderChartSvg(
   projection: ChartProjection,
-  options?: ChartSvgOptions
+  options: ChartSvgOptions = {}
 ): string {
-  const rawWidth =
-    typeof options?.width === 'number' && Number.isFinite(options.width)
-      ? Math.trunc(options.width)
-      : 640;
-  const rawHeight =
-    typeof options?.height === 'number' && Number.isFinite(options.height)
-      ? Math.trunc(options.height)
-      : 320;
-  const width = Math.max(240, Math.min(1600, rawWidth));
-  const height = Math.max(180, Math.min(1200, rawHeight));
-  const palette =
-    options?.palette && options.palette.length > 0
-      ? options.palette
-      : DEFAULT_SVG_PALETTE;
-  const title = sanitizeXmlText(
-    options?.title ??
-      `${projection.chartType.toUpperCase()} chart of ${projection.yField ?? projection.agg} by ${projection.xField}`
-  );
-  const description = sanitizeXmlText(
-    options?.description ??
-      `${projection.buckets.length} bucket(s) aggregated with ${projection.agg}`
-  );
-
-  const numericEntries = projection.buckets
-    .map((b, idx) => ({
-      bucket: b,
-      color: palette[idx % palette.length],
-      scaled: scalarToScaled(b.value) ?? 0n,
-    }))
-    .filter((entry) => !isFormulaError(entry.bucket.value));
-
-  const header = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${title}"><title>${title}</title><desc>${description}</desc>`;
-
-  if (numericEntries.length === 0) {
-    return `${header}<rect x="0" y="0" width="${width}" height="${height}" fill="none" /><text x="${fmtCoord(width / 2)}" y="${fmtCoord(height / 2)}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" fill="#64748b">No chart data</text></svg>`;
+  const { agg, buckets, chartType, xField, yField } = projection;
+  const width = clampCount(options.width, 240, 1600, 640);
+  const height = clampCount(options.height, 180, 1200, 320);
+  const palette = options.palette?.length ? options.palette : PALETTE;
+  const {
+    description = `${buckets.length} bucket(s) aggregated with ${agg}`,
+    title = `${chartType.toUpperCase()} chart of ${yField ?? agg} by ${xField}`,
+  } = options;
+  const marks = buckets.flatMap((bucket, at): Mark[] => {
+    const scaled = scalarToScaled(bucket.value) ?? 0n;
+    const color = palette[at % palette.length];
+    return isFormulaError(bucket.value) ? [] : [{ bucket, color, scaled }];
+  });
+  let body = label(width / 2, height / 2, 'No chart data', {
+    ...TICK,
+    'font-size': 13,
+    'text-anchor': 'middle',
+  });
+  if (marks.length > 0) {
+    body =
+      chartType === 'donut'
+        ? renderDonut(projection, marks, width, height)
+        : renderPlot(projection, marks, palette, width, height);
   }
-
-  if (projection.chartType === 'donut') {
-    const positive = numericEntries.filter((e) => e.scaled > 0n);
-    const total = positive.reduce((acc, e) => acc + e.scaled, 0n);
-    const cx = width * 0.36;
-    const cy = height * 0.5;
-    const outerR = Math.min(cx - 24, cy - 24);
-    const innerR = outerR * 0.58;
-    const parts: string[] = [header];
-
-    if (positive.length === 0 || total === 0n) {
-      parts.push(
-        `<circle cx="${fmtCoord(cx)}" cy="${fmtCoord(cy)}" r="${fmtCoord((outerR + innerR) / 2)}" fill="none" stroke="#cbd5e1" stroke-width="${fmtCoord(outerR - innerR)}" />`
-      );
-    } else if (positive.length === 1) {
-      parts.push(
-        `<circle cx="${fmtCoord(cx)}" cy="${fmtCoord(cy)}" r="${fmtCoord((outerR + innerR) / 2)}" fill="none" stroke="${sanitizeXmlText(positive[0].color)}" stroke-width="${fmtCoord(outerR - innerR)}" />`
-      );
-    } else {
-      let angle = -Math.PI / 2;
-      for (const entry of positive) {
-        const frac = bigIntRatio(entry.scaled, total);
-        const sweep = frac * Math.PI * 2;
-        const endAngle = angle + sweep;
-        const x1 = cx + outerR * Math.cos(angle);
-        const y1 = cy + outerR * Math.sin(angle);
-        const x2 = cx + outerR * Math.cos(endAngle);
-        const y2 = cy + outerR * Math.sin(endAngle);
-        const collapsedArc =
-          Math.abs(x1 - x2) < 0.02 && Math.abs(y1 - y2) < 0.02;
-        if (frac >= 0.9999 || (sweep > Math.PI && collapsedArc)) {
-          parts.push(
-            `<circle cx="${fmtCoord(cx)}" cy="${fmtCoord(cy)}" r="${fmtCoord((outerR + innerR) / 2)}" fill="none" stroke="${sanitizeXmlText(entry.color)}" stroke-width="${fmtCoord(outerR - innerR)}"><title>${sanitizeXmlText(entry.bucket.label)}: ${sanitizeXmlText(entry.bucket.display)}</title></circle>`
-          );
-        } else if (sweep > 0 && !collapsedArc) {
-          const largeArc = sweep > Math.PI ? 1 : 0;
-          const ix1 = cx + innerR * Math.cos(endAngle);
-          const iy1 = cy + innerR * Math.sin(endAngle);
-          const ix2 = cx + innerR * Math.cos(angle);
-          const iy2 = cy + innerR * Math.sin(angle);
-          const d = `M ${fmtCoord(x1)} ${fmtCoord(y1)} A ${fmtCoord(outerR)} ${fmtCoord(outerR)} 0 ${largeArc} 1 ${fmtCoord(x2)} ${fmtCoord(y2)} L ${fmtCoord(ix1)} ${fmtCoord(iy1)} A ${fmtCoord(innerR)} ${fmtCoord(innerR)} 0 ${largeArc} 0 ${fmtCoord(ix2)} ${fmtCoord(iy2)} Z`;
-          parts.push(
-            `<path d="${d}" fill="${sanitizeXmlText(entry.color)}"><title>${sanitizeXmlText(entry.bucket.label)}: ${sanitizeXmlText(entry.bucket.display)}</title></path>`
-          );
-        }
-        angle = endAngle;
-      }
-    }
-
-    if (projection.totalValue) {
-      parts.push(
-        `<text x="${fmtCoord(cx)}" y="${fmtCoord(cy + 4)}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#0f172a">${sanitizeXmlText(projection.totalValue.value)}</text>`
-      );
-    }
-
-    const legendX = Math.max(cx + outerR + 28, width * 0.64);
-    const maxLegend = Math.min(numericEntries.length, 8);
-    for (let i = 0; i < maxLegend; i += 1) {
-      const entry = numericEntries[i];
-      const ly = 36 + i * 24;
-      const pct =
-        entry.bucket.sharePercent !== null
-          ? ` (${entry.bucket.sharePercent}%)`
-          : '';
-      parts.push(
-        `<rect x="${fmtCoord(legendX)}" y="${fmtCoord(ly - 9)}" width="10" height="10" rx="2" fill="${sanitizeXmlText(entry.color)}" />`
-      );
-      parts.push(
-        `<text x="${fmtCoord(legendX + 16)}" y="${fmtCoord(ly)}" font-family="system-ui, sans-serif" font-size="11" fill="#334155">${sanitizeXmlText(entry.bucket.label.slice(0, 18))}: ${sanitizeXmlText(entry.bucket.display)}${sanitizeXmlText(pct)}</text>`
-      );
-    }
-    parts.push('</svg>');
-    return parts.join('');
-  }
-
-  if (projection.chartType === 'bar' && projection.horizontal) {
-    const hPadLeft = 96;
-    const hPadRight = 24;
-    const hPadTop = 20;
-    const hPadBottom = 36;
-    const hPlotW = Math.max(100, width - hPadLeft - hPadRight);
-    const hPlotH = Math.max(80, height - hPadTop - hPadBottom);
-
-    let hMin = 0n;
-    let hMax = 0n;
-    for (const e of numericEntries) {
-      if (e.scaled < hMin) hMin = e.scaled;
-      if (e.scaled > hMax) hMax = e.scaled;
-    }
-    const hSpan = hMax - hMin;
-    const xForScaled = (s: bigint): number => {
-      if (hSpan === 0n) return hPadLeft + hPlotW / 2;
-      const ratio = bigIntRatio(s - hMin, hSpan);
-      return hPadLeft + ratio * hPlotW;
-    };
-    const zeroX = xForScaled(0n);
-    const hParts: string[] = [header];
-    hParts.push(
-      `<line x1="${fmtCoord(zeroX)}" y1="${hPadTop}" x2="${fmtCoord(zeroX)}" y2="${hPadTop + hPlotH}" stroke="#94a3b8" stroke-width="1" />`
-    );
-    hParts.push(
-      `<line x1="${hPadLeft}" y1="${hPadTop + hPlotH}" x2="${hPadLeft + hPlotW}" y2="${hPadTop + hPlotH}" stroke="#cbd5e1" stroke-width="1" />`
-    );
-    hParts.push(
-      `<text x="${hPadLeft}" y="${hPadTop + hPlotH + 16}" text-anchor="start" font-family="system-ui, sans-serif" font-size="10" fill="#64748b">${sanitizeXmlText(formatScaledDecimal(hMin))}</text>`
-    );
-    hParts.push(
-      `<text x="${hPadLeft + hPlotW}" y="${hPadTop + hPlotH + 16}" text-anchor="end" font-family="system-ui, sans-serif" font-size="10" fill="#64748b">${sanitizeXmlText(formatScaledDecimal(hMax))}</text>`
-    );
-    const rowStep = hPlotH / numericEntries.length;
-    const barH = Math.max(8, Math.min(32, rowStep * 0.68));
-    for (let i = 0; i < numericEntries.length; i += 1) {
-      const entry = numericEntries[i];
-      const cy = hPadTop + rowStep * i + rowStep / 2;
-      const valX = xForScaled(entry.scaled);
-      const rectX = Math.min(valX, zeroX);
-      const rectW = Math.max(1, Math.abs(valX - zeroX));
-      hParts.push(
-        `<rect x="${fmtCoord(rectX)}" y="${fmtCoord(cy - barH / 2)}" width="${fmtCoord(rectW)}" height="${fmtCoord(barH)}" rx="3" fill="${sanitizeXmlText(entry.color)}"><title>${sanitizeXmlText(entry.bucket.label)}: ${sanitizeXmlText(entry.bucket.display)}</title></rect>`
-      );
-      hParts.push(
-        `<text x="${hPadLeft - 8}" y="${fmtCoord(cy + 4)}" text-anchor="end" font-family="system-ui, sans-serif" font-size="10" fill="#475569">${sanitizeXmlText(entry.bucket.label.slice(0, 14))}</text>`
-      );
-    }
-    hParts.push('</svg>');
-    return hParts.join('');
-  }
-
-  // Bar & Line chart layout with exact BigInt domain scaling.
-  const padLeft = 56;
-  const padRight = 20;
-  const padTop = 24;
-  const padBottom = 46;
-  const plotW = Math.max(100, width - padLeft - padRight);
-  const plotH = Math.max(80, height - padTop - padBottom);
-
-  let domainMin = 0n;
-  let domainMax = 0n;
-  for (const e of numericEntries) {
-    if (e.scaled < domainMin) domainMin = e.scaled;
-    if (e.scaled > domainMax) domainMax = e.scaled;
-  }
-  const span = domainMax - domainMin;
-  const yForScaled = (s: bigint): number => {
-    if (span === 0n) return padTop + plotH / 2;
-    const ratio = bigIntRatio(domainMax - s, span);
-    return padTop + ratio * plotH;
-  };
-  const zeroY = yForScaled(0n);
-
-  const parts: string[] = [header];
-  // Baseline & gridlines
-  parts.push(
-    `<line x1="${padLeft}" y1="${fmtCoord(zeroY)}" x2="${padLeft + plotW}" y2="${fmtCoord(zeroY)}" stroke="#94a3b8" stroke-width="1" />`
-  );
-  parts.push(
-    `<line x1="${padLeft}" y1="${padTop}" x2="${padLeft}" y2="${padTop + plotH}" stroke="#cbd5e1" stroke-width="1" />`
-  );
-  parts.push(
-    `<text x="${padLeft - 6}" y="${padTop + 4}" text-anchor="end" font-family="system-ui, sans-serif" font-size="10" fill="#64748b">${sanitizeXmlText(formatScaledDecimal(domainMax))}</text>`
-  );
-  parts.push(
-    `<text x="${padLeft - 6}" y="${padTop + plotH}" text-anchor="end" font-family="system-ui, sans-serif" font-size="10" fill="#64748b">${sanitizeXmlText(formatScaledDecimal(domainMin))}</text>`
-  );
-
-  const step = plotW / numericEntries.length;
-
-  if (projection.chartType === 'line') {
-    const coords = numericEntries.map((entry, i) => ({
-      entry,
-      x: padLeft + step * i + step / 2,
-      y: yForScaled(entry.scaled),
-    }));
-    const pointStr = coords
-      .map((pt) => `${fmtCoord(pt.x)},${fmtCoord(pt.y)}`)
-      .join(' ');
-    parts.push(
-      `<polyline fill="none" stroke="${sanitizeXmlText(palette[0])}" stroke-width="2.5" points="${pointStr}" />`
-    );
-    for (const pt of coords) {
-      parts.push(
-        `<circle cx="${fmtCoord(pt.x)}" cy="${fmtCoord(pt.y)}" r="4" fill="${sanitizeXmlText(palette[0])}"><title>${sanitizeXmlText(pt.entry.bucket.label)}: ${sanitizeXmlText(pt.entry.bucket.display)}</title></circle>`
-      );
-      parts.push(
-        `<text x="${fmtCoord(pt.x)}" y="${padTop + plotH + 18}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" fill="#475569">${sanitizeXmlText(pt.entry.bucket.label.slice(0, 12))}</text>`
-      );
-    }
-  } else {
-    const barW = Math.max(8, Math.min(48, step * 0.68));
-    for (let i = 0; i < numericEntries.length; i += 1) {
-      const entry = numericEntries[i];
-      const cx = padLeft + step * i + step / 2;
-      const valY = yForScaled(entry.scaled);
-      const rectY = Math.min(valY, zeroY);
-      const rectH = Math.max(1, Math.abs(valY - zeroY));
-      parts.push(
-        `<rect x="${fmtCoord(cx - barW / 2)}" y="${fmtCoord(rectY)}" width="${fmtCoord(barW)}" height="${fmtCoord(rectH)}" rx="3" fill="${sanitizeXmlText(entry.color)}"><title>${sanitizeXmlText(entry.bucket.label)}: ${sanitizeXmlText(entry.bucket.display)}</title></rect>`
-      );
-      parts.push(
-        `<text x="${fmtCoord(cx)}" y="${padTop + plotH + 18}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" fill="#475569">${sanitizeXmlText(entry.bucket.label.slice(0, 12))}</text>`
-      );
-    }
-  }
-
-  parts.push('</svg>');
-  return parts.join('');
+  const about = element('desc', {}, escapeSvgText(description));
+  return image(width, height, title, about + body);
 }

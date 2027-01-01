@@ -11,9 +11,29 @@ import {
 } from './relations';
 import type { FormulaLimits } from './scalars';
 
-export function relationalNodeKey(tableId: string, columnId: string): string {
-  return `${tableId}.${columnId}`;
+export const columnKey = (tableId: string, columnId: string): string =>
+  `${tableId}.${columnId}`;
+
+/** Finds tables by id or name, and named ranges, both without case. */
+export function indexWorkspace(workspace: RelationalWorkspaceInput) {
+  const tables = new Map<string, RelationalTableInput>();
+  for (const table of workspace.tables) {
+    tables.set(table.schema.id.toLowerCase(), table);
+    tables.set(table.schema.name.trim().toLowerCase(), table);
+  }
+  const ranges = new Map<string, RelationalNamedRange>();
+  for (const [name, range] of Object.entries(workspace.namedRanges ?? {})) {
+    ranges.set(name.toLowerCase(), range);
+  }
+  return {
+    rangeNamed: (name: string) => ranges.get(name.toLowerCase()),
+    tableNamed: (name: string) => tables.get(name.toLowerCase()),
+  };
 }
+
+/** The field that `this.field` and `this.properties.field` name. */
+export const ownField = (path: readonly string[]): string | undefined =>
+  path[0] === 'properties' && path[1] ? path[1] : path[0];
 
 /**
  * Compiles all relational column dependencies (relations, synthesized back-links,
@@ -25,364 +45,116 @@ export function extractRelationalDependencies(
   workspace: RelationalWorkspaceInput,
   limits?: FormulaLimits
 ): RelationalDependencyGraph {
-  const tableByKey = new Map<string, RelationalTableInput>();
   const backlinksByTable: Record<string, RelationalBacklinkMeta[]> =
     Object.create(null);
-  const backlinkByTableAndCol = new Map<string, RelationalBacklinkMeta>();
-  const colByTableAndId = new Map<string, RelationalColumnDef>();
-  const dependenciesByNode: Record<string, RelationalColumnRef[]> =
+  const dependenciesByNode: Record<string, readonly RelationalColumnRef[]> =
     Object.create(null);
   const parseErrorsByNode: Record<string, string> = Object.create(null);
   const primaryDisplayDeps: Record<string, RelationalColumnRef> =
     Object.create(null);
   const unresolvedNodes: string[] = [];
+  const { rangeNamed, tableNamed } = indexWorkspace(workspace);
+  /** The table on the other side of each relation and back-link. */
+  const targets = new Map<string, string>();
 
-  for (const table of workspace.tables) {
-    tableByKey.set(table.schema.id, table);
-    tableByKey.set(table.schema.id.toLowerCase(), table);
-    tableByKey.set(table.schema.name.trim().toLowerCase(), table);
-    backlinksByTable[table.schema.id] = [];
-    for (const col of table.schema.columns) {
-      colByTableAndId.set(relationalNodeKey(table.schema.id, col.id), col);
-    }
-  }
-
-  const namedRangesByLower = new Map<string, RelationalNamedRange>();
-  if (workspace.namedRanges) {
-    for (const [name, range] of Object.entries(workspace.namedRanges)) {
-      namedRangesByLower.set(name.toLowerCase(), range);
-    }
-  }
-
-  // Synthesize two-way back-link metadata on target tables.
-  for (const table of workspace.tables) {
-    for (const col of table.schema.columns) {
+  for (const { schema } of workspace.tables) backlinksByTable[schema.id] = [];
+  for (const { schema } of workspace.tables) {
+    for (const col of schema.columns) {
       if (col.kind !== 'relation') continue;
-      const targetTable =
-        tableByKey.get(col.targetTable) ??
-        tableByKey.get(col.targetTable.toLowerCase());
-      const resolvedTargetId = targetTable?.schema.id ?? col.targetTable;
-      if (targetTable?.schema.primaryColumn) {
-        primaryDisplayDeps[relationalNodeKey(table.schema.id, col.id)] = {
-          columnId: targetTable.schema.primaryColumn,
-          tableId: resolvedTargetId,
-        };
-      }
-      const backlinkId = resolveBacklinkColumnId(table.schema.id, col);
-      if (!backlinkId || !targetTable) continue;
-      const meta: RelationalBacklinkMeta = {
-        columnId: backlinkId,
+      const key = columnKey(schema.id, col.id);
+      const target = tableNamed(col.targetTable)?.schema;
+      if (!target) continue;
+      targets.set(key, target.id);
+      const { id: tableId, primaryColumn: columnId } = target;
+      if (columnId) primaryDisplayDeps[key] = { columnId, tableId };
+      const backlink = resolveBacklinkColumnId(schema.id, col);
+      if (!backlink) continue;
+      backlinksByTable[tableId].push({
+        columnId: backlink,
         sourceColumnId: col.id,
-        sourceTableId: table.schema.id,
-        targetTableId: resolvedTargetId,
-      };
-      backlinksByTable[resolvedTargetId].push(meta);
-      const blKey = relationalNodeKey(resolvedTargetId, backlinkId);
-      backlinkByTableAndCol.set(blKey, meta);
-      dependenciesByNode[blKey] = [
-        { columnId: col.id, tableId: table.schema.id },
+        sourceTableId: schema.id,
+        targetTableId: tableId,
+      });
+      const backlinkKey = columnKey(tableId, backlink);
+      targets.set(backlinkKey, schema.id);
+      dependenciesByNode[backlinkKey] = [
+        { columnId: col.id, tableId: schema.id },
       ];
-      if (table.schema.primaryColumn) {
-        primaryDisplayDeps[blKey] = {
-          columnId: table.schema.primaryColumn,
-          tableId: table.schema.id,
+      if (schema.primaryColumn) {
+        primaryDisplayDeps[backlinkKey] = {
+          columnId: schema.primaryColumn,
+          tableId: schema.id,
         };
       }
     }
   }
 
-  const addUniqueDep = (
-    list: RelationalColumnRef[],
-    seen: Set<string>,
-    dep: RelationalColumnRef
-  ) => {
-    const key = relationalNodeKey(dep.tableId, dep.columnId);
-    if (!seen.has(key)) {
-      seen.add(key);
-      list.push(dep);
-    }
-  };
-
-  const resolveTableId = (raw: string): string | null => {
-    const found = tableByKey.get(raw) ?? tableByKey.get(raw.toLowerCase());
-    return found ? found.schema.id : null;
-  };
-
-  const resolveRelationTargetTable = (
-    tableId: string,
-    relationColId: string
-  ): string | null => {
-    const key = relationalNodeKey(tableId, relationColId);
-    const col = colByTableAndId.get(key);
-    if (col?.kind === 'relation') {
-      return resolveTableId(col.targetTable);
-    }
-    const bl = backlinkByTableAndCol.get(key);
-    if (bl) return bl.sourceTableId;
-    return null;
-  };
-
-  const extractFormulaDepsInto = (
-    expr: string,
-    defaultTableId: string,
-    outerTableId: string,
-    nodeKey: string,
-    deps: RelationalColumnRef[],
-    seen: Set<string>
-  ) => {
-    const parsed = parseFormula(expr, limits);
-    if (!parsed.ok) {
-      parseErrorsByNode[nodeKey] = parsed.message;
-      unresolvedNodes.push(nodeKey);
-      return;
-    }
-    const rawDeps = extractFormulaDependencies(parsed.ast);
-    for (const dep of rawDeps) {
-      if (dep.kind === 'sheet' && dep.sheet) {
-        const targetId = resolveTableId(dep.sheet);
-        if (!targetId || dep.refKind === 'range') {
-          parseErrorsByNode[nodeKey] =
-            `Unresolved table ref: ${dep.sheet}!${dep.name}`;
-          unresolvedNodes.push(nodeKey);
-          continue;
-        }
-        addUniqueDep(deps, seen, { columnId: dep.name, tableId: targetId });
-      } else if (dep.kind === 'this') {
-        const rest = dep.name.startsWith('this.')
-          ? dep.name.slice('this.'.length)
-          : dep.name;
-        const afterProps = rest.startsWith('properties.')
-          ? rest.slice('properties.'.length)
-          : rest;
-        const field = afterProps.split('.')[0];
-        if (field) {
-          addUniqueDep(deps, seen, { columnId: field, tableId: outerTableId });
-        }
-      } else if (dep.kind === 'field') {
-        const namedRange = namedRangesByLower.get(dep.name.toLowerCase());
-        if (namedRange) {
-          const targetId = resolveTableId(namedRange.table);
-          if (!targetId) {
-            parseErrorsByNode[nodeKey] = `Unresolved named range: ${dep.name}`;
-            unresolvedNodes.push(nodeKey);
-            continue;
-          }
-          addUniqueDep(deps, seen, {
-            columnId: namedRange.ref,
-            tableId: targetId,
-          });
+  const dependenciesOf = (
+    col: RelationalColumnDef,
+    tableId: string
+  ): readonly RelationalColumnRef[] => {
+    const key = columnKey(tableId, col.id);
+    const found = new Map<string, RelationalColumnRef>();
+    const add = (owner: string, columnId: string) => {
+      const ref = { columnId, tableId: owner };
+      const refKey = columnKey(owner, columnId);
+      if (!found.has(refKey)) found.set(refKey, ref);
+    };
+    const fail = (message: string) => {
+      parseErrorsByNode[key] = message;
+      unresolvedNodes.push(key);
+    };
+    /** A bare name in the formula is a column of `owner`. */
+    const addFormula = (source: string, owner: string) => {
+      const parsed = parseFormula(source, limits);
+      if (!parsed.ok) {
+        fail(parsed.message);
+        return;
+      }
+      for (const needed of extractFormulaDependencies(parsed.ast)) {
+        const { kind, name, refKind, sheet } = needed;
+        if (kind === 'sheet' && sheet) {
+          const target = refKind === 'range' ? undefined : tableNamed(sheet);
+          if (target) add(target.schema.id, name);
+          else fail(`Unresolved table ref: ${sheet}!${name}`);
+        } else if (kind === 'this') {
+          const field = ownField(name.split('.').slice(1));
+          if (field) add(tableId, field);
+        } else if (kind === 'field') {
+          const range = rangeNamed(name);
+          const target = range && tableNamed(range.table);
+          if (range && !target) fail(`Unresolved named range: ${name}`);
+          else add(target?.schema.id ?? owner, range?.ref ?? name);
         } else {
-          addUniqueDep(deps, seen, {
-            columnId: dep.name,
-            tableId: defaultTableId,
-          });
+          fail(`Unsupported dependency kind "${kind}" in relational formula`);
         }
+      }
+    };
+    if (col.kind === 'formula') addFormula(col.formula, tableId);
+    else if (col.kind === 'lookup' || col.kind === 'rollup') {
+      add(tableId, col.relationColumn);
+      const target = targets.get(columnKey(tableId, col.relationColumn));
+      if (target === undefined) {
+        fail(`Unresolved relation column: ${col.relationColumn}`);
       } else {
-        parseErrorsByNode[nodeKey] =
-          `Unsupported dependency kind "${dep.kind}" in relational formula`;
-        unresolvedNodes.push(nodeKey);
+        add(target, col.targetColumn);
+        const filter = col.kind === 'rollup' ? col.filter?.trim() : '';
+        if (filter) addFormula(filter, target);
       }
     }
+    return [...found.values()];
   };
-
-  for (const table of workspace.tables) {
-    const tableId = table.schema.id;
-    for (const col of table.schema.columns) {
-      const nodeKey = relationalNodeKey(tableId, col.id);
-      const deps: RelationalColumnRef[] = [];
-      const seen = new Set<string>();
-
-      if (col.kind === 'lookup' || col.kind === 'rollup') {
-        addUniqueDep(deps, seen, { columnId: col.relationColumn, tableId });
-        const targetTableId = resolveRelationTargetTable(
-          tableId,
-          col.relationColumn
-        );
-        if (!targetTableId) {
-          parseErrorsByNode[nodeKey] =
-            `Unresolved relation column: ${col.relationColumn}`;
-          unresolvedNodes.push(nodeKey);
-        } else {
-          addUniqueDep(deps, seen, {
-            columnId: col.targetColumn,
-            tableId: targetTableId,
-          });
-          if (col.kind === 'rollup' && col.filter?.trim()) {
-            extractFormulaDepsInto(
-              col.filter,
-              targetTableId,
-              tableId,
-              nodeKey,
-              deps,
-              seen
-            );
-          }
-        }
-      } else if (col.kind === 'formula') {
-        extractFormulaDepsInto(
-          col.formula,
-          tableId,
-          tableId,
-          nodeKey,
-          deps,
-          seen
-        );
-      }
-
-      dependenciesByNode[nodeKey] = deps;
+  for (const { schema } of workspace.tables) {
+    for (const col of schema.columns) {
+      const key = columnKey(schema.id, col.id);
+      dependenciesByNode[key] = dependenciesOf(col, schema.id);
     }
   }
-
   return {
     backlinksByTable,
     dependenciesByNode,
     parseErrorsByNode,
     primaryDisplayDeps,
     unresolvedNodes,
-  };
-}
-
-export function findCycleAndDepthInfo(
-  nodeKeys: readonly string[],
-  depsByNode: Readonly<Record<string, readonly RelationalColumnRef[]>>
-): Readonly<{
-  cycleBlocked: ReadonlySet<string>;
-  cycleParticipants: readonly string[];
-  depthByNode: ReadonlyMap<string, number>;
-  topoOrder: readonly string[];
-}> {
-  const known = new Set(nodeKeys);
-  const adj = new Map<string, string[]>();
-  for (const k of nodeKeys) {
-    const edges = (depsByNode[k] ?? [])
-      .map((d) => relationalNodeKey(d.tableId, d.columnId))
-      .filter((target) => known.has(target));
-    adj.set(k, edges);
-  }
-
-  // Iterative Tarjan SCC on dependency graph (edge u -> v means u depends on v).
-  let indexCounter = 0;
-  const indices = new Map<string, number>();
-  const lowlink = new Map<string, number>();
-  const onStack = new Set<string>();
-  const tarjanStack: string[] = [];
-  const cycleSet = new Set<string>();
-
-  for (const root of nodeKeys) {
-    if (indices.has(root)) continue;
-    const callStack: Array<{ edgeIndex: number; node: string }> = [
-      { edgeIndex: 0, node: root },
-    ];
-    indices.set(root, indexCounter);
-    lowlink.set(root, indexCounter);
-    indexCounter += 1;
-    tarjanStack.push(root);
-    onStack.add(root);
-
-    while (callStack.length > 0) {
-      const frame = callStack.at(-1);
-      if (!frame) break;
-      const v = frame.node;
-      const neighbors = adj.get(v) ?? [];
-
-      if (frame.edgeIndex < neighbors.length) {
-        const w = neighbors[frame.edgeIndex];
-        frame.edgeIndex += 1;
-        if (!indices.has(w)) {
-          indices.set(w, indexCounter);
-          lowlink.set(w, indexCounter);
-          indexCounter += 1;
-          tarjanStack.push(w);
-          onStack.add(w);
-          callStack.push({ edgeIndex: 0, node: w });
-        } else if (onStack.has(w)) {
-          lowlink.set(v, Math.min(lowlink.get(v) ?? 0, indices.get(w) ?? 0));
-        }
-        continue;
-      }
-
-      callStack.pop();
-      const parentFrame = callStack.at(-1);
-      if (parentFrame) {
-        const parent = parentFrame.node;
-        lowlink.set(
-          parent,
-          Math.min(lowlink.get(parent) ?? 0, lowlink.get(v) ?? 0)
-        );
-      }
-
-      if (lowlink.get(v) === indices.get(v)) {
-        const scc: string[] = [];
-        while (tarjanStack.length > 0) {
-          const w = tarjanStack.pop();
-          if (w === undefined) break;
-          onStack.delete(w);
-          scc.push(w);
-          if (w === v) break;
-        }
-        if (scc.length > 1) {
-          for (const member of scc) cycleSet.add(member);
-        } else if (scc.length === 1) {
-          const only = scc[0];
-          if ((adj.get(only) ?? []).includes(only)) {
-            cycleSet.add(only);
-          }
-        }
-      }
-    }
-  }
-
-  // Kahn topological sort over reverse edges (dep -> dependent) to isolate
-  // cycle participants + downstream cycle-blocked nodes and compute depths.
-  const inDegree = new Map<string, number>();
-  const dependents = new Map<string, string[]>();
-  for (const k of nodeKeys) {
-    inDegree.set(k, 0);
-    dependents.set(k, []);
-  }
-  for (const k of nodeKeys) {
-    const uniqueDeps = new Set(adj.get(k));
-    inDegree.set(k, uniqueDeps.size);
-    for (const dep of uniqueDeps) {
-      dependents.get(dep)?.push(k);
-    }
-  }
-
-  const queue: string[] = [];
-  const depthByNode = new Map<string, number>();
-  for (const k of nodeKeys) {
-    if ((inDegree.get(k) ?? 0) === 0) {
-      queue.push(k);
-      depthByNode.set(k, 0);
-    }
-  }
-
-  const topoOrder: string[] = [];
-  let head = 0;
-  while (head < queue.length) {
-    const cur = queue[head];
-    head += 1;
-    topoOrder.push(cur);
-    const curDepth = depthByNode.get(cur) ?? 0;
-    for (const next of dependents.get(cur) ?? []) {
-      const nextDepth = Math.max(depthByNode.get(next) ?? 0, curDepth + 1);
-      depthByNode.set(next, nextDepth);
-      const deg = (inDegree.get(next) ?? 1) - 1;
-      inDegree.set(next, deg);
-      if (deg === 0) queue.push(next);
-    }
-  }
-
-  const resolvedSet = new Set(topoOrder);
-  const cycleBlocked = new Set<string>();
-  for (const k of nodeKeys) {
-    if (!resolvedSet.has(k)) cycleBlocked.add(k);
-  }
-
-  return {
-    cycleBlocked,
-    cycleParticipants: [...cycleSet].sort(),
-    depthByNode,
-    topoOrder,
   };
 }

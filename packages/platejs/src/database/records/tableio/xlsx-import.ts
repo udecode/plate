@@ -1,24 +1,24 @@
+import { XmlCursor, type XmlEvent } from '../../../internal/edge-xml';
+import { SafeZipReader } from '../../../internal/edge-zip';
 import { formatIsoDate } from '../records/dates';
 import { columnIndexToExcelLetters } from './columns';
-import { deduplicateHeaders } from './csv';
-import { nullProto } from './encoding';
 import { isSafeExcelFormula } from './excel-formulas';
 import {
-  inferTableColumns,
+  collectTable,
   normalizeExcelFloatString,
   parseStrictIsoDateString,
 } from './inference';
 import {
+  checkLimit,
+  failureOf,
+  refuse,
   resolveTableIoLimits,
-  tableIoFailure,
-  type TableIoDetectedFormula,
-  type TableIoErrorCode,
+  type ResolvedTableIoLimits,
   type TableIoLimits,
   type TableIoParseResult,
   type TableIoParsedTable,
+  type TableStreamEvent,
 } from './tables';
-import { scanSafeXml } from './xml';
-import { readSafeZipArchive, type SafeZipEntry } from './zip';
 
 /** Structured payload carrying `limits`, `sheetIndex`, `sheetName` for the edge-safe engine. */
 export type ParseXlsxOptions = Readonly<{
@@ -27,631 +27,371 @@ export type ParseXlsxOptions = Readonly<{
   sheetName?: string;
 }>;
 
-// OOXML `.xlsx` Parser (ECMA-376, safe ZIP + callback XML scanner)
+// OOXML `.xlsx` Parser (ECMA-376, safe ZIP + pull XML cursor)
 
-const EXTERNAL_URI_SCHEME_RE = /^(?:[a-z][a-z0-9+.-]*:|\\\\)/i;
+const EXTERNAL_TARGET_RE = /^(?:[a-z][a-z0-9+.-]*:|\\\\)/i;
+const MACRO_PART_RE = /vbaproject\.bin|^xl\/(?:macrosheets|dialogsheets)\//;
+/** The days of Unix time at the day before 1900-01-01 and at 1904-01-01, where Excel starts to count. */
+const EPOCH_1900 = -25_568;
+const EPOCH_1904 = -24_107;
+const MAX_EXCEL_COLUMNS = 16_384;
 
-function resolveArchiveRelativePath(
-  baseDir: string,
-  target: string
-): string | null {
-  if (!target || target.includes('\\') || target.includes('\0')) return null;
-  if (EXTERNAL_URI_SCHEME_RE.test(target)) return null;
-  const cleaned = target.startsWith('/')
-    ? target.slice(1)
-    : baseDir
-      ? `${baseDir}/${target}`
-      : target;
+/** The path of a relationship target inside the archive, or null when it leaves the archive. */
+function resolveTarget(baseDir: string, target: string): string | null {
+  if (!target || /[\\\0]/.test(target)) return null;
+  const path = target.startsWith('/') ? target : `${baseDir}/${target}`;
   const parts: string[] = [];
-  for (const seg of cleaned.split('/')) {
-    if (!seg || seg === '.') continue;
-    if (seg === '..') {
-      if (parts.length === 0) return null;
-      parts.pop();
-    } else {
-      parts.push(seg);
-    }
+  for (const part of path.split('/')) {
+    if (part === '..' && !parts.pop()) return null;
+    if (part && part !== '.' && part !== '..') parts.push(part);
   }
-  return parts.join('/');
+  return parts.join('/') || null;
 }
 
-function parseExcelColumnLetters(letters: string): number {
-  let col = 0;
-  for (let i = 0; i < letters.length; i++) {
-    const code = letters.charCodeAt(i) - 64;
-    if (code < 1 || code > 26) return -1;
-    col = col * 26 + code;
+const isDateFormat = (code: string) => {
+  const marks = code.replaceAll(/"[^"]*"|\[[^\]]*\]|\\./g, '');
+  return /[dmy]/i.test(marks) && !/^[#0.,?%+\-E\s]+$/i.test(marks);
+};
+const isBuiltInDateFormat = (id: number) =>
+  (id >= 14 && id <= 22) || (id >= 45 && id <= 47);
+
+function dateOfSerial(serial: number, is1904: boolean): string | null {
+  const days = Math.floor(serial);
+  if (is1904) return formatIsoDate(days + EPOCH_1904);
+  if (days < 1) return null;
+  // Excel has a 1900-02-29, which is day 60.
+  return formatIsoDate(days + EPOCH_1900 - (days > 60 ? 1 : 0));
+}
+
+function cellPosition(ref: string) {
+  const [, letters, digits] = /^([A-Z]{1,3})(\d+)$/i.exec(ref.trim()) ?? [];
+  if (!letters) return null;
+  let column = 0;
+  for (const letter of letters.toUpperCase()) {
+    column = column * 26 + letter.charCodeAt(0) - 64;
   }
-  return col - 1;
+  const row = Number(digits);
+  return row > 0 && column <= MAX_EXCEL_COLUMNS
+    ? { column: column - 1, row: row - 1 }
+    : null;
 }
 
-function parseExcelCellRef(ref: string): { col: number; row: number } | null {
-  const m = /^([A-Za-z]{1,3})(\d+)$/.exec(ref.trim());
-  if (!m) return null;
-  const col = parseExcelColumnLetters(m[1].toUpperCase());
-  const row = Number.parseInt(m[2], 10) - 1;
-  if (col < 0 || col > 16_383 || row < 0) return null;
-  return { col, row };
-}
-
-function excelSerialToIsoDate(
-  serial: number,
-  date1904: boolean
-): string | null {
-  if (!Number.isFinite(serial)) return null;
-  const wholeDays = Math.floor(serial);
-  if (date1904) {
-    // 1904-01-01 is Unix day -24107
-    const unixDay = wholeDays - 24_107;
-    return formatIsoDate(unixDay);
+type OpenEvent = Extract<XmlEvent, { kind: 'open' }>;
+/** The elements that start from here on, to the end of `parent`. The caller can read on inside each one. */
+function* elementsOf(
+  cursor: XmlCursor,
+  parent?: string
+): Generator<OpenEvent, void> {
+  for (let event = cursor.next(); event; event = cursor.next()) {
+    if (event.kind === 'open') yield event;
+    else if (event.kind === 'close' && event.name === parent) return;
   }
-  // Excel 1900 epoch with Lotus 1-2-3 leap-year bug (serial 60 = bogus 1900-02-29)
-  if (wholeDays < 1) return null;
-  const adjusted = wholeDays > 60 ? wholeDays - 1 : wholeDays;
-  // Serial 1 = 1900-01-01 = Unix day -25567
-  const unixDay = adjusted - 25_568;
-  return formatIsoDate(unixDay);
 }
-
-function isBuiltInDateNumFmt(numFmtId: number): boolean {
-  return (
-    (numFmtId >= 14 && numFmtId <= 22) || (numFmtId >= 45 && numFmtId <= 47)
-  );
+/** The text from here to the end of `element`. */
+function readText(cursor: XmlCursor, element: string): string {
+  let text = '';
+  for (let event = cursor.next(); event; event = cursor.next()) {
+    if (event.kind === 'text') text += event.text;
+    else if (event.kind === 'close' && event.name === element) break;
+  }
+  return text;
 }
-
-function isCustomDateFormatCode(formatCode: string): boolean {
-  const stripped = formatCode
-    .replaceAll(/"[^"]*"/g, '')
-    .replaceAll(/\[[^\]]*\]/g, '')
-    .replaceAll(/\\./g, '');
-  return /[dmy]/i.test(stripped) && !/^[#0.,?%+\-E\s]+$/i.test(stripped);
+/** The text of all runs to the end of `element`, without the phonetic guides. */
+function readRuns(cursor: XmlCursor, element: 'is' | 'si'): string {
+  let text = '';
+  for (const { name } of elementsOf(cursor, element)) {
+    if (name === 'rPh') readText(cursor, name);
+    else if (name === 't') text += readText(cursor, name);
+  }
+  return text;
 }
 
 /** Parses and validates xlsx source from `bytes`, `options` for the edge-safe engine. */
 export async function parseXlsxSource(
   bytes: Uint8Array,
-  options?: ParseXlsxOptions
+  options: ParseXlsxOptions = {}
 ): Promise<TableIoParseResult> {
-  const limits = resolveTableIoLimits(options?.limits);
-  const zip = await readSafeZipArchive(bytes, limits);
-  if (!zip.ok) return zip;
-
-  const entryMap = new Map<string, SafeZipEntry>();
-  for (const entry of zip.entries) {
-    const lower = entry.name.toLowerCase();
-    if (
-      lower.includes('vbaproject.bin') ||
-      lower.startsWith('xl/macrosheets/') ||
-      lower.startsWith('xl/dialogsheets/')
-    ) {
-      return tableIoFailure(
-        'tableio-macro-blocked',
-        `Macro-enabled workbook part rejected: ${entry.name.slice(0, 64)}.`
-      );
-    }
-    if (lower.startsWith('xl/externallinks/')) {
-      return tableIoFailure(
-        'tableio-external-relationship',
-        'External workbook links are forbidden.'
-      );
-    }
-    entryMap.set(lower, entry);
-  }
-
-  const readEntryUtf8 = (
-    path: string
-  ):
-    | { ok: false; code: TableIoErrorCode; message: string }
-    | { ok: true; text: string } => {
-    const e = entryMap.get(path.toLowerCase());
-    if (!e) {
-      return tableIoFailure(
-        'tableio-invalid-xlsx',
-        `Missing required workbook part: ${path}.`
-      );
-    }
-    try {
-      return {
-        ok: true,
-        text: new TextDecoder('utf-8', { fatal: true }).decode(e.data),
-      };
-    } catch {
-      return tableIoFailure(
-        'tableio-invalid-xlsx',
-        `Invalid UTF-8 in workbook part: ${path}.`
-      );
-    }
-  };
-
-  // Validate ALL .rels files in the archive for TargetMode="External" or external URIs.
-  const parseRelsFile = (
-    relsPath: string,
-    baseDir: string
-  ):
-    | Readonly<{ code: TableIoErrorCode; message: string; ok: false }>
-    | Readonly<{ byId: Map<string, string>; ok: true }> => {
-    const content = readEntryUtf8(relsPath);
-    if (!content.ok) return content;
-    const byId = new Map<string, string>();
-    let relError: { code: TableIoErrorCode; message: string } | null = null;
-    const scan = scanSafeXml(
-      content.text,
-      {
-        onOpenTag(localName, attrs) {
-          if (relError || localName !== 'Relationship') return;
-          const targetMode = (attrs.TargetMode ?? '').trim().toLowerCase();
-          const target = (attrs.Target ?? '').trim();
-          const id = (attrs.Id ?? '').trim();
-          if (
-            targetMode === 'external' ||
-            EXTERNAL_URI_SCHEME_RE.test(target)
-          ) {
-            relError = {
-              code: 'tableio-external-relationship',
-              message: `External relationship rejected in ${relsPath}.`,
-            };
-            return;
-          }
-          const resolved = resolveArchiveRelativePath(baseDir, target);
-          if (!resolved) {
-            relError = {
-              code: 'tableio-path-traversal',
-              message: `Unsafe relationship target in ${relsPath}.`,
-            };
-            return;
-          }
-          if (id) byId.set(id, resolved);
-        },
-      },
-      limits
-    );
-    if (!scan.ok) return scan;
-    if (relError) {
-      return {
-        ...(relError as { code: TableIoErrorCode; message: string }),
-        ok: false,
-      };
-    }
-    return { byId, ok: true };
-  };
-
-  // Scan every .rels part in the archive.
-  for (const entry of zip.entries) {
-    if (entry.name.toLowerCase().endsWith('.rels')) {
-      const parent = entry.name.replace(/\/?_rels\/[^/]+$/i, '');
-      const check = parseRelsFile(entry.name, parent);
-      if (!check.ok) return check;
-    }
-  }
-
-  const rootRels = parseRelsFile('_rels/.rels', '');
-  if (!rootRels.ok) return rootRels;
-  const workbookPath =
-    [...rootRels.byId.values()].find((p) =>
-      p.toLowerCase().endsWith('workbook.xml')
-    ) ?? 'xl/workbook.xml';
-  const workbookDir = workbookPath.includes('/')
-    ? workbookPath.slice(0, workbookPath.lastIndexOf('/'))
-    : '';
-  const workbookFileName = workbookPath.includes('/')
-    ? workbookPath.slice(workbookPath.lastIndexOf('/') + 1)
-    : workbookPath;
-  const workbookRelsPath = workbookDir
-    ? `${workbookDir}/_rels/${workbookFileName}.rels`
-    : `_rels/${workbookFileName}.rels`;
-
-  const wbRels = parseRelsFile(workbookRelsPath, workbookDir);
-  if (!wbRels.ok) return wbRels;
-
-  const wbXml = readEntryUtf8(workbookPath);
-  if (!wbXml.ok) return wbXml;
-
-  let date1904 = false;
-  const sheetsMeta: Array<{ name: string; rId: string; state: string }> = [];
-  const wbScan = scanSafeXml(
-    wbXml.text,
-    {
-      onOpenTag(localName, attrs) {
-        if (localName === 'workbookPr') {
-          if (attrs.date1904 === '1' || attrs.date1904 === 'true') {
-            date1904 = true;
-          }
-        } else if (localName === 'sheet') {
-          const name = attrs.name ?? `Sheet${String(sheetsMeta.length + 1)}`;
-          const rId = attrs['r:id'] ?? attrs.id ?? '';
-          const state = attrs.state ?? 'visible';
-          sheetsMeta.push({ name, rId, state });
-        }
-      },
-    },
-    limits
-  );
-  if (!wbScan.ok) return wbScan;
-  if (sheetsMeta.length === 0) {
-    return tableIoFailure(
-      'tableio-invalid-xlsx',
-      'Workbook contains no worksheets.'
-    );
-  }
-  if (sheetsMeta.length > limits.maxSheets) {
-    return tableIoFailure(
-      'tableio-sheet-limit-exceeded',
-      `Workbook sheet count (${String(sheetsMeta.length)}) exceeds maxSheets (${String(limits.maxSheets)}).`
-    );
-  }
-
-  // Optional sharedStrings.xml (ignore <rPh> phonetic runs).
-  const sharedStrings: string[] = [];
-  const ssPath = [...wbRels.byId.values()].find((p) =>
-    p.toLowerCase().endsWith('sharedstrings.xml')
-  );
-  if (ssPath && entryMap.has(ssPath.toLowerCase())) {
-    const ssXml = readEntryUtf8(ssPath);
-    if (!ssXml.ok) return ssXml;
-    let inSi = false;
-    let inT = false;
-    let rPhDepth = 0;
-    let buf = '';
-    const ssScan = scanSafeXml(
-      ssXml.text,
-      {
-        onCloseTag(localName) {
-          if (localName === 'rPh' && rPhDepth > 0) {
-            rPhDepth -= 1;
-          } else if (localName === 't') {
-            inT = false;
-          } else if (localName === 'si' && inSi) {
-            inSi = false;
-            sharedStrings.push(buf);
-            buf = '';
-          }
-        },
-        onOpenTag(localName) {
-          if (localName === 'si') {
-            inSi = true;
-            buf = '';
-          } else if (localName === 'rPh') {
-            rPhDepth += 1;
-          } else if (localName === 't' && inSi && rPhDepth === 0) {
-            inT = true;
-          }
-        },
-        onText(text) {
-          if (inSi && inT && rPhDepth === 0) {
-            buf += text;
-          }
-        },
-      },
-      limits
-    );
-    if (!ssScan.ok) return ssScan;
-  }
-
-  // Optional styles.xml (for date number format detection).
-  const dateStyleIndices = new Set<number>();
-  const stylesPath = [...wbRels.byId.values()].find((p) =>
-    p.toLowerCase().endsWith('styles.xml')
-  );
-  if (stylesPath && entryMap.has(stylesPath.toLowerCase())) {
-    const stXml = readEntryUtf8(stylesPath);
-    if (!stXml.ok) return stXml;
-    const customDateFmtIds = new Set<number>();
-    let inCellXfs = false;
-    let xfIndex = 0;
-    const stScan = scanSafeXml(
-      stXml.text,
-      {
-        onCloseTag(localName) {
-          if (localName === 'cellXfs') inCellXfs = false;
-        },
-        onOpenTag(localName, attrs) {
-          if (localName === 'numFmt') {
-            const id = Number.parseInt(attrs.numFmtId ?? '', 10);
-            const code = attrs.formatCode ?? '';
-            if (Number.isFinite(id) && isCustomDateFormatCode(code)) {
-              customDateFmtIds.add(id);
-            }
-          } else if (localName === 'cellXfs') {
-            inCellXfs = true;
-            xfIndex = 0;
-          } else if (localName === 'xf' && inCellXfs) {
-            const numFmtId = Number.parseInt(attrs.numFmtId ?? '0', 10);
-            if (
-              isBuiltInDateNumFmt(numFmtId) ||
-              customDateFmtIds.has(numFmtId)
-            ) {
-              dateStyleIndices.add(xfIndex);
-            }
-            xfIndex += 1;
-          }
-        },
-      },
-      limits
-    );
-    if (!stScan.ok) return stScan;
-  }
-
-  const targetSheets = sheetsMeta.filter((s, idx) => {
-    if (options?.sheetName !== undefined) return s.name === options.sheetName;
-    if (options?.sheetIndex !== undefined) return idx === options.sheetIndex;
-    return true;
-  });
-
-  if (targetSheets.length === 0) {
-    return tableIoFailure(
-      'tableio-invalid-xlsx',
-      'Requested worksheet was not found in workbook.'
-    );
-  }
-
-  const parsedTables: TableIoParsedTable[] = [];
-  const allWarnings: string[] = [];
-
-  for (const sheet of targetSheets) {
-    const sheetPath = wbRels.byId.get(sheet.rId);
-    if (!sheetPath) {
-      return tableIoFailure(
-        'tableio-invalid-xlsx',
-        `Worksheet relationship "${sheet.rId}" missing for sheet "${sheet.name}".`
-      );
-    }
-    const sheetXml = readEntryUtf8(sheetPath);
-    if (!sheetXml.ok) return sheetXml;
-
-    const rowGrid = new Map<number, Map<number, string>>();
-    const detectedFormulas: TableIoDetectedFormula[] = [];
-    const sheetWarnings: string[] = [];
-
-    let currentRowIdx = -1;
-    let nextColIdx = 0;
-    let inCell = false;
-    let cellType = '';
-    let cellStyleIdx = -1;
-    let cellRefStr = '';
-    let cellColIdx = 0;
-    let cellRowIdx = 0;
-    let inV = false;
-    let inIs = false;
-    let inT = false;
-    let inF = false;
-    let vBuf = '';
-    let isBuf = '';
-    let fBuf = '';
-    let cellCount = 0;
-    let maxColSeen = -1;
-    let limitError: { code: TableIoErrorCode; message: string } | null = null;
-
-    const sheetScan = scanSafeXml(
-      sheetXml.text,
-      {
-        onCloseTag(localName) {
-          if (limitError) return;
-          if (localName === 'v') {
-            inV = false;
-          } else if (localName === 't') {
-            inT = false;
-          } else if (localName === 'is') {
-            inIs = false;
-          } else if (localName === 'f') {
-            inF = false;
-          } else if (localName === 'c' && inCell) {
-            inCell = false;
-            if (fBuf.trim()) {
-              const trimmedF = fBuf.trim();
-              detectedFormulas.push({
-                cellRef:
-                  cellRefStr ||
-                  `${columnIndexToExcelLetters(cellColIdx)}${String(cellRowIdx + 1)}`,
-                dangerous: !isSafeExcelFormula(trimmedF),
-                formula: trimmedF,
-                sheetName: sheet.name,
-              });
-            }
-
-            let valStr = '';
-            if (cellType === 's') {
-              const ssIdx = Number.parseInt(vBuf.trim(), 10);
-              valStr =
-                Number.isFinite(ssIdx) &&
-                ssIdx >= 0 &&
-                ssIdx < sharedStrings.length
-                  ? sharedStrings[ssIdx]
-                  : '';
-            } else if (cellType === 'inlineStr') {
-              valStr = isBuf;
-            } else if (cellType === 'b') {
-              valStr = vBuf.trim() === '1' ? 'true' : 'false';
-            } else if (cellType === 'd') {
-              valStr = parseStrictIsoDateString(vBuf) ?? vBuf.trim();
-            } else if (cellType === 'str' || cellType === 'e') {
-              valStr = vBuf;
-            } else if (vBuf.trim() !== '') {
-              // Numeric or date serial cell.
-              const numVal = Number(vBuf.trim());
-              if (
-                cellStyleIdx >= 0 &&
-                dateStyleIndices.has(cellStyleIdx) &&
-                Number.isFinite(numVal)
-              ) {
-                valStr =
-                  excelSerialToIsoDate(numVal, date1904) ??
-                  normalizeExcelFloatString(vBuf);
-              } else {
-                valStr = normalizeExcelFloatString(vBuf);
-              }
-            }
-
-            if (valStr.length > limits.maxCellChars) {
-              limitError = {
-                code: 'tableio-cell-limit-exceeded',
-                message: `Cell value exceeds maxCellChars (${String(limits.maxCellChars)}).`,
-              };
-              return;
-            }
-
-            let rowMap = rowGrid.get(cellRowIdx);
-            if (!rowMap) {
-              if (rowGrid.size >= limits.maxRows + 1) {
-                limitError = {
-                  code: 'tableio-row-limit-exceeded',
-                  message: `Worksheet "${sheet.name}" exceeds maxRows (${String(limits.maxRows)}).`,
-                };
-                return;
-              }
-              rowMap = new Map<number, string>();
-              rowGrid.set(cellRowIdx, rowMap);
-            }
-            rowMap.set(cellColIdx, valStr);
-            if (cellColIdx > maxColSeen) maxColSeen = cellColIdx;
-          }
-        },
-        onOpenTag(localName, attrs) {
-          if (limitError) return;
-          if (localName === 'row') {
-            const explicitRow = attrs.r ? Number.parseInt(attrs.r, 10) - 1 : -1;
-            currentRowIdx =
-              Number.isFinite(explicitRow) && explicitRow >= 0
-                ? explicitRow
-                : currentRowIdx + 1;
-            nextColIdx = 0;
-            if (rowGrid.size > limits.maxRows + 1) {
-              limitError = {
-                code: 'tableio-row-limit-exceeded',
-                message: `Worksheet "${sheet.name}" exceeds maxRows (${String(limits.maxRows)}).`,
-              };
-            }
-          } else if (localName === 'c') {
-            cellCount += 1;
-            if (cellCount > limits.maxCells) {
-              limitError = {
-                code: 'tableio-cell-limit-exceeded',
-                message: `Worksheet "${sheet.name}" exceeds maxCells (${String(limits.maxCells)}).`,
-              };
-              return;
-            }
-            inCell = true;
-            cellType = attrs.t ?? '';
-            cellStyleIdx = attrs.s ? Number.parseInt(attrs.s, 10) : -1;
-            cellRefStr = attrs.r ?? '';
-            const parsedRef = cellRefStr ? parseExcelCellRef(cellRefStr) : null;
-            if (parsedRef) {
-              cellRowIdx = parsedRef.row;
-              cellColIdx = parsedRef.col;
-              nextColIdx = parsedRef.col + 1;
-            } else {
-              cellRowIdx = Math.max(0, currentRowIdx);
-              cellColIdx = nextColIdx;
-              nextColIdx += 1;
-            }
-            if (cellColIdx >= limits.maxColumns) {
-              limitError = {
-                code: 'tableio-column-limit-exceeded',
-                message: `Worksheet "${sheet.name}" exceeds maxColumns (${String(limits.maxColumns)}).`,
-              };
-              return;
-            }
-            vBuf = '';
-            isBuf = '';
-            fBuf = '';
-            inV = false;
-            inIs = false;
-            inT = false;
-            inF = false;
-          } else if (localName === 'v' && inCell) {
-            inV = true;
-          } else if (localName === 'is' && inCell) {
-            inIs = true;
-          } else if (localName === 't' && inCell && inIs) {
-            inT = true;
-          } else if (localName === 'f' && inCell) {
-            inF = true;
-          }
-        },
-        onText(text) {
-          if (limitError || !inCell) return;
-          if (inV) vBuf += text;
-          else if (inIs && inT) isBuf += text;
-          else if (inF) fBuf += text;
-        },
-      },
-      limits
-    );
-    if (!sheetScan.ok) return sheetScan;
-    if (limitError) {
-      return {
-        ...(limitError as { code: TableIoErrorCode; message: string }),
-        ok: false,
-      };
-    }
-
-    const sortedRowIndices = [...rowGrid.keys()].sort((a, b) => a - b);
-    if (sortedRowIndices.length === 0 || maxColSeen < 0) {
-      sheetWarnings.push(`Worksheet "${sheet.name}" is empty.`);
-      allWarnings.push(...sheetWarnings);
-      parsedTables.push({
-        detectedFormulas,
-        format: 'xlsx',
-        headers: [],
-        inferredColumns: [],
-        name: sheet.name,
-        rows: [],
-        warnings: sheetWarnings,
-      });
-      continue;
-    }
-
-    const colCount = maxColSeen + 1;
-    const headerRowMap = rowGrid.get(sortedRowIndices[0]);
-    const rawHeaders: string[] = [];
-    for (let c = 0; c < colCount; c++) {
-      rawHeaders.push(headerRowMap?.get(c) ?? '');
-    }
-    const headers = deduplicateHeaders(rawHeaders);
-
-    const rows: Array<Record<string, string>> = [];
-    const rowMissingHeaders: Array<Set<string>> = [];
-
-    for (let ri = 1; ri < sortedRowIndices.length; ri++) {
-      const rMap = rowGrid.get(sortedRowIndices[ri]);
-      if (!rMap) continue;
-      const rowObj = nullProto<string>();
-      const missing = new Set<string>();
-      let hasNonEmpty = false;
-      for (let c = 0; c < headers.length; c++) {
-        const h = headers[c];
-        const val = rMap.get(c);
-        if (val === undefined) {
-          missing.add(h);
-          rowObj[h] = '';
-        } else {
-          rowObj[h] = val;
-          if (val.trim() !== '') hasNonEmpty = true;
-        }
+  const limits = resolveTableIoLimits(options.limits);
+  try {
+    const reader = new SafeZipReader(bytes, limits);
+    /** By path in lower case, because a relationship can spell it in another case. */
+    const parts = new Map<string, Uint8Array>();
+    for (const entry of reader.entries) {
+      const path = entry.name.toLowerCase();
+      if (MACRO_PART_RE.test(path)) {
+        throw refuse(
+          'macro-blocked',
+          `Macro-enabled workbook part rejected: ${entry.name.slice(0, 64)}.`
+        );
       }
-      if (!hasNonEmpty) continue;
-      rows.push(rowObj);
-      rowMissingHeaders.push(missing);
+      if (path.startsWith('xl/externallinks/')) {
+        throw refuse(
+          'external-relationship',
+          'External workbook links are forbidden.'
+        );
+      }
+      parts.set(path, await reader.read(entry));
     }
-
-    if (detectedFormulas.length > 0) {
-      sheetWarnings.push(
-        `Worksheet "${sheet.name}" contains ${String(detectedFormulas.length)} formula cell(s); cached values were imported without executing formulas.`
+    const book = new Workbook(parts, limits);
+    const sheets = book.sheets.filter(({ name }, index) =>
+      options.sheetName === undefined
+        ? index === (options.sheetIndex ?? index)
+        : name === options.sheetName
+    );
+    if (!sheets.length) {
+      throw refuse(
+        'invalid-xlsx',
+        'Requested worksheet was not found in workbook.'
       );
     }
+    const tables = sheets.map((sheet) => book.readTable(sheet));
+    return { ok: true, tables, warnings: tables.flatMap((t) => t.warnings) };
+  } catch (error) {
+    return failureOf(error);
+  }
+}
 
-    const inferredColumns = inferTableColumns(headers, rows);
-    allWarnings.push(...sheetWarnings);
-    parsedTables.push({
-      detectedFormulas,
-      format: 'xlsx',
-      headers,
-      inferredColumns,
-      name: sheet.name,
-      rowMissingHeaders,
-      rows,
-      warnings: sheetWarnings,
-    });
+type Sheet = Readonly<{ id: string; name: string }>;
+class Workbook {
+  readonly sheets: readonly Sheet[];
+  readonly #dateStyles = new Set<number>();
+  readonly #is1904: boolean;
+  readonly #limits: ResolvedTableIoLimits;
+  readonly #parts: ReadonlyMap<string, Uint8Array>;
+  readonly #strings: readonly string[];
+  readonly #targets: ReadonlyMap<string, string>;
+
+  constructor(
+    parts: ReadonlyMap<string, Uint8Array>,
+    limits: ResolvedTableIoLimits
+  ) {
+    this.#limits = limits;
+    this.#parts = parts;
+    // Nobody may point out of the archive, in the parts that this does not use either.
+    for (const path of parts.keys()) {
+      if (path.endsWith('.rels')) this.#relationships(path);
+    }
+    const path =
+      [...this.#relationships('_rels/.rels').values()].find((target) =>
+        /workbook\.xml$/i.test(target)
+      ) ?? 'xl/workbook.xml';
+    this.#targets = this.#relationships(
+      path.replace(/[^/]+$/, (name) => `_rels/${name}.rels`)
+    );
+    const elements = [...elementsOf(this.#open(path))];
+    this.#is1904 = elements.some(
+      ({ attrs, name }) =>
+        name === 'workbookPr' && /^(?:1|true)$/.test(attrs.date1904)
+    );
+    this.sheets = elements
+      .filter(({ name }) => name === 'sheet')
+      .map(({ attrs }, index) => ({
+        id: attrs['r:id'] ?? attrs.id ?? '',
+        name: attrs.name ?? `Sheet${index + 1}`,
+      }));
+    if (!this.sheets.length) {
+      throw refuse('invalid-xlsx', 'Workbook contains no worksheets.');
+    }
+    checkLimit('sheet', this.sheets.length, limits, 'Workbook');
+    this.#strings = this.#readStrings();
+    this.#readStyles();
   }
 
-  return { ok: true, tables: parsedTables, warnings: allWarnings };
+  #open(path: string): XmlCursor {
+    const part = this.#parts.get(path.toLowerCase());
+    if (!part) {
+      throw refuse('invalid-xlsx', `Missing required workbook part: ${path}.`);
+    }
+    let xml: string;
+    try {
+      xml = new TextDecoder('utf-8', { fatal: true }).decode(part);
+    } catch {
+      throw refuse('invalid-xlsx', `Invalid UTF-8 in workbook part: ${path}.`);
+    }
+    return new XmlCursor(xml, this.#limits);
+  }
+  /** A part that the workbook can do without. */
+  #find(name: RegExp): XmlCursor | null {
+    const path = [...this.#targets.values()].find((each) => name.test(each));
+    return path && this.#parts.has(path.toLowerCase())
+      ? this.#open(path)
+      : null;
+  }
+
+  /** The path of each target, by the id of its relationship. */
+  #relationships(path: string): ReadonlyMap<string, string> {
+    const baseDir = path.replace(/\/?_rels\/[^/]+$/i, '');
+    const targets = new Map<string, string>();
+    for (const { attrs, name } of elementsOf(this.#open(path))) {
+      if (name !== 'Relationship') continue;
+      const target = (attrs.Target ?? '').trim();
+      if (
+        /^\s*external\s*$/i.test(attrs.TargetMode ?? '') ||
+        EXTERNAL_TARGET_RE.test(target)
+      ) {
+        throw refuse(
+          'external-relationship',
+          `External relationship rejected in ${path}.`
+        );
+      }
+      const resolved = resolveTarget(baseDir, target);
+      if (!resolved) {
+        throw refuse(
+          'path-traversal',
+          `Unsafe relationship target in ${path}.`
+        );
+      }
+      if (attrs.Id) targets.set(attrs.Id.trim(), resolved);
+    }
+    return targets;
+  }
+
+  #readStrings(): readonly string[] {
+    const cursor = this.#find(/sharedstrings\.xml$/i);
+    const strings: string[] = [];
+    if (!cursor) return strings;
+    for (const { name } of elementsOf(cursor)) {
+      if (name === 'si') strings.push(readRuns(cursor, name));
+    }
+    return strings;
+  }
+
+  #readStyles(): void {
+    const cursor = this.#find(/styles\.xml$/i);
+    if (!cursor) return;
+    const dateFormats = new Set<number>();
+    for (const { attrs, name } of elementsOf(cursor)) {
+      if (name === 'numFmt' && isDateFormat(attrs.formatCode ?? '')) {
+        dateFormats.add(Number.parseInt(attrs.numFmtId, 10));
+      }
+      if (name !== 'cellXfs') continue;
+      let index = 0;
+      for (const style of elementsOf(cursor, name)) {
+        if (style.name !== 'xf') continue;
+        const format = Number.parseInt(style.attrs.numFmtId ?? '0', 10);
+        if (isBuiltInDateFormat(format) || dateFormats.has(format)) {
+          this.#dateStyles.add(index);
+        }
+        index += 1;
+      }
+    }
+  }
+
+  readTable({ id, name }: Sheet): TableIoParsedTable {
+    const path = this.#targets.get(id);
+    if (!path) {
+      throw refuse(
+        'invalid-xlsx',
+        `Worksheet relationship "${id}" missing for sheet "${name}".`
+      );
+    }
+    const content = collectTable(this.#readSheet(this.#open(path), name));
+    const formulaCount = content.detectedFormulas.length;
+    const warnings: string[] = [];
+    if (!content.headers.length) {
+      warnings.push(`Worksheet "${name}" is empty.`);
+    } else if (formulaCount) {
+      warnings.push(
+        `Worksheet "${name}" contains ${formulaCount} formula cell(s); cached values were imported without executing formulas.`
+      );
+    }
+    return { ...content, format: 'xlsx', name, warnings };
+  }
+
+  *#readSheet(
+    cursor: XmlCursor,
+    sheetName: string
+  ): Generator<TableStreamEvent, void> {
+    const limits = this.#limits;
+    const source = `Worksheet "${sheetName}"`;
+    const grid = new Map<number, string[]>();
+    let [cellCount, nextColumn, rowIndex, width] = [0, 0, -1, 0];
+    for (const { attrs, name } of elementsOf(cursor)) {
+      if (name === 'row') {
+        const given = Number.parseInt(attrs.r ?? '', 10) - 1;
+        rowIndex = given >= 0 ? given : rowIndex + 1;
+        nextColumn = 0;
+      }
+      if (name !== 'c') continue;
+      cellCount += 1;
+      checkLimit('cell', cellCount, limits, source);
+      const { column, row } = cellPosition(attrs.r ?? '') ?? {
+        column: nextColumn,
+        row: Math.max(0, rowIndex),
+      };
+      nextColumn = column + 1;
+      checkLimit('column', nextColumn, limits, source);
+      width = Math.max(width, nextColumn);
+
+      let [formula, inline, value] = ['', '', ''];
+      for (const child of elementsOf(cursor, 'c')) {
+        if (child.name === 'f') formula = readText(cursor, 'f').trim();
+        else if (child.name === 'is') inline = readRuns(cursor, 'is');
+        else if (child.name === 'v') value = readText(cursor, 'v');
+      }
+      if (formula) {
+        const cellRef =
+          attrs.r || `${columnIndexToExcelLetters(column)}${row + 1}`;
+        const dangerous = !isSafeExcelFormula(formula);
+        yield {
+          formula: { cellRef, dangerous, formula, sheetName },
+          kind: 'formula',
+        };
+      }
+      const text =
+        attrs.t === 'inlineStr'
+          ? inline
+          : this.#textOf(value, attrs.t, Number.parseInt(attrs.s ?? '', 10));
+      if (text.length > limits.maxCellChars) {
+        throw refuse(
+          'cell-limit-exceeded',
+          `Cell value exceeds maxCellChars (${limits.maxCellChars}).`
+        );
+      }
+      const cells = grid.get(row) ?? [];
+      cells[column] = text;
+      grid.set(row, cells);
+      // The header row does not count.
+      checkLimit('row', grid.size - 1, limits, source);
+    }
+    // A cell names its own row, so the rows can come in any order.
+    const rows = [...grid].sort(([a], [b]) => a - b);
+    for (const [index, [, cells]] of rows.entries()) {
+      const isBlank = !cells.some((cell) => cell.trim());
+      if (index && isBlank) continue;
+      yield {
+        cells: Array.from({ length: width }, (_, i) => cells[i]),
+        kind: 'row',
+      };
+    }
+  }
+
+  /** What a cell shows, by the value that the file keeps for it. */
+  #textOf(value: string, type: string | undefined, style: number): string {
+    const raw = value.trim();
+    switch (type) {
+      case 'b': {
+        return raw === '1' ? 'true' : 'false';
+      }
+      case 'd': {
+        return parseStrictIsoDateString(raw) ?? raw;
+      }
+      case 'e':
+      case 'str': {
+        return value;
+      }
+      case 's': {
+        return this.#strings[Number.parseInt(raw, 10)] ?? '';
+      }
+      default: {
+        const serial = Number(raw);
+        const isDate = this.#dateStyles.has(style) && Number.isFinite(serial);
+        if (!raw) return '';
+        return (
+          (isDate && dateOfSerial(serial, this.#is1904)) ||
+          normalizeExcelFloatString(raw)
+        );
+      }
+    }
+  }
 }

@@ -1,28 +1,28 @@
-import type { RelationalScalarColumnDef } from '../records/relations';
+import { SafeZipReader } from '../../../internal/edge-zip';
+import { isRecord, isReserved } from '../../../internal/engine-kit';
 import {
   formatScaledDecimal,
   parseDecimalToScaled,
-  type DecimalValue,
   type FormulaScalar,
 } from '../records/scalars';
-import { BLOCKED_OBJECT_KEYS, makeValidTableIoColumnId } from './columns';
 import { parseCsvSource } from './csv';
-import { UTF8_ENCODER, nullProto } from './encoding';
 import {
-  inferTableColumns,
+  collectTable,
   normalizeExcelFloatString,
   parseStrictIsoDateString,
 } from './inference';
 import {
+  checkLimit,
+  failureOf,
+  refuse,
   resolveTableIoLimits,
-  tableIoFailure,
-  type TableIoColumnFormatHint,
+  type ResolvedTableIoLimits,
   type TableIoInferredColumn,
   type TableIoLimits,
   type TableIoParseResult,
   type TableIoParsedTable,
+  type TableStreamEvent,
 } from './tables';
-import { readSafeZipArchive } from './zip';
 
 /** Structured payload carrying `id`, `name`, `options`, `type` for the edge-safe engine. */
 export type AirtableFieldSpecLike = Readonly<{
@@ -68,188 +68,264 @@ export type ParseAirtableOptions = Readonly<{
 
 // Airtable Base Parser (Meta+Records JSON, eDiscovery JSON, multi-CSV ZIP)
 
-function mapAirtableFieldType(field: AirtableFieldSpecLike): {
-  currencySymbol?: '$' | '€' | '£';
-  formatHint: TableIoColumnFormatHint;
-  kind: RelationalScalarColumnDef['kind'];
-  linkedTableId?: string;
-  readOnly?: boolean;
-  selectOptions?: readonly string[];
-} {
-  const t = (field.type ?? '').trim();
-  const opts = field.options ?? {};
+type FieldType = Pick<
+  TableIoInferredColumn,
+  'currencySymbol' | 'formatHint' | 'kind' | 'linkedTableId' | 'readOnly'
+>;
+/** The types that are not plain text. Airtable computes the read-only ones. */
+const FIELD_TYPES: Readonly<Record<string, FieldType>> = {
+  autoNumber: { formatHint: 'integer', kind: 'number', readOnly: true },
+  checkbox: { formatHint: 'plain', kind: 'boolean' },
+  count: { formatHint: 'integer', kind: 'number', readOnly: true },
+  createdTime: { formatHint: 'date', kind: 'date', readOnly: true },
+  currency: { formatHint: 'currency', kind: 'number' },
+  date: { formatHint: 'date', kind: 'date' },
+  dateTime: { formatHint: 'date', kind: 'date' },
+  duration: { formatHint: 'plain', kind: 'number' },
+  email: { formatHint: 'email', kind: 'text' },
+  formula: { formatHint: 'plain', kind: 'text', readOnly: true },
+  lastModifiedTime: { formatHint: 'date', kind: 'date', readOnly: true },
+  multipleSelects: { formatHint: 'select', kind: 'select' },
+  number: { formatHint: 'plain', kind: 'number' },
+  percent: { formatHint: 'percent', kind: 'number' },
+  rating: { formatHint: 'plain', kind: 'number' },
+  rollup: { formatHint: 'plain', kind: 'text', readOnly: true },
+  singleSelect: { formatHint: 'select', kind: 'select' },
+  url: { formatHint: 'url', kind: 'text' },
+};
 
-  if (
-    t === 'formula' ||
-    t === 'rollup' ||
-    t === 'count' ||
-    t === 'autoNumber' ||
-    t === 'createdTime' ||
-    t === 'lastModifiedTime'
-  ) {
-    return {
-      formatHint:
-        t === 'createdTime' || t === 'lastModifiedTime'
-          ? 'date'
-          : t === 'count' || t === 'autoNumber'
-            ? 'integer'
-            : 'plain',
-      kind:
-        t === 'createdTime' || t === 'lastModifiedTime'
-          ? 'date'
-          : t === 'count' || t === 'autoNumber'
-            ? 'number'
-            : 'text',
-      readOnly: true,
-    };
+const nameOf = (value: unknown): string | undefined =>
+  isRecord(value) && typeof value.name === 'string' ? value.name : undefined;
+
+function fieldTypeOf(
+  type: string,
+  options: Readonly<Record<string, unknown>> = {}
+): FieldType & Pick<TableIoInferredColumn, 'selectOptions'> {
+  const field: FieldType = Object.hasOwn(FIELD_TYPES, type)
+    ? FIELD_TYPES[type]
+    : { formatHint: 'plain', kind: 'text' };
+  const { choices, linkedTableId, precision, symbol } = options;
+  if (type === 'currency') {
+    const isKnown = symbol === '€' || symbol === '£';
+    return { ...field, currencySymbol: isKnown ? symbol : '$' };
   }
-  if (t === 'checkbox') {
-    return { formatHint: 'plain', kind: 'boolean' };
+  if (type === 'multipleRecordLinks' && typeof linkedTableId === 'string') {
+    return { ...field, ...(linkedTableId && { linkedTableId }) };
   }
-  if (t === 'currency') {
-    const sym =
-      opts.symbol === '€' || opts.symbol === '£' || opts.symbol === '$'
-        ? opts.symbol
-        : '$';
-    return { currencySymbol: sym, formatHint: 'currency', kind: 'number' };
+  if (field.formatHint === 'select' && Array.isArray(choices)) {
+    const selectOptions = choices.flatMap((choice) => nameOf(choice) ?? []);
+    return { ...field, ...(selectOptions.length && { selectOptions }) };
   }
-  if (t === 'percent') {
-    return { formatHint: 'percent', kind: 'number' };
-  }
-  if (t === 'number' || t === 'rating' || t === 'duration') {
-    return {
-      formatHint: opts.precision === 0 ? 'integer' : 'plain',
-      kind: 'number',
-    };
-  }
-  if (t === 'date' || t === 'dateTime') {
-    return { formatHint: 'date', kind: 'date' };
-  }
-  if (t === 'singleSelect' || t === 'multipleSelects') {
-    const choices = Array.isArray(opts.choices)
-      ? opts.choices
-          .map((c) =>
-            c &&
-            typeof c === 'object' &&
-            typeof (c as { name?: unknown }).name === 'string'
-              ? (c as { name: string }).name
-              : null
-          )
-          .filter((x): x is string => x !== null)
-      : undefined;
-    return {
-      formatHint: 'select',
-      kind: 'select',
-      ...(choices && choices.length > 0 ? { selectOptions: choices } : {}),
-    };
-  }
-  if (t === 'email') {
-    return { formatHint: 'email', kind: 'text' };
-  }
-  if (t === 'url') {
-    return { formatHint: 'url', kind: 'text' };
-  }
-  if (t === 'multipleRecordLinks') {
-    const linkedTableId =
-      typeof opts.linkedTableId === 'string' ? opts.linkedTableId : undefined;
-    return {
-      formatHint: 'plain',
-      kind: 'text',
-      ...(linkedTableId ? { linkedTableId } : {}),
-    };
-  }
-  return { formatHint: 'plain', kind: 'text' };
+  const isWhole =
+    precision === 0 && ['duration', 'number', 'rating'].includes(type);
+  return isWhole ? { ...field, formatHint: 'integer' } : field;
 }
 
-function serializeAirtableCell(
+/** What a cell shows, and its value for a merge when that is not the same text. */
+function readCell(
   value: unknown,
-  fieldType?: string
-): {
-  display: string;
-  raw: DecimalValue | FormulaScalar | readonly string[];
-} {
-  if (value === null || value === undefined) {
-    return { display: '', raw: null };
-  }
-  if (typeof value === 'boolean') {
-    return { display: value ? 'true' : 'false', raw: value };
-  }
+  type: string | undefined
+): Readonly<{ display: string; raw: FormulaScalar }> {
+  const same = (text: string) => ({ display: text, raw: text });
+  if (value === null || value === undefined) return { display: '', raw: null };
+  if (typeof value === 'boolean') return { display: String(value), raw: value };
   if (typeof value === 'number' && Number.isFinite(value)) {
-    const normalized = normalizeExcelFloatString(String(value));
-    const scaled = parseDecimalToScaled(normalized);
-    if (scaled !== null) {
-      const dec: DecimalValue = {
-        kind: 'decimal',
-        value: formatScaledDecimal(scaled),
+    const decimalOf = (number: number) => {
+      const text = normalizeExcelFloatString(String(number));
+      const scaled = parseDecimalToScaled(text);
+      return {
+        scaled,
+        text: scaled === null ? text : formatScaledDecimal(scaled),
       };
-      if (fieldType === 'percent') {
-        const pctScaled = parseDecimalToScaled(
-          normalizeExcelFloatString(String(value * 100))
-        );
-        return {
-          display:
-            pctScaled !== null
-              ? `${formatScaledDecimal(pctScaled)}%`
-              : `${normalized}%`,
-          raw: dec,
-        };
-      }
-      return { display: dec.value, raw: dec };
-    }
-    return { display: normalized, raw: normalized };
+    };
+    const { scaled, text } = decimalOf(value);
+    if (scaled === null) return same(text);
+    return {
+      display: type === 'percent' ? `${decimalOf(value * 100).text}%` : text,
+      raw: { kind: 'decimal', value: text },
+    };
   }
   if (typeof value === 'string') {
-    if (fieldType === 'date' || fieldType === 'dateTime') {
-      const iso = parseStrictIsoDateString(value);
-      if (iso) return { display: iso, raw: iso };
-    }
-    return { display: value, raw: value };
+    const isDate = type === 'date' || type === 'dateTime';
+    return same((isDate && parseStrictIsoDateString(value)) || value);
   }
   if (Array.isArray(value)) {
-    const items = value
-      .map((item) => {
-        if (typeof item === 'string') return item;
-        if (typeof item === 'number' || typeof item === 'boolean') {
-          return String(item);
-        }
-        if (
-          item &&
-          typeof item === 'object' &&
-          typeof (item as { name?: unknown }).name === 'string'
-        ) {
-          return (item as { name: string }).name;
-        }
-        return '';
-      })
-      .filter((s) => s.length > 0);
+    const items = value.flatMap((item) => {
+      const isPlain = /^(?:boolean|number|string)$/.test(typeof item);
+      return (isPlain ? String(item) : nameOf(item)) || [];
+    });
     return { display: items.join(', '), raw: items };
   }
-  if (typeof value === 'object') {
-    const rec = value as Record<string, unknown>;
-    if (typeof rec.email === 'string') {
-      return { display: rec.email, raw: rec.email };
-    }
-    if (typeof rec.name === 'string') {
-      return { display: rec.name, raw: rec.name };
-    }
-    if (typeof rec.url === 'string') return { display: rec.url, raw: rec.url };
-    try {
-      const serialized = JSON.stringify(rec) ?? '';
-      return { display: serialized, raw: serialized };
-    } catch {
-      return { display: '', raw: '' };
-    }
+  if (!isRecord(value)) return same('');
+  const text = [value.email, value.name, value.url].find(
+    (part) => typeof part === 'string'
+  );
+  if (typeof text === 'string') return same(text);
+  try {
+    return same(JSON.stringify(value) ?? '');
+  } catch {
+    return same('');
   }
-  if (
-    typeof value === 'number' ||
-    typeof value === 'bigint' ||
-    typeof value === 'symbol'
-  ) {
-    const text = String(value);
-    return { display: text, raw: text };
-  }
-  return { display: '', raw: '' };
 }
+
+async function readCsvArchive(
+  bytes: Uint8Array,
+  limits: ResolvedTableIoLimits
+): Promise<TableIoParseResult> {
+  const reader = new SafeZipReader(bytes, limits);
+  const tables: TableIoParsedTable[] = [];
+  const warnings: string[] = [];
+  for (const entry of reader.entries) {
+    // A file that is no table is read too, because this also checks its checksum.
+    const data = await reader.read(entry);
+    if (!/\.csv$/i.test(entry.name)) continue;
+    if (/comments\.csv$|\/comments\.csv/i.test(entry.name)) {
+      warnings.push(`Skipped Airtable metadata file: ${entry.name}.`);
+      continue;
+    }
+    checkLimit('sheet', tables.length + 1, limits, 'Airtable ZIP');
+    const tableName = entry.name.replaceAll(/^.*\/|\.csv$/gi, '');
+    const parsed = parseCsvSource(data, { limits, tableName });
+    if (!parsed.ok) return parsed;
+    for (const table of parsed.tables) {
+      tables.push({ ...table, format: 'airtable-zip' });
+    }
+    warnings.push(...parsed.warnings);
+  }
+  if (!tables.length) {
+    throw refuse(
+      'invalid-airtable',
+      'Airtable ZIP archive contained no CSV tables.'
+    );
+  }
+  return { ok: true, tables, warnings };
+}
+
+function readJson(
+  input: string | Uint8Array,
+  maxInputBytes: number
+): AirtableBaseExportLike {
+  const bytes =
+    typeof input === 'string' ? new TextEncoder().encode(input) : input;
+  if (bytes.byteLength > maxInputBytes) {
+    throw refuse(
+      'invalid-airtable',
+      `Airtable JSON exceeds maxInputBytes (${maxInputBytes}).`
+    );
+  }
+  let value: unknown;
+  try {
+    value = JSON.parse(
+      typeof input === 'string' ? input : new TextDecoder().decode(input)
+    );
+  } catch {
+    throw refuse('invalid-airtable', 'Invalid JSON in Airtable source.');
+  }
+  if (isRecord(value)) return value;
+  throw refuse('invalid-airtable', 'Airtable JSON must be an object.');
+}
+
+/** The tables of an export, in each of the three shapes that Airtable tools write. */
+function tablesOf(
+  base: AirtableBaseExportLike,
+  tableName = 'Airtable Table'
+): readonly AirtableTableExportLike[] {
+  if (Array.isArray(base.tables)) return base.tables;
+  if (isRecord(base.tablesById)) {
+    return Object.entries(base.tablesById).flatMap(([id, table]) => {
+      if (isReserved(id) || !isRecord(table)) return [];
+      const records = Array.isArray(table.records)
+        ? table.records
+        : Object.values(base.recordsById?.[id] ?? {});
+      return { ...table, id: table.id ?? id, records };
+    });
+  }
+  const { fields, records } = base;
+  if (!Array.isArray(records) && !Array.isArray(fields)) return [];
+  return [{ fields, name: base.tableName ?? tableName, records }];
+}
+
+function readTable(
+  table: AirtableTableExportLike,
+  index: number,
+  limits: ResolvedTableIoLimits
+): TableIoParsedTable {
+  const name = table.name?.trim() || `Airtable Table ${index + 1}`;
+  const records = Array.isArray(table.records) ? table.records : [];
+  const source = `Airtable table "${name}"`;
+  checkLimit('row', records.length, limits, source);
+
+  const fields = new Map<string, AirtableFieldSpecLike>();
+  for (const field of Array.isArray(table.fields) ? table.fields : []) {
+    const isNew = nameOf(field)?.trim() && !fields.has(field.name);
+    if (isNew) fields.set(field.name, field);
+  }
+  for (const record of records) {
+    for (const key of Object.keys(record?.fields ?? {})) {
+      if (!isReserved(key) && !fields.has(key)) fields.set(key, { name: key });
+    }
+  }
+  const headers = [...fields.keys()];
+  checkLimit('column', headers.length, limits, source);
+  checkLimit('cell', records.length * headers.length, limits, source);
+
+  const rawCells: Array<Readonly<Record<string, FormulaScalar>>> = [];
+  const readRows = function* (): Generator<TableStreamEvent> {
+    for (const record of records) {
+      const values = record?.fields ?? {};
+      const raw: Record<string, FormulaScalar> = Object.create(null);
+      const cells = headers.map((header) => {
+        raw[header] = null;
+        if (!Object.hasOwn(values, header)) return undefined;
+        const cell = readCell(values[header], fields.get(header)?.type);
+        if (cell.display.length > limits.maxCellChars) {
+          throw refuse(
+            'cell-limit-exceeded',
+            `Airtable cell value exceeds maxCellChars (${limits.maxCellChars}).`
+          );
+        }
+        raw[header] = cell.raw;
+        return cell.display;
+      });
+      rawCells.push(raw);
+      yield { cells, kind: 'row' };
+    }
+  };
+  const content = collectTable(readRows(), { headers });
+  const inferredColumns = content.inferredColumns.map((column) => {
+    const { options, type } = fields.get(column.header) ?? {};
+    if (!type) return column;
+    const { distinctCount, header, id, nonEmptyCount, sampleValues } = column;
+    return {
+      confidence: 1,
+      distinctCount,
+      header,
+      id,
+      nonEmptyCount,
+      sampleValues,
+      ...fieldTypeOf(type.trim(), options),
+    };
+  });
+  const readOnlyCount = inferredColumns.filter((each) => each.readOnly).length;
+  return {
+    ...content,
+    format: 'airtable-json',
+    inferredColumns,
+    name,
+    rawCells,
+    recordIds: records.map((record) =>
+      typeof record?.id === 'string' ? record.id : undefined
+    ),
+    warnings: readOnlyCount
+      ? [
+          `${readOnlyCount} computed Airtable field(s) marked read-only and skipped by default.`,
+        ]
+      : [],
+  };
+}
+
+const isZip = (bytes: Uint8Array) =>
+  [0x50, 0x4b, 0x03, 0x04].every((byte, index) => bytes[index] === byte);
 
 /** Parses and validates airtable source from `input`, `options` for the edge-safe engine. */
 export async function parseAirtableSource(
@@ -257,274 +333,25 @@ export async function parseAirtableSource(
   options?: ParseAirtableOptions
 ): Promise<TableIoParseResult> {
   const limits = resolveTableIoLimits(options?.limits);
-
-  // Detect ZIP magic PK\x03\x04 for Airtable multi-CSV ZIP export.
-  if (
-    input instanceof Uint8Array &&
-    input.byteLength >= 4 &&
-    input[0] === 0x50 &&
-    input[1] === 0x4b &&
-    input[2] === 0x03 &&
-    input[3] === 0x04
-  ) {
-    const zip = await readSafeZipArchive(input, limits);
-    if (!zip.ok) return zip;
-    const tables: TableIoParsedTable[] = [];
-    const warnings: string[] = [];
-
-    for (const entry of zip.entries) {
-      const lower = entry.name.toLowerCase();
-      if (!lower.endsWith('.csv')) continue;
-      if (lower.endsWith('comments.csv') || lower.includes('/comments.csv')) {
-        warnings.push(`Skipped Airtable metadata file: ${entry.name}.`);
-        continue;
-      }
-      if (tables.length >= limits.maxSheets) {
-        return tableIoFailure(
-          'tableio-sheet-limit-exceeded',
-          `Airtable ZIP exceeds maxSheets (${String(limits.maxSheets)}).`
-        );
-      }
-      const baseName =
-        entry.name
-          .split('/')
-          .at(-1)
-          ?.replace(/\.csv$/i, '') ?? 'Airtable Table';
-      const csvParsed = parseCsvSource(entry.data, {
-        limits,
-        tableName: baseName,
-      });
-      if (!csvParsed.ok) return csvParsed;
-      for (const t of csvParsed.tables) {
-        tables.push({ ...t, format: 'airtable-zip' });
-      }
-      warnings.push(...csvParsed.warnings);
+  try {
+    if (input instanceof Uint8Array && isZip(input)) {
+      return await readCsvArchive(input, limits);
     }
-
-    if (tables.length === 0) {
-      return tableIoFailure(
-        'tableio-invalid-airtable',
-        'Airtable ZIP archive contained no CSV tables.'
+    const base =
+      typeof input === 'string' || input instanceof Uint8Array
+        ? readJson(input, limits.maxInputBytes)
+        : input;
+    const sources = tablesOf(base, options?.tableName);
+    if (!sources.length) {
+      throw refuse(
+        'invalid-airtable',
+        'No Airtable tables found in JSON payload.'
       );
     }
-    return { ok: true, tables, warnings };
+    checkLimit('sheet', sources.length, limits, 'Airtable base');
+    const tables = sources.map((table, i) => readTable(table, i, limits));
+    return { ok: true, tables, warnings: tables.flatMap((t) => t.warnings) };
+  } catch (error) {
+    return failureOf(error);
   }
-
-  let payload: AirtableBaseExportLike;
-  if (typeof input === 'string' || input instanceof Uint8Array) {
-    const rawBytes =
-      typeof input === 'string' ? UTF8_ENCODER.encode(input) : input;
-    if (rawBytes.byteLength > limits.maxInputBytes) {
-      return tableIoFailure(
-        'tableio-invalid-airtable',
-        `Airtable JSON exceeds maxInputBytes (${String(limits.maxInputBytes)}).`
-      );
-    }
-    const text =
-      typeof input === 'string'
-        ? input
-        : new TextDecoder('utf-8', { fatal: false }).decode(input);
-    try {
-      const parsed: unknown = JSON.parse(text);
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        return tableIoFailure(
-          'tableio-invalid-airtable',
-          'Airtable JSON must be an object.'
-        );
-      }
-      payload = parsed;
-    } catch {
-      return tableIoFailure(
-        'tableio-invalid-airtable',
-        'Invalid JSON in Airtable source.'
-      );
-    }
-  } else {
-    payload = input;
-  }
-
-  const rawTables: AirtableTableExportLike[] = [];
-  if (Array.isArray(payload.tables)) {
-    rawTables.push(...payload.tables);
-  } else if (payload.tablesById && typeof payload.tablesById === 'object') {
-    for (const [tId, tDef] of Object.entries(payload.tablesById)) {
-      if (BLOCKED_OBJECT_KEYS.has(tId) || !tDef || typeof tDef !== 'object') {
-        continue;
-      }
-      const byIdRecs = payload.recordsById?.[tId];
-      const records = Array.isArray(tDef.records)
-        ? tDef.records
-        : byIdRecs && typeof byIdRecs === 'object'
-          ? Object.values(byIdRecs)
-          : [];
-      rawTables.push({ ...tDef, id: tDef.id ?? tId, records });
-    }
-  } else if (Array.isArray(payload.records) || Array.isArray(payload.fields)) {
-    rawTables.push({
-      fields: payload.fields,
-      name: payload.tableName ?? options?.tableName ?? 'Airtable Table',
-      records: payload.records,
-    });
-  }
-
-  if (rawTables.length === 0) {
-    return tableIoFailure(
-      'tableio-invalid-airtable',
-      'No Airtable tables found in JSON payload.'
-    );
-  }
-  if (rawTables.length > limits.maxSheets) {
-    return tableIoFailure(
-      'tableio-sheet-limit-exceeded',
-      `Airtable base exceeds maxSheets (${String(limits.maxSheets)}).`
-    );
-  }
-
-  const parsedTables: TableIoParsedTable[] = [];
-  const allWarnings: string[] = [];
-
-  for (let ti = 0; ti < rawTables.length; ti++) {
-    const rawTable = rawTables[ti];
-    const tableName =
-      rawTable.name?.trim() || `Airtable Table ${String(ti + 1)}`;
-    const records = Array.isArray(rawTable.records) ? rawTable.records : [];
-    if (records.length > limits.maxRows) {
-      return tableIoFailure(
-        'tableio-row-limit-exceeded',
-        `Airtable table "${tableName}" exceeds maxRows (${String(limits.maxRows)}).`
-      );
-    }
-
-    const fieldDefs = new Map<string, AirtableFieldSpecLike>();
-    const headerOrder: string[] = [];
-    if (Array.isArray(rawTable.fields)) {
-      for (const f of rawTable.fields) {
-        if (!f || typeof f.name !== 'string' || !f.name.trim()) continue;
-        if (!fieldDefs.has(f.name)) {
-          fieldDefs.set(f.name, f);
-          headerOrder.push(f.name);
-        }
-      }
-    }
-    for (const rec of records) {
-      if (!rec?.fields || typeof rec.fields !== 'object') continue;
-      for (const key of Object.keys(rec.fields)) {
-        if (BLOCKED_OBJECT_KEYS.has(key)) continue;
-        if (!fieldDefs.has(key)) {
-          fieldDefs.set(key, { name: key });
-          headerOrder.push(key);
-        }
-      }
-    }
-
-    if (headerOrder.length > limits.maxColumns) {
-      return tableIoFailure(
-        'tableio-column-limit-exceeded',
-        `Airtable table "${tableName}" exceeds maxColumns (${String(limits.maxColumns)}).`
-      );
-    }
-    if (records.length * headerOrder.length > limits.maxCells) {
-      return tableIoFailure(
-        'tableio-cell-limit-exceeded',
-        `Airtable table "${tableName}" exceeds maxCells (${String(limits.maxCells)}).`
-      );
-    }
-
-    const rows: Array<Record<string, string>> = [];
-    const rawCellsList: Array<
-      Record<string, DecimalValue | FormulaScalar | readonly string[]>
-    > = [];
-    const recordIds: Array<string | undefined> = [];
-    const rowMissingHeaders: Array<Set<string>> = [];
-
-    for (const rec of records) {
-      const displayRow = nullProto<string>();
-      const rawRow = nullProto<
-        DecimalValue | FormulaScalar | readonly string[]
-      >();
-      const missing = new Set<string>();
-      const recFields = rec?.fields ?? {};
-      recordIds.push(typeof rec?.id === 'string' ? rec.id : undefined);
-
-      for (const h of headerOrder) {
-        if (!Object.hasOwn(recFields, h)) {
-          missing.add(h);
-          displayRow[h] = '';
-          rawRow[h] = null;
-          continue;
-        }
-        const fSpec = fieldDefs.get(h);
-        const serialized = serializeAirtableCell(recFields[h], fSpec?.type);
-        if (serialized.display.length > limits.maxCellChars) {
-          return tableIoFailure(
-            'tableio-cell-limit-exceeded',
-            `Airtable cell value exceeds maxCellChars (${String(limits.maxCellChars)}).`
-          );
-        }
-        displayRow[h] = serialized.display;
-        rawRow[h] = serialized.raw;
-      }
-      rows.push(displayRow);
-      rawCellsList.push(rawRow);
-      rowMissingHeaders.push(missing);
-    }
-
-    const fallbackInferred = inferTableColumns(headerOrder, rows);
-    const usedIds = new Set<string>();
-    const inferredColumns: TableIoInferredColumn[] = headerOrder.map(
-      (header, idx) => {
-        const fSpec = fieldDefs.get(header);
-        const base = fallbackInferred[idx];
-        const id = makeValidTableIoColumnId(header, usedIds, idx);
-        if (!fSpec?.type) {
-          return { ...base, id };
-        }
-        const mapped = mapAirtableFieldType(fSpec);
-        return {
-          confidence: 1,
-          ...(mapped.currencySymbol
-            ? { currencySymbol: mapped.currencySymbol }
-            : {}),
-          distinctCount: base.distinctCount,
-          formatHint: mapped.formatHint,
-          header,
-          id,
-          kind: mapped.kind,
-          ...(mapped.linkedTableId
-            ? { linkedTableId: mapped.linkedTableId }
-            : {}),
-          nonEmptyCount: base.nonEmptyCount,
-          ...(mapped.readOnly ? { readOnly: true } : {}),
-          sampleValues: base.sampleValues,
-          ...(mapped.selectOptions
-            ? { selectOptions: mapped.selectOptions }
-            : {}),
-        };
-      }
-    );
-
-    const tableWarnings: string[] = [];
-    const roCount = inferredColumns.filter((c) => c.readOnly).length;
-    if (roCount > 0) {
-      tableWarnings.push(
-        `${String(roCount)} computed Airtable field(s) marked read-only and skipped by default.`
-      );
-    }
-    allWarnings.push(...tableWarnings);
-
-    parsedTables.push({
-      detectedFormulas: [],
-      format: 'airtable-json',
-      headers: headerOrder,
-      inferredColumns,
-      name: tableName,
-      rawCells: rawCellsList,
-      recordIds,
-      rowMissingHeaders,
-      rows,
-      warnings: tableWarnings,
-    });
-  }
-
-  return { ok: true, tables: parsedTables, warnings: allWarnings };
 }
