@@ -58,12 +58,9 @@ function compile(plugins?: C.CompiledPlugins) {
     .flat()
     .sort(priority) as Array<{ key: string; rule: Codec; isMark?: boolean }>) {
     const key = types.get(plugin) ?? plugin;
-    const mark = !!(isMark || schema?.marks.has(plugin));
-    const property =
-      !!schema?.properties.has(plugin) &&
-      !mark &&
-      !rule.createsElement &&
-      !types.has(plugin);
+    const isElement = !!(schema?.nodes.has(key) || rule.createsElement);
+    const mark = !!(isMark || (!isElement && schema?.marks.has(plugin)));
+    const property = !isElement && !mark && !!schema?.properties.has(plugin);
     const entry = { key, plugin, rule, mark, property };
     if ((rule.encode || rule.serialize) && !writers.has(key)) {
       writers.set(key, entry);

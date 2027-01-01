@@ -83,32 +83,48 @@ export const startSharedPlaywrightBrowserPool = async ({
     }
   };
 
-  const acquireEntry = (browserName, key, launchOptions) => {
+  const resolveEntryKey = (browserName, key, launchOptions, nativeOnly) => {
+    const useDocker =
+      !nativeOnly &&
+      shouldRouteBrowserToLinuxDocker(browserName, {
+        env,
+        launchOptions,
+        platform,
+      });
+    return { entryKey: useDocker ? `docker:${key}` : key, useDocker };
+  };
+
+  const acquireEntry = (
+    browserName,
+    key,
+    launchOptions,
+    { nativeOnly = false } = {}
+  ) => {
     if (closing) {
       throw new Error('Shared Playwright browser pool is closing');
     }
 
-    const existing = entries.get(key);
+    const { entryKey, useDocker } = resolveEntryKey(
+      browserName,
+      key,
+      launchOptions,
+      nativeOnly
+    );
+    const existing = entries.get(entryKey);
     if (existing && !existing.closed) {
       return existing;
     }
 
     const entry = { closed: false, ready: null, server: null };
-    const isRestart = everLaunchedKeys.has(key);
-    everLaunchedKeys.add(key);
+    const isRestart = everLaunchedKeys.has(entryKey);
+    everLaunchedKeys.add(entryKey);
 
     entry.ready = (async () => {
       launches += 1;
       if (isRestart) restarts += 1;
 
       let server = null;
-      if (
-        shouldRouteBrowserToLinuxDocker(browserName, {
-          env,
-          launchOptions,
-          platform,
-        })
-      ) {
+      if (useDocker) {
         const backend = getDockerBackend();
         const availability = await backend.isAvailable();
         if (availability?.available) {
@@ -148,32 +164,41 @@ export const startSharedPlaywrightBrowserPool = async ({
       entry.server = server;
       server.once?.('close', () => {
         entry.closed = true;
-        if (entries.get(key) === entry) {
-          entries.delete(key);
+        if (entries.get(entryKey) === entry) {
+          entries.delete(entryKey);
         }
       });
 
       return { server, wsUrl: new URL(server.wsEndpoint()) };
     })().catch((error) => {
       entry.closed = true;
-      if (entries.get(key) === entry) {
-        entries.delete(key);
+      if (entries.get(entryKey) === entry) {
+        entries.delete(entryKey);
       }
       throw error;
     });
 
-    entries.set(key, entry);
+    entries.set(entryKey, entry);
     return entry;
   };
 
   const connectUpstreamWithRestart = async (
     browserName,
     key,
-    launchOptions
+    launchOptions,
+    { nativeOnly = false } = {}
   ) => {
+    const { entryKey } = resolveEntryKey(
+      browserName,
+      key,
+      launchOptions,
+      nativeOnly
+    );
     let lastError;
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      const entry = acquireEntry(browserName, key, launchOptions);
+      const entry = acquireEntry(browserName, key, launchOptions, {
+        nativeOnly,
+      });
       let ready;
       try {
         ready = await entry.ready;
@@ -191,7 +216,7 @@ export const startSharedPlaywrightBrowserPool = async ({
         return { upstream, wsUrl: ready.wsUrl };
       } catch (error) {
         lastError = error;
-        evictEntry(key, entry);
+        evictEntry(entryKey, entry);
         if (closing) throw error;
       }
     }
@@ -289,6 +314,7 @@ export const startSharedPlaywrightBrowserPool = async ({
     }
 
     const scope = requestUrl.searchParams.get('scope') ?? undefined;
+    const nativeOnly = requestUrl.searchParams.get('native') === '1';
     const { key, launchOptions } = normalizeSharedLaunchOptions(
       browserName,
       parsedLaunchOptions,
@@ -301,7 +327,8 @@ export const startSharedPlaywrightBrowserPool = async ({
       connected = await connectUpstreamWithRestart(
         browserName,
         key,
-        launchOptions
+        launchOptions,
+        { nativeOnly }
       );
     } catch {
       writeHttpReject(socket, '502 Bad Gateway');
@@ -418,7 +445,11 @@ export const startSharedPlaywrightBrowserPool = async ({
     return closePromise;
   };
 
-  const prewarm = (browserName, rawLaunchOptions = {}, { scope } = {}) => {
+  const prewarm = (
+    browserName,
+    rawLaunchOptions = {},
+    { nativeOnly = false, scope } = {}
+  ) => {
     if (closing || !SHARED_BROWSER_ENGINES.includes(browserName)) {
       return Promise.resolve();
     }
@@ -428,7 +459,7 @@ export const startSharedPlaywrightBrowserPool = async ({
       baseEnv,
       { scope }
     );
-    const entry = acquireEntry(browserName, key, launchOptions);
+    const entry = acquireEntry(browserName, key, launchOptions, { nativeOnly });
     return entry.ready.then(
       () => {},
       () => {}

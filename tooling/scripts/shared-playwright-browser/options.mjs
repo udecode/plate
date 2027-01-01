@@ -228,6 +228,7 @@ export const resolveSharedBrowserConnectOptions = (
     argv = process.argv.slice(2),
     disabled = false,
     env = process.env,
+    nativeOnly = false,
     platform = process.platform,
     scope,
   } = {}
@@ -258,6 +259,9 @@ export const resolveSharedBrowserConnectOptions = (
   });
   if (resolvedScope) {
     parsed.searchParams.set('scope', resolvedScope);
+  }
+  if (nativeOnly) {
+    parsed.searchParams.set('native', '1');
   }
   return { wsEndpoint: parsed.href };
 };

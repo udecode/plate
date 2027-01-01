@@ -70,6 +70,7 @@ export declare const resolveSharedBrowserConnectOptions: (
     argv?: readonly string[];
     disabled?: boolean;
     env?: NodeJS.ProcessEnv;
+    nativeOnly?: boolean;
     platform?: NodeJS.Platform;
     scope?: string;
   }

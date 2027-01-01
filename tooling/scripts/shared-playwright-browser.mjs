@@ -120,6 +120,7 @@ export const connectOrLaunchPlaywrightBrowser = async (
   {
     argv = process.argv.slice(2),
     env = process.env,
+    nativeOnly = false,
     platform = process.platform,
     timeout = DEFAULT_CONNECT_TIMEOUT_MS,
   } = {}
@@ -128,6 +129,7 @@ export const connectOrLaunchPlaywrightBrowser = async (
   const connectOptions = resolveSharedBrowserConnectOptions(browserName, {
     argv,
     env,
+    nativeOnly,
     platform,
   });
 
