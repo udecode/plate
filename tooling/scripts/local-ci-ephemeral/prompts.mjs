@@ -11,6 +11,7 @@ import {
   FRICTION_WORKER_COOLDOWN_MS,
   HARDEN_WORKER_COOLDOWN_MS,
   isCheckCliStep,
+  MAX_OPS_REPAIR_ATTEMPTS,
   MAX_RED_WORKER_ATTEMPTS,
   sanitizeBranchPart,
   sanitizeToken,
@@ -402,6 +403,100 @@ const buildHardenWorkerPlan = (spec, mainRoot, now) => {
   };
 };
 
+const buildOpsRepairWorkerPlan = (spec, mainRoot) => {
+  const alarmKind = String(spec?.alarmKind ?? 'ops').trim() || 'ops';
+  const alarmKey = String(spec?.alarmKey ?? alarmKind).trim() || alarmKind;
+  const rawFingerprint =
+    String(spec?.fingerprint ?? alarmKey).trim() || alarmKey;
+  const attempt =
+    Number.isInteger(spec?.attempt) && spec.attempt >= 0 ? spec.attempt : 0;
+  const attemptNum = attempt + 1;
+  const shortTag =
+    filled(spec?.source) && filled(spec?.version)
+      ? `${spec.source.trim()}@${spec.version.trim()}`
+      : filled(spec?.version)
+        ? spec.version.trim()
+        : filled(spec?.binary) && filled(spec?.source)
+          ? `${spec.source.trim()}:${spec.binary.trim()}`
+          : filled(spec?.source)
+            ? spec.source.trim()
+            : shortHash(rawFingerprint, 6);
+  const title = `CI fix: ops ${alarmKind} (${shortTag})`;
+  const fingerprint = `ops-repair:${alarmKey}:${rawFingerprint}`;
+  const branch = `ci/ops-repair-${sanitizeBranchPart(alarmKind)}-${shortHash(`${fingerprint}:a${attemptNum}`, 6)}`;
+  const clientRequestId = `ephemeral-ops:ops-repair:${sanitizeToken(alarmKey)}:${shortHash(rawFingerprint, 10)}:a${attemptNum}`;
+  const reason = filled(spec?.reason)
+    ? spec.reason.trim()
+    : 'Local CI ops failure detected';
+  const detail = filled(spec?.detail) ? spec.detail.trim() : reason;
+  const templateLogs = (
+    Array.isArray(spec?.templateLogs) ? spec.templateLogs : []
+  )
+    .map((item) => String(item ?? '').trim())
+    .filter(Boolean);
+  const retryNote =
+    attemptNum >= MAX_OPS_REPAIR_ATTEMPTS
+      ? `Note: this is autonomous ops repair attempt ${attemptNum}/${MAX_OPS_REPAIR_ATTEMPTS} (final attempt before escalating to the owner). If genuinely blocked on credentials/sign-in, Stripe/payments, or an external npm/GitHub outage, rename yourself to \`🟠 ${title}\` via \`t3_thread_update\` and leave yourself unsettled.`
+      : `Note: this is autonomous ops repair attempt ${attemptNum}/${MAX_OPS_REPAIR_ATTEMPTS}.`;
+
+  const prompt = [
+    `Local CI ops daemon (\`dev.plate.ops\`) hit a persistent \`${alarmKind}\` failure on \`origin/next\`. Work in this worktree (main repo: \`${mainRoot}\`); read \`AGENTS.md\` and \`.agents/skills/operator/SKILL.md\`.`,
+    '',
+    retryNote,
+    '',
+    '### Ops Failure Context',
+    `- Alarm: \`${alarmKind}\` (\`${alarmKey}\`)`,
+    `- Fingerprint: \`${rawFingerprint}\``,
+    `- Reason: ${reason}`,
+    ...(detail !== reason ? [`- Detail: ${detail}`] : []),
+    ...(filled(spec?.version)
+      ? [`- Beta version: \`${spec.version.trim()}\``]
+      : []),
+    ...(filled(spec?.binary)
+      ? [`- Missing binary: \`${spec.binary.trim()}\``]
+      : []),
+    ...(filled(spec?.source) ? [`- Source: \`${spec.source.trim()}\``] : []),
+    ...(filled(spec?.since) ? [`- First seen: \`${spec.since.trim()}\``] : []),
+    ...(filled(spec?.tip) ? [`- origin/next tip: \`${spec.tip.trim()}\``] : []),
+    ...(filled(spec?.opsLogPath)
+      ? [`- Ops daemon log: \`${spec.opsLogPath.trim()}\``]
+      : []),
+    ...(filled(spec?.logPath)
+      ? [`- Failure log: \`${spec.logPath.trim()}\``]
+      : []),
+    ...(templateLogs.length > 0
+      ? [
+          '- Template sync logs:',
+          ...templateLogs.map((log) => `  - \`${log}\``),
+        ]
+      : []),
+    '',
+    '### Instructions',
+    `1. Inspect \`${mainRoot}/.git/plate-local-ci/ops-state.json\`, \`${mainRoot}/.git/plate-local-ci/ops-launchd.log\`, and any linked failure log above. If this issue is already fixed on \`origin/next\`, stop and settle immediately.`,
+    '2. Diagnose the root cause (e.g. retired package assumption, broken launchd PATH, unpinned template package, failing template sync typecheck/install, or stuck beta release tag).',
+    `3. If the failure is an explicit owner-stop (missing credentials/sign-in, Stripe/payments, or an external npm/GitHub 5xx outage) that code cannot fix, do NOT hack around it: rename yourself to \`🟠 ${
+      title
+    }\` via \`t3_thread_update\` and leave yourself unsettled so Local CI alerts the owner.`,
+    "4. Otherwise implement a permanent structural fix with regression tests (follow `pstack:principle-encode-lessons-in-structure`), run `pnpm check --affected` plus the affected ops/tooling tests, run an opposite-model blind review on the diff, and land via `node .agents/pstack/land.mjs --check 'pnpm check --affected'`.",
+    `5. ${EPHEMERAL_SELF_SETTLE_FOOTER(title)}`,
+  ].join('\n');
+
+  return {
+    alarmKey,
+    alarmKind,
+    attempt,
+    branch,
+    clientRequestId,
+    cooldownMs: 0,
+    fingerprint,
+    kind: 'ops-repair',
+    prompt,
+    step: filled(spec?.step) ? spec.step.trim() : null,
+    tip: filled(spec?.tip) ? spec.tip.trim() : null,
+    title,
+  };
+};
+
 export const buildEphemeralOpsWorkerPlan = (
   spec,
   { cwd = process.cwd(), now = Date.now() } = {}
@@ -411,6 +506,7 @@ export const buildEphemeralOpsWorkerPlan = (
   if (kind === 'red') return buildRedWorkerPlan(spec, mainRoot);
   if (kind === 'flake') return buildFlakeWorkerPlan(spec, mainRoot, now);
   if (kind === 'harden') return buildHardenWorkerPlan(spec, mainRoot, now);
+  if (kind === 'ops-repair') return buildOpsRepairWorkerPlan(spec, mainRoot);
   if (kind === 'beta-release') {
     return buildBetaReleaseWorkerPlan(spec, mainRoot, now);
   }

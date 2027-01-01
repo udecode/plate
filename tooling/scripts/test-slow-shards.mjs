@@ -1,5 +1,6 @@
 const TOOLING_OPS_CI_SCRIPTS = new Set([
   'beta-release.test.mjs',
+  'check-ops-contracts.test.mjs',
   'dispatch.test.mjs',
   'local-ci.test.mjs',
   'template-deploy.test.mjs',

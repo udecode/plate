@@ -319,6 +319,43 @@ export const steps = [
     key: [],
   },
   {
+    name: 'ops-contracts',
+    land: true,
+    lane: 'non-gating',
+    quick: true,
+    private: true,
+    run: 'node tooling/scripts/check-ops-contracts.mjs',
+    fix: 'Remove retired workspace package references from ops/release/sync/deploy scripts, ensure all required binaries resolve under buildLaunchdPath(), or add unpinned template packages to PINNABLE_PLATE_PACKAGES / pinPackages, then rerun pnpm check ops-contracts',
+    invariant:
+      'Release, beta-confirm, template-sync, and deploy runtime scripts never reference retired workspace packages, all Local CI launchd binaries resolve under buildLaunchdPath(), and pinPackages covers every published workspace package in private-apps/{space,paper,agent}.',
+    affected: (files) =>
+      touches(
+        'tooling/scripts/auto-release-pr',
+        'tooling/scripts/check-ops-contracts.mjs',
+        'tooling/scripts/local-ci',
+        'tooling/scripts/beta-release',
+        'tooling/scripts/finalize-beta',
+        'tooling/scripts/guard-beta',
+        'tooling/scripts/prepare-release-changesets',
+        'tooling/scripts/release-branch-sync',
+        'tooling/scripts/release-channel',
+        'tooling/scripts/release-packages',
+        'tooling/scripts/template-release-sync',
+        'tooling/scripts/template-deploy',
+        'tooling/scripts/publish-templates',
+        'tooling/scripts/deploy-watch.mjs',
+        'private-apps/shared/template-sync/',
+        '.changeset/config.json'
+      )(files) ||
+      files.some(
+        (file) =>
+          /^packages\/[^/]+\/package\.json$/u.test(file) ||
+          /^private-apps\/(?:agent|paper|space)\/(?:(?:apps|packages)\/[^/]+\/)?package\.json$/u.test(
+            file
+          )
+      ),
+  },
+  {
     name: 'prod-guard',
     land: true,
     lane: 'shared',

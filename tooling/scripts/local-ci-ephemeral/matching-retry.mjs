@@ -142,12 +142,20 @@ export const evaluateRedWorkerRetryState = (
     }
     if (
       event.kind !== 'ephemeral-worker' ||
-      event.workerKind !== 'red' ||
+      (event.workerKind !== 'red' && event.workerKind !== 'ops-repair') ||
       event.spawned !== true
     ) {
       continue;
     }
-    if (!matchesEpisodeWorkerEvent(event, plan)) continue;
+    if (
+      event.workerKind === 'ops-repair' &&
+      !(filled(event.step) && activeStepNames.has(event.step.trim()))
+    ) {
+      continue;
+    }
+    if (event.workerKind === 'red' && !matchesEpisodeWorkerEvent(event, plan)) {
+      continue;
+    }
     totalEpisodeSpawns += 1;
     // Track delivered attempts per active step so an undelivered step in a
     // multi-step episode is never stranded at retry-cap while another step

@@ -466,6 +466,8 @@ export const readLocalCiOpsState = (gitCommonDir) => {
     lastRunAt:
       typeof dedicated.lastRunAt === 'string' ? dedicated.lastRunAt : null,
     missingBinaries: { ...asPlainObject(dedicated.missingBinaries) },
+    opsFailures: { ...asPlainObject(dedicated.opsFailures) },
+    repairs: { ...asPlainObject(dedicated.repairs) },
     templateSync: {
       ...asPlainObject(legacy.templateSync),
       ...asPlainObject(dedicated.templateSync),
