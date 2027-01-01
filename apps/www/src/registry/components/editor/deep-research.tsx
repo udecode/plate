@@ -19,7 +19,7 @@ import {
   XIcon,
 } from 'lucide-react';
 import {
-  allBlocks,
+  lastBlock,
   type Block,
   type Editor,
   elementOf,
@@ -418,9 +418,9 @@ export function insertDeepResearchCitation(
   if (!hasPlugin(editor, CitationPlugin)) return false;
   let target = rangeOf(selectionOf(editor));
   if (!target) {
-    const lastBlock = allBlocks(editor).at(-1);
-    if (lastBlock) {
-      target = span(lastBlock.end, lastBlock.end, lastBlock.root);
+    const last = lastBlock(editor);
+    if (last) {
+      target = span(last.end, last.end, last.root);
     }
   }
   if (!target) return false;

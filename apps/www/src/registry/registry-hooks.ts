@@ -2,6 +2,21 @@ import type { Registry } from 'shadcn/schema';
 
 export const registryHooks: Registry['items'] = [
   {
+    files: [{ path: 'hooks/use-has-block.ts', type: 'registry:hook' }],
+    name: 'use-has-block',
+    type: 'registry:hook',
+  },
+  {
+    files: [{ path: 'hooks/use-review-document.ts', type: 'registry:hook' }],
+    name: 'use-review-document',
+    type: 'registry:hook',
+  },
+  {
+    files: [{ path: 'hooks/use-document-preview.ts', type: 'registry:hook' }],
+    name: 'use-document-preview',
+    type: 'registry:hook',
+  },
+  {
     files: [
       {
         path: 'hooks/use-bottom-pin.ts',

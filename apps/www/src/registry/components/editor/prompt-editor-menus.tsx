@@ -2,7 +2,7 @@
 
 import { PinIcon } from 'lucide-react';
 import {
-  allBlocks,
+  lastBlock,
   type Anchor,
   deleteRange,
   type Editor,
@@ -134,7 +134,7 @@ export function PromptEditorCombobox({ mounted }: SlotProps) {
           message: defaultSerializeValue(valueOf(tx).children, editor),
           setMessage: (next) => {
             rootsReplace(tx, undefined, defaultParseValue(next, editor));
-            const last = allBlocks(tx).at(-1);
+            const last = lastBlock(tx);
             if (last) select(tx, point(last.end, last.root));
           },
         };

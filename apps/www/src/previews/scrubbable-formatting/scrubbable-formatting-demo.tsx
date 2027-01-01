@@ -10,7 +10,6 @@ import {
   Undo2Icon,
 } from 'lucide-react';
 import {
-  allBlocks,
   blocksIn,
   decoration,
   definePlugin,
@@ -30,7 +29,6 @@ import {
   setEach,
   setMark,
   span,
-  valueOf,
 } from 'platejs';
 import {
   EditorRoot,
@@ -307,7 +305,7 @@ export const readScrubFormatting = (editor: PlateEditor) => {
   const aligns: Array<readonly [Align, number]> = [];
   const leadings: Array<readonly [number, number]> = [];
   let releaded = false;
-  const blocks = range ? blocksIn(editor, range) : [...allBlocks(editor)];
+  const blocks = blocksIn(editor, range ?? span(0, editor.doc.size()));
   for (const { node: block } of blocks) {
     const seeded = blockLeading(block);
     const leading = num(block.lineHeight, seeded);
@@ -405,7 +403,7 @@ export const applyScrubPatch = (
       if (patch.align) block.textAlign = patch.align;
       if (patch.lineHeight !== undefined) block.lineHeight = patch.lineHeight;
       if (Object.keys(block).length > 0) {
-        const blocks = range ? blocksIn(tx, range) : [...allBlocks(tx)];
+        const blocks = blocksIn(tx, range ?? span(0, tx.state.doc.size()));
         setEach(tx, blocks, block);
       }
     },
@@ -420,13 +418,13 @@ export const startScrub = (editor: PlateEditor, kind: Kind) => {
   const start = readScrubFormatting(editor);
   let opened = false;
   return (dx: number, dy: number) => {
-    const before = valueOf(editor);
+    const before = editor.doc;
     applyScrubPatch(
       editor,
       dragScrubPatch(kind, start, dx, dy),
       opened ? 'merge' : 'new-batch'
     );
-    opened ||= valueOf(editor) !== before;
+    opened ||= editor.doc !== before;
   };
 };
 

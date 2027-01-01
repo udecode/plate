@@ -17,6 +17,7 @@ export const editableVoidsValue: readonly NodeJSON[] = [
   {
     approved: false,
     children: [{ text: '' }],
+    id: 'launch-decision',
     owner: 'Maya Lin',
     question: 'Ship to 100% on Tuesday?',
     rationale: [

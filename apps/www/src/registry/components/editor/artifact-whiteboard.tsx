@@ -6,8 +6,8 @@ import {
   ShapesIcon,
   StickyNoteIcon,
 } from 'lucide-react';
-import type { DocumentJSON, Plugin } from 'platejs';
-import { span, valueOf } from 'platejs';
+import type { DocumentJSON, NodeJSON, Plugin } from 'platejs';
+import { span } from 'platejs';
 import { boardNoteInsert, boardShapes } from 'platejs/board';
 import {
   BoardArrowhead,
@@ -30,13 +30,13 @@ import {
   type EditorElementProps,
   EditorRoot,
   useCreateEditor,
-  useEditorSelector,
   nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { useHasBlock } from '@/registry/hooks/use-has-block';
 
 import type { EditorApplicationSchema } from './agent-workspace-types';
 import {
@@ -51,6 +51,7 @@ import { InkKit } from './ink';
 /** Shapes root of the starter board. */
 export const BOARD_ROOT = 'board:launch-canvas';
 
+const isBoard = (node: NodeJSON) => 'type' in node && node.type === 'board';
 const BOARD_HEIGHT = 460;
 
 const p = (text: string) => ({
@@ -296,13 +297,7 @@ function WhiteboardShell({
   syncStatusSlot?: React.ReactNode;
   title: string;
 }>) {
-  const hasBoard = useEditorSelector(
-    (current) =>
-      valueOf(current).children.some(
-        (node) => 'type' in node && node.type === 'board'
-      ),
-    { dependsOn: 'document' }
-  );
+  const hasBoard = useHasBlock(isBoard);
 
   return (
     <ArtifactModalityShell

@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import {
-  allBlocks,
+  blockOf,
+  blocksIn,
   BlockquotePlugin,
   BoldPlugin,
   byId,
@@ -384,7 +385,7 @@ function runConcurrentRevisionChecks() {
       )
     : { code: 'not_found' as const, ok: false as const, reason: 'missing a' };
 
-  const blocks = allBlocks(ed);
+  const blocks = blocksIn(ed, span(0, ed.doc.size()));
   const blockAText = blocks[0] ? textOf(ed, blocks[0].key) : '';
   const blockBText = blocks[1] ? textOf(ed, blocks[1].key) : '';
   check(
@@ -1276,7 +1277,8 @@ async function runCopilotChecks() {
     ],
   });
   const readBlock0 = (editor: Editor, idx = 0) => {
-    const b = allBlocks(editor)[idx];
+    const at = editor.doc.point([idx, 0], 0);
+    const b = at && blockOf(editor, at);
     return b ? textOf(editor, b.key) : '';
   };
   const copilotSuggestionText = (editor: Editor): string | null =>

@@ -12,7 +12,7 @@ import {
   XIcon,
 } from 'lucide-react';
 import type { DocumentJSON, Plugin } from 'platejs';
-import { hasEdits, hasPlugin, historyOf, valueOf } from 'platejs';
+import { hasPlugin, historyOf, valueOf } from 'platejs';
 import {
   type AgentArtifactDescriptor,
   type ArtifactCheckpoint,
@@ -44,6 +44,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/registry/components/editor/popover';
+import { onDocumentChange } from '@/registry/lib/editor-document';
 import { observeResize } from '@/registry/lib/resize-observer';
 import {
   escapeSuggestionCssString,
@@ -68,7 +69,7 @@ import {
   ARTIFACT_TYPOGRAPHY,
   ArtifactModalityShell,
 } from './artifact-modality-shell';
-import { isBlankArtifactDocument } from './artifact-storage-cache';
+import { hasArtifactContent } from './artifact-storage-cache';
 import {
   ArtifactDesignInspector,
   ArtifactDesignPlugin,
@@ -569,10 +570,9 @@ function ArtifactEditorHost({
 
   React.useEffect(() => {
     const pending = pendingWriteRef.current;
-    const unsubscribe = editor.subscribe((receipt) => {
-      if (!hasEdits(receipt)) return;
-      handleEditorValueChange(valueOf(editor));
-    });
+    const unsubscribe = onDocumentChange(editor, (value) =>
+      handleEditorValueChange(value)
+    );
 
     return () => {
       unsubscribe();
@@ -617,11 +617,9 @@ function AuthoredTurnReconciler({
       const pendingIds = authoredChanges(editor)
         .map((item) => item.id)
         .join(',');
-      const verdicts = valueOf(editor).records?.['authored-verdicts'];
-      const verdictKeys =
-        verdicts && typeof verdicts === 'object'
-          ? Object.keys(verdicts).sort().join(',')
-          : '';
+      const verdictKeys = Object.keys(editor.doc.records('authored-verdicts'))
+        .sort()
+        .join(',');
       return `${pendingIds}|${verdictKeys}|${editor.doc.size()}`;
     };
     let lastKey = readKey();
@@ -710,10 +708,9 @@ function DocCanvasBody({
   title: string;
 }>) {
   const editor = useEditor();
-  const hasDocContent = useEditorSelector(
-    (current) => !isBlankArtifactDocument(valueOf(current)),
-    { dependsOn: 'document' }
-  );
+  const hasDocContent = useEditorSelector(hasArtifactContent, {
+    dependsOn: 'document',
+  });
   const pendingChangeIds = useEditorSelector(
     (current) => {
       if (!hasPlugin(current, AuthoredPlugin)) return [];

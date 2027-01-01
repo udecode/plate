@@ -7,8 +7,8 @@ import { AuthoredPlugin } from 'platejs/authored';
 import { applyDiff, compare, type Comparison, prepareDiff } from 'platejs/diff';
 import { focusEditor } from 'platejs/dom';
 import {
-  PlateView,
   EditorRoot,
+  PlateView,
   useCreateEditor,
   useEditorSelector,
 } from 'platejs/react';
@@ -41,8 +41,10 @@ import {
   SheetTitle,
   SheetTrigger,
 } from '@/registry/components/editor/sheet';
+import { createRootTracker } from '@/registry/lib/editor-document';
 
 type Revision = Readonly<{
+  doc?: Editor['doc'];
   id: number;
   meta: string;
   summary: string;
@@ -51,11 +53,11 @@ type Revision = Readonly<{
 }>;
 /** The live document when `revision` is absent, else that revision's changes. */
 type View = Readonly<{ against?: number; revision?: number }>;
-/** Shown until the document moves on from `value`. */
+/** Shown until the document moves on from `doc`. */
 type Notice = Readonly<{
+  doc: Editor['doc'];
   message: string;
   undoable?: boolean;
-  value: DocumentJSON;
 }>;
 
 const previewPlugins = [...BasicNodesKit, AuthoredPlugin];
@@ -280,17 +282,25 @@ export default function VersionHistoryDemo() {
     plugins: BasicNodesKit,
   });
   const schema = editor.state.schema.nodes;
-  const current = useEditorSelector((live) => valueOf(live), {
+  const tracker = React.useMemo(
+    () => createRootTracker(editor.state),
+    [editor]
+  );
+  const liveDoc = useEditorSelector((cur) => cur.doc, {
     dependsOn: 'document',
     editor,
   });
+  const current = React.useMemo<DocumentJSON>(() => {
+    void liveDoc;
+    return { children: tracker.read(editor.state) };
+  }, [editor, liveDoc, tracker]);
   const [revisions, setRevisions] = React.useState(savedRevisions);
   const [view, setView] = React.useState<View>({ revision: 2 });
   const [historyOpen, setHistoryOpen] = React.useState(false);
   const [notice, setNotice] = React.useState<Notice | null>(null);
   const [restored, setRestored] = React.useState<Readonly<{
+    doc: Editor['doc'];
     id: number;
-    value: DocumentJSON;
   }> | null>(null);
   const [checked, setChecked] = React.useState<Readonly<{
     after: DocumentJSON;
@@ -372,11 +382,11 @@ export default function VersionHistoryDemo() {
       return 'Could not restore safely. Review the diff and try again.';
     }
 
-    const value = valueOf(editor);
+    const { doc } = editor;
 
     open({});
-    setRestored({ id: revision.id, value });
-    setNotice({ message, undoable: true, value });
+    setRestored({ doc, id: revision.id });
+    setNotice({ doc, message, undoable: true });
     return null;
   };
 
@@ -387,7 +397,7 @@ export default function VersionHistoryDemo() {
       `Restored Revision ${revision.id}`
     );
 
-    if (error) setNotice({ message: error, value: valueOf(editor) });
+    if (error) setNotice({ doc: editor.doc, message: error });
   };
 
   const keepUnselected = (comparison: Comparison, ids: readonly string[]) => {
@@ -419,19 +429,22 @@ export default function VersionHistoryDemo() {
   };
 
   const save = () => {
+    const live = valueOf(editor);
+    const { doc } = editor;
     const id = revisions[0].id + 1;
 
     setRevisions([
       {
+        doc,
         id,
         meta: 'You · Just now',
         summary: 'Snapshot of the live draft',
         title: 'Saved snapshot',
-        value: current,
+        value: live,
       },
       ...revisions,
     ]);
-    setNotice({ message: `Saved as Revision ${id}`, value: current });
+    setNotice({ doc, message: `Saved as Revision ${id}` });
     focusEditor(editor);
   };
 
@@ -461,7 +474,7 @@ export default function VersionHistoryDemo() {
           }
           live
           meta={
-            restored?.value === current
+            restored?.doc === liveDoc
               ? `Restored from Revision ${restored.id} · Just now`
               : 'Live draft'
           }
@@ -582,7 +595,7 @@ export default function VersionHistoryDemo() {
                   </p>
                   <Button
                     className="h-7"
-                    disabled={revisions[0].value === current}
+                    disabled={revisions[0].doc === liveDoc}
                     // Save appears where Restore was, under a double click.
                     onClick={({ detail }) => {
                       if (detail < 2) save();
@@ -608,7 +621,7 @@ export default function VersionHistoryDemo() {
               className="pointer-events-none absolute inset-x-0 bottom-4 flex justify-center px-4"
               role="status"
             >
-              {notice?.value === current && (
+              {notice?.doc === liveDoc && (
                 <div className="pointer-events-auto flex items-center gap-1 rounded-lg border bg-popover p-1 ps-3 text-xs text-popover-foreground shadow-md">
                   {notice.undoable && (
                     <CheckIcon className="size-3.5 text-emerald-600 dark:text-emerald-400" />

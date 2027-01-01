@@ -84,6 +84,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/registry/components/editor/popover';
+import { topBlockAt } from '@/registry/lib/editor-document';
 
 import {
   attachSyncedBlockPortal,
@@ -949,11 +950,9 @@ export function SyncedBlockElement(props: EditorElementProps) {
   const isStructured = useEditorSelector(
     (currentEditor) => {
       if (typeof bodyKey !== 'string') return false;
-      const rootNodes = valueOf(currentEditor).roots?.[bodyKey];
-      return (
-        Array.isArray(rootNodes) &&
-        extractComponentStateFromRoot(rootNodes) !== null
-      );
+      const node = topBlockAt(currentEditor, 0, bodyKey)?.node;
+      if (node?.type !== SYNCED_COMPONENT_STATE_TYPE) return false;
+      return extractComponentStateFromRoot([node]) !== null;
     },
     { dependsOn: 'document' }
   );

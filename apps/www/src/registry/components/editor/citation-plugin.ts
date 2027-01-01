@@ -20,6 +20,7 @@ import {
 import {
   type CitationForm,
   type CitationTarget,
+  type GroundingFinding,
   isCitationTarget,
   isValidCitationKey,
   isValidCitationKeys,
@@ -497,3 +498,27 @@ export const BaseCitationPlugin = definePlugin({
     ];
   },
 });
+
+const GROUNDING_FINDING_FIELDS = [
+  'kind',
+  'root',
+  'sourceBlockId',
+  'inDiligenceTable',
+  'targetRef',
+  'targetRoot',
+  'blockId',
+  'pinnedRevision',
+  'pinnedQuote',
+  'claimText',
+] as const;
+
+export function matchLiveGroundingFinding(
+  findings: readonly GroundingFinding[],
+  preview: GroundingFinding
+): GroundingFinding | undefined {
+  const matches = findings.filter((item) =>
+    GROUNDING_FINDING_FIELDS.every((field) => item[field] === preview[field])
+  );
+  if (matches.length === 1) return matches[0];
+  return matches.find((item) => item.path.join('.') === preview.path.join('.'));
+}

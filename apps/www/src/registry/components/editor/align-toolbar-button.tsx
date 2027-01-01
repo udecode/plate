@@ -7,7 +7,8 @@ import {
   AlignRightIcon,
 } from 'lucide-react';
 import {
-  allBlocks,
+  elementOf,
+  firstBlock,
   blocksIn,
   caretInto,
   hasPlugin,
@@ -60,24 +61,17 @@ export function AlignToolbarButton() {
       isElementNode(node) ? (node.textAlign ?? 'default') : undefined,
   });
   const blockKey = useEditorSelector(
-    (current) => {
-      const blocks = selectionOf(current)
-        ? blocksIn(current)
-        : allBlocks(current);
-
-      return blocks[0]?.key ?? null;
-    },
+    (current) =>
+      (selectionOf(current) ? blocksIn(current)[0] : firstBlock(current))
+        ?.key ?? null,
     { dependsOn: ['document', 'selection'] }
   );
   const blockAlign = useEditorSelector(
-    (current) => {
-      const blocks = selectionOf(current)
-        ? blocksIn(current)
-        : allBlocks(current);
-
-      return blocks[0] ? (blocks[0].node.textAlign ?? 'default') : undefined;
-    },
-    { dependsOn: ['document', 'selection'] }
+    (current) =>
+      blockKey
+        ? (elementOf(current, blockKey)?.node.textAlign ?? 'default')
+        : undefined,
+    { dependsOn: blockKey ?? 'document' }
   );
   const triggerRef = React.useRef<HTMLButtonElement>(null);
   const [rtl, setRtl] = React.useState(false);
@@ -105,14 +99,14 @@ export function AlignToolbarButton() {
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (nextOpen && !selectionOf(editor)) {
-      const firstBlock = allBlocks(editor)[0];
+      const first = firstBlock(editor);
 
-      if (firstBlock && !editor.readOnly) {
+      if (first && !editor.readOnly) {
         editor.update((tx) => {
           caretInto(
             tx,
-            firstBlock.at + widthOf(tx.state, firstBlock.node),
-            firstBlock.root,
+            first.at + widthOf(tx.state, first.node),
+            first.root,
             -1
           );
         });

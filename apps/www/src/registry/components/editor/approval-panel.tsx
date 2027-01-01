@@ -438,7 +438,7 @@ export function ApprovalGovernancePanel({
   }>({ report: null, token: null });
   const evalSeqRef = React.useRef(0);
 
-  const documentValue = useEditorSelector((inner) => valueOf(inner), {
+  const snapshot = useEditorSelector((inner) => inner.state, {
     dependsOn: 'document',
   });
 
@@ -450,7 +450,7 @@ export function ApprovalGovernancePanel({
 
   const evalInputToken = React.useMemo(
     () => ({
-      documentValue,
+      snapshot,
       nowMs,
       requireAllSectionsOwned,
       requireFreshVerification,
@@ -460,7 +460,7 @@ export function ApprovalGovernancePanel({
       state,
     }),
     [
-      documentValue,
+      snapshot,
       nowMs,
       requireAllSectionsOwned,
       requireFreshVerification,
@@ -481,11 +481,7 @@ export function ApprovalGovernancePanel({
     evalSeqRef.current = seq;
     const token = evalInputToken;
 
-    const docInput: ApprovalDocumentInput = {
-      children: documentValue.children,
-      ...(documentValue.records ? { records: documentValue.records } : {}),
-      ...(documentValue.roots ? { roots: documentValue.roots } : {}),
-    };
+    const docInput: ApprovalDocumentInput = valueOf(snapshot);
     const pendingChanges = hasPlugin(editor, AuthoredPlugin)
       ? authoredChanges(editor)
       : undefined;
@@ -516,7 +512,7 @@ export function ApprovalGovernancePanel({
         }
       });
   }, [
-    documentValue,
+    snapshot,
     editor,
     evalInputToken,
     nowMs,

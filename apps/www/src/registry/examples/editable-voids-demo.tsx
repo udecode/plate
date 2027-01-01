@@ -5,12 +5,11 @@ import { CheckIcon } from 'lucide-react';
 import {
   definePlugin,
   type ElementNode,
-  hasEdits,
-  isElementNode,
+  byId,
+  elementOf,
   type NodeJSON,
   schemaContribution,
   setProps,
-  valueOf,
 } from 'platejs';
 import {
   EditorElement,
@@ -40,6 +39,7 @@ import {
 import { FloatingToolbarKit } from '@/registry/components/editor/floating-toolbar-buttons';
 import { LinkKit } from '@/registry/components/editor/link';
 import { ListKit } from '@/registry/components/editor/list';
+import { onDocumentChange } from '@/registry/lib/editor-document';
 
 import { editableVoidsValue } from './values/editable-voids-value';
 
@@ -119,12 +119,11 @@ export function EditableVoidElement({
 
   React.useEffect(
     () =>
-      rationaleEditor.subscribe((receipt) => {
-        if (!hasEdits(receipt) || !nodeKey) return;
-        const value = valueOf(rationaleEditor).children;
+      onDocumentChange(rationaleEditor, (value) => {
+        if (!nodeKey) return;
         editor.update(
           (tx) => {
-            setProps(tx, nodeKey, { rationale: value });
+            setProps(tx, nodeKey, { rationale: value.children });
           },
           { save: false }
         );
@@ -272,11 +271,9 @@ function DecisionBar() {
   const { canRedo, canUndo, redo, undo } = useEditorHistory();
   const status = useEditorSelector(
     (editor) => {
-      const decision = valueOf(editor).children.find(
-        (node) => isElementNode(node) && node.type === EditableVoidPlugin.key
-      );
-
-      if (!decision || !isElementNode(decision)) return 'Removed';
+      const key = byId(editor, 'launch-decision');
+      const decision = key && elementOf(editor, key)?.node;
+      if (decision?.type !== EditableVoidPlugin.key) return 'Removed';
 
       return decision.approved === true ? 'Approved' : 'Pending';
     },

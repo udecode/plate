@@ -12,14 +12,12 @@ import {
   BoldPlugin,
   CodePlugin,
   definePlugin,
-  hasEdits,
   ItalicPlugin,
   type NodeJSON,
   type Plugin,
   StrikethroughPlugin,
   TrailingBlockPlugin,
   UnderlinePlugin,
-  valueOf,
 } from 'platejs';
 import {
   EditorRoot,
@@ -54,6 +52,7 @@ import { MarkToolbarButton } from '@/registry/components/editor/mark-toolbar-but
 import { ToolbarGroup } from '@/registry/components/editor/toolbar';
 import { TooltipProvider } from '@/registry/components/editor/tooltip';
 import { TurnIntoToolbarButton } from '@/registry/components/editor/turn-into-toolbar-button';
+import { onDocumentChange } from '@/registry/lib/editor-document';
 
 function renderMarkButtons() {
   return [
@@ -157,9 +156,7 @@ export function RichTextEditor({
 
   React.useEffect(() => {
     if (!onValueChange) return undefined;
-    return editor.subscribe((receipt) => {
-      if (hasEdits(receipt)) onValueChange(valueOf(editor).children);
-    });
+    return onDocumentChange(editor, (value) => onValueChange(value.children));
   }, [editor, onValueChange]);
 
   return (

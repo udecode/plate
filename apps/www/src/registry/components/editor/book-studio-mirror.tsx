@@ -2,16 +2,13 @@
 
 import { cn } from 'cn';
 import {
-  type Block,
   deleteRange,
-  elementOf,
   insertText,
   isElementNode,
   type NodeJSON,
   point,
   type Point,
   span,
-  type Transaction,
   valueOf,
 } from 'platejs';
 import {
@@ -52,26 +49,10 @@ import {
   valueChildren,
 } from '@/registry/components/editor/book-studio-model';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
+import { topBlockAt } from '@/registry/lib/editor-document';
 
 const nodeText = (node: NodeJSON): string =>
   isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
-
-const blocksOf = (
-  reader: PlateEditor | Transaction,
-  root?: string
-): Block[] => {
-  const { doc } = reader.state;
-  const size = doc.size(root);
-  if (size <= 0) return [];
-  const out: Block[] = [];
-  for (const [key, at] of doc.nodes(span(0, size, root))) {
-    if (doc.resolve(at).length === 0) {
-      const blk = elementOf(reader, key);
-      if (blk) out.push(blk);
-    }
-  }
-  return out;
-};
 
 const REWRITE_CTA_CONTENT = (
   <>
@@ -186,7 +167,7 @@ export function blockPoint(
   blockIndex: number,
   offset: number
 ): Point | null {
-  const blk = blocksOf(editor)[blockIndex];
+  const blk = topBlockAt(editor, blockIndex);
   if (!blk) return null;
   const clamped = Math.max(0, Math.min(offset, blk.end - blk.start));
   return point(blk.start + clamped, blk.root);
@@ -198,7 +179,7 @@ export function proposeBookRewrite(
   after: string,
   reason: string
 ) {
-  const block = valueChildren(valueOf(editor))[blockIndex];
+  const block = topBlockAt(editor, blockIndex)?.node;
 
   if (!block || !isElementNode(block)) return false;
 
@@ -209,7 +190,7 @@ export function proposeBookRewrite(
   authoredPropose(
     editor,
     (tx) => {
-      const blk = blocksOf(tx)[blockIndex];
+      const blk = topBlockAt(tx, blockIndex);
       if (!blk) return;
       const fromPos = Math.min(blk.end, blk.start + hunk.start);
       const toPos = Math.min(blk.end, blk.start + hunk.end);
@@ -779,6 +760,7 @@ export function CoverLayer({
   const castShadowRef = React.useRef<HTMLDivElement>(null);
   const coverBtnRef = React.useRef<HTMLButtonElement>(null);
   const sheenRef = React.useRef<HTMLSpanElement>(null);
+  const coverBounds = React.useRef<DOMRect | null>(null);
   const tiltRef = React.useRef({ x: 0, y: 0 });
   const draggingRef = React.useRef(Boolean(drag));
   const dragCleanup = React.useRef<(() => void) | null>(null);
@@ -910,16 +892,19 @@ export function CoverLayer({
           tiltRef.current = { x: 0, y: 0 };
           applyCoverPose(progressRef.current);
         }}
+        onPointerEnter={(event) => {
+          coverBounds.current = event.currentTarget.getBoundingClientRect();
+        }}
         onPointerMove={(event) => {
+          const rect = coverBounds.current;
           if (
+            !rect ||
             mode !== 'closed' ||
             draggingRef.current ||
-            progressRef.current !== 0
+            progressRef.current
           ) {
             return;
           }
-          const rect = event.currentTarget.getBoundingClientRect();
-
           tiltRef.current = {
             x: ((event.clientY - rect.top) / rect.height - 0.5) * -5,
             y: ((event.clientX - rect.left) / rect.width - 0.5) * 6,

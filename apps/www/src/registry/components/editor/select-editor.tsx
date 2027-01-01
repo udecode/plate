@@ -11,6 +11,7 @@ import {
   select,
   span,
   textOf,
+  valueOf,
 } from 'platejs';
 import { blurEditor, focusEditor, isHotkey } from 'platejs/dom';
 import { HistoryPlugin } from 'platejs/history';
@@ -32,6 +33,7 @@ import {
   FloatingPopoverAnchor,
   FloatingPopoverContent,
 } from '@/registry/components/editor/floating-popover';
+import { syncRootList } from '@/registry/lib/editor-document';
 
 import { Editor, EditorContainer } from './editor';
 import {
@@ -438,27 +440,34 @@ export function SelectEditor({
     onValueChange?.(nextItems);
   });
 
-  React.useEffect(
-    () =>
-      editor.subscribe((receipt) => {
-        if (receipt.change.tags.includes(RECEIVE)) return;
+  React.useEffect(() => {
+    let prev = editor.state;
+    let blockItems: readonly SelectItem[][] = valueOf(editor).children.map(
+      (node) => projectItems([node], TagPlugin.key)
+    );
+    let lastItems = blockItems.flat();
 
-        const items = projectItems(
-          receipt.after.doc.toJSON().children,
-          TagPlugin.key
-        );
+    return editor.subscribe((receipt) => {
+      const next = editor.state;
+      if (next.doc === prev.doc) return;
 
-        if (
-          !sameItems(
-            projectItems(receipt.before.doc.toJSON().children, TagPlugin.key),
-            items
-          )
-        ) {
-          onValueChangeEvent(items);
-        }
-      }),
-    [editor]
-  );
+      blockItems = syncRootList(blockItems, prev, next, (node) =>
+        projectItems([node], TagPlugin.key)
+      );
+      prev = next;
+      const items = blockItems.flat();
+
+      if (receipt.change.tags.includes(RECEIVE)) {
+        lastItems = items;
+        return;
+      }
+
+      if (!sameItems(lastItems, items)) {
+        lastItems = items;
+        onValueChangeEvent(items);
+      }
+    });
+  }, [editor]);
 
   return (
     <EditorRoot editor={editor}>

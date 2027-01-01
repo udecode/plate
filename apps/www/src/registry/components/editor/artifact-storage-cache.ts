@@ -1,4 +1,4 @@
-import type { DocumentJSON } from 'platejs';
+import { type DocumentJSON, type Editor, span } from 'platejs';
 
 export type EditorApplicationSchema = Readonly<{
   readonly id: string;
@@ -87,6 +87,15 @@ export function clearAllBrowserLruCaches(): void {
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
+
+export function hasArtifactContent({ doc }: Editor) {
+  if (doc.point([1], 0)) return true;
+  return !isBlankArtifactDocument({
+    children: doc
+      .blocks(span(0, Math.min(doc.size(), 1)))
+      .map(({ node }) => node),
+  });
+}
 
 /** True when a document has no blocks or only a single empty paragraph. */
 export const isBlankArtifactDocument = (

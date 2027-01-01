@@ -3,7 +3,8 @@
 import { cn } from 'cn';
 import { GripVertical, LockIcon, PlusIcon } from 'lucide-react';
 import {
-  allBlocks,
+  blocksIn,
+  span,
   byId,
   CalloutPlugin,
   chainAt,
@@ -660,7 +661,7 @@ function Handles({ mounted }: { mounted: Mounted }) {
   );
   const [locked, setLocked] = React.useState(() =>
     hasPlugin(editor, LockPlugin)
-      ? [...allBlocks(editor, root)]
+      ? blocksIn(editor, span(0, editor.doc.size(root), root))
           .filter((b) => b.node.locked)
           .map((b) => b.key)
       : []

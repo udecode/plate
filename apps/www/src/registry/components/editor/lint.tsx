@@ -3,7 +3,7 @@
 import { cn } from 'cn';
 import { HighlighterIcon } from 'lucide-react';
 import {
-  allBlocks,
+  visitBlocks,
   type Block,
   CodeBlockPlugin,
   cutRange,
@@ -2275,8 +2275,8 @@ function ensureSentenceLensInstance(editor: Editor): SentenceLensInstance {
     >();
     const items: SentenceLensItem[] = [];
 
-    for (const block of allBlocks(editor)) {
-      if (!isProseTextElement(editor, block.node)) continue;
+    visitBlocks(editor, span(0, editor.doc.size()), (block) => {
+      if (!isProseTextElement(editor, block.node)) return;
       const projection = projectSentenceBlock(editor, block);
       const analyzed = analyzeBlock(
         block.node,
@@ -2293,7 +2293,7 @@ function ensureSentenceLensInstance(editor: Editor): SentenceLensInstance {
           projection: analyzed.projection,
         });
       }
-    }
+    });
 
     const frozenItems = Object.freeze(items);
     const report = computeSentenceLengthReport(frozenItems);

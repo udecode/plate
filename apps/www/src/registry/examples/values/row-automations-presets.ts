@@ -62,6 +62,7 @@ const cell = (text: string, header?: boolean) => ({
 });
 
 const documentFor = (
+  tableId: string,
   title: string,
   intro: string,
   columns: readonly RowAutomationColumnDef[],
@@ -85,6 +86,7 @@ const documentFor = (
       })),
     ],
     density: 'compact',
+    id: tableId,
     type: 'table',
   },
 ];
@@ -284,6 +286,7 @@ export const ROW_AUTOMATIONS_SECTOR_PRESETS: readonly RowAutomationsSectorPreset
       tableId: 'q4-purchase-orders',
       tableTitle: 'Q4 Vendor Purchase Orders',
       value: documentFor(
+        'q4-purchase-orders',
         'Q4 Vendor Purchase Orders',
         'Every PO over $10k needs a finance approver who did not raise it. Approved rows lock until a second approver unlocks them.',
         PO_COLUMNS,
@@ -399,6 +402,7 @@ export const ROW_AUTOMATIONS_SECTOR_PRESETS: readonly RowAutomationsSectorPreset
       tableId: 'enterprise-vendor-onboarding',
       tableTitle: 'Enterprise Vendor Onboarding',
       value: documentFor(
+        'enterprise-vendor-onboarding',
         'Enterprise Vendor Onboarding',
         'Vendors fill in their own documents through a scoped update link. Compliance clears each vendor; the copilot can draft but never approve.',
         VO_COLUMNS,

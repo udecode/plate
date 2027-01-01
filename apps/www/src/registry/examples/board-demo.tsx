@@ -1,7 +1,7 @@
 'use client';
 
 import { PencilLineIcon, SearchIcon, XIcon } from 'lucide-react';
-import { isElementNode, valueOf } from 'platejs';
+import { isElementNode } from 'platejs';
 import { boardRemove, boardStrokeInsert } from 'platejs/board';
 import {
   BoardPlugin,
@@ -14,7 +14,6 @@ import {
   nodeView,
   useCreateEditor,
   useEditor,
-  useEditorSelector,
   useNodeKey,
 } from 'platejs/react';
 import * as React from 'react';
@@ -42,6 +41,7 @@ import { Toolbar } from '@/registry/components/editor/toolbar';
 import { createBrowserUploadKit } from '@/registry/components/editor/upload/browser';
 import { aiUser } from '@/registry/components/editor/use-chat';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
+import { useDocumentPreview } from '@/registry/hooks/use-document-preview';
 
 import {
   BOARD_MODES,
@@ -79,18 +79,13 @@ function BoardDemoChrome({
   const [sketch, setSketch] = React.useState<string[]>([]);
   const [touched, setTouched] = React.useState(false);
 
-  const shapeIds = useEditorSelector(
-    (current) => {
-      const shapes = valueOf(current).roots?.['board:demo'] ?? [];
-      return shapes.flatMap((node) =>
-        isElementNode(node) && typeof node.shapeId === 'string'
-          ? [node.shapeId]
-          : []
-      );
-    },
-    { dependsOn: 'document' }
+  const shapes = useDocumentPreview().roots?.['board:demo'];
+  const hasSketch = shapes?.some(
+    (node) =>
+      isElementNode(node) &&
+      typeof node.shapeId === 'string' &&
+      sketch.includes(node.shapeId)
   );
-  const hasSketch = sketch.some((id) => shapeIds.includes(id));
 
   React.useEffect(() => {
     const host = triggerRef.current?.closest('[data-board]');
@@ -128,7 +123,7 @@ function BoardDemoChrome({
   }, [editor, fit]);
 
   const removeSketch = () => {
-    if (hasSketch) boardRemove(editor, sketch);
+    if (sketch.length) boardRemove(editor, sketch);
   };
 
   const clearSketch = () => {

@@ -433,27 +433,21 @@ export function DocumentTabsWorkspace({
   const model = useEditor();
   const manifestSnapshot = useEditorSelector(
     (editor) => {
-      const doc = valueOf(editor);
-      const { roots } = doc;
-      const hasManifest =
-        roots !== undefined &&
-        Object.hasOwn(roots, DOCUMENT_TABS_MANIFEST_ROOT);
-
+      const roots = editor.doc.roots();
+      const hasManifest = roots.includes(DOCUMENT_TABS_MANIFEST_ROOT);
       return {
         hasManifest,
-        manifestNodes: hasManifest ? roots[DOCUMENT_TABS_MANIFEST_ROOT] : null,
-        tabRootKeys: roots
-          ? Object.keys(roots)
-              .filter((k) => k.startsWith('tab:'))
-              .sort()
-          : [],
+        state: editor.state,
+        tabRootKeys: roots.filter((k) => k.startsWith('tab:')).sort(),
       };
     },
     {
       dependsOn: 'document',
       equalityFn: (left, right) =>
         left.hasManifest === right.hasManifest &&
-        left.manifestNodes === right.manifestNodes &&
+        (!right.hasManifest ||
+          !right.state.doc.splices(left.state.doc, DOCUMENT_TABS_MANIFEST_ROOT)
+            .length) &&
         left.tabRootKeys.length === right.tabRootKeys.length &&
         left.tabRootKeys.every((key, idx) => key === right.tabRootKeys[idx]),
     }
@@ -466,7 +460,8 @@ export function DocumentTabsWorkspace({
     }
     if (manifestSnapshot.hasManifest) {
       stubRoots[DOCUMENT_TABS_MANIFEST_ROOT] =
-        (manifestSnapshot.manifestNodes as readonly unknown[] | null) ?? [];
+        valueOf(manifestSnapshot.state).roots?.[DOCUMENT_TABS_MANIFEST_ROOT] ??
+        [];
     }
 
     return extractDocumentTabs({

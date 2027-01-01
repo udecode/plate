@@ -17,7 +17,6 @@ import {
   recordPatch,
   recordSet,
   recordSetSchema,
-  valueOf,
 } from 'platejs';
 import {
   ARTIFACT_DESIGN_RECORD_SET,
@@ -106,7 +105,7 @@ export function applyArtifactDesignRecordUpdate(
   targetId: string,
   patch: ArtifactDesignTokenValues
 ) {
-  const existing = readArtifactDesignRecord(valueOf(editor), targetId);
+  const existing = readLiveDesignRecord(editor, targetId);
   const validation = validateArtifactDesignRecord(
     { ...existing, ...patch, targetId },
     targetId
@@ -141,6 +140,12 @@ export function readArtifactDesignState(
   value: DocumentJSON | undefined
 ): ArtifactDesignState {
   return decodeDesignState(value?.records?.[ARTIFACT_DESIGN_RECORD_SET]);
+}
+
+export function readLiveDesignRecord(editor: Editor, targetId: string) {
+  const raw = editor.doc.record(ARTIFACT_DESIGN_RECORD_SET, targetId);
+  const validation = validateArtifactDesignRecord(raw, targetId);
+  return validation.ok ? validation.record : undefined;
 }
 
 /** The validated design record for `targetId` in a document value. */

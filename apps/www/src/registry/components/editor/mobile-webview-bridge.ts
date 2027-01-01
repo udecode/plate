@@ -6,7 +6,6 @@ import {
   chainAt,
   CodePlugin,
   type Editor,
-  hasEdits,
   hasPlugin,
   headingLevel,
   HeadingPlugin,
@@ -31,9 +30,10 @@ import {
   StrikethroughPlugin,
   toggleBasicMark,
   UnderlinePlugin,
-  valueOf,
 } from 'platejs';
 import { blurEditor, focusEditor } from 'platejs/dom';
+
+import { onDocumentChange } from '@/registry/lib/editor-document';
 
 export type MobileHostToEditorMessage =
   | {
@@ -512,8 +512,8 @@ export function attachEditorMobileBridge(
     void handleCommand(message.id, message.name, message.args);
   };
 
-  const unsubscribeCommit = editor.subscribe((commit) => {
-    if (!suppressChange && hasEdits(commit)) {
+  const unsubscribeCommit = onDocumentChange(editor, (value, commit) => {
+    if (!suppressChange) {
       const remote = commit.change.tags.includes('sync:remote');
       post({
         ...(!remote
@@ -526,11 +526,11 @@ export function attachEditorMobileBridge(
           : {}),
         ...(remote ? { remote: true } : {}),
         type: 'change',
-        value: valueOf(editor).children,
+        value: value.children,
       });
     }
-    scheduleState();
   });
+  const unsubscribeState = editor.subscribe(scheduleState);
 
   const bridgeRef = { receive };
   if (typeof window !== 'undefined') {
@@ -546,6 +546,7 @@ export function attachEditorMobileBridge(
       disposed = true;
       if (stateTimer !== null) clearTimeout(stateTimer);
       unsubscribeCommit();
+      unsubscribeState();
       if (typeof window !== 'undefined') {
         const hostWindow = window as WebViewBridgeWindow;
         if (hostWindow.__editorMobileBridge === bridgeRef) {

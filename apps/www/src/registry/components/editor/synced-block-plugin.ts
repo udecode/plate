@@ -1,5 +1,4 @@
 import {
-  allBlocks,
   blockOf,
   definePlugin,
   type Editor,
@@ -85,6 +84,8 @@ import {
   type WorkspaceTransclusionController,
   type WorkspaceTransclusionHost,
 } from 'platejs/labs/workspace';
+
+import { topBlockAt } from '@/registry/lib/editor-document';
 
 const nodeText = (node: NodeJSON): string =>
   isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
@@ -608,6 +609,30 @@ const defaultSyncedBlockState: SyncedBlockPluginState = {
   readSyncedBlock: null,
 };
 
+function missingBodyRoots(editor: Editor) {
+  const existing = new Set(editor.doc.roots());
+  const missing = new Set<string>();
+  for (const entry of editor.doc.nodes(span(0, editor.doc.size()))) {
+    const node = entry[2];
+    if (
+      !isElementNode(node) ||
+      node.type !== SYNCED_BLOCK_TYPE ||
+      !isPlainObject(node.childRoots)
+    ) {
+      continue;
+    }
+    const { body } = node.childRoots;
+    if (
+      typeof body === 'string' &&
+      parseTransclusionRootKey(body) !== null &&
+      !existing.has(body)
+    ) {
+      missing.add(body);
+    }
+  }
+  return missing;
+}
+
 const activeSyncedBlockEditors = new WeakSet<Editor>();
 
 const isSingleSyncedPortalSlice = (slice: Slice): string | null => {
@@ -992,7 +1017,7 @@ const RawSyncedBlockPlugin = definePlugin<
         tag: SYNCED_BLOCK_TYPE,
       }),
       provide(invariantFacet, {
-        check: (_start, next) => {
+        check: (start, next) => {
           const storeExcluded =
             getPluginStore(next, SYNCED_BLOCK_STORE_REF).get(
               'excludedBodyTypes'
@@ -1004,11 +1029,20 @@ const RawSyncedBlockPlugin = definePlugin<
           ]);
           for (const rootKey of next.doc.roots()) {
             if (parseTransclusionRootKey(rootKey) === null) continue;
-            const size = next.doc.size(rootKey);
-            for (const entry of next.doc.nodes(span(0, size, rootKey))) {
-              const node = entry[2];
-              if (isElementNode(node) && blocked.has(node.type)) {
-                return `Synced block body cannot contain "${node.type}".`;
+            for (const splice of next.doc.splices(start.doc, rootKey)) {
+              const from = splice[2];
+              const to = splice[3];
+              if (from === to) continue;
+              const a = next.doc.point([from], 0, rootKey);
+              const b = next.doc.point([to], 0, rootKey);
+              if (!a) continue;
+              for (const entry of next.doc.nodes(
+                span(a.pos, b?.pos ?? next.doc.size(rootKey), rootKey)
+              )) {
+                const node = entry[2];
+                if (isElementNode(node) && blocked.has(node.type)) {
+                  return `Synced block body cannot contain "${node.type}".`;
+                }
               }
             }
           }
@@ -1019,29 +1053,8 @@ const RawSyncedBlockPlugin = definePlugin<
       provide(lifecycleFacet, {
         mount: ({ editor }) => {
           activeSyncedBlockEditors.add(editor);
-          const existingRoots = new Set<string>(editor.doc.roots());
-          const missingRoots: string[] = [];
-          for (const entry of editor.doc.nodes(span(0, editor.doc.size()))) {
-            const node = entry[2];
-            if (!isElementNode(node) || node.type !== SYNCED_BLOCK_TYPE) {
-              continue;
-            }
-            const bodyKey =
-              'childRoots' in node &&
-              isPlainObject(node.childRoots) &&
-              typeof node.childRoots.body === 'string'
-                ? node.childRoots.body
-                : null;
-            if (
-              bodyKey &&
-              parseTransclusionRootKey(bodyKey) !== null &&
-              !existingRoots.has(bodyKey) &&
-              !missingRoots.includes(bodyKey)
-            ) {
-              missingRoots.push(bodyKey);
-            }
-          }
-          if (missingRoots.length > 0) {
+          const missingRoots = missingBodyRoots(editor);
+          if (missingRoots.size) {
             editor.update(
               (tx) => {
                 for (const bodyKey of missingRoots) {
@@ -1212,22 +1225,6 @@ export type AttachWorkspaceTransclusionResult =
         | 'source-unavailable'
         | 'target-unavailable';
     }>;
-
-const findTopLevelBlockById = (
-  children: readonly NodeJSON[],
-  blockId: string
-): Readonly<{ index: number; node: ElementNode }> | null => {
-  for (let i = 0; i < children.length; i += 1) {
-    const child = children[i];
-    if (
-      isElementNode(child) &&
-      (child as Record<string, unknown>).id === blockId
-    ) {
-      return { index: i, node: child };
-    }
-  }
-  return null;
-};
 
 /** Create a transclusion controller that detaches synced components as plain blocks. */
 export const createSyncedBlockTransclusion = (
@@ -1544,22 +1541,13 @@ export function convertUnlinkedMentionToLink(
     return true;
   }
 
-  let blockIndex: number | null = null;
-  if (candidate.blockId) {
-    const byIdMatch = findTopLevelBlockById(
-      valueOf(editor).children,
-      candidate.blockId
-    );
-    if (byIdMatch) blockIndex = byIdMatch.index;
-  }
-  const { blockPath: candidatePath } = candidate;
-  if (blockIndex === null && candidatePath.length > 0) {
-    blockIndex = candidatePath[0] ?? null;
-  }
-  if (blockIndex === null) return false;
-
-  const block = allBlocks(editor)[blockIndex];
-  if (!block || !isElementNode(block.node)) return false;
+  const key = candidate.blockId && editor.doc.byId(candidate.blockId);
+  const hit = key && editor.doc.node(key);
+  const path = hit && editor.doc.path(hit.at)?.path;
+  const index = path && path.length === 1 ? path[0] : candidate.blockPath[0];
+  if (index === undefined) return false;
+  const block = topBlockAt(editor, index);
+  if (!block) return false;
 
   const replaced = replacePlainTextSpanInChildren(
     block.node.children,

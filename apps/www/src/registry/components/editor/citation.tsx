@@ -27,7 +27,6 @@ import {
   insertText,
   isElementNode,
   isTextNode,
-  type NodeJSON,
   type NodeKey,
   pluginStoreFacet,
   point,
@@ -96,12 +95,14 @@ import {
   rankOptions,
   useInlineComboboxQuery,
 } from '@/registry/components/editor/inline-combobox';
+import { useDocumentPreview } from '@/registry/hooks/use-document-preview';
 import { observeResize } from '@/registry/lib/resize-observer';
 
 import {
   BaseCitationPlugin,
-  insertCitation,
   BaseCitationTargetPlugin,
+  insertCitation,
+  matchLiveGroundingFinding,
 } from './citation-plugin';
 
 type GroundingPart = readonly [NodeKey, DOMPart];
@@ -243,23 +244,16 @@ function resolveElementAtPath(
   path: readonly number[],
   root?: string
 ): Readonly<{ node: ElementNode; start: number }> | null {
-  const doc = valueOf(state);
-  let children: readonly NodeJSON[] =
-    root && root !== 'main' ? (doc.roots?.[root] ?? []) : doc.children;
-  let pos = 0;
-  let current: ElementNode | null = null;
-  for (const idx of path) {
-    if (idx < 0 || idx >= children.length) return null;
-    for (let i = 0; i < idx; i += 1) {
-      pos += widthOf(state, children[i]);
+  const at = state.doc.point(path, 0, root === 'main' ? undefined : root);
+  if (!at || !path.length) return null;
+  for (const [, start, node] of state.doc.nodes(
+    span(at.pos, at.pos + 1, at.root)
+  )) {
+    if (start.pos === at.pos && isElementNode(node)) {
+      return { node, start: at.pos + 1 };
     }
-    const next = children[idx];
-    if (!isElementNode(next)) return null;
-    current = next;
-    pos += 1;
-    ({ children } = next);
   }
-  return current ? { node: current, start: pos } : null;
+  return null;
 }
 
 /**
@@ -589,9 +583,7 @@ export function CitationWorkspaceProvider({
     [controlledStyle, onStyleChange]
   );
 
-  const doc = useEditorSelector((cur) => valueOf(cur) as CitationDocumentLike, {
-    dependsOn: 'document',
-  });
+  const doc = useDocumentPreview() as CitationDocumentLike;
 
   const index = React.useMemo(
     () => indexDocumentCitations(doc, bibliography),
@@ -664,16 +656,20 @@ export function CitationWorkspaceProvider({
   );
 
   const fixFinding = React.useCallback(
-    (finding: GroundingFinding) => {
+    (preview: GroundingFinding) => {
+      if (!corpus) return;
+      const live = evaluateCitationGrounding(valueOf(editor), {
+        ...corpus,
+        bibliography,
+      });
+      const finding = matchLiveGroundingFinding(live.findings, preview);
+      if (!finding) return;
       const corrections = resolveCorrections(finding);
-      const resolved =
-        finding.path.length > 0
-          ? resolveElementAtPath(
-              editor.state,
-              finding.path.slice(0, -1),
-              finding.root
-            )
-          : null;
+      const resolved = resolveElementAtPath(
+        editor.state,
+        finding.path.slice(0, -1),
+        finding.root
+      );
 
       if (!corrections || !resolved) return;
 
@@ -696,28 +692,17 @@ export function CitationWorkspaceProvider({
         for (const edit of edits) {
           const ranges = claim.toRanges(edit);
           if (ranges.length === 0) continue;
-          const targetSpan = span(
-            ranges[0].anchor.pos,
-            (ranges.at(-1) ?? ranges[0]).focus.pos,
-            ends(ranges[0]).root
-          );
-          deleteRange(tx, targetSpan);
-          insertText(
-            tx,
-            edit.to,
-            span(
-              targetSpan.anchor.pos,
-              targetSpan.anchor.pos,
-              ends(targetSpan).root
-            )
-          );
+          const { from, root } = ends(ranges[0]);
+          const { to } = ends(ranges.at(-1) ?? ranges[0]);
+          deleteRange(tx, span(from, to, root));
+          insertText(tx, edit.to, span(from, from, root));
         }
       });
       setInspection(null);
       setResolvedKey(getFindingKey(finding));
       revealClaim(finding, 96);
     },
-    [editor, revealClaim]
+    [bibliography, corpus, editor, revealClaim]
   );
 
   React.useEffect(() => {
@@ -951,7 +936,7 @@ export function CitationElement(props: EditorElementProps) {
   const { element } = props;
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const { index, style } = useCitationWorkspace();
+  const { bibliography, index, style } = useCitationWorkspace();
 
   const [open, setOpen] = React.useState(false);
   const [anchorEl, setAnchorEl] = React.useState<HTMLSpanElement | null>(null);
@@ -1014,7 +999,10 @@ export function CitationElement(props: EditorElementProps) {
   };
 
   const jumpToKey = (key: string) => {
-    const target = index.targets.get(key);
+    const target = indexDocumentCitations(
+      valueOf(editor),
+      bibliography
+    ).targets.get(key);
     const scopeRoot =
       anchorEl?.closest('[data-slot="tufte-sidenote-layout"]') ??
       anchorEl?.closest('[role="textbox"]')?.parentElement ??

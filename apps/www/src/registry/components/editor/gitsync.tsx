@@ -16,12 +16,14 @@ import {
   Undo2Icon,
 } from 'lucide-react';
 import {
-  allBlocks,
+  blocksIn,
   createEditor,
   decoration,
   definePlugin,
   type DocumentJSON,
   type DOMPart,
+  type Editor as PlateEditor,
+  type EditorState,
   getPluginStore,
   isElementNode,
   type NodeJSON,
@@ -77,6 +79,10 @@ import {
   UserDirectoryProvider,
   type UserProfile,
 } from '@/registry/components/editor/user-directory';
+import {
+  createRootTracker,
+  visibleTextBlocks,
+} from '@/registry/lib/editor-document';
 
 const nodeText = (node: NodeJSON): string =>
   isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
@@ -299,7 +305,7 @@ const anchorReviewComment = (
   review: GitSyncReviewComment
 ): SavedComments | null => {
   const ed = createEditor({ initialValue: doc });
-  for (const blk of allBlocks(ed)) {
+  for (const blk of blocksIn(ed, span(0, ed.doc.size()))) {
     const text = textOf(ed, span(blk.start, blk.end, blk.root));
     const offset = text.indexOf(review.phrase);
     if (offset === -1) continue;
@@ -526,46 +532,48 @@ function pairEntries(
   });
 }
 
-// Every block reads its own highlight, so one pairing per document version serves them all.
-const blockCounterparts = new WeakMap<
-  readonly NodeJSON[],
-  ReturnType<typeof pairEntries>
+const branchEditState = new WeakMap<
+  PlateEditor,
+  {
+    baseTexts: readonly string[] | null;
+    doc: EditorState['doc'] | null;
+    paired: ReturnType<typeof pairEntries> | null;
+    tracker: ReturnType<typeof createRootTracker>;
+  }
 >();
 
-/** Highlights branch edits and inline `@file:` references without touching the document. */
 const BranchEditsPlugin = definePlugin({
   key: 'gitsyncBranchEdits',
   build() {
     return [
       provide(pluginStoreFacet, {
         key: 'gitsyncBranchEdits',
-        initialState: {
-          /** Block texts of this unit on the default branch, or `null` when it cannot be parsed. */
-          baseTexts: null as readonly string[] | null,
-        },
+        initialState: { baseTexts: null as readonly string[] | null },
       }),
       decoration({
         pluginKey: 'gitsyncBranchEdits',
-        nodes(state, { editor }): Array<readonly [NodeKey, DOMPart]> {
-          const store = getPluginStore(editor, BranchEditsPlugin);
-          const baseTexts = store.get('baseTexts');
-          const { children } = valueOf(state);
-          let counterparts: ReadonlyArray<string | undefined> | undefined;
-          if (baseTexts) {
-            counterparts = blockCounterparts.get(children);
-            if (!counterparts) {
-              counterparts = pairEntries(baseTexts, children.map(nodeText));
-              blockCounterparts.set(children, counterparts);
+        nodes(state, { editor, visible }): Array<readonly [NodeKey, DOMPart]> {
+          const baseTexts = getPluginStore(editor, BranchEditsPlugin).get(
+            'baseTexts'
+          );
+          const entry = baseTexts ? branchEditState.get(editor) : undefined;
+          let paired: ReturnType<typeof pairEntries> | null = null;
+          if (entry && baseTexts) {
+            if (entry.doc !== state.doc || entry.baseTexts !== baseTexts) {
+              entry.baseTexts = baseTexts;
+              entry.doc = state.doc;
+              entry.paired = pairEntries(
+                baseTexts,
+                entry.tracker.read(state).map(nodeText)
+              );
             }
+            ({ paired } = entry);
           }
           const ranges: Array<readonly [NodeKey, DOMPart]> = [];
-          let topIndex = 0;
-          for (const blk of allBlocks(state)) {
-            if (state.doc.resolve(point(blk.at, blk.root)).length !== 0) {
-              continue;
-            }
-            const blockIndex = topIndex;
-            topIndex += 1;
+          for (const blk of visibleTextBlocks(state, visible)) {
+            const path = state.doc.path(point(blk.at, blk.root))?.path;
+            if (path?.length !== 1) continue;
+            const blockIndex = path[0];
             const blockText = textOf(state, span(blk.start, blk.end, blk.root));
             const push = (
               from: number,
@@ -593,9 +601,9 @@ const BranchEditsPlugin = definePlugin({
                 'data-gitsync-file-ref': '',
               });
             }
-            if (counterparts) {
+            if (paired) {
               const { end, start } = diffWords(
-                counterparts[blockIndex] ?? '',
+                paired[blockIndex] ?? '',
                 blockText
               ).added;
               if (start !== end) {
@@ -609,10 +617,20 @@ const BranchEditsPlugin = definePlugin({
           }
           return ranges;
         },
-        observe: ({ editor, refresh }): (() => void) =>
-          getPluginStore(editor, BranchEditsPlugin).subscribe(() =>
-            refresh([])
-          ),
+        observe: ({ editor, refresh }): (() => void) => {
+          const reset = () =>
+            branchEditState.set(editor, {
+              baseTexts: null,
+              doc: null,
+              paired: null,
+              tracker: createRootTracker(editor.state),
+            });
+          reset();
+          return getPluginStore(editor, BranchEditsPlugin).subscribe(() => {
+            reset();
+            refresh([]);
+          });
+        },
       }),
     ];
   },

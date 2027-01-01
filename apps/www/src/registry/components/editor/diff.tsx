@@ -64,7 +64,6 @@ import {
   type NodeViewProps,
   nodeView,
   PlateView,
-  useEditorSelector,
   usePluginStore,
   type WidgetProps,
   widgetView,
@@ -83,6 +82,12 @@ import {
 import { observeResize } from '@/registry/lib/resize-observer';
 
 type DiffPart = readonly [NodeKey, DOMPart];
+
+function topBlockIndex(editor: Editor, key: NodeKey) {
+  const hit = editor.doc.node(key);
+  const path = hit && editor.doc.path(hit.at)?.path;
+  return path?.length === 1 ? path[0] : -1;
+}
 
 const TypedCodeHighlightPlugin =
   CodeHighlightPlugin as typeof CodeHighlightPlugin & {
@@ -3170,10 +3175,11 @@ function SplitCodeBlockLines({
     () => syntaxTokensOf(lowlight, language, layout.text),
     [language, layout.text, lowlight]
   );
-  const children = useEditorSelector((view) => valueOf(view).children, {
-    editor,
-  });
-  const { texts } = splitPaintOf(children, comparison, pane);
+  const { texts } = splitPaintOf(
+    comparison[pane].document.children,
+    comparison,
+    pane
+  );
   const ranges = codeDiffRangesOf(element, blockIndex, texts);
 
   return layout.rows.map((row) => (
@@ -3272,12 +3278,7 @@ const createSplitDiffHighlight = () => {
     const mode = view && 'mode' in view ? view.mode : undefined;
     const pane = paneOfMode(mode);
     const id = typeof element.id === 'string' ? element.id : null;
-    const topChildren = valueOf(editor).children;
-    const blockIndex = topChildren.findIndex(
-      (child) =>
-        isElementNode(child) &&
-        (child === element || (id !== null && child.id === id))
-    );
+    const blockIndex = pane ? topBlockIndex(editor, props.nodeKey) : -1;
     const splitLayout =
       pane && blockIndex !== -1
         ? codeLayouts.split[pane].get(blockIndex)
@@ -3552,13 +3553,12 @@ const createSplitDiffHighlight = () => {
     const id = typeof element.id === 'string' ? element.id : null;
 
     if (pane) {
-      const topChildren = valueOf(currentEditor).children;
-      const paint = splitPaintOf(topChildren, comparison, pane);
-      const blockIndex = topChildren.findIndex(
-        (child) =>
-          isElementNode(child) &&
-          (child === element || (id !== null && child.id === id))
+      const paint = splitPaintOf(
+        comparison[pane].document.children,
+        comparison,
+        pane
       );
+      const blockIndex = topBlockIndex(currentEditor, nodeKey);
       const block =
         blockIndex !== -1 ? paint.blocks.get(String(blockIndex)) : undefined;
       if (!block) {
@@ -3667,7 +3667,7 @@ const createSplitDiffHighlight = () => {
                 ]);
               if (pane) {
                 const paint = splitPaintOf(
-                  valueOf(editor).children,
+                  comparison[pane].document.children,
                   comparison,
                   pane
                 );
@@ -3772,18 +3772,7 @@ const createSplitDiffHighlight = () => {
       nodeSummaries = new Map();
       blockInfoById.clear();
 
-      const afterTopLevel = splitPaintOf(
-        next.after.document.children,
-        next,
-        'after'
-      ).topLevel;
-      const beforeTopLevel = splitPaintOf(
-        next.before.document.children,
-        next,
-        'before'
-      ).topLevel;
-
-      for (const pane of ['before', 'after'] as const) {
+      const paints = (['before', 'after'] as const).map((pane) => {
         const { children } = next[pane].document;
         const paint = splitPaintOf(children, next, pane);
         children.forEach((child, idx) => {
@@ -3803,7 +3792,8 @@ const createSplitDiffHighlight = () => {
             pane,
           });
         });
-      }
+        return [pane, paint.topLevel] as const;
+      });
 
       for (const change of next.changes) {
         for (const effect of change.effects) {
@@ -3812,10 +3802,7 @@ const createSplitDiffHighlight = () => {
 
           effectSummaries.set(effect.id, summary);
 
-          for (const [pane, topLevel] of [
-            ['after', afterTopLevel],
-            ['before', beforeTopLevel],
-          ] as const) {
+          for (const [pane, topLevel] of paints) {
             const spans = effect[pane];
             for (const block of topLevel) {
               if (!block.id || nodeSummaries.has(block.id)) continue;
@@ -5277,12 +5264,8 @@ function SplitDiffView({
     }),
     [editor]
   );
-  const beforeChildren = useEditorSelector((view) => valueOf(view).children, {
-    editor: splitViews.before,
-  });
-  const afterChildren = useEditorSelector((view) => valueOf(view).children, {
-    editor: splitViews.after,
-  });
+  const beforeChildren = comparison.before.document.children;
+  const afterChildren = comparison.after.document.children;
   const splitLayout = React.useMemo(
     () =>
       pairSplitBlocks(

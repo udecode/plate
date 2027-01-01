@@ -42,7 +42,6 @@ import {
   type EditorElementProps,
   EditorElement,
   useEditor,
-  useEditorSelector,
   nodeView,
 } from 'platejs/react';
 import * as React from 'react';
@@ -63,6 +62,7 @@ import {
 } from '@/registry/components/editor/meeting-notes-workspace-shell';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { SuggestionReviewBar } from '@/registry/components/editor/suggestion-review-bar';
+import { useDocumentPreview } from '@/registry/hooks/use-document-preview';
 import { inlineSuggestionVariants } from '@/registry/lib/inline-suggestion';
 import {
   type VoiceTarget,
@@ -241,15 +241,13 @@ export function MeetingNotesWorkspace({
 }: MeetingNotesWorkspaceProps) {
   const editor = useEditor();
   const [baseline] = React.useState(() => valueOf(editor));
-  const anchors = useEditorSelector(
-    (current) => {
-      const result = verifyBoldAnchorsPreserved(baseline, valueOf(current));
-
-      return `${result.beforeAnchorCount - result.missingAnchors.length}/${result.missingAnchors.length}`;
-    },
-    { dependsOn: 'document' }
+  const current = useDocumentPreview();
+  const { beforeAnchorCount, missingAnchors } = React.useMemo(
+    () => verifyBoldAnchorsPreserved(baseline, current),
+    [baseline, current]
   );
-  const [preserved, missing] = anchors.split('/').map(Number);
+  const missing = missingAnchors.length;
+  const preserved = beforeAnchorCount - missing;
 
   const [activeSegmentId, setActiveSegmentId] = React.useState<string | null>(
     null

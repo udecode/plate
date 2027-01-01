@@ -56,10 +56,11 @@ function TemplateDemoTabs({
   onTabChange: (tab: TemplateSubTab) => void;
   preset: TemplateSectorPreset;
 }) {
-  const liveTemplate = useEditorSelector(
-    (editor) => valueOf(editor) as TemplateDocumentInput,
+  const snapshot = useEditorSelector(
+    (editor) => (activeTab === 'author' ? null : editor.state),
     { dependsOn: 'document' }
   );
+  const liveTemplate = snapshot && (valueOf(snapshot) as TemplateDocumentInput);
 
   return (
     <EditorFrame className="border-0 bg-background shadow-none">
@@ -111,7 +112,7 @@ function TemplateDemoTabs({
         </Select>
       </div>
 
-      {activeTab === 'intake' && (
+      {activeTab === 'intake' && liveTemplate && (
         <div className={PANEL_HEIGHT_CLASS}>
           <TemplateIntakeView
             initialData={preset.intakeData}
@@ -135,7 +136,7 @@ function TemplateDemoTabs({
         </div>
       )}
 
-      {activeTab === 'merge' && (
+      {activeTab === 'merge' && liveTemplate && (
         <div className={`overflow-auto ${PANEL_HEIGHT_CLASS}`}>
           <TemplateMailMergePanel
             initialRows={preset.mergeRows}

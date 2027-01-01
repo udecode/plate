@@ -15,7 +15,7 @@ import {
   type NodeJSON,
   type NodeKey,
   replace,
-  valueOf,
+  type Reader,
 } from 'platejs';
 import {
   evaluateCronRules,
@@ -80,8 +80,11 @@ const parseCell = (
   return trimmed;
 };
 
-const findTable = (children: readonly NodeJSON[]) =>
-  children.find((node) => isElementNode(node) && node.type === 'table');
+const findTable = (reader: Reader, tableId: string) => {
+  const key = byId(reader, tableId);
+  const node = key && elementOf(reader, key)?.node;
+  return node?.type === 'table' ? node : undefined;
+};
 
 const isHeaderRow = (tr: NodeJSON): boolean =>
   isElementNode(tr) &&
@@ -525,7 +528,7 @@ export function RowAutomationsWorkbench({
   tableTitle?: string;
 }) {
   const editor = useEditor();
-  const table = useEditorSelector((ed) => findTable(valueOf(ed).children), {
+  const table = useEditorSelector((ed) => findTable(ed, tableId), {
     dependsOn: 'document',
   });
   const [meta, setMeta] = React.useState(initialRows);
@@ -656,10 +659,7 @@ export function RowAutomationsWorkbench({
       }
     });
 
-    seenRef.current = readTableValues(
-      findTable(valueOf(editor).children),
-      columns
-    );
+    seenRef.current = readTableValues(findTable(editor, tableId), columns);
     if (
       missingTarget ||
       written.status === 'refused' ||

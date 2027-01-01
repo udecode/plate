@@ -2,7 +2,7 @@
 
 import { IndentIcon, OutdentIcon } from 'lucide-react';
 import {
-  allBlocks,
+  firstBlock,
   blocksIn,
   elementOf,
   type ElementNode,
@@ -66,10 +66,13 @@ const parseNonNegativePtToPx = (raw: string): number | null | undefined => {
 };
 
 const getColdOpenTargetKey = (editor: Editor) =>
-  selectionOf(editor) ? undefined : allBlocks(editor)[0]?.key;
+  selectionOf(editor) ? undefined : firstBlock(editor)?.key;
 
-const getTargetBlocks = (editor: Editor) =>
-  selectionOf(editor) ? blocksIn(editor) : allBlocks(editor).slice(0, 1);
+const getTargetBlocks = (editor: Editor) => {
+  if (selectionOf(editor)) return blocksIn(editor);
+  const first = firstBlock(editor);
+  return first ? [first] : [];
+};
 
 const ensureSelection = (editor: Editor) => {
   if (selectionOf(editor)) return;

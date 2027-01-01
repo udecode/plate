@@ -16,7 +16,6 @@ import {
   type Editor,
   type EditorOptions,
   isElementNode,
-  isTextNode,
   type NodeJSON,
   type NodeKey,
   type Plugin,
@@ -24,7 +23,6 @@ import {
   type Slice,
   span,
   valueOf,
-  widthOf,
 } from 'platejs';
 import {
   type ApplyDiffResult,
@@ -704,28 +702,8 @@ const createMergeHighlight = () => {
   const refreshers = new Set<() => void>();
   let state: Readonly<{
     activeId: string | null;
-    highlights: readonly Highlight[];
-  }> = { activeId: null, highlights: [] };
-  const paints = new WeakMap<
-    object,
-    Readonly<{
-      highlights: readonly Highlight[];
-      texts: ReturnType<typeof paintHighlights>;
-    }>
-  >();
-
-  const textsOf = (children: readonly DocumentNode[]) => {
-    const cached = paints.get(children);
-
-    if (cached?.highlights === state.highlights) return cached.texts;
-
-    const texts = paintHighlights(children, state.highlights);
-
-    paints.set(children, { highlights: state.highlights, texts });
-
-    return texts;
-  };
-
+    texts: ReturnType<typeof paintHighlights>;
+  }> = { activeId: null, texts: new Map() };
   return {
     plugin: definePlugin({
       key: 'mergePreviewHighlight',
@@ -734,47 +712,29 @@ const createMergeHighlight = () => {
           decoration({
             pluginKey: 'mergePreviewHighlight',
             nodes(editorState) {
-              const { children } = valueOf(editorState);
-              const texts = textsOf(children);
-              if (texts.size === 0) return [];
+              const { texts } = state;
+              if (!texts.size) return [];
               const result: Array<readonly [NodeKey, DOMPart]> = [];
-              const walkNodes = (
-                nodes: readonly NodeJSON[],
-                path: readonly number[],
-                basePos: number
-              ) => {
-                let pos = basePos;
-                for (let i = 0; i < nodes.length; i += 1) {
-                  const node = nodes[i];
-                  const nextPath = [...path, i];
-                  if (isTextNode(node)) {
-                    const painted = texts.get(nextPath.join(','));
-                    if (painted) {
-                      for (const range of painted) {
-                        const rawAttrs = highlightAttributes(
-                          range,
-                          state.activeId
-                        );
-                        const attrs: Record<string, string> = {};
-                        for (const [k, v] of Object.entries(rawAttrs)) {
-                          if (v !== undefined) attrs[k] = v;
-                        }
-                        const spec = { attrs, tag: 'span' };
-                        for (const [k, from, to] of cutRange(
-                          editorState,
-                          span(pos + range.start, pos + range.end)
-                        )) {
-                          result.push([k, { kind: 'mark', from, to, spec }]);
-                        }
-                      }
-                    }
-                  } else if (isElementNode(node)) {
-                    walkNodes(node.children, nextPath, pos + 1);
+              for (const [path, ranges] of texts) {
+                const indices = path.split(',').map(Number);
+                for (const range of ranges) {
+                  const start = editorState.doc.point(indices, range.start);
+                  const end = editorState.doc.point(indices, range.end);
+                  if (!start || !end) continue;
+                  const rawAttrs = highlightAttributes(range, state.activeId);
+                  const attrs: Record<string, string> = {};
+                  for (const [k, v] of Object.entries(rawAttrs)) {
+                    if (v !== undefined) attrs[k] = v;
                   }
-                  pos += widthOf(editorState, node);
+                  const spec = { attrs, tag: 'span' };
+                  for (const [k, from, to] of cutRange(
+                    editorState,
+                    span(start.pos, end.pos)
+                  )) {
+                    result.push([k, { kind: 'mark', from, to, spec }]);
+                  }
                 }
-              };
-              walkNodes(children, [], 0);
+              }
               return result;
             },
             observe: ({ refresh }) => {
@@ -787,10 +747,7 @@ const createMergeHighlight = () => {
       },
     }),
     setState: (next: typeof state) => {
-      if (
-        next.activeId === state.activeId &&
-        next.highlights === state.highlights
-      ) {
+      if (next.activeId === state.activeId && next.texts === state.texts) {
         return;
       }
       state = next;
@@ -1476,13 +1433,16 @@ export function MergeView({
     );
   }, [previewDocument, previewEditor, showsLive]);
 
+  const texts = React.useMemo(
+    () =>
+      highlights?.length
+        ? paintHighlights(previewDocument.children, highlights)
+        : new Map<string, readonly PaintedRange[]>(),
+    [highlights, previewDocument]
+  );
   useIsomorphicLayoutEffect(() => {
-    highlight.setState({
-      activeId: activeConflictId,
-      highlights: highlights ?? [],
-    });
-  }, [activeConflictId, highlight, highlights]);
-
+    highlight.setState({ activeId: activeConflictId, texts });
+  }, [activeConflictId, highlight, texts]);
   const containerRef = React.useRef<HTMLDivElement>(null);
   const canvasRef = React.useRef<HTMLDivElement>(null);
   const railRef = React.useRef<HTMLDivElement>(null);

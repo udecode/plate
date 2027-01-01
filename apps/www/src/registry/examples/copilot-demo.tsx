@@ -3,7 +3,7 @@
 import { cn } from 'cn';
 import { Loader2Icon } from 'lucide-react';
 import {
-  allBlocks,
+  lastBlock,
   blockOf,
   elementOf,
   getPluginStore,
@@ -129,7 +129,7 @@ function CopilotBar() {
     );
     if (!atBlockEnd) {
       editor.update((tx) => {
-        const block = blockOf(tx) ?? allBlocks(tx).at(-1);
+        const block = blockOf(tx) ?? lastBlock(tx);
         if (block) select(tx, point(block.end, block.root, -1));
       });
     }
@@ -235,7 +235,7 @@ export default function CopilotDemo() {
 
   React.useEffect(() => {
     editor.update((tx) => {
-      const last = allBlocks(tx).at(-1);
+      const last = lastBlock(tx);
 
       if (last) select(tx, point(last.end, last.root, -1));
       copilotSetBlockSuggestion(tx, {

@@ -1,5 +1,5 @@
 import {
-  allBlocks,
+  blocksIn,
   deleteRange,
   type DocumentJSON,
   type EditorOptions,
@@ -849,7 +849,7 @@ const applyDocInsertions = ({
     const insertAtBlock = (
       tx: Parameters<Parameters<typeof editor.update>[0]>[0]
     ) => {
-      const topBlocks = allBlocks(tx).filter(
+      const topBlocks = blocksIn(tx, span(0, tx.state.doc.size())).filter(
         (b) => tx.state.doc.resolve(point(b.at + 1)).length === 1
       );
       const target = topBlocks[item.index];

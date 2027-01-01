@@ -3,7 +3,7 @@
 import { cn } from 'cn';
 import { ArrowRightToLineIcon, CheckIcon } from 'lucide-react';
 import {
-  allBlocks,
+  lastBlock,
   definePlugin,
   type ElementNode,
   HistoryPlugin,
@@ -412,16 +412,16 @@ export default function TabbableDemo() {
             const button = getEditableElement(activeEditor)
               ?.closest('[data-tabbable-demo]')
               ?.querySelector<HTMLButtonElement>('[data-tabbable-exit]');
-            const lastBlock = allBlocks(activeEditor).at(-1);
+            const last = lastBlock(activeEditor);
 
-            return button && lastBlock
+            return button && last
               ? [
                   {
-                    at: lastBlock.end + 1,
+                    at: last.end + 1,
                     domNode: button,
-                    key: lastBlock.key,
-                    node: lastBlock.node,
-                    root: lastBlock.root,
+                    key: last.key,
+                    node: last.node,
+                    root: last.root,
                   },
                 ]
               : [];

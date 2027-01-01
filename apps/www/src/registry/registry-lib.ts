@@ -2,6 +2,11 @@ import type { Registry } from 'shadcn/schema';
 
 export const registryLib: Registry['items'] = [
   {
+    files: [{ path: 'lib/editor-document.ts', type: 'registry:lib' }],
+    name: 'editor-document',
+    type: 'registry:lib',
+  },
+  {
     dependencies: ['frimousse@0.4.0'],
     description:
       'Loads Emojibase emoji with GitHub shortcodes and ranks emoji searches.',

@@ -9,7 +9,7 @@ import {
   TriangleAlertIcon,
 } from 'lucide-react';
 import type { DocumentJSON } from 'platejs';
-import { byId, elementOf, hasEdits, point, select, valueOf } from 'platejs';
+import { byId, elementOf, point, select } from 'platejs';
 import { focusEditor, scrollEditorIntoView } from 'platejs/dom';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
@@ -30,6 +30,7 @@ import {
   ReferenceKit,
   ReferenceWorkspaceProvider,
 } from '@/registry/components/editor/reference';
+import { onDocumentChange } from '@/registry/lib/editor-document';
 
 import {
   countDriftedCitations,
@@ -77,13 +78,7 @@ function DocumentEditor({
     return undefined;
   }, [editor, focusBlockId, focusSeq]);
 
-  React.useEffect(
-    () =>
-      editor.subscribe((receipt) => {
-        if (hasEdits(receipt)) onChange(valueOf(editor));
-      }),
-    [editor, onChange]
-  );
+  React.useEffect(() => onDocumentChange(editor, onChange), [editor, onChange]);
 
   return (
     <EditorRoot editor={editor}>

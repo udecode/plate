@@ -1,9 +1,9 @@
 'use client';
 
 import { EyeIcon, PenLineIcon } from 'lucide-react';
-import { CalloutPlugin, type DocumentJSON, valueOf } from 'platejs';
+import { CalloutPlugin, type DocumentJSON } from 'platejs';
 import { GMAIL_CLIP_LIMIT_BYTES } from 'platejs/labs/emailpress';
-import { EditorRoot, useCreateEditor, useEditorSelector } from 'platejs/react';
+import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -29,6 +29,7 @@ import {
 import { FootnoteKit } from '@/registry/components/editor/footnote';
 import { ListKit } from '@/registry/components/editor/list';
 import { Toolbar } from '@/registry/components/editor/toolbar';
+import { useDocumentPreview } from '@/registry/hooks/use-document-preview';
 
 const ISSUE: DocumentJSON = {
   children: [
@@ -153,9 +154,7 @@ const ISSUE_LINKS = {
 };
 
 function GmailSizePill({ subject }: Readonly<{ subject: string }>) {
-  const doc = useEditorSelector((editor) => valueOf(editor), {
-    dependsOn: 'document',
-  });
+  const doc = useDocumentPreview();
   const { byteLength: bytes } = compileAcceptedEmailPressIssue(doc, {
     ...ISSUE_LINKS,
     subject,
@@ -178,9 +177,7 @@ function GmailSizePill({ subject }: Readonly<{ subject: string }>) {
 }
 
 function IssuePreview({ subject }: Readonly<{ subject: string }>) {
-  const doc = useEditorSelector((editor) => valueOf(editor), {
-    dependsOn: 'document',
-  });
+  const doc = useDocumentPreview();
 
   return (
     <EmailPressPreviewPanel

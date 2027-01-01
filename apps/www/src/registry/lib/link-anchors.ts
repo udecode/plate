@@ -1,5 +1,6 @@
 import {
-  allBlocks,
+  blocksIn,
+  span,
   bookmarkCanSet,
   bookmarkFind,
   bookmarkJump,
@@ -190,7 +191,10 @@ export const collectDocumentAnchors = (
 
   if (hasPlugin(editor, HeadingPlugin)) {
     const headingType = pluginElementType(editor, HeadingPlugin);
-    for (const block of allBlocks(editor, activeRoot)) {
+    for (const block of blocksIn(
+      editor,
+      span(0, editor.doc.size(activeRoot), activeRoot)
+    )) {
       const { key, node } = block;
       if (node.type !== headingType) continue;
       const title = textOf(editor, key).trim();
@@ -322,7 +326,7 @@ export const jumpToInternalAnchor = (
   const targetLower = rawTarget.toLowerCase();
   const block =
     (key ? elementOf(editor, key) : null) ??
-    allBlocks(editor, activeRoot).find(
+    blocksIn(editor, span(0, editor.doc.size(activeRoot), activeRoot)).find(
       ({ node }) =>
         (isDurableAnchorId(node.id) && node.id === idCandidate) ||
         (isValidBookmarkSlug(node.bookmark) &&

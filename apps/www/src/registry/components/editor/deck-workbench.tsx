@@ -117,6 +117,8 @@ import {
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
+import { useDocumentPreview } from '@/registry/hooks/use-document-preview';
+import { topBlockAt } from '@/registry/lib/editor-document';
 
 export type DeckWorkbenchView = 'document' | 'slides';
 export type DeckWorkbenchStageMode = 'comment' | 'edit' | 'ink';
@@ -1319,7 +1321,7 @@ function DeckActiveThumbnailTitle({
         return slide.title;
       }
 
-      const block = valueOf(current).children[firstIndex] as
+      const block = topBlockAt(current, firstIndex)?.node as
         | DeckJsonNode
         | undefined;
 
@@ -1505,15 +1507,11 @@ function DeckSlideCountBadge({
   editor,
   options,
 }: Readonly<{ editor: Editor; options?: ProjectDeckOptions }>) {
-  const slideCount = useEditorSelector(
-    (current) =>
-      projectDeck(
-        valueOf(current) as unknown as Parameters<typeof projectDeck>[0],
-        options
-      ).slides.length,
-    { dependsOn: 'document', editor }
+  const preview = useDocumentPreview(editor);
+  const slideCount = React.useMemo(
+    () => projectDeck(preview, options).slides.length,
+    [preview, options]
   );
-
   return <span className="font-mono tabular-nums">{slideCount}</span>;
 }
 

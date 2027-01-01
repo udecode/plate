@@ -1,7 +1,7 @@
 'use client';
 
 import type { DocumentJSON, EditorOptions } from 'platejs';
-import { allBlocks, hasEdits, historyOf, replace, valueOf } from 'platejs';
+import { historyOf, replace, valueOf } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -12,6 +12,8 @@ import { Editor } from '@/registry/components/editor/editor';
 import { LinkKit } from '@/registry/components/editor/link';
 import { ListKit } from '@/registry/components/editor/list';
 import { MergeView } from '@/registry/components/editor/merge-view';
+import { useDocumentPreview } from '@/registry/hooks/use-document-preview';
+import { topBlockAt } from '@/registry/lib/editor-document';
 
 import {
   createDraft,
@@ -46,9 +48,7 @@ export default function MergeDemo() {
     initialValue: launchBriefValue,
     plugins: MergeDemoKit,
   });
-  const [current, setCurrent] = React.useState<DocumentJSON>(() =>
-    valueOf(editor)
-  );
+  const current = useDocumentPreview(editor);
   const [draft, setDraft] = React.useState<Draft>(() => {
     const base = editBlocks(valueOf(editor), firstBaseEdits);
 
@@ -62,14 +62,6 @@ export default function MergeDemo() {
   const timerRef = React.useRef<ReturnType<typeof setInterval>>(undefined);
 
   React.useEffect(() => () => clearInterval(timerRef.current), []);
-
-  React.useEffect(
-    () =>
-      editor.subscribe((receipt) => {
-        if (hasEdits(receipt)) setCurrent(valueOf(editor));
-      }),
-    [editor]
-  );
 
   const startDraft = () => {
     const base = valueOf(editor);
@@ -87,9 +79,8 @@ export default function MergeDemo() {
         const edits = untouchedEdits(valueOf(editor), base, round.live);
 
         editor.update((tx) => {
-          const blocks = allBlocks(tx);
           for (const { index, text } of edits) {
-            const block = blocks[index];
+            const block = topBlockAt(tx, index);
             if (!block) continue;
             replace(tx, block.start, block.end, block.root, [{ text }]);
           }

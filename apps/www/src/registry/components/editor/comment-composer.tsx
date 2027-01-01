@@ -58,6 +58,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
+import { onDocumentChange } from '@/registry/lib/editor-document';
 
 import { Editor, EditorContainer } from './editor';
 import {
@@ -746,7 +747,7 @@ export function CommentInput({
 
   React.useEffect(
     () =>
-      commentEditor.subscribe((receipt) => {
+      onDocumentChange(commentEditor, (value, receipt) => {
         if (
           receipt.dirty.length === 0 ||
           resetting.current ||
@@ -755,7 +756,7 @@ export function CommentInput({
           return;
         }
         dirtyRef.current = true;
-        const nextBody = normalizeBody(valueOf(commentEditor).children);
+        const nextBody = normalizeBody(value.children);
         const nextCanSubmit = Boolean(nextBody);
         setCanSubmit(nextCanSubmit);
         draftChangeRef.current?.(nextBody);

@@ -1,5 +1,5 @@
+import { topBlockAt } from '@/registry/lib/editor-document';
 import {
-  allBlocks,
   deleteRange,
   HistoryPlugin,
   insertBlocks,
@@ -239,7 +239,7 @@ export function createFormattingDocument() {
         authorId: 'user-david',
         changeId: 'plan-availability',
         edit: (tx) => {
-          const target = allBlocks(tx)[1];
+          const target = topBlockAt(tx, 1);
           if (!target) return;
           insertBlocks(
             tx,

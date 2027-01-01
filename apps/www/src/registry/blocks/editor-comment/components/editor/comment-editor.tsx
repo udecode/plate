@@ -84,6 +84,7 @@ import { ParagraphElement } from '@/registry/components/editor/paragraph';
 import { Toolbar, ToolbarButton } from '@/registry/components/editor/toolbar';
 import { TooltipProvider } from '@/registry/components/editor/tooltip';
 import { useFileAttachments } from '@/registry/hooks/use-file-attachments';
+import { useHasBlock } from '@/registry/hooks/use-has-block';
 
 export type CommentSubmitPart =
   | Readonly<{ label: string; ref?: string; type: 'mention' }>
@@ -361,6 +362,8 @@ function CommentOverflowMenu({ onAttach }: { onAttach: () => void }) {
   );
 }
 
+const hasComment = (node: NodeJSON) => extractCommentParts([node]).length > 0;
+
 function CommentSubmitButton({
   hasAttachments,
   onSubmit,
@@ -370,10 +373,7 @@ function CommentSubmitButton({
   onSubmit: () => void;
   submitLabel: string;
 }) {
-  const hasText = useEditorSelector(
-    (current) => extractCommentParts(valueOf(current).children).length > 0,
-    { dependsOn: 'document' }
-  );
+  const hasText = useHasBlock(hasComment);
 
   return (
     <Button

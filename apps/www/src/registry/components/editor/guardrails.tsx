@@ -112,6 +112,7 @@ import {
   useRegisterAnnotationPanelHost,
 } from '@/registry/components/editor/floating-popover';
 import { useYieldFloatingToolbar } from '@/registry/components/editor/toolbar-overlay';
+import { useReviewDocument } from '@/registry/hooks/use-review-document';
 import { useVisibleAnchor } from '@/registry/hooks/use-visible-anchor';
 import { observeResize } from '@/registry/lib/resize-observer';
 
@@ -1033,7 +1034,7 @@ function ensureGuardrailsInstance(editor: Editor): GuardrailsInstance {
     createDiagnosticStore();
   let currentRulepack = pluginStore.get('rulepack');
   let lastDisclosures: ReadonlySet<string> | null = null;
-  let cachedDocValue: DocumentJSON | null = null;
+  let cachedDoc: Editor['doc'] | null = null;
   let cachedDisclosurePack: CompiledGuardrailRulepack | null = null;
 
   const canWrite: DiagnosticActionWriteGuard = (_currentEditor, target) => {
@@ -1046,19 +1047,18 @@ function ensureGuardrailsInstance(editor: Editor): GuardrailsInstance {
   ): ReadonlySet<string> => {
     if (pack.documentDisclosureRuleIds.length === 0) return EMPTY_DISCLOSURES;
 
-    const docValue = valueOf(editor);
     if (
       lastDisclosures !== null &&
-      cachedDocValue === docValue &&
+      cachedDoc === editor.doc &&
       cachedDisclosurePack === pack
     ) {
       return lastDisclosures;
     }
 
-    const report = evaluateGuardrailDocument(pack, docValue, {
+    const report = evaluateGuardrailDocument(pack, valueOf(editor), {
       scanRecords: false,
     });
-    cachedDocValue = docValue;
+    cachedDoc = editor.doc;
     cachedDisclosurePack = pack;
     lastDisclosures = new Set(report.satisfiedDocumentDisclosures);
 
@@ -1185,7 +1185,7 @@ function ensureGuardrailsInstance(editor: Editor): GuardrailsInstance {
     rulepack: () => currentRulepack,
     run: () => {
       lastDisclosures = null;
-      cachedDocValue = null;
+      cachedDoc = null;
       diagnosticStore.batch(() => controller.run());
       syncFromController();
     },
@@ -1207,7 +1207,7 @@ function ensureGuardrailsInstance(editor: Editor): GuardrailsInstance {
       }
       currentRulepack = nextCompiled;
       lastDisclosures = null;
-      cachedDocValue = null;
+      cachedDoc = null;
       cachedDisclosurePack = null;
       pluginStore.set({ rulepack: nextCompiled });
       diagnosticStore.batch(() => {
@@ -2525,7 +2525,7 @@ const latestReportByEditor = new WeakMap<
   object,
   Readonly<{
     compiled: CompiledGuardrailRulepack;
-    docValue: DocumentJSON;
+    doc: Editor['doc'];
     report: EditorGuardrailReport;
   }>
 >();
@@ -2534,16 +2534,16 @@ const latestReportByEditor = new WeakMap<
 const readSharedReport = (
   editor: Editor,
   compiled: CompiledGuardrailRulepack,
-  docValue: DocumentJSON
+  doc: Editor['doc']
 ): EditorGuardrailReport => {
   const key = guardrailsKey(editor);
   const latest = latestReportByEditor.get(key);
-  if (latest?.compiled === compiled && latest.docValue === docValue) {
+  if (latest?.compiled === compiled && latest.doc === doc) {
     return latest.report;
   }
 
-  const report = evaluateDocumentValueGuardrails(docValue, compiled, editor);
-  latestReportByEditor.set(key, { compiled, docValue, report });
+  const report = evaluateEditorGuardrails(editor, compiled);
+  latestReportByEditor.set(key, { compiled, doc, report });
 
   return report;
 };
@@ -2594,11 +2594,11 @@ function useGuardrailsReview(
   const editor = useEditor();
   const diagnostics = useGuardrailDiagnostics();
   const compiled = React.useMemo(() => ensureCompiled(pack), [pack]);
-  const docValue = useEditorSelector((current) => valueOf(current));
+  const { doc } = useReviewDocument(editor);
 
   const report = React.useMemo(
-    () => readSharedReport(editor, compiled, docValue),
-    [compiled, docValue, editor]
+    () => readSharedReport(editor, compiled, doc),
+    [compiled, doc, editor]
   );
 
   const isBlocked =

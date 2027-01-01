@@ -1,7 +1,7 @@
 'use client';
 
 import {
-  allBlocks,
+  firstBlock,
   isCollapsed,
   point,
   type Point,
@@ -453,15 +453,15 @@ const resolveFirstLinePointAtX = (
   editor: TitleNavigationEditor,
   targetX: number
 ): Point | null => {
-  const firstBlock = allBlocks(editor)[0];
+  const first = firstBlock(editor);
 
-  if (!firstBlock) return null;
+  if (!first) return null;
 
-  const startPoint = point(firstBlock.start, firstBlock.root);
+  const startPoint = point(first.start, first.root);
 
-  if (textOf(editor, firstBlock.key).length === 0) return startPoint;
+  if (textOf(editor, first.key).length === 0) return startPoint;
 
-  const firstBlockEl = resolveDOMNode(editor, firstBlock.key);
+  const firstBlockEl = resolveDOMNode(editor, first.key);
   const startRect = resolveCollapsedPointRect(editor, startPoint);
 
   if (!firstBlockEl || !startRect) return startPoint;
@@ -481,14 +481,10 @@ const resolveFirstLinePointAtX = (
     return startPoint;
   }
 
-  const mounted = mountedOf(editor, { root: firstBlock.root });
+  const mounted = mountedOf(editor, { root: first.root });
   const resolved = mounted?.view.fromDOM(domPoint[0], domPoint[1], 1) ?? null;
 
-  if (
-    !resolved ||
-    resolved.pos < firstBlock.start ||
-    resolved.pos > firstBlock.end
-  ) {
+  if (!resolved || resolved.pos < first.start || resolved.pos > first.end) {
     return startPoint;
   }
 
@@ -507,12 +503,12 @@ const resolveFirstLinePointAtX = (
     }
 
     if (currentRect.top < startRect.top) break;
-    if (current.pos <= firstBlock.start) break;
+    if (current.pos <= first.start) break;
 
     current = point(current.pos - 1, current.root);
   }
 
-  return current.pos >= firstBlock.start && current.pos <= firstBlock.end
+  return current.pos >= first.start && current.pos <= first.end
     ? current
     : startPoint;
 };
@@ -521,10 +517,8 @@ export const focusEditorFromTitle = (
   editor: TitleNavigationEditor,
   options: { mode: 'start' | 'vertical'; targetX?: number } = { mode: 'start' }
 ) => {
-  const firstBlock = allBlocks(editor)[0];
-  const startPoint = firstBlock
-    ? point(firstBlock.start, firstBlock.root)
-    : null;
+  const first = firstBlock(editor);
+  const startPoint = first ? point(first.start, first.root) : null;
 
   if (!startPoint) {
     focusEditor(editor);
@@ -706,11 +700,11 @@ export const handleEditorBoundaryKeyDown = (
 
   if (!selection) return;
 
-  const firstBlock = allBlocks(editor)[0];
-  if (!firstBlock) return;
+  const first = firstBlock(editor);
+  if (!first) return;
 
   if (selection.kind === 'node') {
-    if (selection.keys[0] !== firstBlock.key) return;
+    if (selection.keys[0] !== first.key) return;
 
     event.preventDefault();
     event.stopPropagation();
@@ -722,7 +716,7 @@ export const handleEditorBoundaryKeyDown = (
       return;
     }
 
-    const firstBlockEl = resolveDOMNode(editor, firstBlock.key);
+    const firstBlockEl = resolveDOMNode(editor, first.key);
     const targetX =
       getVerticalGoalX(titleEl, surfaceSelector) ??
       firstBlockEl?.getBoundingClientRect().left;
@@ -742,9 +736,9 @@ export const handleEditorBoundaryKeyDown = (
   }
 
   if (
-    range.anchor.root !== firstBlock.root ||
-    range.anchor.pos < firstBlock.start ||
-    range.anchor.pos > firstBlock.end
+    range.anchor.root !== first.root ||
+    range.anchor.pos < first.start ||
+    range.anchor.pos > first.end
   ) {
     return;
   }
@@ -759,7 +753,7 @@ export const handleEditorBoundaryKeyDown = (
     return;
   }
 
-  const startPoint = point(firstBlock.start, firstBlock.root);
+  const startPoint = point(first.start, first.root);
 
   if (event.key === 'ArrowLeft') {
     if (
@@ -777,7 +771,7 @@ export const handleEditorBoundaryKeyDown = (
     return;
   }
 
-  const isEmptyFirstBlock = textOf(editor, firstBlock.key).length === 0;
+  const isEmptyFirstBlock = textOf(editor, first.key).length === 0;
   const startRect = resolveCollapsedPointRect(editor, startPoint);
   const caretRect = getActiveEditorCaretRect(editor, range.anchor);
 

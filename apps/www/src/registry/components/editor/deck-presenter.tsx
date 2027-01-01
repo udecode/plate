@@ -31,10 +31,8 @@ import {
   X,
 } from 'lucide-react';
 import {
-  type Block,
   type DocumentJSON,
   type Editor,
-  elementOf,
   type FoldSpec,
   hasPlugin,
   insertBlocks,
@@ -43,11 +41,7 @@ import {
   point,
   registerScopeDecorator,
   replace,
-  span,
-  stateOf,
-  type Transaction,
   valueOf,
-  widthOf,
 } from 'platejs';
 import {
   AuthoredPlugin,
@@ -78,6 +72,7 @@ import {
 } from 'platejs/labs/deck';
 import type { EditorLens } from 'platejs/labs/lens';
 import {
+  requestMeasure,
   PlateView,
   EditorRoot,
   useEditorSelector,
@@ -126,6 +121,7 @@ import {
 } from '@/registry/components/editor/export-document-shell';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
+import { createRootTracker, topBlockAt } from '@/registry/lib/editor-document';
 import { observeResize } from '@/registry/lib/resize-observer';
 
 export const DEFAULT_DECK_PRESENTATION: readonly Plugin[] = [
@@ -198,26 +194,6 @@ export type DeckSlideRenderMode = 'live' | 'static';
 export type DeckSlideAuthoredOption = Readonly<{
   preview?: 'accepted' | 'original' | 'proposed';
 }>;
-
-const blocksOf = (reader: Editor | Transaction, root?: string): Block[] => {
-  const state = stateOf(reader);
-  const { doc } = state;
-  const docJson = valueOf(reader);
-  const list = root ? (docJson.roots?.[root] ?? []) : docJson.children;
-  const out: Block[] = [];
-  let pos = 0;
-  for (const child of list) {
-    for (const [key, at] of doc.nodes(span(pos, pos + 1, root))) {
-      if (at.pos === pos) {
-        const blk = elementOf(reader, key);
-        if (blk) out.push(blk);
-        break;
-      }
-    }
-    pos += widthOf(state, child);
-  }
-  return out;
-};
 
 export type DeckSlideViewOptions = DeckSlideLensOptions &
   Readonly<{
@@ -538,15 +514,11 @@ export function splitDeckSlide(
 
     editor.update(
       (tx) => {
-        const topBlocks = blocksOf(tx);
-        const target = topBlocks[insertAt];
-        const lastBlock = topBlocks.at(-1);
+        const target = topBlockAt(tx, insertAt);
         if (target) {
           insertBlocks(tx, splitSeparator, target.key, 'before');
-        } else if (lastBlock) {
-          insertBlocks(tx, splitSeparator, lastBlock.key, 'after');
         } else {
-          replace(tx, 0, 0, 'main', splitSeparator);
+          insertBlocks(tx, splitSeparator, point(tx.state.doc.size()));
         }
       },
       { merge: false }
@@ -587,7 +559,7 @@ export function splitDeckSlide(
 
       editor.update(
         (tx) => {
-          const tblBlk = blocksOf(tx)[bodyIndex];
+          const tblBlk = topBlockAt(tx, bodyIndex);
           if (!tblBlk) return;
           replace(tx, tblBlk.at, tblBlk.end + 1, tblBlk.root, [
             firstTable,
@@ -630,7 +602,7 @@ export function splitDeckSlide(
 
       editor.update(
         (tx) => {
-          const codeBlk = blocksOf(tx)[bodyIndex];
+          const codeBlk = topBlockAt(tx, bodyIndex);
           if (!codeBlk) return;
           replace(tx, codeBlk.at, codeBlk.end + 1, codeBlk.root, [
             firstCode,
@@ -654,15 +626,11 @@ export function splitDeckSlide(
         ...splitSeparator,
         { children: [{ text: '' }], type: 'paragraph' },
       ];
-      const topBlocks = blocksOf(tx);
-      const target = topBlocks[insertAt];
-      const lastBlock = topBlocks.at(-1);
+      const target = topBlockAt(tx, insertAt);
       if (target) {
         insertBlocks(tx, nodes, target.key, 'before');
-      } else if (lastBlock) {
-        insertBlocks(tx, nodes, lastBlock.key, 'after');
       } else {
-        replace(tx, 0, 0, 'main', nodes);
+        insertBlocks(tx, nodes, point(tx.state.doc.size()));
       }
     },
     { merge: false }
@@ -865,32 +833,19 @@ export function createDeckSyncChannel(channelId: string): DeckSyncChannel {
   };
 }
 
-function projectDocumentForDeck(
-  raw: DocumentJSON,
-  hasPendingAuthored: boolean,
-  editor: Editor,
-  projection: 'accepted' | 'proposed'
-): DocumentJSON {
-  if (!hasPendingAuthored) {
-    return raw;
-  }
-
-  return projectAuthoredDocument(
-    editor,
-    projection === 'proposed' ? 'accepted' : 'original'
-  );
-}
-
 function resolveProjectedEditorDocument(
   editor: Editor,
-  projection: 'accepted' | 'proposed'
+  projection: 'accepted' | 'proposed',
+  pending = hasPlugin(editor, AuthoredPlugin) &&
+    authoredChanges(editor, { state: 'pending' }).length > 0
 ): DocumentJSON {
-  const raw = valueOf(editor);
-  const hasPendingAuthored =
-    hasPlugin(editor, AuthoredPlugin) &&
-    authoredChanges(editor, { state: 'pending' }).length > 0;
-
-  return projectDocumentForDeck(raw, hasPendingAuthored, editor, projection);
+  if (pending) {
+    return projectAuthoredDocument(
+      editor,
+      projection === 'proposed' ? 'accepted' : 'original'
+    );
+  }
+  return valueOf(editor);
 }
 
 /**
@@ -905,14 +860,6 @@ export function useDeckDesignRecord(
     editor,
     equalityFn: sameDeckDesignRecord,
   });
-}
-
-function canReuseDeckOnActiveSlideTextEdit(
-  _editor: Editor,
-  _previous: DeckProjection,
-  _activeSlideId: string
-): boolean {
-  return false;
 }
 
 function sameDeckOptionTypes(
@@ -987,9 +934,6 @@ function resolveCachedDeckResult(
 /**
  * Project the editor into slides with structural sharing so unchanged sibling
  * slides preserve their exact `DeckSlide` and `slide.document` references.
- * When `activeLiveSlideId` is provided, pure text edits inside that slide skip
- * full-deck re-projection because the active stage and active thumbnail read
- * directly from the slide's persistent live lens view.
  */
 export function useProjectedDeck(
   editor: Editor,
@@ -998,92 +942,47 @@ export function useProjectedDeck(
   activeLiveSlideId?: string | null
 ): Readonly<{ deck: DeckProjection; projectionError: string | null }> {
   const previousRef = React.useRef<DeckProjection | null>(null);
-  const previousActiveIdRef = React.useRef<string | null | undefined>(
-    activeLiveSlideId
-  );
   const lastSnapshotRef = React.useRef<{
-    children: DocumentJSON['children'];
+    doc: Editor['doc'];
     editor: Editor;
     hasPendingAuthored: boolean;
     options: ProjectDeckOptions | undefined;
     projection: 'accepted' | 'proposed';
-    records: DocumentJSON['records'];
     result: Readonly<{ deck: DeckProjection; projectionError: string | null }>;
-    revision: number;
-    roots: DocumentJSON['roots'];
-    skippedProjection: boolean;
+    activeLiveSlideId?: string | null;
   } | null>(null);
 
   return useEditorSelector(
     (current) => {
-      // Force a fresh projection when switching away from a live-edited slide
-      // so its now-inactive static thumbnail receives its latest blocks.
-      const switchedSlide = previousActiveIdRef.current !== activeLiveSlideId;
-
-      previousActiveIdRef.current = activeLiveSlideId;
-
-      const rawValue = valueOf(current);
-      const revision = current.state.version;
+      const cached = lastSnapshotRef.current;
       const hasPendingAuthored =
         hasPlugin(current, AuthoredPlugin) &&
         authoredChanges(current, { state: 'pending' }).length > 0;
-      const cached = lastSnapshotRef.current;
-
       if (
         cached &&
-        (!switchedSlide || !cached.skippedProjection) &&
         cached.editor === current &&
-        cached.revision === revision &&
-        cached.children === rawValue.children &&
-        cached.roots === rawValue.roots &&
-        cached.records === rawValue.records &&
+        cached.doc === current.doc &&
         cached.hasPendingAuthored === hasPendingAuthored &&
         cached.projection === projection &&
+        cached.activeLiveSlideId === activeLiveSlideId &&
         sameDeckSlideLensOptions(cached.options, options)
       ) {
         return cached.result;
       }
-
-      if (
-        !switchedSlide &&
-        previousRef.current &&
-        activeLiveSlideId &&
-        canReuseDeckOnActiveSlideTextEdit(
-          current,
-          previousRef.current,
-          activeLiveSlideId
-        )
-      ) {
-        const result =
-          cached &&
-          cached.result.deck === previousRef.current &&
-          cached.result.projectionError === null
-            ? cached.result
-            : { deck: previousRef.current, projectionError: null };
-
-        lastSnapshotRef.current = {
-          children: rawValue.children,
-          editor: current,
-          hasPendingAuthored,
-          options,
-          projection,
-          records: rawValue.records,
-          result,
-          revision,
-          roots: rawValue.roots,
-          skippedProjection: true,
-        };
-
-        return result;
-      }
-
+      const snapshot = {
+        activeLiveSlideId,
+        doc: current.doc,
+        editor: current,
+        hasPendingAuthored,
+        options,
+        projection,
+      };
       try {
         const next = projectDeck(
-          projectDocumentForDeck(
-            rawValue,
-            hasPendingAuthored,
+          resolveProjectedEditorDocument(
             current,
-            projection
+            projection,
+            hasPendingAuthored
           ),
           options
         );
@@ -1093,18 +992,7 @@ export function useProjectedDeck(
 
         const result = resolveCachedDeckResult(cached, reconciled);
 
-        lastSnapshotRef.current = {
-          children: rawValue.children,
-          editor: current,
-          hasPendingAuthored,
-          options,
-          projection,
-          records: rawValue.records,
-          result,
-          revision,
-          roots: rawValue.roots,
-          skippedProjection: false,
-        };
+        lastSnapshotRef.current = { ...snapshot, result };
 
         return result;
       } catch (error) {
@@ -1125,18 +1013,7 @@ export function useProjectedDeck(
               : 'Unable to project slides for this document.',
         };
 
-        lastSnapshotRef.current = {
-          children: rawValue.children,
-          editor: current,
-          hasPendingAuthored,
-          options,
-          projection,
-          records: rawValue.records,
-          result,
-          revision,
-          roots: rawValue.roots,
-          skippedProjection: false,
-        };
+        lastSnapshotRef.current = { ...snapshot, result };
 
         return result;
       }
@@ -1580,40 +1457,46 @@ function DeckSlideScopeFilter({
   const { editor } = scope;
 
   React.useLayoutEffect(() => {
+    const tracker = createRootTracker(editor.state);
+    let cachedDoc: Editor['doc'] | null = null;
+    let cachedFolds: FoldSpec[] = [];
     const unregister = registerScopeDecorator(scope, {
       pluginKey: 'deckSlideFilter',
       folds: (state) => {
+        if (state.doc === cachedDoc) return cachedFolds;
         const { hasLiveBoardFrame, options, slide } = filterRef.current;
-        const docVal = valueOf(state);
-        const folds: FoldSpec[] = [];
+        const hidden: FoldSpec[] = [];
         for (const root of [undefined, ...state.doc.roots()]) {
           if (hasLiveBoardFrame && root && root !== slide.source.boardRootKey) {
             continue;
           }
-          const list = (
-            root ? (docVal.roots?.[root] ?? []) : docVal.children
-          ) as readonly DeckJsonNode[];
-          const targetRoot = root ?? 'main';
+          const list = tracker.read(state, root);
           const kept = new Set(
-            selectDeckSlideRootIndices(list, targetRoot, slide, options)
+            selectDeckSlideRootIndices(list, root ?? 'main', slide, options)
           );
           if (kept.size === list.length) continue;
-          let pos = 0;
-          for (let index = 0; index < list.length; index += 1) {
-            const w = widthOf(state, list[index] as unknown as NodeJSON);
-            if (!kept.has(index)) {
-              folds.push({
-                key: `deck-hide:${slide.id}:${targetRoot}:${index}`,
-                range: {
-                  anchor: point(pos, root),
-                  focus: point(pos + w, root),
-                },
+          for (let index = 0; index < list.length;) {
+            if (kept.has(index)) {
+              index += 1;
+              continue;
+            }
+            const first = index;
+            while (index < list.length && !kept.has(index)) index += 1;
+            const start = state.doc.point([first], 0, root);
+            const end =
+              state.doc.point([index], 0, root) ??
+              point(state.doc.size(root), root);
+            if (start && start.pos < end.pos) {
+              hidden.push({
+                key: `deck-hide:${slide.id}:${root ?? 'main'}:${first}`,
+                range: { anchor: start, focus: end },
               });
             }
-            pos += w;
           }
         }
-        return folds;
+        cachedDoc = state.doc;
+        cachedFolds = hidden;
+        return hidden;
       },
     });
     editor.refresh();
@@ -3160,7 +3043,8 @@ function DeckPresenterModal({
 
   const dialogRef = React.useRef<HTMLDialogElement>(null);
   const fullscreenRef = React.useRef<HTMLDivElement>(null);
-  const stageContainerRef = React.useRef<HTMLDivElement>(null);
+  const laserMeasure = React.useRef<(() => void) | null>(null);
+  React.useEffect(() => () => laserMeasure.current?.(), [laserEnabled]);
   const stageAnimRef = React.useRef<HTMLDivElement>(null);
   const previousFocusRef = React.useRef<HTMLElement | null>(null);
   const syncRef = React.useRef<DeckSyncChannel | null>(null);
@@ -4007,21 +3891,25 @@ function DeckPresenterModal({
                   laserEnabled && 'cursor-none'
                 )}
                 onMouseLeave={() => {
+                  laserMeasure.current?.();
                   if (laserEnabled) {
                     setLaserPos((prev) => ({ ...prev, visible: false }));
                   }
                 }}
                 onMouseMove={(event) => {
                   if (!laserEnabled) return;
-                  const rect =
-                    stageContainerRef.current?.getBoundingClientRect();
-
-                  if (!rect) return;
-                  setLaserPos({
-                    visible: true,
-                    x: event.clientX - rect.left,
-                    y: event.clientY - rect.top,
-                  });
+                  const { currentTarget, clientX, clientY } = event;
+                  laserMeasure.current?.();
+                  laserMeasure.current = requestMeasure(
+                    () => currentTarget.getBoundingClientRect(),
+                    (rect) => {
+                      setLaserPos({
+                        visible: true,
+                        x: clientX - rect.left,
+                        y: clientY - rect.top,
+                      });
+                    }
+                  );
                 }}
                 onTouchEnd={(event) => {
                   const start = touchStartRef.current;
@@ -4048,7 +3936,6 @@ function DeckPresenterModal({
                     y: touch.clientY,
                   };
                 }}
-                ref={stageContainerRef}
               >
                 <div className="size-full" ref={stageAnimRef}>
                   {activeSlide ? (

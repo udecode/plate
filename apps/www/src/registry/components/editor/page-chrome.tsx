@@ -14,7 +14,7 @@ import {
   TriangleAlertIcon,
 } from 'lucide-react';
 import {
-  allBlocks,
+  span,
   getPluginStore,
   hasPlugin,
   insertSlice,
@@ -133,6 +133,8 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/registry/components/editor/popover';
+import { useDocumentPreview } from '@/registry/hooks/use-document-preview';
+import { createRootTracker } from '@/registry/lib/editor-document';
 
 import {
   BaseBookmarkPlugin,
@@ -861,34 +863,20 @@ function PageNumbersDialogBody({ onClose }: { onClose: () => void }) {
   const readOnly = useEditorReadOnly();
   const page = usePageSettings();
 
-  const existingRoots = useEditorSelector(
-    (e) => {
-      const { roots } = valueOf(e);
-      const hasHeaderNum = hasPageNumberField(
-        roots?.[page.headerRoots?.default ?? 'header:default']
-      );
-      const hasFooterNum = hasPageNumberField(
-        roots?.[page.footerRoots?.default ?? 'footer:default']
-      );
-      return { hasFooterNum, hasHeaderNum };
-    },
-    {
-      dependsOn: 'document',
-      equalityFn: (a, b) =>
-        a.hasHeaderNum === b.hasHeaderNum && a.hasFooterNum === b.hasFooterNum,
-    }
+  const { roots } = useDocumentPreview(editor);
+  const hasHeaderNum = hasPageNumberField(
+    roots?.[page.headerRoots?.default ?? 'header:default'] ?? []
   );
-
-  const initialPosition: PageNumberPosition =
+  const hasFooterNum = hasPageNumberField(
+    roots?.[page.footerRoots?.default ?? 'footer:default'] ?? []
+  );
+  const [position, setPosition] = React.useState<PageNumberPosition>(
     page.pageNumbering?.position ??
-    (existingRoots.hasHeaderNum && !existingRoots.hasFooterNum
-      ? 'header'
-      : 'footer');
+      (hasHeaderNum && !hasFooterNum ? 'header' : 'footer')
+  );
   const initialShowOnFirstPage = page.pageNumbering?.showOnFirstPage ?? true;
   const initialStartAt = page.pageNumbering?.startAt ?? 1;
 
-  const [position, setPosition] =
-    React.useState<PageNumberPosition>(initialPosition);
   const [showOnFirstPage, setShowOnFirstPage] = React.useState(
     initialShowOnFirstPage
   );
@@ -905,9 +893,7 @@ function PageNumbersDialogBody({ onClose }: { onClose: () => void }) {
   const firstPreviewLabel = showOnFirstPage ? String(previewStart) : null;
   const secondPreviewLabel = String(previewStart + 1);
   const hasExisting =
-    existingRoots.hasHeaderNum ||
-    existingRoots.hasFooterNum ||
-    page.pageNumbering !== undefined;
+    hasHeaderNum || hasFooterNum || page.pageNumbering !== undefined;
 
   const handleApply = () => {
     if (!validStartAt || readOnly) return;
@@ -1612,7 +1598,10 @@ export function SectionBreakElement(props: EditorElementProps) {
   const nodeKey = useNodeKey();
   const currentRoot = 'main';
   const blockIndex = useEditorSelector(
-    (e) => allBlocks(e).findIndex((block) => block.key === nodeKey),
+    (e) => {
+      const hit = e.doc.node(nodeKey);
+      return hit ? (e.doc.path(hit.at)?.path[0] ?? -1) : -1;
+    },
     { dependsOn: 'document' }
   );
   const path = React.useMemo(
@@ -1717,6 +1706,20 @@ export function SectionBreakElement(props: EditorElementProps) {
   );
 }
 
+const pageChromeRootTrackers = new WeakMap<
+  Editor,
+  ReturnType<typeof createRootTracker>
+>();
+
+const readLiveRootNodes = (editor: Editor, root?: string) => {
+  let tracker = pageChromeRootTrackers.get(editor);
+  if (!tracker) {
+    tracker = createRootTracker(editor.state);
+    pageChromeRootTrackers.set(editor, tracker);
+  }
+  return tracker.read(editor.state, root);
+};
+
 export function InlineCaptionElement(props: EditorElementProps) {
   const nodeKey = useNodeKey();
   const { element } = props;
@@ -1724,13 +1727,13 @@ export function InlineCaptionElement(props: EditorElementProps) {
     ? element.captionKind
     : 'figure';
   const number = useEditorSelector(
-    (e) => {
-      const idx = allBlocks(e).findIndex((block) => block.key === nodeKey);
-      return idx !== -1 ? getCaptionNumber(valueOf(e).children, [idx]) : 1;
+    (cur) => {
+      const hit = cur.doc.node(nodeKey);
+      const path = hit && cur.doc.path(hit.at)?.path;
+      const nodes = readLiveRootNodes(cur, hit?.at.root);
+      return path ? getCaptionNumber(nodes, path) : 1;
     },
-    {
-      dependsOn: 'document',
-    }
+    { dependsOn: 'document' }
   );
   const explicit =
     'bookmark' in element && typeof element.bookmark === 'string';
@@ -1790,38 +1793,20 @@ export function CrossRefElement(props: EditorElementProps) {
       undo: readOnly ? undefined : 'host',
     });
   const { target, targetBlockKey } = useEditorSelector(
-    (e) => {
-      const doc = valueOf(e);
-      const { children } = doc;
-      const entry =
-        readPageChromeIndex(children).bookmarksById[targetId] ?? null;
-      let targetKey: string | null = null;
-      if (entry) {
-        const pt = e.doc.point([entry.blockIndex], 0);
-        if (pt) {
-          for (const [key, at] of e.doc.nodes({
-            anchor: pt,
-            focus: { assoc: -1, pos: pt.pos + 1 },
-          })) {
-            if (at.pos === pt.pos) {
-              targetKey = key;
-              break;
-            }
-          }
-        }
-      }
-      return {
-        target: entry,
-        targetBlockKey: targetKey,
-      };
+    (cur) => {
+      const nextTarget =
+        readPageChromeIndex(readLiveRootNodes(cur)).bookmarksById[targetId] ??
+        null;
+      const pt = nextTarget && cur.doc.point([nextTarget.blockIndex], 0);
+      const nextKey = pt
+        ? (cur.doc.blocks(span(pt.pos, pt.pos + 1))[0]?.key ?? null)
+        : null;
+      return { target: nextTarget, targetBlockKey: nextKey };
     },
     {
       dependsOn: 'document',
       equalityFn: (a, b) =>
-        a.targetBlockKey === b.targetBlockKey &&
-        a.target?.displayLabel === b.target?.displayLabel &&
-        a.target?.text === b.target?.text &&
-        a.target?.sectionIndex === b.target?.sectionIndex,
+        a.target === b.target && a.targetBlockKey === b.targetBlockKey,
     }
   );
   const blockLocation = usePageOfBlock(
@@ -1876,21 +1861,9 @@ export function TableOfCaptionsElement(props: EditorElementProps) {
   )
     ? element.captionKind
     : 'all';
-  const entries = useEditorSelector(
-    (e) =>
-      readPageChromeIndex(valueOf(e).children).captions.filter(
-        (caption) => kind === 'all' || caption.captionKind === kind
-      ),
-    {
-      dependsOn: 'document',
-      equalityFn: (a, b) =>
-        a.length === b.length &&
-        a.every(
-          (entry, i) =>
-            entry.fullLabel === b[i]?.fullLabel &&
-            entry.bookmark === b[i]?.bookmark
-        ),
-    }
+  const { children } = useDocumentPreview();
+  const entries = readPageChromeIndex(children).captions.filter(
+    (caption) => kind === 'all' || caption.captionKind === kind
   );
   const title =
     (typeof element.title === 'string' ? element.title : undefined) ??

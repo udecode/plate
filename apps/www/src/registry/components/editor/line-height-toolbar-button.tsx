@@ -2,7 +2,7 @@
 
 import { WrapText } from 'lucide-react';
 import {
-  allBlocks,
+  firstBlock,
   blocksIn,
   caretInto,
   hasPlugin,
@@ -65,8 +65,11 @@ const parsePtInputToPx = (raw: string): number | null | undefined => {
   return Math.round(pt * PX_PER_PT * 100) / 100;
 };
 
-const getTargetBlocks = (editor: Editor) =>
-  selectionOf(editor) ? blocksIn(editor) : allBlocks(editor).slice(0, 1);
+const getTargetBlocks = (editor: Editor) => {
+  if (selectionOf(editor)) return blocksIn(editor);
+  const first = firstBlock(editor);
+  return first ? [first] : [];
+};
 
 const ensureSelection = (editor: Editor) => {
   if (selectionOf(editor)) return;

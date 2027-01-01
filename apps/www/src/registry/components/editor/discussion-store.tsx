@@ -1,13 +1,10 @@
 'use client';
 
 import {
-  allBlocks,
   contributionFacet,
   getPluginStore,
   hasPlugin,
-  isElementNode,
   type NodeKey,
-  span,
   type Span,
   type ViewScope,
 } from 'platejs';
@@ -567,32 +564,11 @@ export const resolveBlockPath = (
   blockKey: NodeKey,
   root?: string
 ): readonly [number] | null => {
-  const roots =
-    root !== undefined ? [root] : [undefined, ...editor.state.doc.roots()];
-  for (const currentRoot of roots) {
-    const size = editor.state.doc.size(currentRoot);
-    if (size <= 0) continue;
-    for (const [key, at, node] of editor.state.doc.nodes(
-      span(0, size, currentRoot)
-    )) {
-      if (!isElementNode(node)) continue;
-      const loc = editor.state.doc.path(at);
-      if (!loc || loc.path.length !== 1) continue;
-      if (key === blockKey) {
-        return [loc.path[0] ?? 0];
-      }
-    }
-  }
-
-  const blocks = allBlocks(editor);
-
-  for (let index = 0; index < blocks.length; index += 1) {
-    if (blocks[index]?.key === blockKey) {
-      return [index];
-    }
-  }
-
-  return null;
+  const { doc } = editor;
+  const hit = doc.node(blockKey);
+  if (!hit || (root !== undefined && hit.at.root !== root)) return null;
+  const index = doc.path(hit.at)?.path[0];
+  return index === undefined ? null : [index];
 };
 
 export const normEditorRoot = (root?: string): string | undefined =>

@@ -2,7 +2,6 @@
 
 import { BracesIcon, QuoteIcon, TableIcon, Trash2Icon } from 'lucide-react';
 import type { Editor, NodeJSON, Plugin } from 'platejs';
-import { valueOf } from 'platejs';
 import {
   applyOps,
   applySchemaChange,
@@ -60,6 +59,7 @@ import {
 } from '@/components/ui/sheet';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
+import { useHasBlock } from '@/registry/hooks/use-has-block';
 
 import type { EditorApplicationSchema } from './agent-workspace-types';
 import {
@@ -871,6 +871,9 @@ function SeedLocalSheet({ enabled }: { enabled: boolean }) {
 
 // A synced client starts blank and takes the room snapshot, so its local
 // value never races or duplicates the server's seeded ledger and database.
+const isSheet = (node: NodeJSON) =>
+  'type' in node && (node.type === 'table' || node.type === 'database');
+
 const SYNCED_PLACEHOLDER_SHEET_DOC: readonly NodeJSON[] = [
   { children: [{ text: '' }], type: 'paragraph' },
 ];
@@ -896,14 +899,7 @@ function SheetsShell({
   syncStatusSlot?: React.ReactNode;
   title: string;
 }>) {
-  const hasSheetContent = useEditorSelector(
-    (current) =>
-      valueOf(current).children.some(
-        (node) =>
-          'type' in node && (node.type === 'table' || node.type === 'database')
-      ),
-    { dependsOn: 'document' }
-  );
+  const hasSheetContent = useHasBlock(isSheet);
 
   return (
     <ArtifactModalityShell

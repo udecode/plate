@@ -37,6 +37,7 @@ import {
 import {
   createBrowserLruCache,
   formatSchemaCacheKey,
+  hasArtifactContent,
   isBlankArtifactDocument,
   parseArtifactDocumentJson,
 } from './artifact-storage-cache';
@@ -45,6 +46,7 @@ import {
   ArtifactDesignPlugin,
   applyArtifactDesignRecordUpdate,
   getArtifactDesignClasses,
+  readLiveDesignRecord,
   readArtifactDesignRecord,
   readArtifactDesignState,
 } from './artifact-ux';
@@ -582,20 +584,20 @@ export function ArtifactDesignWorkspace({
   });
   const hasSync = hasPlugin(editor, SyncPlugin);
   const syncStatus = useSyncStatus(hasSync ? editor : null);
-  const hasDesignContent = useEditorSelector(
-    (current) => !isBlankArtifactDocument(valueOf(current)),
-    { dependsOn: 'document', editor }
-  );
+  const hasDesignContent = useEditorSelector(hasArtifactContent, {
+    dependsOn: 'document',
+    editor,
+  });
   const isSyncConnected =
     !syncEnabled || !hasSync || syncStatus.connection === 'live';
 
   // Selecting on document re-renders for local edits, undo, and remote room commits alike.
   const designRecord = useEditorSelector(
-    (current) => readArtifactDesignRecord(valueOf(current), DESIGN_FRAME_ID),
+    (current) => readLiveDesignRecord(current, DESIGN_FRAME_ID),
     { dependsOn: 'document', equalityFn: sameRecord, editor }
   );
 
-  const pendingCacheDocRef = React.useRef<DocumentJSON | null>(null);
+  const pendingCacheStateRef = React.useRef<Editor['state'] | null>(null);
   const cacheTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(
     null
   );
@@ -635,17 +637,17 @@ export function ArtifactDesignWorkspace({
       clearTimeout(cacheTimerRef.current);
       cacheTimerRef.current = null;
     }
-    const pending = pendingCacheDocRef.current;
-    pendingCacheDocRef.current = null;
+    const pending = pendingCacheStateRef.current;
+    pendingCacheStateRef.current = null;
     if (pending && cacheKey) {
-      writeCachedDesignPreview(cacheKey, schema, pending);
+      writeCachedDesignPreview(cacheKey, schema, valueOf(pending));
     }
   }, [cacheKey, schema]);
 
   const scheduleDesignCacheWrite = React.useCallback(
-    (value: DocumentJSON) => {
+    (snapshot: Editor['state']) => {
       if (!cacheKey) return;
-      pendingCacheDocRef.current = value;
+      pendingCacheStateRef.current = snapshot;
       if (cacheTimerRef.current !== null) return;
       cacheTimerRef.current = setTimeout(flushDesignCache, 200);
     },
@@ -654,7 +656,7 @@ export function ArtifactDesignWorkspace({
 
   React.useEffect(() => {
     if (!cacheKey || !isSyncConnected) return;
-    scheduleDesignCacheWrite(valueOf(editor));
+    scheduleDesignCacheWrite(editor.state);
   }, [
     cacheKey,
     designRecord,
@@ -715,7 +717,7 @@ export function ArtifactDesignWorkspace({
 
   const onDesignChange = React.useEffectEvent(() => {
     if (cacheKey && isSyncConnected) {
-      scheduleDesignCacheWrite(valueOf(editor));
+      scheduleDesignCacheWrite(editor.state);
     }
   });
 

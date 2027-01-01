@@ -3,7 +3,8 @@
 import { cn } from 'cn';
 import { ClipboardPasteIcon, Megaphone } from 'lucide-react';
 import {
-  allBlocks,
+  firstBlock,
+  lastBlock,
   type Editor as EditorInstance,
   point,
   select,
@@ -46,9 +47,8 @@ const lines = (editor: EditorInstance) =>
 
 function replaceByPaste(editor: EditorInstance, text: string) {
   const editable = getEditableElement(editor);
-  const blocks = allBlocks(editor);
-  const first = blocks[0];
-  const last = blocks.at(-1);
+  const first = firstBlock(editor);
+  const last = lastBlock(editor);
   if (!editable || !first || !last) return;
 
   editor.update((tx) => {
@@ -142,7 +142,7 @@ export default function SingleBlockDemo() {
                 if (event.key !== 'Enter') return;
                 event.preventDefault();
                 message.update((tx) => {
-                  const last = allBlocks(tx).at(-1);
+                  const last = lastBlock(tx);
                   if (last) select(tx, point(last.end, last.root, -1));
                 });
                 focusEditor(message);

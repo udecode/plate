@@ -15,7 +15,7 @@ import {
   UnderlineIcon,
 } from 'lucide-react';
 import {
-  allBlocks,
+  span,
   BoldPlugin,
   definePlugin,
   type DocumentJSON,
@@ -549,12 +549,15 @@ function PagedEditorSurface({
     if (payload.applyTo === 'section') {
       const range = rangeOf(selectionOf(editor));
       const focusPos = range?.focus.pos ?? 0;
-      const blocks = allBlocks(editor);
+      const blocks = editor.doc.blocks(
+        span(0, Math.min(editor.doc.size(), focusPos + 1))
+      );
       let activeBreakIndex: number | null = null;
       for (let i = 0; i < blocks.length; i += 1) {
         const block = blocks[i];
-        if (block.at > focusPos) break;
-        if (block.node.type === 'sectionBreak') activeBreakIndex = i;
+        if ('type' in block.node && block.node.type === 'sectionBreak') {
+          activeBreakIndex = i;
+        }
       }
       if (activeBreakIndex !== null) {
         updateSectionBreak(editor, [activeBreakIndex], {

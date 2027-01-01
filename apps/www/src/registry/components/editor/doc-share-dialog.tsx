@@ -15,7 +15,6 @@ import {
   XIcon,
 } from 'lucide-react';
 import {
-  allBlocks,
   cutRange,
   decoration,
   definePlugin,
@@ -109,6 +108,7 @@ import {
   TooltipTrigger,
 } from '@/registry/components/editor/tooltip';
 import { getUserInitials } from '@/registry/components/editor/user-directory';
+import { visibleTextBlocks } from '@/registry/lib/editor-document';
 
 const nodeText = (node: NodeJSON): string =>
   isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
@@ -1515,14 +1515,14 @@ export const CommentTaskAnchorsPlugin = definePlugin({
     }),
     decoration({
       pluginKey: 'commentTaskAnchors',
-      nodes(state, { editor }): Array<readonly [NodeKey, DOMPart]> {
+      nodes(state, { editor, visible }): Array<readonly [NodeKey, DOMPart]> {
         const store = getPluginStore(editor, CommentTaskAnchorsPlugin);
         const anchors = store.get('anchors') as Record<string, string>;
         const activeId = store.get('activeId');
         const entries = Object.entries(anchors);
         if (entries.length === 0) return [];
         const result: Array<readonly [NodeKey, DOMPart]> = [];
-        for (const blk of allBlocks(state)) {
+        for (const blk of visibleTextBlocks(state, visible)) {
           const text = textOf(state, span(blk.start, blk.end, blk.root));
           if (!text) continue;
           for (const [threadId, quote] of entries) {
@@ -1538,15 +1538,10 @@ export const CommentTaskAnchorsPlugin = definePlugin({
               },
               tag: 'span',
             };
-            for (const [blockKey, from, to] of cutRange(
-              state,
-              span(
-                blk.start + start,
-                blk.start + start + quote.length,
-                blk.root
-              )
-            )) {
-              result.push([blockKey, { kind: 'mark', from, to, spec }]);
+            const from = blk.start + start;
+            const hit = span(from, from + quote.length, blk.root);
+            for (const [key, a, b] of cutRange(state, hit)) {
+              result.push([key, { kind: 'mark', from: a, to: b, spec }]);
             }
           }
         }
@@ -2018,9 +2013,12 @@ export function TwoDocCompareDialog({
   target: CompareDocument;
 }) {
   const editor = useEditor();
-  const targetValue = useEditorSelector((current) => valueOf(current), {
-    dependsOn: 'document',
-  });
+  const targetDoc = useEditorSelector(
+    (current) => (open ? current.state : null),
+    {
+      dependsOn: 'document',
+    }
+  );
   const [sourceId, setSourceId] = React.useState(sources[0]?.docId ?? '');
   const [pending, setPending] = React.useState(false);
   const [failure, setFailure] = React.useState<string | null>(null);
@@ -2134,11 +2132,11 @@ export function TwoDocCompareDialog({
             </AlertDescription>
           </Alert>
         )}
-        {preview.allowed && (
+        {preview.allowed && targetDoc && (
           <DocumentDiff
             after={source.value}
             afterLabel={source.title}
-            before={targetValue}
+            before={valueOf(targetDoc)}
             beforeLabel={target.title}
             className="min-h-0 flex-1 overflow-hidden rounded-lg border"
             contentClassName="text-[15px] leading-[1.7] [&_h1]:mb-3 [&_h1]:text-2xl [&_h1]:font-semibold [&_h1]:tracking-tight [&_h2]:mt-5 [&_h2]:mb-1.5 [&_h2]:text-base [&_h2]:font-semibold [&_p]:mb-2.5"

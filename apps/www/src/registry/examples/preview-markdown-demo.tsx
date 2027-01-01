@@ -2,6 +2,7 @@
 
 import { cn } from 'cn';
 import {
+  span,
   decoration,
   definePlugin,
   draw,
@@ -11,7 +12,6 @@ import {
   ParagraphPlugin,
   pluginStoreFacet,
   provide,
-  valueOf,
   type ViewId,
 } from 'platejs';
 import {
@@ -233,7 +233,12 @@ const PreviewMarkdownPlugin =
 function PreviewMarkdownParagraph(props: EditorElementProps) {
   const isPreview = usePluginStore(PreviewMarkdownPlugin, 'mode') === 'preview';
   const isLast = useEditorSelector(
-    (editor) => valueOf(editor).children.at(-1) === props.element,
+    ({ doc }) => {
+      const end = doc.size();
+      return (
+        end > 0 && doc.blocks(span(end - 1, end))[0]?.node === props.element
+      );
+    },
     { dependsOn: 'document' }
   );
   const text = nodeText(props.element);

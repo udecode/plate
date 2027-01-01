@@ -3,7 +3,8 @@
 import { cn } from 'cn';
 import { PenLineIcon, ShieldCheckIcon } from 'lucide-react';
 import {
-  allBlocks,
+  span,
+  lastBlock,
   blockOf,
   definePlugin,
   type ElementNode,
@@ -164,7 +165,12 @@ function StampElement(props: EditorElementProps<StampElementNode>) {
 
 function SignOffParagraph(props: EditorElementProps) {
   const isLast = useEditorSelector(
-    (editor) => valueOf(editor).children.at(-1) === props.element,
+    ({ doc }) => {
+      const end = doc.size();
+      return (
+        end > 0 && doc.blocks(span(end - 1, end))[0]?.node === props.element
+      );
+    },
     { dependsOn: 'document' }
   );
 
@@ -216,7 +222,7 @@ const insertNext = (
       : point(tx.state.doc.size());
     insertBlocks(tx, [nextNode, paragraph()], at);
   }
-  const trailing = allBlocks(tx).at(-1);
+  const trailing = lastBlock(tx);
   if (trailing) select(tx, point(trailing.start, trailing.root));
   return true;
 };
@@ -287,8 +293,7 @@ export default function SlashCommandItemsDemo() {
 
   const openSignOffMenu = () => {
     editor.update((tx) => {
-      const blocks = allBlocks(tx);
-      const last = blocks.at(-1);
+      const last = lastBlock(tx);
       // Selecting an unfinished `/query` lets the typed slash replace it.
       const reuse =
         last &&
@@ -298,7 +303,7 @@ export default function SlashCommandItemsDemo() {
       if (!reuse) {
         insertBlocks(tx, [paragraph()], point(tx.state.doc.size()));
       }
-      const target = allBlocks(tx).at(-1);
+      const target = lastBlock(tx);
       if (target) {
         select(tx, {
           anchor: point(target.start, target.root),

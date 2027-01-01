@@ -1,5 +1,5 @@
 import {
-  allBlocks,
+  blockOf,
   BookmarkPlugin as PlateBaseBookmarkPlugin,
   definePlugin,
   type DocumentJSON,
@@ -1125,15 +1125,12 @@ export function insertSectionBreak(
     const children = readRootChildren(doc, targetRoot);
     const hadMainBreaks = targetRoot === 'main' && hasSectionBreak(children);
     const rootName = targetRoot === 'main' ? undefined : targetRoot;
-    const blocks = allBlocks(tx, rootName);
     const range = rangeOf(selectionOf(tx));
     const selRoot = (range ? ends(range).root : undefined) ?? 'main';
     let insertPos = tx.state.doc.size(rootName);
 
     if (range && selRoot === targetRoot) {
-      const hit = blocks.find(
-        (b) => range.anchor.pos >= b.at && range.anchor.pos <= b.end
-      );
+      const hit = blockOf(tx, range.anchor);
       if (hit) insertPos = hit.end;
     }
 

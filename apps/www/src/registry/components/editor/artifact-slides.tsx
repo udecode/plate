@@ -9,13 +9,14 @@ import {
   QuoteIcon,
   XIcon,
 } from 'lucide-react';
-import { type DocumentJSON, hasEdits, valueOf } from 'platejs';
+import type { DocumentJSON } from 'platejs';
 import { PlateView, EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
+import { onDocumentChange } from '@/registry/lib/editor-document';
 
 import {
   ARTIFACT_HEADER_BUTTON,
@@ -321,10 +322,9 @@ function SlideEditorStage({
 
   React.useEffect(
     () =>
-      editor.subscribe((receipt) => {
-        if (!hasEdits(receipt)) return;
-        onSlideChange(structuredClone(valueOf(editor)));
-      }),
+      onDocumentChange(editor, (value) =>
+        onSlideChange(structuredClone(value))
+      ),
     [editor]
   );
 

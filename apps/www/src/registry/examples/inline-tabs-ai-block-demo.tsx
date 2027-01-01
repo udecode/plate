@@ -1,7 +1,7 @@
 'use client';
 
 import { FileTextIcon, ShieldCheckIcon } from 'lucide-react';
-import { allBlocks, detailsSetOpen } from 'platejs';
+import { blocksIn, span, detailsSetOpen } from 'platejs';
 import { useAuthoredChanges } from 'platejs/authored/react';
 import { EditorRoot, useCreateEditor, useEditor } from 'platejs/react';
 import * as React from 'react';
@@ -80,7 +80,7 @@ function OpenFirstDetails() {
   const editor = useEditor();
 
   React.useLayoutEffect(() => {
-    const details = allBlocks(editor).find(
+    const details = blocksIn(editor, span(0, editor.doc.size())).find(
       ({ node }) => node.type === 'details'
     );
 

@@ -1,5 +1,5 @@
 import {
-  allBlocks,
+  firstBlock,
   byId,
   correctionFacet,
   definePlugin,
@@ -170,7 +170,7 @@ const deleteSearchRuns = (
   tx: Transaction,
   isStray: (run: { from: number; to: number }) => boolean
 ) => {
-  const first = allBlocks(tx)[0];
+  const first = firstBlock(tx);
   if (!first || first.end <= first.start) return;
 
   const runs = [...runsIn(tx.state.doc, span(first.start, first.end))].filter(
@@ -234,8 +234,8 @@ export function moveSelectTag(
   const insertSlot =
     clampedTarget > fromIndex ? clampedTarget - 1 : clampedTarget;
   const targetEntry = remaining[insertSlot];
-  const firstBlock = allBlocks(tx)[0];
-  const insertPos = targetEntry ? targetEntry.at : (firstBlock?.end ?? 1);
+  const first = firstBlock(tx);
+  const insertPos = targetEntry ? targetEntry.at : (first?.end ?? 1);
 
   replace(tx, insertPos, insertPos, undefined, [
     { children: [{ text: '' }], id: movedId, type, ...item },
@@ -250,9 +250,9 @@ export function pickSelectTag(tx: Transaction, item: SelectItem): void {
   clearSelectTagSearch(tx);
   const normalized = toItem(item);
   const tagId = createTagId(normalized.value);
-  const firstBlock = allBlocks(tx)[0];
-  const minPos = firstBlock ? firstBlock.start : 1;
-  const maxPos = firstBlock ? firstBlock.end : minPos;
+  const first = firstBlock(tx);
+  const minPos = first ? first.start : 1;
+  const maxPos = first ? first.end : minPos;
   const sel = rangeOf(selectionOf(tx));
   const rawPos = sel ? Math.min(sel.anchor.pos, sel.focus.pos) : maxPos;
   const insertPos = Math.max(minPos, Math.min(maxPos, rawPos));
@@ -331,8 +331,8 @@ export function replaceSelectTagItems(
       continue;
     }
 
-    const firstBlock = allBlocks(tx)[0];
-    const insertPos = currentEntry ? currentEntry.at : (firstBlock?.end ?? 1);
+    const first = firstBlock(tx);
+    const insertPos = currentEntry ? currentEntry.at : (first?.end ?? 1);
 
     replace(tx, insertPos, insertPos, undefined, [
       {

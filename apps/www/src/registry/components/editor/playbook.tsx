@@ -74,7 +74,6 @@ import {
   nodeView,
   useEditor,
   useEditorReadOnly,
-  useEditorSelector,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -100,6 +99,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/registry/components/editor/tooltip';
+import { useReviewDocument } from '@/registry/hooks/use-review-document';
 
 import { LockKit } from './lock';
 import { BaseClausePlugin, CLAUSE_TYPE } from './playbook-plugin';
@@ -514,14 +514,10 @@ const findOccurrenceKey = (editor: Editor, occurrenceId: string) => {
 
 const blocksOf = (reader: Editor | Transaction, root?: string): Block[] => {
   const { doc } = reader.state;
-  const size = doc.size(root);
-  if (size <= 0) return [];
   const out: Block[] = [];
-  for (const [key, at] of doc.nodes(span(0, size, root))) {
-    if (doc.resolve(at).length === 0) {
-      const blk = elementOf(reader, key);
-      if (blk) out.push(blk);
-    }
+  for (const { key } of doc.blocks(span(0, doc.size(root), root))) {
+    const block = elementOf(reader, key);
+    if (block) out.push(block);
   }
   return out;
 };
@@ -752,12 +748,13 @@ const isSingleParagraph = (position: ClausePosition) =>
  * throws.
  */
 const projectProposedDocument = (
-  editor: Editor
+  editor: Editor,
+  state = editor.state
 ): PlaybookDocumentInput | null => {
   try {
     const doc: DocumentJSON = hasPlugin(editor, AuthoredPlugin)
       ? projectAuthoredDocument(editor, 'accepted')
-      : valueOf(editor);
+      : valueOf(state);
     return doc as unknown as PlaybookDocumentInput;
   } catch {
     return null;
@@ -1143,16 +1140,20 @@ export async function applyClauseProposal(
 
 function useDocumentReview(playbook: ClausePlaybook) {
   const editor = useEditor();
-  const document = useEditorSelector((innerEditor) => valueOf(innerEditor));
+  const document = useReviewDocument(editor);
 
   return React.useMemo(() => {
-    void document;
-    const proposedDoc = projectProposedDocument(editor);
+    const proposedDoc = projectProposedDocument(editor, document);
 
     if (!proposedDoc) return null;
 
     return {
       document: proposedDoc,
+      pendingChangeIds: new Set(
+        hasPlugin(editor, AuthoredPlugin)
+          ? authoredChanges(editor).map((item) => item.id)
+          : []
+      ),
       evaluation: evaluatePlaybook(proposedDoc, playbook, {
         includeBlackline: false,
       }),
@@ -1179,18 +1180,8 @@ const jumpToClauseBlock = (
 ): boolean => {
   const targetBlock = (() => {
     if (occurrenceId) {
-      const occBlock = [...valueOf(editor).children]
-        .reverse()
-        .find(
-          (block) =>
-            block.type === CLAUSE_TYPE &&
-            block.clauseOccurrenceId === occurrenceId
-        );
-      if (typeof occBlock?.id === 'string') {
-        const key = byId(editor, occBlock.id);
-        const blk = key ? elementOf(editor, key) : null;
-        if (blk) return blk;
-      }
+      const key = findOccurrenceKey(editor, occurrenceId);
+      if (key) return elementOf(editor, key);
     }
 
     for (const id of blockIds) {
@@ -1284,16 +1275,6 @@ export function PlaybookProvider({
 }) {
   const editor = useEditor();
   const documentReview = useDocumentReview(playbook);
-  const pendingChangeKey = useEditorSelector(
-    (innerEditor) => {
-      if (!hasPlugin(innerEditor, AuthoredPlugin)) return '';
-
-      return authoredChanges(innerEditor)
-        .map((item) => item.id)
-        .join('\0');
-    },
-    { dependsOn: ['document', 'configuration'] }
-  );
   // `undefined` follows the first open clause; `null` keeps every card closed.
   const [selectedClauseId, setSelectedClauseId] = React.useState<
     string | null | undefined
@@ -1313,7 +1294,7 @@ export function PlaybookProvider({
     const reviews = new Map<string, ClauseReview>();
     if (!documentReview) return reviews;
 
-    const pendingChangeIds = new Set(pendingChangeKey.split('\0'));
+    const { pendingChangeIds } = documentReview;
     const rulesById = new Map(
       playbook.clauses.map((rule) => [rule.clauseId, rule])
     );
@@ -1346,7 +1327,7 @@ export function PlaybookProvider({
     }
 
     return reviews;
-  }, [appliedByClause, documentReview, pendingChangeKey, playbook]);
+  }, [appliedByClause, documentReview, playbook]);
 
   const reanchoredBlocks = React.useMemo(() => {
     const blocks = new Map<string, ReanchoredBlock>();
