@@ -431,9 +431,41 @@ export const readLocalCiOpsState = (gitCommonDir) => {
   const { opsState, state } = localCiFiles(gitCommonDir);
   const dedicated = asPlainObject(readJsonSafe(opsState));
   const legacy = asPlainObject(readJsonSafe(state));
+  const rawBetaCheck = dedicated.betaCheck;
+  const betaCheck =
+    rawBetaCheck &&
+    typeof rawBetaCheck === 'object' &&
+    !Array.isArray(rawBetaCheck)
+      ? {
+          checkedAt:
+            typeof rawBetaCheck.checkedAt === 'string'
+              ? rawBetaCheck.checkedAt
+              : null,
+          confirmed: Boolean(rawBetaCheck.confirmed),
+          firstFailedAt:
+            typeof rawBetaCheck.firstFailedAt === 'string'
+              ? rawBetaCheck.firstFailedAt
+              : null,
+          publishedAt:
+            typeof rawBetaCheck.publishedAt === 'string'
+              ? rawBetaCheck.publishedAt
+              : null,
+          reason:
+            typeof rawBetaCheck.reason === 'string'
+              ? rawBetaCheck.reason
+              : null,
+          version:
+            typeof rawBetaCheck.version === 'string'
+              ? rawBetaCheck.version
+              : null,
+        }
+      : null;
   return {
+    alerts: { ...asPlainObject(dedicated.alerts) },
+    betaCheck,
     lastRunAt:
       typeof dedicated.lastRunAt === 'string' ? dedicated.lastRunAt : null,
+    missingBinaries: { ...asPlainObject(dedicated.missingBinaries) },
     templateSync: {
       ...asPlainObject(legacy.templateSync),
       ...asPlainObject(dedicated.templateSync),
