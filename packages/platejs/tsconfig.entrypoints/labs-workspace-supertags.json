@@ -33,9 +33,6 @@
     },
     {
       "path": "./frontmatter-cst.json"
-    },
-    {
-      "path": "./workspace-values.json"
     }
   ]
 }

@@ -4,6 +4,9 @@ import {
   isTextNode,
   type NodeJSON,
 } from '../core';
+import { isReserved } from '../internal/engine-kit';
+
+export { isPlainRecord } from '../internal/engine-kit';
 
 export interface WorkspaceLensLike {
   readonly definition?: object;
@@ -16,19 +19,7 @@ export interface WorkspaceLensLike {
   readonly scopeTags?: readonly string[];
 }
 
-export function isSafeObjectKey(key: string): boolean {
-  return key !== '__proto__' && key !== 'constructor' && key !== 'prototype';
-}
-
-export function isPlainRecord(
-  value: unknown
-): value is Record<string, unknown> {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    return false;
-  }
-  const proto: unknown = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
-}
+export const isSafeObjectKey = (key: string): boolean => !isReserved(key);
 
 function cloneTypedArray(view: ArrayBufferView): ArrayBufferView {
   const copy = view.buffer.slice(

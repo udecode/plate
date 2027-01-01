@@ -1,6 +1,6 @@
 import {
-  matchFenceClose,
-  matchFenceOpen,
+  countLinesBefore,
+  findFencedLines,
   stripCommonMarkCodeSpans,
 } from './markdown';
 import { findJsxTagClose } from './mdx-scanners';
@@ -9,6 +9,7 @@ import type {
   ExtractedHeading,
   ExtractedLink,
   ExtractedLinksAndHeadings,
+  GitSourceUnit,
   ParseGitSourceOptions,
 } from './types';
 
@@ -17,41 +18,126 @@ import type {
  * and consecutive hyphens (`a - b` -> `a---b`), and deduplicates against `usedSlugs`.
  */
 export function githubSlug(heading: string, usedSlugs?: Set<string>): string {
-  const plain = heading
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/`([^`]*)`/g, '$1')
-    .replace(/<[^>]+>/g, '')
-    .replace(/(^|\s)__([^\s_](?:[^_]*[^\s_])?)__(?=\s|$)/g, '$1$2')
-    .replace(/(^|\s)_([^\s_](?:[^_]*[^\s_])?)_(?=\s|$)/g, '$1$2')
-    .replace(/(?:^|\s)[*~]+|[*~]+(?=\s|$)/g, (m) =>
-      m.startsWith(' ') || m.startsWith('\t') ? m[0] : ''
-    )
-    .replace(/[*~]/g, '')
+  const base = heading
+    .replaceAll(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replaceAll(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replaceAll(/`([^`]*)`/g, '$1')
+    .replaceAll(/<[^>]+>/g, '')
+    .replaceAll(/(^|\s)(__?)([^\s_](?:[^_]*[^\s_])?)\2(?=\s|$)/g, '$1$3')
+    .replaceAll(/[*~]/g, '')
     .trim()
-    .toLowerCase();
+    .toLowerCase()
+    .replaceAll(' ', '-')
+    .replaceAll(/[^\p{L}\p{N}_-]/gu, '');
+  let slug = base;
+  for (let count = 1; usedSlugs?.has(slug); count += 1) {
+    slug = `${base}-${count}`;
+  }
+  usedSlugs?.add(slug);
+  return slug;
+}
 
-  let base = '';
-  for (const ch of plain) {
-    if (ch === ' ' || ch === '-') {
-      base += '-';
-    } else if (/[\p{L}\p{N}_]/u.test(ch)) {
-      base += ch;
+/** A link in the text of a unit. Its line is counted at `at`. */
+type Found = Omit<ExtractedLink, 'line'> & { at: number };
+type Closes = ReadonlyMap<number, number>;
+
+/** Where each bracket closes. An escaped one does not count. */
+function pairBrackets(text: string): Closes {
+  const closes = new Map<number, number>();
+  const open: Record<string, number[]> = { ')': [], ']': [] };
+  for (const { 0: mark, index } of text.matchAll(/\\[^]|[()[\]]/g)) {
+    if (mark === '(') open[')'].push(index);
+    else if (mark === '[') open[']'].push(index);
+    else {
+      const from = open[mark]?.pop();
+      if (from !== undefined) closes.set(from, index);
     }
   }
+  return closes;
+}
+/** Reads the `(target "title")` of a link. */
+function readTarget(text: string, open: number, closes: Closes) {
+  const angled = /\(\s*<([^>]*)>[^)]*\)/y;
+  angled.lastIndex = open;
+  const [all, target] = angled.exec(text) ?? [];
+  const start = text.slice(open + 1).search(/\S/) + open + 1;
+  if (all !== undefined && target.trim()) {
+    const from = start + 1;
+    return { close: open + all.length - 1, from, to: from + target.length };
+  }
+  const close = closes.get(open);
+  if (close === undefined || text[start] === '<') return null;
+  let to = start;
+  while (to < close && !/\s/.test(text[to])) {
+    if (text[to] === '\\') to += 2;
+    else to = ((text[to] === '(' && closes.get(to)) || to) + 1;
+  }
+  return { close, from: start, to };
+}
+/** Finds `[label](target)`, also over several lines. `prose` is `text` with spaces in place of inline code. */
+function findMarkdownLinks(text: string, prose: string): readonly Found[] {
+  const found: Found[] = [];
+  const closes = pairBrackets(prose);
+  const marker = /\\[^]|!?\[/g;
+  let match = marker.exec(prose);
+  for (; match; match = marker.exec(prose)) {
+    const { 0: mark, index: at } = match;
+    const open = (closes.get(at + mark.length - 1) ?? Infinity) + 1;
+    const target = prose[open] === '(' && readTarget(prose, open, closes);
+    if (!target) continue;
+    const { close, from, to } = target;
+    const destination = text.slice(from, to).trim();
+    const kind = mark === '[' ? 'markdown-link' : 'markdown-image';
+    const raw = text.slice(at, close + 1);
+    if (destination) found.push({ at, destination, kind, raw });
+    marker.lastIndex = close + 1;
+  }
+  return found;
+}
 
-  if (!usedSlugs) return base;
-  if (!usedSlugs.has(base)) {
-    usedSlugs.add(base);
-    return base;
+const URL_ATTRIBUTE =
+  /\b(href|src)\s*=\s*(?:"([^"]+)"|'([^']+)'|\{\s*(?:"([^"]+)"|'([^']+)'|`([^`$\r\n]+)`)\s*\})/g;
+const TAG_KINDS: Record<string, ExtractedLink['kind']> = {
+  'a href': 'html-a',
+  'img src': 'html-img',
+};
+/** Finds the `href` and `src` of HTML and JSX tags. */
+function findTagLinks(text: string, prose: string): readonly Found[] {
+  const found: Found[] = [];
+  const tag = /<([a-z][\w.:-]*)(?=[\s/>])/gi;
+  let match = tag.exec(prose);
+  for (; match; match = tag.exec(prose)) {
+    const from = tag.lastIndex;
+    const close = findJsxTagClose(prose, from);
+    if (close < 0) continue;
+    for (const attribute of text.slice(from, close).matchAll(URL_ATTRIBUTE)) {
+      const { 0: raw, 1: name, index } = attribute;
+      const destination = attribute.slice(2).find(Boolean)?.trim();
+      const kind = TAG_KINDS[`${match[1]} ${name}`.toLowerCase()] ?? 'mdx-prop';
+      if (destination) found.push({ at: from + index, destination, kind, raw });
+    }
+    tag.lastIndex = close + 1;
   }
-  let suffix = 1;
-  while (usedSlugs.has(`${base}-${suffix}`)) {
-    suffix += 1;
-  }
-  const unique = `${base}-${suffix}`;
-  usedSlugs.add(unique);
-  return unique;
+  return found;
+}
+
+function readReferenceDefs({
+  raw: text,
+  startLine,
+}: GitSourceUnit): readonly ExtractedLink[] {
+  return text.split(/\r?\n/).flatMap((raw, index) => {
+    const [, angled, plain] =
+      /^ {0,3}\[[^\]]+\]:\s*(?:<([^>\n]+)>|([^\s]+))/.exec(raw) ?? [];
+    const destination = angled ?? plain;
+    if (!destination) return [];
+    const line = startLine + index;
+    return {
+      destination: destination.trim(),
+      kind: 'reference-def',
+      line,
+      raw,
+    };
+  });
 }
 
 /**
@@ -61,225 +147,36 @@ export function extractMarkdownLinksAndHeadings(
   source: string,
   options?: ParseGitSourceOptions
 ): ExtractedLinksAndHeadings {
-  const parsed = parseGitSourceDocument(source, options);
   const headings: ExtractedHeading[] = [];
   const links: ExtractedLink[] = [];
   const usedSlugs = new Set<string>();
-
-  for (const unit of parsed.units) {
-    if (
-      unit.kind === 'frontmatter' ||
-      unit.kind === 'html-comment' ||
-      unit.kind === 'mdx-esm'
-    ) {
-      continue;
-    }
-
-    if (unit.headingLevel !== undefined && unit.headingText !== undefined) {
+  for (const unit of parseGitSourceDocument(source, options).units) {
+    const { headingLevel, headingText, kind, raw, startLine } = unit;
+    if (['frontmatter', 'html-comment', 'mdx-esm'].includes(kind)) continue;
+    if (headingLevel !== undefined && headingText !== undefined) {
       headings.push({
-        level: unit.headingLevel,
-        line: unit.startLine,
-        slug: githubSlug(unit.headingText, usedSlugs),
-        text: unit.headingText,
+        level: headingLevel,
+        line: startLine,
+        slug: githubSlug(headingText, usedSlugs),
+        text: headingText,
       });
     }
-
-    if (unit.kind === 'reference-defs') {
-      const refLines = unit.raw.split(/\r?\n/);
-      for (let i = 0; i < refLines.length; i += 1) {
-        const m = /^ {0,3}\[[^\]]+\]:\s*(?:<([^>\n]+)>|([^\s]+))/.exec(
-          refLines[i]
-        );
-        if (m) {
-          links.push({
-            destination: (m[1] ?? m[2] ?? '').trim(),
-            kind: 'reference-def',
-            line: unit.startLine + i,
-            raw: refLines[i],
-          });
-        }
-      }
-      continue;
-    }
-
-    const unitLines = unit.raw.split(/\r?\n/);
-    let fence: { char: '`' | '~'; length: number } | null = null;
-    const nonFencedLines: string[] = [];
-    for (const line of unitLines) {
-      if (fence) {
-        if (matchFenceClose(line.trimStart(), fence)) fence = null;
-        nonFencedLines.push('');
-        continue;
-      }
-      const opened = matchFenceOpen(line.trimStart());
-      if (opened) {
-        fence = opened;
-        nonFencedLines.push('');
-        continue;
-      }
-      if (unit.editabilityReason === 'indented-code-block') {
-        nonFencedLines.push('');
-        continue;
-      }
-      nonFencedLines.push(line);
-    }
-
-    const joined = nonFencedLines.join('\n');
-    const codeStripped = stripCommonMarkCodeSpans(joined);
-    const lineAtOffset = (offset: number): number => {
-      let count = 0;
-      for (let k = 0; k < offset && k < joined.length; k += 1) {
-        if (joined[k] === '\n') count += 1;
-      }
-      return unit.startLine + count;
-    };
-
-    // Single-line and multiline balanced Markdown links `[label](\n./target\n)` after code-span stripping.
-    let i = 0;
-    while (i < codeStripped.length) {
-      const ch = codeStripped[i];
-      if (ch === '\\' && i + 1 < codeStripped.length) {
-        i += 2;
-        continue;
-      }
-      const isImage = ch === '!' && codeStripped[i + 1] === '[';
-      if (ch === '[' || isImage) {
-        const start = i;
-        const bracketStart = isImage ? i + 1 : i;
-        let j = bracketStart + 1;
-        let depth = 1;
-        while (j < codeStripped.length && depth > 0) {
-          if (codeStripped[j] === '\\') {
-            j += 2;
-            continue;
-          }
-          if (codeStripped[j] === '[') depth += 1;
-          else if (codeStripped[j] === ']') depth -= 1;
-          j += 1;
-        }
-        if (depth === 0 && codeStripped[j] === '(') {
-          let k = j + 1;
-          while (
-            k < codeStripped.length &&
-            (codeStripped[k] === ' ' ||
-              codeStripped[k] === '\t' ||
-              codeStripped[k] === '\n' ||
-              codeStripped[k] === '\r')
-          ) {
-            k += 1;
-          }
-          if (codeStripped[k] === '<') {
-            const closeAngle = codeStripped.indexOf('>', k + 1);
-            if (closeAngle !== -1) {
-              const destination = joined.slice(k + 1, closeAngle).trim();
-              const closeParen = codeStripped.indexOf(')', closeAngle + 1);
-              if (closeParen !== -1 && destination.length > 0) {
-                links.push({
-                  destination,
-                  kind: isImage ? 'markdown-image' : 'markdown-link',
-                  line: lineAtOffset(start),
-                  raw: joined.slice(start, closeParen + 1),
-                });
-                i = closeParen + 1;
-                continue;
-              }
-            }
-          } else {
-            let parenDepth = 1;
-            const destStart = k;
-            let destEnd = -1;
-            while (k < codeStripped.length && parenDepth > 0) {
-              const c = codeStripped[k];
-              if (c === '\\') {
-                k += 2;
-                continue;
-              }
-              if (c === '(') parenDepth += 1;
-              else if (c === ')') {
-                parenDepth -= 1;
-                if (parenDepth === 0) {
-                  if (destEnd === -1) destEnd = k;
-                  break;
-                }
-              } else if (
-                (c === ' ' || c === '\t' || c === '\n' || c === '\r') &&
-                parenDepth === 1 &&
-                destEnd === -1
-              ) {
-                destEnd = k;
-              }
-              k += 1;
-            }
-            if (parenDepth === 0 && destEnd !== -1) {
-              const destination = joined.slice(destStart, destEnd).trim();
-              if (destination.length > 0) {
-                links.push({
-                  destination,
-                  kind: isImage ? 'markdown-image' : 'markdown-link',
-                  line: lineAtOffset(start),
-                  raw: joined.slice(start, k + 1),
-                });
-              }
-              i = k + 1;
-              continue;
-            }
-          }
-        }
-      }
-      i += 1;
-    }
-
-    // HTML / MDX href & src attributes (including JSX string expressions) strictly inside each opening tag.
-    let pos = 0;
-    while (pos < codeStripped.length) {
-      const openIdx = codeStripped.indexOf('<', pos);
-      if (openIdx === -1) break;
-      const tagMatch = /^<([A-Za-z][A-Za-z0-9._:-]*)(?=[\s/>])/.exec(
-        codeStripped.slice(openIdx)
-      );
-      if (!tagMatch) {
-        pos = openIdx + 1;
-        continue;
-      }
-      const tag = tagMatch[1].toLowerCase();
-      const closeIdx = findJsxTagClose(
-        codeStripped,
-        openIdx + tagMatch[0].length
-      );
-      if (closeIdx === -1) {
-        pos = openIdx + 1;
-        continue;
-      }
-      const tagText = codeStripped.slice(openIdx, closeIdx + 1);
-      for (const attrMatch of tagText.matchAll(
-        /\b(href|src)\s*=\s*(?:"([^"]+)"|'([^']+)'|\{\s*(?:"([^"]+)"|'([^']+)'|`([^`$\r\n]+)`)\s*\})/g
-      )) {
-        const attr = attrMatch[1];
-        const dest = (
-          attrMatch[2] ??
-          attrMatch[3] ??
-          attrMatch[4] ??
-          attrMatch[5] ??
-          attrMatch[6] ??
-          ''
-        ).trim();
-        if (!dest) continue;
-        const kind: ExtractedLink['kind'] =
-          tag === 'a' && attr === 'href'
-            ? 'html-a'
-            : tag === 'img' && attr === 'src'
-              ? 'html-img'
-              : 'mdx-prop';
-        links.push({
-          destination: dest,
-          kind,
-          line: lineAtOffset(openIdx + (attrMatch.index ?? 0)),
-          raw: attrMatch[0],
-        });
-      }
-      pos = closeIdx + 1;
+    if (kind === 'reference-defs') links.push(...readReferenceDefs(unit));
+    const isCode = unit.editabilityReason === 'indented-code-block';
+    if (isCode || kind === 'reference-defs') continue;
+    const lines = raw.split(/\r?\n/);
+    const isFenced = findFencedLines(lines, true);
+    const text = lines
+      .map((line, index) => (isFenced[index] ? '' : line))
+      .join('\n');
+    const prose = stripCommonMarkCodeSpans(text);
+    const found = [
+      ...findMarkdownLinks(text, prose),
+      ...findTagLinks(text, prose),
+    ];
+    for (const { at, ...link } of found) {
+      links.push({ ...link, line: startLine + countLinesBefore(text, at) });
     }
   }
-
   return { headings, links };
 }

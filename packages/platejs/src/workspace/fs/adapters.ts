@@ -1,9 +1,5 @@
-import {
-  UTF8_ENCODER,
-  type VaultPath,
-  normalizeVaultPath,
-  requireVaultPath,
-} from './path';
+import { compareStrings } from '../../internal/engine-kit';
+import { type VaultPath, normalizeVaultPath, requireVaultPath } from './path';
 
 /** File or directory metadata returned by `FileSystemAdapter.stat`. */
 export interface FileSystemStat {
@@ -49,92 +45,74 @@ export interface DirectoryHandleFsOptions {
   readonly ignoreSegments?: readonly string[];
 }
 
-const toBytes = (value: string | Uint8Array): Uint8Array =>
-  typeof value === 'string'
-    ? UTF8_ENCODER.encode(value)
-    : new Uint8Array(value);
+/** Starts the work at once, and turns an error into a rejected promise. */
+const run = <T>(work: () => T): Promise<T> =>
+  new Promise((resolve) => {
+    resolve(work());
+  });
 
 /** Creates an in-memory `FileSystemAdapter` preloaded with optional initial files. */
 export function memoryFileSystemAdapter(
-  initial?: Readonly<Record<string, string | Uint8Array>>
+  initial: Readonly<Record<string, string | Uint8Array>> = {}
 ): FileSystemAdapter {
   const files = new Map<VaultPath, { data: Uint8Array; mtimeMs: number }>();
-  if (initial) {
-    const now = Date.now();
-    for (const [rawPath, content] of Object.entries(initial)) {
-      const p = requireVaultPath(rawPath, 'memoryFileSystemAdapter');
-      files.set(p, { data: toBytes(content), mtimeMs: now });
-    }
-  }
-  const runAsync = <T>(fn: () => T): Promise<T> => {
-    try {
-      return Promise.resolve(fn());
-    } catch (error) {
-      return Promise.reject(
-        error instanceof Error ? error : new Error(String(error))
-      );
-    }
+  const put = (path: VaultPath, data: Uint8Array) => {
+    files.set(path, { data: new Uint8Array(data), mtimeMs: Date.now() });
   };
+  for (const [path, content] of Object.entries(initial)) {
+    const isText = typeof content === 'string';
+    put(
+      requireVaultPath(path, 'memoryFileSystemAdapter'),
+      isText ? new TextEncoder().encode(content) : content
+    );
+  }
   return {
     createFileExclusive: (path, data) =>
-      runAsync(() => {
-        const p = requireVaultPath(path, 'createFileExclusive');
-        if (files.has(p)) return false;
-        files.set(p, { data: new Uint8Array(data), mtimeMs: Date.now() });
-        return true;
+      run(() => {
+        const key = requireVaultPath(path, 'createFileExclusive');
+        const isNew = !files.has(key);
+        if (isNew) put(key, data);
+        return isNew;
       }),
     deleteFile: (path) =>
-      runAsync(() => {
-        const p = requireVaultPath(path, 'deleteFile');
-        files.delete(p);
+      run(() => {
+        files.delete(requireVaultPath(path, 'deleteFile'));
       }),
-    listFiles: (dirPath) =>
-      runAsync(() => {
-        const prefix =
-          dirPath !== undefined && dirPath !== ''
-            ? `${requireVaultPath(dirPath, 'listFiles')}/`
-            : '';
+    listFiles: (folder) =>
+      run(() => {
+        const prefix = folder && `${requireVaultPath(folder, 'listFiles')}/`;
         return [...files.keys()]
-          .filter((k) => !prefix || k.startsWith(prefix))
+          .filter((path) => !prefix || path.startsWith(prefix))
           .sort()
-          .map((path) => ({ kind: 'file' as const, path }));
+          .map((path) => ({ kind: 'file', path }) as const);
       }),
     readFile: (path) =>
-      runAsync(() => {
-        const p = requireVaultPath(path, 'readFile');
-        const rec = files.get(p);
-        return rec ? new Uint8Array(rec.data) : null;
+      run(() => {
+        const file = files.get(requireVaultPath(path, 'readFile'));
+        return file ? new Uint8Array(file.data) : null;
       }),
     rename: (from, to) =>
-      runAsync(() => {
-        const safeFrom = requireVaultPath(from, 'rename(from)');
-        const safeTo = requireVaultPath(to, 'rename(to)');
-        const rec = files.get(safeFrom);
-        if (!rec) return;
-        files.delete(safeFrom);
-        files.set(safeTo, rec);
+      run(() => {
+        const fromKey = requireVaultPath(from, 'rename(from)');
+        const toKey = requireVaultPath(to, 'rename(to)');
+        const file = files.get(fromKey);
+        if (!file) return;
+        files.delete(fromKey);
+        files.set(toKey, file);
       }),
     stat: (path) =>
-      runAsync(() => {
-        const p = requireVaultPath(path, 'stat');
-        const rec = files.get(p);
-        return rec
-          ? {
-              kind: 'file' as const,
-              mtimeMs: rec.mtimeMs,
-              size: rec.data.byteLength,
-            }
-          : null;
+      run(() => {
+        const file = files.get(requireVaultPath(path, 'stat'));
+        if (!file) return null;
+        const { data, mtimeMs } = file;
+        return { kind: 'file', mtimeMs, size: data.byteLength } as const;
       }),
     writeFile: (path, data) =>
-      runAsync(() => {
-        const p = requireVaultPath(path, 'writeFile');
-        files.set(p, { data: new Uint8Array(data), mtimeMs: Date.now() });
-      }),
+      run(() => put(requireVaultPath(path, 'writeFile'), data)),
   };
 }
 
-const DEFAULT_IGNORED_DIRECTORY_SEGMENTS = new Set(['.git', 'node_modules']);
+const USUAL_IGNORED_FOLDERS = ['.git', 'node_modules'];
 
 type DirEntryLike = Readonly<{
   readonly kind: 'directory' | 'file';
@@ -183,269 +161,171 @@ type DirHandleLike = Readonly<{
 const isDirHandleLike = (value: unknown): value is DirHandleLike =>
   typeof value === 'object' &&
   value !== null &&
-  'entries' in value &&
-  typeof value.entries === 'function' &&
-  'getDirectoryHandle' in value &&
-  typeof value.getDirectoryHandle === 'function' &&
-  'getFileHandle' in value &&
-  typeof value.getFileHandle === 'function';
-
-const getFsErrField = (error: unknown, key: 'code' | 'name') => {
-  if (typeof error !== 'object' || error === null || !(key in error)) {
-    return undefined;
-  }
-  const value = Reflect.get(error, key);
-  return typeof value === 'string' ? value : undefined;
-};
-
-const isNotFoundErr = (error: unknown) => {
-  const name = getFsErrField(error, 'name');
-  const code = getFsErrField(error, 'code');
-  return name === 'NotFoundError' || code === 'ENOENT';
-};
-
-const isTypeMismatchErr = (error: unknown) => {
-  const name = getFsErrField(error, 'name');
-  const code = getFsErrField(error, 'code');
-  return (
-    name === 'TypeMismatchError' || code === 'EISDIR' || code === 'ENOTDIR'
+  ['entries', 'getDirectoryHandle', 'getFileHandle'].every(
+    (name) => typeof Reflect.get(value, name) === 'function'
   );
-};
 
-const toArrayBufferView = (data: Uint8Array): Uint8Array<ArrayBuffer> => {
-  const copy = new Uint8Array(new ArrayBuffer(data.byteLength));
-  copy.set(data);
-  return copy;
-};
+/** Whether an error has one of these names, which browsers use, or codes, which Node uses. */
+const isError = (error: unknown, kinds: readonly string[]): boolean =>
+  typeof error === 'object' &&
+  error !== null &&
+  ['code', 'name'].some((key) => kinds.includes(Reflect.get(error, key)));
+const NOT_FOUND = ['NotFoundError', 'ENOENT'];
+const WRONG_KIND = ['TypeMismatchError', 'EISDIR', 'ENOTDIR'];
+/** Looks for a file or a folder. Returns null when there is nothing of that kind. */
+async function orNull<T>(look: () => Promise<T>): Promise<T | null> {
+  try {
+    return await look();
+  } catch (error) {
+    if (isError(error, [...NOT_FOUND, ...WRONG_KIND])) return null;
+    throw error;
+  }
+}
 
-const writeFileHandle = async (handle: DirFileHandleLike, data: Uint8Array) => {
+async function writeHandle(
+  handle: DirFileHandleLike,
+  data: ArrayBuffer | Uint8Array
+): Promise<void> {
   const writable = await handle.createWritable();
   try {
-    await writable.write(toArrayBufferView(data));
+    await writable.write(new Uint8Array(data));
     await writable.close();
   } catch (error) {
     try {
       await writable.abort?.();
     } catch {
-      // Preserve primary write error.
+      // The first error says more.
     }
     throw error;
   }
-};
+}
 
 /** Creates a `FileSystemAdapter` backed by a browser `FileSystemDirectoryHandle`. */
-export function directoryHandleFileSystemAdapter(
-  options: DirectoryHandleFsOptions
-): FileSystemAdapter {
-  const ignoreSegments = new Set(
-    options.ignoreSegments ?? DEFAULT_IGNORED_DIRECTORY_SEGMENTS
-  );
-  let rootPromise: Promise<DirHandleLike> | null = null;
-
-  const getRoot = (): Promise<DirHandleLike> => {
-    if (!rootPromise) {
-      const resolveHandle =
-        typeof options.directory === 'function'
-          ? Promise.resolve().then(options.directory as () => unknown)
-          : Promise.resolve(options.directory);
-      rootPromise = resolveHandle
-        .then((handle) => {
-          if (!isDirHandleLike(handle)) {
-            throw new TypeError(
-              'directoryHandleFileSystemAdapter requires a FileSystemDirectoryHandle'
-            );
-          }
-          return handle;
-        })
-        .catch((error: unknown) => {
-          rootPromise = null;
-          throw error;
-        });
+export function directoryHandleFileSystemAdapter({
+  directory,
+  ignoreSegments = USUAL_IGNORED_FOLDERS,
+}: DirectoryHandleFsOptions): FileSystemAdapter {
+  const ignored = new Set(ignoreSegments);
+  let root: Promise<DirHandleLike> | null = null;
+  const readRoot = async (): Promise<DirHandleLike> => {
+    const handle: unknown = await (typeof directory === 'function'
+      ? directory()
+      : directory);
+    if (isDirHandleLike(handle)) return handle;
+    throw new TypeError(
+      'directoryHandleFileSystemAdapter requires a FileSystemDirectoryHandle'
+    );
+  };
+  const openFolder = async (
+    names: readonly string[],
+    create = false
+  ): Promise<DirHandleLike> => {
+    // After an error, the next call asks for the folder again.
+    root ??= readRoot().catch((error: unknown) => {
+      root = null;
+      throw error;
+    });
+    let folder = await root;
+    for (const name of names) {
+      folder = await folder.getDirectoryHandle(name, { create });
     }
-    return rootPromise;
+    return folder;
+  };
+  const locate = async (path: VaultPath, op: string, create = false) => {
+    const names = requireVaultPath(path, op).split('/');
+    const name = names.pop() ?? '';
+    return { folder: await openFolder(names, create), name };
+  };
+  const openFile = async (path: VaultPath, op: string) => {
+    const { folder, name } = await locate(path, op);
+    return folder.getFileHandle(name, { create: false });
   };
 
-  const splitSegments = (key: VaultPath) => {
-    const segments = key.split('/');
-    return {
-      leaf: segments.at(-1) ?? key,
-      parentSegments: segments.slice(0, -1),
-    };
-  };
-
-  const resolveDir = async (
-    root: DirHandleLike,
-    segments: readonly string[],
-    create: boolean
-  ): Promise<DirHandleLike | null> => {
-    let current = root;
-    for (const segment of segments) {
-      try {
-        current = await current.getDirectoryHandle(segment, { create });
-      } catch (error) {
-        if (!create && (isNotFoundErr(error) || isTypeMismatchErr(error))) {
-          return null;
-        }
-        throw error;
-      }
-    }
-    return current;
-  };
-
-  return Object.freeze<FileSystemAdapter>({
+  return {
     deleteFile: async (path) => {
-      const key = requireVaultPath(path, 'deleteFile');
-      const root = await getRoot();
-      const { leaf, parentSegments } = splitSegments(key);
-      const parent = await resolveDir(root, parentSegments, false);
-      if (!parent) return;
+      const place = await orNull(() => locate(path, 'deleteFile'));
       try {
-        await parent.removeEntry(leaf, { recursive: false });
+        await place?.folder.removeEntry(place.name, { recursive: false });
       } catch (error) {
-        if (!isNotFoundErr(error)) throw error;
+        if (!isError(error, NOT_FOUND)) throw error;
       }
     },
-    listFiles: async (dirPath) => {
-      const root = await getRoot();
-      let startDir: DirHandleLike | null = root;
-      let startPrefix = '';
-      if (dirPath !== undefined) {
-        const dirKey = requireVaultPath(dirPath, 'listFiles');
-        startPrefix = dirKey;
-        startDir = await resolveDir(root, dirKey.split('/'), false);
-        if (!startDir) return Object.freeze([]);
-      }
+    listFiles: async (path) => {
+      const key = path ? requireVaultPath(path, 'listFiles') : '';
+      const start = await orNull(() => openFolder(key ? key.split('/') : []));
       const entries: FileSystemEntry[] = [];
-      const walk = async (dir: DirHandleLike, prefix: string) => {
-        for await (const [rawName, entry] of dir.entries()) {
-          if (rawName.endsWith('.crswap')) continue;
-          if (entry.kind === 'directory' && ignoreSegments.has(rawName)) {
+      const walk = async (folder: DirHandleLike, prefix: string) => {
+        for await (const [name, entry] of folder.entries()) {
+          const entryPath = normalizeVaultPath(prefix + name);
+          const isFolder = entry.kind === 'directory';
+          // Chrome writes to a `.crswap` file first.
+          const isSkipped =
+            name.endsWith('.crswap') || (isFolder && ignored.has(name));
+          if (!entryPath || isSkipped) continue;
+          if (!isFolder) {
+            entries.push({ kind: 'file', path: entryPath });
             continue;
           }
-          const rawRel = prefix ? `${prefix}/${rawName}` : rawName;
-          const normalized = normalizeVaultPath(rawRel);
-          if (!normalized) continue;
-          if (entry.kind === 'file') {
-            entries.push(Object.freeze({ kind: 'file', path: normalized }));
-          } else {
-            let childDir: DirHandleLike;
-            if (isDirHandleLike(entry)) {
-              childDir = entry;
-            } else {
-              try {
-                childDir = await dir.getDirectoryHandle(rawName, {
-                  create: false,
-                });
-              } catch (error) {
-                if (isNotFoundErr(error) || isTypeMismatchErr(error)) continue;
-                throw error;
-              }
-            }
-            await walk(childDir, normalized);
-          }
+          const child = isDirHandleLike(entry)
+            ? entry
+            : await orNull(() => folder.getDirectoryHandle(name));
+          if (child) await walk(child, `${entryPath}/`);
         }
       };
-      await walk(startDir, startPrefix);
-      entries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-      return Object.freeze(entries);
+      if (start) await walk(start, key && `${key}/`);
+      return entries.sort((a, b) => compareStrings(a.path, b.path));
     },
-    readFile: async (path) => {
-      const key = requireVaultPath(path, 'readFile');
-      const root = await getRoot();
-      const { leaf, parentSegments } = splitSegments(key);
-      const parent = await resolveDir(root, parentSegments, false);
-      if (!parent) return null;
-      try {
-        const handle = await parent.getFileHandle(leaf, { create: false });
+    readFile: (path) =>
+      orNull(async () => {
+        const handle = await openFile(path, 'readFile');
         const file = await handle.getFile();
         return new Uint8Array(await file.arrayBuffer());
-      } catch (error) {
-        if (isNotFoundErr(error) || isTypeMismatchErr(error)) return null;
-        throw error;
-      }
-    },
+      }),
     rename: async (from, to) => {
-      const fromKey = requireVaultPath(from, 'rename');
-      const toKey = requireVaultPath(to, 'rename');
-      const root = await getRoot();
-      const { leaf: fromLeaf, parentSegments: fromParents } =
-        splitSegments(fromKey);
-      const fromParent = await resolveDir(root, fromParents, false);
-      if (!fromParent) {
-        throw new Error(`Cannot rename missing file "${fromKey}".`);
-      }
-      const fromHandle = await fromParent.getFileHandle(fromLeaf, {
-        create: false,
-      });
-      if (fromKey === toKey) return;
-      const { leaf: toLeaf, parentSegments: toParents } = splitSegments(toKey);
-      const toParent = await resolveDir(root, toParents, true);
-      if (!toParent) {
-        throw new Error(`Cannot create parent directory for "${toKey}".`);
-      }
-      if (typeof fromHandle.move === 'function') {
-        try {
-          await fromHandle.move(toParent, toLeaf);
+      const source = await orNull(() => openFile(from, 'rename'));
+      if (!source) throw new Error(`Cannot rename missing file "${from}".`);
+      if (normalizeVaultPath(from) === normalizeVaultPath(to)) return;
+      const target = await locate(to, 'rename', true);
+      try {
+        if (source.move) {
+          await source.move(target.folder, target.name);
           return;
-        } catch (error) {
-          if (getFsErrField(error, 'name') !== 'NotSupportedError') throw error;
         }
+      } catch (error) {
+        if (!isError(error, ['NotSupportedError'])) throw error;
       }
-      const sourceFile = await fromHandle.getFile();
-      const sourceBuffer = await sourceFile.arrayBuffer();
-      const bytes = new Uint8Array(sourceBuffer);
-      const toHandle = await toParent.getFileHandle(toLeaf, { create: true });
-      await writeFileHandle(toHandle, bytes);
-      await fromParent.removeEntry(fromLeaf, { recursive: false });
+      const file = await source.getFile();
+      const data = await file.arrayBuffer();
+      const copy = await target.folder.getFileHandle(target.name, {
+        create: true,
+      });
+      await writeHandle(copy, data);
+      const { folder, name } = await locate(from, 'rename');
+      await folder.removeEntry(name, { recursive: false });
     },
     stat: async (path) => {
-      const key = requireVaultPath(path, 'stat');
-      const root = await getRoot();
-      const { leaf, parentSegments } = splitSegments(key);
-      const parent = await resolveDir(root, parentSegments, false);
-      if (!parent) return null;
-      try {
-        const handle = await parent.getFileHandle(leaf, { create: false });
-        const file = await handle.getFile();
-        let size: number;
-        if (typeof file.size === 'number') {
-          ({ size } = file);
-        } else {
-          const buf = await file.arrayBuffer();
-          size = buf.byteLength;
+      const file = await orNull(async () => {
+        const handle = await openFile(path, 'stat');
+        return handle.getFile();
+      });
+      if (file) {
+        const { lastModified = 0, size } = file;
+        if (size !== undefined) {
+          return { kind: 'file', mtimeMs: lastModified, size };
         }
-        return Object.freeze({
-          kind: 'file' as const,
-          mtimeMs:
-            typeof file.lastModified === 'number' ? file.lastModified : 0,
-          size,
-        });
-      } catch (error) {
-        if (isNotFoundErr(error)) return null;
-        if (!isTypeMismatchErr(error)) throw error;
+        const { byteLength } = await file.arrayBuffer();
+        return { kind: 'file', mtimeMs: lastModified, size: byteLength };
       }
-      try {
-        await parent.getDirectoryHandle(leaf, { create: false });
-        return Object.freeze({
-          kind: 'directory' as const,
-          mtimeMs: 0,
-          size: 0,
-        });
-      } catch (error) {
-        if (isNotFoundErr(error) || isTypeMismatchErr(error)) return null;
-        throw error;
-      }
+      const folder = await orNull(async () => {
+        const place = await locate(path, 'stat');
+        return place.folder.getDirectoryHandle(place.name, { create: false });
+      });
+      return folder && { kind: 'directory', mtimeMs: 0, size: 0 };
     },
     writeFile: async (path, data) => {
-      const key = requireVaultPath(path, 'writeFile');
-      const root = await getRoot();
-      const { leaf, parentSegments } = splitSegments(key);
-      const parent = await resolveDir(root, parentSegments, true);
-      if (!parent) {
-        throw new Error(`Cannot create parent directory for "${key}".`);
-      }
-      const handle = await parent.getFileHandle(leaf, { create: true });
-      await writeFileHandle(handle, data);
+      const { folder, name } = await locate(path, 'writeFile', true);
+      const handle = await folder.getFileHandle(name, { create: true });
+      await writeHandle(handle, data);
     },
-  });
+  };
 }

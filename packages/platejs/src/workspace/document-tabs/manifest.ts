@@ -1,4 +1,4 @@
-import { isRecord } from '../values';
+import { isRecord } from '../../internal/engine-kit';
 import {
   DOCUMENT_TABS_MANIFEST_ROOT,
   DOCUMENT_TAB_CONTENT_SLOT,
@@ -8,9 +8,7 @@ import {
   DOCUMENT_TAB_MAX_COUNT,
   DOCUMENT_TAB_MAX_DEPTH,
   DOCUMENT_TAB_ROOT_PREFIX,
-  type DocumentTabLayoutMode,
   type DocumentTabNode,
-  type DocumentTabPagePreset,
   type DocumentTabPageSettings,
   type DocumentTabRecord,
   type DocumentTabsDocumentLike,
@@ -20,62 +18,126 @@ import {
   toDocumentTabRootKey,
 } from './tab-helpers';
 
-function normalizeLayout(raw: unknown): DocumentTabLayoutMode {
-  return raw === 'paged' ? 'paged' : 'pageless';
-}
+/** A tab before its place in the tree is known. */
+type Draft = Omit<DocumentTabRecord, 'index' | 'nestingLevel'>;
+type Drafts = ReadonlyMap<string, Draft>;
 
-function normalizePageSettings(
+const MAIN_TAB: Draft = {
+  layout: 'pageless',
+  parentTabId: null,
+  rootKey: 'main',
+  tabId: 'main',
+  title: DOCUMENT_TAB_DEFAULT_TITLE,
+};
+
+function readPage(
   preset: unknown,
   margins: unknown
 ): DocumentTabPageSettings | undefined {
   if (preset === undefined && margins === undefined) return undefined;
-  const normalizedPreset: DocumentTabPagePreset =
-    preset === 'a4' ? 'a4' : 'letter';
-  const normalizedMargins =
-    typeof margins === 'number' &&
-    Number.isFinite(margins) &&
-    margins >= 0 &&
-    margins <= 240
-      ? margins
-      : 72;
-
+  const isUsable =
+    typeof margins === 'number' && margins >= 0 && margins <= 240;
   return Object.freeze({
-    margins: normalizedMargins,
-    preset: normalizedPreset,
+    margins: isUsable ? margins : 72,
+    preset: preset === 'a4' ? 'a4' : 'letter',
   });
 }
 
-function containsRogueTabElement(nodes: readonly unknown[]): boolean {
-  for (const node of nodes) {
-    if (!isRecord(node)) continue;
-    if (
-      node.type === DOCUMENT_TAB_ELEMENT_TYPE ||
-      node.type === DOCUMENT_TAB_MAIN_ELEMENT_TYPE
-    ) {
-      return true;
+const containsTab = (nodes: readonly unknown[]): boolean =>
+  nodes.some(
+    (node) =>
+      isRecord(node) &&
+      (node.type === DOCUMENT_TAB_ELEMENT_TYPE ||
+        node.type === DOCUMENT_TAB_MAIN_ELEMENT_TYPE ||
+        (Array.isArray(node.children) && containsTab(node.children)))
+  );
+
+/** Reads one entry of the manifest. Returns text that says why when the entry is not usable. */
+function readEntry(
+  node: unknown,
+  at: number,
+  roots: Readonly<Record<string, unknown>>,
+  drafts: Drafts
+): Draft | string {
+  if (!isRecord(node)) return `Manifest entry [${at}] is not an object.`;
+  const { layout, tabId, type } = node;
+  const childRoots = isRecord(node.childRoots) ? node.childRoots : {};
+  const parentTabId =
+    (typeof node.parentTabId === 'string' && node.parentTabId) || null;
+  const isMain = type === DOCUMENT_TAB_MAIN_ELEMENT_TYPE;
+  if (!isMain && type !== DOCUMENT_TAB_ELEMENT_TYPE) {
+    return `Manifest entry [${at}] has unsupported element type "${String(type)}".`;
+  }
+  if (!isValidDocumentTabId(tabId)) {
+    return `Manifest entry [${at}] has invalid tabId "${String(tabId)}".`;
+  }
+  const rootKey = toDocumentTabRootKey(tabId);
+  if (isMain) {
+    if (drafts.has('main')) {
+      return 'Duplicate documentTabMain entry in manifest.';
     }
-    if (
-      Array.isArray(node.children) &&
-      containsRogueTabElement(node.children)
-    ) {
-      return true;
+    if (tabId !== 'main') {
+      return `documentTabMain entry must use tabId "main", received "${tabId}".`;
+    }
+    if (parentTabId) return 'documentTabMain cannot specify parentTabId.';
+    if (Object.keys(childRoots).length > 0) {
+      return 'documentTabMain cannot declare childRoots.';
+    }
+  } else {
+    if (tabId === 'main') {
+      return 'documentTab entry cannot use reserved tabId "main".';
+    }
+    const slot = Object.hasOwn(childRoots, DOCUMENT_TAB_CONTENT_SLOT)
+      ? childRoots[DOCUMENT_TAB_CONTENT_SLOT]
+      : null;
+    if (slot !== rootKey) {
+      return `Tab "${tabId}" childRoots.content "${String(slot)}" does not match expected "${rootKey}".`;
+    }
+    if (!Object.hasOwn(roots, rootKey) || !Array.isArray(roots[rootKey])) {
+      return `Tab "${tabId}" content root "${rootKey}" is missing.`;
+    }
+    if (drafts.has(tabId)) return `Duplicate tabId "${tabId}" in manifest.`;
+    if (parentTabId && !isValidDocumentTabId(parentTabId)) {
+      return `Tab "${tabId}" has invalid parentTabId "${String(parentTabId)}".`;
     }
   }
 
-  return false;
+  const icon = typeof node.iconEmoji === 'string' && node.iconEmoji.trim();
+  const page = readPage(node.pagePreset, node.pageMargins);
+  const fallback = isMain
+    ? DOCUMENT_TAB_DEFAULT_TITLE
+    : `Tab ${drafts.size + 1}`;
+  return {
+    ...(icon ? { iconEmoji: icon.slice(0, 16) } : {}),
+    layout: layout === 'paged' ? 'paged' : 'pageless',
+    ...(page ? { page } : {}),
+    parentTabId,
+    rootKey,
+    tabId,
+    title: sanitizeTabTitle(node.title, fallback),
+  };
 }
 
-type RawTabEntry = {
-  iconEmoji?: string;
-  isMain: boolean;
-  layout: DocumentTabLayoutMode;
-  orderIndex: number;
-  page?: DocumentTabPageSettings;
-  parentTabId: string | null;
-  rootKey: string;
-  tabId: string;
-  title: string;
-};
+/** Why a tab has no place in the tree, or null when its parents lead to the top. */
+function checkParents(tab: Draft, drafts: Drafts): string | null {
+  const seen = new Set([tab.tabId]);
+  let { parentTabId } = tab;
+  while (parentTabId !== null) {
+    if (seen.has(parentTabId)) {
+      return `Cycle detected in parentTabId for tab "${tab.tabId}".`;
+    }
+    const parent = drafts.get(parentTabId);
+    if (!parent) {
+      return `Tab "${tab.tabId}" references missing parentTabId "${parentTabId}".`;
+    }
+    seen.add(parentTabId);
+    if (seen.size > DOCUMENT_TAB_MAX_DEPTH) {
+      return `Tab "${tab.tabId}" exceeds maximum nesting depth (${DOCUMENT_TAB_MAX_DEPTH}).`;
+    }
+    ({ parentTabId } = parent);
+  }
+  return null;
+}
 
 /**
  * Parse and validate the canonical `'doc-tabs'` manifest and verify structural
@@ -88,339 +150,85 @@ type RawTabEntry = {
  * `documentTabMain` entry (for example after Business redaction strips `'main'`)
  * do NOT synthesize a phantom `'main'` tab.
  */
-export function extractDocumentTabs(
-  document: DocumentTabsDocumentLike
-): DocumentTabsExtractionResult {
-  const malformedReasons: string[] = [];
-  const { roots } = document;
-
-  if (containsRogueTabElement(document.children)) {
-    malformedReasons.push('Rogue documentTab element found inside main root.');
-  }
-  if (roots) {
-    for (const [rootName, rootNodes] of Object.entries(roots)) {
-      if (rootName === DOCUMENT_TABS_MANIFEST_ROOT) continue;
-      if (Array.isArray(rootNodes) && containsRogueTabElement(rootNodes)) {
-        malformedReasons.push(
-          `Rogue documentTab element found inside root "${rootName}".`
-        );
-      }
-    }
-  }
-
-  const hasManifestRoot =
-    roots !== undefined && Object.hasOwn(roots, DOCUMENT_TABS_MANIFEST_ROOT);
-
-  if (!hasManifestRoot) {
-    if (roots) {
-      for (const rootName of Object.keys(roots)) {
-        if (rootName.startsWith(DOCUMENT_TAB_ROOT_PREFIX)) {
-          malformedReasons.push(
-            `Orphaned tab root "${rootName}" present without "doc-tabs" manifest.`
-          );
-        }
-      }
-    }
-    const defaultMain: DocumentTabNode = Object.freeze({
-      children: Object.freeze([]),
-      index: 0,
-      layout: 'pageless',
-      nestingLevel: 0,
-      parentTabId: null,
-      rootKey: 'main',
-      tabId: 'main',
-      title: DOCUMENT_TAB_DEFAULT_TITLE,
-    });
-    const byId = new Map<string, DocumentTabRecord>([['main', defaultMain]]);
-    const byRootKey = new Map<string, DocumentTabRecord>([
-      ['main', defaultMain],
-    ]);
-
-    return Object.freeze({
-      byId,
-      byRootKey,
-      flat: Object.freeze([defaultMain]),
-      hasManifestRoot: false,
-      malformed: malformedReasons.length > 0,
-      malformedReasons: Object.freeze(malformedReasons),
-      tree: Object.freeze([defaultMain]),
-    });
-  }
-
-  const manifestNodes = Object.hasOwn(roots, DOCUMENT_TABS_MANIFEST_ROOT)
+export function extractDocumentTabs({
+  children,
+  roots = {},
+}: DocumentTabsDocumentLike): DocumentTabsExtractionResult {
+  const reasons: string[] = [];
+  const hasManifestRoot = Object.hasOwn(roots, DOCUMENT_TABS_MANIFEST_ROOT);
+  const manifest: unknown = Object.hasOwn(roots, DOCUMENT_TABS_MANIFEST_ROOT)
     ? roots[DOCUMENT_TABS_MANIFEST_ROOT]
-    : undefined;
-  if (!Array.isArray(manifestNodes)) {
-    malformedReasons.push('Manifest root "doc-tabs" is not an array.');
-
-    return Object.freeze({
-      byId: new Map(),
-      byRootKey: new Map(),
-      flat: Object.freeze([]),
-      hasManifestRoot: true,
-      malformed: true,
-      malformedReasons: Object.freeze(malformedReasons),
-      tree: Object.freeze([]),
-    });
+    : [];
+  if (containsTab(children)) {
+    reasons.push('Rogue documentTab element found inside main root.');
+  }
+  for (const [name, nodes] of Object.entries(roots)) {
+    const isContent = name !== DOCUMENT_TABS_MANIFEST_ROOT;
+    if (isContent && Array.isArray(nodes) && containsTab(nodes)) {
+      reasons.push(`Rogue documentTab element found inside root "${name}".`);
+    }
   }
 
-  if (manifestNodes.length > DOCUMENT_TAB_MAX_COUNT) {
-    malformedReasons.push(
+  const drafts = new Map<string, Draft>();
+  if (!hasManifestRoot) drafts.set('main', MAIN_TAB);
+  if (!Array.isArray(manifest)) {
+    reasons.push('Manifest root "doc-tabs" is not an array.');
+  } else if (manifest.length > DOCUMENT_TAB_MAX_COUNT) {
+    reasons.push(
       `Manifest exceeds maximum tab count (${DOCUMENT_TAB_MAX_COUNT}).`
     );
   }
-
-  const rawEntries: RawTabEntry[] = [];
-  const seenTabIds = new Set<string>();
-  const seenRootKeys = new Set<string>();
-  let mainEntryCount = 0;
-
-  for (let i = 0; i < manifestNodes.length; i += 1) {
-    const node = manifestNodes[i];
-    if (!isRecord(node)) {
-      malformedReasons.push(`Manifest entry [${i}] is not an object.`);
+  const entries: readonly unknown[] = Array.isArray(manifest) ? manifest : [];
+  for (const [at, node] of entries.entries()) {
+    const entry = readEntry(node, at, roots, drafts);
+    if (typeof entry === 'string') reasons.push(entry);
+    else drafts.set(entry.tabId, entry);
+  }
+  const rootKeys = new Set(Array.from(drafts.values(), (tab) => tab.rootKey));
+  for (const name of Object.keys(roots)) {
+    if (!name.startsWith(DOCUMENT_TAB_ROOT_PREFIX) || rootKeys.has(name)) {
       continue;
     }
-
-    const { type } = node;
-    if (
-      type !== DOCUMENT_TAB_MAIN_ELEMENT_TYPE &&
-      type !== DOCUMENT_TAB_ELEMENT_TYPE
-    ) {
-      malformedReasons.push(
-        `Manifest entry [${i}] has unsupported element type "${String(type)}".`
-      );
-      continue;
-    }
-
-    const isMain = type === DOCUMENT_TAB_MAIN_ELEMENT_TYPE;
-    const rawTabId = node.tabId;
-
-    if (!isValidDocumentTabId(rawTabId)) {
-      malformedReasons.push(
-        `Manifest entry [${i}] has invalid tabId "${String(rawTabId)}".`
-      );
-      continue;
-    }
-
-    if (isMain) {
-      mainEntryCount += 1;
-      if (mainEntryCount > 1) {
-        malformedReasons.push('Duplicate documentTabMain entry in manifest.');
-        continue;
-      }
-      if (rawTabId !== 'main') {
-        malformedReasons.push(
-          `documentTabMain entry must use tabId "main", received "${rawTabId}".`
-        );
-        continue;
-      }
-      if (typeof node.parentTabId === 'string' && node.parentTabId.length > 0) {
-        malformedReasons.push('documentTabMain cannot specify parentTabId.');
-        continue;
-      }
-      if (
-        isRecord(node.childRoots) &&
-        Object.keys(node.childRoots).length > 0
-      ) {
-        malformedReasons.push('documentTabMain cannot declare childRoots.');
-        continue;
-      }
-    } else {
-      if (rawTabId === 'main') {
-        malformedReasons.push(
-          'documentTab entry cannot use reserved tabId "main".'
-        );
-        continue;
-      }
-      const expectedRoot = toDocumentTabRootKey(rawTabId);
-      const childRoots = isRecord(node.childRoots) ? node.childRoots : null;
-      const rawBoundRoot =
-        childRoots && Object.hasOwn(childRoots, DOCUMENT_TAB_CONTENT_SLOT)
-          ? childRoots[DOCUMENT_TAB_CONTENT_SLOT]
-          : null;
-      const boundRoot = typeof rawBoundRoot === 'string' ? rawBoundRoot : null;
-
-      if (boundRoot !== expectedRoot) {
-        malformedReasons.push(
-          `Tab "${rawTabId}" childRoots.content "${String(boundRoot)}" does not match expected "${expectedRoot}".`
-        );
-        continue;
-      }
-      if (
-        !Object.hasOwn(roots, expectedRoot) ||
-        !Array.isArray(roots[expectedRoot])
-      ) {
-        malformedReasons.push(
-          `Tab "${rawTabId}" content root "${expectedRoot}" is missing.`
-        );
-        continue;
-      }
-    }
-
-    if (seenTabIds.has(rawTabId)) {
-      malformedReasons.push(`Duplicate tabId "${rawTabId}" in manifest.`);
-      continue;
-    }
-
-    const rootKey = isMain ? 'main' : toDocumentTabRootKey(rawTabId);
-    if (seenRootKeys.has(rootKey)) {
-      malformedReasons.push(`Duplicate rootKey "${rootKey}" in manifest.`);
-      continue;
-    }
-
-    const rawParent =
-      !isMain &&
-      typeof node.parentTabId === 'string' &&
-      node.parentTabId.length > 0
-        ? node.parentTabId
-        : null;
-
-    if (rawParent !== null && !isValidDocumentTabId(rawParent)) {
-      malformedReasons.push(
-        `Tab "${rawTabId}" has invalid parentTabId "${String(rawParent)}".`
-      );
-      continue;
-    }
-
-    seenTabIds.add(rawTabId);
-    seenRootKeys.add(rootKey);
-
-    const iconEmoji =
-      typeof node.iconEmoji === 'string' && node.iconEmoji.trim().length > 0
-        ? node.iconEmoji.trim().slice(0, 16)
-        : undefined;
-
-    rawEntries.push({
-      ...(iconEmoji !== undefined ? { iconEmoji } : {}),
-      isMain,
-      layout: normalizeLayout(node.layout),
-      orderIndex: rawEntries.length,
-      page: normalizePageSettings(node.pagePreset, node.pageMargins),
-      parentTabId: rawParent,
-      rootKey,
-      tabId: rawTabId,
-      title: sanitizeTabTitle(
-        node.title,
-        isMain ? DOCUMENT_TAB_DEFAULT_TITLE : `Tab ${rawEntries.length + 1}`
-      ),
-    });
+    const problem = hasManifestRoot
+      ? 'has no manifest entry in "doc-tabs"'
+      : 'present without "doc-tabs" manifest';
+    reasons.push(`Orphaned tab root "${name}" ${problem}.`);
   }
 
-  for (const rootName of Object.keys(roots)) {
-    if (
-      rootName.startsWith(DOCUMENT_TAB_ROOT_PREFIX) &&
-      !seenRootKeys.has(rootName)
-    ) {
-      malformedReasons.push(
-        `Orphaned tab root "${rootName}" has no manifest entry in "doc-tabs".`
-      );
+  const draftsByParent = new Map<string | null, Draft[]>();
+  for (const tab of drafts.values()) {
+    const problem = checkParents(tab, drafts);
+    if (problem) {
+      reasons.push(problem);
+      continue;
     }
+    const siblings = draftsByParent.get(tab.parentTabId) ?? [];
+    siblings.push(tab);
+    draftsByParent.set(tab.parentTabId, siblings);
   }
-
-  const rawById = new Map<string, RawTabEntry>();
-  for (const entry of rawEntries) {
-    rawById.set(entry.tabId, entry);
-  }
-
-  const validRecords = new Map<string, DocumentTabRecord>();
-  const childrenByParent = new Map<string | null, RawTabEntry[]>();
-
-  for (const entry of rawEntries) {
-    let depth = 0;
-    let cursor: string | null = entry.parentTabId;
-    const visited = new Set<string>([entry.tabId]);
-    let broken = false;
-
-    while (cursor !== null) {
-      if (visited.has(cursor)) {
-        malformedReasons.push(
-          `Cycle detected in parentTabId for tab "${entry.tabId}".`
-        );
-        broken = true;
-        break;
-      }
-      const parent = rawById.get(cursor);
-      if (!parent) {
-        malformedReasons.push(
-          `Tab "${entry.tabId}" references missing parentTabId "${cursor}".`
-        );
-        broken = true;
-        break;
-      }
-      visited.add(cursor);
-      depth += 1;
-      if (depth >= DOCUMENT_TAB_MAX_DEPTH) {
-        malformedReasons.push(
-          `Tab "${entry.tabId}" exceeds maximum nesting depth (${DOCUMENT_TAB_MAX_DEPTH}).`
-        );
-        broken = true;
-        break;
-      }
-      cursor = parent.parentTabId;
-    }
-
-    if (broken) continue;
-
-    const bucket = childrenByParent.get(entry.parentTabId) ?? [];
-    bucket.push(entry);
-    childrenByParent.set(entry.parentTabId, bucket);
-  }
-
   const flat: DocumentTabRecord[] = [];
-  const byRootKey = new Map<string, DocumentTabRecord>();
-
-  const buildNodes = (
-    parentId: string | null,
-    level: 0 | 1 | 2
-  ): readonly DocumentTabNode[] => {
-    const entries = childrenByParent.get(parentId) ?? [];
-    const nodes: DocumentTabNode[] = [];
-
-    for (let idx = 0; idx < entries.length; idx += 1) {
-      const entry = entries[idx];
-      if (!entry) continue;
-      const record: DocumentTabRecord = Object.freeze({
-        ...(entry.iconEmoji !== undefined
-          ? { iconEmoji: entry.iconEmoji }
-          : {}),
-        index: idx,
-        layout: entry.layout,
-        nestingLevel: level,
-        ...(entry.page !== undefined ? { page: entry.page } : {}),
-        parentTabId: entry.parentTabId,
-        rootKey: entry.rootKey,
-        tabId: entry.tabId,
-        title: entry.title,
-      });
-      validRecords.set(record.tabId, record);
-      byRootKey.set(record.rootKey, record);
-      flat.push(record);
-
-      const childNodes =
-        level < 2
-          ? buildNodes(record.tabId, (level + 1) as 1 | 2)
-          : Object.freeze([]);
-      nodes.push(
-        Object.freeze({
-          ...record,
-          children: childNodes,
-        })
-      );
-    }
-
-    return Object.freeze(nodes);
-  };
-
-  const tree = buildNodes(null, 0);
+  const build = (
+    parentTabId: string | null,
+    level: number
+  ): readonly DocumentTabNode[] =>
+    Object.freeze(
+      (draftsByParent.get(parentTabId) ?? []).map((draft, index) => {
+        // `checkParents` keeps the depth below 3.
+        const nestingLevel = level as DocumentTabRecord['nestingLevel'];
+        const tab = Object.freeze({ ...draft, index, nestingLevel });
+        flat.push(tab);
+        return Object.freeze({ ...tab, children: build(tab.tabId, level + 1) });
+      })
+    );
+  const tree = build(null, 0);
 
   return Object.freeze({
-    byId: validRecords,
-    byRootKey,
+    byId: new Map(flat.map((tab) => [tab.tabId, tab])),
+    byRootKey: new Map(flat.map((tab) => [tab.rootKey, tab])),
     flat: Object.freeze(flat),
-    hasManifestRoot: true,
-    malformed: malformedReasons.length > 0,
-    malformedReasons: Object.freeze(malformedReasons),
+    hasManifestRoot,
+    malformed: reasons.length > 0,
+    malformedReasons: Object.freeze(reasons),
     tree,
   });
 }

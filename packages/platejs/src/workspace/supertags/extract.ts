@@ -1,3 +1,9 @@
+import {
+  compareStrings,
+  isRecord,
+  readBlockPlainText,
+  readHeadingLevel,
+} from '../../internal/engine-kit';
 import { isWire } from '../../internal/exact-number';
 import {
   type Frontmatter,
@@ -6,12 +12,6 @@ import {
   parseFrontmatter,
   showHashes,
 } from '../../internal/frontmatter-cst';
-import {
-  compareStrings,
-  isRecord,
-  readBlockPlainText,
-  readHeadingLevel,
-} from '../values';
 import {
   SUPERTAG_PROPS_RECORD_KEY,
   SUPERTAG_PROPS_RECORD_SET,

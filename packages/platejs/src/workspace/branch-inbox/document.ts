@@ -1,4 +1,8 @@
-import { compareStrings, isRecord, isPrototypeKey } from '../values';
+import {
+  compareStrings,
+  isRecord,
+  isReserved,
+} from '../../internal/engine-kit';
 
 /** Union of 2 branch rooted document shapes in the workspace branch review inbox and diff summary engine. */
 export type BranchRootedDocument =
@@ -8,69 +12,54 @@ export type BranchRootedDocument =
       roots?: Readonly<Record<string, ReadonlyArray<Record<string, unknown>>>>;
     }>;
 
-export const MAX_AST_DEPTH = 64;
+export type DocumentNode = Record<string, unknown>;
+export type TextLeaf = DocumentNode & { text: string };
 
+export const MAX_AST_DEPTH = 64;
 export const MAX_AST_NODES = 10_000;
 
-export function isTextLeaf(
+export const isTextLeaf = (node: unknown): node is TextLeaf =>
+  isRecord(node) && typeof node.text === 'string';
+export const isElementNode = (
   node: unknown
-): node is Record<string, unknown> & { text: string } {
-  return isRecord(node) && typeof node.text === 'string';
-}
+): node is DocumentNode & { children: readonly DocumentNode[] } =>
+  isRecord(node) && Array.isArray(node.children);
+export const getNodeId = ({ id }: DocumentNode): string | null =>
+  typeof id === 'string' && id ? id : null;
+/** Whether a block is locked by its own flag or by a list of IDs. */
+export const isLockedNode = (
+  node: DocumentNode,
+  lockedIds: ReadonlySet<unknown>
+): boolean => node.locked === true || lockedIds.has(node.id);
 
-export function isElementNode(node: unknown): node is Record<
-  string,
-  unknown
-> & {
-  children: ReadonlyArray<Record<string, unknown>>;
-} {
-  return isRecord(node) && Array.isArray(node.children);
-}
-
-export function getNodeId(node: Record<string, unknown>): string | null {
-  return typeof node.id === 'string' && node.id.length > 0 ? node.id : null;
-}
-
-export function extractChildRootKeys(
-  node: Record<string, unknown>
-): readonly string[] {
-  const roots = node.childRoots;
-  const keys = Array.isArray(roots)
-    ? roots
-    : isRecord(roots)
-      ? Object.values(roots)
-      : [];
+/** The names of the roots that a block owns, such as the text of a clause. */
+export function extractChildRootKeys({
+  childRoots,
+}: DocumentNode): readonly string[] {
+  const keys = isRecord(childRoots) ? Object.values(childRoots) : childRoots;
+  if (!Array.isArray(keys)) return [];
   return keys
-    .filter(
-      (key): key is string =>
-        typeof key === 'string' && key.length > 0 && !isPrototypeKey(key)
-    )
+    .filter((key) => typeof key === 'string' && key && !isReserved(key))
     .sort(compareStrings);
 }
 
-export function normalizeRootedDocument(doc: BranchRootedDocument): {
-  readonly children: ReadonlyArray<Record<string, unknown>>;
-  readonly isObjectForm: boolean;
-  readonly roots: ReadonlyMap<string, ReadonlyArray<Record<string, unknown>>>;
+export function normalizeRootedDocument(document: BranchRootedDocument): {
+  readonly children: readonly DocumentNode[];
+  /** All the fields of a document that is an object and not a list of blocks. */
+  readonly fields: Readonly<Record<string, unknown>> | null;
+  readonly roots: ReadonlyMap<string, readonly DocumentNode[]>;
 } {
-  const roots = new Map<string, ReadonlyArray<Record<string, unknown>>>();
-  if (Array.isArray(doc)) {
-    return { children: doc, isObjectForm: false, roots };
+  const roots = new Map<string, readonly DocumentNode[]>();
+  if (!isRecord(document)) {
+    const children = Array.isArray(document) ? document : [];
+    return { children, fields: null, roots };
   }
-  const obj = doc as Readonly<{
-    children: ReadonlyArray<Record<string, unknown>>;
-    roots?: Readonly<Record<string, ReadonlyArray<Record<string, unknown>>>>;
-  }>;
-  const children = Array.isArray(obj.children) ? obj.children : [];
-  if (isRecord(obj.roots)) {
-    const keys = Object.keys(obj.roots).sort(compareStrings);
-    for (const key of keys) {
-      if (isPrototypeKey(key)) continue;
-      const val = Object.hasOwn(obj.roots, key) ? obj.roots[key] : undefined;
-      if (Array.isArray(val)) {
-        roots.set(key, val as ReadonlyArray<Record<string, unknown>>);
-      }
-    }
+  const entries = isRecord(document.roots)
+    ? Object.entries(document.roots)
+    : [];
+  for (const [key, nodes] of entries.sort(([a], [b]) => compareStrings(a, b))) {
+    if (!isReserved(key) && Array.isArray(nodes)) roots.set(key, nodes);
   }
-  return { children, isObjectForm: true, roots };
+  const children = Array.isArray(document.children) ? document.children : [];
+  return { children, fields: document, roots };
 }

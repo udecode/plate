@@ -1,28 +1,48 @@
 import type { DocumentJSON } from '../../core';
+import { isRecord } from '../../internal/engine-kit';
 import { type DocId, type DocSummary, parseDocId } from '../types';
 import {
   assertSafeValueGraph,
   cloneValue,
   getPlainText,
 } from '../value-utils.internal';
-import { isRecord } from '../values';
 import { type WorkspaceGrant, canWriteEntry } from './acl';
-import { deepFreezeDocValue, shareImmutableDocRef } from './immutable-document';
+import { shareImmutableDoc } from './immutable-document';
 import {
-  type WorkspaceProjection,
   authorizeAndRedactForGrant,
   ensureSummary,
   resolveDocProjection,
 } from './projection';
 import type { ShapeSyncRuntime } from './shape-sync';
-import type {
-  WorkspaceServerStorage,
-  WorkspaceServerStorageEntry,
+import {
+  type Awaitable,
+  type WorkspaceServerStorage,
+  type WorkspaceServerStorageEntry,
+  isThenable,
+  whenReady,
 } from './storage';
 import type {
   CreateWorkspaceSyncServerOptions,
   WorkspacePutDocumentInput,
+  WorkspaceSyncServer,
 } from './types';
+
+/** Gives the grant of this moment. */
+type ReadGrant = () => WorkspaceGrant | undefined;
+type StoredEntry = WorkspaceServerStorageEntry | null | undefined;
+
+interface PutInput extends WorkspacePutDocumentInput {
+  readonly grant?: WorkspaceGrant;
+  readonly value?: DocumentJSON;
+}
+
+interface OpenedDoc {
+  readonly entry: WorkspaceServerStorageEntry;
+  readonly rawDoc?: DocumentJSON;
+  readonly rawSummary: DocSummary;
+}
+
+export type ServerMutations = ReturnType<typeof createServerMutations>;
 
 function requireDocId(rawId: unknown): DocId {
   const docId = parseDocId(rawId);
@@ -30,19 +50,15 @@ function requireDocId(rawId: unknown): DocId {
   return docId;
 }
 
-function assertWriteGrantLevel(
+/** Refuses a grant that can't write anything, before the storage tells whether the document is there. */
+function assertWriteLevel(
   grant: WorkspaceGrant | undefined,
   docId: DocId
 ): void {
-  if (
-    grant &&
-    (grant.access === undefined ||
-      (typeof grant.access === 'string' &&
-        grant.access !== 'edit' &&
-        grant.access !== 'admin'))
-  ) {
-    throw new Error(`Write denied for doc "${docId}"`);
-  }
+  const access = grant?.access;
+  const canWrite =
+    typeof access === 'function' || access === 'edit' || access === 'admin';
+  if (grant && !canWrite) throw new Error(`Write denied for doc "${docId}"`);
 }
 
 function assertWriteAccess(
@@ -55,327 +71,254 @@ function assertWriteAccess(
   }
 }
 
-async function runAdmitHook(
-  onAdmit: CreateWorkspaceSyncServerOptions['onAdmit'],
-  docId: DocId,
-  grant: WorkspaceGrant | undefined,
-  op: 'delete' | 'put',
-  summary: DocSummary
-): Promise<void> {
-  if (!grant || !onAdmit) return;
-  const decision = await onAdmit({ docId, grant, op, summary });
-  if (!decision.allow) {
-    throw new Error(decision.reason ?? `Write denied for doc "${docId}"`);
+function assertPutInput(
+  input: WorkspacePutDocumentInput,
+  document: DocumentJSON | undefined
+): void {
+  if (input.properties !== undefined && !isRecord(input.properties)) {
+    throw new TypeError('putDocument properties must be a plain object');
   }
+  if (
+    document !== undefined &&
+    (!isRecord(document) || !Array.isArray(document.children))
+  ) {
+    throw new TypeError(
+      'putDocument document must be a DocumentJSON with a children array'
+    );
+  }
+  assertSafeValueGraph({ ...input, document }, 32, 'putDocument input');
 }
 
-function buildUpsertEntry(
-  docId: DocId,
-  restInput: WorkspacePutDocumentInput,
-  inputDoc: DocumentJSON | undefined,
-  existing: WorkspaceServerStorageEntry | null | undefined,
-  prevSummary: DocSummary | null,
-  projection?: WorkspaceProjection
-): {
-  readonly docVal: DocumentJSON | undefined;
-  readonly entry: WorkspaceServerStorageEntry;
-  readonly summary: DocSummary;
-} {
-  const now =
-    restInput.updatedAt !== undefined && Number.isFinite(restInput.updatedAt)
-      ? Math.floor(restInput.updatedAt)
-      : Date.now();
-  const version = (existing?.version ?? 0) + 1;
-  const docVal = inputDoc
-    ? deepFreezeDocValue(cloneValue(inputDoc))
-    : shareImmutableDocRef(existing?.document);
-  const proj =
-    inputDoc && docVal
-      ? resolveDocProjection(docVal, docId, projection)
-      : undefined;
-  const bodyText =
-    restInput.bodyText ??
-    (inputDoc !== undefined
-      ? (proj?.bodyText ?? getPlainText(inputDoc.children))
-      : prevSummary?.bodyText);
-  const properties = restInput.properties
-    ? cloneValue(restInput.properties)
-    : proj?.properties
-      ? cloneValue(proj.properties)
-      : (prevSummary?.properties ?? {});
-  const sensitivity =
-    restInput.sensitivity ?? proj?.sensitivity ?? prevSummary?.sensitivity;
-
-  const summary: DocSummary = {
-    aliases: [
-      ...(restInput.aliases ?? proj?.aliases ?? prevSummary?.aliases ?? []),
-    ],
-    ...(bodyText !== undefined ? { bodyText } : {}),
-    docId,
-    id: docId,
-    properties,
-    ...(sensitivity !== undefined
-      ? { sensitivity: cloneValue(sensitivity) }
-      : {}),
-    tags: [...(restInput.tags ?? proj?.tags ?? prevSummary?.tags ?? [])],
-    title: restInput.title ?? proj?.title ?? prevSummary?.title ?? '',
-    updatedAt: now,
-    version,
-  };
-  const entry: WorkspaceServerStorageEntry = {
-    docId,
-    ...(docVal ? { document: docVal } : {}),
-    summary,
-    updatedAt: now,
-    version,
-  };
-  return { docVal, entry, summary };
-}
-
-export function createServerMutations(params: {
+export function createServerMutations({
+  assertNotDestroyed,
+  onAdmit,
+  projection,
+  runtime,
+  storage,
+}: Pick<CreateWorkspaceSyncServerOptions, 'onAdmit' | 'projection'> & {
   readonly assertNotDestroyed: () => void;
-  readonly onAdmit?: CreateWorkspaceSyncServerOptions['onAdmit'];
-  readonly projection?: WorkspaceProjection;
   readonly runtime: ShapeSyncRuntime;
   readonly storage: WorkspaceServerStorage;
 }) {
-  const { assertNotDestroyed, onAdmit, projection, runtime, storage } = params;
   let mutationQueue: Promise<unknown> = Promise.resolve();
 
-  const enqueueMutation = <T>(fn: () => Promise<T>): Promise<T> => {
-    const task = mutationQueue.then(fn);
-    mutationQueue = task.then(
-      () => undefined,
-      () => undefined
-    );
+  /**
+   * Runs writes one after another. `prepare` checks a write and gives what saves it. A peer can get another grant while
+   * its write waits, and then that grant has to pass the checks.
+   */
+  const enqueueWrite = <T>(
+    readGrant: ReadGrant,
+    prepare: (grant: WorkspaceGrant | undefined) => Promise<() => Awaitable<T>>
+  ): Promise<T> => {
+    const task = mutationQueue.then(async () => {
+      for (;;) {
+        assertNotDestroyed();
+        const grant = readGrant();
+        const save = await prepare(grant);
+        if (readGrant() === grant) return save();
+      }
+    });
+    mutationQueue = task.catch(() => {});
     return task;
   };
 
-  const putStorageEntry = (
+  const assertAdmitted = async (
     docId: DocId,
-    entry: WorkspaceServerStorageEntry
-  ): Promise<void> | void => {
-    const withId = { ...entry, docId };
-    if (storage.put.length === 1) {
-      return (
-        storage.put as unknown as (
-          e: WorkspaceServerStorageEntry
-        ) => Promise<void> | void
-      )(withId);
+    grant: WorkspaceGrant | undefined,
+    op: 'delete' | 'put',
+    summary: DocSummary
+  ): Promise<void> => {
+    if (!grant || !onAdmit) return;
+    const decision = await onAdmit({ docId, grant, op, summary });
+    if (!decision.allow) {
+      throw new Error(decision.reason ?? `Write denied for doc "${docId}"`);
     }
-    return storage.put(docId, withId);
   };
 
-  const commitUpsert = (
+  const summarize = (docId: DocId, entry: StoredEntry): DocSummary | null =>
+    entry ? ensureSummary(docId, entry, projection) : null;
+
+  /** The entry that a put leaves. What the input doesn't name comes from the document, and then from before. */
+  const buildEntry = (
     docId: DocId,
-    docVal: DocumentJSON | undefined,
-    summary: DocSummary,
-    existing: WorkspaceServerStorageEntry | null | undefined,
-    prevSummary: DocSummary | null
-  ): void => {
-    const prevDocRef = shareImmutableDocRef(existing?.document);
-    const entrySeq = runtime.appendLog({
-      ...(docVal ? { doc: docVal } : {}),
+    input: WorkspacePutDocumentInput,
+    inputDoc: DocumentJSON | undefined,
+    existing: StoredEntry
+  ) => {
+    const previous = summarize(docId, existing);
+    const document = shareImmutableDoc(inputDoc ?? existing?.document);
+    const projected =
+      inputDoc && document
+        ? resolveDocProjection(document, docId, projection)
+        : undefined;
+    const bodyText =
+      input.bodyText ??
+      (inputDoc
+        ? (projected?.bodyText ?? getPlainText(inputDoc.children))
+        : previous?.bodyText);
+    const sensitivity =
+      input.sensitivity ?? projected?.sensitivity ?? previous?.sensitivity;
+    const updatedAt =
+      input.updatedAt !== undefined && Number.isFinite(input.updatedAt)
+        ? Math.floor(input.updatedAt)
+        : Date.now();
+    const version = (existing?.version ?? 0) + 1;
+    const summary: DocSummary = {
+      aliases: [
+        ...(input.aliases ?? projected?.aliases ?? previous?.aliases ?? []),
+      ],
+      ...(bodyText === undefined ? {} : { bodyText }),
       docId,
-      op: 'upsert',
-      ...(prevDocRef ? { prevDoc: prevDocRef } : {}),
-      ...(prevSummary ? { prevSummary } : {}),
+      id: docId,
+      properties: cloneValue(
+        input.properties ?? projected?.properties ?? previous?.properties ?? {}
+      ),
+      ...(sensitivity ? { sensitivity: cloneValue(sensitivity) } : {}),
+      tags: [...(input.tags ?? projected?.tags ?? previous?.tags ?? [])],
+      title: input.title ?? projected?.title ?? previous?.title ?? '',
+      updatedAt,
+      version,
+    };
+    return {
+      docId,
+      ...(document ? { document } : {}),
       summary,
-    });
-    runtime.broadcastMutation(docId, 'upsert', summary, entrySeq, docVal);
+      updatedAt,
+      version,
+    };
   };
+
+  const putStorageEntry = (
+    entry: ReturnType<typeof buildEntry>
+  ): Awaitable<void> => {
+    // A storage whose `put` takes one argument reads the id from the entry.
+    const put = storage.put as (...args: readonly unknown[]) => Awaitable<void>;
+    return storage.put.length === 1
+      ? put.call(storage, entry)
+      : storage.put(entry.docId, entry);
+  };
+
+  const saveEntry = (
+    entry: ReturnType<typeof buildEntry>,
+    existing: StoredEntry
+  ): Awaitable<WorkspaceServerStorageEntry> =>
+    whenReady(putStorageEntry(entry), () => {
+      const { docId, document, summary } = entry;
+      runtime.publish({
+        doc: document,
+        docId,
+        prevDoc: shareImmutableDoc(existing?.document),
+        prevSummary: summarize(docId, existing) ?? undefined,
+        summary,
+      });
+      return cloneValue(entry);
+    });
 
   const openDocument = async (
     rawDocId: string,
     grant?: WorkspaceGrant
-  ): Promise<{
-    readonly entry: WorkspaceServerStorageEntry;
-    readonly rawDoc?: DocumentJSON;
-    readonly rawSummary: DocSummary;
-  } | null> => {
+  ): Promise<OpenedDoc | null> => {
     assertNotDestroyed();
     const docId = parseDocId(rawDocId);
-    if (!docId) return null;
-    const existing = await storage.get(docId);
-    if (!existing) return null;
+    const existing = docId && (await storage.get(docId));
+    if (!docId || !existing) return null;
     const rawSummary = ensureSummary(docId, existing, projection);
-    const rawDoc = shareImmutableDocRef(existing.document);
+    const rawDoc = shareImmutableDoc(existing.document);
     if (!grant) {
-      return {
-        entry: cloneValue({ ...existing, docId, summary: rawSummary }),
-        ...(rawDoc !== undefined ? { rawDoc } : {}),
-        rawSummary,
-      };
+      const entry = cloneValue({ ...existing, docId, summary: rawSummary });
+      return { entry, rawDoc, rawSummary };
     }
-    const redacted = authorizeAndRedactForGrant(
+    const granted = authorizeAndRedactForGrant(
       docId,
       rawSummary,
       existing.document,
       grant,
       projection
     );
-    if (!redacted) return null;
-    return {
-      entry: {
-        docId,
-        ...(redacted.document ? { document: redacted.document } : {}),
-        summary: redacted.summary,
-        updatedAt: existing.updatedAt ?? rawSummary.updatedAt ?? 0,
-        version: existing.version,
-      },
-      ...(rawDoc !== undefined ? { rawDoc } : {}),
-      rawSummary,
+    if (!granted) return null;
+    const { document, summary } = granted;
+    const entry = {
+      docId,
+      ...(document ? { document } : {}),
+      summary,
+      updatedAt: existing.updatedAt ?? rawSummary.updatedAt ?? 0,
+      version: existing.version,
     };
-  };
-
-  const getDocument = async (
-    rawDocId: string,
-    grant?: WorkspaceGrant
-  ): Promise<WorkspaceServerStorageEntry | null> => {
-    const opened = await openDocument(rawDocId, grant);
-    return opened?.entry ?? null;
+    return { entry, rawDoc, rawSummary };
   };
 
   const putDocument = (
-    input: WorkspacePutDocumentInput & {
-      readonly grant?: WorkspaceGrant;
-      readonly value?: DocumentJSON;
-    },
-    grantArg?: WorkspaceGrant
+    { grant: inputGrant, value, ...fields }: PutInput,
+    readGrant: ReadGrant
   ): Promise<WorkspaceServerStorageEntry> =>
-    enqueueMutation(async () => {
-      assertNotDestroyed();
-      const { grant: embeddedGrant, value: valueAlias, ...restInput } = input;
-      const grant = grantArg ?? embeddedGrant;
-      const inputDoc = restInput.document ?? valueAlias;
-      const docId = requireDocId(restInput.docId ?? restInput.id);
-
-      if (
-        restInput.properties !== undefined &&
-        !isRecord(restInput.properties)
-      ) {
-        throw new TypeError('putDocument properties must be a plain object');
-      }
-      if (
-        inputDoc !== undefined &&
-        (!isRecord(inputDoc) || !Array.isArray(inputDoc.children))
-      ) {
-        throw new TypeError(
-          'putDocument document must be a DocumentJSON with a children array'
-        );
-      }
-      assertSafeValueGraph(
-        {
-          ...restInput,
-          ...(inputDoc !== undefined ? { document: inputDoc } : {}),
-        },
-        32,
-        'putDocument input'
-      );
-
-      assertWriteGrantLevel(grant, docId);
+    enqueueWrite(readGrant, async (liveGrant) => {
+      const grant = liveGrant ?? inputGrant;
+      const document = fields.document ?? value;
+      const docId = requireDocId(fields.docId ?? fields.id);
+      assertPutInput(fields, document);
+      assertWriteLevel(grant, docId);
       const existing = await storage.get(docId);
-      const prevSummary = existing
-        ? ensureSummary(docId, existing, projection)
-        : null;
-      if (prevSummary) assertWriteAccess(grant, docId, prevSummary);
-
-      const { docVal, entry, summary } = buildUpsertEntry(
-        docId,
-        restInput,
-        inputDoc,
-        existing,
-        prevSummary,
-        projection
-      );
-      assertWriteAccess(grant, docId, summary);
-      await runAdmitHook(onAdmit, docId, grant, 'put', summary);
-
-      await putStorageEntry(docId, entry);
-      commitUpsert(docId, docVal, summary, existing, prevSummary);
-      return cloneValue(entry);
+      const previous = summarize(docId, existing);
+      if (previous) assertWriteAccess(grant, docId, previous);
+      const entry = buildEntry(docId, fields, document, existing);
+      assertWriteAccess(grant, docId, entry.summary);
+      await assertAdmitted(docId, grant, 'put', entry.summary);
+      return () => {
+        // The `access` of a grant can be a function that answers differently now.
+        if (previous) assertWriteAccess(grant, docId, previous);
+        assertWriteAccess(grant, docId, entry.summary);
+        return saveEntry(entry, existing);
+      };
     });
 
   const deleteDocument = (
     rawDocId: string,
-    grant?: WorkspaceGrant
+    readGrant: ReadGrant
   ): Promise<boolean> =>
-    enqueueMutation(async () => {
-      assertNotDestroyed();
+    enqueueWrite(readGrant, async (grant) => {
       const docId = requireDocId(rawDocId);
-      assertWriteGrantLevel(grant, docId);
-
+      assertWriteLevel(grant, docId);
       const existing = await storage.get(docId);
-      if (!existing) {
-        assertWriteAccess(grant, docId, null);
-        return false;
-      }
-      const prevSummary = ensureSummary(docId, existing, projection);
+      const prevSummary = summarize(docId, existing);
       assertWriteAccess(grant, docId, prevSummary);
-      await runAdmitHook(onAdmit, docId, grant, 'delete', prevSummary);
-
-      await storage.delete(docId);
-      const prevDocRef = shareImmutableDocRef(existing.document);
-      const entrySeq = runtime.appendLog({
-        docId,
-        op: 'delete',
-        ...(prevDocRef ? { prevDoc: prevDocRef } : {}),
-        prevSummary,
-      });
-      runtime.broadcastMutation(docId, 'delete', undefined, entrySeq);
-      return true;
+      if (!existing || !prevSummary) return () => false;
+      await assertAdmitted(docId, grant, 'delete', prevSummary);
+      return async () => {
+        assertWriteAccess(grant, docId, prevSummary);
+        await storage.delete(docId);
+        const prevDoc = shareImmutableDoc(existing.document);
+        runtime.publish({ docId, prevDoc, prevSummary });
+        return true;
+      };
     });
 
-  const createDoc = (
-    input: {
-      readonly document?: DocumentJSON;
-      readonly id: string;
-      readonly initialValue?: DocumentJSON;
-      readonly summary?: Readonly<Record<string, unknown>>;
-    },
-    grant?: WorkspaceGrant
-  ): Promise<WorkspaceServerStorageEntry> => {
-    const normalized = {
+  const createDoc: WorkspaceSyncServer['createDoc'] = async (input, grant) => {
+    const document = input.initialValue ?? input.document;
+    const fields: WorkspacePutDocumentInput = {
       ...input.summary,
-      ...(input.initialValue !== undefined
-        ? { document: input.initialValue }
-        : input.document !== undefined
-          ? { document: input.document }
-          : {}),
+      ...(document === undefined ? {} : { document }),
       id: input.id,
-    } as WorkspacePutDocumentInput;
-
-    if (!grant) {
-      const docId = parseDocId(normalized.docId ?? normalized.id);
-      if (docId) {
-        const existingMaybe = storage.get(docId);
-        if (!(existingMaybe instanceof Promise)) {
-          const prevSummary = existingMaybe
-            ? ensureSummary(docId, existingMaybe, projection)
-            : null;
-          const { docVal, entry, summary } = buildUpsertEntry(
-            docId,
-            normalized,
-            normalized.document,
-            existingMaybe,
-            prevSummary,
-            projection
-          );
-          const putRes = putStorageEntry(docId, entry);
-          commitUpsert(docId, docVal, summary, existingMaybe, prevSummary);
-          return putRes instanceof Promise
-            ? putRes.then(() => cloneValue(entry))
-            : Promise.resolve(cloneValue(entry));
-        }
+    };
+    const docId = parseDocId(fields.docId ?? fields.id);
+    if (!grant && docId) {
+      assertNotDestroyed();
+      // The server itself sees what it created in the same tick when the storage answers at once.
+      const existing = storage.get(docId);
+      if (!isThenable(existing)) {
+        const entry = buildEntry(docId, fields, fields.document, existing);
+        return saveEntry(entry, existing);
       }
     }
-    return putDocument(normalized, grant);
+    return putDocument(fields, () => grant);
   };
 
   return {
     createDoc,
     deleteDocument,
-    getDocument,
+    getDocument: async (docId: string, grant?: WorkspaceGrant) => {
+      const opened = await openDocument(docId, grant);
+      return opened?.entry ?? null;
+    },
     openDocument,
     putDocument,
   };

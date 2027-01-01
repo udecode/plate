@@ -13,10 +13,13 @@ import {
   readDocumentSensitivity,
   readExplicitSensitivityLabelFailClosed,
 } from '../../lens/sensitivity-document';
-import { isFalsyPolicyValue, isTruthyPolicyValue } from '../values';
-import { parseFrontmatter, parseFrontmatterBlock } from '../values/frontmatter';
-
-const MARKDOWN_FRONTMATTER_META_KEY = 'markdown.frontmatter';
+import {
+  denyField,
+  isOptIn,
+  readFrontmatterFields,
+  readStoredFrontmatter,
+  resolveCloudRules,
+} from '../frontmatter-fields.internal';
 
 /** Result of strict fail-closed YAML/TOML frontmatter classification. */
 export type StrictFrontmatterResult =
@@ -117,102 +120,29 @@ export type CloudSafeEvaluation =
       reason: CloudSafeDenialReason;
     }>;
 
-type ResolvedCloudSafePolicy = Readonly<{
-  denyWhenFalse: ReadonlySet<string>;
-  denyWhenTrue: ReadonlySet<string>;
-  denyWhenValueIn: ReadonlyMap<string, ReadonlySet<string>>;
-  fingerprint: string;
-  labelProperty: string;
-  maxSensitivity: SensitivityLabel | undefined;
-  optInKeys: ReadonlySet<string>;
-  requireExplicitOptIn: boolean;
-  sensitivityLattice: SensitivityLattice;
-}>;
-
-const deepFreeze = <T>(value: T): T => {
-  if (value === null || typeof value !== 'object') return value;
-  if (Object.isFrozen(value)) return value;
-  Object.freeze(value);
-  for (const child of Object.values(value as Record<string, unknown>)) {
-    deepFreeze(child);
-  }
-
-  return value;
-};
-
-const resolvePolicy = (policy?: CloudSafePolicy): ResolvedCloudSafePolicy => {
-  const denyWhenFalseList = [
-    ...(policy?.denyWhenFalseKeys ??
-      DEFAULT_CLOUD_SAFE_POLICY.denyWhenFalseKeys),
-  ]
-    .map((k) => k.trim().toLowerCase())
-    .sort();
-  const denyWhenTrueList = [
-    ...(policy?.denyWhenTrueKeys ?? DEFAULT_CLOUD_SAFE_POLICY.denyWhenTrueKeys),
-  ]
-    .map((k) => k.trim().toLowerCase())
-    .sort();
-  const rawValueIn =
-    policy?.denyWhenValueIn ?? DEFAULT_CLOUD_SAFE_POLICY.denyWhenValueIn;
-  const denyWhenValueIn = new Map<string, ReadonlySet<string>>();
-  const canonicalValueIn: Record<string, string[]> = {};
-
-  for (const key of Object.keys(rawValueIn).sort()) {
-    const normalizedKey = key.trim().toLowerCase();
-    const values = [...rawValueIn[key]]
-      .map((v) => v.trim().toLowerCase())
-      .sort();
-
-    denyWhenValueIn.set(normalizedKey, new Set(values));
-    canonicalValueIn[normalizedKey] = values;
-  }
-  const optInList = [
-    ...(policy?.optInKeys ?? DEFAULT_CLOUD_SAFE_POLICY.optInKeys),
-  ]
-    .map((k) => k.trim().toLowerCase())
-    .sort();
-  const requireExplicitOptIn =
-    policy?.requireExplicitOptIn ??
-    DEFAULT_CLOUD_SAFE_POLICY.requireExplicitOptIn;
-  const sensitivityLattice =
-    policy?.sensitivityLattice ?? DEFAULT_SENSITIVITY_LATTICE;
-  const labelProperty = policy?.labelProperty ?? DEFAULT_SENSITIVITY_PROPERTY;
+function resolvePolicy(policy: CloudSafePolicy = {}) {
+  const rules = resolveCloudRules(policy, DEFAULT_CLOUD_SAFE_POLICY);
+  const lattice = policy.sensitivityLattice ?? DEFAULT_SENSITIVITY_LATTICE;
+  const labelProperty = policy.labelProperty ?? DEFAULT_SENSITIVITY_PROPERTY;
   const maxSensitivity =
-    policy?.maxSensitivity !== undefined
-      ? sensitivityLattice.normalize(policy.maxSensitivity)
-      : undefined;
-
+    policy.maxSensitivity && lattice.normalize(policy.maxSensitivity);
+  const isUsualLabel = labelProperty === DEFAULT_SENSITIVITY_PROPERTY;
+  // Receipts hold this digest, so the names and their order stay.
   const fingerprint = sha256HexSync(
     JSON.stringify({
-      denyWhenFalseList,
-      denyWhenTrueList,
-      canonicalValueIn,
-      labelProperty:
-        labelProperty === DEFAULT_SENSITIVITY_PROPERTY
-          ? undefined
-          : labelProperty,
-      maxSensitivity: maxSensitivity ?? undefined,
-      optInList,
-      requireExplicitOptIn,
-      sensitivityLattice:
-        maxSensitivity !== undefined
-          ? sensitivityLattice.fingerprint
-          : undefined,
+      denyWhenFalseList: rules.denyWhenFalse,
+      denyWhenTrueList: rules.denyWhenTrue,
+      canonicalValueIn: Object.fromEntries(rules.denyWhenValueIn),
+      labelProperty: isUsualLabel ? undefined : labelProperty,
+      maxSensitivity,
+      optInList: rules.optIn,
+      requireExplicitOptIn: rules.requireExplicitOptIn,
+      sensitivityLattice: maxSensitivity && lattice.fingerprint,
     })
   );
-
-  return {
-    denyWhenFalse: new Set(denyWhenFalseList),
-    denyWhenTrue: new Set(denyWhenTrueList),
-    denyWhenValueIn,
-    fingerprint,
-    labelProperty,
-    maxSensitivity,
-    optInKeys: new Set(optInList),
-    requireExplicitOptIn,
-    sensitivityLattice,
-  };
-};
+  return { fingerprint, labelProperty, lattice, maxSensitivity, rules };
+}
+type ResolvedCloudSafePolicy = ReturnType<typeof resolvePolicy>;
 
 /**
  * Strict, fail-closed YAML/TOML frontmatter classifier.
@@ -222,146 +152,67 @@ const resolvePolicy = (policy?: CloudSafePolicy): ResolvedCloudSafePolicy => {
  */
 export const parseStrictFrontmatter = (
   source: string | Uint8Array
-): StrictFrontmatterResult => {
-  const result = parseFrontmatter(source);
-  if (result.status === 'malformed') {
-    return Object.freeze({ detail: result.detail, status: 'malformed' });
+): StrictFrontmatterResult => readFrontmatterFields(source);
+
+const deny = (
+  reason: CloudSafeDenialReason,
+  detail: string,
+  key?: string
+): CloudSafeEvaluation =>
+  Object.freeze({ detail, ...(key && { key }), ok: false, reason });
+
+/** Says so when a label is above the most that the policy lets out. */
+function denySensitivity(
+  { lattice, maxSensitivity }: ResolvedCloudSafePolicy,
+  subject: string,
+  label: SensitivityLabel | null | undefined,
+  key: string
+): CloudSafeEvaluation | null {
+  if (!maxSensitivity || !label) return null;
+  if (lattice.dominates(maxSensitivity, label)) return null;
+  const detail = `${subject} sensitivity "${label.level}" exceeds CloudSafe maxSensitivity "${maxSensitivity.level}".`;
+  return deny('sensitivity-exceeded', detail, key);
+}
+
+function evaluateFrontmatter(
+  read: StrictFrontmatterResult,
+  policy: ResolvedCloudSafePolicy
+): CloudSafeEvaluation {
+  if (read.status === 'malformed') {
+    return deny('frontmatter-malformed', read.detail);
   }
-  if (result.status === 'valid') deepFreeze(result.fields);
-  return result;
-};
-
-const isExplicitSafeBoolean = (value: EditorJsonValue): boolean =>
-  value === true;
-
-const evaluateFrontmatterFields = (
-  fields: Readonly<Record<string, EditorJsonValue>> | null,
-  resolved: ResolvedCloudSafePolicy
-): CloudSafeEvaluation => {
-  let sawExplicitOptIn = false;
-
-  if (fields !== null) {
-    for (const [key, value] of Object.entries(fields)) {
-      const lowerKey = key.trim().toLowerCase();
-
-      if (
-        resolved.denyWhenTrue.has(lowerKey) &&
-        (isTruthyPolicyValue(value) || (value !== false && value !== null))
-      ) {
-        return Object.freeze({
-          detail: `Frontmatter key "${key}" denies cloud egress (value=${JSON.stringify(value)}).`,
-          key,
-          ok: false,
-          reason: 'frontmatter-private',
-        });
-      }
-
-      if (
-        resolved.denyWhenFalse.has(lowerKey) &&
-        (isFalsyPolicyValue(value) || value !== true)
-      ) {
-        return Object.freeze({
-          detail: `Frontmatter key "${key}" denies cloud egress (value=${JSON.stringify(value)}).`,
-          key,
-          ok: false,
-          reason: 'frontmatter-private',
-        });
-      }
-
-      const deniedValues = resolved.denyWhenValueIn.get(lowerKey);
-
-      if (deniedValues) {
-        if (typeof value !== 'string') {
-          return Object.freeze({
-            detail: `Frontmatter key "${key}" has non-string policy value.`,
-            key,
-            ok: false,
-            reason: 'frontmatter-private',
-          });
-        }
-        if (deniedValues.has(value.trim().toLowerCase())) {
-          return Object.freeze({
-            detail: `Frontmatter key "${key}: ${value}" denies cloud egress.`,
-            key,
-            ok: false,
-            reason: 'frontmatter-private',
-          });
-        }
-      }
-
-      if (resolved.optInKeys.has(lowerKey) && isExplicitSafeBoolean(value)) {
-        sawExplicitOptIn = true;
-      }
-      if (
-        lowerKey === 'visibility' &&
-        typeof value === 'string' &&
-        value.trim().toLowerCase() === 'public'
-      ) {
-        sawExplicitOptIn = true;
-      }
-      if (
-        resolved.maxSensitivity &&
-        lowerKey === resolved.labelProperty.toLowerCase()
-      ) {
-        const fmLabel = readExplicitSensitivityLabelFailClosed(
-          { [resolved.labelProperty]: value },
-          resolved.sensitivityLattice,
-          resolved.labelProperty
-        );
-
-        if (
-          fmLabel &&
-          !resolved.sensitivityLattice.dominates(
-            resolved.maxSensitivity,
-            fmLabel
-          )
-        ) {
-          return Object.freeze({
-            detail: `Frontmatter sensitivity "${fmLabel.level}" exceeds CloudSafe maxSensitivity "${resolved.maxSensitivity.level}".`,
-            key,
-            ok: false,
-            reason: 'sensitivity-exceeded',
-          });
-        }
-      }
+  const { labelProperty, lattice, rules } = policy;
+  const frontmatter = read.status === 'valid' ? read.fields : null;
+  const fields = Object.entries(frontmatter ?? {});
+  for (const [key, value] of fields) {
+    if (denyField(rules, key, value)) {
+      const detail = `Frontmatter key "${key}" denies cloud egress (value=${JSON.stringify(value)}).`;
+      return deny('frontmatter-private', detail, key);
     }
+    if (key.trim().toLowerCase() !== labelProperty.toLowerCase()) continue;
+    const label = readExplicitSensitivityLabelFailClosed(
+      { [labelProperty]: value },
+      lattice,
+      labelProperty
+    );
+    const denied = denySensitivity(policy, 'Frontmatter', label, key);
+    if (denied) return denied;
   }
-
-  if (resolved.requireExplicitOptIn && !sawExplicitOptIn) {
-    return Object.freeze({
-      detail: 'CloudSafe policy requires explicit frontmatter opt-in.',
-      ok: false,
-      reason: 'explicit-opt-in-required',
-    });
-  }
-
-  return Object.freeze({
-    frontmatter: fields,
-    ok: true,
-  });
-};
+  const hasOptIn = fields.some(([key, value]) => isOptIn(rules, key, value));
+  return rules.requireExplicitOptIn && !hasOptIn
+    ? deny(
+        'explicit-opt-in-required',
+        'CloudSafe policy requires explicit frontmatter opt-in.'
+      )
+    : Object.freeze({ frontmatter, ok: true });
+}
 
 /** Evaluates a Markdown source string or raw bytes against `CloudSafePolicy` fail-closed. */
 export const inspectFrontmatterCloudSafe = (
   source: string | Uint8Array,
   policy?: CloudSafePolicy
-): CloudSafeEvaluation => {
-  const resolved = resolvePolicy(policy);
-  const parsed = parseStrictFrontmatter(source);
-
-  if (parsed.status === 'malformed') {
-    return Object.freeze({
-      detail: parsed.detail,
-      ok: false,
-      reason: 'frontmatter-malformed',
-    });
-  }
-
-  return evaluateFrontmatterFields(
-    parsed.status === 'valid' ? parsed.fields : null,
-    resolved
-  );
-};
+): CloudSafeEvaluation =>
+  evaluateFrontmatter(parseStrictFrontmatter(source), resolvePolicy(policy));
 
 /** Evaluates live `document.meta['markdown.frontmatter']` and document sensitivity fail-closed. */
 export const inspectDocumentMetaCloudSafe = (
@@ -369,72 +220,20 @@ export const inspectDocumentMetaCloudSafe = (
   policy?: CloudSafePolicy
 ): CloudSafeEvaluation => {
   const resolved = resolvePolicy(policy);
-  let frontmatterEval: CloudSafeEvaluation;
-  const stored = document.meta?.[MARKDOWN_FRONTMATTER_META_KEY];
-
-  if (stored === undefined) {
-    frontmatterEval = evaluateFrontmatterFields(null, resolved);
-  } else if (
-    typeof stored !== 'object' ||
-    stored === null ||
-    !('format' in stored) ||
-    !('value' in stored) ||
-    (stored.format !== 'yaml' && stored.format !== 'toml') ||
-    typeof stored.value !== 'string'
-  ) {
-    return Object.freeze({
-      detail: 'Malformed live document.meta["markdown.frontmatter"].',
-      ok: false,
-      reason: 'frontmatter-malformed',
-    });
-  } else {
-    const normalizedBody = stored.value.replaceAll(/\r\n?/g, '\n');
-    const parsedBlock = parseFrontmatterBlock(normalizedBody, stored.format);
-
-    if (!parsedBlock.ok) {
-      return Object.freeze({
-        detail: parsedBlock.detail,
-        ok: false,
-        reason: 'frontmatter-malformed',
-      });
-    }
-    frontmatterEval = evaluateFrontmatterFields(
-      deepFreeze(parsedBlock.fields),
-      resolved
-    );
-  }
-
-  if (!frontmatterEval.ok) return frontmatterEval;
-
-  if (resolved.maxSensitivity) {
-    const readSensitivity = readDocumentSensitivity as unknown as (
-      doc: EditorDocumentValue,
-      options: Readonly<{
-        labelProperty: string;
-        lattice: typeof resolved.sensitivityLattice;
-      }>
-    ) => ReturnType<typeof readDocumentSensitivity>;
-    const summary = readSensitivity(document, {
-      labelProperty: resolved.labelProperty,
-      lattice: resolved.sensitivityLattice,
-    });
-
-    if (
-      !resolved.sensitivityLattice.dominates(
-        resolved.maxSensitivity,
-        summary.maxLabel
-      )
-    ) {
-      return Object.freeze({
-        detail: `Document sensitivity "${summary.maxLabel.level}" exceeds CloudSafe maxSensitivity "${resolved.maxSensitivity.level}".`,
-        key: resolved.labelProperty,
-        ok: false,
-        reason: 'sensitivity-exceeded',
-      });
-    }
-  }
-
-  return frontmatterEval;
+  const evaluation = evaluateFrontmatter(
+    readStoredFrontmatter(document.meta),
+    resolved
+  );
+  if (!evaluation.ok || !resolved.maxSensitivity) return evaluation;
+  const { labelProperty, lattice } = resolved;
+  const readSensitivity = readDocumentSensitivity as unknown as (
+    doc: EditorDocumentValue,
+    options: Readonly<{ labelProperty: string; lattice: SensitivityLattice }>
+  ) => ReturnType<typeof readDocumentSensitivity>;
+  const { maxLabel } = readSensitivity(document, { labelProperty, lattice });
+  return (
+    denySensitivity(resolved, 'Document', maxLabel, labelProperty) ?? evaluation
+  );
 };
 
 /**

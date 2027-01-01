@@ -1,4 +1,4 @@
-import { compareStrings, fnv1aHex8 } from '../values';
+import { compareStrings, fnv1aHex8 } from '../../internal/engine-kit';
 import type {
   SupertagBaseFilterClause,
   SupertagBaseViewSpec,

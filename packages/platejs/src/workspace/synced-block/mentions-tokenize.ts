@@ -1,4 +1,5 @@
-import { isRecord } from '../values';
+import { isRecord } from '../../internal/engine-kit';
+import { compact } from './fields';
 import { SYNCED_COMPONENT_STATE_TYPE } from './graph';
 
 const MENTION_STOPWORDS = new Set([
@@ -75,26 +76,16 @@ const LINK_CONTAINER_TYPES = new Set(['a', 'link', 'mention', 'reference']);
 const isWordChar = (ch: string | undefined): boolean =>
   ch !== undefined && /[A-Za-z0-9_]/.test(ch);
 
-const stemMentionToken = (raw: string): string => {
-  let token = raw.toLowerCase();
-  if (token.endsWith("'s")) token = token.slice(0, -2);
-  if (token.length >= 6 && token.endsWith('ies')) {
-    token = `${token.slice(0, -3)}y`;
-  } else if (token.length >= 6 && token.endsWith('ing')) {
-    token = token.slice(0, -3);
-  } else if (token.length >= 5 && token.endsWith('ed')) {
-    token = token.slice(0, -2);
-  } else if (token.length >= 5 && token.endsWith('es')) {
-    token = token.slice(0, -2);
-  } else if (
-    token.length >= 4 &&
-    token.endsWith('s') &&
-    !token.endsWith('ss')
-  ) {
-    token = token.slice(0, -1);
-  }
-  return token;
-};
+/** Takes off the ending of a word that has three more letters, so that "stories" and "story" are the same. */
+const stemMentionToken = (word: string): string =>
+  word
+    .replace(/'s$/, '')
+    .replace(/(?<=.{3})(?:ies|ing|ed|es|(?<!s)s)$/, (ending) =>
+      ending === 'ies' ? 'y' : ''
+    );
+
+const isKeyword = (word: string): boolean =>
+  word.length >= 2 && !MENTION_STOPWORDS.has(word);
 
 export type TokenSpan = Readonly<{
   end: number;
@@ -103,25 +94,16 @@ export type TokenSpan = Readonly<{
   stem: string;
 }>;
 
-export const tokenizeWithSpans = (text: string): TokenSpan[] => {
-  const out: TokenSpan[] = [];
-  const re = /[A-Za-z0-9][A-Za-z0-9'-]*/g;
-  let match: RegExpExecArray | null;
-  while ((match = re.exec(text)) !== null) {
-    const raw = match[0];
-    const lower = raw.toLowerCase();
-    if (lower.length < 2 || MENTION_STOPWORDS.has(lower)) continue;
-    const stem = stemMentionToken(lower);
-    if (stem.length < 2 || MENTION_STOPWORDS.has(stem)) continue;
-    out.push({
-      end: match.index + raw.length,
-      raw,
-      start: match.index,
-      stem,
-    });
-  }
-  return out;
-};
+export const tokenizeWithSpans = (text: string): TokenSpan[] =>
+  [...text.matchAll(/[A-Za-z0-9][A-Za-z0-9'-]*/g)].flatMap((match) => {
+    const start = match.index;
+    const [raw] = match;
+    const word = raw.toLowerCase();
+    const stem = stemMentionToken(word);
+    return isKeyword(word) && isKeyword(stem)
+      ? [{ end: start + raw.length, raw, start, stem }]
+      : [];
+  });
 
 export type PlainSegment = Readonly<{
   end: number;
@@ -137,219 +119,164 @@ export type ExtractedMentionBlock = Readonly<{
   rootKey?: string;
 }>;
 
-export const collectMentionBlocksFromNodes = (
+const typeOf = (node: Record<string, unknown>): string =>
+  typeof node.type === 'string' ? node.type : '';
+
+const hasUrl = ({ url }: Record<string, unknown>): boolean =>
+  typeof url === 'string' && url.length > 0;
+
+/** The text of a block, and the parts of it that no link has yet. */
+function readInlineText(nodes: readonly unknown[]) {
+  const plainSegments: PlainSegment[] = [];
+  let fullText = '';
+  const visit = (children: readonly unknown[], isLinked: boolean): void => {
+    for (const child of children) {
+      if (!isRecord(child)) continue;
+      const { text } = child;
+      if (typeof text === 'string') {
+        const start = fullText.length;
+        fullText += text;
+        if (isLinked || hasUrl(child) || !text) continue;
+        const last = plainSegments.at(-1);
+        const isNext = last?.end === start;
+        if (isNext) plainSegments.pop();
+        plainSegments.push({
+          end: fullText.length,
+          start: isNext ? last.start : start,
+          text: isNext ? last.text + text : text,
+        });
+      } else if (Array.isArray(child.children)) {
+        const isLink = LINK_CONTAINER_TYPES.has(typeOf(child)) || hasUrl(child);
+        visit(child.children, isLinked || isLink);
+      }
+    }
+  };
+  visit(nodes, false);
+  return { fullText, plainSegments };
+}
+
+/** The blocks that have text of their own, at any depth. */
+export const readMentionBlocks = (
   nodes: readonly unknown[],
   skipTypes: ReadonlySet<string>,
-  rootKey: string | undefined,
-  parentPath: readonly number[],
-  out: ExtractedMentionBlock[]
-): void => {
-  for (let i = 0; i < nodes.length; i += 1) {
-    const node = nodes[i];
-    if (!isRecord(node)) continue;
-    const type = typeof node.type === 'string' ? node.type : '';
-    if (skipTypes.has(type)) continue;
-    if (!Array.isArray(node.children)) continue;
-
-    const currentPath = [...parentPath, i];
-    const hasBlockChildren = node.children.some(
+  rootKey?: string,
+  parentPath: readonly number[] = []
+): ExtractedMentionBlock[] =>
+  nodes.flatMap((node, index) => {
+    if (!isRecord(node) || !Array.isArray(node.children)) return [];
+    if (skipTypes.has(typeOf(node))) return [];
+    const blockPath = [...parentPath, index];
+    const hasBlocks = node.children.some(
       (child) =>
         isRecord(child) &&
         typeof child.type === 'string' &&
         !LINK_CONTAINER_TYPES.has(child.type) &&
         Array.isArray(child.children)
     );
-
-    if (hasBlockChildren) {
-      collectMentionBlocksFromNodes(
-        node.children,
-        skipTypes,
-        rootKey,
-        currentPath,
-        out
-      );
-      continue;
+    if (hasBlocks) {
+      return readMentionBlocks(node.children, skipTypes, rootKey, blockPath);
     }
-
-    const segments: PlainSegment[] = [];
-    let fullText = '';
-
-    const walkInlines = (inlines: readonly unknown[], insideLink: boolean) => {
-      for (const child of inlines) {
-        if (!isRecord(child)) continue;
-        if (typeof child.text === 'string') {
-          const start = fullText.length;
-          fullText += child.text;
-          const end = fullText.length;
-          const isLinkedLeaf =
-            insideLink ||
-            (typeof child.url === 'string' && child.url.length > 0);
-          if (!isLinkedLeaf && child.text.length > 0) {
-            const prev = segments.at(-1);
-            if (prev && prev.end === start) {
-              segments[segments.length - 1] = {
-                end,
-                start: prev.start,
-                text: prev.text + child.text,
-              };
-            } else {
-              segments.push({ end, start, text: child.text });
-            }
-          }
-          continue;
-        }
-        const childType = typeof child.type === 'string' ? child.type : '';
-        if (Array.isArray(child.children)) {
-          walkInlines(
-            child.children,
-            insideLink ||
-              LINK_CONTAINER_TYPES.has(childType) ||
-              (typeof child.url === 'string' && child.url.length > 0)
-          );
-        }
-      }
-    };
-
-    walkInlines(node.children, false);
-    if (segments.length > 0 && fullText.trim().length > 0) {
-      out.push({
-        ...(typeof node.id === 'string' && node.id.length > 0
-          ? { blockId: node.id }
-          : {}),
-        blockPath: currentPath,
-        fullText,
-        plainSegments: segments,
-        ...(rootKey !== undefined ? { rootKey } : {}),
-      });
-    }
-  }
-};
+    const { fullText, plainSegments } = readInlineText(node.children);
+    if (plainSegments.length === 0 || !fullText.trim()) return [];
+    const blockId =
+      typeof node.id === 'string' && node.id ? node.id : undefined;
+    return [compact({ blockId, blockPath, fullText, plainSegments, rootKey })];
+  });
 
 export const extractSnippet = (
   text: string,
   start: number,
   end: number
 ): string => {
-  const pad = 42;
-  const from = Math.max(0, start - pad);
-  const to = Math.min(text.length, end + pad);
-  const prefix = from > 0 ? '...' : '';
-  const suffix = to < text.length ? '...' : '';
-  return `${prefix}${text.slice(from, to).trim()}${suffix}`;
+  const from = Math.max(0, start - 42);
+  const to = end + 42;
+  const snippet = text.slice(from, to).trim();
+  return `${from > 0 ? '...' : ''}${snippet}${to < text.length ? '...' : ''}`;
 };
+
+export type TextMatch = Readonly<{
+  end: number;
+  matchedText: string;
+  start: number;
+}>;
 
 export const findPhraseOccurrences = (
   segment: PlainSegment,
   phrase: string
-): Array<{ end: number; matchedText: string; start: number }> => {
-  const needle = phrase.trim();
-  if (needle.length < 3) return [];
-  const lowerHay = segment.text.toLowerCase();
-  const lowerNeedle = needle.toLowerCase();
-  const hits: Array<{ end: number; matchedText: string; start: number }> = [];
-  let cursor = 0;
-
-  while (cursor <= lowerHay.length - lowerNeedle.length) {
-    const idx = lowerHay.indexOf(lowerNeedle, cursor);
-    if (idx === -1) break;
-    const before = idx > 0 ? segment.text[idx - 1] : undefined;
-    const after =
-      idx + lowerNeedle.length < segment.text.length
-        ? segment.text[idx + lowerNeedle.length]
-        : undefined;
-    if (!isWordChar(before) && !isWordChar(after)) {
-      hits.push({
-        end: segment.start + idx + lowerNeedle.length,
-        matchedText: segment.text.slice(idx, idx + lowerNeedle.length),
-        start: segment.start + idx,
-      });
-    }
-    cursor = idx + lowerNeedle.length;
+): TextMatch[] => {
+  const needle = phrase.trim().toLowerCase();
+  if (phrase.trim().length < 3) return [];
+  const { text } = segment;
+  const lowerText = text.toLowerCase();
+  const hits: TextMatch[] = [];
+  for (
+    let from = lowerText.indexOf(needle);
+    from !== -1;
+    from = lowerText.indexOf(needle, from + needle.length)
+  ) {
+    const to = from + needle.length;
+    if (isWordChar(text[from - 1]) || isWordChar(text[to])) continue;
+    hits.push({
+      end: segment.start + to,
+      matchedText: text.slice(from, to),
+      start: segment.start + from,
+    });
   }
   return hits;
 };
 
-export type SemanticWindowMatch = Readonly<{
-  end: number;
-  matchedTerms: readonly string[];
-  matchedText: string;
-  score: number;
-  start: number;
-}>;
+/** How many words in a row can be about a target. */
+const WINDOW_SIZE = 8;
 
+export type SemanticMatch = TextMatch &
+  Readonly<{ matchedTerms: readonly string[]; score: number }>;
+
+/** Finds the words close together that have the most in common with a target. */
 export const findBestSemanticWindow = (
-  segment: PlainSegment,
+  { start: offset, text }: PlainSegment,
+  tokens: readonly TokenSpan[],
   stems: ReadonlySet<string>,
   keywordStems: ReadonlySet<string>,
-  stemIdf: (stem: string) => number,
-  minSemanticScore: number
-): SemanticWindowMatch | undefined => {
-  const tokens = tokenizeWithSpans(segment.text);
-  if (tokens.length === 0) return undefined;
-
-  let bestWindow:
-    | {
-        end: number;
-        matchedTerms: string[];
-        score: number;
-        start: number;
-      }
-    | undefined;
-
-  for (let i = 0; i < tokens.length; i += 1) {
-    const first = tokens[i];
-    if (!first || !stems.has(first.stem)) continue;
-
-    const windowEndIdx = Math.min(tokens.length - 1, i + 7);
-    const matchedStems = new Set<string>([first.stem]);
-    const matchedRaw: string[] = [first.raw.toLowerCase()];
-    let lastMatchedIdx = i;
-    let weightedSum = stemIdf(first.stem);
-    let keywordHits = keywordStems.has(first.stem) ? 1 : 0;
-
-    for (let j = i + 1; j <= windowEndIdx; j += 1) {
-      const tok = tokens[j];
-      if (!tok || !stems.has(tok.stem)) continue;
-      if (!matchedStems.has(tok.stem)) {
-        matchedStems.add(tok.stem);
-        matchedRaw.push(tok.raw.toLowerCase());
-        weightedSum += stemIdf(tok.stem);
-        if (keywordStems.has(tok.stem)) keywordHits += 1;
-      }
-      lastMatchedIdx = j;
+  stemWeights: ReadonlyMap<string, number>,
+  minScore: number
+): SemanticMatch | null => {
+  let best: SemanticMatch | null = null;
+  for (const [index, first] of tokens.entries()) {
+    if (!stems.has(first.stem)) continue;
+    const terms = new Map<string, string>();
+    const windowEnd = Math.min(tokens.length, index + WINDOW_SIZE);
+    let last = index;
+    let weight = 0;
+    for (let at = index; at < windowEnd; at += 1) {
+      const { raw, stem } = tokens[at];
+      if (!stems.has(stem)) continue;
+      last = at;
+      if (terms.has(stem)) continue;
+      terms.set(stem, raw);
+      weight += stemWeights.get(stem) ?? 1;
     }
+    const isLongKeyword = keywordStems.has(first.stem) && first.raw.length >= 6;
+    if (terms.size < 2 && !isLongKeyword) continue;
 
-    if (matchedStems.size < 2 && keywordHits === 0) continue;
-    if (matchedStems.size < 2 && first.raw.length < 6) continue;
-
-    const spanTokens = lastMatchedIdx - i + 1;
-    const density = matchedStems.size / Math.max(1, spanTokens);
-    const coverage = matchedStems.size / Math.min(4, stems.size);
-    const idfBoost = Math.min(1, weightedSum / 3.2);
+    const coverage = Math.min(1, terms.size / Math.min(4, stems.size));
+    const density = terms.size / (last - index + 1);
     const rawScore =
-      0.42 + 0.24 * Math.min(1, coverage) + 0.14 * density + 0.06 * idfBoost;
+      0.42 +
+      0.24 * coverage +
+      0.14 * density +
+      0.06 * Math.min(1, weight / 3.2);
     const score = Math.round(Math.min(0.86, rawScore) * 100) / 100;
-
-    if (
-      score >= minSemanticScore &&
-      (!bestWindow || score > bestWindow.score)
-    ) {
-      const lastTok = tokens[lastMatchedIdx] ?? first;
-      bestWindow = {
-        end: segment.start + lastTok.end,
-        matchedTerms: matchedRaw.slice(0, 3),
-        score,
-        start: segment.start + first.start,
-      };
-    }
+    if (score < minScore || (best && score <= best.score)) continue;
+    const { end } = tokens[last];
+    best = {
+      end: offset + end,
+      matchedTerms: [...terms.values()]
+        .slice(0, 3)
+        .map((term) => term.toLowerCase()),
+      matchedText: text.slice(first.start, end),
+      score,
+      start: offset + first.start,
+    };
   }
-
-  if (!bestWindow) return undefined;
-
-  const matchedText = segment.text
-    .slice(bestWindow.start - segment.start, bestWindow.end - segment.start)
-    .trim();
-  if (matchedText.length < 3) return undefined;
-
-  return { ...bestWindow, matchedText };
+  return best && best.matchedText.length >= 3 ? best : null;
 };

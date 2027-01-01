@@ -1437,6 +1437,7 @@
         "source-hash:partition:doc-source",
         "source-hash:partition:labs-lens",
         "source-hash:partition:workspace-blobs",
+        "source-hash:partition:workspace-frontmatter-fields",
         "source-hash:partition:workspace-synced-block",
         "source-hash:tsconfig"
       ],
@@ -1451,8 +1452,8 @@
         "!src/workspace/server/**",
         "!src/workspace/supertags/**",
         "!src/workspace/blobs/**",
+        "!src/workspace/frontmatter-fields.internal.*",
         "!src/workspace/synced-block/**",
-        "!src/workspace/values/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -1463,10 +1464,7 @@
     },
     "source-hash:partition:labs-workspace-branch-inbox": {
       "cache": true,
-      "dependsOn": [
-        "source-hash:partition:workspace-values",
-        "source-hash:tsconfig"
-      ],
+      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
       "inputs": [
         "src/workspace/branch-inbox/**",
         "!src/**/*.spec.*",
@@ -1479,11 +1477,7 @@
     },
     "source-hash:partition:labs-workspace-document-tabs": {
       "cache": true,
-      "dependsOn": [
-        "source-hash:partition:edge-zip",
-        "source-hash:partition:workspace-values",
-        "source-hash:tsconfig"
-      ],
+      "dependsOn": ["source-hash:partition:edge-zip", "source-hash:tsconfig"],
       "inputs": [
         "src/workspace/document-tabs/**",
         "!src/**/*.spec.*",
@@ -1497,7 +1491,8 @@
     "source-hash:partition:labs-workspace-gitsync": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:workspace-values",
+        "source-hash:partition:edge-crypto",
+        "source-hash:partition:workspace-frontmatter-fields",
         "source-hash:tsconfig"
       ],
       "inputs": [
@@ -1513,9 +1508,10 @@
     "source-hash:partition:labs-workspace-migrator": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:edge-crypto",
         "source-hash:partition:edge-csv",
         "source-hash:partition:edge-zip",
-        "source-hash:partition:workspace-values",
+        "source-hash:partition:workspace-frontmatter-fields",
         "source-hash:tsconfig"
       ],
       "inputs": [
@@ -1581,7 +1577,6 @@
       "dependsOn": [
         "source-hash:partition:database-engine",
         "source-hash:partition:frontmatter-cst",
-        "source-hash:partition:workspace-values",
         "source-hash:tsconfig"
       ],
       "inputs": [
@@ -2123,8 +2118,8 @@
         "!src/features/toc/**",
         "!src/features/upload/**",
         "!src/workspace/blobs/**",
+        "!src/workspace/frontmatter-fields.internal.*",
         "!src/workspace/synced-block/**",
-        "!src/workspace/values/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -2398,14 +2393,14 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
-    "source-hash:partition:workspace-synced-block": {
+    "source-hash:partition:workspace-frontmatter-fields": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:workspace-values",
+        "source-hash:partition:frontmatter-cst",
         "source-hash:tsconfig"
       ],
       "inputs": [
-        "src/workspace/synced-block/**",
+        "src/workspace/frontmatter-fields.internal.*",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -2414,15 +2409,11 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
-    "source-hash:partition:workspace-values": {
+    "source-hash:partition:workspace-synced-block": {
       "cache": true,
-      "dependsOn": [
-        "source-hash:partition:edge-crypto",
-        "source-hash:partition:engine-kit",
-        "source-hash:tsconfig"
-      ],
+      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
       "inputs": [
-        "src/workspace/values/**",
+        "src/workspace/synced-block/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -2999,6 +2990,8 @@
         "test:partition:labs-workspace-document-tabs",
         "test:partition:labs-workspace-gitsync",
         "test:partition:labs-workspace-migrator",
+        "test:partition:labs-workspace-query",
+        "test:partition:labs-workspace-server",
         "test:partition:labs-workspace-supertags",
         "test:partition:lock",
         "test:partition:markdown",
@@ -4611,8 +4604,8 @@
         "!src/workspace/server/**",
         "!src/workspace/supertags/**",
         "!src/workspace/blobs/**",
+        "!src/workspace/frontmatter-fields.internal.*",
         "!src/workspace/synced-block/**",
-        "!src/workspace/values/**",
         "test/workspace/**",
         "test/workspace.*",
         "test/workspace-*",
@@ -4643,12 +4636,12 @@
         "!test/workspace/blobs/**",
         "!test/workspace/blobs.*",
         "!test/workspace/blobs-*",
+        "!test/workspace/frontmatter-fields.internal/**",
+        "!test/workspace/frontmatter-fields.internal.*",
+        "!test/workspace/frontmatter-fields.internal-*",
         "!test/workspace/synced-block/**",
         "!test/workspace/synced-block.*",
-        "!test/workspace/synced-block-*",
-        "!test/workspace/values/**",
-        "!test/workspace/values.*",
-        "!test/workspace/values-*"
+        "!test/workspace/synced-block-*"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -4758,6 +4751,60 @@
         "test/workspace/migrator/**",
         "test/workspace/migrator.*",
         "test/workspace/migrator-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:labs-workspace-query": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:labs-workspace-query",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/workspace/query/**",
+        "test/workspace/query/**",
+        "test/workspace/query.*",
+        "test/workspace/query-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:labs-workspace-server": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:labs-workspace-server",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/workspace/server/**",
+        "test/workspace/server/**",
+        "test/workspace/server.*",
+        "test/workspace/server-*"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -5287,8 +5334,8 @@
         "!src/features/toc/**",
         "!src/features/upload/**",
         "!src/workspace/blobs/**",
+        "!src/workspace/frontmatter-fields.internal.*",
         "!src/workspace/synced-block/**",
-        "!src/workspace/values/**",
         "test/**",
         "!test/agent/**",
         "!test/agent.*",
@@ -5695,12 +5742,12 @@
         "!test/workspace/blobs/**",
         "!test/workspace/blobs.*",
         "!test/workspace/blobs-*",
+        "!test/workspace/frontmatter-fields.internal/**",
+        "!test/workspace/frontmatter-fields.internal.*",
+        "!test/workspace/frontmatter-fields.internal-*",
         "!test/workspace/synced-block/**",
         "!test/workspace/synced-block.*",
-        "!test/workspace/synced-block-*",
-        "!test/workspace/values/**",
-        "!test/workspace/values.*",
-        "!test/workspace/values-*"
+        "!test/workspace/synced-block-*"
       ],
       "env": [
         "BENCH_MEASURE",

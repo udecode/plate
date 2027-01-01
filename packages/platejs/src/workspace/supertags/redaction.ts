@@ -1,4 +1,4 @@
-import { compareStrings, isRecord } from '../values';
+import { compareStrings, isRecord } from '../../internal/engine-kit';
 import type { SupertagDocumentRecord } from './document';
 import {
   BRACKET_PROPERTY,

@@ -1,13 +1,8 @@
-import {
-  parseStrictFrontmatterLocal,
-  splitFrontmatterAndBody,
-} from './cloud-safe';
-import {
-  getEntryBytes,
-  getEntryText,
-  inferMimeTypeFromPath,
-  stripNotionUuid,
-} from './sources';
+import { readFrontmatterFields } from '../frontmatter-fields.internal';
+import { splitFrontmatterAndBody } from './cloud-safe';
+import { baseNameOf, stemOf } from './paths';
+import { normalizeText } from './policy';
+import { getEntryText, stripNotionUuid, toSourceAsset } from './sources';
 import { parseCsvTable } from './tables';
 import type {
   LossFidelityEntry,
@@ -19,6 +14,63 @@ import type {
   StrictFrontmatterScalar,
 } from './types';
 
+type Fields = Record<string, StrictFrontmatterScalar>;
+
+const isMarkdown = (path: string) => /\.(?:md|markdown)$/i.test(path);
+const isCsv = (path: string) => /\.csv$/i.test(path);
+/** `Due Date` becomes `due_date`. */
+const toFieldName = (name: string) =>
+  name.trim().toLowerCase().replaceAll(/\s+/g, '_');
+function readTable(
+  entry: MigrationInputEntry,
+  name: string
+): NormalizedSourceTable[] {
+  const { headers, rows } = parseCsvTable(getEntryText(entry));
+  return headers.length > 0 ? [{ name, rows, sourcePath: entry.path }] : [];
+}
+
+/** A Notion page starts with its title, and a page of a database has its properties behind that. */
+function readNotionPage(
+  entry: MigrationInputEntry,
+  ledger: LossFidelityEntry[]
+): NormalizedSourceDocument {
+  const rawMarkdown = getEntryText(entry);
+  const { notionId, title } = stripNotionUuid(baseNameOf(entry.path));
+  const lines = normalizeText(rawMarkdown).split('\n');
+  const frontmatter: Fields = notionId ? { source_id: notionId } : {};
+  const heading = /^# (.*)$/.exec(lines[0])?.[1];
+  let start = 0;
+  if (heading !== undefined) {
+    start = 1;
+    while (lines[start]?.trim() === '') start += 1;
+    for (; start < lines.length; start += 1) {
+      const property = /^([a-z][\w -]{0,40}):\s+(.+)$/i.exec(lines[start]);
+      if (!property) break;
+      frontmatter[toFieldName(property[1])] = property[2].trim();
+    }
+  }
+  const body = lines.slice(start).join('\n').trim();
+  if (/\[Synced Block\]|<aside>/i.test(body)) {
+    ledger.push({
+      category: 'macro',
+      code: 'notion-callout-or-synced-block',
+      detail: 'Converted Notion <aside> callout or flagged synced block.',
+      severity: 'warning',
+      sourcePath: entry.path,
+    });
+  }
+  return {
+    body: body.replaceAll(/<aside>([^]*?)<\/aside>/gi, (_all, inner: string) =>
+      inner.trim().replaceAll(/^/gm, '> ')
+    ),
+    frontmatter,
+    rawMarkdown,
+    sourceId: notionId,
+    sourcePath: entry.path,
+    title: heading?.trim() || title,
+  };
+}
+
 export function extractNotionEntries(
   entries: readonly MigrationInputEntry[],
   ledger: LossFidelityEntry[]
@@ -26,106 +78,51 @@ export function extractNotionEntries(
   const documents: NormalizedSourceDocument[] = [];
   const tables: NormalizedSourceTable[] = [];
   const assets: NormalizedSourceAsset[] = [];
-
-  // Deduplicate Notion <DB> <uuid>_all.csv when <DB> <uuid>.csv exists
-  const csvBaseIds = new Set<string>();
-  for (const e of entries) {
-    if (e.path.toLowerCase().endsWith('.csv')) {
-      const base = e.path.split('/').pop() ?? e.path;
-      const info = stripNotionUuid(base);
-      if (info.notionId && !info.isAllCsv) {
-        csvBaseIds.add(info.notionId);
-      }
-    }
+  const csvIds = new Set<string | undefined>();
+  for (const { path } of entries) {
+    const { isAllCsv, notionId } = stripNotionUuid(baseNameOf(path));
+    if (isCsv(path) && !isAllCsv) csvIds.add(notionId);
   }
-
   for (const entry of entries) {
-    const lower = entry.path.toLowerCase();
-    const baseName = entry.path.split('/').pop() ?? entry.path;
-
-    if (lower.endsWith('.md') || lower.endsWith('.markdown')) {
-      const text = getEntryText(entry);
-      const info = stripNotionUuid(baseName);
-      const lines = text.replaceAll(/\r\n?/g, '\n').split('\n');
-      let { title } = info;
-      const frontmatter: Record<string, StrictFrontmatterScalar> = {};
-      if (info.notionId) frontmatter.source_id = info.notionId;
-
-      let idx = 0;
-      if (lines[0]?.startsWith('# ')) {
-        title = lines[0].slice(2).trim() || title;
-        idx = 1;
-        while (idx < lines.length && lines[idx].trim() === '') idx += 1;
-        // Extract Notion top-of-page "Property: Value" metadata lines before blank line
-        while (idx < lines.length && lines[idx].trim() !== '') {
-          const propMatch = /^([A-Za-z][A-Za-z0-9 _-]{0,40}):\s+(.+)$/.exec(
-            lines[idx]
-          );
-          if (!propMatch) break;
-          const k = propMatch[1].trim().toLowerCase().replaceAll(/\s+/g, '_');
-          frontmatter[k] = propMatch[2].trim();
-          idx += 1;
-        }
-      }
-      const body = lines.slice(idx).join('\n').trim();
-      if (/\[Synced Block\]|<aside>/i.test(body)) {
-        ledger.push({
-          category: 'macro',
-          code: 'notion-callout-or-synced-block',
-          detail: 'Converted Notion <aside> callout or flagged synced block.',
-          severity: 'warning',
-          sourcePath: entry.path,
-        });
-      }
-      const cleanBody = body.replaceAll(
-        /<aside>\s*([\s\S]*?)\s*<\/aside>/gi,
-        (_m, inner: string) =>
-          inner
-            .trim()
-            .split('\n')
-            .map((l) => `> ${l}`)
-            .join('\n')
-      );
-
-      documents.push({
-        body: cleanBody,
-        frontmatter,
-        rawMarkdown: text,
-        sourceId: info.notionId,
-        sourcePath: entry.path,
-        title,
-      });
-    } else if (lower.endsWith('.csv')) {
-      const info = stripNotionUuid(baseName);
-      if (info.isAllCsv && info.notionId && csvBaseIds.has(info.notionId)) {
-        ledger.push({
-          category: 'format',
-          code: 'notion-duplicate-all-csv-skipped',
-          detail:
-            'Skipped duplicate Notion _all.csv export in favor of canonical database CSV.',
-          severity: 'info',
-          sourcePath: entry.path,
-        });
-        continue;
-      }
-      const parsed = parseCsvTable(getEntryText(entry));
-      if (parsed.headers.length > 0) {
-        tables.push({
-          name: info.title,
-          rows: parsed.rows,
-          sourcePath: entry.path,
-        });
-      }
-    } else {
-      assets.push({
-        bytes: getEntryBytes(entry),
-        mimeType: inferMimeTypeFromPath(entry.path),
+    const { isAllCsv, notionId, title } = stripNotionUuid(
+      baseNameOf(entry.path)
+    );
+    if (isMarkdown(entry.path)) documents.push(readNotionPage(entry, ledger));
+    else if (!isCsv(entry.path)) assets.push(toSourceAsset(entry));
+    else if (isAllCsv && notionId && csvIds.has(notionId)) {
+      ledger.push({
+        category: 'format',
+        code: 'notion-duplicate-all-csv-skipped',
+        detail:
+          'Skipped duplicate Notion _all.csv export in favor of canonical database CSV.',
+        severity: 'info',
         sourcePath: entry.path,
       });
-    }
+    } else tables.push(...readTable(entry, title));
   }
-
   return { assets, documents, source: 'notion', tables };
+}
+
+function readObsidianNote(
+  entry: MigrationInputEntry
+): NormalizedSourceDocument {
+  const rawMarkdown = getEntryText(entry);
+  const read = readFrontmatterFields(rawMarkdown);
+  const frontmatter = read.status === 'valid' ? read.fields : {};
+  const { alias, aliases, title } = frontmatter;
+  const names = Array.isArray(aliases) ? aliases : [alias];
+  return {
+    aliases: names.flatMap((name) =>
+      typeof name === 'string' && name.trim() ? [name.trim()] : []
+    ),
+    body: splitFrontmatterAndBody(rawMarkdown).body,
+    frontmatter,
+    rawMarkdown,
+    sourcePath: entry.path,
+    title:
+      (typeof title === 'string' && title.trim()) ||
+      baseNameOf(entry.path).replace(/\.(?:md|markdown)$/i, ''),
+  };
 }
 
 export function extractObsidianEntries(
@@ -135,238 +132,148 @@ export function extractObsidianEntries(
   const documents: NormalizedSourceDocument[] = [];
   const tables: NormalizedSourceTable[] = [];
   const assets: NormalizedSourceAsset[] = [];
-
   for (const entry of entries) {
-    const normalized = entry.path.replaceAll('\\', '/');
-    const lower = normalized.toLowerCase();
-    if (
-      lower.startsWith('.obsidian/') ||
-      lower.includes('/.obsidian/') ||
-      lower.startsWith('.trash/') ||
-      lower.includes('/.trash/')
-    ) {
+    const { path } = entry;
+    if (/(?:^|[\\/])\.(?:obsidian|trash)[\\/]/i.test(path)) {
       ledger.push({
         category: 'path',
         code: 'obsidian-control-dir-skipped',
         detail: 'Skipped Obsidian internal metadata file.',
         severity: 'info',
-        sourcePath: entry.path,
+        sourcePath: path,
       });
+    } else if (isMarkdown(path)) documents.push(readObsidianNote(entry));
+    else if (isCsv(path)) tables.push(...readTable(entry, stemOf(path)));
+    else assets.push(toSourceAsset(entry));
+  }
+  return { assets, documents, source: 'obsidian', tables };
+}
+
+/** Properties that only Logseq itself reads. */
+const LOGSEQ_INTERNAL = /^(?:id|collapsed|heading|logseq\.[\w-]+)::/i;
+const LOGSEQ_PROPERTY = /^([a-z][\w -]{0,40})::\s*(.+)$/i;
+
+/** The text of each block that has an id, for `((id))` in another block. */
+function indexLogseqBlocks(text: string, blocks: Map<string, string>) {
+  const lines = text.split('\n');
+  for (const [index, line] of lines.entries()) {
+    const id = /^[ \t]*id::\s+([0-9a-f-]{8,64})\s*$/i.exec(line)?.[1];
+    const block = lines[index - 1]?.replace(/^[ \t]*-\s+/, '').trim();
+    if (id && block) blocks.set(id.toLowerCase(), block);
+  }
+}
+
+/** Splits a page into the properties at its top and its blocks, with Org blocks and tasks as Markdown. */
+function convertLogseqPage(text: string, blocks: ReadonlyMap<string, string>) {
+  const fields: Fields = {};
+  const body: string[] = [];
+  let isTop = true;
+  let orgBlock = '';
+  let unresolved = 0;
+  for (const line of text.split('\n')) {
+    const trimmed = line.trim();
+    if (LOGSEQ_INTERNAL.test(trimmed)) continue;
+    if (isTop && !/^[-\t]/.test(line)) {
+      const [, name = '', raw = ''] = LOGSEQ_PROPERTY.exec(trimmed) ?? [];
+      const key = toFieldName(name);
+      const value = raw.trim();
+      if (key) {
+        fields[key] =
+          key === 'tags'
+            ? value
+                .split(/[,\s]+/)
+                .map((tag) => tag.replaceAll(/^\[\[|\]\]$|^#/g, '').trim())
+                .filter(Boolean)
+            : value;
+      }
+      if (key || !trimmed) continue;
+      isTop = false;
+    }
+    const [, edge = '', kind = '', language = ''] =
+      /^#\+(BEGIN|END)_(SRC|QUOTE|TIP)(?:\s+(\S+))?/i.exec(trimmed) ?? [];
+    const block = kind.toLowerCase();
+    const isEnd = edge.toLowerCase() === 'end';
+    if (block && !isEnd && !orgBlock) {
+      orgBlock = block;
+      if (block === 'src') body.push(`\`\`\`${language}`);
+      if (block === 'tip') body.push('> [!tip]');
       continue;
     }
-
-    if (lower.endsWith('.md') || lower.endsWith('.markdown')) {
-      const raw = getEntryText(entry);
-      const parsedFm = parseStrictFrontmatterLocal(raw);
-      const split = splitFrontmatterAndBody(raw);
-      const base = normalized.split('/').pop() ?? normalized;
-      const stem = base.replace(/\.(md|markdown)$/i, '');
-      const fmFields =
-        parsedFm.status === 'valid'
-          ? { ...parsedFm.fields }
-          : ({} as Record<string, StrictFrontmatterScalar>);
-      const title =
-        typeof fmFields.title === 'string' && fmFields.title.trim().length > 0
-          ? fmFields.title.trim()
-          : stem;
-      const aliases: string[] = [];
-      if (Array.isArray(fmFields.aliases)) {
-        for (const a of fmFields.aliases) {
-          if (typeof a === 'string' && a.trim()) aliases.push(a.trim());
-        }
-      } else if (typeof fmFields.alias === 'string' && fmFields.alias.trim()) {
-        aliases.push(fmFields.alias.trim());
-      }
-      documents.push({
-        aliases,
-        body: split.body,
-        frontmatter: fmFields,
-        rawMarkdown: raw,
-        sourcePath: entry.path,
-        title,
-      });
-    } else if (lower.endsWith('.csv')) {
-      const base = normalized.split('/').pop() ?? normalized;
-      const parsed = parseCsvTable(getEntryText(entry));
-      if (parsed.headers.length > 0) {
-        tables.push({
-          name: base.replace(/\.csv$/i, ''),
-          rows: parsed.rows,
-          sourcePath: entry.path,
-        });
-      }
-    } else {
-      assets.push({
-        bytes: getEntryBytes(entry),
-        mimeType: inferMimeTypeFromPath(entry.path),
-        sourcePath: entry.path,
-      });
+    if (isEnd && block === orgBlock) {
+      if (block === 'src') body.push('```');
+      orgBlock = '';
+      continue;
     }
+    const converted = line
+      .replace(
+        /^([ \t]*-\s+)(?:TODO|LATER|NOW|DOING|WAITING|IN-PROGRESS)\s+/,
+        '$1[ ] '
+      )
+      .replace(/^([ \t]*-\s+)(?:DONE|CANCELED)\s+/, '$1[x] ')
+      .replaceAll(/\(\(([0-9a-f-]{8,64})\)\)/gi, (_all, id: string) => {
+        const found = blocks.get(id.toLowerCase());
+        if (found) return found;
+        unresolved += 1;
+        return `[unresolved-block:${id.slice(0, 8)}]`;
+      });
+    const isQuote = orgBlock === 'quote' || orgBlock === 'tip';
+    body.push(
+      isQuote ? `> ${converted.replace(/^[ \t]*-\s+/, '')}` : converted
+    );
   }
-
-  return { assets, documents, source: 'obsidian', tables };
+  return { body: body.join('\n').trim(), fields, unresolved };
 }
 
 export function extractLogseqEntries(
   entries: readonly MigrationInputEntry[],
   ledger: LossFidelityEntry[]
 ): NormalizedWorkspaceInput {
-  const documents: NormalizedSourceDocument[] = [];
   const assets: NormalizedSourceAsset[] = [];
-  const blockIndex = new Map<string, string>();
-  const rawDocs: Array<{ entry: MigrationInputEntry; text: string }> = [];
-
+  const blocks = new Map<string, string>();
+  const pages: Array<{ path: string; rawMarkdown: string; text: string }> = [];
   for (const entry of entries) {
-    const normalized = entry.path.replaceAll('\\', '/');
-    const lower = normalized.toLowerCase();
-    if (lower.startsWith('logseq/') || lower.includes('/logseq/')) {
+    const { path } = entry;
+    if (/(?:^|[\\/])logseq[\\/]/i.test(path)) {
       ledger.push({
         category: 'path',
         code: 'logseq-config-skipped',
         detail: 'Skipped Logseq graph configuration file.',
         severity: 'info',
-        sourcePath: entry.path,
+        sourcePath: path,
       });
-      continue;
-    }
-    if (lower.endsWith('.md')) {
-      const text = getEntryText(entry);
-      rawDocs.push({ entry, text });
-      // Index block UUIDs (id:: <uuid>) for ((uuid)) block reference resolution
-      const lines = text.replaceAll(/\r\n?/g, '\n').split('\n');
-      for (let i = 0; i < lines.length; i += 1) {
-        const idMatch = /^[ \t]*id::\s+([0-9a-f-]{8,64})\s*$/i.exec(lines[i]);
-        if (idMatch && i > 0) {
-          const prevText = lines[i - 1].replace(/^[ \t]*-\s+/, '').trim();
-          if (prevText.length > 0) {
-            blockIndex.set(idMatch[1].toLowerCase(), prevText);
-          }
-        }
-      }
-    } else {
-      assets.push({
-        bytes: getEntryBytes(entry),
-        mimeType: inferMimeTypeFromPath(entry.path),
-        sourcePath: entry.path,
-      });
-    }
+    } else if (/\.md$/i.test(path)) {
+      const rawMarkdown = getEntryText(entry);
+      const text = normalizeText(rawMarkdown);
+      pages.push({ path, rawMarkdown, text });
+      indexLogseqBlocks(text, blocks);
+    } else assets.push(toSourceAsset(entry));
   }
 
-  for (const { entry, text } of rawDocs) {
-    const normalized = entry.path.replaceAll('\\', '/');
-    const base = normalized.split('/').pop() ?? normalized;
-    const rawStem = base.replace(/\.md$/i, '');
-    const isJournal = normalized.toLowerCase().startsWith('journals/');
-    const title = isJournal
-      ? rawStem.replaceAll('_', '-')
-      : rawStem.replaceAll('___', '/');
-    const aliases: string[] = [];
-    if (rawStem.includes('___')) aliases.push(rawStem);
-    if (isJournal) aliases.push(rawStem);
-
-    const lines = text.replaceAll(/\r\n?/g, '\n').split('\n');
-    const frontmatter: Record<string, StrictFrontmatterScalar> = {};
-    const bodyLines: string[] = [];
-    let inPageProps = true;
-    let inOrgBlock: 'quote' | 'src' | 'tip' | null = null;
-    let unresolvedBlockRefs = 0;
-
-    for (const rawLine of lines) {
-      const trimmed = rawLine.trim();
-      // Skip block-level internal properties (id::, collapsed::, logseq.*::)
-      if (/^(?:id|collapsed|heading|logseq\.[a-z0-9_-]+)::\s*/i.test(trimmed)) {
-        continue;
+  const documents = pages.map(
+    ({ path, rawMarkdown, text }): NormalizedSourceDocument => {
+      const { body, fields, unresolved } = convertLogseqPage(text, blocks);
+      if (unresolved > 0) {
+        ledger.push({
+          category: 'link',
+          code: 'logseq-unresolved-block-ref',
+          detail: `${unresolved} Logseq ((uuid)) block reference(s) had no matching id:: target.`,
+          severity: 'loss',
+          sourcePath: path,
+        });
       }
-      if (
-        inPageProps &&
-        !rawLine.startsWith('-') &&
-        !rawLine.startsWith('\t')
-      ) {
-        const propMatch = /^([A-Za-z][A-Za-z0-9 _-]{0,40})::\s*(.+)$/.exec(
-          trimmed
-        );
-        if (propMatch) {
-          const k = propMatch[1].trim().toLowerCase().replaceAll(/\s+/g, '_');
-          const v = propMatch[2].trim();
-          if (k === 'tags') {
-            frontmatter.tags = v
-              .split(/[,\s]+/)
-              .map((t) => t.replaceAll(/^\[\[|\]\]$|^#/g, '').trim())
-              .filter((t) => t.length > 0);
-          } else {
-            frontmatter[k] = v;
-          }
-          continue;
-        }
-        if (trimmed.length === 0) continue;
-        inPageProps = false;
-      }
-
-      if (/^#\+BEGIN_SRC(?:\s+(\S+))?/i.test(trimmed)) {
-        const lang = /^#\+BEGIN_SRC\s+(\S+)/i.exec(trimmed)?.[1] ?? '';
-        inOrgBlock = 'src';
-        bodyLines.push(`\`\`\`${lang}`);
-        continue;
-      }
-      if (/^#\+END_SRC/i.test(trimmed) && inOrgBlock === 'src') {
-        inOrgBlock = null;
-        bodyLines.push('```');
-        continue;
-      }
-      if (/^#\+BEGIN_(?:QUOTE|TIP)/i.test(trimmed)) {
-        inOrgBlock = /^#\+BEGIN_TIP/i.test(trimmed) ? 'tip' : 'quote';
-        if (inOrgBlock === 'tip') bodyLines.push('> [!tip]');
-        continue;
-      }
-      if (/^#\+END_(?:QUOTE|TIP)/i.test(trimmed) && inOrgBlock) {
-        inOrgBlock = null;
-        continue;
-      }
-
-      let line = rawLine;
-      // Convert Logseq task markers
-      line = line.replace(
-        /^([ \t]*-\s+)(?:TODO|LATER|NOW|DOING|WAITING|IN-PROGRESS)\s+/,
-        '$1[ ] '
-      );
-      line = line.replace(/^([ \t]*-\s+)(?:DONE|CANCELED)\s+/, '$1[x] ');
-      // Resolve ((uuid)) block references
-      line = line.replaceAll(
-        /\(\(([0-9a-f-]{8,64})\)\)/gi,
-        (_m, uuid: string) => {
-          const resolved = blockIndex.get(uuid.toLowerCase());
-          if (resolved) return resolved;
-          unresolvedBlockRefs += 1;
-          return `[unresolved-block:${uuid.slice(0, 8)}]`;
-        }
-      );
-
-      if (inOrgBlock === 'quote' || inOrgBlock === 'tip') {
-        bodyLines.push(`> ${line.replace(/^[ \t]*-\s+/, '')}`);
-      } else {
-        bodyLines.push(line);
-      }
+      const stem = stemOf(path);
+      const isJournal = /^journals[\\/]/i.test(path);
+      return {
+        aliases: isJournal || stem.includes('___') ? [stem] : [],
+        body,
+        frontmatter: fields,
+        rawMarkdown,
+        sourcePath: path,
+        title: isJournal
+          ? stem.replaceAll('_', '-')
+          : stem.replaceAll('___', '/'),
+      };
     }
-
-    if (unresolvedBlockRefs > 0) {
-      ledger.push({
-        category: 'link',
-        code: 'logseq-unresolved-block-ref',
-        detail: `${unresolvedBlockRefs} Logseq ((uuid)) block reference(s) had no matching id:: target.`,
-        severity: 'loss',
-        sourcePath: entry.path,
-      });
-    }
-
-    documents.push({
-      aliases,
-      body: bodyLines.join('\n').trim(),
-      frontmatter,
-      rawMarkdown: text,
-      sourcePath: entry.path,
-      title,
-    });
-  }
-
+  );
   return { assets, documents, source: 'logseq' };
 }

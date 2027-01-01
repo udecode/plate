@@ -1,4 +1,4 @@
-import { isReserved } from './engine-kit';
+import { canonicalJson, isReserved } from './engine-kit';
 import { type DecimalWire, exactNumber } from './exact-number';
 
 export const MAX_YAML_BYTES = 65_536;
@@ -10,6 +10,7 @@ type YamlValue = Scalar | YamlMap | readonly YamlValue[];
 type YamlProblem =
   | 'ALIAS'
   | 'DUPLICATE_KEY'
+  | 'MULTILINE'
   | 'RESERVED_KEY'
   | 'SYNTAX'
   | 'TAB'
@@ -58,6 +59,8 @@ export interface Frontmatter {
   readonly ok: true;
   readonly status: 'absent' | 'valid';
   readonly data: YamlMap;
+  /** Where the closing fence starts. */
+  readonly end: number;
   /** Where the text after the front matter starts. */
   readonly body: number;
   /** Null when the file has no front matter. */
@@ -149,7 +152,9 @@ class Parser {
     if (indent < 0) return this.#collection(from, [], false, false, from);
     const node = this.#block(indent, 0, -1);
     if (node.kind !== 'map') this.#fail('SYNTAX', 'It has to be a map', from);
-    if (this.#nextLine() >= 0) this.#fail('SYNTAX', 'This line does not fit');
+    if (this.#nextLine() >= 0) {
+      this.#fail('SYNTAX', 'This line is not valid YAML');
+    }
     return node;
   }
 
@@ -176,7 +181,7 @@ class Parser {
     return /^-[ \t\r\n]/.test(this.#text.slice(this.#at, this.#at + 2));
   }
   #finishLine(): void {
-    if (!this.#eat(LINE)) this.#fail('SYNTAX', 'This line does not fit');
+    if (!this.#eat(LINE)) this.#fail('SYNTAX', 'This line is not valid YAML');
   }
   /** Goes to the next line with content, and gives its indent. -1 when there is none. */
   #nextLine(): number {
@@ -234,7 +239,7 @@ class Parser {
       const to = this.#at;
       entries.push({ key, node, from, mark, to });
       const next = this.#nextLine();
-      if (next > indent) this.#fail('SYNTAX', 'This line does not fit');
+      if (next > indent) this.#fail('SYNTAX', 'This line is not valid YAML');
       if (next < indent || (isList && !this.#isItem())) {
         this.#at = to;
         return this.#collection(start, entries, isList, false, node.to);
@@ -344,7 +349,7 @@ class Parser {
       // The last bracket may be right below the key.
       const isLast = isOuter && this.#is(/[\]}]/);
       if (next < indent + Number(!isLast)) {
-        this.#fail('SYNTAX', 'This line does not fit');
+        this.#fail('SYNTAX', 'This line is not valid YAML');
       }
     }
     this.#eat(SPACES);
@@ -428,13 +433,10 @@ const SETTING = {
 /** The same text with one kind of line break less. Every character stays in its place. */
 const withoutLoneReturns = (source: string) =>
   source.replaceAll(/\r(?!\n)/g, '\n');
-const absent = (source: string): Frontmatter => ({
-  ok: true,
-  status: 'absent',
-  data: {},
-  body: Number(source.startsWith('\uFEFF')),
-  root: null,
-});
+const absent = (source: string): Frontmatter => {
+  const body = Number(source.startsWith('\uFEFF'));
+  return { ok: true, status: 'absent', data: {}, end: body, body, root: null };
+};
 /**
  * Reads the front matter of a Markdown file. It says first what the file has, so that nobody puts a second header in
  * front of one that it cannot read. It refuses whatever two YAML readers could read in two ways.
@@ -478,5 +480,89 @@ function read(source: string, isCaseExact: boolean): Frontmatter {
   const root = new Parser(source.slice(0, end), from, isCaseExact).root();
   const data = root.value as YamlMap;
   const body = end + close[0].length;
-  return { ok: true, status: 'valid', data, body, root };
+  return { ok: true, status: 'valid', data, end, body, root };
+}
+
+/** What YAML 1.1 takes for something other than text. Other tools still use it. */
+const AMBIGUOUS =
+  /^(?:|y|yes|n|no|on|off|true|false|null|[~=]|0\d+|0x[\da-f_]+|0o[0-7_]+|0b[01_]+|[-+]?(?:\d[\d_]*\.?[\d_]*|\.\d[\d_]*)(?:e[-+]?\d+)?|[-+]?\.(?:inf|nan)|\d{4}-\d\d?-\d\d?(?:[t ].*)?)$/i;
+const NOT_PLAIN = /^\s|\s$|^[-?](?:\s|$)|[:#[\]{},&*!|>'"%@`]/;
+/** Characters that a file must not hold as they are. */
+const INVISIBLE = /[\p{Cc}\u2028\u2029\uFEFF]/u;
+type PlainValue = boolean | number | string;
+/** The text of a value, with the quote that the old value had. */
+function write(value: PlainValue, quote = ''): string {
+  if (typeof value !== 'string') return String(value);
+  if (!INVISIBLE.test(value)) {
+    if (quote === "'") return `'${value.replaceAll("'", "''")}'`;
+    const isPlain = !AMBIGUOUS.test(value) && !NOT_PLAIN.test(value);
+    if (quote !== '"' && isPlain) return value;
+  }
+  return JSON.stringify(value).replaceAll(
+    /[\u007F-\u009F\u2028\u2029\uFEFF]/g,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`
+  );
+}
+/**
+ * Sets keys at the top of the front matter, and removes those whose value is undefined. All other characters stay, and
+ * `changed` has the keys whose text is new. It refuses to change a value of more than one line.
+ */
+export function patchFrontmatter(
+  source: string,
+  changes: Readonly<Record<string, PlainValue | undefined>>
+):
+  | Readonly<{ ok: true; text: string; changed: ReadonlySet<string> }>
+  | YamlFailure {
+  return guarded(() => {
+    const plain = withoutLoneReturns(source);
+    const { data, end, root } = read(plain, false);
+    if (!root || root.isFlow) {
+      throw new YamlError('SYNTAX', 'There is no front matter with lines');
+    }
+    const lineStart = (at: number) => plain.lastIndexOf('\n', at - 1) + 1;
+    const fresh = new Map(Object.entries(changes));
+    const changed = new Set<string>();
+    let [text, at] = ['', 0];
+    const edit = (from: number, to: number, added: string) => {
+      text += source.slice(at, from) + added;
+      at = to;
+    };
+    for (const { from, key, mark, node, to } of root.entries) {
+      if (key === null || !fresh.has(key)) continue;
+      const value = fresh.get(key);
+      fresh.delete(key);
+      const raw = plain.slice(node.from, node.to);
+      // Other readers don't take a bare `NO` for text, so whoever asks for that text gets quotes around it.
+      const isBare = raw === value && AMBIGUOUS.test(raw);
+      if (value === node.value && !isBare) continue;
+      changed.add(key);
+      if (plain.slice(mark, node.to).includes('\n')) {
+        throw new YamlError('MULTILINE', `"${key}" has many lines`, from);
+      }
+      if (value === undefined) {
+        edit(lineStart(from), to, '');
+      } else {
+        const isEmpty = node.from === node.to;
+        const next = write(value, plain.charAt(node.from));
+        edit(node.from, node.to, isEmpty ? ` ${next}` : next);
+      }
+    }
+    // The line break of the header, which is the first one of the file.
+    const line = /\r\n?|\n/.exec(source)?.[0] ?? '\n';
+    const first = root.entries[0]?.from ?? 0;
+    const indent = ' '.repeat(first - lineStart(first));
+    let added = '';
+    for (const [key, value] of fresh) {
+      if (value === undefined) continue;
+      changed.add(key);
+      added += `${indent}${write(key)}: ${write(value)}${line}`;
+    }
+    edit(end, end, added);
+    text += source.slice(at);
+    const { data: result } = read(withoutLoneReturns(text), false);
+    if (canonicalJson(result) !== canonicalJson({ ...data, ...changes })) {
+      throw new YamlError('SYNTAX', 'This change would alter another key');
+    }
+    return { ok: true, text, changed };
+  });
 }

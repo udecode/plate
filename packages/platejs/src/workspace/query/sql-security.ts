@@ -1,4 +1,5 @@
 import type { DocumentJSON } from '../../core';
+import { cloneJson, isRecord } from '../../internal/engine-kit';
 import type {
   SensitivityLabel,
   SensitivityLattice,
@@ -8,213 +9,172 @@ import {
   readExplicitSensitivityLabelFailClosed,
 } from '../../lens/sensitivity-document';
 import type { DocId, DocSummary } from '../types';
-import {
-  cloneValue,
-  getPlainText,
-  isSafeObjectKey,
-} from '../value-utils.internal';
-import type { SqliteRow, SqliteValue, WorkspaceQueryIngestDoc } from './types';
+import { getPlainText, isSafeObjectKey } from '../value-utils.internal';
+import type { QueryStore } from './docs';
+import type {
+  DocQuerySpec,
+  SqliteRow,
+  SqliteValue,
+  WorkspaceQueryIngestDoc,
+} from './types';
 
 /** Extracts plain searchable text from a DocumentJSON's children and named roots. */
 export function extractDocumentBodyText(doc: DocumentJSON): string {
-  const chunks: string[] = [];
-  if (Array.isArray(doc.children)) {
-    const main = getPlainText(doc.children);
-    if (main.length > 0) chunks.push(main);
-  }
-  if (doc.roots && typeof doc.roots === 'object') {
-    for (const key of Object.keys(doc.roots)) {
-      if (!isSafeObjectKey(key) || !Object.hasOwn(doc.roots, key)) continue;
-      const rootNodes = doc.roots[key];
-      if (Array.isArray(rootNodes)) {
-        const rootText = getPlainText(rootNodes);
-        if (rootText.length > 0) chunks.push(rootText);
-      }
-    }
-  }
-  return chunks.join(' ').replace(/\s+/g, ' ').trim();
+  const roots = Object.entries(doc.roots ?? {})
+    .filter(([name]) => isSafeObjectKey(name))
+    .map(([, nodes]) => nodes);
+  return [doc.children, ...roots]
+    .map((nodes) => (Array.isArray(nodes) ? getPlainText(nodes) : ''))
+    .join(' ')
+    .replaceAll(/\s+/g, ' ')
+    .trim();
 }
 
-export function meetClearance(
+/** What both clearances allow. One that the lattice doesn't know allows the least. */
+function meetClearance(
   lattice: SensitivityLattice,
   storeClearance: SensitivityLabel | undefined,
   queryClearance: SensitivityLabel | undefined
 ): SensitivityLabel | undefined {
-  if (!storeClearance && !queryClearance) return undefined;
-  const safeNorm = (label: SensitivityLabel): SensitivityLabel => {
+  const normalize = (label: SensitivityLabel): SensitivityLabel => {
     try {
       return lattice.normalize(label);
     } catch {
       return lattice.bottom;
     }
   };
-  if (!storeClearance) return safeNorm(queryClearance as SensitivityLabel);
-  if (!queryClearance) return safeNorm(storeClearance);
-  const a = safeNorm(storeClearance);
-  const b = safeNorm(queryClearance);
-  const minRank = Math.min(lattice.rankOf(a.level), lattice.rankOf(b.level));
-  const level = lattice.levels[Math.max(0, minRank)];
-  const aComps = new Set(a.compartments);
-  const shared = (b.compartments ?? []).filter((c) => aComps.has(c));
-  return lattice.normalize(
-    shared.length > 0 ? { compartments: shared, level } : { level }
+  const [a, b] = [storeClearance, queryClearance].flatMap((label) =>
+    label ? [normalize(label)] : []
   );
+  if (!a || !b) return a;
+  const { level } = lattice.rankOf(a.level) <= lattice.rankOf(b.level) ? a : b;
+  const compartments = (a.compartments ?? []).filter((name) =>
+    b.compartments?.includes(name)
+  );
+  return lattice.normalize({ compartments, level });
 }
 
-export function resolveEffectiveSecurity(
-  lattice: SensitivityLattice,
-  storeClearance: SensitivityLabel | undefined,
-  specLattice: SensitivityLattice | undefined,
-  specClearance: SensitivityLabel | undefined
-): {
-  readonly clearance: SensitivityLabel | undefined;
-  readonly effLattice: SensitivityLattice;
-} {
-  if (specLattice && specLattice.fingerprint !== lattice.fingerprint) {
+/** The clearance of one read. A caller can lower what the store allows, and can't swap its lattice. */
+export function resolveClearance(
+  { clearance, lattice }: Pick<QueryStore, 'clearance' | 'lattice'>,
+  spec: Pick<DocQuerySpec, 'clearance' | 'sensitivityLattice'> = {}
+): SensitivityLabel | undefined {
+  const other = spec.sensitivityLattice;
+  if (other && other.fingerprint !== lattice.fingerprint) {
     throw new Error(
       'Cannot override WorkspaceQueryStore sensitivityLattice with a different lattice'
     );
   }
-  return {
-    clearance: meetClearance(lattice, storeClearance, specClearance),
-    effLattice: lattice,
-  };
+  return meetClearance(lattice, clearance, spec.clearance);
 }
 
-export function resolveIngestSensitivity(
-  item: WorkspaceQueryIngestDoc,
-  props: Readonly<Record<string, unknown>>,
+export const joinLabels = (
+  lattice: SensitivityLattice,
+  a: SensitivityLabel | undefined,
+  b: SensitivityLabel | undefined
+): SensitivityLabel | undefined => (a && b ? lattice.join(a, b) : (a ?? b));
+
+/** Joins every label that a document brings along. */
+export function readIngestLabel(
+  { document, properties, sensitivity, summary }: WorkspaceQueryIngestDoc,
   lattice: SensitivityLattice,
   labelProperty: string
 ): SensitivityLabel | undefined {
-  let acc: SensitivityLabel | undefined;
-  const absorb = (label: SensitivityLabel | undefined) => {
-    if (!label) return;
-    acc = acc ? lattice.join(acc, label) : label;
-  };
-  const absorbProp = (obj: Readonly<Record<string, unknown>>) => {
-    absorb(readExplicitSensitivityLabelFailClosed(obj, lattice, labelProperty));
-  };
-  if (item.sensitivity !== undefined) {
-    absorbProp({ [labelProperty]: item.sensitivity });
+  const labels = [
+    { [labelProperty]: sensitivity },
+    properties ?? summary?.properties,
+    { [labelProperty]: summary?.sensitivity },
+  ].map((holder) =>
+    readExplicitSensitivityLabelFailClosed(holder, lattice, labelProperty)
+  );
+  if (document) {
+    const options = { labelProperty, lattice };
+    const { maxLabel } = readDocumentSensitivity(document, options);
+    if (!lattice.equals(maxLabel, lattice.bottom)) labels.push(maxLabel);
   }
-  absorbProp(props);
-  if (item.summary?.sensitivity !== undefined) {
-    absorbProp({ [labelProperty]: item.summary.sensitivity });
-  }
-  if (item.document) {
-    const readSensitivity = readDocumentSensitivity as unknown as (
-      doc: DocumentJSON,
-      options: Readonly<{
-        labelProperty: string;
-        lattice: typeof lattice;
-      }>
-    ) => ReturnType<typeof readDocumentSensitivity>;
-    const summary = readSensitivity(item.document, {
-      labelProperty,
-      lattice,
-    });
-    if (!lattice.equals(summary.maxLabel, lattice.bottom)) {
-      absorb(summary.maxLabel);
-    }
-  }
-  return acc;
+  return labels.reduce((all, label) => joinLabels(lattice, all, label));
 }
 
-export function parseStoredSensitivity(
+export interface StoredLabel {
+  /** Nobody can tell what the label was, so no clearance is enough. */
+  readonly corrupted: boolean;
+  readonly sensitivity?: SensitivityLabel;
+}
+
+export function readStoredLabel(
   raw: SqliteValue | undefined,
   lattice: SensitivityLattice
-): {
-  readonly corrupted: boolean;
-  readonly sensitivity: SensitivityLabel | undefined;
-} {
-  if (raw === null || raw === undefined || raw === '') {
-    return { corrupted: false, sensitivity: undefined };
-  }
-  if (typeof raw !== 'string') {
-    return { corrupted: true, sensitivity: undefined };
-  }
+): StoredLabel {
+  if ((raw ?? '') === '') return { corrupted: false };
   try {
-    return {
-      corrupted: false,
-      sensitivity: lattice.normalize(JSON.parse(raw)),
-    };
+    const sensitivity = lattice.normalize(JSON.parse(raw as string));
+    return { corrupted: false, sensitivity };
   } catch {
-    return { corrupted: true, sensitivity: undefined };
+    return { corrupted: true };
+  }
+}
+
+/** The label of a row joined with that of its document, or null when the caller may not see that row. */
+export function readVisibleLabel(
+  row: SqliteRow,
+  clearance: SensitivityLabel | undefined,
+  lattice: SensitivityLattice
+): Readonly<{ sensitivity?: SensitivityLabel }> | null {
+  const own = readStoredLabel(row.sensitivity_json, lattice);
+  const parent = readStoredLabel(row.doc_sensitivity_json, lattice);
+  const sensitivity = joinLabels(lattice, own.sensitivity, parent.sensitivity);
+  const isVisible =
+    !clearance ||
+    (!own.corrupted &&
+      !parent.corrupted &&
+      (!sensitivity || lattice.dominates(clearance, sensitivity)));
+  if (!isVisible) return null;
+  return sensitivity ? { sensitivity } : {};
+}
+
+/** A cell that isn't JSON reads as an empty one. */
+function parseJson(raw: SqliteValue | undefined): unknown {
+  try {
+    return typeof raw === 'string' ? JSON.parse(raw) : undefined;
+  } catch {
+    return undefined;
   }
 }
 
 export function parseJsonObject(
   raw: SqliteValue | undefined
 ): Record<string, unknown> {
-  if (typeof raw !== 'string') return {};
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
-    }
-  } catch {
-    // Ignore malformed JSON and fall back to empty object.
-  }
-  return {};
+  const value = parseJson(raw);
+  return isRecord(value) ? value : {};
 }
 
-function parseJsonStringArray(raw: SqliteValue | undefined): readonly string[] {
-  if (typeof raw !== 'string') return [];
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed)
-      ? parsed.filter((v): v is string => typeof v === 'string')
-      : [];
-  } catch {
-    return [];
-  }
+function parseJsonStrings(raw: SqliteValue | undefined): readonly string[] {
+  const value = parseJson(raw);
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string')
+    : [];
 }
 
-export function rowToDocSummary(
+/** The summary of a row, or null when the caller may not see that row. */
+export function readVisibleSummary(
   row: SqliteRow,
-  lattice: SensitivityLattice
-): {
-  readonly corrupted: boolean;
-  readonly sensitivity: SensitivityLabel | undefined;
-  readonly summary: DocSummary;
-} {
-  const id = String(row.doc_id ?? '') as DocId;
-  const { corrupted, sensitivity } = parseStoredSensitivity(
-    row.sensitivity_json,
-    lattice
-  );
-  const summary: DocSummary = {
-    aliases: parseJsonStringArray(row.aliases_json),
-    ...(typeof row.body_text === 'string' && row.body_text.length > 0
-      ? { bodyText: row.body_text }
-      : {}),
-    docId: id,
-    id,
-    properties: cloneValue(parseJsonObject(row.properties_json)),
-    ...(sensitivity ? { sensitivity } : {}),
-    tags: parseJsonStringArray(row.tags_json),
-    title: typeof row.title === 'string' ? row.title : '',
-    updatedAt: typeof row.updated_at === 'number' ? row.updated_at : 0,
-    version: typeof row.version === 'number' ? row.version : 0,
-  };
-  return { corrupted, sensitivity, summary };
-}
-
-export function isRowCleared(
-  row: {
-    readonly corrupted: boolean;
-    readonly sensitivity: SensitivityLabel | undefined;
-  },
   clearance: SensitivityLabel | undefined,
   lattice: SensitivityLattice
-): boolean {
-  if (!clearance) return true;
-  if (row.corrupted) return false;
-  if (!row.sensitivity) return true;
-  try {
-    return lattice.dominates(clearance, row.sensitivity);
-  } catch {
-    return false;
-  }
+): DocSummary | null {
+  const label = readVisibleLabel(row, clearance, lattice);
+  if (!label) return null;
+  const id = String(row.doc_id ?? '') as DocId;
+  const { body_text: bodyText, title, updated_at: at, version } = row;
+  return {
+    aliases: parseJsonStrings(row.aliases_json),
+    ...(typeof bodyText === 'string' && bodyText ? { bodyText } : {}),
+    docId: id,
+    id,
+    properties: cloneJson(parseJsonObject(row.properties_json)),
+    ...label,
+    tags: parseJsonStrings(row.tags_json),
+    title: typeof title === 'string' ? title : '',
+    updatedAt: typeof at === 'number' ? at : 0,
+    version: typeof version === 'number' ? version : 0,
+  };
 }

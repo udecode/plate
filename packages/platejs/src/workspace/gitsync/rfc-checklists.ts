@@ -1,5 +1,6 @@
 import { sha256HexSync } from '../../internal/edge-crypto';
 import {
+  type Fence,
   matchFenceClose,
   matchFenceOpen,
   splitLinesPreservingOffsets,
@@ -27,94 +28,60 @@ export function extractRfcChecklists(
   source: string,
   options?: ParseGitSourceOptions
 ): readonly RfcChecklistItem[] {
-  const parsed = parseGitSourceDocument(source, options);
   const items: RfcChecklistItem[] = [];
   const occurrenceCounts = new Map<string, number>();
 
-  for (const unit of parsed.units) {
-    if (unit.kind !== 'markdown') continue;
-    const unitLines = unit.raw.split(/\r?\n/);
-    let fence: { char: '`' | '~'; length: number } | null = null;
-    let inHtmlComment = false;
-
-    for (let offset = 0; offset < unitLines.length; offset += 1) {
-      const rawLine = unitLines[offset];
-      if (inHtmlComment) {
-        if (rawLine.includes('-->')) inHtmlComment = false;
+  for (const unit of parseGitSourceDocument(source, options).units) {
+    const { editabilityReason, id: unitId, raw, sectionPath } = unit;
+    const isCode = editabilityReason === 'indented-code-block';
+    if (unit.kind !== 'markdown' || isCode) continue;
+    let fence: Fence | null = null;
+    let isComment = false;
+    for (const [unitLineOffset, rawLine] of raw.split(/\r?\n/).entries()) {
+      const line = rawLine.trimStart();
+      if (isComment) {
+        isComment = !line.includes('-->');
         continue;
       }
       if (fence) {
-        if (matchFenceClose(rawLine.trimStart(), fence)) fence = null;
+        if (matchFenceClose(line, fence)) fence = null;
         continue;
       }
-      const trimmedLead = rawLine.trimStart();
-      const leadSpaces = rawLine.length - trimmedLead.length;
-      const listStripped = trimmedLead.replace(
-        /^(?:[-*+]|\d{1,9}[.)])[ \t]+/,
-        ''
-      );
-      const openedFence =
-        matchFenceOpen(trimmedLead) ??
-        (listStripped !== trimmedLead ? matchFenceOpen(listStripped) : null);
-      if (openedFence) {
-        fence = openedFence;
-        continue;
-      }
-      if (trimmedLead.startsWith('<!--')) {
-        if (!trimmedLead.includes('-->')) inHtmlComment = true;
-        continue;
-      }
-      // Skip 4-space indented code blocks at top-level (not nested list items).
-      if (
-        unit.editabilityReason === 'indented-code-block' ||
-        (offset === 0 && leadSpaces >= 4)
-      ) {
-        continue;
-      }
-
+      const item = line.replace(/^(?:[-*+]|\d{1,9}[.)])[ \t]+/, '');
+      fence = matchFenceOpen(line) ?? matchFenceOpen(item);
+      isComment = line.startsWith('<!--') && !line.includes('-->');
+      // The first line of a unit is code when its indent is deep. Behind it, a list item can be that deep.
+      const isIndented =
+        unitLineOffset === 0 && rawLine.length - line.length >= 4;
       const match = CHECKLIST_LINE_RE.exec(rawLine);
-      if (!match) continue;
+      if (!match || fence || isIndented) continue;
 
-      const indent = match[1];
-      const marker = match[2];
-      const checked = match[4].toLowerCase() === 'x';
-      const text = match[6];
+      const [, indent, marker, , mark, , text] = match;
       const normalizedText = normalizeChecklistText(text);
-      const sectionKey = `${unit.sectionPath.join(' > ')}\0${normalizedText}`;
-      const occurrence = occurrenceCounts.get(sectionKey) ?? 0;
-      occurrenceCounts.set(sectionKey, occurrence + 1);
-
-      const id = `chk_${sha256HexSync(`${sectionKey}\0${occurrence}`).slice(0, 12)}`;
-      const fileRefs = Array.from(text.matchAll(/@file:([^\s`'")\]]+)/g)).map(
-        (m) => m[1]
-      );
-      const issueRefs = Array.from(text.matchAll(/(?:^|[\s(])(#[0-9]+)/g)).map(
-        (m) => m[1]
-      );
-      const ownerRefs = Array.from(
-        text.matchAll(/owner:(@[A-Za-z0-9_-]+)/g)
-      ).map((m) => m[1]);
-
+      const key = `${sectionPath.join(' > ')}\0${normalizedText}`;
+      const occurrence = occurrenceCounts.get(key) ?? 0;
+      occurrenceCounts.set(key, occurrence + 1);
+      const findRefs = (pattern: RegExp) =>
+        Array.from(text.matchAll(pattern), ([, ref]) => ref);
       items.push({
-        checked,
-        fileRefs,
-        id,
+        checked: mark !== ' ',
+        fileRefs: findRefs(/@file:([^\s`'")\]]+)/g),
+        id: `chk_${sha256HexSync(`${key}\0${occurrence}`).slice(0, 12)}`,
         indent,
-        issueRefs,
-        line: unit.startLine + offset,
+        issueRefs: findRefs(/(?:^|[\s(])(#[0-9]+)/g),
+        line: unit.startLine + unitLineOffset,
         marker,
         normalizedText,
         occurrence,
-        ownerRefs,
+        ownerRefs: findRefs(/owner:(@[A-Za-z0-9_-]+)/g),
         rawLine,
-        sectionPath: unit.sectionPath,
+        sectionPath,
         text,
-        unitId: unit.id,
-        unitLineOffset: offset,
+        unitId,
+        unitLineOffset,
       });
     }
   }
-
   return items;
 }
 
@@ -139,18 +106,14 @@ export function toggleChecklistLineInUnit(
   unitLineOffset: number,
   checked: boolean
 ): string {
-  const split = splitLinesPreservingOffsets(unitRaw);
-  const target = split[unitLineOffset];
-  if (!target) return unitRaw;
-  const match = CHECKLIST_LINE_RE.exec(target.text);
-  if (!match) return unitRaw;
-  const currentChecked = match[4].toLowerCase() === 'x';
-  if (currentChecked === checked) return unitRaw;
-  const mark = checked ? 'x' : ' ';
-  const nextText = `${match[1]}${match[2]}${match[3]}[${mark}]${match[5]}${match[6]}`;
-  return split
-    .map(
-      (line, idx) => (idx === unitLineOffset ? nextText : line.text) + line.eol
-    )
+  return splitLinesPreservingOffsets(unitRaw)
+    .map(({ eol, text }, index) => {
+      const match = CHECKLIST_LINE_RE.exec(text);
+      if (index !== unitLineOffset || !match) return text + eol;
+      const [, indent, marker, space, mark, gap, rest] = match;
+      // An `X` stays an `X` when the item is already checked.
+      const next = (mark !== ' ') === checked ? mark : checked ? 'x' : ' ';
+      return `${indent}${marker}${space}[${next}]${gap}${rest}${eol}`;
+    })
     .join('');
 }

@@ -657,6 +657,8 @@
     "test:partition:labs-workspace-document-tabs": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-workspace-document-tabs",
     "test:partition:labs-workspace-gitsync": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-workspace-gitsync",
     "test:partition:labs-workspace-migrator": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-workspace-migrator",
+    "test:partition:labs-workspace-query": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-workspace-query",
+    "test:partition:labs-workspace-server": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-workspace-server",
     "test:partition:labs-workspace-supertags": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-workspace-supertags",
     "test:partition:lock": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs lock",
     "test:partition:markdown": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs markdown",

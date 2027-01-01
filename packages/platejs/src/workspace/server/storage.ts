@@ -2,6 +2,18 @@ import type { DocumentJSON } from '../../core';
 import { type DocId, type DocSummary, parseDocId } from '../types';
 import { cloneValue } from '../value-utils.internal';
 
+export type Awaitable<T> = PromiseLike<T> | T;
+
+export const isThenable = (value: unknown): value is PromiseLike<unknown> =>
+  typeof (value as PromiseLike<unknown> | null | undefined)?.then ===
+  'function';
+
+/** Goes on in the same tick when there is nothing to wait for, so that a caller sees its own write at once. */
+export const whenReady = <T, R>(
+  value: Awaitable<T>,
+  next: (value: T) => Awaitable<R>
+): Awaitable<R> => (isThenable(value) ? value.then(next) : next(value));
+
 /** Stored document record held by a `WorkspaceServerStorage` backend. */
 export interface WorkspaceServerStorageEntry {
   readonly docId?: DocId;
@@ -50,78 +62,59 @@ export interface WorkspaceServerStorage {
 export function memoryWorkspaceStorage(): WorkspaceServerStorage {
   const entries = new Map<DocId, WorkspaceServerStorageEntry>();
 
-  const validatePut = (
+  const stagePut = (
     first: DocId | WorkspaceServerStorageEntry,
     second?: WorkspaceServerStorageEntry
-  ): { readonly docId: DocId; readonly entry: WorkspaceServerStorageEntry } => {
-    const rawId = typeof first === 'string' ? first : first?.docId;
-    const entry = typeof first === 'string' ? second : first;
+  ): (() => void) => {
+    const [rawId, entry] =
+      typeof first === 'string' ? [first, second] : [first?.docId, first];
     const docId = parseDocId(rawId);
     if (!docId || !entry || typeof entry !== 'object') {
       throw new TypeError(
         'memoryWorkspaceStorage.put requires a valid docId and entry'
       );
     }
-    return { docId, entry: cloneValue({ ...entry, docId }) };
+    const stored = cloneValue({ ...entry, docId });
+    return () => {
+      entries.set(docId, stored);
+    };
   };
 
-  const putImpl = (
-    first: DocId | WorkspaceServerStorageEntry,
-    second?: WorkspaceServerStorageEntry
-  ): void => {
-    const { docId, entry } = validatePut(first, second);
-    entries.set(docId, entry);
+  const stageOp = (item: WorkspaceServerStorageBatchOp): (() => void) => {
+    if (!item || typeof item !== 'object') {
+      throw new TypeError('Invalid workspace storage batch op');
+    }
+    if (item.op === 'put') return stagePut(item.docId, item.entry);
+    if (item.op !== 'delete') {
+      throw new TypeError('Unsupported workspace storage batch op');
+    }
+    const docId = parseDocId(item.docId);
+    if (!docId) {
+      throw new TypeError(
+        `Invalid docId "${String(item.docId)}" in batch delete`
+      );
+    }
+    return () => {
+      entries.delete(docId);
+    };
   };
 
-  const applyBatch = (ops: readonly WorkspaceServerStorageBatchOp[]): void => {
-    const staged: Array<
-      | {
-          readonly docId: DocId;
-          readonly entry: WorkspaceServerStorageEntry;
-          readonly op: 'put';
-        }
-      | { readonly docId: DocId; readonly op: 'delete' }
-    > = [];
-    for (const item of ops) {
-      if (!item || typeof item !== 'object') {
-        throw new TypeError('Invalid workspace storage batch op');
-      }
-      if (item.op === 'delete') {
-        const docId = parseDocId(item.docId);
-        if (!docId) {
-          throw new TypeError(
-            `Invalid docId "${String(item.docId)}" in batch delete`
-          );
-        }
-        staged.push({ docId, op: 'delete' });
-      } else if (item.op === 'put') {
-        const { docId, entry } = validatePut(item.docId, item.entry);
-        staged.push({ docId, entry, op: 'put' });
-      } else {
-        throw new TypeError('Unsupported workspace storage batch op');
-      }
-    }
-    for (const op of staged) {
-      if (op.op === 'delete') {
-        entries.delete(op.docId);
-      } else {
-        entries.set(op.docId, op.entry);
-      }
-    }
+  // Every op is checked before the first one changes anything.
+  const commitBatch = (ops: readonly WorkspaceServerStorageBatchOp[]): void => {
+    for (const apply of ops.map(stageOp)) apply();
   };
 
   return {
-    batch: applyBatch,
-    commitBatch: applyBatch,
+    batch: commitBatch,
+    commitBatch,
     delete: (docId) => {
       entries.delete(docId);
     },
-    get: (docId) => {
-      const hit = entries.get(docId);
-      return hit ? cloneValue(hit) : null;
-    },
-    list: () => [...entries.values()].map((e) => cloneValue(e)),
+    get: (docId) => cloneValue(entries.get(docId) ?? null),
+    list: () => [...entries.values()].map((entry) => cloneValue(entry)),
     listIds: () => [...entries.keys()].sort(),
-    put: putImpl,
+    put: (docId, entry) => {
+      stagePut(docId, entry)();
+    },
   };
 }

@@ -1,5 +1,5 @@
-import { isRecord, isPrototypeKey } from '../values';
-import { clampInt, createNullRecord } from './fields';
+import { isRecord, isReserved } from '../../internal/engine-kit';
+import { clampInt } from './fields';
 
 /** Constant synced block type used by the workspace synced block graph, projection, and voting engine. */
 export const SYNCED_BLOCK_TYPE = 'synced_block' as const;
@@ -60,7 +60,7 @@ const SYNCED_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 /** Evaluates is valid synced id in the workspace synced block graph, projection, and voting engine. */
 export function isValidSyncedId(id: string): boolean {
-  return typeof id === 'string' && SYNCED_ID_RE.test(id) && !isPrototypeKey(id);
+  return typeof id === 'string' && SYNCED_ID_RE.test(id) && !isReserved(id);
 }
 
 /** Evaluates to synced root key in the workspace synced block graph, projection, and voting engine. */
@@ -75,11 +75,11 @@ export function toSyncedRootKey(syncedId: string): SyncedRootKey {
 
 /** Evaluates parse synced root key in the workspace synced block graph, projection, and voting engine. */
 export function parseSyncedRootKey(rootKey: string): string | null {
-  if (typeof rootKey !== 'string') return null;
-  if (!rootKey.startsWith(SYNCED_ROOT_PREFIX)) return null;
+  if (typeof rootKey !== 'string' || !rootKey.startsWith(SYNCED_ROOT_PREFIX)) {
+    return null;
+  }
   const id = rootKey.slice(SYNCED_ROOT_PREFIX.length);
-  if (!isValidSyncedId(id)) return null;
-  return id;
+  return isValidSyncedId(id) ? id : null;
 }
 
 const pushReverse = (stack: unknown[], items: readonly unknown[]): void => {
@@ -91,10 +91,11 @@ const pushReverse = (stack: unknown[], items: readonly unknown[]): void => {
 const readSyncedBlockIdFromNode = (
   node: Record<string, unknown>
 ): string | null => {
-  if (node.type !== SYNCED_BLOCK_TYPE) return null;
-  if (!isRecord(node.childRoots)) return null;
-  const bodyKey = node.childRoots.body;
-  return typeof bodyKey === 'string' ? parseSyncedRootKey(bodyKey) : null;
+  if (node.type !== SYNCED_BLOCK_TYPE || !isRecord(node.childRoots)) {
+    return null;
+  }
+  const { body } = node.childRoots;
+  return typeof body === 'string' ? parseSyncedRootKey(body) : null;
 };
 
 const collectIdsFromNodes = (
@@ -107,13 +108,9 @@ const collectIdsFromNodes = (
   while (stack.length > 0) {
     const current = stack.pop();
     if (!isRecord(current)) continue;
-
     const syncedId = readSyncedBlockIdFromNode(current);
     if (syncedId !== null) ids.add(syncedId);
-
-    if (Array.isArray(current.children)) {
-      pushReverse(stack, current.children);
-    }
+    if (Array.isArray(current.children)) pushReverse(stack, current.children);
   }
 };
 
@@ -123,9 +120,7 @@ export const unwrapDocumentTarget = (
   children?: readonly unknown[];
   roots?: Readonly<Record<string, readonly unknown[]>>;
 } | null => {
-  if (Array.isArray(stored)) {
-    return { children: stored };
-  }
+  if (Array.isArray(stored)) return { children: stored };
   if (!isRecord(stored)) return null;
   const doc = isRecord(stored.document) ? stored.document : stored;
   return {
@@ -172,16 +167,13 @@ export function extractSyncedSubgraph(
     if (!Array.isArray(targets)) continue;
     for (const dst of targets) {
       if (typeof dst !== 'string') continue;
-      let parents = reverse.get(dst);
-      if (!parents) {
-        parents = [];
-        reverse.set(dst, parents);
-      }
-      parents.push(src);
+      const parents = reverse.get(dst);
+      if (parents) parents.push(src);
+      else reverse.set(dst, [src]);
     }
   }
 
-  const subgraph = createNullRecord<readonly string[]>();
+  const subgraph: Record<string, readonly string[]> = Object.create(null);
   const visited = new Set<string>();
   const queue: string[] = [rootComponentId];
   for (const id of queue) {
@@ -215,103 +207,62 @@ export function validateSyncedGraph(
     4096
   );
 
-  const normalized = createNullRecord<readonly string[]>();
-  const allNodes = new Set<string>();
-
-  for (const [rawFrom, rawTargets] of Object.entries(edges)) {
-    if (!isValidSyncedId(rawFrom)) {
-      return { invalidId: rawFrom, ok: false, reason: 'invalid-id' };
+  const invalid = (id: unknown) =>
+    ({ invalidId: String(id), ok: false, reason: 'invalid-id' }) as const;
+  const outgoing = new Map<string, ReadonlySet<string>>();
+  const nodes = new Set<string>();
+  for (const [from, targets] of Object.entries(edges)) {
+    if (!isValidSyncedId(from) || !Array.isArray(targets)) return invalid(from);
+    nodes.add(from);
+    for (const to of targets) {
+      if (!isValidSyncedId(to)) return invalid(to);
+      nodes.add(to);
     }
-    allNodes.add(rawFrom);
-    if (!Array.isArray(rawTargets)) {
-      return { invalidId: rawFrom, ok: false, reason: 'invalid-id' };
-    }
-    for (const rawTo of rawTargets) {
-      if (!isValidSyncedId(rawTo)) {
-        return { invalidId: String(rawTo), ok: false, reason: 'invalid-id' };
-      }
-      allNodes.add(rawTo);
-    }
-    normalized[rawFrom] = [...new Set(rawTargets)];
+    outgoing.set(from, new Set(targets));
+  }
+  if (nodes.size > maxComponents) {
+    return { maxComponents, ok: false, reason: 'max-components-exceeded' };
   }
 
-  if (allNodes.size > maxComponents) {
-    return {
-      maxComponents,
-      ok: false,
-      reason: 'max-components-exceeded',
-    };
-  }
-
-  const state = createNullRecord<'done' | 'visiting'>();
-  const memoDepth = createNullRecord<number>();
-  const memoPath = createNullRecord<readonly string[]>();
-  const activeStack: string[] = [];
+  /** The longest way down from each node that is done. */
+  const longest = new Map<string, readonly string[]>();
+  const active = new Set<string>();
   let maxObservedDepth = 0;
-
-  const dfs = (
+  const visit = (
     node: string
-  ):
-    | { depth: number; ok: true; path: readonly string[] }
-    | Extract<SyncedGraphValidationResult, { ok: false }> => {
-    const current = state[node];
-    if (current === 'visiting') {
-      const cycleStart = activeStack.indexOf(node);
-      const cyclePath = [...activeStack.slice(Math.max(0, cycleStart)), node];
+  ): Extract<SyncedGraphValidationResult, { ok: false }> | null => {
+    if (longest.has(node)) return null;
+    if (active.has(node)) {
+      const stack = [...active];
+      const cyclePath = [...stack.slice(stack.indexOf(node)), node];
       return { cyclePath, ok: false, reason: 'cycle' };
     }
-    if (current === 'done') {
-      return {
-        depth: memoDepth[node] ?? 0,
-        ok: true,
-        path: memoPath[node] ?? [node],
-      };
-    }
-
-    state[node] = 'visiting';
-    activeStack.push(node);
-
-    let deepest = 0;
-    let deepestPath: readonly string[] = [node];
-    const children = normalized[node] ?? [];
-
-    for (const child of children) {
-      const res = dfs(child);
-      if (!res.ok) return res;
-      const candidateDepth = res.depth + 1;
-      if (candidateDepth > deepest) {
-        deepest = candidateDepth;
-        deepestPath = [node, ...res.path];
-      }
-      if (candidateDepth > maxDepth) {
+    active.add(node);
+    let deepest: readonly string[] = [node];
+    for (const child of outgoing.get(node) ?? []) {
+      const failure = visit(child);
+      if (failure) return failure;
+      const path = [node, ...(longest.get(child) ?? [])];
+      const depth = path.length - 1;
+      if (depth > maxDepth) {
         return {
-          depth: candidateDepth,
+          depth,
           maxDepth,
           ok: false,
-          path: [node, ...res.path],
+          path,
           reason: 'max-depth-exceeded',
         };
       }
+      if (path.length > deepest.length) deepest = path;
     }
-
-    activeStack.pop();
-    state[node] = 'done';
-    memoDepth[node] = deepest;
-    memoPath[node] = deepestPath;
-    if (deepest > maxObservedDepth) {
-      maxObservedDepth = deepest;
-    }
-    return { depth: deepest, ok: true, path: deepestPath };
+    active.delete(node);
+    longest.set(node, deepest);
+    maxObservedDepth = Math.max(maxObservedDepth, deepest.length - 1);
+    return null;
   };
-
-  for (const node of allNodes) {
-    const res = dfs(node);
-    if (!res.ok) return res;
+  for (const node of nodes) {
+    const failure = visit(node);
+    if (failure) return failure;
   }
-
-  return {
-    componentCount: allNodes.size,
-    maxObservedDepth,
-    ok: true,
-  };
+  return { componentCount: nodes.size, maxObservedDepth, ok: true };
 }

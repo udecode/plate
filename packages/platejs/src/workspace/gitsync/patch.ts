@@ -1,6 +1,7 @@
 import { sha256HexSync } from '../../internal/edge-crypto';
+import { isRecord } from '../../internal/engine-kit';
 import { computeUnifiedDiff } from './diff';
-import { patchFrontmatterRaw } from './frontmatter-patch';
+import { patchFrontmatterRaw } from './frontmatter';
 import { parseGitSourceDocument } from './parse';
 import {
   extractRfcChecklists,
@@ -11,11 +12,26 @@ import type {
   GitChecklistToggle,
   GitSourceDocument,
   GitSourcePatch,
+  GitSourcePatchOp,
   GitSourcePatchResult,
-  GitSourceUnit,
   ParseGitSourceOptions,
-  RfcChecklistItem,
 } from './types';
+
+type Refusal = Extract<GitSourcePatchResult, { ok: false }>;
+type Insert = Readonly<{ content: string; separatorBefore: string }>;
+/** What happens to each unit. Inserts are listed by the unit in front of them, or null at the start of the file. */
+type Plan = Readonly<{
+  deletions: Set<string>;
+  inserts: Map<string | null, Insert[]>;
+  replacements: Map<string, string>;
+}>;
+
+const FRONTMATTER = 'u_frontmatter';
+const refuse = (code: Refusal['code'], detail: string): Refusal => ({
+  code,
+  detail,
+  ok: false,
+});
 
 /**
  * Surgically toggles one RFC checklist item `[ ]` <-> `[x]` in place with conflict validation.
@@ -32,6 +48,141 @@ export function patchChecklistItem(
   });
 }
 
+/** Adds one operation to the plan. It may come from a model or a request, so it can have any shape. */
+function planOperation(
+  op: GitSourcePatchOp,
+  parsed: GitSourceDocument,
+  plan: Plan,
+  allowOpaqueEdits: boolean
+): Refusal | null {
+  const { deletions, inserts, replacements } = plan;
+  if (!isRecord(op)) {
+    const detail = 'Each patch operation must be a non-null object';
+    return refuse('invalid-operation', detail);
+  }
+  const { op: kind } = op;
+  if (!['delete', 'insert', 'keep', 'replace'].includes(kind)) {
+    const detail = `Unsupported patch operation "${String(kind)}"`;
+    return refuse('invalid-operation', detail);
+  }
+  const hasContent = op.op === 'insert' || op.op === 'replace';
+  if (hasContent && typeof op.content !== 'string') {
+    return refuse('invalid-operation', `${kind} needs string content`);
+  }
+  if (op.op !== 'insert' && typeof op.unitId !== 'string') {
+    return refuse('invalid-operation', `${kind} needs a string unitId`);
+  }
+  const id = op.op === 'insert' ? op.afterUnitId : op.unitId;
+  const unit = parsed.units.find((each) => each.id === id);
+  if (op.op === 'insert') {
+    if (!unit && id !== null) {
+      return refuse('unit-not-found', `Insert anchor "${id}" not found`);
+    }
+    // The frontmatter stays in front of everything.
+    const isBehindFrontmatter =
+      id === null && parsed.frontmatter && !deletions.has(FRONTMATTER);
+    const anchor = isBehindFrontmatter ? FRONTMATTER : id;
+    const { content, separatorBefore = parsed.eol.repeat(2) } = op;
+    const list = inserts.get(anchor) ?? [];
+    inserts.set(anchor, [...list, { content, separatorBefore }]);
+    return null;
+  }
+  if (!unit) return refuse('unit-not-found', `Unit "${id}" not found`);
+  if (op.op === 'keep') return null;
+  if (!allowOpaqueEdits && !unit.editable) {
+    return refuse(
+      'opaque-unit-not-editable',
+      `Unit "${unit.id}" (${unit.kind}) is preserved as non-editable, so ${kind} needs allowOpaqueEdits`
+    );
+  }
+  if ((op.op === 'delete' ? replacements : deletions).has(unit.id)) {
+    const detail = `Unit "${unit.id}" cannot be both replaced and deleted`;
+    return refuse('conflicting-unit-patch', detail);
+  }
+  if (op.op === 'delete') {
+    deletions.add(unit.id);
+    return null;
+  }
+  // Content that brings its own CRLF is taken as it is.
+  const { content } = op;
+  const isReady = content.includes('\r\n');
+  const text = isReady ? content : content.replaceAll('\n', parsed.eol);
+  replacements.set(unit.id, text);
+  return null;
+}
+
+function planFrontmatter(
+  { frontmatter }: GitSourceDocument,
+  patch: NonNullable<GitSourcePatch['frontmatterPatch']>,
+  { deletions, replacements }: Plan
+): Refusal | null {
+  if (!frontmatter) {
+    const detail = 'Document has no leading frontmatter block to patch';
+    return refuse('frontmatter-missing', detail);
+  }
+  if (deletions.has(FRONTMATTER) || replacements.has(FRONTMATTER)) {
+    return refuse(
+      'conflicting-unit-patch',
+      `Cannot combine frontmatterPatch with an operation targeting ${FRONTMATTER}`
+    );
+  }
+  const patched = patchFrontmatterRaw(frontmatter, patch);
+  if (!patched.ok) return refuse('frontmatter-unsupported', patched.error);
+  replacements.set(FRONTMATTER, patched.raw);
+  return null;
+}
+
+function planToggles(
+  parsed: GitSourceDocument,
+  toggles: readonly GitChecklistToggle[],
+  { deletions, replacements }: Plan
+): Refusal | null {
+  const { dialect, source, units } = parsed;
+  const items = new Map(
+    extractRfcChecklists(source, { dialect }).map((item) => [item.id, item])
+  );
+  const toggled = new Map<string, string>();
+  for (const toggle of toggles) {
+    const isValid =
+      isRecord(toggle) &&
+      typeof toggle.id === 'string' &&
+      typeof toggle.checked === 'boolean';
+    if (!isValid) {
+      const detail = 'A checklist toggle needs a string id and boolean checked';
+      return refuse('invalid-operation', detail);
+    }
+    const { checked, expectedChecked, expectedText, id } = toggle;
+    const item = items.get(id);
+    if (!item) {
+      const detail = `Checklist item "${id}" not found`;
+      return refuse('checklist-not-found', detail);
+    }
+    const isTextKept =
+      expectedText === undefined ||
+      normalizeChecklistText(expectedText) === item.normalizedText;
+    const isStateKept = (expectedChecked ?? item.checked) === item.checked;
+    if (!isTextKept || !isStateKept) {
+      const what = isTextKept ? 'state' : 'text';
+      const detail = `Checklist item "${id}" ${what} changed since capture`;
+      return refuse('checklist-conflict', detail);
+    }
+    const { unitId, unitLineOffset } = item;
+    if (replacements.has(unitId) || deletions.has(unitId)) {
+      const detail = `Cannot combine checklistToggle and unit replace/delete on unit "${unitId}"`;
+      return refuse('conflicting-unit-patch', detail);
+    }
+    const raw =
+      toggled.get(unitId) ?? units.find((unit) => unit.id === unitId)?.raw;
+    if (raw === undefined) continue;
+    toggled.set(
+      unitId,
+      toggleChecklistLineInUnit(raw, unitLineOffset, checked)
+    );
+  }
+  for (const [unitId, raw] of toggled) replacements.set(unitId, raw);
+  return null;
+}
+
 /**
  * Applies revision-bound ordered edits (`frontmatterPatch`, `operations`, `checklistToggles`)
  * onto a parsed `GitSourceDocument` while emitting exact original bytes for untouched units.
@@ -40,382 +191,72 @@ export function patchGitSourceDocument(
   parsed: GitSourceDocument,
   patch: GitSourcePatch
 ): GitSourcePatchResult {
-  if (
-    patch.expectedBaseSha256 &&
-    patch.expectedBaseSha256 !== parsed.baseSourceSha256
-  ) {
-    return {
-      code: 'base-sha-mismatch',
-      detail: `Expected base SHA-256 ${patch.expectedBaseSha256}, got ${parsed.baseSourceSha256}`,
-      ok: false,
-    };
+  const { baseSourceSha256, eol, units } = parsed;
+  const { expectedBaseSha256 } = patch;
+  const toggles = patch.checklistToggles ?? [];
+  if (expectedBaseSha256 && expectedBaseSha256 !== baseSourceSha256) {
+    const detail = `Expected base SHA-256 ${expectedBaseSha256}, got ${baseSourceSha256}`;
+    return refuse('base-sha-mismatch', detail);
   }
-
-  const unitMap = new Map<string, GitSourceUnit>();
-  for (const unit of parsed.units) {
-    unitMap.set(unit.id, unit);
-  }
-
-  const replacements = new Map<string, string>();
-  const deletions = new Set<string>();
-  const insertsAfter = new Map<
-    string | null,
-    Array<{ content: string; separatorBefore: string }>
-  >();
-
+  const plan: Plan = {
+    deletions: new Set(),
+    inserts: new Map(),
+    replacements: new Map(),
+  };
   const allowOpaqueEdits = patch.allowOpaqueEdits === true;
-  const frontmatterTargetedByOp = new Set<string>();
-
   for (const op of patch.operations ?? []) {
-    if (!op || typeof op !== 'object') {
-      return {
-        code: 'invalid-operation',
-        detail: 'Each patch operation must be a non-null object',
-        ok: false,
-      };
-    }
-    if (op.op === 'keep') {
-      if (typeof op.unitId !== 'string' || !unitMap.has(op.unitId)) {
-        return {
-          code: 'unit-not-found',
-          detail: `Unit "${String((op as { unitId?: unknown }).unitId)}" not found`,
-          ok: false,
-        };
-      }
-      continue;
-    }
-    if (op.op === 'replace') {
-      if (typeof op.unitId !== 'string' || typeof op.content !== 'string') {
-        return {
-          code: 'invalid-operation',
-          detail: 'Replace operation requires string unitId and content',
-          ok: false,
-        };
-      }
-      const targetUnit = unitMap.get(op.unitId);
-      if (!targetUnit) {
-        return {
-          code: 'unit-not-found',
-          detail: `Unit "${op.unitId}" not found`,
-          ok: false,
-        };
-      }
-      if (!allowOpaqueEdits && !targetUnit.editable) {
-        return {
-          code: 'opaque-unit-not-editable',
-          detail: `Unit "${op.unitId}" (${targetUnit.kind}) is preserved as non-editable and cannot be replaced without allowOpaqueEdits`,
-          ok: false,
-        };
-      }
-      if (deletions.has(op.unitId)) {
-        return {
-          code: 'conflicting-unit-patch',
-          detail: `Unit "${op.unitId}" cannot be both replaced and deleted`,
-          ok: false,
-        };
-      }
-      if (op.unitId === 'u_frontmatter') {
-        frontmatterTargetedByOp.add(op.unitId);
-      }
-      replacements.set(op.unitId, op.content);
-    } else if (op.op === 'delete') {
-      if (typeof op.unitId !== 'string') {
-        return {
-          code: 'invalid-operation',
-          detail: 'Delete operation requires string unitId',
-          ok: false,
-        };
-      }
-      const targetUnit = unitMap.get(op.unitId);
-      if (!targetUnit) {
-        return {
-          code: 'unit-not-found',
-          detail: `Unit "${op.unitId}" not found`,
-          ok: false,
-        };
-      }
-      if (!allowOpaqueEdits && !targetUnit.editable) {
-        return {
-          code: 'opaque-unit-not-editable',
-          detail: `Unit "${op.unitId}" (${targetUnit.kind}) is preserved as non-editable and cannot be deleted without allowOpaqueEdits`,
-          ok: false,
-        };
-      }
-      if (replacements.has(op.unitId)) {
-        return {
-          code: 'conflicting-unit-patch',
-          detail: `Unit "${op.unitId}" cannot be both replaced and deleted`,
-          ok: false,
-        };
-      }
-      if (op.unitId === 'u_frontmatter') {
-        frontmatterTargetedByOp.add(op.unitId);
-      }
-      deletions.add(op.unitId);
-    } else if (op.op === 'insert') {
-      if (typeof op.content !== 'string') {
-        return {
-          code: 'invalid-operation',
-          detail: 'Insert operation requires string content',
-          ok: false,
-        };
-      }
-      if (
-        op.afterUnitId !== null &&
-        (typeof op.afterUnitId !== 'string' || !unitMap.has(op.afterUnitId))
-      ) {
-        return {
-          code: 'unit-not-found',
-          detail: `Insert anchor "${String(op.afterUnitId)}" not found`,
-          ok: false,
-        };
-      }
-      // Keep leading frontmatter at offset 0: inserting with afterUnitId: null lands right after u_frontmatter when present.
-      const anchor =
-        op.afterUnitId === null &&
-        parsed.frontmatter &&
-        !deletions.has('u_frontmatter')
-          ? 'u_frontmatter'
-          : op.afterUnitId;
-      const list = insertsAfter.get(anchor) ?? [];
-      list.push({
-        content: op.content,
-        separatorBefore: op.separatorBefore ?? `${parsed.eol}${parsed.eol}`,
-      });
-      insertsAfter.set(anchor, list);
-    } else {
-      return {
-        code: 'invalid-operation',
-        detail: `Unsupported patch operation "${String((op as { op?: unknown }).op)}"`,
-        ok: false,
-      };
-    }
+    const refusal = planOperation(op, parsed, plan, allowOpaqueEdits);
+    if (refusal) return refusal;
   }
+  const refusal =
+    (patch.frontmatterPatch &&
+      planFrontmatter(parsed, patch.frontmatterPatch, plan)) ||
+    (toggles.length > 0 && planToggles(parsed, toggles, plan));
+  if (refusal) return refusal;
 
-  if (patch.frontmatterPatch) {
-    if (!parsed.frontmatter) {
-      return {
-        code: 'frontmatter-missing',
-        detail: 'Document has no leading frontmatter block to patch',
-        ok: false,
-      };
-    }
-    if (frontmatterTargetedByOp.has('u_frontmatter')) {
-      return {
-        code: 'conflicting-unit-patch',
-        detail:
-          'Cannot combine frontmatterPatch with an operation targeting u_frontmatter',
-        ok: false,
-      };
-    }
-    const fmRes = patchFrontmatterRaw(
-      parsed.frontmatter,
-      patch.frontmatterPatch
-    );
-    if (!fmRes.ok) {
-      return {
-        code: 'frontmatter-unsupported',
-        detail: fmRes.error,
-        ok: false,
-      };
-    }
-    if (fmRes.raw !== parsed.frontmatter.raw) {
-      replacements.set('u_frontmatter', fmRes.raw);
-    }
-  }
-
-  const checklistPatchedUnitIds = new Set<string>();
-  if (patch.checklistToggles && patch.checklistToggles.length > 0) {
-    const items = extractRfcChecklists(parsed.source, {
-      dialect: parsed.dialect,
-    });
-    const itemById = new Map<string, RfcChecklistItem>();
-    for (const item of items) {
-      itemById.set(item.id, item);
-    }
-    const perUnitToggles = new Map<
-      string,
-      Array<{ checked: boolean; offset: number }>
-    >();
-    for (const toggle of patch.checklistToggles) {
-      if (
-        !toggle ||
-        typeof toggle !== 'object' ||
-        typeof toggle.id !== 'string' ||
-        typeof toggle.checked !== 'boolean'
-      ) {
-        return {
-          code: 'invalid-operation',
-          detail:
-            'Checklist toggle entry must be an object with string id and boolean checked',
-          ok: false,
-        };
-      }
-      const item = itemById.get(toggle.id);
-      if (!item) {
-        return {
-          code: 'checklist-not-found',
-          detail: `Checklist item "${toggle.id}" not found`,
-          ok: false,
-        };
-      }
-      if (
-        toggle.expectedText !== undefined &&
-        normalizeChecklistText(toggle.expectedText) !== item.normalizedText
-      ) {
-        return {
-          code: 'checklist-conflict',
-          detail: `Checklist item "${toggle.id}" text changed since capture`,
-          ok: false,
-        };
-      }
-      if (
-        toggle.expectedChecked !== undefined &&
-        toggle.expectedChecked !== item.checked
-      ) {
-        return {
-          code: 'checklist-conflict',
-          detail: `Checklist item "${toggle.id}" state changed since capture`,
-          ok: false,
-        };
-      }
-      if (replacements.has(item.unitId) || deletions.has(item.unitId)) {
-        return {
-          code: 'conflicting-unit-patch',
-          detail: `Cannot combine checklistToggle and unit replace/delete on unit "${item.unitId}"`,
-          ok: false,
-        };
-      }
-      const list = perUnitToggles.get(item.unitId) ?? [];
-      list.push({ checked: toggle.checked, offset: item.unitLineOffset });
-      perUnitToggles.set(item.unitId, list);
-    }
-
-    for (const [unitId, toggles] of perUnitToggles) {
-      const unit = unitMap.get(unitId);
-      if (!unit) continue;
-      let nextRaw = unit.raw;
-      for (const t of toggles) {
-        nextRaw = toggleChecklistLineInUnit(nextRaw, t.offset, t.checked);
-      }
-      if (nextRaw !== unit.raw) {
-        replacements.set(unitId, nextRaw);
-        checklistPatchedUnitIds.add(unitId);
-      }
-    }
-  }
-
-  const normalizeInsertedEol = (text: string): string =>
-    parsed.eol === '\r\n'
-      ? text.replace(/\r?\n/g, '\r\n')
-      : text.replace(/\r\n/g, '\n');
-
-  const chunks: string[] = [];
-  if (parsed.leadingPrefix) {
-    chunks.push(parsed.leadingPrefix);
-  }
+  const { deletions, inserts, replacements } = plan;
+  const withEol = (text: string) => text.replaceAll(/\r?\n/g, eol);
+  const fileEnd = parsed.trailingNewline ? eol : '';
+  const lastKept = units.findLastIndex((unit) => !deletions.has(unit.id));
+  const lastInsert = units.findLastIndex((unit) => inserts.has(unit.id));
   const patchedUnitIds: string[] = [];
   const unchangedUnitIds: string[] = [];
-  const deletedUnitIds: string[] = [];
+  const chunks = parsed.leadingPrefix ? [parsed.leadingPrefix] : [];
   let insertedCount = 0;
-
-  const leadingInserts = insertsAfter.get(null) ?? [];
-  for (const ins of leadingInserts) {
-    chunks.push(normalizeInsertedEol(ins.content));
-    chunks.push(
-      parsed.units.length > 0
-        ? normalizeInsertedEol(ins.separatorBefore)
-        : parsed.trailingNewline
-          ? parsed.eol
-          : ''
-    );
-    insertedCount += 1;
-  }
-
-  let lastSurvivingIdx = -1;
-  for (let i = parsed.units.length - 1; i >= 0; i -= 1) {
-    if (!deletions.has(parsed.units[i].id)) {
-      lastSurvivingIdx = i;
-      break;
-    }
-  }
-
-  for (let i = 0; i < parsed.units.length; i += 1) {
-    const unit = parsed.units[i];
-    const isDeleted = deletions.has(unit.id);
-    const afterInserts = insertsAfter.get(unit.id) ?? [];
-    const hasTrailingInsertsAfterThis =
-      afterInserts.length > 0 ||
-      parsed.units
-        .slice(i + 1)
-        .some((u) => (insertsAfter.get(u.id)?.length ?? 0) > 0);
-    const effectiveSep =
-      i === lastSurvivingIdx &&
-      !hasTrailingInsertsAfterThis &&
-      deletedUnitIds.length +
-        parsed.units.slice(i + 1).filter((u) => deletions.has(u.id)).length >
-        0 &&
-      i < parsed.units.length - 1
-        ? parsed.trailingNewline
-          ? parsed.eol
-          : ''
-        : unit.separatorAfter;
-
-    if (isDeleted) {
-      deletedUnitIds.push(unit.id);
-    } else if (replacements.has(unit.id)) {
-      const replacementRaw = replacements.get(unit.id) ?? unit.raw;
-      const nextContent =
-        unit.id === 'u_frontmatter' ||
-        checklistPatchedUnitIds.has(unit.id) ||
-        replacementRaw.includes('\r\n') ||
-        parsed.eol === '\n'
-          ? replacementRaw
-          : normalizeInsertedEol(replacementRaw);
-      chunks.push(nextContent);
-      chunks.push(effectiveSep);
-      if (nextContent !== unit.raw) {
-        patchedUnitIds.push(unit.id);
-      } else {
-        unchangedUnitIds.push(unit.id);
+  const addInserts = (anchor: string | null, hasMore: boolean) => {
+    for (const { content, separatorBefore } of inserts.get(anchor) ?? []) {
+      const separator = withEol(separatorBefore);
+      const previous = chunks.at(-1);
+      if (anchor !== null && previous !== undefined) {
+        if (!previous.endsWith('\n')) chunks.push(separator);
+        else if (previous === eol) chunks.push(eol);
       }
-    } else {
-      chunks.push(unit.raw);
-      chunks.push(effectiveSep);
-      unchangedUnitIds.push(unit.id);
-    }
-
-    for (const ins of afterInserts) {
-      const prev = chunks.at(-1) ?? '';
-      if (chunks.length > 0 && !prev.endsWith('\n')) {
-        chunks.push(normalizeInsertedEol(ins.separatorBefore));
-      } else if (chunks.length > 0 && prev === parsed.eol) {
-        chunks.push(parsed.eol);
-      }
-      chunks.push(normalizeInsertedEol(ins.content));
-      const hasMoreSurviving = parsed.units
-        .slice(i + 1)
-        .some((u) => !deletions.has(u.id));
-      chunks.push(
-        hasMoreSurviving
-          ? normalizeInsertedEol(ins.separatorBefore)
-          : parsed.trailingNewline
-            ? parsed.eol
-            : ''
-      );
+      chunks.push(withEol(content), hasMore ? separator : fileEnd);
       insertedCount += 1;
     }
+  };
+
+  addInserts(null, units.length > 0);
+  for (const [index, { id, raw, separatorAfter }] of units.entries()) {
+    if (!deletions.has(id)) {
+      const next = replacements.get(id) ?? raw;
+      (next === raw ? unchangedUnitIds : patchedUnitIds).push(id);
+      // The blank lines in front of a deleted end go with it.
+      const isNewEnd =
+        index === lastKept && index < units.length - 1 && lastInsert < index;
+      chunks.push(next, isNewEnd ? fileEnd : separatorAfter);
+    }
+    addInserts(id, index < lastKept);
   }
 
   const content = (parsed.bom ? '\uFEFF' : '') + chunks.join('');
   const diff = computeUnifiedDiff(parsed.source, content, {
     filePath: patch.filePath,
   });
-
   return {
     bulkChangeWarning: diff.bulkChangeWarning,
     content,
-    deletedUnitIds,
+    deletedUnitIds: units.flatMap(({ id }) => (deletions.has(id) ? id : [])),
     diff,
     insertedCount,
     ok: true,

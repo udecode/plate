@@ -5,6 +5,8 @@ import {
   type Json,
   type NodeJSON,
 } from '../core';
+import { isRecord } from '../internal/engine-kit';
+import { readStoredFrontmatter } from './frontmatter-fields.internal';
 import {
   type DocId,
   type DocSummary,
@@ -13,240 +15,162 @@ import {
   type WorkspaceLinkKind,
   type WorkspaceLinkRef,
 } from './types';
-import {
-  cloneValue,
-  getPlainText,
-  isSafeObjectKey,
-} from './value-utils.internal';
-import { parseFrontmatter } from './values/frontmatter';
+import { cloneValue, getPlainText } from './value-utils.internal';
 
-const REF_QUERY_OR_HASH = /[?#]/;
-const MARKDOWN_FRONTMATTER_KEY = 'markdown.frontmatter';
+const nonEmptyStr = (value: unknown): string | undefined =>
+  typeof value === 'string' && value ? value : undefined;
 
-function parseSlashDocId(ref: string): DocId | null {
-  if (!ref.startsWith('/')) return null;
-  const rawTarget = ref.slice(1).split(REF_QUERY_OR_HASH, 1)[0]?.trim();
-  return rawTarget && !rawTarget.includes('/') ? parseDocId(rawTarget) : null;
+const trimmedStr = (value: unknown): string | undefined =>
+  typeof value === 'string' ? nonEmptyStr(value.trim()) : undefined;
+
+const trimmedList = (value: unknown): string[] =>
+  (Array.isArray(value) ? value : [value]).flatMap(
+    (item) => trimmedStr(item) ?? []
+  );
+
+interface LinkPlace {
+  readonly blockId?: string;
+  readonly label?: string;
+  readonly root?: string;
+}
+interface LinkTarget extends LinkPlace {
+  readonly id: DocId;
 }
 
-const nonEmptyStr = (v: unknown): string | undefined =>
-  typeof v === 'string' && v.length > 0 ? v : undefined;
+const parseUrl = (url: unknown): LinkTarget | null =>
+  typeof url === 'string' ? parseDocUrl(url) : null;
 
-const trimmedStr = (v: unknown): string | undefined => {
-  if (typeof v !== 'string') return undefined;
-  const trimmed = v.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
-};
+/** Reads a document address, or a `/doc-id` with its query and hash. */
+function parseRef(ref: string): LinkTarget | null {
+  const target = parseDocUrl(ref);
+  if (target || !ref.startsWith('/')) return target;
+  const name = ref.slice(1).split(/[?#]/, 1)[0].trim();
+  const id = name && !name.includes('/') ? parseDocId(name) : null;
+  return id && { id };
+}
 
-const optLinkMeta = (meta: {
-  blockId?: string;
-  label?: string;
-  root?: string;
-  sourceBlockId?: string;
-}) => ({
-  ...(meta.blockId !== undefined ? { blockId: meta.blockId } : {}),
-  ...(meta.label !== undefined ? { label: meta.label } : {}),
-  ...(meta.root !== undefined ? { root: meta.root } : {}),
-  ...(meta.sourceBlockId !== undefined
-    ? { sourceBlockId: meta.sourceBlockId }
-    : {}),
+/** Collects what the summary needs, in the order of the document. */
+class DocScan {
+  readonly links: WorkspaceLinkRef[] = [];
+  readonly tags = new Set<string>();
+  title?: string;
+  readonly #docId?: DocId;
+
+  constructor(docId?: DocId) {
+    this.#docId = docId;
+  }
+
+  read(nodes: readonly NodeJSON[], parentBlockId?: string): void {
+    for (const node of nodes) {
+      if (isTextNode(node)) {
+        const target = parseUrl((node as { url?: unknown }).url);
+        const label = trimmedStr(node.text);
+        if (target) this.#link('link', { ...target, label }, parentBlockId);
+      } else if (isElementNode(node)) {
+        const fields: Readonly<Record<string, unknown>> = node;
+        const blockId = typeof fields.id === 'string' ? fields.id : undefined;
+        const source = blockId ?? parentBlockId;
+        const isTitle =
+          fields.type === 'h1' ||
+          (fields.type === 'heading' && fields.level === 1);
+        if (isTitle) this.title ??= trimmedStr(getPlainText([node]));
+        this.#readElement(fields, source);
+        this.read(node.children, source);
+      }
+    }
+  }
+
+  #readElement(
+    fields: Readonly<Record<string, unknown>>,
+    source?: string
+  ): void {
+    const { ref, type } = fields;
+    const tag = type === 'tag' && trimmedStr(fields.value);
+    if (tag) this.tags.add(tag);
+    if (type === 'mention' && typeof ref === 'string') {
+      const target = parseRef(ref);
+      const label = trimmedStr(fields.value);
+      if (target) this.#link('link', { ...target, label }, source);
+    }
+    if (type === 'reference' && typeof ref === 'string') {
+      this.#readReference(fields, ref, source);
+    }
+
+    const target = parseUrl(
+      typeof fields.docUrl === 'string' ? fields.docUrl : fields.url
+    );
+    if (!target) return;
+    const isSynced =
+      type === 'synced_block' ||
+      (typeof fields.docUrl === 'string' &&
+        isRecord(fields.childRoots) &&
+        Object.keys(fields.childRoots).length > 0);
+    // A synced block whose source is this document does not link anywhere else.
+    if (isSynced && target.id === this.#docId) return;
+    const kind = type === 'embed' || isSynced ? 'embed' : 'link';
+    this.#link(kind, target, source);
+  }
+
+  #readReference(
+    fields: Readonly<Record<string, unknown>>,
+    ref: string,
+    source?: string
+  ): void {
+    const kind = fields.embed ? 'embed' : 'link';
+    const blockId = nonEmptyStr(fields.blockId);
+    const root = nonEmptyStr(fields.root);
+    const target = parseRef(ref);
+    const unresolvedTarget = trimmedStr(ref);
+    if (target) {
+      const place = {
+        blockId: blockId ?? target.blockId,
+        root: root ?? target.root,
+      };
+      this.#link(kind, { id: target.id, ...place }, source);
+    } else if (unresolvedTarget) {
+      const label = nonEmptyStr(fields.alias);
+      const place = linkPlace({ blockId, label, root }, source);
+      this.links.push({ kind, resolved: false, unresolvedTarget, ...place });
+    }
+  }
+
+  #link(
+    kind: WorkspaceLinkKind,
+    { id, ...place }: LinkTarget,
+    source?: string
+  ): void {
+    const rest = linkPlace(place, source);
+    this.links.push({ kind, resolved: true, targetId: id, ...rest });
+  }
+}
+
+/** Leaves out the fields that have no value. */
+const linkPlace = (
+  { blockId, label, root }: LinkPlace,
+  sourceBlockId?: string
+) => ({
+  ...(blockId !== undefined && { blockId }),
+  ...(label !== undefined && { label }),
+  ...(root !== undefined && { root }),
+  ...(sourceBlockId !== undefined && { sourceBlockId }),
 });
 
-function walkPlateDescendants(
-  nodes: readonly NodeJSON[],
-  links: WorkspaceLinkRef[],
-  tags: Set<string>,
-  state: { title?: string },
-  currentBlockId?: string,
-  docId?: DocId
-): void {
-  for (const node of nodes) {
-    if (isTextNode(node)) {
-      const record = node as Readonly<Record<string, unknown>>;
-      const parsed =
-        typeof record.url === 'string' ? parseDocUrl(record.url) : null;
-      if (parsed) {
-        links.push({
-          kind: 'link',
-          resolved: true,
-          targetId: parsed.id,
-          ...optLinkMeta({
-            blockId: parsed.blockId,
-            label: trimmedStr(node.text),
-            root: parsed.root,
-            sourceBlockId: currentBlockId,
-          }),
-        });
-      }
-      continue;
-    }
-
-    if (!isElementNode(node)) continue;
-
-    const record = node as Readonly<Record<string, unknown>>;
-    const blockId = typeof record.id === 'string' ? record.id : currentBlockId;
-
-    if (
-      state.title === undefined &&
-      ((record.type === 'heading' && record.level === 1) ||
-        record.type === 'h1')
-    ) {
-      const headingText = getPlainText([node]).trim();
-      if (headingText) state.title = headingText;
-    }
-
-    if (record.type === 'tag') {
-      const tag = trimmedStr(record.value);
-      if (tag) tags.add(tag);
-    }
-
-    if (record.type === 'mention' && typeof record.ref === 'string') {
-      const label = trimmedStr(record.value);
-      const parsedUrl = parseDocUrl(record.ref);
-      const targetId = parsedUrl?.id ?? parseSlashDocId(record.ref);
-      if (targetId) {
-        links.push({
-          kind: 'link',
-          resolved: true,
-          targetId,
-          ...optLinkMeta({
-            blockId: parsedUrl?.blockId,
-            label,
-            root: parsedUrl?.root,
-            sourceBlockId: blockId,
-          }),
-        });
-      }
-    }
-
-    if (record.type === 'reference' && typeof record.ref === 'string') {
-      const kind: WorkspaceLinkKind = record.embed ? 'embed' : 'link';
-      const parsedUrl = parseDocUrl(record.ref);
-      const refBlockId = nonEmptyStr(record.blockId);
-      const refRoot = nonEmptyStr(record.root);
-      const refAlias = nonEmptyStr(record.alias);
-      const targetId = parsedUrl?.id ?? parseSlashDocId(record.ref);
-      if (targetId) {
-        links.push({
-          kind,
-          resolved: true,
-          targetId,
-          ...optLinkMeta({
-            blockId: refBlockId ?? parsedUrl?.blockId,
-            root: refRoot ?? parsedUrl?.root,
-            sourceBlockId: blockId,
-          }),
-        });
-      } else {
-        const unresolvedTarget = trimmedStr(record.ref);
-        if (unresolvedTarget) {
-          links.push({
-            kind,
-            resolved: false,
-            unresolvedTarget,
-            ...optLinkMeta({
-              blockId: refBlockId,
-              label: refAlias,
-              root: refRoot,
-              sourceBlockId: blockId,
-            }),
-          });
-        }
-      }
-    }
-
-    const urlField =
-      typeof record.docUrl === 'string'
-        ? record.docUrl
-        : typeof record.url === 'string'
-          ? record.url
-          : undefined;
-    const parsedUrl = urlField !== undefined ? parseDocUrl(urlField) : null;
-    if (parsedUrl) {
-      const hasChildRoots =
-        typeof record.childRoots === 'object' &&
-        record.childRoots !== null &&
-        !Array.isArray(record.childRoots) &&
-        Object.keys(record.childRoots).length > 0;
-      const isSyncedPortal =
-        record.type === 'synced_block' ||
-        (hasChildRoots && typeof record.docUrl === 'string');
-
-      if (isSyncedPortal && docId !== undefined && parsedUrl.id === docId) {
-        walkPlateDescendants(node.children, links, tags, state, blockId, docId);
-        continue;
-      }
-
-      links.push({
-        kind: record.type === 'embed' || isSyncedPortal ? 'embed' : 'link',
-        resolved: true,
-        targetId: parsedUrl.id,
-        ...optLinkMeta({
-          blockId: parsedUrl.blockId,
-          root: parsedUrl.root,
-          sourceBlockId: blockId,
-        }),
-      });
-    }
-
-    walkPlateDescendants(node.children, links, tags, state, blockId, docId);
-  }
-}
-
-function toStringList(value: Json | undefined): string[] {
-  if (typeof value === 'string') {
-    const trimmed = value.trim();
-    return trimmed ? [trimmed] : [];
-  }
-  if (!Array.isArray(value)) return [];
-  return value.flatMap((item) => {
-    const trimmed = trimmedStr(item);
-    return trimmed ? [trimmed] : [];
-  });
-}
-
-function extractFrontmatterMeta(document: DocumentJSON): Readonly<{
-  aliases: readonly string[];
-  properties?: Readonly<Record<string, Json>>;
-  tags: readonly string[];
-  title?: string;
-}> {
-  const stored = document.meta?.[MARKDOWN_FRONTMATTER_KEY];
-  if (
-    typeof stored !== 'object' ||
-    stored === null ||
-    !('format' in stored) ||
-    !('value' in stored) ||
-    (stored.format !== 'yaml' && stored.format !== 'toml') ||
-    typeof stored.value !== 'string'
-  ) {
-    return { aliases: [], tags: [] };
-  }
-
-  const fence = stored.format === 'toml' ? '+++' : '---';
-  const parsed = parseFrontmatter(`${fence}\n${stored.value}\n${fence}\n`);
-  if (parsed.status !== 'valid') return { aliases: [], tags: [] };
-
-  const { fields } = parsed;
-  let title: string | undefined;
+function readFrontmatter(document: DocumentJSON) {
+  const stored = readStoredFrontmatter(document.meta);
+  const fields: Readonly<Record<string, Json>> =
+    stored.status === 'valid' ? stored.fields : {};
   const aliases: string[] = [];
   const tags: string[] = [];
-  for (const [key, val] of Object.entries(fields)) {
-    const lower = key.toLowerCase();
-    if (lower === 'title') title = trimmedStr(val) ?? title;
-    else if (lower === 'aliases' || lower === 'alias') {
-      aliases.push(...toStringList(val));
-    } else if (lower === 'tags' || lower === 'tag') {
-      tags.push(...toStringList(val));
+  let title: string | undefined;
+  for (const [key, value] of Object.entries(fields)) {
+    const name = key.toLowerCase();
+    if (name === 'title') title = trimmedStr(value) ?? title;
+    if (name === 'alias' || name === 'aliases') {
+      aliases.push(...trimmedList(value));
     }
+    if (name === 'tag' || name === 'tags') tags.push(...trimmedList(value));
   }
-
-  return {
-    aliases,
-    ...(Object.keys(fields).length > 0 ? { properties: fields } : {}),
-    tags,
-    ...(title !== undefined ? { title } : {}),
-  };
+  return { aliases, fields, tags, title };
 }
 
 /** Read context passed to `DocProjectionSpec.compute`. */
@@ -255,36 +179,19 @@ export interface DocProjectionReadContext {
   readonly [key: string]: unknown;
 }
 
+interface DocProjectionMethods {
+  readonly compute: (
+    ctx: DocProjectionReadContext,
+    docId: DocId
+  ) => Partial<DocSummary>;
+  readonly equals: (a: Partial<DocSummary>, b: Partial<DocSummary>) => boolean;
+  readonly project: (doc: DocumentJSON, docId: DocId) => Partial<DocSummary>;
+}
+
 /** Document summary projector contract used by `Workspace` and `WorkspaceSyncServer`. */
 export type DocProjectionSpec =
-  | Readonly<{
-      readonly compute: (
-        ctx: DocProjectionReadContext,
-        docId: DocId
-      ) => Partial<DocSummary>;
-      readonly equals?: (
-        a: Partial<DocSummary>,
-        b: Partial<DocSummary>
-      ) => boolean;
-      readonly project?: (
-        doc: DocumentJSON,
-        docId: DocId
-      ) => Partial<DocSummary>;
-    }>
-  | Readonly<{
-      readonly compute?: (
-        ctx: DocProjectionReadContext,
-        docId: DocId
-      ) => Partial<DocSummary>;
-      readonly equals?: (
-        a: Partial<DocSummary>,
-        b: Partial<DocSummary>
-      ) => boolean;
-      readonly project: (
-        doc: DocumentJSON,
-        docId: DocId
-      ) => Partial<DocSummary>;
-    }>;
+  | (Partial<DocProjectionMethods> & Pick<DocProjectionMethods, 'compute'>)
+  | (Partial<DocProjectionMethods> & Pick<DocProjectionMethods, 'project'>);
 
 /** Evaluates a `DocProjectionSpec` against a document value to produce summary fields. */
 export function runDocProjection(
@@ -293,8 +200,7 @@ export function runDocProjection(
   docId: DocId
 ): Partial<DocSummary> {
   if (spec.project) return spec.project(doc, docId);
-  if (spec.compute) return spec.compute({ value: () => doc }, docId);
-  return {};
+  return spec.compute?.({ value: () => doc }, docId) ?? {};
 }
 
 /** Extracts a normalized workspace summary input from a Plate document value. */
@@ -302,76 +208,43 @@ export function extractPlateDocProjection(
   document: DocumentJSON,
   docId?: DocId
 ): Partial<DocSummary> {
-  const links: WorkspaceLinkRef[] = [];
-  const tags = new Set<string>();
-  const state: { title?: string } = {};
-
-  if (Array.isArray(document.children)) {
-    walkPlateDescendants(
-      document.children,
-      links,
-      tags,
-      state,
-      undefined,
-      docId
-    );
-  }
-  for (const rootChildren of Object.values(document.roots ?? {})) {
-    if (Array.isArray(rootChildren)) {
-      walkPlateDescendants(rootChildren, links, tags, state, undefined, docId);
-    }
+  const { children, roots = {} } = document;
+  const meta: Readonly<Record<string, unknown>> = isRecord(document.meta)
+    ? document.meta
+    : {};
+  const scan = new DocScan(docId);
+  for (const nodes of [children, ...Object.values(roots)]) {
+    if (Array.isArray(nodes)) scan.read(nodes);
   }
 
-  const fmMeta = extractFrontmatterMeta(document);
-  for (const tag of fmMeta.tags) tags.add(tag);
-
-  const bodyText = Array.isArray(document.children)
-    ? getPlainText(document.children)
-    : '';
-  const { meta } = document;
-  const properties: Record<string, unknown> = {};
-  if (meta && typeof meta === 'object') {
-    for (const key of Object.keys(meta)) {
-      if (isSafeObjectKey(key) && Object.hasOwn(meta, key)) {
-        properties[key] = cloneValue(meta[key]);
-      }
-    }
-  }
-  if (fmMeta.properties) Object.assign(properties, fmMeta.properties);
-  if (Array.isArray(meta?.tags)) {
-    for (const v of meta.tags) {
-      const tag = trimmedStr(v);
-      if (tag) tags.add(tag);
-    }
-  }
+  const frontmatter = readFrontmatter(document);
+  const metaTags = Array.isArray(meta.tags) ? trimmedList(meta.tags) : [];
+  const tags = new Set([...scan.tags, ...frontmatter.tags, ...metaTags]);
+  const metaAliases = Array.isArray(meta.aliases) ? meta.aliases : [];
   const aliases = [
-    ...fmMeta.aliases,
-    ...(Array.isArray(meta?.aliases)
-      ? meta.aliases.filter((v): v is string => typeof v === 'string')
-      : []),
+    ...frontmatter.aliases,
+    ...metaAliases.filter((alias) => typeof alias === 'string'),
   ];
-  const resolvedTitle =
-    fmMeta.title ??
-    (meta && typeof meta.title === 'string' ? meta.title : undefined) ??
-    state.title;
+  const properties = { ...cloneValue(meta), ...frontmatter.fields };
+  const metaTitle = typeof meta.title === 'string' ? meta.title : undefined;
+  const title = frontmatter.title ?? metaTitle ?? scan.title;
+  const bodyText = Array.isArray(children) ? getPlainText(children) : '';
 
   return {
-    ...(aliases.length > 0 ? { aliases } : {}),
-    ...(bodyText.length > 0 ? { bodyText } : {}),
-    ...(docId !== undefined ? { docId, id: docId } : {}),
-    links,
-    ...(Object.keys(properties).length > 0 ? { properties } : {}),
-    ...(tags.size > 0 ? { tags: [...tags] } : {}),
-    ...(resolvedTitle !== undefined ? { title: resolvedTitle } : {}),
+    ...(aliases.length > 0 && { aliases }),
+    ...(bodyText && { bodyText }),
+    ...(docId !== undefined && { docId, id: docId }),
+    links: scan.links,
+    ...(Object.keys(properties).length > 0 && { properties }),
+    ...(tags.size > 0 && { tags: [...tags] }),
+    ...(title !== undefined && { title }),
   };
 }
 
 /** Creates the standard headless Plate document summary projector (title, bodyText, links, frontmatter, properties). */
-export function createPlateDocProjection(): DocProjectionSpec {
-  const project = (doc: DocumentJSON, docId: DocId): Partial<DocSummary> =>
-    extractPlateDocProjection(doc, docId);
-  return Object.freeze({
-    compute: (ctx, docId) => project(ctx.value(), docId),
-    project,
+export const createPlateDocProjection = (): DocProjectionSpec =>
+  Object.freeze({
+    compute: (ctx: DocProjectionReadContext, docId: DocId) =>
+      extractPlateDocProjection(ctx.value(), docId),
+    project: extractPlateDocProjection,
   });
-}

@@ -1,4 +1,4 @@
-import { isPrototypeKey } from '../values';
+import { isReserved } from '../../internal/engine-kit';
 
 /** Constant document tabs manifest root used by the workspace document tabs manifest, routing, and cascade engine. */
 export const DOCUMENT_TABS_MANIFEST_ROOT = 'doc-tabs' as const;
@@ -96,18 +96,14 @@ export type DocumentTabManifestElement = Readonly<{
 export function isValidDocumentTabId(tabId: unknown): tabId is string {
   return (
     typeof tabId === 'string' &&
-    !isPrototypeKey(tabId) &&
+    !isReserved(tabId) &&
     DOCUMENT_TAB_ID_RE.test(tabId)
   );
 }
 
 /** Evaluates is document tab root in the workspace document tabs manifest, routing, and cascade engine. */
-export function isDocumentTabRoot(root: string): boolean {
-  if (root === 'main') return true;
-  if (!root.startsWith(DOCUMENT_TAB_ROOT_PREFIX)) return false;
-
-  return isValidDocumentTabId(root.slice(DOCUMENT_TAB_ROOT_PREFIX.length));
-}
+export const isDocumentTabRoot = (root: string): boolean =>
+  parseDocumentTabIdFromRoot(root) !== null;
 
 /** Evaluates to document tab root key in the workspace document tabs manifest, routing, and cascade engine. */
 export function toDocumentTabRootKey(tabId: string): string {
@@ -115,17 +111,15 @@ export function toDocumentTabRootKey(tabId: string): string {
   if (!isValidDocumentTabId(tabId)) {
     throw new Error(`Invalid document tab id "${String(tabId)}".`);
   }
-
-  return `${DOCUMENT_TAB_ROOT_PREFIX}${tabId}`;
+  return DOCUMENT_TAB_ROOT_PREFIX + tabId;
 }
 
 /** Evaluates parse document tab id from root in the workspace document tabs manifest, routing, and cascade engine. */
 export function parseDocumentTabIdFromRoot(root: string): string | null {
   if (root === 'main') return 'main';
-  if (!root.startsWith(DOCUMENT_TAB_ROOT_PREFIX)) return null;
-  const candidate = root.slice(DOCUMENT_TAB_ROOT_PREFIX.length);
-
-  return isValidDocumentTabId(candidate) ? candidate : null;
+  const tabId = root.slice(DOCUMENT_TAB_ROOT_PREFIX.length);
+  const isTab = root.startsWith(DOCUMENT_TAB_ROOT_PREFIX);
+  return isTab && isValidDocumentTabId(tabId) ? tabId : null;
 }
 
 /** Evaluates sanitize tab title in the workspace document tabs manifest, routing, and cascade engine. */
@@ -134,21 +128,18 @@ export function sanitizeTabTitle(
   fallback = 'Untitled tab'
 ): string {
   if (typeof raw !== 'string') return fallback;
-  const cleaned = raw.replace(/[\r\n\t]+/g, ' ').trim();
-
-  return cleaned.length > 0 ? cleaned.slice(0, 120) : fallback;
+  const title = raw.replaceAll(/[\r\n\t]+/g, ' ').trim();
+  return title.slice(0, 120) || fallback;
 }
 
 /** Evaluates normalize tab id slug in the workspace document tabs manifest, routing, and cascade engine. */
 export function normalizeTabIdSlug(raw: string, fallback = 'tab'): string {
-  const lowered = raw
+  const slug = raw
     .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, '-')
-    .replace(/^[-_]+|[-_]+$/g, '')
+    .replaceAll(/[^a-z0-9_-]+/g, '-')
+    .replaceAll(/^[-_]+|[-_]+$/g, '')
     .slice(0, 56);
-  const candidate = lowered.length > 0 ? lowered : fallback;
-
-  return isValidDocumentTabId(candidate) ? candidate : fallback;
+  return isValidDocumentTabId(slug) ? slug : fallback;
 }
 
 /** Evaluates mint unique tab id in the workspace document tabs manifest, routing, and cascade engine. */
@@ -156,17 +147,12 @@ export function mintUniqueTabId(
   preferred: string,
   existingIds: ReadonlySet<string>
 ): string {
-  const base = normalizeTabIdSlug(preferred, 'tab');
-  if (base !== 'main' && !existingIds.has(base)) return base;
-
-  for (let i = 2; i < 10_000; i += 1) {
-    const candidate = `${base.slice(0, 54)}-${i}`;
-    if (candidate !== 'main' && !existingIds.has(candidate)) {
-      return candidate;
-    }
+  const base = normalizeTabIdSlug(preferred);
+  let tabId = base;
+  for (let count = 2; tabId === 'main' || existingIds.has(tabId); count += 1) {
+    tabId = `${base.slice(0, 54)}-${count}`;
   }
-
-  return `tab-${Date.now().toString(36)}`;
+  return tabId;
 }
 
 /**
@@ -177,23 +163,15 @@ export function resolveTabAncestry(
   extracted: DocumentTabsExtractionResult,
   tabId: string
 ): readonly string[] | null {
-  const start = extracted.byId.get(tabId);
-  if (!start) return null;
-
-  const chain: string[] = [start.tabId];
-  const seen = new Set<string>([start.tabId]);
-  let cursor = start.parentTabId;
-
-  while (cursor !== null) {
-    if (seen.has(cursor)) return null;
-    const parent = extracted.byId.get(cursor);
-    if (!parent) return null;
-    seen.add(cursor);
-    chain.push(parent.tabId);
-    cursor = parent.parentTabId;
+  const chain = new Set<string>();
+  let current: string | null = tabId;
+  while (current !== null) {
+    const tab = extracted.byId.get(current);
+    if (!tab || chain.has(current)) return null;
+    chain.add(current);
+    current = tab.parentTabId;
   }
-
-  return Object.freeze(chain);
+  return Object.freeze([...chain]);
 }
 
 /** Collect `tabId` and all descendant tab IDs in pre-order. */
@@ -201,49 +179,16 @@ export function collectTabSubtreeIds(
   extracted: DocumentTabsExtractionResult,
   tabId: string
 ): readonly string[] {
-  const result: string[] = [];
-
-  const visit = (
+  const collect = (
     nodes: readonly DocumentTabNode[],
-    capturing: boolean
-  ): void => {
-    for (const node of nodes) {
-      const nextCapturing = capturing || node.tabId === tabId;
-      if (nextCapturing) {
-        result.push(node.tabId);
-      }
-      visit(node.children, nextCapturing);
-    }
-  };
-
-  visit(extracted.tree, false);
-
-  return Object.freeze(result);
-}
-
-function getSubtreeHeight(
-  nodes: readonly DocumentTabNode[],
-  tabId: string
-): number | null {
-  for (const node of nodes) {
-    if (node.tabId === tabId) {
-      const measure = (current: DocumentTabNode): number => {
-        if (current.children.length === 0) return 0;
-        let maxChild = 0;
-        for (const child of current.children) {
-          maxChild = Math.max(maxChild, 1 + measure(child));
-        }
-
-        return maxChild;
-      };
-
-      return measure(node);
-    }
-    const found = getSubtreeHeight(node.children, tabId);
-    if (found !== null) return found;
-  }
-
-  return null;
+    isInside: boolean
+  ): string[] =>
+    nodes.flatMap((node) => {
+      const isWanted = isInside || node.tabId === tabId;
+      const below = collect(node.children, isWanted);
+      return isWanted ? [node.tabId, ...below] : below;
+    });
+  return Object.freeze(collect(extracted.tree, false));
 }
 
 /**
@@ -255,21 +200,14 @@ export function canReparentTab(
   tabId: string,
   nextParentTabId: string | null
 ): boolean {
-  if (tabId === 'main') return false;
-  if (!extracted.byId.has(tabId)) return false;
-
-  const height = getSubtreeHeight(extracted.tree, tabId);
-  if (height === null) return false;
-
-  if (nextParentTabId === null) {
-    return height < DOCUMENT_TAB_MAX_DEPTH;
-  }
-
-  const parent = extracted.byId.get(nextParentTabId);
-  if (!parent) return false;
-
-  const subtreeIds = new Set(collectTabSubtreeIds(extracted, tabId));
-  if (subtreeIds.has(nextParentTabId)) return false;
-
-  return parent.nestingLevel + 1 + height < DOCUMENT_TAB_MAX_DEPTH;
+  const { byId } = extracted;
+  const tab = byId.get(tabId);
+  const parent = nextParentTabId === null ? null : byId.get(nextParentTabId);
+  const subtree = collectTabSubtreeIds(extracted, tabId);
+  if (tabId === 'main' || !tab || parent === undefined) return false;
+  if (parent && subtree.includes(parent.tabId)) return false;
+  const nextLevel = parent ? parent.nestingLevel + 1 : 0;
+  const levels = subtree.map((id) => byId.get(id)?.nestingLevel ?? 0);
+  const height = Math.max(...levels) - tab.nestingLevel;
+  return nextLevel + height < DOCUMENT_TAB_MAX_DEPTH;
 }

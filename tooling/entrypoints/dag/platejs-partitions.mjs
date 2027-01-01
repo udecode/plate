@@ -187,6 +187,6 @@ export const platejsTaskPartitions = singletonPartitions([
   'upload',
   'virtualized',
   'workspace/blobs',
+  'workspace/frontmatter-fields',
   'workspace/synced-block',
-  'workspace/values',
 ]);

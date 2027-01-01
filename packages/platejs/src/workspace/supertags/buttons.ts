@@ -1,4 +1,4 @@
-import { fnv1aHex8 } from '../values';
+import { fnv1aHex8 } from '../../internal/engine-kit';
 import {
   type SupertagDocumentRecord,
   evaluateDocumentAgainstSchemas,

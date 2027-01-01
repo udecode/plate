@@ -21,8 +21,8 @@
     "../src/workspace/server/**/*",
     "../src/workspace/supertags/**/*",
     "../src/workspace/blobs/**/*",
+    "../src/workspace/frontmatter-fields.internal.*",
     "../src/workspace/synced-block/**/*",
-    "../src/workspace/values/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",
@@ -41,16 +41,19 @@
       "path": "./edge-crypto.json"
     },
     {
+      "path": "./engine-kit.json"
+    },
+    {
       "path": "./labs-lens.json"
     },
     {
       "path": "./workspace-blobs.json"
     },
     {
-      "path": "./workspace-synced-block.json"
+      "path": "./workspace-frontmatter-fields.json"
     },
     {
-      "path": "./workspace-values.json"
+      "path": "./workspace-synced-block.json"
     }
   ]
 }

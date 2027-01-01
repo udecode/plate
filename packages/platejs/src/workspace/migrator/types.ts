@@ -1,6 +1,6 @@
-import type { StrictFrontmatterScalar } from '../values/frontmatter';
+import type { StrictFrontmatterScalar } from '../frontmatter-fields.internal';
 
-/** Allowed migration source format values ('confluence' | 'docx' | 'enex' | 'logseq' | 'notion' (6 variants)) in the workspace migrator and CloudSafe import engine. */
+/** The app that an export comes from. */
 export type MigrationSourceFormat =
   | 'confluence'
   | 'docx'
@@ -9,7 +9,7 @@ export type MigrationSourceFormat =
   | 'notion'
   | 'obsidian';
 
-/** Allowed migration dlp detector values ('api-token' | 'aws-key' | 'credit-card' | 'email' | 'iban' (7 variants)) in the workspace migrator and CloudSafe import engine. */
+/** A kind of secret or personal number that the scan can find. */
 export type MigrationDlpDetector =
   | 'api-token'
   | 'aws-key'
@@ -19,13 +19,13 @@ export type MigrationDlpDetector =
   | 'private-key'
   | 'ssn';
 
-/** Allowed migration csv formula policy values ('block' | 'flag' | 'neutralize') in the workspace migrator and CloudSafe import engine. */
+/** What happens to a cell that a spreadsheet would run. */
 export type MigrationCsvFormulaPolicy = 'block' | 'flag' | 'neutralize';
 
-/** Allowed migration dlp action values ('auto-tag-private' | 'block' | 'redact') in the workspace migrator and CloudSafe import engine. */
+/** What happens to a note that has a secret in it. */
 export type MigrationDlpAction = 'auto-tag-private' | 'block' | 'redact';
 
-/** Allowed migration error code values ('migration-confluence-xml-backup-unsupported' | 'migration-input-too-large' | 'migration-xml-depth-exceeded' | 'migration-xml-nodes-exceeded' | 'migration-xml-xxe-blocked' (14 variants)) in the workspace migrator and CloudSafe import engine. */
+/** Why an input is refused as a whole. */
 export type MigrationErrorCode =
   | 'migration-confluence-xml-backup-unsupported'
   | 'migration-input-too-large'
@@ -42,7 +42,7 @@ export type MigrationErrorCode =
   | 'migration-zip-path-traversal'
   | 'migration-zip-symlink';
 
-/** Implements workspace migration error in the workspace migrator and CloudSafe import engine. */
+/** Thrown when an input is refused as a whole. Smaller problems go to the ledger. */
 export class WorkspaceMigrationError extends Error {
   readonly code: MigrationErrorCode;
   readonly entryPath?: string;
@@ -55,7 +55,7 @@ export class WorkspaceMigrationError extends Error {
   }
 }
 
-/** Structured migration limits contract in the workspace migrator and CloudSafe import engine. */
+/** How much an input may have. Each limit has a safe default. */
 export type MigrationLimits = Readonly<{
   maxAssetBytes?: number;
   maxAssets?: number;
@@ -73,7 +73,7 @@ export type MigrationLimits = Readonly<{
   minRatioCheckBytes?: number;
 }>;
 
-/** Constant default migration dlp detectors used by the workspace migrator and CloudSafe import engine. */
+/** The detectors that run when nobody picks any. Mail addresses are too common to count. */
 export const DEFAULT_MIGRATION_DLP_DETECTORS: readonly MigrationDlpDetector[] =
   Object.freeze([
     'api-token',
@@ -84,7 +84,7 @@ export const DEFAULT_MIGRATION_DLP_DETECTORS: readonly MigrationDlpDetector[] =
     'ssn',
   ]);
 
-/** Structured migration cloud safe policy contract in the workspace migrator and CloudSafe import engine. */
+/** Which frontmatter keys keep a note away from the cloud. */
 export type MigrationCloudSafePolicy = Readonly<{
   denyWhenFalseKeys?: readonly string[];
   denyWhenTrueKeys?: readonly string[];
@@ -93,10 +93,10 @@ export type MigrationCloudSafePolicy = Readonly<{
   requireExplicitOptIn?: boolean;
 }>;
 
-export type { StrictFrontmatterScalar } from '../values/frontmatter';
+export type { StrictFrontmatterScalar } from '../frontmatter-fields.internal';
 
-/** Union of 3 strict frontmatter classification shapes in the workspace migrator and CloudSafe import engine. */
-export type StrictFrontmatterClassification =
+/** What the header of a note says, or why nobody can read it. */
+type StrictFrontmatterClassification =
   | Readonly<{
       status: 'absent';
     }>
@@ -111,7 +111,7 @@ export type StrictFrontmatterClassification =
       status: 'malformed';
     }>;
 
-/** Union of 2 cloud safe strict evaluation shapes in the workspace migrator and CloudSafe import engine. */
+/** Whether a note may leave for the cloud, and the key that says no. */
 export type CloudSafeStrictEvaluation =
   | Readonly<{
       classification: StrictFrontmatterClassification;
@@ -128,14 +128,14 @@ export type CloudSafeStrictEvaluation =
         | 'frontmatter-private';
     }>;
 
-/** Structured migration input entry contract in the workspace migrator and CloudSafe import engine. */
+/** One file of an export, as bytes or as text. */
 export type MigrationInputEntry = Readonly<{
   bytes?: Uint8Array;
   path: string;
   text?: string;
 }>;
 
-/** Union of 2 migration input shapes in the workspace migrator and CloudSafe import engine. */
+/** An export, either as its files or as one archive. */
 export type MigrationInput =
   | Readonly<{
       entries: readonly MigrationInputEntry[];
@@ -149,7 +149,7 @@ export type MigrationInput =
       sourceHint?: MigrationSourceFormat;
     }>;
 
-/** Structured migration source detection contract in the workspace migrator and CloudSafe import engine. */
+/** The format that an export seems to have, and why. */
 export type MigrationSourceDetection = Readonly<{
   confidence: number;
   counts: Readonly<{
@@ -164,7 +164,7 @@ export type MigrationSourceDetection = Readonly<{
   reasons: readonly string[];
 }>;
 
-/** Structured migration archive entry contract in the workspace migrator and CloudSafe import engine. */
+/** One file of an archive, after it was expanded and checked. */
 export type MigrationArchiveEntry = Readonly<{
   bytes: Uint8Array;
   compressedSize: number;
@@ -174,7 +174,7 @@ export type MigrationArchiveEntry = Readonly<{
   uncompressedSize: number;
 }>;
 
-/** Structured migration archive read result contract in the workspace migrator and CloudSafe import engine. */
+/** All files of an archive, and how much they took. */
 export type MigrationArchiveReadResult = Readonly<{
   entries: readonly MigrationArchiveEntry[];
   skippedControlEntries: readonly string[];
@@ -182,25 +182,10 @@ export type MigrationArchiveReadResult = Readonly<{
   totalExpandedBytes: number;
 }>;
 
-/** Allowed migration xml mode values ('docx' | 'enex-inner' | 'enex-outer' | 'strict') in the workspace migrator and CloudSafe import engine. */
-export type MigrationXmlMode = 'docx' | 'enex-inner' | 'enex-outer' | 'strict';
-
-/** Structured migration xml event handlers contract in the workspace migrator and CloudSafe import engine. */
-export type MigrationXmlEventHandlers = Readonly<{
-  onCdata?: (text: string) => void;
-  onCloseTag?: (tagName: string) => void;
-  onOpenTag?: (
-    tagName: string,
-    attrs: Readonly<Record<string, string>>,
-    selfClosing: boolean
-  ) => void;
-  onText?: (text: string) => void;
-}>;
-
-/** Allowed loss fidelity severity values ('info' | 'loss' | 'quarantined' | 'warning') in the workspace migrator and CloudSafe import engine. */
+/** How much an entry of the ledger matters. */
 export type LossFidelitySeverity = 'info' | 'loss' | 'quarantined' | 'warning';
 
-/** Allowed loss fidelity category values ('asset' | 'dlp' | 'format' | 'formula' | 'frontmatter' (9 variants)) in the workspace migrator and CloudSafe import engine. */
+/** What an entry of the ledger is about. */
 export type LossFidelityCategory =
   | 'asset'
   | 'dlp'
@@ -212,7 +197,7 @@ export type LossFidelityCategory =
   | 'path'
   | 'security';
 
-/** Structured loss fidelity entry contract in the workspace migrator and CloudSafe import engine. */
+/** Something that the migration changed, left out or could not keep. */
 export type LossFidelityEntry = Readonly<{
   category: LossFidelityCategory;
   code: string;
@@ -223,7 +208,30 @@ export type LossFidelityEntry = Readonly<{
   targetPath?: string;
 }>;
 
-/** Allowed quarantine category values ('csv-injection' | 'dlp-pii' | 'encrypted-zip' | 'macro-vba' | 'path-traversal' (10 variants)) in the workspace migrator and CloudSafe import engine. */
+/** Where the steps of a migration write what they changed or refused. */
+export type MigrationLog = Readonly<{
+  ledger: LossFidelityEntry[];
+  quarantine: QuarantineFinding[];
+}>;
+
+/** What reading an export needs, besides its files. */
+export type ExtractContext = MigrationLog &
+  Readonly<{ limits: Readonly<Required<MigrationLimits>> }>;
+/** What every step behind the reading needs. */
+export type MigrationRun = ExtractContext &
+  Readonly<{
+    cloudSafePolicy?: MigrationCloudSafePolicy;
+    csvFormulaPolicy: MigrationCsvFormulaPolicy;
+    dlpAction: MigrationDlpAction;
+    dlpDetectors: readonly MigrationDlpDetector[];
+    input: NormalizedWorkspaceInput;
+    /** Takes secrets out of a value, unless the run only marks them as private. */
+    redact: <T>(value: T) => T;
+    /** Lower-case paths that are taken. */
+    usedPaths: Set<string>;
+  }>;
+
+/** The kind of threat that a finding is. */
 export type QuarantineCategory =
   | 'csv-injection'
   | 'dlp-pii'
@@ -236,7 +244,7 @@ export type QuarantineCategory =
   | 'xxe'
   | 'zip-bomb';
 
-/** Structured quarantine finding contract in the workspace migrator and CloudSafe import engine. */
+/** A threat that the migration made harmless. It never quotes the text that it found. */
 export type QuarantineFinding = Readonly<{
   action:
     | 'auto-tagged-private'
@@ -254,13 +262,13 @@ export type QuarantineFinding = Readonly<{
   targetPath?: string;
 }>;
 
-/** Structured migration cloud safe status contract in the workspace migrator and CloudSafe import engine. */
+/** Whether something stays private, and why. */
 export type MigrationCloudSafeStatus = Readonly<{
   private: boolean;
   reasons: readonly string[];
 }>;
 
-/** Structured migration link rewrite contract in the workspace migrator and CloudSafe import engine. */
+/** A link before and after the migration. */
 export type MigrationLinkRewrite = Readonly<{
   from: string;
   resolvedPath?: string;
@@ -268,7 +276,7 @@ export type MigrationLinkRewrite = Readonly<{
   to: string;
 }>;
 
-/** Structured migrated document contract in the workspace migrator and CloudSafe import engine. */
+/** A note of the new vault. */
 export type MigratedDocument = Readonly<{
   assets: readonly string[];
   body: string;
@@ -284,7 +292,7 @@ export type MigratedDocument = Readonly<{
   vaultPath: string;
 }>;
 
-/** Allowed migrated record column kind values ('boolean' | 'date' | 'email' | 'multi_select' | 'number' (8 variants)) in the workspace migrator and CloudSafe import engine. */
+/** The type of a column, which comes from its values. */
 export type MigratedRecordColumnKind =
   | 'boolean'
   | 'date'
@@ -295,7 +303,7 @@ export type MigratedRecordColumnKind =
   | 'text'
   | 'url';
 
-/** Structured migrated record column contract in the workspace migrator and CloudSafe import engine. */
+/** A column of a migrated table. */
 export type MigratedRecordColumn = Readonly<{
   id: string;
   kind: MigratedRecordColumnKind;
@@ -303,7 +311,7 @@ export type MigratedRecordColumn = Readonly<{
   options?: readonly string[];
 }>;
 
-/** Union of 5 migrated record cell shapes in the workspace migrator and CloudSafe import engine. */
+/** The value of one cell. */
 export type MigratedRecordCell =
   | boolean
   | null
@@ -311,7 +319,7 @@ export type MigratedRecordCell =
   | string
   | readonly string[];
 
-/** Structured migrated record row contract in the workspace migrator and CloudSafe import engine. */
+/** A row of a migrated table, with the note that stands for it. */
 export type MigratedRecordRow = Readonly<{
   cells: Readonly<Record<string, MigratedRecordCell>>;
   id: string;
@@ -319,7 +327,7 @@ export type MigratedRecordRow = Readonly<{
   title: string;
 }>;
 
-/** Structured migrated record table contract in the workspace migrator and CloudSafe import engine. */
+/** A migrated table as a `.base` file, as Markdown and as safe CSV. */
 export type MigratedRecordTable = Readonly<{
   basePath: string;
   baseYaml: string;
@@ -334,7 +342,7 @@ export type MigratedRecordTable = Readonly<{
   sourcePath: string;
 }>;
 
-/** Structured migrated asset contract in the workspace migrator and CloudSafe import engine. */
+/** A file that a note uses. */
 export type MigratedAsset = Readonly<{
   bytes?: Uint8Array;
   cloudSafePrivate: boolean;
@@ -349,7 +357,7 @@ export type MigratedAsset = Readonly<{
   vaultPath: string;
 }>;
 
-/** Structured migration link graph contract in the workspace migrator and CloudSafe import engine. */
+/** Every link that was found, by how it resolved. */
 export type MigrationLinkGraph = Readonly<{
   ambiguous: ReadonlyArray<
     Readonly<{
@@ -373,7 +381,7 @@ export type MigrationLinkGraph = Readonly<{
   >;
 }>;
 
-/** Structured migration artifact manifest entry contract in the workspace migrator and CloudSafe import engine. */
+/** One file of the new vault with its digest. */
 export type MigrationArtifactManifestEntry = Readonly<{
   cloudSafePrivate: boolean;
   kind: 'asset' | 'base' | 'document' | 'ledger';
@@ -382,7 +390,7 @@ export type MigrationArtifactManifestEntry = Readonly<{
   sizeBytes: number;
 }>;
 
-/** Structured migration report contract in the workspace migrator and CloudSafe import engine. */
+/** The new vault, and everything that happened on the way. */
 export type MigrationReport = Readonly<{
   assets: readonly MigratedAsset[];
   cloudSafePrivateCount: number;
@@ -412,7 +420,7 @@ export type MigrationReport = Readonly<{
   }>;
 }>;
 
-/** Structured normalized source document contract in the workspace migrator and CloudSafe import engine. */
+/** A note of any source, before it has a place in the vault. */
 export type NormalizedSourceDocument = Readonly<{
   aliases?: readonly string[];
   body: string;
@@ -428,14 +436,14 @@ export type NormalizedSourceDocument = Readonly<{
   updated?: string;
 }>;
 
-/** Structured normalized source table contract in the workspace migrator and CloudSafe import engine. */
+/** A table of any source. */
 export type NormalizedSourceTable = Readonly<{
   name: string;
   rows: ReadonlyArray<Readonly<Record<string, string>>>;
   sourcePath: string;
 }>;
 
-/** Structured normalized source asset contract in the workspace migrator and CloudSafe import engine. */
+/** A file of any source. */
 export type NormalizedSourceAsset = Readonly<{
   bytes?: Uint8Array;
   externalUrl?: string;
@@ -443,7 +451,7 @@ export type NormalizedSourceAsset = Readonly<{
   sourcePath: string;
 }>;
 
-/** Structured normalized workspace input contract in the workspace migrator and CloudSafe import engine. */
+/** What every source format turns into before the migration starts. */
 export type NormalizedWorkspaceInput = Readonly<{
   assets?: readonly NormalizedSourceAsset[];
   documents: readonly NormalizedSourceDocument[];
@@ -451,7 +459,7 @@ export type NormalizedWorkspaceInput = Readonly<{
   tables?: readonly NormalizedSourceTable[];
 }>;
 
-/** Structured migration ai enricher input contract in the workspace migrator and CloudSafe import engine. */
+/** What an AI step may see. Private notes are never in it. */
 export type MigrationAiEnricherInput = Readonly<{
   ambiguousLinks: MigrationLinkGraph['ambiguous'];
   brokenLinks: MigrationLinkGraph['broken'];
@@ -459,7 +467,7 @@ export type MigrationAiEnricherInput = Readonly<{
   publicRecords: readonly MigratedRecordTable[];
 }>;
 
-/** Structured migration ai enricher output contract in the workspace migrator and CloudSafe import engine. */
+/** What an AI step may change. */
 export type MigrationAiEnricherOutput = Readonly<{
   frontmatterPatches?: Readonly<
     Record<string, Readonly<Record<string, StrictFrontmatterScalar>>>
@@ -467,12 +475,12 @@ export type MigrationAiEnricherOutput = Readonly<{
   linkResolutions?: Readonly<Record<string, string>>;
 }>;
 
-/** Callback signature for migration ai enricher in the workspace migrator and CloudSafe import engine. */
+/** An optional AI step. Its output goes through the same checks as the input. */
 export type MigrationAiEnricher = (
   input: MigrationAiEnricherInput
 ) => Promise<MigrationAiEnricherOutput> | MigrationAiEnricherOutput;
 
-/** Structured migrate workspace options contract in the workspace migrator and CloudSafe import engine. */
+/** Options for `migrateWorkspace`. */
 export type MigrateWorkspaceOptions = Readonly<{
   aiEnricher?: MigrationAiEnricher;
   autoTagCloudSafeOnDlp?: boolean;

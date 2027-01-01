@@ -38,10 +38,20 @@ const NESTED_ARCHIVE =
   /\.(?:docx|jar|od[fgpst]|pptx|xlam|xlsb|xlsm|xlsx|zip)$/i;
 /** A control character, a backslash, an absolute path, a Windows drive, or a `.` or `..` segment. */
 const UNSAFE_PATH = /[\p{Cc}\\]|^\/|^[a-z]:|(?:^|\/)\.{1,2}(?:\/|$)/iu;
+/** The same without the `.` segment, which some tools put first. */
+const UNSAFE_EXPORT_PATH = /\p{Cc}|^\/|^[a-z]:|(?:^|\/)\.\.(?:\/|$)/iu;
 /** Encryption in any of its forms. */
 const ENCRYPTED = 0x20_41;
-const invalid = (message: string) => new EdgeError('invalid-zip', message);
-const bomb = (message: string) => new EdgeError('zip-bomb', message);
+const MULTI_DISK = 'Multi-disk ZIP archives are not supported.';
+const invalid = (message: string, detail?: string) =>
+  new EdgeError('invalid-zip', message, detail);
+const bomb = (message: string, detail?: string) =>
+  new EdgeError('zip-bomb', message, detail);
+/** For an archive that a person made with any tool, where `\\` may split a path and other archives may be inside. */
+export type ZipExport = Readonly<{
+  /** How large a `.zip` inside may be. All other files keep to `maxEntryBytes`. */
+  maxNestedZipBytes: number;
+}>;
 
 /**
  * Reads an archive that nobody vouches for. The constructor checks the whole central directory against each local header
@@ -54,13 +64,21 @@ export class SafeZipReader {
   expandedBytes = 0;
   readonly #bytes: Uint8Array;
   readonly #limits: ZipLimits;
+  readonly #export?: ZipExport;
 
-  constructor(bytes: Uint8Array, limits: ZipLimits) {
+  constructor(bytes: Uint8Array, limits: ZipLimits, from?: ZipExport) {
     this.#bytes = bytes;
     this.#limits = limits;
+    this.#export = from;
     this.entries = this.#directory().filter(({ name }) => !name.endsWith('/'));
   }
 
+  #maxBytes(name: string): number {
+    const isNested = this.#export && /\.zip$/i.test(name);
+    return isNested
+      ? this.#export.maxNestedZipBytes
+      : this.#limits.maxEntryBytes;
+  }
   #directory(): readonly ZipDirectoryEntry[] {
     const [bytes, limits] = [this.#bytes, this.#limits];
     if (bytes.byteLength > limits.maxInputBytes) {
@@ -86,7 +104,7 @@ export class SafeZipReader {
       throw invalid('ZIP64 archives are not supported.');
     }
     if (short(end + 4) || short(end + 6) || short(end + 8) !== count) {
-      throw invalid('Multi-disk ZIP archives are not supported.');
+      throw invalid(MULTI_DISK);
     }
     if (count > limits.maxEntries) {
       throw bomb(
@@ -98,7 +116,7 @@ export class SafeZipReader {
     }
     const entries: ZipDirectoryEntry[] = [];
     const seen = new Set<string>();
-    let [at, declared] = [start, 0];
+    let [at, declared, isSame] = [start, 0, true];
     while (entries.length < count) {
       if (at + 46 > start + size || long(at) !== DIRECTORY_HEADER) {
         throw invalid('Invalid or truncated ZIP Central Directory entry.');
@@ -111,6 +129,7 @@ export class SafeZipReader {
       if (next > start + size) {
         throw invalid('Truncated ZIP Central Directory metadata.');
       }
+      if (short(at + 34)) throw invalid(MULTI_DISK);
       if (flags & ENCRYPTED) {
         throw new EdgeError(
           'zip-encrypted',
@@ -120,7 +139,8 @@ export class SafeZipReader {
       if (((long(at + 38) >>> 16) & 0o17_0000) === 0o12_0000) {
         throw new EdgeError(
           'path-traversal',
-          'Symbolic link ZIP entries are not allowed.'
+          'Symbolic link ZIP entries are not allowed.',
+          'symlink'
         );
       }
       const method = short(at + 10);
@@ -142,7 +162,7 @@ export class SafeZipReader {
       const name = this.#name(rawName, (flags & UTF8_FLAG) !== 0, seen);
       declared += uncompressedSize;
       if (
-        uncompressedSize > limits.maxEntryBytes ||
+        uncompressedSize > this.#maxBytes(name) ||
         declared > limits.maxExpandedBytes ||
         (uncompressedSize >= limits.minRatioCheckBytes &&
           uncompressedSize >
@@ -162,7 +182,7 @@ export class SafeZipReader {
       }
       // With bit 3, the sizes come behind the data, and the header may have zeros.
       const isLate = (localFlags & 0x00_08) !== 0;
-      const isSame =
+      isSame &&=
         short(localOffset + 8) === method &&
         !(localFlags & ENCRYPTED) &&
         short(localOffset + 26) === nameSize &&
@@ -171,9 +191,6 @@ export class SafeZipReader {
           const local = long(localOffset + 14 + i * 4);
           return local === value || (isLate && local === 0);
         });
-      if (!isSame) {
-        throw invalid('ZIP Local File Header does not match its entry.');
-      }
       entries.push({
         compressedSize,
         crc32,
@@ -188,38 +205,44 @@ export class SafeZipReader {
     }
     const sorted = [...entries].sort((a, b) => a.localOffset - b.localOffset);
     if (sorted.some((entry, i) => entry.localOffset < sorted[i - 1]?.dataEnd)) {
-      throw bomb('Overlapping ZIP entry byte ranges rejected.');
+      throw bomb(
+        'Overlapping ZIP entry byte ranges rejected.',
+        'overlapping-entries'
+      );
+    }
+    if (!isSame) {
+      throw invalid('ZIP Local File Header does not match its entry.');
     }
     return entries;
   }
 
   #name(bytes: Uint8Array, isUtf8: boolean, seen: Set<string>): string {
     let name = '';
-    if (isUtf8) {
-      try {
-        name = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-      } catch {
-        throw invalid('Invalid UTF-8 ZIP entry filename.');
-      }
-    } else {
+    // Many tools write UTF-8 and do not say so.
+    try {
+      name = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+      if (isUtf8) throw invalid('Invalid UTF-8 ZIP entry filename.');
       for (const byte of bytes) {
         name += CP437_HIGH[byte - 0x80] ?? String.fromCharCode(byte);
       }
     }
-    if (!name || name.length > 512) throw invalid('Invalid ZIP entry name.');
+    if (this.#export) name = name.replaceAll('\\', '/');
+    if (!name || name.length > 4096) throw invalid('Invalid ZIP entry name.');
     // Two names that a file system cannot tell apart would overwrite each other.
     const folded = name.normalize('NFC').toLowerCase();
     const shown = name.slice(0, 64);
-    if (UNSAFE_PATH.test(name) || UNSAFE_PATH.test(folded)) {
+    const unsafe = this.#export ? UNSAFE_EXPORT_PATH : UNSAFE_PATH;
+    if (unsafe.test(name) || unsafe.test(folded)) {
       throw new EdgeError('path-traversal', `Unsafe ZIP entry path: ${shown}`);
     }
-    if (NESTED_ARCHIVE.test(folded)) {
+    if (!this.#export && NESTED_ARCHIVE.test(folded)) {
       throw new EdgeError(
         'nested-archive',
         `Nested archive entry rejected: ${shown}`
       );
     }
-    if (seen.has(folded)) {
+    if (seen.has(folded) && !folded.endsWith('/')) {
       throw invalid(`Duplicate ZIP entry rejected: ${shown}`);
     }
     seen.add(folded);
@@ -235,6 +258,7 @@ export class SafeZipReader {
     if (entry.method === 8) {
       const result = await inflateDeflateRawBounded(packed, {
         ...limits,
+        maxEntryBytes: this.#maxBytes(entry.name),
         aggregateCompressedBasis: this.compressedBytes,
         totalExpandedBefore: this.expandedBytes,
       });
@@ -253,7 +277,8 @@ export class SafeZipReader {
       computeCrc32(data) !== entry.crc32
     ) {
       throw invalid(
-        `ZIP entry "${entry.name.slice(0, 64)}" does not match its size or CRC-32.`
+        `ZIP entry "${entry.name.slice(0, 64)}" does not match its size or CRC-32.`,
+        'crc-mismatch'
       );
     }
     return data;

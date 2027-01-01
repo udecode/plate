@@ -26,7 +26,13 @@
       "path": "./edge-crypto.json"
     },
     {
-      "path": "./workspace-values.json"
+      "path": "./engine-kit.json"
+    },
+    {
+      "path": "./frontmatter-cst.json"
+    },
+    {
+      "path": "./workspace-frontmatter-fields.json"
     }
   ]
 }

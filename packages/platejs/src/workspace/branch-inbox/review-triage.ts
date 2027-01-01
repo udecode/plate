@@ -1,4 +1,4 @@
-import { compareStrings } from '../values';
+import { compareStrings } from '../../internal/engine-kit';
 import type { BranchInboxFileEntry } from './review';
 
 /** Interface defining branch review comment in the workspace branch review inbox and diff summary engine. */
@@ -66,92 +66,55 @@ export interface BranchReviewFeedbackPacket {
   readonly requestChangeCount: number;
 }
 
+const isOpen = ({ status }: BranchReviewComment): boolean => status === 'open';
+const isOpenRequest = (comment: BranchReviewComment): boolean =>
+  isOpen(comment) && comment.decision === 'request-change';
+const countOpen = (comments: readonly BranchReviewComment[]) => ({
+  openCount: comments.filter(isOpen).length,
+  requestChangeCount: comments.filter(isOpenRequest).length,
+});
+
 /**
  * Filters and groups cross-doc branch review comments deterministically.
  */
 export function triageBranchComments(
   comments: readonly BranchReviewComment[],
-  filter?: BranchCommentFilter
+  { assignee, decision, docId, status }: BranchCommentFilter = {}
 ): BranchCommentTriageResult {
+  const wantedStatus = status === 'all' ? undefined : status;
   const filtered = comments
-    .filter((comment) => {
-      if (filter?.docId && comment.docId !== filter.docId) return false;
-      if (filter?.assignee && comment.assignee !== filter.assignee) {
-        return false;
-      }
-      if (filter?.decision && comment.decision !== filter.decision) {
-        return false;
-      }
-      if (
-        filter?.status &&
-        filter.status !== 'all' &&
-        comment.status !== filter.status
-      ) {
-        return false;
-      }
-      return true;
-    })
-    .sort((a, b) => {
-      const docCmp = compareStrings(a.docId, b.docId);
-      if (docCmp !== 0) return docCmp;
-      const blockCmp = compareStrings(a.blockId ?? '', b.blockId ?? '');
-      if (blockCmp !== 0) return blockCmp;
-      if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
-      return compareStrings(a.id, b.id);
-    });
-
-  const groupMap = new Map<
-    string,
-    {
-      comments: BranchReviewComment[];
-      docId: string;
-      docPath: string;
-      openCount: number;
-      requestChangeCount: number;
-    }
-  >();
-
-  let openCount = 0;
-  let resolvedCount = 0;
-  let requestChangeCount = 0;
-
+    .filter(
+      (comment) =>
+        (!docId || comment.docId === docId) &&
+        (!assignee || comment.assignee === assignee) &&
+        (!decision || comment.decision === decision) &&
+        (!wantedStatus || comment.status === wantedStatus)
+    )
+    .sort(
+      (a, b) =>
+        compareStrings(a.docId, b.docId) ||
+        compareStrings(a.blockId ?? '', b.blockId ?? '') ||
+        a.createdAt - b.createdAt ||
+        compareStrings(a.id, b.id)
+    );
+  const commentsByDoc = new Map<string, BranchReviewComment[]>();
   for (const comment of filtered) {
-    if (comment.status === 'open') openCount += 1;
-    else resolvedCount += 1;
-    if (comment.status === 'open' && comment.decision === 'request-change') {
-      requestChangeCount += 1;
-    }
-
-    let group = groupMap.get(comment.docId);
-    if (!group) {
-      group = {
-        comments: [],
-        docId: comment.docId,
-        docPath: comment.docPath,
-        openCount: 0,
-        requestChangeCount: 0,
-      };
-      groupMap.set(comment.docId, group);
-    }
-    group.comments.push(comment);
-    if (comment.status === 'open') {
-      group.openCount += 1;
-      if (comment.decision === 'request-change') {
-        group.requestChangeCount += 1;
-      }
-    }
+    const list = commentsByDoc.get(comment.docId) ?? [];
+    list.push(comment);
+    commentsByDoc.set(comment.docId, list);
   }
-
-  const groups: BranchCommentDocGroup[] = [...groupMap.values()].sort((a, b) =>
-    compareStrings(a.docPath, b.docPath)
-  );
-
+  const groups = Array.from(commentsByDoc, ([id, list]) => ({
+    comments: list,
+    docId: id,
+    docPath: list[0].docPath,
+    ...countOpen(list),
+  })).sort((a, b) => compareStrings(a.docPath, b.docPath));
+  const counts = countOpen(filtered);
   return {
     comments: filtered,
     groups,
-    openCount,
-    requestChangeCount,
-    resolvedCount,
+    ...counts,
+    resolvedCount: filtered.length - counts.openCount,
     totalCount: filtered.length,
   };
 }
@@ -160,75 +123,63 @@ export function triageBranchComments(
  * Formats Plannotator-style structured review feedback for coding agents
  * (Claude Code, Cursor, T3 Code) with per-file dispositions and inline comments.
  */
-export function formatBranchReviewFeedback(
-  input: FormatBranchReviewFeedbackInput
-): BranchReviewFeedbackPacket {
-  const approvedDocIds: string[] = [];
-  const rejectedDocIds: string[] = [];
-  const blockedDocIds: string[] = [];
-  const pendingDocIds: string[] = [];
-
-  const sortedFiles = [...input.files].sort((a, b) =>
-    compareStrings(a.path, b.path)
-  );
-  for (const file of sortedFiles) {
-    if (file.disposition === 'approved') approvedDocIds.push(file.docId);
-    else if (file.disposition === 'rejected') rejectedDocIds.push(file.docId);
-    else if (file.disposition === 'blocked') blockedDocIds.push(file.docId);
-    else pendingDocIds.push(file.docId);
-  }
-
-  const triage = triageBranchComments(input.comments, { status: 'open' });
-  const lines: string[] = [
-    `# Branch Review Feedback: ${input.branchTitle ?? input.branchId}`,
-    `Branch ID: ${input.branchId}`,
-  ];
-  if (input.summaryNote) {
-    lines.push('', input.summaryNote.trim());
-  }
-
-  lines.push(
+export function formatBranchReviewFeedback({
+  branchId,
+  branchTitle = branchId,
+  comments,
+  files,
+  summaryNote,
+}: FormatBranchReviewFeedbackInput): BranchReviewFeedbackPacket {
+  const sorted = [...files].sort((a, b) => compareStrings(a.path, b.path));
+  const findIds = (disposition: BranchInboxFileEntry['disposition']) =>
+    sorted
+      .filter((file) => file.disposition === disposition)
+      .map(({ docId }) => docId);
+  const approvedDocIds = findIds('approved');
+  const blockedDocIds = findIds('blocked');
+  const pendingDocIds = findIds('pending');
+  const rejectedDocIds = findIds('rejected');
+  const describe = (name: string, ids: readonly string[]) =>
+    `- ${name} (${ids.length}): ${ids.join(', ') || 'none'}`;
+  const lines = [
+    `# Branch Review Feedback: ${branchTitle}`,
+    `Branch ID: ${branchId}`,
+    ...(summaryNote ? ['', summaryNote.trim()] : []),
     '',
     '## File Decisions',
-    `- Approved (${approvedDocIds.length}): ${approvedDocIds.length > 0 ? approvedDocIds.join(', ') : 'none'}`,
-    `- Rejected (${rejectedDocIds.length}): ${rejectedDocIds.length > 0 ? rejectedDocIds.join(', ') : 'none'}`,
-    `- Blocked by policy (${blockedDocIds.length}): ${blockedDocIds.length > 0 ? blockedDocIds.join(', ') : 'none'}`,
-    `- Pending (${pendingDocIds.length}): ${pendingDocIds.length > 0 ? pendingDocIds.join(', ') : 'none'}`
-  );
+    describe('Approved', approvedDocIds),
+    describe('Rejected', rejectedDocIds),
+    describe('Blocked by policy', blockedDocIds),
+    describe('Pending', pendingDocIds),
+  ];
 
-  if (blockedDocIds.length > 0) {
-    lines.push('', '## Policy Violations');
-    for (const file of sortedFiles) {
-      if (file.disposition === 'blocked') {
-        lines.push(
-          `- \`${file.path}\` (${file.violationCode ?? 'blocked'}): ${file.blockReason ?? 'Blocked by write-set fence.'}`
-        );
-      }
-    }
+  if (blockedDocIds.length > 0) lines.push('', '## Policy Violations');
+  for (const file of sorted) {
+    if (file.disposition !== 'blocked') continue;
+    const {
+      blockReason = 'Blocked by write-set fence.',
+      path,
+      violationCode = 'blocked',
+    } = file;
+    lines.push(`- \`${path}\` (${violationCode}): ${blockReason}`);
   }
 
-  if (triage.groups.length > 0) {
-    lines.push('', '## Open Review Comments');
-    for (const group of triage.groups) {
-      lines.push('', `### ${group.docPath}`);
-      for (const comment of group.comments) {
-        const tag =
-          comment.decision === 'request-change'
-            ? '[REQUEST CHANGE]'
-            : '[COMMENT]';
-        const anchor = comment.blockId ? ` (block \`${comment.blockId}\`)` : '';
-        lines.push(`- ${tag}${anchor} @${comment.authorId}: ${comment.body}`);
-        if (comment.quote) {
-          lines.push(`  > ${comment.quote}`);
-        }
-      }
+  const triage = triageBranchComments(comments, { status: 'open' });
+  if (triage.groups.length > 0) lines.push('', '## Open Review Comments');
+  for (const group of triage.groups) {
+    lines.push('', `### ${group.docPath}`);
+    for (const comment of group.comments) {
+      const { authorId, blockId, body, quote } = comment;
+      const tag = isOpenRequest(comment) ? 'REQUEST CHANGE' : 'COMMENT';
+      const anchor = blockId ? ` (block \`${blockId}\`)` : '';
+      lines.push(`- [${tag}]${anchor} @${authorId}: ${body}`);
+      if (quote) lines.push(`  > ${quote}`);
     }
   }
-
   return {
     approvedDocIds,
     blockedDocIds,
-    branchId: input.branchId,
+    branchId,
     markdown: lines.join('\n'),
     openCommentCount: triage.openCount,
     pendingDocIds,

@@ -1,11 +1,14 @@
-import { isRecord } from '../values';
+import { isRecord } from '../../internal/engine-kit';
 import {
   type BranchRootedDocument,
+  type DocumentNode,
+  type TextLeaf,
   MAX_AST_DEPTH,
   MAX_AST_NODES,
   extractChildRootKeys,
   getNodeId,
   isElementNode,
+  isLockedNode,
   isTextLeaf,
   normalizeRootedDocument,
 } from './document';
@@ -75,6 +78,23 @@ export interface WorkspaceRefactorPlan {
 
 const DEFAULT_MAX_REFACTOR_REPLACEMENTS = 2000;
 
+function readTexts(document: BranchRootedDocument): readonly string[] {
+  const { children, roots } = normalizeRootedDocument(document);
+  const texts: string[] = [];
+  let count = 0;
+  const walk = (nodes: readonly DocumentNode[], depth: number): void => {
+    if (depth > MAX_AST_DEPTH) return;
+    for (const node of nodes) {
+      count += 1;
+      if (count > MAX_AST_NODES) return;
+      if (isTextLeaf(node)) texts.push(node.text);
+      else if (isElementNode(node)) walk(node.children, depth + 1);
+    }
+  };
+  for (const nodes of [children, ...roots.values()]) walk(nodes, 0);
+  return texts;
+}
+
 /**
  * Counts deterministic text-leaf edits between `before` and `after` rooted
  * documents so server gates can independently bound atomic workspace refactors.
@@ -83,42 +103,120 @@ export function countDocumentTextReplacements(
   before: BranchRootedDocument,
   after: BranchRootedDocument
 ): number {
-  const collectLeaves = (doc: BranchRootedDocument): string[] => {
-    const normalized = normalizeRootedDocument(doc);
-    const texts: string[] = [];
-    let count = 0;
-    const walk = (
-      nodes: ReadonlyArray<Record<string, unknown>>,
-      depth: number
-    ): void => {
-      if (depth > MAX_AST_DEPTH || count > MAX_AST_NODES) return;
-      for (const node of nodes) {
-        count += 1;
-        if (count > MAX_AST_NODES) return;
-        if (isTextLeaf(node)) {
-          texts.push(node.text);
-        } else if (isElementNode(node)) {
-          walk(node.children, depth + 1);
-        }
+  const [short, long] = [readTexts(before), readTexts(after)].sort(
+    (a, b) => a.length - b.length
+  );
+  return long.filter((text, index) => text !== (short[index] ?? '')).length;
+}
+
+/** Finds the roots that locked blocks own, also through other roots. */
+function findLockedRoots(
+  { children, roots }: ReturnType<typeof normalizeRootedDocument>,
+  lockedIds: ReadonlySet<unknown>
+): ReadonlySet<string> {
+  const lockedRoots = new Set<string>();
+  const walk = (
+    nodes: readonly DocumentNode[],
+    isInside: boolean,
+    depth: number
+  ): void => {
+    if (depth > MAX_AST_DEPTH) return;
+    for (const node of nodes) {
+      if (!isRecord(node)) continue;
+      const isLocked = isInside || isLockedNode(node, lockedIds);
+      for (const key of isLocked ? extractChildRootKeys(node) : []) {
+        if (lockedRoots.has(key)) continue;
+        lockedRoots.add(key);
+        walk(roots.get(key) ?? [], true, 0);
       }
-    };
-    walk(normalized.children, 0);
-    for (const rootNodes of normalized.roots.values()) {
-      walk(rootNodes, 0);
+      if (isElementNode(node)) walk(node.children, isLocked, depth + 1);
     }
-    return texts;
+  };
+  for (const nodes of [children, ...roots.values()]) walk(nodes, false, 0);
+  return lockedRoots;
+}
+
+/** Replaces the matches in one document. Matches in locked blocks are only counted. */
+function refactorDocument(
+  { document, lockedBlockIds }: WorkspaceRefactorDocInput,
+  matcher: RegExp,
+  replacement: string
+) {
+  const normalized = normalizeRootedDocument(document);
+  const lockedIds = new Set(lockedBlockIds);
+  const lockedRoots = findLockedRoots(normalized, lockedIds);
+  const previews: WorkspaceRefactorMatchPreview[] = [];
+  let lockedCount = 0;
+  let matchCount = 0;
+
+  const refactorRoot = (
+    rootNodes: readonly DocumentNode[],
+    rootName: string
+  ) => {
+    const refactorNodes = (
+      nodes: readonly DocumentNode[],
+      isInside: boolean,
+      blockId: string | undefined,
+      depth: number
+    ): readonly DocumentNode[] => {
+      if (depth > MAX_AST_DEPTH) return nodes;
+      const next: DocumentNode[] = [];
+      let run: TextLeaf[] = [];
+      const finishRun = () => {
+        if (isInside) {
+          lockedCount += countTextRunMatches(run, matcher);
+          next.push(...run);
+        } else {
+          const replaced = replaceAcrossTextRun(
+            run,
+            matcher,
+            replacement,
+            rootName,
+            blockId,
+            previews
+          );
+          matchCount += replaced.matchCount;
+          next.push(...replaced.nextLeaves);
+        }
+        run = [];
+      };
+      for (const node of nodes) {
+        if (isTextLeaf(node)) {
+          run.push(node);
+          continue;
+        }
+        finishRun();
+        if (isElementNode(node)) {
+          const children = refactorNodes(
+            node.children,
+            isInside || isLockedNode(node, lockedIds),
+            getNodeId(node) ?? blockId,
+            depth + 1
+          );
+          next.push({ ...node, children });
+        } else if (node) next.push(node);
+      }
+      finishRun();
+      return next;
+    };
+    return refactorNodes(rootNodes, lockedRoots.has(rootName), undefined, 0);
   };
 
-  const beforeLeaves = collectLeaves(before);
-  const afterLeaves = collectLeaves(after);
-  const maxLen = Math.max(beforeLeaves.length, afterLeaves.length);
-  let changed = 0;
-  for (let i = 0; i < maxLen; i += 1) {
-    if ((beforeLeaves[i] ?? '') !== (afterLeaves[i] ?? '')) {
-      changed += 1;
-    }
-  }
-  return changed;
+  const children = refactorRoot(normalized.children, 'primary');
+  const roots = Object.fromEntries(
+    Array.from(normalized.roots, ([name, nodes]) => [
+      name,
+      refactorRoot(nodes, name),
+    ])
+  );
+  const nextDocument: BranchRootedDocument = normalized.fields
+    ? {
+        ...normalized.fields,
+        children,
+        ...(normalized.roots.size > 0 && { roots }),
+      }
+    : children;
+  return { lockedCount, matchCount, nextDocument, previews };
 }
 
 /**
@@ -143,219 +241,53 @@ export function planWorkspaceRefactor(
       violationCode: 'invalid-query',
     };
   }
-
+  const { maxReplacements: max = Number.NaN } = query;
   const maxReplacements =
-    query.maxReplacements !== undefined &&
-    Number.isFinite(query.maxReplacements) &&
-    query.maxReplacements >= 0
-      ? query.maxReplacements
-      : DEFAULT_MAX_REFACTOR_REPLACEMENTS;
+    Number.isFinite(max) && max >= 0 ? max : DEFAULT_MAX_REFACTOR_REPLACEMENTS;
 
-  const matcher = compiled.regex;
-  const docPlans: WorkspaceRefactorDocPlan[] = [];
+  const plans: WorkspaceRefactorDocPlan[] = [];
   const skipped: WorkspaceRefactorSkip[] = [];
   let totalMatches = 0;
   let totalSkippedLockedMatches = 0;
-
-  for (const docInput of docs) {
-    const normalizedPath = normalizePath(docInput.path);
-    const docSkipReason: WorkspaceRefactorSkipReason | null =
-      docInput.cloudSafePrivate === true
-        ? 'cloud-safe-private'
-        : docInput.locked === true
-          ? 'locked-doc'
-          : docInput.readOnly === true
-            ? 'read-only'
-            : null;
-    if (docSkipReason !== null) {
-      skipped.push({
-        docId: docInput.docId,
-        path: normalizedPath,
-        reason: docSkipReason,
-        skippedCount: 0,
-        title: docInput.title,
-      });
+  for (const doc of docs) {
+    const { docId, title } = doc;
+    const path = normalizePath(doc.path);
+    const skip = (reason: WorkspaceRefactorSkipReason, skippedCount: number) =>
+      skipped.push({ docId, path, reason, skippedCount, title });
+    const reason =
+      (doc.cloudSafePrivate && 'cloud-safe-private') ||
+      (doc.locked && 'locked-doc') ||
+      (doc.readOnly && 'read-only');
+    if (reason) {
+      skip(reason, 0);
       continue;
     }
-
-    const extraLockedIds = new Set(docInput.lockedBlockIds);
-    const normalized = normalizeRootedDocument(docInput.document);
-    const previews: WorkspaceRefactorMatchPreview[] = [];
-    let docMatchCount = 0;
-    let docLockedSkipped = 0;
-
-    // Pre-mark roots owned by locked ancestors so childRoots inside locked
-    // blocks are never mutated either.
-    const lockedRootNames = new Set<string>();
-    const markLockedRoots = (
-      nodes: ReadonlyArray<Record<string, unknown>>,
-      ancestorLocked: boolean,
-      depth: number
-    ): void => {
-      if (depth > MAX_AST_DEPTH) return;
-      for (const node of nodes) {
-        if (!isRecord(node)) continue;
-        const id = getNodeId(node);
-        const lockedHere =
-          ancestorLocked ||
-          node.locked === true ||
-          (id !== null && extraLockedIds.has(id));
-        if (lockedHere) {
-          for (const rk of extractChildRootKeys(node)) {
-            lockedRootNames.add(rk);
-          }
-        }
-        if (isElementNode(node)) {
-          markLockedRoots(node.children, lockedHere, depth + 1);
-        }
-      }
-    };
-    markLockedRoots(normalized.children, false, 0);
-    for (const [rootName, rootNodes] of normalized.roots.entries()) {
-      markLockedRoots(rootNodes, lockedRootNames.has(rootName), 0);
-    }
-
-    const transformList = (
-      nodes: ReadonlyArray<Record<string, unknown>>,
-      rootName: string,
-      ancestorLocked: boolean,
-      parentBlockId: string | undefined,
-      depth: number
-    ): ReadonlyArray<Record<string, unknown>> => {
-      if (depth > MAX_AST_DEPTH) return nodes;
-      const out: Array<Record<string, unknown>> = [];
-      let i = 0;
-      while (i < nodes.length) {
-        const node = nodes[i];
-        if (!node) {
-          i += 1;
-          continue;
-        }
-        if (isTextLeaf(node)) {
-          const run: Array<Record<string, unknown> & { text: string }> = [];
-          while (i < nodes.length && isTextLeaf(nodes[i])) {
-            run.push(nodes[i] as Record<string, unknown> & { text: string });
-            i += 1;
-          }
-          if (ancestorLocked) {
-            docLockedSkipped += countTextRunMatches(run, matcher);
-            for (const leaf of run) out.push(leaf);
-          } else {
-            const res = replaceAcrossTextRun(
-              run,
-              matcher,
-              query.replace,
-              rootName,
-              parentBlockId,
-              previews
-            );
-            docMatchCount += res.matchCount;
-            for (const leaf of res.nextLeaves) out.push(leaf);
-          }
-          continue;
-        }
-
-        i += 1;
-        if (!isRecord(node)) {
-          out.push(node);
-          continue;
-        }
-        const id = getNodeId(node);
-        const lockedHere =
-          ancestorLocked ||
-          node.locked === true ||
-          (id !== null && extraLockedIds.has(id));
-        if (isElementNode(node)) {
-          const nextChildren = transformList(
-            node.children,
-            rootName,
-            lockedHere,
-            id ?? parentBlockId,
-            depth + 1
-          );
-          out.push(
-            nextChildren === node.children
-              ? node
-              : { ...node, children: nextChildren }
-          );
-        } else {
-          out.push(node);
-        }
-      }
-      return out;
-    };
-
-    const nextChildren = transformList(
-      normalized.children,
-      'primary',
-      false,
-      undefined,
-      0
-    );
-    const nextRootsRecord: Record<
-      string,
-      ReadonlyArray<Record<string, unknown>>
-    > = {};
-    for (const [rootName, rootNodes] of normalized.roots.entries()) {
-      nextRootsRecord[rootName] = transformList(
-        rootNodes,
-        rootName,
-        lockedRootNames.has(rootName),
-        undefined,
-        0
-      );
-    }
-
-    totalMatches += docMatchCount;
-    totalSkippedLockedMatches += docLockedSkipped;
-
-    if (docLockedSkipped > 0) {
-      skipped.push({
-        docId: docInput.docId,
-        path: normalizedPath,
-        reason: 'locked-block',
-        skippedCount: docLockedSkipped,
-        title: docInput.title,
-      });
-    }
-
-    if (docMatchCount > 0) {
-      const nextDocument: BranchRootedDocument = normalized.isObjectForm
-        ? {
-            ...(docInput.document as Record<string, unknown>),
-            children: nextChildren,
-            ...(normalized.roots.size > 0 ? { roots: nextRootsRecord } : {}),
-          }
-        : nextChildren;
-      docPlans.push({
-        docId: docInput.docId,
-        lockedSkippedMatches: docLockedSkipped,
-        matchCount: docMatchCount,
-        nextDocument,
-        path: normalizedPath,
-        previews,
-        title: docInput.title,
-      });
-    }
+    const { lockedCount, matchCount, nextDocument, previews } =
+      refactorDocument(doc, compiled.regex, query.replace);
+    totalMatches += matchCount;
+    totalSkippedLockedMatches += lockedCount;
+    if (lockedCount > 0) skip('locked-block', lockedCount);
+    if (matchCount === 0) continue;
+    plans.push({
+      docId,
+      lockedSkippedMatches: lockedCount,
+      matchCount,
+      nextDocument,
+      path,
+      previews,
+      title,
+    });
   }
 
-  if (totalMatches > maxReplacements) {
-    return {
-      docs: [],
-      error: `Workspace refactor matched ${totalMatches} occurrences, exceeding maxReplacements (${maxReplacements}).`,
-      ok: false,
-      skipped,
-      totalMatches,
-      totalSkippedLockedMatches,
-      violationCode: 'refactor-limit-exceeded',
-    };
+  const totals = { skipped, totalMatches, totalSkippedLockedMatches };
+  if (totalMatches <= maxReplacements) {
+    return { docs: plans, ok: true, ...totals };
   }
-
   return {
-    docs: docPlans,
-    ok: true,
-    skipped,
-    totalMatches,
-    totalSkippedLockedMatches,
+    docs: [],
+    error: `Workspace refactor matched ${totalMatches} occurrences, exceeding maxReplacements (${maxReplacements}).`,
+    ok: false,
+    ...totals,
+    violationCode: 'refactor-limit-exceeded',
   };
 }

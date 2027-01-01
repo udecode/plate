@@ -1,305 +1,245 @@
-import type { ShapeFilter } from '../types';
-import { type CompiledColInfo, validateJsonPath } from './sql-schema';
-import type { QuerySortSpec, RecordFilter, SqliteValue } from './types';
+import { type ShapeFilter, isCompleteFilter } from '../types';
+import { JSON_TYPES, validateJsonPath } from './sql-schema';
+import type { GeneratedColumnSpec, QuerySortSpec, SqliteValue } from './types';
 
-const MAX_FILTER_DEPTH = 32;
-const COMPARE_SQL_OPS = { gt: '>', gte: '>=', lt: '<', lte: '<=' } as const;
+const ALWAYS = '1 = 1';
+const NEVER = '0 = 1';
+const NUMBERS = new Set(['updatedAt', 'version']);
+const SQL_OPS = { eq: '=', gt: '>', gte: '>=', lt: '<', lte: '<=' } as const;
+type SqlOp = (typeof SQL_OPS)[keyof typeof SQL_OPS];
 
-const DOCS_BUILTIN_COLS: Readonly<
-  Record<string, readonly [string, 'number' | 'text']>
-> = {
-  aliases: ['aliases_text', 'text'],
-  docId: ['doc_id', 'text'],
-  id: ['doc_id', 'text'],
-  tags: ['tags_text', 'text'],
-  title: ['title', 'text'],
-  updatedAt: ['updated_at', 'number'],
-  version: ['version', 'number'],
-};
+/** A column has a type. A JSON path has the arguments that `json_type` takes. */
+type SqlField = Readonly<{
+  expr: string;
+  json?: string;
+  type?: GeneratedColumnSpec['type'];
+}>;
 
-const RECORDS_BUILTIN_COLS: Readonly<
-  Record<string, readonly [string, 'number' | 'text']>
-> = {
-  docId: ['doc_id', 'text'],
-  id: ['record_id', 'text'],
-  recordId: ['record_id', 'text'],
-  recordSet: ['record_set', 'text'],
-};
-
-interface ResolvedField {
-  readonly expr: string;
-  readonly jsonCol?: string;
-  readonly jsonPath?: string;
-  readonly kind: 'builtin' | 'gencol' | 'json';
-  readonly type?: 'boolean' | 'number' | 'text';
+/** What filters and sorts can name in one of the two tables. */
+export interface SqlScope {
+  readonly columns: ReadonlyMap<string, SqlField>;
+  readonly json: string;
+  /** Fields with a list, which a JSON column of their own keeps. */
+  readonly lists: ReadonlyMap<string, string>;
+  readonly name: string;
+  readonly root: 'data.' | 'properties.';
+  /** The end of every sort, so that pages never overlap. */
+  readonly tieBreak: string;
 }
 
-function escapeSqlLike(raw: string): string {
-  return raw
-    .replaceAll('\\', '\\\\')
-    .replaceAll('%', '\\%')
-    .replaceAll('_', '\\_');
+type GeneratedColumns = readonly GeneratedColumnSpec[] | undefined;
+
+const columnsOf = (
+  generated: GeneratedColumns,
+  table: GeneratedColumnSpec['table'],
+  columns: Readonly<Record<string, string>>
+): SqlScope['columns'] =>
+  new Map([
+    ...(generated ?? [])
+      .filter((spec) => spec.table === table)
+      .map(({ name, path, type }): [string, SqlField] => [
+        path,
+        { expr: `${table[0]}.gc_${name}`, type },
+      ]),
+    ...Object.entries(columns).map(([field, expr]): [string, SqlField] => [
+      field,
+      { expr, type: NUMBERS.has(field) ? 'number' : 'text' },
+    ]),
+  ]);
+
+export const docScope = (generated: GeneratedColumns): SqlScope => ({
+  columns: columnsOf(generated, 'docs', {
+    aliases: 'd.aliases_text',
+    docId: 'd.doc_id',
+    id: 'd.doc_id',
+    tags: 'd.tags_text',
+    title: 'd.title',
+    updatedAt: 'd.updated_at',
+    version: 'd.version',
+  }),
+  json: 'd.properties_json',
+  lists: new Map([
+    ['aliases', 'd.aliases_json'],
+    ['tags', 'd.tags_json'],
+  ]),
+  name: 'query',
+  root: 'properties.',
+  tieBreak: 'd.doc_id ASC',
+});
+
+export const recordScope = (generated: GeneratedColumns): SqlScope => ({
+  columns: columnsOf(generated, 'records', {
+    docId: 'r.doc_id',
+    id: 'r.record_id',
+    recordId: 'r.record_id',
+    recordSet: 'r.record_set',
+  }),
+  json: 'r.data_json',
+  lists: new Map(),
+  name: 'record query',
+  root: 'data.',
+  tieBreak: 'r.doc_id ASC, r.record_set ASC, r.record_id ASC',
+});
+
+const jsonArguments = (scope: SqlScope, field: string) =>
+  `${scope.json}, '${validateJsonPath(field, scope.root)}'`;
+
+function resolveField(scope: SqlScope, field: string): SqlField {
+  const known = scope.columns.get(field);
+  if (known) return known;
+  if (!field.startsWith(scope.root)) {
+    throw new TypeError(`Unsupported ${scope.name} field "${field}"`);
+  }
+  const json = jsonArguments(scope, field);
+  return { expr: `json_extract(${json})`, json };
 }
 
-function resolveFieldSqlExpr(
-  field: string,
-  tableAlias: string,
-  genColByPath: ReadonlyMap<string, CompiledColInfo>,
-  mode: 'docs' | 'records' = 'docs'
-): ResolvedField {
-  const builtins =
-    mode === 'records' ? RECORDS_BUILTIN_COLS : DOCS_BUILTIN_COLS;
-  if (Object.hasOwn(builtins, field)) {
-    const [column, type] = builtins[field];
-    return { expr: `${tableAlias}.${column}`, kind: 'builtin', type };
-  }
-  const gc = genColByPath.get(field);
-  if (gc) {
-    return {
-      expr: `${tableAlias}.${gc.colName}`,
-      kind: 'gencol',
-      type: gc.type,
-    };
-  }
-  const prefix = mode === 'records' ? 'data.' : 'properties.';
-  if (!field.startsWith(prefix)) {
-    throw new TypeError(
-      `Unsupported ${mode === 'records' ? 'record query' : 'query'} field "${field}"`
-    );
-  }
-  const jsonPath = validateJsonPath(field, prefix);
-  const jsonCol = mode === 'records' ? 'data_json' : 'properties_json';
-  return {
-    expr: `json_extract(${tableAlias}.${jsonCol}, '${jsonPath}')`,
-    jsonCol,
-    jsonPath,
-    kind: 'json',
-  };
-}
-
-function compileScalarComparison(
-  resolved: ResolvedField,
-  sqlOp: '<' | '<=' | '=' | '>' | '>=',
+/** The type of column that a value fits in. SQL can only tell whether booleans are the same, not which one is more. */
+function columnTypeOf(
   value: unknown,
-  tableAlias: string,
-  params: SqliteValue[]
-): string {
-  const isNum = typeof value === 'number';
-  const isStr = typeof value === 'string';
-  if ((!isNum && !isStr) || (isNum && !Number.isFinite(value))) return '0 = 1';
-  if (resolved.kind === 'json') {
-    const jsonCol = resolved.jsonCol ?? 'properties_json';
-    const typePred = isNum ? "IN ('integer', 'real')" : "= 'text'";
-    params.push(value);
-    return `(json_type(${tableAlias}.${jsonCol}, '${resolved.jsonPath}') ${typePred} AND ${resolved.expr} ${sqlOp} ?)`;
-  }
-  if (resolved.type !== (isNum ? 'number' : 'text')) return '0 = 1';
-  params.push(value);
-  return `(${resolved.expr} ${sqlOp} ?)`;
+  op: SqlOp
+): GeneratedColumnSpec['type'] | null {
+  if (typeof value === 'string') return 'text';
+  if (typeof value === 'boolean' && op === '=') return 'boolean';
+  return Number.isFinite(value) ? 'number' : null;
 }
 
-function compileScalarEq(
-  resolved: ResolvedField,
-  value: unknown,
-  tableAlias: string,
-  params: SqliteValue[]
-): string {
-  if (value === null || value === undefined) {
-    return `(${resolved.expr} IS NULL)`;
-  }
-  if (typeof value === 'boolean') {
-    const jsonCol = resolved.jsonCol ?? 'properties_json';
-    if (resolved.kind === 'json') {
-      return `(json_type(${tableAlias}.${jsonCol}, '${resolved.jsonPath}') = '${value ? 'true' : 'false'}')`;
-    }
-    if (resolved.type !== 'boolean') return '0 = 1';
-    params.push(value ? 1 : 0);
-    return `(${resolved.expr} = ?)`;
-  }
-  return compileScalarComparison(resolved, '=', value, tableAlias, params);
-}
-
-function compileJsonEachElementMatch(
+/** Compares a JSON value with one of the same type. Null for a value that has no such type in SQL. */
+function compareJson(
+  jsonType: string,
+  expr: string,
+  op: SqlOp,
   value: unknown,
   params: SqliteValue[]
 ): string | null {
-  if (typeof value === 'string') {
-    params.push(value);
-    return `type = 'text' AND value = ?`;
-  }
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) return null;
-    params.push(value);
-    return `type IN ('integer', 'real') AND value = ?`;
-  }
-  if (typeof value === 'boolean') return `type = '${value ? 'true' : 'false'}'`;
-  return null;
+  const type = columnTypeOf(value, op);
+  if (type === null) return null;
+  if (type === 'boolean') return `${jsonType} = '${String(value)}'`;
+  params.push(value as number | string);
+  return `${jsonType} ${JSON_TYPES[type]} AND ${expr} ${op} ?`;
 }
 
-export function compileWhereFilter(
-  filter: RecordFilter | ShapeFilter | undefined,
-  tableAlias: string,
-  genColByPath: ReadonlyMap<string, CompiledColInfo>,
-  params: SqliteValue[],
-  depth = 0,
-  mode: 'docs' | 'records' = 'docs'
+function compareField(
+  { expr, json, type }: SqlField,
+  op: SqlOp,
+  value: unknown,
+  params: SqliteValue[]
 ): string {
-  if (!filter) return '1 = 1';
-  if (depth > MAX_FILTER_DEPTH) {
-    throw new RangeError(
-      `Query filter exceeds max depth (${MAX_FILTER_DEPTH})`
-    );
+  if (value === null) {
+    return op === '=' ? `(${expr} IS NULL)` : NEVER;
   }
-  const resolve = (field: string) =>
-    resolveFieldSqlExpr(field, tableAlias, genColByPath, mode);
-  const recurse = (child: RecordFilter | ShapeFilter) =>
-    compileWhereFilter(
-      child,
-      tableAlias,
-      genColByPath,
-      params,
-      depth + 1,
-      mode
-    );
-  const isDocListField = (field: string) =>
-    mode === 'docs' && (field === 'tags' || field === 'aliases');
+  if (json !== undefined) {
+    const sql = compareJson(`json_type(${json})`, expr, op, value, params);
+    return sql === null ? NEVER : `(${sql})`;
+  }
+  if (type !== columnTypeOf(value, op)) return NEVER;
+  params.push(type === 'boolean' ? Number(value) : (value as number | string));
+  return `(${expr} ${op} ?)`;
+}
 
+function likeText(expr: string, text: string, params: SqliteValue[]): string {
+  params.push(`%${text.replaceAll(/[\\%_]/g, String.raw`\$&`)}%`);
+  return `${expr} LIKE ? ESCAPE '\\'`;
+}
+
+function compileContains(
+  scope: SqlScope,
+  field: string,
+  value: unknown,
+  params: SqliteValue[]
+): string {
+  if (value === null) return NEVER;
+  const list = scope.lists.get(field);
+  const isJson = field.startsWith(scope.root);
+  if (!list && !isJson) {
+    if (typeof value !== 'string') return NEVER;
+    const { expr, type } = resolveField(scope, field);
+    return type === 'text' ? `(${likeText(expr, value, params)})` : NEVER;
+  }
+  const json = list ?? jsonArguments(scope, field);
+  const item = compareJson('type', 'value', '=', value, params);
+  if (item === null) return NEVER;
+  const hasItem = `EXISTS (SELECT 1 FROM json_each(${json}) WHERE ${item})`;
+  if (list) return hasItem;
+  const inList = `json_type(${json}) = 'array' AND ${hasItem}`;
+  if (typeof value !== 'string') return `(${inList})`;
+  const inText = likeText(`json_extract(${json})`, value, params);
+  return `((${inList}) OR (json_type(${json}) = 'text' AND ${inText}))`;
+}
+
+function compileFilter(
+  scope: SqlScope,
+  filter: ShapeFilter,
+  params: SqliteValue[]
+): string {
+  const compile = (child: ShapeFilter) => compileFilter(scope, child, params);
+  const compare = (field: string, op: SqlOp, value: unknown) =>
+    compareField(resolveField(scope, field), op, value, params);
+  // SQL has a third answer for a field without a value. Here it counts as false before it is turned around.
+  const not = (sql: string) => `(NOT COALESCE((${sql}), 0))`;
   switch (filter.op) {
     case 'and':
     case 'or': {
-      const all = filter.op === 'and';
-      if (!Array.isArray(filter.filters) || filter.filters.length === 0) {
-        return all ? '1 = 1' : '0 = 1';
-      }
-      return `(${filter.filters.map(recurse).join(all ? ' AND ' : ' OR ')})`;
+      const glue = filter.op === 'and' ? ' AND ' : ' OR ';
+      return `(${filter.filters.map(compile).join(glue)})`;
     }
     case 'not': {
-      return `(NOT COALESCE((${recurse(filter.filter)}), 0))`;
+      return not(compile(filter.filter));
     }
     case 'exists': {
-      if (isDocListField(filter.field)) {
-        const col = `${tableAlias}.${filter.field}_json`;
-        return `(json_array_length(${col}) ${filter.value === false ? '= 0' : '> 0'})`;
-      }
-      const { expr } = resolve(filter.field);
-      return `(${expr} IS ${filter.value === false ? 'NULL' : 'NOT NULL'})`;
+      const isWanted = filter.value !== false;
+      const list = scope.lists.get(filter.field);
+      if (list) return `(json_array_length(${list}) ${isWanted ? '>' : '='} 0)`;
+      const { expr } = resolveField(scope, filter.field);
+      return `(${expr} IS ${isWanted ? 'NOT NULL' : 'NULL'})`;
     }
-    case 'eq':
     case 'neq': {
-      const eqSql = compileScalarEq(
-        resolve(filter.field),
-        filter.value,
-        tableAlias,
-        params
-      );
-      return filter.op === 'eq' ? eqSql : `(NOT COALESCE((${eqSql}), 0))`;
-    }
-    case 'gt':
-    case 'gte':
-    case 'lt':
-    case 'lte': {
-      return compileScalarComparison(
-        resolve(filter.field),
-        COMPARE_SQL_OPS[filter.op],
-        filter.value,
-        tableAlias,
-        params
-      );
+      return not(compare(filter.field, '=', filter.value));
     }
     case 'in': {
-      if (!Array.isArray(filter.values) || filter.values.length === 0) {
-        return '0 = 1';
-      }
-      const resolved = resolve(filter.field);
-      const clauses = filter.values.map((v) =>
-        compileScalarEq(resolved, v, tableAlias, params)
-      );
-      return `(${clauses.join(' OR ')})`;
+      const { field, values } = filter;
+      if (values.length === 0) return NEVER;
+      const any = values.map((value) => compare(field, '=', value));
+      return `(${any.join(' OR ')})`;
     }
     case 'contains': {
-      if (filter.value === null || filter.value === undefined) return '0 = 1';
-      if (isDocListField(filter.field)) {
-        const elemClause = compileJsonEachElementMatch(filter.value, params);
-        return elemClause
-          ? `(EXISTS (SELECT 1 FROM json_each(${tableAlias}.${filter.field}_json) WHERE ${elemClause}))`
-          : '0 = 1';
-      }
-      const jsonPrefix = mode === 'records' ? 'data.' : 'properties.';
-      const jsonColName = mode === 'records' ? 'data_json' : 'properties_json';
-      if (filter.field.startsWith(jsonPrefix)) {
-        const jsonPath = validateJsonPath(filter.field, jsonPrefix);
-        const colExpr = `${tableAlias}.${jsonColName}, '${jsonPath}'`;
-        const branches: string[] = [];
-        const elemClause = compileJsonEachElementMatch(filter.value, params);
-        if (elemClause) {
-          branches.push(
-            `(json_type(${colExpr}) = 'array' AND EXISTS (SELECT 1 FROM json_each(${colExpr}) WHERE ${elemClause}))`
-          );
-        }
-        if (typeof filter.value === 'string') {
-          params.push(`%${escapeSqlLike(filter.value)}%`);
-          branches.push(
-            `(json_type(${colExpr}) = 'text' AND json_extract(${colExpr}) LIKE ? ESCAPE '\\')`
-          );
-        }
-        return branches.length > 0 ? `(${branches.join(' OR ')})` : '0 = 1';
-      }
-      if (typeof filter.value !== 'string') return '0 = 1';
-      const resolved = resolve(filter.field);
-      if (resolved.type !== 'text') return '0 = 1';
-      params.push(`%${escapeSqlLike(filter.value)}%`);
-      return `(${resolved.expr} LIKE ? ESCAPE '\\')`;
+      return compileContains(scope, filter.field, filter.value, params);
     }
     default: {
-      return '0 = 1';
+      return compare(filter.field, SQL_OPS[filter.op], filter.value);
     }
   }
 }
 
-export function buildOrderBySql(
-  orderBy: readonly QuerySortSpec[] | undefined,
-  tableAlias: string,
-  genColByPath: ReadonlyMap<string, CompiledColInfo>,
-  defaultSql: string,
-  allowScore: boolean,
-  mode: 'docs' | 'records' = 'docs'
+/** Compiles a filter to SQL. Values only get in through `params`, and names only through the columns or a checked path. */
+export function compileWhere(
+  scope: SqlScope,
+  filter: ShapeFilter | undefined,
+  params: SqliteValue[]
 ): string {
-  if (!orderBy || orderBy.length === 0) return defaultSql;
-  const parts: string[] = [];
-  let hasDocId = false;
-  for (const sort of orderBy.slice(0, 4)) {
-    const dir = sort.direction === 'desc' ? 'DESC' : 'ASC';
-    if (sort.field === 'score') {
-      if (!allowScore) {
-        throw new TypeError(
-          'orderBy field "score" is only supported in searchDocs'
-        );
-      }
-      parts.push(`score ${dir}`);
-      continue;
+  if (filter === undefined) return ALWAYS;
+  return isCompleteFilter(filter)
+    ? compileFilter(scope, filter, params)
+    : NEVER;
+}
+
+export function compileOrderBy(
+  scope: SqlScope,
+  orderBy: readonly QuerySortSpec[] | undefined,
+  fallback: string,
+  allowScore = false
+): string {
+  if (!orderBy?.length) return fallback;
+  const parts = orderBy.slice(0, 4).map(({ direction, field, nulls }) => {
+    if (field === 'score' && !allowScore) {
+      throw new TypeError(
+        'orderBy field "score" is only supported in searchDocs'
+      );
     }
-    if (sort.field === 'id' || sort.field === 'docId') hasDocId = true;
-    const { expr } = resolveFieldSqlExpr(
-      sort.field,
-      tableAlias,
-      genColByPath,
-      mode
-    );
-    const nulls =
-      sort.nulls === 'first'
-        ? ' NULLS FIRST'
-        : sort.nulls === 'last'
-          ? ' NULLS LAST'
-          : '';
-    parts.push(`${expr} ${dir}${nulls}`);
-  }
-  if (parts.length === 0) return defaultSql;
-  if (mode === 'records') {
-    parts.push(
-      `${tableAlias}.doc_id ASC, ${tableAlias}.record_set ASC, ${tableAlias}.record_id ASC`
-    );
-  } else if (!hasDocId) {
-    parts.push(`${tableAlias}.doc_id ASC`);
-  }
-  return parts.join(', ');
+    const expr = field === 'score' ? field : resolveField(scope, field).expr;
+    const order = direction === 'desc' ? 'DESC' : 'ASC';
+    if (nulls === 'first') return `${expr} ${order} NULLS FIRST`;
+    return `${expr} ${order}${nulls === 'last' ? ' NULLS LAST' : ''}`;
+  });
+  return [...parts, scope.tieBreak].join(', ');
 }

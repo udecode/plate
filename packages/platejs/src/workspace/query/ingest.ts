@@ -1,18 +1,15 @@
-import type {
-  SensitivityLabel,
-  SensitivityLattice,
-} from '../../lens/sensitivity';
+import { isRecord } from '../../internal/engine-kit';
 import { type DocId, parseDocId } from '../types';
-import { segmentCjkForFts, stripSnippetSentinels } from './full-text';
+import { type QueryStore, readInteger } from './docs';
+import { segmentCjk, stripSnippetMarks } from './full-text';
+import { setMeta } from './sql-schema';
 import {
-  extractDocumentBodyText,
-  parseStoredSensitivity,
-  resolveIngestSensitivity,
+  type StoredLabel,
+  joinLabels,
+  readIngestLabel,
+  readStoredLabel,
 } from './sql-security';
 import type {
-  BodyTextExtractor,
-  FtsTokenizerSpec,
-  SqliteQueryDriver,
   SqliteStatement,
   SqliteValue,
   WorkspaceQueryIngestBatch,
@@ -20,318 +17,208 @@ import type {
   WorkspaceQuerySource,
 } from './types';
 
-export interface QueryStoreIngestContext {
-  readonly bodyTextExtractor?: BodyTextExtractor;
-  readonly docsTable: string;
-  readonly driver: SqliteQueryDriver;
-  readonly ftsEnabled: boolean;
-  readonly ftsTable: string;
-  readonly labelProperty: string;
-  readonly lattice: SensitivityLattice;
-  readonly metaTable: string;
-  readonly recordsTable: string;
-  readonly tokenizer: FtsTokenizerSpec;
-}
+const rawDocId = ({ docId, id, summary }: WorkspaceQueryIngestDoc) =>
+  id ?? docId ?? summary?.id;
 
-function assertFiniteIntField(
-  raw: number,
-  field: 'updatedAt' | 'version'
-): number {
-  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
-    throw new TypeError(
-      `Invalid ${field} "${String(raw)}": expected finite number`
-    );
-  }
-  return Math.floor(raw);
-}
+const deleteRows = (table: string, docId: DocId) => ({
+  params: [docId],
+  sql: `DELETE FROM ${table} WHERE doc_id = ?`,
+});
 
-function isPlainObject(v: unknown): v is Record<string, unknown> {
-  return Boolean(v && typeof v === 'object' && !Array.isArray(v));
-}
-
-async function buildUpsertStatements(
-  ctx: QueryStoreIngestContext,
-  upserts: readonly WorkspaceQueryIngestDoc[],
-  statements: SqliteStatement[],
-  isRebuild: boolean
-): Promise<void> {
-  const {
-    bodyTextExtractor,
-    docsTable,
-    driver,
-    labelProperty,
-    lattice,
-    recordsTable,
-    tokenizer,
-  } = ctx;
-  const deleteDocRecords = (docId: DocId) => {
-    statements.push({
-      params: [docId],
-      sql: `DELETE FROM ${recordsTable} WHERE doc_id = ?`,
-    });
+const insert = (
+  table: string,
+  row: Readonly<Record<string, SqliteValue>>,
+  onConflict = ''
+): SqliteStatement => {
+  const names = Object.keys(row);
+  return {
+    params: Object.values(row),
+    sql: `INSERT INTO ${table} (${names.join(', ')})\nVALUES (${names.map(() => '?').join(', ')})${onConflict}`,
   };
+};
 
-  // Load existing sensitivity_json for metadata-only upserts so they can never declassify a doc.
-  const existingSensByDocId = new Map<
-    string,
-    { readonly corrupted: boolean; readonly sensitivity?: SensitivityLabel }
-  >();
-  if (!isRebuild) {
-    const metaOnlyIds = upserts
-      .filter((item) => item.document === undefined)
-      .map((item) => parseDocId(item.id ?? item.docId ?? item.summary?.id))
-      .filter((id): id is DocId => Boolean(id));
-    if (metaOnlyIds.length > 0) {
-      const unique = [...new Set(metaOnlyIds)];
-      const rows = await driver.query<{
-        readonly doc_id: SqliteValue;
-        readonly sensitivity_json: SqliteValue;
-      }>(
-        `SELECT doc_id, sensitivity_json FROM ${docsTable} WHERE doc_id IN (${unique.map(() => '?').join(', ')})`,
-        unique
-      );
-      for (const row of rows) {
-        if (typeof row.doc_id === 'string') {
-          existingSensByDocId.set(
-            row.doc_id,
-            parseStoredSensitivity(row.sensitivity_json, lattice)
-          );
-        }
-      }
-    }
+/** The labels of documents that a batch changes without their content, because such a change can't lower a label. */
+async function readKnownLabels(
+  { driver, lattice, tables }: QueryStore,
+  items: readonly WorkspaceQueryIngestDoc[]
+): Promise<Map<string, StoredLabel>> {
+  const ids = new Set<DocId>();
+  for (const item of items) {
+    const docId = item.document ? null : parseDocId(rawDocId(item));
+    if (docId) ids.add(docId);
   }
+  if (ids.size === 0) return new Map();
+  const rows = await driver.query(
+    `SELECT doc_id, sensitivity_json FROM ${tables.docs} WHERE doc_id IN (SELECT value FROM json_each(?))`,
+    [JSON.stringify([...ids])]
+  );
+  return new Map(
+    rows.map((row) => [
+      String(row.doc_id),
+      readStoredLabel(row.sensitivity_json, lattice),
+    ])
+  );
+}
 
-  for (const item of upserts) {
-    const rawId = item.id ?? item.docId ?? item.summary?.id;
-    const docId = parseDocId(rawId);
-    if (!docId) {
-      throw new TypeError(`Invalid docId "${String(rawId)}" in ingest batch`);
-    }
-    const props = item.properties ?? item.summary?.properties ?? {};
-    const title = stripSnippetSentinels(
-      item.title ?? item.summary?.title ?? ''
-    );
-    const hasTags = item.tags !== undefined || item.summary?.tags !== undefined;
-    const hasAliases =
-      item.aliases !== undefined || item.summary?.aliases !== undefined;
-    const tags = (item.tags ?? item.summary?.tags ?? []).map(
-      stripSnippetSentinels
-    );
-    const aliases = (item.aliases ?? item.summary?.aliases ?? []).map(
-      stripSnippetSentinels
-    );
-    const hasExplicitBody =
-      item.bodyText !== undefined ||
-      item.summary?.bodyText !== undefined ||
-      item.document !== undefined;
-    const bodyText = stripSnippetSentinels(
-      item.bodyText ??
-        item.summary?.bodyText ??
-        (item.document
-          ? bodyTextExtractor
-            ? bodyTextExtractor(item.document, docId)
-            : extractDocumentBodyText(item.document)
-          : '')
-    );
-    const updatedAt = assertFiniteIntField(
-      item.updatedAt ??
-        item.summary?.updatedAt ??
-        (typeof props.updatedAt === 'number' ? props.updatedAt : 0),
-      'updatedAt'
-    );
-    const hasVersion =
-      item.version !== undefined || item.summary?.version !== undefined;
-    const version = assertFiniteIntField(
-      item.version ?? item.summary?.version ?? 0,
-      'version'
-    );
+/** The records that replace those of the document, or undefined when they stay. */
+function readRecordSync({ document, recordSync }: WorkspaceQueryIngestDoc) {
+  if (recordSync === true) return document?.records;
+  if (!isRecord(recordSync)) return undefined;
+  if (recordSync.kind === 'clear') return {};
+  return recordSync.kind === 'replace' ? (recordSync.records ?? {}) : undefined;
+}
 
-    let sensitivity = resolveIngestSensitivity(
-      item,
-      props,
-      lattice,
-      labelProperty
+function upsertDoc(
+  store: QueryStore,
+  item: WorkspaceQueryIngestDoc,
+  known: Map<string, StoredLabel>
+): SqliteStatement[] {
+  const { lattice, tables } = store;
+  const { document, summary } = item;
+  const docId = parseDocId(rawDocId(item));
+  if (!docId) {
+    throw new TypeError(
+      `Invalid docId "${String(rawDocId(item))}" in ingest batch`
     );
-    let keepCorruptedExisting = false;
-    if (item.document === undefined && !isRebuild) {
-      const existingSens = existingSensByDocId.get(docId);
-      if (existingSens?.corrupted) {
-        keepCorruptedExisting = true;
-      } else if (existingSens?.sensitivity) {
-        sensitivity = sensitivity
-          ? lattice.join(existingSens.sensitivity, sensitivity)
-          : existingSens.sensitivity;
-      }
-    }
-    if (!keepCorruptedExisting) {
-      existingSensByDocId.set(docId, { corrupted: false, sensitivity });
-    }
+  }
+  const properties = item.properties ?? summary?.properties ?? {};
+  const title = stripSnippetMarks(item.title ?? summary?.title ?? '');
+  const sentTags = item.tags ?? summary?.tags;
+  const sentAliases = item.aliases ?? summary?.aliases;
+  const sentBody =
+    item.bodyText ??
+    summary?.bodyText ??
+    (document && store.extractBody(document, docId));
+  const sentVersion = item.version ?? summary?.version;
+  const tags = (sentTags ?? []).map(stripSnippetMarks);
+  const aliases = (sentAliases ?? []).map(stripSnippetMarks);
+  const bodyText = stripSnippetMarks(sentBody ?? '');
+  const sentAt =
+    typeof properties.updatedAt === 'number' ? properties.updatedAt : 0;
+  const updatedAt = readInteger(
+    item.updatedAt ?? summary?.updatedAt ?? sentAt,
+    'updatedAt'
+  );
+  const version = readInteger(sentVersion ?? 0, 'version');
 
-    const updateClauses = [
-      'title = excluded.title',
-      'fts_title = excluded.fts_title',
-      ...(hasExplicitBody
-        ? ['body_text = excluded.body_text', 'fts_body = excluded.fts_body']
-        : []),
-      ...(hasTags
-        ? [
-            'tags_text = excluded.tags_text',
-            'fts_tags = excluded.fts_tags',
-            'tags_json = excluded.tags_json',
-          ]
-        : []),
-      ...(hasAliases
-        ? [
-            'aliases_text = excluded.aliases_text',
-            'fts_aliases = excluded.fts_aliases',
-            'aliases_json = excluded.aliases_json',
-          ]
-        : []),
-      'properties_json = excluded.properties_json',
-      'summary_json = excluded.summary_json',
-      ...(keepCorruptedExisting
-        ? []
-        : ['sensitivity_json = excluded.sensitivity_json']),
-      'updated_at = excluded.updated_at',
-      ...(hasVersion ? ['version = excluded.version'] : []),
-    ];
+  const before = document ? undefined : known.get(docId);
+  const own = readIngestLabel(item, lattice, store.labelProperty);
+  const sensitivity = joinLabels(lattice, before?.sensitivity, own);
+  if (!before?.corrupted) known.set(docId, { corrupted: false, sensitivity });
+  const label = sensitivity ? JSON.stringify(sensitivity) : null;
 
-    const summaryJson = JSON.stringify({
+  const toFts = (text: string) =>
+    tables.tokenizer === 'trigram' ? text : segmentCjk(text);
+  const row = {
+    doc_id: docId,
+    title,
+    body_text: bodyText,
+    tags_text: tags.join(' '),
+    aliases_text: aliases.join(' '),
+    fts_title: toFts(title),
+    fts_body: toFts(bodyText),
+    fts_tags: toFts(tags.join(' ')),
+    fts_aliases: toFts(aliases.join(' ')),
+    tags_json: JSON.stringify(tags),
+    aliases_json: JSON.stringify(aliases),
+    properties_json: JSON.stringify(properties),
+    summary_json: JSON.stringify({
       aliases,
       ...(bodyText ? { bodyText } : {}),
       docId,
       id: docId,
-      properties: props,
+      properties,
       tags,
       title,
       updatedAt,
       version,
-    });
-    const tagsText = tags.join(' ');
-    const aliasesText = aliases.join(' ');
-    const segFts = (v: string) =>
-      tokenizer === 'trigram' ? v : segmentCjkForFts(v);
-    const sensJson = sensitivity ? JSON.stringify(sensitivity) : null;
-
-    statements.push({
-      params: [
-        docId,
-        title,
-        bodyText,
-        tagsText,
-        aliasesText,
-        segFts(title),
-        segFts(bodyText),
-        segFts(tagsText),
-        segFts(aliasesText),
-        JSON.stringify(tags),
-        JSON.stringify(aliases),
-        JSON.stringify(props),
-        summaryJson,
-        sensJson,
-        updatedAt,
-        version,
-      ],
-      sql: `INSERT INTO ${docsTable} (doc_id, title, body_text, tags_text, aliases_text, fts_title, fts_body, fts_tags, fts_aliases, tags_json, aliases_json, properties_json, summary_json, sensitivity_json, updated_at, version)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT(doc_id) DO UPDATE SET
-  ${updateClauses.join(',\n  ')}`,
-    });
-
-    const syncRecordsMap = (
-      records: Readonly<Record<string, Readonly<Record<string, unknown>>>>
-    ) => {
-      if (!isRebuild) deleteDocRecords(docId);
-      for (const [recordSet, entries] of Object.entries(records)) {
-        if (!isPlainObject(entries)) continue;
-        for (const [recordId, data] of Object.entries(entries)) {
-          if (!isPlainObject(data)) continue;
-          statements.push({
-            params: [
-              docId,
-              recordSet,
-              recordId,
-              JSON.stringify(data),
-              sensJson,
-            ],
-            sql: `INSERT OR REPLACE INTO ${recordsTable} (doc_id, record_set, record_id, data_json, sensitivity_json)
-VALUES (?, ?, ?, ?, ?)`,
-          });
-        }
-      }
-    };
-
-    if (item.recordSync && typeof item.recordSync === 'object') {
-      if (item.recordSync.kind === 'clear') {
-        deleteDocRecords(docId);
-      } else if (item.recordSync.kind === 'replace') {
-        syncRecordsMap(item.recordSync.records ?? {});
-      }
-    } else if (item.recordSync === true && item.document?.records) {
-      syncRecordsMap(item.document.records);
+    }),
+    sensitivity_json: label,
+    updated_at: updatedAt,
+    version,
+  };
+  // A document that is there already keeps what the caller didn't send, and a label that nobody can read.
+  const kept = new Set([
+    'doc_id',
+    ...(sentBody === undefined ? ['body_text', 'fts_body'] : []),
+    ...(sentTags ? [] : ['tags_text', 'fts_tags', 'tags_json']),
+    ...(sentAliases ? [] : ['aliases_text', 'fts_aliases', 'aliases_json']),
+    ...(before?.corrupted ? ['sensitivity_json'] : []),
+    ...(sentVersion === undefined ? ['version'] : []),
+  ]);
+  const updates = Object.keys(row)
+    .filter((name) => !kept.has(name))
+    .map((name) => `${name} = excluded.${name}`);
+  const statements = [
+    insert(
+      tables.docs,
+      row,
+      `\nON CONFLICT(doc_id) DO UPDATE SET ${updates.join(', ')}`
+    ),
+  ];
+  const records = readRecordSync(item);
+  if (!records) return statements;
+  statements.push(deleteRows(tables.records, docId));
+  for (const [recordSet, entries] of Object.entries(records)) {
+    if (!isRecord(entries)) continue;
+    for (const [recordId, data] of Object.entries(entries)) {
+      if (!isRecord(data)) continue;
+      const record = {
+        doc_id: docId,
+        record_set: recordSet,
+        record_id: recordId,
+        data_json: JSON.stringify(data),
+        sensitivity_json: label,
+      };
+      statements.push(insert(tables.records, record));
     }
   }
+  return statements;
 }
 
+/** Applies a batch in one transaction. Null when it had nothing to do. */
 export async function ingestBatch(
-  ctx: QueryStoreIngestContext,
+  store: QueryStore,
   batch: WorkspaceQueryIngestBatch
-): Promise<{
-  readonly changedDocIds: readonly DocId[];
-  readonly ran: boolean;
-}> {
-  const statements: SqliteStatement[] = [];
-  const touched: DocId[] = [];
-  for (const rawId of [...(batch.removes ?? []), ...(batch.deletes ?? [])]) {
-    const docId = parseDocId(rawId);
-    if (!docId) continue;
-    touched.push(docId);
-    statements.push(
-      { params: [docId], sql: `DELETE FROM ${ctx.docsTable} WHERE doc_id = ?` },
-      {
-        params: [docId],
-        sql: `DELETE FROM ${ctx.recordsTable} WHERE doc_id = ?`,
-      }
-    );
-  }
-  await buildUpsertStatements(
-    ctx,
-    [...(batch.docs ?? []), ...(batch.upserts ?? [])],
-    statements,
-    false
-  );
-  if (statements.length === 0) return { changedDocIds: touched, ran: false };
-  await ctx.driver.batch(statements);
-  return { changedDocIds: touched, ran: true };
+): Promise<readonly DocId[] | null> {
+  const deleted = [...(batch.removes ?? []), ...(batch.deletes ?? [])]
+    .map((id) => parseDocId(id))
+    .filter((id) => id !== null);
+  const items = [...(batch.docs ?? []), ...(batch.upserts ?? [])];
+  const known = await readKnownLabels(store, items);
+  const statements = [
+    ...deleted.flatMap((docId) => [
+      deleteRows(store.tables.docs, docId),
+      deleteRows(store.tables.records, docId),
+    ]),
+    ...items.flatMap((item) => upsertDoc(store, item, known)),
+  ];
+  if (statements.length === 0) return null;
+  await store.driver.batch(statements);
+  return deleted;
 }
 
 export async function rebuildStore(
-  ctx: QueryStoreIngestContext,
-  initialize: () => Promise<unknown>,
+  store: QueryStore,
   source: WorkspaceQuerySource | readonly WorkspaceQueryIngestDoc[]
 ): Promise<void> {
-  await initialize();
-  const docs: WorkspaceQueryIngestDoc[] = [];
-  if (!('list' in source)) {
-    docs.push(...source);
-  } else {
+  const { driver, ftsEnabled, tables } = store;
+  const items: WorkspaceQueryIngestDoc[] = [];
+  if ('list' in source) {
     for (const summary of source.list()) {
       const document = await source.readDocument(summary.id);
-      docs.push({
-        summary,
-        ...(document ? { document, recordSync: true } : {}),
-      });
+      items.push(
+        document ? { document, recordSync: true, summary } : { summary }
+      );
     }
-  }
-  const statements: SqliteStatement[] = [
-    { sql: `DELETE FROM ${ctx.docsTable}` },
-    { sql: `DELETE FROM ${ctx.recordsTable}` },
-    ...(ctx.ftsEnabled ? [{ sql: `DELETE FROM ${ctx.ftsTable}` }] : []),
-  ];
-  await buildUpsertStatements(ctx, docs, statements, true);
-  statements.push({
-    params: ['0'],
-    sql: `INSERT OR REPLACE INTO ${ctx.metaTable} (key, value) VALUES ('needs_rebuild', ?)`,
-  });
-  await ctx.driver.batch(statements);
+  } else items.push(...source);
+  const known = new Map<string, StoredLabel>();
+  const { docs, fts, records } = tables;
+  await driver.batch([
+    ...[docs, records, ...(ftsEnabled ? [fts] : [])].map((table) => ({
+      sql: `DELETE FROM ${table}`,
+    })),
+    ...items.flatMap((item) => upsertDoc(store, item, known)),
+    setMeta(tables, 'needs_rebuild', '0'),
+  ]);
 }

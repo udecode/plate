@@ -1,378 +1,337 @@
 import type { DocumentJSON } from '../../core';
-import type {
-  DocId,
-  DocSummary,
-  ShapeSpec,
-  WorkspaceWireClientMessage,
-  WorkspaceWireServerMessage,
+import {
+  type DocId,
+  type WorkspaceWireClientMessage,
+  type WorkspaceWireServerMessage,
+  parseDocId,
 } from '../types';
-import type { WorkspaceGrant } from './acl';
+import { type WorkspaceGrant, resolveGrantAccess } from './acl';
+import type { ServerMutations } from './mutations';
 import {
   type ConnectedPeer,
+  type PeerSub,
   closePeerState,
-  handleWorkspaceSubmit,
-  safeNotifyPeer,
+  notifyPeer,
   toLegacyShapeMessage,
-  tryRejectSyncWrite,
 } from './peer-grant';
 import { ensureSummary } from './projection';
-import type { WorkspaceServerStorageEntry } from './storage';
+import type { ShapeSyncRuntime } from './shape-sync';
+import { type Awaitable, isThenable } from './storage';
 import type {
-  WorkspaceAuthRequest,
+  CreateWorkspaceSyncServerOptions,
   WorkspacePeerHandle,
-  WorkspacePutDocumentInput,
-  WorkspaceShapeSyncRequest,
   WorkspaceShapeSyncResult,
+  WorkspaceSyncServer,
 } from './types';
 
-export function createConnectedPeerHandle(params: {
-  readonly authorize?: (
-    req: WorkspaceAuthRequest
-  ) => WorkspaceGrant | null | Promise<WorkspaceGrant | null>;
-  readonly deleteDocument: (
-    docId: string,
-    grant?: WorkspaceGrant
-  ) => Promise<boolean>;
-  readonly handlers: Readonly<{
-    onClose: (reason?: string) => void;
-    onMessage: (message: WorkspaceWireServerMessage) => void;
-  }>;
-  readonly listVisibleDocIds: (
-    shape: ShapeSpec,
-    grant: WorkspaceGrant
-  ) => Promise<Set<DocId>>;
+type ClientMessage<T extends WorkspaceWireClientMessage['type']> = Extract<
+  WorkspaceWireClientMessage,
+  { type: T }
+>;
+type ConnectArguments = Parameters<WorkspaceSyncServer['connect']>;
+
+const requestIdOf = (
+  message: WorkspaceWireClientMessage
+): Readonly<{ requestId?: string }> =>
+  'requestId' in message && message.requestId
+    ? { requestId: message.requestId }
+    : {};
+
+/** Whether a submit names a document that the peer can't write at all. */
+function isSubmitRefused(
+  { grant }: ConnectedPeer,
+  message: ClientMessage<'workspace-submit'>
+): boolean {
+  const lists = [message.creates, message.docs, message.writes];
+  const ids: unknown[] = lists.flatMap((items) =>
+    Array.isArray(items) ? items.map((item) => item?.docId) : []
+  );
+  if (Array.isArray(message.deletes)) ids.push(...message.deletes);
+  const named = ids.filter((id) => typeof id === 'string');
+  return (named.length > 0 ? named : ['__workspace__']).some((id) => {
+    const level = resolveGrantAccess(grant, id as DocId, null);
+    return level === 'none' || level === 'read';
+  });
+}
+
+export function createConnectedPeerHandle({
+  authorize,
+  handlers,
+  maxPeerSubs,
+  mutations,
+  peerId,
+  peers,
+  req,
+  runtime,
+}: Pick<CreateWorkspaceSyncServerOptions, 'authorize'> & {
+  readonly handlers: ConnectArguments[1];
   readonly maxPeerSubs: number;
-  readonly openDocument: (
-    docId: string,
-    grant: WorkspaceGrant
-  ) => Promise<{
-    readonly entry: WorkspaceServerStorageEntry;
-    readonly rawDoc?: DocumentJSON;
-    readonly rawSummary: DocSummary;
-  } | null>;
+  readonly mutations: ServerMutations;
   readonly peerId: string;
   readonly peers: Map<string, ConnectedPeer>;
-  readonly putDocument: (
-    input: WorkspacePutDocumentInput,
-    grant?: WorkspaceGrant
-  ) => Promise<WorkspaceServerStorageEntry>;
-  readonly req: {
-    readonly actor?: string;
-    readonly grant?: WorkspaceGrant;
-    readonly token?: string;
-  };
-  readonly syncShape: (
-    request: WorkspaceShapeSyncRequest
-  ) => Promise<WorkspaceShapeSyncResult>;
-  readonly syncShapeSync?: (
-    request: WorkspaceShapeSyncRequest
-  ) => WorkspaceShapeSyncResult | null;
+  readonly req: ConnectArguments[0];
+  readonly runtime: ShapeSyncRuntime;
 }): WorkspacePeerHandle {
-  const {
-    authorize,
-    deleteDocument,
-    handlers,
-    listVisibleDocIds,
-    maxPeerSubs,
-    openDocument,
-    peerId,
-    peers,
-    putDocument,
-    req,
-    syncShape,
-    syncShapeSync,
-  } = params;
-
-  const initialGrant = req.grant ?? null;
+  const actor = req.actor ?? 'anon';
   const peer: ConnectedPeer = {
-    authorized: initialGrant !== null,
+    authorized: false,
     closed: false,
-    grant: initialGrant ?? { access: 'none', actor: req.actor ?? 'anon' },
-    grantGeneration: initialGrant?.grantGeneration ?? 1,
+    grant: { access: 'none', actor, grantGeneration: 1 },
     onClose: handlers.onClose,
     onMessage: handlers.onMessage,
     openDocs: new Map(),
     peerId,
     subs: new Map(),
   };
-
-  // Register immediately so destroy() and updateGrant(peerId, null) cancel pending async auth.
+  const notify = (message: WorkspaceWireServerMessage): void => {
+    notifyPeer(peer, message);
+  };
+  // The peer is there before its grant, so that `destroy` and `updateGrant` reach it while `authorize` still runs.
   peers.set(peerId, peer);
 
-  // Invoke authorize synchronously inside connect() so one-time nonces survive finally-cleanup.
-  let grantPromise: Promise<WorkspaceGrant | null>;
-  if (initialGrant) {
-    grantPromise = Promise.resolve(initialGrant);
-  } else if (authorize) {
+  const admit = (grant: WorkspaceGrant | null): void => {
+    if (!grant || peer.closed || peer.authorized) return;
+    const { grantGeneration = 1 } = grant;
+    peer.grant = { ...grant, grantGeneration };
+    peer.authorized = true;
+  };
+  // `authorize` runs inside `connect`, because the caller may drop a one-time token right after that.
+  const requestGrant = (): Awaitable<WorkspaceGrant | null> => {
+    if (req.grant) return req.grant;
+    const { token } = req;
     try {
-      const maybe = authorize({
-        actor: req.actor ?? 'anon',
-        ...(req.token !== undefined ? { token: req.token } : {}),
-      });
-      if (maybe && typeof (maybe as PromiseLike<unknown>).then === 'function') {
-        grantPromise = Promise.resolve(maybe);
-      } else {
-        const resolved = maybe as WorkspaceGrant | null;
-        if (resolved) {
-          peer.grant = resolved;
-          peer.grantGeneration = resolved.grantGeneration ?? 1;
-          peer.authorized = true;
-        }
-        grantPromise = Promise.resolve(resolved);
-      }
-    } catch {
-      grantPromise = Promise.resolve(null);
-    }
-  } else {
-    grantPromise = Promise.resolve(null);
-  }
-
-  const ensureAuthorized = async (): Promise<WorkspaceGrant | null> => {
-    if (peer.closed) return null;
-    if (peer.authorized) return peer.grant;
-    try {
-      const resolved = await grantPromise;
-      if (!resolved || peer.closed) return null;
-      peer.grant = resolved;
-      peer.grantGeneration = Math.max(
-        peer.grantGeneration,
-        resolved.grantGeneration ?? 1
+      return (
+        authorize?.({ actor, ...(token === undefined ? {} : { token }) }) ??
+        null
       );
-      peer.authorized = true;
-      return peer.grant;
     } catch {
       return null;
     }
   };
+  const answer = requestGrant();
+  if (!isThenable(answer)) admit(answer);
+  // A refusal is handled here already, because the peer may never send anything that waits for it.
+  const pendingGrant = Promise.resolve(answer).catch(() => null);
 
-  const liveEffectiveGrant = (): WorkspaceGrant => ({
-    ...peer.grant,
-    grantGeneration: peer.grantGeneration,
-  });
+  /** Whether the peer got another grant during a wait, so that the answer for this one can't go out. */
+  const isStale = (grant: WorkspaceGrant): boolean =>
+    peer.closed || peer.grant !== grant;
 
-  const isStaleOrClosed = (startGen: number): boolean =>
-    peer.closed || !peer.authorized || peer.grantGeneration !== startGen;
-
-  const checkSubLimit = (subscriptionId: string): boolean => {
-    if (!peer.subs.has(subscriptionId) && peer.subs.size >= maxPeerSubs) {
-      safeNotifyPeer(handlers.onMessage, {
-        code: 'subscription-limit',
-        message: `Maximum active subscriptions (${maxPeerSubs}) reached`,
-        type: 'error',
-      });
-      return false;
-    }
-    return true;
-  };
-
-  const commitShapeSubscription = (
-    message: Extract<WorkspaceWireClientMessage, { type: 'shape-subscribe' }>,
-    shape: ShapeSpec,
-    res: WorkspaceShapeSyncResult,
-    visibleIds?: Set<DocId>
+  const sendSubscribed = (
+    message: ClientMessage<'shape-subscribe'>,
+    res: WorkspaceShapeSyncResult
   ): void => {
-    if (res.control === 'must-refetch') {
-      peer.subs.delete(message.subscriptionId);
-    } else {
-      peer.subs.set(message.subscriptionId, {
-        shape,
-        subscriptionId: message.subscriptionId,
-        visibleIds: visibleIds ?? new Set(res.docs.map((d) => d.id)),
-      });
-    }
-    const usesSpecProtocol =
-      message.spec !== undefined && message.shape === undefined;
-    if (!usesSpecProtocol) {
-      safeNotifyPeer(
-        handlers.onMessage,
-        toLegacyShapeMessage(res, { subscriptionId: message.subscriptionId })
-      );
+    const { subscriptionId } = message;
+    if (message.spec === undefined || message.shape !== undefined) {
+      notify(toLegacyShapeMessage(res, { subscriptionId }));
       return;
     }
-    if (res.control === 'must-refetch') {
-      safeNotifyPeer(handlers.onMessage, {
-        grantGeneration: res.grantGeneration,
-        handle: res.handle,
-        kind: 'must-refetch',
-        reason: res.reason,
-        subscriptionId: message.subscriptionId,
-        type: 'shape-control',
-      });
-      return;
+    if (res.control === 'up-to-date' && res.ops.length > 0) {
+      notify({ ops: res.ops, subscriptionId, type: 'shape-data' });
     }
-    if (res.ops.length > 0) {
-      safeNotifyPeer(handlers.onMessage, {
-        ops: res.ops,
-        subscriptionId: message.subscriptionId,
-        type: 'shape-data',
-      });
-    }
-    safeNotifyPeer(handlers.onMessage, {
+    notify({
       grantGeneration: res.grantGeneration,
-      handle: res.cursor.handle,
-      kind: 'up-to-date',
-      offset: res.cursor.offset,
-      subscriptionId: message.subscriptionId,
+      ...(res.control === 'up-to-date'
+        ? {
+            handle: res.cursor.handle,
+            kind: 'up-to-date',
+            offset: res.cursor.offset,
+          }
+        : { handle: res.handle, kind: 'must-refetch', reason: res.reason }),
+      subscriptionId,
       type: 'shape-control',
     });
   };
 
-  const send = (message: WorkspaceWireClientMessage): Promise<void> => {
-    if (peer.closed) return Promise.resolve();
-    if (message.type === 'ping') {
-      safeNotifyPeer(handlers.onMessage, { ts: message.ts, type: 'pong' });
-      return Promise.resolve();
-    }
-    // Synchronous fast path for already-authorized peers on synchronous storage.
-    if (
-      peer.authorized &&
-      message.type === 'shape-subscribe' &&
-      syncShapeSync
-    ) {
-      const shape = message.shape ?? message.spec ?? {};
-      if (!checkSubLimit(message.subscriptionId)) return Promise.resolve();
-      const effectiveGrant = liveEffectiveGrant();
-      const syncRes = syncShapeSync({
-        cursor: message.cursor,
-        grant: effectiveGrant,
-        shape,
+  const subscribe = async (
+    message: ClientMessage<'shape-subscribe'>
+  ): Promise<void> => {
+    const { cursor, subscriptionId } = message;
+    const { grant, subs } = peer;
+    const live = subs.get(subscriptionId);
+    if (!live && subs.size >= maxPeerSubs) {
+      notify({
+        code: 'subscription-limit',
+        message: `Maximum active subscriptions (${maxPeerSubs}) reached`,
+        type: 'error',
       });
-      if (syncRes !== null) {
-        let visibleIds: Set<DocId> | undefined;
-        if (syncRes.control !== 'must-refetch' && message.cursor) {
-          const full = syncShapeSync({
-            cursor: null,
-            grant: effectiveGrant,
-            shape,
-          });
-          if (full && full.control !== 'must-refetch') {
-            visibleIds = new Set(full.docs.map((d) => d.id));
-          }
-        }
-        commitShapeSubscription(message, shape, syncRes, visibleIds);
-        return Promise.resolve();
-      }
+      return;
     }
-    if (
-      peer.authorized &&
-      message.type === 'workspace-submit' &&
-      tryRejectSyncWrite(peer, message, handlers.onMessage)
-    ) {
-      return Promise.resolve();
+    const shape = message.shape ?? message.spec ?? {};
+    // It counts for the limit before the storage answers. Another request, a cancel or a new grant takes the place away.
+    const place: PeerSub = {
+      offset: Infinity,
+      shape,
+      subscriptionId,
+      visibleIds: new Set(),
+      ...live,
+    };
+    subs.set(subscriptionId, place);
+    const hasPlace = () => subs.get(subscriptionId) === place;
+    try {
+      await runtime.openShape({ cursor, grant, shape }, (res, visibleIds) => {
+        if (!hasPlace()) return;
+        if (res.control === 'up-to-date') {
+          const { offset } = res.cursor;
+          subs.set(subscriptionId, { ...place, offset, shape, visibleIds });
+        } else subs.delete(subscriptionId);
+        sendSubscribed(message, res);
+      });
+    } finally {
+      if (hasPlace() && place.offset === Infinity) subs.delete(subscriptionId);
     }
-    return sendAsync(message);
   };
 
-  const sendAsync = async (
-    message: WorkspaceWireClientMessage
+  const openDoc = async (message: ClientMessage<'doc-open'>): Promise<void> => {
+    const { grant } = peer;
+    const opened = await mutations.openDocument(message.docId, grant);
+    if (isStale(grant)) return;
+    const docId = opened?.entry.docId;
+    if (!opened || !docId) {
+      notify({
+        code: 'not-found',
+        message: `Access denied or missing doc "${message.docId}"`,
+        ...requestIdOf(message),
+        type: 'error',
+      });
+      return;
+    }
+    const { entry, rawDoc, rawSummary } = opened;
+    const summary = ensureSummary(docId, entry);
+    peer.openDocs.set(docId, {
+      deliveredDocument: entry.document,
+      deliveredSummary: summary,
+      rawDoc,
+      rawSummary,
+    });
+    notify({
+      docId,
+      ...(entry.document ? { document: entry.document } : {}),
+      ...requestIdOf(message),
+      summary,
+      type: 'doc-snapshot',
+      version: entry.version,
+    });
+  };
+
+  const submit = async (
+    message: ClientMessage<'workspace-submit'>
   ): Promise<void> => {
-    if (peer.closed) return;
-    const resolved = await ensureAuthorized();
-    if (!resolved) {
-      if (!peer.closed) {
-        safeNotifyPeer(handlers.onMessage, {
-          code: 'unauthorized',
-          message: 'Workspace peer authorization failed',
-          ...('requestId' in message && message.requestId
-            ? { requestId: message.requestId }
-            : {}),
-          type: 'error',
-        });
-      }
-      return;
-    }
-    if (peer.closed) return;
-    const startGen = peer.grantGeneration;
-    const effectiveGrant = liveEffectiveGrant();
-
-    if (message.type === 'shape-sync') {
-      const shape = message.shape ?? message.spec ?? {};
-      const res = await syncShape({
-        cursor: message.cursor,
-        grant: effectiveGrant,
-        shape,
+    if (message.writes !== undefined && !Array.isArray(message.writes)) {
+      notify({
+        code: 'invalid-request',
+        message: 'workspace-submit writes must be an array',
+        ...requestIdOf(message),
+        type: 'error',
       });
-      if (isStaleOrClosed(startGen)) return;
-      safeNotifyPeer(
-        handlers.onMessage,
-        toLegacyShapeMessage(res, {
-          ...(message.requestId ? { requestId: message.requestId } : {}),
-        })
-      );
       return;
     }
-
-    if (message.type === 'shape-subscribe') {
-      const shape = message.shape ?? message.spec ?? {};
-      if (!checkSubLimit(message.subscriptionId)) return;
-      const res = await syncShape({
-        cursor: message.cursor,
-        grant: effectiveGrant,
-        shape,
-      });
-      if (isStaleOrClosed(startGen)) return;
-      let visibleIds: Set<DocId> | undefined;
-      if (res.control !== 'must-refetch' && message.cursor) {
-        visibleIds = await listVisibleDocIds(shape, effectiveGrant);
-        if (isStaleOrClosed(startGen)) return;
-      }
-      commitShapeSubscription(message, shape, res, visibleIds);
-      return;
+    const readGrant = () => peer.grant;
+    const accepted: DocId[] = [];
+    const rejected: Array<Readonly<{ docId: DocId; reason: string }>> = [];
+    for (const item of message.writes ?? []) {
+      if (peer.closed || !peer.authorized) return;
+      const docId = parseDocId(item?.docId);
+      const reject = (reason: string) => {
+        const sentId = String(item?.docId ?? '') as DocId;
+        rejected.push({ docId: docId ?? sentId, reason });
+      };
+      if (!item || typeof item !== 'object') reject('invalid-write-item');
+      else if (!docId) reject('invalid-doc-id');
+      else if (item.op === 'put' || item.op === 'delete') {
+        try {
+          if (item.op === 'delete') {
+            await mutations.deleteDocument(docId, readGrant);
+          } else {
+            const { properties, title } = item;
+            const document = item.document as DocumentJSON | undefined;
+            await mutations.putDocument(
+              { docId, document, properties, title },
+              readGrant
+            );
+          }
+          accepted.push(docId);
+        } catch (error) {
+          reject(error instanceof Error ? error.message : 'write-denied');
+        }
+      } else reject(`unsupported-op:${String((item as { op?: unknown }).op)}`);
     }
+    if (peer.closed) return;
+    const { grantGeneration } = peer.grant;
+    const txid = message.txid ?? message.requestId ?? `tx_${Date.now()}`;
+    const [first] = rejected;
+    notify({
+      ok: !first,
+      receipt: first
+        ? {
+            accepted,
+            ...(first.docId ? { docId: first.docId } : {}),
+            grantGeneration,
+            message: first.reason,
+            reason: 'write-denied',
+            rejected,
+            status: 'refused',
+            txid,
+          }
+        : {
+            accepted,
+            created: {},
+            docVersions: {},
+            grantGeneration,
+            status: 'accepted',
+            txid,
+          },
+      ...requestIdOf(message),
+      type: 'workspace-receipt',
+    });
+  };
 
-    if (message.type === 'shape-unsubscribe') {
-      peer.subs.delete(message.subscriptionId);
-      return;
-    }
+  const syncOnce = async (
+    message: ClientMessage<'shape-sync'>
+  ): Promise<void> => {
+    const { grant } = peer;
+    const shape = message.shape ?? message.spec ?? {};
+    const { cursor } = message;
+    await runtime.openShape({ cursor, grant, shape }, (res) => {
+      if (isStale(grant)) return;
+      notify(toLegacyShapeMessage(res, requestIdOf(message)));
+    });
+  };
 
-    if (message.type === 'doc-open') {
-      const opened = await openDocument(message.docId, effectiveGrant);
-      if (isStaleOrClosed(startGen)) return;
-      if (!opened?.entry.summary) {
-        safeNotifyPeer(handlers.onMessage, {
-          code: 'not-found',
-          message: `Access denied or missing doc "${message.docId}"`,
-          ...(message.requestId ? { requestId: message.requestId } : {}),
-          type: 'error',
-        });
+  const handle = (message: WorkspaceWireClientMessage): Awaitable<void> => {
+    switch (message.type) {
+      case 'doc-close': {
+        peer.openDocs.delete(message.docId);
         return;
       }
-      const openId =
-        opened.entry.docId ?? opened.entry.summary.id ?? opened.rawSummary.id;
-      const fullSummary = ensureSummary(openId, opened.entry);
-      peer.openDocs.set(openId, {
-        ...(opened.entry.document !== undefined
-          ? { deliveredDocument: opened.entry.document }
-          : {}),
-        deliveredSummary: fullSummary,
-        ...(opened.rawDoc !== undefined ? { rawDoc: opened.rawDoc } : {}),
-        rawSummary: opened.rawSummary,
-      });
-      safeNotifyPeer(handlers.onMessage, {
-        docId: openId,
-        ...(opened.entry.document ? { document: opened.entry.document } : {}),
-        ...(message.requestId ? { requestId: message.requestId } : {}),
-        summary: fullSummary,
-        type: 'doc-snapshot',
-        version: opened.entry.version,
-      });
-      return;
-    }
-
-    if (message.type === 'doc-close') {
-      peer.openDocs.delete(message.docId);
-      return;
-    }
-
-    if (message.type === 'workspace-submit') {
-      await handleWorkspaceSubmit({
-        deleteDocument,
-        liveEffectiveGrant,
-        message,
-        onMessage: handlers.onMessage,
-        peer,
-        putDocument,
-      });
+      case 'doc-open': {
+        return openDoc(message);
+      }
+      case 'shape-subscribe': {
+        return subscribe(message);
+      }
+      case 'shape-sync': {
+        return syncOnce(message);
+      }
+      case 'shape-unsubscribe': {
+        peer.subs.delete(message.subscriptionId);
+        return;
+      }
+      case 'workspace-submit': {
+        if (!isSubmitRefused(peer, message)) return submit(message);
+        notify({
+          receipt: {
+            ok: false,
+            reason: 'write-denied',
+            status: 'refused',
+            txid: typeof message.txid === 'string' ? message.txid : '',
+          },
+          ...requestIdOf(message),
+          type: 'workspace-receipt',
+        } as unknown as WorkspaceWireServerMessage);
+        break;
+      }
+      default:
     }
   };
 
@@ -381,6 +340,24 @@ export function createConnectedPeerHandle(params: {
       closePeerState(peer, peers);
     },
     peerId,
-    send,
+    send: async (message) => {
+      if (peer.closed) return;
+      if (message.type === 'ping') {
+        notify({ ts: message.ts, type: 'pong' });
+        return;
+      }
+      if (!peer.authorized) admit(await pendingGrant);
+      if (peer.closed) return;
+      if (peer.authorized) {
+        await handle(message);
+        return;
+      }
+      notify({
+        code: 'unauthorized',
+        message: 'Workspace peer authorization failed',
+        ...requestIdOf(message),
+        type: 'error',
+      });
+    },
   };
 }

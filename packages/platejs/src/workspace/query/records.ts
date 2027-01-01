@@ -1,25 +1,14 @@
-import type {
-  SensitivityLabel,
-  SensitivityLattice,
-} from '../../lens/sensitivity';
-import { type DocId, parseDocId } from '../types';
+import { type DocId, evaluateFilter, readPath } from '../types';
+import { type QueryStore, parseCount, parseCursor, readPage } from './docs';
+import type { StoreTables } from './sql-schema';
 import {
-  type QueryStoreReadContext,
-  paginateItems,
-  parseOffsetCursor,
-  parseOptionalLimit,
-} from './docs';
-import {
-  isRowCleared,
   parseJsonObject,
-  parseStoredSensitivity,
-  resolveEffectiveSecurity,
+  readVisibleLabel,
+  resolveClearance,
 } from './sql-security';
-import { buildOrderBySql, compileWhereFilter } from './sql-where';
+import { compileOrderBy, compileWhere } from './sql-where';
 import type {
   QueryRecordRow,
-  QuerySortSpec,
-  RecordAggregateGroup,
   RecordAggregateMetricSpec,
   RecordAggregateResult,
   RecordAggregateSpec,
@@ -29,33 +18,16 @@ import type {
   SqliteValue,
 } from './types';
 
-function lookupRecordRowField(
+/** Every field of the data starts with `data.`, unless `isLoose` lets a filter leave that out. */
+function readRecordField(
   row: QueryRecordRow,
   field: string,
-  requireDataPrefix = false
-): { readonly present: boolean; readonly value: unknown } {
-  if (field === 'docId') return { present: true, value: row.docId };
-  if (field === 'recordSet') return { present: true, value: row.recordSet };
-  if (field === 'recordId' || field === 'id') {
-    return { present: true, value: row.recordId };
-  }
-  if (requireDataPrefix && !field.startsWith('data.')) {
-    return { present: false, value: undefined };
-  }
-  const path = field.startsWith('data.') ? field.slice('data.'.length) : field;
-  let cur: unknown = row.data;
-  for (const seg of path.split('.')) {
-    if (
-      !cur ||
-      typeof cur !== 'object' ||
-      Array.isArray(cur) ||
-      !Object.hasOwn(cur, seg)
-    ) {
-      return { present: false, value: undefined };
-    }
-    cur = (cur as Record<string, unknown>)[seg];
-  }
-  return { present: cur !== undefined, value: cur };
+  isLoose = false
+): unknown {
+  if (field === 'docId' || field === 'recordSet') return row[field];
+  if (field === 'recordId' || field === 'id') return row.recordId;
+  if (field.startsWith('data.')) return readPath(row, field);
+  return isLoose ? readPath(row.data, field) : undefined;
 }
 
 /** Evaluates a `RecordFilter` over a `QueryRecordRow` in memory with 2-valued SQLite parity. */
@@ -63,242 +35,116 @@ export function evaluateRecordFilter(
   row: QueryRecordRow,
   filter: RecordFilter
 ): boolean {
-  switch (filter.op) {
-    case 'and': {
-      return filter.filters.every((child) => evaluateRecordFilter(row, child));
-    }
-    case 'or': {
-      return filter.filters.some((child) => evaluateRecordFilter(row, child));
-    }
-    case 'not': {
-      return !evaluateRecordFilter(row, filter.filter);
-    }
-    case 'exists': {
-      const { present, value } = lookupRecordRowField(row, filter.field);
-      const exists = present && value !== null && value !== undefined;
-      return filter.value === false ? !exists : exists;
-    }
-    case 'eq': {
-      const { present, value } = lookupRecordRowField(row, filter.field);
-      if (filter.value === null) return !present || value === null;
-      return present && value === filter.value;
-    }
-    case 'neq': {
-      const { present, value } = lookupRecordRowField(row, filter.field);
-      if (filter.value === null) return present && value !== null;
-      return present && value !== null && value !== filter.value;
-    }
-    case 'gt':
-    case 'gte':
-    case 'lt':
-    case 'lte': {
-      const { present, value } = lookupRecordRowField(row, filter.field);
-      if (!present || value === null || filter.value === null) return false;
-      if (typeof value !== typeof filter.value) return false;
-      if (typeof value !== 'number' && typeof value !== 'string') return false;
-      const rhs = filter.value as number | string;
-      if (filter.op === 'gt') return value > rhs;
-      if (filter.op === 'gte') return value >= rhs;
-      if (filter.op === 'lt') return value < rhs;
-      return value <= rhs;
-    }
-    case 'in': {
-      const { present, value } = lookupRecordRowField(row, filter.field);
-      return present && filter.values.includes(value);
-    }
-    case 'contains': {
-      const { present, value } = lookupRecordRowField(row, filter.field);
-      if (!present) return false;
-      if (Array.isArray(value)) return value.includes(filter.value);
-      return (
-        typeof value === 'string' &&
-        typeof filter.value === 'string' &&
-        value.includes(filter.value)
-      );
-    }
-    default: {
-      return false;
-    }
-  }
+  return evaluateFilter(filter, (field) => readRecordField(row, field, true));
 }
 
-async function queryFilteredRecordRows(
-  ctx: QueryStoreReadContext,
-  spec: {
-    readonly clearance?: SensitivityLabel;
-    readonly docId?: DocId;
-    readonly orderBy?: readonly QuerySortSpec[];
-    readonly recordSet?: string;
-    readonly sensitivityLattice?: SensitivityLattice;
-    readonly where?: RecordFilter;
-  }
-): Promise<QueryRecordRow[]> {
-  const { clearance, effLattice } = resolveEffectiveSecurity(
-    ctx.lattice,
-    ctx.storeClearance,
-    spec.sensitivityLattice,
-    spec.clearance
-  );
-  const params: SqliteValue[] = [];
-  const clauses: string[] = [];
-  if (spec.recordSet !== undefined) {
-    clauses.push('r.record_set = ?');
-    params.push(spec.recordSet);
-  }
-  if (spec.docId !== undefined) {
-    clauses.push('r.doc_id = ?');
-    params.push(spec.docId);
-  }
-  clauses.push(
-    compileWhereFilter(
-      spec.where,
-      'r',
-      ctx.recordGenColByPath,
-      params,
-      0,
-      'records'
-    )
-  );
-  const orderSql = buildOrderBySql(
-    spec.orderBy,
-    'r',
-    ctx.recordGenColByPath,
-    'r.doc_id ASC, r.record_set ASC, r.record_id ASC',
-    false,
-    'records'
-  );
-  const rawRows = await ctx.driver.query<{
-    readonly data_json: SqliteValue;
-    readonly doc_id: SqliteValue;
-    readonly record_id: SqliteValue;
-    readonly record_set: SqliteValue;
-    readonly sensitivity_json: SqliteValue;
-  }>(
-    `SELECT r.doc_id, r.record_set, r.record_id, r.data_json, r.sensitivity_json FROM ${ctx.recordsTable} r WHERE ${clauses.join(' AND ')} ORDER BY ${orderSql}`,
-    params
-  );
-  const out: QueryRecordRow[] = [];
-  for (const raw of rawRows) {
-    if (
-      typeof raw.doc_id !== 'string' ||
-      typeof raw.record_set !== 'string' ||
-      typeof raw.record_id !== 'string'
-    ) {
-      continue;
-    }
-    const parsedSens = parseStoredSensitivity(raw.sensitivity_json, effLattice);
-    if (!isRowCleared(parsedSens, clearance, effLattice)) continue;
-    out.push({
-      data: parseJsonObject(raw.data_json),
-      docId: (parseDocId(raw.doc_id) ?? raw.doc_id) as DocId,
-      recordId: raw.record_id,
-      recordSet: raw.record_set,
-      ...(parsedSens.sensitivity
-        ? { sensitivity: parsedSens.sensitivity }
-        : {}),
-    });
-  }
-  return out;
-}
+/** The label of a record and that of its document now, because a document can get a stricter one and keep its records. */
+export const recordLabels = ({ docs }: StoreTables) =>
+  `r.sensitivity_json, (SELECT d.sensitivity_json FROM ${docs} d WHERE d.doc_id = r.doc_id) AS doc_sensitivity_json`;
 
-function computeAggregateMetric(
-  metric: RecordAggregateMetricSpec,
-  rows: readonly QueryRecordRow[]
-): unknown {
-  const values = metric.field
-    ? rows
-        .map((r) => lookupRecordRowField(r, metric.field as string, true).value)
-        .filter((v) => v !== undefined && v !== null)
-    : rows;
-  if (metric.fn === 'count') return values.length;
-  if (metric.fn === 'countDistinct') {
-    return new Set(values.map((v) => JSON.stringify(v))).size;
-  }
-  if (metric.fn === 'sum' || metric.fn === 'avg') {
-    const nums = values.filter(
-      (v): v is number => typeof v === 'number' && Number.isFinite(v)
-    );
-    if (nums.length === 0) return metric.fn === 'sum' ? 0 : null;
-    const sum = nums.reduce((a, b) => a + b, 0);
-    return metric.fn === 'sum' ? sum : sum / nums.length;
-  }
-  if (values.length === 0) return null;
-  const pickMin = metric.fn === 'min';
-  return values.reduce((best, cur) =>
-    pickMin
-      ? (cur as number | string) < (best as number | string)
-        ? cur
-        : best
-      : (cur as number | string) > (best as number | string)
-        ? cur
-        : best
-  );
-}
-
-export async function queryRecordsImpl(
-  ctx: QueryStoreReadContext,
+export async function queryRecords(
+  store: QueryStore,
   spec: RecordQuerySpec = {}
 ): Promise<RecordQueryPage> {
-  const visible = await queryFilteredRecordRows(ctx, spec);
-  return paginateItems(
-    visible,
-    parseOffsetCursor(spec.cursor),
-    parseOptionalLimit(spec.limit),
-    spec.includeTotal
+  const clearance = resolveClearance(store, spec);
+  const { driver, lattice, records, tables } = store;
+  const params: SqliteValue[] = [];
+  const clauses = [compileWhere(records, spec.where, params)];
+  for (const field of ['recordSet', 'docId'] as const) {
+    const value = spec[field];
+    if (value === undefined) continue;
+    clauses.push(compileWhere(records, { field, op: 'eq', value }, params));
+  }
+  return readPage<QueryRecordRow>(
+    driver,
+    {
+      columns: `r.doc_id, r.record_set, r.record_id, r.data_json, ${recordLabels(tables)}`,
+      from: `${tables.records} r WHERE ${clauses.join(' AND ')}`,
+      fromParams: params,
+      hidesRows: clearance !== undefined,
+      orderBy: compileOrderBy(records, spec.orderBy, records.tieBreak),
+      read: (row) => {
+        const label = readVisibleLabel(row, clearance, lattice);
+        return (
+          label && {
+            data: parseJsonObject(row.data_json),
+            docId: row.doc_id as DocId,
+            recordId: row.record_id as string,
+            recordSet: row.record_set as string,
+            ...label,
+          }
+        );
+      },
+    },
+    spec,
+    parseCursor(spec.cursor)
   );
 }
 
-export async function aggregateRecordsImpl(
-  ctx: QueryStoreReadContext,
+function computeMetric(
+  { field, fn }: RecordAggregateMetricSpec,
+  rows: readonly QueryRecordRow[]
+): unknown {
+  const values: readonly unknown[] = field
+    ? rows
+        .map((row) => readRecordField(row, field))
+        .filter((value) => value !== undefined && value !== null)
+    : rows;
+  if (fn === 'count') return values.length;
+  if (fn === 'countDistinct') {
+    return new Set(values.map((value) => JSON.stringify(value))).size;
+  }
+  if (fn === 'sum' || fn === 'avg') {
+    const numbers = values.filter(
+      (value): value is number =>
+        typeof value === 'number' && Number.isFinite(value)
+    );
+    const sum = numbers.reduce((a, b) => a + b, 0);
+    if (fn === 'sum') return sum;
+    return numbers.length === 0 ? null : sum / numbers.length;
+  }
+  if (values.length === 0) return null;
+  return (values as ReadonlyArray<number | string>).reduce((best, value) =>
+    (fn === 'min' ? value < best : value > best) ? value : best
+  );
+}
+
+export async function aggregateRecords(
+  store: QueryStore,
   spec: RecordAggregateSpec
 ): Promise<RecordAggregateResult> {
-  const rows = await queryFilteredRecordRows(ctx, spec);
-  if (rows.length === 0) return { groups: [] };
-  const groupBy = spec.groupBy ?? [];
   const buckets = new Map<
     string,
-    {
-      readonly groupKeys: unknown[];
-      readonly missingMask: number;
-      readonly rows: QueryRecordRow[];
-    }
+    { readonly rows: QueryRecordRow[]; readonly values: readonly unknown[] }
   >();
-  for (const row of rows) {
-    const groupKeys: unknown[] = [];
-    let missingMask = 0;
-    for (let i = 0; i < groupBy.length; i += 1) {
-      const val = lookupRecordRowField(row, groupBy[i], true).value;
-      if (val === undefined) {
-        missingMask |= 1 << i;
-        groupKeys.push(null);
-      } else {
-        groupKeys.push(val);
-      }
-    }
-    const key = JSON.stringify(groupKeys);
-    const existing = buckets.get(key);
-    if (existing) {
-      existing.rows.push(row);
-    } else {
-      buckets.set(key, { groupKeys, missingMask, rows: [row] });
-    }
+  const limit = parseCount(spec.limit, 'limit');
+  const { items } = await queryRecords(store, {
+    ...spec,
+    cursor: undefined,
+    limit: undefined,
+  });
+  for (const row of items) {
+    const values = (spec.groupBy ?? []).map((field) =>
+      readRecordField(row, field)
+    );
+    // JSON has the same text for a missing value and for null, so both are in one group.
+    const key = JSON.stringify(values);
+    const bucket = buckets.get(key);
+    if (bucket) bucket.rows.push(row);
+    else buckets.set(key, { rows: [row], values });
   }
-
-  const groups: RecordAggregateGroup[] = [];
-  for (const [key, bucket] of buckets) {
-    const metrics: Record<string, unknown> = {};
-    for (const metric of spec.aggregates) {
-      metrics[metric.as] = computeAggregateMetric(metric, bucket.rows);
-    }
-    groups.push({
-      count: bucket.rows.length,
-      groupKeys: bucket.groupKeys,
-      groupingMask: 0,
-      key,
-      metrics,
-      missingMask: bucket.missingMask,
-    });
-  }
-  const limit = parseOptionalLimit(spec.limit);
-  return { groups: limit !== undefined ? groups.slice(0, limit) : groups };
+  const groups = [...buckets].map(([key, { rows, values }]) => ({
+    count: rows.length,
+    groupKeys: values.map((value) => value ?? null),
+    groupingMask: 0,
+    key,
+    metrics: Object.fromEntries(
+      spec.aggregates.map((metric) => [metric.as, computeMetric(metric, rows)])
+    ),
+    missingMask: values.reduce<number>(
+      (mask, value, at) => (value === undefined ? mask | (1 << at) : mask),
+      0
+    ),
+  }));
+  return { groups: groups.slice(0, limit) };
 }

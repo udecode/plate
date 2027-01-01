@@ -8,10 +8,10 @@
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "types": [],
     "noEmit": false,
-    "outDir": "../.turbo/entrypoint-types/workspace-values",
+    "outDir": "../.turbo/entrypoint-types/workspace-frontmatter-fields",
     "rootDir": "../src",
     "sourceMap": false,
-    "tsBuildInfoFile": "../.turbo/entrypoint-types/workspace-values.tsbuildinfo"
+    "tsBuildInfoFile": "../.turbo/entrypoint-types/workspace-frontmatter-fields.tsbuildinfo"
   },
   "exclude": [
     "../src/**/*.spec.*",
@@ -20,13 +20,13 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/workspace/values/**/*"],
+  "include": ["../src/workspace/frontmatter-fields.internal.*"],
   "references": [
     {
-      "path": "./edge-crypto.json"
+      "path": "./engine-kit.json"
     },
     {
-      "path": "./engine-kit.json"
+      "path": "./frontmatter-cst.json"
     }
   ]
 }

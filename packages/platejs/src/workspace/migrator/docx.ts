@@ -1,415 +1,276 @@
 import { sha256HexSync } from '../../internal/edge-crypto';
 import { readMigrationArchiveSafe } from './archive';
 import { classifyUrlSafety, escapeMarkdownTextFromHtml } from './markdown';
-import { scanMigrationXmlSafe } from './markup';
-import { sanitizeMigratedSegment } from './paths';
-import { type ResolvedMigrationLimits, UTF8_DECODER_LENIENT } from './policy';
+import { type MarkupHandlers, scanMigrationXmlSafe } from './markup';
+import { sanitizeMigratedSegment, stemOf } from './paths';
+import { reportThreat, UTF8_DECODER_LENIENT } from './policy';
 import { getEntryBytes, inferMimeTypeFromPath } from './sources';
 import { formatMarkdownTable } from './tables';
 import type {
-  LossFidelityEntry,
+  ExtractContext,
   MigrationInputEntry,
   NormalizedSourceAsset,
   NormalizedSourceDocument,
   NormalizedSourceTable,
   NormalizedWorkspaceInput,
-  QuarantineFinding,
 } from './types';
+
+/** The files of a `.docx` package under their paths in small letters. */
+type Parts = ReadonlyMap<string, Uint8Array>;
+/** Calls `scan` with the text of a part, when the package has it. */
+type ScanPart = (path: string, handlers: MarkupHandlers) => void;
+
+const MACRO_PART = /vbaproject|vbadata|(?:^|\/)activex\//;
+const MACRO_RELATION = /vbaproject|wordvbadata|activex|\/control$/;
+/** Word loads these when a file opens, so even a public address is refused. */
+const LOADED_RELATION = /attachedtemplate|oleobject|frame/;
+
+/** Where the links and images of the document point to. Unsafe targets are not in it. */
+function readRelations(parts: Parts, scan: ScanPart) {
+  let mainPath = 'word/document.xml';
+  scan('_rels/.rels', {
+    onOpenTag: (_tag, { Target, Type = '' }) => {
+      if (Target && Type.toLowerCase().includes('officedocument')) {
+        mainPath = Target.replace(/^\/+/, '').toLowerCase();
+      }
+    },
+  });
+  const mainRelations = mainPath.replace(/([^/]+)$/, '_rels/$1.rels');
+  const contentTypes = parts.get('[content_types].xml');
+  let hasMacro =
+    [...parts.keys()].some((path) => MACRO_PART.test(path)) ||
+    /vbaProject|macroEnabled|activeX/i.test(
+      UTF8_DECODER_LENIENT.decode(contentTypes)
+    );
+  let blocked = 0;
+  const targets = new Map<string, string>();
+  for (const path of parts.keys()) {
+    if (!path.endsWith('.rels')) continue;
+    scan(path, {
+      onOpenTag: (tag, { Id, Target = '', TargetMode = '', Type = '' }) => {
+        if (!tag.toLowerCase().endsWith('relationship')) return;
+        const type = Type.toLowerCase();
+        if (MACRO_RELATION.test(type)) hasMacro = true;
+        if (TargetMode.toLowerCase() === 'external') {
+          const { kind } = classifyUrlSafety(Target);
+          if (LOADED_RELATION.test(type) || kind.startsWith('blocked')) {
+            blocked += 1;
+            return;
+          }
+        }
+        if (path === mainRelations && Id) targets.set(Id, Target);
+      },
+    });
+  }
+  return { blocked, hasMacro, mainPath, targets };
+}
+
+/** The level of each heading style. Word translates the ids of the styles, but not their names. */
+function readHeadingStyles(scan: ScanPart): ReadonlyMap<string, number> {
+  const levels = new Map<string, number>();
+  let style = '';
+  scan('word/styles.xml', {
+    onOpenTag: (tag, attrs) => {
+      if (tag === 'w:style') style = attrs['w:styleId'] ?? '';
+      if (tag !== 'w:name' || !style) return;
+      const level = /^heading\s*([1-6])$/i.exec(attrs['w:val']?.trim())?.[1];
+      if (level) levels.set(style, Number(level));
+    },
+  });
+  return levels;
+}
+
+/** Writes the main part as Markdown. Each table that has data also becomes a table of its own. */
+function convertDocument(
+  path: string,
+  scan: ScanPart,
+  {
+    headingStyles,
+    images,
+    targets,
+  }: Readonly<{
+    headingStyles: ReadonlyMap<string, number>;
+    images: ReadonlyMap<string, string>;
+    targets: ReadonlyMap<string, string>;
+  }>
+) {
+  const blocks: string[] = [];
+  const tables: Array<NormalizedSourceTable['rows']> = [];
+  let [cell, paragraph, prefix] = ['', '', ''];
+  let rows: string[][] | null = null;
+  let link: { label: string; target: string } | null = null;
+  let run: { mark: string; text: string } | null = null;
+  let isText = false;
+  const append = (text: string) => {
+    if (rows) cell += text;
+    else paragraph += text;
+  };
+  const finishTable = (all: readonly string[][]) => {
+    const width = all.reduce((most, row) => Math.max(most, row.length), 0);
+    const isData = all.length >= 2 && width >= 2;
+    const used = isData ? all : all.filter((row) => row.some(Boolean));
+    if (used.length === 0) return;
+    if (width === 1 && used.length === 1) {
+      blocks.push(used[0][0]);
+      return;
+    }
+    const headers = Array.from(
+      { length: width },
+      (_, index) => used[0][index] || `Col ${index + 1}`
+    );
+    const body = used.slice(1);
+    blocks.push(formatMarkdownTable(headers, body));
+    if (!isData) return;
+    tables.push(
+      body.map((row) =>
+        Object.fromEntries(headers.map((name, i) => [name, row[i] ?? '']))
+      )
+    );
+  };
+  const isOn = (value = '') => !/^(?:0|false|off)$/.test(value);
+
+  scan(path, {
+    onCloseTag: (tag) => {
+      if (tag === 'w:t') isText = false;
+      else if (tag === 'w:r' && run) {
+        const text = escapeMarkdownTextFromHtml(run.text);
+        const mark = text.trim() ? run.mark : '';
+        const marked = `${mark}${text}${mark}`;
+        if (link) link.label += marked;
+        else append(marked);
+        run = null;
+      } else if (tag === 'w:hyperlink' && link) {
+        append(`[${link.label.trim() || link.target}](${link.target})`);
+        link = null;
+      } else if (tag === 'w:tc' && rows) {
+        rows.at(-1)?.push(cell.trim());
+        cell = '';
+      } else if (tag === 'w:tbl' && rows) {
+        finishTable(rows.filter((row) => row.length > 0));
+        rows = null;
+      } else if (tag === 'w:p' && !rows) {
+        if (paragraph.trim()) blocks.push(`${prefix}${paragraph.trim()}`);
+        [paragraph, prefix] = ['', ''];
+      }
+    },
+    onOpenTag: (tag, attrs) => {
+      const value = attrs['w:val'];
+      if (tag === 'w:tbl') rows = [];
+      else if (tag === 'w:tr') rows?.push([]);
+      else if (tag === 'w:tc') cell = '';
+      else if (tag === 'w:pStyle') {
+        const level =
+          headingStyles.get(value) ?? /^heading([1-6])$/i.exec(value)?.[1];
+        if (level) prefix = `${'#'.repeat(Number(level))} `;
+      } else if (tag === 'w:numPr') prefix ||= '- ';
+      else if (tag === 'w:r') run = { mark: '', text: '' };
+      else if (tag === 'w:b' && run && isOn(value)) run.mark += '**';
+      else if (tag === 'w:i' && run && isOn(value)) run.mark += '*';
+      else if (tag === 'w:t') isText = run !== null;
+      else if (tag === 'w:hyperlink') {
+        const target = targets.get(attrs['r:id']);
+        if (target !== undefined) link = { label: '', target };
+      } else if (tag === 'a:blip') {
+        const image = images.get(
+          targets.get(attrs['r:embed'])?.toLowerCase() ?? ''
+        );
+        if (image) append(`![[${image}]]`);
+      }
+    },
+    onText: (text) => {
+      if (isText && run) run.text += text;
+    },
+  });
+  return { body: blocks.join('\n\n').trim(), tables };
+}
 
 export async function extractDocxEntries(
   entries: readonly MigrationInputEntry[],
-  limits: ResolvedMigrationLimits,
-  ledger: LossFidelityEntry[],
-  quarantine: QuarantineFinding[]
+  context: ExtractContext
 ): Promise<NormalizedWorkspaceInput> {
+  const { ledger, limits } = context;
   const documents: NormalizedSourceDocument[] = [];
   const tables: NormalizedSourceTable[] = [];
   const assets: NormalizedSourceAsset[] = [];
 
   for (const entry of entries) {
     if (!entry.path.toLowerCase().endsWith('.docx')) continue;
-    const docxBytes = getEntryBytes(entry);
-    // Unpack each .docx at nesting depth 0 (never recursively inflating nested zips)
-    const pkg = await readMigrationArchiveSafe(
-      docxBytes,
-      { ...limits, maxZipNestingDepth: 0 },
+    const sourcePath = entry.path;
+    const archive = await readMigrationArchiveSafe(
+      getEntryBytes(entry),
+      limits,
       { unpackNestedZips: false }
     );
-    const byPath = new Map<string, Uint8Array>();
-    for (const part of pkg.entries) {
-      byPath.set(part.path.toLowerCase(), part.bytes);
-    }
-
-    // 1. Detect VBA macros & ActiveX across parts and [Content_Types].xml
-    let hasMacroOrActiveX = false;
-    const contentTypesBytes = byPath.get('[content_types].xml');
-    if (contentTypesBytes) {
-      const ctXml = UTF8_DECODER_LENIENT.decode(contentTypesBytes);
-      if (/vbaProject|macroEnabled|activeX/i.test(ctXml)) {
-        hasMacroOrActiveX = true;
-      }
-    }
-    for (const partPath of byPath.keys()) {
-      if (
-        partPath.includes('vbaproject') ||
-        partPath.includes('vbadata') ||
-        partPath.startsWith('activex/') ||
-        partPath.includes('/activex/')
-      ) {
-        hasMacroOrActiveX = true;
-      }
-    }
-
-    // 2. Scan ALL *.rels parts for external template/OLE injection & collect hyperlinks/images
-    let mainDocPath = 'word/document.xml';
-    const rootRelsBytes = byPath.get('_rels/.rels');
-    if (rootRelsBytes) {
-      const rootRelsXml = UTF8_DECODER_LENIENT.decode(rootRelsBytes);
-      scanMigrationXmlSafe(
-        rootRelsXml,
-        {
-          onOpenTag: (tag, attrs) => {
-            if (
-              tag.toLowerCase().endsWith('relationship') &&
-              attrs.Type?.toLowerCase().includes('officedocument') &&
-              attrs.Target
-            ) {
-              mainDocPath = attrs.Target.replace(/^\/+/, '').toLowerCase();
-            }
-          },
-        },
-        { limits, mode: 'docx' }
-      );
-    }
-
-    const docRels = new Map<
-      string,
-      Readonly<{ target: string; type: string }>
-    >();
-    let blockedExternalRels = 0;
-
-    for (const [partPath, partBytes] of byPath.entries()) {
-      if (!partPath.endsWith('.rels')) continue;
-      const relsXml = UTF8_DECODER_LENIENT.decode(partBytes);
-      const isDocRels =
-        partPath ===
-        mainDocPath.replace(/([^/]+)$/, '_rels/$1.rels').toLowerCase();
-      scanMigrationXmlSafe(
-        relsXml,
-        {
-          onOpenTag: (tag, attrs) => {
-            if (!tag.toLowerCase().endsWith('relationship')) return;
-            const target = attrs.Target ?? '';
-            const relType = (attrs.Type ?? '').toLowerCase();
-            const isExternal =
-              (attrs.TargetMode ?? '').toLowerCase() === 'external';
-
-            if (
-              relType.includes('vbaproject') ||
-              relType.includes('wordvbadata') ||
-              relType.includes('activex') ||
-              relType.endsWith('/control')
-            ) {
-              hasMacroOrActiveX = true;
-            }
-            if (isExternal) {
-              // Template injection (attachedTemplate) and external OLE objects are always blocked.
-              if (
-                relType.includes('attachedtemplate') ||
-                relType.includes('oleobject') ||
-                relType.includes('frame')
-              ) {
-                blockedExternalRels += 1;
-                return;
-              }
-              const urlCheck = classifyUrlSafety(target);
-              if (
-                urlCheck.kind === 'blocked-scheme' ||
-                urlCheck.kind === 'blocked-ssrf'
-              ) {
-                blockedExternalRels += 1;
-                return;
-              }
-            }
-            if (isDocRels && attrs.Id) {
-              docRels.set(attrs.Id, { target, type: relType });
-            }
-          },
-        },
-        { limits, mode: 'docx' }
-      );
-    }
-
-    if (hasMacroOrActiveX) {
-      quarantine.push({
+    const parts: Parts = new Map(
+      archive.entries.map(({ bytes, path }) => [path.toLowerCase(), bytes])
+    );
+    const scan: ScanPart = (path, handlers) => {
+      const bytes = parts.get(path);
+      if (!bytes) return;
+      scanMigrationXmlSafe(UTF8_DECODER_LENIENT.decode(bytes), handlers, {
+        limits,
+      });
+    };
+    const { blocked, hasMacro, mainPath, targets } = readRelations(parts, scan);
+    reportThreat(
+      context,
+      {
         action: 'quarantined',
         category: 'macro-vba',
         code: 'docx-vba-macro-quarantined',
-        count: 1,
-        sourcePath: entry.path,
-      });
-      ledger.push({
-        category: 'security',
-        code: 'docx-vba-macro-quarantined',
-        detail:
-          'Quarantined VBA macro or ActiveX payload inside .docx package.',
-        severity: 'quarantined',
-        sourcePath: entry.path,
-      });
-    }
-
-    if (blockedExternalRels > 0) {
-      quarantine.push({
+        count: Number(hasMacro),
+        sourcePath,
+      },
+      'Quarantined VBA macro or ActiveX payload inside .docx package.'
+    );
+    reportThreat(
+      context,
+      {
         action: 'blocked',
         category: 'ssrf',
         code: 'docx-external-relationship-blocked',
-        count: blockedExternalRels,
-        sourcePath: entry.path,
-      });
-      ledger.push({
-        category: 'security',
-        code: 'docx-external-relationship-blocked',
-        detail: `Blocked ${blockedExternalRels} external template, OLE, or unsafe .docx relationship(s).`,
-        severity: 'quarantined',
-        sourcePath: entry.path,
-      });
-    }
+        count: blocked,
+        sourcePath,
+      },
+      `Blocked ${blocked} external template, OLE, or unsafe .docx relationship(s).`
+    );
 
-    // 3. Parse styles.xml for localized heading style IDs
-    const headingStyles = new Map<string, number>();
-    const stylesBytes = byPath.get('word/styles.xml');
-    if (stylesBytes) {
-      let currentStyleId = '';
-      scanMigrationXmlSafe(
-        UTF8_DECODER_LENIENT.decode(stylesBytes),
-        {
-          onCloseTag: (t) => {
-            if (t.toLowerCase() === 'w:style') currentStyleId = '';
-          },
-          onOpenTag: (t, attrs) => {
-            const lt = t.toLowerCase();
-            if (lt === 'w:style') currentStyleId = attrs['w:styleId'] ?? '';
-            else if (lt === 'w:name' && currentStyleId && attrs['w:val']) {
-              const hm = /^heading\s*([1-6])$/i.exec(attrs['w:val'].trim());
-              if (hm) {
-                headingStyles.set(currentStyleId, Number.parseInt(hm[1], 10));
-              }
-            }
-          },
-        },
-        { limits, mode: 'docx' }
-      );
-    }
-
-    // 4. Extract media files under word/media/
-    const mediaMap = new Map<string, string>();
-    for (const [partPath, partBytes] of byPath.entries()) {
-      if (!partPath.startsWith('word/media/')) continue;
-      if (partBytes.byteLength > limits.maxAssetBytes) continue;
-      const hash = sha256HexSync(partBytes).slice(0, 8);
-      const fileName = sanitizeMigratedSegment(
-        partPath.slice('word/media/'.length)
-      );
-      const assetPath = `assets/${hash}-${fileName}`;
-      mediaMap.set(partPath.slice('word/'.length), assetPath);
+    const images = new Map<string, string>();
+    for (const [path, bytes] of parts) {
+      const name = /^word\/(media\/.+)$/.exec(path)?.[1];
+      if (!name || bytes.byteLength > limits.maxAssetBytes) continue;
+      const id = sha256HexSync(bytes).slice(0, 8);
+      const file = sanitizeMigratedSegment(name.slice('media/'.length));
+      const assetPath = `assets/${id}-${file}`;
+      images.set(name, assetPath);
       assets.push({
-        bytes: partBytes,
+        bytes,
         mimeType: inferMimeTypeFromPath(assetPath),
         sourcePath: assetPath,
       });
     }
-
-    // 5. Parse word/document.xml merging split <w:t> runs cleanly per paragraph and table cell
-    const docXmlBytes = byPath.get(mainDocPath);
-    if (!docXmlBytes) {
+    if (!parts.has(mainPath)) {
       ledger.push({
         category: 'format',
         code: 'docx-missing-main-document',
         detail:
           'Skipped .docx archive with no readable main document XML part.',
         severity: 'loss',
-        sourcePath: entry.path,
+        sourcePath,
       });
       continue;
     }
-
-    const blocks: string[] = [];
-    let currentPara = '';
-    let paraHeading = 0;
-    let paraIsList = false;
-    let inRun = false;
-    let runBold = false;
-    let runItalic = false;
-    let runText = '';
-    let inText = false;
-    let activeHyperlinkTarget: string | null = null;
-    let hyperlinkBuf = '';
-    let inTable = false;
-    let currentTableRows: string[][] = [];
-    let currentRow: string[] = [];
-    let currentCellText = '';
-
-    scanMigrationXmlSafe(
-      UTF8_DECODER_LENIENT.decode(docXmlBytes),
-      {
-        onCloseTag: (t) => {
-          const lt = t.toLowerCase();
-          if (lt === 'w:t') {
-            inText = false;
-          } else if (lt === 'w:r') {
-            let formatted = escapeMarkdownTextFromHtml(runText);
-            if (formatted.trim().length > 0) {
-              if (runBold) formatted = `**${formatted}**`;
-              if (runItalic) formatted = `*${formatted}*`;
-            }
-            if (activeHyperlinkTarget !== null) hyperlinkBuf += formatted;
-            else if (inTable) currentCellText += formatted;
-            else currentPara += formatted;
-            inRun = false;
-            runBold = false;
-            runItalic = false;
-            runText = '';
-          } else if (lt === 'w:hyperlink' && activeHyperlinkTarget !== null) {
-            const linkMd = `[${hyperlinkBuf.trim() || activeHyperlinkTarget}](${activeHyperlinkTarget})`;
-            if (inTable) currentCellText += linkMd;
-            else currentPara += linkMd;
-            activeHyperlinkTarget = null;
-            hyperlinkBuf = '';
-          } else if (lt === 'w:tc' && inTable) {
-            currentRow.push(currentCellText.trim());
-            currentCellText = '';
-          } else if (lt === 'w:tr' && inTable) {
-            if (currentRow.length > 0) currentTableRows.push(currentRow);
-            currentRow = [];
-          } else if (lt === 'w:tbl' && inTable) {
-            inTable = false;
-            const colCount = currentTableRows.reduce(
-              (max, row) => Math.max(max, row.length),
-              0
-            );
-            if (currentTableRows.length >= 2 && colCount >= 2) {
-              const headers = Array.from(
-                { length: colCount },
-                (_, idx) => currentTableRows[0][idx] || `Col ${idx + 1}`
-              );
-              const tableRows: Array<Record<string, string>> = [];
-              for (let r = 1; r < currentTableRows.length; r += 1) {
-                const rowObj: Record<string, string> = {};
-                for (let c = 0; c < headers.length; c += 1) {
-                  rowObj[headers[c]] = currentTableRows[r][c] ?? '';
-                }
-                tableRows.push(rowObj);
-              }
-              const baseStem = (
-                entry.path.split('/').pop() ?? entry.path
-              ).replace(/\.docx$/i, '');
-              tables.push({
-                name: `${baseStem} Table ${tables.length + 1}`,
-                rows: tableRows,
-                sourcePath: entry.path,
-              });
-              blocks.push(
-                formatMarkdownTable(headers, currentTableRows.slice(1))
-              );
-            } else if (currentTableRows.length > 0 && colCount > 0) {
-              const nonEmptyRows = currentTableRows
-                .map((row) => row.map((cell) => cell.trim()))
-                .filter((row) => row.some((cell) => cell.length > 0));
-              if (nonEmptyRows.length > 0) {
-                if (colCount === 1 && nonEmptyRows.length === 1) {
-                  blocks.push(nonEmptyRows[0][0]);
-                } else {
-                  const headers = Array.from(
-                    { length: colCount },
-                    (_, idx) => nonEmptyRows[0][idx] || `Col ${idx + 1}`
-                  );
-                  blocks.push(
-                    formatMarkdownTable(headers, nonEmptyRows.slice(1))
-                  );
-                }
-              }
-            }
-            currentTableRows = [];
-          } else if (lt === 'w:p' && !inTable) {
-            const trimmed = currentPara.trim();
-            if (trimmed.length > 0) {
-              if (paraHeading > 0) {
-                blocks.push(`${'#'.repeat(paraHeading)} ${trimmed}`);
-              } else if (paraIsList) {
-                blocks.push(`- ${trimmed}`);
-              } else {
-                blocks.push(trimmed);
-              }
-            }
-            currentPara = '';
-            paraHeading = 0;
-            paraIsList = false;
-          }
-        },
-        onOpenTag: (t, attrs) => {
-          const lt = t.toLowerCase();
-          if (lt === 'w:tbl') {
-            inTable = true;
-            currentTableRows = [];
-          } else if (lt === 'w:tr' && inTable) {
-            currentRow = [];
-          } else if (lt === 'w:tc' && inTable) {
-            currentCellText = '';
-          } else if (lt === 'w:pStyle') {
-            const val = attrs['w:val'] ?? '';
-            const mapped = headingStyles.get(val);
-            if (mapped) {
-              paraHeading = mapped;
-            } else {
-              const hm = /^Heading([1-6])$/i.exec(val);
-              if (hm) paraHeading = Number.parseInt(hm[1], 10);
-            }
-          } else if (lt === 'w:numPr') {
-            paraIsList = true;
-          } else if (lt === 'w:r') {
-            inRun = true;
-            runBold = false;
-            runItalic = false;
-            runText = '';
-          } else if (lt === 'w:b' && inRun && attrs['w:val'] !== '0') {
-            runBold = true;
-          } else if (lt === 'w:i' && inRun && attrs['w:val'] !== '0') {
-            runItalic = true;
-          } else if (lt === 'w:t' && inRun) {
-            inText = true;
-          } else if (lt === 'w:hyperlink' && attrs['r:id']) {
-            const rel = docRels.get(attrs['r:id']);
-            if (rel) {
-              activeHyperlinkTarget = rel.target;
-              hyperlinkBuf = '';
-            }
-          } else if (lt === 'a:blip' && attrs['r:embed']) {
-            const rel = docRels.get(attrs['r:embed']);
-            if (rel) {
-              const mappedAsset = mediaMap.get(rel.target.toLowerCase());
-              if (mappedAsset) {
-                currentPara += `![[${mappedAsset}]]`;
-              }
-            }
-          }
-        },
-        onText: (text) => {
-          if (inText) runText += text;
-        },
-      },
-      { limits, mode: 'docx' }
-    );
-
-    const baseName = (entry.path.split('/').pop() ?? entry.path).replace(
-      /\.docx$/i,
-      ''
-    );
-    documents.push({
-      body: blocks.join('\n\n').trim(),
-      sourcePath: entry.path,
-      title: baseName,
+    const title = stemOf(sourcePath);
+    const converted = convertDocument(mainPath, scan, {
+      headingStyles: readHeadingStyles(scan),
+      images,
+      targets,
     });
+    for (const rows of converted.tables) {
+      const name = `${title} Table ${tables.length + 1}`;
+      tables.push({ name, rows, sourcePath });
+    }
+    documents.push({ body: converted.body, sourcePath, title });
   }
-
   return { assets, documents, source: 'docx', tables };
 }

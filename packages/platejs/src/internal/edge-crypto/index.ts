@@ -30,6 +30,33 @@ function bytesToHex(bytes: Uint8Array): string {
   return hex;
 }
 
+/** Encodes bytes, or text as UTF-8, as standard Base64. */
+export function encodeUtf8Base64(input: string | Uint8Array): string {
+  const bytes = typeof input === 'string' ? UTF8_ENCODER.encode(input) : input;
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+/** Decodes standard Base64 and rejects malformed lengths, padding and characters. */
+export function decodeBase64ToBytes(base64: string): Uint8Array {
+  const text = base64.replaceAll(/[\t\n\r ]+/g, '');
+  const digits = text.replace(/={1,2}$/, '');
+  if (text.length % 4 !== 0 || /[^A-Za-z0-9+/]/.test(digits)) {
+    throw new Error('Invalid Base64');
+  }
+  const binary = atob(text);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < bytes.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+/** Decodes Base64 text that is valid UTF-8, and keeps a byte order mark at its start. */
+export function decodeUtf8Base64Strict(base64: string): string {
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+  return decoder.decode(decodeBase64ToBytes(base64));
+}
+
 /** Pure ES2023+DOM synchronous FIPS 180-4 SHA-256 32-byte digest with zero Node dependencies. */
 function sha256Bytes(input: string | Uint8Array): Uint8Array {
   const data = typeof input === 'string' ? UTF8_ENCODER.encode(input) : input;
@@ -40,12 +67,7 @@ function sha256Bytes(input: string | Uint8Array): Uint8Array {
   padded[byteLen] = 0x80;
 
   const dv = new DataView(padded.buffer);
-  const lowBytes = byteLen >>> 0;
-  const highBytes = Math.floor(byteLen / 0x1_00_00_00_00) >>> 0;
-  const bitLow = (lowBytes << 3) >>> 0;
-  const bitHigh = (((highBytes << 3) >>> 0) | (lowBytes >>> 29)) >>> 0;
-  dv.setUint32(totalLen - 8, bitHigh, false);
-  dv.setUint32(totalLen - 4, bitLow, false);
+  dv.setBigUint64(totalLen - 8, BigInt(byteLen) * 8n);
 
   const state = new Uint32Array(SHA256_H);
   const w = new Uint32Array(64);

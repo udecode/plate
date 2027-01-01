@@ -1,4 +1,4 @@
-import { compareStrings } from '../values';
+import { cleanPath, compareStrings } from '../../internal/engine-kit';
 
 /** Allowed branch doc change kind values ('created' | 'deleted' | 'modified') in the workspace branch review inbox and diff summary engine. */
 export type BranchDocChangeKind = 'created' | 'deleted' | 'modified';
@@ -81,109 +81,53 @@ export interface BranchWriteSetEvaluation {
   readonly violations: readonly BranchWriteSetViolation[];
 }
 
-export function normalizePath(rawPath: string): string {
-  const cleaned = rawPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
-  if (!cleaned) return 'untitled.md';
-  return cleaned
-    .split('/')
-    .filter(
-      (segment) => segment.length > 0 && segment !== '.' && segment !== '..'
-    )
-    .join('/');
-}
+export const normalizePath = (path: string): string =>
+  cleanPath(path) || 'untitled.md';
 
+/** Builds the folder at `path` from all files below it. */
+function buildFolder(
+  path: string,
+  files: readonly BranchInboxFileEntry[]
+): BranchFolderNode {
+  const prefix = path && `${path}/`;
+  const ownFiles: BranchInboxFileEntry[] = [];
+  const filesByFolder = new Map<string, BranchInboxFileEntry[]>();
+  for (const file of files) {
+    const end = file.path.indexOf('/', prefix.length);
+    const folder = file.path.slice(0, end);
+    const list = filesByFolder.get(folder) ?? [];
+    if (end !== -1) filesByFolder.set(folder, list);
+    (end === -1 ? ownFiles : list).push(file);
+  }
+  const count = (disposition: BranchFileDisposition) =>
+    files.filter((file) => file.disposition === disposition).length;
+  return {
+    approvedCount: count('approved'),
+    blockedCount: count('blocked'),
+    files: ownFiles,
+    folders: [...filesByFolder]
+      .sort(([a], [b]) => compareStrings(a, b))
+      .map(([folder, list]) => buildFolder(folder, list)),
+    name: path.slice(path.lastIndexOf('/') + 1),
+    path,
+    pendingCount: count('pending'),
+    rejectedCount: count('rejected'),
+    totalFiles: files.length,
+  };
+}
 /**
  * Builds a deterministic, sorted collapsible folder tree over branch file entries.
  */
 export function buildBranchFolderTree(
   files: readonly BranchInboxFileEntry[]
 ): BranchFolderNode {
-  interface MutableFolder {
-    files: BranchInboxFileEntry[];
-    folders: Map<string, MutableFolder>;
-    name: string;
-    path: string;
-  }
-
-  const root: MutableFolder = {
-    files: [],
-    folders: new Map(),
-    name: '',
-    path: '',
-  };
-
-  const sortedFiles = [...files].sort((a, b) => {
-    const pathCmp = compareStrings(
-      normalizePath(a.path),
-      normalizePath(b.path)
+  const sorted = files
+    .map((file) => ({ ...file, path: normalizePath(file.path) }))
+    .sort(
+      (a, b) =>
+        compareStrings(a.path, b.path) || compareStrings(a.docId, b.docId)
     );
-    if (pathCmp !== 0) return pathCmp;
-    return compareStrings(a.docId, b.docId);
-  });
-
-  for (const file of sortedFiles) {
-    const normalized = normalizePath(file.path);
-    const segments = normalized.split('/');
-    let cursor = root;
-    let currentPath = '';
-    for (let i = 0; i < segments.length - 1; i += 1) {
-      const seg = segments[i];
-      if (!seg) continue;
-      currentPath = currentPath ? `${currentPath}/${seg}` : seg;
-      let child = cursor.folders.get(seg);
-      if (!child) {
-        child = {
-          files: [],
-          folders: new Map(),
-          name: seg,
-          path: currentPath,
-        };
-        cursor.folders.set(seg, child);
-      }
-      cursor = child;
-    }
-    cursor.files.push({ ...file, path: normalized });
-  }
-
-  const finalize = (folder: MutableFolder): BranchFolderNode => {
-    const childFolders = [...folder.folders.values()]
-      .sort((a, b) => compareStrings(a.name, b.name))
-      .map(finalize);
-
-    let approvedCount = 0;
-    let blockedCount = 0;
-    let pendingCount = 0;
-    let rejectedCount = 0;
-    let totalFiles = folder.files.length;
-
-    for (const file of folder.files) {
-      if (file.disposition === 'approved') approvedCount += 1;
-      else if (file.disposition === 'blocked') blockedCount += 1;
-      else if (file.disposition === 'rejected') rejectedCount += 1;
-      else pendingCount += 1;
-    }
-    for (const child of childFolders) {
-      approvedCount += child.approvedCount;
-      blockedCount += child.blockedCount;
-      pendingCount += child.pendingCount;
-      rejectedCount += child.rejectedCount;
-      totalFiles += child.totalFiles;
-    }
-
-    return {
-      approvedCount,
-      blockedCount,
-      files: folder.files,
-      folders: childFolders,
-      name: folder.name,
-      path: folder.path,
-      pendingCount,
-      rejectedCount,
-      totalFiles,
-    };
-  };
-
-  return finalize(root);
+  return buildFolder('', sorted);
 }
 
 /**
@@ -194,72 +138,73 @@ export function evaluateBranchWriteSet(
   files: readonly BranchInboxFileEntry[],
   policy: BranchWriteSetPolicy
 ): BranchWriteSetEvaluation {
-  const allowedSet =
-    policy.allowedDocIds !== undefined ? new Set(policy.allowedDocIds) : null;
-  const lockedSet = new Set(policy.lockedDocIds);
-  const privateSet = new Set(policy.privateDocIds);
+  const {
+    allowCreate,
+    allowDelete,
+    allowedDocIds,
+    maxDocs = Infinity,
+  } = policy;
+  const allowedIds = allowedDocIds && new Set(allowedDocIds);
+  const lockedIds = new Set(policy.lockedDocIds);
+  const privateIds = new Set(policy.privateDocIds);
+  const findViolation = ({
+    changeKind,
+    cloudSafePrivate,
+    docId,
+    locked,
+    path,
+  }: BranchInboxFileEntry):
+    | readonly [BranchWriteSetViolationCode, string]
+    | null => {
+    if (cloudSafePrivate || privateIds.has(docId)) {
+      return [
+        'cloud-safe-private',
+        `CloudSafe private document "${path}" cannot be modified by an agent branch.`,
+      ];
+    }
+    if (locked || lockedIds.has(docId)) {
+      const message = `Locked document "${path}" cannot be modified in this branch.`;
+      return ['doc-locked', message];
+    }
+    if (changeKind === 'created' && allowCreate === false) {
+      const message = `Agent branch creation of "${path}" is denied by write-set policy.`;
+      return ['create-denied', message];
+    }
+    if (changeKind === 'deleted' && allowDelete === false) {
+      const message = `Agent branch deletion of "${path}" is denied by write-set policy.`;
+      return ['delete-denied', message];
+    }
+    if (allowedIds && !allowedIds.has(docId)) {
+      const message = `"${path}" is outside the branch's authorized write set.`;
+      return ['out-of-scope', message];
+    }
+    if (files.length <= maxDocs) return null;
+    const message = `Branch touches ${files.length} docs, exceeding maxDocs (${maxDocs}).`;
+    return ['doc-limit-exceeded', message];
+  };
+
   const violations: BranchWriteSetViolation[] = [];
   const eligibleDocIds: string[] = [];
-  const blockedDocIds: string[] = [];
-  const evaluatedFiles: BranchInboxFileEntry[] = [];
-
-  const overDocLimit =
-    policy.maxDocs !== undefined &&
-    Number.isFinite(policy.maxDocs) &&
-    files.length > policy.maxDocs;
-
-  for (const file of files) {
-    let violationCode: BranchWriteSetViolationCode | undefined;
-    let blockReason: string | undefined;
-
-    if (file.cloudSafePrivate === true || privateSet.has(file.docId)) {
-      violationCode = 'cloud-safe-private';
-      blockReason = `CloudSafe private document "${file.path}" cannot be modified by an agent branch.`;
-    } else if (file.locked === true || lockedSet.has(file.docId)) {
-      violationCode = 'doc-locked';
-      blockReason = `Locked document "${file.path}" cannot be modified in this branch.`;
-    } else if (file.changeKind === 'created' && policy.allowCreate === false) {
-      violationCode = 'create-denied';
-      blockReason = `Agent branch creation of "${file.path}" is denied by write-set policy.`;
-    } else if (file.changeKind === 'deleted' && policy.allowDelete === false) {
-      violationCode = 'delete-denied';
-      blockReason = `Agent branch deletion of "${file.path}" is denied by write-set policy.`;
-    } else if (allowedSet !== null && !allowedSet.has(file.docId)) {
-      violationCode = 'out-of-scope';
-      blockReason = `"${file.path}" is outside the branch's authorized write set.`;
-    } else if (overDocLimit) {
-      violationCode = 'doc-limit-exceeded';
-      blockReason = `Branch touches ${files.length} docs, exceeding maxDocs (${policy.maxDocs}).`;
-    }
-
-    if (violationCode && blockReason) {
-      violations.push({
-        code: violationCode,
-        docId: file.docId,
-        message: blockReason,
-        path: file.path,
-      });
-      blockedDocIds.push(file.docId);
-      evaluatedFiles.push({
+  const evaluated = files.map((file): BranchInboxFileEntry => {
+    const { disposition, docId, path } = file;
+    const [code, message] = findViolation(file) ?? [];
+    if (code && message) {
+      violations.push({ code, docId, message, path });
+      return {
         ...file,
-        blockReason,
+        blockReason: message,
         disposition: 'blocked',
-        violationCode,
-      });
-    } else {
-      eligibleDocIds.push(file.docId);
-      evaluatedFiles.push({
-        ...file,
-        disposition:
-          file.disposition === 'blocked' ? 'pending' : file.disposition,
-      });
+        violationCode: code,
+      };
     }
-  }
-
+    eligibleDocIds.push(docId);
+    const isBlocked = disposition === 'blocked';
+    return { ...file, disposition: isBlocked ? 'pending' : disposition };
+  });
   return {
-    blockedDocIds: blockedDocIds.sort(compareStrings),
+    blockedDocIds: violations.map(({ docId }) => docId).sort(compareStrings),
     eligibleDocIds: eligibleDocIds.sort(compareStrings),
-    files: evaluatedFiles,
+    files: evaluated,
     ok: violations.length === 0,
     violations,
   };
@@ -273,24 +218,15 @@ export function applyFileDisposition(
   files: readonly BranchInboxFileEntry[],
   docId: string,
   disposition: Exclude<BranchFileDisposition, 'blocked'>,
-  expectedPin?: Readonly<{ baseRevision?: string; headDigest?: string }>
+  expectedPin: Readonly<{ baseRevision?: string; headDigest?: string }> = {}
 ): readonly BranchInboxFileEntry[] {
   return files.map((file) => {
-    if (file.docId !== docId) return file;
-    if (file.disposition === 'blocked') return file;
-    if (
-      expectedPin?.baseRevision !== undefined &&
-      file.baseRevision !== expectedPin.baseRevision
-    ) {
-      return { ...file, disposition: 'pending' };
-    }
-    if (
-      expectedPin?.headDigest !== undefined &&
-      file.headDigest !== expectedPin.headDigest
-    ) {
-      return { ...file, disposition: 'pending' };
-    }
-    return { ...file, disposition };
+    if (file.docId !== docId || file.disposition === 'blocked') return file;
+    const { baseRevision = file.baseRevision, headDigest = file.headDigest } =
+      expectedPin;
+    const isSame =
+      baseRevision === file.baseRevision && headDigest === file.headDigest;
+    return { ...file, disposition: isSame ? disposition : 'pending' };
   });
 }
 
@@ -298,15 +234,13 @@ export function applyFileDisposition(
  * Applies a bulk disposition across all non-blocked files, never approving
  * files blocked by write-set fences.
  */
-export function decideAllBranchFiles(
+export const decideAllBranchFiles = (
   files: readonly BranchInboxFileEntry[],
   disposition: 'approved' | 'pending' | 'rejected'
-): readonly BranchInboxFileEntry[] {
-  return files.map((file) => {
-    if (file.disposition === 'blocked') return file;
-    return { ...file, disposition };
-  });
-}
+): readonly BranchInboxFileEntry[] =>
+  files.map((file) =>
+    file.disposition === 'blocked' ? file : { ...file, disposition }
+  );
 
 /**
  * Reconciles reviewer dispositions when branch files refresh: any file whose
@@ -316,22 +250,15 @@ export function reconcileBranchFilePins(
   previous: readonly BranchInboxFileEntry[],
   next: readonly BranchInboxFileEntry[]
 ): readonly BranchInboxFileEntry[] {
-  const prevById = new Map<string, BranchInboxFileEntry>();
-  for (const file of previous) {
-    prevById.set(file.docId, file);
-  }
+  const reviewed = new Map(previous.map((file) => [file.docId, file]));
   return next.map((file) => {
+    const old = reviewed.get(file.docId);
     if (file.disposition === 'blocked') return file;
-    const prev = prevById.get(file.docId);
-    if (!prev || prev.disposition === 'blocked') {
-      return { ...file, disposition: 'pending' };
-    }
-    const unchangedPin =
-      prev.changeKind === file.changeKind &&
-      prev.baseRevision === file.baseRevision &&
-      prev.headDigest === file.headDigest;
-    return unchangedPin
-      ? { ...file, disposition: prev.disposition }
-      : { ...file, disposition: 'pending' };
+    const isSame =
+      old?.changeKind === file.changeKind &&
+      old.baseRevision === file.baseRevision &&
+      old.headDigest === file.headDigest;
+    const isKept = isSame && old.disposition !== 'blocked';
+    return { ...file, disposition: isKept ? old.disposition : 'pending' };
   });
 }

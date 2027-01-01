@@ -1,4 +1,5 @@
 import type { DocumentJSON } from '../core';
+import { isRecord } from '../internal/engine-kit';
 import type { SensitivityLabel } from '../lens/sensitivity';
 import { isSafeObjectKey } from './value-utils.internal';
 
@@ -425,140 +426,156 @@ export interface WorkspaceTransport {
   readonly fetchDoc?: (docId: DocId) => Promise<DocumentJSON | null>;
 }
 
+/** Reads a dotted path of a plain value. Undefined when a name on the way is not its own key or could reach a prototype. */
+export function readPath(root: unknown, path: string): unknown {
+  let value = root;
+  for (const name of path.split('.')) {
+    const isOwn =
+      isRecord(value) && isSafeObjectKey(name) && Object.hasOwn(value, name);
+    if (!isOwn) return undefined;
+    value = (value as Record<string, unknown>)[name];
+  }
+  return value;
+}
+
 /** Reads a dot-separated field path from a DocSummary (`id`, `title`, `properties.*`, etc.). */
 export function readSummaryField(summary: DocSummary, field: string): unknown {
-  if (field === 'id' || field === 'docId') return summary.id;
-  if (field === 'title') return summary.title;
-  if (field === 'updatedAt') return summary.updatedAt;
-  if (field === 'version') return summary.version;
-  if (field === 'tags') return summary.tags;
-  if (field === 'aliases') return summary.aliases;
-  if (field === 'bodyText') return summary.bodyText;
-  if (field.startsWith('properties.')) {
-    const parts = field.slice('properties.'.length).split('.');
-    let cur: unknown = summary.properties;
-    for (const part of parts) {
-      if (
-        !isSafeObjectKey(part) ||
-        cur === null ||
-        typeof cur !== 'object' ||
-        Array.isArray(cur)
-      ) {
-        return undefined;
-      }
-      const rec = cur as Record<string, unknown>;
-      if (!Object.hasOwn(rec, part)) return undefined;
-      cur = rec[part];
+  switch (field) {
+    case 'id':
+    case 'docId': {
+      return summary.id;
     }
-    return cur;
+    case 'aliases':
+    case 'bodyText':
+    case 'tags':
+    case 'title':
+    case 'updatedAt':
+    case 'version': {
+      return summary[field];
+    }
+    default: {
+      return field.startsWith('properties.')
+        ? readPath(summary.properties, field.slice('properties.'.length))
+        : undefined;
+    }
   }
-  return undefined;
 }
 
-function isComparableScalar(v: unknown): v is number | string {
-  return (typeof v === 'number' && Number.isFinite(v)) || typeof v === 'string';
-}
-
-function evaluateShapeFilterDepth(
-  summary: DocSummary,
-  filter: ShapeFilter | undefined,
-  depth: number
+/** Compares two texts or two numbers. Anything else has no order. */
+function compareField(
+  op: 'gt' | 'gte' | 'lt' | 'lte',
+  field: unknown,
+  value: unknown
 ): boolean {
-  if (filter === undefined) return true;
-  if (
-    depth > MAX_FILTER_DEPTH ||
-    !filter ||
-    typeof filter !== 'object' ||
-    Array.isArray(filter)
-  ) {
-    return false;
-  }
-  if (filter.op === 'and') {
+  const hasOrder = typeof field === 'string' || Number.isFinite(field);
+  if (!hasOrder || typeof field !== typeof value) return false;
+  const left = field as string;
+  const right = value as string;
+  if (op === 'gt') return left > right;
+  if (op === 'gte') return left >= right;
+  return op === 'lt' ? left < right : left <= right;
+}
+
+/** A value that JSON can hold. Without one, a comparison has nothing to compare with. */
+const isOperand = (value: unknown): boolean =>
+  value !== undefined && (typeof value !== 'number' || Number.isFinite(value));
+const COMPARISONS = new Set<unknown>([
+  'contains',
+  'eq',
+  'gt',
+  'gte',
+  'lt',
+  'lte',
+  'neq',
+]);
+
+/** Whether a filter says something in all of its parts. Otherwise it finds nothing, because a `not` around a broken part would find everything. */
+export function isCompleteFilter(
+  filter: unknown,
+  depth = 0
+): filter is ShapeFilter {
+  if (depth > MAX_FILTER_DEPTH || !isRecord(filter)) return false;
+  const { field, filters, op, values } = filter;
+  const isComplete = (child: unknown) => isCompleteFilter(child, depth + 1);
+  if (op === 'and' || op === 'or') {
     return (
-      Array.isArray(filter.filters) &&
-      filter.filters.every((f) =>
-        evaluateShapeFilterDepth(summary, f, depth + 1)
-      )
+      Array.isArray(filters) && filters.length > 0 && filters.every(isComplete)
     );
   }
-  if (filter.op === 'or') {
-    return (
-      Array.isArray(filter.filters) &&
-      filter.filters.some((f) =>
-        evaluateShapeFilterDepth(summary, f, depth + 1)
-      )
-    );
+  if (op === 'not') return isComplete(filter.filter);
+  if (typeof field !== 'string') return false;
+  if (op === 'in') return Array.isArray(values) && values.every(isOperand);
+  return op === 'exists' || (COMPARISONS.has(op) && isOperand(filter.value));
+}
+
+/** SQLite ignores the case of these letters only. */
+const foldCase = (text: string) =>
+  text.replaceAll(/[A-Z]/g, (letter) => letter.toLowerCase());
+const equalsField = (field: unknown, value: unknown): boolean =>
+  (field ?? null) === value;
+
+function matchesFilter(
+  filter: ShapeFilter,
+  read: (field: string) => unknown
+): boolean {
+  const matches = (child: ShapeFilter) => matchesFilter(child, read);
+  switch (filter.op) {
+    case 'and': {
+      return filter.filters.every(matches);
+    }
+    case 'or': {
+      return filter.filters.some(matches);
+    }
+    case 'not': {
+      return !matches(filter.filter);
+    }
+    default:
   }
-  if (filter.op === 'not') {
-    return (
-      Boolean(filter.filter && typeof filter.filter === 'object') &&
-      !evaluateShapeFilterDepth(summary, filter.filter, depth + 1)
-    );
-  }
-  if (!('field' in filter) || typeof filter.field !== 'string') return false;
-  const val = readSummaryField(summary, filter.field);
+  const field = read(filter.field);
   switch (filter.op) {
     case 'exists': {
-      const present =
-        filter.field === 'tags' || filter.field === 'aliases'
-          ? Array.isArray(val) && val.length > 0
-          : val !== undefined && val !== null;
-      return filter.value === false ? !present : present;
+      const isList = filter.field === 'tags' || filter.field === 'aliases';
+      const isEmpty = isList && Array.isArray(field) && field.length === 0;
+      const isThere = !isEmpty && field !== undefined && field !== null;
+      return isThere !== (filter.value === false);
     }
-    case 'eq':
+    case 'eq': {
+      return equalsField(field, filter.value);
+    }
     case 'neq': {
-      const matches =
-        filter.value === null || filter.value === undefined
-          ? val === null || val === undefined
-          : !(
-              typeof filter.value === 'number' && !Number.isFinite(filter.value)
-            ) && val === filter.value;
-      return filter.op === 'eq' ? matches : !matches;
-    }
-    case 'gt':
-    case 'gte':
-    case 'lt':
-    case 'lte': {
-      if (
-        !isComparableScalar(filter.value) ||
-        !isComparableScalar(val) ||
-        typeof val !== typeof filter.value
-      ) {
-        return false;
-      }
-      if (filter.op === 'gt') return val > filter.value;
-      if (filter.op === 'gte') return val >= filter.value;
-      return filter.op === 'lt' ? val < filter.value : val <= filter.value;
+      return !equalsField(field, filter.value);
     }
     case 'in': {
-      return (
-        Array.isArray(filter.values) &&
-        filter.values.some((c) =>
-          c === null || c === undefined
-            ? val === null || val === undefined
-            : !(typeof c === 'number' && !Number.isFinite(c)) && val === c
-        )
-      );
+      return filter.values.some((value) => equalsField(field, value));
     }
     case 'contains': {
-      if (filter.value === null || filter.value === undefined) return false;
-      if (Array.isArray(val)) return val.includes(filter.value);
+      const { value } = filter;
+      if (value === null) return false;
+      if (Array.isArray(field)) return field.includes(value);
       return (
-        typeof val === 'string' &&
-        typeof filter.value === 'string' &&
-        val.includes(filter.value)
+        typeof field === 'string' &&
+        typeof value === 'string' &&
+        foldCase(field).includes(foldCase(value))
       );
     }
     default: {
-      return false;
+      return compareField(filter.op, field, filter.value);
     }
   }
 }
+
+/** Evaluates a filter over the fields that `read` gives, as the SQL of a query store does. */
+export const evaluateFilter = (
+  filter: ShapeFilter | undefined,
+  read: (field: string) => unknown
+): boolean =>
+  filter === undefined ||
+  (isCompleteFilter(filter) && matchesFilter(filter, read));
 
 /** Evaluates a ShapeFilter against a DocSummary in memory (matches SQL compiler semantics). */
 export function evaluateShapeFilter(
   summary: DocSummary,
   filter: ShapeFilter | undefined
 ): boolean {
-  return evaluateShapeFilterDepth(summary, filter, 0);
+  return evaluateFilter(filter, (field) => readSummaryField(summary, field));
 }

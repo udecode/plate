@@ -13,8 +13,7 @@ import {
   scalarOf,
   truthy,
 } from '../../database/values';
-import { isPrototypeKey } from '../../internal/engine-kit';
-import { utf8ByteLength } from '../values';
+import { isPrototypeKey, utf8ByteLength } from '../../internal/engine-kit';
 import type { SupertagDocumentRecord } from './document';
 import { expandSupertagDescendants, propertyReader } from './schema';
 import {

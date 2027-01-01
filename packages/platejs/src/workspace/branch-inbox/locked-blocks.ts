@@ -1,16 +1,18 @@
 import {
+  canonicalFields,
   compareStrings,
   isRecord,
-  canonicalFields,
-  isPrototypeKey,
-} from '../values';
+  isReserved,
+} from '../../internal/engine-kit';
 import {
   type BranchRootedDocument,
+  type DocumentNode,
   MAX_AST_DEPTH,
   MAX_AST_NODES,
   extractChildRootKeys,
   getNodeId,
   isElementNode,
+  isLockedNode,
   normalizeRootedDocument,
 } from './document';
 
@@ -33,180 +35,109 @@ export interface LockedBlockIntegrityResult {
   readonly violations: readonly LockedBlockViolation[];
 }
 
-function canonicalizeValue(
-  value: unknown,
-  roots: ReadonlyMap<string, ReadonlyArray<Record<string, unknown>>>,
-  visitedRoots: Set<string>,
-  depth: number
-): string {
-  if (depth > MAX_AST_DEPTH) return '"<depth-limit>"';
-  if (value === null) return 'null';
-  const kind = typeof value;
-  if (kind === 'string' || kind === 'number' || kind === 'boolean') {
-    return JSON.stringify(value);
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map((item) => canonicalizeValue(item, roots, visitedRoots, depth + 1)).join(',')}]`;
-  }
-  if (isRecord(value)) {
-    const parts = canonicalFields(
-      value,
-      (child) => canonicalizeValue(child, roots, visitedRoots, depth + 1),
-      (key) => value[key] !== undefined && !isPrototypeKey(key)
-    );
-    const childRoots = extractChildRootKeys(value);
-    if (childRoots.length > 0) {
-      const rootParts: string[] = [];
-      for (const rootKey of childRoots) {
-        if (visitedRoots.has(rootKey)) continue;
-        const rootNodes = roots.get(rootKey);
-        if (!rootNodes) continue;
-        visitedRoots.add(rootKey);
-        rootParts.push(
-          `${JSON.stringify(rootKey)}:${canonicalizeValue(rootNodes, roots, visitedRoots, depth + 1)}`
-        );
-        visitedRoots.delete(rootKey);
-      }
-      if (rootParts.length > 0) {
-        parts.push(`"$resolvedChildRoots":{${rootParts.join(',')}}`);
-      }
+/** A block holds its children in a list, so each level of blocks takes two levels here. Attributes can go deeper. */
+const MAX_JSON_DEPTH = MAX_AST_DEPTH * 4;
+type Roots = ReadonlyMap<string, readonly DocumentNode[]>;
+/** Writes a block with sorted keys, and behind it each root that it owns. The text is null when the block is too deep. */
+function canonicalize(
+  block: DocumentNode,
+  roots: Roots
+): Readonly<{ hasRoots: boolean; text: string | null }> {
+  const owned = new Set<string>();
+  let isTooDeep = false;
+  const encode = (value: unknown, depth: number): string => {
+    isTooDeep ||= depth > MAX_JSON_DEPTH;
+    if (isTooDeep) return '';
+    const encodeChild = (child: unknown) => encode(child, depth + 1);
+    if (Array.isArray(value)) return `[${value.map(encodeChild).join(',')}]`;
+    if (!isRecord(value)) return JSON.stringify(value) ?? 'null';
+    for (const key of extractChildRootKeys(value)) {
+      if (roots.has(key)) owned.add(key);
     }
-    return `{${parts.join(',')}}`;
+    const isKept = (key: string) =>
+      value[key] !== undefined && !isReserved(key);
+    return `{${canonicalFields(value, encodeChild, isKept).join(',')}}`;
+  };
+  const texts = [encode(block, 0)];
+  // The loop also reaches the roots that other roots add on the way.
+  for (const key of owned) {
+    texts.push(JSON.stringify(key), encode(roots.get(key), 0));
   }
-  return 'null';
+  const text = isTooDeep ? null : texts.join('\n');
+  return { hasRoots: owned.size > 0, text };
 }
 
-interface IndexedLockedNode {
-  readonly canonical: string;
-  readonly lockedFlag: boolean;
-  readonly parentKey: string;
-  readonly rootName: string;
-  readonly siblingIndex: number;
-}
+type Place = Readonly<{
+  index: number;
+  node: DocumentNode;
+  parentKey: string;
+  rootName: string;
+}>;
+type Snapshot = Readonly<{
+  byId: ReadonlyMap<string, Place>;
+  isTooLarge: boolean;
+  roots: Roots;
+  /** How often each locked block without an ID is in each parent. */
+  unnamed: ReadonlyMap<string, ReadonlyMap<string, number>>;
+}>;
+/** Finds the outer locked blocks, or with `isEdited`, every block that could be one of them after a move. */
+function takeSnapshot(
+  document: BranchRootedDocument,
+  lockedIds: ReadonlySet<string>,
+  isEdited: boolean
+): Snapshot {
+  const { children, roots } = normalizeRootedDocument(document);
+  const byId = new Map<string, Place>();
+  const unnamed = new Map<string, Map<string, number>>();
+  const seenRoots = new Set<string>();
+  let count = 0;
+  let isTooLarge = false;
 
-interface LockedSnapshot {
-  readonly byId: Map<string, IndexedLockedNode>;
-  readonly idlessByParent: Map<string, Map<string, number>>;
-  readonly lockedSiblingOrderByParent: Map<string, string[]>;
-  readonly nodeCountExceeded: boolean;
-}
-
-function collectLockedSnapshot(
-  doc: BranchRootedDocument,
-  extraLockedIds?: ReadonlySet<string>
-): LockedSnapshot {
-  const normalized = normalizeRootedDocument(doc);
-  const byId = new Map<string, IndexedLockedNode>();
-  const idlessByParent = new Map<string, Map<string, number>>();
-  const lockedSiblingOrderByParent = new Map<string, string[]>();
-  let visitedNodes = 0;
-  let nodeCountExceeded = false;
-
-  const walkedRoots = new Set<string>();
-
-  const walkList = (
-    nodes: ReadonlyArray<Record<string, unknown>>,
+  const walk = (
+    nodes: readonly DocumentNode[],
     rootName: string,
-    parentKey: string,
-    ancestorLocked: boolean,
+    parent: string,
+    isInside: boolean,
     depth: number
   ): void => {
-    if (depth > MAX_AST_DEPTH || nodeCountExceeded) {
-      nodeCountExceeded = true;
-      return;
-    }
-    const orderedIds: string[] = [];
-    for (let i = 0; i < nodes.length; i += 1) {
-      visitedNodes += 1;
-      if (visitedNodes > MAX_AST_NODES) {
-        nodeCountExceeded = true;
-        return;
-      }
-      const node = nodes[i];
+    count += nodes.length;
+    isTooLarge ||= depth > MAX_AST_DEPTH || count > MAX_AST_NODES;
+    if (isTooLarge) return;
+    const parentKey = `${rootName}::${parent}`;
+    for (const [index, node] of nodes.entries()) {
       if (!isRecord(node)) continue;
       const id = getNodeId(node);
-      const explicitLocked = node.locked === true;
-      const extraLocked = id !== null && extraLockedIds?.has(id) === true;
-      const isLockedRoot = !ancestorLocked && (explicitLocked || extraLocked);
-      const effectiveLocked = ancestorLocked || explicitLocked || extraLocked;
-
-      // Before edits only outer locks matter. Afterwards any ID can be a moved lock.
-      if (extraLockedIds ? isLockedRoot : id !== null || explicitLocked) {
-        const canonical = canonicalizeValue(
-          node,
-          normalized.roots,
-          new Set<string>(),
-          0
-        );
-        const scopedParent = `${rootName}::${parentKey}`;
-        if (id !== null) {
-          byId.set(id, {
-            canonical,
-            lockedFlag: explicitLocked,
-            parentKey: scopedParent,
-            rootName,
-            siblingIndex: i,
-          });
-          if (extraLockedIds) orderedIds.push(id);
-        } else {
-          let multiset = idlessByParent.get(scopedParent);
-          if (!multiset) {
-            multiset = new Map<string, number>();
-            idlessByParent.set(scopedParent, multiset);
-          }
-          multiset.set(canonical, (multiset.get(canonical) ?? 0) + 1);
-        }
+      const isLocked = isInside || isLockedNode(node, lockedIds);
+      const isWanted = isEdited
+        ? id !== null || node.locked === true
+        : isLocked && !isInside;
+      if (isWanted && id !== null) {
+        byId.set(id, { index, node, parentKey, rootName });
+      } else if (isWanted) {
+        const counts = unnamed.get(parentKey) ?? new Map<string, number>();
+        const { text } = canonicalize(node, roots);
+        if (text === null) isTooLarge = true;
+        else counts.set(text, (counts.get(text) ?? 0) + 1);
+        unnamed.set(parentKey, counts);
       }
-
-      const nextParentKey = id !== null ? `id:${id}` : `${parentKey}/${i}`;
       if (isElementNode(node)) {
-        walkList(
-          node.children,
-          rootName,
-          nextParentKey,
-          effectiveLocked,
-          depth + 1
-        );
+        const key = id === null ? `${parent}/${index}` : `id:${id}`;
+        walk(node.children, rootName, key, isLocked, depth + 1);
       }
-
-      const childRootKeys = extractChildRootKeys(node);
-      for (const childRootKey of childRootKeys) {
-        if (walkedRoots.has(childRootKey)) continue;
-        const childRootNodes = normalized.roots.get(childRootKey);
-        if (!childRootNodes) continue;
-        walkedRoots.add(childRootKey);
-        walkList(
-          childRootNodes,
-          childRootKey,
-          `root:${childRootKey}`,
-          effectiveLocked,
-          depth + 1
-        );
+      for (const key of extractChildRootKeys(node)) {
+        walkRoot(key, isLocked, depth + 1);
       }
     }
-    if (orderedIds.length > 0) {
-      const scopedParent = `${rootName}::${parentKey}`;
-      const existing = lockedSiblingOrderByParent.get(scopedParent) ?? [];
-      lockedSiblingOrderByParent.set(scopedParent, [
-        ...existing,
-        ...orderedIds,
-      ]);
-    }
   };
-
-  walkList(normalized.children, 'primary', 'root:primary', false, 0);
-  for (const [rootName, rootNodes] of normalized.roots.entries()) {
-    if (walkedRoots.has(rootName)) continue;
-    walkedRoots.add(rootName);
-    walkList(rootNodes, rootName, `root:${rootName}`, false, 0);
-  }
-
-  return {
-    byId,
-    idlessByParent,
-    lockedSiblingOrderByParent,
-    nodeCountExceeded,
+  const walkRoot = (name: string, isInside: boolean, depth: number): void => {
+    const nodes = roots.get(name);
+    if (!nodes || seenRoots.has(name)) return;
+    seenRoots.add(name);
+    walk(nodes, name, `root:${name}`, isInside, depth);
   };
+  walk(children, 'primary', 'root:primary', false, 0);
+  for (const name of roots.keys()) walkRoot(name, false, 0);
+  return { byId, isTooLarge, roots, unnamed };
 }
 
 /**
@@ -218,124 +149,56 @@ function collectLockedSnapshot(
 export function inspectLockedBlockIntegrity(
   before: BranchRootedDocument,
   after: BranchRootedDocument,
-  extraLockedBlockIds?: readonly string[]
+  extraLockedBlockIds: readonly string[] = []
 ): LockedBlockIntegrityResult {
-  const extraSet = new Set(
-    (extraLockedBlockIds ?? []).filter(
-      (id) => typeof id === 'string' && id.length > 0
-    )
-  );
-  const beforeSnap = collectLockedSnapshot(before, extraSet);
-  const afterSnap = collectLockedSnapshot(after);
+  const lockedIds = new Set(extraLockedBlockIds);
+  const old = takeSnapshot(before, lockedIds, false);
+  const next = takeSnapshot(after, lockedIds, true);
   const violations: LockedBlockViolation[] = [];
-
-  if (beforeSnap.nodeCountExceeded || afterSnap.nodeCountExceeded) {
-    violations.push({
-      blockId: '<ast-limit-exceeded>',
-      kind: 'modified',
-      rootName: 'primary',
-    });
+  const report = (
+    blockId: string,
+    kind: LockedBlockViolation['kind'],
+    rootName: string
+  ) => violations.push({ blockId, kind, rootName });
+  if (old.isTooLarge || next.isTooLarge) {
+    report('<ast-limit-exceeded>', 'modified', 'primary');
     return { ok: false, violations };
   }
 
-  for (const [id, beforeNode] of beforeSnap.byId.entries()) {
-    const afterNode = afterSnap.byId.get(id);
-    if (!afterNode) {
-      violations.push({
-        blockId: id,
-        kind: 'deleted',
-        rootName: beforeNode.rootName,
-      });
+  const lastIndexes = new Map<string, number>();
+  for (const [id, { node, parentKey, rootName }] of old.byId) {
+    const place = next.byId.get(id);
+    if (place?.parentKey !== parentKey) {
+      report(id, place ? 'reparented' : 'deleted', rootName);
       continue;
     }
-    if (
-      afterNode.rootName !== beforeNode.rootName ||
-      afterNode.parentKey !== beforeNode.parentKey
-    ) {
-      violations.push({
-        blockId: id,
-        kind: 'reparented',
-        rootName: beforeNode.rootName,
-      });
+    if (place.index < (lastIndexes.get(parentKey) ?? 0)) {
+      report(id, 'reordered', rootName);
+    }
+    lastIndexes.set(parentKey, place.index);
+    if (node.locked === true && place.node.locked !== true) {
+      report(id, 'lock-flag-removed', rootName);
       continue;
     }
-    if (beforeNode.lockedFlag && !afterNode.lockedFlag) {
-      violations.push({
-        blockId: id,
-        kind: 'lock-flag-removed',
-        rootName: beforeNode.rootName,
-      });
-      continue;
-    }
-    if (afterNode.canonical !== beforeNode.canonical) {
-      const childRootChanged =
-        beforeNode.canonical.includes('"$resolvedChildRoots"') ||
-        afterNode.canonical.includes('"$resolvedChildRoots"');
-      violations.push({
-        blockId: id,
-        kind: childRootChanged ? 'child-root-modified' : 'modified',
-        rootName: beforeNode.rootName,
-      });
+    const was = canonicalize(node, old.roots);
+    const is = canonicalize(place.node, next.roots);
+    if (was.text !== null && was.text === is.text) continue;
+    const hasRoots = was.hasRoots || is.hasRoots;
+    report(id, hasRoots ? 'child-root-modified' : 'modified', rootName);
+  }
+  for (const [parentKey, counts] of old.unnamed) {
+    const [rootName] = parentKey.split('::');
+    const left = next.unnamed.get(parentKey);
+    for (const [index, [text, count]] of [...counts].entries()) {
+      if ((left?.get(text) ?? 0) >= count) continue;
+      report(`unided:${parentKey}:${index}`, 'modified', rootName);
     }
   }
-
-  for (const [
-    ,
-    orderedIds,
-  ] of beforeSnap.lockedSiblingOrderByParent.entries()) {
-    if (orderedIds.length < 2) continue;
-    let prevIndex = -1;
-    for (const id of orderedIds) {
-      const afterNode = afterSnap.byId.get(id);
-      const beforeNode = beforeSnap.byId.get(id);
-      if (
-        !afterNode ||
-        !beforeNode ||
-        afterNode.parentKey !== beforeNode.parentKey
-      ) {
-        continue;
-      }
-      if (afterNode.siblingIndex < prevIndex) {
-        violations.push({
-          blockId: id,
-          kind: 'reordered',
-          rootName: beforeNode.rootName,
-        });
-      }
-      prevIndex = afterNode.siblingIndex;
-    }
-  }
-
-  for (const [
-    scopedParent,
-    beforeMultiset,
-  ] of beforeSnap.idlessByParent.entries()) {
-    const rootName = scopedParent.split('::')[0] ?? 'primary';
-    const afterMultiset = afterSnap.idlessByParent.get(scopedParent);
-    let idx = 0;
-    for (const [canonical, beforeCount] of beforeMultiset.entries()) {
-      const afterCount = afterMultiset?.get(canonical) ?? 0;
-      if (afterCount < beforeCount) {
-        violations.push({
-          blockId: `unided:${scopedParent}:${idx}`,
-          kind: 'modified',
-          rootName,
-        });
-      }
-      idx += 1;
-    }
-  }
-
-  violations.sort((a, b) => {
-    const rootCmp = compareStrings(a.rootName, b.rootName);
-    if (rootCmp !== 0) return rootCmp;
-    const idCmp = compareStrings(a.blockId, b.blockId);
-    if (idCmp !== 0) return idCmp;
-    return compareStrings(a.kind, b.kind);
-  });
-
-  return {
-    ok: violations.length === 0,
-    violations,
-  };
+  violations.sort(
+    (a, b) =>
+      compareStrings(a.rootName, b.rootName) ||
+      compareStrings(a.blockId, b.blockId) ||
+      compareStrings(a.kind, b.kind)
+  );
+  return { ok: violations.length === 0, violations };
 }

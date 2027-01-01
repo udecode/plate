@@ -1,4 +1,10 @@
-import { client, directory, headless, privateDirectory } from './builders.mjs';
+import {
+  client,
+  directory,
+  file,
+  headless,
+  privateDirectory,
+} from './builders.mjs';
 
 export const platejsEntrypointsTZ = {
   'labs/template': headless(directory('template', ['core', 'engine-kit'], [])),
@@ -9,33 +15,48 @@ export const platejsEntrypointsTZ = {
         'core',
         'doc-source',
         'edge-crypto',
+        'engine-kit',
         'labs/lens',
         'workspace/blobs',
+        'workspace/frontmatter-fields',
         'workspace/synced-block',
-        'workspace/values',
       ],
       []
     )
   ),
   'labs/workspace/branch-inbox': headless(
-    directory('workspace/branch-inbox', ['workspace/values'], [], {
+    directory('workspace/branch-inbox', ['engine-kit'], [], {
       edgeSafe: true,
     })
   ),
   'labs/workspace/document-tabs': headless(
-    directory('workspace/document-tabs', ['edge-zip', 'workspace/values'], [], {
+    directory('workspace/document-tabs', ['edge-zip', 'engine-kit'], [], {
       edgeSafe: true,
     })
   ),
   'labs/workspace/gitsync': headless(
-    directory('workspace/gitsync', ['edge-crypto', 'workspace/values'], [], {
-      edgeSafe: true,
-    })
+    directory(
+      'workspace/gitsync',
+      [
+        'edge-crypto',
+        'engine-kit',
+        'frontmatter-cst',
+        'workspace/frontmatter-fields',
+      ],
+      [],
+      { edgeSafe: true }
+    )
   ),
   'labs/workspace/migrator': headless(
     directory(
       'workspace/migrator',
-      ['edge-crypto', 'edge-csv', 'edge-zip', 'workspace/values'],
+      [
+        'edge-crypto',
+        'edge-csv',
+        'edge-zip',
+        'engine-kit',
+        'workspace/frontmatter-fields',
+      ],
       [],
       { edgeSafe: true }
     )
@@ -43,7 +64,7 @@ export const platejsEntrypointsTZ = {
   'labs/workspace/query': headless(
     directory(
       'workspace/query',
-      ['core', 'doc-source', 'labs/lens', 'labs/workspace'],
+      ['core', 'doc-source', 'engine-kit', 'labs/lens', 'labs/workspace'],
       []
     )
   ),
@@ -55,20 +76,14 @@ export const platejsEntrypointsTZ = {
   'labs/workspace/server': headless(
     directory(
       'workspace/server',
-      ['core', 'labs/lens', 'labs/workspace', 'workspace/values'],
+      ['core', 'engine-kit', 'labs/lens', 'labs/workspace'],
       []
     )
   ),
   'labs/workspace/supertags': headless(
     directory(
       'workspace/supertags',
-      [
-        'database/engine',
-        'engine-kit',
-        'exact-number',
-        'frontmatter-cst',
-        'workspace/values',
-      ],
+      ['database/engine', 'engine-kit', 'exact-number', 'frontmatter-cst'],
       [],
       { edgeSafe: true }
     )
@@ -101,13 +116,16 @@ export const platejsEntrypointsTZ = {
   'workspace/blobs': headless(
     privateDirectory('workspace/blobs', ['edge-crypto'], [])
   ),
-  'workspace/synced-block': headless(
-    privateDirectory('workspace/synced-block', ['workspace/values'], [], {
-      edgeSafe: true,
-    })
+  'workspace/frontmatter-fields': headless(
+    file(
+      'workspace/frontmatter-fields.internal',
+      ['engine-kit', 'frontmatter-cst'],
+      [],
+      { edgeSafe: true, public: false }
+    )
   ),
-  'workspace/values': headless(
-    privateDirectory('workspace/values', ['edge-crypto', 'engine-kit'], [], {
+  'workspace/synced-block': headless(
+    privateDirectory('workspace/synced-block', ['engine-kit'], [], {
       edgeSafe: true,
     })
   ),

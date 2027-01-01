@@ -1,12 +1,6 @@
-const WHITESPACE_RUN = /\s+/gu;
-const CRLF_OR_CR = /\r\n?/gu;
-const HORIZONTAL_SPACE_RUN = /[ \t]+/gu;
-const LINE_EDGE_SPACES = /[ \t]*\n[ \t]*/gu;
-const EXCESS_NEWLINES = /\n{3,}/gu;
-const WHITESPACE_CHAR = /\s/u;
-const TRAILING_WORD_BREAK = /\s[^\s]*$/u;
 const LITERAL_PUNCTUATION = /[^\p{L}\p{M}\p{N}\s]/u;
-const HIGHLIGHT_TOKEN_RE = /[\p{L}\p{M}\p{N}]+/gu;
+const WORD = /[\p{L}\p{M}\p{N}]+/gu;
+const PATTERN_SYNTAX = /[$()*+.?[\\\]^{|}]/g;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const toSearchLower = (text: string): string => {
@@ -46,10 +40,8 @@ export const updatedAfterForRange = (
   now: Date = new Date()
 ): number | undefined => {
   if (range === 'any') return undefined;
-  const startOfToday = startOfLocalDay(now);
-  if (range === 'today') return startOfToday;
-  if (range === 'week') return startOfToday - 7 * DAY_MS;
-  return startOfToday - 30 * DAY_MS;
+  const days = range === 'today' ? 0 : range === 'week' ? 7 : 30;
+  return startOfLocalDay(now) - days * DAY_MS;
 };
 
 /** Normalizes whitespace and trims document text into a bounded search preview. */
@@ -59,24 +51,18 @@ export const buildSearchPreview = (
 ): string | null => {
   if (!content || maxLength <= 0) return null;
   const normalized = content
-    .replace(CRLF_OR_CR, '\n')
-    .replace(HORIZONTAL_SPACE_RUN, ' ')
-    .replace(LINE_EDGE_SPACES, '\n')
-    .replace(EXCESS_NEWLINES, '\n\n')
+    .replaceAll(/\r\n?/g, '\n')
+    .replaceAll(/[ \t]+/g, ' ')
+    .replaceAll(/ ?\n ?/g, '\n')
+    .replaceAll(/\n{3,}/g, '\n\n')
     .trim();
   if (!normalized) return null;
   if (normalized.length <= maxLength) return normalized;
-  let end = maxLength;
-  const nextChar = normalized[maxLength];
-  if (nextChar && !WHITESPACE_CHAR.test(nextChar)) {
-    const lastBreak = normalized
-      .slice(0, maxLength)
-      .search(TRAILING_WORD_BREAK);
-    if (lastBreak > Math.floor(maxLength * 0.5)) {
-      end = lastBreak;
-    }
-  }
-  return `${normalized.slice(0, end).trimEnd()}…`;
+  const cut = normalized.slice(0, maxLength);
+  const isSplit = /\S/.test(normalized[maxLength]);
+  const lastBreak = isSplit ? cut.search(/\s\S*$/) : -1;
+  const isLate = lastBreak > Math.floor(maxLength * 0.5);
+  return `${(isLate ? cut.slice(0, lastBreak) : cut).trimEnd()}…`;
 };
 
 /** Splits text into matched and unmatched segments for search query highlighting. */
@@ -89,45 +75,25 @@ export const splitSearchHighlights = (
   if (!needle) return [{ matched: false, text }];
   const lowerText = toSearchLower(text);
   const lowerNeedle = toSearchLower(needle);
-  const terms =
-    lowerText.includes(lowerNeedle) || LITERAL_PUNCTUATION.test(needle)
-      ? [lowerNeedle]
-      : [
-          ...new Set(
-            (lowerNeedle.match(HIGHLIGHT_TOKEN_RE) ?? []).filter(Boolean)
-          ),
-        ].sort((a, b) => b.length - a.length);
-  if (terms.length === 0) return [{ matched: false, text }];
+  const isLiteral =
+    lowerText.includes(lowerNeedle) || LITERAL_PUNCTUATION.test(needle);
+  const terms = isLiteral ? [lowerNeedle] : (lowerNeedle.match(WORD) ?? []);
+  // The longest term goes first, because a pattern takes the first alternative that fits.
+  const pattern = terms
+    .toSorted((a, b) => b.length - a.length)
+    .map((term) => term.replaceAll(PATTERN_SYNTAX, String.raw`\$&`))
+    .join('|');
   const segments: SearchHighlightSegment[] = [];
+  const add = (matched: boolean, start: number, end: number) => {
+    if (end > start) segments.push({ matched, text: text.slice(start, end) });
+  };
   let cursor = 0;
-  while (cursor < text.length) {
-    let bestIndex = -1;
-    let bestLength = 0;
-    for (const term of terms) {
-      const index = lowerText.indexOf(term, cursor);
-      if (
-        index !== -1 &&
-        (bestIndex === -1 ||
-          index < bestIndex ||
-          (index === bestIndex && term.length > bestLength))
-      ) {
-        bestIndex = index;
-        bestLength = term.length;
-      }
-    }
-    if (bestIndex === -1) {
-      segments.push({ matched: false, text: text.slice(cursor) });
-      break;
-    }
-    if (bestIndex > cursor) {
-      segments.push({ matched: false, text: text.slice(cursor, bestIndex) });
-    }
-    segments.push({
-      matched: true,
-      text: text.slice(bestIndex, bestIndex + bestLength),
-    });
-    cursor = bestIndex + bestLength;
+  for (const match of lowerText.matchAll(new RegExp(pattern, 'g'))) {
+    add(false, cursor, match.index);
+    cursor = match.index + match[0].length;
+    add(true, match.index, cursor);
   }
+  add(false, cursor, text.length);
   return segments;
 };
 
@@ -139,7 +105,7 @@ export const buildSearchSnippet = (
 ): string | null => {
   const needle = query.trim();
   if (!content || !needle) return null;
-  const normalized = content.replace(WHITESPACE_RUN, ' ').trim();
+  const normalized = content.replaceAll(/\s+/g, ' ').trim();
   if (!normalized) return null;
   const index = toSearchLower(normalized).indexOf(toSearchLower(needle));
   if (index === -1) return null;
@@ -147,9 +113,7 @@ export const buildSearchSnippet = (
   const half = Math.max(0, Math.floor((maxLength - needle.length) / 2));
   let start = Math.max(0, index - half);
   let end = Math.min(normalized.length, start + maxLength);
-  if (end - start < maxLength) {
-    start = Math.max(0, end - maxLength);
-  }
+  start = Math.min(start, Math.max(0, end - maxLength));
   if (start > 0) {
     const spaceAfter = normalized.indexOf(' ', start);
     if (spaceAfter !== -1 && spaceAfter < index && spaceAfter - start < 16) {
@@ -172,28 +136,19 @@ export const recencyGroupFor = (
   now: Date = new Date()
 ): RecencyGroup => {
   const timestamp = updatedAt instanceof Date ? updatedAt.getTime() : updatedAt;
-  const startOfToday = startOfLocalDay(now);
-  if (timestamp >= startOfToday) return 'Today';
-  if (timestamp >= startOfToday - DAY_MS) return 'Yesterday';
-  if (timestamp >= startOfToday - 7 * DAY_MS) return 'Past week';
-  if (timestamp >= startOfToday - 30 * DAY_MS) return 'Past 30 days';
-  return 'Older';
+  const age = (startOfLocalDay(now) - timestamp) / DAY_MS;
+  if (age <= 0) return 'Today';
+  if (age <= 1) return 'Yesterday';
+  if (age <= 7) return 'Past week';
+  return age <= 30 ? 'Past 30 days' : 'Older';
 };
 
 /** Groups search hits into non-empty recency buckets in display order. */
 export const groupHitsByRecency = <T extends { updatedAt: Date | number }>(
   hits: readonly T[],
   now: Date = new Date()
-): Array<{ group: RecencyGroup; items: T[] }> => {
-  const buckets = new Map<RecencyGroup, T[]>();
-  for (const hit of hits) {
-    const group = recencyGroupFor(hit.updatedAt, now);
-    const list = buckets.get(group);
-    if (list) list.push(hit);
-    else buckets.set(group, [hit]);
-  }
-  return RECENCY_GROUPS.flatMap((group) => {
-    const items = buckets.get(group);
-    return items && items.length > 0 ? [{ group, items }] : [];
-  });
-};
+): Array<{ group: RecencyGroup; items: T[] }> =>
+  RECENCY_GROUPS.map((group) => ({
+    group,
+    items: hits.filter((hit) => recencyGroupFor(hit.updatedAt, now) === group),
+  })).filter(({ items }) => items.length > 0);

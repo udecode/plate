@@ -1,65 +1,29 @@
 import type { DocumentJSON } from '../../core';
-import { cloneValue } from '../value-utils.internal';
+import { cloneValue, isPlainRecord } from '../value-utils.internal';
 
-const deeplyFrozen = new WeakSet<object>();
+const immutable = new WeakSet<object>();
 
-export function deepFreezeDocValue<T>(
-  value: T,
-  seen = new WeakSet<object>()
-): T {
-  if (value === null || typeof value !== 'object') return value;
-  if (deeplyFrozen.has(value) || seen.has(value)) return value;
-  if (
-    value instanceof Date ||
-    value instanceof RegExp ||
-    value instanceof ArrayBuffer ||
-    ArrayBuffer.isView(value) ||
-    value instanceof Map ||
-    value instanceof Set
-  ) {
-    return value;
+/** Freezes JSON in place and tells whether nothing in it can change. A `Date` or a `Map` still can. */
+function freezeDeep(value: unknown): boolean {
+  if (value === null || typeof value !== 'object') return true;
+  if (immutable.has(value)) return true;
+  if (!Array.isArray(value) && !isPlainRecord(value)) return false;
+  let isImmutable = true;
+  for (const child of Object.values(value)) {
+    if (!freezeDeep(child)) isImmutable = false;
   }
-  seen.add(value);
-  let allImmutable = true;
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      deepFreezeDocValue(item, seen);
-      if (
-        item !== null &&
-        typeof item === 'object' &&
-        !deeplyFrozen.has(item)
-      ) {
-        allImmutable = false;
-      }
-    }
-    if (!Object.isFrozen(value)) Object.freeze(value);
-    if (allImmutable) deeplyFrozen.add(value);
-    return value;
-  }
-  const proto = Object.getPrototypeOf(value) as object | null;
-  if (proto === Object.prototype || proto === null) {
-    const rec = value as Record<string, unknown>;
-    for (const key of Object.keys(rec)) {
-      const child = rec[key];
-      deepFreezeDocValue(child, seen);
-      if (
-        child !== null &&
-        typeof child === 'object' &&
-        !deeplyFrozen.has(child)
-      ) {
-        allImmutable = false;
-      }
-    }
-    if (!Object.isFrozen(value)) Object.freeze(value);
-    if (allImmutable) deeplyFrozen.add(value);
-    return value;
-  }
-  return value;
+  Object.freeze(value);
+  if (isImmutable) immutable.add(value);
+  return isImmutable;
 }
 
-export function shareImmutableDocRef(
+/** A document that nobody can change. It copies the document unless it made that one itself. */
+export function shareImmutableDoc(
   doc: DocumentJSON | undefined
 ): DocumentJSON | undefined {
   if (!doc) return undefined;
-  return deeplyFrozen.has(doc) ? doc : deepFreezeDocValue(cloneValue(doc));
+  if (immutable.has(doc)) return doc;
+  const copy = cloneValue(doc);
+  freezeDeep(copy);
+  return copy;
 }

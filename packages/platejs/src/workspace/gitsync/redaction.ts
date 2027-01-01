@@ -1,8 +1,7 @@
 import { sha256HexSync } from '../../internal/edge-crypto';
-import { decodeBase64ToBytes } from '../values';
 import { inspectFrontmatterVisibility } from './frontmatter';
 import { githubSlug } from './link-extract';
-import { matchFenceClose, matchFenceOpen } from './markdown';
+import { countLinesBefore, decodePercent, findFencedLines } from './markdown';
 import { parseGitSourceDocument } from './parse';
 import type {
   GitDialect,
@@ -18,133 +17,111 @@ import type {
   SourceRedactionViolation,
 } from './types';
 
-function shannonEntropy(str: string): number {
-  if (str.length === 0) return 0;
-  const freq = new Map<string, number>();
-  for (const ch of str) {
-    freq.set(ch, (freq.get(ch) ?? 0) + 1);
-  }
-  let entropy = 0;
-  for (const count of freq.values()) {
-    const p = count / str.length;
-    entropy -= p * Math.log2(p);
-  }
-  return entropy;
-}
-
-const DEFAULT_SECRET_PLACEHOLDER_PATTERNS: readonly RegExp[] = [
+const SECRET_RULES: ReadonlyArray<readonly [SecretFinding['ruleId'], RegExp]> =
+  [
+    ['github-pat', /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,255}\b/g],
+    ['github-pat', /\bgithub_pat_[A-Za-z0-9_]{22,255}\b/g],
+    ['aws-access-key', /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g],
+    ['stripe-live', /\b(?:sk|rk)_live_[A-Za-z0-9]{16,128}\b/g],
+    ['openai-anthropic', /\bsk-(?:proj|ant)-[A-Za-z0-9_-]{20,200}\b/g],
+    [
+      'slack-token',
+      /\bxox[baprs]-[0-9]{8,16}-[0-9]{8,16}-[A-Za-z0-9]{16,64}\b/g,
+    ],
+    ['private-key', /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/g],
+    [
+      'jwt-bearer',
+      /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{16,}\b/g,
+    ],
+  ];
+const SECRET_ASSIGNMENT =
+  /(?:^|[^A-Za-z0-9])(?:[A-Za-z0-9_-]*?(?:secret|token|password|passwd|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|auth[_-]?token))["']?[ \t]*[:=][ \t]*["']?([A-Za-z0-9/+_=.-]{20,160})["']?/gi;
+const HASH_OR_UUID =
+  /^(?:[0-9a-f]{32}|[0-9a-f]{40}|[0-9a-f]{64}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/i;
+const PLACEHOLDERS: readonly RegExp[] = [
   /^\$\{\{\s*secrets\.[A-Za-z0-9_]+\s*\}\}$/,
   /^\{\{[^}]+\}\}$/,
   /^(?:EXAMPLE|YOUR|DUMMY|FAKE|PLACEHOLDER|REDACTED|TEST)_[A-Z0-9_-]*$/i,
   /^<REDACTED>$/i,
 ];
+/** Unlike `test`, this ignores where a global pattern of a caller stopped. */
+const matchesAny = (text: string, patterns: readonly RegExp[]): boolean =>
+  patterns.some((pattern) => text.search(pattern) >= 0);
 
-const PURE_HEX_OR_UUID =
-  /^(?:[0-9a-f]{32}|[0-9a-f]{40}|[0-9a-f]{64}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
-
-const PREFIX_SECRET_RULES: ReadonlyArray<{
-  pattern: RegExp;
-  ruleId: SecretFinding['ruleId'];
-}> = [
-  {
-    pattern: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,255}\b/g,
-    ruleId: 'github-pat',
-  },
-  {
-    pattern: /\bgithub_pat_[A-Za-z0-9_]{22,255}\b/g,
-    ruleId: 'github-pat',
-  },
-  {
-    pattern: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
-    ruleId: 'aws-access-key',
-  },
-  {
-    pattern: /\b(?:sk|rk)_live_[A-Za-z0-9]{16,128}\b/g,
-    ruleId: 'stripe-live',
-  },
-  {
-    pattern: /\bsk-(?:proj|ant)-[A-Za-z0-9_-]{20,200}\b/g,
-    ruleId: 'openai-anthropic',
-  },
-  {
-    pattern: /\bxox[baprs]-[0-9]{8,16}-[0-9]{8,16}-[A-Za-z0-9]{16,64}\b/g,
-    ruleId: 'slack-token',
-  },
-  {
-    pattern: /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/g,
-    ruleId: 'private-key',
-  },
-  {
-    pattern:
-      /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{16,}\b/g,
-    ruleId: 'jwt-bearer',
-  },
-];
-
-const GENERIC_ASSIGNMENT_RE =
-  /(?:^|[^A-Za-z0-9])(?:[A-Za-z0-9_-]*?(?:secret|token|password|passwd|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|auth[_-]?token))["']?[ \t]*[:=][ \t]*["']?([A-Za-z0-9/+_=.-]{20,160})["']?/gi;
-
-function maskSecretPreview(raw: string): string {
-  if (raw.length <= 8) return '****';
-  return `${raw.slice(0, 4)}...${raw.slice(-2)}`;
+/** How many bits each character holds (Shannon entropy). Random text has 4 or more. */
+function measureEntropy(text: string): number {
+  const counts = new Map<string, number>();
+  for (const char of text) counts.set(char, (counts.get(char) ?? 0) + 1);
+  let entropy = 0;
+  for (const count of counts.values()) {
+    entropy -= (count / text.length) * Math.log2(count / text.length);
+  }
+  return entropy;
 }
 
-function classifyLineLocations(
-  source: string,
-  dialect: GitDialect
-): Map<number, SecretFindingLocation> {
-  const parsed = parseGitSourceDocument(source, { dialect });
-  const map = new Map<number, SecretFindingLocation>();
-  for (const unit of parsed.units) {
-    if (unit.kind === 'frontmatter') {
-      for (let l = unit.startLine; l <= unit.endLine; l += 1) {
-        map.set(l, 'frontmatter');
-      }
-    } else if (unit.kind === 'html-comment') {
-      for (let l = unit.startLine; l <= unit.endLine; l += 1) {
-        map.set(l, 'comment');
-      }
-    } else if (unit.kind === 'mdx-esm' || unit.kind === 'mdx-jsx') {
-      const unitLines = unit.raw.split(/\r?\n/);
-      for (let i = 0; i < unitLines.length; i += 1) {
-        const isComment =
-          unitLines[i].includes('{/*') || unitLines[i].includes('<!--');
-        map.set(unit.startLine + i, isComment ? 'comment' : 'mdx');
-      }
-    } else {
-      const unitLines = unit.raw.split(/\r?\n/);
-      let fence: { char: '`' | '~'; length: number } | null = null;
-      for (let i = 0; i < unitLines.length; i += 1) {
-        const line = unitLines[i];
-        const lineNo = unit.startLine + i;
-        if (fence) {
-          map.set(lineNo, 'code');
-          if (matchFenceClose(line.trimStart(), fence)) fence = null;
-          continue;
-        }
-        const opened = matchFenceOpen(line.trimStart());
-        if (opened) {
-          fence = opened;
-          map.set(lineNo, 'code');
-          continue;
-        }
-        if (unit.editabilityReason === 'indented-code-block') {
-          map.set(lineNo, 'code');
-        } else if (line.includes('<!--') || line.includes('{/*')) {
-          map.set(lineNo, 'comment');
-        } else {
-          map.set(lineNo, 'prose');
-        }
-      }
+function* findSecrets(
+  text: string
+): Generator<readonly [SecretFinding['ruleId'], string]> {
+  for (const [ruleId, pattern] of SECRET_RULES) {
+    for (const [secret] of text.matchAll(pattern)) yield [ruleId, secret];
+  }
+  for (const [, value] of text.matchAll(SECRET_ASSIGNMENT)) {
+    const isKnown =
+      HASH_OR_UUID.test(value) || /^(?:http|sha(?:256|384|512)-)/.test(value);
+    if (!isKnown && measureEntropy(value) >= 4) {
+      yield ['generic-high-entropy-secret', value];
     }
   }
-  return map;
 }
 
-function normalizeForEvasion(text: string): string {
-  return text
-    .normalize('NFKC')
-    .replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, '');
+/** Plain text, which can start with a byte order mark. Every character stands for one byte. */
+const READABLE = /^(?:\u00EF\u00BB\u00BF)?([\t\n\r -~]+)$/;
+const BASE64_TOKEN =
+  /(?:^|[^A-Za-z0-9+/_-])([A-Za-z0-9+/_-]{20,4096})={0,2}(?=$|[^A-Za-z0-9+/_=-])/g;
+/** Finds the text behind percent codes, Base64 (also the kind for URLs, or without its padding) and hex. */
+function* decodeSpans(
+  text: string
+): Generator<readonly [SecretFindingEncoding, string]> {
+  const plain = text.replaceAll(/(?:%[0-9a-f]{2})+/gi, decodePercent);
+  if (plain !== text) yield ['percent', plain];
+  for (const [, token] of text.matchAll(BASE64_TOKEN)) {
+    if (HASH_OR_UUID.test(token) || token.length % 4 === 1) continue;
+    const bytes = atob(token.replaceAll('-', '+').replaceAll('_', '/'));
+    const readable = READABLE.exec(bytes)?.[1];
+    if (readable) yield ['base64', readable];
+  }
+  for (const [hex] of text.matchAll(/\b[0-9a-f]{32,256}\b/gi)) {
+    const bytes = hex.replaceAll(/../g, (pair) =>
+      String.fromCharCode(Number.parseInt(pair, 16))
+    );
+    const readable = hex.length % 2 === 0 && READABLE.exec(bytes)?.[1];
+    if (readable) yield ['hex', readable];
+  }
+}
+
+function locateLines(
+  source: string,
+  dialect: GitDialect
+): ReadonlyMap<number, SecretFindingLocation> {
+  const locations = new Map<number, SecretFindingLocation>();
+  const { units } = parseGitSourceDocument(source, { dialect });
+  for (const { editabilityReason, kind, raw, startLine } of units) {
+    const lines = raw.split(/\r?\n/);
+    const isMdx = kind === 'mdx-esm' || kind === 'mdx-jsx';
+    const isFenced = findFencedLines(lines, true);
+    const isIndented = editabilityReason === 'indented-code-block';
+    const locate = (line: string, index: number): SecretFindingLocation => {
+      if (kind === 'frontmatter') return 'frontmatter';
+      if (kind === 'html-comment') return 'comment';
+      if (!isMdx && (isIndented || isFenced[index])) return 'code';
+      if (/<!--|\{\/\*/.test(line)) return 'comment';
+      return isMdx ? 'mdx' : 'prose';
+    };
+    for (const [index, line] of lines.entries()) {
+      locations.set(startLine + index, locate(line, index));
+    }
+  }
+  return locations;
 }
 
 /**
@@ -153,214 +130,90 @@ function normalizeForEvasion(text: string): string {
  */
 export function scanGitContentSecrets(
   content: string,
-  options?: SecretScanOptions
+  options: SecretScanOptions = {}
 ): SecretScanResult {
-  const dialect = options?.dialect ?? 'mdx';
-  const maxDecodeDepth = Math.min(options?.maxDecodeDepth ?? 2, 2);
-  const maxDecodeBytes = Math.min(options?.maxDecodeBytes ?? 65_536, 262_144);
-  const allowlist = [
-    ...DEFAULT_SECRET_PLACEHOLDER_PATTERNS,
-    ...(options?.allowlistPatterns ?? []),
-  ];
+  const { allowlistPatterns = [], dialect = 'mdx' } = options;
+  const maxDepth = Math.min(options.maxDecodeDepth ?? 2, 2);
+  /** How many decoded characters the whole scan can still read. */
+  let budget = Math.min(options.maxDecodeBytes ?? 65_536, 262_144);
+  const allowed = [...PLACEHOLDERS, ...allowlistPatterns];
+  const locations = locateLines(content, dialect);
+  const findings = new Map<string, SecretFinding>();
 
-  const locations = classifyLineLocations(content, dialect);
-  const findings: SecretFinding[] = [];
-  const seenKeys = new Set<string>();
-  let decodedBudget = maxDecodeBytes;
-
-  const isAllowlisted = (candidate: string): boolean =>
-    allowlist.some((re) => re.test(candidate));
-
-  const record = (
-    ruleId: SecretFinding['ruleId'],
-    rawMatch: string,
-    line: number,
-    encoding: SecretFindingEncoding
-  ): void => {
-    if (isAllowlisted(rawMatch)) return;
-    const digestSha256 = sha256HexSync(rawMatch);
-    const dedupeKey = `${ruleId}:${line}:${digestSha256}`;
-    if (seenKeys.has(dedupeKey)) return;
-    seenKeys.add(dedupeKey);
-    findings.push({
-      digestSha256,
-      encoding,
-      line,
-      location: locations.get(line) ?? 'prose',
-      maskedPreview: maskSecretPreview(rawMatch),
-      ruleId,
-    });
-  };
-
-  const scanTextAtLine = (
+  const scan = (
     text: string,
     line: number,
     encoding: SecretFindingEncoding,
     depth: number
   ): void => {
-    for (const rule of PREFIX_SECRET_RULES) {
-      rule.pattern.lastIndex = 0;
-      let match = rule.pattern.exec(text);
-      while (match) {
-        record(rule.ruleId, match[0], line, encoding);
-        match = rule.pattern.exec(text);
-      }
-    }
-
-    GENERIC_ASSIGNMENT_RE.lastIndex = 0;
-    let generic = GENERIC_ASSIGNMENT_RE.exec(text);
-    while (generic) {
-      const candidate = generic[1];
-      if (
-        !PURE_HEX_OR_UUID.test(candidate) &&
-        !candidate.startsWith('http') &&
-        !candidate.startsWith('sha256-') &&
-        !candidate.startsWith('sha384-') &&
-        !candidate.startsWith('sha512-') &&
-        shannonEntropy(candidate) >= 4
-      ) {
-        record('generic-high-entropy-secret', candidate, line, encoding);
-      }
-      generic = GENERIC_ASSIGNMENT_RE.exec(text);
-    }
-
-    if (depth >= maxDecodeDepth || decodedBudget <= 0) return;
-
-    // 1. Percent-encoded spans (decode each valid %XX run independently so stray '%' never skips the line)
-    if (text.includes('%')) {
-      const decoded = text.replace(/(?:%[0-9a-fA-F]{2})+/g, (seq) => {
-        try {
-          return decodeURIComponent(seq);
-        } catch {
-          return seq;
-        }
+    for (const [ruleId, secret] of findSecrets(text)) {
+      if (matchesAny(secret, allowed)) continue;
+      const digestSha256 = sha256HexSync(secret);
+      const key = `${ruleId}:${line}:${digestSha256}`;
+      const isShort = secret.length <= 8;
+      if (findings.has(key)) continue;
+      findings.set(key, {
+        digestSha256,
+        encoding,
+        line,
+        location: locations.get(line) ?? 'prose',
+        maskedPreview: isShort
+          ? '****'
+          : `${secret.slice(0, 4)}...${secret.slice(-2)}`,
+        ruleId,
       });
-      if (decoded !== text && decoded.length <= decodedBudget) {
-        decodedBudget -= decoded.length;
-        scanTextAtLine(decoded, line, 'percent', depth + 1);
-      }
     }
-
-    // 2. Base64 & Base64URL tokens (padded or unpadded, >= 20 chars up to 4096 chars for encoded PEM blocks)
-    for (const m of text.matchAll(
-      /(?:^|[^A-Za-z0-9+/_-])([A-Za-z0-9+/_-]{20,4096}={0,2})(?=$|[^A-Za-z0-9+/_=-])/g
-    )) {
-      const rawToken = m[1];
-      if (PURE_HEX_OR_UUID.test(rawToken)) continue;
-      const unpadded = rawToken.replace(/=+$/, '');
-      const rem = unpadded.length % 4;
-      if (rem === 1) continue;
-      const standardB64 =
-        unpadded.replace(/-/g, '+').replace(/_/g, '/') +
-        (rem === 2 ? '==' : rem === 3 ? '=' : '');
-      if (standardB64.length > decodedBudget) continue;
-      try {
-        const bytes = decodeBase64ToBytes(standardB64);
-        const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-        if (/^[\t\n\r\u0020-\u007E]+$/.test(decoded)) {
-          decodedBudget -= decoded.length;
-          scanTextAtLine(decoded, line, 'base64', depth + 1);
-        }
-      } catch {
-        // Not valid UTF-8 base64
-      }
-    }
-
-    // 3. Even-length hex strings (>= 32 hex chars, e.g., hex-encoded token)
-    for (const m of text.matchAll(/\b([0-9a-fA-F]{32,256})\b/g)) {
-      const hex = m[1];
-      if (hex.length % 2 !== 0 || hex.length / 2 > decodedBudget) continue;
-      const bytes = new Uint8Array(hex.length / 2);
-      for (let k = 0; k < bytes.length; k += 1) {
-        bytes[k] = Number.parseInt(hex.slice(k * 2, k * 2 + 2), 16);
-      }
-      try {
-        const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-        if (/^[\t\n\r\u0020-\u007E]+$/.test(decoded)) {
-          decodedBudget -= decoded.length;
-          scanTextAtLine(decoded, line, 'hex', depth + 1);
-        }
-      } catch {
-        // Random commit/SHA digest — ignore
-      }
+    if (depth >= maxDepth || budget <= 0) return;
+    for (const [nextEncoding, decoded] of decodeSpans(text)) {
+      if (decoded.length > budget) continue;
+      budget -= decoded.length;
+      scan(decoded, line, nextEncoding, depth + 1);
     }
   };
-
-  const lines = content.split(/\r?\n/);
-  for (let i = 0; i < lines.length; i += 1) {
-    const lineNo = i + 1;
-    const rawLine = lines[i];
-    scanTextAtLine(rawLine, lineNo, 'raw', 0);
-    const normalized = normalizeForEvasion(rawLine);
-    if (normalized !== rawLine) {
-      scanTextAtLine(normalized, lineNo, 'normalized', 0);
-    }
+  for (const [index, text] of content.split(/\r?\n/).entries()) {
+    scan(text, index + 1, 'raw', 0);
+    // Invisible and lookalike characters can split a secret.
+    const normalized = text
+      .normalize('NFKC')
+      .replaceAll(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, '');
+    if (normalized !== text) scan(normalized, index + 1, 'normalized', 0);
   }
-
-  return {
-    findings,
-    ok: findings.length === 0,
-  };
+  return { findings: [...findings.values()], ok: findings.size === 0 };
 }
 
 /**
  * Extracts heading-scoped sections from a parsed `GitSourceDocument` for source-space redaction checks.
  */
-export function extractMarkdownSections(
-  parsed: GitSourceDocument
-): readonly MarkdownSectionSlice[] {
-  const sections: MarkdownSectionSlice[] = [];
+export function extractMarkdownSections({
+  units,
+}: GitSourceDocument): readonly MarkdownSectionSlice[] {
   const usedSlugs = new Set<string>();
-
-  for (let i = 0; i < parsed.units.length; i += 1) {
-    const u = parsed.units[i];
-    if (u.headingLevel === undefined || u.headingText === undefined) continue;
-    const unitIds: string[] = [u.id];
-    const rawParts: string[] = [u.raw];
-    let { endLine } = u;
-    let j = i + 1;
-    while (j < parsed.units.length) {
-      const next = parsed.units[j];
-      if (
-        next.headingLevel !== undefined &&
-        next.headingLevel <= u.headingLevel
-      ) {
-        break;
-      }
-      unitIds.push(next.id);
-      rawParts.push(next.raw);
-      ({ endLine } = next);
-      j += 1;
-    }
-    sections.push({
-      endLine,
-      headingLevel: u.headingLevel,
-      headingText: u.headingText,
-      raw: rawParts.join('\n\n'),
-      slug: githubSlug(u.headingText, usedSlugs),
-      startLine: u.startLine,
-      unitIds,
-    });
-  }
-  return sections;
+  return units.flatMap(({ headingLevel, headingText, startLine }, index) => {
+    if (headingLevel === undefined || headingText === undefined) return [];
+    const next = units.findIndex(
+      (unit, at) => at > index && (unit.headingLevel ?? 7) <= headingLevel
+    );
+    const inside = units.slice(index, next === -1 ? undefined : next);
+    return {
+      endLine: inside.at(-1)?.endLine ?? startLine,
+      headingLevel,
+      headingText,
+      raw: inside.map(({ raw }) => raw).join('\n\n'),
+      slug: githubSlug(headingText, usedSlugs),
+      startLine,
+      unitIds: inside.map(({ id }) => id),
+    };
+  });
 }
 
-const DEFAULT_RESTRICTED_HEADINGS: readonly RegExp[] = [
+const RESTRICTED_HEADINGS: readonly RegExp[] = [
   /\[(?:RESTRICTED|INTERNAL|CONFIDENTIAL|PRIVATE)\]/i,
 ];
-
+/** These are searched in the whole text, because a comment can go on for some lines. */
 const INTERNAL_MARKERS: readonly RegExp[] = [
   /<!--[\s\S]*?\bplate:internal\b[\s\S]*?-->/gi,
   /<InternalOnly\b/g,
 ];
-
-function lineNumberAtIndex(source: string, index: number): number {
-  let line = 1;
-  for (let i = 0; i < index && i < source.length; i += 1) {
-    if (source[i] === '\n') line += 1;
-  }
-  return line;
-}
 
 /**
  * Evaluates source-space redaction & public-visibility rules directly on `.md`/`.mdx` bytes.
@@ -371,69 +224,47 @@ export function detectSourceRedactionViolations(
   options?: ParseGitSourceOptions
 ): readonly SourceRedactionViolation[] {
   const violations: SourceRedactionViolation[] = [];
+  const report = (
+    code: SourceRedactionViolation['code'],
+    detail: string,
+    line: number
+  ) => violations.push({ code, detail, line });
   const parsed = parseGitSourceDocument(source, options);
+  const { canReadSection, publicTarget } = policy;
 
-  if (policy.publicTarget) {
-    const vis = inspectFrontmatterVisibility(source, options);
-    if (vis.isAmbiguous) {
-      violations.push({
-        code: 'ambiguous-visibility',
-        detail:
-          'Ambiguous, duplicate, or multiline frontmatter visibility cannot publish to a public target',
-        line: parsed.frontmatter?.startLine ?? 1,
-      });
-    } else if (vis.hasVisibilityKey && !vis.resolvedPublic) {
-      violations.push({
-        code: 'internal-visibility',
-        detail: `Frontmatter visibility "${vis.resolvedValue ?? 'unknown'}" is not allowed on a public target`,
-        line: parsed.frontmatter?.startLine ?? 1,
-      });
-    } else if (
-      !vis.hasVisibilityKey &&
-      policy.requireExplicitPublicVisibility
-    ) {
-      violations.push({
-        code: 'internal-visibility',
-        detail:
-          'Public target requires explicit frontmatter "visibility: public"',
-        line: 1,
-      });
+  if (publicTarget) {
+    const visibility = inspectFrontmatterVisibility(source, options);
+    const { hasVisibilityKey, isAmbiguous, resolvedValue } = visibility;
+    const line = parsed.frontmatter?.startLine ?? 1;
+    if (isAmbiguous) {
+      const detail =
+        'Ambiguous, duplicate, or multiline frontmatter visibility cannot publish to a public target';
+      report('ambiguous-visibility', detail, line);
+    } else if (hasVisibilityKey && !visibility.resolvedPublic) {
+      const detail = `Frontmatter visibility "${resolvedValue ?? 'unknown'}" is not allowed on a public target`;
+      report('internal-visibility', detail, line);
+    } else if (!hasVisibilityKey && policy.requireExplicitPublicVisibility) {
+      const detail =
+        'Public target requires explicit frontmatter "visibility: public"';
+      report('internal-visibility', detail, 1);
     }
-
-    // Raw internal markers (whole-document scan so multiline `<!--\nplate:internal\n-->` cannot evade)
     for (const marker of INTERNAL_MARKERS) {
-      marker.lastIndex = 0;
-      let match = marker.exec(source);
-      while (match) {
-        violations.push({
-          code: 'internal-marker',
-          detail: 'Internal-only marker cannot appear in public Git export',
-          line: lineNumberAtIndex(source, match.index),
-        });
-        match = marker.exec(source);
+      for (const { index } of source.matchAll(marker)) {
+        const detail =
+          'Internal-only marker cannot appear in public Git export';
+        report('internal-marker', detail, countLinesBefore(source, index) + 1);
       }
     }
   }
 
-  // Heading-based section predicates & restricted heading patterns (default restricted patterns apply to public targets; explicit patterns/predicates always apply)
-  const headingPatterns =
+  const patterns =
     policy.restrictedHeadingPatterns ??
-    (policy.publicTarget ? DEFAULT_RESTRICTED_HEADINGS : []);
-  const sections = extractMarkdownSections(parsed);
-  for (const section of sections) {
-    const patternBlocked = headingPatterns.some((re) =>
-      re.test(section.headingText)
-    );
-    const predicateBlocked =
-      policy.canReadSection !== undefined && !policy.canReadSection(section);
-    if (patternBlocked || predicateBlocked) {
-      violations.push({
-        code: 'restricted-section',
-        detail: `Restricted section "${section.headingText}" cannot be exported`,
-        line: section.startLine,
-      });
-    }
+    (publicTarget ? RESTRICTED_HEADINGS : []);
+  for (const section of extractMarkdownSections(parsed)) {
+    const isReadable = canReadSection?.(section) ?? true;
+    if (isReadable && !matchesAny(section.headingText, patterns)) continue;
+    const detail = `Restricted section "${section.headingText}" cannot be exported`;
+    report('restricted-section', detail, section.startLine);
   }
-
   return violations;
 }

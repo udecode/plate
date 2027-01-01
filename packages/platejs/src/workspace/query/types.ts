@@ -6,6 +6,8 @@ import type {
 } from '../../lens/sensitivity';
 import type { DocId, DocSummary, ShapeFilter } from '../types';
 
+type Awaitable<T> = Promise<T> | T;
+
 /** Scalar value bound into or returned from `SqliteQueryDriver`. */
 export type SqliteValue = Uint8Array | number | string | null;
 
@@ -23,18 +25,16 @@ export interface SqliteStatement {
  * Cloudflare Durable Object SQLite, Cloudflare D1, and mobile SQLite drivers.
  */
 export interface SqliteQueryDriver {
-  readonly batch: (
-    statements: readonly SqliteStatement[]
-  ) => Promise<void> | void;
-  readonly close?: () => Promise<void> | void;
+  readonly batch: (statements: readonly SqliteStatement[]) => Awaitable<void>;
+  readonly close?: () => Awaitable<void>;
   readonly exec: (
     sql: string,
     params?: readonly SqliteValue[]
-  ) => Promise<void> | void;
+  ) => Awaitable<void>;
   readonly query: <TRow extends SqliteRow = SqliteRow>(
     sql: string,
     params?: readonly SqliteValue[]
-  ) => Promise<readonly TRow[]> | readonly TRow[];
+  ) => Awaitable<readonly TRow[]>;
 }
 
 /** Allowlisted FTS5 tokenizer presets. */
@@ -77,33 +77,45 @@ export interface QuerySortSpec {
   readonly nulls?: 'first' | 'last';
 }
 
-/** Query specification for `WorkspaceQueryStore.queryDocs`. */
-export interface DocQuerySpec {
+interface ReadSpec {
   readonly clearance?: SensitivityLabel;
-  readonly cursor?: string;
-  readonly includeTotal?: boolean;
   readonly limit?: number;
   readonly orderBy?: readonly QuerySortSpec[];
   readonly sensitivityLattice?: SensitivityLattice;
   readonly signal?: AbortSignal;
+}
+
+interface PagedReadSpec extends ReadSpec {
+  readonly cursor?: string;
+  readonly includeTotal?: boolean;
+}
+
+interface RecordSelection {
+  readonly docId?: DocId;
+  readonly recordSet?: string;
+  readonly where?: RecordFilter;
+}
+
+interface Page<T> {
+  readonly items: readonly T[];
+  readonly nextCursor: string | null;
+  readonly totalCount?: number;
+}
+
+/** Query specification for `WorkspaceQueryStore.queryDocs`. */
+export interface DocQuerySpec extends PagedReadSpec {
   readonly where?: ShapeFilter;
 }
 
 /** Paginated result returned by `WorkspaceQueryStore.queryDocs`. */
-export interface DocQueryPage {
-  readonly items: readonly DocSummary[];
-  readonly nextCursor: string | null;
+export interface DocQueryPage extends Page<DocSummary> {
   readonly rows: readonly DocSummary[];
-  readonly totalCount?: number;
 }
 
 /** BM25 column weights for `searchDocs` (`title`, `body`, `tags`, `aliases`). */
-export interface DocSearchWeights {
-  readonly aliases?: number;
-  readonly body?: number;
-  readonly tags?: number;
-  readonly title?: number;
-}
+export type DocSearchWeights = Readonly<
+  Partial<Record<DocSearchField, number>>
+>;
 
 /** Snippet extraction options for `searchDocs`. */
 export interface DocSearchSnippetOptions {
@@ -133,31 +145,21 @@ export interface DocSearchHit {
 }
 
 /** Full-text BM25 search specification for `WorkspaceQueryStore.searchDocs`. */
-export interface DocSearchSpec {
-  readonly clearance?: SensitivityLabel;
-  readonly cursor?: string;
+export interface DocSearchSpec extends PagedReadSpec {
   readonly fields?: readonly DocSearchField[];
-  readonly includeTotal?: boolean;
-  readonly limit?: number;
   readonly offset?: number;
-  readonly orderBy?: readonly QuerySortSpec[];
   readonly prefix?: boolean;
   readonly query: string;
-  readonly sensitivityLattice?: SensitivityLattice;
-  readonly signal?: AbortSignal;
   readonly snippet?: DocSearchSnippetOptions;
   readonly weights?: DocSearchWeights;
   readonly where?: ShapeFilter;
 }
 
 /** Paginated FTS5 search result returned by `WorkspaceQueryStore.searchDocs`. */
-export interface DocSearchPage {
+export interface DocSearchPage extends Page<DocSearchHit> {
   readonly hits: readonly DocSearchHit[];
   readonly indexGeneration?: number;
-  readonly items: readonly DocSearchHit[];
-  readonly nextCursor: string | null;
   readonly rows: readonly DocSearchHit[];
-  readonly totalCount?: number;
 }
 
 /** Document payload accepted by `WorkspaceQueryStore.ingest` and `rebuild`. */
@@ -195,28 +197,16 @@ export interface WorkspaceQueryIngestBatch {
 export type RecordFilter =
   | Readonly<{
       field: string;
-      op: 'eq' | 'gt' | 'gte' | 'lt' | 'lte' | 'neq';
+      op: 'contains' | 'eq' | 'gt' | 'gte' | 'lt' | 'lte' | 'neq';
       value: unknown;
     }>
   | Readonly<{ field: string; op: 'in'; values: readonly unknown[] }>
-  | Readonly<{ field: string; op: 'contains'; value: unknown }>
   | Readonly<{ field: string; op: 'exists'; value?: boolean }>
   | Readonly<{ filters: readonly RecordFilter[]; op: 'and' | 'or' }>
   | Readonly<{ filter: RecordFilter; op: 'not' }>;
 
 /** Filter, sort, pagination, and clearance specification for querying workspace records. */
-export interface RecordQuerySpec {
-  readonly clearance?: SensitivityLabel;
-  readonly cursor?: string;
-  readonly docId?: DocId;
-  readonly includeTotal?: boolean;
-  readonly limit?: number;
-  readonly orderBy?: readonly QuerySortSpec[];
-  readonly recordSet?: string;
-  readonly sensitivityLattice?: SensitivityLattice;
-  readonly signal?: AbortSignal;
-  readonly where?: RecordFilter;
-}
+export interface RecordQuerySpec extends PagedReadSpec, RecordSelection {}
 
 /** Single structured record row returned by a workspace record query. */
 export interface QueryRecordRow {
@@ -228,11 +218,7 @@ export interface QueryRecordRow {
 }
 
 /** Paginated result page of workspace record rows with continuation cursor. */
-export interface RecordQueryPage {
-  readonly items: readonly QueryRecordRow[];
-  readonly nextCursor: string | null;
-  readonly totalCount?: number;
-}
+export interface RecordQueryPage extends Page<QueryRecordRow> {}
 
 /** Supported aggregation function names for workspace record queries. */
 export type RecordAggregateFn =
@@ -258,18 +244,10 @@ export type GroupingSpec =
   | ReadonlyArray<readonly string[]>;
 
 /** Specification for grouped metric aggregation over workspace records. */
-export interface RecordAggregateSpec {
+export interface RecordAggregateSpec extends ReadSpec, RecordSelection {
   readonly aggregates: readonly RecordAggregateMetricSpec[];
-  readonly clearance?: SensitivityLabel;
-  readonly docId?: DocId;
   readonly groupBy?: readonly string[];
   readonly grouping?: GroupingSpec;
-  readonly limit?: number;
-  readonly orderBy?: readonly QuerySortSpec[];
-  readonly recordSet?: string;
-  readonly sensitivityLattice?: SensitivityLattice;
-  readonly signal?: AbortSignal;
-  readonly where?: RecordFilter;
 }
 
 /** Aggregated metric bucket containing group keys, counts, and computed values. */

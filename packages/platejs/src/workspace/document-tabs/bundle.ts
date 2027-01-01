@@ -1,5 +1,5 @@
 import { buildStoredZip } from '../../internal/edge-zip';
-import { isRecord } from '../values';
+import { cleanPath, isRecord } from '../../internal/engine-kit';
 import {
   type DocumentTabsExtractionResult,
   isValidDocumentTabId,
@@ -13,23 +13,24 @@ export type TabBundleFile = Readonly<{
   path: string;
 }>;
 
+/** Splits a URL, which can be relative. The part behind `#` is left out. */
+function splitUrl(url: string): Readonly<{ path: string; query: string }> {
+  const [address] = url.split('#');
+  const [path] = address.split('?');
+  return { path, query: address.slice(path.length + 1) };
+}
+
 /** Build a deep-link URL pointing to a tab (and optional heading anchor). */
 export function formatTabUrl(
   baseUrl: string,
   tabId: string,
   headingId?: string
 ): string {
-  const hashSplit = baseUrl.split('#');
-  const beforeHash = hashSplit[0] ?? '';
-  const queryIndex = beforeHash.indexOf('?');
-  const pathPart =
-    queryIndex !== -1 ? beforeHash.slice(0, queryIndex) : beforeHash;
-  const queryPart = queryIndex !== -1 ? beforeHash.slice(queryIndex + 1) : '';
-  const params = new URLSearchParams(queryPart);
+  const { path, query } = splitUrl(baseUrl);
+  const params = new URLSearchParams(query);
   params.set('tab', tabId);
-  const hashPart = headingId ? `#heading-${encodeURIComponent(headingId)}` : '';
-
-  return `${pathPart}?${params.toString()}${hashPart}`;
+  const hash = headingId ? `#heading-${encodeURIComponent(headingId)}` : '';
+  return `${path}?${params.toString()}${hash}`;
 }
 
 /**
@@ -37,29 +38,15 @@ export function formatTabUrl(
  * safely decoding percent-encoding and rejecting invalid IDs.
  */
 export function parseTabIdFromUrl(rawUrl: string): string | null {
-  const trimmed = rawUrl.trim();
-  if (!trimmed) return null;
-
-  const hashIdx = trimmed.indexOf('#');
-  const withoutHash = hashIdx !== -1 ? trimmed.slice(0, hashIdx) : trimmed;
-  const queryIdx = withoutHash.indexOf('?');
-  if (queryIdx === -1) return null;
-
-  const queryString = withoutHash.slice(queryIdx + 1);
-  if (!queryString) return null;
-
-  const params = new URLSearchParams(queryString);
-  const tab = params.get('tab');
+  const tab = new URLSearchParams(splitUrl(rawUrl.trim()).query).get('tab');
   if (!tab) return null;
-
-  let decoded = tab;
   try {
-    decoded = decodeURIComponent(tab);
+    // Some apps encode a link twice.
+    const tabId = decodeURIComponent(tab);
+    return isValidDocumentTabId(tabId) ? tabId : null;
   } catch {
-    decoded = tab;
+    return null;
   }
-
-  return isValidDocumentTabId(decoded) ? decoded : null;
 }
 
 /** Rewrite `?tab=<id>` links inside a cloned node tree for multi-file bundles. */
@@ -67,33 +54,26 @@ export function rewriteCrossTabLinksInNodes(
   nodes: readonly unknown[],
   resolveHref: (tabId: string, originalUrl: string) => string | null
 ): readonly unknown[] {
-  const rewriteNode = (node: unknown): unknown => {
+  return nodes.map((node) => {
     if (!isRecord(node)) return node;
-    const next: Record<string, unknown> = { ...node };
-
-    for (const prop of ['url', 'href'] as const) {
-      const value = next[prop];
-      if (typeof value === 'string') {
-        // Only rewrite relative cross-tab links; never hijack external origins.
-        const isExternal = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value.trim());
-        const targetTabId = isExternal ? null : parseTabIdFromUrl(value);
-        if (targetTabId) {
-          const replacement = resolveHref(targetTabId, value);
-          if (replacement !== null) {
-            next[prop] = replacement;
-          }
-        }
+    const next = { ...node };
+    for (const name of ['url', 'href']) {
+      const url = next[name];
+      // A link to another website can have a `tab` of its own.
+      if (
+        typeof url !== 'string' ||
+        /^\s*(?:[a-z][a-z\d+.-]*:|[/\\]{2})/i.test(url)
+      ) {
+        continue;
       }
+      const tabId = parseTabIdFromUrl(url);
+      next[name] = (tabId && resolveHref(tabId, url)) ?? url;
     }
-
     if (Array.isArray(next.children)) {
-      next.children = next.children.map(rewriteNode);
+      next.children = rewriteCrossTabLinksInNodes(next.children, resolveHref);
     }
-
     return next;
-  };
-
-  return nodes.map(rewriteNode);
+  });
 }
 
 /** Build a deterministic relative file path for a tab inside an exported bundle. */
@@ -102,53 +82,25 @@ export function buildTabBundlePath(
   tabId: string,
   extension: 'html' | 'md'
 ): string {
-  const chain = resolveTabAncestry(extracted, tabId);
-  if (!chain || chain.length === 0) {
-    return `${normalizeTabIdSlug(tabId, 'tab')}.${extension}`;
-  }
-  const ordered = [...chain].reverse();
-  const segments = ordered.map((id) => normalizeTabIdSlug(id, 'tab'));
-
-  return `tabs/${segments.join('/')}.${extension}`;
+  const ancestry = resolveTabAncestry(extracted, tabId);
+  const names = (ancestry ?? [tabId]).map((id) => normalizeTabIdSlug(id));
+  if (ancestry) names.push('tabs');
+  return `${names.reverse().join('/')}.${extension}`;
 }
 
 /** Compute relative POSIX path between two bundle paths (e.g. `tabs/a.md` -> `./b.md`). */
 export function relativeBundlePath(fromFile: string, toFile: string): string {
-  const fromParts = fromFile.split('/').slice(0, -1);
-  const toParts = toFile.split('/');
-  let common = 0;
-
-  while (
-    common < fromParts.length &&
-    common < toParts.length - 1 &&
-    fromParts[common] === toParts[common]
-  ) {
-    common += 1;
-  }
-
-  const up = fromParts.slice(common).map(() => '..');
-  const down = toParts.slice(common);
-  const joined = [...up, ...down].join('/');
-
-  return joined.startsWith('.') ? joined : `./${joined}`;
-}
-
-const UTF8_ENCODER = new TextEncoder();
-
-function sanitizeZipPath(rawPath: string): string {
-  const cleaned = rawPath
-    .replace(/\\/g, '/')
-    .split('/')
-    .filter(
-      (segment) => segment.length > 0 && segment !== '.' && segment !== '..'
-    )
-    .join('/');
-
-  if (!cleaned) {
-    throw new Error(`Invalid ZIP entry path "${rawPath}".`);
-  }
-
-  return cleaned;
+  const from = fromFile.split('/').slice(0, -1);
+  const to = toFile.split('/');
+  const split = from.findIndex(
+    (name, index) => index >= to.length - 1 || name !== to[index]
+  );
+  const shared = split === -1 ? from.length : split;
+  const path = [
+    ...from.slice(shared).map(() => '..'),
+    ...to.slice(shared),
+  ].join('/');
+  return path.startsWith('.') ? path : `./${path}`;
 }
 
 /**
@@ -157,9 +109,10 @@ function sanitizeZipPath(rawPath: string): string {
  */
 export function buildZipArchive(files: readonly TabBundleFile[]): Uint8Array {
   return buildStoredZip(
-    files.map((file) => ({
-      data: UTF8_ENCODER.encode(file.content),
-      name: sanitizeZipPath(file.path),
-    }))
+    files.map(({ content, path }) => {
+      const name = cleanPath(path);
+      if (!name) throw new Error(`Invalid ZIP entry path "${path}".`);
+      return { data: new TextEncoder().encode(content), name };
+    })
   );
 }

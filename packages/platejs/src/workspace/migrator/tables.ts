@@ -2,10 +2,16 @@ import { sha256HexSync } from '../../internal/edge-crypto';
 import {
   hasDangerousCsvFormulaLead,
   quoteCsvField,
+  readCsvRecords,
 } from '../../internal/edge-csv';
-import { compareStrings } from '../values';
-import { emitStrictFrontmatter } from './cloud-safe';
-import { redactDlpText, scanMigrationDlpMatches } from './dlp';
+import { compareStrings } from '../../internal/engine-kit';
+import { writeNote } from './cloud-safe';
+import {
+  DLP_OUTCOME,
+  DLP_REASON,
+  scanMigrationDlpMatches,
+  toDlpFinding,
+} from './dlp';
 import { escapeMarkdownTextFromHtml } from './markdown';
 import {
   allocateUniqueVaultPath,
@@ -13,414 +19,278 @@ import {
   sanitizeMigratedVaultPath,
 } from './paths';
 import {
-  BOM,
-  type ResolvedMigrationLimits,
   isDangerousCsvFormulaCell,
+  normalizeText,
   stripLeadingZeroWidthAndControls,
 } from './policy';
 import type {
-  LossFidelityEntry,
   MigratedDocument,
   MigratedRecordCell,
   MigratedRecordColumn,
   MigratedRecordColumnKind,
   MigratedRecordRow,
   MigratedRecordTable,
-  MigrationCloudSafePolicy,
   MigrationCsvFormulaPolicy,
-  MigrationDlpAction,
-  MigrationDlpDetector,
-  NormalizedWorkspaceInput,
+  MigrationRun,
+  NormalizedSourceTable,
   QuarantineFinding,
   StrictFrontmatterScalar,
 } from './types';
 
-function sanitizeCsvExportCell(raw: string): string {
-  if (stripLeadingZeroWidthAndControls(raw).length === 0) return raw;
-  return hasDangerousCsvFormulaLead(raw, { skipBidiAndZeroWidth: true })
-    ? `'${raw}`
-    : raw;
-}
+/** The size of the file is checked before this. */
+const NO_LIMITS = {
+  maxCellChars: Number.POSITIVE_INFINITY,
+  maxCells: Number.POSITIVE_INFINITY,
+  maxColumns: Number.POSITIVE_INFINITY,
+  maxRows: Number.POSITIVE_INFINITY,
+};
 
-/** Evaluates parse csv table in the workspace migrator and CloudSafe import engine. */
+/** Reads a CSV file by its header. Rows without any text are left out. */
 export function parseCsvTable(text: string): Readonly<{
   headers: readonly string[];
   rows: ReadonlyArray<Readonly<Record<string, string>>>;
 }> {
-  const cleaned = (text.startsWith(BOM) ? text.slice(1) : text).replaceAll(
-    /\r\n?/g,
-    '\n'
+  const source = normalizeText(text);
+  const read = (csv: string) =>
+    [...readCsvRecords(csv, ',', NO_LIMITS)]
+      .map((record) => record.map((cell) => cell.trim()))
+      .filter((record) => record.some(Boolean));
+  let records: string[][];
+  try {
+    records = read(source);
+  } catch {
+    // The last quote has no partner. The rest of the file is then one cell, and every row before it is kept.
+    records = read(`${source}"`);
+  }
+  const [first = [], ...rest] = records;
+  const headers = first.map((name, index) => name || `Column ${index + 1}`);
+  const rows = rest.map((record) =>
+    Object.fromEntries(
+      headers.map((name, index) => [name, record[index] ?? ''])
+    )
   );
-  const grid: string[][] = [];
-  let row: string[] = [];
-  let cell = '';
-  let inQuotes = false;
-
-  for (let i = 0; i < cleaned.length; i += 1) {
-    const ch = cleaned[i];
-    if (inQuotes) {
-      if (ch === '"') {
-        if (cleaned[i + 1] === '"') {
-          cell += '"';
-          i += 1;
-        } else {
-          inQuotes = false;
-        }
-      } else {
-        cell += ch;
-      }
-    } else if (ch === '"') {
-      inQuotes = true;
-    } else if (ch === ',') {
-      row.push(cell);
-      cell = '';
-    } else if (ch === '\n') {
-      row.push(cell);
-      if (row.some((c) => c.trim().length > 0)) {
-        grid.push(row);
-      }
-      row = [];
-      cell = '';
-    } else {
-      cell += ch;
-    }
-  }
-  row.push(cell);
-  if (row.some((c) => c.trim().length > 0)) {
-    grid.push(row);
-  }
-  if (grid.length === 0) return { headers: [], rows: [] };
-
-  const headers = grid[0].map((h, idx) => h.trim() || `Column ${idx + 1}`);
-  const rows: Array<Record<string, string>> = [];
-  for (let r = 1; r < grid.length; r += 1) {
-    const rec: Record<string, string> = {};
-    for (let c = 0; c < headers.length; c += 1) {
-      rec[headers[c]] = (grid[r][c] ?? '').trim();
-    }
-    rows.push(rec);
-  }
   return { headers, rows };
 }
 
-function inferColumnKind(values: readonly string[]): Readonly<{
-  kind: MigratedRecordColumnKind;
-  options?: readonly string[];
-}> {
-  const nonEmpty = values.map((v) => v.trim()).filter((v) => v.length > 0);
-  if (nonEmpty.length === 0) return { kind: 'text' };
+/** The first kind that fits every filled cell of a column. */
+const COLUMN_KINDS: ReadonlyArray<readonly [MigratedRecordColumnKind, RegExp]> =
+  [
+    ['boolean', /^(?:true|false|yes|no|checked|unchecked)$/i],
+    ['number', /^-?\$?\d[\d,]*(?:\.\d+)?%?$/],
+    ['date', /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2})?/],
+    ['url', /^https?:\/\/\S+$/i],
+    ['email', /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/],
+  ];
+const MOST_OPTIONS = 12;
 
-  if (
-    nonEmpty.every((v) => /^(?:true|false|yes|no|checked|unchecked)$/i.test(v))
-  ) {
-    return { kind: 'boolean' };
-  }
-  if (nonEmpty.every((v) => /^-?\$?\d[\d,]*(?:\.\d+)?%?$/.test(v))) {
-    return { kind: 'number' };
-  }
-  if (nonEmpty.every((v) => /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2})?/.test(v))) {
-    return { kind: 'date' };
-  }
-  if (nonEmpty.every((v) => /^https?:\/\/\S+$/i.test(v))) {
-    return { kind: 'url' };
-  }
-  if (
-    nonEmpty.every((v) =>
-      /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(v)
-    )
-  ) {
-    return { kind: 'email' };
-  }
-  const unique = [...new Set(nonEmpty)].sort(compareStrings);
-  if (
-    unique.length <= 12 &&
-    nonEmpty.length >= 2 &&
-    unique.length < nonEmpty.length
-  ) {
-    return { kind: 'select', options: unique };
-  }
-  return { kind: 'text' };
+function inferColumnKind(
+  values: readonly string[]
+): Pick<MigratedRecordColumn, 'kind' | 'options'> {
+  const filled = values.map((value) => value.trim()).filter(Boolean);
+  if (filled.length === 0) return { kind: 'text' };
+  const found = COLUMN_KINDS.find(([, pattern]) =>
+    filled.every((value) => pattern.test(value))
+  );
+  if (found) return { kind: found[0] };
+  const options = [...new Set(filled)].sort(compareStrings);
+  const isSelect =
+    options.length <= MOST_OPTIONS && options.length < filled.length;
+  return isSelect ? { kind: 'select', options } : { kind: 'text' };
 }
 
-function coerceRecordCell(
+function coerceCell(
   raw: string,
   kind: MigratedRecordColumnKind
 ): MigratedRecordCell {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) return null;
-  if (kind === 'boolean') {
-    return /^(?:true|yes|checked)$/i.test(trimmed);
-  }
-  if (kind === 'number') {
-    const num = Number(trimmed.replaceAll(/[$%,]/g, ''));
-    return Number.isFinite(num) ? num : trimmed;
-  }
-  return trimmed;
-}
-
-function escapeMdTableCell(raw: string): string {
-  return raw.replaceAll('|', '\\|').replaceAll(/\r?\n/g, ' ');
+  const text = raw.trim();
+  if (!text) return null;
+  if (kind === 'boolean') return /^(?:true|yes|checked)$/i.test(text);
+  if (kind !== 'number') return text;
+  const number = Number(text.replaceAll(/[$%,]/g, ''));
+  return Number.isFinite(number) ? number : text;
 }
 
 export function formatMarkdownTable(
   headers: readonly string[],
   rows: ReadonlyArray<readonly string[]>
 ): string {
+  const toLine = (cells: readonly string[]) => `| ${cells.join(' | ')} |`;
+  const toCell = (text = '') =>
+    text.replaceAll('|', '\\|').replaceAll(/\r?\n/g, ' ');
   return [
-    `| ${headers.map(escapeMdTableCell).join(' | ')} |`,
-    `| ${headers.map(() => '---').join(' | ')} |`,
-    ...rows.map(
-      (row) =>
-        `| ${headers.map((_, idx) => escapeMdTableCell(row[idx] ?? '')).join(' | ')} |`
-    ),
+    toLine(headers.map(toCell)),
+    toLine(headers.map(() => '---')),
+    ...rows.map((row) => toLine(headers.map((_, index) => toCell(row[index])))),
   ].join('\n');
 }
 
-export function materializeMigrationTables(params: {
-  cloudSafePolicy?: MigrationCloudSafePolicy;
-  csvFormulaPolicy: MigrationCsvFormulaPolicy;
-  dlpAction: MigrationDlpAction;
-  dlpDetectors: readonly MigrationDlpDetector[];
-  input: NormalizedWorkspaceInput;
-  ledger: LossFidelityEntry[];
-  limits: ResolvedMigrationLimits;
-  quarantine: QuarantineFinding[];
-  usedPaths: Set<string>;
-}): { records: MigratedRecordTable[]; rowNoteDocs: MigratedDocument[] } {
-  const {
-    cloudSafePolicy,
-    csvFormulaPolicy,
-    dlpAction,
-    dlpDetectors,
-    input,
-    ledger,
-    limits,
-    quarantine,
-    usedPaths,
-  } = params;
+function toCsvLine(cells: readonly string[]): string {
+  const safe = cells.map((cell) => {
+    const isFormula =
+      stripLeadingZeroWidthAndControls(cell) &&
+      hasDangerousCsvFormulaLead(cell, { skipBidiAndZeroWidth: true });
+    return quoteCsvField(isFormula ? `'${cell}` : cell);
+  });
+  return safe.join(',');
+}
 
-  const records: MigratedRecordTable[] = [];
-  const rowNoteDocs: MigratedDocument[] = [];
+const FORMULA_OUTCOME: Readonly<
+  Record<MigrationCsvFormulaPolicy, QuarantineFinding['action']>
+> = { block: 'blocked', flag: 'quarantined', neutralize: 'neutralized' };
 
-  for (const srcTable of (input.tables ?? []).slice(
-    0,
-    limits.maxRecordTables
-  )) {
-    const headerSet = new Set<string>();
-    for (const r of srcTable.rows) {
-      for (const k of Object.keys(r)) headerSet.add(k);
-    }
-    const headers = [...headerSet];
-    if (headers.length === 0) continue;
-
-    const columns: MigratedRecordColumn[] = headers.map((name, idx) => {
-      const values = srcTable.rows.map((r) => r[name] ?? '');
-      const inferred = inferColumnKind(values);
-      return {
-        id: sanitizeMigratedSegment(name, `col_${idx + 1}`)
-          .toLowerCase()
-          .replaceAll(/[^a-z0-9]+/g, '_'),
-        kind: inferred.kind,
-        name,
-        ...(inferred.options ? { options: inferred.options } : {}),
-      };
-    });
-
-    const tableSlug = sanitizeMigratedSegment(srcTable.name, 'table')
+/** Makes a table file and one note for each row. From the first secret on, everything of the table is private. */
+function materializeTable(
+  { name, rows: sourceRows, sourcePath }: NormalizedSourceTable,
+  run: MigrationRun
+): Readonly<{ notes: MigratedDocument[]; table: MigratedRecordTable }> | null {
+  const { csvFormulaPolicy, dlpAction, ledger, quarantine, usedPaths } = run;
+  const headers = [...new Set(sourceRows.flatMap((row) => Object.keys(row)))];
+  if (headers.length === 0) return null;
+  const usedIds = new Set<string>();
+  const columns = headers.map((header, index): MigratedRecordColumn => {
+    const id = sanitizeMigratedSegment(header, `col_${index + 1}`)
       .toLowerCase()
-      .replaceAll(/\s+/g, '-');
-    const baseAlloc = allocateUniqueVaultPath(
-      `bases/${tableSlug}.base`,
+      .replaceAll(/[^a-z0-9]+/g, '_');
+    return {
+      // Names without a Latin letter all turn into `_`.
+      id: allocateUniqueVaultPath(id, usedIds).path,
+      name: header,
+      ...inferColumnKind(
+        sourceRows.map((row) => run.redact(row[header] ?? ''))
+      ),
+    };
+  });
+  const slug = sanitizeMigratedSegment(name, 'table')
+    .toLowerCase()
+    .replaceAll(/\s+/g, '-');
+  const { path: basePath } = allocateUniqueVaultPath(
+    `bases/${slug}.base`,
+    usedPaths
+  );
+
+  let reasons: readonly string[] = [];
+  let formulas = 0;
+  const protect = (raw: string): string => {
+    let text = raw;
+    if (isDangerousCsvFormulaCell(raw)) {
+      formulas += 1;
+      if (csvFormulaPolicy === 'neutralize') text = `'${raw}`;
+      if (csvFormulaPolicy === 'block') text = '[BLOCKED:formula]';
+    }
+    const matches = scanMigrationDlpMatches(text, run.dlpDetectors);
+    if (matches.length === 0) return text;
+    reasons = [DLP_REASON];
+    quarantine.push(
+      toDlpFinding(matches, {
+        action: DLP_OUTCOME[dlpAction],
+        code: 'migration-record-dlp-hit',
+        sourcePath,
+        targetPath: basePath,
+      })
+    );
+    if (dlpAction === 'block') return '[QUARANTINED:dlp]';
+    return run.redact(text);
+  };
+
+  const notes: MigratedDocument[] = [];
+  const rows = sourceRows.map((row, index): MigratedRecordRow => {
+    const cells = Object.fromEntries(
+      columns.map((column) => [
+        column.id,
+        coerceCell(protect(row[column.name] ?? ''), column.kind),
+      ])
+    );
+    const first = cells[columns[0].id];
+    const title =
+      (typeof first === 'string' && first.trim()) || `${name} Row ${index + 1}`;
+    const { path } = allocateUniqueVaultPath(
+      sanitizeMigratedVaultPath(`docs/${slug}/${title}.md`, {
+        defaultExt: '.md',
+      }),
       usedPaths
     );
+    const imported: Record<string, StrictFrontmatterScalar> = {
+      record_table: slug,
+      source: run.input.source,
+      ...cells,
+      title,
+    };
+    const body = `# ${escapeMarkdownTextFromHtml(title)}`;
+    notes.push({
+      ...writeNote(imported, `${body}\n`, run.cloudSafePolicy, reasons[0]),
+      assets: [],
+      body,
+      cloudSafe: { private: reasons.length > 0, reasons },
+      externalAssetUrls: [],
+      rewrittenLinks: [],
+      sourcePath: `${sourcePath}#row-${index + 1}`,
+      title,
+      vaultPath: path,
+    });
+    return { cells, id: `${slug}-${index + 1}`, rowNotePath: path, title };
+  });
 
-    let tablePrivate = false;
-    const tablePrivateReasons: string[] = [];
-    let csvFormulaHits = 0;
-    const migratedRows: MigratedRecordRow[] = [];
-    const rowNotePaths: string[] = [];
-
-    for (let rIdx = 0; rIdx < srcTable.rows.length; rIdx += 1) {
-      const rawRow = srcTable.rows[rIdx];
-      const cells: Record<string, MigratedRecordCell> = {};
-      const rowFm: Record<string, StrictFrontmatterScalar> = {
-        record_table: tableSlug,
-        source: input.source,
-      };
-      let rowHasDlp = false;
-
-      for (const col of columns) {
-        let rawVal = rawRow[col.name] ?? '';
-        if (isDangerousCsvFormulaCell(rawVal)) {
-          csvFormulaHits += 1;
-          if (csvFormulaPolicy === 'neutralize') {
-            rawVal = `'${rawVal}`;
-          } else if (csvFormulaPolicy === 'block') {
-            rawVal = '[BLOCKED:formula]';
-          }
-        }
-        const dlpHits = scanMigrationDlpMatches(rawVal, dlpDetectors);
-        if (dlpHits.length > 0) {
-          rowHasDlp = true;
-          tablePrivate = true;
-          if (!tablePrivateReasons.includes('dlp-auto-tag')) {
-            tablePrivateReasons.push('dlp-auto-tag');
-          }
-          quarantine.push({
-            action:
-              dlpAction === 'redact'
-                ? 'redacted'
-                : dlpAction === 'block'
-                  ? 'blocked'
-                  : 'auto-tagged-private',
-            category: 'dlp-pii',
-            code: 'migration-record-dlp-hit',
-            count: dlpHits.length,
-            detector: dlpHits[0].detector,
-            offsets: dlpHits.slice(0, 8).map((h) => h.start),
-            sourcePath: srcTable.sourcePath,
-            targetPath: baseAlloc.path,
-          });
-          if (dlpAction === 'redact') {
-            rawVal = redactDlpText(rawVal, dlpHits);
-          } else if (dlpAction === 'block') {
-            rawVal = '[QUARANTINED:dlp]';
-          }
-        }
-        const coerced = coerceRecordCell(rawVal, col.kind);
-        cells[col.id] = coerced;
-        rowFm[col.id] = coerced;
-      }
-
-      const firstVal = cells[columns[0].id];
-      const rowTitle =
-        typeof firstVal === 'string' && firstVal.trim().length > 0
-          ? firstVal.trim()
-          : `${srcTable.name} Row ${rIdx + 1}`;
-      rowFm.title = rowTitle;
-
-      const rowNoteAlloc = allocateUniqueVaultPath(
-        sanitizeMigratedVaultPath(`docs/${tableSlug}/${rowTitle}.md`, {
-          defaultExt: '.md',
-        }),
-        usedPaths
-      );
-      rowNotePaths.push(rowNoteAlloc.path);
-
-      const emittedRow = emitStrictFrontmatter(
-        rowFm,
-        `# ${escapeMarkdownTextFromHtml(rowTitle)}\n`,
-        {
-          cloudSafePolicy,
-          namespaceImportedPolicyKeys: true,
-          ...(rowHasDlp || tablePrivate
-            ? {
-                priorityCloudSafeFields: {
-                  cloud_safe: false,
-                  cloudsafe_reason: 'dlp-auto-tag',
-                  private: true,
-                },
-              }
-            : {}),
-        }
-      );
-
-      rowNoteDocs.push({
-        assets: [],
-        body: `# ${escapeMarkdownTextFromHtml(rowTitle)}`,
-        cloudSafe: {
-          private: rowHasDlp || tablePrivate,
-          reasons: rowHasDlp || tablePrivate ? ['dlp-auto-tag'] : [],
-        },
-        externalAssetUrls: [],
-        frontmatter: emittedRow.fields,
-        markdown: emittedRow.markdown,
-        rewrittenLinks: [],
-        sha256: sha256HexSync(emittedRow.markdown),
-        sourcePath: `${srcTable.sourcePath}#row-${rIdx + 1}`,
-        title: rowTitle,
-        vaultPath: rowNoteAlloc.path,
-      });
-
-      migratedRows.push({
-        cells,
-        id: `${tableSlug}-${rIdx + 1}`,
-        rowNotePath: rowNoteAlloc.path,
-        title: rowTitle,
-      });
-    }
-
-    if (csvFormulaHits > 0) {
-      quarantine.push({
-        action:
-          csvFormulaPolicy === 'block'
-            ? 'blocked'
-            : csvFormulaPolicy === 'neutralize'
-              ? 'neutralized'
-              : 'quarantined',
-        category: 'csv-injection',
-        code: 'migration-csv-formula-injection',
-        count: csvFormulaHits,
-        sourcePath: srcTable.sourcePath,
-        targetPath: baseAlloc.path,
-      });
-      ledger.push({
-        category: 'formula',
-        code: 'migration-csv-formula-injection',
-        detail: `${csvFormulaPolicy === 'block' ? 'Blocked' : 'Neutralized'} ${csvFormulaHits} spreadsheet formula/DDE payload(s) in "${srcTable.name}".`,
-        severity: 'quarantined',
-        sourcePath: srcTable.sourcePath,
-        targetPath: baseAlloc.path,
-      });
-    }
-
-    const markdownTable = formatMarkdownTable(
-      columns.map((c) => c.name),
-      migratedRows.map((r) => columns.map((c) => String(r.cells[c.id] ?? '')))
-    );
-    const csvLines = [
-      columns
-        .map((c) => quoteCsvField(sanitizeCsvExportCell(c.name)))
-        .join(','),
-      ...migratedRows.map((r) =>
-        columns
-          .map((c) =>
-            quoteCsvField(sanitizeCsvExportCell(String(r.cells[c.id] ?? '')))
-          )
-          .join(',')
-      ),
-    ];
-    const baseYaml = [
-      `name: ${JSON.stringify(srcTable.name)}`,
-      `cloud_safe_private: ${tablePrivate ? 'true' : 'false'}`,
-      'filters:',
-      `  and:`,
-      `    - ${JSON.stringify(`record_table == "${tableSlug}"`)}`,
-      'views:',
-      '  - type: table',
-      `    name: ${JSON.stringify(srcTable.name)}`,
-      '    order:',
-      ...columns.map((c) => `      - ${JSON.stringify(c.id)}`),
-      '',
-    ].join('\n');
-
-    records.push({
-      basePath: baseAlloc.path,
-      baseYaml,
-      cloudSafe: {
-        private: tablePrivate,
-        reasons: tablePrivateReasons,
-      },
-      columns,
-      csvExportSafe: `${csvLines.join('\n')}\n`,
-      markdownTable,
-      name: srcTable.name,
-      rowNotePaths,
-      rows: migratedRows,
-      sha256: sha256HexSync(baseYaml + csvLines.join('\n')),
-      sourcePath: srcTable.sourcePath,
+  if (formulas > 0) {
+    const code = 'migration-csv-formula-injection';
+    const verb = csvFormulaPolicy === 'block' ? 'Blocked' : 'Neutralized';
+    quarantine.push({
+      action: FORMULA_OUTCOME[csvFormulaPolicy],
+      category: 'csv-injection',
+      code,
+      count: formulas,
+      sourcePath,
+      targetPath: basePath,
+    });
+    ledger.push({
+      category: 'formula',
+      code,
+      detail: `${verb} ${formulas} spreadsheet formula/DDE payload(s) in "${name}".`,
+      severity: 'quarantined',
+      sourcePath,
+      targetPath: basePath,
     });
   }
 
-  return { records, rowNoteDocs };
+  const grid = rows.map(({ cells }) =>
+    columns.map(({ id }) => String(cells[id] ?? ''))
+  );
+  const csv = [headers, ...grid].map(toCsvLine).join('\n');
+  const isPrivate = reasons.length > 0;
+  const baseYaml = `name: ${JSON.stringify(name)}
+cloud_safe_private: ${isPrivate}
+filters:
+  and:
+    - ${JSON.stringify(`record_table == "${slug}"`)}
+views:
+  - type: table
+    name: ${JSON.stringify(name)}
+    order:
+${columns.map(({ id }) => `      - ${JSON.stringify(id)}\n`).join('')}`;
+  const table: MigratedRecordTable = {
+    basePath,
+    baseYaml,
+    cloudSafe: { private: isPrivate, reasons },
+    columns,
+    csvExportSafe: `${csv}\n`,
+    markdownTable: formatMarkdownTable(headers, grid),
+    name,
+    rowNotePaths: rows.map((row) => row.rowNotePath),
+    rows,
+    sha256: sha256HexSync(baseYaml + csv),
+    sourcePath,
+  };
+  return { notes, table };
+}
+
+export function materializeMigrationTables(run: MigrationRun): Readonly<{
+  records: MigratedRecordTable[];
+  rowNotes: MigratedDocument[];
+}> {
+  const made = (run.input.tables ?? [])
+    .slice(0, run.limits.maxRecordTables)
+    .flatMap((source) => materializeTable(source, run) ?? []);
+  return {
+    records: made.map(({ table }) => table),
+    rowNotes: made.flatMap(({ notes }) => notes),
+  };
 }

@@ -1,4 +1,4 @@
-export { canonicalJson } from '../values';
+export { canonicalJson } from './policy';
 export {
   buildDeterministicZipArchive,
   exportMigratedVaultZip,

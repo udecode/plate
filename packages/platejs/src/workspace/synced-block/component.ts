@@ -1,5 +1,4 @@
-import { isRecord } from '../values';
-import { cloneJsonValue } from './fields';
+import { cloneJson, isRecord } from '../../internal/engine-kit';
 import { SYNCED_COMPONENT_STATE_TYPE } from './graph';
 import { type StatusTrackerData, isStatusTrackerData } from './status';
 import { type VotingTableData, isVotingTableData } from './voting';
@@ -40,6 +39,22 @@ export type ComponentStateInspection = Readonly<{
   primary: SyncedComponentRootState | null;
 }>;
 
+function readComponentState({
+  componentData,
+  componentKind,
+}: Record<string, unknown>): SyncedComponentRootState | null {
+  if (componentKind === 'voting_table' && isVotingTableData(componentData)) {
+    return { componentData, componentKind };
+  }
+  if (
+    componentKind === 'status_tracker' &&
+    isStatusTrackerData(componentData)
+  ) {
+    return { componentData, componentKind };
+  }
+  return null;
+}
+
 /** Evaluates inspect component state nodes in the workspace synced block graph, projection, and voting engine. */
 export function inspectComponentStateNodes(
   rootNodes: readonly unknown[]
@@ -54,40 +69,14 @@ export function inspectComponentStateNodes(
     for (const node of nodes) {
       if (!isRecord(node)) continue;
       if (node.type === SYNCED_COMPONENT_STATE_TYPE) {
+        const state = readComponentState(node);
         count += 1;
-        if (depth > 0) {
-          hasNested = true;
-        }
-        if (node.componentKind === 'voting_table') {
-          hasVotingTable = true;
-          if (isVotingTableData(node.componentData)) {
-            if (depth === 0 && primary === null) {
-              primary = {
-                componentData: node.componentData,
-                componentKind: 'voting_table',
-              };
-            }
-          } else {
-            hasMalformed = true;
-          }
-        } else if (node.componentKind === 'status_tracker') {
-          if (isStatusTrackerData(node.componentData)) {
-            if (depth === 0 && primary === null) {
-              primary = {
-                componentData: node.componentData,
-                componentKind: 'status_tracker',
-              };
-            }
-          } else {
-            hasMalformed = true;
-          }
-        } else {
-          hasMalformed = true;
-        }
+        hasMalformed ||= state === null;
+        hasNested ||= depth > 0;
+        hasVotingTable ||= node.componentKind === 'voting_table';
+        if (depth === 0) primary ??= state;
       }
-      if (Array.isArray(node.children)) {
-        visit(node.children, depth + 1);
-      }
+      if (Array.isArray(node.children)) visit(node.children, depth + 1);
     }
   };
 
@@ -122,7 +111,7 @@ export function buildComponentStateRoot(
   return [
     {
       children: [{ text: '' }],
-      componentData: cloneJsonValue(data),
+      componentData: cloneJson(data),
       componentKind: kind,
       type: SYNCED_COMPONENT_STATE_TYPE,
     },

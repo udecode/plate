@@ -1,439 +1,202 @@
 import { resolveMigrationLimits } from './policy';
 import {
+  type MigrationErrorCode,
   type MigrationLimits,
-  type MigrationXmlEventHandlers,
-  type MigrationXmlMode,
   WorkspaceMigrationError,
 } from './types';
 
-const XHTML_NAMED_ENTITIES: Readonly<Record<string, string>> = Object.freeze({
-  amp: '&',
-  apos: "'",
-  bull: '\u2022',
-  copy: '\u00A9',
-  divide: '\u00F7',
-  gt: '>',
-  hellip: '\u2026',
-  laquo: '\u00AB',
-  ldquo: '\u201C',
-  lsquo: '\u2018',
-  lt: '<',
-  mdash: '\u2014',
-  middot: '\u00B7',
-  nbsp: '\u00A0',
-  ndash: '\u2013',
-  quot: '"',
-  raquo: '\u00BB',
-  rdquo: '\u201D',
-  reg: '\u00AE',
-  rsquo: '\u2019',
-  times: '\u00D7',
-  trade: '\u2122',
-});
+const NAMED_ENTITIES: ReadonlyMap<string, string> = new Map([
+  ['amp', '&'],
+  ['apos', "'"],
+  ['bull', '\u2022'],
+  ['copy', '\u00A9'],
+  ['divide', '\u00F7'],
+  ['gt', '>'],
+  ['hellip', '\u2026'],
+  ['laquo', '\u00AB'],
+  ['ldquo', '\u201C'],
+  ['lsquo', '\u2018'],
+  ['lt', '<'],
+  ['mdash', '\u2014'],
+  ['middot', '\u00B7'],
+  ['nbsp', '\u00A0'],
+  ['ndash', '\u2013'],
+  ['quot', '"'],
+  ['raquo', '\u00BB'],
+  ['rdquo', '\u201D'],
+  ['reg', '\u00AE'],
+  ['rsquo', '\u2019'],
+  ['times', '\u00D7'],
+  ['trade', '\u2122'],
+]);
+const ENTITY = /&(?:#x([\da-f]{1,6})|#(\d{1,7})|([a-z][a-z\d]{1,16}));/gi;
 
-/** Evaluates decode html xml entities in the workspace migrator and CloudSafe import engine. */
-export function decodeHtmlXmlEntities(text: string): string {
-  return text.replaceAll(
-    /&(#x[0-9a-fA-F]{1,6}|#[0-9]{1,7}|[A-Za-z][A-Za-z0-9]{1,16});/g,
-    (match, body: string) => {
-      if (body.startsWith('#x') || body.startsWith('#X')) {
-        const cp = Number.parseInt(body.slice(2), 16);
-        if (cp > 0 && cp <= 0x10_ff_ff) return String.fromCodePoint(cp);
-        return match;
-      }
-      if (body.startsWith('#')) {
-        const cp = Number.parseInt(body.slice(1), 10);
-        if (cp > 0 && cp <= 0x10_ff_ff) return String.fromCodePoint(cp);
-        return match;
-      }
-      const mapped = XHTML_NAMED_ENTITIES[body.toLowerCase()];
-      return mapped ?? match;
+/** Puts characters in place of their entities. An entity that it does not know stays as it is. */
+export const decodeHtmlXmlEntities = (text: string): string =>
+  text.replaceAll(
+    ENTITY,
+    (all, hex?: string, decimal?: string, name?: string) => {
+      if (name) return NAMED_ENTITIES.get(name.toLowerCase()) ?? all;
+      const code = Number(hex ? `0x${hex}` : decimal);
+      return code > 0 && code <= 0x10_ff_ff ? String.fromCodePoint(code) : all;
     }
   );
-}
+
+/** `enex-outer` is the export of Evernote, and `enex-inner` the note inside. Each may name one DTD, which nobody loads. */
+export type MarkupMode = 'enex-inner' | 'enex-outer' | 'html' | 'strict';
+export type MarkupAttributes = Readonly<Record<string, string>>;
+export type MarkupHandlers = Readonly<{
+  /** Without it, CDATA goes to `onText`. */
+  onCdata?: (text: string) => void;
+  onCloseTag?: (tag: string) => void;
+  onOpenTag?: (tag: string, attrs: MarkupAttributes) => void;
+  onText?: (text: string) => void;
+}>;
 
 const EVERNOTE_OUTER_DOCTYPE_RE =
   /^<!DOCTYPE\s+en-export\s+SYSTEM\s+["']https?:\/\/xml\.evernote\.com\/pub\/evernote-export[234]?\.dtd["']\s*>$/i;
-
 const EVERNOTE_INNER_DOCTYPE_RE =
   /^<!DOCTYPE\s+en-note\s+SYSTEM\s+["']https?:\/\/xml\.evernote\.com\/pub\/enml2?\.dtd["']\s*>$/i;
+const ALLOWED_DECLARATIONS: Readonly<Record<MarkupMode, RegExp | null>> = {
+  'enex-inner': EVERNOTE_INNER_DOCTYPE_RE,
+  'enex-outer': EVERNOTE_OUTER_DOCTYPE_RE,
+  // HTML has other declarations too, which say nothing. Only a DTD is dangerous.
+  html: /^<!DOCTYPE\s+html(?:\s+[^[]*)?>$|^<!(?!DOCTYPE|ENTITY|ELEMENT|ATTLIST|NOTATION)[^[]*$/i,
+  strict: null,
+};
+const HTML_VOID =
+  /^(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/;
+/** HTML lets people leave out the end of these. */
+const HTML_OPTIONAL_END = /^(?:li|p|td|tr)$/;
+/** Tags whose end is the end of a line. */
+export const LINE_TAG = /^(?:div|h[1-6]|li|p|tr)$/i;
+const ATTRIBUTE =
+  /([a-z_:@][\w.:-]*)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/gi;
 
-function parseXmlAttributes(raw: string): Record<string, string> {
+const refuse = (code: MigrationErrorCode, message: string) =>
+  new WorkspaceMigrationError(code, message);
+const block = (message: string) => refuse('migration-xml-xxe-blocked', message);
+
+/** Where a tag ends. A `>` inside of quotes does not count. */
+function findTagEnd(source: string, from: number): number {
+  for (let at = from; at < source.length; at += 1) {
+    const char = source[at];
+    if (char === '>') return at;
+    if (char !== '"' && char !== "'") continue;
+    at = source.indexOf(char, at + 1);
+    if (at < 0) return -1;
+  }
+  return -1;
+}
+function readAttributes(text: string): MarkupAttributes {
   const attrs: Record<string, string> = {};
-  const attrRe =
-    /([A-Za-z_:@][A-Za-z0-9_.:-]*)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
-  let m: RegExpExecArray | null;
-  while ((m = attrRe.exec(raw)) !== null) {
-    const name = m[1];
-    const val = m[2] ?? m[3] ?? m[4] ?? '';
-    attrs[name] = decodeHtmlXmlEntities(val);
+  for (const [, name, double, single, bare] of text.matchAll(ATTRIBUTE)) {
+    attrs[name] = decodeHtmlXmlEntities(double ?? single ?? bare ?? '');
   }
   return attrs;
 }
 
-/** Evaluates scan migration xml safe in the workspace migrator and CloudSafe import engine. */
+/**
+ * Walks XML or HTML that a person exported, and forgives tags that do not match. Each open tag gets one close event. It
+ * refuses every declaration that could define an entity or load a file.
+ */
 export function scanMigrationXmlSafe(
-  xml: string,
-  handlers: MigrationXmlEventHandlers,
-  options?: Readonly<{
-    limits?: MigrationLimits;
-    mode?: MigrationXmlMode;
-  }>
+  source: string,
+  handlers: MarkupHandlers,
+  {
+    limits: given,
+    mode = 'strict',
+  }: Readonly<{ limits?: MigrationLimits; mode?: MarkupMode }> = {}
 ): void {
-  const limits = resolveMigrationLimits(options?.limits);
-  const mode = options?.mode ?? 'strict';
-  if (xml.includes('\u0000')) {
-    throw new WorkspaceMigrationError(
-      'migration-xml-xxe-blocked',
-      'XML payload contains NUL bytes.'
-    );
-  }
+  const limits = resolveMigrationLimits(given);
+  const isHtml = mode === 'html';
+  if (source.includes('\0')) throw block('The markup has a NUL character.');
+  const open: string[] = [];
+  let [at, nodes] = [0, 0];
 
-  let i = 0;
-  let depth = 0;
-  let nodes = 0;
-  const len = xml.length;
-
-  while (i < len) {
-    const lt = xml.indexOf('<', i);
-    if (lt === -1) {
-      if (i < len && handlers.onText) {
-        handlers.onText(decodeHtmlXmlEntities(xml.slice(i)));
-      }
-      break;
+  const closeFrom = (index: number) => {
+    for (const tag of open.splice(index).reverse()) handlers.onCloseTag?.(tag);
+  };
+  /** Passes a part, and gives what is in it, or null when it does not end. */
+  const until = (start: string, end: string): string | null => {
+    const from = at + start.length;
+    const to = source.indexOf(end, from);
+    at = to === -1 ? source.length : to + end.length;
+    return to === -1 ? null : source.slice(from, to);
+  };
+  const element = (inner: string) => {
+    const isClosing = inner.startsWith('/');
+    const isEmpty = !isClosing && inner.endsWith('/');
+    const body = inner
+      .slice(Number(isClosing), isEmpty ? -1 : undefined)
+      .trim();
+    const space = body.search(/\s|$/);
+    const raw = body.slice(0, space);
+    const tag = isHtml ? raw.toLowerCase() : raw;
+    if (isClosing) {
+      const index = open.lastIndexOf(tag);
+      if (index !== -1) closeFrom(index);
+      // Without a start it has no event, but it still keeps the words around it apart.
+      else if (LINE_TAG.test(tag)) handlers.onText?.('\n');
+      return;
     }
-    if (lt > i && handlers.onText) {
-      handlers.onText(decodeHtmlXmlEntities(xml.slice(i, lt)));
-    }
-
-    if (xml.startsWith('<![CDATA[', lt)) {
-      const end = xml.indexOf(']]>', lt + 9);
-      if (end === -1) {
-        throw new WorkspaceMigrationError(
-          'migration-xml-xxe-blocked',
-          'Unterminated CDATA section in XML.'
-        );
-      }
-      const cdata = xml.slice(lt + 9, end);
-      if (handlers.onCdata) handlers.onCdata(cdata);
-      else if (handlers.onText) handlers.onText(cdata);
-      i = end + 3;
-      continue;
-    }
-
-    if (xml.startsWith('<!--', lt)) {
-      const end = xml.indexOf('-->', lt + 4);
-      if (end === -1) break;
-      i = end + 3;
-      continue;
-    }
-
-    if (xml.startsWith('<?', lt)) {
-      const end = xml.indexOf('?>', lt + 2);
-      if (end === -1) break;
-      i = end + 2;
-      continue;
-    }
-
-    if (xml.startsWith('<!', lt)) {
-      // Find closing '>' outside quotes/brackets to detect internal subsets.
-      let pos = lt + 2;
-      let sawBracket = false;
-      let quote = '';
-      while (pos < len) {
-        const ch = xml[pos];
-        if (quote) {
-          if (ch === quote) quote = '';
-        } else if (ch === '"' || ch === "'") {
-          quote = ch;
-        } else if (ch === '[') {
-          sawBracket = true;
-        } else if (ch === '>' && !sawBracket) {
-          break;
-        } else if (ch === ']' && sawBracket) {
-          const nextGt = xml.indexOf('>', pos + 1);
-          pos = nextGt === -1 ? len : nextGt;
-          break;
-        }
-        pos += 1;
-      }
-      const decl = xml.slice(lt, Math.min(len, pos + 1)).trim();
-      const upperDecl = decl.toUpperCase();
-
-      if (
-        sawBracket ||
-        upperDecl.startsWith('<!ENTITY') ||
-        upperDecl.startsWith('<!ELEMENT') ||
-        upperDecl.startsWith('<!ATTLIST') ||
-        upperDecl.startsWith('<!NOTATION')
-      ) {
-        throw new WorkspaceMigrationError(
-          'migration-xml-xxe-blocked',
-          'Blocked XML entity/DTD declaration (XXE defense).'
-        );
-      }
-      if (upperDecl.startsWith('<!DOCTYPE')) {
-        const allowed =
-          (mode === 'enex-outer' && EVERNOTE_OUTER_DOCTYPE_RE.test(decl)) ||
-          (mode === 'enex-inner' && EVERNOTE_INNER_DOCTYPE_RE.test(decl));
-        if (!allowed) {
-          throw new WorkspaceMigrationError(
-            'migration-xml-xxe-blocked',
-            'Blocked disallowed XML DOCTYPE declaration.'
-          );
-        }
-        i = pos + 1;
-        continue;
-      }
-      throw new WorkspaceMigrationError(
-        'migration-xml-xxe-blocked',
-        'Blocked unknown XML markup declaration.'
-      );
-    }
-
-    // Parse tag end respecting attribute quotes
-    let end = lt + 1;
-    let quote = '';
-    while (end < len) {
-      const ch = xml[end];
-      if (quote) {
-        if (ch === quote) quote = '';
-      } else if (ch === '"' || ch === "'") {
-        quote = ch;
-      } else if (ch === '>') {
-        break;
-      }
-      end += 1;
-    }
-    if (end >= len) break;
-
-    const inner = xml.slice(lt + 1, end).trim();
-    i = end + 1;
-    if (inner.length === 0) continue;
-
-    if (inner.startsWith('/')) {
-      const closeName = inner.slice(1).trim().split(/\s+/)[0] ?? '';
-      depth = Math.max(0, depth - 1);
-      handlers.onCloseTag?.(closeName);
-      continue;
-    }
-
-    const selfClosing = inner.endsWith('/');
-    const tagBody = selfClosing ? inner.slice(0, -1).trim() : inner;
-    const spaceIdx = tagBody.search(/\s/);
-    const tagName = spaceIdx === -1 ? tagBody : tagBody.slice(0, spaceIdx);
-    const attrStr = spaceIdx === -1 ? '' : tagBody.slice(spaceIdx + 1);
-
     nodes += 1;
     if (nodes > limits.maxXmlNodes) {
-      throw new WorkspaceMigrationError(
+      throw refuse(
         'migration-xml-nodes-exceeded',
-        `XML node count exceeded limit (${limits.maxXmlNodes}).`
+        `The markup has more than ${limits.maxXmlNodes} tags.`
       );
     }
-
-    if (!selfClosing) {
-      depth += 1;
-      if (depth > limits.maxXmlDepth) {
-        throw new WorkspaceMigrationError(
-          'migration-xml-depth-exceeded',
-          `XML nesting depth exceeded limit (${limits.maxXmlDepth}).`
-        );
-      }
+    handlers.onOpenTag?.(tag, readAttributes(body.slice(space)));
+    const isRaw = isHtml && !isEmpty && /^(?:script|style)$/.test(tag);
+    if (isRaw) {
+      const end = new RegExp(`</${tag}\\s*>`, 'gi');
+      end.lastIndex = at;
+      at = end.exec(source) ? end.lastIndex : source.length;
     }
-
-    const attrs = attrStr ? parseXmlAttributes(attrStr) : {};
-    handlers.onOpenTag?.(tagName, attrs, selfClosing);
-    if (selfClosing) {
-      handlers.onCloseTag?.(tagName);
+    if (isRaw || isEmpty || (isHtml && HTML_VOID.test(tag))) {
+      handlers.onCloseTag?.(tag);
+      return;
     }
-  }
-}
-
-const HTML_VOID_ELEMENTS = new Set([
-  'area',
-  'base',
-  'br',
-  'col',
-  'embed',
-  'hr',
-  'img',
-  'input',
-  'link',
-  'meta',
-  'param',
-  'source',
-  'track',
-  'wbr',
-]);
-
-const HTML_RAW_TEXT_ELEMENTS = new Set(['script', 'style']);
-
-export function scanMigrationHtmlSafe(
-  html: string,
-  handlers: MigrationXmlEventHandlers,
-  limits?: MigrationLimits
-): void {
-  const resolved = resolveMigrationLimits(limits);
-  if (html.includes('\u0000')) {
-    throw new WorkspaceMigrationError(
-      'migration-xml-xxe-blocked',
-      'HTML payload contains NUL bytes.'
-    );
-  }
-  let i = 0;
-  let nodes = 0;
-  const len = html.length;
-  const openStack: string[] = [];
-
-  while (i < len) {
-    const lt = html.indexOf('<', i);
-    if (lt === -1) {
-      if (i < len && handlers.onText) {
-        handlers.onText(decodeHtmlXmlEntities(html.slice(i)));
-      }
-      break;
+    open.push(tag);
+    if (open.length > limits.maxXmlDepth && isHtml) {
+      const previous = open.indexOf(tag);
+      const isOver = HTML_OPTIONAL_END.test(tag) && previous < open.length - 1;
+      if (isOver) open.splice(previous, 1);
     }
-    if (lt > i && handlers.onText) {
-      handlers.onText(decodeHtmlXmlEntities(html.slice(i, lt)));
-    }
-
-    if (html.startsWith('<!--', lt)) {
-      const end = html.indexOf('-->', lt + 4);
-      i = end === -1 ? len : end + 3;
-      continue;
-    }
-    if (html.startsWith('<![CDATA[', lt)) {
-      const end = html.indexOf(']]>', lt + 9);
-      if (end === -1) break;
-      const cdata = html.slice(lt + 9, end);
-      if (handlers.onCdata) handlers.onCdata(cdata);
-      else if (handlers.onText) handlers.onText(cdata);
-      i = end + 3;
-      continue;
-    }
-    if (html.startsWith('<!', lt)) {
-      const gt = html.indexOf('>', lt + 2);
-      const decl = html.slice(lt, gt === -1 ? len : gt + 1).trim();
-      const upper = decl.toUpperCase();
-      if (
-        decl.includes('[') ||
-        upper.startsWith('<!ENTITY') ||
-        upper.startsWith('<!ELEMENT') ||
-        upper.startsWith('<!ATTLIST')
-      ) {
-        throw new WorkspaceMigrationError(
-          'migration-xml-xxe-blocked',
-          'Blocked XML entity/DTD subset inside HTML document.'
-        );
-      }
-      if (
-        upper.startsWith('<!DOCTYPE') &&
-        !/^<!DOCTYPE\s+html(?:\s+[^[]*)?>$/i.test(decl)
-      ) {
-        throw new WorkspaceMigrationError(
-          'migration-xml-xxe-blocked',
-          'Blocked non-HTML DOCTYPE declaration.'
-        );
-      }
-      i = gt === -1 ? len : gt + 1;
-      continue;
-    }
-
-    let end = lt + 1;
-    let quote = '';
-    while (end < len) {
-      const ch = html[end];
-      if (quote) {
-        if (ch === quote) quote = '';
-      } else if (ch === '"' || ch === "'") {
-        quote = ch;
-      } else if (ch === '>') {
-        break;
-      }
-      end += 1;
-    }
-    if (end >= len) break;
-
-    const inner = html.slice(lt + 1, end).trim();
-    i = end + 1;
-    if (inner.length === 0) continue;
-
-    if (inner.startsWith('/')) {
-      const closeName = (
-        inner.slice(1).trim().split(/\s+/)[0] ?? ''
-      ).toLowerCase();
-      const idx = openStack.lastIndexOf(closeName);
-      if (idx !== -1) {
-        while (openStack.length > idx) {
-          const popped = openStack.pop();
-          if (popped !== undefined) handlers.onCloseTag?.(popped);
-        }
-      }
-      continue;
-    }
-
-    const explicitSelfClosing = inner.endsWith('/');
-    const tagBody = explicitSelfClosing ? inner.slice(0, -1).trim() : inner;
-    const spaceIdx = tagBody.search(/\s/);
-    const rawTag = spaceIdx === -1 ? tagBody : tagBody.slice(0, spaceIdx);
-    const tagName = rawTag.toLowerCase();
-    const attrStr = spaceIdx === -1 ? '' : tagBody.slice(spaceIdx + 1);
-
-    nodes += 1;
-    if (nodes > resolved.maxXmlNodes) {
-      throw new WorkspaceMigrationError(
-        'migration-xml-nodes-exceeded',
-        `HTML node count exceeded limit (${resolved.maxXmlNodes}).`
+    if (open.length > limits.maxXmlDepth) {
+      throw refuse(
+        'migration-xml-depth-exceeded',
+        `The markup is deeper than ${limits.maxXmlDepth} tags.`
       );
     }
+  };
 
-    const isVoid = explicitSelfClosing || HTML_VOID_ELEMENTS.has(tagName);
-    const attrs = attrStr ? parseXmlAttributes(attrStr) : {};
-    handlers.onOpenTag?.(tagName, attrs, isVoid);
-
-    if (HTML_RAW_TEXT_ELEMENTS.has(tagName) && !explicitSelfClosing) {
-      const closeRe = new RegExp(`</${tagName}\\s*>`, 'i');
-      const rest = html.slice(i);
-      const closeMatch = closeRe.exec(rest);
-      if (closeMatch) {
-        i += closeMatch.index + closeMatch[0].length;
-      } else {
-        i = len;
-      }
-      handlers.onCloseTag?.(tagName);
-      continue;
-    }
-
-    if (isVoid) {
-      handlers.onCloseTag?.(tagName);
+  while (at < source.length) {
+    const tag = source.indexOf('<', at);
+    const text = source.slice(at, tag === -1 ? undefined : tag);
+    if (text) handlers.onText?.(decodeHtmlXmlEntities(text));
+    if (tag === -1) break;
+    at = tag;
+    if (source.startsWith('<!--', at)) until('<!--', '-->');
+    else if (source.startsWith('<?', at)) until('<?', '?>');
+    else if (source.startsWith('<![CDATA[', at)) {
+      const cdata = until('<![CDATA[', ']]>');
+      if (cdata !== null) (handlers.onCdata ?? handlers.onText)?.(cdata);
+      else if (!isHtml) throw block('A CDATA section does not end.');
     } else {
-      openStack.push(tagName);
-      if (openStack.length > resolved.maxXmlDepth) {
-        // Implied-close recovery for unclosed HTML tags like <p> or <li>
-        if (
-          tagName === 'p' ||
-          tagName === 'li' ||
-          tagName === 'tr' ||
-          tagName === 'td'
-        ) {
-          const prev = openStack.indexOf(tagName);
-          if (prev !== -1 && prev < openStack.length - 1) {
-            openStack.splice(prev, 1);
-          }
+      const end = findTagEnd(source, at);
+      const part = source.slice(at, end < 0 ? undefined : end + 1);
+      at += part.length;
+      if (part.startsWith('<!')) {
+        if (!ALLOWED_DECLARATIONS[mode]?.test(part)) {
+          throw block('The markup has a declaration that is not allowed.');
         }
-        if (openStack.length > resolved.maxXmlDepth) {
-          throw new WorkspaceMigrationError(
-            'migration-xml-depth-exceeded',
-            `HTML nesting depth exceeded limit (${resolved.maxXmlDepth}).`
-          );
-        }
+      } else if (end >= 0) {
+        const inner = part.slice(1, -1).trim();
+        if (inner) element(inner);
       }
     }
   }
-
-  while (openStack.length > 0) {
-    const popped = openStack.pop();
-    if (popped !== undefined) handlers.onCloseTag?.(popped);
-  }
+  closeFrom(0);
 }

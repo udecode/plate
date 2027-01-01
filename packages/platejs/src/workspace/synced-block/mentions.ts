@@ -1,13 +1,17 @@
-import { isPrototypeKey } from '../values';
-import { clampInt } from './fields';
-import { type SyncedDocumentLike, unwrapDocumentTarget } from './graph';
+import { clampInt, compact } from './fields';
+import {
+  type SyncedDocumentLike,
+  isValidSyncedId,
+  unwrapDocumentTarget,
+} from './graph';
 import {
   DEFAULT_SKIP_MENTION_TYPES,
   type ExtractedMentionBlock,
-  collectMentionBlocksFromNodes,
+  type TextMatch,
   extractSnippet,
   findBestSemanticWindow,
   findPhraseOccurrences,
+  readMentionBlocks,
   tokenizeWithSpans,
 } from './mentions-tokenize';
 
@@ -81,7 +85,7 @@ export type SemanticMentionScore = Readonly<{
   score: number;
 }>;
 
-const DOC_URL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const DOC_URL_RE = /^doc:\/\/([^#?]*)(?:\?([^#]*))?(?:#(.*))?$/s;
 
 /** Evaluates is valid synced transclusion scope in the workspace synced block graph, projection, and voting engine. */
 export function isValidSyncedTransclusionScope(
@@ -90,84 +94,25 @@ export function isValidSyncedTransclusionScope(
   return value === 'block' || value === 'section' || value === 'document';
 }
 
+const isOptionalName = (name: string | undefined): boolean =>
+  name === undefined || (name.length > 0 && name.length <= 160);
+
 /** Evaluates parse synced doc url in the workspace synced block graph, projection, and voting engine. */
 export function parseSyncedDocUrl(raw: string): ParsedSyncedDocUrl | null {
-  if (typeof raw !== 'string' || !raw.startsWith('doc://')) return null;
-  const remainder = raw.slice('doc://'.length);
-  if (remainder.length === 0) return null;
-
-  let head = remainder;
-  let blockId: string | undefined;
-  const hashIndex = head.indexOf('#');
-  if (hashIndex !== -1) {
-    const rawHash = head.slice(hashIndex + 1);
-    head = head.slice(0, hashIndex);
-    if (rawHash.length === 0) return null;
-    try {
-      blockId = decodeURIComponent(rawHash);
-    } catch {
-      return null;
-    }
-    if (blockId.length === 0 || blockId.length > 160) return null;
-  }
-
-  let root: string | undefined;
-  const queryIndex = head.indexOf('?');
-  if (queryIndex !== -1) {
-    const rawQuery = head.slice(queryIndex + 1);
-    head = head.slice(0, queryIndex);
-    const params = new URLSearchParams(rawQuery);
-    const rootParam = params.get('root');
-    if (rootParam !== null) {
-      if (rootParam.length === 0 || rootParam.length > 160) return null;
-      root = rootParam;
-    }
-  }
-
-  let docId: string;
+  const match = typeof raw === 'string' ? DOC_URL_RE.exec(raw) : null;
+  if (!match) return null;
+  const [, rawId, query, rawBlockId] = match;
+  const root = new URLSearchParams(query).get('root') ?? undefined;
   try {
-    docId = decodeURIComponent(head);
+    const docId = decodeURIComponent(rawId);
+    const blockId = rawBlockId && decodeURIComponent(rawBlockId);
+    const isValid =
+      isValidSyncedId(docId) && isOptionalName(blockId) && isOptionalName(root);
+    return isValid ? compact({ blockId, docId, root }) : null;
   } catch {
     return null;
   }
-  if (!DOC_URL_ID_RE.test(docId) || isPrototypeKey(docId)) return null;
-
-  return {
-    ...(blockId !== undefined ? { blockId } : {}),
-    docId,
-    ...(root !== undefined ? { root } : {}),
-  };
 }
-
-const makeCandidate = (
-  doc: UnlinkedMentionDocument,
-  block: ExtractedMentionBlock,
-  target: UnlinkedMentionTarget,
-  hit: Readonly<{
-    confidence: number;
-    end: number;
-    matchKind: UnlinkedMentionMatchKind;
-    matchedText: string;
-    reason: string;
-    start: number;
-  }>
-): UnlinkedMentionCandidate => ({
-  ...(block.blockId !== undefined ? { blockId: block.blockId } : {}),
-  blockPath: block.blockPath,
-  confidence: hit.confidence,
-  endOffset: hit.end,
-  id: `${doc.documentId}:${block.rootKey ?? 'main'}:${block.blockPath.join('.')}:${hit.start}:${target.docId}`,
-  matchKind: hit.matchKind,
-  matchedText: hit.matchedText,
-  reason: hit.reason,
-  ...(block.rootKey !== undefined ? { rootKey: block.rootKey } : {}),
-  snippet: extractSnippet(block.fullText, hit.start, hit.end),
-  sourceDocId: doc.documentId,
-  sourceTitle: doc.title,
-  startOffset: hit.start,
-  targetDocId: target.docId,
-  targetTitle: target.title,
-});
 
 const compareCandidates = (
   a: UnlinkedMentionCandidate,
@@ -178,234 +123,197 @@ const compareCandidates = (
   a.targetDocId.localeCompare(b.targetDocId) ||
   a.startOffset - b.startOffset;
 
+const toCandidate = (
+  { documentId, title }: UnlinkedMentionDocument,
+  { blockId, blockPath, fullText, rootKey }: ExtractedMentionBlock,
+  target: UnlinkedMentionTarget,
+  { end, matchedText, start }: TextMatch,
+  match: Pick<UnlinkedMentionCandidate, 'confidence' | 'matchKind' | 'reason'>
+): UnlinkedMentionCandidate =>
+  compact({
+    blockId,
+    blockPath,
+    confidence: match.confidence,
+    endOffset: end,
+    id: `${documentId}:${rootKey ?? 'main'}:${blockPath.join('.')}:${start}:${target.docId}`,
+    matchKind: match.matchKind,
+    matchedText,
+    reason: match.reason,
+    rootKey,
+    snippet: extractSnippet(fullText, start, end),
+    sourceDocId: documentId,
+    sourceTitle: title,
+    startOffset: start,
+    targetDocId: target.docId,
+    targetTitle: target.title,
+  });
+
+const stemsOf = (texts: readonly string[] | undefined): string[] =>
+  (texts ?? []).flatMap((text) =>
+    tokenizeWithSpans(text).map(({ stem }) => stem)
+  );
+
+const readTargetProfile = (target: UnlinkedMentionTarget) => {
+  const { aliases, keywords, summary, title } = target;
+  const keywordStems = new Set(stemsOf(keywords));
+  return {
+    keywordStems,
+    names: [
+      {
+        confidence: 0.98,
+        matchKind: 'exact' as const,
+        name: title,
+        reason: `Exact title match for "${title}"`,
+      },
+      ...(aliases ?? []).map((name) => ({
+        confidence: 0.9,
+        matchKind: 'alias' as const,
+        name,
+        reason: `Matches alias "${name}" of "${title}"`,
+      })),
+    ],
+    stems: new Set([
+      ...stemsOf([title, summary ?? '']),
+      ...stemsOf(aliases),
+      ...keywordStems,
+    ]),
+    target,
+  };
+};
+
 /** Evaluates find workspace unlinked mentions in the workspace synced block graph, projection, and voting engine. */
 export function findWorkspaceUnlinkedMentions(
   documents: readonly UnlinkedMentionDocument[],
   targets: readonly UnlinkedMentionTarget[],
-  options?: FindUnlinkedMentionsOptions
+  options: FindUnlinkedMentionsOptions = {}
 ): readonly UnlinkedMentionCandidate[] {
-  const includeSemantic = options?.includeSemantic ?? true;
-  const minSemanticScore = options?.minSemanticScore ?? 0.56;
-  const maxPerTarget = clampInt(options?.maxPerTarget ?? 12, 1, 200);
-  const maxResults = clampInt(options?.maxResults ?? 64, 1, 500);
-  const skipTypes = new Set<string>([
+  const { tenantId } = options;
+  const minSemanticScore = options.minSemanticScore ?? 0.56;
+  const maxPerTarget = clampInt(options.maxPerTarget ?? 12, 1, 200);
+  const maxResults = clampInt(options.maxResults ?? 64, 1, 500);
+  const skipTypes = new Set([
     ...DEFAULT_SKIP_MENTION_TYPES,
-    ...(options?.skipTypes ?? []),
+    ...(options.skipTypes ?? []),
   ]);
-
-  const scopedTargets = targets.filter((target) => {
-    if (target.title.trim().length < 2) return false;
-    if (options?.tenantId !== undefined) {
-      return target.tenantId === options.tenantId;
-    }
-    return true;
-  });
-  if (scopedTargets.length === 0) return [];
-
-  const targetProfiles = scopedTargets.map((target) => {
-    const titleTokens = tokenizeWithSpans(target.title);
-    const aliasTokens = (target.aliases ?? []).flatMap((a) =>
-      tokenizeWithSpans(a)
-    );
-    const keywordTokens = (target.keywords ?? []).flatMap((k) =>
-      tokenizeWithSpans(k)
-    );
-    const summaryTokens = target.summary
-      ? tokenizeWithSpans(target.summary)
-      : [];
-    const stems = new Set<string>([
-      ...titleTokens.map((t) => t.stem),
-      ...aliasTokens.map((t) => t.stem),
-      ...keywordTokens.map((t) => t.stem),
-      ...summaryTokens.map((t) => t.stem),
-    ]);
-    const keywordStems = new Set<string>(keywordTokens.map((t) => t.stem));
-    return { keywordStems, stems, target };
-  });
-
-  const stemDocFreq = new Map<string, number>();
-  for (const profile of targetProfiles) {
-    for (const stem of profile.stems) {
-      stemDocFreq.set(stem, (stemDocFreq.get(stem) ?? 0) + 1);
-    }
+  const isInScope = (item: Readonly<{ tenantId?: string }>) =>
+    tenantId === undefined || item.tenantId === tenantId;
+  const profiles = targets
+    .filter((target) => target.title.trim().length >= 2 && isInScope(target))
+    .map(readTargetProfile);
+  const frequencies = new Map<string, number>();
+  for (const stem of profiles.flatMap(({ stems }) => [...stems])) {
+    frequencies.set(stem, (frequencies.get(stem) ?? 0) + 1);
   }
-  const totalTargets = targetProfiles.length;
-  const stemIdf = (stem: string): number => {
-    const df = stemDocFreq.get(stem) ?? 1;
-    return Math.log((totalTargets + 1) / (df + 0.5)) + 1;
+  /** A word that few targets have says more about them. */
+  const stemWeights = new Map(
+    [...frequencies].map(([stem, count]) => [
+      stem,
+      Math.log((profiles.length + 1) / (count + 0.5)) + 1,
+    ])
+  );
+
+  const findInBlock = (
+    doc: UnlinkedMentionDocument,
+    block: ExtractedMentionBlock
+  ): UnlinkedMentionCandidate[] => {
+    const isSemantic = options.includeSemantic !== false;
+    const tokens = block.plainSegments.map(({ text }) =>
+      isSemantic ? tokenizeWithSpans(text) : []
+    );
+    return profiles.flatMap(({ keywordStems, names, stems, target }) => {
+      // Without a `tenantId` in the options, a document still gets nothing from another tenant.
+      if (target.docId === doc.documentId || target.tenantId !== doc.tenantId) {
+        return [];
+      }
+      const found: UnlinkedMentionCandidate[] = [];
+      for (const [index, segment] of block.plainSegments.entries()) {
+        for (const { name, ...match } of names) {
+          for (const hit of findPhraseOccurrences(segment, name)) {
+            found.push(toCandidate(doc, block, target, hit, match));
+          }
+        }
+        const isNamed = found.some(({ matchKind }) => matchKind !== 'semantic');
+        if (isNamed) continue;
+        const hit = findBestSemanticWindow(
+          segment,
+          tokens[index],
+          stems,
+          keywordStems,
+          stemWeights,
+          minSemanticScore
+        );
+        if (!hit) continue;
+        const match = {
+          confidence: hit.score,
+          matchKind: 'semantic',
+          reason: `Semantic overlap with "${target.title}" (${hit.matchedTerms.join(', ')})`,
+        } as const;
+        found.push(toCandidate(doc, block, target, hit, match));
+      }
+      return found;
+    });
   };
 
   const candidates: UnlinkedMentionCandidate[] = [];
-  const perTargetCount = new Map<string, number>();
-
-  for (const doc of documents) {
-    if (options?.tenantId !== undefined && doc.tenantId !== options.tenantId) {
-      continue;
-    }
-    const unwrapped = unwrapDocumentTarget(doc.document);
-    if (!unwrapped) continue;
-
-    const blocks: ExtractedMentionBlock[] = [];
-    if (unwrapped.children) {
-      collectMentionBlocksFromNodes(
-        unwrapped.children,
-        skipTypes,
-        undefined,
-        [],
-        blocks
-      );
-    }
-    if (unwrapped.roots) {
-      for (const [rootKey, rootNodes] of Object.entries(unwrapped.roots)) {
-        if (!Array.isArray(rootNodes)) continue;
-        collectMentionBlocksFromNodes(
-          rootNodes,
-          skipTypes,
-          rootKey,
-          [],
-          blocks
-        );
-      }
-    }
-
+  const counts = new Map<string, number>();
+  for (const doc of documents.filter(isInScope)) {
+    const { children, roots } = unwrapDocumentTarget(doc.document) ?? {};
+    const blocks = [
+      ...readMentionBlocks(children ?? [], skipTypes),
+      ...Object.entries(roots ?? {}).flatMap(([rootKey, nodes]) =>
+        Array.isArray(nodes) ? readMentionBlocks(nodes, skipTypes, rootKey) : []
+      ),
+    ];
     for (const block of blocks) {
-      const blockMatches: UnlinkedMentionCandidate[] = [];
-
-      for (const profile of targetProfiles) {
-        const { keywordStems, stems, target } = profile;
-        if (target.docId === doc.documentId) continue;
-        if (
-          options?.tenantId === undefined &&
-          (doc.tenantId !== undefined || target.tenantId !== undefined) &&
-          doc.tenantId !== target.tenantId
-        ) {
-          continue;
-        }
-
-        let matchedBlockForTarget = false;
-
-        for (const segment of block.plainSegments) {
-          for (const hit of findPhraseOccurrences(segment, target.title)) {
-            matchedBlockForTarget = true;
-            blockMatches.push(
-              makeCandidate(doc, block, target, {
-                confidence: 0.98,
-                end: hit.end,
-                matchKind: 'exact',
-                matchedText: hit.matchedText,
-                reason: `Exact title match for "${target.title}"`,
-                start: hit.start,
-              })
-            );
-          }
-
-          for (const alias of target.aliases ?? []) {
-            for (const hit of findPhraseOccurrences(segment, alias)) {
-              matchedBlockForTarget = true;
-              blockMatches.push(
-                makeCandidate(doc, block, target, {
-                  confidence: 0.9,
-                  end: hit.end,
-                  matchKind: 'alias',
-                  matchedText: hit.matchedText,
-                  reason: `Matches alias "${alias}" of "${target.title}"`,
-                  start: hit.start,
-                })
-              );
-            }
-          }
-
-          if (!includeSemantic || matchedBlockForTarget || stems.size === 0) {
-            continue;
-          }
-
-          const bestWindow = findBestSemanticWindow(
-            segment,
-            stems,
-            keywordStems,
-            stemIdf,
-            minSemanticScore
-          );
-          if (bestWindow) {
-            blockMatches.push(
-              makeCandidate(doc, block, target, {
-                confidence: bestWindow.score,
-                end: bestWindow.end,
-                matchKind: 'semantic',
-                matchedText: bestWindow.matchedText,
-                reason: `Semantic overlap with "${target.title}" (${bestWindow.matchedTerms.join(', ')})`,
-                start: bestWindow.start,
-              })
-            );
-          }
-        }
-      }
-
-      blockMatches.sort(
+      const accepted: UnlinkedMentionCandidate[] = [];
+      const found = findInBlock(doc, block).sort(
         (a, b) =>
           b.confidence - a.confidence ||
           b.matchedText.length - a.matchedText.length ||
           a.startOffset - b.startOffset ||
           a.targetDocId.localeCompare(b.targetDocId)
       );
-
-      const acceptedInBlock: UnlinkedMentionCandidate[] = [];
-      for (const candidate of blockMatches) {
-        const overlaps = acceptedInBlock.some(
-          (kept) =>
-            candidate.startOffset < kept.endOffset &&
-            candidate.endOffset > kept.startOffset
+      for (const candidate of found) {
+        const { endOffset, startOffset, targetDocId } = candidate;
+        const count = counts.get(targetDocId) ?? 0;
+        const isTaken = accepted.some(
+          (kept) => startOffset < kept.endOffset && endOffset > kept.startOffset
         );
-        if (overlaps) continue;
-        const targetUsed = perTargetCount.get(candidate.targetDocId) ?? 0;
-        if (targetUsed >= maxPerTarget) continue;
-        perTargetCount.set(candidate.targetDocId, targetUsed + 1);
-        acceptedInBlock.push(candidate);
-        candidates.push(candidate);
+        if (isTaken || count >= maxPerTarget) continue;
+        counts.set(targetDocId, count + 1);
+        accepted.push(candidate);
       }
+      candidates.push(...accepted);
     }
   }
-
-  candidates.sort(compareCandidates);
-
-  return candidates.slice(0, maxResults);
+  return candidates.sort(compareCandidates).slice(0, maxResults);
 }
+
+const LOWEST_CONFIDENCE = { alias: 0.84, exact: 0.92, semantic: 0 };
 
 /** Evaluates rank unlinked mention candidates in the workspace synced block graph, projection, and voting engine. */
 export function rankUnlinkedMentionCandidates(
   candidates: readonly UnlinkedMentionCandidate[],
   scores: readonly SemanticMentionScore[]
 ): readonly UnlinkedMentionCandidate[] {
-  if (scores.length === 0) return candidates;
-  const byId = new Map<string, SemanticMentionScore>();
-  for (const entry of scores) {
-    if (
-      typeof entry.candidateId === 'string' &&
-      typeof entry.score === 'number' &&
-      Number.isFinite(entry.score)
-    ) {
-      byId.set(entry.candidateId, entry);
-    }
-  }
+  const byId = new Map(
+    scores
+      .filter(({ score }) => Number.isFinite(score))
+      .map((entry) => [entry.candidateId, entry])
+  );
   if (byId.size === 0) return candidates;
-
   return candidates
     .map((candidate) => {
       const override = byId.get(candidate.id);
       if (!override) return candidate;
-      const clamped = Math.max(0, Math.min(1, override.score));
-      const nextConfidence =
-        candidate.matchKind === 'exact'
-          ? Math.max(0.92, Math.round(clamped * 100) / 100)
-          : candidate.matchKind === 'alias'
-            ? Math.max(0.84, Math.round(clamped * 100) / 100)
-            : Math.round(clamped * 100) / 100;
+      const score = Math.max(0, Math.min(1, override.score));
       return {
         ...candidate,
-        confidence: nextConfidence,
-        ...(override.reason && override.reason.trim().length > 0
-          ? { reason: override.reason.trim() }
-          : {}),
+        confidence: Math.max(
+          LOWEST_CONFIDENCE[candidate.matchKind],
+          Math.round(score * 100) / 100
+        ),
+        reason: override.reason?.trim() || candidate.reason,
       };
     })
     .sort(compareCandidates);

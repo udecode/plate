@@ -1,330 +1,119 @@
-import { type SplitLine, matchFenceClose, matchFenceOpen } from './markdown';
+import {
+  type Fence,
+  isIndentedCode,
+  matchFenceClose,
+  matchFenceOpen,
+  type SplitLine,
+} from './markdown';
 
-const HTML_VOID_TAGS = new Set([
-  'area',
-  'base',
-  'br',
-  'col',
-  'embed',
-  'hr',
-  'img',
-  'input',
-  'link',
-  'meta',
-  'param',
-  'source',
-  'track',
-  'wbr',
-]);
-
-export function findJsxTagClose(text: string, startIndex: number): number {
-  let i = startIndex;
-  let quote: '"' | "'" | null = null;
-  let braceDepth = 0;
-  while (i < text.length) {
-    const ch = text[i];
-    if (quote) {
-      if (ch === '\\') {
-        i += 2;
-        continue;
-      }
-      if (ch === quote) quote = null;
-    } else if (ch === '"' || ch === "'") {
-      quote = ch;
-    } else if (ch === '{') {
-      braceDepth += 1;
-    } else if (ch === '}') {
-      braceDepth = Math.max(0, braceDepth - 1);
-    } else if (braceDepth === 0 && ch === '>') {
-      return i;
-    }
-    i += 1;
+const TAG_PART = /"(?:\\[^]|[^"\\])*"|'(?:\\[^]|[^'\\])*'|["'{}>]/g;
+/** Where the `>` of a tag is, or -1. One inside of quotes or braces does not count. */
+export function findJsxTagClose(source: string, from: number): number {
+  let depth = 0;
+  for (const { 0: part, index } of source.slice(from).matchAll(TAG_PART)) {
+    if (part === '>' && depth === 0) return from + index;
+    // A quote without an end.
+    if (part === '"' || part === "'") return -1;
+    if (part === '{') depth += 1;
+    if (part === '}') depth = Math.max(0, depth - 1);
   }
   return -1;
 }
 
-export function isMdxEsmStart(line: string): boolean {
-  if (/^(?: {4}|\t)/.test(line)) return false;
-  return (
-    /^import\s+(?:type\s+)?(?:['"`*{(]|[A-Za-z_$][\w$]*)/.test(line) ||
-    /^export\s+(?:default\b|const\b|let\b|var\b|function\b|async\s+function\b|class\b|type\b|interface\b|\*|\{)/.test(
-      line
-    )
+export const isMdxEsmStart = (line: string): boolean =>
+  /^import\s+(?:type\s+)?['"`*{(A-Za-z_$]/.test(line) ||
+  /^export\s+(?:(?:default|const|let|var|function|async\s+function|class|type|interface)\b|[*{])/.test(
+    line
   );
-}
-
-export function scanMdxEsmBlock(
+/** The end of a line that the next one completes. */
+const GOES_ON = /(?:[=,:?+\-*/&|]|=>|\b(?:from|extends|implements|return))$/;
+/** The line where an `import` or `export` ends, or null when a bracket or quote stays open. */
+export function findEsmEnd(
   lines: readonly SplitLine[],
-  startIndex: number
-): { endIndex: number; unbalanced: boolean } {
-  let paren = 0;
-  let brace = 0;
-  let bracket = 0;
-  let quote: '"' | "'" | '`' | null = null;
-  let idx = startIndex;
-
-  while (idx < lines.length) {
-    const { text } = lines[idx];
-    for (let i = 0; i < text.length; i += 1) {
-      const ch = text[i];
+  start: number
+): number | null {
+  let depth = 0;
+  let quote = '';
+  for (let at = start; at < lines.length; at += 1) {
+    const { text } = lines[at];
+    for (let index = 0; index < text.length; index += 1) {
+      const char = text[index];
       if (quote) {
-        if (ch === '\\') {
-          i += 1;
-          continue;
-        }
-        if (ch === quote) quote = null;
-        continue;
-      }
-      if (ch === '/' && text[i + 1] === '/') break;
-      if (ch === '"' || ch === "'" || ch === '`') {
-        quote = ch;
-        continue;
-      }
-      if (ch === '(') paren += 1;
-      else if (ch === ')') paren = Math.max(0, paren - 1);
-      else if (ch === '{') brace += 1;
-      else if (ch === '}') brace = Math.max(0, brace - 1);
-      else if (ch === '[') bracket += 1;
-      else if (ch === ']') bracket = Math.max(0, bracket - 1);
+        if (char === '\\') index += 1;
+        if (char === quote) quote = '';
+      } else if (text.startsWith('//', index)) break;
+      else if (/["'`]/.test(char)) quote = char;
+      else if (/[([{]/.test(char)) depth += 1;
+      else if (/[)\]}]/.test(char)) depth = Math.max(0, depth - 1);
     }
-
-    const balanced =
-      paren === 0 && brace === 0 && bracket === 0 && quote === null;
-    if (balanced) {
-      const trimmedCur = text.replace(/\/\/.*$/, '').trimEnd();
-      const continuesNext =
-        /(?:[=,:?+\-*/&|]|=>|\b(?:from|extends|implements|return))$/.test(
-          trimmedCur
-        );
-      const next = lines[idx + 1]?.text ?? '';
-      if (!continuesNext && (next.trim() === '' || !/^\s+/.test(next))) {
-        return { endIndex: idx, unbalanced: false };
-      }
-    }
-    idx += 1;
+    if (depth || quote) continue;
+    const code = text.replace(/\/\/.*$/, '').trimEnd();
+    const isNextIndented = /^\s+\S/.test(lines[at + 1]?.text ?? '');
+    if (!isNextIndented && !GOES_ON.test(code)) return at;
   }
-
-  return { endIndex: lines.length - 1, unbalanced: true };
+  return null;
 }
 
-export function isStandaloneHtmlCommentStart(line: string): boolean {
-  if (/^(?: {4}|\t)/.test(line)) return false;
-  return /^ {0,3}<!--/.test(line);
-}
+export const isHtmlCommentStart = (line: string): boolean =>
+  /^ {0,3}<!--/.test(line);
+export const isMdxCommentStart = (line: string): boolean =>
+  /^ {0,3}\{\/\*/.test(line);
 
-export function scanHtmlCommentBlock(
+/** HTML tags without content. */
+const VOID_TAG =
+  /^(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/i;
+/** The name of the element that has this line for itself. A fragment has an empty one. */
+export function matchJsxStart(line: string): string | null {
+  const open =
+    /^\s*<(?!https?:\/\/)(?:([a-z][\w.:-]*)(?=[\s/>]|$)|(?=>))/i.exec(line);
+  if (!open || isIndentedCode(line)) return null;
+  const [{ length }, name = ''] = open;
+  const close = findJsxTagClose(line, length);
+  const rest = close < 0 ? '' : line.slice(close + 1).trim();
+  const isClosed = line[close - 1] !== '/' && rest.startsWith(`</${name}>`);
+  return !rest || isClosed ? name : null;
+}
+/** The line where that element ends, or null when it does not. */
+export function findJsxEnd(
+  source: string,
   lines: readonly SplitLine[],
-  startIndex: number
-): { endIndex: number; unbalanced: boolean } {
-  for (let i = startIndex; i < lines.length; i += 1) {
-    if (lines[i].text.includes('-->')) {
-      return { endIndex: i, unbalanced: false };
-    }
-  }
-  return { endIndex: lines.length - 1, unbalanced: true };
-}
-
-export function isMdxCommentStart(line: string): boolean {
-  if (/^(?: {4}|\t)/.test(line)) return false;
-  return /^ {0,3}\{\/\*/.test(line);
-}
-
-export function scanMdxCommentBlock(
-  lines: readonly SplitLine[],
-  startIndex: number
-): { endIndex: number; unbalanced: boolean } {
-  for (let i = startIndex; i < lines.length; i += 1) {
-    if (lines[i].text.includes('*/}')) {
-      return { endIndex: i, unbalanced: false };
-    }
-  }
-  return { endIndex: lines.length - 1, unbalanced: true };
-}
-
-interface ParsedOpeningTag {
-  endOffsetInLine: number;
-  isFragment: boolean;
-  selfClosing: boolean;
-  tagName: string;
-}
-
-export function parseTopLevelJsxOpenLine(
-  line: string
-): ParsedOpeningTag | null {
-  if (/^(?: {4}|\t)/.test(line)) return null;
-  const trimmedStart = line.trimStart();
-  if (!trimmedStart.startsWith('<')) return null;
-  if (trimmedStart.startsWith('<!--') || trimmedStart.startsWith('</')) {
-    return null;
-  }
-  if (/^<https?:\/\//i.test(trimmedStart) || /^<mailto:/i.test(trimmedStart)) {
-    return null;
-  }
-
-  const startOffset = line.length - trimmedStart.length;
-  if (trimmedStart.startsWith('<>')) {
-    const rest = trimmedStart.slice(2).trim();
-    if (rest.length === 0 || rest.startsWith('</>')) {
-      return {
-        endOffsetInLine: startOffset + 2,
-        isFragment: true,
-        selfClosing: rest.startsWith('</>'),
-        tagName: '',
-      };
-    }
-    return null;
-  }
-
-  const nameMatch = /^<([A-Za-z][A-Za-z0-9._:-]*)(?=[\s/>]|$)/.exec(
-    trimmedStart
+  start: number,
+  name: string
+): number | null {
+  const safeName = name.replaceAll('.', '\\.');
+  const behind = name ? '[\\s/>]|$' : '>';
+  const tag = new RegExp(
+    `\`[^\`]*(?:\`|$)|</${safeName}[ \\t>]|<${safeName}(?=${behind})`,
+    'g'
   );
-  if (!nameMatch) return null;
-  const tagName = nameMatch[1];
-
-  const closeIdx = findJsxTagClose(line, startOffset + 1 + tagName.length);
-  if (closeIdx !== -1) {
-    const selfClosing = closeIdx > startOffset && line[closeIdx - 1] === '/';
-    const trailing = line.slice(closeIdx + 1).trim();
-    if (
-      trailing.length > 0 &&
-      !trailing.startsWith(`</${tagName}>`) &&
-      !selfClosing
-    ) {
-      return null;
+  let fence: Fence | null = null;
+  let depth = 0;
+  for (let at = start; at < lines.length; at += 1) {
+    const { text } = lines[at];
+    if (fence) {
+      if (matchFenceClose(text, fence)) fence = null;
+      continue;
     }
-    if (selfClosing && trailing.length > 0) {
-      return null;
-    }
-    return {
-      endOffsetInLine: closeIdx + 1,
-      isFragment: false,
-      selfClosing: selfClosing || HTML_VOID_TAGS.has(tagName.toLowerCase()),
-      tagName,
-    };
-  }
-
-  return {
-    endOffsetInLine: -1,
-    isFragment: false,
-    selfClosing: false,
-    tagName,
-  };
-}
-
-export function scanMdxJsxBlock(
-  lines: readonly SplitLine[],
-  startIndex: number,
-  openInfo: ParsedOpeningTag
-): { endIndex: number; unbalanced: boolean } {
-  const targetName = openInfo.tagName;
-  if (openInfo.selfClosing) {
-    return { endIndex: startIndex, unbalanced: false };
-  }
-
-  if (openInfo.endOffsetInLine !== -1) {
-    const afterOpen = lines[startIndex].text.slice(openInfo.endOffsetInLine);
-    const closeToken = openInfo.isFragment ? '</>' : `</${targetName}>`;
-    if (afterOpen.includes(closeToken)) {
-      return { endIndex: startIndex, unbalanced: false };
+    fence = matchFenceOpen(text);
+    if (fence) continue;
+    tag.lastIndex = 0;
+    let part = tag.exec(text)?.[0];
+    while (part) {
+      if (part.startsWith('</')) depth -= 1;
+      else if (part.startsWith('<')) {
+        const close = findJsxTagClose(
+          source,
+          lines[at].startOffset + tag.lastIndex
+        );
+        if (close < 0) return null;
+        if (source[close - 1] !== '/' && !VOID_TAG.test(name)) depth += 1;
+        // The tag can go on for some lines.
+        while ((lines[at + 1]?.startOffset ?? Infinity) <= close) at += 1;
+        tag.lastIndex = close + 1 - lines[at].startOffset;
+      }
+      if (depth === 0 && !part.startsWith('`')) return at;
+      part = tag.exec(lines[at].text)?.[0];
     }
   }
-
-  let depth = 1;
-  let inOpenTagHeader = openInfo.endOffsetInLine === -1;
-  let fence: { char: '`' | '~'; length: number } | null = null;
-  let quote: '"' | "'" | null = null;
-  let braceDepth = 0;
-
-  for (let idx = startIndex + 1; idx < lines.length; idx += 1) {
-    const { text } = lines[idx];
-    if (!inOpenTagHeader) {
-      if (fence) {
-        if (matchFenceClose(text, fence)) fence = null;
-        continue;
-      }
-      const openedFence = matchFenceOpen(text);
-      if (openedFence) {
-        fence = openedFence;
-        continue;
-      }
-    }
-
-    let inInlineCode = false;
-    for (let i = 0; i < text.length; i += 1) {
-      const ch = text[i];
-      if (inOpenTagHeader) {
-        if (quote) {
-          if (ch === '\\') {
-            i += 1;
-            continue;
-          }
-          if (ch === quote) quote = null;
-          continue;
-        }
-        if (ch === '"' || ch === "'") {
-          quote = ch;
-          continue;
-        }
-        if (ch === '{') {
-          braceDepth += 1;
-          continue;
-        }
-        if (ch === '}') {
-          braceDepth = Math.max(0, braceDepth - 1);
-          continue;
-        }
-        if (braceDepth === 0 && ch === '>') {
-          const selfClose = i > 0 && text[i - 1] === '/';
-          inOpenTagHeader = false;
-          if (selfClose || HTML_VOID_TAGS.has(targetName.toLowerCase())) {
-            return { endIndex: idx, unbalanced: false };
-          }
-        }
-        continue;
-      }
-
-      if (ch === '`') {
-        inInlineCode = !inInlineCode;
-        continue;
-      }
-      if (inInlineCode) continue;
-
-      if (openInfo.isFragment) {
-        if (text.startsWith('<>', i)) {
-          depth += 1;
-          i += 1;
-        } else if (text.startsWith('</>', i)) {
-          depth -= 1;
-          i += 2;
-          if (depth === 0) return { endIndex: idx, unbalanced: false };
-        }
-        continue;
-      }
-
-      if (text.startsWith(`</${targetName}`, i)) {
-        const nextCh = text[i + 2 + targetName.length];
-        if (nextCh === '>' || nextCh === ' ' || nextCh === '\t') {
-          depth -= 1;
-          if (depth === 0) return { endIndex: idx, unbalanced: false };
-        }
-      } else if (text.startsWith(`<${targetName}`, i)) {
-        const nextCh = text[i + 1 + targetName.length];
-        if (
-          nextCh === '>' ||
-          nextCh === '/' ||
-          nextCh === ' ' ||
-          nextCh === '\t' ||
-          nextCh === undefined
-        ) {
-          const closeIdx = findJsxTagClose(text, i + 1 + targetName.length);
-          const selfClose = closeIdx !== -1 && text[closeIdx - 1] === '/';
-          if (!selfClose && !HTML_VOID_TAGS.has(targetName.toLowerCase())) {
-            depth += 1;
-          }
-        }
-      }
-    }
-  }
-
-  return { endIndex: lines.length - 1, unbalanced: true };
+  return null;
 }

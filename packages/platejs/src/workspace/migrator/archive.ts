@@ -1,207 +1,31 @@
-import {
-  buildStoredZip,
-  computeCrc32,
-  inflateDeflateRawBounded,
-} from '../../internal/edge-zip';
-import { canonicalJson, compareStrings } from '../values';
-import {
-  type ResolvedMigrationLimits,
-  UTF8_ENCODER,
-  resolveMigrationLimits,
-} from './policy';
+import { buildStoredZip, SafeZipReader } from '../../internal/edge-zip';
+import { compareStrings, EdgeError } from '../../internal/engine-kit';
+import { canonicalJson, resolveMigrationLimits, UTF8_ENCODER } from './policy';
 import {
   type MigrationArchiveEntry,
   type MigrationArchiveReadResult,
+  type MigrationErrorCode,
   type MigrationLimits,
   type MigrationReport,
   WorkspaceMigrationError,
 } from './types';
-import {
-  isControlOrOsJunkPath,
-  parseZipDirectory,
-  validateZipEntryPath,
-} from './zip-parse';
 
-async function inflateRawBounded(
-  compressed: Uint8Array,
-  maxEntryBytes: number,
-  remainingExpandedBytes: number,
-  maxCompressionRatio: number,
-  minRatioCheckBytes: number,
-  outerCompressedBasis: number
-): Promise<Uint8Array> {
-  const result = await inflateDeflateRawBounded(compressed, {
-    entryCompressedBasis: outerCompressedBasis,
-    maxCompressionRatio,
-    maxEntryBytes,
-    maxExpandedBytes: remainingExpandedBytes,
-    minRatioCheckBytes,
-  });
-  if (result.ok) return result.data;
-  throw new WorkspaceMigrationError(
-    result.kind === 'unavailable' || result.kind === 'invalid'
-      ? 'migration-zip-invalid'
-      : 'migration-zip-bomb',
-    result.message
-  );
-}
-
-type ZipReadBudget = {
-  entries: MigrationArchiveEntry[];
-  outerInputBytes: number;
-  seenLowerPaths: Set<string>;
-  skippedControlEntries: string[];
-  totalCompressedBytes: number;
-  totalExpandedBytes: number;
+/** Files that an operating system adds to an archive. */
+const JUNK = /^__MACOSX\/|(?:^|\/)(?:\.DS_Store|Thumbs\.db|\._[^/]*)$/;
+const ZIP_CODES: Readonly<Record<string, string>> = {
+  'invalid-zip': 'invalid',
+  'zip-bomb': 'bomb',
+  'zip-encrypted': 'encrypted',
 };
 
-async function readZipLayer(
-  bytes: Uint8Array,
-  depth: number,
-  limits: ResolvedMigrationLimits,
-  budget: ZipReadBudget,
-  options: Readonly<{
-    unpackNestedZips: boolean;
-  }>
-): Promise<void> {
-  const records = parseZipDirectory(bytes);
-
-  for (const rec of records) {
-    if (isControlOrOsJunkPath(rec.name)) {
-      budget.skippedControlEntries.push(rec.name);
-      continue;
-    }
-    if (rec.name.endsWith('/')) continue;
-
-    const safePath = validateZipEntryPath(rec.name);
-    if (safePath.length === 0) continue;
-
-    const lowerPath = safePath.toLowerCase();
-    const isNestedZip = lowerPath.endsWith('.zip');
-
-    // Allow depth-0 nested .zip container entries up to maxInputBytes (Notion double-ZIP exports),
-    // while enforcing maxEntryBytes on leaf entries.
-    const entryByteCap =
-      options.unpackNestedZips &&
-      isNestedZip &&
-      depth < limits.maxZipNestingDepth
-        ? limits.maxInputBytes
-        : limits.maxEntryBytes;
-
-    if (rec.uncompressedSize > entryByteCap) {
-      throw new WorkspaceMigrationError(
-        'migration-zip-bomb',
-        'ZIP entry declared size exceeds entry byte cap.',
-        safePath
-      );
-    }
-
-    const remainingExpanded =
-      limits.maxExpandedBytes - budget.totalExpandedBytes;
-    if (remainingExpanded <= 0) {
-      throw new WorkspaceMigrationError(
-        'migration-zip-bomb',
-        'ZIP archive exceeded cumulative expanded byte budget.',
-        safePath
-      );
-    }
-
-    const payload = bytes.subarray(rec.dataStart, rec.dataEnd);
-    let inflated: Uint8Array;
-    if (rec.method === 0) {
-      if (payload.byteLength > Math.min(entryByteCap, remainingExpanded)) {
-        throw new WorkspaceMigrationError(
-          'migration-zip-bomb',
-          'Stored ZIP entry exceeds expanded byte limit.',
-          safePath
-        );
-      }
-      inflated = new Uint8Array(payload);
-    } else if (rec.method === 8) {
-      inflated = await inflateRawBounded(
-        payload,
-        entryByteCap,
-        remainingExpanded,
-        limits.maxCompressionRatio,
-        limits.minRatioCheckBytes,
-        rec.compressedSize
-      );
-    } else {
-      throw new WorkspaceMigrationError(
-        'migration-zip-invalid',
-        `Unsupported ZIP compression method ${rec.method}.`,
-        safePath
-      );
-    }
-
-    if (computeCrc32(inflated) !== rec.crc32) {
-      throw new WorkspaceMigrationError(
-        'migration-zip-crc-mismatch',
-        'ZIP entry CRC-32 checksum mismatch.',
-        safePath
-      );
-    }
-
-    budget.totalCompressedBytes += rec.compressedSize;
-    budget.totalExpandedBytes += inflated.byteLength;
-
-    if (
-      budget.totalExpandedBytes >= limits.minRatioCheckBytes &&
-      budget.totalExpandedBytes / Math.max(1, budget.outerInputBytes) >
-        limits.maxCompressionRatio
-    ) {
-      throw new WorkspaceMigrationError(
-        'migration-zip-bomb',
-        'Cumulative archive expansion ratio exceeded limit.',
-        safePath
-      );
-    }
-
-    if (options.unpackNestedZips && isNestedZip) {
-      if (depth >= limits.maxZipNestingDepth) {
-        throw new WorkspaceMigrationError(
-          'migration-zip-nesting-exceeded',
-          'Nested ZIP depth exceeded maximum allowed nesting depth.',
-          safePath
-        );
-      }
-      await readZipLayer(inflated, depth + 1, limits, budget, options);
-      continue;
-    }
-
-    if (budget.entries.length >= limits.maxEntries) {
-      throw new WorkspaceMigrationError(
-        'migration-zip-entries-exceeded',
-        'ZIP archive exceeded maximum entry count.',
-        safePath
-      );
-    }
-
-    if (budget.seenLowerPaths.has(lowerPath)) {
-      throw new WorkspaceMigrationError(
-        'migration-zip-invalid',
-        'ZIP archive contains duplicate normalized entry path.',
-        safePath
-      );
-    }
-    budget.seenLowerPaths.add(lowerPath);
-
-    budget.entries.push({
-      bytes: inflated,
-      compressedSize: rec.compressedSize,
-      crc32: rec.crc32,
-      depth,
-      path: safePath,
-      uncompressedSize: inflated.byteLength,
-    });
-  }
-}
-
-/** Evaluates read migration archive safe in the workspace migrator and CloudSafe import engine. */
+/**
+ * Reads every file of an export, and of the archives inside it up to `maxZipNestingDepth`. All layers share one budget
+ * of bytes, entries and names.
+ */
 export async function readMigrationArchiveSafe(
   bytes: Uint8Array,
   limitsInput?: MigrationLimits,
-  options?: Readonly<{ unpackNestedZips?: boolean }>
+  { unpackNestedZips = true }: Readonly<{ unpackNestedZips?: boolean }> = {}
 ): Promise<MigrationArchiveReadResult> {
   const limits = resolveMigrationLimits(limitsInput);
   if (bytes.byteLength > limits.maxInputBytes) {
@@ -210,27 +34,95 @@ export async function readMigrationArchiveSafe(
       `Archive input (${bytes.byteLength} bytes) exceeds limit (${limits.maxInputBytes} bytes).`
     );
   }
-  const budget: ZipReadBudget = {
-    entries: [],
-    outerInputBytes: bytes.byteLength,
-    seenLowerPaths: new Set<string>(),
-    skippedControlEntries: [],
-    totalCompressedBytes: 0,
-    totalExpandedBytes: 0,
+  const entries: MigrationArchiveEntry[] = [];
+  const seen = new Set<string>();
+  const skippedControlEntries: string[] = [];
+  let [totalCompressedBytes, totalExpandedBytes] = [0, 0];
+
+  const readLayer = async (layer: Uint8Array, depth: number): Promise<void> => {
+    const canUnpack = unpackNestedZips && depth < limits.maxZipNestingDepth;
+    const reader = new SafeZipReader(
+      layer,
+      {
+        ...limits,
+        // Only the files that stay count, and the directory has folders and junk as well.
+        maxEntries: 0xff_ff,
+        maxExpandedBytes: limits.maxExpandedBytes - totalExpandedBytes,
+      },
+      {
+        maxNestedZipBytes: canUnpack
+          ? limits.maxInputBytes
+          : limits.maxEntryBytes,
+      }
+    );
+    for (const entry of reader.entries) {
+      const path = entry.name.normalize('NFC');
+      if (JUNK.test(path)) {
+        skippedControlEntries.push(path);
+        continue;
+      }
+      const refuse = (code: MigrationErrorCode, message: string) =>
+        new WorkspaceMigrationError(code, message, path);
+      const data = await reader.read(entry);
+      totalCompressedBytes += entry.compressedSize;
+      totalExpandedBytes += data.byteLength;
+      if (
+        totalExpandedBytes > limits.maxExpandedBytes ||
+        (totalExpandedBytes >= limits.minRatioCheckBytes &&
+          totalExpandedBytes > bytes.byteLength * limits.maxCompressionRatio)
+      ) {
+        throw refuse('migration-zip-bomb', 'The archive expands too much.');
+      }
+      if (unpackNestedZips && /\.zip$/i.test(path)) {
+        if (!canUnpack) {
+          throw refuse(
+            'migration-zip-nesting-exceeded',
+            'Nested ZIP depth exceeded maximum allowed nesting depth.'
+          );
+        }
+        await readLayer(data, depth + 1);
+        continue;
+      }
+      if (entries.length >= limits.maxEntries) {
+        throw refuse(
+          'migration-zip-entries-exceeded',
+          'ZIP archive exceeded maximum entry count.'
+        );
+      }
+      const folded = path.toLowerCase();
+      if (seen.has(folded)) {
+        throw refuse('migration-zip-invalid', 'Two layers have this path.');
+      }
+      seen.add(folded);
+      entries.push({
+        bytes: data,
+        compressedSize: entry.compressedSize,
+        crc32: entry.crc32,
+        depth,
+        path,
+        uncompressedSize: data.byteLength,
+      });
+    }
   };
-  await readZipLayer(bytes, 0, limits, budget, {
-    unpackNestedZips: options?.unpackNestedZips ?? true,
-  });
-  budget.entries.sort((a, b) => compareStrings(a.path, b.path));
+  try {
+    await readLayer(bytes, 0);
+  } catch (error) {
+    if (!(error instanceof EdgeError)) throw error;
+    const problem = error.detail ?? ZIP_CODES[error.code] ?? error.code;
+    throw new WorkspaceMigrationError(
+      `migration-zip-${problem}` as MigrationErrorCode,
+      error.message
+    );
+  }
   return {
-    entries: budget.entries,
-    skippedControlEntries: budget.skippedControlEntries,
-    totalCompressedBytes: budget.totalCompressedBytes,
-    totalExpandedBytes: budget.totalExpandedBytes,
+    entries: entries.sort((a, b) => compareStrings(a.path, b.path)),
+    skippedControlEntries,
+    totalCompressedBytes,
+    totalExpandedBytes,
   };
 }
 
-/** Evaluates build deterministic zip archive in the workspace migrator and CloudSafe import engine. */
+/** Builds an archive that has the same bytes for the same files. */
 export function buildDeterministicZipArchive(
   entries: ReadonlyArray<Readonly<{ bytes: Uint8Array; path: string }>>
 ): Uint8Array {
@@ -240,31 +132,10 @@ export function buildDeterministicZipArchive(
   );
 }
 
-/** Evaluates export migrated vault zip in the workspace migrator and CloudSafe import engine. */
+/** Packs the migrated vault with a ledger, which has no secrets and no text that a DLP rule found. */
 export function exportMigratedVaultZip(report: MigrationReport): Uint8Array {
-  const zipEntries: Array<{ bytes: Uint8Array; path: string }> = [];
-  for (const doc of report.documents) {
-    zipEntries.push({
-      bytes: UTF8_ENCODER.encode(doc.markdown),
-      path: doc.vaultPath,
-    });
-  }
-  for (const rec of report.records) {
-    zipEntries.push({
-      bytes: UTF8_ENCODER.encode(rec.baseYaml),
-      path: rec.basePath,
-    });
-  }
-  for (const asset of report.assets) {
-    if (asset.bytes && asset.bytes.byteLength > 0) {
-      zipEntries.push({
-        bytes: asset.bytes,
-        path: asset.vaultPath,
-      });
-    }
-  }
-  // Safe ledger summary (zero raw secrets, zero raw DLP excerpts).
-  const ledgerSummary = canonicalJson({
+  const { assets, documents, records } = report;
+  const summary = canonicalJson({
     cloudSafePrivateCount: report.cloudSafePrivateCount,
     createdAt: report.createdAt,
     dlpHitCount: report.dlpHitCount,
@@ -276,9 +147,18 @@ export function exportMigratedVaultZip(report: MigrationReport): Uint8Array {
     source: report.source,
     stats: report.stats,
   });
-  zipEntries.push({
-    bytes: UTF8_ENCODER.encode(`${ledgerSummary}\n`),
-    path: 'migration-ledger.json',
-  });
-  return buildDeterministicZipArchive(zipEntries);
+  const files = [
+    ...documents.map((doc) => [doc.vaultPath, doc.markdown] as const),
+    ...records.map((record) => [record.basePath, record.baseYaml] as const),
+    ['migration-ledger.json', `${summary}\n`] as const,
+  ];
+  return buildDeterministicZipArchive([
+    ...files.map(([path, text]) => ({
+      bytes: UTF8_ENCODER.encode(text),
+      path,
+    })),
+    ...assets.flatMap(({ bytes, vaultPath }) =>
+      bytes?.byteLength ? [{ bytes, path: vaultPath }] : []
+    ),
+  ]);
 }

@@ -1,18 +1,111 @@
-import { parseFrontmatterFields } from './frontmatter-parse';
 import {
-  YAML_BOOL_RE,
-  YAML_NUMBER_RE,
+  type FieldValue,
+  parseFrontmatterFields,
   patchFrontmatterRaw,
-} from './frontmatter-patch';
+  readFieldValue,
+} from './frontmatter';
+import { pairEqualItems } from './lcs';
 import { parseGitSourceDocument } from './parse';
 import type {
   GitFrontmatterBlock,
-  GitFrontmatterField,
+  GitFrontmatterPatch,
   GitSourceUnit,
   GitSyncConflictReport,
   GitSyncUnitConflict,
   ParseGitSourceOptions,
 } from './types';
+
+const MAX_LCS_CELLS = 1_000_000;
+
+/** One of the two edited files, next to the units of the base file. */
+type Side = {
+  /** The first unit that is not merged yet. */
+  at: number;
+  /** For each base unit, where the next unchanged unit behind it is. */
+  ends: readonly number[];
+  /** Where each unchanged base unit is. */
+  places: ReadonlyMap<number, number>;
+  units: readonly GitSourceUnit[];
+};
+function alignSide(
+  base: readonly GitSourceUnit[],
+  units: readonly GitSourceUnit[]
+): Side {
+  const digests = [base, units].map((list) =>
+    list.map(({ rawDigest }) => rawDigest)
+  );
+  const places = new Map(pairEqualItems(digests[0], digests[1], MAX_LCS_CELLS));
+  const ends: number[] = [];
+  let end = units.length;
+  for (let index = base.length - 1; index >= 0; index -= 1) {
+    ends[index] = end;
+    end = places.get(index) ?? end;
+  }
+  return { at: 0, ends, places, units };
+}
+/** Takes the units that were added in front of `end`. */
+function takeAdded(side: Side, end = side.at): readonly GitSourceUnit[] {
+  const added = side.units.slice(side.at, end);
+  side.at += added.length;
+  return added;
+}
+/** Takes what the file has in place of a base unit, or nothing when it is deleted. */
+function takeVersion(side: Side, index: number): GitSourceUnit | undefined {
+  const end = side.places.has(index) ? side.at + 1 : side.ends[index];
+  const unit = side.at < end ? side.units[side.at] : undefined;
+  if (unit) side.at += 1;
+  return unit;
+}
+
+/** The patch that turns one header into another, or null when it has to touch a field that is not editable. */
+function diffFrontmatter(
+  base: GitFrontmatterBlock,
+  next: GitFrontmatterBlock
+): Required<GitFrontmatterPatch> | null {
+  const [before, after] = [base, next].map(
+    (block) =>
+      new Map(parseFrontmatterFields(block).map((field) => [field.key, field]))
+  );
+  const set: Array<[string, FieldValue]> = [];
+  for (const [key, field] of after) {
+    if (field.rawValue === before.get(key)?.rawValue) continue;
+    if (!field.editable) return null;
+    set.push([key, readFieldValue(field)]);
+  }
+  const remove = [...before.keys()].filter((key) => !after.has(key));
+  return { remove, set: Object.fromEntries(set) };
+}
+/** Merges two edits of one header by key. Returns null when both change a key, or a comment or the order of keys. */
+function mergeFrontmatter(
+  base: GitFrontmatterBlock,
+  local: GitFrontmatterBlock,
+  remote: GitFrontmatterBlock
+): string | null {
+  const apply = (block: GitFrontmatterBlock, patch: GitFrontmatterPatch) => {
+    const patched = patchFrontmatterRaw(block, patch);
+    return patched.ok ? patched.raw : null;
+  };
+  const ours = diffFrontmatter(base, local);
+  const theirs = diffFrontmatter(base, remote);
+  if (!ours || !theirs) return null;
+  const rawValues = [local, remote].map(
+    (block) =>
+      new Map(
+        parseFrontmatterFields(block).map(({ key, rawValue }) => [
+          key,
+          rawValue,
+        ])
+      )
+  );
+  const ourKeys = new Set([...ours.remove, ...Object.keys(ours.set)]);
+  const hasClash = [...theirs.remove, ...Object.keys(theirs.set)].some(
+    (key) => ourKeys.has(key) && rawValues[0].get(key) !== rawValues[1].get(key)
+  );
+  if (hasClash) return null;
+  if (apply(base, theirs) === remote.raw) return apply(local, theirs);
+  if (apply(base, ours) === local.raw) return apply(remote, ours);
+  return null;
+}
 
 /**
  * GitBook-style 3-way unit conflict detector using LCS alignment over `rawDigest`
@@ -24,442 +117,113 @@ export function detectGitSyncConflicts(
   remoteSource: string,
   options?: ParseGitSourceOptions
 ): GitSyncConflictReport {
-  if (localSource === remoteSource) {
-    const parsed = parseGitSourceDocument(localSource, options);
+  const isLocalFinal =
+    remoteSource === baseSource || remoteSource === localSource;
+  if (isLocalFinal || localSource === baseSource) {
+    const autoMergedContent = isLocalFinal ? localSource : remoteSource;
+    const { units } = parseGitSourceDocument(autoMergedContent, options);
     return {
-      autoMergedContent: localSource,
-      autoMergedUnits: parsed.units.length,
-      conflicts: [],
-      hasConflicts: false,
-    };
-  }
-  if (localSource === baseSource) {
-    const parsed = parseGitSourceDocument(remoteSource, options);
-    return {
-      autoMergedContent: remoteSource,
-      autoMergedUnits: parsed.units.length,
-      conflicts: [],
-      hasConflicts: false,
-    };
-  }
-  if (remoteSource === baseSource) {
-    const parsed = parseGitSourceDocument(localSource, options);
-    return {
-      autoMergedContent: localSource,
-      autoMergedUnits: parsed.units.length,
+      autoMergedContent,
+      autoMergedUnits: units.length,
       conflicts: [],
       hasConflicts: false,
     };
   }
 
-  const base = parseGitSourceDocument(baseSource, options);
-  const local = parseGitSourceDocument(localSource, options);
-  const remote = parseGitSourceDocument(remoteSource, options);
-
-  const MAX_CONFLICT_LCS_CELLS = 1_000_000;
-  const lcsMap = (
-    from: readonly GitSourceUnit[],
-    to: readonly GitSourceUnit[]
-  ): Map<number, number> => {
-    const m = from.length;
-    const n = to.length;
-    const matched = new Map<number, number>();
-    let prefix = 0;
-    while (
-      prefix < m &&
-      prefix < n &&
-      from[prefix].rawDigest === to[prefix].rawDigest
-    ) {
-      matched.set(prefix, prefix);
-      prefix += 1;
-    }
-    let suffix = 0;
-    while (
-      suffix < m - prefix &&
-      suffix < n - prefix &&
-      from[m - 1 - suffix].rawDigest === to[n - 1 - suffix].rawDigest
-    ) {
-      matched.set(m - 1 - suffix, n - 1 - suffix);
-      suffix += 1;
-    }
-    const midM = m - prefix - suffix;
-    const midN = n - prefix - suffix;
-    if (midM <= 0 || midN <= 0) return matched;
-    if (midM * midN > MAX_CONFLICT_LCS_CELLS) {
-      // Bounded linear fallback when unit counts exceed LCS memory cap
-      let cursor = prefix;
-      for (let i = prefix; i < m - suffix; i += 1) {
-        for (let j = cursor; j < n - suffix; j += 1) {
-          if (from[i].rawDigest === to[j].rawDigest) {
-            matched.set(i, j);
-            cursor = j + 1;
-            break;
-          }
-        }
-      }
-      return matched;
-    }
-    const dp = new Int32Array((midM + 1) * (midN + 1));
-    const w = midN + 1;
-    for (let i = midM - 1; i >= 0; i -= 1) {
-      for (let j = midN - 1; j >= 0; j -= 1) {
-        if (from[prefix + i].rawDigest === to[prefix + j].rawDigest) {
-          dp[i * w + j] = dp[(i + 1) * w + (j + 1)] + 1;
-        } else {
-          dp[i * w + j] = Math.max(dp[(i + 1) * w + j], dp[i * w + (j + 1)]);
-        }
-      }
-    }
-    let i = 0;
-    let j = 0;
-    while (i < midM && j < midN) {
-      if (from[prefix + i].rawDigest === to[prefix + j].rawDigest) {
-        matched.set(prefix + i, prefix + j);
-        i += 1;
-        j += 1;
-      } else if (dp[(i + 1) * w + j] >= dp[i * w + (j + 1)]) {
-        i += 1;
-      } else {
-        j += 1;
-      }
-    }
-    return matched;
-  };
-
-  const baseToLocal = lcsMap(base.units, local.units);
-  const baseToRemote = lcsMap(base.units, remote.units);
-
+  const [base, local, remote] = [baseSource, localSource, remoteSource].map(
+    (source) => parseGitSourceDocument(source, options)
+  );
+  const { eol } = base;
+  const blankLine = eol + eol;
+  const ours = alignSide(base.units, local.units);
+  const theirs = alignSide(base.units, remote.units);
   const conflicts: GitSyncUnitConflict[] = [];
-  const mergedChunks: string[] = [];
-  if (base.leadingPrefix) {
-    mergedChunks.push(base.leadingPrefix);
-  }
+  let merged = base.leadingPrefix;
   let autoMergedUnits = 0;
-
-  let localCursor = 0;
-  let remoteCursor = 0;
-
-  const pushMergedUnit = (raw: string, sep: string) => {
-    if (mergedChunks.length > 0) {
-      const prev = mergedChunks.at(-1) ?? '';
-      if (!prev.endsWith('\n\n') && !prev.endsWith('\r\n\r\n')) {
-        if (prev.endsWith('\r\n') || prev.endsWith('\n')) {
-          mergedChunks.push(base.eol);
-        } else if (prev.length > 0) {
-          mergedChunks.push(`${base.eol}${base.eol}`);
-        }
-      }
+  const merge = (
+    unit: Pick<GitSourceUnit, 'raw' | 'separatorAfter'> | undefined
+  ) => {
+    autoMergedUnits += 1;
+    if (!unit) return;
+    const hasBlankLine = merged.endsWith('\n\n') || merged.endsWith('\n\r\n');
+    if (merged && !hasBlankLine) {
+      merged += merged.endsWith('\n') ? eol : blankLine;
     }
-    mergedChunks.push(raw + sep);
+    merged += unit.raw + unit.separatorAfter;
+  };
+  /** Merges what both sides added in one place. What both added there counts once. */
+  const mergeAdded = (
+    ourAdded: readonly GitSourceUnit[],
+    theirAdded: readonly GitSourceUnit[]
+  ) => {
+    const digests = new Set(ourAdded.map(({ rawDigest }) => rawDigest));
+    for (const unit of ourAdded) merge(unit);
+    for (const unit of theirAdded) {
+      if (!digests.has(unit.rawDigest)) merge(unit);
+    }
   };
 
-  const parseScalarTyped = (
-    f: GitFrontmatterField
-  ): boolean | number | string => {
-    if (f.quoteStyle !== 'none') return f.value;
-    const raw = f.rawValue.trim();
-    if (YAML_BOOL_RE.test(raw)) return raw.toLowerCase() === 'true';
-    if (YAML_NUMBER_RE.test(raw)) {
-      const num = Number(raw);
-      if (Number.isFinite(num)) return num;
-    }
-    return f.value;
-  };
-
-  const mergeFrontmatter3Way = (
-    bFm: GitFrontmatterBlock,
-    lFm: GitFrontmatterBlock,
-    rFm: GitFrontmatterBlock
-  ): string | null => {
-    const bFields = new Map(parseFrontmatterFields(bFm).map((f) => [f.key, f]));
-    const lFields = new Map(parseFrontmatterFields(lFm).map((f) => [f.key, f]));
-    const rFields = new Map(parseFrontmatterFields(rFm).map((f) => [f.key, f]));
-    const allKeys = new Set([
-      ...bFields.keys(),
-      ...lFields.keys(),
-      ...rFields.keys(),
-    ]);
-
-    const localSet: Record<string, boolean | number | string> = {};
-    const localRemove: string[] = [];
-    const remoteSet: Record<string, boolean | number | string> = {};
-    const remoteRemove: string[] = [];
-    const combinedSet: Record<string, boolean | number | string> = {};
-    const combinedRemove: string[] = [];
-
-    for (const key of allKeys) {
-      const bf = bFields.get(key);
-      const lf = lFields.get(key);
-      const rf = rFields.get(key);
-      const lChanged = (lf?.rawValue ?? null) !== (bf?.rawValue ?? null);
-      const rChanged = (rf?.rawValue ?? null) !== (bf?.rawValue ?? null);
-      if (
-        lChanged &&
-        rChanged &&
-        (lf?.rawValue ?? null) !== (rf?.rawValue ?? null)
-      ) {
-        return null;
-      }
-      if (lChanged) {
-        if (!lf) {
-          localRemove.push(key);
-          combinedRemove.push(key);
-        } else if (!lf.editable) return null;
-        else {
-          const val = parseScalarTyped(lf);
-          localSet[key] = val;
-          combinedSet[key] = val;
-        }
-      }
-      if (rChanged) {
-        if (!rf) {
-          remoteRemove.push(key);
-          if (!combinedRemove.includes(key)) combinedRemove.push(key);
-        } else if (!rf.editable) return null;
-        else {
-          const val = parseScalarTyped(rf);
-          remoteSet[key] = val;
-          combinedSet[key] = val;
-        }
-      }
-    }
-
-    // Verify neither side made unmodeled comment/whitespace/ordering edits that field-patching from base would discard
-    const lCheck = patchFrontmatterRaw(bFm, {
-      remove: localRemove,
-      set: localSet,
-    });
-    const rCheck = patchFrontmatterRaw(bFm, {
-      remove: remoteRemove,
-      set: remoteSet,
-    });
-    const lHasRawOnlyEdits = !lCheck.ok || lCheck.raw !== lFm.raw;
-    const rHasRawOnlyEdits = !rCheck.ok || rCheck.raw !== rFm.raw;
-    if (lHasRawOnlyEdits && rHasRawOnlyEdits) {
-      return null;
-    }
-    if (rHasRawOnlyEdits) {
-      const appliedLocalOnRemote = patchFrontmatterRaw(rFm, {
-        remove: localRemove,
-        set: localSet,
-      });
-      return appliedLocalOnRemote.ok ? appliedLocalOnRemote.raw : null;
-    }
-    if (lHasRawOnlyEdits) {
-      const appliedRemoteOnLocal = patchFrontmatterRaw(lFm, {
-        remove: remoteRemove,
-        set: remoteSet,
-      });
-      return appliedRemoteOnLocal.ok ? appliedRemoteOnLocal.raw : null;
-    }
-
-    const patched = patchFrontmatterRaw(bFm, {
-      remove: combinedRemove,
-      set: combinedSet,
-    });
-    return patched.ok ? patched.raw : null;
-  };
-
-  for (let bIdx = 0; bIdx < base.units.length; bIdx += 1) {
-    const bUnit = base.units[bIdx];
-    const lExact = baseToLocal.get(bIdx);
-    const rExact = baseToRemote.get(bIdx);
-
-    // Emit any pure insertions that occurred in THIS slot (between prior cursor and this anchor)
-    const slotLocalStart = localCursor;
-    if (lExact !== undefined) {
-      while (localCursor < lExact) {
-        const ins = local.units[localCursor];
-        pushMergedUnit(ins.raw, ins.separatorAfter);
-        autoMergedUnits += 1;
-        localCursor += 1;
-      }
-    }
-    if (rExact !== undefined) {
-      while (remoteCursor < rExact) {
-        const ins = remote.units[remoteCursor];
-        // Dedupe only against insertions in THIS slot (slotLocalStart..lExact), never earlier doc occurrences
-        const already =
-          lExact !== undefined &&
-          local.units
-            .slice(slotLocalStart, lExact)
-            .some((u) => u.rawDigest === ins.rawDigest);
-        if (!already) {
-          pushMergedUnit(ins.raw, ins.separatorAfter);
-          autoMergedUnits += 1;
-        }
-        remoteCursor += 1;
-      }
-    }
-
-    if (lExact !== undefined && rExact !== undefined) {
-      const lSep = local.units[lExact]?.separatorAfter ?? bUnit.separatorAfter;
-      const rSep = remote.units[rExact]?.separatorAfter ?? bUnit.separatorAfter;
-      const mergedSep =
-        lSep !== bUnit.separatorAfter && rSep === bUnit.separatorAfter
-          ? lSep
-          : rSep !== bUnit.separatorAfter && lSep === bUnit.separatorAfter
-            ? rSep
-            : bUnit.separatorAfter;
-      pushMergedUnit(bUnit.raw, mergedSep);
-      autoMergedUnits += 1;
-      localCursor = lExact + 1;
-      remoteCursor = rExact + 1;
-      continue;
-    }
-
-    // Check next matched anchor to find modified span on local/remote
-    const nextLocalAnchor = (() => {
-      for (let k = bIdx + 1; k < base.units.length; k += 1) {
-        const mapped = baseToLocal.get(k);
-        if (mapped !== undefined) return mapped;
-      }
-      return local.units.length;
-    })();
-    const nextRemoteAnchor = (() => {
-      for (let k = bIdx + 1; k < base.units.length; k += 1) {
-        const mapped = baseToRemote.get(k);
-        if (mapped !== undefined) return mapped;
-      }
-      return remote.units.length;
-    })();
-
-    const lCand =
-      lExact === undefined && localCursor < nextLocalAnchor
-        ? local.units[localCursor]
-        : undefined;
-    const rCand =
-      rExact === undefined && remoteCursor < nextRemoteAnchor
-        ? remote.units[remoteCursor]
-        : undefined;
-
-    if (lExact !== undefined && rExact === undefined) {
-      // Only remote modified or deleted
-      if (rCand) {
-        pushMergedUnit(rCand.raw, rCand.separatorAfter);
-        remoteCursor += 1;
-      }
-      localCursor = lExact + 1;
-      autoMergedUnits += 1;
-      continue;
-    }
-
-    if (rExact !== undefined && lExact === undefined) {
-      // Only local modified or deleted
-      if (lCand) {
-        pushMergedUnit(lCand.raw, lCand.separatorAfter);
-        localCursor += 1;
-      }
-      remoteCursor = rExact + 1;
-      autoMergedUnits += 1;
-      continue;
-    }
-
-    // Both sides deleted this unit identically -> clean auto-merge (no conflict)
-    if (!lCand && !rCand) {
-      autoMergedUnits += 1;
-      continue;
-    }
-
-    // Both sides changed this unit identically
-    if (lCand && rCand && lCand.raw === rCand.raw) {
-      pushMergedUnit(lCand.raw, lCand.separatorAfter);
-      localCursor += 1;
-      remoteCursor += 1;
-      autoMergedUnits += 1;
-      continue;
-    }
-
-    if (
-      bUnit.kind === 'frontmatter' &&
-      base.frontmatter &&
-      local.frontmatter &&
-      remote.frontmatter
-    ) {
-      const mergedFm = mergeFrontmatter3Way(
-        base.frontmatter,
-        local.frontmatter,
-        remote.frontmatter
+  for (const [index, unit] of base.units.entries()) {
+    const isOurs = ours.places.has(index);
+    const isTheirs = theirs.places.has(index);
+    mergeAdded(
+      takeAdded(ours, ours.places.get(index)),
+      takeAdded(theirs, theirs.places.get(index))
+    );
+    const ourUnit = takeVersion(ours, index);
+    const theirUnit = takeVersion(theirs, index);
+    if (isOurs && isTheirs) {
+      const { raw, separatorAfter } = unit;
+      const [ourEnd = separatorAfter, theirEnd = separatorAfter] = [
+        ourUnit?.separatorAfter,
+        theirUnit?.separatorAfter,
+      ];
+      const changed = ourEnd === separatorAfter ? theirEnd : ourEnd;
+      const isClash = ourEnd !== separatorAfter && theirEnd !== separatorAfter;
+      merge({ raw, separatorAfter: isClash ? separatorAfter : changed });
+    } else if (isOurs) merge(theirUnit);
+    else if (isTheirs || ourUnit?.raw === theirUnit?.raw) merge(ourUnit);
+    else {
+      const headers = [base, local, remote].flatMap(
+        ({ frontmatter }) => frontmatter ?? []
       );
-      if (mergedFm !== null) {
-        pushMergedUnit(mergedFm, bUnit.separatorAfter);
-        localCursor += 1;
-        remoteCursor += 1;
-        autoMergedUnits += 1;
+      const isHeader = unit.kind === 'frontmatter' && headers.length === 3;
+      const raw = isHeader
+        ? mergeFrontmatter(headers[0], headers[1], headers[2])
+        : null;
+      if (raw !== null) {
+        merge({ raw, separatorAfter: unit.separatorAfter });
         continue;
       }
+      const reason = ourUnit && theirUnit ? 'both-modified' : 'modify-delete';
       conflicts.push({
-        baseRaw: bUnit.raw,
-        kind: 'frontmatter',
-        localRaw: lCand?.raw ?? null,
-        reason: 'frontmatter-key-conflict',
-        remoteRaw: rCand?.raw ?? null,
-        sectionPath: bUnit.sectionPath,
-        unitId: bUnit.id,
+        baseRaw: unit.raw,
+        kind: unit.kind,
+        localRaw: ourUnit?.raw ?? null,
+        reason: isHeader ? 'frontmatter-key-conflict' : reason,
+        remoteRaw: theirUnit?.raw ?? null,
+        sectionPath: unit.sectionPath,
+        unitId: unit.id,
       });
-      if (lCand) localCursor += 1;
-      if (rCand) remoteCursor += 1;
-      continue;
-    }
-
-    conflicts.push({
-      baseRaw: bUnit.raw,
-      kind: bUnit.kind,
-      localRaw: lCand?.raw ?? null,
-      reason: lCand && rCand ? 'both-modified' : 'modify-delete',
-      remoteRaw: rCand?.raw ?? null,
-      sectionPath: bUnit.sectionPath,
-      unitId: bUnit.id,
-    });
-    if (lCand) localCursor += 1;
-    if (rCand) remoteCursor += 1;
-  }
-
-  // Trailing insertions (deduplicating identical trailing insertions across both sides)
-  const trailingLocalStart = localCursor;
-  while (localCursor < local.units.length) {
-    const ins = local.units[localCursor];
-    pushMergedUnit(ins.raw, ins.separatorAfter);
-    autoMergedUnits += 1;
-    localCursor += 1;
-  }
-  while (remoteCursor < remote.units.length) {
-    const ins = remote.units[remoteCursor];
-    const already = local.units
-      .slice(trailingLocalStart)
-      .some((u) => u.rawDigest === ins.rawDigest);
-    if (!already) {
-      pushMergedUnit(ins.raw, ins.separatorAfter);
-      autoMergedUnits += 1;
-    }
-    remoteCursor += 1;
-  }
-
-  // Trim orphaned trailing blank-line separator when tail units were deleted cleanly
-  if (conflicts.length === 0 && mergedChunks.length >= 1) {
-    const lastIdx = mergedChunks.length - 1;
-    const lastChunk = mergedChunks[lastIdx] ?? '';
-    const doubleEol = `${base.eol}${base.eol}`;
-    if (lastChunk.endsWith(doubleEol)) {
-      let trimmed = lastChunk;
-      while (trimmed.endsWith(base.eol)) {
-        trimmed = trimmed.slice(0, -base.eol.length);
-      }
-      mergedChunks[lastIdx] = base.trailingNewline
-        ? `${trimmed}${base.eol}`
-        : trimmed;
     }
   }
+  mergeAdded(
+    takeAdded(ours, ours.units.length),
+    takeAdded(theirs, theirs.units.length)
+  );
 
-  const autoMergedContent =
-    conflicts.length === 0
-      ? (base.bom ? '\uFEFF' : '') + mergedChunks.join('')
-      : null;
-
+  // A deleted end leaves the blank line in front of it.
+  if (merged.endsWith(blankLine)) {
+    while (merged.endsWith(eol)) merged = merged.slice(0, -eol.length);
+    if (base.trailingNewline) merged += eol;
+  }
+  const hasConflicts = conflicts.length > 0;
   return {
-    autoMergedContent,
+    autoMergedContent: hasConflicts
+      ? null
+      : (base.bom ? '\uFEFF' : '') + merged,
     autoMergedUnits,
     conflicts,
-    hasConflicts: conflicts.length > 0,
+    hasConflicts,
   };
 }

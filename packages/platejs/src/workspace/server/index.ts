@@ -4,6 +4,7 @@ import {
   type WorkspaceSocketCodec,
   type WorkspaceSocketCodecOptions,
   createWorkspaceSocketCodec,
+  readPositive,
 } from './codec';
 import { createServerMutations } from './mutations';
 import { createConnectedPeerHandle } from './peer';
@@ -12,7 +13,6 @@ import {
   applyPeerGrantUpdate,
   closePeerState,
 } from './peer-grant';
-import { authorizeAndRedactForGrant } from './projection';
 import { createShapeSyncRuntime } from './shape-sync';
 import {
   type WorkspaceServerStorage,
@@ -56,21 +56,6 @@ export { createWorkspaceSocketCodec, memoryWorkspaceStorage };
 
 let nextServerEpochSeq = 1;
 
-const DEFAULT_MAX_PEER_SUBS = 64;
-
-function parsePositiveOption(
-  raw: number | undefined,
-  fallback: number,
-  name: string
-): number {
-  if (raw !== undefined && (!Number.isFinite(raw) || raw <= 0)) {
-    throw new RangeError(
-      `Invalid ${name} "${String(raw)}": expected positive finite number`
-    );
-  }
-  return Math.max(1, Math.floor(raw ?? fallback));
-}
-
 /**
  * Creates a multi-document Shape sync server enforcing fail-closed project-before-filter
  * ACLs, monotonic epoch-bound resumable cursors, strict multi-tenant write checks, and live grant updates.
@@ -78,53 +63,49 @@ function parsePositiveOption(
 export function createWorkspaceSyncServer<TEditor = unknown>(
   options: CreateWorkspaceSyncServerOptions<TEditor> = {}
 ): WorkspaceSyncServer<TEditor> {
-  const maxLogEntries = parsePositiveOption(
+  const { authorize, onAdmit, projection } = options;
+  const maxLogEntries = readPositive(
     options.maxLogEntries,
     10_000,
     'maxLogEntries'
   );
-  const maxPeerSubs = parsePositiveOption(
+  const maxPeerSubs = readPositive(
     options.maxPeerSubscriptions,
-    DEFAULT_MAX_PEER_SUBS,
+    64,
     'maxPeerSubscriptions'
   );
   const storage = options.storage ?? memoryWorkspaceStorage();
-  const epochSeq = nextServerEpochSeq;
+  const serverEpoch = `ep_${nextServerEpochSeq}_${Date.now().toString(36)}`;
   nextServerEpochSeq += 1;
-  const serverEpoch = `ep_${epochSeq}_${Date.now().toString(36)}`;
 
   let nextPeerId = 1;
-  let destroyed = false;
+  let isDestroyed = false;
   const peers = new Map<string, ConnectedPeer>();
-
   const assertNotDestroyed = (): void => {
-    if (destroyed) throw new Error('WorkspaceSyncServer is destroyed');
+    if (isDestroyed) throw new Error('WorkspaceSyncServer is destroyed');
   };
 
   const runtime = createShapeSyncRuntime({
     assertNotDestroyed,
     maxLogEntries,
     peers,
-    projection: options.projection,
+    projection,
     serverEpoch,
     storage,
   });
-
   const mutations = createServerMutations({
     assertNotDestroyed,
-    onAdmit: options.onAdmit,
-    projection: options.projection,
+    onAdmit,
+    projection,
     runtime,
     storage,
   });
 
   const destroy = (): void => {
-    if (destroyed) return;
-    destroyed = true;
+    isDestroyed = true;
     for (const peer of [...peers.values()]) {
       closePeerState(peer, peers, 'server-disposed');
     }
-    peers.clear();
   };
 
   return {
@@ -133,40 +114,27 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
       const peerId = `peer_${nextPeerId}`;
       nextPeerId += 1;
       return createConnectedPeerHandle({
-        authorize: options.authorize,
-        deleteDocument: mutations.deleteDocument,
+        authorize,
         handlers,
-        listVisibleDocIds: runtime.listVisibleDocIds,
         maxPeerSubs,
-        openDocument: (docId, grant) => mutations.openDocument(docId, grant),
+        mutations,
         peerId,
         peers,
-        putDocument: mutations.putDocument,
         req,
-        syncShape: runtime.syncShape,
-        syncShapeSync: runtime.syncShapeSync,
+        runtime,
       });
     },
-
     createDoc: mutations.createDoc,
-    deleteDocument: mutations.deleteDocument,
+    deleteDocument: (docId, grant) =>
+      mutations.deleteDocument(docId, () => grant),
     destroy,
     dispose: destroy,
     getDocument: mutations.getDocument,
-    putDocument: mutations.putDocument,
-    syncShape: runtime.syncShape,
-
-    updateGrant: (peerId, nextGrant) => {
-      if (destroyed) return;
-      applyPeerGrantUpdate(peers, peerId, nextGrant, (openId, grant, record) =>
-        authorizeAndRedactForGrant(
-          openId,
-          record.rawSummary,
-          record.rawDoc,
-          grant,
-          options.projection
-        )
-      );
+    putDocument: (input, grant) => mutations.putDocument(input, () => grant),
+    syncShape: async (request) =>
+      runtime.openShape(request, (answer) => answer),
+    updateGrant: (peerId, grant) => {
+      applyPeerGrantUpdate(peers, peerId, grant, projection);
     },
   };
 }

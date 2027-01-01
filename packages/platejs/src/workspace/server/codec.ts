@@ -1,3 +1,4 @@
+import { isRecord, utf8ByteLength } from '../../internal/engine-kit';
 import type {
   WorkspaceWireClientMessage,
   WorkspaceWireServerMessage,
@@ -62,72 +63,76 @@ const VALID_WIRE_TYPES = new Set([
   'workspace-submit',
 ]);
 
-const NON_NEG_INT_RE = /^(?:0|[1-9]\d*)$/;
 const MAX_CHUNK_PARTS = 4096;
+const MAX_TRANSFERS = 64;
+const TRANSFER_TTL_MS = 30_000;
 const CHUNK_PART_OVERHEAD_BYTES = 64;
-const DEFAULT_CHUNK_BYTES = 256 * 1024;
-const DEFAULT_MAX_MESSAGE_BYTES = 16 * 1024 * 1024;
-const DEFAULT_MAX_SINGLE_FRAME_BYTES = 4 * 1024 * 1024;
+const KIB = 1024;
+const MIB = 1024 * KIB;
+/** `c:<transfer id>:<index>:<total>:` in front of every part of a message that is too big for one frame. */
+const CHUNK_HEADER_RE = /^c:([^:]{1,64}):(0|[1-9]\d*):(0|[1-9]\d*):/;
 
 const textEncoder = new TextEncoder();
-const textDecoder = new TextDecoder();
+// A part can start with U+FEFF, which the decoder drops by default.
+const partDecoder = new TextDecoder('utf-8', { ignoreBOM: true });
 
-function assertPositiveByteLimit(
+export function readPositive(
   raw: number | undefined,
   fallback: number,
   name: string
 ): number {
-  if (raw === undefined) return fallback;
-  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) {
+  if (raw !== undefined && (!Number.isFinite(raw) || raw <= 0)) {
     throw new RangeError(
       `Invalid ${name} "${String(raw)}": expected positive finite number`
     );
   }
-  return Math.floor(raw);
+  return Math.max(1, Math.floor(raw ?? fallback));
 }
 
-function utf8ByteLength(text: string): number {
-  return textEncoder.encode(text).byteLength;
-}
-
-function decodeUtf8(bytes: Uint8Array): string {
-  return textDecoder.decode(bytes);
-}
-
+/** Cuts text into parts of at most `maxBytes` UTF-8 bytes without cutting a character. */
 function sliceByUtf8Bytes(text: string, maxBytes: number): string[] {
-  const limit = Math.max(4, maxBytes);
-  const slices: string[] = [];
+  const bytes = textEncoder.encode(text);
+  const parts: string[] = [];
   let start = 0;
-  while (start < text.length) {
-    let bytes = 0;
-    let end = start;
-    while (end < text.length) {
-      const code = text.charCodeAt(end);
-      let charLen = 1;
-      let charBytes = 1;
-      if (code < 0x80) {
-        charBytes = 1;
-      } else if (code < 0x8_00) {
-        charBytes = 2;
-      } else if (code >= 0xd8_00 && code <= 0xdb_ff) {
-        const next = end + 1 < text.length ? text.charCodeAt(end + 1) : 0;
-        if (next >= 0xdc_00 && next <= 0xdf_ff) {
-          charLen = 2;
-          charBytes = 4;
-        } else {
-          charBytes = 3;
-        }
-      } else {
-        charBytes = 3;
-      }
-      if (bytes + charBytes > limit && end > start) break;
-      bytes += charBytes;
-      end += charLen;
-    }
-    slices.push(text.slice(start, end));
+  while (start < bytes.length) {
+    let end = Math.min(bytes.length, start + maxBytes);
+    // Every byte of a character but its first one is 0b10xxxxxx.
+    while (end < bytes.length && (bytes[end] & 0xc0) === 0x80) end -= 1;
+    parts.push(partDecoder.decode(bytes.subarray(start, end)));
     start = end;
   }
-  return slices;
+  return parts;
+}
+
+const isWireType = (type: unknown): boolean =>
+  typeof type === 'string' && VALID_WIRE_TYPES.has(type);
+
+function parseWireMessage(
+  text: string
+): WorkspaceWireClientMessage | WorkspaceWireServerMessage {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new SyntaxError('Invalid workspace wire JSON frame');
+  }
+  if (!isRecord(parsed)) {
+    throw new TypeError('Workspace wire frame must be a JSON object');
+  }
+  assertSafeValueGraph(parsed, 32, 'workspace wire frame');
+  if (!isWireType(parsed.type)) {
+    throw new TypeError(
+      `Unknown workspace wire message type "${String(parsed.type)}"`
+    );
+  }
+  return parsed as unknown as WorkspaceWireServerMessage;
+}
+
+interface Transfer {
+  bytes: number;
+  readonly parts: Map<number, string>;
+  readonly total: number;
+  updatedAt: number;
 }
 
 /**
@@ -138,288 +143,174 @@ function sliceByUtf8Bytes(text: string, maxBytes: number): string[] {
 export function createWorkspaceSocketCodec(
   options: WorkspaceSocketCodecOptions = {}
 ): WorkspaceSocketCodec {
-  const maxDirectBytes = assertPositiveByteLimit(
+  const { budget, idPrefix = 'ws', now = () => Date.now() } = options;
+  const maxDirectBytes = readPositive(
     options.maxBytes ?? options.maxSingleFrameBytes,
-    256 * 1024,
+    256 * KIB,
     'maxBytes'
   );
-  const maxSingleFrameBytes = assertPositiveByteLimit(
+  const maxFrameBytes = readPositive(
     options.maxSingleFrameBytes ?? options.maxBytes,
-    DEFAULT_MAX_SINGLE_FRAME_BYTES,
+    4 * MIB,
     'maxSingleFrameBytes'
   );
   const maxMessageBytes = Math.min(
-    64 * 1024 * 1024,
-    assertPositiveByteLimit(
-      options.maxMessageBytes,
-      DEFAULT_MAX_MESSAGE_BYTES,
-      'maxMessageBytes'
-    )
+    64 * MIB,
+    readPositive(options.maxMessageBytes, 16 * MIB, 'maxMessageBytes')
   );
-  const chunkBytes = Math.max(
-    64,
-    Math.min(
-      maxSingleFrameBytes,
-      assertPositiveByteLimit(
-        options.chunkBytes,
-        DEFAULT_CHUNK_BYTES,
-        'chunkBytes'
-      )
-    )
+  const chunkBytes = Math.min(
+    maxFrameBytes,
+    Math.max(64, readPositive(options.chunkBytes, 256 * KIB, 'chunkBytes'))
   );
-  const idPrefix = options.idPrefix ?? 'ws';
-  const nowFn = options.now ?? (() => Date.now());
+  const inbound = new Map<string, Transfer>();
   let transferSeq = 0;
-  let closed = false;
-
-  interface ActiveTransfer {
-    bytes: number;
-    readonly parts: Map<number, string>;
-    readonly total: number;
-    updatedAt: number;
-  }
-  const inbound = new Map<string, ActiveTransfer>();
+  let isClosed = false;
 
   const releaseTransfer = (id: string): void => {
-    const entry = inbound.get(id);
-    if (!entry) return;
-    inbound.delete(id);
-    options.budget?.release(entry.bytes);
+    const transfer = inbound.get(id);
+    if (transfer && inbound.delete(id)) budget?.release(transfer.bytes);
   };
-
   const sweepExpired = (nowMs: number): void => {
-    for (const [id, entry] of [...inbound.entries()]) {
-      if (nowMs - entry.updatedAt > 30_000) {
-        releaseTransfer(id);
-      }
+    for (const [id, { updatedAt }] of [...inbound]) {
+      if (nowMs - updatedAt > TRANSFER_TTL_MS) releaseTransfer(id);
     }
   };
-
-  const evictAll = (): void => {
-    for (const id of [...inbound.keys()]) {
-      releaseTransfer(id);
-    }
-  };
-
-  const unregisterEvictor = options.budget?.registerEvictor?.((nowMs) => {
-    sweepExpired(nowMs);
-  });
-
-  const parseSafeWireObject = (text: string): Record<string, unknown> => {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      throw new SyntaxError('Invalid workspace wire JSON frame');
-    }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw new TypeError('Workspace wire frame must be a JSON object');
-    }
-    assertSafeValueGraph(parsed, 32, 'workspace wire frame');
-    const rec = parsed as Record<string, unknown>;
-    const msgType = rec.type;
-    if (typeof msgType !== 'string' || !VALID_WIRE_TYPES.has(msgType)) {
-      throw new TypeError(
-        `Unknown workspace wire message type "${String(msgType)}"`
-      );
-    }
-    return rec;
-  };
+  const unregisterEvictor = budget?.registerEvictor?.(sweepExpired);
 
   const reportError = (reason: string): void => {
-    if (options.onProtocolError) {
-      options.onProtocolError(reason);
-    } else {
+    if (!options.onProtocolError) {
       throw new Error(`Workspace socket protocol error: ${reason}`);
+    }
+    options.onProtocolError(reason);
+  };
+
+  const assertDirectSize = (bytes: number): void => {
+    if (bytes > maxDirectBytes) {
+      throw new RangeError(
+        `Workspace wire frame exceeds maxBytes (${maxDirectBytes})`
+      );
     }
   };
 
-  const deliverWireText = (text: string): void => {
-    let parsed: Record<string, unknown>;
+  const deliver = (text: string): void => {
+    let message: ReturnType<typeof parseWireMessage>;
     try {
-      parsed = parseSafeWireObject(text);
+      message = parseWireMessage(text);
     } catch {
       reportError('invalid-json');
       return;
     }
-    options.onMessage?.(parsed);
+    options.onMessage?.(message);
+  };
+
+  const receiveChunk = (frame: string): void => {
+    const header = CHUNK_HEADER_RE.exec(frame);
+    const index = Number(header?.[2]);
+    const total = Number(header?.[3]);
+    if (!header || index >= total || total > MAX_CHUNK_PARTS) {
+      reportError('invalid-chunk');
+      return;
+    }
+    const id = header[1];
+    const part = frame.slice(header[0].length);
+    const bytes = utf8ByteLength(part) + CHUNK_PART_OVERHEAD_BYTES;
+    const nowMs = now();
+    if (!inbound.has(id) && inbound.size >= MAX_TRANSFERS) {
+      sweepExpired(nowMs);
+      if (inbound.size >= MAX_TRANSFERS) {
+        reportError('memory');
+        return;
+      }
+    }
+    const transfer: Transfer = inbound.get(id) ?? {
+      bytes: 0,
+      parts: new Map(),
+      total,
+      updatedAt: nowMs,
+    };
+    inbound.set(id, transfer);
+    const refuse = (reason: string): void => {
+      releaseTransfer(id);
+      reportError(reason);
+    };
+    if (transfer.total !== total || transfer.parts.has(index)) {
+      refuse('invalid-chunk');
+      return;
+    }
+    if (transfer.bytes + bytes > maxMessageBytes) {
+      refuse('size');
+      return;
+    }
+    if (budget && !budget.reserve(bytes, nowMs)) {
+      refuse('memory');
+      return;
+    }
+    // To find room, the budget can evict this very transfer.
+    if (isClosed || inbound.get(id) !== transfer) {
+      budget?.release(bytes);
+      reportError('memory');
+      return;
+    }
+    transfer.parts.set(index, part);
+    transfer.bytes += bytes;
+    transfer.updatedAt = nowMs;
+    if (transfer.parts.size < total) return;
+    releaseTransfer(id);
+    const parts = [...transfer.parts].sort(([a], [b]) => a - b);
+    deliver(parts.map(([, text]) => text).join(''));
   };
 
   return {
     close: () => {
-      if (closed) return;
-      closed = true;
-      evictAll();
+      if (isClosed) return;
+      isClosed = true;
+      for (const id of [...inbound.keys()]) releaseTransfer(id);
       unregisterEvictor?.();
     },
 
     decode: (raw) => {
-      if (typeof raw !== 'string' && raw.byteLength > maxDirectBytes) {
-        throw new RangeError(
-          `Workspace wire frame exceeds maxBytes (${maxDirectBytes})`
-        );
-      }
-      const text = typeof raw === 'string' ? raw : decodeUtf8(raw);
-      if (utf8ByteLength(text) > maxDirectBytes) {
-        throw new RangeError(
-          `Workspace wire frame exceeds maxBytes (${maxDirectBytes})`
-        );
-      }
-      const parsed = parseSafeWireObject(text);
-      return parsed as unknown as
-        | WorkspaceWireClientMessage
-        | WorkspaceWireServerMessage;
+      const isText = typeof raw === 'string';
+      assertDirectSize(isText ? utf8ByteLength(raw) : raw.byteLength);
+      return parseWireMessage(isText ? raw : new TextDecoder().decode(raw));
     },
 
     encode: (message) => {
-      if (
-        !message ||
-        typeof message !== 'object' ||
-        !VALID_WIRE_TYPES.has(message.type)
-      ) {
+      if (!isWireType(message?.type)) {
         throw new TypeError('Invalid workspace wire message');
       }
       const encoded = JSON.stringify(message);
-      if (utf8ByteLength(encoded) > maxDirectBytes) {
-        throw new RangeError(
-          `Workspace wire frame exceeds maxBytes (${maxDirectBytes})`
-        );
-      }
+      assertDirectSize(utf8ByteLength(encoded));
       return encoded;
     },
 
     receiveFrame: (frame) => {
-      if (closed) return;
+      if (isClosed) return;
       if (typeof frame !== 'string') {
         reportError('invalid-json');
         return;
       }
-      const frameBytes = utf8ByteLength(frame);
-      if (frameBytes > maxSingleFrameBytes || frameBytes > maxMessageBytes) {
+      if (utf8ByteLength(frame) > Math.min(maxFrameBytes, maxMessageBytes)) {
         reportError('size');
         return;
       }
-
-      if (frame.startsWith('c:')) {
-        const first = frame.indexOf(':', 2);
-        const second = first !== -1 ? frame.indexOf(':', first + 1) : -1;
-        const third = second !== -1 ? frame.indexOf(':', second + 1) : -1;
-        if (first === -1 || second === -1 || third === -1) {
-          reportError('invalid-chunk');
-          return;
-        }
-        const id = frame.slice(2, first);
-        const idxStr = frame.slice(first + 1, second);
-        const totalStr = frame.slice(second + 1, third);
-        const payload = frame.slice(third + 1);
-        if (
-          id.length === 0 ||
-          id.length > 64 ||
-          !NON_NEG_INT_RE.test(idxStr) ||
-          !NON_NEG_INT_RE.test(totalStr)
-        ) {
-          reportError('invalid-chunk');
-          return;
-        }
-        const idx = Number(idxStr);
-        const total = Number(totalStr);
-        if (
-          !Number.isSafeInteger(idx) ||
-          !Number.isSafeInteger(total) ||
-          total <= 0 ||
-          total > MAX_CHUNK_PARTS ||
-          idx < 0 ||
-          idx >= total
-        ) {
-          reportError('invalid-chunk');
-          return;
-        }
-        const nowMs = nowFn();
-        const payloadBytes = utf8ByteLength(payload);
-        const chargeBytes = payloadBytes + CHUNK_PART_OVERHEAD_BYTES;
-        let transfer = inbound.get(id);
-        if (!transfer) {
-          if (inbound.size >= 64) {
-            sweepExpired(nowMs);
-            if (inbound.size >= 64) {
-              reportError('memory');
-              return;
-            }
-          }
-          transfer = {
-            bytes: 0,
-            parts: new Map(),
-            total,
-            updatedAt: nowMs,
-          };
-          inbound.set(id, transfer);
-        } else if (transfer.total !== total || transfer.parts.has(idx)) {
-          releaseTransfer(id);
-          reportError('invalid-chunk');
-          return;
-        }
-
-        if (transfer.bytes + chargeBytes > maxMessageBytes) {
-          releaseTransfer(id);
-          reportError('size');
-          return;
-        }
-        if (options.budget) {
-          const reserved = options.budget.reserve(chargeBytes, nowMs);
-          if (!reserved) {
-            releaseTransfer(id);
-            reportError('memory');
-            return;
-          }
-          // Guard against reentrant budget eviction having dropped this transfer during reserve().
-          if (closed || inbound.get(id) !== transfer) {
-            options.budget.release(chargeBytes);
-            reportError('memory');
-            return;
-          }
-        }
-
-        transfer.parts.set(idx, payload);
-        transfer.bytes += chargeBytes;
-        transfer.updatedAt = nowMs;
-
-        if (transfer.parts.size === transfer.total) {
-          const ordered: string[] = [];
-          for (let k = 0; k < transfer.total; k += 1) {
-            ordered.push(transfer.parts.get(k) ?? '');
-          }
-          const fullText = ordered.join('');
-          releaseTransfer(id);
-          if (utf8ByteLength(fullText) > maxMessageBytes) {
-            reportError('size');
-            return;
-          }
-          deliverWireText(fullText);
-        }
-        return;
-      }
-
-      deliverWireText(frame);
+      if (frame.startsWith('c:')) receiveChunk(frame);
+      else deliver(frame);
     },
 
     sendMessage: (message) => {
-      if (closed || !options.sendFrame) return;
-      const serialized = JSON.stringify(message);
-      const totalBytes = utf8ByteLength(serialized);
-      if (totalBytes <= chunkBytes && totalBytes <= maxSingleFrameBytes) {
-        options.sendFrame(serialized);
+      if (isClosed || !options.sendFrame) return;
+      const text = JSON.stringify(message);
+      if (utf8ByteLength(text) <= chunkBytes) {
+        options.sendFrame(text);
         return;
       }
       transferSeq += 1;
-      const transferId = `${idPrefix}_${transferSeq}`;
-      const frameCap = Math.min(chunkBytes, maxSingleFrameBytes);
-      const headerReserve = utf8ByteLength(
-        `c:${transferId}:${MAX_CHUNK_PARTS}:${MAX_CHUNK_PARTS}:`
-      );
-      const payloadCap = Math.max(4, frameCap - headerReserve);
-      const slices = sliceByUtf8Bytes(serialized, payloadCap);
-      for (let i = 0; i < slices.length; i += 1) {
-        options.sendFrame(`c:${transferId}:${i}:${slices.length}:${slices[i]}`);
+      const id = `${idPrefix}_${transferSeq}`;
+      const longest = `c:${id}:${MAX_CHUNK_PARTS}:${MAX_CHUNK_PARTS}:`;
+      const partBytes = Math.max(4, chunkBytes - utf8ByteLength(longest));
+      const parts = sliceByUtf8Bytes(text, partBytes);
+      for (const [index, part] of parts.entries()) {
+        options.sendFrame(`c:${id}:${index}:${parts.length}:${part}`);
       }
     },
   };

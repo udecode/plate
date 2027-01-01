@@ -6,382 +6,252 @@ import {
   SNIPPET_END,
   SNIPPET_START,
   compileFts5Query,
-  parseSnippetSegments,
-  rescoreClearedHitsLocally,
-  resolveSnippetColumnIndex,
-  sanitizeWeight,
-  sortClearedHits,
+  parseSnippet,
+  resolveWeights,
+  scoreHits,
+  snippetColumn,
+  sortHits,
 } from './full-text';
-import type { CompiledColInfo } from './sql-schema';
-import {
-  isRowCleared,
-  resolveEffectiveSecurity,
-  rowToDocSummary,
-} from './sql-security';
-import { buildOrderBySql, compileWhereFilter } from './sql-where';
+import type { StoreTables } from './sql-schema';
+import { readVisibleSummary, resolveClearance } from './sql-security';
+import { type SqlScope, compileOrderBy, compileWhere } from './sql-where';
 import type {
+  BodyTextExtractor,
   DocQueryPage,
   DocQuerySpec,
   DocSearchHit,
   DocSearchPage,
   DocSearchSpec,
-  FtsTokenizerSpec,
+  RecordQueryPage,
   SqliteQueryDriver,
   SqliteRow,
   SqliteValue,
 } from './types';
 
-const NON_NEG_INT_STR_RE = /^(?:0|[1-9]\d*)$/;
-const DOCS_SELECT_COLS =
+const DOC_COLUMNS =
   'd.doc_id, d.title, d.body_text, d.tags_json, d.aliases_json, d.properties_json, d.sensitivity_json, d.updated_at, d.version';
 
-export interface QueryStoreReadContext {
-  readonly docsTable: string;
+/** What every operation of one store shares. */
+export interface QueryStore {
+  readonly clearance: SensitivityLabel | undefined;
+  readonly docs: SqlScope;
   readonly driver: SqliteQueryDriver;
+  readonly extractBody: BodyTextExtractor;
   readonly ftsEnabled: boolean;
-  readonly ftsTable: string;
-  readonly genColByPath: ReadonlyMap<string, CompiledColInfo>;
-  readonly getIndexGeneration: () => number;
+  readonly labelProperty: string;
   readonly lattice: SensitivityLattice;
-  readonly recordGenColByPath: ReadonlyMap<string, CompiledColInfo>;
-  readonly recordsTable: string;
-  readonly storeClearance: SensitivityLabel | undefined;
-  readonly tokenizer: FtsTokenizerSpec;
+  readonly records: SqlScope;
+  readonly tables: StoreTables;
 }
 
-interface PagedItems<T> {
+interface Page<T> extends Omit<RecordQueryPage, 'items'> {
   readonly items: readonly T[];
-  readonly nextCursor: string | null;
-  readonly totalCount?: number;
 }
 
-export function parseOffsetCursor(cursor: string | undefined): number {
+export function parseCursor(cursor: string | undefined): number {
   if (cursor === undefined) return 0;
-  if (typeof cursor !== 'string' || !NON_NEG_INT_STR_RE.test(cursor)) {
+  const offset = Number(cursor);
+  const isCanonical = String(offset) === cursor && offset >= 0;
+  if (!isCanonical || !Number.isSafeInteger(offset)) {
     throw new TypeError(
       `Invalid pagination cursor "${String(cursor)}": expected non-negative integer string`
     );
   }
-  const n = Number(cursor);
-  if (!Number.isSafeInteger(n) || n < 0) {
-    throw new TypeError(`Invalid pagination cursor "${cursor}"`);
-  }
-  return n;
+  return offset;
 }
 
-function parseOptionalNonNegInt(
-  raw: number | undefined,
-  name: 'limit' | 'offset'
-): number | undefined {
-  if (raw === undefined) return undefined;
-  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) {
+/** Rounds a number down, because SQLite wants an integer. A count can't be negative either. */
+export function readInteger(raw: number, name: string, isCount = false) {
+  if (!Number.isFinite(raw) || (isCount && raw < 0)) {
+    const expected = isCount ? 'non-negative finite number' : 'finite number';
     throw new TypeError(
-      `Invalid ${name} "${String(raw)}": expected non-negative finite number`
+      `Invalid ${name} "${String(raw)}": expected ${expected}`
     );
   }
   return Math.floor(raw);
 }
 
-export const parseOptionalLimit = (limit: number | undefined) =>
-  parseOptionalNonNegInt(limit, 'limit');
+export const parseCount = (
+  raw: number | undefined,
+  name: 'limit' | 'offset'
+) => (raw === undefined ? undefined : readInteger(raw, name, true));
 
-export function paginateItems<T>(
-  allItems: readonly T[],
+function paginate<T>(
+  all: readonly T[],
   offset: number,
   limit: number | undefined,
   includeTotal?: boolean
-): PagedItems<T> {
-  const items = allItems.slice(offset, offset + (limit ?? allItems.length));
-  const nextOffset = offset + items.length;
+): Page<T> {
+  const items = all.slice(offset, offset + (limit ?? all.length));
+  const end = offset + items.length;
   return {
     items,
-    nextCursor: nextOffset < allItems.length ? String(nextOffset) : null,
-    ...(includeTotal ? { totalCount: allItems.length } : {}),
+    nextCursor: limit !== 0 && end < all.length ? String(end) : null,
+    ...(includeTotal ? { totalCount: all.length } : {}),
   };
 }
 
-export async function resolveTotalCount(
+export async function countRows(
   driver: SqliteQueryDriver,
-  sql: string,
+  from: string,
   params?: readonly SqliteValue[]
 ): Promise<number> {
-  const rows = await driver.query<{ readonly cnt: SqliteValue }>(sql, params);
-  return typeof rows[0]?.cnt === 'number' ? rows[0].cnt : 0;
-}
-
-async function runPagedSqlQuery<T>(opts: {
-  readonly allowSqlPage: boolean;
-  readonly clearance: SensitivityLabel | undefined;
-  readonly countParams: readonly SqliteValue[];
-  readonly countSql: string;
-  readonly driver: SqliteQueryDriver;
-  readonly includeTotal?: boolean;
-  readonly lattice: SensitivityLattice;
-  readonly limit: number | undefined;
-  readonly mapRow: (row: SqliteRow) => {
-    readonly cleared: boolean;
-    readonly item: T;
-  };
-  readonly offset: number;
-  readonly postProcess?: (items: T[]) => T[];
-  readonly selectParams: readonly SqliteValue[];
-  readonly selectSql: string;
-  readonly zeroLimitScanSql?: string;
-}): Promise<PagedItems<T>> {
-  const {
-    allowSqlPage,
-    clearance,
-    countParams,
-    countSql,
-    driver,
-    includeTotal,
-    lattice,
-    limit,
-    mapRow,
-    offset,
-    postProcess,
-    selectParams,
-    selectSql,
-    zeroLimitScanSql,
-  } = opts;
-
-  if (limit === 0) {
-    let totalCount: number | undefined;
-    if (includeTotal) {
-      if (clearance) {
-        const allRows = await driver.query(
-          zeroLimitScanSql ?? selectSql,
-          selectParams
-        );
-        totalCount = allRows.filter((row) =>
-          isRowCleared(rowToDocSummary(row, lattice), clearance, lattice)
-        ).length;
-      } else {
-        totalCount = await resolveTotalCount(driver, countSql, countParams);
-      }
-    }
-    return {
-      items: [],
-      nextCursor: null,
-      ...(totalCount !== undefined ? { totalCount } : {}),
-    };
-  }
-
-  if (allowSqlPage && limit !== undefined) {
-    const rows = await driver.query(`${selectSql} LIMIT ? OFFSET ?`, [
-      ...selectParams,
-      limit + 1,
-      offset,
-    ]);
-    const hasMore = rows.length > limit;
-    const items = (hasMore ? rows.slice(0, limit) : rows).map(
-      (row) => mapRow(row).item
-    );
-    const totalCount = includeTotal
-      ? await resolveTotalCount(driver, countSql, countParams)
-      : undefined;
-    return {
-      items,
-      nextCursor: hasMore ? String(offset + items.length) : null,
-      ...(totalCount !== undefined ? { totalCount } : {}),
-    };
-  }
-
-  const rawRows = await driver.query(selectSql, selectParams);
-  let visible: T[] = [];
-  for (const row of rawRows) {
-    const mapped = mapRow(row);
-    if (mapped.cleared) visible.push(mapped.item);
-  }
-  if (postProcess && visible.length > 0) visible = postProcess(visible);
-  return paginateItems(visible, offset, limit, includeTotal);
-}
-
-export async function queryDocsImpl(
-  ctx: QueryStoreReadContext,
-  spec: DocQuerySpec = {}
-): Promise<DocQueryPage> {
-  const { clearance, effLattice } = resolveEffectiveSecurity(
-    ctx.lattice,
-    ctx.storeClearance,
-    spec.sensitivityLattice,
-    spec.clearance
-  );
-  const params: SqliteValue[] = [];
-  const whereSql = compileWhereFilter(
-    spec.where,
-    'd',
-    ctx.genColByPath,
+  const rows = await driver.query<{ readonly cnt: SqliteValue }>(
+    `SELECT COUNT(*) AS cnt FROM ${from}`,
     params
   );
-  const orderSql = buildOrderBySql(
-    spec.orderBy,
-    'd',
-    ctx.genColByPath,
-    'd.updated_at DESC, d.doc_id ASC',
-    false
-  );
-  const baseSelect = `SELECT ${DOCS_SELECT_COLS} FROM ${ctx.docsTable} d WHERE ${whereSql}`;
-  const page = await runPagedSqlQuery({
-    allowSqlPage: !clearance,
-    clearance,
-    countParams: params,
-    countSql: `SELECT COUNT(*) AS cnt FROM ${ctx.docsTable} d WHERE ${whereSql}`,
-    driver: ctx.driver,
-    includeTotal: spec.includeTotal,
-    lattice: effLattice,
-    limit: parseOptionalLimit(spec.limit),
-    mapRow: (row) => {
-      const parsed = rowToDocSummary(row, effLattice);
-      return {
-        cleared: isRowCleared(parsed, clearance, effLattice),
-        item: parsed.summary,
-      };
+  return Number(rows[0]?.cnt ?? 0);
+}
+
+interface RowQuery<T> {
+  readonly columns: string;
+  readonly columnParams?: readonly SqliteValue[];
+  readonly from: string;
+  readonly fromParams: readonly SqliteValue[];
+  /** Whether `read` can hide a row that SQL finds, so that SQL can't count them. */
+  readonly hidesRows: boolean;
+  readonly orderBy: string;
+  /** Puts the visible items in order when SQL can't. */
+  readonly rank?: (items: readonly T[]) => readonly T[];
+  /** Null for a row that the caller may not see. */
+  readonly read: (row: SqliteRow) => T | null;
+}
+
+export async function readPage<T>(
+  driver: SqliteQueryDriver,
+  query: RowQuery<T>,
+  spec: Readonly<{ includeTotal?: boolean; limit?: number }>,
+  offset: number
+): Promise<Page<T>> {
+  const limit = parseCount(spec.limit, 'limit');
+  const { from, fromParams, hidesRows, rank } = query;
+  const select = `SELECT ${query.columns} FROM ${from} ORDER BY ${query.orderBy}`;
+  const params = [...(query.columnParams ?? []), ...fromParams];
+  const readAll = (rows: readonly SqliteRow[]) =>
+    rows.map(query.read).filter((item) => item !== null);
+  if (hidesRows || rank || limit === undefined) {
+    const items = readAll(await driver.query(select, params));
+    return paginate(rank?.(items) ?? items, offset, limit, spec.includeTotal);
+  }
+  const rows = await driver.query(`${select} LIMIT ? OFFSET ?`, [
+    ...params,
+    limit + 1,
+    offset,
+  ]);
+  return {
+    items: readAll(rows.slice(0, limit)),
+    nextCursor: limit && rows.length > limit ? String(offset + limit) : null,
+    ...(spec.includeTotal
+      ? { totalCount: await countRows(driver, from, fromParams) }
+      : {}),
+  };
+}
+
+export async function queryDocs(
+  store: QueryStore,
+  spec: DocQuerySpec = {}
+): Promise<DocQueryPage> {
+  const clearance = resolveClearance(store, spec);
+  const params: SqliteValue[] = [];
+  const where = compileWhere(store.docs, spec.where, params);
+  const order = 'd.updated_at DESC, d.doc_id ASC';
+  const page = await readPage(
+    store.driver,
+    {
+      columns: DOC_COLUMNS,
+      from: `${store.tables.docs} d WHERE ${where}`,
+      fromParams: params,
+      hidesRows: clearance !== undefined,
+      orderBy: compileOrderBy(store.docs, spec.orderBy, order),
+      read: (row) => readVisibleSummary(row, clearance, store.lattice),
     },
-    offset: parseOffsetCursor(spec.cursor),
-    selectParams: params,
-    selectSql: `${baseSelect} ORDER BY ${orderSql}`,
-    zeroLimitScanSql: baseSelect,
-  });
+    spec,
+    parseCursor(spec.cursor)
+  );
   return { ...page, rows: page.items };
 }
 
-export async function searchDocsImpl(
-  ctx: QueryStoreReadContext,
-  spec: DocSearchSpec
+export async function searchDocs(
+  store: QueryStore,
+  spec: DocSearchSpec,
+  indexGeneration: number
 ): Promise<DocSearchPage> {
-  if (!ctx.ftsEnabled) {
+  if (!store.ftsEnabled) {
     throw new Error('searchDocs requires fts: true on WorkspaceQueryStore');
   }
-  const indexGeneration = ctx.getIndexGeneration();
-  const { clearance, effLattice } = resolveEffectiveSecurity(
-    ctx.lattice,
-    ctx.storeClearance,
-    spec.sensitivityLattice,
-    spec.clearance
-  );
-  const matchQuery = compileFts5Query(spec.query, {
-    fields: spec.fields,
-    prefix: spec.prefix,
-    tokenizer: ctx.tokenizer,
-  });
-  const toSearchPage = (page: PagedItems<DocSearchHit>): DocSearchPage => ({
+  const { docs, fts, tokenizer } = store.tables;
+  const clearance = resolveClearance(store, spec);
+  const { fields, prefix, weights } = spec;
+  const match = compileFts5Query(spec.query, { fields, prefix, tokenizer });
+  const toPage = (page: Page<DocSearchHit>): DocSearchPage => ({
     hits: page.items,
     indexGeneration,
-    items: page.items,
-    nextCursor: page.nextCursor,
     rows: page.items,
-    ...(page.totalCount !== undefined ? { totalCount: page.totalCount } : {}),
+    ...page,
   });
+  if (!match) return toPage(paginate([], 0, undefined, spec.includeTotal));
 
-  if (!matchQuery) {
-    return toSearchPage({
-      items: [],
-      nextCursor: null,
-      ...(spec.includeTotal ? { totalCount: 0 } : {}),
-    });
-  }
-
-  const snippetColIdx = resolveSnippetColumnIndex(spec.fields);
-  const ellipsis = spec.snippet?.ellipsis ?? '...';
-  const rawMaxTokens = spec.snippet?.maxTokens ?? 16;
-  if (typeof rawMaxTokens !== 'number' || !Number.isFinite(rawMaxTokens)) {
-    throw new TypeError(
-      `Invalid snippet.maxTokens "${String(rawMaxTokens)}": expected finite number`
-    );
-  }
-  const maxTokens = Math.max(1, Math.min(64, Math.floor(rawMaxTokens)));
-  const highlightStart = spec.snippet?.highlightStart ?? '';
-  const highlightEnd = spec.snippet?.highlightEnd ?? '';
-  const offset =
-    parseOptionalNonNegInt(spec.offset, 'offset') ??
-    parseOffsetCursor(spec.cursor);
-
-  const whereParams: SqliteValue[] = [];
-  const whereSql = compileWhereFilter(
-    spec.where,
-    'd',
-    ctx.genColByPath,
-    whereParams
+  const maxTokens = readInteger(
+    spec.snippet?.maxTokens ?? 16,
+    'snippet.maxTokens'
   );
-  const orderSql = buildOrderBySql(
-    spec.orderBy,
-    'd',
-    ctx.genColByPath,
-    'score ASC, d.doc_id ASC',
-    true
-  );
-
-  const w = spec.weights;
-  const bm25Weights = [w?.title, w?.body, w?.tags, w?.aliases]
-    .map((v) => sanitizeWeight(v, 1))
-    .join(', ');
-
-  // Avoid global FTS5 bm25() when clearance or where filtering is active so excluded rows cannot leak IDF.
-  const useLocalRescore = clearance !== undefined || spec.where !== undefined;
-  const scoreSelectSql = useLocalRescore
-    ? '0 AS score'
-    : `bm25(${ctx.ftsTable}, ${bm25Weights}) AS score`;
-  const fromJoinWhere = `${ctx.ftsTable} JOIN ${ctx.docsTable} d ON d.rowid = ${ctx.ftsTable}.rowid WHERE ${ctx.ftsTable} MATCH ? AND ${whereSql}`;
-
-  const page = await runPagedSqlQuery<DocSearchHit>({
-    allowSqlPage: !useLocalRescore,
-    clearance,
-    countParams: [matchQuery, ...whereParams],
-    countSql: `SELECT COUNT(*) AS cnt FROM ${fromJoinWhere}`,
-    driver: ctx.driver,
-    includeTotal: spec.includeTotal,
-    lattice: effLattice,
-    limit: parseOptionalLimit(spec.limit),
-    mapRow: (row) => {
-      const parsed = rowToDocSummary(row, effLattice);
-      const rawSnippet =
-        typeof row.raw_snippet === 'string' && row.raw_snippet.length > 0
-          ? row.raw_snippet
-          : parsed.summary.title;
-      const { plain, segments } = parseSnippetSegments(
-        rawSnippet,
-        highlightStart,
-        highlightEnd
-      );
-      return {
-        cleared: isRowCleared(parsed, clearance, effLattice),
-        item: {
-          docId: parsed.summary.id,
-          id: parsed.summary.id,
-          properties: parsed.summary.properties,
-          score: typeof row.score === 'number' ? row.score : 0,
-          ...(parsed.sensitivity ? { sensitivity: parsed.sensitivity } : {}),
+  const params: SqliteValue[] = [match];
+  const where = compileWhere(store.docs, spec.where, params);
+  const byScore = 'score ASC, d.doc_id ASC';
+  const orderBy = compileOrderBy(store.docs, spec.orderBy, byScore, true);
+  // The index of SQLite counts every row, so its scores would tell a caller about rows that are not for them.
+  const isGlobal = !clearance && spec.where === undefined;
+  const score = isGlobal
+    ? `bm25(${fts}, ${resolveWeights(weights).join(', ')})`
+    : '0';
+  const page = await readPage<DocSearchHit>(
+    store.driver,
+    {
+      columnParams: [
+        snippetColumn(fields),
+        SNIPPET_START,
+        SNIPPET_END,
+        spec.snippet?.ellipsis ?? '...',
+        Math.max(1, Math.min(64, maxTokens)),
+      ],
+      columns: `${DOC_COLUMNS}, ${score} AS score, snippet(${fts}, ?, ?, ?, ?, ?) AS raw_snippet`,
+      from: `${fts} JOIN ${docs} d ON d.rowid = ${fts}.rowid WHERE ${fts} MATCH ? AND ${where}`,
+      fromParams: params,
+      hidesRows: clearance !== undefined,
+      orderBy: isGlobal ? orderBy : 'd.doc_id ASC',
+      rank: isGlobal
+        ? undefined
+        : (hits) =>
+            sortHits(
+              scoreHits(hits, spec.query, fields, weights),
+              spec.orderBy
+            ),
+      read: (row) => {
+        const summary = readVisibleSummary(row, clearance, store.lattice);
+        if (!summary) return null;
+        const { id, properties, sensitivity, title } = summary;
+        const { plain, segments } = parseSnippet(
+          typeof row.raw_snippet === 'string' && row.raw_snippet
+            ? row.raw_snippet
+            : title,
+          spec.snippet?.highlightStart,
+          spec.snippet?.highlightEnd
+        );
+        return {
+          docId: id,
+          id,
+          properties,
+          score: Number(row.score ?? 0),
+          ...(sensitivity ? { sensitivity } : {}),
           snippet: plain,
           snippetSegments: segments,
-          summary: parsed.summary,
-          title: parsed.summary.title,
-        },
-      };
+          summary,
+          title,
+        };
+      },
     },
-    offset,
-    postProcess: useLocalRescore
-      ? (hits) => {
-          const rescored = rescoreClearedHitsLocally(
-            hits,
-            spec.query,
-            spec.fields,
-            spec.weights
-          );
-          sortClearedHits(rescored, spec.orderBy);
-          return rescored;
-        }
-      : undefined,
-    selectParams: [
-      snippetColIdx,
-      SNIPPET_START,
-      SNIPPET_END,
-      ellipsis,
-      maxTokens,
-      matchQuery,
-      ...whereParams,
-    ],
-    selectSql: `SELECT ${DOCS_SELECT_COLS}, ${scoreSelectSql}, snippet(${ctx.ftsTable}, ?, ?, ?, ?, ?) AS raw_snippet FROM ${fromJoinWhere} ORDER BY ${useLocalRescore ? 'd.doc_id ASC' : orderSql}`,
-  });
-  return toSearchPage(page);
+    spec,
+    parseCount(spec.offset, 'offset') ?? parseCursor(spec.cursor)
+  );
+  return toPage(page);
 }

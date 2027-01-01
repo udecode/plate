@@ -1,4 +1,4 @@
-import { isRecord, utf8ByteLength } from '../values';
+import { isRecord, utf8ByteLength } from '../../internal/engine-kit';
 import { parseScalarLiteral, propertyValueOf, readYaml } from './extract';
 import {
   type SupertagScalarValue,

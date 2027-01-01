@@ -32,7 +32,10 @@
       "path": "./edge-zip.json"
     },
     {
-      "path": "./workspace-values.json"
+      "path": "./engine-kit.json"
+    },
+    {
+      "path": "./workspace-frontmatter-fields.json"
     }
   ]
 }

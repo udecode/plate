@@ -1,14 +1,16 @@
-export { sha256HexSync } from '../../internal/edge-crypto';
 export {
   decodeBase64ToBytes,
   decodeUtf8Base64Strict,
   encodeUtf8Base64,
-} from '../values';
+  sha256HexSync,
+} from '../../internal/edge-crypto';
 export * from './conflicts';
 export * from './diff';
-export { inspectFrontmatterVisibility } from './frontmatter';
-export { parseFrontmatterFields } from './frontmatter-parse';
-export { patchFrontmatterRaw } from './frontmatter-patch';
+export {
+  inspectFrontmatterVisibility,
+  parseFrontmatterFields,
+  patchFrontmatterRaw,
+} from './frontmatter';
 export * from './link-extract';
 export * from './links';
 export * from './parse';

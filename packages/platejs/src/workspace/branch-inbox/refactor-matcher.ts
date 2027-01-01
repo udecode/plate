@@ -1,3 +1,5 @@
+import type { TextLeaf } from './document';
+
 /** Interface defining workspace refactor query in the workspace branch review inbox and diff summary engine. */
 export interface WorkspaceRefactorQuery {
   readonly allowRegex?: boolean;
@@ -20,201 +22,119 @@ export interface WorkspaceRefactorMatchPreview {
 
 const MAX_PATTERN_LENGTH = 256;
 const MAX_PREVIEWS_PER_DOC = 12;
+const SNIPPET_CONTEXT = 24;
 
-function escapeRegExp(literal: string): string {
-  return literal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
+/** Why a pattern is refused, mostly because a small text could keep it busy for very long. */
+const UNSAFE_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
+  [
+    /\\[1-9]|\\k</,
+    'Backreferences are not allowed in workspace refactor regexes.',
+  ],
+  [
+    /\(\?<[=!]/,
+    'Lookbehind assertions are not allowed in workspace refactor regexes.',
+  ],
+  [
+    // Such as `(a+)+`, `(a*)*`, `(a{1,5})+` or `([a-z]+)+`.
+    /\([^()]*[+*?}][^()]*\)\s*[+*?{]/,
+    'Nested quantifiers are rejected to prevent catastrophic backtracking.',
+  ],
+];
 
-function hasUnsafeRegexConstructs(pattern: string): string | null {
-  if (pattern.length > MAX_PATTERN_LENGTH) {
-    return `Regex pattern exceeds ${MAX_PATTERN_LENGTH} characters.`;
-  }
-  if (/\\[1-9]|\\k</.test(pattern)) {
-    return 'Backreferences are not allowed in workspace refactor regexes.';
-  }
-  if (/\(\?<[=!]/.test(pattern)) {
-    return 'Lookbehind assertions are not allowed in workspace refactor regexes.';
-  }
-  // Reject nested quantifiers such as `(a+)+`, `(a*)*`, `(a{1,5})+`, `([a-z]+)+`
-  if (/\([^()]*[+*?}][^()]*\)\s*[+*?{]/.test(pattern)) {
-    return 'Nested quantifiers are rejected to prevent catastrophic backtracking.';
-  }
-  return null;
-}
-
-export function compileSafeRefactorMatcher(
-  query: WorkspaceRefactorQuery
-):
+export function compileSafeRefactorMatcher({
+  allowRegex,
+  caseSensitive,
+  find,
+  regex: isRegex,
+  wholeWord,
+}: WorkspaceRefactorQuery):
   | Readonly<{ ok: true; regex: RegExp }>
   | Readonly<{ error: string; ok: false }> {
-  if (typeof query.find !== 'string' || query.find.length === 0) {
-    return { error: 'Find query must be a non-empty string.', ok: false };
+  const refuse = (error: string) => ({ error, ok: false }) as const;
+  if (typeof find !== 'string' || !find) {
+    return refuse('Find query must be a non-empty string.');
   }
-  if (query.find.length > MAX_PATTERN_LENGTH) {
-    return {
-      error: `Find query exceeds ${MAX_PATTERN_LENGTH} characters.`,
-      ok: false,
-    };
+  if (find.length > MAX_PATTERN_LENGTH) {
+    return refuse(`Find query exceeds ${MAX_PATTERN_LENGTH} characters.`);
   }
-  if (query.regex === true && query.allowRegex === false) {
-    return {
-      error: 'Regular expression refactors are disabled by server policy.',
-      ok: false,
-    };
+  if (isRegex && allowRegex === false) {
+    return refuse(
+      'Regular expression refactors are disabled by server policy.'
+    );
   }
+  const unsafe = UNSAFE_PATTERNS.find(([pattern]) => pattern.test(find));
+  if (isRegex && unsafe) return refuse(unsafe[1]);
 
-  const flags = query.caseSensitive ? 'gu' : 'giu';
-  let source: string;
-  if (query.regex === true) {
-    const unsafeReason = hasUnsafeRegexConstructs(query.find);
-    if (unsafeReason) {
-      return { error: unsafeReason, ok: false };
-    }
-    source = query.find;
-  } else {
-    source = escapeRegExp(query.find);
-  }
-
-  if (query.wholeWord === true) {
-    source = `(?<![\\p{L}\\p{N}_])(?:${source})(?![\\p{L}\\p{N}_])`;
-  }
-
-  let regex: RegExp;
+  const source = isRegex
+    ? find
+    : find.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const words = `(?<![\\p{L}\\p{N}_])(?:${source})(?![\\p{L}\\p{N}_])`;
   try {
-    regex = new RegExp(source, flags);
+    const regex = new RegExp(
+      wholeWord ? words : source,
+      caseSensitive ? 'gu' : 'giu'
+    );
+    if (''.search(regex) < 0) return { ok: true, regex };
+    return refuse('Zero-width patterns are rejected in workspace refactors.');
   } catch {
-    return { error: 'Invalid regular expression syntax.', ok: false };
+    return refuse('Invalid regular expression syntax.');
   }
-
-  if (regex.test('')) {
-    return {
-      error: 'Zero-width patterns are rejected in workspace refactors.',
-      ok: false,
-    };
-  }
-  regex.lastIndex = 0;
-  return { ok: true, regex };
 }
 
-interface TextRunSpan {
-  readonly end: number;
-  readonly leafIndex: number;
-  readonly start: number;
-}
+const findMatches = (text: string, matcher: RegExp) =>
+  [...text.matchAll(matcher)].flatMap(({ 0: matched, index: start }) =>
+    matched ? { end: start + matched.length, matched, start } : []
+  );
+const joinTexts = (leaves: readonly TextLeaf[]): string =>
+  leaves.map(({ text }) => text).join('');
+export const countTextRunMatches = (
+  leaves: readonly TextLeaf[],
+  matcher: RegExp
+): number => findMatches(joinTexts(leaves), matcher).length;
 
+/** Replaces matches in leaves that stand side by side. The leaf where a match starts gets the new text with its marks. */
 export function replaceAcrossTextRun(
-  leaves: ReadonlyArray<Record<string, unknown> & { text: string }>,
+  leaves: readonly TextLeaf[],
   matcher: RegExp,
   replacement: string,
   rootName: string,
   blockId: string | undefined,
   previews: WorkspaceRefactorMatchPreview[]
-): {
-  readonly matchCount: number;
-  readonly nextLeaves: ReadonlyArray<Record<string, unknown>>;
-} {
-  let fullText = '';
-  const spans: TextRunSpan[] = [];
-  for (let i = 0; i < leaves.length; i += 1) {
-    const leaf = leaves[i];
-    if (!leaf) continue;
-    const start = fullText.length;
-    fullText += leaf.text;
-    spans.push({ end: fullText.length, leafIndex: i, start });
+): { readonly matchCount: number; readonly nextLeaves: readonly TextLeaf[] } {
+  const fullText = joinTexts(leaves);
+  const matches = findMatches(fullText, matcher);
+  if (matches.length === 0) return { matchCount: 0, nextLeaves: leaves };
+
+  const room = MAX_PREVIEWS_PER_DOC - previews.length;
+  for (const { end, matched, start } of matches.slice(0, room)) {
+    const before = fullText.slice(Math.max(0, start - SNIPPET_CONTEXT), start);
+    const after = fullText.slice(end, end + SNIPPET_CONTEXT);
+    previews.push({
+      afterSnippet: before + replacement + after,
+      beforeSnippet: before + matched + after,
+      ...(blockId ? { blockId } : {}),
+      matchedText: matched,
+      rootName,
+    });
   }
 
-  matcher.lastIndex = 0;
-  const matches: Array<{
-    readonly end: number;
-    readonly matched: string;
-    readonly start: number;
-  }> = [];
-  let m: RegExpExecArray | null;
-  while ((m = matcher.exec(fullText)) !== null) {
-    if (m[0].length === 0) {
-      matcher.lastIndex += 1;
-      continue;
+  let leafEnd = 0;
+  const nextLeaves = leaves.map((leaf) => {
+    const leafStart = leafEnd;
+    leafEnd += leaf.text.length;
+    let text = '';
+    let at = leafStart;
+    for (const { end, start } of matches) {
+      if (end <= leafStart || start >= leafEnd) continue;
+      text += fullText.slice(at, Math.max(at, start));
+      if (start >= leafStart) text += replacement;
+      at = Math.min(end, leafEnd);
     }
-    matches.push({ end: m.index + m[0].length, matched: m[0], start: m.index });
-  }
-
-  if (matches.length === 0) {
-    return { matchCount: 0, nextLeaves: leaves };
-  }
-
-  for (const hit of matches) {
-    if (previews.length < MAX_PREVIEWS_PER_DOC) {
-      const ctxStart = Math.max(0, hit.start - 24);
-      const ctxEnd = Math.min(fullText.length, hit.end + 24);
-      const beforeSnippet = fullText.slice(ctxStart, ctxEnd);
-      const afterSnippet =
-        fullText.slice(ctxStart, hit.start) +
-        replacement +
-        fullText.slice(hit.end, ctxEnd);
-      previews.push({
-        afterSnippet,
-        beforeSnippet,
-        ...(blockId ? { blockId } : {}),
-        matchedText: hit.matched,
-        rootName,
-      });
-    }
-  }
-
-  // Reconstruct leaves: for each match, the first touched leaf receives the
-  // literal replacement string (preserving its marks); subsequent segments
-  // inside the match range are trimmed cleanly.
-  const nextTexts = leaves.map((leaf) => leaf.text);
-  for (let mi = matches.length - 1; mi >= 0; mi -= 1) {
-    const hit = matches[mi];
-    if (!hit) continue;
-    let placed = false;
-    for (const span of spans) {
-      if (span.end <= hit.start || span.start >= hit.end) continue;
-      const localStart = Math.max(0, hit.start - span.start);
-      const localEnd = Math.min(span.end - span.start, hit.end - span.start);
-      const current = nextTexts[span.leafIndex];
-      if (current === undefined) continue;
-      const insert = placed ? '' : replacement;
-      nextTexts[span.leafIndex] =
-        current.slice(0, localStart) + insert + current.slice(localEnd);
-      placed = true;
-    }
-  }
-
-  const nextLeaves: Array<Record<string, unknown>> = [];
-  for (let i = 0; i < leaves.length; i += 1) {
-    const leaf = leaves[i];
-    const text = nextTexts[i];
-    if (!leaf || text === undefined) continue;
-    if (text.length === 0 && leaves.length > 1) continue;
-    nextLeaves.push({ ...leaf, text });
-  }
-  const firstLeaf = leaves[0];
-  if (nextLeaves.length === 0 && firstLeaf) {
-    nextLeaves.push({ ...firstLeaf, text: '' });
-  }
-
-  return { matchCount: matches.length, nextLeaves };
-}
-
-export function countTextRunMatches(
-  leaves: ReadonlyArray<Record<string, unknown> & { text: string }>,
-  matcher: RegExp
-): number {
-  let fullText = '';
-  for (const leaf of leaves) {
-    fullText += leaf.text;
-  }
-  matcher.lastIndex = 0;
-  let count = 0;
-  let m: RegExpExecArray | null;
-  while ((m = matcher.exec(fullText)) !== null) {
-    if (m[0].length === 0) {
-      matcher.lastIndex += 1;
-      continue;
-    }
-    count += 1;
-  }
-  return count;
+    return { ...leaf, text: text + fullText.slice(at, leafEnd) };
+  });
+  const kept = nextLeaves.filter(({ text }) => text);
+  return {
+    matchCount: matches.length,
+    nextLeaves: kept.length > 0 ? kept : nextLeaves.slice(0, 1),
+  };
 }

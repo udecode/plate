@@ -149,8 +149,8 @@ export const PLATEJS_TEST_SHARDS = Object.freeze([
       'sync-server-core',
       'sync-server',
       'workspace-blobs',
+      'workspace-frontmatter-fields',
       'workspace-synced-block',
-      'workspace-values',
     ],
   }),
   Object.freeze({

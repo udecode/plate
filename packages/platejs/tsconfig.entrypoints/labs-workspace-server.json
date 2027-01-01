@@ -24,13 +24,13 @@
       "path": "./core.json"
     },
     {
+      "path": "./engine-kit.json"
+    },
+    {
       "path": "./labs-lens.json"
     },
     {
       "path": "./labs-workspace.json"
-    },
-    {
-      "path": "./workspace-values.json"
     }
   ]
 }

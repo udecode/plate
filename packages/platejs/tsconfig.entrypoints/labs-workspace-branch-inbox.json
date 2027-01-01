@@ -23,7 +23,7 @@
   "include": ["../src/workspace/branch-inbox/**/*"],
   "references": [
     {
-      "path": "./workspace-values.json"
+      "path": "./engine-kit.json"
     }
   ]
 }
