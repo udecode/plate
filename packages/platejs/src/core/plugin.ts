@@ -172,35 +172,27 @@ const sameValue = (
   seen?: WeakMap<object, WeakSet<object>>
 ): boolean => {
   if (Object.is(a, b)) return true;
-  if (Array.isArray(a) && Array.isArray(b)) {
-    if (a.length !== b.length) return false;
-    const tracked = seen ?? new WeakMap<object, WeakSet<object>>();
-    let pairs = tracked.get(a);
-    if (pairs?.has(b)) return true;
-    if (!pairs) tracked.set(a, (pairs = new WeakSet()));
-    pairs.add(b);
-    for (let i = 0; i < a.length; i += 1) {
-      if (!sameValue(a[i], b[i], tracked)) return false;
-    }
-    return true;
+  if (
+    Array.isArray(a)
+      ? !Array.isArray(b)
+      : !(isPlainObject(a) && isPlainObject(b))
+  ) {
+    return false;
   }
-  if (isPlainObject(a) && isPlainObject(b)) {
-    const keysA = Reflect.ownKeys(a) as string[];
-    const keysB = Reflect.ownKeys(b);
-    if (keysA.length !== keysB.length) return false;
-    const tracked = seen ?? new WeakMap<object, WeakSet<object>>();
-    let pairs = tracked.get(a);
-    if (pairs?.has(b)) return true;
-    if (!pairs) tracked.set(a, (pairs = new WeakSet()));
-    pairs.add(b);
-    for (const key of keysA) {
-      if (!Object.hasOwn(b, key) || !sameValue(a[key], b[key], tracked)) {
-        return false;
-      }
-    }
-    return true;
-  }
-  return false;
+  const one = a as Record<PropertyKey, unknown>;
+  const other = b as Record<PropertyKey, unknown>;
+  const names = Reflect.ownKeys(one);
+  const tracked = seen ?? new WeakMap<object, WeakSet<object>>();
+  const pairs = tracked.get(one) ?? new WeakSet();
+  if (pairs.has(other)) return true;
+  tracked.set(one, pairs.add(other));
+  return (
+    names.length === Reflect.ownKeys(other).length &&
+    names.every(
+      (name) =>
+        Object.hasOwn(other, name) && sameValue(one[name], other[name], tracked)
+    )
+  );
 };
 
 const isSame = (a: Options | undefined, b: Options) =>
@@ -274,24 +266,22 @@ function compile(input: readonly PluginNode[]): CompiledPlugins {
         return;
       }
       if (item.kind === 'facet') {
-        const list = facets.get(item.facet);
-        if (list) list.push(item);
-        else facets.set(item.facet, [item]);
+        const list = facets.get(item.facet) ?? [];
+        list.push(item);
+        facets.set(item.facet, list);
         return;
       }
       const isConfigured = item.kind === 'configured';
       const plugin = (isConfigured ? item.plugin : item) as PluginHandle;
       const { key } = plugin;
-      const family = plugins.get(key);
-      if (family) {
-        for (const known of family) {
-          if (
-            known !== plugin &&
-            !extendsPlugin(plugin, known) &&
-            !extendsPlugin(known, plugin)
-          ) {
-            throw new Error(`Two plugins use the key "${key}"`);
-          }
+      const family = plugins.get(key) ?? new Set<PluginHandle>();
+      for (const known of family) {
+        if (
+          known !== plugin &&
+          !extendsPlugin(plugin, known) &&
+          !extendsPlugin(known, plugin)
+        ) {
+          throw new Error(`Two plugins use the key "${key}"`);
         }
       }
       if (isConfigured) {
@@ -306,8 +296,7 @@ function compile(input: readonly PluginNode[]): CompiledPlugins {
         return;
       }
       visited.add(plugin);
-      if (family) family.add(plugin);
-      else plugins.set(key, new Set([plugin]));
+      plugins.set(key, family.add(plugin));
       const preview: Options = Object.freeze({
         ...defaults.get(key),
         ...plugin.defaultOptions,
@@ -319,11 +308,7 @@ function compile(input: readonly PluginNode[]): CompiledPlugins {
         return;
       }
       plugin.requires.forEach(visit);
-      const nextDefaults: Record<string, unknown> = {
-        ...defaults.get(key),
-        ...plugin.defaultOptions,
-      };
-      defaults.set(key, nextDefaults);
+      defaults.set(key, { ...defaults.get(key), ...plugin.defaultOptions });
       const merged = syncOptions(key);
       const now = settled.get(key) ?? merged;
       if (now.enabled === false) return;

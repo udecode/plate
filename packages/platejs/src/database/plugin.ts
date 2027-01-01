@@ -135,32 +135,34 @@ export const DatabasePlugin =
         ),
         recordBudgetPlugin(limits),
         ...(host ? [provide(databaseHostFacet, host)] : []),
-        ...markdownRule(KEY, { tag: KEY }),
-        ...markdownRule(KEY, {
-          encode: ({
-            node,
-            preserve,
-          }: Encoded & { preserve: (...keys: string[]) => void }) => {
-            const table = tableOf(node);
-            if (!table) return undefined;
-            preserve('databaseId', 'viewId');
-            const text = (value: string) => [{ type: 'text', value }];
-            return [
-              { type: 'heading', depth: 3, children: text(table.title) },
-              {
-                type: 'table',
-                children: [table.columns, ...table.rows].map((row) => ({
-                  type: 'tableRow',
-                  children: row.map((value) => ({
-                    type: 'tableCell',
-                    children: text(value),
+        ...markdownRule(KEY, [
+          { tag: KEY },
+          {
+            encode: ({
+              node,
+              preserve,
+            }: Encoded & { preserve: (...keys: string[]) => void }) => {
+              const table = tableOf(node);
+              if (!table) return undefined;
+              preserve('databaseId', 'viewId');
+              const text = (value: string) => [{ type: 'text', value }];
+              return [
+                { type: 'heading', depth: 3, children: text(table.title) },
+                {
+                  type: 'table',
+                  children: [table.columns, ...table.rows].map((row) => ({
+                    type: 'tableRow',
+                    children: row.map((value) => ({
+                      type: 'tableCell',
+                      children: text(value),
+                    })),
                   })),
-                })),
-              },
-            ];
+                },
+              ];
+            },
+            priority: 10,
           },
-          priority: 10,
-        }),
+        ]),
         ...docxRule(KEY, {
           encode: ({ node }: Encoded) => {
             const table = tableOf(node);
@@ -169,25 +171,22 @@ export const DatabasePlugin =
               children: [{ kind: 'text', text }],
             });
             if (!table) {
-              const id =
-                typeof node.databaseId === 'string' ? node.databaseId : '';
-              return paragraph(`[Database: ${id}]`);
+              return paragraph(`[Database: ${textOf(node.databaseId) ?? ''}]`);
             }
-            const line = (cells: readonly string[], header = false) => ({
-              cells: cells.map((text) => ({
-                children: [paragraph(text)],
-                ...(header && { header }),
-              })),
-              ...(header && { header }),
-            });
             return [
               { ...paragraph(table.title), style: 'Heading3' },
               {
                 kind: 'table',
-                rows: [
-                  line(table.columns, true),
-                  ...table.rows.map((row) => line(row)),
-                ],
+                rows: [table.columns, ...table.rows].map((cells, index) => {
+                  const head = index === 0 ? { header: true } : undefined;
+                  return {
+                    ...head,
+                    cells: cells.map((text) => ({
+                      ...head,
+                      children: [paragraph(text)],
+                    })),
+                  };
+                }),
               },
             ];
           },
@@ -203,8 +202,7 @@ export const DatabasePlugin =
               `<tr>${values
                 .map((value) => `<${tag}>${escapeHtmlText(value)}</${tag}>`)
                 .join('')}</tr>`;
-            const rows = table.rows.map((row) => line(row, 'td')).join('');
-            return `${open} data-status="ready"><table><caption>${escapeHtmlText(table.title)}</caption><thead>${line(table.columns, 'th')}</thead><tbody>${rows}</tbody></table></section>`;
+            return `${open} data-status="ready"><table><caption>${escapeHtmlText(table.title)}</caption><thead>${line(table.columns, 'th')}</thead><tbody>${table.rows.map((row) => line(row, 'td')).join('')}</tbody></table></section>`;
           },
           type: KEY,
         }),
