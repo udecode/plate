@@ -5,7 +5,7 @@ Read `dist/docs/unit-testing.md` and `dist/docs/browser.md`.
 ## Test layers
 
 1. **Headless model/codecs:** `createEditor` + `platejs/test` (`jsx`, `createDataTransfer`, `createEditorArbitrary`, `browserHandle`) for transforms, codecs, and migrations.
-2. **Real browser (mandatory for UI/DOM):** jsdom misses selection, caret, focus, IME, paste, drag-and-drop, and toolbars; verify in Playwright (`@platejs/playwright`).
+2. **Real browser (mandatory for UI/DOM):** jsdom misses selection, caret, focus, IME, paste, drag-and-drop, and toolbars; verify in Playwright (`@playwright/test` + `browserHandle` from `platejs/test`).
 
 ## Checklist
 

@@ -17,7 +17,7 @@ Install `platejs@beta` if residual `@platejs/*` kept v53; grep non-Plate files f
 - Subscribe to document edits with `editor.subscribe((receipt) => ...)` and read JSON on demand via `valueOf(editor)`; pass `DocumentJSON | readonly NodeJSON[]` to `useCreateEditor({ initialValue })`.
 - Read blocks with `firstBlock`, `lastBlock`, `blocksIn`, `blockOf`, `visitBlocks(editor, span(...), fn)`, `nodeOf`, `byId`, `findAbove`, and `copySlice(reader, span)`.
 - Drop `EditorElement` `asChild` (`as="..."`); rename `[data-slate-*]` to `[data-editor-*]`.
-- Delete `@platejs/juice` (in `platejs/html`/`WordPastePlugin`), drop `@udecode/cn`, flatten `@platejs/list-classic` to `ListPlugin` + `IndentPlugin`.
+- Delete `@platejs/juice` (in `platejs/html` / `WordPastePlugin` from `platejs/docx/paste`), drop `@udecode/cn`, flatten `@platejs/list-classic` to `ListPlugin` + `IndentPlugin`.
 
 ## 3. Copied Plate UI
 
