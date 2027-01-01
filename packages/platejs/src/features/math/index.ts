@@ -45,7 +45,7 @@ import {
   decodeEquationHtml,
   equationTransferFormat,
   prepareEquationHtml,
-  serializeEquationHtml,
+  encodeEquationHtml,
 } from './equationHtml.internal';
 import { readMathml } from './mathmlSource.internal';
 import {
@@ -457,8 +457,16 @@ function equationPlugin(inline: boolean) {
             ],
         prepareDocument: prepareEquationHtml,
         priority: inline ? 11 : 12,
-        serialize: (node: EquationElement) =>
-          serializeEquationHtml(readEquationLatex(node), inline),
+        encode: ({
+          node,
+          preserve,
+        }: {
+          node: EquationElement;
+          preserve: (...keys: string[]) => void;
+        }) => {
+          preserve('latex');
+          return encodeEquationHtml(readEquationLatex(node), inline);
+        },
       }),
       plainTextRule(key, {
         encode: ({ node }) => readEquationLatex(node),

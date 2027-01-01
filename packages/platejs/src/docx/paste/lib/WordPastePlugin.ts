@@ -22,6 +22,9 @@ import {
   traverseHtmlNode,
   withinDomParseLimits,
 } from '../../../html/engine/dom';
+import { officeFormat } from '../../../html/office';
+import { preparePaste } from '../../../html/stream';
+import { inlineHtmlDocumentStyleRules } from '../../../html/style';
 import {
   cleanWordHtmlDocument,
   isWordHtml,
@@ -109,36 +112,6 @@ const EMPTY_SLICE: Slice = Object.freeze({
   openStart: 0,
   value: Object.freeze({ children: Object.freeze([]) }),
 });
-
-/** Inline basic `<style>` rules from Word/Excel clipboard HTML onto matching body elements. */
-const inlineOfficeStyleRules = (document: Document): void => {
-  const styles = Array.from(document.querySelectorAll('style'));
-  if (styles.length === 0) return;
-  const rules: Array<{ decls: string; selector: string }> = [];
-  for (const styleEl of styles) {
-    const css = (styleEl.textContent ?? '').replace(/\/\*[\s\S]*?\*\//g, '');
-    for (const match of css.matchAll(/([^{}@]+)\{([^{}]+)\}/g)) {
-      const decls = match[2].trim();
-      if (!decls) continue;
-      for (const sel of match[1].split(',')) {
-        const s = sel.trim();
-        if (s && !s.startsWith('@') && !s.includes(':')) {
-          rules.push({ decls, selector: s });
-        }
-      }
-    }
-  }
-  for (const { decls, selector } of rules) {
-    try {
-      document.body.querySelectorAll<HTMLElement>(selector).forEach((el) => {
-        const prev = el.getAttribute('style') ?? '';
-        el.setAttribute('style', prev ? `${decls}; ${prev}` : decls);
-      });
-    } catch {
-      /* ignore unsupported CSS selector */
-    }
-  }
-};
 
 const createEquationMarkers = (html: string): EquationMarkers => {
   let tag = 'WordPasteEquation';
@@ -259,7 +232,7 @@ const prepareWordHtml = (
     };
   }
 
-  inlineOfficeStyleRules(document);
+  inlineHtmlDocumentStyleRules(document);
   const leftOut = processLeftOutPayloads(body, true);
 
   const comments: Comment[] = [];
@@ -435,7 +408,7 @@ export type WordPastePluginOptions = Readonly<{
 export const WordPastePlugin = definePlugin<WordPastePluginOptions>({
   build: ({ options }) => {
     const format: DataTransferFormat = {
-      decode: (data, state) => {
+      decode: (data, state, formats) => {
         if (
           typeof data !== 'string' ||
           getHtmlByteLength(data) > MAX_PASTE_BYTES ||
@@ -451,7 +424,7 @@ export const WordPastePlugin = definePlugin<WordPastePluginOptions>({
         const prepared = prepareWordHtml(
           document,
           data,
-          '',
+          formats?.get('text/rtf') ?? '',
           markers,
           hasPlugin(state, 'upload')
         );
@@ -481,7 +454,7 @@ export const WordPastePlugin = definePlugin<WordPastePluginOptions>({
             ) {
               continue;
             }
-            const decoded = entry.decode(prepared.html, state);
+            const decoded = entry.decode(prepared.html, state, formats);
             if (decoded) {
               rawSlice = decoded;
               break;
@@ -567,7 +540,10 @@ export const WordPastePlugin = definePlugin<WordPastePluginOptions>({
       type: 'text/html',
     };
 
-    return [provide(dataTransferFormatFacet, format, { precedence: 'high' })];
+    return [
+      provide(preparePaste, officeFormat),
+      provide(dataTransferFormatFacet, format, { precedence: 'high' }),
+    ];
   },
   key: 'wordPaste',
   options: {},

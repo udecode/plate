@@ -1,71 +1,38 @@
 import { words } from '../../core/render-values';
 import { utf8ByteLength } from '../../core/utf8';
 
-/*#__PURE__*/
-const INLINE_UPPER = words(
-  'A ABBR ACRONYM B BDI BDO BIG BR BUTTON CANVAS CITE CODE CONTENT DATA DATALIST DEL DFN EM EMBED FONT I IFRAME IMG INPUT INS KBD LABEL MAP MARK MARQUEE MENUITEM METER NOBR NOSCRIPT OBJECT OUTPUT PICTURE PORTAL PROGRESS Q RP RT RUBY S SAMP SELECT SHADOW SLOT SMALL SOURCE SPAN STRIKE STRONG SUB SUP svg TEXTAREA TIME TRACK TT U VAR VIDEO WBR'
-);
-/*#__PURE__*/
-export const MATHML_ELEMENTS: ReadonlySet<string> = words(
-  'annotation annotation-xml maction math menclose merror mfenced mfrac mglyph mi mlabeledtr mlongdiv mmultiscripts mn mo mover mpadded mphantom mprescripts mroot mrow ms mscarries mscarry msgroup msline mspace msqrt msrow mstack mstyle msub msubsup msup mtable mtd mtext mtr munder munderover none semantics'
-);
-/*#__PURE__*/
+const INLINE_UPPER =
+  /*#__PURE__*/
+  words(
+    'A ABBR ACRONYM B BDI BDO BIG BR BUTTON CANVAS CITE CODE CONTENT DATA DATALIST DEL DFN EM EMBED FONT I IFRAME IMG INPUT INS KBD LABEL MAP MARK MARQUEE MENUITEM METER NOBR NOSCRIPT OBJECT OUTPUT PICTURE PORTAL PROGRESS Q RP RT RUBY S SAMP SELECT SHADOW SLOT SMALL SOURCE SPAN STRIKE STRONG SUB SUP svg TEXTAREA TIME TRACK TT U VAR VIDEO WBR'
+  );
+export const MATHML_ELEMENTS: ReadonlySet<string> =
+  /*#__PURE__*/
+  words(
+    'annotation annotation-xml maction math menclose merror mfenced mfrac mglyph mi mlabeledtr mlongdiv mmultiscripts mn mo mover mpadded mphantom mprescripts mroot mrow ms mscarries mscarry msgroup msline mspace msqrt msrow mstack mstyle msub msubsup msup mtable mtd mtext mtr munder munderover none semantics'
+  );
 export const MATHML_FIRST_CHILD_DRAWN: ReadonlySet<string> =
+  /*#__PURE__*/
   words('maction semantics');
 export const getHtmlByteLength = (source: string) => utf8ByteLength(source);
 
-type Fn = (...a: never[]) => unknown;
-const prop = (t: object, k: string, g: boolean): Fn | undefined => {
-  for (
-    let p = Object.getPrototypeOf(t) as object | null;
-    p;
-    p = Object.getPrototypeOf(p) as object | null
-  ) {
-    const d = Object.getOwnPropertyDescriptor(p, k);
-    if (d) {
-      const f: unknown = Reflect.get(d, g ? 'get' : 'value');
-      return typeof f === 'function' ? (f as Fn) : undefined;
-    }
-  }
-  return undefined;
-};
-
 const guard: ProxyHandler<object> = {
   get(node, key) {
-    if (typeof key !== 'string') return Reflect.get(node, key, node);
-    const g = prop(node, key, true);
-    if (g) return Reflect.apply(g, node, []);
-    const m = prop(node, key, false) ?? Reflect.get(node, key, node);
-    return typeof m === 'function' ? m.bind(node) : m;
+    const proto = Object.getPrototypeOf(node) as object;
+    const value: unknown = Reflect.get(key in proto ? proto : node, key, node);
+    return typeof value === 'function' ? value.bind(node) : value;
   },
-  set: (node, key, value) => Reflect.set(node, key, value, node),
 };
 
 /** Safe read wrapper preventing DOM clobbering on `<form>`, `Document`, and shadowed nodes. */
 export const real = <T extends Node>(node: T): T => {
   if ('nextIn' in node) return node;
-  const { localName, nodeType } = node as Node & { localName?: unknown };
-  const clean = Object.getOwnPropertyNames(node).length === 0;
-  return clean &&
-    (nodeType === 3 ||
-      (nodeType === 1 && typeof localName === 'string' && localName !== 'form'))
-    ? node
-    : new Proxy<T>(node, guard);
-};
-
-const isFormDomNode = (node: Node): boolean =>
-  typeof HTMLFormElement !== 'undefined' && node instanceof HTMLFormElement;
-
-/** Fast DOM clobbering guard for freshly parsed inert browser trees where only `Document` and `<form>` can clobber. */
-export const realParsed = <T extends Node>(node: T): T => {
-  if ('nextIn' in node) return node;
-  if (isFormDomNode(node)) return new Proxy<T>(node, guard);
-  const { nodeType } = node;
-  if (nodeType === 3 || nodeType === 8) return node;
-  if (nodeType === 1 && (node as unknown as Element).localName !== 'form') {
-    return node;
-  }
-  return real(node);
+  return node.nodeType === 9 ||
+    (node as Node & { localName?: unknown }).localName === 'form' ||
+    Object.getOwnPropertyNames(node).length ||
+    (typeof HTMLFormElement !== 'undefined' && node instanceof HTMLFormElement)
+    ? new Proxy<T>(node, guard)
+    : node;
 };
 
 export const isHtmlComment = (n: Node): n is Comment => real(n).nodeType === 8;
@@ -169,12 +136,7 @@ export const withinDomParseLimits = (
   exceeded?: (n: 'maxNodes' | 'maxDepth', a: number) => void,
   trustedDom: boolean | 'no-form' = false
 ): boolean => {
-  const safe =
-    trustedDom === 'no-form'
-      ? <T extends Node>(n: T) => n
-      : trustedDom
-        ? realParsed
-        : real;
+  const safe = trustedDom === 'no-form' ? <T extends Node>(n: T) => n : real;
   let nodes = 1;
   const fail = (n: 'maxNodes' | 'maxDepth', a: number) => {
     exceeded?.(n, a);

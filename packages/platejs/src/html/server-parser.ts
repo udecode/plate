@@ -1,11 +1,12 @@
 import { decodeHtmlEntities, words } from '../core/render-values';
+import { DEFAULT_TEXT_PARSE_LIMITS } from '../interchange/conversion-laws';
 import { LightDocument, LightNode } from './engine/node';
 import {
   parseHtmlAttrs,
   RAW_SKIP_HTML_TAGS,
   scanHtmlTokens,
 } from './engine/write';
-import { createHtmlPlugin } from './plugin';
+import { clipboardPlugin } from './stream';
 import { HtmlLimitError, type HtmlTreeReader, sourceLocation } from './tree';
 import type { HtmlWarningDiagnostic } from './types';
 
@@ -403,4 +404,11 @@ export const readTree: HtmlTreeReader = (
   };
 };
 
-export const createDefaultHtmlPlugin = () => createHtmlPlugin(readTree, true);
+export const createDefaultHtmlPlugin = () =>
+  clipboardPlugin(
+    (source) =>
+      readTree(source, 'slice', {
+        limits: DEFAULT_TEXT_PARSE_LIMITS,
+        recovery: false,
+      }).document.body
+  );

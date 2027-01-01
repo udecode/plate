@@ -1,12 +1,16 @@
 import * as C from '../core';
 import * as CL from '../interchange/conversion-laws';
-import { MAX_NODES, TooManyNodesError } from './engine/builder';
-import { tagOf } from './engine/read';
-import { type HtmlCodecs, resolveCodecs, resolveSchema } from './registry';
-import { type HtmlContent, type HtmlLoss, readHtmlContent } from './rules';
+import { type HtmlCodecLoss, tagOf } from './engine/read';
+import { createWidthSolver } from './lists-tables';
+import {
+  type HtmlCodecs,
+  resolveCodecs,
+  resolveSchema,
+  stateFor,
+} from './registry';
+import { readStream } from './stream';
 import { createStyleReader, isRawSpace } from './style';
 import {
-  HtmlLimitError,
   type HtmlKind,
   type HtmlTreeReader,
   prepareNotionClipboardHtml,
@@ -14,6 +18,18 @@ import {
 } from './tree';
 import type * as T from './types';
 
+type HtmlLoss = HtmlCodecLoss & {
+  attribute?: string;
+  owner: string;
+  path?: readonly number[];
+  tag?: string;
+};
+type HtmlContent = {
+  nodes: readonly C.NodeJSON[];
+  roots: Readonly<Record<string, readonly C.NodeJSON[]>>;
+  inlineOnly: boolean;
+  hasLost: boolean;
+};
 type HtmlReadResult =
   | Readonly<{
       diagnostics: readonly [T.HtmlErrorDiagnostic, ...T.HtmlDiagnostic[]];
@@ -65,7 +81,6 @@ const prepare = (
   root: Element,
   report: (loss: HtmlLoss) => void
 ): boolean => {
-  const seen = new Set<unknown>();
   const placeOf = (el: Element): number[] => {
     const path: number[] = [];
     for (let at: Node | null = el; at && at !== root; at = at.parentNode) {
@@ -75,9 +90,7 @@ const prepare = (
     }
     return path.toReversed();
   };
-  for (const { key, prepareDocument } of codecs.all) {
-    if (!prepareDocument || seen.has(prepareDocument)) continue;
-    seen.add(prepareDocument);
+  for (const [prepareDocument, key] of codecs.all) {
     try {
       prepareDocument({
         document: root.ownerDocument,
@@ -93,13 +106,13 @@ const prepare = (
       /* ignore */
     }
   }
-  return seen.size > 0;
+  return codecs.all.size > 0;
 };
 
 const fitContent = (
   { nodes, roots, ...rest }: HtmlContent,
   schema: C.EditorSchema,
-  _isSlice: boolean,
+  isSlice: boolean,
   report: (d: T.HtmlDiagnostic) => void
 ): HtmlContent => {
   let root = 'main';
@@ -152,7 +165,26 @@ const fitContent = (
       let next = fitted;
       if (C.isElementNode(fitted)) {
         const children = fitNodes(fitted.children);
-        if (fitted !== node || children !== fitted.children) {
+        if (!isSlice && children.length > 1) {
+          const pad = (n?: C.NodeJSON) =>
+            n?.type &&
+            schema.nodes.get(n.type)?.void &&
+            schema.nodes.get(n.type)?.inline;
+          if (pad(children[0]) || pad(children.at(-1))) {
+            next = {
+              ...fitted,
+              children: [
+                ...(pad(children[0]) ? [{ text: '' }] : []),
+                ...children,
+                ...(pad(children.at(-1)) ? [{ text: '' }] : []),
+              ],
+            };
+          }
+        }
+        if (
+          next === fitted &&
+          (fitted !== node || children !== fitted.children)
+        ) {
           next = { ...fitted, children };
         }
       }
@@ -181,13 +213,13 @@ const fitContent = (
     : { ...rest, nodes: top, roots: others };
 };
 
-export const readHtml = (
+const readHtml = (
   source: string,
   kind: HtmlKind,
   options: HtmlReadOptions
 ): HtmlReadResult => {
   CL.assertOptionsObject('HTML parse', options);
-  const { clipboard, editor, limits } = options;
+  const { clipboard, limits } = options;
   const lossPolicy = CL.resolveLossPolicy(options.lossPolicy);
   const codecs = resolveCodecs(options);
   const isSlice = kind === 'slice';
@@ -195,7 +227,9 @@ export const readHtml = (
     source,
     isSlice && PAGE.test(source) ? 'document' : kind,
     {
-      admitsMathml: codecs?.admitsMathml ?? false,
+      admitsMathml:
+        codecs.matches.some((r) => r.match.tags?.includes('math')) ||
+        lossPolicy === 'allow',
       allowUploadBlobs: Boolean(codecs?.known.has('upload')),
       limits,
       lossPolicy,
@@ -214,51 +248,113 @@ export const readHtml = (
   if (clipboard) prepareNotionClipboardHtml(root, clipboard);
   const report = (loss: HtmlLoss) =>
     diagnostics.push(lossDiag(loss, lossPolicy));
-  if (codecs?.hasPrepare && prepare(codecs, root, report)) tree.sanitize();
-  try {
-    const read = readHtmlContent(root, {
-      codecs,
-      editor,
-      isClipboard: clipboard !== undefined,
-      isSlice,
-      keepsSpaces:
-        options.collapseWhitespace === false ||
-        (!isSlice && isRawSpace(createStyleReader()(root), false)),
-      report,
-      source,
+  if (prepare(codecs, root, report)) tree.sanitize();
+  const schema = resolveSchema(options);
+  const roots: Record<string, C.NodeJSON[]> = {};
+  const unmappedMedia = new Set<string>();
+  const nodes = readStream(
+    root,
+    codecs,
+    source,
+    roots,
+    stateFor(codecs, options.editor),
+    options.collapseWhitespace === false ||
+      (!isSlice && isRawSpace(createStyleReader()(root), false)),
+    { widths: createWidthSolver },
+    (el, owner, lossKind, loss) =>
+      report({
+        owner,
+        kind: lossKind,
+        tag: tagOf(el),
+        message: `No HTML mapping for ${owner}.`,
+        ...loss,
+      }),
+    (el, claimed, li, custom) => {
+      const tag = tagOf(el);
+      if (
+        !custom &&
+        /^(img|iframe|video|audio)$/.test(tag) &&
+        (el.getAttribute('src') || el.querySelector('source'))
+      ) {
+        unmappedMedia.add(tag);
+      }
+      if (tag === 'canvas') {
+        report({
+          owner: 'core:html',
+          kind: 'element',
+          tag,
+          message: 'Unwrapped canvas.',
+        });
+      }
+      for (const attribute of el.getAttributeNames()) {
+        if (
+          !attribute.startsWith('data-editor-html-') ||
+          claimed.includes(attribute)
+        ) {
+          continue;
+        }
+        const part = attribute.slice(17);
+        if (
+          (li && /^(list-|checked)/.test(part)) ||
+          /^(indent|code-|language|paragraph-border-|space-)/.test(part) ||
+          (tag === 'table' &&
+            /^(border-style|layout|density|sticky-header|sticky-column|striped)$/.test(
+              part
+            ))
+        ) {
+          continue;
+        }
+        report({
+          owner: 'core:html',
+          kind: 'attribute',
+          attribute,
+          tag,
+          message: `No HTML mapping for ${attribute}.`,
+        });
+      }
+    }
+  );
+  if (unmappedMedia.size) {
+    const tags = [...unmappedMedia];
+    report({
+      owner: 'core:html',
+      kind: 'element',
+      tag: tags.length === 1 ? tags[0] : undefined,
+      message: `No HTML mapping for ${tags.map((tag) => `<${tag}>`).join(', ')}.`,
     });
-    const schema = resolveSchema(options);
-    const content = schema
-      ? fitContent(read, schema, isSlice, (loss) => diagnostics.push(loss))
-      : read;
-    const errors = CL.partitionErrorFirstDiagnostics(diagnostics);
-    if (errors) return { diagnostics: errors, ok: false };
-    return {
-      content:
-        content.nodes.length || content.hasLost || isSlice
-          ? content
-          : {
-              ...content,
-              nodes: [{ children: [{ text: '' }], type: 'paragraph' }],
-            },
-      diagnostics: diagnostics.filter(isWarning),
-      ok: true,
-    };
-  } catch (error) {
-    if (!(error instanceof TooManyNodesError)) throw error;
-    return {
-      diagnostics: [
-        new HtmlLimitError('maxNodes', MAX_NODES, MAX_NODES + 1).diagnostic,
-        ...diagnostics,
-      ],
-      ok: false,
-    };
   }
+  const inlineOnly =
+    nodes.length > 0 &&
+    nodes.every(
+      (n) => !n.type || n.type === 'link' || schema?.nodes.get(n.type)?.inline
+    );
+  const read: HtmlContent = {
+    nodes: inlineOnly ? [{ type: 'paragraph', children: nodes }] : nodes,
+    roots,
+    inlineOnly,
+    hasLost: false,
+  };
+  const content = schema
+    ? fitContent(read, schema, isSlice, (loss) => diagnostics.push(loss))
+    : read;
+  const errors = CL.partitionErrorFirstDiagnostics(diagnostics);
+  if (errors) return { diagnostics: errors, ok: false };
+  return {
+    content:
+      content.nodes.length || content.hasLost || isSlice
+        ? content
+        : {
+            ...content,
+            nodes: [{ children: [{ text: '' }], type: 'paragraph' }],
+          },
+    diagnostics: diagnostics.filter(isWarning),
+    ok: true,
+  };
 };
 
 const rootsOf = ({ roots }: HtmlContent) =>
   Object.keys(roots).length ? { roots } : undefined;
-export const toSlice = (content: HtmlContent): C.Slice => ({
+const toSlice = (content: HtmlContent): C.Slice => ({
   openEnd: 0,
   openStart: 0,
   value: {

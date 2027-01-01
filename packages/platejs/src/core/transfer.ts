@@ -368,7 +368,7 @@ export function decodeSlice(
     if (own) return own;
     for (const { type, decode } of facet(state, dataTransferFormatFacet)) {
       const text = data.get(type);
-      const slice = text ? decode?.(text, state) : null;
+      const slice = text ? decode?.(text, state, data) : null;
       if (slice) return slice;
     }
     const text = data.get('text/plain');

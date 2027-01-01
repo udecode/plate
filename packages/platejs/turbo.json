@@ -3989,7 +3989,8 @@
     "test:partition:html": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:html",
+        "source-hash:partition:comments",
+        "source-hash:partition:docx-paste",
         "source-hash:partition:labs-reference",
         "source-hash:partition:media",
         "source-hash:partition:root",
