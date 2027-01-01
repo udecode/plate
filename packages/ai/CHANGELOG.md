@@ -1,5 +1,11 @@
 # @platejs/ai
 
+## 53.6.10
+
+### Patch Changes
+
+- Updated `@platejs/markdown`.
+
 ## 53.6.9
 
 ### Patch Changes
