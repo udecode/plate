@@ -207,6 +207,7 @@ const extractExtraDeps = (absPath, { plateSrc, wwwRadixOverride, wwwSrc }) => {
 const computeGauntletClosure = ({
   dir,
   entries,
+  extraDirs,
   faultFiles,
   faultTargetsOnly,
   inlineScripts,
@@ -228,6 +229,14 @@ const computeGauntletClosure = ({
   if (dir) {
     for (const abs of listDirCodeFiles(join(real, dir))) {
       seedAbs.add(abs);
+    }
+  }
+  if (extraDirs) {
+    for (const { dir: extraDir, filter } of extraDirs) {
+      for (const abs of listDirCodeFiles(join(real, extraDir))) {
+        const rel = relPath(abs).replaceAll('\\', '/');
+        if (!filter || filter(rel)) seedAbs.add(abs);
+      }
     }
   }
 
@@ -341,6 +350,7 @@ const computeGauntletClosure = ({
 export const gauntletReach = ({
   dir,
   entries,
+  extraDirs,
   extraMatch,
   extraPaths = [],
   faultFiles = [],
@@ -389,6 +399,7 @@ export const gauntletReach = ({
     closure ??= computeGauntletClosure({
       dir,
       entries,
+      extraDirs,
       faultFiles,
       faultTargetsOnly,
       inlineScripts,

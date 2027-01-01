@@ -11,8 +11,9 @@ import {
 } from './affected.mjs';
 import { ENSURE_PLATEJS_DIST_INPUTS } from './targets.mjs';
 
-const AI_EXAMPLE_VALUE_RE =
-  /^apps\/www\/src\/registry\/examples\/values\/.*-value\.tsx?$/u;
+const isAiExampleValueFile = (file) =>
+  /^apps\/www\/src\/registry\/examples\/values\/.*-value\.tsx?$/u.test(file) &&
+  !/(?:huge|demo-values)/u.test(file);
 
 const codecsSourceAffected = gauntletReach({
   dir: 'tooling/gauntlet/codecs',
@@ -307,13 +308,19 @@ export const steps = [
       'Plate editor AI, lens, authored review, and safety modules pass the full adversarial AI gauntlet.',
     affected: gauntletReach({
       dir: 'tooling/gauntlet/ai',
-      extraMatch: (files) =>
-        files.some((file) => AI_EXAMPLE_VALUE_RE.test(file)),
+      extraDirs: [
+        {
+          dir: 'apps/www/src/registry/examples/values',
+          filter: isAiExampleValueFile,
+        },
+      ],
+      extraMatch: (files) => files.some(isAiExampleValueFile),
       extraPaths: [
         'content/docs/',
         'packages/platejs/package.json',
         'tooling/gauntlet/ai/',
       ],
+      productRoots: ['packages/platejs/src/', 'apps/www/src/registry/'],
     }),
     key: [],
   },
