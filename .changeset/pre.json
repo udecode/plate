@@ -283,6 +283,7 @@
     "page-box-margins-and-visible-scroll-sync",
     "pagination-clear-synthetic-split-on-neg-probe",
     "pagination-introspector-display-page-equality",
+    "pagination-moved-runs-and-page-chrome-entrypoint",
     "pagination-native-dom-cli",
     "pagination-native-dom-platejs",
     "pagination-page-box-effective-scale",
