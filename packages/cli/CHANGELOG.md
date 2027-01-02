@@ -1,5 +1,11 @@
 # @platejs/cli
 
+## 54.0.0-beta.216
+
+### Patch Changes
+
+- [`8fa2c96`](https://github.com/udecode/plate/commit/8fa2c96046c367612d6a3ec8860caeeb74fd9ec1) by [@zbeyens](https://github.com/zbeyens) – Remove support for a `plate sync` state file that has no `items` map
+
 ## 54.0.0-beta.215
 
 ### Patch Changes
