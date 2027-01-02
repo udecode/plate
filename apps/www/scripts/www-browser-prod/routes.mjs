@@ -3,6 +3,11 @@ export const BROWSER_PROD_MANIFEST_VERSION = 'v3';
 
 export const WWW_BROWSER_PROD_BUILD_PATHS = [
   'app/(app)/page.tsx',
+  'app/cn/page.tsx',
+  'app/cn/account/page.tsx',
+  'app/cn/blocks/page.tsx',
+  'app/cn/docs/[[...slug]]/page.tsx',
+  'app/cn/pricing/page.tsx',
   'app/(app)/bench/page.tsx',
   'app/(app)/blocks/page.tsx',
   'app/(app)/compare/page.tsx',
@@ -41,6 +46,11 @@ export const WWW_BROWSER_PROD_BUILD_PATHS = [
 
 const EXACT_COVERED_ROUTES = new Set([
   '/',
+  '/cn',
+  '/cn/account',
+  '/cn/blocks',
+  '/cn/docs',
+  '/cn/pricing',
   '/account',
   '/bench',
   '/blocks',

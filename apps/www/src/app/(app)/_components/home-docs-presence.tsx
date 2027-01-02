@@ -3,13 +3,14 @@
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 
-import { cn } from '@/lib/utils';
-
-import { HOME_MAYA_COLOR } from './home-apps';
 import { HOME_DOCS_PRESENCE } from './home-content';
+import { type MayaCaretPlacement, MayaPresenceCaret } from './home-docs-shared';
+
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
 
 const MAYA_DWELL_MS = 6000;
-const MAYA_LABEL_HEIGHT = 18;
+const MAYA_LABEL_HEIGHT = 16;
 const MAYA_LABEL_WIDTH = 48;
 
 type Box = Readonly<{
@@ -71,7 +72,7 @@ const useLiveMeasure = <T extends Record<string, unknown>>(
 ) => {
   const [value, setValue] = React.useState<T | null>(null);
 
-  React.useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!container) return undefined;
 
     let frame = 0;
@@ -122,9 +123,16 @@ const useLiveMeasure = <T extends Record<string, unknown>>(
     container.addEventListener('transitionrun', onTransitionStart);
     container.addEventListener('transitionend', onTransitionEnd);
     container.addEventListener('transitioncancel', onTransitionEnd);
-    schedule();
+    const { fonts } = container.ownerDocument;
+    fonts?.addEventListener?.('loadingdone', schedule);
+    let cancelled = false;
+    void fonts?.ready?.then(() => {
+      if (!cancelled) schedule();
+    });
+    measure();
 
     return () => {
+      cancelled = true;
       animating = false;
       cancelAnimationFrame(frame);
       resize.disconnect();
@@ -133,6 +141,7 @@ const useLiveMeasure = <T extends Record<string, unknown>>(
       container.removeEventListener('transitionrun', onTransitionStart);
       container.removeEventListener('transitionend', onTransitionEnd);
       container.removeEventListener('transitioncancel', onTransitionEnd);
+      fonts?.removeEventListener?.('loadingdone', schedule);
     };
   }, [container, read]);
 
@@ -196,7 +205,7 @@ export function MayaPresence({
 
           const wrapped = box.top - blockTop > 6;
           const flip = box.left > root.clientWidth - MAYA_LABEL_WIDTH;
-          let placement: 'above' | 'below' | 'beside' = wrapped
+          let placement: MayaCaretPlacement = wrapped
             ? flip
               ? 'below'
               : 'beside'
@@ -234,35 +243,15 @@ export function MayaPresence({
   if (!container || !caret) return null;
 
   return createPortal(
-    <span
-      aria-hidden
-      className="pointer-events-none absolute top-0 left-0 z-10 w-0.5 rounded-full"
-      contentEditable={false}
-      data-slot="home-presence-caret"
+    <MayaPresenceCaret
+      className="top-0 left-0"
+      flip={caret.flip}
+      placement={caret.placement}
       style={{
-        backgroundColor: HOME_MAYA_COLOR,
         height: caret.height,
         transform: `translate(${caret.left}px, ${caret.top}px)`,
       }}
-    >
-      <span
-        className={cn(
-          'absolute rounded-sm px-1 text-xs leading-4 font-semibold whitespace-nowrap text-white',
-          caret.placement === 'beside' && 'top-0 left-full rounded-tl-none',
-          caret.placement === 'above' &&
-            (caret.flip
-              ? 'right-0 bottom-full rounded-br-none'
-              : 'bottom-full left-0 rounded-bl-none'),
-          caret.placement === 'below' &&
-            (caret.flip
-              ? 'top-full right-0 rounded-tr-none'
-              : 'top-full left-0 rounded-tl-none')
-        )}
-        style={{ backgroundColor: HOME_MAYA_COLOR }}
-      >
-        Maya
-      </span>
-    </span>,
+    />,
     container
   );
 }

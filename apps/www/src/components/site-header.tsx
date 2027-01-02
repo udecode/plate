@@ -55,10 +55,9 @@ const DESKTOP_NAV_ITEMS = siteConfig.navItems.filter(
   (item) => item.href !== '/create'
 );
 
-function MobileNavFallback() {
+function MobileNavFallback({ locale }: { locale: 'cn' | 'en' }) {
   return (
     <Button
-      aria-label="Toggle Menu"
       size="icon"
       variant="ghost"
       className="extend-touch-target mr-1 flex size-8 shrink-0 touch-manipulation items-center justify-center px-0 lg:hidden"
@@ -68,6 +67,9 @@ function MobileNavFallback() {
           <span className="absolute top-1/2 left-0 block h-0.5 w-4 -translate-y-[5px] bg-foreground" />
           <span className="absolute top-1/2 left-0 block h-0.5 w-4 translate-y-[3px] bg-foreground" />
         </div>
+        <span className="sr-only">
+          {locale === 'cn' ? '切换菜单' : 'Toggle Menu'}
+        </span>
       </div>
     </Button>
   );
@@ -180,7 +182,7 @@ export function SiteHeader({ locale = 'en' }: { locale?: 'cn' | 'en' }) {
     >
       <div className="container-wrapper px-4 sm:px-6 3xl:fixed:px-0">
         <div className="no-scrollbar flex h-(--header-height) min-w-0 items-center overflow-x-auto **:data-[slot=separator]:h-4! 3xl:fixed:container">
-          <Suspense fallback={<MobileNavFallback />}>
+          <Suspense fallback={<MobileNavFallback locale={locale} />}>
             <MobileNav
               className="flex shrink-0 lg:hidden"
               items={COMMAND_NAV_ITEMS}

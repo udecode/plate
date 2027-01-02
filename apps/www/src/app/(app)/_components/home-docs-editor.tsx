@@ -29,6 +29,7 @@ import {
 } from './home-content';
 import { HOME_DOCS_LINT_RULES } from './home-docs-lint-rules';
 import { MayaPresence } from './home-docs-presence';
+import { HOME_DOCS_COMPACT_EDITOR_CLASS } from './home-docs-shared';
 
 export function seedHomeDocsSuggestion(editor: Editor) {
   if (!hasPlugin(editor, 'authored')) return;
@@ -91,7 +92,7 @@ export function HomeDocsEditor({ compact }: { compact: boolean }) {
         // The sm+ start padding clears the 22px block gutter plus the -8px
         // locked-block margin on §8.4; mobile uses the inline corner lock icon.
         compact
-          ? 'ps-5 pe-4 pt-4 pb-12 text-base sm:ps-8 sm:pe-3 sm:text-sm [&_h1]:text-[1.25rem] [&_h1]:leading-7 [&_h2]:mt-4 [&_h2]:text-base'
+          ? HOME_DOCS_COMPACT_EDITOR_CLASS
           : 'ps-5 pe-4 pt-6 pb-16 sm:ps-[max(2.25rem,calc(50%-470px))] sm:pe-6 sm:pt-8'
       )}
       editorVariant="none"

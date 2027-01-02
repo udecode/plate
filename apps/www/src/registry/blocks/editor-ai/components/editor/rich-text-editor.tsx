@@ -28,10 +28,7 @@ import * as React from 'react';
 import { createLazyAIKit } from '@/registry/components/editor/ai-lazy-kit';
 import { CopilotKit } from '@/registry/components/editor/copilot';
 import { createEditorKit } from '@/registry/components/editor/create-editor-kit';
-import {
-  DiscussionKit,
-  DiscussionSlots,
-} from '@/registry/components/editor/discussion';
+import { DiscussionKit } from '@/registry/components/editor/discussion';
 import {
   Editor,
   EditorContainer,
@@ -42,10 +39,7 @@ import {
   FixedToolbarButtons,
   FixedToolbarPlugin,
 } from '@/registry/components/editor/fixed-toolbar-buttons';
-import {
-  FloatingDiscussionKit,
-  FloatingDiscussionSlots,
-} from '@/registry/components/editor/floating-discussion';
+import { FloatingDiscussionKit } from '@/registry/components/editor/floating-discussion';
 import { readFloatingDiscussionItems } from '@/registry/components/editor/floating-discussion-layout';
 import { lazyComponent } from '@/registry/components/editor/lazy-component';
 import { LockKit } from '@/registry/components/editor/lock';
@@ -261,18 +255,6 @@ export function RichTextEditor({
       ...(floatingDiscussion ? FloatingDiscussionKit : DiscussionKit),
       ...(enableBlockLock ? LockKit : []),
       CommentsPlugin.configure({ initialComments }),
-      ...Object.entries(
-        floatingDiscussion ? FloatingDiscussionSlots : DiscussionSlots
-      ).map(([name, component]) =>
-        slotView(
-          name === 'wrapRoot'
-            ? 'wrapRoot'
-            : name === 'beforeEditable' || name === 'beforeContainer'
-              ? 'beforeEditable'
-              : 'afterEditable',
-          component
-        )
-      ),
       ...(plugins ?? []),
     ],
     userId,

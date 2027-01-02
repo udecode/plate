@@ -734,6 +734,19 @@
   }
 }
 
+@supports (top: anchor(top)) {
+  [data-slot='home-docs-fallback'] [data-floating-discussion] {
+    top: calc(anchor(--home-docs-redline top) - 16px);
+  }
+}
+
+@supports (left: round(1px, 1px)) {
+  [data-slot='home-docs-fallback'] [data-floating-discussion] {
+    right: auto;
+    left: round(nearest, 100% - 280px, 1px);
+  }
+}
+
 @media print {
   @page {
     margin: 16mm;

@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "id": "2027-01-02-editor-ai-single-discussion-slots",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2027-01-02-editor-ai-single-discussion-slots.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2027-01-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Remove duplicate discussion slot registrations in editor-ai",
+  "targets": [
+    {
+      "name": "editor-ai",
+      "files": [
+        "apps/www/src/registry/blocks/editor-ai/components/editor/rich-text-editor-value.ts",
+        "apps/www/src/registry/blocks/editor-ai/components/editor/rich-text-editor.tsx",
+        "apps/www/src/registry/blocks/editor-ai/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2027-01-02-editor-ai-remove-duplicate-discussion-slot-5c2fca71",
+      "kind": "fix",
+      "summary": "Remove duplicate `FloatingDiscussionSlots` and `DiscussionSlots` registrations in `RichTextEditor` so discussion overlays mount once.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["editor-ai"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2027-01-02",
+          "entry": "2027-01-02-editor-ai-single-discussion-slots",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
