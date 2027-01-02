@@ -406,67 +406,65 @@ export function unsyncSyncedBlockPortal(
   });
 }
 
-/**
- * Post-HTML-decode helper: Plate's core `htmlDecode` mints fresh
- * `synced_block:<nanoid>` content-root keys on decode. When an element carried
- * `data-editor-html-synced-block-root` (stored in `relinkRootKey` by decode),
- * this helper restores the canonical `synced:<id>` root key and deduplicates
- * shared roots across multiple hosts in one document.
- */
+/** Restores canonical `synced:<id>` roots from `htmlSyncedRoot` after HTML decode. */
 export function relinkHtmlSyncedRoots<T>(document: T): T {
-  if (!isPlainObject(document)) return document;
-  const { children } = document;
-  const roots = isPlainObject(document.roots) ? document.roots : {};
-  if (!Array.isArray(children)) return document;
-
-  const nextRoots: Record<string, unknown> = { ...roots };
+  if (!isPlainObject(document) || !Array.isArray(document.children)) {
+    return document;
+  }
+  const nextRoots: Record<string, unknown> = isPlainObject(document.roots)
+    ? { ...document.roots }
+    : {};
   const replacedKeys = new Set<string>();
+  let changed = false;
 
   const rewriteNodes = (nodes: readonly unknown[]): unknown[] =>
     nodes.map((node) => {
       if (!isPlainObject(node)) return node;
       if (
         node.type === SYNCED_BLOCK_TYPE &&
-        typeof node.htmlSyncedRoot === 'string' &&
-        isPlainObject(node.childRoots)
+        typeof node.htmlSyncedRoot === 'string'
       ) {
         const canonicalId = parseTransclusionRootKey(node.htmlSyncedRoot);
-        const generatedKey = node.childRoots.body;
-        if (canonicalId !== null && typeof generatedKey === 'string') {
+        if (canonicalId !== null) {
           const canonicalKey = toTransclusionRootKey(canonicalId);
-          if (
-            nextRoots[canonicalKey] === undefined &&
-            nextRoots[generatedKey] !== undefined
-          ) {
-            nextRoots[canonicalKey] = nextRoots[generatedKey];
-          }
-          if (generatedKey !== canonicalKey) {
+          const childRoots = isPlainObject(node.childRoots)
+            ? node.childRoots
+            : {};
+          const generatedKey =
+            typeof childRoots.body === 'string' ? childRoots.body : undefined;
+          if (generatedKey && generatedKey !== canonicalKey) {
+            if (
+              nextRoots[canonicalKey] === undefined &&
+              nextRoots[generatedKey] !== undefined
+            ) {
+              nextRoots[canonicalKey] = nextRoots[generatedKey];
+            }
             replacedKeys.add(generatedKey);
           }
+          changed = true;
           const { htmlSyncedRoot: _drop, ...rest } = node;
-          return {
-            ...rest,
-            childRoots: { ...node.childRoots, body: canonicalKey },
-          };
+          return { ...rest, childRoots: { ...childRoots, body: canonicalKey } };
         }
       }
       if (Array.isArray(node.children)) {
-        return { ...node, children: rewriteNodes(node.children) };
+        const nextChildren = rewriteNodes(node.children);
+        if (nextChildren !== node.children) {
+          return { ...node, children: nextChildren };
+        }
       }
       return node;
     });
 
-  const nextChildren = rewriteNodes(children);
-  for (const oldKey of replacedKeys) {
-    delete nextRoots[oldKey];
-  }
-
-  return {
-    ...document,
-    children: nextChildren,
-    roots: nextRoots,
-  };
+  const nextChildren = rewriteNodes(document.children);
+  if (!changed) return document;
+  for (const oldKey of replacedKeys) delete nextRoots[oldKey];
+  return { ...document, children: nextChildren, roots: nextRoots };
 }
+
+const relinkSyncedSlice = (slice: Slice): Slice => {
+  const value = relinkHtmlSyncedRoots(slice.value);
+  return value === slice.value ? slice : { ...slice, value };
+};
 
 const isStructuredComponentKind = (
   value: unknown
@@ -1069,10 +1067,11 @@ const RawSyncedBlockPlugin = definePlugin<
           };
         },
       }),
-      override(InsertSlice, ({ input: rawSlice, next, tx }) => {
+      override(InsertSlice, ({ input: incomingSlice, next, tx }) => {
         const editor = editorOf(tx);
         if (!editor) return next();
 
+        const rawSlice = relinkSyncedSlice(incomingSlice);
         const sliceIds = extractTransclusionIdsFromSlice(rawSlice);
         if (sliceIds.length === 0) return next();
 
@@ -1189,7 +1188,7 @@ const RawSyncedBlockPlugin = definePlugin<
           const activeDocId = getPluginStore(state, SYNCED_BLOCK_STORE_REF).get(
             'getSourceDocument'
           )?.()?.documentId;
-          return normalizeTransclusionPasteSlice(slice, {
+          return normalizeTransclusionPasteSlice(relinkSyncedSlice(slice), {
             ...(activeDocId ? { activeDocId } : {}),
           });
         },
