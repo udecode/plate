@@ -40,15 +40,8 @@ const isScalarFieldValue = (
   typeof value === 'boolean' ||
   (typeof value === 'number' && Number.isFinite(value));
 
-const isStringArray = (value: unknown): value is readonly string[] => {
-  if (!Array.isArray(value)) return false;
-
-  for (const entry of value) {
-    if (typeof entry !== 'string') return false;
-  }
-
-  return true;
-};
+const isStringArray = (value: unknown): value is readonly string[] =>
+  Array.isArray(value) && value.every((entry) => typeof entry === 'string');
 
 export const isFieldValue = (value: unknown): value is FieldValue =>
   isScalarFieldValue(value) || isStringArray(value);
@@ -59,50 +52,38 @@ export const isMinCount = (value: unknown): value is number =>
 export const isMaxCount = (value: unknown): value is number =>
   typeof value === 'number' && Number.isInteger(value) && value >= 1;
 
+const sameMultiset = (left: readonly string[], right: readonly string[]) => {
+  if (left.length !== right.length) return false;
+  const counts = new Map<string, number>();
+  for (const entry of left) counts.set(entry, (counts.get(entry) ?? 0) + 1);
+  for (const entry of right) {
+    const count = counts.get(entry) ?? 0;
+    if (count === 0) return false;
+    counts.set(entry, count - 1);
+  }
+  return true;
+};
+
 export const sameFieldValue = (
   left: FieldValue | undefined,
   right: FieldValue | undefined
-): boolean => {
-  if (Array.isArray(left) && Array.isArray(right)) {
-    if (left.length !== right.length) return false;
-
-    const counts = new Map<string, number>();
-
-    for (const entry of left) {
-      counts.set(entry, (counts.get(entry) ?? 0) + 1);
-    }
-    for (const entry of right) {
-      const count = counts.get(entry) ?? 0;
-
-      if (count === 0) return false;
-      counts.set(entry, count - 1);
-    }
-
-    return true;
-  }
-
-  return Object.is(left, right);
-};
+): boolean =>
+  Array.isArray(left) && Array.isArray(right)
+    ? sameMultiset(left, right)
+    : Object.is(left, right);
 
 export const isFieldOptions = (
   value: unknown
 ): value is readonly FieldOption[] => {
   if (!Array.isArray(value)) return false;
-
   const seen = new Set<string>();
-
-  for (const option of value) {
-    if (
-      typeof option?.label !== 'string' ||
-      typeof option.value !== 'string' ||
-      seen.has(option.value)
-    ) {
-      return false;
-    }
-    seen.add(option.value);
-  }
-
-  return true;
+  return value.every(
+    (option) =>
+      typeof option?.label === 'string' &&
+      typeof option.value === 'string' &&
+      !seen.has(option.value) &&
+      Boolean(seen.add(option.value))
+  );
 };
 
 const isConditionRecord = (
@@ -111,11 +92,14 @@ const isConditionRecord = (
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const isFieldConditionTest = (value: unknown): value is FieldConditionTest => {
-  if (!isConditionRecord(value)) return false;
-  if (Object.hasOwn(value, 'all') || Object.hasOwn(value, 'any')) return false;
-
+  if (
+    !isConditionRecord(value) ||
+    Object.hasOwn(value, 'all') ||
+    Object.hasOwn(value, 'any')
+  ) {
+    return false;
+  }
   const { ref, test, value: compared } = value;
-
   return (
     typeof ref === 'string' &&
     Object.values(FIELD_TESTS).some((tests) =>
@@ -127,41 +111,31 @@ const isFieldConditionTest = (value: unknown): value is FieldConditionTest => {
 
 export const isFieldCondition = (value: unknown): value is FieldCondition => {
   if (!isConditionRecord(value)) return false;
-
   const hasAll = Object.hasOwn(value, 'all');
   const hasAny = Object.hasOwn(value, 'any');
-
   if (hasAll && hasAny) return false;
   if (hasAll || hasAny) {
-    if (Object.hasOwn(value, 'ref')) return false;
-
     const list = hasAll ? value.all : value.any;
-
-    if (!Array.isArray(list) || list.length < 2) return false;
-
-    for (const entry of list) {
-      if (!isFieldConditionTest(entry)) return false;
-    }
-
-    return true;
+    return (
+      !Object.hasOwn(value, 'ref') &&
+      Array.isArray(list) &&
+      list.length >= 2 &&
+      list.every(isFieldConditionTest)
+    );
   }
-
   return isFieldConditionTest(value);
 };
 
 const conditionTests = (
   condition: FieldCondition | undefined
-): readonly FieldConditionTest[] => {
-  if (!condition) return [];
-  if (Object.hasOwn(condition, 'all')) {
-    return (condition as Readonly<{ all: readonly FieldConditionTest[] }>).all;
-  }
-  if (Object.hasOwn(condition, 'any')) {
-    return (condition as Readonly<{ any: readonly FieldConditionTest[] }>).any;
-  }
-
-  return [condition as FieldConditionTest];
-};
+): readonly FieldConditionTest[] =>
+  !condition
+    ? []
+    : Object.hasOwn(condition, 'all')
+      ? (condition as Readonly<{ all: readonly FieldConditionTest[] }>).all
+      : Object.hasOwn(condition, 'any')
+        ? (condition as Readonly<{ any: readonly FieldConditionTest[] }>).any
+        : [condition as FieldConditionTest];
 
 const conditionForm = (condition: FieldCondition): 'all' | 'any' | 'one' =>
   Object.hasOwn(condition, 'all')
@@ -183,32 +157,14 @@ const conditionTestKey = ({ ref, test, value }: FieldConditionTest) =>
 export const sameFieldCondition = (
   left: FieldCondition | undefined,
   right: FieldCondition | undefined
-): boolean => {
-  if (!left || !right) return left === right;
-  if (conditionForm(left) !== conditionForm(right)) return false;
-
-  const leftTests = conditionTests(left);
-  const rightTests = conditionTests(right);
-
-  if (leftTests.length !== rightTests.length) return false;
-
-  const counts = new Map<string, number>();
-
-  for (const entry of rightTests) {
-    const key = conditionTestKey(entry);
-
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  for (const entry of leftTests) {
-    const key = conditionTestKey(entry);
-    const count = counts.get(key) ?? 0;
-
-    if (count === 0) return false;
-    counts.set(key, count - 1);
-  }
-
-  return true;
-};
+): boolean =>
+  !left || !right
+    ? left === right
+    : conditionForm(left) === conditionForm(right) &&
+      sameMultiset(
+        conditionTests(left).map(conditionTestKey),
+        conditionTests(right).map(conditionTestKey)
+      );
 
 export const isFieldName = (value: unknown): value is string =>
   typeof value === 'string' &&
@@ -251,20 +207,17 @@ export const fitsField = (
       return typeof value === 'string' && isIsoDate(value);
     }
     case 'multiple': {
-      if (!isStringArray(value)) return false;
-      if (max !== undefined && isMaxCount(max) && value.length > max) {
+      if (
+        !isStringArray(value) ||
+        (max !== undefined && isMaxCount(max) && value.length > max)
+      ) {
         return false;
       }
-
       const known = new Set(options.map((option) => option.value));
-      const seen = new Set<string>();
-
-      for (const entry of value) {
-        if (!known.has(entry) || seen.has(entry)) return false;
-        seen.add(entry);
-      }
-
-      return true;
+      return (
+        new Set(value).size === value.length &&
+        value.every((entry) => known.has(entry))
+      );
     }
     case 'number': {
       return (
@@ -392,33 +345,21 @@ const fitsSetting = (
   setting: (typeof SHAPED_SETTINGS)[number]
 ) => {
   if (field[setting] === undefined) return true;
-
-  switch (setting) {
-    case 'max': {
-      return (
-        field.kind === 'multiple' &&
-        isMaxCount(field.max) &&
-        (field.min === undefined ||
-          !isMinCount(field.min) ||
-          field.min <= field.max)
-      );
-    }
-    case 'min': {
-      return (
-        field.kind === 'multiple' &&
-        isMinCount(field.min) &&
-        (field.max === undefined ||
-          !isMaxCount(field.max) ||
-          field.min <= field.max)
-      );
-    }
-    case 'options': {
-      return field.kind === 'choice' || field.kind === 'multiple';
-    }
-    default: {
-      return fitsField(field, field.value);
-    }
+  if (setting === 'options') {
+    return field.kind === 'choice' || field.kind === 'multiple';
   }
+  if (setting === 'value') return fitsField(field, field.value);
+  const boundsOk =
+    field.min === undefined ||
+    field.max === undefined ||
+    !isMinCount(field.min) ||
+    !isMaxCount(field.max) ||
+    field.min <= field.max;
+  return (
+    field.kind === 'multiple' &&
+    (setting === 'max' ? isMaxCount(field.max) : isMinCount(field.min)) &&
+    boundsOk
+  );
 };
 
 export const unfitSettings = (field: FieldShape) =>

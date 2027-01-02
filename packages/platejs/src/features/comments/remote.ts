@@ -1,6 +1,6 @@
 // The copy that one user has of a store somewhere else. What they do shows at once, waits here until the server has it, and
 // goes away again when the server refuses it.
-import { cloneJsonValue } from './admission';
+import { cloneJsonValue, remoteWaiters } from './admission';
 import {
   admitComment,
   advance,
@@ -93,7 +93,8 @@ export function remoteComments(
   /** How many reads in a row did not get through. */
   let failures = 0;
   let waiting: ReturnType<typeof setTimeout> | undefined;
-  let isSending = false;
+  let sending: Promise<void> | null = null;
+  let lastSync: Promise<void> = Promise.resolve();
   let reads = 0;
   let latest = 0;
 
@@ -126,22 +127,21 @@ export function remoteComments(
     const entry = pending.get(mutationId);
     let receipt = answer;
     if (entry) {
-      const { draft } = entry;
       if (
         answer.status === 'conflict' ||
         (answer.hash && answer.hash !== entry.hash)
       ) {
         receipt = { mutationId, status: 'conflict' };
-        conflicts.set(mutationId, draft);
+        conflicts.set(mutationId, entry.draft);
       }
       drop(mutationId);
-      touch(draft.thread);
     }
     receipts.set(mutationId, {
       ...receipt,
-      revision,
+      revision: entry ? revision + 1 : revision,
       ...(entry && { hash: entry.original, thread: entry.draft.thread }),
     });
+    if (entry) touch(entry.draft.thread);
   };
   /** Forgets everything, since this user may not read it any more. */
   const purge = () => {
@@ -271,67 +271,74 @@ export function remoteComments(
           ('message' in draft && id === draft.message) ||
           observed(draft.seen, each))
     );
-  const drain = async () => {
-    if (isSending || isWithdrawn) return;
-    isSending = true;
-    for (const [id, entry] of pending) {
-      if (entry.isSent) break;
-      const { draft } = entry;
-      if (entry.timer || entry.tries >= MAX_TRIES || isEarly(draft)) continue;
-      try {
-        if (!entry.wire) {
-          const wire = await wireOf(draft);
-          entry.hash = hashOf(wire);
-          entry.wire = wire;
+  const drain = async (): Promise<void> => {
+    if (isWithdrawn) return;
+    if (sending) return sending.then(drain);
+    const run = (async () => {
+      for (const [id, entry] of pending) {
+        if (entry.isSent) break;
+        const { draft } = entry;
+        if (entry.timer || entry.tries >= MAX_TRIES || isEarly(draft)) continue;
+        try {
+          if (!entry.wire) {
+            const wire = await wireOf(draft);
+            entry.hash = hashOf(wire);
+            entry.wire = wire;
+          }
+          if (!pending.has(id)) continue;
+          const answer = await server.submit(
+            entry.wire,
+            life.signal,
+            clocksMissing(seen, entry.wire)
+          );
+          if (!pending.has(id)) continue;
+          const { seq = 0, status } = answer;
+          if (status === 'rejected' || status === 'conflict') {
+            finish(answer);
+            continue;
+          }
+          if (status === 'queued' || status === 'committed') {
+            entry.isSent = true;
+            floor = Math.max(floor, seq);
+            if (status === 'committed') await sync(life.signal, false);
+            if (pending.has(id)) break;
+            continue;
+          }
+        } catch {
+          // The connection is gone, which the wait below is for.
         }
         if (!pending.has(id)) continue;
-        const answer = await server.submit(
-          entry.wire,
-          life.signal,
-          clocksMissing(seen, entry.wire)
+        entry.timer = setTimeout(
+          () => {
+            entry.timer = undefined;
+            void sync();
+          },
+          FIRST_WAIT * 2 ** entry.tries
         );
-        if (!pending.has(id)) continue;
-        const { seq = 0, status } = answer;
-        if (status === 'rejected' || status === 'conflict') {
-          finish(answer);
-          continue;
-        }
-        if (status === 'queued' || status === 'committed') {
-          entry.isSent = true;
-          floor = Math.max(floor, seq);
-          if (status === 'committed') await sync();
-          if (pending.has(id)) break;
-          continue;
-        }
-      } catch {
-        // The connection is gone, which the wait below is for.
+        entry.tries += 1;
       }
-      if (!pending.has(id)) continue;
-      entry.timer = setTimeout(
-        () => {
-          entry.timer = undefined;
-          void sync();
-        },
-        FIRST_WAIT * 2 ** entry.tries
-      );
-      entry.tries += 1;
-    }
-    isSending = false;
+    })();
+    sending = run;
+    await run;
+    if (sending === run) sending = null;
   };
-  const sync = async (signal = life.signal) => {
+  const sync = async (signal = life.signal, shouldDrain = true) => {
     reads += 1;
     const read = reads;
     const isOver = () => life.signal.aborted || signal.aborted;
     try {
       const delta = await server.pull(cursor, signal);
-      if (isOver() || read < latest) return;
+      if (isOver() || read < latest) {
+        if (shouldDrain && sending) await sending;
+        return;
+      }
       latest = read;
       apply(delta);
       if (failures) pending.forEach(retry);
       failures = 0;
       clearTimeout(waiting);
       waiting = undefined;
-      void drain();
+      if (shouldDrain) await drain();
     } catch {
       if (isOver() || waiting) return;
       // The server cannot tell a page that lost the connection when it is back.
@@ -345,9 +352,27 @@ export function remoteComments(
       failures += 1;
     }
   };
+  const waitOn = async (
+    work: Promise<unknown>,
+    signal?: AbortSignal,
+    soon?: boolean
+  ) => {
+    if (!signal && !soon) {
+      await work;
+      return;
+    }
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const end = () => resolve();
+    if (signal?.aborted) end();
+    else signal?.addEventListener('abort', end, { once: true });
+    if (soon) setTimeout(end, 0);
+    await Promise.race([work, promise]);
+    signal?.removeEventListener('abort', end);
+  };
   const stop = server.watch(() => void sync());
 
-  return {
+  const store: CommentStore &
+    Readonly<{ conflicts: () => readonly CommentCommand[] }> = {
     close() {
       life.abort();
       clearTimeout(waiting);
@@ -359,13 +384,8 @@ export function remoteComments(
     conflicts: () => [...conflicts.values()],
     async pull(after, signal) {
       signal?.throwIfAborted();
-      const { promise, resolve } = Promise.withResolvers<void>();
-      const end = () => resolve();
-      signal?.addEventListener('abort', end);
       // What the user just did is here already, and does not wait for the server.
-      if (pending.size) setTimeout(end, 0);
-      await Promise.race([sync(signal), promise]);
-      signal?.removeEventListener('abort', end);
+      await waitOn(sync(signal), signal, pending.size > 0);
       signal?.throwIfAborted();
       if (isWithdrawn || life.signal.aborted) return nothingOf(scope);
       const { context, view } = overlay();
@@ -448,9 +468,25 @@ export function remoteComments(
         for (const each of pending.values()) {
           if (each.draft.thread === draft.thread) retry(each);
         }
-        void sync();
+        lastSync = sync();
         return end('queued');
       }),
     watch,
   };
+
+  remoteWaiters.set(store, async (id, signal) => {
+    await waitOn(
+      lastSync.then(() => sending),
+      signal
+    );
+    if (!signal?.aborted) return store.result(id);
+    const entry = pending.get(id);
+    if (entry && !entry.isSent) {
+      drop(id);
+      touch(entry.draft.thread);
+    }
+    return receiptOf(id)('aborted');
+  });
+
+  return store;
 }

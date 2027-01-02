@@ -159,16 +159,25 @@ function context(
   start: number,
   end: number,
   { prefix, suffix, hint }: TextQuoteAnchor
-): number {
+) {
   const has = (part: string, at: number) =>
     part !== '' && at >= 0 && text.startsWith(part, at);
   const near = prefix.slice(-8);
+  const afterNear = suffix.slice(0, 8);
   const before = has(prefix, start - prefix.length)
     ? 2
     : Number(has(near, start - near.length));
-  const after = has(suffix, end) ? 2 : Number(has(suffix.slice(0, 8), end));
-  const close = hint === undefined ? 0 : 1 / (1 + Math.abs(start - hint));
-  return before + after + close;
+  const after = has(suffix, end) ? 2 : Number(has(afterNear, end));
+  const around =
+    (before === 2 ? prefix.length : before && near.length) +
+    (after === 2 ? suffix.length : after && afterNear.length);
+  return {
+    around,
+    score:
+      before +
+      after +
+      (hint === undefined ? 0 : 1 / (1 + Math.abs(start - hint))),
+  };
 }
 interface Hit {
   readonly start: number;
@@ -185,7 +194,8 @@ const cell = (row: Int32Array, at: number): number => row[at] ?? 0;
 function fuzzy(
   text: string,
   anchor: TextQuoteAnchor,
-  limit: number
+  limit: number,
+  minContext: number
 ): readonly Hit[] {
   const { exact, hint = 0 } = anchor;
   const size = exact.length;
@@ -218,11 +228,13 @@ function fuzzy(
     const errors = cell(nextCost, size);
     const start = cell(nextOrigin, size);
     if (errors <= limit && start < j) {
-      const score = context(text, start, j, anchor);
-      const hit = { start, end: j, errors, score };
-      const last = hits.at(-1);
-      if (!last || start >= last.end) hits.push(hit);
-      else if (isBetter(hit, last)) hits[hits.length - 1] = hit;
+      const { around, score } = context(text, start, j, anchor);
+      if (around >= minContext) {
+        const hit = { start, end: j, errors, score };
+        const last = hits.at(-1);
+        if (!last || start >= last.end) hits.push(hit);
+        else if (isBetter(hit, last)) hits[hits.length - 1] = hit;
+      }
     }
     [cost, nextCost, origin, nextOrigin] = [nextCost, cost, nextOrigin, origin];
   }
@@ -244,12 +256,13 @@ export function relocateTextQuoteAnchor(
   let hits: Hit[] = [];
   for (let i = text.indexOf(exact); i >= 0; i = text.indexOf(exact, i + 1)) {
     const end = i + exact.length;
-    const score = context(text, i, end, anchor);
+    const { score } = context(text, i, end, anchor);
     hits.push({ start: i, end, errors: 0, score });
   }
   const isExact = hits.length > 0;
   const limit = Math.floor(exact.length * maxErrorRatio);
-  if (!isExact && limit > 0) hits = [...fuzzy(text, anchor, limit)];
+  const minContext = Math.min(2, quote.prefix.length + quote.suffix.length);
+  if (!isExact && limit > 0) hits = [...fuzzy(text, anchor, limit, minContext)];
   const [first] = hits;
   if (!first) return { status: 'orphaned' };
   const best = hits.reduce((a, b) => (isBetter(b, a) ? b : a), first);
