@@ -41,7 +41,7 @@ import { CodeBlockCommand } from './code-block-command';
 import { CodeBlockWrapper } from './code-block-wrapper';
 import { BusinessModuleInfo, ProSliceInfo } from './commercial-doc-info';
 import { ComponentExample } from './component-example';
-import { ComponentPreview } from './component-preview';
+import { ServerComponentPreview } from './component-preview-server';
 import { ComponentSource } from './component-source';
 import { QuickstartPrompt } from './copy-prompt-dialog';
 import { OwnershipTable, TierCallout, TierTable } from './docs-tiers';
@@ -112,7 +112,7 @@ export const mdxComponents = {
   CodeTabs,
   ComponentExample,
   ComponentInstallation,
-  ComponentPreview,
+  ComponentPreview: ServerComponentPreview,
   ComponentProps,
   ComponentSource,
   DevelopmentOnly,

@@ -84,7 +84,7 @@ function PreviewSurface({
     >
       <ExampleViewportGate eager={eager} fallback={fallback}>
         <React.Suspense fallback={fallback}>
-          {mounted ? (
+          {eager || mounted ? (
             <ExampleErrorBoundary name={name} resetKey={resetKey}>
               <div
                 key={resetKey}
@@ -114,6 +114,7 @@ function ComponentPreviewInner({
   console: consoleEnabled = false,
   description,
   eager = false,
+  eagerPreview,
   extractClassname,
   extractedClassNames,
   height,
@@ -134,6 +135,7 @@ function ComponentPreviewInner({
   dependencies?: string[];
   description?: string;
   eager?: boolean;
+  eagerPreview?: React.ReactNode;
   extractClassname?: boolean;
   extractedClassNames?: string;
   height?: string;
@@ -148,23 +150,26 @@ function ComponentPreviewInner({
   const exampleConsole = useExampleConsole();
   const registryEntry: unknown = Index[name];
   const appPreview = registryEntry ? undefined : getAppPreview(name);
-  const Component =
-    getDemoHost(name) ?? Index[name]?.component ?? appPreview?.component;
+  const Component = eagerPreview
+    ? undefined
+    : (getDemoHost(name) ?? Index[name]?.component ?? appPreview?.component);
 
-  const Preview = Component ? (
-    React.createElement(Component, {
-      ...props,
-      id: props.id ?? name.replace('-demo', ''),
-    })
-  ) : (
-    <p className="text-sm text-muted-foreground">
-      Component{' '}
-      <code className="relative rounded bg-muted px-[0.3rem] py-[0.2rem] font-mono text-sm">
-        {name}
-      </code>{' '}
-      not found in registry.
-    </p>
-  );
+  const Preview =
+    eagerPreview ??
+    (Component ? (
+      React.createElement(Component, {
+        ...props,
+        id: props.id ?? name.replace('-demo', ''),
+      })
+    ) : (
+      <p className="text-sm text-muted-foreground">
+        Component{' '}
+        <code className="relative rounded bg-muted px-[0.3rem] py-[0.2rem] font-mono text-sm">
+          {name}
+        </code>{' '}
+        not found in registry.
+      </p>
+    ));
 
   const item =
     props.item ??

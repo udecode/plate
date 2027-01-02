@@ -12,10 +12,12 @@ import {
   BoldPlugin,
   CodePlugin,
   deleteRange,
+  HistoryPlugin,
   insertText,
   isElementNode,
   ItalicPlugin,
   type NodeJSON,
+  TrailingBlockPlugin,
   UnderlinePlugin,
   valueOf,
 } from 'platejs';
@@ -30,13 +32,15 @@ import {
 import { createEditor, EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
-import {
-  AgentChat,
-  type AgentChatStarterPrompt,
-} from '@/registry/components/editor/agent-chat';
+import type { AgentChatStarterPrompt } from '@/registry/components/editor/agent-chat';
+import { AIKit } from '@/registry/components/editor/ai';
 import { AiCaret } from '@/registry/components/editor/ai-caret';
 import { aiVisibilityLens } from '@/registry/components/editor/ai-lens';
 import { AIToolbarButton } from '@/registry/components/editor/ai-toolbar-button';
+import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
+import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
+import { BlockPlaceholderKit } from '@/registry/components/editor/block-placeholder';
+import { CalloutKit } from '@/registry/components/editor/callout';
 import {
   AllCommentsButton,
   CommentToolbarButton,
@@ -48,31 +52,42 @@ import {
   EditorFrame,
 } from '@/registry/components/editor/editor';
 import { FixedToolbar } from '@/registry/components/editor/fixed-toolbar';
-import { FixedToolbarPlugin } from '@/registry/components/editor/fixed-toolbar-buttons';
 import {
   RedoToolbarButton,
   UndoToolbarButton,
 } from '@/registry/components/editor/history-toolbar-button';
 import { InsertToolbarButton } from '@/registry/components/editor/insert-toolbar-button';
+import { LinkKit } from '@/registry/components/editor/link';
 import { LinkToolbarButton } from '@/registry/components/editor/link-toolbar-button';
+import { ListKit } from '@/registry/components/editor/list';
 import {
   BulletedListToolbarButton,
   NumberedListToolbarButton,
 } from '@/registry/components/editor/list-toolbar-button';
 import { MarkToolbarButton } from '@/registry/components/editor/mark-toolbar-button';
+import { MarkdownKit } from '@/registry/components/editor/markdown';
 import { ModeToolbarButton } from '@/registry/components/editor/mode-toolbar-button';
-import { EditorKit } from '@/registry/components/editor/plugins';
+import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { SuggestionReviewBar } from '@/registry/components/editor/suggestion-review-bar';
+import { TableKit } from '@/registry/components/editor/table';
 import { TableToolbarButton } from '@/registry/components/editor/table-toolbar-button';
 import {
   ToolbarButton,
   ToolbarGroup,
 } from '@/registry/components/editor/toolbar';
 import { TurnIntoToolbarButton } from '@/registry/components/editor/turn-into-toolbar-button';
-import { aiUser } from '@/registry/components/editor/use-chat';
-import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
+import {
+  aiUser,
+  UserDirectoryProvider,
+} from '@/registry/components/editor/user-directory';
 
 import { aiValue } from './values/ai-value';
+
+const LazyAgentChat = React.lazy(() =>
+  import('@/registry/components/editor/agent-chat').then((mod) => ({
+    default: mod.AgentChat,
+  }))
+);
 
 const nodeText = (node: NodeJSON): string =>
   isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
@@ -137,8 +152,19 @@ const getInitialAccessFlag = (): DemoAgentAccess =>
 const getServerAccessFlag = (): DemoAgentAccess => 'suggest';
 
 const AI_DEMO_PLUGINS = [
-  ...EditorKit.filter((plugin) => plugin !== FixedToolbarPlugin),
+  ...AIKit,
+  ...BasicBlocksKit,
+  ...BasicMarksKit,
+  ...CalloutKit,
+  ...TableKit,
+  ...ListKit,
+  ...LinkKit,
+  ...SuggestionKit,
   ...DiscussionKit,
+  ...MarkdownKit,
+  ...BlockPlaceholderKit,
+  HistoryPlugin,
+  TrailingBlockPlugin,
 ];
 
 function createSeededAIValue() {
@@ -293,18 +319,29 @@ function AIDemoWorkspace({
         </EditorContainer>
       </EditorFrame>
       {chatOpen && (
-        <AgentChat
-          access={access}
-          agent={agent}
-          browserWebMCP={
-            browserWebMCPEnabled ? { allow: allowWebMCPDemoTool } : false
+        <React.Suspense
+          fallback={
+            <div
+              aria-busy="true"
+              className="flex w-88 max-w-full shrink-0 items-center justify-center border-s bg-background text-sm text-muted-foreground max-md:absolute max-md:inset-0 max-md:z-50 max-md:w-full max-md:border-s-0 max-md:shadow-lg"
+            >
+              Loading agent&hellip;
+            </div>
           }
-          className="w-88 max-w-full shrink-0 border-s max-md:absolute max-md:inset-0 max-md:z-50 max-md:w-full max-md:border-s-0 max-md:shadow-lg"
-          initialMessages={AI_DEMO_INITIAL_MESSAGES}
-          onAccessChange={onAccessChange}
-          onClose={() => onChatOpenChange(false)}
-          starterPrompts={AI_DEMO_STARTER_PROMPTS}
-        />
+        >
+          <LazyAgentChat
+            access={access}
+            agent={agent}
+            browserWebMCP={
+              browserWebMCPEnabled ? { allow: allowWebMCPDemoTool } : false
+            }
+            className="w-88 max-w-full shrink-0 border-s max-md:absolute max-md:inset-0 max-md:z-50 max-md:w-full max-md:border-s-0 max-md:shadow-lg"
+            initialMessages={AI_DEMO_INITIAL_MESSAGES}
+            onAccessChange={onAccessChange}
+            onClose={() => onChatOpenChange(false)}
+            starterPrompts={AI_DEMO_STARTER_PROMPTS}
+          />
+        </React.Suspense>
       )}
     </div>
   );
