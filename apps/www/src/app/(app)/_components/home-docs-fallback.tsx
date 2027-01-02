@@ -150,7 +150,7 @@ export function HomeDocsFallback() {
 
       <div
         aria-hidden
-        className="pointer-events-none absolute top-[149px] right-3 hidden w-[268px] flex-col gap-2.5 @min-[560px]:flex"
+        className="pointer-events-none absolute top-[129px] right-3 hidden w-[268px] flex-col gap-2.5 @min-[560px]:flex"
       >
         <div className="rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-xs">
           <div className="flex min-h-6 items-center gap-1.5">
