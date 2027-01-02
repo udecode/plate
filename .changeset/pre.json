@@ -169,6 +169,7 @@
     "fix-comments-default-history-and-view-renders",
     "fix-comments-multiblock-interior-splice",
     "fix-comments-nested-root-and-redo",
+    "fix-copilot-authored-editor",
     "fix-copilot-escape-and-nested-focus-last",
     "fix-copilot-inline-mark-leak",
     "fix-copilot-type-ahead-projected-tx",
