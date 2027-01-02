@@ -19,7 +19,7 @@ import * as React from 'react';
 import { useIsEditorPreviewMode } from '@/registry/lib/editor-facets';
 
 const editorContainerVariants = cva(
-  'relative isolate w-full cursor-text select-text overflow-y-auto focus-visible:outline-none print:overflow-visible',
+  'relative isolate w-full cursor-text select-text overflow-y-auto has-[[data-slot=fixed-toolbar]]:scroll-pt-12 focus-visible:outline-none print:overflow-visible',
   {
     defaultVariants: {
       variant: 'default',

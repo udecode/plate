@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2027-01-02-fix-sticky-toolbar-scroll-padding",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2027-01-02-fix-sticky-toolbar-scroll-padding.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2027-01-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Keep scrolled editor blocks clear of sticky FixedToolbar via scroll-pt-12 on EditorContainer",
+  "targets": [
+    {
+      "name": "editor",
+      "files": ["apps/www/src/registry/components/editor/editor.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2027-01-02-editor-keep-scrolled-blocks-clear-5972e3d0",
+      "kind": "fix",
+      "summary": "Keep scrolled editor blocks clear of sticky FixedToolbar via scroll-pt-12 on EditorContainer",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["editor"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2027-01-02",
+          "entry": "2027-01-02-fix-sticky-toolbar-scroll-padding",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
