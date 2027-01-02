@@ -410,6 +410,8 @@ export const steps = [
         'tooling/scripts/check-surface-preflight.mjs',
         'tooling/scripts/local-ci-store.mjs',
         'tooling/scripts/publish-templates.materialize.mjs',
+        'tooling/scripts/publish-templates.mjs',
+        'tooling/scripts/publish-templates.runner.mjs',
         'tooling/scripts/publish-templates.validate.mjs',
         'tooling/scripts/template-deploy.do-guard.mjs',
         'tooling/scripts/template-deploy.do-lexer.mjs',
