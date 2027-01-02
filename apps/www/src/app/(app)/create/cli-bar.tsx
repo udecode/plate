@@ -1,6 +1,6 @@
 'use client';
 
-import { Check, Copy } from 'lucide-react';
+import { Check, Copy, Terminal } from 'lucide-react';
 import * as React from 'react';
 
 import { buttonVariants } from '@/components/ui/button';
@@ -79,57 +79,60 @@ export function CliBar({
 
   return (
     <div
-      className={cn('flex min-w-0 items-center gap-2 px-2', className)}
+      className={cn('flex min-w-0 items-center gap-3 px-2 ps-4', className)}
       data-slot="cli-bar"
     >
-      <span className="flex shrink-0 items-center gap-1.5 ps-1">
+      <span className="flex shrink-0 items-center gap-2">
         <span className="text-sm font-medium">{editor.shortTitle}</span>
-        <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px]/none text-muted-foreground ring-1 ring-border">
+        <span
+          className="inline-flex h-5 items-center rounded-md border bg-background px-1.5 font-mono text-[11px] text-foreground/80"
+          title={`Preset ${preset}`}
+        >
           {preset}
         </span>
       </span>
-      <code
-        className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground"
-        title={command}
-      >
-        {command}
-      </code>
       <CopyButton
         aria-label="Copy command"
         className={cn(
-          buttonVariants({ size: 'sm', variant: 'ghost' }),
-          'h-7 shrink-0 gap-1.5 px-2 text-xs data-[state=failed]:text-destructive pointer-coarse:min-h-11 pointer-coarse:px-3',
+          'group flex h-9 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg border bg-muted/50 ps-3 pe-1 text-start transition-colors hover:border-foreground/25 hover:bg-muted pointer-coarse:h-11',
           focusRing
         )}
         text={command}
+        title={command}
       >
         {(state) => (
-          <span className="grid place-items-center *:col-start-1 *:row-start-1">
+          <>
+            <Terminal
+              aria-hidden="true"
+              className="size-3.5 shrink-0 text-muted-foreground"
+            />
+            <code className="min-w-0 flex-1 truncate font-mono text-xs text-foreground/90">
+              {command}
+            </code>
             <span
               className={cn(
-                'inline-flex items-center gap-1.5',
-                state !== 'idle' && 'invisible'
+                buttonVariants({ size: 'sm', variant: 'outline' }),
+                'h-7 px-2.5 text-xs shadow-none group-data-[state=failed]:text-destructive pointer-coarse:h-9'
               )}
             >
-              <Copy aria-hidden="true" className="size-3.5" />
-              Copy
-            </span>
-            <span
-              className={cn(
-                'inline-flex items-center gap-1.5',
-                state !== 'copied' && 'invisible'
-              )}
-            >
-              <Check aria-hidden="true" className="size-3.5" />
-              Copied
-            </span>
-            {state === 'failed' && (
-              <span className="inline-flex items-center gap-1.5">
-                <Copy aria-hidden="true" className="size-3.5" />
-                Copy failed
+              <span className="grid place-items-center *:col-start-1 *:row-start-1 *:inline-flex *:items-center *:gap-1.5">
+                <span className={cn(state !== 'idle' && 'invisible')}>
+                  <Copy aria-hidden="true" className="size-3.5" />
+                  Copy
+                </span>
+                <span className={cn(state !== 'copied' && 'invisible')}>
+                  <Check aria-hidden="true" className="size-3.5" />
+                  Copied
+                </span>
+                {state === 'failed' && (
+                  <span>
+                    <Copy aria-hidden="true" className="size-3.5" />
+                    Copy failed
+                  </span>
+                )}
               </span>
-            )}
-          </span>
+            </span>
+          </>
         )}
       </CopyButton>
     </div>

@@ -231,7 +231,7 @@ export function BlockPreviewFrame({
   return (
     <section
       aria-label={block.title}
-      className="flex min-w-0 scroll-mt-40 flex-col gap-2.5 md:scroll-mt-32"
+      className="flex min-w-0 scroll-mt-44 flex-col gap-2 md:scroll-mt-32"
       data-frame-height={BLOCK_FRAME_HEIGHT_PX[heightTier].desktop}
       data-height-tier={heightTier}
       data-slot="block-preview-frame"
@@ -257,7 +257,10 @@ export function BlockPreviewFrame({
           if (next === 'code') setCodeOpened(true);
           setView(next);
         }}
-        onViewportChange={setViewport}
+        onViewportChange={(next) => {
+          setViewport(next);
+          setView('preview');
+        }}
       />
 
       <div

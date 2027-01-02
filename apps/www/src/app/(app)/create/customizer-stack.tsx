@@ -112,10 +112,10 @@ export function StackRows({
               <span
                 className={cn(
                   'flex min-w-0 flex-1 flex-col',
-                  row.lock && 'pe-8 pointer-coarse:pe-12'
+                  row.lock && 'pe-8 pointer-coarse:pe-11'
                 )}
               >
-                <span className="text-xs/4 text-muted-foreground">
+                <span className="text-xs/4 text-foreground/70">
                   {row.label}
                 </span>
                 <span className="truncate text-sm font-medium text-foreground">
@@ -157,7 +157,7 @@ export function StackRows({
             <PickerSub key={row.name}>
               <PickerSubTrigger>
                 <span className="shrink-0">{row.label}</span>
-                <span className="ms-auto min-w-0 truncate text-xs text-muted-foreground">
+                <span className="ms-auto min-w-0 truncate text-xs text-foreground/70">
                   {row.value}
                 </span>
               </PickerSubTrigger>
@@ -176,7 +176,7 @@ export function StackRows({
             value="rtl"
           >
             <span className="shrink-0">RTL</span>
-            <span className="ms-auto text-xs text-muted-foreground">
+            <span className="ms-auto text-xs text-foreground/70">
               {config.rtl ? 'On' : 'Off'}
             </span>
           </PickerCheckboxItem>
@@ -196,7 +196,7 @@ export function EditorGrid({
   return (
     <div
       aria-label="Editor"
-      className="grid grid-cols-2 gap-1 rounded-xl bg-muted/50 p-1 ring-1 ring-border"
+      className="grid grid-cols-2 gap-1 rounded-xl bg-foreground/6 p-1 ring-1 ring-input"
       role="group"
     >
       {PLATE_CREATE_EDITORS.map((item) => {
@@ -210,7 +210,7 @@ export function EditorGrid({
               'h-8 cursor-pointer truncate rounded-lg px-2.5 text-start text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
               active
                 ? 'bg-accent font-medium text-accent-foreground shadow-xs ring-1 ring-input'
-                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                : 'text-foreground/80 hover:bg-foreground/8 hover:text-foreground'
             )}
             onClick={() => onPick({ editor: item.name })}
             title={item.description}

@@ -101,7 +101,7 @@ function CreateClientInner({
             src={previewUrl}
           />
           <CliBar
-            className="relative z-20 hidden h-10 shrink-0 border-t bg-background/90 backdrop-blur-sm md:flex"
+            className="relative z-20 hidden h-12 shrink-0 border-t bg-background/90 backdrop-blur-sm md:flex pointer-coarse:h-15"
             config={config}
           />
         </div>

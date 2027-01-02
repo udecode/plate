@@ -106,7 +106,7 @@ function Segmented<T extends string>({
               focusRing,
               active
                 ? 'bg-background font-medium text-foreground shadow-sm dark:border-input dark:bg-input/30'
-                : 'text-muted-foreground hover:text-foreground',
+                : 'text-foreground/70 hover:text-foreground',
               mono && 'font-mono'
             )}
             onClick={() => onChange(item.value)}

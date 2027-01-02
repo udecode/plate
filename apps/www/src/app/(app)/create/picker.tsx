@@ -17,7 +17,17 @@ const itemClassName =
   "relative flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm text-popover-foreground outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-40 data-highlighted:bg-accent data-highlighted:text-accent-foreground pointer-coarse:min-h-11 pointer-coarse:gap-3 pointer-coarse:pl-3 pointer-coarse:text-base [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4";
 
 const contentClassName =
-  'cn-menu-target dark no-scrollbar fixed max-h-(--available-height) w-56 max-w-[calc(var(--available-width)-(--spacing(3)))] min-w-40 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-xl bg-popover/95 p-1 text-popover-foreground shadow-2xl ring-1 ring-input backdrop-blur-xl outline-none';
+  'cn-menu-target dark no-scrollbar fixed max-h-[min(var(--available-height,100dvh),26rem)] w-56 max-w-[calc(var(--available-width)-(--spacing(3)))] min-w-40 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-xl bg-popover/95 p-1 text-popover-foreground shadow-2xl ring-1 ring-input backdrop-blur-xl outline-none';
+
+/** Opens a list taller than its cap at the current choice instead of the top. */
+function showSelected(content: HTMLDivElement | null) {
+  const selected = content?.querySelector<HTMLElement>('[aria-checked="true"]');
+
+  if (!content || !selected) return;
+
+  content.scrollTop =
+    selected.offsetTop - (content.clientHeight - selected.offsetHeight) / 2;
+}
 
 export function Picker({
   modal = false,
@@ -33,7 +43,7 @@ export function PickerTrigger({
   return (
     <MenuPrimitive.MenuTrigger
       className={cn(
-        'relative w-full min-w-0 cursor-pointer touch-manipulation rounded-lg bg-muted/50 px-2.5 py-1.5 text-left ring-1 ring-border transition-[background-color,box-shadow] outline-none select-none hover:bg-muted hover:ring-input focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-50 data-open:bg-accent data-open:ring-input pointer-coarse:min-h-11',
+        'relative w-full min-w-0 cursor-pointer touch-manipulation rounded-lg bg-foreground/6 px-2.5 py-1.5 text-left ring-1 ring-input transition-[background-color,box-shadow] outline-none select-none hover:bg-foreground/10 focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-50 data-open:bg-accent pointer-coarse:min-h-11',
         className
       )}
       render={(triggerProps) => (
@@ -50,12 +60,13 @@ export function PickerTrigger({
 
 export function PickerContent({
   className,
-  collisionPadding = 12,
+  collisionPadding = 16,
   sideOffset = 20,
   ...props
 }: PartProps<typeof MenuPrimitive.MenuContent>) {
   return (
     <MenuPrimitive.MenuContent
+      ref={showSelected}
       className={cn(contentClassName, className)}
       collisionPadding={collisionPadding}
       render={<div data-slot="dropdown-menu-content" />}
@@ -87,7 +98,7 @@ export function PickerSubTrigger({
       {children}
       <ChevronRightIcon
         aria-hidden="true"
-        className="ml-1 size-4 text-muted-foreground rtl:rotate-180"
+        className="ml-1 size-4 text-foreground/70 rtl:rotate-180"
       />
     </MenuPrimitive.MenuSubTrigger>
   );
@@ -95,11 +106,12 @@ export function PickerSubTrigger({
 
 export function PickerSubContent({
   className,
-  collisionPadding = 12,
+  collisionPadding = 16,
   ...props
 }: PartProps<typeof MenuPrimitive.MenuSubContent>) {
   return (
     <MenuPrimitive.MenuSubContent
+      ref={showSelected}
       className={cn(contentClassName, className)}
       collisionPadding={collisionPadding}
       render={<div data-slot="dropdown-menu-sub-content" />}
@@ -124,7 +136,7 @@ export function PickerLabel({
   return (
     <MenuPrimitive.MenuGroupLabel
       className={cn(
-        'px-2 pt-1.5 pb-1 text-xs font-medium text-muted-foreground',
+        'px-2 pt-1.5 pb-1 text-xs font-medium text-foreground/70',
         className
       )}
       render={<div data-slot="dropdown-menu-label" />}
@@ -176,7 +188,7 @@ export function PickerShortcut({
   return (
     <span
       className={cn(
-        'ml-auto font-mono text-xs tracking-wider text-muted-foreground',
+        'ml-auto font-mono text-xs tracking-wider text-foreground/70',
         className
       )}
       data-slot="dropdown-menu-shortcut"

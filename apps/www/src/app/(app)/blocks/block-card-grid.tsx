@@ -113,7 +113,7 @@ function BlockCard({
 
   return (
     <article
-      className="group flex min-w-0 scroll-mt-40 flex-col overflow-hidden rounded-xl border border-border/80 bg-card text-card-foreground transition-[border-color,box-shadow] duration-150 hover:border-foreground/20 hover:shadow-xs md:scroll-mt-32"
+      className="group flex min-w-0 scroll-mt-44 flex-col overflow-hidden rounded-xl border border-border/80 bg-card text-card-foreground transition-[border-color,box-shadow] duration-150 hover:border-foreground/20 hover:shadow-xs md:scroll-mt-32"
       data-slot="block-card"
       id={block.slug}
     >
@@ -188,7 +188,7 @@ function BlockCard({
         <div className="mt-auto flex flex-wrap items-center gap-1.5 pt-2.5">
           <Button
             asChild
-            className="h-7 gap-1 rounded-md px-2.5 text-xs shadow-none"
+            className="extend-touch-target h-7 gap-1 rounded-md px-2.5 text-xs shadow-none pointer-coarse:h-10"
             size="sm"
           >
             <Link href={demoHref} prefetch={false}>
@@ -198,7 +198,7 @@ function BlockCard({
           </Button>
 
           <Button
-            className="h-7 gap-1 rounded-md px-2 text-xs shadow-none"
+            className="extend-touch-target h-7 gap-1 rounded-md px-2 text-xs shadow-none pointer-coarse:h-10"
             size="sm"
             type="button"
             variant="outline"
@@ -211,7 +211,7 @@ function BlockCard({
           {canInstall && installCommand ? (
             <Button
               aria-label={isCopied ? copy.copied : copy.copyInstall}
-              className="h-7 gap-1 rounded-md px-2 text-xs shadow-none"
+              className="extend-touch-target h-7 gap-1 rounded-md px-2 text-xs shadow-none pointer-coarse:size-10"
               size="sm"
               title={installCommand}
               type="button"
@@ -232,7 +232,7 @@ function BlockCard({
           ) : (
             <Button
               aria-label={copy.viewSource}
-              className="h-7 gap-1 rounded-md px-2 text-xs shadow-none"
+              className="extend-touch-target h-7 gap-1 rounded-md px-2 text-xs shadow-none pointer-coarse:size-10"
               size="sm"
               title={copy.viewSource}
               type="button"
@@ -245,7 +245,7 @@ function BlockCard({
           )}
 
           <Link
-            className="ml-auto inline-flex items-center gap-0.5 rounded-sm text-xs text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            className="extend-touch-target ml-auto inline-flex items-center gap-0.5 rounded-sm text-xs text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 pointer-coarse:min-h-10"
             href={hrefWithLocale(block.docHref, locale)}
           >
             {copy.docs}
@@ -295,23 +295,23 @@ function BlockQuickViewModal({
             <DialogDescription className="sr-only">
               {block.description}
             </DialogDescription>
-            <LabelPill label={block.tier} />
+            <LabelPill className="max-sm:hidden" label={block.tier} />
             <Tabs
-              className="ml-1"
+              className="shrink-0 sm:ml-1"
               value={tab}
               onValueChange={(value) =>
                 setTab(value === 'code' ? 'code' : 'preview')
               }
             >
-              <TabsList className="grid h-7! grid-cols-2 p-0.5">
+              <TabsList className="grid h-7! grid-cols-2 p-0.5 pointer-coarse:h-10!">
                 <TabsTrigger
-                  className="h-6 rounded-sm px-2 text-xs"
+                  className="h-6 rounded-sm px-2 text-xs pointer-coarse:h-9"
                   value="preview"
                 >
                   {copy.quickPreview}
                 </TabsTrigger>
                 <TabsTrigger
-                  className="h-6 rounded-sm px-2 text-xs"
+                  className="h-6 rounded-sm px-2 text-xs pointer-coarse:h-9"
                   value="code"
                 >
                   {codeTabLabel}
@@ -344,7 +344,7 @@ function BlockQuickViewModal({
             )}
             <Button
               asChild
-              className="h-7 gap-1 rounded-md px-2.5 text-xs shadow-none"
+              className="extend-touch-target h-7 gap-1 rounded-md px-2.5 text-xs shadow-none pointer-coarse:h-10"
               size="sm"
               variant="outline"
             >
@@ -352,14 +352,14 @@ function BlockQuickViewModal({
                 href={{ pathname: `/blocks/${block.slug}` }}
                 prefetch={false}
               >
-                {copy.openDemo}
+                <span className="max-sm:sr-only">{copy.openDemo}</span>
                 <ArrowUpRight className="size-3.5" />
               </Link>
             </Button>
             <DialogClose asChild>
               <Button
                 aria-label="Close preview"
-                className="size-7"
+                className="extend-touch-target size-7 pointer-coarse:size-10"
                 size="icon"
                 type="button"
                 variant="ghost"
@@ -457,7 +457,7 @@ export function CompactTemplatesStrip({
     <>
       <section
         aria-label={copy.templatesStripTitle}
-        className="flex flex-col gap-3 rounded-xl border border-border/80 bg-muted/20 p-4"
+        className="mt-4 flex flex-col gap-3 rounded-xl border border-border/80 bg-muted/20 p-4 md:mt-6"
         data-slot="compact-templates-strip"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -469,14 +469,14 @@ export function CompactTemplatesStrip({
           </div>
           <div className="flex items-center gap-3 text-xs">
             <button
-              className="font-medium text-muted-foreground transition-colors hover:text-foreground"
+              className="extend-touch-target rounded-sm font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
               type="button"
               onClick={onSelectTemplatesTab}
             >
               {copy.allTemplates}
             </button>
             <Link
-              className="inline-flex items-center gap-0.5 font-medium text-muted-foreground transition-colors hover:text-foreground"
+              className="extend-touch-target inline-flex items-center gap-0.5 rounded-sm font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
               href={hrefWithLocale(
                 '/pricing?from=blocks#pro-deliverables',
                 locale
@@ -511,7 +511,7 @@ export function CompactTemplatesStrip({
                   </div>
                 </div>
                 <Button
-                  className="h-7 shrink-0 gap-1 rounded-md px-2 text-xs shadow-none"
+                  className="extend-touch-target h-7 shrink-0 gap-1 rounded-md px-2 text-xs shadow-none pointer-coarse:h-10"
                   size="sm"
                   type="button"
                   variant="outline"

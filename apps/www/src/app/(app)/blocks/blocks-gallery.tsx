@@ -122,12 +122,12 @@ function BlocksGalleryContent({
   };
 
   // Results render at the top of the panel, so pull it under the sticky nav
-  // when the reader starts filtering from further down the page.
+  // once, when the reader starts filtering from further down the page.
   const changeQuery = (value: string) => {
     const nav = navRef.current;
     const panel = panelRef.current;
 
-    if (nav && panel) {
+    if (nav && panel && !query.trim() && value.trim()) {
       const offset =
         panel.getBoundingClientRect().top - nav.getBoundingClientRect().bottom;
 
@@ -188,7 +188,7 @@ function BlocksGalleryContent({
         <nav
           ref={navRef}
           aria-label={copy.tabs}
-          className="sticky top-(--header-height) z-20 -mx-4 flex min-w-0 flex-col gap-1 border-b bg-background px-4 pt-2 sm:-mx-6 sm:px-6 md:mx-0 md:flex-row md:items-center md:gap-4 md:px-0 md:pt-0"
+          className="sticky top-(--header-height) z-20 -mx-4 flex min-w-0 flex-col gap-0.5 border-b bg-background px-4 pt-1.5 sm:-mx-6 sm:px-6 md:mx-0 md:flex-row md:items-center md:gap-4 md:px-0 md:pt-0"
         >
           <BlocksTabRail
             filtering={filtering}
@@ -252,7 +252,7 @@ function BlocksGalleryContent({
 
         <div
           ref={panelRef}
-          className="pt-3.5 pb-16 md:pt-4 md:pb-24"
+          className="pt-2.5 pb-16 md:pt-3 md:pb-24"
           role={filtering ? undefined : 'tabpanel'}
         >
           {filtering ? (

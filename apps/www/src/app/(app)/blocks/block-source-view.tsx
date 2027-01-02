@@ -1,6 +1,6 @@
 'use client';
 
-import { Check, Copy, RotateCw } from 'lucide-react';
+import { Check, ChevronDown, Copy, RotateCw } from 'lucide-react';
 import * as React from 'react';
 
 import { getIconForLanguageExtension } from '@/components/icons';
@@ -18,6 +18,7 @@ const COPY = {
     copy: '复制',
     copyCode: '复制代码',
     empty: '这个区块没有可显示的源码文件。',
+    fileCount: (count: number) => `${count} 个文件`,
     files: '文件',
     http: (status: number) => `源码请求失败（HTTP ${status}）。`,
     network: '网络错误，无法加载源码。',
@@ -29,6 +30,7 @@ const COPY = {
     copy: 'Copy',
     copyCode: 'Copy code',
     empty: 'This block has no source files to show.',
+    fileCount: (count: number) => `${count} files`,
     files: 'Files',
     http: (status: number) => `The source request failed (HTTP ${status}).`,
     network: 'A network error stopped the source from loading.',
@@ -38,6 +40,8 @@ const COPY = {
 } as const;
 
 const getExtension = (path: string) => path.split('.').pop() ?? 'tsx';
+
+const getFileName = (path: string) => path.split('/').pop() ?? path;
 
 export function BlockSourceView({
   className,
@@ -51,6 +55,9 @@ export function BlockSourceView({
   const copy = COPY[locale];
   const { activeFile: file, retry, selectFile, source } = useBlockSource(slug);
   const { copyToClipboard, isCopied, reset } = useCopyToClipboard();
+  const [filesOpen, setFilesOpen] = React.useState(false);
+  const filesId = React.useId();
+  const filesToggleRef = React.useRef<HTMLButtonElement>(null);
 
   const frameClassName = cn(
     'flex overflow-hidden rounded-xl border border-border/80 bg-code text-code-foreground shadow-xs',
@@ -93,42 +100,76 @@ export function BlockSourceView({
 
   const extension = getExtension(file.path);
   const fullPath = file.target ?? file.path;
-  const fileName = fullPath.split('/').pop() ?? fullPath;
+  const hasFileList = source.files.length > 1;
+  const openFile = (path: string) => {
+    reset();
+    selectFile(path);
+  };
 
   return (
     <div className={cn(frameClassName, 'flex-col sm:flex-row')}>
-      {source.files.length > 1 && (
-        <SourceFileList
-          activePath={file.path}
-          files={source.files}
-          label={copy.files}
-          onSelect={(path) => {
-            reset();
-            selectFile(path);
-          }}
-        />
+      {hasFileList && (
+        <div className="flex min-h-0 w-64 shrink-0 flex-col border-r bg-background max-sm:hidden lg:w-72">
+          <div className="flex h-11 shrink-0 items-center justify-between border-b px-4 text-xs font-medium text-foreground">
+            <span>{copy.files}</span>
+            <span className="font-normal text-foreground/75 tabular-nums">
+              {source.files.length}
+            </span>
+          </div>
+          <SourceFileList
+            activePath={file.path}
+            className="min-h-0 flex-1"
+            files={source.files}
+            label={copy.files}
+            onSelect={openFile}
+          />
+        </div>
       )}
       <figure
         className="mx-0! mt-0 flex min-h-0 min-w-0 flex-1 flex-col rounded-none border-none"
         data-rehype-pretty-code-figure=""
       >
         <figcaption
-          className="flex h-11 shrink-0 items-center gap-2 border-b pr-2 pl-4 text-code-foreground [&>svg]:size-3.5 [&>svg]:shrink-0 [&>svg]:text-muted-foreground"
+          className="flex h-11 shrink-0 items-center gap-2 border-b pr-2 pl-4 text-code-foreground [&_svg]:size-3.5 [&_svg]:shrink-0"
           data-language={extension}
         >
-          {getIconForLanguageExtension(extension)}
+          {hasFileList && (
+            <button
+              ref={filesToggleRef}
+              aria-controls={filesOpen ? filesId : undefined}
+              aria-expanded={filesOpen}
+              className="group -ml-2 flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left text-xs transition-colors outline-none hover:bg-muted-foreground/10 focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:hidden pointer-coarse:h-11 [&>svg]:text-muted-foreground"
+              title={fullPath}
+              type="button"
+              onClick={() => setFilesOpen((open) => !open)}
+            >
+              {getIconForLanguageExtension(extension)}
+              <MiddleTruncate className="font-mono" title="">
+                {getFileName(fullPath)}
+              </MiddleTruncate>
+              <span className="ml-auto flex shrink-0 items-center gap-1 text-code-foreground/75 tabular-nums">
+                {copy.fileCount(source.files.length)}
+                <ChevronDown
+                  aria-hidden="true"
+                  className="transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] group-aria-expanded:rotate-180 motion-reduce:transition-none"
+                />
+              </span>
+            </button>
+          )}
           <span
-            className="min-w-0 flex-1 truncate font-mono text-xs sm:hidden"
-            title={fullPath}
+            className={cn(
+              'flex min-w-0 flex-1 items-center gap-2 [&>svg]:text-muted-foreground',
+              hasFileList && 'max-sm:hidden'
+            )}
           >
-            {fileName}
+            {getIconForLanguageExtension(extension)}
+            <MiddleTruncate className="font-mono text-xs">
+              {fullPath}
+            </MiddleTruncate>
           </span>
-          <MiddleTruncate className="hidden flex-1 font-mono text-xs sm:inline-flex">
-            {fullPath}
-          </MiddleTruncate>
           <Button
             aria-label={isCopied ? copy.copied : copy.copyCode}
-            className="extend-touch-target h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:bg-muted-foreground/15 hover:text-code-foreground has-[>svg]:px-2"
+            className="extend-touch-target h-7 gap-1.5 px-2 text-xs text-code-foreground/75 hover:bg-muted-foreground/15 hover:text-code-foreground has-[>svg]:px-2"
             size="sm"
             title={isCopied ? copy.copied : copy.copyCode}
             type="button"
@@ -145,6 +186,20 @@ export function BlockSourceView({
             </span>
           </Button>
         </figcaption>
+        {hasFileList && filesOpen && (
+          <SourceFileList
+            activePath={file.path}
+            className="shrink-0 border-b bg-background sm:hidden"
+            files={source.files}
+            id={filesId}
+            label={copy.files}
+            onSelect={(path) => {
+              openFile(path);
+              setFilesOpen(false);
+              filesToggleRef.current?.focus({ preventScroll: true });
+            }}
+          />
+        )}
         {file.highlightedContent ? (
           <div
             key={file.path}
@@ -169,12 +224,16 @@ export function BlockSourceView({
 
 function SourceFileList({
   activePath,
+  className,
   files,
+  id,
   label,
   onSelect,
 }: {
   activePath: string;
+  className: string;
   files: readonly SourceFile[];
+  id?: string;
   label: string;
   onSelect: (path: string) => void;
 }) {
@@ -185,6 +244,14 @@ function SourceFileList({
     const list = listRef.current;
 
     if (!list) return undefined;
+
+    const active = list.querySelector<HTMLElement>('[aria-current="true"]');
+
+    // The phone list mounts on each open, so start it at the file being read.
+    if (active) {
+      list.scrollTop =
+        active.offsetTop - (list.clientHeight - active.offsetHeight) / 2;
+    }
 
     const update = () =>
       setHasMoreBelow(
@@ -205,46 +272,36 @@ function SourceFileList({
   }, [files.length]);
 
   return (
-    <div className="flex shrink-0 flex-col border-b bg-background text-foreground sm:min-h-0 sm:w-64 sm:border-r sm:border-b-0 lg:w-72">
-      <div className="flex h-9 shrink-0 items-center justify-between border-b px-4 text-xs font-medium sm:h-11">
-        <span>{label}</span>
-        <span className="font-normal text-muted-foreground tabular-nums">
-          {files.length}
-        </span>
-      </div>
-      <div className="relative sm:flex sm:min-h-0 sm:flex-1 sm:flex-col">
-        <nav
-          ref={listRef}
-          aria-label={label}
-          className="flex max-h-28 flex-col overflow-y-auto p-2 max-sm:py-1 sm:max-h-none sm:min-h-0 sm:flex-1"
-        >
-          {files.map((item) => {
-            const name = item.target ?? item.path;
+    <div className={cn('relative flex flex-col', className)} id={id}>
+      <nav
+        ref={listRef}
+        aria-label={label}
+        className="flex max-h-60 min-h-0 flex-1 flex-col overflow-y-auto p-2 max-sm:overscroll-contain sm:max-h-none"
+      >
+        {files.map((item) => {
+          const name = item.target ?? item.path;
 
-            return (
-              <button
-                key={item.path}
-                aria-current={item.path === activePath ? 'true' : undefined}
-                className="flex h-7 min-w-0 shrink-0 items-center gap-2 rounded-md px-2 text-left font-mono text-xs text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset aria-[current=true]:bg-muted aria-[current=true]:font-medium aria-[current=true]:text-foreground pointer-coarse:h-10 [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted-foreground"
-                title={name}
-                type="button"
-                onClick={() => onSelect(item.path)}
-              >
-                {getIconForLanguageExtension(getExtension(item.path))}
-                <MiddleTruncate title="">
-                  {name.split('/').pop() ?? name}
-                </MiddleTruncate>
-              </button>
-            );
-          })}
-        </nav>
-        {hasMoreBelow && (
-          <div
-            aria-hidden
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-5 bg-linear-to-t from-background to-transparent"
-          />
-        )}
-      </div>
+          return (
+            <button
+              key={item.path}
+              aria-current={item.path === activePath ? 'true' : undefined}
+              className="flex h-7 min-w-0 shrink-0 items-center gap-2 rounded-md px-2 text-left font-mono text-xs text-foreground/75 transition-colors outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset aria-[current=true]:bg-muted aria-[current=true]:font-medium aria-[current=true]:text-foreground pointer-coarse:h-10 [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted-foreground"
+              title={name}
+              type="button"
+              onClick={() => onSelect(item.path)}
+            >
+              {getIconForLanguageExtension(getExtension(item.path))}
+              <MiddleTruncate title="">{getFileName(name)}</MiddleTruncate>
+            </button>
+          );
+        })}
+      </nav>
+      {hasMoreBelow && (
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-5 bg-linear-to-t from-background to-transparent"
+        />
+      )}
     </div>
   );
 }

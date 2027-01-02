@@ -150,9 +150,7 @@ export function Customizer({
         >
           <section className="flex flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-xs font-medium text-muted-foreground">
-                Editor
-              </h2>
+              <h2 className="text-xs font-medium text-foreground/70">Editor</h2>
               <CreateMenu
                 canRedo={canRedo}
                 canUndo={canUndo}
@@ -169,7 +167,7 @@ export function Customizer({
           </section>
           <div aria-hidden="true" className="-mx-3 h-px shrink-0 bg-border" />
           <section className="flex flex-col gap-1.5">
-            <h2 className="text-xs font-medium text-muted-foreground">
+            <h2 className="text-xs font-medium text-foreground/70">
               Stack &amp; Theme
             </h2>
             {stackRows}

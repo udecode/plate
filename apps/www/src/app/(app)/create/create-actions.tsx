@@ -183,7 +183,7 @@ export function CreateMenu({
 
   return (
     <Picker>
-      <PickerTrigger className="flex h-7 w-auto items-center gap-1.5 rounded-md bg-transparent px-2 py-0 text-xs font-medium text-muted-foreground ring-0 hover:bg-muted hover:text-foreground data-open:bg-accent data-open:text-accent-foreground">
+      <PickerTrigger className="flex h-7 w-auto items-center gap-1.5 rounded-md bg-transparent px-2 py-0 text-xs font-medium text-foreground/80 ring-0 hover:bg-foreground/10 hover:text-foreground data-open:bg-accent data-open:text-accent-foreground">
         Menu
         <MenuIcon aria-hidden="true" className="size-3.5" />
       </PickerTrigger>

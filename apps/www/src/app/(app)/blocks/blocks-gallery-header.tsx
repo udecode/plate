@@ -10,8 +10,10 @@ export function BlocksGalleryHeader({ locale }: { locale: BlocksLocale }) {
   const copy = BLOCKS_GALLERY_COPY[locale];
 
   return (
-    <header className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 pt-4 pb-3 md:pt-5 md:pb-4">
-      <h1 className="text-3xl font-semibold tracking-tight">{copy.heading}</h1>
+    <header className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-0.5 pt-3 pb-2 md:pt-4 md:pb-2.5">
+      <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">
+        {copy.heading}
+      </h1>
       <div className="flex items-center gap-1">
         <Button
           asChild

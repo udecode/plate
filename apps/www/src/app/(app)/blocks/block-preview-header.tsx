@@ -89,7 +89,7 @@ export function BlockPreviewHeader({
           <ArrowUpRight className="size-3.5" />
         </Link>
       </div>
-      <p className="col-span-full max-w-4xl text-sm text-pretty text-muted-foreground">
+      <p className="col-span-full max-w-4xl text-sm text-pretty text-muted-foreground xl:max-w-6xl">
         {block.description}
         {matchedKeywords && matchedKeywords.length > 0 && (
           <span className="ml-2 inline-flex items-center rounded-sm bg-muted px-1.5 py-0.5 align-baseline text-xs text-foreground/80">

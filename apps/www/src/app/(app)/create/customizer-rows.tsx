@@ -262,7 +262,7 @@ export function ProBridge() {
       <span className="shrink-0 rounded-sm bg-muted px-1.5 py-1 text-[10px]/none font-semibold tracking-wide text-foreground uppercase ring-1 ring-input">
         Pro
       </span>
-      <span className="font-medium text-muted-foreground">Templates</span>
+      <span className="font-medium text-foreground/70">Templates</span>
       <Link
         className={cn(
           PRO_LINK,
@@ -273,7 +273,7 @@ export function ProBridge() {
         Pricing
         <ArrowRightIcon
           aria-hidden="true"
-          className="size-3 text-muted-foreground transition-[color,transform] duration-150 group-hover/pricing:translate-x-0.5 group-hover/pricing:text-foreground motion-reduce:transition-none motion-reduce:group-hover/pricing:translate-x-0"
+          className="size-3 text-foreground/70 transition-[color,transform] duration-150 group-hover/pricing:translate-x-0.5 group-hover/pricing:text-foreground motion-reduce:transition-none motion-reduce:group-hover/pricing:translate-x-0"
         />
       </Link>
       <div className="grid min-w-0 basis-full grid-cols-3 gap-1.5">
@@ -282,7 +282,7 @@ export function ProBridge() {
             key={item.name}
             className={cn(
               PRO_LINK,
-              'group/pro h-7 justify-center gap-1 rounded-lg bg-muted/50 text-foreground/80 ring-1 ring-border hover:bg-muted'
+              'group/pro h-7 justify-center gap-1 rounded-lg bg-foreground/6 text-foreground/80 ring-1 ring-input hover:bg-foreground/10'
             )}
             href={item.href}
             rel="noreferrer"
@@ -292,7 +292,7 @@ export function ProBridge() {
             {item.title}
             <ArrowUpRightIcon
               aria-hidden="true"
-              className="size-3 text-muted-foreground transition-colors group-hover/pro:text-foreground"
+              className="size-3 text-foreground/70 transition-colors group-hover/pro:text-foreground"
             />
             <span className="sr-only"> live demo (opens in new tab)</span>
           </a>
@@ -328,18 +328,22 @@ export function LockButton({
     <button
       aria-label={`Lock ${label}`}
       aria-pressed={locked}
-      className={cn(
-        'absolute top-1/2 right-8 z-10 flex size-7 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md opacity-0 transition-[color,background-color,opacity] outline-none group-focus-within/row:opacity-100 group-hover/row:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring data-[locked=true]:opacity-100 pointer-coarse:size-11 pointer-coarse:opacity-100',
-        locked
-          ? 'bg-accent text-accent-foreground ring-1 ring-input'
-          : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-      )}
+      className="group/lock absolute top-1/2 right-8 z-10 flex size-7 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md opacity-0 transition-opacity outline-none group-focus-within/row:opacity-100 group-hover/row:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring data-[locked=true]:opacity-100 pointer-coarse:right-6 pointer-coarse:size-11 pointer-coarse:opacity-100"
       data-locked={locked}
       onClick={onToggle}
       title={locked ? `Unlock ${label}` : `Lock ${label}`}
       type="button"
     >
-      <Icon aria-hidden="true" className="size-3.5" />
+      <span
+        className={cn(
+          'flex size-7 items-center justify-center rounded-md transition-colors',
+          locked
+            ? 'bg-accent text-accent-foreground ring-1 ring-input'
+            : 'text-foreground/70 group-hover/lock:bg-foreground/10 group-hover/lock:text-foreground'
+        )}
+      >
+        <Icon aria-hidden="true" className="size-3.5" />
+      </span>
     </button>
   );
 }

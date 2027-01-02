@@ -13,6 +13,10 @@ import {
 } from './blocks-catalog';
 import type { BlocksLocale } from './blocks-gallery-copy';
 
+/** Fades the clipped edges of a rail that sets `data-overflow` from `useRailOverflow`. */
+export const RAIL_FADE_CLASS =
+  'data-[overflow=both]:[mask-image:linear-gradient(to_right,transparent,black_3rem,black_calc(100%-3rem),transparent)] data-[overflow=left]:[mask-image:linear-gradient(to_right,transparent,black_3rem)] data-[overflow=right]:[mask-image:linear-gradient(to_right,black_calc(100%-3rem),transparent)]';
+
 export function BlocksTabRail({
   filtering,
   locale,
@@ -59,7 +63,10 @@ export function BlocksTabRail({
   return (
     <div
       ref={railRef}
-      className="-mx-4 no-scrollbar min-w-0 snap-x snap-proximity scroll-px-16 overflow-x-auto overscroll-x-contain data-[overflow=both]:[mask-image:linear-gradient(to_right,transparent,black_3rem,black_calc(100%-3rem),transparent)] data-[overflow=left]:[mask-image:linear-gradient(to_right,transparent,black_3rem)] data-[overflow=right]:[mask-image:linear-gradient(to_right,black_calc(100%-3rem),transparent)] motion-safe:scroll-smooth sm:-mx-6 md:mx-0 md:flex-1"
+      className={cn(
+        '-mx-4 no-scrollbar min-w-0 snap-x snap-proximity scroll-px-16 overflow-x-auto overscroll-x-contain motion-safe:scroll-smooth sm:-mx-6 md:mx-0 md:flex-1',
+        RAIL_FADE_CLASS
+      )}
       data-overflow={overflow}
     >
       <div
@@ -74,7 +81,7 @@ export function BlocksTabRail({
               key={value}
               aria-selected={active}
               className={cn(
-                'group relative inline-flex h-10 snap-start items-center gap-1.5 rounded-t-md text-sm whitespace-nowrap transition-colors outline-none after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset',
+                'group relative inline-flex h-10 snap-start items-center gap-1.5 rounded-t-md text-sm whitespace-nowrap transition-colors outline-none after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset pointer-coarse:h-11',
                 active
                   ? 'font-medium text-foreground after:bg-foreground'
                   : 'text-muted-foreground hover:text-foreground'

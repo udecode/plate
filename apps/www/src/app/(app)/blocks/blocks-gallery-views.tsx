@@ -1,8 +1,13 @@
-import { SearchIcon } from 'lucide-react';
+'use client';
+
+import { ArrowRightIcon, SearchIcon } from 'lucide-react';
+import * as React from 'react';
 
 import { HomeTemplatesPreview } from '@/app/(app)/_components/home-templates-preview';
 import { Button } from '@/components/ui/button';
+import { useRailOverflow } from '@/hooks/use-rail-overflow';
 import type { TemplateAppId } from '@/lib/template-demos';
+import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
 
 import { BlockCardGrid, CompactTemplatesStrip } from './block-card-grid';
@@ -21,6 +26,7 @@ import {
   type BlocksLocale,
   TAB_DESCRIPTIONS,
 } from './blocks-gallery-copy';
+import { RAIL_FADE_CLASS } from './blocks-tab-rail';
 
 export type DemoTopicFilterValue = keyof typeof DEMO_TOPIC_LABELS;
 
@@ -54,7 +60,7 @@ export function TabBlocks({
   );
 
   return (
-    <div className="flex flex-col gap-5 md:gap-6">
+    <div className="flex flex-col gap-3 md:gap-4">
       {description && (
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between lg:gap-8">
           <p className="max-w-2xl text-sm text-pretty text-muted-foreground">
@@ -103,6 +109,25 @@ export function TabBlocks({
   );
 }
 
+/** Scrolls sideways on narrow screens and fades the edge that hides more pills. */
+function PillRail({ className, ...props }: React.ComponentProps<'div'>) {
+  const railRef = React.useRef<HTMLDivElement>(null);
+  const overflow = useRailOverflow(railRef);
+
+  return (
+    <div
+      ref={railRef}
+      className={cn(
+        '-mx-4 -my-1 no-scrollbar flex scroll-px-12 flex-nowrap items-center gap-1.5 overflow-x-auto overscroll-x-contain px-4 py-1 motion-safe:scroll-smooth sm:-mx-6 sm:px-6',
+        RAIL_FADE_CLASS,
+        className
+      )}
+      data-overflow={overflow}
+      {...props}
+    />
+  );
+}
+
 function FeaturedJumpStrip({
   blocks,
   locale,
@@ -115,28 +140,30 @@ function FeaturedJumpStrip({
   const copy = BLOCKS_GALLERY_COPY[locale];
 
   return (
-    <div
+    <PillRail
       aria-label={copy.featuredJump}
-      className="-mx-4 no-scrollbar flex scroll-px-4 flex-nowrap items-center gap-1.5 overflow-x-auto overscroll-x-contain px-4 py-0.5 sm:-mx-6 sm:scroll-px-6 sm:px-6 md:mx-0 md:flex-wrap md:px-0"
+      className="md:mx-0 md:flex-wrap md:px-0"
       data-slot="featured-jump-strip"
+      role="group"
     >
       {blocks.map((block) => (
         <a
           key={block.slug}
-          className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-border/80 bg-background px-2.5 text-xs text-muted-foreground transition-colors outline-none hover:border-foreground/25 hover:bg-muted/50 hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 pointer-coarse:h-9"
+          className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-border/80 bg-background px-2.5 text-xs text-muted-foreground transition-colors outline-none hover:border-foreground/25 hover:bg-muted/50 hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 pointer-coarse:h-10"
           href={`#${block.slug}`}
         >
           <span>{block.title}</span>
         </a>
       ))}
       <button
-        className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-indigo-200/80 bg-indigo-50/60 px-2.5 text-xs font-medium text-indigo-700 transition-colors outline-none hover:bg-indigo-100/70 focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:border-indigo-800/80 dark:bg-indigo-950/60 dark:text-indigo-300 dark:hover:bg-indigo-950 pointer-coarse:h-9"
+        className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-border bg-muted/80 px-2.5 text-xs font-medium text-foreground transition-colors outline-none hover:border-foreground/25 hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50 pointer-coarse:h-10"
         type="button"
         onClick={onSelectTemplatesTab}
       >
         <span>{copy.allTemplates}</span>
+        <ArrowRightIcon aria-hidden="true" className="size-3" />
       </button>
-    </div>
+    </PillRail>
   );
 }
 
@@ -150,19 +177,25 @@ function DemoTopicFilter({
   onValueChange: (value: DemoTopicFilterValue) => void;
 }) {
   return (
-    <div
+    <PillRail
       aria-label={BLOCKS_GALLERY_COPY[locale].demoTopics}
-      className="-mx-4 -my-1 no-scrollbar flex scroll-px-4 flex-nowrap items-center gap-1 overflow-x-auto overscroll-x-contain px-4 py-1 sm:-mx-6 sm:scroll-px-6 sm:gap-1.5 sm:px-6 lg:mx-0 lg:shrink-0 lg:scroll-px-0 lg:px-0"
+      className="lg:mx-0 lg:shrink-0 lg:px-0"
       role="group"
     >
       {DEMO_TOPIC_OPTIONS.map((option) => (
         <button
           key={option.value}
           aria-pressed={option.value === value}
-          className="group inline-flex h-7 shrink-0 items-center gap-1 rounded-full border px-2 text-xs whitespace-nowrap transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 data-[state=off]:text-muted-foreground data-[state=off]:hover:bg-muted/50 data-[state=off]:hover:text-foreground data-[state=on]:border-transparent data-[state=on]:bg-foreground data-[state=on]:text-background sm:gap-1.5 sm:px-2.5 pointer-coarse:h-9"
+          className="group inline-flex h-7 shrink-0 items-center gap-1 rounded-full border px-2 text-xs whitespace-nowrap transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 data-[state=off]:text-muted-foreground data-[state=off]:hover:bg-muted/50 data-[state=off]:hover:text-foreground data-[state=on]:border-transparent data-[state=on]:bg-foreground data-[state=on]:text-background sm:gap-1.5 sm:px-2.5 pointer-coarse:h-10"
           data-state={option.value === value ? 'on' : 'off'}
           type="button"
-          onClick={() => onValueChange(option.value)}
+          onClick={(event) => {
+            event.currentTarget.scrollIntoView({
+              block: 'nearest',
+              inline: 'nearest',
+            });
+            onValueChange(option.value);
+          }}
         >
           {DEMO_TOPIC_LABELS[option.value][locale]}
           <span className="tabular-nums group-data-[state=on]:text-background/70">
@@ -170,7 +203,7 @@ function DemoTopicFilter({
           </span>
         </button>
       ))}
-    </div>
+    </PillRail>
   );
 }
 
