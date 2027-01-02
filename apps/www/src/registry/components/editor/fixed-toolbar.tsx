@@ -491,7 +491,7 @@ export function FixedToolbar({
       }}
       ref={toolbarRef}
       className={cn(
-        'group/fixed-toolbar z-50 w-full shrink-0 justify-start overflow-hidden rounded-t-lg border-b border-b-border bg-background p-1 print:hidden [&_[data-slot=toolbar-group-separator]]:mx-1',
+        'group/fixed-toolbar sticky top-0 z-50 w-full shrink-0 justify-start overflow-hidden rounded-t-lg border-b border-b-border bg-background p-1 print:hidden [&_[data-slot=toolbar-group-separator]]:mx-1',
         FIXED_TOOLBAR_BUTTON_DENSITY_CLASS,
         className
       )}

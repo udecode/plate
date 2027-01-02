@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "2027-01-02-fix-link-popover-and-sticky-toolbar",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2027-01-02-fix-link-popover-and-sticky-toolbar.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2027-01-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Keep FixedToolbar pinned while scrolling and preserve DOMRect geometry in useFloatingRect",
+  "targets": [
+    {
+      "name": "fixed-toolbar",
+      "files": ["apps/www/src/registry/components/editor/fixed-toolbar.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "use-floating-rect",
+      "files": ["apps/www/src/registry/hooks/use-floating-rect.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-hooks.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2027-01-02-fixed-toolbar-keep-fixedtoolbar-pinned-while-a7d45ac6",
+      "kind": "fix",
+      "summary": "Keep FixedToolbar pinned while scrolling and preserve DOMRect geometry in useFloatingRect",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["fixed-toolbar", "use-floating-rect"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2027-01-02",
+          "entry": "2027-01-02-fix-link-popover-and-sticky-toolbar",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

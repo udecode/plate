@@ -400,11 +400,20 @@ export function useFloatingRect(
     get contextElement() {
       return anchorRef.current ?? undefined;
     },
-    getBoundingClientRect: () => ({
-      ...rectRef.current,
-      x: rectRef.current.left,
-      y: rectRef.current.top,
-    }),
+    getBoundingClientRect: () => {
+      const { current } = rectRef;
+
+      return {
+        bottom: current.bottom,
+        height: current.height,
+        left: current.left,
+        right: current.right,
+        top: current.top,
+        width: current.width,
+        x: current.left,
+        y: current.top,
+      };
+    },
   });
 
   const composedMiddleware = React.useMemo(() => {
