@@ -94,7 +94,7 @@ export function HomeCapabilities({ locale }: { locale: HomeLocale }) {
           >
             <div className="relative h-40 overflow-hidden border-b bg-muted/60 md:h-auto md:border-r md:border-b-0 lg:h-40 lg:border-r-0 lg:border-b dark:bg-muted/30">
               <CapabilitySheet className="inset-x-5 grid grid-cols-[minmax(0,1fr)_auto] content-center gap-x-2 gap-y-1.5 font-mono text-xs">
-                <p className="truncate leading-4 max-lg:col-span-2 lg:self-center">
+                <p className="self-center truncate leading-4">
                   <span
                     aria-hidden
                     className="text-muted-foreground select-none max-lg:hidden"
@@ -104,13 +104,13 @@ export function HomeCapabilities({ locale }: { locale: HomeLocale }) {
                   {EDITOR_KIT_COMMAND}
                 </p>
                 <HomeCopyButton
-                  className="font-sans max-lg:col-start-2 max-lg:row-start-2 sm:min-w-[5.25rem]"
+                  className="font-sans sm:min-w-[5.25rem]"
                   command={EDITOR_KIT_COMMAND}
                   label={copy.bases.copy}
                   locale={locale}
                   slot="bases-install"
                 />
-                <ul className="flex flex-col gap-1.5 text-muted-foreground max-lg:row-start-2">
+                <ul className="col-span-2 flex flex-col gap-1.5 text-muted-foreground">
                   {['ui-sdk', 'Base UI', 'Radix'].map((base, index) => (
                     <li key={base} className="flex items-center gap-2">
                       <CheckIcon className="size-3 text-emerald-600 dark:text-emerald-400" />
