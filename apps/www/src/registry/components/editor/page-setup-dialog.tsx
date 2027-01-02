@@ -576,7 +576,7 @@ export function PageSetupDialogContent({
       <DialogHeader className="-mx-4 shrink-0 border-b px-4 pb-4 sm:-mx-6 sm:px-6">
         <DialogTitle>Page setup</DialogTitle>
         <DialogDescription>
-          Configure layout, margins, page color, and document chrome.
+          Configure layout, margins, page color, and headers.
         </DialogDescription>
       </DialogHeader>
 

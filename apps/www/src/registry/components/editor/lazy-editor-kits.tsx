@@ -66,6 +66,7 @@ import { BaseAiBlockPlugin } from '@/registry/components/editor/ai-block-plugin'
 import {
   DISCUSSION_BLOCK_CLASS,
   DISCUSSION_BLOCK_TRIGGER_SLOT_CLASS,
+  usesInlineTriggerWidget,
 } from '@/registry/components/editor/discussion-shared';
 import { PendingCommentFocusGuardProvider } from '@/registry/components/editor/discussion-store';
 import { detailsSummaryView } from '@/registry/components/editor/heading';
@@ -333,6 +334,19 @@ export function createLazyStandardKits(lazyLoader: LazyComponentLoader) {
 
   const LAZY_DISCUSSION_BLOCK_WIDGET_NAME = 'discussion-block';
   const LAZY_DISCUSSION_BLOCK_WIDGET_PREFIX = `${LAZY_DISCUSSION_BLOCK_WIDGET_NAME}:`;
+  const LAZY_DISCUSSION_INLINE_WIDGET_NAME = 'discussion-inline';
+  const LAZY_DISCUSSION_INLINE_WIDGET_PREFIX = `${LAZY_DISCUSSION_INLINE_WIDGET_NAME}:`;
+
+  function LazyDiscussionInlineWidget({ widget }: WidgetProps) {
+    const activated = useContext(DiscussionActiveContext);
+    const blockKey = widget.slice(
+      LAZY_DISCUSSION_INLINE_WIDGET_PREFIX.length
+    ) as NodeKey;
+
+    return activated ? (
+      <LazyDiscussionBlockTrigger blockKey={blockKey} />
+    ) : null;
+  }
 
   function LazyDiscussionBlockWidget({ widget }: WidgetProps) {
     const activated = useContext(DiscussionActiveContext);
@@ -376,7 +390,7 @@ export function createLazyStandardKits(lazyLoader: LazyComponentLoader) {
             const start = Math.max(0, Math.min(from, size));
             const end = Math.max(start, Math.min(to, size));
             if (start >= end) continue;
-            for (const { key, node } of state.doc.blocks(
+            for (const { key, node, size: width } of state.doc.blocks(
               span(start, end, root)
             )) {
               if (seen.has(key) || !isElementNode(node)) continue;
@@ -387,15 +401,26 @@ export function createLazyStandardKits(lazyLoader: LazyComponentLoader) {
               ) {
                 continue;
               }
-              out.push([
-                key,
-                {
-                  at: 0,
-                  block: true,
-                  key: `${LAZY_DISCUSSION_BLOCK_WIDGET_PREFIX}${key}`,
-                  kind: 'widget',
-                },
-              ]);
+              if (usesInlineTriggerWidget(state.schema, node)) {
+                out.push([
+                  key,
+                  {
+                    at: Math.max(0, width - 2),
+                    key: `${LAZY_DISCUSSION_INLINE_WIDGET_PREFIX}${key}`,
+                    kind: 'widget',
+                  },
+                ]);
+              } else {
+                out.push([
+                  key,
+                  {
+                    at: 0,
+                    block: true,
+                    key: `${LAZY_DISCUSSION_BLOCK_WIDGET_PREFIX}${key}`,
+                    kind: 'widget',
+                  },
+                ]);
+              }
             }
           }
           return out;
@@ -416,6 +441,10 @@ export function createLazyStandardKits(lazyLoader: LazyComponentLoader) {
             for (const unsub of unsubs) unsub();
           };
         },
+      }),
+      widgetView({
+        component: LazyDiscussionInlineWidget,
+        name: LAZY_DISCUSSION_INLINE_WIDGET_NAME,
       }),
       widgetView({
         component: LazyDiscussionBlockWidget,

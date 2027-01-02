@@ -19,6 +19,7 @@ import { type Desk, withScratchDesk } from './ledger';
 
 export const REVIEW_PROPOSALS = 'review-proposals';
 export const IMPORTED_AUTHOR = '__importedAuthor';
+export const IMPORTED_CREATED_AT = '__importedCreatedAt';
 
 interface ReviewOp {
   readonly at?: number;
@@ -78,42 +79,34 @@ function removeTableRowOrCell(
   rowIndex: number,
   cellIndex?: number
 ): void {
-  const size = tx.state.doc.size(root);
-  const at = Math.max(0, Math.min(tableAt, size));
+  const at = Math.max(0, Math.min(tableAt, tx.state.doc.size(root)));
   for (const [, p, tableNode] of tx.state.doc.nodes(span(at, at + 1, root))) {
     if (p.pos !== at || !isElementNode(tableNode)) continue;
     const rows = tableNode.children;
     let rowCursor = at + 1;
-    for (let r = 0; r < rows.length; r += 1) {
-      const row = rows[r];
-      if (!row) continue;
+    for (const [r, row] of rows.entries()) {
       const rw = widthOf(tx.state, row);
-      if (r === rowIndex) {
-        if (cellIndex === undefined) {
-          if (rows.length > 1) {
-            replace(tx, rowCursor, rowCursor + rw, root, []);
+      if (r !== rowIndex) {
+        rowCursor += rw;
+        continue;
+      }
+      if (cellIndex === undefined) {
+        if (rows.length > 1) replace(tx, rowCursor, rowCursor + rw, root, []);
+        return;
+      }
+      if (!isElementNode(row)) return;
+      let cellCursor = rowCursor + 1;
+      for (const [c, cell] of row.children.entries()) {
+        const cw = widthOf(tx.state, cell);
+        if (c === cellIndex) {
+          if (row.children.length > 1) {
+            replace(tx, cellCursor, cellCursor + cw, root, []);
           }
           return;
         }
-        if (isElementNode(row)) {
-          const cells = row.children;
-          let cellCursor = rowCursor + 1;
-          for (let c = 0; c < cells.length; c += 1) {
-            const cell = cells[c];
-            if (!cell) continue;
-            const cw = widthOf(tx.state, cell);
-            if (c === cellIndex) {
-              if (cells.length > 1) {
-                replace(tx, cellCursor, cellCursor + cw, root, []);
-              }
-              return;
-            }
-            cellCursor += cw;
-          }
-        }
-        return;
+        cellCursor += cw;
       }
-      rowCursor += rw;
+      return;
     }
     break;
   }
@@ -431,7 +424,7 @@ function projectReviewStep(
 /** Writes one imported suggestion: every root as it reads with the suggestion in it, and who made it. */
 function writeSuggestion(
   tx: Transaction,
-  { author, id }: ReviewRecord,
+  { author, createdAt, id }: ReviewRecord,
   targetDoc: DocumentJSON
 ): void {
   rewriteContent(tx, targetDoc.children);
@@ -458,7 +451,11 @@ function writeSuggestion(
     collection: SUGGESTED,
     id,
     kind: 'record',
-    value: { [IMPORTED_AUTHOR]: author },
+    value: {
+      [IMPORTED_AUTHOR]: author,
+      ...(Number.isFinite(createdAt) &&
+        createdAt > 0 && { [IMPORTED_CREATED_AT]: createdAt }),
+    },
   });
   putAll(tx, edits);
 }
@@ -509,47 +506,37 @@ export function hydrateReviewProposals(editor: Editor, desk: Desk): void {
     editor.userId
   );
   scratchHost.session = scratch;
-  const admitted = withScratchDesk(editor, scratch, (scratchDesk) => {
-    const dryCleared = scratch.update(toBase, { save: false });
-    if (dryCleared.status !== 'committed') return false;
+  const proposeAll = (targetDesk: Desk, trackAuthors: boolean): boolean => {
     for (let i = 0; i < records.length; i += 1) {
       const rec = records[i];
       const targetDoc = targetDocs[i];
       if (!rec || !targetDoc) continue;
-      const lens =
-        i === 0 ? ({ kind: 'base' } as const) : ({ kind: 'proposed' } as const);
-      const dryProposed = scratchDesk.ledger.propose(
+      const res = targetDesk.ledger.propose(
         rec.id,
-        lens,
+        i === 0 ? { kind: 'base' } : { kind: 'proposed' },
         (tx) => writeSuggestion(tx, rec, targetDoc),
         undefined,
         { save: false }
       );
-      if (dryProposed.status !== 'committed') return false;
+      if (res.status !== 'committed') {
+        if (!trackAuthors) return false;
+      } else if (trackAuthors) {
+        targetDesk.importedAuthors.set(rec.id, rec.author);
+      }
     }
     return true;
-  });
-  if (!admitted) return;
-
-  // Convert live editor base from proposed -> original and strip the detached records.
-  const cleared = editor.updateResult(toBase, { save: false });
-  if (cleared.status !== 'committed') return;
-
-  for (let i = 0; i < records.length; i += 1) {
-    const rec = records[i];
-    const targetDoc = targetDocs[i];
-    if (!rec || !targetDoc) continue;
-    const lens =
-      i === 0 ? ({ kind: 'base' } as const) : ({ kind: 'proposed' } as const);
-    const res = desk.ledger.propose(
-      rec.id,
-      lens,
-      (tx) => writeSuggestion(tx, rec, targetDoc),
-      undefined,
-      { save: false }
-    );
-    if (res.status === 'committed') {
-      desk.importedAuthors.set(rec.id, rec.author);
-    }
+  };
+  const admitted = withScratchDesk(
+    editor,
+    scratch,
+    (scratchDesk) =>
+      scratch.update(toBase, { save: false }).status === 'committed' &&
+      proposeAll(scratchDesk, false)
+  );
+  if (
+    admitted &&
+    editor.updateResult(toBase, { save: false }).status === 'committed'
+  ) {
+    proposeAll(desk, true);
   }
 }

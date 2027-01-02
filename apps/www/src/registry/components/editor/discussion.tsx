@@ -12,9 +12,7 @@ import {
   hasEdits,
   hasPlugin,
   isElementNode,
-  isTextNode,
   keymap,
-  type NodeJSON,
   type NodeKey,
   point,
   rangeOf,
@@ -83,6 +81,7 @@ import {
   DISCUSSION_BLOCK_CLASS,
   DISCUSSION_BLOCK_TRIGGER_SLOT_CLASS,
   resolveDiscussionBlockBadge,
+  usesInlineTriggerWidget,
 } from '@/registry/components/editor/discussion-shared';
 import {
   DiscussionContext,
@@ -843,7 +842,7 @@ function DiscussionBlockTriggerButton({
     <Button
       aria-expanded={isActive}
       aria-label={badge.ariaLabel}
-      className="extend-touch-target ms-1.5 inline-flex h-5 min-h-5 items-center gap-1 rounded-md bg-muted/60 px-1.5! py-0 align-middle text-xs leading-none font-medium text-foreground/75 tabular-nums transition-colors hover:bg-accent hover:text-foreground in-data-[editor-paged=true]:ms-1! in-data-[editor-paged=true]:mt-0.5! in-data-[editor-paged=true]:h-6! in-data-[editor-paged=true]:min-h-6! in-data-[editor-paged=true]:gap-1! in-data-[editor-paged=true]:bg-transparent! in-data-[editor-paged=true]:px-1.5! in-data-[editor-paged=true]:text-muted-foreground! data-[active=true]:bg-accent data-[active=true]:text-foreground sm:ms-1 sm:mt-0.5 sm:h-6 sm:min-h-6 sm:gap-1 sm:bg-transparent sm:px-1.5! sm:text-muted-foreground sm:@max-[36rem]:ms-1.5 sm:@max-[36rem]:mt-0 sm:@max-[36rem]:h-5 sm:@max-[36rem]:min-h-5 sm:@max-[36rem]:gap-1 sm:@max-[36rem]:bg-muted/60 sm:@max-[36rem]:px-1.5! sm:@max-[36rem]:text-foreground/75"
+      className="extend-touch-target ms-1.5 inline-flex h-5 min-h-5 items-center gap-1 rounded-md bg-muted/60 px-1.5! py-0 align-middle text-xs leading-none font-medium text-foreground/75 tabular-nums transition-colors hover:bg-accent hover:text-foreground data-[active=true]:bg-accent data-[active=true]:text-foreground sm:ms-1 sm:mt-0.5 sm:h-6 sm:min-h-6 sm:gap-1 sm:bg-transparent sm:px-1.5! sm:text-muted-foreground sm:in-data-[editor-paged=true]:absolute! sm:in-data-[editor-paged=true]:start-full! sm:in-data-[editor-paged=true]:top-0 sm:in-data-[editor-paged=true]:ms-1! sm:in-data-[editor-paged=true]:mt-0.5! sm:in-data-[editor-paged=true]:h-6! sm:in-data-[editor-paged=true]:min-h-6! sm:in-data-[editor-paged=true]:gap-1! sm:in-data-[editor-paged=true]:bg-transparent! sm:in-data-[editor-paged=true]:px-1.5! sm:in-data-[editor-paged=true]:text-muted-foreground! sm:@max-[36rem]:ms-1.5 sm:@max-[36rem]:mt-0 sm:@max-[36rem]:h-5 sm:@max-[36rem]:min-h-5 sm:@max-[36rem]:gap-1 sm:@max-[36rem]:bg-muted/60 sm:@max-[36rem]:px-1.5! sm:@max-[36rem]:text-foreground/75"
       contentEditable={false}
       data-active={isActive}
       data-discussion-block-trigger
@@ -901,30 +900,6 @@ export function DiscussionBlockTrigger({ blockKey }: { blockKey: NodeKey }) {
 const DISCUSSION_BLOCK_WIDGET_NAME = 'discussion-block';
 const DISCUSSION_BLOCK_WIDGET_PREFIX = `${DISCUSSION_BLOCK_WIDGET_NAME}:`;
 
-const isSchemaTextblock = (
-  schema: {
-    readonly nodes: Readonly<
-      Record<
-        string,
-        {
-          readonly content?: string;
-          readonly inline?: boolean;
-          readonly void?: boolean;
-        }
-      >
-    >;
-  },
-  type: string
-): boolean => {
-  const spec = schema.nodes[type];
-  return (
-    !!spec &&
-    !spec.inline &&
-    !spec.void &&
-    /\b(?:text|inline)\b/.test(spec.content ?? 'text')
-  );
-};
-
 function DiscussionBlockWidget({ widget }: WidgetProps) {
   const blockKey = widget.slice(
     DISCUSSION_BLOCK_WIDGET_PREFIX.length
@@ -940,18 +915,6 @@ interface BlockPortalEntry {
   readonly blockKey: NodeKey;
   readonly container: HTMLElement;
 }
-
-const usesInlineTriggerWidget = (
-  schema: ReturnType<typeof useEditor>['state']['schema'],
-  node: NodeJSON
-): boolean => {
-  if (!isElementNode(node) || !isSchemaTextblock(schema, node.type)) {
-    return false;
-  }
-  const lastChild = node.children.at(-1);
-  if (!lastChild || !isTextNode(lastChild)) return false;
-  return lastChild.text.length > 0 || node.children.length === 1;
-};
 
 function DiscussionBlockPortals({
   mounted,

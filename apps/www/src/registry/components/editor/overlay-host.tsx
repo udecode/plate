@@ -564,6 +564,21 @@ export function useUnscaledPlace(host: HTMLElement | null, enabled: boolean) {
 
     const doc = host.ownerDocument;
     let key = '';
+    const watched = new Map<Element, () => void>();
+    const syncResizeWatchers = (targets: readonly Element[]) => {
+      const nextSet = new Set(targets);
+      for (const [el, stop] of watched) {
+        if (!nextSet.has(el)) {
+          stop();
+          watched.delete(el);
+        }
+      }
+      for (const el of nextSet) {
+        if (!watched.has(el)) {
+          watched.set(el, observeResize(el, measure));
+        }
+      }
+    };
     const measure = () => {
       const container = resolveOverlayPortalContainer(host) ?? doc.body;
       const stop = 'nodeType' in container ? (container as Element) : null;
@@ -572,11 +587,17 @@ export function useUnscaledPlace(host: HTMLElement | null, enabled: boolean) {
         each = surroundingsOf(each, stop).origin;
         zoom = each ?? zoom;
       }
+      const { clippers } = surroundingsOf(zoom ?? host, stop);
+      syncResizeWatchers([
+        host,
+        ...(zoom ? [zoom] : []),
+        ...clippers.map((clipper) => clipper.element),
+      ]);
       const { height = 0, width = 0 } = zoom?.getBoundingClientRect() ?? {};
       const box = zoom && {
         ...clipBox(pageBoxOf(doc), [
           { element: zoom, x: true, y: true },
-          ...surroundingsOf(zoom, stop).clippers,
+          ...clippers,
         ]),
       };
       const isShown =
@@ -593,9 +614,12 @@ export function useUnscaledPlace(host: HTMLElement | null, enabled: boolean) {
     measure();
     const on = { capture: true, passive: true };
     const stops = [
-      listen([doc.defaultView], 'resize scroll', measure, on),
-      observeResize(host, measure),
+      listen([doc.defaultView], 'resize scroll transitionend', measure, on),
       watchPlace(host, measure),
+      () => {
+        for (const stop of watched.values()) stop();
+        watched.clear();
+      },
     ];
 
     return () => stops.forEach((stop) => stop());

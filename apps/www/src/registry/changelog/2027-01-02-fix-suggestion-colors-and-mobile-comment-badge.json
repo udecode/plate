@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "id": "2027-01-02-fix-suggestion-colors-and-mobile-comment-badge",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2027-01-02-fix-suggestion-colors-and-mobile-comment-badge.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2027-01-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix resting suggestion colors, empty comment timestamps, mobile comment badge layout, and unscaled overlay repositioning",
+  "targets": [
+    {
+      "name": "comment",
+      "files": [
+        "apps/www/src/registry/components/editor/comment-composer.tsx",
+        "apps/www/src/registry/components/editor/comment.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "discussion",
+      "files": [
+        "apps/www/src/registry/components/editor/discussion-panel-model.tsx",
+        "apps/www/src/registry/components/editor/discussion-popover.tsx",
+        "apps/www/src/registry/components/editor/discussion-shared.ts",
+        "apps/www/src/registry/components/editor/discussion-sheet.tsx",
+        "apps/www/src/registry/components/editor/discussion-store.tsx",
+        "apps/www/src/registry/components/editor/discussion-suggestion-card.tsx",
+        "apps/www/src/registry/components/editor/discussion.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor",
+      "files": ["apps/www/src/registry/components/editor/editor.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "overlay-host",
+      "files": ["apps/www/src/registry/components/editor/overlay-host.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-surfaces.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "suggestion",
+      "files": [
+        "apps/www/src/registry/components/editor/suggestion-pill-placement.ts",
+        "apps/www/src/registry/components/editor/suggestion.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2027-01-02-comment-fix-resting-suggestion-colors-dcb26ffa",
+      "kind": "fix",
+      "summary": "Fix resting suggestion colors, empty comment timestamps, mobile block comment badge layout, and unscaled overlay repositioning when panels toggle.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "comment",
+        "discussion",
+        "editor",
+        "overlay-host",
+        "suggestion"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2027-01-02",
+          "entry": "2027-01-02-fix-suggestion-colors-and-mobile-comment-badge",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

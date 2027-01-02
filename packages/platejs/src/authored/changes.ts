@@ -18,7 +18,7 @@ import {
 } from '../core/types';
 import type { Proposal } from '../kernel/model';
 import { userOf } from '../sync/writer';
-import { IMPORTED_AUTHOR } from './hydrate-review';
+import { IMPORTED_AUTHOR, IMPORTED_CREATED_AT } from './hydrate-review';
 import {
   carrierOf,
   type Desk,
@@ -80,6 +80,16 @@ export function authorOf(
   importedAuthors.set(id, named);
   return named;
 }
+function createdAtOf(id: string, dataIn: () => AuthoredChange['data']) {
+  const fromId = timeOf(id);
+  if (fromId !== null) return fromId;
+  const imported = dataIn()[IMPORTED_CREATED_AT];
+  return typeof imported === 'number' &&
+    Number.isFinite(imported) &&
+    imported > 0
+    ? imported
+    : null;
+}
 function changeOf(
   desk: Desk,
   proposal: Proposal,
@@ -92,12 +102,14 @@ function changeOf(
   });
   const neededBy = dependents.get(id) ?? NONE;
   let data: AuthoredChange['data'] | undefined;
-  const author = authorOf(desk, proposal, () => dataOf(desk, proposal));
+  const readData = () => (data ??= dataOf(desk, proposal));
+  const author = authorOf(desk, proposal, readData);
+  const createdAt = createdAtOf(id, readData);
   return {
     id,
     writer,
     author,
-    createdAt: timeOf(id),
+    createdAt,
     state: stateOf(proposal),
     isOutdated: partsOf(desk).isOutdated(id),
     edits: editsOf(proposal),

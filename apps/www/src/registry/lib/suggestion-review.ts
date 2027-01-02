@@ -131,7 +131,7 @@ export const buildActiveSuggestionCss = ({
   return [
     `${sel}{--suggestion-bg:${activeBg};--suggestion-fg:${activeFg};--suggestion-hover:${activeBg};}`,
     `${sel}:not([data-suggestion-kind="delete"]){color:var(--suggestion-active-fg,var(--suggestion-fg));background-color:var(--suggestion-active-bg,var(--suggestion-bg));box-shadow:inset 0 0 0 1px ${activeRing};border-radius:3px;box-decoration-break:clone;-webkit-box-decoration-break:clone;}`,
-    `${sel}[data-suggestion-kind="delete"]{background-color:${delBg};box-shadow:inset 0 0 0 1px ${delRing};border-radius:3px;box-decoration-break:clone;-webkit-box-decoration-break:clone;}`,
+    `${sel}[data-suggestion-kind="delete"]{background-color:${delBg};box-shadow:inset 0 0 0 1px ${delRing};border-radius:3px;}`,
   ].join('');
 };
 

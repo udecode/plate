@@ -6,7 +6,54 @@ export const DISCUSSION_MARGIN_SIDE_OFFSET_PX = 44;
 export const DISCUSSION_BLOCK_ANCHOR_MAX_EXPAND_PX = 320;
 export const DISCUSSION_BLOCK_CLASS = 'relative block w-full';
 export const DISCUSSION_BLOCK_TRIGGER_SLOT_CLASS =
-  'relative mb-12 flex h-px shrink-0 justify-start select-none empty:hidden sm:absolute sm:top-0 sm:end-0 sm:mb-0 sm:block sm:size-0 sm:@max-[36rem]:relative sm:@max-[36rem]:end-auto sm:@max-[36rem]:mb-6 sm:@max-[36rem]:flex sm:@max-[36rem]:size-auto sm:@max-[36rem]:h-px sm:@max-[36rem]:pointer-coarse:mb-12 in-data-[editor-paged=true]:absolute! in-data-[editor-paged=true]:top-0 in-data-[editor-paged=true]:end-0! in-data-[editor-paged=true]:mb-0! in-data-[editor-paged=true]:block! in-data-[editor-paged=true]:size-0!';
+  'relative mb-6 flex h-px shrink-0 justify-start select-none empty:hidden sm:absolute sm:top-0 sm:end-0 sm:mb-0 sm:block sm:size-0 sm:@max-[36rem]:relative sm:@max-[36rem]:end-auto sm:@max-[36rem]:mb-6 sm:@max-[36rem]:flex sm:@max-[36rem]:size-auto sm:@max-[36rem]:h-px sm:@max-[36rem]:pointer-coarse:mb-6 in-data-[editor-paged=true]:absolute! in-data-[editor-paged=true]:top-0 in-data-[editor-paged=true]:end-0! in-data-[editor-paged=true]:mb-0! in-data-[editor-paged=true]:block! in-data-[editor-paged=true]:size-0!';
+
+/** Returns true when a block can host the discussion trigger inline at its trailing text edge. */
+export function usesInlineTriggerWidget(
+  schema: {
+    readonly nodes: Readonly<
+      Record<
+        string,
+        {
+          readonly content?: string;
+          readonly inline?: boolean;
+          readonly void?: boolean;
+        }
+      >
+    >;
+  },
+  node: unknown
+): boolean {
+  if (
+    !node ||
+    typeof node !== 'object' ||
+    !('type' in node) ||
+    typeof node.type !== 'string' ||
+    !('children' in node) ||
+    !Array.isArray(node.children)
+  ) {
+    return false;
+  }
+  const spec = schema.nodes[node.type];
+  if (
+    !spec ||
+    spec.inline ||
+    spec.void ||
+    !/\b(?:text|inline)\b/.test(spec.content ?? 'text')
+  ) {
+    return false;
+  }
+  const lastChild = node.children.at(-1);
+  if (
+    !lastChild ||
+    typeof lastChild !== 'object' ||
+    !('text' in lastChild) ||
+    typeof lastChild.text !== 'string'
+  ) {
+    return false;
+  }
+  return lastChild.text.length > 0 || node.children.length === 1;
+}
 
 const MAX_TRIGGER_LINE_CENTER_OFFSET_PX = 48;
 

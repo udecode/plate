@@ -429,9 +429,11 @@ export function CommentCardHeader({
         >
           {authorName}
         </Author>
-        <span className="shrink-0 text-xs leading-4 text-muted-foreground tabular-nums">
-          {timestamp}
-        </span>
+        {timestamp ? (
+          <span className="shrink-0 text-xs leading-4 text-muted-foreground tabular-nums">
+            {timestamp}
+          </span>
+        ) : null}
         {meta}
       </div>
       {actions ? (
@@ -807,8 +809,11 @@ const commentKindOf = (kind: unknown): CommentKind | undefined =>
     ? kind
     : undefined;
 
-export const formatCommentDate = (date: Date | string) => {
+export const formatCommentDate = (date: Date | string | null | undefined) => {
+  if (date == null) return '';
   const target = typeof date === 'string' ? new Date(date) : date;
+  const time = target.getTime();
+  if (!Number.isFinite(time) || time <= 0) return '';
   const now = new Date();
   const diffMinutes = differenceInMinutes(now, target);
   const diffHours = differenceInHours(now, target);
