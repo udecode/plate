@@ -74,7 +74,7 @@ export async function syncRegistryItems(
       : existingState
         ? [
             ...new Set([
-              ...Object.keys(existingState.items ?? {}),
+              ...Object.keys(existingState.items),
               ...Object.values(existingState.files).map((entry) => entry.item),
             ]),
           ].sort()

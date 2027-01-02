@@ -20,10 +20,6 @@ import {
 import { serializeMarkdownSliceWithCodec } from './serialize';
 import type { IrNode } from './types';
 
-const CODE_TYPES = new Set(
-  'code-block code-line codeBlock codeLine code_block code_line'.split(' ')
-);
-
 const unwrapOpen = (
   codec: MarkdownCodec,
   nodes: readonly NodeJSON[],
@@ -182,7 +178,7 @@ const inPlainTextBlock = (editor: Editor): boolean => {
   const sel = editor.state.selection;
   if (sel?.kind !== 'text') return false;
   const isCode = (at: typeof sel.range.anchor) =>
-    chainAt(editor, at).some((b) => CODE_TYPES.has(b.node.type));
+    chainAt(editor, at).some((b) => b.node.type === 'codeBlock');
   return isCode(sel.range.anchor) && isCode(sel.range.focus);
 };
 

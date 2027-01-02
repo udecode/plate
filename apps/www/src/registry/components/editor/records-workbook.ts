@@ -729,16 +729,7 @@ function evaluateWorkbookWithCalcGraph(
   return { evaluation };
 }
 
-const WORKBOOK_BLOCK_TYPE_SET = new Set<string>([
-  'table',
-  'heading',
-  'h1',
-  'h2',
-  'h3',
-  'h4',
-  'h5',
-  'h6',
-]);
+const WORKBOOK_BLOCK_TYPE_SET = new Set<string>(['table', 'heading']);
 
 const workbookCache = new WeakMap<
   object,
@@ -1015,10 +1006,7 @@ export const writeLedgerTableCell = (
   for (const [key, , node] of editor.doc.nodes(
     span(targetRowBlock.at + 1, targetRowBlock.end, targetRowBlock.root)
   )) {
-    if (
-      isElementNode(node) &&
-      (node.type === 'tableCell' || node.type === 'tableHeaderCell')
-    ) {
+    if (isElementNode(node) && node.type === 'tableCell') {
       const el = elementOf(editor, key);
       if (el) cellBlocks.push(el);
     }

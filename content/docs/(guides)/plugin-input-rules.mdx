@@ -976,7 +976,7 @@ export const inlineMathRule = defineInputRule({
       from,
       to,
       root,
-      [{ children: [{ text: '' }], texExpression: match[1] ?? '', type: 'inlineEquation' }],
+      [{ children: [{ text: '' }], latex: match[1] ?? '', type: 'inlineEquation' }],
       'precise'
     );
     select(tx, point(from + 1, root));

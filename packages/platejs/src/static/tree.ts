@@ -80,21 +80,13 @@ const resolveStaticNodeKey = (
   return match;
 };
 
-const resolveRootKey = (el: ElementNode, slotName: string): string => {
-  const rec = el as Record<string, unknown>;
-  for (const f of ['childRoots', 'contentRoots'] as const) {
-    const m = rec[f];
-    if (
-      m &&
-      typeof m === 'object' &&
-      Object.hasOwn(m, slotName) &&
-      typeof (m as Record<string, unknown>)[slotName] === 'string'
-    ) {
-      return (m as Record<string, string>)[slotName];
-    }
-  }
-  return slotName;
-};
+const resolveRootKey = (
+  { childRoots }: ElementNode,
+  slotName: string
+): string =>
+  childRoots && Object.hasOwn(childRoots, slotName)
+    ? childRoots[slotName]
+    : slotName;
 
 const FRAGMENT_TYPE = Symbol.for('react.fragment');
 
@@ -118,17 +110,6 @@ function StaticNamedRootHost(props: {
       ])
     : out;
 }
-
-const getNamedRoots = (
-  el: ElementNode
-): Record<string, unknown> | undefined => {
-  const rec = el as Record<string, unknown>;
-  return rec.childRoots && typeof rec.childRoots === 'object'
-    ? (rec.childRoots as Record<string, unknown>)
-    : rec.contentRoots && typeof rec.contentRoots === 'object'
-      ? (rec.contentRoots as Record<string, unknown>)
-      : undefined;
-};
 
 const collectNoteTargets = (
   nodes: readonly Descendant[],
@@ -479,7 +460,7 @@ export function buildStaticTree(opts: {
     const resolvedCls = resolvedSpec.attrs?.class;
     const spec =
       !isSerializeMode &&
-      (el.type === 'paragraph' || el.type === 'p') &&
+      el.type === 'paragraph' &&
       (comp || hasElementRenderer)
         ? resolvedCls?.split(/\s+/).includes('editor-paragraph')
           ? resolvedSpec
@@ -577,7 +558,7 @@ export function buildStaticTree(opts: {
       el.type === 'footnoteReference'
         ? 'footnoteDefinition'
         : 'footnoteReference';
-    const namedRoots = getNamedRoots(el);
+    const namedRoots = el.childRoots;
 
     return reuse(
       node,
@@ -776,7 +757,7 @@ export function buildStaticTree(opts: {
             emitElementEditorAttrs &&
             includeEditorAttrs !== false &&
             !hasElementRenderer &&
-            (el.type === 'paragraph' || el.type === 'p')
+            el.type === 'paragraph'
               ? 'div'
               : tagHint;
           if (tag === 'a' && typeof el.url === 'string' && !elementAttrs.href) {

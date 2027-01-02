@@ -13,9 +13,8 @@ import {
 } from './acl';
 import {
   type ConnectedPeer,
-  notifyPeer,
+  notifyShape,
   refreshPeerOpenDoc,
-  toLegacyShapeMessage,
 } from './peer-grant';
 import {
   type WorkspaceProjection,
@@ -305,7 +304,7 @@ export function createShapeSyncRuntime({
       if (!op) continue;
       const docs = op.op === 'upsert' ? [op.summary] : [];
       const delta = upToDate(view, record.seq, visibleIds, docs, [op]);
-      notifyPeer(peer, toLegacyShapeMessage(delta, { subscriptionId }));
+      notifyShape(peer, delta, { subscriptionId });
     }
   };
 

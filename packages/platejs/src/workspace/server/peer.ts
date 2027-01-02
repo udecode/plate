@@ -12,7 +12,7 @@ import {
   type PeerSub,
   closePeerState,
   notifyPeer,
-  toLegacyShapeMessage,
+  notifyShape,
 } from './peer-grant';
 import { ensureSummary } from './projection';
 import type { ShapeSyncRuntime } from './shape-sync';
@@ -20,7 +20,6 @@ import { type Awaitable, isThenable } from './storage';
 import type {
   CreateWorkspaceSyncServerOptions,
   WorkspacePeerHandle,
-  WorkspaceShapeSyncResult,
   WorkspaceSyncServer,
 } from './types';
 
@@ -117,36 +116,10 @@ export function createConnectedPeerHandle({
   const isStale = (grant: WorkspaceGrant): boolean =>
     peer.closed || peer.grant !== grant;
 
-  const sendSubscribed = (
-    message: ClientMessage<'shape-subscribe'>,
-    res: WorkspaceShapeSyncResult
-  ): void => {
-    const { subscriptionId } = message;
-    if (message.spec === undefined || message.shape !== undefined) {
-      notify(toLegacyShapeMessage(res, { subscriptionId }));
-      return;
-    }
-    if (res.control === 'up-to-date' && res.ops.length > 0) {
-      notify({ ops: res.ops, subscriptionId, type: 'shape-data' });
-    }
-    notify({
-      grantGeneration: res.grantGeneration,
-      ...(res.control === 'up-to-date'
-        ? {
-            handle: res.cursor.handle,
-            kind: 'up-to-date',
-            offset: res.cursor.offset,
-          }
-        : { handle: res.handle, kind: 'must-refetch', reason: res.reason }),
-      subscriptionId,
-      type: 'shape-control',
-    });
-  };
-
   const subscribe = async (
     message: ClientMessage<'shape-subscribe'>
   ): Promise<void> => {
-    const { cursor, subscriptionId } = message;
+    const { cursor, shape = {}, subscriptionId } = message;
     const { grant, subs } = peer;
     const live = subs.get(subscriptionId);
     if (!live && subs.size >= maxPeerSubs) {
@@ -157,7 +130,6 @@ export function createConnectedPeerHandle({
       });
       return;
     }
-    const shape = message.shape ?? message.spec ?? {};
     // It counts for the limit before the storage answers. Another request, a cancel or a new grant takes the place away.
     const place: PeerSub = {
       offset: Infinity,
@@ -175,7 +147,7 @@ export function createConnectedPeerHandle({
           const { offset } = res.cursor;
           subs.set(subscriptionId, { ...place, offset, shape, visibleIds });
         } else subs.delete(subscriptionId);
-        sendSubscribed(message, res);
+        notifyShape(peer, res, { subscriptionId });
       });
     } finally {
       if (hasPlace() && place.offset === Infinity) subs.delete(subscriptionId);
@@ -290,11 +262,10 @@ export function createConnectedPeerHandle({
     message: ClientMessage<'shape-sync'>
   ): Promise<void> => {
     const { grant } = peer;
-    const shape = message.shape ?? message.spec ?? {};
-    const { cursor } = message;
+    const { cursor, shape = {} } = message;
     await runtime.openShape({ cursor, grant, shape }, (res) => {
       if (isStale(grant)) return;
-      notify(toLegacyShapeMessage(res, requestIdOf(message)));
+      notifyShape(peer, res, requestIdOf(message));
     });
   };
 

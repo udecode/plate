@@ -495,9 +495,9 @@ export function collectAllStrings(value: unknown, out: string[]): void {
         key === 'type' ||
         key === 'tone' ||
         key === 'variant' ||
-        key === 'align' ||
         key === 'fontFamily' ||
         key === 'lineHeight' ||
+        key === 'textAlign' ||
         (skipBuiltinPresetFields &&
           (key === 'presetId' || key === 'selectedValue'))
       ) {

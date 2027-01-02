@@ -65,8 +65,6 @@ export const extractRunMarks = (node: TextNode | ElementNode): DocxRunMarks => {
         : undefined;
   if (pt !== undefined) m.fontSizePt = pt;
   if (node.script === 'sub' || node.script === 'sup') m.script = node.script;
-  else if (node.sub === true || node.subscript === true) m.script = 'sub';
-  else if (node.sup === true || node.superscript === true) m.script = 'sup';
   return m;
 };
 
@@ -135,24 +133,12 @@ const textWithPreviousMarks = (
       out.fontSize = `${previous.fontSizePt}pt`;
     }
   }
-  const script =
-    previous.script === 'sub' || previous.script === 'sup'
-      ? previous.script
-      : previous.sub === true || previous.subscript === true
-        ? 'sub'
-        : previous.sup === true || previous.superscript === true
-          ? 'sup'
-          : undefined;
-  if (script) {
-    if (hasMarkOrPlugin(target, 'script')) out.script = script;
-    else if (script === 'sub' && hasMarkOrPlugin(target, 'sub', 'subscript')) {
-      out.sub = true;
-    } else if (
-      script === 'sup' &&
-      hasMarkOrPlugin(target, 'sup', 'superscript')
-    ) {
-      out.sup = true;
-    }
+  const { script } = previous;
+  if (
+    (script === 'sub' || script === 'sup') &&
+    hasMarkOrPlugin(target, 'script')
+  ) {
+    out.script = script;
   }
   return out as TextNode;
 };
@@ -223,11 +209,7 @@ const applyBlockPropsAt = (
       if (typeof previous.style === 'string') {
         const m = /^Heading([1-6])$/.exec(previous.style);
         if (m) {
-          next.type = target.schema.nodes.has(`h${m[1]}`)
-            ? `h${m[1]}`
-            : target.schema.nodes.has('heading')
-              ? 'heading'
-              : node.type;
+          if (target.schema.nodes.has('heading')) next.type = 'heading';
           if (next.type === 'heading') next.level = Number(m[1]);
         } else if (previous.style === 'Normal') {
           next.type = target.defaultBlockType;

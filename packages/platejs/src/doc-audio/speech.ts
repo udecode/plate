@@ -81,7 +81,7 @@ const NON_SPOKEN_BLOCK_TYPES = new Set<string>([
   'documentTab',
   'documentTabMain',
   'file',
-  'hr',
+  'horizontalRule',
   'image',
   'mediaEmbed',
   'sectionBreak',
@@ -405,20 +405,13 @@ const collectSpokenText = (node: unknown): string => {
 };
 
 const classifyBlockKind = (
-  type: string
-): 'heading' | 'list-item' | 'paragraph' | 'quote' | 'table-row' => {
-  if (type === 'heading' || /^h[1-6]$/.test(type)) return 'heading';
+  type: string,
+  isListItem: boolean
+): DocSpeechBlock['kind'] => {
+  if (type === 'heading') return 'heading';
   if (type === 'blockquote') return 'quote';
-  if (type === 'tableRow' || type === 'tr') return 'table-row';
-  if (
-    type === 'listItem' ||
-    type === 'li' ||
-    type === 'lic' ||
-    type === 'taskItem'
-  ) {
-    return 'list-item';
-  }
-  return 'paragraph';
+  if (type === 'tableRow') return 'table-row';
+  return isListItem ? 'list-item' : 'paragraph';
 };
 
 /** Estimates spoken duration in milliseconds from normalized word count, WPM, and playback speed. */
@@ -641,7 +634,7 @@ export const extractDocSpeechBlocks = (
       blockId,
       blockIndex: blocks.length,
       estimatedDurationMs: estimateSpeechDurationMs(text, speed, wpm),
-      kind: classifyBlockKind(type),
+      kind: classifyBlockKind(type, Boolean(node.listType)),
       rootKey,
       tabId,
       text,

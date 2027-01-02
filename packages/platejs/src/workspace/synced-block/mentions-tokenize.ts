@@ -66,7 +66,6 @@ const MENTION_STOPWORDS = new Set([
 ]);
 
 export const DEFAULT_SKIP_MENTION_TYPES = new Set([
-  'code_block',
   'codeBlock',
   SYNCED_COMPONENT_STATE_TYPE,
 ]);

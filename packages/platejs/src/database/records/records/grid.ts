@@ -199,7 +199,7 @@ export function prepareGrid(
         col + colSpan > MAX_LEDGER_COLS || budget.occupied > budget.maxCells;
       const text = isOver ? null : nodeText(cell, mode);
       if (text === null) return { colCount, isTooLarge: true };
-      const isHeader = cell.header === true || cell.type === 'th';
+      const isHeader = cell.header === true;
       const ref = formatCellRef(row, col);
       const rawText = text.trim();
       const at = { col, colSpan, isHeader, rawText, ref, row, rowSpan };

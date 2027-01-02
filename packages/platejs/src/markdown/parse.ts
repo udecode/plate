@@ -53,6 +53,7 @@ import {
 import {
   MarkdownSchemaValidationError as EditorSchemaValidationError,
   joinTexts,
+  type SchemaRepair,
 } from './rules/schema';
 import { cleanMarkdownDestinations, readMathSafely } from './safety';
 import type {
@@ -444,6 +445,59 @@ const landParagraphs = (
     return { ...fb, ...kept, children: inline };
   });
 
+const reportRepairs = (
+  repairs: readonly SchemaRepair[],
+  lossPolicy: 'allow' | 'reject',
+  d: MarkdownDiagnostics
+) => {
+  for (const r of repairs) {
+    d.report({
+      code: 'markdown-schema-repair',
+      impact: r.impact,
+      inputs: Object.freeze(
+        r.inputs.map(repairLocation as (i: unknown) => never)
+      ),
+      message:
+        r.impact === 'lossy'
+          ? r.message
+          : `Markdown schema fitting applied "${r.code}".`,
+      outputs: Object.freeze(
+        r.outputs.map(repairLocation as (i: unknown) => never)
+      ),
+      owner: r.owner,
+      repair: r.code,
+      severity:
+        r.impact === 'lossy' && lossPolicy !== 'allow' ? 'error' : 'warning',
+    });
+  }
+};
+
+export const isValidFragment = (
+  codec: MarkdownCodec,
+  nodes: readonly Descendant[]
+) => {
+  try {
+    codec.schema.assertFragment(nodes);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** The blocks with each one repaired that the schema would refuse. */
+export const fitBlocks = (
+  codec: MarkdownCodec,
+  blocks: readonly ElementNode[],
+  d?: MarkdownDiagnostics
+): readonly ElementNode[] =>
+  blocks.map((block) => {
+    if (isValidFragment(codec, [block])) return block;
+    const repairs: SchemaRepair[] = [];
+    const fitted = codec.schema.fitBlock(block, repairs);
+    if (d) reportRepairs(repairs, 'allow', d);
+    return fitted;
+  });
+
 const deliverDocument = <V extends Value>(
   codec: MarkdownCodec,
   lossPolicy: 'allow' | 'reject',
@@ -467,28 +521,7 @@ const deliverDocument = <V extends Value>(
   if (!d.failure()) {
     try {
       const report = codec.schema.fitDocumentWithReport(input);
-      for (const r of report.repairs) {
-        d.report({
-          code: 'markdown-schema-repair',
-          impact: r.impact,
-          inputs: Object.freeze(
-            r.inputs.map(repairLocation as (i: unknown) => never)
-          ),
-          message:
-            r.impact === 'lossy'
-              ? r.message
-              : `Markdown schema fitting applied "${r.code}".`,
-          outputs: Object.freeze(
-            r.outputs.map(repairLocation as (i: unknown) => never)
-          ),
-          owner: r.owner,
-          repair: r.code,
-          severity:
-            r.impact === 'lossy' && lossPolicy !== 'allow'
-              ? 'error'
-              : 'warning',
-        });
-      }
+      reportRepairs(report.repairs, lossPolicy, d);
       ({ document } = report);
       if (!d.failure()) codec.schema.assertDocument(document);
     } catch (error) {
@@ -558,11 +591,16 @@ export const readMarkdownSlice = (
       ? null
       : convertMarkdownText(codec, source, limits, lossPolicy, d);
   if (!read || d.failure()) return { parts: [], result: fail(d) };
-  const content = Object.freeze(fragmentChildren(codec, read.parts));
-  return !checkParagraphsLand(codec, content, d) ||
-    !checkFragment(codec, content, d)
-    ? { parts: [], result: fail(d) }
-    : { parts: read.parts, result: okSlice(content, d) };
+  const blocks = fragmentChildren(codec, read.parts);
+  if (!checkParagraphsLand(codec, blocks, d)) {
+    return { parts: [], result: fail(d) };
+  }
+  const content = Object.freeze(
+    lossPolicy === 'allow' ? fitBlocks(codec, blocks, d) : blocks
+  );
+  return checkFragment(codec, content, d)
+    ? { parts: read.parts, result: okSlice(content, d) }
+    : { parts: [], result: fail(d) };
 };
 
 const ws = (t: string): Descendant[] => (t ? [{ text: t }] : []);

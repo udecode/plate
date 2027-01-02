@@ -17,7 +17,7 @@ import {
   type FieldSubmission,
   type FieldValue,
   fieldList,
-  fieldUpdate,
+  fieldSet,
 } from 'platejs/field';
 
 import { BaseBasicBlocksKit } from '@/registry/components/editor/basic-blocks-spec';
@@ -269,7 +269,7 @@ const withoutAnswers = (document: DocumentJSON) => {
 
   author.update((tx) => {
     for (const { fieldId } of fieldList(author)) {
-      fieldUpdate(tx, fieldId, { value: undefined });
+      fieldSet(tx, fieldId, { value: undefined });
     }
   });
 

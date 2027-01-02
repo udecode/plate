@@ -29,7 +29,7 @@ docs:
 <ComponentSource name="column" />
 
 - [`ColumnGroupElement`](/docs/components/column): 渲染分栏组容器
-- [`ColumnElement`](/docs/components/column): 渲染单个分栏项
+- [分栏组件](/docs/components/column): 渲染单个分栏项
 
 ### 添加套件
 
@@ -96,7 +96,7 @@ const editor = createEditor({
 });
 ```
 
-- `component`: 指定 [`ColumnGroupElement`](/docs/components/column) 渲染分栏组容器，[`ColumnElement`](/docs/components/column) 渲染单个分栏。
+- `component`: 指定 [`ColumnGroupElement`](/docs/components/column) 渲染分栏组容器，以及[分栏组件](/docs/components/column)渲染单个分栏。
 
 ### 转换为工具栏按钮
 
@@ -136,11 +136,11 @@ const turnIntoItem = {
 
 继承自 `ElementNode`。
 
-### `ColumnElement`
+### `ColumnItemElement`
 
 继承自 `ElementNode`。
 
-<API name="ColumnElement">
+<API name="ColumnItemElement">
 <APIAttributes>
   <APIItem name="width" type="number" optional>
     相对于同级分栏的正有限数字 flex 权重（默认为 `1`，等于 `1` 时省略）

@@ -994,7 +994,7 @@ function DiscussionBlockPortals({
           const container = child.ownerDocument.createElement('span');
           container.className = DISCUSSION_BLOCK_TRIGGER_SLOT_CLASS;
           container.setAttribute('data-slot', 'discussion-block');
-          container.setAttribute('data-editor-foreign-surface', 'true');
+          container.setAttribute('data-foreign-surface', '');
           container.setAttribute('contenteditable', 'false');
           for (const cls of DISCUSSION_BLOCK_CLASS.split(' ')) {
             if (cls) child.classList.add(cls);

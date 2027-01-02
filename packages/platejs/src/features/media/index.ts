@@ -112,7 +112,7 @@ export interface ImageElement extends ElementNode {
     | 'right'
     | 'start';
   readonly title?: string;
-  readonly type: 'img' | 'image';
+  readonly type: 'image';
   readonly url: string;
   readonly width?: number | string;
   readonly wrap?: ImageWrap;
@@ -154,7 +154,7 @@ export interface FileElement extends ElementNode {
 export type MediaEmbedElement = ElementNode & {
   readonly provider?: string;
   readonly sourceUrl?: string;
-  readonly type: 'mediaEmbed' | 'media_embed';
+  readonly type: 'mediaEmbed';
   readonly url: string;
   readonly width?: number | string;
 };
@@ -317,8 +317,8 @@ function isTx(target: Editor | Transaction): target is Transaction {
 }
 
 function resolveMediaInterchangeRole(type: string): InterchangeUrlRole {
-  if (type === 'image' || type === 'img') return 'image';
-  if (type === 'mediaEmbed' || type === 'media_embed') return 'embed';
+  if (type === 'image') return 'image';
+  if (type === 'mediaEmbed') return 'embed';
   return 'media';
 }
 
@@ -349,7 +349,7 @@ function resolveMediaEffectiveOptions(
   const store = hasPlugin(editor, type)
     ? (getPluginStore(editor, type).get() as Partial<MediaPluginState>)
     : undefined;
-  const isEmbed = type === 'mediaEmbed' || type === 'media_embed';
+  const isEmbed = type === 'mediaEmbed';
   return {
     ...opts,
     isUrl: store?.isUrl ?? opts.isUrl ?? opts.initialState?.isUrl ?? null,
@@ -378,7 +378,7 @@ function normalizeMediaUrlForType(
     options?.transformUrl ?? options?.initialState?.transformUrl ?? null;
   const transformed = transformUrl ? transformUrl(trimmed) : trimmed;
   const role = resolveMediaInterchangeRole(type);
-  if (type === 'mediaEmbed' || type === 'media_embed') {
+  if (type === 'mediaEmbed') {
     const parsed = parseMediaEmbedUrl(transformed);
     if (parsed) {
       if (isUrl ? !isUrl(parsed.url) : !isDefaultMediaUrl(parsed.url)) {
@@ -609,7 +609,7 @@ function mediaSetUrlInTx(
   if (!key) return false;
   const blk = elementOf(tx, key);
   const patch: Record<string, Json> = { url: normalized.url };
-  if (type === 'mediaEmbed' || type === 'media_embed') {
+  if (type === 'mediaEmbed') {
     if (!blk?.node.id) patch.id = crypto.randomUUID();
     patch.provider = normalized.provider ?? null;
     patch.sourceUrl = normalized.sourceUrl ?? null;

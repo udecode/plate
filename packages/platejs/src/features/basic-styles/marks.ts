@@ -13,7 +13,6 @@ import { configuredRules } from '../../core/input-rules';
 import { isSafeStyleValue } from '../../interchange/css-safety';
 import { resolveEditorFromTarget } from '../basic/block-utils';
 import {
-  applySelectionMarks,
   applySelectionMarkValue,
   readSelectionMarkValue,
   toggleMarkOnSelection,
@@ -101,51 +100,39 @@ export const kbdToggle = (target: Editor | Transaction): boolean =>
   toggleMarkOnSelection(target, 'kbd');
 
 /** Returns whether subscript/superscript is active on `editor` (optionally matching `'sub'` or `'sup'`). */
-export const scriptIsActive = (editor: Editor, value?: unknown): boolean => {
-  const cur = readSelectionMarkValue(editor, 'script');
-  const curSub = Boolean(readSelectionMarkValue(editor, 'subscript'));
-  const curSup = Boolean(readSelectionMarkValue(editor, 'superscript'));
-  if (value === 'sub') return cur === 'sub' || curSub;
-  if (value === 'sup') return cur === 'sup' || curSup;
-  return Boolean(cur) || curSub || curSup;
+export const scriptIsActive = (
+  editor: Editor,
+  value?: 'sub' | 'sup'
+): boolean => {
+  const cur = scriptValue(editor);
+  return value === undefined ? cur !== undefined : cur === value;
 };
 
 /** Reads the active script mark value (`'sub'`, `'sup'`, or `undefined`) on `editor`. */
 export const scriptValue = (editor: Editor): 'sub' | 'sup' | undefined => {
   const cur = readSelectionMarkValue(editor, 'script');
-  if (cur === 'sub' || cur === 'sup') return cur;
-  if (readSelectionMarkValue(editor, 'subscript')) return 'sub';
-  if (readSelectionMarkValue(editor, 'superscript')) return 'sup';
-  return undefined;
+  return cur === 'sub' || cur === 'sup' ? cur : undefined;
 };
-
-const setScript = (target: Editor | Transaction, script?: string): boolean =>
-  applySelectionMarks(target, {
-    script,
-    subscript: undefined,
-    superscript: undefined,
-  });
 
 /** Clears subscript and superscript marks on `target`. */
 export const scriptClear = (target: Editor | Transaction): boolean =>
-  setScript(target, undefined);
+  applySelectionMarkValue(target, 'script', undefined);
 
 /** Sets subscript or superscript mark value on `target`. */
 export const scriptSet = (
   target: Editor | Transaction,
-  value?: 'sub' | 'sup' | (string & {})
-): boolean => setScript(target, value);
+  value?: 'sub' | 'sup'
+): boolean => applySelectionMarkValue(target, 'script', value);
 
 /** Toggles `'sub'` or `'sup'` script formatting on `target`. */
 export const scriptToggle = (
   target: Editor | Transaction,
-  value?: 'sub' | 'sup' | (string & {})
-): boolean => {
-  if (value !== 'sub' && value !== 'sup') return false;
-  const editor = resolveEditorFromTarget(target);
-  const active = scriptIsActive(editor, value);
-  return setScript(target, active ? undefined : value);
-};
+  value: 'sub' | 'sup'
+): boolean =>
+  scriptSet(
+    target,
+    scriptIsActive(resolveEditorFromTarget(target), value) ? undefined : value
+  );
 
 const defineStyleMarkPlugin = <const TKey extends string>(
   key: TKey,
@@ -238,16 +225,6 @@ export const ScriptPlugin =
               ? draw({ tag: 'sup' })
               : null,
         type: 'script',
-      }),
-      provide(domLeafSpecFacet, {
-        reads: [],
-        renderer: (value) => (value ? draw({ tag: 'sub' }) : null),
-        type: 'subscript',
-      }),
-      provide(domLeafSpecFacet, {
-        reads: [],
-        renderer: (value) => (value ? draw({ tag: 'sup' }) : null),
-        type: 'superscript',
       }),
       ...configuredRules('script', options.inputRules),
     ],

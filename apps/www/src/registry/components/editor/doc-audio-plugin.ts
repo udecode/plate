@@ -329,8 +329,7 @@ export const BaseDocAudioPlugin = definePlugin({
                 typeof nestedNode.id === 'string' && nestedNode.id.trim()
                   ? nestedNode.id.trim()
                   : null;
-              const isRow =
-                nestedNode.type === 'tableRow' || nestedNode.type === 'tr';
+              const isRow = nestedNode.type === 'tableRow';
               const rowKey = isRow ? `${parentId}:r${rowIndex}` : null;
               if (isRow) rowIndex += 1;
               if (

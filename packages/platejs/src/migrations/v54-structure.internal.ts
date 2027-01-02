@@ -15,6 +15,7 @@ import {
   hasText,
   isRecord,
   mapDocumentRoots,
+  OLD_LIST_TYPE,
   stagePositions,
   pathKey,
   positiveSpan,
@@ -47,6 +48,7 @@ const DETAILS_STYLE_PROPS = new Set([
   'listStyle',
   'listType',
 ]);
+const FOOTNOTE_REF_KEYS = ['identifier', 'footnoteId'] as const;
 type ClampMode = 'pos-fin' | 'pos-safe' | 'pos-trunc' | 'trunc';
 
 const parseColWidth = (v: unknown): number | undefined => {
@@ -326,14 +328,15 @@ const createNormalizer = (
       (fnDefType && el.type === fnDefType) ||
       (fnRefType && el.type === fnRefType)
     ) {
-      const leg = hasText(el.identifier) ? el.identifier : undefined;
-      const ex = hasText(el.ref) ? el.ref : undefined;
-      if (Object.hasOwn(el, 'ref') && ex === undefined) drop('ref');
-      if (leg !== undefined) setProp('ref', leg, '`identifier`');
-      else if (ex === undefined) {
+      if (!hasText(el.ref)) drop('ref');
+      for (const key of FOOTNOTE_REF_KEYS) {
+        const old = el[key];
+        if (hasText(old)) setProp('ref', old, `\`${key}\``);
+      }
+      if (!hasText(el.ref)) {
         setProp('ref', allocFootnoteRef(loc), 'missing footnote association');
       }
-      drop('identifier');
+      drop(...FOOTNOTE_REF_KEYS);
     }
 
     if (colGroupType && el.type === colGroupType) {
@@ -514,8 +517,10 @@ export const migrateAst = ({ document, target }: StageInput): StageResult => {
   const usedFnRefs = new Set<string>();
   visitElements(document, (n) => {
     if (n.type === fnDefType || n.type === fnRefType) {
-      if (hasText(n.identifier)) usedFnRefs.add(n.identifier);
-      if (hasText(n.ref)) usedFnRefs.add(n.ref);
+      for (const key of ['ref', ...FOOTNOTE_REF_KEYS]) {
+        const ref = n[key];
+        if (hasText(ref)) usedFnRefs.add(ref);
+      }
     }
   });
   const allocFn = (loc: string) => {
@@ -529,17 +534,66 @@ export const migrateAst = ({ document, target }: StageInput): StageResult => {
     return cand;
   };
   const normalize = createNormalizer(allocFn, builtIns, ownership);
-  const { ownsProperty } = ownership;
+  const { declares, ownsProperty } = ownership;
+  const keepsList = !!target.schema.element(OLD_LIST_TYPE);
+
+  /** Turns an old list block into the flat items that it held, or into the one item that it was. */
+  const flatten = (item: AstItem, ctx: NodeContext): readonly AstItem[] => {
+    const { from, location, node } = item;
+    if (
+      keepsList ||
+      !paragraphType ||
+      !isElementNode(node) ||
+      node.type !== OLD_LIST_TYPE ||
+      !declares(builtIns.declared.list, paragraphType, 'listType', ctx)
+    ) {
+      return [item];
+    }
+    const { children, ordered, type: _t, ...own } = node;
+    const indent = typeof own.indent === 'number' ? own.indent : 1;
+    const listType =
+      own.listType ??
+      (ordered === true
+        ? 'numbered'
+        : own.checked === undefined
+          ? 'bulleted'
+          : 'task');
+    const isBlock = (child: Descendant) =>
+      isElementNode(child) && !target.schema.isInline(child);
+    if (!children.some(isBlock)) {
+      const paragraph = { ...own, children, indent, listType };
+      return [{ ...item, node: { ...paragraph, type: paragraphType } }];
+    }
+    elTargets.set(pathKey(ctx.root ?? MAIN_ROOT_KEY, from), null);
+    // The items have the marks of a review as well, and an id names one block.
+    let props = withoutKeys({ ...own, indent, listType }, ['authored', 'id']);
+    return children.flatMap((child, i): readonly AstItem[] => {
+      const at = { from: [...from, i], location: `${location}.children.${i}` };
+      if (isTextNode(child) && !child.text.trim()) return [];
+      if (!isElementNode(child) || !isBlock(child)) {
+        return v54Fail(
+          `cannot flatten the list at ${location}: it has text beside its blocks.`
+        );
+      }
+      if (child.type === OLD_LIST_TYPE) {
+        return flatten({ ...at, node: { indent: indent + 1, ...child } }, ctx);
+      }
+      const given = Object.hasOwn(child, 'listType') ? { indent } : props;
+      props = withoutKeys(props, ['listRestart', 'listStart']);
+      return [{ ...at, node: { ...given, ...child } }];
+    });
+  };
 
   const visitChildren = (
-    items: readonly AstItem[],
+    source: readonly AstItem[],
     original: Value | null,
     toParent: Path,
     toStart: number,
     ctx: NodeContext
   ): Value => {
     const rk = ctx.root ?? MAIN_ROOT_KEY;
-    let changed = false;
+    const items = source.flatMap((item) => flatten(item, ctx));
+    let changed = items.some((item, i) => item !== source[i]);
     const next: Descendant[] = [];
     for (let i = 0; i < items.length; i++) {
       const item = items[i];

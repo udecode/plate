@@ -35,11 +35,8 @@ const LEAF_MARKS: ReadonlyArray<readonly [string, string | null]> = [
   ['strikethrough', 's'],
   ['highlight', 'mark'],
   ['kbd', 'kbd'],
-  ['subscript', 'sub'],
-  ['superscript', 'sup'],
   ['script', null],
 ];
-const SCRIPTS = { sub: 'subscript', sup: 'superscript' } as const;
 const BUILTIN_MARKS = new Set(LEAF_MARKS.map(([k]) => k));
 const DIRECT_STRING_TAGS = new Set(['code', 'kbd', 'mark', 'sub', 'sup']);
 
@@ -164,13 +161,11 @@ export function renderStaticLeaf(opts: {
   for (const [markKey, fb] of LEAF_MARKS) {
     const val = leafRec[markKey];
     if (val == null || val === false) continue;
-    const script =
-      markKey === 'script' && (val === 'sub' || val === 'sup') ? val : null;
-    const rk = script ? SCRIPTS[script] : markKey;
     active.push({
-      cfg: markConfigs.get(markKey) ?? markConfigs.get(rk),
-      comp: componentRenderers?.get(markKey) ?? componentRenderers?.get(rk),
-      fallbackTag: script ?? fb,
+      cfg: markConfigs.get(markKey),
+      comp: componentRenderers?.get(markKey),
+      fallbackTag:
+        markKey === 'script' && (val === 'sub' || val === 'sup') ? val : fb,
       markKey,
     });
   }

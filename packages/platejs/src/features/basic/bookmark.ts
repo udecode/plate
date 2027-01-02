@@ -160,13 +160,6 @@ function resolveBookmarkTargetTypes(editor: Editor): ReadonlySet<string> {
     out.add('paragraph');
     out.add('heading');
   }
-  if (out.has('paragraph')) out.add('p');
-  else if (out.has('p')) out.add('paragraph');
-  if (out.has('heading')) {
-    for (const tag of ['h1', 'h2', 'h3', 'h4', 'h5', 'h6']) {
-      out.add(tag);
-    }
-  }
   return out;
 }
 

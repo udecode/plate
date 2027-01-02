@@ -7,6 +7,7 @@ import {
   documentFor,
   imageOf,
   listAt,
+  listNumbers,
   paywallOf,
 } from './email-blocks';
 import {
@@ -47,6 +48,7 @@ function renderSemanticBlocks(
   ctx: BlockContext
 ): string {
   const parts: string[] = [];
+  const numbers = listNumbers(nodes);
   let i = 0;
 
   while (i < nodes.length) {
@@ -58,20 +60,20 @@ function renderSemanticBlocks(
     const type = typeof node.type === 'string' ? node.type : '';
     const children = childrenOf(node);
 
-    const list = listAt(nodes, i);
+    const list = listAt(nodes, i, numbers);
     if (list) {
-      const { items, kind } = list;
+      const { attrs: listAttrs, items, kind } = list;
       i += items.length;
       const isTask = kind === 'task';
       const tag = kind === 'numbered' ? 'ol' : 'ul';
-      const itemsHtml = items.map((item) => {
+      const itemsHtml = items.map(({ attrs, node: item }) => {
         const checkbox = item.checked ? '&#9745; ' : '&#9744; ';
-        return `<li>${isTask ? checkbox : ''}${renderInlineHtml(childrenOf(item), ctx)}</li>`;
+        return `<li${attrs}>${isTask ? checkbox : ''}${renderInlineHtml(childrenOf(item), ctx)}</li>`;
       });
       parts.push(
         isTask
           ? `<${tag} style="list-style:none;padding-left:0;">${itemsHtml.join('')}</${tag}>`
-          : `<${tag}>${itemsHtml.join('')}</${tag}>`
+          : `<${tag}${listAttrs}>${itemsHtml.join('')}</${tag}>`
       );
       continue;
     }
@@ -86,12 +88,12 @@ function renderSemanticBlocks(
       continue;
     }
 
-    if (type === 'paragraph' || type === 'p') {
+    if (type === 'paragraph') {
       parts.push(`<p>${renderInlineHtml(children, ctx)}</p>`);
       continue;
     }
 
-    if (type === 'horizontalRule' || type === 'hr') {
+    if (type === 'horizontalRule') {
       parts.push('<hr />');
       continue;
     }
@@ -156,7 +158,7 @@ function renderSemanticBlocks(
       continue;
     }
 
-    if (type === 'image' || type === 'img') {
+    if (type === 'image') {
       const image = imageOf(node, ctx);
       if (!image) continue;
       parts.push(
@@ -165,7 +167,7 @@ function renderSemanticBlocks(
       continue;
     }
 
-    if (type === 'codeBlock' || type === 'code_block') {
+    if (type === 'codeBlock') {
       parts.push(`<pre><code>${escapeHtml(codeTextOf(children))}</code></pre>`);
       continue;
     }
@@ -177,10 +179,7 @@ function renderSemanticBlocks(
           const cells = childrenOf(row)
             .map((cell) => {
               if (!isPlainRecord(cell)) return '';
-              const tag =
-                cell.type === 'tableHeaderCell' || cell.type === 'th'
-                  ? 'th'
-                  : 'td';
+              const tag = cell.header === true ? 'th' : 'td';
               return `<${tag}>${renderSemanticBlocks(childrenOf(cell), ctx)}</${tag}>`;
             })
             .join('');
@@ -188,18 +187,6 @@ function renderSemanticBlocks(
         })
         .join('');
       parts.push(`<table>${rows}</table>`);
-      continue;
-    }
-
-    if (type === 'ul' || type === 'ol') {
-      const lis = children
-        .map((li) =>
-          isPlainRecord(li) && Array.isArray(li.children)
-            ? `<li>${renderInlineHtml(li.children, ctx)}</li>`
-            : ''
-        )
-        .join('');
-      parts.push(`<${type}>${lis}</${type}>`);
       continue;
     }
 

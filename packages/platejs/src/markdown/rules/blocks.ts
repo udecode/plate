@@ -604,7 +604,7 @@ export const addBlockRules = (collector: RuleCollector) => {
         }),
         encode: ({ node, preserve }) => {
           preserve('latex');
-          const val = [node.latex, node.texExpression, node.tex].find(
+          const val = [node.latex, node.tex].find(
             (v): v is string => typeof v === 'string'
           );
           return { type: irType, value: val ?? '' };

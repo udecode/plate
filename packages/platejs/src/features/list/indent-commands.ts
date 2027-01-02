@@ -46,7 +46,7 @@ export type ParagraphIndentInput = Readonly<{
 }>;
 
 export const isIndentListBlock = (block: ElementNode): boolean =>
-  block.listType !== undefined || block.listStyleType !== undefined;
+  block.listType !== undefined;
 
 export const lockedIndentTarget = (node: NodeJSON): boolean =>
   isElementNode(node) &&
@@ -60,7 +60,6 @@ const listExitProps: Props = {
   listRestart: null,
   listStart: null,
   listStyle: null,
-  listStyleType: null,
   listType: null,
 };
 

@@ -39,25 +39,57 @@ export const textOr = (value: unknown, blank: string): string =>
 export function listKindOf(
   node: EmailPressJsonNode
 ): 'bulleted' | 'numbered' | 'task' | null {
-  const { listStyleType, listType } = node;
-  const name = typeof listType === 'string' ? listType : listStyleType;
-  if (typeof name !== 'string' || !name) return null;
-  if (name === 'task' || name === 'todo') return 'task';
-  return name === 'numbered' || name === 'decimal' ? 'numbered' : 'bulleted';
+  const { listType } = node;
+  return listType === 'bulleted' ||
+    listType === 'numbered' ||
+    listType === 'task'
+    ? listType
+    : null;
 }
-/** The paragraphs from an index on that are one list. */
-export function listAt(nodes: readonly EmailPressJsonNode[], from: number) {
+const wholeOf = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isSafeInteger(value) ? value : undefined;
+/** The number that each block shows, at the index of the block. Only numbered blocks have one. */
+type ListNumbers = ReadonlyArray<number | undefined>;
+/** Counts as the editor does. Blocks with one `listId` count on across other blocks, and so do all blocks without one. */
+export function listNumbers(nodes: readonly EmailPressJsonNode[]): ListNumbers {
+  const lists = new Map<unknown, number[]>();
+  return nodes.map((node) => {
+    const kind = isPlainRecord(node) ? listKindOf(node) : null;
+    if (!kind) return undefined;
+    const counts = lists.get(node.listId) ?? [];
+    lists.set(node.listId, counts);
+    const level = Math.max(1, wholeOf(node.indent) ?? 1);
+    counts.length = Math.min(counts.length, level + 1);
+    if (kind !== 'numbered') return undefined;
+    const last = counts[level];
+    const next = last === undefined ? wholeOf(node.listStart) : last + 1;
+    return (counts[level] = wholeOf(node.listRestart) ?? next ?? 1);
+  });
+}
+/** The paragraphs from an index on that are one list, with the attributes that give its items their numbers in HTML. */
+export function listAt(
+  nodes: readonly EmailPressJsonNode[],
+  from: number,
+  numbers: ListNumbers
+) {
   const kindAt = (i: number) => {
     const node = nodes[i];
-    const isParagraph =
-      isPlainRecord(node) && (node.type === 'paragraph' || node.type === 'p');
+    const isParagraph = isPlainRecord(node) && node.type === 'paragraph';
     return isParagraph ? listKindOf(node) : null;
   };
   const kind = kindAt(from);
   if (!kind) return null;
   let to = from + 1;
   while (kindAt(to) === kind) to += 1;
-  return { items: nodes.slice(from, to), kind };
+  const start = numbers[from] ?? 1;
+  let counted = start;
+  const items = nodes.slice(from, to).map((node, i) => {
+    const number = numbers[from + i] ?? counted;
+    const attrs = number === counted ? '' : ` value="${number}"`;
+    counted = number + 1;
+    return { attrs, node };
+  });
+  return { attrs: start === 1 ? '' : ` start="${start}"`, items, kind };
 }
 
 const linkOf = (url: unknown, ctx: BlockContext) =>

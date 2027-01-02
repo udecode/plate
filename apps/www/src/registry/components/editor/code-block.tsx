@@ -28,15 +28,11 @@ const isInsideTableCell = (editor: Editor, nodeKey: NodeKey): boolean => {
   if (!block) return false;
 
   return Boolean(
-    findAbove(
-      editor,
-      (node) =>
-        node.type === 'tableCell' ||
-        node.type === 'tableHeaderCell' ||
-        node.type === 'td' ||
-        node.type === 'th',
-      { assoc: 1, pos: block.at, root: block.root }
-    )
+    findAbove(editor, 'tableCell', {
+      assoc: 1,
+      pos: block.at,
+      root: block.root,
+    })
   );
 };
 

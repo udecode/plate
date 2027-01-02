@@ -119,8 +119,8 @@ const MARK_LABELS: Readonly<Record<string, string>> = {
   code: 'code',
   italic: 'italic',
   strikethrough: 'strikethrough',
-  subscript: 'subscript',
-  superscript: 'superscript',
+  sub: 'subscript',
+  sup: 'superscript',
   underline: 'underline',
 };
 
@@ -129,13 +129,9 @@ const formatPropertyLabel = (key: string) =>
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
     .replace(/^./, (ch) => ch.toUpperCase());
 
-const isTableCellType = (type: string) =>
-  type === 'tableCell' ||
-  type === 'tableHeaderCell' ||
-  type === 'td' ||
-  type === 'th';
+const isTableCellType = (type: string) => type === 'tableCell';
 
-const isTableRowType = (type: string) => type === 'tableRow' || type === 'tr';
+const isTableRowType = (type: string) => type === 'tableRow';
 
 const isTableType = (type: string) => type === 'table';
 
@@ -152,7 +148,7 @@ const collectTextMarks = (
           value !== null &&
           value !== false
         ) {
-          out.add(key);
+          out.add(key === 'script' && typeof value === 'string' ? value : key);
         }
       }
     } else if (isElementNode(node)) {

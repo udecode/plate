@@ -61,9 +61,9 @@ import {
   point,
   rangeOf,
   removeNode,
-  scriptIsActive,
   ScriptPlugin,
   scriptToggle,
+  scriptValue,
   select,
   selectionOf,
   span,
@@ -488,9 +488,7 @@ function readContext(editor: Editor, keys: readonly NodeKey[]) {
       blocks.length > 0 &&
       listIsActive(editor, { type: 'numbered' }),
     'at.quote': isWrappedInBlockquote(editor, blocks),
-    'at.script':
-      hasPlugin(editor, ScriptPlugin) &&
-      ['sup', 'sub'].find((each) => scriptIsActive(editor, each)),
+    'at.script': hasPlugin(editor, ScriptPlugin) && scriptValue(editor),
   };
   for (const key of editor.plugins.keys) context[key] = true;
   const levels = getConfiguredHeadingLevels(editor);

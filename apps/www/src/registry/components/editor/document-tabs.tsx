@@ -239,18 +239,16 @@ function renderSimpleNodesHtml(nodes: readonly unknown[]): string {
     const children = Array.isArray(rec.children) ? rec.children : [];
     const inner = children.map(renderInline).join('');
 
-    if (type === 'heading' || /^h[1-6]$/.test(type)) {
+    if (type === 'heading') {
       const level =
-        type === 'heading' && typeof rec.level === 'number'
-          ? Math.min(6, Math.max(1, rec.level))
-          : Number(type.slice(1)) || 1;
+        typeof rec.level === 'number' ? Math.min(6, Math.max(1, rec.level)) : 1;
       const idAttr =
         typeof rec.id === 'string' ? ` id="heading-${escapeHtml(rec.id)}"` : '';
 
       return `<h${level}${idAttr}>${inner}</h${level}>`;
     }
     if (type === 'blockquote') return `<blockquote>${inner}</blockquote>`;
-    if (type === 'code_block' || type === 'codeBlock') {
+    if (type === 'codeBlock') {
       return `<pre><code>${escapeHtml(
         children
           .map((c) =>

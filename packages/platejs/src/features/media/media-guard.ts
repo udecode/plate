@@ -93,7 +93,6 @@ const MEDIA_ELEMENT_TYPES = new Set([
   'audio',
   'file',
   'image',
-  'img',
   'media',
   'video',
 ]);
@@ -111,7 +110,6 @@ const DEFAULT_REFILL_CONTAINERS: readonly string[] = [
   'callout',
   'column',
   'tableCell',
-  'td',
 ];
 
 const IMAGE_ONLY_PROPS = new Set([
@@ -169,8 +167,7 @@ const resolveMaxRemoteImports = (value: number | undefined): number =>
     ? Math.floor(value)
     : DEFAULT_MAX_REMOTE_IMPORTS;
 
-const isImageElement = (el: ElementNode): boolean =>
-  el.type === 'image' || el.type === 'img';
+const isImageElement = (el: ElementNode): boolean => el.type === 'image';
 
 const isImageUploadDraft = (node: unknown): boolean =>
   isElementNode(node) && node.type === 'upload' && node.kind === 'image';
@@ -183,13 +180,8 @@ function resolveMediaUrlRole(
   elementType: string,
   field: string
 ): InterchangeUrlRole {
-  if (field === 'poster' || elementType === 'img' || elementType === 'image') {
-    return 'image';
-  }
-  if (elementType === 'media_embed' || elementType === 'mediaEmbed') {
-    return 'embed';
-  }
-  return 'media';
+  if (field === 'poster' || elementType === 'image') return 'image';
+  return elementType === 'mediaEmbed' ? 'embed' : 'media';
 }
 
 export function resolveMediaGuardPolicy(options: MediaGuardPluginOptions) {

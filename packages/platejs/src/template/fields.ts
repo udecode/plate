@@ -19,7 +19,6 @@ export type TemplateNodeTypes = Readonly<{
   summary: string;
   table: string;
   tableCell: string;
-  tableHeaderCell: string;
   tableRow: string;
 }>;
 
@@ -31,7 +30,6 @@ export const DEFAULT_TEMPLATE_NODE_TYPES: TemplateNodeTypes = Object.freeze({
   summary: 'summary',
   table: 'table',
   tableCell: 'tableCell',
-  tableHeaderCell: 'tableHeaderCell',
   tableRow: 'tableRow',
 });
 
@@ -197,8 +195,6 @@ export function resolveTypes(
     summary: partial.summary ?? DEFAULT_TEMPLATE_NODE_TYPES.summary,
     table: partial.table ?? DEFAULT_TEMPLATE_NODE_TYPES.table,
     tableCell: partial.tableCell ?? DEFAULT_TEMPLATE_NODE_TYPES.tableCell,
-    tableHeaderCell:
-      partial.tableHeaderCell ?? DEFAULT_TEMPLATE_NODE_TYPES.tableHeaderCell,
     tableRow: partial.tableRow ?? DEFAULT_TEMPLATE_NODE_TYPES.tableRow,
   };
 }

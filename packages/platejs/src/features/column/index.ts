@@ -79,7 +79,6 @@ export interface ColumnItemElement extends ElementNode {
   readonly type: 'column';
   readonly width?: number;
 }
-export { type ColumnItemElement as ColumnElement };
 
 /** Element node representing a multi-column layout container block. */
 export interface ColumnGroupElement extends ElementNode {
@@ -99,7 +98,6 @@ type ColumnRef = NodeKey | Point | Span;
 export interface ColumnMutationOptions {
   readonly at?: ColumnRef;
   readonly columns?: number;
-  readonly count?: number;
   readonly side?: 'after' | 'before';
   readonly widths?: readonly number[];
 }
@@ -144,8 +142,7 @@ const meanWeight = (cols: readonly ElementNode[]) =>
     0
   );
 const resolveWidths = (options?: ColumnMutationOptions): number[] | null => {
-  const count =
-    options?.columns ?? options?.count ?? options?.widths?.length ?? 2;
+  const count = options?.columns ?? options?.widths?.length ?? 2;
   if (!Number.isSafeInteger(count) || count < 2 || count > 0xff_ff_ff_ff) {
     return null;
   }
@@ -362,7 +359,7 @@ function toggleGroupInTx(
   options?: ColumnMutationOptions
 ): boolean {
   if (findEnclosing(tx, options?.at, 'columnGroup')) {
-    return options?.columns || options?.count || options?.widths
+    return options?.columns || options?.widths
       ? setColumnsInTx(tx, options)
       : unwrapGroupInTx(tx, options);
   }

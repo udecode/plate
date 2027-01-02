@@ -75,7 +75,7 @@ export const FORMAT_EXEMPLARS: readonly FormatExemplar[] = [
     id: 'launch-brief',
     label: 'Launch brief template',
     nodes: [
-      { children: [{ text: 'Launch brief' }], type: 'h1' },
+      { children: [{ text: 'Launch brief' }], level: 1, type: 'heading' },
       {
         children: [
           { bold: true, text: 'Status: ' },
@@ -86,11 +86,14 @@ export const FORMAT_EXEMPLARS: readonly FormatExemplar[] = [
             type: 'dropdownChip',
           },
         ],
-        type: 'p',
+        type: 'paragraph',
       },
-      { children: [{ text: 'Goal' }], type: 'h2' },
-      { children: [{ text: 'Ship one outcome. Name the metric.' }], type: 'p' },
-      { children: [{ text: 'Risks' }], type: 'h2' },
+      { children: [{ text: 'Goal' }], level: 2, type: 'heading' },
+      {
+        children: [{ text: 'Ship one outcome. Name the metric.' }],
+        type: 'paragraph',
+      },
+      { children: [{ text: 'Risks' }], level: 2, type: 'heading' },
       {
         children: [{ text: 'List each risk with an owner.' }],
         tone: 'warning',
@@ -103,16 +106,16 @@ export const FORMAT_EXEMPLARS: readonly FormatExemplar[] = [
     id: 'board-memo',
     label: 'Board memo · confidential',
     nodes: [
-      { children: [{ text: 'Board memo' }], type: 'h1' },
+      { children: [{ text: 'Board memo' }], level: 1, type: 'heading' },
       {
         children: [
           {
             text: 'Nightjar pricing moves enterprise accounts to a 14% uplift in Q1.',
           },
         ],
-        type: 'p',
+        type: 'paragraph',
       },
-      { children: [{ text: 'Decision' }], type: 'h2' },
+      { children: [{ text: 'Decision' }], level: 2, type: 'heading' },
       {
         children: [
           { text: 'Approve the Nightjar tier sheet before the renewal cycle.' },

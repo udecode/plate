@@ -473,9 +473,7 @@ function copyNode(node: NodeJSON, fresh = false): NodeJSON {
 }
 
 export const listDepth = (node?: ElementNode) =>
-  node && (node.listType || node.listStyleType || node.type === 'list')
-    ? Number(node.indent) || 1
-    : 0;
+  node?.listType ? Number(node.indent) || 1 : 0;
 
 export function dropBlocks(
   source: Editor,

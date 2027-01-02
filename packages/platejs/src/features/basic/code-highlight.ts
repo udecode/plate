@@ -48,8 +48,7 @@ interface CodeHighlightToken {
   readonly to: number;
 }
 
-const isCodeBlockElementType = (type: string): boolean =>
-  type === 'codeBlock' || type === 'code_block' || type === 'code-block';
+const isCodeBlockElementType = (type: string): boolean => type === 'codeBlock';
 
 function parseHighlightHastNodes(
   nodes: readonly HighlightHastNode[]

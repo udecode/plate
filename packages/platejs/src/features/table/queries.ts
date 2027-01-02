@@ -35,7 +35,6 @@ import {
   type TableSelectionBounds,
 } from '../../kernel/model/table';
 import {
-  CELL_TYPES,
   columnsOf,
   countTableLeadingHeaderRows,
   createEmptyCell,
@@ -64,41 +63,30 @@ export { findSlot, slotsIn, slotsOfRow };
 type BlockOf<T extends ElementNode> = Block & Readonly<{ node: T }>;
 type Place = NodeKey | Span;
 
-interface OpenTable {
-  readonly cellType: 'tableCell' | 'td';
-  readonly grid: Grid;
-  readonly rowType: 'tableRow' | 'tr';
-}
-function readTable(reader: Reader, key: NodeKey): OpenTable | null {
-  const at = elementOf(reader, key);
-  const row = at && chainAt(reader, point(at.start + 1, at.root)).at(-1)?.node;
-  const isOld = row?.type === 'tr';
-  const isTd = isOld && !row.children.some((c) => c.type === 'tableCell');
-  const cellType = isTd ? 'td' : 'tableCell';
-  const rowType = isOld ? 'tr' : 'tableRow';
-  const empty = createEmptyCell('', cellType);
-  const roles = { cells: CELL_TYPES, empty: () => empty, row: rowType };
+const empty =
+  /*#__PURE__*/
+  createEmptyCell();
+const ROLES = { cells: ['tableCell'], empty: () => empty, row: 'tableRow' };
+function readTable(doc: Doc, key: NodeKey): Grid | null {
   try {
-    const grid = readGrid(stateOf(reader).doc, key, roles);
-    return { cellType, grid, rowType };
+    return readGrid(doc, key, ROLES);
   } catch {
     // It has something else than rows of cells in it.
     return null;
   }
 }
-const tables = new WeakMap<Doc, Map<NodeKey, OpenTable | null>>();
-/** The grid of a table and what it is made of. Each state of the document reads it once. */
-function openTable(reader: Reader, key: NodeKey): OpenTable | null {
+const grids = new WeakMap<Doc, Map<NodeKey, Grid | null>>();
+/** Opens the live kernel `Grid` of a table. Each state of the document reads it once. */
+export function openTableGrid(reader: Reader, tableKey: NodeKey): Grid | null {
   const { doc } = stateOf(reader);
-  let known = tables.get(doc);
-  if (!known) tables.set(doc, (known = new Map()));
-  let table = known.get(key);
-  if (table === undefined) known.set(key, (table = readTable(reader, key)));
-  return table;
+  let known = grids.get(doc);
+  if (!known) grids.set(doc, (known = new Map()));
+  let grid = known.get(tableKey);
+  if (grid === undefined) {
+    known.set(tableKey, (grid = readTable(doc, tableKey)));
+  }
+  return grid;
 }
-/** Opens the live kernel `Grid` of a table in the current state. */
-export const openTableGrid = (reader: Reader, tableKey: NodeKey): Grid | null =>
-  openTable(reader, tableKey)?.grid ?? null;
 /** The elements of cells with their places in the document. */
 export const blocksOf = (reader: Reader, slots: readonly TableCellSlot[]) =>
   slots.flatMap(
@@ -143,10 +131,11 @@ export function rowAt(
   return chainAt(reader, point(at + 1, root)).at(-1) ?? null;
 }
 /** What a selection or a place covers in a table. */
-export interface TableArea extends OpenTable {
+export interface TableArea {
   readonly anchor: NodeKey;
   readonly bounds: TableSelectionBounds;
   readonly focus: NodeKey;
+  readonly grid: Grid;
   readonly rectangular: boolean;
   /** Its cells. An edit of a row or a column has no need of them. */
   readonly slots: readonly TableCellSlot[];
@@ -157,9 +146,8 @@ export function areaAt(reader: Reader, at?: At): TableArea | null {
   const target = at ?? stateOf(reader).selection;
   const selection = isSelection(target) ? target : null;
   const table = resolveTableBlock(reader, target);
-  const open = table && openTable(reader, table.key);
-  if (!open) return null;
-  const { grid } = open;
+  const grid = table && openTableGrid(reader, table.key);
+  if (!grid) return null;
   const picked = selection?.kind === 'node' ? selection.keys : null;
   const range = rangeOf(selection);
   const keys = range
@@ -183,10 +171,10 @@ export function areaAt(reader: Reader, at?: At): TableArea | null {
     !picked || slotsIn(grid, bounds).every(({ key }) => picked.includes(key));
   let slots: readonly TableCellSlot[] | undefined;
   return {
-    ...open,
     anchor: first.key,
     bounds,
     focus: last.key,
+    grid,
     rectangular,
     get slots() {
       return (slots ??= rectangular ? slotsIn(grid, bounds) : named);
@@ -353,8 +341,7 @@ export function tableCell(
   const { key: _, ...place } = slot;
   const { col, colSpan, row } = place;
   const { bottom, left, right, top } = cell.node.borders ?? {};
-  const { height, size } = area.table.node.children[row] as ElementNode;
-  const minHeight = typeof height === 'number' ? height : size;
+  const { height } = area.table.node.children[row] as ElementNode;
   const widths = tableWidths(area.table.node).slice(col, col + colSpan);
   return {
     ...place,
@@ -367,7 +354,7 @@ export function tableCell(
     entry: [cell.node, cell.key],
     ...(cell.root && { root: cell.root }),
     size: {
-      ...(typeof minHeight === 'number' && { minHeight }),
+      ...(typeof height === 'number' && { minHeight: height }),
       width: sum(widths),
     },
   };

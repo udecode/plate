@@ -52,8 +52,6 @@ const VALID_WIRE_TYPES = new Set([
   'error',
   'ping',
   'pong',
-  'shape-control',
-  'shape-data',
   'shape-delta',
   'shape-reset',
   'shape-subscribe',

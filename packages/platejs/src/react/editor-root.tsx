@@ -125,7 +125,7 @@ export function useForeignSurface(options: ExitOptions = {}) {
     attach,
     exit,
     surfaceProps: {
-      'data-editor-foreign-surface': '',
+      'data-foreign-surface': '',
       ...props,
     },
   };

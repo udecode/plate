@@ -44,13 +44,13 @@ export function registerPlatformGoldenCases(add: AddGoldenCase): void {
     rowSpan?: number
   ): GoldenElementNode => ({
     children: [p(text)],
-    type: 'td',
+    type: 'tableCell',
     ...(colSpan ? { colSpan } : {}),
     ...(rowSpan ? { rowSpan } : {}),
   });
 
   const makeTable = (rows: GoldenElementNode[][]): GoldenElementNode => ({
-    children: rows.map((cells) => ({ children: cells, type: 'tr' })),
+    children: rows.map((cells) => ({ children: cells, type: 'tableRow' })),
     type: 'table',
   });
 

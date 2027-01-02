@@ -18,7 +18,7 @@ import {
   isSafeListOrdinal,
   isStruckListElement,
   type ListMarker,
-  normalizeElementListKind,
+  listKindOf,
   readListLevelsObj,
   resolveExplicitListStyle,
 } from './markers';
@@ -26,7 +26,7 @@ import {
 type Numbered = { element: ElementNode; ordinal: number; index: number };
 type Entry = {
   node: ElementNode;
-  kind: NonNullable<ReturnType<typeof normalizeElementListKind>>;
+  kind: NonNullable<ReturnType<typeof listKindOf>>;
   ordinal?: number;
   ancestors: Map<number, Numbered>;
   scheme?: DefaultListStyleScheme;
@@ -56,7 +56,7 @@ function builder() {
   const groups = new Map<string, Group>();
   let rank = 0;
   function add(node: ElementNode, key?: NodeKey) {
-    const kind = normalizeElementListKind(node);
+    const kind = listKindOf(node);
     if (!kind) return;
     const entry: Entry = { node, kind, ancestors: new Map() };
     index.entries.set(node, entry);
@@ -153,17 +153,15 @@ export function readListMarker(
 function sameNumbering(a: ElementNode, b: ElementNode) {
   return (
     a === b ||
-    (normalizeElementListKind(a) === normalizeElementListKind(b) &&
+    (listKindOf(a) === listKindOf(b) &&
       isStruckListElement(a) === isStruckListElement(b) &&
       [
         'listId',
         'listType',
-        'listStyleType',
         'listStyle',
         'indent',
         'listStart',
         'listRestart',
-        'listRestartPolite',
         'listLevels',
       ].every((k) => Object.is(a[k], b[k])))
   );
@@ -222,7 +220,7 @@ function advance(
         start,
         end
       )) {
-        if (!normalizeElementListKind(node)) continue;
+        if (!listKindOf(node)) continue;
         const entry = index.keys.get(key);
         if (key !== keys[pos] || !entry || !sameNumbering(node, entry.node)) {
           return false;
@@ -263,7 +261,7 @@ export function readListMarkerInDoc(
   if (entry) return marker(entry, scheme);
   const key = at.id && doc.byId(at.id, root);
   if (key && index.keys.has(key)) return marker(index.keys.get(key), scheme);
-  if (!normalizeElementListKind(at)) return undefined;
+  if (!listKindOf(at)) return undefined;
   const target = JSON.stringify(at);
   for (const [k, item] of index.keys) {
     if (JSON.stringify(doc.node(k)?.value) === target) {

@@ -636,12 +636,7 @@ const formatDisclosureSentence = (phrase: string): string => {
   return capitalized.endsWith('.') ? capitalized : `${capitalized}.`;
 };
 
-const CODE_BLOCK_TYPES = new Set([
-  'codeBlock',
-  'codeLine',
-  'code_block',
-  'code_line',
-]);
+const CODE_BLOCK_TYPES = new Set(['codeBlock', 'codeLine']);
 
 /**
  * Adapt any `GuardrailRulepack` into a `platejs/labs/lint` block analyzer

@@ -1327,9 +1327,7 @@ function DeckActiveThumbnailTitle({
 
       if (!block) return slide.title;
 
-      const blockType = typeof block.type === 'string' ? block.type : '';
-
-      if (blockType === 'heading' || /^h[1-6]$/i.test(blockType)) {
+      if (block.type === 'heading') {
         const cleaned = extractDeckNodeText(block)
           .trim()
           .replace(/^\[(?:draft|hidden)\](?:\s+|$)/i, '')

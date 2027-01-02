@@ -189,11 +189,7 @@ export function formatTemplateRuleLabel(rule: TemplateClauseRule): string {
   return parts.join(' · ');
 }
 
-const TEMPLATE_RULE_EXCLUDED_TYPES = new Set([
-  'summary',
-  'tableCell',
-  'tableHeaderCell',
-]);
+const TEMPLATE_RULE_EXCLUDED_TYPES = new Set(['summary', 'tableCell']);
 
 const getTemplateRuleAttrs = (node: NodeJSON) => {
   if (
@@ -417,14 +413,7 @@ export function TemplateToolbarButton() {
     }
     const targetBlock = targetIndex >= 0 ? ancestors[targetIndex] : undefined;
     if (!targetBlock) return;
-    const blockType = targetBlock.node.type;
-    if (
-      blockType === 'summary' ||
-      blockType === 'tableCell' ||
-      blockType === 'tableHeaderCell'
-    ) {
-      return;
-    }
+    if (TEMPLATE_RULE_EXCLUDED_TYPES.has(targetBlock.node.type)) return;
     const lockedKeys: NodeKey[] = [];
     for (let i = 0; i <= targetIndex; i += 1) {
       const { key } = ancestors[i];

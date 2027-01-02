@@ -34,7 +34,9 @@ import {
   type ConvertOptions,
   convertMarkdownText,
   deliverInlineNodes,
+  fitBlocks,
   fragmentChildren,
+  isValidFragment,
   nodesOf,
   normalizeDocumentChildren,
   parseMarkdownInlineWithCodec,
@@ -325,23 +327,15 @@ export const markdownStream = <V extends Value = Value>(
     diags: MarkdownDiagnostics
   ) => {
     const content = Object.freeze(fragmentChildren(codec, parts));
-    const isValid = (nodes: readonly Descendant[]) => {
-      try {
-        codec.schema.assertFragment(nodes);
-        return true;
-      } catch {
-        return false;
-      }
-    };
     if (diags.failure() || !checkParagraphsLand(codec, content, diags)) {
       return null;
     }
-    if (isValid(content)) return { blocks: content, isFitted: false };
-    const blocks = content.map((b) =>
-      isValid([b]) ? b : codec.schema.fitBlock(b)
-    );
+    if (isValidFragment(codec, content)) {
+      return { blocks: content, isFitted: false };
+    }
+    const blocks = Object.freeze(fitBlocks(codec, content));
     return checkFragment(codec, blocks, diags)
-      ? { blocks: Object.freeze(blocks), isFitted: true }
+      ? { blocks, isFitted: true }
       : null;
   };
   const publish = (

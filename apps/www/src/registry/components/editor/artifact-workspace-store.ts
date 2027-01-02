@@ -7,6 +7,7 @@ import {
   recordSet,
   rootsReplace,
   valueOf,
+  rewriteContent,
 } from 'platejs';
 import {
   type AgentPermissionTier,
@@ -26,7 +27,6 @@ import {
   authoredChanges,
   authoredOutcome,
   authoredReject,
-  rewriteContent,
 } from 'platejs/authored';
 import type { Editor } from 'platejs/react';
 import { SyncPlugin } from 'platejs/sync';

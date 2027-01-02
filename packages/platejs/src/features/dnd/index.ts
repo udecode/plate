@@ -111,19 +111,7 @@ export interface InsertBlockBelowOptions {
 
 const NON_DRAGGABLE_STRUCTURAL_TYPES =
   /*#__PURE__*/
-  new Set([
-    'column',
-    'detailsSummary',
-    'summary',
-    'tableCell',
-    'tableHeaderCell',
-    'tableRow',
-    'table_cell',
-    'table_row',
-    'td',
-    'th',
-    'tr',
-  ]);
+  new Set(['column', 'summary', 'tableCell', 'tableRow']);
 
 const dndStoreOf = (editor: Editor): StateStore<DndPluginState> =>
   getPluginStore(editor, 'dnd') as unknown as StateStore<DndPluginState>;

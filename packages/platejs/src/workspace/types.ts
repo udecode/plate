@@ -200,13 +200,11 @@ export type WorkspaceWireClientMessage =
       cursor?: ShapeCursor | null;
       requestId?: string;
       shape?: ShapeSpec;
-      spec?: ShapeSpec;
       type: 'shape-sync';
     }>
   | Readonly<{
       cursor?: ShapeCursor | null;
       shape?: ShapeSpec;
-      spec?: ShapeSpec;
       subscriptionId: string;
       type: 'shape-subscribe';
     }>
@@ -322,27 +320,6 @@ export type WorkspaceWireServerMessage =
       requestId?: string;
       subscriptionId?: string;
       type: 'shape-reset';
-    }>
-  | Readonly<{
-      grantGeneration: number;
-      handle: string;
-      kind: 'up-to-date';
-      offset: number;
-      subscriptionId?: string;
-      type: 'shape-control';
-    }>
-  | Readonly<{
-      grantGeneration: number;
-      handle: string;
-      kind: 'must-refetch';
-      reason: 'acl-changed' | 'compacted' | 'shape-changed';
-      subscriptionId?: string;
-      type: 'shape-control';
-    }>
-  | Readonly<{
-      ops: readonly WorkspaceShapeOp[];
-      subscriptionId?: string;
-      type: 'shape-data';
     }>
   | WorkspaceDocSnapshotMessage
   | Readonly<{

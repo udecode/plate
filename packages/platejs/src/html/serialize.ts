@@ -88,7 +88,6 @@ export const serializeDocument = (
     image: ['url', 'alt', 'width'],
     table: [
       'columnWidths',
-      'colSizes',
       'borderStyle',
       'density',
       'layout',
@@ -101,7 +100,6 @@ export const serializeDocument = (
       'rowSpan',
       'colSpan',
       'backgroundColor',
-      'background',
       'header',
       'borders',
       'verticalAlign',

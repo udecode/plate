@@ -299,7 +299,7 @@ export function isCompactDeckSlide(slide: DeckSlide): boolean {
     if (child.type === 'table') {
       hasTableOrCode = true;
       maxTableRows = Math.max(maxTableRows, countTableRows(child));
-    } else if (child.type === 'codeBlock' || child.type === 'code_block') {
+    } else if (child.type === 'codeBlock') {
       hasTableOrCode = true;
     }
   }
@@ -329,13 +329,8 @@ export function estimateDeckSlideFitScale(
     const type = typeof block.type === 'string' ? block.type : '';
     const text = extractDeckNodeText(block).trim();
 
-    if (type === 'heading' || /^h[1-6]$/i.test(type)) {
-      const level =
-        typeof block.level === 'number'
-          ? block.level
-          : /^h([1-6])$/i.test(type)
-            ? Number(type.slice(1))
-            : 2;
+    if (type === 'heading') {
+      const level = typeof block.level === 'number' ? block.level : 2;
       const lineH = level === 1 ? 66 : level === 2 ? 48 : 38;
       const wrapLines = Math.max(
         1,
@@ -374,7 +369,7 @@ export function estimateDeckSlideFitScale(
       );
 
       estH += lines * 36 + 44;
-    } else if (type === 'codeBlock' || type === 'code_block') {
+    } else if (type === 'codeBlock') {
       const lineCount = Math.max(1, text.split('\n').length);
 
       estH += lineCount * 24 + 52;
@@ -452,9 +447,7 @@ function isHeadingBlock(
   block: DeckJsonNode | undefined,
   headingType: string
 ): boolean {
-  if (!block || typeof block.type !== 'string') return false;
-
-  return block.type === headingType || /^h[1-6]$/i.test(block.type);
+  return block?.type === headingType;
 }
 
 /**
@@ -575,10 +568,7 @@ export function splitDeckSlide(
   }
 
   // Case 3: Single oversized code block -> split lines cleanly at midpoint.
-  if (
-    bodyIndex !== undefined &&
-    (bodyBlock?.type === 'codeBlock' || bodyBlock?.type === 'code_block')
-  ) {
+  if (bodyIndex !== undefined && bodyBlock?.type === 'codeBlock') {
     const lines = extractDeckNodeText(bodyBlock).split('\n');
 
     if (lines.length >= 6) {
@@ -1758,7 +1748,6 @@ function saveDataEnabled(): boolean {
 const NON_STEPPABLE_SINGLE_TYPES = new Set([
   'board',
   'codeBlock',
-  'code_block',
   'equation',
   'liveBlock',
   'table',

@@ -72,17 +72,12 @@ export const GoldenSchemaPlugin = definePlugin({
         blockquote: { content: 'block+', group: 'block' },
         callout: { content: 'block+', group: 'block' },
         card: { content: 'block* | (text|inline)*', group: 'block' },
-        code_block: { content: 'text*', group: 'block' },
+        codeBlock: { content: 'text*', group: 'block' },
         group: { content: 'block+', group: 'block' },
-        h1: {
-          content: '(text|inline)*',
-          group: 'block',
-          properties: { align: { kind: 'string' } },
-        },
         heading: {
           content: '(text|inline)*',
           group: 'block',
-          properties: { level: { kind: 'number' } },
+          properties: { align: { kind: 'string' }, level: { kind: 'number' } },
         },
         'inner-widget': { content: '(text|inline)*', group: 'block' },
         mention: { content: 'text*', group: 'inline', inline: true },
@@ -91,8 +86,8 @@ export const GoldenSchemaPlugin = definePlugin({
           group: 'block',
           properties: { align: { kind: 'string' } },
         },
-        table: { content: 'tr+', group: 'block' },
-        td: {
+        table: { content: 'tableRow+', group: 'block' },
+        tableCell: {
           content: 'block+',
           group: 'cell',
           isolating: true,
@@ -101,7 +96,7 @@ export const GoldenSchemaPlugin = definePlugin({
             rowSpan: { kind: 'number' },
           },
         },
-        tr: { content: 'td+', group: 'row' },
+        tableRow: { content: 'tableCell+', group: 'row' },
         'widget-inline': {
           group: 'inline',
           inline: true,
@@ -121,10 +116,9 @@ export const GoldenSchemaPlugin = definePlugin({
         highlight: { kind: 'boolean' },
         italic: { kind: 'boolean' },
         strikethrough: { kind: 'boolean' },
-        subscript: { kind: 'boolean' },
+        script: { kind: 'string' },
         suggestion_s1: { kind: 'boolean' },
         suggestion_s2: { kind: 'boolean' },
-        superscript: { kind: 'boolean' },
         underline: { kind: 'boolean' },
       },
     }),
@@ -253,9 +247,9 @@ function makeTableForGrid(rows: number, cols: number): NodeJSON {
   return {
     type: 'table',
     children: Array.from({ length: rows }, (_row, r) => ({
-      type: 'tr',
+      type: 'tableRow',
       children: Array.from({ length: cols }, (_col, c) => ({
-        type: 'td',
+        type: 'tableCell',
         children: [{ type: 'paragraph', children: [{ text: `${r},${c}` }] }],
       })),
     })),

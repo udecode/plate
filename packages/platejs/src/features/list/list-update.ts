@@ -34,7 +34,8 @@ import {
   isCompatibleListLevelLabel,
   isCompatibleListLevelStyle,
   isPlainListLevels,
-  normalizeElementListKind,
+  type ListType,
+  listKindOf,
   readListLevelsObj,
   resolveDefaultListStyle,
 } from './markers';
@@ -56,11 +57,11 @@ const supportsIndent = (tx: Transaction, type: string): boolean => {
 const assignInsertedListId = (
   tx: Transaction,
   block: Block,
-  listType: 'bulleted' | 'numbered' | 'task'
+  listType: ListType
 ) => {
   const previous = siblingBlocks(tx.state, block, -1).next().value;
   const id =
-    previous && normalizeElementListKind(previous.node) === listType
+    previous && listKindOf(previous.node) === listType
       ? previous.node.listId
       : freshListId();
   if (id !== undefined) setProps(tx, block.key, { listId: id });
@@ -84,12 +85,7 @@ export function createListUpdateActions(ctx: {
       let changed = false;
       for (const block of blocks) {
         if (lockedIndentTarget(block.node)) continue;
-        const el = block.node;
-        if (
-          el.listStyleType !== undefined ||
-          el.listType !== undefined ||
-          el.type === 'list'
-        ) {
+        if (block.node.listType !== undefined) {
           setProps(tx, block.key, {
             ...(options?.preserveProps ? {} : { checked: null }),
             indent: null,
@@ -98,9 +94,7 @@ export function createListUpdateActions(ctx: {
             listRestart: null,
             listStart: null,
             listStyle: null,
-            listStyleType: null,
             listType: null,
-            ...(el.type === 'list' ? { type: 'paragraph' } : {}),
           });
           changed = true;
         }
@@ -113,11 +107,11 @@ export function createListUpdateActions(ctx: {
       let changed = false;
       for (const block of blocks) {
         if (lockedIndentTarget(block.node)) continue;
-        if (normalizeElementListKind(block.node) !== 'numbered') continue;
+        if (listKindOf(block.node) !== 'numbered') continue;
         const { state } = tx;
         for (const prev of siblingBlocks(state, block, -1)) {
           if (
-            normalizeElementListKind(prev.node) !== 'numbered' ||
+            listKindOf(prev.node) !== 'numbered' ||
             prev.node.indent !== block.node.indent
           ) {
             continue;
@@ -153,18 +147,12 @@ export function createListUpdateActions(ctx: {
       props?: {
         readonly checked?: boolean;
         readonly indent?: number;
-        readonly type?: string;
+        readonly type?: ListType;
         readonly [key: string]: Json | undefined;
       },
       opts?: BlockUpsertOptions
     ): boolean => {
-      const rawType = props?.type ?? 'bulleted';
-      const listType =
-        rawType === 'task' || rawType === 'todo'
-          ? 'task'
-          : rawType === 'numbered' || rawType === 'decimal'
-            ? 'numbered'
-            : 'bulleted';
+      const listType = props?.type ?? 'bulleted';
       const newNode: ElementNode = {
         ...(listType === 'task' ? { checked: props?.checked ?? false } : {}),
         children: [{ text: '' }],
@@ -194,7 +182,7 @@ export function createListUpdateActions(ctx: {
       const blocks = selectedBlocks(tx, opts?.at);
       let changed = false;
       for (const block of blocks) {
-        if (normalizeElementListKind(block.node) !== 'numbered') continue;
+        if (listKindOf(block.node) !== 'numbered') continue;
         if (
           lockedIndentTarget(block.node) ||
           facet(editor, contributionFacet).some(
@@ -220,7 +208,7 @@ export function createListUpdateActions(ctx: {
       readonly indent?: number;
       readonly levels?: unknown;
       readonly style?: string | null;
-      readonly type?: string;
+      readonly type?: ListType;
       readonly [key: string]: unknown;
     }): boolean => {
       const range = rangeOf(tx.state.selection);
@@ -233,7 +221,7 @@ export function createListUpdateActions(ctx: {
             : undefined;
       const applyLevels = validLevels !== undefined;
       const currentTargetsAreTask = rawBlocks.some(
-        (b) => normalizeElementListKind(b.node) === 'task'
+        (b) => listKindOf(b.node) === 'task'
       );
       const targets =
         (!props?.at &&
@@ -258,9 +246,7 @@ export function createListUpdateActions(ctx: {
             typeof b.node.listId === 'string' && b.node.listId.length > 0
               ? b.node.listId
               : undefined;
-          const kind =
-            (props?.type as 'bulleted' | 'numbered' | 'task' | undefined) ??
-            normalizeElementListKind(b.node);
+          const kind = props?.type ?? listKindOf(b.node);
           if (id && (kind === 'bulleted' || kind === 'numbered')) {
             let kinds = targetKindById.get(id);
             if (!kinds) {
@@ -279,7 +265,7 @@ export function createListUpdateActions(ctx: {
                 ? other.node.listId
                 : undefined;
             if (!otherId || !targetKindById.has(otherId)) return;
-            const otherKind = normalizeElementListKind(other.node);
+            const otherKind = listKindOf(other.node);
             if (
               otherKind &&
               !targetKindById.get(otherId)?.has(otherKind) &&
@@ -302,10 +288,8 @@ export function createListUpdateActions(ctx: {
         }
         if (lockedIndentTarget(el)) continue;
         const patch: Record<string, Json> = {};
-        const currentKind = normalizeElementListKind(el);
-        const effectiveType =
-          (props?.type as 'bulleted' | 'numbered' | 'task' | undefined) ??
-          currentKind;
+        const currentKind = listKindOf(el);
+        const effectiveType = props?.type ?? currentKind;
         if (props?.type !== undefined) {
           patch.listType = props.type;
           if (typeof el.indent !== 'number' || el.indent <= 0) {
@@ -360,7 +344,6 @@ export function createListUpdateActions(ctx: {
               props.style === 'no-strikethrough' ? 'no-strikethrough' : null;
           } else if (props.style === null) {
             patch.listStyle = null;
-            patch.listStyleType = null;
           } else {
             const inheritedStyle =
               effectiveType &&
@@ -416,15 +399,9 @@ export function createListUpdateActions(ctx: {
 
     toggle: (opts?: {
       readonly at?: NodeKey | Span;
-      readonly type?: string;
+      readonly type?: ListType;
     }): boolean => {
-      const rawType = opts?.type ?? 'bulleted';
-      const listType =
-        rawType === 'task' || rawType === 'todo'
-          ? 'task'
-          : rawType === 'numbered' || rawType === 'decimal'
-            ? 'numbered'
-            : 'bulleted';
+      const listType = opts?.type ?? 'bulleted';
       const blocks = [...selectedBlocks(tx, opts?.at)];
       if (!blocks.length) return false;
       let batchListId: string | undefined;
@@ -436,7 +413,7 @@ export function createListUpdateActions(ctx: {
       if (!opts?.at && blocks.length === 1) {
         const block = blocks[0];
         if (block) {
-          const current = normalizeElementListKind(block.node);
+          const current = listKindOf(block.node);
           const realHeading = facet(editor, contributionFacet).some(
             (c) => c.id === 'heading.canonical'
           );
@@ -449,7 +426,7 @@ export function createListUpdateActions(ctx: {
               let last = block;
               for (const sib of siblingBlocks(tx.state, block, side)) {
                 if (
-                  normalizeElementListKind(sib.node) !== current ||
+                  listKindOf(sib.node) !== current ||
                   sib.node.listId !== block.node.listId ||
                   sib.node.indent !== block.node.indent ||
                   (realHeading && sib.node.type === 'heading')
@@ -477,7 +454,7 @@ export function createListUpdateActions(ctx: {
         if (!supportsIndent(tx, node.type) || lockedIndentTarget(node)) {
           continue;
         }
-        const curKind = normalizeElementListKind(node);
+        const curKind = listKindOf(node);
         if (curKind === listType) {
           setProps(tx, block.key, {
             checked: null,
@@ -487,7 +464,6 @@ export function createListUpdateActions(ctx: {
             listRestart: null,
             listStart: null,
             listStyle: null,
-            listStyleType: null,
             listType: null,
           });
         } else {
@@ -500,7 +476,7 @@ export function createListUpdateActions(ctx: {
               const sib = siblingBlocks(tx.state, block, side).next().value;
               if (
                 sib &&
-                normalizeElementListKind(sib.node) === listType &&
+                listKindOf(sib.node) === listType &&
                 typeof sib.node.listId === 'string' &&
                 sib.node.listId.length > 0
               ) {
@@ -530,25 +506,15 @@ export function createListUpdateActions(ctx: {
       props?: {
         readonly checked?: boolean;
         readonly indent?: number;
-        readonly listType?: 'bulleted' | 'numbered' | 'task' | (string & {});
-        readonly type?: 'bulleted' | 'numbered' | 'task' | (string & {});
+        readonly type?: ListType;
         readonly [key: string]: Json | undefined;
       },
       opts?: BlockUpsertOptions
     ): boolean => {
-      const rawType = props?.type ?? props?.listType ?? 'bulleted';
-      const listType =
-        rawType === 'task' || rawType === 'todo'
-          ? 'task'
-          : rawType === 'numbered' || rawType === 'decimal'
-            ? 'numbered'
-            : 'bulleted';
+      const listType = props?.type ?? 'bulleted';
       const currentBlock =
         !opts?.after && !opts?.before && !opts?.at ? blockOf(tx) : null;
-      if (
-        currentBlock &&
-        normalizeElementListKind(currentBlock.node) === listType
-      ) {
+      if (currentBlock && listKindOf(currentBlock.node) === listType) {
         if (opts?.select) {
           select(tx, point(currentBlock.start, currentBlock.root));
         }

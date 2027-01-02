@@ -38,8 +38,6 @@ export const LEAF_MARK_TAGS: ReadonlyArray<readonly [string, string]> = [
   ['underline', 'u'],
   ['strikethrough', 's'],
   ['code', 'code'],
-  ['superscript', 'sup'],
-  ['subscript', 'sub'],
   ['highlight', 'mark'],
 ];
 
@@ -66,7 +64,6 @@ export function sanitizeSrcset(value: string): string | null {
 const DEFAULT_TAG_BY_TYPE: Readonly<Record<string, string>> = {
   a: 'a',
   blockquote: 'blockquote',
-  code_block: 'pre',
   codeBlock: 'pre',
   details: 'details',
   figcaption: 'figcaption',
@@ -90,7 +87,6 @@ const DEFAULT_TAG_BY_TYPE: Readonly<Record<string, string>> = {
   summary: 'summary',
   table: 'table',
   tableCell: 'td',
-  tableHeader: 'th',
   tableRow: 'tr',
   tbody: 'tbody',
   td: 'td',

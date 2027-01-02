@@ -26,7 +26,6 @@ import {
 } from 'platejs/authored';
 import {
   LIVE_BLOCK_COMPUTED_FUNCTIONS,
-  normalizeLiveBlockSpec,
   sanitizeExplainerBindings,
 } from 'platejs/labs/explainer';
 import { useIsLocked } from 'platejs/lock/react';
@@ -242,13 +241,10 @@ export function LiveBlockElement(props: EditorElementProps) {
     { dependsOn: 'document' }
   );
 
-  const spec = React.useMemo(() => {
-    const sanitized = sanitizeLiveBlockSpec(element.spec, {
-      allowRemoteMediaUrl,
-    });
-
-    return sanitized ? normalizeLiveBlockSpec(sanitized) : null;
-  }, [element.spec]);
+  const spec = React.useMemo(
+    () => sanitizeLiveBlockSpec(element.spec, { allowRemoteMediaUrl }),
+    [element.spec]
+  );
   const store = React.useMemo(
     () =>
       createLiveBlockStore({

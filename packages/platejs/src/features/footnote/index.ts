@@ -71,7 +71,7 @@ export { formatFootnoteOrdinal } from './model';
 /** Tells pagination which inline elements cite a footnote and which blocks hold one, from each node alone. */
 const flowSource = (refType: string): PagedFlowSource => ({
   cites: (node) =>
-    isElementNode(node) && (node.type === refType || node.type === 'footnote')
+    isElementNode(node) && node.type === refType
       ? extractFootnoteRef(node) || undefined
       : undefined,
   holds: (node) =>
@@ -86,13 +86,6 @@ const escapeHtmlAttr = (v: string): string =>
     .replaceAll('"', '&quot;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;');
-
-const extractFootnoteId = (node: ElementNode): string | undefined =>
-  typeof node.footnoteId === 'string'
-    ? node.footnoteId
-    : typeof node.ref === 'string'
-      ? node.ref
-      : undefined;
 
 function appendUiPlugins(
   plugins: Plugin[],
@@ -121,10 +114,7 @@ export const FootnotePlugin = definePlugin<FootnotePluginOptions>({
         {
           group: 'inline',
           inline: true,
-          properties: {
-            footnoteId: { kind: 'string' },
-            ref: { kind: 'string' },
-          },
+          properties: { ref: { kind: 'string' } },
           type: refType,
           void: true,
         },
@@ -132,12 +122,8 @@ export const FootnotePlugin = definePlugin<FootnotePluginOptions>({
       ),
       provide(pluginStoreFacet, {
         initialState: (): FootnotePluginState => ({
-          numbering:
-            options.initialState?.numbering ?? options.numbering ?? 'literal',
-          numberingFormat:
-            options.initialState?.numberingFormat ??
-            options.numberingFormat ??
-            'decimal',
+          numbering: options.initialState?.numbering ?? 'literal',
+          numberingFormat: options.initialState?.numberingFormat ?? 'decimal',
         }),
         initialViewState: () => ({}),
         key: 'footnote',
@@ -163,7 +149,7 @@ export const FootnotePlugin = definePlugin<FootnotePluginOptions>({
           draw({
             attrs: {
               'data-editor-html-footnote-ref': extractFootnoteRef(el),
-              'data-footnote-id': extractFootnoteId(el),
+              'data-footnote-id': extractFootnoteRef(el),
             },
             children: [],
             tag: 'sup',
@@ -176,7 +162,7 @@ export const FootnotePlugin = definePlugin<FootnotePluginOptions>({
         options: options as Readonly<Record<string, unknown>>,
         render: (node) => {
           const id = escapeHtmlAttr(
-            isElementNode(node) ? (extractFootnoteId(node) ?? '') : ''
+            isElementNode(node) ? extractFootnoteRef(node) : ''
           );
           return `<sup data-footnote-id="${id}" data-editor-html-footnote-ref="${id}"></sup>`;
         },
@@ -225,9 +211,7 @@ export const FootnotePlugin = definePlugin<FootnotePluginOptions>({
           nodes.map((node) => {
             if (!isElementNode(node)) return node;
             const ref =
-              node.type === refType ||
-              node.type === 'footnoteReference' ||
-              isFootnoteDefinitionType(node.type)
+              node.type === refType || isFootnoteDefinitionType(node.type)
                 ? mapping.get(extractFootnoteRef(node))
                 : undefined;
             return {
@@ -276,10 +260,7 @@ export const FootnoteDefinitionPlugin =
           {
             content: 'block+',
             group: 'block',
-            properties: {
-              footnoteId: { kind: 'string' },
-              ref: { kind: 'string' },
-            },
+            properties: { ref: { kind: 'string' } },
             type: 'footnoteDefinition',
           },
           'footnoteDefinition'
@@ -289,7 +270,7 @@ export const FootnoteDefinitionPlugin =
             draw({
               attrs: {
                 'data-editor-html-footnote-definition': extractFootnoteRef(el),
-                'data-footnote-def': extractFootnoteId(el),
+                'data-footnote-def': extractFootnoteRef(el),
               },
               tag: 'div',
             }),
@@ -301,7 +282,7 @@ export const FootnoteDefinitionPlugin =
           options: options as Readonly<Record<string, unknown>>,
           render: (node, childrenHtml) => {
             const id = escapeHtmlAttr(
-              isElementNode(node) ? (extractFootnoteId(node) ?? '') : ''
+              isElementNode(node) ? extractFootnoteRef(node) : ''
             );
             return `<div data-footnote-def="${id}" data-editor-html-footnote-definition="${id}">${childrenHtml}</div>`;
           },
@@ -337,7 +318,7 @@ export function createPageFootnotesLens(
 ) {
   const isRefs = refsOrNodes.length === 0 || typeof refsOrNodes[0] === 'string';
   const refOrder: string[] = isRefs
-    ? Array.from(new Set(refsOrNodes as readonly string[]))
+    ? Array.from(new Set((refsOrNodes as readonly string[]).filter(Boolean)))
     : [];
   const refSet = new Set(refOrder);
   const definitions = new Map<string, NodeJSON>();
@@ -345,13 +326,11 @@ export function createPageFootnotesLens(
     const walk = (list: readonly NodeJSON[]) => {
       for (const n of list) {
         if (!isElementNode(n)) continue;
-        const id = extractFootnoteId(n);
-        if (isFootnoteDefinitionType(n.type) && id !== undefined) {
-          definitions.set(id, n);
-          if (!refSet.has(id)) {
-            refSet.add(id);
-            refOrder.push(id);
-          }
+        const ref = extractFootnoteRef(n);
+        if (isFootnoteDefinitionType(n.type) && ref && !refSet.has(ref)) {
+          definitions.set(ref, n);
+          refSet.add(ref);
+          refOrder.push(ref);
         }
         walk(n.children);
       }

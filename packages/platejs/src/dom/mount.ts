@@ -51,7 +51,7 @@ export function mountEditor(
   const { root, scope = { editor }, virtual } = initial;
   const doc = host.ownerDocument;
   const readOnly = () => !!options.readOnly || editor.readOnly;
-  const foreign = createForeignSurfaces(doc);
+  const foreign = createForeignSurfaces(host);
   const closest: Mounted['closest'] = (target) => view.closest(target);
   /** Shows the caret after an edit that the browser did not make, since it only scrolls to its own. */
   const follow = () =>

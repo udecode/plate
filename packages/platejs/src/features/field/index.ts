@@ -1052,10 +1052,3 @@ export const fieldSetValue = (
   fieldId: string,
   value: FieldValue | undefined
 ): boolean => fieldSet(target, fieldId, { value });
-
-/** Updates settings or value properties of `fieldId` on `target` (alias of `fieldSet`). */
-export const fieldUpdate = (
-  target: Editor | Transaction,
-  fieldId: string,
-  patch: FieldPatch
-): boolean => fieldSet(target, fieldId, patch);

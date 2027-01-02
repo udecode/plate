@@ -79,13 +79,18 @@ export function closePeerState(
   });
 }
 
-export const toLegacyShapeMessage = (
+export const notifyShape = (
+  peer: ConnectedPeer,
   res: WorkspaceShapeSyncResult,
-  extra: Readonly<{ requestId?: string; subscriptionId?: string }>
-): WorkspaceWireServerMessage =>
-  res.control === 'must-refetch'
-    ? { ...res, ...extra, type: 'shape-reset' }
-    : { ...res, ...extra, type: 'shape-delta' };
+  ids: Readonly<{ requestId?: string; subscriptionId?: string }>
+): void => {
+  notifyPeer(
+    peer,
+    res.control === 'must-refetch'
+      ? { ...res, ...ids, type: 'shape-reset' }
+      : { ...res, ...ids, type: 'shape-delta' }
+  );
+};
 
 const isProjectionChanged = (next: GrantedDoc, record: OpenDocRecord) =>
   !sameValue(next.summary, record.deliveredSummary) ||

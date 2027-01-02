@@ -101,14 +101,7 @@ const PAGE_BREAK_BEFORE_ATTR = 'data-editor-page-break-before';
 const WIDOW_CONTROL_ATTR = 'data-editor-widow-control';
 
 // Table rows and cells lie inside the anchor of their table.
-const STRUCTURAL_TYPES = new Set([
-  'tableCell',
-  'tableHeaderCell',
-  'tableRow',
-  'td',
-  'th',
-  'tr',
-]);
+const STRUCTURAL_TYPES = new Set(['tableCell', 'tableRow']);
 
 /** Print rules for page-flow attributes and repeating table headers. */
 export const PAGE_CHROME_PRINT_CSS = `@media print {

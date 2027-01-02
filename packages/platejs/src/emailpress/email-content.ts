@@ -1,5 +1,11 @@
 import { isPlainRecord } from '../internal/engine-kit';
-import { bentoOf, childrenOf, listKindOf, textOr } from './email-blocks';
+import {
+  bentoOf,
+  childrenOf,
+  listKindOf,
+  listNumbers,
+  textOr,
+} from './email-blocks';
 import {
   type EmailPressJsonNode,
   sanitizeEmailUrl,
@@ -15,18 +21,10 @@ import {
   MIN_COLUMN_WIDTH_PX,
 } from './email-model';
 
-const LEGACY_HEADING_RE = /^h([1-6])$/i;
-
 export function getHeadingLevel(node: EmailPressJsonNode): number | null {
-  if (node.type === 'heading') {
-    const lvl = typeof node.level === 'number' ? Math.round(node.level) : 1;
-    return Math.min(6, Math.max(1, lvl));
-  }
-  if (typeof node.type === 'string') {
-    const match = LEGACY_HEADING_RE.exec(node.type);
-    if (match) return Number(match[1]);
-  }
-  return null;
+  if (node.type !== 'heading') return null;
+  const level = typeof node.level === 'number' ? Math.round(node.level) : 1;
+  return Math.min(6, Math.max(1, level));
 }
 
 function extractInlinePlainText(
@@ -44,7 +42,7 @@ function extractInlinePlainText(
       parts.push(node.text);
       continue;
     }
-    if (node.type === 'footnote' || node.type === 'footnoteReference') {
+    if (node.type === 'footnoteReference') {
       if (typeof node.ref === 'string' && node.ref.length > 0) {
         parts.push(`[${node.ref}]`);
       }
@@ -88,18 +86,13 @@ export function extractNodePlainText(
   }>
 ): string {
   const lines: string[] = [];
-  let numberedRunCounter = 0;
-  for (const node of nodes) {
-    if (!isPlainRecord(node)) {
-      numberedRunCounter = 0;
-      continue;
-    }
+  const numbers = listNumbers(nodes);
+  for (const [i, node] of nodes.entries()) {
+    if (!isPlainRecord(node)) continue;
     const type = typeof node.type === 'string' ? node.type : '';
-    const isParagraph = type === 'paragraph' || type === 'p';
-    if (!isParagraph || listKindOf(node) !== 'numbered') numberedRunCounter = 0;
     const children = childrenOf(node);
 
-    if (type === 'horizontalRule' || type === 'hr') {
+    if (type === 'horizontalRule') {
       lines.push('---');
       continue;
     }
@@ -134,7 +127,7 @@ export function extractNodePlainText(
       }
       continue;
     }
-    if (type === 'image' || type === 'img') {
+    if (type === 'image') {
       const alt = textOr(node.alt, '');
       if (alt) lines.push(`[Image: ${alt}]`);
       continue;
@@ -177,20 +170,8 @@ export function extractNodePlainText(
       }
       continue;
     }
-    if (type === 'codeBlock' || type === 'code_block') {
+    if (type === 'codeBlock') {
       lines.push(codeTextOf(children));
-      continue;
-    }
-    if (type === 'ul' || type === 'ol') {
-      children.forEach((item, idx) => {
-        if (!isPlainRecord(item) || !Array.isArray(item.children)) return;
-        const prefix = type === 'ol' ? `${idx + 1}. ` : '- ';
-        const text = extractNodePlainText(
-          item.children as readonly EmailPressJsonNode[],
-          urlOpts
-        );
-        if (text) lines.push(`${prefix}${text}`);
-      });
       continue;
     }
 
@@ -213,11 +194,7 @@ export function extractNodePlainText(
     if (kind === 'task') {
       lines.push(`${node.checked ? '[x]' : '[ ]'} ${text}`);
     } else if (kind === 'numbered') {
-      numberedRunCounter =
-        typeof node.listStart === 'number'
-          ? node.listStart
-          : numberedRunCounter + 1;
-      lines.push(`${numberedRunCounter}. ${text}`);
+      lines.push(`${numbers[i]}. ${text}`);
     } else if (kind) {
       lines.push(`- ${text}`);
     } else {
@@ -405,8 +382,8 @@ export function renderInlineHtml(
       if (node.italic) html = `<em>${html}</em>`;
       if (node.underline) html = `<u>${html}</u>`;
       if (node.strikethrough) html = `<s>${html}</s>`;
-      if (node.superscript) html = `<sup>${html}</sup>`;
-      if (node.subscript) html = `<sub>${html}</sub>`;
+      if (node.script === 'sup') html = `<sup>${html}</sup>`;
+      if (node.script === 'sub') html = `<sub>${html}</sub>`;
       if (inlineStyles.length > 0) {
         html = `<span style="${inlineStyles.join(';')}">${html}</span>`;
       }
@@ -414,7 +391,7 @@ export function renderInlineHtml(
       continue;
     }
 
-    if (node.type === 'footnote' || node.type === 'footnoteReference') {
+    if (node.type === 'footnoteReference') {
       const ref = typeof node.ref === 'string' ? node.ref : '';
       if (ref) {
         const safeRef = escapeHtml(ref);

@@ -910,7 +910,6 @@
     "source-hash:partition:html": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:dom",
         "source-hash:partition:html-engine",
         "source-hash:partition:interchange",
         "source-hash:tsconfig"
@@ -923,8 +922,6 @@
         "!src/**/*-contract.*",
         "!src/**/__tests__/**",
         "$TURBO_ROOT$/packages/platejs/src/html/browser-parser.ts",
-        "$TURBO_ROOT$/packages/platejs/src/html/browser-platform.ts",
-        "$TURBO_ROOT$/packages/platejs/src/html/platform.ts",
         "$TURBO_ROOT$/packages/platejs/src/html/server-parser.ts"
       ],
       "outputLogs": "errors-only",

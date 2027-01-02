@@ -17,10 +17,6 @@ import { useOptionalEditor } from '../context';
 import { DEFAULT_CHILD_ROOT_SLOT } from '../nodes/hooks';
 import { useElement, useNodeKey } from '../selectors';
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 /** Resolves the scoped child root key for a nested editable slot on an element. */
 export function useChildRoot(
   element?: ElementNode | null,
@@ -36,24 +32,9 @@ export function useChildRoot(
         '`useChildRoot` must receive an element or be used inside an element renderer.'
       );
     }
-    const record = targetElement as Readonly<Record<string, unknown>>;
-    const childRoots = isRecord(record.childRoots) ? record.childRoots : null;
-    const contentRoots = isRecord(record.contentRoots)
-      ? record.contentRoots
-      : null;
+    const { childRoots } = targetElement;
     const explicit =
-      childRoots &&
-      Object.hasOwn(childRoots, slot) &&
-      typeof childRoots[slot] === 'string'
-        ? childRoots[slot]
-        : contentRoots &&
-            Object.hasOwn(contentRoots, slot) &&
-            typeof contentRoots[slot] === 'string'
-          ? contentRoots[slot]
-          : slot === DEFAULT_CHILD_ROOT_SLOT &&
-              typeof record.childRoot === 'string'
-            ? record.childRoot
-            : null;
+      childRoots && Object.hasOwn(childRoots, slot) ? childRoots[slot] : null;
     if (explicit) {
       if (explicit === 'main') {
         throw new Error(
@@ -82,7 +63,7 @@ export interface RootChromeController {
 }
 
 const CHROME_IGNORE_SELECTOR =
-  'button, input, textarea, select, a, [role="button"], [data-foreign-surface], [data-editor-foreign-surface], [data-editor-root-chrome-ignore="true"]';
+  'button, input, textarea, select, a, [role="button"], [data-foreign-surface], [data-editor-root-chrome-ignore="true"]';
 
 /** Creates pointer capture handlers so clicking blank root chrome focuses the target root. */
 export function useRootChrome<const TRoot extends string = string>(

@@ -265,19 +265,8 @@ export const applyMarksToText = (
   if (marks.fontSizePt !== undefined && hasMarkOrPlugin(target, 'fontSize')) {
     out.fontSize = `${marks.fontSizePt}pt`;
   }
-  if (marks.script) {
-    if (hasMarkOrPlugin(target, 'script')) out.script = marks.script;
-    else if (
-      marks.script === 'sub' &&
-      hasMarkOrPlugin(target, 'sub', 'subscript')
-    ) {
-      out.sub = true;
-    } else if (
-      marks.script === 'sup' &&
-      hasMarkOrPlugin(target, 'sup', 'superscript')
-    ) {
-      out.sup = true;
-    }
+  if (marks.script && hasMarkOrPlugin(target, 'script')) {
+    out.script = marks.script;
   }
   return out as TextNode;
 };
@@ -406,7 +395,7 @@ export const buildParagraphBlock = (
   };
 
   if (pStyle.isCodeBlock) {
-    const codeType = hasTypeOrPlugin(target, 'codeBlock', 'code_block', 'code');
+    const codeType = hasTypeOrPlugin(target, 'codeBlock');
     if (codeType) {
       type = codeType;
     } else if (diagCtx) {
@@ -422,12 +411,10 @@ export const buildParagraphBlock = (
       );
     }
   } else if (pStyle.headingLevel !== undefined && !listItem) {
-    const hType = hasTypeOrPlugin(target, `h${pStyle.headingLevel}`, 'heading');
-    if (hType === 'heading') {
-      type = 'heading';
+    const headingType = hasTypeOrPlugin(target, 'heading');
+    if (headingType) {
+      type = headingType;
       props.level = pStyle.headingLevel;
-    } else if (hType) {
-      type = hType;
     } else if (diagCtx) {
       diagCtx.diagnostics.push(
         docxUnsupportedContent({

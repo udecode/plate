@@ -88,8 +88,6 @@ export function isValidWorkbookInput(value: unknown): value is WorkbookInput {
   );
 }
 
-const HEADING = /^(?:h[1-6]|heading)$/;
-
 /**
  * Extracts all top-level Plate `table` nodes in document order into a
  * multi-sheet `WorkbookInput` without storing undeclared properties on
@@ -109,7 +107,7 @@ export function extractDocumentWorkbook(
   for (const raw of nodes) {
     if (!isRecord(raw)) continue;
     const node = raw as LedgerTableNodeLike;
-    if (typeof node.type === 'string' && HEADING.test(node.type)) {
+    if (node.type === 'heading') {
       const mode = options?.authoredMode ?? 'accepted';
       heading = (nodeText(node, mode) ?? '').trim();
     }

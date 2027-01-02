@@ -161,8 +161,7 @@ type RulerBarBounds = Readonly<{
 }>;
 
 const isTableCellNode = (node: unknown): node is ElementNode =>
-  isElementNode(node) &&
-  (node.type === PLUGINS.tableCell || node.type === 'tableHeaderCell');
+  isElementNode(node) && node.type === PLUGINS.tableCell;
 
 type PageMarginSide = 'bottom' | 'left' | 'right' | 'top';
 

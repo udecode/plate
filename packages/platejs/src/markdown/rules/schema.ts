@@ -58,7 +58,7 @@ export type PropertySpec = Readonly<{
   values?: readonly string[];
 }>;
 
-type SchemaRepair = Readonly<{
+export type SchemaRepair = Readonly<{
   code: string;
   impact: 'lossless' | 'lossy';
   inputs: readonly unknown[];
@@ -674,7 +674,8 @@ export const createSchemaView = (
     },
     createDefaultChild,
     element,
-    fitBlock: (b: NodeJSON) => deepFreeze(fitNode(b, [0], []) as ElementNode),
+    fitBlock: (b: NodeJSON, repairs: SchemaRepair[] = []) =>
+      deepFreeze(fitNode(b, [0], repairs) as ElementNode),
     fitDocument: (d: { children: readonly NodeJSON[] }) =>
       fitDocumentWithReport(d).document,
     fitDocumentWithReport,

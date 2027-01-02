@@ -121,20 +121,8 @@ export const widgetView = ({
 
 type GatedPlace = 'beforeEditable' | 'afterEditable';
 type Place = 'wrapRoot' | GatedPlace;
-type SlotOptions =
-  | Readonly<{
-      name: 'wrapRoot';
-      component: ComponentType<SlotProps>;
-      when?: undefined;
-    }>
-  | Readonly<{
-      name: GatedPlace;
-      component: ComponentType<SlotProps>;
-      when?: (editor: Editor) => boolean;
-    }>;
 
 /** Mounts a component around, before or after a view while its condition holds. */
-export function slotView(options: SlotOptions): FacetNode;
 export function slotView(
   place: Place,
   component: ComponentType<SlotProps>
@@ -145,20 +133,13 @@ export function slotView(
   when: (editor: Editor) => boolean
 ): FacetNode;
 export function slotView(
-  ...args:
-    | [SlotOptions]
-    | [Place, ComponentType<SlotProps>, ((editor: Editor) => boolean)?]
+  place: Place,
+  Component: ComponentType<SlotProps>,
+  when?: (editor: Editor) => boolean
 ): FacetNode {
-  const {
-    name,
-    component: Component,
-    when,
-  } = args.length === 1
-    ? args[0]
-    : { name: args[0], component: args[1], when: args[2] };
-  if (name === 'wrapRoot' && when) {
+  if (place === 'wrapRoot' && when) {
     throw new Error(
-      'slotView({ name: "wrapRoot" }) does not support `when` because toggling a wrapper remounts the editor.'
+      'slotView("wrapRoot") does not support `when` because toggling a wrapper remounts the editor.'
     );
   }
   const View: ComponentType<SlotProps> = when
@@ -167,11 +148,11 @@ export function slotView(
           <Component {...props} />
         ) : null
     : Component;
-  if (name === 'wrapRoot') {
+  if (place === 'wrapRoot') {
     return provide(slotFacet, View, { precedence: 'high' });
   }
   return provide(slotFacet, ({ children, ...props }: SlotProps) =>
-    name === 'beforeEditable' ? (
+    place === 'beforeEditable' ? (
       <>
         <View {...props} />
         {children}

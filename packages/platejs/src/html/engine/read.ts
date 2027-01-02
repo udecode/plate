@@ -271,6 +271,7 @@ export function parseLightHtml(
         const nextMarks = { ...marks };
         const sem = MARK_TAGS.get(tag);
         if (sem) nextMarks[sem] = true;
+        if (tag === 'sub' || tag === 'sup') nextMarks.script = tag;
         const hits = codecs.filter(({ match }) =>
           matchesHtml(match, tag, {
             css: () => cssOf(el),

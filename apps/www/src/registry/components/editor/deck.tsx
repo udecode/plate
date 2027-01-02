@@ -513,9 +513,7 @@ export function lintDeckSlideReadability(
     .filter((line) => line.length > 0);
   const pointCount = blocks.filter(
     (node) =>
-      node.type !== 'heading' &&
-      !/^h[1-6]$/i.test(node.type ?? '') &&
-      extractDeckNodeText(node).trim().length > 0
+      node.type !== 'heading' && extractDeckNodeText(node).trim().length > 0
   ).length;
   const fullText = lines.join('\n');
 

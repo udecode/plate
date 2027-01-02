@@ -91,15 +91,15 @@ export function registerCoreGoldenCases(add: AddGoldenCase): void {
     ['underline', true],
     ['strikethrough', true],
     ['code', true],
-    ['superscript', true],
-    ['subscript', true],
+    ['script', 'sup'],
+    ['script', 'sub'],
     ['color', '#ff0000'],
     ['backgroundColor', '#ffff00'],
     ['highlight', true],
   ] as const;
 
   for (const [mark, val] of markCases) {
-    add('core-text', `apply and remove leaf mark: ${mark}`, (d) => {
+    add('core-text', `apply and remove leaf mark: ${mark} ${val}`, (d) => {
       const ed = d.createEditor([p('styled')]);
       ed.addMark([0, 0], mark, val);
       const afterAdd = (ed.getValue().children[0] as GoldenElementNode)
@@ -312,9 +312,9 @@ export function registerCoreGoldenCases(add: AddGoldenCase): void {
 
   add('structural', 'setNodeProps updates block type and properties', (d) => {
     const ed = d.createEditor([p('Title')]);
-    ed.setNodeProps([0], { align: 'center', type: 'h1' });
+    ed.setNodeProps([0], { align: 'center', level: 1, type: 'heading' });
     const el = ed.getValue().children[0] as GoldenElementNode;
-    assert.equal(el.type, 'h1');
+    assert.equal(el.type, 'heading');
     assert.equal(el.align, 'center');
     ed.destroy();
   });

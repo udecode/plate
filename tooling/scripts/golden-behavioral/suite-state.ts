@@ -97,8 +97,11 @@ export function registerStateGoldenCases(add: AddGoldenCase): void {
   add('multi-root', 'setNodeProps in named root', (d) => {
     const ed = d.createEditor([p('Body')]);
     ed.createRoot('title', [p('Doc Title')]);
-    ed.setNodeProps([0], { type: 'h1' }, 'title');
-    assert.equal((ed.getRoot('title')?.[0] as GoldenElementNode)?.type, 'h1');
+    ed.setNodeProps([0], { level: 1, type: 'heading' }, 'title');
+    assert.equal(
+      (ed.getRoot('title')?.[0] as GoldenElementNode)?.type,
+      'heading'
+    );
     ed.destroy();
   });
 

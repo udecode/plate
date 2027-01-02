@@ -199,7 +199,7 @@ export {
   listSet,
   listToggle,
   listUpsert,
-} from '../../features/list/plugin';
+} from '../../features/list';
 export {
   PageFlowPlugin,
   pageFlowClear,

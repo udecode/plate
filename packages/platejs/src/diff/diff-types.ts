@@ -380,11 +380,6 @@ export type ConflictHunk<V extends readonly NodeJSON[] = readonly NodeJSON[]> =
     root: string | null;
   }>;
 
-/** Alias for a merge resolution targeting a conflict hunk. */
-export type ConflictHunkResolution<
-  V extends readonly NodeJSON[] = readonly NodeJSON[],
-> = MergeResolution<V>;
-
 /** Outcome union returned after rebasing a change-request branch onto current content. */
 export type RebaseChangeRequestBranchResult<
   V extends readonly NodeJSON[] = readonly NodeJSON[],

@@ -70,37 +70,20 @@ const NON_TEXT_BLOCK_TYPES = new Set([
   'blockquote',
   'callout',
   'codeBlock',
-  'code_block',
-  'code-block',
   'column',
   'columnGroup',
-  'column_group',
   'details',
   'summary',
   'table',
-  'table-cell',
-  'table-header',
-  'table-row',
   'tableCell',
-  'tableHeaderCell',
   'tableRow',
-  'td',
-  'th',
-  'tr',
 ]);
 
 const NON_WRAPPABLE_TYPES = new Set([
   'column',
   'summary',
-  'table-cell',
-  'table-header',
-  'table-row',
   'tableCell',
-  'tableHeaderCell',
   'tableRow',
-  'td',
-  'th',
-  'tr',
 ]);
 
 function isTx(target: Editor | Transaction): target is Transaction {
@@ -117,15 +100,9 @@ function isSummaryHeadingLevel(value: unknown): value is DetailsHeadingLevel {
 }
 
 function readHeadingLevel(node: ElementNode): DetailsHeadingLevel | undefined {
-  if (node.type === 'heading' && isSummaryHeadingLevel(node.level)) {
-    return node.level;
-  }
-  const match = /^h([1-6])$/.exec(node.type);
-  if (match) {
-    const level = Number(match[1]);
-    if (isSummaryHeadingLevel(level)) return level;
-  }
-  return undefined;
+  return node.type === 'heading' && isSummaryHeadingLevel(node.level)
+    ? node.level
+    : undefined;
 }
 
 function hasCanonicalHeading(editor: Editor): boolean {
@@ -147,10 +124,7 @@ function buildReleasedTitle(
   if (typeof container?.indent === 'number') {
     rest.indent = container.indent;
   }
-  const isList =
-    title.listType !== undefined ||
-    title.listStyleType !== undefined ||
-    title.type === 'list';
+  const isList = title.listType !== undefined;
   const level =
     !isList && isSummaryHeadingLevel(title.level) ? title.level : undefined;
   if (level !== undefined && hasCanonicalHeading(editor)) {

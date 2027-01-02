@@ -248,7 +248,7 @@ function invertOps(tx: Transaction, ops: readonly ReviewOp[]): void {
                 if (typeof prev.minHeightPx === 'number') {
                   set.height = prev.minHeightPx;
                 } else {
-                  unset.push('height', 'size');
+                  unset.push('height');
                 }
                 restored.push({
                   at: root
@@ -274,7 +274,7 @@ function invertOps(tx: Transaction, ops: readonly ReviewOp[]): void {
                     if (typeof prev.backgroundColor === 'string') {
                       set.backgroundColor = prev.backgroundColor;
                     } else {
-                      unset.push('backgroundColor', 'background');
+                      unset.push('backgroundColor');
                     }
                     if (isObj(prev.borders)) {
                       set.borders = prev.borders as Json;

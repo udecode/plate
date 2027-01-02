@@ -84,7 +84,7 @@ export const addTableRules = ({ has, pushElement, typeOf }: RuleCollector) => {
   }
   if (!has('table')) return;
   const type = typeOf('table') ?? 'table';
-  pushElement('table', type, ['colSizes'], {
+  pushElement('table', type, [], {
     decode: ({ decodeLine, marks, node, registry, report, schema }) => {
       const [cellType, pType, rowType] = [
         registry.type('tableCell'),

@@ -155,7 +155,9 @@ const SHAPES: Readonly<Record<Act['do'], (act: Fields) => boolean>> = {
     isName(proposal) &&
     isFilled(ops) &&
     listOf(ops, isOp) &&
-    (ops as readonly Op[]).every(({ acts }) => acts.every(canWait)),
+    (ops as readonly Op[]).every(({ acts }) =>
+      acts.every((act) => canWait(act) && isSaid(act))
+    ),
   guard: ({ root, element }) => isName(root) && isString(element),
   decide: ({ proposals, verdict }) =>
     listOf(proposals, isName) &&
@@ -163,6 +165,15 @@ const SHAPES: Readonly<Record<Act['do'], (act: Fields) => boolean>> = {
 };
 const canWait = ({ do: name }: Act): boolean =>
   !['propose', 'switch', 'decide'].includes(name);
+/** Whether a suggestion says what its author saw in the fields that it sets and in the root that it takes away. */
+const isSaid = (act: Act): boolean => {
+  if (act.do === 'record') return isObject(act.was);
+  if (act.do === 'root') return !!act.children || !!act.held;
+  if (act.do !== 'write' || !act.node) return true;
+  return Object.entries(act.writes).every(
+    ([name, write]) => name === 'id' || 'was' in write
+  );
+};
 function isOp(value: unknown): value is Op {
   if (!isObject(value)) return false;
   const { id, size, seen, saw = [], loose = [], acts } = value;

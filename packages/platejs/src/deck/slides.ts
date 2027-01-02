@@ -316,7 +316,7 @@ export const DEFAULT_DECK_NODE_TYPES: DeckNodeTypes = Object.freeze({
   boardNote: 'boardNote',
   callout: 'callout',
   details: 'details',
-  footnote: 'footnote',
+  footnote: 'footnoteReference',
   footnoteDefinition: 'footnoteDefinition',
   heading: 'heading',
   horizontalRule: 'horizontalRule',
@@ -529,8 +529,6 @@ const NOTES_DURATION_LINE_RE =
 
 const MAX_SLIDE_DURATION_SECONDS = 7200;
 
-const LEGACY_HEADING_RE = /^h([1-6])$/i;
-
 function collectLiveBlockIdsInNodes(
   nodes: readonly DeckJsonNode[],
   out: Set<string>,
@@ -659,12 +657,6 @@ export function resolveHeadingLevel(
     }
 
     return 1;
-  }
-
-  if (typeof node.type === 'string') {
-    const match = LEGACY_HEADING_RE.exec(node.type);
-
-    if (match) return Number(match[1]);
   }
 
   return null;
@@ -917,9 +909,7 @@ export function collectFootnoteRefs(
     if (!current) continue;
 
     if (
-      (current.type === footnoteType ||
-        (footnoteType === DEFAULT_DECK_NODE_TYPES.footnote &&
-          current.type === 'footnoteReference')) &&
+      current.type === footnoteType &&
       typeof current.ref === 'string' &&
       current.ref.length > 0
     ) {

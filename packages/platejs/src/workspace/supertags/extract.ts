@@ -55,8 +55,7 @@ type Node = Record<string, unknown>;
 const SKIPPED_TYPES = new Set<unknown>([
   'actionButton',
   'action_button',
-  'code_block',
-  'code_line',
+  'codeBlock',
   'inlineFormula',
   'inline_formula',
   'records_query',

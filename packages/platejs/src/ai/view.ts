@@ -419,7 +419,6 @@ export function selectedIn(view: View, root = MAIN): AISelection | null {
     : null;
 }
 
-const HEADING = /^(?:heading|h[1-6])$/;
 const CURSOR = /^(\d{1,9})(?::(\d{1,9}))?$/;
 const within = (value: number, high: number): boolean =>
   Number.isInteger(value) && value >= 1 && value <= high;
@@ -490,7 +489,7 @@ export function read(
 
   const needle = find?.toLowerCase();
   const isWanted = ({ node }: Target): boolean =>
-    (!outline || HEADING.test(node.type)) &&
+    (!outline || node.type === 'heading') &&
     (needle === undefined || flat(node).toLowerCase().includes(needle));
   const isMine = (block: AIBlock): boolean =>
     !!block.suggestions?.some(

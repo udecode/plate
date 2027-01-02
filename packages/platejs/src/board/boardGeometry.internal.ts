@@ -152,10 +152,7 @@ export const isBoardSize = (value: unknown): value is BoardSize =>
   (value as BoardSize).width > 0;
 
 export function resolveBoardElementRoot(element: ElementNode) {
-  const fallback = element.contentRoots as Record<string, unknown> | undefined;
-  const root =
-    element.childRoots?.[BOARD_SHAPES_SLOT] || fallback?.[BOARD_SHAPES_SLOT];
-  return typeof root === 'string' ? root : '';
+  return element.childRoots?.[BOARD_SHAPES_SLOT] ?? '';
 }
 
 export function boardOwnerOf(

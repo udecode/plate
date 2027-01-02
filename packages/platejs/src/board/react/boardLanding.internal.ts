@@ -61,9 +61,7 @@ const readImageLink = (
   const text = rawText.trim();
 
   if (!text || !IMAGE_URL_RE.test(text)) return undefined;
-  const imageType =
-    readInstalledBoardNodeType(editor, 'image') ??
-    readInstalledBoardNodeType(editor, 'img');
+  const imageType = readInstalledBoardNodeType(editor, 'image');
   if (!imageType) return undefined;
   const normalized = text.startsWith('data:image/') ? text : safeUrl(text);
   if (!normalized) return undefined;
@@ -247,16 +245,14 @@ export function createBoardLanding(
     const holds =
       typeof spec?.content === 'string'
         ? spec.content.split(/[()*+?\s|]+/u)
-        : ['img', 'image', 'upload'];
-    const installed =
-      readInstalledBoardNodeType(editor, 'img') ??
-      readInstalledBoardNodeType(editor, 'image');
+        : ['image', 'upload'];
+    const installed = readInstalledBoardNodeType(editor, 'image');
     const pictures: ElementNode[] = [];
     for (const block of rich) {
       if (!isElementNode(block)) return [];
       if (typeof block.url === 'string' && holds.includes(block.type)) {
         pictures.push(
-          installed && (block.type === 'img' || block.type === 'image')
+          installed && block.type === 'image'
             ? { ...block, type: installed }
             : block
         );

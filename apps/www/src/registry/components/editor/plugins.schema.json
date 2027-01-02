@@ -47,7 +47,6 @@
             "element:listRestart@*",
             "element:listStart@*",
             "element:listStyle@*",
-            "element:listStyleType@*",
             "element:listType@*",
             "element:pageBreakAfter@*",
             "element:pageBreakBefore@*",
@@ -75,7 +74,6 @@
           "element:listRestart@*",
           "element:listStart@*",
           "element:listStyle@*",
-          "element:listStyleType@*",
           "element:listType@*",
           "element:pageBreakAfter@*",
           "element:pageBreakBefore@*",
@@ -151,7 +149,6 @@
             "element:listRestart@*",
             "element:listStart@*",
             "element:listStyle@*",
-            "element:listStyleType@*",
             "element:listType@*",
             "element:pageBreakAfter@*",
             "element:pageBreakBefore@*",
@@ -176,7 +173,6 @@
           "element:listRestart@*",
           "element:listStart@*",
           "element:listStyle@*",
-          "element:listStyleType@*",
           "element:listType@*",
           "element:pageBreakAfter@*",
           "element:pageBreakBefore@*",
@@ -254,7 +250,6 @@
             "element:listRestart@*",
             "element:listStart@*",
             "element:listStyle@*",
-            "element:listStyleType@*",
             "element:listType@*",
             "element:pageBreakAfter@*",
             "element:pageBreakBefore@*",
@@ -286,7 +281,6 @@
           "element:listRestart@*",
           "element:listStart@*",
           "element:listStyle@*",
-          "element:listStyleType@*",
           "element:listType@*",
           "element:pageBreakAfter@*",
           "element:pageBreakBefore@*",
@@ -346,7 +340,6 @@
             "element:listRestart@*",
             "element:listStart@*",
             "element:listStyle@*",
-            "element:listStyleType@*",
             "element:listType@*",
             "element:pageBreakAfter@*",
             "element:pageBreakBefore@*",
@@ -375,7 +368,6 @@
           "element:listRestart@*",
           "element:listStart@*",
           "element:listStyle@*",
-          "element:listStyleType@*",
           "element:listType@*",
           "element:pageBreakAfter@*",
           "element:pageBreakBefore@*",
@@ -447,7 +439,6 @@
             "element:listRestart@*",
             "element:listStart@*",
             "element:listStyle@*",
-            "element:listStyleType@*",
             "element:listType@*",
             "element:pageBreakAfter@*",
             "element:pageBreakBefore@*",
@@ -470,7 +461,6 @@
           "element:listRestart@*",
           "element:listStart@*",
           "element:listStyle@*",
-          "element:listStyleType@*",
           "element:listType@*",
           "element:pageBreakAfter@*",
           "element:pageBreakBefore@*",
@@ -527,7 +517,6 @@
             "element:listRestart@*",
             "element:listStart@*",
             "element:listStyle@*",
-            "element:listStyleType@*",
             "element:listType@*",
             "element:pageBreakAfter@*",
             "element:pageBreakBefore@*",
@@ -552,7 +541,6 @@
           "element:listRestart@*",
           "element:listStart@*",
           "element:listStyle@*",
-          "element:listStyleType@*",
           "element:listType@*",
           "element:pageBreakAfter@*",
           "element:pageBreakBefore@*",
@@ -603,7 +591,6 @@
             "element:listRestart@*",
             "element:listStart@*",
             "element:listStyle@*",
-            "element:listStyleType@*",
             "element:listType@*",
             "element:pageBreakAfter@*",
             "element:pageBreakBefore@*",
@@ -630,7 +617,6 @@
           "element:listRestart@*",
           "element:listStart@*",
           "element:listStyle@*",
-          "element:listStyleType@*",
           "element:listType@*",
           "element:pageBreakAfter@*",
           "element:pageBreakBefore@*",
@@ -744,7 +730,6 @@
             "element:listRestart@*",
             "element:listStart@*",
             "element:listStyle@*",
-            "element:listStyleType@*",
             "element:listType@*",
             "element:pageBreakAfter@*",
             "element:pageBreakBefore@*",
@@ -769,7 +754,6 @@
           "element:listRestart@*",
           "element:listStart@*",
           "element:listStyle@*",
-          "element:listStyleType@*",
           "element:listType@*",
           "element:pageBreakAfter@*",
           "element:pageBreakBefore@*",
@@ -822,7 +806,6 @@
             "element:listRestart@*",
             "element:listStart@*",
             "element:listStyle@*",
-            "element:listStyleType@*",
             "element:listType@*",
             "element:pageBreakAfter@*",
             "element:pageBreakBefore@*",
@@ -849,7 +832,6 @@
           "element:listRestart@*",
           "element:listStart@*",
           "element:listStyle@*",
-          "element:listStyleType@*",
           "element:listType@*",
           "element:pageBreakAfter@*",
           "element:pageBreakBefore@*",
@@ -910,7 +892,6 @@
             "element:listRestart@*",
             "element:listStart@*",
             "element:listStyle@*",
-            "element:listStyleType@*",
             "element:listType@*",
             "element:name@type:file",
             "element:name@types:file",
@@ -940,7 +921,6 @@
           "element:listRestart@*",
           "element:listStart@*",
           "element:listStyle@*",
-          "element:listStyleType@*",
           "element:listType@*",
           "element:name@type:file",
           "element:name@types:file",
@@ -1008,7 +988,6 @@
             "element:checked@*",
             "element:columnBreakBefore@*",
             "element:firstLineIndent@*",
-            "element:footnoteId@type:footnoteDefinition",
             "element:indentEnd@*",
             "element:indentStart@*",
             "element:keepLinesTogether@*",
@@ -1018,7 +997,6 @@
             "element:listRestart@*",
             "element:listStart@*",
             "element:listStyle@*",
-            "element:listStyleType@*",
             "element:listType@*",
             "element:pageBreakAfter@*",
             "element:pageBreakBefore@*",
@@ -1034,7 +1012,6 @@
           "element:checked@*",
           "element:columnBreakBefore@*",
           "element:firstLineIndent@*",
-          "element:footnoteId@type:footnoteDefinition",
           "element:indentEnd@*",
           "element:indentStart@*",
           "element:keepLinesTogether@*",
@@ -1044,7 +1021,6 @@
           "element:listRestart@*",
           "element:listStart@*",
           "element:listStyle@*",
-          "element:listStyleType@*",
           "element:listType@*",
           "element:pageBreakAfter@*",
           "element:pageBreakBefore@*",
@@ -1087,8 +1063,6 @@
             "element:checked@*",
             "element:columnBreakBefore@*",
             "element:firstLineIndent@*",
-            "element:footnoteId@type:footnoteReference",
-            "element:footnoteId@types:footnoteReference",
             "element:indentEnd@*",
             "element:indentStart@*",
             "element:keepLinesTogether@*",
@@ -1098,7 +1072,6 @@
             "element:listRestart@*",
             "element:listStart@*",
             "element:listStyle@*",
-            "element:listStyleType@*",
             "element:listType@*",
             "element:pageBreakAfter@*",
             "element:pageBreakBefore@*",
@@ -1115,8 +1088,6 @@
           "element:checked@*",
           "element:columnBreakBefore@*",
           "element:firstLineIndent@*",
-          "element:footnoteId@type:footnoteReference",
-          "element:footnoteId@types:footnoteReference",
           "element:indentEnd@*",
           "element:indentStart@*",
           "element:keepLinesTogether@*",
@@ -1126,7 +1097,6 @@
           "element:listRestart@*",
           "element:listStart@*",
           "element:listStyle@*",
-          "element:listStyleType@*",
           "element:listType@*",
           "element:pageBreakAfter@*",
           "element:pageBreakBefore@*",
@@ -1183,7 +1153,6 @@
             "element:listRestart@*",
             "element:listStart@*",
             "element:listStyle@*",
-            "element:listStyleType@*",
             "element:listType@*",
             "element:pageBreakAfter@*",
             "element:pageBreakBefore@*",
@@ -1214,7 +1183,6 @@
           "element:listRestart@*",
           "element:listStart@*",
           "element:listStyle@*",
-          "element:listStyleType@*",
           "element:listType@*",
           "element:pageBreakAfter@*",
           "element:pageBreakBefore@*",
@@ -1269,7 +1237,6 @@
             "element:listRestart@*",
             "element:listStart@*",
             "element:listStyle@*",
-            "element:listStyleType@*",
             "element:listType@*",
             "element:pageBreakAfter@*",
             "element:pageBreakBefore@*",
@@ -1294,7 +1261,6 @@
           "element:listRestart@*",
           "element:listStart@*",
           "element:listStyle@*",
-          "element:listStyleType@*",
           "element:listType@*",
           "element:pageBreakAfter@*",
           "element:pageBreakBefore@*",
@@ -1360,7 +1326,6 @@
             "element:listRestart@*",
             "element:listStart@*",
             "element:listStyle@*",
-            "element:listStyleType@*",
             "element:listType@*",
             "element:naturalHeight@type:image",
             "element:naturalHeight@types:image",
@@ -1406,7 +1371,6 @@
           "element:listRestart@*",
           "element:listStart@*",
           "element:listStyle@*",
-          "element:listStyleType@*",
           "element:listType@*",
           "element:naturalHeight@type:image",
           "element:naturalHeight@types:image",
@@ -1474,7 +1438,6 @@
             "element:listRestart@*",
             "element:listStart@*",
             "element:listStyle@*",
-            "element:listStyleType@*",
             "element:listType@*",
             "element:pageBreakAfter@*",
             "element:pageBreakBefore@*",
@@ -1503,7 +1466,6 @@
           "element:listRestart@*",
           "element:listStart@*",
           "element:listStyle@*",
-          "element:listStyleType@*",
           "element:listType@*",
           "element:pageBreakAfter@*",
           "element:pageBreakBefore@*",
@@ -1557,7 +1519,6 @@
             "element:listRestart@*",
             "element:listStart@*",
             "element:listStyle@*",
-            "element:listStyleType@*",
             "element:listType@*",
             "element:pageBreakAfter@*",
             "element:pageBreakBefore@*",
@@ -1586,7 +1547,6 @@
           "element:listRestart@*",
           "element:listStart@*",
           "element:listStyle@*",
-          "element:listStyleType@*",
           "element:listType@*",
           "element:pageBreakAfter@*",
           "element:pageBreakBefore@*",
@@ -1649,7 +1609,6 @@
             "element:listRestart@*",
             "element:listStart@*",
             "element:listStyle@*",
-            "element:listStyleType@*",
             "element:listType@*",
             "element:pageBreakAfter@*",
             "element:pageBreakBefore@*",
@@ -1681,7 +1640,6 @@
           "element:listRestart@*",
           "element:listStart@*",
           "element:listStyle@*",
-          "element:listStyleType@*",
           "element:listType@*",
           "element:pageBreakAfter@*",
           "element:pageBreakBefore@*",
@@ -1742,7 +1700,6 @@
             "element:listRestart@*",
             "element:listStart@*",
             "element:listStyle@*",
-            "element:listStyleType@*",
             "element:listType@*",
             "element:pageBreakAfter@*",
             "element:pageBreakBefore@*",
@@ -1773,7 +1730,6 @@
           "element:listRestart@*",
           "element:listStart@*",
           "element:listStyle@*",
-          "element:listStyleType@*",
           "element:listType@*",
           "element:pageBreakAfter@*",
           "element:pageBreakBefore@*",
@@ -1830,7 +1786,6 @@
             "element:listRestart@*",
             "element:listStart@*",
             "element:listStyle@*",
-            "element:listStyleType@*",
             "element:listType@*",
             "element:pageBreakAfter@*",
             "element:pageBreakBefore@*",
@@ -1859,7 +1814,6 @@
           "element:listRestart@*",
           "element:listStart@*",
           "element:listStyle@*",
-          "element:listStyleType@*",
           "element:listType@*",
           "element:pageBreakAfter@*",
           "element:pageBreakBefore@*",
@@ -1921,7 +1875,6 @@
             "element:listRestart@*",
             "element:listStart@*",
             "element:listStyle@*",
-            "element:listStyleType@*",
             "element:listType@*",
             "element:pageBreakAfter@*",
             "element:pageBreakBefore@*",
@@ -1944,7 +1897,6 @@
           "element:listRestart@*",
           "element:listStart@*",
           "element:listStyle@*",
-          "element:listStyleType@*",
           "element:listType@*",
           "element:pageBreakAfter@*",
           "element:pageBreakBefore@*",
@@ -1979,7 +1931,7 @@
             "kind": "element",
             "type": "tableRow"
           },
-          "expression": "(tableRow|tr)+",
+          "expression": "tableRow+",
           "max": null,
           "min": 1
         },
@@ -1990,8 +1942,6 @@
             "element:borderStyle@type:table",
             "element:borderStyle@types:table",
             "element:checked@*",
-            "element:colSizes@type:table",
-            "element:colSizes@types:table",
             "element:columnBreakBefore@*",
             "element:columnWidths@type:table",
             "element:columnWidths@types:table",
@@ -2009,7 +1959,6 @@
             "element:listRestart@*",
             "element:listStart@*",
             "element:listStyle@*",
-            "element:listStyleType@*",
             "element:listType@*",
             "element:marginLeft@type:table",
             "element:marginLeft@types:table",
@@ -2032,8 +1981,6 @@
           "element:borderStyle@type:table",
           "element:borderStyle@types:table",
           "element:checked@*",
-          "element:colSizes@type:table",
-          "element:colSizes@types:table",
           "element:columnBreakBefore@*",
           "element:columnWidths@type:table",
           "element:columnWidths@types:table",
@@ -2051,7 +1998,6 @@
           "element:listRestart@*",
           "element:listStart@*",
           "element:listStyle@*",
-          "element:listStyleType@*",
           "element:listType@*",
           "element:marginLeft@type:table",
           "element:marginLeft@types:table",
@@ -2119,8 +2065,6 @@
         "construction": {
           "materializedPropertyIds": [],
           "propertyIds": [
-            "element:background@type:tableCell",
-            "element:background@types:tableCell",
             "element:backgroundColor@type:tableCell",
             "element:backgroundColor@types:tableCell",
             "element:borders@type:tableCell",
@@ -2141,7 +2085,6 @@
             "element:listRestart@*",
             "element:listStart@*",
             "element:listStyle@*",
-            "element:listStyleType@*",
             "element:listType@*",
             "element:pageBreakAfter@*",
             "element:pageBreakBefore@*",
@@ -2155,8 +2098,6 @@
         },
         "groups": [],
         "propertyIds": [
-          "element:background@type:tableCell",
-          "element:background@types:tableCell",
           "element:backgroundColor@type:tableCell",
           "element:backgroundColor@types:tableCell",
           "element:borders@type:tableCell",
@@ -2177,7 +2118,6 @@
           "element:listRestart@*",
           "element:listStart@*",
           "element:listStyle@*",
-          "element:listStyleType@*",
           "element:listType@*",
           "element:pageBreakAfter@*",
           "element:pageBreakBefore@*",
@@ -2216,7 +2156,7 @@
             "kind": "element",
             "type": "tableCell"
           },
-          "expression": "(tableCell|td|th)*",
+          "expression": "tableCell*",
           "max": null,
           "min": 0
         },
@@ -2238,12 +2178,9 @@
             "element:listRestart@*",
             "element:listStart@*",
             "element:listStyle@*",
-            "element:listStyleType@*",
             "element:listType@*",
             "element:pageBreakAfter@*",
             "element:pageBreakBefore@*",
-            "element:size@type:tableRow",
-            "element:size@types:tableRow",
             "element:tabStops@*",
             "element:widowControl@*"
           ]
@@ -2264,12 +2201,9 @@
           "element:listRestart@*",
           "element:listStart@*",
           "element:listStyle@*",
-          "element:listStyleType@*",
           "element:listType@*",
           "element:pageBreakAfter@*",
           "element:pageBreakBefore@*",
-          "element:size@type:tableRow",
-          "element:size@types:tableRow",
           "element:tabStops@*",
           "element:widowControl@*"
         ],
@@ -2318,7 +2252,6 @@
             "element:listRestart@*",
             "element:listStart@*",
             "element:listStyle@*",
-            "element:listStyleType@*",
             "element:listType@*",
             "element:pageBreakAfter@*",
             "element:pageBreakBefore@*",
@@ -2343,7 +2276,6 @@
           "element:listRestart@*",
           "element:listStart@*",
           "element:listStyle@*",
-          "element:listStyleType@*",
           "element:listType@*",
           "element:pageBreakAfter@*",
           "element:pageBreakBefore@*",
@@ -2397,7 +2329,6 @@
             "element:listRestart@*",
             "element:listStart@*",
             "element:listStyle@*",
-            "element:listStyleType@*",
             "element:listType@*",
             "element:pageBreakAfter@*",
             "element:pageBreakBefore@*",
@@ -2425,7 +2356,6 @@
           "element:listRestart@*",
           "element:listStart@*",
           "element:listStyle@*",
-          "element:listStyleType@*",
           "element:listType@*",
           "element:pageBreakAfter@*",
           "element:pageBreakBefore@*",
@@ -2485,7 +2415,6 @@
             "element:listRestart@*",
             "element:listStart@*",
             "element:listStyle@*",
-            "element:listStyleType@*",
             "element:listType@*",
             "element:pageBreakAfter@*",
             "element:pageBreakBefore@*",
@@ -2515,7 +2444,6 @@
           "element:listRestart@*",
           "element:listStart@*",
           "element:listStyle@*",
-          "element:listStyleType@*",
           "element:listType@*",
           "element:pageBreakAfter@*",
           "element:pageBreakBefore@*",
@@ -2570,7 +2498,7 @@
       }
     ]
   },
-  "fingerprint": "fnv1a64:2dabe986c342cd55",
+  "fingerprint": "fnv1a64:b57a058dc34c9191",
   "formatVersion": 1,
   "identity": {
     "elements": [
@@ -2602,7 +2530,7 @@
       "upload",
       "video"
     ],
-    "fingerprint": "fnv1a64:2dabe986c342cd55",
+    "fingerprint": "fnv1a64:b57a058dc34c9191",
     "id": "default",
     "kind": "derived",
     "version": 1
@@ -2692,23 +2620,6 @@
         "target": {
           "kind": "type",
           "type": "codeBlock"
-        }
-      },
-      {
-        "descriptor": {
-          "kind": "string",
-          "omitDefault": false,
-          "required": false
-        },
-        "exclusiveGroupIds": [],
-        "id": "element:background@type:tableCell",
-        "key": "background",
-        "lifecycle": {},
-        "owner": "tableCell",
-        "placement": "element",
-        "target": {
-          "kind": "type",
-          "type": "tableCell"
         }
       },
       {
@@ -2837,23 +2748,6 @@
       },
       {
         "descriptor": {
-          "kind": "number",
-          "omitDefault": false,
-          "required": false
-        },
-        "exclusiveGroupIds": [],
-        "id": "element:size@type:tableRow",
-        "key": "size",
-        "lifecycle": {},
-        "owner": "tableRow",
-        "placement": "element",
-        "target": {
-          "kind": "type",
-          "type": "tableRow"
-        }
-      },
-      {
-        "descriptor": {
           "kind": "enum",
           "omitDefault": false,
           "required": false,
@@ -2866,23 +2760,6 @@
         "exclusiveGroupIds": [],
         "id": "element:borderStyle@type:table",
         "key": "borderStyle",
-        "lifecycle": {},
-        "owner": "table",
-        "placement": "element",
-        "target": {
-          "kind": "type",
-          "type": "table"
-        }
-      },
-      {
-        "descriptor": {
-          "kind": "array",
-          "omitDefault": false,
-          "required": false
-        },
-        "exclusiveGroupIds": [],
-        "id": "element:colSizes@type:table",
-        "key": "colSizes",
         "lifecycle": {},
         "owner": "table",
         "placement": "element",
@@ -3771,23 +3648,6 @@
           "required": false
         },
         "exclusiveGroupIds": [],
-        "id": "element:footnoteId@type:footnoteReference",
-        "key": "footnoteId",
-        "lifecycle": {},
-        "owner": "footnote",
-        "placement": "element",
-        "target": {
-          "kind": "type",
-          "type": "footnoteReference"
-        }
-      },
-      {
-        "descriptor": {
-          "kind": "string",
-          "omitDefault": false,
-          "required": false
-        },
-        "exclusiveGroupIds": [],
         "id": "element:ref@type:footnoteReference",
         "key": "ref",
         "lifecycle": {},
@@ -3796,23 +3656,6 @@
         "target": {
           "kind": "type",
           "type": "footnoteReference"
-        }
-      },
-      {
-        "descriptor": {
-          "kind": "string",
-          "omitDefault": false,
-          "required": false
-        },
-        "exclusiveGroupIds": [],
-        "id": "element:footnoteId@type:footnoteDefinition",
-        "key": "footnoteId",
-        "lifecycle": {},
-        "owner": "footnoteDefinition",
-        "placement": "element",
-        "target": {
-          "kind": "type",
-          "type": "footnoteDefinition"
         }
       },
       {
@@ -4189,25 +4032,6 @@
       },
       {
         "descriptor": {
-          "kind": "string",
-          "omitDefault": false,
-          "required": false
-        },
-        "exclusiveGroupIds": [],
-        "id": "element:background@types:tableCell",
-        "key": "background",
-        "lifecycle": {},
-        "owner": "background",
-        "placement": "element",
-        "target": {
-          "kind": "types",
-          "types": [
-            "tableCell"
-          ]
-        }
-      },
-      {
-        "descriptor": {
           "kind": "object",
           "omitDefault": false,
           "required": false
@@ -4327,25 +4151,6 @@
       },
       {
         "descriptor": {
-          "kind": "number",
-          "omitDefault": false,
-          "required": false
-        },
-        "exclusiveGroupIds": [],
-        "id": "element:size@types:tableRow",
-        "key": "size",
-        "lifecycle": {},
-        "owner": "size",
-        "placement": "element",
-        "target": {
-          "kind": "types",
-          "types": [
-            "tableRow"
-          ]
-        }
-      },
-      {
-        "descriptor": {
           "kind": "enum",
           "omitDefault": false,
           "required": false,
@@ -4360,25 +4165,6 @@
         "key": "borderStyle",
         "lifecycle": {},
         "owner": "borderStyle",
-        "placement": "element",
-        "target": {
-          "kind": "types",
-          "types": [
-            "table"
-          ]
-        }
-      },
-      {
-        "descriptor": {
-          "kind": "array",
-          "omitDefault": false,
-          "required": false
-        },
-        "exclusiveGroupIds": [],
-        "id": "element:colSizes@types:table",
-        "key": "colSizes",
-        "lifecycle": {},
-        "owner": "colSizes",
         "placement": "element",
         "target": {
           "kind": "types",
@@ -4987,25 +4773,6 @@
       },
       {
         "descriptor": {
-          "kind": "string",
-          "omitDefault": false,
-          "required": false
-        },
-        "exclusiveGroupIds": [],
-        "id": "element:footnoteId@types:footnoteReference",
-        "key": "footnoteId",
-        "lifecycle": {},
-        "owner": "footnoteId",
-        "placement": "element",
-        "target": {
-          "kind": "types",
-          "types": [
-            "footnoteReference"
-          ]
-        }
-      },
-      {
-        "descriptor": {
           "kind": "number",
           "omitDefault": false,
           "required": false
@@ -5144,20 +4911,6 @@
         "key": "listStyle",
         "lifecycle": {},
         "owner": "listStyle",
-        "placement": "element",
-        "target": null
-      },
-      {
-        "descriptor": {
-          "kind": "string",
-          "omitDefault": false,
-          "required": false
-        },
-        "exclusiveGroupIds": [],
-        "id": "element:listStyleType@*",
-        "key": "listStyleType",
-        "lifecycle": {},
-        "owner": "listStyleType",
         "placement": "element",
         "target": null
       },

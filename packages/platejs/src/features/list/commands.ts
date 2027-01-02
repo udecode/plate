@@ -3,7 +3,7 @@ import { blockStartingAtCaret, siblingBlocks } from '../../core/read';
 import { num } from '../../html/engine/list';
 import { indentDecrease } from './indent-api';
 import { lockedIndentTarget } from './indent-commands';
-import { normalizeElementListKind } from './markers';
+import { listKindOf } from './markers';
 
 export const exitListOnBackwardDelete = (
   editor: Editor,
@@ -11,7 +11,7 @@ export const exitListOnBackwardDelete = (
 ): boolean => {
   const reader = tx ?? editor;
   const block = blockStartingAtCaret(reader);
-  if (!block || !normalizeElementListKind(block.node)) return false;
+  if (!block || !listKindOf(block.node)) return false;
   if (tx) {
     for (const { node } of siblingBlocks(tx.state, block, 1)) {
       if (num(node.indent) <= num(block.node.indent)) break;

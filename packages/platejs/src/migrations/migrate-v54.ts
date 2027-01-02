@@ -55,13 +55,6 @@ import { migrateAst } from './v54-structure.internal';
 
 type StageAssociation = 'backward' | 'inward';
 
-/** Options controlling node type names and suggestion conversion during v54 migration. */
-export interface MigrateV54Options {
-  readonly codeBlockType?: 'code-block' | 'codeBlock';
-  readonly convertLegacySuggestions?: boolean;
-  readonly hrType?: 'horizontalRule' | 'hr';
-}
-
 /** Structured input payload for migrating a v53/v54 document. */
 export interface MigrateV54Input {
   readonly document: DocumentValue;
@@ -184,13 +177,6 @@ export const migrateV54: DocumentMigration &
 ): DocumentMigrationStepResult => {
   if (!input || typeof input !== 'object' || !input.document) {
     throw new Error('migrateV54 requires an input object with a document');
-  }
-
-  const raw = input as Record<string, unknown>;
-  if (raw.pendingChanges !== undefined || raw.pendingSteps !== undefined) {
-    throw new TypeError(
-      'migrateV54 no longer accepts removed pendingChanges or pendingSteps fields; apply pending edits before migrating.'
-    );
   }
 
   let target: DocumentMigrationTarget;

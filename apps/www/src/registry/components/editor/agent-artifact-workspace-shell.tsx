@@ -1,12 +1,18 @@
 import { cn } from 'cn';
 import {
+  CheckIcon,
   FileCodeIcon,
   FileTextIcon,
   ListTodoIcon,
   LockIcon,
   MessageSquareTextIcon,
 } from 'lucide-react';
-import { type DocumentJSON, isElementNode, type NodeJSON } from 'platejs';
+import {
+  type DocumentJSON,
+  type ElementNode,
+  isElementNode,
+  type NodeJSON,
+} from 'platejs';
 import type {
   AgentArtifactDescriptor,
   AgentArtifactKind,
@@ -43,20 +49,31 @@ const CONTAINER_BLOCK_TYPES = new Set([
   'column',
   'columnGroup',
   'details',
-  'li',
-  'ol',
-  'table',
-  'td',
-  'th',
-  'tr',
-  'ul',
 ]);
+
+const wholeNumber = (value: unknown): number | undefined =>
+  Number.isSafeInteger(value) ? (value as number) : undefined;
+
+/** Numbers list items as the editor does, where each list counts on across the blocks between its items. */
+function createListCounter() {
+  const lists = new Map<unknown, number[]>();
+  return (item: ElementNode, level: number): number | undefined => {
+    const counts = lists.get(item.listId) ?? [];
+    lists.set(item.listId, counts);
+    counts.length = Math.min(counts.length, level + 1);
+    if (item.listType !== 'numbered') return undefined;
+    const last = counts[level];
+    const next = last === undefined ? wholeNumber(item.listStart) : last + 1;
+    return (counts[level] = wholeNumber(item.listRestart) ?? next ?? 1);
+  };
+}
 
 function renderStaticChildren(
   nodes: readonly NodeJSON[],
   pathPrefix: string
 ): React.ReactNode[] {
   const seen = new Map<string, number>();
+  const countItem = createListCounter();
   return nodes.map((node) => {
     const baseKey =
       isElementNode(node) && typeof node.id === 'string'
@@ -67,7 +84,70 @@ function renderStaticChildren(
     const count = seen.get(baseKey) ?? 0;
     seen.set(baseKey, count + 1);
     const blockKey = `${pathPrefix}/${baseKey}#${count}`;
-    return renderStaticBlock(node, blockKey);
+    if (
+      !isElementNode(node) ||
+      (node.listType !== 'bulleted' &&
+        node.listType !== 'numbered' &&
+        node.listType !== 'task')
+    ) {
+      return renderStaticBlock(node, blockKey);
+    }
+    const indent = typeof node.indent === 'number' ? node.indent : 0;
+    const style = { marginInlineStart: `${indent * 1.25}rem` };
+    const number = countItem(node, Math.max(1, indent));
+    if (node.listType === 'task') {
+      const checked = node.checked === true;
+      return (
+        <ul key={blockKey} className="list-none" style={style}>
+          <li className="flex items-start gap-2">
+            <span
+              aria-checked={checked}
+              aria-disabled="true"
+              aria-label={checked ? 'Completed task' : 'Incomplete task'}
+              className="flex h-[1lh] shrink-0 items-center"
+              role="checkbox"
+            >
+              <span
+                className={cn(
+                  'flex size-3.5 items-center justify-center rounded-[4px] border border-muted-foreground',
+                  checked && 'border-primary bg-primary text-primary-foreground'
+                )}
+              >
+                {checked ? <CheckIcon className="size-3" /> : null}
+              </span>
+            </span>
+            <span
+              className={cn(
+                'min-w-0 flex-1',
+                checked &&
+                  node.listStyle !== 'no-strikethrough' &&
+                  'text-muted-foreground line-through'
+              )}
+            >
+              {nodeText(node)}
+            </span>
+          </li>
+        </ul>
+      );
+    }
+    const item = <li className="ps-1">{nodeText(node)}</li>;
+    if (node.listType === 'bulleted') {
+      return (
+        <ul key={blockKey} className="list-disc ps-5" style={style}>
+          {item}
+        </ul>
+      );
+    }
+    return (
+      <ol
+        key={blockKey}
+        className="list-decimal ps-5"
+        start={number}
+        style={style}
+      >
+        {item}
+      </ol>
+    );
   });
 }
 
@@ -137,31 +217,6 @@ function renderStaticBlock(node: NodeJSON, blockKey: string): React.ReactNode {
     );
   }
 
-  if (node.type === 'ul' || node.type === 'ol') {
-    const Tag = node.type;
-    return (
-      <Tag
-        key={blockKey}
-        className={cn(
-          'flex flex-col gap-1 ps-5',
-          node.type === 'ul' ? 'list-disc' : 'list-decimal'
-        )}
-      >
-        {renderStaticChildren(node.children, blockKey)}
-      </Tag>
-    );
-  }
-
-  if (node.type === 'li') {
-    return (
-      <li key={blockKey} className="leading-6">
-        {hasChildElements
-          ? renderStaticChildren(node.children, blockKey)
-          : nodeText(node)}
-      </li>
-    );
-  }
-
   if (node.type === 'table') {
     return (
       <div key={blockKey} className="overflow-x-auto rounded-lg border">
@@ -172,7 +227,7 @@ function renderStaticBlock(node: NodeJSON, blockKey: string): React.ReactNode {
     );
   }
 
-  if (node.type === 'tr') {
+  if (node.type === 'tableRow') {
     return (
       <tr key={blockKey} className="border-b last:border-b-0">
         {renderStaticChildren(node.children, blockKey)}
@@ -180,14 +235,14 @@ function renderStaticBlock(node: NodeJSON, blockKey: string): React.ReactNode {
     );
   }
 
-  if (node.type === 'th' || node.type === 'td') {
-    const Cell = node.type;
+  if (node.type === 'tableCell') {
+    const Cell = node.header === true ? 'th' : 'td';
     return (
       <Cell
         key={blockKey}
         className={cn(
           'border-e px-2.5 py-1.5 text-start align-top last:border-e-0',
-          node.type === 'th' && 'bg-muted/40 font-medium'
+          node.header === true && 'bg-muted/40 font-medium'
         )}
       >
         {hasChildElements

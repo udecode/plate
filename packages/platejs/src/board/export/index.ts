@@ -96,56 +96,24 @@ type ExportLine = Readonly<{
   width: number;
 }>;
 
-const NUMBERED_LIST_TYPES = new Set([
-  'numbered',
-  'number',
-  'decimal',
-  'decimal-leading-zero',
-  'lower-alpha',
-  'upper-alpha',
-  'lower-roman',
-  'upper-roman',
-]);
-
-const TASK_LIST_TYPES = new Set(['task', 'todo']);
-
 const INLINE_LABEL_KEYS = [
   'value',
   'label',
-  'texExpression',
+  'latex',
   'date',
   'name',
   'alt',
 ] as const;
 
-const HEADING_SCALE: Readonly<Record<string, number>> = {
-  h1: 1.5,
-  h2: 1.35,
-  h3: 1.2,
-  h4: 1.1,
-  h5: 1.05,
-  h6: 1,
-};
+/** How much larger than a paragraph the headings are, by level from 1 on. */
+const HEADING_SCALES = [1.5, 1.35, 1.2, 1.1, 1.05, 1];
 
-const headingScaleOf = (node: ElementNode): number | undefined => {
-  if (node.type === 'heading') {
-    const { level } = node as Readonly<Record<string, unknown>>;
-    return HEADING_SCALE[`h${typeof level === 'number' ? level : 1}`] ?? 1.2;
-  }
-  return HEADING_SCALE[node.type];
-};
+const headingScaleOf = ({ level, type }: ElementNode): number | undefined =>
+  type === 'heading'
+    ? (HEADING_SCALES[typeof level === 'number' ? level - 1 : 0] ?? 1.2)
+    : undefined;
 
-const RICH_DRAWABLE_BLOCKS = new Set([
-  'paragraph',
-  'p',
-  'heading',
-  'h1',
-  'h2',
-  'h3',
-  'h4',
-  'h5',
-  'h6',
-]);
+const RICH_DRAWABLE_BLOCKS = new Set(['paragraph', 'heading']);
 
 const RICH_DRAWABLE_INLINES = new Set(['a', 'link', 'mention', 'date']);
 
@@ -311,16 +279,9 @@ function collectExportLines(
     const rec = isElementNode(child)
       ? (child as Readonly<Record<string, unknown>>)
       : undefined;
-    const rawType =
-      typeof rec?.listType === 'string'
-        ? rec.listType
-        : typeof rec?.listStyleType === 'string'
-          ? rec.listStyleType
-          : undefined;
-    const hasList =
-      rawType !== undefined ||
-      (isElementNode(child) && child.type === 'list') ||
-      rec?.checked !== undefined;
+    const listType =
+      typeof rec?.listType === 'string' ? rec.listType : undefined;
+    const hasList = listType !== undefined || rec?.checked !== undefined;
     const indent =
       typeof rec?.indent === 'number' && rec.indent > 0
         ? Math.floor(rec.indent)
@@ -335,19 +296,14 @@ function collectExportLines(
         if (level > indent) counters.delete(level);
       }
       if (
-        (rawType !== undefined && TASK_LIST_TYPES.has(rawType)) ||
-        (rawType === undefined && rec?.checked !== undefined)
+        listType === 'task' ||
+        (listType === undefined && rec?.checked !== undefined)
       ) {
         counters.delete(indent);
         prefix = rec?.checked ? '\u2611 ' : '\u2610 ';
-      } else if (rawType !== undefined && NUMBERED_LIST_TYPES.has(rawType)) {
+      } else if (listType === 'numbered') {
         const restart =
-          typeof rec?.listRestart === 'number'
-            ? rec.listRestart
-            : typeof rec?.listRestartPolite === 'number' &&
-                !counters.has(indent)
-              ? rec.listRestartPolite
-              : undefined;
+          typeof rec?.listRestart === 'number' ? rec.listRestart : undefined;
         const start = typeof rec?.listStart === 'number' ? rec.listStart : 1;
         const prev = counters.get(indent);
         const next =

@@ -113,7 +113,7 @@ const takesUrl = (type: string, url: string): boolean => {
     /^blob:(?:sha256:)?[0-9a-f]{64}$/.test(url.trim())
   );
 };
-const isImage = (type: string) => type === 'image' || type === 'img';
+const isImage = (type: string) => type === 'image';
 /** A slice from data that an editor wrote, or null when the text is none or holds elements that this one does not know. */
 export function parseSlice(reader: Reader, data: string): Slice | null {
   const state = stateOf(reader);

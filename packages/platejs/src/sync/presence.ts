@@ -98,7 +98,7 @@ export function readPresence(writer: string, message: string): Presence {
       unknown?,
       unknown?,
     ];
-    // An older version does not say which document its places are in.
+    // Places mean nothing without the document that they are in.
     const known = typeof sent === 'string' ? places.slice(0, LIMIT) : [];
     return {
       peer: { ...peer, data },

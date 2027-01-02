@@ -40,14 +40,18 @@ export type StreamedMarkdownTable = Readonly<{
 
 type LedgerCell = Readonly<{
   children: ReadonlyArray<
-    Readonly<{ children: ReadonlyArray<Readonly<{ text: string }>>; type: 'p' }>
+    Readonly<{
+      children: ReadonlyArray<Readonly<{ text: string }>>;
+      type: 'paragraph';
+    }>
   >;
-  type: 'td' | 'th';
+  header?: true;
+  type: 'tableCell';
 }>;
 type LedgerRow = Readonly<{
   children: readonly LedgerCell[];
   id: string;
-  type: 'tr';
+  type: 'tableRow';
 }>;
 type CanvasLedgerTableNode = Readonly<{
   children: readonly LedgerRow[];
@@ -267,15 +271,16 @@ export function buildLedgerTableNode(
   const { columns, headers, id, rowIds, rows } = table;
   const rowOf = (
     rowId: string,
-    type: 'td' | 'th',
-    texts: readonly string[]
+    texts: readonly string[],
+    isHeader = false
   ): LedgerRow => ({
     children: texts.map((text) => ({
-      children: [{ children: [{ text }], type: 'p' }],
-      type,
+      children: [{ children: [{ text }], type: 'paragraph' }],
+      ...(isHeader && { header: true }),
+      type: 'tableCell',
     })),
     id: rowId,
-    type: 'tr',
+    type: 'tableRow',
   });
   const hasSummary =
     (options?.includeSummaryRow ?? true) &&
@@ -291,15 +296,14 @@ export function buildLedgerTableNode(
 
   return {
     children: [
-      rowOf(`${id}-header`, 'th', headers),
+      rowOf(`${id}-header`, headers, true),
       ...rows.map((row, index) =>
         rowOf(
           rowIds[index] ?? `${id}-row-${index}`,
-          'td',
           headers.map((_, col) => row[col] ?? '')
         )
       ),
-      ...(hasSummary ? [rowOf(`${id}-summary`, 'td', summary)] : []),
+      ...(hasSummary ? [rowOf(`${id}-summary`, summary)] : []),
     ],
     id,
     type: 'table',

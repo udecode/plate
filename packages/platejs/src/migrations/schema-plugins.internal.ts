@@ -115,6 +115,8 @@ const register = (
   const recordSets = new Map<string, RecordSetRule>();
   const modelBindings = new Map<string, ModelBinding>();
   const byFamily = new Map<string, ModelBinding>();
+  /** The ids of each built-in family, by the names of the properties that it puts on the elements of others. */
+  const sharedIds = new Map<string, string[]>();
   let seq = 0;
 
   const addProp = (
@@ -204,6 +206,11 @@ const register = (
       ids.push(
         ...regProps(rt, e.properties ?? [], () => ({ kind: 'type', type: rt }))
       );
+    }
+    for (const { key, placement } of meta.properties ?? []) {
+      if (placement === 'element' && typeof key === 'string') {
+        sharedIds.set(key, ids);
+      }
     }
     if (meta.properties) {
       ids.push(
@@ -314,6 +321,9 @@ const register = (
     if (Object.hasOwn(BUILTINS, markKey)) continue;
     addProp(markKey, 'text', markKey, propSchemaToValue(markSpec), null);
   }
+  const builtInTypes = new Set(
+    [...byFamily.values()].map((b) => b.elementType)
+  );
   for (const [propKey, specs] of editorSchema.properties) {
     if (propKey === 'id') {
       throw new Error(
@@ -322,13 +332,17 @@ const register = (
     }
 
     for (const spec of specs) {
-      addProp(
+      const id = addProp(
         'schema',
         'element',
         propKey,
         propSchemaToValue(spec),
         spec.targets ? { kind: 'types', types: spec.targets } : null
       );
+      // A built-in plugin declares its properties here once more, and the last rule for a property is the one that counts.
+      if (!spec.targets || spec.targets.some((t) => builtInTypes.has(t))) {
+        sharedIds.get(propKey)?.push(id);
+      }
     }
   }
   for (const rec of editorSchema.records) {

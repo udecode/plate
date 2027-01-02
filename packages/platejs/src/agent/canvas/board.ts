@@ -123,10 +123,11 @@ export type BoardFairyActionPlan = Readonly<{
 
 type BoardArtifactSummary = Readonly<{
   blocks: ReadonlyArray<
-    Readonly<{
-      children: ReadonlyArray<Readonly<{ text: string }>>;
-      type: 'h3' | 'p';
-    }>
+    Readonly<{ children: ReadonlyArray<Readonly<{ text: string }>> }> &
+      (
+        | Readonly<{ level: 3; type: 'heading' }>
+        | Readonly<{ type: 'paragraph' }>
+      )
   >;
   boardId: string;
   frameCount: number;
@@ -356,10 +357,14 @@ export function projectBoardArtifactSummary(
 
   return {
     blocks: sections.flatMap((section) => [
-      { children: [{ text: section.title }], type: 'h3' as const },
+      {
+        children: [{ text: section.title }],
+        level: 3 as const,
+        type: 'heading' as const,
+      },
       ...section.items.map(({ text }) => ({
         children: [{ text: `- ${text}` }],
-        type: 'p' as const,
+        type: 'paragraph' as const,
       })),
     ]),
     boardId: input.boardId,

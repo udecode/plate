@@ -13,8 +13,10 @@ import {
   builtinsFor,
   describeValue,
   edgeTextPoint,
+  HEADER_CELL_TYPES,
   isRecord,
   mapDocumentRoots,
+  OLD_LIST_TYPE,
   positiveSpan,
   stagePositions,
   pathKey,
@@ -34,6 +36,20 @@ const BULLETED_STYLES = new Set([
   'square',
 ]);
 const HEADING_RE = /^h([1-6])$/;
+/** The styles that stood in `listType`, which names only the kind of the list now. */
+const STYLE_AS_LIST_TYPE =
+  /^(?:todo|circle|disc|square|decimal(?:-leading-zero)?|(?:lower|upper)-(?:alpha|roman))$/;
+
+const listTypeOf = (style: string) =>
+  style === 'todo'
+    ? 'task'
+    : BULLETED_STYLES.has(style)
+      ? 'bulleted'
+      : 'numbered';
+const listStyleOf = (style: string) =>
+  style === 'todo' || style === 'disc' || style === 'decimal'
+    ? undefined
+    : style;
 
 export const normalizeListIndent = (v: unknown) =>
   typeof v === 'number' ? v : 1;
@@ -59,6 +75,19 @@ const readListNum = (
   return v;
 };
 
+const splitListType = (el: ElementNode): ElementNode => {
+  const { listType } = el;
+  if (typeof listType !== 'string' || !STYLE_AS_LIST_TYPE.test(listType)) {
+    return el;
+  }
+  const listStyle = el.listStyle ?? listStyleOf(listType);
+  return {
+    ...el,
+    ...(listStyle !== undefined ? { listStyle } : {}),
+    listType: listTypeOf(listType),
+  };
+};
+
 const migrateList = (
   el: ElementNode,
   loc: string,
@@ -73,16 +102,8 @@ const migrateList = (
     );
   }
 
-  const listType =
-    legacy === 'todo'
-      ? 'task'
-      : BULLETED_STYLES.has(legacy)
-        ? 'bulleted'
-        : 'numbered';
-  const listStyle =
-    legacy === 'todo' || legacy === 'disc' || legacy === 'decimal'
-      ? undefined
-      : legacy;
+  const listType = listTypeOf(legacy);
+  const listStyle = listStyleOf(legacy);
   const eqDef =
     legacy === 'decimal' ? 'decimal' : legacy === 'disc' ? 'disc' : undefined;
   if (Object.hasOwn(el, 'listType') && el.listType !== listType) {
@@ -207,9 +228,11 @@ export const migrateProfile = ({
   const codeBlockType = elementType('codeBlock');
   const headingType = elementType('heading');
   const imageType = elementType('image');
+  const paragraphType = elementType('paragraph');
   const tableRowType = elementType('tableRow');
   const tableType = elementType('table');
   const videoType = elementType('video');
+  const keepsList = !!target.schema.element(OLD_LIST_TYPE);
   const typeMap = new Map<string, string>();
   const cellSizes = new WeakMap<Descendant, unknown>();
   const firstParty = new Set<string>();
@@ -240,6 +263,7 @@ export const migrateProfile = ({
     if (!keep && next) typeMap.set(name, next);
   }
   if (board.board) firstParty.add(board.board);
+  if (!keepsList) firstParty.add(OLD_LIST_TYPE);
 
   const migrateText = (
     text: Descendant,
@@ -342,7 +366,7 @@ export const migrateProfile = ({
     let changed = false;
     let { type } = input;
     const isTh =
-      (type === 'th' || type === 'tableCellHeader') &&
+      HEADER_CELL_TYPES.has(type) &&
       !target.schema.element(type) &&
       tableCellType;
     if (isTh) {
@@ -435,12 +459,18 @@ export const migrateProfile = ({
         el = rest;
       }
     }
-    if (
-      declares(declared.list, el.type, 'listType', ctx) &&
-      Object.hasOwn(el, 'listStyleType') &&
-      !ownsProperty(el.type, 'listStyleType', ctx)
-    ) {
-      el = migrateList(el, loc, previous, headingType, inCaption);
+    const listedAs =
+      el.type === OLD_LIST_TYPE && !keepsList && paragraphType
+        ? paragraphType
+        : el.type;
+    if (declares(declared.list, listedAs, 'listType', ctx)) {
+      el = splitListType(el);
+      if (
+        Object.hasOwn(el, 'listStyleType') &&
+        !ownsProperty(listedAs, 'listStyleType', ctx)
+      ) {
+        el = migrateList(el, loc, previous, headingType, inCaption);
+      }
     }
     if (!mediaTypes.has(el.type)) return el;
 

@@ -605,10 +605,7 @@ export const buildDocxSourceEnvelope = ({
           !inspected.hasHiddenText &&
           !inspected.hasOpaqueContent &&
           !inspected.hasComments &&
-          (singleType === 'paragraph' ||
-            singleType === 'p' ||
-            singleType === 'heading' ||
-            /^h[1-6]$/u.test(singleType))
+          (singleType === 'paragraph' || singleType === 'heading')
         ),
         xmlEnd: span.xmlEnd,
         xmlStart: span.xmlStart,

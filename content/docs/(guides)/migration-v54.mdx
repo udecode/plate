@@ -376,7 +376,9 @@ Plate v54 derives a document schema from your installed plugins. By default, mig
 | `type: 'img'` / `'media_embed'` + `caption` prop | `type: 'image'` / `'mediaEmbed'` with caption inline nodes in `children` | Renames `initialWidth`/`initialHeight` to `naturalWidth`/`naturalHeight` |
 | `type: 'tr'`, `'td'`, `'th'`, `colSizes`, `background` | `type: 'tableRow'`, `'tableCell'` (`header: true` for headers), `columnWidths`, `backgroundColor` | Row `size` to `height`; border `size` to `width` |
 | `align` on blocks | `textAlign` | Owned by `TextAlignPlugin` (bare `TextAlignPlugin` targets `paragraph` and `heading`; if v53 docs align images, embeds, audio, videos, or files, configure `TextAlignPlugin.configure({ targetPlugins: ['paragraph', 'heading', 'image', 'video', 'audio', 'mediaEmbed', 'file'] })` or reuse copied `alignConfig` from `components/editor/align-config.ts`) |
-| `listStyleType` (`'disc'`, `'decimal'`, `'todo'`) | `listType` (`'bulleted'`, `'numbered'`, `'task'`) + `listId` | Owned by `ListPlugin` |
+| `listStyleType` or `listType` (`'disc'`, `'decimal'`, `'todo'`) | `listType` (`'bulleted'`, `'numbered'`, `'task'`) + `listId` | Owned by `ListPlugin`; another style, such as `'lower-roman'`, goes to `listStyle` |
+| `type: 'list'` with blocks or text | Flat `paragraph` blocks with `listType` and `indent` | Owned by `ListPlugin`; throws when a list has text beside its blocks |
+| `type: 'footnote'`, `'footnote_definition'`, `footnoteId` | `type: 'footnoteReference'`, `'footnoteDefinition'`, `ref` | Owned by `FootnotePlugin` and `FootnoteDefinitionPlugin` |
 | `subscript: true` / `superscript: true` | `script: 'sub'` / `script: 'sup'` | Owned by `ScriptPlugin` |
 | `suggestion_*` text marks | Native `AuthoredPlugin` review state | Requires `AuthoredPlugin` in migration target plugins |
 

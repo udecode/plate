@@ -81,7 +81,7 @@ export const BasicMarksKit = [
     ],
   }),
   keymap(ScriptPlugin.key, {
-    subscript: {
+    sub: {
       // macOS Safari reserves Cmd+, for Settings; literal key aliases cover
       // iPadOS hardware keyboards that dispatch an empty event.code.
       keys: [
@@ -95,7 +95,7 @@ export const BasicMarksKit = [
         scriptToggle(editor, 'sub');
       },
     },
-    superscript: {
+    sup: {
       keys: ['mod+.', 'mod+period'],
       handler: ({ editor }) => {
         scriptToggle(editor, 'sup');

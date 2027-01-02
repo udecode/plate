@@ -17,6 +17,7 @@ import {
   type Editor,
   elementOf,
   ends,
+  facet,
   hasPlugin,
   insertBlocks,
   isElementNode,
@@ -24,6 +25,7 @@ import {
   type NodeJSON,
   rangeOf,
   replace,
+  schemaFacet,
   selectionOf,
   setProps,
   span,
@@ -95,44 +97,26 @@ const CALLOUT_VARIANT_BY_TONE: Readonly<
 
 const LINE_HEIGHT_BY_TOKEN = { normal: 1.6, relaxed: 1.9, tight: 1.35 };
 
-const LEGACY_HEADING = /^h([1-6])$/u;
-
-type SchemaReader = Pick<Transaction['state']['schema'], 'marks' | 'nodes'>;
-
-const KNOWN_ELEMENT_PROPS = new Set([
-  'align',
-  'indent',
-  'level',
-  'lineHeight',
-  'listType',
-  'presetId',
-  'selectedValue',
-  'url',
-  'variant',
-]);
-
-const knows = (
-  schema: SchemaReader,
-  key: string,
-  placement: 'element' | 'text',
-  type?: string
-) => {
-  if (placement === 'text') {
-    return Object.hasOwn(schema.marks, key);
-  }
-  if (type && Object.hasOwn(schema.nodes, type)) {
-    const spec = schema.nodes[type];
-    if (spec?.defaults && Object.hasOwn(spec.defaults, key)) return true;
-  }
-  return KNOWN_ELEMENT_PROPS.has(key);
+/** The properties of an element that the editor has and accepts, which keeps the schema from refusing the insert. */
+const acceptedProps = (tx: Transaction, node: JsonNode): JsonNode => {
+  const schema = facet(tx, schemaFacet);
+  const invalid = new Set(schema.invalid(schema, node as NodeJSON));
+  return Object.fromEntries(
+    Object.entries(node).filter(
+      ([key]) =>
+        key === 'children' ||
+        key === 'type' ||
+        (schema.properties.has(key) && !invalid.has(key))
+    )
+  );
 };
 
 const allowsContent = (
-  schema: SchemaReader,
+  { nodes }: Transaction['state']['schema'],
   type: string,
   kind: 'block' | 'text'
 ) => {
-  const content = schema.nodes[type]?.content ?? '';
+  const content = nodes[type]?.content ?? '';
   if (kind === 'text') {
     return content.includes('inline') || content.includes('text');
   }
@@ -140,17 +124,16 @@ const allowsContent = (
 };
 
 /**
- * Maps engine block shapes (`p`, `h2`, callout `tone`) to Plate nodes
- * (`paragraph`, `heading` + `level`, callout `variant`). With a schema,
- * it also drops marks and properties the editor does not declare and turns
- * unknown block types into paragraphs, so the insert never fails validation.
+ * Maps the callout `tone` of engine blocks to the Plate callout `variant`.
+ * With a transaction, it also drops marks and properties that the editor does
+ * not declare and turns unknown block types into paragraphs, so the insert
+ * never fails validation.
  */
 export function toPlateBlockNodes(
   nodes: readonly unknown[],
-  schema?: SchemaReader,
-  parentType?: string
+  tx?: Transaction
 ): NodeJSON[] {
-  const types = schema ? new Set(Object.keys(schema.nodes)) : null;
+  const schema = tx?.state.schema;
 
   return nodes.flatMap((raw): NodeJSON[] => {
     if (!raw || typeof raw !== 'object') return [];
@@ -160,24 +143,17 @@ export function toPlateBlockNodes(
       return [
         Object.fromEntries(
           Object.entries(node).filter(
-            ([key]) => key === 'text' || knows(schema, key, 'text', parentType)
+            ([key]) => key === 'text' || Object.hasOwn(schema.marks, key)
           )
         ) as NodeJSON,
       ];
     }
-    const heading =
-      typeof node.type === 'string' ? LEGACY_HEADING.exec(node.type) : null;
-    if (heading) {
-      node.type = 'heading';
-      node.level = Number(heading[1]);
-    } else if (node.type === 'p') {
-      node.type = 'paragraph';
-    } else if (node.type === 'callout' && 'tone' in node) {
+    if (node.type === 'callout' && 'tone' in node) {
       const variant = CALLOUT_VARIANT_BY_TONE[node.tone as StyleCalloutTone];
       delete node.tone;
       if (variant) node.variant = variant;
     }
-    if (types && !types.has(String(node.type))) {
+    if (schema && !Object.hasOwn(schema.nodes, String(node.type))) {
       node.type = 'paragraph';
     }
     const type = String(node.type);
@@ -194,19 +170,8 @@ export function toPlateBlockNodes(
     ) {
       node.children = [{ children: node.children, type: 'paragraph' }];
     }
-    node.children = toPlateBlockNodes(node.children as unknown[], schema, type);
-    if (!schema) return [node as NodeJSON];
-
-    return [
-      Object.fromEntries(
-        Object.entries(node).filter(
-          ([key]) =>
-            key === 'children' ||
-            key === 'type' ||
-            knows(schema, key, 'element', type)
-        )
-      ) as NodeJSON,
-    ];
+    node.children = toPlateBlockNodes(node.children as unknown[], tx);
+    return [(tx ? acceptedProps(tx, node) : node) as NodeJSON];
   });
 }
 
@@ -256,7 +221,7 @@ export function insertBuildingBlock(
 ): boolean {
   const sanitized = sanitizeBuildingBlockNodes(block.nodes);
   if (!sanitized.ok) return false;
-  const nodes = toPlateBlockNodes(sanitized.nodes, tx.state.schema);
+  const nodes = toPlateBlockNodes(sanitized.nodes, tx);
   const topBlocks = blocksOf(tx);
 
   if (options.at !== undefined) {
@@ -565,13 +530,15 @@ export function proposeStyleBlueprintPlan(
         const current = targetNodes[at];
         const blk = topBlocks[at];
         if (!current || !blk) return;
+        const { type: _type, ...accepted } = acceptedProps(tx, {
+          ...props,
+          type: current.type,
+        });
         const next = Object.fromEntries(
-          Object.entries(props).filter(([key, value]) => current[key] !== value)
+          Object.entries(accepted).filter(
+            ([key, value]) => current[key] !== value
+          )
         );
-        const type = String(current.type);
-        for (const key of Object.keys(next)) {
-          if (!knows(tx.state.schema, key, 'element', type)) delete next[key];
-        }
         if (Object.keys(next).length === 0) return;
         setProps(
           tx,
@@ -588,29 +555,27 @@ export function proposeStyleBlueprintPlan(
           const variant = CALLOUT_VARIANT_BY_TONE[op.tone];
           if (variant) set(op.nodeIndex, { variant });
         } else if (op.kind === 'set-block-style') {
-          const { align, lineHeight } = op.props;
+          const { lineHeight, textAlign } = op.props;
           const height =
             LINE_HEIGHT_BY_TOKEN[
               lineHeight as keyof typeof LINE_HEIGHT_BY_TOKEN
             ];
           set(op.nodeIndex, {
-            ...(align === 'justify' ? { align } : {}),
             ...(typeof height === 'number' ? { lineHeight: height } : {}),
+            ...(textAlign === 'justify' ? { textAlign } : {}),
           });
         }
       }
 
       // The engine puts the status row after a leading heading, else first.
-      const first = targetNodes[0]?.type;
-      const row =
-        first === 'heading' || LEGACY_HEADING.test(String(first)) ? 1 : 0;
+      const row = targetNodes[0]?.type === 'heading' ? 1 : 0;
       const rowNode = plan.operations.some(
         (op) => op.kind === 'insert-neutral-dropdown-row'
       )
         ? plan.proposedNodes[row]
         : undefined;
       if (rowNode) {
-        const plated = toPlateBlockNodes([rowNode], tx.state.schema);
+        const plated = toPlateBlockNodes([rowNode], tx);
         const liveBlocks = blocksOf(tx);
         const anchor = liveBlocks[row];
         const lastLive = liveBlocks.at(-1);
@@ -661,7 +626,7 @@ function proposeRewrite(
           blk.start,
           blk.end,
           blk.root,
-          toPlateBlockNodes(node.children, tx.state.schema, String(node.type))
+          toPlateBlockNodes(node.children, tx)
         );
         count += 1;
       }

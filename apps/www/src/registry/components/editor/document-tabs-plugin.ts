@@ -619,13 +619,11 @@ const readNodePlainText = (node: unknown): string => {
   return '';
 };
 
-const isHeadingBlock = (node: unknown): boolean => {
-  if (!node || typeof node !== 'object' || Array.isArray(node)) return false;
-  const { type } = node as Record<string, unknown>;
-  return (
-    type === 'heading' || (typeof type === 'string' && /^h[1-6]$/.test(type))
-  );
-};
+const isHeadingBlock = (node: unknown): boolean =>
+  typeof node === 'object' &&
+  node !== null &&
+  'type' in node &&
+  node.type === 'heading';
 
 const formatTabExportHeadingText = (tab: DocumentTabRecord): string =>
   tab.iconEmoji ? `${tab.iconEmoji} ${tab.title}` : tab.title;

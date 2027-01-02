@@ -96,7 +96,7 @@ const isIndentTargetBlock = (editor: Editor, block: ElementNode): boolean => {
     return !nodeSpec.inline && !nodeSpec.void;
   }
 
-  return Boolean(block.listType || block.listStyleType);
+  return Boolean(block.listType);
 };
 
 const getNormalizedTargetBlocks = (editor: Editor): ElementNode[] =>
@@ -150,7 +150,7 @@ const useCanShiftIndent = (direction: 'decrease' | 'increase') => {
       if (direction === 'decrease') {
         return blocks.some(
           (node) =>
-            Boolean(node.listType || node.listStyleType) ||
+            Boolean(node.listType) ||
             (typeof node.indent === 'number' && node.indent > 0) ||
             (typeof node.indentStart === 'number' && node.indentStart > 0)
         );
@@ -167,7 +167,7 @@ const useCanShiftIndent = (direction: 'decrease' | 'increase') => {
       if (maxIndent == null) return true;
 
       return blocks.some((node) => {
-        const isList = Boolean(node.listType || node.listStyleType);
+        const isList = Boolean(node.listType);
 
         if (
           !isList &&

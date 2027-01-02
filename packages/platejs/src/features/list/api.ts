@@ -24,14 +24,15 @@ import { createListUpdateActions } from './list-update';
 import {
   type DefaultListStyleScheme,
   type ListMarker,
-  normalizeElementListKind,
+  type ListType,
+  listKindOf,
 } from './markers';
 import { readListMarker, readListMarkerInDoc } from './numbering';
 
 /** Options for querying whether the active selection is inside a list item. */
 export interface ListActiveOptions {
   readonly style?: string;
-  readonly type?: string;
+  readonly type?: ListType;
 }
 
 /** Options for clearing list metadata from targeted blocks. */
@@ -49,7 +50,7 @@ export interface ListContinueOptions {
 export interface ListInsertProps {
   readonly checked?: boolean;
   readonly indent?: number;
-  readonly type?: string;
+  readonly type?: ListType;
   readonly [key: string]: Json | undefined;
 }
 
@@ -57,8 +58,7 @@ export interface ListInsertProps {
 export interface ListUpsertProps {
   readonly checked?: boolean;
   readonly indent?: number;
-  readonly listType?: 'bulleted' | 'numbered' | 'task' | (string & {});
-  readonly type?: 'bulleted' | 'numbered' | 'task' | (string & {});
+  readonly type?: ListType;
   readonly [key: string]: Json | undefined;
 }
 
@@ -78,14 +78,14 @@ export interface ListSetProps {
   readonly indent?: number;
   readonly levels?: unknown;
   readonly style?: string | null;
-  readonly type?: string;
+  readonly type?: ListType;
   readonly [key: string]: unknown;
 }
 
 /** Options for toggling list membership on targeted blocks. */
 export interface ListToggleOptions {
   readonly at?: NodeKey | Span;
-  readonly type?: string;
+  readonly type?: ListType;
 }
 
 const resolveListDefaultLevelStyles = (editor: Editor) =>
@@ -146,7 +146,7 @@ export function listMarker(
         ? at
         : null;
   if (!targetEl) return undefined;
-  const kind = normalizeElementListKind(targetEl);
+  const kind = listKindOf(targetEl);
   if (!kind) return undefined;
 
   const doc = valueOf(target);
@@ -183,30 +183,10 @@ export function listIsActive(
       : [];
   const blocks = [...nodeBlocks, ...blocksIn(editor)];
   if (blocks.length === 0) return false;
-  const wantedType = opts?.type
-    ? opts.type === 'task' || opts.type === 'todo'
-      ? 'task'
-      : opts.type === 'numbered' || opts.type === 'decimal'
-        ? 'numbered'
-        : opts.type === 'bulleted' || opts.type === 'disc'
-          ? 'bulleted'
-          : opts.type
-    : undefined;
   return blocks.some((block) => {
     const el = block.node;
-    const kind = normalizeElementListKind(el);
-    if (!kind) return false;
-    if (wantedType) {
-      if (
-        wantedType === 'task' ||
-        wantedType === 'bulleted' ||
-        wantedType === 'numbered'
-      ) {
-        if (kind !== wantedType) return false;
-      } else if ((el.listStyleType ?? el.listType) !== wantedType) {
-        return false;
-      }
-    }
+    const kind = listKindOf(el);
+    if (!kind || (opts?.type && kind !== opts.type)) return false;
     if (opts?.style !== undefined) {
       const marker = listMarker(
         editor,
@@ -214,11 +194,7 @@ export function listIsActive(
         block.root,
         defaultLevelStylesOverride
       );
-      if (
-        marker?.style !== opts.style &&
-        el.listStyle !== opts.style &&
-        el.listStyleType !== opts.style
-      ) {
+      if (marker?.style !== opts.style && el.listStyle !== opts.style) {
         return false;
       }
     }

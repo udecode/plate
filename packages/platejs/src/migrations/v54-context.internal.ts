@@ -19,6 +19,7 @@ import {
   rangeEquals,
   mapStable,
   rangeIsBackward,
+  sameValue,
   type Selection,
   selectionNodes,
   selectionRoot as plateSelectionRoot,
@@ -31,17 +32,20 @@ import { deriveDocumentValue, type Value } from './envelope.internal';
 import type { MigrationSchema, PropertyRule } from './schema-plugins.internal';
 
 export const V53_VOID_ELEMENT_TYPES = new Set(
-  'audio code_drawing date emoji_input equation excalidraw file footnoteInput footnoteReference hr img inline_equation media_embed mention mention_input placeholder slash_input tag toc video'.split(
+  'audio code_drawing date emoji_input equation excalidraw file footnote footnoteInput footnoteReference hr img inline_equation media_embed mention mention_input placeholder slash_input tag toc video'.split(
     ' '
   )
 );
 export const V53_RETIRED_TEXT_MARKS = ['ai', 'rawHtml'];
 export const aliases = {
   a: 'link',
+  'code-block': 'codeBlock',
   code_block: 'codeBlock',
   code_drawing: 'codeBlock',
   code_line: 'codeLine',
   column_group: 'columnGroup',
+  footnote: 'footnote',
+  footnote_definition: 'footnoteDefinition',
   footnoteReference: 'footnote',
   h1: 'heading',
   h2: 'heading',
@@ -54,10 +58,30 @@ export const aliases = {
   inline_equation: 'inlineEquation',
   media_embed: 'mediaEmbed',
   p: 'paragraph',
+  'table-cell': 'tableCell',
+  'table-header': 'tableCell',
+  'table-row': 'tableRow',
+  table_cell: 'tableCell',
+  table_header_cell: 'tableCell',
+  table_row: 'tableRow',
+  tableCellHeader: 'tableCell',
+  tableHeader: 'tableCell',
+  tableHeaderCell: 'tableCell',
   td: 'tableCell',
   th: 'tableCell',
   tr: 'tableRow',
 } as const;
+/** The aliases of a cell that say it is a header. */
+export const HEADER_CELL_TYPES = new Set([
+  'table-header',
+  'table_header_cell',
+  'tableCellHeader',
+  'tableHeader',
+  'tableHeaderCell',
+  'th',
+]);
+/** The block that held list items, or was one. A list is flat now, so it has no type to take. */
+export const OLD_LIST_TYPE = 'list';
 export const unchanged = [
   'aiChat',
   'audio',
@@ -205,6 +229,10 @@ export const propertyOwnership = (target: DocumentMigrationTarget) => {
       }
 
       if (Object.hasOwn(element, to)) {
+        // Table commands of the beta wrote both names.
+        if (sameValue(Reflect.get(element, from), Reflect.get(element, to))) {
+          return withoutKeys(element, [from]);
+        }
         throw new Error(
           `Plate v53 migration collision at ${location}: properties "${from}" and "${to}" are both present.`
         );

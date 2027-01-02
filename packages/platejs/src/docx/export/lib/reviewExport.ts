@@ -243,9 +243,10 @@ const isPureParagraphSplitSpan = (
     : undefined;
 };
 
-const TABLE_TYPES_RE = /^(?:table)$/i;
-const ROW_TYPES_RE = /^(?:tableRow|tr)$/i;
-const CELL_TYPES_RE = /^(?:tableCell|td|th|tableHeader)$/i;
+const childrenOfType = (node: ElementNode, type: string): ElementNode[] =>
+  node.children.filter(
+    (child): child is ElementNode => isElementNode(child) && child.type === type
+  );
 
 const numArr = (v: unknown): readonly number[] | undefined =>
   Array.isArray(v) && v.every((n) => typeof n === 'number' && n > 0)
@@ -258,8 +259,7 @@ const posNum = (v: unknown): number | undefined =>
 const docHasTable = (doc: DocumentJSON): boolean => {
   const walk = (nodes: readonly NodeJSON[]): boolean =>
     nodes.some(
-      (n) =>
-        isElementNode(n) && (TABLE_TYPES_RE.test(n.type) || walk(n.children))
+      (n) => isElementNode(n) && (n.type === 'table' || walk(n.children))
     );
   if (walk(doc.children)) return true;
   if (doc.roots) {
@@ -299,7 +299,7 @@ const diffTablePropsBetweenDocs = (
       const out: Array<{ node: ElementNode; pos: number }> = [];
       let cursor = 0;
       for (const n of nodes) {
-        if (isElementNode(n) && TABLE_TYPES_RE.test(n.type)) {
+        if (isElementNode(n) && n.type === 'table') {
           out.push({ node: n, pos: cursor });
         }
         cursor += widthOfJson(n);
@@ -316,8 +316,8 @@ const diffTablePropsBetweenDocs = (
       const aRec = aTables[t].node as Record<string, unknown>;
       const tablePos = pTables[t].pos;
 
-      const bWidths = numArr(bRec.columnWidths) ?? numArr(bRec.colSizes);
-      const aWidths = numArr(aRec.columnWidths) ?? numArr(aRec.colSizes);
+      const bWidths = numArr(bRec.columnWidths);
+      const aWidths = numArr(aRec.columnWidths);
       const widthsChanged = !deepEqual(bWidths, aWidths);
       const bMargin = posNum(bRec.marginLeft);
       const aMargin = posNum(aRec.marginLeft);
@@ -344,18 +344,14 @@ const diffTablePropsBetweenDocs = (
         });
       }
 
-      const bRows = bTables[t].node.children.filter(
-        (c): c is ElementNode => isElementNode(c) && ROW_TYPES_RE.test(c.type)
-      );
-      const aRows = aTables[t].node.children.filter(
-        (c): c is ElementNode => isElementNode(c) && ROW_TYPES_RE.test(c.type)
-      );
+      const bRows = childrenOfType(bTables[t].node, 'tableRow');
+      const aRows = childrenOfType(aTables[t].node, 'tableRow');
       const rowCount = Math.min(bRows.length, aRows.length);
       for (let r = 0; r < rowCount; r += 1) {
         const br = bRows[r] as Record<string, unknown>;
         const ar = aRows[r] as Record<string, unknown>;
-        const bH = posNum(br.height) ?? posNum(br.size);
-        const aH = posNum(ar.height) ?? posNum(ar.size);
+        const bH = posNum(br.height);
+        const aH = posNum(ar.height);
         if (bH !== aH) {
           ops.push({
             at: tablePos,
@@ -367,14 +363,8 @@ const diffTablePropsBetweenDocs = (
           });
         }
 
-        const bCells = bRows[r].children.filter(
-          (c): c is ElementNode =>
-            isElementNode(c) && CELL_TYPES_RE.test(c.type)
-        );
-        const aCells = aRows[r].children.filter(
-          (c): c is ElementNode =>
-            isElementNode(c) && CELL_TYPES_RE.test(c.type)
-        );
+        const bCells = childrenOfType(bRows[r], 'tableCell');
+        const aCells = childrenOfType(aRows[r], 'tableCell');
         const cellCount = Math.min(bCells.length, aCells.length);
         for (let c = 0; c < cellCount; c += 1) {
           const bc = bCells[c] as Record<string, unknown>;
@@ -382,15 +372,11 @@ const diffTablePropsBetweenDocs = (
           const bBg =
             typeof bc.backgroundColor === 'string'
               ? bc.backgroundColor
-              : typeof bc.background === 'string'
-                ? bc.background
-                : undefined;
+              : undefined;
           const aBg =
             typeof ac.backgroundColor === 'string'
               ? ac.backgroundColor
-              : typeof ac.background === 'string'
-                ? ac.background
-                : undefined;
+              : undefined;
           const bVa =
             typeof bc.verticalAlign === 'string' ? bc.verticalAlign : undefined;
           const aVa =

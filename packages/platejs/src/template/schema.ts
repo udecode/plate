@@ -31,11 +31,7 @@ export function extractTemplateSchema(
 ): TemplateSchemaSummary {
   const types = resolveTypes(options?.types);
   const limits = resolveLimits(options?.limits);
-  const forbiddenTargets = new Set([
-    types.summary,
-    types.tableCell,
-    types.tableHeaderCell,
-  ]);
+  const forbiddenTargets = new Set([types.summary, types.tableCell]);
 
   const fields: TemplateFieldSummary[] = [];
   const fieldScopeMap = new Map<

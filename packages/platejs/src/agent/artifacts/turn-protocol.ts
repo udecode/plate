@@ -81,7 +81,6 @@ type DocumentNode = Readonly<{
   id?: unknown;
   level?: unknown;
   line?: unknown;
-  listStyleType?: unknown;
   listType?: unknown;
   text?: unknown;
   type?: unknown;
@@ -168,29 +167,22 @@ export function describeTarget(
 const KIND_NOUNS: Readonly<Record<string, string>> = {
   blockquote: 'quote',
   callout: 'callout',
-  code_block: 'code block',
   codeBlock: 'code block',
-  listItem: 'list item',
   liveBlock: 'live block',
   table: 'table',
 };
 
-function kindNoun({ listStyleType, listType, type }: DocumentNode): string {
+function kindNoun({ listType, type }: DocumentNode): string {
   if (typeof type === 'string' && Object.hasOwn(KIND_NOUNS, type)) {
     return KIND_NOUNS[type];
   }
-  return typeof listStyleType === 'string' || typeof listType === 'string'
-    ? 'list item'
-    : 'paragraph';
+  return typeof listType === 'string' ? 'list item' : 'paragraph';
 }
 
 /** Level of a heading, or null for another block. */
 function headingLevel({ level, type }: DocumentNode): number | null {
-  if (typeof type !== 'string' || !/^(?:h[1-6]|heading)$/.test(type)) {
-    return null;
-  }
-  if (typeof level === 'number' && Number.isFinite(level)) return level;
-  return type === 'heading' ? 2 : Number(type[1]);
+  if (type !== 'heading') return null;
+  return typeof level === 'number' && Number.isFinite(level) ? level : 2;
 }
 
 type LabelOptions = Readonly<{

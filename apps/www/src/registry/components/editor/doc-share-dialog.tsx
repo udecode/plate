@@ -31,6 +31,7 @@ import {
   span,
   textOf,
   valueOf,
+  rewriteContent,
 } from 'platejs';
 import {
   AuthoredPlugin,
@@ -38,7 +39,6 @@ import {
   authoredPropose,
   authoredReject,
   authoredSetView,
-  rewriteContent,
 } from 'platejs/authored';
 import { useActiveAuthored, useAuthoredChanges } from 'platejs/authored/react';
 import {

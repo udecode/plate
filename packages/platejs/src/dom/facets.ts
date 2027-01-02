@@ -1,5 +1,5 @@
 import type { Editor } from '../core/editor';
-import type { FacetNode } from '../core/facet';
+import type { Facet, FacetNode } from '../core/facet';
 import {
   domEvents as coreDomEvents,
   viewFacet as coreViewFacet,
@@ -7,13 +7,9 @@ import {
 import type { Mounted } from './mount';
 
 /** Runs with each view that shows the editor. The result stops it. */
-export const viewFacet = coreViewFacet as unknown as {
-  readonly name: string;
-  combine(
-    values: ReadonlyArray<(mounted: Mounted) => (() => void) | void>,
-    plugins: import('../core/plugin').CompiledPlugins
-  ): ReadonlyArray<(mounted: Mounted) => (() => void) | void>;
-};
+export const viewFacet = coreViewFacet as Facet<
+  (mounted: Mounted) => (() => void) | void
+>;
 
 type Handler<E> = (
   context: Readonly<{ editor: Editor; event: E; mounted: Mounted }>

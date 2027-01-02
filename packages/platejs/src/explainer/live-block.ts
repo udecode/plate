@@ -39,12 +39,10 @@ export {
   sanitizeStatePath,
 } from '../live-block/core';
 export {
-  LIVE_BLOCK_SPEC_SCHEMA_VERSION,
   type LiveBlockExportCoreOptions,
   type LiveBlockSpecPatchApplier,
   mergeLiveBlockState,
   normalizeLiveBlockRecordValue,
-  normalizeLiveBlockSpec,
   sanitizeSpecPatch,
   setLiveBlockStateByPath,
 } from '../live-block/state';

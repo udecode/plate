@@ -12,7 +12,6 @@ import {
 import {
   type Editor,
   elementOf,
-  type Json,
   move,
   type NodeKey,
   point,
@@ -67,10 +66,7 @@ export function moveTableBand(
   const next = [...widths];
   const moved = next.splice(start, count);
   next.splice(isForward ? cut - count : cut, 0, ...moved);
-  const patch = Array.isArray(table.node.colSizes)
-    ? { colSizes: next, columnWidths: next }
-    : { columnWidths: next };
-  setProps(tx, tableKey, patch as Readonly<Record<string, Json>>);
+  setProps(tx, tableKey, { columnWidths: next });
 }
 
 /** Adds rows or columns at the end in one undo step, and puts the caret in the last one. */

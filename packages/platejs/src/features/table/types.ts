@@ -67,7 +67,6 @@ export type TableResolvedCellBorders = Readonly<
 /** Element node representing a table container block with layout settings. */
 export interface TableElement extends ElementNode {
   readonly borderStyle?: TableBorderStyle;
-  readonly colSizes?: readonly number[];
   readonly columnWidths?: ReadonlyArray<number | null>;
   readonly density?: TableDensity;
   readonly layout?: TableLayout;
@@ -80,18 +79,16 @@ export interface TableElement extends ElementNode {
 /** Element node representing a single row inside a table. */
 export interface TableRowElement extends ElementNode {
   readonly height?: number;
-  readonly size?: number;
-  readonly type: 'tableRow' | 'tr';
+  readonly type: 'tableRow';
 }
 /** Element node representing a data or header cell inside a table row. */
 export interface TableCellElement extends ElementNode {
-  readonly background?: string;
   readonly backgroundColor?: string;
   readonly borders?: TableCellBorders;
   readonly colSpan?: number;
   readonly header?: boolean;
   readonly rowSpan?: number;
-  readonly type: 'tableCell' | 'td' | 'th';
+  readonly type: 'tableCell';
   readonly verticalAlign?: TableCellVerticalAlign;
 }
 /** Resolved multi-cell table selection with bounds, cells, and owning table. */

@@ -567,7 +567,7 @@ export const isReactHookContextError = (e: unknown): boolean =>
 
 const REMOTE_MEDIA_TYPES =
   /*#__PURE__*/
-  words('audio embed img image media_embed video');
+  words('audio embed image mediaEmbed video');
 
 export const isRemoteMediaElement = (el: ElementNode): string | null => {
   if (!REMOTE_MEDIA_TYPES.has(el.type)) return null;

@@ -53,7 +53,7 @@ export const boardAccess = (
         targets.some(
           (target) => (typeof target === 'string' ? target : target.key) === key
         ));
-    return holds('upload') && (holds('image') || holds('img'));
+    return holds('upload') && holds('image');
   };
 
   const canRemove = (index: BoardIndex, ids: readonly string[]) => {

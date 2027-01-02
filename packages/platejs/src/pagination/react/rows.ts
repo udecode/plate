@@ -199,8 +199,7 @@ export class Rows {
       keepWithNext:
         typeof node.keepWithNext === 'boolean'
           ? node.keepWithNext
-          : /^(?:h[1-6]|heading)$/.test(type) ||
-            !!this.#options.keepWithNext(node),
+          : type === 'heading' || !!this.#options.keepWithNext(node),
       isWhole: node.keepLinesTogether === true,
       isLoose: node.widowControl === false,
     };

@@ -332,9 +332,8 @@ export const SMART_CHIP_ALLOWED_VOID_LEAF_MARKS: ReadonlySet<string> = new Set([
   'code',
   'italic',
   'kbd',
+  'script',
   'strikethrough',
-  'subscript',
-  'superscript',
   'underline',
 ]);
 

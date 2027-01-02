@@ -111,14 +111,14 @@ export interface BlockEquationElement extends ElementNode {
 export interface InlineEquationElement extends ElementNode {
   readonly latex: string;
   readonly tex?: string;
-  readonly type: 'inlineEquation' | 'inline_equation';
+  readonly type: 'inlineEquation';
 }
 
 /** Void element node storing a LaTeX math expression. */
 export interface EquationElement extends ElementNode {
   readonly latex: string;
   readonly tex?: string;
-  readonly type: 'equation' | 'inlineEquation' | 'inline_equation';
+  readonly type: 'equation' | 'inlineEquation';
 }
 
 const readEquationLatex = (node: Readonly<Record<string, unknown>>): string =>
@@ -133,11 +133,7 @@ const hasExplicitLatex = (props?: Readonly<Record<string, unknown>>): boolean =>
     props && (typeof props.latex === 'string' || typeof props.tex === 'string')
   );
 
-const EQUATION_TYPES = new Set([
-  'equation',
-  'inlineEquation',
-  'inline_equation',
-]);
+const EQUATION_TYPES = new Set(['equation', 'inlineEquation']);
 
 const normalizeEquationPatch = (
   patch: Readonly<Record<string, Json>> | undefined
@@ -333,11 +329,7 @@ export function inlineEquationSet(
   opts?: { readonly at?: NodeKey | Span }
 ): boolean {
   return runMathTx(target, (tx) => {
-    const key = resolveEquationKey(
-      tx,
-      ['inlineEquation', 'inline_equation'],
-      opts?.at
-    );
+    const key = resolveEquationKey(tx, ['inlineEquation'], opts?.at);
     if (!key) return false;
     const normalized = normalizeEquationPatch(patch);
     if (Object.keys(normalized).length === 0) return false;
@@ -353,14 +345,12 @@ export function inlineEquationUpsert(
   opts?: InlineEquationInsertOptions & { readonly at?: NodeKey | Point | Span }
 ): boolean {
   return runMathTx(target, (tx) => {
-    const existing =
-      typeof opts?.at === 'string'
-        ? resolveEquationKey(tx, ['inlineEquation', 'inline_equation'], opts.at)
-        : resolveEquationKey(
-            tx,
-            ['inlineEquation', 'inline_equation'],
-            opts?.at && 'anchor' in opts.at ? opts.at : undefined
-          );
+    const at = opts?.at;
+    const existing = resolveEquationKey(
+      tx,
+      ['inlineEquation'],
+      typeof at === 'string' || (at && 'anchor' in at) ? at : undefined
+    );
     if (existing) {
       const normalized = normalizeEquationPatch(props);
       if (Object.keys(normalized).length > 0) {

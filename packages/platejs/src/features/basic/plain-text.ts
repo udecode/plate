@@ -45,7 +45,6 @@ const PLAIN_TEXT_INLINE_TYPES = new Set([
   'em',
   'footnoteReference',
   'inlineEquation',
-  'inline_equation',
   'link',
   'mention',
   'smartChip',

@@ -523,7 +523,6 @@ export function LedgerTableElement(
               {...summaryRowSurfaceProps}
               ref={attachSummaryRowSurface}
               className="text-xs text-muted-foreground select-none"
-              data-editor-foreign-surface="true"
               data-editor-root-chrome-ignore="true"
               data-ledger-summary-row="true"
             >
@@ -885,7 +884,6 @@ function LedgerFormulaResultBadge({
           : cn('text-foreground', isEditing && 'bg-primary/15'),
         !readOnly && 'cursor-text transition-colors hover:bg-accent/60'
       )}
-      data-editor-foreign-surface="true"
       data-ledger-error={cellResult.error ?? undefined}
       data-ledger-result={cellResult.display}
       role="presentation"

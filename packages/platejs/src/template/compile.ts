@@ -413,11 +413,7 @@ export function compileTemplate(
   const missingPolicy: TemplateMissingPolicy = input.missingPolicy ?? 'blank';
   const prefillRole = input.prefillRole ?? 'app';
   const flattenPrefilled = input.flattenPrefilled === true;
-  const forbiddenTargets = new Set([
-    types.summary,
-    types.tableCell,
-    types.tableHeaderCell,
-  ]);
+  const forbiddenTargets = new Set([types.summary, types.tableCell]);
 
   const state: TemplateCompileState = {
     flattenedFields: 0,
@@ -662,19 +658,13 @@ export function compileTemplate(
         out.children = rows;
       } else if (nodeType === types.tableRow) {
         const cells = compiledChildren.filter(
-          (child) =>
-            isPlainRecord(child) &&
-            (child.type === types.tableCell ||
-              child.type === types.tableHeaderCell)
+          (child) => isPlainRecord(child) && child.type === types.tableCell
         );
         if (cells.length === 0) {
           return null;
         }
         out.children = cells;
-      } else if (
-        nodeType === types.tableCell ||
-        nodeType === types.tableHeaderCell
-      ) {
+      } else if (nodeType === types.tableCell) {
         out.children =
           compiledChildren.length > 0
             ? compiledChildren

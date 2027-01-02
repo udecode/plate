@@ -345,15 +345,6 @@ export type EvaluateGovernanceInput = Readonly<{
   verifications?: readonly SectionVerificationRecord[];
 }>;
 
-const LEGACY_HEADING_LEVELS: Readonly<Record<string, number>> = {
-  h1: 1,
-  h2: 2,
-  h3: 3,
-  h4: 4,
-  h5: 5,
-  h6: 6,
-};
-
 export function isEditingChangeId(change: unknown): boolean {
   return typeof change === 'string' && change.startsWith('~edit:');
 }
@@ -434,25 +425,17 @@ export async function sha256HexString(input: string): Promise<string> {
 export function defaultGetHeadingLevel(
   block: Readonly<Record<string, unknown>>
 ): number | null {
-  const { type } = block;
-  if (typeof type !== 'string') return null;
-
-  if (type === 'heading' || type === 'summary') {
-    const rawLevel = block.level;
-    if (
-      typeof rawLevel === 'number' &&
-      Number.isInteger(rawLevel) &&
-      rawLevel >= 1 &&
-      rawLevel <= 6
-    ) {
-      return rawLevel;
-    }
-    if (type === 'heading') return 1;
-
-    return null;
+  const { level, type } = block;
+  if (type !== 'heading' && type !== 'summary') return null;
+  if (
+    typeof level === 'number' &&
+    Number.isInteger(level) &&
+    level >= 1 &&
+    level <= 6
+  ) {
+    return level;
   }
-
-  return LEGACY_HEADING_LEVELS[type] ?? null;
+  return type === 'heading' ? 1 : null;
 }
 
 function collectPlainText(node: unknown): string {

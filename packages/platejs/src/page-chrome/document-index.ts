@@ -271,14 +271,11 @@ export function indexPageChromeDocument(
       } else {
         if (isValidBookmarkSlug(node.bookmark)) {
           const text = extractVisiblePlainText(node.children).trim();
-          const isHeading =
-            typeof node.type === 'string' &&
-            (node.type === 'heading' || /^h[1-6]$/.test(node.type));
           registerBookmark({
             blockIndex: blockIdx,
             bookmark: node.bookmark,
             displayLabel: text || node.bookmark,
-            kind: isHeading ? 'heading' : 'bookmark',
+            kind: node.type === 'heading' ? 'heading' : 'bookmark',
             sectionIndex: secIdx,
             text,
           });

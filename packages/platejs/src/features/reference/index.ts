@@ -12,7 +12,6 @@ import {
   type NodeJSON,
   nodeSchema,
   plainTextRule,
-  type PluginHandle,
   pluginStoreFacet,
   type Point,
   point,
@@ -542,7 +541,8 @@ const insertReferenceInTx = (
   return true;
 };
 
-const rawBaseReferencePlugin = definePlugin<ReferencePluginOptions>({
+/** Headless plugin defining inline document reference void elements. */
+export const ReferencePlugin = definePlugin<ReferencePluginOptions>({
   build: ({ options }) => [
     nodeSchema(
       {
@@ -687,14 +687,6 @@ const rawBaseReferencePlugin = definePlugin<ReferencePluginOptions>({
   ],
   key: 'reference',
   options: {},
-});
-
-/** Headless plugin defining inline document reference void elements. */
-export const ReferencePlugin: PluginHandle<ReferencePluginOptions> & {
-  readonly name: 'reference';
-} = Object.freeze({
-  ...rawBaseReferencePlugin,
-  name: 'reference' as const,
 });
 
 /** Inserts an inline document reference element on `target` (`Editor` or `Transaction`). */

@@ -87,12 +87,7 @@ export {
   useRootChrome,
   type UseRootChromeOptions,
 } from './roots/hooks';
-export {
-  isPluginHandleLike,
-  type StoreEqOption,
-  useSpeculativeLane,
-  useSpeculativeLanes,
-} from './store/hooks';
+export { useSpeculativeLane, useSpeculativeLanes } from './store/hooks';
 export * from './stats/hooks';
 export * from './anchors/types';
 export * from './anchors/clip';

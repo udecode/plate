@@ -936,7 +936,7 @@ export function applyParsedMarkdown(parsedResult: MarkdownDocumentParseResult) {
 | `markdown-property-omitted` | Warning (`impact: 'lossy'`) | A property or mark Markdown cannot carry on export, such as a paragraph's `textAlign`, or an invalid tag attribute value on import. |
 | `markdown-limit-exceeded` | Error | Source bytes, character count, node count, or depth above `limits`. |
 | `markdown-inline-blocks` | Error | `parseMarkdown(..., { mode: 'inline' })` input that produced blocks. |
-| `markdown-schema-repair` | Warning; error when lossy under `'reject'` | A schema repair applied to the parsed document. |
+| `markdown-schema-repair` | Warning; error when lossy under `'reject'` | A schema repair applied to the parsed document or slice. |
 | `markdown-schema-invalid` | Error | Parsed content the schema rejects. |
 | `markdown-unsupported-root`, `markdown-unsupported-metadata` | Warning (`impact: 'lossy'`) | A named root that no mapping read through [`contentRoot`](#content-roots), or document metadata other than [front matter](#front-matter), omitted on export. |
 | `markdown-frontmatter-omitted` | Lossy: error under `'reject'`, warning under `'allow'` | Stored [front matter](#front-matter) that export cannot write back. Its `reason` is `shape` for a value that is not `{ format, value }` strings, `format` for a format other than `yaml` or `toml`, or `unreadable` for a value that holds a CR, is not well-formed Unicode, or would not read back the same. Under the default policy the export fails; `lossPolicy: 'allow'` exports the file without the block. |

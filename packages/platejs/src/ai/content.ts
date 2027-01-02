@@ -171,7 +171,7 @@ function isRemoteUrl(url: string): boolean {
 
 const MAX_DEPTH = 24;
 const LINK = /^(?:a|link)$/;
-const MEDIA = /^(?:audio|board|file|image|img|mediaEmbed|media_embed|video)$/;
+const MEDIA = /^(?:audio|board|file|image|mediaEmbed|video)$/;
 const LOADS = /^(?:poster|src|url)$/;
 const MEDIA_KEYS = /^(?:href|poster|src|url)$/;
 const DATA_KEYS = /^(?:action|formAction|poster|src|url)$/;
@@ -284,7 +284,7 @@ export function withoutMedia(nodes: Nodes, allow: AllowUrl): Nodes {
 }
 /** A row or a list of blocks goes away with them, and a paragraph stays without its picture. */
 const isInlineOnly = ({ type }: ElementNode): boolean =>
-  /^(?:paragraph|p|heading|h[1-6])$/.test(type);
+  type === 'paragraph' || type === 'heading';
 
 // ---- reading an answer
 

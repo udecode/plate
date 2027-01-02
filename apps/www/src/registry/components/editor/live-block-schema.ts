@@ -28,7 +28,6 @@ import {
   type LiveBlockStateMode,
   liveBlockSpecToMarkdownCore,
   liveBlockSpecToPlainTextCore,
-  normalizeLiveBlockSpec,
   sanitizeExplainerBindings,
   sanitizeLiveBlockSpecCore,
 } from 'platejs/labs/explainer';
@@ -390,16 +389,11 @@ const buildCoreSanitizeOptions = (options?: SanitizeLiveBlockOptions) => ({
 export const sanitizeLiveBlockSpec = (
   raw: unknown,
   options?: SanitizeLiveBlockOptions
-): LiveBlockSpec | null => {
-  const sanitized = sanitizeLiveBlockSpecCore(
+): LiveBlockSpec | null =>
+  sanitizeLiveBlockSpecCore(
     raw,
     buildCoreSanitizeOptions(options)
-  );
-
-  return sanitized
-    ? (normalizeLiveBlockSpec(sanitized) as LiveBlockSpec)
-    : null;
-};
+  ) as LiveBlockSpec | null;
 
 /** Apply RFC 6902 SpecStream patches to a detached copy and re-sanitize. */
 export const applySafeLiveBlockSpecPatches = (

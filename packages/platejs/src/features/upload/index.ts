@@ -280,7 +280,7 @@ export const UploadPlugin =
             if (!isElementNode(node)) return;
             const el = node;
             if (
-              (el.type === 'image' || el.type === 'img') &&
+              el.type === 'image' &&
               typeof el.url === 'string' &&
               /^data:image\/([a-zA-Z0-9.+-]+);base64,/i.test(el.url) &&
               !dataImageUrls.has(el.url)
@@ -328,7 +328,7 @@ export const UploadPlugin =
             if (
               !existingKeys.has(k) &&
               isElementNode(n) &&
-              (n.type === 'image' || n.type === 'img') &&
+              n.type === 'image' &&
               typeof n.url === 'string'
             ) {
               const file = dataImageUrls.get(n.url);

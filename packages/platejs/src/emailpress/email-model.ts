@@ -68,7 +68,6 @@ export type PruneForAudienceOptions = Readonly<{
   paywallBehavior?: 'cta' | 'omit';
   preserveSingleColumnCard?: boolean;
   stripAudienceMetadata?: boolean;
-  stripLegacyReviewMarks?: boolean;
   tier: string;
   tierOrder?: readonly string[];
 }>;

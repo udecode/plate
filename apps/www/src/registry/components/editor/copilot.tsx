@@ -133,12 +133,7 @@ function renderGhostNode(
   }
 
   if (node.type === PLUGINS.inlineEquation) {
-    const latex =
-      typeof record.latex === 'string'
-        ? record.latex
-        : typeof record.texExpression === 'string'
-          ? record.texExpression
-          : '';
+    const latex = typeof record.latex === 'string' ? record.latex : '';
 
     return (
       <span className="inline-block rounded-sm bg-muted/60 px-1 font-mono text-[0.9em]">

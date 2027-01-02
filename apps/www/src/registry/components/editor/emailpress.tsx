@@ -73,7 +73,6 @@ const AUDIENCE_EXCLUDED_TYPES = new Set([
   'paywall',
   'summary',
   'tableCell',
-  'tableHeaderCell',
   'tableRow',
 ]);
 

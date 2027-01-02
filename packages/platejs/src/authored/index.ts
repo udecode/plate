@@ -30,7 +30,6 @@ export {
   type SavedAuthored,
 } from './plugin';
 export { authoredEditor, authoredSetView, authoredView } from './reading';
-export { rewriteContent } from '../core/rewrite';
 export type {
   AuthoredChange,
   AuthoredPart,

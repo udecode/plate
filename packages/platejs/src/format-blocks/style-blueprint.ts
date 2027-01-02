@@ -148,17 +148,9 @@ function clampColumnCount(count: number): 2 | 3 | 4 | 5 | 6 {
 function classifyHeadingLevel(
   node: Record<string, unknown>
 ): 1 | 2 | 3 | 4 | null {
-  const type = typeof node.type === 'string' ? node.type : '';
-  if (type === 'h1') return 1;
-  if (type === 'h2') return 2;
-  if (type === 'h3') return 3;
-  if (type === 'h4') return 4;
-  if (type === 'heading') {
-    const lvl = node.level;
-    if (lvl === 1 || lvl === 2 || lvl === 3 || lvl === 4) return lvl;
-    return 2;
-  }
-  return null;
+  if (node.type !== 'heading') return null;
+  const { level } = node;
+  return level === 1 || level === 2 || level === 3 || level === 4 ? level : 2;
 }
 
 function containsDropdownChip(node: unknown): boolean {
@@ -205,8 +197,8 @@ export function extractStyleBlueprint(
     totalBlocks += 1;
 
     if (raw.fontFamily === 'serif') serifVotes += 1;
-    if (raw.fontFamily === 'mono' || type === 'code_block') monoVotes += 1;
-    if (raw.align === 'justify') justifyVotes += 1;
+    if (raw.fontFamily === 'mono' || type === 'codeBlock') monoVotes += 1;
+    if (raw.textAlign === 'justify') justifyVotes += 1;
 
     if (containsDropdownChip(raw)) {
       usesDropdownChips = true;
@@ -235,9 +227,7 @@ export function extractStyleBlueprint(
       const firstCells =
         firstRow && Array.isArray(firstRow.children) ? firstRow.children : [];
       const hasHeaderRow = firstCells.some(
-        (c) =>
-          isPlainRecord(c) &&
-          (c.type === 'th' || c.type === 'table_header_cell')
+        (c) => isPlainRecord(c) && c.header === true
       );
       pushSlot({
         columnCount: clampColumnCount(firstCells.length),
@@ -247,23 +237,14 @@ export function extractStyleBlueprint(
       continue;
     }
 
-    if (type === 'hr' || type === 'divider') {
+    if (type === 'horizontalRule') {
       pushSlot({ kind: 'divider' });
       continue;
     }
 
-    if (
-      type === 'ul' ||
-      type === 'ol' ||
-      type === 'list' ||
-      raw.listStyleType !== undefined
-    ) {
+    if (raw.listType !== undefined) {
       listCount += 1;
-      const ordered =
-        type === 'ol' ||
-        raw.ordered === true ||
-        raw.listStyleType === 'decimal';
-      pushSlot({ kind: 'list', ordered });
+      pushSlot({ kind: 'list', ordered: raw.listType === 'numbered' });
       continue;
     }
 
@@ -634,11 +615,7 @@ export function applyStyleBlueprint(
         ]?.level ?? currentHeading;
       headingCursor += 1;
       if (targetLevel !== currentHeading) {
-        if (node.type === 'heading') {
-          node.level = targetLevel;
-        } else {
-          node.type = `h${targetLevel}`;
-        }
+        node.level = targetLevel;
         operations.push({
           kind: 'normalize-heading',
           level: targetLevel,
@@ -646,9 +623,9 @@ export function applyStyleBlueprint(
         });
       }
       const styleProps: Record<string, unknown> = {
-        align: cleanBlueprint.typography.alignment,
         fontFamily: cleanBlueprint.typography.fontFamily,
         lineHeight: cleanBlueprint.typography.lineHeight,
+        textAlign: cleanBlueprint.typography.alignment,
       };
       Object.assign(node, styleProps);
       operations.push({
@@ -671,11 +648,11 @@ export function applyStyleBlueprint(
       continue;
     }
 
-    if (node.type === 'p' || node.type === 'paragraph') {
+    if (node.type === 'paragraph') {
       const styleProps: Record<string, unknown> = {
-        align: cleanBlueprint.typography.alignment,
         fontFamily: cleanBlueprint.typography.fontFamily,
         lineHeight: cleanBlueprint.typography.lineHeight,
+        textAlign: cleanBlueprint.typography.alignment,
       };
       Object.assign(node, styleProps);
       operations.push({
@@ -711,7 +688,7 @@ export function applyStyleBlueprint(
         },
         { text: '' },
       ],
-      type: 'p',
+      type: 'paragraph',
     });
     operations.push({ kind: 'insert-neutral-dropdown-row', presetId });
   }

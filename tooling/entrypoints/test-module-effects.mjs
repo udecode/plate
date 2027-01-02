@@ -34,12 +34,6 @@ export const testModuleEffects = {
   },
   'packages/platejs/src/docx/import/lib/numbering/importDocxNumbering.spec.ts':
     { reads: ['apps/www/src/__tests__/package-integration/docx/*.docx'] },
-  'packages/platejs/src/html/browser-parser.ts': {
-    runs: [
-      'packages/platejs/src/html/browser-platform.ts',
-      'packages/platejs/src/html/platform.ts',
-    ],
-  },
   'packages/platejs/src/html/index.ts': {
     runs: [
       'packages/platejs/src/html/browser-parser.ts',

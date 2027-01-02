@@ -109,7 +109,7 @@ export function indexDocumentCitations(
               displayLabel: `${TARGET_PREFIX_LABEL[kind]} ${num}`,
               kind,
               label: target.label,
-              nodeType: typeof node.type === 'string' ? node.type : 'p',
+              nodeType: typeof node.type === 'string' ? node.type : 'paragraph',
               number: num,
               path,
               root: rootName,

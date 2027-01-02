@@ -241,7 +241,7 @@ The settings popover offers the roles the document's fields already use, and tak
 
 A `name` says that fields of one role ask for the same answer, such as a lease that asks for the tenant's name at the top and again by the signature. Fields of one role that share a name hold one answer. The same name in two roles is two answers. A field with no name works by its `fieldId` alone.
 
-A name is a text that is not empty, has no whitespace at either end, and holds no control character, line or paragraph separator or lone surrogate. Loading, `fieldInsert`, `fieldUpdate`, and a plain `setProps` refuse any other name. In the registry UI, the settings popover's Name input sets a field's name and shows an error for a name the rule refuses.
+A name is a text that is not empty, has no whitespace at either end, and holds no control character, line or paragraph separator or lone surrogate. Loading, `fieldInsert`, `fieldSet`, and a plain `setProps` refuse any other name. In the registry UI, the settings popover's Name input sets a field's name and shows an error for a name the rule refuses.
 
 `update` writes a `value`, a cleared one included, to every field of the role that shares the field's name, in the same commit and the same undo step. No other setting reaches the other fields. In the demo, the lease asks for the tenant's name twice under one name, so typing it in one place fills the other, and undo takes it back in both.
 
@@ -283,11 +283,11 @@ const utilitiesId = fieldInsert(editor, {
 `update` changes the settings or value of the field that holds a `fieldId`. A setting given as `undefined` is removed. A `value` also goes to every other field of the role and name.
 
 ```tsx
-import { fieldUpdate } from 'platejs/field';
+import { fieldSet } from 'platejs/field';
 
 if (fieldId) {
   editor.update((tx) => {
-    fieldUpdate(tx, fieldId, { value: 'Ada Lovelace' });
+    fieldSet(tx, fieldId, { value: 'Ada Lovelace' });
   });
 }
 ```
@@ -307,12 +307,12 @@ A patch that changes `kind` or `options` also drops each value and options that 
 
 ## Conditions
 
-A condition says when a field applies. It is either one test, `{ ref, test, value? }`, or a list of two or more tests, `{ all: tests }` or `{ any: tests }`. Every test but `filled` and `blank` compares against `value`, which takes the shape of the named field's value (or one option's `value` for `includes` and `not-includes` on a `multiple` field). A list holds no nested list, and it may repeat a test. Loading, `fieldInsert`, `fieldUpdate`, and a plain `setProps` refuse a list with fewer than two tests, a nested list, an object with both `all` and `any`, and an object with both `ref` and a list. A test or a list keeps any extra keys it holds.
+A condition says when a field applies. It is either one test, `{ ref, test, value? }`, or a list of two or more tests, `{ all: tests }` or `{ any: tests }`. Every test but `filled` and `blank` compares against `value`, which takes the shape of the named field's value (or one option's `value` for `includes` and `not-includes` on a `multiple` field). A list holds no nested list, and it may repeat a test. Loading, `fieldInsert`, `fieldSet`, and a plain `setProps` refuse a list with fewer than two tests, a nested list, an object with both `all` and `any`, and an object with both `ref` and a list. A test or a list keeps any extra keys it holds.
 
 The demo's Pet name field, which the tenant fills, applies when the landlord's Pets allowed choice is `yes` and the tenant ticked I have a pet:
 
 ```tsx
-import { fieldUpdate } from 'platejs/field';
+import { fieldSet } from 'platejs/field';
 
 export function linkPetCondition(
   petNameId: string,
@@ -320,7 +320,7 @@ export function linkPetCondition(
   hasPetId: string
 ) {
   editor.update((tx) => {
-    fieldUpdate(tx, petNameId, {
+    fieldSet(tx, petNameId, {
       condition: {
         all: [
           { ref: petsId, test: 'equals', value: 'yes' },
@@ -758,7 +758,7 @@ Plain text, through `serializePlainText` from `platejs`, writes the same text as
 
 ### Plugin methods and state
 
-- **Update:** `fieldInsert(target, settings, options?)` inserts a field and returns its `fieldId`; `fieldUpdate(target, fieldId, patch)` updates settings or syncs a value across matching role and name fields.
+- **Update:** `fieldInsert(target, settings, options?)` inserts a field and returns its `fieldId`; `fieldSet(target, fieldId, patch)` updates settings or syncs a value across matching role and name fields.
 - **Read:** Standalone helpers from `platejs/field` expose `fieldRead(editor, fieldId)`, `fieldList(editor)`, `fieldConditionTargets(editor, fieldId)`, and `fieldGetSubmission(editor, role)`.
 - **State:** `fillRole` (`string | null`, default `null` while authoring) configures the active filling role via `initialState` or `getPluginStore(editor, FieldPlugin).set({ fillRole })`.
 

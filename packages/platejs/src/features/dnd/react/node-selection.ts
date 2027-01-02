@@ -250,7 +250,7 @@ export function NodeSelectionDrag({
       if (!(target instanceof Element)) return;
       if (
         target.closest(
-          'button, input, textarea, select, a, [role="button"], [data-foreign-surface], [data-editor-foreign-surface]'
+          'button, input, textarea, select, a, [role="button"], [data-foreign-surface]'
         )
       ) {
         return;

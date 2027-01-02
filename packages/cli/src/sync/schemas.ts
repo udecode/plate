@@ -62,7 +62,7 @@ export const UiSyncStateV1Schema = z.object({
       sha256: z.string().regex(/^[0-9a-f]{64}$/),
     })
   ),
-  items: z.record(z.string(), TrackedItemSourceSchema).optional(),
+  items: z.record(z.string(), TrackedItemSourceSchema),
   registry: z.string().min(1),
   style: z.string().optional(),
   version: z.literal(1),

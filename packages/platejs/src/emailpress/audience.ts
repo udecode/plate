@@ -16,34 +16,6 @@ import {
   TIER_NAME_RE,
 } from './email-model';
 
-function stripLegacyReviewMarksFromNodes(
-  nodes: readonly EmailPressJsonNode[]
-): EmailPressJsonNode[] {
-  const out: EmailPressJsonNode[] = [];
-  for (const node of nodes) {
-    if (!isPlainRecord(node)) continue;
-    const cleaned: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(node)) {
-      if (key === 'comment' || key.startsWith('comment_')) {
-        continue;
-      }
-      if (key === 'children' && Array.isArray(value)) {
-        const nextChildren = stripLegacyReviewMarksFromNodes(
-          value as readonly EmailPressJsonNode[]
-        );
-        cleaned.children =
-          nextChildren.length === 0 && value.length > 0
-            ? [{ text: '' }]
-            : nextChildren;
-      } else {
-        cleaned[key] = value;
-      }
-    }
-    out.push(cleaned);
-  }
-  return out;
-}
-
 function channelMatches(
   ruleChannels: EmailPressAudienceChannels | undefined,
   targetChannel: EmailPressChannel
@@ -117,7 +89,7 @@ function collectFootnoteRefs(
     const current = stack.pop();
     if (!current || !isPlainRecord(current)) continue;
     if (
-      (current.type === 'footnote' || current.type === 'footnoteReference') &&
+      current.type === 'footnoteReference' &&
       typeof current.ref === 'string' &&
       current.ref.length > 0
     ) {
@@ -182,15 +154,10 @@ export function pruneForAudience(
   const stripMeta = options.stripAudienceMetadata ?? true;
   const preserveSingleColumnCard = options.preserveSingleColumnCard ?? true;
 
-  const rawTop =
-    options.stripLegacyReviewMarks === false
-      ? document.children
-      : stripLegacyReviewMarksFromNodes(document.children);
-
   // Partition end-matter footnoteDefinition blocks before paywall truncation.
   const bodyBlocks: EmailPressJsonNode[] = [];
   const footnoteDefs: EmailPressJsonNode[] = [];
-  for (const block of rawTop) {
+  for (const block of document.children) {
     if (!isPlainRecord(block)) continue;
     if (isFootnoteDefinitionNode(block)) {
       footnoteDefs.push(block);
@@ -331,7 +298,7 @@ export function pruneForAudience(
         continue;
       }
 
-      if (nodeType === 'tableRow' || nodeType === 'tr') {
+      if (nodeType === 'tableRow') {
         if (prunedChildren.length === 0) {
           state.strippedBlockCount += 1;
           continue;
@@ -353,12 +320,7 @@ export function pruneForAudience(
         continue;
       }
 
-      if (
-        nodeType === 'tableCell' ||
-        nodeType === 'tableHeaderCell' ||
-        nodeType === 'td' ||
-        nodeType === 'th'
-      ) {
+      if (nodeType === 'tableCell') {
         const nextCells =
           prunedChildren.length === 0
             ? [{ children: [{ text: '' }], type: 'paragraph' }]

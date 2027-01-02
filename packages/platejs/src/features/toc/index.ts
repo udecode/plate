@@ -326,10 +326,6 @@ export const tocCollapseAll = (
   options?: Readonly<{ kind?: string; maxDepth?: number }>
 ): boolean => outlineControllers(target).fold.foldAll(options);
 
-/** Expands all collapsed heading fold regions on `target`. */
-export const tocExpandAll = (target: Editor | ViewScope): boolean =>
-  outlineControllers(target).fold.unfoldAll();
-
 /** Folds the heading region matching `targetNode` on `target`. */
 export const tocFold = (
   target: Editor | ViewScope,
@@ -410,31 +406,6 @@ export const tocPageOfHeading = (
       ? resolveTocLayoutIntrospector(editor)
       : introspector;
   return resolvePageForHeadingEntry(editor, key, resolved);
-};
-
-/** Returns full outline heading entries with optional page numbers from `editor`. */
-export const tocGetHeadings = (editor: Editor): readonly Heading[] => {
-  const introspector = resolveTocLayoutIntrospector(editor);
-  const headings: Heading[] = [];
-  visitBlocks(editor, span(0, editor.doc.size()), (block) => {
-    const level = getHeadingLevel(block.node);
-    if (level === null) return;
-    const idx = headings.length;
-    const pageNumber =
-      resolvePageForHeadingEntry(editor, block.key, introspector)
-        ?.displayPageNumber ?? undefined;
-    headings.push({
-      depth: level,
-      id: `heading-${idx}`,
-      key: block.key,
-      level,
-      ...(pageNumber !== undefined ? { pageNumber } : {}),
-      pos: block.at,
-      title: textOf(editor, block.key),
-      type: `h${level}`,
-    });
-  });
-  return headings;
 };
 
 /** Reads visible table-of-contents headings and optional page numbers from `editor`. */

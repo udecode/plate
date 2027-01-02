@@ -46,7 +46,6 @@ const isPlainEmptyParagraph = (node: ElementNode, isEmpty: boolean): boolean =>
   isEmpty &&
   node.type === 'paragraph' &&
   node.listType === undefined &&
-  node.listStyleType === undefined &&
   node.indent === undefined &&
   node.indentStart === undefined &&
   node.textAlign === undefined;

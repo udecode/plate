@@ -226,28 +226,12 @@ export function resolveItemSource(
     };
   }
 
-  const saved = existingState?.items?.[specifier];
+  const saved = existingState?.items[specifier];
   if (saved) {
     return {
       ...saved,
       ...(options.style ? { style: options.style } : {}),
     };
-  }
-
-  // Legacy state files without per-item `items` map fall back to top-level registry.
-  if (existingState && !specifier.startsWith('@')) {
-    if (existingState.registry.startsWith('local:')) {
-      return {
-        registryDir: existingState.registry.slice('local:'.length),
-        ...(defaultStyle ? { style: defaultStyle } : {}),
-      };
-    }
-    if (existingState.registry !== 'components.json') {
-      return {
-        registry: existingState.registry,
-        ...(defaultStyle ? { style: defaultStyle } : {}),
-      };
-    }
   }
 
   return defaultStyle ? { style: defaultStyle } : {};

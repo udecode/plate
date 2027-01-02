@@ -1,0 +1,24 @@
+---
+id: 2027-01-02-drop-v53-document-names
+date: 2027-01-02
+status: draft
+kind: remove
+summary: 'Remove the v53 document names that components read beside the v54 names'
+change: { 'type': 'source', 'date': '2027-01-02', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2027-01-02-drop-v53-document-names-components","kind":"remove","migrationNotes":["Run `migrateV54` from `platejs/migrations` on each stored document that still has a v53 name."]} -->
+
+- **`code-block`, `copilot`, `deck`, `document-tabs`, `format-blocks`, `guardrails`, `indent-toolbar-button`, `lint`, `page-ruler`, `records` and `template`**: Remove support for v53 node types and properties, such as `h2`, `td`, `code_block`, `listStyleType` and `texExpression`.
+<!-- entry: {"id":"2027-01-02-drop-v53-document-names-script","kind":"remove","migrationNotes":["Rename the `subscript` and `superscript` keys in the `ScriptPlugin` keymap to `sub` and `sup`. Update `basic-marks`, `mark-toolbar-button` and `more-toolbar-button` together."]} -->
+- **`basic-marks`, `mark-toolbar-button` and `more-toolbar-button`**: Rename the script shortcuts to `sub` and `sup`.
+<!-- entry: {"id":"2027-01-02-drop-v53-document-names-live-block","kind":"remove","migrationNotes":["Insert the preset again to get its current layout."]} -->
+- **`live-block`**: Remove the layout upgrade of specs with `schemaVersion` below 2.
+<!-- entry: {"id":"2027-01-02-drop-v53-document-names-field","kind":"remove","migrationNotes":["Replace `fieldUpdate` with `fieldSet`. The arguments are the same."]} -->
+- **`field`**: Replace `fieldUpdate` with `fieldSet`.
+<!-- entry: {"id":"2027-01-02-drop-v53-document-names-artifact-tables-and-lists","kind":"fix"} -->
+- **`agent-artifact-workspace-static`**: Render tables and lists of a v54 document, number lists as the editor does, and show tasks with a checkbox.
+<!-- entry: {"id":"2027-01-02-drop-v53-document-names-building-block-properties","kind":"fix"} -->
+- **`format-blocks`**: Keep every property that the editor declares, such as `columnWidths`, `header`, `checked` and `listStyle`, when a Building Block is inserted.

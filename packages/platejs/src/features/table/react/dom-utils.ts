@@ -86,9 +86,7 @@ export function displayTableWidths(
     readAuthoredViewState(editor).previewMode !== 'accepted' &&
     marksOf(table).find(
       ({ before, key, kind }) =>
-        kind === 'format' &&
-        (key === 'columnWidths' || key === 'colSizes') &&
-        areWidths(before, width)
+        kind === 'format' && key === 'columnWidths' && areWidths(before, width)
     );
   const widths = isBefore ? isBefore.before : readStoredTableWidths(table);
   return areWidths(widths, width) ? widths : undefined;

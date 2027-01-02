@@ -66,14 +66,11 @@ export function readBlockPlainText(
     .map((child) => readBlockPlainText(child, skip, true))
     .join('');
 }
-/** The level of a `heading` block or of an `h1` to `h6` block. */
+/** The level of a `heading` block, or null for anything else. */
 export function readHeadingLevel(node: unknown): number | null {
-  if (!isRecord(node) || typeof node.type !== 'string') return null;
-  const isHeading = node.type === 'heading' && typeof node.level === 'number';
-  const level = isHeading
-    ? Number(node.level)
-    : Number(/^h([1-6])$/.exec(node.type)?.[1]);
-  return level >= 1 && level <= 6 ? level : null;
+  if (!isRecord(node) || node.type !== 'heading') return null;
+  const { level } = node;
+  return typeof level === 'number' && level >= 1 && level <= 6 ? level : null;
 }
 export const bytesToHex = (bytes: Uint8Array): string =>
   Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');

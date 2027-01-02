@@ -260,7 +260,6 @@ const hasFootnoteNode = (nodes: readonly NodeJSON[]): boolean =>
     (n) =>
       isElementNode(n) &&
       (n.type === 'footnoteReference' ||
-        n.type === 'footnote' ||
         isFootnoteDefinitionType(n.type) ||
         hasFootnoteNode(n.children))
   );

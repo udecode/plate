@@ -56,22 +56,9 @@ export const HEADING_STYLE: readonly DocxParagraphStyleName[] = [
   'Heading6',
 ];
 export const KNOWN_BLOCK_TYPES = new Set([
-  'detailsSummary',
-  'h1',
-  'h2',
-  'h3',
-  'h4',
-  'h5',
-  'h6',
   'heading',
   'inlineCaption',
-  'li',
-  'lic',
-  'listItem',
-  'ol',
-  'p',
   'paragraph',
-  'ul',
 ]);
 const ALIGNS = new Set(['center', 'end', 'justify', 'left', 'right', 'start']);
 const isPosNum = (v: unknown): v is number =>
@@ -337,10 +324,7 @@ export const collectListDiagnostics = (
 };
 
 const isQuoteParaNode = (node: NodeJSON): boolean =>
-  isElementNode(node) &&
-  node.type === 'paragraph' &&
-  !node.listType &&
-  !node.listStyleType;
+  isElementNode(node) && node.type === 'paragraph' && !node.listType;
 
 const writesQuoteNodeAt = (node: NodeJSON | undefined, end: -1 | 0): boolean =>
   Boolean(
@@ -429,19 +413,12 @@ export const collectQuoteDiagnostics = (
 export const headingLevelOf = (
   node: ElementNode
 ): 1 | 2 | 3 | 4 | 5 | 6 | undefined => {
-  if (
-    node.type === 'heading' ||
-    node.type === 'summary' ||
-    node.type === 'detailsSummary'
-  ) {
-    const lvl = Number(node.level);
-    if (Number.isInteger(lvl) && lvl >= 1 && lvl <= 6) {
-      return lvl as 1 | 2 | 3 | 4 | 5 | 6;
-    }
-    return node.type === 'heading' ? 1 : undefined;
+  if (node.type !== 'heading' && node.type !== 'summary') return undefined;
+  const lvl = Number(node.level);
+  if (Number.isInteger(lvl) && lvl >= 1 && lvl <= 6) {
+    return lvl as 1 | 2 | 3 | 4 | 5 | 6;
   }
-  const m = /^h([1-6])$/.exec(node.type);
-  return m ? (Number(m[1]) as 1 | 2 | 3 | 4 | 5 | 6) : undefined;
+  return node.type === 'heading' ? 1 : undefined;
 };
 
 export const createListOrdinalTracker = () => {
@@ -562,10 +539,7 @@ export const scanDocumentMetadata = (
   const walk = (nodes: readonly NodeJSON[]) => {
     for (const n of nodes) {
       if (!isElementNode(n)) continue;
-      if (
-        (n.type === 'footnoteDefinition' || n.type === 'footnote_definition') &&
-        typeof n.ref === 'string'
-      ) {
+      if (n.type === 'footnoteDefinition' && typeof n.ref === 'string') {
         footnoteDefs.set(n.ref, n.children);
         continue;
       }
@@ -764,11 +738,7 @@ export const emitBlockReviewDeletionsAt = async (
         continue;
       }
       if (!isElementNode(n)) continue;
-      if (
-        n.type === 'hr' ||
-        n.type === 'divider' ||
-        n.type === 'horizontalRule'
-      ) {
+      if (n.type === 'horizontalRule') {
         out.push({ kind: 'horizontalRule', reviewRun: revRun });
         continue;
       }
@@ -790,7 +760,7 @@ export const emitBlockReviewDeletionsAt = async (
         });
         continue;
       }
-      if (n.type === 'img' || n.type === 'image') {
+      if (n.type === 'image') {
         const url = typeof n.url === 'string' ? n.url : '';
         const alt = typeof n.alt === 'string' ? n.alt : undefined;
         const img = url ? await customCtx.resolveImg(url, alt) : null;

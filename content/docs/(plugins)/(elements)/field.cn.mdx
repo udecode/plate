@@ -229,7 +229,7 @@ fillsField({ kind: 'checkbox' }, false); // false
 
 `name` 表示一个角色的多个字段询问同一个答案，例如租赁合同在开头和签名处各询问一次租客姓名。同一角色中名称相同的字段共用一个答案。两个角色中的相同名称是两个答案。没有名称的字段只通过它的 `fieldId` 工作。
 
-名称是一个非空文本，两端没有空白，并且不包含控制字符、行分隔符、段落分隔符或孤立的代理项。加载、`fieldInsert`、`fieldUpdate` 和直接的 `setProps` 都会拒绝其他名称。在注册表 UI 中，设置弹出框的 Name 输入框设置字段的名称，名称规则拒绝的名称会显示错误。
+名称是一个非空文本，两端没有空白，并且不包含控制字符、行分隔符、段落分隔符或孤立的代理项。加载、`fieldInsert`、`fieldSet` 和直接的 `setProps` 都会拒绝其他名称。在注册表 UI 中，设置弹出框的 Name 输入框设置字段的名称，名称规则拒绝的名称会显示错误。
 
 `update` 把 `value`（包括清空的值）写入该角色中与该字段同名的每个字段，并在同一个提交和同一个撤销步骤中完成。其他设置不会传到其他字段。在示例中，租赁合同以同一个名称询问两次租客姓名，因此在一处输入会填写另一处，撤销会同时撤回两处。
 
@@ -272,7 +272,7 @@ const utilitiesId = fieldInsert(editor, {
 
 ```tsx
 editor.update((tx) => {
-  fieldUpdate(tx, fieldId, { value: 'Ada Lovelace' });
+  fieldSet(tx, fieldId, { value: 'Ada Lovelace' });
 });
 ```
 
@@ -291,13 +291,13 @@ editor.update((tx) => {
 
 ## 条件
 
-条件说明字段何时适用。它可以是单个测试 `{ ref, test, value? }`，或是包含两个及以上测试的列表 `{ all: tests }` 或 `{ any: tests }`。除 `filled` 和 `blank` 外，每个测试都与 `value` 比较，`value` 使用被指向字段的值的结构（对 `multiple` 字段的 `includes` 和 `not-includes` 使用单个选项的 `value`）。列表不能嵌套列表，可以重复同一个测试。加载、`fieldInsert`、`fieldUpdate` 和直接的 `setProps` 会拒绝少于两个测试的列表、嵌套列表、同时带有 `all` 和 `any` 的对象，以及同时带有 `ref` 和列表的对象。单个测试或列表会保留其持有的任何额外键。
+条件说明字段何时适用。它可以是单个测试 `{ ref, test, value? }`，或是包含两个及以上测试的列表 `{ all: tests }` 或 `{ any: tests }`。除 `filled` 和 `blank` 外，每个测试都与 `value` 比较，`value` 使用被指向字段的值的结构（对 `multiple` 字段的 `includes` 和 `not-includes` 使用单个选项的 `value`）。列表不能嵌套列表，可以重复同一个测试。加载、`fieldInsert`、`fieldSet` 和直接的 `setProps` 会拒绝少于两个测试的列表、嵌套列表、同时带有 `all` 和 `any` 的对象，以及同时带有 `ref` 和列表的对象。单个测试或列表会保留其持有的任何额外键。
 
 示例中由租客填写的宠物名字字段，在房东的允许养宠物选择为 `yes` 且租客勾选我有宠物时适用：
 
 ```tsx
 editor.update((tx) => {
-  fieldUpdate(tx, petNameId, {
+  fieldSet(tx, petNameId, {
     condition: {
       all: [
         { ref: petsId, test: 'equals', value: 'yes' },
@@ -682,7 +682,7 @@ const dropped = result.diagnostics.filter(
 | `FieldPlugin` | `platejs/field` | 无界面的行内 void 字段插件。 |
 | `FieldPlugin` | `platejs/field/react` | React 字段插件。 |
 | `fieldInsert(target, settings, options?)` | `platejs/field` | 插入字段并返回它的 `fieldId`。 |
-| `fieldUpdate(target, fieldId, patch)` | `platejs/field` | 修改字段的设置或值，并把值写入该角色中同名的每个字段。 |
+| `fieldSet(target, fieldId, patch)` | `platejs/field` | 修改字段的设置或值，并把值写入该角色中同名的每个字段。 |
 | `fieldRead(editor, fieldId)` | `platejs/field` | 持有该 id 的字段及其问题和它是否适用，或 `null`。 |
 | `fieldList(editor)` | `platejs/field` | 按阅读顺序返回每个字段及其问题和它是否适用。 |
 | `fieldConditionTargets(editor, fieldId)` | `platejs/field` | 按文档顺序返回 `fieldId` 的条件测试可指向而不形成循环的字段，以及该条件已指向的目标。 |

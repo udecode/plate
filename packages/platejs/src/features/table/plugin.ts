@@ -65,8 +65,9 @@ function stripRows(nodes: readonly NodeJSON[]): readonly NodeJSON[] {
   let out: NodeJSON[] | undefined;
   for (const [i, node] of nodes.entries()) {
     if (!isElementNode(node) || !node.children.length) continue;
-    const isRow = node.type === 'tableRow' || node.type === 'tr';
-    const isBlank = isRow && node.children.every((child) => child.text === '');
+    const isBlank =
+      node.type === 'tableRow' &&
+      node.children.every((child) => child.text === '');
     const hasElements = node.children.some(isElementNode);
     const kept = hasElements ? stripRows(node.children) : node.children;
     if (isBlank || kept !== node.children) {
@@ -78,7 +79,7 @@ function stripRows(nodes: readonly NodeJSON[]): readonly NodeJSON[] {
   return out ?? nodes;
 }
 function exportRows(state: EditorState, value: DocumentJSON): DocumentJSON {
-  if (state?.doc && !hasAnyType(state.doc, state.schema, ['tableRow', 'tr'])) {
+  if (state?.doc && !hasAnyType(state.doc, state.schema, ['tableRow'])) {
     return value;
   }
   let out = value;
@@ -155,7 +156,6 @@ export const TableCellPlugin =
           group: '',
           isolating: true,
           properties: {
-            background: STRING,
             backgroundColor: STRING,
             borders: { kind: 'object' },
             colSpan: NUMBER,
@@ -180,7 +180,7 @@ export const TableCellPlugin =
               rowspan: rowSpan > 1 ? String(rowSpan) : undefined,
             },
             style: {
-              backgroundColor: textOr(cell.background ?? cell.backgroundColor),
+              backgroundColor: textOr(cell.backgroundColor),
               verticalAlign: textOr(cell.verticalAlign),
             },
             tag: cell.header === true ? 'th' : 'td',
@@ -191,7 +191,6 @@ export const TableCellPlugin =
           'colSpan',
           'rowspan',
           'rowSpan',
-          'background',
           'backgroundColor',
           'verticalAlign',
           'header',
@@ -207,9 +206,9 @@ export const TableRowPlugin =
     build: () => [
       nodeSchema(
         {
-          content: '(tableCell|td|th)*',
+          content: 'tableCell*',
           group: '',
-          properties: { height: NUMBER, size: NUMBER },
+          properties: { height: NUMBER },
           type: 'tableRow',
         },
         'tableRow'
@@ -221,9 +220,8 @@ export const TableRowPlugin =
       }),
       drawAs(
         'tableRow',
-        ({ height, size }) =>
-          draw({ style: { height: px(height) ?? px(size) }, tag: 'tr' }),
-        ['height', 'size']
+        ({ height }) => draw({ style: { height: px(height) }, tag: 'tr' }),
+        ['height']
       ),
     ],
     key: 'tableRow',
@@ -236,13 +234,12 @@ export const TablePlugin =
     build: ({ options }) => [
       nodeSchema(
         {
-          content: '(tableRow|tr)+',
+          content: 'tableRow+',
           properties: {
             borderStyle: {
               kind: 'enum',
               values: ['grid', 'horizontal', 'none'],
             },
-            colSizes: { kind: 'array' },
             columnWidths: {
               kind: 'array',
               validate: (value) =>

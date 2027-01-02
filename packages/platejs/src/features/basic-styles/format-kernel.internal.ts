@@ -131,7 +131,7 @@ export function captureFormattingSnapshot(
       const val = firstBlock.node[key];
       if (val !== undefined) settings[key] = val;
     }
-    if (!firstBlock.node.listType && !firstBlock.node.listStyleType) {
+    if (!firstBlock.node.listType) {
       if (firstBlock.node.indent !== undefined) {
         settings.indent = firstBlock.node.indent;
       }
@@ -186,7 +186,7 @@ export function applyFormattingSnapshot(
       if (!isBlockWritable(block, editor)) continue;
       if (from <= block.start && to >= block.end) {
         const patch: Record<string, Json> = {};
-        const isList = Boolean(block.node.listType || block.node.listStyleType);
+        const isList = Boolean(block.node.listType);
         const nextType = format?.block?.type;
         if (
           !isList &&

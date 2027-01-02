@@ -44,8 +44,7 @@ import {
   upsertBlockInTx,
 } from './block-utils';
 
-const isCodeBlockType = (type: string): boolean =>
-  type === 'codeBlock' || type === 'code_block' || type === 'code-block';
+const isCodeBlockType = (type: string): boolean => type === 'codeBlock';
 
 /** The code block the selection starts in. */
 const codeAround = (reader: Editor | Transaction) =>

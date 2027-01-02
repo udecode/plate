@@ -1676,9 +1676,8 @@ const isSentenceProseBlock = (editor: Editor, block: ElementNode): boolean => {
   ) {
     return false;
   }
-  if (block.type === 'heading' || /^h[1-6]$/.test(block.type)) return false;
 
-  return block.type !== 'code_line' && block.type !== 'codeLine';
+  return block.type !== 'heading' && block.type !== 'codeLine';
 };
 
 type ProjectedSentenceLeaf = Readonly<{

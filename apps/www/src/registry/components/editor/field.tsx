@@ -27,7 +27,7 @@ import {
   type FieldValue,
   fieldList,
   fieldRead,
-  fieldUpdate,
+  fieldSet,
   fieldConditionTargets,
 } from 'platejs/field';
 import { FieldPlugin, useFieldRead } from 'platejs/field/react';
@@ -371,7 +371,7 @@ const saveAnswer = (
   value?: FieldValue
 ) =>
   editor.update((tx) => {
-    fieldUpdate(tx, fieldId, { value });
+    fieldSet(tx, fieldId, { value });
 
     return true;
   }) && sameFieldValue(fieldRead(editor, fieldId)?.node.value, value);
@@ -1266,7 +1266,7 @@ function FieldSettingsForm({
   });
 
   const update = (patch: FieldPatch) =>
-    editor.update((tx) => fieldUpdate(tx, fieldId, patch));
+    editor.update((tx) => fieldSet(tx, fieldId, patch));
   const { fields, targetIds } = useEditorSelector(
     (innerEditor) => ({
       fields: fieldList(innerEditor),
@@ -1677,7 +1677,7 @@ function FieldNameInput({
     }
 
     const result = editor.updateResult((tx) => {
-      fieldUpdate(tx, fieldId, { name: next });
+      fieldSet(tx, fieldId, { name: next });
 
       return true;
     });
@@ -1956,7 +1956,7 @@ function FieldCountsInput({
 
     if ('min' in patch || 'max' in patch) {
       const committed = editor.update((tx) => {
-        fieldUpdate(tx, fieldId, patch);
+        fieldSet(tx, fieldId, patch);
 
         return true;
       });

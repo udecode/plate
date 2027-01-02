@@ -10,7 +10,6 @@ import {
   type ComparisonDocument,
   type ComparisonSnapshot,
   type ConflictHunk,
-  type ConflictHunkResolution,
   createAbortError,
   createPreparedDiffHandle,
   type DiffSchemaInput,
@@ -513,7 +512,7 @@ export async function rebaseChangeRequestBranch<
     base: unknown;
     branch: unknown;
     current: unknown;
-    resolutions?: ReadonlyArray<ConflictHunkResolution<V>>;
+    resolutions?: ReadonlyArray<MergeResolution<V>>;
     schema?: DiffSchemaInput;
     signal?: AbortSignal;
     workLimit?: number;

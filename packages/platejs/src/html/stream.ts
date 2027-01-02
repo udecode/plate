@@ -973,9 +973,8 @@ export function writeStream(
     if (type === 'tableCell') {
       attrs.colspan = n.colSpan;
       attrs.rowspan = n.rowSpan;
-      const background = n.backgroundColor ?? n.background;
       const css: Record<string, string | undefined> = {
-        backgroundColor: background as string | undefined,
+        backgroundColor: n.backgroundColor as string | undefined,
         verticalAlign: n.verticalAlign as string | undefined,
       };
       const borders = n.borders as Record<string, Border> | undefined;
@@ -999,7 +998,7 @@ export function writeStream(
         if (value) attrs[own + attrName(key)] = value === true ? 'true' : value;
       }
       body = `<tbody>${body}</tbody>`;
-      const widths = n.columnWidths ?? n.colSizes;
+      const widths = n.columnWidths;
       if (Array.isArray(widths)) {
         body = `<colgroup>${widths.map((w) => tag('col', { width: w })).join('')}</colgroup>${body}`;
       }

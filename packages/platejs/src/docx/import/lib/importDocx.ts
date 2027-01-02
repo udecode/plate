@@ -350,11 +350,7 @@ export async function importDocx<TRetainSource extends boolean = false>(
   }
 
   const extraBlocks: NodeJSON[] = [];
-  const fnDefType = hasTypeOrPlugin(
-    target,
-    'footnoteDefinition',
-    'footnote_definition'
-  );
+  const fnDefType = hasTypeOrPlugin(target, 'footnoteDefinition');
   if (fnDefType && footnoteRefs.size > 0) {
     const resolvedFnIds = new Set<string>();
     const fnDoc = parseOptionalXml(pkg.entries, 'word/footnotes.xml');

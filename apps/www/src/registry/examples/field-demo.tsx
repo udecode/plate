@@ -9,7 +9,7 @@ import {
   readFields,
   fieldGetSubmission,
   fieldList,
-  fieldUpdate,
+  fieldSet,
 } from 'platejs/field';
 import { FieldPlugin } from 'platejs/field/react';
 import { HtmlPlugin } from 'platejs/html';
@@ -247,7 +247,7 @@ function FieldWorkspace({
     runClosed(() => {
       editor.update((tx) => {
         for (const [fieldId, value] of sampleAnswers(fields, lease)) {
-          fieldUpdate(tx, fieldId, { value });
+          fieldSet(tx, fieldId, { value });
         }
       });
       if (tab === 'fill') switchRole(lease.tenant);

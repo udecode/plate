@@ -42,8 +42,7 @@ import type { ImageFallback, SlashItem, SlashMenuItem } from './slash-commands';
 export const SLASH_KEY = 'slashCommand';
 const BLOCKING_MARKS = [
   ...['bold', 'code', 'fontFamily', 'fontSize', 'highlight', 'italic', 'kbd'],
-  ...['script', 'strikethrough', 'sub', 'subscript', 'sup', 'superscript'],
-  'underline',
+  ...['script', 'strikethrough', 'underline'],
 ];
 
 export const isNotInCode = (editor: Editor) => {

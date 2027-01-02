@@ -226,7 +226,7 @@ runCase('focus-shadow-dom-and-foreign-surfaces', () => {
     assert.equal(getActiveElement(doc), deepInput);
 
     // 2. Foreign surface ownership & active block resolution.
-    const surfaces = createForeignSurfaces(doc);
+    const surfaces = createForeignSurfaces(doc.body);
     const foreignBox = doc.createElement('div');
     const foreignInput = doc.createElement('input');
     foreignBox.append(foreignInput);

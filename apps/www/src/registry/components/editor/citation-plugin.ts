@@ -93,7 +93,6 @@ const CITATION_TARGET_EXCLUDED_TYPES = new Set([
   'footnoteDefinition',
   'summary',
   'tableCell',
-  'tableHeaderCell',
   'tableRow',
 ]);
 
@@ -124,7 +123,7 @@ export const BaseCitationTargetPlugin = definePlugin({
         {
           properties: {
             citationTarget: {
-              exclude: ['summary', 'tableCell', 'tableHeaderCell', 'tableRow'],
+              exclude: ['summary', 'tableCell', 'tableRow'],
               kind: 'json',
               validate: (value: unknown): value is CitationTarget =>
                 isCitationTarget(value),

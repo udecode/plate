@@ -37,7 +37,7 @@ export interface CoreJSON {
   readonly proposals: readonly ProposalJSON[];
   /** Names of proposals that were settled. */
   readonly closed: readonly string[];
-  /** Missing in what an earlier build saved. */
+  /** Missing in a checkpoint of version 1 that was saved before there were facts. */
   readonly facts?: Readonly<
     Record<string, ReadonlyArray<readonly [at: number, fact: Fact]>>
   >;

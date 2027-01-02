@@ -31,11 +31,6 @@ type ScriptValue = 'sub' | 'sup';
 
 type BooleanMarkPlugin = typeof BoldPlugin | typeof KbdPlugin;
 
-const SCRIPT_SHORTCUTS = {
-  sub: 'subscript',
-  sup: 'superscript',
-} as const;
-
 export function MarkToolbarButton(
   props: Omit<React.ComponentProps<typeof ToolbarButton>, 'value'> &
     (
@@ -67,7 +62,7 @@ function MountedMarkToolbarButton({
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const disabled = props.disabled || readOnly || !hasPlugin(editor, plugin);
-  const shortcutName = value === undefined ? 'toggle' : SCRIPT_SHORTCUTS[value];
+  const shortcutName = value ?? 'toggle';
   const rawShortcutKeys = disabled
     ? undefined
     : pluginShortcuts(editor, plugin).find(

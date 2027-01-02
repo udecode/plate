@@ -20,11 +20,11 @@ import type { TableSerializeFormat, TableTargetOptions } from './types';
 export function copyCells(state: EditorState): Slice | null {
   const area = areaAt(state);
   if (!area || area.slots.length < 2) return null;
-  const { bounds, grid, rowType } = area;
+  const { bounds, grid } = area;
   const children = range(bounds.minRow, bounds.maxRow).flatMap((row) => {
     const cells = blocksOf(state, slotsOfRow(grid, row, bounds));
     const nodes = withoutIds(cells.map(({ node }) => node));
-    return nodes.length ? { children: nodes, type: rowType } : [];
+    return nodes.length ? { children: nodes, type: 'tableRow' } : [];
   });
   return sliceOf([{ children, type: 'table' }]);
 }
@@ -71,12 +71,10 @@ export const tablePasteCells = (
   const lines = text.replaceAll(/\r\n?/g, '\n').replace(/\n$/, '').split('\n');
   return (
     /[\t\n]/.test(text) &&
-    editArea(editor, undefined, (tx, { cellType, rowType }) => {
-      const cellsOf = (line: string) =>
-        line.split('\t').map((each) => createEmptyCell(each, cellType));
+    editArea(editor, undefined, (tx) => {
       const children = lines.map((line) => ({
-        children: cellsOf(line),
-        type: rowType,
+        children: line.split('\t').map((each) => createEmptyCell(each)),
+        type: 'tableRow',
       }));
       return pasteSlice(tx, sliceOf([{ children, type: 'table' }]));
     })

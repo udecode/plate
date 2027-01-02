@@ -143,10 +143,8 @@ const KNOWN_INLINE_ELEMENT_TYPES = new Set([
   'badge',
   'date',
   'emoji',
-  'footnote',
   'footnoteReference',
   'inlineEquation',
-  'inline_equation',
   'kbd',
   'link',
   'mention',
@@ -200,7 +198,7 @@ export function sanitizePastedNodesToPromptLines(
         continue;
       }
       if (!isElementNode(node)) continue;
-      if (node.type === 'image' || node.type === 'img') continue;
+      if (node.type === 'image') continue;
       if (!isBlockElement(node, hasTextSibling)) {
         inlineBuf.push(node);
         continue;
@@ -208,11 +206,7 @@ export function sanitizePastedNodesToPromptLines(
 
       flushInline();
 
-      if (
-        node.type === 'codeBlock' ||
-        node.type === 'code_block' ||
-        node.type === 'code-block'
-      ) {
+      if (node.type === 'codeBlock') {
         for (const line of nodePlainText(node).split('\n')) {
           lines.push({
             children: line ? [{ text: line }] : [],

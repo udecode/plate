@@ -33,15 +33,14 @@ export function isBlockWritable(block: Block, editor: Editor): boolean {
   return true;
 }
 
-export function applySelectionMarks(
+export function applySelectionMarkValue(
   target: Editor | Transaction,
-  patch: Readonly<Record<string, Json | undefined>>
+  key: string,
+  value: Json | undefined
 ): boolean {
   const apply = (tx: Transaction): boolean => {
     if (!tx.state.selection) return false;
-    for (const [key, raw] of Object.entries(patch)) {
-      setMark(tx, key, raw === undefined ? null : raw);
-    }
+    setMark(tx, key, value ?? null);
     return true;
   };
   if (isTransactionTarget(target)) return apply(target);
@@ -52,14 +51,6 @@ export function applySelectionMarks(
       ok = apply(tx);
     }) !== null && ok
   );
-}
-
-export function applySelectionMarkValue(
-  target: Editor | Transaction,
-  key: string,
-  value: Json | undefined
-): boolean {
-  return applySelectionMarks(target, { [key]: value });
 }
 
 export type BlockStyleTarget = {

@@ -70,9 +70,7 @@ class DocScan {
         const fields: Readonly<Record<string, unknown>> = node;
         const blockId = typeof fields.id === 'string' ? fields.id : undefined;
         const source = blockId ?? parentBlockId;
-        const isTitle =
-          fields.type === 'h1' ||
-          (fields.type === 'heading' && fields.level === 1);
+        const isTitle = fields.type === 'heading' && fields.level === 1;
         if (isTitle) this.title ??= trimmedStr(getPlainText([node]));
         this.#readElement(fields, source);
         this.read(node.children, source);

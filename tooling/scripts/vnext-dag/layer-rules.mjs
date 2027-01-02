@@ -62,7 +62,6 @@ export const BROWSER_CLIENT_DOMAINS = [
   'features/dnd/browser',
   'features/dnd/dnd-pointer.ts',
   'html/browser-parser.ts',
-  'html/browser-platform.ts',
   'markdown/grammar/entities.browser.ts',
   'sync/browser-store.ts',
   'sync/client.ts',

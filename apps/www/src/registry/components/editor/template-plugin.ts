@@ -14,8 +14,8 @@ const HTML_TEMPLATE_RULE_ATTR = 'data-editor-html-template-rule';
 /**
  * Server-safe copied plugin declaring the `templateRule` block property
  * (`if` / `elseIf` / `else` conditional clauses and `repeat` rows/sections)
- * on non-inline blocks (skipping `summary`, `tableCell`, and `tableHeaderCell`
- * in editor injection and compilation).
+ * on non-inline blocks (skipping `summary` and `tableCell` in editor injection
+ * and compilation).
  *
  * `compileTemplate` strips `templateRule` from all surviving nodes so compiled
  * documents are plain Plate JSON accepted by `applyFieldValues`, `EditorStatic`,
@@ -28,7 +28,7 @@ export const BaseTemplateRulePlugin = definePlugin({
       {
         properties: {
           templateRule: {
-            exclude: ['summary', 'tableCell', 'tableHeaderCell'],
+            exclude: ['summary', 'tableCell'],
             kind: 'json',
             validate: (value: unknown): value is TemplateClauseRule =>
               isTemplateClauseRule(value),

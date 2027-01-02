@@ -31,7 +31,6 @@ import {
   liveBlockSpecToMarkdownCore,
   liveBlockSpecToPlainTextCore,
   mergeLiveBlockState,
-  normalizeLiveBlockSpec,
 } from '../live-block/state';
 import type { AIBlockInput } from './types';
 
@@ -93,10 +92,8 @@ const coreOptions = (options?: MediaOptions) => ({
   evaluateVisibility: () => true,
   resolveElementProps: (props: Record<string, unknown>) => props,
 });
-const sanitizeDefault: SanitizeSpec = (raw, options) => {
-  const spec = sanitizeLiveBlockSpecCore(raw, coreOptions(options));
-  return spec && normalizeLiveBlockSpec(spec);
-};
+const sanitizeDefault: SanitizeSpec = (raw, options) =>
+  sanitizeLiveBlockSpecCore(raw, coreOptions(options));
 const modeOf = (value: unknown): LiveBlockStateMode =>
   value === 'local' ? 'local' : 'document';
 const versionOf = ({ stateVersion }: ElementNode): number =>

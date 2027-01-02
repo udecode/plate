@@ -340,15 +340,6 @@ export const CLAUSE_ELEMENT_TYPE = 'clause';
 
 export const FIELD_ELEMENT_TYPE = 'field';
 
-const HEADING_TYPES = new Map<string, number>([
-  ['h1', 1],
-  ['h2', 2],
-  ['h3', 3],
-  ['h4', 4],
-  ['h5', 5],
-  ['h6', 6],
-]);
-
 const FORMAT_AND_ZERO_WIDTH_RE =
   /[\p{Default_Ignorable_Code_Point}\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/gu;
 
@@ -699,9 +690,6 @@ export function getPositionCanonicalText(
 }
 
 function getHeadingLevel(node: PlaybookElementNode): number | null {
-  const byType = HEADING_TYPES.get(node.type);
-  if (byType !== undefined) return byType;
-
   if (node.type === 'heading' && typeof node.level === 'number') {
     const level = Math.floor(node.level);
     if (level >= 1 && level <= 6) return level;
@@ -711,7 +699,7 @@ function getHeadingLevel(node: PlaybookElementNode): number | null {
 }
 
 function extractBoldLeadIn(node: PlaybookElementNode): string | null {
-  if (node.type !== 'p' && node.type !== 'paragraph') return null;
+  if (node.type !== 'paragraph') return null;
 
   const first = node.children[0];
   if (!isTextNode(first) || first.bold !== true) return null;
@@ -793,57 +781,8 @@ export function extractDocumentSections(
       continue;
     }
 
-    // Legacy contiguous blocks tagged with the same explicit clauseId.
-    const explicitClauseId = readOptionalString(block, 'clauseId');
-    if (explicitClauseId) {
-      const explicitOccId = readOptionalString(block, 'clauseOccurrenceId');
-      const start = i;
-      let end = i;
-      while (end + 1 < cappedCount) {
-        const next = topBlocks[end + 1];
-        if (!next || next.type === CLAUSE_ELEMENT_TYPE) break;
-        const nextId = readOptionalString(next, 'clauseId');
-        const nextOccId = readOptionalString(next, 'clauseOccurrenceId');
-        if (nextId !== explicitClauseId) break;
-        if (explicitOccId && nextOccId && nextOccId !== explicitOccId) break;
-        end += 1;
-      }
-      const slice = topBlocks.slice(start, end + 1);
-      const stats: ExtractionStats = { hasFields: false, truncated: false };
-      const rawText = extractBlocksRawText(slice, limits, 'value', stats);
-      if (stats.truncated) budgetExceeded = true;
-      const templateRawText = stats.hasFields
-        ? extractBlocksRawText(slice, limits, 'placeholder')
-        : undefined;
-      const templateNormalizedText = templateRawText
-        ? normalizeClauseText(templateRawText, limits.maxTextLength)
-        : undefined;
-      sections.push({
-        blockIds: slice
-          .map((item) => item.id)
-          .filter((id): id is string => typeof id === 'string'),
-        clauseId: explicitClauseId,
-        clauseOccurrenceId: explicitOccId,
-        clauseVersion: readOptionalString(block, 'clauseVersion'),
-        endIndex: end,
-        fingerprint: fingerprintClauseText(rawText),
-        ...(stats.hasFields ? { hasFields: true } : {}),
-        isClauseContainer: false,
-        locked: slice.some((item) => containsLockedNode(item)),
-        normalizedText: normalizeClauseText(rawText, limits.maxTextLength),
-        rawText,
-        startIndex: start,
-        ...(templateNormalizedText ? { templateNormalizedText } : {}),
-        ...(templateRawText ? { templateRawText } : {}),
-        ...(stats.truncated ? { textTruncated: true } : {}),
-      });
-      i = end + 1;
-      continue;
-    }
-
-    // Untagged heading starts a flat leaf section until any next heading
-    // (so a document title h1/h2 never swallows child clause h3 headings)
-    // or explicit clause container.
+    // A heading starts a flat leaf section that ends at the next heading or
+    // clause container, so a document title never swallows the clauses below it.
     const headingLevel = getHeadingLevel(block);
     if (headingLevel !== null) {
       const start = i;
@@ -851,7 +790,6 @@ export function extractDocumentSections(
       while (end + 1 < cappedCount) {
         const next = topBlocks[end + 1];
         if (!next || next.type === CLAUSE_ELEMENT_TYPE) break;
-        if (readOptionalString(next, 'clauseId')) break;
         if (getHeadingLevel(next) !== null) break;
         end += 1;
       }
@@ -895,7 +833,7 @@ export function extractDocumentSections(
       continue;
     }
 
-    // Standalone untagged block (or bold numbered lead-in paragraph).
+    // Standalone block (or bold numbered lead-in paragraph).
     const stats: ExtractionStats = { hasFields: false, truncated: false };
     const rawText = extractBlocksRawText([block], limits, 'value', stats);
     const normalizedText = normalizeClauseText(rawText, limits.maxTextLength);

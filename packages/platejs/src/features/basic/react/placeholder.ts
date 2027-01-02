@@ -54,7 +54,7 @@ export const BlockPlaceholderPlugin =
             return;
           }
           if (
-            (node.type === 'paragraph' || node.type === 'p') &&
+            node.type === 'paragraph' &&
             !node.listType &&
             state.doc.size(selectionRoot(range)) === 2 &&
             getEditableElement(editor)?.ariaPlaceholder

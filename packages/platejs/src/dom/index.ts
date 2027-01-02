@@ -1,3 +1,4 @@
+export { androidKeys, lineKeys } from '../core/mounted-keys';
 export {
   announceViewportJump,
   gridAttributes,
@@ -5,7 +6,6 @@ export {
   headingOutline,
   itemPositions,
 } from './aria';
-export { androidKeys } from './android';
 export { dragScroll } from './drag-scroll';
 export { domEvents, viewFacet } from './facets';
 export {
@@ -35,7 +35,6 @@ export {
   type KeyPress,
   usesAppleDOMHotkeys,
 } from './hotkeys';
-export { lineKeys } from './keys';
 export { deepLinks, slugOf } from './links';
 export {
   announceAnnotations,

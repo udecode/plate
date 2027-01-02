@@ -52,7 +52,6 @@ export type {
   ComparisonSpan,
   ConflictHunk,
   ConflictHunkChoice,
-  ConflictHunkResolution,
   DiffHunk,
   DiffSchemaInput,
   EditorSchemaIdentity,

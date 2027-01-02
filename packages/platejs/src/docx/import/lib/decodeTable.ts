@@ -136,11 +136,6 @@ export const decodeWordTable = async (
 ): Promise<DecodedTableResult> => {
   const { decodeCellChildren, emitLossy, rootName, styles, target } = ctx;
   const tableType = hasTypeOrPlugin(target, 'table');
-  const rowType =
-    hasTypeOrPlugin(target, 'tableRow', 'table-row', 'tr') ?? 'tableRow';
-  const cellType =
-    hasTypeOrPlugin(target, 'tableCell', 'table-cell', 'td') ?? 'tableCell';
-  const headerCellType = hasTypeOrPlugin(target, 'th') ?? cellType;
   const calloutType = hasTypeOrPlugin(target, 'callout');
 
   const reviewEvents: RawReviewEvent[] = [];
@@ -579,9 +574,9 @@ export const decodeWordTable = async (
         borders: plateBorders,
         children: c.children,
         colSpan: c.colSpan > 1 ? c.colSpan : undefined,
-        header: c.header && headerCellType === cellType ? true : undefined,
+        header: c.header ? true : undefined,
         rowSpan: c.rowSpan > 1 ? c.rowSpan : undefined,
-        type: c.header ? headerCellType : cellType,
+        type: 'tableCell',
         verticalAlign: c.verticalAlign,
       });
       mergeCellMeta(c.cellMeta, cellCursor + 1);
@@ -591,23 +586,23 @@ export const decodeWordTable = async (
     const rowCantSplit = row.cantSplit
       ? hasPropOrPlugin(target, 'keepLinesTogether', 'pageFlow')
         ? { keepLinesTogether: true }
-        : target.schema.nodes.get(rowType)?.properties?.cantSplit
+        : target.schema.nodes.get('tableRow')?.properties?.cantSplit
           ? { cantSplit: true }
           : {}
       : {};
-    const rowSpec = target.schema.nodes.get(rowType);
+    const rowSpec = target.schema.nodes.get('tableRow');
     const headerProps = target.schema.properties.get('header') ?? [];
     const rowAllowsHeader =
       Boolean(rowSpec?.properties?.header) ||
       headerProps.some(
-        (prop) => !prop.targets || prop.targets.includes(rowType)
+        (prop) => !prop.targets || prop.targets.includes('tableRow')
       );
     const rowNode: ElementNode = defined({
       ...rowCantSplit,
       children: cells,
       header: row.header && rowAllowsHeader ? true : undefined,
       height: row.minHeightPx,
-      type: rowType,
+      type: 'tableRow',
     });
     rows.push(rowNode);
     rowCursor += nodeWidth(target.schema, rowNode);

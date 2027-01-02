@@ -163,8 +163,7 @@ export function headingLevel(
         ? 1
         : undefined;
   }
-  const match = /^h([1-6])$/.exec(type);
-  return match ? Number(match[1]) : undefined;
+  return undefined;
 }
 
 /** Sets the heading level on the targeted or selected blocks of `target`. */
@@ -275,12 +274,7 @@ export const HeadingPlugin =
           domElementSpecFacet,
           {
             reads: ['level'],
-            renderer: (el) =>
-              draw({
-                tag: /^h[1-6]$/.test(el.type)
-                  ? el.type
-                  : `h${clampHeadingLevel(el.level)}`,
-              }),
+            renderer: (el) => draw({ tag: `h${clampHeadingLevel(el.level)}` }),
             type: nodeType,
           },
           { precedence: 'low' }

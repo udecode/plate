@@ -64,8 +64,6 @@ export interface FootnotePluginOptions {
     Readonly<Record<string, unknown>>
   >;
   readonly initialState?: Partial<FootnotePluginState>;
-  readonly numbering?: FootnoteNumbering;
-  readonly numberingFormat?: FootnoteNumberingFormat;
   readonly render?: Readonly<
     { readonly readsDocument?: boolean } & Record<string, unknown>
   >;
@@ -89,18 +87,16 @@ export type FootnoteInsertInput = Readonly<{
   ref?: string;
 }>;
 
-/** Inline void element node referencing a footnote definition by ref or ID. */
+/** Inline void element node referencing a footnote definition by ref. */
 export type FootnoteElement = ElementNode & {
-  readonly footnoteId?: string;
   readonly ref?: string;
-  readonly type: 'footnote' | 'footnoteReference';
+  readonly type: 'footnoteReference';
 };
 
 /** End-matter block element node holding the body of a footnote definition. */
 export type FootnoteDefinitionElement = ElementNode & {
-  readonly footnoteId?: string;
   readonly ref?: string;
-  readonly type: 'footnote_definition' | 'footnoteDefinition';
+  readonly type: 'footnoteDefinition';
 };
 
 const FOOTNOTE_SYMBOLS = ['*', '†', '‡', '§', '‖', '¶'] as const;
@@ -150,18 +146,14 @@ export function formatFootnoteOrdinal(
 }
 
 export const isFootnoteDefinitionType = (type: string): boolean =>
-  type === 'footnoteDefinition' || type === 'footnote_definition';
+  type === 'footnoteDefinition';
 
 export const isNonBlankFootnoteRef = (
   ref: string | null | undefined
 ): ref is string => typeof ref === 'string' && ref.trim().length > 0;
 
 export const extractFootnoteRef = (node: ElementNode): string =>
-  typeof node.ref === 'string' && node.ref.length > 0
-    ? node.ref
-    : typeof node.footnoteId === 'string' && node.footnoteId.length > 0
-      ? node.footnoteId
-      : '';
+  typeof node.ref === 'string' ? node.ref : '';
 
 export function nextFootnoteRef(used: ReadonlySet<string>): string {
   let n = 1;
@@ -215,10 +207,7 @@ export function collectFootnoteIndex(
         pos: at.pos,
         ...(normRoot !== undefined ? { root: normRoot } : {}),
       };
-      if (
-        node.type === referenceType ||
-        (referenceType === 'footnoteReference' && node.type === 'footnote')
-      ) {
+      if (node.type === referenceType) {
         references.push({ ...base, node: node as FootnoteElement });
         if (ref && !seenRefs.has(ref)) {
           seenRefs.add(ref);
@@ -247,10 +236,7 @@ export function collectFootnoteRefsFromNodes(
   const walk = (list: readonly NodeJSON[]) => {
     for (const node of list) {
       if (!isElementNode(node)) continue;
-      if (
-        node.type === referenceType ||
-        (referenceType === 'footnoteReference' && node.type === 'footnote')
-      ) {
+      if (node.type === referenceType) {
         const ref = extractFootnoteRef(node);
         if (ref) refs.add(ref);
       }

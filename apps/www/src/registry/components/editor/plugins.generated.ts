@@ -53,7 +53,6 @@ export interface AudioElement extends ElementNode {
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
-  readonly listStyleType?: string;
   readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
@@ -80,7 +79,6 @@ export interface BlockquoteElement extends ElementNode {
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
-  readonly listStyleType?: string;
   readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
@@ -107,7 +105,6 @@ export interface CalloutElement extends ElementNode {
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
-  readonly listStyleType?: string;
   readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
@@ -134,7 +131,6 @@ export interface CodeBlockElement extends ElementNode {
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
-  readonly listStyleType?: string;
   readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
@@ -157,7 +153,6 @@ export interface ColumnElement extends ElementNode {
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
-  readonly listStyleType?: string;
   readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
@@ -182,7 +177,6 @@ export interface ColumnGroupElement extends ElementNode {
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
-  readonly listStyleType?: string;
   readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
@@ -205,7 +199,6 @@ export interface DateElement extends ElementNode {
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
-  readonly listStyleType?: string;
   readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
@@ -230,7 +223,6 @@ export interface DetailsElement extends ElementNode {
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
-  readonly listStyleType?: string;
   readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
@@ -255,7 +247,6 @@ export interface EquationElement extends ElementNode {
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
-  readonly listStyleType?: string;
   readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
@@ -280,7 +271,6 @@ export interface FileElement extends ElementNode {
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
-  readonly listStyleType?: string;
   readonly listType?: string;
   readonly name?: string;
   readonly pageBreakAfter?: boolean;
@@ -298,7 +288,6 @@ export interface FootnoteDefinitionElement extends ElementNode {
   readonly checked?: boolean;
   readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
-  readonly footnoteId?: string;
   readonly indentEnd?: number;
   readonly indentStart?: number;
   readonly keepLinesTogether?: boolean;
@@ -308,7 +297,6 @@ export interface FootnoteDefinitionElement extends ElementNode {
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
-  readonly listStyleType?: string;
   readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
@@ -323,7 +311,6 @@ export interface FootnoteElement extends ElementNode {
   readonly checked?: boolean;
   readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
-  readonly footnoteId?: string;
   readonly indentEnd?: number;
   readonly indentStart?: number;
   readonly keepLinesTogether?: boolean;
@@ -333,7 +320,6 @@ export interface FootnoteElement extends ElementNode {
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
-  readonly listStyleType?: string;
   readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
@@ -360,7 +346,6 @@ export interface HeadingElement extends ElementNode {
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
-  readonly listStyleType?: string;
   readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
@@ -387,7 +372,6 @@ export interface HorizontalRuleElement extends ElementNode {
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
-  readonly listStyleType?: string;
   readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
@@ -414,7 +398,6 @@ export interface ImageElement extends ElementNode {
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
-  readonly listStyleType?: string;
   readonly listType?: string;
   readonly naturalHeight?: number;
   readonly naturalWidth?: number;
@@ -446,7 +429,6 @@ export interface InlineEquationElement extends ElementNode {
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
-  readonly listStyleType?: string;
   readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
@@ -470,7 +452,6 @@ export interface LinkElement extends ElementNode {
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
-  readonly listStyleType?: string;
   readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
@@ -497,7 +478,6 @@ export interface MediaEmbedElement extends ElementNode {
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
-  readonly listStyleType?: string;
   readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
@@ -527,7 +507,6 @@ export interface MentionElement extends ElementNode {
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
-  readonly listStyleType?: string;
   readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
@@ -554,7 +533,6 @@ export interface ParagraphElement extends ElementNode {
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
-  readonly listStyleType?: string;
   readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
@@ -581,7 +559,6 @@ export interface DetailsSummaryElement extends ElementNode {
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
-  readonly listStyleType?: string;
   readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
@@ -594,7 +571,6 @@ export interface TableElement extends ElementNode {
   readonly type: "table";
   readonly borderStyle?: "grid" | "horizontal" | "none";
   readonly checked?: boolean;
-  readonly colSizes?: Json;
   readonly columnBreakBefore?: boolean;
   readonly columnWidths?: Json;
   readonly density?: "comfortable" | "compact";
@@ -609,7 +585,6 @@ export interface TableElement extends ElementNode {
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
-  readonly listStyleType?: string;
   readonly listType?: string;
   readonly marginLeft?: number;
   readonly pageBreakAfter?: boolean;
@@ -624,7 +599,6 @@ export interface TableElement extends ElementNode {
 export interface TableCellElement extends ElementNode {
   readonly children: readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
   readonly type: "tableCell";
-  readonly background?: string;
   readonly backgroundColor?: string;
   readonly borders?: Json;
   readonly checked?: boolean;
@@ -641,7 +615,6 @@ export interface TableCellElement extends ElementNode {
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
-  readonly listStyleType?: string;
   readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
@@ -667,11 +640,9 @@ export interface TableRowElement extends ElementNode {
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
-  readonly listStyleType?: string;
   readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
-  readonly size?: number;
   readonly tabStops?: Json;
   readonly widowControl?: boolean;
 }
@@ -692,7 +663,6 @@ export interface TocElement extends ElementNode {
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
-  readonly listStyleType?: string;
   readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
@@ -717,7 +687,6 @@ export interface UploadElement extends ElementNode {
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
-  readonly listStyleType?: string;
   readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
@@ -742,7 +711,6 @@ export interface VideoElement extends ElementNode {
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
-  readonly listStyleType?: string;
   readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;

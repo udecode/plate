@@ -254,7 +254,9 @@ const cloneTableNodeWithCellOverrides = (
     const currentCell = nextCells[targetCellChildIdx] as LedgerTableNodeLike;
     nextCells[targetCellChildIdx] = {
       ...currentCell,
-      children: [{ children: [{ text: override.nextRawText }], type: 'p' }],
+      children: [
+        { children: [{ text: override.nextRawText }], type: 'paragraph' },
+      ],
     };
     clonedRows[targetRawRowIdx] = {
       ...currentRow,

@@ -142,30 +142,16 @@ const formatCssMarkerString = (label: string): string => {
   return `"${escaped}"`;
 };
 
-const NUMBERED_KIND_RE =
-  /^(?:numbered|decimal(?:-leading-zero)?|(?:lower|upper)-(?:alpha|roman))$/;
-const textOr = (...values: readonly unknown[]): string | undefined =>
-  values.find(isString);
+/** The list kind of a block, or `undefined` for a block that is not a list item. */
+export const listKindOf = ({ listType }: ElementNode): ListType | undefined =>
+  listType === 'bulleted' || listType === 'numbered' || listType === 'task'
+    ? listType
+    : undefined;
 
-export const normalizeElementListKind = (
-  el: ElementNode
-): 'bulleted' | 'numbered' | 'task' | undefined => {
-  const type = textOr(el.listType, el.listStyleType);
-  if (!type) {
-    if (el.type !== 'list') return undefined;
-    return el.checked === undefined ? 'bulleted' : 'task';
-  }
-  if (type === 'task' || type === 'todo') return 'task';
-  return NUMBERED_KIND_RE.test(type) ? 'numbered' : 'bulleted';
-};
-
-export const resolveExplicitListStyle = (
-  el: ElementNode
-): string | undefined => {
-  const type = textOr(el.listStyleType);
-  const isKind = !type || /^(?:bulleted|numbered|task|todo)$/.test(type);
-  return textOr(el.listStyle || undefined, isKind ? undefined : type);
-};
+export const resolveExplicitListStyle = ({
+  listStyle,
+}: ElementNode): string | undefined =>
+  isString(listStyle) && listStyle ? listStyle : undefined;
 
 export type DefaultListStyleScheme = Readonly<
   Partial<Record<string, readonly string[]>>
@@ -238,9 +224,7 @@ export const buildMarkerFromOrdinal = (
   }
   if (ordinal === undefined) return none(style);
 
-  const isOutline = [explicit, el.listStyle, el.listStyleType].includes(
-    'decimal-outline'
-  );
+  const isOutline = explicit === 'decimal-outline';
   const shown = isOutline ? 'decimal' : style;
   const template =
     level?.label ??

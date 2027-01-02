@@ -8,23 +8,6 @@ import {
 } from '../../core';
 import { ScopeContext } from '../context';
 
-/** Equality comparator option accepted by React plugin store subscription hooks. */
-export type StoreEqOption<T> =
-  | ((a: T, b: T) => boolean)
-  | { readonly equalityFn?: (a: T, b: T) => boolean };
-
-/** Returns whether `value` is a Plate plugin handle object exposing a string `key`. */
-export function isPluginHandleLike(
-  value: unknown
-): value is { readonly key: string } {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    'key' in value &&
-    typeof (value as { readonly key?: unknown }).key === 'string'
-  );
-}
-
 const EMPTY_LANES: ReadonlyArray<LaneSnapshot<unknown, unknown>> =
   Object.freeze([]);
 const NOOP_UNSUB = () => {};

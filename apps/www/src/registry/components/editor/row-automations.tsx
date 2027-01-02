@@ -89,11 +89,7 @@ const findTable = (reader: Reader, tableId: string) => {
 const isHeaderRow = (tr: NodeJSON): boolean =>
   isElementNode(tr) &&
   tr.children.length > 0 &&
-  tr.children.every(
-    (cell) =>
-      isElementNode(cell) &&
-      (cell.type === 'th' || Boolean((cell as { header?: boolean }).header))
-  );
+  tr.children.every((cell) => isElementNode(cell) && Boolean(cell.header));
 
 // Reads the table's data rows by their durable `tr.id`, one value per column.
 const readTableValues = (

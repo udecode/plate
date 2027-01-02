@@ -558,13 +558,6 @@
         "node": "./dist/dnd/platform.js",
         "default": "./dist/dnd/platform.js"
       },
-      "#html-platform": {
-        "workerd": "./dist/html/platform.js",
-        "worker": "./dist/html/platform.js",
-        "browser": "./dist/html/browser-platform.js",
-        "node": "./dist/html/platform.js",
-        "default": "./dist/html/platform.js"
-      },
       "#markdown-entities": {
         "workerd": "./dist/markdown/entities-server.js",
         "worker": "./dist/markdown/entities-server.js",

@@ -145,7 +145,7 @@ export const decodeWordParagraph = async (
     const customHr = tryCustomDocxDecode(target, 'horizontalRule', {
       kind: 'horizontalRule',
     })?.find(isElementNode);
-    const hrType = hasTypeOrPlugin(target, 'hr', 'divider', 'horizontalRule');
+    const hrType = hasTypeOrPlugin(target, 'horizontalRule');
     const hrBlock =
       customHr ?? (hrType ? { children: [{ text: '' }], type: hrType } : null);
     if (hrBlock) {
@@ -458,11 +458,7 @@ export const decodeWordParagraph = async (
             });
           } else pushInline({ text: latex }, revStack);
         } else {
-          const inlEq = hasTypeOrPlugin(
-            target,
-            'inlineEquation',
-            'inline_equation'
-          );
+          const inlEq = hasTypeOrPlugin(target, 'inlineEquation');
           pushInline(
             inlEq
               ? { children: [{ text: '' }], latex, type: inlEq }
@@ -827,11 +823,7 @@ export const decodeWordParagraph = async (
           const fid = wordAttr(rc, 'id');
           if (fid) {
             footnoteRefs.add(fid);
-            const fnType = hasTypeOrPlugin(
-              target,
-              'footnoteReference',
-              'footnote_reference'
-            );
+            const fnType = hasTypeOrPlugin(target, 'footnoteReference');
             if (fnType) {
               pushInline(
                 { children: [{ text: '' }], ref: fid, type: fnType },
@@ -856,7 +848,7 @@ export const decodeWordParagraph = async (
           }
           const { alt, heightPx, relId, widthPx } = readDrawingInfo(rc);
           const url = relId ? resolveImageDataUrl(relId, ctx) : null;
-          const imgType = hasTypeOrPlugin(target, 'img', 'image');
+          const imgType = hasTypeOrPlugin(target, 'image');
           if (url && imgType) {
             const imgSpec = target.schema.nodes.get(imgType);
             const heightProps = target.schema.properties.get('height') ?? [];
@@ -917,7 +909,7 @@ export const decodeWordParagraph = async (
                 xmlGetAttribute(imgData, 'relid') ??
                 xmlGetAttribute(imgData, 'id'));
             const url = relId ? resolveImageDataUrl(relId, ctx) : null;
-            const imgType = hasTypeOrPlugin(target, 'img', 'image');
+            const imgType = hasTypeOrPlugin(target, 'image');
             if (url && imgType) {
               const imgNode = defined({
                 children: [{ text: '' }],
@@ -977,13 +969,11 @@ export const decodeWordParagraph = async (
     const last = results.at(-1);
     const isNonTextBlock =
       last &&
-      (last.block.type === 'img' ||
-        last.block.type === 'image' ||
+      (last.block.type === 'image' ||
         last.block.type === 'equation' ||
         last.block.type === 'pageBreak' ||
         last.block.type === 'page_break' ||
         last.block.type === 'horizontalRule' ||
-        last.block.type === 'hr' ||
         last.block.type === 'toc');
     if (emittedTocAtEnd || isNonTextBlock) {
       if (!breakIdSharedInline) reportLostParagraphBreak(pBreakRev, ctx);

@@ -75,11 +75,7 @@ function resolveFootnoteState(editor: Editor): Partial<FootnotePluginState> {
     if (st) return st;
   }
   const opts = pluginOptions<FootnotePluginOptions>(editor, 'footnote');
-  return {
-    numbering: opts?.initialState?.numbering ?? opts?.numbering,
-    numberingFormat:
-      opts?.initialState?.numberingFormat ?? opts?.numberingFormat,
-  };
+  return opts?.initialState ?? {};
 }
 
 function runTx<T>(

@@ -5,41 +5,24 @@ import type { TableCellElement, TableRowElement } from './types';
 
 const MAX_TABLE_SPAN = 1000;
 const MAX_TABLE_GRID_CELLS = 250_000;
-const ROW_TYPES = new Set(['tableRow', 'tr', 'table-row']);
-const SECTION_TYPES = new Set(['thead', 'tbody', 'tfoot']);
-export const CELL_TYPES: readonly string[] = [
-  'tableCell',
-  'td',
-  'th',
-  'tableHeader',
-  'table-cell',
-  'table-header',
-];
 type Attributes = Readonly<Record<string, unknown>>;
 /** Returns the clamped column span of a table cell node. */
 export const getColSpan = (cell: Attributes): number => spanOf(cell, 'colspan');
 /** Returns the clamped row span of a table cell node. */
 export const getRowSpan = (cell: Attributes): number => spanOf(cell, 'rowspan');
 const isRowElement = (node: unknown): node is TableRowElement =>
-  isElementNode(node) && ROW_TYPES.has(node.type);
+  isElementNode(node) && node.type === 'tableRow';
 export const isCellElement = (node: unknown): node is TableCellElement =>
-  isElementNode(node) && CELL_TYPES.includes(node.type);
+  isElementNode(node) && node.type === 'tableCell';
 export const getTableRows = ({ children }: ElementNode): TableRowElement[] =>
-  children.flatMap((child) => {
-    if (isRowElement(child)) return child;
-    const isSection = isElementNode(child) && SECTION_TYPES.has(child.type);
-    return isSection ? child.children.filter(isRowElement) : [];
-  });
+  children.filter(isRowElement);
 /** Counts consecutive leading rows whose cells are all table headers. */
 export function countTableLeadingHeaderRows(table: ElementNode): number {
   let count = 0;
   let reach = 0;
   for (const row of getTableRows(table)) {
     const cells = row.children.filter(isElementNode);
-    const isHeader = cells.every(
-      ({ header, type }) =>
-        header === true || type === 'th' || type === 'tableHeader'
-    );
+    const isHeader = cells.every(({ header }) => header === true);
     if (!cells.length || !isHeader) break;
     for (const cell of cells) reach = Math.max(reach, count + getRowSpan(cell));
     count += 1;
@@ -48,11 +31,10 @@ export function countTableLeadingHeaderRows(table: ElementNode): number {
 }
 type Widths = ReadonlyArray<number | null>;
 /** Reads normalized column widths stored on a table element, if present. */
-export function readStoredTableWidths(table: ElementNode): Widths | null {
-  const { colSizes, columnWidths } = table;
-  const stored = Array.isArray(columnWidths) ? columnWidths : colSizes;
-  return Array.isArray(stored) ? (stored as Widths) : null;
-}
+export const readStoredTableWidths = ({
+  columnWidths,
+}: ElementNode): Widths | null =>
+  Array.isArray(columnWidths) ? (columnWidths as Widths) : null;
 /** Reads stored table widths only when every column has a finite positive width. */
 export function readPositiveTableWidths(
   table: ElementNode,
@@ -126,53 +108,34 @@ export class TableMap extends TableIndex implements TableMapContract {
     return map;
   }
 }
-type CellType = 'tableCell' | 'td' | 'th';
-/** The names of the nodes in a new table, and whether its first row is a header. */
-type NewTable = Readonly<{
-  cellType?: CellType;
-  header?: boolean;
-  headerCellType?: CellType;
-  rowType?: 'tableRow' | 'tr';
-}>;
+/** Whether the first row of a new table is a header. */
+type NewTable = Readonly<{ header?: boolean }>;
 const repeat = <T>(size: number, make: (i: number) => T): T[] => {
   const length = Math.min(MAX_TABLE_SPAN, Math.max(1, Math.floor(size) || 1));
   return Array.from({ length }, (_, i) => make(i));
 };
 /** Creates a table cell element containing one paragraph with optional text. */
-export const createEmptyCell = (
-  text = '',
-  type: CellType = 'tableCell',
-  header?: boolean
-): ElementNode => ({
+export const createEmptyCell = (text = '', header?: boolean): ElementNode => ({
   children: [{ children: [{ text }], type: 'paragraph' }],
-  ...((header || type === 'th') && { header: true }),
-  type,
+  ...(header && { header: true }),
+  type: 'tableCell',
 });
 /** Creates a table row element populated with the given number of empty cells. */
-export function createEmptyRow(
+export const createEmptyRow = (
   cols: number,
-  { cellType, header, rowType: type = 'tableRow' }: NewTable = {}
-): ElementNode {
-  const old = header ? 'th' : 'td';
-  const own = cellType ?? (type === 'tr' ? old : 'tableCell');
-  return {
-    children: repeat(cols, () => createEmptyCell('', own, header)),
-    type,
-  };
-}
+  { header }: NewTable = {}
+): ElementNode => ({
+  children: repeat(cols, () => createEmptyCell('', header)),
+  type: 'tableRow',
+});
 /** Creates a table element with the requested row and column dimensions. */
 export const createTableNode = (
   rows = 2,
   cols = 2,
-  { cellType, header, headerCellType, rowType }: NewTable = {}
+  { header }: NewTable = {}
 ): ElementNode => ({
   children: repeat(rows, (row) =>
-    createEmptyRow(
-      cols,
-      header && !row
-        ? { cellType: headerCellType, header, rowType }
-        : { cellType, rowType }
-    )
+    createEmptyRow(cols, { header: header && !row })
   ),
   type: 'table',
 });

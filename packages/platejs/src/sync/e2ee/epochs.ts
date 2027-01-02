@@ -276,8 +276,7 @@ export async function rotateKeyEpoch(
     currentMembers?: readonly E2eeEpochMember[];
     logDigest?: string;
     parentEpochIds?: readonly KeyEpochId[];
-    previousEpoch?: KeyEpochRecord;
-    previousEpochs?: readonly KeyEpochRecord[];
+    previousEpochs: readonly KeyEpochRecord[];
     revokeDeviceIds?: readonly string[];
     revokedCutoff?: VersionVector;
     trustedGenesisEpochId?: KeyEpochId;
@@ -291,11 +290,7 @@ export async function rotateKeyEpoch(
     revokedCutoff,
     trustedGenesisEpochId: tGen,
   } = options;
-  const prev = options.previousEpochs?.length
-    ? options.previousEpochs
-    : options.previousEpoch
-      ? [options.previousEpoch]
-      : [];
+  const prev = options.previousEpochs;
   const sample = prev.at(-1);
   if (!sample) throw new Error('Missing previous epoch');
   if (revokedCutoff !== undefined && !isValidCutoff(revokedCutoff)) {

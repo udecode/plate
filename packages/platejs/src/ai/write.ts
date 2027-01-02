@@ -429,10 +429,7 @@ export function land(
   return { ok: true, blocks: changedSince(owner, view, targets), changeId };
 }
 
-const CELL = /^(?:tableCell|tableCellHeader|t[dh])$/;
-const ROW = /^(?:tableRow|tr|codeLine|code_line)$/;
-const CODE = /^code_?block$/i;
-export const isCell = ({ node }: Target): boolean => CELL.test(node.type);
+export const isCell = ({ node }: Target): boolean => node.type === 'tableCell';
 const isInsert = (mode: AIEdit['mode']): boolean =>
   mode === 'insert_after' || mode === 'insert_before';
 
@@ -456,7 +453,7 @@ function targetOf(
     return refuse('locked', REASONS.locked, blockId);
   }
   const isPart =
-    ROW.test(target.node.type) ||
+    target.node.type === 'tableRow' ||
     (isCell(target) &&
       ((mode !== 'replace' && mode !== 'text') ||
         ('block' in edit && !!edit.block)));
@@ -553,7 +550,7 @@ function plan(
   }
   if (edit.mode === 'text') {
     const { find, nth } = edit;
-    const isCodeBlock = CODE.test(node.type);
+    const isCodeBlock = node.type === 'codeBlock';
     const text = cleanText(
       isCodeBlock ? edit.text : repairBreaks(edit.text, true)
     );

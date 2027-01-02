@@ -128,14 +128,11 @@ export function clampHeadingLevel(raw: number): HeadingLevel {
 
 export function getHeadingLevel(node: NodeJSON): HeadingLevel | null {
   if (!isElementNode(node)) return null;
-  if (/^h[1-6]$/.test(node.type)) {
-    return clampHeadingLevel(Number(node.type.slice(1)));
-  }
   if (node.type === 'heading') {
     const raw = Number(node.level);
     return Number.isFinite(raw) ? clampHeadingLevel(raw) : 1;
   }
-  if (node.type === 'summary' || node.type === 'detailsSummary') {
+  if (node.type === 'summary') {
     const raw = Number(node.level);
     if (Number.isFinite(raw) && raw >= 1 && raw <= 6) {
       return clampHeadingLevel(raw);

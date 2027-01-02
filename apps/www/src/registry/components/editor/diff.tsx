@@ -32,6 +32,7 @@ import {
   span as docSpan,
   toHTML,
   valueOf,
+  rewriteContent,
 } from 'platejs';
 import {
   AuthoredPlugin,
@@ -44,7 +45,6 @@ import {
   authoredView,
   authoredWidget,
   projectAuthoredDocument,
-  rewriteContent,
   suggestionAttributes,
 } from 'platejs/authored';
 import { AuthoredReactPlugin } from 'platejs/authored/react';
@@ -1978,9 +1978,9 @@ const IGNORED_BLOCK_DIFF_KEYS = new Set([
 ]);
 
 const DIFF_KEY_LABELS: Readonly<Record<string, string>> = {
+  latex: 'formula',
   selectedTier: 'tier',
   stateMode: 'mode',
-  texExpression: 'formula',
 };
 
 const DIFF_ENUM_LABELS: Readonly<Record<string, string>> = {
@@ -2328,8 +2328,7 @@ const summarizeEffect = (effect: ComparisonEffect): string | null => {
   return null;
 };
 
-const isCodeBlockType = (type: unknown) =>
-  type === 'codeBlock' || type === 'code_block';
+const isCodeBlockType = (type: unknown) => type === 'codeBlock';
 
 export type SplitCodeLine = Readonly<{
   end: number;

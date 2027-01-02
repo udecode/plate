@@ -7,6 +7,7 @@ import {
   documentFor,
   imageOf,
   listAt,
+  listNumbers,
   paywallOf,
 } from './email-blocks';
 import {
@@ -69,6 +70,7 @@ function renderEmailBlocks(
   ctx: EmailContext
 ): string {
   const parts: string[] = [];
+  const numbers = listNumbers(nodes);
   let i = 0;
 
   while (i < nodes.length) {
@@ -80,26 +82,25 @@ function renderEmailBlocks(
     const type = typeof node.type === 'string' ? node.type : '';
     const children = childrenOf(node);
 
-    // Group contiguous Plate v2 list paragraphs (`listType` / `listStyleType`) into real <ul>/<ol>.
-    const list = listAt(nodes, i);
+    const list = listAt(nodes, i, numbers);
     if (list) {
-      const { items, kind } = list;
+      const { attrs: listAttrs, items, kind } = list;
       i += items.length;
       const isTask = kind === 'task';
       const listTag = kind === 'numbered' ? 'ol' : 'ul';
-      const itemsHtml = items.map((item) => {
+      const itemsHtml = items.map(({ attrs, node: item }) => {
         const indent =
           typeof item.indent === 'number' && item.indent > 1
             ? Math.min(6, Math.floor(item.indent) - 1) * 18
             : 0;
         const checkbox = item.checked ? '&#9745; ' : '&#9744; ';
-        return `<li class="ep-text" style="${isTask ? 'list-style-type:none;' : ''}margin:0 0 6px ${indent}px;color:${ctx.textColor};font-size:15px;line-height:1.6;">${isTask ? checkbox : ''}${renderInlineHtml(childrenOf(item), ctx)}</li>`;
+        return `<li${attrs} class="ep-text" style="${isTask ? 'list-style-type:none;' : ''}margin:0 0 6px ${indent}px;color:${ctx.textColor};font-size:15px;line-height:1.6;">${isTask ? checkbox : ''}${renderInlineHtml(childrenOf(item), ctx)}</li>`;
       });
       const listStyle = isTask
         ? `margin:0 0 14px 0;padding-left:6px;list-style:none;color:${ctx.textColor};`
         : `margin:0 0 14px 0;padding-left:22px;color:${ctx.textColor};`;
       parts.push(
-        `<${listTag} style="${listStyle}">${itemsHtml.join('')}</${listTag}>`
+        `<${listTag}${listAttrs} style="${listStyle}">${itemsHtml.join('')}</${listTag}>`
       );
       continue;
     }
@@ -118,7 +119,7 @@ function renderEmailBlocks(
       continue;
     }
 
-    if (type === 'paragraph' || type === 'p') {
+    if (type === 'paragraph') {
       const inner = renderInlineHtml(children, ctx);
       parts.push(
         `<p class="ep-text" style="margin:0 0 14px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:${ctx.textColor};${alignOf(node)}">${inner || '&nbsp;'}</p>`
@@ -126,7 +127,7 @@ function renderEmailBlocks(
       continue;
     }
 
-    if (type === 'horizontalRule' || type === 'hr') {
+    if (type === 'horizontalRule') {
       parts.push(
         `<table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="margin:18px 0;"><tr><td style="border-top:1px solid #e5e7eb;font-size:1px;line-height:1px;">&nbsp;</td></tr></table>`
       );
@@ -279,7 +280,7 @@ function renderEmailBlocks(
       continue;
     }
 
-    if (type === 'image' || type === 'img') {
+    if (type === 'image') {
       const image = imageOf(node, ctx);
       if (!image) continue;
       const { alt, url } = image;
@@ -304,7 +305,7 @@ function renderEmailBlocks(
       continue;
     }
 
-    if (type === 'codeBlock' || type === 'code_block') {
+    if (type === 'codeBlock') {
       parts.push(
         `<table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" bgcolor="#0f172a" style="margin:14px 0;background-color:#0f172a;border-radius:8px;border-collapse:separate;">` +
           `<tr><td style="padding:14px 16px;"><pre style="margin:0;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:13px;line-height:1.5;color:#f8fafc;white-space:pre-wrap;word-break:break-word;">${escapeHtml(codeTextOf(children))}</pre></td></tr></table>`
@@ -320,8 +321,7 @@ function renderEmailBlocks(
           const cellsHtml = cells
             .map((cell) => {
               if (!isPlainRecord(cell)) return '';
-              const isHeader =
-                cell.type === 'tableHeaderCell' || cell.type === 'th';
+              const isHeader = cell.header === true;
               const tag = isHeader ? 'th' : 'td';
               const bg = isHeader ? '#f1f5f9' : '#ffffff';
               const cellInner = renderEmailBlocks(childrenOf(cell), {
@@ -339,20 +339,6 @@ function renderEmailBlocks(
         .join('');
       parts.push(
         `<table role="grid" border="0" cellpadding="0" cellspacing="0" width="100%" style="margin:14px 0;border-collapse:collapse;border:1px solid #e2e8f0;">${rowsHtml}</table>`
-      );
-      continue;
-    }
-
-    if (type === 'ul' || type === 'ol') {
-      const lis = children
-        .map((li) => {
-          if (!isPlainRecord(li) || !Array.isArray(li.children)) return '';
-          const inner = renderInlineHtml(li.children, ctx);
-          return `<li class="ep-text" style="margin:0 0 6px 0;color:${ctx.textColor};font-size:15px;line-height:1.6;">${inner}</li>`;
-        })
-        .join('');
-      parts.push(
-        `<${type} style="margin:0 0 14px 0;padding-left:22px;color:${ctx.textColor};">${lis}</${type}>`
       );
       continue;
     }

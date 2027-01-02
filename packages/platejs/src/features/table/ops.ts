@@ -5,7 +5,6 @@ import {
   definePlugin,
   type Editor,
   editorOf,
-  type ElementNode,
   elementOf,
   insertBlocks,
   type NodeJSON,
@@ -123,10 +122,6 @@ const insertAfter = (
   nodes: NodeJSON[]
 ) => replace(tx, end + 1, end + 1, root, nodes);
 type Widths = Array<number | null>;
-const widthProps = (table: ElementNode, widths: Widths): Props => ({
-  ...(Array.isArray(table.colSizes) && { colSizes: widths }),
-  columnWidths: widths,
-});
 /** Keeps the stored widths of a table in step with its columns. An edit of its rows has nothing to change. */
 function editWidths(
   tx: Transaction,
@@ -136,9 +131,9 @@ function editWidths(
 ): void {
   const stored = axis === 'column' && readStoredTableWidths(node);
   if (!stored) return;
-  const widths = [...stored];
-  change(widths);
-  setProps(tx, key, widthProps(node, widths));
+  const columnWidths = [...stored];
+  change(columnWidths);
+  setProps(tx, key, { columnWidths });
 }
 const AXES = {
   column: { max: 'maxCol', min: 'minCol', size: 'columns', span: 'colSpan' },
@@ -349,7 +344,7 @@ export const tableSplit: TableEdit<
   Partial<Record<'colIndex' | 'columns' | 'rowIndex' | 'rows', number>>
 > = (target, options = {}) =>
   editArea(target, options.at, (tx, area) => {
-    const { grid, rowType, table } = area;
+    const { grid, table } = area;
     const { colIndex, columns = 1, rowIndex, rows = 1 } = options;
     const isNamed = rowIndex !== undefined && colIndex !== undefined;
     const slot = isNamed
@@ -390,7 +385,7 @@ export const tableSplit: TableEdit<
       grow('row', bottom, moreRows);
       const live = elementOf(tx, table.key);
       const last = live && rowAt(tx, live, bottom);
-      const row = { children: [], type: rowType };
+      const row = { children: [], type: 'tableRow' };
       if (last) insertAfter(tx, last, repeat(moreRows, row));
     }
     for (const { key } of parts) {
@@ -401,9 +396,7 @@ export const tableSplit: TableEdit<
 function insertTable(tx: Transaction, place: Point, input: InsertTableInput) {
   const { colCount, header, rowCount } = input;
   const { cols = colCount, rows = rowCount } = input;
-  const { nodes } = tx.state.schema;
-  const rowType = 'tableRow' in nodes || !('tr' in nodes) ? 'tableRow' : 'tr';
-  insertBlocks(tx, [createTableNode(rows, cols, { header, rowType })], place);
+  insertBlocks(tx, [createTableNode(rows, cols, { header })], place);
 }
 /** Inserts a new table block at the selection or placement options in `target`. */
 export const tableInsert = (
@@ -476,7 +469,7 @@ export const tableDistributeColumns: TableEdit<{ width?: number | null }> = (
 ) =>
   editTable(target, at, (tx, { key, node }) => {
     if (width === null) {
-      setProps(tx, key, { colSizes: null, columnWidths: null });
+      setProps(tx, key, { columnWidths: null });
       return true;
     }
     const editor = editorOf(tx);
@@ -488,8 +481,9 @@ export const tableDistributeColumns: TableEdit<{ width?: number | null }> = (
     const now = measureTableWidths(editor, key, length) ?? widths;
     const total = Math.max(Math.round(width ?? sum(now)), least);
     const each = Math.floor(total / length);
-    const equal = widths.map((_, i) => (i < total % length ? each + 1 : each));
-    setProps(tx, key, widthProps(node, equal));
+    setProps(tx, key, {
+      columnWidths: widths.map((_, i) => each + (i < total % length ? 1 : 0)),
+    });
     return true;
   });
 /** Applies a column width or row height resize update to a table in `target`. */
@@ -503,12 +497,12 @@ export const tableResize: TableEdit<TableResize> = (target, input) =>
     }
     const config = resolveTableConfig(editorOf(tx));
     const { minColumnWidth = 48 } = config;
-    const widths = tableWidths(table.node, config);
+    const columnWidths = tableWidths(table.node, config);
     for (const { colIndex, width } of input.columns) {
-      if (!(colIndex in widths)) continue;
-      widths[colIndex] = Math.max(minColumnWidth, Math.round(width));
+      if (!(colIndex in columnWidths)) continue;
+      columnWidths[colIndex] = Math.max(minColumnWidth, Math.round(width));
     }
-    setProps(tx, table.key, widthProps(table.node, widths));
+    setProps(tx, table.key, { columnWidths });
     return true;
   });
 /** Updates table presentation properties (borderStyle, density, layout, striped, sticky) in `target`. */
@@ -533,7 +527,7 @@ export const tableClearCells: TableEdit = (target, options) =>
 export const tableSetCellBackground: TableEdit<{ color: string | null }> = (
   target,
   { at, color }
-) => editCells(target, at, { background: color, backgroundColor: color });
+) => editCells(target, at, { backgroundColor: color });
 /** Sets or clears vertical alignment on targeted table cells in `target`. */
 export const tableSetCellVerticalAlign: TableEdit<{
   verticalAlign: TableCellVerticalAlign | null;

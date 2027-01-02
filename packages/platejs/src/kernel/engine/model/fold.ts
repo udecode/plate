@@ -83,10 +83,7 @@ type Setters = Record<string, Record<string, string>>;
 /** All that shows in a root. */
 export const shownIn = ({ weave }: Pick<Line, 'weave'>) =>
   weave.runsIn(0, weave.spans.weight);
-/**
- * Whether what a suggestion sets is as its author saw it, or has that value by now. One from an earlier version does not
- * say what its author saw on an element.
- */
+/** Whether what a suggestion sets is as its author saw it, or has that value by now. A mark that it only adds says nothing. */
 const isAsSeen = (writes: Writes) => (piece: Piece) =>
   Object.entries(writes).every(([name, write]) => {
     const now = ((isOpen(piece) ? piece.open : piece) as Props)[name] ?? null;
@@ -743,10 +740,7 @@ export class Fold implements Run {
       return Object.entries(found).every(([name, held]) => {
         const last = mine[name];
         mine[name] = by;
-        // An earlier version did not say what its author saw in the document's own fields. That is not an absent field.
-        return (
-          last === by || ((!isMeta || !!was) && same(held, was?.[name] ?? null))
-        );
+        return last === by || same(held, was?.[name] ?? null);
       });
     }
     if (!('root' in act) || act.do === 'guard') return true;
@@ -755,10 +749,7 @@ export class Fold implements Run {
     const line = this.#lines[act.root];
     if (!line || !this.#isShown(line)) return false;
     const { weave } = this.loom(act.root);
-    if (act.do === 'root') {
-      // One from an earlier version does not say what it takes away.
-      return same(shownIn({ weave }), act.held);
-    }
+    if (act.do === 'root') return same(shownIn({ weave }), act.held);
     if ('runs' in act) {
       if (act.do === 'keep') {
         return act.runs.every((run) => shows({ weave }, run));

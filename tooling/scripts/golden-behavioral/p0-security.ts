@@ -128,12 +128,12 @@ export function registerP0SecurityCases(test: RegisterP0Case): void {
 
   test('XSS: draw() strips contenteditable and event handlers while keeping safe attrs', () => {
     const ed = createEditor({
-      initialValue: [{ children: [{ text: '' }], type: 'hr' }],
+      initialValue: [{ children: [{ text: '' }], type: 'horizontalRule' }],
       plugins: [
         definePlugin({
           key: 'hr-test',
           build: () => [
-            ...nodeSchema({ type: 'hr', void: true }, 'hr-test'),
+            ...nodeSchema({ type: 'horizontalRule', void: true }, 'hr-test'),
             provide(domElementSpecFacet, {
               renderer: () =>
                 draw({
@@ -146,13 +146,15 @@ export function registerP0SecurityCases(test: RegisterP0Case): void {
                   style: { fontWeight: 'bold' },
                   tag: 'div',
                 }),
-              type: 'hr',
+              type: 'horizontalRule',
             }),
           ],
         }),
       ],
     });
-    const html = toHTML(ed, [{ children: [{ text: '' }], type: 'hr' }]);
+    const html = toHTML(ed, [
+      { children: [{ text: '' }], type: 'horizontalRule' },
+    ]);
     assert.ok(!html.includes('contenteditable'), html);
     assert.ok(!html.includes('onclick'), html);
     assert.ok(html.includes('data-safe="ok"'), html);

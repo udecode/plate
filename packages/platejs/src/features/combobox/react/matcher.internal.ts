@@ -29,10 +29,6 @@ export type ComboboxPolicy = Readonly<{
 export const DEFAULT_PREVIOUS_CHAR_PATTERN = /^\s?$/;
 export const DEFAULT_MAX_QUERY_LENGTH = 75;
 
-const DEFAULT_VETO_ELEMENT_TYPES = new Set(
-  'code-block code-line codeBlock codeLine code_block code_line'.split(' ')
-);
-
 export const normalizeTriggers = (
   t: string | readonly string[]
 ): readonly string[] =>
@@ -198,7 +194,7 @@ export function hasComboboxVetoAt(editor: Editor, range: Span): boolean {
   const { from, root } = ends(range);
   const at = point(from, root);
   const vetoes = facet(editor.state, inputRuleVetoFacet);
-  const vetoElements = new Set(DEFAULT_VETO_ELEMENT_TYPES);
+  const vetoElements = new Set(['codeBlock']);
   const vetoMarks = new Set(['code']);
   for (const veto of vetoes) {
     if (veto.element) vetoElements.add(veto.element);

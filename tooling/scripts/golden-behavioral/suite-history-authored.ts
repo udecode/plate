@@ -223,7 +223,7 @@ export function registerHistoryAuthoredGoldenCases(add: AddGoldenCase): void {
 
   add('lock-veto', 'locked block refuses prop changes', (d) => {
     const ed = d.createEditor([p('Locked')], { lockPaths: [[0]] });
-    ed.setNodeProps([0], { type: 'h1' });
+    ed.setNodeProps([0], { level: 1, type: 'heading' });
     assert.equal(
       (ed.getValue().children[0] as GoldenElementNode).type,
       'paragraph'

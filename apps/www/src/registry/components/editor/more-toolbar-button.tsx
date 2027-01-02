@@ -17,9 +17,9 @@ import {
   pluginShortcuts,
   point,
   rangeOf,
-  scriptIsActive,
   ScriptPlugin,
   scriptToggle,
+  scriptValue,
   select,
   selectionOf,
 } from 'platejs';
@@ -80,14 +80,14 @@ function MountedMoreToolbarButton({
   const superscript = formatShortcut(
     scriptEnabled
       ? pluginShortcuts(editor, ScriptPlugin).find(
-          (shortcut) => shortcut.name === 'superscript'
+          (shortcut) => shortcut.name === 'sup'
         )?.keys
       : undefined
   );
   const subscript = formatShortcut(
     scriptEnabled
       ? pluginShortcuts(editor, ScriptPlugin).find(
-          (shortcut) => shortcut.name === 'subscript'
+          (shortcut) => shortcut.name === 'sub'
         )?.keys
       : undefined
   );
@@ -100,11 +100,7 @@ function MountedMoreToolbarButton({
     (innerEditor) => {
       if (!hasPlugin(innerEditor, ScriptPlugin)) return null;
 
-      return scriptIsActive(innerEditor, 'sup')
-        ? 'sup'
-        : scriptIsActive(innerEditor, 'sub')
-          ? 'sub'
-          : null;
+      return scriptValue(innerEditor) ?? null;
     },
     { dependsOn: ['document', 'selection', 'marks'] }
   );

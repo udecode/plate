@@ -76,9 +76,6 @@ import {
 } from './reviewExport';
 import { extractRunMarks } from './reviewProjection.internal';
 
-const ROW_TYPES = new Set(['tableRow', 'table-row', 'tr']);
-const CELL_TYPES = new Set(['tableCell', 'table-cell', 'td', 'th']);
-
 const isPosNum = (v: unknown): v is number =>
   typeof v === 'number' && Number.isFinite(v) && v > 0;
 
@@ -364,10 +361,7 @@ export const compileDocxDocument = async (
             targetKind: resolved.kind,
           });
         }
-      } else if (
-        node.type === 'inlineEquation' ||
-        node.type === 'inline_equation'
-      ) {
+      } else if (node.type === 'inlineEquation') {
         const latex = typeof node.latex === 'string' ? node.latex : '';
         out.push({
           kind: 'inlineEquation',
@@ -375,10 +369,7 @@ export const compileDocxDocument = async (
           omml: await resolveOmml(latex, false),
           ...(revRun ? { reviewRun: revRun } : {}),
         });
-      } else if (
-        node.type === 'footnoteReference' ||
-        node.type === 'footnote_reference'
-      ) {
+      } else if (node.type === 'footnoteReference') {
         const ref = typeof node.ref === 'string' ? node.ref : '';
         let fid = footnoteIdByRef.get(ref);
         if (fid === undefined) {
@@ -453,7 +444,7 @@ export const compileDocxDocument = async (
             text,
           });
         }
-      } else if (node.type === 'img' || node.type === 'image') {
+      } else if (node.type === 'image') {
         const url = typeof node.url === 'string' ? node.url : '';
         const alt = typeof node.alt === 'string' ? node.alt : undefined;
         const img = url ? await resolveImg(url, alt) : null;
@@ -563,17 +554,31 @@ export const compileDocxDocument = async (
     listTracker: ListOrdinalTracker
   ): Promise<DocxTable> => {
     const rows: DocxTableRow[] = [];
+    const reportDropped = (child: NodeJSON, pos: number, parent: string) => {
+      if (isTextNode(child) && !child.text.trim()) return;
+      const feature = isElementNode(child) ? child.type : 'text';
+      diagnostics.push(
+        docxUnsupportedContent({
+          action: 'dropped',
+          feature,
+          impact: 'lossy',
+          message: `"${feature}" in a ${parent} has no DOCX export mapping.`,
+          pos,
+          root,
+        })
+      );
+    };
     let rowCursor = tablePos + 1;
     let rIdx = 0;
     for (const rowNode of node.children) {
       const rw = nodeWidth(target.schema, rowNode);
-      if (isElementNode(rowNode) && ROW_TYPES.has(rowNode.type)) {
+      if (isElementNode(rowNode) && rowNode.type === 'tableRow') {
         const cells: DocxTableCell[] = [];
         let cellCursor = rowCursor + 1;
         let cIdx = 0;
         for (const cellNode of rowNode.children) {
           const cw = nodeWidth(target.schema, cellNode);
-          if (isElementNode(cellNode) && CELL_TYPES.has(cellNode.type)) {
+          if (isElementNode(cellNode) && cellNode.type === 'tableCell') {
             const cellBlocks = await compileBlocks(
               cellNode.children,
               root,
@@ -593,11 +598,9 @@ export const compileDocxDocument = async (
             cells.push(
               defined({
                 backgroundColor:
-                  typeof cellNode.background === 'string'
-                    ? cellNode.background
-                    : typeof cellNode.backgroundColor === 'string'
-                      ? cellNode.backgroundColor
-                      : undefined,
+                  typeof cellNode.backgroundColor === 'string'
+                    ? cellNode.backgroundColor
+                    : undefined,
                 borders,
                 cellRevision: cellRev,
                 children:
@@ -608,10 +611,7 @@ export const compileDocxDocument = async (
                   typeof cellNode.colSpan === 'number' && cellNode.colSpan > 1
                     ? cellNode.colSpan
                     : undefined,
-                header:
-                  cellNode.type === 'th' || cellNode.header === true
-                    ? true
-                    : undefined,
+                header: cellNode.header === true ? true : undefined,
                 propertyRevision: cellPropRev,
                 rowSpan:
                   typeof cellNode.rowSpan === 'number' && cellNode.rowSpan > 1
@@ -629,7 +629,7 @@ export const compileDocxDocument = async (
               }) as DocxTableCell
             );
             cIdx += 1;
-          }
+          } else reportDropped(cellNode, cellCursor, 'table row');
           cellCursor += cw;
         }
         const rowRev = reviewPlan.rowRevByKey.get(
@@ -650,25 +650,19 @@ export const compileDocxDocument = async (
               (cells.length > 0 && cells.every((c) => c.header === true))
                 ? true
                 : undefined,
-            minHeightPx: isPosNum(rowNode.size)
-              ? rowNode.size
-              : isPosNum(rowNode.height)
-                ? rowNode.height
-                : undefined,
+            minHeightPx: isPosNum(rowNode.height) ? rowNode.height : undefined,
             propertyRevision: rowPropRev,
             rowRevision: rowRev,
           })
         );
         rIdx += 1;
-      }
+      } else reportDropped(rowNode, rowCursor, 'table');
       rowCursor += rw;
     }
 
-    const colWidths = Array.isArray(node.colSizes)
-      ? (node.colSizes as unknown[]).filter(isPosNum)
-      : Array.isArray(node.columnWidths)
-        ? (node.columnWidths as unknown[]).filter(isPosNum)
-        : undefined;
+    const colWidths = Array.isArray(node.columnWidths)
+      ? (node.columnWidths as unknown[]).filter(isPosNum)
+      : undefined;
     const gridRev = reviewPlan.tableGridByKey.get(posKey(root, tablePos));
     const propRev = reviewPlan.tablePropByKey.get(posKey(root, tablePos));
 
@@ -734,7 +728,6 @@ export const compileDocxDocument = async (
 
       if (
         node.type === 'footnoteDefinition' ||
-        node.type === 'footnote_definition' ||
         node.type === PAGE_CHROME_SECTION_BREAK_TYPE
       ) {
         if (
@@ -868,11 +861,7 @@ export const compileDocxDocument = async (
           listTracker
         );
         out.push(listItem ? { ...tbl, listItem } : tbl);
-      } else if (
-        node.type === 'hr' ||
-        node.type === 'divider' ||
-        node.type === 'horizontalRule'
-      ) {
+      } else if (node.type === 'horizontalRule') {
         out.push({
           kind: 'horizontalRule',
           ...(listItem ? { listItem } : {}),
@@ -896,7 +885,7 @@ export const compileDocxDocument = async (
           omml: await resolveOmml(latex, true),
           ...(blockRevRun ? { reviewRun: blockRevRun } : {}),
         });
-      } else if (node.type === 'img' || node.type === 'image') {
+      } else if (node.type === 'image') {
         const url = typeof node.url === 'string' ? node.url : '';
         const alt = typeof node.alt === 'string' ? node.alt : undefined;
         const img = url ? await resolveImg(url, alt) : null;
@@ -935,16 +924,10 @@ export const compileDocxDocument = async (
             ...(mainBlockIndex !== undefined ? { mainBlockIndex } : {}),
           });
         }
-      } else if (
-        node.type === 'codeBlock' ||
-        node.type === 'code_block' ||
-        node.type === 'code'
-      ) {
+      } else if (node.type === 'codeBlock') {
         const lang = typeof node.lang === 'string' ? node.lang : undefined;
         const hasLineChildren = node.children.some(
-          (c) =>
-            isElementNode(c) &&
-            (c.type === 'codeLine' || c.type === 'code_line')
+          (c) => isElementNode(c) && c.type === 'codeLine'
         );
         if (hasLineChildren) {
           let lc = cursor + 1;
@@ -1007,7 +990,7 @@ export const compileDocxDocument = async (
             rows: [{ cells }],
           }) as DocxTable
         );
-      } else if (node.type === 'columnGroup' || node.type === 'column_group') {
+      } else if (node.type === 'columnGroup') {
         const cells: DocxTableCell[] = [];
         let cc = cursor + 1;
         for (const col of node.children) {

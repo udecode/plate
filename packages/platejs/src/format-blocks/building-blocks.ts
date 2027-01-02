@@ -7,6 +7,7 @@ import {
   MAX_BUILDING_BLOCK_NODES,
   FORBIDDEN_OBJECT_KEYS,
   canonicalFormatBlocksJson,
+  deepCloneJson,
   MAX_BUILDING_BLOCK_BYTES,
   type EvaluateBuildingBlockMutationInput,
   type BuildingBlockMutationDecision,
@@ -18,38 +19,6 @@ import {
   hasDefaultSecretPattern,
 } from './dropdown';
 
-const ALLOWED_BLOCK_TYPES = new Set<string>([
-  'paragraph',
-  'p',
-  'heading',
-  'h1',
-  'h2',
-  'h3',
-  'h4',
-  'blockquote',
-  'callout',
-  'list',
-  'ul',
-  'ol',
-  'li',
-  'lic',
-  'list_item',
-  'table',
-  'tr',
-  'td',
-  'th',
-  'table_row',
-  'table_cell',
-  'table_header_cell',
-  'hr',
-  'divider',
-  'link',
-  'a',
-  'code_block',
-  'code_line',
-  DROPDOWN_CHIP_TYPE,
-]);
-
 const ALLOWED_TEXT_MARKS = new Set<string>([
   'bold',
   'italic',
@@ -58,43 +27,87 @@ const ALLOWED_TEXT_MARKS = new Set<string>([
   'code',
 ]);
 
-const ALLOWED_PROPS_BY_TYPE: Readonly<Record<string, ReadonlySet<string>>> = {
-  a: new Set(['url']),
-  blockquote: new Set(['align']),
-  callout: new Set(['align', 'icon', 'tone', 'variant']),
-  code_block: new Set(['lang']),
-  code_line: new Set(),
-  divider: new Set(),
-  dropdownChip: new Set(['label', 'options', 'presetId', 'selectedValue']),
-  h1: new Set(['align', 'fontFamily', 'lineHeight']),
-  h2: new Set(['align', 'fontFamily', 'lineHeight']),
-  h3: new Set(['align', 'fontFamily', 'lineHeight']),
-  h4: new Set(['align', 'fontFamily', 'lineHeight']),
-  heading: new Set(['align', 'fontFamily', 'level', 'lineHeight']),
-  hr: new Set(),
-  li: new Set(['checked']),
-  lic: new Set(),
-  link: new Set(['url']),
-  list: new Set(['ordered']),
-  list_item: new Set(['checked']),
-  ol: new Set(),
-  p: new Set(['align', 'fontFamily', 'indent', 'lineHeight', 'listStyleType']),
-  paragraph: new Set([
-    'align',
-    'fontFamily',
-    'indent',
-    'lineHeight',
-    'listStyleType',
-  ]),
-  table: new Set(['colSizes']),
-  table_cell: new Set(['colSpan', 'rowSpan']),
-  table_header_cell: new Set(['colSpan', 'rowSpan']),
-  table_row: new Set(),
-  td: new Set(['colSpan', 'rowSpan']),
-  th: new Set(['colSpan', 'rowSpan']),
-  tr: new Set(),
-  ul: new Set(),
+/** What any block of text can have: its place in a list, its indent and its spacing. */
+const TEXT_BLOCK_PROPS = [
+  'checked',
+  'firstLineIndent',
+  'fontFamily',
+  'indent',
+  'indentEnd',
+  'indentStart',
+  'lineHeight',
+  'listId',
+  'listLevels',
+  'listRestart',
+  'listStart',
+  'listStyle',
+  'listType',
+  'spaceAfter',
+  'spaceBefore',
+  'tabStops',
+  'textAlign',
+];
+
+/**
+ * The blocks that a building block can hold, each with the properties it keeps. The `actions` of a callout are left
+ * out, because a shared template must not bring buttons that run something.
+ */
+const ALLOWED_PROPS_BY_TYPE: Readonly<Record<string, readonly string[]>> = {
+  blockquote: TEXT_BLOCK_PROPS,
+  callout: [...TEXT_BLOCK_PROPS, 'backgroundColor', 'icon', 'tone', 'variant'],
+  codeBlock: [...TEXT_BLOCK_PROPS, 'lang', 'language'],
+  [DROPDOWN_CHIP_TYPE]: ['label', 'options', 'presetId', 'selectedValue'],
+  heading: [...TEXT_BLOCK_PROPS, 'level'],
+  horizontalRule: [],
+  link: ['target', 'title', 'url'],
+  paragraph: TEXT_BLOCK_PROPS,
+  table: [
+    'borderStyle',
+    'columnWidths',
+    'density',
+    'layout',
+    'marginLeft',
+    'stickyColumn',
+    'stickyHeader',
+    'striped',
+  ],
+  tableCell: [
+    'backgroundColor',
+    'borders',
+    'colSpan',
+    'header',
+    'rowSpan',
+    'verticalAlign',
+  ],
+  tableRow: ['height'],
 };
+
+/** Properties that hold an object or a list, such as the borders of a cell. */
+const STRUCTURED_PROPS = new Set(['borders', 'listLevels', 'tabStops']);
+
+const MAX_STRING_LENGTH = 120;
+
+const isScalar = (value: unknown): value is boolean | number | string =>
+  typeof value === 'string' ||
+  typeof value === 'boolean' ||
+  (typeof value === 'number' && Number.isFinite(value));
+
+/** Whether a value is plain data of a few short entries. */
+function isSmallData(value: unknown, depth = 0): boolean {
+  if (typeof value === 'string') return value.length <= MAX_STRING_LENGTH;
+  if (isScalar(value)) return true;
+  if (depth > 2 || !(Array.isArray(value) || isPlainRecord(value))) {
+    return false;
+  }
+  const entries = Object.entries(value);
+  return (
+    entries.length <= 32 &&
+    entries.every(
+      ([key, item]) =>
+        !FORBIDDEN_OBJECT_KEYS.has(key) && isSmallData(item, depth + 1)
+    )
+  );
+}
 
 function isSafeBuildingBlockUrl(rawUrl: string): boolean {
   const trimmed = rawUrl.trim();
@@ -201,13 +214,13 @@ export function sanitizeBuildingBlockNodes(
     }
 
     const type = typeof raw.type === 'string' ? raw.type : '';
-    if (!type || !ALLOWED_BLOCK_TYPES.has(type)) {
+    if (!Object.hasOwn(ALLOWED_PROPS_BY_TYPE, type)) {
       rejectedTypes.add(type || 'unknown');
       failureCode = 'disallowed-node';
       return null;
     }
 
-    const allowedProps = ALLOWED_PROPS_BY_TYPE[type] ?? new Set<string>();
+    const allowedProps = ALLOWED_PROPS_BY_TYPE[type];
     const out: Record<string, unknown> = { type };
 
     if (type === DROPDOWN_CHIP_TYPE) {
@@ -234,7 +247,7 @@ export function sanitizeBuildingBlockNodes(
 
     for (const [key, val] of Object.entries(raw)) {
       if (key === 'type' || key === 'children') continue;
-      if (FORBIDDEN_OBJECT_KEYS.has(key) || !allowedProps.has(key)) {
+      if (FORBIDDEN_OBJECT_KEYS.has(key) || !allowedProps.includes(key)) {
         changed = true;
         continue;
       }
@@ -248,39 +261,42 @@ export function sanitizeBuildingBlockNodes(
         continue;
       }
       if (key === 'level') {
-        if (val === 1 || val === 2 || val === 3 || val === 4) {
+        if ([1, 2, 3, 4, 5, 6].includes(val as number)) {
           out.level = val;
         } else {
           changed = true;
         }
         continue;
       }
-      if (key === 'colSizes') {
+      if (key === 'columnWidths') {
         if (
           Array.isArray(val) &&
           val.length <= 12 &&
           val.every(
             (n) =>
-              typeof n === 'number' &&
-              Number.isFinite(n) &&
-              n >= 40 &&
-              n <= 1200
+              n === null ||
+              (typeof n === 'number' &&
+                Number.isFinite(n) &&
+                n >= 40 &&
+                n <= 1200)
           )
         ) {
-          out.colSizes = [...val];
+          out.columnWidths = [...val];
         } else {
           changed = true;
         }
         continue;
       }
-      if (
-        typeof val === 'string' ||
-        typeof val === 'boolean' ||
-        (typeof val === 'number' && Number.isFinite(val))
-      ) {
-        if (typeof val === 'string' && val.length > 120) {
+      if (STRUCTURED_PROPS.has(key)) {
+        if (typeof val === 'object' && isSmallData(val)) {
+          out[key] = deepCloneJson(val);
+        } else {
           changed = true;
-          out[key] = val.slice(0, 120);
+        }
+      } else if (isScalar(val)) {
+        if (typeof val === 'string' && val.length > MAX_STRING_LENGTH) {
+          changed = true;
+          out[key] = val.slice(0, MAX_STRING_LENGTH);
         } else {
           out[key] = val;
         }
@@ -589,7 +605,7 @@ export const BUILTIN_BUILDING_BLOCKS: readonly BuildingBlockDefinition[] = [
       'Structured meeting notes with status pill, agenda, and action items.',
     locked: true,
     nodes: [
-      { children: [{ text: 'Meeting Notes' }], type: 'h2' },
+      { children: [{ text: 'Meeting Notes' }], level: 2, type: 'heading' },
       {
         children: [
           { bold: true, text: 'Status: ' },
@@ -601,7 +617,7 @@ export const BUILTIN_BUILDING_BLOCKS: readonly BuildingBlockDefinition[] = [
           },
           { text: '   Owner: Unassigned' },
         ],
-        type: 'p',
+        type: 'paragraph',
       },
       {
         children: [
@@ -610,12 +626,12 @@ export const BUILTIN_BUILDING_BLOCKS: readonly BuildingBlockDefinition[] = [
         tone: 'info',
         type: 'callout',
       },
-      { children: [{ text: 'Action Items' }], type: 'h3' },
+      { children: [{ text: 'Action Items' }], level: 3, type: 'heading' },
       {
         children: [
           { text: 'Confirm launch readiness checklist and owner handoff.' },
         ],
-        type: 'p',
+        type: 'paragraph',
       },
     ],
     revision: 1,
@@ -639,7 +655,7 @@ export const BUILTIN_BUILDING_BLOCKS: readonly BuildingBlockDefinition[] = [
       'Org-approved decision record with approval stage chip and tradeoffs.',
     locked: true,
     nodes: [
-      { children: [{ text: 'Decision Log' }], type: 'h2' },
+      { children: [{ text: 'Decision Log' }], level: 2, type: 'heading' },
       {
         children: [
           { bold: true, text: 'Stage: ' },
@@ -657,7 +673,7 @@ export const BUILTIN_BUILDING_BLOCKS: readonly BuildingBlockDefinition[] = [
             type: DROPDOWN_CHIP_TYPE,
           },
         ],
-        type: 'p',
+        type: 'paragraph',
       },
       {
         children: [
@@ -689,7 +705,7 @@ export const BUILTIN_BUILDING_BLOCKS: readonly BuildingBlockDefinition[] = [
     description: 'Reusable stakeholder update email draft block.',
     locked: false,
     nodes: [
-      { children: [{ text: 'Email Draft' }], type: 'h2' },
+      { children: [{ text: 'Email Draft' }], level: 2, type: 'heading' },
       {
         children: [
           { bold: true, text: 'Review: ' },
@@ -700,20 +716,20 @@ export const BUILTIN_BUILDING_BLOCKS: readonly BuildingBlockDefinition[] = [
             type: DROPDOWN_CHIP_TYPE,
           },
         ],
-        type: 'p',
+        type: 'paragraph',
       },
       {
         children: [
           { bold: true, text: 'Subject: ' },
           { text: 'Weekly milestone summary' },
         ],
-        type: 'p',
+        type: 'paragraph',
       },
       {
         children: [
           { text: 'Key updates, blockers, and decisions needed this week.' },
         ],
-        type: 'p',
+        type: 'paragraph',
       },
     ],
     revision: 1,
@@ -737,7 +753,7 @@ export const BUILTIN_BUILDING_BLOCKS: readonly BuildingBlockDefinition[] = [
       'Concise product brief with problem statement, launch status, and risks.',
     locked: true,
     nodes: [
-      { children: [{ text: 'Product Brief' }], type: 'h2' },
+      { children: [{ text: 'Product Brief' }], level: 2, type: 'heading' },
       {
         children: [
           { bold: true, text: 'Launch: ' },
@@ -748,16 +764,16 @@ export const BUILTIN_BUILDING_BLOCKS: readonly BuildingBlockDefinition[] = [
             type: DROPDOWN_CHIP_TYPE,
           },
         ],
-        type: 'p',
+        type: 'paragraph',
       },
-      { children: [{ text: 'Problem Statement' }], type: 'h3' },
+      { children: [{ text: 'Problem Statement' }], level: 3, type: 'heading' },
       {
         children: [
           {
             text: 'Summarize user job, measurable success metric, and non-goals.',
           },
         ],
-        type: 'p',
+        type: 'paragraph',
       },
     ],
     revision: 1,

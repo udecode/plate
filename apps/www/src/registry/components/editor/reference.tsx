@@ -359,7 +359,7 @@ const readNodeReadableText = (
     ref?: string;
     type?: string;
   };
-  if (el.type === CoreReferencePlugin.name && typeof el.ref === 'string') {
+  if (el.type === CoreReferencePlugin.key && typeof el.ref === 'string') {
     const liveTitle = store?.getDocument(el.ref)?.title;
     return el.alias ?? liveTitle ?? el.label ?? el.ref;
   }
@@ -1365,7 +1365,7 @@ export function BacklinksPanel({
                   child &&
                   typeof child === 'object' &&
                   'children' in child &&
-                  (child as ElementNode).type !== CoreReferencePlugin.name &&
+                  (child as ElementNode).type !== CoreReferencePlugin.key &&
                   (child as ElementNode).type !== 'link' &&
                   (child as ElementNode).type !== 'a' &&
                   (child as ElementNode).type !== 'mention' &&

@@ -6,7 +6,7 @@ import {
   visitBlocks,
 } from '../../core';
 import { siblingBlocks } from '../../core/read';
-import { normalizeElementListKind } from './markers';
+import { listKindOf } from './markers';
 
 export const collectSameListTargets = (
   tx: Transaction,
@@ -18,7 +18,7 @@ export const collectSameListTargets = (
 
   for (const block of blocks) {
     byKey.set(block.key, block);
-    const kind = normalizeElementListKind(block.node);
+    const kind = listKindOf(block.node);
     if (
       kind &&
       typeof block.node.listId === 'string' &&
@@ -38,7 +38,7 @@ export const collectSameListTargets = (
   if (targetIds.size > 0) {
     const root = blocks[0]?.root;
     visitBlocks(tx, span(0, tx.state.doc.size(root), root), (block) => {
-      const kind = normalizeElementListKind(block.node);
+      const kind = listKindOf(block.node);
       if (
         kind &&
         typeof block.node.listId === 'string' &&
@@ -53,7 +53,7 @@ export const collectSameListTargets = (
     for (const side of [-1, 1] as const) {
       for (const sibling of siblingBlocks(tx.state, seed, side)) {
         const { node } = sibling;
-        if (normalizeElementListKind(node) !== seedKind) break;
+        if (listKindOf(node) !== seedKind) break;
         if (typeof node.listId === 'string' && node.listId.length > 0) break;
         byKey.set(sibling.key, sibling);
       }

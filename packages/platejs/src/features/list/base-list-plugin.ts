@@ -36,7 +36,7 @@ import {
   type DefaultListStyleScheme,
   isPlainListLevels,
   isSafeListOrdinal,
-  normalizeElementListKind,
+  listKindOf,
 } from './markers';
 import { advanceListIndex, readListMarker } from './numbering';
 
@@ -87,7 +87,7 @@ export const ListPlugin =
             const { at, value: node } = found;
             return isElementNode(node) &&
               node.listLevels !== undefined &&
-              (normalizeElementListKind(node) === 'task' ||
+              (listKindOf(node) === 'task' ||
                 !isPlainListLevels(node.listLevels))
               ? [{ at, kind: 'props', set: {}, unset: ['listLevels'] }]
               : [];
@@ -111,7 +111,6 @@ export const ListPlugin =
             listRestart: { kind: 'number', validate: isSafeListOrdinal },
             listStart: { kind: 'number', validate: isSafeListOrdinal },
             listStyle: { kind: 'string' },
-            listStyleType: { kind: 'string' },
             listType: { kind: 'string' },
           },
         },
@@ -125,7 +124,7 @@ export const ListPlugin =
         'Mod+Enter': {
           handler: ({ editor }) => {
             const tasks = blocksIn(editor).filter(
-              (b) => normalizeElementListKind(b.node) === 'task'
+              (b) => listKindOf(b.node) === 'task'
             );
             if (!tasks.length) return false;
             const checked = tasks.some((b) => b.node.checked !== true);
@@ -157,9 +156,7 @@ export const ListPlugin =
         const range = input.soft ? null : rangeOf(tx.state.selection);
         const block =
           range && isCollapsed(range) ? blockOf(tx, range.focus) : null;
-        return block &&
-          normalizeElementListKind(block.node) &&
-          !textOf(tx, block.key).length
+        return block && listKindOf(block.node) && !textOf(tx, block.key).length
           ? shiftIndent(tx, -1, { at: block.key })
           : next();
       }),
@@ -168,7 +165,7 @@ export const ListPlugin =
           // Give pasted list runs fresh listIds so they do not accidentally collide across documents.
           const remapped = new Map<string, string>();
           const children = slice.value.children.map((node) => {
-            if (!isElementNode(node) || !normalizeElementListKind(node)) {
+            if (!isElementNode(node) || !listKindOf(node)) {
               return node;
             }
             const srcId = (isString(node.listId) && node.listId) || '__anon';

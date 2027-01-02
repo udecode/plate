@@ -858,12 +858,7 @@ export function evaluateCitationGrounding(
     if (!node || typeof node !== 'object') return;
     if (!includeDeleted && hasAuthoredDeleteMark(node)) return;
 
-    const nextInCell =
-      inTableCell ||
-      node.type === 'tableCell' ||
-      node.type === 'tableHeaderCell' ||
-      node.type === 'td' ||
-      node.type === 'th';
+    const nextInCell = inTableCell || node.type === 'tableCell';
     const ownId = typeof node.id === 'string' ? node.id : enclosingBlockId;
 
     if (node.type === referenceType) {
