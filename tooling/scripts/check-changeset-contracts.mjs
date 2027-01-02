@@ -15,7 +15,7 @@ const CHANGESET_QUOTED_ENTRY_PATTERN =
   /^(?:"([^"]+)"|'([^']+)')\s*:\s*(major|minor|patch|none)$/u;
 const CHANGESET_ANY_PACKAGE_PATTERN =
   /^\s*(?:['"]([^'"]+)['"]|([^\s:'"]+))\s*:/u;
-const CORE_NO_MINOR_PACKAGES = new Set(['platejs']);
+const PRE_ANNOUNCEMENT_NO_MAJOR_PACKAGES = new Set(['platejs', '@platejs/cli']);
 
 export const readShippedChangesetIds = async (directory = changesetDir) => {
   try {
@@ -106,9 +106,12 @@ export const validateUnreleasedChangesetContracts = (
 
       const packageName = match[1] ?? match[2];
       const bump = match[3];
-      if (CORE_NO_MINOR_PACKAGES.has(packageName) && bump === 'minor') {
+      if (
+        PRE_ANNOUNCEMENT_NO_MAJOR_PACKAGES.has(packageName) &&
+        bump === 'major'
+      ) {
         offenders.push(
-          `${rel}: core package ${packageName} must not use minor; use patch (or major for real breaking changes).`
+          `${rel}: pre-announcement v54 allows breaking changes via minor (not major) on ${packageName}; use minor for breaking changes and patch for non-breaking changes until v54 is publicly announced.`
         );
       }
     }

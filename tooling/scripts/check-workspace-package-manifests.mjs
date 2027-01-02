@@ -256,7 +256,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === scriptPath) {
   if (offenders.length > 0) {
     console.error(offenders.join('\n'));
     console.error(
-      'Invariant: workspace package manifests must declare valid workspace:* dependencies, match pnpm-lock.yaml, and every unreleased changeset must declare one quoted workspace package (no minor on platejs/plitejs).'
+      'Invariant: workspace package manifests must declare valid workspace:* dependencies, match pnpm-lock.yaml, and every unreleased changeset must declare one quoted workspace package (use minor, not major, for breaking changes on platejs/@platejs/cli until v54 public announcement).'
     );
     console.error(
       'Fix: update the flagged package.json or .changeset/*.md file (or run pnpm install --no-frozen-lockfile to sync pnpm-lock.yaml) and rerun pnpm test:manifests.'
