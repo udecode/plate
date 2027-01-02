@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.220
+
+### Patch Changes
+
+- [`44d856d`](https://github.com/udecode/plate/commit/44d856d330e52152b0891c83fdaadd64cb7ea0dd) by [@zbeyens](https://github.com/zbeyens) – Fix `aiOpen` anchoring on whole-document select-all ranges so the inline AI menu and preview stay anchored to the last selected block
+
 ## 54.0.0-beta.219
 
 ### Patch Changes

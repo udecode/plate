@@ -18,6 +18,7 @@
     "ai-draft-trim-trailing-empty-paragraphs",
     "ai-editor-agent-kernel",
     "ai-open-first-block-anchor",
+    "ai-select-all-anchor",
     "ai-show-changes-diff",
     "ai-single-authority-hardening",
     "annotations-quote-bookmark-pins",
