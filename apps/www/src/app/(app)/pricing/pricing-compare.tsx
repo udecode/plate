@@ -31,7 +31,7 @@ function MatrixCell({
         className="inline-flex align-middle text-muted-foreground"
         title={t.legend.no}
       >
-        <MinusIcon aria-hidden className="size-4" strokeWidth={3} />
+        <MinusIcon aria-hidden className="size-3.5" strokeWidth={2.25} />
         <span className="sr-only">{t.legend.no}</span>
       </span>
     );
@@ -86,7 +86,7 @@ export function ComparePlans({
           >
             {t.compare.heading}
           </h2>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <p className="mt-1.5 text-sm text-muted-foreground">
             {t.compare.subtitle}
           </p>
         </div>
@@ -105,12 +105,12 @@ export function ComparePlans({
         value={tierId}
         onChange={onTierChange}
       />
-      <div className="mt-5 overflow-hidden rounded-xl border bg-card">
+      <div className="mt-4 overflow-hidden rounded-xl border bg-card md:mt-6">
         <table className="w-full table-fixed border-collapse text-left text-sm">
           <thead>
             <tr className="border-b">
               <th
-                className="w-[60%] px-4 py-4 align-bottom text-xs font-medium text-muted-foreground md:w-[28%] md:px-5 md:leading-7"
+                className="w-[60%] px-4 py-4 align-bottom text-xs font-medium text-muted-foreground md:w-[28%] md:px-5 lg:leading-8"
                 scope="col"
               >
                 {t.capability}
@@ -137,7 +137,7 @@ export function ComparePlans({
                       </span>
                     </div>
                     <TierCta
-                      className="mt-3 hidden h-7 px-2.5 text-xs md:inline-flex"
+                      className="mt-3 hidden h-8 w-full max-w-44 px-2 text-xs has-[>svg]:px-2 lg:inline-flex max-xl:[&_svg]:hidden"
                       from={from}
                       locale={locale}
                       size="sm"

@@ -46,7 +46,7 @@ export const PAGE_DESCRIPTION = `What stays in your infra vs. api.platejs.org, $
 export const POSTURE = [
   {
     detail: 'Editor, sync, DB & AI keys stay in your cloud or VPC',
-    fact: 'Zero hosting',
+    fact: 'Self-hosted',
     label: 'Deployment',
   },
   {

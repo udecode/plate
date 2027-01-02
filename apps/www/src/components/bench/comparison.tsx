@@ -35,11 +35,11 @@ export function Comparison({ peers }: { peers: Peer[] }) {
         <div
           key={row.name}
           className={cn(
-            'relative grid gap-3 p-5 text-sm md:grid-cols-[1fr_1.2fr_1.3fr_1.3fr] md:gap-6',
+            'relative grid gap-2 px-5 py-4 text-sm md:grid-cols-[1fr_1.2fr_1.3fr_1.3fr] md:gap-6',
             row.id === 'plate'
-              ? 'bg-muted'
+              ? 'bg-muted shadow-[inset_2px_0_0_var(--foreground)] dark:bg-muted/60'
               : peers.length > 1 &&
-                  'transition-colors hover:bg-surface has-focus-visible:ring-2 has-focus-visible:ring-ring has-focus-visible:ring-inset'
+                  'group transition-colors hover:bg-surface has-focus-visible:ring-2 has-focus-visible:ring-ring has-focus-visible:ring-inset'
           )}
         >
           <h2 className="font-semibold">
@@ -51,7 +51,7 @@ export function Comparison({ peers }: { peers: Peer[] }) {
                 {row.name}{' '}
                 <ArrowRightIcon
                   aria-hidden
-                  className="size-4 text-muted-foreground"
+                  className="size-4 text-muted-foreground transition-colors group-hover:text-foreground"
                 />
               </Link>
             ) : (
@@ -59,10 +59,13 @@ export function Comparison({ peers }: { peers: Peer[] }) {
             )}
           </h2>
           {features.map(([key, label]) => (
-            <p className="min-w-0 text-pretty" key={key}>
+            <p
+              className="min-w-0 text-pretty max-md:grid max-md:grid-cols-[6.5rem_minmax(0,1fr)] max-md:gap-3"
+              key={key}
+            >
               <span
                 className={cn(
-                  'mb-0.5 block text-xs md:hidden',
+                  'text-xs leading-5 md:hidden',
                   row.id === 'plate'
                     ? 'text-foreground/70 dark:text-muted-foreground'
                     : 'text-muted-foreground'
@@ -209,9 +212,16 @@ export function PeerResults({ peer }: { peer: Peer }) {
                                 <span className="md:hidden">
                                   {surface.label}
                                 </span>
-                                {value == null
-                                  ? 'n/a'
-                                  : formatValue(value, 'ms')}
+                                {value === fastest ? (
+                                  <span className="-mx-1.5 rounded-sm bg-muted px-1.5 py-0.5">
+                                    {formatValue(value, 'ms')}
+                                    <span className="sr-only"> (fastest)</span>
+                                  </span>
+                                ) : value == null ? (
+                                  'n/a'
+                                ) : (
+                                  formatValue(value, 'ms')
+                                )}
                               </td>
                             );
                           })}

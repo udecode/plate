@@ -10,7 +10,7 @@ import { hrefWithLocale } from '@/lib/withLocale';
 
 import type { PricingLocale } from './pricing-cta';
 import { COPY } from './pricing-deliverables-copy';
-import { QUIET_LINK, SectionHeader } from './pricing-primitives';
+import { SectionHeader, STRIP_BUTTON, STRIP_LINK } from './pricing-primitives';
 import {
   AgentGateFlow,
   VerifyCheckRun,
@@ -66,13 +66,13 @@ export function BusinessDeliverables({
 
       <div className="mt-6 grid gap-8 lg:grid-cols-2 lg:gap-x-4 lg:gap-y-3">
         <VisualTile
-          className="lg:row-span-2 lg:grid lg:grid-rows-subgrid"
+          className="lg:row-span-2 lg:grid lg:grid-cols-1 lg:grid-rows-subgrid"
           {...t.tiles.redaction}
         >
           <WireRedactionPreview locale={locale} />
         </VisualTile>
         <VisualTile
-          className="lg:row-span-2 lg:grid lg:grid-rows-subgrid"
+          className="lg:row-span-2 lg:grid lg:grid-cols-1 lg:grid-rows-subgrid"
           {...t.tiles.verify}
         >
           <VerifyCheckRun locale={locale} />
@@ -85,9 +85,9 @@ export function BusinessDeliverables({
         </VisualTile>
       </div>
 
-      <div className="mt-4 flex flex-col gap-x-5 gap-y-1 rounded-xl border bg-muted/30 px-4 py-3 text-xs max-sm:pb-1 sm:flex-row sm:flex-wrap sm:items-center md:px-5">
+      <div className="mt-4 flex flex-col gap-x-5 rounded-xl border bg-muted/30 px-4 pt-3 sm:flex-row sm:flex-wrap sm:items-center sm:pb-3 md:px-5">
         <Button
-          className="text-xs shadow-none max-sm:mb-1 max-sm:h-10 max-sm:w-full"
+          className={cn('text-xs shadow-none', STRIP_BUTTON)}
           data-invoice-po-trigger="business-deliverables"
           size="sm"
           type="button"
@@ -97,22 +97,16 @@ export function BusinessDeliverables({
           <ReceiptTextIcon aria-hidden className="size-3.5" />
           {t.invoiceCta}
         </Button>
-        <Link
-          className={cn(QUIET_LINK, 'min-h-8 text-xs max-sm:min-h-10')}
-          href="/security"
-        >
+        <Link className={STRIP_LINK} href="/security">
           {t.securityLink}
-          <ArrowRightIcon aria-hidden className="size-3" />
+          <ArrowRightIcon aria-hidden className="size-3 shrink-0" />
         </Link>
         <Link
-          className="inline-block rounded-sm py-3 text-xs font-medium text-foreground underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:ml-auto sm:py-0"
+          className={cn(STRIP_LINK, 'sm:ml-auto')}
           href={hrefWithLocale('/docs/business', locale)}
         >
           {t.moduleLink}
-          <ArrowRightIcon
-            aria-hidden
-            className="ml-1 inline size-3 align-[-0.125em]"
-          />
+          <ArrowRightIcon aria-hidden className="size-3 shrink-0" />
         </Link>
       </div>
     </section>

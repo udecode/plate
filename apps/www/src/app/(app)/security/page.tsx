@@ -99,7 +99,7 @@ export default function SecurityPage() {
   return (
     <TrustDocumentLayout
       badgeIcon="shield"
-      badgeLabel="Zero-hosting vendor review"
+      badgeLabel="Self-hosted vendor review"
       crossLinks={CROSS_LINKS}
       crossLinksLabel="Related trust and procurement links"
       lastUpdated="December 25, 2026"

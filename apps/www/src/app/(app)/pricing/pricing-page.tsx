@@ -48,57 +48,63 @@ export function PricingPageClient({
           <CheckoutBanner locale={locale} />
         </React.Suspense>
 
-        <section className="mx-auto max-w-2xl text-center">
-          <h1 className="text-3xl leading-[1.08] font-semibold tracking-tight text-balance sm:text-4xl lg:text-[44px]">
-            {t.hero.title}
-          </h1>
-          <p className="mx-auto mt-2.5 max-w-xl text-sm text-balance text-muted-foreground sm:text-base">
-            {t.hero.subtitle.split('\n').map((line) => (
-              <React.Fragment key={line}>
-                <span
-                  className={cn(
-                    'text-balance',
-                    locale === 'cn' ? 'block' : 'sm:block'
-                  )}
-                >
-                  {line}
-                </span>{' '}
-              </React.Fragment>
+        <section aria-labelledby="pricing-heading">
+          <div className="mx-auto max-w-2xl text-center">
+            <h1
+              className="text-3xl leading-[1.08] font-semibold tracking-tight text-balance sm:text-4xl lg:text-[44px]"
+              id="pricing-heading"
+            >
+              {t.hero.title}
+            </h1>
+            <p className="mx-auto mt-2.5 max-w-xl text-sm text-balance text-muted-foreground sm:text-base">
+              {t.hero.subtitle.split('\n').map((line) => (
+                <React.Fragment key={line}>
+                  <span
+                    className={cn(
+                      'text-balance',
+                      locale === 'cn' ? 'block' : 'sm:block'
+                    )}
+                  >
+                    {line}
+                  </span>{' '}
+                </React.Fragment>
+              ))}
+            </p>
+          </div>
+
+          <TierSwitcher
+            className="mt-4"
+            label={t.switcher}
+            value={tierId}
+            onChange={setTierId}
+          />
+
+          <div
+            aria-label={t.tiersLabel}
+            className="mt-3 grid gap-px overflow-hidden rounded-xl border bg-border bg-clip-padding md:mt-8 md:grid-cols-2 min-[75rem]:grid-cols-4"
+            role="group"
+          >
+            {PRICING_TIERS.map((tier) => (
+              <TierCard
+                key={tier.id}
+                from={from}
+                locale={locale}
+                selected={tier.id === tierId}
+                tier={tier}
+                onInvoiceOpen={openInvoice}
+              />
             ))}
-          </p>
+          </div>
+
+          <PricingTermsStrip
+            locale={locale}
+            trustClassName={
+              tierId === 'pro' || tierId === 'business'
+                ? undefined
+                : 'max-md:hidden'
+            }
+          />
         </section>
-
-        <TierSwitcher
-          className="mt-4"
-          label={t.switcher}
-          value={tierId}
-          onChange={setTierId}
-        />
-
-        <section
-          aria-label={t.tiersLabel}
-          className="mt-3 grid gap-px overflow-hidden rounded-xl border bg-border md:mt-8 md:grid-cols-2 min-[75rem]:grid-cols-4"
-        >
-          {PRICING_TIERS.map((tier) => (
-            <TierCard
-              key={tier.id}
-              from={from}
-              locale={locale}
-              selected={tier.id === tierId}
-              tier={tier}
-              onInvoiceOpen={openInvoice}
-            />
-          ))}
-        </section>
-
-        <PricingTermsStrip
-          locale={locale}
-          trustClassName={
-            tierId === 'pro' || tierId === 'business'
-              ? undefined
-              : 'max-md:hidden'
-          }
-        />
 
         <ProDeliverables locale={locale} />
 

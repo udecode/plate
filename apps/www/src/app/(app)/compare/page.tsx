@@ -36,17 +36,22 @@ export default function ComparePage() {
           target keyboards, mobile browsers and clipboard sources before
           switching.
         </p>
-        <ul className="mt-4 divide-y overflow-hidden rounded-xl border">
+        <ul className="mt-4 grid gap-px overflow-hidden rounded-xl border bg-border bg-clip-padding md:grid-cols-2">
           {peers.map((peer) => (
-            <li key={peer.id}>
+            <li key={peer.id} className="bg-background md:last:odd:col-span-2">
               <Link
-                className="grid gap-1 px-5 py-4 text-sm transition-colors outline-none hover:bg-surface focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset md:grid-cols-[1fr_1.2fr_1.3fr_1.3fr] md:gap-6"
+                className="group block h-full px-5 py-3.5 text-sm transition-colors outline-none hover:bg-surface focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                 href={`/compare/${peer.id}`}
               >
-                <span className="font-medium">Plate vs {peer.name}</span>
-                <span className="flex items-center justify-between gap-6 text-pretty text-muted-foreground md:col-span-3">
+                <span className="flex items-center justify-between gap-4 font-medium">
+                  {peer.name}
+                  <ArrowRightIcon
+                    aria-hidden
+                    className="size-4 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground"
+                  />
+                </span>
+                <span className="mt-0.5 block text-pretty text-muted-foreground">
                   {peer.strength}
-                  <ArrowRightIcon aria-hidden className="size-4 shrink-0" />
                 </span>
               </Link>
             </li>

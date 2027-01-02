@@ -5,7 +5,7 @@ Canonical: https://beta.platejs.org/pricing.md (`/pricing`). Comparison (2026-12
 ## Plans
 
 - **Free (`$0`, MIT):** `platejs` core, plugins, codecs, AI, sync, E2EE, `@plate/*` UI.
-- **Pro (`$1,490/yr` / `$124/mo` equiv excl. VAT):** 1 org; unlimited devs/apps; no monthly plan; perpetual fallback; zero hosting. 3 web templates (Space/Paper/Agent); Early preview desktop/mobile; 4 skills; 20 `@plate-pro/*` modules (16 Playwright suites).
+- **Pro (`$1,490/yr` / `$124/mo` equiv excl. VAT):** 1 org; unlimited devs/apps; no monthly plan; perpetual fallback; self-hosted. 3 web templates (Space/Paper/Agent); Early preview desktop/mobile; 4 skills; 20 `@plate-pro/*` modules (16 Playwright suites).
 - **Business (`$4,990/yr` / `$416/mo` equiv excl. VAT):** +Pro; annual invoice/PO; no monthly plan; async default (optional 15-min diligence call). 4 `@plate-business/*` packs; hardening skill; `plate verify` (6 suites; 37 available security checks across 4 packs).
 - **Enterprise / OEM (`Custom`):** OEM; multi-entity; Net-30/MSA/DPA; LTS; Slack SLA; air-gapped verify (`zbeyens@udecode.dev`).
 
@@ -28,4 +28,7 @@ PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli@beta verify --suite auto
 
 ## Comparison (2026-12-17)
 
-Plate (MIT; Pro `$1,490/yr`, Business `$4,990/yr`, zero hosting) vs Tiptap (`$588-$11,988/yr` + `$39/dev/mo`, custom AI/TC), Lexical (MIT `@lexical/markdown`), Slate/Quill (free OSS), TinyMCE/CKEditor 5 (GPL; `$79-$289/mo`), BlockNote (`$2,340/yr`, 1 application per commercial license), SuperDoc (`$6,000/yr`, OOXML), Liveblocks (`$0`/`$300`/`$6,000/yr` + min; Plate ships MIT `platejs/sync`).
+Plate: MIT core, self-hosted; Pro `$1,490/yr`, Business `$4,990/yr`.
+
+- **7 head-to-head editors (`/compare`):** Tiptap (`$588-$11,988/yr` + `$39/dev/mo`, custom AI/TC), BlockNote (`$2,340/yr`, 1 application per commercial license), CKEditor 5 (GPL; `$144-$289/mo`), Lexical (MIT `@lexical/markdown`), and ProseMirror/Slate/Quill (free OSS).
+- **Pricing references only (`/pricing.md`):** TinyMCE (GPL; `$79-$145/mo`) and SuperDoc (`$6,000/yr`, OOXML). Liveblocks is a sync backend (`$0`/`$300`/`$6,000/yr` + min); Plate ships MIT `platejs/sync`.

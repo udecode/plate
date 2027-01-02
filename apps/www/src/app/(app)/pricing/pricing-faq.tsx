@@ -34,7 +34,7 @@ export function PricingFaqSection({ locale }: { locale: PricingLocale }) {
         <h2 className="text-2xl font-semibold tracking-tight" id="faq-heading">
           {t.faqHeading}
         </h2>
-        <p className="mt-2 text-sm text-muted-foreground">
+        <p className="mt-1.5 text-sm text-muted-foreground">
           {t.faqPrompt}{' '}
           <a
             className="font-medium text-foreground underline underline-offset-4"
@@ -114,7 +114,7 @@ export function PricingClosingCta({
   return (
     <section
       aria-labelledby="closing-heading"
-      className="dark mt-16 flex flex-col gap-6 rounded-xl border bg-card px-6 py-10 text-card-foreground md:mt-20 md:flex-row md:items-center md:justify-between md:px-10"
+      className="dark mt-16 flex flex-col gap-6 rounded-xl border border-input bg-card p-6 text-card-foreground md:mt-20 md:p-10 lg:flex-row lg:items-center lg:justify-between"
     >
       <div className="max-w-md">
         <h2
@@ -123,7 +123,7 @@ export function PricingClosingCta({
         >
           {t.title}
         </h2>
-        <p className="mt-2 text-sm text-pretty text-muted-foreground">
+        <p className="mt-1.5 text-sm text-pretty text-muted-foreground">
           {t.subtitle}
         </p>
       </div>

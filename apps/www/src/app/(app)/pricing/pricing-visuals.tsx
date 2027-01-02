@@ -31,10 +31,10 @@ export function WireRedactionPreview({ locale }: { locale: VisualLocale }) {
       className="flex h-full flex-col overflow-hidden rounded-xl border bg-card"
       data-slot="wire-redaction-preview"
     >
-      <div className="flex flex-col-reverse gap-2 border-b bg-muted/40 px-3 py-2 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col-reverse gap-2.5 border-b px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:py-2">
         <div
           aria-label={t.toggleLabel}
-          className="flex rounded-md border bg-background p-0.5"
+          className="flex rounded-lg border bg-muted/50 p-0.5"
           role="group"
         >
           {(['internal', 'wire'] as const).map((id) => (
@@ -45,7 +45,7 @@ export function WireRedactionPreview({ locale }: { locale: VisualLocale }) {
                 TOGGLE_BUTTON,
                 'max-sm:flex-1',
                 view === id
-                  ? 'bg-foreground text-background'
+                  ? 'bg-background text-foreground shadow-xs dark:bg-input/60'
                   : 'text-muted-foreground hover:text-foreground'
               )}
               type="button"
@@ -55,8 +55,8 @@ export function WireRedactionPreview({ locale }: { locale: VisualLocale }) {
             </button>
           ))}
         </div>
-        <span className="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground">
-          <FileTextIcon aria-hidden className="size-3" />
+        <span className="inline-flex min-w-0 items-center gap-1.5 font-mono text-xs text-foreground/80">
+          <FileTextIcon aria-hidden className="size-3.5 shrink-0" />
           offer-letter.plate
         </span>
       </div>
@@ -92,7 +92,7 @@ export function WireRedactionPreview({ locale }: { locale: VisualLocale }) {
                     <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
                       {block.label}
                       {restricted && (
-                        <span className="inline-flex h-4 items-center gap-1 rounded-sm border bg-background px-1 text-xs text-foreground">
+                        <span className="inline-flex h-4.5 items-center gap-1 rounded-sm border border-input bg-background px-1 text-xs text-foreground dark:bg-input/30">
                           <LockIcon aria-hidden className="size-2.5" />
                           {restricted}
                         </span>
@@ -145,7 +145,7 @@ export function VerifyCheckRun({ locale }: { locale: VisualLocale }) {
       data-slot="verify-check-run"
     >
       <div className="flex flex-col gap-2 border-b px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:py-2">
-        <span className="min-w-0 pl-[2ch] -indent-[2ch] text-foreground sm:truncate">
+        <span className="min-w-0 pl-[2ch] -indent-[2ch] text-foreground">
           $ npx @platejs/cli@beta verify{' '}
           <span className="whitespace-nowrap">--format sarif</span>
         </span>
@@ -153,7 +153,7 @@ export function VerifyCheckRun({ locale }: { locale: VisualLocale }) {
           aria-pressed={regression}
           className={cn(
             TOGGLE_BUTTON,
-            'shrink-0 border border-input font-sans text-foreground hover:bg-muted'
+            'shrink-0 border border-input bg-input/30 font-sans text-foreground hover:bg-input/50'
           )}
           type="button"
           onClick={() => setRegression((value) => !value)}
@@ -170,7 +170,7 @@ export function VerifyCheckRun({ locale }: { locale: VisualLocale }) {
             <li
               key={id}
               className={cn(
-                'grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 px-3 py-1.5 sm:-mx-1.5 sm:rounded-sm sm:px-1.5 sm:py-0.5 sm:grid-cols-[22ch_minmax(0,1fr)_auto] lg:max-xl:grid-cols-[minmax(0,auto)_minmax(0,1fr)_auto]',
+                'grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 px-3 py-2 sm:-mx-1.5 sm:rounded-sm sm:px-1.5 sm:py-1 sm:grid-cols-[22ch_minmax(0,1fr)_auto] lg:max-xl:grid-cols-[minmax(0,auto)_minmax(0,1fr)_auto]',
                 leaked && 'bg-rose-500/15'
               )}
             >
@@ -194,7 +194,7 @@ export function VerifyCheckRun({ locale }: { locale: VisualLocale }) {
             </li>
           );
         })}
-        <li className="px-3 py-1.5 sm:px-0 sm:py-0.5">
+        <li className="px-3 py-2 sm:px-0 sm:py-1">
           {t.more(BUSINESS_CANARY_COUNT - VERIFY_CHECK_IDS.length)}
         </li>
       </ul>
@@ -237,12 +237,18 @@ export function AgentGateFlow({ locale }: { locale: VisualLocale }) {
         return (
           <li
             key={step.title}
-            className="flex min-w-0 gap-3 border-b px-4 py-3 last:border-b-0 lg:flex-col lg:gap-2 lg:border-r lg:border-b-0 lg:py-4 lg:last:border-r-0"
+            className="relative flex min-w-0 gap-3 border-b px-4 py-3 last:border-b-0 lg:flex-col lg:border-r lg:border-b-0 lg:py-4 lg:last:border-r-0"
           >
-            <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-full border bg-background text-foreground">
-              <Icon aria-hidden className="size-3" />
+            <span
+              aria-hidden
+              className="absolute top-3 right-4 text-xs text-muted-foreground tabular-nums lg:top-4 lg:leading-7"
+            >
+              {index + 1}
             </span>
-            <div className="min-w-0">
+            <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-full border border-input bg-background text-foreground dark:bg-input/30">
+              <Icon aria-hidden className="size-3.5" />
+            </span>
+            <div className="min-w-0 max-lg:pr-5">
               <p className="text-xs font-medium text-muted-foreground">
                 {step.title}
               </p>

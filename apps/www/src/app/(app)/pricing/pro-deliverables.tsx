@@ -11,7 +11,12 @@ import { hrefWithLocale } from '@/lib/withLocale';
 
 import type { PricingLocale } from './pricing-cta';
 import { COPY } from './pricing-deliverables-copy';
-import { QUIET_LINK, SectionHeader } from './pricing-primitives';
+import {
+  QUIET_LINK,
+  SectionHeader,
+  STRIP_BUTTON,
+  STRIP_LINK,
+} from './pricing-primitives';
 import { ProDetailsDialog } from './pro-details-dialog';
 
 const TEMPLATE_DOCS_ANCHOR = {
@@ -123,7 +128,7 @@ export function ProDeliverables({ locale }: { locale: PricingLocale }) {
                 <h3 className="text-sm font-semibold">
                   {bucket.title[locale]}
                 </h3>
-                <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                <span className="shrink-0 text-xs font-medium text-foreground/80 tabular-nums">
                   {t.packs(bucket.slices.length)}
                 </span>
               </div>
@@ -133,20 +138,14 @@ export function ProDeliverables({ locale }: { locale: PricingLocale }) {
             </li>
           ))}
         </ul>
-        <div className="flex flex-col gap-x-3 gap-y-1 bg-muted/30 px-4 py-3 text-xs max-sm:pb-1 sm:flex-row sm:flex-wrap sm:items-center md:px-5">
-          <ProDetailsDialog
-            className="max-sm:mb-1 max-sm:h-10 max-sm:w-full"
-            locale={locale}
-          />
+        <div className="flex flex-col gap-x-5 bg-muted/30 px-4 pt-3 sm:flex-row sm:flex-wrap sm:items-center sm:pb-3 md:px-5">
+          <ProDetailsDialog className={STRIP_BUTTON} locale={locale} />
           <Link
-            className={cn(
-              QUIET_LINK,
-              'min-h-8 text-xs max-sm:min-h-10 sm:ml-auto'
-            )}
+            className={cn(STRIP_LINK, 'sm:ml-auto')}
             href={hrefWithLocale('/docs/pro', locale)}
           >
             {t.browseLink}
-            <ArrowRightIcon aria-hidden className="size-3" />
+            <ArrowRightIcon aria-hidden className="size-3 shrink-0" />
           </Link>
         </div>
       </div>

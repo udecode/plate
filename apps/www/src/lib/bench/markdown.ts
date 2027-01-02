@@ -154,7 +154,7 @@ export function renderCompareMarkdown(report: Report) {
     '',
     `Plate · ${plateFeatures.model}. ${plateFeatures.ui}. ${plateFeatures.collaboration}.`,
     '',
-    '[All benchmarks](/bench.md) · Time to paint in matching rendering groups. Lower is better.',
+    '[All benchmarks](/bench.md) · [Licenses and prices](/pricing.md) · Time to paint in matching rendering groups. Lower is better.',
     '',
     ...report.peers.flatMap((peer) => {
       const slices = peerSlices(report, peer);

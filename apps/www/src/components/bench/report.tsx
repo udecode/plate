@@ -173,7 +173,7 @@ export function ReportPage({
         {children}
         <SuiteLinks currentSuiteId={currentSuiteId} />
         <Methodology section={section} />
-        {section === 'bench' && <NextSteps />}
+        <NextSteps />
       </div>
     </div>
   );

@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 // Zero-baseline brand & commercial-docs boundary gate:
-// 1. Plite/plitejs belongs in /docs/plite (and explicit engine-comparison or
-//    benchmark caveats), never in homepage, pricing, account, sink, registry
-//    demos, or general Plate docs.
+// 1. Plite/plitejs belongs in /docs/plite, never in homepage, pricing, compare,
+//    account, sink, registry demos, or general Plate docs.
 // 2. Internal codenames ("Plate v2", "Space v2", "Potion v2", "Paper v2", "v2 beta") belong
 //    only in release/changelog history, never in live product UI, docs, or skills.
 // 3. Public Pro/Business docs (`content/docs/{pro,business}/`, `skills/plate/`)
@@ -100,14 +99,15 @@ const isPrelaunchGuardedSurface = (file) =>
   (file === 'apps/www/src/app/(app)/page.tsx' ||
     file === 'apps/www/src/app/cn/page.tsx' ||
     file === 'apps/www/src/lib/pricing.ts' ||
-    file === 'apps/www/src/lib/editor-comparison.ts' ||
-    file === 'apps/www/src/lib/editor-comparison-data.ts' ||
+    file === 'apps/www/src/lib/bench/peers.ts' ||
+    file === 'apps/www/src/components/bench/comparison.tsx' ||
     file.startsWith('apps/www/src/lib/editor-comparison/') ||
-    file === 'content/docs/(guides)/comparison.mdx' ||
     file === 'skills/plate/references/pricing.md' ||
     file.startsWith('apps/www/src/app/(app)/_components/') ||
     file.startsWith('apps/www/src/app/(app)/pricing/') ||
     file.startsWith('apps/www/src/app/(app)/pricing.md/') ||
+    file.startsWith('apps/www/src/app/(app)/compare/') ||
+    file.startsWith('apps/www/src/app/(app)/compare.md/') ||
     file.startsWith('apps/www/src/app/(app)/account/') ||
     file.startsWith('apps/www/src/app/(app)/blocks/') ||
     file.startsWith('apps/www/src/app/(app)/security/') ||
@@ -116,32 +116,20 @@ const isPrelaunchGuardedSurface = (file) =>
     file.startsWith('content/docs/pro/') ||
     file.startsWith('content/docs/business/'));
 
-const PLITE_ALLOWLISTED_FILES = new Set([
-  'content/docs/(guides)/comparison.cn.mdx',
-  'content/docs/(guides)/comparison.mdx',
-  'content/docs/(guides)/performance.cn.mdx',
-  'content/docs/(guides)/performance.mdx',
-  'content/docs/meta.json',
-  'skills/plate/SKILL.md',
-  'skills/plate/references/setup.md',
-]);
-
 const V2_ONLY_FILES = new Set([
   'apps/www/src/lib/docs-markdown.ts',
-  'apps/www/src/lib/editor-comparison.ts',
-  'apps/www/src/lib/editor-comparison-data.ts',
   'apps/www/src/lib/setup-prompts.ts',
   'content/docs/meta.json',
   'skills/plate/SKILL.md',
   'skills/plate/references/setup.md',
 ]);
 
-const SINGLE_FILES = [
+export const SINGLE_FILES = [
   'apps/www/src/app/(app)/page.tsx',
   'apps/www/src/app/cn/page.tsx',
+  'apps/www/src/components/bench/comparison.tsx',
+  'apps/www/src/lib/bench/peers.ts',
   'apps/www/src/lib/docs-markdown.ts',
-  'apps/www/src/lib/editor-comparison.ts',
-  'apps/www/src/lib/editor-comparison-data.ts',
   'apps/www/src/lib/pricing.ts',
   'apps/www/src/lib/setup-prompts.ts',
   'content/docs/meta.json',
@@ -150,10 +138,12 @@ const SINGLE_FILES = [
   'skills/plate/references/setup.md',
 ];
 
-const SCANNED_DIRS = [
+export const SCANNED_DIRS = [
   { dir: 'apps/www/src/app/(app)/_components', ext: /\.(?:ts|tsx)$/u },
   { dir: 'apps/www/src/app/(app)/pricing', ext: /\.(?:ts|tsx)$/u },
   { dir: 'apps/www/src/app/(app)/pricing.md', ext: /\.(?:ts|tsx)$/u },
+  { dir: 'apps/www/src/app/(app)/compare', ext: /\.(?:ts|tsx)$/u },
+  { dir: 'apps/www/src/app/(app)/compare.md', ext: /\.(?:ts|tsx)$/u },
   { dir: 'apps/www/src/app/(app)/account', ext: /\.(?:ts|tsx)$/u },
   { dir: 'apps/www/src/app/(app)/blocks', ext: /\.(?:ts|tsx)$/u },
   { dir: 'apps/www/src/app/(app)/privacy', ext: /\.(?:ts|tsx)$/u },
@@ -174,7 +164,6 @@ export const scanPlateBrandText = (file, source) => {
     return [];
   }
   const checkPlite =
-    !PLITE_ALLOWLISTED_FILES.has(file) &&
     !V2_ONLY_FILES.has(file) &&
     !file.startsWith('apps/www/src/app/(app)/terms/') &&
     !file.startsWith('apps/www/src/app/(app)/privacy/');
