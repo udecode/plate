@@ -14,16 +14,61 @@ const TooltipAnchorContext = React.createContext<{
   triggerEl: Element | null;
 } | null>(null);
 
+const OPEN_OVERLAY_SELECTOR =
+  '[role="menu"][data-open], [data-slot="menu-content"][data-open], [data-slot="popover-content"][data-open], [data-slot="select-content"][data-open]';
+
+function hasExternalOpenOverlay(triggerEl: Element | null) {
+  const doc =
+    triggerEl?.ownerDocument ??
+    (typeof document === 'undefined' ? null : document);
+  if (!doc) return false;
+
+  for (const overlay of doc.querySelectorAll(OPEN_OVERLAY_SELECTOR)) {
+    if (!triggerEl || !overlay.contains(triggerEl)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 export function Tooltip({
   children,
+  onOpenChange,
   ...props
 }: React.ComponentProps<typeof ShadcnTooltip>) {
-  const [triggerEl, setTriggerEl] = React.useState<Element | null>(null);
-  const value = React.useMemo(() => ({ setTriggerEl, triggerEl }), [triggerEl]);
+  const [triggerEl, setTriggerElState] = React.useState<Element | null>(null);
+  const triggerElRef = React.useRef<Element | null>(null);
+  const setTriggerEl = React.useCallback((el: Element | null) => {
+    triggerElRef.current = el;
+    setTriggerElState(el);
+  }, []);
+  const value = React.useMemo(
+    () => ({ setTriggerEl, triggerEl }),
+    [setTriggerEl, triggerEl]
+  );
 
   return (
     <TooltipAnchorContext.Provider value={value}>
-      <ShadcnTooltip {...props}>{children}</ShadcnTooltip>
+      <ShadcnTooltip
+        {...props}
+        onOpenChange={(nextOpen, details) => {
+          if (
+            nextOpen &&
+            (details.reason === 'trigger-hover' ||
+              details.reason === 'trigger-focus') &&
+            hasExternalOpenOverlay(triggerElRef.current)
+          ) {
+            details.cancel();
+
+            return;
+          }
+
+          onOpenChange?.(nextOpen, details);
+        }}
+      >
+        {children}
+      </ShadcnTooltip>
     </TooltipAnchorContext.Provider>
   );
 }

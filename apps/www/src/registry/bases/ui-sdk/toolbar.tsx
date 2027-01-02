@@ -40,13 +40,22 @@ function useComposedRef<T>(
   );
 }
 
+function slotRender(tag: 'button' | 'div' | 'input', dataSlot?: string) {
+  return dataSlot
+    ? React.createElement(tag, { 'data-slot': dataSlot })
+    : undefined;
+}
+
 export function Toolbar({
   className,
+  'data-slot': dataSlot,
   onOverlayOpenChange,
   ref,
+  render,
   tooltipSide,
   ...props
 }: React.ComponentProps<typeof ToolbarPrimitiveRoot> & {
+  'data-slot'?: string;
   onOverlayOpenChange?: (open: boolean) => void;
   ref?: React.Ref<HTMLDivElement>;
   tooltipSide?: ToolbarTooltipSide;
@@ -63,6 +72,7 @@ export function Toolbar({
       <ToolbarPrimitiveRoot
         ref={rootRef}
         className={cn('relative flex select-none items-center', className)}
+        render={render ?? slotRender('div', dataSlot)}
         {...props}
       />
     </ToolbarOverlayProvider>
@@ -85,6 +95,7 @@ const dropdownArrowVariants = cva(
 export function ToolbarButton({
   children,
   className,
+  'data-slot': dataSlot,
   isDropdown,
   onKeyDown,
   onMouseDown,
@@ -101,6 +112,7 @@ export function ToolbarButton({
   ...props
 }: {
   children?: React.ReactNode;
+  'data-slot'?: string;
   isDropdown?: boolean;
   pressed?: boolean;
   tooltip?: React.ReactNode;
@@ -143,6 +155,7 @@ export function ToolbarButton({
       aria-label={typeof tooltip === 'string' ? tooltip : undefined}
       aria-pressed={pressed}
       data-state={pressed === undefined ? undefined : pressed ? 'on' : 'off'}
+      render={slotRender('button', dataSlot)}
       {...props}
       {...overlayButtonProps}
     >
@@ -178,15 +191,17 @@ export function ToolbarButton({
 export function ToolbarSplitButtonPrimary({
   children,
   className,
+  'data-slot': dataSlot,
   onKeyDown,
   onMouseDown,
   onPointerCancel,
   onPointerDown,
+  render,
   size = 'sm',
   variant,
   ...props
 }: Omit<React.ComponentPropsWithoutRef<typeof ToolbarPrimitiveButton>, 'size'> &
-  VariantProps<typeof toggleVariants>) {
+  VariantProps<typeof toggleVariants> & { 'data-slot'?: string }) {
   const overlayButtonProps = useToolbarOverlayButtonProps({
     'aria-expanded': props['aria-expanded'],
     'aria-haspopup': props['aria-haspopup'],
@@ -206,6 +221,7 @@ export function ToolbarSplitButtonPrimary({
         'group-data-[pressed=true]:bg-accent group-data-[pressed=true]:text-accent-foreground',
         className
       )}
+      render={render ?? slotRender('button', dataSlot)}
       type="button"
       {...props}
       {...overlayButtonProps}
@@ -217,15 +233,17 @@ export function ToolbarSplitButtonPrimary({
 
 export function ToolbarSplitButtonSecondary({
   className,
+  'data-slot': dataSlot,
   onKeyDown,
   onMouseDown,
   onPointerCancel,
   onPointerDown,
+  render,
   size = 'sm',
   variant,
   ...props
 }: React.ComponentPropsWithoutRef<typeof ToolbarPrimitiveButton> &
-  VariantProps<typeof toggleVariants>) {
+  VariantProps<typeof toggleVariants> & { 'data-slot'?: string }) {
   const overlayButtonProps = useToolbarOverlayButtonProps({
     'aria-expanded': props['aria-expanded'],
     'aria-haspopup': props['aria-haspopup'],
@@ -246,6 +264,7 @@ export function ToolbarSplitButtonSecondary({
         'group-data-[pressed=true]:bg-accent group-data-[pressed=true]:text-accent-foreground',
         className
       )}
+      render={render ?? slotRender('button', dataSlot)}
       type="button"
       {...props}
       {...overlayButtonProps}
@@ -257,16 +276,20 @@ export function ToolbarSplitButtonSecondary({
 
 export function ToolbarInput({
   className,
+  'data-slot': dataSlot,
+  render,
   ...props
-}: React.ComponentProps<typeof ToolbarPrimitiveInput>) {
+}: React.ComponentProps<typeof ToolbarPrimitiveInput> & {
+  'data-slot'?: string;
+}) {
   return (
     <ToolbarPrimitiveInput
-      data-slot="toolbar-input"
       className={cn(
         'flex h-full min-w-0 bg-transparent text-base outline-none disabled:pointer-events-none disabled:opacity-50 sm:text-sm',
         TOOLBAR_DISABLED_CLASS,
         className
       )}
+      render={render ?? slotRender('input', dataSlot)}
       {...props}
     />
   );
