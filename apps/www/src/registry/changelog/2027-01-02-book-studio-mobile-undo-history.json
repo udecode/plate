@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "id": "2027-01-02-book-studio-mobile-undo-history",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2027-01-02-book-studio-mobile-undo-history.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2027-01-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Skip undo history when responsive viewport geometry updates Book Studio page size",
+  "targets": [
+    {
+      "name": "book-studio",
+      "files": [
+        "apps/www/src/registry/components/editor/book-studio-mirror.tsx",
+        "apps/www/src/registry/components/editor/book-studio-model.ts",
+        "apps/www/src/registry/components/editor/book-studio.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2027-01-02-book-studio-skip-undo-history-when-959a54ce",
+      "kind": "fix",
+      "summary": "Skip undo history when responsive viewport geometry updates Book Studio page size",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["book-studio"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2027-01-02",
+          "entry": "2027-01-02-book-studio-mobile-undo-history",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

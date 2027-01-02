@@ -46,19 +46,13 @@ import {
   resolveDOMNode,
   viewFacet,
 } from 'platejs/dom';
-import {
-  normalizePageMargins,
-  type PageLayoutPage,
-  pageSettingsCodec,
-  paginationSetPage,
-} from 'platejs/pagination';
+import type { PageLayoutPage } from 'platejs/pagination';
 import {
   pagedPrint,
   pagedRows,
   PaginationContent,
   PaginationPlugin,
   type PaginationRenderPageProps,
-  paginationGetPage,
   spreadKeys,
   useLayoutIntrospector,
   usePageLayout,
@@ -143,6 +137,7 @@ import {
   reduceBookStage,
   resolveBookSpread,
   SPREAD_MIN_WIDTH,
+  syncBookPageGeometry,
   toEditorValue,
   valueChildren,
 } from '@/registry/components/editor/book-studio-model';
@@ -667,26 +662,7 @@ function BookReader({
       : 0.87;
 
   React.useLayoutEffect(() => {
-    const current = paginationGetPage(editor);
-    const margins = normalizePageMargins(current.margins);
-
-    if (
-      current.size?.widthPx === pageGeometry.width &&
-      current.size?.heightPx === pageGeometry.height &&
-      margins.left === pageGeometry.margins.left &&
-      margins.top === pageGeometry.margins.top
-    ) {
-      return;
-    }
-
-    paginationSetPage(
-      editor,
-      pageSettingsCodec.decode({
-        margins: { ...pageGeometry.margins },
-        preset: 'letter',
-        size: { heightPx: pageGeometry.height, widthPx: pageGeometry.width },
-      })
-    );
+    syncBookPageGeometry(editor, pageGeometry);
   }, [editor, pageGeometry]);
   const chapterTitleFor = (pageIndex: number) =>
     slices[pageIndex]?.chapterTitle ?? 'Chapter I';

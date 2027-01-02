@@ -1,5 +1,17 @@
 import { cn } from 'cn';
-import { isElementNode, type NodeJSON, type valueOf } from 'platejs';
+import {
+  type Editor,
+  isElementNode,
+  type NodeJSON,
+  recordSet,
+  type valueOf,
+} from 'platejs';
+import {
+  normalizePageMargins,
+  PAGE_SETTINGS_FIELD_KEY,
+  pageSettingsCodec,
+  paginationGetPage,
+} from 'platejs/pagination';
 
 const nodeText = (node: NodeJSON): string =>
   isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
@@ -903,4 +915,36 @@ export function buildRewriteHunk(
     insertText: after.slice(start, after.length - tail),
     start,
   };
+}
+
+/** Syncs responsive page geometry without recording an undo entry. */
+export function syncBookPageGeometry(
+  editor: Editor,
+  pageGeometry: BookPageGeometry
+): void {
+  if (editor.readOnly) return;
+  const current = paginationGetPage(editor);
+  const margins = normalizePageMargins(current.margins);
+
+  if (
+    current.size?.widthPx === pageGeometry.width &&
+    current.size?.heightPx === pageGeometry.height &&
+    margins.left === pageGeometry.margins.left &&
+    margins.top === pageGeometry.margins.top
+  ) {
+    return;
+  }
+
+  const value = pageSettingsCodec.decode({
+    margins: { ...pageGeometry.margins },
+    preset: 'letter',
+    size: { heightPx: pageGeometry.height, widthPx: pageGeometry.width },
+  });
+
+  editor.update(
+    (tx) => {
+      recordSet(tx, 'shared-state', PAGE_SETTINGS_FIELD_KEY, { value });
+    },
+    { save: false }
+  );
 }

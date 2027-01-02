@@ -43,6 +43,64 @@ const getExtension = (path: string) => path.split('.').pop() ?? 'tsx';
 
 const getFileName = (path: string) => path.split('/').pop() ?? path;
 
+function getSourceFileLabels(
+  files: ReadonlyArray<Pick<SourceFile, 'path' | 'target'>>
+): Map<string, string> {
+  const entries = files.map((file) => {
+    const fullPath = file.target ?? file.path;
+
+    return {
+      fullPath,
+      key: file.path,
+      segments: fullPath.split('/').filter(Boolean),
+    };
+  });
+
+  const depths = new Map(entries.map((entry) => [entry.key, 1]));
+
+  let changed = true;
+  while (changed) {
+    changed = false;
+    const groups = new Map<string, typeof entries>();
+
+    for (const entry of entries) {
+      const depth = depths.get(entry.key) ?? 1;
+      const label = entry.segments.slice(-depth).join('/') || entry.fullPath;
+      const group = groups.get(label);
+
+      if (group) {
+        group.push(entry);
+      } else {
+        groups.set(label, [entry]);
+      }
+    }
+
+    for (const group of groups.values()) {
+      if (group.length < 2) continue;
+
+      for (const entry of group) {
+        const depth = depths.get(entry.key) ?? 1;
+
+        if (depth < entry.segments.length) {
+          depths.set(entry.key, depth + 1);
+          changed = true;
+        }
+      }
+    }
+  }
+
+  return new Map(
+    entries.map((entry) => {
+      const depth = depths.get(entry.key) ?? 1;
+
+      return [
+        entry.key,
+        entry.segments.slice(-depth).join('/') || entry.fullPath,
+      ];
+    })
+  );
+}
+
 export function BlockSourceView({
   className,
   locale,
@@ -101,6 +159,8 @@ export function BlockSourceView({
   const extension = getExtension(file.path);
   const fullPath = file.target ?? file.path;
   const hasFileList = source.files.length > 1;
+  const fileLabels = getSourceFileLabels(source.files);
+  const activeLabel = fileLabels.get(file.path) ?? getFileName(fullPath);
   const openFile = (path: string) => {
     reset();
     selectFile(path);
@@ -119,6 +179,7 @@ export function BlockSourceView({
           <SourceFileList
             activePath={file.path}
             className="min-h-0 flex-1"
+            fileLabels={fileLabels}
             files={source.files}
             label={copy.files}
             onSelect={openFile}
@@ -145,7 +206,7 @@ export function BlockSourceView({
             >
               {getIconForLanguageExtension(extension)}
               <MiddleTruncate className="font-mono" title="">
-                {getFileName(fullPath)}
+                {activeLabel}
               </MiddleTruncate>
               <span className="ml-auto flex shrink-0 items-center gap-1 text-code-foreground/75 tabular-nums">
                 {copy.fileCount(source.files.length)}
@@ -190,6 +251,7 @@ export function BlockSourceView({
           <SourceFileList
             activePath={file.path}
             className="shrink-0 border-b bg-background sm:hidden"
+            fileLabels={fileLabels}
             files={source.files}
             id={filesId}
             label={copy.files}
@@ -225,6 +287,7 @@ export function BlockSourceView({
 function SourceFileList({
   activePath,
   className,
+  fileLabels,
   files,
   id,
   label,
@@ -232,6 +295,7 @@ function SourceFileList({
 }: {
   activePath: string;
   className: string;
+  fileLabels: ReadonlyMap<string, string>;
   files: readonly SourceFile[];
   id?: string;
   label: string;
@@ -291,7 +355,9 @@ function SourceFileList({
               onClick={() => onSelect(item.path)}
             >
               {getIconForLanguageExtension(getExtension(item.path))}
-              <MiddleTruncate title="">{getFileName(name)}</MiddleTruncate>
+              <MiddleTruncate title="">
+                {fileLabels.get(item.path) ?? getFileName(name)}
+              </MiddleTruncate>
             </button>
           );
         })}
