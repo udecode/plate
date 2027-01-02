@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.218
+
+### Patch Changes
+
+- [`b56e662`](https://github.com/udecode/plate/commit/b56e662f616acce1def5dc247cc2ea99f948bcb5) by [@zbeyens](https://github.com/zbeyens) – Preserve append order for rapid inserts on an empty database when hosts renumber rows with `rankKey`.
+
 ## 54.0.0-beta.217
 
 ### Patch Changes

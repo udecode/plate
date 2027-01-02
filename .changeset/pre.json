@@ -173,6 +173,7 @@
     "fix-core-keys-actor-tiles-relay",
     "fix-core-tree-inject-scroll-style",
     "fix-culled-widgets-and-readonly-history",
+    "fix-database-empty-table-append-order",
     "fix-decorator-refresh-widget-focus",
     "fix-delete-backward-sibling-join",
     "fix-details-delete-and-dnd-nested-drop",
