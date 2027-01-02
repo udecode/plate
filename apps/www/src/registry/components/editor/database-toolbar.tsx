@@ -9,6 +9,8 @@ import {
   ChartGanttIcon,
   CheckIcon,
   ChevronDownIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
   CopyIcon,
   EyeIcon,
   EyeOffIcon,
@@ -456,6 +458,7 @@ export function DatabaseViewTabs({
   );
   const {
     attach: attachTablist,
+    canScrollLeft,
     canScrollRight,
     scrollRef: tablistRef,
   } = useHorizontalScrollFade<HTMLDivElement>(
@@ -497,7 +500,7 @@ export function DatabaseViewTabs({
   return (
     <div className="relative max-w-full min-w-0">
       <div
-        className="flex max-w-full min-w-0 [scrollbar-width:none] flex-nowrap items-center gap-1 overflow-x-auto text-muted-foreground max-sm:pr-6"
+        className="flex max-w-full min-w-0 [scrollbar-width:none] flex-nowrap items-center gap-1 overflow-x-auto text-muted-foreground max-sm:pr-9"
         onKeyDown={(event) => {
           if (
             menuViewId !== null ||
@@ -630,12 +633,59 @@ export function DatabaseViewTabs({
           viewIndex={activeViewIndex}
         />
       )}
+      {canScrollLeft && (
+        <div
+          className="pointer-events-none absolute inset-y-0 left-0 z-10 flex items-center bg-linear-to-r from-background from-65% via-background/90 to-transparent pr-4"
+          data-database-tabs-scroll-fade="left"
+        >
+          <button
+            aria-label="Scroll views left"
+            className={cn(
+              'pointer-events-auto inline-flex size-7 shrink-0 touch-manipulation items-center justify-center rounded-full border border-border/80 bg-background text-muted-foreground shadow-2xs transition-colors hover:bg-accent hover:text-foreground active:bg-accent/80 md:size-6',
+              toolbarFocusRingClassName
+            )}
+            onClick={() => {
+              const list = tablistRef.current;
+              if (!list) return;
+              list.scrollBy({
+                behavior: 'smooth',
+                left: -Math.max(140, Math.round(list.clientWidth * 0.6)),
+              });
+            }}
+            tabIndex={-1}
+            title="Previous views"
+            type="button"
+          >
+            <ChevronLeftIcon className="size-3.5" />
+          </button>
+        </div>
+      )}
       {canScrollRight && (
         <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-y-0 right-0 z-10 w-8 bg-linear-to-l from-background from-20% via-background/85 via-60% to-transparent"
+          className="pointer-events-none absolute inset-y-0 right-0 z-10 flex items-center bg-linear-to-l from-background from-65% via-background/90 to-transparent pl-4"
           data-database-tabs-scroll-fade="right"
-        />
+        >
+          <button
+            aria-label="Scroll views right"
+            className={cn(
+              'pointer-events-auto inline-flex size-7 shrink-0 touch-manipulation items-center justify-center rounded-full border border-border/80 bg-background text-muted-foreground shadow-2xs transition-colors hover:bg-accent hover:text-foreground active:bg-accent/80 md:size-6',
+              toolbarFocusRingClassName
+            )}
+            onClick={() => {
+              const list = tablistRef.current;
+              if (!list) return;
+              list.scrollBy({
+                behavior: 'smooth',
+                left: Math.max(140, Math.round(list.clientWidth * 0.6)),
+              });
+            }}
+            tabIndex={-1}
+            title="More views"
+            type="button"
+          >
+            <ChevronRightIcon className="size-3.5" />
+          </button>
+        </div>
       )}
     </div>
   );
