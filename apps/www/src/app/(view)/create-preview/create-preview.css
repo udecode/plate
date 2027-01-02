@@ -2,3 +2,8 @@
 @import 'shadcn/tailwind.css';
 
 @import '../../../registry/styles/style-nova.css' layer(base);
+
+/* Single-weight presets (e.g. Instrument Serif) still need visible bold marks in the editor preview. */
+body {
+  font-synthesis-weight: auto;
+}

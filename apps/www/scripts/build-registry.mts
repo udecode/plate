@@ -476,7 +476,16 @@ try {
     'src/__registry__/create-preview.sha256'
   );
   const previewGeneratorSha256 = sha256(
-    await readFile(path.join(root, 'scripts/create-preview-trees.mts'))
+    Buffer.concat(
+      await Promise.all(
+        [
+          'scripts/create-preview-trees.mts',
+          'scripts/icon-names.mts',
+          'scripts/icon-placeholders.mts',
+          'scripts/lucide-icons.mts',
+        ].map((relPath) => readFile(path.join(root, relPath)))
+      )
+    )
   );
   const previewInputSha256 = sha256(`${inputSha256}:${previewGeneratorSha256}`);
   const previewStamp = await readFile(previewStampPath, 'utf-8').catch(

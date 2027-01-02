@@ -746,11 +746,11 @@ const ICON_NAMES: Record<string, IconNames> = {
     tabler: 'IconLink',
   },
   List: {
-    hugeicons: 'Menu01Icon',
+    hugeicons: 'LeftToRightListBulletIcon',
     lucide: 'ListIcon',
-    phosphor: 'ListIcon',
+    phosphor: 'ListBulletsIcon',
     remixicon: 'RiListUnordered',
-    tabler: 'IconListDetails',
+    tabler: 'IconList',
   },
   ListChecks: {
     hugeicons: 'CheckListIcon',
@@ -942,11 +942,11 @@ const ICON_NAMES: Record<string, IconNames> = {
     tabler: 'IconBucketDroplet',
   },
   Paintbrush: {
-    hugeicons: 'PaintBoardIcon',
+    hugeicons: 'PaintBrush03Icon',
     lucide: 'PaintbrushIcon',
-    phosphor: 'PaletteIcon',
-    remixicon: 'RiPaletteLine',
-    tabler: 'IconPalette',
+    phosphor: 'PaintBrushIcon',
+    remixicon: 'RiBrushLine',
+    tabler: 'IconBrush',
   },
   Palette: {
     hugeicons: 'PaintBoardIcon',

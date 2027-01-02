@@ -47,6 +47,8 @@ function computeNamespacePrefix(appRoot: string) {
     'scripts/registry-style-transform.mts',
     'scripts/registry-style-materializer.mts',
     'scripts/create-preview-trees.mts',
+    'scripts/icon-names.mts',
+    'scripts/icon-placeholders.mts',
     'scripts/vendored-shadcn.mts',
   ]) {
     const fullPath = path.join(appRoot, relPath);

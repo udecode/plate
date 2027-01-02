@@ -169,6 +169,21 @@ function splitCommandUnits(
   return units;
 }
 
+function renderCommandUnits(command: string) {
+  const units = splitCommandUnits(command);
+
+  return units.map((unit, index) => (
+    <React.Fragment key={unit.id}>
+      {index > 0 ? ' ' : null}
+      <span className="inline-block whitespace-nowrap">{unit.text}</span>
+    </React.Fragment>
+  ));
+}
+
+function isCommandLine(line: string) {
+  return line.includes(' --') || /^(?:npx|pnpm|yarn|bunx)\s/u.test(line);
+}
+
 export function CodeBlock({
   prompt,
   text,
@@ -177,31 +192,37 @@ export function CodeBlock({
   text: string;
 }) {
   if (prompt) {
+    const lines = text.split('\n');
+    const seen = new Map<string, number>();
+
     return (
       <pre
-        className="min-w-0 rounded-lg border bg-muted/50 px-3 py-2.5 font-mono text-xs/relaxed [overflow-wrap:anywhere] whitespace-pre-wrap"
+        className="min-w-0 overflow-x-auto rounded-lg border bg-muted/50 px-3 py-2.5 font-mono text-xs/relaxed [overflow-wrap:anywhere] whitespace-pre-wrap"
         data-slot="get-code-output"
       >
-        <code>{text}</code>
+        <code>
+          {lines.map((line, index) => {
+            const count = (seen.get(line) ?? 0) + 1;
+            seen.set(line, count);
+
+            return (
+              <React.Fragment key={`${line}#${count}`}>
+                {index > 0 ? '\n' : null}
+                {isCommandLine(line) ? renderCommandUnits(line) : line}
+              </React.Fragment>
+            );
+          })}
+        </code>
       </pre>
     );
   }
-
-  const units = splitCommandUnits(text);
 
   return (
     <pre
       className="min-w-0 overflow-x-auto rounded-lg border bg-muted/50 px-3 py-2.5 font-mono text-xs/relaxed whitespace-normal select-all"
       data-slot="get-code-output"
     >
-      <code>
-        {units.map((unit, index) => (
-          <React.Fragment key={unit.id}>
-            {index > 0 ? ' ' : null}
-            <span className="inline-block whitespace-nowrap">{unit.text}</span>
-          </React.Fragment>
-        ))}
-      </code>
+      <code>{renderCommandUnits(text)}</code>
     </pre>
   );
 }
