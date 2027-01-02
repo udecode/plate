@@ -1,25 +1,42 @@
 ---
-title: 法务红线与分级披露
-description: 运行受众分级文档投影、PII 检测与交易对手子房间、版本化法务条款手册重锚定，以及 Word .docx 修订导入与审阅助手。
+title: 法律修订 (Legal Redlines)
+description: 运行受众文档披露投影、PII 检测、交易对手子空间、版本化法律条款 playbook，以及 Word .docx 修订追踪内容的接收与审查。
 ---
 
 <ProSliceInfo name="legal-redlines" />
 
-## 包含模块
+基于 MIT 协议的 [`platejs/docx`](/docs/docx) 导入与导出功能以及[作者更改](/docs/authored-changes)构建。
 
-- **受众分级披露与 PII 检测：** 按标题/标签页投影、确定性与可插拔 AI PII 检测、洁净导出与交易对手子房间对账。
-- **条款手册与红线往返：** 版本化法务条款评估、无标记 `.docx` 重锚定与带 SHA-256 回执的红线导出。
-- **变更请求与 Word 修订：** 支持建议模式与直接红线模式的 `.docx` 修订导入与多作者审阅。
+## 功能特性
+
+- **受众披露与 PII 检测：** 按标题和标签页针对不同受众投影文档，运行确定性及可插拔的 AI 检测以识别 PII 和特权条款，输出干净的 DOCX/HTML/Markdown 导出内容，并调和来自隔离的交易对手子空间的编辑。
+- **条款 Playbook 与修订双向往返：** 根据版本化的法律条款 playbook 评估合同，针对去除标记后的 `.docx` 返回内容重新锚定标记，导出带有 SHA-256 凭证的修订，并提供与存储解耦的 Cloudflare Worker API。
+- **变更请求与 Word 修订：** 以提议（`granularity: 'document' | 'block'`）或直接修订模式导入 Word `.docx` 追踪更改，支持多作者冲突分析、级联决策以及选择性决策回滚辅助方法。
 
 ## 安装与部署
 
 ```bash
 npx shadcn@latest add @plate-pro/legal-redlines
-npx @platejs/cli@beta sync @plate-pro/legal-redlines
+npx @platejs/cli sync @plate-pro/legal-redlines
 ```
 
-使用 `plate-deploy-cloudflare` 技能中的 `deploy-legal-redlines-worker.mjs` 部署。
+使用来自 `plate-deploy-cloudflare` Pro skill 的 `deploy-legal-redlines-worker.mjs` 在 Cloudflare Workers 上进行部署。
 
-## 配套 Business 安全包
+## 包含私有参考文档
 
-- [`@plate-business/security-kernel`](/cn/docs/business/security-kernel)（`redaction`、`scoped-lens`、`approvals`）
+安装或同步时会复制 `@lib/legal-redlines/README.md`，其中包含已安装文件的映射表、Playbooks Worker 路由前缀、依赖项以及 `deploy-legal-redlines-worker.mjs --check` 命令。
+
+## 搭配 Business 扩展包
+
+- [`@plate-business/security-kernel`](/docs/business/security-kernel) (Core)：接入 `redaction`、`scoped-lens`、签名对比凭证（`approvals`），以及 `governance` 利益冲突防火墙（ethical-wall）隔离、锁定条款和固定版本的章节签批。
+
+## 相关内容
+
+- [作者更改](/docs/authored-changes)
+- [建议](/docs/suggestion)
+- [审批示例 (Approvals Demo)](/blocks/approvals-demo)
+- [Diff 与合并](/docs/diff)
+- [DOCX](/docs/docx)
+- [块锁定](/docs/lock)
+- [Pro 安装](/docs/pro/installation)
+- [定价](/pricing)

@@ -1,0 +1,140 @@
+---
+title: 段落边框与底纹
+description: 为块级元素设置各边独立的段落边框和全宽底纹样式。
+---
+
+`ParagraphBorderPlugin` 和 `ParagraphShadingPlugin` 可以为目标块级元素添加块级边框（`paragraphBorder`）和全宽背景底纹（`paragraphShading`），与行内文本的 `HighlightPlugin` 标记区分开来。这两个插件在实时编辑器、`EditorStatic`、HTML 和 Markdown 中的渲染效果完全一致。
+
+<PackageInfo>
+
+## 特性
+
+- 块级 `paragraphBorder` 配置，支持各边独立标识（`top`、`bottom`、`left`、`right`、`between`）、描边宽度 `width`（`> 0` 至 `24` px，默认 `1`）、虚线样式 `style`（`'solid' | 'dashed' | 'dotted'`，默认 `'solid'`）、安全的 CSS `color`（默认 `'currentColor'`）以及内边距 `padding`（`0` 至 `96` px）。
+- 自动相邻段落分组：当连续块具有相同的边框或底纹时，自动折叠内部边框与垂直外边距，且在 `between: true` 时绘制内部水平分隔线。
+- 全宽 `paragraphShading` 背景颜色，经过 CSS 安全性校验，会自动拒绝 `transparent`、`none` 及不安全的值。
+- 对称的 HTML（`data-editor-html-paragraph-border`、`data-editor-html-paragraph-border-between`、行内边框和 `background-color` 样式）和 Markdown（`<p style="...">`）双向转换。
+- [清除格式](/docs/clear-formatting) 可同时清除完全覆盖块上的 `paragraphBorder` 和 `paragraphShading`。
+- 基于 MIT 协议的 `ParagraphBorderToolbarButton` 弹出框（`@plate/paragraph-border-toolbar-button`），支持边框各边切换、预设样式、描边宽度、虚线样式、内边距和底纹色板。
+
+</PackageInfo>
+
+## 套件与工具栏用法
+
+<Steps>
+
+### 注册插件
+
+添加 `ParagraphBorderPlugin` 和 `ParagraphShadingPlugin`（在无头/静态配置下使用相应的 `ParagraphBorderPlugin` 和 `ParagraphShadingPlugin`），并为可以接收边框或底纹的块级元素配置 `targetPlugins`：
+
+```tsx
+import { PLUGINS } from 'platejs';
+import {
+  ParagraphBorderPlugin,
+  ParagraphShadingPlugin,
+} from 'platejs';
+import {
+  useCreateEditor,
+} from 'platejs/react';
+
+const targets = [PLUGINS.paragraph, PLUGINS.heading, PLUGINS.blockquote];
+
+const editor = useCreateEditor({
+  plugins: [
+    ParagraphBorderPlugin.configure({ targetPlugins: targets }),
+    ParagraphShadingPlugin.configure({ targetPlugins: targets }),
+  ],
+});
+```
+
+### 添加工具栏控件
+
+从 Plate registry 安装 `ParagraphBorderToolbarButton`：
+
+```bash
+npx shadcn@latest add @plate/paragraph-border-toolbar-button
+```
+
+在固定或浮动工具栏中渲染 `<ParagraphBorderToolbarButton />`。当未安装任一插件时该按钮会自动隐藏，在编辑器处于只读状态时会自动禁用：
+
+```tsx
+import { ParagraphBorderToolbarButton } from '@/components/editor/paragraph-border-toolbar-button';
+
+export function ParagraphStyleControls() {
+  return <ParagraphBorderToolbarButton />;
+}
+```
+
+</Steps>
+
+## 编程式更新
+
+使用插件提供的更新方法在当前选区或目标范围内应用或清除边框与底纹：
+
+```tsx
+import {
+  ParagraphBorderPlugin,
+  ParagraphShadingPlugin,
+  paragraphBorderClear,
+  paragraphBorderSet,
+  paragraphShadingClear,
+  paragraphShadingSet,
+} from 'platejs';
+
+paragraphBorderSet(editor, {
+  top: true,
+  bottom: true,
+  left: true,
+  right: true,
+  between: true,
+  width: 1.5,
+  style: 'solid',
+  color: '#2563eb',
+  padding: 12,
+});
+
+paragraphShadingSet(editor, 'rgba(59, 130, 246, 0.14)');
+
+paragraphBorderClear(editor);
+paragraphShadingClear(editor);
+```
+
+传入没有启用任何边的边框对象（或无效值）将取消设置 `paragraphBorder`。传入空字符串、`transparent` 或无效的颜色字符串将取消设置 `paragraphShading`。
+
+## 分组与序列化
+
+- **相邻段落分组：** `paragraphBorder` 和 `paragraphShading` 属性相同的连续同级块会合并为一个视觉外框。内部的顶部/底部边框和垂直外边距会折叠，从而使连续设置样式的段落整齐合并；若设置了 `between: true`，则会在组内的同级段落之间绘制一条水平分隔线。
+- **HTML 双向转换：** `ParagraphBorderPlugin` 将激活的边编码为 CSS `border-top` / `border-bottom` / `border-left` / `border-right` 以及 `padding`，并输出 `data-editor-html-paragraph-border-between="true"`（当仅使用 `between` 而没有外边框时输出 `data-editor-html-paragraph-border`）。`ParagraphShadingPlugin` 则编码和解码行内 `background-color` 样式。
+- **Markdown 双向转换：** 包含 `paragraphBorder` 或 `paragraphShading` 的段落会在必要时序列化为带有 `data-border-between` / `data-paragraph-border` 属性的 `<p style="...">`，并能重新解析为相同的块属性。
+- **静态渲染：** 两个插件均通过 `injectFacet` 注入样式，因此 `EditorStatic` 和 `renderStaticHtml` 与实时编辑器完全一致，无需额外的客户端组件。
+
+## API 参考
+
+| API | Package | 用途 |
+| --- | --- | --- |
+| `ParagraphBorderPlugin` | `platejs` | 无头段落边框插件（`PLUGINS.paragraphBorder`，`paragraphBorder` 属性）。 |
+| `ParagraphBorderPlugin` | `platejs/react` | `ParagraphBorderPlugin` 的 React 封装。 |
+| `ParagraphShadingPlugin` | `platejs` | 无头全宽块级底纹插件（`PLUGINS.paragraphShading`，`paragraphShading` 属性）。 |
+| `ParagraphShadingPlugin` | `platejs/react` | `ParagraphShadingPlugin` 的 React 封装。 |
+| `paragraphBorderSet(editor, border, options?)` | `platejs` / `platejs/react` | 规范化并在匹配的可写块上设置 `paragraphBorder`（若为空则取消设置）。 |
+| `paragraphBorderClear(editor, options?)` | `platejs` / `platejs/react` | 在匹配的可写块上取消设置 `paragraphBorder`。 |
+| `paragraphShadingSet(editor, color, options?)` | `platejs` / `platejs/react` | 校验并在匹配的可写块上设置 `paragraphShading`（若为空或透明则取消设置）。 |
+| `paragraphShadingClear(editor, options?)` | `platejs` / `platejs/react` | 在匹配的可写块上取消设置 `paragraphShading`。 |
+| `isParagraphBorder`, `normalizeParagraphBorder`, `areParagraphBordersEqual` | `platejs` | `ParagraphBorder` 的校验、规范化和相等性辅助函数。 |
+| `isParagraphShading`, `normalizeParagraphShading` | `platejs` | `paragraphShading` 颜色的校验和规范化辅助函数。 |
+| `PARAGRAPH_BORDER_STYLES` | `platejs` | 支持的边框虚线样式（`['solid', 'dashed', 'dotted']`）。 |
+
+## 类型
+
+### `ParagraphBorder`
+
+| 字段 | 类型 | 默认值 | 描述 |
+| --- | --- | --- | --- |
+| `top` | `boolean` *(可选)* | `false` | 绘制顶部边框（或分组段落最外层的顶部边框）。 |
+| `bottom` | `boolean` *(可选)* | `false` | 绘制底部边框（或分组段落最外层的底部边框）。 |
+| `left` | `boolean` *(可选)* | `false` | 绘制左侧边框。 |
+| `right` | `boolean` *(可选)* | `false` | 绘制右侧边框。 |
+| `between` | `boolean` *(可选)* | `false` | 在共享相同边框的相邻段落之间绘制分隔线。 |
+| `width` | `number` *(可选)* | `1` | 描边宽度（以像素为单位，`> 0` 至 `24`）。 |
+| `style` | `'solid' \| 'dashed' \| 'dotted'` *(可选)* | `'solid'` | CSS 边框线型样式（`ParagraphBorderStyle`）。 |
+| `color` | `string` *(可选)* | `'currentColor'` | 用于边框描边的安全 CSS 颜色字符串。 |
+| `padding` | `number` *(可选)* | `undefined` | 段落内边距（以像素为单位，`0` 至 `96`）。 |

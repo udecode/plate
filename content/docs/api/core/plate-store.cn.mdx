@@ -1,23 +1,21 @@
 ---
 title: 编辑器上下文
-description: 通过 Plate React hook 读取编辑器、插件和焦点状态。
+description: 在 React 中读取编辑器上下文、插件 store、容器引用和聚焦历史。
 ---
 
-从 `platejs/react` 导入 Plate 状态 hook。文档状态使用编辑器 hook，插件状态使用
-`usePluginStore`，焦点记录使用事件 hook。
+从 `platejs/react` 导入 Plate 状态 hook。使用编辑器 hook 获取文档状态，使用 `usePluginStore` 获取插件状态，使用事件 hook 获取聚焦历史。
 
 ## 编辑器状态
 
-编辑器 hook 需要位于 `EditorRoot` 下，或位于连接共享 UI 和编辑器的
-[EditorRoot](/docs/api/core/plate-controller) 下。
+在 `EditorRoot` 下渲染编辑器 hook，或者在将共享 UI 连接到其编辑器的控制器 [EditorRoot](/docs/api/core#controller-editorroot-and-plate) 下渲染。
 
 | Hook | 返回值 |
 | --- | --- |
-| `useEditor()` | 匹配的编辑器；没有活动编辑器时抛出错误。 |
-| `useOptionalEditor()` | 匹配的编辑器；控制器中没有匹配编辑器时返回 `null`。 |
-| `useEditorSelector(selector, options?)` | 从所选编辑器派生并订阅的值。 |
+| `useEditor()` | 匹配的编辑器；当没有活跃的编辑器时抛出异常。 |
+| `useOptionalEditor()` | 匹配的编辑器；当其控制器没有匹配的编辑器时返回 `null`。 |
+| `useEditorSelector(selector, options?)` | 从所选编辑器派生的订阅值。 |
 
-hook 使用最近的 `PlateView`、`EditorRoot` 或 `Plate` 所选的编辑器。`useOptionalEditor()` 在没有 provider 或没有所选编辑器时返回 `null`。应用 ID 不参与挂载视图的查找。
+Hook 使用由最近的 `PlateView`、`EditorRoot` 或 `Plate` 所选中的编辑器。在没有 provider 或选中编辑器时，`useOptionalEditor()` 返回 `null`。应用 ID 不会路由已挂载的视图。
 
 ```tsx
 import { useEditorSelector } from 'platejs/react';
@@ -33,22 +31,17 @@ export function EditorStatus() {
 }
 ```
 
-## 容器和生命周期
+## 容器与生命周期
 
-`getEditableElement(editor)` 返回匹配的 滚动容器 引用。挂载前和卸载后，
-其 `current` 值为 `null`。使用它将编辑器 UI 锚定到容器；它不代表可编辑 DOM 元素。
+使用来自 `platejs/dom` 的 `getEditableElement(editor)` 读取已挂载的可编辑 DOM 元素。它在挂载前和卸载后返回 `null`。
 
-`getEditableElement()` 返回匹配视图的 `PlateView` 元素引用，其 `current` 值在挂载前为 `null`。用它读取 DOM 选区，
-或根据文字定位 UI，复制的浮动工具栏就是这样做的。在插件的
-[`caret` slot](/docs/toolbar#act-where-the-caret-is) 中，持有光标的视图挂载在该 slot 的编辑区域内时，
-它是该视图的 `PlateView`。
+`getEditableElement()` 返回匹配视图的 `PlateView` 元素 ref。挂载前其 `current` 值为 `null`。可以使用它读取 DOM 选区或相对文本定位 UI，类似于浮动工具栏的做法。在插件的 [`caret` 插槽](/docs/toolbar#act-where-the-caret-is)中，它是持有光标的视图挂载在插槽编辑区域内时的 `PlateView`。
 
-`EditorRoot` 和 `PlateView` 管理编辑器注册及挂载状态。通过 `EditorRoot` 的 `primary`
-prop 设置主编辑器资格，通过它们的 `readOnly` prop 传入只读状态。
+`EditorRoot` 和 `PlateView` 管理编辑器的注册与挂载状态。通过 `EditorRoot` 的 `primary` prop 设置主编辑器资格，并通过它们的 `readOnly` prop 传递只读状态。
 
 ## 插件状态
 
-插件状态属于已安装的描述符及其编辑器。让描述符推断状态键和 selector 返回值。
+插件状态属于已安装的描述符及其编辑器。由描述符推断状态键和选择器结果。
 
 ```tsx
 import { pluginStoreFacet, provide } from 'platejs';
@@ -60,26 +53,15 @@ export const PanelPlugin = definePlugin({ key: 'panel', build() { return [provid
 export function PanelStatus() {
   const open = usePluginStore(PanelPlugin, 'open');
 
-  return <p>{open ? '面板已打开' : '面板已关闭'}</p>;
+  return <p>{open ? 'Panel open' : 'Panel closed'}</p>;
 }
 ```
 
-在编辑器的 `plugins` 数组中加入 `PanelPlugin`。需要 selector 回调时，使用
-`usePluginStore(PanelPlugin, (state) => state.open)`。通过 `initialViewState`
-声明的视图级状态，使用 `useViewStore(Plugin, key)` 或
-`useViewStore(Plugin, selector, options?)`，也可在首位传入显式编辑器
-（`useViewStore(editor, Plugin, ...)`）订阅指定视图的状态。
-`useEditor().plugin(PanelPlugin)` 返回从描述符推断的 portal，供调用 API；它不会
-订阅插件状态。在 React 渲染之外，通过
-`getPluginStore(editor, PanelPlugin).get('open')` 读取当前值。
+在编辑器的 `plugins` 数组中包含 `PanelPlugin`。使用 `usePluginStore(PanelPlugin, (state) => state.open)` 作为选择器回调。对于使用 `initialViewState` 声明的视图级状态，使用 `useViewStore(Plugin, key)` 或 `useViewStore(Plugin, selector, options?)`；首先传入显式编辑器（`useViewStore(editor, Plugin, ...)`）以读取特定已挂载视图的状态。`useEditor().plugin(PanelPlugin)` 返回描述符推断出的 portal 用于 API 调用；它不会订阅插件状态。在 React 渲染之外，`getPluginStore(editor, PanelPlugin).get('open')` 可读取当前值。
 
-## 焦点记录
+## 聚焦历史
 
-`useEditorFocused()` 读取当前可编辑区域是否拥有焦点。
-`useEditorFocused()` 判断 provider 中的编辑器是否是所属文档中最近获得焦点的编辑器。
-工具栏输入框获得焦点时，结果保持 `true`；同一文档中的另一个编辑器获得焦点，
-或该视图卸载时，结果变为 `false`。不同文档各自维护焦点记录，编辑器 ID 相同
-也不会混淆实例。
+`useEditorFocused()` 读取当前可编辑区域是否拥有焦点。`useEditorFocused()` 读取 provider 的编辑器是否在其所属文档中最后一次获得焦点。当工具栏输入框获得焦点时它保持为 `true`，当该文档中的另一个编辑器获得焦点或聚焦的视图卸载时变为 `false`。不同文档中的编辑器保留独立的聚焦历史，且匹配的编辑器 ID 并不会使它们的实例等同。
 
 ```tsx
 import { useEditorFocused } from 'platejs/react';
@@ -91,12 +73,14 @@ export function EditorTools() {
 }
 ```
 
-在 `EditorRoot` 下（直接渲染或控制器模式下有活动编辑器时）使用此 hook。
-控制器为空时，先用 `useOptionalEditor()` 判断是否挂载包含严格编辑器 hook 的子组件。
-状态、值和选区 hook 都需要活动编辑器。
+在 `EditorRoot` 下渲染此 hook（直接渲染，或在带有活跃编辑器的控制器模式下渲染）。当空控制器没有编辑器时，使用 `useOptionalEditor()` 来保护包含严格编辑器 hook 的子组件。状态、值和选区 hook 都需要活跃的编辑器。
 
 ## 显式编辑器
 
-用 `<Plate editor={editor}>` 将 UI 绑定到已有编辑器；`editor={null}` 表示没有目标。此 provider 不创建文档、历史或可编辑视图。当 `editor` 是 `EditorRoot` 内通过 `useEditor()` 获取的挂载视图时，`useEditor()` 会实时读取该挂载目标。需要在保留具体编辑器类型的同时跳过 provider 上下文订阅时，使用 `useEditorSelector(selector, { editor })` 或 `getPluginStore(editor, Plugin)`；在 `<Plate>` 或 `<EditorRoot>` 内，使用 `usePluginStore(Plugin, select?, equalityFn?)` 或 `useViewStore(Plugin, select?, equalityFn?)` 订阅编辑器级或视图级插件状态。外部 UI 需要共享某个 `EditorRoot` 的视图状态时，请传入 `useEditor()` 返回的挂载视图；无头模型编辑器读取的是基础视图 store。
+使用 `<Plate editor={editor}>` 将 UI 绑定到现有编辑器；`editor={null}` 表示没有目标。此 provider 不会创建文档、历史记录或可编辑视图。当 `editor` 是 `EditorRoot` 内部来自 `useEditor()` 的已挂载视图时，`useEditor()` 会实时读取该挂载目标。若要在选择器中保留具体的编辑器类型而不订阅 provider 上下文，请使用 `useEditorSelector(selector, { editor })`，或通过 `getPluginStore(editor, Plugin)` 直接读取 store。在 `<Plate>` 或 `<EditorRoot>` 内部，`usePluginStore(Plugin, select?, equalityFn?)` 和 `useViewStore(Plugin, select?, equalityFn?)` 分别订阅编辑器级别和视图级别的插件状态。当外部 UI 必须共享 `EditorRoot` 的视图 store 时，请传入来自 `useEditor()` 的已挂载视图；headless 模型的编辑器则读取基础视图 store。
 
-`useEditorReadOnly()` 读取所选视图当前的只读状态；捕获的视图卸载后会拒绝写入。一个模型的多个视图共享文档、插件 store 和撤销历史。
+`useEditorReadOnly()` 读取所选视图的当前权限。被捕获的视图在卸载后将拒绝写入。同一模型的多个视图共享文档内容、插件 store 和撤销历史。
+
+## 导出
+
+<ApiReference entrypoint="platejs/react" symbols={['useEditor', 'useOptionalEditor', 'useEditorSelector', 'usePluginStore', 'useViewStore', 'usePluginStore', 'getPluginStore', 'useEditorFocused']} />

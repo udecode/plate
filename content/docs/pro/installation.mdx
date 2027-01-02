@@ -1,6 +1,6 @@
 ---
 title: Pro Installation
-description: Configure your PLATE_API_KEY, components.json registry, 3-way plate sync upgrades, and plate-plus GitHub access.
+description: Configure your PLATE_API_KEY, components.json registry, 3-way plate sync upgrades, and plate-pro GitHub access.
 ---
 
 Install `@plate-pro/*` source packs and Pro skills directly into your repository using your organization API key from [/account](/account). No private `.npmrc` registry is required.
@@ -34,7 +34,7 @@ Configure `iconLibrary`, `@plate`, and `@plate-pro` in `components.json` (add `@
 {
   "iconLibrary": "lucide",
   "registries": {
-    "@plate": "https://beta.platejs.org/r/{style}/{name}.json",
+    "@plate": "https://platejs.org/r/{style}/{name}.json",
     "@plate-pro": {
       "url": "https://api.platejs.org/r/{name}.json",
       "headers": {
@@ -51,7 +51,7 @@ Configure `iconLibrary`, `@plate`, and `@plate-pro` in `components.json` (add `@
 }
 ```
 
-Keep `"@plate"` pointed at `https://beta.platejs.org/r/{style}/{name}.json` so `{style}` matches your `components.json` style (`ui-sdk-*`, `base-*`, or `radix-*`). Without `iconLibrary`, styled `@plate/*` components leave untransformed `@/components/icon-placeholder` imports.
+Keep `"@plate"` pointed at `https://platejs.org/r/{style}/{name}.json` so `{style}` matches your `components.json` style (`ui-sdk-*`, `base-*`, or `radix-*`). Without `iconLibrary`, styled `@plate/*` components leave untransformed `@/components/icon-placeholder` imports.
 
 ## 3. Install `@plate-pro/*` source packs
 
@@ -74,7 +74,7 @@ Each source pack copies owned TypeScript files and any required MIT `@plate/*` r
 Because source packs install as files you own and edit, use `@platejs/cli sync` to merge upstream updates across releases without overwriting local edits:
 
 ```bash
-npx @platejs/cli@beta sync @plate-pro/collab-do
+npx @platejs/cli sync @plate-pro/collab-do
 ```
 
 Common 3-way sync flags:
@@ -91,32 +91,32 @@ For full cross-release upgrades combining `plate deps`, `plate sync`, codemods, 
 Sync all 4 Pro skills (`plate-deploy-cloudflare`, `plate-deploy-expo`, `plate-deploy-vercel`, `plate-upgrade`) via the authenticated skills endpoint:
 
 ```bash
-npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY
+npx @platejs/cli skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY
 ```
 
 Sync one specific skill with `--skills`:
 
 ```bash
-npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY --skills plate-deploy-cloudflare
+npx @platejs/cli skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY --skills plate-deploy-cloudflare
 ```
 
 Plate Business adds the `plate-security-hardening` skill at its own endpoint:
 
 ```bash
-npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/business --token-env PLATE_API_KEY
+npx @platejs/cli skills sync --registry https://api.platejs.org/skills/business --token-env PLATE_API_KEY
 ```
 
-## 6. Invite developers to the `plate-plus` GitHub org
+## 6. Invite developers to the `plate-pro` GitHub org
 
-Full template repositories (`Plate Space`, `Paper`, `Plate Agent`) and the `plate-plus/pro-skills` mirror live inside the private `plate-plus` GitHub organization.
+Full template repositories (`Plate Space`, `Paper`, `Plate Agent`) and the `plate-pro/pro-skills` mirror live inside the private `plate-pro` GitHub organization.
 
-1. Open [/account](/account) and scroll to **Org GitHub seats (`plate-plus`)**.
+1. Open [/account](/account) and scroll to **Org GitHub seats (`plate-pro`)**.
 2. Enter each developer's GitHub username and click **Invite**.
 3. Buyers and finance leads who do not have a personal GitHub account can sign in with Google and invite developers by GitHub username directly.
 4. Once invited, developers accept the GitHub organization invitation email and can clone repositories or run:
 
 ```bash
-npx skills add plate-plus/pro-skills -y
+npx skills add plate-pro/pro-skills -y
 ```
 
 Pro, Business, and Founding Plus Teams plans include unlimited organization developers. Invite up to 25 developers yourself, with up to 50 invites in any 30 days. Need more? Email [zbeyens@udecode.dev](mailto:zbeyens@udecode.dev) and we'll raise the limit for free. Founding Plus Personal covers 1 developer seat and includes a $299 Year-1 credit toward a Pro organization.

@@ -39,11 +39,11 @@ const VERIFY_HELP_TEXT = [
   '',
   'Setup (Plate Business):',
   '  Set PLATE_VERIFY_KEY to bootstrap and verify the signed plate-verify bundle:',
-  '    PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli@beta verify --suite auto',
+  '    PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli verify --suite auto',
   '  Or install plate-verify in node_modules/.bin or PATH.',
   '  GitHub Actions: udecode/plate-verify-action@v1',
   '  Live Red PR:    https://github.com/udecode/plate-verify-demo/pull/1',
-  '  Docs:           https://beta.platejs.org/docs/business/verify',
+  '  Docs:           https://platejs.org/docs/business/verify',
   '',
 ].join('\n');
 

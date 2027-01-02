@@ -21,18 +21,18 @@ Follow this runbook in order when upgrading a v53 codebase: run the codemod, rep
 Run the automated `v53-to-v54` codemod first with `--json` to inspect every rewrite and manual follow-up before modifying files:
 
 ```bash
-npx @platejs/cli@beta codemod v53-to-v54 ./src --dry --json
+npx @platejs/cli codemod v53-to-v54 ./src --dry --json
 ```
 
 Review the JSON diagnostics, then apply the codemod in place (pass `--no-install` when `postinstall` scripts require environment variables):
 
 ```bash
-npx @platejs/cli@beta codemod v53-to-v54 ./src --no-install --json
+npx @platejs/cli codemod v53-to-v54 ./src --no-install --json
 ```
 
 Useful flags: `--dry`, `--json`, `--print`, `--force` (skip the clean git tree check), `--no-install`, and `--no-package-json`.
 
-If residual `@platejs/*` imports kept `platejs` on a v53 version (`platejs-version-unbumped` warning), install `platejs@beta` explicitly before reading `node_modules/platejs/dist/docs/llms.txt`.
+If residual `@platejs/*` imports kept `platejs` on a v53 version (`platejs-version-unbumped` warning), install `platejs` explicitly before reading `node_modules/platejs/dist/docs/llms.txt`.
 
 The codemod handles safe mechanical rewrites automatically:
 
@@ -47,7 +47,7 @@ The codemod handles safe mechanical rewrites automatically:
 Install `platejs` once. Only `@platejs/cli` remains a scoped package.
 
 ```bash
-npm install platejs@beta
+npm install platejs
 ```
 
 | v53 package | v54 subpath | Primary exports / notes |
@@ -649,7 +649,7 @@ Large apps do not need a single-cut rewrite. Install Plate v54 under an npm alia
   "dependencies": {
     "@platejs/core": "^53.3.11",
     "@platejs/basic-nodes": "^53.3.11",
-    "platejs-v54": "npm:platejs@beta"
+    "platejs-v54": "npm:platejs@^54.0.0"
   }
 }
 ```
@@ -659,7 +659,7 @@ Set `"moduleResolution": "bundler"` (or `"node16"` / `"nodenext"`) in `tsconfig.
 ### Migrate one editor surface at a time
 
 ```bash
-npx @platejs/cli@beta codemod v53-to-v54 ./src/features/notes --no-package-json --json
+npx @platejs/cli codemod v53-to-v54 ./src/features/notes --no-package-json --json
 ```
 
 Point imports in that migrated folder to `platejs-v54` (`platejs-v54`, `platejs-v54/react`, `platejs-v54/*`), verify typing, paste, undo/redo, and persistence in the browser, then ship.
@@ -673,7 +673,7 @@ Replace `"platejs-v54"` with `"platejs"`, remove all legacy `@platejs/*` package
 ## Verification checklist
 
 1. Run `tsc --noEmit` directly (do not rely on `next build` if `ignoreBuildErrors` is enabled in development).
-2. Run `npx @platejs/cli@beta generate` if your app commits generated schema types.
+2. Run `npx @platejs/cli generate` if your app commits generated schema types.
 3. Run your `extractLegacyCommentRanges` + `migrateDocument` pipeline against real staging or production v53 fixtures, including documents with comments, suggestions, and decoded Yjs snapshots.
 4. Run a production build and verify typing, Enter/Backspace, undo/redo, copy/paste, formatting shortcuts, and `onValueChange` persistence in a browser.
 

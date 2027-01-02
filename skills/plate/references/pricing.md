@@ -1,6 +1,6 @@
 # Plate pricing
 
-Canonical: https://beta.platejs.org/pricing.md (`/pricing`). Comparison (2026-12-17): https://beta.platejs.org/compare (`/compare.md`). `platejs@54` beta until GA (`plate-upgrade`).
+Canonical: https://platejs.org/pricing.md (`/pricing`). Comparison (2026-12-17): https://platejs.org/compare (`/compare.md`). `platejs@54` (`plate-upgrade`).
 
 ## Plans
 
@@ -15,15 +15,15 @@ Canonical: https://beta.platejs.org/pricing.md (`/pricing`). Comparison (2026-12
 
 **Checkout, guarantee & cure:** Email checkout (`zbeyens@udecode.dev`) until card opens; PO at `/pricing#business-invoice`. Non-refundable once provisioned except 14-day documented supported-stack guarantee (`platejs@54`, React `>=19.2`, Tailwind v4, Node 22+, Next.js 16/TanStack Start, Cloudflare/Vercel, Expo SDK 58) & 7-day non-delivery remedy; 30-day written notice-and-cure period; good-faith disputes keep perpetual fallback.
 
-**Proof & account:** https://beta.platejs.org/security, https://beta.platejs.org/docs/business/verify#complete-37-check-coverage-table, Red PR `udecode/plate-verify-demo#1` (internal controls, not certification). Google-only managers handle keys, billing, and GitHub invites at `/account`. Founding Plus: Personal (€299, 1 seat + $299 Yr-1 Pro credit) & Teams (€799, unlimited devs) keep lifetime Pro, legacy rights, 20% off Business.
+**Proof & account:** https://platejs.org/security, https://platejs.org/docs/business/verify#complete-37-check-coverage-table, Red PR `udecode/plate-verify-demo#1` (internal controls, not certification). Google-only managers handle keys, billing, and GitHub invites at `/account`. Founding Plus: Personal (€299, 1 seat + $299 Yr-1 Pro credit) & Teams (€799, unlimited devs) keep lifetime Pro, legacy rights, 20% off Business.
 
 ## CLI (`PLATE_API_KEY`)
 
 ```bash
 npx shadcn@latest add @plate-pro/<module>
-npx @platejs/cli@beta sync @plate-pro/<module>
-npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY
-PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli@beta verify --suite auto
+npx @platejs/cli sync @plate-pro/<module>
+npx @platejs/cli skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY
+PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli verify --suite auto
 ```
 
 ## Comparison (2026-12-17)

@@ -1,6 +1,6 @@
 ---
 title: 讨论
-description: 在 Floating Discussion 中审阅每个区块的评论和建议。
+description: 在浮动讨论（Floating Discussion）中审阅每个块的评论和建议。
 docs:
   - route: /docs/comment
     title: 评论
@@ -8,35 +8,39 @@ docs:
     title: 建议
 ---
 
-<ComponentPreview name="discussion-demo" />
+<ComponentPreview name="discussion-demo" caption="Click a block discussion indicator to inspect and resolve comments and suggestions together in one popover." />
 
-Discussion 是复制的 UI，用于在一个锚定 popover 中打开区块的评论和 authored change。Authored 提供可复用的 change 状态和激活行为。Comments 是可选功能，并管理自己的 thread record。
+Discussion 是一套复制到项目中的 UI 组件，用于在同一个锚定弹出层（anchored popover）中打开某个块的评论与作者修改（authored changes）。Authored 提供可复用的变更状态与激活逻辑。Comments 保持可选，并独立管理自身的线程记录。
 
-## 所有权
+## 权责划分
 
 | 所有者 | 职责 |
 | --- | --- |
-| `platejs/authored` 和 `platejs/authored/react` | 在文档中保存拟议编辑及其身份，输出语义 change 属性，将它们分组为审阅卡片并决定它们，并提供精确 view 激活和卡片 hooks |
-| `platejs/comments` 和 `platejs/comments/react` | 管理评论记录、引用校验锚点、操作、decoration、激活状态、建议目标附着解析和 `useCommentThreadIndex` |
-| 复制的 `user-directory` 项 | 提供 `UserDirectoryProvider`、`useUser` 和 `useUserDirectory`，用于显示作者姓名和头像 |
-| 复制的 `suggestion` 项 | 配置 `AuthoredReactPlugin` 的内容属性，并组合 `SuggestionKit` |
-| 复制的 `discussion` 项 | 将 authored change 与可选评论 thread 关联，再渲染区块触发器、卡片和 Floating Discussion |
+| `platejs/authored` 与 `platejs/authored/react` | 在文档中存储建议编辑及其标识，发出语义变更属性，将变更分组为审阅卡片，对变更做出裁决，并提供精确视图激活与卡片 Hook |
+| `platejs/comments` 与 `platejs/comments/react` | 管理评论记录、引用校验锚点、操作、修饰（decoration）、激活、变更目标附件解析、`useActiveCommentIds`、`usePendingComment`、`useCommentThread`、`useOpenCommentThreadIds` 以及 `useCommentThreadIndex` |
+| 复制的 `user-directory` 项 | 提供 `UserDirectoryProvider`、`useUser` 和 `useUserDirectory` 用于获取作者姓名与头像 |
+| 复制的 `suggestion` 项 | 配置 `AuthoredReactPlugin` 的内容属性并组合 `SuggestionKit` |
+| 复制的 `discussion` 项 | 将作者变更与可选评论线程关联，然后渲染块触发器、卡片和浮动讨论（Floating Discussion） |
 
-应用把线程行存于自己的表，随每个文档版本保存 `api.anchors()`，通过 `UserDirectoryProvider` 提供作者资料，并通过 `initialState.mutate` 授权持久化写入。审阅 mark 保存在文档的 node 上，审阅记录保存在 document envelope 中。评论 thread 包含语义目标，通过 `attachment(id)` 读取当前位置；目标也可以是稳定的 authored change ID 与成员化身。
+应用程序将评论保存在 `CommentStore` 中（由其决定读写权限），或者随每个文档修订版本一起保存，并通过 `UserDirectoryProvider` 提供作者资料。审阅标记保留在文档节点上，审阅记录则保存在文档信封中。评论线程包含语义目标；当前位置来自 `attachment(id)`，并可引用稳定的作者变更 ID 及其成员形态。
 
-## 安装
+## Kit 用法
 
-安装组合视图和评论工具栏操作。Registry 命令会复制 Comment 和 Suggestion UI 依赖。
+<Steps>
+
+### 安装
+
+安装组合视图与评论工具栏操作。registry 命令会复制其所需的 Comment 和 Suggestion UI 依赖项。
 
 ```bash
 npx shadcn@latest add @plate/discussion @plate/comment-toolbar-button
 ```
 
-`DiscussionKit` 安装 Comments 和完整的审阅 surface。需要审阅 authored change 的编辑器还要添加 `SuggestionKit`。
+`DiscussionKit` 会安装 Comments 及完整的审阅界面。在审阅作者变更的编辑器中添加 `SuggestionKit`。
 
-## 用法
+### 添加 kit
 
-将应用表中的线程行和随文档版本保存的锚点传给 `CommentsPlugin`。`EditorKit` 包含复制的 `SuggestionKit`；较小的 kit 可以显式安装它。
+将数据表中的线程行以及与文档修订版本一同保存的锚点传递给 `CommentsPlugin`。`EditorKit` 包含了复制的 `SuggestionKit`；更小体量的 kit 也可以显式安装它。
 
 ```tsx title="components/editor/discussion-editor.tsx" showLineNumbers
 'use client';
@@ -74,7 +78,7 @@ export function DiscussionEditor({
       ...EditorKit,
       ...DiscussionKit,
       CommentsPlugin.configure({
-        initialState: { initialComments: { anchors, threads } },
+        initialComments: { anchors, threads },
       }),
     ],
     initialValue,
@@ -96,23 +100,24 @@ export function DiscussionEditor({
 }
 ```
 
-较小的 editor 组合可以配置 `platejs/authored/react` 的 `AuthoredReactPlugin`，也可以使用包含默认样式的 `SuggestionKit`。`DiscussionSlots` 从包 hooks 读取 suggestion 状态，不需要 registry 局部的语义 plugin。
+若需更精简的编辑器组合，可直接配置来自 `platejs/authored/react` 的 `AuthoredReactPlugin`，或使用带有默认样式的 `SuggestionKit`。`DiscussionSlots` 从包的 Hook 中读取建议状态；它不需要 registry 本地的语义插件。
+
+</Steps>
 
 ## 审阅模型
 
-Discussion 按区块组合未解决的记录，并在每个区块内按时间排序：
+Discussion 按块对未解决的记录进行分组，并按时间先后对每个块内的记录进行排序：
 
-- 根评论 thread 显示为评论卡片；
-- 待处理的 authored change 显示在带有接受和拒绝操作的审阅卡片中；
-- target 指向 change 的 thread 显示在包含该 change 的审阅卡片内；
-- 解决 thread 会移除评论 decoration；
-- 接受或拒绝卡片会隐藏该卡片及其回复；
-- 文档 undo 撤销接受或拒绝决定，保留消息和 thread 的解决状态；
-- 解决或重新打开 thread 不进入文档 undo。
+- 根评论线程显示为评论卡片；
+- 待处理的作者变更显示在带有接受（Accept）和拒绝（Reject）操作的审阅卡片中；
+- 目标为某项变更的线程显示在包含该变更的审阅卡片内；
+- 解决某个线程会移除其评论修饰；
+- 接受或拒绝某张卡片会隐藏该卡片及其所有回复；
+- 文档撤销操作会还原接受或拒绝的裁决，且绝不会改变对话内容。
 
-`useAuthoredChanges(blockKey)` 为每个区块提供它的审阅卡片。在 preview 下，这些是该区块所显示内容上的卡片，详见[建议](/docs/suggestion)。卡片正文用 `read.groupDetails(card.id, { limit })` 读取它显示的 change 及其 part，每次文档变化后重新读取，并把这些 part 写成卡片的文字行。Discussion 在复制的 registry 代码中派生日期、标签、range 和卡片文本，再关联来自 Comments 的 change-targeted thread。
+`useAuthoredChanges({ at: blockKey })` 提供每个块的审阅卡片。在预览模式下，它们是该块所展示内容的卡片，如[建议](/docs/suggestion)中所述。卡片的主体通过 `read.groupDetails(card.id, { limit })` 读取其所展示的变更和组成部分，在每次文档变更后重新读取它们，并将各个部分转换为行。Discussion 在复制的 registry 代码中派生出日期、标签、范围和卡片文本，然后关联来自 Comments 的以变更为目标的线程。
 
-审阅卡片决定它所显示的卡片：
+审阅卡片用于裁决其展示的内容：
 
 ```tsx
 import {
@@ -125,59 +130,71 @@ export function acceptReviewCard(card: AuthoredChange) {
 }
 ```
 
-使用 `action: 'reject'` 拒绝卡片。当结果为 `stale` 或 `blocked` 时，请保持卡片打开，让审阅者重新读取，或把 `result.with` 列出的相关 change 与它一起决定。
+使用 `action: 'reject'` 来拒绝卡片。对于 `stale` 或 `blocked` 的结果，请保持卡片打开，以便审阅者可以重新阅读，或与 `result.with` 中列出的相关变更一起做出裁决。
 
-## Floating Discussion
+## 浮动讨论 (Floating Discussion)
 
-区块触发器会打开当前附着到该区块的未解决评论和待处理建议。点击行内评论文本会打开该位置的记录。点击 authored-change marker 会在已挂载的 suggestion view 中激活其卡片。这些实时入口都打开同一个复制的 popover 和卡片。
+块触发器会打开当前附加到该块的所有未解决评论和待处理建议。点击内联评论文本可打开该位置的记录。点击作者变更标记可在已挂载的建议视图中激活其卡片。这些实时入口点会打开相同的已复制代码弹出层和卡片。在宽屏桌面布局上，创建评论会锚定在右侧页边距中，并在提交到活跃线程卡片时保持挂载在该页边距中。
 
-当 popover 指向的文本滚出编辑器的可见区域时，popover 保持打开但隐藏，点击会落到其下方的文本。该文本滚回后，它会再次显示。焦点位于其中的输入框、按钮或菜单上时，以及在其中按下指针尚未松开时，popover 保持显示，因此点击其发送按钮仍会发送。新评论等待其输入框获得焦点时，popover 也保持显示。如果文档内部的滚动区域（例如很宽的表格或代码块）把文本滚出视野，popover 仍保持显示。复制的 `useVisibleAnchor` hook 通过 `useEditableClip` 实现这一点。
+当弹出层所指向的文本滚动出编辑器的可见区域时，弹出层保持打开但处于隐藏状态，点击操作将穿透到其下方的文本。一旦该文本重新滚入视野，弹出层会再次显示。当焦点位于弹出层内的字段、按钮或菜单上时，以及弹出层内部按住指针期间，弹出层均保持显示，因此点击其发送按钮仍能正常发送。当新评论正在等待其输入框获取焦点时，弹出层同样保持显示。如果文档内部的滚动区域（如宽表格或代码块）将文本滚出视野，弹出层仍保持显示。复制的 `useVisibleAnchor` Hook 配合 `useEditableClip` 实现了这一功能。
 
-当评论 range 重叠时，点击共享文本会按来源顺序打开该位置的全部 thread。选中的组合会在编辑和来源重排后保持不变，直到其他激活操作或 thread 删除改变它。点击未标记的编辑器内容会清除活动审阅。在 Safari 中使用 WeType 等输入法时，轻点不会产生自己的 click，因此由轻点的按下来打开或清除记录。拖动时，一旦指针下的评论或 change 与拖动起点处的不同，或指针离开编辑器，就会清除活动审阅。
+当评论范围重叠时，点击重叠文本会按源顺序打开该位置的所有线程。选中的分组在经历编辑和源重排后依然保持，直到另一次激活或线程移除将其更改。点击未标记的编辑器内容会清除当前活跃的审阅状态。在 Safari 中使用输入法（如微信输入法）时，轻点操作没有独立的点击事件，因此其按压操作会代为打开或清除记录。当指针下的评论或变更与拖拽起始处的项不同，或者指针离开编辑器时，拖拽操作会清除当前活跃的审阅状态。
 
-`attachment(id)` 返回 `unavailable` 时，Discussion 会移除行内 decoration 和区块计数。它不会记住旧区块，也不会把 thread 移到附近文本。**所有评论**会独立于区块位置保留对话和原始摘录。同一会话中的 undo 可以恢复精确映射范围，而不会回退对话数据。
+当 `commentsAttachment(editor, id)` 返回除 `attached` 之外的任何状态时，Discussion 会移除其内联修饰和块计数。它不会记住之前的块，也不会将线程移动到附近的文本。**所有评论**（All comments）使得对话和原始摘录能够独立于块位置继续被访问。撤销操作可以恢复文本及其高亮显示，而无需回滚对话记录。
 
-已解决对话也会离开 Floating Discussion，并保留在 **所有评论** 的 **已解决**筛选中。该 dialog 由 `comment-toolbar-button` 提供；它可以只搭配 Comments 使用，只有当前 editor view 安装了 Authored 时才会定位 authored-change target。
+已解决的对话也会从浮动讨论中退出，并可通过**所有评论**中的**已解决**（Resolved）筛选器继续访问。该对话框归属于 `comment-toolbar-button`；它仅与 Comments 协同工作，并且只有在当前编辑器视图中安装了 Authored 时，才会定位作者变更目标。
 
-## Change 评论
+## 变更评论
 
-以 authored change ID 为 target，即可附加对话：
+以作者变更 ID 为目标来附加对话：
 
 ```tsx
-import { CommentsPlugin } from 'platejs/comments';
-import { commentsCreateThread, commentsSetActive } from 'platejs/comments';
+import {
+  type CommentBodyValue,
+  commentsCreateThread,
+  commentsSetActive,
+} from 'platejs/comments';
 
-const result = await commentsCreateThread(editor, {
-  body,
-  excerpt: 'insert suggestion',
-  target: { id: changeId, type: 'change' },
-});
+export async function createChangeComment(
+  body: CommentBodyValue,
+  changeId: string
+) {
+  const result = await commentsCreateThread(editor, {
+    body,
+    excerpt: 'insert suggestion',
+    target: { id: changeId, type: 'change' },
+  });
 
-if (result.status === 'applied') {
-  commentsSetActive(editor, [result.value]);
+  if (result.status === 'applied') {
+    commentsSetActive(editor, [result.value]);
+  }
 }
 ```
 
-结果不是 `applied` 或抛出异常时，保留输入。回复使用 change 的位置，无需创建评论 anchor。Change 不再待处理时，评论记录仍保留正文和解决状态。如果 undo 或文档更新恢复同一个 change ID，其未解决的回复会再次显示。
+发生未应用的结果或抛出错误时应保留输入内容。回复直接复用该变更的位置，而无需分配评论锚点。当变更不再处于待处理状态时，评论记录仍会保留其正文和解决状态。如果撤销操作或文档更新恢复了该变更 ID，其未解决的回复会再次出现。
 
 ## 不使用 Comments
 
-`AuthoredReactPlugin` 不依赖 Comments。编辑器无需安装 `CommentsPlugin` 或 `DiscussionKit`，也可以通过 `AuthoredPlugin` 的 `api.setView` 在编辑和建议之间切换，并使用语义 decoration、活动卡片状态（`useActiveAuthored`）和 `useAuthoredChanges(blockKey)`。
+`AuthoredReactPlugin` 不依赖于 Comments。在不安装 `CommentsPlugin` 或 `DiscussionKit` 的情况下，编辑器可以通过 `AuthoredPlugin` 的 `api.setView` 在编辑与建议模式之间切换，并使用语义修饰、活跃卡片状态（`useActiveAuthored`）以及 `useAuthoredChanges(query?)`。
 
-只有产品需要卡片、回复、作者、日期或 popover 时才添加 Discussion。这些展示和 thread 关联逻辑保留在复制的 registry 代码中。
+仅在产品需要卡片、回复、作者、日期或弹出层时才添加 Discussion。这些展示层以及线程关联的逻辑保留在复制的 registry 代码中。
 
-## 只读和静态渲染
+## 只读与静态渲染
 
-将 `initialComments` 传给各个新编辑器，锚点须与文档值一起保存。只读 React 编辑器使用 `CommentsPlugin`；`EditorStatic` 使用 `CommentsPlugin` 和复制的静态评论样式。每个编辑器绑定自己的附着位置和 suggestion view 状态，本地 undo stack 从空开始。
+为每个新建的编辑器传入一个 `initialComments`，其锚点已随文档内容一同保存。对于只读 React 编辑器使用 `CommentsPlugin`，对于 `EditorStatic` 则使用带有复制静态评论样式的 `CommentsPlugin`。每个编辑器各自绑定自身的附件和建议视图状态；本地撤销栈初始为空。
 
-保存时，将 `commentsAnchors(editor)` 与 `valueOf(editor)` 按同一版本持久化，线程行保存在应用的表中。通过 `subscribeThreads` 观察对话数据，通过 `subscribeAttachments` 观察位置。加载、保存、加载问题、孤立锚点、自动保存、远程同步、历史目标关联和异步操作请参阅[评论](/cn/docs/comment#保存和加载)，模式和 authored decision 请参阅[建议](/cn/docs/suggestion)。
+将 `commentsAnchors(editor)` 与 `valueOf(editor)` 及 `commentsGetThreads(editor)` 一同保存在同一修订版本下，或者为 Comments 提供一个 `store`。通过 `commentsSubscribeThreads` 观察对话数据，并通过 `commentsSubscribeAttachments` 观察位置变化。关于加载、保存、加载异常、自动保存、服务端处理、历史目标关联以及异步等待操作，请参阅[评论](/docs/comment#save-and-load)；关于各种模式和作者裁决，请参阅[建议](/docs/suggestion)。
 
 ## API 参考
 
 ### `DiscussionKit`
 
-将复制的 kit 加入 editor plugin 列表。它包含 `CommentKit` 和完整的 `DiscussionSlots` 组合。审阅 authored change 的编辑器还会安装 `SuggestionKit` 或配置后的 `AuthoredReactPlugin`。
+在编辑器插件列表中安装此复制代码 kit。它包含 `CommentKit` 以及完整的 `DiscussionSlots` 组合。审阅作者变更的编辑器还需安装 `SuggestionKit` 或配置好的 `AuthoredReactPlugin`。
 
 ### `DiscussionSlots`
 
-自定义组合时，将 `DiscussionSlots` 的每一项通过 `provide(slotFacet, { component, name, pluginKey: CommentsPlugin.key })` 与 `CommentsPlugin` 一起注册（或使用 `createEditor`）。它一起管理共享 discussion index、区块触发器、审阅卡片和 Floating Discussion。
+若需自定义组合，可将 `DiscussionSlots` 的每个条目与 `CommentsPlugin` 一起挂载，使用 `slotView('wrapRoot', DiscussionSlots.wrapRoot)` 和 `slotView('afterEditable', DiscussionSlots.afterEditable)`。它统一管理共享的讨论索引、块触发器、审阅卡片以及浮动讨论。
+
+## Pro 与 Business
+
+Plate Pro 提供了 [`@plate-pro/collab-do`](/docs/pro/slices/collab-do)，用于宽屏页边距评论与作者建议列（`expanded`、`minimal` 和 `hidden` 紧凑度模式，Paged 与 Pageless 缩放几何结构，以及实时 `platejs/sync` 房间中的评论），以及 `Plate Space` 和 `Paper` 旗舰模板。Plate Business 增加了由 `plate verify` CI 校验的 [`@plate-business/security-kernel`](/docs/business/security-kernel)（`policy.comments` 引用内容脱敏、仅内部可见性隔离、防止 `actorId` 伪造以及哈希链 WORM 评论审计）。详见[价格方案](/pricing)。

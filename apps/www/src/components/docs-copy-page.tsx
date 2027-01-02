@@ -68,7 +68,7 @@ const i18n = {
   },
 } as const;
 
-const DOCS_GITHUB_BRANCH = process.env.NEXT_PUBLIC_DOCS_BRANCH || 'next';
+const DOCS_GITHUB_BRANCH = process.env.NEXT_PUBLIC_DOCS_BRANCH || 'main';
 
 const TRAILING_SLASH_OR_MD_REGEX = /(?:\.md)?\/?$/;
 

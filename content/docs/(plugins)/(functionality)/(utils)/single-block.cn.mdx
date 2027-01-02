@@ -1,26 +1,30 @@
 ---
-title: 单行/单块限制
-description: 将编辑器限制为一个根块或一行文本。
+title: 单块 (Single Block)
+description: 将编辑器限制为一个根块或单行文本。
+docs:
+  - route: /docs/editing-behavior
+    title: 尾部块 (Trailing Block)
 ---
 
-单行/单块限制提供两种输入约束：保留软换行的单个根块，或不允许换行的单行文本。每种约束都是独立插件。
+Single Block 提供了两种输入约束：允许软换行的单个根块，或者不允许换行的单行文本。每种约束都是一个独立的插件。
 
-<ComponentPreview name="single-block-demo" />
+<ComponentPreview name="single-block-demo" caption="Paste a 3-line draft or press Enter to compare SingleLinePlugin in Title and SingleBlockPlugin in Message." />
 
 <PackageInfo>
 
 ## 功能特性
 
-- `SingleBlockPlugin` 将编辑器限制为一个根块，并把 Enter 转换为软换行
-- `SingleLinePlugin` 将编辑器限制为单行文本，并移除所有换行符
-- 通过标准化处理防止创建多个块
-- 过滤粘贴内容中的换行字符
+- `SingleBlockPlugin` 保持一个根块，并将 Enter 键转换为软换行（`\n`）。
+- `SingleLinePlugin` 保持一个根块，阻止 Enter 和 Shift+Enter，并将粘贴的多行文本用空格连接。
+- 根块折叠在 `SingleBlockPlugin` 中会保留换行符，在 `SingleLinePlugin` 中会移除行分隔符，并将光标保持在粘贴文本的末尾。
+- 两个插件均可与 `TrailingBlockPlugin` 共存，而不会追加第二个根块。
+- 并排推送通知示例将 `SingleLinePlugin`（标题）与 `SingleBlockPlugin`（内容）搭配使用。
 
 </PackageInfo>
 
 ## 用法
 
-字段可以包含换行时使用 `SingleBlockPlugin`。
+当字段允许包含换行符时，使用 `SingleBlockPlugin`。
 
 ```tsx
 import { SingleBlockPlugin } from "platejs";
@@ -31,7 +35,7 @@ export const editor = createEditor({
 });
 ```
 
-字段必须保持一行时使用 `SingleLinePlugin`。
+当字段必须为单行时，使用 `SingleLinePlugin`。样式标记（Marks）和行内元素仍作为该行的一部分保留。
 
 ```tsx
 import { SingleLinePlugin } from "platejs";
@@ -42,50 +46,87 @@ export const editor = createEditor({
 });
 ```
 
-## 与完整编辑器 Kit 组合
+## 与通用编辑器套件组合
 
-`SingleBlockPlugin` 会弱禁用已安装的 `TrailingBlockPlugin`，因此即使包无法控制
-使用者的完整 kit，组合仍然正确：
+`SingleBlockPlugin` 会弱禁用已安装的 `TrailingBlockPlugin`，因此即使无法控制使用者配置的通用套件，该包也能保持正确行为：
 
 ```tsx
 import { SingleBlockPlugin } from "platejs";
 import { createEditor } from "platejs";
 
-import { plugins as editorPlugins } from "@/components/editor/editor";
+import { EditorKit } from "@/components/editor/plugins";
 
 export const editor = createEditor({
-  plugins: [...editorPlugins, SingleBlockPlugin],
+  plugins: [...EditorKit, SingleBlockPlugin],
 });
 ```
 
-单行字段使用同样的结构，把 `SingleBlockPlugin` 换成 `SingleLinePlugin`。
+单行字段以相同形式使用 `SingleLinePlugin` 即可。
 
-弱对等覆盖仅在 Trailing Block 已安装时应用，不会安装目标；目标不存在时不执行任何
-操作。必需依赖仍会拒绝禁用。
+弱对等规则仅在安装了 Trailing Block 时生效。它绝不会主动安装目标插件，目标缺失时为无操作（no-op）。必需依赖项依然无法被禁用。
 
-## 所有权
+## 权责划分
 
-| 层                    | 所有者                       | 职责                                                    |
-| --------------------- | ---------------------------- | ------------------------------------------------------- |
-| `SingleBlockPlugin`   | `platejs`             | 保留文本换行并只允许一个根块。                          |
-| `SingleLinePlugin`    | `platejs`             | 移除换行字符并只允许一个根块。                          |
-| `TrailingBlockPlugin` | `platejs`             | 启用时提供尾部块标准化。                                |
+| 层级 | 归属 | 作用 |
+| --------------------- | ---------------------------- | ---------------------------------------------------------------- |
+| `SingleBlockPlugin` | `platejs` | 保持一个根块，并将换行符保留为文本。 |
+| `SingleLinePlugin` | `platejs` | 保持一个根块，并剥离换行符。 |
+| `TrailingBlockPlugin` | `platejs` | 启用时提供尾部块规范化处理。 |
+| `single-block-demo` | 注册表示例 | 将 `SingleLinePlugin`（标题）和 `SingleBlockPlugin`（内容）与实时通知预览搭配。 |
 
-这些插件是编辑器约束，不是 schema 验证。它们通过 Plate correction 修复无效的根内容。
+这些插件属于编辑器约束，而非 schema 校验。它们的提交规范化器（commit normalizers）会将无效的根内容重写为单个根块。
 
-## 行为
+## 行为特性
 
-| 插件                | Enter        | 软换行        | 多个根块                       | 现有文本换行                                    |
-| ------------------- | ------------ | ------------- | ------------------------------ | ----------------------------------------------- |
-| `SingleBlockPlugin` | 插入软换行。 | 保留为 `\n`。 | 用 `\n` 分隔并合并到第一个块。 | 保留。                                          |
-| `SingleLinePlugin`  | 无操作。     | 无操作。      | 不加分隔符并合并到第一个块。   | 移除 `\r`、`\n`、`\r\n`、`\u2028` 和 `\u2029`。 |
+| 插件 | Enter 键 | 软换行 | 多余的根块 | 既有文本换行 |
+| ------------------- | ------------------------------ | ------------------ | --------------------------------------------------------- | --------------------------------------------------- |
+| `SingleBlockPlugin` | 在块内插入 `\n`。 | 保留为 `\n`。 | 用 `\n` 分隔并合并到第一个块中。 | 保留。 |
+| `SingleLinePlugin` | 无操作。 | 无操作。 | 用单个空格分隔并合并到第一个块中。 | 将 `\r`、`\n`、`\r\n`、`\u2028` 和 `\u2029` 替换为空格。 |
 
-需要描述、评论或可换行标题时使用单块模式。需要标签、slug 或短标题时使用单行模式。
+单块模式适用于可能换行的描述、评论或通知正文。单行模式适用于标签、slug、简短标题和命令输入框。
+
+## 规范化
+
+两个行为插件都会在多块插入或粘贴后规范化根提交，并将其修复操作合并到当前历史记录条目中，因此撤销可以一步还原粘贴和折叠操作。
+
+| 情况 | 结果 |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| 根部只有一个块 | 保持内容不变（在 `SingleLinePlugin` 中，仍会将内嵌的行分隔符替换为空格）。 |
+| 在 `SingleBlockPlugin` 下根部有多个块 | 将每个多余块用 `\n` 分隔合并到第一个块中，并将光标移动到插入内容的末尾。 |
+| 在 `SingleLinePlugin` 下根部有多个块 | 将非空的多余块用单个空格分隔合并到第一个块中，并移动光标。 |
+| 在 `SingleLinePlugin` 下文本节点包含行分隔符 | 将连续的换行符（`\r`、`\n`、`\u2028`、`\u2029`）替换为空格。 |
+
+## 并排字段示例
+
+`single-block-demo` 在同一个推送通知编辑器界面中同时运行这两个插件，因此粘贴 3 行草稿可以同时展示两种规则：
+
+```tsx
+import {
+  SingleBlockPlugin,
+  SingleLinePlugin,
+  TrailingBlockPlugin,
+} from "platejs";
+import { useCreateEditor } from "platejs/react";
+
+import { BasicBlocksKit } from "@/components/editor/basic-blocks";
+
+const titleEditor = useCreateEditor({
+  plugins: [...BasicBlocksKit, TrailingBlockPlugin, SingleLinePlugin],
+});
+
+const messageEditor = useCreateEditor({
+  plugins: [...BasicBlocksKit, TrailingBlockPlugin, SingleBlockPlugin],
+});
+```
+
+标题将粘贴的换行折叠为一行并以空格分隔，而内容则将每个换行保留在同一个根块内。
 
 ## API 参考
 
-| API                                                 | 包                           | 用途                                        |
-| --------------------------------------------------- | ---------------------------- | ------------------------------------------- |
-| `SingleBlockPlugin`                                 | `platejs` | 保留软换行的单个根块。                      |
-| `SingleLinePlugin`                                  | `platejs` | 移除所有换行的单个根块。                    |
-| `override[PLUGINS.trailingBlock]`                  | `platejs`             | 仅在已安装时弱禁用 Trailing Block。          |
+| API | 包 | 用途 |
+| --------------------------------------------------- | ---------------------------- | --------------------------------------------------------------------------- |
+| `SingleBlockPlugin` | `platejs` | 单个根块，保留软换行。 |
+| `SingleLinePlugin` | `platejs` | 单个根块，移除所有换行符。 |
+| `PLUGINS.singleBlock` | `platejs` | `SingleBlockPlugin` 的插件名称。 |
+| `PLUGINS.singleLine` | `platejs` | `SingleLinePlugin` 的插件名称。 |
+| `override[PLUGINS.trailingBlock]` | `platejs` | 包内置的弱对等配置，仅在安装时禁用 Trailing Block。 |

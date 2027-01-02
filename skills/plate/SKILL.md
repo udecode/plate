@@ -11,7 +11,7 @@ Build rich-text editors with `platejs` and copied shadcn Plate UI components.
 
 1. Read `node_modules/platejs/dist/docs/llms.txt` for version and index, then only needed pages (`installation.md`, `plugin-components.md`, `plugin-methods.md`, `api/react-hooks.md`).
 2. Check `node_modules/platejs/package.json` (`exports`) and `.d.ts`; skip `dist/*.js`.
-3. Before install, fetch `https://beta.platejs.org/llms.txt` or append `.md` to any docs URL.
+3. Before install, fetch `https://platejs.org/llms.txt` or append `.md` to any docs URL.
 
 ## Pick your path
 
@@ -31,7 +31,7 @@ Build rich-text editors with `platejs` and copied shadcn Plate UI components.
 - **Cheapest node rendering:** `domElementSpecFacet` + `draw(...)` for zero-React DOM, `nodeView({ type, component })` when a block needs React ([references/plugins.md](references/plugins.md)).
 - **Scoped React & React-free SSR:** pass `{ dependsOn }` to `useEditorSelector`, use `useSelected()`, and keep SSR/Edge React-free (`platejs/static`, `platejs/html`, `platejs/markdown`, `platejs/docx`, `platejs/migrations`).
 - **No v53 APIs:** no `@udecode/plate-*`, `.withComponent()`, `.extend()`, or Slate 0.x `Transforms.*` / `Editor.*`.
-- **Copied UI:** default `@plate/editor-markdown`; add via `npx shadcn@latest add @plate/<name>`, sync via `npx @platejs/cli@beta sync @plate/<name>`, skills via `npx @platejs/cli@beta skills sync --registry <url>`.
+- **Copied UI:** default `@plate/editor-markdown`; add via `npx shadcn@latest add @plate/<name>`, sync via `npx @platejs/cli sync @plate/<name>`, skills via `npx @platejs/cli skills sync --registry <url>`.
 
 ## Done checklist
 

@@ -1,25 +1,36 @@
 ---
-title: 数据库区块
-description: 基于 D1 或 Postgres 自托管多视图数据库、精确小数公式引擎、AI 自动填充、关联视图、CSV/XLSX 导入导出、行自动化与超级标签 .base JSON1 查询。
+title: 数据库块
+description: 在 Cloudflare D1 上自托管结构化数据库视图、精确小数公式、AI 自动填充、关联视图、CSV/XLSX 表格 I/O、行自动化以及超级标签 .base JSON1 查询。
 ---
 
 <ProSliceInfo name="database-block" />
 
-## 包含模块
+## 包含内容
 
-- **记录与多视图引擎：** 表格、看板、时间线、日历、画廊、透视、图表、仪表盘、动态与地图视图及精确小数公式引擎。
-- **门户、自动化、表格导入导出与 AI 自动填充。**
-- **工作区超级标签与 `.base` 查询：** 原子 D1 `tags_json` 存储、JSON1 键集游标分页、有界 `/=` 公式与 `/button` 动作。
+- **记录与多视图引擎：** 包含 12 种数据库视图（表格、看板、时间线、日历、画廊和图表视图），由精确小数公式引擎、自动 ID 序列、沙箱化 SVG 端点以及 D1 或内存处理程序提供支持。
+- **Portal、自动化、表格 I/O 与 AI 自动填充：** 角色作用域的数据库 portal、带签名 Webhook 钩子的事件驱动行自动化、CSV/XLSX/Airtable 导入和导出处理程序，以及具备多源关联视图的响应式 AI 自动填充。
+- **工作区超级标签与 `.base` 查询：** 针对类型化工作区记录（`tags_json`）的原子单行 D1 存储、带键集游标分页的 SQLite/D1 JSON1 过滤、有界 `/=` 内联公式，以及已适配 Business 防护的 `/button` 操作。
 
 ## 安装与部署
 
 ```bash
 npx shadcn@latest add @plate-pro/database-block
-npx @platejs/cli@beta sync @plate-pro/database-block
+npx @platejs/cli sync @plate-pro/database-block
 ```
 
-使用 `plate-deploy-cloudflare` 技能中的 `deploy-database-block-worker.mjs` 部署。
+使用来自 `plate-deploy-cloudflare` Pro skill 的 `deploy-database-block-worker.mjs` 部署到 Cloudflare Workers。
 
-## 配套 Business 安全包
+## 包含私有参考文档
 
-- [`@plate-business/records-security`](/cn/docs/business/records-security)
+安装或同步时会复制 `@lib/database/README.md`，其中包含已安装的文件映射、导出的 D1 schema 常量名称、Worker 路由前缀、依赖项以及 `deploy-database-block-worker.mjs --check` 命令。
+
+## 配套 Business 包
+
+- [`@plate-business/records-security`](/docs/business/records-security)：`records`、`relations`、`portals`、`row-automations`、`tableio`、`enrichment` 和 `workspace-schemas`。
+
+## 相关内容
+
+- [Table](/docs/table)
+- [Workspace](/docs/workspace)
+- [Pro 安装](/docs/pro/installation)
+- [价格](/pricing)

@@ -1,23 +1,30 @@
 ---
-title: 安全内核（核心）
-description: 运行 Plate Business 核心可组合安全内核，提供线上脱敏、作用域镜头同步、文档分享、审批、护栏、工作区 ACL 与审计链。
+title: 安全内核
+description: 运行可组合的 Plate Business 核心安全内核，提供传输层脱敏、作用域透镜同步、文档分享、审批流、工作区查询 ACL 以及审计链。
 ---
 
 <BusinessModuleInfo name="security-kernel" />
 
-`@plate-business/security-kernel` 是 Plate Business 的核心包，安装到 `src/server/plate-security/security-kernel/`。通过 `createPlateSecurity(policy, ...extensions)` 初始化一次，并按需组合扩展包（`@plate-business/agent-security`、`@plate-business/records-security`）。**Plate Space** 与 **Paper** 仅引入核心包。
+`@plate-business/security-kernel` 是 Plate Business 的核心包（约 0.9 MB 原始 TypeScript 源码，核心同步 Worker 无任何第三方 npm 依赖），安装至 `src/server/plate-security/security-kernel/`。只需实例化一次 `createPlateSecurity(policy, ...extensions)`，并仅为你应用所运行的功能组合可选扩展包（`@plate-business/agent-security` 和 `@plate-business/records-security`）。**Plate Space** 与 **Paper** 仅引入了 Core 核心包。
 
-## 包含的核心模块
+## 包含的 Core 模块
 
-- **脱敏与作用域镜头同步（`redaction`、`scoped-lens`、`raster-redaction`）：** 覆盖只读/建议/编辑 WebSocket 协作者的线上级部分树与子块文本脱敏、授权令牌切换围栏、光标屏蔽、写入约束与纯 TypeScript PNG 像素级烧毁。
-- **分享与评论治理（`doc-share`、`comments`）：** 角色权限分享链接、批注者仅建议围栏、链接撤销踢出、服务端禁止导出门禁、零泄露命名版本历史、评论引用过滤与内部伦理隔离墙。
-- **审批与锁定（`approvals`）：** 修订版锁定审批、签名比对回执、职责分离与服务端锁权限门禁。
-- **工作区查询（`workspace-query`）：** FTS5/JSON1 查询 ACL、签名游标与 `k`-匿名性聚合防推断守卫。
-- **洁净导出入口（`export-clean`）：** 独立 `security-kernel/export-clean` 导出入口，按需加载 Markdown/HTML/DOCX 序列化而不拖重核心同步 Worker。
-- **审计查询、签名合规取证包与核心就绪校验（`audit-evidence`、`profile-check`）：** 提供零 PII 统一审计事件过滤（`kernel.queryAuditLog`）、带按房间 SHA-256 哈希链校验与 OWASP 公式防注入 CSV 的签名取证包导出（`kernel.exportAuditEvidence` / `verifyAuditEvidence`），以及核心策略就绪门禁（`assertSecurityProfileReady` / `describeSecurityProfile`）。
-- **共享基础层（`stores`、`ssrf`、`webhooks`、`canonical`）：** PostgreSQL / Cloudflare D1 WORM SHA-256 审计存储、防 SSRF/3xx 跳转守卫、Standard Webhooks 验签助手与规范化 JSON 编码。
+| 子模块 | 执行与约束内容 |
+| --- | --- |
+| `redaction`, `scoped-lens`, `raster-redaction` | 传输层 `projectRead` 与单房间 `lens` 部分树和子块级文本脱敏（针对实时 `read`、`suggest` 和 `edit` WebSocket 对等节点）、权限变更令牌隔离、协作者状态坐标脱敏、写入限制，以及纯 TypeScript PNG 像素烧录（带元数据块剔除）。 |
+| `doc-share`, `comments` | 角色作用域的分享链接 ACL、仅建议（suggest-only）评论者准入隔离、链接撤回时的活跃对等节点逐出、服务端强制导出拦截、零预言机（zero-oracle）命名版本历史记录、脱敏评论引用过滤，以及内部信息隔离墙。 |
+| `approvals` | 绑定修订版本的审批与单次有效签名收据、签名的 `.docx`/变更请求比对收据、职责分离（separation of duties），以及 `SyncServerOptions.onAdmit` 上的锁定/解锁权限检查。 |
+| `governance`, `e2ee-blobs` | 接入 Core 脱敏的信息隔离墙事项隔离、锁定条款与修订版本绑定的章节签批、端到端加密（E2EE）不透明性与密钥纪元回滚检查，以及带有上传隔离和诉讼保留 GC 保护的租户 blob ACL。 |
+| `workspace-query` | 面向每个查看者和每个租户的 FTS5/JSON1 查询 ACL，具备签名且绑定纪元的游标及 `k`-匿名性保护。 |
+| `export-clean` | 独立的引入入口（`security-kernel/export-clean`），用于通过审计的 Markdown、HTML 和 DOCX 导出，无需将序列化器依赖引入核心同步 Worker。 |
+| `audit-evidence`, `profile-check` | 统一的零 PII `kernel.queryAuditLog(...)` 过滤，覆盖已落盘提交（包含跨房间参与者查询）、被拒尝试及导出；`kernel.exportAuditEvidence({ format: 'json' \| 'csv' })`，支持单房间 SHA-256 链校验、防 OWASP 公式注入的 CSV 以及签名的 Ed25519/HMAC 收据（`verifyAuditEvidence`）；以及 Core 的 `assertSecurityProfileReady(kernel.profile)` 与 `describeSecurityProfile(kernel.profile)` 就绪状态检查。 |
+| `siem`, `network` | SSRF 防护的零 PII SIEM 接收端（JSONL、Datadog、Splunk HEC 和 OCSF），支持可选的 Standard Webhooks 签名、拒绝 3xx 重定向及非致命故障隔离；以及基于纯 Web 标准的 IPv4 与 IPv6 CIDR 允许列表（带代理跳数安全的客户端 IP 提取）。 |
+| `sessions`, `legal-hold` | 统一的 `kernel.authorizeRequest(...)` 边界网关、同步准入时的授权撤销、干净导出、工作区搜索及扩展、参与者范围的强制登出水位线、空闲会话超时，以及带签名撤销收据的最大会话生命周期；再加上覆盖历史压缩与 blob 垃圾回收的不可篡改诉讼保留（支持签名保留收据与电子取证 eDiscovery 证据导出）。 |
+| `stores`, `ssrf`, `webhooks`, `canonical` | PostgreSQL 与 Cloudflare D1 仅追加（append-only）SHA-256 审计存储库（带压缩否决权与崩溃对账）、DNS 绑定的 SSRF/3xx 重定向防护、Standard Webhooks 签名辅助函数及规范 JSON 编码。 |
 
-## 组合扩展示例
+## 组合扩展
+
+从安装的 `@/server/plate-security/security-kernel` 副本中导入 `createPlateSecurity` 与 `createPostgresWormAuditStore`，并从 `@/server/plate-security/agent-security` 导入 `withAgentSecurity`，然后将 `kernel.syncServerHooks()` 展开到 `createSyncServer` 中：
 
 ```ts
 import {
@@ -66,10 +73,25 @@ export function createSecuredSyncServer(params: {
 }
 ```
 
-## 相关文档
+单独运行 Core 时（如在 Space 和 Paper 中），省略 `withAgentSecurity(...)`（以及任何其他扩展参数）。
 
-- [Plate Business](/cn/docs/business)
-- [智能体安全包](/cn/docs/business/agent-security)
-- [记录安全包](/cn/docs/business/records-security)
-- [合规 PDF](/cn/docs/business/compliance-pdf)
-- [Plate Verify CI](/cn/docs/business/verify)
+## 扩展包
+
+- [Agent Security (`@plate-business/agent-security`)](/docs/business/agent-security)：用于 Agent 启动器、工作区工件、编写器、上下文标签、记忆、自动化、深度研究、实时区块和 MCP Apps 的 `withAgentSecurity(policy)`。
+- [Records Security (`@plate-business/records-security`)](/docs/business/records-security)：用于记录字段 ACL、关联关系、门户、行自动化、表格 I/O、富集防火墙和超级标签模式的 `withRecordsSecurity(policy)`。
+
+## 包含私有参考文档
+
+运行 `npx @platejs/cli sync @plate-business/security-kernel` 会将 `src/server/plate-security/security-kernel/README.md` 复制到你的仓库中，包含 Core `PlateSecurityPolicy` 配置项、PostgreSQL 和 D1 仅追加存储适配器、子房间和帧速率限制器接入，以及扩展组合说明。
+
+## 相关内容
+
+- [Plate Business](/docs/business)
+- [Compliance PDF](/docs/business/compliance-pdf)
+- [Plate Verify CI](/docs/business/verify)
+- [Governance (`@plate-pro/governance`)](/docs/pro/slices/governance)
+- [Legal Redlines (`@plate-pro/legal-redlines`)](/docs/pro/slices/legal-redlines)
+- [Approvals 演示](/blocks/approvals-demo)
+- [区块锁定](/docs/lock)
+- [Pro 安装](/docs/pro/installation)
+- [价格](/pricing)

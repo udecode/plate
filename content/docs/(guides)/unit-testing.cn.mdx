@@ -1,272 +1,264 @@
 ---
-title: Plate 单元测试
-description: 学习如何对 Plate 编辑器和插件进行单元测试。
+title: 单元测试 Plate
+description: 使用来自 platejs/test 的无头 fixture 对 Plate 编辑器、transform 和插件进行单元测试。
+docs:
+  - route: /pricing
+    title: Pro 与 Business
 ---
 
-`@platejs/test` 将 Plate 夹具和测试工具放在同一个包中，同时隔离各自的运行环境。根入口可在纯 Node 中运行，React 和 Playwright 辅助工具请从各自的子路径导入。
+`platejs/test` 在 `platejs` 内部直接内置了无头编辑器 fixture、hyperscript JSX 辅助工具、`createDataTransfer`、`createEditorArbitrary` 以及 `browserHandle`，零额外运行时依赖或 peer 依赖。无需安装额外的包即可在原生 Node、Bun 或 Vitest 中使用。
 
 ## 安装
 
-```bash
-npm install -D platejs @platejs/test
-```
-
-只有在测试导入 `@platejs/test/react` 时，才安装 React 测试 peer：
+`platejs/test` 已内置于 `platejs`：
 
 ```bash
-npm install -D react react-dom @testing-library/react
+npm install platejs
 ```
 
-| 导入路径 | 用途 |
+| 导入项 | 用途 |
 | --- | --- |
-| `@platejs/test` | 可在纯 Node 中使用的 JSX 夹具、编辑器构建器、选区投影和 `DataTransfer` 夹具 |
-| `@platejs/test/react` | `EditorTest` 和 Testing Library 交互测试工具 |
-| `@platejs/test/playwright` | Playwright 编辑器测试工具和失败状态捕获 |
+| `platejs/test` | Node 环境安全的 JSX fixture（`jsx`、`createHyperscript`）、`createEditorFromFixture`、`projectTestSelectionRange`、`createDataTransfer`、`createEditorArbitrary`、`mockDOMHost` 以及 `browserHandle` |
+| `@testing-library/react` | 在 React 组件测试中挂载 `<EditorRoot>` 和 `<PlateView>` |
+| `@playwright/test` | 真实浏览器环境下的 Playwright 测试，配合 `platejs/test` 中的 `browserHandle` 和 `BROWSER_HANDLE_KEY` 使用（参见 [Browser](/docs/browser)） |
 
-## 设置测试
+## 搭建测试环境
 
-使用 `.tsx` 文件，并通过以下 pragma 选择经典 JSX 运行时和测试工厂：
+从 `platejs/test` 导入 `jsx` 和 `projectTestSelectionRange`，在纯 `.ts` 文件中使用 Node 内置测试运行器（`node:test`）、Vitest 或 Bun 构建类型安全的编辑器 fixture：
 
-```typescript
-/** @jsxRuntime classic */
-/** @jsx jsx */
-
+```ts
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { type NodeJSON, isElementNode } from 'platejs';
 import {
   jsx,
   projectTestSelectionRange,
   type TestEditorFixture,
-} from '@platejs/test';
+} from 'platejs/test';
 
-jsx; // so Biome doesn't remove unused imports
+const stripIds = (nodes: readonly NodeJSON[]): unknown[] =>
+  nodes.map((node) => {
+    if (!isElementNode(node)) return node;
+    const { id: _id, children, ...rest } = node;
+    return { ...rest, children: stripIds(children) };
+  });
 ```
 
-这允许你使用 JSX 语法创建编辑器值。
+`createEditor` 会为每个元素分配稳定的 `id` 值，因此使用 `stripIds(valueOf(editor))` 即可将文档结构与 fixture 进行对比，而无需对生成的 ID 进行硬编码。
+
+在配置了经典 JSX pragma（`/** @jsxRuntime classic */` 和 `/** @jsx jsx */`）的 `.tsx` 文件中，你也可以使用 JSX 标签（`<editor>`、`<hp>`、`<hh1>`、`<cursor />`、`<anchor />`、`<focus />`）编写相同的 fixture。
+
+## 测试 React 组件
+
+当测试需要 React 组件渲染时，可直接使用 `@testing-library/react` 挂载 `<EditorRoot>` 和 `<PlateView>`：
+
+```tsx showLineNumbers
+import assert from 'node:assert/strict';
+import { render } from '@testing-library/react';
+import { ParagraphPlugin, createEditor } from 'platejs';
+import { EditorRoot, PlateView } from 'platejs/react';
+
+const editor = createEditor({
+  initialValue: [{ children: [{ text: 'Hello' }], type: 'paragraph' }],
+  plugins: [ParagraphPlugin],
+});
+
+const { getByRole } = render(
+  <EditorRoot editor={editor}>
+    <PlateView />
+  </EditorRoot>
+);
+
+assert.equal(getByRole('textbox').textContent, 'Hello');
+```
 
 ## 创建测试用例
 
 ### 编辑器状态表示
 
-使用 JSX 表示编辑器状态：
+使用 `jsx` 声明编辑器树和选区点：
 
-```typescript
-const input = (
-  <editor>
-    <hp>
-      Hello<cursor /> world
-    </hp>
-  </editor>
-) as TestEditorFixture;
+```ts
+const input: TestEditorFixture = jsx(
+  'editor',
+  null,
+  jsx('hp', null, 'Hello', jsx('cursor'), ' world')
+);
 ```
 
-节点元素如 `<hp />`、`<hheading />`、`<htable />` 表示不同类型的节点。
+形如 `'hp'`、`'hh1'`..`'hh6'`、`'hheading'` 和 `'htable'` 的节点标签表示文档节点。特殊标签 `'cursor'`、`'anchor'` 和 `'focus'` 则表示选区端点。可以直接将 fixture 传递给 `createEditorFromFixture(input)`，或将 `input.children` 和 `input.selection` 传递给 `createEditor(...)`。
 
-特殊元素如 `<cursor />`、`<anchor />` 和 `<focus />` 表示选区状态。
+### 测试 transform
 
-### 测试转换
+1. 定义输入 fixture 和预期的输出 fixture。
+2. 使用待测试的插件创建编辑器。
+3. 在 `editor.update(...)` 或其直接更新方法中运行 transform。
+4. 对 `valueOf(editor)` 断言，并在相关时对 `selectionOf(editor)` 断言。
 
-1. 创建输入状态
-2. 定义预期输出状态
-3. 使用 `createEditor` 设置编辑器
-4. 直接应用转换
-5. 断言编辑器的新状态
+```ts showLineNumbers
+import { BoldPlugin, toggleMark, valueOf } from 'platejs';
+import { createEditorFromFixture } from 'platejs/test';
 
-测试粗体格式的示例：
+it('applies bold formatting', () => {
+  const input: TestEditorFixture = jsx(
+    'editor',
+    null,
+    jsx('hp', null, 'Hello ', jsx('anchor'), 'world', jsx('focus'))
+  );
 
-```typescript
-it('should apply bold formatting', () => {
-  const input = (
-    <editor>
-      <hp>
-        Hello <anchor />
-        world
-        <focus />
-      </hp>
-    </editor>
-  ) as TestEditorFixture;
+  const output: TestEditorFixture = jsx(
+    'editor',
+    null,
+    jsx('hp', null, 'Hello ', jsx('htext', { bold: true }, 'world'))
+  );
 
-  const output = (
-    <editor>
-      <hp>
-        Hello <htext bold>world</htext>
-      </hp>
-    </editor>
-  ) as TestEditorFixture;
-
-  const editor = createEditor({
+  const editor = createEditorFromFixture(input, {
     plugins: [BoldPlugin],
-    initialValue: input.children,
-    initialSelection: input.selection,
   });
 
   editor.update((tx) => {
     toggleMark(tx, 'bold');
   });
 
-  expect(valueOf(editor)).toEqual(output.children);
+  assert.deepEqual(stripIds(valueOf(editor).children), output.children);
 });
 ```
 
 ### 测试选区
 
-测试操作如何影响编辑器的选区：
+将 `projectTestSelectionRange(selectionOf(editor))` 与 `projectTestSelectionRange(output.selection)` 进行对比：
 
-```typescript
-it('should collapse selection on backspace', () => {
-  const input = (
-    <editor>
-      <hp>
-        He<anchor />llo wor<focus />ld
-      </hp>
-    </editor>
-  ) as TestEditorFixture;
+```ts showLineNumbers
+import { deleteRange, selectionOf, valueOf } from 'platejs';
+import {
+  createEditorFromFixture,
+  projectTestSelectionRange,
+} from 'platejs/test';
 
-  const output = (
-    <editor>
-      <hp>
-        He<cursor />ld
-      </hp>
-    </editor>
-  ) as TestEditorFixture;
+it('collapses selection on backward delete', () => {
+  const input: TestEditorFixture = jsx(
+    'editor',
+    null,
+    jsx('hp', null, 'He', jsx('anchor'), 'llo wor', jsx('focus'), 'ld')
+  );
 
-  const editor = createEditor({
-    initialValue: input.children,
-    initialSelection: input.selection,
+  const output: TestEditorFixture = jsx(
+    'editor',
+    null,
+    jsx('hp', null, 'He', jsx('cursor'), 'ld')
+  );
+
+  const editor = createEditorFromFixture(input);
+
+  editor.update((tx) => {
+    deleteRange(tx);
   });
 
-  editor.update((tx) => { deleteRange(tx, { direction: 'backward' }); });
-
-  expect(valueOf(editor)).toEqual(output.children);
-  expect(selectionOf(editor)).toEqual(
+  assert.deepEqual(stripIds(valueOf(editor).children), output.children);
+  assert.deepEqual(
+    projectTestSelectionRange(selectionOf(editor)),
     projectTestSelectionRange(output.selection)
   );
 });
 ```
 
-## 测试键盘事件
-
-要测试插件的键盘处理程序会在按键时运行：
-
-```typescript
-import { keyFacet, provide } from 'platejs';
-import { createTestEditor } from '@platejs/test/react';
-import { definePlugin } from 'platejs';
-
-it('should call the keyDown handler', async () => {
-  const input = (
-    <editor>
-      <hp>
-        Hello <anchor />world<focus />
-      </hp>
-    </editor>
-  ) as TestEditorFixture;
-
-  // Create a mock handler to verify it's called
-  const keyDownMock = jest.fn();
-
-  const TestPlugin = definePlugin({ key: 'test', build() { return [provide(keyFacet, { on: {
-        keyDown: keyDownMock,
-      }, pluginKey: 'test' })]; } });
-
-  const [, actions] = await createTestEditor({
-    initialValue: input.children,
-    initialSelection: input.selection,
-    plugins: [TestPlugin],
-  });
-
-  // 在已挂载的编辑器中按下 Enter
-  await actions.triggerKeyboardEvent('Enter');
-
-  // Verify the handler was called
-  expect(keyDownMock).toHaveBeenCalled();
-});
-```
-
 ## 测试复杂场景
 
-对于像表格这样的复杂插件，通过直接应用转换来测试各种场景：
+对于诸如表格等多节点插件，同时断言生成的文档树和投影后的选区：
 
-```typescript
+```ts showLineNumbers
+import { valueOf, createEditor, selectionOf } from 'platejs';
+import { TablePlugin, tableInsert } from 'platejs/table';
+
 describe('Table plugin', () => {
-  it('should insert a table', () => {
-    const input = (
-      <editor>
-        <hp>
-          Test<cursor />
-        </hp>
-      </editor>
-    ) as TestEditorFixture;
+  it('inserts a table', () => {
+    const input: TestEditorFixture = jsx(
+      'editor',
+      null,
+      jsx('hp', null, 'Test', jsx('cursor'))
+    );
 
-    const output = (
-      <editor>
-        <hp>Test</hp>
-        <htable>
-          <htr>
-            <htd>
-              <hp>
-                <cursor />
-              </hp>
-            </htd>
-            <htd>
-              <hp><htext /></hp>
-            </htd>
-          </htr>
-          <htr>
-            <htd>
-              <hp><htext /></hp>
-            </htd>
-            <htd>
-              <hp><htext /></hp>
-            </htd>
-          </htr>
-        </htable>
-      </editor>
-    ) as TestEditorFixture;
+    const output: TestEditorFixture = jsx(
+      'editor',
+      null,
+      jsx('hp', null, 'Test'),
+      jsx(
+        'htable',
+        null,
+        jsx(
+          'htr',
+          null,
+          jsx('htd', null, jsx('hp', null, jsx('cursor'))),
+          jsx('htd', null, jsx('hp', null, jsx('htext')))
+        ),
+        jsx(
+          'htr',
+          null,
+          jsx('htd', null, jsx('hp', null, jsx('htext'))),
+          jsx('htd', null, jsx('hp', null, jsx('htext')))
+        )
+      )
+    );
 
-    const editor = createEditor({
-      initialValue: input.children,
-      initialSelection: input.selection,
+    const editor = createEditorFromFixture(input, {
       plugins: [TablePlugin],
     });
 
     editor.update((tx) => {
-      tableInsert(tx, { columns: 2, rows: 2 }, { select: true });
+      tableInsert(tx, { cols: 2, rows: 2 }, { select: true });
     });
 
-    expect(valueOf(editor)).toEqual(output.children);
-    expect(selectionOf(editor)).toEqual(
+    assert.deepEqual(stripIds(valueOf(editor).children), output.children);
+    assert.deepEqual(
+      projectTestSelectionRange(selectionOf(editor)),
       projectTestSelectionRange(output.selection)
     );
   });
 });
 ```
 
-## 测试带选项的插件
+## 测试插件状态
 
-测试不同插件选项如何影响行为：
+在测试配置了插件状态的剪贴板粘贴行为时，使用来自 `platejs/test` 的 `createDataTransfer`：
 
-```typescript
+```ts showLineNumbers
+import {
+  decodeSlice,
+  insertSlice,
+  LinkPlugin,
+  LinkRules,
+  valueOf,
+} from 'platejs';
+import { createDataTransfer, createEditorFromFixture } from 'platejs/test';
+
 describe('when keepSelectedTextOnPaste is disabled', () => {
   it('replaces the selected text with the pasted url', () => {
-    const input = (
-      <editor>
-        <hp>
-          start <anchor />
-          of regular text
-          <focus />
-        </hp>
-      </editor>
-    ) as TestEditorFixture;
+    const input: TestEditorFixture = jsx(
+      'editor',
+      null,
+      jsx(
+        'hp',
+        null,
+        'start ',
+        jsx('anchor'),
+        'of regular text',
+        jsx('focus')
+      )
+    );
 
-    const output = (
-      <editor>
-        <hp>
-          start <ha url="https://google.com">https://google.com</ha>
-          <htext />
-        </hp>
-      </editor>
-    ) as TestEditorFixture;
+    const output: TestEditorFixture = jsx(
+      'editor',
+      null,
+      jsx(
+        'hp',
+        null,
+        'start ',
+        jsx('ha', { url: 'https://google.com' }, 'https://google.com'),
+        jsx('htext')
+      )
+    );
 
-    const editor = createEditor({
+    const editor = createEditorFromFixture(input, {
       plugins: [
         LinkPlugin.configure({
           inputRules: [LinkRules.autolink({ variant: 'paste' })],
@@ -275,19 +267,71 @@ describe('when keepSelectedTextOnPaste is disabled', () => {
           },
         }),
       ],
-      initialValue: input.children,
-      initialSelection: input.selection,
     });
 
-    decodeSlice(editor, {
-      getData: (type: string) => (type === 'text/plain' ? 'https://google.com' : ''),
-    } as any);
+    const dt = createDataTransfer(
+      new Map([['text/plain', 'https://google.com']])
+    );
+    const decoded = decodeSlice(
+      editor,
+      new Map([['text/plain', dt.getData('text/plain')]])
+    );
+    if (decoded) {
+      editor.update((tx) => {
+        insertSlice(tx, decoded);
+      });
+    }
 
-    expect(valueOf(editor)).toEqual(output.children);
+    assert.deepEqual(stripIds(valueOf(editor).children), output.children);
   });
 });
 ```
 
-## Mock 与真实转换
+## Mock 与真实 transform 对比
 
-虽然 mock 对于隔离特定行为很有用，但 Plate 测试通常会在转换后评估实际的编辑器 children 和选区。这种方法确保插件能与整个编辑器状态正确协作。
+Mock 有助于隔离回调，但 Plate 测试主要断言 transform 后真实的编辑器子节点和选区。运行真实的事务可验证插件是否与 schema 规则以及完整的编辑器状态干净地组合。
+
+## 自定义 fixture 词汇表
+
+使用来自 `platejs/test` 的 `createHyperscript` 创建领域专用的 fixture 工厂。它会生成普通节点值和选区标记；请仅在测试和 fixture 中保留使用。
+
+```ts
+import { createHyperscript } from 'platejs/test';
+
+const h = createHyperscript({
+  elements: { paragraph: { type: 'paragraph' } },
+});
+
+const paragraph = h('paragraph', {}, 'Hello');
+```
+
+内置的 `editor`、`fragment`、`element` 和 `text` 标签用于构建节点；`cursor`、`anchor` 和 `focus` 用于放置选区端点。`selection` 标签则用于构建选区范围。
+
+## 基于 Schema 的文档生成
+
+结合使用来自 `platejs/test` 的 `createEditorArbitrary` 与来自 `@platejs/cli/compiler` 的已编译 `EditorSchemaContract`，即可在无需额外依赖的情况下为基于属性的测试生成确定性且符合 schema 规范的文档。
+
+```ts showLineNumbers
+import { BoldPlugin, ParagraphPlugin, createEditor } from 'platejs';
+import { compileEditor } from '@platejs/cli/compiler';
+import { createEditorArbitrary } from 'platejs/test';
+
+const plugins = [ParagraphPlugin, BoldPlugin] as const;
+const { schema } = compileEditor({ plugins });
+const arbitrary = createEditorArbitrary(schema, {
+  maxChildren: 4,
+  maxDepth: 3,
+});
+
+const editor = createEditor({ plugins });
+const value = arbitrary.generate(42);
+
+const errors = editor.state.schema.validate({ children: value });
+assert.deepEqual(errors, []);
+```
+
+当自定义插件声明了带有运行时 `validate` 函数且无法仅从 JSON 契约推断出的必选属性时，在选项中传入 `propertyValues`。调用 `arbitrary.next(random)` 可从自定义 PRNG 中抽取，或使用 `fc.integer().map(arbitrary.generate)` 与 `fast-check` 结合使用。
+
+## Pro 与 Business
+
+Plate Pro 提供了 [`@plate-pro/playwright-suite`](/docs/pro/slices/playwright-suite)，这是一套客户可自主运行的 Playwright 浏览器验证套件，涵盖键入、输入法组合输入（IME composition）、斜杠命令、表格导航、双标签页同步、Ink 笔触以及移动端视口。Plate Business 增加了 [`plate verify`](/docs/business/verify) CI，用于基于属性的编辑器模糊测试、多达 37 项可用安全检查的对抗性漏洞探测、收缩反例（shrunk counterexamples）以及零 PII 的 PR 验证。参见[定价](/pricing)。

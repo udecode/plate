@@ -78,7 +78,7 @@ export function TermsBilling() {
       <TrustClause title="Immediate delivery and non-refundable policy">
         <p>
           Provisioning occurs as soon as payment clears, via api.platejs.org
-          entitlement activation, API key issuance, and plate-plus GitHub
+          entitlement activation, API key issuance, and plate-pro GitHub
           invitations. Checkout records (order emails, invoices, and Stripe
           records, including timestamped Terms acceptance and billing details),
           API delivery logs, and GitHub invitation and membership records
@@ -122,7 +122,7 @@ export function TermsBilling() {
         <p>
           Non-renewal, non-payment for a new term, or a good-faith billing
           dispute raised at <TrustEmail /> pauses future updates, new downloads,
-          plate-plus GitHub access, and <code>plate verify</code> CI while
+          plate-pro GitHub access, and <code>plate verify</code> CI while
           resolved, and never revokes perpetual fallback rights to versions
           already released during a fully paid period.
         </p>

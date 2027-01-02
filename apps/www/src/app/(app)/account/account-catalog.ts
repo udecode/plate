@@ -55,35 +55,35 @@ export type CatalogEntitlement = {
 export const PRO_TEMPLATES: readonly ProTemplateItem[] = [
   {
     availability: 'available',
-    cloneCommand: 'git clone https://github.com/plate-plus/space.git',
+    cloneCommand: 'git clone https://github.com/plate-pro/space.git',
     demoHref: 'https://space.platejs.org',
     description:
       'TanStack Start collaborative web workspace on Cloudflare Workers with D1 storage and Durable Object sync. The monorepo also includes Early preview companions with buyer-owned signing, EAS, and updater feeds. Desktop (Electron 45.7) wraps your web app with native menus, multi-window support, custom macOS titlebar, @electron/fuses, and space:// deep links. Mobile (Expo SDK 58) adds offline SQLite, Better Auth, Face ID lock, Durable Object sync, a bundled Plate WebView editor, block-insert sheet, tablet split-view, nested subpages with a drag-free Move to sheet, Ask AI, and a Comments & Suggestions drawer.',
     docsHref: '/docs/pro/templates',
     name: 'space',
-    repoUrl: 'https://github.com/plate-plus/space',
+    repoUrl: 'https://github.com/plate-pro/space',
     title: 'Plate Space',
   },
   {
     availability: 'available',
-    cloneCommand: 'git clone https://github.com/plate-plus/paper.git',
+    cloneCommand: 'git clone https://github.com/plate-pro/paper.git',
     demoHref: 'https://paper.platejs.org',
     description:
       'Standalone web app for paginated documents, tracked suggestions, margin comments, and DOCX round-trip.',
     docsHref: '/docs/pro/templates',
     name: 'paper',
-    repoUrl: 'https://github.com/plate-plus/paper',
+    repoUrl: 'https://github.com/plate-pro/paper',
     title: 'Paper',
   },
   {
     availability: 'available',
-    cloneCommand: 'git clone https://github.com/plate-plus/agent.git',
+    cloneCommand: 'git clone https://github.com/plate-pro/agent.git',
     demoHref: 'https://agent.platejs.org',
     description:
       'Standalone Next.js 16 and AI SDK v7 web app with PromptEditor, live Doc, Board, Ink, and Table artifacts, Better Auth, D1 storage, and Durable Object sync.',
     docsHref: '/docs/pro/templates',
     name: 'agent',
-    repoUrl: 'https://github.com/plate-plus/agent',
+    repoUrl: 'https://github.com/plate-pro/agent',
     title: 'Plate Agent',
   },
 ];
@@ -123,7 +123,7 @@ export type ProSkillName = (typeof PRO_SKILLS)[number]['name'];
 
 export const PRO_SKILL_COUNT = PRO_SKILLS.length;
 
-export const PLATE_CLI_COMMAND = 'npx @platejs/cli@beta';
+export const PLATE_CLI_COMMAND = 'npx @platejs/cli';
 
 export function getProSliceInstallCommand(slug: string): string {
   return `npx shadcn@latest add @plate-pro/${slug}`;
@@ -171,7 +171,7 @@ export function getComponentsJsonSnippet(
     string,
     string | { headers: { Authorization: string }; url: string }
   > = {
-    '@plate': 'https://beta.platejs.org/r/{style}/{name}.json',
+    '@plate': 'https://platejs.org/r/{style}/{name}.json',
     '@plate-pro': {
       headers: {
         Authorization: bearerHeader,

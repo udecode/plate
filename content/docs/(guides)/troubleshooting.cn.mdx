@@ -1,37 +1,50 @@
 ---
-title: 故障排除
-description: 排查 Plate 配置和运行时问题。
+title: 故障排查
+description: 诊断常见的 Plate 配置与运行时问题。
 ---
 
-先检查已安装的包和运行时，再检查导入入口、插件配置及组件绑定。
+大多数 Plate 问题源于版本不一致、重复的 React/Plate 运行时，或跨越了服务端/客户端的导入边界。建议先对齐包版本，然后检查运行时归属，最后通过 `createEditor` 检查插件解析情况。
 
-## 从症状开始
+## 快速自查
 
-| 症状 | 首先检查 |
+| 症状 | 首要排查项 |
 | --- | --- |
-| Invalid hook call、空 dispatcher 或 React hook 崩溃。 | 重复的 `react` / `react-dom`，或混用包管理器的安装结果。 |
-| 节点显示为普通文本，或组件没有生效。 | 缺少插件、React 与 base 入口混用，或组件绑定错误。 |
-| Server Component 在导入时崩溃。 | 服务端组件导入了 `platejs/react` 或功能的 React 入口。 |
-| `requires disabled plugin`。 | 已启用插件所需的依赖被应用禁用了。 |
-| `Pass a plugin descriptor, not its name.` | 依赖项使用了字符串，而不是插件描述符。 |
-| `Error: Unknown editor element type "p"`（或其他未知节点类型）。 | 段落节点使用 `type: 'paragraph'`（不是 `'p'`），确认已注册 `ParagraphPlugin` 等对应插件，或使用 `migrateV54` 迁移 v53 旧文档。 |
-| Markdown、HTML 或静态渲染缺少节点。 | base kit 缺少对应节点插件或 codec。 |
+| Hook 调用无效、dispatcher 为 null 或 React Hook 崩溃。 | 存在重复的 `react` / `react-dom`，或混合使用了不同的包管理器进行安装。 |
+| 插件渲染为纯文本或组件未能挂载。 | 缺少插件、混淆了 `/react` 与基础导入，或组件映射错误。 |
+| Server Component 在导入时崩溃。 | Server Component 中导入了 `platejs/react` 或 `platejs/<feature>/react`。 |
+| 控制台输出 `requires disabled plugin`。 | 某个已启用的插件依赖了一个被显式禁用的插件。 |
+| `Pass a plugin descriptor, not its name.` | 依赖项中包含了字符串，而非插件描述符。 |
+| `Error: Unknown editor element type "p"`（或其他元素类型）。 | 请使用 `type: 'paragraph'` 而非 `'p'`，确认归属插件（如 `ParagraphPlugin`）已注册，或使用 `migrateV54` 迁移旧版 v53 数据。 |
+| Markdown、HTML 或静态渲染丢失节点。 | 静态/基础插件套件中未包含相应的序列化器或节点插件。 |
 
-## 更新并检查依赖
+当问题属于特定领域时，请参阅对应指南：
 
-编辑器功能由 `platejs` 包提供。使用 Plate CLI 更新：
+| 领域 | 指南 |
+| --- | --- |
+| 编辑器创建与选项 | [Editor](/docs/editor) |
+| Schema 校验与元素类型 | [Schema](/docs/schema) |
+| 规范文档结构与 `migrateV54` | [Document Model](/docs/document-model) |
+| 插件配置 | [Plugin](/docs/plugin) |
+| 插件 store 状态 | [Plugin Context](/docs/plugin-context) |
+| 调试日志 | [Debugging](/docs/debugging) |
+| Server Components | [RSC](/docs/static) |
+| 静态渲染 | [Static Rendering](/docs/static) |
+
+## 更新 Plate
+
+Plate 编辑器功能均由单一的 `platejs` 包提供。使用 Plate CLI 进行更新，无需手动管理一组功能包的版本。
 
 ```bash
-npx @platejs/cli@beta deps platejs --latest --install --yes
+npx @platejs/cli deps platejs --latest --install --yes
 ```
 
-pnpm 项目也可以使用：
+对于 pnpm 项目：
 
 ```bash
-pnpm dlx @platejs/cli@beta deps platejs --latest --install --yes
+pnpm dlx @platejs/cli deps platejs --latest --install --yes
 ```
 
-随后检查实际解析的版本：
+然后检查实际解析的版本。
 
 ```bash
 npm ls platejs react react-dom
@@ -42,24 +55,27 @@ pnpm why platejs
 pnpm why react react-dom
 ```
 
-如果存在多个 Plate 主版本，先统一版本。如果存在多份 React，修复引入额外
-副本的依赖。`platejs/react` 等名称是包入口，不是可单独设置版本的包。
+如果依赖树显示多个 Plate 主版本，请先对齐 Plate 包。如果显示多个 React 副本，请修复引入多余副本的包，而不是通过随意的依赖覆盖来掩盖问题。
 
-## 检查运行时入口
+## 修正运行时边界
 
-| 运行环境 | 导入入口 |
+仅在客户端编辑器代码中使用 React 入口点。
+
+| 运行时 | 导入路径 |
 | --- | --- |
-| 可编辑 React 编辑器 | `platejs/react`，或功能的 React 入口。 |
-| Server Component 静态输出 | `platejs/static`、`platejs`，或功能的 base 入口。 |
-| 不含 React UI 的 Node.js 脚本或路由 | `platejs`，或功能的 base 入口。 |
+| 可编辑的 React 编辑器 | `platejs/react`、`platejs/<feature>/react` |
+| Server Component 静态输出 | `platejs/static`、`platejs`、`platejs/<feature>` |
+| 无 React UI 的 Node 脚本或路由处理器 | `platejs`、`platejs/<feature>` |
 
-服务端代码使用 `HeadingPlugin` 等 base 插件。
-参阅 [Node.js](/docs/installation/node)、
-[RSC](/docs/installation/rsc) 和[静态渲染](/docs/static)。
+<Callout type="warning" title="服务端禁止使用 React 插件">
+  Server Components 和 Node 脚本不应导入 `platejs/react` 或 `platejs/<feature>/react`。请使用来自 `platejs` 的基础插件（如 `HeadingPlugin`），而不是 `platejs/react` 中的 `HeadingPlugin`。
+</Callout>
 
-## 排查未知节点类型报错
+如果服务端路由仅需要序列化或转换操作，请参阅 [Node.js](/docs/installation/node) 使用 Node 路径。如果需要渲染只读 React 输出，请参阅 [Static Rendering](/docs/static)。
 
-`initialValue` 或校验文档中的每个节点 `type` 都必须与已编译 schema 中注册的元素类型一致。段落节点使用 `type: 'paragraph'`（由 React 端的 `ParagraphPlugin` 或 headless 端的 `ParagraphPlugin` 注册），而不是 `'p'`。
+## 修复未知元素类型错误
+
+`initialValue` 或已校验文档中的每个元素都必须与已编译 schema 中注册的元素类型相匹配。段落元素使用 `type: 'paragraph'`（在 React 中由 `ParagraphPlugin` 管理，在无头模式下由 `ParagraphPlugin` 管理），而不是 `'p'`。
 
 ```ts dont
 const initialValue = [{ type: 'p', children: [{ text: 'Hello' }] }];
@@ -69,11 +85,13 @@ const initialValue = [{ type: 'p', children: [{ text: 'Hello' }] }];
 const initialValue = [{ type: 'paragraph', children: [{ text: 'Hello' }] }];
 ```
 
-如果 `Error` 提示未知的 `'paragraph'` 类型，请检查插件列表或自定义 schema 中是否启用了 `ParagraphPlugin`（或 `ParagraphPlugin`）。包含 `'p'`、`'h1'`、`'code_block'` 等 v53 旧类型名的持久化文档，请先通过 `platejs/migrations` 中的 `migrateV54` 迁移后再加载，参阅[文档模型](/docs/document-model)与[Schema](/docs/schema)。
+如果 `Error` 报错未知的 `'paragraph'` 类型，请确认在插件列表或自定义 schema 中已启用 `ParagraphPlugin`（或 `ParagraphPlugin`）。对于使用 `'p'`、`'h1'` 或 `'code_block'` 等旧版类型的已存储 v53 文档，在加载前需运行 `platejs/migrations` 中的 `migrateV54`；详见 [Document Model](/docs/document-model) 和 [Schema](/docs/schema)。
 
 ## 检查组件绑定
 
-```tsx title="components/editor/plugins.tsx"
+当节点显示为纯文本或默认的 `div` 时，请检查组件路径。
+
+```tsx title="components/editor/plugins.tsx" showLineNumbers
 import { HeadingPlugin } from 'platejs';
 import { nodeView } from 'platejs/react';
 
@@ -85,14 +103,19 @@ export const plugins = [
 ];
 ```
 
-使用复制的 Plate UI 时，先检查对应[功能套件](/docs/feature-kits)。
-手动绑定方式见[插件组件](/docs/plugin-components)。
+对于复制到本地的 Plate UI 套件，在添加手动组件覆盖之前，请先检查管理该功能的套件。功能套件通常会将插件、组件、快捷键和选项绑定在一起。
 
-## 检查插件配置
+| 组件类型 | 指南 |
+| --- | --- |
+| 复制的注册表组件 | [Plate UI](/docs/installation/plate-ui) |
+| 功能专属套件 | [Feature Kits](/docs/installation/plate-ui#feature-kits) |
+| 手动节点组件 | [Plugin Components](/docs/plugin-components) |
 
-在开发环境中配置 `createEditor` 的日志等级：
+## 检查插件解析
 
-```tsx
+当插件状态、依赖项或运行时行为与编辑器接收到的内容不一致时，可使用 `createEditor` 进行排查。
+
+```tsx title="components/editor/plugins.tsx" showLineNumbers
 import { createEditor, ParagraphPlugin } from 'platejs';
 
 export const editor = createEditor({
@@ -100,12 +123,18 @@ export const editor = createEditor({
 });
 ```
 
-依赖通过描述符安装。检查 `dependencies` 中是否存在循环，以及应用是否禁用了
-必需依赖。更多诊断信息见[调试指南](/docs/debugging)和[插件指南](/docs/plugin)。
+常见调试错误：
 
-## 重新安装
+| 错误信息 | 含义 |
+| --- | --- |
+| `requires disabled plugin` | 某个已启用的插件依赖了一个被应用禁用的插件。 |
+| `Circular plugin dependency` | 插件依赖项之间形成了循环依赖。 |
 
-依赖关系正确但运行时仍像加载了多份 React 或 Plate 时，从现有锁文件重新安装：
+参阅 [Plugin](/docs/plugin#advanced-plugin-configuration) 了解 `dependencies`、`enabled` 和 `override.*` 的具体行为。
+
+## 重置安装依赖
+
+当依赖树看起来正确，但运行时仍表现为加载了两个 React 或 Plate 副本时，请根据现有的 lockfile 重新安装。
 
 ```bash
 rm -rf node_modules
@@ -117,9 +146,16 @@ rm -rf node_modules
 pnpm install
 ```
 
-只有在明确需要重新解析依赖版本时才删除锁文件。
+仅当你明确希望重新解析依赖时，才删除 lockfile。那是包管理层面的决策，而非 Plate 本身的修复手段。
 
-## 提供复现 [#report-a-reproduction]
+## 提交复现用例
 
-提交问题时附上最小编辑器、包管理器与锁文件类型、实际依赖版本、插件列表、
-触发问题的文档值，以及完整错误信息。保留复现所需的插件和组件即可。
+提交 issue 时，请附带能够复现问题的最简编辑器示例：
+
+- 包管理器及 lockfile 类型。
+- 相关的 `npm ls` 或 `pnpm why` 命令输出。
+- 传递给 `useCreateEditor` 或 `createEditor` 的插件列表。
+- 出现问题的数据（如果问题取决于文档内容）。
+- 来自 `createEditor` 或浏览器控制台的完整错误信息。
+
+精简的复现用例远比截图更有用。依赖树和插件列表通常就能说明问题所在。

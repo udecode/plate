@@ -7,7 +7,7 @@ description: Add 4 self-hosted security packs to Plate Pro and run up to 37 avai
 
 - **Everything in [Plate Pro](/docs/pro).** Templates ship baseline security. Business adds 4 standalone packs for your own apps.
 - **`plate verify` in your CI.** Run up to 37 available security checks without sending documents to Plate.
-- **Plan for beta upgrades.** APIs can change before 54.0.0. Use the `plate-upgrade` skill and follow the [release notes](/docs/releases).
+- **Upgrade smoothly.** Use the `plate-upgrade` skill and follow the [release notes](/docs/releases).
 
 ## Security packs
 
@@ -21,7 +21,7 @@ description: Add 4 self-hosted security packs to Plate Pro and run up to 37 avai
 Start with Security Kernel. The other three depend on it alone. This command installs all 4 in `src/server/plate-security/`:
 
 ```bash
-npx @platejs/cli@beta sync \
+npx @platejs/cli sync \
   @plate-business/security-kernel \
   @plate-business/agent-security \
   @plate-business/records-security \
@@ -48,7 +48,7 @@ Each run reports the checks it ran and skipped. See the [complete coverage table
 ```bash
 env \
   PLATE_VERIFY_KEY=$PLATE_API_KEY \
-  npx @platejs/cli@beta verify \
+  npx @platejs/cli verify \
   --suite auto
 ```
 

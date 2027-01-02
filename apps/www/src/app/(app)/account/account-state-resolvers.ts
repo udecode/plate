@@ -268,7 +268,7 @@ export function getCheckoutSetupSteps(
   return hasPendingInvite ? SETUP_STEPS_WITH_INVITE : SETUP_STEPS;
 }
 
-export const PLATE_GITHUB_ORG = 'plate-plus';
+export const PLATE_GITHUB_ORG = 'plate-pro';
 
 export const GITHUB_ORG_INVITATION_URL = `https://github.com/orgs/${PLATE_GITHUB_ORG}/invitation`;
 

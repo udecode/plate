@@ -1,22 +1,68 @@
 ---
 title: 路径
-description: Plate 路径类型和纯路径函数。
+description: "在树路径、扁平文档位置与稳定节点键之间进行转换。"
 ---
 
-路径是索引数组，用于定位一个文档根中的节点。
+Plate 通过整数偏移量（`Point`）和稳定的元素句柄（`NodeKey`）来定位文档位置。树索引数组（`readonly number[]`）可以通过 `doc.point(...)` 和 `doc.path(...)` 与文档位置相互转换。
 
-## 常用函数
+## 在路径与位置之间转换
 
-直接从 `platejs` 导入扁平路径辅助函数。
+#### `doc.point(path: readonly number[], offset: number, root?: string, assoc?: -1 | 1) => Point | null`
 
-| 函数 | 用途 |
-| --- | --- |
-| `chainAt(path)` | 读取父路径；根路径没有父级。 |
-| `editor.doc.point(path, offset)` | 获取相邻路径。 |
-| `chainAt(editor, at)` | 列出祖先路径。 |
-| `chainAt(path, another)` | 获取共同祖先路径。 |
-| `chainAt(editor, at)` | 获取相对路径。 |
-| `samePoint(path, another)` | 判断完整路径是否相等。 |
-| `samePoint(a, b)` | 比较树顺序；祖先与后代可能返回 `0`。 |
+将树索引路径和字符偏移量转换为文档 `Point`，如果超出范围则返回 `null`。
 
-路径本身不包含文档根或持久身份。跨编辑追踪位置使用[锚点](/docs/api/anchor)。
+```typescript
+import { type Editor, select } from "platejs";
+
+export function focusFirstParagraph(editor: Editor) {
+  editor.update((tx) => {
+    const start = tx.state.doc.point([0, 0], 0);
+    if (start) select(tx, start);
+  });
+}
+```
+
+#### `doc.path(at: Point) => Readonly<{ path: readonly number[]; offset: number }> | null`
+
+将文档 `Point` 转回其树索引 `path` 和局部 `offset`。
+
+```typescript
+import { type Editor, rangeOf, selectionOf } from "platejs";
+
+export function getCaretPath(editor: Editor) {
+  const range = rangeOf(selectionOf(editor));
+  if (!range) return null;
+
+  return editor.doc.path(range.focus);
+}
+```
+
+## 解析祖先与键
+
+#### `doc.resolve(at: Point)`
+
+返回包围 `at` 的祖先链 `{ key, start, index }`，顺序从最外层元素到最内层元素。
+
+#### `chainAt(reader, at: Point) => readonly Block[]`
+
+返回包围 `at` 的已解析祖先 `Block` 条目，最外层优先。
+
+```typescript
+import { type Editor, chainAt, point } from "platejs";
+
+export function ancestorTypesAt(editor: Editor, pos: number) {
+  return chainAt(editor, point(pos)).map((block) => block.node.type);
+}
+```
+
+#### `doc.node(key: NodeKey) => Readonly<{ at: Point; value: NodeJSON }> | null`
+
+通过稳定的 `NodeKey` 查找节点的当前起始 `Point` 和 `NodeJSON`，即使后续编辑导致同级索引发生改变也能准确获取。
+
+#### `doc.anchor(target: Span | Point) => Anchor` 与 `doc.locate(anchor: Anchor) => Mapping`
+
+在经历编辑变更时固定某个位置或范围，而无需依赖易变的树路径。
+
+## 导出
+
+<ApiReference entrypoint="platejs" symbols={['point', 'span', 'chainAt', 'blockOf', 'elementOf', 'nodeOf', 'byId']} />

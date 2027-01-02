@@ -1,20 +1,20 @@
 ---
-title: "编译器"
-description: "编译插件 Schema、读取并比对序列化 Schema 契约，以及生成文档结构摘要。"
+title: "Compiler"
+description: "编译插件 schema，读取与比对序列化的 schema 契约，并提取文档结构摘要。"
 ---
 
-`@platejs/cli/compiler` 提供不依赖 React 的 Schema 编译、序列化 `EditorSchemaContract` 读取与差异比对，以及精简文档中间表示摘要，适用于构建工具、CI 校验与存储迁移。
+`@platejs/cli/compiler` 提供了无需 React 运行时的 schema 编译、序列化 `EditorSchemaContract` 的读取与比对，以及紧凑的文档中间表示（IR）摘要生成能力，适用于构建工具、CI 检查和存储迁移等场景。
 
 ## 安装
 
 ```bash
 npm install platejs
-npm install -D @platejs/cli@beta
+npm install -D @platejs/cli
 ```
 
-## 编译编辑器 Schema
+## 编译编辑器 schema
 
-使用 `compileEditor` 将插件列表与可选 Schema 配置编译为可复用的套件、契约、插件绑定以及编辑器工厂。
+使用 `compileEditor` 将插件列表和可选的 schema 配置编译为可复用的 kit、契约、插件绑定和编辑器工厂函数。
 
 ```ts
 import { ParagraphPlugin } from "platejs";
@@ -29,51 +29,65 @@ const editor = compiled.create([
 ]);
 ```
 
-`compileEditor` 返回 `CompiledEditorResult`，包含以下字段：
+`compileEditor` 返回一个包含以下属性的 `CompiledEditorResult`：
 
 | 属性 | 用途 |
 | --- | --- |
-| `contract` | 经过校验的 `EditorSchemaContract`，包含根、元素、属性、身份与指纹信息。 |
+| `contract` | 经过验证的 `EditorSchemaContract`，包含根节点、元素、属性、标识（identity）和指纹（fingerprint）。 |
 | `schema` | 指向 `contract` 的别名。 |
 | `bindings` | 编译后的插件绑定（`name`、`key`、`type`）。 |
-| `kit` | 可直接传给 `createEditor` 的编译后插件套件。 |
-| `create(value?)` | 基于已编译套件与可选初始值创建新的 `Editor` 实例。 |
+| `kit` | 编译后的插件套件，可直接用于 `createEditor`。 |
+| `create(value?)` | 创建一个基于该编译 kit 以及可选初始值的全新 `Editor` 实例。 |
 
-## 读取 Schema 契约
+## 读取 schema 契约
 
-使用 `readEditorSchemaContract` 从插件数组提取契约，或读取序列化后的 `EditorSchemaContract` JSON 负载。
+使用 `readEditorSchemaContract` 从插件数组中提取契约，或读取已序列化的 `EditorSchemaContract` JSON 数据载荷。
 
 ```ts
 import { readEditorSchemaContract } from "@platejs/cli/compiler";
 
-const contract = readEditorSchemaContract(storedPayload);
+export function loadContract(storedPayload: unknown) {
+  const contract = readEditorSchemaContract(storedPayload);
 
-if (!contract) {
-  throw new Error("Invalid schema contract");
+  if (!contract) {
+    throw new Error("Invalid schema contract");
+  }
+
+  return contract;
 }
 ```
 
-传入插件数组时会直接编译并返回 `EditorSchemaContract`。传入序列化 JSON 对象时，它会检查顶层契约结构（字符串 `fingerprint`、数值 `formatVersion`、数组 `elements.byType`、对象 `primaryRoot`、数组 `properties.byId`、数组 `roots` 以及 `identity` 形态）并规范化 `identity`；通过检查时返回 `EditorSchemaContract`，否则返回 `null`。该方法不会深度校验嵌套的元素、属性或内容规则条目。
+传入插件数组时，会进行编译并返回一个 `EditorSchemaContract`。传入序列化的 JSON 对象时，会校验顶层契约信封格式（`fingerprint` 字符串、`formatVersion` 数字、`elements.byType` 数组、`primaryRoot` 对象、`properties.byId` 数组、`roots` 数组以及 `identity` 结构）并标准化 `identity`；若信封校验失败则返回 `null`。该函数不会对嵌套的元素、属性或 content-program 条目进行深度校验。
 
-## 比对两个 Schema 契约
+## 比对两个 schema 契约
 
-使用 `diffEditorSchemaContracts` 对比旧版与新版 `EditorSchemaContract`，识别需要执行文档迁移的破坏性变更。
+使用 `diffEditorSchemaContracts` 对比前后的 `EditorSchemaContract`，以检测需要进行文档迁移的变更。
 
 ```ts
-import { diffEditorSchemaContracts } from "@platejs/cli/compiler";
+import {
+  type EditorSchemaContract,
+  diffEditorSchemaContracts,
+} from "@platejs/cli/compiler";
 
-const diff = diffEditorSchemaContracts(previousContract, nextContract);
+export function checkSchemaDiff(
+  previousContract: EditorSchemaContract,
+  nextContract: EditorSchemaContract
+) {
+  const diff = diffEditorSchemaContracts(previousContract, nextContract);
 
-if (diff.requiresMigration) {
-  console.log(diff.changes);
+  if (diff.requiresMigration) {
+    console.log(diff.changes);
+  }
+
+  return diff;
 }
 ```
 
-`diffEditorSchemaContracts` 会比对元素、内容模型、属性、根以及未知节点策略，并返回 `EditorSchemaContractDiff`，包含 `changes`（每项带有 `impact: "compatible"` 或 `impact: "migration-required"`）、`fromFingerprint`、`toFingerprint`、`added`、`removed`、`changed` 与 `requiresMigration`。
+`diffEditorSchemaContracts` 会比对元素、内容模型、属性、根节点以及未知节点策略（unknown-node policies）。它返回一个 `EditorSchemaContractDiff` 对象，其中包含 `changes`（每项标记为 `impact: "compatible"` 或 `impact: "migration-required"`）、`fromFingerprint`、`toFingerprint`、`added`、`removed`、`changed` 和 `requiresMigration`。
 
-## 生成文档 IR 摘要
+## 提取文档 IR 摘要
 
-使用 `compileDocumentIR` 在不创建编辑器实例的情况下统计文档的块数量、排序后的元素类型列表以及文本总长度。
+使用 `compileDocumentIR` 可以在不创建编辑器实例的情况下，检查文档的块级节点数量、排序后的元素类型以及总文本长度。
 
 ```ts
 import { compileDocumentIR } from "@platejs/cli/compiler";
@@ -83,27 +97,28 @@ const ir = compileDocumentIR([
 ]);
 ```
 
-`compileDocumentIR` 接受 `DocumentJSON` 或 `readonly NodeJSON[]`，返回 `CompiledDocumentIR`（`{ blockCount, elementTypes, textLength, version: 1 }`）。
+`compileDocumentIR` 接受 `DocumentJSON` 或 `readonly NodeJSON[]`，并返回 `CompiledDocumentIR`（`{ blockCount, elementTypes, textLength, version: 1 }`）。
 
 ## 属性 ID 与描述符检查
 
-- `computeSchemaPropertyId({ key, placement, target })` 计算 Schema 契约中使用的确定性属性 ID（`${placement}:${label}@${hash}`）。
-- `isNominalPluginDescriptor(value)` 检查未知值是否为名义或已配置的 Plate 插件句柄。
+- `computeSchemaPropertyId({ key, placement, target })` 返回用于 schema 契约中的确定性属性 ID（`${placement}:${label}@${hash}`）。
+- `isNominalPluginDescriptor(value)` 检查未知值是否为名义上或已配置的 Plate 插件句柄。
 
-## 导出
+## 导出项
 
-| 符号 | 类型 | 用途 |
+
+### 导出的类型
+
+| 标识符 | 类型种类 | 用途 |
 | --- | --- | --- |
-| `compileEditor` | function | 将插件与可选 Schema 配置编译为 `CompiledEditorResult`。 |
-| `readEditorSchemaContract` | function | 从插件提取契约，或检查序列化契约 JSON 的顶层结构（`EditorSchemaContract \| null`）。 |
-| `diffEditorSchemaContracts` | function | 比对两个 Schema 契约，区分兼容变更与需要迁移的变更。 |
-| `compileDocumentIR` | function | 将文档值汇总为 `CompiledDocumentIR`。 |
-| `computeSchemaPropertyId` | function | 计算确定性的 FNV-1a Schema 属性标识符。 |
-| `isNominalPluginDescriptor` | function | 判断值是否为名义或已配置的 Plate 插件描述符。 |
-| `CompiledEditorResult` | interface | `compileEditor` 返回的编译结果对象。 |
-| `CompiledDocumentIR` | interface | `compileDocumentIR` 返回的紧凑文档摘要。 |
-| `EditorSchemaContract` | type | 规范化的序列化 Schema 契约（`elements`、`primaryRoot`、`roots`、`properties`、`identity`、`fingerprint`、`formatVersion`、`storageRevision`、`unknown`）。 |
-| `EditorSchemaContractDiff` | type | `diffEditorSchemaContracts` 返回的结构化差异。 |
-| `EditorSchemaContractChange` | type | 单条变更记录，包含 `kind`、`impact`、`path` 以及可选的 `from` / `to`。 |
-| `EditorSchemaContractChangeKind` | type | Schema 契约变更分类联合类型。 |
-| `EditorPropertyTypes` | type | 供 `plate generate` 使用的元素、文本与应用 Schema 属性派生类型映射。 |
+| `CompiledEditorResult` | 接口 (interface) | `compileEditor` 返回的打包结果。 |
+| `CompiledDocumentIR` | 接口 (interface) | `compileDocumentIR` 返回的紧凑文档摘要。 |
+| `EditorSchemaContract` | 类型别名 (type) | 规范的序列化 schema 契约（`elements`、`primaryRoot`、`roots`、`properties`、`identity`、`fingerprint`、`formatVersion`、`storageRevision`、`unknown`）。 |
+| `EditorSchemaContractDiff` | 类型别名 (type) | `diffEditorSchemaContracts` 返回的结构化差异结果。 |
+| `EditorSchemaContractChange` | 类型别名 (type) | 单条变更记录，包含 `kind`、`impact`、`path` 以及可选的 `from` / `to`。 |
+| `EditorSchemaContractChangeKind` | 类型别名 (type) | schema 契约变更分类的联合类型。 |
+| `EditorPropertyTypes` | 类型别名 (type) | `plate generate` 所使用的类型化元素、文本和应用程序 schema 属性衍生映射表。 |
+
+## Pro 与 Business
+
+- **Business CI 校验：** [`plate verify`](/docs/business/verify) 读取编译后的 `EditorSchemaContract`，在 CI 中执行基于 schema 的文档模糊测试（fuzzing）、`unknown: 'preserve'` / `unknown: 'reject'` 策略探测、视图限制检查以及静态 HTML 一致性验证。详见[价格页面](/pricing)。

@@ -1,93 +1,94 @@
 ---
-title: 数学公式
+title: Equation
+description: 使用 KaTeX 渲染的块级与行内 LaTeX 公式节点。
 docs:
-  - route: /docs/components/math
-    title: 公式元素
   - route: /docs/components/equation-toolbar-button
     title: 公式工具栏按钮
 ---
 
-<ComponentPreview name="equation-demo" />
+Equation 为 LaTeX 表达式添加了块级和行内 void 节点。这两个节点均在 `latex` 中存储源码，并通过 KaTeX 进行渲染。本页面涵盖 Kit 配置、块级与行内归属、插入、输入规则（input rules）、Markdown 序列化、HTML 复制粘贴以及 registry UI 行为。
+
+<ComponentPreview name="equation-demo" caption="Click an inline or block equation to edit its LaTeX source and preview the rendered math live." />
 
 <PackageInfo>
 
-## 功能特性
+## 特性
 
-- 支持LaTeX语法编写复杂数学表达式
-- 提供行内公式和块级公式两种格式
-- 使用KaTeX实时渲染公式
-- 便捷的公式编辑和导航功能
-- HTML 复制和粘贴保留 TeX，包括从 KaTeX 页面和维基百科复制的公式
-
-编辑弹出框保留本地草稿。按 Enter 或点击 Done 后，以一个撤销批次提交；
-按 Escape 或关闭弹出框则丢弃草稿，不写入文档。外部公式更新会替换当前草稿。
+- 块级 `equation` 元素。
+- 行内 void `inlineEquation` 元素。
+- 作用域限定的块级与行内公式插入更新。
+- 在可编辑和静态 UI 中均支持 KaTeX 渲染。
+- `$...$` 行内输入规则和 `$$` 块级输入规则。
+- 行内数学公式与块级数学公式的 Markdown 双向转换（round-trip）。
+- HTML 复制和粘贴保留 TeX（包括从 KaTeX 页面和维基百科复制的公式），并在复制丢失 TeX 时从 MathML 重建。
 
 </PackageInfo>
 
-## 套件使用
+## Kit 用法
 
 <Steps>
 
-### 安装
+### 添加 Kit
 
-最快捷的方式是使用`MathKit`套件，它包含预配置的`EquationPlugin`和`InlineEquationPlugin`、对应的 `$...$` 与 `$$` input rules，以及[Plate UI](/docs/installation/plate-ui)组件。
+`MathKit` 会安装两个公式插件、它们的 registry 组件以及默认的数学公式输入规则。
 
 <ComponentSource name="math" />
 
-- [`EquationElement`](/docs/components/math): 渲染块级公式元素
-- [`InlineEquationElement`](/docs/components/math): 渲染行内公式元素
-
-### 添加套件
-
-将套件添加到插件中:
-
 ```tsx
 import { createEditor } from 'platejs';
+
 import { MathKit } from '@/components/editor/math';
 
-const editor = createEditor({
-  plugins: [
-    // ...其他插件,
-    ...MathKit,
-  ],
+export const editor = createEditor({
+  plugins: MathKit,
 });
 ```
 
+### 渲染节点
+
+`math` 负责管理块级公式、行内公式、可编辑 popover、textarea 输入框以及 KaTeX 渲染目标。
+
+<ComponentSource name="math" />
+
+### 添加工具栏按钮
+
+`equation-toolbar-button` 通过 `inlineEquationInsert(editor)` 插入行内公式。
+
+<ComponentSource name="equation-toolbar-button" />
+
 </Steps>
 
-## 分层归属
+## 归属关系
 
-| 层 | 归属 | 作用 |
-|----|------|------|
-| `platejs/math` | 包 | 导出基础公式插件族、其 Markdown `math` 与 `inlineMath` 映射，以及 `MathRules`。 |
-| `platejs/math` | 包 | 导出 React 公式插件描述符。 |
-| `math` | Registry | 添加带 input rules 的块级与行内 React 插件，以及可编辑的公式元素。 |
+| 层级 | 归属方 | 功能说明 |
+|-------|-------|--------------|
+| `platejs` | Package | 导出基础公式系列、其 Markdown `math` 和 `inlineMath` 映射以及 `MathRules`。 |
+| `platejs` | Package | 导出 React 公式描述符。 |
+| `math` | Registry | 添加带有输入规则和可编辑公式元素的块级与行内 React 插件。 |
 | `math-static` | Registry | 添加用于只读渲染的静态公式元素。 |
 | `equation-toolbar-button` | Registry UI | 从工具栏插入行内公式。 |
-| `platejs/markdown` | 包 | 当 `MarkdownPlugin` 配置了 `syntax: { math: true }` 时，运行公式插件的 Markdown 映射。 |
-| `platejs/docx` | 包 | 将公式导出为 Word 公式。参阅 [DOCX](/docs/docx)。 |
+| `platejs/markdown` | Package | 当 `MarkdownPlugin` 配置了 `syntax: { math: true }` 时运行公式插件的 Markdown 映射。 |
+| `platejs/docx` | Package | 将公式导出为 Word math。参见 [DOCX](/docs/docx)。 |
 
-`platejs/math` 不加载 KaTeX。`math` 和 `math-static` 组件以及 `platejs/docx` 会导入 `katex`，因此在运行其中任何一个的地方安装 `katex`。
+`platejs` 不加载 KaTeX。`math` 和 `math-static` 组件以及 `platejs/docx` 会导入 `katex`，因此请在运行它们的环境中安装 KaTeX。
 
-块级公式和行内公式共享 `EquationElement` 结构，但它们是不同的节点类型，插件名称也不同。
+块级和行内公式共享 `EquationElement` 结构，但它们是具有不同插件名称的不同节点类型。
 
-## 手动配置
+## 手动用法
 
 <Steps>
 
-### 安装
+### 安装包
 
 ```bash
-npm install platejs katex@0.16.22 lucide-react react-textarea-autosize
+npm install platejs katex@0.19.1 lucide-react react-textarea-autosize
 ```
 
-`math` 和 `math-static` 组件会导入 KaTeX 样式表 `katex/dist/katex.min.css`，以及 `lucide-react` 的图标。`math` 还会导入 `react-textarea-autosize` 作为公式源码输入框。
-
-`math-static` 导入了 KaTeX 样式表，因此只能在能加载 CSS 导入的打包工具中运行。纯 Node 遇到该导入会抛出错误。只转换公式、不渲染公式的 Node 进程使用 `platejs/math` 中的 `EquationPlugin` 和 `InlineEquationPlugin`。
+`math` 和 `math-static` 组件导入了 KaTeX 样式表 `katex/dist/katex.min.css` 以及来自 `lucide-react` 的图标。`math` 还导入了 `react-textarea-autosize` 用于其源码输入框。
 
 ### 添加插件
 
-在创建编辑器时将公式插件包含到Plate插件数组中。
+当编辑器需要同时支持块级和行内公式时，使用这两个 React 插件。
 
 ```tsx
 import { EquationPlugin, InlineEquationPlugin, MathRules } from 'platejs';
@@ -109,61 +110,96 @@ export const editor = createEditor({
 });
 ```
 
-### 配置插件
+### 添加静态渲染
 
-使用自定义组件和 input rules 配置插件来渲染公式元素。
+使用 `platejs/static` 渲染只读输出时，使用基础 kit。
+
+<ComponentSource name="math-static" />
+
+`math-static` 会导入 KaTeX 样式表，因此它只能在打包器支持加载 CSS 导入的环境中运行。纯 Node 环境会在该导入处抛出异常。仅转换公式而不进行渲染的 Node 进程请使用 `platejs` 中的 `EquationPlugin` 和 `InlineEquationPlugin`。
+
+### 插入公式
+
+使用各个插件的作用域更新接口。
 
 ```tsx
-import { EquationPlugin, InlineEquationPlugin, MathRules } from 'platejs';
-import { createEditor } from 'platejs';
-import { nodeView } from 'platejs/react';
-import { EquationElement, InlineEquationElement } from '@/components/editor/math';
+import {
+  EquationPlugin,
+  InlineEquationPlugin,
+  equationInsert,
+  inlineEquationInsert,
+} from 'platejs';
 
-const editor = createEditor({
-  plugins: [
-    // ...其他插件,
-    InlineEquationPlugin.configure({ inputRules: [MathRules.markdown({ variant: '$' })] }),
-        nodeView({ component: InlineEquationElement, hydrate: 'eager', type: InlineEquationPlugin.key }),
-        EquationPlugin.configure({ inputRules: [MathRules.markdown({ on: 'break', variant: '$$' })] }),
-        nodeView({ component: EquationElement, hydrate: 'eager', type: EquationPlugin.key })
-    ],
-});
+equationInsert(editor, {}, { select: true });
+inlineEquationInsert(editor, { latex: 'E = mc^2' }, { select: true });
 ```
-
-- `.configure({ component })`：使用
-  [`EquationElement`](/docs/components/math) 渲染块级公式，使用
-  [`InlineEquationElement`](/docs/components/math) 渲染行内公式。
-- `MathRules.markdown({ variant: '$' })`：启用行内公式 Markdown 快捷输入。
-- `MathRules.markdown({ variant: '$$', on: 'break' | 'match' })`：启用块级公式 Markdown 快捷输入，并显式选择提交时机。
-
-完整运行时模型请参阅 [Plugin Input Rules](/docs/plugin-input-rules)。
-
-### 添加工具栏按钮
-
-您可以在[工具栏](/docs/toolbar)中添加[`EquationToolbarButton`](/docs/components/equation-toolbar-button)来插入公式。
 
 </Steps>
 
+## 值结构
+
+两个公式节点都在 `latex` 中存储源码。子文本仅是 Plate void 元素所要求的子节点。
+
+```tsx
+const value = [
+  {
+    children: [
+      { text: 'Mass-energy equivalence: ' },
+      {
+        children: [{ text: '' }],
+        latex: 'E = mc^2',
+        type: 'inlineEquation',
+      },
+      { text: '.' },
+    ],
+    type: 'paragraph',
+  },
+  {
+    children: [{ text: '' }],
+    latex: '\\int_{a}^{b} f(x) \\, dx = F(b) - F(a)',
+    type: 'equation',
+  },
+];
+```
+
+| 节点 | 类型 | 行为 |
+|------|------|----------|
+| `EquationPlugin` | `equation` | 块级 void 公式。 |
+| `InlineEquationPlugin` | `inlineEquation` | 行内 void 公式。 |
+| `EquationElement.latex` | `string` | KaTeX 渲染的 LaTeX 源码。 |
+
+## 输入规则
+
+`MathRules.markdown` 创建编辑器输入规则。它与 Markdown 序列化是分开的。
+
+| 规则 | 触发方式 | 行为 |
+|------|---------|----------|
+| `MathRules.markdown({ variant: '$' })` | `$...$` | 删除定界文本，并插入包含匹配表达式的行内公式。 |
+| `MathRules.markdown({ on: 'break', variant: '$$' })` | `$$` 后换行 | 将段落分隔标记替换为块级公式。 |
+| `MathRules.markdown({ on: 'match', variant: '$$' })` | `$$...$$` 匹配 | 匹配时创建块级公式。 |
+
+在代码块、块级公式和行内公式内部，数学公式输入规则会被禁用。
+
 ## 渲染
 
-Registry 组件使用 KaTeX 渲染公式，并在弹出框中编辑源码。
+Registry 组件负责渲染 KaTeX，并在 popover 中进行源码编辑。
 
-| 场景 | 行为 |
-|------|------|
-| 可编辑块级公式 | `math` 使用 display mode 选项调用 `katex.render`。选中块级公式后按 `Enter` 或点击它可打开源码弹出框。 |
-| 可编辑行内公式 | `math` 以 inline mode 调用 `katex.render`，公式与周围文字同样大小。选中行内 void 节点且选区折叠时，或点击它时打开弹出框。 |
-| 弹出框输入 | 保留本地草稿，输入时通过 KaTeX 实时预览并在行内提示语法错误，提交前不修改文档。外部公式更新会替换该草稿。 |
-| `Enter`、Done 或点击外部关闭 | 以一个撤销批次提交草稿并关闭输入框。输入法组合中的 Enter 不会提交，点击外部会保留被点击目标的焦点。 |
-| `Escape` | 丢弃草稿、恢复先前的预览而不写入文档，并将焦点返回编辑器。 |
-| 在空公式中按 `Backspace` | 移除空公式并将焦点返回编辑器。 |
-| 行内公式左右边缘的方向键 | 提交草稿，并将选区移出行内公式。 |
-| 静态渲染 | `math-static` 以与 `math` 相同的模式调用 `katex.renderToString`。 |
+| 区域 | 行为 |
+|---------|----------|
+| 可编辑块级公式 | `math` 使用 display-mode 选项调用 `katex.render`。在选中的块级公式上按 `Enter` 或点击它以打开其源码 popover。 |
+| 可编辑行内公式 | `math` 在行内模式下调用 `katex.render`，因此公式会以周围文本的大小绘制。当行内 void 节点被选中且光标折叠时，或点击时打开 popover。 |
+| Popover 输入框 | 维护一个本地草稿，通过 KaTeX 进行实时预览并内联报告语法错误，在提交前不会修改文档。外部对公式的更改会替换该草稿。 |
+| `Enter`、Done 或点击外部关闭 | 在单个撤销批次中提交草稿并关闭输入框。输入法回车（Composition Enter）不会提交，点击外部会使焦点保持在所点击的目标上。 |
+| `Escape` | 放弃草稿，恢复之前的预览而不写入文档，并将焦点返回给编辑器。 |
+| 空公式上的 `Backspace` | 删除空公式并将焦点返回给编辑器。 |
+| 行内左/右边缘方向键 | 提交草稿并将选区移出行内公式。 |
+| 静态渲染 | `math-static` 使用与 `math` 相同的模式调用 `katex.renderToString`。 |
 
-Registry UI 中的 KaTeX 配置为 `throwOnError: false`、`strict: 'warn'` 和 `trust: false`。
+在 registry UI 中，KaTeX 配置了 `throwOnError: false`、`strict: 'warn'` 和 `trust: false`。
 
 ## Markdown
 
-Markdown 映射由公式插件负责。`EquationPlugin` 将 `equation` 映射为 `math` 节点，`InlineEquationPlugin` 将 `inlineEquation` 映射为 `inlineMath`。当 `platejs/markdown` 的 `MarkdownPlugin` 设置了 `syntax: { math: true }` 时，会读写公式；registry 的 `MarkdownKit` 就是这样配置的。
+公式插件负责管理 Markdown 映射。`EquationPlugin` 将 `equation` 映射为 `math` 节点，`InlineEquationPlugin` 将 `inlineEquation` 映射为 `inlineMath`。一旦设置了 `syntax: { math: true }`（如 registry 的 `MarkdownKit` 所示），来自 `platejs/markdown` 的 `MarkdownPlugin` 即可读取和写入数学公式。
 
 ```mdx
 Inline $x+1$ math
@@ -175,92 +211,70 @@ x+1
 $$
 ```
 
-行内公式解析为 `inlineEquation`，块级公式解析为 `equation`。序列化时从 `latex` 写回相同的 Markdown 公式结构。
+行内数学公式解析为 `inlineEquation`。块级数学公式解析为 `equation`。序列化会从 `latex` 写出相同的 Markdown 数学公式格式。
 
 ## HTML
 
-HTML 映射由公式插件负责。`serializeHtml` 和复制会把每个公式写成一个元素，TeX 保存在 `data-editor-html-equation-latex` 中。元素的文本是放在美元符号之间的 TeX，所以只读取文本的应用也能拿到源码。
+公式插件负责管理 HTML 映射。`serializeHtml` 和复制操作将每个公式写入为一个元素，该元素在 `data-editor-html-equation-latex` 中保留其 TeX。其文本是包裹在美元符号之间的 TeX，因此仅读取文本的应用程序仍然可以获取源码。
 
 ```html
 <p>Area <span data-editor-html-equation data-editor-html-equation-latex="x^2">$x^2$</span> units</p>
 <div data-editor-html-equation="block" data-editor-html-equation-latex="E=mc^2">$$E=mc^2$$</div>
 ```
 
-粘贴和 `parseHtml` 从第一个含有 TeX 的来源读取 TeX。
+粘贴和 `parseHtml` 从第一个包含 TeX 的来源获取 TeX。
 
-| 粘贴的 HTML | Plate 读取 | 结果 |
-|-------------|------------|------|
-| Plate 的公式元素 | `data-editor-html-equation-latex` | 相同的公式。`data-editor-html-equation="block"` 得到 `equation`，否则得到 `inlineEquation`。 |
-| 带有 TeX 注释的 KaTeX 默认输出，例如从加载了 KaTeX copy-tex 扩展的页面复制的内容 | 其 MathML 中的 `application/x-tex` 注释 | 带有该 TeX 的公式，不含 KaTeX 绘制的字形。 |
-| 维基百科的公式 | 每个 `math` 元素 `data-mw` 属性中的 TeX | 带有该 TeX 的公式。 |
-| 其他带 `application/x-tex` 注释的 MathML | 该注释 | 带有该 TeX 的公式。 |
-| 没有 TeX 的 MathML，例如在 Chrome 中从未加载 copy-tex 的页面复制的 KaTeX 输出（Chrome 会省略隐藏的注释） | Plate 根据 MathML 重建的 TeX | 带有该 TeX 的公式，不含 KaTeX 绘制的字形。MathML 没有 TeX 形式时，Plate 会丢弃它并给出一条诊断，KaTeX 绘制的字形则作为文本保留。重建丢失了 TeX 无法保存的呈现信息（例如颜色、尺寸、间距或括号的伸缩）时，解析会给出 warning。重建在两个写出相同 MathML 但绘制不同的命令中选了一个（例如 `\mathcal` 和 `\mathscr`）时，解析也会给出 warning。每个公式只有一条 warning，其中列出每一处损失和选择。 |
-| 旁边有隐藏绘制、且绘制把字母写成文本的 MathML，例如 MathJax 2 的 CHTML 输出 | 不读取 | 绘制出的字母，作为文本。Plate 会丢弃 MathML 并给出一条诊断，因此在默认的 `lossPolicy: 'reject'` 下，`parseHtml` 会失败。 |
-| 没有 TeX 形式的 MathML，例如 `mlongdiv` 或 `merror` | 不读取 | 丢弃，并给出一条指明该元素的 [HTML 诊断](/docs/html#results-and-diagnostics)。在默认的 `lossPolicy: 'reject'` 下，`parseHtml` 会失败。 |
-| 不含 MathML 的 KaTeX 输出（`output: 'html'`） | 不读取 | KaTeX 绘制的文本。 |
+| 粘贴的 HTML | Plate 读取项 | 结果 |
+|-------------|-------------|--------|
+| Plate 的公式元素 | `data-editor-html-equation-latex` | 相同的公式。`data-editor-html-equation="block"` 生成 `equation`，否则生成 `inlineEquation`。 |
+| KaTeX 的默认输出及其 TeX 注释，例如从加载了 KaTeX copy-tex 扩展的页面复制的内容 | 其 MathML 内部的 `application/x-tex` 注释 | 带有该 TeX 的公式，不包含 KaTeX 绘制的字形。 |
+| 维基百科数学公式 | 每个 `math` 元素 `data-mw` 属性中的 TeX | 带有该 TeX 的公式。 |
+| 带有 `application/x-tex` 注释的其他 MathML | 该注释 | 带有该 TeX 的公式。 |
+| 没有 TeX 的 MathML，例如在未包含 copy-tex 的页面上从 Chrome 复制 KaTeX 输出（遗漏了隐藏注释） | Plate 从 MathML 重建的 TeX | 带有该 TeX 的公式，不包含 KaTeX 绘制的字形。当 MathML 没有 TeX 形式时，Plate 会将其丢弃并附带诊断信息，KaTeX 绘制的字形保留为文本。当重建丢失了 TeX 无法表达的排版（例如颜色、大小、间距或括号的拉伸）时，解析会发出警告。当重建在两个书写相同 MathML 但渲染效果不同的命令之间做出选择时（例如 `\mathcal` 与 `\mathscr`），它也会发出警告。每个公式都会收到一条列出各项丢失和选取的警告。 |
+| MathML 旁边包含以文本形式绘制字母的隐藏渲染，例如 MathJax 2 的 CHTML 输出 | 无 | 绘制的字母作为文本。Plate 会丢弃 MathML 并附带诊断信息，因此在默认的 `lossPolicy: 'reject'` 下 `parseHtml` 会失败。 |
+| 没有 TeX 形式的 MathML，例如 `mlongdiv` 或 `merror` | 无 | 丢弃，附带列出该元素的 [HTML 诊断信息](/docs/html#results-and-diagnostics)。在默认的 `lossPolicy: 'reject'` 下，`parseHtml` 会失败。 |
+| 未使用 MathML 绘制的 KaTeX 输出（`output: 'html'`） | 无 | KaTeX 绘制的文本。 |
 
-带 `display="block"` 的公式成为 `equation`，并拆分所在段落。在列表项或标题中，它成为 `inlineEquation`，因此列表保留原有的项和编号，标题仍是一个标题。当 `IndentPlugin` 的目标包含公式时，列表项第一个段落之后的块级公式与该位置的其他块一样，位于该项下一级。代码块中的公式会变成它绘制出的文本，不保留 TeX。解析会报告这一损失，因此在默认的 `lossPolicy: 'reject'` 下，`parseHtml` 会失败；丢失了呈现信息的重建也会报告它的 warning。没有 TeX 形式的公式会连同它的诊断一起从代码中移除。Plate 会移除公式外的链接并给出一条 warning，因为链接只能包含文本。链接中的其他文本留在原位，但不再带有链接。
+带有 `display="block"` 的数学公式变为 `equation` 并拆分其所在段落。在列表项或标题内部，它会变为 `inlineEquation`，以便列表保留其项和编号，且标题保持为一个标题。当 `IndentPlugin` 定位公式时，列表项第一段之后的 display math 会落到该列表项下一级，如同该位置的其他块级元素一样。代码块内部的数学公式会变为其绘制的文本，不包含其 TeX。解析会报告该丢失，因此在默认的 `lossPolicy: 'reject'` 下 `parseHtml` 会失败，丢失排版的重建也会报告其警告。没有 TeX 形式的数学公式将连同其诊断信息一起从代码中剪除。Plate 会移除公式周围的链接并发出警告，因为链接仅支持文本。链接中的其他文本保持在原处，不带链接。
 
-只有安装了公式插件的编辑器才读取公式标记。在 `math` 元素中，MathML 元素经过与 HTML 元素相同的安全检查，会去掉所有 URL 属性，Plate 会移除其中的 HTML 或 SVG。没有公式插件的编辑器会丢弃粘贴的公式。
+编辑器仅在配置了公式插件时才会读取数学标记。在 `math` 元素内部，MathML 元素通过与 HTML 元素相同的安全性检查，并移除所有 URL 属性，Plate 还会移除任何 HTML 或 SVG。没有公式插件的编辑器会丢弃粘贴的数学公式。
 
-只安装 `InlineEquationPlugin` 时，所有粘贴的公式都成为 `inlineEquation`。只安装 `EquationPlugin` 时，块级公式成为 `equation`。Plate 会丢弃行内公式，以及列表项或标题中的块级公式，并给出一条诊断。被丢弃的 KaTeX 公式会把它绘制的字形作为文本留下。
+如果仅配置了 `InlineEquationPlugin`，所有粘贴的数学公式都会变为 `inlineEquation`。如果仅配置了 `EquationPlugin`，display math 会变为 `equation`。Plate 会丢弃行内数学公式以及列表项或标题中的 display math，并附带诊断信息。丢弃的 KaTeX 公式会将其绘制的字形保留为文本。
 
-## 插件
+## API 参考
 
-### `EquationPlugin`
+| API | Package | 用途 |
+|-----|---------|-----|
+| `EquationPlugin` | `platejs` | 无头（Headless）块级公式插件。 |
+| `InlineEquationPlugin` | `platejs` | 无头（Headless）行内公式插件。 |
+| `EquationPlugin` | `platejs` | React 块级公式插件。 |
+| `InlineEquationPlugin` | `platejs` | React 行内公式插件。 |
+| `equationInsert(editor, props?, options?)` | `platejs` | 插入块级公式。 |
+| `inlineEquationInsert(editor, input?, options?)` | `platejs` | 插入行内公式。`latex` 默认为选中的字符串。 |
+| `MathRules.markdown(options)` | `platejs` | 创建行内或块级数学公式输入规则。 |
+| `EquationElement` / `InlineEquationElement` | `math` registry UI | 渲染 KaTeX 并管理可编辑 popover 交互。 |
+| `EquationElement` | `platejs` | 块级和行内公式元素结构的联合类型。 |
 
-用于块级公式元素的插件。
+## 导出项
 
-### `InlineEquationPlugin`
+<ApiReference entrypoint="platejs" runtimeOnly />
 
-用于行内公式元素的插件。
+<ApiReference entrypoint="platejs" runtimeOnly />
 
-## 转换方法
+## 验证行为
 
-从 `platejs/math` 导入独立公式辅助函数。
+<SpecList spec="math" />
 
-### `equationInsert`
 
-<API name="equationInsert">
-<APIParameters>
-  <APIItem name="editor" type="Editor | EditorTransaction">
-    目标编辑器或事务。
-  </APIItem>
-  <APIItem name="props" type="NodeProps<BlockEquationElement>" optional>
-    公式节点属性
-  </APIItem>
-  <APIItem name="options" type="{ at?: Point | Span; select?: boolean }" optional>
-    标准节点插入选项，例如 `at` 和 `select`
-  </APIItem>
-</APIParameters>
-</API>
+## 组件
 
-### `inlineEquationInsert`
+安装此插件复制的 UI 组件：
 
-插入一个行内公式。
-
-<API name="inlineEquationInsert">
-<APIParameters>
-  <APIItem name="editor" type="Editor | EditorTransaction">
-    目标编辑器或事务。
-  </APIItem>
-<APIItem name="input" type="object" optional>
-  <APIItem name="latex" type="string" optional>
-    要插入的LaTeX表达式。如未提供则使用当前选中文本。
-  </APIItem>
-</APIItem>
-<APIItem name="options" type="{ at?: Point | Span; select?: boolean }" optional>
-  标准节点插入选项，例如 `at` 和 `select`
-</APIItem>
-</APIParameters>
-</API>
-
-## 类型定义
-
-### `EquationElement`
-
-```typescript
-import type { EquationElement } from 'platejs';
+```bash
+npx shadcn@latest add @plate/math
 ```
 
-`EquationElement` 是从块级和行内公式插件 schema 派生的联合类型。
+<ComponentProps name="math" />
+## Pro 和 Business
+
+Plate Pro 提供了 [`@plate-pro/docs-press`](/docs/pro/slices/docs-press)，用于将包含公式的文档发布为 Typst `.typ` 和 CSS `@page` PDF，此外还提供 `Plate Space` 和 `Paper` 旗舰模板。参见[定价](/pricing)。

@@ -1,31 +1,31 @@
 ---
-title: 插件规则
-description: 配置常见的编辑行为。
+title: Plugin Rules
+description: 配置常见的编辑交互行为。
 ---
 
-插件规则控制编辑器节点如何响应常见的用户操作。您可以直接在插件的 `rules` 属性上配置这些行为，而无需重写编辑器方法。
+Plugin Rules 控制编辑器节点如何响应常见的用户操作。无需重写编辑器方法，你可以直接在插件的 `rules` 属性上配置这些行为。
 
-本指南展示如何使用 `rules.break`、`rules.delete`、`rules.merge`、
-`rules.normalize` 和 `rules.selection` 来创建直观的编辑体验。
+本指南向你展示如何使用 `rules.break`、`rules.delete`、`rules.merge`、`rules.normalize` 和 `rules.selection` 来打造直观的编辑体验。
 
-<ComponentPreview name="plugin-rules-demo" />
+<ComponentPreview name="plugin-rules-demo" caption="Test Enter, Backspace, and Delete inside headings, blockquotes, and lists to observe plugin rules." />
 
-## 操作类型
+## Actions
 
-插件规则使用特定的操作名称来定义行为：
+Plugin rules 使用特定的 action 名称来定义行为：
 
-- **`'default'`**: Plate 的默认行为。
-- **`'reset'`**: 将当前块重置为默认段落，保留内容。
-- **`'exit'`**: 退出最近的结构，并在其后插入其父节点的默认块，例如段落。详见 [Exit Break](/docs/exit-break) 了解如何确定退出的结构。
-- **`'lift'`**: 将当前块从最近匹配的祖先容器中提升出来，一次只移除一层结构。
-- **`'deleteExit'`**: 向后删除，然后像 `'exit'` 一样退出。
-- **`'lineBreak'`**: 插入换行符 (`\n`) 而非拆分块。
+- **`'default'`**：Plate 默认行为。
+- **`'reset'`**：将当前块转换为默认段落，保留内容。
+- **`'exit'`**：脱离最近的结构并在其后插入父级默认块（例如段落）。关于如何选择结构，请参阅 [Exit Break](/docs/exit-break)。
+- **`'lift'`**：将当前块从最近的匹配祖先容器中提升出来，一次改变一级结构。
+- **`'deleteExit'`**：向后删除，然后像 `'exit'` 一样脱离结构。
+- **`'lineBreak'`**：插入换行符（`\n`）而不是拆分块。
+- **`'none'`**：阻止默认操作并保持文档不变（`rules.break.default` 和 `rules.break.empty`）。
 
 ### `default`
 
-标准 Plate 行为。对于 `rules.break` 会拆分块，对于 `rules.delete` 会与前一个块合并。
+Plate 标准行为。对于 `rules.break`，拆分当前块。对于 `rules.delete`，与前一个块合并。
 
-```tsx
+```xml
 <p>
   Hello world|
 </p>
@@ -33,7 +33,7 @@ description: 配置常见的编辑行为。
 
 按下 `Enter` 后：
 
-```tsx
+```xml
 <p>Hello world</p>
 <p>
   |
@@ -42,23 +42,23 @@ description: 配置常见的编辑行为。
 
 按下 `Backspace` 后：
 
-```tsx
+```xml
 <p>Hello world|</p>
 ```
 
 ### `reset`
 
-将当前块转换为默认段落，同时保留内容。自定义属性将被移除。
+将当前块转换为默认段落并保留内容。自定义属性会被移除。
 
-```tsx
-<h3 listStyle="disc">
+```xml
+<h3 align="center">
   |
 </h3>
 ```
 
-配置 `rules: { break: { empty: 'reset' } }` 后按下 `Enter`：
+配置 `rules: { break: { empty: 'reset' } }` 并按下 `Enter` 后：
 
-```tsx
+```xml
 <p>
   |
 </p>
@@ -66,17 +66,17 @@ description: 配置常见的编辑行为。
 
 ### `exit`
 
-退出最近的结构，并在其后插入其父节点的默认块，详见 [Exit Break](/docs/exit-break)。
+脱离最近的结构并在其后插入父级默认块，正如 [Exit Break](/docs/exit-break) 中所描述的。
 
-```tsx
+```xml
 <blockquote>
   |
 </blockquote>
 ```
 
-配置 `rules: { break: { empty: 'exit' } }` 后按下 `Enter`：
+配置 `rules: { break: { empty: 'exit' } }` 并按下 `Enter` 后：
 
-```tsx
+```xml
 <blockquote>
   <text />
 </blockquote>
@@ -87,9 +87,9 @@ description: 配置常见的编辑行为。
 
 ### `lift`
 
-将当前块从最近匹配的祖先容器中提升出来。
+将当前块从最近的匹配祖先容器中提升出来。
 
-```tsx
+```xml
 <blockquote>
   <p>
     |
@@ -97,9 +97,9 @@ description: 配置常见的编辑行为。
 </blockquote>
 ```
 
-配置 `rules: { break: { empty: 'lift' } }` 后按下 `Enter`：
+配置 `rules: { break: { empty: 'lift' } }` 并按下 `Enter` 后：
 
-```tsx
+```xml
 <p>
   |
 </p>
@@ -107,18 +107,18 @@ description: 配置常见的编辑行为。
 
 ### `deleteExit`
 
-向后删除，然后像 `'exit'` 一样退出。
+向后删除，然后像 `'exit'` 一样脱离结构。
 
-```tsx
+```xml
 <blockquote>
   line1
   |
 </blockquote>
 ```
 
-配置 `rules: { break: { empty: 'deleteExit' } }` 或 `rules: { break: { default: 'deleteExit' } }` 后按下 `Enter`：
+配置 `rules: { break: { empty: 'deleteExit' } }` 或 `rules: { break: { default: 'deleteExit' } }` 并按下 `Enter` 后：
 
-```tsx
+```xml
 <blockquote>line1</blockquote>
 <p>
   |
@@ -127,22 +127,26 @@ description: 配置常见的编辑行为。
 
 ### `lineBreak`
 
-插入软换行符 (`\n`) 而非拆分块。
+插入软换行符（`\n`）而不是拆分块。
 
-```tsx
+```xml
 <blockquote>
   Hello|
 </blockquote>
 ```
 
-配置 `rules: { break: { default: 'lineBreak' } }` 后按下 `Enter`：
+配置 `rules: { break: { default: 'lineBreak' } }` 并按下 `Enter` 后：
 
-```tsx
+```xml
 <blockquote>
   Hello
   |
 </blockquote>
 ```
+
+### `none`
+
+阻止默认的 `Enter` 操作并保持文档不变（`rules.break.default` 和 `rules.break.empty`）。
 
 ## `rules.break`
 
@@ -186,13 +190,14 @@ const CalloutBreakPlugin = definePlugin({
 });
 ```
 
-每个属性控制特定场景：
+每个属性控制特定的场景：
 
 - `default`
   - [`'default'`](#default)
   - [`'lineBreak'`](#linebreak)
   - [`'exit'`](#exit)
   - [`'deleteExit'`](#deleteexit)
+  - [`'none'`](#none)
 
 - `empty`
   - [`'default'`](#default)
@@ -200,12 +205,13 @@ const CalloutBreakPlugin = definePlugin({
   - [`'exit'`](#exit)
   - [`'lift'`](#lift)
   - [`'deleteExit'`](#deleteexit)
+  - [`'none'`](#none)
 
-- `splitReset`: 如果为 `true`，拆分后的新块将被重置为默认类型。这对于退出格式化块（如标题）很有用。
+- `splitReset`：如果为 `true`，在拆分后将新块重置为默认类型。这在跳出标题等格式化块时非常有用。
 
 ### 示例
 
-**标题拆分时重置：**
+**换行时重置标题：**
 
 ```tsx
 import {
@@ -228,17 +234,17 @@ const plugins = [
 ];
 ```
 
-按下 `Enter` 前：
+按下 `Enter` 之前：
 
-```tsx
+```xml
 <h1>
   Heading|text
 </h1>
 ```
 
-按下后（拆分并重置）：
+之后（拆分并重置）：
 
-```tsx
+```xml
 <h1>
   Heading
 </h1>
@@ -247,7 +253,7 @@ const plugins = [
 </p>
 ```
 
-**带换行和智能退出的 Callout：**
+**带有换行和智能退出的 Callout：**
 
 ```tsx
 import {
@@ -278,63 +284,19 @@ const plugins = [
 ];
 ```
 
-在 Callout 中按下 `Enter` 前：
-```tsx
+在 callout 中按下 `Enter` 之前：
+```xml
 <callout>
   Quote text|
 </callout>
 ```
 
-按下后（换行）：
-```tsx
+之后（换行）：
+```xml
 <callout>
   Quote text
   |
 </callout>
-```
-
-**带自定义空块处理的代码块：**
-
-```tsx
-import {
-  CodeBlockPlugin,
-  Delete,
-  blockOf,
-  override,
-  pluginElementType,
-  setBlock,
-  textOf,
-} from 'platejs';
-
-const plugins = [
-  CodeBlockPlugin,
-  override(Delete, ({ input, next, tx }) => {
-    const block = blockOf(tx);
-    if (
-      input.backward &&
-      block?.node.type === pluginElementType(tx, CodeBlockPlugin) &&
-      textOf(tx, block.key).length === 0
-    ) {
-      setBlock(tx, { type: 'paragraph' });
-      return true;
-    }
-    return next();
-  }),
-];
-```
-
-在空代码块中按下 `Backspace` 前：
-```tsx
-<codeBlock>
-  |
-</codeBlock>
-```
-
-按下后（重置）：
-```tsx
-<paragraph>
-  |
-</paragraph>
 ```
 
 ## `rules.delete`
@@ -377,7 +339,7 @@ const HeadingDeletePlugin = definePlugin({
 });
 ```
 
-每个属性控制特定场景：
+每个属性控制特定的场景：
 
 - `start`
   - [`'default'`](#default)
@@ -390,7 +352,7 @@ const HeadingDeletePlugin = definePlugin({
 
 ### 示例
 
-**在起始处重置 Callout：**
+**在起始位置重置 callout：**
 
 ```tsx
 import {
@@ -421,15 +383,15 @@ const plugins = [
 ];
 ```
 
-在起始处按下 `Backspace` 前：
-```tsx
+在起始位置按下 `Backspace` 之前：
+```xml
 <callout>
   |Callout content
 </callout>
 ```
 
-按下后（重置）：
-```tsx
+之后（重置）：
+```xml
 <p>
   |Callout content
 </p>
@@ -465,23 +427,67 @@ const plugins = [
 ];
 ```
 
-在列表项起始处按下 `Backspace` 前：
-```tsx
-<p listStyle="disc">
+在列表项起始位置按下 `Backspace` 之前：
+```xml
+<p listType="bulleted">
   |List item content
 </p>
 ```
 
-按下后（重置）：
-```tsx
+之后（重置）：
+```xml
 <p>
   |List item content
 </p>
 ```
 
+**带有自定义空状态处理的代码块：**
+
+```tsx
+import {
+  CodeBlockPlugin,
+  Delete,
+  blockOf,
+  override,
+  pluginElementType,
+  setBlock,
+  textOf,
+} from 'platejs';
+
+const plugins = [
+  CodeBlockPlugin,
+  override(Delete, ({ input, next, tx }) => {
+    const block = blockOf(tx);
+    if (
+      input.backward &&
+      block?.node.type === pluginElementType(tx, CodeBlockPlugin) &&
+      textOf(tx, block.key).length === 0
+    ) {
+      setBlock(tx, { type: 'paragraph' });
+      return true;
+    }
+    return next();
+  }),
+];
+```
+
+在空代码块中按下 `Backspace` 之前：
+```xml
+<codeBlock>
+  |
+</codeBlock>
+```
+
+之后（重置）：
+```xml
+<paragraph>
+  |
+</paragraph>
+```
+
 ## `rules.merge`
 
-控制块与前一个块合并时的行为。
+控制块在与前面的块合并时的行为。
 
 ### 配置
 
@@ -504,36 +510,39 @@ const ParagraphMergePlugin = definePlugin({
 
 ### 示例
 
-默认情况下，只有段落和标题插件启用移除功能。大多数其他插件使用 `false`：
+默认情况下只有段落和标题插件启用了移除。大多数其他插件都使用 `false`：
 
 ```tsx
-import { HeadingPlugin, ParagraphPlugin } from 'platejs';
+import { HeadingPlugin } from 'platejs';
+import { ParagraphPlugin } from 'platejs';
 
 const plugins = [
-  // ...其他插件
-  HeadingPlugin, // 默认 rules.merge: { removeEmpty: true }
-  ParagraphPlugin, // 默认 rules.merge: { removeEmpty: true }
+  // ...otherPlugins,
+  HeadingPlugin, // rules.merge: { removeEmpty: true } by default
+  ParagraphPlugin, // rules.merge: { removeEmpty: true } by default
 ];
 ```
 
-在起始处按下 `Backspace` 前：
-```tsx
-<p>
+在起始位置按下 `Backspace` 之前：
+```xml
+<h1>
   <text />
+</h1>
+<p>
+  |Paragraph content
 </p>
-<h1>
-  |Heading content
-</h1>
 ```
 
-按下后（空段落被移除）：
-```tsx
-<h1>
-  |Heading content
-</h1>
+之后（空标题被移除）：
+```xml
+<p>
+  |Paragraph content
+</p>
 ```
 
-必需的 `schema.content.prefix` 位置中的空块（例如标题）是例外。当下一个同级块的内容可以原样放入该位置、无需在其位置新建必需的块，且本次更新没有把该空块移入该位置或替换它时，无论 `removeEmpty` 返回什么，合并都会保留该空块并移入内容。下一个同级块只能包含文本和行内元素，且不能拥有内容根，两个块都不能是 void、atom 或只读块；若下一个同级块为空，它的文本属性必须与该空块相同。在安装了 [`AuthoredPlugin`](/docs/authored-changes) 的编辑器中，`removeEmpty` 照常生效。因此，在必需标题的开头按 Enter 再按一次 `Backspace` 会恢复标题。
+`Backspace` 会在合并前先运行当前块的 `rules.delete.start`，因此在标题起始位置按下 `Backspace` 会先将其重置为段落，随后再次按下 `Backspace` 才会移除上方空白块。
+
+必需的 `schema.content.prefix` 插槽中的空块（例如标题）是个例外。当下一个兄弟节点的内容原样符合该插槽要求时，无需就地构建必需块，且更新未将空块移入其插槽或替换它，无论 `removeEmpty` 返回什么，合并都会保留该空块并将内容移入。下一个兄弟节点只能包含文本和行内元素，且不能拥有 content root，两个块都不能是 void、atom 或只读，且空的下一个兄弟节点必须携带空块的文本属性。在包含 [`AuthoredPlugin`](/docs/authored-changes) 的编辑器中，`removeEmpty` 照常决定。因此，在必需标题的开头按下 Enter，再按一次 `Backspace`，即可恢复标题。
 
 **禁用移除的 Callout：**
 
@@ -552,8 +561,8 @@ const plugins = [
 ];
 ```
 
-在起始处按下 `Backspace` 前：
-```tsx
+在起始位置按下 `Backspace` 之前：
+```xml
 <callout>
   <text />
 </callout>
@@ -562,26 +571,26 @@ const plugins = [
 </p>
 ```
 
-按下后（保留空提示框）：
-```tsx
+之后（空 callout 得以保留）：
+```xml
 <callout>
   |Paragraph content
 </callout>
 ```
 
-**表格单元格在合并时保留结构：**
+**表格单元格在合并期间保留结构：**
 
 ```tsx
 import { TablePlugin } from 'platejs/table';
 
 const plugins = [
-  // ...其他插件
-  TablePlugin, // 表格单元格有 rules.merge: { removeEmpty: false }
+  // ...otherPlugins,
+  TablePlugin, // Table cells have rules.merge: { removeEmpty: false }
 ];
 ```
 
-在段落末尾按下 `Delete` 前：
-```tsx
+在段落末尾按下 `Delete` 之前：
+```xml
 <p>
   Content|
 </p>
@@ -597,8 +606,8 @@ const plugins = [
 </table>
 ```
 
-按下后（合并单元格内容，保留结构）：
-```tsx
+之后（单元格内容合并，结构保留）：
+```xml
 <p>
   Content|Cell data
 </p>
@@ -617,12 +626,12 @@ const plugins = [
 ```
 
 <Callout>
-Plate 的默认值为 `true`，因为默认块（段落）是一等公民，而 Plate 插件很可能用于定义其他节点行为，这些行为不应自动移除空的前驱块。
+Plate 对自定义插件的默认值为 `false`，以便结构化块在合并时保留其容器，而 `ParagraphPlugin` 和 `HeadingPlugin` 显式设置了 `removeEmpty: true`。
 </Callout>
 
 ## `rules.normalize`
 
-控制在规范化过程中如何规范化节点。
+控制节点在规范化（normalization）过程中的行为。
 
 ### 配置
 
@@ -659,8 +668,8 @@ const plugins = [
 ];
 ```
 
-规范化前：
-```tsx
+规范化之前：
+```xml
 <p>
   <a href="http://google.com">
     <text />
@@ -669,20 +678,18 @@ const plugins = [
 </p>
 ```
 
-规范化后（移除空链接）：
-```tsx
+规范化之后（空链接被移除）：
+```xml
 <p>
   <cursor />
 </p>
 ```
 
-## 条件规则叶子
+## 条件规则叶子节点
 
-每个结构规则叶子既可直接接受 action，也可接受 resolver。Resolver 会收到所属
-插件的 context，以及当前 `node` 和 `path`。返回 action 即决定该叶子；返回
-`undefined` 则交给下一个贡献者。对于 boolean 叶子，`false` 是终止值。
+每个结构化规则叶子节点都可以直接接收 action，也可以接收 resolver 函数。Resolver 接收所属插件的上下文以及当前的 `node` 和 `path`。返回 action 来决定该叶子节点的行为，或返回 `undefined` 让下一个参与者决定。布尔值 `false` 是布尔类型叶子节点的终止值。
 
-把 resolver 放在需要条件判断的具体行为上：
+针对需要条件的特定行为使用 resolver：
 
 ```tsx
 import {
@@ -712,13 +719,13 @@ const plugins = [
 ];
 ```
 
-其他插件的 resolver 按 plugin priority 和 source order 执行。若都返回
-`undefined`，Plate 会从为节点持久化 type 编译的插件中解析同一个叶子。一个叶子
-上的条件不会遮蔽无关的 break、delete、merge 或 normalize 行为。
+来自其他插件的 resolver 会按照插件优先级和源码顺序执行。如果它们都返回 `undefined`，Plate 会从为该节点持久化类型编译的插件中解析相同的叶子节点。某个叶子节点上的条件不会影响无关的 break、delete、merge 或 normalize 行为。
 
-## 自定义结构命令
+## 特定功能的重置命令
 
-`reset` 规则负责标准段落重置。功能特有的结构变更应放在插件自己的事务组中，让调用方显式执行。
+`reset` 规则 action 会将当前块转换为 Plate 的默认块类型。如果某项功能需要不同的结构化变更，请将该行为公开为插件事务命令并显式调用它。
+
+`CodeBlockPlugin` 提供了 `codeBlock.toggle()`，可将选中的代码块解包为段落：
 
 ```tsx
 import {
@@ -743,7 +750,7 @@ editor.update((tx) => {
 
 ## 组合规则
 
-您可以组合不同的规则来实现全面的块行为：
+你可以组合不同的规则来实现复合块行为：
 
 ```tsx
 import {
@@ -785,42 +792,42 @@ const plugins = [
 ```
 
 **换行行为（默认）：**
-```tsx
+```xml
 <blockquote>
   Hello|
 </blockquote>
 ```
 
-按下 `Enter` 后：
-```tsx
+按下 `Enter` 之后：
+```xml
 <blockquote>
   Hello
   |
 </blockquote>
 ```
 
-**空块重置行为：**
-```tsx
+**空状态重置行为：**
+```xml
 <blockquote>
   |
 </blockquote>
 ```
 
-按下 `Enter` 后：
-```tsx
+按下 `Enter` 之后：
+```xml
 <p>
   |
 </p>
 ```
 
-**起始处重置行为：**
-```tsx
+**起始位置重置行为：**
+```xml
 <blockquote>
   |Quote content
 </blockquote>
 ```
-按下 `Backspace` 后：
-```tsx
+按下 `Backspace` 之后：
+```xml
 <p>
   |Quote content
 </p>
@@ -828,34 +835,22 @@ const plugins = [
 
 ## 高级用法
 
-当规则表无法表达核心命令行为时，通过 constructor 根级 `commands` 添加纯
-Plate command handler。下面的单行插件把结构化
-换行命令转换为软换行：
+当行为必须与内置的 Enter、Delete 或文本输入命令管线组合时，请使用 Plate 命令处理器。通过构造函数的根 `commands` 字段声明处理器；当插件不负责该命令时返回 `false`。
 
 ```tsx
-import {
-  InsertBreak,
-  definePlugin,
-  override,
-  insertText,
-} from 'platejs';
+import { InsertBreak, definePlugin, override } from 'platejs';
 
 const SingleLinePlugin = definePlugin({
   key: 'singleLine',
-  build: () => [
-    override(InsertBreak, ({ tx }) => {
-      insertText(tx, '\n');
-      return true;
-    }),
-  ],
+  build: () => [override(InsertBreak, () => true)],
 });
 ```
 
-Command handler 对不属于自己的情况返回 `false`，对已处理的情况返回 `state.transaction(...)`。这样键盘输入、程序化调用和测试共享同一条语义命令链。
+该处理器使用空事务来消费硬换行和软换行。相同的命令行为适用于键盘操作、编程式调用和测试调用者。
 
 ## `rules.selection`
 
-控制光标定位和文本插入在节点边界的行为，特别是对于标记和内联元素。
+控制光标定位和文本插入在节点边界处的行为，特别是针对 marks 和行内元素。
 
 ### 配置
 
@@ -871,35 +866,35 @@ const BoldAffinityPlugin = definePlugin({
 });
 ```
 
-### 亲和性选项
+### Affinity 选项
 
-`affinity` 属性决定光标在不同标记或内联元素边界处的行为：
+`affinity` 属性决定了光标位于不同 marks 或行内元素之间边界时的行为方式：
 
 #### `default`
 
-使用 Plate 的默认行为。对于标记，光标在起始边缘具有向外亲和性（在标记前输入不会应用它），在结束边缘具有向内亲和性（在标记后输入会扩展它）。
+使用 Plate 的默认行为。对于 marks，光标在起始边缘具有向外亲和力（在 mark 前面输入不会应用该样式），在结束边缘具有向内亲和力（在 mark 后面输入会延续该样式）。
 
-**在标记结束处（向内亲和性）：**
-```tsx
+**在 mark 末尾（向内亲和力）：**
+```xml
 <p>
   <text bold>Bold text|</text><text>Normal text</text>
 </p>
 ```
 
-输入会将粗体格式扩展到新文本。
+输入文本会将加粗格式扩展到新文本。
 
-**在标记起始处（向外亲和性）：**
-```tsx
+**在 mark 开头（向外亲和力）：**
+```xml
 <p>
   <text>Normal text|</text><text bold>Bold text</text>
 </p>
 ```
 
-输入不会将粗体格式应用于新文本。
+输入文本不会对新文本应用加粗格式。
 
 #### `directional`
 
-选择亲和性由光标移动方向决定。当光标移动到边界时，基于其来源位置保持亲和性。
+选区亲和力由光标移动的方向决定。当光标移动到边界时，它会根据其来源方向保持亲和力。
 
 ```tsx
 import { BoldPlugin, InsertText, override } from 'platejs';
@@ -910,19 +905,89 @@ const plugins = [
 ];
 ```
 
-**从右侧移动（向内亲和性）：**
-```tsx
+**从右侧移动（向内亲和力）：**
+```xml
 <p>
   <text>Normal</text><text bold>B|old text</text>
 </p>
 ```
 
-按下 `←` 后：
-```tsx
+按下 `←` 之后：
+```xml
 <p>
   <text>Normal</text><text bold>|Bold text</text>
 </p>
 ```
 
-输入会扩展粗体格式，这在 `default` 亲和性下是不可能的。
+输入文本会扩展加粗格式，这在 `default` 亲和力下是无法实现的。
 
+#### `outward`
+
+强制向外亲和力，在其边界输入时自动清除 marks。这为格式化文本提供了自然的“退出”行为。
+
+```tsx
+import { HighlightPlugin, InsertText, override, setMark } from 'platejs';
+
+const plugins = [
+  HighlightPlugin,
+  override(InsertText, ({ next, tx }) => {
+    setMark(tx, 'highlight', null);
+    return next();
+  }),
+];
+```
+
+**在标记文本末尾：**
+```xml
+<p>
+  <text highlight>Highlighted text|</text><text>Normal</text>
+</p>
+```
+
+输入之后：
+```xml
+<p>
+  <text highlight>Highlighted text</text><text>x|Normal</text>
+</p>
+```
+
+用户在突出显示文本的末尾输入时会自动退出高亮格式。
+
+#### `hard`
+
+创建一个“硬”边界，需要按两次键才能越过。这为需要精确定位的元素提供了精确的光标控制。
+
+```tsx
+import { CodePlugin, InsertText, override, setMark } from 'platejs';
+
+const plugins = [
+  CodePlugin,
+  override(InsertText, ({ next, tx }) => {
+    setMark(tx, 'code', null);
+    return next();
+  }),
+];
+```
+
+**跨越硬边界移动：**
+```xml
+<p>
+  <text>Before</text><text code>code|</text><text>After</text>
+</p>
+```
+
+第一次按 `→` 键改变亲和力：
+```xml
+<p>
+  <text>Before</text><text code>code</text>|<text>After</text>
+</p>
+```
+
+第二次按 `→` 键移动光标：
+```xml
+<p>
+  <text>Before</text><text code>code</text><text>A|fter</text>
+</p>
+```
+
+这允许用户在边界处精确定位光标，并选择新文本应位于代码格式之内还是之外。

@@ -1,102 +1,116 @@
 ---
 title: 编辑器方法
-description: 探索可用于与Plate编辑器交互及自定义的各种方法。
+description: 读取、变更和配置 Plate 编辑器实例。
 ---
 
-Plate 编辑器结合独立扁平查询/DOM/插件辅助函数、只读回调 `editor.read(fn)`、无副作用预检 `editor.can(fn)` 与事务写入 `editor.update(fn)` 操作编辑器状态。
+Plate 将编辑器操作划分为四个明确的层面：用于状态查询的独立查询函数（`selectionOf`、`blockOf`、`textOf`），用于运行时服务的独立功能和 DOM 辅助函数（`focusEditor`、`boldToggle`），用于试运行预检的 `editor.can(fn)`，以及用于事务性变更的 `editor.update(fn)`。在 React 中，根据组件需要重新渲染的频率来选择对应的编辑器 Hook。
 
 ## 访问编辑器
 
-访问编辑器实例的方式取决于您需要的上下文。
+| 需求 | 使用 |
+| --- | --- |
+| 在回调中读取必需的编辑器。 | `useEditor()` |
+| 根据编辑器派生值重新渲染。 | `useEditorSelector(selector, options?)` |
+| 控制器可能没有编辑器时进行渲染。 | `useOptionalEditor()` 并处理 `null`。 |
 
-### Plate组件内部
-
-使用以下钩子之一：
-
-- `useEditor`: 获取必需的活动编辑器，不触发重新渲染。
-- `useEditorSelector`: 仅当从编辑器派生的结果变化时重新渲染。
-
-```ts
+```tsx title="components/bold-button.tsx" showLineNumbers
 import { useEditor, useEditorSelector } from 'platejs/react';
-import { selectionOf } from 'platejs';
 
-const MyComponent = () => {
+import { Button } from '@/components/ui/button';
+import { selectionOf, toggleMark } from 'platejs';
+
+export function BoldButton() {
   const editor = useEditor();
-  const hasSelection = useEditorSelector((editor) => !!selectionOf(editor));
-  const selection = useEditorSelector((editor) => selectionOf(editor), {
-    dependsOn: ['selection', 'document'],
-  });
-  
-  // ...
-};
+  const hasSelection = useEditorSelector((editor) =>
+    Boolean(selectionOf(editor))
+  );
+
+  return (
+    <Button
+      disabled={!hasSelection}
+      onClick={() => editor.update((tx) => toggleMark(tx, 'bold'))}
+    >
+      Bold
+    </Button>
+  );
+}
 ```
 
-#### useEditor
+### `useEditor`
 
-- 返回稳定的活动编辑器引用，适用于回调、effect 和命令。
-- 没有匹配的活动编辑器时抛出错误。
+`useEditor` 返回必需且稳定的编辑器对象。可将其用于事件处理函数、effect、命令以及不应触发渲染的读取操作。当没有匹配的活动编辑器时，它会抛出错误。
 
-#### useEditorSelector
+```tsx title="components/insert-paragraph-button.tsx"
+import { blockOf, insertBlocks } from 'platejs';
+import { useEditor } from 'platejs/react';
 
-- 订阅基于编辑器的特定选择器。这是订阅状态变化最高效的方式。
-- 当您希望组件响应特定变化重新渲染时，可以使用`useEditorSelector`访问相关属性。
-- 选择器函数在每次编辑器变化时被调用（如每次按键或选择变化），但组件仅在返回值变化时重新渲染。
-- 调用未传入 `equalityFn` 时，钩子按值比较每次的返回值与上一次的返回值，因此选择器可以返回对象或列表。
-- 该比较的限制，以及 `equalityFn` 如何替换它，见[选择器结果](/docs/api/react-hooks#selector-results)。
-- 选择器始终读取最新 render 的闭包值，不接收依赖项列表。
+const editor = useEditor();
+
+editor.update((tx) => {
+  const block = blockOf(tx);
+  if (!block) return;
+  insertBlocks(
+    tx,
+    [{ children: [{ text: 'Inserted paragraph' }], type: 'paragraph' }],
+    block.key
+  );
+});
+```
+
+### `useEditorSelector`
+
+`useEditorSelector` 订阅来自活动编辑器或显式编辑器实例（`useEditorSelector(editor, selector, options?)`）的派生值。Selector 接收不可变的编辑器状态快照。若调用未传递 `equalityFn`，该 Hook 会按值将每个结果与前一个结果进行比较，因此 selector 可以返回对象或列表。[Selector 结果](/docs/api/react-hooks#selector-results) 介绍了该比较方式的限制以及如何通过 `equalityFn` 替换它。
 
 ```tsx title="components/selection-state.tsx"
+import { isCollapsed, rangeOf, selectionOf } from 'platejs';
+import { useEditorSelector } from 'platejs/react';
+
 const isSelectionExpanded = useEditorSelector(
-  (editor) => isCollapsed(editor),
+  (editor) => {
+    const range = rangeOf(selectionOf(editor));
+    return !!range && !isCollapsed(range);
+  },
   { dependsOn: 'selection' }
 );
 ```
 
-### Plate组件外部
+## Plate 外部
 
-要在`EditorRoot`组件外部访问编辑器或处理多个编辑器，使用`EditorRoot`组件：
+当工具栏、侧边栏或检查器位于单个 `<EditorRoot>` 树之外时，可使用 `EditorRoot` 包裹共享 UI。
 
-```ts
+```tsx title="components/editor-shell.tsx" showLineNumbers
+import type React from 'react';
+
 import { EditorRoot, useOptionalEditor } from 'platejs/react';
 
-const App = () => (
-  <EditorRoot>
-    <Toolbar />
-    <MyEditor />
-  </EditorRoot>
-);
+import { Button } from '@/components/ui/button';
+import { focusEditor } from 'platejs/dom';
 
-const Toolbar = () => {
+export function EditorShell({ children }: { children: React.ReactNode }) {
+  return (
+    <EditorRoot>
+      <ActiveEditorToolbar />
+      {children}
+    </EditorRoot>
+  );
+}
+
+function ActiveEditorToolbar() {
   const editor = useOptionalEditor();
 
   if (!editor) return null;
-  // 在此使用编辑器方法
-};
+
+  return (
+    <Button onClick={() => focusEditor(editor)}>Focus editor</Button>
+  );
+}
 ```
 
-`EditorRoot`管理活动编辑器：
-- 默认第一个挂载的编辑器为活动状态（可通过`EditorRoot`上的`primary={false}`覆盖）。
-- 焦点改变会切换活动编辑器。
-- 编辑器保持活动状态直到另一个编辑器获得焦点或自身卸载。
+`EditorRoot` 会优先解析聚焦的编辑器，然后解析主编辑器。当没有活动编辑器时，`useOptionalEditor()` 返回 `null`。必须依赖编辑器的组件应使用 `useEditor()` 以快速失败。
 
-`useOptionalEditor()` 在没有活动编辑器时返回 `null`。需要编辑器才能渲染的组件使用 `useEditor()`，并在缺少编辑器时立即抛出错误。
+## 编辑器 API 与命令
 
-```ts
-const Toolbar = () => {
-  const editor = useOptionalEditor();
-  
-  if (!editor) {
-    return <div>编辑器未就绪</div>;
-  }
-  
-  return <div>{/* 工具栏内容 */}</div>;
-};
-```
-
-
-## 编辑器 API 和命令
-
-使用扁平查询辅助函数（`selectionOf`、`textOf`、`blockOf` 与 `editor.read(fn)`）执行快照读取，使用独立 DOM 与特性辅助函数（`focusEditor`、`boldToggle`）调用服务与插件功能，使用 `editor.can(fn)` 进行无副作用的准入预检，并使用 `editor.update(fn)` 配合直接动词或 `tx.run(Command)` 执行变更。
+使用扁平的查询辅助函数（`selectionOf`、`textOf`、`blockOf`、`marksAt`）进行绑定快照的读取，使用独立 DOM/功能辅助函数（`focusEditor`、`boldToggle`）进行服务和功能操作，使用 `editor.can(fn)` 进行无副作用的准入检查，并使用带有直接动词或 `tx.run(Command)` 的 `editor.update(fn)` 执行变更。
 
 ```ts title="editor-methods.ts" showLineNumbers
 import {
@@ -135,27 +149,27 @@ editor.update((tx) => {
 });
 ```
 
-| 方法组 | 示例 | 用途 |
+| 分组 | 示例 | 用途 |
 | --- | --- | --- |
-| 查询与 `editor.read` | `textOf`、`blockOf`、`marksAt`、`isCollapsed` | 读取当前不可变编辑器状态。 |
-| 特性与 DOM 辅助函数 | `focusEditor`、`boldIsActive`、`boldToggle` | DOM/runtime 服务与独立插件 API。 |
-| `editor.can` | `editor.can(fn)`、`editor.can((tx) => tx.run(Command))` | 在不修改状态的前提下预检事务或命令是否会被允许。 |
-| `editor.update` 与动词 | `insertBlocks`、`setProps`、`toggleMark`、`select`、`tx.run(Command)` | 修改文档或编辑器状态。 |
+| 查询 (Queries) | `textOf`, `blockOf`, `marksAt`, `isCollapsed` | 读取当前不可变的编辑器状态。 |
+| 功能与 DOM 辅助函数 | `focusEditor`, `boldIsActive`, `boldToggle` | DOM/运行时服务和独立插件 API。 |
+| `editor.can` | `editor.can(fn)`, `editor.can((tx) => tx.run(Command))` | 测试事务或命令是否被准入，而不改变状态。 |
+| `editor.update` 与操作动词 | `insertBlocks`, `setProps`, `toggleMark`, `select`, `tx.run(Command)` | 变更文档或编辑器状态。 |
 
-### 使用 `editor.can` 预检编辑
+### 使用 `editor.can` 进行编辑预检
 
-`editor.can(fn)` 会在隔离的试运行草稿上依次执行修正、schema 准入检查、锁、字段、Suggesting 与 sync 开启检查，不提交变更、不修改实时状态，也不触发监听器。它可以在 `editor.read(...)` 和 `useEditorSelector(...)` 内调用，且不会加入正在进行的更新。
+`editor.can(fn)` 执行隔离的试运行，涵盖纠错修正、模式（schema）准入、锁定、字段、Suggesting 和同步打开，且不会提交、修改实时状态或通知侦听器。它可在 `useEditorSelector(...)` 中工作，并且绝不会加入正在进行的活动更新。
 
-- `editor.can(fn)` 回调返回 `false` 时，结果为 `false`。
-- 返回 `true` 时，只要准入检查通过即返回 `true`，即使试运行没有产生变更。
-- 返回 `void` 时，只有在准入检查通过且试运行产生净变更时才返回 `true`。例如在 schema 禁止 `bold` 的代码块中调用 `toggleMark(tx, 'bold')` 会返回 `false`。
-- `editor.can((tx) => tx.run(Command, input))` 在命令被处理且通过准入检查时返回 `true`，在无变更或被拒绝时返回 `false`。
+- 从 `editor.can(fn)` 返回 `false` 会得到 `false`。
+- 当准入通过时返回 `true` 会得到 `true`，即使试运行没有做出任何修改。
+- 返回 `void` 仅在准入通过且试运行产生实际净更改时返回 `true`。例如，在模式禁止 `bold` 的代码块内部，`toggleMark(tx, 'bold')` 返回 `false`。
+- 当处理函数或默认操作适用且准入通过时，`editor.can((tx) => tx.run(Command, input))` 返回 `true`；如果是空操作（no-op）或被拒绝则返回 `false`。
 
-`editor.can` 始终基于最近一次已提交状态求值（不会加入进行中的更新），并在视图只读时返回 `false`。它只捕获编辑器拒绝（只读状态、schema 准入、锁、字段、Suggesting 和 sync 开启）。`TypeError` 等程序错误仍会正常抛出。请仅向 `editor.can` 传入纯事务回调，外部 JavaScript 状态的改动无法自动回滚。
+`editor.can` 始终基于最后提交的状态进行评估（绝不加入活动更新），并且在视图为只读时返回 `false`。它仅捕获编辑器拒绝的情况（只读状态、模式准入、锁定、字段、Suggesting 以及同步打开）。诸如 `TypeError` 之类的代码错误仍会抛出。请仅传入纯事务回调，因为外部 JavaScript 状态的更改无法回滚。
 
-## 插件方法
+## 插件检查与辅助函数
 
-使用 `platejs` 导出的独立查询和更新函数与插件交互，并通过 `hasPlugin`、`pluginElementType`、`pluginOptions` 和 `getPluginStore` 读取已安装插件的元数据与状态。
+通过 `platejs` 的独立辅助函数查询已安装的插件及其编译后的元数据，并通过独立导出的函数或命令 token 调用功能操作。
 
 ```ts title="html-methods.ts" showLineNumbers
 import { boldToggle } from 'platejs';
@@ -163,78 +177,85 @@ import { boldToggle } from 'platejs';
 boldToggle(editor);
 ```
 
-| 方法 | 用途 |
+| 辅助函数 | 用途 |
 | --- | --- |
 | `hasPlugin(editor, plugin)` | 检查插件是否已安装并启用。 |
-| `pluginElementType(editor, plugin)` | 读取解析后的持久化元素类型。 |
-| `pluginOptions(editor, plugin)` | 读取已安装插件合并后的选项对象。 |
-| `getPluginStore(editor, plugin)` | 读取或更新插件的编辑器级响应式 store。 |
-| `facet(editor, MyFacet)` | 读取某个 facet 收集到的组合值。 |
+| `pluginOptions(editor, plugin)` | 读取已安装插件解析后的配置项。 |
+| `pluginElementType(editor, ElementPlugin)` | 读取解析后的持久化元素类型。 |
+| `facet(editor, injectFacet)` | 读取跨已安装插件编译后的 facet 贡献。 |
+| `getPluginStore(editor, plugin)` | 打开插件针对该编辑器的响应式 Store。 |
 
-### 已解析的插件元数据
-
-通过独立查询函数读取已安装插件的选项和元素类型：
-
-```ts
-import { pluginElementType, pluginOptions } from 'platejs';
-import { CodeBlockPlugin } from 'platejs';
-
-const codeBlockType = pluginElementType(editor, CodeBlockPlugin);
-const codeBlockOptions = pluginOptions(editor, CodeBlockPlugin);
-```
-
-### Plugin name
-
-获取插件身份：
-
-```ts
-import { ParagraphPlugin, pluginElementType } from 'platejs';
-
-const paragraphType = pluginElementType(editor, ParagraphPlugin);
-```
+当插件可能未在当前编辑器中安装时，在调用可选功能辅助函数之前请先检查 `hasPlugin(editor, plugin)`。
 
 ## 插件 Store
 
-### `store.get(key, ...args)`
+当命令式代码需要读取或写入编辑器局部的插件状态时，使用 `getPluginStore(editor, plugin)`。当 React UI 需要根据该状态重新渲染时，使用 `usePluginStore`。
 
-读取插件的 state 字段或命名 selector：
+```tsx title="components/panel-control.tsx" showLineNumbers
+import { getPluginStore, pluginStoreFacet, provide } from 'platejs';
+import { definePlugin } from 'platejs';
+import { useEditor, usePluginStore } from 'platejs/react';
 
-```ts
-import { getPluginStore } from 'platejs';
+type PanelState = { open: boolean };
 
-const open = getPluginStore(editor, PanelPlugin).get('open');
-```
-
-使用 `usePluginStore` 订阅变化。
-
-### `store.get()`
-
-读取插件的完整 state：
-
-```ts
-import { getPluginStore } from 'platejs';
-
-const linkState = getPluginStore(editor, LinkPlugin).get();
-```
-
-### `store.set(partial)`
-
-合并插件 state 字段：
-
-```ts
-import { getPluginStore } from 'platejs';
-
-getPluginStore(editor, PanelPlugin).set({ open: true });
-```
-
-### `store.set(recipe)`
-
-通过 draft 更新 state：
-
-```ts
-import { getPluginStore } from 'platejs';
-
-getPluginStore(editor, PanelPlugin).set((draft) => {
-  draft.open = !draft.open;
+const PanelPlugin = definePlugin({
+  key: 'panel',
+  build: () => [
+    provide(pluginStoreFacet, {
+      key: 'panel',
+      initialState: (): PanelState => ({ open: false }),
+    }),
+  ],
 });
+
+export function PanelControl() {
+  const editor = useEditor();
+  const open = usePluginStore(PanelPlugin, 'open');
+
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        getPluginStore(editor, PanelPlugin).set({ open: !open });
+      }}
+    >
+      {open ? 'Close panel' : 'Open panel'}
+    </button>
+  );
+}
 ```
+
+```ts title="plugin-store.ts"
+import { getPluginStore } from 'platejs';
+
+const state = getPluginStore(editor, PanelPlugin).get();
+
+getPluginStore(editor, PanelPlugin).set({
+  open: true,
+});
+
+getPluginStore(editor, PanelPlugin).set((draft) => ({
+  open: !draft.open,
+}));
+```
+
+| 方法 | 用途 |
+| --- | --- |
+| `getPluginStore(editor, plugin).get(key)` | 从插件 store 获取单个状态字段。 |
+| `getPluginStore(editor, plugin).get()` | 完整的当前插件状态快照。 |
+| `getPluginStore(editor, plugin).set(partial)` | 合并状态字段。 |
+| `getPluginStore(editor, plugin).set(updater)` | 基于当前快照返回部分状态更新。 |
+
+## 事务
+
+每次调用 `editor.update((tx) => ...)` 都在一个原子事务中执行。所有对节点、标记、选区、根和元数据（meta）的写入都会累积为规范的 `Change` 记录，在提交前执行模式修正，并发布单个提交事件（`editor.subscribeCommit`）。如果回调在返回前抛出异常，事务将回滚，而不会变更已提交的文档或触发提交事件。
+
+## 后续步骤
+
+| 任务 | 指南 |
+| --- | --- |
+| 配置编辑器创建。 | [编辑器配置](/docs/editor) |
+| 添加插件 API 和事务命令。 | [插件方法](/docs/plugin-methods) |
+| 在组件内部读取插件上下文。 | [插件上下文](/docs/plugin-context) |
+| 浏览编辑器查询规范。 | [编辑器 API](/docs/api/editor-api) |
+| 浏览编辑器事务规范。 | [编辑器事务](/docs/api/editor-transforms) |

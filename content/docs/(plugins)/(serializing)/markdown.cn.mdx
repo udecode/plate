@@ -1,19 +1,18 @@
 ---
 title: Markdown
-description: 解析 Markdown document、slice 与 inline content，并把 Plate document 序列化为 Markdown。
+description: 解析和序列化 Markdown 文档、切片（slice）以及行内内容。
 ---
 
-Markdown 转换包含两个方向：
+Markdown 转换有两个入口：
 
-- 把完整 Markdown file、闭合 insertion slice 或 inline content 解析为 Plate。
-- 把 schema-valid Plate document 序列化为 Markdown。
+- 将完整的 Markdown 文件、封闭的插入切片或行内内容解析为 Plate（`parseMarkdown`）。
+- 将符合 schema 的有效 Plate 文档序列化为 Markdown（`serializeMarkdown`）。
 
-Editor 内转换使用 `MarkdownPlugin`。detached browser、server、worker 与 CLI
-转换使用 `platejs/markdown` 的 standalone function。
+在绑定编辑器的场景下，使用 `MarkdownPlugin` 转换为丰富的 Plate AST。在独立的浏览器、服务器、Worker 和 CLI 工作环境中，使用来自 `platejs/markdown` 的独立函数。若需像 Bear 2 或 Obsidian 那样使用光标显示分隔符的纯文本 Markdown 编辑模式，请使用 [Live Markdown](/docs/live-markdown)（`LiveMarkdownPlugin`）。
 
 ## 解析 Markdown
 
-### 已安装的 editor
+### 已安装的编辑器
 
 ```ts
 import {
@@ -39,10 +38,7 @@ if (result.ok) {
 if (result.diagnostics.length > 0) console.warn(result.diagnostics);
 ```
 
-`parseMarkdown` 默认返回完整 `DocumentJSON`，包括 mapping 读取的 root，以及 `meta`
-中开头的 [front matter](#front-matter) block。
-Block insertion 使用 `parseMarkdown(source, editor, { mode: 'slice' })`，inline insertion 使用 `parseMarkdown(source, editor, { mode: 'inline' })`。两者都返回
-闭合、无 root 的 `Slice`。
+`parseMarkdown` 返回一个完整的 `DocumentJSON`，包含映射读取的 root 以及 `meta` 中开头的 [front matter](#front-matter) 块。传入 `mode: 'slice'` 用于块级插入，传入 `mode: 'inline'` 用于行内插入。两者都返回一个封闭的、无根的 `Slice`。
 
 ```ts
 import { insertSlice, sliceOf } from 'platejs';
@@ -77,85 +73,82 @@ if (inline.ok) {
 }
 ```
 
-`mode: 'inline'` 只接受一个 paragraph 的内容；block content 会以
-`markdown-inline-blocks` 失败。直接语法解析不保留任意 open edge 或 detached
-root。这些 native transfer 属性由 `DataTransferFormat` 拥有。
+`mode: 'inline'` 仅接受一个段落的内容；若包含块级内容则会失败并报错 `markdown-inline-blocks`。直接语法解析不会保留任意未闭合边缘或游离的 root。这些是归属于 `DataTransferFormat` 的原生传输属性。
 
-### Detached 转换
+### 独立转换
 
 ```ts
 import { BoldPlugin, HeadingPlugin } from 'platejs';
 import { parseMarkdown } from 'platejs/markdown';
 
 const plugins = [HeadingPlugin, BoldPlugin] as const;
+const source = '# Hello\n\n**Plate** document';
 
 const result = parseMarkdown(source, { plugins });
 ```
 
-Standalone function 为一次 operation 编译传入的 plugin declaration。它不会激活
-editor runtime、handler、effect 或 React hook。Slice 与 inline content 通过已安装
-的 editor 解析。
+独立调用会为单次操作编译传入的插件声明。它们不会激活编辑器运行时、处理程序、副作用或 React hooks。
 
 ## 序列化 Markdown
 
-### 已安装的 editor
+### 已安装的编辑器
 
 ```ts
-const result = serializeMarkdown(editor, { projection: 'proposed' });
+import { serializeMarkdown } from 'platejs/markdown';
 
-showDiagnostics(result.diagnostics);
-if (result.ok) downloadMarkdown(result.data);
+const result = serializeMarkdown(editor, {
+  projection: 'proposed',
+});
+
+if (result.diagnostics.length > 0) console.warn(result.diagnostics);
+if (result.ok) console.log(result.data);
 ```
 
-要避免读取当前 value，请传入已捕获的 document：
+当操作不应读取当前值时，传入一个捕获的文档：
 
 ```ts
+import { valueOf } from 'platejs';
+import { serializeMarkdown } from 'platejs/markdown';
+
 const result = serializeMarkdown(editor, {
   document: valueOf(editor),
   projection: 'accepted',
 });
 ```
 
-### Detached 转换
+### 独立转换
 
 ```ts
 import { serializeMarkdown } from 'platejs/markdown';
 
-const result = serializeMarkdown(document, {
+const result = serializeMarkdown(doc, {
   plugins,
   projection: 'accepted',
 });
 ```
 
-在纯 Node 环境中，请传入基础 plugin，不要传入 `BaseEditorKit` 这类静态 kit。它的 `math-static` 组件会导入 KaTeX 样式表，Node 在导入 CSS 时会抛出错误。
+在纯 Node 环境中，请传入基础插件，而不是像 `BaseEditorKit` 这样的静态套件。其 `math-static` 组件会导入 KaTeX 样式表，而 Node 在导入 CSS 时会抛出异常。
 
-序列化会 assert document 与选中的 authored projection。无效 model data 与
-mapping bug 会抛出。预期内的格式表达损失通过带诊断的 result 返回。
+序列化会校验文档以及所选的审阅投影（authored projection）。无效的模型数据和映射错误会抛出异常。预期的格式损失会返回包含诊断信息的结果。
 
-`lossPolicy` 默认为 `'reject'`。不支持的可见内容会返回
-`{ ok: false, diagnostics }`，且不包含 `data`。只有格式把 drop、replacement 或
-unwrap 报告为 warning 时，`lossPolicy: 'allow'` 才能发布输出。保留内容的损失（例如
-[table cell](#table-cell) 中折叠为 `<br/>` 的 paragraph 边界）在任何策略下都是
-warning。
+`lossPolicy` 默认为 `'reject'`。不受支持的可见内容会返回 `{ ok: false, diagnostics }` 且不包含 `data`。`lossPolicy: 'allow'` 仅允许发布格式报告为警告的丢弃、替换或拆解（unwrap）。保留内容但产生结构损失（例如在[表格单元格](#table-cells)中折叠为 `<br/>` 的段落边界）在所有策略下都会发出警告。
 
 ## 语法
 
-Plate 先读取开头的 [front matter](#front-matter) block，再读写 CommonMark，以及已安装
-feature plugin 注册的 tag。GFM、math、emoji 与
-[CJK 强调](#cjk-强调)由 [`syntax` 选项](#语法选项)启用。注册 tag 的写法
-类似 HTML，但只有注册过的名称才是 tag，且不会执行任何内容。其他 HTML 保持为纯文本。
+Plate 支持读写 CommonMark 语法，以及在开头的 [front matter](#front-matter) 块之后、由已安装功能插件注册的标签。`MarkdownPlugin` 的 [`syntax` 选项](#syntax-options) 可添加 GFM、数学公式、emoji、[CJK 强调强调符](#cjk-emphasis) 和 [MDX](#mdx)。已注册标签的外观类似 HTML，但只有已注册的名称才会被当作标签处理，且不会执行任何代码求值。其他 HTML 仍保留为纯文本。
 
 ### 语法选项
 
-在 `MarkdownPlugin` 上设置一次 `syntax`。该 editor 的每次 parse、stream 与 serialize
-operation 都会使用它。`MarkdownKit` 启用 GFM、math、emoji 与 CJK 强调：
+在 `MarkdownPlugin` 上统一设置 `syntax` 一次，该编辑器的所有解析、流式传输和序列化操作都将使用它。`MarkdownKit` 默认启用了 GFM、数学公式、emoji 和 CJK 强调符：
 
 <ComponentSource name="markdown" />
 
-在自己的 plugin 列表中，启用需要的部分：
+在自定义插件列表中，仅开启所需的部分：
 
 ```ts
 import { MarkdownPlugin } from 'platejs/markdown';
+
+import { BasicBlocksKit } from '@/components/editor/basic-blocks';
 
 const plugins = [
   ...BasicBlocksKit,
@@ -163,35 +156,33 @@ const plugins = [
 ];
 ```
 
-| 选项 | 值 | 启用的语法 |
+| 选项 | 取值 | 添加功能 |
 | --- | --- | --- |
-| `gfm` | `true`，或包含 `autolinks`、`footnotes`、`strikethrough`、`tables`、`tasks` 的 object | GitHub Flavored Markdown。在 object 中，设为 `false` 的部分关闭，其余部分保持启用。 |
-| `math` | `true`，或 `{ singleDollarTextMath: false }` | `$` 或 `$$` 之间的公式。`$5` 等价格仍是文本。设置 `singleDollarTextMath: false` 后，只有 `$$` 才能开始公式。 |
-| `emoji` | `(name) => string \| undefined` | 把 `:name:` 读作该 function 返回的 emoji。没有对应 emoji 的名称仍是文本。 |
-| `cjk` | `true` | [CJK 强调](#cjk-强调)。 |
-| `mdx` | `true` | JSX tag 与 expression。 |
+| `gfm` | `true`，或包含 `autolinks`、`footnotes`、`strikethrough`、`tables` 和 `tasks` 的对象 | GitHub Flavored Markdown。在对象中，设为 `false` 的部分会被关闭，其余部分保持开启。 |
+| `math` | `true`，或 `{ singleDollarTextMath: false }` | 夹在 `$` 或 `$$` 之间的数学公式。像 `$5` 这样的价格仍保留为文本。若设置 `singleDollarTextMath: false`，则只有 `$$` 能开启数学公式。 |
+| `emoji` | `(name) => string \| undefined` | 将 `:name:` 转换为函数返回的 emoji。没有对应 emoji 的名称仍保留为文本。 |
+| `cjk` | `true` | [CJK 强调符](#cjk-emphasis)。 |
+| `mdx` | `true` | [JSX 标签和表达式](#mdx)。 |
 
-每个选项默认关闭，未知选项会抛出。Standalone function 从 `plugins` 中读取已配置的
-`MarkdownPlugin`。
+所有选项默认为关闭，设置未知选项会抛出异常。独立函数会从 `plugins` 中读取配置的 `MarkdownPlugin`。
 
-### 注册 tag
+### 已注册标签
 
-| Tag | Feature |
+| 标签 | 功能 |
 | --- | --- |
 | `<callout icon="💡">…</callout>` | [Callout](/docs/callout) |
-| `<columnGroup>`、`<column width="2">` | [Column](/docs/column) |
-| `<details>`、`<summary>` | [Details](/docs/details) |
+| `<columnGroup>`, `<column width="2">` | [Column](/docs/column) |
+| `<details>`, `<summary>` | [Details](/docs/details) |
 | `<toc />` | [Table of Contents](/docs/toc) |
 | `<date value="2025-01-01" />` | [Date](/docs/date) |
-| `<img>`、带 `<figcaption>` 的 `<figure>` | [Image](/docs/media) |
-| `<video src="…" />`、`<audio>`、`<file>`、`<mediaEmbed>` | [Media](/docs/media) |
-| `<u>`、`<kbd>`、`<mark>`、`<sub>`、`<sup>`、`<del>` | [Basic marks](/docs/basic-marks) |
-| `<span style="color: red;">` | [Font](/docs/font) 颜色、字体、字号与字重 |
+| `<img>`, 包含 `<figcaption>` 的 `<figure>` | [Image](/docs/media) |
+| `<video src="…" />`, `<audio>`, `<file>`, `<mediaEmbed>` | [Media](/docs/media) |
+| `<u>`, `<kbd>`, `<mark>`, `<sub>`, `<sup>`, `<del>` | [基础标记](/docs/basic-marks) |
+| `<span style="color: red;">` | [字体](/docs/font) 颜色、字族、字号和字重 |
 
-只有对应 feature plugin 已安装时，tag 才会注册。Element tag 使用 schema type，
-因此应用重命名 type 时也会重命名对应 tag。
+仅当对应的功能插件已安装时，标签才会被注册。元素标签使用 schema 类型命名，因此重命名类型的应用程序也会同步重命名其标签。
 
-### 写出格式
+### 写入器输出
 
 ```md
 <callout icon="💡">Remember to save.</callout>
@@ -207,42 +198,44 @@ Body text.
 Due <date value="2025-01-01" />, ask [Jane](mention:user_123).
 ```
 
-- Block tag 与其内容之间用空行分隔，不缩进。
-- 只包含一个单行 paragraph 的 block 保持在一行内。
-- Attribute value 使用双引号。`&` 写为 `&amp;`，`"` 写为 `&quot;`，换行写为
-  `&#10;`，`|` 写为 `&#124;`。
-- CommonMark 会合并的 footnote label（例如 `A` 与 `a`）会写成不同的 label。
-- 没有 front matter 的文件，如果其开头几行会被读回为 block，例如用
-  `rule: '-'` 写出的两条 `---` rule，文件以一个换行开头，从而按原样读回。
+- 块级标签与其内容之间用空行隔开，无缩进。
+- 包含单个单行段落的块保持在单行中。
+- 属性值用双引号包裹。`&` 写入为 `&amp;`，`"` 写入为 `&quot;`，换行符写入为 `&#10;`，`|` 写入为 `&#124;`。
+- CommonMark 可能会合并的脚注标签（例如 `A` 和 `a`）会被写入为不同的标签。
+- 对于没有 front matter 且开头几行可能被误读为块（例如使用 `rule: '-'` 写入的两条 `---` 分割线）的文件，会在开头写入换行符，以确保读取回的内容与写入一致。
 
 ### 读取规则
 
-- 任意字符串都能解析。没有 mapping 接受的 raw HTML 保留为字面文本，并在任何策略下
-  报告无损的 `markdown-unsupported-node` warning。
-- 只包含闭合 comment 的 HTML block 会被丢弃并报告无损 warning。
-- `<br>`、`<br/>` 与 `<br />` 读取为换行。
-- 只包含一个注册 block tag 的行是 block，即使紧邻 paragraph 文本。出现在
-  paragraph 或 heading 其他位置的 block tag 保留为文本。Table cell 还接受没有子
-  内容的注册 block tag，例如带尺寸的 image。
-- Tag 在同一个 container（例如 paragraph、list item 或 block quote）内配对。
-  未闭合的 tag 在 container 末尾闭合，未匹配的闭合 tag 保留为文本。每次修复都会
-  报告 `markdown-tag-repair` warning，`reason` 为
-  `'unclosed' | 'unmatched' | 'misplaced'`。
-- 在 Plate block tag 内，只有 fenced code 是代码。缩进行按 Markdown 读取，因此
-  缩进的 tag 内容与未缩进时解析结果相同。Attribute value 支持双引号、单引号或不带引号的 HTML 文本。
-- Reference-style link 与 image（`[text][ref]` 加 `[ref]: url` definition）解析为
-  普通 link 与 image。
-- 任何 reader 或页面都不应执行的 destination 会在 mapping 读取之前被移除。Link
-  保留其 label，并在任何策略下报告 `markdown-unsafe-content` warning：destination
-  可能执行 script（例如 `javascript:` 或 `data:`）时为无损，否则（例如协议相对或
-  格式错误的 URL）为有损。source 无法加载的 image 保留 alt text，并报告有损的同类
-  diagnostic；script source 从未渲染，因此移除它是无损的。Link 的
-  `allowedSchemes` 在该下限之上收窄或放宽 link scheme；被其拒绝的 link 保留
-  label，并报告有损的 `markdown-unsupported-node` warning。
+- 任何字符串均可解析。没有映射接受的原始 HTML 将保留为字面文本，并在所有策略下报告无损的 `markdown-unsupported-node` 警告。
+- 仅包含闭合注释的 HTML 块会被丢弃并附带无损警告。
+- `<br>`、`<br/>` 和 `<br />` 会被解析为换行符。
+- 仅包含已注册块标签的单行会被解析为块，即便与段落文本相邻也是如此。段落或标题内其他位置的块标签仍保留为文本。表格单元格也接受无子节点的已注册块标签（例如带尺寸的图片）。
+- 标签在单个容器（如段落、列表项或块引用）内成对匹配。未闭合的标签会在容器末尾闭合，未匹配的闭合标签仍保留为文本。每次修复都会报告 `markdown-tag-repair` 警告，附带 `reason: 'unclosed' | 'unmatched' | 'misplaced'`。
+- 在 Plate 块标签内，只有围栏代码块会被视为代码。缩进的行仍按 Markdown 读取，因此带缩进的标签体与无缩进标签体解析方式相同。属性值支持双引号、单引号或无引号的 HTML 文本。
+- 引用式链接和图片（带有 `[ref]: url` 定义的 `[text][ref]`）会解析为普通的链接和图片。
+- 图片会保留其 title。链接 title 在文档中无处存放，因此会被丢弃并在所有策略下报告有损的 `markdown-unsupported-node` 警告。
+- 孤立的代理对（surrogate pair）半区会变为 `U+FFFD`。会产生一条 `markdown-malformed-text` 诊断指出首处位置。在 `'reject'` 下为错误，在 `'allow'` 下为警告。
+- 任何阅读器或页面均不可执行的目标链接会在映射读取之前被移除。链接保留其文本标签，并在所有策略下报告 `markdown-unsafe-content` 警告：当目标可能执行脚本（如 `javascript:` 或 `data:`）时为无损警告，其他情况（如协议相对 URL 或畸形 URL）为有损警告。源地址无法加载的图片会保留其 alt 文本并报告有损警告；脚本源从未被渲染，因此其移除是无损的。Link 的 `allowedSchemes` 设定了链接可打开的协议白名单，默认包括：`http`、`https`、`mailto` 和 `tel`。被其拒绝的链接会保留文本标签并报告有损的 `markdown-unsupported-node` 警告。
 
-### Table cell
+### MDX
 
-GFM 的一行只能写在一行内，因此 Plate 把 table cell 中的 block 以 inline 形式写在这一行：
+`syntax: { mdx: true }` 可读取 JSX 标签和 `{}` 表达式，适用于在 Markdown 中包含组件的文件。通过插件为每个组件建立映射，该插件的 Markdown `tag` 即为组件名称。参见[定义 Markdown 映射](#define-markdown-mappings)。
+
+```mdx
+<Tip type="info">
+  Save your work first.
+</Tip>
+```
+
+- 当属性为带引号的字符串、JSON（如 `{3}` 或 `{["a", "b"]}`）或不含 `${…}` 的模板字符串时，会保留其值。
+- 文档本身不包含可执行代码。因此，严格解析会拒绝任何其他表达式、展开属性（spread attributes）、`import` 或 `export` 行、缺少映射的组件以及没有闭合标签的标签。在 `lossPolicy: 'allow'` 下，未知组件和孤立标签会保留为文本，其余部分被丢弃并附带警告。
+- 注释会被丢弃并附带无损警告。若需在文件中保留它们，请使用[保留 Span 的往返处理](#span-preserving-round-trip)进行保存。
+- 标签必须位于文档能够容纳的位置。文本行内的块级组件会切断该行文本，这在 `'reject'` 策略下会报错。
+- 序列化时会将组件内容缩进两格空格，并对文本中的 `<` 和 `{` 进行转义。
+
+### 表格单元格
+
+GFM 表格的行为单行展示，因此 Plate 会将表格单元格内的块内联写在该行中：
 
 ```md
 | Plan |
@@ -250,49 +243,35 @@ GFM 的一行只能写在一行内，因此 Plate 把 table cell 中的 block �
 | Intro<ul><li><input type="checkbox" checked disabled /> ship</li></ul><ol start="3"><li>step</li></ol> |
 ```
 
-- Plate 把 list paragraph 写为 `<ul>`、`<ol start="n">` 与 `<li>` HTML，task item
-  以 disabled checkbox 开头。安装 [List](/docs/list) 时，解析把这些 HTML 读取回
-  list paragraph；未安装时 HTML 保留为字面文本。
-- Plate 用 `<br/>` 连接其他 paragraph。解析把它们读取回一个带换行的 paragraph，
-  因此序列化会把折叠的边界报告为有损 warning。
-- Heading 或 quote 保留其 inline content，code 或 math block 保留其文本，各自报告
-  有损 warning。没有子内容的注册 block tag（例如
-  `<img src="…" width="200" />`）保留其 attribute，并读取回 block。序列化会丢弃
-  其他不支持的 block（例如 horizontal rule 或带 caption 的 image），并按
-  `lossPolicy` 报告。
-- Plate 把合并的 cell 写在其第一个 slot，在被覆盖的 slot 写空 cell。每个 span 报告
-  `markdown-property-omitted`。
-- 换行与 `|` 都不会提前结束 cell。在 inline math 中，序列化把 `|` 写为 `\vert`，
-  把 `\|` 写为 `\Vert`。在 `\text{…}` 等 text-mode group 中，`|` 写为
-  `\textbar{}`。`\verb` 的 `|` 分隔符换成其他分隔符。若 inline math 中的 `|` 或
-  `\|` 无法安全改写（例如位于其他命令的参数、array 列格式或 `\verb` 文本中），
-  整个 inline math 写为文本。包含 `|` 的 link 写出带转义 `|` 的显式 resource link，
-  序列化在 raw HTML 中把 `|` 写为 `&#124;`；把 inline math 或 raw HTML 中的换行写为空格；把
-  包含 `\|` 的 inline code 写为文本。每个 cell 中每种改写报告一次有损 warning。
+- Plate 会将列表段落写入为 `<ul>`、`<ol start="n">` 和 `<li>` HTML，且每个任务项前带有禁用的复选框。在安装了 [List](/docs/list) 的情况下，解析时会将这些 HTML 读回为列表段落；未安装时，HTML 仍保留为字面文本。
+- Plate 使用 `<br/>` 连接其他段落。解析时会将它们读回为一个带有换行符的段落，因此序列化会将折叠的边界报告为有损警告。
+- 标题或引用会保留其行内内容，代码块或公式块会保留其文本，各自附带一条有损警告。无子节点的已注册块标签（如 `<img src="…" width="200" />`）保留其属性并读回为块。序列化时会丢弃其他不受支持的块（如水平分割线或带题注的图片），并根据 `lossPolicy` 进行报告。
+- Plate 将合并单元格写入其第一个位置，并在其跨越的其他位置写入空单元格。每个跨度均会报告 `markdown-property-omitted`。
+- 换行符或 `|` 不会提前终止单元格。在行内公式中，序列化将 `|` 写入为 `\vert`，将 `\|` 写入为 `\Vert`，将文本模式分组（如 `\text{…}`）中的 `|` 写入为 `\textbar{}`，并为 `\verb` 指定除 `|` 以外的分隔符。无法正确定位的包含 `|` 或 `\|` 的行内公式（如位于另一命令的参数、数组列规范或 `\verb` 文本中）将降级为普通文本。包含 `|` 的链接会写入带转义管道符的显式资源链接语法；序列化在原始 HTML 中将 `|` 写入为 `&#124;`，将行内公式或原始 HTML 中的换行符转为空格，并将包含 `\|` 的行内代码写入为普通文本。每种重写方式每个单元格最多报告一条有损警告。
 
 ### Mention
 
-Mention 是 URL 为 `mention:` 的 link。单独的 `@jane` 文本保留为文本。
+Mention 是包含 `mention:` URL 的链接。裸露的 `@jane` 文本仍保留为文本。
 
 ```md
 Hello [Jane Smith](mention:user_123).
 ```
 
-参阅 [Mention](/cn/docs/mention#markdown)。
+参见 [Mention](/docs/mention#markdown)。
 
-### Wikilink 与嵌入
+### 双链（Wikilink）与嵌入（Embed）
 
-安装 `platejs/reference` 的 `ReferencePlugin` 后，Markdown 会同时解析 `ref:` 链接与原生 Obsidian 风格 wikilink 和嵌入：
+当安装了来自 `platejs/labs/reference` 的 `ReferencePlugin` 时，Markdown 会同时解析 `ref:` 链接和 Obsidian 原生双链及嵌入语法：
 
 ```md
-查看 [[Architecture]]、[[Architecture|Spec]]、[[Architecture#Storage]] 与 [[Architecture#^blk-1]]。
+See [[Architecture]], [[Architecture|Spec]], [[Architecture#Storage]], and [[Architecture#^blk-1]].
 
-使用 ![[Architecture]] 或 ![[Architecture#Storage|Summary]] 嵌入目标文档。
+Embed a target with ![[Architecture]] or ![[Architecture#Storage|Summary]].
 ```
 
-- 无论 `markdownFormat` 为何值，解析始终同时接受 `ref:` 链接与 `[[wikilink]]`/`![[embed]]` 语法。
-- `![[...]]` 会设置 `embed: true`，`#Heading` 设置 `heading`，`#^blockId` 设置 `blockId`，`|Alias` 设置 `alias`。在 GFM 表格单元格中，管道别名支持解析并序列化为 `\|`。
-- `markdownFormat` 控制 `ReferencePlugin` 的序列化格式：默认值 `'ref'` 输出 `[display](ref:...)`，`'wikilink'` 输出 `[[...]]` 或 `![[...]]`。
+- 无论 `markdownFormat` 配置为何，解析阶段始终同时支持 `ref:` 链接和 `[[wikilink]]`/`![[embed]]` 语法。
+- `![[...]]` 会设置 `embed: true`，`#Heading` 设置 `heading`，`#^blockId` 设置 `blockId`，`|Alias` 设置 `alias`。在 GFM 表格单元格内，管道别名支持解析和序列化 `\|`。
+- `markdownFormat` 控制 `ReferencePlugin` 的序列化输出：`'ref'`（默认）写入 `[display](ref:...)`，`'wikilink'` 写入 `[[...]]` 或 `![[...]]`。
 
 ```ts
 import { ReferencePlugin } from 'platejs/labs/reference';
@@ -302,22 +281,19 @@ const WikilinkReferencePlugin = ReferencePlugin.configure({
 });
 ```
 
-即使配置了 `markdownFormat: 'wikilink'`，当引用带有文本 mark、`quote`、`revision`、`root`、`label`、同时包含 `blockId` 与 `heading`，或包含 wikilink 不安全字符（如换行、制表符、反斜杠、方括号、管道符，或目标与锚点中的 `#`）时，序列化仍会回退为 `[display](ref:...)`。
+即便设置了 `markdownFormat: 'wikilink'`，当引用携带叶子标记（leaf mark）、`quote`、`revision`、`root`、`label`、同时存在 `blockId` 和 `heading`，或包含在双链中不安全的字符（如换行符、制表符、反斜杠、方括号、竖线或目标/锚点中的 `#`）时，序列化仍会回退为 `[display](ref:...)`。
 
-Wikilink 解析仅在有插件注册 wikilink 解码器时启用，且不破坏 CommonMark 语义：`[[label]](url)` 与 `![[alt]](url)` 保持普通链接和图片；CommonMark 链接或图片替代文本内的 `[[Note]]` 保留为普通文本；CommonMark 简写引用定义（`[x]: url`）优先于裸 wikilink。
+双链解析仅在插件注册了解码器时激活。它不会破坏 CommonMark 语法：`[[label]](url)` 和 `![[alt]](url)` 仍保留为普通链接和图片，CommonMark 链接或图片 alt 文本中的 `[[Note]]` 保持为字面文本，且 CommonMark 快捷引用定义（`[x]: url`）优先于裸双链解析。
 
-参阅 [引用](/cn/docs/reference)。
+参见 [Reference](/docs/reference)。
 
-### Block ID
+### 块 ID
 
-Markdown 不携带 element ID，序列化也不会写出 ID。解析时会读取包裹单个 block 的
-`<block id="…">` 并保留该非空 `id`；包裹其他内容或 `id` 为空时会移除 wrapper 并报告
-`markdown-unsupported-node` warning。Mapping 不能占用 `block` tag。
+Markdown 本身不携带元素 ID，序列化也不会写入 ID。解析时会读取单个块外部包裹的 `<block id="…">`，并将该非空 `id` 保留在块上；包裹其他内容或带有空 `id` 的包装标签会被移除，并报告 `markdown-unsupported-node` 警告。自定义映射不能占用 `block` 标签。
 
 ### Front matter
 
-`parse` 把开头的一个 YAML 或 TOML block（Obsidian、Jekyll 与 Hugo 笔记以它开头）
-读入 document 的 metadata，而不是读成一条 rule 和一个 heading：
+`parse` 会将开头的 YAML 或 TOML 块（如 Obsidian、Jekyll 和 Hugo 笔记开头的元数据）读取到文档的元数据中，而不是解析为分割线和标题：
 
 ```md
 ---
@@ -339,38 +315,36 @@ if (result.ok) {
 }
 ```
 
-Block 存放在 `meta['markdown.frontmatter']`，形状为
-`{ format: 'yaml' | 'toml', value: string }`，其中 `value` 是两条 fence 之间的文本，
-使用 LF 换行。`serialize` 先写出它，再在结束行之后紧接着写出 body。没有其他内容的
-笔记只导出这个 block。
+该块存储在 `meta['markdown.frontmatter']` 中，结构为 `{ format: 'yaml' | 'toml', value: string }`，其中 `value` 为围栏标记之间的文本（使用 LF 换行符）。`serialize` 会优先输出该块，并在闭合行紧接着输出正文。不包含其他内容的笔记将仅导出该元数据块。
 
-- 文件以 fence 开头，前面最多有一个 byte-order mark：YAML 为 `---`，TOML 为
-  `+++`，后面可以有空格或 tab。YAML block 在 `---` 或 `...` 行结束，TOML block
-  在 `+++` 行结束。
-- 其中第一个既不是空行也不是 `#` comment 的行必须是一个 setting，例如 YAML 的
-  `title: Hello`，或 TOML 的 `title = 'Hello'` 与 `[params]`。以 rule 和普通文本
-  开头的笔记会保留它们。
-- 两条 fence 行之间没有内容时是空 block。
-- 未闭合的 block、JSON block，以及文本不是 well-formed Unicode 的 block 按
-  CommonMark 读取。
-- 只有文档模式的 `parseMarkdown` 读取 front matter。`mode: 'slice'`、`mode: 'inline'`、paste 与 AI
-  streaming 把同样的行按 CommonMark 读取。
+- 文件以围栏标记开头，最多允许前面存在一个字节顺序标记（BOM）：YAML 为 `---`，TOML 为 `+++`，后面可跟可选的尾随空格或制表符。YAML 块在 `---` 或 `...` 行闭合，TOML 块在 `+++` 行闭合。
+- 内部首个非空且非 `#` 注释的行必须是配置项设置，例如 YAML 中的 `title: Hello`，或 TOML 中的 `title = 'Hello'` 或 `[params]`。以分割线和普通文本开头的笔记会保留原样。
+- 两条中间无内容的围栏标记行会被解析为空块。
+- 未闭合的块和 JSON 块会按 CommonMark 规则读取。
+- 仅文档模式下的 `parseMarkdown` 会读取 front matter。切片模式（`mode: 'slice'`）、行内模式（`mode: 'inline'`）、粘贴以及 AI 流式传输会将相同的行按 CommonMark 规则读取。
 
-使用对应格式的 parser 解析 `value`。非空的 value 先补一个换行，因为 YAML block
-scalar 的最后一行只有在后面有换行时才保留它的换行：
+使用对应格式的解析器解析 `value`。对于非空值，请先追加换行符，因为 YAML 块标量（block scalar）的最后一行仅在有后续内容时才保留换行符：
 
 ```ts
-import { parse as parseToml } from 'smol-toml';
-import { parse as parseYaml } from 'yaml';
+import type { DocumentJSON } from 'platejs';
+import { getMarkdownFrontmatter } from 'platejs/markdown';
 
-const frontmatter = getMarkdownFrontmatter(result.document);
-const text = frontmatter?.value ? `${frontmatter.value}\n` : '';
-const data = frontmatter?.format === 'toml' ? parseToml(text) : parseYaml(text);
+export function parseFrontmatter(
+  parsedDoc: DocumentJSON,
+  parsers: {
+    toml: (input: string) => unknown;
+    yaml: (input: string) => unknown;
+  }
+) {
+  const frontmatter = getMarkdownFrontmatter(parsedDoc);
+  const text = frontmatter?.value ? `${frontmatter.value}\n` : '';
+  return frontmatter?.format === 'toml'
+    ? parsers.toml(text)
+    : parsers.yaml(text);
+}
 ```
 
-修改 block 时，在传给 `serializeMarkdown` 的 document 副本上修改。用新的 `meta` 替换 live
-editor 的 value 会重置它的 caret、undo history 与 local field。使用保留引号的 YAML 编辑工具更新字段，存储结果时去掉
-恰好一个末尾换行。不要 trim，因为 `|+` block scalar 会保留末尾的换行：
+若要修改该块，请在传给 `serializeMarkdown` 的文档副本上进行修改。将活动编辑器的值替换为包含新 `meta` 的值会重置光标位置、撤销历史记录和本地字段。使用保留引号格式的往返 YAML 解析器进行编辑，并将结果存储为去除严格末尾换行符的字符串。切勿对其进行 trim 操作，因为 `|+` 块标量会保留其尾随换行符：
 
 ```ts
 import { valueOf } from 'platejs';
@@ -379,8 +353,8 @@ import { getMarkdownFrontmatter, serializeMarkdown } from 'platejs/markdown';
 export function serializeWithUpdatedFrontmatter(
   updateYaml: (text: string) => string
 ) {
-  const document = valueOf(editor);
-  const frontmatter = getMarkdownFrontmatter(document);
+  const currentDoc = valueOf(editor);
+  const frontmatter = getMarkdownFrontmatter(currentDoc);
 
   if (frontmatter?.format !== 'yaml') return;
 
@@ -389,9 +363,9 @@ export function serializeWithUpdatedFrontmatter(
 
   return serializeMarkdown(editor, {
     document: {
-      ...document,
+      ...currentDoc,
       meta: {
-        ...document.meta,
+        ...currentDoc.meta,
         'markdown.frontmatter': { format: 'yaml', value },
       },
     },
@@ -399,85 +373,101 @@ export function serializeWithUpdatedFrontmatter(
 }
 ```
 
-只用 `children` 替换的 document 没有 `meta`，因此会丢失 block。在协作 editor 中，
-同步不同步 `meta`，所以没有导入该文件的 peer 导出笔记时不带 front matter。
+仅用 `children` 替换内容的文档缺少 `meta`，因此会丢失该块。在协同编辑器中，同步不会同步 `meta`，因此未导入该文件的对等端在导出笔记时将不含 front matter。
 
-两条 rule 之间第一个既不是空行也不是 comment 的行能读作 YAML setting 时，这两条
-rule 及其间的文本会被读成 front matter。这包括含有 `: ` 的文本行，例如
-`_Note_: read this`，以及以 `{` 开头的行。导出时会原样写回这些行。只有空行或
-comment 的 block 按 CommonMark 读取。
+包裹文本的两条分割线，如果它们之间首个非空非注释行可被解析为 YAML 设置，则会被读取为 front matter。这包括包含 `: ` 的文本行（如 `_Note_: read this`）以及以 `{` 开头的行。导出时会将这些行原样写回。仅包含空行或注释的块会按 CommonMark 解析。
 
 ## 流式预览
 
-使用 `markdownStream(editor)` 创建有状态的 stream，用 `append()` 传入到达的
-chunk（或用 `set()` 传入完整前缀），在流结束或用户停止时调用 `finish()`：
+使用 `markdownStream(editor)` 创建有状态流，使用 `append()` 提供到达的分块（或使用 `set()` 传入完整前缀），并在流结束或用户停止时调用 `finish()`：
 
 ```ts
-const stream = markdownStream(editor);
+import type { NodeJSON } from 'platejs';
+import { markdownStream } from 'platejs/markdown';
 
-// Chunk 到达时：
-const snapshot = stream.append(chunk);
-if (snapshot.ok) {
-  renderPreview(snapshot.nodes);
+const stream = markdownStream(editor);
+const snapshot = stream.append('# Streaming');
+
+export function handleStreamChunk(
+  chunk: string,
+  renderPreview: (nodes: readonly NodeJSON[]) => void
+) {
+  const next = stream.append(chunk);
+  if (next.ok) {
+    renderPreview(next.nodes);
+  }
 }
 
-// Stream 结束或用户停止时：
-const final = stream.finish();
-if (final.ok) {
-  applyFinalSlice(final.slice);
+export function finishStream() {
+  const final = stream.finish();
+  if (final.ok) {
+    editor.update((tx) =>
+      insertSlice(
+        tx,
+        sliceOf(
+          final.slice.content,
+          final.slice.openStart,
+          final.slice.openEnd
+        )
+      )
+    );
+  }
 }
 ```
 
-`append()` 和 `set()` 返回判别联合类型 `MarkdownStreamSnapshot`：`ok: true` 时带有冻结的 `nodes` 与仅含警告的 `diagnostics`，`ok: false` 时带有错误优先的 `diagnostics`（无 `nodes`）。`finish()` 直接返回 `MarkdownSliceParseResult`，其结构与 `parseMarkdown(..., { mode: 'slice' })`（或在 `mode: 'inline'` 下与 `parseMarkdown(..., { mode: 'inline' })`）一致。
+`append()` 和 `set()` 返回一个 `MarkdownStreamSnapshot` 可辨识联合：成功时为 `{ ok: true, nodes, diagnostics }`（诊断信息仅含警告），失败时为 `{ ok: false, diagnostics }`（诊断元组以错误排在首位）。`finish()` 返回与 `parseMarkdown(..., { mode: 'slice' })`（行内模式下为 `mode: 'inline'`）一致的 `MarkdownSliceParseResult`，当 `final.ok` 为 `true` 时即可访问 `final.slice`。
 
-流式预览始终在 `lossPolicy: 'allow'` 下运行，让未完成的语法保持可见。单遍有界尾部修复器会闭合尚未结束的粗体、斜体、删除线、行内代码、行内与块级数学公式、链接、图片和 GFM 表格分隔行，隐藏末尾最多三个样式标记或单个反斜杠，并裁剪末尾有界长度的半个已注册 tag（例如 `Before <callo`），且不报告源码末尾未闭合的 tag。未完成的链接默认使用占位链接（`incompleteLinks: 'placeholder'`），在 URL 闭合前以安全占位目标预览标签；传入 `incompleteLinks: 'text'` 可改为纯文本预览。
+在流式传输期间，预览在 `lossPolicy: 'allow'` 下运行，因此未完成的结构会保持可见，而不是导致预览失败。尚未闭合的强调符、代码、数学公式、表格和已注册标签会显示当前已有内容。不含内容的标记、半输入的标签（如 `Before <callo`）以及半个 emoji 会保持隐藏，直到下一个 chunk 到达。未完成的链接会以安全目标展示其文本标签预览，直到 URL 闭合。传入 `incompleteLinks: 'text'` 可将其预览为纯文本，替代默认的 `'placeholder'`。
 
-在 plugin 与 limits 未变时，已提交的 block 和固定列数的 GFM 表格行跨 chunk 及进入 `finish().slice.content` 时均保持相同的冻结对象引用（`===`）与 `listId`。普通段落、未闭合代码块以及固定列数的 GFM 表格行按增量推进，无需重解析前面已提交的 block。当后续 chunk 引入链接引用定义、脚注定义、更宽的表格行时，stream 会自动使受影响前缀失效并重新对齐。
+在插件和 limits 保持不变的前提下，已稳定的块和 GFM 表格行在快照之间保持 `===` 对象引用一致性以及列表 ID。每个 chunk 仅读取仍可能发生变化的块。当链接或脚注定义到达时，流式转换器会重新转换使用了该标签的块。变宽的表格行会导致整个表格重新转换。
 
-`finish()` 使用 stream 配置的 `lossPolicy`（默认严格 `'reject'`）。未报告 diagnostic 的已提交 block 只要在 `listId` 之外与最终严格结果一致就会保留引用。最终结果在 `listId` 之外始终与 `parseMarkdown(source, editor, { mode: 'slice' })` 一致。传入 `mode: 'inline'` 可流式解析行内内容，其 `finish()` 与 `parseMarkdown(source, editor, { mode: 'inline' })` 一致。
+`finish()` 会按照流配置的 `lossPolicy`（默认严格为 `'reject'`）进行解析。其结果在排除列表 ID 差异后与 `parseMarkdown(source, editor, { mode: 'slice' })` 一致，且未报告任何诊断的稳定块在 `final.slice.content` 中保留原对象引用。传入 `mode: 'inline'` 可流式传输行内内容，其 `finish()` 结果与 `parseMarkdown(source, editor, { mode: 'inline' })` 一致。
 
-只读 preview 以 `snapshot.nodes` 作为 fragment 来渲染（可安全渲染未完成 tag 或注释等空预览）；editor 提供插件，本身不会被编辑：
+将只读预览渲染为 `snapshot.nodes` 的 Fragment（这能安全渲染不完整的标签或注释等空预览）；由编辑器提供插件支持，且编辑器不可编辑：
 
 ```tsx
-<EditorStatic editor={editor} fragment={snapshot.nodes} />
+import { EditorStatic } from '@/components/editor/editor-shell';
+
+export function StreamPreview() {
+  return snapshot.ok ? (
+    <EditorStatic editor={editor} fragment={snapshot.nodes} />
+  ) : null;
+}
 ```
 
-若要在可编辑的 editor 中以不写入 undo history 的方式发布 stream，请根据已提交 block 与表格行上的冻结 `===` 引用进行差异同步，并在写入前核对锚定 `NodeKey` 仍然存在。这样即使在节流的多行帧中也能就地复用未变化的 block 与表格行；如果用户的并发编辑移动或删除了流式锚点，请回退到整篇替换或停止增量更新。启用 authored changes 的 editor 会把每次 node 写入记录为 authored change，因此启用 authored changes 的可编辑 preview 总是替换整个 value。
+若要在撤销历史之外将流发布到可编辑的编辑器中，请通过 `===` 引用比较连续的冻结快照，并在仅拼接变更的块或尾随表格行之前，验证每个锚定块和表格行的 `NodeKey` 是否依然匹配。如果用户编辑移动或删除了流式锚点，请回退到全量文档替换。启用了审阅变更（authored changes）的编辑器会将每次节点写入都记录为一条审阅变更，因此带有审阅变更的可编辑预览总是进行全量值替换。
 
-Transport、abort signal、stream 生命周期与渲染节奏由调用方负责：
+使用者负责掌控传输层、终止信号（abort signal）、流生命周期以及渲染节奏：
 
-- 第一个 chunk 立即发布，之后最多每 32 ms 刷新一次新到达的 chunk。
-- 每个活跃响应维护一个 `MarkdownStream`；在响应完成、取消、被替换或卸载时调用 `reset()` 或丢弃它。
-- 响应完成或用户停止时调用一次 `finish()`；最终结果失败会清空 preview。
-- 取消、替换与卸载会中止 transport 并丢弃 stream，不调用 `finish()`。
+- 立即发布第一个 chunk，随后以至多每 32 毫秒一次的频率批量刷新到达的 chunk。
+- 每个活动响应保持一个 `MarkdownStream`。当响应完成、取消、被替换或组件卸载时，调用 `reset()` 或销毁它。
+- 当响应完成或用户停止时调用一次 `finish()`。失败的最终结果将清空预览。
+- 取消、替换和组件卸载应当中止传输层并直接丢弃流，而无需调用 `finish()`。
 
-AI chat preview 遵循相同规则；参阅 [AI 流式传输](/docs/ai#streaming)。
+AI 对话预览遵循相同规则；参见 [AI 流式传输](/docs/ai#streaming)。
 
-<ComponentPreview name="markdown-streaming-demo" caption="点击 Stream 观察增量 Markdown token 实时解析并渲染为 Plate 文档。" />
+<ComponentPreview name="markdown-streaming-demo" caption="Click Replay to watch incremental Markdown tokens parse and render into a live Plate document." />
 
-## 列表标识
+## 列表标识（List identity）
 
-Markdown 没有列表标识，因此每次解析都会给每个 Markdown 列表新的 `listId`。同一来源的两次解析在列表 id 之外相等。`MarkdownStream` 跨 chunk 和 `finish()` 保留它复用的已提交块的 `listId`，重新转换的列表会得到新的 id。比较两次解析时，按首次出现的顺序重命名每个 `listId`。Plate 如何读取和写出列表，参见 [List](/cn/docs/list#html-和-markdown)。
+Markdown 没有列表标识的概念，因此每次解析都会为每个 Markdown 列表赋予一个新的 `listId`。同一源内容的两次解析结果除了列表 ID 外完全相同。`MarkdownStream` 在跨 chunk 和调用 `finish()` 时会复用已提交块的列表 ID，并为任何重新转换的列表生成新 ID。若要对比两次解析结果，请按首次出现的顺序重命名各个 `listId`。关于 Plate 读写列表的机制，请参阅 [List](/docs/list#html-and-markdown)。
 
-## Authored content
+## 审阅内容（Authored content）
 
-Markdown 表示可见的 `accepted` 或 `proposed` content。它不会附加隐藏 Plate
-document，也不能恢复完整 review state。
+Markdown 仅能表示可见的 `accepted`（已接受）或 `proposed`（建议中）内容。它不会追加隐藏的 Plate 文档，也无法还原精确的审阅状态。
 
 ```ts
 const proposed = serializeMarkdown(editor, { projection: 'proposed' });
 const accepted = serializeMarkdown(editor, { projection: 'accepted' });
 ```
 
-完整 proposal、decision、root 与 metadata 使用 authored JSON。需要 Word
-revision 时使用 DOCX review export。参阅
-[Authored Changes](/cn/docs/authored-changes#导出显式投影)。
+若需保留精确的建议、决策、root 和元数据，请使用审阅 JSON。若需 Word 修订，请使用 DOCX 审阅导出。参见 [Authored Changes](/docs/authored-changes#export-explicit-projections)。
 
-## 保留源码范围的往返转换
+## 保留 Span 的往返处理
 
-编辑磁盘上现有的 `.md` 文件且需要原样保留未改动块、YAML 或 TOML front matter 注释、HTML 注释、链接引用定义、脚注、CRLF 换行符及 UTF-8 BOM 字节时，使用 `parseMarkdownWithSpans` 与 `serializeMarkdownPreservingSpans`。
+在编辑现有的 `.md` 文件，且必须在磁盘上原样保留未修改块、YAML/TOML front matter 注释、HTML 注释、链接引用定义、脚注、CRLF 换行符以及 UTF-8 BOM 字节时，请使用 `parseMarkdownWithSpans` 和 `serializeMarkdownPreservingSpans`。
 
-<ComponentPreview name="vault-bridge-workbench-demo" caption="在 Plate 中输入并观察右侧原始 .md 文件：仅改动所编辑的块，wikilink 保持纯文本写法，且不会向文件写入任何块 ID。" />
+<ComponentPreview name="vault-bridge-workbench-demo" caption="Type in Plate and watch the raw .md file on the right: only the edited block changes, wikilinks stay plain, and no block IDs reach the file." />
 
 ```ts
 import { HeadingPlugin, type DocumentJSON } from 'platejs';
@@ -526,39 +516,13 @@ export function roundtripMarkdownFile(
 }
 ```
 
-- `parseMarkdownWithSpans` 返回 `blockSpans`（带 `fidelity: 'exact' | 'lossy'` 及可选 Obsidian 行尾 `^block-id` 提示的临时 UTF-16 源码范围）、`frontmatterSpan` 与 `rawLineEnding`（`'\n'` 或 `'\r\n'`）。
-- `serializeMarkdownPreservingSpans` 直接从 `baseText` 拼接未改动的 front matter、未改动的顶层范围组及受保护的块间无关文本（trivia）。返回前会重新解析拼接结果，并在规范 `listId` 等价类意义下与 `nextDoc` 比对语义。若拼接会改变语义（例如惰性延续、脚注重编号、引用定义被删除或列表合并），则干净回退到全量序列化（`fellBackToFresh: true`、`preservedSpanCount: 0`），同时仍原样保留未改动的 front matter 字节。
-- 组合 `parseMarkdownWithSpans`、`serializeMarkdown` 与 `serializeMarkdownPreservingSpans` 作为 codec 传给 [`openWorkspaceFilesystemBridge`](/cn/docs/workspace#markdown-知识库桥接) 以驱动三方磁盘与 CRDT 同步。
+- `parseMarkdownWithSpans` 返回 `blockSpans`（一次性 UTF-16 源文本跨度，带有 `fidelity: 'exact' | 'lossy'` 以及可选的 Obsidian 尾随 `^block-id` 提示）、`frontmatterSpan` 和 `rawLineEnding`（`'\n'` 或 `'\r\n'`）。
+- `serializeMarkdownPreservingSpans` 仅修改被编辑触及的行，并沿用文件原有的风格：项目符号类型、强调符号、代码围栏样式、标题形式以及表格内边距填充。其他所有内容（包括注释、链接定义和 front matter）均保持原有字节。
+- 在返回之前，它会将修改部分与相邻块一起读回，并将结果与 `nextDoc` 进行比较（仅要求列表 ID 保持一致）。当定义或未闭合标签可能影响更广范围时，它会读取完整输出。如果修改处在原位读回结果不一致，它会连同重写相邻块，最终若仍不匹配则重写整个文档（`fellBackToFresh: true`, `preservedSpanCount: 0`），同时未改动的 front matter 仍按字面保留。
 
-```ts
-import {
-  parseMarkdownWithSpans,
-  serializeMarkdown,
-  serializeMarkdownPreservingSpans,
-} from 'platejs/markdown';
+## 定义 Markdown 映射
 
-const plugins = [HeadingPlugin, ReferencePlugin];
-const codec = {
-  parseWithSpans: (source: string) =>
-    parseMarkdownWithSpans(source, { lossPolicy: 'allow', plugins }),
-  serializeFresh: (doc: Parameters<typeof serializeMarkdown>[0]) => {
-    const res = serializeMarkdown(doc, { lossPolicy: 'allow', plugins });
-    return res.ok ? { ok: true, text: res.data } : res;
-  },
-  serializePreservingSpans: (
-    input: Omit<Parameters<typeof serializeMarkdownPreservingSpans>[0], 'options'>
-  ) =>
-    serializeMarkdownPreservingSpans({
-      ...input,
-      options: { lossPolicy: 'allow', plugins },
-    }),
-};
-```
-
-## 定义 Markdown mapping
-
-Mapping 声明在拥有 node 或 mark 的 plugin 上。大多数 mapping 只是声明：Plate
-根据 plugin 的 schema 构建 node、转换其 property，并读写其 children。
+在持有该节点或标记的插件上声明映射。大多数映射属于声明式：Plate 会根据插件的 schema 构建节点、转换其属性并读写其子节点。
 
 ```ts
 import { definePlugin, schemaContribution } from 'platejs';
@@ -579,132 +543,111 @@ const CalloutPlugin = definePlugin({
 });
 ```
 
-这个 mapping 读写 `<callout tone="info">Text</callout>`。
+该映射用于读写 `<callout tone="info">Text</callout>`。
 
-- `tag` 注册 Plate tag。Element 使用其 schema `type`，因此应用重命名 type 时，
-  tag 也随之改名。
-- Element 的 content model 决定 children：void element 没有 children；text block
-  包含一个 inline content paragraph，仅在非空时写出；其他 block 包含 block。
-- Attribute 携带 element 的非 metadata property：先按 schema 顺序写出 plugin
-  自己的 property，再按 key 写出其他 plugin 的 property（例如 `textAlign`）。List
-  property 永远不会成为 attribute，因为包裹 element 的 Markdown list 已经携带它们。
-  带有未省略 default 的 property 在 attribute 缺失时会补上 default。
-- `attributes` 为 plugin 自己的 property 指定 wire name：
+- `tag` 注册一个 Plate 标签。对于元素，请使用其 schema `type`，这样当应用程序重命名该类型时也会同步重命名标签。
+- 元素的内容模型决定了其子节点结构。void 元素没有子节点；文本块持有一段行内内容，仅在非空时写入；任何其他块均持有块级节点。
+- 属性承载元素的非元数据属性：首先按 schema 顺序承载插件自身的属性，然后按 key 承载其他插件的属性（如 `textAlign`）。列表属性绝不会变为属性，因为包裹该元素的 Markdown 列表会承载它们。未省略且带有默认值的属性在缺失对应标签属性时会自动填充。
+- `attributes` 可重命名插件自身在线路上输出的属性名称：
 
 ```ts
-markdown: { tag: type, attributes: { url: 'src' } }
+const imageFormat = {
+  markdown: { tag: 'img', attributes: { url: 'src' } },
+};
 ```
 
-- Attribute value 按 property kind 解码，并由其 schema validator 检查。无效值会被
-  省略并报告 `markdown-property-omitted` warning。必需的值无效时（例如不安全的
-  `src`），element 会被移除，其内容保留；script URL 则报告无损的
-  `markdown-unsafe-content` warning。
+- 每个元素自身均使用 `type` 和 `children` 名称。对于本身具有 `type` 属性的组件，请声明另一个名称的属性并通过属性重命名进行转换：`attributes: { tone: 'type' }`。
 
-### Mark
+- 属性值会根据其属性类型进行解码，并由其 schema 校验器进行检查。无效值会被剔除，并发出 `markdown-property-omitted` 警告。当必需属性值无效时（例如不安全的 `src`），该元素会被移除并保留其内容。脚本 URL 则会报告无损的 `markdown-unsafe-content` 警告。
 
-Schema 声明 `mark` 的 plugin 映射一个 mark。其声明说明 mark 从哪里读取、如何写出：
+### 标记（Mark）
+
+schema 中声明了 `mark` 的插件负责映射一个标记。其声明指定了标记的来源以及写入方式：
 
 ```ts
-// 标准 Markdown container。
-markdown: { node: 'strong' }
+// A standard Markdown container.
+const strongMark = { markdown: { node: 'strong' } };
 
-// Tag：`<kbd>` 读取为 `true`，值为 `true` 的 mark 写出 `<kbd>`。
-markdown: { tag: 'kbd' }
+// A tag: `<kbd>` reads as `true` and a `true` mark writes `<kbd>`.
+const kbdMark = { markdown: { tag: 'kbd' } };
 
-// Enum mark 的每个值对应一个 tag。
-markdown: [
-  { tag: 'sub', value: 'sub' },
-  { tag: 'sup', value: 'sup' },
-]
+// One tag per value of an enum mark.
+const scriptMarks = {
+  markdown: [
+    { tag: 'sub', value: 'sub' },
+    { tag: 'sup', value: 'sup' },
+  ],
+};
 
-// CSS 值 mark：`<span style="color: red;">` 读取为 `'red'`。
-markdown: { tag: 'span', style: 'color' }
+// A CSS-valued mark: `<span style="color: red;">` reads as `'red'`.
+const colorMark = { markdown: { tag: 'span', style: 'color' } };
 ```
 
-- `node` 接受 `'strong'`、`'emphasis'`、`'delete'` 与 `'inlineCode'`。
-- Mark 由 `value` 匹配的第一个声明写出，因此同一值的后续声明只负责读取，例如与
-  `{ node: 'delete' }` 并列的 `<del>`。
-- 同一 tag 上的每个 mark mapping 都会参与，因此
-  `<span style="color: red; background-color: yellow;">` 会同时设置两个 mark。
-  没有任何 mark mapping 读取的 tag 保留其 source text。
-- 没有 mapping 写出的 text property 保留文本，并报告 `markdown-property-omitted`
-  warning。
+- `node` 接受 `'strong'`、`'emphasis'`、`'delete'` 和 `'inlineCode'`。
+- 标记由首个 `value` 匹配的声明进行写入，因此同一取值的后续声明仅用于读取，就像位于 `{ node: 'delete' }` 旁的 `<del>` 一样。
+- 同一标签上的每个标记映射都会生效，因此 `<span style="color: red; background-color: yellow;">` 会同时设置两个标记。没有标记映射能读取的标签会保留其源码文本。
+- 没有映射负责写入的文本属性会保留其文本，并报告一条 `markdown-property-omitted` 警告。
 
-### 自定义 callback
+### 自定义回调
 
-真实的格式差异使用 `decode` 与 `encode`。Image 在 `![alt](src)`、`<img>` 与
-`<figure>` 之间选择；Date 把无法规范化的值写为文本。
+针对实质性的格式差异，请使用 `decode` 和 `encode`。例如 Image 在 `![alt](src)`、`<img>` 和 `<figure>` 之间抉择；Date 将无法规范化的值写为纯文本。
 
 ```ts
-markdown: {
-  node: 'heading',
-  decode: ({ decode, marks, node }) => ({
-    children: decode(node.children, marks),
-    level: node.depth,
-    type,
-  }),
-  encode: ({ encodePhrasing, node, preserve }) => {
-    preserve('level');
-
-    return {
-      children: encodePhrasing(node.children),
-      depth: node.level,
+const headingFormat = {
+  markdown: {
+    node: 'heading',
+    decode: ({
+      decode,
+      marks,
+      node,
+    }: {
+      decode: (children: unknown, marks: unknown) => unknown;
+      marks: unknown;
+      node: { children: unknown; depth: number };
+    }) => ({
+      children: decode(node.children, marks),
+      level: node.depth,
       type: 'heading',
-    };
+    }),
+    encode: ({
+      encodePhrasing,
+      node,
+      preserve,
+    }: {
+      encodePhrasing: (children: unknown) => unknown;
+      node: { children: unknown; level: number };
+      preserve: (...keys: string[]) => void;
+    }) => {
+      preserve('level');
+
+      return {
+        children: encodePhrasing(node.children),
+        depth: node.level,
+        type: 'heading',
+      };
+    },
   },
-}
+};
 ```
 
-- `node` 选择标准 Markdown node kind，例如 `'blockquote'`、`'link'` 或
-  `'image'`。`node` 与 `tag` 只能选择一个。`nestedTags` 声明只在该 tag 内读取的
-  tag，例如 Image 的 `figcaption`。
-- `decode` 返回 `undefined` 表示放弃该 node；同一 source 的下一个 mapping 按
-  `priority` 从高到低运行。Mention 以这种方式先于 Link 解码 `mention:` link。
-- `marks` 包含继承的持久化文本 mark。嵌套内容需要保留这些 mark 时，把它传给
-  `decode`。
-- 在 mark mapping 上，当 `node`、`tag`、`value` 或 `style` 无法表达所需输出时，
-  `wrap` 返回不含 children 的行内包装节点（`strong`、`emphasis`、`delete` 或
-  `mdxJsxTextElement`）、`refuse(message)` 或 `undefined`，由 Markdown 填充编码后的 children。
-  element `encode` 或 mark `wrap` 返回 `undefined` 表示放弃该 node，由下一个较低优先级的
-  mapping 运行（若均未接受，则回退到默认 paragraph 或未映射处理）。
-- `readTagAttributes(tag?)` 返回 `{ attributes, properties }`：按原样写出的全部
-  attribute，以及按声明式 tag 的规则解码的 node property。
-- `refuse(message)` 把 feature 无法表示的内容报告为 `markdown-unsupported-node`。
-  被拒绝的 tag 保留其 source text。
-- `report({ action, kind, message, nodeType })` 报告 mapping 自行处理的损失。
-  `kind: 'property'` 表示保留内容的损失（例如 editor 不允许的 link destination），
-  在任何策略下都是 warning；默认的 `kind: 'element'` 遵循 loss policy。
-- 在 `decode` 中，`report({ key, message })` 把 mapping 在其构建的 node 上省略的
-  property（例如 schema 无法缩进的块上的 `indent`）报告为带该 `key` 的
-  `markdown-property-omitted`，在任何策略下都是 warning。Encoder 不报告它省略的
-  property，因为序列化会报告 encoder 未声明的每个 property。
-- `caption(children)` 在 `children` 是一个 paragraph 时返回 inline content，否则
-  返回 `null`。
-- `preserve(...keys)` 声明返回的输出携带 plugin 的这些 property。Node 上其他
-  content property 会报告为 `markdown-property-omitted`。只有 `encode` 返回输出时
-  声明才生效。
-- `encodeNodeAttributes()` 按声明式 tag 的规则写出 node 的 attribute 并声明它们。
-  `encodeAttributes(properties)` 写出给定的 property 值，并声明返回输出中保留了其
-  attribute 的每个 property。
-- `encodeLine(children)` 把 block children 写在一行内，与 Plate 写出
-  [table cell](#table-cell) 的方式相同；`encodePhrasing(children)` 写出 inline
-  children。`decodeLine(children, marks?)` 把这一行读取回 block。
+- `node` 选择标准的 Markdown 节点种类，如 `'blockquote'`、`'link'` 或 `'image'`。在 `node` 或 `tag` 中选择其一。`nestedTags` 指定仅在此标签内部读取的标签，如 Image 的 `figcaption`。
+- 从 `decode` 返回 `undefined` 表示拒绝处理该节点；将按 `priority` 降序运行同一源内容的下一个映射。Mention 在 Link 之前就是以此方式解码 `mention:` 链接的。
+- `marks` 包含继承的持久化文本标记。当嵌套内容必须保留这些标记时，将其传递给 `decode`。
+- 在标记映射上，当标记需要超出 `node`、`tag`、`value` 或 `style` 之外的自定义输出时，`wrap` 返回一个无子节点的行内包装器（`strong`、`emphasis`、`delete` 或 `mdxJsxTextElement`）、`refuse(message)` 或 `undefined`；Markdown 会提供编码后的子节点。从元素 `encode` 或标记 `wrap` 返回 `undefined` 会放弃该节点，以便运行下一个低优先级的映射（若均不接受，则回退到默认段落/未映射回退逻辑）。
+- `readTagAttributes(tag?)` 返回 `{ attributes, properties }`：包含按书写形式提取的所有属性，以及按已声明标签解码方式解析出的节点属性。
+- `refuse(message)` 将该功能无法表示的内容报告为 `markdown-unsupported-node`。被拒绝的标签会保留其源码文本。
+- `report({ action, kind, message, nodeType })` 用于报告映射自行处理的损失。`kind: 'property'` 表示保留内容的损失（例如编辑器不允许的链接目标）；在所有策略下均发出警告。默认的 `kind: 'element'` 遵循损失策略。
+- 在 `decode` 中，`report({ key, message })` 报告映射在其构建的节点上遗漏的属性，例如在 schema 不支持缩进的块上出现的 `indent`。报告代码为带有该 `key` 的 `markdown-property-omitted`，且在所有策略下均发出警告。编码器不需要报告其省略的属性，因为序列化会自动报告编码器未认领的所有属性。
+- 当 `children` 为单个段落时，`caption(children)` 返回行内内容，否则返回 `null`。
+- `preserve(...keys)` 声明返回的输出承载了插件的这些属性。节点上未声明的任何其他内容属性都会被报告为 `markdown-property-omitted`。认领仅在 `encode` 返回输出时生效。
+- `encodeNodeAttributes()` 像已声明标签那样写入节点的属性并认领它们。`encodeAttributes(properties)` 写入给定的属性值，并认领返回输出中所保留对应属性的字段。
+- `encodeLine(children)` 将块级子节点写入为单行，就像 Plate 写入[表格单元格](#table-cells)一样。`encodePhrasing(children)` 写入行内子节点。`decodeLine(children, marks?)` 将该行重新读回为块。
 
-传入数组可以为一个 plugin 声明多个 mapping，也可以返回非空 `defineFormats(...)`
-tuple 同时声明 self 与 foreign target。Self mapping 使用 `defineFormats(map)`；
-foreign target 使用 `defineFormats(TargetPlugin, map)`。设置 `priority` 可以覆盖
-内置 element encoder、mark decoder 或 mark `wrap` writer：较高优先级先运行，返回
-`undefined` 会回退到下一优先级的 mapping，返回 `refuse(message)` 会直接停止而不
-回退；相同 element encoder 或跨 plugin 重叠 mark writer 的等优先级声明会抛出错误。
-Plugin 的 `formats` 接受 `html`、`markdown`、`plainText` 和 `docx` key；MIME
-payload 属于 `dataTransferFormats`。
+在 `definePlugin({ build })` 中使用来自 `platejs` 的 `markdownRule(key, codec, isMark?)` 注册 Markdown 编解码规则（传入规则条目数组可为一个插件声明多个映射）。设置 `priority` 可以覆盖内置的元素编码器、标记解码器或标记 `wrap` 写入器：数值越高优先级越高，返回 `undefined` 会将控制权交给下一个较低优先级的映射，返回 `refuse(message)` 会直接终止而不继续向下传递；若同一元素编码器或跨所有者重叠标记写入器存在相同优先级，则会抛出异常。格式编解码器使用 `htmlRule`、`markdownRule`、`plainTextRule` 和 `docxRule`；MIME 载荷归属于 `dataTransferFormatFacet`。
 
-### Content root
+### 内容根（Content roots）
 
-拥有 [content root](/cn/docs/roots#content-roots) 的 element 通过
-`contentRoot(slot)` 写出该 root 的 block。它按存储顺序返回 node 上 `slot` 所指
-root 的 block。`encode` 可以返回 Markdown node 数组，这些 node 会作为兄弟节点
-写在该 element 的位置。
+拥有[内容根](/docs/roots#content-roots)的元素会通过 `contentRoot(slot)` 写入该根的块。它按存储顺序返回节点上名为 `slot` 的根中的块。`encode` 可以返回一组 Markdown 节点，这些节点会作为兄弟节点写入该元素的位置。
 
 ```ts
 import { definePlugin, schemaContribution } from 'platejs';
@@ -727,85 +670,11 @@ const AsidePlugin = definePlugin({
 });
 ```
 
-Markdown 没有表示独立 root 的语法，因此解析这段输出时，这些 block 会被读取为
-document 的普通 block。序列化会把没有任何 mapping 通过 `contentRoot` 读取的
-named root 报告为 `markdown-unsupported-root`。读取 node 不拥有的 slot 会抛出
-异常。
+Markdown 没有用于表示独立根的语法，因此解析此输出时会将这些块读为文档的普通块。序列化会将未通过 `contentRoot` 读取的每个具名根报告为 `markdown-unsupported-root`。读取节点不拥有的插槽会抛出异常。
 
-## Remark plugin
+### CJK 强调符
 
-[`syntax` 选项](#语法选项)不需要任何 remark package。添加 remark plugin 可以在文本与
-document 之间修改 `mdast` tree。下面的 plugin 把文件中的每个标题降低一级，使其位于页面标题之下：
-
-```ts
-import { MarkdownPlugin } from 'platejs/markdown';
-
-type MarkdownTree = {
-  children: Array<{ depth?: number; type: string }>;
-};
-
-const lowerHeadings = () => (tree: MarkdownTree) => {
-  for (const node of tree.children) {
-    if (node.type === 'heading') {
-      node.depth = Math.min((node.depth ?? 1) + 1, 6);
-    }
-  }
-};
-
-const plugins = [
-  ...BasicBlocksKit,
-  MarkdownPlugin.configure({
-    remarkPlugins: [{ local: true, phase: 'parse', plugin: lowerHeadings }],
-  }),
-];
-```
-
-每一项可以是 plugin、`[plugin, ...options]` tuple，或带 phase/local/unsafe 字段的插件描述符：
-
-- `phase` 为 `'parse'`、`'serialize'` 或默认的 `'both'`。
-- `local: true` 表示该 plugin 单独修改每个 block，不读取其他 block 或文件中的位置。这样
-  [stream](#流式预览) 只需处理变化的 block。
-- `unsafe` 以 `mdast-util-to-markdown` pattern 列出需要转义的文本。
-
-Remark plugin 必须是同步的，并且不能在两次解析之间保存状态，因为 stream 会对未完成的文本运行它们。
-返回 Promise 的 plugin 会抛出。
-
-### 使用自己的 parser
-
-自带 tokenizer 的 remark plugin（例如 `remark-directive`）需要能运行它的 parser。把这类
-plugin 放进 `remarkPlugins` 会抛出，错误信息会指出 `processor` 选项。在 `processor`
-中传入自己构建的 parser：
-
-```ts
-import { MarkdownPlugin } from 'platejs/markdown';
-import remarkDirective from 'remark-directive';
-import remarkParse from 'remark-parse';
-import remarkStringify from 'remark-stringify';
-import { unified } from 'unified';
-
-const remark = unified()
-  .use(remarkParse)
-  .use(remarkDirective)
-  .use(remarkStringify)
-  .freeze();
-
-MarkdownPlugin.configure({
-  processor: () => ({
-    parse: (source) => remark.parse(source),
-    stringify: (tree) => remark.stringify(tree),
-  }),
-});
-```
-
-`parse` 返回带有位置的 `mdast` tree。`stringify` 可以省略，此时由 Plate 写出文本，`syntax`
-仍决定 Plate 能写出的语法。应用需要自行安装所用的 remark package。
-
-### CJK 强调
-
-当标点结束粗体文本、后面紧跟文字时，CommonMark 会把 `**` 保留为字面字符，因此
-`这是**重点。**然后继续` 仍是纯文本。设置 `syntax: { cjk: true }` 后，与中文、日文或韩文相邻的
-粗体、删除线与 `*` 斜体会读作 mark。不含 CJK 字符的 source 仍按 CommonMark 读取。
-`MarkdownKit` 已启用该选项：
+CommonMark 在标点符号紧接粗体文本末尾且其后紧跟字母时，会将 `**` 视为字面字符，因此 `这是**重点。**然后继续` 会保持为纯文本。启用 `syntax: { cjk: true }` 后，中日韩文本旁的粗体、删除线和 `*` 斜体都会被正确识别为标记。不含 CJK 字符的源码则按 CommonMark 原生规则读取。`MarkdownKit` 默认启用了该选项：
 
 ```ts
 import { MarkdownPlugin } from 'platejs/markdown';
@@ -813,85 +682,65 @@ import { MarkdownPlugin } from 'platejs/markdown';
 MarkdownPlugin.configure({ syntax: { cjk: true, gfm: true } });
 ```
 
-Serialize 遵循同一规则，因此 CJK 文本旁的粗体、斜体与删除线默认写作普通的 `**`、
-`*` 与 `~~`，不含 HTML 字符引用。当闭合分隔符前紧邻 CJK 标点时，其他 CommonMark reader
-会把 `*` 与 `**` 保留为字面字符。如需改用下划线写出斜体，传入
-`remarkStringifyOptions: { emphasis: '_' }`。
+序列化遵循相同规则，因此在 CJK 文本旁的粗体、斜体和删除线会使用纯 `**`、`*` 和 `~~` 写入，无需使用 HTML 字符实体。在 CJK 标点位于闭合分隔符之前时，其他 CommonMark 阅读器可能会将 `*` 和 `**` 保留为字面文本。若希望改用下划线写入斜体，请传入 `format: { emphasis: '_' }`。
 
-## Result 与 diagnostics
+## 结果与诊断
 
-Parse success 包含 warning 与唯一 carrier。Failure 包含非空、error-first 的
-diagnostic tuple，且不包含 carrier。Serialization 对 `data` 使用同一规则。
+解析成功会包含警告信息以及且仅包含一个有效载荷（carrier）。解析失败会包含以错误排在首位的非空诊断元组，且不包含载荷。序列化在 `data` 上遵循同样的规则。
 
 ```ts
-if (!result.ok) {
-  reportImportFailure(result.diagnostics);
-  return;
-}
+import type { MarkdownDocumentParseResult } from 'platejs/markdown';
 
-useDocument(result.document);
-reportWarnings(result.diagnostics);
+export function applyParsedMarkdown(parsedResult: MarkdownDocumentParseResult) {
+  if (!parsedResult.ok) {
+    console.error(parsedResult.diagnostics);
+    return;
+  }
+
+  editor.update((tx) =>
+    rootsReplace(tx, undefined, parsedResult.document.children)
+  );
+  if (parsedResult.diagnostics.length > 0) {
+    console.warn(parsedResult.diagnostics);
+  }
+}
 ```
 
-| Code | Severity | 报告内容 |
+| 诊断代码 | 严重等级 | 报告内容 |
 | --- | --- | --- |
-| `markdown-unsupported-node` | `lossless` 或内容保留时为 warning；其他 `lossy` 遵循 `lossPolicy` | 没有 mapping 接受的内容、被拒绝的内容，或导出时丢弃的 node（`lossy`），例如没有设置 `syntax: { gfm: true }` 时的 table。保留为文本的 raw HTML、HTML comment 与被移除的 `<block>` wrapper 为 `lossless`。[Table cell](#table-cell) 中折叠的 paragraph 边界或被折叠的 block 保留内容并报告 warning。 |
-| `markdown-unsafe-content` | `lossless` 时为 warning；`lossy` 遵循 `lossPolicy` | 被移除的 link 或 image destination。 |
-| `markdown-tag-repair` | Warning（`impact: 'lossless'`） | `unclosed`、`unmatched` 或 `misplaced` 的注册 tag。 |
-| `markdown-property-omitted` | Warning（`impact: 'lossy'`） | 导出时 Markdown 无法携带的 property 或 mark（例如 paragraph 的 `textAlign`），或导入时无效的 tag attribute value。 |
-| `markdown-limit-exceeded` | Error | Source byte、node 数量或深度超过 `limits`。 |
-| `markdown-inline-blocks` | Error | `parseMarkdown(..., { mode: 'inline' })` 输入产生了 block。 |
-| `markdown-schema-repair` | Warning；`'reject'` 下有损时为 error | 对解析结果应用的 schema repair。 |
-| `markdown-schema-invalid` | Error | Schema 拒绝的解析内容。 |
-| `markdown-unsupported-root`、`markdown-unsupported-metadata` | Warning（`impact: 'lossy'`） | 导出时省略的、没有任何 mapping 通过 [`contentRoot`](#content-root) 读取的 named root，或 [front matter](#front-matter) 以外的 document metadata。 |
-| `markdown-frontmatter-omitted` | 有损：`'reject'` 下为 error，`'allow'` 下为 warning | 导出时无法写回的已存储 [front matter](#front-matter)。`reason` 为 `shape`（value 不是由字符串组成的 `{ format, value }`）、`format`（format 不是 `yaml` 或 `toml`）或 `unreadable`（value 含 CR、不是 well-formed Unicode，或读回后不相同）。默认 policy 下导出失败；`lossPolicy: 'allow'` 导出不带该 block 的文件。 |
+| `markdown-unsupported-node` | `lossless` 时或保留内容时为 Warning；其他 `lossy` 情况下遵循 `lossPolicy` | 无映射接受的内容、被拒绝的内容，或在导出时丢弃的节点（`lossy`），例如未启用 `syntax: { gfm: true }` 时的表格。保留为文本的原始 HTML、HTML 注释以及被移除的 `<block>` 包装器属于 `lossless`。[表格单元格](#table-cells)折叠的段落边界或合并的块由于保留了内容，因此仅报告警告。 |
+| `markdown-unsafe-content` | `lossless` 时为 Warning；lossy 情况下遵循 `lossPolicy` | 被移除的链接或图片目标地址。 |
+| `markdown-tag-repair` | Warning（`impact: 'lossless'`）；在启用 [MDX](#mdx) 时为 lossy 并遵循 `lossPolicy` | 发生 `unclosed`（未闭合）、`unmatched`（未匹配）或 `misplaced`（错位）的已注册标签。 |
+| `markdown-malformed-text` | Lossy：在 `'reject'` 下为 Error，在 `'allow'` 下为 Warning | 源码或文档中存在孤立的代理对半区，已被 `U+FFFD` 替换。 |
+| `markdown-property-omitted` | Warning（`impact: 'lossy'`） | 导出时 Markdown 无法承载的属性或标记（例如段落的 `textAlign`），或导入时遇到的无效标签属性值。 |
+| `markdown-limit-exceeded` | Error | 源字节大小、字符数、节点数或嵌套深度超过了 `limits` 限制。 |
+| `markdown-inline-blocks` | Error | `parseMarkdown(..., { mode: 'inline' })` 的输入生成了块级内容。 |
+| `markdown-schema-repair` | Warning；在 `'reject'` 且属于 lossy 时为 Error | 对解析后的文档或切片应用的 schema 修复。 |
+| `markdown-schema-invalid` | Error | 解析出的内容被 schema 拒绝。 |
+| `markdown-unsupported-root`, `markdown-unsupported-metadata` | Warning（`impact: 'lossy'`） | 未通过 [`contentRoot`](#content-roots) 读取的具名根，或除 [front matter](#front-matter) 之外的其他文档元数据在导出时被忽略。 |
+| `markdown-frontmatter-omitted` | Lossy：在 `'reject'` 下为 Error，在 `'allow'` 下为 Warning | 导出时无法写回已存储的 [front matter](#front-matter)。其 `reason` 在值不是 `{ format, value }` 字符串时为 `shape`，在格式不为 `yaml` 或 `toml` 时为 `format`，在值包含 CR、不是合法的 Unicode 或无法还原读取时为 `unreadable`。在默认策略下导出失败；`lossPolicy: 'allow'` 会在导出文件时排除该块。 |
 
-Authored projection diagnostics 使用同一种 result。配置错误与 mapping contract
-violation 会抛出。
+审阅投影诊断使用相同的结果结构。配置失败和映射协议违规会抛出异常。
 
-默认限制为 5 MiB UTF-8 source、100,000 个 mdast node 与 depth 256。`limits` 中的每个覆盖项必须是正安全整数，无效值会抛出 `TypeError`。Markdown
-在解析前检查 byte limit，在解析时检查 depth，并在转换 tree 之前检查 node 数量。
+默认限制为 5 MiB UTF-8 源码大小、100,000 个解析节点以及 256 级深度。`limits` 中的每个覆盖项都必须是正安全整数；无效值会抛出 `TypeError`。Markdown 在解析前校验字节数，在解析过程中校验深度，在转换 AST 前校验节点数量。
 
-## API Reference
-
-| API | Result |
-| --- | --- |
-| `parseMarkdown(source, editorOrOptions, options?)` | 完整 `DocumentJSON`，或在 `mode: 'slice'` / `'inline'` 时返回 `Slice`。 |
-| `parseMarkdownWithSpans(source, options)` | 完整 `DocumentJSON`，以及 UTF-16 `blockSpans`、`frontmatterSpan` 与 `rawLineEnding`。 |
-| `serializeMarkdown(editorOrDocument, options?)` | `data` 中的 Markdown string。 |
-| `serializeMarkdownPreservingSpans(input)` | 保留未改动源码范围的 Markdown `text`、更新后的 `blockSpans`、`preservedSpanCount`、`rewrittenSpanCount` 与 `fellBackToFresh`。 |
-| `markdownStream(editor, options?)` | 有状态 `MarkdownStream`（`append`、`set`、`finish`、`reset`），用于流式预览与严格最终切片。 |
-
-`MarkdownPlugin`、standalone function 及其 result、diagnostic 与 option type 从
-`platejs/markdown` import。
-
-| Parse option | 用途 |
-| --- | --- |
-| `limits` | 覆盖 `maxBytes`、`maxNodes` 或 `maxDepth`（正安全整数，无效值抛出 `TypeError`）。 |
-| `lossPolicy` | `'reject'`（默认）或 `'allow'`。 |
-| `mode` | `'document'`（默认）、`'slice'` 或 `'inline'`。 |
-
-| Stream option | 用途 |
-| --- | --- |
-| `incompleteLinks` | `'placeholder'`（默认）以安全占位目标预览未完成链接；`'text'` 以纯文本预览。 |
-| `limits` | 覆盖 `maxBytes`、`maxNodes` 或 `maxDepth`。 |
-| `lossPolicy` | `finish()` 使用的策略：`'reject'`（默认）或 `'allow'`。预览始终允许未完成语法。 |
-| `mode` | `'blocks'`（默认）或 `'inline'`。 |
-
-| Serialize option | 用途 |
-| --- | --- |
-| `document` | 仅 editor method：要序列化的 document，类型为该 editor 的 value。默认为当前 value。 |
-| `lossPolicy` | `'reject'`（默认）或 `'allow'`。 |
-| `plainMarks` | 以纯文本写出、不带 Markdown 格式的 mark key。默认为 `MarkdownPlugin` 的 `plainMarks`。 |
-| `preserveEmptyParagraphs` | 保留空 paragraph。默认为 `true`。 |
-| `projection` | `'accepted'` 或 `'proposed'`。Document 含有待处理建议时必须提供。 |
-| `remarkStringifyOptions` | Writer 的 options，使用 `remark-stringify` 的名称。 |
-| `spread` | 写出 loose list。默认为 `false`。 |
-
-Standalone function 还必须包含 `plugins`，并可包含 `schema`。editor method 从
-editor 捕获 plugins 与 schema，因此不接受这两个选项。`MarkdownPlugin` state 包含
-`syntax`、`remarkPlugins`、`processor`、`remarkStringifyOptions` 与 `plainMarks`。
-
-## Exports
+## API 参考
 
 <ApiReference entrypoint="platejs/markdown" runtimeOnly />
+
+### 编辑器方法与共享选项
+
+当安装了 `MarkdownPlugin` 后，来自 `platejs/markdown` 的 `parseMarkdown`、`serializeMarkdown` 和 `markdownStream` 接受一个编辑器实例，并基于其安装的 `plugins` 和 `schema` 运行。独立调用时传入 `{ plugins, schema? }` 代替编辑器。
+
+- **Parse：** `mode`（默认为 `'document'`，可选 `'slice'` 或 `'inline'`）、`limits`（`maxBytes`、`maxNodes`、`maxDepth`）以及 `lossPolicy`（默认为 `'reject'`，可选 `'allow'`）。
+- **Stream：** `mode`（默认为 `'blocks'`，可选 `'inline'`）、`incompleteLinks`（默认为 `'placeholder'`，可选 `'text'`）、`limits`，以及用于 `finish()` 的 `lossPolicy`。
+- **Serialize：** `document`（仅编辑器调用时）、`lossPolicy`、`projection`（`'accepted'` 或 `'proposed'`，存在未决修改建议时必填）、`plainMarks`、`preserveEmptyParagraphs`（默认为 `true`）、`format` 以及 `spread`（默认为 `false`）。
+- **Plugin state：** `MarkdownPlugin` 存储 `syntax`、`format` 和 `plainMarks`。`format` 用于配置分隔符和表格格式（`tablePipeAlign: false` 会输出不带填充对齐的新表格）。
+
+## Git/MDX 同步工作台
+
+若要在 Git `.md` 和 `.mdx` 仓库上进行可视化编辑，同时不重新格式化未触及的块、YAML/TOML 注释、引用定义或 MDX 孤岛（islands），可安装以 MIT 许可复制的工作台（`npx shadcn@latest add @plate/gitsync`），或在 [Git/MDX Sync & Living RFCs](/blocks/gitsync-demo) 体验在线演示。
+
+## Pro 与 Business
+
+Plate Pro 提供了 [`@plate-pro/docs-press`](/docs/pro/slices/docs-press) 用于支持 `llmstxt.org` v2.1 `/llms.txt`、单页 `.md` 和 `Accept: text/markdown` 内容协商；提供了 [`@plate-pro/legal-redlines`](/docs/pro/slices/legal-redlines) 用于导出清晰的受众 Markdown；以及 [`@plate-pro/vault-git`](/docs/pro/slices/vault-git) 用于生成差异极小的 GitHub 和 GitLab `.md`/`.mdx` PR、保留 front matter 以及配合 `plate-deploy-cloudflare` 部署动态 RFC 检查清单。Plate Business 增加了 [`@plate-business/security-kernel`](/docs/business/security-kernel)，用于脱敏 `/llms.txt` 订阅源、合并前机密扫描、内部章节脱敏、离线链接/锚点校验、`pgs1.` 签名印章以及 `plate verify` CI 探测。详情请参阅[定价](/pricing)。

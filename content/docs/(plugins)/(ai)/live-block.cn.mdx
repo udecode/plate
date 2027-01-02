@@ -1,40 +1,53 @@
 ---
 title: Live Blocks
-description: 基于经过校验的 JSON 规范渲染 CSP 安全交互式生成 UI 块，支持协同 CRDT 状态、AI 流式补丁和零 JS 静态导出。
+description: 从带有 CRDT 同步的 JSON 渲染交互式生成式 UI 块。
 docs:
   - route: /docs/ai
     title: AI
   - route: /docs/board
-    title: 画板
+    title: Board
 ---
 
-<ComponentPreview name="live-explainer-demo" defaultTab="blocks" caption="切换计费周期、调整席位数、循环切换检查项状态、切换协同与个人模式、点击撤销，或流式生成 SpecStream 实时块。" />
+<ComponentPreview name="live-explainer-demo" defaultTab="blocks" caption="Toggle billing, adjust seats, cycle checklist statuses, switch between Collaborative and Personal state, press Undo, or stream a live SpecStream block." />
 
 <PackageInfo>
 
-## 特性
+## 功能特性
 
-- **CSP 安全声明式渲染：** 通过 `defineRegistry` 将经过校验的 [`@json-render/core`](https://github.com/vercel-labs/json-render) 规范直接映射到复制到项目中的 shadcn/ui 组件，无 `eval`、无 `new Function`、无 iframe、无运行时 JSX 编译。
-- **协同与个人 CRDT 状态：** 将交互控件状态写入类型化文档记录（`liveBlockDocStateSet`，多人协同并支持单步撤销）或会话记录（`liveBlockSessionStateSet`，仅本地可见）；锁定块自动回退为会话状态，待审建议块自动保持只读不可交互。
-- **统一 AI 编辑器工具集成：** 通过 `createLiveBlockAgentAdapter` 和 `liveBlockToolSchema` 直接接入 `platejs/ai` 中的 `editor_edit` 与 `editor_read`，在建议、接受和拒绝流转中保留 `blockId` 与 CRDT 记录绑定。
-- **渐进式 SpecStream 流式更新：** 使用 `applyLiveBlockSpecStreamLine` 和 `applySafeLiveBlockSpecPatches` 按行应用 RFC 6902 JSONL 补丁，阻止原型污染键、稀疏数组索引和循环引用图。
-- **零 JS RSC 静态导出：** 提供仅依赖 `@json-render/core` 和 `platejs/static` 的 `live-block-static.tsx`（`BaseLiveBlockKit`、`LiveBlockStatic`），以及确定性 Markdown 和纯文本导出器。
+- **CSP 安全的声明式渲染：** 通过复制的 shadcn/ui 原语和 `defineRegistry` 渲染经过清理的 [`@json-render/core`](https://github.com/vercel-labs/json-render) 规范，完全零 `eval`、零 `new Function`、零 iframe 以及零运行时 JSX 编译。
+- **协同与个人 CRDT 状态：** 将交互式控件状态持久化在类型化文档记录中（`liveBlockDocStateSet`，在对等端之间共享并支持一步撤销）或会话记录中（`liveBlockSessionStateSet`，仅对查看者本地可见），在锁定的块上自动回退到会话状态，并在待处理的建议上呈现惰性展示。
+- **统一的 AI 编辑器工具集成：** 通过 `createLiveBlockAgentAdapter` 和 `liveBlockToolSchema` 直接连接到 `platejs/ai` 中的 `editor_edit` 和 `editor_read`，在建议编辑和接受操作中保留 `blockId` 和 CRDT 绑定。
+- **渐进式 SpecStream 流式传输：** 使用 `applyLiveBlockSpecStreamLine` 和 `applySafeLiveBlockSpecPatches` 逐行应用 RFC 6902 JSONL 补丁，阻止原型键、稀疏数组索引和循环图。
+- **零 JS RSC 静态导出：** 仅使用 `@json-render/core` 和 `platejs/static` 提供 `live-block-shell.tsx`（`BaseLiveBlockKit`、`LiveBlockStatic`），外加确定性 Markdown 和纯文本编码器。
+- **数据绑定的交互式解释器：** 将 `Slider`、`Chart`、`Diagram` 和 `Formula` 组件直接连接到精确小数的 `Records` 表（`bindings`）、只读查看者的本地假设（What-If）评估、清理后的 `<img src="data:image/svg+xml;base64,...">` Mermaid/SVG 演练，以及双向 `Plate Board` 同步。
 
 </PackageInfo>
+
+## 数据绑定的交互式解释器
+
+<ComponentPreview name="live-explainer-demo" caption="Drag the Seats or Unit Price sliders to update exact-decimal Records formulas, live SVG charts, and KaTeX math in one undoable step, switch to Reader What-If mode, step through the architecture diagram, or click Sync to Board." />
+
+通过 `element.bindings`（由稳定的 `tableId` 和 `rowId` 寻址的 `cell`、`summary`、`chart` 和 `diagramStatus` 目标）将任何 `liveBlock` 绑定到文档 `LedgerTable` 工作簿：
+
+- **单一事实来源与一步撤销：** 绑定的 `$record` 路径直接从实时工作簿评估（`documentWorkbookIndex`）读取，绝不会复制到 `liveBlockDocStateSet` 中。拖动可写 `Slider` 会在本地预览，并在释放时提交一次原子的 `writeLedgerTableCell` 编辑，同时拒绝公式、表头、合并、锁定或仅提议单元格。
+- **读者假设（What-If）模式：** 在只读、仅提议、锁定或个人（`stateMode: 'local'`）视图中，可写滑块会评估工作簿的分离内存副本（`evaluateExplainerWhatIfWorkbook`），以便读者查看实时 KPI、图表和公式，而不会修改共享文档。
+- **清理图表与 Board 同步：** `Diagram` 和 `CodeBlockDiagram` 使用 `sanitizeExplainerSvg`（严格白名单 AST 重新序列化器）验证 Mermaid 和 SVG 源，并专门通过 `<img src="data:image/svg+xml;base64,...">` 渲染。单步注释（`%% step: Title | nodes: A,B | Caption`）渲染演练控件，确定性形状 ID 在不复制形状或覆盖用户布局的情况下与 `Plate Board` 双向同步 Mermaid 流程图。
+- **响应式 KaTeX 公式：** `Formula` 使用 `interpolateExplainerLatex` 验证 LaTeX 模板和标量 `{{param}}` 值，在以 `trust: false, maxExpand: 100, maxSize: 10` 渲染的同时阻止原始命令注入。
+- **无头边缘安全引擎（`platejs/labs/explainer`）：** 直接在浏览器、Workers 或服务器中导入 `validateExplainerDiagramSource`、`sanitizeExplainerSvg`、`svgToSafeDataUrl`、`parseMermaidFlowchart`、`serializeMermaidFlowchart`、`renderMermaidFlowchartSvg`、`applyRecordsStatusToMermaid`、`syncMermaidToBoardGraph`、`syncBoardGraphToMermaid`、`resolveExplainerRecordBindings`、`diffExplainerRecordMutations`、`computeSensitivityMatrix`、`interpolateExplainerLatex`、`sanitizeStatePath`、`isSafeLiveBlockUrl`、`LIVE_BLOCK_COMPUTED_FUNCTIONS`、`sanitizeLiveBlockSpecCore`、`sanitizeSpecPatch`、`mergeLiveBlockState`、`buildExplainerWorkbookSnapshot`、`evaluateExplainerWhatIfWorkbook` 和 `explainerChartPointsToProjection`，完全零 Node 或外部依赖。
 
 ## 安装
 
 <ComponentInstallation name="live-block" inline />
 
-安装该 registry 项会在你的应用中添加 `@json-render/core` 与 `@json-render/react`（保持 `platejs` 零新增依赖），并复制三个由你完全掌控的文件：
+该 registry 项会将 `@json-render/core` 和 `@json-render/react` 安装到你的应用程序中（使用 `platejs/labs/explainer` 作为无头 SVG/Mermaid/LaTeX 引擎），并复制由你维护的三个文件：
 
-- `components/editor/live-block-schema.ts`：目录模式（`liveBlockSchema`、`liveBlockCatalog`）、基于 `createBaseLiveBlockPlugin`（`platejs/ai`）的无头插件、CRDT 记录集（`liveBlockDocStateSet`、`liveBlockSessionStateSet`）、`insertLiveBlock`、基于 `platejs/labs/explainer` 的校验与导出封装以及 `createLiveBlockAgentAdapter`。
-- `components/editor/live-block.tsx`：绑定到 shadcn/ui 组件的客户端 `LiveBlockElement`、`LiveBlockPlugin`、`LiveBlockKit` 和 `applyLiveBlockSpecStreamLine`。
-- `components/editor/live-block-static.tsx`：面向 React Server Components 与 `renderStaticHtml` 的服务端专用 `LiveBlockStatic` 和 `BaseLiveBlockKit`。
+- `components/editor/live-block-schema.ts`：目录模式（`liveBlockSchema`、包含 `Slider`、`Chart`、`Diagram`、`Formula` 的 `liveBlockCatalog`）、使用 `createBaseLiveBlockPlugin`（`platejs/ai`）构建的无头插件、CRDT 记录集（`liveBlockDocStateSet`、`liveBlockSessionStateSet`）、`insertLiveBlock`、基于 `platejs/labs/explainer` 的目录清理器/导出器粘合代码，以及 `createLiveBlockAgentAdapter`。
+- `components/editor/live-block.tsx`：绑定到你复制的 shadcn/ui 组件的客户端 `LiveBlockElement`、`LiveBlockPlugin`、`LiveBlockKit` 和 `applyLiveBlockSpecStreamLine`。
+- `components/editor/live-block-shell.tsx`：仅限服务器端的 `LiveBlockStatic` 和 `BaseLiveBlockKit`，针对 React Server Components 和 `renderStaticHtml` 零客户端 bundle 导入。
 
 ## 用法
 
-### 将 `LiveBlockKit` 添加到编辑器
+### 向编辑器添加 `LiveBlockKit`
 
 ```tsx
 'use client';
@@ -121,9 +134,9 @@ export function LiveBlockEditor() {
 }
 ```
 
-### 插入块并初始化协同状态
+### 插入块并填充初始协同状态
 
-使用 `insertLiveBlock` 在单次可撤销事务中校验规范、插入 `liveBlock` 节点并初始化 `liveBlockDocStateSet`：
+使用 `insertLiveBlock` 清理规范、插入 `liveBlock` void 节点，并在一次可撤销的事务中填充初始 `liveBlockDocStateSet`：
 
 ```ts
 import {
@@ -140,27 +153,27 @@ const spec: LiveBlockSpec = {
     },
     progress: {
       children: [],
-      props: { label: '发布进度', value: 75 },
+      props: { label: 'Launch readiness', value: 75 },
       type: 'Progress',
     },
   },
   root: 'root',
-  title: '发布检查表',
+  title: 'Launch checklist',
 };
 const blockId = insertLiveBlock(editor, spec, { stateMode: 'document' });
 ```
 
 ## 协同状态与个人状态
 
-每个 `liveBlock` 将静态布局树保存在 `element.spec` 中，并将交互控件值以扁平 JSON Pointer 键（如 `'/billing'`、`'/seats'`、`'/status_t1'`）保存在类型化编辑器记录中：
+每个 `liveBlock` 将其静态布局树存储在 `element.spec` 中，并将其动态控件值存储在类型化编辑器记录的扁平化 JSON Pointer 键（`'/billing'`、`'/seats'`、`'/status_t1'`）中：
 
-- **协同模式（`stateMode: 'document'`）：** 写入 `liveBlockDocStateSet`（`scope: 'document'`）。多人同时修改不同控件不会互相覆盖，每次交互对应一次撤销步骤（文本输入在 500ms 内合并）。
-- **个人模式（`stateMode: 'local'`）：** 写入 `liveBlockSessionStateSet`（`scope: 'session'`）。读者可以私下试算或筛选列表，不会改动共享文档。
-- **锁定、只读与待审建议：** 锁定块自动切换为会话状态以避免触发锁定拒绝；只读或仅建议视图将更改保留在本地内存；带有待审插入建议的块在被接受前保持不可交互。
+- **协同（`stateMode: 'document'`）：** 写入到 `liveBlockDocStateSet`（`scope: 'document'`）。对独立控件的并发编辑将合并而不会破坏同级字段，每次用户交互都会创建一个撤销步骤（文本输入在 500ms 内合并）。
+- **个人（`stateMode: 'local'`）：** 写入到 `liveBlockSessionStateSet`（`scope: 'session'`）。查看者可以私下测试计算器输入或过滤列表，而不会修改共享文档。
+- **锁定、只读和待处理建议：** 锁定的块会自动回退到会话状态，因此查看者仍可以安全地交互而不会触发锁定错误。只读和仅提议视图将更改保留在本地内存中。带有待处理插入建议的块将呈现为惰性，直到被接受。
 
-## 统一 AI 编辑器工具集成
+## 统一的 AI Agent 集成
 
-将 `blocks` 传入 `createEditorAI` 或 `useEditorAI`，让代理直接通过内置的 `editor_edit` 与 `editor_read` 插入、更新和读取 `liveBlock`：
+将 `blocks` 传递给 `createEditorAI` 或 `useEditorAI`，使 agent 可以通过内置的 `editor_edit` 和 `editor_read` 工具插入、更新和读取 `liveBlock` 节点，而无需添加单独的工具定义：
 
 ```ts
 import {
@@ -192,55 +205,61 @@ const ai = createEditorAI(editor, {
 const tools = ai.tools;
 ```
 
-更新已有 `liveBlock` 时，`editor_edit` 会在原节点上原地更新属性，从而在 `suggest`、`accept` 和 `reject` 流程中保留 `id` 与协同记录状态。规范中的远程媒体 URL 会通过 `allowMediaUrl` 校验（默认拒绝）。
+当 agent 更新现有的 `liveBlock` 时，`editor_edit` 会就地更新节点的属性，以便其 `id` 和协同记录状态在 `suggest`、`accept` 和 `reject` 期间得以保留。`spec` 中的远程媒体 URL 会经过 `allowMediaUrl`（默认拒绝）。
 
-## 流式应用 SpecStream 补丁
+## 流式 SpecStream 补丁
 
-使用 `applyLiveBlockSpecStreamLine` 按行应用 RFC 6902 JSON 补丁。非法补丁、原型污染键（`__proto__`、`constructor`、`prototype`）、稀疏数组索引、未允许组件和不安全 URL 都会返回 `null`，从而保留上一个有效规范：
+使用 `applyLiveBlockSpecStreamLine` 从流式端点应用以换行符分隔的 RFC 6902 JSON 补丁。无效补丁、原型污染段（`__proto__`、`constructor`、`prototype`）、稀疏数组索引、未知组件和不安全 URL 都会返回 `null`，以便先前的有效规范保持渲染状态：
 
 ```ts
 import { applyLiveBlockSpecStreamLine } from '@/components/editor/live-block';
 
-const nextSpec = applyLiveBlockSpecStreamLine(
-  currentSpec,
-  '{"op":"replace","path":"/title","value":"Enterprise Pricing"}'
-);
+export function applyPatchLine(
+  currentSpec: Parameters<typeof applyLiveBlockSpecStreamLine>[0]
+) {
+  return applyLiveBlockSpecStreamLine(
+    currentSpec,
+    '{"op":"replace","path":"/title","value":"Enterprise Pricing"}'
+  );
+}
 ```
 
 ## 零 JS React Server Components 与静态导出
 
-在 React Server Components、静态页面或路由处理程序中从 `@/components/editor/live-block-static` 导入 `BaseLiveBlockKit`。它仅依赖 `@json-render/core` 和 `platejs/static`，不导入 `@json-render/react`：
+在 React Server Components、静态页面或路由处理程序中从 `@/components/editor/live-block-shell` 导入 `BaseLiveBlockKit`。它仅依赖于 `@json-render/core` 和 `platejs/static`，绝不导入 `@json-render/react`：
 
 ```tsx
 import { ParagraphPlugin, createEditor } from 'platejs';
 import { EditorStatic, renderStaticHtml } from 'platejs/static';
 
-import { BaseLiveBlockKit } from '@/components/editor/live-block-static';
+import { BaseLiveBlockKit } from '@/components/editor/live-block-shell';
 
 const editor = createEditor({
   initialValue,
   plugins: [ParagraphPlugin, ...BaseLiveBlockKit],
 });
 
-// Server Component 渲染：
+// Server Component rendering:
 export function StaticDocument() {
   return <EditorStatic editor={editor} />;
 }
 
-// 或服务端 HTML 字符串导出：
+// Or server-side HTML string export:
 const { data: html } = await renderStaticHtml(editor);
 ```
 
 ## 安全模型
 
-`sanitizeLiveBlockSpec` 会在写入、流式更新和渲染阶段校验每个规范：
+`sanitizeLiveBlockSpec` 在写入时、流式传输时和渲染时验证每个规范：
 
-- **白名单组件与无原型派发：** 仅渲染 `liveBlockCatalog` 声明的组件，组件与计算函数映射均使用无原型对象。
-- **有界图遍历：** 拒绝循环元素引用、超过 12 层的嵌套、超过 250 个展开节点、`slots` 以及超过 100 项的 `repeat` 数组。
-- **表达式求值后 URL 白名单：** 先解析 `$state`、`$template`、`$cond` 与 `$computed`，再校验 URL 属性（`href`、`src`、`poster`、`url`、`action`、`formAction`）。拦截 `javascript:`、`vbscript:`、`data:text/html` 与 `data:image/svg+xml`，远程媒体 URL 默认拒绝。
-- **禁用动态监听器与导航：** 剥离 `watch`、`pattern`（防 ReDoS）以及导航动作（`navigate`、`push`、`replace`、`openUrl`）。基础目录仅执行 `setState`、`toggleState`、`stepState`、`cycleState` 和 `resetState`。
+- **白名单目录与 null 原型分发：** 仅渲染在 `liveBlockCatalog` 中声明的组件，组件/函数查找在 null 原型映射上运行。
+- **有界图遍历：** 拒绝循环元素引用、超过 12 的深度、超过 250 的展开节点数、`slots` 以及超过 100 项的 `repeat` 数组。
+- **解析后 URL 白名单：** 在检查 URL 属性（`href`、`src`、`poster`、`url`、`action`、`formAction`）之前评估 `$state`、`$template`、`$cond` 和 `$computed` 表达式。阻止 `javascript:`、`vbscript:`、`data:text/html` 和 `data:image/svg+xml`；远程媒体 URL 默认拒绝，除非经 `allowMediaUrl` 允许。
+- **无动态处理程序或观察器：** 去除 `watch`、`pattern`（ReDoS 防护）和导航操作（`navigate`、`push`、`replace`、`openUrl`）。基础目录内仅执行 `setState`、`toggleState`、`stepState`、`cycleState` 和 `resetState`。
 
 ## Pro 与 Business
 
-- **Plate Pro（`@plate-pro/live-blocks`）：** 扩展 40+ 仪表盘、图表、表单与工作流组件目录，提供零 `platejs` 依赖的 Cloudflare Worker（SpecStream 流式生成与多模态草图识别）、带 `If-Match` 乐观并发和幂等键的类型化 `onAction` 处理器，以及 Records/Smart Chips 绑定。
-- **Plate Business（`@plate-business/security-kernel`）：** 提供按角色区分的目录与动作 `onAdmit` 准入策略、覆盖节点与记录变更的零绕过循环/SSRF/原型防火墙、文档外机密状态投影、按调用鉴权的 Worker 动作执行、变更预算、职责分离审批、带签名的 WORM 审计凭据，以及对抗式 CI 安全验证。
+<TemplateSpotlight id="live-block" />
+
+- **Plate Pro (`@plate-pro/live-blocks`)：** 扩展免费目录，提供 40 多个样式化的仪表板、图表、表单和工作流组件，用于流式 SpecStream + 多模态草图转规范生成的零 `platejs` Cloudflare Worker，带有 `If-Match` 乐观并发与幂等键的类型化 `onAction` 处理程序，以及 Records/智能卡片绑定。
+- **Plate Business (`@plate-business/security-kernel`)：** 增加基于角色的目录与操作 `onAdmit` 强制执行，跨节点与记录变更的零绕过循环/SSRF/原型防火墙，文档外机密状态投影，单次调用 Worker 操作授权，变更预算，职责分离审批，签名的 WORM 审计凭据，以及对抗性 CI 安全验证。

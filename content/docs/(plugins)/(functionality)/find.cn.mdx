@@ -1,47 +1,46 @@
 ---
 title: 查找
-description: 跨内容根搜索和替换可编辑文本，提供临时高亮与键盘导航。
-docs:
-  - route: /docs/components/find
-    title: 查找组件
-  - route: /docs/examples/find
-    title: 查找演示
+description: 跨内容根节点搜索并替换文本，支持高亮和快捷键。
 ---
 
-<ComponentPreview name="find-demo" />
+<ComponentPreview name="find-demo" caption="Press Mod+F to search across the document, step through matches, or replace matching text." />
 
 <PackageInfo>
 
-## 功能
+## 功能特性
 
-- 在主编辑器或嵌套 Editable（例如白板便签）中通过 `FixedToolbar` 中的 `<FindToolbarButton>`、无工具栏时的备用查找按钮，或快捷键 `Mod+F`（替换：`Cmd+Shift+H` macOS / `Ctrl+H` 其他平台）打开，并从当前活动视图的文本选择填充查询。
-- 桌面端悬浮在内容右上角不产生布局跳动，窄屏移动端吸顶显示以保持第一行可见。
-- 支持区分大小写（`Aa`）、全词匹配（`Ab`）和正则表达式（`.*`），按文档阅读顺序搜索主文档与所有命名内容根。
-- 支持替换当前匹配项或单步撤销替换所有可写正文匹配项，只读模式自动隐藏替换行，并跳过锁定区域、行内空节点与已删除建议。
-- 按挂载视图使用临时装饰高亮结果，不写入文档或历史记录；在编辑和只读模式下点击任意匹配项即可切换当前结果。
-- 使用 `Enter`、`Shift+Enter`、`Mod+G`、`Shift+Mod+G`、`F3`、`Shift+F3` 或按钮切换结果，并通过 `scrollMargin` 避开搜索栏并显示视口外的目标。
-- 按 `Escape` 会选中当前匹配项（可写时）并将焦点移至其根视图。
-- 文档变化后只重新搜索受影响根中的变更块，并在编辑过程中保持当前结果跟随其匹配项。
-- 每个挂载的编辑器呈现独立打开搜索栏，支持 `useFind` 与 `<FindToolbarButton>`。
+- 可从 `FixedToolbar` 中的 `<FindToolbarButton>`、未挂载工具栏触发器时的独立查找按钮，或主编辑器及嵌套 Editable（例如白板便签）中的 `Mod+F`（macOS 上为 `Cmd+Shift+H`，其他系统为 `Ctrl+H` 打开替换）打开，并自动使用活动视图的展开选区预填查询内容。
+- 在桌面端悬浮于内容右上角且无布局偏移，在狭窄的移动端视口中吸顶显示，确保首行内容在软键盘上方保持可见。
+- 支持在主文档及所有具名内容根节点中按文档阅读顺序进行字面量、区分大小写（`Aa`）、全字匹配（`Ab`）以及正则表达式（`.*`）查询。
+- 支持替换当前匹配项，或在单次撤销步骤中替换所有可写的纯内容匹配项；可选保留大小写（`AB`）和正则捕获组展开（`$&`、`$1` 至 `$99`、`$<name>`、`$$`）；在只读和已发布预览视图中隐藏替换功能，并跳过锁定范围、行内 void 节点和已删除的建议。
+- 为每个挂载的视图高亮所有匹配项，无需向文档或历史记录写入 mark 标记，且在编辑或只读模式下点击任意匹配项即可将其激活。
+- 使用 `Enter`、`Shift+Enter`、`Mod+G`、`Shift+Mod+G`、`F3`、`Shift+F3` 或方向按钮在结果之间跳转，确保匹配项不被查找栏遮挡，并展开/显示视口外被剔除的目标（如视野外的白板便签）。
+- 按 `Escape` 选中当前匹配项（可写时）并聚焦其根视图，以便在当前位置继续编辑。
+- 在每次文档变更后增量更新结果，仅重新扫描被编辑根节点的受影响块，并在编辑过程中始终将当前结果保持在其匹配项上。
+- 在每个挂载的编辑器表现层（presentation）中独立打开，提供 `openFind`、`closeFind`、`useFind` 和 `<FindToolbarButton>` 用于自定义控制。
 
 </PackageInfo>
 
-## 安装
+## Kit 用法
+
+<Steps>
+
+### 安装
 
 ```bash
 npx shadcn@latest add @plate/find
 ```
 
-## 使用
+### 添加 kit
 
-把 `FindKit` 加入编辑器插件：
+将 `FindKit` 与其他编辑器插件一起安装：
 
 ```tsx
-import { createEditor } from 'platejs';
+import { useCreateEditor } from 'platejs/react';
 
 import { FindKit } from '@/components/editor/find';
 
-const editor = createEditor({
+const editor = useCreateEditor({
   plugins: [
     // ...otherPlugins,
     ...FindKit,
@@ -49,13 +48,15 @@ const editor = createEditor({
 });
 ```
 
-`FindPlugin` 管理查询、查询选项、私有按根索引、导航、替换命令与临时装饰数据。`FindKit` 提供悬浮查找与替换栏、快捷键、点击匹配项激活、延迟输入与按呈现隔离的 `<FindToolbarButton>` 桥接（未挂载工具栏按钮时显示备用角落按钮）。普通与当前匹配项通过 `find` 与 `find-active` 高亮通道绘制，可使用 `::highlight(editor-find)` 与 `::highlight(editor-find-active)` 自定义样式。每个 Editable 独立管理搜索栏的开关、输入草稿、焦点和滚动请求（通过 `scrollMargin` 配合 `scrollMode: 'if-needed'` 避开搜索栏）。同一编辑器的视图共享已提交的查询和结果，打开一个搜索栏不会打开另一个。没有待处理草稿的搜索栏会跟随共享查询，只有获得焦点的搜索栏会滚动其视图，卸载视图不会清除共享搜索。
+`FindPlugin` 掌管当前查询、查询选项、私有的逐根节点匹配索引、导航、替换命令以及临时 decoration 数据。`FindKit` 提供浮动查找和替换栏、快捷键、点击匹配项激活、延迟输入以及局限于 presentation 范围的 `<FindToolbarButton>` 桥接（未挂载工具栏触发器时提供备用角落按钮）。匹配项绘制在 `find` 和 `find-active` 高亮通道上；可使用 `::highlight(editor-find)` 和 `::highlight(editor-find-active)` 为其设置样式。每个挂载的 presentation 拥有各自独立的打开栏、草稿和焦点，并且仅在需要时滚动匹配项以避开查找栏。同一编辑器的不同视图共享已提交的查询和结果；打开一个栏不会打开另一个。当没有待处理草稿时，已打开的栏会跟随已提交的查询。只有聚焦的栏才会滚动其视图。分离视图会保留共享搜索状态。搜索状态保存在文档和历史记录之外。
 
 <ComponentSource name="find" />
 
-## 搜索 API
+</Steps>
 
-`platejs/find` 的 `FindPlugin` 管理查询、匹配项、导航、替换与临时装饰数据。
+## 手动用法
+
+无需复制 UI 栏，使用 headless 功能进行搜索和替换：
 
 ```ts
 import {
@@ -76,27 +77,45 @@ findMove(editor, 1);
 findGetMatches(editor);
 getPluginStore(editor, FindPlugin).get('activeMatch');
 findSelect(editor);
-findReplace(editor, 'sample');
-findReplaceAll(editor, 'sample');
+findReplace(editor, 'sample', { preserveCase: true });
+findReplaceAll(editor, 'sample', { preserveCase: true });
 ```
 
-`api.search(query, options?)` 按文档阅读顺序在主文档和每个命名内容根中执行搜索（将每个命名根的结果并入其首个拥有者的位置），空字符串清除结果。`FindOptions`（`caseSensitive`、`wholeWord`、`regexp`）中省略的选项默认值为 `false`。主根匹配项保持无 `root` 的范围坐标，命名根匹配项在 `anchor` 和 `focus` 上携带 `root`。行内空节点（inline void）会分段文本，匹配不会跨越行内空节点。
+`api.search(query, options?)` 按文档阅读顺序跨主文档和每个具名内容根节点应用查询（每个具名根节点在其首个所有者的位置处合并）。空查询会清除结果。省略的 `FindOptions` 字段（`caseSensitive`、`wholeWord`、`regexp`）默认为 `false`。主根节点的匹配项保留无根节点的 `Range` 坐标，具名根节点的匹配项在 `anchor` 和 `focus` 上都携带 `root`。行内 void 节点会截断文本连续序列（text run），因此匹配项绝不会跨越它们。
 
-`api.move(1 | -1)` 在当前结果中循环切换，不会重新搜索；`api.setActiveIndex(index)` 按从零开始的全局阅读顺序索引切换当前结果（越界时返回 `false`）。`api.matches(options?)` 返回按阅读顺序排列（或指定 `{ root }`）的只读匹配数组，`api.matchAt(point)` 返回覆盖 `point`（含范围端点）的匹配项及其全局索引。
+`api.move(1 | -1)` 在当前结果中循环跳转而无需重新搜索，`api.setActiveIndex(index)` 通过从零开始的阅读顺序索引选择结果（超出范围时返回 `false`）。`api.matches(options?)` 返回按阅读顺序排列的匹配项的冻结快照（或针对单个 `{ root }`），而 `api.matchAt(point)` 解析覆盖 `point` 的匹配项和全局索引（包含范围端点）。
 
-每次更改主文档或任意命名根的提交都会更新结果，即使没有挂载视图，并且只重新搜索受影响根中包含更改的最小块，仅通知受影响根的装饰观察者。不改变任何根内容的提交（例如只更改选区），仅在 schema 改变或抛出错误的更新中搜索后重新搜索。`api.search` 在命名根视图中调用时同样会搜索所有根。
+每次更改主文档或任何具名根节点的 commit 都会更新结果，即使未挂载任何视图也是如此。它仅重新搜索被编辑根节点的最小变动块（例如用户正在输入的段落），并且仅刷新受影响根节点的 decoration 观察器。使所有根节点内容保持不变的 commit（例如选区更改）仅在结果过时时才会搜索：在 schema 更改后，或在抛出异常的更新内搜索之后。即使在具名根节点的视图上调用，`api.search` 也会搜索所有根节点。
 
-`update.select()` 可以从任意视图在其所属根中选择当前匹配范围并返回是否已选择，视图焦点由调用方负责。`update.replace(replacement)` 以字面文本替换当前匹配项（未设置历史标签时作为单独撤销步骤），并将当前匹配项推进到替换结果之后。`update.replaceAll(replacement)` 在各根内反向替换所有可写且属于正文内容的匹配项（作为单次撤销步骤），返回实际修改的数量。在只读视图上直接调用会抛出只读视图错误；两者都会跳过文本相同的替换、锁定区域、行内空节点与非正文文本叶（例如已删除的建议文本）。
+`update.select()` 从任意视图中选中其根节点中的当前匹配项，并返回是否成功；视图聚焦仍由调用方负责。`update.replace(replacement, options?)` 将当前匹配项作为独立的撤销步骤进行替换（当尚未设置 history tag 时），并将当前匹配项推进到替换内容末尾之后。传入 `{ preserveCase: true }` 可匹配被替换项的大小写格式（2 个或更多大小写字母的全大写、全小写、首字母大写 Capitalized、空格分隔的 Title Case 或小写开头的混合大小写；与区域设置无关），或者在 `regexp: true` 启用时传入 `{ expandCaptures: true }`，针对每个匹配项突变前的 text run 展开 `$&`、`$1` 到 `$99`、`$<name>` 和 `$$`（默认情况下替换内容保持字面量）。当 `expandCaptures` 展开动态捕获引用时，展开后的输出优先于 `preserveCase`；静态和仅包含 `$$` 的字符串仍会保留大小写。当解析后的替换内容已经等于匹配文本时（包括跨格式化叶节点或行内元素），或者触及锁定范围、行内 void 节点或非内容叶节点（例如已删除的建议），`update.replace` 将返回 `false`，不进行任何文档写入和撤销步骤，并在存在多个匹配项时将 `activeIndex` 推进到下一个匹配项。`update.replaceAll(replacement, options?)` 针对每个匹配项突变前的 text run 解析所有可写的纯内容匹配项，按根节点以反向文档顺序将非相同替换作为单次撤销步骤应用，并返回修改的匹配项数量。在只读视图或已发布预览视图上调用任一命令都会抛出只读视图错误（而同步的 `read` 授权会拒绝写入而不进行修改）；两者都会跳过相同的替换、锁定范围、行内 void 节点和非内容叶节点。回滚的组合事务不会改变已提交的搜索状态和高亮。
 
-当前结果会跟随其匹配项经过编辑：只要搜索仍在原处找到同一段文本，它就停留在该匹配项上；编辑破坏该匹配项后，它移到在旧匹配项起点之后结束的第一个匹配项，没有则回到第一个匹配项。新查询从第一个匹配项开始。
+当前结果在编辑过程中跟随其匹配项。只要搜索在该处仍能找到相同的文本，它就会停留在该匹配项上。当编辑破坏了匹配时，当前结果会移动到旧匹配项起始位置之后结束的第一个匹配项，或循环回到第一个匹配项。新查询从其第一个匹配项开始。
 
-`FindPluginState` 保存标量字段 `query`、`caseSensitive`、`wholeWord`、`regexp`、`activeIndex`、`error` 和 `version`。`count` 和 `activeMatch` 为只读 store 选择器，从插件私有索引读取。每个 `FindMatch` 包含范围与在无关编辑和块移动后保持稳定的不透明 ID。不改变匹配项、当前结果和 `error` 的提交不会通知 store 订阅者。普通与当前匹配项均通过零 DOM 的 CSS Custom Highlight API（`::highlight(editor-find)` 与 `::highlight(editor-find-active)`）绘制，默认规则位于 `@layer platejs`。不支持 CSS Custom Highlight API 的浏览器与审阅无障碍模式会回退为 `<mark data-highlight="find">` 与 `<mark data-highlight="find-active" data-highlight-key="...">` 元素；打印与静态 HTML 输出（`renderStaticHtml`）不输出瞬时搜索高亮。
+`FindPluginState` 保存标量 `query`、`caseSensitive`、`wholeWord`、`regexp`、`activeIndex`、`error` 和 `version`。`count` 和 `activeMatch` 只读 store 选择器读取插件的私有索引。每个 `FindMatch` 包含一个范围和一个不透明的 ID，该 ID 在无关的编辑和块移动中得以保留。如果一次 commit 使所有匹配项、当前结果和 `error` 保持不变，则不会通知任何 store 订阅者。匹配数据是暂时的，绝不作为文档 marks 存储。普通匹配和当前匹配都通过 CSS Custom Highlight API（`::highlight(editor-find)` 和 `::highlight(editor-find-active)`）绘制，无需任何 DOM 包装元素，默认样式位于 `@layer platejs` 中。不支持 CSS Custom Highlight API 的浏览器以及处于审查无障碍模式（Review Accessibility Mode）的视图会回退到 `<mark data-highlight="find">` 和 `<mark data-highlight="find-active" data-highlight-key="...">` 元素，而打印和静态 HTML 渲染（`renderStaticHtml`）会省略暂时的搜索高亮。
 
 ## 自定义控件
 
-`FixedToolbarButtons` 已内置 `<FindToolbarButton />`，仅在安装 `FindKit` 时渲染，并在编辑、建议、查看和只读模式下均可用。当前呈现未挂载 `<FindToolbarButton />` 时，`FindKit` 会显示备用角落按钮。
+`FixedToolbarButtons` 包含 `<FindToolbarButton />`，仅在安装 `FindKit` 时渲染，并可在编辑、建议、查看和只读模式下工作。当 presentation 中未挂载 `<FindToolbarButton />` 时，`FindKit` 会改为显示备用角落按钮。
 
-如需在 Editable 的 `beforeEditable` 或 `afterEditable` 插槽内添加其他打开控件，使用 `useFind()`：
+从 `<Editor>` 外部的菜单、命令栏或同级头部调用 `openFind(editor, options?)` 或 `closeFind(editor)`（传入 `<EditorRoot>` 内通过 `useEditor()` 获取的视图，或通过 `useCreateEditor()` 获取的文档所有者）：
+
+```tsx
+import { closeFind, openFind } from '@/components/editor/find';
+
+openFind(editor);
+openFind(editor, {
+  focus: false,
+  preserveCase: true,
+  query: 'draft',
+  replace: true,
+  replacement: 'final',
+});
+closeFind(editor);
+```
+
+当未安装 `FindKit` 或未挂载 presentation 时，`openFind` 返回 `false`。当省略 `query` 时，它会从活动选区预填查询内容；显式的 `query`（包括 `''`）会覆盖选区预填。可选的 `replacement` 和 `preserveCase` 用于预填替换行，`focus: false` 打开查找栏而无需移动键盘焦点或进行滚动。在只读或已发布预览视图中，`replace: true` 会打开查找栏但不启用替换。`closeFind` 取消待处理的打开请求或关闭打开的查找栏（可写时选中当前匹配项并重新聚焦其根视图），并且在没有查找栏打开或待处理时返回 `false`。
+
+对于 Editable 的 `beforeEditable` 或 `afterEditable` 插槽内的打开控件，请调用 `useFind()`：
 
 ```tsx
 import { useFind } from '@/components/editor/find';
@@ -106,24 +125,43 @@ export function FindButton() {
 
   return (
     <button onClick={() => open({ replace: true })} type="button">
-      查找并替换
+      Find and replace
     </button>
   );
 }
 ```
 
-在复制的 `FindKit` 配置中，将 `beforeEditable: FindButton` 添加到 `wrapRoot: FindRoot` 旁边。位于这些插槽之外的工具栏按钮请使用 `<FindToolbarButton />`。
+在复制的 `FindKit` 配置中，将 `beforeEditable: FindButton` 与 `wrapRoot: FindRoot` 一同添加。在这些插槽之外与 `<Editor>` 同级的控件应使用 `<FindToolbarButton />` 而不是 `useFind()`。
 
-`open(queryOrOptions?)` 打开并聚焦当前视图的搜索栏（支持字符串或 `{ query?, replace? }`）。`close()` 会在可写时选中当前匹配项、关闭搜索栏、清除共享查询，并将焦点移至当前匹配项所在根视图（无匹配项时回到来源编辑器）。输入草稿保留在本地直到延迟查询执行，替换操作前会先同步提交待处理草稿。
+`open(queryOrOptions?)` 打开并聚焦当前视图的查找栏（接受查询字符串或 `{ query?, replace? }`）。`close()` 在可写时选中当前匹配项，关闭当前视图的查找栏，清除共享查询，并将焦点返回到当前匹配项的根视图（没有活动匹配项时返回到触发的 editable）。在查找栏应用其延迟查询之前，键入内容保持在本地，替换功能会在修改文档之前刷新所有待处理草稿。
 
-搜索控件调用 `platejs/find` 导出的独立辅助函数（`findSearch`、`findMove`、`findReplace`、`findReplaceAll`、`findMatches`）。显示结果的控件可以通过 `usePluginStore(FindPlugin, 'count')`、`'activeIndex'` 或 `'error'` 订阅状态。仅用于打开搜索栏的控件无需订阅结果。
+搜索控件调用来自 `platejs` 的独立辅助函数（`findSearch`、`findMove`、`findReplace`、`findReplaceAll`、`findMatches`）。显示结果的控件可以使用 `usePluginStore(FindPlugin, 'count')`、`'activeIndex'` 或 `'error'` 进行订阅。打开控件不需要这些订阅。
 
 ## 键盘行为
 
 | 按键 | 行为 |
 | --- | --- |
-| `Mod+F` | 在主编辑器或嵌套 Editable 中打开查找；当前活动视图展开的文本选择会成为初始查询。 |
-| `Cmd+Shift+H`（macOS）/ `Ctrl+H` | 活动视图可写时打开查找并展开替换行。 |
-| `Enter` / `Mod+G` / `F3` | 按阅读顺序移到下一个结果并滚动避开搜索栏。 |
-| `Shift+Enter` / `Shift+Mod+G` / `Shift+F3` | 按阅读顺序移到上一个结果并滚动避开搜索栏。 |
-| `Escape` | 选中当前匹配项（可写时），关闭查找并将焦点移至匹配项根视图或来源编辑器。 |
+| `Mod+F` | 从主编辑器或嵌套 Editable 打开查找。活动视图的展开选区将预填到查询中。 |
+| `Cmd+Shift+H`（macOS）/ `Ctrl+H` | 当活动视图可写时，打开查找并展开替换行。 |
+| `Enter` / `Mod+G` / `F3` | 按阅读顺序移动到下一个结果，并在聚焦的 presentation 中滚动到该结果（打开时避开查找栏；在有活动查询且关闭时直接滚动）。在替换输入框内，单按 `Enter` 会替换当前匹配项。 |
+| `Mod+Enter` | 在替换输入框内，在单次撤销步骤中替换所有可写的匹配结果。 |
+| `Shift+Enter` / `Shift+Mod+G` / `Shift+F3` | 按阅读顺序移动到上一个结果，并在聚焦的 presentation 中滚动到该结果（打开时避开查找栏；在有活动查询且关闭时直接滚动）。 |
+| `Escape` | 在查找栏中或查找栏打开时的聚焦编辑器中，选中当前匹配项（可写时），关闭查找，清除共享查询，并聚焦当前匹配项的根视图或触发的 editable。 |
+
+
+## 验证行为
+
+<SpecList spec="find" />
+
+## 组件
+
+安装此插件复制的 UI 组件：
+
+```bash
+npx shadcn@latest add @plate/find
+```
+
+<ComponentProps name="find" />
+## Pro 与 Business
+
+文档内查找和替换在 MIT 协议下保持免费。Plate Pro 提供了 `Plate Space` 和 `Paper` 旗舰模板，将 `FindKit` 与工作区搜索结合在一起。Plate Business 增加了 [`@plate-business/security-kernel`](/docs/business/security-kernel) 传输层读取脱敏功能，确保受限章节和文档标签页绝不会传输到未授权的客户端或其文档内查找索引中，并通过 `plate verify` 在 CI 中进行验证。详见[定价](/pricing)。

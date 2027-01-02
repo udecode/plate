@@ -1,9 +1,9 @@
 ---
-title: 建议
-description: 提议文本、格式和区块修改，再通过复制的 Plate UI 进行审阅。
+title: 建议 (Suggestions)
+description: 提出文本、格式和块级修改建议，然后通过复制的 Plate UI 进行审核。
 docs:
   - route: /docs/authored-changes
-    title: Authored Changes
+    title: 作者更改
   - route: /docs/discussion
     title: 讨论
   - route: /docs/comment
@@ -12,32 +12,34 @@ docs:
     title: 建议工具栏按钮
 ---
 
-<ComponentPreview name="suggestion-demo" height="360px" />
+<ComponentPreview name="suggestion-demo" height="360px" caption="Type in Suggesting mode to propose edits, hover a suggestion for quick Accept/Reject/Comment actions, or open a block card." />
 
-示例默认使用建议模式，并包含一条插入建议和一条删除建议。打开段落旁的讨论按钮来接受或拒绝其卡片，或在模式菜单中选择 **Accept all suggestions** 或 **Reject all suggestions**，再尝试撤销和重做。切换到编辑模式后，待处理修改仍然可见，而普通编辑会直接应用；在建议模式下输入可提议修改。
+该示例初始处于建议（Suggesting）模式，展示了一份发布简报，其中包含来自三位审核者的插入、删除、替换、加粗格式以及提议的表格行。在宽屏上可通过右侧边栏卡片接受或拒绝更改，在窄屏上则可通过审核栏进行操作；悬停在文本片段上可唤出快捷操作，通过审核选项菜单可按作者筛选或全部接受/拒绝，还可以在模式菜单中切换 Suggesting、Editing、Viewing、Final preview 和 Original preview。
 
-在被划掉的文本中输入，或用输入法确认一个词时，新文本落在光标处，并把待处理删除拆到它的两侧。在被划掉的文本中粘贴时，新文本落在待处理删除之后；在整行被删除的行中输入时，新文本落在上一行末尾。建议模式下，新文本是一条独立的插入建议；编辑模式下，它直接应用。在编辑模式下，删除或输入替换一个完整包含另一位作者待处理删除的选区时，会接受该删除，与 Google Docs 一致，撤销一次即可同时恢复两者。选区只包含删除的一部分时，该删除仍保持待处理；在共享同步房间中编辑时也是如此。在建议模式下拖动被划掉的文本时，它会作为你的插入落到新位置，原位置仍保持划掉，与 Google Docs 一致。
+在带有删除线标记的文本内键入内容，或通过输入法确认选词时，输入的内容将落在光标处，并将待定删除内容从中间切开。在删除线文本内粘贴内容将放置在待定删除之后，而在整行被删除的行内键入内容将落在前一行的末尾。在 Suggestion 模式下，新文本会作为单独的提议插入；在 Editing 模式下，它会直接应用生效。在 Editing 模式下，如果选区包含其他作者的完整待定删除并对其进行删除或覆盖键入，则会直接接受该删除（与 Google Docs 表现一致），执行一次撤销可同时恢复两者。如果选区仅包含待定删除的一部分，则仍会保留待定状态，在共享协同房间中的任何编辑同样如此。在 Suggestion 模式下拖拽带有删除线的文本，会将其作为你的插入内容放置，并在原位置保留删除线标记（与 Google Docs 一致）。
 
 <PackageInfo>
 
-## 功能
+## 特性
 
-- 在编辑和建议模式之间切换一个已挂载的 editor view
-- 装饰拟议的文本、格式和结构修改
-- 让每个已挂载 view 独立维护活动卡片
-- 为自定义审阅 UI 读取原生 authored change 和审阅卡片
-- 将待处理 change 保存在完整文档中
-- 通过复制的 registry UI 添加审阅卡片和评论回复
+- 在已挂载的编辑器视图中切换编辑和建议状态
+- 高亮修饰提议的文本、格式和结构更改
+- 通过悬停快捷操作胶囊一键接受或拒绝待定片段（安装 `DiscussionKit` 后还支持添加评论）
+- 将活跃卡片的作用域保持在各挂载视图本地
+- 读取原生作者更改和审核卡片以构建自定义审核 UI
+- 跨后续编辑、重新加载和协同房间回溯单个接受/拒绝决定，并执行针对特定作者的选择性撤销
+- 随完整文档一起保存待定更改
+- 通过复制的注册表 UI 添加审核卡片和评论回复
 
 </PackageInfo>
 
-## 套件用法
+## 工具包使用
 
 <Steps>
 
 ### 安装
 
-先创建一个[编辑器](/docs/editor)，再安装建议和讨论 UI：
+首先配置一个 [Editor](/docs/editor)，然后安装建议和讨论 UI：
 
 ```bash
 npx shadcn@latest add @plate/basic-blocks @plate/suggestion @plate/discussion @plate/suggestion-toolbar-button @plate/history-toolbar-button
@@ -45,9 +47,9 @@ npx shadcn@latest add @plate/basic-blocks @plate/suggestion @plate/discussion @p
 
 <ComponentSource name="suggestion" />
 
-`SuggestionKit` 通过 `render.contentAttributes` 配置 `AuthoredReactPlugin` 的默认样式。`platejs/authored` 提供语义属性，`platejs/authored/react` 提供活动卡片行为和 authored-change hooks。Core 将 kit 的类名应用到现有内容根节点，直接使用 `PlateView` 时也适用。`DiscussionKit` 添加区块按钮、接受和拒绝卡片以及评论回复。
+`SuggestionKit` 使用默认样式的 `render.contentAttributes` 配置 `AuthoredReactPlugin`，并在 250 毫秒悬停意图延迟后于建议片段上方挂载悬停快捷操作胶囊。该胶囊可标识作者（或 AI 徽标）、标记竞争性冲突，且无需 `DiscussionKit` 即可直接提供一键**接受**和**拒绝**功能；安装 `CommentsPlugin` 或 `DiscussionKit` 会添加**评论**按钮，点击可打开审核卡片并聚焦其回复输入框。在键入时、非折叠选区期间、Viewing 或预览模式下，以及更改对应的审核卡片已经打开时，胶囊会保持隐藏。对于仅限点击交互的应用，可通过 `createSuggestionKit({ hoverActions: false })` 禁用此行为。`platejs/authored` 提供语义属性，`platejs/authored/react` 提供活跃卡片交互行为和作者更改 Hook。Core 会将工具包的类名应用到现有内容根节点，包括直接渲染 `PlateView` 的场景。`DiscussionKit` 则添加了块级按钮、接受/拒绝卡片以及评论回复。
 
-### 添加套件
+### 添加工具包
 
 ```tsx title="components/editor/suggestion-editor.tsx" showLineNumbers
 'use client';
@@ -92,17 +94,17 @@ export function SuggestionEditor() {
 }
 ```
 
-将 `'alice'` 替换为已认证用户的 ID。编辑器的 `userId` 记录文档修改和评论的作者；`UserDirectoryProvider` 提供姓名和可选头像。单人编辑器可以省略 `userId`，此时以本地用户 `'local'` 提出建议和评论。要以其他作者身份提出建议或评论，例如 AI，请通过 `createEditor(editor, { authorId })` 创建的视图写入，见 [Authored Changes](/cn/docs/authored-changes#以其他作者身份写入)。
+将 `'alice'` 替换为已认证用户的 ID。编辑器的 `userId` 属性用于归属文档更改和评论，`UserDirectoryProvider` 提供名称和可选头像。单人编辑器可省略 `userId`；此时将以本地用户 `'local'` 的身份提出建议和发表评论。若要以其他作者（例如 AI）的身份提议或评论，请通过使用 `createEditor(editor, { authorId })` 创建的视图进行写入，如[作者更改](/docs/authored-changes#write-as-another-author)所示。
 
-`AuthoredReactPlugin` 扩展了 `AuthoredPlugin`，后者在每个写入 transaction 中读取一次写入视图的作者；视图没有作者时读取 editor 的 `userId`。不要在套件旁安装第二个 authored 描述符。
+`AuthoredReactPlugin` 扩展了 `AuthoredPlugin`，每次写入事务读取一次写入视图的作者（若未设置则读取编辑器的 `userId`）。请勿在工具包之外安装重复的作者描述符。
 
 </Steps>
 
 ## 设置模式
 
-如上例所示，用 `EditorRoot authored={{ intent: 'propose' }}` 设置初始 view。修改该值会更新这个 view。以等价值重新渲染时，会保留其控件做出的模式修改。
+如上例所示，使用 `EditorRoot authored={{ intent: 'propose' }}` 设置初始视图。更改该值可更新对应视图。使用等价的值重新渲染将保留控件所做的模式更改。
 
-交互式模式控件请通过 `AuthoredPlugin` 设置和读取已挂载 editor view 的 intent：
+对于交互式模式控制，可通过 `AuthoredPlugin` 读取和设置挂载编辑器视图的意图：
 
 ```tsx
 import { authoredSetView } from 'platejs/authored';
@@ -126,101 +128,122 @@ export function SuggestionModeButton() {
 }
 ```
 
-`{ intent: 'propose' }` 是建议模式，`{ intent: 'edit' }` 是编辑模式。两者都显示待处理的插入和删除。编辑模式下，普通编辑直接应用；建议模式下，它们成为当前作者的 proposal。
+`{ intent: 'propose' }` 为 Suggestion（建议）模式，`{ intent: 'edit' }` 为 Editing（编辑）模式。两者均显示待定插入和删除。在 Editing 模式下，普通编辑直接生效；在 Suggestion 模式下，它们会转化为当前作者的提议。
 
-模式属于精确的已挂载 view。同一个文档的两个 view 可以使用不同模式，互不影响。
+模式归属于具体的挂载视图。同一个文档上的两个视图可以使用不同模式，互不影响。
 
-改变模式只影响后续输入。它不会接受、拒绝、删除或隐藏待处理 change，也不会新增撤销步骤。
+更改模式仅影响后续输入。它不会接受、拒绝、删除或隐藏待定更改，也不会添加撤销步长。
 
-要以所有待处理 change 都已接受或已拒绝的状态阅读文档，请把 view 切换为 preview：
+若要以所有待定更改均已接受或拒绝的状态读取文档，请将视图切换为预览模式：
 
 ```tsx
 import { authoredSetView } from 'platejs/authored';
 authoredSetView(editor, { mode: 'accepted' });
 ```
 
-Preview 遇到普通编辑会抛出错误，但部分其他写入仍会修改文档，例如带决定的 update、撤销和重做，以及远程协作变更；`authoredView(editor)` 返回该 preview，例如 `{ preview: 'proposed' }`，它没有 intent。切换到 preview 不会接受或拒绝 change。不同 view 的坐标可能不同，因此请通过产生 selection 的 view 读取 selection 并应用编辑。用 `authoredSetView` 设置一个 intent 即可离开 preview。
+在预览视图中执行普通编辑会抛出错误，但某些其他写入操作仍会更改文档，例如做出决定的更新、撤销/重做以及远程协同更改。`authoredView(editor)` 返回预览状态，例如 `{ preview: 'proposed' }`（不含意图）。切换到预览不会接受或拒绝更改。由于不同视图之间的坐标可能存在差异，因此请通过生成选区和编辑的对应视图来读取选区和应用编辑。使用 `authoredSetView` 设置 intent 即可退出预览。
 
-在 preview 下，每个区块读取它所显示的存储内容上的卡片和 change，包括 preview 隐藏在其中的内容，以及 preview 去掉的外层元素上的卡片和 change，例如 preview 应用了待处理解除包裹的 quote。Preview 只按 node 的 key 或 path 读取它们，`useAuthoredChanges` 就是这样读取的；传入 point 或 range 会抛出 `platejs/authored` 导出的 位置错误。被 preview 隐藏的顶层区块，其卡片不会显示在任何区块上；要查看并决定这些卡片，请切换到编辑模式。例外是被合并的行，它会显示其两半之间被隐藏区块的卡片。Preview 为补全文档而添加的顶层区块，例如某个建议删除了唯一区块时 preview 显示的空段落，不显示任何卡片。它在容器内添加的区块，例如某个建议删除了 quote 中唯一的段落时，可能显示它所替代的隐藏段落的卡片。在 preview 下，复制的 discussion 会把建议或 change 讨论的弹出层锚定在最后按下触发按钮的段落上，并且只在该段落显示该讨论时才打开它。
+在预览视图下，每个块会读取它所展示的存储内容对应的卡片和更改（包含预览在其中隐藏的内容），以及预览所移除的外层元素对应的卡片和更改（例如预览应用待定解包后的引用块）。预览仅通过节点的 key 或 path 读取它们，正如 `useAuthoredChanges({ at: blockKey })` 所做的那样；传入 point 或 range 会抛出错误。预览隐藏的顶层块对应的卡片不会显示在任何块上，因此需切换到 Editing 模式以查看并处理它们。唯一的例外是合并行，它会在两半部分之间显示被隐藏块的卡片。预览为补全文档而添加的顶层块（例如当建议删除了唯一的块时显示的空段落）不显示任何卡片。预览在容器内部添加的块（例如当建议删除了引用块内的唯一段落时）可显示其替换的隐藏段落的卡片。在预览模式下，复制的讨论组件会将建议或更改线程的浮层锚定在最后触发点击的段落上，并且仅在该段落展示该线程时才打开它。
 
-## 读取 view 状态
+## 读取视图状态
 
-`platejs/authored/react` 提供用于自定义控件和审阅 UI 的 hooks：
+`platejs/authored/react` 为自定义控件和审核 UI 提供了针对性的 Hook：
 
 ```tsx
+import type { NodeKey } from 'platejs';
+import { authoredReviewOf, authoredSetView } from 'platejs/authored';
 import {
   useActiveAuthored,
   useAuthoredChanges,
 } from 'platejs/authored/react';
+import { useEditor } from 'platejs/react';
 
-const cards = useAuthoredChanges(blockKey);
-const { activeId, setActiveId } = useActiveAuthored();
+export function ReviewCounters({ blockKey }: { blockKey: NodeKey }) {
+  const editor = useEditor();
+  const allCards = useAuthoredChanges();
+  const blockCards = authoredReviewOf(editor, blockKey);
+  const authorCards = useAuthoredChanges({ author: 'alice' });
+  const active = useActiveAuthored();
+
+  return (
+    <button
+      onClick={() =>
+        authoredSetView(editor, { activeId: blockCards[0]?.id ?? null })
+      }
+      type="button"
+    >
+      {allCards.length} total, {authorCards.length} by Alice (
+      {active?.id ?? 'none'})
+    </button>
+  );
+}
 ```
 
-`useAuthoredChanges(blockKey)` 以 `authoredChanges` 摘要的形式，返回该 key 对应区块的审阅卡片。嵌套区块的 key 读取该区块自己的卡片。调用它的组件重新渲染时，以及审阅 delta 指名该区块或其当前任一卡片时，它会重新读取。delta 只指名顶层区块，因此对嵌套区块的 key，它只在该组件重新渲染或当前卡片变化时重新读取。控件需要某张卡片 ID 的最新摘要时，请读取 `authoredChange(editor, card.id)`。用 `authoredChanges(editor, { group: card.id })` 逐页读取卡片中的 change，或用 `authoredChange(editor, card.id, { limit })` 读取审阅卡片显示的 change 及其 part。
+`useAuthoredChanges(query?)` 以文档顺序返回待审核卡片的 `authoredChanges` 摘要列表。省略 `query` 将查询整个文档，传入 `{ authorId }` 可按作者筛选，或传入 `{ at }` 查询特定块 key 或位置。对于顶层块 key（`{ at: blockKey }`），当调用组件渲染、视图变更或审核变更指明该块或其当前卡片之一时，它会重新读取。审核变更仅指明顶层块，因此对于嵌套块 key，当该组件渲染或其当前卡片之一发生变化时会重新读取。全文档和基于位置的查询还会在文档提交后重新读取，以确保块重排和路径偏移保持最新。当控件需要特定卡片 ID 的最新摘要时，可读取 `authoredChange(editor, card.id)`。可通过 `authoredChanges(editor, { group: card.id })` 分页读取卡片的更改，或通过 `authoredChange(editor, card.id, { limit })` 读取审核卡片展示的更改和部件。
 
-点击带标记的元素会在当前 view 中激活其 `data-editor-authored-groups` 属性列出的第一张卡片。点击未标记的编辑器内容会清除活动项。在 Safari 中使用 WeType 等输入法时，轻点不会产生自己的 click，因此由轻点的按下来激活或清除。拖动时，一旦指针下的卡片与拖动起点处的不同，或指针离开编辑器，就会清除活动卡片。卸载 view、把它切换到其他 intent 或 preview，或决定该卡片时，也会清除失效的活动状态。自定义卡片或控件可调用 `setActiveId` 直接激活卡片。
+如需使用键盘驱动的多区块审核栏（使用 `F7` / `Shift+F7` 遍历待定建议，使用 `Mod+Shift+Y` 接受并跳转下一项，使用 `Mod+Shift+U` 拒绝并跳转下一项，支持按作者筛选并配有作者维度的撤销按钮，具备 `Markup` / `Final` / `Original` 预览切换器，以及带决定回溯 Toast 撤销的批量接受/拒绝功能），请安装 `@plate/suggestion-review-bar` 并在 `<EditorRoot>` 内挂载 `<SuggestionReviewBar />`。
+
+在当前视图中，点击带有标记的元素会激活其 `data-editor-authored-groups` 属性指明的第一个卡片。点击无标记的编辑器内容会清除激活状态。在 Safari 中使用输入法（如微信输入法）时，轻点不会触发独立的 click 事件，因此其按压手势会改为执行激活或清除。拖拽操作中，当指针下的卡片与拖拽起始时的卡片不同，或者指针离开编辑器时，将清除活跃卡片。卸载视图、将其切换到其他意图或预览，或者对卡片做出决定，也会清除过期的激活状态。当自定义卡片或控件需要直接激活卡片时，请使用 `setActiveId`。
 
 ## 示例
 
-### 格式和区块
+### 格式和块级
 
-第一条 proposal 将句子加粗，第二条插入段落。打开每个段落的讨论按钮来接受或拒绝修改。选择文本并使用**加粗**，或按 Enter 提议新段落。
+第一个提议将句子加粗，第二个提议插入一个段落。打开每个段落的讨论按钮即可接受或拒绝它。选中文本并使用**加粗**，或按 Enter 提议新段落。
 
-<ComponentPreview name="suggestion-demo" defaultTab="format" height="360px" />
+<ComponentPreview name="suggestion-demo" defaultTab="format" height="360px" caption="Apply bold, italic, or mark changes in Suggesting mode to record and review formatting proposals." />
 
-为编辑器支持的文本格式添加[基础标记](/docs/basic-marks)。View 处于建议模式时，编辑器命令会将文本、mark 和 node 操作记录为 proposal。列表编辑、代码块和单元格内容都会记录为 proposal。
+添加 [Basic Marks](/docs/basic-marks) 以获得支持的文本格式化能力。在视图处于建议模式时，编辑器命令会将文本、标记和节点操作记录为提议。列表编辑、代码块和单元格内容均会记录为提议。
 
-`propose` view 会拒绝无法记录为 proposal 的写入并将其回滚，两种模式也都会拒绝某些位于段落旁的编辑，这些段落被待处理的合并显示在其存储位置之外；参阅 [Authored Changes](/cn/docs/authored-changes#配置-view)。在编辑模式下对待处理的格式 suggestion 再设置格式会直接应用，并保留该 suggestion 待处理，因此之后拒绝它仍会保留这次直接编辑。如果协作者在这次编辑同步期间决定或撤回该 suggestion，这次直接编辑可能丢失。
+`propose` 视图会拒绝无法记录为提议的写入并进行回滚；此外，如果某段落由于待定合并导致展示位置偏离其实际存储位置，两种模式都会拒绝针对该段落旁边的某些编辑；详见[作者更改](/docs/authored-changes#configure-a-view)。在 Editing 模式下，针对待定格式建议区域应用格式会直接生效并保留该待定建议，因此后续拒绝该建议仍会保留直接编辑的内容。如果在编辑同步期间协作者处理或撤回了该建议，直接编辑的内容可能会丢失。
 
 ### 表格
 
-此示例以一条建议添加的表格行开头。打开表格的讨论按钮来接受或拒绝它，然后将光标放入单元格并使用表格菜单提议另一项行、列或表格变更。
+示例初始包含一行提议的表格行。打开表格的讨论按钮以接受或拒绝它，然后将光标置于单元格内并使用表格菜单提议添加行、列或表格编辑。
 
-<ComponentPreview name="suggestion-demo" defaultTab="table" height="400px" />
+<ComponentPreview name="suggestion-demo" defaultTab="table" height="400px" caption="Edit text and structure inside table cells in Suggesting mode, then review cell-level proposals." />
 
-整行、整列、整个表格，以及表格、行和单元格上的格式（例如单元格背景、边框、列宽和行高）都会记录为 proposal。建议模式每张表格同时保留一条待处理的行、列或格式建议，并会预先拒绝以下编辑：
+整行、整列、整个表格、行列移动、整带单元格合并与取消合并、1x1 单元格细分、跨表格混合范围粘贴，以及表格、行和单元格上的格式设置（例如单元格背景、边框、列宽和行高）均可记录为提议。同一个表格内可同时存在独立的行插入和删除，以及兼容的列或格式建议，以确保每次接受或拒绝后表格始终保持矩形网格。建议模式预先拒绝以下编辑：
 
-- 在已持有待处理行、列或格式建议的表格上发起第二条此类建议，包括在已调整列宽的表格上插入第二条建议列
-- 移动行、添加或移除单个单元格、合并或拆分单元格，或在包含合并单元格的表格上修改行或列
-- 添加、删除、包裹或解除包裹包含表格的区块或外层表格
-- 把表格粘贴到单元格中，或在跨越多个单元格的选区上粘贴
-- 跨越另一位作者待处理行或列变更的撤销或重做，或在表格经历其他编辑或决定后、且表格持有待处理标记或被重放步骤曾持有标记时的撤销或重做
+- 在已包含一个待定列结构更改的表格上，进行第二个不同的待定列结构更改，或冲突的列宽更改
+- 添加或移除单个单元格、在合并表格中修改列，或修改跨越有效 `rowSpan` 边界的行
+- 添加、删除、包装或解包包含表格的块或外层表格
+- 将表格粘贴到单元格中，或将较大的表格粘贴到较小的多单元格选区上导致表格被扩展
+- 跨越其他作者待处理行列更改的撤销或重做，或者在待定标记等待期间或重放步骤包含标记时、在经历其他编辑或决定后修改表格的撤销或重做
 
-### Accepted、proposed 和 markup
+### 已接受、提议与标记视图
 
-切换 view，比较已接受内容、拟议结果，以及显示待处理插入和删除的 markup view。三个 view 中的 proposal 都保持待处理状态。
+切换视图以对比已接受的内容、提议的结果，以及展示待定插入和删除的标记视图。在这三个视图中提议均保持待定状态。
 
-<ComponentPreview name="suggestion-demo" defaultTab="view" height="400px" />
+<ComponentPreview name="suggestion-demo" defaultTab="view" height="400px" caption="Switch between Original, Suggesting, and Final preview modes to inspect accepted vs pending states." />
 
-Accepted 和 Proposed 控件设置 `preview` view；Markup 设置 `{ intent: 'edit' }`。此示例在 `EditorRoot` 和 `Editor` 上都设置 `readOnly`，因此任何 view 都不接受文档输入。应用仍负责审阅操作和远程写入的授权。
+Accepted 和 Proposed 控件设置 `preview` 视图；Markup 设置 `{ intent: 'edit' }`。本示例在 `EditorRoot` 和 `Editor` 上均设置了 `readOnly`，因此所有视图都不接受文档输入。审核操作和远程写入的权限控制仍由应用程序自行处理。
 
-### 保存 proposal 和回复
+### 保存提议与回复
 
-打开 change 的讨论按钮并添加回复，然后保存 snapshot。接受或拒绝该 change，或输入另一条 proposal，再重新加载 snapshot。
+打开更改的讨论按钮并添加回复，然后保存快照。接受或拒绝该更改，或键入其他提议，然后重新加载快照。
 
-<ComponentPreview name="suggestion-demo" defaultTab="persistence" height="440px" />
+<ComponentPreview name="suggestion-demo" defaultTab="persistence" height="440px" caption="Propose edits and inspect the saved document snapshot preserving pending authored changes." />
 
-Snapshot 仅保存在内存中，页面重新加载后会消失。**Reload snapshot** 会从已保存的文档、其评论锚点和一起保存的线程行创建新 editor，丢弃未保存的工作，并从空的本地 undo stack 开始。待处理 change 属于文档；对话独立于文档 undo 保存。
+快照保存在内存中，页面刷新后消失。**Reload snapshot** 会基于保存的文档、其评论锚点以及旁边保存的讨论线程行创建一个全新的编辑器，丢弃未保存的内容并初始化一个空的本地撤销栈。待定更改归属于文档；讨论数据独立于文档撤销历史进行持久化。
 
-## 创建和决定 change
+## 创建并决定更改
 
-建议模式会把普通输入和编辑器命令转换为原生 proposal。无 UI 或显式 transaction 可以通过 `authoredPropose(tx)` 开始 proposal：
+建议模式将普通输入和编辑器命令转换为原生提议。无头（Headless）或显式事务可通过 `authoredPropose(tx)` 发起提议：
 
 ```tsx
-let changeId = '';
+import { insertText, span } from 'platejs';
+import { authoredPropose } from 'platejs/authored';
 
-editor.update((tx) => {
-  changeId = authoredPropose(tx);
-  insertText(tx, ' proposed', {
-    at: { offset: 4, path: [0, 0] },
-  });
+const proposed = authoredPropose(editor, (tx) => {
+  insertText(tx, ' proposed', span(5, 5));
 });
+const changeId = proposed.id;
 ```
 
-传入 `{ changeId }` 可把该 transaction 的写入加入具有该 ID 的待处理 change。当审阅者需要独立决定每项编辑时，请使用不同的 proposing transaction。
+传入 `{ id: changeId }` 可将事务的写入追加到具有该 ID 的待定更改中。当审核者需要独立对编辑做出决定时，请使用独立的提议事务。
 
-Authored 管理审阅决定和结构化结果。先读取 change，再决定读到的记录：
+Authored 负责管理审核决定及其结构化结果。读取更改后，对读取到的记录做出决定：
 
 ```tsx
 import { authoredAccept, authoredChange } from 'platejs/authored';
@@ -232,11 +255,11 @@ if (change) {
 }
 ```
 
-使用 `action: 'reject'` 拒绝 change。请检查 `result.status`：其他编辑可能使 change 变为 `stale`；需要同时决定其他 change 的决定返回 `blocked`。要决定整张卡片，请传入 `{ action, groups: [card] }`。[Authored Changes](/cn/docs/authored-changes#审阅-change)介绍分页、卡片、预览和结果处理。
+使用 `authoredReject(editor, change)` 拒绝更改。检查 `result.status`：如果在读取后更改有所扩展，其他编辑可能会使更改变为 `refused`。关于分页、卡片、预览和结果处理的详细内容，请参阅[作者更改](/docs/authored-changes#review-changes)。
 
-### 决定全部建议
+### 处理所有建议
 
-要一次性接受或拒绝全部待处理建议，请传入 `all: true`（可选通过 `authorId` 限定单作者）：
+若要通过一次调用接受或拒绝所有待定建议，请传入 `authoredChanges(editor)`（可选择通过 `{ author }` 缩小范围）：
 
 ```tsx
 import { authoredAccept, authoredChanges } from 'platejs/authored';
@@ -244,34 +267,69 @@ import { authoredAccept, authoredChanges } from 'platejs/authored';
 const result = authoredAccept(editor, authoredChanges(editor));
 ```
 
-当文档可能包含锁定区块时，请用 `editor.updateResult(...)` 包裹调用，并使用 `platejs/lock` 导出的 `isLockRefusal(result.refusal)` 检查锁定拒绝。
+当可能存在锁定块时，需检查 `platejs/lock` 中的 `result.status === 'refused'` 和 `isLockRefusal(result.refusal)`。
 
-一次调用会同时决定所有 change，因此不会返回 `blocked`。应用成功时，它得到的文档与按任意顺序逐个决定这些 change 相同，其中每个返回 `blocked` 的步骤都会加入其 `with` 列出的 change。有一种情况仍取决于顺序。当建议的 Enter 将链接切成多个片段，而其他建议删除或解除包裹某个片段或片段之间的节点时，拒绝该 Enter 后，逐个决定与一次调用决定可能以不同方式重新合并这些片段。一次撤销会恢复它决定的每个 change。当 schema 拒绝决定后的文档时，结果为 `invalid`，且不会有任何修改。复制的 `ModeToolbarButton` 在其菜单中以 **Accept all suggestions** 和 **Reject all suggestions** 提供此操作。
+单次调用会统一决定所有更改，因此绝不会返回 `blocked`。当它生效时，产生的最终文档与按任意顺序逐个处理更改相同（在逐个处理中，每个 `blocked` 步骤都会将对应 `with` 包含的更改一并纳入）。仍然存在一种与顺序相关的情况：当建议的 Enter 键将一个链接分割成多段，且其他建议删除或解包了它们之间的某一片段或节点时，逐个拒绝 Enter 与一次性调用相比，重新连接各片段的方式可能会有所不同。执行一次撤销可恢复其决定的所有更改。如果架构校验拒绝了处理后的文档，则结果为 `invalid` 且不会发生任何更改。复制的 `ModeToolbarButton` 在其菜单中以 **Accept all suggestions** 和 **Reject all suggestions** 的形式提供了此功能。
 
-### 决定表格
+### 回溯决定与按作者撤销
 
-接受被划掉的表格、行或列，或拒绝建议添加的表格、行或列，会移除它及其中的每个待处理 change，包括其他作者的文本。若表格此后未发生变化，一次撤销会恢复该表格、行或列，其中的 change 仍待处理。完全位于被移除表格、行或列内的 change 会在没有裁决的情况下离开审阅，因此它的卡片消失，`authoredOutcome(editor, id)` 对它返回 `null`，见 [Authored Changes](/cn/docs/authored-changes#change-如何离开审阅)。划掉或添加该表格、行或列的 change 保留自己的裁决。
-
-待处理的列删除在等待期间保留各可见列的宽度，并在复制时保留这些显示宽度。当表格持有待处理的行、列或格式建议，或作为待处理删除等待时，调整尺寸手柄保持隐藏；两种模式都会拒绝在被划掉的表格、行或列内或跨越它们的编辑、跨越被划掉表格合并段落的 Backspace 或 Delete，以及编辑模式下对该表格的结构或属性修改（移除整行或整个表格除外）。拒绝提示 以 code `unrepresentable` 和原因 `grid` 报告每次拒绝，`SuggestionKit` 会显示 toast。
-
-## 保存和重新加载
-
-保存 `valueOf(editor)` 返回的完整值。待处理审阅 mark 位于每个 node 的 `authored` 属性中，审阅记录位于文档的 `records` 中；两者都交由编辑器管理。
+使用 `authoredRevert(editor, changeId)` 可跨后续编辑、重新加载以及实时协同房间，将单次记录的接受或拒绝决定回溯恢复为待定状态：
 
 ```tsx
+import { authoredRevert } from 'platejs/authored';
+
+authoredRevert(editor, changeId);
+```
+
+`authoredRevert` 会通过编辑器的历史栈重放该决定步骤，并遵循只读和仅建议视图防护机制。
+
+编辑器和视图提交会自动归属于在 `createEditor({ userId })` 上设置的作者，而系统、同步、工作区远程、分支以及历史重放提交则保持未归属状态。在 React 控件中使用 `useEditorHistory` 来连接撤销和重做按钮：
+
+```tsx
+import { useEditorHistory } from 'platejs/react';
+
+function UndoButton() {
+  const { canUndo, undo } = useEditorHistory();
+
+  if (!canUndo) return null;
+
+  return (
+    <button onClick={undo} type="button">
+      Undo edit
+    </button>
+  );
+}
+```
+
+`useEditorHistory` 还接受 `onMissingParent` 并返回用于选择性多项回滚的 `revert`，同时遵循根可见性和只读限制。使用 `initialState: { ignoredOrigins, trackedOrigins }`（`platejs`）配置 `HistoryPlugin` 以过滤 origin，并从 `platejs/history` 导入因果选择性历史类型（`HistoryScopeFilter`、`HistoryRevertTarget`、`HistoryMissingParentPolicy`、`HistoryReplayOptions`、`HistoryRevertOptions`）。
+
+### 处理表格更改
+
+接受带有删除线标记的表格、行或列，或拒绝提议的表格、行或列，会将其连同其内部的所有待定更改（包括其他作者的文本）一同移除。在表格未发生后续更改的前提下，执行一次撤销可恢复该表格、行或列，并使这些更改恢复为待定状态。完全处于被移除表格、行或列内部的更改将不会产生审核结论，因此其卡片会消失，且 `authoredOutcome(editor, id)` 会对其返回 `null`，如[作者更改](/docs/authored-changes#how-a-change-left-the-review)所述。标记删除或添加该表格、行或列的更改则会保留其审核结论。
+
+待定删除的列在等待处理期间会保持各显示列的宽度，并在复制时保留这些显示宽度。当表格包含待定的行、列或格式建议，或作为整体处于待定删除状态时，尺寸调整手柄会保持隐藏，并且两种模式都会拒绝：在被删除线标记的表格、行或列内部或跨其进行编辑；通过 Backspace 或 Delete 跨删除线表格合并段落；以及在 Editing 模式下对该表格进行结构或属性更改（移除整行或整个表格除外）。当发生拒绝时，`SuggestionKit` 会弹出 Toast 提示。
+
+## 保存与重新加载
+
+保存由 `valueOf(editor)` 返回的完整值。待审核标记保存在每个节点的 `authored` 属性中，审核记录则保存在文档的 `records` 中；这两者均交由编辑器维护。
+
+```tsx
+import { valueOf } from 'platejs';
+import { commentsAnchors } from 'platejs/comments';
+
 const savedDocument = valueOf(editor);
 const savedAnchors = commentsAnchors(editor);
 ```
 
-按同一个应用版本原子保存文档与评论锚点，线程行保存在应用的表中。加载前验证关联，并使用相同的内容插件。只保存 `children` 会丢失审阅记录。
+针对同一应用版本，原子化地持久化存储文档及其评论锚点，并将 `commentsGetThreads(editor)` 保存于其旁。加载前请校验该关联关系，并使用相同的内容插件。如果仅保存 `children`，审核记录将会丢失。
 
-创建新 editor，将文档传给 `initialValue`，并配置 `CommentsPlugin.configure({ initialState: { initialComments: { anchors: savedAnchors, threads } } })`，其中 `threads` 从应用的表读取。本地 undo stack 从空开始。文档保留每个 change 的作者和 ID，使回复仍可定位同一建议。将 `userId` 设置为当前作者；加载其他作者的建议不需要切换身份或重放编辑。历史预览和恢复请参阅[当前对话与历史目标的关联](/cn/docs/comment#历史版本)。
+使用保存的文档作为 `initialValue` 创建全新的编辑器，并配置 `CommentsPlugin.configure({ initialComments: { anchors: savedAnchors, threads } })`（传入保存的 `threads`）。本地撤销栈初始为空。文档会保留每个更改的作者和 ID，以便回复能正确定位到相同的建议。将 `userId` 设置为当前作者；加载其他作者的建议无需更改该 ID，也无需重放他们的编辑。对于历史预览和恢复，可[将当前讨论与所选修订版本的定位目标进行关联](/docs/comment#document-history-and-versions)。
 
-选择显式的[导出投影](/cn/docs/authored-changes#导出显式投影)。HTML 与 Markdown 只携带可见的 `accepted` 或 `proposed` content。Plate 需要恢复审阅时保存 authored JSON；需要 Word revision 时使用 DOCX `review` export。
+选择明确的[导出投影](/docs/authored-changes#export-explicit-projections)。HTML 和 Markdown 仅携带可见的 `accepted` 或 `proposed` 内容。当 Plate 需要恢复审核状态时，请保存 authored JSON；若需要 Word 修订记录，请使用 DOCX `review` 导出。
 
-## Headless 用法
+## 无界面（Headless）用法
 
-使用 `AuthoredPlugin` 可在不安装 React、Comments 或复制 UI 的情况下获得语义 decoration，并通过其 API 设置建议模式：
+在不使用 React、Comments 或复制的 UI 时，可使用 `AuthoredPlugin` 进行语义修饰，并通过其 API 设置建议模式：
 
 ```tsx title="suggestion-editor.ts" showLineNumbers
 import { ParagraphPlugin, createEditor } from 'platejs';
@@ -288,13 +346,13 @@ const editor = createEditor({
 authoredSetView(editor, { intent: 'propose' });
 ```
 
-带标记的文本和元素提供 `data-editor-authored-change`、`data-editor-authored-kind`、`data-editor-authored-author`、`data-editor-authored-groups` 和 `data-editor-authored-color`。除 `color` 外，每个属性都是以空格分隔的列表；`color` 是该元素所绘制修改的作者的调色板槽位，取值 0 到 6：当前编辑器用户自己的修改固定为槽位 0，其他作者映射到槽位 1 到 6，因此每位作者无论修改在哪张卡片上都只用一种颜色。待处理删除的 `kind` 包含 `delete`。通过 plugin 的 `render.contentAttributes` 为这些属性配置样式。静态 preset 可以为 `AuthoredPlugin` 配置服务端安全的属性对象；`SuggestionKit` 提供交互编辑器的默认样式。
+标记的文本和元素会暴露 `data-editor-authored-change`、`data-editor-authored-kind`、`data-editor-authored-author`、`data-editor-authored-groups` 和 `data-editor-authored-color`。除 `color` 外，每个属性均包含空格分隔的列表；`color` 包含元素所绘制更改的作者对应的调色板插槽索引（0 到 6）：插槽 0 代表当前编辑器用户自身的更改，插槽 1 到 6 代表其他作者，因此无论卡片承载何种更改，每个作者都会绘制同一种颜色。待定删除的 `kind` 中包含 `delete`。可通过插件的 `render.contentAttributes` 针对这些属性添加应用样式。静态预设可为 `AuthoredPlugin` 配置服务器安全的属性对象；`SuggestionKit` 则提供了开箱即用的默认样式。
 
-## Discussion 审阅
+## 讨论式审核
 
-添加 [DiscussionKit](/docs/discussion) 可获得接受和拒绝卡片，以及附加到 change 的回复。它将可选 Comments 数据与原生 authored change 组合；审阅展示仍是复制的应用代码。
+添加 [DiscussionKit](/docs/discussion) 以使用接受/拒绝卡片以及附加到更改上的回复。它将可选的 Comments 数据与原生作者更改相结合；审核界面的呈现仍保留为复制的应用程序代码。
 
-以 authored change ID 为 target，即可通过编程方式附加对话：
+若要以编程方式关联讨论，请以作者更改 ID 为目标：
 
 ```tsx
 import { CommentsPlugin } from 'platejs/comments';
@@ -312,25 +370,41 @@ if (result.status === 'applied') {
 }
 ```
 
-结果不是 `applied` 或抛出异常时保留输入。Comments 通过 `initialState.mutate` 授权持久化写入，只发布已提交的规范记录。接受或拒绝 change 是可撤销的文档操作；它隐藏审阅卡片，但不删除或解决讨论。之后 **All comments** 会用审阅结果标注该 thread，例如 **Suggestion accepted**；见[评论](/cn/docs/comment#发现对话)。Undo 恢复待处理 change，并保留消息与解决状态。手动解决或重新打开 thread 默认加入会话撤销（接受或拒绝建议后的自动解决可传入 `{ history: 'skip' }`）。
+未应用的结果和抛出错误时应保留输入内容。评论存储区决定了谁拥有写入权限。接受或拒绝更改是一项可以撤销的文档操作；它会隐藏审核卡片，但不会删除或解决其对应的讨论。**所有评论**随后会用审核操作的说明来标记该线程，例如**建议已接受**；详见[评论](/docs/comment#discover-conversations)。撤销操作会恢复待定更改，并完整保留其消息和解决状态。撤销绝不会解决或重新打开讨论线程。当接入 [Sync](/docs/sync) 时，保留的离线编辑也可以通过 `syncDismiss(editor, id, 'suggest')`（返回 `{ status: 'suggested', seq }`）作为建议提交。
 
 ## API 参考
 
 ### `AuthoredPlugin`
 
-从 `platejs/authored` 导入。它管理 change record、身份、view 的 intent，以及无 CSS 的语义 `data-editor-authored-*` 属性。
+从 `platejs/authored` 导入。它管理更改记录、身份标识、视图意图、决定回溯（`authoredRevert`）以及无需 CSS 的语义化 `data-suggestion-*` 属性。
 
 ### `AuthoredReactPlugin`
 
-从 `platejs/authored/react` 导入。它在 `AuthoredPlugin` 上添加精确 view 的活动状态和指针激活。
+从 `platejs/authored/react` 导入。它扩展了 `AuthoredPlugin`，增加了针对具体视图的激活状态和指针激活能力。
 
-### React hooks
+### React Hooks
 
-| Hook | 结果 |
+| Hook | 返回结果 |
 | --- | --- |
-| `useAuthoredChanges(blockKey)` | 该 key 对应区块的审阅卡片摘要。 |
-| `useActiveAuthored()` | View 局部活动卡片的 `activeId` 和 `setActiveId` 函数。 |
+| `useAuthoredChanges(query?)` | 文档顺序的待审核卡片摘要列表，可选择通过 `{ at?, authorId? }` 过滤。 |
+| `useActiveAuthored()` | 视图本地活跃卡片的 `activeId` 以及 `setActiveId` 函数。 |
+| `useEditorHistory({ filter?, onMissingParent? })` | 来自 `platejs/react`：支持感知视图的 `undo`、`redo`、`revert`、`historyOf`，以及支持可选按作者筛选的 `HistoryScopeFilter`（`{ authors: [authorId] }`）。 |
 
 ### `SuggestionKit`
 
-复制的 registry kit 为 `AuthoredReactPlugin` 配置内容根节点样式。通用 editor 组件与建议功能保持独立。审阅卡片、Comments 集成、工具栏和 popover 保留在 registry 代码中。
+复制的注册表工具包，使用内容根节点样式、拒绝 Toast 和 `SuggestionHoverActions` 配置 `AuthoredReactPlugin`。在仅限点击的应用中，可使用 `createSuggestionKit({ hoverActions: false })` 禁用悬停快捷操作胶囊，或通过传入 `enabled` 直接挂载 `SuggestionHoverActions`。通用编辑器组件与建议功能保持解耦。审核卡片、评论集成、工具栏和浮层仍属于注册表代码。
+
+## 组件
+
+安装此插件复制的 UI 组件：
+
+```bash
+npx shadcn@latest add @plate/suggestion
+```
+
+<ComponentProps name="suggestion" />
+## Pro 与 Business
+
+<TemplateSpotlight id="suggestion" />
+
+Plate Pro 提供了用于带保护的 Word `.docx` 审阅修订导入和导出（含 SHA-256 摘要、条款规则库和多作者更改请求辅助函数）的 [`@plate-pro/legal-redlines`](/docs/pro/slices/legal-redlines)、用于基于角色范围的分享链接和 `Commenter` 仅建议权限的 [`@plate-pro/doc-share`](/docs/pro/slices/doc-share)，以及用于章节审批流的 [`@plate-pro/governance`](/docs/pro/slices/governance)。Plate Business 增加了 [`@plate-business/security-kernel`](/docs/business/security-kernel) 和 `plate verify` CI 探测工具，用于服务端强制的仅建议约束、版本绑定的审批卡点、签名比对凭证和不可篡改的审计日志。详见[定价页面](/pricing)。

@@ -1,71 +1,123 @@
 ---
-title: 提示框
+title: Callout
+description: 在带有样式的 callout 块中高亮显示重要信息或注释。
 docs:
-  - route: /docs/components/callout
-    title: 提示框元素
+  - route: /docs/components/procedure-runner
+    title: Procedure Runner
+  - route: /pricing
+    title: Pro & Business
 ---
 
-<ComponentPreview name="callout-demo" />
+<ComponentPreview name="callout-demo" caption="Edit inside the callout block and pick a variant or emoji icon from its header controls." />
 
 <PackageInfo>
 
-## 功能特性
+## 特性
 
-- 多块提示框容器，可包含段落、列表、代码块、引用和嵌套区块
-- 中性的可选 `variant`、`icon` 和 `backgroundColor` 文档属性，默认视觉样式、背景色板和表情选择器由复制到应用中的 UI 提供
-- 提供包裹（wrap）、解除包裹（unwrap）、切换（toggle）、插入（insert）和复用插入（upsert）转换
-- 双重 Markdown 序列化：支持 GitHub Flavored Markdown 警报（`> [!NOTE]` .. `> [!CAUTION]`），含自定义图标、颜色或额外属性时回退到 `<callout>` MDX 标签
+- 支持包含段落、列表、代码块、引用以及嵌套块的多块级 Callout 容器
+- 中立的可选文档属性：`variant`、`icon`、`backgroundColor` 和 `actions`，搭配复制即用的 UI 样式、背景色色板、Emoji 选择器和可点击的工作流按钮
+- 支持包裹（Wrap）、解包（Unwrap）、切换（Toggle）、插入（Insert）和更新/插入（Upsert）转换操作
+- 双重 Markdown 序列化支持：GitHub Flavored Markdown Alerts（`> [!NOTE]` .. `> [!CAUTION]`），以及针对自定义图标、颜色、工作流操作和额外属性的回退方案 `<callout>` MDX
 
 </PackageInfo>
 
 ## 文档模型
 
-Callout 节点是一个多块容器（`blockContent`，`min: 1`），仅包含可选的中性属性：
+Callout 节点是一个块级容器（`blockContent`，`min: 1`），包含可选的中立元数据和可选的声明式工作流 `actions`：
 
 ```tsx
 const value = [
   {
     type: 'callout',
-    variant: 'note',
+    variant: 'warning',
+    actions: [
+      {
+        id: 'trigger-rollback',
+        label: 'Rollback release',
+        kind: 'webhook',
+        confirm: 'Roll back production to the previous build?',
+        payload: { webhookKey: 'deploy-rollback' },
+      },
+    ],
     children: [
-      { type: 'paragraph', children: [{ text: '第一段正文。' }] },
+      { type: 'paragraph', children: [{ text: 'First paragraph.' }] },
       {
         type: 'paragraph',
         indent: 1,
         listType: 'bulleted',
-        children: [{ text: '嵌套列表项。' }],
+        children: [{ text: 'Nested list item.' }],
       },
     ],
   },
 ];
 ```
 
-`CalloutPlugin` 不会在节点上写入默认的 `icon`、`variant` 或 `backgroundColor`。视觉样式与默认图标由复制的 UI（`CalloutElement` 与 `CalloutElementStatic`）负责。导出 Word 时，`exportDocx` 默认保持中性，并在传入 `styles.callout.variants`（见 `DOCX_EXPORT_STYLES`）时应用对应变体的背景色与左侧强调边框。
+`CalloutPlugin` 默认不会在节点上设置 `icon`、`variant`、`backgroundColor` 或 `actions`。当设置 `actions` 时，它必须是一个包含 1 到 16 个 `CalloutAction` 对象的非空数组，且每个对象包含唯一的非空 `id` 值、非空 `label` 字符串、可选的 `kind` 和 `confirm` 字符串，以及可选的纯 JSON `payload` 对象（不含原型污染键）。若要移除 `actions` 属性，请使用 `unset('actions')`，而不是存储一个空数组。
+
+复制到项目中的 UI（`CalloutElement` 和 `CalloutElementStatic`）负责视觉样式、回退图标以及按钮渲染。HTML 序列化会将合法的 `actions` 存储在 `data-editor-html-callout-actions` 中，并在导入时忽略畸形值。对于 Word 导出，`exportDocx` 默认保持 callout 样式中立；当提供了 `styles.callout.variants`（在 `DOCX_EXPORT_STYLES` 中配置）时，会应用按变体着色的背景阴影和左侧强调边框；并在存在 `actions` 时追加带有 `lossy-content` 诊断信息的易读段落 `Actions: [Label]`。
 
 ## Markdown 序列化
 
-`CalloutPlugin` 注册了两组 Markdown 映射：
+`CalloutPlugin` 注册了两种 Markdown 映射：
 
-- **GFM 警报（优先级 `5`）：** 将 GitHub 警报引用块（`> [!NOTE]`、`> [!TIP]`、`> [!IMPORTANT]`、`> [!WARNING]`、`> [!CAUTION]`）解码为小写 `variant` 的 `callout` 节点；当节点仅使用上述五种变体且不含自定义 `icon`、`backgroundColor` 或额外块属性时，编码回 GFM 警报语法。
-- **`<callout>` MDX 回退（优先级 `0`）：** 当包含自定义 `icon`、`backgroundColor`、自定义 `variant` 或额外块属性（如 `indent`）时，编码与解码 `<callout>` 块标签。
+- **GFM Alerts（优先级 `5`）：** 将 GitHub 警告引用块（`> [!NOTE]`、`> [!TIP]`、`> [!IMPORTANT]`、`> [!WARNING]`、`> [!CAUTION]`）解码为具有小写 `variant` 的 `callout` 节点。将规范的告警 callout（属于这五种变体之一且无自定义 `icon`、`backgroundColor`、`actions` 或额外块级属性）编码回 GFM alert 语法。
+- **`<callout>` MDX 回退（优先级 `0`）：** 当存在自定义 `icon`、`backgroundColor`、`actions`（编码为带引号的 JSON 属性）、自定义 `variant` 或额外块级属性（如 `indent`）时，解码和编码 `<callout>` 流式元素。
 
-优先级 `10` 的自定义 Markdown 映射可以覆盖这两组内置映射。
+优先级为 `10` 的自定义 Markdown 映射将覆盖这两个内置映射。
 
-## 套件使用
+## 工作流操作与运行视图
+
+使用来自 `@/components/editor/callout` 的 `CalloutActionProvider` 包裹编辑器，以处理可点击的工作流按钮、运行时禁用或完成状态以及内联确认提示。设置 `mode="run"` 可以在只读运行视图中隐藏仅供作者使用的变体、颜色、Emoji 和操作编辑控件，同时保持工作流按钮的交互性。
+
+```tsx
+import type * as React from 'react';
+
+import {
+  type CalloutActionHandler,
+  CalloutActionProvider,
+} from '@/components/editor/callout';
+
+export function CalloutRunWrapper({
+  children,
+  onRunAction,
+}: {
+  children: React.ReactNode;
+  onRunAction: CalloutActionHandler;
+}) {
+  return (
+    <CalloutActionProvider
+      mode="run"
+      getActionState={(_calloutId, _action) => ({
+        disabled: false,
+        status: 'idle',
+      })}
+      onAction={onRunAction}
+    >
+      {children}
+    </CalloutActionProvider>
+  );
+}
+```
+
+对于可重复的检查清单、诊断分支以及运行记录与编写模板保持分离的 Runbook，可在 `CalloutKit`、`ListKit`、`DetailsKit` 和 `FieldKit` 之外安装 [Procedure Runner](/docs/components/procedure-runner)（`@plate/procedure-runner`，导出 `ProcedureRunView` 和纯 runner 辅助函数）。
+
+<ComponentPreview name="procedure-demo" caption="Switch between Template and Run View, complete the Stop Step, answer the diagnostic field to reveal a branch, and trigger the confirmed workflow callout button without mutating the template." />
+
+## Kit 用法
 
 <Steps>
 
 ### 安装
 
-最快添加提示框插件的方式是使用 `CalloutKit`，它包含预配置的 `CalloutPlugin` 和 [Plate UI](/docs/installation/plate-ui) 组件。
+添加 callout 插件最快的方式是使用 `CalloutKit`，它包含了预配置的 `CalloutPlugin` 以及 [Plate UI](/docs/installation/plate-ui) 组件。
 
 <ComponentSource name="callout" />
 
-- [`CalloutElement`](/docs/components/callout): 渲染提示框元素
+- [`CalloutElement`](#components)：渲染 callout 元素。
 
-### 添加套件
+### 添加 kit
 
-将套件添加到你的插件中：
+将 kit 添加到你的 plugins 中：
 
 ```tsx
 import { createEditor } from 'platejs';
@@ -73,7 +125,7 @@ import { CalloutKit } from '@/components/editor/callout';
 
 const editor = createEditor({
   plugins: [
-    // ...其他插件
+    // ...otherPlugins,
     ...CalloutKit,
   ],
 });
@@ -81,7 +133,7 @@ const editor = createEditor({
 
 </Steps>
 
-## 手动使用
+## 手动用法
 
 <Steps>
 
@@ -93,7 +145,7 @@ npm install platejs
 
 ### 添加插件
 
-在创建编辑器时，将 `CalloutPlugin` 包含到 Plate 插件数组中。
+在创建编辑器时将 `CalloutPlugin` 包含在 Plate plugins 数组中。
 
 ```tsx
 import { CalloutPlugin } from 'platejs';
@@ -101,7 +153,7 @@ import { createEditor } from 'platejs';
 
 const editor = createEditor({
   plugins: [
-    // ...其他插件
+    // ...otherPlugins,
     CalloutPlugin,
   ],
 });
@@ -109,7 +161,7 @@ const editor = createEditor({
 
 ### 配置插件
 
-你可以通过自定义组件来配置 `CalloutPlugin` 以渲染提示框元素。
+你可以通过自定义组件来配置 `CalloutPlugin` 以渲染 callout 元素。
 
 ```tsx
 import { CalloutPlugin } from 'platejs';
@@ -126,7 +178,7 @@ const editor = createEditor({
 });
 ```
 
-- `component`: 指定 [`CalloutElement`](/docs/components/callout) 来渲染提示框元素
+- `component`：指定 [`CalloutElement`](#components) 来渲染 callout 元素。
 
 </Steps>
 
@@ -134,74 +186,83 @@ const editor = createEditor({
 
 ### `CalloutPlugin`
 
-提示框元素插件。
+Callout 元素插件。
 
-## 转换器
+## Transforms
 
-从 `platejs/callout` 导入独立提示框辅助函数。
+从 `platejs` 导入独立的 callout 辅助函数。
 
 ### `calloutInsert`
 
-向编辑器中插入包含一个空段落的多块提示框元素。
+插入一个预置了一个空段落的多块级 callout 元素。
 
-<API name="calloutInsert">
-<APIParameters>
-<APIItem name="editor" type="Editor | EditorTransaction">
-  目标编辑器或事务。
-</APIItem>
-<APIItem name="props" type="NodeProps<CalloutElement>" optional>
-  <APIItem name="variant" type="string" optional>
-    可选的提示框变体标识（如 `'note'`、`'tip'`、`'important'`、`'warning'`、`'caution'`）
-  </APIItem>
-  <APIItem name="icon" type="string" optional>
-    可选的提示框图标或表情符号。未设置时省略
-  </APIItem>
-  <APIItem name="backgroundColor" type="string" optional>
-    可选的提示框背景颜色
-  </APIItem>
-</APIItem>
-<APIItem name="options" type="BlockInsertOptions" optional>
-  标准区块插入选项，例如 `at`、`after`、`before` 和 `select`
-</APIItem>
-</APIParameters>
-</API>
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | 目标编辑器或事务。 |
+| `props` | `NodeProps<CalloutElement>` *(可选)* | 可选的 callout 属性。 |
+| `props.variant` | `string` *(可选)* | 可选的 callout 变体标识（例如 `'note'`、`'tip'`、`'important'`、`'warning'`、`'caution'`）。 |
+| `props.icon` | `string` *(可选)* | 可选的 callout 图标或 Emoji。未设置时省略。 |
+| `props.backgroundColor` | `string` *(可选)* | 可选的背景颜色覆盖。 |
+| `props.actions` | `readonly CalloutAction[]` *(可选)* | 可选的 1 到 16 个声明式工作流操作的非空列表。 |
+| `options` | `BlockInsertOptions` *(可选)* | 标准块级插入选项，如 `at`、`after`、`before` 和 `select`。 |
 
 ### `calloutUpsert`
 
-插入提示框，或在当前选区位于空单段落提示框内时直接复用而不嵌套。
+在当前选区插入一个 callout，或者复用选区处空的单段落 callout，避免嵌套。
 
 ### `calloutWrap`
 
-用提示框容器包裹选中的区块（或 `at` 指定的区块）。如果 schema 拒绝任意目标块（例如 Details 标题）或目标已在提示框内，则返回 `false` 且不做改动。
+将选中的块（或位于 `at` 的块）包裹在 callout 容器中。如果 Schema 拒绝任何目标块（例如 Details 摘要），或者任何目标已经位于 callout 内部，则返回 `false` 且不进行修改。
 
 ### `calloutUnwrap`
 
-解除选中的提示框容器，保留其直属子块。
+解包选中的 callout 容器，保持其直接子块在原位。
 
 ### `calloutToggle`
 
-当选中的所有区块都位于提示框内时解除包裹，否则将选中区块包裹为提示框。
+当所有选中的块都在 callout 内部时进行解包；否则将选中的块包裹在 callout 中。
 
 ## 类型
 
 ### `CalloutElement`
 
 ```typescript
-import type { CalloutElement } from 'platejs';
+import type { CalloutAction, CalloutElement } from 'platejs';
 ```
 
-`CalloutElement` 从 `CalloutPlugin` 派生。其 schema 包含块级子节点（`min: 1`），并提供可选的 `backgroundColor`、`icon` 和 `variant` 属性。
+`CalloutElement` 派生自 `CalloutPlugin`。其 Schema 包含块级子节点（`min: 1`），并公开可选的 `actions`、`backgroundColor`、`icon` 和 `variant` 属性。
 
-<API name="CalloutElement">
-<APIAttributes>
-  <APIItem name="variant" type="string" optional>
-    可选的提示框变体标识
-  </APIItem>
-  <APIItem name="icon" type="string" optional>
-    可选的图标或表情符号
-  </APIItem>
-  <APIItem name="backgroundColor" type="string" optional>
-    可选的背景颜色覆盖
-  </APIItem>
-</APIAttributes>
-</API>
+**属性**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `variant` | `string` *(可选)* | callout 的可选变体标识。 |
+| `icon` | `string` *(可选)* | 可选的显示图标或 Emoji。 |
+| `backgroundColor` | `string` *(可选)* | 可选的背景颜色覆盖。 |
+| `actions` | `readonly CalloutAction[]` *(可选)* | 可选的 1 到 16 个声明式工作流操作的非空列表。 |
+
+### `CalloutAction`
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `id` | `string` | 必填项，callout 内唯一且已去除首尾空格的操作标识符（最多 64 个字符）。 |
+| `label` | `string` | 必填项，非空且已去除首尾空格的按钮标签（最多 120 个字符）。 |
+| `kind` | `string` *(可选)* | 可选的操作类别标识，如 `'webhook'`、`'approve'`、`'notify'` 或 `'run'`（最多 64 个字符）。 |
+| `confirm` | `string` *(可选)* | 执行操作前显示的可选确认提示文本（最多 500 个字符）。 |
+| `payload` | `Readonly<Record<string, EditorJsonValue>>` *(可选)* | 可选的纯 JSON 元数据对象（深度最多 6 层，最多 64 个键，不允许原型污染键）。 |
+
+
+## 组件
+
+安装此插件的复制即用 UI 组件：
+
+```bash
+npx shadcn@latest add @plate/callout
+```
+
+<ComponentProps name="callout" />
+## Pro 与 Business
+
+Plate Pro 提供 [`@plate-pro/governance`](/docs/pro/slices/governance)，包含规范模板和规则的 SHA-256 修订版本锁定、Stop-Step DAG 强制执行、`platejs/field` 分支门控、工作流 callout 构建器以及人工与 Agent 运行工具。Plate Business 增加了 [`@plate-business/security-kernel`](/docs/business/security-kernel)，提供服务端接管的 `ProcedureRunStore` 持久化（Memory、DO SQLite、Postgres）、WORM 审计恢复、职责分离（SoD）签署以及防 SSRF 的签名 Webhook，均由 `plate verify --suite ai-sandbox` 验证。参见[定价](/pricing)。

@@ -1,39 +1,37 @@
 ---
 title: 分栏
-docs:
-  - route: /docs/components/column
-    title: 分栏节点
+description: 将内容排列为可调整大小的多栏块布局。
 ---
 
-<ComponentPreview name="column-demo" />
+<ComponentPreview name="column-demo" caption="Drag the column divider to resize columns and move or edit blocks across side-by-side columns." />
 
 <PackageInfo>
 
 ## 功能特性
 
-- 在文档中添加 2 栏和 3 栏布局，也可通过添加分栏或侧边拖放扩展至最多五栏
-- 拖动相邻分栏之间的分隔线，在单次可撤销步骤中调整相对 flex 权重，或通过浮动工具栏选择预设与取消分栏
-- 窄屏移动端自动纵向堆叠，宽屏下保持并排权重比例
-- 配合[拖放](/docs/dnd)，把区块拖到另一个区块旁边（它的行内结束边缘，或顶层区块旁编辑器两侧的留白），两者会放入一个新的分栏组；拖到分栏内区块的旁边则添加一栏，最多五栏
+- 向文档中添加双栏和三栏布局，或者通过添加列或并排拖放块来创建最多五栏。
+- 拖动相邻分栏之间的分割线，一步撤销调整其相对弹性权重（flex weights），或从浮动工具栏中选择预设并解散分栏。
+- 在窄视口和宽视口中均可保持分栏并排显示及其相对弹性权重和交互式调整分割线。
+- 结合[拖放（Drag & Drop）](/docs/dnd)，将一个块拖放到另一个块旁边（在其行内末端边缘或顶层块旁边的编辑器侧边内边距），将两者置于新的分栏组中；或拖放到分栏中的块旁边以添加一列，最多支持五栏。
 
 </PackageInfo>
 
-## 套件使用
+## Kit 用法
 
 <Steps>
 
 ### 安装
 
-最快捷的方式是使用 `ColumnKit`，它包含预配置的 `ColumnGroupPlugin` 和 `ColumnItemPlugin` 以及 [Plate UI](/docs/installation/plate-ui) 组件。
+添加分栏功能的最快方式是使用 `ColumnKit`，它包含预配置的 `ColumnGroupPlugin` 和 `ColumnItemPlugin` 以及 [Plate UI](/docs/installation/plate-ui) 组件。
 
 <ComponentSource name="column" />
 
-- [`ColumnGroupElement`](/docs/components/column): 渲染分栏组容器
-- [分栏组件](/docs/components/column): 渲染单个分栏项
+- [`ColumnGroupElement`](#components)：渲染分栏组容器。
+- [Column 组件](#components)：渲染单个分栏项。
 
-### 添加套件
+### 添加 Kit
 
-将套件加入插件列表：
+将 Kit 添加到你的插件中：
 
 ```tsx
 import { createEditor } from 'platejs';
@@ -41,7 +39,7 @@ import { ColumnKit } from '@/components/editor/column';
 
 const editor = createEditor({
   plugins: [
-    // ...其他插件,
+    // ...otherPlugins,
     ...ColumnKit,
   ],
 });
@@ -49,7 +47,7 @@ const editor = createEditor({
 
 </Steps>
 
-## 手动配置
+## 手动用法
 
 <Steps>
 
@@ -61,7 +59,7 @@ npm install platejs
 
 ### 添加插件
 
-将 `ColumnGroupPlugin` 加入编辑器。它会把 `ColumnItemPlugin` 作为必需的结构依赖安装。
+将 `ColumnGroupPlugin` 添加到编辑器中。它会自动安装作为必需结构依赖的 `ColumnItemPlugin`。
 
 ```tsx
 import { ColumnGroupPlugin } from 'platejs';
@@ -69,7 +67,7 @@ import { createEditor } from 'platejs';
 
 const editor = createEditor({
   plugins: [
-    // ...其他插件,
+    // ...otherPlugins,
     ColumnGroupPlugin,
   ],
 });
@@ -77,7 +75,7 @@ const editor = createEditor({
 
 ### 配置插件
 
-配置分栏组；需要替换依赖的渲染组件时，再加入完整的 `ColumnItemPlugin` 描述符。
+当你需要替换该依赖项的渲染组件时，配置该组并添加完整的 `ColumnItemPlugin` 描述符。
 
 ```tsx
 import { ColumnGroupPlugin, ColumnItemPlugin } from 'platejs';
@@ -96,11 +94,11 @@ const editor = createEditor({
 });
 ```
 
-- `component`: 指定 [`ColumnGroupElement`](/docs/components/column) 渲染分栏组容器，以及[分栏组件](/docs/components/column)渲染单个分栏。
+- `component`：指定 [`ColumnGroupElement`](#components) 渲染分栏组容器，并使用 [column 组件](#components) 渲染单个分栏。
 
 ### 转换为工具栏按钮
 
-添加一个直接调用 `ColumnGroupPlugin` 的结构化操作。仅在选中一个位于分栏外的符合条件的区块时启用。
+添加直接调用 `ColumnGroupPlugin` 的结构性操作。仅当选中分栏外恰好一个符合条件的块时才启用它。
 
 ```tsx
 import { Columns3Icon } from 'lucide-react';
@@ -124,13 +122,13 @@ const turnIntoItem = {
 
 ### `ColumnGroupPlugin`
 
-负责分栏组，并要求安装 `ColumnItemPlugin`。
+管理分栏组并依赖 `ColumnItemPlugin`。
 
 ### `ColumnItemPlugin`
 
-负责由 `ColumnGroupPlugin` 安装的结构分栏项。仅在替换其默认配置或组件时直接加入。
+管理由 `ColumnGroupPlugin` 安装的结构性分栏项。仅在需要替换其默认配置或组件时才直接添加它。
 
-## 类型定义
+## 类型
 
 ### `ColumnGroupElement`
 
@@ -140,17 +138,15 @@ const turnIntoItem = {
 
 继承自 `ElementNode`。
 
-<API name="ColumnItemElement">
-<APIAttributes>
-  <APIItem name="width" type="number" optional>
-    相对于同级分栏的正有限数字 flex 权重（默认为 `1`，等于 `1` 时省略）
-  </APIItem>
-</APIAttributes>
-</API>
+**属性**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `width` | `number` *(可选)* | 相对于同级分栏的正有限数值弹性权重（默认为 `1`，等于 `1` 时省略）。 |
 
 ## 能力
 
-分栏组插件负责组操作，分栏项插件负责项操作：
+组插件管理组操作。项插件管理项操作：
 
 ```tsx
 import {
@@ -188,21 +184,28 @@ export function manageColumns(
 }
 ```
 
-组命令也可通过 `platejs/column` 导出的 `columnGroup*` 辅助函数（如 `columnGroupInsert`、`columnGroupSetColumns`）调用；项命令通过 `columnItemInsert` 和 `columnItemSelectAll` 调用。
+组命令作为 `columnGroup*` 辅助函数（`columnGroupInsert`、`columnGroupSetColumns`、`columnGroupResizeColumns` 等）从 `platejs` 导出；项命令导出为 `columnItemInsert` 和 `columnItemSelectAll`。
 
-- `insert` 在当前区块之后插入一组分栏项（拒绝在分栏内嵌套插入）。`select: true` 选中首个段落；
-  `replaceEmpty: true` 在同一个撤销步骤中替换空的来源区块。`after` 指定来源区块，
-  `at` 指定节点插入位置。
-- `upsert` 与 `insert` 类似，在目标区块尚无分栏组时插入，已有匹配分栏组时原地更新。
-- `setColumns` 修改现有分栏组的数量和数字 flex 权重，同时保持锁定分栏的权重不变。
-- `resizeColumns` 按实时 `NodeKey` 调整一对相邻内容分栏的数字 flex 权重，不修改其他同级分栏。
-- `insertColumn` 在目标分栏前或后插入新分栏，权重取当前分栏组的平均值，最多五栏。
-- `removeColumn` 在三栏及以上的分栏组中删除目标分栏；在两栏组中删除该栏并结构化展开剩余分栏。
-- `unwrap` 按顺序将所有分栏内的区块结构化提升到父容器中。
-- `toggle` 将当前区块转换为分栏组，或更新已有分栏组的布局。
-- `selectAll` 将栏内选区扩展到整个分栏组。
+- `insert` 在当前块之后插入一组分栏项（拒绝嵌套在分栏内）。`select: true` 会选中其第一个段落；`replaceEmpty: true` 会在同一个历史记录步骤中替换空来源。使用 `after` 指定另一个来源块，或使用 `at` 明确指定节点插入位置。
+- `upsert` 像 `insert` 一样插入分栏组，如果目标块已有匹配的分栏组，则更新它。
+- `setColumns` 更改现有组的分栏数量和数值弹性权重，同时保持锁定列的权重不变。
+- `resizeColumns` 通过两个相邻内容分栏的实时 `NodeKey` 更新其数值弹性权重，而不改变其他同级项。
+- `insertColumn` 在某列之前或之后插入同级列，其权重为该组的平均权重，最多支持五个内容列。
+- `removeColumn` 从包含三列或更多列的组中删除一列，或者在双栏组中删除一列并在结构上解散剩余的一列。
+- `unwrap` 在结构上按顺序将每个分栏的内部块提升到父容器中。
+- `toggle` 将活动块转换为分栏组或更新现有组的布局。
+- `selectAll` 将分栏内的选区扩展到整个分栏组。
 
-当某栏仅包含一个空白普通段落时，在段落开头按 Backspace 会移除该栏（两栏组会自动展开），并让位给标题、列表、缩进段落以及提及等行内内容。
+当分栏中唯一的内容块是空纯文本段落时，在其开头按下 Backspace 会移除该分栏（在双栏组中会解散分栏），同时对标题、列表、缩进段落以及提及等行内内容让行（不触发移除）。
 
-`ColumnGroupPlugin` 还通过 `insertSlice` 构建侧边放置，因此
-`replace(editor, { nodes, to: { key, side: 'end' } })` 会把区块放到顶层区块旁的新分栏组中，或作为新的一栏放到分栏内区块旁，最多五栏。新加的一栏取分栏组的平均 flex 权重，无需重写其他同级分栏宽度。参见[在区块旁构建](/cn/docs/dnd#在区块旁构建)。
+`ColumnGroupPlugin` 还通过 `insertSlice` 构建侧边拖放，因此 `replace(editor, { nodes, to: { key, side: 'end' } })` 可以将块放置在顶层块旁边的新组中，或者放置在分栏内的块旁边作为新列（最多五列）。添加新列会赋予其该组的平均弹性权重，而不会重写同级列的宽度。参见[在块旁构建](/docs/dnd#build-beside-a-block)。
+
+## 组件
+
+安装此插件复制的 UI 组件：
+
+```bash
+npx shadcn@latest add @plate/column
+```
+
+<ComponentProps name="column" />

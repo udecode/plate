@@ -310,7 +310,7 @@ function buildNewProjectPrompt(
 }
 
 export function buildSetupPrompt({
-  channel = 'beta',
+  channel = 'stable',
   framework = 'next',
   from = 'v53',
   mode = 'new',

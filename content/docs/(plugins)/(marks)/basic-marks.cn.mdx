@@ -1,105 +1,162 @@
 ---
 title: 基础标记
-description: 常用的文本样式功能。
+description: 应用粗体、斜体、下划线、代码和高亮等行内文本格式标记。
 docs:
   - route: /docs/components/mark-toolbar-button
     title: 标记工具栏按钮
+  - route: /docs/toolbar
+    title: 工具栏
 ---
 
-<Cards>
+基础标记（Basic Marks）涵盖常见的行内格式标记：粗体、斜体、下划线、删除线、行内代码、下标、上标、高亮和键盘按键（kbd）。该包提供标记插件和转换方法；Registry Kit 则补充了叶子节点组件、工具栏集成以及 Markdown 风格的输入规则。
 
-<Card icon="bold" title="加粗" href="/docs/bold">
-应用加粗格式来强调重要文本。
-</Card>
+<ComponentPreview name="basic-marks-demo" caption="Select text and toggle bold, italic, underline, code, highlight, strikethrough, or sub/superscript marks." />
 
-<Card icon="italic" title="斜体" href="/docs/italic">
-应用斜体格式以实现强调或风格效果。
-</Card>
+<PackageInfo>
 
-<Card icon="underline" title="下划线" href="/docs/underline">
-为文本添加下划线格式。
-</Card>
+## 特性
 
-<Card icon="strikethrough" title="删除线" href="/docs/strikethrough">
-应用删除线格式表示已删除内容。
-</Card>
+- 针对常见标记键的叶子节点插件。
+- 通过各个标记插件提供切换（Toggle）转换能力。
+- 支持语义化标签与样式的 HTML 反序列化。
+- Registry Kit 中包含 Markdown 风格的输入规则。
+- 提供用于代码、高亮和键盘文本的 Registry 叶子节点组件。
+- 通过 `MarkToolbarButton` 提供工具栏支持。
 
-<Card icon="code" title="代码" href="/docs/code">
-格式化内联代码片段和技术术语。
-</Card>
+</PackageInfo>
 
-<Card icon="subscript" title="下标" href="/docs/subscript">
-将文本格式化为下标用于数学表达式。
-</Card>
-
-<Card icon="superscript" title="上标" href="/docs/superscript">
-将文本格式化为上标用于数学表达式。
-</Card>
-
-<Card icon="kbd" title="键盘键" href="/docs/kbd">
-显示键盘快捷键和组合键。
-</Card>
-
-<Card icon="highlight" title="高亮" href="/docs/highlight">
-用背景色高亮重要文本。
-</Card>
-
-</Cards>
-
-<ComponentPreview name="basic-marks-demo" />
-
-## 套件使用
+## Kit 用法
 
 <Steps>
 
-### 安装
+### 添加 Kit
 
-`BasicMarksKit` 集成了加粗、斜体、下划线、删除线、代码、下标、上标、高亮和键盘键标记的插件，以及来自 [Plate UI](/docs/installation/plate-ui) 的相应 UI 组件。同时也注册了这些 mark family 自带的 Markdown input rules。
+`BasicMarksKit` 是完整的客户端 Registry Kit。它包含标记插件、输入规则、`CodeLeaf`、`HighlightLeaf` 以及 `KbdLeaf`。
 
 <ComponentSource name="basic-marks" />
 
-- [`CodeLeaf`](/docs/components/code): 渲染内联代码元素。
-- [`HighlightLeaf`](/docs/components/highlight): 渲染高亮文本元素。
-- [`KbdLeaf`](/docs/components/kbd): 渲染键盘快捷键元素。
-
-### 添加套件
-
-将套件添加到你的插件中：
-
 ```tsx
 import { createEditor } from 'platejs';
+
 import { BasicMarksKit } from '@/components/editor/basic-marks';
 
-const editor = createEditor({
-  plugins: [
-    // ...其他插件
-    ...BasicMarksKit,
-  ],
+export const editor = createEditor({
+  plugins: [...BasicMarksKit],
 });
+```
+
+### 添加工具栏按钮
+
+使用 `MarkToolbarButton` 直接切换标记状态。
+
+```tsx
+import { BoldPlugin } from 'platejs';
+import { BoldIcon } from 'lucide-react';
+
+import { MarkToolbarButton } from '@/components/editor/mark-toolbar-button';
+
+export function BoldToolbarButton() {
+  return (
+    <MarkToolbarButton plugin={BoldPlugin} tooltip="Bold">
+      <BoldIcon />
+    </MarkToolbarButton>
+  );
+}
 ```
 
 </Steps>
 
-该套件默认启用常见的 mark 快捷输入，例如：
+## 职责划分
 
-- `**bold**` / `__bold__`
-- `*italic*` / `_italic_`
-- `` `code` ``
-- `~~strike~~`
-- `~sub~`
-- `^sup^`
-- `==highlight==`
+| 层面 | 归属 | 功能说明 |
+|---------|-------|--------------|
+| `BasicMarksKit` | Registry | 配置包含输入规则和客户端叶子节点组件的完整标记集合。 |
+| `BaseBasicMarksKit` | Registry | 配置静态/基础标记插件，包含静态代码、高亮和 kbd 叶子节点。 |
+| 独立标记插件 | `platejs` | 提供标记键、HTML 解析、渲染标签和 `toggle` 转换。 |
+| `MarkToolbarButton` | Registry UI | 读取标记状态并调用标记工具栏 Hook。 |
 
-完整运行时模型请参阅 [Plugin Input Rules](/docs/plugin-input-rules)。
+该包独立导出各项标记功能，Registry 则提供可编辑与静态标记预设。
+
+## 标记集
+
+| 标记 | 插件 | 默认属性 | 快捷键 | 渲染标签 | 说明 |
+|------|--------|-----|----------|--------|-------|
+| 粗体 | `BoldPlugin` | `bold` | `Mod+B` | `strong` | 反序列化 `strong`、`b` 以及任何 600 及以上的 `font-weight`。 |
+| 斜体 | `ItalicPlugin` | `italic` | `Mod+I` | `em` | 反序列化 `em`、`i` 和斜体字体样式。 |
+| 下划线 | `UnderlinePlugin` | `underline` | `Mod+U` | `u` | 反序列化 `u` 和下划线文本装饰。 |
+| 删除线 | `StrikethroughPlugin` | `strikethrough` | `Mod+Shift+X` | `s` | 使用定向选区亲和性（directional selection affinity）。 |
+| 行内代码 | `CodePlugin` | `code` | `Mod+E` | `code` | 使用强选区亲和性（hard selection affinity）并跳过 `pre` HTML 父元素。 |
+| 下标 | `ScriptPlugin` | `script: 'sub'` | `Mod+,` | `sub` | 与上标共享 `ScriptPlugin`；切换启用时会清除 `'sup'`。 |
+| 上标 | `ScriptPlugin` | `script: 'sup'` | `Mod+.` | `sup` | 与下标共享 `ScriptPlugin`；切换启用时会清除 `'sub'`。 |
+| 高亮 | `HighlightPlugin` | `highlight` | `Ctrl+Shift+H` | `mark` | 使用定向选区亲和性。保留 `Cmd+Shift+H` 避免与 macOS 的查找替换冲突。 |
+| 键盘按键 | `KbdPlugin` | `kbd` | 无 | `kbd` | 使用强选区亲和性。 |
+
+`PLUGINS.*` 用于标识各项功能。可复用代码可通过 `pluginElementType(editor, Plugin)` 读取其配置的文本属性。
+
+布尔型标记插件导出了独立的切换辅助函数（如 `boldToggle(editor)`、`italicToggle(editor)` 等）。`ScriptPlugin` 则提供了 `scriptToggle(editor, 'sub' | 'sup')`。
+
+[清除格式](/docs/clear-formatting) 可一次性移除集合中的所有标记。
+
+## 输入规则
+
+`BasicMarksKit` 会显式注册输入规则。核心包中的插件默认不启用它们。
+
+| 规则系列 | Kit 注册内容 |
+|-------------|------------------|
+| `BoldRules.markdown` | `variant: '*'` 和 `variant: '_'` |
+| `ItalicRules.markdown` | `variant: '*'` 和 `variant: '_'` |
+| `CodeRules.markdown` | 默认行内代码规则 |
+| `StrikethroughRules.markdown` | 默认删除线规则 |
+| `ScriptRules.markdown` | `value: 'sub'` 或 `value: 'sup'` |
+| `HighlightRules.markdown` | `variant: '=='` |
+| `MarkComboRules.markdown` | 粗体/斜体/下划线组合 |
+
+关于运行时模型，请参阅 [Plugin Input Rules](/docs/plugin-input-rules)。
 
 ## 手动使用
+
+当你需要自行组合标记时，请安装该包。
 
 ```bash
 npm install platejs
 ```
 
-### 添加工具栏按钮
+仅添加你需要的标记。
 
-你可以将 [`MarkToolbarButton`](/docs/components/mark-toolbar-button) 添加到 [工具栏](/docs/toolbar) 来控制文本格式标记。
+```tsx title="components/editor/mark-plugins.tsx"
+import {
+  BoldPlugin,
+  CodePlugin,
+  ItalicPlugin,
+  UnderlinePlugin,
+} from 'platejs';
 
-如需单个插件的设置和配置，请参阅上方链接的特定插件文档页面。
+export const markPlugins = [
+  BoldPlugin,
+  ItalicPlugin,
+  UnderlinePlugin,
+  CodePlugin,
+];
+```
+
+## 组件
+
+安装用于行内代码、高亮和键盘输入标记的叶子节点组件：
+
+```bash
+npx shadcn@latest add @plate/code @plate/highlight @plate/kbd
+```
+
+<ComponentProps name="code" />
+
+<ComponentProps name="highlight" />
+
+<ComponentProps name="kbd" />
+
+## API 参考
+
+| API | 包 | 用途 |
+|-----|---------|-----|
+| `BasicMarksKit` | Registry | 包含高亮、kbd、输入规则和叶子节点的完整客户端 Kit。 |
+| `BaseBasicMarksKit` | Registry | 用于服务端或静态渲染的静态/基础 Kit。 |
+| `MarkToolbarButton` | Registry UI | 针对单个标记键的工具栏控件。 |

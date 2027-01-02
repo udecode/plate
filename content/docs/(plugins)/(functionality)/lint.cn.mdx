@@ -1,31 +1,28 @@
 ---
-title: 文本检查
-description: 用自定义规则检查文本块，按严重程度给问题加下划线，并从弹出层或列表修复或忽略。
-docs:
-  - route: /docs/components/lint
-    title: 文本检查组件
-  - route: /docs/examples/lint
-    title: 文本检查演示
+title: 文本检查 (Linting)
+description: 使用自定义规则、严重级别下划线和快速修复检查文本块。
 ---
 
-<ComponentPreview name="guardrails-demo" defaultTab="lint" />
+<ComponentPreview name="guardrails-demo" defaultTab="lint" caption="Hover or click underlined lint ranges to inspect diagnostics and apply quick fixes." />
 
 <PackageInfo>
 
 ## 功能特性
 
-- 只检查提交改动过的文本块，每条规则对每个改动块只调用一次。
-- 读取块文本时穿过行内元素，用 `U+FFFC` 标记每个行内空节点，并跳过非内容文本（例如被删除的建议）。
-- 按最高严重程度（`error`、`warning`、`info`）展平绘制装饰，不向文档或历史记录写入任何内容。
-- 按文档顺序列出问题，只在问题改变或块移动后重建列表。
-- 每次修复是独立的撤销步骤；问题文本已改变或位于锁定、只读区域时拒绝修复。
-- 支持在当前会话内忽略误报，不修改文档内容。
-- 只在块与发送时一致时保留服务端回复，包括标记和属性。
-- 套件中用 `F8` 和 `Shift+F8` 在问题之间移动，按 `Escape` 关闭光标弹出层。
+- 仅检查提交中发生变更的文本块，并且每个变更块只对每个规则调用一次。
+- 读取穿透行内元素的块文本，将每个行内 void 元素标记为 `U+FFFC`，并跳过非内容文本（例如已划掉的建议内容）。
+- 按最高严重级别（`error`、`warning`、`info`）绘制扁平化的装饰（decorations），不会向文档或其历史记录写入任何内容。
+- 按文档顺序罗列检查结果（findings），且仅在结果发生变更或块移动后才重建该列表。
+- 将修复作为独立的撤销步骤应用，并拒绝文本已变更或目标处于锁定/只读范围的结果。
+- 在不修改文档的情况下忽略当前会话的误报项。
+- 仅在块（包括其标记和属性）与发送时一致的前提下保留服务端回复。
+- 使用 `F8` 和 `Shift+F8` 在检查结果之间移动，使用 `Alt+Enter` 在光标处应用首选修复，指针悬停时检查下划线且不移动光标，并使用 `Escape` 关闭浮层。
+- 通过 `fixAllLintFindings` 在单个撤销步骤中应用所有无重叠的可修复结果。
+- 包含可选的视图本地句子高亮透镜（`SentenceLensPlugin` 和 `SentenceLensAssist`），提供确定性的句长节奏直方图和多标签语义句子角色提示工具，无需修改文档。
 
 </PackageInfo>
 
-## 套件使用
+## 套件用法
 
 <Steps>
 
@@ -52,17 +49,13 @@ const editor = createEditor({
 
 </Steps>
 
-`LintKit` 为 `LintPlugin` 配置两条示例规则 `fillerWords` 和 `commaSpacing`、
-按严重程度区分的下划线样式、`F8` 与 `Shift+F8` 快捷键，以及 `LintPopover`。
-同一文件还导出 `useLintFindings` 和 `useLintFindingsAt`，用于构建自己的检查界面。
+`LintKit` 配置了带有两个示例规则（`fillerWords` 和 `commaSpacing`）的 `LintPlugin`、按严重程度划分的下划线类、`F8`、`Shift+F8` 和 `Alt+Enter` 按键绑定、`LintPopover` 以及可选的 `SentenceLensPlugin`（默认关闭）。该文件还导出了 `useLintFindings`、`useLintFindingsAt`、`applyPrimaryLintFix`、`fixAllLintFindings`、`SentenceLensAssist` 以及用于构建自定义检查界面的句子透镜 Hook。
 
 <ComponentSource name="lint" />
 
 ## 规则
 
-一条规则检查一个文本块。`check` 接收块的内容文本并返回匹配项。每项包含该文本中的
-UTF-16 偏移量、提示信息和可选的修复。每个行内空节点（例如提及或行内公式）在 `text` 中表示为
-`U+FFFC`（`\uFFFC`），跨越行内空节点的匹配项会被丢弃，避免修复误删空节点。它还会收到块本身和编辑器，因此规则可以跳过代码：
+一条规则检查一个文本块。`check` 接收该块的内容文本，并返回包含该文本中 UTF-16 偏移量的匹配项、消息和可选的修复方案。每个行内 void 元素（例如提及或行内公式）在 `text` 中均显示为 `U+FFFC`（`\uFFFC`），跨越行内 void 元素的任何匹配项都将被丢弃，从而避免修复操作删除 void 元素。`check` 还会接收块和编辑器对象，因此规则可以跳过代码块：
 
 ```ts
 import {
@@ -93,19 +86,21 @@ export const commaSpacing: LintRule = {
 };
 ```
 
-`severity` 取值为 `'error'`、`'warning'` 或 `'info'`。`fixes` 中的每一项可以是替换字符串，
-也可以是 `LintFix` 对象 `{ label?, text }`，用于在按钮文案与替换文本不同时指定标签（例如
-`{ label: 'Remove', text: '' }`）。偏移量不是文本范围内的整数、没有选中任何字符或跨越行内空节点的匹配项会被丢弃。规则抛出异常时，该块保留其他规则的问题，store 的 `error` 保存这次失败。
+`severity` 为 `'error'`、`'warning'` 或 `'info'`。当按钮标签与替换文本不同时（例如 `{ label: 'Remove', text: '' }`），`fixes` 中的每个条目既可以是一个替换字符串，也可以是一个 `LintFix` 对象 `{ label?, text }`。如果匹配项的偏移量不是文本内部的整数、未选中任何内容或跨越了行内 void 元素，该插件会将其丢弃。当某条规则抛出异常时，该块将保留其其他规则的检查结果，且 store 中的 `error` 会记录该失败。
 
-通过 `initialState` 设置规则，或把新规则传给 `api.run`：
+通过 `initialState` 设置规则，或向 `api.run` 传递新规则：
 
 ```ts
+import { lintRun } from 'platejs/labs/lint';
+
+import { fillerWords } from '@/components/editor/lint';
+
 lintRun(editor, [commaSpacing, fillerWords]);
 ```
 
 ## 服务端规则
 
-`check` 返回 promise 的规则就是服务端规则。用 `signal` 中止请求：
+若规则的 `check` 返回 promise，则为服务端规则。可通过 `signal` 中止请求：
 
 ```ts
 const terminology: LintRule = {
@@ -123,12 +118,11 @@ const terminology: LintRule = {
 };
 ```
 
-插件只在块与发送时一致时保留回复，包括块的类型、标记和行内元素。如果回复到达前块改变了，插件会丢弃该回复、忽略过期请求的错误，并发送最新的块。在块中输入会隐藏该块的服务端问题，直到新文本的回复到达。每个块和规则最多有一个进行中的请求，每条规则最多四个。其余请求排队等待，自上次请求后文本改变过的块排在尚未检查的块之前。`clear`、`run`、删除块和销毁编辑器会通过 `signal` 中止进行中的请求。非过期请求被拒绝时会设置 store 的 `error`。
+仅当块与发送时一致（包括其类型、标记和行内元素）时，插件才会保留回复。若块在回复到达之前发生变更，插件将丢弃该回复，忽略已被丢弃请求产生的过期错误，并发送最新的块。在某个块中输入内容会隐藏该块的服务端检查结果，直到其新文本的回复到达为止。每个块和规则最多只能有一个正在进行的请求，每个规则最多有四个并发请求。其余请求排队等待，且自上次请求后文本发生变更的块会优先于尚未检查的块。`clear`、`run`、移除块以及销毁编辑器操作都会通过 `signal` 中止正在进行的请求。非过期的被拒绝请求会设置 store 的 `error`。
 
-## 问题列表
+## 检查结果列表
 
-`lintFindings(editor)` 按文档顺序返回问题，在 store 的 `version` 变化前始终返回同一个数组。
-在 React 中订阅 store 来读取它：
+`api.findings()` 按文档顺序返回检查结果，在 store 的 `version` 变化之前保持同一个数组引用。在 React 中订阅 store 以读取它：
 
 ```tsx
 import { getPluginStore } from 'platejs';
@@ -138,18 +132,17 @@ import * as React from 'react';
 
 export function useLintFindings() {
   const editor = useEditor();
-  const getSnapshot = React.useCallback(() => lintFindings(editor), [editor]);
+  const getFindings = React.useCallback(() => lintFindings(editor), [editor]);
 
   return React.useSyncExternalStore(
     getPluginStore(editor, LintPlugin).subscribe,
-    getSnapshot,
-    getSnapshot
+    getFindings,
+    getFindings
   );
 }
 ```
 
-每个问题包含 `id`、`ruleId`、`severity`、`message`、匹配到的 `text` 和标准化后的
-`fixes`（`readonly LintFix[]`），不包含偏移量。把它的 `id` 传给 `lintSelect`、`lintFix`、`lintDismiss` 或 `lintRange`：
+检查结果包含其 `id`、`ruleId`、`severity`、`message`、匹配的 `text` 和归一化的 `fixes`（`readonly LintFix[]`），不包含偏移量。将其 `id` 传递给 `lintSelect`、`lintFix`、`lintDismiss` 或 `lintRange`：
 
 ```tsx
 import { lintDismiss, lintFix, lintSelect } from 'platejs/labs/lint';
@@ -162,17 +155,11 @@ function LintList() {
     <ol>
       {findings.slice(0, 50).map((finding) => (
         <li key={finding.id}>
-          <button
-            onClick={() => editor.update((tx) => lintSelect(tx, finding.id))}
-            type="button"
-          >
+          <button onClick={() => lintSelect(editor, finding.id)} type="button">
             {finding.message}
           </button>
           {finding.fixes.length > 0 && (
-            <button
-              onClick={() => editor.update((tx) => lintFix(tx, finding.id))}
-              type="button"
-            >
+            <button onClick={() => lintFix(editor, finding.id)} type="button">
               Fix
             </button>
           )}
@@ -186,18 +173,15 @@ function LintList() {
 }
 ```
 
-同一块中的编辑如果不改变该块的问题，例如在问题前面输入，id 保持不变。该块的问题因
-编辑、忽略或服务端回复而改变时，它的所有问题都会得到新 id，`fix` 和 `select` 对旧 id 返回 `false`。已忽略的问题在同一块内的无关编辑后仍保持隐藏，在编辑被忽略文本或调用 `api.run()`、`api.clear()` 后重置。
+在不改变检查结果的前提下，同一块内的编辑（例如在检查结果之前输入文本）不会改变 Id。块检查结果的任何其他变更（无论是来自编辑、忽略操作还是服务端回复）都会为其全部赋予新的 Id，此时对旧 Id 执行 `fix` 和 `select` 将返回 `false`。已被忽略的结果在同一块内的不相关编辑中保持隐藏，并在编辑被忽略的文本或调用 `api.run()` / `api.clear()` 时重置。
 
-## 协作与建议
+## 协同与建议
 
-协作者的编辑与本地编辑一样会提交，因此插件会重新检查它改动的每个块。在建议模式的
-编辑器中，修复和其他编辑一样成为建议。被替换的文本保留为删除建议，规则不会看到它，
-插入的修复文本计为内容。
+协作者的编辑提交方式与本地编辑相同，因此插件会重新检查其修改的每个块。在处于建议模式的编辑器中，修复操作会像其他编辑一样变成一条建议。被替换的文本将保留为带删除线的建议（规则绝不会看到它），插入的修复内容则计为正文内容。
 
-## 光标弹出层
+## 光标浮层
 
-`useLintFindingsAt` 返回选区焦点处的所有问题，按严重程度降序排列（`error`、`warning`、`info`）。它在 store 变化和提交后重新读取，因此光标不动时到达的服务端回复也会打开 `LintPopover`：
+`useLintFindingsAt` 返回选区焦点下的所有检查结果，按严重程度降序排列（`error`、`warning`、`info`）。它会在 store 发生变更和提交后重新读取，因此如果静止光标下方收到了服务端回复，也会打开 `LintPopover`：
 
 ```tsx
 import { getPluginStore } from 'platejs';
@@ -224,30 +208,33 @@ export function useLintFindingsAt() {
 }
 ```
 
-`LintPopover` 在编辑器获得焦点且可编辑时打开，并通过 `api.range(id)` 锚定到主问题的实时选区。它会列出光标处的所有重叠问题，显示提示信息、规则 id、每个修复对应的按钮、**Fix and next** 以及 **Dismiss**。按 `Escape` 会关闭弹出层，直到光标离开当前问题或使用 `F8` 跳到下一个问题。它的按钮让焦点留在编辑器中，因此修复后可以在修复文本之后继续输入。
+`LintPopover` 在编辑器处于聚焦且可编辑状态时打开，并锚定到通过 `api.range(id)` 获取的首要检查结果的实时范围。在带下划线的检查结果上移动非触摸指针也会在短暂的悬停延迟后打开 `LintPopover`，且不会移动光标；当指针移入卡片时浮层保持打开。它列出了每个重叠的检查结果及其消息、文本重写与删除的行内 diff 预览、修复按钮、**修复并跳转到下一个** 以及 **忽略**。按 `Escape` 键会关闭浮层，直到光标离开该检查结果或使用 `F8` 导航到另一个检查结果为止。其按钮会保持编辑器的焦点，以便在修复后的文本后继续输入。
 
-问题滚出编辑器的可见区域时，弹出层保持打开但隐藏，点击会落到其下方的文本。问题滚回后，它会再次显示。如果文档内部的滚动区域（例如很宽的表格或代码块）把问题滚出视野，弹出层仍保持显示。复制的 `useVisibleAnchor` hook 通过 `useEditableClip` 实现这一点。
+当检查结果滚动出编辑器的可见区域时，浮层保持打开但隐藏，点击事件可穿透至其下方的文本。一旦检查结果滚动回可见区域，浮层将重新显示。如果是文档内部的滚动区域（如宽表格或代码块）将检查结果滚出视图，浮层则保持显示。复制的代码中的 `useVisibleAnchor` Hook 通过 `useEditableClip` 实现了这一功能。
 
 ## 键盘行为
 
 | 按键 | 行为 |
 | --- | --- |
-| `F8` | 选中下一个问题范围，到末尾后回到第一个。 |
-| `Shift+F8` | 选中上一个问题范围，到开头后回到最后一个。 |
-| `Escape` | 光标停留在当前问题内时关闭 `LintPopover`。 |
+| `F8` | 选中下一个检查结果范围，循环回到第一个。 |
+| `Shift+F8` | 选中上一个检查结果范围，循环回到最后一个。 |
+| `Alt+Enter` | 为光标处最高严重级别的检查结果应用首选修复。 |
+| `Escape` | 关闭 `LintPopover`，光标保持停留在当前检查结果上。 |
 
-问题在不同范围上重叠时，`F8` 会依次选中每个不同范围，`LintPopover` 会同时显示覆盖光标的所有问题。
+当检查结果在不同范围发生重叠时，`F8` 会逐个遍历每个不同的范围，并且 `LintPopover` 会显示覆盖光标的所有检查结果。
 
-## 手动使用
+## 手动用法
 
-不使用复制的界面，直接使用无界面插件：
+在不使用复制的 UI 组件的情况下使用无头（headless）插件：
 
 ```ts
 import { createEditor } from 'platejs';
 import { LintPlugin, lintFindings, lintFix } from 'platejs/labs/lint';
 
 const editor = createEditor({
-  initialValue,
+  initialValue: [
+    { type: 'paragraph', children: [{ text: 'Hello , world' }] },
+  ],
   plugins: [
     LintPlugin.configure({ initialState: { rules: [commaSpacing] } }),
   ],
@@ -257,7 +244,7 @@ const [first] = lintFindings(editor);
 if (first) lintFix(editor, first.id);
 ```
 
-检查结果绘制在 `lint-info`、`lint-warning` 和 `lint-error` 高亮通道上，可通过 `::highlight(editor-lint-info)`、`::highlight(editor-lint-warning)` 和 `::highlight(editor-lint-error)` 自定义样式：
+检查结果在 `lint-info`、`lint-warning` 和 `lint-error` 高亮通道上绘制；可以通过 `::highlight(editor-lint-info)`、`::highlight(editor-lint-warning)` 和 `::highlight(editor-lint-error)` 设置其样式：
 
 ```tsx
 import { createEditor } from 'platejs';
@@ -268,177 +255,184 @@ const lintEditor = createEditor({
 });
 ```
 
-插件只检查主文档，不检查块内嵌套可编辑区域中的文本。
+该插件仅检查主文档，不检查块内嵌套可编辑区域中的文本。
 
 ## 插件
 
 ### `LintPlugin`
 
-<API name="LintPlugin">
-<APIOptions>
-  <APIItem name="initialState.rules" type="readonly LintRule[]" optional>
-    要运行的规则。默认值：`[]`。
-  </APIItem>
-  <APIItem name="initialState.active" type="boolean" optional>
-    插件是否进行检查。`clear` 将其设为 `false`，`run` 将其设为 `true`。
-    默认值：`true`。
-  </APIItem>
-</APIOptions>
-</API>
+**配置项**
 
-store 还包含 `version` 和 `error`。问题列表每次变化时 `version` 都会递增，`error` 保存最近一次非过期规则失败。
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `initialState.rules` | `readonly LintRule[]` *(可选)* | 要运行的规则。默认值：`[]`。 |
+| `initialState.active` | `boolean` *(可选)* | 插件是否执行检查。`clear` 会将其设置为 `false`，`run` 设置为 `true`。默认值：`true`。 |
+
+store 还包含 `version`（每当检查结果列表发生变化时更新）和 `error`（最近一次非过期的规则失败）。
 
 ## API 参考
 
 ### `api.findings`
 
-<API name="findings">
-<APIReturns>
-  <APIItem name="return" type="readonly LintFinding[]">
-    按文档顺序排列的问题，在 `version` 变化前是同一个数组。插件清除后为空。
-  </APIItem>
-</APIReturns>
-</API>
+**返回值**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `return` | `readonly LintFinding[]` | 按文档顺序排列的检查结果，在 `version` 变化前保持同一数组引用。当插件被清除时为空。 |
 
 ### `api.at`
 
-<API name="at">
-<APIReturns>
-  <APIItem name="return" type="readonly LintFinding[]">
-    选区焦点处的问题列表，按严重程度降序排列（`error`、`warning`、`info`），只读取焦点所在的块，并在结果未变化时保持引用稳定。
-  </APIItem>
-</APIReturns>
-</API>
+**返回值**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `return` | `readonly LintFinding[]` | 选区焦点下的检查结果，按严重程度降序排列（`error`、`warning`、`info`），仅从焦点块读取，且在未更改时保持引用稳定。 |
 
 ### `api.range`
 
-<API name="range">
-<APIParameters>
-  <APIItem name="id" type="string">
-    问题的 id。
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="return" type="Range | null">
-    该问题在当前文档中的实时选区；已过期时返回 `null`。
-  </APIItem>
-</APIReturns>
-</API>
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `id` | `string` | 检查结果的 id。 |
+
+**返回值**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `return` | `Range \| null` | 检查结果的实时文档范围，过期时为 `null`。 |
 
 ### `api.dismiss`
 
-在当前编辑器会话中忽略指定问题，不修改文档内容。忽略状态在同一块内的无关编辑后保持有效，在编辑被忽略文本或调用 `api.run()`、`api.clear()` 后重置。
+在不修改文档的情况下，在当前编辑器会话中忽略某项检查结果。被忽略项在同一块内的不相关编辑中保持有效，并在编辑被忽略文本或执行 `api.run()` 和 `api.clear()` 时重置。
 
-<API name="dismiss">
-<APIParameters>
-  <APIItem name="id" type="string">
-    问题的 id。
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="return" type="boolean">
-    问题是否有效并已被忽略。
-  </APIItem>
-</APIReturns>
-</API>
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `id` | `string` | 检查结果的 id。 |
+
+**返回值**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `return` | `boolean` | 检查结果此前是否处于活跃状态并已被忽略。 |
 
 ### `api.run`
 
-重新检查整个文档、清除会话忽略记录并重绘。
+重新检查整个文档，清除会话中的忽略项，并重新绘制。
 
-<API name="run">
-<APIParameters>
-  <APIItem name="rules" type="readonly LintRule[]" optional>
-    替换当前规则的新规则。
-  </APIItem>
-</APIParameters>
-</API>
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `rules` | `readonly LintRule[]` *(可选)* | 替换当前规则的新规则集。 |
 
 ### `api.clear`
 
-停止检查，丢弃所有问题与忽略记录，并中止服务端请求，直到下一次 `run`。
+停止检查，丢弃所有检查结果和忽略项，并中止服务端请求，直到下一次 `run`。
 
 ### `update.fix`
 
-用问题的某个修复替换其文本，作为独立的撤销步骤。
+用检查结果的某个修复方案替换其文本，作为独立的撤销步骤。
 
-<API name="fix">
-<APIParameters>
-  <APIItem name="id" type="string">
-    问题的 id。
-  </APIItem>
-  <APIItem name="index" type="number" optional>
-    要应用的修复。默认值：`0`。
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="return" type="boolean">
-    是否应用了修复。问题或修复不存在、修复前块已改动，或目标处于锁定、只读区域时返回 `false`。在只读编辑器视图上调用会抛出 `EditorReadOnlyError`。
-  </APIItem>
-</APIReturns>
-</API>
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `id` | `string` | 检查结果的 id。 |
+| `index` | `number` *(可选)* | 要应用的修复方案索引。默认值：`0`。 |
+
+**返回值**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `return` | `boolean` | 修复是否已成功应用。若检查结果或修复已不存在、在修复执行前块已发生更改，或者目标范围已被锁定/处于只读状态，则返回 `false`。通过只读编辑器视图调用会抛出 `EditorReadOnlyError`。 |
 
 ### `update.select`
 
-<API name="select">
-<APIParameters>
-  <APIItem name="id" type="string">
-    要选中的问题。
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="return" type="boolean">
-    问题是否仍存在并已被选中。
-  </APIItem>
-</APIReturns>
-</API>
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `id` | `string` | 要选中的检查结果。 |
+
+**返回值**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `return` | `boolean` | 检查结果是否仍然存在并已被选中。 |
 
 ### `update.move`
 
-<API name="move">
-<APIParameters>
-  <APIItem name="delta" type="-1 | 1">
-    从选区出发选中上一个或下一个不同问题范围，首尾循环。
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="return" type="boolean">
-    是否选中了问题。
-  </APIItem>
-</APIReturns>
-</API>
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `delta` | `-1 \| 1` | 从当前选区选中上一个或下一个不重复的检查结果范围，循环切换。 |
+
+**返回值**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `return` | `boolean` | 是否选中了检查结果。 |
 
 ### `LintFix`
 
-<API name="LintFix">
-<APIAttributes>
-  <APIItem name="text" type="string">
-    执行修复时写入的替换文本。
-  </APIItem>
-  <APIItem name="label" type="string" optional>
-    供复制或自定义界面使用的可选按钮标签。
-  </APIItem>
-</APIAttributes>
-</API>
+**属性**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `text` | `string` | 运行修复时写入的替换文本。 |
+| `label` | `string` *(可选)* | 用于复制或自定义界面的可选按钮标签。 |
 
 ### `LintRule`
 
-<API name="LintRule">
-<APIAttributes>
-  <APIItem name="id" type="string">
-    规则 id，复制到每个问题的 `ruleId`。
-  </APIItem>
-  <APIItem name="severity" type="'error' | 'info' | 'warning'">
-    该规则问题的严重程度。
-  </APIItem>
-  <APIItem name="check" type="(text: string, context: { block: ElementNode; editor: Editor; signal: AbortSignal }) => Iterable<LintMatch> | PromiseLike<Iterable<LintMatch>>">
-    检查一个块的内容文本（行内空节点表示为 `U+FFFC`）。每个 `LintMatch` 为 `{ start, end, message, fixes? }`，偏移量是 `text` 中的 UTF-16 索引，支持 `string | LintFix` 形式的修复项。
-  </APIItem>
-</APIAttributes>
-</API>
+**属性**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `id` | `string` | 规则的 id，作为 `ruleId` 复制到每个检查结果中。 |
+| `severity` | `'error' \| 'info' \| 'warning'` | 规则检查结果的严重程度。 |
+| `check` | `(text: string, context: { block: ElementNode; editor: Editor; signal: AbortSignal }) => Iterable<LintMatch> \| PromiseLike<Iterable<LintMatch>>` | 检查单个块的内容文本（每个行内 void 元素处为 `U+FFFC`）。每个 `LintMatch` 均为 `{ start, end, message, fixes? }`，包含在 `text` 中的 UTF-16 偏移量以及可选的 `string \| LintFix` 修复方案。 |
+
+## 句子高亮透镜
+
+`SentenceLensPlugin` 是一个视图本地装饰插件（`static: false`），包含在 `LintKit` 中，并可独立导出用于合规护栏等编辑器场景。它默认处于关闭状态且没有任何装饰，直到你通过 `<SentenceLensAssist />` 或 `sentenceLensSetMode(editor, mode)` 切换模式：
+
+- **句子长度 (`'length'`)**：同步运行且无网络请求，跳过标题和代码块，对正文句子根据五个词数区间（`1-3`、`4-6`、`7-9`、`10-12`、`12+`）进行着色。`<SentenceLensAssist />` 渲染一个 20 段的离散直方图、精确的区间百分比、可点击的区间跨度单步导航（`update.stepBucket`）以及具体的句长平衡建议。
+- **句子角色 (`'roles'`)**：为 `'editorial'` 预设（`Claim`、`Opinion`、`Evidence`、`Example`、`Qualification`、`Speculation`、`Concession`、`Framing`）或 `'enterprise'` 预设（`Unsubstantiated Claim`、`Cited Fact`、`Obligation`、`Qualification`）绘制柔和的色调跨度。悬停或将光标放置在高亮句子内会打开带有实时多标签概率条的 `SentenceLensTooltip`（`setClassifier` 支持自定义同步或异步分类器，并在编辑时针对块级别中止）。
+
+## 合规护栏
+
+安装复制的 `guardrails` 项目，以便在 `platejs/labs/lint`（`DiagnosticStore`）之上强制执行术语检查、禁用声明（可配置跨块披露信息）以及带校验和的 DLP 检测器（Luhn 算法信用卡、SSN、IBAN、AWS 密钥、私钥和 API 令牌）：
+
+```bash
+npx shadcn@latest add @plate/guardrails
+```
+
+<ComponentPreview
+  name="guardrails-demo"
+  caption="Switch guardrail presets, add a custom blocked phrase, or insert the sample AI draft to inspect inline findings and fix them one by one or in one undoable batch."
+/>
+
+`platejs/labs/guardrails` 将默认可忽略字符、组合字符标记、`NFKC` 兼容形式、西里尔与希腊易混淆字符以及双向覆盖（bidi override）范围归一化回精准的 UTF-16 偏移量，同时抑制会拆分多字符连字的修复。在强制执行服务端 `onAdmit` 策略规则的协同应用中，实时的 `platejs/labs/lint` 波浪线会在用户输入时标记编辑，而被拒绝的同步批次则会呈现在同步客户端的 `keptItems()` 审查队列中。
+
+## 组件
+
+安装此插件的复制 UI 组件：
+
+```bash
+npx shadcn@latest add @plate/lint
+```
+
+<ComponentProps name="lint" />
+## Pro 与 Business 版
+
+对于希望将合规护栏扩展到生产工作流的团队，[Plate Pro](/pricing) 包含了 [`@plate-pro/governance`](/docs/pro/slices/governance)（兼容 Vale 的规则包导入、带 SHA-256 固定校验的组织级优先于团队级规则合并、LanguageTool `AnnotatedText` 以及带有保持长度的出站前 DLP 脱敏的溯源 LLM 适配器，以及通过 `plate-deploy-cloudflare` 部署的 Cloudflare 检查 Worker）。[Plate Business](/pricing) 则在 [`@plate-business/security-kernel`](/docs/business/security-kernel) 和 [`@plate-business/compliance-pdf`](/docs/business/compliance-pdf) 中增加了服务端 `onAdmit`、评论变更以及导出前合规门禁，并在 `plate verify` 中提供了自动规避检测和导出泄漏 CI 检查。
 
 ## 相关文档
 
-- [查找](/docs/find)
-- [插件快捷键](/docs/plugin-shortcuts)
-- [Authored Changes](/docs/authored-changes)
+- [查找 (Find)](/docs/find)
+- [插件快捷键 (Plugin Shortcuts)](/docs/plugin-shortcuts)
+- [作者修改标记 (Authored Changes)](/docs/authored-changes)

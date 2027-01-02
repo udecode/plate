@@ -1,30 +1,30 @@
 ---
-title: 序列化
-description: 保存完整 Plate document，并与 text、HTML、Markdown 或 DOCX 相互转换。
+title: 导入与导出
+description: 保存完整的 Plate 文档并将其转换为文本、HTML、Markdown 或 DOCX。
 ---
 
-另一个 Plate editor 需要恢复可编辑 document 时，保存 Plate JSON。Content 跨越
-应用边界时，使用对应格式自己的 parser 或 serializer。
+当另一个 Plate 编辑器需要恢复可编辑文档时，请保存 Plate JSON。
+当内容跨越应用程序边界时，请使用格式解析器或序列化器。
 
-## 选择 surface
+## 选择界面
 
-| 任务 | Surface |
+| 任务 | 界面 |
 | --- | --- |
-| 持久化完整 editor document，包括待处理 proposal | `valueOf(editor)` |
-| 导出 clean accepted 或 proposed document | `platejs/authored` 的 `projectAuthoredDocument` |
-| 提取 plain text | `platejs` 或 `platejs/react` 的 `serializePlainText` |
-| 转换 semantic HTML | `platejs/html` |
+| 持久化完整编辑器文档，包含待处理的提案 | `valueOf(editor)` |
+| 导出干净的已接受或拟议文档 | 来自 `platejs/authored` 的 `projectAuthoredDocument` |
+| 提取纯文本 | 来自 `platejs` 或 `platejs/react` 的 `serializePlainText` |
+| 转换语义化 HTML | `platejs/html` |
 | 转换 Markdown | `platejs/markdown` |
-| 导入或导出 Word | `platejs/docx` 与 `platejs/docx` |
-| 渲染带 component 样式的 HTML | `platejs/static` |
-| 交换 browser clipboard MIME payload | `platejs/dom` 的 `DataTransferFormat` |
+| 导入或导出 Word | `platejs/docx` |
+| 迁移工作区存档（Notion、Obsidian、Logseq、Evernote、Confluence、DOCX） | `platejs/labs/workspace/migrator` |
+| 渲染带有组件样式的 HTML | `platejs/static` |
+| 交换浏览器剪贴板 MIME 有效负载 | 通过 `platejs/dom` 的 `DataTransferFormat` |
 
-Plate 不提供 universal document converter。每个格式自己拥有 syntax、diagnostic、
-loss policy、limit 与 retained source。
+不存在通用的文档转换器。每种格式都有自己的语法、诊断信息、丢失策略、限制和保留源。
 
 ## 保存 Plate JSON
 
-`valueOf(editor)` 包含主 children、named root 与持久化 metadata。
+`valueOf(editor)` 包含主要子节点、具名根节点（named roots）和持久化元数据。
 
 ```ts
 import {
@@ -47,13 +47,9 @@ export async function saveEditorDocument(
 }
 ```
 
-只保存 `children` 会丢失 root 与 metadata。Stored document 需要版本迁移时，
-同时持久化 application schema identity。发布到 editor 前，先验证迁移后的数据。
+仅保存 `children` 会丢弃根节点和元数据。当存储的文档需要版本化迁移时，请持久化应用程序架构标识。在将迁移后的数据发布到编辑器之前对其进行验证。
 
-保存的 value 也包含 authored 审阅：每个 node 的待处理审阅 mark 位于其
-`authored` 属性中，审阅记录位于 document 的 `records` 中。把它加载到安装了
-`AuthoredPlugin` 的 editor 时，会恢复待处理 proposal。需要保存 clean document
-时，先投影：
+保存的值还包含修订审阅：每个节点在其 `authored` 属性中的待处理审阅标记，以及文档 `records` 中的审阅记录。将其加载到安装了 `AuthoredPlugin` 的编辑器中会恢复待处理提案。要保存干净的文档，请进行投影：
 
 ```ts
 import { projectAuthoredDocument } from 'platejs/authored';
@@ -61,18 +57,13 @@ import { projectAuthoredDocument } from 'platejs/authored';
 const accepted = projectAuthoredDocument(editor, 'accepted');
 ```
 
-HTML 与 Markdown 不携带审阅。对含有待处理 change 的 document 执行 HTML、
-Markdown、plain text 与 static HTML export 时，`projection` 必须为
-`'accepted'` 或 `'proposed'`，否则抛出 `TypeError`。没有待处理 change 的
-document 不需要 projection。
+HTML 和 Markdown 不携带审阅信息。导出包含待处理更改的文档为 HTML、Markdown、纯文本和静态 HTML 时，除非 `projection` 为 `'accepted'` 或 `'proposed'`，否则均会抛出 `TypeError`。没有待处理更改的文档不需要投影。
 
-## 序列化 plain text
+## 序列化纯文本
 
-`serializePlainText` 从 `platejs` 和 `platejs/react` 导出。它返回
-`{ data, diagnostics }`，其中 `data` 是序列化后的纯文本字符串，`diagnostics`
-保存投影或结构警告。
+从 `platejs` 或 `platejs/react` 导入 `serializePlainText`。它返回 `{ data, diagnostics }`，其中 `data` 是序列化后的字符串，`diagnostics` 包含所有投影或结构警告。
 
-在 `<EditorRoot onValueChange>` 等场景中，传入实时 `editor` 并读取 `.data`：
+传递活动中的 `editor` 以序列化当前编辑器状态，例如在 `<EditorRoot onValueChange>` 内部：
 
 ```tsx
 import { hasEdits, serializePlainText } from 'platejs';
@@ -101,13 +92,14 @@ export function PlainTextPreviewEditor({
 }
 ```
 
-文档包含待处理 authored change 时，传入 `projection: 'accepted'` 或 `'proposed'`。在未挂载 editor 的离线场景中，传入 `DocumentJSON` 和 `plugins`，并按需提供 `schema` 与 `projection`：
+当文档包含待处理的审阅更改时，请传递 `projection: 'accepted'` 或 `'proposed'`。在挂载的编辑器之外，传递带 `plugins` 以及可选 `schema` 和 `projection` 的独立 `DocumentJSON`：
 
 ```ts
 import { serializePlainText } from 'platejs';
+import { EditorKit } from '@/components/editor/plugins';
 
 const fromEditor = serializePlainText(editor, { projection: 'accepted' });
-const fromDocument = serializePlainText(document, {
+const fromDocument = serializePlainText(doc, {
   plugins: EditorKit,
   projection: 'accepted',
 });
@@ -116,14 +108,9 @@ console.info(fromEditor.data, fromEditor.diagnostics);
 console.info(fromDocument.data, fromDocument.diagnostics);
 ```
 
-不要只向 `serializePlainText` 传入 `value`。实时调用使用
-`serializePlainText(editor).data`，离线调用必须使用
-`serializePlainText(document, { plugins }).data`。对实时 `editor` 传入
-`plugins` 或 `schema` 会抛出 `TypeError`。
+请勿仅将 `value` 传递给 `serializePlainText`。活动调用使用 `serializePlainText(editor).data`，而独立调用需要 `serializePlainText(document, { plugins }).data`。在活动 `editor` 中传递 `plugins` 或 `schema` 会抛出 `TypeError`。
 
-Feature plugin 通过 `formats`/`defineFormats` 提供 structural `plainText`
-mapping。Plain text 是单向输出，不是 universal parser 或 persistence format。非
-void element 默认会回退到其子节点的序列化文本及自有 content root，因此只在节点需要自定义文本输出时声明 `plainText`：
+功能插件在 `definePlugin({ build })` 内部通过来自 `platejs` 的 `plainTextRule(key, codec)` 提供结构化纯文本映射。纯文本是单向输出；它不会成为通用解析器或持久化格式。非空元素会自动回退到其序列化的子节点和所属内容根节点，因此仅在元素需要自定义文本时才声明 `plainTextRule`：
 
 ```ts
 import { definePlugin, schemaContribution } from 'platejs';
@@ -148,46 +135,51 @@ const MentionPlugin = definePlugin({
 });
 ```
 
-`encode` 接收 `{ children, node, rootText, document, parent, path, previousSibling, root, pluginState, registry, schema }` 并返回字符串，或返回 `undefined` 以回退到较低优先级（较高 `priority` 先运行）的 mapping 或默认序列化。纯 mark plugin 不能声明 `plainText` mapping。
+`encode` 接收 `{ children, node, rootText, document, parent, path, previousSibling, root, pluginState, registry, schema }` 并返回字符串，或者返回 `undefined` 以回退到较低优先级的映射（较高的 `priority` 先运行）或默认序列化。仅标记插件（Mark-only plugins）无法声明 `plainText` 映射。
 
 ## 转换 HTML
 
-Detached operation 使用 direct function：
+对于独立工作，请使用直接函数：
 
 ```ts
 import { parseHtml, serializeHtml } from 'platejs/html';
+import { EditorKit } from '@/components/editor/plugins';
 
-const parsed = parseHtml(source, { plugins: EditorKit });
-const output = serializeHtml(document, {
-  plugins: EditorKit,
-  projection: 'accepted',
-});
+export function convertHtml(source: string) {
+  const parsed = parseHtml(source, { plugins: EditorKit });
+  const output = serializeHtml(doc, {
+    plugins: EditorKit,
+    projection: 'accepted',
+  });
+  return { output, parsed };
+}
 ```
 
-Node.js 同样从 `platejs/html` import `parseHtml` 与 `serializeHtml`（可选安装 `parse5` 获取 HTML5 解析恢复诊断）。
+在 Node.js 中，从同一个 `platejs/html` 入口导入 `parseHtml` 和 `serializeHtml`（可选择安装 `parse5` 以获取 HTML5 解析器恢复诊断信息）。
 
-配置好的 editor 安装 `HtmlPlugin` 后，可直接传入 `parseHtml(source, editor)`、
-`parseHtml(source, editor, { slice: true })` 与 `serializeHtml(editor)`。参阅 [HTML](/docs/html)。
+当配置好的编辑器需要直接传入 `parseHtml(source, editor)`、`parseHtml(source, editor, { slice: true })` 和 `serializeHtml(editor)` 时，请安装 `HtmlPlugin`。参见 [HTML](/docs/html)。
 
 ## 转换 Markdown
 
 ```ts
 import { parseMarkdown, serializeMarkdown } from 'platejs/markdown';
+import { EditorKit } from '@/components/editor/plugins';
 
-const parsed = parseMarkdown(source, { plugins: EditorKit });
-const output = serializeMarkdown(document, {
-  plugins: EditorKit,
-  projection: 'proposed',
-});
+export function convertMarkdown(source: string) {
+  const parsed = parseMarkdown(source, { plugins: EditorKit });
+  const output = serializeMarkdown(doc, {
+    plugins: EditorKit,
+    projection: 'proposed',
+  });
+  return { output, parsed };
+}
 ```
 
-安装 `MarkdownPlugin` 后，可使用 `parseMarkdown`、`serializeMarkdown` 与 `markdownStream`。流式 Markdown 预览与严格最终对齐使用
-`markdownStream(editor)`。参阅 [Markdown](/docs/markdown)。
+安装 `MarkdownPlugin` 用于 `parseMarkdown`（文档、切片和内联内容）、`serializeMarkdown` 和 `markdownStream`。使用 `markdownStream(editor)` 进行增量 Markdown 预览，并进行严格的最终对齐调和。参见 [Markdown](/docs/markdown)。
 
 ## 转换 DOCX
 
-DOCX import 是 detached operation。Operation 开始前传入完整 plugin target，
-然后显式发布成功结果。
+DOCX 导入是独立的。在操作开始之前提供完整的插件目标，然后显式发布成功的文档。
 
 ```ts
 import { type Editor, rootsReplace } from 'platejs';
@@ -208,12 +200,13 @@ export async function importDocxFile(
 }
 ```
 
-DOCX export 既支持 detached 调用（用于服务端或 worker 任务），也支持对运行中的 editor 调用：
+DOCX 导出既可独立工作（用于服务器或 worker 任务），也可针对活动编辑器工作：
 
 ```ts
 import { exportDocx } from 'platejs/docx';
+import { EditorKit } from '@/components/editor/plugins';
 
-const detached = await exportDocx(document, {
+const detached = await exportDocx(doc, {
   plugins: EditorKit,
   projection: 'accepted',
 });
@@ -223,65 +216,61 @@ const fromEditor = await exportDocx(editor, {
 });
 ```
 
-传入可选的类型化 `styles` 预设（`DocxExportStyles`）可在中性 Word 默认值之上设置 Word 输出样式。
+传递可选的类型化 `styles` 预设（`DocxExportStyles`），以在默认的中立 Word 样式上设置 Word 输出的样式。
 
-Word 文件包含可见的 Word 文档、comment 与 tracked revision。`review` export
-还会在 custom XML part 中保存被审阅的 block 和审阅记录，Plate 导入时会恢复它们。另一个
-Plate editor 需要恢复命名根或 metadata 时，把 Plate JSON 与文件一起保存。
+Word 文件包含可见的 Word 文档、其批注及其修订记录。`review` 导出还会将已审阅的代码块和审阅记录存储在自定义 XML 部分中，Plate 导入时可将其恢复。当另一个 Plate 编辑器必须恢复具名根节点或元数据时，请在其旁边保存 Plate JSON。
 
-Cancellation、package limit、comment 与 retained source 参阅 [DOCX](/docs/docx)。
+关于取消、打包限制、批注和保留源，请参见 [DOCX](/docs/docx)。
 
 ## 渲染静态 HTML
 
-`renderStaticHtml` 可从独立 `DocumentJSON`（搭配 `plugins` 与可选 `schema`）或 live editor 渲染带组件样式的 HTML：
+`renderStaticHtml` 可以从独立的 `DocumentJSON`（带有 `plugins` 和可选的 `schema`）或活动编辑器渲染带有组件样式的 HTML：
 
 ```ts
 import { renderStaticHtml } from 'platejs/static';
 import { BaseEditorKit } from '@/components/editor/plugins-static';
 
-const detached = await renderStaticHtml(document, {
+const detached = await renderStaticHtml(doc, {
   plugins: BaseEditorKit,
   projection: 'accepted',
 });
 ```
 
-独立文档调用会在休眠的按次所有权上下文中运行，不会激活插件，并在渲染后自动销毁。live editor 的 `presentation` 覆盖与 diagnostics 请参阅 [Static Rendering](/docs/static)。
+独立调用在非活动的单次调用所有者上运行，无需激活插件，并在渲染后将其释放。关于活动编辑器的 `presentation` 覆盖和诊断信息，请参见[静态渲染](/docs/static)。
 
-## 处理 result
+## 处理结果
 
-HTML、Markdown 与 DOCX 使用格式自己的 diagnosed result。Success 包含 warning
-和请求的 document、slice、string 或 Blob。Failure 包含非空、error-first 的
-diagnostic tuple，且没有可发布 carrier。
+HTML、Markdown 和 DOCX 使用特定格式的诊断结果。成功时会携带警告以及所请求的文档、切片、字符串或 Blob。失败时会携带非空的错误优先诊断元组，且没有可发布的内容载体。
 
 ```ts
-const result = serializeMarkdown(editor, { projection: 'accepted' });
+import type { Editor } from 'platejs';
+import { serializeMarkdown } from 'platejs/markdown';
 
-showDiagnostics(result.diagnostics);
-if (!result.ok) return;
+export function exportMarkdownDocument(
+  editor: Editor,
+  showDiagnostics: (diagnostics: readonly unknown[]) => void,
+  downloadMarkdown: (markdown: string) => void
+) {
+  const result = serializeMarkdown(editor, { projection: 'accepted' });
 
-downloadMarkdown(result.data);
+  showDiagnostics(result.diagnostics);
+  if (!result.ok) return;
+
+  downloadMarkdown(result.data);
+}
 ```
 
-预期 source failure 与表示损失通过 diagnostics 返回。配置错误、mapping bug
-与无效 serializer model data 会抛出。`lossPolicy` 默认为 `'reject'`；只有调用方
-接受精确报告的损失时才选择 `'allow'`。
+预期的源故障和表示性丢失会返回诊断信息。配置错误、映射错误和无效的序列化器模型数据会抛出异常。`lossPolicy` 默认为 `'reject'`；仅在调用方接受所报告的确切丢失时才选择 `'allow'`。
 
-## 定义 feature mapping
+## 定义功能映射
 
-Feature plugin 通过 `formats` 与 `defineFormats` 声明语义 mapping，key 为
-`html`、`markdown`、`plainText` 与 `docx`，可返回单个 mapping 或非空
-`defineFormats(...)` tuple。窄 authoring callback 不能读取 live editor 或 store。
+功能插件使用来自 `platejs` 的 `htmlRule`、`markdownRule`、`plainTextRule` 和 `docxRule`（这些规则作用于 `formatFacet`），在 `definePlugin({ build })` 内部声明语义映射。受限的编解码器回调无法读取活动编辑器或状态存储。
 
-完整 browser MIME payload 使用 `DataTransferFormat`，不使用 feature mapping。
-Clipboard insertion 保留 destination authority，并可保留 native open edge 与
-detached root。参阅 [Plugin Methods](/docs/plugin-methods) 与
-[Clipboard](/docs/clipboard)。
+完整的浏览器 MIME 有效负载使用 `DataTransferFormat`，而不是功能映射。剪贴板插入保持对目标感知，并可以保留原生的开放边缘和独立根节点。参见[插件方法](/docs/plugin-methods)和[剪贴板](/docs/clipboard)。
 
-## Document 与 slice authority
+## 文档与切片权威
 
-完整 parse 返回 `DocumentJSON`。直接 syntax slice 或 inline parse 返回
-闭合、无 root 的 `Slice`。Destination 已知后，insertion owner 才 fit
-该 slice。
+完整的解析返回 `DocumentJSON`。直接语法切片或内联解析返回封闭的、无根节点的 `Slice`。一旦目标确定，插入所有者就会适配该切片。
 
 ```ts
 import { type Editor, InsertSlice, sliceOf } from 'platejs';
@@ -305,5 +294,8 @@ export function insertMarkdownSlice(editor: Editor, source: string) {
 }
 ```
 
-不要在 replacement 前把完整 document 缩成 `children`；这会丢失 named root
-与 metadata。Detached parser 也不应虚构 destination。
+在替换之前，不要将完整文档转换为 `children`；这会丢弃具名根节点和元数据。在独立解析期间，不要虚构目标位置。
+
+## Pro 与 Business
+
+Plate Pro 提供用于 Word `.docx` 修订吸收和多格式纯净受众导出（DOCX、HTML、Markdown、纯文本和 JSON）的 [`@plate-pro/legal-redlines`](/docs/pro/slices/legal-redlines)，用于在 Cloudflare Workers/D1/R2 上进行基于 API 的 Notion、Confluence、GitBook 和 Mintlify 批量工作区迁移的 [`@plate-pro/connectors`](/docs/pro/slices/connectors)，用于最小化 diff 的 GitHub 和 GitLab `.md`/`.mdx` 同步的 [`@plate-pro/vault-git`](/docs/pro/slices/vault-git)，以及用于 `/llms.txt`、单页 `.md`、CSS `@page` 和 Typst PDF 发布的 [`@plate-pro/docs-press`](/docs/pro/slices/docs-press)。Plate Business 增加了用于签名 `pcr1.` 比较收据和合并前机密/遮蔽把关的 [`@plate-business/security-kernel`](/docs/business/security-kernel)，用于零网络 AST 遮蔽且带取证水印和签名 SHA-256 认证的合规 PDF 的 [`@plate-business/compliance-pdf`](/docs/business/compliance-pdf)，以及 `plate verify` CI 探测探针。参见[定价](/pricing)。

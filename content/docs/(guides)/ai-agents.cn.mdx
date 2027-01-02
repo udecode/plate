@@ -1,54 +1,54 @@
 ---
-title: AI 与编辑器智能体
-description: 构建行内 Ask AI、侧边栏智能体对话、无头服务端智能体与 WebMCP 编辑器工具。
+title: AI 与编辑器 Agent
+description: 构建行内 Ask AI、侧边栏 Agent 聊天、无头服务端 Agent 和 WebMCP 编辑器工具。
 docs:
   - route: /docs/ai
     title: AI
   - route: /docs/copilot
     title: Copilot
   - route: /docs/prompt-editor
-    title: 提示词编辑器
+    title: Prompt Editor
   - route: /docs/ink
     title: Ink
   - route: /docs/agents
-    title: 编程智能体指南
+    title: 面向 Coding Agent
   - route: /pricing
     title: Pro 与 Business
 ---
 
-Plate 在编辑器中为终端用户提供分层式 AI 能力：行内生成与改写、多轮侧边栏智能体、面向服务端 Worker 的无头文档工具、浏览器 WebMCP 注册、手写批注审阅以及幽灵文本补全。
+Plate 在编辑器内为最终用户提供了分层的 AI 能力套件：行内生成与编辑、多轮侧边栏 Agent、用于服务端工作节点的无头文档工具、浏览器 WebMCP 注册、手写批注审查以及虚影文本补全。
 
-> 正在为编程智能体查找用于构建 Plate 应用的技能、MCP 配置与 `/llms.txt`？请参阅[编程智能体指南](/cn/docs/agents)。
+> 正在寻找技能、MCP 配置以及帮助编码 Agent 使用 Plate 构建应用的 `/llms.txt`？请参阅[面向 Coding Agent](/docs/agents)。
 
-## 选择合适的入口
+## 选择合适的交互界面
 
-| 使用场景 | 入口或套件 | 文档 |
+| 工作流 | 入口点或套件 | 页面 |
 | --- | --- | --- |
-| 行内 Ask AI 菜单、草稿预览与建议差异 | `AIKit`、`AIPlugin`、`AIMenu`、`AILoadingBar` | [AI](/cn/docs/ai) |
-| 支持 `@` 上下文芯片、参数化命令与工具标记的多轮侧边栏对话 | `AgentChat`、`PromptEditor`、`CommandBar` | [AI](/cn/docs/ai)、[提示词编辑器](/cn/docs/prompt-editor)、[命令栏](/cn/docs/components/command-bar) |
-| 无头文档工具、执行追踪与服务端同步对端 | `createEditorAI`、`onTrace`（`platejs/ai`）、`loopbackTransport`（`platejs/sync`）、`@plate/agent-trace-drawer` | [AI](/cn/docs/ai) |
-| 向浏览器智能体与应用内 MCP 客户端暴露编辑器工具 | `registerEditorTools`（`platejs/ai`）、`useWebMCP`（`platejs/ai/react`） | [AI](/cn/docs/ai) |
-| 在文本与媒体上手写批注并一键发送给 `AgentChat` | `InkKit`、`InkPlugin` + `useEditorAI` | [Ink](/cn/docs/ink) |
-| 流式行内幽灵文本补全 | `CopilotKit`、`CopilotPlugin`、`GhostText` | [Copilot](/cn/docs/copilot) |
+| 行内 Ask AI 菜单、草稿预览和建议差异对比 | `AIKit`、`AIPlugin`、`AIMenu`、`AILoadingBar` | [AI](/docs/ai) |
+| 带有 `@` 上下文标签、参数化命令和工具标记的多轮侧边栏对话 | `AgentChat`、`PromptEditor`、`CommandBar` | [AI](/docs/ai)、[Prompt Editor](/docs/prompt-editor)、[Command Bar](/docs/components/command-bar) |
+| 无头文档工具、追踪（traces）和服务端同步对等节点 | `createEditorAI`、`onTrace` (`platejs/ai`)、`loopbackTransport` (`platejs/sync`)、`@plate/agent-trace-drawer` | [AI](/docs/ai) |
+| 向浏览器 Agent 和应用内 MCP 客户端公开编辑器工具 | `registerEditorTools` (`platejs/ai`)、`useWebMCP` (`platejs/ai/react`) | [AI](/docs/ai) |
+| 覆盖文本和媒体的手写批注，支持一键发送至 `AgentChat` | `InkKit`、`InkAIPlugin` + `useEditorAI` | [Ink](/docs/ink) |
+| 流式行内虚影文本补全 | `CopilotKit`、`CopilotPlugin`、`GhostText` | [Copilot](/docs/copilot) |
 
-## 编辑器 AI 的工作原理
+## 编辑器 AI 工作原理
 
-Plate 的所有 AI 入口共享同一套文档模型、可见性过滤与审阅原语：
+所有 Plate AI 界面均共享相同的文档模型、可见性过滤器和审查原语：
 
-- **UI、浏览器与服务端共用一套工具目录。** `platejs/ai` 导出不依赖 React、也不绑定特定 AI SDK 的文档智能体（`createEditorAI`），让侧边栏 `AgentChat`、WebMCP 浏览器客户端（`registerEditorTools`）以及无头 `loopbackTransport` 同步对端都基于同一套编辑器 schema 执行结构化操作。
-- **可审阅的建议，而非静默覆盖。** 选区编辑、多单元格表格修改以及手写批注回复都会落为带作者归属的建议（`AuthoredPlugin`）或锚定评论（`CommentsPlugin`），用户可以接受或拒绝每项修改，并享有完整的撤销支持。
-- **一致的安全边界。** 递归可见性隔离（`lens: 'allow-all' | EditorLens`）、面向[锁定区块](/cn/docs/lock)的 `<Locked ref="lN" />` 占位符，以及默认拒绝的远程媒体守卫（`allowMediaUrl`、`InertRemoteMediaPlugin`）共同防止隐藏内容泄露与不安全写入。
+- **贯穿 UI、浏览器和服务器的统一工具目录。** `platejs/ai` 导出一个无 React、无 AI SDK 绑定的文档 Agent（`createEditorAI`），以便你的侧边栏 `AgentChat`、WebMCP 浏览器客户端（`registerEditorTools`）和无头 `loopbackTransport` 协同对等节点能针对编辑器 schema 执行完全相同的结构化操作。
+- **可审查的提议，杜绝静默覆盖。** 选区编辑、多单元格表格编辑以及 Ink 到 Agent 的回复均以作者提议（`AuthoredPlugin`）或锚定评论（`CommentsPlugin`）的形式呈现，因此用户可以在具备完整撤销支持的情况下接受或拒绝更改。
+- **一致的安全边界。** 递归可见性限制（`lens: 'allow-all' | EditorLens`）、针对[锁定块](/docs/lock)的 `<Locked ref="lN" />` 占位符以及默认拒绝的远程媒体防护（`allowMediaUrl`、`InertRemoteMediaPlugin`）可防止隐藏内容泄露和不安全的写入。
 
 ## 快速上手
 
-安装 `platejs` 并添加所需的复制式 AI 套件：
+安装 `platejs` 并添加你需要的复制版 AI 套件：
 
 ```bash
 npm install platejs
 npx shadcn@latest add @plate/ai @plate/agent-chat
 ```
 
-在编辑器中挂载 `AIKit`，并在同一个 `EditorRoot` 内渲染 `AgentChat`：
+在编辑器中挂载 `AIKit`，并在同一 `EditorRoot` 内渲染 `AgentChat`：
 
 ```tsx title="ai-editor.tsx"
 import { PlateView, EditorRoot, useCreateEditor } from 'platejs/react';
@@ -74,21 +74,21 @@ export function AIEditor() {
 }
 ```
 
-按 [AI](/cn/docs/ai) 文档配置后端 `/api/ai/command` 路由与模型凭证。
+从 [AI](/docs/ai) 文档中添加配套的 `/api/ai/command` 路由和模型凭据。
 
-## 将 AI 与协作和手写批注组合使用
+## 结合 AI 与协同及手写批注
 
-- **在实时同步房间内运行多个智能体。** 通过 `platejs/sync` 中的 `loopbackTransport` 与 `SyncPlugin` 打开临时无头 `createEditor` 对端，并配合 `platejs/ai` 的 `createEditorAI` 与 `'suggest'` 权限，让服务端智能体在没有直接编辑权限的前提下通过 `syncSetPresence` 展示实时光标，并以自身作者身份提出可审阅修改。转发 `onTrace` 事件并渲染[智能体追踪抽屉](/cn/docs/components/agent-trace-drawer)（`@plate/agent-trace-drawer`）即可查看每个智能体的工具调用并跳转到受影响的区块。
-- **将手写批注直接发送给智能体。** 将 [Ink](/cn/docs/ink) 与 `AgentChat` 及 `useEditorAI` 组合（安装 `InkPlugin` 后会自动注册 `editor_read_ink` 与 `editor_set_ink_digitized`），捕获可见段落和 Canvas 2D 快照，并在不阻塞输入的情况下接收行内建议或锚定评论。
-- **构建多数据源 `@` 提示词输入与命令面板。** 使用[提示词编辑器](/cn/docs/prompt-editor)的 `sources` 与参数化 `commands` 将 `@` 上下文芯片序列化为 `<mention>` 标签，或配合[命令栏](/cn/docs/components/command-bar)（`@plate/command-bar`）实现 `Cmd+K` 命令面板。
+- **在实时协同房间内运行多个 Agent。** 通过 `loopbackTransport`（`platejs/sync`）连接带有 `SyncPlugin` 的临时无头 `createEditor` 对等节点，并在 `'suggest'` 授权下将其封装在 `createEditorAI`（`platejs/ai`）中，使服务端 Agent 能够发布实时状态光标（`syncSetPresence`）并在自身作者身份下提出可审查的编辑提议，而无需直接编辑权限。通过房间广播转发 `onTrace` 事件，并渲染 [Agent Trace Drawer](/docs/components/agent-trace-drawer)（`@plate/agent-trace-drawer`）来检查各个 Agent 的工具调用并跳转至受影响的块。
+- **将手写批注直接发送给 Agent。** 将 [Ink](/docs/ink) 与 `AgentChat` 和 `useEditorAI` 配合使用，并添加注册了 `editor_read_ink` 与 `editor_set_ink_digitized` 的 `InkAIPlugin`，以文本和图片形式捕获圈选内容，在不锁定输入的情况下接收行内建议或锚定评论。
+- **构建多数据源 `@` 提示词输入和命令面板。** 将 [Prompt Editor](/docs/prompt-editor) 与 `sources` 及参数化 `commands` 配合使用，将 `@` 上下文标签序列化为 `<mention>` 标签，或将其与 [Command Bar](/docs/components/command-bar)（`@plate/command-bar`）结合使用以提供 `Cmd+K` 命令面板。
 
-## 下一步
+## 后续步骤
 
-- 在 [AI](/cn/docs/ai) 中配置行内 Ask AI、`AgentChat`、无头工具与 WebMCP。
-- 在 [Copilot](/cn/docs/copilot) 中添加幽灵文本自动补全。
-- 在 [Ink](/cn/docs/ink) 中启用手写批注与一键发送给文档智能体。
-- 在[协作](/cn/docs/collaboration)中将 AI 建议与实时房间及权限控制结合使用。
+- 在 [AI](/docs/ai) 中配置行内 Ask AI、`AgentChat`、无头工具和 WebMCP。
+- 在 [Copilot](/docs/copilot) 中添加虚影文本自动补全。
+- 在 [Ink](/docs/ink) 中添加手写批注并一键发送至文档 Agent。
+- 在[协同](/docs/collaboration)中将 AI 建议与实时房间和权限结合。
 
 ## Pro 与 Business
 
-Plate Pro 提供 [`@plate-pro/collab-do`](/cn/docs/pro/slices/collab-do)（含 Streamable HTTP MCP 智能体房间端点）、[`@plate-pro/workspace-ai`](/cn/docs/pro/slices/workspace-ai)（多数据源 `@` 上下文展开与参数化命令）以及 [`@plate-pro/collab-do`](/cn/docs/pro/slices/collab-do)（服务端手写批注审阅）。Plate Business 增加 [`@plate-business/security-kernel`](/cn/docs/business/security-kernel)，在服务端强制执行仅建议智能体权限、变更配额与追踪脱敏，并配套 `plate verify --suite ai-sandbox` CI。详见[定价](/cn/pricing)。
+Plate Pro 提供了包含可流式传输 HTTP MCP agent 房间端点的 [`@plate-pro/collab-do`](/docs/pro/slices/collab-do)、用于多数据源 `@` 上下文展开和参数化命令的 [`@plate-pro/workspace-ai`](/docs/pro/slices/workspace-ai)，以及用于服务端手写审查的 [`@plate-pro/collab-do`](/docs/pro/slices/collab-do)。Plate Business 增加了用于服务端强制提议专用 Agent 授权、变更预算和 trace 脱敏的 [`@plate-business/security-kernel`](/docs/business/security-kernel)，并搭配 `plate verify --suite ai-sandbox` CI。详见[价格方案](/pricing)。

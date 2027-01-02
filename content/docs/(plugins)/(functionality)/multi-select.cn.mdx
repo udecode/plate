@@ -1,22 +1,23 @@
 ---
 title: 多选
+description: 构建带有搜索、撤销和拖拽功能的单行 Chip 多选输入框。
 docs:
   - route: /docs/components/select-editor
 ---
 
-<ComponentPreview name="select-editor-demo" />
+<ComponentPreview name="select-editor-demo" caption="Type to filter labels, press Enter to insert inline chips, drag chips to reorder them, or press Backspace to remove one." />
 
-`SelectEditor` 是一个单行编辑器，它的值是一组标签。每个选中的标签都是行内标签元素，因此光标可以在标签之间移动，Backspace 或每个标签上的移除按钮都能删除标签，`Cmd/Ctrl+Z` 可以撤销标签修改，标签也能像文本一样复制、粘贴和拖拽。菜单会按输入的搜索文本筛选 `items`。
+`SelectEditor` 是一个单行编辑器，其值为一组 chip 列表。每个选中的标签都是一个行内 chip，因此光标可以在 chip 之间移动，按 Backspace 或点击每个 chip 的删除按钮可以移除它，按 `Cmd/Ctrl+Z` 可以撤销 chip 的更改，并且 chip 可以像文本一样进行复制、粘贴和拖拽。下拉菜单会根据输入的搜索内容对 `items` 进行过滤。
 
 ## 安装
 
 <ComponentInstallation name="select-editor" inline />
 
-安装该组件会添加 `select-editor.tsx`，导出 `SelectEditor`、`SelectTagPlugin`、`TagPlugin`、`TagElement` 和 `SelectItem`。
+安装该项会添加 `select-editor.tsx`（导出 `SelectEditor`、`SelectTagPlugin`、`TagPlugin`、`TagElement` 和 `SelectItem`）以及 `select-tags.ts`（包含 chip 插件和命令）。
 
-## 使用
+## 用法
 
-```tsx
+```tsx showLineNumbers
 import * as React from 'react';
 
 import { type SelectItem, SelectEditor } from '@/components/editor/select-editor';
@@ -42,68 +43,52 @@ export function LabelsField() {
 }
 ```
 
-`onValueChange` 必须同步更新 `value`。只要 `value` 与标签不同，字段就会就地同步回 `value`，所以稍后设置的值（例如在 transition 中设置）会先撤销这次修改。非受控字段请传入 `defaultValue` 而不是 `value`。
+`onValueChange` 必须同步更新 `value`。每当 `value` 与 chips 不一致时，输入框都会将其协调回来，因此延迟设置的值（例如在 transition 内部）会先还原更改。对于非受控输入框，请传入 `defaultValue` 而非 `value`。
 
 ## 示例
 
 ### 表单
 
-字段接收表单库的 `ref`、`onBlur` 和 ARIA 属性，并把它们传给可编辑区域。
+该输入框会将表单库的 `ref`、`onBlur` 以及 ARIA 属性转发给可编辑区域。
 
 <ComponentSource name="select-editor-demo" />
 
 ## 行为
 
-- 输入文本进行搜索。`ArrowUp` 和 `ArrowDown` 移动当前选项，`Enter` 在光标处插入标签并把光标留在新标签之后。
-- 传入 `creatable` 后，两个或更多字符且无匹配项的搜索会提供创建选项。未开启 `creatable` 时，无匹配的搜索会显示空状态（`No results found.`），同时保留标签的复制、粘贴和拖拽。
-- 菜单最多渲染 `limit` 个目录选项（默认 `100`）。匹配项超过 `limit` 时先按匹配分数和长度排序再截取，创建选项不受上限裁剪。
-- `Escape`、`mod+Enter` 或点击外部会关闭菜单并清除搜索。
-- 只有大小写不同的标签视为同一个。第一个标签保留，因此表单值中重复的标签只显示一次。
-- 撤销和重做（`Cmd/Ctrl+Z`、`Cmd/Ctrl+Shift+Z`、`Ctrl+Y`）作用于标签的添加、删除和排序，跳过纯搜索文本编辑。
-- 点击标签上的移除按钮可直接删除该标签，不会使字段失焦或清空正在输入的搜索。
-- `TagPlugin` 使用 [`linkUrlValidation`](/cn/docs/link#linkurlvalidation) 校验存储的 `url`，`SelectEditor` 会在写入标签前去掉不合规的 URL。只读字段仅在 [`getLinkHref`](/cn/docs/link#getlinkhref) 接受标签的 `url` 时把它渲染为链接。
-- 把标签拖到另一个标签之前或之后都会移动它。
+- 输入即可搜索。`ArrowUp` 和 `ArrowDown` 移动当前激活选项，`Enter` 在光标处选取该项，并将光标保持在刚插入的 chip 后面。搜索内容的前导空格会自动被去除。
+- 传入 `creatable` 可以在搜索两个或更多字符且未匹配到现有标签时提供创建选项。不启用 `creatable` 时，无匹配的搜索会显示 `No results found.`，同时原生 chip 的复制、粘贴和拖拽依然可用。
+- 菜单最多渲染 `limit` 个目录选项（默认为 `100`；`Infinity` 取消上限，有限数值最小限制为 `1`）。当匹配项在 `limit` 范围内时，选项保持目录原有顺序。当匹配项超出 `limit` 时，选项在切片前会按匹配分数、标签长度和匹配起始索引进行排序，创建选项不受上限限制，并且底部会显示 `Showing X of Y matches. Type to filter.`。
+- `Escape` 和 `mod+Enter` 会关闭菜单、清空搜索并让输入框失焦。点击外部区域会关闭菜单并清空搜索。
+- 仅大小写不同的标签会被视为同一个。以第一个 chip 为准，因此在表单值中重复的标签只会渲染一次。
+- 撤销和重做（`Cmd/Ctrl+Z`、`Cmd/Ctrl+Shift+Z`、`Ctrl+Y`）适用于 chip 的添加、删除和重新排序，同时跳过仅涉及搜索文本的编辑。
+- 点击 chip 的删除按钮可删除该 chip，而不会导致输入框失焦或清除当前正在进行的搜索。
+- 将 chip 作为纯文本复制时，相邻标签会以 `, ` 连接。将 chip 拖拽到另一个 chip 之前或之后会将其移动到该位置。
+- `TagPlugin` 使用 [`linkUrlValidation`](/docs/link#linkurlvalidation) 验证存储的 `url` 值，`SelectEditor` 在插入 chip 之前会去除未通过验证的 URL。当只读输入框中的 chip 其 `url` 被 [`getLinkHref`](/docs/link#getlinkhref) 接受时（安装了 `LinkPlugin` 时会传入其 `allowedSchemes`，否则使用默认 scheme），会将其渲染为链接。
 
-要修改这些规则，请编辑复制的 `select-editor.tsx` 中的 `SelectTagPlugin`；要修改按键，请编辑字段的按键处理函数。
+若要自定义这些规则，请编辑复制出来的 `select-tags.ts` 中的 `SelectTagPlugin`，该文件还导出了 chip 命令 `getSelectTagItems`、`clearSelectTagSearch`、`moveSelectTag`、`pickSelectTag`、`removeSelectTag` 和 `replaceSelectTagItems`。若要更改按键绑定，请编辑 `select-editor.tsx` 中的字段按键处理器。
 
 ## API 参考
 
 ### SelectEditor
 
-接收可编辑区域的属性，例如 `placeholder`、`readOnly`、`onBlur` 和 `aria-*`，但不包括字段自己设置的 combobox 属性。
+接收可编辑区域的属性，例如 `placeholder`、`readOnly`、`onBlur` 和 `aria-*`，但排除了 `variant`（固定为 `"select"`）以及由输入框自行管理的 combobox ARIA 属性。请在 `value` 或 `defaultValue` 中二选一传入，不能同时传入。
 
-<API name="SelectEditor">
-<APIProps>
-  <APIItem name="items" type="readonly SelectItem[]" optional>
-    菜单提供的标签。
-  </APIItem>
-  <APIItem name="value" type="readonly SelectItem[]" optional>
-    受控字段的标签。
-  </APIItem>
-  <APIItem name="defaultValue" type="readonly SelectItem[]" optional>
-    非受控字段的初始标签。
-  </APIItem>
-  <APIItem name="creatable" type="boolean" optional>
-    允许从菜单中的搜索文本创建新标签。默认为 `false`。
-  </APIItem>
-  <APIItem name="limit" type="number" optional>
-    菜单最多渲染的目录选项数量。默认为 `100`。
-  </APIItem>
-  <APIItem name="onValueChange" type="(items: SelectItem[]) => void" optional>
-    字段中每次修改后，以当前标签调用。
-  </APIItem>
-</APIProps>
-</API>
+**属性**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `items` | `readonly SelectItem[]` *(可选)* | 菜单中提供的标签。 |
+| `value` | `readonly SelectItem[]` *(可选)* | 受控输入框的 chips（与 `defaultValue` 互斥）。 |
+| `defaultValue` | `readonly SelectItem[]` *(可选)* | 非受控输入框的初始 chips（与 `value` 互斥）。 |
+| `creatable` | `boolean` *(可选)* | 允许在菜单中根据输入的搜索内容创建新标签。默认为 `false`。 |
+| `limit` | `number` *(可选)* | 菜单中渲染的最大目录选项数（`Infinity` 表示无上限，有限数值限制为 `>= 1`）。默认为 `100`。 |
+| `onValueChange` | `(items: SelectItem[]) => void` *(可选)* | 在输入框中进行每次更改后调用，参数为更新后的 chips。 |
 
 ### SelectItem
 
-<API name="SelectItem">
-<APIAttributes>
-  <APIItem name="value" type="string">
-    标签文本。
-  </APIItem>
-  <APIItem name="url" type="string" optional>
-    [`getLinkHref`](/cn/docs/link#getlinkhref) 接受时，只读标签渲染的链接。存储的值必须通过 [`linkUrlValidation`](/cn/docs/link#linkurlvalidation)。
-  </APIItem>
-</APIAttributes>
-</API>
+**属性**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `value` | `string` | Chip 标签。 |
+| `url` | `string` *(可选)* | 当 [`getLinkHref`](/docs/link#getlinkhref) 接受只读 chip 时渲染的链接。存储的值必须通过 [`linkUrlValidation`](/docs/link#linkurlvalidation)。 |

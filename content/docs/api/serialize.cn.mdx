@@ -1,9 +1,9 @@
 ---
-title: 序列化
-description: 通过按页增量缓存将 Plate 文档序列化为 JSON 字符串。
+title: "序列化"
+description: "将 Plate 文档序列化为 JSON 字符串，并支持基于页面的增量缓存。"
 ---
 
-保存或传输 JSON 文本时，请从 `platejs/serialize` 导入 `serializeJson`，不要反复调用 `JSON.stringify(valueOf(editor))`。
+在将文档保存或传输为 JSON 文本时，从 `platejs/serialize` 导入 `serializeJson`，以替代调用 `JSON.stringify(valueOf(editor))`。
 
 ```typescript
 import { type Editor, hasEdits } from "platejs";
@@ -24,12 +24,12 @@ export function watchSerializedDraft(
 
 #### `serializeJson(reader: Reader, part?: 'document' | 'children') => string`
 
-返回与 `valueOf(reader)` 对应的 JSON 字符串；当 `part` 为 `'children'` 时仅返回其 `children` 数组。
+返回 `valueOf(reader)` 生成内容的 JSON 文本；当 `part` 为 `'children'` 时，仅返回其 `children` 数组的 JSON 文本。
 
-| 参数 | 类型 | 默认值 | 说明 |
+| Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `reader` | `Reader` | 必填 | `Editor`、`EditorState` 或 `Transaction`。 |
-| `part` | `'document' \| 'children'` | `'document'` | 传 `'document'` 输出完整 `DocumentJSON`，传 `'children'` 仅输出 `value.children`。 |
+| `reader` | `Reader` | 必需 | 一个 `Editor`、`EditorState` 或 `Transaction`。 |
+| `part` | `'document' \| 'children'` | `'document'` | 传入 `'document'` 获取完整的 `DocumentJSON` 对象，或传入 `'children'` 仅获取 `value.children`。 |
 
 ```typescript
 import { createEditor, ParagraphPlugin } from "platejs";
@@ -46,11 +46,11 @@ const childrenJson = serializeJson(editor, "children");
 
 ## 增量缓存
 
-`serializeJson` 的输出与 `JSON.stringify(valueOf(reader))`（或 `'children'` 下的 `JSON.stringify(valueOf(reader).children)`）完全一致，但避免在每次保存时重新序列化整篇文档：
+`serializeJson` 生成与 `JSON.stringify(valueOf(reader))`（针对 `'children'` 时为 `JSON.stringify(valueOf(reader).children)`）完全相同的字符串，同时避免在每次保存时重新序列化整个文档：
 
-- **按页树缓存：** 主 `children` 树中未修改且符合条件的页面（单个叶子不超过 32,768 个 UTF-16 码元）在编辑间保留已序列化的 JSON 字符串；超过该上限的大叶子以及 `children` 之外的顶层字段（例如命名 `roots`、`meta`、`records`）会在新的文档快照上重新序列化，同时保证输出与 `JSON.stringify(valueOf(reader))` 完全一致。
-- **快照复用：** 编辑器宿主会为当前 `valueOf(reader)` 快照缓存最近一次的 `children` 与 `document` 字符串；在快照未变化时重复调用会直接返回缓存结果。
-- **插件导出贡献：** 当插件通过 `core.exportValue` 修改导出的 `DocumentJSON` 时，`serializeJson` 会回退到 `JSON.stringify`，确保自定义导出结果准确。
+- **单页树缓存（Per-page tree cache）：** 主 `children` 树中未更改且符合条件的页面（每个叶节点最多 32,768 个 UTF-16 代码单元）在多次编辑中保留其序列化后的 JSON。超过该限制的过大叶节点以及 `children` 之外的顶层字段（例如具名的 `roots`、`meta` 或 `records`）会在新文档快照中重新序列化，同时保持与 `JSON.stringify(valueOf(reader))` 完全一致的输出。
+- **快照复用（Snapshot reuse）：** 编辑器宿主会为当前 `valueOf(reader)` 快照缓存最新的序列化 `children` 和 `document` 字符串。在未变更的快照上重复调用将直接返回缓存字符串，无需额外计算。
+- **插件导出贡献（Plugin export contributions）：** 当插件通过 `core.exportValue` 贡献修改导出的 `DocumentJSON` 时，`serializeJson` 会回退到对修改后的值调用 `JSON.stringify`，以确保自定义导出的准确性。
 
 ## 导出
 

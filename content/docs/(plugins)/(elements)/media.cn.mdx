@@ -1,93 +1,80 @@
 ---
-title: 媒体组件
+title: 媒体
+description: 嵌入并管理图片、视频、音频、文件及外部嵌入内容。
 docs:
-  - route: /docs/components/media-image
-    title: 图片元素
-  - route: /docs/components/media-video
-    title: 视频元素
-  - route: /docs/components/media-audio
-    title: 音频元素
-  - route: /docs/components/media-file
-    title: 文件元素
-  - route: /docs/components/media-embed
-    title: 媒体嵌入元素
-  - route: /docs/components/media-toolbar
-    title: 媒体弹出框
   - route: /docs/upload
     title: 上传文件
-  - route: /docs/components/media
-    title: 媒体套件
   - route: /docs/components/media-toolbar-button
     title: 媒体工具栏按钮
 ---
 
-<ComponentPreview name="media-demo" />
+<ComponentPreview name="media-demo" caption="Insert, resize, caption, or align images, videos, audio, files, and external embeds." />
 
 <PackageInfo>
 
 ## 功能特性
 
 ### 媒体支持
-- **文件类型**: 
+- **文件类型**：
   - 图片
   - 视频
   - 音频
-  - 其他 (PDF, Word等)
-- **视频平台**: 
+  - 其他（PDF、Word 等）
+- **视频提供商**：
   - 本地视频文件
-  - YouTube, Vimeo, Dailymotion, Youku, Coub
-- **嵌入支持**:
-  - YouTube、Vimeo（含带 `h` 参数的私密链接）、Dailymotion、Youku、Coub
-  - X（Twitter）推文
-  - 其他 `http` 或 `https` 链接（沙箱 iframe）
+  - YouTube、Vimeo、Dailymotion、优酷、Coub
+- **嵌入提供商**：
+  - YouTube、Vimeo（包括未列出的 `h` hash 链接）、Dailymotion、优酷、Coub
+  - X (Twitter) 帖子
+  - 沙箱 iframe 中的其他 `http` 或 `https` URL
 
-### 媒体功能
-- 可编辑的标题说明与内联图片替代文本（Alt text）编辑
+### 媒体特性
+- 可编辑的说明文字（caption）和行内图片 alt 文本编辑
 - 可调整大小的元素
-- 在空行上单独粘贴提供商链接或网页图片 URL，会在该行上方作为独立撤销步骤插入它。
+- 支持图片文本环绕（`left`、`right`），并提供可配置的 `wrapMargin`
+- 非破坏性图片裁剪（`crop` 内边距百分比），保持原始图片 `url` 完好无损
+- 嵌入 URL 会被标准化为 `url` 和 `provider`，并保留可选的 `sourceUrl` 以支持可逆编辑。
+- 在空行上单独粘贴提供商链接或网络图片 URL，会在该行上方插入内容，并拥有独立的撤销步骤。
 
-### 上传功能
-- **多种上传方式**:
-  - 工具栏按钮文件选择器
+### 上传
+- **多种上传方式**：
+  - 带文件选择器的工具栏按钮
   - 从文件系统拖放
-  - 从剪贴板粘贴(图片)
-  - 外部媒体URL嵌入
-- **上传体验**:
+  - 从剪贴板粘贴（图片）
+  - 外部媒体的 URL 嵌入
+- **上传体验**：
   - 实时进度跟踪
-  - 上传过程中预览
-  - 使用同一个节点身份将草稿位替换为完成的图片、视频、音频或文件
+  - 上传过程中的预览
+  - 将每个带 key 的草稿槽位替换为完成的图片、视频、音频或文件
   - 错误处理
   - 文件大小验证
   - 类型验证
 
 </PackageInfo>
 
-## 套件使用
+## Kit 用法
 
 <Steps>
 
 ### 安装
 
-最快捷的媒体支持方式是使用 `MediaKit`。它包含预配置的 `ImagePlugin`、
-`VideoPlugin`、`AudioPlugin`、`FilePlugin`、`MediaEmbedPlugin`，以及
-对应的 [Plate UI](/docs/installation/plate-ui) 组件。需要上传本地文件时，再添加
-`UploadKit`，由它负责草稿渲染和上传控件；`MediaKit` 负责已完成的媒体。
+添加完整媒体支持的最快方式是使用 `MediaKit`，它包含预配置的 `ImagePlugin`、`VideoPlugin`、`AudioPlugin`、`FilePlugin` 和 `MediaEmbedPlugin` 以及它们的 [Plate UI](/docs/installation/plate-ui) 组件。当编辑器需要支持本地文件时，添加 `UploadKit`。它负责草稿渲染器和上传控件；`MediaKit` 则负责已完成的媒体。
 
 <ComponentSource name="media" />
 <ComponentSource name="upload" />
 
-- [`ImageElement`](/docs/components/media-image): 渲染图片元素
-- [`VideoElement`](/docs/components/media-video): 渲染视频元素
-- [`AudioElement`](/docs/components/media-audio): 渲染音频元素
-- [`FileElement`](/docs/components/media-file): 渲染文件元素
-- [`MediaEmbedElement`](/docs/components/media-embed): 渲染嵌入媒体
-- [`UploadElement`](/cn/docs/upload): 渲染 UploadKit 中未绑定、上传中和失败的媒体草稿位
-- [`MediaPreviewDialog`](/docs/components/media-preview-dialog): 提供视图级全屏图片预览（`MediaPreviewPlugin`）
-- `MediaUrlDialog`: 提供视图级 URL 插入对话框（`MediaUrlPlugin`），供工具栏按钮与斜杠命令使用
+- [`ImageElement`](#components)：渲染图片元素。
+- [`VideoElement`](#components)：渲染视频元素。
+- [`AudioElement`](#components)：渲染音频元素。
+- [`FileElement`](#components)：渲染文件元素。
+- [`MediaEmbedElement`](#components)：渲染嵌入媒体。
+- [`UploadElement`](/docs/upload)：渲染 UploadKit 未绑定、上传中及失败的草稿槽位。
+- [`MediaPreviewDialog`](#components)：提供视图范围内的全屏图片预览（`MediaPreviewPlugin`）。
+- `MediaUrlDialog`：为工具栏按钮和斜杠命令提供视图范围内的 URL 插入（`MediaUrlPlugin`）。
 
-### 添加套件
+### 添加 Kit
 
-将套件添加到你的插件中:
+将该 kit 添加到你的插件中：
 
 ```tsx
 import { createEditor } from 'platejs';
@@ -96,7 +83,7 @@ import { UploadKit } from '@/components/editor/upload';
 
 const editor = createEditor({
   plugins: [
-    // ...其他插件
+    // ...otherPlugins,
     ...MediaKit,
     ...UploadKit,
   ],
@@ -105,12 +92,11 @@ const editor = createEditor({
 
 ### 配置上传
 
-安装提供程序配方，或为 `UploadKit` 提供自定义 `upload` 处理函数，上传 `File`
-并返回持久 URL。处理函数、Files SDK 配方、访问策略和环境变量见[上传文件](/cn/docs/upload)。
+安装提供商方案或在 `UploadKit` 上提供你自己的 `upload` 处理函数，该函数负责上传 `File` 并解析为持久 URL。有关处理函数、Files SDK 方案、访问策略和环境配置，请参阅[上传文件](/docs/upload)。
 
 </Steps>
 
-## 手动使用
+## 手动用法
 
 <Steps>
 
@@ -122,7 +108,7 @@ npm install platejs
 
 ### 添加插件
 
-在创建编辑器时将媒体插件包含到Plate插件数组中。
+在创建编辑器时，将媒体插件包含在你的 Plate 插件数组中。
 
 ```tsx
 import {
@@ -136,7 +122,7 @@ import { createEditor } from 'platejs';
 
 const editor = createEditor({
   plugins: [
-    // ...其他插件
+    // ...otherPlugins,
     ImagePlugin,
     VideoPlugin,
     AudioPlugin,
@@ -148,7 +134,7 @@ const editor = createEditor({
 
 ### 配置插件
 
-使用自定义渲染组件配置媒体插件。
+使用自定义渲染器配置媒体插件。
 
 ```tsx
 import {
@@ -183,17 +169,17 @@ const editor = createEditor({
 });
 ```
 
-- `component`: 为每种媒体类型分配自定义渲染组件
+- `component`：指定用于渲染每种媒体类型的自定义组件。
 
-本地文件上传需单独添加 `UploadPlugin`，配置方法见[上传文件](/cn/docs/upload)。
+对于本地文件上传，请按照[上传文件](/docs/upload)中的说明单独添加 `UploadPlugin`。
 
 <Callout type="info">
-  **注意：** 在 Markdown 中，只有 `url`、`alt` 和 `title` 的图片写为 `![alt](url "title")`。带有其他属性（例如 `width`）的图片使用 `<img src="…" />`，带标题的图片使用包含 `<img />` 与 `<figcaption>` 的 `<figure>`。视频、音频、文件和嵌入使用各自的标签，例如 `<video src="…">Caption</video>`；嵌入保留规范的 `src` 与 `provider`，以及可选的 `sourceUrl`，使编辑可逆。标题必须是一个 Markdown 段落。`update.insert` 会从 `<iframe>` 片段中取出 `src`；在空行上单独粘贴的提供商链接通过 [`MediaEmbedRules`](#input-rules) 嵌入。原始 `<script>` 和自定义嵌入外观不在支持范围内。如需保留，请添加自己的规则。
+  **注意：** 在 Markdown 中，仅包含 `url`、`alt` 和 `title` 的图片写作 `![alt](url "title")`。包含其他属性（如 `width`、`wrap`、`wrapMargin` 或 `crop`）的图片使用 `<img src="…" />`，带说明文字的图片使用包含 `<img />` 和 `<figcaption>` 的 `<figure>`。视频、音频、文件和嵌入内容使用它们自己的标签，例如 `<video src="…">Caption</video>`；嵌入内容保留规范的 `src` 和 `provider`，以及可选的 `sourceUrl` 以便编辑保持可逆。说明文字必须为一个 Markdown 段落。`update.insert` 会从 `<iframe>` 片段中提取 `src`，在空行上单独粘贴提供商链接会通过 [`MediaEmbedRules`](#input-rules) 进行嵌入。原始 `<script>` 和自定义嵌入边框不在支持范围内。若要保留它们，请添加自定义规则。
 </Callout>
 
-### Input Rules
+### 输入规则
 
-`MediaKit` 已启用嵌入和图片 URL 的粘贴规则。在你自己的插件上启用它们：
+`MediaKit` 启用了嵌入内容和图片 URL 的粘贴规则。要在你自己的插件上启用它们：
 
 ```tsx
 import { ImageRules, MediaEmbedRules } from 'platejs/media';
@@ -214,28 +200,26 @@ const editor = createEditor({
 });
 ```
 
-- `MediaEmbedRules.autoEmbed({ variant: 'paste' })`：在空段落中单独粘贴 YouTube、Vimeo、Dailymotion、Youku、Coub 或 X（Twitter）链接时嵌入它。粘贴先照常落地：有链接插件的粘贴规则时成为链接，没有时成为纯文本。随后，嵌入作为独立的撤销步骤插入到该段落上方，段落保持为空并保留光标。撤销一次恢复粘贴落地的内容，再撤销一次恢复空行。
-- `ImageRules.autoImage({ variant: 'paste' })`：在空段落中单独粘贴裸 `http` 或 `https` 网页图片 URL（`.apng`、`.avif`、`.bmp`、`.gif`、`.ico`、`.jfif`、`.jpeg`、`.jpg`、`.png`、`.svg`、`.webp`）时，以相同的两步撤销方式在其上方插入图片块，即使 `LinkRules.autolink({ variant: 'paste' })` 先把链接落地为超链接也同样生效。
+- `MediaEmbedRules.autoEmbed({ variant: 'paste' })`：将单独粘贴到空段落中的 YouTube、Vimeo、Dailymotion、优酷、Coub 或 X (Twitter) 链接嵌入。粘贴首先作为链接插件规则下的链接落地，若无该规则则作为纯文本落地。然后作为其独立的撤销步骤，嵌入内容插入到该段落上方，该段落保持为空并保留光标。单次撤销可恢复粘贴落地的状态，再次撤销可恢复空行。
+- `ImageRules.autoImage({ variant: 'paste' })`：将单独粘贴到空段落中的纯 `http` 或 `https` 网络图片 URL（`.apng`、`.avif`、`.bmp`、`.gif`、`.ico`、`.jfif`、`.jpeg`、`.jpg`、`.png`、`.svg`、`.webp`）转换为该段落上方的图片，即使 `LinkRules.autolink({ variant: 'paste' })` 先执行，也具有相同的两步撤销行为。
 
-以下情况粘贴保持落地时的样子（链接或纯文本）：
+在以下情况下，粘贴内容将保持其落地的链接或纯文本状态：
 
-- 同一行还有其他文本，或链接后跟着换行；
-- 段落不是裸段落，例如列表项、标题、缩进或对齐的段落、折叠标题或媒体标题，或光标在代码块中；
-- 粘贴替换了选中的范围，剪贴板包含完整的 Plate 片段，或剪贴板没有纯文本；
-- 视图在提议修改，例如建议模式；
-- 在 `EditorKit` 中，链接前后有空格或制表符，因为套件的 Markdown 或 HTML 粘贴会替换该行。开头的制表符或四个空格会成为代码块。
+- 同一行存在其他文本，或链接后跟换行符；
+- 段落不是纯段落，例如列表项、标题、缩进或对齐的段落、折叠项标题或说明文字，或者光标位于代码块中；
+- 粘贴替换了选区范围，或者剪贴板包含精确的 Plate 片段或不包含纯文本；
+- 视图正处于提议更改状态，例如建议（Suggesting）模式；
+- 在 `EditorKit` 中，链接前后存在空格或制表符，因为 kit 的 Markdown 或 HTML 粘贴会替换整行。前置制表符或四个前置空格会生成代码块。
 
-如果剪贴板的 HTML 只包含该链接，即一个只有 `href` 属性、文本就是该 URL 的锚点，HTML 粘贴会去掉链接两侧的空格或制表符，链接会嵌入。
-引用、表格单元格、分栏或折叠内容中的空段落也会嵌入。在另一个根中，通过该根的视图（用 `createEditor(editor, { root })` 创建）粘贴会嵌入到该根中；通过主编辑器粘贴到另一个根则保持为链接。
+当剪贴板的 HTML 仅包含链接（即除 `href` 外无其他属性且文本仅为该 URL 的锚点）时，HTML 粘贴会去除周围的空格或制表符，链接将正常嵌入。
+引用、表格单元格、分栏或 details 内容区内部的空段落同样支持嵌入。
+在另一个 root 中，当粘贴通过该 root 的视图（通过 `createEditor(editor, { root })` 创建）执行时会进行嵌入。通过主编辑器粘贴到另一个 root 时则保持为链接。
 
-### 标题
+### 说明文字
 
-每个图片、音频、视频、文件和嵌入都是非 void 的对象元素。`object: true`
-使资源即使没有标题也属于有效内容，并让整个资源可选中且在结构上隔离。
-媒体元素的直接行内 children 就是标题；媒体插件负责 schema 和行为，不需要单独的
-标题插件、节点类型或 content root。
+每个图片、音频、视频、文件和嵌入元素都是非空（non-void）对象元素。对象角色使媒体资源具有可选区性、即使说明文字为空也有其意义，且在结构上相互隔离。其直接行内子节点即为说明文字；媒体插件负责 schema 和行为，无需单独的 caption 插件、节点类型或内容根节点。
 
-只需配置媒体插件及其渲染组件：
+仅需配置媒体插件及其渲染器：
 
 ```tsx
 import { ImagePlugin } from 'platejs/media';
@@ -248,18 +232,26 @@ export const MediaKit = [
 ];
 ```
 
-让资源 DOM 保持不可编辑，并把媒体元素的普通 children slot 渲染为标题：
+保持媒体资源 DOM 不可编辑，并将媒体元素的常规子槽位渲染为说明文字：
 
 ```tsx
-<figure>
-  <div contentEditable={false}>{/* 媒体界面 */}</div>
-  <figcaption>{props.children}</figcaption>
-</figure>
+import type * as React from 'react';
+
+export function MediaFrame(props: { children: React.ReactNode }) {
+  return (
+    <figure>
+      <div contentEditable={false}>{/* media chrome */}</div>
+      <figcaption>{props.children}</figcaption>
+    </figure>
+  );
+}
 ```
 
-通过仅用于构造的 `caption` 字段传入字符串或行内 children：
+通过仅在构造时使用的 `caption` 字段传入字符串或行内子节点：
 
 ```tsx
+import { imageInsert } from 'platejs/media';
+
 imageInsert(editor, {
   url: 'https://example.com/image.png',
   caption: 'Plain caption',
@@ -274,81 +266,89 @@ imageInsert(editor, {
 });
 ```
 
-插入命令会把 `caption` 编译成直接 children。文档中只持久化生成的媒体元素：
+插入命令会将 `caption` 编译为直接子节点。仅持久化最终的媒体元素：
 
 ```ts
-{
+const imageNode = {
   type: 'image',
   url: 'https://example.com/image.png',
   children: [{ text: 'Plain caption' }],
-}
+};
 ```
 
-空文本 child 是标题缺失时的规范状态：
+空文本子节点是表示说明文字不存在的规范状态：
 
 ```ts
-{
+const emptyCaptionImageNode = {
   type: 'image',
   url: 'https://example.com/image.png',
   children: [{ text: '' }],
-}
+};
 ```
 
-渲染组件会隐藏空标题，直到光标进入标题，因此选中资源时页面不会跳动。占位符是否可见属于 UI 状态，
-不会改变持久化的元素。
+渲染器会在光标进入之前保持该空说明文字处于隐藏状态，因此选中媒体资源不会引起页面跳动。
+占位符的可见性属于 UI 状态，不会更改持久化的元素。
+共享的媒体节点会持久化 `url`、可选的渲染 `width` 以及直接说明文字子节点。仅 `FileElement` 增加了可选的 `name`；图片、音频、视频和媒体嵌入元素不会继承文件名元数据。
 
-资源焦点和标题编辑使用不同的 selection 状态：
+媒体资源聚焦和说明文字编辑是独立的选区状态：
 
-| Selection | 行为 |
+| 选区 | 行为 |
 | --- | --- |
-| 媒体路径上的对象 `Selection`，来自点击或用方向键移到资源上，或聚焦其原生控件 | 聚焦资源并显示选中边框和媒体工具栏，空标题保持隐藏；页面显示标题时，前进方向键或 `ArrowDown` 进入标题，Delete 删除整个媒体节点。 |
-| 包含媒体的区块 `Selection`，来自框选、拖拽手柄、Block Menu 或区块方向键 | 绘制共享的蓝色区块高亮，不显示选中边框和工具栏；方向键越过媒体，不进入标题。 |
-| 媒体 children 内的 Plate `Selection` | 编辑标题；光标位于标题开头时，后退方向键或 `ArrowUp` 返回资源焦点。 |
+| 媒体路径上的对象 `Selection`（通过点击媒体、用方向键移至其上或聚焦其原生控件触发） | 聚焦媒体资源并显示其选区外框和媒体工具栏，同时空说明文字保持隐藏；允许通过前向箭头或 `ArrowDown` 进入页面显示的说明文字，并允许通过 Delete 键移除媒体节点。 |
+| 包含媒体的块级 `Selection`（通过框选拖拽、拖拽手柄、块级菜单或块级方向键触发） | 绘制共用的蓝色块级高亮，不显示外框或工具栏；方向键会越过媒体而不是进入其说明文字。 |
+| 媒体子节点内部的 Plate `Selection` | 编辑说明文字；在其起始位置按后向箭头或 `ArrowUp` 会将焦点返回给媒体资源。 |
 
-在从左到右的文本中，从媒体块前面的文本按 `ArrowRight` 会先选中资源，再按一次才
-进入标题。反向移动依次经过标题、选中的资源和前面的文本。默认标题组件会隐藏空标题，
-方向键会跳过它，媒体工具栏的 Caption 按钮可以把光标放进空标题。左右方向键跟随光标所在
-块或选中媒体的书写方向，因此即使编辑器是从左到右，在从右到左的段落中方向键也会
-反转。
+在从左到右的文本中，从媒体块前方的文本按 `ArrowRight` 会先选中该资源，再次按下才会进入其说明文字。向后移动会依次访问说明文字、选中的媒体资源，然后是前置文本。默认说明文字实现会隐藏空的说明文字，因此方向键会跳过它，此时可通过媒体工具栏的“Caption”按钮将光标置入其中。左右方向键遵循包含光标的块或所选媒体的文本方向，因此即使在从左到右的编辑器内，从右到左的段落中方向键行为也会反转。
 
-方向键只停在页面实际绘制的标题文本上。界面隐藏标题时，从下方
-的块或下方选中的媒体按 `ArrowUp` 会选中该媒体。从选中的资源按前进方向键或
-`ArrowDown` 会越过隐藏的标题，移到下一个块。界面显示空标题时，从下方按 `ArrowUp`
-会进入该标题。
-媒体工具栏的 Caption 按钮会把光标放进空标题。
+方向键仅会在页面绘制了文本的说明文字处停留。当你的 UI 隐藏了说明文字时，从下方块或下方选中的媒体按 `ArrowUp` 会选中该媒体。从选中的媒体按前向箭头或 `ArrowDown` 会越过隐藏的说明文字并移至下一个块。当你的 UI 显示空说明文字时，从下方按 `ArrowUp` 会进入该说明文字。
 
-复制或剪切媒体 `Selection` 会连同标题传输整个资源；只选择标题文本时，
-粘贴不会重建资源。在标题中按 Enter 会把光标后的文本移到资源之后的新块，
-即资源所在容器在该位置声明的块，多数编辑器中是段落；资源节点仍保持原有身份。
+复制或剪切媒体 `Selection` 会将资源和说明文字一并传递。仅选中文本说明文字则仅传递该文本而不包含资源。在说明文字中按 Enter 键会将未选中的后缀部分移至媒体元素之后的新块中：即媒体容器在该处声明的块（在大多数编辑器中为段落）。当选区延伸到下一个段落时同样适用；媒体资源保持其自身标识。
+
+### 图片环绕与裁剪
+
+`ImagePlugin` 支持直接在图片元素上使用可选的文本环绕布局和非破坏性裁剪属性：
+
+- `wrap`：`'left' | 'right'`（`ImageWrap`）。省略 `wrap` 时保持标准块级图片流并清除前面的浮动。`'left'` 或 `'right'` 会将图片浮动到相应侧，以便相邻段落环绕排列，无需与 `TextAlignPlugin` 耦合。
+- `wrapMargin`：设置 `wrap` 时应用的非负有限像素间距。省略时默认为 `12` px。
+- `crop`：非破坏性 `{ top, right, bottom, left }` 内边距百分比（`0` 到 `< 100`，且 `top + bottom < 100` 以及 `left + right < 100`）。源 `url` 保持不变，因此裁剪在撤销/重做之间保持可逆，并且之后可重新编辑。
+
+```tsx
+import { ImagePlugin, imageInsert } from 'platejs/media';
+
+imageInsert(editor, {
+  crop: { bottom: 15, left: 10, right: 10, top: 5 },
+  url: 'https://example.com/photo.png',
+  width: 320,
+  wrap: 'left',
+  wrapMargin: 16,
+});
+```
+
+HTML 序列化保留了 `wrap`（`data-editor-html-wrap`，解码时回退到 CSS `float: left | right`）、`wrapMargin`（`data-editor-html-wrap-margin`）和 `crop`（`data-editor-html-crop` 加 `<img>` 上的 `clip-path: inset(...)`），以及 `<figure class="editor-image">` 上的计算浮动样式。DOCX 导入和导出目前将图片编码为行内绘图，不支持 `wrap` 或 `crop` 的完整往返支持。
 
 ### 上传本地文件
 
-[`UploadPlugin`](/cn/docs/upload) 通过应用提供的 `upload` 处理函数
-（`(file, { onProgress, signal }) => Promise<string>`）上传本地文件。它验证整个批次、
-创建带 key 的草稿位，并在文档事务提交后启动请求。上传完成后，
-已安装的媒体插件会把草稿位变为图片、视频、音频或文件节点。
+[`UploadPlugin`](/docs/upload) 通过应用程序提供的 `upload` 处理函数（`(file, { onProgress, signal }) => Promise<string>`）上传本地文件。它验证一个批次，创建带 key 的草稿槽位，并在文档事务提交后启动请求。已完成的槽位通过安装的媒体插件转换为图片、视频、音频或文件节点。
 
-使用 `uploadSubmit(editor, files)` 提交新批次；
-`{ slot: key }` 填充现有草稿；`{ kind }` 限定目标上传类型；`{ after: key }` 等选项指定块位置。
-使用 `uploadRetry(editor, key)` 原地重试失败的实时任务，
-使用 `uploadCancel(editor, key)` 取消单个任务。失败的实时任务
-保留本地 `File` 以便显式重试；重新加载的草稿需要重新选择文件。处理函数、规则、进度和
-提供程序配方见[上传文件](/cn/docs/upload)。
+使用 `uploadSubmit(editor, files)` 提交新批次，使用 `{ slot: key }` 填充已有草稿，使用 `{ kind }` 要求特定上传类型，或使用块放置选项（如 `{ after: key }`）。通过 `uploadRetry(editor, key)` 原位重试失败的活动任务，并通过 `uploadCancel(editor, key)` 取消单个任务。失败的活动任务会保留其本地 `File` 以供明确重试。重新加载的草稿没有本地文件，需要重新选择。有关配置、规则、任务进度和提供商方案，请参阅[上传文件](/docs/upload)。
 
 ### 添加工具栏按钮
 
-你可以将[`MediaToolbarButton`](/docs/components/media-toolbar-button)添加到[Toolbar](/docs/toolbar)以上传和插入媒体。
+你可以将 [`MediaToolbarButton`](/docs/components/media-toolbar-button) 添加到你的[工具栏](/docs/toolbar)中，以上传和插入媒体。
 
 ### 插入工具栏按钮
 
-你可以将这些项添加到[插入工具栏按钮](/docs/toolbar#insert-toolbar-button)来插入媒体元素:
+你可以将以下项添加到[插入工具栏按钮](/docs/toolbar#insert-toolbar-button)以插入媒体元素：
 
 ```tsx
-{
+import { ImageIcon } from 'lucide-react';
+import { PLUGINS } from 'platejs';
+
+export const imageInsertItem = {
   icon: <ImageIcon />,
-  label: '图片',
+  label: 'Image',
   value: PLUGINS.image,
-}
+};
 ```
 
 </Steps>
@@ -357,263 +357,194 @@ imageInsert(editor, {
 
 ### `ImagePlugin`
 
-用于非 void、隔离且可通过键盘选择的图片元素。其直接行内 children 存储标题。
+用于非空（non-void）对象图片元素的插件，其直接行内子节点存储说明文字。
 
-<API name="ImagePlugin">
-<APIOptions type="MediaPluginState">
-  <APIItem name="isUrl" type="((text: string) => boolean) | null" optional>
-    检查文本字符串是否为有效 URL 的函数。
-  </APIItem>
-  <APIItem name="transformUrl" type="((url: string) => string) | null" optional>
-    在校验和插入前转换 URL 的函数。
-  </APIItem>
-</APIOptions>
-</API>
+**选项** (`MediaPluginState`)
 
-`UploadPlugin` 处理粘贴的图片文件。若要在空行粘贴图片 URL 时自动转为图片块，可在 `ImagePlugin` 的 `inputRules` 中添加 [`ImageRules.autoImage({ variant: 'paste' })`](#imagerulesautoimage)（`MediaKit` 已默认启用）。
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `isUrl` | `((text: string) => boolean) \| null` *(可选)* | 用于检查文本字符串是否为有效 URL 的函数。 |
+| `transformUrl` | `((url: string) => string) \| null` *(可选)* | 在验证和插入前转换 URL 的函数。 |
+
+`UploadPlugin` 负责处理粘贴的图片文件。若要将粘贴的图片 URL 在空行上转换为图片块，请将 [`ImageRules.autoImage({ variant: 'paste' })`](#imagerulesautoimage) 添加到 `ImagePlugin` 的 `inputRules` 中（在 `MediaKit` 中默认启用）。
 
 ### `VideoPlugin`
 
-用于非 void、隔离且可通过键盘选择的视频元素。其直接行内 children 存储标题。
-扩展 `MediaPluginState`。
+用于非空对象视频元素的插件，其直接行内子节点存储说明文字。继承自 `MediaPluginState`。
 
 ### `AudioPlugin`
 
-用于非 void、隔离且可通过键盘选择的音频元素。其直接行内 children 存储标题。
-扩展 `MediaPluginState`。
+用于非空对象音频元素的插件，其直接行内子节点存储说明文字。继承自 `MediaPluginState`。
 
-视频与音频序列化为 HTML 时使用 `<figure class="editor-video">` 或
-`<figure class="editor-audio">`，其中包含原生 `<video controls>` 或
-`<audio controls>`，以及保存标题的 `<figcaption>`。粘贴的 HTML 也接受裸
-`<video>` 或 `<audio>`，从 `src` 或第一个 `<source>` 读取地址；浏览器 fallback
-文本不会作为标题保留。
+视频和音频会序列化为 `<figure class="editor-video">` 或 `<figure class="editor-audio">` HTML，其中包含原生的 `<video controls>` 或 `<audio controls>` 以及用于说明文字的 `<figcaption>`。粘贴的 HTML 也接受纯 `<video>` 或 `<audio>`，并读取 `src` 或其第一个 `<source>`；浏览器的回退文本不会保留为说明文字。
 
 ### `FilePlugin`
 
-用于非 void、隔离且可通过键盘选择的文件元素。其直接行内 children 存储标题。
-扩展 `MediaPluginState`。
+用于非空对象文件元素的插件，其直接行内子节点存储说明文字。继承自 `MediaPluginState`。
 
 ### `MediaEmbedPlugin`
 
-用于非 void、隔离且可通过键盘选择的媒体嵌入元素。其直接行内 children 存储标题。
-扩展 `MediaPluginState`。
-它的粘贴规则 [`MediaEmbedRules.autoEmbed`](#mediaembedrulesautoembed) 从 `platejs/media` 导出。
+用于非空对象媒体嵌入元素的插件，其直接行内子节点存储说明文字。继承自 `MediaPluginState`。其粘贴规则 [`MediaEmbedRules.autoEmbed`](#mediaembedrulesautoembed) 由 `platejs/media` 提供。
 
 ### `UploadPlugin`
 
-管理持久化媒体草稿位和编辑器上传任务。`platejs/upload` 中的
-`UploadPlugin` 拥有无 React 的相同状态机；React 插件还会按区块拖拽的放置规则放置拖入的文件。
+用于持久化媒体草稿槽位及编辑器所属上传任务的插件。来自 `platejs` 的 headless `UploadPlugin` 拥有相同的状态机；React 插件还会通过块拖拽着陆规则放置拖入的文件。
 
-<API name="UploadPlugin">
-<APIOptions type="UploadPluginState">
-  <APIItem name="upload" type="UploadHandler | null">
-    使用 `{ onProgress, signal }` 上传单个浏览器 `File` 并返回持久 URL。**默认：** `null`。
-  </APIItem>
-  <APIItem name="rules" type="UploadRules">
-    按 `audio | file | image | video` 键配置可选的 `accept`、`maxFiles` 和 `maxBytes`。省略某类型即禁用该类型上传。
-  </APIItem>
-  <APIItem name="maxFiles" type="number">
-    一个提交批次的最大文件数。**默认：** `Number.POSITIVE_INFINITY`。
-  </APIItem>
-  <APIItem name="onError" type="((failure: UploadFailure) => void) | null">
-    每个被拒批次或失败任务只通知一次。**默认：** `null`。
-  </APIItem>
-</APIOptions>
-</API>
+**选项** (`UploadPluginState`)
 
-React 版 `UploadPlugin` 会把拖入的文件放在指针所在区块的边缘，并遵循与[区块拖拽](/docs/dnd)相同的放置规则。被拒绝的拖放不会插入任何内容。
-只安装 `UploadPlugin` 的编辑器会像粘贴一样处理拖入的文件，不经过放置规则和否决。
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `upload` | `UploadHandler \| null` | 上传单个浏览器 `File`（带 `{ onProgress, signal }`）并解析为其持久 URL。**默认值：** `null`。 |
+| `rules` | `UploadRules` | 按 `audio \| file \| image \| video` 分组，包含每种类型的可选 `accept`、`maxFiles` 和 `maxBytes` 限制。省略某种类型则禁用其上传。 |
+| `maxFiles` | `number` | 单个提交批次中的最大文件数。**默认值：** `Number.POSITIVE_INFINITY`。 |
+| `onError` | `((failure: UploadFailure) => void) \| null` | 每个被拒绝的批次或失败的任务会接收一次该回调。**默认值：** `null`。 |
 
-## API
+React `UploadPlugin` 通过与[块拖拽](/docs/dnd)相同的着陆规则，将拖入的文件放置在光标下方的块边缘。被拒绝的放置不会插入任何内容。仅包含 `UploadPlugin` 的编辑器会将拖入的文件视为粘贴的文件，没有着陆规则或否决机制。
+
+## API 参考
 
 ### `MediaEmbedRules.autoEmbed`
 
-返回一个用于 `MediaEmbedPlugin` 的 `inputRules` 的[后续粘贴规则](/docs/plugin-input-rules#follow-up-paste-rules)。
+为 `MediaEmbedPlugin` 的 `inputRules` 返回一个[后续粘贴规则](/docs/plugin-input-rules#follow-up-paste-rules)。
 
-<API name="MediaEmbedRules.autoEmbed">
-<APIParameters>
-  <APIItem name="options.variant" type="'paste'">
-    嵌入在空段落中单独粘贴的提供商链接，见 [Input Rules](#input-rules)。
-  </APIItem>
-  <APIItem name="options.enabled" type="(context) => boolean" optional>
-    策略开关，在规则匹配前求值。
-  </APIItem>
-  <APIItem name="options.priority" type="number" optional>
-    在编辑器的粘贴规则中的排序。
-  </APIItem>
-</APIParameters>
-</API>
+**参数**
 
-规则读取一个 `http` 或 `https` 链接，两侧只允许空格或制表符。嵌入在 `provider` 中存储提供商名称，在 `url` 中存储播放器 URL，在 `sourceUrl` 中存储规范链接。X 的 `provider` 为 `twitter`，规范链接存于 `url`：
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `options.variant` | `'paste'` | 如[输入规则](#input-rules)所述，将单独粘贴到空段落中的提供商链接嵌入。 |
+| `options.enabled` | `(context) => boolean` *(可选)* | 策略门控，在规则匹配前进行求值。 |
+| `options.priority` | `number` *(可选)* | 编辑器粘贴规则中的排序优先级。 |
+
+该规则读取周围仅有空格或制表符的单个 `http` 或 `https` 链接。嵌入内容将提供商名称存储在 `provider` 中，播放器 URL 存储在 `url` 中，规范链接存储在 `sourceUrl` 中。X 将 `twitter` 存储为其 `provider`，将其规范链接存储为其 `url`：
 
 | 提供商 | 接受的链接 | `url` | `sourceUrl` |
 | --- | --- | --- | --- |
 | YouTube | `youtube.com/watch?v=<id>`、`/shorts/<id>`、`/embed/<id>` 与 `/live/<id>`，以及 `youtu.be/<id>` | `https://www.youtube.com/embed/<id>` | `https://www.youtube.com/watch?v=<id>` |
-| Vimeo | `vimeo.com/<id>`、`vimeo.com/<id>/<hash>`、`player.vimeo.com/video/<id>` 与 `player.vimeo.com/video/<id>?h=<hash>` | `https://player.vimeo.com/video/<id>`（存在时保留 `?h=<hash>`） | `https://vimeo.com/<id>`（存在时保留 `/<hash>`） |
+| Vimeo | `vimeo.com/<id>`、`vimeo.com/<id>/<hash>`、`player.vimeo.com/video/<id>` 以及 `player.vimeo.com/video/<id>?h=<hash>` | `https://player.vimeo.com/video/<id>`（存在时带 `?h=<hash>`） | `https://vimeo.com/<id>`（存在时带 `/<hash>`） |
 | Dailymotion | `dailymotion.com/video/<id>` 与 `dai.ly/<id>` | `https://www.dailymotion.com/embed/video/<id>` | `https://www.dailymotion.com/video/<id>` |
 | Youku | `v.youku.com/v_show/id_<id>.html` | `https://player.youku.com/embed/<id>` | `https://v.youku.com/v_show/id_<id>.html` |
 | Coub | `coub.com/view/<id>` 与 `coub.com/embed/<id>` | `https://coub.com/embed/<id>` | `https://coub.com/view/<id>` |
-| X（Twitter） | `x.com` 与 `twitter.com` 上的 `/<user>/status/<id>` 与 `/i/web/status/<id>`，可带 `/photo/<n>` 或 `/video/<n>` | `https://x.com/i/status/<id>` | 无 |
+| X (Twitter) | `x.com` 和 `twitter.com` 上的 `/<user>/status/<id>` 与 `/i/web/status/<id>`，可选带 `/photo/<n>` 或 `/video/<n>` | `https://x.com/i/status/<id>` | 无 |
 
-`youtube.com`、`vimeo.com`、`dailymotion.com`、`coub.com`、`x.com` 与 `twitter.com` 上的链接也可带 `www.`、`m.` 或 `mobile.` 前缀。YouTube 查询中的 `t` 或 `start` 时间，或片段中的 `t` 时间，按原值以 `&t=` 写入 `sourceUrl`。当该值是正的秒数时，例如 `90` 或 `1m30s`，`url` 还会以这些秒数得到 `?start=`。
+`youtube.com`、`vimeo.com`、`dailymotion.com`、`coub.com`、`x.com` 和 `twitter.com` 上的链接还匹配带有 `www.`、`m.` 或 `mobile.` 的情况。查询参数中的 YouTube `t` 或 `start` 时间，或哈希片段中的 `t` 时间，会以给定的值作为 `&t=` 放入 `sourceUrl` 中。当该值解析为正秒数（如 `90` 或 `1m30s`）时，`url` 也会获得带有对应秒数的 `?start=`。
 
-YouTube 播放列表、Vimeo 的 `showcase`、`channels`、`album` 或 `groups` 链接，以及 id 之后还有路径的链接，保持为链接。
+YouTube 播放列表，Vimeo `showcase`、`channels`、`album` 或 `groups` 链接，以及在 id 之后包含更多路径的链接将保持为链接。
 
 ### `ImageRules.autoImage`
 
-返回一个用于 `ImagePlugin` 的 `inputRules` 的[后续粘贴规则](/docs/plugin-input-rules#follow-up-paste-rules)。
+为 `ImagePlugin` 的 `inputRules` 返回一个[后续粘贴规则](/docs/plugin-input-rules#follow-up-paste-rules)。
 
-<API name="ImageRules.autoImage">
-<APIParameters>
-  <APIItem name="options.variant" type="'paste'">
-    将在空段落中单独粘贴的裸 `http` 或 `https` 网页图片 URL 作为独立撤销步骤转换为其上方的图片块。
-  </APIItem>
-  <APIItem name="options.enabled" type="(context) => boolean" optional>
-    策略开关，在规则匹配前求值。
-  </APIItem>
-  <APIItem name="options.priority" type="number" optional>
-    在编辑器的粘贴规则中的排序。
-  </APIItem>
-</APIParameters>
-</API>
+**参数**
 
-该规则识别路径名以 `.apng`、`.avif`、`.bmp`、`.gif`、`.ico`、`.jfif`、`.jpeg`、`.jpg`、`.png`、`.svg` 或 `.webp` 结尾的 URL，并在插入前应用已安装 `ImagePlugin` 的 `isUrl` 和 `transformUrl` 状态。
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `options.variant` | `'paste'` | 将单独粘贴到空段落中的纯 `http` 或 `https` 网络图片 URL 转换为该段落上方的图片块，并拥有独立的撤销步骤。 |
+| `options.enabled` | `(context) => boolean` *(可选)* | 策略门控，在规则匹配前进行求值。 |
+| `options.priority` | `number` *(可选)* | 编辑器粘贴规则中的排序优先级。 |
+
+该规则能识别路径名以 `.apng`、`.avif`、`.bmp`、`.gif`、`.ico`、`.jfif`、`.jpeg`、`.jpg`、`.png`、`.svg` 或 `.webp` 结尾的 URL，并在插入前运行所安装 `ImagePlugin` 的 `isUrl` 和 `transformUrl` 状态。
 
 ### 上传任务
 
-| 操作 | 契约 |
+| 操作 | 约定 |
 | --- | --- |
-| `uploadSubmit(editor, files, options)` | 验证并插入整个批次，提交后启动上传请求。 |
-| `uploadRetry(editor, key)` | 原地重试 `key` 处失败的实时任务，不重新执行批次校验；`completion-error` 时复用已上传 URL。 |
-| `uploadCancel(editor, key)` | 中止该实时草稿 key 拥有的任务。 |
-| `uploadAccept(editor, kind)` | 返回 `kind` 的有效 HTML `accept` 列表；`rules` 省略该类型时返回 `null`。 |
-| `uploadTask(editor, key)` | 返回 `UploadTask` 或 `undefined`；通过 `file`、`getSnapshot` 和 `subscribe` 构建进度与重试 UI。 |
+| `uploadSubmit(editor, files, options)` | 验证并插入一个完整的批次，然后在提交后启动其上传请求。 |
+| `uploadRetry(editor, key)` | 原位重试 `key` 对应的失败活动任务，而无需重新执行批次准入检查；在 `completion-error` 时复用已上传的 URL。 |
+| `uploadCancel(editor, key)` | 中止由该活动草稿 key 所拥有的任务。 |
+| `uploadAccept(editor, kind)` | 返回针对 `kind` 的有效 HTML `accept` 标记，若 `rules` 省略了该类型则返回 `null`。 |
+| `uploadTask(editor, key)` | 返回 `UploadTask` 或 `undefined`；其 `file`、`getSnapshot` 和 `subscribe` 支持进度和重试 UI。 |
 
-只要 `NodeKey`、草稿类型和 `kind` 仍然有效，任务就保留权限。移动草稿不会取消任务；
-删除、改类型、改 `kind`、替换整个文档、重试或清理插件会取消任务。只读模式和 authored 预览会阻止新提交，
-但不会取消已经提交的请求；任务按接收它时的 authored 意图完成。
+只要任务的 `NodeKey`、草稿类型和 `kind` 保持处于活动状态，该任务就保持有效权威。移动草稿仍会保持权威。删除、重新标记、整个文档替换、重试或插件清理会中止该任务。只读模式和预览状态会阻止新提交。两者都不会取消已提交的请求，任务将按照准入它时的初始意图完成。
 
-`UploadFailure` 区分接收、配置、放置、上传和 URL 结果错误。上传错误保留抛出的
-`unknown` 错误；解析出无效 URL 会报告 `invalid-url`。`completion-error` 属于结果错误，
-表示编辑器在写入上传后的 URL 时抛错、拒绝或丢弃了写入，草稿保持原样并保留 `url` 供重试。
-任务快照报告 `UploadProgress`（`loaded`、`total`、`fraction`），不是百分比数值。
+`UploadFailure` 区分准入（admission）、配置（configuration）、放置（placement）、上传（upload）和 URL 结果（URL-result）失败。上传失败会将抛出的错误保留为 `unknown`；解析出的无效 URL 会产生 `invalid-url`。`completion-error` 表示编辑器在写入已上传的 URL 时抛出异常、拒绝或丢弃，此时草稿和 `url` 会保留以供重试。任务快照报告的是 `UploadProgress`（`loaded`、`total`、`fraction`），而不是百分比值。
 
-## 转换方法
+## Transforms
 
-从 `platejs/upload` 导入上传辅助函数，从 `platejs/media` 导入媒体辅助函数。
+从 `platejs` 导入上传辅助函数，从 `platejs/media` 导入媒体辅助函数。
 
 ### `uploadSubmit`
 
-<API name="uploadSubmit">
-<APIParameters>
-  <APIItem name="editor" type="Editor | EditorTransaction">
-    目标编辑器或事务。
-  </APIItem>
-  <APIItem name="files" type="File[] | FileList">
-    要整体验证和上传的完整批次。
-  </APIItem>
-  <APIItem name="options" type="UploadSubmitOptions" optional>
-    传入 `{ slot: NodeKey }` 填充一个现有草稿位。否则传入 `BlockInsertOptions`
-    （`at`、`before`、`after`、`replaceEmpty`、`select`）与可选 `kind`（`'audio' | 'file' | 'image' | 'video'`）。两种模式不能混用。
-  </APIItem>
-</APIParameters>
-</API>
+**参数**
 
-草稿位模式复用第一个节点，并把其余文件插入相邻位置。第一个文件必须匹配草稿位的
-`kind`。所有模式都会先验证整个批次，再修改文档。如果草稿放不进目标位置，例如父节点
-已达到子节点上限，整个批次不会插入，并向 `onError` 报告 `does-not-fit` 放置错误。
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | 目标编辑器或事务。 |
+| `files` | `File[] \| FileList` | 要验证和上传的完整批次。 |
+| `options` | `UploadSubmitOptions` *(可选)* | 传入 `{ slot: NodeKey }` 以填充单个现有草稿。否则传入 `BlockInsertOptions`（`at`、`before`、`after`、`replaceEmpty`、`select`）和可选的 `kind`（`'audio' \| 'file' \| 'image' \| 'video'`）。草稿槽位与插入选项互斥。 |
+
+槽位模式会复用第一个草稿，并在其旁边插入所有其他文件。第一个文件必须能够解析为该槽位的 `kind`。每种模式在更改文档之前都会验证整个批次。当草稿在其着陆位置放不下时（例如父节点已达到其子节点限制），该批次不会插入任何内容，且 `onError` 会收到 `does-not-fit` 放置失败错误。
 
 ### `imageInsert`
 
-在编辑器中插入图片元素。
+向编辑器中插入一个图片元素。
 
-<API name="imageInsert">
-<APIParameters>
-  <APIItem name="editor" type="Editor | EditorTransaction">
-    目标编辑器或事务。
-  </APIItem>
-  <APIItem name="input" type="ImageInsertInput">
-    包含 `url` 以及可选 `alt`、`caption`、`naturalHeight`、`naturalWidth`、`textAlign`、`title` 和 `width` 的对象。
-  </APIItem>
-  <APIItem name="options" type="BlockInsertOptions" optional>
-    放置选项（`at`、`before`、`after`、`replaceEmpty`）和 `select` 选项。
-  </APIItem>
-</APIParameters>
-</API>
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | 目标编辑器或事务。 |
+| `input` | `ImageInsertInput` | 包含 `url` 以及可选的 `alt`、`caption`、`crop`、`naturalHeight`、`naturalWidth`、`textAlign`、`title`、`width`、`wrap` 和 `wrapMargin` 的对象。 |
+| `options` | `BlockInsertOptions` *(可选)* | 放置位置（`at`、`before`、`after`、`replaceEmpty`）和 `select` 选项。 |
 
 ### `mediaEmbedInsert`
 
-转换并规范化 URL 或 `<iframe>` 代码片段，然后插入媒体嵌入元素。
+转换并标准化 URL 或 `<iframe>` 片段，然后插入媒体嵌入元素。
 
-<API name="mediaEmbedInsert">
-<APIParameters>
-  <APIItem name="editor" type="Editor | EditorTransaction">
-    目标编辑器或事务。
-  </APIItem>
-  <APIItem name="input" type="ProviderMediaInsertInput">
-    包含 `url` 以及可选 `caption`、`textAlign` 和 `width` 的对象。
-  </APIItem>
-  <APIItem name="options" type="BlockInsertOptions" optional>
-    放置选项（`at`、`before`、`after`、`replaceEmpty`）和 `select` 选项。
-  </APIItem>
-</APIParameters>
-</API>
+**参数**
 
-每个媒体系列（`image`、`mediaEmbed`、`audio`、`video` 和 `file`）还会从 `platejs/media` 导出 `<family>Set(editor, input, options)` 和 `<family>SetUrl(editor, { element, url })`。`fileInsert` 省略 `name` 时，会从 URL 路径名派生默认文件名。
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | 目标编辑器或事务。 |
+| `input` | `ProviderMediaInsertInput` | 包含 `url` 以及可选的 `caption`、`textAlign` 和 `width` 的对象。 |
+| `options` | `BlockInsertOptions` *(可选)* | 放置位置（`at`、`before`、`after`、`replaceEmpty`）和 `select` 选项。 |
 
-### `imageInsertUrl`（及其他 `*InsertUrl` 辅助函数）
+每个媒体族（`image`、`mediaEmbed`、`audio`、`video` 和 `file`）还从 `platejs/media` 导出了 `<family>Set(editor, input, options)` 和 `<family>SetUrl(editor, { element, url })`。当 `fileInsert` 省略 `name` 时，它会从 URL 路径名推导出默认文件名。
 
-各媒体系列辅助函数（`imageInsertUrl`、`mediaEmbedInsertUrl`、`audioInsertUrl`、`videoInsertUrl`、`fileInsertUrl`）会在调用 `getUrl` 之前捕获插入目标并执行结构性的 `editor.can` 预检。如果编辑器只读、目标被锁定或该位置拒绝插入媒体块，它会在打开提示框前直接返回 `false`。`getUrl` 解析后，该操作调用对应的插入辅助函数，包括 URL 验证和应用覆盖逻辑。取消输入、URL 无效或目标已删除时返回 `false`；URL 解析 Promise 的错误会传递给调用方。
+### `imageInsertUrl`（及 `*InsertUrl` 辅助函数）
+
+每个媒体族（`imageInsertUrl`、`mediaEmbedInsertUrl`、`audioInsertUrl`、`videoInsertUrl`、`fileInsertUrl`）在调用 `getUrl` 之前都会捕获插入目标并运行结构化的 `editor.can` 预检。如果编辑器为只读、处于锁定状态，或在目标位置拒绝插入媒体块，则它会返回 `false` 且不弹出提示框。一旦 `getUrl` 解析完成，操作将调用对应的插入辅助函数，包括 URL 验证和应用程序重写规则。对于取消、无效输入或已被移除的目标，它会返回 `false`。被拒绝（rejected）的解析 promise 会传递给调用方。
 
 ```tsx
-const inserted = await imageInsertUrl(editor, getUrlFromDialog, { caption: 'An optional caption', select: true });
+import { imageInsertUrl } from 'platejs/media';
+
+export async function insertImageFromDialog(
+  getUrlFromDialog: () => Promise<string | null>
+) {
+  return imageInsertUrl(editor, getUrlFromDialog, {
+    caption: 'An optional caption',
+    select: true,
+  });
+}
 ```
 
-`getUrlFromDialog` 由应用提供，返回 URL、`null` 或相应的 Promise。
-选项支持 `caption`、`select` 和一个位置：插入位置 `at`、来源区块 `after` 或目标区块 `before`。`replaceEmpty` 只能与 `after` 一起使用或在不指定位置时使用。
-设置 `replaceEmpty: true` 时，仅在 URL 解析完成后来源区块仍为空时替换它。
-区块移动或期间的文本编辑不会改变目标身份或丢失内容。应用负责 URL 对话框并选择媒体插件。
+`getUrlFromDialog` 是一个应用程序函数，返回 URL、`null` 或两者的 promise。Options 接受 `caption`、`select` 以及一个放置选项：插入位置 `at`、源块之后的 `after` 或之前的 `before`。`replaceEmpty` 仅在与 `after` 搭配或未指定放置选项时生效。设置 `replaceEmpty: true` 时，仅当 URL 解析完成时捕获的源块仍为空，才会被替换。移动操作和中途的文本编辑会保留源块的标识和内容。应用程序负责管理 URL 对话框并选择媒体插件。
 
-## Registry Media UI
+## Registry 媒体 UI
 
-`media-toolbar` 负责 URL 编辑、内联图片 `Alt text` 编辑、提交、取消和焦点恢复，并在块被锁定（`LockPlugin`）时隐藏。
-每个复制的媒体节点直接读取其类型化元素和编辑器原语状态。
-`media-image` 渲染图片并打开 `media-preview-dialog`（`MediaPreviewPlugin`，使用视图级 `initialViewState`）；预览对话框负责导航、缩放、平移和下载。
-`media-url-dialog`（`MediaUrlPlugin`，使用视图级 `initialViewState`）提供 `insert-toolbar-button`、`media-toolbar-button` 和 `slash`（`/embed` 以及 `UploadPlugin` 未开启某类型时的 URL 插入）共享的 URL 对话框。
+`media-toolbar` 拥有共享的媒体控件（URL 编辑、通过 `inlineEdit` 实现的可选行内字段编辑、说明文字聚焦、删除、焦点恢复以及 `LockPlugin` 锁定门控），并支持 `actions`、`footer`、`override` 和 `keepOpen` 插槽。每个复制的媒体节点直接读取其类型化元素和原始编辑器状态。`media-image` 将 Alt 文本（`Alt text`）、**裁剪**（**Crop**）及其布局工具条（`Block`、`Wrap left`、`Wrap right`，以及在环绕时以 `4` px 步长调节的 `0` 到 `64` px 边距微调器）整合到 `media-toolbar` 中，渲染来自**裁剪**的非破坏性裁剪（八个边缘和角点控制手柄，限制为最小 `10%` 的可见跨度，按 `Enter` 或点击**应用**提交，按 `Escape` 或点击**取消**放弃，点击**重置裁剪**清除），并在双击或点击**预览**（`MediaPreviewPlugin`，使用视图局部的 `initialViewState`）时打开 `media-preview-dialog`，后者负责预览导航、缩放、平移和平移下载行为。`media-image-static` 在静态输出中渲染相同的环绕布局和裁剪内边距。`media-url-dialog`（`MediaUrlPlugin`，使用视图局部的 `initialViewState`）承载由 `insert-toolbar-button`、`media-toolbar-button` 和 `slash`（`/embed` 以及当 `UploadPlugin` 省略某种类型时的 URL 回退）共享的 URL 插入对话框。
 
-`media-embed` 使用 `parseMediaEmbedUrl` 渲染已知提供商，将其他跨源 `http` 或 `https` URL 渲染在沙箱 `<iframe>`（`allow-scripts allow-presentation`）中，并将同源 URL 显示为外部链接卡片。
-`media-video` 使用 `LiteYouTubeEmbed` 渲染 YouTube 视频，使用沙箱 `<iframe>` 渲染其他已知视频提供商，使用原生 `<video controls>` 渲染直链视频文件。
+`media-embed` 通过 `parseMediaEmbedUrl` 渲染受支持的提供商，将其他跨域 `http` 或 `https` URL 置于沙箱 `<iframe>`（`allow-scripts allow-presentation`）中展示，并将同源 URL 显示为外部链接卡片。`media-video` 通过 `LiteYouTubeEmbed` 渲染 YouTube 视频，在沙箱 `<iframe>` 中渲染其他受支持的视频提供商，并在原生 `<video controls>` 中渲染直链视频文件。
 
-在可编辑的编辑器中，单击 `media-file` 会选中文件，双击会在新标签页打开它。只读编辑器中单击即打开文件。
-图片、文件、音频或视频节点被选中时，`media-toolbar` 在 Edit link、Alt text（图片）、Caption 和删除按钮旁显示 Preview 按钮。
-图片的 Preview 打开 `media-preview-dialog`，其他媒体在新标签页打开文件。
+在可编辑状态下，点击 `media-file` 会选中该文件，双击会在新标签页中打开它。只读编辑器下点击即可打开文件。当选中图片、文件、音频或视频节点时，`media-toolbar` 会在其编辑链接、Alt 文本（图片）、说明文字和删除按钮旁显示一个预览（Preview）按钮。预览功能会对图片打开 `media-preview-dialog`，对其余媒体则在新标签页中打开文件。
 
 <ComponentSource name="media-toolbar" />
 <ComponentSource name="media-image" />
 <ComponentSource name="media-preview-dialog" />
 <ComponentSource name="media-url-dialog" />
 
-可调整大小的媒体直接组合 [`platejs/react`](/docs/api/resizable) 的
-`Resizable` 和 `ResizeHandle`。媒体 renderer 通过 scoped plugin update
-提交最终宽度。
+对于可调整大小的媒体，直接组合使用来自 [`platejs/react`](/docs/api/utils#resizable) 的 `Resizable` 和 `ResizeHandle` 组件。媒体渲染器会通过其作用域内的插件更新提交最终宽度。
 
 ## 工具函数
 
 ### `parseMediaEmbedUrl`
 
-将视频或 X（Twitter）URL 解析为规范化的提供商嵌入结果。
+将视频或 X (Twitter) URL 解析为标准化的提供商嵌入结果。
 
-<API name="parseMediaEmbedUrl">
-<APIParameters>
-  <APIItem name="url" type="string">
-    要解析的媒体 URL。
-  </APIItem>
-</APIParameters>
+**参数**
 
-<APIReturns type="ParsedMediaEmbed | undefined">
-  返回带 `kind: 'video' | 'tweet'` 的判别联合对象（含规范 `url`、`provider`、`id` 与可选 `sourceUrl`）；没有匹配的提供商时返回 `undefined`。
-</APIReturns>
-</API>
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `url` | `string` | 要解析的媒体 URL。 |
 
 ## 类型
 
@@ -623,14 +554,15 @@ const inserted = await imageInsertUrl(editor, getUrlFromDialog, { caption: 'An o
 import type {
   AudioElement,
   FileElement,
+  ImageCrop,
   ImageElement,
+  ImageWrap,
   MediaEmbedElement,
   VideoElement,
 } from 'platejs/media';
 ```
 
-每个别名都从其所属插件的 schema 派生。`Element.children` 存储标题的直接行内内容。标题缺失时使用
-`[{ text: '' }]`。
+每个别名均派生自其所属插件的 schema。`Element.children` 存储说明文字的直接行内内容。在说明文字不存在时，使用 `[{ text: '' }]`。
 
 ### `UploadElement`
 
@@ -638,8 +570,7 @@ import type {
 import type { UploadElement } from 'platejs/upload';
 ```
 
-`UploadElement` 从 `UploadPlugin` 派生，并且需要严格的
-`kind`：`'audio' | 'file' | 'image' | 'video'`。
+`UploadElement` 派生自 `UploadPlugin`，并需要严格的 `kind`：`'audio' | 'file' | 'image' | 'video'`。
 
 ### `ParsedMediaEmbed` 与 `MediaEmbedProvider`
 
@@ -668,3 +599,31 @@ export type ParsedMediaEmbed =
       url: string;
     };
 ```
+
+
+## 组件
+
+安装用于此插件的复制式 UI 组件：
+
+```bash
+npx shadcn@latest add @plate/media @plate/media-audio @plate/media-embed @plate/media-file @plate/media-image @plate/media-preview-dialog @plate/media-toolbar @plate/media-video
+```
+
+<ComponentProps name="media" />
+
+<ComponentProps name="media-audio" />
+
+<ComponentProps name="media-embed" />
+
+<ComponentProps name="media-file" />
+
+<ComponentProps name="media-image" />
+
+<ComponentProps name="media-preview-dialog" />
+
+<ComponentProps name="media-toolbar" />
+
+<ComponentProps name="media-video" />
+## Pro 与 Business
+
+Plate Pro 在 `Plate Space` 和 `Paper` 旗舰模板中包含 Cloudflare R2 媒体上传、用于受众隔离文档音频概览与 WebVTT 同步的 [`@plate-pro/doc-voice`](/docs/pro/slices/doc-voice) Worker，以及 `plate-deploy-cloudflare` 技能。Plate Business 增加了 [`@plate-business/compliance-pdf`](/docs/business/compliance-pdf)、[`@plate-business/security-kernel`](/docs/business/security-kernel)（包括 SSRF 加固的媒体防护机制和光栅图片涂抹遮蔽）以及 [`plate verify --suite auto`](/docs/business/verify)。详情请参阅[定价](/pricing)。

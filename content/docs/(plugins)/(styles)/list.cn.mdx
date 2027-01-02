@@ -1,28 +1,32 @@
 ---
-title: 列表
-description: 使用派生编号的扁平语义列表项。
+title: List
+description: 带有派生编号的扁平语义列表项。
 docs:
   - route: /docs/components/list-toolbar-button
     title: List Toolbar Button
 ---
 
-列表将支持的块转换为扁平列表项。列表种类、标记样式、列表标识、编号起始值、任务状态和缩进分别存储。
+List 将支持的块转换为扁平列表项。类型、标记样式、列表标识、编号起始值、任务状态和缩进均为独立字段。
 
-<ComponentPreview name="list-focused-demo" />
+<ComponentPreview
+  name="list-focused-demo"
+  caption="Try pressing Tab to indent, Shift+Tab to outdent, Mod+Enter on a task item, or Enter on an empty item to exit the list."
+/>
 
 <PackageInfo>
 
-## 功能
+## 特性
 
 - listType 为 bulleted、numbered 或 task。
-- listStyle 可选，用于 CSS 标记样式。
-- listId 标识该项所属的列表。列表会跨过其他块继续编号，两个列表也可以交错。
-- listLevels 按层级保存列表的起始值和重启规则，与 Word 的存储方式一致。
-- listStart 在该项开启其层级时生效；listRestart 强制该项的编号。
-- checked 只属于任务项。按 `Mod+Enter` 可切换任务完成状态，在已完成任务末尾按 `Enter` 会创建未完成的新任务。
-- 显示编号通过读取计算，不重写后续节点。
-- 提供“重新编号”和“继续编号”命令。
-- Markdown 规则覆盖项目符号、编号和任务列表。
+- listStyle 可选配置 CSS 标记，或在任务列表上设置为 `'no-strikethrough'` 以保持勾选项目不显示删除线。
+- listId 标识列表项所属的列表。列表编号可跨越其他块继续递增，两个列表也可相互穿插交错。
+- listLevels 存储列表每个层级的起始值、重新编号、样式以及标签规则，类似于 Word 的存储方式。
+- defaultLevelStyles 通过 `ListStyleScheme` 为整个编辑器配置按嵌套深度的默认无序和有序列表样式。
+- 当列表项开启其所在层级时应用 listStart；listRestart 则强制指定该项的编号。
+- checked 属性用于任务项。按 `Mod+Enter` 可切换任务状态，在已完成任务末尾按 `Enter` 会创建一个未勾选的任务项。
+- 显示序号和复合大纲标签（`1.1.`、`1.1.1.`）无需重写后续节点即可派生得出。
+- 提供“重新编号”与“继续上一列表编号”命令。
+- Markdown 规则覆盖无序列表、有序列表和任务列表。
 
 </PackageInfo>
 
@@ -32,11 +36,11 @@ docs:
 
 ### 安装
 
-添加列表最快的方法是使用 `ListKit`，它包含 `IndentKit`、`ListPlugin`、Markdown 列表输入规则和 `BlockList`。
+添加列表支持最快捷的方式是 `ListKit`，它包含 `IndentKit`、`ListPlugin`、Markdown 列表输入规则、`BlockList`，以及用于右键点击列表标记以切换预设或重新编号的 `ListMarkerContextMenu`。
 
 <ComponentSource name="list" />
 
-### 添加 Kit
+### 添加 kit
 
 ~~~tsx
 import { ListKit } from '@/components/editor/list';
@@ -49,7 +53,7 @@ const editor = createEditor({
 
 </Steps>
 
-## 值
+## 数据值
 
 ~~~ts
 const value = [
@@ -59,18 +63,18 @@ const value = [
     listId: 'steps',
     listStart: 4,
     indent: 1,
-    children: [{ text: '四' }],
+    children: [{ text: 'Four' }],
   },
   {
     type: 'paragraph',
-    children: [{ text: '步骤之间的说明。' }],
+    children: [{ text: 'A note between the steps.' }],
   },
   {
     type: 'paragraph',
     listType: 'numbered',
     listId: 'steps',
     indent: 1,
-    children: [{ text: '五' }],
+    children: [{ text: 'Five' }],
   },
   {
     type: 'paragraph',
@@ -78,28 +82,47 @@ const value = [
     listId: 'todo',
     checked: false,
     indent: 1,
-    children: [{ text: '发布' }],
+    children: [{ text: 'Ship it' }],
   },
 ];
 ~~~
 
-第三个块不保存 5。Plate 通过 `listOrdinal(editor, at)` 计算，`at` 是该项的路径、节点或键；已知路径的静态渲染器直接传入路径。
+第三个块中并未存储 5。Plate 会通过 `listMarker(editor, at)`（或仅获取数字序号的 `listOrdinal(editor, at)`）派生其标记，其中 `at` 为列表项的 path、node 或 key；已知路径的静态渲染器可以直接传入该 path。
+
+### 层级样式与复合标记
+
+在 `ListPlugin` 上通过 `initialState.defaultLevelStyles` 配置各嵌套深度的默认样式：
+
+~~~ts
+import { ListPlugin } from 'platejs';
+
+ListPlugin.configure({
+  initialState: {
+    defaultLevelStyles: {
+      bulleted: ['disc', 'circle', 'square'],
+      numbered: ['decimal', 'lower-alpha', 'lower-roman'],
+    },
+  },
+});
+~~~
+
+标记解析时会优先检查列表项上显式声明的 `listStyle`，然后检查 `listLevels[depth].style` 和 `listLevels[depth].label`，最后检查 `defaultLevelStyles`。像 `'%1.%2.'` 这样的 `label` 模板会根据有效的祖先序号展开 `%N` 标记，而无需向文档中写入派生文本。
 
 ### 编号
 
-Plate 按文档顺序为每个列表单独编号。其他列表的块和普通块夹在它的项之间时，列表不会结束。有序项显示：
+Plate 会在文档顺序中独立对每个列表进行编号。不同列表的块以及穿插在其列表项之间的普通块不会中断该列表。有序列表项显示规则如下：
 
-- 设置了 listRestart 时，显示该值；
-- 否则在该层级仍打开时，显示列表在同层级上一项的编号加一；
-- 否则依次使用 listStart、listLevels 中该层级的 start，最后是 1。
+- 若设置了 listRestart，则显示其值；
+- 否则，若该层级处于开启状态，则显示该列表上一相同层级项的编号加一；
+- 否则依次取其 listStart、该层级的 listLevels start，最后默认为 1。
 
-列表中的任意项都会关闭更深的层级，因此嵌套列表会在每个父项下重新编号。listLevels 中层级的 `restartAfter` 规则可以改变这一点。值为 `0` 时该层级从不重启，值为 `n` 时只在第 `n` 层或更浅层级的项之后重启。每个编号项从自己的 listLevels 读取该规则，值等于或深于其自身层级时按默认规则处理。
+列表的任意项都会关闭其更深层级，因此嵌套列表会在每个父项下重新开始编号。listLevels 中的层级 `restartAfter` 规则可以改变这一行为。设为 `0` 时该层级永不重新编号；设为 `n` 时，仅在出现深度在 `n` 或更浅的项之后才会重新开始编号。每个有序项均从自身的 listLevels 中读取该规则，等于或深于其自身层级的值将作为默认值。
 
-没有 listId 的项构成所在根的默认列表。值中包含多个列表时，为每个列表设置自己的 id。命令和输入的列表标记会为新项分配 id：它加入前面同层级的兼容项，否则加入它嵌套所在的项，否则加入后面的兼容项；64 个块之内都没有时，开启新列表。其他编辑插入的无 id 项留在所在根的默认列表中。
+没有 listId 的列表项构成其根级的默认列表。在包含多个列表的值中，应为每个列表赋予独立的 id。命令和键入的列表标记会为新项赋予 id。它会优先加入其前方同深度的兼容项，否则加入其嵌套的父项，否则加入其后方的兼容项。如果在 64 个块以内未找到匹配项，则开启新列表。通过任何其他编辑操作插入的无 id 列表项将保留在其根级的默认列表中。
 
-listStart 保存潜在作者意图。该项延续所在列表时 Plate 保留它，并在后续编辑让该项开启其层级时应用它。listRestart 即使在列表内部也会强制编号。
+listStart 代表作者潜在的排版意图。Plate 在该项延续其所属列表时保留该值，并在后续编辑使其开启自身层级时应用该值。listRestart 则即使在列表中间也会强制指定编号。
 
-两个字段都是有符号安全整数，因此零和负数的有序列表起始值仍然有效。
+两个字段均为有符号安全整数，因此零和负数的有序列表起始值均有效。
 
 ## 命令
 
@@ -119,7 +142,15 @@ import {
 
 listSet(editor, { type: 'bulleted', style: 'square' });
 listSet(editor, { type: 'numbered', style: null });
+listSet(editor, {
+  levels: {
+    1: { label: '%1.', style: 'decimal' },
+    2: { label: '%1.%2.', style: 'decimal' },
+  },
+  type: 'numbered',
+});
 listSet(editor, { type: 'task', checked: true });
+listSet(editor, { style: 'no-strikethrough', type: 'task' });
 
 listToggle(editor, { type: 'bulleted' });
 listToggle(editor, { type: 'numbered' });
@@ -138,63 +169,66 @@ listIsActive(editor, { type: 'numbered' });
 listIsActive(editor, { style: 'upper-roman', type: 'numbered' });
 ~~~
 
-`set` 应用列表语义且不会关闭已有列表。省略 `style` 时，同类列表项保留当前 `listStyle`；传入 `style: null` 可重置为默认标记。任务项可通过 `checked` 显式设置勾选状态。传入 `at` 时只更新指定目标，不扩展到同组相邻项。
+`set` 应用列表语义，而不会意外关闭已有列表。若项已具有相同的 `listType`，省略 `style` 会保留当前的 `listStyle`，传入 `style: null` 则重置为默认标记。传入 `levels` 会在匹配的 `(listId, listType)` 成员间应用统一的层级覆盖记录（当同级项被锁定或具有其他类型时拆分为新的 `listId`，无 id 序列的作用域仅限连续的列表项序列）；传入 `levels: null` 可清除 `listLevels`。对于任务项，`checked` 显式设置任务状态，`style: 'no-strikethrough'` 可在清单中禁用完成时的划线样式（`style: null` 恢复默认删除线）。传入显式 `at` 仅更新指定目标，不会扩展至同级列表项序列。
 
-`toggle` 为可写目标块设置或移除指定列表种类；仅当所有目标块都已是该 `type` 时才移除列表。
+`toggle` 在匹配的可写块上设置或移除列表类型；仅当所有目标块已具备该 `type` 时才会移除列表。
 
-`restart` 强制选中有序项的编号，默认为 1。`continue` 移除该重启；在列表第一项上，它会把整个列表并入同层级中最近的前一个有序列表，使编号接续下去。
+`restart` 强制指定所选有序项的编号，默认为 1。`continue` 移除该重新编号设置。在列表的第一项上执行时，它会将整个列表迁移到同深度的上一个邻近有序列表上，以便延续编号。
 
-`clear` 仅清除选中列表项的列表属性与缩进，不扩展到未选中的相邻列表项，保留块类型和文本，并在发生变更时返回 `true`。`insert` 在当前块之后创建列表段落，`replaceEmpty` 在同一撤销步骤中替换空块。`upsert` 在当前块不是该 `listType` 时插入或替换空块。`read.isActive({ type, style? })` 检查当前选区是否包含匹配的列表项。
+`clear` 从所选列表项中移除列表字段和缩进，而不扩展至未选中的同级项，同时保留各块的类型和文本，并在有块发生更改时返回 `true`。传入 `at` 可指定定位或节点选区。`insert` 在当前块后创建段落列表项；`replaceEmpty` 在同一历史记录步骤中替换空源块。`upsert` 在当前块为空时替换它，或者在其后插入，除非当前块已拥有该 `listType`。显式传入 `at` 保持节点插入位置，而 `after` 则指定在其旁插入的块。`read.isActive({ type, style? })` 检查选区中是否包含匹配的列表项。
+
+Tab、Shift+Tab 以及 `IndentPlugin` 的 `increase` 和 `decrease` 均会将列表项及其下属块（如嵌套项和续接段落）一起移动，直到与其同深度或更浅的下一个块为止。减少最外层列表项的缩进会清除其列表字段；Shift+Tab 会使外层列表项保留在引用块外部，并将引用块内部的项提升出来。拖拽和剪切会通过 `sliceOf(editor)` 作用于相同的块。
+
+在 Details 标题上执行 `set` 和 `toggle` 会将标题转为列表项，并将正文置于其下一层级。当正文块无法缩进或结果无法容纳在其父级中时，它们会返回 `false` 且不作任何更改。其他选中的块也会保持不变。
 
 ## 粘贴列表
 
-原生粘贴与单次 `tx.run(insertSlice, ...)` 会应用 List 的深度、编号和空目标规则。
-回调事务中的替换与独立适配不运行这些命令策略。
+原生粘贴以及单次调用的 `tx.run(insertSlice, ...)` 方法均应用 List 的深度、编号与空目标规则。回调事务替换和脱离上下文的契合操作（detached fitting）会绕过此命令策略。
 
-光标位于空段落或标题中，且目标能容纳完整列表项时，复制文本中 schema 允许的属性会保留。
-目标中允许保留的 id、对齐等属性也会保留，复制项自身的属性优先。
-对象和 void 项不继承这些目标属性。
-空目标显式设置的起始编号与重新编号优先于复制值。替换后的节点使用自己的
-运行时 key。
+在文本光标处，将允许的整项粘贴到空段落或标题中时，会保留 schema 允许的复制文本属性。目标处允许的属性（例如 id 或对齐方式）会保留，除非复制的项提供了这些属性。对象和 void 项不会继承这些目标属性。空目标的显式 start 和 restart 优先级高于复制的值。替换项会获得其自身的运行时节点 key。
 
-在 `maxLength` 限制下，粘贴只落入放得下的内容。限制截掉第一个复制项时，
-剩余项落在光标所在的深度。引用中的列表在文本放不下时不粘贴任何内容。
+在 `maxLength` 限制下，粘贴只会置入容纳得下的内容。当限制截断第一个复制项时，剩余项将置入光标所在的深度。包裹在引用块中的列表一旦其文本超出容量限制，将不粘贴任何内容。
 
-## HTML 和 Markdown
+## HTML 与 Markdown
 
-HTML ul 和 ol 映射到 listType。明确的 CSS list-style-type 映射到 listStyle。Plate HTML 用 `data-list-id` 标识每项所属的列表，用 `data-list-levels` 保存层级规则。每次粘贴或解析都会为每个来源列表分配新的 id，因此粘贴的列表不会因为 id 相同而并入无关列表；第一个顶层粘贴列表在种类和标题角色与目标列表匹配时并入该列表，其根项采用目标的标记样式。复制的同级项落在目标项的深度；父项也被复制时，子项保留相对父项的深度。以列表项开头的多区块粘贴或闭合切片粘贴到空段落或空标题时，会在 schema 允许的情况下保留第一项的类型，在引用、表格单元格或分栏内也如此。兼容列表下方的空行会接续该列表。空目标自身的起始编号和重新编号优先于复制值。只存在于粘贴表格中的列表保留自己的 id。在其他 HTML 中，每个 ul 或 ol 是一个列表；start 接续同层级前一个 ol 的 ol 会并入它，项下的第一个嵌套列表会并入该项的列表。Word HTML 保留 Word 的列表标识。画在区块内部的列表，例如 static kit 输出的 `<h2><ol data-list-id="…"><li>…</li></ol></h2>`，会读回为带列表属性的该区块；列表项自身的 `data-list-style` 优先于所在列表的标记。
+HTML 的 ul 和 ol 标签映射为 listType。显式 CSS list-style-type 映射为 listStyle。Plate HTML 使用 `data-editor-html-list-id` 标识每个项所属的列表，使用 `data-editor-html-list-levels` 标识其层级规则。每次粘贴或解析都会为每个源列表分配一个全新的 id，因此粘贴的列表绝不会与共享同一 id 的无关列表合并。当类型和标题角色匹配时，第一个顶层粘贴列表将加入目标列表。其根项采用目标标记样式。复制的同级项置于目标项的深度，子项则保持相对于已复制父项的深度。包含多个块或闭合切片的列表粘贴操作会在空段落或标题中保留第一个项的类型，如果 schema 允许，在引用块、表格单元格或分栏内也是如此。兼容列表下方的空行会延续该列表。空目标自有的 start 和 restart 优先级高于复制的值。仅存在于已粘贴表格内部的列表会保留其自身的 id。在其他 HTML 中，每个 ul 或 ol 是一个独立列表。start 值延续同深度上一个 ol 的 ol 将与之合并，项下的第一个嵌套列表将加入该项的列表。Word HTML 保留 Word 的列表标识。在其块内部绘制的列表（例如静态 kit 中的 `<h2><ol data-editor-html-list-id="…"><li>…</li></ol></h2>`）会还原为带有列表字段的该块，且项自有的 `data-editor-html-list-style` 优先级高于其列表的标记。
 
-自定义对象的正文若位于独立内容根中，需要复制整个对象才能保留正文。只复制标题或说明文字时，正文可能不在复制内容中，这种部分复制不保证保留对象类型或列表编号。
+正文位于独立内容根中的自定义对象需要进行整对象复制以保留该正文。仅复制其说明（caption）可能会遗漏正文；该部分复制无法保证对象类型或列表编号。
 
-MDAST list.ordered 映射到 listType。每个解析出的 Markdown 列表都会得到新的 listId，不为 1 的 start 解析为 listStart。项下的第一个嵌套列表并入该项的列表，同一项下之后的嵌套列表开启自己的列表。序列化时，Plate 在列表变化、项在有序和无序之间切换或 listStyle 变化处开始新的 Markdown 列表，因此同一列表中的任务项和项目符号项仍是一个 Markdown 列表。它把每个有序列表第一项的可见编号写为 list.start；当列表编号会变为负数或超过 CommonMark 可读的九位数字时写为 1。Markdown 无法保留强制的 listRestart，也无法保留读回时会改变的列表归属，例如跨过其他块继续的列表；Plate 只检查带 listId 的项的列表归属。序列化会把每一项损失报告为 `markdown-property-omitted` 诊断。Markdown 把列表项的后续段落解析为比该项深一级、没有 listType 的区块，这样的区块会序列化到前一项之内。任务复选框映射到 task 和 checked。在 GFM table cell 中，列表段落写为 inline `<ul>`、`<ol start>` 与 `<li>` HTML，保留任意起始值，并读取回列表；参见 [Markdown](/cn/docs/markdown#table-cell)。
+MDAST 的 `list.ordered` 映射为 `listType`。解析出的每个 Markdown 列表都会获得一个新的 listId，非 1 的起始值解析为 `listStart`。某项下的第一个嵌套列表会加入该项的列表，同一项下的后续嵌套列表则开启自身的新列表。序列化时，Plate 会在列表发生变更、列表项在有序和无序之间切换、或者 listStyle 发生变化的位置开启新的 Markdown 列表，因此同一列表中的任务项和无序项将保持在同一个 Markdown 列表中。它将每个有序列表第一项的可见数字写入为其 `list.start`；如果列表数字变为负数或超过 CommonMark 读取的 9 位数字，则写为 1。Markdown 无法承载强制的 `listRestart`。它也无法保留在反向解析时表现不一致的列表归属关系（例如跨越其他块继续延续的列表）；Plate 仅对带有 listId 的项检查成员归属。序列化会将每次丢失作为 `markdown-property-omitted` 诊断信息报告。Markdown 会将列表项的后续段落解析为没有 `listType` 的块，比该项深一级，并且此类块在序列化时位于其前一项内部。任务复选框映射为任务 `listType` 加 `checked`。在 GFM 表格单元格内，列表段落被写为内联的 `<ul>`、`<ol start>` 和 `<li>` HTML，从而保留任意起始值并可反向解析为列表；参见 [Markdown](/docs/markdown#table-cells)。
 
-列表项之后的块，例如第二段、代码块或图片，在两种格式中都解析为比该项深一级、没有 listType 的块：缩进为 1 的项之后是 `{ type: 'codeBlock', indent: 2 }`。Plate HTML 把它们写在列表之后。HTML 把它们嵌套在 `li` 中时，项的 `margin-inline-start` 或 `margin-left` 计为它的层级，在从右到左的 HTML 中则是 `margin-right`。`li` 或包装元素设置的样式，例如粗体，不会带到从该元素移出的内容上，解析会发出一次 `html-unsupported-content` 警告，指出第一个这样的样式。`white-space` 也是如此，因此 `pre-wrap` 保留的换行会变成空格。项的段落中的图片则保留在 HTML 运行时放置的位置，即项的文本之后、列表之外，图片之后的文本成为另一个列表项。当编辑器无法把某个列表属性放到块上时，例如 IndentPlugin 不以代码块为目标时代码块上的 `indent`，该块保留自己的类型并丢弃这个属性。HTML 将其报告为 `html-unsupported-content`，Markdown 报告为 `markdown-property-omitted` 并在 `key` 中给出该属性，在任何 `lossPolicy` 下都是警告。第一个块无法放入列表的 Markdown 项，例如 ListPlugin 只以段落为目标时的标题，会读作列表段落。不是一行文本的第一个块，例如分隔线或引用，则保留自己的类型并离开列表。解析会报告这两种变化，因此 `lossPolicy: 'reject'` 会拒绝它。
+列表项的后续块（例如第二个段落、代码块或图像）在两种格式中均解析为该项下一层级的块，且不带 listType：缩进 1 的项后面的 `{ type: 'codeBlock', indent: 2 }`。Plate HTML 会将它们写入列表之后。当 HTML 将它们嵌套在 `li` 内时，项的 `margin-inline-start` 或 `margin-left` 计为其层级，在从右到左（RTL）的 HTML 中则计为其 `margin-right`。由 `li` 或包裹元素设置的样式（例如加粗）不会延伸到移出该元素的内容中，解析时会通过 `html-unsupported-content` 诊断信息发出一次警告，指出第一个此类样式。这包括 `white-space`，因此原本由 `pre-wrap` 保留的换行会变成空格。列表项段落内部的图像会保持在 HTML 运行时放置的位置，即位于列表项文本之后、列表之外，其后的文本则成为另一个列表项。当编辑器无法将列表属性应用到块上时（例如 IndentPlugin 不支持的代码块上的 `indent`），该块会保留其类型并丢弃该属性。HTML 将其报告为 `html-unsupported-content`，Markdown 将其报告为 `markdown-property-omitted`（属性名位于 `key` 中），这在任何 `lossPolicy` 下都是一条警告。如果 Markdown 列表项的第一个块无法被列表容纳（例如 ListPlugin 仅支持段落时的标题），则会读取为列表段落。第一个块如果不是文本行（例如分割线或引用块），则保留其类型并脱离列表。解析会报告这两种变更，因此 `lossPolicy: 'reject'` 会拒绝该解析。
 
-## API
+## API 参考
 
 | API | 用途 |
 | --- | --- |
-| `ListType` | `'bulleted' \| 'numbered' \| 'task'` 类型联合。 |
-| `ListStyle` | CSS 标记类型联合。 |
-| 层级列表样式覆盖 | 兼容 Word 的各层级起始值与重启规则类型。 |
-| `ListDefinition` | 列表定义类型接口。 |
-| `update.set(options)` | 应用列表种类、可选 `style`（`null` 重置）或任务 `checked` 状态，不关闭已有列表。 |
-| `update.toggle(options)` | 为可写目标块切换指定列表种类。 |
-| `update.restart(options?)` | 强制选中有序项的编号；`start` 默认为 1。 |
-| `update.continue(options?)` | 移除选中项的重启，或从列表第一项起把列表接到前一个列表上。 |
-| `update.clear(options?)` | 仅清除选中列表项的列表属性与缩进，保留区块类型和文本，并返回是否变更。 |
-| `update.insert(input, options?)` | 插入指定类型的段落列表项，并由插件负责构造与位置。 |
-| `update.upsert(input, options?)` | 在当前块不匹配 `input.type` 时插入或替换空块为列表项。 |
+| `ListType` | 类型联合 `'bulleted' \| 'numbered' \| 'task'`。 |
+| `ListStyle` | 用于 CSS `list-style-type` 标记与任务 `'no-strikethrough'` 样式的类型联合。 |
+| `ListStyleScheme` | 全编辑器的 `defaultLevelStyles` 配置，包含 `bulleted` 和 `numbered` 样式数组。 |
+| `ListMarker` | `read.marker(at)` 返回的解析后标记对象（`type`、`style`、`cssStyle`、可选的 `ordinal`、可选的 `label`）。 |
+| `ListDefinition` | 类型化列表定义接口。 |
+| `update.set(options)` | 应用列表类型、可选的 `style`（`null` 重置）、可选的 `levels`（`null` 清除）或任务 `checked` 状态，而不进行切换关闭。 |
+| `update.toggle(options)` | 为匹配的可写块切换列表类型的开启或关闭。 |
+| `update.restart(options?)` | 强制指定所选有序项的编号；`start` 默认为 1。 |
+| `update.continue(options?)` | 移除所选列表项的重新编号设置，或者从第一项开始将该列表与上一列表合并。 |
+| `update.clear(options?)` | 从确切选中的列表项中移除列表语义，并返回是否有块发生更改。 |
+| `update.insert(input, options?)` | 自行构建并定位插入列表项。 |
+| `update.upsert(input, options?)` | 插入或替换空块为列表项，除非目标块已匹配 `input.type`。 |
 | `read.isActive(options)` | 检查当前选区是否包含匹配 `type` 和可选 `style` 的列表项。 |
-| `read.ordinal(at)` | 计算有序项显示编号；`at` 不是编辑器根中的有序项时返回 `undefined`。 |
+| `read.marker(at)` | 派生列表项解析后的 `ListMarker`（样式、CSS 样式、序号和展开的复合标签）。 |
+| `read.ordinal(at)` | 派生有序列表项的显示序号；当 `at` 不是编辑器根节点中的有序项时返回 `undefined`。 |
 
-`clear` 可通过 `at` 指定位置或节点选区，不会扩展到未选中的相邻列表项。
-`insert({ type }, { replaceEmpty: true, select: true })` 在当前区块之后插入；
-来源区块为空时，在同一个撤销步骤中替换它。`after` 指定来源区块，`at` 指定节点插入位置。
+## 验证行为
 
-Tab、Shift+Tab 以及 `IndentPlugin` 的 `increase` 和 `decrease` 都会把列表项和它下方的块一起移动，
-直到下一个深度相同或更浅的块为止，包括嵌套列表项和后续段落。最外层列表项执行 `decrease` 时会清除列表属性；
-Shift+Tab 在引用外保留最外层列表项，在引用内则将其提升出列表和引用。拖动和剪切通过 `sliceOf(editor)` 取得同样的块。
+<SpecList spec="list" />
 
-在 Details 标题上调用 `set` 或 `toggle` 时，标题变成列表项，正文放在它下面一级。如果某个正文块不能缩进，
-或者结果放不进父级，它们返回 `false`，文档不变，选区中的其他块也不会转换。
+## 组件
+
+安装此插件复制的 UI 组件：
+
+```bash
+npx shadcn@latest add @plate/block-list
+```
+
+<ComponentProps name="block-list" />

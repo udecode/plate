@@ -1,76 +1,99 @@
 ---
 title: React Hooks
-description: "在 React 中读取编辑器状态、根状态、选区几何信息以及与 DOM 相关的状态。"
+description: "从 React 中读取编辑器状态、Root 状态、选区几何位置以及感知 DOM 的事实。"
 ---
 
-从 `platejs/react` 导入这些 Hooks。当 React UI 需要读取编辑器状态时，请在 `EditorRoot` provider 内使用它们。优先选择与当前 UI 范围最匹配的 Hook：工具栏使用编辑器级 Hook，已渲染节点使用元素 Hook，锚定浮动 UI 使用几何 Hook。
+从 `platejs/react` 导入这些 Hook。当 React UI 需要读取编辑器事实时，在 `EditorRoot` Provider 内部使用它们。推荐使用与 UI 匹配的最窄作用域 Hook：工具栏使用整个编辑器级别的 Hook，已渲染节点使用元素 Hook，锚定浮动 UI 使用几何 Hook。
 
-## 本页目录
+## 本页内容
 
-- [编辑器 Hooks](/cn/docs/api/react-hooks#编辑器-hooks)
-- [运行时与根 Hooks](/cn/docs/api/react-hooks#运行时与根-hooks)
-- [元素与节点 Hooks](/cn/docs/api/react-hooks#元素与节点-hooks)
-- [几何 Hooks](/cn/docs/api/react-hooks#几何-hooks)
-- [选择器结果](/cn/docs/api/react-hooks#选择器结果)
-- [功能子路径 Hooks](/cn/docs/api/react-hooks#功能子路径-hooks)
+- [编辑器 Hook](/docs/api/react-hooks#editor-hooks)
+- [运行时与 Root Hook](/docs/api/react-hooks#runtime-and-root-hooks)
+- [元素与节点 Hook](/docs/api/react-hooks#element-and-node-hooks)
+- [几何 Hook](/docs/api/react-hooks#geometry-hooks)
+- [Selector 结果](/docs/api/react-hooks#selector-results)
+- [功能子路径 Hook](/docs/api/react-hooks#feature-subpath-hooks)
 
-## 编辑器 Hooks
+## 编辑器 Hook
 
 #### `useCreateEditor(options?, deps?): Editor`
 
-创建一个由组件持有的编辑器。当 `id`、`userId` 所标识的用户或可选依赖列表中的某一项发生变化时，会根据该次渲染传入的选项创建一个替换编辑器；其他选项变化则会保留当前编辑器。省略、为空或为 `'local'` 的 `userId` 均表示本地用户。请仅在提供 `userId` 的会话加载完成后，再挂载调用 `useCreateEditor` 的组件。插件会在 React 提交该组件时获取外部资源（例如同步房间连接），并在组件卸载或编辑器被替换时释放这些资源。
+创建一个组件所有的编辑器。当 `id`、`userId` 所指定的用户或可选依赖列表中的某项发生变化时，将根据该次渲染的选项创建一个替代编辑器；其他选项的更改将保留当前编辑器。缺失、为空或 `'local'` 的 `userId` 均指代本地用户。仅在提供 `userId` 的会话加载完成后，再挂载调用 `useCreateEditor` 的组件。插件在 React 提交该组件时获取外部资源（例如同步房间连接），并在其卸载或编辑器被替换时交还这些资源。
 
-替换编辑器会从你传入的选项重新初始化，因此在切换用户前，请先捕获旧编辑器的文档和评论：
+替代编辑器从你传入的选项开始构建，因此在切换用户之前，请先保存旧编辑器的文档和评论：
 
 ```tsx
-const [userId, setUserId] = useState(session.user.id);
-const [snapshot, setSnapshot] = useState(saved);
-const editor = useCreateEditor({
-  initialValue: snapshot.document,
-  plugins: [
-    ...plugins,
-    CommentsPlugin.configure({
-      initialComments: snapshot.comments,
-    }),
-  ],
-  userId,
-});
+import { useState } from "react";
+import { type DocumentJSON, type Plugin, valueOf } from "platejs";
+import {
+  CommentsPlugin,
+  type SavedComments,
+  commentsAnchors,
+  commentsGetThreads,
+} from "platejs/comments";
+import { useCreateEditor } from "platejs/react";
 
-const switchUser = (nextUserId: string) => {
-  setSnapshot({
-    comments: {
-      anchors: commentsAnchors(editor),
-      threads: commentsGetThreads(editor),
-    },
-    document: valueOf(editor),
-  });
-  setUserId(nextUserId);
+type SavedDocument = {
+  comments: SavedComments;
+  document: DocumentJSON;
 };
+
+export function useSwitchableUserEditor(params: {
+  plugins: readonly Plugin[];
+  saved: SavedDocument;
+  session: { user: { id: string } };
+}) {
+  const [userId, setUserId] = useState(params.session.user.id);
+  const [snapshot, setSnapshot] = useState(params.saved);
+  const editor = useCreateEditor({
+    initialValue: snapshot.document,
+    plugins: [
+      ...params.plugins,
+      CommentsPlugin.configure({
+        initialComments: snapshot.comments,
+      }),
+    ],
+    userId,
+  });
+
+  const switchUser = (nextUserId: string) => {
+    setSnapshot({
+      comments: {
+        anchors: commentsAnchors(editor),
+        threads: commentsGetThreads(editor),
+      },
+      document: valueOf(editor),
+    });
+    setUserId(nextUserId);
+  };
+
+  return { editor, switchUser };
+}
 ```
 
-如果使用[评论存储](/cn/docs/comment#授权和提交操作)，请在切换用户时为新用户创建新的 store，因为每个 store 都以单一用户身份读写。旧编辑器会在 React 提交新编辑器时关闭其同步房间连接，因此新编辑器可以干净地加入房间，不会持有重复的锁。
+使用[评论 Store](/docs/comment#connect-a-server) 时，请改为为下一个用户创建一个新的 Store，因为一个 Store 始终以单个用户的身份进行读写。当 React 提交新编辑器时，旧编辑器会关闭其同步房间连接，因此新编辑器能够干净利落地加入房间，而不会持有重复的锁。
 
 #### `useEditor(): Editor`
 
-从最近的 `EditorRoot` provider 获取活动编辑器。在 `PlateView` 内部，`useEditor()` 返回该编辑区域对应的编辑器。在所有 `PlateView` 外部（例如工具栏中），它返回当前持有光标的根所对应的编辑器；当没有任何选区时，返回 `EditorRoot` 自身的根编辑器。
+从最近的 `EditorRoot` Provider 获取活动编辑器。在 `PlateView` 内部，`useEditor()` 返回该编辑区域的编辑器。在所有 `PlateView` 外部（例如工具栏中），它返回包含光标的 Root 的编辑器；若未选择任何内容，则返回 `EditorRoot` 自身的根编辑器。
 
 #### `useOptionalEditor(): Editor | null`
 
-从最近的 `EditorRoot` 或 `Plate` 获取活动编辑器；在所有 provider 之外渲染时返回 `null`。
+从最近的 `EditorRoot` 或 `Plate` 获取活动编辑器；若在所有 Provider 外部渲染，则返回 `null`。
 
 #### `useEditorFocused(): boolean`
 
-获取编辑器当前是否处于聚焦状态。请用于工具栏 UI，不要在大型文档中用于每一个已渲染节点。
+获取编辑器当前是否处于聚焦状态。请将其用于工具栏 UI，而非大型文档中的每个渲染节点。
 
 #### `useEditorReadOnly(): boolean`
 
-获取当前编辑器是否处于只读状态。
+获取当前编辑器是否为只读。
 
 #### `useEditorSelector<T>(selector, options?): T`
 
 #### `useEditorSelector<T, TEditor>(editor, selector, options?): T`
 
-从活动编辑器（来自 `useEditor()`）或显式传入的编辑器实例订阅派生值。选择器运行在 `editor.read` 内部，因此工具栏 UI 无需手动开启读取边界。
+订阅来自活动编辑器（来自 `useEditor()`）或显式编辑器实例的派生值。Selector 在读取回调（`editor.read(fn)`）内部运行，因此工具栏 UI 无需手动开启读取边界。
 
 ```typescript
 import { marksAt, rangeOf, selectionOf } from "platejs";
@@ -84,17 +107,22 @@ export function useIsBold() {
 }
 ```
 
-当工具栏、容器、根读取器或应用外围控件直接接收编辑器实例，或渲染在该编辑器的 `EditorRoot` provider 之外时，请将显式编辑器作为第一个参数传入：
+对于直接接收编辑器或在编辑器的 `EditorRoot` Provider 外部渲染的工具栏、容器、Root 读取器或应用外围界面，请将显式编辑器作为第一个参数传入：
 
 ```typescript
-const editor = useEditor();
-const blockCount = useEditorSelector(
-  (current) => valueOf(current).children.length,
-  { dependsOn: "document", editor }
-);
+import { valueOf } from "platejs";
+import { useEditor, useEditorSelector } from "platejs/react";
+
+export function useHeaderCount() {
+  const editor = useEditor();
+  return useEditorSelector(
+    (current) => valueOf(current).roots?.header?.length ?? 0,
+    { dependsOn: "document", editor }
+  );
+}
 ```
 
-选择器可以返回对象或列表。只有在其中的某个值发生变化时，Hook 才会重新渲染组件，具体规则见[选择器结果](/cn/docs/api/react-hooks#选择器结果)。
+Selector 可以返回一个对象或列表。Hook 仅在其内部值发生改变时才会重新渲染组件，详见 [Selector 结果](/docs/api/react-hooks#selector-results)所述。
 
 ```typescript
 import { marksAt, rangeOf, selectionOf } from "platejs";
@@ -112,16 +140,14 @@ export function useActiveMarks() {
 }
 ```
 
-使用 `options.dependsOn` 将失效范围限定为单个依赖，或由以下项组成的非空元组：
+使用 `options.dependsOn` 将失效范围限定为单个依赖项或非空元组：
 
-- commit 变更类型（`"document"`、`"text"`、`"structure"`、`"properties"`、
-  `"replace"`、`"root-order"`、`"selection"`、`"marks"`、`"state"`、
-  `"snapshot"`），
+- commit 变更类型（`"document"`、`"text"`、`"structure"`、`"properties"`、`"replace"`、`"root-order"`、`"selection"`、`"marks"`、`"state"`、`"snapshot"`），
 - `pluginStoreFacet` 描述符，
-- 实时节点键描述符（`{ useNodeKey, kind? }` / `{ nodeKeys, kind? }`），
-- 视图状态令牌（`"authored"`、`"composing"`、`"focused"`、`"readOnly"`，或代表全部视图状态桶的 `"view"`）。
+- 实时节点 key 描述符（`{ useNodeKey, kind? }` / `{ nodeKeys, kind? }`），
+- 视图状态 Token（`"authored"`、`"composing"`、`"focused"`、`"readOnly"`，或代表每个视图状态 bucket 的 `"view"`）。
 
-在节点键描述符中省略 `kind` 时，会同时监听 `'node'`、`'path'` 和 `'presence'`。传入 nullish 的 `useNodeKey` 或空/nullish 的 `nodeKeys` 会按开放策略回退，在每次 commit 时更新。传入空数组（`dependsOn: []`）或无效项会在渲染期间同步抛出 `TypeError`。
+节点 key 描述符上省略 `kind` 将监听 `'node'`、`'path'` 和 `'presence'`。传入空值的 `useNodeKey` 或空/空值的 `nodeKeys` 将采取开放式降级（fail open），并在每次 commit 时更新。传入空数组（`dependsOn: []`）或无效项将在渲染期间同步抛出 `TypeError`。
 
 ```typescript
 import { selectionOf } from "platejs";
@@ -142,7 +168,7 @@ export function useSelectionAndReadOnly() {
 }
 ```
 
-选择器始终调用最新一次渲染的函数，因此无需依赖列表即可直接捕获组件 props。渲染编辑器内容时，优先使用[元素与节点 Hooks](/cn/docs/api/react-hooks#元素与节点-hooks)。
+Selector 始终调用最新渲染的函数，因此它们可以闭包捕获组件 props 而无需依赖列表。在渲染编辑器内容时，推荐使用[元素与节点 Hook](/docs/api/react-hooks#element-and-node-hooks)。
 
 ```typescript
 import { span, textOf } from "platejs";
@@ -155,9 +181,9 @@ export function useHasMatchingText(query: string) {
 }
 ```
 
-#### `usePluginStore<T>(field, options?): T`
+#### `usePluginStore<P>(plugin, key | selector): T`
 
-订阅单个 `pluginStoreFacet` 的值。
+订阅单个 `pluginStoreFacet` 值。
 
 ```tsx
 import { definePlugin, pluginStoreFacet, provide } from "platejs";
@@ -178,11 +204,11 @@ export function useDocumentTitle() {
 }
 ```
 
-当该存储发生变化时，Hook 会重新求值，并且仅在所选值发生变化时重新渲染。适用于文档标题、页面设置、拼写检查以及其他文档元数据控件。
+该 Hook 在该 Store 发生变化时重新求值，且仅在所选值发生改变时重新渲染。可用于文档标题、页面设置、拼写检查以及其他文档元数据控件。
 
 #### `getPluginStore(editor, plugin)`
 
-在 React 选择器之外读取或更新单个 `pluginStoreFacet` 存储。
+在 React Selector 外部读取或更新某个 `pluginStoreFacet` Store。
 
 ```tsx
 import { getPluginStore } from "platejs";
@@ -196,11 +222,13 @@ export function useRenameDocument() {
 }
 ```
 
-该写入函数通过 `editor.update` 写入，并默认保留 DOM 选区。当应用需要控制历史记录或附加额外 tags 时，传入编辑器类型化的更新策略即可；Hook 会自动追加用于保留选区的 tags。
+Setter 默认通过 `editor.update` 进行写入并保留 DOM 选区。当应用需要历史记录或额外标签时，传入编辑器的类型化更新策略；该 Hook 会追加其选区保留标签。
 
 #### `usePluginStore(plugin, key | selector, ...args)`
 
-订阅活动编辑器或作为第一个参数显式传入的编辑器上的单个插件状态字段、具名选择器或派生选择器回调。
+#### `usePluginStore(editor, plugin, key | selector, ...args)`
+
+在活动编辑器或作为第一个参数传入的显式编辑器上，订阅单个插件状态字段、具名 Selector 或派生 Selector 回调。
 
 ```tsx
 import { getPluginStore } from "platejs";
@@ -220,7 +248,7 @@ export function useAIStatus() {
 
 #### `useViewStore(editor, plugin, key | selector, options?)`
 
-从活动编辑器或作为第一个参数显式传入的编辑器上，订阅插件的按视图 store（per-view store）中的单个视图状态字段或派生值。每个 `EditorRoot` 拥有一个在其所有 `PlateView` 区域间共享的视图 store，而无头（headless）模型编辑器读取基础视图 store。当渲染在 `EditorRoot` 之外的 UI 必须共享该 `EditorRoot` 的视图状态时，请传入来自 `useEditor()` 的已挂载编辑器。其他视图中的写入不会触发该选择器重新运行。
+在活动编辑器或作为第一个参数传入的显式编辑器上，订阅来自插件每视图（per-view）Store 的单个视图状态字段或派生值。每个 `EditorRoot` 都拥有一个在其各 `PlateView` 区域间共享的视图 Store，且无头（headless）模型编辑器读取基础视图 Store。当在 `EditorRoot` 外部渲染的 UI 必须共享该 `EditorRoot` 的视图状态时，请传入来自 `useEditor()` 的已挂载编辑器。在另一视图中的写入不会触发该 Selector 运行。
 
 ```tsx
 import { DetailsPlugin, getPluginViewStore } from "platejs";
@@ -241,15 +269,15 @@ export function useViewFlags(key: string) {
 }
 ```
 
-搭配选择器回调使用时，传入 `options.equalityFn` 可替换默认的[结果比较](/cn/docs/api/react-hooks#选择器结果)。
+传入 `options.equalityFn` 及 Selector 回调，以替换默认的[结果比对](/docs/api/react-hooks#selector-results)逻辑。
 
 #### `useSelectionFragmentProp(options?)`
 
-读取当前选区片段中各区块共享的属性值，并在选区和文档 commit 时重新求值。
+读取当前选区片段中各块之间的共享属性值，在选区与文档 commit 时重新求值。
 
 #### `useEditorHistory(options?): EditorHistoryState`
 
-订阅当前编辑器的撤销与重做可用状态（`canUndo`、`canRedo`）以及命令回调（`undo()`、`redo()`）。当编辑器历史记录已挂载到 `HistoryCoordinator` 时，`useEditorHistory` 会自动跟随该协调器的时间线。
+订阅活动编辑器的撤销与重做可用性（`canUndo`、`canRedo`）以及命令回调（`undo()`、`redo()`）。当编辑器的历史记录附加到 `HistoryCoordinator` 时，`useEditorHistory` 会自动跟随该协调器的时间线。
 
 ```tsx
 import { useEditorHistory } from "platejs/react";
@@ -265,9 +293,9 @@ export function UndoButton() {
 }
 ```
 
-传入 `options.editor` 可将工具栏控件绑定到显式的 `Editor` 实例（包括在 Plate provider 之外）。分别读取 `history.canUndo` 与 `history.canRedo` 控制按钮禁用状态，并调用 `history.undo()` 或 `history.redo()` 触发回放。
+传入 `options.editor` 将工具栏控件绑定到显式 `Editor` 实例（包括在 Plate Provider 外部）。分别读取 `history.canUndo` 和 `history.canRedo` 用于按钮禁用状态，并调用 `history.undo()` 或 `history.redo()` 触发重放轮次。
 
-在 React 之外需要访问底层 `EditorHistory` 句柄（`canUndo`、`canRedo`、`undo()`、`redo()`）时，可直接调用 `historyOf(editor)`：
+当 React 外部的应用代码需要底层的 `EditorHistory` 句柄（`canUndo`、`canRedo`、`undo()`、`redo()`）时，直接使用 `historyOf(editor)`：
 
 ```typescript
 import { type Editor, historyOf } from "platejs";
@@ -277,7 +305,7 @@ export function undoOnce(editor: Editor) {
 }
 ```
 
-使用 `useGlobalHistoryShortcuts` 在外围界面中绑定 `Mod+Z` / `Mod+Shift+Z`（`Ctrl+Y`），并通过 `onReplay` 观察回放方向：
+使用 `useGlobalHistoryShortcuts` 在外围界面中绑定 `Mod+Z` / `Mod+Shift+Z`（`Ctrl+Y`），并通过 `onReplay` 观察重放方向：
 
 ```tsx
 import { PlateView, useGlobalHistoryShortcuts } from "platejs/react";
@@ -293,17 +321,17 @@ export function HistorySurface() {
 }
 ```
 
-`useGlobalHistoryShortcuts` 会自动跳过原生文本控件（`input`、`textarea`）、输入法组合态事件、只读编辑器以及已打开的模态弹层（除非传入 `allowInOverlay: true`）。传入 `target` 可将快捷键路由至自定义 `GlobalHistoryTarget`（例如 `HistoryCoordinator`）。
+`useGlobalHistoryShortcuts` 会跳过原生文本控件（`input`、`textarea`）、IME 输入法合成事件、只读编辑器和已打开的模态浮层（除非传入了 `allowInOverlay: true`）。传入 `target` 可将快捷键路由到自定义的 `GlobalHistoryTarget`（例如 `HistoryCoordinator`）。
 
-## 运行时与根 Hooks
+## 运行时与 Root Hook
 
-当单个编辑器拥有多个根或外部外围控件时，使用以下 Hooks。
+当单个编辑器拥有多个 Root 或外部界面时，使用这些 Hook。
 
-- `useEditor()` 返回最近的 `EditorRoot` 持有的完整文档编辑器。
-- `useEditor(root)` 返回面向单个根的、具备命令能力的编辑器。
-- 将上述任一 Hook 与 `useEditorSelector(editor, selector, options?)` 搭配使用，即可订阅整个运行时或单个根的派生状态。
+- `useEditor()` 返回由最近的 `EditorRoot` 拥有的完整文档编辑器。
+- `useEditor(root)` 返回单个 Root 且支持命令调用的编辑器。
+- 将任一 Hook 与 `useEditorSelector(editor, selector, options?)` 搭配使用，以订阅整个运行时或单个 Root 的派生状态。
 
-当 UI 明确知道目标根时，优先使用 `useEditor(root)`。在所有 `PlateView` 外部，`useEditor()` 已经会自动跟随持有光标的根。而在 `PlateView` 内部，`useEditor()` 返回的是该编辑区域对应的编辑器，因此当内部组件必须追踪全局选区所在的根时，请从 `useEditor()` 中选出光标所在的根，再传给 `useEditor`：
+当 UI 明确知道其所属 Root 时，推荐使用 `useEditor(root)`。在所有 `PlateView` 外部，`useEditor()` 已经默认跟随持有光标的 Root。在 `PlateView` 内部，`useEditor()` 返回该编辑区域的编辑器，因此当内部组件必须追踪全局选区 Root 时，从 `useEditor()` 中选取光标所在的 Root 并将其传给 `useEditor`：
 
 ```tsx
 import { ends, rangeOf, selectionOf } from "platejs";
@@ -321,71 +349,83 @@ const activeRoot = useEditorSelector(
 
 #### `useEditor(): Editor`
 
-获取最近的 `EditorRoot` 持有的完整文档编辑器。当 UI 需要跨根读取整个运行时的状态时，将其传给 `useEditorSelector`。
+获取由最近的 `EditorRoot` 拥有的完整文档编辑器。当 UI 需要跨 Root 的全运行时状态时，将其传给 `useEditorSelector`。
 
 #### `useEditor(root?, options?)`
 
-在当前活动的 `EditorRoot` 或 `Plate` 下，为单个根创建具备命令能力的编辑器。其唯一的类型参数为根键（从 `root` 自动推断）；可在返回的编辑器上直接调用独立插件辅助函数，或通过 `getPluginStore(editor, Plugin)` 读取插件状态。
+为活动 `EditorRoot`、`EditorRoot` 或 `Plate` 下的单个 Root 创建支持命令调用的编辑器。其唯一的类型参数是从 `root` 推导出的 Root key；在返回的编辑器上调用独立的插件辅助函数，或通过 `getPluginStore(editor, Plugin)` 读取其 Store。
 
-适用于针对特定根的工具栏或侧边栏命令。传入 `{ readOnly: true }` 可锁定单个句柄（例如实现仅复制的拖拽操作，同时让同一可写区域上的兄弟控件保持可写）。省略 `root` 表示主文档。
+用于特定 Root 的工具栏或侧边栏命令。传入 `{ readOnly: true }` 可锁定单个句柄（例如，同一可写表面上的兄弟控件保持可写时，仅锁定只读拖拽句柄）。对于主文档，省略 `root` 即可。
 
-该编辑器会跟随包裹此 Hook 的 `EditorRoot` 内显示其目标根的 `PlateView`。当有多个 `PlateView` 显示该根时，它跟随用户最后聚焦或按下的那个。在用户尚未聚焦或按下任何一个之前，它跟随最早挂载的那个。当正在跟随的 `PlateView` 卸载后，它改随用户此前聚焦或按下的那个；若用户没有聚焦或按下过其他实例，则跟随最早挂载的那个。当该 `EditorRoot` 内所有显示该根的 `PlateView` 都处于隐藏状态时（例如位于 `Activity` 下，或某插件的 `wrapRoot` 返回 `null`），它跟随其中一个隐藏实例。当该处没有任何该根的实例挂载时，它跟随 `EditorRoot`；若此 Hook 渲染在某个 `PlateView` 内部，则跟随该外层 `PlateView`。`EditorRoot` 的 `readOnly` 对设置它的那次渲染中的每一次写入都生效。这包括经由其内部每一个未单独设置 `readOnly`、且在该次渲染中被保留、挂载、移除、隐藏或挂起（suspend）的 `PlateView` 发起的写入。嵌套在另一个 `PlateView` 内或设置在设置了 `readOnly` 的 `EditorReadOnlyProvider` 内的 `PlateView`，则改为通过其自身的 `readOnly` 获取该锁。该锁覆盖控件的卸载代码以及自定义元素的连接（connect）回调，但不覆盖 React 在该次渲染中创建带观察属性的自定义元素时的首次 `attributeChangedCallback`，因为 React 会在渲染阶段直接调用该回调。当 `readOnly` 关闭时，在 React 完成该次渲染的节点移除和插入之前，写入仍会被拒绝。预览模式在 `EditorRoot` 的 layout effect 中生效，`PlateView` 自身的 `readOnly` 在挂载它的那次渲染的 layout effect 中生效。在这类渲染中，早于该 layout effect 运行的代码发起的写入仍可能落地，例如控件的挂载或卸载代码，或更早执行的 layout effect。在渲染中被保留的 `PlateView` 会在其所处的树位置应用自身的 `readOnly`。因此位于其前面的类组件的 `getSnapshotBeforeUpdate` 仍可写入，而将其隐藏或挂起的渲染只会在它再次显示后才应用该锁。在 Hook 返回的编辑器上调用 `editor.readOnly = true` 以及调用 `AuthoredPlugin` 的 `api.setView` 会在调用当下立即生效，因此在那次渲染前调用其中之一即可一并拒绝上述写入。如果在用户组合输入文本期间设置了预览模式，该预览会在组合输入结束后生效。
+该编辑器跟随在包含该 Hook 的 `EditorRoot` 内部展示其 Root 的 `PlateView`。当有多个区域展示该 Root 时，它跟随用户最后聚焦或按下的那一个。在用户聚焦或按下某一个之前，它跟随第一个挂载的区域。一旦其跟随的区域卸载，它将跟随用户在此之前聚焦或按下的区域；若用户未聚焦或按下过其他区域，则跟随第一个挂载的区域。当该 Root 在此处的所有 `PlateView` 都被隐藏时（例如在 `Activity` 或其 `wrapRoot` 返回 `null` 的插件下），它跟随某个被隐藏的区域。当该 Root 在此处完全未挂载时，它跟随 `EditorRoot`；如果 Hook 在某个 `PlateView` 内部渲染，则跟随该 `PlateView`。`EditorRoot` 的 `readOnly` 适用于设置它的那次渲染的所有写入。这包括通过其内部未设置 `readOnly` 且在该次渲染中保留、挂载、移除、隐藏或挂起的各个 `PlateView` 进行的写入。位于另一个 `PlateView` 内部或设置了 `readOnly` 的 `EditorReadOnlyProvider` 内部的 `PlateView`，改由其自身的 `readOnly` 获取锁。该锁覆盖控件的卸载代码和自定义元素的 connect。它不覆盖 React 在该次渲染中创建的带有被观察属性的自定义元素的首次 `attributeChangedCallback`，因为 React 在渲染时运行该回调。当 `readOnly` 关闭时，在 React 移除并插入该次渲染的节点之前，写入将始终被拒绝。预览模式在 `EditorRoot` 的 layout effect 中生效，而 `PlateView` 自身的 `readOnly` 在挂载它的那次渲染的 layout effect 中生效。在此类渲染中，在 layout effect 之前运行的代码（例如控件的挂载/卸载代码或更早的 layout effect）中的写入仍然可以生效。被渲染保留的 `PlateView` 会在它所处树中的位置应用其自身的 `readOnly`。因此，放置在其前面的类组件的 `getSnapshotBeforeUpdate` 仍然可以写入，而将其隐藏或挂起的渲染只有在其再次显示时才会应用锁。`editor.readOnly = true` 和 `authoredSetView(editor, ...)` 在调用时立即生效，因此请在该渲染之前调用以拒绝这些写入。在用户输入合成文本时设置的预览将在合成结束时生效。
 
-该编辑器绝不会作用于另一个 `EditorRoot`，即使另一个 `EditorRoot` 中的 `PlateView` 当前在该 Hook 对应的根内持有光标，且另一个 `EditorRoot` 的只读锁和 authored 模式也绝不会应用到它。因此，在可写 `EditorRoot` 中的点击会向某个根写入普通文本，即便另一个 `EditorRoot` 正以只读或建议模式显示该根。通过它发起的放置光标的写入会将光标移入其自身的 `EditorRoot`。在显示预览的 `EditorRoot` 下，其内容编辑会抛出错误，而选区变更仍会通过。
+该编辑器绝不会在另一个 `EditorRoot` 中执行操作，即便那里的 `PlateView` 在 Hook 的 Root 中持有光标，且该 `EditorRoot` 的锁和 authored 模式也绝不适用于它。因此，在可写的 `EditorRoot` 中按下按键会将纯文本写入另一个 `EditorRoot` 以只读或建议模式展示的 Root 中。通过它定位光标的写入会将光标移动到其自身的 `EditorRoot` 中。在展示预览的 `EditorRoot` 下，其内容编辑会抛出异常，而其选区变更能够成功执行。
 
-当它所跟随的对象处于只读状态时，通过该编辑器执行的每一次更新都会抛出错误，且传入 `{ readOnly: false }` 并不会使编辑器变为可写。覆盖了 `EditorRoot` 的 `readOnly` 的 `PlateView` 同样决定该编辑器的可写性。该编辑器还会继承所跟随对象的[Authored 视图](/cn/docs/api/core/plate-components#authored-视图)，因此在建议模式下会将其编辑记录为 proposal。
+当其跟随的对象为只读时，通过该编辑器的每次更新都会抛出异常，且 `{ readOnly: false }` 也无法使编辑器变为可写。覆盖其 `EditorRoot` 的 `readOnly` 的 `PlateView` 同样为该编辑器做出决定。该编辑器还会采用其跟随对象的 [authored view](/docs/api/core/plate-components#authored-view)，因此在建议模式下会将其编辑记录为提议（proposal）。
 
-嵌套的 `EditorRoot` 是独立的视图，外部 Hook 返回的编辑器绝不会作用于其中。
+嵌套的 `EditorRoot` 本身是一个独立的视图，来自其外部 Hook 的编辑器绝不会在其中执行操作。
 
-其 DOM 辅助函数（`focusEditor`、`resolveDOMNode`、`getEditableElement` 等）会在所跟随的视图中运行，因此即使焦点已经移到按钮上，它依然可以聚焦所编辑的视图：
+其 DOM 辅助函数调用（`focusEditor`、`toDOMNode`、`getEditableElement` 等）在其跟随的视图中运行，因此即便利焦点移动到了按钮上，它也能聚焦所编辑的视图：
 
 ```tsx
-const editor = useEditor();
+import { focusEditor } from "platejs/dom";
+import { useEditor } from "platejs/react";
 
-return <button onClick={() => focusEditor(editor, { root: "note" })}>Edit note</button>;
+export function EditNoteButton() {
+  const editor = useEditor();
+
+  return <button onClick={() => focusEditor(editor, { root: "note" })}>Edit note</button>;
+}
 ```
 
-当其 `EditorRoot` 中没有任何 `PlateView` 显示该根时，`editable()` 返回 `null` 且 `focus()` 不执行任何操作，即使另一个 `EditorRoot` 中的 `PlateView` 持有光标也是如此。传入 DOM 节点、事件或指针坐标的调用会在持有它们的根对应的视图中运行（前提是该视图属于同一个 `EditorRoot`），具体说明见[视图](/cn/docs/api/dom#视图)。
+当其 `EditorRoot` 中没有展示该 Root 的 `PlateView` 时，`editable()` 返回 `null` 且 `focus()` 不执行任何操作，即便另一个 `EditorRoot` 中的 `PlateView` 持有光标。如[视图](/docs/api/dom#views)中所述，当传入 DOM 节点、事件或指针坐标时，如果该视图属于同一个 `EditorRoot`，则调用将在持有它们的 Root 视图中运行。
 
 #### `useRootChrome(root?, options?): RootChromeController`
 
-创建用于可编辑内容外部鼠标交互的根外围（chrome）props，例如根周围的边距点击和拖拽选区。
+为可编辑内容之外的鼠标交互（例如页边空白点击和围绕 Root 的拖拽选区）创建 Root 界面 props。
 
 ```tsx
-const chrome = useRootChrome("body");
+import type { ReactNode } from "react";
+import { useRootChrome } from "platejs/react";
 
-return <div {...chrome.props}>{children}</div>;
+export function BodyChrome({ children }: { children: ReactNode }) {
+  const chrome = useRootChrome("body");
+
+  return <div {...chrome.props}>{children}</div>;
+}
 ```
 
-若希望点击外围区域时将光标放置到根的末尾，请传入 `selection: 'end'`。
+对于点击时应将光标置于 Root 末尾的外围界面，传入 `selection: 'end'`。
 
 #### `useChildRoot(element?, slot?): RootKey`
 
-解析元素与插槽对应的稳定子根键。
+为元素和插槽解析稳定的子 Root key。
 
-当子根属于文档数据时，优先使用持久化的 `childRoots[slot]`。运行时回退键仅用于临时编辑孤岛。
+当子 Root 是文档数据的一部分时，推荐使用持久化的 `childRoots[slot]`。运行时回退机制适用于临时的编辑器孤岛（island）。
 
-## 元素与节点 Hooks
+## 元素与节点 Hook
 
-在已渲染的编辑器内容或节点局部 UI 内部使用这些 Hooks。
+在已渲染的编辑器内容或节点局部 UI 内部使用这些 Hook。
 
 #### `useElement(): ElementNode`
 
-在元素渲染器内部获取当前元素对象。
+#### `useElement<TPlugin>(plugin: TPlugin): ElementForDescriptor<TPlugin>`
+
+在元素渲染器内部获取当前元素对象。传入插件描述符可读取该插件带有模式类型的祖先元素。
 
 #### `useNodeSelection(): boolean`
 
-订阅当前元素或显式指定的元素目标是否匹配当前选区。传入 `{ at: path }` 或 `{ at: useNodeKey }` 以监听显式元素。
+订阅当前元素或显式元素目标是否与当前选区匹配。传入 `{ at: path }` 或 `{ at: useNodeKey }` 监听显式元素。
 
-| 模式 | 返回 `true` 的条件 |
+| 模式 | 为 True 的条件 |
 | --- | --- |
-| `intersects`（默认） | 任意选区触及该元素，包括其内部文本，以及针对该元素或其祖先的节点选区 |
-| `collapsed` | 折叠的文本选区触及该元素；任何节点选区均返回 `false` |
-| `text` | 文本选区触及该元素；任何节点选区均返回 `false` |
-| `node` | 节点选区（区块或对象）精确持有该元素的路径 |
-| `object` | 对象选区持有该元素本身 |
+| `intersects`（默认） | 任何选区触及该元素，包括其内部文本以及对其自身或其祖先的节点选择 |
+| `collapsed` | 折叠的文本选区触及该元素；任何节点选择均为 `false` |
+| `text` | 文本选区触及该元素；任何节点选择均为 `false` |
+| `node` | 块或对象节点选择持有该元素的精确路径 |
+| `object` | 对象选择持有该元素本身 |
 
-资源选中框和工具栏使用 `object`，这样针对同一元素的区块选区只会绘制共享的区块高亮。void 和行内元素上的光标进入指示框使用 `text`，从而在父区块被选中时保持关闭。图注或后代编辑 UI 使用 `intersects`。
+资源选中框（Asset rings）和工具栏使用 `object`，因此对同一元素的块选择仅会绘制共享的块高亮。void 元素和行内元素上的光标进入框使用 `text`，因此在选中的父块下它们会保持关闭。标题或后代编辑 UI 使用 `intersects`。
 
 ```ts
 import type { NodeKey, Span } from "platejs";
@@ -398,7 +438,7 @@ type UseElementSelectedOptions = {
 
 #### `useElementSelector<T>(selector, options?): T`
 
-在元素渲染器内部订阅从当前元素派生的值。该 Hook 会忽略仅元素路径发生变化的情况；在匹配的元素 provider 之外调用时会抛出错误。在选择器前传入插件描述符，即可按该插件精确的 schema 类型读取其祖先元素。
+在元素渲染器内部订阅派生自当前元素的值。在匹配的元素 Provider 外部调用时，该 Hook 会抛出异常。
 
 ```tsx
 import { useElementSelector } from "platejs/react";
@@ -408,11 +448,11 @@ export function useTableRowHeight() {
 }
 ```
 
-传入 `options.equalityFn` 可替换默认的[结果比较](/cn/docs/api/react-hooks#选择器结果)。
+传入 `options.equalityFn` 以替换默认的[结果比对](/docs/api/react-hooks#selector-results)。
 
-#### `useNodeKey(selector?, options?)`
+#### `useNodeKey()`
 
-在元素渲染器内部订阅当前元素的路径，或订阅从该路径派生的值。在已渲染元素之外调用时会抛出错误。请仅在渲染期间展示或派生实时路径状态的 UI 中使用；事件处理器可以直接调用 `elementOf(editor, element)`，并在元素未挂载时提前返回。
+在元素渲染器内部读取当前元素的实时 `NodeKey`。在已渲染元素外部调用时会抛出异常。
 
 ```tsx
 import { useNodeKey } from "platejs/react";
@@ -422,70 +462,101 @@ export function useCurrentElementKey() {
 }
 ```
 
-未传入选择器时，Hook 使用 `samePoint` 比较路径。传入选择器时，按[选择器结果](/cn/docs/api/react-hooks#选择器结果)中的规则比较结果，可通过 `options.equalityFn` 替换该比较方式。
+不传 Selector 时，Hook 使用 `samePoint` 比对路径。传入 Selector 时，它按 [Selector 结果](/docs/api/react-hooks#selector-results)所述比对结果，且 `options.equalityFn` 可替换该比对逻辑。
 
-## 几何 Hooks
+## 几何 Hook
 
 #### `useSelectionGeometry({ editableRef }): RangeGeometry | null`
 
-读取单个已挂载 `PlateView` 中当前选区的不可变视口矩形信息。请传入来自渲染插槽的确切 `editableRef`。在服务端渲染期间，或当 ref 未挂载、属于另一个编辑器、或者没有原生选区范围时，该 Hook 返回 `null`。
+在单个已挂载的 `PlateView` 中读取当前选区的不可变视口矩形。从渲染插槽传入精确的 `editableRef`。在服务端渲染期间，或者当 ref 未挂载、属于另一个编辑器或没有原生选区范围时，该 Hook 返回 `null`。
 
 ```tsx
-const geometry = useSelectionGeometry({ editableRef });
-const referenceRect = geometry?.boundingRect ?? null;
+import type { RefObject } from "react";
+import { useSelectionGeometry } from "platejs/react";
+
+export function useToolbarReferenceRect(
+  editableRef: RefObject<HTMLElement | null>
+) {
+  const geometry = useSelectionGeometry({ editableRef });
+  return geometry?.boundingRect ?? null;
+}
 ```
 
-`RangeGeometry` 包含 `boundingRect`、`focusRect`、`rects`、`clipRect` 和 `visible`。所有矩形均使用视口坐标。
+`RangeGeometry` 包含 `boundingRect`、`focusRect`、`rects`、`clipRect` 和 `visible`。每个矩形均使用视口坐标。
 
-- `boundingRect`、`focusRect` 和 `rects` 覆盖整个选区范围，无论其是否滚动出视野。使用 `boundingRect` 定位工具栏，使用 `focusRect` 定位光标或标签。
-- `clipRect` 表示该 `PlateView` 的文本能够显示的区域：即视口经过所有裁剪它的容器（当自身 overflow 裁剪时也包括其自身容器）裁切后的结果。当该区域为空时为 `null`。
-- `visible` 包含上述三个矩形按 `clipRect` 裁切后的结果。仅贴合边界的行会被丢弃，而位于边界上的光标会保留。当选区没有任何部分可见时为 `null`。
+- `boundingRect`、`focusRect` 和 `rects` 覆盖整个范围，无论是否滚动出视野。使用 `boundingRect` 放置工具栏，使用 `focusRect` 放置光标或标签。
+- `clipRect` 是 `PlateView` 的文本可以显示的区域：视口经裁剪它的每个盒子裁切后的区域，当其自身溢出发生裁剪时也包括其自身的盒子。当该区域为空时，它为 `null`。
+- `visible` 包含经 `clipRect` 裁切后的上述三个盒子。仅触及边缘的行将被丢弃，位于边缘的光标则被保留。当没有部分范围可见时，它为 `null`。
 
-当 `visible` 为 `null` 时，请隐藏弹窗或光标。可以通过 `clip-path` 将光标绘制裁切到 `clipRect`，或将光标以 `position: absolute`（相对 `clipRect` 左上角偏移）放置在一个位于 `clipRect` 且裁剪溢出的容器内。无论采用哪种方式，光标都不会绘制到编辑器外部控件之上。使用 `position: fixed` 的光标会逃逸出该容器。
+在 `visible` 为 `null` 时隐藏弹出层或光标。使用 `clip-path` 将光标的绘制裁剪至 `clipRect`，或者将其放置在位于 `clipRect` 且溢出裁剪的盒子内部，使用 `position: absolute` 并根据 `clipRect` 的左上角进行偏移。无论哪种方式，它都不会绘制在编辑器外部的控件之上。`position: fixed` 的光标会跳出该盒子。
 
 ```tsx
-const geometry = useSelectionGeometry({ editableRef });
-const caret = geometry?.visible?.focusRect;
+import type { RefObject } from "react";
+import { useSelectionGeometry } from "platejs/react";
 
-if (!caret || !geometry.clipRect) return null;
+export function CaretOverlay({
+  editableRef,
+}: {
+  editableRef: RefObject<HTMLElement | null>;
+}) {
+  const geometry = useSelectionGeometry({ editableRef });
+  const caret = geometry?.visible?.focusRect;
+
+  if (!caret || !geometry.clipRect) return null;
+
+  return <div style={{ left: caret.left, top: caret.top }} />;
+}
 ```
 
-几何信息会在滚动、尺寸变化、布局变化以及包裹 `PlateView` 的容器的 `class` 或 `style` 属性变化时更新。当样式表变化开始或停止裁剪，或包裹 `PlateView` 的容器移动到其他父元素下时，几何信息会在下一次更新时反映该变化。
+几何信息在滚动、调整尺寸和布局变更时更新，并在 `PlateView` 周围盒子的 `class` 或 `style` 属性发生变化时更新。当样式表变更开始或停止裁剪，或 `PlateView` 周围的盒子移动到另一个父级时，几何信息会在下一次更新时反映出来。
 
 #### `useEditableClip({ editableRef }): (rects) => readonly ViewportRect[]`
 
-按照 `visible` 的规则，将 UI 自行测量的矩形（例如 popover 锚定的行矩形）裁切到单个已挂载 `PlateView` 的 `clipRect`。`rects` 接受任意包含 `top`、`right`、`bottom` 和 `left` 的视口矩形可迭代对象（包括 `DOMRectReadOnly`、`ViewportRect` 和 `getClientRects()`）。返回的函数引用稳定；当矩形没有任何部分可见或 ref 未挂载时返回 `[]`。请在测量时机调用它，例如虚拟锚点的 `getBoundingClientRect` 内部。
+根据 `visible` 的规则，将 UI 自行测量的盒子（例如弹出层所锚定的行）裁剪至单个已挂载 `PlateView` 的 `clipRect`。`rects` 接受包含 `top`、`right`、`bottom` 和 `left` 的任何视口盒子可迭代对象（包括 `DOMRectReadOnly`、`ViewportRect` 和 `getClientRects()`）。返回的函数是稳定的，当盒子的任何部分均不可见或 ref 未挂载时返回 `[]`。在测量期间调用它，例如在虚拟锚点的 `getBoundingClientRect` 内部。
 
 ```tsx
-const clip = useEditableClip({ editableRef });
-const lines = clip(element.getClientRects());
-const hidden = lines.length === 0;
+import type { RefObject } from "react";
+import { useEditableClip } from "platejs/react";
+
+export function useIsElementHidden(
+  editableRef: RefObject<HTMLElement | null>,
+  element: Element
+) {
+  const clip = useEditableClip({ editableRef });
+  const lines = clip(element.getClientRects());
+  return lines.length === 0;
+}
 ```
 
-在下一次 `await` 之前进行的多次裁切共享同一次可见区域读取。仅挂载 `useEditableClip` 会保持对裁剪链的监听，而不会在滚动或编辑器更新时调度选区测量工作，且在实际裁切前不读取布局。
+在下一个 `await` 之前执行的裁剪会共享单次可见区域的读取。仅挂载 `useEditableClip` 可以保持裁剪链处于监听状态，而不会在滚动或编辑器更新时调度范围测量任务，并且在执行裁剪之前不会读取任何布局信息。
 
 #### `useDropIndicator(): DropIndicator | null`
 
-订阅活动视图中区块拖拽悬停在允许落点的边缘时的放置指示器。返回目标键、边缘、轴向和用于绘制的视口线段；没有活动放置目标时返回 `null`。
+在块拖拽悬停在受允许的边缘时，订阅活动视图的块放置指示器。返回目标 key、边缘、轴以及要绘制的视口线条；若无有效的放置目标，则返回 `null`。
 
-## 选择器结果
+## Selector 结果
 
-当选择器 Hook 读取的状态发生变化时，它会重新运行选择器。若调用未传入 `equalityFn`，Hook 会将新结果与上一次结果进行比较。当两者包含相同内容时，Hook 返回上一次的结果且不触发组件重新渲染。因此选择器可以直接返回对象或列表。该规则适用于 `useEditorSelector`、`usePluginStore`、`useElementSelector`、带选择器的 `useNodeKey`、`usePluginStore` 和 `useViewStore`。
+Selector Hook 在其读取的状态发生变化时重新运行其 Selector。当调用未传入 `equalityFn` 时，Hook 会将新结果与先前的结果进行比对。当两者内容相同时，它返回先前的结果，组件不会重新渲染。因此 Selector 可以返回对象或列表。这适用于 `useEditorSelector`、`usePluginStore`、`useElementSelector`、带有 Selector 的 `useNodeKey`、`usePluginStore` 以及 `useViewStore`。
 
-- 列表和普通对象按内容逐层比较，每个值使用 `Object.is` 判断。
-- 文档节点、React 元素、类实例、函数、`Map`、`Set` 和 DOM 节点按引用身份比较。两个文本相同的段落属于两个不同的节点。
-- 单次比较最多计数 100 个值、最深递归 64 层。每个列表项和每个对象字段各计为 1 个值，因此 20 条各含 4 个字段的记录就会达到上限。更大或更深的结果除非返回同一对象引用，否则均视为已变化。
-- 结果中的活动对象（例如编辑器实例或来自 `getPluginStore(editor, Plugin)` 的 store 实例）只要仍是同一对象引用，就视为未变化。请直接选择组件要展示的事实值，而不是持有它的对象。
+- 列表和纯对象通过其内容进行比对，对每一层深度的每个值使用 `Object.is`。
+- 文档节点、React 元素、类实例、函数、`Map`、`Set` 和 DOM 节点按引用一致性（identity）进行比对。具有相同文本的两个段落属于两个不同的节点。
+- 单次比对最多计算 100 个值，最多深入 64 层。每个列表项和每个对象字段算作一个值，因此 20 条包含四个字段的记录就会达到上限。更大或更深的结果将被视为已更改，除非 Selector 返回的是完全相同的对象。
+- 结果内部的实时对象（例如编辑器或来自 `getPluginStore(editor, Plugin)` 的插件句柄），只要是同一个对象就被视为未更改。请选择组件展示的事实，而非持有它的对象。
 
-在支持选项参数的 Hook 上，`equalityFn` 可替换上述比较逻辑。传入 `equalityFn: Object.is` 即可按引用比较单次调用的结果。当选择器恰好只在内容变化时才返回新对象（例如文档的 `children`）时，可使用它只检查一次引用，而无需逐值比较。当组件必须在选择器每次构造新对象时都重新渲染时，也适用该选项。
+在接受选项的 Hook 上，`equalityFn` 可以替换这种比对逻辑。传入 `equalityFn: Object.is` 可按引用比对单次调用的结果。当 Selector 仅在内容发生更改时才返回新对象（例如文档的 children）时使用它，这样 Hook 只需检查单次引用而不是比对每个值。当组件必须在 Selector 每次构建新对象时都进行渲染时，也可以使用它。
 
 ```typescript
-const children = useEditorSelector((editor) => valueOf(editor), {
-  equalityFn: Object.is,
-});
+import { valueOf } from "platejs";
+import { useEditorSelector } from "platejs/react";
+
+export function useDocumentChildren() {
+  return useEditorSelector((current) => valueOf(current), {
+    equalityFn: Object.is,
+  });
+}
 ```
 
-如果需要在每次 commit 后都重新渲染，请选择 commit 的版本号。每次 commit 都会将其递增 1：
+若要在每次 commit 后都进行渲染，请直接选择 `current.state`：
 
 ```typescript
 import { useEditorSelector } from "platejs/react";
@@ -495,17 +566,21 @@ export function useLatestEditorState() {
 }
 ```
 
-## 功能子路径 Hooks
+## 功能子路径 Hook
 
-领域特定的 Hooks 从各自的功能 React 子路径导出，而非 `platejs/react`：
+特定领域的 Hook 从其对应功能的 React 子路径导出，而非 `platejs/react`：
 
-| Hooks | 子路径 | 指南 |
+| Hook | 子路径 | 指南 |
 | --- | --- | --- |
-| `useInlineAI`、`useEditorAI`、`useAICaret`、`useWebMCP` | `platejs/ai/react` | [AI](/cn/docs/ai) |
-| `useAuthoredChanges`、`useActiveAuthored` | `platejs/authored/react` | [Authored Changes](/cn/docs/authored-changes)、[建议](/cn/docs/suggestion) |
-| `useSyncStatus`、`useSyncStatus`、`useSyncKept` | `platejs/sync/react` | [实时同步](/cn/docs/sync) |
-| `useCommentThreadIndex` | `platejs/comments/react` | [评论](/cn/docs/comment) |
-| `useFieldRead` | `platejs/field/react` | [字段](/cn/docs/field) |
-| `useIsLocked`、`useIsOwnLocked` | `platejs/lock/react` | [区块锁定](/cn/docs/lock) |
-| `useCombobox` | `platejs/react` | [组合框](/cn/docs/combobox) |
-| `usePageLayout`、`usePageOfBlock` | `platejs/pagination/react` | [分页](/cn/docs/pagination) |
+| `useInlineAI`, `useEditorAI`, `useAICaret`, `useWebMCP` | `platejs/ai/react` | [AI](/docs/ai) |
+| `useAuthoredChanges`, `useActiveAuthored` | `platejs/authored/react` | [创作变更](/docs/authored-changes), [建议](/docs/suggestion) |
+| `useSyncStatus`, `useSyncStatus`, `useSyncKept` | `platejs/sync/react` | [同步](/docs/sync) |
+| `useActiveCommentIds`, `usePendingComment`, `useCommentThread`, `useOpenCommentThreadIds`, `useCommentThreadIndex` | `platejs/comments/react` | [评论](/docs/comment) |
+| `useFieldRead` | `platejs/field/react` | [字段](/docs/field) |
+| `useIsLocked`, `useIsOwnLocked` | `platejs/lock/react` | [块锁定](/docs/lock) |
+| `useCombobox` | `platejs/react` | [Combobox](/docs/combobox) |
+| `usePageLayout`, `usePageOfBlock`, `useVisiblePageNumber` | `platejs/pagination/react` | [分页](/docs/pagination) |
+
+## 导出
+
+<ApiReference entrypoint="platejs/react" prefix="use" runtimeOnly />

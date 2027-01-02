@@ -58,7 +58,7 @@ export const COPY = {
     proDocs: 'Pro 文档',
     quickInstall: '快速安装',
     quickInstallLead:
-      '使用 plate-plus GitHub 席位克隆模板。源码包与技能命令需要 components.json 中的注册表配置以及 .env.local 中的 PLATE_API_KEY。',
+      '使用 plate-pro GitHub 席位克隆模板。源码包与技能命令需要 components.json 中的注册表配置以及 .env.local 中的 PLATE_API_KEY。',
     registryCommandsHeading: '注册表源码包、技能与 CI',
     requires: '依赖',
     runInCi: '在 CI 中运行',
@@ -74,7 +74,7 @@ export const COPY = {
       paper: 'Paper',
       space: 'Space',
     },
-    templatesHeading: 'GitHub 模板 (plate-plus)',
+    templatesHeading: 'GitHub 模板 (plate-pro)',
     updateLater: '后续更新',
     upgradeBusiness: [
       'Pro 的全部内容',
@@ -83,7 +83,7 @@ export const COPY = {
     ],
     upgradeHeading: '解锁组织密钥、模板与源码包',
     upgradeLead:
-      '选择方案后，即可在此签发 API 密钥并邀请开发者加入 plate-plus。',
+      '选择方案后，即可在此签发 API 密钥并邀请开发者加入 plate-pro。',
     upgradePro: [
       `${PRO_TEMPLATES.length} 个 Web 应用模板：Space、Paper、Agent`,
       `${PRO_SLICES.length} 个 @plate-pro/* 源码包 + ${PRO_SKILLS.length} 项部署与升级技能`,
@@ -123,7 +123,7 @@ export const COPY = {
     proDocs: 'Pro docs',
     quickInstall: 'Quick install',
     quickInstallLead:
-      'Clone templates with your plate-plus GitHub seat. Source packs and skills need the registries in components.json and PLATE_API_KEY in .env.local.',
+      'Clone templates with your plate-pro GitHub seat. Source packs and skills need the registries in components.json and PLATE_API_KEY in .env.local.',
     registryCommandsHeading: 'Registry source packs, skills & CI',
     requires: 'Requires',
     runInCi: 'Run in CI',
@@ -139,7 +139,7 @@ export const COPY = {
       paper: 'Paper',
       space: 'Space',
     },
-    templatesHeading: 'GitHub templates (plate-plus)',
+    templatesHeading: 'GitHub templates (plate-pro)',
     updateLater: 'Update later',
     upgradeBusiness: [
       'Everything in Pro',
@@ -148,7 +148,7 @@ export const COPY = {
     ],
     upgradeHeading: 'Unlock org keys, templates, and source packs',
     upgradeLead:
-      'Pick a plan to issue API keys here and invite your developers to plate-plus.',
+      'Pick a plan to issue API keys here and invite your developers to plate-pro.',
     upgradePro: [
       `${PRO_TEMPLATES.length} web app templates: Space, Paper, Agent`,
       `${PRO_SLICES.length} @plate-pro/* source packs + ${PRO_SKILLS.length} deploy & upgrade skills`,

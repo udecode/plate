@@ -1,49 +1,62 @@
 ---
 title: MCP Apps 沙箱代理
-description: 自托管面向 SEP-1865 MCP Apps ui:// 微件的跨源 Cloudflare Worker 双层 iframe 沙箱代理，支持 HTTP CSP 编译与 HostContext 主题同步。
+description: 自建跨域 Cloudflare Worker 双 iframe 沙箱代理，用于支持 SEP-1865 MCP Apps ui:// 微件，具备 HTTP CSP 编译与 HostContext 主题同步功能。
 ---
 
 <ComponentPreview
   name="mcp-app-artifact-demo"
   height="720px"
-  caption="在 PromptEditor 旁挂载交互式 SEP-1865 ui:// 微件，通过 ui/message 拖放宿主命名空间标签，并观察实时 CSP 防护盾拦截外部网络出站请求。"
+  caption="Mount an interactive SEP-1865 ui:// widget beside PromptEditor, drop host-namespaced chips via ui/message, and inspect the live CSP Shield blocking network egress."
 />
 
 <ProSliceInfo name="mcp-apps" />
 
 ## 解决的问题
 
-- 在你自己的专属沙箱子域名上隔离不可信的 HTML、SVG 与 SEP-1865 MCP Apps 微件，无需 Plate 生产托管，也不依赖 WebContainers。
-- 按资源编译严格的 HTTP Content-Security-Policy 响应头，并将每次沙箱加载与短期签名启动令牌绑定，确保服务端策略与已挂载微件保持一致。
-- 将同级微件隔离在独立不透明（opaque）沙箱 iframe 中，防止微件互相窥探 DOM、伪造工具调用或读取父页面会话 Cookie。
-- 以 Web 标准 TypeScript 交付，Worker 端零编辑器产物体积开销，并配套跨浏览器 Playwright 隔离证明套件（`@plate-pro/playwright-suite`）。
-- 直接对接 `@plate-business/agent-security`（组合到 `@plate-business/security-kernel`）与 `plate verify --suite ai-sandbox` CI，支持组织级 CSP 白名单、模板固定、应用可见性与跨服务工具调用防火墙、Spotlit 上下文更新以及签名 WORM 审计回执。
+- 在专属的独立沙箱子域名上隔离不可信的 HTML、SVG 以及 SEP-1865 MCP Apps 微件，无需 Plate 生产托管，也无需 WebContainers。
+- 编译严格的单资源 HTTP Content-Security-Policy 标头，并将每次沙箱加载与短期签名的启动令牌（launch token）绑定，使服务器策略与挂载的微件保持一致。
+- 在不透明沙箱 frame 内隔离同级微件，防止某个微件检查另一个微件的 DOM、伪造工具调用或读取父级会话 cookie。
+- 以 Web 标准 TypeScript 提供，Worker 中无 React 或 DOM 编辑器打包开销，并与 `@plate-pro/playwright-suite` 中的跨浏览器 Playwright 隔离证明套件协同工作。
+- 可与 `@plate-business/agent-security`（组合在 `@plate-business/security-kernel` 之上）及 `plate verify --suite ai-sandbox` CI 配合使用，实现组织级 CSP 允许列表、模板固定、应用可见性与跨服务工具调用防火墙、Spotlit 上下文更新以及已签名的仅追加审计凭证。
 
 ## 快速开始
 
 ```ts
-import { createMcpAppsSandboxWorkerHandler } from '@/lib/mcp-apps/mcp-apps-sandbox-worker';
+import {
+  createMcpAppsSandboxWorkerHandler,
+  type McpAppsSandboxWorkerOptions,
+} from '@/lib/mcp-apps/mcp-apps-sandbox-worker';
 
-export default {
-  fetch(request: Request, env: { SANDBOX_LAUNCH_SECRET: string }) {
+export function createMcpAppsFetch(
+  authenticate: McpAppsSandboxWorkerOptions['authenticate']
+) {
+  return (
+    request: Request,
+    env: { readonly SANDBOX_LAUNCH_SECRET: string }
+  ) => {
     const handler = createMcpAppsSandboxWorkerHandler({
       allowedHostOrigins: ['https://app.example.com'],
-      authenticate: async (req) => verifySession(req),
+      authenticate,
       launchTokenSecret: env.SANDBOX_LAUNCH_SECRET,
       proxyOrigin: 'https://sandbox.example.com',
     });
 
     return handler(request);
-  },
-};
+  };
+}
 ```
 
-## 内置私有参考文档
+## 包含私有参考文档
 
-运行 `npx shadcn@latest add @plate-pro/mcp-apps` 或 `npx @platejs/cli@beta sync @plate-pro/mcp-apps` 时，还会将 `src/lib/mcp-apps/README.md` 复制到你的代码库，包含完整路由文档、签名启动令牌流程及 Business 安全接入说明。
+运行 `npx shadcn@latest add @plate-pro/mcp-apps` 或 `npx @platejs/cli sync @plate-pro/mcp-apps` 还会将 `@lib/mcp-apps/README.md` 复制到您的仓库中，其中包含完整的路由文档、签名启动令牌流程以及 Business 安全接入说明。
 
-## 相关文档
+## 部署与 Business 软件包
 
-- [安全内核](/cn/docs/business/security-kernel)
-- [Pro 安装指南](/cn/docs/pro/installation)
-- [定价](/cn/pricing)
+使用 `plate-deploy-cloudflare` 中的 `deploy-mcp-apps-sandbox-worker.mjs` 部署在 Cloudflare Workers（`sandbox.<domain>`）上。如需 CSP 固定和工具调用防火墙功能，请将 [`@plate-business/agent-security`](/docs/business/agent-security)（`mcp-apps`）组合到 [`@plate-business/security-kernel`](/docs/business/security-kernel) 上。
+
+## 相关内容
+
+- [AI](/docs/ai)
+- [Security Kernel](/docs/business/security-kernel)
+- [Pro 安装](/docs/pro/installation)
+- [定价](/pricing)

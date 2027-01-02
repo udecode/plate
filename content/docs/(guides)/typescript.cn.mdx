@@ -1,15 +1,13 @@
 ---
 title: TypeScript
-description: 在打包应用和 Node.js 项目中解析 Plate 的公共入口。
+description: 为打包应用和 Node.js 环境配置 Plate 的 TypeScript 模块解析与公共导入。
 ---
 
-Plate 通过 `exports` 映射发布 ESM 入口。让 TypeScript 读取该映射，
-即可将 `platejs/react` 等导入解析到对应的类型声明和运行时文件。
+Plate 通过 package `exports` 映射发布 ESM 入口点。请配置 TypeScript 读取该映射，以便像 `platejs/react`、`platejs/static` 和 `platejs/table/react` 这样的子路径能够正确解析到其匹配的类型声明和运行时模块。
 
 ## 打包应用
 
-对于 Vite、Next.js 等打包工具，使用 `moduleResolution: "bundler"`
-并设置 ESM 模块目标：
+对于 Vite、Next.js 和其他打包工具，请使用 `moduleResolution: "bundler"` 并搭配 ESM 的 `module` 设置：
 
 ```jsonc title="tsconfig.json"
 {
@@ -23,11 +21,11 @@ Plate 通过 `exports` 映射发布 ESM 入口。让 TypeScript 读取该映射�
 }
 ```
 
-保留框架提供的其他设置。`bundler` 解析模式需要 TypeScript 5.0 或更高版本。
+保留框架提供的其他编译器选项。`bundler` 解析模式需要 TypeScript 5.0 或更高版本。
 
 ## Node.js 项目
 
-对于直接由 Node.js 执行的代码，将模块和模块解析都设置为 `NodeNext`：
+对于由 Node.js 直接执行的代码，请将 `NodeNext` 模块解析与匹配的 `module` 设置搭配使用：
 
 ```jsonc title="tsconfig.json"
 {
@@ -39,34 +37,32 @@ Plate 通过 `exports` 映射发布 ESM 入口。让 TypeScript 读取该映射�
 }
 ```
 
-如果从 `.ts` 文件输出 ESM，请在应用的 `package.json` 中声明
-`"type": "module"`。服务端可用的 Plate 导入见
-[Node.js 指南](/docs/installation/node)。
+当从 `.ts` 文件输出 ESM 时，请在应用程序的 `package.json` 中声明 `"type": "module"`。有关服务端安全的 Plate 导入，请参阅 [Node.js 指南](/docs/installation/node)。
 
 ## 公共导入
 
-从已发布的入口导入：
+从与你的运行时匹配的已发布入口点导入：
+
+| 运行时 | 入口点 | 用途 |
+| --- | --- | --- |
+| Headless 编辑器与基础插件 | `platejs`, `platejs/<feature>` | 文档读取、更新、模式（Schema）以及服务端安全的插件。 |
+| 可编辑的 React 编辑器 | `platejs/react`, `platejs/<feature>/react` | React Hook、`EditorRoot`、`PlateView` 和 React 插件。 |
+| 静态 React 渲染 | `platejs/static`, `platejs`, `platejs/<feature>` | 服务端组件（Server Components）与不可编辑的 HTML 输出。 |
+| 转换器与工具集 | `platejs/markdown`, `platejs/markdown/react`, `platejs/html`, `platejs/migrations`, `@platejs/cli/compiler` | 独立序列化、Markdown span 会话、v54 迁移以及模式编译。 |
 
 ```ts
 import { createEditor } from 'platejs';
 ```
 
-可编辑 React API 使用 `platejs/react`，静态 React 渲染使用
-`platejs/static`。仅在已安装的包导出某个功能子路径时导入该子路径。
+请在框架配置中保留 `@/*` 等应用程序路径别名。切勿将 Plate 导入别名配置到 `node_modules/platejs/dist`。`exports` 映射负责管理每个公共子路径与其编译后文件之间的映射关系，并且各子路径并不共用统一的目录结构。
 
-应用的 `@/*` 等别名保留在框架配置中。不要把 Plate 导入映射到
-`node_modules/platejs/dist`：公共子路径与文件之间的关系由
-`exports` 映射管理，各入口的目录布局并不相同。
+原生插件元组会在调用处推导插件 API、读取、更新和 store 类型。当应用程序还需要在整个插件图中拥有一个精确的递归 `Value` 类型时，请按照[精确生成的编辑器类型](/docs/editor#exact-generated-editor-types)中所述使用 `plate generate`。
 
-## 排查解析错误
+## 诊断解析错误
 
-- **找不到包：** 确认导入它的 workspace 已安装 `platejs`，并且
-  TypeScript 使用了预期的配置。
-- **找不到子路径：** 检查已安装包的 `exports` 映射，使用
-  `bundler` 或 `NodeNext` 解析模式。
-- **没有对应导出成员：** 检查标识符、入口和已安装版本。
-  路径别名不能添加不存在的导出。
-- **只有测试失败：** 除 TypeScript 外，也要为测试运行器配置 ESM 和
-  包导出解析。避免再维护一组指向包内部文件的别名。
+- **未找到包（Package not found）：** 确认导入该包的工作区已安装 `platejs`，且 TypeScript 加载了预期的 `tsconfig.json`。
+- **未找到子路径（Subpath not found）：** 检查 `node_modules/platejs/package.json` 中的 `exports` 映射，并确认 `moduleResolution` 设置为 `"bundler"` 或 `"NodeNext"`。
+- **无导出成员（No exported member）：** 检查符号名称、入口点（例如 `platejs` 与 `platejs/react`）以及已安装的版本。路径别名无法补充缺失的导出。
+- **仅测试失败（Only tests fail）：** 配置测试运行器以 TypeScript 相同的方式解析 ESM 和 package `exports`。避免设置第二套指向包内部的路径别名。
 
-检查安装版本与重复运行时的方法见[故障排除指南](/docs/troubleshooting)。
+有关检查已安装版本和运行时重复问题，请参阅[故障排查指南](/docs/troubleshooting)。

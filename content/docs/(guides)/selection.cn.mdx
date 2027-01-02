@@ -1,28 +1,24 @@
 ---
-title: 选择
-description: 在 Plate 中读取、更新、聚焦并渲染文本选择和节点选择。
+title: 选择 (Selection)
+description: 在 Plate 中读取、更新、聚焦和渲染文本与节点选择。
 ---
 
-Plate 将选择保存在编辑器模型中，并由已挂载的编辑器把文本选择投射到浏览器。本文介绍 Plate 中常用的选择读取、更新、聚焦和渲染；底层 DOM 覆盖与浏览器修复规则参见 [Selection And DOM](/docs/selection)。
+Plate 将选择存储在编辑器模型中，并通过已挂载的编辑器将文本选择投射到浏览器中。本指南涵盖模型读取与更新、焦点、渲染以及浏览器边界。
 
-## 所有权
+## 归属关系
 
-编辑器模型是唯一的选择状态。每个渲染层都从该状态派生自己的显示。
+编辑器模型是唯一的选择状态源。每个渲染层都从该状态派生其展示。
 
-| 工作 | 所有者 |
+| 任务 | 归属方 |
 | --- | --- |
-| 选择状态、映射、校验、读取和更新 | Plate 核心，由 `platejs` 重新导出 |
-| 浏览器原生选择、焦点同步和非活动绘制 | Plate React，由 `PlateView` 继承 |
-| 精确节点选择的高亮和指针拖选 | `platejs/react` 的 `NodeSelectionHighlight` 和 `NodeSelectionDrag` |
-| 焦点标记、颜色、边框和层叠 | 复制的注册表 UI |
+| 选择状态、映射、校验、读取和更新 | `platejs` |
+| 原生 DOM 选择、焦点同步和非活跃状态绘制 | `PlateView` |
+| 精确的节点选择高亮和指针拖拽输入 | 来自 `platejs/react` 的 `NodeSelectionHighlight` 和 `NodeSelectionDrag` |
+| 焦点标记、颜色、边框和堆叠层级 | 复制的注册表 UI |
 
-## 快速开始
+## 快速上手
 
-`selectionOf(editor)` 返回当前代表性 `Range` 或 `null`。
-需要完整的可序列化 `Selection`（`Selection | Selection | null`，保留具名根）时，
-请使用 `selectionOf(editor)`。对于精确节点
-选择，应使用 `selection.nodes()` 或 `selection.ranges()`，不要把代表范围
-当成精确成员列表。
+`selectionOf(editor)` 返回活跃的 `Selection | null`（文本、多范围、节点或网格选择，保留具名根节点）。检查 `selection.kind` 可以读取精确的范围、节点 key 或网格单元格。
 
 ```tsx title="selection.ts" showLineNumbers
 import {
@@ -53,21 +49,22 @@ editor.update((tx) => {
 });
 ```
 
-| 模型状态 | `selection()` | 精确成员 | 浏览器显示 |
+| 模型状态 | `selection()` | 精确成员 | 浏览器展示 |
 | --- | --- | --- | --- |
-| 文本选择 | 一个 `Range` | `ranges()` 返回该范围 | 已挂载编辑器获得焦点时的浏览器原生选择 |
-| 节点选择 | 一个代表性 `Range` | `nodes()` 和 `ranges()` 返回所有已选节点 | Plate 节点选择组件；原生选择保持为空 |
+| 文本选择 | 一个 `Range` | `ranges()` 返回该范围 | 挂载的编辑器处于聚焦状态时的原生浏览器选择 |
+| 多范围选择 | 主 `Range` | `ranges()` 返回每个不连续的范围 | 原生浏览器选择镜像 `ranges[primaryIndex]`；次要范围保留在编辑器状态中 |
+| 节点选择 | 一个代表性 `Range` | `nodes()` 和 `ranges()` 返回每个选中的节点 | Plate 节点选择原语；原生选择保持为空 |
+| 网格单元格选择 | `{ kind: 'grid', table, anchor, focus }` | `tableSelection(editor)` 解析跨单元格闭合状态及 `bounds` | 仅存在于模型中的选择，通过元素修饰（decorations）绘制；原生选择保持为空 |
 | 无选择 | `null` | 空数组 | 无 |
 
-每个节点选择都用 `mode` 记录它的来源：
+每个节点选择都会在 `mode` 中记录其创建方式：
 
-| 模式 | 来源 | 渲染 |
+| 模式 | 创建方式 | 渲染 |
 | --- | --- | --- |
-| `block` | 区块手势：框选、拖拽手柄、Block Menu、区块方向键、拖放，以及不带模式的 `setNodes` | `NodeSelectionHighlight` 绘制每个已选区块 |
-| `object` | 选中对象本身，例如点击图片或用方向键移到图片上 | 对象自己绘制选中状态，例如选中框和工具栏 |
+| `block` | 块手势：框选拖拽、拖拽手柄、块菜单、块方向键、拖拽放置，以及未指定模式的 `setNodes` | `NodeSelectionHighlight` 绘制每个选中的块 |
+| `object` | 选择单个对象本身，例如点击或通过方向键选中一张图片 | 对象自行绘制其选中状态，例如光环（ring）和工具栏 |
 
-`selectionOf(editor)` 返回 `'block'`、`'object'`，没有节点选择时
-返回 `null`。对象选择只包含一个可选中、非 void，且 schema 标为 `object` 或 `atom` 的元素。
+当不存在节点选择时，`selectionOf(editor)` 返回 `'block'`、`'object'` 或 `null`。对象选择包含恰好一个非 void 且其模式标记为 `object` 或 `atom` 的可选择元素。
 
 ```tsx
 import { firstBlock, select, selectionOf } from 'platejs';
@@ -82,60 +79,52 @@ if (firstKey) {
 selectionOf(editor);
 ```
 
-按 `Escape` 退出节点选择。编辑器把它折叠为光标，放在焦点区块末尾；焦点是对象时，
-光标放在对象后面。菜单、工具栏或插件的 keydown 处理器先处理了 `Escape` 时，选择
-保持不变；只读编辑器也保持选择。
+按下 `Escape` 可退出节点选择。编辑器会将其折叠为聚焦块末尾的光标，或直接折叠到选定对象之后。如果菜单、工具栏或插件的 keydown 处理程序优先处理了 `Escape`，则会保留该选择，只读编辑器也是如此。
 
-React 中如何取得编辑器参见[编辑器方法](/docs/editor-methods)，完整查询和校验
-契约参见 [Selection API](/docs/api/selection)。
+在 React 内部访问编辑器请使用[编辑器方法](/docs/editor-methods)，完整的查询和校验规范请参见[选择 API](/docs/api/selection)。
 
 ## 焦点与原生选择
 
-更新模型选择不需要直接写入 DOM 选择。如果某个操作还需要把输入焦点交还给
-编辑器，请显式设置选择并聚焦已挂载的编辑器：
+更新模型选择不需要直接写入 DOM 选择。当某个操作需要将输入返回给编辑器时，显式设置选择并聚焦已挂载的编辑器：
 
 ```tsx
-editor.update((tx) => { select(tx, range); });
+import { focusEditor } from 'platejs/dom';
+import { select } from 'platejs';
+
+editor.update((tx) => {
+  select(tx, range);
+});
 focusEditor(editor);
 ```
 
-鼠标、键盘、触摸、输入法和原生输入都可能移动浏览器选择。已挂载的编辑器会
-把这些变化导入模型，也会把模型更新导出到 DOM。普通编辑器行为不应直接修改
-`window.getSelection()`。
+鼠标、键盘、触摸、输入法输入（composition）和原生输入都可以移动浏览器选择。已挂载的编辑器会将这些更改导入模型，并将模型更新导出回 DOM。应用程序代码不应针对普通编辑器行为打补丁修改 `window.getSelection()`。
 
-## 非活动选择
+## 非活跃选择
 
-<ComponentPreview name="inactive-selection-demo" />
+<ComponentPreview name="inactive-selection-demo" caption="Click Add link with or without a selection. The passage stays highlighted while the URL field has focus." />
 
-当焦点移到带标记的控件时，Plate `PlateView` 会绘制非活动选择。点击带标记的
-控件使编辑器失去焦点、但控件本身没有获得焦点时（Safari 在 Mac 上点击按钮即是
-如此），也会绘制。此行为内置于 `PlateView`，不需要属性、插件、套件或复制的选择
-状态。
+当焦点移动到标记的控件时，或者点击标记的控件使编辑器失去焦点但未聚焦该控件时（例如 Mac 上的 Safari 处理按钮的方式），Plate 的 `PlateView` 会渲染非活跃选择。该行为是内置的；它不需要 prop、插件、kit 或复制的选择状态。
 
 ### 标记焦点目标
 
-在可聚焦控件或其任意组合树祖先上添加
-`data-editor-keep-selection-visible`：
+将 `data-editor-keep-selection-visible` 添加到可聚焦控件或任何组合祖先上：
 
 ```tsx
 <div data-editor-keep-selection-visible="">
-  <button type="button">编辑链接</button>
+  <button type="button">Edit link</button>
 </div>
 ```
 
-失去焦点的确切 `PlateView` 会读取其实时规范选择。展开范围显示高亮，折叠
-范围显示光标。焦点返回编辑器或移到未标记目标时，非活动绘制会被清除。点击
-带标记控件以外的位置也会清除，但点击编辑器中不可编辑的部分（例如 void 元素的
-控件）时除外。
+失去焦点的具体 `PlateView` 会读取其活跃的规范选择。展开的范围渲染高亮。折叠的范围渲染光标。焦点返回编辑器或移动到未标记的目标会移除该非活跃绘制。点击标记控件之外的区域也会将其移除，除非点击落在编辑器的不可编辑部分（例如 void 的控件）。
 
-该标记只在焦点位于别处时保持选区绘制。若要让节点内的组件自行处理输入，请使用
-[嵌入式组件](/cn/docs/plugin-components#嵌入式组件)中的 `data-editor-root-chrome-ignore` 标记。
+此标记仅在焦点移到别处时保持选择绘制状态。若要让节点内部的微件（widget）处理其自身输入，请使用来自[嵌入微件](/docs/plugin-components#embedded-widgets)的 `data-editor-root-chrome-ignore` 标记。
 
-### 设置绘制样式
+### 样式化绘制效果
 
-Plate 提供中性的输出标记，产品 CSS 决定外观：
+Plate 发布了中立的输出钩子。产品 CSS 决定其外观：
 
 ```css
+::highlight(editor-inactive-selection),
 [data-editor-inactive-selection] {
   background: color-mix(in oklab, var(--primary) 25%, transparent);
 }
@@ -146,49 +135,66 @@ Plate 提供中性的输出标记，产品 CSS 决定外观：
 }
 ```
 
-复制的 `Editor` 注册表组件已为两个标记提供样式。
+复制的 `Editor` 注册表组件已经对这两个钩子进行了样式化。
 
 ### 焦点行为
 
-| 焦点目标 | 非活动绘制 |
+| 焦点目标 | 非活跃绘制 |
 | --- | --- |
-| 带标记的控件或组合树祖先 | 来自原始 `PlateView` 的一个高亮或光标 |
-| 点击带标记的控件后没有焦点目标 | 来自原始 `PlateView` 的一个高亮或光标 |
-| 编辑器 | 无；浏览器绘制活动选择 |
-| 任意未标记控件 | 无 |
-| 窗口失焦，或其他点击后没有焦点目标 | 无 |
+| 标记的控件或组合祖先 | 来自源 `PlateView` 的一个高亮或光标 |
+| 点击标记控件后无焦点 | 来自源 `PlateView` 的一个高亮或光标 |
+| 编辑器 | 无；浏览器拥有活跃选择 |
+| 任何未标记的控件 | 无 |
+| 窗口失焦，或任何其他点击后无焦点 | 无 |
 
-该标记只控制显示，不会修改文档、选择、历史记录、剪贴板或协作状态。
+该标记仅控制呈现。它不会修改文档、选择、历史记录、剪贴板或协作状态。
 
 ## 节点选择渲染
 
-精确节点选择是模型状态，不是浏览器原生范围。复制的 `Editor` 在
-`PlateView` 后组合 `NodeSelectionHighlight` 和 `NodeSelectionDrag`，
-用于绘制已选区块并支持空白区域指针拖选。`NodeSelectionHighlight` 只绘制区块
-选择；对象选择的选中状态由对象自己的组件绘制。
+精确的节点选择是模型状态，而非原生浏览器范围。复制的 `Editor` 在 `PlateView` 之后组合了 `NodeSelectionHighlight` 和 `NodeSelectionDrag`，以渲染选中的块并支持空白区域的指针拖拽。`NodeSelectionHighlight` 仅绘制块选择；对象选择将其选中状态留给该对象的组件自行处理。
 
-DOM 契约参见[节点选择组件](/docs/api/core/plate-components#node-selection)，
-复制的 Editor 组合参见[节点选择示例](/docs/examples/node-selection)。Block
-Menu 等功能 UI 读取同一份精确节点成员，不维护第二份已选节点状态。
+DOM 规范请参见[节点选择组件](/docs/api/core/plate-components#node-selection)，复制的 Editor 组合请参见[节点选择演示](/blocks/node-selection-demo)。功能 UI（例如块菜单）读取相同的精确节点成员，而不是维护另一个选定节点存储。
 
 ## 相关选择功能
 
-功能特有行为保留在各自的所有者页面中：
+将特定于功能的行为保留在其归属的功能中：
 
 | 需求 | 指南 |
 | --- | --- |
-| 配置标记和行内边界亲和性 | [编辑行为](/docs/editing-behavior#selection-behavior)和[插件规则](/docs/plugin-rules#rulesselection) |
-| 对已选区块执行上下文菜单操作 | [Block Menu](/docs/block-menu) |
-| 用临时匹配高亮搜索文本 | [Find](/docs/find) |
-| 编辑链接时继续显示选择 | [Link](/docs/link) |
-| 发布和渲染远程选择 | [实时同步](/docs/sync) |
-| 构建标签式选择编辑器 | [Multi Select](/docs/multi-select) |
+| 配置 mark 和行内边界亲和性 | [编辑行为](/docs/editing-behavior#selection-behavior) 与 [插件规则](/docs/plugin-rules#rulesselection) |
+| 对选中的块应用上下文菜单操作 | [块菜单](/docs/components/block-menu) |
+| 使用临时匹配高亮搜索文本 | [查找](/docs/find) |
+| 编辑链接时保留选择 | [链接](/docs/link) |
+| 发布和渲染远程选择 | [同步](/docs/sync) |
+| 构建面向标签的选择编辑器 | [多选](/docs/multi-select) |
 
 ## API 参考
 
-- [Selection API](/docs/api/selection)
+- [选择 API](/docs/api/selection)
 - [选择方法](/docs/api/editor-transforms#selection-methods)
-- [Selection And DOM](/docs/selection)
+- [DOM API](/docs/api/dom)
 - [节点选择组件](/docs/api/core/plate-components#node-selection)
 
-完成。Plate 代码写入模型选择；已挂载的编辑器负责浏览器投射和显示。
+## DOM 协调
+
+每个挂载的 `PlateView` 会按序执行模型后置工作：模型更新、DOM 读取、DOM 或 React 写入，然后是选择导出和修复。焦点恢复、滚动、输入法修复和选择投射共享该视图的生命周期。正常的应用程序操作更新模型选择，并让此宿主协调浏览器。
+
+水平光标移动遵循浏览器的视觉顺序，包括混合方向文本。纯点变换保持逻辑性并在无 DOM 的情况下工作。已挂载的视图根据实时浏览器几何结构解析视觉光标步长，并在缺失 DOM 映射时平稳降级。
+
+## 隐藏和外部内容
+
+[DOM 覆盖范围](/docs/dom-coverage)声明隐藏内容是被跳过、在模型中可选择，还是在选择进入之前具象化。复制具有单独的策略，可以包含没有挂载 DOM 的模型内容。
+
+[外部文本视图](/docs/external-text)将规范文本保留在文档中。只有聚焦的适配器才拥有原生选择。其他视图绘制模型选择而不移动焦点。跨越原生和外部文本的选择在模型中保持完整；其部分原生范围绝不能覆盖它。适配器拥有其自己的搜索、无障碍和打印集成。
+
+[虚拟化渲染](/docs/virtualized-rendering)会省略屏幕外块。模型选择可以跨越整个文档，而浏览器选择和查找仅能看到挂载的内容。当原生搜索、无障碍遍历、打印或 DOM 集成需要整个树时，请使用完整视图。
+
+## 验证选择行为
+
+使用[浏览器帮助程序](/docs/browser)来检查模型选择、原生光标或范围、焦点和显示的高亮。断言目标状态后，再次键入以验证文本和光标。仅凭正确的模型范围并不能证明浏览器输入和可见选择是正确的。
+
+## 带有可编辑子节点的对象元素
+
+当块元素同时拥有资产和可编辑子内容时，可以声明 `object: true`。对象是可选择的且在结构上具有隔离性，而其子节点仍是普通的不可隔离可编辑内容。选择宿主节点会聚焦资产并保持原生选择为空。在对象选择上，当页面绘制文本时按下 ArrowDown 会进入其文本，否则移动到下一个块；从前导视觉边界按下 ArrowUp 会返回到对象选择。对同一宿主的块选择则会离开它：方向键会移过选中的块，相邻的对象会变成对象选择。Backspace 或 Delete 会移除选中的宿主。
+
+点击不可编辑的后代会触发宿主的对象选择；点击可编辑文本会选择文本。资产的光环和工具栏请使用 `useNodeSelection({ mode: 'object' })`。`mode: 'node'` 也会匹配块选择，而默认的相交模式还会匹配其内部的文本选择。空标题不会使资产变成空块。复制宿主会转移整个对象；选择标题文本仅转移该文本。

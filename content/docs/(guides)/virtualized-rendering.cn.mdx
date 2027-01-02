@@ -1,59 +1,195 @@
 ---
 title: "虚拟化渲染"
-description: "通过 PlateView 的 virtualized 属性从大型编辑器的 DOM 中省略视口外的顶层块。"
+description: "在长文档的 DOM 中仅保留视口附近的块。"
 ---
 
-`<PlateView virtualized>` 仅挂载经过测量的视口窗口内的顶层块，并使用流内间隔占位保持滚动高度。当完整文档 DOM 超出产品经过测试的交互或内存预算时使用它。默认情况下（`virtualized={false}`），`PlateView` 会挂载完整文档。
+将 `platejs/dom` 中的 `virtual()` 传递给 `<PlateView>`，即可仅挂载视口附近的顶层块。常规流中的空白占位其余块。当文档的完整 DOM 超出产品的已测试交互或内存预算时，请使用该功能。如果不传此 prop，`PlateView` 会挂载每一个块，虚拟化器也不会打包进你的 bundle 中。
 
-## 用法
+## 使用方式
 
-与 React 一起安装 `platejs`：
+在 React 项目中安装 `platejs`：
 
 ```bash
 npm install platejs react react-dom
 ```
 
-在 `platejs/react` 的 `PlateView` 上传入 `virtualized`。为其提供有界滚动区域，既可以设在可编辑区域本身，也可以设在祖先容器上。
+为可编辑区域或其外层元素指定固定高度。
 
 ```tsx
-import { PlateView, EditorRoot, useCreateEditor } from "platejs/react";
+import type { DocumentJSON } from 'platejs';
+import { virtual } from 'platejs/dom';
+import {
+  EditorRoot,
+  PlateView,
+  useCreateEditor,
+} from 'platejs/react';
 
-const editor = useCreateEditor({ initialValue });
+export function VirtualizedEditor({
+  initialValue,
+}: {
+  initialValue: DocumentJSON;
+}) {
+  const editor = useCreateEditor({ initialValue });
 
-return (
-  <EditorRoot editor={editor}>
-    <PlateView
-      style={{ height: 480, overflowY: "auto" }}
-      virtual={{
-        estimate: 32,
-        overscan: 4,
-      }}
-    />
-  </EditorRoot>
-);
+  return (
+    <EditorRoot editor={editor}>
+      <PlateView
+        style={{ height: 480, overflowY: 'auto' }}
+        virtual={virtual({ estimate: 32, overscan: 4 })}
+      />
+    </EditorRoot>
+  );
+}
 ```
 
-`estimate` 设置未测量块的初始高度（CSS 像素），`overscan` 默认为 `2`（须为非负整数）。Plate 负责节点 key 分配、范围提取、尺寸测量和滚动定位。
+- `estimate` 是从未测量过的块的高度（以 CSS 像素为单位）。默认值为 `24`。
+- `overscan` 是视口上下保留的块数量。默认值为 `2`。
+- 视图在挂载时读取 `virtual`。如需更改策略，请使用另一个 `key` 重新挂载视图。
+- 对于纯 DOM 挂载，传递 `mountEditor(host, editor, { virtual: virtual() })`。
 
-## 初始渲染
-
-在 Plate 能够测量滚动容器之前，虚拟化表面会渲染前 8 个顶层块，外加当前选中的目标或请求的目标。同样的规则也适用于服务端渲染、游离 root、隐藏 root 和零尺寸 root，以确保客户端首次渲染与服务端标记保持一致。
-
-测量视口变化、选项变更以及跨越 `threshold` 时都会按节点 key 保留已挂载的块，而不会重新挂载编辑宿主。
+Plate 会测量页面上的各个块，并在其上方高度发生变化时保持第一个可见块的位置不变。包含选区、焦点或正在输入拼音/输入法组合状态的块，无论如何滚动都会保留在页面上。
 
 ## DOM 省略
 
-未挂载的内容仍保留在 Plate 值、历史记录和协作状态中，但没有原生 DOM。模型选区和剪贴板序列化可以跨越被省略的范围。选区端点会保持挂载状态，且 Plate 会在滚动或编辑某个请求目标前先挂载它。
+未挂载的内容仍保留在 Plate 值、历史记录和协同状态中。模型选区和剪贴板序列化可以跨越被省略的范围。`beforeprint` 和 `matchMedia('print')` 会挂载所有块，打印完成后视口及其滚动位置将恢复原样。
+
+## 被省略块的浏览器功能支持
+
+浏览器只能查找、链接和读屏播报 DOM 中实际存在的内容。根据产品需求添加相应的插件即可。每个插件都是独立的模块，不导入就不会产生任何打包体积成本。
+
+```tsx
+import type { DocumentJSON } from 'platejs';
+import {
+  deepLinks,
+  dragScroll,
+  itemPositions,
+  multiCursor,
+  nativeFind,
+  virtual,
+} from 'platejs/dom';
+import {
+  EditorRoot,
+  PlateView,
+  useCreateEditor,
+} from 'platejs/react';
+
+export function LongDocument({
+  initialValue,
+}: {
+  initialValue: DocumentJSON;
+}) {
+  const editor = useCreateEditor({
+    initialValue,
+    plugins: [
+      nativeFind(),
+      deepLinks(),
+      dragScroll(),
+      itemPositions('feed'),
+      multiCursor(),
+    ],
+  });
+
+  return (
+    <EditorRoot editor={editor}>
+      <PlateView
+        aria-label="Long document"
+        role="feed"
+        style={{ height: 480, overflowY: 'auto' }}
+        virtual={virtual()}
+      />
+    </EditorRoot>
+  );
+}
+```
+
+| 导出项 | 功能说明 |
+| --- | --- |
+| `nativeFind()` | 将被省略块的文本保留在最多包含 385 个元素的隐藏索引中，使浏览器的查找命令可以覆盖它们。匹配成功后会滚动到对应块。超过 `MAX_NATIVE_FIND_BLOCKS`（20,000 个块）时不再建立索引。配置了 `FindPlugin` 的编辑器拥有自己的搜索功能，因此也不会建立该索引。 |
+| `deepLinks()` | 在挂载以及 `hashchange` 时，跳转到 `id` 与 `location.hash` 一致的块，或跳转到 `slugOf(text)` 与之匹配的第一个标题。 |
+| `dragScroll()` | 当拖拽停留在滚动容器（可为编辑器本身）边缘时，进行滚动并扩展选区。 |
+| `itemPositions('feed')`, `itemPositions('list')` | 为每个顶层块赋予 `role`、`aria-posinset` 和 `aria-setsize`。标题位于包含这些属性的 `div` 内部，因此在屏幕阅读器中仍可识别为标题。请在 `PlateView` 上配合相同的 `role` 一起使用。默认角色 `textbox` 不包含编号项目。 |
+| `gridPositions(type, spans)` | 将表格类型在其块内绘制为 `grid`，并为其行和单元格进行编号。负责绘制表格的组件会在其行外层元素上添加 `gridAttributes(table, spans)`。 |
+| `headingOutline(mounted)` | 添加一个视觉隐藏的 `<nav>`，其中包含指向每个标题（包括被省略的标题）的链接。返回其清理函数。 |
+| `announceViewportJump(mounted, say)` | 在礼貌型（polite）活动区域中播报跳转目标位置。连续滚动时保持静默。返回其清理函数。 |
+| `multiCursor()` | 通过 `Alt` + 点击添加光标，并在每个光标处执行编辑、复制、剪切和粘贴。按下 `Escape` 保留主光标。最多可保留 `MAX_MULTI_CURSOR_PINS`（64）个光标所在的行在页面上。 |
+
+`headingOutline` 和 `announceViewportJump` 接收 `PlateView` 的 `onMount` 回调所提供的 mounted view。
+
+## 2D 虚拟化网格与表格
+
+使用来自 `platejs/virtualized` 的 `useGridWindow`，
+跨可见行与列窗口虚拟化 2D 表格及工作表单元格，
+无需挂载屏幕外的 DOM 单元格。
+
+```tsx
+import { useGridWindow } from 'platejs/virtualized';
+
+export function useVirtualizedTable({
+  scrollElement,
+}: {
+  scrollElement: HTMLElement | null;
+}) {
+  return useGridWindow({
+    cols: Array.from({ length: 50 }, (_, index) => ({ key: `col-${index}` })),
+    defaultColWidth: 140,
+    defaultRowHeight: 36,
+    pinnedCols: 1,
+    pinnedRows: 1,
+    rows: Array.from({ length: 50_000 }, (_, index) => ({
+      key: `row-${index}`,
+    })),
+    scrollElement,
+  });
+}
+```
+
+- `window.rowSegments` 和 `window.colSegments` 返回规范的交错
+  挂载轨道（`kind: 'mounted'`）与省略间隔范围（`kind: 'missing'`），
+  在固定前缀、保留单元格和分页表格换行中保持总像素高度与宽度。
+- `getGridProps()` 为 `<table>` 或 `[role="grid"]` 宿主发出基于 1 的总 `aria-rowcount` 和 `aria-colcount`
+  （`rowCount` 与 `colCount` 包含表头轨道）。
+- `getRowProps(row)` 在挂载的 `<tr>` 或
+  `[role="row"]` 元素上发出基于 1 的 `aria-rowindex`。
+- `getCellProps(row, col)` 发出基于 1 的 `aria-rowindex`、`aria-colindex`，以及
+  可选的 `aria-rowspan`/`aria-colspan`（针对合并单元格解析为规范的跨度原点；原生 `<td>`/`<th>` 元素继续使用 HTML 的 `rowSpan`
+  和 `colSpan`）。在运行中的 `PlateView` 内部，它会省略 `contentEditable` 以使
+  挂载单元格继承编辑器的原生编辑宿主，并在独立的非编辑器工作表中聚焦时将单元格提升为
+  原生 `contentEditable`。
+- `getRowSpacerProps(range)` 和 `getColSpacerProps(range)` 为省略区间发出有效的
+  `aria-hidden` `data-editor-dom-coverage-boundary` 占位属性。
+- `measureRow(key, height)` 和 `measureCol(key, width)`
+  按 key 更新测得的轨道尺寸，从而忽略拼接（splice）后的失效测量值。
 
 ## 原生行为限制
 
-| 领域 | 行为 |
+| 领域 | 表现 |
 | --- | --- |
-| 浏览器查找 | 原生查找仅能检索已挂载的块。 |
-| 屏幕阅读器 | 辅助技术仅能遍历已挂载的块。 |
-| 打印与导出 | `beforeprint` 和 `matchMedia('print')` 会在打印时挂载全部顶层块；打印之外基于 DOM 的导出仅包含已挂载的块。 |
+| 浏览器查找 | 仅能查找已挂载的块，除非添加了 `nativeFind()`。 |
+| 文本片段链接 | 在 Chromium 中，使用 `#:~:text=` 打开的页面可通过 `nativeFind()` 查找到被省略的块。Firefox 和 WebKit 仅在编辑器绘制前查找一次文本。 |
+| 屏幕阅读器 | 辅助技术仅遍历已挂载的块。`headingOutline` 会列出被省略的标题。 |
+| 自定义导出 | 打印之外的基于 DOM 的导出仅能获取已挂载的块。 |
 | 复制 | Plate 会将选中的模型内容序列化为纯文本、HTML 及其片段格式。 |
 
-当产品需要完整的原生查找、无障碍遍历、打印输出或第三方 DOM 访问时，请保持 `virtualized={false}`。虚拟化下的移动端选区与输入法行为需要针对产品支持的设备矩阵进行浏览器和真机验证。
+当你的产品需要完整的无障碍遍历或第三方 DOM 访问时，请不要配置 `virtual`。虚拟化下的移动端选区和输入法（IME）行为需要针对产品支持的设备与浏览器矩阵进行验证。
 
-请参阅 [DOM 覆盖边界](/cn/docs/dom-coverage)了解未挂载范围在选区、复制、实例化和原生查找方面的限制。
+关于未挂载范围的选区、复制、实体化（materialization）及原生查找限制，请参见 [DOM 覆盖边界](/docs/dom-coverage)。
+
+## 4 轴扩展架构
+
+大规模 Plate 应用通过调节四个独立的维度进行优化，而非依赖单一开关：
+
+| 维度 | 高性能默认项 | 何时扩展 | 文档 |
+| --- | --- | --- | --- |
+| **1. 界面 / 宿主** | 带工具栏/外壳的单一完整编辑器使用 `<EditorRoot><PlateView /></EditorRoot>` | 纯粹的 `<Plate editor={editor}><PlateView /></Plate>`（100+ 编辑器网格/信息流，跳过 `<EditorRoot>` 开销）或 `mountEditor`（`platejs/dom`，零 React） | [编辑器配置](/docs/editor#choosing-a-host-and-view-features)、[DOM API](/docs/api/dom#framework-free-dom-mount) |
+| **2. 节点渲染（`nodeView`）** | 样式化块使用 `nodeView({ type, spec })` | 包含 Hook 或交互式控件的块使用 `nodeView({ type, component })` | [选择渲染层级](/docs/plugin-components#choose-a-rendering-tier) |
+| **3. 大文档 DOM 视窗化** | 500 块以下不使用 `virtual` prop：所有块均保留在页面上 | 500 块及以上的可滚动文档在 `<PlateView>` 或复制的 `<Editor>` 上配置 `virtual={virtual({ estimate: 32, overscan: 4 })}`，分页文档配置 `virtual={pagedRows()}` | [使用方式](#usage)、[分页](/docs/pagination#scaling-long-paged-documents) |
+| **4. React 订阅** | `useEditorSelector(fn, { dependsOn })` 与 `useNodeSelection({ mode })` | 将 `usePluginStore`（`initialState`）与 `useViewStore`（`initialViewState`）及 `pluginStoreFacet` 分离 | [React Hooks](/docs/api/react-hooks) |
+
+## 多编辑器与性能基准
+
+当页面挂载许多独立编辑器而非单个长文档时，请保持每个实例的轻量化，并参阅[编辑器基准测试](/bench)，了解多编辑器在单文档、表格和跨编辑器场景下的实测延迟。
+
+<ComponentPreview
+  name="hundreds-editors-demo"
+  caption="Mount hundreds of independent Plate editors on one page."
+/>

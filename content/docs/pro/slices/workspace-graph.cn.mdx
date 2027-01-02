@@ -1,25 +1,39 @@
 ---
-title: 工作区图谱
-description: 运行带 Durable Object 扇出的双向同步区块、仅存位置的 D1 反向链接索引与环路受限嵌入、引用漂移扫描，以及 3 层嵌套文档标签页。
+title: Workspace Graph
+description: 运行具备 Durable Object 扇出能力的双向同步块、带循环边界嵌入包含的仅位置 D1 反向链接索引、引用偏移扫描，以及 3 级嵌套文档标签页。
 ---
 
 <ProSliceInfo name="workspace-graph" />
 
-## 包含模块
+基于 MIT 协议的 [`platejs/labs/workspace`](/docs/workspace) 文档模型构建。
 
-- **同步区块与 Loop 组件：** 共享根双向同步引擎、带乐观锁修订版的 D1 枢纽、投票与 DO 扇出。
-- **反向链接与嵌入：** 带世代防重放的 D1 反向链接索引、环路受限跨文档嵌入解析器与引用漂移扫描器。
-- **嵌套文档标签页：** 3 层嵌套文档标签页引擎及多标签 Markdown / `/llms.txt` 编译器。
+## 包含内容
+
+- **同步块与 Loop 组件：** 共享根双向同步组件引擎，配备冲突安全的 D1 修订中枢、投票功能以及 Durable Object 扇出能力。
+- **反向链接、嵌入包含与偏移检查：** 仅位置 D1 反向链接索引（具备防重放的纪元守卫）、带循环边界的跨文档嵌入解析，以及工作区引用偏移扫描器。
+- **嵌套文档标签页：** 3 级嵌套文档标签页引擎，以及支持跨标签页链接的多标签页 Markdown 和 `/llms.txt` 编译器，由 Cloudflare Workers 和 D1 提供支持。
 
 ## 安装与部署
 
 ```bash
 npx shadcn@latest add @plate-pro/workspace-graph
-npx @platejs/cli@beta sync @plate-pro/workspace-graph
+npx @platejs/cli sync @plate-pro/workspace-graph
 ```
 
-使用 `plate-deploy-cloudflare` 技能中的 `deploy-workspace-graph-worker.mjs` 部署。
+使用 `plate-deploy-cloudflare` Pro skill 中的 `deploy-workspace-graph-worker.mjs` 部署至 Cloudflare Workers。
 
-## 配套 Business 安全包
+## 包含私有参考文档
 
-- [`@plate-business/security-kernel`](/cn/docs/business/security-kernel)（核心）
+安装或同步会复制 `@lib/workspace-graph/README.md`，其中包含已安装的文件映射表、导出的 D1 schema 常量名、同步块与文档标签页路由前缀（包括多标签页 feed 路由）、依赖项，以及 `deploy-workspace-graph-worker.mjs --check` 命令。
+
+## 搭配 Business 包
+
+- [`@plate-business/security-kernel`](/docs/business/security-kernel)（核心）：多根 `canReadRoot` 脱敏、传输层 ACL，以及 `workspace-query` 每查看者搜索隔离。
+
+## 相关内容
+
+- [参考](/docs/reference)
+- [Roots](/docs/roots)
+- [目录](/docs/toc)
+- [Pro 安装](/docs/pro/installation)
+- [价格](/pricing)

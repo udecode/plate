@@ -1,11 +1,112 @@
 ---
 title: Plate
-description: platejs 的 API 参考文档。
+description: 选择 platejs 包子路径、基础/React/静态运行时以及顶层导出。
 ---
 
-`platejs` 包含 Plate 的通用类型和函数：
+`platejs` 是 Plate 的发布包。其根路径包含无头（headless）Plate 运行时和文档模型。React、静态渲染以及底层运行时适配器使用明确的子路径。
 
-- [编辑器 API](/docs/api/editor-api)
-- [Plate 核心](/docs/api/core)
-- [Plate 工具集](/docs/api/utils)
-- [React 工具集](/docs/api/utils#react-hooks)
+## 安装
+
+```bash
+npm install platejs
+```
+
+仅当下方列出的导入路径需要时，才安装对应可选 peer 依赖。只有 React 和静态路径需要 React。
+
+## 导入路径
+
+| 导入 | 用途 | 可选 peer 依赖 |
+| --- | --- | --- |
+| `platejs` | 无头编辑器创建、Plate 插件、编辑器 API、核心类型及实用工具。 | 无 |
+| `platejs/react` | React 编辑器创建、组件、Hook、Store 以及 React 插件。 | `react`、`react-dom` |
+| `platejs/static` | `EditorStatic`、`renderStaticHtml` 和静态节点渲染器。 | `react`、`react-dom` |
+| `platejs/dom`、`platejs/history` | DOM 与剪贴板集成及历史记录持久化。 | 无 |
+| `@platejs/cli/compiler`、`platejs/migrations`、`platejs/test` | Schema 编译器、存储边界文档迁移以及无头测试/hyperscript/arbitrary/inspector 实用工具。 | 无 |
+| `platejs/ai`、`platejs/ai/react` | 文档 Agent 工具（`createEditorAI`）、可见性透镜（visibility lenses）、WebMCP、AI 块、实时块以及 React AI Hook（`useInlineAI`、`useEditorAI`、`useAICaret`、`useWebMCP`）。 | `/react` 需要 `react`、`react-dom` |
+| `platejs/authored`、`platejs/authored/react` | 署名更改投影、建议（proposals）以及 `useAuthoredChanges` / `useActiveAuthored`。 | `/react` 需要 `react`、`react-dom` |
+| `platejs/sync`、`platejs/sync/server`、`platejs/sync/react`、`platejs/labs/e2ee-vault` | 实时同步客户端与本地持久化 Store、权威房间服务器、Durable Objects / PostgreSQL 存储适配器、React 同步 Hook 以及 WebCrypto E2EE 保险库辅助函数。 | `/react` 需要 `react`、`react-dom` |
+| `platejs/comments`、`platejs/comments/react`、`platejs/lock`、`platejs/lock/react` | 锚定评论线程与客户端块锁。 | `/react` 需要 `react`、`react-dom` |
+| `platejs/markdown`、`platejs/html`、`platejs/docx`、`platejs/docx/paste` | Markdown、HTML（浏览器与 Node.js/Edge）以及 Word DOCX 序列化与导入编解码器。 | 用于 Node.js 严格 HTML5 恢复诊断的可选 `parse5` |
+| `platejs/pagination`、`platejs/pagination/react` | 页面设置编解码器、`PaginationPlugin`、`PaginationContent` 以及页面布局 Hook。 | `/react` 需要 `react`、`react-dom` |
+| `platejs/page-chrome` | 水印、行号、题注、交叉引用、分节符以及页面打印编译器。 | 无 |
+| `platejs/diff` | 文档 Diff 与三向合并辅助函数。 | 无 |
+| `platejs/<feature>`、`platejs/<feature>/react` | 各功能独立插件子路径（`board`、`callout`、`code-block/codemirror`、`column`、`combobox/react`、`date`、`details`、`field`、`find`、`footnote`、`format-painter/react`、`ink`、`lint`、`math`、`media`、`mention`、`reference`、`resizable/react`、`tabbable/react`、`table`、`toc`、`upload`）。 | 功能特定依赖（`/board` 与 `/ink` 需要 `perfect-freehand`，`/math` 需要 `katex`，`/code-block/codemirror` 需要 `@codemirror/*`，`/tabbable/react` 需要 `tabbable`，`/react` 另需 `react` / `react-dom`） |
+
+查看所安装版本中的 `node_modules/platejs/package.json`（`exports`）以获取完整的子路径列表。
+
+## 基础运行时
+
+在非 React 环境下的编辑器任务和共享类型中使用 `platejs`。
+
+```ts title="lib/create-headless-editor.ts"
+import { createEditor } from 'platejs';
+
+export const editor = createEditor({
+  initialValue: [
+    {
+      type: 'paragraph',
+      children: [{ text: 'Headless editor.' }],
+    },
+  ],
+});
+```
+
+## React 运行时
+
+在应用程序编辑器中使用 `platejs/react`。
+
+```tsx title="components/basic-editor.tsx"
+import { EditorRoot, PlateView, useCreateEditor } from 'platejs/react';
+
+export function BasicEditor() {
+  const editor = useCreateEditor({
+    initialValue: [
+      {
+        type: 'paragraph',
+        children: [{ text: 'React editor.' }],
+      },
+    ],
+  });
+
+  return (
+    <EditorRoot editor={editor}>
+      <PlateView />
+    </EditorRoot>
+  );
+}
+```
+
+## 静态运行时
+
+如需在无需挂载可编辑 React 编辑器的情况下进行渲染或序列化，使用 `createEditor` 创建编辑器，并使用来自 `platejs/static` 的 `EditorStatic` 或 `renderStaticHtml` 进行渲染。
+
+```tsx title="lib/editor.ts"
+import { createEditor } from 'platejs';
+
+export const editor = createEditor({
+  initialValue: [
+    {
+      type: 'paragraph',
+      children: [{ text: 'Hello from Plate.' }],
+    },
+  ],
+});
+```
+
+## 导出
+
+<ApiReference entrypoint="platejs" symbols={['createEditor', 'definePlugin', 'PLUGINS', 'elementOf', 'textOf', 'isElementNode', 'isTextNode', 'samePoint', 'ends']} />
+
+<ApiReference entrypoint="platejs/static" runtimeOnly />
+
+## API 页面
+
+| 页面 | 内容 |
+| --- | --- |
+| [Core](/docs/api/core) | 编辑器创建、React 运行时、插件、Store 及渲染原语。 |
+| [DOM](/docs/api/dom) | 无框架依赖的 `mountEditor`、挂载视图、选区、焦点、拖拽及剪贴板 API。 |
+| [Compiler](/docs/api/compiler) | Schema 编译、序列化 Schema 契约读取与 Diffing，以及文档 IR 摘要。 |
+| [Utilities](/docs/api/utils) | Plate 内置标识符与实用插件。 |
+| [React Hooks](/docs/api/react-hooks) | 用于编辑器状态、选区、几何信息与元素上下文的 React Hook。 |
+| [Components](/docs/api/core/plate-components) | `EditorRoot`、`PlateView`、`EditorPreview` 及组件原语。 |
+| [Editor](/docs/api/core/plate-editor) | 运行时编辑器类型、核心 API、变换（transforms）、DOM 状态及元数据。 |

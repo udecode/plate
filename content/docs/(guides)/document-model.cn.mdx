@@ -1,18 +1,20 @@
 ---
-title: Plate 文档模型
-description: Plate 文档、节点、Schema、迁移和格式适配器的规范 JSON 合约。
+title: 文档模型
+description: 借助 Plate 规范的 JSON 契约定义文档、节点、Schema、迁移与格式适配器。
 ---
 
-Plate 保存编辑器原生 JSON。Plate 定义树结构，Plate 插件添加由 Schema 校验的属性，Codec 负责与外部格式互转。
+Plate 存储编辑器原生的 JSON。Plate 维护树结构契约；Plate 插件添加经过 Schema 校验的属性，并通过格式映射将文档投影到外部格式。
 
 ## 核心树
 
 ~~~ts
 type TextNode = { text: string };
+
 type ElementNode = {
   type: string;
   children: Array<ElementNode | TextNode>;
 };
+
 type DocumentJSON = {
   children: ElementNode[];
   roots?: Record<string, ElementNode[]>;
@@ -21,67 +23,52 @@ type DocumentJSON = {
 };
 ~~~
 
-功能属性平铺在所属节点上。运行时 NodeKey 不写入文档。
+功能属性保持扁平化存放在所属节点上。标准段落块使用 `type: 'paragraph'`（例如 `{ type: 'paragraph', children: [{ text: 'Hello' }] }`），由 React 中的 `ParagraphPlugin` 或无头（headless）的 `ParagraphPlugin` 注册。运行时的 NodeKey 属于编辑器状态，绝不会被序列化。
 
-文档顶层只包含 `children`、`roots`、`meta` 和 `records`。`records` 保存插件声明的键控记录集，例如审阅记录。所有加载路径都会拒绝其他顶层字段，应用数据请存入 `meta`。
+文档的顶层仅包含 `children`、`roots`、`meta` 和 `records`。`records` 保存插件声明的键值记录集，例如审阅记录。所有加载路径都会拒绝任何其他顶层字段，因此请将应用数据存放在 `meta` 中。
 
 ## 应用 Schema
 
-持久化通过 `valueOf(editor)` 读取命名信封：
+持久化使用从 `valueOf(editor)` 读取的文档快照。在水合（hydrating）编辑器之前，请在持久化边界验证未知的 JSON：
 
 ~~~ts
+import type { Selection } from 'platejs';
+
 type DocumentJSON = {
   document: DocumentJSON;
   schema:
     | { kind: 'derived'; fingerprint: string }
     | { kind: 'named'; id: string; version: number; fingerprint: string };
-  selection?: PersistedSelection;
+  selection?: Selection | null;
 };
 ~~~
 
-应用 Schema 决定合法的元素类型、mark、属性、内容和 root。Plate 的标准非空段落语法
-不需要 `root`。使用已有的描述符感知内容构造器声明自定义主 root：
+应用 Schema 决定了哪些元素类型、Mark、属性、内容、Root 以及未知节点策略（`unknown?: 'preserve' | 'reject'`）是有效的。具名 Schema（`id` 和 `version`）默认采用 `unknown: 'preserve'`，以便无法识别的远端节点能够不透明地往返（round-trip）传输，同时本地写入保持封闭；未命名的派生 Schema 默认采用 `unknown: 'reject'`。省略 `root` 可使用 Plate 标准的非空段落语法。使用已有的感知描述符的内容构建器声明自定义主根：
 
 ~~~ts
-const EditorSchema = {
-  root: schema.content.element(SectionPlugin, { min: 1 }),
-} as const;
+import { defineEditorSchema, definePlugin } from 'platejs';
+
+const SectionPlugin = definePlugin({ key: 'section', build: () => [] });
+
+const SectionRootSchema = defineEditorSchema('sectionRoot', {
+  root: `${SectionPlugin.key}+`,
+});
 ~~~
 
-最小值必须显式提供正整数。描述符必须匹配已安装的插件；
-`schema.content.elements` 的第一个描述符是默认值。Root 语法参与 schema 指纹和生成的
-`Value`，基数仍由运行时校验。
+最小值是必需的且必须为正整数。描述符必须匹配已安装的插件，且 `schema.content.elements` 中的第一个描述符为默认项。根语法会参与 Schema 指纹和生成的 `Value`；基数仍遵循运行时验证规则。
 
-`defineDocumentMigrations` 将递增迁移链绑定到应用 Schema。运行时和 CLI 都在 Schema
-适配前调用同一个 `migrateDocument`。命名 Schema 的 root 语法变化时，应递增版本并迁移
-已存储文档。迁移步骤的文档只包含 `children`、`roots`、`meta` 和 `records`；其他已存储的顶层字段
-会进入该步骤的 `legacy` 记录，由步骤提升到 `meta`，没有任何步骤提升的字段会被
-`migrateDocument` 拒绝。`migrateV54` 将冻结的 v53.3.6 结构迁移到 v54，包括最终 AST
-约束、在目标安装 `ListPlugin` 时为每段相邻列表项分配确定性 `listId`，并把每个旧代码块的行元素序列合并为一个带换行符的文本子节点。目标安装了 `BoardPlugin` 且未声明自定义 `excalidraw` 元素时，旧版 `excalidraw` 块会按尽力转换的方式转为带有独立 `shapes` 内容根的 `board` 块；旋转角度、不受支持的元素类型（例如嵌入框或 iframe）以及目标 Schema 拒绝的图片 URL（例如 SVG data URL）会被丢弃。如果链接或媒体存储的
-URL 被当前 Schema 拒绝，迁移会将其链接文本、标题、`alt` 文本或文件名保留为普通内容。已存储的
-提及、表情、斜杠命令和脚注输入节点会变为普通文本形式的触发符与已输入的查询。以文本保存的行高
-会转换为数字，例如 `"107%"` 变为 `1.07`，`"150%"` 或 `"1.5em"` 变为 `1.5`。迁移会丢弃已保存的
-`"normal"`、`"12pt"` 等长度、零、负数和无法解析的文本，且不报告，这些块随后跟随主题行高。
-待处理的 v53 建议会转换为审阅修改。当目标 Schema 会重塑被建议的节点，或文档在拒绝所有待处理
-修改后无法适配目标 Schema 时，迁移会拒绝该文档，例如一条删除了目标未声明属性的建议。升级前请在
-Plate v53 中接受或拒绝这些建议。
+`defineDocumentMigrations` 将递增链绑定到应用 Schema。在 Schema 适配之前，运行时加载和 CLI 会调用相同的 `migrateDocument` 执行器。当具名 Schema 的根语法发生变化时，请增加其版本号并迁移存储的文档。迁移步骤中的文档仅包含 `children`、`roots`、`meta` 和 `records`。任何其他存储的顶层字段都会进入该步骤的 `legacy` 记录，由该步骤将其提升（lift）到 `meta` 中，`migrateDocument` 会拒绝任何未被步骤提升的字段。
 
-### 已保存的字重
+`migrateV54` 将冻结的 v53.3.6 配置转换为 v54，包括元素类型的重命名（如 `'p'` 变更为 `'paragraph'`）、最终 AST 契约、目标安装 `ListPlugin` 时对相邻列表序列进行确定性 `listId` 分配，以及每个代码块保留一个包含换行符的文本子节点。当目标安装了 `BoardPlugin` 且未声明自定义 `excalidraw` 元素时，旧版 `excalidraw` 块会尽最大努力转换为带有专属 `shapes` 内容根的 `board` 块；旋转角度、不支持的元素类型（如嵌入或 iframe）以及目标 Schema 拒绝的图片 URL（例如 SVG data URL）将被丢弃。存储的 URL 被当前 Schema 拒绝的链接和媒体，会保留其标签、说明文字（caption）、替代文本（alt text）或文件名作为普通内容。存储的 mention、emoji、slash 和 footnote 输入会变成其触发符和输入的查询文本作为普通文本。存储为文本的行高会变成数字，因此 `"107%"` 变成 `1.07`，`"150%"` 或 `"1.5em"` 变成 `1.5`。该步骤会静默丢弃存储的 `"normal"`、长度值（如 `"12pt"`）、零、负数以及无法解析的文本，以便这些块遵循主题。待处理的 v53 建议会变成审阅变更。当目标 Schema 重塑了受建议节点，或者在拒绝所有待处理变更后文档仍无法适配目标时（例如某个建议移除了目标未声明的属性），该步骤会拒绝此文档。在升级之前，请在 Plate v53 中接受或拒绝这些建议。
 
-字重由加粗负责，Plate 没有字重标记。`migrateV54` 不转换任何已保存的 `fontWeight`，因为 v53
-把已保存的字重叠加在加粗之上绘制。目标 Schema 没有 `fontWeight` 文本属性时，会以
-`Unknown text property "fontWeight" in closed editor schema.` 拒绝每个已保存的字重，包括文本叶子、
-已保存选区的标记，以及设置或删除字重的待处理建议。
+### 保存的字重
 
-有已保存字重的应用可以选择以下两种方式之一：
+粗体控制字重，且 Plate 没有专门的字重 Mark。`migrateV54` 不会转换已保存的 `fontWeight`，因为 v53 是在粗体之上绘制保存的字重。没有 `fontWeight` 文本属性的目标 Schema 会拒绝每个已保存的字重，并在文本叶子节点、已保存选区的 Mark 以及设置或移除字重的待处理建议中报错：`Unknown text property "fontWeight" in closed editor schema.`。
 
-- 声明自己的 `fontWeight` 文本属性。所有值原样加载，应用自行负责 `bold` 之外的这份字重记录。
-- 在 `migrateDocument` 之前移除字重。下面的预处理保留 v53 是否把文本绘制为加粗。`bold`、`bolder`
-  和 600 到 1000 变为 `bold`，不区分大小写；`normal`、`lighter` 和 1 到 599 会同时去掉两者。它会
-  拒绝无法读取的字重，例如 `inherit`、CSS 变量或 `0x2bc`。对原始 v53 值，它也会拒绝 `h1` 到 `h6`
-  或 `th` 中的细字重，因为 v53 把它绘制得比该块的加粗更细。它还会拒绝带有待处理格式修改的加字重叶子，
-  以及任何修改字重本身的待处理修改，
-  因为两者一经转换，有人拒绝时就会抹掉原本绘制出的加粗。
+存有已保存字重的应用有两种解决方案：
+
+- 声明自己的 `fontWeight` 文本属性。所有值原样加载，应用拥有除 `bold` 之外的第二份字重记录。
+- 在 `migrateDocument` 之前移除字重。下方的预处理通道会保留 v53 是否将文本渲染为粗体。`bold`、`bolder` 以及 600 到 1000 会变为 `bold`（不区分大小写），而 `normal`、`lighter` 以及 1 到 599 则会同时丢弃两者。它会拒绝无法读取的字重，例如 `inherit`、CSS 变量或 `0x2bc`。在原始 v53 值中，它会拒绝 `h1` 到 `h6` 或 `th` 内部的较细字重，因为 v53 渲染该文本时会比块级粗体更细。它还会拒绝带有待处理格式变更的带字重叶子节点，以及对字重本身的任何待处理变更，因为一旦转换，任何人在拒绝该变更时都会抹去已渲染的粗体。
 
 ~~~ts
 type Json = Record<string, unknown>;
@@ -156,15 +143,19 @@ const stripTree = (node: Json, mayDrawBold: boolean): Json => {
   return next;
 };
 
+import { type DocumentMigrations, migrateDocument } from 'platejs/migrations';
+
 const stripNode = (node: Json) => stripTree(node, false);
 
-migrateDocument(value.map(stripNode), { migrations, source: 53 });
+export function migrateWeightedV53Value(
+  rawValue: readonly Json[],
+  migrations: DocumentMigrations
+) {
+  return migrateDocument(rawValue.map(stripNode), { migrations, source: 53 });
+}
 ~~~
 
-原始 v53 值使用 `source: 53`。持久化信封需要映射 `document.children`、`document.roots` 中的每个数组
-以及已保存选区的 `marks`，其余字段与 `document.meta` 按原样保留，并省略 `source`。信封形式会拒绝
-所有细字重，包括已保存选区的插入字重，因为基于 v2 源码构建的应用使用自己的块类型，预处理无法判断其中
-哪些会绘制为加粗：
+原始 v53 值采用 `source: 53`。持久化的信封（envelope）会映射 `document.children`、`document.roots` 中的每个数组以及已保存选区的 `marks`，保留 `document.meta` 及其他所有已存储的字段，并省略 `source`。信封格式会拒绝所有较细字重（包括已保存选区中的字重），因为基于 v2 源码构建的应用可以自定义块类型名称，预处理通道无法判断其中哪些会渲染为粗体：
 
 ~~~ts
 const stripEnvelope = (stored: Json): Json => {
@@ -196,66 +187,67 @@ const stripEnvelope = (stored: Json): Json => {
   };
 };
 
-migrateDocument(stripEnvelope(stored), {
-  migrations,
-});
+export function migrateWeightedEnvelope(
+  stored: Json,
+  migrations: DocumentMigrations
+) {
+  return migrateDocument(stripEnvelope(stored), {
+    migrations,
+  });
+}
 ~~~
 
-待处理插入或删除中的加字重叶子会被转换，因为无论接受还是拒绝都保留 v53 是否把它绘制为加粗。
+处于待处理插入或删除内部的带字重叶子节点可以正常转换，因为无论接受还是拒绝，都会保留 v53 是否将其渲染为粗体。
 
-Markdown 也可能保存字重，形式是 `<span style="font-weight: bold;">` 片段。没有插件认领字重片段。
-在装有样式插件的编辑器中，只含字重的片段会使解析被拒绝，与其他样式并存的字重会被丢弃且不报告。
-请在解析前改写这些片段，或保留一个声明 `fontWeight` 并带有 Markdown 映射的应用插件。
+Markdown 也可以包含字重，形式为 `<span style="font-weight: bold;">` 标签。没有任何插件会接管字重 span。在带有样式插件的编辑器中，仅包含字重的 span 会导致解析失败，而与其他样式并存的字重则会被静默丢弃。在解析前重写这些 span，或者保留一个声明了带有 Markdown 映射的 `fontWeight` 的应用插件。
 
-### 已保存的 AI 与原始 HTML 标记
+### 保存的 AI 与原始 HTML Mark
 
-v53 中带有 `ai: true` 的文本叶子保存的是没有人接受的 AI 输出。Plate 把未接受的响应放在单独的草稿中，
-因此 v54 文档中没有地方放回这段输出。目标 Schema 中没有插件声明 `ai` 文本属性时，`migrateV54`
-会把这段文字保留为普通文本，并从每个叶子、每个根、每个媒体说明以及已保存选区的标记中删除该标记。
-应用插件声明的元素属性，例如应用自己的 `caption`，会按应用保存的样子保留。相邻叶子随后照常合并。已保存的 v53 建议修改了 `ai` 的叶子会保留该标记，因此 `migrateDocument`
-会拒绝该文档。
+带有 `ai: true` 的 v53 文本叶子节点包含未被接受的 AI 输出。Plate 会将未接受的响应保留在单独的草稿中，因此 v54 文档无处放置该输出。当目标 Schema 的插件均未声明 `ai` 文本属性时，`migrateV54` 会将该文本保留为普通文本，并从每个叶子节点、每个根、每个媒体说明文字以及已保存选区的 Mark 中移除该属性。对于应用插件声明的元素属性（如应用自有的 `caption`），则保持原样。随后相邻叶子节点会照常合并。若叶子节点中已保存的 v53 建议修改了 `ai`，则会保留该 Mark，进而导致 `migrateDocument` 拒绝该文档。
 
-需要该标记的应用可以声明自己的 `ai` 文本属性。此时 `migrateV54` 不会改动任何已保存的 `ai`，
-由应用的 Schema 决定它在哪里加载。`migrateDocument` 会拒绝位于 Schema 不允许它的块中的 `ai`，
-以及声明拒绝的值，例如字符串属性下的 `true`，与拒绝 Schema 不接受的其他属性一样。
-应用自己迁移链中的后续步骤可以先转换这样的值，除非文档中还有已保存的 v53 建议。`migrateV54` 会在任何后续步骤运行之前，
-用应用的最终 Schema 检查带有建议的文档。
+需要此 Mark 的应用可以声明自有的 `ai` 文本属性。此时 `migrateV54` 会保留所有已保存的 `ai`，由应用的 Schema 决定它可以在何处加载。若块级的 Schema 不允许 `ai`，或者其值被声明所拒绝（例如在字符串属性下出现 `true`），`migrateDocument` 会像拒绝 Schema 不接受的其他属性一样拒绝该文档。在应用自身的迁移链中，后续步骤可以优先转换此类值，除非文档同时包含已保存的 v53 建议。在任何后续步骤运行之前，`migrateV54` 都会根据应用的最终 Schema 来校验包含建议的文档。
 
-应用自己迁移链中的后续步骤无法重命名已保存的 `ai`，因为目标没有声明它时，`migrateV54` 会先删除它。
-若要以其他名称保留该标记，请在 `migrateDocument` 之前用预处理重命名它，做法与上面的字重预处理相同。
+应用自有迁移链中的后续步骤无法重命名已保存的 `ai`，因为当目标未声明该属性时，`migrateV54` 会先将其丢弃。如果想换个名字保留该 Mark，请在 `migrateDocument` 之前的预处理通道中重命名它，就像上述的字重预处理一样。
 
-v53 中带有 `rawHtml: true` 的文本叶子保存的是 Markdown 导入从原始 HTML 中保留的文本。`migrateV54`
-处理 `rawHtml` 的方式与处理 `ai` 相同：插件中声明了 `rawHtml` 标记的编辑器保留该标记，插件中没有声明
-`rawHtml` 的编辑器删除该标记。
+带有 `rawHtml: true` 的 v53 文本叶子节点包含从原始 HTML 中导入的 Markdown 文本。`migrateV54` 对待 `rawHtml` 的方式与 `ai` 相同：插件声明了 `rawHtml` Mark 的编辑器会保留它，未声明的编辑器则会丢弃它。
 
-v53 AI 套件在响应流式输出期间保存的文档，还会在块上带有 `aiPreview`，并带有一个 `aiChat` 锚点。
-`migrateDocument` 会因为这些键拒绝该文档。
+在响应流式传输期间被 v53 AI 套件保存的文档，其块上还会包含 `aiPreview` 以及 `aiChat` 锚点。`migrateDocument` 会因这些键名而拒绝该文档。
 
-## 代表性功能结构
+## 代表性功能形态
 
-Plate 包定义局部节点结构，应用安装的插件元组和 Schema 决定完整语法。需要提交精确 `Value` 类型时使用 `plate generate`。
+Plate 包拥有局部节点形态；使用它的应用的插件元组和 Schema 决定了其完整语法。当应用需要确切提交的 `Value` 类型时，请使用 `plate generate`。
 
 ~~~ts
+type ParagraphElement = {
+  type: 'paragraph';
+  children: Array<ElementNode | TextNode>;
+};
+
 type HeadingElement = {
   type: 'heading';
   level: 1 | 2 | 3 | 4 | 5 | 6;
-  children: TextNode[];
+  children: Array<ElementNode | TextNode>;
 };
+
 type CodeBlockElement = {
   type: 'codeBlock';
   language?: string;
   children: [TextNode];
 };
+
 type TableElement = {
   type: 'table';
   columnWidths?: Array<number | null>;
+  marginLeft?: number;
   children: TableRowElement[];
 };
+
 type TableRowElement = {
   type: 'tableRow';
   height?: number;
   children: TableCellElement[];
 };
+
 type TableCellElement = {
   type: 'tableCell';
   backgroundColor?: string;
@@ -268,6 +260,7 @@ type TableCellElement = {
   header?: boolean;
   children: ElementNode[];
 };
+
 type ListItemProperties = {
   listType: 'bulleted' | 'numbered' | 'task';
   listStyle?: string;
@@ -276,27 +269,32 @@ type ListItemProperties = {
   checked?: boolean;
   indent?: number;
 };
+
 type DateElement = {
   type: 'date';
   value: string;
   children: TextNode[];
 };
+
 type MentionElement = {
   type: 'mention';
   ref: string;
   label?: string;
   children: TextNode[];
 };
+
 type FootnoteReferenceElement = {
   type: 'footnoteReference';
   ref: string;
   children: TextNode[];
 };
+
 type EquationElement = {
   type: 'equation' | 'inlineEquation';
   latex: string;
   children: TextNode[];
 };
+
 type ImageElement = {
   type: 'image';
   url: string;
@@ -304,6 +302,7 @@ type ImageElement = {
   naturalHeight?: number;
   children: TextNode[];
 };
+
 type VideoElement = {
   type: 'video';
   url: string;
@@ -312,29 +311,51 @@ type VideoElement = {
 };
 ~~~
 
-listStart 保存条件作者意图：仅在该项是有序序列第一项时生效，被忽略时仍保留。listRestart 强制该项开启新序列。`listOrdinal(editor, element)` 计算显示编号，普通编辑不会重写后续节点。
+`listStart` 是条件性的作者意图：它仅在列表项处于编号序列的首位时生效，被忽略时仍保持存储状态。`listRestart` 会强制在该项开始新的序列。`listOrdinal(editor, element)` 用于推导显示编号；常规编辑不会重写后续节点。
 
-列表起始值和重启值是有符号安全整数。元素 `id` 标识一个持久化节点实例，`ref` 表示持久化关联，运行时身份继续使用 `NodeKey`。
+列表的起止序号（starts 和 restarts）是有符号安全整数。元素 `id` 标识一个持久化的节点实例；`ref` 用于关联节点或外部实体；活跃的运行时唯一标识仍为 `NodeKey`。
 
-表格列宽只有一个所有者：TableElement.columnWidths。HTML 单元格宽度在导入时归一到该数组，`null` 表示未知宽度。图片的 naturalWidth 和 naturalHeight 保存源图片尺寸；媒体 width 保存用户选择的渲染宽度。媒体标题直接存于 children。上传草稿以 `{ type: 'upload', kind, children }` 持久化到 Plate JSON；`File`、任务、进度和错误保留在编辑器状态。上传完成后，普通媒体节点保存持久 URL。外部 HTML、Markdown 和静态输出会省略未完成草稿。
+表格列宽只有一个所有者：`TableElement.columnWidths`。HTML 单元格宽度在导入期间会归一化到该数组中；`null` 记录未知导入宽度，而不会将其误设为零像素宽。
+
+图片的 `naturalWidth` 和 `naturalHeight` 存储源图像尺寸；媒体的 `width` 存储用户选择的渲染宽度。媒体说明文字（caption）是直接子节点。上传草稿在 Plate JSON 中持久化为 `{ type: 'upload', kind, children }`；其 `File`、任务、进度和失败状态仍为编辑器状态。上传完成后，持久 URL 会存放在普通的媒体节点上。外部 HTML、Markdown 和静态输出会忽略未解析的草稿。
 
 ## 与标准的关系
 
-| 模型 | Plate 的关系 |
+| 模型 | 与 Plate 的关系 |
 | --- | --- |
-| Slate | 使用相同的实用后代结构，并增加编译后的应用 Schema。 |
-| ProseMirror | 采用相同的 Schema 优先原则，但保留扁平的编辑器原生 JSON。 |
-| UNIST | 只共享树术语；Plate 不要求 position 或 data。 |
-| MDAST | Markdown 外部 AST。Codec 将 heading.level 映射到 depth，将 codeBlock.language 映射到 lang。 |
-| Portable Text | 可移植性参考，不是 Plate 的存储格式。 |
-| Block Protocol | 块嵌入协议，不是富文本 AST 合约。 |
+| Slate | 实际后代形态相同：文本叶子节点和带有子节点的元素。Plate 增加了编译后的应用 Schema。 |
+| ProseMirror | 遵循相同的 Schema 优先原则。Plate 保持扁平的编辑器原生 JSON。 |
+| UNIST | 仅借鉴概念层面的树词汇。Plate 不需要 position 或 data 字段。 |
+| MDAST | 外部 Markdown AST。格式映射将 `heading.level` 映射到 `depth`，将 `codeBlock.language` 映射到 `lang`。 |
+| Portable Text | 便携性参考，并非 Plate 存储格式。Plate 保留嵌套的编辑器节点和活跃的选区语义。 |
+| Block Protocol | 一种块嵌入协议，并非富文本 AST 契约。 |
 
-Codec 和适配器负责将文档契约映射为外部格式。
+格式映射和格式专有的适配器将此文档契约映射到外部语法。
 
 ## 结构约束
 
-Root 包含块。元素包含块子节点或内联/文本子节点，具体语法由编译后的 Schema 决定。内容允许文本的元素不会为空，因此清空的行会保留一个空文本作为锚点，void 也会保留其内部的空文本。只允许块的内容可以为空。属性相同的相邻文本叶子会合并，内联节点两侧的文本间隔提供有效的光标位置。
+Root 包含块。元素包含块级子节点或行内/文本子节点；其编译后的 Schema 决定了允许的语法。允许包含文本的元素永远不会置空，因此被清空的行会保留一个空文本作为其锚点，而 void 元素内部也会保留空文本。仅允许块的内容可以为空。具有相同属性的相邻文本叶子节点会合并，行内节点周围的文本间距提供有效的光标插入位置。
 
-空行不保存格式。在空光标处输入的文本使用选区的待定 mark，因此光标停留在清空的粗体行时，输入仍为粗体；光标离开或文档重新加载后，该行变为普通文本。`createEditor` 以同样的规范形式加载初始值，像编辑一样合并文本、补全间隔并添加锚点。
+空行不存储格式。在空光标处输入的文本，其 Mark 来自选区的待输入 Mark，因此在清空的粗体行中输入时，只要光标停留在那里，就会保持粗体。一旦光标离开或文档重新加载，该行就是纯文本。`createEditor` 以此规范形式加载其初始值，像普通编辑操作一样对文本进行合并、间距处理和锚定。
 
-Mark 是文本节点上由 Schema 声明的属性。Decoration 可以把文本节点拆分为渲染叶子片段，而不改变这些持久化属性。校验和适配请参阅 [Schema](/docs/schema)，Schema 合法写入之后的语义修正请参阅[编辑行为](/docs/editing-behavior#normalize-behavior)。
+Mark 是文本节点上经 Schema 声明的属性。Decoration 可以在不改变这些持久化属性的情况下，将文本节点拆分为渲染的叶子分段。使用 [Schema](/docs/schema) 进行验证和适配，使用 [编辑行为](/docs/editing-behavior#normalize-behavior) 在满足 Schema 的写入之后进行语义纠正。
+
+## 纯树与位置辅助函数
+
+从 `platejs` 导入扁平辅助函数（例如 `isElementNode`、`isTextNode`、`textOf`、`elementOf`、`chainAt`、`samePoint`、`ends` 和 `rangeOf`），用于纯树结构检查和位置计算。在编辑器回调内部，分组的 `state` 和 `tx` 方法也能识别当前活动的 Root、Schema 和草稿。
+
+```ts
+import {
+  blockOf,
+  findAbove,
+  isElementNode,
+  textOf,
+} from 'platejs';
+
+const block = blockOf(editor);
+const label = block ? textOf(editor, block.key) : '';
+const isElement = block ? isElementNode(block.node) : false;
+const link = findAbove(editor, 'link');
+```
+
+当组件已经持有某个活跃节点时，可以直接将其用作受支持的 `at` 目标。当位置必须跟随后续编辑变更时，请使用 [锚点（anchors）](/docs/api/anchor)。

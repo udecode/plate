@@ -1,38 +1,37 @@
 ---
-title: 斜杠命令
+title: Slash 命令
+description: 通过行内斜杠菜单插入块并执行编辑器操作。
 docs:
   - route: /docs/combobox
-    title: 组合框
-  - route: /docs/components/slash
-    title: 斜杠输入元素
+    title: Combobox
 ---
 
-<ComponentPreview name="slash-command-demo" />
+<ComponentPreview name="slash-command-demo" caption="Type / in any paragraph to open the slash menu, filter commands, and insert blocks." />
 
 <PackageInfo>
 
-## 特性
+## 功能特性
 
-- 快速访问各种编辑器命令
+- 快速访问各类编辑器命令
 - 通过 `/` 字符触发
-- 支持键盘导航和筛选
-- 可自定义的命令组和选项
+- 键盘导航与过滤
+- 可自定义的命令分组和选项
 
 </PackageInfo>
 
-## 套件使用
+## Kit 使用方式
 
 <Steps>
 
 ### 安装
 
-添加斜杠命令功能最快的方式是使用 `SlashKit`，它包含预配置的 `SlashPlugin` 以及它的 [Plate UI](/docs/installation/plate-ui) 弹出框。
+添加斜杠命令功能最快捷的方式是使用 `SlashKit`，它包含预配置的 `SlashPlugin` 以及配套的 [Plate UI](/docs/installation/plate-ui) 弹窗。
 
 <ComponentSource name="slash" />
 
-- [`SlashCombobox`](/docs/components/slash)：渲染带有预定义选项的斜杠命令弹出框
+- [`SlashCombobox`](#components)：渲染包含预定义选项的斜杠命令弹窗
 
-### 添加套件
+### 添加 kit
 
 ```tsx
 import { createEditor } from 'platejs';
@@ -40,7 +39,7 @@ import { SlashKit } from '@/components/editor/slash';
 
 const editor = createEditor({
   plugins: [
-    // ...其他插件
+    // ...otherPlugins,
     ...SlashKit,
   ],
 });
@@ -48,7 +47,7 @@ const editor = createEditor({
 
 </Steps>
 
-## 手动使用
+## 手动使用方式
 
 <Steps>
 
@@ -61,7 +60,7 @@ npx shadcn@latest add @plate/slash
 
 ### 添加插件
 
-复制的 `slash` 文件定义了 `SlashPlugin`（默认在 `afterEditable` 插槽挂载 `SlashCombobox`，并在状态中保存应用添加的选项）和 `SlashCombobox`（在 `InlineCombobox` 上配置 `/` 触发器和代码限制）：
+复制的 `slash` 文件定义了 `SlashPlugin`（在其 `afterEditable` 插槽中挂载 `SlashCombobox`，并保存应用添加的选项条目）以及 `SlashCombobox`（在 `InlineCombobox` 上配置 `/` 触发器）：
 
 ```tsx
 import { createEditor } from 'platejs';
@@ -70,32 +69,32 @@ import { SlashPlugin } from '@/components/editor/slash';
 
 const editor = createEditor({
   plugins: [
-    // ...其他插件
+    // ...otherPlugins,
     SlashPlugin,
   ],
 });
 ```
 
-在行首或空格后输入 `/` 会打开菜单，`triggerQuery` 会让代码块或行内代码中输入的 `/` 保持为普通文本。要修改这两点，请编辑复制文件中的 `SlashCombobox`。
+在行首或空格后输入 `/` 会打开菜单，而 `inputRuleVeto` 会使代码块或行内代码中输入的 `/` 保持为纯文本。编辑复制文件中的 `SlashCombobox` 可更改触发策略。
 
 </Steps>
 
-## 添加应用选项
+## 添加应用自定义条目
 
-<ComponentPreview name="slash-command-items-demo" />
+<ComponentPreview name="slash-command-items-demo" caption="Type / to test custom grouped slash commands and custom insert handlers." />
 
-通过 `initialState.items` 传入自己的选项，不用编辑复制的文件。每个选项写明一个 `group`。它会加入同名的内置分组，例如 `Basic blocks`，在内置分组之后新建一个分组，或替换同 `label` 的内置选项。
+通过 `initialState.items` 传入你自己的条目，而不是直接编辑复制的文件。每个条目都需要指定一个 `group`。它会加入具有该名称的内置分组（例如 `Basic blocks`）、在菜单顶部新建一个分组，或替换具有相同 `label` 的内置条目。
 
 ```tsx
 import { PenLineIcon } from 'lucide-react';
 import { createEditor } from 'platejs';
 
 import { SlashPlugin } from '@/components/editor/slash';
-import { insertText } from 'platejs';
+import { type Editor, type Transaction, insertText } from 'platejs';
 
 const editor = createEditor({
   plugins: [
-    // ...其他插件
+    // ...otherPlugins,
     SlashPlugin.configure({
       initialState: {
         items: [
@@ -104,7 +103,7 @@ const editor = createEditor({
             icon: () => <PenLineIcon />,
             keywords: ['sign'],
             label: 'Signature',
-            onSelect: (_editor, tx) => {
+            onSelect: (_editor: Editor, tx: Transaction) => {
               insertText(tx, 'Signed by the review team.');
             },
           },
@@ -115,33 +114,113 @@ const editor = createEditor({
 });
 ```
 
-选项支持 `label`、`icon`、`group`，可选的 `isAvailable`、`keywords`、`description`、`shortcut`，以及 `onSelect` 或 `onClick`。`icon` 是返回图标的函数，如 `() => <PenLineIcon />`，因为插件状态只放数据和函数，不放 React 元素。`onSelect` 在菜单的事务里运行，并替换输入的 `/` 和查询；返回 `false` 会保留它们。
+一个条目接收 `label`、`icon`、`group`，以及可选的 `isAvailable`、`keywords`、`description`、`shortcut`，以及 `onSelect` 或 `onClick`。其 `icon` 是一个返回图标的函数，例如 `() => <PenLineIcon />`，因为插件状态保存的是数据和函数，而不是 React 元素。`onSelect` 在菜单的事务内部执行，并会替换输入的 `/` 和查询词；返回 `false` 可保留它们。
 
-## 使用方式
+## 参数化命令与 `CommandBar`
+
+为任意 `SlashItem` 添加 `arguments`（`text` 或 `select`）和 `onRun(editor, tx, args)`，即可在光标锚定的浮层中收集输入的参数，然后在单次可撤销的事务中执行命令。将 `SlashPlugin` 与 `CommandBarPlugin`（`npx shadcn@latest add @plate/command-bar`）搭配使用，即可通过 `Cmd+Shift+K` 暴露相同的命令目录（`LinkPlugin` 保留 `Cmd+K`）。
+
+```tsx
+import { BookOpenCheck } from 'lucide-react';
+import { createEditor } from 'platejs';
+
+import { CommandBarPlugin } from '@/components/editor/command-bar';
+import { SlashPlugin } from '@/components/editor/slash';
+import { type Editor, type Transaction, insertText } from 'platejs';
+
+const editor = createEditor({
+  plugins: [
+    SlashPlugin.configure({
+      initialState: {
+        items: [
+          {
+            arguments: [
+              {
+                defaultValue: 'fr',
+                label: 'Language',
+                name: 'language',
+                options: [
+                  { label: 'French', value: 'fr' },
+                  { label: 'Spanish', value: 'es' },
+                ],
+                required: true,
+                type: 'select',
+              },
+            ],
+            group: 'Commands',
+            icon: () => <BookOpenCheck className="size-4" />,
+            label: 'Translate',
+            onRun: (
+              _editor: Editor,
+              tx: Transaction,
+              args: Record<string, string>
+            ) => {
+              insertText(tx, `[Translate -> ${args.language}] `);
+            },
+          },
+        ],
+      },
+    }),
+    CommandBarPlugin,
+  ],
+});
+```
+
+<ComponentPreview name="context-chips-demo" caption="Type /review or /summarize in the composer to open the parameterized argument popover, attach @ context chips, or press Cmd+K to open the command bar." />
+
+## 图片插入回退处理
+
+当安装了 `UploadPlugin` 且具有非空的 `upload` 处理程序并接受 `'image'` 时，选择 `/image` 会插入一个上传插槽。当缺少 `UploadPlugin` 或其 `upload` 处理程序为 `null` 时，选择 `/image` 会打开由 `SlashPlugin` 拥有的内置对话框，而不是隐藏该条目或插入一个损坏的上传插槽。
+
+- **URL 输入：** 接受 `https:`、`http:`、规范的 `blob:<64-hex>` 以及栅格图 `data:image/*` URL，并在配置时遵循 `ImagePlugin` 的 `transformUrl` 和 `isUrl`。除非自定义的 `isUrl` 明确允许，否则相对路径、`javascript:`、SVG `data:` URL 以及临时浏览器 `blob:` URL 均会被拒绝。
+- **本地图片文件：** 读取大小上限为 4 MB 的 PNG、JPEG、GIF、WebP、AVIF 和 BMP 文件，并将其编码为刷新安全的 `data:image/*;base64,...` URL。超大文件和 SVG 文件会被拒绝并弹出 toast 错误提示。
+- **单步撤销与共存：** 取消或按 `Escape` 会在段落中保留 `/image`。提交则会在单个 `history: 'new-batch'` 事务中删除 `/image` 并插入图片块。当 `CommandBarPlugin` 在没有 `SlashPlugin` 的情况下运行时，`/image` 会回退到 `MediaUrlPlugin`（如果已安装）。
+
+## 使用说明
 
 如何使用斜杠命令：
 
 1. 在行首或空格后输入 `/` 打开斜杠菜单
-2. 继续输入以缩小选项范围，最佳匹配排在最前，或使用方向键导航
-3. 按回车、Tab 或点击执行选项；它会替换输入的 `/` 和查询
+2. 继续输入以缩小选项范围（最佳匹配优先），或使用方向键导航
+3. 按 Enter、Tab 或点击以执行某个选项；这会替换输入的 `/` 和查询词
 4. 按 Escape 关闭菜单并保留输入的文本
 
 可用选项包括：
-- 文本块（段落、标题、引用、分隔线、标注）
-- 列表（项目符号、编号、待办事项、折叠详情）
-- 媒体（图片、视频、音频、文件）
-- 高级块（表格、代码块、多列、公式、白板、目录）
+- 推荐条目（`AI`、`Table`、`Callout`）
+- 文本块（段落、1 至 6 级标题、1 至 4 级折叠标题、代码块、块引用、分割线、标注）
+- 列表（无序列表、有序列表、待办列表、折叠详情）
+- 媒体（图片、视频、音频、文件、嵌入内容、网页书签）
+- 高级块（目录、面包屑、2/3 分栏、行内标签页、AI 块、公式、看板）
 - 行内元素（日期、脚注、行内公式）
+- 表单与签名字段（签名、缩写签名、文本、数字、日期、复选框、单选、多选）
+- 块转换（就地 `Turn into` 为文本、标题、折叠标题、列表、折叠详情、代码块、块引用、标注或分栏）
+- 块操作（`Duplicate` 复制或 `Delete` 删除当前块）
+- 块颜色（文本和背景预设颜色，以及 `Default text` 和 `Default background`）
 
 <Callout type="info">
-  使用关键词快速查找选项。例如输入 `/ul` 查找项目符号列表，`/h1` 查找一级标题，`/hr` 查找分隔线，`/toggle` 查找折叠详情，或 `/math` 查找公式。
+  使用关键词可以快速查找选项。例如，输入 `/ul` 代表无序列表、`/h1` 代表 1 级标题、`/hr` 代表分割线、`/toggle` 代表折叠详情、`/math` 代表公式、`/turn h2` 或 `/turnh2` 将当前块转换为 2 级标题、`/red` 或 `/red bg` 更改块颜色、`/dup` 复制当前块，或 `/del` 删除当前块。
 </Callout>
 
 ## API 参考
 
 | API | 来源 | 用途 |
-|-----|------|------|
-| `SlashPlugin` | `slash` registry | 仅在编辑时启用的插件，在 `afterEditable` 插槽挂载 `SlashCombobox` 并在状态中保存应用的 `items`。 |
-| `SlashItem` | `slash` registry | 一个应用选项：`label`、`icon` 函数、`group`，可选的 `isAvailable`、`keywords`、`description`、`shortcut`，以及 `onSelect` 或 `onClick`。 |
-| `SlashKit` | `slash` registry | 包含 `SlashPlugin` 的单元素套件。 |
-| `SlashCombobox` | `slash` registry | 斜杠菜单，向 `InlineCombobox` 传入 `trigger="/"` 与代码 `triggerQuery`，由文件中的 `groups` 列表与插件 `items` 合并构建。编辑 `groups` 来移除或重新排序内置选项。输入查询时，菜单把最佳匹配排在最前，只在同等匹配之间保留列表顺序。 |
+|-----|--------|-----|
+| `SlashPlugin` | `slash` 注册表 | 仅编辑插件，在 `afterEditable` 中挂载 `SlashCombobox`，在状态中保存应用 `items`，并暴露带有 `api.openImageFallback`、`api.closeImageFallback` 和 `api.submitImageFallback` 的视图局部 `imageFallback` 状态。 |
+| `SlashItem` | `slash` 注册表 | 单个应用条目：`label`、`icon` 函数、`group`，以及可选的 `isAvailable`、`keywords`、`description`、`shortcut`、`arguments`、`canRun`、`onRun`，以及 `onSelect` 或 `onClick`。 |
+| `CommandBarPlugin` | `command-bar` 注册表 | 仅编辑插件，在带有行内类型化参数表单的 `Cmd+Shift+K` 对话框中暴露 `SlashPlugin` 条目和自定义操作。 |
+| `SlashKit` | `slash` 注册表 | 包含 `SlashPlugin` 的单元素 kit。 |
+| `SlashCombobox` | `slash` 注册表 | 斜杠菜单，将 `trigger="/"` 传递给 `InlineCombobox`，由文件中的 `groups` 列表与插件的 `items` 合并构建。编辑 `groups` 可移除或重新排序内置选项。在输入时，菜单会按最佳匹配优先排列，仅在匹配度相同时保持列表顺序。 |
+
+
+## 组件
+
+安装为此插件复制的 UI 组件：
+
+```bash
+npx shadcn@latest add @plate/slash
+```
+
+<ComponentProps name="slash" />
+## Pro 与 Business
+
+Plate Pro 提供用于校验参数化命令编排的 [`@plate-pro/workspace-ai`](/docs/pro/slices/workspace-ai)、用于自动化斜杠命令浏览器验证的 [`@plate-pro/playwright-suite`](/docs/pro/slices/playwright-suite)，以及 `Plate Space`、`Paper` 和 `Plate Agent` 旗舰模板。Plate Business 添加了用于服务端命令白名单的 [`@plate-business/agent-security`](/docs/business/agent-security)（组合在 [`@plate-business/security-kernel`](/docs/business/security-kernel) 之上）以及 [`plate verify`](/docs/business/verify) CI 检查（`plate verify --suite ai-sandbox`）。详见[价格方案](/pricing)。

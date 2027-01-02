@@ -60,7 +60,7 @@ jobs:
 Run `plate verify` directly from your shell or CI scripts via `@platejs/cli`:
 
 ```bash
-PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli@beta verify src/editor.ts \
+PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli verify src/editor.ts \
   --suite auto \
   --format sarif \
   --out .plate-verify/results.sarif

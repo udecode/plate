@@ -20,7 +20,7 @@ Add `@plate` with `{style}` to your `components.json` so shadcn resolves your UI
 ```json title="components.json"
 {
   "registries": {
-    "@plate": "https://beta.platejs.org/r/{style}/{name}.json"
+    "@plate": "https://platejs.org/r/{style}/{name}.json"
   }
 }
 ```
@@ -52,7 +52,7 @@ Base and style matching needs a Plate registry URL that holds `{style}`, because
 ```json title="components.json"
 {
   "registries": {
-    "@plate": "https://beta.platejs.org/r/{style}/{name}.json"
+    "@plate": "https://platejs.org/r/{style}/{name}.json"
   }
 }
 ```
@@ -117,7 +117,7 @@ If you prefer a step-by-step approach or are not using the shadcn CLI, follow th
 ### Install Plate
 
 ```bash
-npm install platejs@beta
+npm install platejs
 ```
 
 <Callout type="note" title="Plugin Dependencies">
@@ -189,7 +189,7 @@ Plate UI components live in your app after installation. Run `plate sync` to
 merge upstream registry updates into local copies while preserving your edits:
 
 ```bash
-npx @platejs/cli@beta sync @plate/<name>
+npx @platejs/cli sync @plate/<name>
 ```
 
 `plate sync` resolves path aliases from `components.json` and `tsconfig.json`,
@@ -197,8 +197,8 @@ records transformed output hashes in `.plate-ui-sync/last-sync.json`,
 auto-updates untouched files, auto-merges non-overlapping edits when a recorded
 base exists, and writes upstream unified diffs under `.plate-ui-sync/review/`
 whenever edits overlap or a file has no baseline yet. After merging a review
-diff, run `npx @platejs/cli@beta sync --accept` to advance the baseline, or run
-`npx @platejs/cli@beta sync --check` in CI to detect drift.
+diff, run `npx @platejs/cli sync --accept` to advance the baseline, or run
+`npx @platejs/cli sync --check` in CI to detect drift.
 
 Upgrading from Plate v53 to v54? Follow [Upgrade to v54](/docs/migration-v54).
 

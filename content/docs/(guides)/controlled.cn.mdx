@@ -1,30 +1,144 @@
 ---
-title: 受控编辑器值
-description: 控制初始值、持久化、替换和异步初始化。
+title: 受控值
+description: 控制初始值、持久化、替换以及外部加载。
 ---
 
-Plate 不是普通的受控文本输入。编辑器拥有内容、选择、历史、插件状态和规范化。本指南关注安全的控制点：初始值、变更持久化、显式替换、重置和延迟初始化。
+Plate 与普通的受控文本输入框不同。编辑器掌控内容、选区、历史记录、插件状态和规范化（normalization）。本指南将介绍安全的控制节点：同步初始值、更改持久化、显式替换、重置以及由外部掌控的加载。
 
-<Callout type="warning" title="不要控制每一次按键">
-  不要把 `valueOf(editor)` 镜像到 React state 后在每次变更时再传回编辑器。
-  这会和 Plate 的选择、历史和规范化相冲突，把普通输入变成整篇文档替换。
+## 值的所有权
+
+<Callout type="warning" title="请勿控制每次击键">
+  不要将 `valueOf(editor)` 镜像到 React state 中并在每次更改时传回。这会与 Plate 的选区/历史记录机制产生冲突，并将正常的打字操作变成全文档替换循环。
 </Callout>
 
 | 目标 | API |
 | --- | --- |
-| 设置初始内容。 | `useCreateEditor` 或 `createEditor` 的 `initialValue`。 |
-| 持久化编辑。 | `<EditorRoot onValueChange>` 或 `<EditorRoot onCommit>`。 |
+| 设置初始内容。 | `useCreateEditor` 或 `createEditor` 中的 `initialValue`。 |
+| 持久化编辑内容。 | `<EditorRoot onValueChange>` 或 `<EditorRoot onCommit>`。 |
 | 从编辑器外部替换内容。 | `editor.update((tx) => tx.value.replace({ children: value }))`。 |
 | 恢复初始内容。 | `editor.update((tx) => tx.value.replace({ children: initialValue }))`。 |
-| 延迟初始化。 | 省略 `initialValue` 加一次显式 `editor.update(...)`。 |
+| 延迟初始化。 | 省略 `initialValue` 并执行显式的 `editor.update(...)`。 |
 
-### 持久化变更
+<Steps>
 
-在 `onValueChange` 中提取纯文本时，把实时 `editor` 传给 `serializePlainText`
-并读取 `.data`：
+### 设置初始值
+
+将 `Value` 或同步初始化器传递给 `initialValue`。同步初始化器在解码 HTML 或其他模型感知格式时可以读取已编译的编辑器。
+
+```tsx title="components/editor.tsx" showLineNumbers
+import type { NodeJSON } from 'platejs';
+import { EditorRoot, useCreateEditor } from 'platejs/react';
+
+import { Editor, EditorContainer } from '@/components/editor/editor';
+
+const initialValue: readonly NodeJSON[] = [
+  {
+    children: [{ text: 'Initial value' }],
+    type: 'paragraph',
+  },
+];
+
+export function MyEditor() {
+  const editor = useCreateEditor({
+    initialValue,
+  });
+
+  return (
+    <EditorRoot editor={editor}>
+      <EditorContainer>
+        <Editor />
+      </EditorContainer>
+    </EditorRoot>
+  );
+}
+```
+
+### 持久化更改
+
+当只需文档值时，使用 `onValueChange`。
+
+```tsx title="components/editor.tsx" showLineNumbers {15-20,25-33,39-41}
+import {
+  type DocumentJSON,
+  type NodeJSON,
+  hasEdits,
+  valueOf,
+} from 'platejs';
+import { EditorRoot, useCreateEditor } from 'platejs/react';
+
+import { Editor, EditorContainer } from '@/components/editor/editor';
+
+const STORAGE_KEY = 'plate-value';
+
+const initialValue: readonly NodeJSON[] = [
+  {
+    children: [{ text: 'Autosaved value' }],
+    type: 'paragraph',
+  },
+];
+
+function saveValue(value: DocumentJSON, schemaId: string) {
+  localStorage.setItem(
+    STORAGE_KEY,
+    JSON.stringify({ document: value, schemaId })
+  );
+}
+
+function loadInitialValue(): DocumentJSON | readonly NodeJSON[] {
+  const saved = localStorage.getItem(STORAGE_KEY);
+  if (!saved) return initialValue;
+  const parsed: unknown = JSON.parse(saved);
+  return typeof parsed === 'object' &&
+    parsed !== null &&
+    'children' in parsed &&
+    Array.isArray(parsed.children)
+    ? (parsed as DocumentJSON)
+    : initialValue;
+}
+
+export function MyEditor() {
+  const editor = useCreateEditor({
+    initialValue: loadInitialValue(),
+  });
+
+  React.useEffect(
+    () =>
+      editor.subscribe((receipt) => {
+        if (hasEdits(receipt)) {
+          saveValue(valueOf(editor), editor.state.schema.id);
+        }
+      }),
+    [editor]
+  );
+
+  return (
+    <EditorRoot editor={editor}>
+      <EditorContainer>
+        <Editor />
+      </EditorContainer>
+    </EditorRoot>
+  );
+}
+```
+
+`onValueChange` 接收规范的提交上下文和完整的可序列化文档。持久化存储应保存 `{ document, schema }`，以便主 `children`、指定名称的 `roots`、持久化的 `meta` 和源 schema 标识保持在一起。在将来自存储的未知 JSON 传递给 `initialValue`、`rootsReplace(tx, ...)` 或 `migrateDocument` 之前，请对其进行验证。
 
 ```tsx title="components/editor.tsx"
-import * as React from 'react';
+import { hasEdits, valueOf } from 'platejs';
+import { EditorRoot } from 'platejs/react';
+
+editor.subscribe((receipt) => {
+  if (hasEdits(receipt)) {
+    console.info(editor.id, valueOf(editor));
+  }
+});
+
+<EditorRoot editor={editor} />;
+```
+
+若要在文档更改时提取纯文本，请将处于活跃状态的 `editor` 传递给 `serializePlainText` 并读取 `.data`：
+
+```tsx title="components/editor.tsx"
 import { hasEdits, serializePlainText } from 'platejs';
 import { EditorRoot } from 'platejs/react';
 
@@ -47,46 +161,141 @@ export function PlainTextEditor({
 }
 ```
 
-`serializePlainText` 从 `platejs` 和 `platejs/react` 导出，返回
-`{ data, diagnostics }` 而非纯字符串。实时编辑器使用
-`serializePlainText(editor).data`，未挂载编辑器的离线文档使用
-`serializePlainText(document, { plugins }).data`。不要只传 `value`。参阅
-[序列化](/docs/serializing#serialize-plain-text)。
+从 `platejs` 或 `platejs/react` 导入 `serializePlainText`。它返回 `{ data, diagnostics }`，而不是单纯的字符串。对于活跃的编辑器，使用 `serializePlainText(editor).data`；对于挂载编辑器之外的分离文档，使用 `serializePlainText(document, { plugins }).data`。请勿单独传递 `value`。如果需要增量字数、字符数和阅读时间统计，而无需在每次更改时重新序列化，请使用 `platejs/react` 中的 `useDocumentStats`。参见[导入与导出](/docs/serializing#serialize-plain-text)。
 
-### 延迟初始化
+### 替换或重置内容
 
-当协作层、多步骤加载器或异步请求拥有启动时机时，省略 `initialValue`。数据准备好后，用一次事务替换内容并设置选择。完整文档替换只对当前输入执行 schema 适配。历史持久化数据必须先通过 `migrateDocument` 转换，再进入替换事务。
+对外部更改使用事务组（transaction group）。`tx.value.replace(input, options?)` 接受 `DocumentJSON` 信封（`{ document, schema, selection? }`）或包含 `children`、`roots`、`meta`、`records` 和可选 `selection` 的快照对象，并拒绝任何其他字段。传入 `{ records: 'replace' }` 以替换存储的插件 records；默认情况下（`'merge'`），省略 `records` 会保留现有的 records。
 
-```tsx
-import { EditorContainer } from '@/components/editor/editor';
-function AsyncControlledEditor() {
-  const [initialValue, setInitialValue] = React.useState();
-  const [loading, setLoading] = React.useState(true);
+```tsx title="components/replace-controls.tsx" showLineNumbers
+import { type NodeJSON, rootsReplace } from 'platejs';
+import { useEditor } from 'platejs/react';
+
+import { Button } from '@/components/ui/button';
+
+const initialValue: readonly NodeJSON[] = [
+  {
+    children: [{ text: 'Initial value' }],
+    type: 'paragraph',
+  },
+];
+
+const replacementValue: readonly NodeJSON[] = [
+  {
+    children: [{ text: 'Replaced value' }],
+    type: 'paragraph',
+  },
+];
+
+export function ReplaceControls() {
+  const editor = useEditor();
+
+  return (
+    <div className="flex gap-2">
+      <Button
+        onClick={() => {
+          editor.update((tx) => {
+            rootsReplace(tx, undefined, replacementValue);
+          });
+        }}
+      >
+        Replace Value
+      </Button>
+      <Button
+        onClick={() => {
+          editor.update((tx) => {
+            rootsReplace(tx, undefined, initialValue);
+          });
+        }}
+      >
+        Reset Editor
+      </Button>
+    </div>
+  );
+}
+```
+
+<Callout type="info">
+  `rootsReplace(tx, ...)` 替换完整的可序列化文档。仅包含 children 的输入会移除已命名的 roots 并重置持久化的 meta，同时保留现有的插件 records，除非传入 `{ records: 'replace' }`。请将其用于显式的编辑器外部更改，而不是用于每次 `onValueChange`。
+</Callout>
+
+<ComponentPreview name="controlled-demo" caption="Load the published release to replace the whole document, edit it, then reset to the draft." />
+
+### 加载初始内容
+
+在构建编辑器之前加载远程内容。加载器负责处理中止、陈旧响应、重试和错误；编辑器接收单个同步的初始文档。
+
+```tsx title="components/async-editor.tsx" showLineNumbers
+import * as React from 'react';
+import type { DocumentJSON } from 'platejs';
+import { EditorRoot, useCreateEditor } from 'platejs/react';
+
+import { Editor, EditorContainer } from '@/components/editor/editor';
+
+function LoadedEditor({ initialValue }: { initialValue: DocumentJSON }) {
+  const editor = useCreateEditor({
+    initialValue,
+  });
+
+  return (
+    <EditorRoot editor={editor}>
+      <EditorContainer>
+        <Editor />
+      </EditorContainer>
+    </EditorRoot>
+  );
+}
+
+export function AsyncEditor() {
+  const [initialValue, setInitialValue] = React.useState<DocumentJSON | null>(
+    null
+  );
+
+  React.useEffect(() => {
+    const controller = new AbortController();
+
+    void fetch('/api/document', { signal: controller.signal })
+      .then((response) => response.json())
+      .then((data) => setInitialValue(data.content))
+      .catch((error) => {
+        if (error.name !== 'AbortError') throw error;
+      });
+
+    return () => controller.abort();
+  }, []);
+
+  if (!initialValue) return <p>Loading editor…</p>;
+
+  return <LoadedEditor initialValue={initialValue} />;
+}
+```
+
+### 手动初始化
+
+当启动后由其他系统掌控文档时（例如协同编辑或多步骤加载器），省略 `initialValue`。完整替换会针对当前输入运行配置的 schema 拟合。在替换事务之前，使用 `migrateDocument` 转换历史持久化数据。
+
+```tsx title="components/manual-init-editor.tsx" showLineNumbers {7,12-17}
+import * as React from 'react';
+import { EditorRoot, useCreateEditor } from 'platejs/react';
+
+import { Editor, EditorContainer } from '@/components/editor/editor';
+import { point, select, rootsReplace } from 'platejs';
+
+export function ManualInitEditor() {
   const editor = useCreateEditor();
 
   React.useEffect(() => {
-    // 模拟异步获取
-    setTimeout(() => {
-      setInitialValue([
-        {
-          type: 'paragraph',
-          children: [{ text: '已加载异步值！' }],
-        },
-      ]);
-      setLoading(false);
-    }, 1000);
-  }, []);
+    void fetch('/api/document')
+      .then((response) => response.json())
+      .then((data) => {
+        editor.update((tx) => {
+          rootsReplace(tx, undefined, data.persistedDocument.children);
+          const end = point(tx.state.doc.size());
 
-  React.useEffect(() => {
-    if (!loading && initialValue) {
-      editor.update((tx) => {
-        rootsReplace(tx, undefined, initialValue);
-        select(tx, point(0));
+          select(tx, end);
+        });
       });
-    }
-  }, [loading, initialValue, editor]);
-
-  if (loading) return <div>加载中…</div>;
+  }, [editor]);
 
   return (
     <EditorRoot editor={editor}>
@@ -98,4 +307,6 @@ function AsyncControlledEditor() {
 }
 ```
 
-<ComponentPreview name="controlled-demo" padding="md" />
+</Steps>
+
+大功告成。Plate 掌控活跃的编辑器状态；你的应用控制其周围的入口节点。

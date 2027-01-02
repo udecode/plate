@@ -1,13 +1,13 @@
 ---
-title: Plate 组件
-description: Plate React 组件的 API 参考。
+title: Components
+description: 在 React 中渲染可编辑编辑器、静态预览以及自定义节点原语。
 ---
 
-Plate 组件将 `Editor` 接入 React 渲染。可编辑编辑器使用 `EditorRoot` 和 `PlateView`，只读静态视图使用 `EditorPreview`，自定义插件组件则使用节点原语。
+Plate 组件将 `Editor` 连接到 React 渲染。使用 `EditorRoot` 和 `PlateView` 实现可编辑的编辑器，使用 `EditorPreview` 实现只读静态视图，在编写自定义插件组件时使用节点原语。
 
 ## 可编辑编辑器
 
-`EditorRoot` 管理编辑器 store，`PlateView` 在该 store 下渲染可编辑区域。
+`EditorRoot` 持有一个已挂载的编辑器视图并提供其上下文。`PlateView` 在该视图下渲染可编辑区域。
 
 ```tsx title="components/editor.tsx"
 import { EditorRoot, PlateView, useCreateEditor } from "platejs/react";
@@ -31,14 +31,12 @@ export function Editor() {
 ```
 
 <Callout type="warning" title="需要 Provider">
-  `PlateView` 必须渲染在 `EditorRoot` 下方。`useEditor()`
-  需要活动编辑器，否则会抛出错误。只有在控制器 UI 明确处理无活动编辑器时的
-  `null` 状态时，才使用 `useOptionalEditor()`。
+  `PlateView` 必须在 `EditorRoot` 下方渲染。`useEditor()` 要求存在活跃的编辑器，否则会抛出错误。仅在有意处理没有活跃编辑器时 `null` 状态的控制器 UI 中使用 `useOptionalEditor()`。
 </Callout>
 
-### Authored 视图
+### 审阅视图（Authored view）
 
-为安装了 [authored changes](/docs/authored-changes) 的编辑器传入 `authored`，选择初始 view：
+对于启用了[审阅变更](/docs/authored-changes)的编辑器，传入 `authored` 以选择其初始视图：
 
 ```tsx
 import { authoredSetView } from 'platejs/authored';
@@ -54,15 +52,15 @@ authoredSetView(editor, { intent: 'propose' });
 | `authored` 值 | 行为 |
 | --- | --- |
 | `{ intent: 'edit' }` | 显示待处理的插入和删除，并按原样应用编辑。 |
-| `{ intent: 'propose' }` | 显示待处理的插入和删除，并把编辑记录为当前作者的 proposal。 |
-| `{ preview: 'proposed' }` | 显示接受全部待处理 change 后的内容。普通编辑会抛出错误，但部分其他写入仍会修改文档，例如带决定的 update、撤销和重做，以及远程协作变更。 |
-| `{ preview: 'accepted' }` | 显示拒绝全部待处理 change 后的内容。普通编辑会抛出错误，但部分其他写入仍会修改文档，例如带决定的 update、撤销和重做，以及远程协作变更。 |
+| `{ intent: 'propose' }` | 显示待处理的插入和删除，并将编辑记录为当前作者的建议。 |
+| `{ preview: 'proposed' }` | 显示所有待处理变更均被接受的状态。普通编辑时抛出错误，但其他某些写入仍会修改文档，例如做出决定的更新、撤销/重做以及远程协作变更。 |
+| `{ preview: 'accepted' }` | 显示所有待处理变更均被拒绝的状态。普通编辑时抛出错误，但其他某些写入仍会修改文档，例如做出决定的更新、撤销/重做以及远程协作变更。 |
 
-该属性要求已安装 authored capability。每个 `EditorRoot` 独立配置一个 view，因此同一文档的两个 view 可以使用不同的值。修改该值会更新该 view，但不会重新挂载。使用等价值重新渲染时，会保留通过 `AuthoredPlugin` 的 `api.setView` 做出的 view 切换。该属性不会修改已保存的文档，也不会接受或拒绝建议。
+该属性需要安装 authored 功能支持。每个 `EditorRoot` 独立配置自己的视图，因此同一文档的两个视图可以使用不同的值。更改该值会更新相应视图而无需重新挂载。使用等效值重新渲染会保留通过 `AuthoredPlugin` 的 `api.setView` 所做的视图更改。该属性不会更改已保存的文档，也不会接受或拒绝建议。
 
 ## 只读视图
 
-需要渲染内容和 Plate 复制行为，但不需要可编辑区域时，请使用 `EditorPreview`。
+当需要渲染内容并保留 Plate 复制行为而无需可编辑区域时，使用 `EditorPreview`。
 
 ```tsx title="components/read-only-editor.tsx"
 import { EditorPreview, useCreateEditor } from "platejs/react";
@@ -81,27 +79,23 @@ export function ReadOnlyEditor() {
 }
 ```
 
-`EditorPreview` 默认通过 `onCopy` 将 Plate fragment 数据写入剪贴板；传入自定义 `onCopy` prop 后则使用你的处理器。
+`EditorPreview` 上的默认 `onCopy` 处理函数会将 Plate 片段数据写入剪贴板。传入 `onCopy` 可提供自定义处理函数。
 
 ## 编辑器布局
 
-`EditorFrame` 和 滚动容器 都是可选的。最小编辑器只需要 `EditorRoot`
-和一个可编辑区域：`platejs/react` 提供的 `PlateView`，或
-[Editor registry 组件](/docs/components/editor)提供的带样式的 `Editor`。
+`EditorFrame` 和编辑器滚动容器是可选的。最小化的编辑器仅需要 `EditorRoot` 和一个可编辑区域：来自 `platejs/react` 的 `PlateView`，或者来自 [Editor registry 项](/docs/components/editor)的带样式的 `Editor`。
 
-| 布局 | 组件结构 | 高度设置位置 |
+| 布局 | 组合方式 | 设置高度的位置 |
 | --- | --- | --- |
-| 随内容增长、类似 textarea 的编辑器 | `Editor` | 在 `Editor` 上设置最小高度。 |
-| 有独立滚动区域的编辑器 | 滚动容器 → `Editor` | 在 滚动容器 上设置高度。 |
-| 固定工具栏与滚动内容共享一个面板 | `EditorFrame` → 工具栏 + 滚动容器 → `Editor` | 在 `EditorFrame` 上设置面板总高度。 |
+| 自动增高、类似 textarea 的编辑器 | `Editor` | 在 `Editor` 上设置最小高度。 |
+| 自带滚动区域的编辑器 | 滚动容器 → `Editor` | 在滚动容器上设置高度。 |
+| 在一个面板中包含固定工具栏和滚动内容 | `EditorFrame` → 工具栏 + 滚动容器 → `Editor` | 在 `EditorFrame` 上设置面板总高度。 |
 
-三种结构都放在 `EditorRoot` 内。`EditorFrame` 是复制到项目中的 UI 布局组件，
-不是 `platejs/react` 的导出。它提供 flex 列布局，也可以用具有相同尺寸行为的自定义布局替代。
+所有这三种组合都在 `EditorRoot` 内部渲染。`EditorFrame` 是复制出来的 UI 布局组件，不是 `platejs/react` 的导出项。它提供一个 flex 列布局，可以使用具有相同尺寸调整行为的自定义布局进行替换。
 
-### 最小编辑器
+### 最小化编辑器
 
-使用 `variant="none"` 不应用文档布局的内边距和高度样式。以下编辑器随内容增长，
-不需要这两个包裹组件：
+使用 `variant="none"` 忽略已复制编辑器的文档尺寸内边距和高度样式。该编辑器无需任何包装器即可随内容自适应增高：
 
 ```tsx title="components/message-editor.tsx"
 import { EditorRoot, useCreateEditor } from 'platejs/react';
@@ -114,9 +108,9 @@ export function MessageEditor() {
   return (
     <EditorRoot editor={editor}>
       <Editor
-        aria-label="消息"
+        aria-label="Message"
         className="min-h-24 rounded-md border p-3"
-        placeholder="输入消息..."
+        placeholder="Write a message..."
         variant="none"
       />
     </EditorRoot>
@@ -126,28 +120,23 @@ export function MessageEditor() {
 
 ### 可滚动编辑器
 
-如果需要有界的编辑区域而不需要固定工具栏，添加 滚动容器 并直接在它上面
-设置高度即可，无需 `EditorFrame`：
+对于没有固定工具栏的有界编辑区域，将 `Editor` 包裹在来自 `@/components/editor/editor` 的复制滚动容器中，并直接在容器上设置高度。不需要使用 `EditorFrame`：
 
 ```tsx
 import { Editor, EditorContainer } from '@/components/editor/editor';
 
 <EditorRoot editor={editor}>
   <EditorContainer className="h-48 rounded-md border">
-    <Editor aria-label="消息" className="min-h-full p-3" variant="none" />
+    <Editor aria-label="Message" className="min-h-full p-3" variant="none" />
   </EditorContainer>
 </EditorRoot>
 ```
 
-滚动容器 将其 `div` 注册为编辑器的滚动元素，并将 `beforeContainer`
-和 `afterContainer` 插件 slot 渲染为兄弟元素。如果安装的 kit 使用这些 slot，
-即使不需要固定高度，也要保留容器；省略容器也会省略这些 UI。没有注册的容器时，
-滚动元素查询会回退到编辑器根元素或可编辑元素。
+复制的滚动容器将 `Editor` 包裹在一个滚动的 `div` 中，并在其周围渲染容器级 UI 修饰。没有滚动容器时，滚动查找会回退到编辑器根节点或可编辑元素。
 
-### 固定工具栏与滚动内容
+### 固定工具栏和滚动内容
 
-固定工具栏与内部滚动的编辑器可以通过 `EditorFrame` 共享有界高度。
-工具栏独占一行，滚动容器 在剩余空间内滚动：
+对于带有固定工具栏和内部滚动编辑器的场景，使用 `EditorFrame` 共享有界高度。工具栏占据独立一行，滚动容器在剩余空间中滚动：
 
 ```tsx
 import {
@@ -165,40 +154,38 @@ import {
 </EditorRoot>
 ```
 
-此结构要求编辑器包含 [FixedToolbarKit](/docs/toolbar)，由它通过 `beforeContainer`
-渲染工具栏。手动渲染时，将 `FixedToolbar` 放在 frame 内、滚动容器 之前。
-为 frame 设置明确的高度，或为父元素设置明确的高度以供 `h-full` 填满。
-frame 本身不会强制指定一个固定高度。
+该组合假设编辑器包含 [FixedToolbarKit](/docs/toolbar)。对于手动配置的工具栏，请在 frame 内部的滚动容器之前直接放置 `FixedToolbar`。设置显式的 frame 高度，或者为其父级赋予明确的高度以便 `h-full` 撑满。Frame 本身不强制设置固定高度。
 
 ## 组件映射
 
-| 组件             | 用途                                                                                |
-| ---------------- | ----------------------------------------------------------------------------------- |
-| `EditorRoot`          | 单个编辑器实例的 context provider。                                                   |
-| `PlateView`   | 可编辑 Plate 区域，支持插件事件、Decoration、renderer、快捷键和编辑器 effect。      |
-| `EditorPreview`      | 支持 Plate fragment 复制的静态只读渲染。                                            |
-| 滚动容器 | 编辑器容器 `div`，并提供 `beforeContainer` 和 `afterContainer` 插件 slot。          |
-| `EditorElement`   | block 和 inline 元素的默认 renderer。                                               |
-| `EditorLeaf`      | 文本片段的默认持久 mark renderer。                                                    |
-| `TextNode`      | 单个文本节点全部渲染片段的默认外层 wrapper。                                         |
+| 组件 | 用途 |
+| ------------------------ | ------------------------------------------------------------------------------------------------ |
+| `EditorRoot` | 单个已挂载编辑器视图的生命周期和上下文。 |
+| `PlateView` | 可编辑的 Plate 区域，包含插件事件、修饰（decorations）、渲染器、快捷键和编辑器副作用。 |
+| `EditorPreview` | 静态只读渲染，支持 Plate 片段复制。 |
+| `NodeSelectionHighlight` | 所选可选块的高亮覆盖层。 |
+| `NodeSelectionDrag` | 空白区域指针拖拽选区、其拖拽矩形框，以及移动块选区的方向键。 |
+| `EditorElement` | 块级和行内元素的默认元素渲染器。 |
+| `EditorLeaf` | 文本分段的默认持久化标记（mark）渲染器。 |
+| `TextNode` | 单个文本节点的所有渲染分段的默认包装器。 |
 
 ## 渲染管线
 
-`PlateView` 通过自身的编辑区域 props 和已安装插件组合行为。结构 renderer 和 Decoration source 由插件持有。通过公开的组件和插件 slot 组合界面；`PlateView` 负责内部生命周期。
+`PlateView` 通过固有区域属性和已安装插件组合其可编辑行为。结构渲染器和修饰源（Decoration sources）由插件拥有。自由组合公共组件和插件插槽；`PlateView` 自行管理其内部生命周期。
 
-`PlateView` 将 `slots.wrapRoot` 组合在每个可编辑视图的外层，并向每个根 slot 提供该视图的 `editableRef`。挂载前和卸载后，ref 为 `null`；集成在提交后读取它，并清理当时捕获的元素。功能 kit 使用此边界管理必需的 React 集成。
+`PlateView` 在每个可编辑视图周围组合 `slots.wrapRoot`，并向每个 root 插槽提供其 `editableRef`。该 ref 在挂载前和卸载后均为 `null`；集成代码在 commit 后读取它，并在适当时清理所捕获的元素。Feature kit 使用此边界进行必要的 React 集成。
 
-| 阶段           | 来源                                                                                                |
-| -------------- | --------------------------------------------------------------------------------------------------- |
-| 编辑器上下文 | `EditorRoot` 提供编辑器及插件 Decoration source，`PlateView` 选择内容根。 |
-| Editable props | `PlateView` 串联插件 DOM 事件，以及插件持有的 element、leaf 和 text renderer。                    |
-| 插件 slot      | `slots.wrapRoot`、`slots.wrapContent`、`slots.beforeEditable` 和 `slots.afterEditable` 组合可编辑区域。               |
-| 生命周期 | `PlateView` 自动管理快捷键、编辑器引用、控制器注册和清理。 |
-| 只读状态 | `disabled` 强制只读；`PlateView` 的 `readOnly` 优先于 `EditorRoot` 提供的值。 |
+| 阶段 | 来源 |
+| --------------- | ------------------------------------------------------------------------------------------------------- |
+| 编辑器上下文 | `EditorRoot` 提供编辑器和插件修饰源；`PlateView` 选择内容根。 |
+| 可编辑属性 | `PlateView` 传递插件 DOM 事件以及插件拥有的 element、leaf 和 text 渲染器。 |
+| 插件插槽 | `slots.wrapRoot`、`slots.wrapContent`、`slots.beforeEditable` 和 `slots.afterEditable` 组合出可编辑区域。 |
+| 生命周期 | `PlateView` 自动管理快捷键、编辑器 ref、控制器注册和清理工作。 |
+| 只读状态 | `disabled` 强制只读；`PlateView` 可覆盖 `EditorRoot` 提供的 `readOnly` 值。 |
 
 ## 节点原语
 
-在插件组件中使用 `EditorElement`、`EditorLeaf` 和 `TextNode`。它们会将 Plate attributes 与你的 `className`、`style` 和 `ref` 合并。
+在插件组件内部使用 `EditorElement`、`EditorLeaf` 和 `TextNode`。它们会将 Plate 属性与自定义的 `className`、`style` 和 `ref` 合并。
 
 ```tsx title="components/paragraph-element.tsx"
 import {
@@ -211,18 +198,23 @@ export function ParagraphElement(props: EditorElementProps) {
 }
 ```
 
-组件属于单个插件时，传入插件 descriptor。props 会推断该插件配置的元素类型。当其他插件向该节点贡献持久化元素属性时，传入可选的第二个 contributor 类型参数（`EditorElementProps<typeof Plugin, typeof ContributorPlugin>`）。
+当组件归属于某个插件时，传入插件描述符。Props 会推断出该插件配置的元素类型。当另一个插件向渲染的节点提供持久化元素属性时，传入可选的第二个贡献者类型参数（`EditorElementProps<typeof Plugin, typeof ContributorPlugin>`）。
 
 ```tsx title="components/quote-element.tsx"
-import { QuotePlugin } from "@/components/editor/quote-plugin";
+import { definePlugin, schemaContribution } from "platejs";
 import { EditorElement, type EditorElementProps } from "platejs/react";
 
-export function QuoteElement(props: EditorElementProps<typeof QuotePlugin>) {
+const QuotePlugin = definePlugin({
+  key: "quote",
+  build: () => [schemaContribution({ elements: { quote: {} } }, "quote")],
+});
+
+export function QuoteElement(props: EditorElementProps) {
   return <EditorElement as="blockquote" {...props} />;
 }
 ```
 
-没有插件所有者的底层 renderer 基础设施使用原始 render contract：
+没有插件归属的低级渲染器基础结构则使用原生渲染契约：
 
 ```tsx
 import type { ElementNode } from "platejs";
@@ -235,194 +227,197 @@ export function TypedElement<TElement extends ElementNode>(
 }
 ```
 
-当 schema 元素拥有命名内容根时，通过类型化的 `slots.contentRoot(slot)` 函数渲染。相同组件可用于交互式和静态渲染；Plate 会选择可编辑根视图或静态根子节点。
+当模式（schema）元素拥有命名内容根时，通过 `NestedContentRootSlot` 进行渲染。同一个组件在交互式和静态渲染中均可使用；Plate 会根据场景选择可编辑根视图或静态根子节点。
 
 ```tsx title="components/figure-element.tsx"
-import { FigurePlugin } from "@/components/editor/figure-plugin";
-import type { EditorElementProps } from "platejs/react";
+import { definePlugin, schemaContribution } from "platejs";
+import {
+  EditorElement,
+  type EditorElementProps,
+  NestedContentRootSlot,
+} from "platejs/react";
 
-export function FigureElement({
-  attributes,
-  children,
-  slots,
-}: EditorElementProps<typeof FigurePlugin>) {
+const FigurePlugin = definePlugin({
+  key: "figure",
+  build: () => [
+    schemaContribution(
+      {
+        elements: {
+          figure: {},
+        },
+        roots: { caption: "block+" },
+      },
+      "figure"
+    ),
+  ],
+});
+
+export function FigureElement(props: EditorElementProps) {
+  const captionRoot = props.element.childRoots?.caption;
+
   return (
-    <figure {...attributes}>
-      {children}
-      <figcaption>{slots.contentRoot("caption")}</figcaption>
-    </figure>
+    <EditorElement as="figure" {...props}>
+      {props.children}
+      {captionRoot && (
+        <figcaption>
+          <NestedContentRootSlot rootKey={captionRoot} slotName="caption" />
+        </figcaption>
+      )}
+    </EditorElement>
   );
 }
 ```
 
-| 原语                | 行为                                                                                                                                                                                          |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `EditorElement`      | 添加 `data-editor-node="element"`，保留 Plate 的 `data-editor-node-key`，提供类型化的元素自有 content-root slot，并在需要时添加 directional-affinity spacer。 |
-| `EditorLeaf`         | 在文本片段外渲染持久 mark，并在需要时添加 hard-affinity spacer。                                                                                                                              |
-| `TextNode`         | 在所有 mark 和 Decoration 片段外渲染单个文本节点 wrapper。                                                                                                                                                  |
+| 原语 | 行为 |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `EditorElement` | 添加 `data-editor-node="element"`，保留 Plate 的 `data-editor-node-key`，暴露类型化的元素专属内容根插槽，并在需要时添加定向亲和占位符（directional-affinity spacers）。 |
+| `EditorLeaf` | 在文本分段周围渲染持久化标记，并在需要时添加硬亲和占位符（hard-affinity spacers）。 |
+| `TextNode` | 在所有标记和修饰分段周围渲染单个文本节点包装器。 |
+
+## 节点选择（Node selection）
+
+Plate 将节点选区保存在编辑器模型中。Plate React 提供了两个独立的 DOM 原语，分别用于其视觉呈现以及指针和键盘输入。在同一个 `EditorRoot` provider 下，将它们作为兄弟节点组合在 `PlateView` 之后。
+
+```tsx title="components/editor.tsx"
+import {
+  NodeSelectionDrag,
+  NodeSelectionHighlight,
+  PlateView,
+  type PlateViewProps,
+} from "platejs/react";
+
+export function Editor(props: PlateViewProps) {
+  return (
+    <>
+      <PlateView {...props} />
+      <NodeSelectionHighlight className="z-1 bg-editor-primary/[.13]" />
+      <NodeSelectionDrag
+        className="z-50 border border-editor-primary/25 bg-editor-primary/15"
+      />
+    </>
+  );
+}
+```
+
+`NodeSelectionHighlight` 通过 portal 将高亮投射到块选区的每个块中。对象选区（例如点击的图片）不会获得高亮；对象自身的组件会自行绘制其选中状态。
+`NodeSelectionDrag` 将活跃的拖拽矩形渲染在你放置它的位置（在 `PlateView` 旁），因此围绕编辑器的层叠上下文（stacking context）也会包含该矩形。它会将矩形裁剪到编辑器的可见区域内，并通过编辑器的选区 API 写入相交的块。选区候选元素必须通过 `editor.state.schema.isBlockContent(element)`，并且在编译后的模式中是可选中的（`selectableFacet`）。
+
+当选中的块共享同一个父级时，`ArrowUp` 和 `ArrowDown` 会选择前一个或后一个兄弟块并将其滚动到视图中。因内容边界导致未挂载的兄弟节点会终止移动。`Shift` 键可从锚点块扩展或收缩选区。表格单元格选区保留其自身的 `Shift` 单元格扩展，对象选区则保留对象自带的不带 `Shift` 的方向键行为。
+
+在拖拽之外，`Escape` 键会将节点选区折叠到其焦点块末尾的光标，或者当该块是图片等对象时折叠到紧随其后的位置。菜单、工具栏和插件的 keydown 处理函数会优先接收 `Escape` 事件，并在其中之一处理该事件时保留选区。只读编辑器会保留该选区。
+
+Escape、指针取消、窗口失焦以及只读状态切换都会停止当前拖拽并丢弃待处理的移动。先前已发布的选区会保留在模型中。Shift 锚点会在文档发生更改时根据节点身份保持追踪。
+
+结构内部可以通过 `blockContent: false` 选择停用。拥有自定义高亮几何结构的块可设置 `data-node-selection-highlight="self"`，并可以通过 `useNodeSelection({ mode: "node" })` 读取其确切状态。当块的可选区域小于其元素时（例如正文上方的 Details 标题），将其后代标记为 `data-node-selection-target`，拖拽选区将只计算该后代。
+
+拖拽从可编辑区域自身的空白处开始。若希望同时支持从编辑器周围的页面开始拖拽，请将容纳编辑器的元素作为 `container` 传入，通常是页面的滚动容器。这样鼠标或手写笔拖拽也可以从容器自身的空白处以及容器内带有 `data-node-selection-start` 的每个元素开始。此类拖拽的矩形会裁剪至容器的可见区域，而从可编辑区域开始的拖拽仍裁剪至编辑器。
+
+只有被按下的元素才有效。被标记元素的子元素不会自动带上标记，因此封面图片需要自行携带该属性，而标记封面内部的按钮仍可正常接收点击。容器与编辑器之间的包装器属于独立元素，因此当希望从其内边距开始拖拽时需对其进行标记。添加标记会将该元素的拖拽移交给块选区。在带有标记的文本上拖拽会选择块而不是文本，而带有标记的图片不会触发原生拖拽。避免在控件及其子元素上添加该属性。`data-node-selection-start="false"` 可关闭标记，或者关闭容器自身的空白区域响应。
+
+在这些区域上的按下操作会保留给页面，直到指针移动超过 4 像素，因此该处的单击或双击仍能到达页面。若要为页面保留拖拽行为，可以在 `pointerdown` 或移动达到 4 像素时的第一次 `pointermove` 上调用 `preventDefault()`。触摸操作仍会滚动页面，在滚动条或可编辑内容上的按下操作绝不会触发块拖拽。
+
+```tsx title="components/page.tsx"
+export function Page({ cover }: { cover: string }) {
+  const editor = useCreateEditor();
+  const [container, setContainer] = React.useState<HTMLElement | null>(null);
+
+  return (
+    <main ref={setContainer} className="h-full overflow-y-auto">
+      <div data-node-selection-start className="relative h-48">
+        <img data-node-selection-start alt="" src={cover} />
+        <button type="button">Change cover</button>
+      </div>
+      <EditorRoot editor={editor}>
+        <PlateView />
+        <NodeSelectionHighlight className="z-1 bg-editor-primary/[.13]" />
+        <NodeSelectionDrag
+          className="z-50 border border-editor-primary/25 bg-editor-primary/15"
+        />
+      </EditorRoot>
+    </main>
+  );
+}
+```
+
+复制的 `Editor` 在渲染自己的 `NodeSelectionDrag` 时未传入 `container`。若要支持从编辑器周围的页面开始拖拽，请按上述方式组合 `EditorRoot`、`PlateView` 和 `NodeSelectionDrag`。
+
+| 原语 | DOM 契约 |
+| ------------------------ | ------------------------------------------------------------------------------------------------ |
+| `NodeSelectionHighlight` | 接收除 `children` 外的 `div` 属性；渲染带有必需 inset 定位的 `data-slot="node-selection-highlight"`。 |
+| `NodeSelectionDrag` | 接收除 `children` 外的 `div` 属性以及 `container`；渲染带有必需 fixed 定位的 `data-slot="node-selection-drag"`。 |
+
+使用[选区 API](/docs/api/selection)进行模型的读取和写入。复制的 Editor 组合方式请参考[节点选择演示](/blocks/node-selection-demo)。
 
 ## API 参考
 
 ### `EditorRoot`
 
-单个编辑器实例的根 provider。
+单个编辑器实例的根 Provider。
 
-<API name="EditorRoot">
-  <APIProps>
-    <APIItem name="editor" type="Editor | null">
-      编辑器实例。为 `null` 时，`EditorRoot` 不渲染任何内容。
-    </APIItem>
-    <APIItem name="children" type="React.ReactNode">
-      可读取 Plate store 的 React 子节点。
-    </APIItem>
-    <APIItem name="authored" type="AuthoredView" optional>
-      设置当前已挂载的 authored view：`edit` 或 `propose` intent，或
-      `accepted` 或 `proposed` preview。Preview 遇到普通编辑会抛出错误，但部分其他写入仍会修改文档，例如带决定的 update、撤销和重做，以及远程协作变更。切换 view 不会接受或拒绝待处理 change。
-    </APIItem>
-    <APIItem name="readOnly" type="boolean" optional>
-      提供给内容区域的只读状态。默认为 `editor.state.readOnly`。
-    </APIItem>
-    <APIItem name="primary" type="boolean" optional>
-      将编辑器注册为 `EditorRoot` 的主编辑器。
-    </APIItem>
-    <APIItem
-      name="onCommit"
-      type="({ commit, editor, snapshot }) => void"
-      optional
-    >
-      在 `EditorRoot` provider 的生命周期内观察每个已发布的编辑器 commit。
-    </APIItem>
-    <APIItem
-      name="onValueChange"
-      type="({ commit, editor, snapshot, value: DocumentJSON }) => void"
-      optional
-    >
-      观察改变可序列化文档的 commit。`value` 包含主 `children`、命名 `roots`
-      和持久化 `meta`。
-    </APIItem>
-    <APIItem
-      name="onSelectionChange"
-      type="({ commit, editor, selection, snapshot }) => void"
-      optional
-    >
-      观察改变主根选区的 commit。
-    </APIItem>
-    <APIItem
-      name="onNodeChange"
-      type="({ editor, kind, node, path, previousNode, previousPath, commit }) => void"
-      optional
-    >
-      在 `EditorRoot` provider 的生命周期内观察规范化节点变更。
-    </APIItem>
-    <APIItem
-      name="onTextChange"
-      type="({ editor, node, path, previousPath, previousText, text, commit }) => void"
-      optional
-    >
-      在 `EditorRoot` provider 的生命周期内观察规范化文本变更。
-    </APIItem>
-    <APIItem name="suppressInstanceWarning" type="boolean" optional>
-      关闭应用加载了多份 `platejs` 包时显示的警告。
-    </APIItem>
-  </APIProps>
-</API>
+**属性**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `editor` | `Editor \| null` | 编辑器实例。为 `null` 时，`EditorRoot` 不渲染任何内容。 |
+| `children` | `React.ReactNode` | 可以读取所选编辑器上下文的 React 子节点。 |
+| `authored` | `AuthoredView` *(可选)* | 设置此已挂载的审阅视图：`edit` 或 `propose` 意图，或者 `accepted` 或 `original` 预览（普通编辑时会抛出错误，但其他某些写入仍会更改文档，例如做出决定的更新、撤销/重做以及远程协作变更）。更改视图不会接受或拒绝待处理的变更。 |
+| `lens` | `EditorLens` *(可选)* | 投射此挂载视图的双向可写 lens。 |
+| `nested` | `NestedEditorOptions` *(可选)* | 当此独立的 `EditorRoot` 挂载在父级 `PlateView` 内部时的策略。 |
+| `readOnly` | `boolean` *(可选)* | 提供给内容视图的只读状态。默认为 `editor.state.readOnly`。 |
+| `primary` | `boolean` *(可选)* | 将编辑器注册为 `EditorRoot` 的主编辑器。 |
+| `onCommit` | `({ commit, editor, snapshot }) => void` *(可选)* | 在 `EditorRoot` provider 的生命周期内监听每一次发布的编辑器 commit。 |
+| `onValueChange` | `({ commit, editor, snapshot, value: DocumentJSON }) => void` *(可选)* | 监听更改可序列化文档的 commit。`value` 包含主要的 `children`、具名 `roots` 以及持久化的 `meta`。 |
+| `onSelectionChange` | `({ commit, editor, selection, snapshot }) => void` *(可选)* | 监听更改主根选区的 commit。 |
+| `onNodeChange` | `({ editor, kind, node, path, previousNode, previousPath, commit }) => void` *(可选)* | 在 `EditorRoot` provider 的生命周期内监听规范节点变更。 |
+| `onTextChange` | `({ editor, node, path, previousPath, previousText, text, commit }) => void` *(可选)* | 在 `EditorRoot` provider 的生命周期内监听规范文本变更。 |
+| `suppressInstanceWarning` | `boolean` *(可选)* | 关闭应用加载了多个 `platejs` 包副本时显示的警告。 |
 
 ### `PlateView`
 
-`EditorRoot` 编辑器的可编辑区域。
+针对 `EditorRoot` 编辑器的可编辑区域。
 
-<API name="PlateView">
-  <APIProps>
-    <APIItem name="autoFocus" type="boolean" optional>
-      视图挂载时将焦点移入编辑器。
-    </APIItem>
-    <APIItem name="onMount" type="(mounted: Mounted | null) => void" optional>
-      挂载完成时传入挂载视图，卸载时传入 `null`。
-    </APIItem>
-    <APIItem name="readOnly" type="boolean" optional>
-      覆盖 `EditorRoot` 提供的只读值。
-    </APIItem>
-    <APIItem name="placeholder" type="string" optional>
-      空文档时写入首块 `data-placeholder` 的占位文本。
-    </APIItem>
-    <APIItem name="root" type="string" optional>
-      此可编辑区域渲染的命名文档根。省略时使用主根。
-    </APIItem>
-    <APIItem name="rootKind" type="'blocks' | 'set'" optional>
-      根的布局类型（`'set'` 用于无序白板块）。
-    </APIItem>
-    <APIItem name="virtual" type="PlateViewProps['virtual']" optional>
-      长文档的视口虚拟化配置。
-    </APIItem>
-    <APIItem
-      name="onKeyDown"
-      type="React.KeyboardEventHandler<HTMLDivElement>"
-      optional
-    >
-      可编辑区域上的 React 键盘事件处理函数。
-    </APIItem>
-    <APIItem name="role" type="string" optional>
-      可编辑元素的 ARIA role。
-    </APIItem>
-    <APIItem name="style" type="React.CSSProperties" optional>
-      可编辑元素的 style 对象。
-    </APIItem>
-  </APIProps>
-</API>
+**属性**
 
-`PlateView` 还接受 `DOMHandlers` 中列出的 DOM handler props，包括剪贴板、composition、焦点、键盘、pointer、鼠标、drag、touch、media 和表单 handler。
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `autoFocus` | `boolean` *(可选)* | 区域挂载时聚焦编辑器。 |
+| `onMount` | `(mounted: Mounted \| null) => void` *(可选)* | 挂载后以挂载的视图调用，卸载时传入 `null`。 |
+| `readOnly` | `boolean` *(可选)* | 覆盖 `EditorRoot` 提供的只读值。 |
+| `placeholder` | `string` *(可选)* | 为空时写入第一个块上的 `data-placeholder` 占位文本。 |
+| `root` | `string` *(可选)* | 由此可编辑区域渲染的命名文档根。主根请省略。 |
+| `rootKind` | `'blocks' \| 'set'` *(可选)* | 根的布局类型（`'set'` 用于无序画板风格的块）。 |
+| `ref` | `React.Ref<HTMLDivElement>` *(可选)* | 附加到可编辑 DOM 元素的 ref。 |
+| `virtual` | `VirtualRows` *(可选)* | `platejs/dom` 中 `virtual()` 的返回值。仅在页面上保留视口附近的块。 |
+| `onKeyDown` | `React.KeyboardEventHandler<HTMLDivElement>` *(可选)* | 可编辑区域上的 React 键盘事件处理函数。 |
+| `role` | `string` *(可选)* | 可编辑元素的 ARIA role。 |
+| `style` | `React.CSSProperties` *(可选)* | 可编辑元素的样式对象。 |
+
+`PlateView` 还接收 `DOMHandlers` 中列出的 DOM 处理函数属性，包括剪贴板、输入法合成（composition）、焦点、键盘、指针、鼠标、拖拽、触摸、媒体和表单处理函数。
 
 ### `EditorPreview`
 
-支持 Plate 复制的只读静态 renderer。
+支持 Plate 复制的只读静态渲染器。接收与 `platejs/static` 中的 `EditorStatic` 相同的渲染属性。
 
-<API name="EditorPreview">
-  <APIProps>
-    <APIItem name="editor" type="Editor">
-      要渲染的编辑器。
-    </APIItem>
-    <APIItem
-      name="onCopy"
-      type="React.ClipboardEventHandler<HTMLDivElement>"
-      optional
-    >
-      覆盖默认的 Plate fragment 复制 handler。
-    </APIItem>
-    <APIItem name="className" type="string" optional>
-      由 `EditorStatic` 与 `editor-editor` class 合并。
-    </APIItem>
-    <APIItem name="style" type="React.CSSProperties" optional>
-      传给静态根 `div` 的 style 对象。
-    </APIItem>
-  </APIProps>
-</API>
+**属性**
 
-### 滚动容器
-
-可选的容器 `div`，用于注册编辑器的滚动元素并渲染插件容器 slot。
-`PlateView` 可以独立使用。包内组件不带滚动样式；请自行添加，或使用带样式的
-[Editor registry 组件](/docs/components/editor)。最小编辑器、可滚动编辑器和固定工具栏
-的组合方式见[编辑器布局](#编辑器布局)。
-
-<API name="PlateView">
-  <APIProps>
-    <APIItem name="children" type="React.ReactNode" optional>
-      渲染在容器内的内容。
-    </APIItem>
-    <APIItem
-      name="...props"
-      type="React.HTMLAttributes<HTMLDivElement>"
-      optional
-    >
-      传给容器 `div` 的 HTML props。兄弟 slot 接收 `containerRef`，不接收这些 props。
-    </APIItem>
-  </APIProps>
-</API>
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `editor` | `Editor` | 要渲染的编辑器。 |
+| `document` | `DocumentJSON` *(可选)* | 要渲染的完整文档，替代编辑器的当前文档。与 `fragment` 互斥。 |
+| `fragment` | `Value` *(可选)* | 通过 `schema.assertFragment` 验证的块片段，不强制执行根前缀规则。与 `document` 互斥。 |
+| `presentation` | `readonly Plugin[]` *(可选)* | 用于绘制节点和静态修饰的静态插件，同时保留实时编辑器的模式和设置。 |
+| `inertRemoteMedia` | `boolean` *(可选)* | 在渲染的元素上标记 `data-editor-inert-media`，以使静态媒体组件保持远程 URL 处于惰性状态。 |
+| `onCopy` | `React.ClipboardEventHandler<HTMLDivElement>` *(可选)* | 覆盖默认的 Plate 片段复制处理函数。 |
+| `className` | `string` *(可选)* | 由 `EditorStatic` 与 `editor-editor` 类合并。 |
+| `style` | `React.CSSProperties` *(可选)* | 传递给静态根 `div` 的样式对象。 |
 
 ### 渲染原语
 
-| API            | 默认元素           | 说明                                                                                                         |
-| -------------- | ------------------ | ------------------------------------------------------------------------------------------------------------ |
-| `EditorElement` | `div`              | 接受 `as`、`attributes`、`className`、`style`、`ref`、`element`、`path`、`editor`、`plugin` 和 `insetProp`。 |
-| `EditorLeaf`    | `span`             | 接受 `as`、`attributes`、`className`、`style`、`ref`、`leaf`、`text`、`editor`、`plugin` 和 `inset`。        |
-| `TextNode`    | `span`             | 接受 `as`、`attributes`、`className`、`style`、`ref`、`text`、`editor` 和 `plugin`。                         |
+| API | 默认元素 | 说明 |
+| -------------- | ------------------ | ------------------------------------------------------------------------------------------------ |
+| `EditorElement` | `div` | 接收 `as`、`className`、`style`、`ref`、`element`、`nodeKey` 和 `editor`。 |
+| `TextNode` | `span` | 渲染文本分段周围的默认包装器。 |
+
+## 导出项
+
+<ApiReference entrypoint="platejs/react" symbols={['EditorRoot', 'PlateView', 'EditorPreview', 'EditorElement', 'TextNode', 'Plate', 'NodeSelectionDrag', 'NodeSelectionHighlight']} />

@@ -1,19 +1,68 @@
 ---
-title: 文档分享与版本对比
-description: 自托管 Cloudflare D1 与 Durable Object 房间令牌 Worker，支持角色权限分享链接、服务端禁止导出门禁、评论任务、命名版本历史与双文档对比。
+title: 文档共享
+description: 运行自托管 Cloudflare Worker，结合 D1 和 Durable Object 房间令牌，支持按角色划分的共享链接、评论者仅建议 ACL、评论任务、命名版本以及双文档比对。
 ---
+
+<ComponentPreview
+  name="doc-share-demo"
+  caption="Manage Viewer, Commenter, Editor, and Owner access, mint expiring guest share links, track @assignee comment tasks, name version checkpoints, and compare two documents as tracked suggestions."
+/>
 
 <ProSliceInfo name="doc-share" />
 
-## 安装与部署
+## 解决的问题
 
-```bash
-npx shadcn@latest add @plate-pro/doc-share
-npx @platejs/cli@beta sync @plate-pro/doc-share
+- 在租户范围的 D1 表（`createD1DocShareStore`）上运行独立的 Cloudflare Worker（`createDocShareWorker`），具备乐观版本修订检查更新以及原子的访客链接兑换追踪功能。
+- 生成 256 位随机访客共享链接，仅存储 SHA-256 令牌摘要，拒绝 `?token=` 查询字符串（`400`）和未列出的 `Origin` 请求头（`403`），并签发受链接有效期限制的短期 HMAC-SHA256 房间令牌。
+- 强制执行服务端导出拦截、保留同级线程元数据的评论任务验证、自动分组的命名版本历史检查点、权限范围受控的双文档比对 ACL 检查，以及在链接撤回时实时踢出 Durable Object 会话。
+- 提供开箱即用于 Paper、Plate Space 或自定义 Cloudflare 应用的通用客户端适配器（`createDocShareClient`），并搭配 `plate-deploy-cloudflare` 和 `@plate-pro/playwright-suite`。
+- 与 `@plate-business/security-kernel` 以及 `plate verify --suite sync-security` CI 配合使用，实现过期授权评论者仅建议隔离保护、带签名的仅追加审计凭证以及对抗性安全验证。
+
+## 快速上手
+
+```ts
+import {
+  createD1DocShareStore,
+  type D1DatabaseLike,
+} from '@/lib/doc-share/doc-share-store';
+import {
+  type BusinessDocShareWorkerGuard,
+  createDocShareWorker,
+  type DocShareWorkerOptions,
+} from '@/lib/doc-share/doc-share-worker';
+
+export function buildDocShareWorker(deps: {
+  readonly authenticate: DocShareWorkerOptions['authenticate'];
+  readonly businessGuard: BusinessDocShareWorkerGuard;
+  readonly env: {
+    readonly DB: D1DatabaseLike;
+    readonly ROOM_TOKEN_SECRET: string;
+  };
+}) {
+  return createDocShareWorker({
+    allowedOrigins: ['https://app.example.com'],
+    authenticate: deps.authenticate,
+    businessGuard: deps.businessGuard,
+    requireBusinessGuard: true,
+    roomTokenSecret: deps.env.ROOM_TOKEN_SECRET,
+    store: createD1DocShareStore(deps.env.DB),
+  });
+}
 ```
 
-使用 `plate-deploy-cloudflare` 技能中的 `deploy-doc-share-worker.mjs` 部署。
+## 包含私有参考文档
 
-## 配套 Business 安全包
+运行 `npx shadcn@latest add @plate-pro/doc-share` 或 `npx @platejs/cli sync @plate-pro/doc-share` 会将 `@lib/doc-share/README.md` 复制到您的仓库中，其中包含文件映射、`DOC_SHARE_D1_SCHEMA_SQL` 常量参考、房间令牌验证辅助函数、`plate-deploy-cloudflare` 部署与冒烟测试命令以及 Business 防护配置集成。
 
-- [`@plate-business/security-kernel`](/cn/docs/business/security-kernel)（核心，`doc-share`）
+## 部署与 Business 包
+
+使用 `plate-deploy-cloudflare` 中的 `deploy-doc-share-worker.mjs` 部署在 Cloudflare Workers 上。如需共享链接 ACL 强制执行和导出管控，请配合 [`@plate-business/security-kernel`](/docs/business/security-kernel)（Core、`doc-share`）使用。
+
+## 相关内容
+
+- [Document Share & Review](/docs/doc-share)
+- [Cloudflare DO Collab](/docs/pro/slices/collab-do)
+- [Security Kernel](/docs/business/security-kernel)
+- [Plate Verify CI](/docs/business/verify)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

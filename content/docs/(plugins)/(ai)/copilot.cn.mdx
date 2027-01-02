@@ -1,40 +1,37 @@
 ---
 title: Copilot
-description: 支持流式行内补全与富文本幽灵文本的 AI 写作助手。
-docs:
-  - route: /docs/components/copilot
-    title: 幽灵文本
+description: 带有富文本幽灵文本（Ghost Text）的流式行内 AI 文本补全。
 ---
 
-<ComponentPreview name="copilot-demo" />
+<ComponentPreview name="copilot-demo" caption="Press Ctrl+Space or type a trailing space to stream inline ghost text, then press Tab to accept." />
 
-Copilot 幽灵文本运行在会话级推测通道（`SpeculativeLane`）上，流式补全不会触发文档更新、写入撤销历史或产生 CRDT 同步流量。接受补全时，解析后的行内节点会像正常输入一样写入文档，在 Editing 模式下写入普通内容，在 Suggesting 模式下写入建议插入。
+Copilot 幽灵文本运行在会话级推测轨道（`SpeculativeLane`）上，因此流式补全不会进入文档更新、撤销历史记录和 CRDT 同步流量。接受补全时会像打字一样写入解析后的行内节点：在 Editing 模式下作为普通内容写入，在 Suggesting 模式下作为建议插入写入。
 
 <PackageInfo>
 
 ## 功能特性
 
-- 流式解析行内 Markdown 补全并渲染富文本幽灵文本（行内格式、链接、行内公式、日期与提及）
+- 流式传输行内 Markdown 补全并渲染富文本幽灵文本（标记、链接、行内公式、日期和提及）
 - 两种触发模式：
-  - 快捷键（`Ctrl+Space`）。再次按下可请求新的补全。
+  - 快捷键（`Ctrl+Space`）。再次按下可请求全新的补全。
   - 防抖模式：在块末尾输入空格后自动触发
-- 使用 `Tab` 接受完整补全，使用 `Cmd+→` 逐词接受（保持行内空节点与链接原子化），或使用匹配格式直接继续输入
-- 基于可见性过滤的中间填充（`<prefix>` 与 `<suffix>`）上下文，自动跳过隐藏块、锁定块与代码块
-- 流式 AI SDK 路由，空的 HTTP 200 响应流表示无补全建议
+- 按 `Tab` 接受全部补全，按 `Cmd+→` 逐词接受（保持行内 void 和链接的原子性），或使用匹配的标记直接继续输入（type ahead）
+- 带有可见性过滤的 Fill-In-the-Middle（`<prefix>` 和 `<suffix>`）提示词上下文，自动跳过隐藏块、锁定块和代码块
+- 流式 AI SDK 路由，空的 200 流表示无补全
 
 </PackageInfo>
 
-## 套件使用
+## 套件用法
 
 <Steps>
 
 ### 安装
 
-添加 Copilot 最快的方式是使用 `CopilotKit`，它包含预配置的 `CopilotPlugin`、`aiVisibilityLens` 可见性隔离以及 [Plate UI](/docs/installation/plate-ui) 的 `GhostText` 组件。
+添加 Copilot 最快的方式是使用 `CopilotKit`，它包含了预配置的 `CopilotPlugin`、通过 `aiVisibilityLens` 实现的可见性过滤、其 Markdown 依赖项以及 [Plate UI](/docs/installation/plate-ui) 的 `GhostText` 组件。
 
 <ComponentSource name="copilot" />
 
-- [`GhostText`](/docs/components/copilot)：在光标后渲染解析好的行内幽灵节点，不干扰可编辑 DOM 节点。
+- [`GhostText`](#components)：在光标后渲染解析后的行内幽灵节点，不会干扰可编辑的 DOM 节点。
 
 ### 添加套件
 
@@ -44,13 +41,13 @@ import { CopilotKit } from '@/components/editor/copilot';
 
 const editor = createEditor({
   plugins: [
-    // ...其他插件,
+    // ...otherPlugins,
     ...CopilotKit,
   ],
 });
 ```
 
-`Tab` 优先接受可见补全；没有补全时，`Tab` 保留缩进或表格导航等编辑器行为。
+在进行缩进或表格导航之前，按 `Tab` 键会优先接受可见的补全。在没有补全时，`Tab` 保持其正常的编辑器行为。
 
 ### 添加 API 路由
 
@@ -60,13 +57,13 @@ Copilot 需要一个服务端流式端点来调用 AI 模型。添加预配置�
 
 ### 配置凭据
 
-使用自带密钥（BYOK）模式时，在编辑器设置中输入您自己的 AI Gateway 密钥，或通过 `completeOptions.body` 的 `apiKey` 传入。浏览器将调用者自己的密钥发送到 API 路由，供该请求使用。
+对于自带密钥（BYOK）的用法，在编辑器设置中输入你的 AI Gateway 密钥，或在 `completeOptions.body` 中将其作为 `apiKey` 传递。浏览器会将调用者自己的密钥发送给 API 路由，该路由会在本次请求中使用它。
 
-使用应用共享凭据时，先验证并授权每个请求，实施每用户用量限制，再在服务器上读取密钥。不要将共享密钥放入客户端代码或请求体。
+对于共享的应用凭据，应对每个请求进行身份验证和授权，强制执行单用户使用限制，并在服务端加载密钥。切勿将该共享密钥暴露在客户端代码和请求体中。
 
 </Steps>
 
-## 手动使用
+## 手动用法
 
 <Steps>
 
@@ -76,7 +73,7 @@ Copilot 需要一个服务端流式端点来调用 AI 模型。添加预配置�
 npm install platejs entities
 ```
 
-复制服务端补全路由时，再安装 `ai` 和 `@ai-sdk/gateway`。
+复制服务端补全路由时，请安装 `ai` 和 `@ai-sdk/gateway`。
 
 ### 添加插件
 
@@ -86,7 +83,7 @@ import { createEditor } from 'platejs';
 
 const editor = createEditor({
   plugins: [
-    // ...其他插件,
+    // ...otherPlugins,
     CopilotPlugin.configure({
       completeOptions: { api: '/api/ai/copilot' },
       lens: 'allow-all',
@@ -95,9 +92,9 @@ const editor = createEditor({
 });
 ```
 
-- `CopilotPlugin`：管理行内幽灵文本状态、流式行内 Markdown 解析、逐词接受、前瞻匹配与请求取消。
+- `CopilotPlugin`：管理行内幽灵文本状态、流式行内 Markdown 解析、逐词接受、超前输入（type-ahead）和取消。
 
-`Tab` 优先接受可见补全；没有补全时，`Tab` 保留缩进或表格导航等编辑器行为。
+在进行缩进或表格导航之前，按 `Tab` 键会优先接受可见的补全。在没有补全时，`Tab` 保持其正常的编辑器行为。
 
 ### 配置插件
 
@@ -107,7 +104,7 @@ import { aiVisibilityLens } from '@/components/editor/ai-models';
 import { GhostText } from '@/components/editor/copilot';
 
 const plugins = [
-  // ...其他插件,
+  // ...otherPlugins,
   CopilotPlugin.configure({
     completeOptions: {
       api: '/api/ai/copilot',
@@ -119,45 +116,45 @@ const plugins = [
 ];
 ```
 
-- `completeOptions`：配置补全传输，支持 HTTP 端点（`api`）或进程内回调（`complete`）。
-  - `api`：AI 补全路由端点，与 `complete` 互斥。
-  - `body`：静态附加 JSON 字段，或每次请求时动态求值的 `() => Record<string, unknown>` 回调（例如读取 `getAIConfig()`）。
-  - `complete`：直接的进程内补全回调，适合本地或浏览器模型，与 `api` 互斥。
+- `completeOptions`：配置补全传输方式，可以是 HTTP 端点（`api`）或进程内回调（`complete`）。
+  - `api`：你的 HTTP AI 补全路由端点。与 `complete` 互斥。
+  - `body`：静态额外 JSON 字段或在每次 HTTP 请求时计算的 `() => Record<string, unknown>` 回调（例如读取 `getAIConfig()`）。
+  - `complete`：直接的进程内补全回调 `({ editor, prompt, signal }) => string | AsyncIterable<string> | Promise<...> | null | undefined`，适用于本地模型、浏览器 AI API 或无需合成 `fetch` shim 的自定义提供商。与 `api` 互斥。
   - `onError`：处理当前请求失败。
-  - `onFinish`：补全流结束后调用。空的 HTTP 200 流会安静结束，不产生补全也不报错。
-- `debounceDelay`：停止输入后自动触发补全的防抖延迟（毫秒）。
-- `lens`：必需的可见性镜头（`AIVisibilityLens`），应用于默认 FIM `getPrompt` 读取的所有块。
-- `renderGhostText`：用于在光标后行内渲染 `suggestionNodes` 的 React 组件。
+  - `onFinish`：补全完成后运行。空的 HTTP 200 流或返回 `null`/`undefined`/`''` 的回调将干净利落地结束，既无补全也无错误。
+- `debounceDelay`：停止打字后自动触发建议的延迟毫秒数。
+- `lens`：必需的可见性透镜（`AIVisibilityLens`），应用于默认 FIM `getPrompt` 读取的每个块。
+- `renderGhostText`：在光标后的行内渲染 `suggestionNodes` 的 React 组件。
 
-完整 `accept`、`reject`、`stop`、光标移动、失焦、只读切换以及视图卸载都会中止进行中的请求。调用 `acceptNextWord` 会接受下一个已确认的单词或原子行内元素，同时保持进行中的流继续接收剩余内容。代码块、锁定块、IME 组合输入期间，以及安装了 `AIPlugin` 且 `isOpen === true` 或状态为 `'streaming'` / `'review'` 时，都会抑制触发。
+该插件在执行完全 `accept`、`reject`、`stop`、光标移动、失焦、切换为只读以及视图卸载时取消待处理的请求。调用 `acceptNextWord` 会接受下一个已确认的单词或原子行内元素，同时保持剩余内容的在途流式传输。在代码块内、锁定块内、正在进行 IME 输入法组合时，以及当安装了 `AIPlugin` 且 `isOpen === true` 或 `status` 设置为 `'streaming'` 或 `'review'` 时，触发会被抑制。
 
 ### 添加 API 路由
 
-在 `app/api/ai/copilot/route.ts` 创建流式路由处理程序，使用 `streamText` 输出 UTF-8 文本块，并在首个文本块之前遇到提供方错误时返回对应的非 2xx JSON 错误：
+在 `app/api/ai/copilot/route.ts` 创建一个 API 路由处理程序，从 `streamText` 流式传输 UTF-8 文本分块，并在提供商在第一个分块之前失败时返回非 2xx JSON 错误：
 
 <ComponentSource name="copilot-api" />
 
-通过 `completeOptions.body` 的 `apiKey` 传入请求方的密钥。
+在 `completeOptions.body` 中将调用者的密钥作为 `apiKey` 传递。
 
 ### 系统提示词
 
-系统提示词定义模型的续写规则。在 `completeOptions` 中配置 `body.system`：
+系统提示词定义了模型的续写规则。在 `completeOptions` 中配置 `body.system`：
 
 ```tsx
 CopilotPlugin.configure({
   completeOptions: {
     api: '/api/ai/copilot',
     body: {
-      system: `您是一个行内 AI 写作助手，负责预测并流式输出光标处的下一段续写内容。
+      system: `You are an inline AI writing assistant. Predict and stream the immediate next continuation at the cursor.
 
-提示词会将光标前的上下文包裹在 <prefix>...</prefix> 中，并将可选的后续上下文包裹在 <suffix>...</suffix> 中。
+The prompt wraps text before the cursor in <prefix>...</prefix> and optional following text in <suffix>...</suffix>.
 
-规则：
-- 紧接 <prefix> 末尾续写，直到下一个标点符号（., ,, ;, :, ? 或 !）。
-- 在合适时保持原有风格、语气与行内 Markdown 格式（粗体、斜体、行内代码、链接、行内公式）。
-- 不要重复 <prefix> 或 <suffix>，也不要输出 <prefix> 或 <suffix> 标签。
-- 关键：保持在同一块的单行内。切勿输出换行或块级语法（>, #, -, 1., \`\`\`）。
-- 如果没有上下文或无法合理续写，直接返回空响应，无需解释。`,
+Rules:
+- Continue immediately after the end of <prefix> up to the next punctuation mark (., ,, ;, :, ?, or !).
+- Maintain style, tone, and inline Markdown formatting (bold, italic, inline code, links, inline math) when appropriate.
+- Do not repeat <prefix> or <suffix>, and never output <prefix> or <suffix> tags.
+- CRITICAL: Stay in the same block on a single line. Never output newlines or block syntax (>, #, -, 1., \`\`\`).
+- If no context is provided or no continuation makes sense, return an empty response without explanation.`,
     },
   },
   lens: 'allow-all',
@@ -166,7 +163,7 @@ CopilotPlugin.configure({
 
 ### 用户提示词
 
-默认 `getPrompt` 会从当前根中当前块前后各最多 3 个可见、未锁定且非代码块的兄弟块构建有界中间填充提示词（`<prefix>...</prefix>` 及可选 `<suffix>...</suffix>`）。您可以覆盖 `getPrompt` 自定义序列化上下文：
+默认情况下，`getPrompt` 会从活动根节点中最多前 3 个和后 3 个可见、未锁定且非代码块的同级块构建有界的 Fill-In-the-Middle 提示词（`<prefix>...</prefix>` 加上可选的 `<suffix>...</suffix>`）。重写 `getPrompt` 以自定义序列化的上下文：
 
 ```tsx
 import { AuthoredPlugin } from 'platejs/authored';
@@ -203,10 +200,10 @@ CopilotPlugin.configure({
 
 ### 切换 AI 模型
 
-在流式 API 路由中配置不同的 AI 模型和 provider：
+在流式 API 路由中配置不同的 AI 模型和提供商：
 
 ```tsx title="app/api/ai/copilot/route.ts"
-import { createAnthropic } from '@ai-sdk/anthropic';
+import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createOpenAI } from '@ai-sdk/openai';
 import { streamText } from 'ai';
 import type { NextRequest } from 'next/server';
@@ -227,8 +224,8 @@ export async function POST(req: NextRequest) {
   }
 
   const aiProvider =
-    provider === 'anthropic'
-      ? createAnthropic({ apiKey })
+    provider === 'google'
+      ? createGoogleGenerativeAI({ apiKey })
       : createOpenAI({ apiKey });
 
   const result = streamText({
@@ -314,26 +311,61 @@ CopilotPlugin.configure({
     body: {
       model: 'claude-haiku-4-5',
       provider: 'anthropic',
-      system: '您的系统提示词...',
+      system: 'Your system prompt here...',
     },
   },
   lens: 'allow-all',
 });
 ```
 
-更多 AI provider 和模型，请参阅 [Vercel AI SDK 文档](https://sdk.vercel.ai/providers/ai-sdk-providers)。
+有关更多 AI 提供商和模型，请参见 [Vercel AI SDK 文档](https://sdk.vercel.ai/providers/ai-sdk-providers)。
+
+### 进程内补全回调
+
+对于本地补全引擎、浏览器原生模型或不调用 HTTP 路由的自定义提供商，请传递 `completeOptions.complete` 而不是 `api`：
+
+```tsx
+import { CopilotPlugin } from 'platejs/ai/react';
+
+export function createLocalCopilotPlugin(
+  streamLocalModel: (
+    prompt: string,
+    options: { signal: AbortSignal }
+  ) => AsyncIterable<string>
+) {
+  return CopilotPlugin.configure({
+    completeOptions: {
+      complete: async function* ({
+        prompt,
+        signal,
+      }: {
+        prompt: string;
+        signal: AbortSignal;
+      }) {
+        for await (const delta of streamLocalModel(prompt, { signal })) {
+          if (signal.aborted) return;
+          yield delta;
+        }
+      },
+    },
+    lens: 'allow-all',
+  });
+}
+```
+
+`complete` 接收 `{ editor, prompt, signal }`，并接受 `string`、`AsyncIterable<string>`、`null`、`undefined` 或解析为其中任意一项的 `Promise`。中止、拒绝或遇到换行截断时，会通过 `iterator.return()` 干净地关闭活动的 `AsyncIterable`。
 
 ### 自定义触发条件
 
-控制何时自动触发补全：
+控制何时自动触发建议：
 
 ```tsx
 import {
   ParagraphPlugin,
   type Editor,
   blockOf,
-  isCollapsed,
   pluginElementType,
+  isCollapsed,
   rangeOf,
   selectionOf,
   textOf,
@@ -362,124 +394,52 @@ CopilotPlugin.configure({
 });
 ```
 
-### 安全考虑
+### 安全注意事项
 
-在 Copilot API 路由中验证提示词并实施请求限制：
+在 Copilot API 路由中验证提示词并实施限制：
 
 ```tsx title="app/api/ai/copilot/route.ts"
 export async function POST(req: NextRequest) {
   const { prompt, system } = await req.json();
 
   if (!prompt || prompt.length > 4000) {
-    return NextResponse.json({ error: '无效提示词' }, { status: 400 });
+    return NextResponse.json({ error: 'Invalid prompt' }, { status: 400 });
   }
 
-  // 在调用模型前实施每用户身份验证与速率限制。
+  // Apply per-user authentication and rate limiting before calling your model.
 }
 ```
 
-- **输入验证**：限制提示词长度并校验请求字段。
-- **可见性过滤**：在 `CopilotPlugin` 上配置 `lens`，确保敏感块不会离开客户端。
-- **速率限制**：在服务端限制每用户的补全请求频率。
-- **API 密钥安全**：切勿将共享密钥暴露在客户端代码或请求体中。
+- **输入验证**：限制提示词长度并验证请求字段。
+- **可见性过滤**：在 `CopilotPlugin` 上配置 `lens`，以使敏感块绝不会离开客户端。
+- **速率限制**：在服务端限制单用户的补全请求频率。
+- **API 密钥安全**：切勿将共享的提供商凭据打包到客户端 bundle 或放在请求体中。
 
-## 推测通道（Speculative lanes）
+## 推测轨道（Speculative lanes）
 
-`CopilotPlugin` 基于 Plate 的 `SpeculativeLane` API 运行。触发补全时，`CopilotPlugin` 在光标位置打开一个推测通道，将流式补全文本写入 `tail` 而无需调用 `editor.update`，通过 `decoration(...)` 渲染幽灵文本小部件，并在接受时通过单次可撤销事务提交。通道修订在提升前仅存在于会话中，不会污染撤销历史、持久化文档记录或同步日志。
-
-构建自定义行内幽灵文本、流式语音听写，或锚定到点与选区的流式 AI 预览时，可直接使用 `SpeculativeLane`。
-
-### 打开、修订并提升通道
-
-```tsx title="dictation-lane.ts" showLineNumbers
-import {
-  type Editor,
-  insertText,
-  openSpeculativeLane,
-  rangeOf,
-  selectionOf,
-  speculativeLanes,
-} from 'platejs';
-
-export function startDictation(editor: Editor) {
-  const range = rangeOf(selectionOf(editor));
-
-  if (!range) return null;
-
-  const unsubscribe = editor.subscribe(() => {
-    const lanes = speculativeLanes(editor);
-    void lanes.length;
-  });
-
-  const lane = openSpeculativeLane(editor, {
-    at: range.focus,
-    id: 'voice-dictation',
-    onEdit: 'move',
-    tail: 'listening...',
-  });
-
-  lane.revise({
-    tail: 'Ship the release tomorrow morning',
-  });
-
-  const active = speculativeLanes(editor).find((l) => l.id === 'voice-dictation');
-  const allLanes = speculativeLanes(editor);
-
-  // 将当前 tail 提升到文档中，并在单次提交中关闭通道。
-  const result = lane.promote((tx, current) => {
-    insertText(tx, current.tail, current.at.anchor);
-  });
-
-  unsubscribe();
-
-  return { active, allLanes, result };
-}
-```
-
-由 `lane.promote()` 生成的提交带有 推测提交标记 注释，提交监听器可据此区分推测提升与普通输入：
-
-```tsx
-import { type Editor } from 'platejs';
-
-export function watchPromotions(editor: Editor) {
-  return editor.subscribeCommit((commit) => {
-    const promoted = commit.tags;
-
-    if (promoted) {
-      // promoted 类型为 readonly SpeculativePromotionRecord[]（{ laneId, revision, scope }）
-      void promoted;
-    }
-  });
-}
-```
-
-### 在 React 中订阅推测通道
-
-在编辑器树之外的 React 组件中，使用 `useSpeculativeLanes` 和 `useSpeculativeLane` 订阅快照：
+`CopilotPlugin` 在会话级推测轨道上渲染流式补全，因此在途 token 在被接受之前不会进入文档提交、撤销历史记录和同步流量。使用 `platejs/react` 中的 `useSpeculativeLanes` 和 `useSpeculativeLane` 在 React 中读取活动轨道：
 
 ```tsx title="speculative-overlay.tsx" showLineNumbers
 import { useSpeculativeLane, useSpeculativeLanes } from 'platejs/react';
 
-export function DictationStatusBar() {
+export function SpeculativeStatus() {
   const lanes = useSpeculativeLanes();
-  const voiceLane = useSpeculativeLane('voice-dictation');
-
-  if (!voiceLane) return null;
+  const copilotLane = useSpeculativeLane('copilot');
 
   return (
-    <div>
-      Active lanes: {lanes.length} ({voiceLane.status})
-    </div>
+    <span data-lane-count={lanes.length}>
+      {copilotLane ? 'Streaming suggestion' : 'Idle'}
+    </span>
   );
 }
 ```
 
-关键生命周期约束：
+关键生命周期约定：
 
-- **会话级状态**：在调用 `lane.promote()` 提交前，激活通道不会进入撤销历史、持久化文档记录或 CRDT 同步日志。冻结文档视图不暴露激活通道。
-- **逻辑快照与绘制快照分离**：`lane.snapshot()` 与 `lane.subscribe()` 同步反映每次修订；装饰绘制快照按 `scheduler`（默认 `'raf'`）合并刷新，且在 `deferDuringComposition` 为 `true` 时暂停于 IME 组合输入期间。
-- **终态不可逆**：`'aborted'`、`'promoted'` 与 `'stale'` 为最终状态，撤销操作不会重新激活已过期的通道。
-- **事务暂存**：向 `openSpeculativeLane`、`lane.revise`、`lane.abort` 或 `lane.promote` 传入 `{ tx }` 可将通道变更暂存到当前事务中，试运行（`editor.can`）或被拒绝的提交会自动丢弃这些暂存操作。
+- **会话级状态：** 活动轨道在 `lane.promote()` 提交之前不会进入撤销历史记录、持久化文档记录和 CRDT 同步操作日志。冻结的文档视图不会暴露活动轨道。
+- **逻辑快照与绘制快照：** `lane.snapshot()` 和 `lane.subscribe()` 立即反映修订，而装饰绘制快照通过 `scheduler`（默认为 `'raf'`）合并，并在 `deferDuringComposition` 为 `true` 时在 IME 输入法组合期间暂停。
+- **终态：** `'aborted'`、`'promoted'` 和 `'stale'` 为终态。撤销操作无法重新打开已过期的轨道。
+- **事务暂存：** 向 `openSpeculativeLane`、`lane.revise`、`lane.abort` 或 `lane.promote` 传递 `{ tx }`，以将轨道转换暂存到活动事务中，以便试运行（`editor.can`）和被拒绝的提交能够干净利落地丢弃它们。
 
 ## 插件
 
@@ -487,134 +447,112 @@ export function DictationStatusBar() {
 
 用于流式行内 AI 文本补全的插件。
 
-<API name="CopilotPlugin">
-<APIOptions>
-  <APIItem name="autoTriggerQuery" type="(options: { editor: Editor }) => boolean" optional>
-    在选区变更时自动触发 Copilot 的附加条件。
-    - **默认：** 检查当前无激活建议、当前块非代码块、非空且以空格结尾。
-  </APIItem>
-  <APIItem name="completeOptions" type="CopilotCompleteOptions | null">
-    补全传输配置。触发补全前必须设置明确的 `api` 端点。
-  </APIItem>
-  <APIItem name="debounceDelay" type="number" optional>
-    防抖自动触发补全的延迟时间（毫秒）。
-    - **默认：** `0`
-  </APIItem>
-  <APIItem name="lens" type="AIVisibilityLens">
-    应用于默认 FIM `getPrompt` 所读取块的必需可见性镜头。无隐藏内容时传入 `'allow-all'`。
-  </APIItem>
-  <APIItem name="getNextWord" type="(options: { text: string }) => { firstWord: string; remainingText: string }" optional>
-    在 `acceptNextWord` 中用于拆分文本叶子的分词函数（支持拉丁文与中日韩字符边界）。
-  </APIItem>
-  <APIItem name="getPrompt" type="(options: { editor: Editor }) => string" optional>
-    构建发送到 `completeOptions.api` 的提示词。
-    - **默认：** 从当前根中可见、未锁定且非代码块的兄弟块生成有界 `<prefix>` 与可选 `<suffix>` FIM Markdown 上下文。
-  </APIItem>
-  <APIItem name="renderGhostText" type="(() => React.ReactNode) | null" optional>
-    当块存在建议时，渲染在块子节点之后的行内 React 组件。
-  </APIItem>
-  <APIItem name="suggestionNodes" type="readonly NodeJSON[]">
-    当前激活幽灵补全的解析后行内节点。
-  </APIItem>
-  <APIItem name="suggestionText" type="string | null">
-    从 `suggestionNodes` 派生的纯文本摘要；无激活建议时为 `null`。
-  </APIItem>
-  <APIItem name="triggerQuery" type="(options: { editor: Editor }) => boolean" optional>
-    请求补全前需满足的条件。
-    - **默认：** 选区折叠、位于块末尾、可写且不在代码块内。
-  </APIItem>
-</APIOptions>
-</API>
+**选项**
 
-## 更新方法
+- `autoTriggerQuery` (`(options: { editor: Editor }) => boolean` *（可选）*):
 
-从 `platejs/ai/react` 导入独立 Copilot 更新辅助函数。
+  在选区更改时自动触发 Copilot 的附加条件。
+  - **默认值：** 检查当前没有活动建议，当前块不是代码块、非空且以空格结尾。
+- `completeOptions` (`CopilotCompleteOptions | null`): 补全传输配置。在触发补全之前，请设置 HTTP `api` 端点或进程内 `complete` 回调。
+- `debounceDelay` (`number` *（可选）*):
+
+  防抖触发执行前的延迟毫秒数。
+  - **默认值：** `0`
+- `lens` (`AIVisibilityLens`):
+
+  必需的可见性透镜，应用于默认 FIM `getPrompt` 读取的每个块。当文档中没有任何内容被隐藏时，传递 `'allow-all'`。
+- `getNextWord` (`(options: { text: string }) => { firstWord: string; remainingText: string }` *（可选）*): 用于 `acceptNextWord` 内部文本叶节点的词边界分割器（支持拉丁字符和 CJK 边界）。
+- `getPrompt` (`(options: { editor: Editor }) => string` *（可选）*):
+
+  构建发送到 `completeOptions.api` 或传递给 `completeOptions.complete` 的提示词。
+  - **默认值：** 活动根节点中可见、未锁定且非代码块的同级块构成的有界 `<prefix>` 和可选 `<suffix>` FIM Markdown 上下文。
+- `renderGhostText` (`(() => React.ReactNode) | null` *（可选）*): 当块包含建议时，在该块的子节点后行内渲染的 React 组件。
+- `suggestionNodes` (`readonly NodeJSON[]`): 活动幽灵补全的已解析行内节点。
+- `suggestionText` (`string | null`): 从 `suggestionNodes` 派生的纯文本摘要，无活动建议时为 `null`。
+- `triggerQuery` (`(options: { editor: Editor }) => boolean` *（可选）*):
+
+  请求补全前所需的条件。
+  - **默认值：** 选区折叠（collapsed）、位于块末尾、可写且不在代码块内。
+
+## 更新操作
+
+从 `platejs/ai/react` 导入独立的 Copilot 更新辅助函数。
 
 ### `copilotAccept(editor)`
 
-在单次可撤销事务中插入所有激活的 `suggestionNodes`，并中止进行中的补全请求。
+在单个可撤销事务中插入所有活动的 `suggestionNodes`，并中止任何在途的补全请求。
 
 默认快捷键：`Tab`
 
 ### `copilotAcceptNextWord(editor)`
 
-在单次可撤销事务中按保留格式的方式插入下一个已确认的单词或原子行内元素（`inlineEquation`、`date`、`mention`、`link`），同时保持进行中的流继续接收剩余内容。
+在单个可撤销事务中插入下一个已确认的单词或原子行内元素（`inlineEquation`、`date`、`mention`、`link`）并保留标记，同时保持剩余内容的在途流式传输。
 
 示例快捷键：`Cmd+→`
 
 ### `copilotReject(editor)`
 
-在不写入撤销历史的前提下清除当前幽灵建议，并中止进行中的补全请求。
+清除活动的幽灵建议而不写入撤销历史记录，并中止任何在途的补全请求。
 
 默认快捷键：`Escape`
 
 ### `copilotSetBlockSuggestion(editor, options)`
 
-解析行内 Markdown 并在不写入撤销历史的前提下为可写块设置幽灵建议。
+解析行内 Markdown 并为可写块设置幽灵建议，而不写入撤销历史记录。
 
-<API name="copilotSetBlockSuggestion">
-<APIParameters>
-  <APIItem name="editor" type="Editor | EditorTransaction">
-    目标编辑器或事务。
-  </APIItem>
-  <APIItem name="options" type="{ key?: NodeKey | null; text: string }">
-    目标块键（默认为当前块）以及要解析为 `suggestionNodes` 的行内 Markdown 文本。
-  </APIItem>
-</APIParameters>
-</API>
+**参数**
 
-## API
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | 目标编辑器或事务。 |
+| `options` | `{ key?: NodeKey \| null; text: string }` | 目标块 key（默认为当前块）以及要解析为 `suggestionNodes` 的行内 Markdown 文本。 |
 
-从 `platejs/ai/react` 导入独立 Copilot 辅助函数。
+## API 参考
+
+从 `platejs/ai/react` 导入独立的 Copilot 辅助函数。
 
 ### `copilotTriggerSuggestion(editor)`
 
-使用 `getPrompt` 向 `completeOptions.api` 请求补全，按 `debounceDelay` 防抖。
+使用 `getPrompt` 并根据 `debounceDelay` 防抖后，通过 `completeOptions.api` 或 `completeOptions.complete` 请求补全。
 
 示例快捷键：`Ctrl+Space`
 
 ### `copilotStop(editor)`
 
-取消待执行的防抖触发，中止当前补全请求并清除加载状态。
+取消任何防抖触发，中止活动的补全请求，并清除加载状态。
 
 ### `openSpeculativeLane(editor, options)`
 
-从 `platejs` 导入。打开一个带锚点的会话级推测通道，并返回 `SpeculativeLane<T, M>` 句柄（`snapshot`、`revise`、`promote`、`abort`、`subscribe`）。
+从 `platejs` 导入。打开一个锚定的临时轨道并返回 `SpeculativeLane<T, M>` 句柄（`snapshot`、`revise`、`promote`、`abort`、`subscribe`）。
 
-| 选项 | 类型 | 说明 |
+| 选项 | 类型 | 描述 |
 | --- | --- | --- |
-| `at` | `Span \| Point` | 目标锚点范围或点。`onEdit` 为 `'move'` 时随周围编辑移动。 |
-| `tail` | `T` | 通道快照（`LaneSnapshot<T, M>`）保存的流式或推测载荷。 |
-| `id` | `string` | 可选通道 ID。重复打开同 ID 通道会中止前一个通道。 |
-| `meta` | `M` | 附加在每次快照上的调用方元数据。 |
-| `onEdit` | `'move' \| 'abort'` | 并发编辑触及文档时的策略，默认 `'move'`。 |
+| `at` | `Span \| Point` | 目标锚点跨度（span）或点（point）。当 `onEdit` 为 `'move'` 时随周围的编辑移动。 |
+| `tail` | `T` | 轨道快照中持有的流式或推测负载（`LaneSnapshot<T, M>`）。 |
+| `id` | `string` | 可选的轨道 ID。使用相同的 `id` 打开第二个轨道会中止第一个轨道。 |
+| `meta` | `M` | 调用者拥有的附加到每个快照的元数据。 |
+| `onEdit` | `'move' \| 'abort'` | 当发生影响文档的其他编辑时的行为。默认为 `'move'`。 |
 
-`lane.revise({ tail?, at?, meta? })` 可更新推测载荷、锚点范围或元数据。`lane.promote((tx, lane) => result)` 在单次事务中提交内容并关闭通道（若编辑被拒绝则保持打开）。`lane.abort()` 关闭通道且不修改文档。
-
-### `speculativeLanes(editor)`
-
-从 `platejs` 导入。返回指定 `id` 的视图投影 `LaneSnapshot`，不存在时返回 `null`。
-
-### `speculativeLanes(editor)`
-
-从 `platejs` 导入。返回 `editor` 上所有可见 `LaneSnapshot` 的只读冻结数组。
-
-### `speculativeLanes(editor)`
-
-从 `platejs` 导入。订阅 `editor` 上推测通道的新增、修订与终态转换，返回取消订阅函数。
-
-### 推测提交标记
-
-从 `platejs` 导入。附加在提升了一个或多个推测通道的提交上的提交注释（`readonly SpeculativePromotionRecord[]`，每项含 `{ laneId, revision, scope }`）。
+`lane.revise({ tail?, at?, meta? })` 更新建议的负载、锚点跨度或元数据。`lane.promote((tx, lane) => result)` 通过单个编辑器事务提交该轨道并将其结束（如果编辑被拒绝则保持打开）。`lane.abort()` 关闭该轨道而不修改文档。
 
 ### `useSpeculativeLanes(editor?)`
 
-从 `platejs/react` 导入。基于 `useSyncExternalStore` 的 React Hook，返回当前上下文编辑器或指定 `editor` 上的所有可见 `LaneSnapshot`。
+从 `platejs/react` 导入。由 `useSyncExternalStore` 支持的 React hook，返回活动上下文编辑器或显式传入的 `editor` 的所有可见推测轨道。
 
 ### `useSpeculativeLane(id, editor?)`
 
-从 `platejs/react` 导入。返回当前上下文编辑器或指定 `editor` 上指定 `id` 的 `LaneSnapshot`，不存在时返回 `null`。
+从 `platejs/react` 导入。React hook，返回活动上下文编辑器或显式传入的 `editor` 上对应 `id` 的推测轨道，不存在时返回 `null`。
 
+
+## 组件
+
+安装为此插件复制的 UI 组件：
+
+```bash
+npx shadcn@latest add @plate/copilot
+```
+
+<ComponentProps name="copilot" />
 ## Pro 与 Business
 
-Plate Pro 提供已集成 Copilot、行内 AI 编辑、实时同步以及自托管部署技能（`plate-deploy-cloudflare`、`plate-deploy-vercel`）的 `Plate Space` 与 `Paper` 旗舰模板。详见 [定价](/pricing)。
+Plate Pro 提供了集成了 Copilot 的旗舰模板 `Plate Space` 和 `Paper`，并带有行内 AI 编辑、实时同步和私有部署技能（`plate-deploy-cloudflare`、`plate-deploy-vercel`）。参见[定价](/pricing)。

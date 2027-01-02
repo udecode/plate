@@ -96,7 +96,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          if [[ -f .changeset/pre.json ]]; then
+          if [[ -f .changeset/pre.json ]] && grep -q '"mode"[[:space:]]*:[[:space:]]*"pre"' .changeset/pre.json; then
             pnpm changeset pre exit
           else
             echo "Already out of pre-release mode."

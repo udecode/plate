@@ -85,8 +85,8 @@ export type PricingFaqItem = {
 };
 
 export const PLATE_V54_BETA_NOTICE: PricingLocalizedText = {
-  cn: 'Pro 与 Business 当前基于 platejs@54 beta 构建。在 54.0.0 GA 发布前可能存在小幅破坏性变更，可通过 plate-upgrade 技能跟进升级。',
-  en: 'Pro and Business currently build on platejs@54 beta. Minor breaking changes are possible until 54.0.0 GA; keep customized apps current with the plate-upgrade skill.',
+  cn: 'Pro 与 Business 基于 platejs@54 稳定版构建，可通过 plate-upgrade 技能跟进后续升级。',
+  en: 'Pro and Business build on stable platejs@54; keep customized apps current with the plate-upgrade skill.',
 };
 
 export const SPACE_NATIVE_PREVIEW_SCOPE = {
@@ -126,7 +126,7 @@ export const SPACE_NATIVE_PREVIEW_SCOPE = {
   },
 } as const;
 export const PLATE_API_URL = 'https://api.platejs.org';
-export const PLATE_SITE_URL = 'https://beta.platejs.org';
+export const PLATE_SITE_URL = 'https://platejs.org';
 export const PLATE_SALES_EMAIL = 'zbeyens@udecode.dev';
 export const PLATE_VERIFY_DEMO_REPO_URL =
   'https://github.com/udecode/plate-verify-demo';
@@ -614,7 +614,7 @@ export const DOCS_TIERS = [
 ] as const;
 
 export const DOCS_TIER_SCOPE =
-  '1 org, unlimited internal developers and own apps · Keep installed code · platejs@54 beta';
+  '1 org, unlimited internal developers and own apps · Keep installed code · platejs@54';
 
 export const DOCS_TIER_ACTIONS = {
   business: [
@@ -1031,12 +1031,12 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
   },
   {
     answer:
-      'Templates and security packs install directly as source code in your repo, so Pro and Business are annual-only to fund upgrade skills, new packs, security updates, and plate verify CI. If you cancel normally or choose not to renew, the code already in your repos stays licensed for production, for good. Only updates, new downloads, plate-plus GitHub access, and plate verify CI stop.',
+      'Templates and security packs install directly as source code in your repo, so Pro and Business are annual-only to fund upgrade skills, new packs, security updates, and plate verify CI. If you cancel normally or choose not to renew, the code already in your repos stays licensed for production, for good. Only updates, new downloads, plate-pro GitHub access, and plate verify CI stop.',
     question: 'Why annual-only billing, and what happens if we do not renew?',
   },
   {
     answer:
-      'One Pro or Business license covers a single legal entity with unlimited internal developers and unlimited internal or own SaaS apps. Self-serve plate-plus GitHub invites default to 25 active seats as an anti-abuse cap; email zbeyens@udecode.dev to raise your org cap at no extra fee. Agencies shipping Plate Pro or Business source into client codebases, AI app builders redistributing code to end customers, and multi-entity corporations need Enterprise / OEM.',
+      'One Pro or Business license covers a single legal entity with unlimited internal developers and unlimited internal or own SaaS apps. Self-serve plate-pro GitHub invites default to 25 active seats as an anti-abuse cap; email zbeyens@udecode.dev to raise your org cap at no extra fee. Agencies shipping Plate Pro or Business source into client codebases, AI app builders redistributing code to end customers, and multi-entity corporations need Enterprise / OEM.',
     question: 'What does 1 organization cover, and when do we need OEM?',
   },
   {
@@ -1053,7 +1053,7 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
   },
   {
     answer:
-      "Everything on this page ships today except items marked Early preview. Active licenses include updates and new packs in your plan. Pro and Business build on the platejs@54 beta: minor breaking changes are possible until 54.0.0 GA, and plate-upgrade merges them. New prices or terms apply only at renewal, after at least 30 days' notice, and you can cancel penalty-free before then. Security tooling supports your controls; it is not certification or a HIPAA BAA.",
+      "Everything on this page ships today except items marked Early preview. Active licenses include updates and new packs in your plan. Pro and Business build on platejs@54, and plate-upgrade merges new releases. New prices or terms apply only at renewal, after at least 30 days' notice, and you can cancel penalty-free before then. Security tooling supports your controls; it is not certification or a HIPAA BAA.",
     question: 'What ships today, and how do pricing or catalog updates work?',
   },
 ];
@@ -1104,7 +1104,7 @@ export function renderPricingMarkdown(): string {
     '',
     '> Self-hosted, with zero customer PII sent to Plate and no private `.npmrc` packages. Every `platejs` package stays MIT. Paid tiers are annual-only (no monthly plan, prices exclude applicable VAT and taxes) with perpetual fallback on installed code upon ordinary cancel, a 30-day written notice-and-cure period for material breaches, a 14-day documented supported-stack guarantee, and async procurement by default (optional 15-min diligence call for Business and Enterprise).',
     '',
-    `> **v54 beta notice:** ${PLATE_V54_BETA_NOTICE.en}`,
+    `> **Plate v54:** ${PLATE_V54_BETA_NOTICE.en}`,
     '',
     '## Plans at a glance',
     '',
@@ -1197,7 +1197,7 @@ export function renderPricingMarkdown(): string {
     '- **Pick Pro ($1,490/yr annual, 1 org with unlimited devs and own apps)** when shipping a collaborative workspace fast.',
     `  - **Included:** Plate Space, Paper, and Plate Agent web templates, Space desktop and mobile companions in Early preview, ${PRO_SLICE_COUNT} \`@plate-pro/*\` modules, and Playwright IME/browser suites.`,
     `  - **Skills:** ${PRO_SKILL_COUNT} deploy and upgrade skills for Cloudflare Workers/DO, Vercel, Expo (\`plate-deploy-expo\`, with buyer-owned EAS credentials and signing), and \`plate-upgrade\`.`,
-    '  - **Terms:** Annual-only, excl. VAT, no monthly plan. Perpetual fallback on installed code upon ordinary cancel, and a 30-day written notice-and-cure period. Built on `platejs@54` beta until 54.0.0 GA.',
+    '  - **Terms:** Annual-only, excl. VAT, no monthly plan. Perpetual fallback on installed code upon ordinary cancel, and a 30-day written notice-and-cure period. Built on `platejs@54`.',
     '  - **Refunds:** Non-refundable once provisioned, except under our 14-day documented supported-stack guarantee and the 7-day technical non-delivery remedy.',
     '  - **Documented stack:** `platejs@54`, `React >=19.2`, `Tailwind v4`, `Node 22+`, `Next.js 16` or `TanStack Start`, `Cloudflare Workers / D1 / DO` or `Vercel`, and `Expo SDK 58` for Space mobile.',
     '- **Pick Business ($4,990/yr annual, 1 org with unlimited devs and own apps)** when serving B2B or regulated customers where client-only guards fail.',
@@ -1265,8 +1265,8 @@ export function renderPricingMarkdown(): string {
     `- Commercial docs, security & legal terms: \`${PLATE_SITE_URL}/docs/pro\`, \`${PLATE_SITE_URL}/docs/business\`, \`${PLATE_SITE_URL}/security\`, \`${PLATE_SITE_URL}/docs/license\`, \`${PLATE_SITE_URL}/terms\`, and \`${PLATE_SITE_URL}/privacy\`.`,
     PRICING_CHECKOUT_FLAGS.proStripeHandoff ||
       PRICING_CHECKOUT_FLAGS.businessStripeHandoff
-      ? `- Authenticated checkout, billing portal, scoped org API keys (\`skills:read\`, \`verify:run\`), \`GET /whoami\`, and GitHub \`plate-plus\` provisioning run on \`${PLATE_API_URL}\`.`
-      : `- Billing portal, scoped org API keys (\`skills:read\`, \`verify:run\`), \`GET /whoami\`, and GitHub \`plate-plus\` provisioning run on \`${PLATE_API_URL}\` (email checkout via \`${PLATE_SALES_EMAIL}\` until self-serve Stripe checkout is enabled).`,
+      ? `- Authenticated checkout, billing portal, scoped org API keys (\`skills:read\`, \`verify:run\`), \`GET /whoami\`, and GitHub \`plate-pro\` provisioning run on \`${PLATE_API_URL}\`.`
+      : `- Billing portal, scoped org API keys (\`skills:read\`, \`verify:run\`), \`GET /whoami\`, and GitHub \`plate-pro\` provisioning run on \`${PLATE_API_URL}\` (email checkout via \`${PLATE_SALES_EMAIL}\` until self-serve Stripe checkout is enabled).`,
     `- Founding Plus holders manage lifetime access and API keys at \`${PLATE_SITE_URL}/account\`.`,
     `- A Google-only manager or finance lead can start checkout in \`${PLATE_SITE_URL}/account\` and invite developers by GitHub username without needing a personal GitHub account.`,
     `- Prepaid annual invoice & PO at \`$4,990/yr\` (Business, standard click-through Terms, async default with optional 15-min diligence call; access starts when payment clears): \`${PLATE_SITE_URL}/pricing#business-invoice\`.`,

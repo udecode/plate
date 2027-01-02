@@ -1,67 +1,48 @@
 ---
-title: Plate 编辑器
-description: Plate 编辑器运行时的 API 参考。
+title: Editor
+description: 检查 Editor 实例结构、运行时状态、类型化插件访问和类型辅助工具。
 ---
 
-`Editor` 是 `createEditor` 和 `useCreateEditor` 返回的编辑器类型。导入路径决定它是
-无 React 依赖的编辑器还是 React 编辑器。两者都提供 `editor.state`、`editor.update()`
-事务、facet 查询和编辑器内插件存储。
+`Editor` 是 `createEditor` 和 `useCreateEditor` 返回的编辑器类型。选择的导入路径决定了实例是无头模式还是支持 React 的模式。两种形式都会暴露 `editor.state`、`editor.update()` 事务、facet 查询以及编辑器局部的插件 store。
 
 ## 所有权
 
-| 表面               | 所有者                | 说明                                                                                     |
-| ------------------ | --------------------- | ---------------------------------------------------------------------------------------- |
-| `Editor`      | `platejs/react` | React 编辑器类型，包含 Plate 插件 API、事务组、lifecycle/DOM 事件、render 和 hooks。     |
-| `Editor`       | `platejs`       | 非 React 编辑器类型，用于服务端和静态编辑器路径。                                        |
-| Plate primitives   | `platejs`      | `read`、核心 `api` 和事务/update 运行时。 |
-| Core plugins       | `platejs`       | debug、HTML 解析、product format mappings、length、node id、history、input rules 和基础段落行为。 |
-| React core plugins | `platejs/react` | React 扩展、DOM 集成、event editor、navigation feedback 和 React paragraph plugin。      |
+| 导入 | 构造函数 | 说明 |
+| --- | --- | --- |
+| `platejs` | `createEditor(options)` | 用于服务端和非 React 代码的无头 Plate 编辑器。 |
+| `platejs/react` | `createEditor(options)` 或 `useCreateEditor(options)` | 具备组件、store、DOM 集成和 hook 的 React 编辑器。 |
 
-从与构造器相同的入口导入 `Editor` 类型。
+从与构造函数相同的入口点导入相匹配的 `Editor` 类型。
 
-## 编辑器形状
+## Editor 结构
 
-编辑器提供文档读取、transaction、类型化插件访问、DOM service 和生命周期状态。
+编辑器拥有文档读取、事务、类型化插件访问、DOM 服务和生命周期状态。
 
-<API name="Editor">
-  <APIAttributes>
-    <APIItem name="id" type="string">
-      编辑器实例 id。`createEditor` 会使用传入的 `id`，未传入时生成一个。
-    </APIItem>
-    <APIItem name="state" type="EditorState">
-      当前不可变的 `EditorState`，保存文档子节点、命名根、选区、schema 与已编译插件。通过扁平查询函数读取（`valueOf(editor)`、`selectionOf(editor)`、`editor.subscribe(editor)`）。
-    </APIItem>
-    <APIItem name="update" type="Editor['update']">
-      文档、选区、历史和功能命令的事务入口。
-    </APIItem>
-    <APIItem name="can" type="Editor['can']">
-      试运行事务回调而不修改状态，返回该事务是否能成功提交。
-    </APIItem>
-    <APIItem name="subscribe" type="Editor['subscribe']">
-      订阅已发布的 `Commit` 快照并返回取消订阅函数。
-    </APIItem>
-    <APIItem name="userId" type="string">
-      此编辑器写入和评论时使用的用户，即 `createEditor` 的 `userId`；没有时为本地用户
-      `'local'`。它在编辑器生命周期内固定。在通过 `createEditor(editor, { authorId })` 创建的视图上，它读取该作者。
-    </APIItem>
-  </APIAttributes>
-</API>
+**属性**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `id` | `string` | 唯一编辑器实例 id。`createEditor` 使用提供的 `id` 或自动生成一个。 |
+| `state` | `EditorState` | 当前不可变的 `EditorState`，包含文档子节点、根节点、选区、schema 和编译后的插件。通过扁平查询辅助函数（`valueOf(editor)`、`selectionOf(editor)`、`editor.subscribe(editor)`）读取值。 |
+| `update` | `Editor['update']` | 文档、选区、历史记录和功能命令的事务入口点。 |
+| `can` | `Editor['can']` | 在不变更状态的情况下试运行（dry-run）事务回调；返回提交是否会成功。 |
+| `subscribe` | `Editor['subscribe']` | 订阅已发布的 `Commit` 快照并获取退订函数。 |
+| `userId` | `string` | 此编辑器以此用户的身份进行写入和评论。它是 `createEditor` 的 `userId`，若未提供则为本地用户 `'local'`，且在编辑器的生命周期内保持固定。在由 `createEditor(editor, { authorId })` 创建的视图上，它读取该作者信息。 |
 
 ## 运行时状态
 
-React 和 DOM 运行时状态通过 Plate runtime API 读取。已编译插件注册表属于 Plate 私有实现。
+React 和 DOM 运行时状态通过 Plate 运行时 API 读取。编译后的插件注册表属于私有实现数据。
 
-| 状态        | 读取路径                                           | 设置者                                               |
-| ----------- | -------------------------------------------------- | ---------------------------------------------------- |
-| composition | `isEditorFocused(editor)`                        | Plate React composition runtime。                    |
-| focus       | `isEditorFocused(editor)`                          | Plate React focus runtime。                          |
-| read-only   | `isReadOnly(editor)`                               | `createEditor`、`<EditorRoot>` 和 `<PlateView>`。 |
+| 状态 | 读取路径 | 设置来源 |
+| ----------- | ------------------------------------------------------------------ | ----------------------------------------------------- |
+| focus | `isEditorFocused(editor)` | Plate React 焦点运行时。 |
+| read-only | `editor.readOnly` | `createEditor`、`<EditorRoot>` 和 `<PlateView>`。 |
 
 ## 插件访问
 
-通过从 `platejs` 导入的独立函数检查已安装插件、合并选项、元素类型、响应式 store 与 facet 输出。
+通过从 `platejs` 导入的独立函数检查已安装的插件、合并后的选项、元素类型、响应式 store 和 facet 输出。
 
-```ts title="插件状态与 Store"
+```ts title="Plugin state and store"
 import {
   createEditor,
   definePlugin,
@@ -95,25 +76,24 @@ if (hasPlugin(editor, PanelPlugin)) {
 }
 ```
 
-| 访问函数 | 用途 |
+| 访问方式 | 用途 |
 | --- | --- |
-| `hasPlugin(editor, Plugin)` | 检查插件句柄或 key 是否已安装且启用。 |
-| `getPluginStore(editor, Plugin)` | 读取、更新或订阅插件的编辑器级响应式 `StateStore`（`store.get(...)`、`store.set(...)`、`store.subscribe(...)`）。 |
-| `getPluginViewStore(editor, Plugin)` | 读取、更新或订阅插件的视图级响应式 `StateStore`。 |
-| `pluginOptions(editor, Plugin)` | 读取已安装插件合并后的选项对象。 |
-| `pluginElementType(editor, Plugin)` | 读取插件注册的 schema 元素类型（默认回退到 `Plugin.key`）。 |
-| `facet(editor, FacetToken)` | 读取编辑器上任意已编译 `Facet` 的聚合输出。 |
+| `hasPlugin(editor, Plugin)` | 在访问插件的状态或命令之前，检查插件 handle 或 key 是否已安装并启用。 |
+| `getPluginStore(editor, Plugin)` | 读取、更新或订阅插件在编辑器局部的响应式 `StateStore`（`store.get(...)`、`store.set(...)`、`store.subscribe(...)`）。 |
+| `getPluginViewStore(editor, Plugin)` | 读取、更新或订阅插件在视图层级的响应式 `StateStore`。 |
+| `pluginOptions(editor, Plugin)` | 读取为已安装插件编译的合并选项对象。 |
+| `pluginElementType(editor, Plugin)` | 读取为插件注册的 schema 元素类型，回退为 `Plugin.key`。 |
+| `facet(editor, FacetToken)` | 读取贡献给编辑器上任何编译后 `Facet` 的合并值。 |
 
-在 React 中，将 `useEditor()` 传给上述函数，或直接使用 `usePluginStore(Plugin, key)` / `usePluginStore(Plugin, selector)` 与 `useViewStore(Plugin, key)` 订阅状态。
+在 React 中，将 `useEditor()` 传递给这些辅助函数，或者直接使用 `usePluginStore(Plugin, key)` / `usePluginStore(Plugin, selector)` 和 `useViewStore(Plugin, key)` 进行订阅。
 
 ### 动态插件查找
 
-每个查询函数都接受 `PluginHandle` 或其字符串 `key`。当应用数据在运行时选择能力时，先通过应用维护的允许插件句柄白名单解析该值；允许插件缺失时先检查 `hasPlugin(editor, handle)`，再通过 `pluginElementType(editor, handle)` 或 `pluginOptions(editor, handle)` 读取信息。
+每个查找辅助函数都接受 `PluginHandle` 或其字符串 `key`。当应用程序数据在运行时选择某项能力时，应根据应用程序持有的插件 handle 白名单对其进行验证；在缺失属于有效情况时检查 `hasPlugin(editor, handle)`，并从解析出的 handle 读取 `pluginElementType(editor, handle)` 或 `pluginOptions(editor, handle)`。
 
 ## 初始化
 
-`useCreateEditor` 缓存 React 入口的 `createEditor` 构造结果。React 入口从
-`initialState` 创建每个插件的编辑器内 store，并在用户插件前安装 React core plugins。
+`useCreateEditor` 会对 React 的 `createEditor` 构造函数进行记忆化（memoize）。React 入口点会根据 `initialState` 为每个插件创建编辑器局部的 store，并在用户插件之前安装 React 核心插件。
 
 ```tsx title="Create a typed editor"
 import { useCreateEditor } from "platejs/react";
@@ -132,104 +112,84 @@ export function useBasicEditor() {
 }
 ```
 
-`createEditor` 做更底层的设置：
+无头版本的 `createEditor` 执行共享设置：
 
-| 步骤                | 行为                                                                                                                           |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Runtime 状态        | 保留 Plate `editor.id`，并在构造成功后固定 `editor.userId`。                                                                   |
-| 插件编译            | 将 `plugins` 编译为按优先级排序的 facet 与命令覆盖表，通过 `hasPlugin`、`pluginOptions`、`pluginElementType`、`getPluginStore` 和 `facet` 查询。 |
-| Core plugins        | 解析 core plugins，并用相同 name 的自定义插件替换 core plugins。                                                               |
-| Normalization guard | 编译 `normalizeFacet` 贡献，使插件可跳过或细化 normalization。 |
-| 初始值              | 通过运行时 update 路径初始化 value 和 selection；省略 `initialValue` 时从 schema 的默认 root 内容开始。                       |
+| 步骤 | 行为 |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 运行时状态 | 保留 Plate `editor.id`，并在构建成功后固定 `editor.userId`。 |
+| 插件编译 | 将 `plugins` 编译为按优先级排序的 facet 和命令覆盖，可通过 `hasPlugin`、`pluginOptions`、`pluginElementType`、`getPluginStore` 和 `facet` 进行查询。 |
+| 核心插件 | 解析核心插件，并用同名的自定义插件替换核心插件。 |
+| 规范化保护 | 编译 `normalizeFacet` 贡献，以便插件可以跳过或精细调整规范化传递。 |
+| 初始值 | 通过运行时更新路径初始化值和选区；省略 `initialValue` 则从 schema 的默认根内容开始。 |
 
-`initialValue` 接受 Plate value 或同步返回 value 的函数。远程数据应在创建编辑器前加载。解码器需要已编译的插件模型时，使用回调形式。
+`initialValue` 接受 Plate 格式的值或返回该值的同步函数。请在构建编辑器之前加载远程数据。当解码器需要已编译的插件模型时，请使用回调函数形式。
 
-## Core API
+## 核心 API
 
-核心插件在用户插件之前解析。导航反馈是 React 编辑器的默认插件，可在 `plugins` 中传入
-`NavigationFeedbackPlugin.configure({ enabled: false })` 禁用。其 API 使用 `useEditor()` 返回的已挂载编辑器。
+核心插件会在用户插件之前解析。Navigation Feedback 是 React 编辑器的默认功能，可以通过在 `plugins` 中传入 `NavigationFeedbackPlugin.configure({ enabled: false })` 来禁用它。其 API 使用由 `useEditor()` 返回的挂载编辑器。
 
-<API name="Core plugin APIs">
-  <APIMethods>
-    <APIItem
-      name="parseHtml"
-      type="(editor: Editor, message: string, type?: string, detail?: unknown) => void"
-    >
-      debug logging 启用时记录 debug 消息。
-    </APIItem>
-    <APIItem
-      name="editor.state"
-      type="(editor: Editor, message: string, type?: string, detail?: unknown) => void"
-    >
-      当前 log level 允许时记录 info 消息。
-    </APIItem>
-    <APIItem
-      name="serializeHtml"
-      type="(editor: Editor, message: string, type?: string, detail?: unknown) => void"
-    >
-      当前 log level 允许时记录 warning。
-    </APIItem>
-    <APIItem
-      name="parseHtml"
-      type="(source: string, editor: Editor, options?: HtmlParseOptions) => HtmlDocumentParseResult | HtmlSliceParseResult"
-    >
-      使用已安装 target 解析一份完整 semantic HTML document，或传入 `{ slice: true }` 解析闭合的 HTML insertion slice。只有 mapping 解码出的 content root 才会出现在 slice 的 `roots` 中。
-    </APIItem>
-    <APIItem
-      name="serializeHtml"
-      type="(source: Editor | DocumentJSON | readonly NodeJSON[], options?: HtmlSerializeOptions) => HtmlSerializeResult"
-    >
-      序列化当前或指定的完整 document。检查 `result.ok` 后才能读取 `data`。
-    </APIItem>
-    <APIItem
-      name="navigationFeedbackFlashTarget"
-      type="(editor: Editor, options: NavigationFlashTargetOptions) => boolean"
-    >
-      在发起调用的已挂载 React 视图中高亮元素，不修改文档或选择。
-    </APIItem>
-    <APIItem name="navigationFeedbackClear" type="(editor: Editor) => boolean">
-      清除当前已挂载视图的反馈，并返回是否存在活动目标。
-    </APIItem>
-  </APIMethods>
-</API>
+**方法**
 
-## Core 事务
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `parseHtml` | `(source: string, editor: Editor, options?: HtmlParseOptions) => HtmlDocumentParseResult \| HtmlSliceParseResult` | 使用已安装的目标解析单个完整的语义化 HTML 文档（或通过 `{ slice: true }` 解析单个闭合的插入切片）。切片仅在映射解码的内容根节点中包含 `roots`。 |
+| `serializeHtml` | `(source: Editor \| DocumentJSON \| readonly NodeJSON[], options?: HtmlSerializeOptions) => HtmlSerializeResult` | 序列化当前或提供的完整文档。仅在检查 `result.ok` 之后再读取 `data`。 |
+| `navigationFeedbackFlashTarget` | `(options: NavigationFlashTargetOptions) => boolean` | 在调用的已挂载 React 视图中闪烁显示实时元素或非折叠行内范围，而不会更改文档或选区。 |
+| `navigationFeedbackClear` | `() => boolean` | 清除当前挂载视图的反馈状态，并返回是否有目标处于活动状态。 |
 
-mutation 通过 `editor.update` 执行。Core Plate 命令位于 transaction 对象上；
-插件通过 `definePlugin` 的 `update` 字段添加 key 对应的命令。
+## 核心事务
 
-<API name="Core transactions">
-  <APITransforms>
-    <APIItem
-      name="editor.update((tx) => rootsReplace(tx, input), policy)"
-      type="(tx: Transaction, input: DocumentJSON) => void"
-    >
-      通过一次配置后的 Plate update 替换主 children、命名 roots、持久化 meta，
-      并可同时设置 selection，输入中的 records 会加入编辑器已有的记录。其他顶层字段会被拒绝。
-    </APIItem>
-    <APIItem
-      name="editor.update((tx) => insertBlocks(tx, node, options))"
-      type="(tx: Transaction, node: NodeJSON, options?: NodeInsertNodesOptions) => void"
-    >
-      在 Plate 事务中插入一个 node 或 fragment。
-    </APIItem>
-    <APIItem
-      name="editor.update((tx) => setProps(tx, props, options))"
-      type="(tx: Transaction, props: Partial<NodeJSON>, options?: NodeSetNodesOptions) => void"
-    >
-      在 Plate 事务中更新匹配节点。
-    </APIItem>
-    <APIItem
-      name="editor.update((tx) => marksToggle(tx, key, value))"
-      type="(tx: Transaction, key: string, value?: unknown) => void"
-    >
-      在 Plate 事务中切换 inline mark。
-    </APIItem>
-    <APIItem
-      name="editor.update((tx) => selectionSelect(tx, location))"
-      type="(tx: Transaction, location: Location) => void"
-    >
-      在 Plate 事务中更新当前 selection。
-    </APIItem>
-  </APITransforms>
-</API>
+变更通过 `editor.update` 运行。Plate 核心命令位于事务对象上，插件通过 `definePlugin` 的 `update` 字段贡献带键（keyed）的命令。
+
+**变换**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `editor.update((tx) => rootsReplace(tx, input), policy)` | `(tx: Transaction, input: DocumentJSON) => void` | 通过一次配置好的 Plate 更新替换主子节点、命名根节点、持久化元数据以及可选的选区，并将输入的记录添加到编辑器中。它会拒绝任何其他顶层字段。 |
+| `editor.update((tx) => insertBlocks(tx, node, options))` | `(tx: Transaction, node: NodeJSON, options?: NodeInsertNodesOptions) => void` | 在 Plate 事务内插入节点或片段。 |
+| `editor.update((tx) => setProps(tx, props, options))` | `(tx: Transaction, props: Partial<NodeJSON>, options?: NodeSetNodesOptions) => void` | 在 Plate 事务内更新匹配的节点。 |
+| `editor.update((tx) => marksToggle(tx, key, value))` | `(tx: Transaction, key: string, value?: unknown) => void` | 在 Plate 事务内切换行内 mark。 |
+| `editor.update((tx) => selectionSelect(tx, location))` | `(tx: Transaction, location: Location) => void` | 在 Plate 事务内更新当前选区。 |
+
+## 插件管线效应
+
+一些核心行为是通过将浏览器/编辑器事件路由到 Plate 事务运行时中公开的，而不是通过添加公共编辑器方法。
+
+| 层面 | 效果 |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 产品格式注册表 | 将使用 `htmlRule`、`markdownRule`、`docxRule` 和 `plainTextRule` 注册的编解码器规则编译到 `formatFacet` 中，然后将精确的 `Slice` 解码和编码委托给通用剪贴板运行时。 |
+| Plate 变更事件 | 通过 Plate `on.nodeChange` 和 `on.textChange` 发出已提交的节点和文本变更上下文。 |
+| Plate React 运行时 | 处理可编辑区域的键盘、输入法合成（composition）、焦点、只读、DOM 选区导出和装饰（decoration）刷新行为。 |
+| `HtmlPlugin` | 注册由 `parseHtml` 和 `serializeHtml` 使用的 HTML 编解码器解析与序列化功能。完整的 `text/html` 浏览器载荷策略保留在 `DataTransferFormat` 中。 |
+| `ParagraphPlugin` | 在名称 `paragraph` 下注册默认段落元素，并映射 HTML `<p>` 元素（排除代码字体的段落）。 |
+
+## 类型辅助工具
+
+当其他模块需要编辑器工厂函数返回的确切类型时，请使用 `ReturnType<typeof createBasicEditor>`。其插件 API 来自安装的插件元组，其文档类型为 `Value`。
+
+```ts title="Typed editor helper"
+import { BoldPlugin, createEditor } from "platejs";
+
+const BasicKit = [BoldPlugin] as const;
+
+export const createBasicEditor = () => createEditor({ plugins: BasicKit });
+
+type BasicEditor = ReturnType<typeof createBasicEditor>;
+```
+
+| 类型 | 用途 |
+| --------------------------- | --------------------------------------------------------------- |
+| `Editor` | 适用于框架边界的宽泛编辑器类型。 |
+| `ReturnType<typeof createBasicEditor>` | 从工厂函数的插件元组推断出的确切编辑器类型。 |
+| `Value` | 每个 Plate 编辑器的文档类型。 |
+
+## 导出
+
+<ApiReference entrypoint="platejs" symbols={['createEditor', 'createBranch', 'hasPlugin', 'getPluginStore', 'getPluginViewStore', 'pluginOptions', 'pluginElementType', 'facet']} />
+
+## 相关 API
+
+- [Plate 组件](/docs/api/core/plate-components) 涵盖 `EditorRoot`、`PlateView`、`EditorPreview` 以及组件层运行时效应。
+- [EditorRoot](/docs/api/core#controller-editorroot-and-plate) 涵盖活动、主编辑器和回退编辑器的查找机制。
+- [Plate 插件](/docs/api/core/plate-plugin) 涵盖插件定义、方法、状态、事件和渲染 hook。
+- [受控 Value](/docs/controlled) 涵盖围绕 `editor.update` 的 React 受控值模式。

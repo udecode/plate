@@ -1,34 +1,34 @@
 ---
-title: 字段
-description: 由一个角色填写的行内 void 字段，每个字段有类型、设置、可选的对其他字段的条件，以及在文档中唯一的 id。
+title: Field 字段
+description: 插入具有类型化设置和可见性规则的角色归属行内字段。
 docs:
   - route: /docs/components/field
-    title: 字段元素
+    title: Field Element
   - route: /docs/components/field-toolbar-button
-    title: 字段工具栏按钮
+    title: Field Toolbar Button
 ---
 
-字段是文档中由一个角色填写的有类型的空白处，例如租客姓名、起租日期、复选框或签名。每个字段是一个行内 void `field` 元素，带有 `kind`、`role`、`label`，以及文档中唯一的 `fieldId`。Plate 只检查角色，从不检查用户；由你的应用把每个人对应到角色。
+字段是文档中由特定角色填写的类型化空白，例如租户姓名、起始日期、复选框或签名。每个字段都是行内 void `field` 元素，具有 `kind`、`role`、`label` 以及在文档中唯一的 `fieldId`。Plate 只校验角色，从不校验具体用户；你的应用负责将每个人映射到一个角色。
 
-<ComponentPreview name="field-demo" defaultTab="authoring" height="420px" />
+<ComponentPreview name="field-demo" defaultTab="authoring" height="420px" caption="Insert inline fields and configure their labels, keys, and roles while authoring a template." />
 
-从工具栏菜单插入任意类型的字段，或点击字段标签编辑它的标签、角色、`name`、选项和 `Show when` 条件。在这份租赁合同模板中，租客姓名在同一 `name` 下出现两次，宠物名字使用包含两条规则的 `all` 条件，燃气表号在水电燃气包含 `gas` 时适用。
+从工具栏菜单插入任意类型的字段，或点击 chip 胶囊编辑其标签、角色、`name`、选项或 `Show when` 条件。在这个租约模板中，租户姓名在同一个 `name` 下出现两次，宠物名称使用包含两条规则的 `all` 条件，燃气表号则在公用事业包含 `gas` 时生效。
 
 <PackageInfo>
 
 ## 功能特性
 
-- 行内 void `field` 元素，共七种类型：文本、数字、日期、复选框、选择、多选和签名。
-- 每个字段有一个角色、一个标签，以及可选的必填标记、选项、`min`、`max` 和值，每一项都按字段的类型检查。
-- 条件可以是单个测试，或是由两个及以上测试组成的 `all` 或 `any` 列表，每个测试通过 `fieldId` 指向一个字段。条件不成立的字段被跳过，因此不需要答案。
-- 可选的 `name`，让一个角色的多个字段共用一个答案，因此文档问两次的问题只需回答一次。
-- `insert` 和 `update` 命令拒绝不符合的设置或条件，读取会报告每个字段的问题以及它是否适用。
-- 一个角色的只填写视图，只接受该角色的答案，拒绝其他所有本地修改，撤销时只撤回该角色的答案。
-- `applyFieldValues` 在服务器上按模板检查每个角色的答案，并生成填写后的文档。
-- `fieldSubmission`、`startFieldValues`、`readFields` 和 `readFieldAnswers`，分别按名称从应用数据构建提交、用应用的值开始一个角色、在不创建编辑器的情况下检查模板中的所有字段，以及按名称读取保存的文档中的答案。
-- 粘贴、拖动复制、创建副本和表格填充复制的字段会获得新 id 并保留名称，复制的条件指向复制出的字段。
-- HTML 和 Markdown 保留每个属性，Word 导出保留每个答案并报告它丢弃的设置。
-- 注册表 UI 提供带设置弹出框、会把被跳过的字段显示为淡色的字段标签、插入菜单，以及在原处显示每个答案或一条空白线的静态渲染组件。
+- 行内 void `field` 元素，支持 8 种类型：文本（text）、数字（number）、日期（date）、复选框（checkbox）、单选（choice）、多选（multiple choice）、签名（signature）和姓名缩写（initials）。
+- 每个字段具有角色、标签，以及可选的必填、选项、`min`、`max` 和值设置，每项均根据字段类型进行校验。
+- 条件可为单项测试，或包含两个及以上测试的 `all` 或 `any` 列表，每个测试通过 `fieldId` 指定目标字段。条件不满足的字段会被跳过，因此无需填写。
+- 可选的 `name` 属性，使同一角色的多个字段共享同一个答案，文档中重复提问的地方只需回答一次。
+- `insert` 和 `update` 命令会拒绝不匹配的设置或条件，读取操作可报告每个字段存在的问题及其是否生效。
+- 单角色的仅填写（fill-only）视图，仅接收该角色的答案，拒绝所有其他本地更改，并且撤销操作仅回退该角色的答案。
+- `applyFieldValues` 在服务器端根据模板校验各角色的答案，并构建填写后的文档。
+- `fieldSubmission`、`startFieldValues`、`readFields`、`readFieldAnswers`、`extractFieldManifest` 和 `assertPreservedFieldIds`：根据名称从应用数据构建提交内容、使用应用数据初始化角色、在不创建编辑器的情况下检查模板字段、按名称读取已保存文档的答案，并验证正文或翻译编辑是否完整保留了字段标识与设置。
+- 粘贴、拖拽复制、副本生成或表格填充复制的字段会获得新 id，同时保留其名称，复制出的条件会指向相应副本。
+- HTML 和 Markdown 完整保留所有属性，Word 导出保留每个答案并报告被丢弃的设置。
+- 注册表 UI 中提供：带有设置弹出层的字段 chip 胶囊（会自动变暗显示跳过的字段）、插入菜单，以及在原位显示答案或留白横线的静态渲染器。
 
 </PackageInfo>
 
@@ -38,11 +38,11 @@ docs:
 
 ### 安装
 
-最快捷的添加字段的方式是使用 `FieldKit`，它安装 `FieldPlugin` 和注册表中的 `FieldElement`。安装 `field` 时也会安装 `field-toolbar-button`。
+添加字段最快的方式是使用 `FieldKit`，它会安装 `FieldPlugin` 以及注册表中的 `FieldElement`。安装 `field` 同时也会安装 `field-toolbar-button`。
 
 <ComponentSource name="field" />
 
-- [`FieldElement`](/cn/docs/components/field)：渲染字段标签及其设置弹出框。
+- [`FieldElement`](/docs/components/field)：渲染字段 chip 胶囊及其设置弹出层。
 
 ### 添加套件
 
@@ -61,7 +61,7 @@ const editor = useCreateEditor({
 
 ### 添加插入菜单
 
-`FieldToolbarButton` 可以插入每种类型的字段。新字段使用文档中第一个字段的角色；文档中没有字段时，使用 `signer`。主插入菜单和斜杠菜单中没有字段项，因此请把这个菜单加到工具栏中。
+`FieldToolbarButton` 可插入各类型的字段。新字段默认继承文档中第一个字段的角色；若文档中尚无字段，则默认为 `signer`。安装了 `FieldPlugin` 且 `fillRole` 为 `null` 时，`@plate/slash` 还会提供一个 **Fields** 分组（`Signature field`、`Initials field`、`Text field`、`Number field`、`Date field`、`Checkbox field`、`Choice field` 和 `Multiple choice field`），以相同的默认角色插入。
 
 <ComponentSource name="field-toolbar-button" />
 
@@ -78,9 +78,20 @@ export function FieldToolbar() {
 }
 ```
 
+### 自定义字段 UI 和静态渲染
+
+来自 `@plate/field` 的 `FieldElement` 接受可选的 hook，用于应用自定义微件（如签名或姓名缩写画板）和 chip 外观展示：
+
+- `renderFieldInput(context)`：替换填写弹出层内的默认答案输入框；接收 `{ clear, element, onChange, onClose, onKeyDown, value }`。返回 `undefined` 则回退到内置输入框。
+- `renderFieldValue(element)`：在填写或锁定视图中字段已有答案时，渲染自定义的 chip 值。返回 `undefined` 则回退到默认格式化文本。
+- `formatRole(role, { filling, ownField })`：格式化 chip 的角色徽章；返回 `null` 隐藏，返回 `undefined` 渲染 `element.role`。
+- `answerPopoverClassName`：类名字符串或 `(element) => string | undefined`，用于覆盖默认的 `w-64` 答案弹出层宽度。
+
+来自 `@plate/field-static` 的 `FieldElementStatic` 接受可选的 `renderFieldStatic(element)` 属性，用于按字段自定义静态或打印渲染，返回 `undefined` 时回退到默认渲染。
+
 ### 添加静态渲染
 
-`BaseFieldKit` 在 `platejs/static` 的只读输出中渲染每个字段。字段在原处显示它的答案：选择字段显示所选选项的标签，多选字段把所选选项的标签用逗号连接，复选框显示为已勾选或空的方框，数字按原样显示，包括 `0`。复选框以外的字段在没有已填答案时显示一条空白线。应用用这份输出生成填写后文档的 PDF，见[打印填写后的文档](#print-the-filled-document)。
+`BaseFieldKit` 通过 `platejs/static` 将每个字段渲染为只读输出。字段在原位显示其答案：单选显示为对应选项的标签，多选显示为所选选项标签以逗号分隔，复选框显示为勾选或未勾选框，数字按输入呈现（包括 `0`）。除复选框外，未填写的字段显示为一条留白横线。应用可以基于此输出生成已填写文档的 PDF，如[打印已填写的文档](#print-the-filled-document)所示。
 
 <ComponentSource name="field-static" />
 
@@ -88,31 +99,31 @@ export function FieldToolbar() {
 
 ## 示例
 
-### 按角色填写视图
+### 角色作用域的填写视图
 
-此示例默认以 `fillRole: '租客'` 打开。点击租客字段填写答案，勾选**我有宠物**以取消**宠物名字**的跳过状态，填写一次**租客姓名**即可看到两处同步填充；尝试修改正文则会被拒绝。**撤销**只撤回当前角色的答案；可切换到**以房东身份填写**或**编辑模板**对比模式。
+此示例以 `fillRole: 'tenant'` 启动。点击租户 chip 填写答案，勾选 **I have a pet** 解除 **Pet name** 的置灰状态，在 **Tenant name** 中输入一次即可看到两处副本同时填入，尝试在周围正文中输入会发现非字段编辑均被拒绝。**Undo** 仅撤销当前活动角色的答案；切换至 **Fill as landlord** 或 **Author** 可对比不同模式。
 
-<ComponentPreview name="field-demo" defaultTab="fill" height="460px" />
+<ComponentPreview name="field-demo" defaultTab="fill" height="460px" caption="Tab through fillable inline fields in fill mode while surrounding template prose stays protected." />
 
-有关 `fillRole` 状态、撤销边界与协作规则，见[以一个角色填写](#fill-as-one-role)。
+有关 `fillRole` 状态、撤销边界和协作规则，请参见[以特定角色填写](#fill-as-one-role)。
 
 ### 应用预填、服务端提交与静态打印
 
-在**编辑模板**模式下，点击**用示例数据填写**即可提交锁定的 `应用` 角色（`address` 和 `rent`），用同一条记录预填租客姓名并打开租客填写视图。以任一角色点击**提交**，可查看 `applyFieldValues` 的拒绝原因（`missing-required`、`waiting`、`skipped`）、静态打印输出（`EditorStatic` 与 `BaseFieldKit`）、仍在等待的角色，以及 `readFieldAnswers` 按角色与名称读回的答案。
+在 **Author** 模式下，点击 **Fill from sample data** 提交锁定的 `app` 角色（`address` 和 `rent`），使用同一记录中的 `tenant_name` 初始化租户，并打开租户填写视图。以任一角色点击 **Submit**，可查看 `applyFieldValues` 的拒绝项（`missing-required`、`waiting`、`skipped`）、静态打印输出（`EditorStatic` + `BaseFieldKit`）、`Waiting on` 待处理角色，以及按角色和名称分组的 `readFieldAnswers`。
 
-<ComponentPreview name="field-demo" defaultTab="submit" height="600px" />
+<ComponentPreview name="field-demo" defaultTab="submit" height="600px" caption="Fill required fields and click Submit to test validation errors and completion state." />
 
-有关服务端校验流程，见[提交答案](#submit-answers)和[应用数据](#app-data)。
+有关服务端工作流，请参见[提交答案](#submit-answers)和[应用数据](#app-data)。
 
 ### HTML、Markdown 与 Word 序列化
 
-点击任意字段修改答案或设置，即可在标签页中实时查看 `data-editor-html-field-*` HTML 属性、`<field>` Markdown 标签，以及 Word 导出的 `property-dropped` 诊断计数。
+点击任意字段 chip 更改其答案或设置，跨标签页实时查看 `data-editor-html-field-*` HTML 属性、`<field>` Markdown 标签以及 Word 导出的 `property-dropped` 诊断信息。
 
-<ComponentPreview name="field-demo" defaultTab="serialization" height="480px" />
+<ComponentPreview name="field-demo" defaultTab="serialization" height="480px" caption="Edit field values and inspect the structured key-value payload extracted from the document." />
 
-有关具体的属性与诊断规则，见 [HTML](#html)、[Markdown](#markdown) 和 [Word](#word)。
+有关具体的属性和诊断规则，请参见 [HTML](#html)、[Markdown](#markdown) 和 [Word](#word)。
 
-## 手动配置
+## 手动用法
 
 <Steps>
 
@@ -135,7 +146,7 @@ const editor = useCreateEditor({
 });
 ```
 
-`platejs/field` 中的 `readFields` 无需创建编辑器即可检查已保存模板或文档中的所有合法字段，而 `FieldPlugin` 可在服务端无界面运行以执行命令或格式序列化：
+来自 `platejs/field` 的 `readFields` 可以在不创建编辑器的情况下检查已保存模板或文档中的所有格式正确的字段；当你在服务器端需要执行命令或进行格式序列化时，`FieldPlugin` 可在 headless 模式下运行：
 
 ```ts
 import type { DocumentJSON } from 'platejs';
@@ -147,9 +158,9 @@ export const inspectTemplate = (document: DocumentJSON) =>
 
 </Steps>
 
-## 值的结构
+## 值结构
 
-字段像日期或提及一样位于段落中。
+字段嵌套在段落中，类似于日期或提及（mention）。
 
 ```json
 {
@@ -173,41 +184,42 @@ export const inspectTemplate = (document: DocumentJSON) =>
 
 | 属性 | 类型 | 说明 |
 |------|------|------|
-| `type` | `'field'` | 由 `FieldPlugin` 拥有的行内 void 元素。 |
-| `fieldId` | `string` | 在文档中唯一。新字段获得一个随机的 `nanoid`。 |
-| `kind` | `FieldKind` | `'text'`、`'number'`、`'date'`、`'checkbox'`、`'choice'`、`'multiple'` 或 `'signature'`。必需。 |
-| `role` | `string` | 填写该字段的角色，例如 `'tenant'`。必需。 |
-| `label` | `string` | 必需。字段标签显示它，字段没有答案时 HTML、Word 和纯文本会显示方括号中的它。 |
-| `name` | `string` | 同一角色中名称相同的字段共用一个答案，见[名称](#names)。 |
-| `required` | `boolean` | 标记字段适用时需要已填答案。提交让它保持未填写时，`applyFieldValues` 会拒绝该提交。 |
-| `options` | `FieldOption[]` | 仅用于选择和多选字段。每个选项为 `{ value, label }`，任意两个选项的 `value` 都不相同。 |
-| `min` | `number` | 仅用于多选字段。已填答案最少选择的项数：至少为 2 且不大于 `max` 的整数。 |
-| `max` | `number` | 仅用于多选字段。最多选择的项数：至少为 1 且不小于 `min` 的整数。 |
-| `value` | `FieldValue` | 答案。没有答案，或 `fillsField` 判断它的答案不算填写时，字段未填写。 |
-| `condition` | `FieldCondition` | `{ ref, test, value? }`、`{ all: tests }` 或 `{ any: tests }`，见下文的条件一节。 |
+| `type` | `'field'` | `FieldPlugin` 所属的行内 void 元素。 |
+| `fieldId` | `string` | 文档内唯一。新字段会分配一个随机 `nanoid`。 |
+| `kind` | `FieldKind` | `'text'`、`'number'`、`'date'`、`'checkbox'`、`'choice'`、`'multiple'`、`'signature'` 或 `'initials'`。必填。 |
+| `role` | `string` | 填写该字段的角色，例如 `'tenant'`。必填。 |
+| `label` | `string` | 必填。chip 胶囊上展示此标签，字段无答案时 HTML、Word 和纯文本会在方括号中显示此标签。 |
+| `name` | `string` | 同一角色下共享相同名称的字段共享一个答案，参见[名称](#names)。 |
+| `required` | `boolean` | 标记字段在生效时必须填写答案。`applyFieldValues` 会拒绝未填写该字段的提交。 |
+| `options` | `FieldOption[]` | 仅适用于单选和多选字段。每个选项为 `{ value, label }`，且 `value` 互不重复。 |
+| `min` | `number` | 仅适用于多选字段。有效答案的最少选择数：不小于 2 且不大于 `max` 的整数。 |
+| `max` | `number` | 仅适用于多选字段。最多选择数：不小于 1 且不小于 `min` 的整数。 |
+| `value` | `FieldValue` | 答案。若无此属性，或 `fillsField` 判定其答案不构成有效填写，则视为未填写。 |
+| `condition` | `FieldCondition` | `{ ref, test, value? }`、`{ all: tests }` 或 `{ any: tests }`，参见[条件](#conditions)。 |
 | `children` | `[{ text: '' }]` | 行内 void 元素必需的子节点。 |
 
 ## 类型
 
-每种类型决定其值的结构，以及对它的条件可以使用哪些测试。`platejs/field` 中的 `fitsField(field, value)` 判断一个值是否符合字段的类型，`FIELD_TESTS` 列出每种类型的测试。
+每种类型固定了其值的结构以及针对该字段的条件可以使用的测试。来自 `platejs/field` 的 `fitsField(field, value)` 判断某个值是否符合字段类型，`FIELD_TESTS` 列出了每种类型支持的测试。
 
 | 类型 | 值 | 测试 |
 |------|----|------|
 | `text` | 字符串 | `filled`、`blank`、`equals`、`not-equals` |
-| `number` | 有限数字 | `filled`、`blank`、`equals`、`not-equals`、`above`、`below` |
+| `number` | 有限数值 | `filled`、`blank`、`equals`、`not-equals`、`above`、`below` |
 | `date` | ISO 日期，`YYYY-MM-DD` | `filled`、`blank`、`equals`、`not-equals`、`above`、`below` |
 | `checkbox` | `true` 或 `false` | `equals`、`not-equals` |
 | `choice` | 某个选项的 `value` | `filled`、`blank`、`equals`、`not-equals` |
-| `multiple` | 互不相同的选项 `value` 数组（`readonly string[]`） | `filled`、`blank`、`includes`、`not-includes` |
-| `signature` | 由你的应用决定的字符串，例如存储图片的 id | `filled`、`blank` |
+| `multiple` | 不重复的选项 `value` 数组（`readonly string[]`） | `filled`、`blank`、`includes`、`not-includes` |
+| `signature` | 应用自定的字符串，例如存储的图片 id | `filled`、`blank` |
+| `initials` | 应用自定的字符串，例如缩写文本或存储的图片 id | `filled`、`blank` |
 
-选择和多选字段保存选项的 `value`，因此修改选项的 `label` 后，指向它的答案和条件都保持不变。
+单选和多选字段存储的是选项的 `value`，因此重命名选项的 `label` 会保留所有引用该选项的答案和条件。
 
-`multiple` 字段支持可选的 `min`（至少为 2 的整数）和 `max`（至少为 1 的整数，且 `min <= max`）。这两个计数只限制已填答案：只有 `required` 会拒绝空答案，因此带 `min` 的可选字段从不会让它自己的角色出现在 `pending` 中。`fitsField(field, value)` 检查多选值是否只包含互不相同的选项值且数量不超过 `max`，不检查 `min`，因此只填写视图、`update`、条件、读取和静态输出在填写者逐项勾选时都会保留未达 `min` 的部分选择。`applyFieldValues` 在提交时把少于 `min` 的已填选择拒绝为 `invalid-value`。`min` 大于 `options` 数量时会读到 `invalid-value`，但 `update` 不拒绝它，以便作者在添加选项前先设置数量；`max` 大于选项数量是合法的。编辑 `options` 会保留 `min` 和 `max`；把 `kind` 从 `multiple` 改为其他类型时会丢弃两者。
+`multiple` 字段接受可选的 `min`（不小于 2 的整数）和 `max`（不小于 1 的整数，且 `min <= max`）。这两项计数仅针对已填写的答案生效：仅有 `required` 才会拒绝空答案，因此设置了 `min` 的可选字段绝不会导致其角色进入 `pending` 状态。`fitsField(field, value)` 校验 `multiple` 的值是否包含不重复的选项值且条目数不超过 `max`，但不校验 `min`，因此填写视图、`update`、条件、读取和静态输出在签署人逐项勾选时都能保留部分选择。`applyFieldValues` 会将低于 `min` 的已填写选择判定为 `invalid-value` 并予以拒绝。`min` 大于 `options` 数量时会读取为 `invalid-value`，但 `update` 不会拒绝，从而允许作者在添加选项前先配置计数；`max` 大于 `options` 数量则是合法的。编辑 `options` 会保留 `min` 和 `max`；将 `kind` 改为非 `multiple` 会丢弃这两项。
 
-两个 `multiple` 答案只要包含按任意顺序排列的相同选项值就视为一致。名称组、`answer-conflict`、`startFieldValues`、`applyFieldValues`、`readFieldAnswers` 和字段标签都按这种方式比较。由于 `multiple` 字段把整个选择存为单个属性，两名协作者同时切换不同选项时，会收敛到其中一人的完整选择，而不是合并单个勾选项。
+两个 `multiple` 答案只要包含相同的选项值（顺序任意），即视为一致。名称分组、`answer-conflict`、`startFieldValues`、`applyFieldValues`、`readFieldAnswers` 和 chip 胶囊均按此规则比较多选答案。由于 `multiple` 字段将所选项存储为单一属性，两位协作人员同时切换不同选项时，会收敛到其中一位的完整选择，而不是合并各自勾选的单项。
 
-`platejs/field` 中的 `fillsField(field, value)` 判断一个值是否是字段的已填答案。`required` 以及 `filled` 和 `blank` 测试使用同一条规则。已填答案是已勾选的复选框、非空且符合条件的 `multiple` 选择，或者符合字段类型的其他值。文本或签名答案还需要包含至少一个 JavaScript 的 `\s` 不匹配的字符。因此 `false`、空文本、只含空格的文本和空数组 `[]` 符合字段，但不算填写，而 `0` 算作数字字段的已填答案。
+来自 `platejs/field` 的 `fillsField(field, value)` 用于判断某个值是否构成该字段的有效填写答案。`required` 以及 `filled` 和 `blank` 测试遵循相同规则。有效填写答案包括：勾选的复选框、符合要求的非空 `multiple` 选择，或符合该字段类型的其他任意值。文本、签名或姓名缩写答案还必须包含 JavaScript `\s` 无法匹配的非空白字符。因此，`false`、空文本、仅包含空格的文本和空数组 `[]` 虽符合字段类型但不构成有效填写，而 `0` 可以填满数字字段。
 
 ```ts
 import { fillsField } from 'platejs/field';
@@ -219,27 +231,27 @@ fillsField({ kind: 'checkbox' }, false); // false
 
 ## 角色
 
-每个字段指定填写它的角色，例如 `landlord` 或 `tenant`。角色可以是任意字符串。Plate 只保存它，从不检查用户是谁。由你的应用把每个人对应到一个角色，就像把每条评论对应到它的作者。
+每个字段都指定填写它的角色，例如 `landlord` 或 `tenant`。角色是任意字符串。Plate 仅存储它，从不校验用户的具体身份。你的应用负责将每个人映射到一个角色，就像将每条评论映射到其作者一样。
 
-[只填写视图](#fill-as-one-role)会在该编辑器中阻止一个角色修改另一个角色的字段或周围的文本。从多人收集答案的应用仍应在服务器上用 [`applyFieldValues`](#apply-answers-on-the-server) 检查每个角色的答案。
+[仅填写视图](#fill-as-one-role)阻止当前角色在编辑器中修改其他角色的字段或周围的正文。需要收集多人答案的应用仍应在服务器端使用 [`applyFieldValues`](#apply-answers-on-the-server) 校验各角色的答案。
 
-设置弹出框提供文档中字段已经使用的角色，也可以输入新角色。
+设置弹出层会列出文档中已有字段所使用的角色，并支持输入新角色。
 
-## 名称 [#names]
+## 名称
 
-`name` 表示一个角色的多个字段询问同一个答案，例如租赁合同在开头和签名处各询问一次租客姓名。同一角色中名称相同的字段共用一个答案。两个角色中的相同名称是两个答案。没有名称的字段只通过它的 `fieldId` 工作。
+`name` 表示同一角色的多个字段要求填入相同的答案，例如一份租约在顶部和签名旁都需要填写租户姓名。同一角色下共享相同名称的字段持有同一答案。两个不同角色使用相同名称代表两个独立答案。没有名称的字段仅依靠其 `fieldId` 运作。
 
-名称是一个非空文本，两端没有空白，并且不包含控制字符、行分隔符、段落分隔符或孤立的代理项。加载、`fieldInsert`、`fieldSet` 和直接的 `setProps` 都会拒绝其他名称。在注册表 UI 中，设置弹出框的 Name 输入框设置字段的名称，名称规则拒绝的名称会显示错误。
+名称必须是非空文本，首尾不得有空白，且不能包含控制字符、行分隔符、段落分隔符或孤立代理字符（lone surrogate）。加载、`fieldInsert`、`fieldSet` 和普通的 `setProps` 均会拒绝不符合规范的名称。在注册表 UI 中，设置弹出层的 Name 输入框可设置字段名称，若名称不合规会显示错误提示。
 
-`update` 把 `value`（包括清空的值）写入该角色中与该字段同名的每个字段，并在同一个提交和同一个撤销步骤中完成。其他设置不会传到其他字段。在示例中，租赁合同以同一个名称询问两次租客姓名，因此在一处输入会填写另一处，撤销会同时撤回两处。
+`update` 会在同一个提交和同一个撤销步骤中，将 `value`（包括清除后的值）写入共享该字段名称的同角色的每个字段。其他设置不会同步到其他字段。在示例中，租约在同一个名称下要求填写两次租户姓名，因此在一处输入时另一处也会同步填入，撤销时两处也会同时回退。
 
-同一角色中名称相同的字段必须有相同的类型、相同的选项值、相同的 `min` 和 `max` 以及相同的条件。两个条件形式相同（单个测试、`all` 或 `any`），且它们的测试可以按任意顺序一一对应时，它们相同。两个测试指向同一个字段，或指向同一角色中同名且该名称组没有 `name-conflict` 的字段，并且测试和值相同时，这两个测试相同。名称下的字段不一致时，其中每个字段都读到 `name-conflict`，此时 `update` 只把值写入它自己的字段。`insert` 和 `update` 从不拒绝名称冲突，因此作者可以逐个修改同名的字段。
+同一角色下共享相同名称的字段，必须共享其类型、选项的值、`min`、`max` 及其条件。当两个条件形式相同（单项测试、`all` 或 `any`）且其内部测试不计顺序一一对应时，视为匹配。当两个测试指向相同字段，或指向同一角色和名称且自身无 `name-conflict` 的字段，并具有相同的测试类型和值时，视为匹配。名称下存在差异字段的每个字段都会读取到 `name-conflict`，此时 `update` 仅将值写入自身字段。`insert` 和 `update` 从不拒绝名称冲突，因此作者可以逐一修改同一名称下的各个字段。
 
-名称下的字段持有不同的值时，其中每个字段都读到 `answer-conflict`。多选值不区分选项顺序，而空文本与没有值不同，`false` 与没有值也不同。`insert` 和粘贴不会写入其他字段。因此以不同的值或没有值加入某个名称的字段会读到 `answer-conflict`，直到某次 `update` 向该名称下的一个字段写入值，这次写入会写入该名称下的每个字段。
+同一名称下若各字段持有不同值，则每个字段都会读取到 `answer-conflict`。多选值的比较忽略选项顺序，而空文本与无值不同，`false` 与无值也不同。`insert` 和粘贴操作不会写入其他字段。因此，带有不同值或无值的字段加入某个名称组时，会读取到 `answer-conflict`，直到某次 `update` 将值写入该名称下的某个字段，进而同步到该名称下的所有字段为止。
 
 ## 插入与更新
 
-`insert` 接收字段的设置并返回新字段的 `fieldId`。第二个参数接收节点插入选项，例如 `at` 和 `select`。
+`insert` 接收字段设置并返回其新生成的 `fieldId`。其第二个参数接受节点插入选项，例如 `at` 和 `select`。
 
 ```tsx
 import { FieldPlugin, fieldInsert } from 'platejs/field';
@@ -266,119 +278,136 @@ const utilitiesId = fieldInsert(editor, {
 });
 ```
 
-当值、选项、`min` 或 `max` 不符合类型，设置中指定了 `fieldId` 或[名称规则](#names)拒绝的名称，或者条件包含指向不存在字段的测试，或使用了被指向字段的类型不接受的测试或值时，`insert` 会抛出错误。
+当值、选项、`min` 或 `max` 不符合类型规范，设置中指定的 `fieldId` 或名称违反[名称规则](#names)，或者条件中的测试指向不存在的字段、使用了目标字段类型不支持的测试或值时，`insert` 会抛出异常。
 
-`update` 修改持有某个 `fieldId` 的字段的设置或值。传入 `undefined` 的设置会被移除。`value` 还会写入该角色中同名的每个其他字段。
+`update` 用于更改指定 `fieldId` 字段的设置或值。传入 `undefined` 的设置会被移除。`value` 也会同步到同一角色和名称的所有其他字段。
 
 ```tsx
-editor.update((tx) => {
-  fieldSet(tx, fieldId, { value: 'Ada Lovelace' });
-});
+import { fieldSet } from 'platejs/field';
+
+if (fieldId) {
+  editor.update((tx) => {
+    fieldSet(tx, fieldId, { value: 'Ada Lovelace' });
+  });
+}
 ```
 
-在以下情况下，`update` 抛出错误且不做任何修改：
+在以下情况下，`update` 会抛出异常且不应用任何更改：
 
-- 没有字段持有 `fieldId`；
-- 补丁中的某项设置不符合字段的类型；
-- 补丁指定了名称规则拒绝的 `name`；
-- 补丁移除了 `kind`、`role` 或 `label`，或者指定了 `fieldId`；
-- 条件中的某个测试出现了补丁之前同一测试没有的问题（`missing-target`、`unsupported-test` 或 `invalid-value`），无论这是补丁新增的测试，还是补丁修改字段的类型或选项所致；
-- 补丁新增的测试指向一个条件路径会指回该字段的字段。
+- 没有字段匹配该 `fieldId`；
+- patch 中指定的设置不符合字段类型；
+- patch 中指定的 `name` 违反名称规则；
+- patch 移除了 `kind`、`role` 或 `label`，或指定了 `fieldId`；
+- 条件中的某个测试存在在 patch 之前不存在的问题（`missing-target`、`unsupported-test` 或 `invalid-value`），无论该问题是由 patch 新增该测试引起，还是由更改测试指向字段的类型或选项引起；
+- patch 新增的测试指向的字段，其条件路径反向循环指向当前字段。
 
-补丁前已有同一问题的测试可以通过，因此作者可以在另一条规则仍损坏时逐条修复，或者在损坏规则旁边移除一条正常规则。
+若测试在 patch 之前已存在相同问题，则不会报错，这样作者可以在另一个测试保持损坏状态时修复当前测试，或者删除损坏测试旁的正常测试。
 
-修改 `kind` 或 `options` 的补丁还会丢弃字段不再符合的值和选项。把 `kind` 从 `multiple` 改为其他类型时会丢弃 `min` 和 `max`，而在 `multiple` 字段上编辑 `options` 会保留它们。把带值的数字字段改为日期字段会丢弃该值。字段保留它的 `fieldId`。
+更改 `kind` 或 `options` 的 patch 也会丢弃字段不再适用的值和选项。将 `kind` 改为非 `multiple` 会丢弃 `min` 和 `max`，而修改 `multiple` 字段的 `options` 会保留它们。将带有值的数字字段更改为日期字段会丢弃该值。字段保留其 `fieldId`。
 
 ## 条件
 
-条件说明字段何时适用。它可以是单个测试 `{ ref, test, value? }`，或是包含两个及以上测试的列表 `{ all: tests }` 或 `{ any: tests }`。除 `filled` 和 `blank` 外，每个测试都与 `value` 比较，`value` 使用被指向字段的值的结构（对 `multiple` 字段的 `includes` 和 `not-includes` 使用单个选项的 `value`）。列表不能嵌套列表，可以重复同一个测试。加载、`fieldInsert`、`fieldSet` 和直接的 `setProps` 会拒绝少于两个测试的列表、嵌套列表、同时带有 `all` 和 `any` 的对象，以及同时带有 `ref` 和列表的对象。单个测试或列表会保留其持有的任何额外键。
+条件决定字段何时生效。它可以是单项测试 `{ ref, test, value? }`，或者是包含两项及以上测试的列表 `{ all: tests }` 或 `{ any: tests }`。除 `filled` 和 `blank` 外，每个测试都与 `value` 比较，该值符合所指字段的值结构（对于 `multiple` 字段的 `includes` 和 `not-includes`，则为单个选项的 `value`）。列表中不得包含嵌套列表，但可以重复包含测试。加载、`fieldInsert`、`fieldSet` 和普通的 `setProps` 均会拒绝少于两项测试的列表、嵌套列表、同时包含 `all` 和 `any` 的对象，以及同时包含 `ref` 和列表的对象。测试或列表会保留其包含的任何额外键。
 
-示例中由租客填写的宠物名字字段，在房东的允许养宠物选择为 `yes` 且租客勾选我有宠物时适用：
+示例中由租户填写的 Pet name 字段，在房东的 Pets allowed 单选为 `yes` 且租户勾选了 I have a pet 时生效：
 
 ```tsx
-editor.update((tx) => {
-  fieldSet(tx, petNameId, {
-    condition: {
-      all: [
-        { ref: petsId, test: 'equals', value: 'yes' },
-        { ref: hasPetId, test: 'equals', value: true },
-      ],
-    },
+import { fieldSet } from 'platejs/field';
+
+export function linkPetCondition(
+  petNameId: string,
+  petsId: string,
+  hasPetId: string
+) {
+  editor.update((tx) => {
+    fieldSet(tx, petNameId, {
+      condition: {
+        all: [
+          { ref: petsId, test: 'equals', value: 'yes' },
+          { ref: hasPetId, test: 'equals', value: true },
+        ],
+      },
+    });
   });
-});
+}
 ```
 
-在注册表 UI 中，弹出框的 Show when 区域从 `read.conditionTargets(fieldId)` 读取可选的目标字段。属于其他角色的目标会在标签后显示它的角色。测试列表只提供那个字段的类型接受的测试。点击 Add rule 构建 `all` 或 `any` 列表，切换 Match all 与 Match any，或把规则删减到一条以保存为单个测试。
+在注册表 UI 中，弹出层的 Show when 部分从 `read.conditionTargets(fieldId)` 读取目标选项。归属于其他角色的目标会在标签后显示该角色。其测试列表仅提供该字段类型支持的测试。点击 Add rule 可以构建 `all` 或 `any` 列表，在 Match all 和 Match any 之间切换，或删减规则至一条以保存为单项测试。
 
-编辑器从不隐藏字段。条件不成立的字段被跳过。即使它是 `required`，它也不需要答案，并且 `applyFieldValues` 会拒绝它的已填答案。条件检查它指向的每个字段的答案：
+编辑器从不隐藏字段。条件不满足的字段会被跳过（skipped）。即使标记为 `required` 也无需填写，且 `applyFieldValues` 会拒绝为其填写的有效答案。条件会对每个所指字段的答案进行测试：
 
-- `equals` 在答案等于 `value` 时成立，`not-equals` 在答案不等于它时成立，没有答案也算不等于。
-- `includes` 在 `multiple` 字段的答案包含单个选项 `value` 时成立，`not-includes` 在不包含时成立，空选择或没有答案也算不包含。在示例中，燃气表号在水电燃气包含 `gas` 时适用。
-- `above` 和 `below` 比较数字，并按日期比较 ISO 日期。没有答案时两者都不成立。
-- 不符合字段类型的答案算作没有答案，本身被跳过的字段的答案也算作没有答案。
-- 没有答案的复选框在它的角色完成作答后读作 `false`。在编辑器中，这适用于填写被读取字段的那个角色的复选框。在 `applyFieldValues` 中，这在复选框的角色提交之后适用。
+- 当答案为 `value` 时 `equals` 成立，反之 `not-equals` 成立（包括无答案）。
+- 当 `multiple` 字段的答案包含单个选项的 `value` 时 `includes` 成立，反之 `not-includes` 成立（包括空答案或无答案）。在示例中，Gas meter number 在 Utilities 包含 `gas` 时生效。
+- `above` 和 `below` 比较数字，或将 ISO 日期按日期比较。在无答案时均不成立。
+- 不符合字段类型的答案视作无答案，自身被跳过的字段的答案同样视作无答案。
+- 复选框在无答案时，一旦其所属角色完成填写，即读取为 `false`。在编辑器中，这适用于正在读取的字段同角色的复选框。在 `applyFieldValues` 中，一旦该复选框的角色已提交，即适用此规则。
 
-列表在三种状态上折叠其测试：成立、不成立和等待。
+列表将各项测试归纳为三种状态：成立（holds）、失败（fails）和等待（waits）。
 
-- `all` 列表只要有任一测试不成立就立即不成立，即使另一项测试仍在等待。否则，只要有测试在等待就等待，全部测试都成立时才成立。
-- `any` 列表只要有任一测试成立就立即成立，即使另一项测试仍在等待。否则，只要有测试在等待就等待，全部测试都不成立时才不成立。
-- 列表中任一测试有问题时，整个条件视为损坏，该字段适用。
+- `all` 列表一旦有任何测试失败便立即判定为失败，即便其他测试仍处于等待状态。否则，若有任何测试处于等待状态则整体为等待，仅当所有测试均成立时才成立。
+- `any` 列表一旦有任何测试成立便立即判定为成立，即便其他测试仍处于等待状态。否则，若有任何测试处于等待状态则整体为等待，仅当所有测试均失败时才判定为失败。
+- 当列表中的任意测试存在问题时，整个条件视作损坏，字段判定为生效。
 
-当补丁新增的测试指向一个条件路径会指回该字段的字段时（例如 A 指向 B 而 B 指向 A，或者字段指向自身），`update` 会拒绝该条件。对条件原本已指向的 `ref` 更换测试或值可以通过，已经在循环中的字段仍可添加指向循环外字段的新测试。循环仍可能来自加载的文档、直接的节点写入或两个协作者同时进行的更新，此时循环中的每个字段都会报告 `condition-loop`。只指向循环内部字段的外部字段会把循环中的字段读作适用。
+当 `update` 新增的测试指向一个条件路径会循环回到当前字段的目标时（例如 A 指向 B 而 B 指向 A，或字段指向自身），更新会被拒绝。如果条件原本已包含某个 `ref`，对其新增测试或值是允许的；处于循环中的字段仍可新增指向循环外字段的测试。循环仍可能因加载已有文档、普通节点写入或两位协作者同时更新而产生，循环中的每个字段都会报告 `condition-loop`。仅指向循环内部的字段，会将循环内的字段视作生效。
 
 ## 读取字段及其问题
 
-`read.field(fieldId)` 返回持有该 id 的字段（可在任意根中），没有时返回 `null`。`read.fields()` 按阅读顺序返回文档中的每个字段。读取会按文档版本构建一次条件图并在各次读取之间共享，每个读取角色对每个字段只判断一次。每次读取得到一个 `FieldRead`：`{ applies, fieldId, node, problems }`。
+`read.field(fieldId)` 返回持有该 id 的字段（跨任意 root），若不存在则返回 `null`。`read.fields()` 按阅读顺序返回文档中的所有字段。读取操作针对每个文档版本构建一次条件图，并在各次读取间共享，每个阅读角色仅评估每个字段一次。每次读取返回一个 `FieldRead`：`{ applies, fieldId, node, problems }`。
 
-`read.conditionTargets(fieldId)` 按文档顺序返回所有没有条件路径指回 `fieldId` 的其他字段，以及该条件已经指向的每个字段（若测试指向自身，也包含该字段本身）。id 不指向任何字段时返回空列表。
+`read.conditionTargets(fieldId)` 按文档顺序返回所有条件路径不循环指向 `fieldId` 的其他字段，加上条件已引用的所有字段（当测试引用自身时包含自身）。指向不存在字段的 id 返回空列表。
 
 ```tsx
-import {
-  FieldPlugin,
-  fieldConditionTargets,
-  fieldList,
-  fieldRead,
-} from 'platejs/field';
-const tenant = fieldRead(editor, tenantId);
-const broken = fieldList(editor).filter((field) => field.problems.length > 0);
-const skipped = fieldList(editor).filter((field) => field.applies === false);
-const targets = fieldConditionTargets(editor, petNameId);
+import { fieldConditionTargets, fieldList, fieldRead } from 'platejs/field';
+
+export function readLeaseFields(tenantId: string, petNameId: string) {
+  const tenant = fieldRead(editor, tenantId);
+  const broken = fieldList(editor).filter((field) => field.problems.length > 0);
+  const skipped = fieldList(editor).filter((field) => field.applies === false);
+  const targets = fieldConditionTargets(editor, petNameId);
+
+  return { broken, skipped, targets, tenant };
+}
 ```
 
-| 问题 | 何时出现 |
+| 问题 | 触发时机 |
 |------|----------|
-| `missing-target` | 没有字段持有其条件指向的某个 id，例如那个字段被删除之后。 |
-| `unsupported-test` | 条件指向的某个字段的类型不接受该测试。 |
-| `invalid-value` | 它的值、选项、`min` 或 `max` 不符合它的类型（包括 `min` 大于选项数量），或者某个测试的值不符合测试或被指向字段的类型。 |
-| `condition-loop` | 从该字段出发的条件路径指回它自身，例如 A 指向 B 而 B 指向 A。 |
-| `name-conflict` | 同一角色中同名的某个字段的类型、选项值、`min`、`max` 或条件不同。 |
-| `answer-conflict` | 同一角色中同名的某个字段持有不同的值，或者没有值。 |
+| `missing-target` | 条件引用的 id 没有对应字段（例如该字段已被删除）。 |
+| `unsupported-test` | 条件引用的字段类型不支持该测试。 |
+| `invalid-value` | 其值、选项、`min` 或 `max` 不符合其类型规范（包括 `min` 大于选项数），或者测试的值不符合该测试或所指字段的类型。 |
+| `condition-loop` | 从该字段出发的条件路径循环回到自身，例如 A 引用 B 且 B 引用 A。 |
+| `name-conflict` | 相同角色和名称的字段具有不同的类型、选项值、`min`、`max` 或条件。 |
+| `answer-conflict` | 相同角色和名称的字段持有不同的值或无值。 |
 
-即使列表中多条测试触发同一个问题，每个问题代码在 `problems` 中最多出现一次。`insert` 和 `update` 会拒绝引入前四种问题的写入。它们从不拒绝名称冲突或答案冲突，由读取报告这些问题。问题来自之后的编辑，例如删除或修改条件指向的字段，或者来自绕过这些命令的写入，例如直接的 `setProps` 或加载的文档。
+`problems` 中每个问题最多出现一次，即便列表中的多个测试都存在该问题。`insert` 和 `update` 会拒绝引入前四个问题的写入。它们从不拒绝读取时报告的名称冲突或答案冲突。问题通常源于后续编辑（例如删除或更改条件所引用的字段），或者绕过命令的写入操作（例如普通的 `setProps` 或直接加载文档）。
 
-`applies` 说明字段在它的条件下是否适用。它依据文档当前持有的答案，以字段自己的角色的视角沿所有条件路径读取：
+`applies` 表示字段在其条件约束下是否生效。它沿每条条件路径读取文档当前的答案，正如字段自身角色所读取的那样：
 
-- 字段没有条件、条件有问题或处于循环中、条件成立，或 `any` 列表中至少有一项测试成立（即使另一项仍在等待）时，为 `true`。
-- 字段被跳过，即条件不成立，包括 `all` 列表中至少有一项测试不成立（即使另一项仍在等待）时，为 `false`。
-- 条件仍依赖另一个角色尚未给出的答案时为 `null`，例如租客勾选我有宠物后、房东选择允许养宠物之前的宠物名字。只有 `applyFieldValues` 知道哪些角色已经提交，因此编辑器把这样的字段读作等待中。
+- 返回 `true`：无条件的字段、条件存在问题或处于循环中的字段、条件成立的字段，或 `any` 列表中至少有一项测试成立（即便另一项处于等待）的字段。
+- 返回 `false`：被跳过的字段、条件失败的字段，包括 `all` 列表中至少有一项测试失败（即便另一项处于等待）的字段。
+- 返回 `null`：条件仍依赖其他角色尚未给出的答案，例如租户勾选了 I have a pet 但房东尚未选择 Pets allowed 时的 Pet name。只有 `applyFieldValues` 知晓哪些角色已提交，因此编辑器将此类字段视作等待状态。
 
-条件指向被跳过字段的字段是确定的，即使那个被跳过的字段属于另一个角色。
+如果某个字段的条件引用了一个被跳过的字段，则其结果是已确定的，即便被引用的字段属于其他角色。
 
-在 React 中，`platejs/field/react` 的 `useFieldRead(fieldId)` 返回 `(FieldRead & FieldAccess) | null`：一个字段、它的问题、它是否适用，以及它在当前编辑器中的访问状态（`locked` 和 `waitsForReview`）。该 Hook 只订阅该字段所需的提交类型，只有字段、其问题、`applies`、`locked` 或 `waitsForReview` 变化时组件才会重新渲染。注册表中的字段标签用它在条件指向的字段被删除时显示警告、把 `applies` 为 `false` 的字段显示为淡色并标记为 skipped、在编辑模板时允许填写锁定区块中的字段，以及在字段等待审阅时阻止填写。等待其他角色答案的字段标签不会变淡。
+在 React 中，来自 `platejs/field/react` 的 `useFieldRead(fieldId)` 返回 `(FieldRead & FieldAccess) | null`：字段、其问题、是否生效，以及其在编辑器中的实时访问状态（`locked` 和 `waitsForReview`）。该 hook 仅订阅字段所需的提交类型，仅当字段、其问题、`applies`、`locked` 或 `waitsForReview` 发生变化时才重新渲染。注册表 chip 利用它在条件引用的字段被删除时显示警告、将 `applies` 为 `false` 的字段变暗并标记为跳过、在编辑创作时填写锁定区域内的字段，以及在字段等待审查时阻止填写。等待其他角色答案的字段 chip 不会变暗。
 
 ```tsx
+import type { FieldElement } from 'platejs/field';
 import { useFieldRead } from 'platejs/field/react';
 
-const field = useFieldRead(element.fieldId);
-const problems = field?.problems ?? [];
-const skipped = field?.applies === false;
-const locked = field?.locked ?? false;
-const waitsForReview = field?.waitsForReview ?? false;
+export function useFieldStatus(element: FieldElement) {
+  const field = useFieldRead(element.fieldId);
+  const problems = field?.problems ?? [];
+  const skipped = field?.applies === false;
+  const locked = field?.locked ?? false;
+  const waitsForReview = field?.waitsForReview ?? false;
+
+  return { locked, problems, skipped, waitsForReview };
+}
 ```
 
-## 以一个角色填写 [#fill-as-one-role]
+## 以特定角色填写
 
-设置 `fillRole` 打开一个角色的只填写视图。编辑器只接受该角色字段的答案，并拒绝其他所有本地修改，因此租客只能填写租客的字段，不能修改其他内容。
+设置 `fillRole` 可打开特定角色的仅填写视图。编辑器随后仅接收该角色所属字段的答案，并拒绝所有其他本地更改，从而确保租户只能填写租户的字段，无法修改其他任何内容。
 
 ```tsx
 import type { DocumentJSON } from 'platejs';
@@ -402,7 +431,7 @@ export function useTenantFillEditor(template: DocumentJSON) {
 }
 ```
 
-示例通过插件 store 在编辑模板和每个角色之间切换同一个编辑器，`null` 回到编辑模板：
+角色作用域填写示例通过插件 store 在作者模式和各角色之间切换编辑器，传入 `null` 返回作者模式：
 
 ```tsx
 import { getPluginStore } from 'platejs';
@@ -411,31 +440,30 @@ getPluginStore(editor, FieldPlugin).set({ fillRole: 'landlord' });
 getPluginStore(editor, FieldPlugin).set({ fillRole: null });
 ```
 
-在组件中用 `platejs/react` 的 `usePluginStore(FieldPlugin, 'fillRole')` 读取角色。角色是编辑器状态，因此同一个编辑器的每个视图都以同一个角色填写。在两次更新之间切换角色。切换不会写入文档，也不会改变撤销和重做。
+来自 `platejs/react` 的 `usePluginStore(FieldPlugin, 'fillRole')` 可在组件中读取当前角色。角色属于编辑器状态，因此同一编辑器的每个视图均以相同角色填写。应在两次更新之间切换角色。切换操作不会向文档写入任何内容，且保留撤销和重做历史不变。
 
 设置角色后：
 
-- 注册表中该角色字段的标签打开一个弹出框，带有答案输入框（`multiple` 字段为带数量提示、达到 `max` 时禁用未勾选项、取消最后一个勾选即清空答案的复选框列表）和 Clear 按钮，该角色的复选框点击即可勾选或取消。值带有待审阅建议，或字段及其所在块带有待审阅删除的标签会提示它在等待审阅，并且不会打开任何内容。其他角色的标签不会打开任何内容，标签不能拖动，插入菜单被禁用。
-- 编辑器拒绝除该角色字段上符合的答案或清空答案之外的任何本地提交。输入、粘贴、剪切、拖放、回车和 AI 写入都不会改变文档。被拒绝的更新不会向调用者抛出错误，也不会改变任何内容。
-- 选区、没有 `persist` 的状态字段，以及既不持久化也不同步给其他协作者的副作用都可以通过，因此仍然可以选择和复制。
-- 撤销和重做只撤回该角色自己的答案。撤销在第一个修改了其他内容的步骤处停止，例如作者的编辑，并返回 `{ reason, status: 'blocked' }`。切换角色后的第一个答案会开启一个与之前编辑隔离的新撤销步骤，在正常的历史合并窗口内连续输入会合并进这同一个撤销步骤。
-- 在编辑模板模式（`fillRole: null`）下，当 `LockPlugin` 锁定某个条款时，点击锁定区块内的字段仍会打开答案弹出框以填写其值，同时周围条款和字段设置保持锁定。
-- 替换文档，例如 `tx.value.replace` 或加载另一个模板，会被拒绝，重新配置插件也会被拒绝。先加载模板并配置插件，再设置角色，或者先清除角色。
-- 评论可以添加，因为创建评论线程是一个本地副作用。由你的应用决定是否允许在只填写视图中评论。评论会增加一个撤销步骤，撤销会停在这个步骤，因此评论之前的答案无法再撤销。
+- 该角色字段的注册表 chip 会打开一个带有答案输入框（对于 `multiple` 显示带计数提示和 `max` 禁用的复选框列表，并在取消勾选最后一项时清空）和 Clear 按钮的弹出层，该角色的复选框点击即可切换勾选状态。在答案弹出层内按下 `Enter` 或 `Tab`（`Shift+Tab` 向前）会跳转到活动角色的下一个可填写字段（跳过其他角色和未填写的已跳过字段，在最后一个字段处正常退出），而来自 `@/components/editor/field` 的 `focusField` 和 `focusNextRequiredField` 可以跳转到指定字段或下一个未填写的必填字段。若 chip 的值包含待处理建议，或者字段或其外层块包含待处理删除，则显示等待审查且不会打开弹出层。其他角色的 chip 不会打开弹出层且脱离 tab 键导航顺序，所有 chip 均不可拖拽，插入菜单也会被禁用。
+- 编辑器会拒绝任何除该角色字段的合规答案或清除操作之外的本地写入提交。键入、粘贴、剪切、拖拽放置、Enter 和 AI 写入均不会生效。被拒绝的更新不会向调用方抛出异常，也不会产生任何更改。
+- 选区变动、不带 `persist` 的状态字段，以及既不持久化也不同步给对等节点的 effect 均被放行，因此用户仍可正常选中文本并进行复制。
+- 撤销和重做仅回退该角色自己的答案。撤销会在遇到更改了其他内容（如作者编辑）的第一个步骤处停止，并返回 `{ reason, status: 'blocked' }`。切换角色后的第一个答案会启动一个与早期编辑隔离的独立撤销步骤，而在常规历史合并窗口期内的连续键入会合并到该单一撤销步骤中。
+- 当 `LockPlugin` 在创作模式下（`fillRole: null`）锁定了某个条款时，点击锁定区域内的字段仍可打开答案弹出层以填写其值，而周围的条款和字段设置保持锁定状态。
+- 文档整体替换（例如 `tx.value.replace` 或加载其他模板）会被拒绝，插件重新配置同样会被拒绝。请在设置角色之前加载模板并配置好插件，或先清除角色。
+- 评论可以正常添加，因为评论独立于文档正文存在。你的应用可决定是否允许用户在填写视图中发表评论。评论不会增加撤销步骤。
+- 协作者的修改会全量放行。所有标记为 `collaboration` 的提交均被放行，从而保证协作者保持文档一致。在协作者修改期间产生的本地写入会继承其 `collaboration` 标签，予以放行且绝不会同步给协作者。出于相同原因，由你的应用主动标记为 `collaboration` 的本地更新也会通过填写检查。
 
-其他协作者的修改整体通过。每个带有 `collaboration` 标签的提交都会通过，因此协作者保持同一份文档。在其他协作者的修改内部进行的本地写入会带上它的 `collaboration` 标签，通过检查，并且永远不会发送给其他协作者。同理，你的应用标记为 `collaboration` 的本地更新，也会通过填写检查。
+填写检查运行在字段插件的 `activate` 中，撤销步骤边界运行在其 `corrections` 中。若其他插件通过自定义的 `activate` 或 `corrections` 扩展字段插件，将会覆盖原逻辑，因此建议将这些处理放在伴随插件中。
 
-填写检查运行在字段插件的 `activate` 中，撤销步骤的边界运行在它的 `corrections` 中。用自己的 `activate` 或 `corrections` 扩展字段插件的插件会替换它们，因此把这部分逻辑放在一个配套插件中。
+填写检查运行在用户的浏览器中，任何人都可以运行自定义代码。你的服务器负责分配每个人的角色，并使用 `applyFieldValues` 校验每份提交内容。
 
-填写检查运行在用户的浏览器中，任何人都可以在那里运行自己的代码。由你的服务器分配每个人的角色，并用 `applyFieldValues` 检查每个提交。
+## 提交答案
 
-## 提交答案 [#submit-answers]
+客户端从编辑器中读取某个角色的答案并将其发送至后端。服务器对照已保存的模板校验每个角色的答案，并保存填写后的文档。
 
-客户端从编辑器读取一个角色的答案并发送出去。服务器按它保存的模板检查每个角色的答案，并保存填写后的文档。
+### 读取角色的答案
 
-### 读取一个角色的答案 [#read-a-roles-answers]
-
-`read.submission(role)` 返回一个 `FieldSubmission`，即 `{ role, values }`。`values` 以 `fieldId` 为键，保存该角色每个有 `value` 的字段的值。
+`read.submission(role)` 返回一个 `FieldSubmission` 对象：`{ role, values }`。`values` 保存该角色下所有已有答案的字段的 `value`，以 `fieldId` 为键。
 
 ```tsx
 import { FieldPlugin } from 'platejs/field';
@@ -445,96 +473,113 @@ const submission = fieldGetSubmission(editor, 'tenant');
 // { role: 'tenant', values: { tenant: 'Grace Hopper', 'pet-name': 'Milo', rules: true } }
 ```
 
-同名的字段保留各自的键，因此提交为其中每个字段各保存一次答案。提交保留 `false`、`0`、空文本、只含空格的文本，以及不再符合字段类型的值，由服务器判断每一个。它不包含没有 `value` 的字段，因此从未勾选过的复选框和勾选后又取消的复选框可以区分开。
+同一名称的字段保留各自的键，因此提交内容中会为每个字段分别保留一份答案。提交内容会保留 `false`、`0`、空文本、仅包含空格的文本以及不再符合字段类型的值，以便服务器对其进行独立裁定。它会排除没有 `value` 的字段，从而将从未操作过的复选框与勾选后又取消勾选的复选框区分开来。
 
-### 在服务器上应用答案 [#apply-answers-on-the-server]
+### 在服务端应用答案
 
-`platejs/field` 中的 `applyFieldValues(template, submissions, options?)` 检查每个角色的答案并生成填写后的文档。它不导入 React，并自己检查每个提交的结构，因此服务器可以直接传入解析后的 JSON。在这个路由中，`frozenTemplate` 是你的应用保存的模板，`accepted` 保存它之前接受的提交，`saveFilled` 保存结果。
+来自 `platejs/field` 的 `applyFieldValues(template, submissions, options?)` 负责校验各角色的答案并构建填写后的文档。该方法不引入任何 React 依赖，并自行校验每个提交的结构，因此服务端可以直接传入解析后的 JSON 数据。在下面的路由示例中，`frozenTemplate` 是应用保存的模板，`accepted` 保存先前已接受的提交，`saveFilled` 用于持久化结果。
 
 ```ts
+import type { DocumentJSON } from 'platejs';
+import { type FieldSubmission, applyFieldValues } from 'platejs/field';
+
+export async function handleSubmission(
+  frozenTemplate: DocumentJSON,
+  accepted: readonly FieldSubmission[],
+  submission: FieldSubmission,
+  saveFilled: (document: DocumentJSON) => Promise<void>
+) {
+  const result = applyFieldValues(frozenTemplate, [...accepted, submission]);
+
+  if (!result.ok) {
+    return Response.json({ refusals: result.refusals }, { status: 400 });
+  }
+
+  await saveFilled(result.document);
+  return Response.json({ ok: true });
+}
+```
+
+- `template` 是应用保存的原创文档，包含各自的 `fieldId` 且无答案，使得填写视图与 `applyFieldValues` 从相同的 id 起步。它接受 `Value` 或带有命名 root 的文档，`result.document` 也具有相同的结构。`applyFieldValues` 读取主 root 和各个命名 root 中的字段，从不读取 `meta` 或 records 中的字段。
+- `submissions` 按角色提交的先后顺序排列各角色的提交内容。每一份提交都会对照其前面的角色以及其自身的答案进行校验。
+- 当你的应用使用 `schema.override` 重命名了字段元素时，`options.type` 用于指定新的类型名称。默认为 `field`。
+
+填写后的文档即在原模板的基础上，将每个接受的答案设置为相应字段的 `value`。
+
+校验成功时，`pending` 会列出尚未提交且包含生效或等待中必填字段的每个角色。它还会列出尚未提交角色的任意等待中字段（无论必填还是选填）所依赖的所有角色，沿着每条等待路径选取最末端未提交的角色。选填字段绝不会导致自身角色进入 `pending`。提交示例中将 `pending` 显示为 Waiting on。
+
+### 拒绝原因
+
+当校验失败时，`result` 为 `{ ok: false, refusals }`，且至少包含一项拒绝原因。当模板本身存在拒绝项时，结果会列出模板的所有问题，且不再校验任何提交。否则，它会列出第一个存在问题的提交中的所有拒绝项。
+
+| 代码 | 触发时机 |
+|------|----------|
+| `invalid-template` | 模板字段包含答案（`answered`）、缺少 `fieldId`、包含除单个文本外的其他内容，或 kind、role、label、设置或条件格式有误（`malformed`）、重复使用了 `fieldId`（`duplicate-id`），或者存在读取时报告的问题，包括 `condition-loop` 和 `name-conflict`。拒绝信息指明 `problem`、字段的 `path`、命名 root 中的 `root`，以及其 `fieldId` 和 `name`（如果存在）。 |
+| `invalid-submission` | 提交内容不是包含 `role` 字符串和 `values` 对象的合规对象。拒绝信息指明其 `index`。 |
+| `duplicate-role` | 列表中已存在的角色再次提交。 |
+| `unknown-role` | 该角色不拥有任何字段。 |
+| `unknown-field` | 答案指向的字段不存在于模板中。 |
+| `wrong-role` | 答案针对的是其他角色的字段。 |
+| `invalid-value` | 答案不符合其字段类型，或填写的 `multiple` 答案所选项数少于 `min`。 |
+| `waiting` | 该角色的某个字段正在等待一个或多个尚未提交的角色。`waitsOn` 指明这些角色中按 UTF-16 代码单元排序的第一个。即使该字段的答案同时也存在其他拒绝原因，依然会报告此项。 |
+| `skipped` | 该角色的某个字段已被跳过，但却包含了已填写的有效答案。未填写的答案保持原样，因此清空答案或取消勾选即可消除此拒绝项。 |
+| `missing-required` | 该角色的必填字段已生效但没有有效填写答案。 |
+| `answer-conflict` | 当该角色的答案生效后，其某一名称下的多个字段持有了不同的值。拒绝信息指明该 `name`，并按文档顺序以 `fieldIds` 列出该名称下的所有字段。当提交内容已因 `invalid-value`、`waiting` 或 `skipped` 拒绝了该名称下的某一字段时，则不再重复报告该名称的冲突。遗漏必填字段不会阻止此检查，因此它可能与 `missing-required` 并列出现。 |
+
+`invalid-submission`、`duplicate-role` 和 `unknown-role` 为单项独立出现。其他提交拒绝项会指明 `role`，以及字段的 `fieldId` 及其 `name`（若存在）。`answer-conflict` 会指明 `fieldIds` 而非单个 `fieldId`。结果会列出该提交的所有拒绝原因。
+
+在房东的 Rent 字段命名为 `rent`、租户的两个姓名字段共享 `tenant_name` 的模板中：
+
+```ts
+import type { DocumentJSON } from 'platejs';
 import { applyFieldValues } from 'platejs/field';
 
-const result = applyFieldValues(frozenTemplate, [...accepted, submission]);
+export function checkLeaseRefusals(template: DocumentJSON) {
+  applyFieldValues(template, [{ role: 'landlord', values: {} }]);
+  // { ok: false, refusals: [{ code: 'missing-required', fieldId: 'rent', name: 'rent', role: 'landlord' }] }
 
-if (!result.ok) {
-  return Response.json({ refusals: result.refusals }, { status: 400 });
+  applyFieldValues(template, [
+    { role: 'tenant', values: { tenant: 'Ada Lovelace', 'tenant-again': 'Ada' } },
+  ]);
+  // { ok: false, refusals: [{ code: 'answer-conflict', fieldIds: ['tenant', 'tenant-again'], name: 'tenant_name', role: 'tenant' }] }
 }
-
-await saveFilled(result.document);
 ```
 
-- `template` 是你的应用保存的编辑后文档，带有它的 `fieldId`，不带答案，因此只填写视图和 `applyFieldValues` 从相同的 id 开始。它接受 `Value` 或带命名根的文档，`result.document` 的结构与之相同。`applyFieldValues` 读取主根和每个命名根中的字段，从不读取 `meta` 或记录中的字段。
-- `submissions` 按角色提交的顺序列出每个角色的提交。每个提交都按之前的角色加上它自己的答案进行检查。
-- 你的应用用 `schema.override` 重命名了字段元素的类型时，`options.type` 指定这个类型。默认为 `field`。
+在提交示例中，Pet name 在房东的 Pets allowed 为 `yes` 时生效。在房东提交之前以租户身份提交会导致 `waiting` 拒绝，因为 Pet name 正在等待房东的 Pets allowed。当房东提交了 No 时，租户输入的宠物名称会被判定为 `skipped` 并被拒绝，直到将其清空为止。当条件使用同时测试租户自身复选框的 `all` 列表时，保持该复选框未勾选会使 `all` 直接失败而无需等待房东，从而使 Pet name 被跳过，租户便可先行提交。
 
-填写后的文档是模板加上每个被接受的答案，答案作为其字段的 `value`。
+两个角色互相等待对方的模板是允许通过的，因为第三个角色的答案可以通过跳过链路上的某个字段来打破等待。当两个字段都仍在等待时，先提交的角色会以 `waiting` 拒绝，提示等待另一方。
 
-成功时，`pending` 列出每个尚未提交、且有适用或等待中的必填字段的角色。它还列出尚未提交的角色下所有等待中字段（无论必填还是可选）所需的每个角色，沿每条等待路径取最远且尚未提交的角色。可选字段从不会让它自己的角色出现在 `pending` 中。示例把 `pending` 显示为 Waiting on。
+### 打印已填写的文档
 
-### 拒绝 [#refusals]
-
-拒绝时，`result` 为 `{ ok: false, refusals }`，至少包含一条拒绝。模板有拒绝时，结果列出所有这些拒绝，并且不检查任何提交。否则，它列出第一个有拒绝的提交的所有拒绝。
-
-| 代码 | 何时出现 |
-|------|----------|
-| `invalid-template` | 模板字段持有答案（`answered`），缺少 `fieldId`、包含的不是恰好一个文本，或者 kind、role、label、设置或条件的结构不对（`malformed`），重复了 `fieldId`（`duplicate-id`），或者有读取会报告的问题，包括 `condition-loop` 和 `name-conflict`。拒绝会给出 `problem`、字段的 `path`、字段在命名根中时的 `root`，以及字段有 `fieldId` 和 `name` 时的 `fieldId` 和 `name`。 |
-| `invalid-submission` | 提交不是一个带有 `role` 字符串和 `values` 对象的对象。拒绝会给出它的 `index`。 |
-| `duplicate-role` | 已在列表中的角色再次提交。 |
-| `unknown-role` | 该角色不拥有任何字段。 |
-| `unknown-field` | 答案指向的字段不在模板中。 |
-| `wrong-role` | 答案属于另一个角色的字段。 |
-| `invalid-value` | 答案不符合它的字段，或已填的 `multiple` 答案少于 `min` 项。 |
-| `waiting` | 该角色的字段在等待一个或多个尚未提交的角色。`waitsOn` 给出其中按 UTF-16 码元顺序排在最前的角色。即使该字段的答案也被拒绝，仍会报告这条拒绝。 |
-| `skipped` | 该角色的字段被跳过，却持有已填答案。未填写的答案按原样保留，因此清空答案或取消勾选即可消除这条拒绝。 |
-| `missing-required` | 该角色的必填字段适用，但没有已填答案。 |
-| `answer-conflict` | 该角色的答案应用后，它的某个名称下的字段持有不同的值。拒绝会给出 `name`，并按文档顺序在 `fieldIds` 中列出该名称的每个字段。如果提交已经以 `invalid-value`、`waiting` 或 `skipped` 拒绝了该名称下的某个字段，则不报告这条拒绝。漏填的必填字段不会阻止它，因此它可能与 `missing-required` 一起出现。 |
-
-`invalid-submission`、`duplicate-role` 和 `unknown-role` 单独出现。其他提交拒绝会给出 `role`、所属字段的 `fieldId`，以及字段有名称时的 `name`。`answer-conflict` 给出 `fieldIds` 而不是 `fieldId`。结果会列出该提交的每一条拒绝。
-
-在一个房东的租金字段名为 `rent`、租客的两个姓名字段共用 `tenant_name` 的模板中：
-
-```ts
-applyFieldValues(template, [{ role: 'landlord', values: {} }]);
-// { ok: false, refusals: [{ code: 'missing-required', fieldId: 'rent', name: 'rent', role: 'landlord' }] }
-
-applyFieldValues(template, [
-  { role: 'tenant', values: { tenant: 'Ada Lovelace', 'tenant-again': 'Ada' } },
-]);
-// { ok: false, refusals: [{ code: 'answer-conflict', fieldIds: ['tenant', 'tenant-again'], name: 'tenant_name', role: 'tenant' }] }
-```
-
-在提交示例中，宠物名字在房东的允许养宠物为 `yes` 时适用。租客在房东之前提交会得到一条 `waiting` 拒绝，因为宠物名字在等待房东的允许养宠物。房东提交否时，租客输入的宠物名字会被拒绝为 `skipped`，直到清空它。如果条件使用同时检查租客自身复选框的 `all` 列表，未勾选该复选框就会使 `all` 在无需等待房东的情况下直接不成立，宠物名字被跳过，租客可以先提交。
-
-两个角色互相等待对方的模板可以通过，因为第三个角色的答案可以让链上的某个字段被跳过，从而结束等待。两个字段都仍在等待时，先提交的角色会被拒绝为 `waiting`，等待另一个角色。
-
-### 打印填写后的文档 [#print-the-filled-document]
-
-通过 `platejs/static` 用 `BaseFieldKit` 渲染填写后的文档，并用这份输出生成 PDF。静态输出把没有已填答案的非复选框字段显示为一条空白线，而 `serializeHtml(editor)` 为没有答案的字段写入方括号中的标签。
+通过 `platejs/static` 配合 `BaseFieldKit` 渲染已填写的文档，并基于该输出生成 PDF。静态输出在字段（除复选框外）无有效填写答案时显示为一条留白横线，而 `serializeHtml(editor)` 则会在字段无答案时在方括号内显示其标签。
 
 ```tsx
-import { createEditor } from 'platejs';
+import { type DocumentJSON, createEditor } from 'platejs';
 import { renderStaticHtml } from 'platejs/static';
 
-import { BaseFieldKit } from '@/components/editor/field-static';
+import { BaseFieldKit } from '@/components/editor/field-shell';
 
-const filled = createEditor({
-  initialValue: result.document,
-  plugins: [
-    // ...otherPlugins,
-    ...BaseFieldKit,
-  ],
-});
+export async function renderFilledDocument(filledDocument: DocumentJSON) {
+  const filled = createEditor({
+    initialValue: filledDocument,
+    plugins: [
+      // ...otherPlugins,
+      ...BaseFieldKit,
+    ],
+  });
 
-const { data } = await renderStaticHtml(filled);
+  const { data } = await renderStaticHtml(filled);
+  return data;
+}
 ```
 
-[静态渲染](/cn/docs/static)介绍 `EditorStatic` 和 `renderStaticHtml`。
+[静态渲染](/docs/static)详细介绍了 `EditorStatic` 和 `renderStaticHtml`。
 
-### 应用数据 [#app-data]
+### 应用数据
 
-给你的应用自己填写的字段一个单独的角色，例如 `app`，并在任何人签署之前提交这个角色的答案。其他每个角色的[只填写视图](#fill-as-one-role)都会拒绝写入这些字段，`applyFieldValues` 也会把其他角色为这些字段给出的答案拒绝为 `wrong-role`，因此应用的值保持锁定。你的服务器保存应用的提交，并在每个列表中把它放在第一位发送。
+为应用自行填写的字段分配独立的角色，例如 `app`，并在任何人签署之前先行提交该角色的答案。其他所有角色的[填写视图](#fill-as-one-role)均会拒绝写入这些字段，且 `applyFieldValues` 会将其他角色对这些字段的答案判定为 `wrong-role` 并予以拒绝，从而确保应用的值保持锁定。你的服务器应保留应用的提交，并在所有提交列表中将其排在首位。
 
-在一个 `app` 角色拥有名为 `address` 和 `rent` 的字段、租客的两个姓名字段共用 `tenant_name` 的租赁合同中，应用填写它自己的字段，并用同一条记录为租客姓名提供起始值：
+在一份租约中，`app` 角色持有名为 `address` 和 `rent` 的字段，租户的两个姓名字段共享 `tenant_name`，应用填写自身字段，并根据同一记录初始化租户的姓名：
 
 ```ts
 import type { DocumentJSON } from 'platejs';
@@ -577,90 +622,119 @@ export function runLeaseFlow(template: DocumentJSON) {
 }
 ```
 
-#### 按名称构建提交 [#build-a-submission-by-name]
+#### 按名称构建提交
 
-`fieldSubmission(template, role, values, options?)` 把一个以字段 `name` 为键的记录转换为一个角色的 `FieldSubmission`，以 `fieldId` 为键。`role` 中名称是 `values` 自有键的每个字段都得到该键的值，因此该角色询问两次的名称会写到两个字段上。
+`fieldSubmission(template, role, values, options?)` 将以字段 `name` 为键的记录转换为以 `fieldId` 为键的单个角色的 `FieldSubmission`。`role` 下所有名称属于 `values` 自身键（own key）的字段都会获取该键的值，因此该角色重复询问的名称在两处字段均能获取到值。
 
-- `null` 和 `undefined` 不包含该字段。
-- 该角色没有的名称、不指向任何字段的键和没有名称的字段都会被忽略，因此一条宽记录可以用于每个角色。记录继承的键，例如 `constructor`，从不计入。
-- 它不检查任何值。`applyFieldValues` 判断每一个值，并把漏填必填字段的应用提交拒绝为 `missing-required`，同时给出该字段的 `name`。
-- `options.type` 指定重命名后的字段类型，与 `applyFieldValues` 中相同。
+- `null` 和 `undefined` 会排除对应字段。
+- 角色中不存在的名称、未指向任何字段的键以及未命名的字段都会被忽略，因此同一份大宽表记录可以通用于所有角色。记录继承的原型键（如 `constructor`）绝不会被计入。
+- 该方法不校验具体的值。`applyFieldValues` 会对每个值进行校验，并以 `missing-required` 附带字段的 `name` 拒绝遗漏了必填字段的应用提交。
+- `options.type` 用于指定重命名后的字段类型，用法与 `applyFieldValues` 一致。
 
-#### 用应用的值开始一个角色 [#start-a-role-from-app-values]
+#### 使用应用数据初始化角色
 
-`startFieldValues(template, submissions, start, options?)` 像 `applyFieldValues` 一样检查 `submissions`，然后把 `start` 的值写入该角色的字段。`start` 是一个尚未提交的角色的 `FieldSubmission`。它返回与 `applyFieldValues` 相同的结果结构。成功时，`document` 是该角色开始填写时的已填写文档，用于在该角色的只填写视图中打开。
+`startFieldValues(template, submissions, start, options?)` 像 `applyFieldValues` 一样校验 `submissions`，随后将尚未提交角色的 `FieldSubmission`（即 `start`）中的值写入该角色的对应字段。它返回与 `applyFieldValues` 相同的结果结构。成功时，`document` 为该角色起始使用的已填充文档，可直接在该角色的填写视图中打开。
 
-- 一个值写入它的字段，以及该角色中同名的每个其他字段，与 `update` 的写入方式相同。
-- `start` 没有给值的字段从空白开始。
-- 条件读取之前角色的答案和 `start` 自己的值，就像该角色已经提交一样。被跳过的字段，或者在等待一个尚未提交的角色的字段，它的值会被略去且不产生拒绝，该字段从空白开始。因此应用可以在每个角色都回答之前，从一条宽记录开始。
-- `pending` 只来自 `submissions`，因此 `start` 从不会把它的角色从中移除。
+- 某个值会写入其对应字段以及该角色和名称的所有其他字段，与 `update` 的写入行为一致。
+- `start` 中未提供值的字段保持空白。
+- 条件将结合早期角色的答案以及 `start` 自身的值进行计算，如同该角色已完成提交一样。若某个字段被跳过，或正在等待尚未提交的角色，其上的值会被自动排除且不产生拒绝项，字段保持空白。因此应用可以在所有角色答复之前，先从宽表记录初始化。
+- `pending` 仅根据 `submissions` 计算，因此 `start` 绝不会将其所属角色移出待处理列表。
 
-填写的人保留、修改或清空每个起始值。他们的提交就是他们自己的答案，`applyFieldValues` 像判断其他提交一样判断它。它会把清空的必填值拒绝为 `missing-required`，把保留在随后因另一个答案而被跳过的字段上的值拒绝为 `skipped`，直到清空它。
+负责填写的用户可以保留、修改或清空每个初始值。最终的提交属于他们自己的答卷，`applyFieldValues` 会像对待其他提交一样对其进行裁定。若清空了必填值，会被判定为 `missing-required`；若保留的值所属字段因其他答案变动而变为跳过，会被判定为 `skipped` 并被拒绝，直到清空该值。
 
-`startFieldValues` 首先拒绝 `applyFieldValues` 对 `submissions` 拒绝的内容。然后，`start` 结构不对时，它单独把 `start` 拒绝为 `invalid-submission`，`index` 等于 `submissions.length`；它的角色已经提交时拒绝为 `duplicate-role`；该角色不拥有任何字段时拒绝为 `unknown-role`。否则，它一起列出每个不指向任何字段、属于另一个角色的字段或不符合其字段的值的 `unknown-field`、`wrong-role` 或 `invalid-value`，以及 `start` 为同一个名称给出两个不同值时该名称的 `answer-conflict`。它从不把 `start` 拒绝为 `missing-required`、`skipped` 或 `waiting`，因为起始值可以让任何字段保持空白。
+`startFieldValues` 会首先拒绝 `applyFieldValues` 对 `submissions` 判定的问题。接着，若 `start` 自身结构有误，会拒绝为 `invalid-submission`（`index` 等于 `submissions.length`）；若其角色已提交，拒绝为 `duplicate-role`；若该角色不拥有任何字段，拒绝为 `unknown-role`。否则，它会将未指向字段、指向其他角色字段或值不匹配的项合并列出为 `unknown-field`、`wrong-role` 或 `invalid-value`，并将 `start` 赋予了两个不同值的每个名称列为 `answer-conflict`。它绝不会将 `start` 拒绝为 `missing-required`、`skipped` 或 `waiting`，因为初始状态允许留空任何字段。
 
-#### 按名称读取保存的答案 [#read-saved-answers-by-name]
+#### 按名称读取已保存的答案
 
-`readFieldAnswers(document, options?)` 读取一个保存的文档，返回每个角色以名称为键的答案，即 `answers[role][name]`。每个拥有命名字段的角色得到一个记录，没有名称的字段不包含在内。两层都是没有原型的记录，因此 `constructor` 这样的角色或名称会作为它自己的键读取。它像 `applyFieldValues` 一样读取字段，因此不是有效字段的节点会被跳过，重复的 `fieldId` 从它的第一个持有者读取。`options.type` 指定重命名后的字段类型。
+`readFieldAnswers(document, options?)` 读取已保存的文档，并按名称返回各角色的答案，格式为 `answers[role][name]`。每个包含命名字段的角色都会生成一个记录，未命名的字段会被排除。两层均为无原型的纯字典对象，因此诸如 `constructor` 之类的角色或名称也能作为普通键正常读取。它像 `applyFieldValues` 一样读取字段，非有效字段的节点会被跳过，重复的 `fieldId` 则从其首个持有者处读取。`options.type` 用于指定重命名后的字段类型。
 
-每个答案是一个 `FieldAnswer`：
+每个答案均为一个 `FieldAnswer` 对象：
 
-| 答案 | 何时出现 |
-|------|----------|
-| `{ kind, value }` | 该名称的字段持有一个符合 `kind` 的值。复选框的 `value` 是 `boolean`，数字是 `number`，`multiple` 字段是 `readonly string[]`，其他每种类型是 `string`。 |
-| `{ kind }` | 这些字段没有值，或持有一个不符合 `kind` 的值。 |
-| `{ kind, problem: 'answer-conflict' }` | 这些字段持有不同的值。 |
-| `{ problem: 'name-conflict' }` | 这些字段的类型、选项值、`min`、`max` 或条件不同，因此该名称没有唯一的类型。 |
+| 答案结构 | 触发时机 |
+|----------|----------|
+| `{ kind, value }` | 该名称下的字段持有统一且符合 `kind` 的值。复选框的 `value` 为 `boolean`，数字为 `number`，多选为 `readonly string[]`，其他类型均为 `string`。 |
+| `{ kind }` | 字段无值，或持有的值不符合 `kind`。 |
+| `{ kind, problem: 'answer-conflict' }` | 字段持有不同的值。 |
+| `{ problem: 'name-conflict' }` | 字段在类型、选项值、`min`、`max` 或条件上存在差异，因此该名称没有统一的类型。 |
 
-先检查 `'problem' in answer`，再按 `kind` 收窄以读取 `value`：
+应先检查 `'problem' in answer`，然后根据 `kind` 缩小类型以读取 `value`：
 
 ```ts
-const rent = readFieldAnswers(result.document).app?.rent;
+import type { DocumentJSON } from 'platejs';
+import { readFieldAnswers } from 'platejs/field';
 
-if (rent && !('problem' in rent) && rent.kind === 'number') {
-  rent.value; // number | undefined
+export function readAppRent(filledDocument: DocumentJSON) {
+  const rent = readFieldAnswers(filledDocument).app?.rent;
+
+  if (rent && !('problem' in rent) && rent.kind === 'number') {
+    return rent.value; // number | undefined
+  }
 }
 ```
 
-这个读取不保存任何提交记录，因此它不说明哪些字段适用。没有提交任何内容的角色和让每个字段都保持空白的角色读起来相同。需要知道哪些字段适用的应用从 `applyFieldValues` 的结果中获取这一信息。
+读取操作不保留提交历史，因此不会说明哪些字段是生效的。未提交任何内容的角色与所有字段都留空的角色读取结果相同。需要了解哪些字段生效的应用，应从 `applyFieldValues` 的结果中获取。
+
+#### 验证保留的字段结构
+
+`extractFieldManifest(document, options?)` 按文档顺序为每个合规的 `fieldId` 返回一个 `FieldManifestEntry`（`{ condition?, fieldId, kind, label, name?, optionValues?, required?, role }`）。
+
+`assertPreservedFieldIds(before, after, options?)` 按 `fieldId` 比较 `before` 和 `after` 的清单，以确保正文修改、翻译或 AI 重写不会静默丢弃或篡改字段。`before` 中的每个字段（除 `options.allowRemovedFieldIds` 中的 id 外）都必须存在于 `after` 中，且必须具有相同的 `kind`、`role`、`Boolean(required)`、`name`、选项 `value` 以及结构等价的 `condition`。允许重写字段的 `label` 或选项的 `label`。默认允许新增字段（`options.allowAdded` 默认为 `true`）；传入 `allowAdded: false` 时也会报告 `added-field` 违规。
+
+```ts
+import type { DocumentJSON } from 'platejs';
+import { assertPreservedFieldIds, extractFieldManifest } from 'platejs/field';
+
+export function verifyPreservedFields(before: DocumentJSON, after: DocumentJSON) {
+  const manifest = extractFieldManifest(before);
+  const check = assertPreservedFieldIds(before, after, { allowAdded: false });
+
+  if (!check.ok) {
+    // check.violations lists missing-field, added-field, kind-changed,
+    // role-changed, required-changed, name-changed, condition-changed,
+    // or option-values-changed entries.
+  }
+
+  return { check, manifest };
+}
+```
 
 ## 复制与粘贴
 
-字段在移动（包括拖动移动）、被撤销恢复以及加载已保存的文档时保留它的 `fieldId`。复制会获得新 id：
+字段在移动（包括拖拽移动）、通过撤销恢复以及加载已保存文档时，都会保留其 `fieldId`。副本则会生成新的 id：
 
-- 粘贴、拖动复制、`tx.blocks.duplicate` 和表格填充会给它们复制的每个字段新 id，并保留它的名称。在复制的条件中，每个指向同一份副本内字段的测试都会指向该字段的副本。
-- 复制的条款可以同时包含一个有名称的字段及其条件指向的无名称字段。副本的条件随后指向复制出的字段，因此该名称下的两个字段检查不同的字段，两者都读到 `name-conflict`。给条件指向的字段及其副本取同一个名称，冲突就会消失。
-- 每个目标未被复制或在同文档粘贴中未落下的测试都会继续指向原字段。跨文档粘贴时，目标未落下的测试若在目标文档中找不到持有该 id 的字段，会报告 `missing-target`。
-- 粘贴到表格单元格选区时每个单元格复制一次，因此每个单元格中的条件指向它自己单元格里的副本。
-- 粘贴到另一个文档同样获得新 id。
-- 剪切后粘贴会给字段新 id，因此在撤销之前，其他地方指向它的条件会报告 `missing-target`。
-- 应用用 `tx.schema.copy` 复制字段并插入结果时得到新 id，副本的条件继续指向原字段。
+- 粘贴、拖拽复制、`tx.blocks.duplicate` 和表格填充复制，会为复制出的每个字段分配新 id 并保留其名称。在复制出的条件中，所有引用同一批复制中某个字段的测试，都会改为引用该字段的新副本。
+- 复制出的条款可能同时包含一个已命名字段及其条件所引用的未命名字段。复制后的条件会指向复制出的新字段，导致该名称下的两个字段测试不同的目标字段，进而均读取到 `name-conflict`。为条件涉及的字段及其副本赋予同一个名称，即可消除该冲突。
+- 目标字段未被一同复制、或在同文档粘贴中未成功落地的测试，会继续指向原字段。在跨文档粘贴中，若目标字段未落地且目标文档中无任何字段持有该 id，测试会报告 `missing-target`。
+- 粘贴到表格单元格选区时，会为每个单元格复制一份，因此每个单元格中的条件会指向自身单元格内的副本。
+- 粘贴到另一份文档同样会生成新的 id。
+- 剪切后粘贴会赋予字段新 id，因此其他位置引用该字段的条件会报告 `missing-target`，直到执行撤销。
+- 通过 `tx.schema.copy` 复制字段并插入结果的应用会获得新 id，且副本的条件会继续引用原字段。
 
-在建议模式下，把字段改为提及会显示为被删除的字段旁边插入的提及，因此拒绝该修改会保留字段及其 `fieldId`。
+在 Suggesting（建议）模式下，将字段修改为 mention（提及）会将原字段显示为已删除，并并排显示插入的 mention，因此拒绝该建议会保留原字段及其 `fieldId`。
 
 ## HTML
 
-`serializeHtml(editor)` 把每个字段写成一个 `span`，每个属性对应一个 `data-editor-html-field-*` 属性（`multiple` 字段包含 `data-editor-html-field-min` 和 `data-editor-html-field-max`）。span 的文本是答案：选择字段为所选选项的标签，`multiple` 字段为所选选项的标签以逗号连接，没有答案的字段为方括号中的标签。id、kind、label、name 和 role 属性保存纯文本，其他属性保存 JSON：
+`serializeHtml(editor)` 将每个字段写为一个 `span`，每个属性对应一个 `data-editor-html-field-*` 属性（对于 `multiple` 字段包含 `data-editor-html-field-min` 和 `data-editor-html-field-max`）。span 的文本为答案内容：单选为选项标签，多选为所选选项标签以逗号分隔，无答案时为方括号包裹的标签。id、kind、label、name 和 role 属性保存纯文本，其他属性保存 JSON：
 
 ```html
 <p>Pets allowed? <span data-editor-html-field-id="pets" data-editor-html-field-kind="choice" data-editor-html-field-label="Pets allowed" data-editor-html-field-name="pets_allowed" data-editor-html-field-options="[{&quot;label&quot;:&quot;Yes&quot;,&quot;value&quot;:&quot;yes&quot;},{&quot;label&quot;:&quot;No&quot;,&quot;value&quot;:&quot;no&quot;}]" data-editor-html-field-required="true" data-editor-html-field-role="landlord" data-editor-html-field-value="&quot;yes&quot;">Yes</span> Pet name: <span data-editor-html-field-condition="{&quot;ref&quot;:&quot;pets&quot;,&quot;test&quot;:&quot;equals&quot;,&quot;value&quot;:&quot;yes&quot;}" data-editor-html-field-id="pet-name" data-editor-html-field-kind="text" data-editor-html-field-label="Pet name" data-editor-html-field-name="pet_name" data-editor-html-field-required="true" data-editor-html-field-role="tenant">[Pet name]</span></p>
 ```
 
-解析这段 HTML 会读回每个有效属性，丢弃格式错误的条件并保留该字段，并把导入的 `multiple` 字段上的 `data-editor-html-field-min="1"` 映射为 `required: true`。span 需要 `data-editor-html-field-kind`、`data-editor-html-field-label` 和 `data-editor-html-field-role` 才会被读成字段。粘贴的 HTML 模板会获得新 id，其中的条件指向副本。
+解析该 HTML 可还原所有有效属性，丢弃格式错误的条件但保留字段本身，并将多选字段上导入的 `data-editor-html-field-min="1"` 映射为 `required: true`。span 必须包含 `data-editor-html-field-kind`、`data-editor-html-field-label` 和 `data-editor-html-field-role` 才能被解析为字段。粘贴的 HTML 模板会获得新 id，其条件也会重新指向副本。
 
 ## Markdown
 
-Markdown 把每个字段写成一个 `<field>` 标签，包含每个属性，`fieldId` 和条件也在其中：
+Markdown 将每个字段写为一个带有全部属性的 `<field>` 标签，包括 `fieldId` 和条件：
 
 ```md
 Pets allowed? <field kind="choice" label="Pets allowed" name="pets_allowed" options="[{&quot;label&quot;:&quot;Yes&quot;,&quot;value&quot;:&quot;yes&quot;},{&quot;label&quot;:&quot;No&quot;,&quot;value&quot;:&quot;no&quot;}]" required role="landlord" value="yes" fieldId="pets" /> Pet name: <field kind="text" label="Pet name" name="pet_name" required role="tenant" condition="{&quot;ref&quot;:&quot;pets&quot;,&quot;test&quot;:&quot;equals&quot;,&quot;value&quot;:&quot;yes&quot;}" fieldId="pet-name" />
 ```
 
-读取器需要 `kind`、`label` 和 `role`，会丢弃格式错误的条件同时保留字段，并把导入的 `multiple` 字段上的 `min` 为 `1` 映射为 `required: true`。缺少它们的标签保留为文本，并返回 `markdown-unsupported-node` diagnostic。粘贴的 Markdown 模板会获得新 id，其中的条件指向副本。
+解析器必须具备 `kind`、`label` 和 `role`，会丢弃格式错误的条件并保留字段本身，同时将多选字段上导入的 `min` 为 `1` 映射为 `required: true`。缺少这些属性的标签会保持为文本，并附带 `markdown-unsupported-node` 诊断信息。粘贴的 Markdown 模板会获得新 id，其条件也会重新指向副本。
 
 ## Word
 
-Word 没有字段元素。Word 导出把每个字段的答案写成文本：选择字段为所选选项的标签，`multiple` 字段为所选选项的标签以逗号连接，没有答案的字段为方括号中的标签。无界面导出直接通过 `FieldPlugin` 的 `formats.docx` mapping 保留答案。
+Word 中没有 field 元素。Word 导出将每个字段的答案写为文本：单选为选项标签，多选为所选选项标签以逗号分隔，无答案时为方括号包裹的标签。Headless 导出直接通过 `FieldPlugin` 的 `formats.docx` 映射保留答案。
 
 ```tsx
 import { exportDocx } from 'platejs/docx';
@@ -671,31 +745,22 @@ const dropped = result.diagnostics.filter(
 );
 ```
 
-导出会丢弃每个字段的 id、类型、角色、名称、设置和条件。它用一个 `property-dropped` 警告报告这些损失，消息为 "Word keeps each field answer and drops its name and settings."，`feature` 为 `field`，`count` 为字段数量。无论 `lossPolicy` 是 `'allow'` 还是 `'reject'`，这个警告都不会使导出失败。序列化示例的 Word 标签页会显示这个警告及其字段计数。
+导出时会丢弃每个字段的 id、kind、role、name、设置和条件。它会通过一个 `property-dropped` 警告对此进行报告，提示信息为 "Word keeps each field answer and drops its name and settings."，其 `feature` 为 `field`，`count` 为字段数量。无论在 `lossPolicy: 'allow'` 还是 `'reject'` 下，该警告绝不会拒绝导出。序列化示例的 Word 标签页会显示带有字段数量的该警告。
 
-通过 `platejs` 的 `serializePlainText` 导出的纯文本与 Word 写入的文本相同。
+通过 `platejs` 的 `serializePlainText` 输出的纯文本与 Word 导出的文本一致。
 
 ## API 参考
 
-| API | 包 | 用途 |
-|-----|----|------|
-| `FieldPlugin` | `platejs/field` | 无界面的行内 void 字段插件。 |
-| `FieldPlugin` | `platejs/field/react` | React 字段插件。 |
-| `fieldInsert(target, settings, options?)` | `platejs/field` | 插入字段并返回它的 `fieldId`。 |
-| `fieldSet(target, fieldId, patch)` | `platejs/field` | 修改字段的设置或值，并把值写入该角色中同名的每个字段。 |
-| `fieldRead(editor, fieldId)` | `platejs/field` | 持有该 id 的字段及其问题和它是否适用，或 `null`。 |
-| `fieldList(editor)` | `platejs/field` | 按阅读顺序返回每个字段及其问题和它是否适用。 |
-| `fieldConditionTargets(editor, fieldId)` | `platejs/field` | 按文档顺序返回 `fieldId` 的条件测试可指向而不形成循环的字段，以及该条件已指向的目标。 |
-| `fieldGetSubmission(editor, role)` | `platejs/field` | 一个角色的字段的值，以 `fieldId` 为键，用于传给 `applyFieldValues`。 |
-| `fillRole` | `FieldPlugin` 状态 | 该编辑器填写时使用的角色，编辑模板时为 `null`。通过 `initialState` 或 `getPluginStore(editor, FieldPlugin).set({ fillRole })` 设置。 |
-| `useFieldRead(fieldId)` | `platejs/field/react` | 读取一个字段、它的问题、它是否适用，以及当前编辑器的访问状态（`locked`、`waitsForReview`），任一变化时重新渲染。 |
-| `applyFieldValues(template, submissions, options?)` | `platejs/field` | 按模板检查每个角色的答案，返回填写后的文档和 `pending`，或者返回拒绝。 |
-| `fieldSubmission(template, role, values, options?)` | `platejs/field` | 从以字段名称为键的记录构建一个角色的提交，以 `fieldId` 为键。 |
-| `startFieldValues(template, submissions, start, options?)` | `platejs/field` | 检查这些提交，返回一个角色开始填写时的文档和 `pending`，或者返回拒绝。 |
-| `readFields(document, options?)` | `platejs/field` | 无需创建编辑器即可读取保存的模板或文档中的每个合法字段，每个返回为一个 `FieldRead`。 |
-| `readFieldAnswers(document, options?)` | `platejs/field` | 按角色和名称读取保存的文档中的答案，每个答案是一个 `FieldAnswer`。 |
-| `fitsField(field, value)` | `platejs/field` | 判断一个值是否符合字段的类型、选项和 `max`。 |
-| `fillsField(field, value)` | `platejs/field` | 判断一个值是否是字段的已填答案。 |
-| `FIELD_TESTS` | `platejs/field` | 每种类型的条件可以使用的测试。 |
-| `FieldAccess` | `platejs/field/react` | 由 `useFieldRead` 与 `FieldRead` 一起返回的实时编辑器访问状态（`locked`、`waitsForReview`）。 |
-| `FieldElement`、`FieldSettings`、`FieldPatch`、`FieldRead`、`FieldCondition`、`FieldConditionTest`、`FieldProblem`、`FieldKind`、`FieldTest`、`FieldValue`、`FieldOption`、`FieldSubmission`、`FieldRefusal`、`FieldApplyResult`、`FieldAnswer` | `platejs/field` | 字段类型。 |
+<ApiReference entrypoint="platejs/field" runtimeOnly />
+
+<ApiReference entrypoint="platejs/field/react" runtimeOnly />
+
+### 插件方法与状态
+
+- **更新：** `fieldInsert(target, settings, options?)` 插入字段并返回其 `fieldId`；`fieldSet(target, fieldId, patch)` 更新设置或在匹配的角色和名称字段间同步值。
+- **读取：** 来自 `platejs/field` 的独立辅助函数提供 `fieldRead(editor, fieldId)`、`fieldList(editor)`、`fieldConditionTargets(editor, fieldId)` 以及 `fieldGetSubmission(editor, role)`。
+- **状态：** `fillRole`（`string | null`，创作模式下默认为 `null`）通过 `initialState` 或 `getPluginStore(editor, FieldPlugin).set({ fillRole })` 配置当前活动的填写角色。
+
+## Pro 与 Business
+
+如需在 `platejs/field` 和 `platejs/lock` 之上实现条件式 `if`/`else` 条款、重复表格行、由 schema 推导的填报表单，以及本地批量邮件合并，请安装 MIT 协议的 `@plate/template` 注册表项（在 `/blocks/template-demo` 提供预览）。Plate Pro 提供了 [`@plate-pro/governance`](/docs/pro/slices/governance)（Cloudflare Worker/D1 录入、邮件合并和发送时顺序冻结签署处理器）以及用于基于 `platejs/field` 构建条件式工作流分支门禁的 [`@plate-pro/governance`](/docs/pro/slices/governance)。Plate Business 增加了 [`@plate-business/security-kernel`](/docs/business/security-kernel)（`SchemaFillFirewall`、服务端零预言机条款剪裁、跨行邮件合并隔离、`pts1.` WORM 签署证明以及章节和字段 ACL 脱敏）和 `plate verify` CI 探测。详情请参阅[定价](/pricing)。

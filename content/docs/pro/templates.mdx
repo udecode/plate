@@ -5,7 +5,7 @@ description: Clone and deploy the Plate Space, Paper, and Plate Agent web templa
 
 Plate Pro includes 3 standalone web templates: **Plate Space**, **Paper**, and **Plate Agent**. Plate Space also ships Early preview Electron desktop and Expo mobile companions in the same monorepo. All three run on public MIT `platejs` APIs inside your own infrastructure.
 
-Pro templates currently build on `platejs@54` beta, so minor breaking changes are possible until `54.0.0` GA; upgrade customized apps with `plate-upgrade`. Invite your developers to the `plate-plus` GitHub organization from [/account](/account) before cloning, and see [Pricing](/pricing?from=docs&tier=pro#pro-deliverables) for plan details.
+Pro templates build on `platejs@54`; upgrade customized apps with `plate-upgrade`. Invite your developers to the `plate-pro` GitHub organization from [/account](/account) before cloning, and see [Pricing](/pricing?from=docs&tier=pro#pro-deliverables) for plan details.
 
 Already building inside your own Expo mobile app? Install `@plate-pro/mobile-sync` as a standalone headless TypeScript SDK rather than cloning Space. See [Mobile Sync SDK](/docs/pro/slices/mobile-sync).
 
@@ -35,7 +35,7 @@ Space is a collaborative web workspace monorepo built on Plate with Cloudflare W
 ### Clone and deploy
 
 ```bash
-git clone https://github.com/plate-plus/space.git
+git clone https://github.com/plate-pro/space.git
 cd space
 ```
 
@@ -54,7 +54,7 @@ Paper is a paginated document and review workspace built on Plate for long-form 
 - **Clone and deploy:**
 
 ```bash
-git clone https://github.com/plate-plus/paper.git
+git clone https://github.com/plate-pro/paper.git
 cd paper
 ```
 
@@ -66,14 +66,14 @@ Deploy to Cloudflare with `plate-deploy-cloudflare` or adapt the frontend to Ver
 
 <TemplateSpotlight id="prompt-editor" />
 
-Plate Agent is a full-stack Next.js 16 + AI SDK v7 agent workspace starter, available as a standalone repository (`plate-plus/agent`) or via `@plate-pro/agent-starter` layered on MIT `@plate/agent-starter`.
+Plate Agent is a full-stack Next.js 16 + AI SDK v7 agent workspace starter, available as a standalone repository (`plate-pro/agent`) or via `@plate-pro/agent-starter` layered on MIT `@plate/agent-starter`.
 
 - **Stack:** Next.js 16 App Router, AI SDK v7, Better Auth, D1 persistence (or Postgres via `@plate-pro/agent-starter`), Upstash rate limiting, and `@plate-pro/collab-do` Durable Object rooms.
 - **Workspace UI:** Rich `PromptEditor`, multi-question `ask_user` workflows, and live Docs, Board, Ink, and Table artifacts.
 - **Clone and deploy:**
 
 ```bash
-git clone https://github.com/plate-plus/agent.git
+git clone https://github.com/plate-pro/agent.git
 cd agent
 ```
 
@@ -81,7 +81,7 @@ Or add the source pack and its MIT base to an existing Next.js 16 app:
 
 ```bash
 npx shadcn@latest add @plate/agent-starter @plate-pro/agent-starter
-npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY --skills plate-deploy-cloudflare,plate-deploy-vercel,plate-upgrade
+npx @platejs/cli skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY --skills plate-deploy-cloudflare,plate-deploy-vercel,plate-upgrade
 ```
 
 Deploy to Cloudflare Workers with `plate-deploy-cloudflare` or Vercel with a companion sync Worker via `plate-deploy-vercel`. When pairing with Plate Business, Plate Agent vendors `@plate-business/security-kernel` (Core) plus `@plate-business/agent-security`.
@@ -92,9 +92,9 @@ To connect your existing Expo + `react-native-webview` app to Plate Durable Obje
 
 ```bash
 npx shadcn@latest add @plate-pro/mobile-sync
-npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY --skills plate-deploy-expo
+npx @platejs/cli skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY --skills plate-deploy-expo
 ```
 
 ## Keeping templates up to date
 
-All 3 flagship templates copy source code directly into your repository so you can modify every component, schema, and route. Run `plate-upgrade` and 3-way `npx @platejs/cli@beta sync` to pull new Plate releases without overwriting local customizations. If your subscription ends, you keep perpetual rights to run and ship every template already installed per [License](/docs/license).
+All 3 flagship templates copy source code directly into your repository so you can modify every component, schema, and route. Run `plate-upgrade` and 3-way `npx @platejs/cli sync` to pull new Plate releases without overwriting local customizations. If your subscription ends, you keep perpetual rights to run and ship every template already installed per [License](/docs/license).

@@ -58,7 +58,7 @@ export function resolveProviderConfig(env = process.env, cli = {}) {
     if (!apiKey) return null;
     return {
       apiKey,
-      model: cli.model ?? 'gemini-2.5-flash',
+      model: cli.model ?? 'gemini-flash-latest',
       provider: 'gemini',
     };
   }
@@ -295,7 +295,7 @@ async function main(argv) {
   const providerConfig = resolveProviderConfig(process.env, opts);
   if (!providerConfig) {
     throw new Error(
-      'No translation API key found. Set GEMINI_API_KEY (default gemini-2.5-flash), OPENROUTER_API_KEY, or OPENAI_API_KEY.'
+      'No translation API key found. Set GEMINI_API_KEY (default gemini-flash-latest), OPENROUTER_API_KEY, or OPENAI_API_KEY.'
     );
   }
 

@@ -26,8 +26,8 @@ export const TRUST_SUBPROCESSORS: readonly TrustSubprocessor[] = [
   },
   {
     region: 'US (DPF / SCCs)',
-    role: 'OAuth sign-in and private plate-plus organization repository delivery.',
-    surface: 'api.platejs.org & plate-plus',
+    role: 'OAuth sign-in and private plate-pro organization repository delivery.',
+    surface: 'api.platejs.org & plate-pro',
     vendor: 'GitHub',
   },
   {

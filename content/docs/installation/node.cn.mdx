@@ -1,40 +1,37 @@
 ---
 title: Node.js
-description: 在 Node.js 中安装并配置 Plate conversion 与 document workflow。
+description: 安装和配置 Plate，以便在 Node.js 中进行转换和文档处理。
 ---
 
-在 Node.js 中使用 Plate 可以验证、转换、解析或序列化完整 editor document，
-无需挂载 React。
+在 Node.js 中使用 Plate 可以在不挂载 React 的情况下验证、转换、解析或序列化完整的编辑器文档。
 
-<Callout type="warning" title="使用 server-safe import">
-  Editor runtime 从 `platejs` import，不要使用 `platejs/react`。Markdown 使用
-  `platejs/markdown`。Node HTML 转换使用 `platejs/html`。
+<Callout type="warning" title="使用服务端安全导入">
+  从 `platejs` 导入编辑器运行时，而不是从 `platejs/react` 导入。Markdown 使用 `platejs/markdown`，HTML 转换使用 `platejs/html`。请传递基础插件，不要使用复制出的 `BaseEditorKit`。后者的 `math-static` 组件导入了 KaTeX 样式表，而 Node 在遇到 CSS 导入时会抛出错误。
 </Callout>
 
 <Steps>
 
-### 安装 package
+### 安装依赖包
 
 ```bash
 npm install platejs
 ```
 
-进程需要转换 Markdown 时，再安装 `entities`，用于解码 `&copy;` 这类 HTML 字符引用：
+当进程需要转换 Markdown 时，还需要安装 `entities`，用于解码如 `&copy;` 等 HTML 字符实体引用：
 
 ```bash
 npm install entities
 ```
 
-进程需要解析 HTML 时，再安装 `parse5`：
+当进程需要解析 HTML 时，还需要安装 `parse5`：
 
 ```bash
 npm install parse5
 ```
 
-两者都是 `platejs` 的可选 peer。浏览器自带 entity 解码与 HTML 解析，因此它们都不会进入
-browser bundle。未安装 `parse5` 时，Node.js 与 Edge 环境也会自动回退到内置 HTML parser。
+两者均为 `platejs` 的可选 peer 依赖。浏览器本身具备解码实体和解析 HTML 的能力，因此这两个包都不会进入浏览器 bundle。
 
-### 创建 headless editor
+### 创建无头（headless）编辑器
 
 ```ts title="scripts/process-content.ts"
 import {
@@ -48,8 +45,8 @@ const editor = createEditor({
   plugins: [HeadingPlugin, BoldPlugin],
   initialValue: {
     children: [
-      { type: 'heading', level: 1, children: [{ text: '文档标题' }] },
-      { type: 'paragraph', children: [{ text: '正文' }] },
+      { type: 'heading', level: 1, children: [{ text: 'Document title' }] },
+      { type: 'paragraph', children: [{ text: 'Body' }] },
     ],
   },
 });
@@ -57,19 +54,18 @@ const editor = createEditor({
 const document = valueOf(editor);
 ```
 
-`valueOf(editor)` 返回完整 document，包括 named root 与持久化 metadata。
-原子转换使用 `editor.update(...)`。
+`valueOf(editor)` 会返回完整的文档，包括具名根（named roots）和持久化元数据。使用 `editor.update(...)` 可执行原子级转换。
 
 ### 解析与序列化 Markdown
 
-不需要 editor lifecycle 时，使用 direct function：
+当无需利用编辑器生命周期时，可直接使用独立函数：
 
 ```ts title="scripts/markdown-io.ts"
 import { BoldPlugin, HeadingPlugin } from 'platejs';
 import { parseMarkdown, serializeMarkdown } from 'platejs/markdown';
 
 const plugins = [HeadingPlugin, BoldPlugin] as const;
-const parsed = parseMarkdown('# 标题\n\n**正文**', { plugins });
+const parsed = parseMarkdown('# Title\n\n**Body**', { plugins });
 
 if (!parsed.ok) throw new Error(parsed.diagnostics[0].message);
 
@@ -81,16 +77,21 @@ const output = serializeMarkdown(parsed.document, {
 if (output.ok) console.info(output.data);
 ```
 
-多次 operation 需要复用同一个 editor 的 compiled target 时，安装
-`MarkdownPlugin`：
+当多个操作需要复用同一编辑器的编译目标时，安装 `MarkdownPlugin`：
 
 ```ts
-import { MarkdownPlugin, parseMarkdown, serializeMarkdown } from 'platejs/markdown';
+import { BoldPlugin, HeadingPlugin, createEditor } from 'platejs';
+import {
+  MarkdownPlugin,
+  parseMarkdown,
+  serializeMarkdown,
+} from 'platejs/markdown';
 
 const editor = createEditor({
   plugins: [HeadingPlugin, BoldPlugin, MarkdownPlugin],
 });
 
+const source = '# Title\n\n**Body**';
 const parsed = parseMarkdown(source, editor);
 const output = serializeMarkdown(editor, { projection: 'proposed' });
 ```
@@ -102,6 +103,7 @@ import { BoldPlugin, HeadingPlugin } from 'platejs';
 import { parseHtml, serializeHtml } from 'platejs/html';
 
 const plugins = [HeadingPlugin, BoldPlugin] as const;
+const source = '<h1>Title</h1><p><strong>Body</strong></p>';
 const result = parseHtml(source, { plugins });
 
 if (!result.ok) throw new Error(result.diagnostics[0].message);
@@ -112,43 +114,43 @@ const output = serializeHtml(result.document, {
 });
 ```
 
-Server 与 browser parser 共享同一棵 parse5 tree 和安全策略。server adapter
-不会安装 ambient DOM global、执行 script 或加载 resource。
+Node.js 构建版本使用 `parse5`，并具备与浏览器构建版本相同的 CSS 内联、安全性及限制。服务端适配器不会安装任何全局 DOM 变量、执行脚本或加载外部资源。
 
 ### 导入 DOCX
 
-DOCX import 是 detached、browser/client-only operation。完整 plugin target 放进
-`options`，不要传入 editor。
+DOCX 导入是独立的且仅支持浏览器/客户端。请在 `options` 中提供完整的插件目标；切勿传入编辑器实例。
 
 ```ts
 import { BoldPlugin, HeadingPlugin } from 'platejs';
 import { importDocx } from 'platejs/docx';
 
-const result = await importDocx(file, {
-  plugins: [HeadingPlugin, BoldPlugin],
-  signal,
-});
+export async function parseDocxFile(file: File, signal?: AbortSignal) {
+  return importDocx(file, {
+    plugins: [HeadingPlugin, BoldPlugin],
+    signal,
+  });
+}
 ```
 
-该 operation 使用 browser 或 client worker。Headless editor runtime 不表示支持
-server-side DOCX conversion。
+该操作请在浏览器或客户端 Web Worker 中执行。无头编辑器运行时并不支持服务端 DOCX 转换。
 
 </Steps>
 
-## Runtime boundary
+## 运行时边界
 
-| Runtime | Import | 用途 |
+| 运行时 | 导入路径 | 用途 |
 | --- | --- | --- |
-| Node editor | `platejs` | 读取、验证与转换 document。 |
-| Node Markdown | `platejs/markdown` | 解析与序列化 Markdown。 |
-| HTML 转换 | `platejs/html` | 在浏览器与 Node.js 解析与序列化 HTML document。 |
-| Static rendering | `platejs/static` | 渲染 server-safe static component。 |
-| React editor | `platejs/react` 与 feature `/react` path | 已挂载 editing UI 与 hook。 |
+| Node 编辑器 | `platejs` | 读取、验证并转换文档。 |
+| Node Markdown | `platejs/markdown` | 解析并序列化 Markdown。 |
+| Node HTML 转换 | `platejs/html` | 使用 `parse5` 解析并序列化完整的 HTML 文档。 |
+| 浏览器 HTML 转换 | `platejs/html` | 在浏览器中使用原生 `DOMParser` 解析并序列化 Plate 文档。 |
+| 静态渲染 | `platejs/static` | 渲染服务端安全的静态组件。 |
+| React 编辑器 | `platejs/react`，功能模块 `/react` 路径 | 挂载编辑 UI 和 hooks。 |
 
 ## 相关文档
 
 - [HTML](/docs/html)
 - [Markdown](/docs/markdown)
 - [DOCX](/docs/docx)
-- [Serializing](/docs/serializing)
+- [序列化](/docs/serializing)
 - [Editor API](/docs/api/editor-api)

@@ -1,33 +1,64 @@
 ---
 title: Range
-description: Plate 范围类型和编辑器范围读取。
+description: 使用扁平化的范围辅助函数构建、检查和测量文档位置点与跨度。
 ---
 
-范围包含锚点和焦点。纯扁平辅助函数从 `platejs` 直接导出（`ends`、`ends`、`ends`、`isCollapsed`、`ends`、`samePoint` 等），编辑器读取使用独立辅助函数（`rangesSpan`、`rangesStart`、`rangesEnd` 等）。
+Plate 将文本位置表示为 `Point` 值，并将文本范围表示为 `Span` 值（`{ anchor: Point; focus: Point }`）。两个点均属于同一个文档根。
 
-## 类型与方法
+## 结构
 
-```ts
-import { type Span, ends } from 'platejs';
+```typescript
+import type { Point, Span } from "platejs";
 
-const range: Range = {
-  anchor: { path: [0, 0], offset: 0 },
-  focus: { path: [0, 0], offset: 5 },
-};
-const [start, end] = ends(range);
+// Point: { pos: number; assoc?: -1 | 1; root?: string }
+// Span:  { anchor: Point; focus: Point }
 ```
 
-`anchor` 和 `focus` 保留选择方向；`start`、`end` 和 `edges` 按文档顺序
-读取边界。`isBackward` 判断方向，`isCollapsed` 判断两端是否重合。
-`intersection` 返回交集或 `null`；`includes` 判断是否相交，`surrounds`
-判断是否完整包含另一个范围。
+主文档根会省略 `root`；次要文档根则会在每个 `Point` 上携带其字符串形式的 `root` 键。
 
-精确节点选择不是单一范围；读取[选区 API](/docs/api/selection)中的节点与范围集合。
+## 构造函数与辅助函数
+
+#### `point(pos: number, root?: string, assoc?: -1 | 1) => Point`
+
+在整数偏移量 `pos` 处创建文档位置。
+
+#### `span(from: number, to?: number, root?: string) => Span`
+
+创建从 `from` 到 `to` 的 `Span`（折叠光标时默认为 `from`）。
+
+#### `ends(range: Span) => { from: number; to: number; root: string | undefined }`
+
+无论 `range` 是正向还是反向，均返回排序后的边界 `{ from, to, root }`。
+
+#### `isCollapsed(range: Span) => boolean`
+
+当 `range.anchor.pos === range.focus.pos` 时返回 `true`。
+
+```typescript
+import { type Editor, type Span, ends, isCollapsed, textOf } from "platejs";
+
+export function inspectSpan(editor: Editor, range: Span) {
+  const { from, to, root } = ends(range);
+  const collapsed = isCollapsed(range);
+  const text = collapsed ? "" : textOf(editor, range);
+  return { collapsed, from, root, text, to };
+}
+```
+
+## Point
+
+`Point` 标识一个文档位置：`{ pos: number; assoc?: -1 | 1; root?: string }`。可以使用 `point(pos, root?, assoc?)` 构建，或通过 `editor.doc.point(path, offset, root?)` 从树路径进行转换。
 
 ## 编辑器读取
 
-`rangesIsEmpty(editor, range)` 判断范围是否不覆盖读者可见的内容：其中没有字母，也没有完整位于其中的 void 元素，例如提及。折叠的范围为空，只跨过文本叶子或容器边缘的范围也为空。它只读取范围自身的节点。
+基于 `editor` 或 `tx` 读取 `Span` 覆盖的内容：
 
-```ts
-const covers = !isCollapsed(range) && textOf(editor, range).length > 0;
-```
+- `textOf(editor, range)`：提取 `range` 覆盖的纯文本，块级之间用 `'\n'` 连接。
+- `runsIn(editor.doc, range)`：遍历裁剪到 `range` 范围内的 `{ from, to, text, marks }` 文本 run。
+- `blocksIn(editor, range)`：按文档顺序返回 `range` 触及的所有文本块。
+- `editor.doc.nodes(range)`：遍历 `range` 内的 `[NodeKey, Point, NodeJSON]` 项。
+- `editor.doc.slice(range)`：提取覆盖 `range` 的 `Slice`。
+
+## 导出
+
+<ApiReference entrypoint="platejs" symbols={['point', 'span', 'ends', 'isCollapsed', 'rangeOf', 'textOf', 'runsIn', 'blocksIn']} />

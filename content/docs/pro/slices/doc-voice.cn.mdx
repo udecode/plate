@@ -1,24 +1,35 @@
 ---
-title: 文档语音与会议纪要
-description: 通过无机器人音频采集生成追踪修订会议纪要（零留存音频销毁），并合成按受众隔离的文档朗读与双人音频概览。
+title: 文档语音
+description: 将无 Bot 会议音频捕获到带修订追踪的 Plate 文档中并执行零保留音频清理，同时生成针对特定受众的旁白朗读音频及双人对话式语音概览（Audio Overviews）。
 ---
 
 <ProSliceInfo name="doc-voice" />
 
-## 包含模块
+## 包含内容
 
-- **会议纪要与零留存音频：** 浏览器/Electron 音频与 VAD 采集、D1 会话存储、临时 R2 音频零留存销毁与 EmailPress/Deck 后续包。
-- **文档音频概览：** 按受众隔离的朗读、摘要与双人音频概览、段落同步 WebVTT 字幕、Bearer Range 流式播放与 BYOK TTS。
+- **会议到追踪文档捕获：** 无 Bot 浏览器和 Electron 音频与 VAD 捕获适配器、D1 或内存中乐观并发会话存储、零保留自动清除临时 R2 音频的 Cloudflare Worker、BYOK ASR/LLM 路由，以及基于事实的 EmailPress 和 Deck 后续跟进包。
+- **文档音频与语音概览：** 基于 D1 和私有 R2 的自托管 Cloudflare Worker，可合成针对不同受众的朗读音频轨、语音摘要以及双人对话式语音概览（Audio Overviews），支持段落同步转义 WebVTT 字幕、Bearer Range 流式传输和 BYOK TTS 凭据。
 
 ## 安装与部署
 
 ```bash
 npx shadcn@latest add @plate-pro/doc-voice
-npx @platejs/cli@beta sync @plate-pro/doc-voice
+npx @platejs/cli sync @plate-pro/doc-voice
 ```
 
-使用 `plate-deploy-cloudflare` 技能中的 `deploy-doc-voice-worker.mjs` 部署。
+使用 `plate-deploy-cloudflare` Pro skill 中的 `deploy-doc-voice-worker.mjs` 部署到 Cloudflare Workers。
 
-## 配套 Business 安全包
+## 包含私有参考文档
 
-- [`@plate-business/security-kernel`](/cn/docs/business/security-kernel)（核心）
+安装或同步时会复制 `@lib/doc-voice/README.md`，其中包含已安装文件映射、会议文档与文档音频 Worker 路由前缀、依赖项以及 `deploy-doc-voice-worker.mjs --check` 命令。
+
+## 配套 Business 扩展包
+
+- [`@plate-business/security-kernel`](/docs/business/security-kernel) (Core)：导出前文档脱敏、租户 Blob ACL 和仅追加审计日志。
+
+## 相关内容
+
+- [Media](/docs/media)
+- [Suggestion](/docs/suggestion)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

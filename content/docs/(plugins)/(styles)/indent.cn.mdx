@@ -1,41 +1,41 @@
 ---
 title: 缩进
-description: 自定义块级缩进深度、间距和键盘快捷键。
+description: 配置离散、连续、首行和悬挂块级缩进。
 docs:
-  - route: /cn/docs/components/indent-toolbar-button
+  - route: /docs/components/indent-toolbar-button
     title: 缩进工具栏按钮
 ---
 
-<ComponentPreview name="indent-demo" />
+<ComponentPreview name="indent-demo" caption="Press Tab or Shift+Tab, or use the indent split button to adjust block indent steps and continuous paragraph indents." />
 
 <PackageInfo>
 
-## 特性
+## 功能特性
 
-- 使用 Tab/Shift+Tab 快捷键为块级元素添加缩进。
-- 在已缩进段落的开头按 Backspace 会减少一级缩进。没有缩进的段落会与前一个段落合并。
-- 应用具有可自定义偏移量和单位的统一缩进。
-- 向目标块级元素注入 `indent` 属性。
-- 支持最大缩进深度控制。
-- [清除格式](/cn/docs/clear-formatting)会移除完全覆盖块的 `indent`，但保留列表项的层级深度。
+- 使用 `Tab` 和 `Shift+Tab` 键盘快捷键添加离散块级缩进（`indent`）。
+- 通过 `setParagraphIndent` 以 CSS 像素为单位设置连续段落缩进（`indentStart`、`indentEnd`，以及用于首行或悬挂缩进的带符号 `firstLineIndent`）。
+- 保护列表项和嵌套接续块免受 `indentStart`、`firstLineIndent` 以及离散 `indent.set`/`clear` 更改的影响，同时允许 `indentEnd`。
+- 在缩进段落开头按 `Backspace` 减少一级缩进。无缩进的段落会与前一个段落合并。
+- 支持在 HTML（编码 `margin-left`、`margin-right`、`text-indent` 和 `data-editor-html-*` 属性；解码物理 `margin-left`/`margin-right` 和逻辑 `margin-inline-start`/`margin-inline-end` 属性）以及 Word DOCX（`w:left`、`w:right`、`w:firstLine`、`w:hanging` 以及自定义 `tabStops`）之间双向往返转换离散与连续缩进。
+- [清除格式](/docs/clear-formatting) 会从完全覆盖的块中移除 `indent`、`indentStart`、`indentEnd`、`firstLineIndent` 和 `tabStops`，并保留列表项上的 `indent`（用于存储列表深度）。
 
 </PackageInfo>
 
-## Kit 使用
+## Kit 用法
 
 <Steps>
 
 ### 安装
 
-添加缩进功能最快的方法是使用 `IndentKit`，它包含预配置的 `IndentPlugin`，支持文本、Details、媒体和其他常用块。表格不在其中，因为表格保留自己的左边距。
+添加缩进功能最快的方式是使用 `IndentKit`，它包含预配置的 `IndentPlugin`，适用于文本、折叠项（Details）、媒体和其他常见块。表格不包含在内，因为表格保持其自有的左边距。
 
 <ComponentSource name="indent" />
 
-- 配置段落、标题、引用块、代码块、Details、图片、音频、视频、文件、媒体嵌入、上传、提示框、分栏组、公式、白板、分隔线和目录元素以支持 `indent` 属性，使包含这些块的 Details 正文可以转换为列表。
-- 设置自定义缩进间距为 `24px`。
-- 提供 Tab/Shift+Tab 快捷键用于缩进和取消缩进。
+- 配置段落、标题、块引用、代码块、折叠项（Details）、图片、音频、视频、文件、媒体嵌入、上传、Callout、分栏组、公式、白板、水平分割线和目录元素以支持 `indent` 属性，从而使包含它们的内容体可以变成列表。
+- 为缩进间距设置 `24px` 的自定义偏移量。
+- 提供用于增加和减少缩进的 Tab/Shift+Tab 快捷键。
 
-### 添加 Kit
+### 添加 kit
 
 将 kit 添加到你的插件中：
 
@@ -53,7 +53,7 @@ const editor = createEditor({
 
 </Steps>
 
-## 手动使用
+## 手动用法
 
 <Steps>
 
@@ -65,7 +65,7 @@ npm install platejs
 
 ### 添加插件
 
-在创建编辑器时，将 `IndentPlugin` 包含在你的 Plate 插件数组中。
+创建编辑器时将 `IndentPlugin` 包含在 Plate 插件数组中。
 
 ```tsx
 import { IndentPlugin } from "platejs";
@@ -110,15 +110,15 @@ const editor = createEditor({
 });
 ```
 
-- `inject(...)`（`injectFacet`）：将 `indent` 属性映射到 CSS `marginInlineStart` 属性，因此在[从右到左](/cn/docs/rtl)的文本中缩进从右侧开始。
-- `targetPlugins`：可存储缩进属性的元素插件 descriptor 或动态 name。
-- `initialState.offset`：缩进偏移量（像素）（默认：`24`）。
-- `initialState.unit`：缩进值的单位（默认：`'px'`）。
-- `initialState.indentMax`：允许的最大缩进次数。
+- `inject(...)` (`injectFacet`)：将 `indent` 属性映射到 CSS `marginInlineStart` 属性，以便在[从右到左（RTL）](/docs/rtl)文本中从右侧开始缩进。
+- `targetPlugins`：用于存储和注入缩进的元素插件描述符或动态名称。
+- `initialState.offset`：以像素为单位的缩进偏移量（默认值：`24`）。
+- `initialState.unit`：缩进值的单位（默认值：`'px'`）。
+- `initialState.indentMax`：允许的最大缩进级别数。
 
 ### 添加工具栏按钮
 
-你可以将 [`IndentToolbarButton`](/cn/docs/components/indent-toolbar-button) 添加到你的[工具栏](/cn/docs/toolbar)中以控制缩进。
+你可以将 [`IndentToolbarButton`](/docs/components/indent-toolbar-button) 添加到你的[工具栏](/docs/toolbar)中以控制缩进。
 
 </Steps>
 
@@ -128,124 +128,145 @@ const editor = createEditor({
 
 用于缩进块级元素的插件。它向 `targetPlugins` 指定的元素注入 `indent` 属性并应用 `marginInlineStart` 样式。
 
-<API name="IndentPlugin">
-  <APIOptions type="object">
-    <APIItem name="targetPlugins" type="readonly (Plugin | string)[]" optional>
-      用于缩进存储和注入的元素插件 descriptor 或动态 name。**默认值：**
-      `[ParagraphPlugin]`
-    </APIItem>
-    <APIItem name="initialState.offset" type="number" optional>
-      在 `(offset * element.indent) + unit` 中使用的缩进偏移量。**默认值：**
-      `24`
-    </APIItem>
-    <APIItem name="initialState.unit" type="string" optional>
-      在 `(offset * element.indent) + unit` 中使用的缩进单位。**默认值：**
-      `'px'`
-    </APIItem>
-    <APIItem name="initialState.indentMax" type="number" optional>
-      允许的最大缩进次数。
-    </APIItem>
-  </APIOptions>
-</API>
+**配置项** (`object`)
 
-## API
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `targetPlugins` | `readonly (Plugin \| string)[]` *(可选)* | 针对缩进存储和注入的目标元素插件描述符或动态名称。**默认值：** `[ParagraphPlugin]` |
+| `initialState.offset` | `number` *(可选)* | 用于 `(offset * element.indent) + unit` 的缩进偏移量。**默认值：** `24` |
+| `initialState.unit` | `string` *(可选)* | 用于 `(offset * element.indent) + unit` 的缩进单位。**默认值：** `'px'` |
+| `initialState.indentMax` | `number` *(可选)* | 允许的最大缩进级别数。 |
 
-从 `platejs`（或 `platejs/react`）导入独立缩进辅助函数。
+## API 参考
+
+从 `platejs`（或 `platejs/react`）导入独立的缩进辅助函数。
 
 ### `indentIncrease`
 
-缩进编辑器中的选定块，并在至少一个可写块发生变更时返回 `true`。安装了 `ListPlugin` 时，列表项会连同嵌套项和后续块一起缩进。
+缩进编辑器中选定的块，并在至少一个可写块发生更改时返回 `true`。安装 `ListPlugin` 时，列表项会与其嵌套项和接续块一起移动。
 
-<API name="indentIncrease">
-  <APIParameters>
-    <APIItem name="editor" type="Editor | EditorTransaction">
-      目标编辑器或事务。
-    </APIItem>
-    <APIItem name="options" type="IndentChangeOptions" optional>
-      扁平块目标与筛选选项（`at`、`match`、`mode`）。
-    </APIItem>
-  </APIParameters>
-</API>
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | 目标编辑器或事务。 |
+| `options` | `IndentChangeOptions` *(可选)* | 用于定位块的平面选项（`at`、`match`、`mode`）。 |
 
 ### `indentDecrease`
 
-减少选定块的缩进，并在至少一个可写块发生变更时返回 `true`。安装了 `ListPlugin` 时，列表项会连同嵌套项和后续块一起减少缩进，最外层列表项会清除列表属性。
+减少选定块的缩进，并在至少一个可写块发生更改时返回 `true`。安装 `ListPlugin` 时，列表项会与其嵌套项和接续块一起移动，外层列表项会清除其列表字段。
 
-<API name="indentDecrease">
-  <APIParameters>
-    <APIItem name="editor" type="Editor | EditorTransaction">
-      目标编辑器或事务。
-    </APIItem>
-    <APIItem name="options" type="IndentChangeOptions" optional>
-      扁平块目标与筛选选项（`at`、`match`、`mode`）。
-    </APIItem>
-  </APIParameters>
-</API>
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | 目标编辑器或事务。 |
+| `options` | `IndentChangeOptions` *(可选)* | 用于定位块的平面选项（`at`、`match`、`mode`）。 |
 
 ### `indentSet`
 
-在匹配的非列表块上设置正整数 `indent` 级别（若配置了 `indentMax` 则按上限截断）；传入 `0` 或负数时清除 `indent`。
+在匹配的非列表块上设置正整数 `indent` 级别，配置后会限制在 `indentMax` 范围内。传入 `0` 或负数将清除 `indent`。
 
-<API name="indentSet">
-  <APIParameters>
-    <APIItem name="editor" type="Editor | EditorTransaction">
-      目标编辑器或事务。
-    </APIItem>
-    <APIItem name="level" type="number">
-      目标缩进级别。
-    </APIItem>
-    <APIItem name="options" type="IndentChangeOptions" optional>
-      扁平块目标与筛选选项（`at`、`match`、`mode`）。
-    </APIItem>
-  </APIParameters>
-</API>
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | 目标编辑器或事务。 |
+| `level` | `number` | 目标缩进级别。 |
+| `options` | `IndentChangeOptions` *(可选)* | 用于定位块的平面选项（`at`、`match`、`mode`）。 |
+
+### `indentSetParagraphIndent`
+
+在匹配的块上以 CSS 像素为单位设置或清除连续段落缩进，并在至少一个可写块发生更改时返回 `true`。设置正向 `indentStart` 会替换非列表块上的离散 `indent`，并在配置 `indentMax` 时限制为 `indentMax * offset`。列表族内部的列表项和接续块会忽略 `indentStart` 和 `firstLineIndent` 的写入，但仍接受 `indentEnd`。
+
+```tsx
+import { indentSetParagraphIndent } from "platejs";
+
+indentSetParagraphIndent(editor, {
+  indentStart: 36,
+  indentEnd: 24,
+  firstLineIndent: 18,
+});
+
+indentSetParagraphIndent(editor, {
+  indentStart: 36,
+  firstLineIndent: -18,
+});
+```
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | 目标编辑器或事务。 |
+| `values` | `ParagraphIndentInput` | 连续像素值（`indentStart`、`indentEnd`、`firstLineIndent`）。传入 `0` 或 `null` 可清除属性；省略键则保持不变。 |
+| `options` | `IndentChangeOptions` *(可选)* | 用于定位块的平面选项（`at`、`match`、`mode`）。 |
+
+### `indentSetTabStops`
+
+替换匹配可写块上的自定义 `tabStops`（`Array<{ alignment: 'left' | 'center' | 'right'; positionPx: number }>`），并在至少一个块发生更改时返回 `true`。传入空列表将移除 `tabStops`。
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | 目标编辑器或事务。 |
+| `stops` | `readonly ParagraphTabStop[]` | 自定义制表位，以 CSS 像素为单位相对于段落起始内容边缘定位（最多 64 个制表位；`2px` 内的制表位会自动合并）。 |
+| `options` | `IndentChangeOptions` *(可选)* | 用于定位块的平面选项（`at`、`match`、`mode`）。 |
 
 ### `indentClear`
 
-移除匹配非列表块上的 `indent`，同时保持列表项及其嵌套续行块不变。
+从匹配的块中移除 `indentStart`、`indentEnd` 和 `firstLineIndent`，并从匹配的非列表块中移除 `indent`，同时保留列表深度不变。
 
-<API name="indentClear">
-  <APIParameters>
-    <APIItem name="editor" type="Editor | EditorTransaction">
-      目标编辑器或事务。
-    </APIItem>
-    <APIItem name="options" type="IndentChangeOptions" optional>
-      扁平块目标与筛选选项（`at`、`match`、`mode`）。
-    </APIItem>
-  </APIParameters>
-</API>
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | 目标编辑器或事务。 |
+| `options` | `IndentChangeOptions` *(可选)* | 用于定位块的平面选项（`at`、`match`、`mode`）。 |
 
 ## 类型
 
+### `ParagraphIndentInput`
+
+以 CSS 像素（`px`）为单位的连续段落缩进字段。
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `indentStart` | `number \| null` *(可选)* | 以像素为单位的正向 inline-start/左侧缩进（替换非列表块上的离散 `indent`）；`0` 或 `null` 会同时清除 `indentStart` 和 `indent`。 |
+| `indentEnd` | `number \| null` *(可选)* | 以像素为单位的正向 inline-end/右侧缩进；`0` 或 `null` 会清除 `indentEnd`。 |
+| `firstLineIndent` | `number \| null` *(可选)* | 以像素为单位的正值（首行缩进）或负值（悬挂缩进）（适用于列表外部的文本块）；`0` 或 `null` 会清除 `firstLineIndent`。 |
+
 ### `IndentChangeOptions`
 
-用于指定缩进、取消缩进、设置或清除目标块的扁平选项。
+用于定位要缩进、减少缩进、设置或清除的块的平面选项。
 
-<API name="IndentChangeOptions">
-  <APIOptions>
-    <APIItem name="at" type="Location | Selection" optional>
-      目标位置或节点选区；默认使用当前选区。
-    </APIItem>
-    <APIItem name="match" type="(node: ElementNode, path: Path) => boolean" optional>
-      用于进一步筛选目标块的谓词。
-    </APIItem>
-    <APIItem name="mode" type="'all' | 'highest' | 'lowest'" optional>
-      块匹配模式。**默认值：** `'lowest'`
-    </APIItem>
-  </APIOptions>
-</API>
+**配置项**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `at` | `Location \| Selection` *(可选)* | 目标位置或节点选区；默认为当前选区。 |
+| `match` | `(node: ElementNode, path: Path) => boolean` *(可选)* | 过滤目标块的附加谓词。 |
+| `mode` | `'all' \| 'highest' \| 'lowest'` *(可选)* | 块匹配模式。**默认值：** `'lowest'` |
 
 ## 工具栏按钮
 
-工具栏组件直接调用独立缩进辅助函数：
+`IndentToolbarButton` 渲染一个拆分按钮，其主要操作会调用 `indentIncrease(editor)`，其弹出框以点（pt）为单位编辑左侧（`indentStart`）、右侧（`indentEnd`）和特殊缩进（通过 `firstLineIndent` 支持 `None`、`First line` 或 `Hanging`）。`OutdentToolbarButton` 会调用 `indentDecrease(editor)`。自定义工具栏控件可以直接调用这些独立辅助函数：
 
 ```tsx
 import { indentDecrease, indentIncrease } from 'platejs';
 import { useEditor } from 'platejs/react';
 
-const editor = useEditor();
-<>
-  <ToolbarButton onClick={() => indentIncrease(editor)}>Indent</ToolbarButton>
-  <ToolbarButton onClick={() => indentDecrease(editor)}>Outdent</ToolbarButton>
-</>
+import { ToolbarButton } from '@/components/editor/toolbar';
+
+export function IndentButtons() {
+  const editor = useEditor();
+
+  return (
+    <>
+      <ToolbarButton onClick={() => indentIncrease(editor)}>Indent</ToolbarButton>
+      <ToolbarButton onClick={() => indentDecrease(editor)}>Outdent</ToolbarButton>
+    </>
+  );
+}
 ```

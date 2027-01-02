@@ -123,12 +123,12 @@ export const COPY = {
       },
       {
         answer:
-          '由于模板和安全模块会直接作为源码安装到你的仓库中，Pro 与 Business 仅按年授权，用于持续支持升级技能、新模块、安全更新与 plate verify CI。不续费或正常取消后，已安装到你仓库中的代码仍可永久用于生产环境。停止的只有后续更新、新下载、plate-plus GitHub 访问权限与 plate verify CI。',
+          '由于模板和安全模块会直接作为源码安装到你的仓库中，Pro 与 Business 仅按年授权，用于持续支持升级技能、新模块、安全更新与 plate verify CI。不续费或正常取消后，已安装到你仓库中的代码仍可永久用于生产环境。停止的只有后续更新、新下载、plate-pro GitHub 访问权限与 plate verify CI。',
         question: '为什么仅按年计费？不续费会怎样？',
       },
       {
         answer:
-          '一份 Pro 或 Business 授权覆盖 1 个单一法人组织下的不限内部开发者与不限内部或自有 SaaS 应用（自助 plate-plus GitHub 邀请默认防滥用上限为 25 个活跃席位，发邮件至 zbeyens@udecode.dev 可免费提高上限）。需要将 Plate Pro 或 Business 源码交付给客户代码库的外包机构、向终端客户再分发源码的 AI 应用构建平台，以及多法人企业集团需要 Enterprise / OEM 授权。',
+          '一份 Pro 或 Business 授权覆盖 1 个单一法人组织下的不限内部开发者与不限内部或自有 SaaS 应用（自助 plate-pro GitHub 邀请默认防滥用上限为 25 个活跃席位，发邮件至 zbeyens@udecode.dev 可免费提高上限）。需要将 Plate Pro 或 Business 源码交付给客户代码库的外包机构、向终端客户再分发源码的 AI 应用构建平台，以及多法人企业集团需要 Enterprise / OEM 授权。',
         question: '「1 个组织」覆盖哪些范围？什么时候需要 OEM？',
       },
       {
@@ -143,7 +143,7 @@ export const COPY = {
       },
       {
         answer:
-          '本页所列内容均已交付，标注「早期预览」的项目除外。有效授权包含后续更新与方案内新增的源码包。Pro 与 Business 当前基于 platejs@54 beta 构建，54.0.0 GA 前可能存在小幅破坏性变更，可用 plate-upgrade 技能合并升级。新价格或条款仅在续费时生效，且至少提前 30 天通知，你可在此之前无违约金取消。安全工具用于支持你的内部控制，不构成合规认证或 HIPAA BAA。',
+          '本页所列内容均已交付，标注「早期预览」的项目除外。有效授权包含后续更新与方案内新增的源码包。Pro 与 Business 基于 platejs@54 构建（可通过 plate-upgrade 升级）。新价格或条款仅在续费时生效，且至少提前 30 天通知，你可在此之前无违约金取消。安全工具用于支持你的内部控制，不构成合规认证或 HIPAA BAA。',
         question: '目前交付哪些内容？价格或目录变更如何处理？',
       },
     ],
@@ -170,7 +170,7 @@ export const COPY = {
           title: '30 天书面通知与整改期',
         },
         {
-          body: '正常取消后，已安装到你仓库中的代码仍可永久用于生产环境。停止的只有后续更新、新下载、plate-plus GitHub 访问权限与 plate verify CI。',
+          body: '正常取消后，已安装到你仓库中的代码仍可永久用于生产环境。停止的只有后续更新、新下载、plate-pro GitHub 访问权限与 plate verify CI。',
           title: '永久保留已安装代码',
         },
       ],
@@ -264,7 +264,7 @@ export const COPY = {
           title: '30-day notice and cure',
         },
         {
-          body: 'After an ordinary cancel, the code already in your repos stays licensed for production, for good. Only updates, new downloads, plate-plus GitHub access, and plate verify CI stop.',
+          body: 'After an ordinary cancel, the code already in your repos stays licensed for production, for good. Only updates, new downloads, plate-pro GitHub access, and plate verify CI stop.',
           title: 'Keep installed code',
         },
       ],

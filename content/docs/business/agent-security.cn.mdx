@@ -1,26 +1,39 @@
 ---
-title: 智能体安全包
-description: 通过 withAgentSecurity(policy) 扩展安全内核，提供 AI 智能体沙箱、记忆防投毒、自动化人工暂停、深度研究出站防火墙、Live Blocks 与 MCP Apps 隔离。
+title: Agent 安全
+description: 将 withAgentSecurity(policy) 组合到 Security Kernel 上，以强制实施 AI agent 沙箱、记忆防投毒、自动化暂停、深度研究出站防火墙、Live Blocks 以及 MCP Apps 隔离。
 ---
 
 <BusinessModuleInfo name="agent-security" />
 
-`@plate-business/agent-security` 安装到 `src/server/plate-security/agent-security/`，通过 `withAgentSecurity(policy)` 组合到 `@plate-business/security-kernel`。**Plate Agent** 引入核心包与本扩展包。
+`@plate-business/agent-security` 安装到 `src/server/plate-security/agent-security/`，并通过 `withAgentSecurity(policy)` 扩展 `@plate-business/security-kernel`。**Plate Agent** 内置打包了 Core 以及此扩展包。
 
 ## 包含的策略模块
 
-- `agent-starter`、`starter-topology`：跨租户线程/产物/同步隔离、问卷与 WebMCP 仅建议执行、零回显 DLP 与部署拓扑白名单。
-- `agent-workspace`、`agent-artifact-workspace`：默认拒绝托管工作区策略、章节锁、设计令牌锁、零泄露分享与二创分叉及子智能体不可提权。
-- `agent-composer`、`context-chips`：技能与命令工具白名单交集、全出站 DLP、AST 先脱敏后提取与 XML 封装守卫。
-- `agent-memory`、`agent-automations`：记忆污点防投毒、项目/租户隔离、无痕零持久化与 GDPR 遗忘回执；自动化强制 Always Ask 暂停与一次性恢复令牌、触发时 ACL 重检与技能漂移锁。
-- `deep-research`：域名白名单、逐跳 SSRF/DNS 重绑定拦截、机密污点 DLP、Spotlighting 与片段校验引用。
-- `live-blocks`、`mcp-apps`：默认拒绝组件目录、解析后 URL/公式准入、不可放松 CSP、SHA-256 `ui://` 模板固定与跨服务器工具调用防火墙。
+- **入门模板与拓扑（`agent-starter`、`starter-topology`）：** 跨租户线程、工件及同步隔离，服务端派生的问卷与 WebMCP 仅建议（suggest-only）防护，零回显提示词与附件 DLP，部署拓扑白名单，以及签名交接凭据。
+- **工作区与工件（`agent-workspace`、`agent-artifact-workspace`）：** 故障闭锁（Fail-closed）托管工作区策略；agent 作用域写入上限与令牌重放检查；涵盖编辑、重新排序、标题拆分、嵌套根节点及回滚的服务端小节锁；设计令牌锁；零预言机（zero-oracle）Share 与 Remix 分支；子 agent 非越权及签名检查点凭据。
+- **编写器与上下文标签（`agent-composer`、`context-chips`）：** 原始上下文展开时的保留技能拒绝、服务端工具白名单交集验证、跨插槽和语音清理的零回显全出站 DLP、提取文本前的 AST 脱敏、遍历拒绝、XML 帧防护，以及签名导向凭据。
+- **记忆与自动化（`agent-memory`、`agent-automations`）：** 污点追踪防投毒（不可信工具/网页/文档的记忆写入需单次人工确认）、严格的项目与租户隔离、零持久化无痕凭据、加盐两阶段 GDPR 遗忘、带签名恢复令牌的强制服务端 Always Ask 自动化暂停、触发时创建者 ACL 重新检查，以及技能指令漂移锁。
+- **深度研究出站（`deep-research`）：** 双通道提供商与网络抓取（web-fetch）出站白名单、逐跳 SSRF 与 DNS 重新绑定防护、机密污点 POST 正文与 URL DLP、CSPRNG 聚光标记（spotlighting）、代码片段验证的引用，以及仅建议准入。
+- **交互式 UI 块与小组件（`live-blocks`、`mcp-apps`）：** 故障闭锁服务端目录、跨主根与嵌套根的解析后 URL 和公式准入、零预言机实时块与记录元数据脱敏、组织不可放宽的 MCP Apps CSP 请求头、SHA-256 `ui://` 模板固定、应用可见性与跨服务器工具调用防火墙，以及安全链接打开。
 
-## 快速接入
+## 快速开始
+
+从安装的 `@/server/plate-security/security-kernel` 副本中导入 `createPlateSecurity`，并从 `@/server/plate-security/agent-security` 中导入 `withAgentSecurity`，然后将它们与策略组合：
 
 ```ts
-import { withAgentSecurity } from '@/server/plate-security/agent-security';
-import { createPlateSecurity } from '@/server/plate-security/security-kernel';
+import {
+  type AgentPolicy,
+  withAgentSecurity,
+} from '@/server/plate-security/agent-security';
+import {
+  createPlateSecurity,
+  type PlateSecurityPolicy,
+} from '@/server/plate-security/security-kernel';
+
+const corePolicy: PlateSecurityPolicy = { policyVersion: '2026-01' };
+const agentPolicy: AgentPolicy = {
+  runtime: { maxRuntimeMode: 'propose-only' },
+};
 
 export const kernel = createPlateSecurity(
   corePolicy,
@@ -28,9 +41,14 @@ export const kernel = createPlateSecurity(
 );
 ```
 
-## 相关文档
+## 搭配 Pro 扩展包
 
-- [Plate Business](/cn/docs/business)
-- [安全内核](/cn/docs/business/security-kernel)
-- [记录安全包](/cn/docs/business/records-security)
-- [Plate Verify CI](/cn/docs/business/verify)
+与 `@plate-pro/agent-starter`、`@plate-pro/agent-runtime`、`@plate-pro/workspace-ai`、`@plate-pro/deep-research`、`@plate-pro/live-blocks` 和 `@plate-pro/mcp-apps` 配合使用。
+
+## 相关内容
+
+- [Plate Business](/docs/business)
+- [Security Kernel](/docs/business/security-kernel)
+- [Records Security](/docs/business/records-security)
+- [Plate Verify CI](/docs/business/verify)
+- [Pricing](/pricing)

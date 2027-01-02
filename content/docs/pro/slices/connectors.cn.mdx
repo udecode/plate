@@ -1,24 +1,36 @@
 ---
-title: 连接器与工作区迁移器
-description: 接入 GitHub、Linear、HubSpot 与 Salesforce 实时智能卡片 OAuth 连接器，并批量导入 Notion、Confluence、GitBook 与 Mintlify 工作区。
+title: 连接器与迁移器
+description: 通过支持受保护回写的 OAuth 连接实时 GitHub、Linear、HubSpot 和 Salesforce smart chip，并批量导入 Notion、Confluence、GitBook 和 Mintlify 工作区，同时将资源重新托管至 R2。
 ---
 
 <ProSliceInfo name="connectors" />
 
-## 包含模块
+## 包含内容
 
-- **实时外部智能卡片：** GitHub、Linear、HubSpot 与 Salesforce 按查看者隔离 OAuth 连接器、受控写回与原始字节 HMAC Webhook 验签。
-- **批量工作区迁移器：** 支持 Notion、Confluence v2、GitBook、Mintlify、Obsidian、Logseq、`.enex` 与 `.docx` 的 D1/R2 批量导入与防 SSRF 资源转存。
+- **实时外部 smart chip：** 同构 smart-chip URL 与字段解析器、针对 GitHub、Linear、HubSpot 和 Salesforce 的按查看者 OAuth 连接器（带受保护的回写功能）、原始请求体 HMAC Webhook 验证，以及基于 D1 支持的 Cloudflare Worker 处理程序。
+- **批量工作区迁移器：** 具备租约隔离（Lease-fenced）的 Cloudflare Worker，使用 D1 存储作业状态并使用 R2 存储产物，可从 Notion（`2025-09-03` API 及 ZIP 导出）、Confluence v2、GitBook 和 Mintlify 以及 Obsidian、Logseq、`.enex` 和 `.docx` 导入工作区，并在执行 SSRF 检查后将远程媒体重新托管到 R2。
 
 ## 安装与部署
 
 ```bash
 npx shadcn@latest add @plate-pro/connectors
-npx @platejs/cli@beta sync @plate-pro/connectors
+npx @platejs/cli sync @plate-pro/connectors
 ```
 
-使用 `plate-deploy-cloudflare` 技能中的 `deploy-connectors-worker.mjs` 部署。
+使用 `plate-deploy-cloudflare` Pro 技能中的 `deploy-connectors-worker.mjs` 部署到 Cloudflare Workers。
 
-## 配套 Business 安全包
+## 包含私有参考文档
 
-- [`@plate-business/security-kernel`](/cn/docs/business/security-kernel)（核心）
+安装或同步时会复制 `@lib/connectors/README.md`，其中包含已安装的文件映射、Smart Chip 和迁移器 Worker 路由前缀、依赖项以及 `deploy-connectors-worker.mjs --check` 命令。
+
+## 搭配的 Business 扩展包
+
+- [`@plate-business/security-kernel`](/docs/business/security-kernel) (Core)：SSRF 防御加固的出站防护、Blob 上传隔离区（magic bytes、活动内容、PDF JS、ZIP 炸弹）以及租户 Blob ACL。
+
+## 相关内容
+
+- [Link](/docs/link)
+- [Markdown](/docs/markdown)
+- [Workspace](/docs/workspace)
+- [Pro 安装指南](/docs/pro/installation)
+- [价格](/pricing)

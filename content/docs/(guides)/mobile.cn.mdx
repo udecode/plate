@@ -1,8 +1,8 @@
 ---
-title: Mobile WebView
-description: 通过类型化的 JSON postMessage 桥接在 Expo、React Native、SwiftUI、Android 或 Flutter 中嵌入 Plate 编辑器。
+title: 移动端 WebView
+description: 通过类型化的 JSON postMessage 桥接，在 Expo、React Native、SwiftUI、Android 或 Flutter 中嵌入 Plate 编辑器。
 docs:
-  - route: /docs/installation/react
+  - route: /docs/installation
     title: React 安装
   - route: /docs/controlled
     title: 受控值
@@ -12,38 +12,38 @@ docs:
     title: Pro 与 Business
 ---
 
-无需编写原生 Objective-C 或 Kotlin 编辑器模块，即可在移动应用中嵌入完整的 Plate 编辑器。使用 `vite-plugin-singlefile` 将 Plate 编辑器编译为单个本地 HTML 资源，再通过可复制、归你所有的类型化 JSON `postMessage` 桥接，从 `react-native-webview`、SwiftUI `WKWebView`、Android `WebView` 或 Flutter 驱动编辑器。
+无需原生 Objective-C 或 Kotlin 编辑器模块，即可在移动端应用中嵌入完整的 Plate 编辑器。使用 `vite-plugin-singlefile` 将 Plate 编辑器编译为单个本地 HTML 资源，然后通过完全自控的类型化 JSON `postMessage` 桥接，在 `react-native-webview`、SwiftUI `WKWebView`、Android `WebView` 或 Flutter 中进行控制。
 
-这种架构在 WebView 内完整复用每个 Plate 插件、移动端 `KeyboardToolbar` 与输入法（IME）行为，同时让宿主工具栏、导航、离线存储与身份认证保持原生。完整块级编辑适合使用此桥接；如果是简单的单输入框聊天或评论框，请改用 `react-native-enriched-html` 或 `enriched-markdown` 等原生输入库，并通过 Plate 的 [HTML](/cn/docs/html) 或 [Markdown](/cn/docs/markdown) 编解码器交换内容。
+该架构在 WebView 内部复用了所有 Plate 插件、移动端 `KeyboardToolbar` 和输入法（IME）行为，同时保持宿主工具栏、导航、离线存储和身份验证的原生性。将此桥接用于完整的块级编辑；对于简单的单字段聊天或评论输入，建议使用原生输入库（如 `react-native-enriched-html` 或 `enriched-markdown`），并通过 Plate 的 [HTML](/docs/html) 或 [Markdown](/docs/markdown) 编解码器交换内容。
 
 <ComponentPreview
   name="mobile-webview-bridge-demo"
-  caption="编辑文本、执行原生工具栏命令、调整底部安全区高度，或触发模拟的 WKWebView 重载以观察 lastContent 重放。"
+  caption="Edit text, run native toolbar commands, change the bottom inset, or trigger a simulated WKWebView reload to watch lastContent replay."
 />
 
 ## 安装
 
-将零原生代码的桥接文件复制到你的项目中：
+将无需原生代码的桥接复制到项目中：
 
 ```bash
 npx shadcn@latest add @plate/mobile-webview-bridge
 ```
 
-这会添加 `mobile-webview-bridge.ts`，导出通信消息类型、边界解析器、WebView 挂载辅助函数（`attachEditorMobileBridge`）、宿主控制器（`createMobileBridgeHostController`）以及 `injectJavaScript` 编码器（`encodeHostMessageForInjectJavaScript`）。
+这将添加 `mobile-webview-bridge.ts`，导出传输协议类型、边界解析器、WebView 挂载辅助函数（`attachEditorMobileBridge`）、宿主控制器（`createMobileBridgeHostController`）以及 `injectJavaScript` 编码器（`encodeHostMessageForInjectJavaScript`）。
 
 <ComponentSource name="mobile-webview-bridge" />
 
 ## 单文件 Vite 打包
 
-将 Plate 编辑器打包为单个自包含的 `dist/index.html` 文件，使移动应用能够完全离线加载编辑器，零远程 Web 依赖。
+将 Plate 编辑器打包为单个自包含的 `dist/index.html` 文件，以便移动端应用在完全脱离远程 Web 依赖的情况下离线加载编辑器。
 
-在你的 Web 编辑器打包工程中安装 Vite 与 `vite-plugin-singlefile`：
+在 Web 编辑器打包项目中安装 Vite 和 `vite-plugin-singlefile`：
 
 ```bash
 npm install platejs vite vite-plugin-singlefile @vitejs/plugin-react
 ```
 
-配置 Vite，将所有脚本和样式表内联到同一个 HTML 文件中：
+配置 Vite 将所有脚本和样式表内联到单个 HTML 文件中：
 
 ```ts title="editor-bundle/vite.config.ts"
 import viteReact from '@vitejs/plugin-react';
@@ -60,7 +60,7 @@ export default defineConfig({
 });
 ```
 
-创建尊重安全区边距的 HTML 入口文件：
+创建带有适配安全区边距（safe-area insets）的 viewport meta 标签的 HTML 入口：
 
 ```html title="editor-bundle/index.html"
 <!doctype html>
@@ -80,7 +80,7 @@ export default defineConfig({
 </html>
 ```
 
-在入口文件中挂载 Plate 并连接 `attachEditorMobileBridge`。将 `--editor-mobile-inset-bottom` 绑定到滚动容器的底部内边距，使文档内容避开原生键盘和辅助工具栏。
+在入口文件中挂载 Plate 并调用 `attachEditorMobileBridge`。将 `--editor-mobile-inset-bottom` 绑定到滚动容器的 padding 上，使文档能够避开原生键盘和附属工具栏。
 
 ```tsx title="editor-bundle/src/main.tsx"
 import * as React from 'react';
@@ -130,19 +130,19 @@ if (rootElement) {
 }
 ```
 
-运行 `npx vite build` 生成 `editor-bundle/dist/index.html`，然后将其随 Expo、SwiftUI、Android 或 Flutter 应用一起打包发布。
+运行 `npx vite build` 生成 `editor-bundle/dist/index.html`，然后将该文件打包进你的 Expo、SwiftUI、Android 或 Flutter 资源包中。
 
-## Expo (`react-native-webview`) 示例
+## Expo（`react-native-webview`）示例
 
-在 Expo 中请使用标准的 `react-native-webview`，不要使用 `@expo/dom-webview`（`'use dom'`）或原生模块键盘 swizzle。`createMobileBridgeHostController` 会在每一帧 `change` 上记录 `lastContent`，当 iOS 终止 `WKWebView` 内容进程（`onContentProcessDidTerminate`）时自动重放 `init` 和 `setInset`。
+在 Expo 中使用标准的 `react-native-webview`，而不是 `@expo/dom-webview`（`'use dom'`）或原生模块键盘 swizzle。`createMobileBridgeHostController` 在每个 `change` 帧中跟踪 `lastContent`，并在 iOS 终止 `WKWebView` 内容进程（`onContentProcessDidTerminate`）时自动重放 `init` 和 `setInset`。
 
-在你的 Expo 应用中安装 `react-native-webview`：
+在 Expo 应用中安装 `react-native-webview`：
 
 ```bash
 npx expo install react-native-webview
 ```
 
-用 `createMobileBridgeHostController` 包装 `WebView`，并将键盘高度转发给 `setInset`：
+将 `mobile-webview-bridge.ts` 复制到 Expo 应用中（例如 `components/editor/mobile-webview-bridge.ts`，并在 `tsconfig.json` 中映射为 `@/*`），使用 `createMobileBridgeHostController` 包装 `WebView`，并将键盘高度转发给 `setInset`：
 
 ```tsx title="app/components/PlateWebViewEditor.tsx"
 import * as React from 'react';
@@ -266,7 +266,7 @@ export function PlateWebViewEditor({
 
 ## SwiftUI `WKWebView` 示例
 
-同一份 `dist/index.html` 产物无需修改任何 JavaScript 即可运行在 SwiftUI 中。注册名为 `"editorBridge"` 的 `WKScriptMessageHandler`（`attachEditorMobileBridge` 会自动向 `window.webkit.messageHandlers.editorBridge.postMessage` 发送消息），在 `lastContentJSON` 中保留最新的 `change` JSON 负载，并在 `webViewWebContentProcessDidTerminate` 中重新加载并重放 `init`。
+完全相同的 `dist/index.html` 资源可在 SwiftUI 中运行，无需任何 JavaScript 改动。注册名为 `"editorBridge"` 的 `WKScriptMessageHandler`（`attachEditorMobileBridge` 会自动向 `window.webkit.messageHandlers.editorBridge.postMessage` 发送消息），将最新的 JSON `change` 载荷保存在 `lastContentJSON` 中，并在 `webViewWebContentProcessDidTerminate` 中重放 `init`。
 
 ```swift title="PlateWebView.swift"
 import SwiftUI
@@ -376,28 +376,28 @@ struct PlateWebView: UIViewRepresentable {
 
 ## 桥接协议
 
-所有消息都以序列化 JSON 跨越 WebView 边界。桥接会忽略无关的 `window` 消息，并在修改编辑器状态前校验每个字段。
+每条消息都通过 `window.__editorMobileBridge.receive`（由 `encodeHostMessageForInjectJavaScript` 调用）或返回的 `bridge.receive` 句柄以序列化 JSON 的形式跨越 WebView 边界，并且在接触编辑器状态之前会对每个字段进行验证。该桥接不会挂载无限制的全局 `window` 或 `document` `message` 监听器。
 
 ### 宿主到编辑器
 
-| 消息 | 负载 | 行为 |
+| Message | Payload | Behavior |
 | --- | --- | --- |
-| `init` | `{ type: 'init', value, readOnly?, authToken? }` | 使用 `history.skip()` 替换编辑器内容而不触发回声 `change`，更新只读状态，将 `authToken` 转发给 `onAuthToken`（用于 `file://` Cookie 不可用时的 API 或同步鉴权），并立即刷出一份新的 `state` 快照。 |
-| `command` | `{ type: 'command', id, name, args? }` | 执行内置或自定义命令；当 `readOnly` 为 `true` 时拒绝会修改文档的命令，发送对应 `id` 的 `result` 帧并刷新 `state`。 |
-| `setInset` | `{ type: 'setInset', bottom }` | 将 `--editor-mobile-inset-bottom` 设为 `<bottom>px` 并调用 `onInsetChange`，让滚动内边距避开原生键盘。 |
+| `init` | `{ type: 'init', value, readOnly?, authToken? }` | 使用 `history.skip()` 替换编辑器内容且不触发回显的 `change`，更新只读状态，将 `authToken` 转发给 `onAuthToken`（用于 `file://` 下 cookie 不可用的 API 或同步鉴权），并刷新最新的 `state` 快照。 |
+| `command` | `{ type: 'command', id, name, args? }` | 运行内置或自定义命令，在 `readOnly` 为 true 时拒绝修改命令，发送对应的 `result` 帧，并刷新 `state`。 |
+| `setInset` | `{ type: 'setInset', bottom }` | 将 `--editor-mobile-inset-bottom` 设置为 `<bottom>px` 并调用 `onInsetChange`，以便滚动内边距避开原生键盘。 |
 
 ### 编辑器到宿主
 
-| 消息 | 负载 | 行为 |
+| Message | Payload | Behavior |
 | --- | --- | --- |
-| `ready` | `{ type: 'ready' }` | 每个挂载的 WebView 在绑定监听器后触发一次。用于触发初始 `init`，或在 `WKWebView` Jetsam 重载后自动重放 `lastContent`。 |
-| `state` | `{ type: 'state', selection, active, historyOf, historyOf, readOnly }` | 在 10ms 窗口（`stateCoalesceMs`）内合并并去重，避免快速打字淹没原生线程。 |
-| `change` | `{ type: 'change', value }` | 每次文档提交时发出，便于宿主更新 `lastContent` 并持久化编辑。 |
-| `result` | `{ type: 'result', id, ok, error? }` | 按 `id` 结算对应的 `command` 请求。 |
+| `ready` | `{ type: 'ready' }` | 在挂载监听器后，每个挂载的 WebView 触发一次。触发初始 `init` 或在 `WKWebView` 发生 Jetsam 重新加载后自动重放 `lastContent`。 |
+| `state` | `{ type: 'state', selection, active, historyOf, historyOf, readOnly }` | 在 10ms 窗口（`stateCoalesceMs`）内合并并去重，以确保快速输入时绝不阻塞原生线程。 |
+| `change` | `{ type: 'change', value }` | 在文档提交时触发，以便宿主更新 `lastContent` 并持久化编辑。 |
+| `result` | `{ type: 'result', id, ok, error? }` | 根据 `id` 解决对应的 `command` 请求。 |
 
 ### 内置与自定义命令
 
-`attachEditorMobileBridge` 内置支持 `bold`、`italic`、`underline`、`strikethrough`、`code`、`highlight`、`paragraph`、`heading`（`{ level: 1..6 }`）、`h1` 到 `h6`、`blockquote`、`bulletedList`、`numberedList`、`todoList`、`undo`、`redo`、`focus`、`blur` 和 `setValue`。通过 `options.commands` 扩展或覆盖命令，并通过 `options.readActive` 暴露自定义激活状态标记：
+`attachEditorMobileBridge` 内置了针对以下操作的处理程序：`bold`、`italic`、`underline`、`strikethrough`、`code`、`highlight`、`paragraph`、`heading`（`{ level: 1..6 }`）、`h1` 到 `h6`、`blockquote`、`bulletedList`、`numberedList`、`todoList`、`undo`、`redo`、`focus`、`blur` 以及 `setValue`。可通过 `options.commands` 扩展或覆盖命令，并通过 `options.readActive` 暴露自定义激活状态标记：
 
 ```ts
 import { type Editor, blockOf, insertBlocks } from 'platejs';
@@ -432,10 +432,10 @@ export function attachCustomMobileBridge(
 
 ## 限制
 
-- **内存基线：** 每个挂载的 `WKWebView` 或 Android `WebView` 大约增加 30 到 80 MB 进程内存。请在每个页面复用单个编辑器 WebView，不要为列表的每一行单独挂载。
-- **行内原生视图：** 桥接将所有文档区块保留在 HTML 与 CSS 中，不会在文本流中嵌入原生 UIKit 或 Android 视图。
-- **真机验证：** 浏览器与单元测试覆盖了 JSON 协议、命令执行、10ms 状态合并与 `lastContent` 重放。上架应用商店前，请在真实 iOS 和 Android 设备上验证键盘辅助栏、IME 组合输入与 Jetsam 进程恢复。
+- **内存底线：** 每个挂载的 `WKWebView` 或 Android `WebView` 大约占用 30 到 80 MB 的进程内存。每个屏幕应复用单个编辑器 WebView，而不是在列表行中逐个挂载。
+- **内联原生视图：** 该桥接将所有文档块保留在 HTML 和 CSS 内部；不会在文本流中嵌入原生 UIKit 或 Android 视图。
+- **原生设备验证：** 浏览器与单元测试仅验证了 JSON 协议、命令执行、10ms 状态合并及 `lastContent` 重放。在 App Store 发布前，请务必在真实 iOS 和 Android 设备上验证键盘附属工具栏、IME 输入法编辑以及 Jetsam 进程恢复。
 
 ## Pro 与 Business
 
-Plate Pro 提供 [`@plate-pro/mobile-sync`](/cn/docs/pro/slices/mobile-sync)，一套构建在 `@plate/mobile-webview-bridge` 之上的无头 Expo 与 `react-native-webview` 离线同步 SDK（不依赖 `file://` Cookie 的 `@better-auth/expo` Bearer 认证、`expo-sqlite` 离线缓存与发件箱、支持 `Origin: null` 的 Cloudflare Durable Object 同步网关、生物识别锁及 WebView 重载恢复助手，供接入你自己的 Expo 应用），并配套 `plate-deploy-expo` EAS 技能。详见[定价](/cn/pricing)。
+Plate Pro 提供 [`@plate-pro/mobile-sync`](/docs/pro/slices/mobile-sync)，这是一个基于 `@plate/mobile-webview-bridge` 的无 UI Expo 与 `react-native-webview` 离线同步 SDK（无需 `file://` cookie 的 `@better-auth/expo` Bearer 鉴权、`expo-sqlite` 离线缓存与突变发件箱、Cloudflare Durable Object `Origin: null` 同步网关、生物识别锁，以及可接入自定义 Expo 应用的 WebView 重新加载恢复辅助函数），并搭配了 `plate-deploy-expo` EAS skill。详情请参阅[价格方案](/pricing)。

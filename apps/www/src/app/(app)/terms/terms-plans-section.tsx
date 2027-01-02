@@ -120,7 +120,7 @@ export function TermsPlans() {
         Pro and Business are annual-only, with no monthly plan. Prices are in
         USD and exclude VAT.
       </p>
-      <TrustClause title="Beta release">
+      <TrustClause title="Plate v54 release">
         <p>{PLATE_V54_BETA_NOTICE.en}</p>
       </TrustClause>
       <TrustClause title="Catalog evolution and business-model changes">

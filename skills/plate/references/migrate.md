@@ -5,11 +5,11 @@ Docs: `dist/docs/migration-v54.md` (v53), `dist/docs/migrate.md` (external).
 ## 1. Codemod (`v53-to-v54`)
 
 ```bash
-npx @platejs/cli@beta codemod v53-to-v54 ./src --dry --json
-npx @platejs/cli@beta codemod v53-to-v54 ./src --no-install --json
+npx @platejs/cli codemod v53-to-v54 ./src --dry --json
+npx @platejs/cli codemod v53-to-v54 ./src --no-install --json
 ```
 
-Install `platejs@beta` if residual `@platejs/*` kept v53; grep non-Plate files for `type: 'p'`. Gradual: alias `"platejs-v54": "npm:platejs@beta"` + `--no-package-json`.
+Install `platejs` if residual `@platejs/*` kept v53; grep non-Plate files for `type: 'p'`. Gradual: alias `"platejs-v54": "npm:platejs@^54.0.0"` + `--no-package-json`.
 
 ## 2. Silent traps and removed packages
 

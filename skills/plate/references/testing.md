@@ -13,7 +13,7 @@ Run `tsc --noEmit` (`tsc -b`), build, and tests with zero console errors; report
 
 ## Pro and Business verification
 
-- **Pro (`@plate-pro/playwright-suite`):** 16 copy-owned Playwright suites via `npx shadcn@latest add @plate-pro/playwright-suite` (`https://beta.platejs.org/docs/pro/slices/playwright-suite`).
+- **Pro (`@plate-pro/playwright-suite`):** 16 copy-owned Playwright suites via `npx shadcn@latest add @plate-pro/playwright-suite` (`https://platejs.org/docs/pro/slices/playwright-suite`).
 - **Business (`plate verify` CI):** 37 available security checks across 4 packs and 6 CLI suites (`editor`, `sync-security`, `ai-sandbox`, `records-security`, `browser-editor`, `browser-ime`), zero PII:
-  - CLI: `PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli@beta verify --suite auto` (`--list-suites`, `--format sarif`, `--baseline`, `--replay`).
-  - Action: `udecode/plate-verify-action@v1` (`https://beta.platejs.org/docs/business`, `https://beta.platejs.org/pricing.md`).
+  - CLI: `PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli verify --suite auto` (`--list-suites`, `--format sarif`, `--baseline`, `--replay`).
+  - Action: `udecode/plate-verify-action@v1` (`https://platejs.org/docs/business`, `https://platejs.org/pricing.md`).

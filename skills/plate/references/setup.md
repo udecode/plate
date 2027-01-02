@@ -14,14 +14,14 @@ Starters: `editor-markdown` (default, Rich/Split/Source), `editor-ai`, `editor-p
 1. **New project** (`--name <dir> --no-monorepo --yes`; templates: `next`, `vite`, `start`, `react-router`, `astro`; Next.js adds `app/editor/page.tsx`, other templates render `MarkdownEditor` from `@/components/editor/markdown-editor`):
 
 ```bash
-npx shadcn@latest create https://beta.platejs.org/r/ui-sdk-nova/editor-markdown.json --preset b0 --base ui-sdk --template next
+npx shadcn@latest create @plate/editor-markdown --preset b0 --base ui-sdk --template next
 ```
 
-Then add `"@plate": "https://beta.platejs.org/r/{style}/{name}.json"` to `components.json` `"registries"` before running `shadcn add @plate/...` or `plate sync`.
+Then add `"@plate": "https://platejs.org/r/{style}/{name}.json"` to `components.json` `"registries"` before running `shadcn add @plate/...` or `plate sync`.
 
-2. **Existing project:** install `platejs@beta`, add `"@plate": "https://beta.platejs.org/r/{style}/{name}.json"` to `components.json`, run `npx shadcn@latest add @plate/editor-markdown`.
+2. **Existing project:** install `platejs`, add `"@plate": "https://platejs.org/r/{style}/{name}.json"` to `components.json`, run `npx shadcn@latest add @plate/editor-markdown`.
 
-## Hosts & 4-axis scaling (`npm install platejs@beta`)
+## Hosts & 4-axis scaling (`npm install platejs`)
 
 | Workload | Host | Notes |
 | --- | --- | --- |

@@ -104,7 +104,7 @@ function renderQuickstartPromptMarkdown(attributes: string) {
   }
 
   const prompt = buildSetupPrompt({
-    channel: 'beta',
+    channel: 'stable',
     framework: 'next',
     from,
     mode,

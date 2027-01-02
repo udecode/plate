@@ -108,7 +108,7 @@ export const PRIVACY_SECTIONS: readonly TrustDocumentSection[] = [
         <TrustClause title="Organization seats (GDPR Art. 14 notice)">
           <p>
             GitHub usernames and numeric GitHub user IDs invited by a licensed
-            Organization to the plate-plus GitHub organization. We obtain these
+            Organization to the plate-pro GitHub organization. We obtain these
             identifiers from the inviting Organization and GitHub solely to
             provision and manage repository access; invited teammates may
             exercise all GDPR rights via <TrustEmail />.
@@ -151,7 +151,7 @@ export const PRIVACY_SECTIONS: readonly TrustDocumentSection[] = [
         <TrustClause title="Contract performance (GDPR Art. 6(1)(b))">
           <p>
             Authenticating accounts, provisioning api.platejs.org keys and
-            plate-plus GitHub seats, delivering paid catalogs, and providing
+            plate-pro GitHub seats, delivering paid catalogs, and providing
             support.
           </p>
         </TrustClause>

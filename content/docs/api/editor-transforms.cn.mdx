@@ -1,38 +1,276 @@
 ---
-title: 编辑器转换
-description: 在事务中执行节点、文本、标记、选区和根的原子转换。
+title: 编辑器 Transforms
+description: "为节点、文本、Mark、选区和 Root 运行原子事务变换。"
 ---
 
-Plate 的修改操作在 `editor.update((tx) => ...)` 中运行。需要触发插件命令拦截时调用 `tx.run(Command, input)`，直接执行原子写入时调用从 `platejs` 导入的动词函数。
+Transform 是在 `editor.update(...)` 内部使用的事务辅助函数。
 
-```ts
-import { InsertText, insertText, setBlock } from "platejs";
+## 基本用法
 
-editor.update((tx) => {
-  tx.run(InsertText, "Hello");
-});
+```typescript
+import { insertText } from "platejs";
 
 editor.update((tx) => {
-  setBlock(tx, { level: 2, type: "heading" });
-  insertText(tx, "Title");
+  insertText(tx, "Hello");
 });
 ```
 
-## 动词分组
+## 本页内容
 
-| 辅助函数组 | 用途 |
-| --- | --- |
-| `insertText`、`deleteRange`、`deleteUnit`、`setMark`、`toggleMark` | 文本与标记编辑。 |
-| `insertBlocks`、`setBlock`、`setProps`、`split`、`merge`、`move`、`removeNode`、`replace`、`wrap`、`unwrap`、`lift` | 插入、删除、移动、拆分、合并、包裹和设置节点属性。 |
-| `select` | 设置、折叠或清空模型选区（`Point`、`Span`、`Selection` 或 `null`）。 |
-| `sliceOf`、`insertSlice` | 读取闭合片段或适配带开放边界的内容。 |
-| `rootsReplace`、`rootsCreate`、`rootsDelete` | 替换、创建和删除文档根。 |
-| `recordSet`、`recordPatch`、`recordDelete` | 写入、合并和删除文档记录。 |
+- [文本方法](/docs/api/editor-transforms#text-methods)
+- [块与节点方法](/docs/api/editor-transforms#block-and-node-methods)
+- [Mark 方法](/docs/api/editor-transforms#mark-methods)
+- [选区方法](/docs/api/editor-transforms#selection-methods)
+- [切片方法](/docs/api/editor-transforms#slice-methods)
+- [值与 Root 方法](/docs/api/editor-transforms#value-and-root-methods)
+- [Record 方法](/docs/api/editor-transforms#record-methods)
+- [可覆盖命令](/docs/api/editor-transforms#overridable-commands)
 
-回调必须同步完成。省略 `target` 时默认使用当前选区；读取事务内状态时使用 `tx` 以观察同一草稿中的写入。参见[编辑行为](/cn/docs/editing-behavior)。
+## 文本方法
 
-## 粘贴策略
+从 `platejs` 导入文本动词操作，并将 `tx` 作为第一个参数传入。
 
-运行 `tx.run(InsertSlice, slice)` 会执行已安装的命令覆写与粘贴策略；直接动词 `insertSlice(tx, slice, target?)` 则直接适配并插入内容，不运行命令拦截器。
+#### `insertText(tx, text: string, target?: Span)`
 
-`insertSlice` 插入片段的 `roots` 时，每个被复制的独占内容根会获得新键，共享内容根则保留原键，参见 [Roots](/cn/docs/roots#copy-paste-and-drag)。
+在 `target` 或当前选区处插入 `text`。当选区展开时，插入的文本会替换该选区并继承周围的 Mark。
+
+```typescript
+import { insertText } from "platejs";
+
+editor.update((tx) => {
+  insertText(tx, "Hello");
+});
+```
+
+#### `deleteRange(tx, target?: Span)`
+
+删除 `target` 或当前选区覆盖的内容。
+
+#### `deleteUnit(tx, side: -1 | 1, unit?: 'character' | 'word' | 'block')`
+
+从折叠选区向后（`-1`）或向前（`1`）删除一个字符（`character`）、单词（`word`）或块（`block`）。
+
+```typescript
+import { deleteUnit } from "platejs";
+
+editor.update((tx) => {
+  deleteUnit(tx, -1, "word");
+});
+```
+
+## 块与节点方法
+
+#### `insertBlocks(tx, nodes: readonly NodeJSON[], beside: NodeKey | Point, side?: 'before' | 'after')`
+
+在 `beside` 之前或之后插入一个或多个块（默认为 `'after'`）。
+
+```typescript
+import { type Editor, blockOf, insertBlocks } from "platejs";
+
+export function insertParagraphAfter(editor: Editor) {
+  editor.update((tx) => {
+    const block = blockOf(tx);
+    if (!block) return;
+    insertBlocks(tx, [{ type: "paragraph", children: [{ text: "" }] }], block.key);
+  });
+}
+```
+
+#### `setBlock(tx, props: Readonly<{ type: string }> & Props, target?: Span)`
+
+更改 `target` 或当前选区触及的每个文本块的类型和属性。将属性值设为 `null` 可取消设置。
+
+```typescript
+import { setBlock } from "platejs";
+
+editor.update((tx) => {
+  setBlock(tx, { level: 2, type: "heading" });
+});
+```
+
+#### `setProps(tx, key: NodeKey, props: Props)`
+
+为由 `NodeKey` 标识的单个元素设置属性。传入 `null` 可移除属性。
+
+```typescript
+import { type Editor, type NodeKey, setProps } from "platejs";
+
+export function setCalloutIcon(editor: Editor, key: NodeKey) {
+  editor.update((tx) => {
+    setProps(tx, key, { icon: "🔥" });
+  });
+}
+```
+
+#### `setEach(tx, blocks: readonly Block[], props: Props)`
+
+在单个事务中对多个已解析的块应用相同的属性补丁。
+
+#### `split(tx, props?: Props, target?: Span)`
+
+在 `target` 或当前活动选区处拆分文本块。`props` 用于设置后置块的属性。
+
+#### `merge(tx, block: Block, side: -1 | 1)`
+
+将 `block` 与 `side` 方向上相邻的同级块合并（`-1` 为前一个，`1` 为后一个）。
+
+#### `move(tx, key: NodeKey, to: Point)`
+
+将由 `key` 标识的节点移动到 `to`。
+
+#### `removeNode(tx, key: NodeKey)`
+
+移除由 `key` 标识的节点。
+
+#### `replace(tx, options?)`
+
+通过 `replace(tx, from, to, root, children, fit?)` 将 `root` 内位置 `[from, to)` 替换为 `children`。`'fit'` 会使节点适配目标 schema；`'precise'` 则会拒绝无效的放置。
+
+#### `exitBlock(tx, options?)`
+
+通过调用 `lift(tx, block)` 或使用 `insertBlocks(tx, [node], containerKey, 'after')` 在容器后插入同级块来脱离外层容器块。
+
+#### `wrap(tx, shell: Readonly<{ type: string }> & Props, target?: Span)`
+
+将 `target` 或当前选区中的块包裹进 `shell` 中。
+
+#### `unwrap(tx, type: string | NodeKey, target?: Span)`
+
+解除包裹 `target` 或当前选区周围匹配 `type` 或 `NodeKey` 的祖先元素。
+
+#### `lift(tx, block: Block)`
+
+将 `block` 从其直接容器父级中提升出来。
+
+## Mark 方法
+
+#### `setMark(tx, name: string, value: Json, target?: Span)`
+
+在 `target` 或当前选区上将 Mark `name` 设置为 `value`。传入 `null` 可移除该 Mark。在折叠的光标处，此操作会更新待应用的存储 Mark，用于下一次键入的文本。
+
+```typescript
+import { setMark } from "platejs";
+
+editor.update((tx) => {
+  setMark(tx, "bold", true);
+});
+```
+
+#### `toggleMark(tx, name: string, value?: Json)`
+
+在活动选区或待应用的存储 Mark 上切换 Mark `name`（默认 `value` 为 `true`）。
+
+```typescript
+import { toggleMark } from "platejs";
+
+editor.update((tx) => {
+  toggleMark(tx, "italic");
+});
+```
+
+## 选区方法
+
+#### `select(tx, target: Selection | Span | Point | null)`
+
+将选区设置为 `Point`（折叠光标）、`Span`（文本范围）、完整 `Selection`（`text`、`multi-range`、`node`、`grid` 或 `record`），或设为 `null` 以清除。
+
+```typescript
+import { point, select, span } from "platejs";
+
+editor.update((tx) => {
+  // Collapse caret at position 1
+  select(tx, point(1));
+
+  // Select text positions 1..6
+  select(tx, span(1, 6));
+
+  // Clear selection
+  select(tx, null);
+});
+```
+
+通过 `NodeKey` 选中块：
+
+```typescript
+import { type NodeKey, select } from "platejs";
+
+export function selectBlocks(editor: { update: (fn: (tx: any) => void) => void }, keys: readonly NodeKey[]) {
+  editor.update((tx) => {
+    select(tx, { keys, kind: "node", mode: "block" });
+  });
+}
+```
+
+## 切片方法
+
+#### `insertSlice(tx, content: Slice, target?: Span)`
+
+适配并在 `target` 或当前选区处插入一个 `Slice`。
+
+```typescript
+import { type Slice, insertSlice } from "platejs";
+
+export function pasteSlice(editor: { update: (fn: (tx: any) => void) => void }, slice: Slice) {
+  editor.update((tx) => {
+    insertSlice(tx, slice);
+  });
+}
+```
+
+## 值与 Root 方法
+
+#### `rootsReplace(tx, name: string | undefined, children: readonly NodeJSON[])`
+
+替换命名 root 的所有子节点；当 `name` 为 `undefined` 时，替换主文档的所有子节点。
+
+```typescript
+import { rootsReplace } from "platejs";
+
+editor.update((tx) => {
+  rootsReplace(tx, undefined, [
+    { type: "paragraph", children: [{ text: "Fresh content" }] },
+  ]);
+});
+```
+
+#### `rootsCreate(tx, name: string, children: readonly NodeJSON[])`
+
+使用初始 `children` 创建命名辅助 root。
+
+#### `rootsDelete(tx, name: string)`
+
+删除命名辅助 root。
+
+## Record 方法
+
+#### `recordSet(tx, collection: string, id: string, value: Props)`
+
+在 `collection` 中以 `id` 写入一条文档记录。
+
+#### `recordPatch(tx, collection: string, id: string, patch: Props)`
+
+将 `patch` 合并到 `collection` 中 `id` 对应的现有记录中。
+
+#### `recordDelete(tx, collection: string, id: string)`
+
+从 `collection` 中删除一条记录。
+
+## 可覆盖命令
+
+当已安装的插件覆盖必须在默认变换前运行时，使用 `tx.run(Command, input)`：
+
+| Command       | Input                                              | Default behavior                 |
+| ------------- | -------------------------------------------------- | -------------------------------- |
+| `InsertText`  | `string`                                           | 调用 `insertText(tx, text)`     |
+| `InsertBreak` | `{ soft: boolean }`                                | 插入 `'\n'` 或调用 `split`     |
+| `Delete`      | `{ backward: boolean; unit?: Unit }`               | 删除范围或单元                  |
+| `InsertSlice` | `Slice`                                            | 调用 `insertSlice(tx, slice)`   |
+
+```typescript
+import { InsertBreak, InsertText } from "platejs";
+
+editor.update((tx) => {
+  tx.run(InsertText, "Title");
+  tx.run(InsertBreak, { soft: false });
+});
+```

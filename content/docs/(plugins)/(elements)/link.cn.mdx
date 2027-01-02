@@ -1,43 +1,40 @@
 ---
-title: 链接
+title: Link 链接
+description: 借助浮动工具栏控件插入、编辑和校验超链接。
 docs:
-  - route: /docs/components/link
-    title: 链接元素
-  - route: /docs/components/link
-    title: 链接浮动工具栏
   - route: /docs/components/link-toolbar-button
-    title: 链接工具栏按钮
+    title: Link Toolbar Button
 ---
 
-<ComponentPreview name="link-demo" />
+<ComponentPreview name="link-demo" caption="Click a link to open its floating toolbar for copy, edit, or unlink, or paste a URL over selected text." />
 
 <PackageInfo>
 
 ## 功能特性
 
 - 通过浮动工具栏、工具栏按钮或 `Cmd/Ctrl+K` 插入、编辑、复制、预览和移除超链接。
-- 按住 `Cmd/Ctrl` 点击已渲染的链接可在新标签页中打开；普通点击则将光标移入链接以便编辑。
-- Markdown 快捷输入：输入 `[text](url)`（支持目标地址中的成对括号和带格式文本标签）并以 `)` 闭合即可转为链接。
-- 纯 URL 自动链接：粘贴 URL，或输入 URL / `www.` 域名后按空格或 `Enter`（外层括号与句末标点保持为纯文本）。使用 `MediaKit` 时，在空行上单独粘贴的视频或帖子链接会先作为链接落地，随后转为该行上方的嵌入，该行留空，见[媒体](/cn/docs/media#input-rules)。
+- 在渲染的链接上执行 `Cmd/Ctrl+单击` 可在新标签页中打开目标地址；普通单击则放置光标以便编辑。
+- Markdown 快捷输入：输入 `[text](url)`（包括目标地址中成对的括号和带格式的标签文本）并以 `)` 结尾即可将其转换为链接。
+- 纯文本 URL 自动链接：粘贴 URL，或者输入 URL 或 `www.` 域名后按空格或 `Enter` 键（包裹的前后符号和末尾标点保持为纯文本）。配合 `MediaKit`，单独粘贴在空行上的视频或帖子链接会先作为链接插入，然后如 [Media](/docs/media#input-rules) 所述在空行上方转换为嵌入内容。
 
 </PackageInfo>
 
-## 套件使用
+## Kit 用法
 
 <Steps>
 
 ### 安装
 
-安装 `LinkKit` 即可获得预配置的 `linkPlugin`、浮动工具栏界面、自动链接规则和 [Plate UI](/docs/installation/plate-ui) 组件。
+安装 `LinkKit` 以获取预配置的 `linkPlugin`、浮动工具栏 UI、自动链接规则以及 [Plate UI](/docs/installation/plate-ui) 组件。
 
 <ComponentSource name="link" />
 
-- [`LinkElement`](/docs/components/link)：渲染链接元素，支持 `Cmd/Ctrl+click` 打开目标地址。
-- [`LinkFloatingToolbar`](/docs/components/link)：提供链接预览浮层（URL 预览、复制、编辑、移除）与编辑/插入表单。
+- [`LinkElement`](#components)：渲染支持 `Cmd/Ctrl+单击` 导航的链接元素。
+- [`LinkFloatingToolbar`](#components)：提供链接查看弹出层（URL 预览、复制、编辑、移除）和编辑/插入表单。
 
-### 添加套件
+### 添加 kit
 
-将套件添加到插件中：
+将该 kit 添加到你的插件列表中：
 
 ```tsx
 import { createEditor } from 'platejs';
@@ -45,7 +42,7 @@ import { LinkKit } from '@/components/editor/link';
 
 const editor = createEditor({
   plugins: [
-    // ...其他插件
+    // ...otherPlugins,
     ...LinkKit,
   ],
 });
@@ -53,7 +50,7 @@ const editor = createEditor({
 
 </Steps>
 
-## 手动配置
+## 手动用法
 
 <Steps>
 
@@ -65,14 +62,14 @@ npm install platejs
 
 ### 添加插件
 
-在创建编辑器时，将 `LinkPlugin` 包含到 Plate 插件数组中。
+在创建编辑器时，将 `LinkPlugin` 包含在 Plate 插件数组中。
 
 ```tsx
 import { createEditor, LinkPlugin } from 'platejs';
 
 const editor = createEditor({
   plugins: [
-    // ...其他插件
+    // ...otherPlugins,
     LinkPlugin,
   ],
 });
@@ -80,34 +77,33 @@ const editor = createEditor({
 
 ### 配置插件
 
-挂载 `LinkFloatingToolbar` 时应配置复制出来的 `linkPlugin` 描述符，因为浮动工具栏会读取 `linkPlugin` 提供的浮动界面状态与操作。如果只需要渲染链接而不需要浮动工具栏，可直接使用 `LinkPlugin.configure({ component: LinkElement })`。
+挂载 `LinkFloatingToolbar` 时需配置复制的 `linkPlugin` 描述符，因为工具栏会读取由 `linkPlugin` 持有的浮动 UI 状态和操作。当你仅需要渲染链接而不需要浮动工具栏时，可以使用 `LinkPlugin.configure({ component: LinkElement })`。
 
 ```tsx
 import { createEditor } from 'platejs';
-import { nodeView } from 'platejs/react';
+import { nodeView, slotView } from 'platejs/react';
 import {
   LinkElement,
   LinkFloatingToolbar,
   linkPlugin,
 } from '@/components/editor/link';
-import { provide, slotFacet } from 'platejs';
 
 const editor = createEditor({
   plugins: [
     // ...otherPlugins,
     linkPlugin,
-        nodeView({ component: LinkElement, type: linkPlugin.key }),
-        provide(slotFacet, { component: LinkFloatingToolbar, name: 'caret', pluginKey: linkPlugin.key })
-    ],
+    nodeView({ component: LinkElement, type: linkPlugin.key }),
+    slotView('afterEditable', LinkFloatingToolbar),
+  ],
 });
 ```
 
-- `slots.caret`：在持有光标的视图的可编辑区域后渲染 [`LinkFloatingToolbar`](/docs/components/link)。
-- `.configure({ component: LinkElement })`：使用 [`LinkElement`](/docs/components/link) 渲染链接元素。
+- `slotView('afterEditable', LinkFloatingToolbar)`：在可编辑区域之后渲染 [`LinkFloatingToolbar`](#components)。
+- `nodeView({ component: LinkElement, type: linkPlugin.key })`：使用 [`LinkElement`](#components) 渲染链接元素。
 
-### Input Rules
+### 输入规则
 
-配置 `LinkPlugin`（或 `linkPlugin`）启用内置的链接 input rules：
+配置 `LinkPlugin`（或 `linkPlugin`）以启用内置的链接输入预设：
 
 ```tsx
 import { LinkRules } from 'platejs';
@@ -127,16 +123,16 @@ const editor = createEditor({
 });
 ```
 
-- `LinkRules.autolink({ variant: 'paste' | 'space' | 'break' })`：启用纯 URL 自动链接。输入后按空格或 `Enter` 时，会先剥离首尾包裹符号和句末标点再调用 `parseUrl`；粘贴时将剪贴板原文直接传入 `parseUrl`。当 `parseUrl` 识别出地址且 `allowedSchemes` 允许该协议时转为链接。
-- `LinkRules.markdown()`：在输入闭合 `)` 时把 `[text](url)` 转为链接，保留目标地址中的成对括号和标签中的文本格式。图片源码（`![alt](src)`）以及包含行内元素的选区保持为文本。
+- `LinkRules.autolink({ variant: 'paste' | 'space' | 'break' })`：启用纯文本 URL 自动链接。在按空格或 `Enter` 时，前面的包裹字符和末尾的句子标点在 `parseUrl` 运行前会保留在链接外部；在粘贴时，剪贴板的精确文本会传入 `parseUrl`。当 `parseUrl` 识别该文本且 `allowedSchemes` 允许生成的结果时，该 token 将转为链接。
+- `LinkRules.markdown()`：在输入闭合括号 `)` 时将 `[text](url)` 转换为链接，保留目标地址中成对的括号以及标签中的格式化文本。图片源（`![alt](src)`）和包含行内元素的选区保持为纯文本。
 
 ### 添加工具栏按钮
 
-在[工具栏](/docs/toolbar)中添加 [`LinkToolbarButton`](/docs/components/link-toolbar-button) 来插入新链接或编辑当前链接。
+将 [`LinkToolbarButton`](/docs/components/link-toolbar-button) 添加到你的 [Toolbar](/docs/toolbar)，以插入新链接或编辑当前链接。
 
-保存新的或修改过的地址时，浮动表单会原样保留相对路径（`/`、`./`、`../`、`#`、`?`）和显式协议，将裸邮箱规范为 `mailto:`，将 `localhost` 规范为 `http://`，将裸域名或 IPv4 规范为 `https://`。遇到无效输入（例如普通单词或含空格文本）或 `allowedSchemes` 不允许的协议时，表单会保持打开并显示行内错误提示。只修改链接文本或新标签页选项时会保留已存储的 URL，即使 `allowedSchemes` 已不再允许该协议。
+在保存新建或修改的 URL 时，浮动链接表单会逐字保留相对路径（`/`、`./`、`../`、`#`、`?`）和显式协议，将裸邮箱地址规范化为 `mailto:`，将 `localhost` 地址规范化为 `http://`，并将裸域名或 IPv4 地址规范化为 `https://`。输入无效（如纯文本单词或包含空格）或 `allowedSchemes` 拒绝该协议时，表单保持打开状态并显示行内警告。仅编辑链接文本或新标签页设置时会保留已存储的 URL，即使 `allowedSchemes` 不再允许该 URL。
 
-在预览模式下，当锚点滚出裁剪容器时浮动工具栏会自动隐藏；表单打开期间则保持挂载并跟随选区移动，避免草稿丢失。
+在查看模式下，当锚点滚动出裁剪容器时，浮动工具栏会自动隐藏。当表单处于打开状态时，它会保持挂载并跟随选区，以防草稿丢失。
 
 </Steps>
 
@@ -144,10 +140,10 @@ const editor = createEditor({
 
 <KeyTable>
   <KeyTableItem hotkey="Cmd + K">
-    为选中文本添加链接，或编辑当前链接。
+    在选区上插入链接，或编辑当前激活的链接。
   </KeyTableItem>
   <KeyTableItem hotkey="Cmd / Ctrl + Click">
-    在新标签页中打开所点击的链接。
+    在新标签页中打开点击的链接。
   </KeyTableItem>
 </KeyTable>
 
@@ -155,9 +151,9 @@ const editor = createEditor({
 
 ### `LinkPlugin`
 
-链接格式化插件。
+用于链接格式化的插件。
 
-URL 解析和无头交互行为共享同一个状态契约：
+URL 解析和 headless 交互行为共享一个状态契约：
 
 ```tsx
 import { LinkPlugin } from 'platejs';
@@ -169,44 +165,45 @@ LinkPlugin.configure({
 });
 ```
 
-<API name="LinkPlugin">
+**选项** (`object`)
 
-<APIOptions type="object">
-<APIItem name="allowedSchemes" type="readonly string[]" optional>
-链接功能在插入、输入、粘贴或导入链接时接受的、以及渲染时链接可以使用的 URL 协议。相对 URL 始终允许。可添加 `vscode` 等协议用于应用 deep link。可执行脚本的协议（`javascript:`、`vbscript:`、`data:`、`blob:`）永远不允许。HTML 与 Markdown 导入会保留被拒绝链接的文本并报告被省略的地址。协议不再被允许的已存储链接保留其 URL，渲染时不含 `href`，导出时写出存储的 URL。
-- **默认值：** `['http', 'https', 'mailto', 'tel']`
-</APIItem>
-<APIItem name="defaultLinkAttributes" type="Record<string, unknown> & { className?: string; download?: boolean | string; rel?: string; target?: string; title?: string }" optional>
-合并到渲染链接元素上的默认 HTML 属性。传入的 `href` 会被忽略，`href` 仅来自通过校验的链接 URL。
-- **默认值：** `{}`
-</APIItem>
-<APIItem name="keepSelectedTextOnPaste" type="boolean" optional>
-在展开选区上粘贴 URL 时默认保留选中文本作为链接标签；设为 `false` 时会用粘贴的 URL 替换选区。
-- **默认值：** `true`
-</APIItem>
-<APIItem name="parseUrl" type="(text: string, defaultParseUrl: (text: string) => string | undefined) => string | undefined" optional>
-返回输入或粘贴文本对应的 href；文本不是链接时返回 `undefined`。自动链接规则会调用它；`upsert`、表单和导入不会。`defaultParseUrl` 接受带显式协议的完整词（如 `https://example.com` 或 `tel:+15551234`）或 `www.` 域名（如 `www.example.com`，规范为 `https://www.example.com`）。返回结果仍须通过 `allowedSchemes`。
-- **默认值：** `(text, defaultParseUrl) => defaultParseUrl(text)`
+- `allowedSchemes` (`readonly string[]` *(可选)*):
+
+  在插入、输入、粘贴或导入链接时，链接功能所接受的 URL 协议，渲染的链接也可以使用这些协议。相对 URL 始终被允许。可以添加类似 `vscode` 的协议用于应用深度链接。脚本类目标（`javascript:`、`vbscript:`、`data:`、`blob:`）绝对不被允许。HTML 和 Markdown 导入会保留被拒绝链接的标签文本并报告被忽略的目标地址。协议不再被允许的已存储链接会保留其 URL，渲染时不带 `href`，导出时仍会输出其存储的 URL。
+  - **默认值：** `['http', 'https', 'mailto', 'tel']`
+- `defaultLinkAttributes` (`Record<string, unknown> & { className?: string; download?: boolean | string; rel?: string; target?: string; title?: string }` *(可选)*):
+
+  合并到渲染链接元素上的默认 HTML 属性。任何 `href` 键都将被忽略；`href` 仅来自被允许的链接 URL。
+  - **默认值：** `{}`
+- `keepSelectedTextOnPaste` (`boolean` *(可选)*):
+
+  在展开的选区上粘贴 URL 时，是否保留选中文本作为链接标签。设为 `false` 时，粘贴操作会将选区替换为文本内容即粘贴 URL 的链接。
+  - **默认值：** `true`
+- `parseUrl` (`(text: string, defaultParseUrl: (text: string) => string | undefined) => string | undefined` *(可选)*):
+
+  返回输入或粘贴文本的 href，若文本不是链接则返回 `undefined`。自动链接规则会调用该函数；`upsert`、表单和导入流程不会调用。`defaultParseUrl` 接受带有显式协议的完整 token（如 `https://example.com` 或 `tel:+15551234`）或 `www.` 域名（如 `www.example.com`，规范化为 `https://www.example.com`）。返回的 href 仍须通过 `allowedSchemes` 校验。
+  - **默认值：** `(text, defaultParseUrl) => defaultParseUrl(text)`
+
+  ```tsx
+  import { LinkPlugin } from 'platejs';
+
+  LinkPlugin.configure({
+    initialState: {
+      parseUrl: (
+        text: string,
+        defaultParseUrl: (text: string) => string | undefined
+      ) => (text === 'example' ? 'https://example.com' : defaultParseUrl(text)),
+    },
+  });
+  ```
+
+## 更新操作
+
+`LinkPlugin` 在编辑器上安装链接更新操作。类型由配置的编辑器推断得出，无需传递编辑器参数或事务辅助函数。
 
 ```tsx
-import { LinkPlugin } from 'platejs';
+import { linkUnwrap, linkUpsert } from 'platejs';
 
-LinkPlugin.configure({
-  initialState: {
-    parseUrl: (text, defaultParseUrl) =>
-      text === 'example' ? 'https://example.com' : defaultParseUrl(text),
-  },
-});
-```
-</APIItem>
-</APIOptions>
-</API>
-
-## 更新方法
-
-`LinkPlugin` 将链接更新方法安装到编辑器上。配置后的编辑器会推断参数类型，无需传入编辑器或事务对象。
-
-```tsx
 linkUpsert(editor, {
   target: '_blank',
   text: 'Plate',
@@ -215,16 +212,20 @@ linkUpsert(editor, {
 linkUnwrap(editor, { split: true });
 ```
 
-| 更新方法 | 说明 |
+| 更新操作 | 描述 |
 | --- | --- |
-| `linkUpsert(tx, options)` | 处理 URL 输入后，在 `options.at ?? selection` 插入、包裹或更新链接。接受 `{ url, text?, target?, at? }`。传入 `target: null` 或 `target: undefined` 会移除 `target`，省略 `target` 则保留已有链接的 `target`。传入 `at` 时保持当前实时选区不变。在跨链接或覆盖链接的选区上按块原子替换，无法容纳链接的块（如代码块或包含提及的选区）保持原样。文档发生变化时返回 `true`，无变化或被拒绝时返回 `undefined`。 |
-| `linkUnwrap(tx, options?)` | 解包匹配的链接（`{ at?, mode?, split? }`）。开启 `split` 时只取消选中文本的链接，光标处则取消整个链接。移除链接时返回 `true`，否则返回 `undefined`。 |
+| `linkUpsert(tx, options)` | 准备 URL 输入，然后在 `options.at ?? selection` 处插入、包裹或更新链接。接受 `{ url, text?, target?, at? }`。传入 `target: null` 或 `target: undefined` 可取消设置 `target`，省略 `target` 则保留已有链接的 `target`。传入 `at` 可保留当前活动选区。在跨越或覆盖链接的选中文本上，已有链接将按块原子化替换，因此被拒绝的块（如代码块或包含提及的选区）将保持不变。文档发生变更时返回 `true`，无操作或被拒绝时返回 `undefined`。 |
+| `linkUnwrap(tx, options?)` | 解包匹配的链接（`{ at?, mode?, split? }`）。配合 `split` 使用时，仅取消选中文本的链接，或在光标处取消整个链接。成功移除时返回 `true`，未移除链接时返回 `undefined`。 |
 
-`upsert` 会编码未转义的 URI 字符，并在修改文档前按 `allowedSchemes` 校验结果。有效百分号转义保持不变，无协议 URL 存为相对链接；仅修改已有链接的 `text` 或 `target` 而 URL 未变时跳过协议准入校验。
+`upsert` 会对未转义的 URI 字符进行编码，并在更改文档前对照 `allowedSchemes` 校验结果。它保留有效的百分比转义，将无协议的 URL 存储为相对链接，并在更新未修改 URL 的已有链接的 `text` 或 `target` 时跳过协议校验。
 
 ```tsx
-if (!linkUpsert(editor, { url })) {
-  // URL 不被允许、没有选区，或该位置不能放链接。
+import { linkUpsert } from 'platejs';
+
+export function insertUserLink(url: string) {
+  if (!linkUpsert(editor, { url })) {
+    // The URL is not allowed, there is no selection, or a link cannot go there.
+  }
 }
 ```
 
@@ -232,15 +233,16 @@ if (!linkUpsert(editor, { url })) {
 
 通过已安装的插件读取链接行为：
 
-| 方法 | 说明 |
+| 方法 | 描述 |
 | --- | --- |
-| `api.getAttributes(link)` | 返回链接元素经过清理的锚点属性；URL 不被允许时没有 `href`。 |
+| `api.getAttributes(link)` | 返回链接元素净化后的锚点属性；当 URL 不被允许时 `href` 会被省略。 |
+| `api.parseDraft(input)` | 借助 `allowedSchemes` 和安全的百分比编码解析用户输入的草稿（裸域名、`localhost`、邮箱、相对或 `#` 锚点以及显式协议），返回 `{ ok: true, url }` 或 `{ ok: false, reason: 'empty' \| 'invalid' \| 'disallowed' }`。 |
 
 ## API 参考
 
 ### `getLinkHref`
 
-返回链接可以跳转的 href。链接功能在渲染 `href` 前执行同一个检查。把保存的地址渲染为链接的复制 UI（例如标签 chip）调用它，只链接链接本身允许的地址。
+返回链接可导航的目标 href。链接功能在渲染 `href` 之前会执行相同的校验。将已存储地址渲染为链接的复制 UI（如标签芯片）调用该方法可确保仅链接符合许可的内容。
 
 ```tsx
 import { getLinkHref } from 'platejs';
@@ -259,25 +261,18 @@ export function SafeLink({ url }: { url: string }) {
 }
 ```
 
-编辑器没有安装 `LinkPlugin` 时，`usePluginStore` 会抛出错误。可能在没有它的编辑器中运行的代码先检查 `hasPlugin(editor, LinkPlugin)`，安装时在子组件中读取 store，否则调用 `getLinkHref(url)` 使用默认协议。
+当编辑器未安装 `LinkPlugin` 时，`usePluginStore` 会抛出异常。可能在未安装该插件的环境下运行的代码应先执行 `hasPlugin(editor, LinkPlugin)`，在已安装时于子组件中读取 store，否则使用默认协议调用 `getLinkHref(url)`。
 
-<API name="getLinkHref">
-<APIParameters>
-  <APIItem name="url" type="string">
-    保存或输入的地址。首尾空格会被去除。以 `//` 开头，或包含反斜杠或控制字符的地址会被拒绝。
-  </APIItem>
-  <APIItem name="options.allowedSchemes" type="readonly string[]" optional>
-    除相对 URL 外允许的协议。默认为 `['http', 'https', 'mailto', 'tel']`。编辑器安装了 `LinkPlugin` 时，传入它的 `allowedSchemes`。`javascript:`、`data:` 等可执行脚本的协议始终被拒绝。
-  </APIItem>
-</APIParameters>
-<APIReturns type="string | undefined">
-  去除首尾空格后的 href；地址被拒绝或格式错误时为 `undefined`。
-</APIReturns>
-</API>
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `url` | `string` | 存储或输入的地址。前后空格会被自动去除。拒绝以 `//` 开头或包含反斜杠及控制字符的地址。 |
+| `options.allowedSchemes` | `readonly string[]` *(可选)* | 除相对 URL 之外允许的协议。默认值为 `['http', 'https', 'mailto', 'tel']`。当编辑器安装了 `LinkPlugin` 时，请传入其 `allowedSchemes`。脚本类协议（如 `javascript:` 和 `data:`）始终被拒绝。 |
 
 ### `linkUrlValidation`
 
-用于已存储导航地址的 schema 属性校验契约。在存储导航 URL 的自定义插件（例如标签 chip）上将其传给 `property.string(linkUrlValidation)`（或展开为 `{ required: true, ...linkUrlValidation }`），即可执行与 `LinkPlugin` 相同的存储安全下限与 schema `validationVersion`。
+针对存储导航目标的 Schema 属性校验契约。在存储导航 URL 的自定义插件（如标签芯片）上传递给 `property.string(linkUrlValidation)`（或通过 `{ required: true, ...linkUrlValidation }` 展开），以便强制执行与 `LinkPlugin` 相同的存储基线和 Schema `validationVersion`。
 
 ```tsx
 import { definePlugin, linkUrlValidation, schemaContribution } from 'platejs';
@@ -302,26 +297,22 @@ export const TagPlugin = definePlugin({
 });
 ```
 
-`linkUrlValidation.validate(value)` 接受空字符串、不以 `//` 开头的相对 URL，以及不在可执行脚本下限（`javascript:`、`vbscript:`、`data:`、`blob:`、`filesystem:`）内的有效绝对 URL，并拒绝控制字符和反斜杠。渲染时请使用 `getLinkHref` 按 `allowedSchemes` 检查。
+`linkUrlValidation.validate(value)` 接受空字符串、`//` 之外的相对 URL 以及脚本类基线之外（`javascript:`、`vbscript:`、`data:`、`blob:`、`filesystem:`）的有效绝对 URL，拒绝控制字符和反斜杠。渲染时使用 `getLinkHref` 强制执行 `allowedSchemes`。
 
-<API name="linkUrlValidation">
-<APIAttributes>
-  <APIItem name="validate" type="(value: unknown) => value is string">
-    当 `value` 通过已存储导航 URL 下限时返回 `true`。
-  </APIItem>
-  <APIItem name="validationVersion" type="number">
-    纳入编辑器编译 schema 指纹的校验版本号。
-  </APIItem>
-</APIAttributes>
-</API>
+**属性**
 
-## Registry 链接界面
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `validate` | `(value: unknown) => value is string` | 当 `value` 符合存储导航 URL 基线时返回 `true`。 |
+| `validationVersion` | `number` | 在编辑器编译的 Schema 指纹中跟踪的版本号。 |
 
-复制的 `link` 项负责浮动界面状态（`ui: closed | view | form`）、定位、热键、输入校验、锁定与建议编辑保护以及工具栏命令。它导出应用本地的 `linkPlugin` 描述符和 `LinkFloatingToolbar` 组件。
+## Registry 链接 UI
+
+复制的 `link` 项持有浮动 UI 状态（`ui: closed | view | form`）、定位、快捷键、通过 `api.parseDraft` 提交草稿、锁定与建议编辑防卫（`edit-guard`）、持久化 `#bookmark` 和 `#heading-<id>` 锚点选取与跳转（`link-anchors`）、SPA 导航（`LinkNavigationProvider`）、页面建议（`LinkSuggestionsProvider`）以及工具栏命令。它导出了应用局部的 `linkPlugin` 描述符和 `LinkFloatingToolbar` 组件。
 
 <ComponentSource name="link" />
 
-其他复制 UI 需要打开、提交或关闭链接工具栏时，直接调用导出的辅助函数。
+当其他复制的 UI 界面需要打开、提交或关闭链接工具栏时，请使用导出的辅助函数。
 
 ```tsx
 import {
@@ -339,8 +330,18 @@ submitLinkForm(editor);
 unlinkLink(editor);
 ```
 
+
+## 组件
+
+安装该插件复制的 UI 组件：
+
+```bash
+npx shadcn@latest add @plate/link
+```
+
+<ComponentProps name="link" />
 ## Pro 与 Business
 
-如需支持页面重命名后的跨文档链接，Plate Pro 提供 `@plate-pro/workspace-graph`（包含 D1 与内存反向链接索引、防循环嵌入与工作区引用漂移检测）以及 `Plate Space` 与 `Paper` 旗舰模板。
+针对在页面重命名后依然有效的跨文档链接，Plate Pro 提供了 [`@plate-pro/workspace-graph`](/docs/pro/slices/workspace-graph)，配备基于 D1 和内存的反向链接索引、防循环嵌入以及工作区引用偏差检查，同时提供 `Plate Space` 和 `Paper` 旗舰模板。
 
-如需在正文中展示实时 GitHub PR、Linear issue 与 HubSpot CRM 状态卡片（`@plate/smart-chip`，文档仅存储规范 URL 且 Markdown 导出退化为普通链接），Plate Pro 提供 `@plate-pro/connectors`（自托管 Cloudflare Worker 连接器与按租户隔离的 webhook 缓存），Plate Business 在 `@plate-business/security-kernel` 与 `plate verify` CI 中提供 AES-256-GCM AAD 按查看者隔离的 OAuth 令牌代理、SSRF 防护、传输层字段脱敏与 CRDT 元数据走私拦截。详见[定价](/pricing)。
+针对实时行内 GitHub PR、Linear issue 和 HubSpot CRM 状态芯片（`@plate/smart-chip`，文档仅存储规范 URL，Markdown 导出降级为纯链接），Plate Pro 提供了 [`@plate-pro/connectors`](/docs/pro/slices/connectors)（自托管 Cloudflare Worker 连接器与租户绑定的 Webhook 缓存），而 Plate Business 则通过 AES-256-GCM AAD 绑定的单查看者 OAuth Token 隔离、SSRF 防卫、网络层字段脱敏以及 CRDT 元数据走私防护扩展了 [`@plate-business/security-kernel`](/docs/business/security-kernel) 与 `plate verify` CI。详见[定价](/pricing)。

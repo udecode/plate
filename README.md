@@ -14,10 +14,10 @@ Plate
 </div>
 
 <p align="center">
-  <a href="https://beta.platejs.org/docs">Docs</a> ·
-  <a href="https://beta.platejs.org/bench">Benchmarks</a> ·
-  <a href="https://beta.platejs.org/create">Starters</a> ·
-  <a href="https://beta.platejs.org/pricing">Pro &amp; Business</a>
+  <a href="https://platejs.org/docs">Docs</a> ·
+  <a href="https://platejs.org/bench">Benchmarks</a> ·
+  <a href="https://platejs.org/create">Starters</a> ·
+  <a href="https://platejs.org/pricing">Pro &amp; Business</a>
 </p>
 
 ## Why Plate
@@ -33,14 +33,14 @@ Plate ships as one zero-dependency TypeScript package (`platejs`) with explicit 
 - **Document codecs:** Round-trip Markdown, browser and server HTML, and Word DOCX import and export in `platejs/markdown`, `platejs/html`, and `platejs/docx`.
 - **Copy-owned shadcn/ui:** Add editable toolbars, menus, and kits directly into your app with the shadcn CLI.
 
-See live mount, typing, memory, and bundle measurements on the [benchmarks page](https://beta.platejs.org/bench).
+See live mount, typing, memory, and bundle measurements on the [benchmarks page](https://platejs.org/bench).
 
 ## Quick start
 
-Install `platejs@beta`:
+Install `platejs`:
 
 ```bash
-npm install platejs@beta
+npm install platejs
 ```
 
 ### React
@@ -98,33 +98,31 @@ const mounted = mountEditor(document.getElementById('editor')!, editor);
 
 ## Starters and templates
 
-Start a new project with the shadcn CLI or customize one at [beta.platejs.org/create](https://beta.platejs.org/create):
+Start a new project with the shadcn CLI or customize one at [platejs.org/create](https://platejs.org/create):
 
 ```bash
-npx shadcn@latest create https://beta.platejs.org/r/ui-sdk-nova/editor-markdown.json --preset b0 --base ui-sdk
+npx shadcn@latest create @plate/editor-markdown --preset b0 --base ui-sdk
 ```
 
 | Option | Plate | Plugins | AI | Backend |
 | --- | --- | --- | --- | --- |
-| [Plate Space, Paper & Agent (Pro)](https://beta.platejs.org/pricing) | ✅ | ✅ | ✅ | ✅ |
-| [AI editor starter (`@plate/editor-ai`)](https://beta.platejs.org/create?editor=editor-ai) | ✅ | ✅ | ✅ |  |
-| [MIT editor starters (`/create`)](https://beta.platejs.org/create) | ✅ | ✅ |  |  |
+| [Plate Space, Paper & Agent (Pro)](https://platejs.org/pricing) | ✅ | ✅ | ✅ | ✅ |
+| [AI editor starter (`@plate/editor-ai`)](https://platejs.org/create?editor=editor-ai) | ✅ | ✅ | ✅ |  |
+| [MIT editor starters (`/create`)](https://platejs.org/create) | ✅ | ✅ |  |  |
 
 ## Documentation
 
-Read the guides, API references, and migration docs at [beta.platejs.org/docs](https://beta.platejs.org/docs).
+Read the guides, API references, and migration docs at [platejs.org/docs](https://platejs.org/docs).
 
 ## Versions
 
-New work ships in `platejs@beta`, documented at [beta.platejs.org/docs](https://beta.platejs.org/docs).
-
-`platejs@latest` is v53, built from the `main` branch. `main` takes only security fixes, dependency updates, and pull requests from contributors. When `platejs@beta` replaces the v53 API that a question or report asks about, the team closes it as outdated.
+Plate v54 ships as `platejs@latest` from the `main` branch, documented at [platejs.org/docs](https://platejs.org/docs).
 
 ## Contributing
 
 Found a bug or want a feature? File an issue with a reproduction, or open a **Draft PR into `next`** as intake for the team's test harness, as the [contributing guide](CONTRIBUTING.md) explains.
 
-Using a coding agent? Install our public skills (`npx skills add https://beta.platejs.org`) or read [skills/plate/SKILL.md](skills/plate/SKILL.md) and [skills/plate-contribute/SKILL.md](skills/plate-contribute/SKILL.md).
+Using a coding agent? Install our public skills (`npx skills add https://platejs.org`) or read [skills/plate/SKILL.md](skills/plate/SKILL.md) and [skills/plate-contribute/SKILL.md](skills/plate-contribute/SKILL.md).
 
 ### Contributors
 
@@ -152,4 +150,4 @@ Need help? Join us on [Discord](https://discord.gg/mAZRuBzGM3).
 
 Open-source Plate packages, copied UI kits, and public skills in this repository are licensed under the [MIT License](LICENSE).
 
-Commercial templates, `@plate-pro/*` modules, `@plate-business/*` security modules, and `plate verify` CI are licensed by **UDECODE SRL** under the [Commercial License](https://beta.platejs.org/docs/license) and [Terms of Service](https://beta.platejs.org/terms). See our [Privacy Policy](https://beta.platejs.org/privacy) and [Security](https://beta.platejs.org/security) pages.
+Commercial templates, `@plate-pro/*` modules, `@plate-business/*` security modules, and `plate verify` CI are licensed by **UDECODE SRL** under the [Commercial License](https://platejs.org/docs/license) and [Terms of Service](https://platejs.org/terms). See our [Privacy Policy](https://platejs.org/privacy) and [Security](https://platejs.org/security) pages.

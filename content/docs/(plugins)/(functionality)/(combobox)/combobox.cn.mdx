@@ -1,22 +1,23 @@
 ---
-title: 组合框(Combobox)
+title: 组合框 (Combobox)
+description: 构建用于提及、表情符号和斜杠命令的行内触发菜单。
 docs:
   - route: /docs/components/inline-combobox
-    title: 内联组合框
+    title: 行内组合框 (Inline Combobox)
 ---
 
 <Cards>
 
-<Card icon="mention" title="提及功能" href="/docs/mention">
-使用`@`插入用户、页面或任何参考的提及
+<Card icon="mention" title="提及 (Mention)" href="/docs/mention">
+使用 `@` 插入对用户、页面或任何引用的提及
 </Card>
 
-<Card icon="slash-command" title="斜杠命令" href="/docs/slash-command">
-通过`/`快速访问编辑器命令和块
+<Card icon="slash-command" title="斜杠命令 (Slash Command)" href="/docs/slash-command">
+使用 `/` 快速访问编辑器命令和块
 </Card>
 
-<Card icon="emoji" title="表情符号" href="/docs/emoji">
-使用`:`自动补全插入表情符号
+<Card icon="emoji" title="表情符号 (Emoji)" href="/docs/emoji">
+使用 `:` 通过自动补全插入表情符号
 </Card>
 
 </Cards>
@@ -25,11 +26,11 @@ docs:
 
 ## 功能特性
 
-- 基于普通编辑器文本的自动补全：触发字符和查询直接输入到文档中
-- 只有用户在该编辑器中输入触发字符时才会打开弹出框
-- 补全在一个撤销步骤中替换触发字符和查询；撤销会恢复输入的文本
-- IME 预编辑会过滤选项，但不会选中选项
-- Escape 关闭弹出框并保留文本
+- 基于普通编辑器文本的自动补全，触发符和查询词均输入在文档中。
+- 仅在用户于当前编辑器中输入触发符时打开弹窗。
+- 在单个撤销步骤中替换触发符和查询词，以便撤销时恢复键入的文本。
+- 在输入法 (IME) 预编辑期间过滤选项，而不会直接选中某一项。
+- 按 `Escape` 关闭弹窗并保留键入的文本。
 
 </PackageInfo>
 
@@ -46,9 +47,9 @@ npx shadcn@latest add @plate/inline-combobox
 
 ### 创建插件
 
-将插入的节点放在插件 schema 中：
+在插件 schema 中保留插入的节点：
 
-```tsx showLineNumbers
+```tsx title="hashtag-plugin.tsx" showLineNumbers
 import { definePlugin, schemaContribution } from 'platejs';
 
 export const HashtagPlugin = definePlugin({
@@ -69,11 +70,11 @@ export const HashtagPlugin = definePlugin({
 });
 ```
 
-### 创建弹出框
+### 创建弹窗
 
-弹出框渲染在编辑器旁边并负责触发策略。其内容读取触发字符之后输入的查询，并用 `rankOptions` 对标签排序，最佳匹配排在最前：
+弹窗在编辑器旁边渲染，并控制触发策略。将它们放在同一个模块中（或从 `hashtag-plugin.tsx` 导入 `HashtagPlugin`）。其内容读取在触发符后输入的查询词，并使用 `rankOptions` 对标签进行排序，最佳匹配排在最前面：
 
-```tsx showLineNumbers
+```tsx title="hashtag-components.tsx" showLineNumbers
 import { blockOf, insertBlocks } from 'platejs';
 import {
   type SlotProps,
@@ -160,19 +161,18 @@ export function HashtagElement(props: EditorElementProps) {
 
 ### 添加到编辑器
 
-在插件的 `afterEditable` 插槽中挂载弹出框，该插槽会收到每个编辑器的 `editableRef`：
+将弹窗挂载到 `afterEditable` 插槽中，该插槽接收 `SlotProps` (`{ editor, mounted, children }`)：
 
 ```tsx showLineNumbers
-import { provide, slotFacet } from 'platejs';
 import { createEditor } from 'platejs';
-import { nodeView } from 'platejs/react';
+import { nodeView, slotView } from 'platejs/react';
 
 const editor = createEditor({
   plugins: [
     HashtagPlugin,
     nodeView({ component: HashtagElement, type: HashtagPlugin.key }),
-        provide(slotFacet, { component: HashtagCombobox, name: 'afterEditable', pluginKey: HashtagPlugin.key })
-    ],
+    slotView('afterEditable', HashtagCombobox),
+  ],
 });
 ```
 
@@ -180,79 +180,57 @@ const editor = createEditor({
 
 ## 示例
 
-<ComponentPreview name="mention-demo" />
-<ComponentPreview name="slash-command-demo" />
-<ComponentPreview name="emoji-demo" />
+<ComponentPreview name="mention-demo" caption="Type @ to filter people from the inline combobox and press Enter to insert a mention chip." />
+<ComponentPreview name="slash-command-demo" caption="Type / in any paragraph to open the slash menu, filter commands, and insert blocks." />
+<ComponentPreview name="emoji-demo" caption="Type : followed by a keyword to filter and insert an emoji from the inline combobox." />
 
-## 行为
+## 交互行为
 
-- 用户输入触发字符时打开弹出框。把光标移到已有触发文本之后、撤销、粘贴和远程编辑都不会打开它。
-- 查询是同一块内从触发字符到光标的文本，可以跨越标记。光标移到触发字符之前或越过已输入的文本、某个字符不匹配 `queryPattern`、查询以空白开头或长度超过 `maxQueryLength` 时，查询结束。
-- Escape 关闭弹出框并保留输入的文本。继续输入不会重新打开；再次输入触发字符会重新打开。
-- 补全在一个事务中删除触发字符和查询并执行插入。撤销会恢复输入的文本。
-- IME 组字期间，查询会预览可见的预编辑文本。Enter 只确认组字，从不选中选项。
+- 弹窗在用户输入触发符时打开。将光标移动到已存在的触发符文本后、撤销、粘贴以及远程编辑均不会打开弹窗。
+- 声明了 `inputRuleVeto` 的元素和标记（例如代码块和行内代码）会将键入的触发符保留为纯文本。跨越 veto 标记的触发符永远不会打开，将打开的查询转换为 veto 块会关闭弹窗并拒绝补全。
+- 查询词是从触发符到光标位置的文本，可以跨越标记，但限制在单个块内。当光标移动到触发符之前或超出键入文本、字符未通过 `queryPattern` 测试、以空白开头，或长度超出 `maxQueryLength` 时，查询结束。
+- `Escape` 关闭弹窗并保留键入的文本。继续输入不会重新打开它；再次键入触发符才会。
+- 补全会在单次事务中删除触发符和查询词并执行你的插入操作。撤销可恢复键入的文本。
+- 输入法 (IME) 进行输入合成时，查询词会预览可见的预编辑文本。`Enter` 确认输入法合成内容，绝不会选中选项。
 
 ## Hooks
 
 ### useCombobox
 
-把弹出框连接到一个编辑器。从 `platejs/react` 导入，并在 `afterEditable` 插槽组件中调用。
+将弹窗连接到一个编辑器。从 `platejs/react` 导入并在 `afterEditable` 插槽组件内部调用。
 
-键入的触发字符所打开的查询存在期间，编辑器会以组合框的身份呈现。它获得 `role="combobox"`、`aria-haspopup="listbox"`、`aria-autocomplete="list"`、`aria-expanded`，并在编辑器没有可访问名称时写入回退 `aria-label`，同时移除 `aria-multiline`。查询关闭后，编辑器恢复自己原有的属性。
+当键入的触发符查询处于打开状态时，编辑器将自身声明为 combobox。它会获得 `role="combobox"`、`aria-haspopup="listbox"`、`aria-autocomplete="list"`、`aria-expanded`，在编辑器没有无障碍名称时获得回退 `aria-label`，并移除 `aria-multiline`。当查询关闭时，它会恢复自己的属性。
 
-<API name="useCombobox">
-<APIParameters>
-  <APIItem name="editableRef" type="React.RefObject<HTMLDivElement | null>">
-    弹出框服务的编辑器，即传给插槽的 ref。
-  </APIItem>
-  <APIItem name="trigger" type="string | readonly string[]">
-    输入后打开弹出框的文本或等价触发变体，例如 `'@'`、`'/'`、`'[^'` 或 `['$', '¥', '￥', '＄']`。
-  </APIItem>
-  <APIItem name="triggerPreviousCharPattern" type="RegExp | null" optional>
-    针对触发字符之前的字符进行测试，在文本开头时为 `''`。`null` 允许任意字符。
-    - **默认值:** `/^\s?$/`
-  </APIItem>
-  <APIItem name="triggerQuery" type="((editor: Editor) => boolean) | null" optional>
-    返回 `false` 时将输入的触发字符保留为普通文本，例如在代码中。
-    - **默认值:** `null`
-  </APIItem>
-  <APIItem name="queryPattern" type="RegExp | null" optional>
-    逐个测试查询字符；第一个不匹配的字符会关闭弹出框。`null` 允许除换行外的任意字符。
-    - **默认值:** `null`
-  </APIItem>
-  <APIItem name="maxQueryLength" type="number" optional>
-    查询长度超过该值时关闭弹出框。
-    - **默认值:** `75`
-  </APIItem>
-  <APIItem name="label" type="string" optional>
-    编辑器以 `role="combobox"` 呈现且未设置 `aria-label` 或 `aria-labelledby` 时的回退 `aria-label`。
-    - **默认值:** `'Autocomplete'`
-  </APIItem>
-  <APIItem name="onKeyDown" type="(event: React.KeyboardEvent<HTMLDivElement>) => boolean" optional>
-    弹出框打开时，在编辑器快捷键之前接收 Enter、Tab、ArrowUp、ArrowDown 和 Escape。处理后返回 `true`。未处理的 Escape 会关闭弹出框。
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="match" type="ComboboxMatch | null">
-    当前打开的查询，关闭时为 `null`。`match.query` 是触发字符之后的文本，`match.range` 覆盖触发字符和查询，IME 预编辑期间 `match.composing` 为 true。
-  </APIItem>
-  <APIItem name="listboxId" type="string">
-    弹出框列表的 id，同步为编辑器的 `aria-controls`。
-  </APIItem>
-  <APIItem name="complete" type="(match: ComboboxMatch, callback: ComboboxCompletion) => boolean">
-    通过一个同步事务替换触发字符和查询。传入提供该选项的 match。回调可以返回命令的 `true` 或 `false`；只有 `false` 表示拒绝并保留查询。来自更早查询的 match、更新的查询、进行中的组字或被拒绝的回调都不会产生更改并返回 `false`；回调抛出异常时会回滚全部更改。
-  </APIItem>
-  <APIItem name="dismiss" type="() => void">
-    关闭弹出框并保留输入的文本。
-  </APIItem>
-  <APIItem name="syncPopup" type="(state: ComboboxPopupState) => void">
-    在 layout effect 中向编辑器的 ARIA 写入器同步弹出框当前的 `open` 状态和 `activeOptionId`。只有 `open` 为 `true` 时才接管按键并写入 `aria-controls` 和 `aria-activedescendant`，`aria-expanded` 跟随它变化。
-  </APIItem>
-</APIReturns>
-</API>
+**参数**
+
+- `editableRef` (`React.RefObject<HTMLDivElement | null>`): 弹窗所服务的编辑器，由插槽传入。
+- `trigger` (`string | readonly string[]`): 键入时打开弹窗的文本或等效触发符变体，例如 `'@'`、`'/'`、`'[^'` 或 `['$', '¥', '￥', '＄']`。
+- `triggerPreviousCharPattern` (`RegExp | null` *(可选)*): 针对触发符前一个字符（或文本开头的 `''`）进行测试。`null` 允许任何字符。**默认值：** `/^\s?$/`。
+- `triggerQuery` (`((editor: Editor) => boolean) | null` *(可选)*): 在 `inputRuleVeto` 之后测试的额外应用层否决检查（代码块、行内代码以及自定义 veto 元素或标记始终跳过）。返回 `false` 将键入的触发符保留为纯文本。**默认值：** `null`。
+- `queryPattern` (`RegExp | null` *(可选)*): 针对每个查询字符进行测试；首次失败即关闭弹窗。`null` 允许除换行符以外的任何字符。**默认值：** `null`。
+- `maxQueryLength` (`number` *(可选)*): 查询长度超过此计数后关闭弹窗。**默认值：** `75`。
+- `label` (`string` *(可选)*): 当 `role="combobox"` 处于激活状态且既未设置 `aria-label` 也未设置 `aria-labelledby` 时，写入编辑器根节点的回退 `aria-label`。**默认值：** `'Autocomplete'`。
+- `onKeyDown` (`(event: React.KeyboardEvent<HTMLDivElement>) => boolean` *(可选)*): 在弹窗打开且未处于 IME 合成状态时，在编辑器快捷键之前接收未修改的 `Enter`、`Tab`、`ArrowUp`、`ArrowDown`、`ArrowLeft`、`ArrowRight`、`Backspace` 和 `Escape`。已处理时返回 `true`。未处理的 `Escape` 会关闭弹窗。
+
+**返回值**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `match` | `ComboboxMatch \| null` | 打开的查询，关闭时为 `null`。包含 `match.trigger`、`match.query`（触发符之后的文本）、`match.range`（触发符和查询词）以及 `match.composing`（在 IME 预编辑期间为 true）。 |
+| `listboxId` | `string` | 弹窗列表框的 ID，镜像为编辑器的 `aria-controls`。 |
+| `complete` | `(match: ComboboxMatch, callback: ComboboxCompletion) => boolean` | 通过单次同步事务替换触发符和查询词。传入提供该选项的 match。回调可返回 `true` 或 `false`；仅 `false` 会拒绝并保留查询。返回 Promise 或 thenable 会抛出 `TypeError`。来自较早查询、较新查询、处于激活状态的合成或被拒绝回调的 match 不会产生任何更改并返回 `false`；抛出异常的回调会回滚所有操作。 |
+| `dismiss` | `() => void` | 关闭弹窗并保留键入的文本。 |
+| `syncPopup` | `(state: ComboboxPopupState) => void` | 在 layout effect 中向编辑器 ARIA 写入器汇报可选的 `open`（默认 `true`）和 `activeOptionId` 补丁字段，而无需重新传入 `useCombobox`。按键、`aria-controls` 和 `aria-activedescendant` 仅在 `open` 为 `true` 时附加，`aria-expanded` 与其保持同步。 |
 
 ## Registry UI
 
-复制的 `inline-combobox` 组件用 Floating UI 列表封装 `useCombobox`。它负责当前选项以及在触发字符处定位弹出框。在弹出框内用 `useInlineComboboxQuery()` 读取查询，并把它和菜单的选项一起传给 `rankOptions(options, query)`。它返回匹配的选项，最佳匹配排在最前：标签或关键词完全相同，然后是以查询开头的标签，然后是标签中后面的单词，最后是关键词或分组。同等匹配保留列表顺序，空查询保留所有选项。在 `InlineComboboxItem.onSelect` 中使用推断的事务插入所选功能并返回命令的结果，当选项不再可用时返回 `false`。成功补全后的 UI 操作（例如打开另一个弹出框）放在 `onClick` 中。
+复制的 `inline-combobox` 组件使用列表框包裹 `useCombobox`。它负责处理当前激活选项、视口裁剪以及触发符处的弹窗定位。默认情况下，当非合成、非加载的查询以空白结尾且匹配到零个选项时，弹窗会自动关闭并保留键入的文本。
+
+- **`InlineCombobox`**: 接收 `useCombobox` 选项加上 `hideWhenNoValue`（在打开之前等待非空查询）、`loading`（在加载选项时阻止 `Enter` 和 `Tab` 完成补全，并暂停尾随空格自动关闭）以及 `onKeyDown`（在默认列表按键之前运行；返回 `true` 处理该键，例如用 `Escape` 弹出子菜单）。
+- **`InlineComboboxContent`**: 渲染 portal 挂载的列表框，接收 `footer`、`placement`（默认 `'bottom-start'`）和 `sideOffset`（默认 `4`），并转发 `aria-busy`，以便子组件可以在保持键盘导航完整的同时指示异步搜索状态。
+- **`InlineComboboxPortalRoot`**: 用于自定义 portal 容器（如变换后的画布）的 context provider；传入 `null` 会保持菜单直到容器挂载。
+- **`InlineComboboxGroup`** 与 **`InlineComboboxGroupLabel`**: 在无障碍标签下对选项进行分组，隐藏空分组，并仅在可见分组之间绘制分割线。
+- **`InlineComboboxItem`**: 在 `onSelect` 中使用其推断的事务插入补全内容（返回 `false` 拒绝并保留查询）。传入 `complete={false}` 用于子菜单深入或延迟操作（运行 `onClick` 而不删除触发符），传入 `focusEditor={false}` 可在补全后将焦点保留在编辑器外部。
+- **Context hooks 与排序**: 在弹窗内调用 `useInlineComboboxQuery()`、`useInlineComboboxMatch()` 和 `useInlineComboboxDismiss()`。将 `RankedOption` 项 (`{ label, group?, keywords? }`) 和查询词传入 `rankOptions(options, query)`，优先排序精确的标签或关键词匹配，然后是标签前缀、后续单词前缀，以及关键词或分组匹配；相同匹配程度保留其输入顺序，空白查询保留所有选项。
 
 <ComponentSource name="inline-combobox" />

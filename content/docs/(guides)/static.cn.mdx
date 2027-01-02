@@ -1,43 +1,43 @@
 ---
 title: 静态渲染
-description: 一个支持 RSC/SSR 的最小化、记忆化、只读版本的 Plate。
+description: 使用极简、带记忆化的 RSC 和 SSR 输出来渲染只读 Plate 文档。
 ---
 
-`<EditorStatic>` 是一个**快速、只读**的 React 组件，用于渲染 Plate 内容，针对**服务端**或 **React Server Component**（RSC）环境进行了优化。它避免了客户端编辑逻辑，并对节点渲染进行记忆化处理，相比在只读模式下使用 [`<EditorRoot>`](/docs/api/core/plate-components) 具有更好的性能。
+`<EditorStatic>` 是一个用于渲染 Plate 内容的**快速、只读** React 组件，专为**服务端**或 **React Server Component** (RSC) 环境进行了优化。相比在只读模式下使用 [`<EditorRoot>`](/docs/api/core/plate-components)，它去除了客户端编辑逻辑，并对节点渲染进行了记忆化（memoize），从而具备更出色的性能表现。
 
-它也供 `renderStaticHtml` 渲染静态 Plate tree。默认渲染器无需 React。
+它是 `renderStaticHtml` 背后的渲染路径，非常适合需要非交互式 Plate 视图的服务端或 RSC 场景。
 
-## 主要优势
+## 核心优势
 
--   **服务端安全：** 无浏览器 API 依赖；可在 SSR/RSC 中运行。
--   **无 Plate 编辑器开销：** 排除了选区或事件处理器等交互功能。
--   **记忆化渲染：** 使用结构引用，仅重新渲染已更改的节点。
--   **部分重渲染：** 文档某一部分的更改不会强制全部重新渲染。
--   **轻量级：** 由于省略了交互式编辑器代码，包体积更小。
+-   **服务端安全：** 无浏览器 API 依赖；支持 SSR/RSC。
+-   **无 Plate 编辑器开销：** 不包含选区（selection）或事件处理程序等交互功能。
+-   **记忆化渲染：** 利用结构一致性（structural identity）仅重新渲染发生变化的节点。
+-   **局部重渲染：** 文档某一部分的变化不会强制触发完整重渲染。
+-   **轻量级：** 省去了交互式编辑器代码，包体积更小。
 
 ## 何时使用 `<EditorStatic>`
 
--   使用 [HTML 序列化](/docs/html) 生成 HTML。
--   在 Next.js 中显示服务端渲染的预览（特别是使用 RSC 时）。
+-   通过 [HTML 序列化](/docs/html) 生成 HTML。
+-   在 Next.js 中展示服务端渲染的预览（尤其是搭配 RSC 时）。
 -   构建包含只读 Plate 内容的静态站点。
--   优化性能关键的只读视图。
--   渲染 AI 流式内容。
+-   优化对性能要求严苛的只读视图。
+-   渲染 AI 流式传输内容。
 
-<Callout type="info" title="交互式 vs. 静态">
-  对于交互式只读功能（如评论弹窗或选区），请在浏览器中使用标准的 `<EditorRoot>` 组件。对于纯服务端渲染的非交互式内容，推荐使用 `<EditorStatic>`。
+<Callout type="info" title="交互式 vs 静态">
+  对于交互式只读功能（例如评论弹出框或选区），请在浏览器中使用标准的 `<EditorRoot>` 组件。对于纯服务端渲染的非交互式内容，推荐使用 `<EditorStatic>`。
 </Callout>
 
-## Kit 用法
+## 套件用法
 
 <Steps>
 
 ### 安装
 
-`BaseEditorKit` 包含配置好静态渲染的基础插件。
+`BaseEditorKit` 包含了配置用于静态渲染的基础插件。
 
 <ComponentSource name="editor-plugins-static" />
 
-### 添加 Kit
+### 添加套件
 
 ```tsx
 import { createEditor } from 'platejs';
@@ -66,17 +66,17 @@ export default function MyStaticPage() {
 
 </Steps>
 
-## 手动用法
+## 手动配置用法
 
 <Steps>
 
 ### 创建 Plate 编辑器
 
-使用 `createEditor` 初始化 Plate 编辑器实例，并传入已绑定组件的插件。这类似于为交互式 `<EditorRoot>` 组件使用 `useCreateEditor`。
+使用 `createEditor` 配合绑定了组件的插件初始化 Plate 编辑器实例。这类似于在交互式 `<EditorRoot>` 组件中使用 `useCreateEditor`。
 
 ```tsx title="lib/editor.ts"
 import { createEditor } from 'platejs';
-import { BaseBasicBlocksKit } from '@/components/editor/basic-blocks-static';
+import { BaseBasicBlocksKit } from '@/components/editor/basic-blocks-spec';
 // Import any other desired base plugins, such as MarkdownPlugin.
 // Ensure you are NOT importing from /react subpaths for server environments.
 
@@ -85,7 +85,7 @@ const editor = createEditor({
     ...BaseBasicBlocksKit,
     // Add other base plugins here.
   ],
-  initialValue: [ // Example initial value
+  initialValue: [
     {
       type: 'paragraph',
       children: [{ text: 'Hello from Plate!' }],
@@ -96,27 +96,33 @@ const editor = createEditor({
 
 ### 定义静态节点组件
 
-如果您的交互式编辑器使用客户端组件（例如带有 `use client` 或事件处理器的组件），您**必须**创建静态的、服务端安全的等效组件。这些组件应该渲染纯 HTML，不包含浏览器特定的逻辑。
+如果你的交互式编辑器使用了客户端组件（例如带有 `use client` 或事件处理程序），你**必须**创建静态、服务端安全的等效组件。这些组件应该渲染纯 HTML，而不包含任何特定于浏览器的逻辑。
 
 ```tsx title="components/editor/paragraph-static.tsx"
 import React from 'react';
 import { ParagraphPlugin } from 'platejs';
-import { EditorElement, type EditorElementProps } from 'platejs/react';
+import { EditorElement, type EditorElementProps } from 'platejs/static';
 
 export function ParagraphElementStatic(props: EditorElementProps) {
   return <EditorElement {...props}>{props.children}</EditorElement>;
 }
 ```
-为标题、图片、链接等创建类似的静态组件。
+为标题（headings）、图片（images）、链接（links）等创建类似的静态组件。
 
 ### 绑定静态组件
 
-在所属 base plugin 上配置每个服务端安全组件。
+在各自所属的基础插件上配置每个服务端安全组件。
 
 ```ts title="components/static-editor-kit.ts"
-import { HeadingPlugin, ParagraphPlugin } from 'platejs';
-import { ParagraphElementStatic } from './ui/paragraph-static';
-import { HeadingElementStatic } from './ui/heading-static';
+import { HeadingPlugin } from 'platejs';
+
+export function HeadingElementStatic(props: EditorElementProps) {
+  return (
+    <EditorElement {...props} as="h1">
+      {props.children}
+    </EditorElement>
+  );
+}
 
 export const StaticEditorKit = [
   ParagraphPlugin.configure({ component: ParagraphElementStatic }),
@@ -126,12 +132,11 @@ export const StaticEditorKit = [
 
 ### 渲染 `<EditorStatic>`
 
-使用 `<EditorStatic>` 组件，并传入插件描述符已拥有静态组件的 `editor` 实例。
+将 `<EditorStatic>` 与包含静态组件的插件描述符的编辑器配合使用。
 
 ```tsx title="app/my-static-page/page.tsx (RSC Example)"
 import { createEditor } from 'platejs';
 import { EditorStatic } from 'platejs/static';
-import { StaticEditorKit } from '@/components/static-editor-kit';
 
 export default async function MyStaticPage() {
   // Example: Fetch or define editor value
@@ -155,62 +160,101 @@ export default async function MyStaticPage() {
 }
 ```
 
-### 记忆化详情
+### 记忆化细节
 
 `<EditorStatic>` 通过记忆化提升性能：
--   静态元素和叶子的渲染使用 `React.memo`。
--   **引用相等性：** 只有当一个块、它之前的块或其中的装饰发生变化时，该块才会重新渲染，因此渲染器
-    可以读取自身所在的块以及之前的块，例如列表编号。
--   **后续内容：** 渲染时读取其后内容的元素（例如目录）在其插件上声明
-    `render: { readsDocument: true }`，并在文档每次变化时重新渲染。
+-   静态元素和叶子节点（leaf）渲染使用 `React.memo`。
+-   **引用相等性：** 只有当块（block）本身、其前面的块或其内部的装饰发生变化时，该块才会重新渲染；因此渲染器可以读取自身及更早的块（例如列表编号）。
+-   **后续内容：** 如果某个元素的渲染需要读取其后续内容（例如目录），应在其插件上声明 `render: { readsDocument: true }`，这样只要文档发生变化，它就会重新渲染。
 
 </Steps>
 
 ## 渲染文档或片段
 
-传入 `document`，即可通过 editor 的插件渲染一个文档而不编辑 editor：不产生事务、历史记录或选区变化。
-一个已配置的 editor 可以用这种方式渲染历史版本或预览：
+传入 `document` 即可通过编辑器的插件渲染文档，而无需对编辑器进行编辑：不会产生事务（transaction）、历史记录或选区变更。通过这种方式，单个配置好的编辑器即可渲染已存储的修订版本或预览：
 
 ```tsx
-<EditorStatic editor={editor} document={{ children: blocks }} />
+import type { Editor, NodeJSON } from 'platejs';
+import { EditorStatic } from 'platejs/static';
+
+export function StoredRevisionPreview({
+  blocks,
+  editor,
+}: {
+  blocks: readonly NodeJSON[];
+  editor: Editor;
+}) {
+  return <EditorStatic editor={editor} document={{ children: blocks }} />;
+}
 ```
 
-如果需要渲染块数组片段（例如流式 AI 草稿），可传入 `fragment` 代替 `document`：它会按 editor 的元素、属性与标记 schema 执行 `assertFragment` 校验，但不强制校验根节点前缀规则。同时传入 `document` 和 `fragment` 会抛出 `TypeError`。
+传入 `fragment` 而不是 `document`，可以渲染一个块数组（例如流式传输的 AI 草稿），该数组会根据编辑器的元素、属性和标记（mark）schema 进行校验，而不会强制根前缀规则。同时传入 `document` 和 `fragment` 会抛出 `TypeError`。
 
-当 `editor` 是交互式 live editor 时，传入应用的静态插件数组作为 `presentation`，`<EditorStatic>` 会使用静态组件绘制内容，同时由 live editor 保留文档、schema 与插件设置。渲染不可信草稿时可同时传入 `inertRemoteMedia`，让调用 `isInertRemoteMedia` 的静态媒体组件保持远程 URL 惰性不发起请求：
+当 `editor` 是一个活跃的交互式编辑器时，传入应用的静态插件套件作为 `presentation`，这样 `<EditorStatic>` 就会使用静态组件进行绘制，而活跃编辑器则保留文档、schema 和插件设置。在渲染不受信任的草稿时传入 `inertRemoteMedia`，使检查 `isInertRemoteMedia` 的静态媒体组件将远程 URL 保持为惰性（inert）：
 
 ```tsx
-<EditorStatic
-  editor={editor}
-  fragment={draftNodes}
-  presentation={BaseEditorKit}
-  inertRemoteMedia
-/>
+import type { Editor, NodeJSON } from 'platejs';
+import { EditorStatic } from 'platejs/static';
+import { BaseEditorKit } from '@/components/editor/plugins-static';
+
+export function StreamedDraftPreview({
+  draftNodes,
+  editor,
+}: {
+  draftNodes: readonly NodeJSON[];
+  editor: Editor;
+}) {
+  return (
+    <EditorStatic
+      editor={editor}
+      fragment={draftNodes}
+      presentation={BaseEditorKit}
+      inertRemoteMedia
+    />
+  );
+}
 ```
 
-`EditorPreview` 接受相同的 `document`、`fragment`、`presentation` 和 `inertRemoteMedia` 属性，从中复制时复制的是所渲染的内容。请传入稳定的 `presentation` 数组引用，因为每次传入新数组都会重新编译。来自 `valueOf(editor)` 的文档只校验一次；其他文档或片段对象按对象引用首次投影时校验。
+`EditorPreview` 接受相同的 `document`、`fragment`、`presentation` 和 `inertRemoteMedia` props，并且从中复制会复制已渲染的内容。请传入一个稳定的 `presentation` 数组，因为每个新数组都会触发重新编译。编辑器会对 `valueOf(editor)` 中的文档校验一次，而对其他任何文档或片段对象，则按对象引用在首次投影（projection）时校验一次。
 
-每次渲染都会读取所有顶层块的装饰，因此重新渲染也是刷新依赖其他状态的装饰的方式。
-因其他原因（例如每个流式分块）而重新渲染的组件，应按其文档缓存该元素：
+每次渲染都会读取每个顶层块的装饰（decorations），因此重新渲染也是刷新依赖其他状态的装饰的方式。因其他原因重新渲染的组件（例如每个流式分块 chunk），应该记忆化其文档上的元素：
 
 ```tsx
+import { useMemo } from 'react';
+import { EditorStatic } from 'platejs/static';
+
 const preview = useMemo(
-  () => <EditorStatic editor={editor} document={document} />,
-  [editor, document]
+  () => <EditorStatic editor={editor} document={doc} />,
+  [editor, doc]
 );
 ```
 
-通过所渲染的 editor 进行的所有读取都看到该文档：`editor.read`、插件读取（例如
-`tocHeadings(editor)`）以及插件辅助函数。插件从其 render、decorate 或辅助函数
-上下文中获得该 editor。在渲染或读取上下文之外捕获的 editor
-是你传入的 editor，仍保存其自身的值。在读取、装饰或渲染文档的插件代码中读取它会抛出错误，并说明修复方式。
-React 在这些代码返回后才运行组件函数体，因此组件应通过其 `editor` prop 读取。
+通过被渲染的编辑器读取的所有内容都会看到该文档：独立读取（如 `valueOf(editor)`）、插件读取（如 `tocHeadings(editor)`）以及插件辅助函数。插件从其 render、decorate 或 helper 上下文中获取该编辑器。在这些 render 或 read 上下文之外捕获的编辑器是你传入的原始编辑器，它仍然持有自己的值。如果在读取、装饰或渲染文档的插件代码中读取该外部编辑器，会抛出带有修复说明的错误。React 在这些代码返回后执行组件体，因此组件应通过其 `editor` prop 进行读取。
 
 ## 客户端替代方案：`EditorPreview`
 
-对于需要**最小交互性**的静态内容场景，请使用 `<EditorPreview>`。该组件包裹了 `<EditorStatic>` 并添加了客户端事件处理器以支持用户交互，同时保持静态渲染的性能优势。
+对于需要对静态内容提供**最小交互**的场景，请使用 `<EditorPreview>`。该组件包裹了 `<EditorStatic>`，并添加了用于用户交互的客户端事件处理程序，同时保留了静态渲染的性能优势。
 
-### 示例：包含两种静态视图的服务器组件
+### 示例：包含 EditorPreview 的客户端组件
+
+```tsx title="app/document/interactive-viewer.tsx"
+'use client';
+
+import type { DocumentJSON } from 'platejs';
+import { EditorPreview, useCreateEditor } from 'platejs/react';
+import { BaseEditorKit } from '@/components/editor/plugins-static';
+
+export function InteractiveViewer({ value }: { value: DocumentJSON }) {
+  const editor = useCreateEditor({
+    plugins: BaseEditorKit,
+    initialValue: value,
+  });
+
+  return <EditorPreview editor={editor} />;
+}
+```
+
+### 示例：包含两种静态视图的服务端组件
 
 ```tsx title="app/document/page.tsx"
 import { createEditor } from 'platejs';
@@ -243,58 +287,38 @@ export default async function DocumentPage() {
 }
 ```
 
-### 示例：使用 EditorPreview 的客户端组件
+### `EditorPreview` 的核心特性
 
-```tsx title="app/document/interactive-viewer.tsx"
-'use client';
-
-import type { DocumentJSON } from 'platejs';
-import { EditorPreview, useCreateEditor } from 'platejs/react';
-import { BaseEditorKit } from '@/components/editor/plugins-static';
-
-export function InteractiveViewer({ value }: { value: DocumentJSON }) {
-  const editor = useCreateEditor({
-    plugins: BaseEditorKit,
-    initialValue: value,
-  });
-
-  return <EditorPreview editor={editor} />;
-}
-```
-
-### `EditorPreview` 的主要特性
-
-- **仅客户端**：需要 `'use client'` 指令
-- **添加交互性**：启用用户与内容的交互（例如文本选择、复制，以及未来的工具提示、高亮等交互功能）
+- **仅限客户端**：需要 `'use client'` 指令
+- **添加交互能力**：支持用户与内容进行交互（例如文本选择、复制，以及未来的提示框 tooltip、高亮 highlight 等交互）
 - **最小开销**：内部仍使用 `EditorStatic` 进行渲染
-- **与 `useCreateEditor` 配合使用**：在客户端组件中创建编辑器
-- **精确复制内容**：`EditorPreview` 根据自身静态 host 解析 selection，并写入与已挂载
-  editor 相同的 model slice、HTML 和纯文本内容
+- **与 `useCreateEditor` 搭配使用**：在客户端组件内创建编辑器
+- **精准的复制有效负载**：`EditorPreview` 针对自身的静态宿主解析选区，并写入与已挂载编辑器相同的模型切片、HTML 和纯文本负载
 
-<Callout type="warning" title="服务器组件兼容性">
-  `EditorPreview` 不能在服务器组件中使用。如果您从服务器组件向客户端组件传递编辑器，会遇到序列化错误。请在服务端使用 `EditorStatic`，或使用 `useCreateEditor` 在客户端创建编辑器。
+<Callout type="warning" title="服务端组件兼容性">
+  `EditorPreview` 无法在服务端组件中使用。如果尝试将编辑器从服务端组件传递给客户端组件，将会遇到序列化错误。请在服务端使用 `EditorStatic`，或者在客户端使用 `useCreateEditor` 创建编辑器。
 </Callout>
 
 ## `EditorStatic` vs. `EditorPreview` vs. `EditorRoot` + `readOnly`
 
-| 方面                | `<EditorStatic>`                                       | `<EditorPreview>`                                          | `<EditorRoot>` + `readOnly`                                 |
+| 维度 | `<EditorStatic>` | `<EditorPreview>` | `<EditorRoot>` + `readOnly` |
 | --------------------- | ----------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------ |
-| **运行环境**       | 服务端/客户端（SSR/RSC 安全）                          | 仅客户端                                            | 仅客户端                                            |
-| **交互性**     | 无                                                  | 最小（选择、复制、工具栏等）     | 完整交互功能（仅浏览器）               |
-| **浏览器 API**      | 不使用                                              | 最小（事件处理器）                               | 完全使用                                             |
-| **性能**       | 最佳（仅静态 HTML）                               | 良好（静态渲染 + 事件委托）             | 较重（完整编辑器内部逻辑）                        |
-| **包体积**       | 最小                                              | 小                                                  | 最大                                                |
-| **使用场景**         | 服务端渲染、HTML 导出                         | 需要基本交互的客户端内容            | 需要所有功能的完整只读编辑器                |
-| **建议**    | 无任何交互的 SSR/RSC                      | 需要轻量交互的客户端内容        | 有复杂交互需求的客户端             |
+| **环境** | 服务端/客户端 (SSR/RSC 安全) | 仅限客户端 | 仅限客户端 |
+| **交互性** | 无 | 极简（选区、复制、工具栏等） | 完整的交互功能（仅浏览器） |
+| **浏览器 API** | 不使用 | 极少（事件处理程序） | 完全使用 |
+| **性能** | 最佳（仅纯静态 HTML） | 良好（静态渲染 + 事件委托） | 较重（完整的编辑器内部机制） |
+| **包体积** | 最小 | 小 | 最大 |
+| **适用场景** | 服务端渲染、HTML 导出 | 带有基础交互的客户端内容 | 具备所有特性的完整只读编辑器 |
+| **建议** | 无需任何交互的 SSR/RSC | 需要轻度交互的客户端内容 | 具有复杂交互需求的客户端场景 |
 
 ## RSC/SSR 示例
 
-在 Next.js App Router（或类似的 RSC 环境）中，`<EditorStatic>` 可以直接在服务器组件中使用：
+在 Next.js App Router（或类似的 RSC 环境）中，`<EditorStatic>` 可以直接在服务端组件中使用：
 
 ```tsx title="app/preview/page.tsx (RSC)"
 import { createEditor } from 'platejs';
 import { EditorStatic } from 'platejs/static';
-import { BaseBasicBlocksKit } from '@/components/editor/basic-blocks-static';
+import { BaseBasicBlocksKit } from '@/components/editor/basic-blocks-spec';
 
 export default async function Page() {
   // Fetch or define content server-side
@@ -316,22 +340,22 @@ export default async function Page() {
   );
 }
 ```
-这会在服务器上将内容渲染为 HTML，`EditorStatic` 本身不需要客户端 JavaScript 包。
+这会在服务端将内容渲染为 HTML，无需为 `EditorStatic` 本身引入客户端 JavaScript 包。
 
-## 与 `renderStaticHtml` 配合使用
+## 搭配 `renderStaticHtml` 使用
 
-要把静态 Plate tree 渲染为 HTML 字符串，请使用 `renderStaticHtml`。如果静态组件调用 React hooks，请从 `react-dom/server` 导入 `renderToStaticMarkup`，并调用 `renderStaticHtml(editor, { renderToStaticMarkup })`。
+使用 `renderStaticHtml` 可以生成带组件样式的 HTML。默认渲染器无需 React 即可运行。如果静态组件调用了 React hook，请从 `react-dom/server` 中导入 `renderToStaticMarkup` 并将其传递给 `renderStaticHtml(editor, { renderToStaticMarkup })`。
 
-`EditorStatic` 会渲染已配置的 node component 和 render attribute，但会忽略 `slots.wrapContent` 等编辑界面 slot。导出文档需要外层 shell 时，请在应用层包装 `result.data`。
+`EditorStatic` 会渲染已配置的节点组件和渲染属性。它会忽略编辑界面的插槽（例如 `slots.wrapContent`）；当导出的文档需要外部外壳结构时，请将 `result.data` 包裹在应用展现层中。
 
-### 渲染独立文档
+### 渲染游离文档
 
-直接传入持久化的 `DocumentJSON` 与 `plugins`（以及可选的 `schema`），无需创建或管理 live editor。每次独立调用都会在休眠的按次所有权上下文上运行，不会触发插件的 `activate` 钩子，并在渲染结束后自动销毁，确保跨请求隔离：
+传入已存储的 `DocumentJSON` 以及 `plugins`（和可选的 `schema`），即可在无需创建或管理活跃编辑器的情况下进行渲染。每次游离调用都会构建一个休眠的所有者（dormant owner），且不会运行插件的 `activate` hook，并在渲染完成时将其销毁，从而保证跨请求渲染的隔离性：
 
 ```ts title="lib/html-serializer.ts"
 import type { DocumentJSON } from 'platejs';
 import { renderStaticHtml } from 'platejs/static';
-import { BaseBasicBlocksKit } from '@/components/editor/basic-blocks-static';
+import { BaseBasicBlocksKit } from '@/components/editor/basic-blocks-spec';
 
 async function getDocumentAsHtml(document: DocumentJSON) {
   const result = await renderStaticHtml(document, {
@@ -344,17 +368,13 @@ async function getDocumentAsHtml(document: DocumentJSON) {
 }
 ```
 
-在独立文档模式下传入 `options.document` 会抛出 `TypeError`。在 live editor 模式下传入 `plugins` 或 `schema` 也会抛出 `TypeError`。
+在游离调用中的 options 里传入 `document` 会抛出 `TypeError`。在活跃编辑器调用中传入 `plugins` 或 `schema` 会抛出 `TypeError`。
 
-`props` 接收根元素的外观 props，例如 `className` 或 `style`。传入 `editor`、
-`document`、`fragment`、`inertRemoteMedia` 或 `presentation` 会抛出
-`TypeError`。editor 或独立文档作为第一个参数传入，`document`（仅限 live 模式）与 `presentation` 通过顶层选项传入。
+`props` 接收根元素的外观属性，例如 `className` 或 `style`。如果传入 `editor`、`document`、`fragment`、`inertRemoteMedia` 或 `presentation`，它会抛出 `TypeError`。请将编辑器或游离文档作为第一个参数传入，并将 `document`（仅限活跃模式）或 `presentation` 作为顶级选项传入。
 
-### 导出 live editor
+### 导出活跃编辑器
 
-live editor 的组件是编辑 UI，需要已挂载的 Plate editor。把应用的 static kit
-作为 `presentation` 传入，导出就用它的 static 组件绘制，live editor 仍提供
-document 和插件设置：
+活跃编辑器的组件属于编辑界面 UI，需要挂载 Plate 编辑器。传入应用的静态套件作为 `presentation`，以便使用静态组件绘制导出内容，同时让活跃编辑器保留文档和插件设置：
 
 ```ts
 import { renderStaticHtml } from 'platejs/static';
@@ -365,32 +385,72 @@ const result = await renderStaticHtml(editor, {
 });
 ```
 
-live editor 含有待处理的 authored changes 时，还要传入 `projection: 'accepted'`
-或 `'proposed'`。存在待处理变更而省略 `projection` 时，`renderStaticHtml` 会抛出
-`TypeError`。没有待处理变更的文档在省略 `projection` 时按原样渲染。
+当活跃编辑器存在待处理的编写变更（pending authored changes）时，还需传入 `projection: 'accepted'` 或 `'proposed'`。当存在待处理变更却省略 `projection` 时，会抛出 `TypeError`。当没有待处理变更时，若省略 `projection`，文档将按原样渲染。
 
-对已安装插件声明的每个 element 组件、mark 组件和 wrapper slot 函数，
-`presentation` 中同名的插件提供对应的绘制方式，没有任何已安装插件渲染的元素也一样。
-无论是否传入 `presentation`，已安装插件标为 `editOnly` 的绘制、渲染属性、注入属性和
-slot 在静态渲染中都会被省略。标记了 `decorate: { static: false }` 的装饰来源（例如
-查找高亮、lint 波浪线与远端光标）不会在静态渲染中运行；传入 `presentation` 时，只有
-插件名出现在 `presentation` 中的装饰来源才会运行。`presentation` 缺少的绘制也会被省略，内容
-不带该绘制渲染，`result.diagnostics` 会用一条 `missing-static-presentation` 警告指出
-该插件。已安装插件以组件形式（例如 `React.memo`）写的 `afterNodeChildren` 也算一种
-绘制，`presentation` 需要以函数形式提供它；未传入 `presentation` 时，静态渲染会直接
-挂载组件对象形式的 `afterNodeChildren` slot。已安装插件的标签名（例如
-`component: 'p'`）保持不变。
+针对已安装插件声明的每个元素组件、标记组件和包装插槽函数，`presentation` 中同名的插件会提供绘制定义，即便某个元素没有被任何已安装插件渲染也是如此。已安装插件标记为 `editOnly` 的绘制、渲染属性、注入的 props 和插槽在静态渲染中都会被忽略，无论是否指定了 `presentation`。标记为 `decorate: { static: false }` 的装饰源（例如查找高亮、lint 下划线和远程光标）绝不会在静态渲染中运行；当提供了 `presentation` 时，只有插件名称出现在 `presentation` 中的装饰源才会运行。若 `presentation` 缺少某种绘制定义，也会被忽略，内容将在没有该绘制的情况下渲染，并且 `result.diagnostics` 会在 `missing-static-presentation` 警告中列出该插件。以组件形式编写的已安装 `afterNodeChildren`（例如 `React.memo`）算作绘制定义，因此 `presentation` 需要为其提供一个函数；若没有 `presentation`，静态渲染将直接挂载组件对象形式的 `afterNodeChildren` 插槽。已安装的标签名（例如 `component: 'p'`）会予以保留。
 
-请把绘制声明为值，并通过 `editor` prop 读取插件状态。`presentation` 编译时不会激活
-其中的插件。不支持在 `configure((ctx) => ...)` 回调里创建绘制。这样的绘制可能在绘制时
-抛错，导致导出失败，也可能绘制出 presentation 自己的配置。请传入稳定的数组，因为每个
-新数组都会重新编译。
+将绘制定义声明为值，并通过 `editor` prop 读取插件状态。`presentation` 在编译时不会激活其插件。不支持在 `configure((ctx) => ...)` 回调中创建绘制定义。此类绘制定义在绘制时可能会抛出异常（导致导出被拒绝），或者绘制出 presentation 自身的配置。请传入一个稳定的数组，因为每个新数组都会重新编译。
 
 更多详情请参阅 [HTML 序列化指南](/docs/html)。
 
+## Edge 与 Node Worker（零 React 依赖）
+
+所有服务端序列化子路径（`platejs`、`platejs/static`、`platejs/html`、`platejs/markdown`、`platejs/docx`、`platejs/migrations`）零导入 `react` 模块，可在 Cloudflare Workers、Edge 运行时以及纯 Node.js 中运行。
+
+从 `platejs` 组合基础 headless 插件，而非从 `platejs/*/react` 或复制的 `BaseEditorKit` / `*-static.tsx` 套件（这些套件可能会导入 React 或诸如 `katex.min.css` 的 CSS）中组合：
+
+```ts title="worker/render-document.ts" showLineNumbers
+import {
+  BoldPlugin,
+  HeadingPlugin,
+  ItalicPlugin,
+  LinkPlugin,
+  ParagraphPlugin,
+  type DocumentJSON,
+} from 'platejs';
+import { serializeHtml } from 'platejs/html';
+import { serializeMarkdown } from 'platejs/markdown';
+import { renderStaticHtml } from 'platejs/static';
+
+const WorkerPlugins = [
+  ParagraphPlugin,
+  HeadingPlugin,
+  BoldPlugin,
+  ItalicPlugin,
+  LinkPlugin,
+] as const;
+
+export async function serializeDocument(value: DocumentJSON) {
+  const staticResult = await renderStaticHtml(value, { plugins: WorkerPlugins });
+  const semanticHtml = serializeHtml(value, {
+    lossPolicy: 'reject',
+    plugins: WorkerPlugins,
+  });
+  const markdown = serializeMarkdown(value, {
+    lossPolicy: 'reject',
+    plugins: WorkerPlugins,
+  });
+
+  if (!semanticHtml.ok || !markdown.ok) {
+    throw new Error('Document contains unsupported nodes or marks');
+  }
+
+  return {
+    markdown: markdown.data,
+    semanticHtml: semanticHtml.data,
+    staticHtml: staticResult.data,
+  };
+}
+```
+
+- 使用 `renderStaticHtml` (`platejs/static`) 生成无 DOM、经净化的静态 HTML，支持可选的 React 静态组件渲染和覆盖层（overlay）hook。
+- 使用 `serializeHtml` 和 `parseHtml` (`platejs/html`) 生成严格的语义化 HTML，带有 `lossPolicy` 诊断（在 Node 中运行 `parseHtml` 需要可选的 `parse5` peer 依赖）。
+- 使用 `serializeMarkdown` 和 `parseMarkdown` (`platejs/markdown`) 输出 CommonMark/GFM，零 React 导入。
+- 对于同时进行 SSR 的客户端交互式编辑器，在开发环境中 `nodeView` 默认会 fail-closed（报错阻断），除非提供了 `spec`、`renderStatic` 或 `hydrate: 'eager'`（参见 [插件组件](/docs/plugin-components#choose-a-rendering-tier)）。
+
 ## API 参考
 
-### `<EditorStatic>` Props
+### `<EditorStatic>` props
 
 ```ts
 import type React from 'react';
@@ -439,31 +499,36 @@ interface EditorStaticProps<E = Editor>
 }
 ```
 
--   **`document`**：通过 editor 的插件渲染、以代替 editor 自身值的文档；参阅上文的「渲染文档或片段」。
--   **`editor`**：使用 `createEditor` 或 `useCreateEditor` 创建的 `Editor` 实例，提供文档、schema 与插件设置。
--   **`fragment`**：按 `assertFragment` 校验但不强制校验根节点前缀规则的块数组片段；与 `document` 互斥。
--   **`inertRemoteMedia`**：在主根和子根渲染元素属性上附加 `data-editor-inert-media`，供静态媒体渲染器保持远程 URL 惰性。
--   **`presentation`**：静态插件数组，为 live editor 提供元素、标记与函数 wrapper 绘制，同时保留 live editor 的文档、schema 与插件设置。
+- **`document`**：通过编辑器的插件渲染的文档，而非编辑器自身的值；参见 [渲染文档或片段](#render-a-document-or-fragment)。
+- **`editor`**：使用 `createEditor` 或 `useCreateEditor` 创建的编辑器，提供文档、schema 和插件设置。
+- **`fragment`**：通过 `assertFragment` 校验的块数组，不强制根前缀规则；与 `document` 互斥。
+- **`inertRemoteMedia`**：为渲染的主元素和子根元素属性标记 `data-editor-inert-media`，以用于惰性静态媒体预览。
+- **`presentation`**：静态插件数组，用于提供元素、标记和函数包装器的绘制定义，同时活跃编辑器保留文档、schema 和插件设置。
 
 ### `renderStaticHtml(editor, options?)` 与 `renderStaticHtml(document, options)`
 
-将文档快照渲染为 HTML 字符串并返回 `{ data, diagnostics }`。既可传入 live editor（`RenderStaticHtmlOptions`），也可传入独立 `DocumentJSON` 与 `plugins`（`RenderStaticHtmlDocumentOptions`）。
+将一个文档快照渲染为 HTML 字符串并返回 `{ data, diagnostics }`。可传入活跃编辑器 (`RenderStaticHtmlOptions`) 或带有 `plugins` 的游离 `DocumentJSON` (`RenderStaticHtmlDocumentOptions`)。
 
 | 选项 | 类型 | 说明 |
 | --- | --- | --- |
-| `component` | `React.ComponentType<T>` | 静态根组件，默认为 `EditorStatic`。 |
-| `renderToStaticMarkup` | `(element: StaticReactElement) => string` | 本次调用使用 React DOM Server 渲染静态组件。 |
-| `document` | `DocumentJSON` | 仅限 live editor 模式。要渲染的文档快照，默认为 `valueOf(editor)`。独立文档模式下传入会抛出 `TypeError`。 |
-| `plugins` | `readonly (Plugin \| Plugin)[]` | 仅限独立文档模式（必传）。用于在休眠按次所有权上下文中校验并渲染文档的插件。live editor 模式下传入会抛出 `TypeError`。 |
-| `presentation` | `readonly Plugin[]` | 提供元素、标记与 wrapper 静态绘制的插件数组，所有权上下文保留文档与插件设置。 |
-| `projection` | `'accepted' \| 'proposed'` | 存在待处理 authored changes 时必传；`'accepted'` 丢弃待处理变更，`'proposed'` 将其作为纯内容应用。 |
-| `props` | `Partial<Omit<T, 'document' \| 'editor' \| 'fragment' \| 'inertRemoteMedia' \| 'presentation'>>` | 透传给 `component` 的外观属性（传入 `editor`、`document`、`fragment`、`inertRemoteMedia` 或 `presentation` 会抛出 `TypeError`）。 |
-| `schema` | Schema 插件 | 仅限独立文档模式。与 `plugins` 一起校验的可选应用 schema。live editor 模式下传入会抛出 `TypeError`。 |
+| `component` | `React.ComponentType<T>` | 静态根组件。默认为 `EditorStatic`。 |
+| `renderToStaticMarkup` | `(element: StaticReactElement) => string` | 在本次调用中通过 React DOM Server 渲染静态组件。 |
+| `document` | `DocumentJSON` | 仅限活跃编辑器模式。用于替代 `valueOf(editor)` 进行渲染的文档快照。在游离模式下会抛出 `TypeError`。 |
+| `plugins` | `readonly RuntimePluginReference[]` | 仅限游离模式（必填）。用于在每次调用的休眠所有者上验证和渲染文档的插件。在活跃编辑器模式下会抛出 `TypeError`。 |
+| `presentation` | `readonly Plugin[]` | 静态插件，用于提供元素、标记和包装器的绘制定义，同时所有者保留文档和插件设置。 |
+| `projection` | `'accepted' \| 'proposed'` | 当存在待处理的编写变更时必填；`'accepted'` 会丢弃待处理变更，`'proposed'` 会将其作为普通内容应用。 |
+| `props` | `Partial<Omit<T, 'document' \| 'editor' \| 'fragment' \| 'inertRemoteMedia' \| 'presentation'>>` | 转发给 `component` 的外观属性（传入 `editor`、`document`、`fragment`、`inertRemoteMedia` 和 `presentation` 会抛出 `TypeError`）。 |
+| `plugins` | `readonly Plugin[]` | 仅限游离模式。提供静态节点渲染器和 schema 规则的插件列表。 |
 
-`diagnostics` 包含投影待处理变更时的 `authored-lossy-projection` 警告，以及指出 `presentation` 缺失插件名的 `missing-static-presentation` 警告。
+`diagnostics` 包含 `authored-lossy-projection` 警告（在投影待处理变更时）以及列出 `presentation` 中遗漏的任何插件的 `missing-static-presentation` 警告。
 
 ## 后续步骤
 
--   探索 [HTML 序列化](/docs/html) 以导出内容。
--   了解在 [React 服务器组件](/docs/installation/rsc) 中使用 Plate。
--   参阅各插件文档了解其基础（非 React）导入方式。
+-   在在线 [导出示例](/blocks/export-demo) 中体验带样式及纯净的 HTML 导出。
+-   探索用于导出内容的 [HTML 序列化](/docs/html)。
+-   了解在 [React Server Components](/docs/static) 中使用 Plate 的方法。
+-   查阅各插件的基础（非 React）导入文档。
+
+## Pro 与 Business
+
+Plate Pro 提供了基于 `renderStaticHtml` 构建的 [`@plate-pro/docs-press`](/docs/pro/slices/docs-press)，用于静态 `/llms.txt`、`.md` 以及自托管 CSS `@page` 或 Typst PDF worker，并提供 [`@plate-pro/docs-press`](/docs/pro/slices/docs-press) 用于单一信息源的 Web、RSS 和基于表格的邮件 HTML 发布。Plate Business 增加了 [`@plate-business/compliance-pdf`](/docs/business/compliance-pdf)，用于零网络依赖、经脱敏的 HTML 转 PDF 渲染，支持司法取证水印、PDF 元数据清除以及签名 SHA-256 证明，并提供用于打印与脱敏校验的 [`plate verify`](/docs/business/verify) CI 套件。详见 [定价](/pricing)。

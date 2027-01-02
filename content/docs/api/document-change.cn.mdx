@@ -1,9 +1,9 @@
 ---
-title: 文档变更
-description: 检查提交回执、订阅文档编辑以及适配外部内容片段。
+title: "文档变更"
+description: "检查提交凭证、订阅文档编辑以及适配外部切片。"
 ---
 
-每次已提交的 `editor.update(...)` 都会发布一条 `Receipt`，包含应用于主文档、命名根、records 和选区的规范 `Change` 条目与 `Step` 载荷。
+每次提交 `editor.update(...)` 都会发布一个 `Receipt`，其中包含应用于主文档、次级根节点、记录和选区的规范 `Change` 条目以及 `Step` 载荷。
 
 ```typescript
 import { type Editor, hasEdits, valueOf } from "platejs";
@@ -19,13 +19,13 @@ export function watchDocumentEdits(
 }
 ```
 
-## 回执与步骤
+## Receipts 与 steps
 
-一条 `Receipt` 报告：
+`Receipt` 包含以下内容：
 
-- `changes`：本次提交按顺序应用的 `readonly Change[]`（当同步房间检查点替换文档时为空）。
-- `tags`：通过 `UpdateMeta` 传入的语义提交标签。
-- `hasEdits(receipt)`：当至少有一个步骤修改了文档内容、根或 records 时返回 `true`（忽略仅选区和暂存标记提交）。
+- `changes`：在本次提交中应用的有序 `readonly Change[]`（当同步协作室检查点替换文档时为空）。
+- `tags`：通过 `UpdateMeta` 提供的语义化提交标签。
+- `hasEdits(receipt)`：当至少有一个步骤修改了文档内容、根节点或记录时返回 `true`（忽略仅选区变更和存储标记的提交）。
 
 ```typescript
 import { type Editor, hasEdits, insertText } from "platejs";
@@ -49,7 +49,7 @@ export function insertAndCheck(editor: Editor, text: string) {
 
 ## 跨变更锚点
 
-使用 `doc.anchor(target)` 与 `doc.locate(anchor)` 在编辑、撤销/重做或同步提交之间固定 `Point` 或 `Span`：
+使用 `doc.anchor(target)` 和 `doc.locate(anchor)` 在编辑、撤销/重做或同步提交之间固定 `Point` 或 `Span`：
 
 ```typescript
 import { type Editor, type Span } from "platejs";
@@ -62,7 +62,7 @@ export function trackRangeAcrossEdits(editor: Editor, range: Span) {
 
 ## 适配外部内容
 
-解析、粘贴与导入边界以 `Slice` 表示开放内容。使用 `sliceOf(children, openStart?, openEnd?)` 构建片段，并通过 `insertSlice` 或可覆写的 `InsertSlice` 命令插入：
+解析、粘贴和导入边界以 `Slice` 形式承载开放内容。使用 `sliceOf(children, openStart?, openEnd?)` 构建切片，并通过 `insertSlice` 或可覆盖的 `InsertSlice` 命令插入它：
 
 ```typescript
 import {
@@ -84,7 +84,7 @@ export function insertParsedSlice(
 }
 ```
 
-对于不应与相邻文本块合并的闭合块，请省略 `openStart` 和 `openEnd`（默认均为 `0`）：
+对于不应与周围文本块合并的闭合块，省略 `openStart` 和 `openEnd`（两者均默认为 `0`）：
 
 ```typescript
 import { InsertSlice, sliceOf } from "platejs";
@@ -97,8 +97,8 @@ editor.update((tx) => {
 });
 ```
 
-使用 `encodeSlice`、`decodeSlice`、`parseSlice` 和 `copySlice` 在剪贴板或网络边界编解码片段。
+使用 `encodeSlice`、`decodeSlice`、`parseSlice` 和 `copySlice` 在剪贴板或网络边界之间编解码切片。
 
-## 导出
+## 导出项
 
 <ApiReference entrypoint="platejs" symbols={['hasEdits', 'sliceOf', 'insertSlice', 'InsertSlice', 'encodeSlice', 'decodeSlice', 'parseSlice', 'copySlice']} />

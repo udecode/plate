@@ -1,36 +1,33 @@
 ---
-title: 拖拽功能
-description: 拖拽区块，在同一文档内移动，或复制到另一个编辑器。
-docs:
-  - route: /docs/components/dnd
-    title: 可拖拽区块组件
+title: 拖放
+description: 拖动块在文档内移动它们，或在编辑器之间复制它们。
 ---
 
-<ComponentPreview name="dnd-demo" />
+<ComponentPreview name="dnd-demo" caption="Hover a block to reveal its drag handle and drag it above or below another block to reorder." />
 
 <PackageInfo>
 
-## 功能特性
+## 特性
 
-- 通过手柄拖拽区块。选中的区块，或列表项及其嵌套项，会一起移动，放下后保持区块选择。
-- 点击或右键点击手柄会区块选中其区块，包括点击选中的图片，此时区块高亮取代图片的选中边框和工具栏。
-- 每个视图在放置位置的边缘绘制一条放置指示线。
-- 在同一文档内拖拽会移动区块，拖到另一个编辑器会复制区块。按住 Option（macOS）或 Ctrl（其他平台）可改为复制。
-- 点击手柄打开区块操作菜单（上移、下移、移到旁边、剪切、复刻、删除、锁定/解锁；安装 `BlockMenuKit` 后还会显示转换为、Ask AI、缩进与对齐）。不可执行的边界移动会保持禁用，`Mod+Shift+ArrowUp` 和 `Mod+Shift+ArrowDown` 可移动光标所在的区块。
-- 在桌面端点击顶层区块手柄旁的 `+` 按钮可在下方插入空区块（安装 `SlashKit` 时会自动触发 `/` 菜单）。
-- 安装分栏后，把区块拖到另一个区块旁边，两者会并排放入一个新的分栏组；拖到已在分栏中的区块旁边，则为该分栏组添加一栏。在顶层区块旁，编辑器两侧的留白同样可以放置。手柄菜单提供同样的「移到前一项旁」和「移到后一项旁」。
-- 区块可以放到 schema 允许的任何位置，例如引用块、详情正文、分栏或表格单元格内。表格行、分栏、列表、详情摘要和上传保留各自的规则，指示线只显示可以放置的边缘。
-- 安装 React 版 `UploadPlugin` 后，拖入的文件会在指针所在的边缘变成上传。
+- 通过把手（handle）拖动块。选中的块，或列表项及其嵌套项，会一起移动，落位后的块保持块选中状态。
+- 点击或右键点击把手会块选中其对应的块，包括点击的图片，因此块高亮会取代图片的外圈光晕和工具栏。
+- 每个视图在放置落位的边缘绘制一个放置指示器。
+- 拖拽可以在单个文档内移动块，也可以将其复制到另一个编辑器中。在 macOS 上按住 Option 键，或在其他系统上按住 Ctrl 键，可改为复制。
+- 点击把手可打开块操作菜单（上移、下移、移至旁边、剪切、复制、删除和锁定/解锁；安装 `BlockMenuKit` 后还包括转换为、询问 AI、缩进和对齐）。不可达的边缘移动保持禁用状态，`Mod+Shift+ArrowUp` / `Mod+Shift+ArrowDown` 可围绕光标移动块。
+- 在桌面端点击顶层块把手旁的 `+` 按钮，可在下方插入一个空块（安装 `SlashKit` 后还会打开 `/`）。
+- 安装分栏后，将一个块放置在另一个块旁边，可将两者并排放置在一个新的分栏组中，或者在已处于分栏中的块旁添加一列。在顶层块旁边，编辑器的侧边内边距（padding）同样有效。把手菜单提供相同的“移至上一项旁边”和“移至下一项旁边”操作。
+- 只要 Schema 允许，块可以放置在任何地方，例如引用块、details 内容区、分栏或表格单元格内部。表格行、列、列表、details summary 以及上传块保留各自的规则，因此指示器仅显示允许放置的边缘。
+- 安装 React `UploadPlugin` 后，拖放的文件会在指针下方的边缘转换为上传块。
 
 </PackageInfo>
 
-## 套件使用
+## 套件用法
 
 <Steps>
 
 ### 安装
 
-`DndKit` 为任意层级的每个可选中区块添加手柄，例如引用块、详情、分栏和表格单元格内的区块，并且只显示最内层悬停区块的手柄。表格行、单元格、分栏项、详情摘要以及对象内的区块（例如白板的便签、形状或箭头标签）没有手柄。它还绘制放置指示线，并绑定键盘移动。拖放使用浏览器原生事件，不需要 provider 或额外依赖。
+`DndKit` 基于 `platejs/dnd`（`DndPlugin`）和 `platejs/dnd/react`（`DndPlugin`、`DndExternalDropProvider`、`useDndDropIndicator`、`readDndGutterTop`、`startNativeBlockDrag`、`setExternalDragGhost`、`copyBlockLink`）构建。它为任意深度的每个可选块添加一个把手（例如引用块、details、分栏和表格单元格内的块），并仅显示鼠标悬停的最内层块的把手。表格行、单元格、分栏项、details summary 以及对象内部的块（例如白板的便签、形状或箭头标签）不会获得把手。它还绘制放置指示器，将外部拖放（例如侧边栏页面）路由到块边缘或面板侧边停靠区，并绑定键盘移动操作。拖放使用浏览器的原生事件；不需要外部拖拽库或额外依赖。
 
 <ComponentSource name="dnd" />
 
@@ -54,25 +51,25 @@ const editor = createEditor({
 
 ### 多个编辑器
 
-<ComponentPreview name="dnd-multi-editor-demo" />
+<ComponentPreview name="dnd-multi-editor-demo" caption="Drag blocks between two separate editors to move or copy content across editor instances." />
 
-同一个编辑器上的两个 `EditorRoot` 是同一文档的两个视图，因此在它们之间拖拽会移动区块。拖放到另一个编辑器会复制，源编辑器保留原区块。
+基于同一个编辑器的两个 `EditorRoot` 是同一个文档的两个视图，因此在它们之间拖拽会移动块。放置到另一个独立的编辑器中则会执行复制，且源编辑器保留其块。
 
 ### 表格与分栏
 
-<ComponentPreview name="dnd-multi-editor-demo" defaultTab="table" />
+<ComponentPreview name="dnd-multi-editor-demo" defaultTab="table" caption="Drag table row handles to reorder rows and drag external blocks into or out of table cells." />
 
-复制的 `table` 和 `column` 组件会添加各自的行手柄和分栏手柄。行只能落在同一表格的行旁边，表格会拒绝会拆分合并单元格的拖放。分栏只在所属分栏组内重新排序。其他区块可以拖入单元格或分栏。
+复制的 `table` 和 `column` 组件添加了它们各自的行和列把手。行只能落在同一表格的行旁边，且表格会拒绝导致拆分合并单元格的放置。列在其组内重新排序。其他块可以放置到单元格或列中。
 
-把区块拖到顶层区块的行内结束边缘（从左到右的文本中为右侧边缘），并处于其高度的中间一半时，指示线变为竖线：放下后两个区块进入一个新的两栏分栏组。顶层区块旁的编辑器两侧留白在区块的整个高度内效果相同。右侧留白把拖入的区块放在它之后，左侧留白放在它之前。指针要比拖拽起点再偏出 20px，留白才生效，因此从留白中的手柄直接向下拖仍会落在上方或下方。拖到分栏内某个区块的旁边，会为该分栏组添加一栏，最多五栏。分栏组不会嵌套在另一个分栏组中，表格单元格、引用块或详情正文内的区块不接受侧边放置。
+将块拖放到顶层块的行内末尾边缘（在从左到右文本中为右边缘）的高度中间半区，指示器将变为垂直方向：放置操作会将这两个块放入一个新的双栏组中。顶层块旁边的编辑器侧边内边距在其整个高度范围内也有相同效果。右侧内边距将放置的块置于其后，左侧内边距则置于其前。仅当指针超过拖拽起始点 20px 时，内边距判定才会生效，因此直接从内边距中的把手向下拖拽仍然会落在上方或下方。在分栏内部的块旁边拖放，会在该组中添加一列，最多支持五列。一个分栏组绝不会嵌套在另一个分栏组中，并且表格单元格、引用块或 details 内容区内的块不接受侧边放置。
 
 ### 文件拖放
 
-React 版 `UploadPlugin` 会放置拖入的文件，复制的 [Upload](/docs/upload) 套件会安装它。文件拖放显示相同的指示线，只会落在能放下每个文件各一个上传区块的位置。如果浏览器在拖动时隐藏文件数量，指示线只按一个区块检查。放下时会检查每个文件。被拒绝的拖放不会插入任何内容。
+React `UploadPlugin` 负责放置拖入的文件，复制的 [Upload](/docs/upload) 套件会安装它。文件拖放显示相同的指示器，并且仅落在每个文件可生成一个上传块的位置。若浏览器在拖拽过程中隐藏了文件数量，指示器将按照单块进行校验。放置操作本身会检查每个文件。被拒绝的放置不会插入任何内容。
 
-## 自定义拖拽手柄
+## 自定义拖拽把手
 
-编辑器自己处理每个 `dragover` 和 `drop`。它解析放置位置、发布指示线并执行转移。手柄只负责开始拖拽，组件负责绘制指示线。
+编辑器自身处理所有 `dragover` 和 `drop` 事件。它寻找落位点、发布指示器并执行传输。把手仅用于启动拖拽，由一个组件负责绘制指示器。
 
 ```tsx
 import {
@@ -127,13 +124,13 @@ function DropIndicator() {
 export const DragHandlePlugin = definePlugin({ key: 'dragHandle', build() { return []; } });
 ```
 
-这个 match 为任意层级的每个可选中区块添加手柄；只给顶层区块添加时检查 `chainAt(editor.state, point(block.start, block.root)).length === 1`。复制的套件还会跳过父节点为对象的区块（例如白板便签、形状或箭头标签），避免悬浮拖拽手柄遮挡紧凑的图形。没有可拖拽内容时，例如区块已被删除，`drag.start` 返回 `null`。拖拽期间，每个被拖拽的区块都带有 `data-editor-dragging`，上面的包装组件据此降低其不透明度。只读视图开始的拖拽只能复制。
+该匹配项为任意深度的每个可选块赋予一个把手；若仅匹配顶层块，可检查 `chainAt(editor.state, point(block.start, block.root)).length === 1`。复制的套件还会跳过父级为对象的块（例如白板便签、形状或箭头标签），以避免悬浮拖拽把手干扰紧凑的图形形状。当无法拖拽任何内容（例如已删除的块）时，`drag.start` 返回 `null`。在拖拽进行期间，每个被拖拽的块都会附带 `data-editor-dragging` 属性，上面的包装器会将其调暗。只读视图将启动仅复制的拖拽。
 
-指示线在每次 `dragover` 时移动，因此用 `transform` 定位，它不会触发布局。分栏项水平排列，其指示线为 `axis: 'x'`。用 `line.x`、`line.y` 和 `line.height` 绘制竖线。
+指示器在每次 `dragover` 时都会移动，因此使用 `transform` 对其定位，这样可以跳过重排（layout）。分栏项呈水平排列，因此它们的指示器属性为 `axis: 'x'`。使用 `line.x`、`line.y` 和 `line.height` 绘制垂直线。
 
 ### 拖拽图像
 
-`drag.start` 还返回被拖拽区块的惰性克隆（移除其中的 `iframe`、`embed` 和 `object` 后代，避免嵌入内容阻塞拖拽启动），以及指针相对第一个区块的偏移。套件的 `startBlockDrag` 最多以半透明、无背景的方式放置前三个区块（选中更多区块时附带 `+N more` 标记），并交给浏览器作为拖拽图像：
+`drag.start` 还会返回被拖拽块的非活跃克隆节点（剔除 `iframe`、`embed` 和 `object` 后代，以避免嵌入内容拖慢拖拽启动）以及指针相对于第一个块的偏移量。套件的 `startBlockDrag` 会在被拖拽块上方以半透明度放置最多三个块（选中更多块时追加一个 `+N more` 胶囊标记），且不带背景，然后将它们作为拖拽图像交给浏览器：
 
 ```tsx
 import { resolveDOMNode } from 'platejs/dom';
@@ -172,11 +169,11 @@ function DragImageButton({ editor, nodeKey }: NodeViewProps) {
 }
 ```
 
-指针下只跟随半透明的区块。自带背景的区块，例如代码块或表格单元格，会保留半透明的背景。
+只有淡化的块会跟随指针。自行绘制背景的块（如代码块或表格单元格）会保留该背景并保持半透明度。
 
-## 以代码移动区块
+## 以编程方式移动块
 
-`replace` 执行与放置相同的规则。每次调用是一个撤销步骤，并返回其结果。
+`replace` 执行与放置相同的规则。每次调用都是一个撤销步骤，并返回其执行结果。
 
 ```tsx
 import { type NodeKey, elementOf, move, point } from 'platejs';
@@ -195,7 +192,7 @@ function moveBlockAfter(sourceKey: NodeKey, targetKey: NodeKey) {
 }
 ```
 
-`to` 也接受 `'next'` 和 `'previous'`，在父级内将区块越过最近的同级区块并保留选区；位于不同父级下的区块会以 `policy` 拒绝。不传 `nodes` 时，转移携带 `sliceOf(editor)` 返回的区块。传入 `announce` 可在移动完成时向屏幕阅读器播报：
+使用 `platejs/dnd` 中的 `dndStartDrag` 和 `dndDropBlock` 来驱动编程式拖放移动：
 
 ```tsx
 import { blocksIn, span } from 'platejs';
@@ -208,11 +205,11 @@ if (first && second) {
 }
 ```
 
-传入另一个编辑器作为 `from`，即可从该编辑器移动或复制。在相互独立的编辑器之间，移动总是复制。
+传入带有另一个编辑器的 `from`，以从中移动或复制。在独立编辑器之间，移动操作始终表现为复制。
 
-移动或复制到某个 `point` 的文本会像粘贴一样落在该处。[`insertSlice`](/docs/clipboard#where-a-paste-lands) 决定落地内容，因此列表项采用落点所在列表项的层级。若落地会改变被移动内容的文本或标记，或改变其携带的区块的类型或属性（声明了 `landing: 'rebase'` 或 `'adopt'` 的元素属性除外），移动以 `lossy` 拒绝。移动不检查被移动文本在落点处并入的区块及其外层区块，但会检查它携带的其他所有区块，包括空的最后一个区块。封闭区块（例如标题）不会并入任何区块。移动落在空区块中时，被移动的区块可以继承被替换区块的属性。复制或移动到区块边缘的区块保持各自的层级，并采用 [`insertSlice`](#塑造落地区块) / `insertSlice` 给出的属性，例如旁边的列表。
+移动或复制到 `point` 的文本会像粘贴一样落在该处。[`insertSlice`](/docs/clipboard#where-a-paste-lands) 决定其结构形态，因此列表项会继承其落入项的深度。当落位会改变文本、标记或所携带块的类型/属性（除非元素属性声明为 `landing: 'rebase'` 或 `'adopt'`）时，移动将被拒绝并返回 `lossy`。它不检查移动文本在放置点加入的块或包含它的块，但会检查移动所携带的所有其他块，包括末尾的空块。闭合块（例如标题）不与任何内容合并。在空块中，移动的块可能会继承被替换块的属性。复制或移动到边缘的块保留它们自身的深度，并获取 [`insertSlice`](#shape-dropped-blocks) / `insertSlice` 赋予它们的属性，例如其旁边的列表属性。
 
-`to` 也接受区块的一侧 `{ key, side: 'start' | 'end' }`。当某个功能（例如分栏插件）构建侧边放置时，区块会落到它旁边。侧边只接受同一文档内的移动；复制会以 `policy` 拒绝。像手柄菜单一样，在提供操作之前先检查：
+`to` 还接受块的侧边 `{ key, side: 'start' | 'end' }`，当有特性支持侧边落位时（例如 Column 插件），会将块放置在其旁边。侧边仅接受同一文档内的移动；复制操作会被拒绝并返回 `policy`。在提供该操作之前先行询问，把手菜单正是这样做的：
 
 ```tsx
 import { type NodeKey, elementOf, move, point } from 'platejs';
@@ -231,9 +228,9 @@ function moveBlockBeside(sourceKey: NodeKey, previousKey: NodeKey) {
 }
 ```
 
-### 拒绝放置
+### 拒绝落位
 
-区块落在目标 schema 接受它的任何位置。schema 允许但功能不允许的放置，例如把表格行放进另一个表格，由插件通过 `transferFacet` 贡献拒绝。它在列表等功能调整之后，对每次拖拽、键盘移动和 `replace` 调用的最终边缘运行。
+块只要满足目标 Schema 允许即可落位。当 Schema 允许但具体特性不允许（例如拖入另一个表格的行）时，插件可通过 `transferFacet` 处理器进行拒绝。在列表等特性完成调整后，它会在每次拖拽、键盘移动和 `replace` 调用的最终边缘上运行。
 
 ```tsx
 import { definePlugin } from 'platejs';
@@ -242,13 +239,13 @@ import { definePlugin } from 'platejs';
 export const PinnedPlugin = definePlugin({ key: 'pinned', build() { return []; } });
 ```
 
-输入还包含源视图（`from`）、`intent`（`move` 或 `copy`）、`payload` 以及文档之间的 `relation`。第二个参数是目标视图。
+输入还包含源视图（`from`）、意图（`intent`，`move` 或 `copy`）、有效载荷（`payload`）以及文档间关系（`relation`）。第二个参数是目标视图。
 
-若要移动或自定义落点边缘（例如越过列表项的嵌套项），通过 `insertSlice.of({ check, copy, move, nodes })` 贡献处理器；随后由 schema 和 `transferFacet` 检查最终落点。
+要移动或自定义落位边缘（例如跳过列表项的嵌套项），可以通过 `transferFacet` 提供一个处理器；随后 Schema 和传输处理器会检查最终的落位。
 
-### 塑造落地区块
+### 定型放置的块
 
-区块副本或被移动的区块可以通过 `insertSlice` 和 `insertSlice` 从落点获取属性，正如 List 让落地的列表项加入旁边的列表。在 `schemaContribution(...)` 中为每个属性声明 `landing: 'adopt'`，并在同一插件的 `build()` 数组中提供 `insertSlice`：
+块的复制或移动可以通过 `insertSlice` 和 `insertSlice` 从落位点继承属性，正如 List 会将放置的项纳入其旁边的列表中一样。在 `schemaContribution(...)` 中使用 `landing: 'adopt'` 声明每个要继承的属性，并在同一个插件 `build()` 数组中提供 `insertSlice`：
 
 ```tsx
 import {
@@ -274,11 +271,11 @@ export const GroupPlugin = definePlugin({
 });
 ```
 
-若补丁设置的属性未被该节点类型以 `landing: 'adopt'` 声明，或作用于 `type`、内容根，或位于 payload 之外，整个传输会以 `policy` 拒绝，因此示例只修补落地的段落。移动保留其区块及其键。编辑器在同一次更新中把补丁设置到被移动的区块上，因此一次撤销即可还原两者。把属性设为 `null` 的移动补丁以 `policy` 拒绝。schema 和否决判断打过补丁的区块。放置指示器也会运行该读取，每个候选边缘一次，因此它只绘制放置会接受的边缘。
+如果对节点类型未声明 `landing: 'adopt'` 的属性、对 `type` 或内容根节点、或在有效载荷之外进行补丁修改，整个传输将被拒绝并返回 `policy`，因此本示例仅对放置的段落应用补丁。移动操作会保留其块及键名。编辑器会在同一次更新中对移动的块设置补丁，因此一次撤销即可恢复两者。设置为 `null` 的移动补丁将被拒绝并返回 `policy`。Schema 和否决逻辑（veto）会对打了补丁的块进行校验。放置指示器也会执行读取操作，针对每个候选边缘执行一次，因此它仅绘制拖放允许落位的边缘。
 
-### 在区块旁构建
+### 在块旁构建
 
-只有当某个功能通过 `insertSlice` 处理侧边传输时，区块侧边的放置才会落下。分栏插件通过 `insertSlice.of({ check, move })` 检查并执行侧边放置：
+只有当某个特性通过 `transferFacet` 处理侧边传输时，块侧边的放置才能生效：
 
 ```tsx
 import { definePlugin, provide, transferFacet } from 'platejs';
@@ -294,75 +291,64 @@ export const SideColumnDropPlugin = definePlugin({
 });
 ```
 
-有 `target` 时，shell 取代目标的位置，目标移入该槽位。没有它时，返回 `ancestor` 和 `edge`，把 shell 放在目标（或其向上若干层的祖先）之前或之后，分栏插件正是这样在区块所在的栏旁添加一栏。拖动的区块移入 `payload` 槽位，全部在一个撤销步骤内完成。功能族超出自身的目标，例如带嵌套项的列表项，会被拒绝。schema 检查填充后的 shell 和每个槽位，每个否决在设置了 `wrap` 时运行；取代目标位置的 wrap 还会把目标作为 payload 再运行一次否决。
+带有 `target` 时，外壳（shell）会替代目标的位置，目标则移入该槽位中。不带时，返回 `ancestor` 和 `edge` 可将外壳置于目标之前或之后，或者其向上数级的祖先节点之前或之后，正如 Column 在某个块所在列旁边新增一列所做的那样。被拖拽的块移入 `payload` 所在的槽位，所有操作都在一个撤销步骤内完成。其特性族范围超出自身的目标（例如带有嵌套项的列表项）将被拒绝。Schema 会检查填充后的外壳及各个槽位，并且所有否决逻辑都会在设置了 `wrap` 的情况下运行；替代目标位置的包裹操作还会以目标作为有效载荷运行否决逻辑。
 
 ## API 参考
 
 ### `replace(editor, input)`
 
-<API name="move">
-<APIParameters>
-  <APIItem name="input" type="TransferInput">
-    <APISubList>
-      <APISubListItem parent="input" name="to" type="{ key: NodeKey; edge: 'before' | 'after' } | { key: NodeKey; side: 'start' | 'end' } | { point: Point } | 'next' | 'previous'">
-        放置位置：某个区块之前或之后、某个区块的一侧、某个文本点，或越过一个同级区块。
-      </APISubListItem>
-      <APISubListItem parent="input" name="nodes" type="NodeKey[]" optional>
-        要移动的区块，以 `from` 中的键表示。**默认值：** 选中的区块，或包含选区的区块。
-      </APISubListItem>
-      <APISubListItem parent="input" name="range" type="Range" optional>
-        要移动的文本，代替区块。移动携带的正是删除该范围会移除的内容：开始或结束于行内 void（例如提及）内部的范围会带走该 void；把位于区块开头的结束点退回到前一个区块之后，若范围仍有边缘位于其他不可编辑元素内部，则以 `lossy` 拒绝；而删除后不移除任何内容的范围会以 `no-op` 拒绝。
-      </APISubListItem>
-      <APISubListItem parent="input" name="from" type="Editor" optional>
-        源编辑器或视图。**默认值：** 执行转移的编辑器。
-      </APISubListItem>
-      <APISubListItem parent="input" name="announce" type="string" optional>
-        转移完成时播报的屏幕阅读器消息。
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-</APIParameters>
+**参数**
 
-<APIReturns type="TransferOutcome">
-  <APIItem name="status" type="'moved' | 'copied' | 'refused'">
-    `moved` 和 `copied` 以 `at` 给出放置后的选区。`copied` 给出其 `reason`，例如另一个编辑器对应 `independent`。`refused` 给出 `reason`：`inside-source`、`lossy`、`no-op`、`policy`、`read-only-target`、`schema` 或 `source-missing`。
-  </APIItem>
-</APIReturns>
-</API>
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `input` | `TransferInput` | 拖拽传输输入选项。 |
+| `input.to` | `{ key: NodeKey; edge: 'before' \| 'after' } \| { key: NodeKey; side: 'start' \| 'end' } \| { point: Point } \| 'next' \| 'previous'` | 有效载荷的落位位置：块之前或之后、块旁边、文本点、或越过同级节点一步。 |
+| `input.nodes` | `NodeKey[]` *(可选)* | 要移动的块，按 `from` 中的键指定。**默认值：** 选中的块，或包含选区的块。 |
+| `input.range` | `Range` *(可选)* | 代替块进行移动的文本。移动携带删除该范围所移除的内容：起点或终点位于行内 void（例如 mention）内部的范围会包含该 void；当块开头的终点回退到前一个块后，若边缘仍位于任何其他不可编辑元素内部，则拒绝并返回 `lossy`；删除未移除任何内容的范围拒绝并返回 `no-op`。 |
+| `input.from` | `Editor` *(可选)* | 源编辑器或视图。**默认值：** 执行传输的编辑器。 |
+| `input.announce` | `string` *(可选)* | 传输落位时向屏幕阅读器播报的消息。 |
 
-### 复制移动
+**返回值** (`TransferOutcome`)
 
-输入与 `replace` 相同，并保留源内容。
-
-### 落点校验
-
-`editor.can((tx) => ...)` 在不执行移动（或传入 `intent: 'copy'` 时复制）的情况下判断是否接受，使用放置指示线所依据的同一套 schema、不可写检查、重定向和否决。返回 `{ admitted: true, to }` 或 `{ admitted: false, reason }`。只在提交时才发现的拒绝（例如有损放置）不会被预测。
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `status` | `'moved' \| 'copied' \| 'refused'` | `moved` 和 `copied` 将落位后的选区作为 `at` 包含在内。`copied` 会给出其 `reason`，例如针对另一个编辑器返回 `independent`。`refused` 会给出 `reason`：`inside-source`、`lossy`、`no-op`、`policy`、`read-only-target`、`schema` 或 `source-missing`。 |
 
 ### `sliceOf(editor, options?)`
 
-`sliceOf(editor, options?: { node?: ElementNode | NodeKey }): NodeKey[]` 返回转移携带的区块，例如列表项及其嵌套项。传入 `node` 时返回手柄的区块：选区包含 `node` 时为选中的区块，否则只有 `node`。不传时返回选中的区块，或包含选区的区块。把结果作为 `nodes` 传给 `replace(editor, ...)`。
+`sliceOf(editor, options?: { node?: ElementNode | NodeKey }): NodeKey[]` 返回传输所携带的块，例如带有嵌套项的列表项。传入 `node` 时，它返回把手对应的块：当选区包含 `node` 时返回选中的块，否则仅返回 `node`。不传时，返回选中的块，或包含选区的块。可将结果作为 `nodes` 传给 `replace(editor, ...)`。
 
-### `DndPlugin`
+### `useDropIndicator`
 
-`useDropIndicator(): DropIndicator | null` 读取当前视图的放置指示线。
+`useDropIndicator(): DropIndicator | null` 读取当前视图的放置指示器。
 
-<API name="DropIndicator">
-<APIAttributes>
-  <APIItem name="key" type="NodeKey">
-    放置位置所在的区块。
-  </APIItem>
-  <APIItem name="edge" type="'before' | 'after'">
-    该区块的哪一侧。
-  </APIItem>
-  <APIItem name="axis" type="'x' | 'y'">
-    纵向堆叠的区块为 `y`，分栏等横向排列的项以及区块侧边的放置为 `x`；此时 `edge` 表示左侧（`before`）或右侧（`after`）。
-  </APIItem>
-  <APIItem name="line" type="{ x: number; y: number; width: number; height: number }">
-    边缘在视口中的矩形：`y` 轴时高度为零，`x` 轴时宽度为零。
-  </APIItem>
-</APIAttributes>
-</API>
+**属性**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `key` | `NodeKey` | 放置落位所在边缘相邻的块。 |
+| `edge` | `'before' \| 'after'` | 该块的一侧。 |
+| `axis` | `'x' \| 'y'` | 堆叠块为 `y`，并排项（如分栏）以及块侧边放置为 `x`，此时 `edge` 表示左侧（`before`）或右侧（`after`）。 |
+| `line` | `{ x: number; y: number; width: number; height: number }` | 边缘的视口矩形，在 `y` 轴上高度为零，在 `x` 轴上宽度为零。 |
 
 ### DOM 拖拽 API
 
-[`DndPlugin`](/docs/api/dom#drag-and-drop)、`DndPlugin` 和 `DndPlugin` 用于以代码驱动拖拽，例如不是原生 draggable 的自定义手柄。
+[`DndPlugin`](/docs/api/dom#drag-and-drop) 为自定义把手驱动拖拽会话和放置目标。
+
+
+## 验证行为
+
+<SpecList spec="dnd" />
+
+## 组件
+
+为该插件安装复制的 UI 组件：
+
+```bash
+npx shadcn@latest add @plate/dnd
+```
+
+<ComponentProps name="dnd" />
+## Pro 与 Business
+
+Plate Pro 提供了 `Plate Space` 和 `Paper` 旗舰模板，内置块拖拽把手、多栏放置布局以及位于 [`@plate-pro/playwright-suite`](/docs/pro/slices/playwright-suite) 中的跨浏览器 Playwright 检查。请参阅[定价](/pricing)。

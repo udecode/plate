@@ -1,27 +1,44 @@
 ---
-title: 移动端离线同步 SDK
-description: 将无头 Expo 与 react-native-webview 离线同步 SDK 接入你自己的移动应用，包含 Bearer 认证桥接、SQLite 缓存与发件箱、DO WebSocket 网关与壳层控制助手。
+title: Mobile Sync SDK
+description: 将 Plate 离线同步嵌入到你自有的 Expo 和 react-native-webview 应用中，提供无头 Bearer 身份验证桥接、SQLite 缓存与发件箱、Durable Object WebSocket 网关以及外壳控制器辅助方法。
 ---
 
 <ProSliceInfo name="mobile-sync" />
 
-`@plate-pro/mobile-sync` 是**无头 TypeScript SDK**，而非独立成品移动应用。请自行提供 Expo Router 页面、导航与界面样式，并在 MIT `@plate/mobile-webview-bridge` 之上接入以下模块（参见 [Mobile WebView](/cn/docs/mobile)）。
+`@plate-pro/mobile-sync` 是一个**独立的无头 TypeScript SDK**，用于将 Plate 离线同步接入你现有的 Expo 应用。你可以基于 MIT 许可的 `@plate/mobile-webview-bridge`（参见 [Mobile WebView](/docs/mobile)）自带 Expo Router 页面、导航栏界面和样式，或者从 [Plate Space](/docs/pro/templates#plate-space) 里的抢先预览版 Expo iOS 和 Android 配套应用开始。
 
-## 包含模块
+## 包含内容
 
-- **认证桥接（`mobile-auth.ts`）：** Better Auth Bearer 会话管理、SecureStore 持久化、短期房间令牌签发与可选生物识别锁。
-- **离线 SQLite 存储（`offline-sqlite-store.ts`）：** 本地 `expo-sqlite` 文档缓存、全文索引与可合并的离线变更发件箱。
-- **Durable Object WebSocket 网关（`mobile-sync-gateway.ts`）：** 运行在自有 Cloudflare Worker 中的移动端 WebSocket 鉴权与 `Origin: null` 校验网关，前置对接 `@plate-pro/collab-do`。
-- **壳层控制助手（`mobile-sync-shell.ts`）：** 协调鉴权刷新、离线队列重放与 iOS `WKWebView` / Android 渲染进程终止恢复的桥接控制器。
+- **身份验证桥接 (`mobile-auth.ts`)：** Better Auth Bearer 会话生命周期、SecureStore 持久化（规避 WebView `file://` cookie 限制）、短期文档房间 token 签发以及可选的生物识别锁定辅助方法。
+- **离线 SQLite 存储 (`offline-sqlite-store.ts`)：** 本地 `expo-sqlite` 文档缓存、全文搜索索引以及带有冲突合并处理的离线变更发件箱。
+- **Durable Object WebSocket 网关 (`mobile-sync-gateway.ts`)：** 位于 `@plate-pro/collab-do` 前端的自托管 Cloudflare Worker 网关，强制执行移动端 WebSocket 升级验证和来源检查（针对打包 WebView 处理 `Origin: null`）。
+- **外壳控制器辅助方法 (`mobile-sync-shell.ts`)：** 可复用的 `react-native-webview` 桥接控制器，协调身份验证刷新、离线队列重放以及 iOS `WKWebView` 或 Android 渲染器终止后的恢复。
 
 ## 安装与部署
 
 ```bash
 npx shadcn@latest add @plate-pro/mobile-sync
-npx @platejs/cli@beta sync @plate-pro/mobile-sync
-npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY --skills plate-deploy-expo
+npx @platejs/cli sync @plate-pro/mobile-sync
 ```
 
-## 配套 Business 安全包
+同步 `plate-deploy-expo` Pro skill，将 SDK 接入你的 Expo 项目、验证桥接，并使用你自己的 EAS 凭据和签名配置构建：
 
-- [`@plate-business/security-kernel`](/cn/docs/business/security-kernel)（核心）
+```bash
+npx @platejs/cli skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY --skills plate-deploy-expo
+```
+
+## 附带私有参考文档
+
+安装或同步会复制 `@lib/mobile/README.md`，其中包含导出的控制器 API、SQLite 模式设置、Cloudflare Worker 网关路由、WebView 桥接选项以及 Expo EAS 部署说明。
+
+## 搭配 Business 包
+
+- [`@plate-business/security-kernel`](/docs/business/security-kernel) (Core)：在同步的 Durable Object 房间内强制执行传输层与作用域镜头脱敏、token 作用域以及审计跟踪。
+
+## 相关内容
+
+- [Mobile WebView](/docs/mobile)
+- [Cloudflare DO Collab](/docs/pro/slices/collab-do)
+- [Pro Templates](/docs/pro/templates)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

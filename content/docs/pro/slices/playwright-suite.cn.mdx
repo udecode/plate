@@ -1,29 +1,30 @@
 ---
-title: Playwright 验证套件
-description: 运行真实浏览器 Playwright 测试，覆盖键盘输入、IME 组合输入、斜杠菜单、表格、Ink 手写笔画、双标签页同步、本地优先 E2EE 同步、FTS5 工作区搜索、分支审阅合并与移动端视口。
+title: Playwright 测试套件
+description: 针对键入、输入法（IME）输入、斜杠菜单、表格、Ink 笔触、双标签页同步、Local-first E2EE 同步、FTS5 工作区搜索、分支审查合并以及移动端视口运行真实浏览器 Playwright 检查。
 ---
 
 <ProSliceInfo name="playwright-suite" />
 
 ## 解决的问题
 
-- 验证真实浏览器中的编辑交互，覆盖 ASCII 输入、IME 组合输入提交、斜杠命令插入以及表格 Tab 导航。
-- 在升级后自动验证 Ink 画布笔画输入、双标签页实时同步收敛以及窄屏移动端视口编辑体验。
-- 验证本地优先离线编辑重载持久化、冷合并冲突解决、盲中继 E2EE 密文不透明性以及撤销后的密钥纪元拒绝。
-- 验证实时 FTS5 BM25 搜索延迟、增量变更查询 UI 更新以及多文档分支审阅原子合并与锁定/私密文件排除。
-- 直接接收标准 Playwright `Page` 与 `APIRequestContext` 实例并支持自定义路由与选择器，可无缝接入你现有的测试运行器。
-- 在本地或你自己的 CI 流水线中独立运行，不向任何外部主机发送应用构建产物或流量。
+包含分布在 18 个文件中的 16 个可运行 Playwright 验证测试套件（包括共享工作区辅助函数和指南）：
+
+- **核心编辑器与移动端：** 验证键入、IME 输入法组合、斜杠命令、表格 Tab 键导航、Ink 笔触、双标签页同步以及窄屏移动端视口。
+- **工作区与 Local-first E2EE：** 覆盖跨页面重载的离线编辑持久化、冷合并冲突解决、盲中继 E2EE 密文不透明性、吊销后密钥纪元（key-epoch）拒绝、FTS5 搜索延迟以及原子化多文档分支审查合并。
+- **Agent、共享与发布：** 测试 Agent 工作区和 Queue/Steer 编辑器、MCP App 与工作区 AI、supertag 类型及迁移，以及文档共享、Page Chrome 和 Format Blocks。
+- **音频、记忆与调研：** 验证文档音频播放、内联 Audio Summary 触发器、语音听写、Agent 项目记忆、无痕模式、线程分支、Always Ask 自动化以及深度调研引用。
+- **即插即用的自托管运行器：** 接受标准的 Playwright `Page` 和 `APIRequestContext` 实例，提供可配置的路由与选择器，可在本地及自建 CI 中运行，零外部网络流量。
 
 ## 快速开始
 
-```ts
+```ts title="tests/editor.spec.ts"
 import { expect, test } from '@playwright/test';
 
 import {
   runMobileViewportProof,
   runSlashCommandProof,
   runTypingAndImeProof,
-} from '../tests/e2e/plate-proof-suite';
+} from './e2e/plate-proof-suite';
 
 const config = { baseUrl: 'http://localhost:3000', editorPath: '/editor' };
 
@@ -36,12 +37,12 @@ test('verifies core editor flows', async ({ page }) => {
 });
 ```
 
-### 本地优先工作区、E2EE 盲中继、FTS5 搜索与分支审阅
+### Local-first 工作区、E2EE 中继、FTS5 搜索与分支审查
 
-```ts
+```ts title="tests/workspace-local-sync.spec.ts"
 import { test } from '@playwright/test';
 
-import { defineWorkspaceLocalSyncProofSuite } from '../tests/e2e/workspace-local-sync-proof-suite';
+import { defineWorkspaceLocalSyncProofSuite } from './e2e/workspace-local-sync-proof-suite';
 
 defineWorkspaceLocalSyncProofSuite({
   baseUrl: 'http://localhost:3000',
@@ -68,13 +69,13 @@ defineWorkspaceLocalSyncProofSuite({
 });
 ```
 
-## 内置私有参考文档
+## 包含私有参考文档
 
-通过 `npx shadcn@latest add @plate-pro/playwright-suite` 安装或通过 `npx @platejs/cli@beta sync @plate-pro/playwright-suite` 更新时，还会将 `plate-proof-suite.md` 复制到测试助手文件旁。该私有参考文档记录了每个验证函数、选择器覆盖项、超时配置以及 CI 集成说明。
+通过 `npx shadcn@latest add @plate-pro/playwright-suite` 安装或使用 `npx @platejs/cli sync @plate-pro/playwright-suite` 更新时，还会将 `~/tests/e2e/plate-proof-suite.md` 复制到代码仓库中的测试辅助函数旁。该私有参考文档记录了核心验证函数、选择器覆盖、超时配置以及 CI 集成注意事项。
 
-## 相关文档
+## 相关内容
 
-- [单元测试](/cn/docs/unit-testing)
-- [Plate Verify CI](/cn/docs/business/verify)
-- [Pro 安装指南](/cn/docs/pro/installation)
-- [定价](/cn/pricing)
+- [单元测试](/docs/unit-testing)
+- [Plate Verify CI](/docs/business/verify)
+- [Pro 安装](/docs/pro/installation)
+- [价格](/pricing)

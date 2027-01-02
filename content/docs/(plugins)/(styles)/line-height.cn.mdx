@@ -1,57 +1,73 @@
 ---
 title: 行高
+description: 设置块级行高、段前段后间距以及分页流控制。
 docs:
   - route: /docs/components/line-height-toolbar-button
     title: 行高工具栏按钮
 ---
 
-<ComponentPreview name="line-height-demo" />
+`LineHeightPlugin` 在目标块上存储行高（`lineHeight`）和段落间距（`spaceBefore` 和 `spaceAfter`，单位为 CSS 像素）。`PageFlowPlugin` 在 `LineHeightKit` 中与其搭配使用，用于控制分页流（`keepWithNext`、`keepLinesTogether`、`pageBreakBefore` 和 `widowControl`）。未设置这些属性的块遵循主题默认值。
+
+<ComponentPreview name="line-height-demo" caption="Select a paragraph and change its line height, paragraph spacing, or Keep with next flow from the toolbar dropdown." />
 
 <PackageInfo>
 
 ## 功能特性
 
-- 为段落、标题等块级元素应用自定义行高
-- 以正数形式在目标块级元素上保存 `lineHeight` 属性
-- 没有 `lineHeight` 的块跟随主题行高
+- 块级 `lineHeight` 存储为正数，段落间距 `spaceBefore` 与 `spaceAfter` 以 CSS 像素存储。
+- 官方第一方 `PageFlowPlugin` 支持 `keepWithNext`、`keepLinesTogether`、`pageBreakBefore` 和 `widowControl`，并带有 `@media print` 分页提示和实时 `PaginationContent` 属性。
+- 支持 HTML（`line-height`、`margin-top`、`margin-bottom`、`data-editor-space-before`、`data-editor-space-after` 和 `data-editor-keep-with-next`）与 DOCX（`w:before`、`w:after`、`w:keepNext`、`w:keepLines`、`w:pageBreakBefore` 和 `w:widowControl`）双向转换。
+- `LineHeightPlugin` 支持可配置的目标块类型。
+- 独立的 `lineHeightSet`、`lineHeightClear`、`lineHeightSetSpacing`、`lineHeightClearSpacing`，以及 `pageFlowSetKeepWithNext`、`pageFlowSetKeepLinesTogether`、`pageFlowSetPageBreakBefore`、`pageFlowSetWidowControl`、`pageFlowClear` 辅助函数。
+- Registry 下拉工具栏，带有行高预设、段前/段后间距切换与自定义磅值输入，以及“与下段同页”切换项。
 
 </PackageInfo>
 
-## 套件使用
+## Kit 用法
 
 <Steps>
 
-### 安装
+### 添加 Kit
 
-最快捷的方式是使用 `LineHeightKit`。它包含预配置的 `LineHeightPlugin`，可安全地用于客户端和服务端渲染，并针对段落和标题元素。
+在实时和静态 Plate UI 配置中使用 `LineHeightKit`。该服务端安全的 kit 打包了以段落和所有标题级别为目标的 `LineHeightPlugin` 以及 `PageFlowPlugin`。
 
 <ComponentSource name="line-height" />
 
-- 配置 `Paragraph` 和 `Heading` 元素（H1-H6）支持 `lineHeight` 属性
-
-### 添加套件
-
-将套件添加到插件中：
-
 ```tsx
 import { createEditor } from "platejs";
+
 import { LineHeightKit } from "@/components/editor/line-height";
 
-const editor = createEditor({
-  plugins: [
-    // ...其他插件,
-    ...LineHeightKit,
-  ],
+export const editor = createEditor({
+  plugins: [...LineHeightKit],
 });
+```
+
+### 添加工具栏控件
+
+当编辑器需要行高控件时，单独安装 `LineHeightToolbarButton`。
+
+```bash
+npx shadcn@latest add @plate/line-height-toolbar-button
+```
+
+下拉菜单列出了预设值 `1`、`1.2`、`1.5`、`2` 和 `3`，清除 `lineHeight` 的“默认”项，段前段后间距的快捷切换与磅值输入（`setSpacing` 和 `clearSpacing`），以及在安装了 `PageFlowPlugin` 时显示的 **与下段同页**（Keep with next）切换开关。未设置行高的块勾选“默认”，包含多种不同值的选区则不勾选任何选项。
+
+```tsx
+import { LineHeightToolbarButton } from "@/components/editor/line-height-toolbar-button";
+
+export function LineHeightControls() {
+  return <LineHeightToolbarButton />;
+}
 ```
 
 </Steps>
 
-## 手动配置
+## 手动用法
 
 <Steps>
 
-### 安装
+### 安装依赖包
 
 ```bash
 npm install platejs
@@ -59,116 +75,28 @@ npm install platejs
 
 ### 添加插件
 
-在创建编辑器时将 `LineHeightPlugin` 包含到 Plate 插件数组中。
+配置可以存储行高和段落间距的块，并引入 `PageFlowPlugin`（或来自 `platejs/react` 的 `PageFlowPlugin`）以支持分页流标志。
 
 ```tsx
-import { LineHeightPlugin } from "platejs";
+import { LineHeightPlugin, PageFlowPlugin, PLUGINS } from "platejs";
 import { createEditor } from "platejs";
 
-const editor = createEditor({
+export const editor = createEditor({
   plugins: [
-    // ...其他插件,
-    LineHeightPlugin,
-  ],
-});
-```
-
-### 配置插件
-
-您可以配置 `LineHeightPlugin` 来指定可以保存行高的元素。
-
-```tsx
-import { LineHeightPlugin, PLUGINS } from "platejs";
-import { createEditor } from "platejs";
-
-const editor = createEditor({
-  plugins: [
-    // ...其他插件,
     LineHeightPlugin.configure({
       targetPlugins: [
         PLUGINS.heading,
         PLUGINS.paragraph,
       ],
     }),
+    PageFlowPlugin,
   ],
 });
 ```
 
-- `targetPlugins`: 指定哪些元素插件可以保存 `lineHeight` 属性
+### 设置行高、间距与分页流
 
-`targetPlugins` 是 schema 的唯一目标配置。插件会从该列表派生渲染和 HTML 解析所需的注入目标。每个已保存的值都会渲染为 CSS `line-height`。
-
-### 添加工具栏按钮
-
-工具栏控件需要单独安装：
-
-```bash
-npx shadcn@latest add @plate/line-height-toolbar-button
-```
-
-然后可以在[工具栏](/docs/toolbar)中添加 [`LineHeightToolbarButton`](/docs/components/line-height-toolbar-button) 来控制行高。下拉菜单在自身文件中列出预设值 `1`、`1.2`、`1.5`、`2` 和 `3`，另有一个清除行高的“默认”项。没有行高的块会勾选“默认”，选区中的值不一致时不勾选任何项。
-
-</Steps>
-
-## HTML
-
-粘贴的 HTML 块带有内联 `line-height` 样式时，Plate 会把它解析为倍数，并把该数字保存到块上。
-
-```html
-<p style="line-height: 150%">Readable spacing</p>
-```
-
-| 粘贴的 CSS 行高 | 保存的值 | 诊断 |
-| --- | --- | --- |
-| `1.5`、`150%`、`1.5em` | `1.5` | 无 |
-| 来自 Word 的 `107%` | `1.07` | 无 |
-| `normal`、其他关键字、`calc()` 或 `var()` | 不保存，块跟随主题 | 丢弃属性警告 |
-| `24px`、`18pt`、`1.5rem` | 不保存，块跟随主题 | 丢弃属性警告 |
-| 零 | 不保存 | 丢弃属性警告 |
-| 负数或其他无效的 CSS | 不保存 | 浏览器中无，服务端为丢弃属性警告 |
-
-浏览器会在 Plate 读取样式之前丢弃负数和其他无效的 CSS 声明，因此这类粘贴不保存任何值，也没有警告。服务端解析（Node.js 中的 `platejs/html`）会保留这些声明，所以在服务端解析时同样会发出警告。
-
-该警告会与本次粘贴的其他 [HTML 诊断](/docs/html#results-and-diagnostics)一起返回。
-
-## 插件
-
-### `LineHeightPlugin`
-
-用于设置块级元素行高的插件。它允许 `targetPlugins` 指定的元素保存 `lineHeight` 属性，值为正数。
-
-<API name="LineHeightPlugin">
-  <APIOptions type="object">
-    <APIItem name="targetPlugins" type="readonly (Plugin | string)[]" optional>
-      可保存行高的元素插件 descriptor 或动态 name；注入目标由此派生 - **默认值:**
-      `[ParagraphPlugin]`
-    </APIItem>
-  </APIOptions>
-</API>
-
-## 转换器
-
-### `lineHeightSet`
-
-为编辑器中选中的节点设置行高。
-
-<API name="lineHeightSet">
-  <APIParameters>
-    <APIItem name="editor" type="Editor | EditorTransaction">
-      目标编辑器或事务。
-    </APIItem>
-    <APIItem name="value" type="number">
-      行高值，必须为正数
-    </APIItem>
-    <APIItem name="options" type="object" optional>
-      传给 `lineHeightSet` 的节点更新选项
-    </APIItem>
-  </APIParameters>
-</API>
-
-### `lineHeightClear`
-
-移除匹配块上的行高，使其跟随主题。
+使用来自 `platejs`（或 `platejs/react`）的独立辅助函数。在 `lineHeightSetSpacing` 中将 `before` 或 `after` 传入 `null` 可清除该侧间距；`lineHeightClear` 移除 `lineHeight`，而 `lineHeightClearSpacing` 则同时移除 `spaceBefore` 和 `spaceAfter`。
 
 ```tsx
 import {
@@ -192,13 +120,76 @@ pageFlowSetKeepLinesTogether(editor, true);
 pageFlowClear(editor);
 ```
 
-<API name="lineHeightClear">
-  <APIParameters>
-    <APIItem name="editor" type="Editor | EditorTransaction">
-      目标编辑器或事务。
-    </APIItem>
-    <APIItem name="options" type="object" optional>
-      传给 `lineHeightClear` 的节点更新选项
-    </APIItem>
-  </APIParameters>
-</API>
+</Steps>
+
+## 职责归属
+
+| 层面 | 归属 | 功能说明 |
+| --- | --- | --- |
+| `LineHeightPlugin` | `platejs` | Headless 插件，用于存储 `lineHeight`、`spaceBefore` 和 `spaceAfter`，注入块级样式，并双向转换 HTML 和 DOCX 间距。 |
+| `LineHeightPlugin` | `platejs/react` | `LineHeightPlugin` 的 React 包装器。 |
+| `PageFlowPlugin` | `platejs` | Headless 插件，用于存储 `keepWithNext`、`keepLinesTogether`、`pageBreakBefore` 和 `widowControl`，输出 `data-editor-*` 属性与打印 CSS 分页提示，并双向转换 HTML 和 DOCX 排版流规则。 |
+| `PageFlowPlugin` | `platejs/react` | `PageFlowPlugin` 的 React 包装器。 |
+| `LineHeightKit` | Registry kit | 服务端安全配置，为实时和静态 kit 打包了 `LineHeightPlugin` 与 `PageFlowPlugin`。 |
+| `LineHeightToolbarButton` | Registry UI | 下拉菜单，用于写入行高预设、段前/段后段落间距（单位为 pt）以及 `keepWithNext`。 |
+
+该包负责存储、样式和编解码器。Registry 负责下拉菜单 UI 及其预设。
+
+## 行为
+
+| 行为 | 来源 |
+| --- | --- |
+| 插件名称 | `PLUGINS.lineHeight` 与 `PLUGINS.pageFlow` |
+| 存储的属性 | `lineHeight`（正有限数值）、`spaceBefore` / `spaceAfter`（有限 CSS 像素数值），以及 `keepWithNext` / `keepLinesTogether` / `pageBreakBefore` / `widowControl`（布尔值）。 |
+| 默认目标插件 | `LineHeightPlugin` 默认为 `[ParagraphPlugin]`；`PageFlowPlugin` 默认为 `core:block-content` 块。 |
+| Registry 目标插件 | `LineHeightPlugin` 为 `[PLUGINS.heading, PLUGINS.paragraph]`。 |
+| 渲染 | `lineHeight` 渲染为 `line-height`；`spaceBefore` 和 `spaceAfter` 渲染为 `margin-top` 和 `margin-bottom`；分页流标志渲染为 `data-editor-*` 属性以及 `break-after: avoid`、`break-inside: avoid` 和 `break-before: page`。 |
+| HTML 与 DOCX 编解码器 | 解析并编码内联样式、`data-editor-*` 属性，以及 Word 中的 `w:before`、`w:after`、`w:keepNext`、`w:keepLines`、`w:pageBreakBefore` 和 `w:widowControl` 属性。 |
+| 清除格式 | [清除格式](/docs/clear-formatting) 会清除完全覆盖块上的 `lineHeight`、`spaceBefore`、`spaceAfter`、`keepWithNext`、`keepLinesTogether` 和 `widowControl`（保留 `pageBreakBefore`）。 |
+| 非目标块 | `lineHeight` 更新时会被忽略。 |
+
+## HTML
+
+`targetPlugins` 是 schema 配置的事实来源。插件从同一列表中推导其渲染与 HTML 解析器的注入目标。当粘贴的 HTML 在目标块上包含内联 `line-height` 样式时，Plate 会将其解析为倍数并把该数值存储在块上。
+
+```html
+<p style="line-height: 150%">Readable spacing</p>
+```
+
+| 粘贴的 CSS 行高 | 保存的值 | 诊断信息 |
+| --- | --- | --- |
+| `1.5`、`150%`、`1.5em` | `1.5` | 无 |
+| 来自 Word 的 `107%` | `1.07` | 无 |
+| `normal`、其他关键字、`calc()` 或 `var()` | 留空，块遵循主题默认值 | 属性丢弃警告 |
+| `24px`、`18pt`、`1.5rem` | 留空，块遵循主题默认值 | 属性丢弃警告 |
+| 0 | 留空 | 属性丢弃警告 |
+| 负数或其他无效 CSS | 留空 | 浏览器中无警告，服务端解析会有属性丢弃警告 |
+
+在 Plate 读取样式之前，浏览器会直接丢弃负数或其他无效的 CSS，因此该粘贴不会保存任何内容也不会发出警告。服务端 `platejs/html` 解析则会保留这些声明，因此服务端解析会产生相应的警告。
+
+该警告会与粘贴操作的其他 [HTML 诊断信息](/docs/html#results-and-diagnostics) 一同输出。
+
+## API 参考
+
+| API | 包 | 用途 |
+| --- | --- | --- |
+| `LineHeightPlugin` | `platejs/react` | React 行高与段落间距插件。 |
+| `LineHeightPlugin` | `platejs` | Headless 行高与段落间距插件。 |
+| `PageFlowPlugin` | `platejs/react` | React 分页流插件。 |
+| `PageFlowPlugin` | `platejs` | Headless 分页流插件（`keepWithNext`、`keepLinesTogether`、`pageBreakBefore`、`widowControl`）。 |
+| `lineHeightSet(editor, value, options?)` | `platejs` | 在匹配的块上设置 `lineHeight`。 |
+| `lineHeightClear(editor, options?)` | `platejs` | 从匹配的块中移除 `lineHeight`。 |
+| `lineHeightSetSpacing(editor, spacing, options?)` | `platejs` | 设置或清除 `spaceBefore` 与 `spaceAfter`（`ParagraphSpacingInput`: `{ before?: number \| null, after?: number \| null }`）。 |
+| `lineHeightClearSpacing(editor, options?)` | `platejs` | 从匹配的块中同时移除 `spaceBefore` 和 `spaceAfter`。 |
+| `pageFlowSetKeepWithNext(editor, value, options?)` | `platejs` | 设置或清除 `keepWithNext`（`boolean \| null`）。 |
+| `pageFlowSetKeepLinesTogether(editor, value, options?)` | `platejs` | 设置或清除 `keepLinesTogether`（`boolean \| null`）。 |
+| `pageFlowSetPageBreakBefore(editor, value, options?)` | `platejs` | 设置或清除 `pageBreakBefore`（`boolean \| null`）。 |
+| `pageFlowSetWidowControl(editor, value, options?)` | `platejs` | 设置或清除 `widowControl`（`boolean \| null`）。 |
+| `pageFlowClear(editor, options?)` | `platejs` | 从匹配的块中清除所有四个分页流标志。 |
+
+## 选项
+
+| 选项 | 层面 | 用途 |
+| --- | --- | --- |
+| `targetPlugins` | `LineHeightPlugin` | 允许保留 `lineHeight`、`spaceBefore` 和 `spaceAfter` 的元素插件描述符或动态名称；样式注入从该列表推导派生。 |
+| `options` | `lineHeight` 和 `pageFlow` 更新方法 | 用于指定目标块的 Plate 节点更新选项（`at`、`match`、`mode`）。 |

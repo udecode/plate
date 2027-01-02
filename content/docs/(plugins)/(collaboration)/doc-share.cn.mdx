@@ -1,0 +1,162 @@
+---
+title: 文档共享
+description: 添加基于角色作用域的共享、评论任务、版本历史和文档对比功能。
+docs:
+  - route: /docs/suggestion
+    title: 建议
+  - route: /docs/comment
+    title: 评论
+  - route: /docs/diff
+    title: 差异对比与合并
+  - route: /docs/sync
+    title: 同步
+---
+
+<ComponentPreview
+  name="doc-share-demo"
+  height="680px"
+  caption="Switch between Owner, Editor, Commenter, and Viewer personas, share expiring links, assign comment tasks, name version checkpoints, and compare against a baseline as tracked suggestions."
+/>
+
+`<DocumentShareDialog>`、`<DocumentExportButton>`、`<CommentTasksPanel>`、`<NamedVersionHistoryPanel>` 和 `<TwoDocCompareDialog>` 结合了 Plate 的 `AuthoredPlugin`（`proposeComparison`）、`CommentsPlugin`、`platejs/diff`（`compare`）以及 `@/components/editor/diff`（`<DocumentDiff>`），并围绕边缘安全的 `platejs/labs/doc-share` 策略引擎进行构建。
+
+客户端组件控制本地 UI 呈现（访客为 `readOnly`，评论者为 `authoredSetView(editor, { intent: 'propose' })`，导出触发器被禁用）。客户端编辑器设置绝不能替代真正的权限校验；请务必在服务器端实施真正的角色、链接有效期和导出控制。
+
+## Kit 使用
+
+<Steps>
+
+### 安装
+
+首先配置 [Editor](/docs/editor) 和 [Suggestions](/docs/suggestion)，然后添加文档共享组件：
+
+```bash
+npx shadcn@latest add @plate/doc-share @plate/doc-share-static
+```
+
+<ComponentSource name="doc-share" />
+
+### 组合共享和评审面板
+
+```tsx title="components/editor/shared-review-editor.tsx" showLineNumbers
+'use client';
+
+import * as React from 'react';
+import { EditorRoot, useCreateEditor } from 'platejs/react';
+
+import { BasicNodesKit } from '@/components/editor/basic-nodes';
+import { DocumentShareDialog } from '@/components/editor/doc-share-dialog';
+import { Editor, EditorContainer } from '@/components/editor/editor';
+import { SuggestionKit } from '@/components/editor/suggestion';
+import { SuggestionReviewBar } from '@/components/editor/suggestion-review-bar';
+import {
+  type DocMemberRecord,
+  type DocShareLinkRecord,
+  type DocSharePolicy,
+  resolveEffectiveDocAccess,
+} from 'platejs/labs/doc-share';
+
+const PLUGINS = [...BasicNodesKit, ...SuggestionKit];
+
+export function SharedReviewEditor() {
+  const [open, setOpen] = React.useState(false);
+  const [nowMs] = React.useState(() => Date.now());
+  const [policy, setPolicy] = React.useState<DocSharePolicy>({
+    allowGuestLinks: true,
+    allowTwoDocCompare: true,
+    allowVersionHistoryForRoles: ['owner', 'editor', 'commenter', 'viewer'],
+    defaultLinkRole: 'commenter',
+    disableExportForViewerCommenter: true,
+    docId: 'doc-spec',
+    lockDisableExport: false,
+    maxGuestRole: 'commenter',
+    maxLinkTtlMs: 30 * 24 * 60 * 60 * 1000,
+    revision: 1,
+    spaceId: 'space-main',
+    tenantId: 'tenant-main',
+    updatedAtMs: nowMs,
+    updatedBy: 'user:owner',
+  });
+  const [members, setMembers] = React.useState<DocMemberRecord[]>([
+    {
+      actorId: 'user:owner',
+      docId: 'doc-spec',
+      grantedAtMs: nowMs,
+      grantedBy: 'user:owner',
+      role: 'owner',
+      spaceId: 'space-main',
+      tenantId: 'tenant-main',
+    },
+  ]);
+  const [links, setLinks] = React.useState<DocShareLinkRecord[]>([]);
+
+  const editor = useCreateEditor({
+    initialValue: {
+      children: [{ children: [{ text: 'Shared specification' }], type: 'paragraph' }],
+    },
+    plugins: PLUGINS,
+    userId: 'user:owner',
+  });
+
+  const actor = { actorId: 'user:owner', role: 'owner' as const };
+  const access = resolveEffectiveDocAccess({
+    actorId: actor.actorId,
+    docId: policy.docId,
+    member: members.find((m) => m.actorId === actor.actorId) ?? null,
+    nowMs,
+    policy,
+    spaceId: policy.spaceId,
+    tenantId: policy.tenantId,
+  });
+
+  return (
+    <EditorRoot editor={editor} readOnly={!access.allowed || access.syncAccess === 'read'}>
+      <DocumentShareDialog
+        actor={actor}
+        docTitle="Shared specification"
+        links={links}
+        members={members}
+        nowMs={nowMs}
+        onLinksChange={setLinks}
+        onMembersChange={setMembers}
+        onOpenChange={setOpen}
+        onPolicyChange={setPolicy}
+        open={open}
+        policy={policy}
+        shareUrl="https://app.example.com/docs/doc-spec"
+      />
+      <SuggestionReviewBar />
+      <EditorContainer>
+        <Editor />
+      </EditorContainer>
+    </EditorRoot>
+  );
+}
+```
+
+### 服务端渲染的静态快照
+
+在服务端组件（Server Components）中使用 `<DocumentShareSummaryStatic>`，零 JS 呈现协作者、有效访客链接、导出策略、未解决的评论任务和命名版本摘要：
+
+```tsx title="app/docs/[id]/share-summary.tsx"
+import { DocumentShareSummaryStatic } from '@/components/editor/doc-share-shell';
+
+export function ShareSummary(props: React.ComponentProps<typeof DocumentShareSummaryStatic>) {
+  return <DocumentShareSummaryStatic {...props} />;
+}
+```
+
+</Steps>
+
+## 运行时约定
+
+- **角色映射（`roleToSyncAccess` 与 `resolveEffectiveDocAccess`）：** `owner` 和 `editor` 解析为带有 `decide: true` 的 `syncAccess: 'edit'`；`commenter` 解析为带有 `decide: false` 的 `syncAccess: 'suggest'`；`viewer` 解析为带有 `decide: false` 的 `syncAccess: 'read'`。
+- **单次显现的共享链接：** 原始访客链接密钥在创建时仅显示一次，位于 `#token=<secret>` 哈希片段中（从不使用 `?token=` 查询参数），并在对话框关闭时从组件状态中清除。
+- **命名版本分组：** `groupDocVersions` 会将 30 分钟窗口（`DEFAULT_VERSION_CLUSTER_WINDOW_MS`）内连续的未命名编辑折叠，同时保持命名检查点处于展开状态。恢复版本需要 `editor` 或 `owner` 角色（`evaluateVersionRestore`）。
+- **双文档对比（Two-Doc Compare）：** `TwoDocCompareDialog` 会同时对源文档导出权限（`source-export-disabled`）和目标文档写入权限（`target-write-denied`）进行门控校验，使用 `<DocumentDiff>` 预览差异，并通过 `compare` 和 `proposeComparison` 将更改作为被跟踪的建议插入。
+- **浏览器客户端辅助函数（`platejs/labs/doc-share`）：** `createDocShareClient` 调用 `/v1/doc-share/*` 路由，无需将服务端 Worker 代码导入浏览器打包产物中。可与 `createDocShareDialogHandlers`、`fetchDocShareBundle`、`createDefaultDocSharePolicy`、`consumeShareTokenFromHash`（读取 `#token=...` 并通过 `history.replaceState` 仅清除 `token`）、`getOrCreateShareRedemptionId` 和 `redeemShareToken` 搭配使用。
+
+## Pro 与 Business
+
+- **Plate Pro (`@plate-pro/doc-share`):** 自托管 Cloudflare Workers + D1 持久化（`createD1DocShareStore`、`createDocShareWorker`），用于协作者成员管理、具有原子兑换领取的 256 位 CSPRNG 过期访客链接、Durable Object 房间令牌、评论任务和命名版本，并配合 `platejs/labs/doc-share` 中的 `createDocShareClient` 使用。详见 [Document Share Pro Slice](/docs/pro/slices/doc-share)。
+- **Plate Business (`@plate-business/security-kernel` + `plate verify --suite sync-security`):** 服务端强制实施的 Commenter 仅建议（suggest-only）围栏以防陈旧授权、链接撤销时主动逐出 WebSocket 对等端、跨干净导出和双文档对比的服务端导出拦截、零预知（zero-oracle）历史与对比访问控制列表（ACL）、评论任务防伪造以及签名 WORM 凭证。详见 [Security Kernel](/docs/business/security-kernel)、[Plate Verify CI](/docs/business/verify) 和 [Pricing](/pricing)。

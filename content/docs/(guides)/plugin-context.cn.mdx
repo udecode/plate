@@ -1,210 +1,107 @@
 ---
 title: 插件上下文
-description: 理解并利用 Plate 插件中的插件上下文。
+description: 在 Plate 插件中访问编辑器实例、插件选项、元素类型、facet 和 store。
 ---
 
-插件上下文是一个在所有插件方法中都可用的对象，提供了对编辑器实例、插件配置和实用函数的访问。
+使用 `definePlugin({ key, options?, requires?, conflicts?, build })` 构建的插件会在 `build()` 中接收 `{ options }`，并提供 facet 和命令重写。在运行时，事件处理函数、生命周期钩子、命令和独立辅助函数可以通过从 `platejs` 导入的纯函数以及从 `platejs/react` 导入的 React Hook 来访问插件状态、选项、元素类型和 facet。
 
-## 访问插件上下文
+## 运行时辅助函数
 
-### 插件方法
+每次插件查找都接收编辑器（或事务 `tx`）以及插件句柄（或插件 key）：
 
-插件上下文作为第一个参数在所有插件方法中可用：
+| Helper | Use for |
+| --- | --- |
+| `hasPlugin(editor, Plugin)` | 检查插件是否已安装并在编辑器上启用。 |
+| `pluginOptions(editor, Plugin)` | 读取已安装插件的合并选项对象。 |
+| `pluginElementType(editor, Plugin)` | 读取为插件注册的 schema 元素类型（回退到其 `key`）。 |
+| `getPluginStore(editor, Plugin)` | 读取、更新或订阅插件基于每个编辑器的响应式 store。 |
+| `getPluginViewStore(editor, Plugin)` | 读取、更新或订阅插件基于每个视图的响应式 store。 |
+| `facet(editor, MyFacet)` | 读取提供给任意 `Facet` 的组合值。 |
+| `usePluginStore(Plugin, key \| selector)` | 将 React 组件订阅到插件的单编辑器 store。 |
+| `useViewStore(Plugin, key \| selector)` | 将 React 组件订阅到插件的单视图 store。 |
 
-```ts
-import { keyFacet, provide } from 'platejs';
+## 事件与生命周期处理函数
 
-const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(keyFacet, { on: {
-    keyDown: (ctx) => {
-      // ctx 就是插件上下文
-      console.info(ctx.editor, ctx.plugin);
-    },
-  }, pluginKey: 'myPlugin' })]; } });
-```
+通过 `keyFacet` 注册的 DOM 事件处理函数会接收当前活跃的 `editor`、DOM `event` 以及插件 `store`：
 
-### 读取其他插件
-
-需要访问其他插件的选项、状态或安装信息时，使用 `hasPlugin`、`pluginOptions`、`pluginElementType` 和 `getPluginStore`：
-
-```ts
+```ts title="counter-plugin.ts" showLineNumbers
 import {
   definePlugin,
+  getPluginStore,
   keyFacet,
-  pluginOptions,
+  pluginStoreFacet,
   provide,
 } from 'platejs';
-import { LinkPlugin } from 'platejs';
 
-const MyPlugin = definePlugin({
-  key: 'myPlugin',
+export type CounterPluginState = {
+  count: number;
+  enabled: boolean;
+  label: string;
+};
+
+export const CounterPlugin = definePlugin({
+  key: 'counter',
   build: () => [
-    provide(keyFacet, {
-      on: {
-        keyDown: ({ editor }) => {
-          const linkOptions = pluginOptions(editor, LinkPlugin);
-          console.info(linkOptions);
-        },
-      },
-      pluginKey: 'myPlugin',
+    provide(pluginStoreFacet, {
+      initialState: (): CounterPluginState => ({
+        count: 0,
+        enabled: true,
+        label: 'Counter',
+      }),
+      key: 'counter',
+    }),
+  ],
+});
+
+export const CounterShortcutPlugin = definePlugin({
+  key: 'counterShortcut',
+  requires: [CounterPlugin],
+  build: () => [
+    provide(keyFacet, ({ combos, editor }) => {
+      const store = getPluginStore(editor, CounterPlugin);
+      if (!store.get('enabled') || !combos.includes('+')) return false;
+
+      store.set('count', store.get('count') + 1);
+      return true;
     }),
   ],
 });
 ```
 
-### 在 React 组件中访问插件状态
+在此示例中，`store` 的作用域限定为 `CounterPlugin`。
 
-在 React 组件中，使用 `useEditor()` 获取编辑器，并通过 `usePluginStore` 或 `pluginElementType` 读取插件数据：
+## 独立辅助函数
 
-```tsx
-import { pluginElementType } from 'platejs';
-import { useEditor } from 'platejs/react';
+将插件与通过 `getPluginStore` 读取状态或通过 `editor.update((tx) => ...)` 运行事务的独立函数搭配使用：
 
-const MyComponent = () => {
-  const editor = useEditor();
-  const type = pluginElementType(editor, MyPlugin);
+```ts title="counter-plugin.ts" showLineNumbers
+import {
+  type Editor,
+  definePlugin,
+  getPluginStore,
+  pluginStoreFacet,
+  provide,
+} from 'platejs';
 
-  return <div>{type}</div>;
-};
+export const SimpleCounterPlugin = definePlugin({
+  key: 'counter',
+  build: () => [
+    provide(pluginStoreFacet, {
+      initialState: (): { count: number } => ({ count: 0 }),
+      key: 'counter',
+    }),
+  ],
+});
+
+export const isCounterEmpty = (editor: Editor) =>
+  getPluginStore(editor, SimpleCounterPlugin).get('count') === 0;
 ```
 
-## 插件上下文属性
+## Schema 贡献
 
-### `editor`
+在 `build()` 中使用 `schemaContribution`、`nodeSchema`、`markSchema` 或 `propertySchema` 贡献 element、mark 和 property schema：
 
-当前的 `Editor` 实例：
-
-```ts
-import { keyFacet, provide } from 'platejs';
-
-const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(keyFacet, { on: {
-    commit: ({ editor }) => {
-      console.info('编辑器内容:', valueOf(editor));
-    },
-  }, pluginKey: 'myPlugin' })]; } });
-```
-
-### `plugin`
-
-当前插件的配置：
-
-```ts
-import { keyFacet, provide } from 'platejs';
-
-const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(keyFacet, { on: {
-    keyDown: ({ plugin }) => {
-      console.info('插件名称:', plugin.name);
-    },
-  }, pluginKey: 'myPlugin' })]; } });
-```
-
-### `store`
-
-`store` 读取、更新和订阅当前插件的 editor-local state：
-
-```ts
-import { keyFacet, pluginStoreFacet, provide } from 'platejs';
-
-type MyPluginState = {
-  myValue: string;
-};
-
-const initialState: MyPluginState = {
-  myValue: 'default',
-};
-
-const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(pluginStoreFacet, { key: 'myPlugin', initialState: initialState }), provide(keyFacet, { on: {
-    click: ({ store }) => {
-      const myValue = store.get('myValue');
-      console.info('state 值:', myValue);
-    },
-  }, pluginKey: 'myPlugin' })]; } });
-```
-
-调用 `store.get()` 读取完整 state：
-
-```ts
-import { keyFacet, pluginStoreFacet, provide } from 'platejs';
-
-type MyPluginState = {
-  value1: string;
-  value2: string;
-};
-
-const initialState: MyPluginState = {
-  value1: 'a',
-  value2: 'b',
-};
-
-const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(pluginStoreFacet, { key: 'myPlugin', initialState: initialState }), provide(keyFacet, { on: {
-    click: ({ store }) => {
-      console.info('完整 state:', store.get());
-    },
-  }, pluginKey: 'myPlugin' })]; } });
-```
-
-调用 `store.set(partial)` 合并字段：
-
-```ts
-import { keyFacet, pluginStoreFacet, provide } from 'platejs';
-
-type MyPluginState = {
-  count: number;
-};
-
-const initialState: MyPluginState = {
-  count: 0,
-};
-
-const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(pluginStoreFacet, { key: 'myPlugin', initialState: initialState }), provide(keyFacet, { on: {
-    click: ({ store }) => {
-      store.set({ count: 1 });
-    },
-  }, pluginKey: 'myPlugin' })]; } });
-```
-
-调用 `store.set(recipe)` 通过 draft 更新：
-
-```ts
-import { keyFacet, pluginStoreFacet, provide } from 'platejs';
-
-type MyPluginState = {
-  count: number;
-};
-
-const initialState: MyPluginState = {
-  count: 0,
-};
-
-const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(pluginStoreFacet, { key: 'myPlugin', initialState: initialState }), provide(keyFacet, { on: {
-    click: ({ store }) => {
-      store.set((state) => {
-        state.count += 1;
-      });
-    },
-  }, pluginKey: 'myPlugin' })]; } });
-```
-
-### `name`
-
-插件的不可变能力标识。Element 的持久化标识来自 `schema.type`，primary mark
-的持久化标识来自 `schema.key`：
-
-```ts
-import { keyFacet, provide } from 'platejs';
-
-const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(keyFacet, { on: {
-    keyDown: ({ name }) => {
-      console.info('插件标识:', name);
-    },
-  }, pluginKey: 'myPlugin' })]; } });
-```
-
-### Property mutation
-
-在 `update` 中传入 property patch object。Plate 从当前插件及其 required
-dependencies 推断每个 key 和 value：
-
-```ts
+```ts showLineNumbers
 import { definePlugin, propertySchema } from 'platejs';
 
 export const LineHeightPlugin = definePlugin({
@@ -215,17 +112,9 @@ export const LineHeightPlugin = definePlugin({
 });
 ```
 
-Aliased property 使用 property handle 的精确 key 作为 computed object key。Prefix
-family 和 cross-node behavior 放在语义 plugin update method 中。
+对于布尔型文本 mark：
 
-### `defineFormats`
-
-在 constructor 的 `formats` callback 中使用 `defineFormats`。该 callback 只有
-`defineFormats` 与静态 `schema` binding，不能读取 live editor 或 store。运行时
-mapping callback 接收冻结的 `pluginState`、mapping `registry`、schema view 和本次
-conversion 的 context。
-
-```ts
+```ts title="strong-plugin.ts" showLineNumbers
 import { definePlugin, markSchema } from 'platejs';
 
 export const StrongPlugin = definePlugin({
@@ -234,27 +123,126 @@ export const StrongPlugin = definePlugin({
 });
 ```
 
-Self mapping 使用 `defineFormats(map)`。Foreign contribution 使用
-`defineFormats(TargetPlugin, map)`，Plate 会把 target 注入每个 mapping。
-语义 key 是 `html`、`markdown`、`plainText` 和 `docx`；HTML 使用单个 rule 或非空有序
-rule tuple。Whole-payload browser MIME 处理通过 `dataTransferFormats` 注册。
-不要标注 mapping callback 参数。
+通过 `htmlRule`、`markdownRule`、`docxRule` 和 `plainTextRule`（它们注入到 `formatFacet`）注册格式编解码器，并通过 `dataTransferFormatFacet` 注册完整载荷的浏览器 MIME 处理函数。
 
-### 原生能力推断
+## 读取其他插件
 
-编辑器能力直接放在 `definePlugin({ key, build })` 的 `build()` 返回数组中。
-能力专属 helper 和 Plate plugin context 会一起推断。抽取 domain input，
-不要抽取整个 Plate plugin context。
+当一个插件需要检查另一个已安装的插件时，请使用 `hasPlugin`、`pluginOptions`、`pluginElementType` 和 `getPluginStore`：
 
-从 `platejs` import 的 `definePlugin` 只用于独立复用的
-standalone Plate descriptor。完整示例见
-[插件方法](/docs/plugin-methods#commands)。
+```ts title="link-aware-plugin.ts" showLineNumbers
+import {
+  LinkPlugin,
+  definePlugin,
+  hasPlugin,
+  keyFacet,
+  pluginElementType,
+  provide,
+} from 'platejs';
 
-## 视图状态 [#view-state]
+export const LinkAwarePlugin = definePlugin({
+  key: 'linkAware',
+  requires: [LinkPlugin],
+  build: () => [
+    provide(keyFacet, ({ combos, editor }) => {
+      if (!combos.includes('enter')) return false;
+      if (!hasPlugin(editor, LinkPlugin)) return false;
 
-同一个编辑器的所有视图共享插件 state。当两个 `EditorRoot` 显示同一个编辑器时，
-属于某个视图显示内容的状态，例如哪些区块已折叠，应放入插件的 view store。使用
-`initialViewState` 声明它。Plate 为每个视图创建一份，并为基础编辑器单独创建一份。
+      console.info(
+        `Link element type: ${pluginElementType(editor, LinkPlugin)}`
+      );
+      return false;
+    }),
+  ],
+});
+```
+
+在 `requires` 中声明必需的依赖项，以便 Plate 在依赖它的插件之前进行安装。对于可选集成，请先检查 `hasPlugin(editor, Plugin)`。尽量减少跨插件的写入操作，因为这会导致两个插件紧密耦合。
+
+## React 组件
+
+在 `<EditorRoot>` 内部将 `useEditor()` 与 `hasPlugin`、`pluginOptions`、`usePluginStore` 和 `useViewStore` 结合使用：
+
+```tsx title="counter-badge.tsx" showLineNumbers
+import { hasPlugin } from 'platejs';
+import { useEditor, usePluginStore } from 'platejs/react';
+
+export function CounterBadge() {
+  const editor = useEditor();
+  const count = usePluginStore(CounterPlugin, 'count');
+  const label = usePluginStore(CounterPlugin, 'label');
+
+  if (!hasPlugin(editor, CounterPlugin)) return null;
+
+  return (
+    <span data-plugin-key={CounterPlugin.key}>
+      {label} ({count})
+    </span>
+  );
+}
+```
+
+当组件需要根据多个状态字段计算派生值时，可以使用选择器（selector）回调函数：
+
+```tsx title="counter-status.tsx" showLineNumbers
+import { usePluginStore } from 'platejs/react';
+
+export function CounterStatus() {
+  const status = usePluginStore(CounterPlugin, (state) =>
+    state.count === 0 ? 'empty' : 'active'
+  );
+
+  return <span>{status}</span>;
+}
+```
+
+若要订阅显式的编辑器实例而非最近的 Provider，可将 `editor` 作为第一个参数传给 `usePluginStore`：
+
+```tsx title="counter-badge.tsx" showLineNumbers
+import { type Editor, getPluginStore } from 'platejs';
+
+export function CounterBadge({ editor }: { editor: Editor }) {
+  const count = getPluginStore(editor, CounterPlugin).get('count');
+
+  return <span>{count}</span>;
+}
+```
+
+## Store 状态
+
+插件状态是针对每个编辑器独立存储的。更新一个编辑器的插件 store 不会影响另一个编辑器。可以在应用编辑器上通过 `.configure({ initialState })` 覆盖默认状态：
+
+```ts title="counter-plugin.ts" showLineNumbers
+export const CounterPluginWithInitialCount = CounterPlugin.configure({
+  initialState: {
+    count: 1,
+    enabled: true,
+  },
+});
+```
+
+`store.set` 支持键值对、部分对象或 draft 回调函数：
+
+```ts title="counter-actions.ts" showLineNumbers
+import { type Editor, getPluginStore } from 'platejs';
+
+export function resetCounter(editor: Editor) {
+  const store = getPluginStore(editor, CounterPlugin);
+
+  store.set({
+    count: 1,
+  });
+
+  store.set((draft) => ({
+    count: draft.count + 1,
+  }));
+}
+```
+
+请始终将插件句柄传给 `usePluginStore`，以便 TypeScript 和运行时查找能够准确定位到该插件 key。
+
+## 视图状态
+
+一个编辑器的所有视图都共享其插件 store。当两个 `EditorRoot` 实例渲染同一个编辑器时，属于单个视图的状态（例如哪些折叠块处于折叠状态）应存放在插件的 view store 中。可以通过 `pluginStoreFacet` 上的 `initialViewState` 来声明它。Plate 会为每个视图以及基础编辑器各创建一个副本。
 
 ```ts title="focus-mode-plugin.ts" showLineNumbers
 import {
@@ -291,27 +279,11 @@ export const toggleFocusMode = (editor: Editor) => {
 };
 ```
 
-`api` factory 接收 `viewStore`，它绑定到构建该 API 的视图。插件 portal 以
-`getPluginViewStore(editor, FocusModePlugin)` 暴露同一个 store。
+对 view store 的写入会立即生效，仅通知该视图的订阅者，且不会添加历史记录项。
 
-`.extend` callback 没有 `viewStore`，因为一个插件定义服务所有视图。read 或命令
-通过它接收的 state 或事务访问自己的视图。`viewStoreOf(state)` 返回该 state 所属
-视图的 reader，`viewStoreOf(tx)` 返回该事务所在视图的 writer。`viewStoreOf`
-不接受编辑器。
+每个 `EditorRoot` 代表一个视图。同一个 `EditorRoot` 内部的 `PlateView` 区域共享其视图，因此共享同一个光标和同一个视图状态。同一个编辑器上的两个 `EditorRoot` 实例代表拥有各自独立状态的两个视图。视图状态的生命周期与其 `EditorRoot` 的挂载状态一致，在其内部重新挂载 `PlateView` 会保留该状态。由 `createEditor` 或 `useCreateEditor` 返回的基础编辑器不是视图。它保留着自己的独立状态，因此通过视图设置的值不会反映在基础编辑器中。
 
-view store 的写入立即生效，因此同一个 update 中之后的读取能看到它。写入只通知
-该视图的订阅者，也不会添加历史记录。重新配置插件会把每个视图的状态重置为
-`initialViewState`。
-
-每个 `EditorRoot` 是一个视图。同一个 `EditorRoot` 中的 `PlateView` 共享它的
-视图，因此共享同一个光标和同一份视图状态。同一个编辑器上的两个 `EditorRoot` 是
-两个视图，各自有独立的状态。视图状态在其 `EditorRoot` 保持挂载期间一直存在，
-重新挂载其中的 `PlateView` 不会丢失它。`createEditor` 或 `useCreateEditor`
-返回的基础编辑器不是视图。它有自己的状态，因此通过视图设置的值不会出现在基础
-编辑器上。
-
-在组件中，`useViewStore` 订阅活动编辑器（或首位显式传入的编辑器）对应视图的
-视图状态字段或派生值。其他视图中的写入不会在这里运行 selector。
+在组件中，`useViewStore` 会从当前活跃编辑器（或作为第一个参数传入的显式编辑器）的 view store 订阅状态字段 key 或派生选择器。在其他视图中的写入不会在此处触发选择器运行。
 
 ```tsx title="focus-mode-button.tsx" showLineNumbers
 import { getPluginViewStore } from 'platejs';
@@ -336,3 +308,18 @@ export function FocusModeButton() {
   );
 }
 ```
+
+## API 参考
+
+| Helper | Scope | Notes |
+| --- | --- | --- |
+| `hasPlugin(editor, plugin)` | 任意编辑器或事务代码。 | 当插件已安装且启用时返回 `true`。 |
+| `pluginOptions(editor, plugin)` | 任意编辑器或事务代码。 | 返回已安装插件的合并选项对象。 |
+| `pluginElementType(editor, plugin)` | 任意编辑器或事务代码。 | 返回为插件注册的元素类型，回退到 `plugin.key`。 |
+| `getPluginStore(editor, plugin)` | 任意编辑器代码。 | 返回基于每个编辑器的响应式 `StateStore`。 |
+| `getPluginViewStore(editor, plugin)` | 任意编辑器或视图代码。 | 返回基于每个视图的响应式 `StateStore`。 |
+| `facet(editor, token)` | 任意编辑器或事务代码。 | 读取 `Facet` 的组合输出。 |
+| `usePluginStore(plugin, key \| selector, options?)` | `<EditorRoot>` 或 `<Plate>` 下的 React 组件。 | 订阅单个状态字段或派生值。针对显式编辑器可使用 `usePluginStore(editor, plugin, ...)`。 |
+| `useViewStore(plugin, key \| selector, options?)` | `<EditorRoot>` 或 `<Plate>` 下的 React 组件。 | 订阅所选视图中的单个视图状态字段或派生值。针对显式编辑器可使用 `useViewStore(editor, plugin, ...)`。 |
+
+有关插件方法，请参阅 [Plugin Methods](/docs/plugin-methods)。有关插件配置，请参阅 [Plugin](/docs/plugin)。

@@ -1,41 +1,150 @@
 ---
-title: Node
-description: Plate 节点类型、遍历函数和匹配。
+title: 节点
+description: 通过 NodeKey 和位置检查、定位并读取 Plate 文档节点。
 ---
 
-`platejs` 导出纯扁平节点树辅助函数（`elementOf`、`textOf`、`blockOf`、`firstBlock`、`lastBlock`、`blocksIn`、`visitBlocks`、`runsIn` 等）。编辑器拥有的遍历和位置解析使用独立辅助函数（`elementOf`、`firstBlock`、`lastBlock`、`blocksIn`、`visitBlocks`、`findAbove` 等）。
+Plate 文档包含元素节点（`ElementNode`）和文本叶子节点（`TextNode`），通过稳定的 `NodeKey` 句柄和整数文档位置建立索引。
 
-`isElementNode(node)` 对节点及其路径运行谓词。
+## 类型
 
-## 常用函数
-
-从 `platejs` 导入这些函数。
-
-| 函数 | 用途 |
-| --- | --- |
-| `elementOf(editor, key)` | 读取节点；无效路径会抛出错误。 |
-| `elementOf(root, path)` | 读取节点或返回 `undefined`。 |
-| `firstBlock(editor, root?)` / `lastBlock(editor, root?)` | 读取文档或命名 root 的首个或最后一个文本块，找到即停止，不存在时返回 `null`。 |
-| `blocksIn(editor, range?)` | 返回 `range`（或当前选区）覆盖的所有文本块。 |
-| `visitBlocks(editor, span(0, editor.doc.size(root), root), fn)` | 按文档顺序流式遍历 `Span` 内的文本块，返回 `false` 可提前停止；函数本身返回 `void`。 |
-| `runsIn(editor.doc, range)` | 遍历文本节点。 |
-| `textOf(root)` | 拼接后代文本，不添加块分隔符。 |
-| `Boolean(elementOf(editor, key))` | 判断路径是否存在。 |
-| `textOf(editor, range)` | 查找文本匹配的范围；`at` 只搜索一个已存在路径上的节点，编辑器、`state` 或 `tx` 根会跨行内元素连接文本，`content: true` 跳过非内容文本。 |
-
-当前编辑器查询使用[编辑器 API](/docs/api/editor-api)，以保留根、Schema
-和快照上下文。
-
-## Block
-
-`Block` 是已解析的元素条目对象 `{ key: NodeKey; node: ElementNode; at: number; start: number; end: number; root?: string }`。
-`elementOf`、`blockOf`、`firstBlock`、`lastBlock`、`blocksIn` 与 `chainAt` 返回 `Block`（或 `Block | null` / `readonly Block[]`）；`visitBlocks` 将每个 `Block` 传给回调并返回 `void`。
-
-```ts
-import type { Block } from 'platejs';
-
-type ResolvedBlock = Block;
+```typescript
+import type { Block, ElementNode, NodeJSON, NodeKey, TextNode } from "platejs";
 ```
 
-位置字段（`at`、`start`、`end`）描述节点在该次读取中的文档位置。需要跨编辑追踪位置时，使用
-[锚点](/docs/api/anchor)；实时节点身份使用 `NodeKey`。
+- `ElementNode`: `{ type: string; children: readonly NodeJSON[]; [prop: string]: Json }`
+- `TextNode`: `{ text: string; [mark: string]: Json }`
+- `NodeJSON`: `ElementNode | TextNode`
+- `Block`: 解析后的元素条目 `{ key: NodeKey; node: ElementNode; at: number; start: number; end: number; root?: string }`
+
+## 类型守卫
+
+#### `isElementNode(node: unknown) => node is ElementNode`
+
+检查某个值是否为具有字符串 `type` 的 `ElementNode`。
+
+#### `isTextNode(node: unknown) => node is TextNode`
+
+检查某个值是否为具有字符串 `text` 的 `TextNode`。
+
+#### `isInline(state: EditorState, node: NodeJSON) => boolean`
+
+检查 `node` 是否为文本叶子节点或在 `state.schema` 中声明的行内元素。
+
+#### `isTextblock(state: EditorState, type: string) => boolean`
+
+检查 `type` 是否为 `state.schema` 中的文本块。
+
+## 读取节点
+
+#### `nodeOf(reader, key: NodeKey) => NodeJSON | null`
+
+返回对应存活 `NodeKey` 的 `NodeJSON`，已被移除时返回 `null`。
+
+#### `elementOf(reader, key: NodeKey) => Block | null`
+
+返回 `key` 解析后的 `Block`（`key`、`node`、`at`、`start`、`end`、`root`），若不存在则返回 `null`。
+
+#### `byId(reader, id: string, root?: string) => NodeKey | null`
+
+查找持久化 `id` 匹配该 `id` 的元素的 `NodeKey`。
+
+#### `blockOf(reader, at?: Point | NodeKey) => Block | null`
+
+返回指定 `Point` 处的文本块、指定 `NodeKey` 对应的元素块，或当前选区所在的块。
+
+#### `firstBlock(reader, root?: string) => Block | null`
+
+返回主文档或指定 `root` 中的第一个文本块，在找到首个匹配项时停止，若不存在则返回 `null`。
+
+#### `lastBlock(reader, root?: string) => Block | null`
+
+返回主文档或指定 `root` 中的最后一个文本块，在找到最后一个匹配项时停止，若不存在则返回 `null`。
+
+#### `blocksIn(reader, range?: Span) => readonly Block[]`
+
+按文档顺序返回与 `range`（或当前选区）相交的所有文本块。传入 `span(0, editor.doc.size(root), root)` 可列出某个 root 中的所有块。
+
+#### `visitBlocks(reader, range: Span, fn: (block: Block, index: number) => unknown) => void`
+
+流式遍历 `range` 内的文本块而无需构建数组；从 `fn` 返回 `false` 可提前终止遍历。传入显式的 `Span`（如 `span(0, editor.doc.size(root), root)`）可遍历整个 root。
+
+#### `chainAt(reader, at: Point) => readonly Block[]`
+
+返回包含 `at` 的祖先块，从最外层开始排序。
+
+```typescript
+import { type Editor, blockOf, chainAt, point } from "platejs";
+
+export function inspectBlock(editor: Editor) {
+  const block = blockOf(editor);
+  if (!block) return null;
+
+  const ancestors = chainAt(editor, point(block.start, block.root));
+  return { ancestors, block };
+}
+```
+
+## 文本与遍历
+
+#### `textOf(reader, target?: NodeKey | Span) => string`
+
+返回指定 `NodeKey`、`Span` 或活动块的纯文本。多个块之间以 `'\n'` 连接。
+
+#### `plainText(state: EditorState, node: NodeJSON) => string`
+
+使用 `plainTextFacet` 规则将独立的 `NodeJSON` 树转换为纯文本。
+
+#### `runsIn(doc: Doc, range: Span)`
+
+迭代裁剪至 `range` 范围内的文本片段（text run）`{ from, to, text, marks }`。
+
+#### `doc.nodes(range: Span)`
+
+迭代 `range` 内的 `[NodeKey, Point, NodeJSON]` 条目，从最外层开始。调用迭代器的 `next(true)` 并传入 `true` 可以跳过进入上一个生成的容器：
+
+```typescript
+import { type Editor, isElementNode, span } from "platejs";
+
+export function listHeadingKeys(editor: Editor) {
+  const keys = [];
+  for (const [key, , node] of editor.doc.nodes(span(0, editor.doc.size()))) {
+    if (isElementNode(node) && node.type === "heading") {
+      keys.push(key);
+    }
+  }
+  return keys;
+}
+```
+
+#### `doc.blocks(range: Span)`
+
+将 `range` 涉及的顶层块作为 `{ key, pos, size, node, inside }` 记录返回。`pos` 和 `size` 为文档位置。对记录调用 `inside()` 可将其中的节点以相同结构的记录形式获取：
+
+```typescript
+import { type Editor, span } from "platejs";
+
+export function blockSizes(editor: Editor) {
+  const blocks = editor.doc.blocks(span(0, editor.doc.size()));
+  return blocks.map(({ key, size }) => ({ key, size }));
+}
+```
+
+#### `doc.splices(before: Doc, root?: string)`
+
+返回 `root`（或主 root）相较于 `before` 发生变化的顶层块索引范围 `[from, to, start, end]`：
+
+```typescript
+import type { Receipt } from "platejs";
+
+export function changedBlockRanges(receipt: Receipt) {
+  return receipt.after.doc.splices(receipt.before.doc);
+}
+```
+
+#### `widthOf(state: EditorState, node: NodeJSON) => number`
+
+返回 `node` 在文档坐标系中的位置宽度。
+
+## 导出
+
+<ApiReference entrypoint="platejs" symbols={['isElementNode', 'isTextNode', 'isInline', 'isTextblock', 'nodeOf', 'elementOf', 'byId', 'blockOf', 'firstBlock', 'lastBlock', 'blocksIn', 'visitBlocks', 'chainAt', 'textOf', 'plainText', 'runsIn', 'widthOf', 'valueOf']} />

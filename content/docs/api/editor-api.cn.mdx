@@ -1,183 +1,229 @@
 ---
-title: 编辑器 API
-description: 通过分组且快照安全的 API 读取 Plate 编辑器状态。
+title: "Editor API"
+description: "使用核心编辑器运行时进行读取、事务、根节点、状态、模式和插件 API 操作。"
 ---
 
-Plate 将编辑器查询导出为来自 `platejs` 的扁平辅助函数，直接接收 `editor`、
-`Editor` 或 `tx` 作为第一个参数。
+Plate 编辑器提供了纯读取辅助函数、原子级 `editor.update(...)` 事务、提交订阅以及插件存储（store）。在无头（headless）环境下可以从 `platejs` 导入 `createEditor`，在 React 环境下则从 `platejs/react` 导入。
 
-创建与插件上下文见[编辑器实例](/docs/api/core/plate-editor)。
-本页说明查询、快照与节点定位。
+[Editor 参考](/docs/api/core/plate-editor)涵盖了 React hooks 和编辑器配置。本页面主要介绍无头编辑器和挂载编辑器通用的核心文档操作。
 
-## 直接读取
+## 创建编辑器
 
-一次读取直接调用扁平查询函数。
+#### `createEditor(options?) => Editor`
+
+创建一个带有插件和可选初始文档内容的编辑器。
 
 ```ts
-const selection = selectionOf(editor);
-const block = blockOf(editor);
-const text = textOf(editor, []);
-const isInline = editor.state.schema.isInline(element);
+import { createEditor, ParagraphPlugin } from "platejs";
+
+const editor = createEditor({
+  initialValue: [{ type: "paragraph", children: [{ text: "Body" }] }],
+  plugins: [ParagraphPlugin],
+});
 ```
 
-| 辅助函数组 | 用途 |
+## 读取状态
+
+将 `editor`、`editor.state` 或事务 `tx` 传递给来自 `platejs` 的纯读取函数：
+
+```typescript
+import {
+  type Editor,
+  blockOf,
+  blocksIn,
+  ends,
+  firstBlock,
+  isCollapsed,
+  marksAt,
+  rangeOf,
+  selectionOf,
+  textOf,
+  valueOf,
+} from "platejs";
+
+export function inspectEditor(editor: Editor) {
+  const selection = selectionOf(editor);
+  const range = rangeOf(selection);
+  const block = blockOf(editor);
+  const first = firstBlock(editor);
+  const collapsed = range ? isCollapsed(range) : false;
+  const marks = range ? marksAt(editor.state, range.focus) : {};
+  const text = block ? textOf(editor, block.key) : "";
+  const blocks = blocksIn(editor);
+  const json = valueOf(editor);
+
+  return {
+    block,
+    blocks,
+    collapsed,
+    edges: range ? ends(range) : null,
+    first,
+    json,
+    marks,
+    selection,
+    text,
+  };
+}
+```
+
+### 核心读取辅助函数
+
+| 辅助函数 | 描述 |
 | --- | --- |
-| `elementOf`、`blockOf`、`firstBlock`、`lastBlock`、`blocksIn`、`visitBlocks` | 遍历、定位和检查文档节点。 |
-| `point`、`point`、`samePoint`、`point` | 解析和比较点。 |
-| `span` | 构造和投影范围。 |
-| `selectionOf`、`isCollapsed`、`isCollapsed` | 检查当前选区或指定目标。 |
-| `textOf` | 读取指定位置的文本。 |
-| `editor.state.schema` / `state.schema` | 查询块、行内、void 和可选择策略。 |
-| `isEditorFocused`、`isEditorFocused`、`editor.state.readOnly` | 读取焦点、输入法组合和只读状态。 |
-| `editor.subscribe` | 读取最近一次提交记录。 |
+| `valueOf(reader)` | 序列化文档（`DocumentJSON`）。 |
+| `selectionOf(reader)` | 读取活动的 `Selection \| null`。 |
+| `rangeOf(selection)` | 提取主文本 `Span \| null`。 |
+| `blockOf(reader, at?)` | 解析选区焦点、`Point` 或 `NodeKey` 处的文本块。 |
+| `firstBlock(reader, root?)` | 读取文档或指定根节点中的第一个文本块，在首次匹配时停止或返回 `null`。 |
+| `lastBlock(reader, root?)` | 读取文档或指定根节点中的最后一个文本块，在最后一次匹配时停止或返回 `null`。 |
+| `blocksIn(reader, range?)` | 列出 `range` 或当前选区覆盖的文本块。传入 `span(0, editor.doc.size(root), root)` 可获取完整的根节点范围。 |
+| `visitBlocks(reader, range, fn)` | 在显式 `Span` 中遍历访问文本块而不分配列表；返回 `false` 可提前终止。 |
+| `elementOf(reader, key)` | 通过 `NodeKey` 解析 `Block`。 |
+| `nodeOf(reader, key)` | 读取 `NodeKey` 对应的 `NodeJSON`，或返回 `null`。 |
+| `byId(reader, id, root?)` | 查找具有匹配 `id` 的元素的 `NodeKey`。 |
+| `chainAt(reader, at)` | 列出包含 `Point` 的祖先块，从外到内排序。 |
+| `textOf(reader, target?)` | 提取 `NodeKey`、`Span` 或当前块的纯文本。 |
+| `marksAt(state, at)` | 读取 `Point` 处的活动文本标记。 |
+| `hasMark(reader, name)` | 检查标记 `name` 是否覆盖活动选区。 |
+| `isInline(state, node)` | 检查 `node` 是否为 `state.schema` 中的文本或内联元素。 |
+| `isTextblock(state, type)` | 检查 `type` 是否为 `state.schema` 中的文本块。 |
 
-## 直接查询
+## 定位节点
 
-将 `editor`（或在更新回调中传入 `tx`）直接传给从 `platejs` 导入的查询函数。
+`editor.doc` 用于在扁平整数位置、树路径和稳定的 `NodeKey` 句柄之间进行映射：
 
-```ts
-import { blockOf, selectionOf, textOf } from 'platejs';
+```typescript
+import { type Editor, byId, elementOf, span } from "platejs";
 
-const summary = {
-  block: blockOf(editor),
-  selection: selectionOf(editor),
-  text: textOf(editor, []),
-};
+export function locateHeading(editor: Editor, id: string) {
+  const key = byId(editor, id);
+  if (!key) return null;
+
+  const block = elementOf(editor, key);
+  const startPoint = editor.doc.point([0, 0], 0);
+  const entries = [...editor.doc.nodes(span(0, editor.doc.size()))];
+
+  return { block, entries, startPoint };
+}
 ```
 
-## 节点目标
+## 更新状态
 
-带 `at` 选项的读取和更新方法接受位置、实时 descendant，或来自同一 editor 的
-`NodeKey`。节点键可以定位任意文档 root 中的节点。
+#### `editor.update(fn, meta?) => Receipt`
 
-```ts
-const useNodeKey = editor.key(element);
-const path = elementOf(editor, element);
-const entry = elementOf(editor, useNodeKey);
-const parent = chainAt(editor, point(0));
-```
+运行一次原子事务。在 `fn(tx)` 内部，通过 `tx` 读取草稿状态，并通过直接动词方法或 `tx.run(Command, input)` 进行变更。
 
-生命周期中的节点、点和范围读取在目标不可用时返回 `undefined`。对于节点
-目标，这包括已分离的节点，以及属于其他编辑器的节点。
-
-## 运行时身份
-
-`NodeKey` 是每个实时 descendant 的 editor 私有身份，也覆盖文本节点。它在移动
-和不可变更新后保持稳定，在节点删除后失效，并且不会进入序列化值、slice、历史
-记录或协作数据。
-
-```ts
-const useNodeKey = editor.key(element);
-const nodeKeyAtPath = editor.key([0]);
-const currentPath = elementOf(editor, useNodeKey);
-
-editor.update((tx) => { deleteRange(tx, { at: useNodeKey }); });
-```
-
-`elementOf(editor, useNodeKey)` 只在节点属于当前 editor 或 view root 时返回路径。
-base editor 的路径输入指向 main root；view 的路径输入指向该 view 的 root。
-作为 `at` 目标时，来自同一 editor 其他 root 的实时节点仍能解析，读取和写入都会落到
-它自己的 root。未带 `root` 的 `Selection` 指向你调用的 editor 或 view 的 root。
-
-插件 update 方法在目标所在的 root 中运行。实时节点、节点键，或指明 root 的点和范围
-决定 root；裸路径指向你调用的 editor 或 view 的 root；在 editor 上不带目标的调用
-在光标所在的 root 中运行。
-
-```ts
-// 光标位于 footer。
-indentIncrease(editor); // 缩进 footer 中选中的块
-```
-
-选区、拖放、overlay 和组件状态等临时行为使用运行时身份。需要持久化的应用引用
-应由 schema 属性声明。
-
-## 节点匹配
-
-遍历任意容器或元素节点使用 `editor.doc.nodes(span)`，读取文本块使用 `blockOf`、`blocksIn` 与 `visitBlocks`。
-
-```ts
-import { blockOf, blocksIn, isElementNode, span } from 'platejs';
-
-const fullSpan = span(0, editor.doc.size());
-const nodes = [...editor.doc.nodes(fullSpan)];
-
-const callout = nodes.find(
-  ([, , node]) => isElementNode(node) && node.type === 'callout'
-);
-
-const structural = nodes.filter(
-  ([, , node]) =>
-    isElementNode(node) &&
-    (node.type === 'table' || node.type === 'tableCell')
-);
-
-const currentBlock = blockOf(editor);
-const selectedBlocks = blocksIn(editor);
-```
-
-`blockOf(editor, at?)` 读取单个文本块，`firstBlock` / `lastBlock` 遇到文档或命名 root 中首个或最后一个文本块即停止，没有时返回 `null`。`blocksIn(editor, range?)` 读取选区或显式 `Span` 内的所有文本块，按需流式遍历则使用 `visitBlocks(editor, span(...), fn)`。
-
-更新容器节点属性时，先通过 `tx.state.doc.nodes(...)` 定位目标元素节点，再按节点的 `NodeKey` 调用 `setProps`：
-
-```ts
-import { isElementNode, setProps, span } from 'platejs';
+```typescript
+import {
+  InsertBreak,
+  InsertText,
+  insertBlocks,
+  setBlock,
+  toggleMark,
+} from "platejs";
 
 editor.update((tx) => {
-  for (const [key, , node] of tx.state.doc.nodes(span(0, tx.state.doc.size()))) {
-    if (isElementNode(node) && node.type === 'column') {
-      setProps(tx, key, { width: 1 });
-    }
+  setBlock(tx, { level: 2, type: "heading" });
+  tx.run(InsertText, "Title");
+  tx.run(InsertBreak, { soft: false });
+  toggleMark(tx, "bold");
+});
+```
+
+传入 `UpdateMeta` 以标记提交或控制撤销批处理：
+
+```typescript
+import { insertText } from "platejs";
+
+editor.update(
+  (tx) => {
+    insertText(tx, "Imported");
+  },
+  { group: "import", save: false, tags: ["paste"] }
+);
+```
+
+| 字段 | 类型 | 描述 |
+| --- | --- | --- |
+| `tags` | `readonly string[]` | 附加到提交凭据（receipt）的语义标签。 |
+| `group` | `string` | 共享同一分组的连续提交将合并为一个撤销步骤。 |
+| `save` | `boolean` | 传入 `false` 可将该提交排除在撤销历史记录之外。 |
+| `merge` | `boolean` | 传入 `true` 可合并至上一个撤销步骤，传入 `false` 则强制开启新批次。 |
+
+使用 `hasEdits(receipt)` 检查某次提交是否修改了文档（而不仅仅是修改了选区或已存储的标记）：
+
+```typescript
+import { hasEdits, insertText } from "platejs";
+
+const receipt = editor.update((tx) => {
+  insertText(tx, "Saved");
+});
+
+if (receipt && hasEdits(receipt)) {
+  // Persist document
+}
+```
+
+## 订阅与历史记录
+
+使用 `editor.subscribe(listener)` 订阅已提交的更新：
+
+```typescript
+import { hasEdits, valueOf } from "platejs";
+
+declare function saveDraft(doc: ReturnType<typeof valueOf>): void;
+
+const unsubscribe = editor.subscribe((receipt) => {
+  if (!hasEdits(receipt)) return;
+  saveDraft(valueOf(editor));
+});
+```
+
+通过 `historyOf(editor)` 访问撤销/重做状态：
+
+```typescript
+import { historyOf } from "platejs";
+
+const history = historyOf(editor);
+if (history?.canUndo) history.undo();
+if (history?.canRedo) history.redo();
+```
+
+## 根节点与记录
+
+在事务内部读取和更新次级根节点或无根记录：
+
+```typescript
+import {
+  hasRoot,
+  recordDelete,
+  recordGet,
+  recordSet,
+  rootsCreate,
+  rootsDelete,
+  rootsReplace,
+} from "platejs";
+
+editor.update((tx) => {
+  if (!hasRoot(tx, "header")) {
+    rootsCreate(tx, "header", [
+      { type: "paragraph", children: [{ text: "Header" }] },
+    ]);
   }
+  rootsReplace(tx, "header", [
+    { type: "paragraph", children: [{ text: "Updated header" }] },
+  ]);
+  recordSet(tx, "meta", "doc", { status: "draft" });
+});
+
+const meta = recordGet(editor, "meta", "doc");
+
+editor.update((tx) => {
+  recordDelete(tx, "meta", "doc");
+  rootsDelete(tx, "header");
 });
 ```
 
-## 选区查询
+## Schema 行为
 
-选区检查使用明确的方法，不使用布尔查询标志。
-
-```ts
-const isCollapsed = isCollapsed(rangeOf(selectionOf(editor))!);
-const spansBlocks = blocksIn(editor).length > 1;
-const startsHeading = Boolean(blockOf(editor)) /*
-  type: "heading",
-});
-const containsFirstBlock = Boolean(selectionOf(editor));
-```
-
-## 扩展与运行时服务
-
-宿主、DOM、剪贴板与格式服务均导出为接收 `editor` 作为首个参数的独立辅助函数。
-
-```ts
-focusEditor(editor);
-editor.update({ history: "skip" }, (tx) => { tx.run(InsertText, { text: "Imported" }); });
-```
-
-文档修改通过 `editor.update(...)` 配合独立动词或 `tx.run(Command)` 执行。参见
-[Editor Transforms](/docs/api/editor-transforms)。
-
-编辑器拒绝一次更新时，例如 Suggesting 无法记录的写入，整个更新会回滚并抛出拒绝错误。需要以返回值形式区分已提交和被拒绝时，使用 `tryUpdate(editor, fn)`。块级写操作可通过 `insertBlocks`、`setBlock` 调用；命名 root 可通过 `rootsOf(editor)` 读取，并通过 `rootsCreate`、`rootsReplace`、`rootsDelete` 管理。`DocumentJSON` 包含 `children` 及可选的 `meta`、`records` 与 `roots`。
-
-### 已安装的 format API
-
-HTML 与 Markdown plugin 提供 convenience API。每次 operation 会复用 editor
-已编译的 schema、mapping 与冻结 plugin state。
-
-```ts
-const html = parseHtml(source, editor);
-const markdown = parseMarkdown(source, editor);
-const inline = parseMarkdown(source, editor, { mode: 'inline' });
-
-const output = serializeMarkdown(editor, {
-  document: valueOf(editor),
-  projection: "accepted",
-});
-```
-
-`parseMarkdown` 默认返回完整 `DocumentJSON`，传入 `{ mode: 'slice' }` 或 `{ mode: 'inline' }` 时返回闭合、
-无 root 的 `Slice`。`serializeMarkdown` 在没有 `document` 时使用当前 document。
-预期内的 source 或 format failure 都通过 diagnosed result 返回；读取 carrier 前
-先判断 `ok`。
-
-没有 installed editor 时，使用 standalone `parseHtml`、`parseMarkdown` 与对应
-serialize function。DOCX import 与 export 是 standalone package workflow，不属于 editor API。
+使用 `getPluginStore(editor, plugin)` 读取插件状态，并使用 `hasPlugin(editor, plugin)` 检查插件是否存在。从 `editor.state.schema` 中读取编译后的节点和标记定义，并使用 `isInline(editor.state, node)`、`isTextblock(editor.state, type)`、`isTextOnly(editor.state, type)` 和 `allowsMark(editor.state, type, name)` 检查元素角色。

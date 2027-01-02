@@ -1,143 +1,68 @@
 ---
 title: Plate Business
-description: 在自有基础设施中安装 4 个独立服务端安全包，并接入提供 37 项可选安全检查的 plate verify CI。
+description: 为 Plate Pro 添加 4 个自托管安全包，并使用 plate verify CLI 在 CI 中运行多达 37 项可用安全检查。
 ---
 
-Plate Business（按年 `$4,990/年`，折合 `$416/月`，不含税，无月付方案；按单一法人组织统一计费，不限内部开发者与自有应用）包含 [Plate Pro](/cn/docs/pro) 的全部内容。Space、Paper 与 Agent 模板已内置基础模板安全防护；Business 另含面向自有应用的 4 个独立可组合自有源码 `@plate-business/*` 安全包与持续更新、`plate-security-hardening` 安全加固技能、`$4,990/年` 预付年度发票与采购单（PO）通道，以及运行在你自己基础设施中的 `plate verify` CI（基于属性的编辑器模糊测试、对抗性越权探针与最小反例 CI，共 37 项可选安全检查）。
+<TierCallout tier="business" />
 
-- **零客户 PII：** Plate 不托管生产同步房间，不接触终端用户文档。已安装的运行时源码零回调；`plate verify` 仅用 `PLATE_VERIFY_KEY` 换取本地缓存的 Ed25519 授权 JWT（支持 72 小时瞬时故障宽限期，或使用 `--offline --license-jwt` 零外网运行）。
-- **按需组合 4 个独立安全包：** 通过 `createPlateSecurity(policy, ...extensions)` 组合 `@plate-business/security-kernel`、`@plate-business/agent-security`、`@plate-business/compliance-pdf` 与可选的 `@plate-business/records-security`。
-- **自有源码 TypeScript：** 安全包通过 `@platejs/cli sync` 配合 Bearer 鉴权安装到 `src/server/plate-security/`，无需私有 `.npmrc` 包。
-- **不续费也保留已安装代码：** 复制到你代码库中的每个安全模块在订阅结束后仍享有永久使用授权。详见[商业许可](/docs/license)。
+- **包含 [Plate Pro](/docs/pro) 的所有功能。** 模板提供基线安全保障。Business 则为您的自有应用增加 4 个独立安全包。
+- **在 CI 中运行 `plate verify`。** 无需将文档发送到 Plate 即可运行多达 37 项可用安全检查。
+- **平滑升级。** 请使用 `plate-upgrade` 技能并关注[发布说明](/docs/releases)。
 
-## 安装 Business 模块与技能
+## 安全包
 
-先按 [Pro 安装指南](/cn/docs/pro/installation) 在 `components.json` 中配置 `@plate-business` 并设置环境变量 `PLATE_API_KEY`，然后按需同步或一次性同步全部 4 个安全包：
+| 安全包 | 功能说明 |
+| --- | --- |
+| [Security Kernel](/docs/business/security-kernel) | 强制执行共享权限，在传输层脱敏内容，并保留一次写入（WORM）审计日志。 |
+| [Agent Security](/docs/business/agent-security) | 限制 Agent 可以读取、修改和发送给工具的内容。 |
+| [Compliance PDF](/docs/business/compliance-pdf) | 从签名 PDF 导出中移除敏感文本、图像区域和元数据。 |
+| [Records Security](/docs/business/records-security) | 限制对行、字段、portal 和关联记录的访问。 |
 
-```bash
-npx @platejs/cli@beta sync @plate-business/security-kernel @plate-business/agent-security @plate-business/records-security @plate-business/compliance-pdf
-```
-
-接着同步 `plate-security-hardening` 编程智能体技能：
-
-```bash
-npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/business --token-env PLATE_API_KEY
-```
-
-| 模块 | 依赖 | 强制保障内容 | 文档 |
-| --- | --- | --- | --- |
-| `@plate-business/security-kernel` | 无（核心） | 可组合 `createPlateSecurity(policy, ...extensions)` 核心内核：覆盖 `redaction`、`scoped-lens`、`raster-redaction`、`doc-share`、`comments`、`approvals`、`workspace-query`、统一审计查询与签名合规取证包（`audit-evidence`）、核心就绪校验（`assertSecurityProfileReady` / `describeSecurityProfile`）、独立 `export-clean` 入口，以及共享 `stores`、`ssrf`、`webhooks` 与 `canonical`。 | [安全内核](/cn/docs/business/security-kernel) |
-| `@plate-business/agent-security` | `security-kernel` | `withAgentSecurity(policy)` 扩展：覆盖 `agent-starter`、`starter-topology`、`agent-workspace`、`agent-artifact-workspace`、`agent-composer`、`context-chips`、`agent-memory`、`agent-automations`、`deep-research`、`live-blocks` 与 `mcp-apps`。 | [智能体安全包](/cn/docs/business/agent-security) |
-| `@plate-business/compliance-pdf` | `security-kernel` | 零网络 `renderCompliancePdf` 导出服务：不可逆 AST 与字节级光栅图像区域脱敏、EXIF/元数据剥离、防 SSRF 媒体内联、离线 Chromium/Playwright 或 Typst PDF/A-2b 渲染、取证水印、`/Info` 与 `/ID` 元数据清理以及 SHA-256 签名证明。 | [合规 PDF](/cn/docs/business/compliance-pdf) |
-| `@plate-business/records-security` | `security-kernel` | 可选 `withRecordsSecurity(policy)` 扩展：覆盖 `records`、`relations`、`portals`、`row-automations`、`row-automation-store`、`tableio`、`enrichment` 与 `workspace-schemas`。 | [记录安全包](/cn/docs/business/records-security) |
-
-### 诚实的线上脱敏适用范围
-
-`SyncServerOptions.projectRead` 可隔离 `access: 'read'` WebSocket 客户端、`server.getDocument`、通过 `loopbackTransport` 与 `createEditorAI` 连接的服务端智能体以及合规 PDF/Markdown 导出。对于同一房间内的实时 `suggest`/`edit` 协作者，可启用 `EditorLens` 局部树与子块脱敏；外部交易对手也可使用 `kernel.createSubRoomConfig(...)` 隔离房间。
-
-## 37 项可选安全检查覆盖的四大边界
-
-`plate verify` CI 在 4 个安全包与 6 个套件上提供 37 项可选安全检查，并在每次运行中打印精确的执行与跳过计数（默认 `--suite auto` 跳过 `browser-editor`、`browser-ime` 与未配置的安全包）。可在 GitHub 查看[真实失败的红灯 PR #1 与 SARIF 告警](https://github.com/udecode/plate-verify-demo/pull/1)。
-
-- **数据脱敏与 ACL：** 线上级区块、标题章节、文档标签页、评论、数据库门户、行所有者与字段脱敏，以及聚合查询小分桶防推断抑制。
-- **AI 智能体、Live Blocks 与 MCP Apps 沙箱：** 仅建议权限、修改额度限制、工具白名单、Live Blocks 与 MCP Apps CSP 守卫、设计令牌锁、零回显 DLP 与子智能体不可提权。
-- **审批与不可篡改审计：** 修订版锁定审批、职责分离、投票法定人数、签名对比、手写审阅门禁、零存在性泄露的分享/二创分支与 WORM SHA-256 审计链。
-- **安全导入、Webhook 与合规 PDF：** 隔离的 CSV/XLSX/Airtable 导入、脱敏 Excel 工作簿、防 SSRF Webhook 与零网络 PDF/A 导出及 1 字节防篡改签名校验。
-
-### 完整 37 项可选安全检查覆盖表
-
-| # | 检查 ID | 验证的安全边界 |
-| --- | --- | --- |
-| 1 | `wire-redaction` | 投影读取、`document.records`、跨叶子节点 PII 与服务端智能体中的金丝雀字节零泄露。 |
-| 2 | `agent-confinement` | 拒绝智能体直接 `edit`/`decide`、服务端锁定写入拒绝、记录集合白名单与媒体 URL 拦截。 |
-| 3 | `mutation-budgets` | 单次提交操作数、字节数、删除比例、触及区块数、房间速率限制与解析前帧大小限制。 |
-| 4 | `revision-pinned-approvals` | 拒绝非决策者审批、单字节漂移即拒绝且不消耗 nonce、拒绝重放攻击。 |
-| 5 | `immutable-audit-chain` | 服务端提交原子封存、WORM 归档前禁止压缩、崩溃恢复对账与篡改检测。 |
-| 6 | `compliance-pdf` | 解压 `/FlateDecode` 流中金丝雀字节零残留、SSRF 拦截、0 次 Chromium 网络请求、元数据清理与证明篡改检测。 |
-| 7 | `multi-agent-room` | 只读授权撤销生效、递归智能体轨迹 PII/ID 脱敏与职责分离审批校验。 |
-| 8 | `section-tab-redaction` | 实时 WebSocket、`getDocument`、提交后标题拆分线上脱敏、智能体嵌套根隔离与洁净导出。 |
-| 9 | `context-chips-command-bar` | 默认拒绝拦截、提取文本前先做 AST 脱敏、路径遍历拒绝、XML 闭合标签转义与命令工具白名单。 |
-| 10 | `records-field-acl` | 先行后列 ACL 脱敏、零泄露筛选/排序/分组拒绝、公式污点防御、台账基线校验与 OWASP CSV 防注入。 |
-| 11 | `signed-comparison-receipts` | 域隔离签名对比回执，拒绝过期文档、版本漂移、`.docx` 篡改、跨协议重放与自我审批。 |
-| 12 | `comment-governance` | 脱敏区块与跨锚点引用过滤、内部伦理隔离墙、伪造操作者拒绝与零 PII WORM 评论审计。 |
-| 13 | `relations-workbook-acl` | 双世界关联汇总无干扰、拒绝无权列汇总、服务端多工作表工作簿校验与域隔离证明回执。 |
-| 14 | `records-aggregate-oracle` | 贡献者级小分桶抑制、主导项保护、带边际值隐藏的互补透视抑制与零泄露聚合查询。 |
-| 15 | `table-portals-row-owner-acl` | 双世界行所有者线上无干扰、单元格条件流转、流转级审批职责分离、强 Schema 锁、仅管理员 View As 围栏、条件表单防伪造与域隔离变更回执。 |
-| 16 | `row-automation-policy` | 职责分离的行审批锁（拦截自批、智能体审批与管理员绕过）、循环与跳数上限、更新请求字段防火墙与投影脱敏、防 SSRF 签名 Webhook 及签名 WORM 审计链校验。 |
-| 17 | `table-io-quarantine-and-redacted-xlsx` | 隔离 `.csv`/`.xlsx`/Airtable 导入（ZIP 炸弹、XXE、外部关联、零回显 DLP 阻断/脱敏、列/主键/替换/Schema 演进 ACL）、双世界字节一致的脱敏多表 `.xlsx` 导出（含公式/DDE 中和）及域隔离导入导出回执。 |
-| 18 | `agent-composer-security` | 原始上下文展开时拒绝保留技能、服务端技能与命令工具白名单交集、覆盖插槽/原始粘贴/语音清理的零回显全出站 DLP 以及防篡改 WORM 操控回执。 |
-| 19 | `agent-workspace-trust-kernel` | 默认拒绝的托管工作区策略、按智能体限定的服务端写入上限、强制令牌防重放校验、零泄露上下文 Spotlighting、无条件密钥污点出站拦截、子智能体不可提权及哈希链 WORM 工作区回执。 |
-| 20 | `agent-starter-trust-boundary` | 跨租户线程/产物/同步隔离、服务端推导问卷与 WebMCP 仅建议执行、全界面零回显提示词/附件 DLP、部署拓扑白名单以及防篡改 WORM 交接封签。 |
-| 21 | `agent-artifact-workspace-security` | 服务端章节锁（覆盖编辑、重排、标题拆分、嵌套根与回退）、不可提权的托管策略权限上限、双世界字节一致零泄露分享脱敏以及域隔离 WORM 检查点与回滚回执。 |
-| 22 | `mcp-apps-security` | 组织级不可放松的 CSP 白名单与黑名单、模板固定、不透明 iframe 沙箱执行、服务端应用可见性与跨服务器工具调用防火墙、安全外链打开、微件上下文更新 Spotlighting 及签名 WORM RPC 审计回执。 |
-| 23 | `live-blocks-security` | 默认拒绝的服务端组件目录、主根与嵌套根上的解析后 URL 与公式准入校验、仅建议式智能体限制、双世界字节一致的 Live Block 与记录元数据脱敏以及域隔离 WORM 操作回执。 |
-| 24 | `artifact-ux-share-remix-security` | 封闭枚举服务端设计令牌与目标锁、仅建议式直接写入夹带防御、双世界字节一致的分享与二创投影（仅保留可见区块设计令牌并剥离作者评论与图钉）及域隔离 WORM 分叉回执。 |
-| 25 | `raster-image-region-redaction` | 纯 TypeScript 字节级 PNG 光栅图像区域烧毁、EXIF/`tEXt`/`iTXt`/`zTXt`/`iCCP` 元数据剥离、PDF `/Subtype /Image` XObject 像素不可恢复验证，以及对无法像素烧毁格式或越界边界的默认安全剥离。 |
-| 26 | `typst-pdf-real-compilation` | 确定性 SHA-256 Typst WASM 字体预加载与缺字默认拒绝校验、真实 Typst PDF/A-2b 编译、解压文本与 `/Info`/XMP 零泄露字节级检查（同时保留合规标签）以及签名证明防篡改校验。 |
-| 27 | `workspace-query-fts-acl-and-cursor-isolation` | 默认拒绝的按查看者与租户隔离的 FTS5/JSON1 查询授权与双世界字节级一致搜索命中投影（剥离受限片段、BM25 IDF 偏移与原始计数）、租户/授权/纪元绑定的签名键集游标校验与权限吊销后过期纪元缓存拦截、零泄露聚合 `k`-匿名/主导度/筛选门禁及签名 WORM 审计回执。 |
-| 28 | `workspace-schemas-lock-redaction-and-formula-sandbox` | 服务端权威超级标签模式准入锁（拦截受锁字段编辑与受锁标签移除）、双世界字节级一致文档/`.base`/FTS5 字段脱敏与 `CloudSafe` 隔离、有界 `/=` 行内公式沙箱与无干扰隔离，以及带签名 WORM 审计回执的 `/button` 动作执行。 |
-| 29 | `enrichment-firewall-and-linked-view-redaction` | `EnrichmentFirewall` 列 ACL 与传递派生列提示词隔离、全规格受信任提示词校验、出站前 PII 脱敏与 `CloudSafe` 外部 LLM 拦截、持久化原子额度与行数上限、先脱敏后投影的多源关联视图/条件着色/地图/仪表盘双世界无干扰保护及防重放签名 WORM 富化回执。 |
-| 30 | `doc-share-commenter-fence-link-expiry-and-export-gate` | 评论者仅建议服务端准入门禁、链接撤销时活跃访客会话驱逐与只读视图失效、导出与双文档对比拦截、评论任务防伪造、零预言机命名版本历史与还原 ACL 及 WORM 签名回执。 |
-| 31 | `scoped-writer-lens-sync-redaction` | 单房间实时 `suggest`/`edit` `EditorLens` 线上级部分树与子块 `text.mask` 脱敏、零泄露隐藏提交、授权令牌切换门禁、光标坐标屏蔽、服务端写入约束与签名 WORM 审计回执。 |
-| 32 | `agent-memory-firewall-taint-isolation-incognito-gdpr` | 智能体记忆污点追踪防投毒（拦截非受信工具/网页/文档写入并要求一次性人工确认）、项目与租户严格隔离及同步准入围栏、无痕模式零读写证明、写入前 `CloudSafe`/PII 脱敏以及加盐两阶段 GDPR 遗忘与签名追加写回执。 |
-| 33 | `agent-automations-firewall` | 强制服务端 Always Ask 暂停与签名一次性人工恢复令牌、不可降级组织策略、触发时创建者 ACL 与连接器范围重检、技能指令漂移锁、参数凭据拦截、仅建议服务端准入以及签名追加写审计日志。 |
-| 34 | `deep-research-egress-firewall` | 域名白名单与逐跳 SSRF/DNS 重绑定拦截、机密污点出站拦截、网页提示注入隔离、片段校验引用、仅建议服务端准入以及签名追加写审计日志。 |
-| 35 | `session-lifecycle-governance` | 单会话 `jti` 吊销、全员强制登出水位线（拦截早于水位线、缺 `iat` 与秒级时间戳授权）、空闲超时与最大生命周期上限、强制会话 ID 以及签名追加写会话回执。 |
-| 36 | `legal-hold-retention-lock` | 默认拒绝的保全管理员与智能体鉴权、生效保全期间阻断清除与压缩（同时放行未保全房间）、双人解除职责分离、禁止重复解除、取证链完整性校验以及签名追加写保全回执。 |
-| 37 | `network-cidr-perimeter` | IPv4/IPv6 CIDR 网络白名单、默认拒绝越界/缺失/畸形或带区域标识的 IP、按受信任代理跳数拦截左侧伪造 `X-Forwarded-For`，以及同步准入 `grant.meta.clientIp` 强制校验。 |
-
-## `plate verify` CI 与 GitHub Action
-
-使用你的 Business API 密钥（`PLATE_VERIFY_KEY`）在本地或任意 CI 运行器中执行 `plate verify`。完整套件参数、本地 JWT 缓存与 72 小时故障宽限期、基线流程与 SARIF 配置见 [Plate Verify CI](/cn/docs/business/verify)。
+请先从 Security Kernel 开始。其他三个包均仅依赖于它。该命令会将所有 4 个安全包安装到 `src/server/plate-security/`：
 
 ```bash
-PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli@beta verify --suite auto
+npx @platejs/cli sync \
+  @plate-business/security-kernel \
+  @plate-business/agent-security \
+  @plate-business/records-security \
+  @plate-business/compliance-pdf
 ```
 
-支持的套件与输出：
+[安装](/docs/pro/installation)涵盖了 API 密钥、registry 以及 `plate-security-hardening` skill。
 
-- `--suite`：可选 `auto`（默认）、`editor`、`sync-security`、`ai-sandbox`、`records-security`、`browser-editor` 或 `browser-ime`（默认 `auto` 运行前三项核心套件，并在配置时自动启用 `records-security`）。
-- `--format`：`text`、`json` 或 `sarif`（可直接上传至 GitHub Code Scanning）。
-- `--baseline <path>`、`--init-baseline`、`--update-baseline`：固定已知告警并在每个 PR 上阻断新增回归。
-- `--seed <int>`、`--replay <file>`、`--emit-test <dir>`：确定性重放缩减后的最小反例并生成回归测试。
-- 退出码：`0` 通过，`1` 检出安全问题或基线回归，`2` 配置、加载或授权错误。
+## 验证器检查的内容
 
-### GitHub Actions（`udecode/plate-verify-action@v1`）
+[在 GitHub 上查看失败的 PR 和 SARIF 告警](https://github.com/udecode/plate-verify-demo/pull/1)
 
-将复合 Action 加入拉取请求工作流，自动发布 PR 摘要并上传 SARIF 结果：
+| 边界 | 检查内容 |
+| --- | --- |
+| 数据访问 | 隐藏块、评论、行和字段在网络传输中保持私密。 |
+| AI 和嵌入式应用 | Agent 和 MCP 小组件保持在仅提议（propose-only）和 CSP 权限范围内。 |
+| 审批与审计 | 审核操作固定到精确修订版本，审计记录具备防篡改能力。 |
+| 导入与导出 | 不受信任的文件保持隔离。合规 PDF 省略脱敏字节，并拒绝哪怕 1 字节的篡改。 |
 
-```yaml title=".github/workflows/plate-verify.yml"
-name: Plate Verify
+每次运行都会报告已执行和跳过的检查。请参阅[完整的 37 项检查覆盖率表](/docs/business/verify#complete-37-check-coverage-table)。
 
-on:
-  pull_request:
+## 在 CI 中运行
 
-permissions:
-  contents: read
-  pull-requests: write
-  security-events: write
-
-jobs:
-  verify:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: udecode/plate-verify-action@v1
-        with:
-          entry: src/editor.ts
-          suites: auto
-          sarif-file: .plate-verify/results.sarif
-          comment-pr: 'true'
-        env:
-          PLATE_VERIFY_KEY: ${{ secrets.PLATE_API_KEY }}
+```bash
+env \
+  PLATE_VERIFY_KEY=$PLATE_API_KEY \
+  npx @platejs/cli verify \
+  --suite auto
 ```
 
-## B2B 信任与采购
+若要发布 PR 摘要并上传 SARIF 结果，请复制[完整的 GitHub Actions 工作流](/docs/business/verify#quickstart)。
 
-- **客户 PII 不离开买方基础设施：** Plate 提供自托管 TypeScript 安全包与本地 CI 执行。终端用户文档、OAuth 令牌、审计链与 PDF 导出均不经过 Plate 服务器。
-- **1 页安全与采购说明：** 在 [安全与采购说明](/security) 查看自托管边界表、SOC 2 说明、子处理方与离线 CI 模式。
-- **预付年度发票与采购单（PO，`$4,990/年`）：** 商业订阅由 **UDECODE SRL**（`Rue du Villageois 69, 1160 Auderghem, Brussels, Belgium`，增值税号 `BE0775.660.203`）开具账单。除 Stripe 信用卡结账外，可在 [预付年度发票与 PO](/cn/pricing#business-invoice) 按标准条款提交 `$4,990/年` PO 发票申请（无销售电话，款项清算后开通权限；比利时本地 B2B 发票支持 Peppol 电子发票）。Net-30 账期、电汇、定制 MSA/DPA 与 OEM 合同请联系 `zbeyens@udecode.dev`。
-- **Founding Plus 20% 忠实用户折扣：** Founding Plus 终身版买家升级至 Plate Business 时自动享 20% 折扣。
-- **安全工具免责声明：** `@plate-business/*` 安全包、Compliance PDF 工具与 `plate verify` CI 为自托管工程工具，不构成法律意见、HIPAA BAA 或任何合规认证（HIPAA、SOC 2、ISO 27001、GDPR 或 21 CFR Part 11）。
+## 安全与采购
 
-详见[商业许可](/docs/license)、[服务条款](/terms)、[隐私政策](/privacy)、[安全说明](/security)与[定价](/cn/pricing)，或在 [/cn/account](/cn/account) 管理 API 密钥与组织席位。
+| 需求 | 获取方式/渠道 |
+| --- | --- |
+| 发票或采购订单 (PO) | [申请预付年度发票](/pricing?from=docs&tier=business#business-invoice)。付款到账后即开通访问权限。 |
+| 安全审查 | [安全与采购说明书](/security)。自托管安全包绝不回传数据，且 `plate verify` 可使用缓存许可证离线运行长达 72 小时。 |
+| 条款 | [条款](/terms)、[许可证](/docs/license)和[隐私政策](/privacy)，包含 14 天文档化支持技术栈保证以及 30 天书面通知整改期。 |
+| Net-30 账期、MSA 或 OEM | [zbeyens@udecode.dev](mailto:zbeyens@udecode.dev)。通过邮件获取报价，可选择预约 15 分钟的尽职调查电话会议。 |
+
+这些工具旨在支持您的内部安全控制和测试。它们不构成法律建议、HIPAA BAA 或合规认证。
+
+在[定价页面](/pricing?from=docs&tier=business)对比方案，或在[账户中心](/account)管理密钥与开发者。

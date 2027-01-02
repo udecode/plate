@@ -58,7 +58,7 @@ export const TERMS_SECTIONS: readonly TrustDocumentSection[] = [
             Once payment clears, paid Plate plans grant access to copy-owned
             source code templates, TypeScript modules, coding-agent skills, and
             CLI verification tools delivered via api.platejs.org and the
-            plate-plus GitHub organization. Plate commercial plans are{' '}
+            plate-pro GitHub organization. Plate commercial plans are{' '}
             <strong>not</strong> a hosted SaaS service, managed cloud backend,
             or drop-in plug-and-play npm package.
           </p>
@@ -117,8 +117,8 @@ export const TERMS_SECTIONS: readonly TrustDocumentSection[] = [
             commercial source when their engagement ends.
           </p>
           <p>
-            To prevent abuse, self-serve plate-plus GitHub invitations default
-            to 25 active seats (and 50 grants per rolling 30 days); email{' '}
+            To prevent abuse, self-serve plate-pro GitHub invitations default to
+            25 active seats (and 50 grants per rolling 30 days); email{' '}
             <TrustEmail /> and we will raise your cap at no extra fee for
             legitimate internal teams.
           </p>
@@ -128,7 +128,7 @@ export const TERMS_SECTIONS: readonly TrustDocumentSection[] = [
             Upon an ordinary subscription cancellation (without refund,
             chargeback, or breach), you keep perpetual rights to commercial
             source already installed in your repositories. Cancellation stops
-            future updates, new downloads, plate-plus GitHub access, and{' '}
+            future updates, new downloads, plate-pro GitHub access, and{' '}
             <code>plate verify</code> CI runs.
           </p>
         </TrustClause>
@@ -150,7 +150,7 @@ export const TERMS_SECTIONS: readonly TrustDocumentSection[] = [
             </li>
             <li>
               Share <code>PLATE_API_KEY</code> tokens, downloaded archives, or
-              plate-plus access outside your Organization. You must immediately
+              plate-pro access outside your Organization. You must immediately
               rotate any leaked or exposed API key upon discovery or notice from
               UDECODE SRL.
             </li>
@@ -267,7 +267,7 @@ export const TERMS_SECTIONS: readonly TrustDocumentSection[] = [
         <TrustClause title="Suspension and termination">
           <p>
             UDECODE SRL may immediately suspend access to api.platejs.org and
-            plate-plus upon leaked credentials, fraud, refund, or an uncured
+            plate-pro upon leaked credentials, fraud, refund, or an uncured
             unjustified chargeback, and may terminate paid rights for a curable
             material breach only after the 30-day written notice-and-cure period
             in the Billing section above. Sections governing ownership,

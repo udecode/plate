@@ -18,7 +18,7 @@ For an existing shadcn project, add the `@plate` registry to `components.json`:
 ```json
 {
   "registries": {
-    "@plate": "https://beta.platejs.org/r/{style}/{name}.json"
+    "@plate": "https://platejs.org/r/{style}/{name}.json"
   }
 }
 ```
@@ -32,7 +32,7 @@ npx shadcn@latest add @plate/editor-markdown
 For a new project, scaffold a starter directly:
 
 ```bash
-npx shadcn@latest create https://beta.platejs.org/r/ui-sdk-nova/editor-markdown.json --preset b0 --base ui-sdk --template next
+npx shadcn@latest create @plate/editor-markdown --preset b0 --base ui-sdk --template next
 ```
 
 ### Authenticated Pro and Business registries
@@ -42,7 +42,7 @@ Organizations on [Plate Pro](/docs/pro) or [Plate Business](/docs/business) can 
 ```json
 {
   "registries": {
-    "@plate": "https://beta.platejs.org/r/{style}/{name}.json",
+    "@plate": "https://platejs.org/r/{style}/{name}.json",
     "@plate-pro": {
       "url": "https://api.platejs.org/r/{name}.json",
       "headers": {

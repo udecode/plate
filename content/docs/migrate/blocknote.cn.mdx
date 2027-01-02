@@ -1,0 +1,220 @@
+---
+title: BlockNote
+description: 将 BlockNote JSON 块数组导入 Plate，支持扁平化嵌套块、折叠标题、表格、媒体和自定义块映射器。
+docs:
+  - route: /docs/migrate
+    title: 切换编辑器
+  - route: /docs/serializing
+    title: 导入与导出
+---
+
+使用来自 `platejs/migrations` 的 `importBlockNote` 将 BlockNote JSON（`editor.document`，类型为 `Block[]`）转换为规范的 Plate 文档。
+
+在浏览器中通过[已预选 BlockNote 格式的文档迁移转换器](/blocks/document-migration?format=blocknote)试用你的 BlockNote JSON。
+
+<QuickstartPrompt defaultMode="migrate" defaultFrom="blocknote" />
+
+## 快速开始
+
+```ts title="src/migrations/blocknote-basic.ts"
+import {
+  BlockquotePlugin,
+  BoldPlugin,
+  CodeBlockPlugin,
+  CodePlugin,
+  createEditor,
+  DetailsPlugin,
+  HeadingPlugin,
+  HorizontalRulePlugin,
+  ItalicPlugin,
+  LinkPlugin,
+  MentionPlugin,
+  ParagraphPlugin,
+  StrikethroughPlugin,
+  UnderlinePlugin,
+} from 'platejs';
+import {
+  AudioPlugin,
+  FilePlugin,
+  ImagePlugin,
+  VideoPlugin,
+} from 'platejs/media';
+import { importBlockNote } from 'platejs/migrations';
+import { TablePlugin } from 'platejs/table';
+
+export function openBlockNoteDocument(rawBlocks: unknown) {
+  const result = importBlockNote(rawBlocks);
+
+  if (!result.ok) {
+    throw new Error(
+      result.diagnostics.map((d) => `${d.path}: ${d.message}`).join('\n')
+    );
+  }
+
+  return createEditor({
+    initialValue: result.document,
+    plugins: [
+      ParagraphPlugin,
+      HeadingPlugin,
+      BlockquotePlugin,
+      CodeBlockPlugin,
+      HorizontalRulePlugin,
+      LinkPlugin,
+      BoldPlugin,
+      ItalicPlugin,
+      UnderlinePlugin,
+      StrikethroughPlugin,
+      CodePlugin,
+      TablePlugin,
+      ImagePlugin,
+      VideoPlugin,
+      AudioPlugin,
+      FilePlugin,
+      MentionPlugin,
+      DetailsPlugin,
+    ],
+  });
+}
+```
+
+## 格式检测
+
+当输入为非空数组，且其中每个块（最多检查 16 个项且深度为 4）均为包含字符串 `id`、字符串 `type`、普通对象 `props`、数组 `children`、可选的字符串/数组/对象 `content`，并且不包含 `text` 字符串字段的普通对象时，`detectDocumentFormat` 会自动返回 `'blocknote'`。
+
+## 块与行内映射
+
+### 块
+
+| BlockNote 块 | Plate 元素形态 | Plate 插件导入 | 说明与有损诊断 |
+| --- | --- | --- | --- |
+| `paragraph`（`props.textAlignment`、`props.textColor`、`props.backgroundColor`） | `{ type: 'paragraph', id, indent?, textAlign? }` | `ParagraphPlugin`（`platejs`）、`TextAlignPlugin`、`IndentPlugin`（`platejs/react`） | `props.textColor`（非 `'default'`）传递给子文本叶节点；`props.backgroundColor` 发出 `dropped-property`。 |
+| `heading`（`props.level`、`props.isToggleable`、`props.textAlignment`、`props.textColor`） | `isToggleable: true` -> `{ type: 'details', id, children: [summary { level }, ...nested] }`；否则为 `{ type: 'heading', id, level, textAlign? }` + 扁平化的 `children` | `HeadingPlugin`（`platejs`）、`DetailsPlugin`、`DetailsSummaryPlugin`（`platejs`） | 缩进标题或折叠块的 `textAlignment` 会发出 `dropped-property`。 |
+| `bulletListItem`、`numberedListItem`（`props.start`）、`checkListItem`（`props.checked`） | 缩进的 `paragraph`（`listType: 'bulleted' \| 'numbered' \| 'task'`、`indent: depth + 1`、`listStart?`、`checked?`） | `ListPlugin`、`IndentPlugin`（`platejs/react`） | 嵌套的 `children` 以 `indent + 1` 扁平化展开。 |
+| `toggleListItem` | `{ type: 'details', id, children: [summary, ...nested] }` | `DetailsPlugin`、`DetailsSummaryPlugin`（`platejs`） | 非左对齐的 `textAlignment` 或非默认的 `backgroundColor` 会发出 `dropped-property`。 |
+| `quote` | `{ type: 'blockquote', id, children: [paragraph, ...nested] }` | `BlockquotePlugin`（`platejs`） | 嵌套的 `children` 移入 blockquote 内部。 |
+| `codeBlock`（`props.language`） | `{ type: 'codeBlock', id, language?, children: [{ text }] }` | `CodeBlockPlugin`（`platejs`） | 代码内容内部的标记会发出 `dropped-mark`。 |
+| `divider` | `{ type: 'horizontalRule', id, children: [{ text: '' }] }` | `HorizontalRulePlugin`（`platejs`） | 嵌套的 `children` 扁平化排布在分割线后。 |
+| `table`（`content.columnWidths`、`content.headerRows`、`content.headerCols`、`content.rows`） | `{ type: 'table', id, columnWidths?, children: [tableRow -> tableCell { header?, colSpan?, rowSpan?, backgroundColor? }] }` | `TablePlugin`（`platejs/table`） | 同时支持 `{ type: 'tableCell', content, props }` 与旧版单元格行内数组；在 `rowIndex < headerRows \|\| cellIndex < headerCols` 时设置 `header: true`；块级 `props.textColor` 或 `props.backgroundColor` 发出 `dropped-property`。 |
+| `image`、`video`、`audio`、`file`（`props.url`、`props.caption`、`props.name`、`props.previewWidth`、`props.showPreview`） | 对应的媒体元素（`url`、`width?`、`image` 上的 `alt?`、`file` 上的 `name?`，以及位于 `children` 中的说明文本） | `ImagePlugin`、`VideoPlugin`、`AudioPlugin`、`FilePlugin`（`platejs/media`） | `video`/`audio` 上的 `props.name`、`showPreview: false`、`backgroundColor` 和 `textAlignment` 发出 `dropped-property`。 |
+
+### 行内内容与样式
+
+| BlockNote 行内项 / 样式 | Plate 形态 | Plate 插件导入 | 说明与有损诊断 |
+| --- | --- | --- | --- |
+| `text`（`styles`：`bold`、`italic`、`underline`、`strike`、`code`、`textColor`、`backgroundColor`） | 带有 `bold`、`italic`、`underline`、`strikethrough`、`code`、`color`、`backgroundColor` 的文本叶节点 | `BoldPlugin`、`ItalicPlugin`、`UnderlinePlugin`、`StrikethroughPlugin`、`CodePlugin`（`platejs`）；`FontColorPlugin`、`FontBackgroundColorPlugin`（`platejs/react`） | `'default'` 颜色值被无损忽略；未知样式发出 `dropped-mark`。 |
+| `link`（`href`、`content`） | `{ type: 'link', url, children }` | `LinkPlugin`（`platejs`） | 不安全的 `href` 会发出 `unsafe-url` 并解包其子节点。 |
+| `mention`（`props.user`、`props.id`、`props.label`） | `{ type: 'mention', ref, label? }` | `MentionPlugin`（`platejs`） | `ref` 解析为 `props.user ?? props.id ?? props.label`。 |
+
+## 映射自定义 BlockNote 块
+
+BlockNote 块包含两个独立的子槽位：行内 `content` 和嵌套块 `children`。`ctx.convertChildren(node.content)` 执行行内转换，而 `ctx.convertChildren(node.children)` 执行块转换。在存在时读取 `props` 并转换这两个槽位，以便未读字段跟踪保持无损：
+
+```ts showLineNumbers title="src/migrations/blocknote-custom.ts"
+import { definePlugin, nodeSchema, schemaContribution } from 'platejs';
+import {
+  importBlockNote,
+  type ExternalNodeMapper,
+} from 'platejs/migrations';
+
+export const AlertBlockPlugin = definePlugin({
+  key: 'alertBlock',
+  build: () => [
+    nodeSchema(
+      {
+        content: 'block+',
+        defaults: { tone: 'info' },
+        properties: {
+          tone: { kind: 'string' },
+        },
+        type: 'alertBlock',
+      },
+      'alertBlock'
+    ),
+  ],
+});
+
+const mapAlertBlock: ExternalNodeMapper = (node, ctx) => {
+  const props = node.props as Record<string, unknown> | undefined;
+  const tone = typeof props?.type === 'string' ? props.type : 'info';
+  const inlineContent = Array.isArray(node.content)
+    ? ctx.convertChildren(node.content)
+    : [{ text: '' }];
+  const nestedBlocks = Array.isArray(node.children)
+    ? ctx.convertChildren(node.children)
+    : [];
+
+  return {
+    children: [
+      { children: inlineContent, type: 'paragraph' },
+      ...nestedBlocks,
+    ],
+    tone,
+    type: 'alertBlock',
+  };
+};
+
+export function importCustomBlockNote(rawBlocks: unknown) {
+  return importBlockNote(rawBlocks, {
+    customNodes: {
+      alert: mapAlertBlock,
+    },
+    lossPolicy: 'reject',
+  });
+}
+```
+
+## 批量数据库迁移与 `migrateDocument`
+
+首先使用 `lossPolicy: 'reject'` 转换存储的 BlockNote 数组，然后将干净的文档传递给 `migrateDocument`：
+
+```ts showLineNumbers title="src/migrations/blocknote-batch.ts"
+import { BoldPlugin, HeadingPlugin, ParagraphPlugin } from 'platejs';
+import {
+  defineDocumentMigrations,
+  importBlockNote,
+  migrateDocument,
+  type ImportDiagnostic,
+} from 'platejs/migrations';
+
+interface StoredBlockNoteRow {
+  readonly blocks: unknown;
+  readonly id: string;
+}
+
+const blockNoteMigrations = defineDocumentMigrations({
+  plugins: [ParagraphPlugin, HeadingPlugin, BoldPlugin],
+  schema: { id: 'wiki-doc', version: 2 },
+  steps: {
+    2: ({ document }) => ({
+      document: {
+        ...document,
+        meta: { ...document.meta, migratedFrom: 'blocknote' },
+      },
+    }),
+  },
+});
+
+export function migrateBlockNoteRows(rows: readonly StoredBlockNoteRow[]) {
+  const migrated: Array<{ id: string; persisted: unknown }> = [];
+  const quarantined: Array<{
+    diagnostics: readonly ImportDiagnostic[];
+    id: string;
+  }> = [];
+
+  for (const row of rows) {
+    const imported = importBlockNote(row.blocks, { lossPolicy: 'reject' });
+    if (!imported.ok) {
+      quarantined.push({ diagnostics: imported.diagnostics, id: row.id });
+      continue;
+    }
+
+    const enveloped = migrateDocument(imported.document, {
+      migrations: blockNoteMigrations,
+      source: 1,
+    });
+    migrated.push({ id: row.id, persisted: enveloped.output });
+  }
+
+  return { migrated, quarantined };
+}
+```

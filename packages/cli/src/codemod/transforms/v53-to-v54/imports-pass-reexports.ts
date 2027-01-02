@@ -26,7 +26,7 @@ import {
 } from '../v53-to-v54-classification';
 
 export const LEGACY_UDECODE_MIGRATION_HINT =
-  'Pre-v49 `@udecode/plate*` packages are not auto-rewritten by `v53-to-v54`. Migrate `@udecode/plate*` packages to `platejs` v54 (see https://beta.platejs.org/docs/migration-v54).';
+  'Pre-v49 `@udecode/plate*` packages are not auto-rewritten by `v53-to-v54`. Migrate `@udecode/plate*` packages to `platejs` v54 (see https://platejs.org/docs/migration-v54).';
 
 export const isLegacyUdecodePlateSpecifier = (specifier: string): boolean =>
   specifier === '@udecode/plate' ||

@@ -146,7 +146,7 @@ export function VerifyCheckRun({ locale }: { locale: VisualLocale }) {
     >
       <div className="flex flex-col gap-2 border-b px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:py-2">
         <span className="min-w-0 pl-[2ch] -indent-[2ch] text-foreground">
-          $ npx @platejs/cli@beta verify{' '}
+          $ npx @platejs/cli verify{' '}
           <span className="whitespace-nowrap">--format sarif</span>
         </span>
         <button

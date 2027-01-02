@@ -1,29 +1,29 @@
 ---
-title: 实时同步
-description: 将编辑器连接到具备远程光标和重连能力的协作同步房间。
+title: 同步
+description: 将编辑器连接到支持光标与重连的协作同步房间。
 toc: true
 docs:
   - route: /pricing
     title: Pro & Business
 ---
 
-<ComponentPreview name="collaboration-demo" caption="在任意编辑器中输入，即可查看实时变更、远程光标以及共享同步房间的收敛效果。" />
+<ComponentPreview name="collaboration-demo" caption="Type in either editor to see live changes, remote cursors, and shared sync room convergence." />
 
-预览通过本地回环传输将两个独立的编辑器连接到本地同步房间。每个编辑器保持自己的文档状态、本地历史记录和远程光标覆盖层，房间负责按顺序接收编辑并执行 schema 校验。
+预览示例运行了两个独立的编辑器，它们通过环回传输（loopback transport）连接到本地同步房间。每个编辑器各自保留自己的文档状态、本地历史记录以及远程光标覆盖层，同时由房间对编辑操作进行排序并强制执行 schema 检查。
 
 <PackageInfo>
 
-## 功能特性
+## 特性
 
-- **权威同步房间：** `platejs/sync/server` 中的 `createSyncServer`、`createRoom` 和 `openRoom` 按房间 schema 校验提交的更改，强制执行 `'read' | 'suggest' | 'edit'` 授权许可，并按房间顺序排定编辑。
-- **可插拔存储与 Cloudflare Durable Objects：** 使用 `platejs/sync` 中的 `memoryStore()` 或 `browserStore()`，或 `platejs/sync/server` 中的 `SyncRoomHost`、`BlindRelayRoomHost`、`sqliteStore` 与 `sqliteRelayStore`。
-- **重连缓冲与离线追平：** `SyncPlugin` 在断线期间缓冲未发送的编辑，在重连时变基，并通过 `useSyncKept` 与 `syncDismiss` 暴露无法自动合并的条目。
-- **远程光标与在线状态：** `SyncReactPlugin` 与 `platejs/sync/react` 追踪协作者在线状态（`syncSetPresence`、`useSyncPeers`、`useSyncSelection`、`PeerCaret`），配合复制的 `remote-cursor-overlay` 组件渲染光标。
-- **多根、审阅变更与本地历史记录：** 一次提交即可原子同步主 `children`、命名 `roots`、records 以及审阅状态，同时不会把远程编辑记入本地撤销栈。
+- **权威同步房间：** 来自 `platejs/sync/server` 的 `createSyncServer`、`createRoom` 和 `openRoom` 会根据房间 schema 验证提交的更改，强制执行 `'read' | 'suggest' | 'edit'` 权限，并对每个房间的编辑操作进行排序。
+- **可插拔存储与 Cloudflare Durable Objects：** 使用来自 `platejs/sync` 的 `memoryStore()` 或 `browserStore()`，或者使用来自 `platejs/sync/server` 的 `SyncRoomHost`、`BlindRelayRoomHost`、`sqliteStore` 和 `sqliteRelayStore`。
+- **断线重连缓冲与离线追赶：** `SyncPlugin` 会在断开连接期间缓冲未发送的编辑操作，在重新连接时对它们进行变基（rebase），并通过 `useSyncKept` 和 `syncDismiss` 暴露无法合并的编辑内容。
+- **远程光标与状态展示（Presence）：** `SyncReactPlugin` 和 `platejs/sync/react` 与复制的 `remote-cursor-overlay` 组件一起跟踪对端 presence（`syncSetPresence`、`useSyncPeers`、`useSyncSelection`、`PeerCaret`）。
+- **多根节点、署名更改与本地历史：** 一次提交可原子性地同步主子节点、命名根节点、记录和署名评审状态，而不会将远程编辑转换为本地撤销步骤。
 
 </PackageInfo>
 
-## 配置步骤
+## 安装与配置
 
 <Steps>
 
@@ -33,7 +33,7 @@ docs:
 npm install platejs
 ```
 
-构建 React 编辑器时，添加复制的光标覆盖层、状态指示器和冲突审核组件：
+构建 React 编辑器时，添加复制的光标覆盖层、状态指示器和冲突评审组件：
 
 ```bash
 npx shadcn@latest add @plate/remote-cursor-overlay @plate/sync-review @plate/sync-status-indicator
@@ -41,7 +41,7 @@ npx shadcn@latest add @plate/remote-cursor-overlay @plate/sync-review @plate/syn
 
 ### 添加同步服务端
 
-使用 `platejs/sync/server` 的 `createSyncServer` 创建权威房间宿主。传入返回 `SyncGrant`（或返回 `null` 拒绝连接）的 `authorize` 回调、房间插件以及 `store` 工厂。
+使用 `platejs/sync/server` 中的 `createSyncServer` 创建权威房间主机。提供一个返回 `SyncGrant`（或返回 `null` 表示拒绝）的 `authorize` 回调、房间插件列表以及一个 `store` 工厂。
 
 ```ts
 import { memoryStore } from "platejs/sync";
@@ -85,13 +85,13 @@ export function buildSyncServer(
 }
 ```
 
-本地开发和测试可使用 `memoryStore()`。对于 Cloudflare Durable Objects，请挂载由 `platejs/sync/server` 的 `sqliteStore` 驱动的 `SyncRoomHost`。
+在本地开发和测试中使用 `memoryStore()`。对于 Cloudflare Durable Objects，挂载由 `platejs/sync/server` 中的 `sqliteStore` 支持的 `SyncRoomHost`。
 
-在服务端可通过 `await syncServer.open(room)` 直接打开房间以读取状态或广播事件，并通过 `await syncServer.close(room)` 关闭空闲房间。
+使用 `await syncServer.open(room)` 直接在服务端打开房间以读取或提交服务端更新，并在空闲时使用 `await syncServer.close(room)` 关闭房间。
 
 ### 连接 React 编辑器
 
-从复制的 `remote-cursor-overlay` 组件传入 `CollaborationPlugin.create(...)`（或使用 `platejs/sync/react` 的 `SyncReactPlugin.configure(...)`），并提供传输与房间名。为每位协作者向 `createEditor` 传入 `userId`。
+传入复制的 `remote-cursor-overlay` 组件中的 `CollaborationPlugin.create(...)`（或 `platejs/sync/react` 中的 `SyncReactPlugin.configure(...)`），并指定传输方式和房间名称。将每位协作者的 `userId` 传入 `createEditor`。
 
 ```tsx
 import { createEditor } from "platejs/react";
@@ -130,9 +130,9 @@ export function createCollaborativeEditor({
 }
 ```
 
-### 门控初始加载并渲染保留冲突
+### 控制初始加载并渲染保留的冲突
 
-使用 `useSyncStatus(editor)` 订阅连接、权限和发送队列状态。`SyncPlugin` 在 `connection === 'loading'`、终止状态 `connection === 'stopped'` 以及 `access === 'read'` 时自动保持只读；临时的 `'joining'` 和 `'offline'` 状态保持可写，将本地编辑排队等待重连。
+使用 `useSyncStatus(editor)` 订阅连接、访问权限和发件箱状态。`SyncPlugin` 会在 `connection === 'loading'`、终止状态 `connection === 'stopped'` 以及 `access === 'read'` 时强制执行只读状态。临时的 `'joining'` 和 `'offline'` 状态保持可写，以便本地编辑排队等待重连。
 
 ```tsx
 import type { Editor as PlateEditor } from "platejs";
@@ -159,7 +159,7 @@ function CollaborativeEditor({ editor }: { editor: PlateEditor }) {
 
 ### 控制连接状态与恢复
 
-使用 `platejs/sync` 中的辅助函数切换离线/在线状态、等待收敛、在终止后重启或清除保留的冲突条目：
+使用 `platejs/sync` 中的辅助函数切换离线/在线状态、等待数据收敛、在停止后重新启动，或关闭保留的冲突项：
 
 ```tsx
 import {
@@ -170,15 +170,15 @@ import {
   syncWhenSynced,
 } from "platejs/sync";
 
-// 暂停并恢复同步，等待完全追平
+// Pause and resume sync, then wait until caught up
 syncSetOnline(editor, false);
 syncSetOnline(editor, true);
 await syncWhenSynced(editor);
 
-// 在终止状态后重新连接
+// Restart after a terminal stop
 await syncRestart(editor);
 
-// 清除一条保留的冲突条目
+// Dismiss a kept conflict entry
 const [firstKept] = syncStatus(editor).kept;
 if (firstKept) syncDismiss(editor, firstKept.id);
 ```
@@ -187,10 +187,10 @@ if (firstKept) syncDismiss(editor, firstKept.id);
 
 ## Cloudflare Durable Objects
 
-`platejs/sync/server` 导出用于 SQLite 持久化与可休眠 WebSocket 的 `SyncRoomHost` 和 `sqliteStore`，以及用于端到端加密盲中继的 `BlindRelayRoomHost` 和 `sqliteRelayStore`。
+`platejs/sync/server` 导出了 `SyncRoomHost` 和 `sqliteStore`，用于支持带休眠 WebSocket 的 SQLite 驱动 Durable Objects；还导出了 `BlindRelayRoomHost` 和 `sqliteRelayStore`，用于端到端加密的盲中继（blind relays）。
 
 ```ts
-import { SyncRoomHost } from "platejs/sync/server";
+import { sqliteStore, SyncRoomHost } from "platejs/sync/server";
 
 import { BaseEditorKit } from "@/components/editor/plugins-static";
 
@@ -205,18 +205,18 @@ export function createRoomHost(
 
 ## 自定义光标 UI
 
-`CollaborationPlugin` 将 `SyncReactPlugin` 与选区高亮样式及 `afterEditable` 的 `RemoteCursorOverlay` 组合在一起。编辑复制的 `remote-cursor-overlay.tsx` 即可定制颜色、透明度或协作者标签。
+`CollaborationPlugin` 将 `SyncReactPlugin` 与选区高亮以及 `afterEditable` 的 `RemoteCursorOverlay` 搭配使用。编辑 `remote-cursor-overlay.tsx` 即可调整颜色、不透明度或对端标签。
 
-如需直接基于 `platejs/sync/react` 构建自定义光标 UI：
+若要直接基于 `platejs/sync/react` 构建自定义光标 UI：
 
-- `SyncReactPlugin` 安装 `SyncPlugin` 及远程光标装饰。
-- `useSyncPeers(editor?)` 订阅当前活跃的远程 peer 列表（`readonly SyncPeer[]`）。
-- `useSyncSelection(peer, { editableRef, editor? })` 测量 `editableRef` 内的 DOM 光标与选区几何位置，与 [`useSelectionGeometry`](/cn/docs/api/react-hooks) 一致。
-- `PeerCaret` 渲染远程 peer 的光标与标签。
+- `SyncReactPlugin` 会安装带有远程光标装饰的 `SyncPlugin`。
+- `useSyncPeers(editor?)` 订阅活跃的远程对端（`readonly SyncPeer[]`）。
+- `useSyncSelection(peer, { editableRef, editor? })` 测量 `editableRef` 内部的 DOM 光标和选区几何信息，与 [`useSelectionGeometry`](/docs/api/react-hooks#geometry-hooks) 保持一致。
+- `PeerCaret` 渲染远程对端的光标和标签。
 
 ## 本地持久化与多标签页同步
 
-传入来自 `platejs/sync` 的 `browserStore(...)`，即可将房间状态与离线编辑持久化到 IndexedDB，使刷新后的会话在重连时干净追平：
+传入 `platejs/sync` 中的 `browserStore(...)` 将房间状态和离线编辑持久化到 IndexedDB 中，使重新加载的会话在重新连接时能无缝追赶最新状态：
 
 ```ts title="offline-sync.ts"
 import {
@@ -243,52 +243,52 @@ export function createPersistentSyncPlugin(
 
 ### `SyncPlugin` 与 `SyncReactPlugin`
 
-无头编辑器从 `platejs/sync` 导入 `SyncPlugin`，React 编辑器从 `platejs/sync/react` 导入 `SyncReactPlugin`。
+针对无头（headless）编辑器从 `platejs/sync` 导入 `SyncPlugin`，针对 React 编辑器从 `platejs/sync/react` 导入 `SyncReactPlugin`。
 
-| 选项        | 类型          | 说明                                                                 |
-| ----------- | ------------- | -------------------------------------------------------------------- |
-| `room`      | `string`      | 与同步服务端共享的房间标识符。                                       |
-| `transport` | `Transport`   | 连接此编辑器与服务端的传输（`webSocketTransport` 或 `loopbackTransport`）。 |
-| `store`     | `StoreOpener` | 可选本地存储（`memoryStore()` 或 `browserStore()`）。                |
+| 选项 | 类型 | 描述 |
+| ----------- | ------------- | ---------------------------------------------------------------------------------- |
+| `room`      | `string`      | 与同步服务端共享的房间标识符。 |
+| `transport` | `Transport`   | 将此编辑器连接到服务端的传输协议（`webSocketTransport` 或 `loopbackTransport`）。 |
+| `store`     | `StoreOpener` | 可选的本地存储（`memoryStore()` 或 `browserStore()`）。 |
 
 ### 同步函数（`platejs/sync`）
 
-| 函数                              | 说明                                                                    |
-| --------------------------------- | ----------------------------------------------------------------------- |
-| `syncStatus(editor)`              | 返回当前 `SyncState`（`connection`、`access`、`pending`、`kept` 等）。   |
-| `syncSetOnline(editor, online)`   | 将同步客户端切换为离线（`false`）或在线（`true`）。                     |
-| `syncWhenSynced(editor)`          | 在已连接且所有本地编辑已结算时兑现。                                    |
-| `syncRestart(editor)`             | 在终止状态后重启同步会话。                                              |
-| `syncDismiss(editor, id)`         | 清除一条保留的冲突条目。                                                |
-| `syncSetPresence(editor, data)`   | 广播本地 peer 的临时在线状态。                                          |
-| `syncPeerSelection(editor, peer)` | 将远程 peer 的选区解析到当前文档。                                      |
-| `userColorOf(userId)`             | 将用户 ID 确定性地映射到 `USER_COLOR_COUNT` 调色板槽位之一。            |
+| 函数 | 描述 |
+| -------------------------------- | ----------------------------------------------------------------------------------- |
+| `syncStatus(editor)`             | 返回当前的 `SyncState`（`connection`、`access`、`unsent`、`issue`、`kept`）。 |
+| `syncSetOnline(editor, online)`  | 将同步客户端切换为离线（`false`）或在线（`true`）。 |
+| `syncWhenSynced(editor)`         | 在连接建立且所有本地编辑已完成同步结算时 resolve。 |
+| `syncRestart(editor)`            | 在发生终止性停止后重启同步会话。 |
+| `syncDismiss(editor, id)`        | 关闭已保留的冲突项。 |
+| `syncSetPresence(editor, data)`  | 发布本地对端的临时 presence 状态。 |
+| `syncPeerSelection(editor, peer)` | 将远程对端的选区解析到当前文档上。 |
+| `userColorOf(userId)`            | 将用户 ID 确定性地映射到 `USER_COLOR_COUNT` 调色板槽位之一。 |
 
-### React hooks（`platejs/sync/react`）
+### React Hook（`platejs/sync/react`）
 
-| Hook                                               | 返回值                  |
-| -------------------------------------------------- | ----------------------- |
-| `useSyncStatus(editor?)`                           | `SyncState`             |
-| `useSyncKept(editor?)`                             | `readonly SyncKept[]`   |
-| `useSyncPeers(editor?)`                            | `readonly SyncPeer[]`   |
-| `useSyncSelection(peer, { editableRef, editor? })` | `RangeGeometry \| null` |
+| Hook | 返回值 |
+| -------------------------------------------------- | ------------------------------ |
+| `useSyncStatus(editor?)`                           | `SyncState`                    |
+| `useSyncKept(editor?)`                             | `readonly SyncKept[]`          |
+| `useSyncPeers(editor?)`                            | `readonly SyncPeer[]`          |
+| `useSyncSelection(peer, { editableRef, editor? })` | `RangeGeometry \| null`        |
 
 ### 服务端导出（`platejs/sync/server`）
 
-| 导出                      | 说明                                                           |
-| ------------------------- | -------------------------------------------------------------- |
-| `createSyncServer`        | 创建进程内多房间同步服务端（`open`、`close`、`connect`）。     |
-| `createRoom` / `openRoom` | 创建或打开单个权威房间（支持 `allow`、`onRefused`、`projectRead`、`onEdit`）。 |
-| `openRoomCopy`            | 打开用于后台或离线工作的房间读写副本。                         |
-| `SyncRoomHost`            | 基于 `sqliteStore` 的 Cloudflare Durable Object 房间宿主。     |
-| `BlindRelayRoomHost`      | 基于 `sqliteRelayStore` 的加密盲中继 Durable Object 宿主。     |
-| `SyncRefusalError`        | 房间连接或写入被拒绝时抛出的错误。                             |
+| 导出项 | 描述 |
+| -------------------- | -------------------------------------------------------------------------- |
+| `createSyncServer`   | 创建进程内的多房间同步服务端（`open`、`close`、`join`）。 |
+| `createRoom` / `openRoom` | 创建或打开单个权威房间。 |
+| `openRoomCopy`       | 打开房间的读/写副本，用于后台或离线工作。 |
+| `SyncRoomHost`       | 基于 `sqliteStore` 的 Cloudflare Durable Object 房间主机。 |
+| `BlindRelayRoomHost` | 基于 `sqliteRelayStore` 的加密盲中继 Durable Object 主机。 |
+| `SyncRefusalError`   | 当房间连接或写入被拒绝时抛出的错误。 |
 
-## 所有权
+## 职责划分
 
-| 关注点                     | 所有者                                                                      |
-| -------------------------- | --------------------------------------------------------------------------- |
-| 同步协议、状态与重连       | `platejs/sync`（`SyncPlugin`）                                              |
-| 服务端房间与 Durable Objects | `platejs/sync/server`（`createSyncServer`、`SyncRoomHost`）                 |
-| React hooks 与协作者光标   | `platejs/sync/react`（`SyncReactPlugin`）                                   |
-| 光标覆盖层与状态 UI        | 复制的注册表组件（`remote-cursor-overlay`、`sync-status-indicator`、`sync-review`） |
+| 关注点 | 归属模块 |
+| ------------------------------- | ------------------------------------------------- |
+| 同步协议、状态、重连 | `platejs/sync`（`SyncPlugin`） |
+| 服务端房间与 Durable Objects | `platejs/sync/server`（`createSyncServer`、`SyncRoomHost`） |
+| React Hook 与对端插入光标 | `platejs/sync/react`（`SyncReactPlugin`） |
+| 光标覆盖层与状态 UI | 复制的 registry 组件（`remote-cursor-overlay`、`sync-status-indicator`、`sync-review`） |
