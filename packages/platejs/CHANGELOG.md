@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.222
+
+### Patch Changes
+
+- Ship [every change on `next` since `54.0.0-beta.221`](https://github.com/udecode/plate/compare/platejs@54.0.0-beta.221...813c99bc26c294aaa9699a89f8346fb059da9baf).
+
 ## 54.0.0-beta.221
 
 ### Patch Changes
