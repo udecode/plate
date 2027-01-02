@@ -23,7 +23,7 @@ export const COPY = {
     peppolNote:
       '检测到比利时企业 VAT 税号：UDECODE SRL 支持比利时 B2B 结构化电子发票（Peppol）。',
     poNumber: '采购单号（PO）',
-    poNumberPlaceholder: 'PO-2026-04990',
+    poNumberPlaceholder: 'PO-2027-04990',
     submitApi: '提交预付发票与 PO 申请',
     submitting: '正在提交…',
     successPrefix: '已登记预付发票申请（参考编号：',
@@ -60,7 +60,7 @@ export const COPY = {
     peppolNote:
       'Belgian VAT detected: UDECODE SRL issues domestic Belgian B2B invoices in Peppol structured e-invoicing format.',
     poNumber: 'Purchase Order (PO) number',
-    poNumberPlaceholder: 'PO-2026-04990',
+    poNumberPlaceholder: 'PO-2027-04990',
     submitApi: 'Request prepaid invoice ($4,990/yr)',
     submitting: 'Submitting…',
     successPrefix: 'Prepaid invoice request recorded (ref ',

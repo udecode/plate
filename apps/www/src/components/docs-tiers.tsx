@@ -1,3 +1,5 @@
+'use client';
+
 import Link from 'next/link';
 
 import { Badge } from '@/components/ui/badge';
@@ -11,6 +13,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { useLocale } from '@/hooks/useLocale';
 import {
   DOCS_OWNERSHIP_LAYERS,
   type DocsOwnershipLayer,
@@ -34,8 +37,43 @@ import styles from './docs-tiers.module.css';
 
 const [ORG_SCOPE, CODE_RIGHTS] = DOCS_TIER_SCOPE.split(' · ');
 
+const CALLOUT_COPY = {
+  cn: {
+    actionLabels: {
+      business: ['获取 Plate Business', '发票与 PO'],
+      pro: ['获取 Plate Pro', '安装指南'],
+    },
+    codeRights: '保留已安装代码',
+    includesPro: '包含 Pro',
+    monthlyNote: (monthly: number) =>
+      `折合约 $${monthly}/月 · 仅按年计费，不含税`,
+    orgScope: '1 个组织，不限内部开发者与自有应用',
+    period: '年',
+    refundExceptions: '两项例外',
+    refundPrefix: '开通访问后不可退款，另有',
+    refundSuffix: '。',
+  },
+  en: {
+    actionLabels: {
+      business: DOCS_TIER_ACTIONS.business.map((action) => action.label),
+      pro: DOCS_TIER_ACTIONS.pro.map((action) => action.label),
+    },
+    codeRights: CODE_RIGHTS,
+    includesPro: 'Includes Pro',
+    monthlyNote: (monthly: number) =>
+      `~$${monthly}/mo equiv · Annual only, excl. VAT`,
+    orgScope: ORG_SCOPE,
+    period: null,
+    refundExceptions: 'two exceptions',
+    refundPrefix: 'Non-refundable once provisioned, with ',
+    refundSuffix: '.',
+  },
+} as const;
+
 export function TierCallout({ tier }: { tier: 'business' | 'pro' }) {
-  const { checkout, monthly, name, price } = getDocsTier(tier);
+  const locale = useLocale();
+  const copy = CALLOUT_COPY[locale];
+  const { checkout, monthly, name, price } = getDocsTier(tier, locale);
   const [amount, period] = price.split('/');
 
   return (
@@ -50,7 +88,7 @@ export function TierCallout({ tier }: { tier: 'business' | 'pro' }) {
           {name}
           {tier === 'business' ? (
             <Badge className="text-muted-foreground" variant="outline">
-              Includes Pro
+              {copy.includesPro}
             </Badge>
           ) : null}
         </div>
@@ -58,26 +96,29 @@ export function TierCallout({ tier }: { tier: 'business' | 'pro' }) {
           <p className="text-3xl leading-none font-semibold tracking-tight">
             {amount}
             <span className="text-base font-medium tracking-normal text-muted-foreground">
-              /{period}
+              /{copy.period ?? period}
             </span>
           </p>
           <p className="text-sm text-muted-foreground">
-            ~${monthly}/mo equiv · Annual only, excl. VAT
+            {copy.monthlyNote(monthly)}
           </p>
         </div>
         <p className="mt-3 text-sm leading-relaxed text-pretty text-muted-foreground">
-          <span className="block">{ORG_SCOPE}</span>
-          {CODE_RIGHTS} · <PlateReleaseLink />
+          <span className="block">{copy.orgScope}</span>
+          {copy.codeRights} · <PlateReleaseLink locale={locale} />
         </p>
         <p className="mt-2 text-xs text-muted-foreground">
-          Non-refundable once provisioned, with{' '}
+          {copy.refundPrefix}
           <Link
             className={REFERENCE_LINK}
-            href="/docs/license#delivery-refunds-and-revocation"
+            href={hrefWithLocale(
+              '/docs/license#delivery-refunds-and-revocation',
+              locale
+            )}
           >
-            two exceptions
+            {copy.refundExceptions}
           </Link>
-          .
+          {copy.refundSuffix}
         </p>
       </div>
       <div className="grid shrink-0 grid-cols-1 content-center gap-2 border-t border-border/70 bg-muted/30 p-5 sm:grid-cols-2 sm:p-6 md:w-64 md:grid-cols-1 md:border-t-0 md:border-l">
@@ -88,7 +129,9 @@ export function TierCallout({ tier }: { tier: 'business' | 'pro' }) {
             className="h-10 shadow-none md:h-9"
             variant={index === 0 ? 'default' : 'outline'}
           >
-            <Link href={href}>{label}</Link>
+            <Link href={hrefWithLocale(href, locale)}>
+              {copy.actionLabels[tier][index] ?? label}
+            </Link>
           </Button>
         ))}
         <p className="col-span-full text-center text-xs text-balance text-muted-foreground">

@@ -45,7 +45,7 @@ export const COPY = {
     apiKeysTile: 'API 密钥',
     billingEmailLabel: '账单邮箱：',
     cancel: '取消',
-    checkingSession: '正在检查 api.platejs.org 会话...',
+    checkingSession: '正在检查登录状态...',
     checkoutConfirmingDetail: '正在等待 Stripe 完成方案激活，通常只需几秒钟。',
     checkoutConfirmingTitle: '正在确认付款...',
     checkoutDoneTitle: '设置已完成，方案已启用。',
@@ -92,7 +92,7 @@ export const COPY = {
     founderSetupLink: '预约免费 15 分钟创始人配置通话',
     googleManagerNote:
       '你无需 GitHub 账号，输入开发者的 GitHub 用户名即可邀请。',
-    googleUnavailable: 'Google 登录暂未在 api.platejs.org 上启用。',
+    googleUnavailable: 'Google 登录暂未开放，请先使用 GitHub。',
     heading: '账户',
     included: '已包含',
     invite: '邀请',
@@ -188,7 +188,7 @@ export const COPY = {
     apiKeysTile: 'API keys',
     billingEmailLabel: 'Billing email:',
     cancel: 'Cancel',
-    checkingSession: 'Checking your session on api.platejs.org...',
+    checkingSession: 'Checking your session...',
     checkoutConfirmingDetail:
       'Waiting for Stripe to finish activating your plan. This usually takes a few seconds.',
     checkoutConfirmingTitle: 'Confirming your payment...',
@@ -237,7 +237,7 @@ export const COPY = {
     founderSetupLink: 'Book a free 15-min founder setup call',
     googleManagerNote:
       'You do not need a GitHub account. Invite developers by GitHub username.',
-    googleUnavailable: 'Google sign-in is not enabled on api.platejs.org yet.',
+    googleUnavailable: 'Google sign-in is not available yet. Use GitHub.',
     heading: 'Account',
     included: 'Included',
     invite: 'Invite',

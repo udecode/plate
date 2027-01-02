@@ -3,6 +3,7 @@ import { plateFeatures } from './peers';
 import {
   benchTakeaway,
   checkpoints,
+  downloadBuilds,
   formatDownloadConditions,
   formatLaneLabel,
   formatMachineConditions,
@@ -168,7 +169,11 @@ export function renderBenchMarkdown(report: Report) {
     '',
     ...(!hasPeerDownloads
       ? [
-          'Plate gzipped package sizes (peer bundle sizes vary by plugin set).',
+          'Plate gzipped package sizes (peer bundle sizes vary by plugin set). React is not counted.',
+          '',
+          ...downloadBuilds.map(
+            ({ tier, includes }) => `- **${tier}** ${includes}`
+          ),
           '',
         ]
       : []),

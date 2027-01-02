@@ -893,17 +893,62 @@
       "/docs/workspace": {
         "title": "Workspace",
         "titleCn": "工作区"
+      },
+      "/docs/pro/slices/collab-do": {
+        "titleCn": "Cloudflare DO 协同"
+      },
+      "/docs/pro/slices/doc-share": {
+        "titleCn": "文档共享"
+      },
+      "/docs/pro/slices/vault-git": {
+        "titleCn": "Vault 与 Git 同步"
+      },
+      "/docs/pro/slices/connectors": {
+        "titleCn": "连接器与迁移器"
+      },
+      "/docs/pro/slices/agent-runtime": {
+        "titleCn": "Agent 运行时"
+      },
+      "/docs/pro/slices/mcp-apps": {
+        "titleCn": "MCP Apps 沙箱代理"
+      },
+      "/docs/pro/slices/database-block": {
+        "titleCn": "数据库块"
+      },
+      "/docs/pro/slices/doc-voice": {
+        "titleCn": "文档语音"
+      },
+      "/docs/pro/slices/governance": {
+        "titleCn": "治理"
+      },
+      "/docs/pro/slices/legal-redlines": {
+        "titleCn": "法律修订"
+      },
+      "/docs/pro/slices/playwright-suite": {
+        "titleCn": "Playwright 测试套件"
+      },
+      "/docs/business/security-kernel": {
+        "titleCn": "安全内核"
+      },
+      "/docs/business/agent-security": {
+        "titleCn": "Agent 安全"
+      },
+      "/docs/business/compliance-pdf": {
+        "titleCn": "合规 PDF"
       }
     },
     "sections": {
       "AI": "AI",
+      "AI Agents": "AI Agent",
       "API": "API",
       "Blocks": "块元素",
       "Building Plugins": "构建插件",
       "Collaboration": "协作",
       "Collaboration & Review": "协作与审阅",
+      "Collaboration and Sync": "协作与同步",
       "Core API": "核心 API",
       "Core Concepts": "核心概念",
+      "Data and Publishing": "数据与发布",
       "Document API": "文档 API",
       "Editor Behavior": "编辑器行为",
       "Engine": "引擎",
@@ -918,6 +963,7 @@
       "Plugins": "插件",
       "Pro & Business": "Pro 与 Business",
       "Publishing": "发布",
+      "Review and Testing": "审查与测试",
       "Serializing": "序列化",
       "Testing & Debugging": "测试与调试",
       "Visual & Canvas": "可视化与画布",

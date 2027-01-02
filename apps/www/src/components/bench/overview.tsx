@@ -1,7 +1,7 @@
 'use client';
 
 import { ChevronsUpDownIcon } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
+import { Fragment, type ReactNode, useState } from 'react';
 
 import {
   DropdownMenu,
@@ -11,6 +11,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {
+  downloadBuilds,
   downloadComparison,
   formatDocumentLabel,
   groups,
@@ -117,7 +118,11 @@ function OverviewCard({
       </figcaption>
       <hr className="my-4 border-border" />
       <div className="mb-5 flex min-h-9 min-w-0 items-center">{controls}</div>
-      <div aria-live="polite" aria-atomic="true" className="min-w-0">
+      <div
+        aria-live="polite"
+        aria-atomic="true"
+        className="flex min-w-0 flex-col"
+      >
         {children}
       </div>
     </figure>
@@ -221,7 +226,8 @@ export function Overview({
               At a glance
             </h2>
             <p className="mt-1 text-sm text-pretty text-muted-foreground">
-              Cold open, memory kept, and gzipped bundle size in one view.
+              Opening a large doc, memory kept, and gzipped bundle size in one
+              view.
             </p>
           </div>
           <div
@@ -332,11 +338,11 @@ export function Overview({
             ) : (
               <ScopeCaption>
                 {downloadData.hasPeers
-                  ? `${downloadData.tier} tier · ${group === 'React' ? 'React external' : 'direct DOM'}`
+                  ? `${downloadData.tier} tier · ${group === 'React' ? 'React not counted' : 'direct DOM'}`
                   : combinedDownloads
                     ? 'Plate only · Vanilla and React builds'
                     : group === 'React'
-                      ? 'Plate React only · React external'
+                      ? 'Plate React only · React not counted'
                       : 'Plate Vanilla only · direct DOM'}
               </ScopeCaption>
             )
@@ -348,6 +354,25 @@ export function Overview({
             size="compact"
             unit="B"
           />
+          {!downloadData.hasPeers && (
+            <div className="mt-auto pt-5 text-xs leading-relaxed text-muted-foreground">
+              {combinedDownloads ? (
+                <p className="border-t pt-4 text-pretty">
+                  The Vanilla build needs no React. React builds do not count
+                  React itself.
+                </p>
+              ) : (
+                <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 border-t pt-4">
+                  {downloadBuilds.map(({ tier, includes }) => (
+                    <Fragment key={tier}>
+                      <dt className="font-medium text-foreground">{tier}</dt>
+                      <dd className="text-pretty">{includes}</dd>
+                    </Fragment>
+                  ))}
+                </dl>
+              )}
+            </div>
+          )}
         </OverviewCard>
       </div>
     </section>

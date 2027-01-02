@@ -120,16 +120,16 @@ export const COPY = {
         description: `查看 ${PRO_SLICE_COUNT} 个源码包、${PRO_SKILL_COUNT} 个技能、可在线体验的界面与自托管要求。`,
         tabs: {
           demos: '在线演示',
-          packs: '模块与技能',
+          packs: '源码包与技能',
           stack: '技术栈与部署',
         },
-        title: 'Pro 模块、演示与技术栈',
-        trigger: `查看全部 ${PRO_SLICE_COUNT} 个模块、演示与技术栈`,
+        title: 'Pro 源码包、演示与技术栈',
+        trigger: `查看全部 ${PRO_SLICE_COUNT} 个源码包、演示与技术栈`,
       },
       docs: '文档',
       earlyPreview: '早期预览',
       eyebrow: formatAnnualPrice('pro', 'cn'),
-      packs: (count: number) => `${count} 个模块包`,
+      packs: (count: number) => `${count} 个源码包`,
       prerequisites: {
         heading: '技术栈前提与买方所有权',
         items: [

@@ -21,6 +21,19 @@
   text-decoration-color: currentColor;
 }
 
+/* Lucide arrow-right, sized to match the arrow that `Link` adds to external links. */
+.callout ~ div td:nth-child(3) a:not([data-external])::after {
+  display: inline-block;
+  width: 0.875rem;
+  height: 0.875rem;
+  margin-left: 0.125rem;
+  vertical-align: text-bottom;
+  content: '';
+  background-color: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12h14m-7-7 7 7-7 7'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+
 @media (width >= 40rem) {
   .callout ~ div > div:has(table) {
     overflow: hidden;
@@ -121,7 +134,7 @@
   }
 
   /* Widens the tap area without making linked rows taller than plain ones. */
-  .callout ~ div td:nth-child(3) a::after {
+  .callout ~ div td:nth-child(3) a::before {
     position: absolute;
     inset: -0.625rem 0 -0.625rem -0.625rem;
     content: '';

@@ -84,7 +84,7 @@ export type PricingFaqItem = {
   question: string;
 };
 
-export const PLATE_V54_BETA_NOTICE: PricingLocalizedText = {
+export const PLATE_V54_RELEASE_NOTICE: PricingLocalizedText = {
   cn: 'Pro 与 Business 基于 platejs@54 稳定版构建，可通过 plate-upgrade 技能跟进后续升级。',
   en: 'Pro and Business build on stable platejs@54; keep customized apps current with the plate-upgrade skill.',
 };
@@ -171,7 +171,7 @@ const CHECKOUT_DISCLOSURES: Record<
 > = {
   contact: {
     full: {
-      cn: '邮件下单 · 可选 15 分钟创始人配置通话',
+      cn: '邮件下单 · 可选 15\u00A0分\u2060钟创始人配置通话',
       en: 'Email checkout · optional 15-min founder setup call',
     },
     short: { cn: '邮件下单', en: 'Email checkout' },
@@ -182,7 +182,7 @@ const CHECKOUT_DISCLOSURES: Record<
   },
   'stripe-handoff': {
     full: {
-      cn: '自助银行卡结账 · 可选 15 分钟创始人配置通话',
+      cn: '自助银行卡结账 · 可选 15\u00A0分\u2060钟创始人配置通话',
       en: 'Self-serve card checkout · optional 15-min founder setup call',
     },
     short: { cn: '自助银行卡结账', en: 'Self-serve card checkout' },
@@ -580,7 +580,10 @@ export const PRICING_TIERS: readonly PricingTier[] = [
   },
 ];
 
-export function getDocsTier(id: 'business' | 'free' | 'pro') {
+export function getDocsTier(
+  id: 'business' | 'free' | 'pro',
+  locale: PricingLocale = 'en'
+) {
   const tier = PRICING_TIERS.find((item) => item.id === id);
   if (!tier || tier.annualPriceUsd === null) {
     throw new Error(`Missing annual price for ${id}`);
@@ -588,7 +591,7 @@ export function getDocsTier(id: 'business' | 'free' | 'pro') {
 
   return {
     badge: tier.badge,
-    checkout: getCheckoutDisclosure(tier.checkoutMode, 'en', 'full'),
+    checkout: getCheckoutDisclosure(tier.checkoutMode, locale, 'full'),
     monthly: Math.round(tier.annualPriceUsd / 12),
     name: id === 'free' ? 'Free (MIT)' : `Plate ${tier.name}`,
     price: tier.priceLabel,
@@ -886,7 +889,7 @@ export const PRICING_MATRIX_GROUPS: readonly PricingMatrixGroup[] = [
         },
         id: 'blueprints',
         label: {
-          cn: '旗舰 Web 应用与源码模块',
+          cn: '旗舰 Web 应用与源码包',
           en: 'Flagship web apps & source packs',
         },
       },
@@ -926,14 +929,14 @@ export const PRICING_MATRIX_GROUPS: readonly PricingMatrixGroup[] = [
         cells: {
           business: {
             label: {
-              cn: `${BUSINESS_MODULE_COUNT} 个独立包 + 更新`,
+              cn: `${BUSINESS_MODULE_COUNT} 个独立包`,
               en: `${BUSINESS_MODULE_COUNT} standalone packs`,
             },
             tone: 'yes',
           },
           enterprise: {
             label: {
-              cn: `${BUSINESS_MODULE_COUNT} 个独立包 + 更新`,
+              cn: `${BUSINESS_MODULE_COUNT} 个独立包`,
               en: `${BUSINESS_MODULE_COUNT} standalone packs`,
             },
             tone: 'yes',
@@ -946,7 +949,7 @@ export const PRICING_MATRIX_GROUPS: readonly PricingMatrixGroup[] = [
         },
         id: 'redaction',
         label: {
-          cn: '服务端安全模块',
+          cn: '服务端安全包',
           en: 'Server security packs',
         },
       },
@@ -967,14 +970,14 @@ export const PRICING_MATRIX_GROUPS: readonly PricingMatrixGroup[] = [
         cells: {
           business: {
             label: {
-              cn: `${BUSINESS_CANARY_COUNT} 项可选检查`,
+              cn: `${BUSINESS_CANARY_COUNT} 项可用检查`,
               en: `${BUSINESS_CANARY_COUNT} available checks`,
             },
             tone: 'yes',
           },
           enterprise: {
             label: {
-              cn: `${BUSINESS_CANARY_COUNT} 项可选检查`,
+              cn: `${BUSINESS_CANARY_COUNT} 项可用检查`,
               en: `${BUSINESS_CANARY_COUNT} available checks`,
             },
             tone: 'yes',
@@ -1104,7 +1107,7 @@ export function renderPricingMarkdown(): string {
     '',
     '> Self-hosted, with zero customer PII sent to Plate and no private `.npmrc` packages. Every `platejs` package stays MIT. Paid tiers are annual-only (no monthly plan, prices exclude applicable VAT and taxes) with perpetual fallback on installed code upon ordinary cancel, a 30-day written notice-and-cure period for material breaches, a 14-day documented supported-stack guarantee, and async procurement by default (optional 15-min diligence call for Business and Enterprise).',
     '',
-    `> **Plate v54:** ${PLATE_V54_BETA_NOTICE.en}`,
+    `> **Plate v54:** ${PLATE_V54_RELEASE_NOTICE.en}`,
     '',
     '## Plans at a glance',
     '',

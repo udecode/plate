@@ -246,15 +246,14 @@ export function benchTakeaway(report: Pick<Benchmark, 'suites' | 'surfaces'>) {
   );
   const paintRows = rank(lane, reactSurfaces, metrics[0]);
   const heapRows = rank(lane, reactSurfaces, metrics[3]);
-  const platePaint = paintRows.find(
-    (row) => row.surface.editor === 'plate'
-  )?.value;
+  const primaryPlateRow = (rows: typeof paintRows) =>
+    rows.find((row) => row.surface.id === 'platejs/react') ??
+    rows.find((row) => row.surface.editor === 'plate');
+  const platePaint = primaryPlateRow(paintRows)?.value;
   const peerPaints = paintRows
     .filter((row) => row.surface.editor !== 'plate')
     .map((row) => row.value);
-  const plateHeap = heapRows.find(
-    (row) => row.surface.editor === 'plate'
-  )?.value;
+  const plateHeap = primaryPlateRow(heapRows)?.value;
   const peerHeaps = heapRows
     .filter((row) => row.surface.editor !== 'plate')
     .map((row) => row.value);
@@ -290,7 +289,7 @@ export function benchTakeaway(report: Pick<Benchmark, 'suites' | 'surfaces'>) {
   }
 
   const doc = formatDocumentLabel(lane.label);
-  const prefix = `Opening a ${doc} cold in React, Plate`;
+  const prefix = `Opening a fresh ${doc} in React, Plate`;
   if (paintClause && heapClause) {
     if (paintBeatsAll && heapBeatsAll) {
       return `${prefix} ${paintClause} and ${heapClause} than tested React peers.`;
@@ -361,7 +360,7 @@ const ACTION_LABELS: Record<string, string> = {
   'backspace-merge': 'merge paragraphs',
   'cell-type': 'type in cell',
   clear: 'clear highlights',
-  cold: 'cold open',
+  cold: 'fresh open',
   'delete-col': 'delete column',
   'delete-row': 'delete row',
   'enter-split': 'split paragraph',
@@ -372,7 +371,7 @@ const ACTION_LABELS: Record<string, string> = {
   'multi-cell-select': 'select cells',
   'paste-large-32kb': 'paste 32 KB',
   'paste-plain': 'paste text',
-  prebuilt: 'warm open',
+  prebuilt: 'pre-parsed open',
   redo: 'redo',
   'replace-selection': 'replace selection',
   'scroll-sweep': 'scroll sweep',
@@ -556,6 +555,16 @@ export function overviewLanes(suites: Suite[]) {
   };
   return [...candidates].sort((a, b) => rankWeight(b) - rankWeight(a));
 }
+
+/** What each measured Plate build adds to the one before it. Must match the entries the download benchmark compiles. */
+export const downloadBuilds = [
+  { tier: 'Base', includes: 'Editor, paragraphs, and undo.' },
+  {
+    tier: 'Rich',
+    includes: 'Adds formatting, links, quotes, code, and tables.',
+  },
+  { tier: 'Full UI', includes: 'Adds HTML paste and a toolbar.' },
+] as const;
 
 export type DownloadRow = {
   bytes: number;
