@@ -384,7 +384,6 @@ export const steps = [
       faultFiles: ['tooling/gauntlet/decorations/faults.mjs'],
       inlineScripts: ['tooling/gauntlet/decorations/laws/bundles.mjs'],
     }),
-    ignoredReads: ['packages/platejs/dist/'],
     key: [],
   },
   {
@@ -397,13 +396,15 @@ export const steps = [
     invariant:
       'Every planted fault in the decorations gauntlet fails its paired law.',
     affected: touches(
+      'packages/platejs/src/',
       'tooling/gauntlet/decorations/',
       'tooling/gauntlet/kernel/harness/bundle.mjs',
       'tooling/scripts/decorations-owners.mjs',
       'tooling/scripts/shared-playwright-browser.mjs',
       'tooling/scripts/shared-playwright-browser/',
       'tooling/scripts/vnext-esbuild.mjs',
-      'tooling/scripts/vnext-esbuild/'
+      'tooling/scripts/vnext-esbuild/',
+      'tooling/scripts/vnext-ratchet.json'
     ),
     key: [],
   },
