@@ -219,8 +219,3 @@ export function takeBack({ editor, session }: Desk, changeId: string): Turn {
     own.detach();
   }
 }
-/** The change that added an edit to a suggestion. The kernel names the edit right after it. */
-export function carrierOf(edit: string): string {
-  const at = edit.lastIndexOf(':') + 1;
-  return `${edit.slice(0, at)}${Number(edit.slice(at)) - 1}`;
-}

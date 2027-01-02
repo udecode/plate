@@ -18,7 +18,8 @@ import { piecesSize } from './doc';
 import { applyOp } from './fold';
 import { indexed } from './lineage';
 import { partsOf, type TokenRun, idOf, ownOp } from './op';
-import { opsOf } from './proposal';
+import { hashOf, labelOf } from './persistent';
+import { isWithdrawn, opsOf } from './proposal';
 import { type Retained, retained, resume } from './retained';
 import { viewWith, shownIn, suggestionOf, withProposals } from './review';
 import { mapPointAcrossCores, refused } from './session';
@@ -55,6 +56,11 @@ function proposalRanges(core: Core, view: Core, p: G3Proposal): Mapping {
   return { pieces, deleted, conflicts };
 }
 
+// The writer's clock survives confirmation. The room can still reorder a pending edit.
+const revisionOf = (p: G3Proposal) =>
+  1 + hashOf(`${p.parts.length}:${p.parts.at(-1)?.by ?? p.id}`);
+const keys = (core: Core, labels?: readonly string[]) =>
+  labels?.flatMap((id) => core.proposals.named(id)?.id ?? []);
 function toContractProposal(core: Core, p: G3Proposal): Proposal {
   const changes: Change[] = opsOf(core, p).map((op) => ({
     actor: p.author,
@@ -68,9 +74,9 @@ function toContractProposal(core: Core, p: G3Proposal): Proposal {
   return {
     author: p.author,
     changes,
-    id: p.id,
-    needs: requirementsOf(core, [p.id]),
-    revision: p.parts.length,
+    id: labelOf(p.id),
+    needs: requirementsOf(core, [p.id]).map(labelOf),
+    revision: revisionOf(p),
     status: p.status,
   };
 }
@@ -92,9 +98,7 @@ export function openLedger(
   const rec = promote(session);
   if (saved) {
     const data = canonicalParse<Retained & { proposals: unknown[] }>(saved);
-    if (!Array.isArray(data.proposals)) {
-      refuse('malformed', 'Invalid ledger');
-    }
+    if (!Array.isArray(data.proposals)) refuse('malformed', 'Invalid ledger');
     resume(session, data, true);
   }
   return {
@@ -105,10 +109,10 @@ export function openLedger(
         ...retained(session),
         proposals: [...core.proposals].map((p) => ({
           author: p.author,
-          id: p.id,
-          needs: requirementsOf(core, [p.id]),
+          id: labelOf(p.id),
+          needs: requirementsOf(core, [p.id]).map(labelOf),
           operations: opsOf(core, p).map((op) => op.id),
-          revision: p.parts.length,
+          revision: revisionOf(p),
         })),
       });
     },
@@ -120,26 +124,22 @@ export function ledgerOn(session: DocumentSession): Omit<OpenLedger, 'save'> {
   let detached = false;
   return {
     decide(expected, action): Result<void> {
-      if (detached || rec.destroyed) {
-        return refused('session-closed');
-      }
+      if (detached || rec.destroyed) return refused('session-closed');
       const { core } = rec;
+      const proposals: string[] = [];
       for (const [id, rev] of expected) {
-        const p = core.proposals.get(id);
+        const p = core.proposals.named(id);
         if (!p) return refused('missing', [id]);
-        if (p.parts.length !== rev) return refused('grown', [id]);
+        if (revisionOf(p) !== rev) return refused('grown', [id]);
+        proposals.push(p.id);
       }
-      return control(
-        rec,
-        [
-          {
-            do: 'decide',
-            proposals: expected.map(([id]) => id),
-            verdict: action === 'accept' ? 'accepted' : 'rejected',
-          },
-        ],
-        'review'
-      );
+      const verdict =
+        action === 'accept'
+          ? 'accepted'
+          : action === 'reject'
+            ? 'rejected'
+            : 'withdrawn';
+      return control(rec, [{ do: 'decide', proposals, verdict }], 'review');
     },
     detach(): void {
       detached = true;
@@ -164,13 +164,14 @@ export function ledgerOn(session: DocumentSession): Omit<OpenLedger, 'save'> {
         blocked: g3Blocked,
         core: viewCore,
         isOutdated,
-      } = viewWith(baseCore, lens.ids);
+      } = viewWith(baseCore, keys(baseCore, lens.ids));
       const blocked = new Map<string, string>();
-      for (const [id, err] of g3Blocked) blocked.set(id, err.code);
+      for (const [id, err] of g3Blocked) blocked.set(labelOf(id), err.code);
       const ranges: Array<readonly [string, Mapping]> = [];
       for (const p of baseCore.proposals) {
-        if (p.status === 'pending' && (!lens.ids || lens.ids.includes(p.id))) {
-          ranges.push([p.id, proposalRanges(baseCore, viewCore, p)]);
+        const id = labelOf(p.id);
+        if (p.status === 'pending' && (!lens.ids || lens.ids.includes(id))) {
+          ranges.push([id, proposalRanges(baseCore, viewCore, p)]);
         }
       }
       return {
@@ -184,10 +185,14 @@ export function ledgerOn(session: DocumentSession): Omit<OpenLedger, 'save'> {
           mapPointAcrossCores(indexed(viewCore), indexed(baseCore), target),
       };
     },
-    isOutdated: (id) => viewWith(rec.core, [id]).isOutdated,
+    isOutdated: (id) => viewWith(rec.core, keys(rec.core, [id])).isOutdated,
     *proposals(): Iterable<Proposal> {
       const { core } = rec;
-      for (const p of core.proposals) yield toContractProposal(core, p);
+      for (const p of core.proposals) {
+        if (core.proposals.named(labelOf(p.id)) === p) {
+          yield toContractProposal(core, p);
+        }
+      }
     },
     propose<T>(
       id: string,
@@ -196,28 +201,32 @@ export function ledgerOn(session: DocumentSession): Omit<OpenLedger, 'save'> {
       expectedRevision?: number,
       meta?: Parameters<DocumentSession['update']>[1]
     ): Result<T> {
-      if (detached || rec.destroyed) {
-        return refused('session-closed');
-      }
-      const existing = rec.core.proposals.get(id);
+      if (detached || rec.destroyed) return refused('session-closed');
+      const current = rec.core.proposals.named(id);
+      const existing =
+        current?.status === 'pending' && !isWithdrawn(rec.core, current)
+          ? current
+          : undefined;
       if (
         expectedRevision !== undefined &&
-        expectedRevision !== (existing ? existing.parts.length : 0)
+        expectedRevision !== (existing ? revisionOf(existing) : 0)
       ) {
         return refused('grown', [id]);
       }
       const base = rec.core;
-      const view = lens.kind === 'base' ? base : withProposals(base, lens.ids);
+      const view =
+        lens.kind === 'base' ? base : withProposals(base, keys(base, lens.ids));
       const frame = shared(view);
       return rec.execute(run, meta, false, {
         ...frame,
         // The suggestion takes the next number, and what is in it the one after that.
         begin(name, seen) {
           const [writer, clock] = partsOf(name);
+          const key = existing?.id ?? `${name}#${id}`;
           return frame.begin.call(this, idOf(writer, clock + 1), seen, {
-            saw: shownIn(view, base, id),
+            saw: shownIn(view, base, key),
             propose(inner) {
-              const op = ownOp(suggestionOf(view, name, id, inner));
+              const op = ownOp(suggestionOf(view, name, key, inner));
               return { op, core: applyOp(base, op).core };
             },
           });

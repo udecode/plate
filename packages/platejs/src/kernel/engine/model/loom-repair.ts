@@ -93,17 +93,37 @@ export interface LoomRepairHost extends LoomHost {
   isKept(start: Pos): boolean;
   isRevived(start: Pos): boolean;
 }
+const coversWindow = (a: Window, b: Window) =>
+  a.from <= b.from && b.to <= a.to && a.path.length <= b.path.length;
 export function pairLoom(host: LoomRepairHost): void {
   const extra: Range[] = [...host.unchecked];
+  const tried: Window[] = [];
   host.unpaired = false;
+  let full = false;
   for (;;) {
-    let groups = groupsOf(host, extra);
-    while (groups.filter((windows) => stripRepairs(host, windows)).length) {
-      groups = groupsOf(host, extra);
+    const groups = full
+      ? [[windowOf(host, [0, host.tree.size])]]
+      : groupsOf(host, extra);
+    const debts = host.weave.debts.size;
+    const stripped = groups.filter((w) => stripRepairs(host, w)).length;
+    if (stripped && host.weave.debts.size < debts) continue;
+    // Windows have integral endpoints and bounded depth. Never retry a plan already covered by an ancestor.
+    const windows = groups.flat();
+    const hasFresh =
+      full ||
+      !tried.length ||
+      windows.some((w) => !tried.some((p) => coversWindow(p, w)));
+    if (!stripped && hasFresh) {
+      const outer = groups.flatMap((group) => pairIn(host, group));
+      if (!outer.length) return;
+      if (!full && outer.every(([a, b]) => a >= 0 && b <= host.tree.size)) {
+        tried.push(...windows);
+        extra.push(...outer);
+        continue;
+      }
     }
-    const outer = groups.flatMap((windows) => pairIn(host, windows));
-    if (!outer.length) return;
-    extra.push(...outer);
+    if (full) refuseOp('nonterminating-repair', 'Cannot pair the root');
+    full = true;
   }
 }
 function groupsOf(host: LoomRepairHost, extra: readonly Range[]): Window[][] {

@@ -46,7 +46,8 @@ import {
   RefusedError,
   partsOf,
 } from './op';
-import { Rows } from './persistent';
+import { Names, Rows } from './persistent';
+import { isWithdrawn } from './proposal';
 import type { Schema } from './schema';
 import type { Sorted } from './sorted';
 import { reopened, suggestions } from './suggestions';
@@ -601,9 +602,15 @@ function* settled(floor: Core): Paced<Base> {
   const { proposals, suggested } = suggestions(
     [...all].flatMap((each) => reopened(each, floor) ?? [])
   );
-  let { closed } = floor.base;
+  // Only the most recent checkpoint needs expiry diagnostics. Writer clocks reject duplicates,
+  // the horizon rejects old edits and the revision distinguishes a later use of the same label.
+  let closed = Names.empty<true>();
+  let count = 0;
   for (const { id } of all) {
-    if (!proposals.get(id)) closed = closed.with(id, true);
+    if (proposals.get(id)) continue;
+    closed = closed.with(id, true);
+    count += 1;
+    if (count === 64) break;
   }
   const facts = new Facts(floor);
   const weaves: Record<RootId, Weave> = {};
@@ -723,11 +730,15 @@ const namesDeleted = ({ acts }: Op, { lines }: Core): boolean =>
  * Whether what came before the last checkpoint makes no difference any more to what came after it: nothing was made
  * without knowing it that would mind, and nobody has taken any of it back.
  */
-function isPast({ ops, log }: Core, floor: Core): boolean {
+export function stallReason(core: Core, trial: Core | null) {
+  const { ops, log, floor } = core;
+  if (!floor) return null;
   for (const { value: op } of log.from(floor.order + 1)) {
     if (op.seen < floor.order) {
       const { news = Infinity } = must(recordOf(ops, op.id));
-      if (news <= floor.order || namesDeleted(op, floor)) return false;
+      if (news <= floor.order || namesDeleted(op, floor)) {
+        return 'late-seen' as const;
+      }
     }
     const turned = op.acts.flatMap((act) =>
       act.do === 'switch' ? act.ops : []
@@ -737,17 +748,20 @@ function isPast({ ops, log }: Core, floor: Core): boolean {
         (id) => recordOf(floor.ops, id) ?? sourceOf(floor, partsOf(id))
       )
     ) {
-      return false;
+      return 'pre-floor-switch' as const;
     }
   }
-  return true;
+  if (trial && sumOf(trial) === sumOf(core)) return null;
+  return replayStall(core);
 }
-/** Whether the horizon can move to the last checkpoint: a copy that started there has to read the same. */
-export const canSettle = (core: Core, trial: Core | null): trial is Core =>
-  trial !== null &&
-  core.floor !== null &&
-  isPast(core, core.floor) &&
-  sumOf(trial) === sumOf(core);
+export function replayStall(core: Core) {
+  for (const proposal of core.proposals) {
+    if (proposal.status === 'pending' && !isWithdrawn(core, proposal)) {
+      return 'open-proposal' as const;
+    }
+  }
+  return 'replay-mismatch' as const;
+}
 /**
  * The state after one more checkpoint. What came before the last one is forgotten when a copy that starts there reads
  * the same. That copy then goes on in the place of this one, so everyone has the same state and not only the same text.
@@ -760,5 +774,8 @@ export function settle(core: Core): Core {
       trial = tried(trial, value, key);
     }
   }
-  return marked(canSettle(core, trial) ? trial : core, core.order + 1);
+  return marked(
+    trial && !stallReason(core, trial) ? trial : core,
+    core.order + 1
+  );
 }

@@ -231,7 +231,7 @@ export function openAuthority(
         } catch (error) {
           return error instanceof KernelRefusalError
             ? refuse(error.code, error.blockers)
-            : refuse('malformed');
+            : refuse('internal');
         }
         const next = folded.core;
         const doc = wrap(next);

@@ -27,6 +27,7 @@ export interface Run {
   readonly moves: Sorted<readonly string[]>;
   readonly id: string;
   readonly seen: number;
+  readonly lastMark: number;
   readonly suggested: Core['suggested'];
   suggestionAt(token: Token): Suggested | null;
   saw(suggested: Suggested): boolean;

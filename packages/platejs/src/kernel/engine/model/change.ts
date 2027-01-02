@@ -11,6 +11,7 @@ import { applyEdits } from './edit';
 import type { Folded } from './fold';
 import { inlineGaps } from './inline-gaps';
 import { type Op, partsOf } from './op';
+import { labelOf } from './persistent';
 import type { Session } from './session';
 import { arrive } from './stacks';
 import { type Props, deepFreeze, toArray } from './tree';
@@ -160,12 +161,12 @@ export function changeFor(
   }
   for (const act of op.acts) {
     if (act.do === 'propose') {
-      effects.push({ key: 'propose', value: act.proposal });
+      effects.push({ key: 'propose', value: labelOf(act.proposal) });
     }
     if (act.do === 'decide') {
       effects.push({
         key: 'decide',
-        value: { ids: act.proposals, verdict: act.verdict },
+        value: { ids: act.proposals.map(labelOf), verdict: act.verdict },
       });
     }
     if (act.do === 'switch') {

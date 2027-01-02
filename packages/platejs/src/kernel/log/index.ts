@@ -4,10 +4,11 @@ export {
   type Taken,
 } from '../engine/model/capabilities';
 export { ledgerOn } from '../engine/model/ledger';
-export { partsOf } from '../engine/model/op';
+export { partsOf, userOf } from '../engine/model/op';
 export { type Sum, sumOf } from '../engine/model/sum';
 export {
   Authority,
+  type AuthorityHealth,
   type AuthorityOptions,
   Held,
   isClientName,

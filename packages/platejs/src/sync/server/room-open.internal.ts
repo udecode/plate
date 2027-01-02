@@ -61,6 +61,7 @@ export type RoomOpening = Readonly<{
   epoch?: string | undefined;
   migrate?: ((value: DocumentJSON) => DocumentJSON) | undefined;
   onLost: (error: StoreError) => void;
+  onError?: ((error: unknown, writer: string) => void) | undefined;
   program: Program;
   room: string;
   store?: Store | undefined;
@@ -77,11 +78,12 @@ export function openAuthority(
     epoch,
     migrate,
     authorize,
+    onError,
     onLost,
   }: RoomOpening,
   saved: Image | null
 ): Authority {
-  const shared = { program, room, authorize, onLost };
+  const shared = { program, room, authorize, onError, onLost };
   const start = (
     first: DocumentJSON,
     into?: Store,

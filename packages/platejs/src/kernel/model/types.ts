@@ -426,9 +426,10 @@ export type Lens =
   | Readonly<{ kind: 'proposed' | 'review'; ids?: readonly string[] }>;
 export interface Proposal {
   readonly id: string;
+  /** Pass this opaque version back when editing or deciding the proposal. */
   readonly revision: number;
   readonly author: string;
-  readonly status: 'pending' | 'accepted' | 'rejected';
+  readonly status: 'pending' | 'accepted' | 'rejected' | 'withdrawn';
   readonly needs: readonly string[];
   readonly changes: readonly Change[];
 }
@@ -457,7 +458,7 @@ export interface Ledger {
   }>;
   decide(
     expected: ReadonlyArray<readonly [string, number]>,
-    action: 'accept' | 'reject'
+    action: 'accept' | 'reject' | 'withdraw'
   ): Result<void>;
   save(): string;
   detach(): void;

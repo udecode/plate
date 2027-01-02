@@ -238,6 +238,8 @@ export interface Core {
   readonly order: number;
   /** Operations by order, and those among them with moves. */
   readonly log: Sorted<Op>;
+  /** Last retained text mark write. A fully caught-up writer cannot inherit any concurrent marks. */
+  readonly lastMark: number;
   readonly moves: Sorted<readonly string[]>;
   readonly proposals: Proposals;
   /** Operations inside proposals, by writer and number, accepted or not. */
@@ -278,6 +280,7 @@ export function coreOf(schema: Schema, doc: Doc): Core {
     ops: new Map(),
     order: 0,
     log: ordered(),
+    lastMark: 0,
     moves: ordered(),
     proposals: Roster.of(),
     suggested: new Map(),

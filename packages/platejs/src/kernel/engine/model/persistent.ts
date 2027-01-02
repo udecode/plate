@@ -82,6 +82,8 @@ export class Names<V> {
     return new Names(next);
   }
 }
+/** A proposal's protocol id starts with the operation that created it. The label belongs to the application. */
+export const labelOf = (id: string) => id.slice(id.indexOf('#') + 1);
 export class Roster<V extends { readonly id: string }> {
   readonly #numbers: Names<number>;
   readonly #items: Sorted<V>;
@@ -107,6 +109,16 @@ export class Roster<V extends { readonly id: string }> {
     const number = this.#numbers.get(id);
     return number === undefined ? undefined : this.#items.get(number);
   }
+  named(label: string): V | undefined {
+    return this.get(`#${label}`);
+  }
+  name(id: string): Roster<V> {
+    const number = must(this.#numbers.get(id));
+    return new Roster(
+      this.#numbers.with(`#${labelOf(id)}`, number),
+      this.#items
+    );
+  }
   with(
     ids: Iterable<string>,
     change: (old: V | undefined, id: string) => V
@@ -121,7 +133,7 @@ export class Roster<V extends { readonly id: string }> {
       if (known === undefined) {
         number = next;
         next += 1;
-        numbers = numbers.with(id, number);
+        numbers = numbers.with(id, number).with(`#${labelOf(id)}`, number);
       } else {
         number = known;
       }

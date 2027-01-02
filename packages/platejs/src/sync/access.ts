@@ -79,7 +79,11 @@ export function isAllowed(
   const mayDecide = decide && access === 'edit';
   let hasProposalOrSwitch = false;
   for (const { key, value } of change.effects) {
-    if (key === 'decide' && !mayDecide) return false;
+    if (key === 'decide' && !mayDecide) {
+      // The kernel checks ownership against the original writer, including after a checkpoint.
+      if ((value as Props).verdict !== 'withdrawn') return false;
+      hasProposalOrSwitch = true;
+    }
     if (key === 'switch') {
       if (!mayDecide && !isOwnSwitch(value, actor)) return false;
       hasProposalOrSwitch = true;

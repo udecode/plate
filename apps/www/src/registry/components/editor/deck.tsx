@@ -1749,16 +1749,14 @@ export function applyDeckLayoutPlan(
   const allowLiveBlock = editor.state.schema.nodes.liveBlock?.void === true;
   const blocks = compileSlidePlanToPlateBlocks(plan, { allowLiveBlock });
 
-  if (!blocks.length || !blocks.every(isElementNode)) {
-    return {
-      appliedMode: options.mode ?? 'propose',
-      blockCount: 0,
-      changeId: null,
-      slideCount: 0,
-    };
-  }
-
   const requestedMode = options.mode ?? 'propose';
+  const empty = {
+    appliedMode: requestedMode,
+    blockCount: 0,
+    changeId: null,
+    slideCount: 0,
+  };
+  if (!blocks.length || !blocks.every(isElementNode)) return empty;
   const changeId = options.changeId ?? DECK_LAYOUT_CHANGE_ID;
   const authorId = options.authorId ?? DECK_LAYOUT_AUTHOR_ID;
   const authoredInstalled = hasPlugin(editor, AuthoredPlugin);
@@ -1767,32 +1765,30 @@ export function applyDeckLayoutPlan(
       ? 'insert'
       : requestedMode;
 
+  const appendBlocks = (tx: Parameters<Parameters<Editor['update']>[0]>[0]) => {
+    const last = blocksOf(tx).at(-1);
+    if (last) insertBlocks(tx, blocks, last.key, 'after');
+    else replace(tx, 0, 0, 'main', blocks);
+  };
+
   if (effectiveMode === 'propose') {
     const existing = authoredChange(editor, changeId);
-    if (existing?.state === 'pending') {
-      authoredWithdraw(editor, existing.id);
+    if (
+      existing?.state === 'pending' &&
+      !authoredWithdraw(editor, existing).ok
+    ) {
+      return empty;
     }
 
-    authoredPropose(
-      editor,
-      (tx) => {
-        const topBlocks = blocksOf(tx);
-        const last = topBlocks.at(-1);
-        if (last) {
-          insertBlocks(tx, blocks, last.key, 'after');
-        } else {
-          replace(tx, 0, 0, 'main', blocks);
-        }
+    const result = authoredPropose(editor, appendBlocks, {
+      data: {
+        authorId,
+        reason: `Deck layout (${plan.slides.length} slides · ${plan.source})`,
       },
-      {
-        data: {
-          authorId,
-          reason: `Deck layout (${plan.slides.length} slides · ${plan.source})`,
-        },
-        id: changeId,
-        merge: false,
-      }
-    );
+      id: changeId,
+      merge: false,
+    });
+    if (result.status !== 'committed') return empty;
 
     return {
       appliedMode: 'propose',
@@ -1804,18 +1800,8 @@ export function applyDeckLayoutPlan(
 
   editor.update(
     (tx) => {
-      if (effectiveMode === 'replace') {
-        rootsReplace(tx, undefined, blocks);
-        return;
-      }
-
-      const topBlocks = blocksOf(tx);
-      const last = topBlocks.at(-1);
-      if (last) {
-        insertBlocks(tx, blocks, last.key, 'after');
-      } else {
-        replace(tx, 0, 0, 'main', blocks);
-      }
+      if (effectiveMode === 'replace') rootsReplace(tx, undefined, blocks);
+      else appendBlocks(tx);
     },
     { merge: false }
   );

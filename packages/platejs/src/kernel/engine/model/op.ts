@@ -1,6 +1,7 @@
 import { recall } from '../../model/types';
 import { KernelRefusalError } from './canonical';
 import { type Piece, type RootId, boundariesIn, isShell, same } from './doc';
+import { labelOf } from './persistent';
 import { type NodeJSON, type Props, adopt, deepFreeze } from './tree';
 
 export type Token = readonly [writer: string, at: number];
@@ -96,7 +97,7 @@ export type Act =
       readonly proposals: readonly string[];
       readonly verdict: Verdict;
     };
-export type Verdict = 'accepted' | 'rejected' | 'pending';
+export type Verdict = 'accepted' | 'rejected' | 'withdrawn' | 'pending';
 export interface Op {
   readonly id: string;
   readonly size: number;
@@ -116,22 +117,26 @@ export type RefusalCode =
   | 'stale-plan'
   | 'expired'
   | 'crowded'
+  | 'foreign-suggestion'
+  | 'nonterminating-repair'
   | 'malformed';
 export class RefusedError extends KernelRefusalError {
   declare readonly code: RefusalCode;
+  declare readonly proposals: readonly string[];
   constructor(
     code: RefusalCode,
-    message: string,
-    proposals?: readonly string[]
+    message: string = code,
+    proposals: readonly string[] = []
   ) {
-    super(code, message, proposals);
+    super(code, message, proposals.map(labelOf));
+    this.proposals = proposals;
     this.code = code;
     this.name = 'RefusedError';
   }
 }
 export function refuseOp(
   code: RefusalCode,
-  message: string,
+  message: string = code,
   proposals?: readonly string[]
 ): never {
   throw new RefusedError(code, message, proposals);
@@ -141,9 +146,22 @@ export const idOf = (writer: string, at: number): string => `${writer}:${at}`;
 export const isWriter = (name: string): boolean =>
   // Most names need no table of Unicode, which takes a while to build.
   /^[a-zA-Z\d][^#]*$/.test(name) || /^[\p{L}\p{N}][^#]*$/u.test(name);
+/** A writer has a distinct suffix for each tab of a user. */
+export function userOf(writer: string): string {
+  const at = writer.lastIndexOf('|');
+  return at === -1 ? writer : writer.slice(0, at);
+}
+
+// Adjacent lookups often resolve the same operation during a fold.
+let previous: string;
+let token: Token;
 export function partsOf(id: string): Token {
-  const colon = id.lastIndexOf(':');
-  return [id.slice(0, colon), Number(id.slice(colon + 1))];
+  if (id !== previous) {
+    const colon = id.lastIndexOf(':');
+    token = Object.freeze([id.slice(0, colon), Number(id.slice(colon + 1))]);
+    previous = id;
+  }
+  return token;
 }
 const OWNED = Symbol('owned');
 /** Whether nobody can change an operation any more. */

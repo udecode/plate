@@ -16,8 +16,4 @@ const randomPart = (): string => {
  * user need two names. Give it to the editor as `userId`.
  */
 export const writerOf = (user: string): string => `${user}|${randomPart()}`;
-/** The user behind the name of a writer. */
-export function userOf(writer: string): string {
-  const at = writer.lastIndexOf('|');
-  return at === -1 ? writer : writer.slice(0, at);
-}
+export { userOf } from '../kernel/log';

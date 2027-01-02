@@ -197,7 +197,7 @@ export function lackOf(
   { id, status, parts: all }: Proposal,
   parts: Iterable<Part> = all
 ): RefusedError | null {
-  if (status === 'rejected') return null;
+  if (status === 'rejected' || status === 'withdrawn') return null;
   const { proposals, suggested } = ledger;
   for (const op of outsideNeeds(ledger, id, parts)) {
     const owner = must(proposalAt(suggested, ...partsOf(op)));
@@ -231,7 +231,11 @@ export function checkStates(
     must(ledger.proposals.get(id))
   );
   if (!own.length && !users.some(lacking)) return;
-  const gone = withdraws || changed.some(({ status }) => status === 'rejected');
+  const gone =
+    withdraws ||
+    changed.some(
+      ({ status }) => status === 'rejected' || status === 'withdrawn'
+    );
   const waiting = users.filter(
     ({ status }) => status === 'accepted' || (status === 'pending' && gone)
   );

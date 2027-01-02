@@ -20,7 +20,6 @@ import type { Proposal } from '../kernel/model';
 import { userOf } from '../sync/writer';
 import { IMPORTED_AUTHOR, IMPORTED_CREATED_AT } from './hydrate-review';
 import {
-  carrierOf,
   type Desk,
   deskOf,
   isMadeHere,
@@ -268,7 +267,7 @@ export function authoredRanges(editor: Editor, id: string): readonly Span[] {
 
 /** Options for proposing edits through `authoredPropose`. */
 export interface ProposeOptions extends UpdateMeta {
-  /** Adds to the suggestion with this id, or starts one that has it. A new one when omitted. */
+  /** Adds to the pending suggestion with this id. Starts a new one if omitted or already decided. */
   readonly id?: string;
   /** What to say about the suggestion, such as a reason. */
   readonly data?: Readonly<Record<string, Json>>;
@@ -335,10 +334,11 @@ export function authoredPropose<T>(
 ): Proposed<T> {
   const desk = deskOf(editor);
   const id = own ?? makeId();
-  const known = proposalsOf(desk).get(id);
-  if (!known && own !== undefined && isMadeHere(own)) {
+  const previous = proposalsOf(desk).get(id);
+  if (!previous && own !== undefined && isMadeHere(own)) {
     return { ...refused('missing', [own]), id };
   }
+  const known = previous && isPending(previous) ? previous : undefined;
   if (known && !isOwn(desk, known)) {
     return { ...refused('foreign-suggestion', [id]), id };
   }
@@ -452,34 +452,28 @@ export function authoredRevert(editor: Editor, id: string): Turn {
   }
   return turn;
 }
-/**
- * Takes back a suggestion of this user. It is refused while another suggestion builds on it. One that is older than the
- * log of the document is rejected instead, which needs the right to decide.
- */
-export function authoredWithdraw(editor: Editor, id: string): Turn {
+/** Withdraws the author's entire suggestion. Pass the change as read to refuse edits that have grown since. */
+export function authoredWithdraw(editor: Editor, target: AuthoredTarget): Turn {
   const desk = deskOf(editor);
+  const id = typeof target === 'string' ? target : target.id;
   const proposal = proposalsOf(desk).get(id);
-  if (!proposal || !isPending(proposal)) return refusedTurn('missing', [id]);
+  if (!proposal || !isPending(proposal)) return refusedTurn('expired', [id]);
   if (!isOwn(desk, proposal)) return refusedTurn('foreign-suggestion', [id]);
+  if (
+    typeof target !== 'string' &&
+    !isSameList(target.edits, editsOf(proposal))
+  ) {
+    return refusedTurn('grown', [id]);
+  }
   const blockers = authoredChange(editor, id)?.neededBy ?? [];
   if (blockers.length) return refusedTurn('dependents', blockers);
-  let last: Turn = refusedTurn('missing', [id]);
-  // Letters typed in a row are one change, so taking back the last one can take back more.
-  for (let left = proposal.changes; left.length;) {
-    const edit = left.at(-1)?.id ?? '';
-    last = takeBack(desk, carrierOf(edit));
-    const now = proposalsOf(desk).get(id)?.changes ?? [];
-    if (!last.ok || now.length >= left.length) break;
-    left = now;
-  }
-  if (last.ok || last.reason !== 'missing') return last;
-  const result = authoredReject(editor, id);
+  const result = desk.ledger.decide([[id, proposal.revision]], 'withdraw');
   if (result.status === 'committed') {
     return { ok: true, receipt: result.receipt };
   }
   return result.status === 'refused'
     ? refusedTurn(result.code, result.blockers)
-    : last;
+    : refusedTurn('expired', [id]);
 }
 
 /**

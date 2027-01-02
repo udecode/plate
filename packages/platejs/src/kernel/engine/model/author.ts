@@ -1,5 +1,5 @@
 import { META_RECORD_KEY } from './bridge';
-import { copyJson, refuse as fail } from './canonical';
+import { copyJson, refuse } from './canonical';
 import {
   type Core,
   type Home,
@@ -79,37 +79,18 @@ import { type Span, type Weave, REPAIR, nextTo } from './weave';
 export interface Draft extends Omit<Edit, 'taken'> {
   readonly writes?: Writes;
 }
-type AdmissionCode =
-  | 'position'
-  | 'unbalanced'
-  | 'text-outside-block'
-  | 'unknown-type'
-  | 'unknown-mark'
-  | 'bad-node'
-  | 'duplicate-id'
-  | 'illegal-content'
-  | 'selection'
-  | 'read-only';
-const refuse = (code: AdmissionCode, message: string): never =>
-  fail(
-    code === 'position' || code === 'selection' ? 'invalid-point' : code,
-    message
-  );
 function checkPosition(tree: Tree, pos: Pos): void {
-  if (!isInt(pos, 0, tree.size)) {
-    refuse('position', `Position ${pos} is outside [0, ${tree.size}]`);
-  }
+  if (!isInt(pos, 0, tree.size)) refuse('invalid-point');
 }
 /** Which of two tokens comes later in the lineage. Null stands for the front. */
 function later(weave: Weave, a: Token | null, b: Token | null): Token | null {
   if (!a || !b) return a ?? b;
   return must(weave.find(...a)).key < must(weave.find(...b)).key ? b : a;
 }
-export interface Authored extends Folded {
+export interface Authored {
+  readonly core: Core;
   /** Null when nothing changed. */
   readonly op: Op | null;
-  /** What `patches` lead to. It can differ from `core` where a repair had to choose. */
-  readonly draft: Core;
 }
 type Deletion = Extract<Act, { do: 'delete' }>;
 /** Runs the parts of one operation. When the ranks between two spans run out, all parts run again with more room. */
@@ -510,9 +491,7 @@ export class Author {
       if (!isClose(must(must(out[i])[k]))) continue;
       const open = frameAt(next, at).start - 1;
       const line = lines.get(open) ?? lineOf(open);
-      if (line === undefined) {
-        refuse('unbalanced', 'A close token has nothing to close');
-      }
+      if (line === undefined) refuse('unbalanced');
       must(out[i])[k] = Object.freeze({ close: true, line: must(line) });
     }
     return out;
@@ -530,11 +509,8 @@ export class Author {
       frame.childStart === from &&
       last.childStart === to;
     const target = frameAt(tree, dest);
-    if (!whole || (dest >= from && dest <= to)) {
-      refuse('position', 'A move takes whole siblings to a gap outside them');
-    }
-    if (target.childStart !== dest) {
-      refuse('position', 'A move ends between two siblings');
+    if (!whole || (dest >= from && dest <= to) || target.childStart !== dest) {
+      refuse('invalid-point');
     }
     const { weave } = this.fold.loom(root);
     if (weave.debts.size) {
@@ -618,7 +594,7 @@ export class Author {
     return out;
   }
   setRecord(id: string, value: unknown): void {
-    if (!isName(id)) refuse('bad-node', `Bad record name "${String(id)}"`);
+    if (!isName(id)) refuse('bad-node');
     admitDepth(value);
     const next = value === undefined ? null : copyJson(value);
     const now = this.fold.values[id] ?? null;
@@ -627,15 +603,9 @@ export class Author {
     this.#add({ do: 'record', id, value: own, ...(this.#op.saw && { was }) });
   }
   setRoot(root: RootId, children: readonly NodeJSON[] | null): void {
-    if (!isName(root) || root === MAIN) {
-      refuse('bad-node', `"${root}" is no name for another root`);
-    }
-    const exists = this.#core.lines[root] !== undefined;
-    if (exists === (children !== null)) {
-      refuse(
-        'duplicate-id',
-        `Root "${root}" ${exists ? 'exists' : 'is missing'}`
-      );
+    if (!isName(root) || root === MAIN) refuse('bad-node');
+    if ((this.#core.lines[root] !== undefined) === (children !== null)) {
+      refuse('duplicate-id');
     }
     admitDepth(children);
     const own = children?.map((node) => this.#own(node) as NodeJSON) ?? null;
@@ -650,30 +620,18 @@ export class Author {
       own ? piecesSize(own) : 0
     );
   }
-  /** Finishes the operation and applies it. */
   finish(): Authored {
-    const { patches, core } = this.#settle();
+    const { core } = this.#settle();
     const isShown = ({ root, token }: Home) =>
       core.lines[root]?.weave.positionOf(token)?.shown;
-    if (this.#yielded.some(isShown)) {
-      refuse('duplicate-id', 'Two elements cannot have one id');
-    }
+    if (this.#yielded.some(isShown)) refuse('duplicate-id');
     Object.freeze(this.#acts);
     const op = seal(this.#op);
-    if (!op.acts.length) {
-      return {
-        op: null,
-        core: this.#core,
-        patches: new Map(),
-        draft: this.#core,
-      };
-    }
-    if (!this.#isRough && !this.fold.contested) {
-      return { op, core, patches, draft: core };
-    }
+    if (!op.acts.length) return { op: null, core: this.#core };
+    if (!this.#isRough && !this.fold.contested) return { op, core };
     // Others compute the repairs from the whole operation at once. What they get is what counts.
     const { core: next } = applyOp(this.#core, op, core.order);
-    return { op, core: next, patches, draft: core };
+    return { op, core: next };
   }
   /** Set when what this author sees can differ from what the operation gives. */
   #isRough = false;
@@ -692,7 +650,7 @@ export class Author {
       },
       apply: (root, edits) => {
         if (!this.repairs && !this.fold.loom(root).disputed) {
-          refuse('illegal-content', 'The change breaks the grammar');
+          refuse('illegal-content');
         }
         this.#isRough = true;
         this.#claimRepairs(root, edits);
@@ -825,11 +783,7 @@ export class Author {
     );
     const end = { from: last, to: last + 1, insert: [CLOSE] };
     if (!opens) return closes ? [end] : [];
-    const { children: _, ...head } = Object.fromEntries(
-      Object.keys(node)
-        .filter((key) => key !== 'children')
-        .map((key) => [key, node[key]])
-    );
+    const { children: _, ...head } = node as Record<string, unknown>;
     // Two people can make one element real, so each of them gives it another id.
     const own = { ...head, id: `${this.#prefix}own${this.#ids}` };
     this.#ids += 1;
@@ -844,11 +798,11 @@ export class Author {
   #admit(tree: Tree, { from, to, insert, attrs, writes, node }: Draft) {
     checkPosition(tree, from);
     checkPosition(tree, to);
-    if (to < from) refuse('position', `Range [${from}, ${to}) is reversed`);
+    if (to < from) refuse('invalid-point');
     admitDepth([insert, attrs, writes]);
     const schema = this.#schema;
     const names = Object.keys({ ...attrs, ...writes });
-    if (!names.every(isName)) refuse('bad-node', 'Bad attribute name');
+    if (!names.every(isName)) refuse('bad-node');
     if (node) {
       const frame = frameAt(tree, from);
       const isShell = frame.childStart === from && to === from + 1;
@@ -856,22 +810,18 @@ export class Author {
         isShell && frame.index < frame.content.count
           ? childBy(frame.content, frame.index).node
           : null;
-      if (!target || isText(target)) {
-        refuse('position', `No element opens at ${from}`);
-      }
-      const type = attrs?.type ?? (target as ElementJSON).type;
+      if (!target || isText(target)) refuse('invalid-point');
+      const type = attrs?.type ?? target.type;
       this.admitType(type);
-      const [was, will] = [(target as ElementJSON).type, type as string].map(
+      const [was, will] = [target.type, type as string].map(
         (name) => schema.type(name).spec.content === undefined
       );
       if (was !== will || names.includes('id') || names.includes('children')) {
-        refuse('bad-node', 'An atom and a container cannot replace each other');
+        refuse('bad-node');
       }
     } else if (names.length) {
       this.admitMarks(names);
-      if (!this.#inOneBlock(tree, from, to)) {
-        refuse('position', 'Marks are set in one text block at a time');
-      }
+      if (!this.#inOneBlock(tree, from, to)) refuse('invalid-point');
     }
     if (!insert?.length) return;
     const frame = frameAt(tree, from);
@@ -884,11 +834,11 @@ export class Author {
         const { type } = piece.open;
         this.#admitHead(piece.open, fresh);
         if (schema.type(type as string).spec.content === undefined) {
-          refuse('bad-node', `"${String(type)}" cannot have children`);
+          refuse('bad-node');
         }
         types.push(type as string);
       } else if (isTextPiece(piece)) {
-        if (!inText) refuse('text-outside-block', 'Text needs a text block');
+        if (!inText) refuse('text-outside-block');
         this.#admitNode(piece, null, fresh);
       } else this.#admitNode(piece, null, fresh);
       const type = types.at(-1);
@@ -898,8 +848,7 @@ export class Author {
       }
     }
   }
-  /** Checks nodes and shells without knowing where they go. */
-  /** `fresh` collects new ids. Content that is put back has none, because it had its own before. */
+  /** `fresh` collects new ids; restored content keeps its prior ids. */
   admitPieces(pieces: readonly Piece[], fresh: Set<string> | null): void {
     for (const piece of pieces) {
       if (isOpen(piece)) this.#admitHead(piece.open, fresh);
@@ -907,13 +856,9 @@ export class Author {
     }
   }
   admitMarks(names: readonly string[]): void {
+    if (this.#schema.marks['*']) return;
     for (const name of names) {
-      if (
-        !this.#schema.marks['*'] &&
-        !Object.hasOwn(this.#schema.marks, name)
-      ) {
-        refuse('unknown-mark', `Unknown mark "${name}"`);
-      }
+      if (!Object.hasOwn(this.#schema.marks, name)) refuse('unknown-mark');
     }
   }
   admitType(type: unknown): void {
@@ -921,23 +866,22 @@ export class Author {
       !this.#schema.types.has('*') &&
       !this.#schema.types.has(type as string)
     ) {
-      refuse('unknown-type', `Unknown element type "${String(type)}"`);
+      refuse('unknown-type');
     }
   }
   #admitHead(head: Props, fresh: Set<string> | null): void {
     const { id, type } = head as { id: string; type: string };
     this.admitType(type);
     if (typeof id !== 'string' || !id || id.startsWith(RESERVED)) {
-      refuse('bad-node', 'An element needs an id of its own');
+      refuse('bad-node');
     }
     if (!fresh) return;
-    // The first document cannot have a name that this operation made up. It is not read for that.
     const { inserted, made } = this.fold;
     const home = id.startsWith(this.#prefix)
       ? (inserted.get(id) ?? made.get(id))
       : homeOf(this.fold, id);
     if ((home && !this.#schema.types.has('*')) || fresh.has(id)) {
-      refuse('duplicate-id', `Id "${id}" is in use`);
+      refuse('duplicate-id');
     }
     fresh.add(id);
     if (home) this.#former.set(id, home);
@@ -949,28 +893,23 @@ export class Author {
   ): void {
     if (isText(node)) {
       if (typeof node.text !== 'string' || (!node.text && parent === null)) {
-        refuse('bad-node', 'A text needs at least one character');
+        refuse('bad-node');
       }
       this.admitMarks(Object.keys(node).filter((name) => name !== 'text'));
       if (parent !== null && !this.#schema.type(parent).textblock) {
-        refuse('text-outside-block', 'Text needs a text block');
+        refuse('text-outside-block');
       }
       return;
     }
     this.#admitHead(node, fresh);
     const { type, children } = node;
     const isAtom = this.#schema.type(type).spec.content === undefined;
-    if (isAtom === Array.isArray(children)) {
-      refuse(
-        'bad-node',
-        `"${type}" has ${isAtom ? 'no' : 'a list of'} children`
-      );
-    }
+    if (isAtom === Array.isArray(children)) refuse('bad-node');
     children?.forEach((child) => this.#admitNode(child, type, fresh));
   }
 }
 function admitDepth(value: unknown): void {
-  if (!isShallow(value)) refuse('bad-node', 'It nests too many levels');
+  if (!isShallow(value)) refuse('bad-node');
 }
 /** Whether an insertion starts something that goes around the element behind it. */
 const opensBefore = (tree: Tree, pos: Pos, insert: readonly Piece[]) => {

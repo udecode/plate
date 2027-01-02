@@ -8,7 +8,7 @@ import { indexed } from '../engine/model/lineage';
 import { type Op, isWriter, partsOf } from '../engine/model/op';
 import { withProposals } from '../engine/model/review';
 import { fieldsOf, reduceFields, stateOf } from '../engine/model/session';
-import { canSettle } from '../engine/model/settle';
+import { replayStall, stallReason } from '../engine/model/settle';
 import { type Sum, sumOf } from '../engine/model/sum';
 import type { Change, Doc, DocumentJSON, Program } from '../model/types';
 import { BadBytesError, TruncatedError, bytesOf, In } from './bytes';
@@ -27,6 +27,13 @@ import {
 import type { Image, Store, StoreError } from './store';
 import { checkTimeline, forkTimeline, Timeline } from './timeline';
 
+export interface AuthorityHealth {
+  readonly order: number;
+  readonly horizon: number;
+  readonly lag: number;
+  /** Why the last checkpoint could not advance the horizon. */
+  readonly stallReason: ReturnType<typeof stallReason>;
+}
 export interface AuthorityOptions {
   readonly room: string;
   readonly program: Program;
@@ -36,6 +43,8 @@ export interface AuthorityOptions {
   readonly store?: Store | undefined;
   /** Names a room that starts without a past, so clients of an older one load it again. */
   readonly epoch: string;
+  /** Reports the underlying error when the kernel refuses an edit as internal. */
+  readonly onError?: ((error: unknown, writer: string) => void) | undefined;
   /** `proposed` reads the next document with every pending suggestion in it. */
   readonly authorize?:
     | ((
@@ -45,13 +54,9 @@ export interface AuthorityOptions {
         proposed: () => Doc
       ) => boolean)
     | undefined;
-  /**
-   * The store has lost a write. Nothing that this room has decided since the last good one gets out, so it is of no use
-   * any more. A new one on the same store goes on from there, and its clients send again what they have no answer for.
-   */
+  /** Lost writes freeze this room; clients resend to a new instance on the same store. */
   readonly onLost?: ((error: StoreError) => void) | undefined;
 }
-/** Messages that promise something. Only `Authority.release` opens them, once what they promise is on disk. */
 export class Held {
   readonly #messages: readonly Uint8Array[];
   constructor(messages: readonly Uint8Array[]) {
@@ -64,26 +69,16 @@ export class Held {
 export type Verdict =
   | {
       readonly status: 'applied';
-      /** The last event that the edit knew. */
       readonly seen: number;
-      /** For everyone else. */
       readonly frame: Held;
-      /** For its author. */
       readonly ack: Held;
     }
   | { readonly status: 'refused'; readonly code: string };
-/** Events in one message. */
 export const BATCH = 64;
-/**
- * Pages of a checkpoint that go into the store with each edit. An edit seldom changes more. If it does, the checkpoint
- * takes longer, and the log keeps what it is about until then.
- */
 export const PAGES = 4;
-/** A name that a client may write under. */
 export const isClientName = (name: string): boolean =>
   isWriter(name) && !name.includes('~') && name.length < 256;
 
-/** Thrown when a stored log does not lead to the document that the room had. Opening it would lose confirmed edits. */
 export class StoredLogError extends Error {
   override name = 'StoredLogError';
 }
@@ -94,6 +89,7 @@ export class Authority {
   readonly #journal: Journal;
   readonly #program: Program;
   readonly #authorize: AuthorityOptions['authorize'];
+  readonly #onError: AuthorityOptions['onError'];
   readonly #slots;
   #values;
   /** Events after the stored checkpoint, as every client gets them. */
@@ -112,12 +108,14 @@ export class Authority {
     store,
     epoch,
     authorize,
+    onError,
     onLost,
   }: AuthorityOptions) {
     copyJson(room);
     const { program, g3 } = compileProgram(hooks);
     this.#program = program;
     this.#authorize = authorize;
+    this.#onError = onError;
     ({ slots: this.#slots, values: this.#values } = fieldsOf(program));
     const options: JournalOptions = { store, holds: true, onLost };
     if (saved) {
@@ -150,17 +148,21 @@ export class Authority {
   get horizon(): number {
     return this.#line.horizon;
   }
+  #stall: AuthorityHealth['stallReason'] = null;
+  get health(): AuthorityHealth {
+    const { order, horizon } = this;
+    const reason =
+      this.#stall === 'open-proposal'
+        ? replayStall(this.#line.core)
+        : this.#stall;
+    return { order, horizon, lag: order - horizon, stallReason: reason };
+  }
   get identity(): Identity {
     return this.#journal.identity;
   }
-  /** The place of the last checkpoint. The next one moves the horizon here. */
   get floor(): number {
     return this.#line.floor;
   }
-  /**
-   * Whether the last checkpoint is still being worked out, a part with each edit. Another one now would have to do the
-   * rest at once.
-   */
   get isSettling(): boolean {
     return this.#line.isBusy;
   }
@@ -170,7 +172,6 @@ export class Authority {
   get proposedDoc(): Doc {
     return this.#wrap(withProposals(this.#line.core));
   }
-  /** Records that name every writer and root so far, from the `from`th on. */
   names(from = 0): Held {
     const { names } = this.#journal;
     return new Held(
@@ -196,20 +197,13 @@ export class Authority {
           .map((n) => nameJournal(this.#journal, n))
           .filter((record) => record !== null);
   }
-  /** Gives a writer a number that stands for its name in every message. */
   name(name: string): Held {
     const record = nameJournal(this.#journal, name);
     return new Held(record ? [record] : []);
   }
-  /** Settles once everything that the room has decided so far is on disk. Rejects when some of it never gets there. */
   saved(): Promise<void> {
     return savedJournal(this.#journal);
   }
-  /**
-   * Hands out messages once everything that the room has decided so far is on disk, in the order of the calls. After a
-   * lost write that never happens. Each message has a few events, so a copy that missed many takes them one turn at a
-   * time.
-   */
   release(
     held: readonly Held[],
     send: (messages: readonly Uint8Array[]) => void
@@ -245,7 +239,12 @@ export class Authority {
       if (!event || event.order <= from) continue;
       const { op, order, sum, horizon } = event;
       if (op) this.#line.apply(op);
-      else this.#cuts.mark(whole, this.#line.settle(horizon));
+      else {
+        const line = this.#line;
+        this.#stall =
+          horizon === line.horizon ? stallReason(line.core, line.trial) : null;
+        this.#cuts.mark(whole, line.settle(horizon));
+      }
       this.#sum = checkTimeline(this.#line);
       if (order !== this.order || sum !== this.#sum) {
         throw new StoredLogError(`Event ${order} of the stored log differs`);
@@ -270,10 +269,6 @@ export class Authority {
       throw error;
     }
   }
-  /**
-   * Goes on with a checkpoint that is on its way into the store. Every edit does a part of it. A room at rest can call
-   * this until it returns false.
-   */
   rest(pages = PAGES): boolean {
     const journal = this.#journal;
     const line = this.#line;
@@ -286,7 +281,6 @@ export class Authority {
     }
     return isMore;
   }
-  /** Reads one edit from a client. The name of its writer comes from the connection. */
   read(input: In, writer: string): Op {
     const { op } = takeIn(readOp(input, writer, this.#journal.names, 0));
     if (!op) throw new BadBytesError('Malformed edit');
@@ -307,21 +301,21 @@ export class Authority {
       admitNames(op, (name) => this.endOf(name));
       folded = applyOp(core, op);
     } catch (error) {
-      return {
-        status: 'refused',
-        code: error instanceof KernelRefusalError ? error.code : 'malformed',
-      };
+      if (error instanceof KernelRefusalError) {
+        return { status: 'refused', code: error.code };
+      }
+      this.#onError?.(error, writer);
+      return { status: 'refused', code: 'internal' };
     }
-    // An edit without acts only gives up its numbers, so there is nothing to allow.
+    // A thrown host check must reach the connection so the client can send the edit again.
+    let next = this.#values;
     if (op.acts.length) {
       const program = this.#program;
-      const slots = this.#slots;
-      const values = this.#values;
       const change = changeFor(core, folded, op, 'remote');
       const doc = this.#wrap(folded.core);
-      const next = reduceFields(slots, values, change, doc);
+      next = reduceFields(this.#slots, this.#values, change, doc);
       const code = program.admit(
-        stateOf(program, this.#wrap(core), core.order, values),
+        stateOf(program, this.#wrap(core), core.order, this.#values),
         stateOf(program, doc, folded.core.order, next),
         change
       );
@@ -330,9 +324,9 @@ export class Authority {
       if (this.#authorize && !this.#authorize(writer, change, doc, proposed)) {
         return { status: 'refused', code: 'unauthorized' };
       }
-      this.#line.adopt(folded.core, op);
-      this.#values = next;
-    } else this.#line.adopt(folded.core, op);
+    }
+    this.#line.adopt(folded.core, op);
+    this.#values = next;
     return this.#record(writer, op);
   }
   #record(writer: string, op: Op): Extract<Verdict, { status: 'applied' }> {
@@ -355,16 +349,11 @@ export class Authority {
     this.#frames.push(frame);
     this.#journal.append([frame]);
   }
-  /**
-   * Takes a checkpoint and returns the message about it. It moves the horizon as far as that can go without a change to
-   * the document, so a room can call this whenever it likes.
-   */
   checkpoint(): Held {
     // On a copy, so a checkpoint counts as a whole or not at all.
     const line = forkTimeline(this.#line);
-    const moved = line.settle(
-      canSettle(line.core, line.trial) ? line.floor : line.horizon
-    );
+    this.#stall = stallReason(line.core, line.trial);
+    const moved = line.settle(this.#stall ? line.horizon : line.floor);
     this.#line = line;
     this.#sum = sumOf(line.core);
     const frame = F.settleFrame(this.order, this.#sum, this.horizon);
@@ -373,7 +362,6 @@ export class Authority {
     this.rest();
     return new Held([frame]);
   }
-  /** Events after the last one a client has, or null when it has to load the checkpoint first. */
   since(order: number, sum: Sum): Held | null {
     const count = order - this.#journal.horizon;
     if (count < 0 || count > this.#frames.length) return null;
@@ -386,7 +374,6 @@ export class Authority {
     }
     return new Held(this.#frames.slice(count));
   }
-  /** The stored checkpoint and everything after it, for a client that starts from nothing. Changes nothing. */
   snapshot(): { readonly base: Held; readonly after: Held } {
     const journal = this.#journal;
     if (this.#held?.horizon !== journal.horizon) {

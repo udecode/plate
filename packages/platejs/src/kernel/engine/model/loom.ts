@@ -208,7 +208,11 @@ export class Loom implements LoomMoveHost, LoomRepairHost {
     });
     this.dirty.add(rank);
     this.cut.add(rank);
-    if (pieces.length === 1 && isTextPiece(must(pieces[0]))) {
+    if (
+      run.lastMark > run.seen &&
+      pieces.length === 1 &&
+      isTextPiece(must(pieces[0]))
+    ) {
       this.#adoptWrites(rank);
     }
   }

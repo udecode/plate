@@ -34,14 +34,15 @@ export interface SyncServer<
 /** Checks a request. It throws a `SyncRefusalError` for somebody who has no business in the room. */
 export async function grantFor<G extends SyncGrant>(
   request: SyncRequest,
-  authorize: SyncServerOptions<G>['authorize']
+  authorize: SyncServerOptions<G>['authorize'],
+  onError: SyncServerOptions<G>['onError']
 ): Promise<G | undefined> {
   if (!authorize) return undefined;
   let grant: G | null = null;
   try {
     grant = await authorize(request);
-  } catch {
-    // An error in the check is no way in.
+  } catch (error) {
+    onError?.(error, request.writer);
   }
   if (!grant) throw new SyncRefusalError(CLOSE.unauthorized, 'unauthorized');
   return grant;
@@ -85,7 +86,8 @@ export function createSyncServer<G extends SyncGrant = SyncGrant>({
       return room;
     },
     async connect(request, channel) {
-      const grant = request.grant ?? (await grantFor(request, authorize));
+      const grant =
+        request.grant ?? (await grantFor(request, authorize, options.onError));
       const [room] = await open(request.room);
       return room.connect({ ...request, grant }, channel);
     },

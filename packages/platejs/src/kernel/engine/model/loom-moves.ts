@@ -415,7 +415,7 @@ export function putBack(host: LoomMoveHost, lost: readonly Lost[]): PutBack {
           for (const set of [dirty, moved, cut]) set.delete(rank);
           const isRewritten = rewritten.delete(rank);
           const hidden = content(value.at, value.at + value.size);
-          if (reads(hidden, must(value.hidden))) {
+          if (value.hidden && reads(hidden, value.hidden)) {
             items.push([value, isRewritten]);
           } else {
             const next = { ...value, hidden, writes: NONE, refit: null };

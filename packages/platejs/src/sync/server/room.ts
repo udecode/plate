@@ -31,25 +31,19 @@ import {
   pastOf,
 } from './room-open.internal';
 
-/** An edit that came in over a connection. */
+/** An edit submitted over a sync room connection. */
 export interface RoomEdit<G extends SyncGrant = SyncGrant> {
   readonly room: string;
-  /** Its number in the room, or the one it would get. */
   readonly order: number;
   readonly writer: string;
   readonly user: string;
   readonly grant: G | null;
   readonly change: Change;
-  /** The document right before this edit. */
   readonly before: Doc;
-  /** The document with this edit in it. */
   readonly doc: Doc;
-  /** The document with pending proposals right before this edit. */
   readonly beforeProposed: Doc;
-  /** The document with pending proposals after this edit. */
   readonly proposedDoc: Doc;
 }
-/** Projected document shape returned by `RoomOptions.projectRead`. */
 type ProjectedRoomDocument =
   | DocumentJSON
   | Readonly<{
@@ -66,66 +60,36 @@ type ProjectedRoomDocument =
 /** Configuration options for opening an authoritative server sync room. */
 export interface RoomOptions<G extends SyncGrant = SyncGrant> {
   readonly room: string;
-  /** The same plugins as in the editors, as far as they change what a document can hold. */
   readonly plugins?: readonly Plugin[] | undefined;
-  /** The document of a room that is new. */
   readonly value?: DocumentJSON | undefined;
   readonly store?: Store | undefined;
-  /** What `store` holds. */
   readonly saved?: Image | null | undefined;
-  /**
-   * Names a room that starts without a stored document, so that clients of an older one load it again. A document that
-   * `migrate` rewrites gets a name of its own.
-   */
   readonly epoch?: string | undefined;
-  /**
-   * Rewrites a stored document that the present schema does not allow. It gets the document with its last edits. The log
-   * and the suggestions are lost then.
-   */
+  /** Rewrites a stored document that the current schema rejects; drops log and suggestions. */
   readonly migrate?: ((value: DocumentJSON) => DocumentJSON) | undefined;
-  /** Refuses an edit that the grant allows. */
   readonly allow?: ((edit: RoomEdit<G>) => boolean) | undefined;
-  /** Asynchronously decides whether an edit may enter the document and store. */
   readonly admit?:
     | ((edit: RoomEdit<G>) => boolean | Promise<boolean>)
     | undefined;
-  /** Hears when an edit is refused before entering the document or store. */
   readonly onEditRefused?:
     | ((edit: RoomEdit<G>, code: string) => void)
     | undefined;
-  /**
-   * What a grant may see of the document. A connection that cannot edit gets this instead of the document. One that can,
-   * but cannot decide, gets the document itself with the edits since the last checkpoint. It is closed while this leaves
-   * out anything of those, and an edit of its own with something to leave out is refused. Text that one edit both adds
-   * and removes is in no document, so it is not asked about.
-   */
+  /** Projected document for read/comment grants and redaction boundary for guarded writers. */
   readonly projectRead?:
     | ((value: DocumentJSON, grant: G) => ProjectedRoomDocument)
     | undefined;
-  /** Groups `read` and `comment` connections that share the same projected view. */
   readonly projectionKey?: ((grant: G) => string) | undefined;
-  /** Hears of each edit once it is in the store. */
   readonly onEdit?: ((edit: RoomEdit<G>) => void) | undefined;
-  /** Hears why a client was disconnected. */
   readonly onError?: ((error: unknown, writer: string) => void) | undefined;
-  /** The store has lost a write. The room has closed all connections, and only a new one on the same store goes on. */
   readonly onLost?: ((error: StoreError) => void) | undefined;
-  /** Edits between two checkpoints. The log holds about twice as many at most. */
   readonly every?: number | undefined;
-  /** Milliseconds that a client which left, or does not answer, holds the next checkpoint back. */
   readonly grace?: number | undefined;
-  /** The largest message a client may send, in bytes. */
   readonly limit?: number | undefined;
   readonly now?: (() => number) | undefined;
-  /**
-   * Several copies of this room take the same edits in the same order, through `replay`. Each goes by that order alone,
-   * so that all of them come to the same document.
-   */
   readonly isCopy?: boolean | undefined;
-  /** Hears of a checkpoint, with the writer of the last edit in it. */
   readonly onCheckpoint?: ((writer: string) => void) | undefined;
 }
-/** Tells a host why somebody cannot come in. */
+/** Error thrown when a room refuses a connection request. */
 export class SyncRefusalError extends Error {
   override name = 'SyncRefusalError';
   readonly code: number;
@@ -134,7 +98,7 @@ export class SyncRefusalError extends Error {
     this.code = code;
   }
 }
-/** One connection, for a host that keeps it over a time without memory. */
+/** Serialized member state for a room connection. */
 export interface Member<G extends SyncGrant = SyncGrant> {
   readonly writer: string;
   readonly grant: G | null;
@@ -142,49 +106,33 @@ export interface Member<G extends SyncGrant = SyncGrant> {
 }
 /** Connected peer handle inside a server room exposing its latest presence payload. */
 export interface RoomPeer extends Peer {
-  /** The last thing that this connection said about itself. */
   readonly presence: string;
 }
 /** Authoritative document room managing peer connections, persistence, and checkpoints. */
 export interface Room<G extends SyncGrant = SyncGrant> extends Joinable<G> {
   readonly name: string;
   readonly doc: Doc;
-  /** The document with every pending proposal applied. Same as `doc` when no proposals are pending. */
   readonly proposedDoc: Doc;
-  /** Events so far: edits and checkpoints. */
   readonly order: number;
-  /** The stored checkpoint has everything up to here, and the log has the rest. */
   readonly horizon: number;
   readonly epoch: string;
-  /** Names what the document can hold. */
   readonly schema: string;
-  /** Whether it has closed its connections for good. */
   readonly isClosed: boolean;
   readonly members: ReadonlyArray<Member<G>>;
   connect(
     request: SyncRequest & Readonly<{ grant?: G | undefined }>,
     channel: Channel,
-    /** What `members` said about a connection that was open all the time. */
     known?: Member<G>
   ): RoomPeer;
-  /**
-   * Takes the next edits that all copies of this room take, whoever wrote them. The result says why this copy refused
-   * something in them, or null.
-   */
   replay(writer: string, message: Uint8Array): string | null;
-  /** Says for a connection to another copy what it said about itself. Null when it is gone. */
   hear(writer: string, message: Uint8Array | null): void;
-  /** Sends a text to the connections that match. It is not part of the document, and nothing keeps it. */
   broadcast(text: string, match?: (member: Member<G>) => boolean): void;
-  /** Ends the connections that match, as when somebody loses access. */
   disconnect(
     match: (member: Member<G>) => boolean,
     code?: number,
     reason?: string
   ): void;
-  /** Works on a checkpoint that is on its way into the store. False when there is nothing left to do. */
   rest(): boolean;
-  /** Settles once everything so far is in the store. */
   saved(): Promise<void>;
   close(code?: number, reason?: string): void;
 }
@@ -200,18 +148,14 @@ interface Seat<G extends SyncGrant> {
   readonly user: string;
   readonly grant: G | null;
   channel: Channel | null;
-  /** The last event that this client is known to have. */
   seen: number;
   left: number;
   isLive: boolean;
   /** After a refusal, edits on their way build on one that never happened. */
   isBlocked: boolean;
-  /** The first number that an edit on this connection can have. */
   from: number;
   presence: string;
-  /** What goes out to this client with the end of the message at hand. */
   box: Held[];
-  /** What a connection that cannot edit sees when `projectRead` is active. */
   projection: Projection<G> | null;
 }
 
@@ -363,7 +307,7 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
           (!seat.grant || isAllowed(seat.grant, change, made.edit.before)) &&
           allow?.(made.edit) !== false;
         if (!allowed) return false;
-        if (hides(seat, () => textsOf(made.edit))) {
+        if (hides(seat, () => textsOf(made.edit), true)) {
           made.refusal = 'redacted';
           return false;
         }
@@ -406,6 +350,7 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
       room: name,
       value: projected,
       epoch: crypto.randomUUID(),
+      onError: options.onError,
       authorize: () => false,
     });
   /** What a connection that can edit reads in a document: what is in it, and what is suggested. */
@@ -416,7 +361,8 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
   /** Whether a guarded connection would get something with these documents that it may not see. */
   const hides = (
     { grant, writer }: Seat<G>,
-    documents: () => Iterable<DocumentJSON>
+    documents: () => Iterable<DocumentJSON>,
+    submitting = false
   ): boolean => {
     if (!projectRead || !isGuarded(grant)) return false;
     try {
@@ -426,6 +372,7 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
       }
       return false;
     } catch (error) {
+      if (submitting) throw error;
       options.onError?.(error, writer);
       return true;
     }
@@ -560,9 +507,10 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
       try {
         value = normalizeProjected(project(current, projection.grant));
         json = JSON.stringify(value);
-      } catch {
+      } catch (error) {
         for (const member of [...projection.seats]) {
           drop(member, CLOSE.forbidden, 'revoked');
+          options.onError?.(error, member.writer);
         }
         projections.delete(projection.key);
         continue;
@@ -633,7 +581,42 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
     floorAt = now();
     options.onCheckpoint?.(writer);
   }
-  /** Brings a client to the present and starts its live feed. */
+  const isLiveSeat = (seat: Seat<G>) =>
+    !isClosed && seats.get(seat.writer) === seat && isOpen(seat);
+  const joinLive = (
+    seat: Seat<G>,
+    own: Authority,
+    at: readonly [number, string] | null,
+    epoch: string,
+    names: number,
+    peers: Iterable<Pick<Seat<G>, 'writer' | 'presence' | 'projection'>>,
+    onlyCanonical: boolean,
+    baseOverride?: Held
+  ) => {
+    const known = at && epoch === own.identity.epoch && own.since(...at);
+    if (known) seat.box.push(own.names(names - 1), known);
+    else {
+      const { base, after } = own.snapshot();
+      seat.box.push(baseOverride ?? base, own.names(), after);
+    }
+    seat.seen = 0;
+    seat.isLive = true;
+    seat.isBlocked = false;
+    seat.from = own.endOf(seat.writer);
+    const live = bytesOf((out) => {
+      out.u(F.LIVE).u(own.order);
+      for (const { writer, presence, projection } of peers) {
+        if (
+          presence &&
+          (!onlyCanonical || !projection) &&
+          writer !== seat.writer
+        ) {
+          out.u(F.PRESENCE).s(writer).s(presence);
+        }
+      }
+    });
+    seat.box.push(new Held([live]));
+  };
   function welcome(seat: Seat<G>, input: In) {
     const [schema, epoch, names] = [input.s(), input.s(), input.u()];
     const at = names ? ([input.u(), F.readSum(input)] as const) : null;
@@ -646,34 +629,21 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
       let projection: Projection<G>;
       try {
         projection = seat.projection ?? attachProjection(seat, seat.grant);
-      } catch {
+      } catch (error) {
         drop(seat, CLOSE.forbidden, 'revoked');
+        options.onError?.(error, seat.writer);
         return;
       }
-      const projAuthority = projection.authority;
-      broadcastProjection(projection, projAuthority.name(seat.writer));
-      const known =
-        at &&
-        epoch === projAuthority.identity.epoch &&
-        projAuthority.since(...at);
-      if (known) seat.box.push(projAuthority.names(names - 1), known);
-      else {
-        const { base, after } = projAuthority.snapshot();
-        seat.box.push(base, projAuthority.names(), after);
-      }
-      seat.seen = 0;
-      seat.isLive = true;
-      seat.isBlocked = false;
-      seat.from = projAuthority.endOf(seat.writer);
-      const live = bytesOf((out) => {
-        out.u(F.LIVE).u(projAuthority.order);
-        for (const { writer, presence } of projection.seats) {
-          if (presence && writer !== seat.writer) {
-            out.u(F.PRESENCE).s(writer).s(presence);
-          }
-        }
-      });
-      seat.box.push(new Held([live]));
+      broadcastProjection(projection, projection.authority.name(seat.writer));
+      joinLive(
+        seat,
+        projection.authority,
+        at,
+        epoch,
+        names,
+        projection.seats,
+        false
+      );
       return;
     }
     const past = isGuarded(seat.grant) ? pastOf(program, authority) : null;
@@ -684,44 +654,40 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
     }
     // In a copy, a writer has a number from the first edit on that all copies take.
     if (!isCopy) broadcastCanonical(authority.name(seat.writer));
-    const known = at && epoch === identity.epoch && authority.since(...at);
-    if (known) seat.box.push(authority.names(names - 1), known);
-    else {
-      const { base, after } = authority.snapshot();
-      // A checkpoint can be older than the latest names.
-      seat.box.push(past?.base() ?? base, authority.names(), after);
-    }
-    // Its edits can be older than this. It says what it has seen after it has sent them.
-    seat.seen = 0;
-    seat.isLive = true;
-    seat.isBlocked = false;
-    seat.from = authority.endOf(seat.writer);
-    const live = bytesOf((out) => {
-      out.u(F.LIVE).u(authority.order);
-      for (const { writer, presence, projection } of seats.values()) {
-        if (presence && !projection && writer !== seat.writer) {
-          out.u(F.PRESENCE).s(writer).s(presence);
-        }
-      }
-    });
-    seat.box.push(new Held([live]));
+    joinLive(
+      seat,
+      authority,
+      at,
+      epoch,
+      names,
+      seats.values(),
+      true,
+      past?.base()
+    );
   }
+  const readPendingOp = (
+    seat: Seat<G>,
+    input: In,
+    own: Authority,
+    allowCopy: boolean
+  ) => {
+    const op = own.read(input, seat.writer);
+    const clock = Number(op.id.slice(op.id.lastIndexOf(':') + 1));
+    const isRepeated =
+      clock < own.endOf(seat.writer) && (allowCopy || clock >= seat.from);
+    return isRepeated || (seat.isBlocked && !allowCopy) ? null : op;
+  };
   function submitProjected(seat: Seat<G>, input: In): string | null {
     const { projection, writer } = seat;
     if (!projection) return null;
-    const projAuthority = projection.authority;
-    const op = projAuthority.read(input, writer);
-    const clock = Number(op.id.slice(op.id.lastIndexOf(':') + 1));
-    const isRepeated =
-      clock < projAuthority.endOf(writer) && clock >= seat.from;
-    if (isRepeated || seat.isBlocked) return null;
-    const verdict = projAuthority.submit(writer, op);
+    const op = readPendingOp(seat, input, projection.authority, false);
+    if (!op) return null;
+    const verdict = projection.authority.submit(writer, op);
     if (verdict.status === 'refused') return refuse(seat, verdict.code);
     broadcastProjection(projection, verdict.frame, seat);
     seat.box.push(verdict.ack);
     return null;
   }
-  /** Tells a client that its edit does not count. The edits after it wait until it has heard that. */
   function refuse(
     seat: Seat<G>,
     reason: string,
@@ -738,17 +704,11 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
     );
     return code;
   }
-  /** Decides about an edit. The result says why it was refused, or null. */
   function submit(seat: Seat<G>, input: In): string | null {
     const { writer } = seat;
     if (seat.projection) return submitProjected(seat, input);
-    const op = authority.read(input, writer);
-    const clock = Number(op.id.slice(op.id.lastIndexOf(':') + 1));
-    // A line that repeats messages changes nothing: this client has had its answer. The order of a copy can also bring
-    // what an earlier connection sent.
-    const isRepeated =
-      clock < authority.endOf(writer) && (isCopy || clock >= seat.from);
-    if (isRepeated || (seat.isBlocked && !isCopy)) return null;
+    const op = readPendingOp(seat, input, authority, isCopy);
+    if (!op) return null;
     seat.seen = Math.max(seat.seen, op.seen);
     takeTracked();
     const verdict = authority.submit(writer, op);
@@ -772,11 +732,8 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
   async function submitAsync(seat: Seat<G>, input: In): Promise<string | null> {
     const { writer } = seat;
     if (seat.projection) return submitProjected(seat, input);
-    const op = authority.read(input, writer);
-    const clock = Number(op.id.slice(op.id.lastIndexOf(':') + 1));
-    const isRepeated =
-      clock < authority.endOf(writer) && (isCopy || clock >= seat.from);
-    if (isRepeated || (seat.isBlocked && !isCopy)) return null;
+    const op = readPendingOp(seat, input, authority, isCopy);
+    if (!op) return null;
     seat.seen = Math.max(seat.seen, op.seen);
     if (!op.acts.length) {
       const verdict = authority.submit(writer, op);
@@ -808,11 +765,8 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
       isAdmitted = Boolean(await admit?.(candidate.edit));
     } catch (error) {
       options.onError?.(error, writer);
-      isAdmitted = false;
     }
-    if (isClosed || seats.get(writer) !== seat || !isOpen(seat)) {
-      return null;
-    }
+    if (!isLiveSeat(seat)) return null;
     if (!isAdmitted) return refuse(seat, 'unauthorized', candidate);
 
     candidate.prepareCommit();
@@ -836,9 +790,7 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
         } catch {
           // Store lost the write; onLost handles teardown.
         }
-      } else {
-        onEdit(candidate.edit);
-      }
+      } else onEdit(candidate.edit);
     }
     settle(writer);
     return null;
@@ -847,19 +799,15 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
     seat.presence = input.s();
     tellPresence(seat, seat.projection);
   }
-  function handle(seat: Seat<G>, input: In) {
-    const kind = input.u();
+  function handleControl(seat: Seat<G>, kind: number, input: In) {
     if (kind === F.HELLO) welcome(seat, input);
     else if (!seat.isLive) throw new BadBytesError('It has not said hello');
-    else if (kind === F.EDIT) submit(seat, input);
     else if (kind === F.SEEN) {
       const seen = input.u();
       const maxOrder = seat.projection
         ? seat.projection.authority.order
         : authority.order;
-      if (seen > maxOrder) {
-        throw new BadBytesError('Nobody has seen that yet');
-      }
+      if (seen > maxOrder) throw new BadBytesError('Nobody has seen that yet');
       if (!seat.projection) {
         seat.seen = Math.max(seat.seen, seen);
         settle(seat.writer);
@@ -868,26 +816,15 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
     else if (kind === F.PRESENCE) hear(seat, input);
     else throw new BadBytesError('Unknown message');
   }
+  function handle(seat: Seat<G>, input: In) {
+    const kind = input.u();
+    if (kind === F.EDIT && seat.isLive) submit(seat, input);
+    else handleControl(seat, kind, input);
+  }
   async function handleAsync(seat: Seat<G>, input: In): Promise<void> {
     const kind = input.u();
-    if (kind === F.HELLO) welcome(seat, input);
-    else if (!seat.isLive) throw new BadBytesError('It has not said hello');
-    else if (kind === F.EDIT) await submitAsync(seat, input);
-    else if (kind === F.SEEN) {
-      const seen = input.u();
-      const maxOrder = seat.projection
-        ? seat.projection.authority.order
-        : authority.order;
-      if (seen > maxOrder) {
-        throw new BadBytesError('Nobody has seen that yet');
-      }
-      if (!seat.projection) {
-        seat.seen = Math.max(seat.seen, seen);
-        settle(seat.writer);
-      }
-    } else if (kind === F.RESUME) seat.isBlocked = false;
-    else if (kind === F.PRESENCE) hear(seat, input);
-    else throw new BadBytesError('Unknown message');
+    if (kind === F.EDIT && seat.isLive) await submitAsync(seat, input);
+    else handleControl(seat, kind, input);
   }
   const seatOf = (writer: string, more: Partial<Seat<G>> = {}): Seat<G> => ({
     writer,
@@ -970,7 +907,8 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
             // The room has slept since, and nobody has kept the projection that this connection had.
             seat.box = [...wholeOf(projection)];
           }
-        } catch {
+        } catch (error) {
+          options.onError?.(error, writer);
           throw new SyncRefusalError(CLOSE.forbidden, 'revoked');
         }
       }
@@ -983,42 +921,39 @@ export function createRoom<G extends SyncGrant = SyncGrant>(
           return seat.presence;
         },
         receive(bytes) {
+          const checkSize = () => {
+            if (bytes.length <= limit) return true;
+            drop(seat, CLOSE.tooLarge, 'too-large');
+            return false;
+          };
+          const failReceive = (error: unknown) => {
+            // What it sent before that in the same message counts.
+            drop(seat, CLOSE.restart, 'malformed');
+            options.onError?.(error, writer);
+          };
           if (!admit) {
             if (seats.get(writer) !== seat || !isOpen(seat)) return undefined;
             try {
-              if (bytes.length > limit) {
-                drop(seat, CLOSE.tooLarge, 'too-large');
-                return undefined;
-              }
+              if (!checkSize()) return undefined;
               const input = new In(bytes);
               while (input.more && seat.channel) handle(seat, input);
             } catch (error) {
-              // What it sent before that in the same message counts.
-              drop(seat, CLOSE.restart, 'malformed');
-              options.onError?.(error, writer);
+              failReceive(error);
             } finally {
               flush();
             }
             return undefined;
           }
           return enqueue(async () => {
-            if (isClosed || seats.get(writer) !== seat || !isOpen(seat)) return;
+            if (!isLiveSeat(seat)) return;
             try {
-              if (bytes.length > limit) {
-                drop(seat, CLOSE.tooLarge, 'too-large');
-                return;
-              }
+              if (!checkSize()) return;
               const input = new In(bytes);
-              while (input.more) {
-                if (isClosed || seats.get(writer) !== seat || !isOpen(seat)) {
-                  break;
-                }
+              while (input.more && isLiveSeat(seat)) {
                 await handleAsync(seat, input);
               }
             } catch (error) {
-              // What it sent before that in the same message counts.
-              drop(seat, CLOSE.restart, 'malformed');
-              options.onError?.(error, writer);
+              failReceive(error);
             } finally {
               flush();
             }

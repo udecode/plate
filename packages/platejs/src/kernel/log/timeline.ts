@@ -51,17 +51,17 @@ export class Timeline {
   declare readonly ends: Map<string, number>;
   /** Runs since the horizon, oldest first. The first one can start before it. */
   declare runs: Run[];
-  marked: Omit<Start, 'base'> | null = null;
-  declare settled: Omit<Start, 'base'>;
+  marked: Start | null = null;
+  declare start: Start;
   /** The state that goes on from the last checkpoint, without the late edits. Null when it cannot take its place. */
   other: Core | null = null;
-  #making: Paced<Core | null> | null = null;
+  #making: { work: Paced<Core>; ends: Ends; run: Run | null } | null = null;
   late: Late[] = [];
   constructor(core: Core, ends: Ends = new Map(), run: Run | null = null) {
     this.core = core;
     this.ends = new Map(ends);
     this.runs = run ? [run] : [];
-    this.settled = { ends, run };
+    this.start = { base: core.base, ends, run };
   }
   /** Whether the state on trial is still being made. */
   get isBusy(): boolean {
@@ -77,8 +77,10 @@ export class Timeline {
     const { late } = this;
     if (making) {
       for (let left = steps; left > 0; left -= 1) {
-        const { done, value } = making.next();
+        const { done, value } = making.work.next();
         if (!done) continue;
+        // A later undo can restore content into the trial's base. The log still has that undo.
+        this.marked = { base: value.base, ends: making.ends, run: making.run };
         [this.other, this.#making] = [value, null];
         break;
       }
@@ -95,9 +97,6 @@ export class Timeline {
   }
   static from(schema: Schema, { base, ends, run }: Start): Timeline {
     return new Timeline(coreAt(schema, base), ends, run);
-  }
-  get start(): Start {
-    return { base: this.core.base, ...this.settled };
   }
   get order(): number {
     return this.core.order;
@@ -169,14 +168,16 @@ export class Timeline {
     const moves = horizon > this.horizon;
     if (moves && !trial) throw new BadBytesError('The horizon cannot move');
     const next = marked(moves ? must(trial) : core, core.order + 1);
-    [this.other, this.#making] = [null, startAt(must(next.floor))];
+    this.other = null;
     this.core = next;
     if (moves) {
-      this.settled = must(this.marked);
+      this.start = must(this.marked);
       const first = this.runs.findLastIndex(({ from }) => from <= horizon);
       this.runs = this.runs.slice(Math.max(first, 0));
     }
-    this.marked = {
+    this.marked = null;
+    this.#making = {
+      work: startAt(must(next.floor)),
       ends: new Map(this.ends),
       run: this.runs.at(-1) ?? null,
     };
@@ -186,11 +187,9 @@ export class Timeline {
 export function forkTimeline(line: Timeline): Timeline {
   const next = new Timeline(line.core, line.ends);
   next.runs = [...line.runs];
-  [next.marked, next.settled, next.other] = [
-    line.marked,
-    line.settled,
-    line.trial,
-  ];
+  next.other = line.trial;
+  next.marked = line.marked;
+  next.start = line.start;
   return next;
 }
 export function checkTimeline(line: Timeline): Sum {

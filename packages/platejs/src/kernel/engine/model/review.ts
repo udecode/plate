@@ -48,7 +48,7 @@ export function viewWith(core: Core, ids?: readonly string[]): View {
       };
     } catch (error) {
       if (!(error instanceof RefusedError)) throw error;
-      const [id] = error.blockers;
+      const [id] = error.proposals;
       if (id === undefined || blocked.has(id)) throw error;
       blocked.set(id, error);
     }

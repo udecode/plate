@@ -159,7 +159,12 @@ export class SyncRoomHost<G extends SyncGrant = SyncGrant> {
     try {
       const token = tokenOf(headers);
       const asked = { room: name, writer, token, headers };
-      grant = (await grantFor(asked, this.#options.authorize)) ?? null;
+      grant =
+        (await grantFor(
+          asked,
+          this.#options.authorize,
+          this.#options.onError
+        )) ?? null;
     } catch (error) {
       if (!(error instanceof SyncRefusalError)) throw error;
       refusal = error;

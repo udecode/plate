@@ -62,8 +62,10 @@ import {
   ownOp,
   partsOf,
   refuseOp as fail,
+  userOf,
 } from './op';
-import { type Names, Rows } from './persistent';
+import { type Names, Rows, labelOf } from './persistent';
+import { isWithdrawn } from './proposal';
 import type { Sorted } from './sorted';
 import { sidesOf, takenOver } from './suggestions';
 import { type Props, adopt, treeOf } from './tree';
@@ -135,6 +137,7 @@ export class Fold implements Run {
   declare readonly moves: Core['moves'];
   declare id: string;
   declare readonly seen: number;
+  declare lastMark: number;
   readonly #known: readonly string[];
   readonly #mine = new Set<string>();
   readonly #looms = new Map<RootId, Loom>();
@@ -167,6 +170,7 @@ export class Fold implements Run {
 
     ({ schema: this.schema, base: this.base, floor: this.floor } = core);
     ({ id: this.id, seen: this.seen, saw: this.#known = [] } = outer);
+    this.lastMark = core.lastMark;
     this.proposals = core.proposals;
     this.suggested = new Map(core.suggested);
     this.ops = new Map(core.ops);
@@ -230,7 +234,7 @@ export class Fold implements Run {
   loom(root: RootId): Loom {
     return recall(this.#looms, root, () => {
       const line = this.#lines[root];
-      if (!line) fail('missing', `No root "${root}"`);
+      if (!line) fail('missing');
       return new Loom(this, root, line.tree, line.weave, this.made);
     });
   }
@@ -286,6 +290,7 @@ export class Fold implements Run {
     if (act.do === 'delete' || act.do === 'write') {
       for (const run of act.runs) this.#demand(run);
     }
+    if (act.do === 'write' && !act.node) this.lastMark = this.#order;
     if (act.do === 'write' && act.node) {
       const { id } = act.writes;
       const [run] = act.runs;
@@ -328,7 +333,7 @@ export class Fold implements Run {
         const { root: other, token } = homeOf(this, id) ?? {};
         const line = other && this.#lines[other];
         if (line && token && line.weave.positionOf(token)?.shown) {
-          fail('taken', `Id "${id}" is in use`);
+          fail('taken');
         }
         homes = homes.with([[id, { root, token: [writer, first] }]]);
       }
@@ -349,7 +354,7 @@ export class Fold implements Run {
     for (const by of suggestedIn(this.suggested, run)) {
       const { op, proposal } = by;
       if (!this.#isApplied(op) && !this.#isOver(by)) {
-        fail('requires', `It works on "${proposal}"`, [proposal]);
+        fail('requires', undefined, [proposal]);
       }
     }
   }
@@ -472,6 +477,13 @@ export class Fold implements Run {
     for (const [root, names] of arrivals) this.#arrive(root, names);
   }
   // Proposals
+  /** Undo can reopen a previous use of a label. Only one live proposal can own it. */
+  #claimLabel(id: string): void {
+    const other = this.proposals.named(labelOf(id));
+    if (!other || other.id === id) return;
+    if (other.status === 'pending' && !isWithdrawn(this, other)) fail('taken');
+    if (this.proposals.get(id)) this.proposals = this.proposals.name(id);
+  }
   #propose(id: string, sent: readonly Op[]): void {
     const { suggested, id: by } = this;
     const order = this.#order;
@@ -482,19 +494,19 @@ export class Fold implements Run {
       note(suggested, partsOf(op.id), { op, proposal: id, order, by });
     }
     if (!ops.every(({ acts }) => acts.every((act) => this.#knows(act)))) {
-      fail('missing', 'It names something unknown');
+      fail('missing');
     }
-    if (this.base.closed.get(id)) throw this.#unknown(id);
-    const old = this.proposals.get(id) ?? {
+    const known = this.proposals.get(id);
+    if (known?.id !== id && !id.startsWith(`${by}#`)) throw this.#unknown(id);
+    const old = known ?? {
       id,
       author: partsOf(by)[0],
       parts: Rows.of<Part>(),
       decisions: Rows.of<Decision>(),
       status: 'pending' as const,
     };
-    if (old.status !== 'pending') {
-      fail('decided', `Proposal "${id}" was decided`);
-    }
+    if (old.status !== 'pending') fail('decided');
+    this.#claimLabel(id);
     const isFree = (op: Op, named: Named) => this.#isFree(op, named);
     const part = { by, order, ops, needs: needsOf(suggested, ops, isFree) };
     const next = { ...old, parts: old.parts.with(part) };
@@ -520,7 +532,9 @@ export class Fold implements Run {
     const turned = recordOf(this.ops, by);
     if (turned?.on === false) return !this.hasChanged(turned);
     const known = this.proposals.get(proposal);
-    const last = known?.status === 'rejected' && known.decisions.at(-1);
+    const last =
+      (known?.status === 'rejected' || known?.status === 'withdrawn') &&
+      known.decisions.at(-1);
     return !!last && !this.isNews(last.by, last.order);
   }
   /** Whether everything that a suggested act has to find exists, in the document or in a proposal. */
@@ -581,8 +595,18 @@ export class Fold implements Run {
     const order = this.#order;
     this.#revise(ids, (proposal) => {
       const { id, status, parts, decisions } = proposal;
-      if (status === verdict) {
-        fail('decided', `"${id}" is ${verdict}`, [id]);
+      if (
+        verdict === 'withdrawn' &&
+        userOf(proposal.author) !== userOf(partsOf(by)[0])
+      ) {
+        fail('foreign-suggestion', undefined, [id]);
+      }
+      if (
+        status === verdict ||
+        status === 'withdrawn' ||
+        (verdict === 'withdrawn' && status !== 'pending')
+      ) {
+        fail('decided', undefined, [id]);
       }
       const unseen: string[] = [];
       let used = 0;
@@ -594,12 +618,10 @@ export class Fold implements Run {
         // A verdict is about what its author has read. A part that came and went since then was never part of that.
         const isKnown = isUsed || !this.isNews(part.by, part.order);
         if (verdict !== 'pending' && isKnown && !this.#hasSeen(part)) {
-          fail('grown', `"${id}" has changed since then`, [id]);
+          fail('grown', undefined, [id]);
         }
       }
-      if (!used) {
-        fail('missing', `"${id}" was withdrawn`, [id]);
-      }
+      if (!used) fail('missing', undefined, [id]);
       const decision = { by, order, verdict, unseen };
       return { ...proposal, decisions: decisions.with(decision) };
     });
@@ -613,9 +635,9 @@ export class Fold implements Run {
     return !this.isNews(by, order);
   }
   #unknown(proposal: string): RefusedError {
-    return this.base.closed.get(proposal)
-      ? new RefusedError('expired', `Proposal "${proposal}" is settled`)
-      : new RefusedError('missing', `No proposal "${proposal}"`);
+    return new RefusedError(
+      this.base.closed.get(proposal) ? 'expired' : 'missing'
+    );
   }
   /**
    * Changes proposals together, checks what builds on what, and brings the document in line. Without a `change` some of
@@ -631,7 +653,7 @@ export class Fold implements Run {
     const comes: Array<Part & { readonly id: string }> = [];
     const goes: OpRecord[] = [];
     this.proposals = this.proposals.with(ids, (old, id) => {
-      if (!old) throw this.#unknown(id);
+      if (old?.id !== id) throw this.#unknown(id);
       const next = this.#judged(change?.(old) ?? old);
       changed.push(next);
       const isAccepted = next.status === 'accepted';
@@ -648,6 +670,11 @@ export class Fold implements Run {
       }
       return next;
     });
+    for (const proposal of changed) {
+      if (proposal.status === 'pending' && !isWithdrawn(this, proposal)) {
+        this.#claimLabel(proposal.id);
+      }
+    }
     checkStates(this, changed, withdraws);
     const wrote: Setters = {};
     this.#turn(goes, false);
@@ -691,9 +718,7 @@ export class Fold implements Run {
       const unseen = new Set(last.unseen);
       const isNew = (part: Part) =>
         (part.order > last.order || unseen.has(part.by)) && isOn(this, part);
-      if ([...parts].some(isNew)) {
-        fail('grown', `"${id}" has grown since then`, [id]);
-      }
+      if ([...parts].some(isNew)) fail('grown', undefined, [id]);
     }
     return { ...proposal, status };
   }
@@ -854,7 +879,6 @@ export class Fold implements Run {
     const ids = this.moves.get(order)?.filter((id) => id !== op.id);
     if (ids) this.moves.set(order, ids);
   }
-  /** Compares a plan for a table with the document as it is now. */
   #guard({ root, element, plan }: Extract<Act, { do: 'guard' }>): void {
     const loom = this.loom(root);
     loom.advance();
@@ -862,10 +886,9 @@ export class Fold implements Run {
     const nodes = home ? loom.elementsAt(home.token) : [];
     const node = nodes.findLast(({ type }) => this.schema.isGoverned(type));
     if (!node || !isCurrent(node, plan)) {
-      fail('stale-plan', `"${element}" has changed`);
+      fail('stale-plan');
     }
   }
-  /** Puts moved content where it belongs now. */
   #arrange(): void {
     const turned = this.#turned;
     const stuck = this.#stuck;
@@ -917,12 +940,8 @@ export class Fold implements Run {
     const name = `${children ? '+' : ''}${turned?.op.id ?? this.id}`;
     const old = this.#lines[root];
     let line: Line;
-    if (!turned && children && old) {
-      fail('taken', `Root "${root}" exists`);
-    }
-    if (!children && !old) {
-      fail('missing', `No root "${root}"`);
-    }
+    if (!turned && children && old) fail('taken');
+    if (!children && !old) fail('missing');
     if (children && !turned) {
       const tree = treeOf(children.map(adopt));
       checkDoc(this.schema, { roots: { [root]: tree }, records: {} });
@@ -989,7 +1008,7 @@ export class Fold implements Run {
           old.token[0] !== REPAIR &&
           this.#lines[old.root]?.weave.find(...old.token)
         ) {
-          fail('taken', `Id "${id}" is in use`);
+          fail('taken');
         }
       }
       this.inserted = this.inserted.with(id, {
@@ -1060,6 +1079,7 @@ export class Fold implements Run {
         ops: this.ops,
         order: this.#order,
         log,
+        lastMark: this.lastMark,
         moves: this.moves,
         proposals: this.proposals,
         suggested: this.suggested,
@@ -1109,9 +1129,7 @@ export function withRoom<T>(core: Core, work: (core: Core) => T): T {
       return work(from);
     } catch (error) {
       if (!(error instanceof CrowdedError)) throw error;
-      if (round > LOCAL_ROUNDS) {
-        fail('crowded', 'Too much for one operation');
-      }
+      if (round > LOCAL_ROUNDS) fail('crowded', 'Too much for one operation');
       const isLocal = round < LOCAL_ROUNDS;
       space((weave) => (isLocal ? weave.spacedAt(error.rank) : weave.spaced()));
     }

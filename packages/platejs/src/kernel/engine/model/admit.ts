@@ -161,7 +161,9 @@ const SHAPES: Readonly<Record<Act['do'], (act: Fields) => boolean>> = {
   guard: ({ root, element }) => isName(root) && isString(element),
   decide: ({ proposals, verdict }) =>
     listOf(proposals, isName) &&
-    ['accepted', 'rejected', 'pending'].includes(verdict as string),
+    ['accepted', 'rejected', 'withdrawn', 'pending'].includes(
+      verdict as string
+    ),
 };
 const canWait = ({ do: name }: Act): boolean =>
   !['propose', 'switch', 'decide'].includes(name);
