@@ -155,7 +155,12 @@ function isBesideSame(
   );
 }
 
-function add(overlay: Overlay, id: string, op: BlockOp, revision = 1): boolean {
+function add(
+  overlay: Overlay,
+  id: string,
+  op: BlockOp,
+  revision: number
+): boolean {
   const { entries, places, rows, state } = overlay;
   const at = rows.indexOf(op.before);
   if (at === -1 || rows.includes(op.before, at + 1)) return false;
@@ -298,11 +303,13 @@ function adopt(
   }
   const put = (ids: readonly string[] | undefined, op: BlockOp): boolean => {
     const [id] = ids ?? [];
+    const revision = id === undefined ? undefined : pending.get(id);
     return (
       ids?.length === 1 &&
       id !== undefined &&
+      revision !== undefined &&
       !overlay.entries.has(id) &&
-      add(overlay, id, op, pending.get(id))
+      add(overlay, id, op, revision)
     );
   };
   let from = 0;
@@ -430,8 +437,10 @@ export function hold(
   const overlay = overlays.get(ledger);
   if (overlay?.state !== was) return;
   const op = opOf(start, next, steps, gap);
-  if (op && add(overlay, id, op)) overlay.state = now;
-  else overlays.delete(ledger);
+  const revision = op ? pendingIn(ledger).get(id) : undefined;
+  if (op && revision !== undefined && add(overlay, id, op, revision)) {
+    overlay.state = now;
+  } else overlays.delete(ledger);
 }
 
 /** The blocks of the main part with suggestions in them. */
