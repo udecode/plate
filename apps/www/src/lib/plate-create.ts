@@ -1,4 +1,5 @@
 export {
+  getAvailablePlateCreateAddonKits,
   isPlateCreateBase,
   isPlateCreateEditor,
   PLATE_CREATE_ADDON_KITS,

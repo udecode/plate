@@ -91,6 +91,34 @@ export const PLATE_CREATE_ADDON_KITS = [
 export type PlateCreateAddonKit =
   (typeof PLATE_CREATE_ADDON_KITS)[number]['name'];
 
+const STARTER_INCLUDED_ADDON_KITS: Record<
+  PlateCreateEditor,
+  ReadonlySet<PlateCreateAddonKit>
+> = {
+  'editor-ai': new Set([
+    'table',
+    'math',
+    'code-block',
+    'media',
+    'mention',
+    'callout',
+    'footnote',
+    'dnd',
+    'toc',
+  ]),
+  'editor-basic': new Set(),
+  'editor-comment': new Set(['mention']),
+  'editor-markdown': new Set(['table', 'code-block', 'media']),
+  'editor-paged': new Set(['table', 'toc', 'docx']),
+  'editor-prompt': new Set(['mention']),
+};
+
+export function getAvailablePlateCreateAddonKits(editor: PlateCreateEditor) {
+  const included = STARTER_INCLUDED_ADDON_KITS[editor];
+
+  return PLATE_CREATE_ADDON_KITS.filter((kit) => !included.has(kit.name));
+}
+
 export const PLATE_CREATE_TEMPLATES = [
   { label: 'Next.js', value: 'next' },
   { label: 'Vite', value: 'vite' },

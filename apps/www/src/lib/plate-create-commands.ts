@@ -1,5 +1,6 @@
 import {
-  PLATE_CREATE_ADDON_KITS,
+  getAvailablePlateCreateAddonKits,
+  type PLATE_CREATE_ADDON_KITS,
   PLATE_CREATE_EDITORS,
   PLATE_CREATE_TEMPLATES,
   type PlateCreateAddonKit,
@@ -90,8 +91,9 @@ export function getPlateCreatePrompt(
   const editorMeta =
     PLATE_CREATE_EDITORS.find((item) => item.name === config.editor) ??
     PLATE_CREATE_EDITORS[0];
+  const availableKits = getAvailablePlateCreateAddonKits(config.editor);
   const addonItems = (options?.addonKits ?? [])
-    .map((name) => PLATE_CREATE_ADDON_KITS.find((kit) => kit.name === name))
+    .map((name) => availableKits.find((kit) => kit.name === name))
     .filter((kit): kit is (typeof PLATE_CREATE_ADDON_KITS)[number] =>
       Boolean(kit)
     );

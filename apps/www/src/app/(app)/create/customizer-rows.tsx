@@ -28,6 +28,7 @@ import {
   baseLabel,
   baseSamples,
   colorSamples,
+  colorValues,
   iconLibrarySamples,
   menuSample,
   radiusSample,
@@ -93,7 +94,6 @@ export function getPickerRows({
   theme: PlateCreateTheme;
 }) {
   const options = getPlateCreateOptions(config);
-  const vars = theme.cssVars.dark;
   const bodyFont = theme.fonts.find(
     ({ variable }) => variable !== '--font-heading'
   );
@@ -181,21 +181,14 @@ export function getPickerRows({
       choiceSamples: styleSamples,
       lock: 'style',
     }),
-    option(
-      'theme',
-      'Theme',
-      dot(
-        vars[config.theme === config.baseColor ? 'muted-foreground' : 'primary']
-      ),
-      {
-        choiceSamples: colorSamples,
-        groups: [
-          options.theme.filter((value) => value === config.baseColor),
-          options.theme.filter((value) => value !== config.baseColor),
-        ],
-        lock: 'theme',
-      }
-    ),
+    option('theme', 'Theme', dot(colorValues[config.theme]), {
+      choiceSamples: colorSamples,
+      groups: [
+        options.theme.filter((value) => value === config.baseColor),
+        options.theme.filter((value) => value !== config.baseColor),
+      ],
+      lock: 'theme',
+    }),
     option('radius', 'Radius', radiusSample, {
       groups: [
         options.radius.filter((value) => value === 'default'),
@@ -210,7 +203,7 @@ export function getPickerRows({
   ];
 
   const more: PickerRow[] = [
-    option('baseColor', 'Base Color', dot(vars['muted-foreground']), {
+    option('baseColor', 'Base Color', dot(colorValues[config.baseColor]), {
       choiceSamples: colorSamples,
     }),
     option('fontHeading', 'Heading', fontSample(headingFont)),

@@ -2,7 +2,12 @@
 
 import { cn } from 'cn';
 import { SettingsIcon } from 'lucide-react';
-import { type DocumentJSON, hasEdits, type Plugin } from 'platejs';
+import {
+  definePlugin,
+  type DocumentJSON,
+  hasEdits,
+  type Plugin,
+} from 'platejs';
 import { authoredEditor, AuthoredPlugin } from 'platejs/authored';
 import {
   CommentsPlugin as CoreCommentsPlugin,
@@ -195,10 +200,12 @@ function RichTextSettingsToolbar() {
   );
 }
 
-const RichTextSettingsToolbarPlugin = [
-  FixedToolbarPlugin,
-  slotView('beforeEditable', RichTextSettingsToolbar),
-] as const;
+const RichTextSettingsToolbarPlugin = definePlugin({
+  key: FixedToolbarPlugin.key,
+  build() {
+    return [slotView('beforeEditable', RichTextSettingsToolbar)];
+  },
+});
 
 export function RichTextEditor({
   compact = false,
@@ -246,7 +253,9 @@ export function RichTextEditor({
     initialValue:
       initialValue ?? (enableBlockLock ? richTextEditorValue : UNLOCKED_VALUE),
     plugins: [
-      ...EditorKit,
+      ...(showSettings
+        ? EditorKit.filter((plugin) => plugin !== FixedToolbarPlugin)
+        : EditorKit),
       ...(showSettings ? [RichTextSettingsToolbarPlugin] : []),
       ...CopilotKit,
       ...(floatingDiscussion ? FloatingDiscussionKit : DiscussionKit),

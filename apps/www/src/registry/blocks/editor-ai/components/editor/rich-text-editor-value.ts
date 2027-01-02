@@ -1009,7 +1009,7 @@ export const richTextEditorComments: SavedComments = {
     {
       id: 'discussion1',
       createdAt: '2026-09-14T18:18:51.315Z',
-      excerpt: 'release notes',
+      excerpt: 'release notes and migration guides',
       userId: 'user',
       target: {
         type: 'range',

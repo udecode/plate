@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "id": "2027-01-02-editor-ai-single-toolbar",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2027-01-02-editor-ai-single-toolbar.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2027-01-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix duplicate fixed toolbar and comment excerpt in editor-ai",
+  "targets": [
+    {
+      "name": "editor-ai",
+      "files": [
+        "apps/www/src/registry/blocks/editor-ai/components/editor/rich-text-editor-value.ts",
+        "apps/www/src/registry/blocks/editor-ai/components/editor/rich-text-editor.tsx",
+        "apps/www/src/registry/blocks/editor-ai/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2027-01-02-editor-ai-fix-duplicate-fixed-toolbar-5331fe49",
+      "kind": "fix",
+      "summary": "Replace `FixedToolbarPlugin` when `showSettings` is enabled so only one fixed toolbar renders, and align the seeded comment excerpt with its full anchored highlight.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["editor-ai"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2027-01-02",
+          "entry": "2027-01-02-editor-ai-single-toolbar",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

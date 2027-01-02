@@ -81,33 +81,37 @@ const swatch = (color: string) => (
   />
 );
 
-export const colorSamples = {
-  amber: swatch('oklch(76.9% 0.188 70.08)'),
-  blue: swatch('oklch(62.3% 0.214 259.815)'),
-  cyan: swatch('oklch(71.5% 0.143 215.221)'),
-  emerald: swatch('oklch(69.6% 0.17 162.48)'),
-  fuchsia: swatch('oklch(66.7% 0.295 322.15)'),
-  gray: swatch('oklch(55.1% 0.027 264.364)'),
-  green: swatch('oklch(72.3% 0.219 149.579)'),
-  indigo: swatch('oklch(58.5% 0.233 277.117)'),
-  lime: swatch('oklch(76.8% 0.233 130.85)'),
-  mauve: swatch('oklch(54.2% 0.034 322.5)'),
-  mist: swatch('oklch(56% 0.021 213.5)'),
-  neutral: swatch('oklch(55.6% 0 0)'),
-  olive: swatch('oklch(58% 0.031 107.3)'),
-  orange: swatch('oklch(70.5% 0.213 47.604)'),
-  pink: swatch('oklch(65.6% 0.241 354.308)'),
-  purple: swatch('oklch(62.7% 0.265 303.9)'),
-  red: swatch('oklch(63.7% 0.237 25.331)'),
-  rose: swatch('oklch(64.5% 0.246 16.439)'),
-  sky: swatch('oklch(68.5% 0.169 237.323)'),
-  stone: swatch('oklch(55.3% 0.013 58.071)'),
-  taupe: swatch('oklch(54.7% 0.021 43.1)'),
-  teal: swatch('oklch(70.4% 0.14 182.503)'),
-  violet: swatch('oklch(60.6% 0.25 292.717)'),
-  yellow: swatch('oklch(79.5% 0.184 86.047)'),
-  zinc: swatch('oklch(55.2% 0.016 285.938)'),
-} satisfies Record<PlateCreateConfig['theme'], React.ReactNode>;
+export const colorValues = {
+  amber: 'oklch(76.9% 0.188 70.08)',
+  blue: 'oklch(62.3% 0.214 259.815)',
+  cyan: 'oklch(71.5% 0.143 215.221)',
+  emerald: 'oklch(69.6% 0.17 162.48)',
+  fuchsia: 'oklch(66.7% 0.295 322.15)',
+  gray: 'oklch(55.1% 0.027 264.364)',
+  green: 'oklch(72.3% 0.219 149.579)',
+  indigo: 'oklch(58.5% 0.233 277.117)',
+  lime: 'oklch(76.8% 0.233 130.85)',
+  mauve: 'oklch(54.2% 0.034 322.5)',
+  mist: 'oklch(56% 0.021 213.5)',
+  neutral: 'oklch(55.6% 0 0)',
+  olive: 'oklch(58% 0.031 107.3)',
+  orange: 'oklch(70.5% 0.213 47.604)',
+  pink: 'oklch(65.6% 0.241 354.308)',
+  purple: 'oklch(62.7% 0.265 303.9)',
+  red: 'oklch(63.7% 0.237 25.331)',
+  rose: 'oklch(64.5% 0.246 16.439)',
+  sky: 'oklch(68.5% 0.169 237.323)',
+  stone: 'oklch(55.3% 0.013 58.071)',
+  taupe: 'oklch(54.7% 0.021 43.1)',
+  teal: 'oklch(70.4% 0.14 182.503)',
+  violet: 'oklch(60.6% 0.25 292.717)',
+  yellow: 'oklch(79.5% 0.184 86.047)',
+  zinc: 'oklch(55.2% 0.016 285.938)',
+} satisfies Record<PlateCreateConfig['theme'], string>;
+
+export const colorSamples = Object.fromEntries(
+  Object.entries(colorValues).map(([name, color]) => [name, swatch(color)])
+) as Record<PlateCreateConfig['theme'], React.ReactNode>;
 
 export const iconLibrarySamples: Record<
   PlateCreateConfig['iconLibrary'],

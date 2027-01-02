@@ -103,6 +103,7 @@ export function GetCodeDialog({
   const outputControls = (
     <OutputControls
       addonKits={addonKits}
+      editor={config.editor}
       output={output}
       packageManager={packageManager}
       setAddonKits={setAddonKits}

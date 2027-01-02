@@ -6,9 +6,10 @@ import * as React from 'react';
 import { buttonVariants } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import {
-  PLATE_CREATE_ADDON_KITS,
+  getAvailablePlateCreateAddonKits,
   PLATE_CREATE_PACKAGE_MANAGERS,
   type PlateCreateAddonKit,
+  type PlateCreateEditor,
   type PlateCreatePackageManager,
 } from '@/lib/plate-create';
 import { cn } from '@/lib/utils';
@@ -178,7 +179,7 @@ export function CodeBlock({
   if (prompt) {
     return (
       <pre
-        className="max-h-56 min-w-0 overflow-y-auto rounded-lg border bg-muted/50 px-3 py-2.5 font-mono text-xs/relaxed [overflow-wrap:anywhere] whitespace-pre-wrap"
+        className="min-w-0 rounded-lg border bg-muted/50 px-3 py-2.5 font-mono text-xs/relaxed [overflow-wrap:anywhere] whitespace-pre-wrap"
         data-slot="get-code-output"
       >
         <code>{text}</code>
@@ -207,6 +208,7 @@ export function CodeBlock({
 
 export function OutputControls({
   addonKits,
+  editor,
   output,
   packageManager,
   setAddonKits,
@@ -214,12 +216,15 @@ export function OutputControls({
   setPackageManager,
 }: {
   addonKits: readonly PlateCreateAddonKit[];
+  editor: PlateCreateEditor;
   output: OutputMode;
   packageManager: PlateCreatePackageManager;
   setAddonKits: (kits: PlateCreateAddonKit[]) => void;
   setOutput: (output: OutputMode) => void;
   setPackageManager: (pm: PlateCreatePackageManager) => void;
 }) {
+  const availableAddonKits = getAvailablePlateCreateAddonKits(editor);
+
   return (
     <>
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
@@ -237,10 +242,10 @@ export function OutputControls({
           value={packageManager}
         />
       </div>
-      {output === 'prompt' && (
+      {output === 'prompt' && availableAddonKits.length > 0 && (
         <div className="flex min-w-0 flex-col gap-2">
           <ChipGroup label="Add-on Kits">
-            {PLATE_CREATE_ADDON_KITS.map((kit) => {
+            {availableAddonKits.map((kit) => {
               const active = addonKits.includes(kit.name);
 
               return (
@@ -263,7 +268,7 @@ export function OutputControls({
             })}
           </ChipGroup>
           <p className="text-xs text-muted-foreground">
-            Your coding agent adds these kits when it runs the prompt.
+            Your coding agent adds the kits you select.
           </p>
         </div>
       )}

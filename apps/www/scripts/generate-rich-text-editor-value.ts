@@ -134,18 +134,6 @@ const editor = withFixedNow(1_789_665_010_655, () => {
   return current;
 });
 
-const threads = richTextEditorComments.threads.map((thread) => {
-  const { status: _status, ...rest } = thread as typeof thread & {
-    status?: string;
-  };
-  return thread.id === 'discussion2'
-    ? { ...rest, target: { id: overlapChangeId, type: 'change' as const } }
-    : {
-        ...rest,
-        target: { type: 'range' as const },
-      };
-});
-
 const rolloutNode = valueOf(editor).children[3];
 if (!rolloutNode || !isElementNode(rolloutNode)) {
   throw new Error('Failed to locate Rollout & Review paragraph [3]');
@@ -172,6 +160,20 @@ const discussion1 =
 if (!discussion1) {
   throw new Error('Failed to encode rich text editor discussion1 anchor');
 }
+
+const threads = richTextEditorComments.threads.map((thread) => {
+  const { status: _status, ...rest } = thread as typeof thread & {
+    status?: string;
+  };
+  return thread.id === 'discussion2'
+    ? { ...rest, target: { id: overlapChangeId, type: 'change' as const } }
+    : {
+        ...rest,
+        excerpt:
+          thread.id === 'discussion1' ? discussion1.quote.exact : rest.excerpt,
+        target: { type: 'range' as const },
+      };
+});
 const comments: SavedComments = {
   threads,
   anchors: {
