@@ -14,7 +14,7 @@ import { TrustClause } from '@/components/trust-document-layout';
 import {
   FOUNDING_PLUS_SUMMARY,
   getDocsTier,
-  PLATE_V54_BETA_NOTICE,
+  PLATE_V54_RELEASE_NOTICE,
 } from '@/lib/pricing';
 
 export const BUSINESS_PRICE = getDocsTier('business').price;
@@ -121,7 +121,7 @@ export function TermsPlans() {
         USD and exclude VAT.
       </p>
       <TrustClause title="Plate v54 release">
-        <p>{PLATE_V54_BETA_NOTICE.en}</p>
+        <p>{PLATE_V54_RELEASE_NOTICE.en}</p>
       </TrustClause>
       <TrustClause title="Catalog evolution and business-model changes">
         <p>

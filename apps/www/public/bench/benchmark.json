@@ -175,7 +175,7 @@
     {
       "id": "mount",
       "label": "Mount",
-      "description": "Cold and warm document mount timings across sizes.",
+      "description": "Fresh and pre-parsed document mount timings across sizes.",
       "lanes": [
         {
           "id": "mixed-50:cold",

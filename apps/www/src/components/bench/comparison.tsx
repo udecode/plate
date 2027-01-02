@@ -203,7 +203,7 @@ export function PeerResults({ peer }: { peer: Peer }) {
                               <td
                                 key={surface.id}
                                 className={cn(
-                                  'whitespace-nowrap max-md:flex max-md:justify-between max-md:gap-4 max-md:py-0.5',
+                                  'whitespace-nowrap max-md:flex max-md:items-baseline max-md:justify-between max-md:gap-4 max-md:py-0.5',
                                   value === fastest
                                     ? 'font-semibold text-foreground'
                                     : 'text-muted-foreground'

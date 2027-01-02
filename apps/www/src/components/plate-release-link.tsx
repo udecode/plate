@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import type * as React from 'react';
 
-import { DOCS_TIER_SCOPE, PLATE_V54_BETA_NOTICE } from '@/lib/pricing';
+import { DOCS_TIER_SCOPE, PLATE_V54_RELEASE_NOTICE } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
 
@@ -25,7 +25,7 @@ export function PlateReleaseLink({
       className={cn(REFERENCE_LINK, 'whitespace-nowrap', className)}
       href={hrefWithLocale('/docs/releases', locale)}
       prefetch={false}
-      title={PLATE_V54_BETA_NOTICE[locale]}
+      title={PLATE_V54_RELEASE_NOTICE[locale]}
     >
       {children}
     </Link>

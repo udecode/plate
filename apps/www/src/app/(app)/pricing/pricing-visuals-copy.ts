@@ -60,7 +60,7 @@ export const VISUAL_COPY = {
       blocked: '已拦截',
       leaked: '已泄露',
       livePrCta: '查看真实失败的 PR #1',
-      more: (count: number) => `··· 其余 ${count} 项可选检查`,
+      more: (count: number) => `··· 其余 ${count} 项可用检查`,
       regression: '模拟回归',
       restore: '恢复修复',
       sarif: 'SARIF 2.1.0 → GitHub Code Scanning',

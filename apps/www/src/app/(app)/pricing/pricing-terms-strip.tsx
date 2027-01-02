@@ -26,7 +26,7 @@ import { useOverlayOpen } from '@/hooks/use-overlay-open';
 import {
   BUY_VS_BUILD_AGENT_PROMPT,
   ENTERPRISE_AGENT_INTAKE_PROMPT,
-  PLATE_V54_BETA_NOTICE,
+  PLATE_V54_RELEASE_NOTICE,
   PRO_MANAGER_BRIEF,
 } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
@@ -162,10 +162,10 @@ export function PricingTermsStrip({
                 </dd>
               </div>
             ))}
-            <div data-slot="pricing-beta-notice">
+            <div data-slot="pricing-release-notice">
               <dt className="font-medium">{PLATE_RELEASE_LABEL}</dt>
               <dd className="mt-0.5 leading-relaxed text-pretty text-muted-foreground">
-                {PLATE_V54_BETA_NOTICE[locale]}{' '}
+                {PLATE_V54_RELEASE_NOTICE[locale]}{' '}
                 <PlateReleaseLink
                   className="py-1 font-medium text-foreground"
                   locale={locale}

@@ -16,7 +16,7 @@ description: 为 Plate Pro 添加 4 个自托管安全包，并使用 plate veri
 | [Security Kernel](/docs/business/security-kernel) | 强制执行共享权限，在传输层脱敏内容，并保留一次写入（WORM）审计日志。 |
 | [Agent Security](/docs/business/agent-security) | 限制 Agent 可以读取、修改和发送给工具的内容。 |
 | [Compliance PDF](/docs/business/compliance-pdf) | 从签名 PDF 导出中移除敏感文本、图像区域和元数据。 |
-| [Records Security](/docs/business/records-security) | 限制对行、字段、portal 和关联记录的访问。 |
+| [Records Security](/docs/business/records-security) | 限制对行、字段、门户和关联记录的访问。 |
 
 请先从 Security Kernel 开始。其他三个包均仅依赖于它。该命令会将所有 4 个安全包安装到 `src/server/plate-security/`：
 
@@ -28,7 +28,7 @@ npx @platejs/cli sync \
   @plate-business/compliance-pdf
 ```
 
-[安装](/docs/pro/installation)涵盖了 API 密钥、registry 以及 `plate-security-hardening` skill。
+[安装指南](/docs/pro/installation)涵盖了 API 密钥、Registry 以及 `plate-security-hardening` 技能。
 
 ## 验证器检查的内容 [#what-the-verifier-checks]
 
@@ -56,7 +56,7 @@ env \
 
 ## 安全与采购 [#security-and-procurement]
 
-| 需求 | 获取方式/渠道 |
+| 需求 | 获取方式 |
 | --- | --- |
 | 发票或采购订单 (PO) | [申请预付年度发票](/pricing?from=docs&tier=business#business-invoice)。付款到账后即开通访问权限。 |
 | 安全审查 | [安全与采购说明书](/security)。自托管安全包绝不回传数据，且 `plate verify` 可使用缓存许可证离线运行长达 72 小时。 |

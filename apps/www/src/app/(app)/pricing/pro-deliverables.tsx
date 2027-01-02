@@ -69,22 +69,34 @@ export function ProDeliverables({ locale }: { locale: PricingLocale }) {
               <p className="mt-0.5 text-xs text-muted-foreground">
                 {template.tagline}
               </p>
-              <ul className="mt-3 hidden flex-col gap-1.5 text-[13px] md:flex">
-                {[
-                  ...template.bullets,
-                  ...('preview' in template ? [template.preview] : []),
-                ].map((bullet) => (
-                  <li key={bullet} className="flex items-center gap-2">
+              <ul
+                className={cn(
+                  'mt-3 flex flex-col gap-1.5 text-[13px]',
+                  !('preview' in template) && 'max-md:hidden'
+                )}
+              >
+                {template.bullets.map((bullet) => (
+                  <li
+                    key={bullet}
+                    className="flex items-center gap-2 max-md:hidden"
+                  >
                     <CheckIcon
                       aria-hidden
                       className="size-3.5 shrink-0 text-muted-foreground"
                     />
                     {bullet}
-                    {'preview' in template && bullet === template.preview && (
-                      <LabelPill label={t.earlyPreview} />
-                    )}
                   </li>
                 ))}
+                {'preview' in template && (
+                  <li className="flex items-center gap-2">
+                    <CheckIcon
+                      aria-hidden
+                      className="size-3.5 shrink-0 text-muted-foreground"
+                    />
+                    {template.preview}
+                    <LabelPill label={t.earlyPreview} />
+                  </li>
+                )}
               </ul>
               <div className="mt-auto flex items-center gap-4 pt-4">
                 <a

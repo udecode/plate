@@ -2,8 +2,9 @@ import type { Route } from 'next';
 import type { LinkProps } from 'next/link';
 
 const ABSOLUTE_HREF_REGEX = /^[a-z][a-z\d+\-.]*:/i;
+// Release archives (/docs/releases/<major>) have no /cn route.
 const CN_HOME_OR_DOCS_REGEX =
-  /^\/(?:(?:docs|pricing|account)(?:[/?#]|$)|blocks(?:[?#]|$)|(?:[?#]|$))/;
+  /^\/(?:(?:docs(?!\/releases\/\d)|pricing|account)(?:[/?#]|$)|blocks(?:[?#]|$)|(?:[?#]|$))/;
 
 export const hasCnPage = (href: string) => CN_HOME_OR_DOCS_REGEX.test(href);
 

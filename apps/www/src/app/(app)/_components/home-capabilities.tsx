@@ -67,7 +67,11 @@ export function HomeCapabilities({ locale }: { locale: HomeLocale }) {
                     <CardLink
                       key={doc.path}
                       href={hrefWithLocale(doc.path, locale)}
-                      label={doc.label ?? copy.docs}
+                      label={
+                        typeof doc.label === 'string'
+                          ? doc.label
+                          : (doc.label?.[locale] ?? copy.docs)
+                      }
                     />
                   ))}
                   <Link

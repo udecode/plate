@@ -18,6 +18,7 @@ import {
   getCalloutVariantClassName,
 } from '@/lib/callout-variants';
 import { cn } from '@/lib/utils';
+import { hrefWithLocale } from '@/lib/withLocale';
 
 import {
   API,
@@ -128,6 +129,7 @@ export const mdxComponents = {
   hr: Typography.HR,
   Image,
   img: Typography.Image,
+  KeyTable,
   li: Typography.LI,
   ol: Typography.OL,
   OwnershipTable,
@@ -158,21 +160,6 @@ export const mdxComponents = {
     ...props
   }: React.ComponentProps<typeof FrameworkDocs>) => (
     <FrameworkDocs className={className} {...props} />
-  ),
-  KeyTable: ({
-    children,
-    className,
-    ...props
-  }: React.ComponentProps<typeof Typography.Table>) => (
-    <Typography.Table className={className} {...props}>
-      <thead>
-        <Typography.TR>
-          <Typography.TH className="w-[140px]">Key</Typography.TH>
-          <Typography.TH>Description</Typography.TH>
-        </Typography.TR>
-      </thead>
-      <tbody>{children}</tbody>
-    </Typography.Table>
   ),
   KeyTableItem: ({
     children,
@@ -240,6 +227,54 @@ export const mdxComponents = {
   ),
   ToolbarButtonsCatalog,
 };
+
+const cnHref = <T,>(href: T) =>
+  typeof href === 'string' ? hrefWithLocale(href, 'cn') : href;
+
+const cnMdxComponents = {
+  ...mdxComponents,
+  a: ({ href, ...props }: React.ComponentProps<typeof Link>) => (
+    <Link href={cnHref(href)} {...props} />
+  ),
+  Card: ({ href, ...props }: React.ComponentProps<typeof Card>) => (
+    <Card href={cnHref(href)} {...props} />
+  ),
+  KeyTable: (props: React.ComponentProps<typeof KeyTable>) => (
+    <KeyTable {...props} locale="cn" />
+  ),
+  LinkedCard: ({ href, ...props }: React.ComponentProps<typeof Link>) => (
+    <mdxComponents.LinkedCard href={cnHref(href)} {...props} />
+  ),
+  OwnershipTable: () => <OwnershipTable locale="cn" />,
+  TierTable: () => <TierTable locale="cn" />,
+};
+
+export const getMdxComponents = (locale: 'cn' | 'en' = 'en') =>
+  locale === 'cn' ? cnMdxComponents : mdxComponents;
+
+function KeyTable({
+  children,
+  locale = 'en',
+  ...props
+}: React.ComponentProps<typeof Typography.Table> & {
+  locale?: 'cn' | 'en';
+}) {
+  return (
+    <Typography.Table {...props}>
+      <thead>
+        <Typography.TR>
+          <Typography.TH className="w-[140px]">
+            {locale === 'cn' ? '快捷键' : 'Key'}
+          </Typography.TH>
+          <Typography.TH>
+            {locale === 'cn' ? '说明' : 'Description'}
+          </Typography.TH>
+        </Typography.TR>
+      </thead>
+      <tbody>{children}</tbody>
+    </Typography.Table>
+  );
+}
 
 // Fumadocs
 function Accordions({
