@@ -1,5 +1,149 @@
 # @platejs/cli
 
+## 54.0.0
+
+### Minor Changes
+
+- [`4bf170b7eadbbeae6e1555f694a61c300405dd93`](https://github.com/udecode/plate/commit/4bf170b7eadbbeae6e1555f694a61c300405dd93) – Update `plate codemod plite-to-plate` for unified Plite and Plate naming: remove obsolete `EditorStateSelectorOptions` and `useEditorEditableElement` rules, diagnose removed `useOptionalEditorReadOnly` and multi-root `useEditorContext` differences, support legacy `PagedEditablePage*` type renames, and resolve aliased `*EditorContent*` bindings for `root` lifting, render props, spread props, `<EditorRoot readOnly>` override conflicts, and 3-arg `useEditorSelector` / `useStateFieldValue` `deferred` checks.
+
+### Patch Changes
+
+- [`2c357bbbafab6651fab715ff983f3df17cda9cd1`](https://github.com/udecode/plate/commit/2c357bbbafab6651fab715ff983f3df17cda9cd1) – Add `plate codemod plite-to-plate` to automate migrating Plite projects to Plate (rewriting imports, JSX components, `DOMEditor` calls, plugin options, and `package.json`, with structured diagnostics and `TODO` comments for manual steps), and mark `platejs` as an optional peer dependency
+
+- [`388a1b86cbf4d177e465ad3246ecdde8e5f16f56`](https://github.com/udecode/plate/commit/388a1b86cbf4d177e465ad3246ecdde8e5f16f56) – Update v53-to-v54 codemod targets for board and ink imports to `platejs/board`, `platejs/board/react`, and `platejs/ink`, rewrite `platejs/labs/board` and `platejs/labs/ink` paths in imports, re-exports, `import()`, and `require()`, and report the ink exports that moved or were removed.
+
+- [`37b53be1ee3153427b8b0822638e3951db4133db`](https://github.com/udecode/plate/commit/37b53be1ee3153427b8b0822638e3951db4133db) – Add `--json` output mode to `plate codemod` emitting one machine-readable JSON summary (including `CodemodDiagnostic` entries and `package.json` changes) to stdout while implying non-interactive mode, routing install output to stderr, and rejecting `--print`.
+
+- [`b416826badf22bab7f00d69fa073f38ecd210c18`](https://github.com/udecode/plate/commit/b416826badf22bab7f00d69fa073f38ecd210c18) – Update v53-to-v54 codemod to map `@platejs/test-utils` to `platejs/test` and preserve `@platejs/playwright`
+
+- [`cbecdf85dd2ecac1936e7f47d20a1ce43f116691`](https://github.com/udecode/plate/commit/cbecdf85dd2ecac1936e7f47d20a1ce43f116691) – Fix `v53-to-v54` codemod split `import type` and value import merging, isolate per-file syntax errors in CLI runs, and add diagnostics for `editor.api.*`, `editor.getOption`/`setOption`/`getOptions`, `usePluginOption`/`useEditorPlugin`, and stale Slate `package.json` overrides.
+
+- [`baeea7c5c567e238cc3a046fc4d32a062db3acd6`](https://github.com/udecode/plate/commit/baeea7c5c567e238cc3a046fc4d32a062db3acd6) – Fix the `v53-to-v54` codemod messages for `getTableGridAbove` and `TableProvider`, which named functions that `platejs` does not export
+
+- [`e9145db165c4b7e6c0cc8fd3f20ccd883db0236b`](https://github.com/udecode/plate/commit/e9145db165c4b7e6c0cc8fd3f20ccd883db0236b) – Fix `v53-to-v54` codemod peer-version bumps for `@platejs/playwright`, remove false `jsx` namespace warnings on `@platejs/test-utils`, suppress duplicate manual-package diagnostics on removed test-utils exports, and diagnose `@platejs/playwright` default imports and subpath re-exports.
+
+- [`6488f3ec1f51cfba0f30cd5c9d08d74f11784692`](https://github.com/udecode/plate/commit/6488f3ec1f51cfba0f30cd5c9d08d74f11784692) – Fix `v53-to-v54` codemod rewrites and diagnostics surfaced by real v53 apps: rename re-exported local identifiers (`export { FindReplacePlugin }`), map `platejs/static#serializeHtml` to `renderStaticHtml` and `createStaticEditor` to `createEditor`, map `deserializeMd` to `markdownDeserialize`, stop rewriting `toPlatePlugin` to `nodeView` or non-Plate `.withComponent()` calls, strip `useEditor<T>()` type arguments, and flag `useEditorSelector(fn, [])`, `editor.getType()`, and missing removed v53 exports.
+
+- [`9179ca6a654e162342c409486fff9e8f830638e2`](https://github.com/udecode/plate/commit/9179ca6a654e162342c409486fff9e8f830638e2) – Refine `v53-to-v54` `<Plate>` child classification for control containers, HTML/conditional controls, and custom `*Editor` surfaces; add deterministic rewrites for `exportToDocx`, `serializeMd`, `deserializeMd`, `TRange` (preserving DOM global `Range` via `Range as TRange`), `jsx` from `@platejs/test-utils`, `isDefined`, and `CreatePlateEditorOptions`; emit `v53-plugin-builder-shape`, `platejs-version-unbumped` (persisting across reruns and auto-bumping once residual legacy imports are gone), `.overrideEditor`, and editor property/history diagnostics (`editor-children-removed`, `editor-selection-removed`, `editor-history-removed`, scoped to Plate files and `*editor` receivers); and emit manual diagnostics for removed v53 exports (`KEYS`, `NodeApi`/`ElementApi`/`TextApi`/`PathApi`/`RangeApi`, `withHOC`, `TPlateEditor`, `H1Plugin`-`H6Plugin`, `CodeLinePlugin`, and `TableCellHeaderPlugin`).
+
+- [`84e1614bea549878eed2e23198d7a607f3fa1c35`](https://github.com/udecode/plate/commit/84e1614bea549878eed2e23198d7a607f3fa1c35) –
+
+  - Narrow `plate generate` to emit exact `Value`, `Document`, named-root value types, and static `schema` handles without unreachable `Editor` / `Mutations` types or hardcoded `platejs/react` imports.
+  - Fix JSON property type printing across `Readonly` / utility aliases, `node_modules` declarations, `set`-of-`json` properties (`authored`), and application `schema.properties` handles while rejecting host/callable/deep types.
+  - Derive narrowed per-element text interfaces from `textAllowedByParentType` (for `contentMarks: false` blocks), emit `prefix` + `remainder` child tuples with fixed slot properties, and evaluate conditional targets with same-key union merging.
+  - Resolve ESM package entries via `mainFields: ['module', 'main']` without app-specific stubs, harden artifact locking and atomic backup swap/rollback, and trim `plate migrate new` to three files (`from.ts`, `to.ts`, `migration.ts`).
+
+- [`7ebb416687543ec41a2468d930c65cfb401d735b`](https://github.com/udecode/plate/commit/7ebb416687543ec41a2468d930c65cfb401d735b) – Add the optional `@platejs/cli/compiler` entrypoint to compile editor schemas and compare schema contracts.
+
+- [`8ae171652e3b9ec1010433cebf88b2fd8316bdc5`](https://github.com/udecode/plate/commit/8ae171652e3b9ec1010433cebf88b2fd8316bdc5) –
+
+  - Import `isNominalPluginDescriptor` from `platejs/compiler` when bundling editor entries in `plate generate`
+
+- [`b6185f242b1d0c39e1c3126f8e3ffee391ad4cad`](https://github.com/udecode/plate/commit/b6185f242b1d0c39e1c3126f8e3ffee391ad4cad) –
+
+  - Type generated `Document['roots']` with declared named-root and element `contentRoots` grammars and require consecutive named schema versions (`from.version + 1`) in `plate migrate new`.
+
+- [`3ce314e9d3b2183a215e0b6d7bdf6d1f1b0065ef`](https://github.com/udecode/plate/commit/3ce314e9d3b2183a215e0b6d7bdf6d1f1b0065ef) – Stop emitting `export const fingerprint` in `from.ts` generated by `plate migrate new`, since `defineDocumentMigrations` no longer takes `sourceFingerprints`.
+
+- [`191c444cbddb8f8cda1f0a0f977e6554f02f415e`](https://github.com/udecode/plate/commit/191c444cbddb8f8cda1f0a0f977e6554f02f415e) – Externalize prebuilt `platejs` and `plitejs` ESM entrypoints during `plate generate` and `plate migrate run` instead of rebundling them
+
+- [`0c44b2306f5c59202a6392a7a7b2505463a8d926`](https://github.com/udecode/plate/commit/0c44b2306f5c59202a6392a7a7b2505463a8d926) – Speed up `plate generate` by lazily loading other subcommands and evaluating editor modules directly under Bun.
+
+- [`fb0463fe9c60718e894ec73a175a76135b578307`](https://github.com/udecode/plate/commit/fb0463fe9c60718e894ec73a175a76135b578307) – Use request filesystem layers instead of callback FS RPC in `plate generate` to prevent TypeScript IPC stalls
+
+- [`5ed15cda257f0d58b333a3b2ab46fcd814775622`](https://github.com/udecode/plate/commit/5ed15cda257f0d58b333a3b2ab46fcd814775622) – Fix `v53-to-v54` codemod manual guidance to reference `@plate/inline-combobox` and `@plate/slash` instead of nonexistent registry items.
+
+- [`16372a7b5ee5f54edfa8c3b0a4c03303af29e247`](https://github.com/udecode/plate/commit/16372a7b5ee5f54edfa8c3b0a4c03303af29e247) – Fix `plate generate` preserving exact generated element unions under `unknown: 'preserve'` schemas and recognizing `unknown` on exported application schemas.
+
+- [`7df6585a0c520d1a6a56d7bb566d9c8e88cc2b02`](https://github.com/udecode/plate/commit/7df6585a0c520d1a6a56d7bb566d9c8e88cc2b02) – Fix CLI startup failing when `platejs` is not installed alongside `@platejs/cli` (such as under `npx`)
+
+- [`8bcb16ca53c2036fd9e01c29d99e98be9b229998`](https://github.com/udecode/plate/commit/8bcb16ca53c2036fd9e01c29d99e98be9b229998) –
+
+  - Add `--export <name>` to `plate migrate run` (default `EditorMigrations`) while keeping static single-export bundling.
+  - Allow mixed raw and persisted envelope files in one `plate migrate run --from <version>` run, matching `migrateDocument` raw-fallback behavior.
+  - Include `legacy` and `mapRanges` guidance in the `plate migrate new` migration template.
+
+- [`d5f3a595540cb5ecc7b4558f25d7ce9042e4e666`](https://github.com/udecode/plate/commit/d5f3a595540cb5ecc7b4558f25d7ce9042e4e666) – Allow `--from 0` in `plate migrate run` to match `migrateDocument` source version `0`.
+
+- [`3e9f5f0906fa343cd4492ef449b65b5395e97275`](https://github.com/udecode/plate/commit/3e9f5f0906fa343cd4492ef449b65b5395e97275) – Print a warning in `plate migrate run` for text that a migration had to repair
+
+- [`6dc14fa70c119908bfe6be737ca023ec1082240c`](https://github.com/udecode/plate/commit/6dc14fa70c119908bfe6be737ca023ec1082240c) – Update `plate generate` type materialization and v53-to-v54 codemod rewrites for native `platejs` kernel APIs and `platejs/sync/e2ee`
+
+- [`c006703caf41807bc7e3e95bb3846430aa3b9c3b`](https://github.com/udecode/plate/commit/c006703caf41807bc7e3e95bb3846430aa3b9c3b) – Report removed `plitejs/dom` helpers in `plate codemod` diagnostics.
+
+- [`2da4ae295deec281ac5300c9414f725676a17c4d`](https://github.com/udecode/plate/commit/2da4ae295deec281ac5300c9414f725676a17c4d) – Report manual migration diagnostics in `plate codemod plite-to-plate` for `plitejs/react` `EditorDOMSpec` imports and `<EditorContent domSpec>` props, directing callers to Plate plugin `domSpec` contracts.
+
+- [`f41097b7f404d24d38217538c7eabda7d3c7760a`](https://github.com/udecode/plate/commit/f41097b7f404d24d38217538c7eabda7d3c7760a) – Update `plate codemod plite-to-plate` diagnostics for removed `plitejs/history` internal type re-exports (`CarriedRun`, `HistoryBatchJSON`, `HistoryControlTx`, `SerializedEditorSelection`)
+
+- [`30618054d90858dfb68af390a1e0aef6870d5301`](https://github.com/udecode/plate/commit/30618054d90858dfb68af390a1e0aef6870d5301) – Report manual migration diagnostics in `plate codemod plite-to-plate` for `plitejs/pagination/react` `PliteUsePageBoxOptions` imports, directing callers to `UsePageBoxOptions` in `platejs/pagination/react`.
+
+- [`bf9b87c35fc8b27c05ba7903d5d0413ea0cd76db`](https://github.com/udecode/plate/commit/bf9b87c35fc8b27c05ba7903d5d0413ea0cd76db) – Update `plate codemod plite-to-plate` diagnostics for renamed `plitejs/react` `usePath` and removed `useElementPath`, `useOptionalElement`, `useContentRoot`, and renderer capability exports
+
+- [`29bcbd62fd52eae12183b302bcb3ebdecc40df9c`](https://github.com/udecode/plate/commit/29bcbd62fd52eae12183b302bcb3ebdecc40df9c) – Update the `plite-to-plate` codemod to handle `definePluginCompartment` alongside legacy `definePluginSlot`.
+
+- [`cbf9d74d96de226004a1f16694c39748092d2e76`](https://github.com/udecode/plate/commit/cbf9d74d96de226004a1f16694c39748092d2e76) –
+
+  - Remove the retired beta-only `plite-to-plate` codemod from `@platejs/cli`; use `plate codemod v53-to-v54` for Plate v53 upgrades.
+
+- [`3c2d53236875b8f418d62e38a29889fe6c4748ee`](https://github.com/udecode/plate/commit/3c2d53236875b8f418d62e38a29889fe6c4748ee) – Drop removed Yjs codemod mappings and keep `plitejs/sync` `sync` and `SyncPlugin` imports on `plitejs/sync` with a manual diagnostic in `plate codemod plite-to-plate`
+
+- [`c1aed33cb182a226d4ddecd31e09881bb207f78d`](https://github.com/udecode/plate/commit/c1aed33cb182a226d4ddecd31e09881bb207f78d) – Report a migration diagnostic in `plate codemod plite-to-plate` for removed `VirtualizedEditable` and `VirtualizedEditorContent` imports, directing callers to `<EditorContent virtualized />`.
+
+- [`d034e8032c95dcd2108bd8da68c1f0134057a6c3`](https://github.com/udecode/plate/commit/d034e8032c95dcd2108bd8da68c1f0134057a6c3) – Speed up `plate generate` by scoping its TypeScript project root files to ambient declarations and the target editor entry.
+
+- [`cbdeeb7b7de22f2a069ed86fcf9b8e2d892ddb71`](https://github.com/udecode/plate/commit/cbdeeb7b7de22f2a069ed86fcf9b8e2d892ddb71) –
+
+  - Update `plitejs/dom` migration diagnostics for `writeDOMSelection` removal and the editable-scoped DOM selection helpers.
+
+- [`ad545af183e101a69edd6a3b87d3b76551dd0b81`](https://github.com/udecode/plate/commit/ad545af183e101a69edd6a3b87d3b76551dd0b81) – Skip TypeScript type materialization when an editor has no JSON properties to materialize and before `plate migrate new` finishes schema diff and version validation
+
+- [`101ecded0e5fdfd712c6bc65820bd0a8c478f20b`](https://github.com/udecode/plate/commit/101ecded0e5fdfd712c6bc65820bd0a8c478f20b) –
+
+  - Add `plate sync` for three-way hash-tracked shadcn registry UI updates that preserve local customizations and write upstream review patches
+  - Add `plate skills sync` for syncing SHA-256 verified `SkillBundleV1` skill bundles with Bearer token support via `--token-env`
+
+- [`a313dac630b776dc2c1afbf12339b3cd0d34f9c0`](https://github.com/udecode/plate/commit/a313dac630b776dc2c1afbf12339b3cd0d34f9c0) – Rewrite canonical `@/components/*`, `@/hooks/*`, and `@/lib/*` registry imports cleanly under custom `components.json` aliases in `plate sync`
+
+- [`49d5e7a04bdde3d777d3c55a77818f3d11185877`](https://github.com/udecode/plate/commit/49d5e7a04bdde3d777d3c55a77818f3d11185877) – Map `plitejs/sync/postgres` imports to `platejs/sync/postgres` in `plate codemod plite-to-plate`
+
+- [`8fa2c96046c367612d6a3ec8860caeeb74fd9ec1`](https://github.com/udecode/plate/commit/8fa2c96046c367612d6a3ec8860caeeb74fd9ec1) – Remove support for a `plate sync` state file that has no `items` map
+
+- [`dd6eaff628e5636e21196fa66e08969104c89a7e`](https://github.com/udecode/plate/commit/dd6eaff628e5636e21196fa66e08969104c89a7e) – Resolve same-namespace `registryDependencies` transitively during `plate sync`.
+
+- [`8b0c8a9cbe1695e12e7faaa65db06dd9b78e4659`](https://github.com/udecode/plate/commit/8b0c8a9cbe1695e12e7faaa65db06dd9b78e4659) – Match untouched files whose leading license or header comments were stripped by `shadcn add` during `plate sync`, preventing false review conflicts and seeding clean sync state.
+
+- [`5265d5b198e6e2ccfe20ee30bb9fb49d74de7cfb`](https://github.com/udecode/plate/commit/5265d5b198e6e2ccfe20ee30bb9fb49d74de7cfb) – Auto-merge disjoint local and upstream edits in `plate sync` and add `--json` output to `plate sync` and `plate skills sync`
+
+- [`ebc3a56c9690eaeaaad9fdbb585a6d5bcc69869d`](https://github.com/udecode/plate/commit/ebc3a56c9690eaeaaad9fdbb585a6d5bcc69869d) –
+
+  - Default `plate sync` style resolution to `ui-sdk-nova` when `components.json` omits `style`
+  - Preserve `import { cn } from 'cn'` during `plate sync` so files installed with `npx shadcn@latest add` match without false-positive review conflicts
+
+- [`b406bc2f649dde9242469a01f4fc7423c732de53`](https://github.com/udecode/plate/commit/b406bc2f649dde9242469a01f4fc7423c732de53) – Upgrade `typescript` dependency to `7.1.2` and use stable `typescript/async` and `typescript/ast` compiler APIs
+
+- [`2ffb91fadf393a2597acf2584c57e65260855bd9`](https://github.com/udecode/plate/commit/2ffb91fadf393a2597acf2584c57e65260855bd9) – Diagnose removed v53 `Value`, `BasicBlocksPlugin`, `BasicMarksPlugin`, `BaseBasicBlocksPlugin`, and `BaseBasicMarksPlugin` imports during `plate codemod v53-to-v54`
+
+- [`9ab560723c5105609a0f971dfa850e4d805908f9`](https://github.com/udecode/plate/commit/9ab560723c5105609a0f971dfa850e4d805908f9) – Add the `v53-to-v54` codemod (`plate codemod v53-to-v54`) to consolidate `@platejs/*` imports into `platejs/*`, rename v53 shell components, hooks, plugins, and literal element types, and clean up migrated `package.json` dependencies.
+
+- [`7cf5e5a49453f200469c39d73054a1fd70fbaf78`](https://github.com/udecode/plate/commit/7cf5e5a49453f200469c39d73054a1fd70fbaf78) – Update `plate verify` help text to reflect 37 available security checks across 4 packs and 6 suites
+
+- [`82cc77919af756c98150b8d6fd572593f6dee14e`](https://github.com/udecode/plate/commit/82cc77919af756c98150b8d6fd572593f6dee14e) – Bootstrap, Ed25519-verify, and cache the signed `plate-verify` release bundle in `plate verify` when `PLATE_VERIFY_KEY` is set, and expose `@platejs/cli`'s bundled `esbuild` via `NODE_PATH` for TypeScript entrypoints.
+
+- [`8bf4033caa6f3a895ccbde1cb9bf2e91e3bf0107`](https://github.com/udecode/plate/commit/8bf4033caa6f3a895ccbde1cb9bf2e91e3bf0107) – Print usage, suites, and setup steps for `plate verify --help` and `plate help verify` without failing when `plate-verify` is absent, diagnose legacy `@udecode/plate-*` packages and imports in `v53-to-v54`, remove the unconditional `plate generate` codemod nudge, and reframe CLI copy around runtime-first workflows
+
+- [`a5fe4245980583b25f93be1578721a42a1869199`](https://github.com/udecode/plate/commit/a5fe4245980583b25f93be1578721a42a1869199) – Fall back to the locally cached Ed25519-verified `plate-verify` release bundle when `GET /verify/releases/latest?format=manifest` hits a transient 5xx or network outage (still failing closed on `401`/`403` revocation).
+
+- [`8bf4dd41cae0843cf08430f5f27194bdfaf6831b`](https://github.com/udecode/plate/commit/8bf4dd41cae0843cf08430f5f27194bdfaf6831b) – Forward `plate verify [args...]` verbatim to a local `plate-verify` executable in `node_modules/.bin` or `PATH`.
+
+- [`3c2c801ea89fbb69066cb47223dacdeeb7b9f412`](https://github.com/udecode/plate/commit/3c2c801ea89fbb69066cb47223dacdeeb7b9f412) – Point the removed `withHOC` diagnostic to `slotView('wrapRoot', Component)`
+
+- [`9d50952b886fa1178349c4f3564af4c9150302d2`](https://github.com/udecode/plate/commit/9d50952b886fa1178349c4f3564af4c9150302d2) – Upgrade runtime dependencies (`zod` to `4.6.7` and `esbuild` to `0.28.2`)
+
+- [`4d4154ce856834c94fba1788c66f634bde5286e8`](https://github.com/udecode/plate/commit/4d4154ce856834c94fba1788c66f634bde5286e8) – Update the `plite-to-plate` codemod classification for the native-DOM pagination surface (`PaginationSurface`, `PaginationSurfaceProps`, `useTableRowPageBreak`) and remove retired `PagedEditorContent` and Pretext pagination symbols.
+
+- [`3b73e7a2373aa8f3b82be4b2feaad11618b115bb`](https://github.com/udecode/plate/commit/3b73e7a2373aa8f3b82be4b2feaad11618b115bb) –
+  - Update v53-to-v54 migration codemod and generator targets to emit curated `platejs` and `platejs/labs/*` subpaths
+
 ## 54.0.0-beta.221
 
 ## 54.0.0-beta.220
