@@ -3,6 +3,7 @@ import * as React from 'react';
 
 import { BLOCKS, FEATURED_SLUGS } from '@/app/(app)/blocks/blocks-catalog';
 import { SiteHeader } from '@/components/site-header';
+import { siteConfig } from '@/config/site';
 import {
   BlockPreviewBar,
   type BlockPreviewBarProps,
@@ -214,6 +215,7 @@ export function getBlockPreviewMetadata(
     : undefined;
 
   return {
+    alternates: { canonical: `${siteConfig.url}/blocks/${resolvedName}` },
     description,
     openGraph: {
       description,
@@ -390,8 +392,10 @@ export function BlockPreviewShell({
   }
 
   const standaloneContainerClassName = containerClassName
-    ? containerClassName.replace(/\bh-dvh\b/gu, 'h-full')
-    : 'h-full w-full [&>div]:h-full!';
+    ? containerClassName
+        .replace(/\bmin-h-dvh\b/gu, 'min-h-full')
+        .replace(/\bh-dvh\b/gu, 'h-full')
+    : 'h-full w-full [&>div]:h-full! [&>div.min-h-dvh]:h-auto! [&>div.min-h-dvh]:min-h-full!';
 
   return (
     <div className="flex h-dvh w-full flex-col overflow-hidden bg-background [--block-preview-height:100dvh] has-[[data-slot=block-preview-bar]]:[--block-preview-height:calc(100dvh_-_var(--header-height)_-_2.5rem_-_2px)] has-[[data-slot=block-preview-header]]:[--block-preview-height:calc(100dvh_-_var(--header-height)_-_1px)] print:block print:h-auto print:overflow-visible">

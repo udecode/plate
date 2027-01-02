@@ -8,6 +8,7 @@ import {
   type Editor,
   ends,
   facet,
+  firstBlock,
   getPluginStore,
   lifecycleFacet,
   type NodeJSON,
@@ -143,13 +144,13 @@ function drop(editor: Editor): AIDone {
   return DONE;
 }
 
-/** The last block that is selected. */
+/** The last selected block, or the first block when nothing is selected. */
 function selectedKey({ state }: Editor): NodeKey | null {
   const { selection } = state;
   if (selection?.kind === 'node') return selection.keys.at(-1) ?? null;
   if (selection?.kind === 'grid') return selection.focus;
   const range = rangeOf(selection);
-  if (!range) return null;
+  if (!range) return firstBlock(state)?.key ?? null;
   const { root, to } = ends(range);
   return blockOf(state, point(to, root))?.key ?? null;
 }

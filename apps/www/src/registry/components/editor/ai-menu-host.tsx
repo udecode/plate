@@ -5,6 +5,7 @@ import {
   elementOf,
   type ElementNode,
   ends,
+  firstBlock,
   hasPlugin,
   type NodeJSON,
   type NodeKey,
@@ -335,7 +336,7 @@ export function useInlineAIMenuAnchor({
         return { key: anchor.key, node: anchor.node };
       }
 
-      const fallback = blockOf(current);
+      const fallback = blockOf(current) ?? firstBlock(current);
       return fallback ? { key: fallback.key, node: fallback.node } : null;
     }
   );

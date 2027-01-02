@@ -64,10 +64,10 @@ export function BlockPreviewBar({
   return (
     <>
       <div
-        className="flex h-10 min-w-0 items-center justify-between gap-2 border-t border-border/50 bg-muted/25 px-3 sm:px-6"
+        className="flex h-10 min-w-0 items-center justify-between gap-1.5 border-t border-border/50 bg-muted/25 px-2.5 sm:gap-2 sm:px-6"
         data-slot="block-preview-bar"
       >
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
           <Link
             className="inline-flex shrink-0 items-center gap-1 rounded-sm text-xs text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
             href="/blocks"
@@ -91,11 +91,11 @@ export function BlockPreviewBar({
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+        <div className="flex shrink-0 items-center gap-0.5 sm:gap-1.5">
           {canInstall && installCommand && (
             <Button
               aria-label={isCopied ? 'Copied install command' : 'Copy install'}
-              className="h-7 gap-1.5 rounded-md px-2 text-xs shadow-none"
+              className="h-7 gap-1.5 rounded-md px-1.5 text-xs shadow-none sm:px-2"
               size="sm"
               title={installCommand}
               type="button"
@@ -118,7 +118,7 @@ export function BlockPreviewBar({
           {hasSource && (
             <Button
               aria-label={sourceLabel}
-              className="h-7 gap-1.5 rounded-md px-2 text-xs shadow-none"
+              className="h-7 gap-1.5 rounded-md px-1.5 text-xs shadow-none sm:px-2"
               size="sm"
               title={sourceLabel}
               type="button"
@@ -145,7 +145,7 @@ export function BlockPreviewBar({
 
           <Button
             asChild
-            className="h-7 gap-1 rounded-md px-2 text-xs text-muted-foreground shadow-none hover:text-foreground"
+            className="h-7 gap-1 rounded-md px-1.5 text-xs text-muted-foreground shadow-none hover:text-foreground sm:px-2"
             size="sm"
             variant="ghost"
           >
@@ -157,7 +157,7 @@ export function BlockPreviewBar({
 
           <Button
             asChild
-            className="h-7 gap-1 rounded-md px-2 text-xs shadow-none"
+            className="h-7 gap-1 rounded-md px-1.5 text-xs shadow-none sm:px-2"
             size="sm"
             title={`Next demo: ${nextDemo.title}`}
             variant="ghost"
@@ -199,7 +199,9 @@ export function BlockPreviewBar({
                   ) : (
                     <Copy className="size-3.5 text-muted-foreground" />
                   )}
-                  <span className="max-w-64 truncate">{installCommand}</span>
+                  <span className="max-w-72 truncate md:max-w-none">
+                    {installCommand}
+                  </span>
                 </Button>
               )}
             </DialogHeader>

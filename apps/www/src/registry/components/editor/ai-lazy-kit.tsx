@@ -88,9 +88,32 @@ function PendingAIMenuFallback({
     [editor]
   );
 
+  React.useEffect(() => {
+    const ownerDocument = input.current?.ownerDocument;
+    if (!ownerDocument) return undefined;
+
+    const ownerWindow = ownerDocument.defaultView ?? ownerDocument;
+    const onPointerDown = (event: Event) => {
+      const { target } = event;
+      if (!(target instanceof Node)) return;
+      const el = target instanceof Element ? target : target.parentElement;
+      if (
+        el?.closest('[data-editor-ai-surface], [data-slot="ai-toolbar-button"]')
+      ) {
+        return;
+      }
+      aiClose(editor);
+    };
+
+    ownerWindow.addEventListener('pointerdown', onPointerDown, true);
+    return () => {
+      ownerWindow.removeEventListener('pointerdown', onPointerDown, true);
+    };
+  }, [editor]);
+
   return (
     <div
-      className="sticky bottom-2 z-10 flex items-center gap-2 rounded-xl border bg-popover px-3 py-1 shadow-md"
+      className="sticky bottom-2 z-10 mx-auto flex w-[min(44rem,calc(100%-2rem))] items-center gap-2 rounded-xl border bg-popover px-3 py-1 shadow-md"
       data-editor-ai-surface=""
       data-editor-keep-selection-visible=""
     >

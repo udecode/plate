@@ -1,7 +1,14 @@
 'use client';
 
 import { cn } from 'cn';
-import { hasPlugin, pluginShortcuts } from 'platejs';
+import {
+  firstBlock,
+  hasPlugin,
+  pluginShortcuts,
+  point,
+  select,
+  selectionOf,
+} from 'platejs';
 import {
   aiOpen,
   AIPlugin,
@@ -95,6 +102,12 @@ export function AIToolbarButton({
       onClick={() => {
         if (readOnly || (guard && !guard('ai'))) return;
 
+        if (!selectionOf(editor)) {
+          const target = firstBlock(editor);
+          if (target) {
+            editor.update((tx) => select(tx, point(target.end, target.root)));
+          }
+        }
         focusEditor(editor);
         aiOpen(editor);
       }}
