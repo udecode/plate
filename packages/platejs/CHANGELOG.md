@@ -1,5 +1,30 @@
 # platejs
 
+## 54.0.0-beta.215
+
+### Patch Changes
+
+- [`2b4ac66`](https://github.com/udecode/plate/commit/2b4ac66b363135430f033262298cfc6f101526b5) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `unknown: 'preserve'` schema support and `SyncOptions.onContentError({ editor, error, disableSync })` pause-and-quarantine with automatic resume on compatible remote state or plugin upgrades.
+  - Add `contentType: 'markdown'` support on `createEditor`/`useCreateEditor` `initialValue` and `setContent` via `MarkdownPlugin`.
+  - Add `editor.unmount()` to detach mounted DOM views without destroying document, history, or sync connections, and harden `SyncPlugin` and `<PlateView>` teardown.
+
+- [`958375c`](https://github.com/udecode/plate/commit/958375cc43ff3013cdee3192171385acee61b609) by [@zbeyens](https://github.com/zbeyens) – Fix `LintPlugin` and `DiagnosticsPlugin` lookups and highlight decorations when mounted through `authoredEditor`
+
+- [`19c8eae`](https://github.com/udecode/plate/commit/19c8eaedfa0e75644873e92b7c9a0e8dc9f46391) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Select all on the first `Cmd+A` during macOS IME composition in the DOM view
+  - Support React `nativeEvent` and editor composing state in `isComposingKeyEvent`
+  - Export `createShiftEnterReplayGuard` from `platejs/dom` to preserve `Shift+Enter` newlines across synthetic iPadOS Safari `Enter` replays
+  - Export `isLiveMarkdownInlineCode` from `platejs/markdown` to detect collapsed and ranged selections inside inline code spans
+
+- [`797fded`](https://github.com/udecode/plate/commit/797fded65503bdf6848bd6bd31f8f6f5923c0f43) by [@zbeyens](https://github.com/zbeyens) – Fix live Markdown reference-label rescanning on inline edits and keep U+FEFF BOM content from suppressing unclosed tag repair diagnostics during streaming previews.
+
+- [`713c83e`](https://github.com/udecode/plate/commit/713c83eec21a4b6015e7820fe10dc05ab28f3e3c) by [@zbeyens](https://github.com/zbeyens) – Remove the move of comments out of documents that earlier v54 betas saved: `LegacyCommentsPlugin`, `legacyComments`, `extractLegacyCommentMarks`, `stripLegacyCommentMarks` and the type `LegacyComments` from `platejs/migrations`, and `cutOverRoom` and the types `Retired` and `RoomCutover` from `platejs/sync/server`. `migrateV54` and `extractLegacyCommentRanges` still upgrade v53 documents.
+
+  **Migration:** If a sync room still holds comments in its document, run `cutOverRoom` on `platejs@54.0.0-beta.214` before you update.
+
 ## 54.0.0-beta.214
 
 ### Patch Changes

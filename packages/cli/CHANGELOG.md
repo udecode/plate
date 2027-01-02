@@ -1,5 +1,11 @@
 # @platejs/cli
 
+## 54.0.0-beta.215
+
+### Patch Changes
+
+- [`2ffb91f`](https://github.com/udecode/plate/commit/2ffb91fadf393a2597acf2584c57e65260855bd9) by [@zbeyens](https://github.com/zbeyens) – Diagnose removed v53 `Value`, `BasicBlocksPlugin`, `BasicMarksPlugin`, `BaseBasicBlocksPlugin`, and `BaseBasicMarksPlugin` imports during `plate codemod v53-to-v54`
+
 ## 54.0.0-beta.214
 
 ## 54.0.0-beta.213
