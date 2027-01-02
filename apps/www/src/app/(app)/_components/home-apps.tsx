@@ -124,7 +124,7 @@ export const HOME_PRO_APPS: ReadonlyArray<
     },
   },
   {
-    brief: { cn: '修订与 DOCX 往返', en: 'Redlines, DOCX' },
+    brief: { cn: '修订与 DOCX', en: 'Redlines, DOCX' },
     id: 'paper',
     label: { cn: 'Paper', en: 'Paper' },
     value: {
@@ -133,7 +133,7 @@ export const HOME_PRO_APPS: ReadonlyArray<
     },
   },
   {
-    brief: { cn: 'Live Blocks 与 MCP Apps', en: 'Live Blocks' },
+    brief: { cn: 'Live Blocks', en: 'Live Blocks' },
     id: 'agent',
     label: { cn: 'Agent', en: 'Agent' },
     value: {

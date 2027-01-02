@@ -30,9 +30,16 @@ export function SiteFooter() {
     >
       <div className="container-wrapper px-4 xl:px-6">
         <div className="flex min-h-(--footer-height) flex-wrap items-center justify-center gap-x-4 gap-y-1 py-3">
-          <p className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 px-1 text-center text-sm leading-relaxed text-balance text-muted-foreground">
+          <p
+            className={cn(
+              'flex flex-wrap items-center justify-center gap-x-3 gap-y-1 px-1 text-center text-sm leading-relaxed text-balance',
+              pathname === '/'
+                ? 'text-foreground/70 dark:text-muted-foreground'
+                : 'text-muted-foreground'
+            )}
+          >
             <span>
-              From{' '}
+              {isCn ? '由 ' : 'From '}
               <a
                 className="font-medium underline underline-offset-4"
                 href={siteConfig.links.twitter}
@@ -41,7 +48,7 @@ export function SiteFooter() {
               >
                 {siteConfig.author}
               </a>
-              . Source on{' '}
+              {isCn ? ' 构建，源码位于 ' : '. Source on '}
               <a
                 className="font-medium underline underline-offset-4"
                 href={siteConfig.links.github}

@@ -10,7 +10,7 @@ import { DocContent } from '@/app/(app)/docs/[[...slug]]/doc-content';
 import { ComponentProps } from '@/components/api-reference';
 import { Callout } from '@/components/callout';
 import { ComponentInstallation } from '@/components/component-installation';
-import { mdxComponents } from '@/components/mdx-components';
+import { getMdxComponents } from '@/components/mdx-components';
 import { MdxProvider } from '@/components/mdx-provider';
 import { getDocsSidebar, getPagerForDoc } from '@/lib/docs-page-tree';
 import { selectDocsSidebar } from '@/lib/docs-sidebar';
@@ -234,7 +234,7 @@ async function DocPageContent({
         </Callout>
       )}
       <MdxProvider packageInfo={packageInfo}>
-        <MDX components={mdxComponents as any} />
+        <MDX components={getMdxComponents(locale) as any} />
       </MdxProvider>
     </DocContent>
   );

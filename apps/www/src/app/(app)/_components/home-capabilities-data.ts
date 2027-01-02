@@ -25,7 +25,7 @@ export const CAPABILITIES_COPY = {
       pricing: '定价',
     },
     demo: '在线演示',
-    description: '六项生产级能力，可直接打开、查看并复制到你的代码库。',
+    description: '生产级能力，可直接打开、查看并复制到你的代码库。',
     docs: '文档',
     eyebrow: 'Plate 能力',
     heading: '为真实的文档应用而构建',
@@ -67,7 +67,10 @@ export const CAPABILITY_SPANS: Record<CapabilityId, string> = {
 export const CAPABILITIES: ReadonlyArray<{
   demo: string;
   description: Record<HomeLocale, string>;
-  docs: ReadonlyArray<{ label?: string; path: string }>;
+  docs: ReadonlyArray<{
+    label?: Record<HomeLocale, string> | string;
+    path: string;
+  }>;
   id: CapabilityId;
   title: Record<HomeLocale, string>;
 }> = [
@@ -95,7 +98,10 @@ export const CAPABILITIES: ReadonlyArray<{
     },
     docs: [
       { path: '/docs/sync' },
-      { label: 'Local sync', path: '/docs/local-sync' },
+      {
+        label: { cn: '本地同步', en: 'Local sync' },
+        path: '/docs/local-sync',
+      },
     ],
     id: 'collaboration',
     title: { cn: '实时协作与 E2EE', en: 'Real-time Sync & E2EE' },
@@ -118,7 +124,10 @@ export const CAPABILITIES: ReadonlyArray<{
     },
     docs: [
       { path: '/docs/serializing' },
-      { label: 'Compliance PDF', path: '/docs/business/compliance-pdf' },
+      {
+        label: { cn: '合规 PDF', en: 'Compliance PDF' },
+        path: '/docs/business/compliance-pdf',
+      },
     ],
     id: 'export',
     title: {
@@ -146,7 +155,7 @@ export const CAPABILITIES: ReadonlyArray<{
       en: 'Local-first multi-doc workspaces with typed tables, synced blocks, and a vault that two-way syncs real .md files.',
     },
     docs: [
-      { label: 'Workspace', path: '/docs/workspace' },
+      { label: { cn: '工作区', en: 'Workspace' }, path: '/docs/workspace' },
       { label: 'Markdown', path: '/docs/markdown' },
     ],
     id: 'tables',

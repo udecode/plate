@@ -11,15 +11,22 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { DOCS_OWNERSHIP_LAYERS } from '@/lib/docs-ownership';
 import {
+  DOCS_OWNERSHIP_LAYERS,
+  type DocsOwnershipLayer,
+} from '@/lib/docs-ownership';
+import {
+  BUSINESS_CANARY_COUNT,
+  BUSINESS_MODULE_COUNT,
   DOCS_TIER_ACTIONS,
   DOCS_TIER_SCOPE,
   DOCS_TIERS,
   getDocsTier,
+  PRO_SKILL_COUNT,
+  PRO_SLICE_COUNT,
 } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
-import { toLinkHref } from '@/lib/withLocale';
+import { hrefWithLocale, toLinkHref } from '@/lib/withLocale';
 
 import { PlateReleaseLink, REFERENCE_LINK } from './plate-release-link';
 
@@ -115,10 +122,10 @@ function DocsSummaryTable({
       <Table className="max-sm:block">
         <TableHeader className="max-sm:sr-only">
           <TableRow className="bg-surface hover:bg-surface">
-            <TableHead className="w-48 px-4 text-xs text-muted-foreground">
+            <TableHead className="w-48 px-4 text-xs text-foreground/70 dark:text-muted-foreground">
               {labelHeading}
             </TableHead>
-            <TableHead className="px-4 text-xs text-muted-foreground">
+            <TableHead className="px-4 text-xs text-foreground/70 dark:text-muted-foreground">
               {bodyHeading}
             </TableHead>
           </TableRow>
@@ -167,31 +174,73 @@ function DocsSummaryTable({
   );
 }
 
-export function OwnershipTable() {
+const CN_OWNERSHIP_LAYERS: Record<
+  DocsOwnershipLayer['href'],
+  { layer: string; owns: string; startHere: string }
+> = {
+  '/docs/installation': {
+    layer: 'platejs',
+    owns: '编辑器核心运行时、React 绑定与编辑器 API。',
+    startHere: '安装',
+  },
+  '/docs/plugin-components': {
+    layer: '你的应用',
+    owns: '已复制组件的标记与样式，以及路由、持久化和产品规则。',
+    startHere: '插件组件',
+  },
+  '/docs/plugins': {
+    layer: 'platejs/* 子路径',
+    owns: '面向节点、标记、序列化、协作、AI 与编辑器行为的 headless 插件。',
+    startHere: '插件',
+  },
+  '/docs/plugins#ui-primitives': {
+    layer: 'Plate UI 注册表',
+    owns: '通过 shadcn CLI 复制到项目中的 UI 组件、套件、编辑器预设与 API 路由。',
+    startHere: '组件',
+  },
+};
+
+export function OwnershipTable({ locale = 'en' }: { locale?: 'cn' | 'en' }) {
+  const isCn = locale === 'cn';
+
   return (
     <DocsSummaryTable
-      bodyHeading="What it owns"
-      labelHeading="Layer"
-      rows={DOCS_OWNERSHIP_LAYERS.map(({ href, layer, owns, startHere }) => ({
-        body: owns,
-        href,
-        label: layer,
-        sublabel: startHere,
-      }))}
+      bodyHeading={isCn ? '职责边界' : 'What it owns'}
+      labelHeading={isCn ? '层' : 'Layer'}
+      rows={DOCS_OWNERSHIP_LAYERS.map((row) => {
+        const { layer, owns, startHere } = isCn
+          ? CN_OWNERSHIP_LAYERS[row.href]
+          : row;
+
+        return {
+          body: owns,
+          href: hrefWithLocale(row.href, locale),
+          label: layer,
+          sublabel: startHere,
+        };
+      })}
     />
   );
 }
 
-export function TierTable() {
+const CN_TIER_INCLUDES: Record<(typeof DOCS_TIERS)[number]['href'], string> = {
+  '/docs/business': `包含 Pro 全部内容，外加 ${BUSINESS_MODULE_COUNT} 个独立的 \`@plate-business/*\` 安全包、预付 PO 发票，以及 \`plate verify\` CI 中的 ${BUSINESS_CANARY_COUNT} 项可用安全检查。`,
+  '/docs/installation': '编辑器、插件、UI 套件、AI、协作与 DOCX。',
+  '/docs/pro': `3 个 Web 应用模板（Plate Space、Paper、Plate Agent）、${PRO_SLICE_COUNT} 个源码包与 ${PRO_SKILL_COUNT} 个部署与升级技能。`,
+};
+
+export function TierTable({ locale = 'en' }: { locale?: 'cn' | 'en' }) {
+  const isCn = locale === 'cn';
+
   return (
     <DocsSummaryTable
-      bodyHeading="Included"
-      labelHeading="Plan"
+      bodyHeading={isCn ? '包含内容' : 'Included'}
+      labelHeading={isCn ? '方案' : 'Plan'}
       rows={DOCS_TIERS.map(({ href, includes, name, price }) => ({
-        body: includes,
-        href,
+        body: isCn ? CN_TIER_INCLUDES[href] : includes,
+        href: hrefWithLocale(href, locale),
         label: name,
-        sublabel: price,
+        sublabel: isCn ? price.replace('/yr', '/年') : price,
       }))}
       tabularSublabel
     />
