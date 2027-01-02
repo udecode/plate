@@ -155,10 +155,12 @@ export function WorkspaceAiDrawer(props: WorkspaceAiDrawerProps) {
     activeThread,
     agentAccess,
     agentName,
+    approvalMode,
     attachedPageIds,
     branchIndex,
     busy,
     canReadPage,
+    capability,
     className,
     contextPages,
     copy,
@@ -227,6 +229,21 @@ export function WorkspaceAiDrawer(props: WorkspaceAiDrawerProps) {
     (activePage && activeAttached) || attachedPageIds.length > 0
   );
   const modeCopy = getModeCopy(entityLabel, { hasTargetPage });
+  const editOutcomeDescription = hideActivePageChip
+    ? approvalMode === 'always-ask'
+      ? 'You confirm every edit before it is applied.'
+      : approvalMode === 'auto'
+        ? 'Allowed edits apply directly.'
+        : 'Edits appear as suggestions you can accept or reject.'
+    : capability.label === 'No access'
+      ? `AI cannot access this ${entityLabel}.`
+      : capability.label === 'Read-only'
+        ? `AI can answer questions without editing this ${entityLabel}.`
+        : approvalMode === 'always-ask'
+          ? 'You confirm every edit before it is applied.'
+          : capability.label === 'Direct edit'
+            ? `Allowed edits apply directly to this ${entityLabel}.`
+            : 'Edits appear as suggestions you can accept or reject.';
 
   const search = (
     <WorkspaceSearchOrAsk
@@ -509,7 +526,7 @@ export function WorkspaceAiDrawer(props: WorkspaceAiDrawerProps) {
                             hideActivePageChip
                               ? 'your workspace'
                               : (activePage?.title ?? `this ${entityLabel}`)
-                          }, or ask for an edit. Edits follow your approval mode.`)}
+                          }, or ask for an edit. ${editOutcomeDescription}`)}
                     </p>
                   </div>
                   {!hero && modeBar}

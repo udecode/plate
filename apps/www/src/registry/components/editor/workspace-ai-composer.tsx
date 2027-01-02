@@ -104,6 +104,11 @@ export function WorkspaceAiComposer({
     webSearchDenied,
   } = drawer;
 
+  const modelTriggerLabel =
+    model === 'auto' && (activeModel?.label ?? 'Auto') === 'Auto'
+      ? 'Auto model'
+      : (activeModel?.label ?? model);
+
   return (
     <>
       <form
@@ -181,6 +186,7 @@ export function WorkspaceAiComposer({
                 + {activePage?.title ?? `Active ${terms.singular}`}
               </button>
             )}
+            {!hideActivePageChip && <CapabilityBadge {...capability} />}
             {attachedPageIds.flatMap((id) => {
               const page = pageById(id);
 
@@ -302,20 +308,20 @@ export function WorkspaceAiComposer({
               value={draft}
             />
           </div>
-          <div className="flex min-w-0 items-center gap-1">
+          <div className="flex min-w-0 items-center gap-0.5 md:gap-1">
             <WorkspaceAiComposerToolsPopover drawer={drawer} />
             <DropdownMenu modal={false}>
               <DropdownMenuTrigger>
                 <button
                   aria-label="Approval mode"
-                  className="flex h-10 min-h-10 min-w-10 items-center justify-center gap-1 rounded-md px-2 text-xs font-medium text-foreground/90 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 md:h-7 md:min-h-0 md:min-w-0 md:px-1.5 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10 pointer-coarse:px-2"
+                  className="flex h-10 min-h-10 min-w-0 items-center justify-center gap-1 rounded-md px-1 text-xs font-medium text-foreground/90 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 md:h-7 md:min-h-0 md:px-1.5 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:px-1.5"
                   data-value={approvalMode}
                   data-workspace-ai-approval-select=""
                   title={APPROVAL_MODE_LABELS[approvalMode]}
                   type="button"
                 >
                   <ShieldCheckIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                  <span className="hidden truncate @[24rem]:inline">
+                  <span className="truncate">
                     {APPROVAL_MODE_LABELS[approvalMode]}
                   </span>
                   <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground" />
@@ -360,19 +366,18 @@ export function WorkspaceAiComposer({
                 </DropdownMenuRadioGroup>
               </DropdownMenuContent>
             </DropdownMenu>
-            {!hideActivePageChip && <CapabilityBadge {...capability} />}
-            <div className="ms-auto flex shrink-0 items-center gap-1">
+            <div className="ms-auto flex shrink-0 items-center gap-0.5 md:gap-1">
               <DropdownMenu modal={false}>
                 <DropdownMenuTrigger>
                   <button
                     aria-label="Select model"
-                    className="flex h-10 min-h-10 min-w-10 items-center justify-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 md:h-7 md:min-h-0 md:min-w-0 md:px-1.5 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10 pointer-coarse:px-2"
+                    className="flex h-10 min-h-10 min-w-0 items-center justify-center gap-1 rounded-md px-1 text-xs font-medium text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 md:h-7 md:min-h-0 md:px-1.5 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:px-1.5"
                     data-value={model}
                     data-workspace-ai-model-select=""
                     type="button"
                   >
-                    <span className="max-w-[5.5rem] truncate">
-                      {activeModel?.label ?? model}
+                    <span className="max-w-[6.5rem] truncate">
+                      {modelTriggerLabel}
                     </span>
                     <ChevronDownIcon className="size-3 shrink-0" />
                   </button>

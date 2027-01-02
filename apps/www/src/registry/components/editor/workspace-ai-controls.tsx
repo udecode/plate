@@ -186,7 +186,7 @@ export function CapabilityBadge({
   return (
     <span
       className={cn(
-        'inline-flex h-10 min-h-10 shrink-0 items-center rounded-md border px-2.5 text-xs font-medium md:h-auto md:min-h-0 md:px-1.5 md:py-0.5 md:text-[11px] pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:px-2.5 pointer-coarse:text-xs',
+        'inline-flex shrink-0 items-center rounded-md border px-1.5 py-0.5 text-[11px] leading-4 font-medium',
         CAPABILITY_TONE[label]
       )}
       data-workspace-ai-capability={label}
