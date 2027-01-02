@@ -1,5 +1,20 @@
 # platejs
 
+## 54.0.0-beta.219
+
+### Patch Changes
+
+- [`76cb641`](https://github.com/udecode/plate/commit/76cb641740198961c01f3795c47a4da8d9f4cfc0) by [@zbeyens](https://github.com/zbeyens) – Avoid Web Crypto randomness during read-only comment lookups and runtime initialization so editors with `CommentsPlugin` prerender cleanly under Next.js Cache Components
+
+- [`e999a65`](https://github.com/udecode/plate/commit/e999a65efee68370225fd59ae0397f6973dcb927) by [@zbeyens](https://github.com/zbeyens) – Fix AI suggestion overlay caching to record live proposal revisions instead of assuming revision `1`, avoiding redundant full-document replays on subsequent reads.
+
+- [`9b84045`](https://github.com/udecode/plate/commit/9b84045fe55d05ebeb8447bf89fcbc37ab61396f) by [@zbeyens](https://github.com/zbeyens) –
+  - Let authors withdraw their own suggestions after a checkpoint without permission to accept or reject. Pass a change to `authoredWithdraw` to refuse withdrawal if its edits have changed.
+  - Report `withdrawn` separately from `rejected` in the review ledger. Reusing a closed label starts a new suggestion. Pass the revision returned by the ledger when deciding a suggestion. It stays valid when an unrelated edit is confirmed first.
+  - Sync peers and stored review logs must use the same protocol. Proposal IDs in the log now include the creating operation.
+  - Preserve the document and its block structure when undo crosses a checkpoint and the room reopens. Read checkpoint progress and the last stall reason from `Authority.health`.
+  - Unexpected kernel admission errors return `internal` and reach `onError`. A temporary failure in a host's edit authorization check lets the client retry.
+
 ## 54.0.0-beta.218
 
 ### Patch Changes
