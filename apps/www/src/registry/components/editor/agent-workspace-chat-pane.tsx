@@ -98,7 +98,8 @@ function AgentChatEmptyState({
   onSelectStarter: (
     prompt: string,
     blockId?: string,
-    artifactId?: string
+    artifactId?: string,
+    label?: string
   ) => void;
   starterPrompts?: readonly AgentWorkspaceStarterPrompt[];
 }>) {
@@ -142,7 +143,12 @@ function AgentChatEmptyState({
               )}
               disabled={disabled}
               onClick={() =>
-                onSelectStarter(item.prompt, item.blockId, item.artifactId)
+                onSelectStarter(
+                  item.prompt,
+                  item.blockId,
+                  item.artifactId,
+                  item.label
+                )
               }
               size="sm"
               title={item.prompt}
@@ -575,7 +581,8 @@ export function AgentWorkspaceChatPane({
   onSelectStarter: (
     prompt: string,
     blockId?: string,
-    artifactId?: string
+    artifactId?: string,
+    label?: string
   ) => void;
   onSend: () => void;
   onStopTurn: () => void;
@@ -755,7 +762,12 @@ export function AgentWorkspaceChatPane({
                 className={AGENT_COMPOSER_CHIP}
                 disabled={streaming}
                 onClick={() =>
-                  onSelectStarter(item.prompt, item.blockId, item.artifactId)
+                  onSelectStarter(
+                    item.prompt,
+                    item.blockId,
+                    item.artifactId,
+                    item.label
+                  )
                 }
                 size="sm"
                 title={item.prompt}

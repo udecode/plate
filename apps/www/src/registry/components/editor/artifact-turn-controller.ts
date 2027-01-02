@@ -55,6 +55,7 @@ import {
   type AgentTurnRoomEdit,
   type AgentWorkspaceArtifact,
   type AgentWorkspaceMessage,
+  formatCheckpointLabel,
   truncateText,
 } from './agent-workspace-types';
 import { ARTIFACT_PLUGINS } from './artifact-doc-pane';
@@ -66,31 +67,24 @@ type TurnHandle = {
 };
 
 const wait = (ms: number, signal: AbortSignal) =>
-  new Promise<void>((resolve) => {
-    if (signal.aborted) {
-      resolve();
-      return;
-    }
-    const timer = setTimeout(resolve, ms);
-    signal.addEventListener(
-      'abort',
-      () => {
-        clearTimeout(timer);
-        resolve();
-      },
-      { once: true }
-    );
-  });
+  signal.aborted
+    ? Promise.resolve()
+    : new Promise<void>((resolve) => {
+        const onAbort = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        const timer = setTimeout(resolve, ms);
+        signal.addEventListener('abort', onAbort, { once: true });
+      });
 
 const buildStreamingReplacementSpans = (
   before: string,
   inserted: string
-): WordDiffSpan[] => {
-  const spans: WordDiffSpan[] = [];
-  if (before) spans.push({ kind: 'delete', text: before });
-  if (inserted) spans.push({ kind: 'insert', text: inserted });
-  return spans;
-};
+): WordDiffSpan[] => [
+  ...(before ? [{ kind: 'delete' as const, text: before }] : []),
+  ...(inserted ? [{ kind: 'insert' as const, text: inserted }] : []),
+];
 
 const consumeTurnStream = async (
   output: AsyncIterable<ArtifactTurnChunk>,
@@ -725,7 +719,8 @@ export function useArtifactTurnController({
     promptOverride?: string,
     commentsOverride?: readonly ArtifactReviewComment[],
     blockIdOverride?: string,
-    attachmentsOverride?: readonly PromptStashAttachment[]
+    attachmentsOverride?: readonly PromptStashAttachment[],
+    checkpointLabelOverride?: string
   ) => {
     const snapshot = store.getSnapshot();
     const derived = store.getDerived();
@@ -1273,7 +1268,9 @@ export function useArtifactTurnController({
     store.attachCheckpointToMessage(
       messageId,
       store.recordCheckpointFromDoc(finalDoc, artifact, {
-        label: truncateText(cleanReason, 48),
+        label: formatCheckpointLabel(
+          checkpointLabelOverride?.trim() || cleanReason
+        ),
         tier: turnTier,
         turnIndex,
       })

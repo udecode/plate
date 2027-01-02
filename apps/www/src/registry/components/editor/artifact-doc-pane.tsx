@@ -971,7 +971,7 @@ export function ArtifactDocPane({
       {(editor, hasLiveSync) => {
         const versionSavedLabel =
           latestCheckpoint && proposedCheckpointIds.has(latestCheckpoint.id)
-            ? `v${latestCheckpoint.version} awaiting review`
+            ? undefined
             : savedVersion
               ? `Saved v${savedVersion}`
               : undefined;

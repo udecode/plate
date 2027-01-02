@@ -6508,7 +6508,7 @@ export function DocumentDiff({
                   <span>
                     {hunks.active + 1} / {hunks.count}
                   </span>
-                  <span>{hunks.count === 1 ? 'hunk' : 'hunks'}</span>
+                  <span>{hunks.count === 1 ? 'change' : 'changes'}</span>
                 </span>
                 <Button
                   aria-label="Next inline change"

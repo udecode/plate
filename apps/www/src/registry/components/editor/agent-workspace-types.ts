@@ -394,6 +394,17 @@ export const renderSlot = (slot: AgentWorkspaceSlot, api: AgentWorkspaceApi) =>
 export const truncateText = (text: string, max: number) =>
   text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
 
+export const formatCheckpointLabel = (text: string, max = 32): string => {
+  const trimmed = text.trim();
+  if (trimmed.length <= max) return trimmed;
+  const slice = trimmed.slice(0, max - 1);
+  const lastSpace = slice.lastIndexOf(' ');
+  const head = (
+    lastSpace >= Math.floor(max / 2) ? slice.slice(0, lastSpace) : slice
+  ).trimEnd();
+  return `${head}…`;
+};
+
 export type AgentArtifactWorkspaceProps = Readonly<{
   /** Chat header context chip; defaults to the active artifact or tab. */
   activeContext?: AgentWorkspaceActiveContext;

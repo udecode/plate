@@ -8,7 +8,6 @@ import {
   DownloadIcon,
   Grid3x3Icon,
   LayoutGridIcon,
-  Radical,
   TableIcon,
 } from 'lucide-react';
 import type { Editor, NodeKey } from 'platejs';
@@ -608,23 +607,15 @@ export function LedgerTableElement(
                         </div>
                       )}
                       {idx === 0 && (
-                        <span className="inline-flex min-w-0 items-center gap-1 text-xs font-medium text-foreground">
-                          {evaluation.formulaCount > 0 ? (
-                            <>
-                              <Radical className="size-3 shrink-0 sm:size-3.5" />
-                              <span className="truncate">
-                                <span className="hidden sm:inline">
-                                  Ledger (
-                                </span>
-                                {evaluation.formulaCount} fx
-                                <span className="hidden sm:inline">)</span>
-                              </span>
-                            </>
-                          ) : (
-                            <span className="truncate text-muted-foreground">
-                              Summary
-                            </span>
-                          )}
+                        <span
+                          className="inline-flex min-w-0 items-center text-xs font-medium text-foreground"
+                          title={
+                            evaluation.formulaCount > 0
+                              ? `${evaluation.formulaCount} live ${evaluation.formulaCount === 1 ? 'formula' : 'formulas'}`
+                              : undefined
+                          }
+                        >
+                          <span className="truncate">Totals</span>
                         </span>
                       )}
                     </div>

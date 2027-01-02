@@ -406,14 +406,21 @@ function AgentArtifactWorkspaceView({
   const handleSelectStarter = (
     prompt: string,
     blockId?: string,
-    artifactId?: string
+    artifactId?: string,
+    checkpointLabel?: string
   ) => {
     if (derived.streaming) return;
     cancelPendingStarterRef.current?.();
     cancelPendingStarterRef.current = null;
 
     if (!artifactId) {
-      void turns.submitTurn(prompt, undefined, blockId);
+      void turns.submitTurn(
+        prompt,
+        undefined,
+        blockId,
+        undefined,
+        checkpointLabel
+      );
       return;
     }
 
@@ -437,7 +444,13 @@ function AgentArtifactWorkspaceView({
     };
 
     if (!switching || isTargetMounted()) {
-      void turns.submitTurn(prompt, undefined, blockId);
+      void turns.submitTurn(
+        prompt,
+        undefined,
+        blockId,
+        undefined,
+        checkpointLabel
+      );
       return;
     }
 
@@ -454,7 +467,13 @@ function AgentArtifactWorkspaceView({
     };
     const submitWhenReady = () => {
       cleanup();
-      void turns.submitTurn(prompt, undefined, blockId);
+      void turns.submitTurn(
+        prompt,
+        undefined,
+        blockId,
+        undefined,
+        checkpointLabel
+      );
     };
     const unsub = store.subscribe(() => {
       if (isTargetMounted()) submitWhenReady();

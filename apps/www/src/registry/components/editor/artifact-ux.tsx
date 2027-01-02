@@ -1068,7 +1068,7 @@ export function ArtifactVersionPicker({
           </Button>
         ) : savedLabel ? (
           <p
-            className="border-t px-2 pt-1.5 pb-0.5 font-mono text-xs text-muted-foreground"
+            className="border-t px-2 pt-1.5 pb-0.5 text-xs text-muted-foreground tabular-nums"
             data-slot="artifact-version-saved"
           >
             {savedLabel}

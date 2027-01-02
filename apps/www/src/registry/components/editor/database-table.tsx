@@ -799,8 +799,7 @@ export function DatabaseTable({
 
   useLayoutEffect(() => {
     const tableEl = tableRef.current;
-
-    if (!tableEl) return;
+    if (!tableEl || !scrollElement) return;
 
     const rowById = new Map<string, RecordRow>();
     for (const r of rows) rowById.set(r.id, r);
@@ -1012,6 +1011,7 @@ export function DatabaseTable({
     mountedRows,
     rowLayoutKey,
     rows,
+    scrollElement,
     titleColId,
   ]);
 
