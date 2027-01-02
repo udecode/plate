@@ -17,12 +17,19 @@ import { type Proposal as G3Proposal, requirementsOf } from './dependencies';
 import { piecesSize } from './doc';
 import { applyOp } from './fold';
 import { indexed } from './lineage';
+import { must } from './loom-helpers';
 import { partsOf, type TokenRun, idOf, ownOp } from './op';
 import { hashOf, labelOf } from './persistent';
 import { isWithdrawn, opsOf } from './proposal';
 import { type Retained, retained, resume } from './retained';
 import { viewWith, shownIn, suggestionOf, withProposals } from './review';
-import { mapPointAcrossCores, refused } from './session';
+import {
+  mapPointAcrossCores,
+  mapSelection,
+  reduceFields,
+  refused,
+  stateOf,
+} from './session';
 import { control, promote, shared } from './shared';
 
 function proposalRanges(core: Core, view: Core, p: G3Proposal): Mapping {
@@ -55,17 +62,16 @@ function proposalRanges(core: Core, view: Core, p: G3Proposal): Mapping {
   }
   return { pieces, deleted, conflicts };
 }
-
 // The writer's clock survives confirmation. The room can still reorder a pending edit.
 const revisionOf = (p: G3Proposal) =>
   1 + hashOf(`${p.parts.length}:${p.parts.at(-1)?.by ?? p.id}`);
 const keys = (core: Core, labels?: readonly string[]) =>
   labels?.flatMap((id) => core.proposals.named(id)?.id ?? []);
 function toContractProposal(core: Core, p: G3Proposal): Proposal {
-  const changes: Change[] = opsOf(core, p).map((op) => ({
+  const changes: Change[] = opsOf(core, p).map(({ id }) => ({
     actor: p.author,
     effects: [],
-    id: op.id,
+    id,
     inverse: [],
     origin: 'review',
     steps: [],
@@ -80,7 +86,6 @@ function toContractProposal(core: Core, p: G3Proposal): Proposal {
     status: p.status,
   };
 }
-
 /** A ledger that also takes how an edit was made, so undo joins a typed run in a suggestion as it does elsewhere. */
 export interface OpenLedger extends Ledger {
   propose<T>(
@@ -147,7 +152,7 @@ export function ledgerOn(session: DocumentSession): Omit<OpenLedger, 'save'> {
     project(lens: Lens) {
       const baseCore = rec.core;
       if (lens.kind === 'base') {
-        const identity = (target: Span): Mapping => ({
+        const id = (target: Span): Mapping => ({
           conflicts: [],
           deleted: [],
           pieces: [target],
@@ -155,9 +160,9 @@ export function ledgerOn(session: DocumentSession): Omit<OpenLedger, 'save'> {
         return {
           blocked: new Map<string, string>(),
           doc: rec.wrap(indexed(baseCore)),
-          fromBase: identity,
+          fromBase: id,
           ranges: [] as Array<readonly [string, Mapping]>,
-          toBase: identity,
+          toBase: id,
         };
       }
       const {
@@ -174,15 +179,15 @@ export function ledgerOn(session: DocumentSession): Omit<OpenLedger, 'save'> {
           ranges.push([id, proposalRanges(baseCore, viewCore, p)]);
         }
       }
+      const map = (a: Core, b: Core) => (target: Span) =>
+        mapPointAcrossCores(indexed(a), indexed(b), target);
       return {
         blocked,
         isOutdated,
         doc: rec.wrap(indexed(viewCore)),
-        fromBase: (target: Span) =>
-          mapPointAcrossCores(indexed(baseCore), indexed(viewCore), target),
+        fromBase: map(baseCore, viewCore),
         ranges,
-        toBase: (target: Span) =>
-          mapPointAcrossCores(indexed(viewCore), indexed(baseCore), target),
+        toBase: map(viewCore, baseCore),
       };
     },
     isOutdated: (id) => viewWith(rec.core, keys(rec.core, [id])).isOutdated,
@@ -225,9 +230,32 @@ export function ledgerOn(session: DocumentSession): Omit<OpenLedger, 'save'> {
           const key = existing?.id ?? `${name}#${id}`;
           return frame.begin.call(this, idOf(writer, clock + 1), seen, {
             saw: shownIn(view, base, key),
-            propose(inner) {
+            propose: (inner) => {
               const op = ownOp(suggestionOf(view, name, key, inner));
               return { op, core: applyOp(base, op).core };
+            },
+            admit: (viewed, prev, _e, start, sel0, marks, slots, baseVals) => {
+              const sel = mapSelection(sel0 ?? null, prev, viewed);
+              const from = must(start);
+              return (_b, { version }, change) => {
+                const doc = rec.wrap(viewed);
+                const vals =
+                  slots?.size && baseVals
+                    ? reduceFields(slots, baseVals, change, doc)
+                    : (baseVals ?? new Map());
+                return rec.program.admit(
+                  from,
+                  stateOf(
+                    rec.program,
+                    doc,
+                    version,
+                    vals,
+                    sel,
+                    marks ?? from.storedMarks
+                  ),
+                  change
+                );
+              };
             },
           });
         },

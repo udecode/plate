@@ -241,8 +241,8 @@ class Runs implements LocalRuns {
 export interface Repaired {
   readonly root: string;
   readonly edits: readonly Edit[];
-  readonly was: Local;
-  readonly now: Local;
+  readonly was: Indexed;
+  readonly now: Indexed;
 }
 export interface LocalRuns extends Locations {
   readonly parts: readonly Segment[];

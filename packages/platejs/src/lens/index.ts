@@ -9,7 +9,6 @@ import {
   isTextNode,
   type Json,
   type NodeJSON,
-  proposalScopeFacet,
   provide,
   type Reader,
 } from '../core';
@@ -25,7 +24,6 @@ import {
 import type {
   EditorLens,
   LensDefinition,
-  LensWriteAdmission,
   RecordLensHandle,
   RecordLensSpec,
 } from './types';
@@ -557,23 +555,7 @@ function createLens(
                 ) {
                   return null;
                 }
-                let admission: LensWriteAdmission;
-                if (change.origin === 'review' && change.steps.length > 0) {
-                  const [scope] = facet(start, proposalScopeFacet);
-                  // A suggestion leaves the document as it is, so what it proposes is in its transaction.
-                  const tx = scope?.proposal(start);
-                  const isDecision = change.effects.some(
-                    ({ key }) => key === 'decide'
-                  );
-                  if (Boolean(tx) === isDecision) {
-                    return `lens-write-denied:${lensName}`;
-                  }
-                  admission = checkWrite(
-                    tx?.start ?? start,
-                    tx?.state ?? next,
-                    change
-                  );
-                } else admission = checkWrite(start, next, change);
+                const admission = checkWrite(start, next, change);
                 return admission.allow
                   ? null
                   : (admission.reason ?? `lens-write-denied:${lensName}`);

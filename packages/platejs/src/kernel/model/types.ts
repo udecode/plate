@@ -292,7 +292,11 @@ export interface Program {
    * Returns why an edit is refused, or null. It runs once for each edit, where the edit is made and in the room. A copy
    * does not ask again about edits that the room has let in.
    */
-  admit(start: EditorState, next: EditorState, change: Change): string | null;
+  admit: (
+    start: EditorState,
+    next: EditorState,
+    change: Change
+  ) => string | null;
   after(receipt: Receipt): void;
 }
 /** Derived state slot maintained incrementally alongside document commits. */

@@ -106,7 +106,10 @@ const buildDesk = (editor: Editor, session: DocumentSession): Desk => {
     decisions: new Map(),
     onCommit: new Set(),
     importedAuthors: new Map(),
-    activeProposal: (state) => (active?.base === state ? active.tx : undefined),
+    activeProposal: (state) =>
+      active && (active.base === state || active.tx.start === state)
+        ? active.tx
+        : undefined,
   };
   return desk;
 };

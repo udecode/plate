@@ -87,10 +87,16 @@ function later(weave: Weave, a: Token | null, b: Token | null): Token | null {
   if (!a || !b) return a ?? b;
   return must(weave.find(...a)).key < must(weave.find(...b)).key ? b : a;
 }
+type AuthorRepair = Readonly<{
+  root: RootId;
+  edits: readonly Edit[];
+  was: Core;
+}>;
 export interface Authored {
   readonly core: Core;
   /** Null when nothing changed. */
   readonly op: Op | null;
+  readonly repairs?: readonly AuthorRepair[];
 }
 type Deletion = Extract<Act, { do: 'delete' }>;
 /** Runs the parts of one operation. When the ranks between two spans run out, all parts run again with more room. */
@@ -631,10 +637,12 @@ export class Author {
     if (!this.#isRough && !this.fold.contested) return { op, core };
     // Others compute the repairs from the whole operation at once. What they get is what counts.
     const { core: next } = applyOp(this.#core, op, core.order);
-    return { op, core: next };
+    const repairs = this.#repairs.length ? this.#repairs : undefined;
+    return repairs ? { op, core: next, repairs } : { op, core: next };
   }
   /** Set when what this author sees can differ from what the operation gives. */
   #isRough = false;
+  readonly #repairs: AuthorRepair[] = [];
   #settle(): Folded {
     const baked = !this.#op.acts.some(
       (act) => act.do === 'switch' || act.do === 'decide'
@@ -653,6 +661,7 @@ export class Author {
           refuse('illegal-content');
         }
         this.#isRough = true;
+        this.#repairs.push({ edits, root, was: this.fold.preview() });
         this.#claimRepairs(root, edits);
         this.#enact(root, edits);
       },

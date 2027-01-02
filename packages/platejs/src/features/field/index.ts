@@ -37,9 +37,7 @@ import {
   type Transaction,
   transferFacet,
 } from '../../core';
-import { widthOfAll } from '../../core/read';
 import { hostOf } from '../../core/reader';
-import { selectionRoot } from '../../core/tree-selection';
 import { isLocked, lockWriteExemption } from '../lock';
 import {
   applyFieldValues,
@@ -724,49 +722,6 @@ function checkFieldInvariants(
         touchedGroups.add(JSON.stringify([prev.node.role, prev.node.name]));
       }
     }
-    const sameTxDeletedGroups = new Set<string>();
-    if (change.origin === 'review' && change.steps.length > 0) {
-      const tracked = [...startFields.values()]
-        .filter((f) => Boolean(f.node.name))
-        .map((f) => ({
-          deleted: false,
-          group: JSON.stringify([f.node.role, f.node.name]),
-          pos: f.pos,
-          root: f.root,
-        }));
-      for (const step of change.steps) {
-        if (step.kind === 'replace') {
-          const rFrom = Math.min(step.range.anchor.pos, step.range.focus.pos);
-          const rTo = Math.max(step.range.anchor.pos, step.range.focus.pos);
-          const rRoot = selectionRoot(step.range);
-          const insWidth =
-            widthOfAll(start, step.insert.value.children) -
-            step.insert.openStart -
-            step.insert.openEnd;
-          const delta = insWidth - (rTo - rFrom);
-          for (const item of tracked) {
-            if (item.deleted || item.root !== rRoot) continue;
-            if (item.pos >= rFrom && item.pos < rTo) {
-              item.deleted = true;
-              sameTxDeletedGroups.add(item.group);
-            } else if (item.pos >= rTo) {
-              item.pos += delta;
-            }
-          }
-        } else if (
-          step.kind === 'props' &&
-          (Object.hasOwn(step.set, 'value') || step.unset.includes('value'))
-        ) {
-          const hit = tracked.find(
-            (item) =>
-              !item.deleted &&
-              item.root === step.at.root &&
-              item.pos === step.at.pos
-          );
-          if (hit) touchedGroups.add(hit.group);
-        }
-      }
-    }
     if (touchedGroups.size > 0) {
       const review = readAuthoredReview(editor);
       if (review) {
@@ -780,11 +735,6 @@ function checkFieldInvariants(
           if (pendingGroups.has(group)) {
             return 'field-pending-delete-sibling';
           }
-        }
-      }
-      for (const group of touchedGroups) {
-        if (sameTxDeletedGroups.has(group)) {
-          return 'field-pending-delete-sibling';
         }
       }
       if (change.origin === 'review') {
