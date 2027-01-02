@@ -713,12 +713,13 @@ function checkFieldInvariants(
     const touchedGroups = new Set<string>();
     for (const [key, curr] of nextFields) {
       const prev = startFields.get(key);
-      const valueChanged = !sameFieldValue(prev?.node.value, curr.node.value);
+      if (!prev) continue;
+      const valueChanged = !sameFieldValue(prev.node.value, curr.node.value);
       if (!valueChanged) continue;
       if (curr.node.name) {
         touchedGroups.add(JSON.stringify([curr.node.role, curr.node.name]));
       }
-      if (prev?.node.name) {
+      if (prev.node.name) {
         touchedGroups.add(JSON.stringify([prev.node.role, prev.node.name]));
       }
     }
