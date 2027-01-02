@@ -17,6 +17,7 @@ export const registryVerticals: Registry['items'] = [
     files: [
       { path: 'components/editor/diff.tsx', type: component },
       { path: 'components/editor/diff-sanitize.ts', type: component },
+      { path: 'components/editor/diff-widget-block.tsx', type: component },
     ],
     meta: {
       examples: ['version-history-demo'],

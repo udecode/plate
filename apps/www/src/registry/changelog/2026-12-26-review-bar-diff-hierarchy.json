@@ -30,6 +30,7 @@
       "name": "diff",
       "files": [
         "apps/www/src/registry/components/editor/diff-sanitize.ts",
+        "apps/www/src/registry/components/editor/diff-widget-block.tsx",
         "apps/www/src/registry/components/editor/diff.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],

@@ -18,6 +18,7 @@ import {
   definePlugin,
   type DocumentJSON,
   type DOMPart,
+  drawNode,
   type EditorOptions,
   type ElementNode,
   facet,
@@ -82,6 +83,7 @@ import {
 import { observeResize } from '@/registry/lib/resize-observer';
 
 import { unwrapDocumentValue } from './diff-sanitize';
+import { renderDrawnDiffBlock } from './diff-widget-block';
 
 type DiffPart = readonly [NodeKey, DOMPart];
 
@@ -3455,14 +3457,17 @@ const createSplitDiffHighlight = () => {
             }
 
             const blockHtml = toHTML(editor.state, child.children);
-            return (
-              <div
-                key={`${widget}:block:${childId ?? child.type}:${index}`}
-                {...attrs}
-                data-editor-node="element"
-                // oxlint-disable-next-line react/no-danger -- `toHTML` escapes text content.
-                dangerouslySetInnerHTML={{ __html: blockHtml }}
-              />
+            const drawn = drawNode(editor.state, child);
+            const isVoid = Boolean(editor.state.schema.nodes[child.type]?.void);
+            return renderDrawnDiffBlock(
+              drawn,
+              blockHtml,
+              `${widget}:block:${childId ?? child.type}:${index}`,
+              {
+                ...attrs,
+                'data-editor-node': 'element',
+                ...(isVoid ? { 'data-editor-void': 'true' } : {}),
+              }
             );
           })}
         </>

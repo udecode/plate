@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "id": "2027-01-02-diff-unified-block-types",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2027-01-02-diff-unified-block-types.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2027-01-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Preserve heading and block rendering for added and removed blocks in unified diff",
+  "targets": [
+    {
+      "name": "diff",
+      "files": [
+        "apps/www/src/registry/components/editor/diff-sanitize.ts",
+        "apps/www/src/registry/components/editor/diff-widget-block.tsx",
+        "apps/www/src/registry/components/editor/diff.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2027-01-02-diff-preserve-heading-block-added-e023db8a",
+      "kind": "fix",
+      "summary": "Preserve heading and block rendering for added and removed blocks in unified diff",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["diff"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2027-01-02",
+          "entry": "2027-01-02-diff-unified-block-types",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
