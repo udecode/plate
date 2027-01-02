@@ -2,11 +2,13 @@
 
 import {
   blockOf,
+  blocksIn,
   elementOf,
   type ElementNode,
   ends,
   firstBlock,
   hasPlugin,
+  lastBlock,
   type NodeJSON,
   type NodeKey,
   point,
@@ -80,30 +82,6 @@ export const useAIMenuHost = (editor: Editor) => {
   );
 };
 
-// The host sits inside the contenteditable, so these events must not bubble
-// on to the editor's native handlers. React already dispatched them at the
-// portal container, which is the host itself.
-const ISOLATED_MENU_EVENTS = [
-  'beforeinput',
-  'click',
-  'compositionend',
-  'compositionstart',
-  'compositionupdate',
-  'copy',
-  'cut',
-  'input',
-  'keydown',
-  'keypress',
-  'keyup',
-  'mousedown',
-  'mouseup',
-  'paste',
-  'pointerdown',
-  'pointerup',
-] as const;
-
-const stopEditorPropagation = (event: Event) => event.stopPropagation();
-
 const AI_MENU_FLOATING_ANCESTOR_SELECTOR =
   'td, th, [data-editor-paged], [data-board], [data-board-shape]';
 
@@ -148,13 +126,6 @@ export function AIMenuHost({
     const node = ref.current;
     const store = getMenuHostStore(editor);
     const entry: AIMenuHostEntry | null = node ? { element: node, key } : null;
-    const listeners = new AbortController();
-
-    for (const type of ISOLATED_MENU_EVENTS) {
-      node?.addEventListener(type, stopEditorPropagation, {
-        signal: listeners.signal,
-      });
-    }
 
     const syncRegistration = () => {
       if (!node || !entry) return;
@@ -183,12 +154,18 @@ export function AIMenuHost({
 
     return () => {
       observer?.disconnect();
-      listeners.abort();
       if (entry && store.entry === entry) setMenuHost(store, null);
     };
   }, [editor, key]);
 
-  return <div ref={ref} contentEditable={false} data-editor-ai-menu-host="" />;
+  return (
+    <div
+      ref={ref}
+      contentEditable={false}
+      data-editor-ai-menu-host=""
+      data-foreign-surface=""
+    />
+  );
 }
 
 const findAiScrollContainer = (el: HTMLElement | null): HTMLElement | null => {
@@ -325,7 +302,10 @@ export function useInlineAIMenuAnchor({
       const range = rangeOf(selection);
       if (range) {
         const { root, to } = ends(range);
-        const endBlock = blockOf(current, point(to, root));
+        const endBlock =
+          blockOf(current, point(to, root)) ??
+          blocksIn(current, range).at(-1) ??
+          lastBlock(current, root);
 
         if (endBlock) return { key: endBlock.key, node: endBlock.node };
       }

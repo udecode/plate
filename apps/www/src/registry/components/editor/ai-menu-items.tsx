@@ -694,6 +694,7 @@ export function AIMenuItems({
               className="extend-touch-target h-8 [&_svg]:text-muted-foreground"
               label={item.label}
               value={item.value}
+              onMouseDown={(event) => event.preventDefault()}
               onSelect={() => {
                 if ('run' in item) item.run({ chat, editor });
                 else if ('action' in item) onAction(item.action);

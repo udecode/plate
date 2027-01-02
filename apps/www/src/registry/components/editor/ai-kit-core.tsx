@@ -57,6 +57,7 @@ import {
   AIToolbarIcon,
   type InlineAIChat,
   InlineAIChatContext,
+  resolveInlineAIAnchorKey,
 } from './ai-toolbar-button';
 import { useEditorActionGuard } from './editor-action-guard';
 import {
@@ -555,7 +556,7 @@ function TableAIToolbarButton({
         if (editor.readOnly || (guard && !guard('ai'))) return;
 
         focusEditor(editor);
-        aiOpen(editor);
+        aiOpen(editor, resolveInlineAIAnchorKey(editor));
       }}
       {...overlayButtonProps}
     >
@@ -749,7 +750,7 @@ export function createInlineAIKit(
     keymap(AIPlugin.key, {
       show: {
         handler: ({ editor }) => {
-          aiOpen(editor);
+          aiOpen(editor, resolveInlineAIAnchorKey(editor));
         },
         keys: 'mod+j',
       },
@@ -774,7 +775,7 @@ export function createInlineAIKit(
             return false;
           }
 
-          aiOpen(editor);
+          aiOpen(editor, resolveInlineAIAnchorKey(editor));
 
           return true;
         },

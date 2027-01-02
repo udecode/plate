@@ -14,7 +14,10 @@ export const registryVerticals: Registry['items'] = [
   {
     description:
       'Document comparison: DocumentDiff renders inline suggestion marks with change navigation, Diff lists filterable change groups, and inlineDiffClassName styles the marks.',
-    files: [{ path: 'components/editor/diff.tsx', type: component }],
+    files: [
+      { path: 'components/editor/diff.tsx', type: component },
+      { path: 'components/editor/diff-sanitize.ts', type: component },
+    ],
     meta: {
       examples: ['version-history-demo'],
     },

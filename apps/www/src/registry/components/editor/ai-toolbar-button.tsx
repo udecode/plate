@@ -2,10 +2,16 @@
 
 import { cn } from 'cn';
 import {
+  blockOf,
+  blocksIn,
+  ends,
   firstBlock,
   hasPlugin,
+  lastBlock,
+  type NodeKey,
   pluginShortcuts,
   point,
+  rangeOf,
   select,
   selectionOf,
 } from 'platejs';
@@ -18,7 +24,12 @@ import {
   type InlineAIIntent,
 } from 'platejs/ai/react';
 import { focusEditor } from 'platejs/dom';
-import { useEditor, useEditorReadOnly, usePluginStore } from 'platejs/react';
+import {
+  type Editor,
+  useEditor,
+  useEditorReadOnly,
+  usePluginStore,
+} from 'platejs/react';
 import * as React from 'react';
 
 import { useEditorActionGuard } from '@/registry/components/editor/editor-action-guard';
@@ -27,6 +38,21 @@ import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import { useShortcutProps } from '@/registry/hooks/use-shortcut-props';
 
 export type { InlineAIAsk, InlineAIChat, InlineAIChatStatus, InlineAIIntent };
+
+export function resolveInlineAIAnchorKey(editor: Editor): NodeKey | undefined {
+  const selection = selectionOf(editor);
+  if (selection?.kind === 'node') return selection.keys.at(-1);
+  if (selection?.kind === 'grid') return selection.focus;
+  const range = rangeOf(selection);
+  if (!range) return firstBlock(editor)?.key;
+  const { root, to } = ends(range);
+  return (
+    blockOf(editor, point(to, root))?.key ??
+    blocksIn(editor, range).at(-1)?.key ??
+    lastBlock(editor, root)?.key ??
+    firstBlock(editor, root)?.key
+  );
+}
 
 /** Provided by `AIKit` around each editor root. */
 export const InlineAIChatContext = React.createContext<InlineAIChat | null>(
@@ -109,7 +135,7 @@ export function AIToolbarButton({
           }
         }
         focusEditor(editor);
-        aiOpen(editor);
+        aiOpen(editor, resolveInlineAIAnchorKey(editor));
       }}
     >
       {children ?? (

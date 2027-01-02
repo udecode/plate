@@ -2,6 +2,7 @@
 
 import {
   blockOf,
+  blocksIn,
   contributionFacet,
   defineFacet,
   definePlugin,
@@ -10,6 +11,7 @@ import {
   facet,
   firstBlock,
   getPluginStore,
+  lastBlock,
   lifecycleFacet,
   type NodeJSON,
   type NodeKey,
@@ -152,7 +154,13 @@ function selectedKey({ state }: Editor): NodeKey | null {
   const range = rangeOf(selection);
   if (!range) return firstBlock(state)?.key ?? null;
   const { root, to } = ends(range);
-  return blockOf(state, point(to, root))?.key ?? null;
+  return (
+    blockOf(state, point(to, root))?.key ??
+    blocksIn(state, range).at(-1)?.key ??
+    lastBlock(state, root)?.key ??
+    firstBlock(state, root)?.key ??
+    null
+  );
 }
 
 /** Opens the menu at the selection, or at a block. A view that only reads has none. */
