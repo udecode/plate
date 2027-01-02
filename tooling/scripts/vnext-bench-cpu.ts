@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import { GlobalRegistrator } from '@happy-dom/global-registrator';
@@ -7,12 +6,7 @@ import { nodesSplit, textInsertAt } from 'platejs';
 GlobalRegistrator.register();
 
 const CWD = process.cwd();
-const isFinal =
-  !existsSync(resolve(CWD, 'packages/plitejs/package.json')) &&
-  !existsSync(resolve(CWD, 'packages/platejs/src/vnext/core/index.ts'));
-const vnextBase = isFinal
-  ? resolve(CWD, 'packages/platejs/src')
-  : resolve(CWD, 'packages/platejs/src/vnext');
+const vnextBase = resolve(CWD, 'packages/platejs/src');
 
 const { createDocumentSession, createEditor, setWorkCounterHook } =
   await import(resolve(vnextBase, 'core/index.ts'));

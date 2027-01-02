@@ -18,15 +18,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const CWD = process.cwd();
-const isFinal =
-  !existsSync(resolve(CWD, 'packages/plitejs/package.json')) &&
-  !existsSync(resolve(CWD, 'packages/platejs/src/vnext/core/index.ts'));
-const coreIndex = resolve(
-  CWD,
-  isFinal
-    ? 'packages/platejs/src/core/index'
-    : 'packages/platejs/src/vnext/core/index'
-);
+const coreIndex = resolve(CWD, 'packages/platejs/src/core/index');
 
 const workDir = resolve(CWD, `.tmp/vnext-type-gate-${process.pid}`);
 mkdirSync(workDir, { recursive: true });

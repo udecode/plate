@@ -21,10 +21,6 @@ const plateDndPlatformSourceEntry = path.join(
   repoRoot,
   'packages/platejs/src/features/dnd/dnd-pointer.ts'
 );
-const plateE2eSourceEntry = path.join(
-  repoRoot,
-  'tooling/e2e/playwright/index.ts'
-);
 const plateDeviceSourceEntry = path.join(repoRoot, 'tooling/device/index.ts');
 
 Bun.plugin({
@@ -35,9 +31,6 @@ Bun.plugin({
     }));
     build.onResolve({ filter: /^#dnd-platform-source$/ }, () => ({
       path: plateDndPlatformSourceEntry,
-    }));
-    build.onResolve({ filter: /^#plate-e2e$/ }, () => ({
-      path: plateE2eSourceEntry,
     }));
     build.onResolve({ filter: /^#plate-device$/ }, () => ({
       path: plateDeviceSourceEntry,

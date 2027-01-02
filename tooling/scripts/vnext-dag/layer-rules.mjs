@@ -1,10 +1,5 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
-
-import {
-  extractImportsFromParsedAst,
-  parseSourceAst,
-} from '../vnext-esbuild.mjs';
 
 export const LAYER_0 = new Set(['core', 'internal']);
 
@@ -374,43 +369,5 @@ export const checkDomainAcyclicity = (domainGraph, fail) => {
   };
   for (const node of domainGraph.keys()) {
     if ((state.get(node) ?? 0) === 0) visit(node);
-  }
-};
-
-export const checkLegacyReverseEdges = ({
-  astParser,
-  fail,
-  rootDir,
-  vnextRoot,
-}) => {
-  const legacyPlateFiles = walkTsFiles(
-    resolve(rootDir, 'packages/platejs/src')
-  ).filter((file) => !file.startsWith(`${vnextRoot}/`));
-  const legacyPliteFiles = walkTsFiles(
-    resolve(rootDir, 'packages/plitejs/src')
-  );
-  for (const file of [...legacyPlateFiles, ...legacyPliteFiles]) {
-    const content = readFileSync(file, 'utf-8');
-    if (
-      content.includes('vnext') ||
-      content.includes('platejs/core') ||
-      content.includes('platejs/lens')
-    ) {
-      const specs = extractImportsFromParsedAst(
-        parseSourceAst(astParser, content, file, { attachComment: false }),
-        content
-      );
-      for (const spec of specs) {
-        if (
-          spec.includes('vnext') ||
-          spec === 'platejs/core' ||
-          spec === 'platejs/lens'
-        ) {
-          fail(
-            `[No-Edge Reverse] Legacy file ${relative(rootDir, file)} imports vNext "${spec}"`
-          );
-        }
-      }
-    }
   }
 };

@@ -1,11 +1,11 @@
 import { relative, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
-import { resolveEsbuildStrict, resolveVnextLayout } from './vnext-esbuild.mjs';
+import { resolveEsbuildStrict, resolveVnextRoot } from './vnext-esbuild.mjs';
 import ratchet from './vnext-ratchet.json' with { type: 'json' };
 
 const CWD = process.cwd();
-export const { isFinalLayout, vnextRoot } = resolveVnextLayout(CWD);
+export const vnextRoot = resolveVnextRoot(CWD);
 
 let cachedEsbuild = null;
 const getEsbuild = () => {

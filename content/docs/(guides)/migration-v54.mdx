@@ -94,10 +94,17 @@ Before and after import consolidation:
 - import { TablePlugin } from '@platejs/table/react';
 - import { CommentPlugin } from '@platejs/comment/react';
 - import { SuggestionPlugin } from '@platejs/suggestion/react';
-+ 
-+ import { TablePlugin } from 'platejs/table';
-+ import { CommentsPlugin } from 'platejs/comments';
 + import { AuthoredReactPlugin } from 'platejs/authored/react';
++ import { CommentsPlugin } from 'platejs/comments/react';
++ import {
++   BoldPlugin,
++   EditorRoot,
++   HeadingPlugin,
++   LinkPlugin,
++   PlateView,
++   useCreateEditor,
++ } from 'platejs/react';
++ import { TablePlugin } from 'platejs/table/react';
 ```
 
 ## Replacing copied Plate UI files

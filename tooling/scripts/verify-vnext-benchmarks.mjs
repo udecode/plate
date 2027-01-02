@@ -6,14 +6,13 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import {
-  isFinalLayout,
   measureEntry,
   measureSplit,
   verifyWaveABundles,
   vnextRoot,
 } from './vnext-wavea-bundles.mjs';
 
-export { isFinalLayout, verifyWaveABundles, vnextRoot };
+export { verifyWaveABundles, vnextRoot };
 
 const CWD = process.cwd();
 

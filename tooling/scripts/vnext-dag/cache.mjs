@@ -184,13 +184,11 @@ const IGNORED_SOURCE_RE =
 
 export async function computeVnextDagFingerprint({
   includeWaveA,
-  isFinalLayout,
   requiredNames,
   resolveRoot,
   rootDir,
   vnextRoot,
 }) {
-  if (!isFinalLayout) return null;
   const fileShas = await collectVnextFileShas(rootDir, vnextRoot, {
     extraPaths: CONFIG_FILES,
   });
@@ -241,7 +239,6 @@ export function readVnextDagResultCache(cacheDir, inputHash) {
       parsed?.inputHash === inputHash &&
       parsed.errors?.length === 0 &&
       Number.isSafeInteger(parsed.fileCount) &&
-      typeof parsed.isFinalLayout === 'boolean' &&
       Array.isArray(parsed.logs)
     ) {
       return parsed;

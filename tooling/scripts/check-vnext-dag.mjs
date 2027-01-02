@@ -1,12 +1,11 @@
 #!/usr/bin/env node
 /**
- * Import-DAG, No-Edge Bridge Guard & Closure Verifier for Zero-Bridge platejs vNext.
+ * Import-DAG, No-Edge Bridge Guard & Closure Verifier for zero-bridge platejs.
  *
  * Enforces:
  * 1. packages/platejs/package.json sets "sideEffects": false and preserves imports["#html-parser"].
- * 2. Unidirectional Layer 0 -> Layer 4 import DAG inside vNext (and final layout).
- * 3. Zero-edge law during additive rollout (while packages/platejs/src/vnext exists).
- * 4. Neutral esbuild closures and production browser bundle budgets.
+ * 2. Unidirectional Layer 0 -> Layer 4 import DAG inside packages/platejs/src.
+ * 3. Neutral esbuild closures and production browser bundle budgets.
  */
 
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
@@ -23,7 +22,6 @@ import {
 import {
   checkDomainAcyclicity,
   checkLayerRule,
-  checkLegacyReverseEdges,
   CORE_ADAPTER_IMPORTS,
   CORE_LEAVES,
   DEFAULT_REQUIRED_CLOSURE_NAMES,
@@ -35,7 +33,7 @@ import {
 import {
   resolveAstParserStrict,
   resolveEsbuildStrict,
-  resolveVnextLayout,
+  resolveVnextRoot,
 } from './vnext-esbuild.mjs';
 import ratchet from './vnext-ratchet.json' with { type: 'json' };
 
@@ -49,7 +47,7 @@ export async function runVnextDagCheck({
   resolveRoot = cwd,
 } = {}) {
   const rootDir = existsSync(cwd) ? realpathSync(cwd) : cwd;
-  const { isFinalLayout, vnextRoot } = resolveVnextLayout(rootDir);
+  const vnextRoot = resolveVnextRoot(rootDir);
   const stats = {
     bundleAstScans: 0,
     closureEsbuildCalls: 0,
@@ -68,7 +66,6 @@ export async function runVnextDagCheck({
   const fingerprint = cacheDir
     ? await computeVnextDagFingerprint({
         includeWaveA,
-        isFinalLayout,
         requiredNames,
         resolveRoot,
         rootDir,
@@ -84,7 +81,6 @@ export async function runVnextDagCheck({
         cacheHit: true,
         errors: [],
         fileCount: cached.fileCount,
-        isFinalLayout: cached.isFinalLayout,
         stats,
       };
     }
@@ -343,10 +339,6 @@ export async function runVnextDagCheck({
 
   checkDomainAcyclicity(domainGraph, fail);
 
-  if (!isFinalLayout && astParser) {
-    checkLegacyReverseEdges({ astParser, fail, rootDir, vnextRoot });
-  }
-
   errors.push(...missingClosureErrors);
 
   await verifyClosureBuilds({
@@ -368,7 +360,6 @@ export async function runVnextDagCheck({
     writeVnextDagResultCache(cacheDir, fingerprint.inputHash, {
       errors: [],
       fileCount: vnextFiles.length,
-      isFinalLayout,
       logs: capturedLogs,
     });
   }
@@ -377,7 +368,6 @@ export async function runVnextDagCheck({
     cacheHit: false,
     errors,
     fileCount: vnextFiles.length,
-    isFinalLayout,
     stats,
   };
 }
@@ -389,7 +379,7 @@ if (
   const noCache = process.argv.includes('--no-cache');
   const includeWaveA =
     process.argv.includes('--wave-a') || process.argv.includes('--budgets');
-  const { errors, fileCount, isFinalLayout } = await runVnextDagCheck({
+  const { errors, fileCount } = await runVnextDagCheck({
     includeWaveA,
     noCache,
   });
@@ -399,7 +389,7 @@ if (
     process.exit(1);
   }
   console.log(
-    `[check-vnext-dag] OK (${fileCount} files checked, layout=${isFinalLayout ? 'final' : 'additive-vnext'}, sideEffects=false, closures clean)`
+    `[check-vnext-dag] OK (${fileCount} files checked, sideEffects=false, closures clean)`
   );
   process.exit(0);
 }

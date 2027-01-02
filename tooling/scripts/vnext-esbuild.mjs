@@ -14,18 +14,8 @@ export {
   mayReferenceBrowserDomGlobals,
 } from './vnext-esbuild/dom-globals.mjs';
 
-export function resolveVnextLayout(cwd = process.cwd()) {
-  const hasPlite = existsSync(resolve(cwd, 'packages/plitejs/package.json'));
-  const hasVnextDir = existsSync(
-    resolve(cwd, 'packages/platejs/src/vnext/core/index.ts')
-  );
-  const isFinalLayout = !hasPlite && !hasVnextDir;
-  const vnextRoot = resolve(
-    cwd,
-    isFinalLayout ? 'packages/platejs/src' : 'packages/platejs/src/vnext'
-  );
-  return { hasPlite, hasVnextDir, isFinalLayout, vnextRoot };
-}
+export const resolveVnextRoot = (cwd = process.cwd()) =>
+  resolve(cwd, 'packages/platejs/src');
 
 export function resolveEsbuildStrict(cwd = process.cwd()) {
   const candidates = [
