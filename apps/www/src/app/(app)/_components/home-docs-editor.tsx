@@ -99,6 +99,9 @@ export function HomeDocsEditor({ compact }: { compact: boolean }) {
       frameClassName={cn(
         // Keep scrolled-to lines clear of the resting bottom fade.
         '[&_[data-slot=editor-container]]:scroll-pb-14',
+        // Hide the bento tile scrollbar so classic Windows/Linux scrollbars
+        // never steal width from the heading and margin cards.
+        compact && '[&_[data-slot=editor-container]]:no-scrollbar',
         // Phones have no room for the font picker's fixed width.
         'max-sm:[&_[data-slot=fixed-toolbar]_[aria-label^="Font:"]]:w-auto',
         // The tile keeps one reply box, on the comment thread.
