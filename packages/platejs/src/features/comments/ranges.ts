@@ -17,7 +17,7 @@ import {
 } from '../../core';
 import { inText, joinAnchors } from '../../core/places';
 import { textblockOf } from '../../core/read';
-import { visitOf } from '../../core/visits';
+import { isOwnVisit } from '../../core/visits';
 import { resolveCommentAnchorSpans } from './anchors';
 import type { CommentAnchor } from './types';
 
@@ -75,7 +75,7 @@ export function createCommentRanges(
   const nameIn = (state: EditorState, saved: CommentAnchor): Chain => {
     const { doc } = state;
     const { before = [], docAnchor, visit } = saved;
-    const isOwn = !visit || visit === visitOf(sessionOf(editor));
+    const isOwn = !visit || isOwnVisit(sessionOf(editor), visit);
     if (docAnchor && isOwn && isNamedIn(doc, docAnchor)) {
       return [docAnchor, ...before.filter((each) => isNamedIn(doc, each))];
     }

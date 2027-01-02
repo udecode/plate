@@ -208,6 +208,8 @@ function createSeededAIValue() {
   }
 }
 
+const SEEDED_AI_VALUE = createSeededAIValue();
+
 const AI_DEMO_MARK_BUTTONS = [
   { icon: <BoldIcon />, plugin: BoldPlugin, tooltip: 'Bold' },
   { icon: <ItalicIcon />, plugin: ItalicPlugin, tooltip: 'Italic' },
@@ -348,14 +350,13 @@ function AIDemoWorkspace({
 }
 
 export default function AIDemo() {
-  const seeded = React.useMemo(() => createSeededAIValue(), []);
   const editor = useCreateEditor({
-    initialValue: seeded.value,
+    initialValue: SEEDED_AI_VALUE.value,
     plugins: [
       ...AI_DEMO_PLUGINS,
       AuthoredPlugin.configure({
         insertAfterDelete: true,
-        saved: seeded.ledger,
+        saved: SEEDED_AI_VALUE.ledger,
       }),
     ],
   });

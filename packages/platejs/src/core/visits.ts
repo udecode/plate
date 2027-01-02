@@ -18,6 +18,8 @@ const read = (session: DocumentSession): Visit =>
   recall(visits, session, () => ({ id: nanoid(12), isResumed: false }));
 
 export const visitOf = (session: DocumentSession): string => read(session).id;
+export const isOwnVisit = (session: DocumentSession, visit: string): boolean =>
+  visits.get(session)?.id === visit;
 /** Goes on with the names that a saved document had. */
 export const resumeVisit = (session: DocumentSession, id = nanoid(12)): void =>
   void visits.set(session, { id, isResumed: true });

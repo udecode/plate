@@ -132,7 +132,8 @@ function createCommentsEditorRuntime(editor: Editor) {
   const { issues, rows } = readSaved(
     typeof initial === 'function' ? initial(editor) : initial
   );
-  const actor = options.actorId ?? nanoid();
+  let actor = options.actorId;
+  const actorId = () => (actor ??= nanoid());
   const store =
     options.store ??
     createMemoryFeed({ rows: [...rows.values()] }, stableJson)();
@@ -299,7 +300,7 @@ function createCommentsEditorRuntime(editor: Editor) {
     }
     ({ cursor, scope, seen } = delta);
     if (delta.withdrawn) cursor = null;
-    const { prefix = 0 } = seen[actor] ?? {};
+    const { prefix = 0 } = (actor ? seen[actor] : undefined) ?? {};
     lost = lost.filter(([, to]) => to > prefix);
     if (!changed.size) return;
     const ids = [...changed];
@@ -336,11 +337,12 @@ function createCommentsEditorRuntime(editor: Editor) {
     if (signal?.aborted) return { status: 'aborted' };
     clock += 1;
     const own = clock;
-    const mutationId = `${actor}~${own}`;
+    const currentActor = actorId();
+    const mutationId = `${currentActor}~${own}`;
     const thread = id ?? mutationId;
     const command = {
       ...edit,
-      actor,
+      actor: currentActor,
       clock,
       mutationId,
       ...(lost.length && { reserved: lost }),
