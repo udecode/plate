@@ -172,7 +172,7 @@ const tabButtonClassName = cn(
 );
 
 const iconButtonClassName = cn(
-  'inline-flex h-12 min-h-12 min-w-12 shrink-0 touch-manipulation items-center justify-center gap-1 rounded-md px-2 text-sm transition-colors hover:bg-accent hover:text-foreground active:bg-accent/80 disabled:opacity-50 md:h-7 md:min-h-0 md:min-w-0 md:rounded md:px-1.5 md:text-xs pointer-coarse:h-12 pointer-coarse:min-h-12 pointer-coarse:min-w-12 pointer-coarse:rounded-md pointer-coarse:px-2 pointer-coarse:text-sm [&_svg]:size-4 md:[&_svg]:size-3.5 pointer-coarse:[&_svg]:size-4',
+  'inline-flex h-11 min-h-11 min-w-11 shrink-0 touch-manipulation items-center justify-center gap-1 rounded-md px-2 text-sm transition-colors hover:bg-accent hover:text-foreground active:bg-accent/80 disabled:opacity-50 md:h-7 md:min-h-0 md:min-w-0 md:rounded md:px-1.5 md:text-xs pointer-coarse:h-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:rounded-md pointer-coarse:px-2 pointer-coarse:text-sm [&_svg]:size-4 md:[&_svg]:size-3.5 pointer-coarse:[&_svg]:size-4',
   toolbarFocusRingClassName
 );
 
@@ -1040,10 +1040,10 @@ export function DatabaseQueryToolbar({
       </div>
 
       {onAddRow && (
-        <div className="inline-flex h-12 min-h-12 shrink-0 items-stretch overflow-hidden rounded-md bg-primary text-primary-foreground md:h-7 md:min-h-0 pointer-coarse:h-12 pointer-coarse:min-h-12">
+        <div className="inline-flex h-11 min-h-11 shrink-0 items-stretch overflow-hidden rounded-md bg-primary text-primary-foreground md:h-7 md:min-h-0 pointer-coarse:h-11 pointer-coarse:min-h-11">
           <button
             className={cn(
-              'inline-flex min-h-12 touch-manipulation items-center px-3 text-sm font-medium transition-colors hover:bg-primary-foreground/10 active:bg-primary-foreground/15 md:min-h-0 md:px-2.5 md:text-xs pointer-coarse:min-h-12 pointer-coarse:px-3 pointer-coarse:text-sm',
+              'inline-flex min-h-11 touch-manipulation items-center px-3 text-sm font-medium transition-colors hover:bg-primary-foreground/10 active:bg-primary-foreground/15 md:min-h-0 md:px-2.5 md:text-xs pointer-coarse:min-h-11 pointer-coarse:px-3 pointer-coarse:text-sm',
               hasTemplatesMenu ? 'rounded-l-md' : 'rounded-md',
               primaryToolbarFocusRingClassName
             )}
@@ -1061,7 +1061,7 @@ export function DatabaseQueryToolbar({
               <PopoverTrigger
                 aria-label="New from template"
                 className={cn(
-                  'inline-flex min-h-12 w-12 min-w-12 touch-manipulation items-center justify-center rounded-r-md border-l border-primary-foreground/20 transition-colors hover:bg-primary-foreground/10 active:bg-primary-foreground/15 md:min-h-0 md:w-6 md:min-w-0 pointer-coarse:min-h-12 pointer-coarse:w-12 pointer-coarse:min-w-12',
+                  'inline-flex min-h-11 w-11 min-w-11 touch-manipulation items-center justify-center rounded-r-md border-l border-primary-foreground/20 transition-colors hover:bg-primary-foreground/10 active:bg-primary-foreground/15 md:min-h-0 md:w-6 md:min-w-0 pointer-coarse:min-h-11 pointer-coarse:w-11 pointer-coarse:min-w-11',
                   primaryToolbarFocusRingClassName
                 )}
                 type="button"

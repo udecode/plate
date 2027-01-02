@@ -114,21 +114,80 @@ export const isBlankArtifactDocument = (
   );
 };
 
-const hasLegacyAuthoredTextMark = (nodes: readonly unknown[]): boolean => {
+const isLegacyAuthoredDeleteLeaf = (
+  node: Readonly<Record<string, unknown>>
+): boolean =>
+  Array.isArray(node.authored) &&
+  node.authored.length > 0 &&
+  node.authored.every((entry) => isRecord(entry) && entry.kind === 'delete');
+
+const sanitizeLegacyAuthoredNodes = (
+  nodes: readonly unknown[]
+): { changed: boolean; nodes: readonly unknown[] } => {
+  let changed = false;
+  const out: unknown[] = [];
   for (const node of nodes) {
-    if (!isRecord(node)) continue;
-    if (typeof node.text === 'string') {
-      if (Object.hasOwn(node, 'authored')) return true;
+    if (!isRecord(node)) {
+      out.push(node);
       continue;
     }
-    if (
-      Array.isArray(node.children) &&
-      hasLegacyAuthoredTextMark(node.children)
-    ) {
-      return true;
+    if (typeof node.text === 'string') {
+      if (!Object.hasOwn(node, 'authored')) {
+        out.push(node);
+        continue;
+      }
+      changed = true;
+      if (isLegacyAuthoredDeleteLeaf(node)) continue;
+      const { authored: _authored, ...rest } = node;
+      out.push(rest);
+      continue;
     }
+    if (Array.isArray(node.children)) {
+      const childRes = sanitizeLegacyAuthoredNodes(node.children);
+      if (childRes.changed) {
+        changed = true;
+        const nextChildren =
+          childRes.nodes.length > 0
+            ? childRes.nodes
+            : node.children.some(
+                  (c) => isRecord(c) && typeof c.text === 'string'
+                )
+              ? [{ text: '' }]
+              : childRes.nodes;
+        out.push({ ...node, children: nextChildren });
+        continue;
+      }
+    }
+    out.push(node);
   }
-  return false;
+  return changed ? { changed: true, nodes: out } : { changed: false, nodes };
+};
+
+/** Strips legacy pre-vNext inline `authored` text marks from persisted snapshots. */
+export const sanitizeLegacyAuthoredDocument = (
+  doc: DocumentJSON
+): DocumentJSON => {
+  const childrenRes = sanitizeLegacyAuthoredNodes(doc.children);
+  let rootsChanged = false;
+  let nextRoots: DocumentJSON['roots'] | undefined = doc.roots;
+  if (isRecord(doc.roots)) {
+    const entries = Object.entries(doc.roots);
+    const updated: Record<string, DocumentJSON['children']> = {};
+    for (const [key, value] of entries) {
+      if (Array.isArray(value)) {
+        const res = sanitizeLegacyAuthoredNodes(value);
+        if (res.changed) rootsChanged = true;
+        updated[key] = res.nodes as DocumentJSON['children'];
+      }
+    }
+    if (rootsChanged) nextRoots = updated;
+  }
+  if (!childrenRes.changed && !rootsChanged) return doc;
+  return {
+    ...doc,
+    children: childrenRes.nodes as DocumentJSON['children'],
+    ...(nextRoots ? { roots: nextRoots } : {}),
+  };
 };
 
 /** Parses a JSON-encoded `EditorDocumentValue`, returning `null` on invalid shapes. */
@@ -136,17 +195,7 @@ export const parseArtifactDocumentJson = (raw: string): DocumentJSON | null => {
   try {
     const parsed: unknown = JSON.parse(raw);
     if (!isRecord(parsed) || !Array.isArray(parsed.children)) return null;
-    if (hasLegacyAuthoredTextMark(parsed.children)) return null;
-    if (
-      isRecord(parsed.roots) &&
-      Object.values(parsed.roots).some(
-        (rootNodes) =>
-          Array.isArray(rootNodes) && hasLegacyAuthoredTextMark(rootNodes)
-      )
-    ) {
-      return null;
-    }
-    return {
+    const doc: DocumentJSON = {
       children: parsed.children as DocumentJSON['children'],
       ...(isRecord(parsed.records)
         ? { records: parsed.records as DocumentJSON['records'] }
@@ -155,6 +204,7 @@ export const parseArtifactDocumentJson = (raw: string): DocumentJSON | null => {
         ? { roots: parsed.roots as DocumentJSON['roots'] }
         : {}),
     };
+    return sanitizeLegacyAuthoredDocument(doc);
   } catch {
     return null;
   }
