@@ -13,8 +13,6 @@ import {
 import {
   downloadComparison,
   formatDocumentLabel,
-  formatValue,
-  formatValueParts,
   groups,
   metrics,
   overviewLanes,
@@ -169,19 +167,39 @@ export function Overview({
     group,
     tierId
   );
-  const downloadRows: BarRow[] = downloadData.rows.map((row) => ({
-    highlight: row.highlight,
-    id: row.id,
-    label: row.label,
-    value: row.bytes,
-  }));
-  const downloadMax = Math.max(0, ...downloadRows.map((row) => row.value));
   const singleDownload =
     downloadData.rows.length === 1 ? downloadData.rows[0] : null;
   const referenceGroup: Group = group === 'React' ? 'Vanilla' : 'React';
-  const referenceDownloads = singleDownload
-    ? downloadComparison({ downloads, surfaces }, referenceGroup).rows
-    : [];
+  const referenceDownloads =
+    singleDownload && !downloadData.hasPeers
+      ? downloadComparison({ downloads, surfaces }, referenceGroup).rows
+      : [];
+  const combinedDownloads = Boolean(
+    singleDownload && referenceDownloads.length > 0
+  );
+  const downloadRows: BarRow[] =
+    singleDownload && referenceDownloads.length > 0
+      ? [
+          {
+            highlight: singleDownload.highlight,
+            id: singleDownload.id,
+            label: `${singleDownload.label} (${group})`,
+            value: singleDownload.bytes,
+          },
+          ...referenceDownloads.map((row) => ({
+            highlight: row.highlight,
+            id: `${row.id}-${referenceGroup}`,
+            label: `${row.label} (${referenceGroup})`,
+            value: row.bytes,
+          })),
+        ]
+      : downloadData.rows.map((row) => ({
+          highlight: row.highlight,
+          id: row.id,
+          label: row.label,
+          value: row.bytes,
+        }));
+  const downloadMax = Math.max(0, ...downloadRows.map((row) => row.value));
 
   const documentOptions: CompactOption[] = lanes.map((item) => ({
     id: item.id,
@@ -315,69 +333,21 @@ export function Overview({
               <ScopeCaption>
                 {downloadData.hasPeers
                   ? `${downloadData.tier} tier · ${group === 'React' ? 'React external' : 'direct DOM'}`
-                  : group === 'React'
-                    ? 'Plate React only · React external'
-                    : 'Plate Vanilla only · direct DOM'}
+                  : combinedDownloads
+                    ? 'Plate only · Vanilla and React builds'
+                    : group === 'React'
+                      ? 'Plate React only · React external'
+                      : 'Plate Vanilla only · direct DOM'}
               </ScopeCaption>
             )
           }
         >
-          {singleDownload ? (
-            (() => {
-              const parts = formatValueParts(singleDownload.bytes, 'B');
-              return (
-                <div className="space-y-4">
-                  <div className="flex items-baseline justify-between gap-3">
-                    <span className="truncate text-sm font-medium text-foreground">
-                      {singleDownload.label}
-                    </span>
-                    <span className="text-xl font-semibold whitespace-nowrap text-foreground tabular-nums sm:text-2xl">
-                      {parts.amount}
-                      <span className="ml-1 text-xs font-normal text-muted-foreground">
-                        {parts.unit}
-                      </span>
-                    </span>
-                  </div>
-                  <dl className="divide-y rounded-lg border bg-muted/30 px-3.5 text-xs tabular-nums">
-                    <div className="flex items-center justify-between gap-3 py-2.5">
-                      <dt className="text-muted-foreground">
-                        JavaScript (gzip)
-                      </dt>
-                      <dd className="font-medium text-foreground">
-                        {formatValue(singleDownload.gzipBytes)}
-                      </dd>
-                    </div>
-                    <div className="flex items-center justify-between gap-3 py-2.5">
-                      <dt className="text-muted-foreground">CSS (gzip)</dt>
-                      <dd className="font-medium text-foreground">
-                        {formatValue(singleDownload.cssGzipBytes)}
-                      </dd>
-                    </div>
-                    {referenceDownloads.map((other) => (
-                      <div
-                        key={other.id}
-                        className="flex items-center justify-between gap-3 py-2.5"
-                      >
-                        <dt className="truncate text-muted-foreground">
-                          {other.label} ({referenceGroup})
-                        </dt>
-                        <dd className="shrink-0 text-foreground/80">
-                          {formatValue(other.bytes)}
-                        </dd>
-                      </div>
-                    ))}
-                  </dl>
-                </div>
-              );
-            })()
-          ) : (
-            <BenchmarkBars
-              rows={downloadRows}
-              maximum={downloadMax}
-              size="compact"
-              unit="B"
-            />
-          )}
+          <BenchmarkBars
+            rows={downloadRows}
+            maximum={downloadMax}
+            size="compact"
+            unit="B"
+          />
         </OverviewCard>
       </div>
     </section>

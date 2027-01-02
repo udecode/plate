@@ -1,6 +1,11 @@
 'use client';
 
-import { ChevronDownIcon, SearchIcon, XIcon } from 'lucide-react';
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  SearchIcon,
+  XIcon,
+} from 'lucide-react';
 import Link from 'next/link';
 import { useId, useRef, useState } from 'react';
 
@@ -313,10 +318,14 @@ export function AllResults(props: Parameters<typeof Matrix>[0]) {
   const [open, setOpen] = useState(false);
   return (
     <details
-      className="rounded-lg border px-5 text-sm"
+      className="group rounded-lg border px-5 text-sm"
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary className="cursor-pointer py-4 font-medium">
+      <summary className="flex cursor-pointer list-none items-center gap-2 py-4 font-medium [&::-webkit-details-marker]:hidden">
+        <ChevronRightIcon
+          aria-hidden
+          className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-90 motion-reduce:transition-none"
+        />
         All results across suites
       </summary>
       {open && (

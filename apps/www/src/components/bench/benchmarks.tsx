@@ -1,4 +1,4 @@
-import { ChevronDownIcon } from 'lucide-react';
+import { ChevronRightIcon } from 'lucide-react';
 import Link from 'next/link';
 
 import { getBenchmark } from '@/lib/bench/loader';
@@ -87,9 +87,9 @@ export function PeerWins() {
         <details className="group mt-3 rounded-xl border px-4 text-sm">
           <summary className="flex cursor-pointer list-none items-center justify-between gap-4 py-3 font-medium [&::-webkit-details-marker]:hidden">
             <span className="inline-flex items-center gap-2">
-              <ChevronDownIcon
+              <ChevronRightIcon
                 aria-hidden
-                className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180 motion-reduce:transition-none"
+                className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-90 motion-reduce:transition-none"
               />
               Close ties (within 1 ms or 10%)
             </span>

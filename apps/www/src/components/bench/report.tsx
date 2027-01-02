@@ -1,6 +1,7 @@
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
+  ChevronRightIcon,
   DownloadIcon,
   FileTextIcon,
   TriangleAlertIcon,
@@ -290,9 +291,13 @@ function Methodology({ section }: { section: Section }) {
   return (
     <details
       id="method"
-      className="scroll-mt-24 rounded-lg border px-5 text-sm"
+      className="group scroll-mt-24 rounded-lg border px-5 text-sm"
     >
-      <summary className="cursor-pointer py-4 font-medium">
+      <summary className="flex cursor-pointer list-none items-center gap-2 py-4 font-medium [&::-webkit-details-marker]:hidden">
+        <ChevronRightIcon
+          aria-hidden
+          className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-90 motion-reduce:transition-none"
+        />
         Methodology, hardware and source data
       </summary>
       <div className="grid gap-7 border-t py-6 md:grid-cols-2">
