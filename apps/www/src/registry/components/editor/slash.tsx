@@ -4,6 +4,7 @@ import { cn } from 'cn';
 import { ImageUpIcon } from 'lucide-react';
 import {
   type Anchor,
+  blockOf,
   deleteRange,
   ends,
   getPluginStore,
@@ -13,7 +14,9 @@ import {
   pluginElementType,
   point,
   select,
+  span,
   type Span,
+  textOf,
   type Transaction,
 } from 'platejs';
 import {
@@ -159,11 +162,25 @@ export function SlashDialogs({
   );
 }
 
+/** Whether visible content follows the slash trigger on the same line. */
+const hasTrailingContentOnLine = (editor: Editor, range: Span) => {
+  const block = blockOf(editor, range.focus);
+  if (!block) return false;
+  const { to } = ends(range);
+  if (to >= block.end) return false;
+  const trailing = textOf(editor, span(to, block.end, block.root));
+  if (trailing.length === 0) return true;
+  const lineRest = trailing.split('\n', 1)[0] ?? '';
+  return lineRest.trim().length > 0;
+};
+
 /** The pill around `/` and the query, with a hint while the query is empty. */
 function SlashQueryHint({ mounted }: SlotProps) {
   const editor = useEditor();
   const range = useInlineComboboxMatch()?.range;
   const isEmpty = useInlineComboboxQuery() === '';
+  const showHint =
+    isEmpty && (!range || !hasTrailingContentOnLine(editor, range));
   const [style, setStyle] = React.useState<React.CSSProperties | null>(null);
   const host = mounted?.host;
 
@@ -191,7 +208,7 @@ function SlashQueryHint({ mounted }: SlotProps) {
           ...(direction === 'rtl'
             ? { right: view.innerWidth - rect.right - 4 }
             : { left: rect.left - 4 }),
-          ...(isEmpty
+          ...(showHint
             ? { paddingInlineEnd: 6, paddingInlineStart: rect.width + 6 }
             : { width: rect.width + 8 }),
         }
@@ -211,7 +228,7 @@ function SlashQueryHint({ mounted }: SlotProps) {
       view.removeEventListener('scroll', measure, true);
       view.removeEventListener('resize', measure);
     };
-  }, [editor, host, isEmpty, range]);
+  }, [editor, host, range, showHint]);
 
   return range && host && style
     ? createPortal(
@@ -221,7 +238,7 @@ function SlashQueryHint({ mounted }: SlotProps) {
           data-slot="slash-query-hint"
           style={style}
         >
-          {isEmpty ? 'Type to search' : null}
+          {showHint ? 'Type to search' : null}
         </span>,
         host.ownerDocument.body
       )

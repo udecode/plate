@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 1,
+  "id": "2027-01-02-slash-hint-and-database-new-row",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2027-01-02-slash-hint-and-database-new-row.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2027-01-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Hide slash query hint before trailing text and align database table New row",
+  "targets": [
+    {
+      "name": "slash",
+      "files": [
+        "apps/www/src/registry/components/editor/slash-commands.tsx",
+        "apps/www/src/registry/components/editor/slash-kit.tsx",
+        "apps/www/src/registry/components/editor/slash.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "database",
+      "files": [
+        "apps/www/src/registry/components/editor/database-autofill.tsx",
+        "apps/www/src/registry/components/editor/database-board-dnd.ts",
+        "apps/www/src/registry/components/editor/database-board.tsx",
+        "apps/www/src/registry/components/editor/database-calendar.tsx",
+        "apps/www/src/registry/components/editor/database-cell.tsx",
+        "apps/www/src/registry/components/editor/database-chart.tsx",
+        "apps/www/src/registry/components/editor/database-gallery.tsx",
+        "apps/www/src/registry/components/editor/database-list.tsx",
+        "apps/www/src/registry/components/editor/database-pickers.tsx",
+        "apps/www/src/registry/components/editor/database-row-properties.tsx",
+        "apps/www/src/registry/components/editor/database-shell.tsx",
+        "apps/www/src/registry/components/editor/database-table-parts.tsx",
+        "apps/www/src/registry/components/editor/database-table.tsx",
+        "apps/www/src/registry/components/editor/database-timeline.tsx",
+        "apps/www/src/registry/components/editor/database-toolbar-filters.tsx",
+        "apps/www/src/registry/components/editor/database-toolbar.tsx",
+        "apps/www/src/registry/components/editor/database-views.tsx",
+        "apps/www/src/registry/components/editor/database.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2027-01-02-slash-query-hint-before-trailing-626c6262",
+      "kind": "fix",
+      "summary": "Hide the empty-query `Type to search` hint when content follows `/` on the same line so it never prints over existing text.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["slash"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2027-01-02",
+          "entry": "2027-01-02-slash-hint-and-database-new-row",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2027-01-02-slash-hint-and-database-new-row-2",
+      "kind": "new",
+      "summary": "Align the table footer `+ New` button with the desktop table gutter so it starts flush with the first column.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["database"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2027-01-02",
+          "entry": "2027-01-02-slash-hint-and-database-new-row",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

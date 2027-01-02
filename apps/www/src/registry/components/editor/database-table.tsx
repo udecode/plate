@@ -2322,7 +2322,12 @@ export function DatabaseTable({
             )}
           </table>
           {onAddRow && (
-            <div className="sticky left-0 w-full">
+            <div
+              className={cn(
+                'sticky left-0 w-full',
+                edit && 'sm:pl-[var(--db-gutter,3.75rem)]'
+              )}
+            >
               <NewRowButton
                 aria-label="New row"
                 className="rounded-none max-sm:px-0"
