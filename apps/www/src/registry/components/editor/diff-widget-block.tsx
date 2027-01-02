@@ -1,7 +1,7 @@
 'use client';
 
 import type { DOMSpec } from 'platejs';
-import type React from 'react';
+import * as React from 'react';
 
 const VOID_HTML_TAGS = new Set([
   'area',
@@ -64,20 +64,37 @@ const domSpecAttrsToReactProps = (
   return props;
 };
 
-export function renderDrawnDiffBlock(
+function renderSpecNode(
   spec: DOMSpec,
   innerHtml: string,
   key: string,
+  isRoot: boolean,
   rootExtra?: Record<string, unknown>
 ): React.ReactElement {
   const tag = !spec.tag || spec.tag === '#text' ? 'div' : spec.tag;
   const Tag = tag as React.ElementType;
-  const props = domSpecAttrsToReactProps(spec.attrs, rootExtra);
+  const props = domSpecAttrsToReactProps(
+    spec.attrs,
+    isRoot ? rootExtra : undefined
+  );
   if (VOID_HTML_TAGS.has(tag)) {
     return <Tag key={key} {...props} />;
   }
   const specChildren = spec.children;
-  if (!specChildren || (specChildren.length === 1 && specChildren[0] === 0)) {
+  if (specChildren === undefined) {
+    if (isRoot) {
+      return (
+        <Tag
+          key={key}
+          {...props}
+          // oxlint-disable-next-line react/no-danger -- `toHTML` escapes text content.
+          dangerouslySetInnerHTML={{ __html: innerHtml }}
+        />
+      );
+    }
+    return <Tag key={key} {...props} />;
+  }
+  if (specChildren.length === 1 && specChildren[0] === 0) {
     return (
       <Tag
         key={key}
@@ -104,8 +121,17 @@ export function renderDrawnDiffBlock(
           );
         }
         if (typeof child === 'string') return child;
-        return renderDrawnDiffBlock(child, innerHtml, `${key}:c:${idx}`);
+        return renderSpecNode(child, innerHtml, `${key}:c:${idx}`, false);
       })}
     </Tag>
   );
+}
+
+export function renderDrawnDiffBlock(
+  spec: DOMSpec,
+  innerHtml: string,
+  key: string,
+  rootExtra?: Record<string, unknown>
+): React.ReactElement {
+  return renderSpecNode(spec, innerHtml, key, true, rootExtra);
 }
