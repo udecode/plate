@@ -1,8 +1,13 @@
 'use client';
 
-import { ArrowRightIcon, ChevronsUpDownIcon } from 'lucide-react';
+import {
+  ArrowRightIcon,
+  ChevronDownIcon,
+  ChevronsUpDownIcon,
+  ChevronUpIcon,
+} from 'lucide-react';
 import Link from 'next/link';
-import { useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import {
   DropdownMenu,
@@ -26,7 +31,75 @@ import { cn } from '@/lib/utils';
 
 import { BenchmarkBars } from './bars';
 
-type Option = { id: string; label: string; description?: string };
+type Option = { id: string; label: string };
+
+function ScrollableMenuList({ children }: { children: ReactNode }) {
+  const listRef = useRef<HTMLDivElement>(null);
+  const [canScrollUp, setCanScrollUp] = useState(false);
+  const [canScrollDown, setCanScrollDown] = useState(false);
+
+  const syncScrollCues = () => {
+    const node = listRef.current;
+    if (!node) return;
+    setCanScrollUp(node.scrollTop > 2);
+    setCanScrollDown(
+      node.scrollTop + node.clientHeight < node.scrollHeight - 2
+    );
+  };
+
+  useEffect(() => {
+    const node = listRef.current;
+    if (!node) return undefined;
+    const raf = requestAnimationFrame(() => {
+      const checked = node.querySelector<HTMLElement>('[data-state="checked"]');
+      if (checked) {
+        const nodeRect = node.getBoundingClientRect();
+        const itemRect = checked.getBoundingClientRect();
+        if (itemRect.bottom > nodeRect.bottom || itemRect.top < nodeRect.top) {
+          node.scrollTop +=
+            itemRect.top -
+            nodeRect.top -
+            (nodeRect.height - itemRect.height) / 2;
+        }
+      }
+      syncScrollCues();
+    });
+    const observer = new ResizeObserver(syncScrollCues);
+    observer.observe(node);
+    return () => {
+      cancelAnimationFrame(raf);
+      observer.disconnect();
+    };
+  }, []);
+
+  return (
+    <>
+      {canScrollUp && (
+        <div
+          aria-hidden
+          className="flex shrink-0 items-center justify-center border-b bg-popover py-1 text-muted-foreground"
+        >
+          <ChevronUpIcon className="size-3.5" />
+        </div>
+      )}
+      <div
+        ref={listRef}
+        onScroll={syncScrollCues}
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1"
+      >
+        {children}
+      </div>
+      {canScrollDown && (
+        <div
+          aria-hidden
+          className="flex shrink-0 items-center justify-center border-t bg-popover py-1 text-muted-foreground"
+        >
+          <ChevronDownIcon className="size-3.5" />
+        </div>
+      )}
+    </>
+  );
+}
 
 function Picker<T extends Option>({
   className,
@@ -64,33 +137,28 @@ function Picker<T extends Option>({
       <DropdownMenuContent
         align="start"
         collisionPadding={12}
-        className="w-80 max-w-[calc(100vw-1.5rem)] overscroll-contain"
+        className="flex max-h-[min(24rem,var(--radix-dropdown-menu-content-available-height))] max-w-[calc(100vw-1.5rem)] min-w-(--radix-dropdown-menu-trigger-width) flex-col overflow-hidden p-0"
       >
-        <DropdownMenuRadioGroup
-          value={selected.id}
-          onValueChange={(id) => {
-            const choice = options.find((row) => row.id === id);
-            if (choice) onChange(choice);
-          }}
-        >
-          {options.map((row) => (
-            <DropdownMenuRadioItem
-              key={row.id}
-              value={row.id}
-              textValue={row.label}
-              className="py-2.5"
-            >
-              <span>
-                <span className="block font-medium">{row.label}</span>
-                {row.description && (
-                  <span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">
-                    {row.description}
-                  </span>
-                )}
-              </span>
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
+        <ScrollableMenuList>
+          <DropdownMenuRadioGroup
+            value={selected.id}
+            onValueChange={(id) => {
+              const choice = options.find((row) => row.id === id);
+              if (choice) onChange(choice);
+            }}
+          >
+            {options.map((row) => (
+              <DropdownMenuRadioItem
+                key={row.id}
+                value={row.id}
+                textValue={row.label}
+                className="py-1.5 font-medium"
+              >
+                {row.label}
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </ScrollableMenuList>
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -110,8 +178,7 @@ export function Charts({
   const suite = suites.find((row) => row.id === suiteId) ?? suites[0];
   const lane =
     suite.lanes.find((row) => row.id === laneId) ?? widestLane(suite);
-  const workloads = suite.lanes.map(({ description, id, label }) => ({
-    description: formatLaneDescription(label, description),
+  const workloads = suite.lanes.map(({ id, label }) => ({
     id,
     label: formatLaneLabel(label),
   }));
