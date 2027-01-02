@@ -5,7 +5,9 @@ import {
   DetailsPlugin,
   type Editor,
   type ElementNode,
+  getPluginStore,
   hasPlugin,
+  IndentPlugin,
   inject,
   listMarker,
   ListPlugin,
@@ -115,6 +117,26 @@ function List(
       : (listMarkerStyle ??
         listStyle ??
         (isNumbered ? 'decimal' : isBullet ? 'disc' : 'none'));
+  const indentConfig = hasPlugin(props.editor, IndentPlugin)
+    ? getPluginStore(props.editor, IndentPlugin).get()
+    : undefined;
+  const indentOffset =
+    typeof indentConfig?.offset === 'number' ? indentConfig.offset : 24;
+  const indentUnit =
+    typeof indentConfig?.unit === 'string' ? indentConfig.unit : 'px';
+  const rawIndent =
+    typeof props.element.indent === 'number' && props.element.indent > 0
+      ? props.element.indent
+      : 0;
+  const rawIndentStart =
+    typeof props.element.indentStart === 'number' &&
+    Number.isFinite(props.element.indentStart)
+      ? props.element.indentStart
+      : undefined;
+  const indentMargin =
+    rawIndentStart !== undefined
+      ? `${rawIndentStart}${indentUnit}`
+      : `${(rawIndent || 1) * indentOffset}${indentUnit}`;
   const markerOverflowPx = isNumbered
     ? getMarkerOverflowPx(listMarkerLabel, props.element.indent)
     : 0;
@@ -133,6 +155,7 @@ function List(
       data-list-marker={listMarkerLabel}
       style={{
         listStyleType: markerStyle,
+        marginInlineStart: indentMargin,
         ...(markerOverflowPx > 0 && {
           paddingInlineStart: `${markerOverflowPx}px`,
         }),
@@ -240,12 +263,25 @@ export function createBaseListKit(checkmark?: React.ReactNode) {
     PLUGINS.upload,
   ];
   const rootBulletTargets = [PLUGINS.details, PLUGINS.image, PLUGINS.upload];
+  const rootBulletTargetSet = new Set<string>(rootBulletTargets);
 
   return [
     ...BaseIndentKit,
     ListPlugin.configure({
       targetPlugins,
     }),
+    inject((node) => {
+      if (!node.listType) return null;
+      if (node.listType === 'bulleted' && rootBulletTargetSet.has(node.type)) {
+        return null;
+      }
+
+      return {
+        style: {
+          marginInlineStart: '0px',
+        },
+      };
+    }, targetPlugins),
     wrapNode(createBlockListStatic(checkmark), {
       key: 'list',
       targets: targetPlugins,

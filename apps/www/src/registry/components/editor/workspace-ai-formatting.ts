@@ -119,7 +119,7 @@ export const describeRead = (
   return [
     `Read ${plural(pages, entityLabel)}`,
     blocks > 0 && plural(blocks, 'block'),
-    records > 0 && plural(records, 'record'),
+    records > 0 && plural(records, 'database'),
   ]
     .filter(Boolean)
     .join(' · ');

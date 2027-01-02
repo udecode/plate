@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "id": "2027-01-02-fix-static-list-markers-and-ai-database-read-label",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2027-01-02-fix-static-list-markers-and-ai-database-read-label.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2027-01-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix static list marker indentation and AI database read label",
+  "targets": [
+    {
+      "name": "list-static",
+      "files": ["apps/www/src/registry/components/editor/list-shell.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-static-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "workspace-ai-drawer",
+      "files": [
+        "apps/www/src/registry/components/editor/workspace-ai-composer-tools.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-composer.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-connections-panel.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-controls.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-drawer-controller.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-drawer-model.ts",
+        "apps/www/src/registry/components/editor/workspace-ai-drawer.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-edit-cards.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-editor-actions.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-edits.ts",
+        "apps/www/src/registry/components/editor/workspace-ai-formatting.ts",
+        "apps/www/src/registry/components/editor/workspace-ai-header.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-panels.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-reply-markdown.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-reply.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-session.ts",
+        "apps/www/src/registry/components/editor/workspace-ai-threads.ts",
+        "apps/www/src/registry/components/editor/workspace-ai-tools-views.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-turn-runner.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals-agent.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2027-01-02-list-fix-marker-indentation-ai-ed0b84e5",
+      "kind": "fix",
+      "summary": "Fix static list marker indentation and AI database read label",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["list-static", "workspace-ai-drawer"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2027-01-02",
+          "entry": "2027-01-02-fix-static-list-markers-and-ai-database-read-label",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
