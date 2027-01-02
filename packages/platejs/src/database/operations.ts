@@ -85,7 +85,7 @@ export function positionBetween(
   before: string | null,
   after: string | null
 ): string {
-  if (after === null) return following(before ?? '');
+  if (after === null) return before === null ? 'P' : following(before);
   let isBounded = true;
   let pos = '';
   while (pos.length < 63) {
